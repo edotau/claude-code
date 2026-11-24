@@ -490,6 +490,22 @@ func TestLaneMergeRebasesGatesTicksAndNotifies(t *testing.T) {
 	requireContains(t, "notice", notices[0].Text, "main moved to "+ShortOID(headOf(main)), "lane a merged", "overlaps yours in f.txt")
 }
 
+// A pytest gate that collects nothing (exit 5) fails a lane that changed a .py file, and trunk does not move.
+func TestLaneMergeNoTestsCollectedFailsPythonLane(t *testing.T) {
+	repo, main, wt := laneMergeFixture(t)
+	mergeFixtureWrite(t, wt, "a.py", "x = 1\n", "feat: py")
+	before := headOf(main)
+	var out bytes.Buffer
+	req := laneRequest("a", &out)
+	req.NoVerify, req.Verify = false, "echo pytest; exit 5"
+	if _, err := Merge(t.Context(), repo, req); err == nil || !strings.Contains(err.Error(), "no tests collected") {
+		t.Fatalf("err = %v, want a no-tests-collected failure\n%s", err, out.String())
+	}
+	if headOf(main) != before {
+		t.Fatal("trunk moved on an empty collection")
+	}
+}
+
 // A real conflict aborts the rebase: the lane keeps its HEAD and a clean tree, trunk stays, the session hears.
 func TestLaneMergeConflictAbortsRebase(t *testing.T) {
 	repo, main, wt := laneMergeFixture(t)

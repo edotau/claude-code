@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -222,6 +223,10 @@ func Merge(ctx context.Context, repo *Repo, req MergeRequest) (*mergeOutcome, er
 	if plan == nil {
 		return &mergeOutcome{Blocked: true}, nil
 	}
+	if !req.NoVerify {
+		// a lane made before its venv or data existed gates against PATH's tools and no assets
+		seedWorktree(repo.Main, plan.WorktreePath, req.Err)
+	}
 	gate, gateSource, err := chooseVerifyGate(plan.WorktreePath, req.Verify, req.NoVerify)
 	if err != nil {
 		return nil, err
@@ -328,11 +333,29 @@ func runGate(ctx context.Context, plan *MergePlan, req MergeRequest, gate, gateS
 	if len(steps) > 1 {
 		fmt.Fprintln(req.Out, "verify: build, vet and tests run concurrently")
 	}
-	if err := runSteps(ctx, plan.WorktreePath, steps, plan.TargetOID, req.Out, req.Err); err != nil {
+	var out bytes.Buffer
+	err := runSteps(ctx, plan.WorktreePath, steps, plan.TargetOID, io.MultiWriter(req.Out, &out), io.MultiWriter(req.Err, &out))
+	if noTestsCollected(gate, out.Bytes(), err) {
+		err = emptyCollection(ctx, plan, req)
+	}
+	if err != nil {
 		fmt.Fprintf(req.Err, "worktree left on disk at %s for inspection\n", plan.WorktreePath)
 		return fmt.Errorf("verify failed, not promoting: %w", err)
 	}
 	fmt.Fprintf(req.Out, "verify: passed (%s)\n", gateSource)
+	return nil
+}
+
+// emptyCollection fails a gate that collected no tests when the lane changed a .py file, else reports it and passes.
+func emptyCollection(ctx context.Context, plan *MergePlan, req MergeRequest) error {
+	py, err := changedPython(ctx, plan.WorktreePath, plan.TargetOID)
+	if err != nil {
+		return err
+	}
+	if py {
+		return errors.New("verify: no tests collected, and the lane changed .py files")
+	}
+	fmt.Fprintln(req.Out, "verify: no tests collected; no .py file changed")
 	return nil
 }
 

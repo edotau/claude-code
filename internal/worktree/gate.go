@@ -244,7 +244,8 @@ func detectVerifyGate(dir string) (gate, source string) {
 		return fullGoGate, "go.mod"
 	}
 	if paths.FileExists(filepath.Join(dir, "pyproject.toml")) || paths.FileExists(filepath.Join(dir, "setup.cfg")) {
-		return "pytest -q", "pyproject"
+		// a bare pytest is PATH's (another tree's venv) and rtk-wrapped, which misreads some summaries as empty
+		return pythonPrefix(dir) + "pytest -q", "pyproject"
 	}
 	if hasNPMTestScript(filepath.Join(dir, "package.json")) {
 		return "npm test", "package.json"
@@ -394,12 +395,19 @@ func goScopeGate(dirs []string) string {
 	return "go build ./... && go vet " + p + " && go test " + p
 }
 
-// pythonScopeGate runs pytest (and ruff when configured) over dirs, through .venv when the repo has one.
-func pythonScopeGate(dir string, dirs []string) string {
-	py := ""
-	if info, err := os.Stat(filepath.Join(dir, ".venv")); err == nil && info.IsDir() {
-		py = ".venv/bin/python -m "
+// pythonPrefix runs a tool through dir's .venv or venv python, "" (PATH) when it has neither.
+func pythonPrefix(dir string) string {
+	for _, v := range []string{".venv", "venv"} {
+		if info, err := os.Stat(filepath.Join(dir, v)); err == nil && info.IsDir() {
+			return v + "/bin/python -m "
+		}
 	}
+	return ""
+}
+
+// pythonScopeGate runs pytest (and ruff when configured) over dirs, through the repo's venv when it has one.
+func pythonScopeGate(dir string, dirs []string) string {
+	py := pythonPrefix(dir)
 	targets := shellQuoteAll(dirs)
 	pytest := py + "pytest -q"
 	if targets != "" {
@@ -412,6 +420,32 @@ func pythonScopeGate(dir string, dirs []string) string {
 		targets = "."
 	}
 	return py + "ruff check " + targets + " && " + pytest
+}
+
+// pytestNoTests is pytest's exit code for a run that collected no tests.
+const pytestNoTests = 5
+
+// noTestsCollected reports whether a pytest gate collected nothing: pytest's exit 5, or rtk's empty summary on a pass.
+func noTestsCollected(gate string, out []byte, err error) bool {
+	if !strings.Contains(gate, "pytest") {
+		return false
+	}
+	// runSteps wraps the step's error with its command
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+		return exit.ExitCode() == pytestNoTests
+	}
+	return err == nil && bytes.Contains(out, []byte("No tests collected"))
+}
+
+// changedPython reports whether dir's commits since base touch a .py file.
+func changedPython(ctx context.Context, dir, base string) (bool, error) {
+	out, err := runGit(ctx, dir, nil, "diff", "--name-only", "-z", base+"...HEAD")
+	if err != nil {
+		return false, fmt.Errorf("git diff %s...HEAD: %w (%s)", base, err, gitErrorDetail(err))
+	}
+	return slices.ContainsFunc(strings.Split(string(out), "\x00"), func(f string) bool {
+		return strings.HasSuffix(f, ".py")
+	}), nil
 }
 
 // shellQuoteAll single-quotes each item for `bash -c` and joins them with spaces.
