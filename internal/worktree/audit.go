@@ -3,6 +3,7 @@ package worktree
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,7 +43,10 @@ func auditBase(sha string) string { return filepath.Join(auditDir(), ShortOID(sh
 
 // auditScript runs $2 in a clean detached worktree of commit $4 of repo $1 and records "<exit code> <seconds>" in $3.
 const auditScript = `s=$(date +%s); t=$(mktemp -d) || exit 1; rc=1; ` +
-	`if git -C "$1" worktree add --detach "$t/src" "$4" >&2; then (cd "$t/src" && bash -c "$2"); rc=$?; ` +
+	`if git -C "$1" worktree add --detach "$t/src" "$4" >&2; then ` +
+	// a Makefile's $(PROJ_DIR)/.venv resolves inside the snapshot: link (never copy) $1's envLinks, args 5+
+	`for v in "${@:5}"; do d="$t/src/$v"; [ -e "$d" ] || { mkdir -p "${d%/*}" && ln -s "$1/$v" "$d"; }; done; ` +
+	`(cd "$t/src" && bash -c "$2"); rc=$?; ` +
 	`git -C "$1" worktree remove --force "$t/src" >&2; fi; rm -rf "$t"; ` +
 	`echo "$rc $(( $(date +%s) - s ))" >"$3.tmp" && mv "$3.tmp" "$3"`
 
@@ -74,10 +78,19 @@ func StartAudit(main, sha string) string {
 	if err != nil {
 		return "audit: not started: " + err.Error()
 	}
-	if !proc.SpawnDetached("bash", []string{"-c", auditScript, "audit", main, auditCommand, base + ".exit", sha}, main, logFile) {
+	if !proc.SpawnDetached("bash", auditArgs(main, base, sha, logFile), main, logFile) {
 		return "audit: not started: cannot spawn bash"
 	}
 	return "audit: started on " + ShortOID(sha) + " (log " + base + ".log)"
+}
+
+// auditArgs is auditScript's bash argv: the fixed $1-$4, then main's envLinks; a listing failure is logged.
+func auditArgs(main, base, sha string, log io.Writer) []string {
+	links, err := envLinks(main)
+	if err != nil {
+		fmt.Fprintf(log, "audit: warning: %s: %v\n", includeFile, err)
+	}
+	return append([]string{"-c", auditScript, "audit", main, auditCommand, base + ".exit", sha}, links...)
 }
 
 func readAuditRecord(base string) (auditRecord, error) {

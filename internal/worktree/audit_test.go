@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/hosttest"
 	"github.com/edotau/claude-code/internal/paths"
 )
 
@@ -47,6 +48,37 @@ func TestAuditStartsOnceAndReportsOnce(t *testing.T) {
 	if again := AuditReports(); len(again) != 0 {
 		t.Fatalf("second report = %v", again)
 	}
+}
+
+// The snapshot links the primary's .venv and its ignored .worktreeinclude paths, never a plain-untracked match.
+func TestAuditSnapshotLinksVenv(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	old := auditCommand
+	auditCommand = "test -L .venv && test -x .venv/bin/python && test -f assets/aa/x && test ! -e notes"
+	t.Cleanup(func() { auditCommand = old })
+	main, sha := auditFixtureRepo(t)
+	for name, body := range map[string]string{".venv/bin/python": "", "assets/aa/x": "data", "notes/n": "wip",
+		".gitignore": "assets/aa/\n", includeFile: "assets/\nnotes/\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(main, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(main, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	StartAudit(main, sha)
+	for deadline := time.Now().Add(10 * time.Second); !paths.FileExists(auditBase(sha)+".exit") && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code, _, ok := readAuditExit(auditBase(sha) + ".exit"); !ok || code != 0 {
+		log, _ := os.ReadFile(auditBase(sha) + ".log")
+		t.Fatalf("audit exit = %d (ok %v), want 0; log:\n%s", code, ok, log)
+	}
+	if !paths.FileExists(filepath.Join(main, ".venv", "bin", "python")) {
+		t.Fatal("snapshot cleanup removed the primary checkout's venv")
+	}
+	// the package shares one state dir: claim this report so later report tests see only their own
+	AuditReports()
 }
 
 // A nonzero exit file reports FAILED with the log path.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,11 +16,82 @@ import (
 )
 
 func seedWorktree(main, dest string, log io.Writer) {
-	for _, name := range []string{".venv", ".env"} {
+	links, err := envLinks(main)
+	if err != nil {
+		fmt.Fprintf(log, "worktree-create: warning: seed %s: %v\n", includeFile, err)
+	}
+	for _, name := range append(links, ".env") {
 		if err := seedPath(main, dest, name); err != nil {
 			fmt.Fprintf(log, "worktree-create: warning: seed %s: %v\n", name, err)
 		}
 	}
+}
+
+// includeFile lists repo-relative paths or path.Match globs whose ignored entries a lane links from the primary.
+const includeFile = ".worktreeinclude"
+
+// envLinks is main's venv dirs plus its present gitignored paths matching includeFile, repo-relative, to link.
+func envLinks(main string) ([]string, error) {
+	var links []string
+	for _, v := range []string{".venv", "venv"} {
+		if info, err := os.Stat(filepath.Join(main, v)); err == nil && info.IsDir() {
+			links = append(links, v)
+		}
+	}
+	included, err := includedPaths(main)
+	for _, p := range included {
+		if !slices.Contains(links, p) {
+			links = append(links, p)
+		}
+	}
+	return links, err
+}
+
+// includedPaths is main's gitignored entries at or under an includeFile line; plain-untracked work never matches.
+func includedPaths(main string) ([]string, error) {
+	patterns, err := includePatterns(main)
+	if err != nil || len(patterns) == 0 {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), seedProbeTimeout)
+	defer cancel()
+	ignored, err := gitCmd(ctx, "-C", main, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+		"--directory").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files --ignored: %w", err)
+	}
+	var out []string
+	for e := range strings.SplitSeq(string(ignored), "\x00") {
+		e = strings.TrimSuffix(e, "/")
+		matches := func(p string) bool { return includes(p, e) }
+		// a shared __pycache__ mixes two trees' bytecode; a listed parent already covers its children
+		if e != "" && !strings.Contains("/"+e+"/", "/__pycache__/") && slices.ContainsFunc(patterns, matches) &&
+			!slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(e, o+"/") }) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// includePatterns is main's includeFile lines, slash-trimmed, minus blanks and # comments; no file is none.
+func includePatterns(main string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(main, includeFile))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	var patterns []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if p := strings.Trim(strings.TrimSpace(line), "/"); p != "" && !strings.HasPrefix(p, "#") {
+			patterns = append(patterns, p)
+		}
+	}
+	return patterns, err
+}
+
+// includes reports whether entry is p, lies under p, or matches p as a path.Match glob.
+func includes(p, entry string) bool {
+	ok, _ := path.Match(p, entry)
+	return ok || entry == p || strings.HasPrefix(entry, p+"/")
 }
 
 func seedPath(main, dest, name string) error {
@@ -37,27 +110,30 @@ func seedPath(main, dest, name string) error {
 	if _, err := os.Lstat(target); !os.IsNotExist(err) {
 		return err
 	}
-	if ignored, err := seedIgnored(dest, name); err != nil || !ignored {
+	if ignored, err := seedIgnored(dest, name, info.IsDir()); err != nil || !ignored {
 		return err
 	}
-	if name == ".venv" {
-		if err := os.Symlink(source, target); err != nil {
-			return err
-		}
-		return excludeSymlink(dest, name)
+	if name == ".env" {
+		return copyEnvFile(source, target, info.Mode().Perm())
 	}
-	return copyEnvFile(source, target, info.Mode().Perm())
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	if err := os.Symlink(source, target); err != nil {
+		return err
+	}
+	return excludeSymlink(dest, name)
 }
 
 // seedProbeTimeout bounds the git check-ignore that gates seeding a path into a new worktree.
 const seedProbeTimeout = 10 * time.Second
 
 // seedIgnored reports whether name is git-ignored in dest; the dest branch's rules govern what may be seeded.
-func seedIgnored(dest, name string) (bool, error) {
+func seedIgnored(dest, name string, dir bool) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), seedProbeTimeout)
 	defer cancel()
 	probe := name
-	if name == ".venv" {
+	if dir {
 		// a `.venv/` rule only matches paths git treats as directories
 		probe += "/"
 	}
