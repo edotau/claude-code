@@ -427,7 +427,9 @@ const pytestNoTests = 5
 
 // noTestsCollected reports whether a pytest gate collected nothing: pytest's exit 5, or rtk's empty summary on a pass.
 func noTestsCollected(gate string, out []byte, err error) bool {
-	if !strings.Contains(gate, "pytest") {
+	// only a gate that ends in pytest: an exit 5 from a later step is that step's failure
+	steps := strings.Split(gate, "&&")
+	if !strings.Contains(steps[len(steps)-1], "pytest") {
 		return false
 	}
 	// runSteps wraps the step's error with its command
@@ -439,7 +441,8 @@ func noTestsCollected(gate string, out []byte, err error) bool {
 
 // changedPython reports whether dir's commits since base touch a .py file.
 func changedPython(ctx context.Context, dir, base string) (bool, error) {
-	out, err := runGit(ctx, dir, nil, "diff", "--name-only", "-z", base+"...HEAD")
+	// --no-renames: a .py renamed away still names its old path
+	out, err := runGit(ctx, dir, nil, "diff", "--name-only", "-z", "--no-renames", base+"...HEAD")
 	if err != nil {
 		return false, fmt.Errorf("git diff %s...HEAD: %w (%s)", base, err, gitErrorDetail(err))
 	}

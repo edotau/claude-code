@@ -63,14 +63,32 @@ func includedPaths(main string) ([]string, error) {
 	var out []string
 	for e := range strings.SplitSeq(string(ignored), "\x00") {
 		e = strings.TrimSuffix(e, "/")
-		matches := func(p string) bool { return includes(p, e) }
-		// a shared __pycache__ mixes two trees' bytecode; a listed parent already covers its children
-		if e != "" && !strings.Contains("/"+e+"/", "/__pycache__/") && slices.ContainsFunc(patterns, matches) &&
-			!slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(e, o+"/") }) {
-			out = append(out, e)
+		for _, m := range includedUnder(main, e, patterns) {
+			// a shared __pycache__ mixes two trees' bytecode; a listed parent already covers its children
+			if !strings.Contains("/"+m+"/", "/__pycache__/") &&
+				!slices.ContainsFunc(out, func(o string) bool { return m == o || strings.HasPrefix(m, o+"/") }) {
+				out = append(out, m)
+			}
 		}
 	}
 	return out, nil
+}
+
+// includedUnder is e when a pattern covers it, else each present literal pattern inside e (git collapses ignored dirs).
+func includedUnder(main, e string, patterns []string) []string {
+	if e == "" {
+		return nil
+	}
+	if slices.ContainsFunc(patterns, func(p string) bool { return includes(p, e) }) {
+		return []string{e}
+	}
+	var out []string
+	for _, p := range patterns {
+		if strings.HasPrefix(p, e+"/") && !strings.ContainsAny(p, `*?[\`) && paths.FileExists(filepath.Join(main, p)) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // includePatterns is main's includeFile lines, slash-trimmed, minus blanks and # comments; no file is none.

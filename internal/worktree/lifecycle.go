@@ -509,15 +509,17 @@ func cleanInspectReason(repo *Repo, dest, gitDir string, landed bool) (entry Ent
 	return entry, ""
 }
 
-// deleteFlag is -D for a patch-merged branch or a landed one HEAD holds, else -d, which refuses an unmerged branch.
+// deleteFlag is -D for a patch-merged branch or a landed one HEAD holds, "" (keep) for other landed ones, else -d.
 func deleteFlag(main string, entry Entry, branch string) string {
 	if entry.patchMerged {
 		return "-D"
 	}
 	if isLanded(main, branch) {
+		// -d consults an upstream, not HEAD, and could drop the only committed copy of the landed diff
 		if in, err := landedInHead(main, branch); err == nil && in {
 			return "-D"
 		}
+		return ""
 	}
 	return "-d"
 }
@@ -536,7 +538,8 @@ func removeMerged(repo *Repo, name, dest string, entry Entry, result CleanResult
 	if err := os.Remove(laneInbox); err != nil && !os.IsNotExist(err) {
 		fmt.Fprintf(log, "worktree-clean: warning: notice inbox: %v\n", err)
 	}
-	if result.Branch != "" && gitCmd(ctx, "-C", repo.Main, "branch", deleteFlag(repo.Main, entry, result.Branch), result.Branch).Run() == nil {
+	if del := deleteFlag(repo.Main, entry, result.Branch); result.Branch != "" && del != "" &&
+		gitCmd(ctx, "-C", repo.Main, "branch", del, result.Branch).Run() == nil {
 		result.BranchDeleted = true
 	}
 	closing.BranchDeleted = result.BranchDeleted

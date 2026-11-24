@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -112,25 +113,133 @@ func promoteLocked(ctx context.Context, repo *Repo, plan *MergePlan) (*MergeResu
 	if err != nil {
 		return res, err
 	}
-	// HEAD is the pinned target and no landed path is dirty, so the lane's net diff applies exactly
-	patch, err := runGit(ctx, repo.Main, nil, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
-		"--no-textconv", freshTarget, freshSource, "--")
-	if err != nil {
-		return nil, fmt.Errorf("git diff %s %s: %w (%s)", ShortOID(freshTarget), ShortOID(freshSource), err, gitErrorDetail(err))
-	}
-	if err := ctx.Err(); err != nil {
-		// never start the apply once canceled — repo.Main stays untouched
+	if err := landDiff(ctx, repo.Main, plan, freshTarget, freshSource); err != nil {
 		return nil, err
 	}
-	if len(patch) > 0 {
-		// git apply is all-or-nothing: a refused patch leaves every live file as it was
-		apply := gitCmd(ctx, "-C", repo.Main, "apply", "--whitespace=nowarn", "-")
-		apply.Stdin = bytes.NewReader(patch)
-		if out, err := apply.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("%w: git apply: %v (%s)", ErrLandRefused, err, strings.TrimSpace(string(out)))
+	return &MergeResult{Phase: "land", BeforeOID: freshTarget, AfterOID: freshSource}, nil
+}
+
+// landDiff applies from..to to main's working tree only (HEAD is from); a failed write is rolled back to from.
+func landDiff(ctx context.Context, main string, plan *MergePlan, from, to string) error {
+	if err := landable(ctx, main, from, to); err != nil {
+		return err
+	}
+	patch, err := runGit(ctx, main, nil, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+		"--no-textconv", from, to, "--")
+	if err != nil || len(patch) == 0 {
+		return wrapGit("git diff", err)
+	}
+	names, err := targetTouchedPaths(ctx, main, from+".."+to)
+	if err != nil {
+		return err
+	}
+	existed := presentPaths(main, names)
+	// narrow the window since the state checks: an edit now must refuse, not be absorbed by a contextual apply
+	if issue, err := checkTargetState(ctx, main, plan.MainGitDir, from+".."+to); err != nil || issue != nil {
+		return cmp.Or(err, fmt.Errorf("%w: %s: %v", ErrLandRefused, issueCode(issue), issueDetail(issue)))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// once writing starts it finishes or rolls back; a cancel mid-write would leave it half done
+	apply := gitCmd(context.WithoutCancel(ctx), "-C", main, "apply", "--whitespace=nowarn", "-")
+	apply.Stdin = bytes.NewReader(patch)
+	out, err := apply.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if rbErr := rollbackLand(main, from, names, existed); rbErr != nil {
+		return fmt.Errorf("git apply: %v (%s); rollback FAILED, live tree may be partly changed: %w",
+			err, strings.TrimSpace(string(out)), rbErr)
+	}
+	return fmt.Errorf("%w: git apply: %v (%s)", ErrLandRefused, err, strings.TrimSpace(string(out)))
+}
+
+// presentPaths records which repo-relative names exist under main (a symlink counts as itself).
+func presentPaths(main string, names []string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range names {
+		_, err := os.Lstat(filepath.Join(main, n))
+		out[n] = err == nil
+	}
+	return out
+}
+
+// wrapGit names a failed git step; nil stays nil.
+func wrapGit(step string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w (%s)", step, err, gitErrorDetail(err))
+}
+
+func issueCode(i *Issue) string {
+	if i == nil {
+		return ""
+	}
+	return i.Code
+}
+
+func issueDetail(i *Issue) string {
+	if i == nil {
+		return ""
+	}
+	return i.Detail
+}
+
+// landable refuses, before any write, gitlinks and mode changes core.fileMode=false hides: neither lands unstaged.
+func landable(ctx context.Context, main, from, to string) error {
+	raw, err := runGit(ctx, main, nil, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", from, to, "--")
+	if err != nil {
+		return wrapGit("git diff --raw", err)
+	}
+	modeOff := false
+	if v, err := runGit(ctx, main, nil, "config", "--type=bool", "core.fileMode"); err == nil {
+		modeOff = strings.TrimSpace(string(v)) == "false"
+	}
+	fields := strings.Split(string(raw), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		// header ":<old mode> <new mode> <old oid> <new oid> <status>", then the path
+		h := strings.Fields(strings.TrimPrefix(fields[i], ":"))
+		if len(h) < 5 {
+			continue
+		}
+		switch {
+		case h[0] == "160000" || h[1] == "160000":
+			return fmt.Errorf("%w: %s is a submodule change, which cannot land uncommitted", ErrLandRefused, fields[i+1])
+		case modeOff && h[4] == "M" && h[0] != h[1]:
+			return fmt.Errorf("%w: %s changes mode and core.fileMode=false would hide it", ErrLandRefused, fields[i+1])
 		}
 	}
-	return &MergeResult{Phase: "land", BeforeOID: freshTarget, AfterOID: freshSource}, nil
+	return nil
+}
+
+// rollbackLand puts every landed path back as it was: from's content where from has it, else absent if it was.
+func rollbackLand(main, from string, names []string, existed map[string]bool) error {
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	tracked, err := runGit(ctx, main, nil, append([]string{"ls-tree", "-r", "-z", "--name-only", from, "--"}, names...)...)
+	if err != nil {
+		return wrapGit("git ls-tree", err)
+	}
+	inFrom := nameSet(strings.Split(string(tracked), "\x00"))
+	var restore []string
+	var errs []error
+	for _, n := range names {
+		switch {
+		case inFrom[n]:
+			restore = append(restore, n)
+		case !existed[n]:
+			if err := os.Remove(filepath.Join(main, n)); err != nil && !os.IsNotExist(err) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if len(restore) > 0 {
+		_, err := runGit(ctx, main, nil, append([]string{"restore", "--source=" + from, "--worktree", "--"}, restore...)...)
+		errs = append(errs, wrapGit("git restore", err))
+	}
+	return errors.Join(errs...)
 }
 
 // promoteStateChecks requires the pinned target, no overlapping target edits, and a clean source worktree.
