@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/paths"
-	"github.com/edotau/claude-code/internal/plans"
 	"github.com/edotau/claude-code/internal/textutil"
 )
 
@@ -61,14 +61,14 @@ func TestPromoteFastForwardSkipsSimulation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("promote: %v", err)
 	}
-	if result.AfterOID != integrated.AfterOID || headOf(main) != integrated.AfterOID {
-		t.Fatalf("promotion = %+v, HEAD = %s, want %s", result, headOf(main), integrated.AfterOID)
+	if data, _ := os.ReadFile(filepath.Join(main, "g.txt")); result.AfterOID != integrated.AfterOID || headOf(main) == integrated.AfterOID || string(data) != "feature\n" {
+		t.Fatalf("land = %+v, HEAD = %s, g.txt %q: want g.txt landed uncommitted, HEAD unmoved", result, headOf(main), data)
 	}
 	data, err := os.ReadFile(trace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireContains(t, "promotion trace", string(data), "merge-base --is-ancestor", "merge --ff-only")
+	requireContains(t, "promotion trace", string(data), "merge-base --is-ancestor", "apply")
 	if strings.Contains(string(data), "merge-tree") {
 		t.Fatalf("proven fast-forward unnecessarily simulated a merge:\n%s", data)
 	}
@@ -227,11 +227,16 @@ func TestIntegrateAndPromoteToleratePostResolutionResidue(t *testing.T) {
 	if _, err := integrateTarget(ctx, plan); err != nil {
 		t.Fatalf("integrateTarget refused residue: %v", err)
 	}
-	if _, err := promote(ctx, repo, plan); err != nil {
-		t.Fatalf("promote refused residue: %v", err)
-	}
-	if headOf(main) != headOf(wt) {
-		t.Fatalf("main = %s, want promoted to %s", headOf(main), headOf(wt))
+	before := headOf(main)
+	_, err = promote(ctx, repo, plan)
+	requireLandedOn(t, main, "g.txt", before, err)
+}
+
+// requireLandedOn fails unless the land succeeded with file present in main and main HEAD still at before.
+func requireLandedOn(t *testing.T, main, file, before string, err error) {
+	t.Helper()
+	if err != nil || !paths.FileExists(filepath.Join(main, file)) || headOf(main) != before {
+		t.Fatalf("land = %v, main = %s: want %s landed uncommitted on an unmoved %s", err, headOf(main), file, before)
 	}
 }
 
@@ -261,12 +266,10 @@ func TestMergeDirtyTargetOverlap(t *testing.T) {
 			if err != nil || outcome == nil || outcome.Blocked != overlap {
 				t.Fatalf("Merge = %+v, %v; want blocked=%v", outcome, err, overlap)
 			}
-			wantHead := headOf(wt)
 			if overlap {
 				assertDirtyTargetIssue(t, plan, "a.txt")
-				wantHead = before
 			}
-			assertTargetEditIntact(t, main, wantHead)
+			assertTargetEditIntact(t, main, before)
 		})
 	}
 }
@@ -381,11 +384,11 @@ func TestAfterPromoteCleanClosesLedgerOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcome.Clean == nil || !outcome.Clean.Removed || !outcome.Clean.BranchDeleted {
-		t.Fatalf("clean = %+v, want worktree and branch removed", outcome.Clean)
+	if outcome.Clean == nil || !outcome.Clean.Removed || outcome.Clean.BranchDeleted {
+		t.Fatalf("clean = %+v, want the worktree removed and its landed branch kept", outcome.Clean)
 	}
 	text := ledgerFile(t, main, "feature")
-	requireContains(t, "closed ledger", text, "- Via: merge\n", "- Merge: "+wantHead+"\n", "- Branch: deleted\n")
+	requireContains(t, "closed ledger", text, "- Via: merge\n", "- Merge: "+wantHead+"\n")
 	if strings.Count(text, "closed via merge") != 1 || strings.Contains(text, "removed via") {
 		t.Fatalf("merge and cleanup must close the ledger exactly once:\n%s", text)
 	}
@@ -446,8 +449,8 @@ func laneRequest(name string, out io.Writer) MergeRequest {
 		ShowPlan: func(*MergePlan) {}, ShowResolved: func(*MergeResult) {}}
 }
 
-// The gate sees trunk's file only on the rebased tree; the trailer ticks; lane b hears of the shared file.
-func TestLaneMergeRebasesGatesTicksAndNotifies(t *testing.T) {
+// The gate sees trunk's file; the diff lands uncommitted on an unmoved trunk, lane b hears; clean waits for the commit.
+func TestLaneMergeRebasesGatesLandsAndNotifies(t *testing.T) {
 	repo, main, wt := laneMergeFixture(t)
 	b, err := Create(repo, "b", CreateOptions{Session: "session-b", Log: io.Discard})
 	if err != nil {
@@ -457,37 +460,86 @@ func TestLaneMergeRebasesGatesTicksAndNotifies(t *testing.T) {
 	mergeFixtureWrite(t, b, "f.txt", "B\n", "feat: b")
 	mergeFixtureWrite(t, main, "trunk.txt", "trunk\n", "trunk moves")
 	trunk := headOf(main)
-	home := plans.Home(main)
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	plan := filepath.Join(home, "2026-11-18-probe.md")
-	if err := os.WriteFile(plan, []byte("- [ ] 1.1 Probe owns: f.txt\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	var out bytes.Buffer
 	req := laneRequest("a", &out)
 	req.NoVerify, req.Verify = false, "test -f trunk.txt"
-	req.AfterPromote = func(ctx context.Context, rng string) error {
-		return plans.TickRange(ctx, main, "a", rng, "", nil, false, &out)
-	}
 	outcome, err := Merge(t.Context(), repo, req)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	requireContains(t, "output", out.String(), "rebased:", "verify: passed (flag)", "promoted:")
-	parent, err := runGit(t.Context(), main, nil, "rev-parse", "HEAD~1")
-	if err != nil || strings.TrimSpace(string(parent)) != trunk || outcome.Clean == nil || !outcome.Clean.Removed {
-		t.Fatalf("want the lane commit fast-forwarded on top of trunk and the lane removed: %s %v %+v", parent, err, outcome.Clean)
-	}
-	if data, err := os.ReadFile(plan); err != nil || !strings.Contains(string(data), "[x] 1.1") {
-		t.Fatalf("plan: %s, %v", data, err)
+	requireContains(t, "output", out.String(), "rebased:", "verify: passed (flag)",
+		"landed a: 1 files uncommitted in "+main+"; branch worktree-a kept", "plans: not ticked", "Task: 2026-11-18-probe 1.1")
+	// " M" is modified in the working tree only: uncommitted and unstaged
+	if st, err := runGit(t.Context(), main, nil, "status", "--porcelain"); string(st) != " M f.txt\n" || headOf(main) != trunk {
+		t.Fatalf("want f.txt landed unstaged on an unmoved trunk: %q %v, HEAD %s", st, err, headOf(main))
 	}
 	notices, err := DrainErr("session-b")
 	if err != nil || len(notices) != 1 {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
-	requireContains(t, "notice", notices[0].Text, "main moved to "+ShortOID(headOf(main)), "lane a merged", "overlaps yours in f.txt")
+	requireContains(t, "notice", notices[0].Text, "lane a landed uncommitted on main", "overlaps yours in f.txt")
+	requireLandedBranchCleans(t, repo, main, outcome.Clean)
+}
+
+// requireLandedBranchCleans: the land kept lane a's branch, and clean keeps it until the owner commits the land.
+func requireLandedBranchCleans(t *testing.T, repo *Repo, main string, landed *CleanResult) {
+	t.Helper()
+	if landed == nil || !landed.Removed || landed.BranchDeleted || !branchExists(main, "worktree-a") {
+		t.Fatalf("want the lane dir removed and its branch kept: %+v", landed)
+	}
+	if r, err := Clean(repo, "a", false); err != nil || r.Removed {
+		t.Fatalf("clean before the owner commits = %+v %v, want a refusal", r, err)
+	}
+	mergeFixtureRun(t, main, "commit", "-qam", "owner commits the land")
+	if r, err := Clean(repo, "a", false); err != nil || !r.BranchDeleted || branchExists(main, "worktree-a") {
+		t.Fatalf("clean after the commit = %+v %v, want the kept branch deleted", r, err)
+	}
+}
+
+// A path git apply cannot write (an ignored live file the lane adds) refuses: live tree byte-identical, lane kept.
+func TestLaneMergeLandRefusedLeavesLiveTree(t *testing.T) {
+	repo, main, wt := laneMergeFixture(t)
+	mergeFixtureWrite(t, main, ".gitignore", "gen.txt\n", "ignore gen")
+	if err := os.WriteFile(filepath.Join(main, "gen.txt"), []byte("live\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "gen.txt"), []byte("lane\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mergeFixtureRun(t, wt, "add", "-f", "gen.txt")
+	mergeFixtureRun(t, wt, "commit", "-qm", "lane adds gen")
+	mergeFixtureWrite(t, wt, "f.txt", "lane\n", "lane edits f")
+	before, head := liveSnapshot(t, main), headOf(main)
+	_, err := Merge(t.Context(), repo, laneRequest("a", io.Discard))
+	if !errors.Is(err, ErrLandRefused) {
+		t.Fatalf("err = %v, want ErrLandRefused", err)
+	}
+	if after := liveSnapshot(t, main); after != before || headOf(main) != head || !paths.IsDir(wt) {
+		t.Fatalf("live tree changed or lane gone:\n%s\n---\n%s", before, after)
+	}
+}
+
+// liveSnapshot is every file under dir but .git, with its bytes, for a byte-identical before/after check.
+func liveSnapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() {
+			data, err := os.ReadFile(p)
+			fmt.Fprintf(&b, "%s %q %v\n", p, data, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // A pytest gate that collects nothing (exit 5) fails a lane that changed a .py file, and trunk does not move.
@@ -546,7 +598,7 @@ func TestLaneMergeDryRunPreservesEveryRef(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) || headOf(wt) == headOf(main) {
 		t.Fatalf("refs changed: %s -> %s (%v)", before, after, err)
 	}
-	requireContains(t, "preview", out.String(), "would: rebase", "fast-forward main only", "remove the lane", "changed files: f.txt")
+	requireContains(t, "preview", out.String(), "would: rebase", "land the diff uncommitted", "remove the lane, keep its branch", "changed files: f.txt")
 }
 
 func TestLaneMergeDirtyOverlapRefusesBeforeRebase(t *testing.T) {
@@ -609,7 +661,7 @@ func TestLaneMergeNonOverlappingNotice(t *testing.T) {
 	if err != nil || len(notices) != 1 {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
-	requireContains(t, "notice", notices[0].Text, "main moved to", "lane a merged")
+	requireContains(t, "notice", notices[0].Text, "landed uncommitted on main", "lane a landed")
 	if strings.Contains(notices[0].Text, "overlap") || strings.Contains(notices[0].Text, "\n") {
 		t.Fatal("want one-line trunk moved notice")
 	}
@@ -684,7 +736,7 @@ func TestLaneMergeCLILanesOwnInboxAndKeptLaneHears(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept, err := DrainFor("", func() string { return lane["b"] })
-	if err != nil || len(kept) != 1 || !strings.Contains(kept[0].Text, "lane c merged") {
+	if err != nil || len(kept) != 1 || !strings.Contains(kept[0].Text, "lane c landed") {
 		t.Fatalf("kept lane b: want a notice for c's merge, got %+v %v", kept, err)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/edotau/claude-code/internal/hooks/docs"
 	"github.com/edotau/claude-code/internal/paths"
 	"github.com/edotau/claude-code/internal/plans"
 	"github.com/edotau/claude-code/internal/textutil"
@@ -24,12 +23,12 @@ import (
 var worktreePage = helptext.Page{
 	Usage: "claude-code worktree <command> [flags] [<name>]",
 	About: "Linked worktrees of the current repo under ~/worktrees/<repo>/: create one\n" +
-		"per lane, then rebase it onto main, verify it and fast-forward main.",
+		"per lane, then rebase it onto main, verify it and land it uncommitted.",
 	Commands: [][2]string{
 		{"list", "every worktree with status, reopen and cleanup commands"},
 		{"create", "new worktree on branch worktree-<name> (--branch)"},
-		{"merge", "verified fast-forward merge; --dry-run previews, --resume"},
-		{"clean", "remove one merged worktree (--force, --dry-run)"},
+		{"merge", "verified land as uncommitted changes; --dry-run, --resume"},
+		{"clean", "remove a merged worktree or a landed branch (--force)"},
 		{"clean-all", "remove every eligible worktree (--dry-run|--yes)"},
 		{"base", "pin the status line's diff base to <ref>, or --clear"},
 		{"gate", "print (or --run) the verify gate for --dir (--scope, --lint-check)"},
@@ -312,12 +311,12 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 // cmdWorktreeMerge previews (--dry-run) or applies Preflight's two-phase merge under one worktree lease.
 func cmdWorktreeMerge(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree merge", helptext.Page{Usage: "claude-code worktree merge [flags] <name>\nclaude-code worktree merge --resume [flags] <name>",
-		About: "Rebase <name> onto main, verify, fast-forward, tick plans, notify lanes.", Hint: worktreeVerifyNote})
+		About: "Rebase <name> onto main, verify, land uncommitted, notify lanes.", Hint: worktreeVerifyNote})
 	dryRun := fs.Bool("dry-run", false, "preview the plan and predicted conflicts without merging")
 	target := fs.String("target", "", "require this main branch (default: current branch)")
-	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful promote")
-	verify := fs.String("verify", "", "run this worktree gate after integration; failure blocks promotion")
-	noVerify := fs.Bool("no-verify", false, "promote without any verification gate — the only way to skip one")
+	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful land")
+	verify := fs.String("verify", "", "run this worktree gate after integration; failure blocks the land")
+	noVerify := fs.Bool("no-verify", false, "land without any verification gate — the only way to skip one")
 	fullVerify := fs.Bool("full-verify", false, "run the full Makefile gate instead of the scoped one")
 	resolveAgent := fs.String("resolve-agent", "", "resolve a conflict in the lane with a tools-capable agent")
 	resume := fs.Bool("resume", false, "resume --resolve-agent for <name> without restarting the agent")
@@ -340,11 +339,6 @@ func cmdWorktreeMerge(repo *worktree.Repo, args []string) int {
 		Name: name, Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
 		Resume: *resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify,
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printMergePlan, ShowResolved: printResolved,
-		AfterPromote: func(ctx context.Context, rng string) error {
-			before, after, _ := strings.Cut(rng, "..")
-			docs.BenchLanded(ctx, repo.Main, before, after, os.Getenv(paths.SessionIDEnv)) // a fast-forward fires no commit hook
-			return plans.TickRange(ctx, repo.Main, name, rng, "", plans.MirrorDests(), false, os.Stdout)
-		},
 	}
 	if *dryRun {
 		return mergeDryRun(ctx, repo, req)
@@ -382,12 +376,14 @@ func mergeLocked(ctx context.Context, repo *worktree.Repo, req worktree.MergeReq
 	out, err := worktree.Merge(ctx, repo, req)
 	if err != nil {
 		helptext.Fail("worktree merge: %v", err)
-		if errors.Is(err, worktree.ErrRebaseConflict) {
-			return 3 // the rebase was aborted; resolve in the lane and re-run
+		if errors.Is(err, worktree.ErrRebaseConflict) || errors.Is(err, worktree.ErrLandRefused) {
+			return 3 // aborted rebase, or a land that changed nothing live: fix it and re-run
 		}
 		return 1
 	}
 	switch {
+	case out.Dirty:
+		return 3 // a landed path is dirty in the live tree: already printed, nothing changed
 	case out.Blocked:
 		return 1 // blocked, and not eligible for --resolve-agent: already printed
 	case out.Clean == nil:
@@ -432,7 +428,7 @@ func oidSuffix(oid string) string {
 
 func cmdWorktreeClean(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree clean", helptext.Page{Usage: "claude-code worktree clean [flags] <name>",
-		About: "Remove a merged worktree and its branch; --force discards unmerged work."})
+		About: "Remove a merged worktree, or a landed branch HEAD holds; --force discards work."})
 	dryRun := fs.Bool("dry-run", false, "preview the recheck without removing anything")
 	force := fs.Bool("force", false, "discard uncommitted and unmerged work")
 	if code, done := helptext.Parse(fs, args); done {

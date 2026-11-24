@@ -105,7 +105,7 @@ func laneDone(j laneJob, base string) {
 	}
 }
 
-// laneMerged tells the session the lane landed: the promoted range, ticked tasks and whether the lane is gone.
+// laneMerged tells the session the lane landed uncommitted: the landed line, its Task trailers, whether it is gone.
 func laneMerged(j laneJob, base, out string) {
 	laneDone(j, base)
 	if j.session == "" {
@@ -113,7 +113,7 @@ func laneMerged(j laneJob, base, out string) {
 	}
 	var keep []string
 	for line := range strings.Lines(out) {
-		if l := strings.TrimSpace(line); strings.HasPrefix(l, "promoted:") || strings.Contains(strings.ToLower(l), "ticked") {
+		if l := strings.TrimSpace(line); strings.HasPrefix(l, "landed ") || strings.HasPrefix(l, "Task: ") {
 			keep = append(keep, strings.Join(strings.Fields(l), " "))
 		}
 	}
@@ -128,6 +128,10 @@ func laneFailed(j laneJob, repo *worktree.Repo, code int, out, logPath string) {
 	merge := laneMergeCmd(j.lane)
 	q := worktree.QueuedLane{Repo: repo.Main, Task: j.task}
 	switch m := conflictFiles.FindStringSubmatch(out); {
+	case strings.Contains(out, "dirty-target") || strings.Contains(out, "land refused"):
+		// the land changed nothing: a live edit (owner or peer) or file holds a landed path
+		q.Reason, q.Detail = "land refused, live tree unchanged", capText(lastLine(out))
+		q.Next = "commit or move that live edit in " + repo.Main + ", then " + merge
 	case code == 3 || m != nil && strings.Contains(out, "resolv"):
 		q.Reason, q.Next = "conflict unresolved", "resolve it in "+j.lane+", then "+merge+" (or --resume)"
 		if m != nil {

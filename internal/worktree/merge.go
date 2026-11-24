@@ -20,6 +20,9 @@ import (
 // ErrRebaseConflict marks a rebase that conflicted and was aborted, leaving the lane as it was.
 var ErrRebaseConflict = errors.New("rebase conflict")
 
+// ErrLandRefused marks a land that changed nothing in the live tree: a landed path was dirty, or the apply failed.
+var ErrLandRefused = errors.New("land refused")
+
 // MergeResult reports one terminal transition ("integrate" or "promote"); ResumeHint is set when the caller must retry.
 type MergeResult struct {
 	Phase      string
@@ -109,16 +112,25 @@ func promoteLocked(ctx context.Context, repo *Repo, plan *MergePlan) (*MergeResu
 	if err != nil {
 		return res, err
 	}
-	// promoteFreshHeads proved ancestry, so the ff-only merge below cannot conflict: no re-simulation.
+	// HEAD is the pinned target and no landed path is dirty, so the lane's net diff applies exactly
+	patch, err := runGit(ctx, repo.Main, nil, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+		"--no-textconv", freshTarget, freshSource, "--")
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s %s: %w (%s)", ShortOID(freshTarget), ShortOID(freshSource), err, gitErrorDetail(err))
+	}
 	if err := ctx.Err(); err != nil {
-		// never start the ff-only update once canceled — repo.Main stays untouched
+		// never start the apply once canceled — repo.Main stays untouched
 		return nil, err
 	}
-	out, err := runGit(ctx, repo.Main, nil, "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", freshSource)
-	if err != nil {
-		return nil, fmt.Errorf("git merge --ff-only: %w (%s)", err, firstNonEmpty(gitErrorDetail(err), string(out)))
+	if len(patch) > 0 {
+		// git apply is all-or-nothing: a refused patch leaves every live file as it was
+		apply := gitCmd(ctx, "-C", repo.Main, "apply", "--whitespace=nowarn", "-")
+		apply.Stdin = bytes.NewReader(patch)
+		if out, err := apply.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%w: git apply: %v (%s)", ErrLandRefused, err, strings.TrimSpace(string(out)))
+		}
 	}
-	return &MergeResult{Phase: "promote", BeforeOID: freshTarget, AfterOID: freshSource}, nil
+	return &MergeResult{Phase: "land", BeforeOID: freshTarget, AfterOID: freshSource}, nil
 }
 
 // promoteStateChecks requires the pinned target, no overlapping target edits, and a clean source worktree.
@@ -132,6 +144,8 @@ func promoteStateChecks(ctx context.Context, repo *Repo, plan *MergePlan) error 
 	}
 	if issue, err := checkTargetState(ctx, repo.Main, plan.MainGitDir, plan.TargetOID+".."+plan.IntegratedOID); err != nil {
 		return err
+	} else if issue != nil && issue.Code == issueDirtyTarget {
+		return fmt.Errorf("%w: %s: %v", ErrLandRefused, issue.Code, issue.Detail)
 	} else if issue != nil {
 		return fmt.Errorf("promote: %s: %v", issue.Code, issue.Detail)
 	}
@@ -190,13 +204,12 @@ type MergeRequest struct {
 	Out, Err                              io.Writer
 	ShowPlan                              func(*MergePlan)
 	ShowResolved                          func(*MergeResult)
-	AfterPromote                          func(ctx context.Context, commitRange string) error
 }
 
-// mergeOutcome is a finished merge: Blocked means the plan was refused (already shown); Clean is nil when NoClean.
+// mergeOutcome is a finished merge: Blocked = plan refused (shown), Dirty = by a dirty live path; Clean nil = NoClean.
 type mergeOutcome struct {
-	Blocked bool
-	Clean   *CleanResult
+	Blocked, Dirty bool
+	Clean          *CleanResult
 }
 
 // ShortOID is the 8-char form of an object id used in progress lines.
@@ -207,11 +220,13 @@ func ShortOID(oid string) string {
 	return oid
 }
 
-// Merge runs the lifecycle under the caller's lease: plan or resume, gate, rebase, verify, promote, notify, clean.
+// Merge runs the lifecycle under the caller's lease: plan or resume, gate, rebase, verify, land, notify, clean.
 func Merge(ctx context.Context, repo *Repo, req MergeRequest) (*mergeOutcome, error) {
 	defer BeginScanMemo()()
-	var plan *MergePlan
+	var plan, shown *MergePlan
 	var err error
+	show := req.ShowPlan
+	req.ShowPlan = func(p *MergePlan) { shown = p; show(p) }
 	if req.Resume {
 		plan, err = resumeMerge(ctx, repo, req)
 	} else {
@@ -221,7 +236,8 @@ func Merge(ctx context.Context, repo *Repo, req MergeRequest) (*mergeOutcome, er
 		return nil, err
 	}
 	if plan == nil {
-		return &mergeOutcome{Blocked: true}, nil
+		dirty := shown != nil && slices.ContainsFunc(shown.Issues, func(i Issue) bool { return i.Code == issueDirtyTarget })
+		return &mergeOutcome{Blocked: true, Dirty: dirty}, nil
 	}
 	if !req.NoVerify {
 		// a lane made before its venv or data existed gates against PATH's tools and no assets
@@ -254,14 +270,17 @@ func applyMerge(ctx context.Context, repo *Repo, plan *MergePlan, req MergeReque
 		return nil, err
 	}
 
-	promoted, err := promote(ctx, repo, plan)
+	landed, err := promote(ctx, repo, plan)
 	if err != nil {
-		if promoted != nil && promoted.ResumeHint != "" {
-			fmt.Fprintln(req.Err, "  retry:", promoted.ResumeHint)
+		if landed != nil && landed.ResumeHint != "" {
+			fmt.Fprintln(req.Err, "  retry:", landed.ResumeHint)
 		}
-		return nil, fmt.Errorf("promote: %w", err)
+		if errors.Is(err, ErrLandRefused) {
+			fmt.Fprintf(req.Err, "live tree unchanged; lane kept at %s\n", plan.WorktreePath)
+		}
+		return nil, fmt.Errorf("land: %w", err)
 	}
-	return afterPromote(ctx, repo, plan, req, promoted, integrated)
+	return afterPromote(ctx, repo, plan, req, landed, integrated)
 }
 
 // scopeGate narrows a Makefile test gate to the changed Go packages unless FullVerify or the whole suite is due.
@@ -281,14 +300,17 @@ func scopeGate(ctx context.Context, plan *MergePlan, req MergeRequest, gate, gat
 		scopedGateSource, nChanged, len(pkgs)-nChanged), nil
 }
 
-// afterPromote reports the promotion, ticks the plan, then cleans unless NoClean; clean closes the ledger once.
+// afterPromote reports the land, marks the kept branch, then cleans unless NoClean; clean closes the ledger once.
 func afterPromote(ctx context.Context, repo *Repo, plan *MergePlan, req MergeRequest, promoted, integrated *MergeResult) (*mergeOutcome, error) {
-	fmt.Fprintf(req.Out, "promoted:   %s -> %s on %s\n", ShortOID(promoted.BeforeOID), ShortOID(promoted.AfterOID), plan.TargetRef)
-	if req.AfterPromote != nil {
-		if err := req.AfterPromote(ctx, promoted.BeforeOID+".."+promoted.AfterOID); err != nil {
-			fmt.Fprintf(req.Err, "worktree merge: warning: plan tick: %v\n", err)
-		}
+	branch, err := currentWorktreeBranch(plan.WorktreePath)
+	if err == nil && branch != "" {
+		// worktree clean finds the kept branch by this mark once the dir is gone
+		err = setBranchConfig(repo.Main, branch, landedKey, req.Name)
 	}
+	if err != nil {
+		fmt.Fprintf(req.Err, "worktree merge: warning: kept branch not marked, delete it by hand later: %v\n", err)
+	}
+	reportLanded(ctx, repo.Main, req, promoted, branch)
 	if err := bench.ApplyPending(repo.Main, req.Name); err != nil {
 		fmt.Fprintf(req.Err, "worktree merge: warning: bench pending: %v\n", err)
 	}
@@ -296,6 +318,7 @@ func afterPromote(ctx context.Context, repo *Repo, plan *MergePlan, req MergeReq
 	if err := Dequeue(plan.WorktreePath); err != nil {
 		fmt.Fprintf(req.Err, "worktree merge: warning: merge queue: %v\n", err)
 	}
+	// the lane's commit is exactly HEAD plus the landed diff, so the audit snapshots it
 	if line := StartAudit(repo.Main, promoted.AfterOID); line != "" {
 		fmt.Fprintln(req.Out, line)
 	}
@@ -306,13 +329,36 @@ func afterPromote(ctx context.Context, repo *Repo, plan *MergePlan, req MergeReq
 	closing := LedgerClose{Via: "merge", MergeSHA: promoted.AfterOID, Head: integrated.AfterOID}
 	result, err := cleanAtWith(repo, req.Name, plan.WorktreePath, false, req.Err, closing)
 	if !result.Removed {
-		// refused or failed: the merge still landed
+		// refused or failed: the diff still landed
 		warnLedger(req.Err, CloseLedger(repo.Main, req.Name, closing))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("clean: %w", err)
 	}
 	return &mergeOutcome{Clean: &result}, nil
+}
+
+// reportLanded prints the landed line, the diff stat and the lane's Task trailers, which tick only on commit.
+func reportLanded(ctx context.Context, main string, req MergeRequest, landed *MergeResult, branch string) {
+	rng := landed.BeforeOID + ".." + landed.AfterOID
+	names, err := targetTouchedPaths(ctx, main, rng)
+	if err != nil {
+		fmt.Fprintf(req.Err, "worktree merge: warning: landed files: %v\n", err)
+	}
+	fmt.Fprintf(req.Out, "landed %s: %d files uncommitted in %s; branch %s kept\n", req.Name, len(names), main, branch)
+	if stat, err := runGit(ctx, main, nil, "diff", "--stat", "--no-renames", landed.BeforeOID, landed.AfterOID, "--"); err == nil {
+		_, _ = req.Out.Write(stat)
+	}
+	fmt.Fprintln(req.Out, "plans: not ticked at land; they tick when you commit with the Task: trailers, or plan task <id> --done")
+	out, err := runGit(ctx, main, nil, "log", "--format=%(trailers:key=Task,valueonly)", rng, "--")
+	if err != nil {
+		return
+	}
+	for t := range strings.SplitSeq(string(out), "\n") {
+		if t = strings.TrimSpace(t); t != "" {
+			fmt.Fprintf(req.Out, "  Task: %s\n", t)
+		}
+	}
 }
 
 // warnLedger reports a failed ledger close as a warning; the merge itself already landed.
@@ -322,10 +368,10 @@ func warnLedger(errOut io.Writer, err error) {
 	}
 }
 
-// runGate runs the verify gate (or announces its absence); a failure leaves the worktree on disk and blocks promotion.
+// runGate runs the verify gate (or announces its absence); a failure leaves the worktree on disk and blocks the land.
 func runGate(ctx context.Context, plan *MergePlan, req MergeRequest, gate, gateSource string) error {
 	if gate == "" {
-		fmt.Fprintln(req.Out, "verify: skipped (--no-verify) — promoting unverified")
+		fmt.Fprintln(req.Out, "verify: skipped (--no-verify) — landing unverified")
 		return nil
 	}
 	steps := gateSteps(gate, gateSource)
@@ -340,7 +386,7 @@ func runGate(ctx context.Context, plan *MergePlan, req MergeRequest, gate, gateS
 	}
 	if err != nil {
 		fmt.Fprintf(req.Err, "worktree left on disk at %s for inspection\n", plan.WorktreePath)
-		return fmt.Errorf("verify failed, not promoting: %w", err)
+		return fmt.Errorf("verify failed, not landing: %w", err)
 	}
 	fmt.Fprintf(req.Out, "verify: passed (%s)\n", gateSource)
 	return nil
@@ -501,20 +547,21 @@ func acquire(wait time.Duration, fn func() error) error {
 
 // previewMerge prints what the apply would do, in order, and the lane's divergence; it changes nothing.
 func previewMerge(ctx context.Context, repo *Repo, plan *MergePlan, req MergeRequest) error {
-	verify := "skip (--no-verify), promote marked unverified"
+	verify := "skip (--no-verify), land marked unverified"
 	if gate, source, err := chooseVerifyGate(plan.WorktreePath, req.Verify, req.NoVerify); err != nil {
 		verify = "refuse: " + err.Error()
 	} else if gate != "" {
 		verify = gate + " (" + source + ", scoped to changed Go packages unless --full-verify)"
 	}
-	clean := "remove the lane and its branch"
+	clean := "remove the lane, keep its branch"
 	if req.NoClean {
 		clean = "keep the lane (--no-clean)"
 	}
 	fmt.Fprintf(req.Out, "would: rebase %s onto %s inside the lane; a conflict aborts it, lane unchanged (exit 3)\n",
 		plan.WorktreePath, plan.TargetRef)
 	fmt.Fprintf(req.Out, "would: verify in the lane: %s\n", verify)
-	fmt.Fprintf(req.Out, "would: fast-forward %s only; tick Task: trailers; notice other lanes; %s\n", plan.TargetRef, clean)
+	fmt.Fprintf(req.Out, "would: land the diff uncommitted in %s (a dirty landed path refuses, exit 3); "+
+		"notice other lanes; %s\n", repo.Main, clean)
 	changed, err := targetTouchedPaths(ctx, repo.Main, plan.TargetOID+"..."+plan.SourceOID)
 	if err != nil {
 		return err
@@ -541,7 +588,7 @@ func previewLane(out io.Writer, repo *Repo, lane string) error {
 	return nil
 }
 
-// notifyLanes tells every other lane's session that trunk moved, naming the landed files it also changed.
+// notifyLanes tells every other lane's session a lane landed on trunk, naming the landed files it also changed.
 func notifyLanes(ctx context.Context, repo *Repo, req MergeRequest, plan *MergePlan, landed *MergeResult) {
 	lanes, err := listPorcelain(repo)
 	if err != nil {
@@ -565,7 +612,7 @@ func notifyLanes(ctx context.Context, repo *Repo, req MergeRequest, plan *MergeP
 			}
 			touched = nameSet(names)
 		}
-		text := fmt.Sprintf("%s moved to %s (lane %s merged)", plan.TargetRef, ShortOID(landed.AfterOID), req.Name)
+		text := fmt.Sprintf("lane %s landed uncommitted on %s (from %s)", req.Name, plan.TargetRef, ShortOID(landed.AfterOID))
 		warnNotice(req.Err, noticeLane(ctx, repo, e, inboxFor(session, e.Path), touched, landed.AfterOID, text))
 	}
 }

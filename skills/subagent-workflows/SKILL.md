@@ -252,10 +252,11 @@ unblocked row in one message.
 - **Gates lock the tree, not the dispatcher:** during a timed `make audit`, an install or a live check, keep
   dispatching reads and work outside the tree (scratch dirs, a linked worktree); queue only the commits.
 - **Lanes:** with `HARNESS_WORKTREE=lanes` each stream's leaves work in their own lane and the main session lands it
-  with `claude-code worktree merge <lane>` (rebase in the lane, gate, fast-forward; a conflict exits 3):
-  `skills/using-git-worktrees/SKILL.md` → The lane protocol.
-- **Merge on completion:** each fan-out worktree merges onto the working branch as its task completes, conflicts
-  resolved in the worktree, and is removed by that merge: `rules/standards/worktree-git.md` → Merge on completion.
+  with `claude-code worktree merge <lane>` (rebase in the lane, gate, land the diff uncommitted in the live tree; a
+  conflict or a dirty landed path exits 3): `skills/using-git-worktrees/SKILL.md` → The lane protocol.
+- **Merge on completion:** each fan-out worktree lands on the working tree as its task completes, conflicts resolved
+  in the worktree; the merge removes it and keeps its branch until the owner commits the landed diff:
+  `rules/standards/worktree-git.md` → Merge on completion.
 - **Scouts and reviews** never wait for edit work.
 
 #### Tests

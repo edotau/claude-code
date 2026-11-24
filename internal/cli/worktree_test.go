@@ -364,7 +364,7 @@ type worktreeMergeCase struct {
 	out      []string // stdout must contain each
 	notOut   []string // stdout must contain none
 	stderr   string
-	promoted bool // main fast-forwards to the worktree's head; otherwise main never moves
+	landed   bool // the lane's file lands uncommitted in main; main HEAD never moves
 	kept     bool // the worktree is still on disk afterwards
 }
 
@@ -373,17 +373,17 @@ var featureEdit = [2]string{"g.txt", "feature only\n"}
 var worktreeMergeCases = []worktreeMergeCase{
 	{name: "dry-run shows the clean plan", commit: featureEdit, args: []string{"--dry-run"}, ok: true,
 		out: []string{"clean"}, kept: true},
-	{name: "no-verify promotes, auto-cleans, marks unverified", commit: featureEdit, args: []string{"--no-verify"},
-		ok: true, out: []string{"promoted", "unverified"}, promoted: true},
+	{name: "no-verify lands, auto-cleans, marks unverified", commit: featureEdit, args: []string{"--no-verify"},
+		ok: true, out: []string{"landed ", "unverified"}, landed: true},
 	{name: "no-clean leaves the worktree, resolve-agent unused on a clean plan", commit: featureEdit,
 		args: []string{"--no-verify", "--no-clean", "--resolve-agent", "claude"}, ok: true,
-		out: []string{"promoted"}, promoted: true, kept: true},
+		out: []string{"landed "}, landed: true, kept: true},
 	{name: "explicit verify overrides detection and runs inside the worktree", commit: [2]string{"Makefile", "test:\n\texit 1\n"},
 		args: []string{"--verify", `test -f Makefile && [ "$(pwd -P)" = "{wt}" ]`}, ok: true,
-		out: []string{"verify: passed (flag)", "promoted"}, promoted: true},
+		out: []string{"verify: passed (flag)", "landed "}, landed: true},
 	{name: "pipefail fails a failing first stage", commit: featureEdit, args: []string{"--verify", "false | cat"},
-		notOut: []string{"promoted"}, stderr: "verify failed", kept: true},
-	{name: "no detectable gate refuses", commit: featureEdit, notOut: []string{"integrated", "promoted"},
+		notOut: []string{"landed "}, stderr: "verify failed", kept: true},
+	{name: "no detectable gate refuses", commit: featureEdit, notOut: []string{"integrated", "landed "},
 		stderr: "no verification gate found", kept: true},
 	{name: "unknown resolve-agent value", args: []string{"--resolve-agent", "gpt5"}, stderr: "unknown", kept: true},
 	{name: "target mismatch", args: []string{"--target", "some-other-branch"}, out: []string{"target-mismatch"}, kept: true},
@@ -414,7 +414,7 @@ func runWorktreeMergeCase(t *testing.T, tc worktreeMergeCase) {
 	if tc.conflict {
 		mergeFixtureCLIWrite(t, repo, "f.txt", "main line\n", "main edits f")
 	}
-	mainBefore, source := cliHeadOf(t, repo), cliHeadOf(t, wt)
+	mainBefore := cliHeadOf(t, repo)
 	args := []string{"merge"}
 	for _, a := range tc.args {
 		args = append(args, strings.ReplaceAll(a, "{wt}", wt))
@@ -433,8 +433,17 @@ func runWorktreeMergeCase(t *testing.T, tc worktreeMergeCase) {
 			t.Errorf("stdout = %q, must not contain %q", out, unwanted)
 		}
 	}
-	if want := map[bool]string{false: mainBefore, true: source}[tc.promoted]; cliHeadOf(t, repo) != want {
-		t.Errorf("main HEAD = %s, want %s (promoted=%v)", cliHeadOf(t, repo), want, tc.promoted)
+	requireLandedCLI(t, repo, wt, mainBefore, tc)
+}
+
+// requireLandedCLI: main HEAD never moves, a landed case's file is uncommitted in main, the worktree is kept as wanted.
+func requireLandedCLI(t *testing.T, repo, wt, mainBefore string, tc worktreeMergeCase) {
+	t.Helper()
+	if cliHeadOf(t, repo) != mainBefore {
+		t.Errorf("main HEAD = %s, want it unmoved at %s", cliHeadOf(t, repo), mainBefore)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, tc.commit[0])); tc.landed && (err != nil || string(data) != tc.commit[1]) {
+		t.Errorf("landed %s = %q %v, want %q uncommitted in main", tc.commit[0], data, err, tc.commit[1])
 	}
 	if _, err := os.Stat(wt); (err == nil) != tc.kept {
 		t.Errorf("worktree on disk = %v, want %v", err == nil, tc.kept)

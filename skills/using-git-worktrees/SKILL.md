@@ -30,7 +30,7 @@ The verbs handle everything with the harness conventions baked in:
 claude-code worktree create add-auth-endpoint   # → ~/worktrees/<repo>/add-auth-endpoint, branch worktree-add-auth-endpoint
 claude-code worktree list [--format json]        # all worktrees: status, +ahead -behind main, file overlaps
 claude-code worktree gate --dir . --scope internal/worktree   # prints the gate for this scope (that dir) only; narrower than merge's
-claude-code worktree merge add-auth-endpoint     # rebase in the lane, gate, fast-forward main, clean
+claude-code worktree merge add-auth-endpoint     # rebase in the lane, gate, land uncommitted, remove the dir
 claude-code worktree clean add-auth-endpoint     # safe single removal
 claude-code worktree commit -m "fix: x" <files>   # one pathspec commit of named files; no paths = the main session's own claims (a subagent or CLI leaf names its files)
 ```
@@ -40,10 +40,10 @@ More verbs and options:
 | Verb | Does |
 |------|------|
 | `claude-code worktree create <name> [--branch <b>]` | New worktree, then the venv/env steps |
-| `claude-code worktree merge <name> [--target <ref>] [--no-clean] [--verify "<cmd>"\|--no-verify\|--full-verify]` | Rebase in the lane, gate, fast-forward `main`, clean; `--dry-run` changes nothing |
+| `claude-code worktree merge <name> [--target <ref>] [--no-clean] [--verify "<cmd>"\|--no-verify\|--full-verify]` | Rebase in the lane, gate, land the diff uncommitted in the live tree, remove the dir (branch kept); `--dry-run` changes nothing |
 | `claude-code worktree merge <name> --resolve-agent <agent>` · `--resume` | Agent resolves a conflict in the lane; reattach |
 | `claude-code worktree commit -m <msg> [<files>] [--dry-run]` | Conventional subject, files only; refuses a peer's file (a CLI leaf: any claimed file); never pushes |
-| `claude-code worktree clean <name>` · `clean-all [--yes]` | `--dry-run` preview, confirm, apply |
+| `claude-code worktree clean <name>` · `clean-all [--yes]` | `--dry-run` preview, confirm, apply; a landed lane's kept branch goes once HEAD holds its diff |
 
 `clean` takes `--force` (discard uncommitted and unmerged work); `clean-all` takes only `--dry-run` and `--yes`; every
 other verb refuses with a reason instead. Only pass `--force` with the user's explicit go — it is a data-loss operation.
@@ -53,8 +53,10 @@ value here is `merge` and `clean-all`.
 
 `create` makes the worktree under `~/worktrees/<repo>/<slug>` (`<repo>` drops a leading dot; older
 `~/worktrees/.claude` lanes still list; outside the repo, shared with native Claude Code) via `git worktree add`, then
-seeds a `.venv` symlink and an `.env` copy when the source exists, the destination is absent and the new branch
-ignores the path (a seeding failure only warns). The full procedure, the fast-forward-only merge rule and conflict
+seeds `.venv`/`venv` symlinks, a symlink for each gitignored path a repo's `.worktreeinclude` lists (one path or
+`path.Match` glob per line), and an `.env` copy when the source exists, the destination is absent and the new branch
+ignores the path (a seeding failure only warns); `merge` re-seeds before its gate and the audit snapshot links the
+same paths. The full procedure and conflict
 handling: [references/manual-worktrees.md](references/manual-worktrees.md) Part 1. In the harness repo itself, a
 worktree here is a separate checkout exempt from CLAUDE.md hard rule 4 — but `make install` and `claude-code` verbs
 run from it still target the live `~/.claude` unless `CLAUDE_CONFIG_DIR` points at it
@@ -62,7 +64,8 @@ run from it still target the live `~/.claude` unless `CLAUDE_CONFIG_DIR` points 
 
 ## The lane protocol (`HARNESS_WORKTREE=lanes`)
 
-One lane per stream of work, opened after its dated plan (R18); `main` stays clean and only ever fast-forwards. Vault
+One lane per stream of work, opened after its dated plan (R18); a lane lands as uncommitted changes the owner
+commits. Vault
 env `HARNESS_WORKTREE=lanes` makes
 the claim check refuse a leaf's edit or stage of a tracked file in the live checkout (it asks the main session) and name
 `claude-code worktree create <slug>`; a lane is never refused.
@@ -71,7 +74,7 @@ the claim check refuse a leaf's edit or stage of a tracked file in the live chec
 claude-code worktree create <slug>                           # lane at ~/worktrees/<repo>/<slug>, branch worktree-<slug>
 claude-code worktree commit --task <id> -m "<msg>" <files>   # in the lane; a leaf names its files
 claude-code worktree merge <slug> --dry-run                  # every step and the overlaps with other lanes; changes nothing
-claude-code worktree merge <slug>                            # rebase in the lane, gate, fast-forward main, clean the lane
+claude-code worktree merge <slug>                            # rebase in the lane, gate, land uncommitted, remove the lane dir
 claude-code worktree merge <slug> --no-clean                 # keep the lane for its next task
 ```
 
@@ -82,11 +85,16 @@ What `merge` does, in order:
 - Rebases the lane onto `main` inside the lane; `main` is never rebased.
 - Runs the scoped gate in the lane on the rebased tree (`--verify "<cmd>"` overrides, `--full-verify` runs the whole
   Makefile gate). With no detectable gate the merge is refused unless `--no-verify`.
-- Fast-forwards `main`; if `main` moved meanwhile it refuses and says to re-run.
-- Ticks the plan tasks named by `Task:` trailers, then notices every other lane left behind, naming overlapping files.
-- Removes the lane (auto-clean is the default).
+- Applies the lane's net diff to the live working tree, uncommitted and unstaged (new and deleted files included);
+  `main` does not move. If `main` moved meanwhile it refuses and says to re-run.
+- Prints `landed <lane>: N files uncommitted in <dir>; branch <b> kept`, the diff stat and the lane's `Task:`
+  trailers: plans tick when the owner commits with them (or `plan task <id> --done`), never at the land.
+- Notices every other lane, naming overlapping files; starts the audit on the lane commit (HEAD plus the diff).
+- Removes the lane dir and keeps its branch; `worktree clean <slug>` deletes the branch once HEAD holds its diff.
 
-Exit code 3 = the rebase conflicted: the rebase is aborted, the lane is exactly as it was, the conflicting files are
+Exit code 3 = nothing changed live: a landed path is already dirty in the live tree (an owner or peer edit is never
+overwritten) or the apply failed, and the lane is kept; or the rebase conflicted: the rebase is aborted, the lane is
+exactly as it was, the conflicting files are
 named and the lane's session gets a notice. Fix it in the lane, never on `main`: edit the files and commit with
 `claude-code worktree commit`, or let an agent do it with `merge <slug> --resolve-agent <agent>` (it resolves with a
 merge commit in the lane, so that one merge is not linear history; `--resume` reattaches), then run `merge` again.
@@ -96,7 +104,7 @@ Notices a lane sees (drained at its next prompt or `git` command):
 
 | Notice | Do |
 |--------|----|
-| `main moved to <sha> (lane <x> merged)`, naming overlapping files | Nothing yet: `merge` rebases you; with overlaps, merge soon |
+| `lane <x> landed uncommitted on main (from <sha>)`, naming overlapping files | Nothing yet: once the owner commits it, `merge` rebases you |
 | A merge stopped on a conflict in your lane | Resolve in the lane as above, then re-run `merge` |
 
 After a green merge the main session runs the full audit on clean `main` (one run covers several merges), then

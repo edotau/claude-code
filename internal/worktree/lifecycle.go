@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -322,10 +323,84 @@ func cleanWithLog(repo *Repo, name string, dryRun bool, log io.Writer) (CleanRes
 		if err != nil {
 			return err
 		}
+		if _, statErr := os.Lstat(dest); os.IsNotExist(statErr) {
+			result, err = cleanLanded(repo, name, dest, dryRun)
+			return err
+		}
 		result, err = cleanAtWith(repo, name, dest, dryRun, log, LedgerClose{Via: "clean"})
 		return err
 	})
 	return result, err
+}
+
+// landedKey marks a branch kept after its lane landed uncommitted: branch.<b>.claudeLanded = <lane name>.
+const landedKey = "claudeLanded"
+
+// landedBranch is the kept branch a land marked for lane name, "" when none.
+func landedBranch(main, name string) string {
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	suffix := "." + strings.ToLower(landedKey)
+	out, _ := gitCmd(ctx, "-C", main, "config", "--get-regexp", `^branch\..*\`+suffix+`$`).Output()
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if key, val, ok := strings.Cut(line, " "); ok && val == name {
+			return strings.TrimSuffix(strings.TrimPrefix(key, "branch."), suffix)
+		}
+	}
+	return ""
+}
+
+// isLanded reports whether branch carries the land mark.
+func isLanded(main, branch string) bool {
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	return gitCmd(ctx, "-C", main, "config", "--get", "branch."+branch+"."+landedKey).Run() == nil
+}
+
+// landedInHead reports whether HEAD already holds branch's content at every path the branch changed since their base.
+func landedInHead(main, branch string) (bool, error) {
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	base, err := runGit(ctx, main, nil, "merge-base", "HEAD", branch)
+	if err != nil {
+		return false, fmt.Errorf("git merge-base HEAD %s: %w (%s)", branch, err, gitErrorDetail(err))
+	}
+	landed, err := targetTouchedPaths(ctx, main, strings.TrimSpace(string(base))+".."+branch)
+	if err != nil {
+		return false, err
+	}
+	differ, err := targetTouchedPaths(ctx, main, "HEAD.."+branch)
+	if err != nil {
+		return false, err
+	}
+	differs := nameSet(differ)
+	return !slices.ContainsFunc(landed, func(p string) bool { return differs[p] }), nil
+}
+
+// cleanLanded deletes the branch a land kept for name once HEAD holds its diff; the worktree dir is already gone.
+func cleanLanded(repo *Repo, name, dest string, dryRun bool) (CleanResult, error) {
+	branch := landedBranch(repo.Main, name)
+	if branch == "" {
+		return CleanResult{}, fmt.Errorf("worktree %q not found at %s", name, dest)
+	}
+	result := CleanResult{Path: dest, Branch: branch}
+	in, err := landedInHead(repo.Main, branch)
+	if err != nil || !in {
+		result.Reason = "the landed diff is not committed on HEAD yet; commit it, or drop it with git branch -D " + branch
+		return result, err
+	}
+	if dryRun {
+		result.Removed = true
+		return result, nil
+	}
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	if out, err := gitCmd(ctx, "-C", repo.Main, "branch", "-D", branch).CombinedOutput(); err != nil {
+		result.Reason = fmt.Sprintf("git branch -D %s: %v: %s", branch, err, strings.TrimSpace(string(out)))
+		return result, nil
+	}
+	result.Removed, result.BranchDeleted = true, true
+	return result, nil
 }
 
 // cleanAtWith rechecks and removes a dest validated under the lease, closing its ledger (Head defaults to HEAD).
@@ -343,7 +418,8 @@ func cleanAtWith(repo *Repo, name, dest string, dryRun bool, log io.Writer, clos
 		result.Reason = reason
 		return result, nil
 	}
-	entry, reason := cleanInspectReason(repo, dest, gitDir)
+	landed := result.Branch != "" && isLanded(repo.Main, result.Branch)
+	entry, reason := cleanInspectReason(repo, dest, gitDir, landed)
 	if reason != "" {
 		result.Reason = reason
 		return result, nil
@@ -417,8 +493,8 @@ func cleanBusyReason(dest, knownGitDir string, in func(string) ([]Proc, error)) 
 	return gitDir, ""
 }
 
-// cleanInspectReason refuses a worktree whose inspection failed, is dirty, or is not merged into the target.
-func cleanInspectReason(repo *Repo, dest, gitDir string) (entry Entry, reason string) {
+// cleanInspectReason refuses a worktree whose inspection failed, is dirty, or (unless landed) not merged into target.
+func cleanInspectReason(repo *Repo, dest, gitDir string, landed bool) (entry Entry, reason string) {
 	entry = Entry{Path: dest, Head: headOf(dest), gitDir: gitDir}
 	target, targetErr := currentBranch(repo.Main)
 	inspect(repo, &entry, target, targetErr, time.Now())
@@ -427,10 +503,23 @@ func cleanInspectReason(repo *Repo, dest, gitDir string) (entry Entry, reason st
 		return entry, "inspection failed: " + strings.Join(entry.Problems, "; ")
 	case entry.Dirty:
 		return entry, "worktree has uncommitted changes"
-	case !entry.Merged:
+	case !entry.Merged && !landed:
 		return entry, "worktree HEAD is not merged into " + target
 	}
 	return entry, ""
+}
+
+// deleteFlag is -D for a patch-merged branch or a landed one HEAD holds, else -d, which refuses an unmerged branch.
+func deleteFlag(main string, entry Entry, branch string) string {
+	if entry.patchMerged {
+		return "-D"
+	}
+	if isLanded(main, branch) {
+		if in, err := landedInHead(main, branch); err == nil && in {
+			return "-D"
+		}
+	}
+	return "-d"
 }
 
 // removeMerged removes a worktree that passed every recheck, deletes its merged branch and closes the ledger once.
@@ -447,11 +536,7 @@ func removeMerged(repo *Repo, name, dest string, entry Entry, result CleanResult
 	if err := os.Remove(laneInbox); err != nil && !os.IsNotExist(err) {
 		fmt.Fprintf(log, "worktree-clean: warning: notice inbox: %v\n", err)
 	}
-	del := "-d" // -d refuses an unmerged branch; -D only after the patch-equivalence check passed
-	if entry.patchMerged {
-		del = "-D"
-	}
-	if result.Branch != "" && gitCmd(ctx, "-C", repo.Main, "branch", del, result.Branch).Run() == nil {
+	if result.Branch != "" && gitCmd(ctx, "-C", repo.Main, "branch", deleteFlag(repo.Main, entry, result.Branch), result.Branch).Run() == nil {
 		result.BranchDeleted = true
 	}
 	closing.BranchDeleted = result.BranchDeleted

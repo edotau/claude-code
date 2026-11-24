@@ -1,1 +1,1 @@
-lane {{.Lane}} merged{{if .Detail}}: {{.Detail}}{{end}}; {{if .Removed}}worktree removed{{else}}worktree kept, remove it with claude-code worktree clean {{.Lane}}{{end}}
+lane {{.Lane}} landed uncommitted in the live checkout{{if .Detail}}: {{.Detail}}{{end}}; review and commit it there; {{if .Removed}}worktree removed, branch kept until claude-code worktree clean {{.Lane}} after that commit{{else}}worktree kept, remove it with claude-code worktree clean {{.Lane}}{{end}}

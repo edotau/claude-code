@@ -278,7 +278,7 @@ func parseConflicts(out []byte) []string {
 	return conflicts
 }
 
-// checkTargetState blocks local target edits only where the promoted range touches the same paths.
+// checkTargetState blocks local target edits only where the landed range touches the same paths.
 func checkTargetState(ctx context.Context, path, gitDir, commitRange string) (*Issue, error) {
 	dirty, err := targetDirtyPaths(ctx, path)
 	if err != nil {
@@ -297,7 +297,7 @@ func checkTargetState(ctx context.Context, path, gitDir, commitRange string) (*I
 		}
 		if len(overlap) > 0 {
 			return &Issue{Code: issueDirtyTarget, Paths: overlap,
-				Detail: "uncommitted target changes overlap promoted files: " + withHolders(path, overlap)}, nil
+				Detail: "uncommitted live changes overlap landed files: " + withHolders(path, overlap)}, nil
 		}
 	}
 	return inProgressIssue(ctx, path, gitDir)

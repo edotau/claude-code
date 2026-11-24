@@ -36,7 +36,8 @@ Executor mechanics: [LAST-MILE](#last-mile).
 Any executor given an authorized landing brief lands already-verified work; inspect the tree before resuming.
 
 1. Merge verified branches in dependency order with `claude-code worktree merge <name>` (`--dry-run` previews;
-   `--verify <cmd>` sets the gate). Return conflicts needing code decisions to the caller; never change product code.
+   `--verify <cmd>` sets the gate); each lands uncommitted in the live tree, so commit it (step 4) before the next.
+   Return conflicts needing code decisions to the caller; never change product code.
 2. After the final merge, run lint, build and tests of the merged packages once: individually green branches can fail
    together. The release/full build, test and security chain remains main-session-only, once, with owner approval.
 3. Separate your changes from pre-existing dirt. Inspect `rtk git diff --no-ext-diff --no-textconv HEAD -- <paths>`
@@ -68,17 +69,20 @@ another repo's primary checkout, gets a note naming `claude-code worktree create
   refusal, narrower sandbox): that waits for the owner's yes.
 - **Lane protocol:** one lane per stream; edit and `worktree commit` in the lane; `worktree merge <lane>` rebases the
   lane onto `main` inside the lane, gates it (build and vet everywhere; tests of changed packages and their direct
-  importers; all concurrent) and fast-forwards `main` (a moved `main` is refused: re-run), then starts the full
-  `rtk make audit` detached on a clean snapshot of the merged commit, reported on your next prompt.
-  A conflict exits 3, the lane stays as it was and the files are named: fix it in the lane, then re-run the merge.
+  importers; all concurrent) and lands the lane's net diff in the live working tree, uncommitted and unstaged (a moved
+  `main` is refused: re-run); `main` never moves and plans tick only when the owner commits with the printed `Task:`
+  trailers. It then starts the full `rtk make audit` detached on a clean snapshot of the lane commit (HEAD plus the
+  landed diff), reported on your next prompt. A conflict, or a landed path already dirty in the live tree (or an apply
+  that fails), exits 3 and changes nothing live: the lane stays as it was and the files are named.
   Never rebase or reset `main`. The full audit runs on clean `main`, main session only.
 - **Merge on completion (every fan-out worktree, any `HARNESS_WORKTREE` value):** the moment a task's leaf hands back
   and its scoped check passes, the main session commits the named files in the worktree and runs
   `claude-code worktree merge --resolve-agent <agent> <lane>` (flags before the name) onto the working branch,
   without asking and without waiting for sibling tasks. A conflict is resolved in the worktree, keeping both sides'
   intent, then the merge is re-run (`--resume`); it never goes back to the owner unless the two sides contradict
-  an owner statement. A promoted worktree and its branch are removed by the merge; one it refuses to remove (a
-  process still inside it) is removed with `claude-code worktree clean <lane>` once that process ends. No finished
+  an owner statement. A landed worktree is removed by the merge and its branch kept, the only committed copy until
+  the owner commits; `claude-code worktree clean <lane>` deletes that branch once HEAD holds its diff, and removes a
+  worktree the merge could not (a process still inside it) once that process ends. No finished
   worktree outlives its task. A lane that cannot merge by itself is queued, and the main session works the queue
   off at once. Enforced by `lane-merge` (`rules/harness/hooks.md`).
 

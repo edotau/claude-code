@@ -570,7 +570,7 @@ func TestPromoteCancelledAfterChecksStillRefusesFastForward(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	orig := runGit
 	runGit = func(ctx2 context.Context, dir string, extraEnv []string, args ...string) ([]byte, error) {
-		if slices.Contains(args, "--ff-only") {
+		if slices.Contains(args, "--binary") {
 			cancel()
 		}
 		return orig(ctx2, dir, extraEnv, args...)
@@ -578,7 +578,7 @@ func TestPromoteCancelledAfterChecksStillRefusesFastForward(t *testing.T) {
 	defer func() { runGit = orig }()
 
 	if _, err := promote(ctx, repo, plan); err == nil {
-		t.Fatal("promote: want an error — ctx was cancelled just before the ff-only merge")
+		t.Fatal("promote: want an error — ctx was cancelled just before the apply")
 	}
 	if headOf(main) != mainBefore {
 		t.Fatalf("main HEAD = %s, want unchanged %s", headOf(main), mainBefore)
