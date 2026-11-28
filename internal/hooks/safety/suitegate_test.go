@@ -166,6 +166,32 @@ func TestSuiteDiffRewrite(t *testing.T) {
 	suiteDiffDeniedAndScanned(t, mainDir)
 }
 
+// TestSuiteVerdictRTKJudge: rtk-rewrite's safety-scan stand-in (Verdict) gives Scan's suite verdict to every agent.
+func TestSuiteVerdictRTKJudge(t *testing.T) {
+	t.Setenv(proc.DispatchIDEnv, "")
+	mainDir, linked := suiteCheckouts(t)
+	for _, c := range []struct {
+		agent, cwd, cmd string
+		want            core.Decision
+	}{
+		{"codex", linked, "go test ./...", core.Block}, {"opencode", linked, "go test ./...", core.Block},
+		{"codex", linked, "rtk go test ./...", core.Block}, {"", mainDir, "go test ./...", core.Allow},
+		{"codex", mainDir, "go test ./...", core.Allow}, {"codex", linked, "go test -run '^TestX$' ./internal/x", core.Allow},
+	} {
+		doc := map[string]any{"tool_name": "Bash", "cwd": c.cwd, "tool_input": map[string]any{"command": c.cmd}}
+		if c.agent != "" {
+			doc["harness_agent"] = c.agent
+		}
+		payload, _ := json.Marshal(doc)
+		in := core.ParseInput(bytes.NewReader(payload))
+		r := Scan(in)
+		if r.Decision != c.want || Verdict(in) != c.want || c.want == core.Block && !strings.Contains(r.Reason, suiteWhy) {
+			t.Errorf("%s in %s: %q: Scan %v %q, Verdict %v; want %v", c.agent, filepath.Base(c.cwd), c.cmd, r.Decision,
+				r.Reason, Verdict(in), c.want)
+		}
+	}
+}
+
 // suiteDiffDeniedAndScanned: declined shapes stay denied; Scan judges the rewritten command, so a footer still blocks.
 func suiteDiffDeniedAndScanned(t *testing.T, mainDir string) {
 	t.Helper()
@@ -228,7 +254,7 @@ func suiteMainSessionMoves(t *testing.T, mainDir, linked string) {
 	}
 }
 
-// BenchmarkSuiteGate is the rule's own cost (the early exit, a narrowed run, a denied run with its audit line).
+// BenchmarkSuiteGate is the rule's own cost (the early exit, a narrowed run, a denied run; Scan writes the audit line).
 func BenchmarkSuiteGate(b *testing.B) {
 	benchSettings(b)
 	b.Setenv(proc.DispatchIDEnv, "")

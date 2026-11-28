@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/hooks/core"
-	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
@@ -78,12 +77,11 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 			return res
 		}
 	}
-	return suiteDeny(in, form)
+	return suiteDeny(form)
 }
 
-// suiteDeny is the block naming the allowed form.
-func suiteDeny(in *core.Input, form string) core.Result {
-	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", "whole-suite test")
+// suiteDeny is the block naming the allowed form; Scan writes its audit entry.
+func suiteDeny(form string) core.Result {
 	return core.Result{Decision: core.Block, Floor: true, Rule: "whole-suite test",
 		Reason: suiteWhy + ".\nRun only the tests of the files you touch, by name: " + form}
 }

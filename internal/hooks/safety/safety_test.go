@@ -451,6 +451,9 @@ func TestSafetyPiAgent(t *testing.T) {
 	}
 }
 
+// reviewPatch is a shell apply_patch call updating x.go: a write the read-only review gate must see.
+const reviewPatch = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: x.go\n@@\n-a\n+b\n*** End Patch\nEOF"
+
 // TestSafetyReadOnlyReview: who runs what → verdict; only a `Mode: read-only review` dispatch loses its writes.
 func TestSafetyReadOnlyReview(t *testing.T) {
 	tempConfig(t)
@@ -472,6 +475,11 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 		{"read-only review + go build ./x (writes no file the detectors see)", "rr", "", "Bash", bash("go build ./x"), core.Allow},
 		{"read-only review + redirect", "rr", "", "Bash", bash("echo x > " + filepath.Join(dir, "f")), core.Block},
 		{"read-only review + python write", "rr", "", "Bash", bash(`python3 -c "open('f','w')"`), core.Block},
+		{"read-only review + python -c write", "rr", "", "Bash", bash(`python3 -c "open('x','w').write('y')"`), core.Block},
+		{"read-only review + python read, write text in another segment", "rr", "", "Bash",
+			bash(`python3 -c 'print(1)' && git log -S 'write_text('`), core.Block}, // conservative: any write call beside an interpreter
+		{"read-only review + apply_patch heredoc", "rr", "", "Bash", bash(reviewPatch), core.Block},
+		{"pi guard path, read-only review + apply_patch heredoc", "rr", "pi", "Bash", bash(reviewPatch), core.Block},
 		{"pi guard path, read-only review + write", "rr", "pi", "Write", map[string]any{"file_path": filepath.Join(dir, "b"), "content": "x"}, core.Block},
 		{"plain Mode: review + Edit (unchanged)", "rv", "", "Edit", edit, core.Allow},
 		{"plain Mode: read-only + Edit (unchanged)", "ro", "", "Edit", edit, core.Allow},
@@ -487,6 +495,9 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 			res := scanPayload(bytes.NewReader(payload))
 			if res.Decision != c.want || c.want == core.Block && !strings.HasPrefix(res.Reason, reviewRule+": this dispatch") {
 				t.Errorf("decision %d reason %q, want %d", res.Decision, res.Reason, c.want)
+			}
+			if c.input["command"] == reviewPatch && !strings.HasSuffix(res.Reason, "x.go") {
+				t.Errorf("reason %q, want it to name the patch's first target x.go", res.Reason)
 			}
 		})
 	}

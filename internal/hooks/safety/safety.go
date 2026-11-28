@@ -46,7 +46,6 @@ func reviewVerdict(in *core.Input) core.Result {
 	if prompt, err := dispatchPrompt(id); err != nil || !agent.IsReadOnlyReviewBrief(prompt) {
 		return core.Result{}
 	}
-	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", reviewRule)
 	return core.Result{Decision: core.Block, Floor: true, Rule: reviewRule, Reason: reviewRule +
 		": this dispatch may read and search only; report the finding instead of changing " + target}
 }
@@ -63,7 +62,8 @@ func reviewWrite(in *core.Input) (string, bool) {
 		return "a file", true
 	}
 	cmd := in.ToolCommand()
-	if hit := append(core.WrittenPaths(cmd, in.CWD), core.RemovedPaths(cmd, in.CWD)...); len(hit) > 0 {
+	hit := slices.Concat(patchTargets(cmd, in.CWD), core.WrittenPaths(cmd, in.CWD), core.RemovedPaths(cmd, in.CWD))
+	if len(hit) > 0 {
 		return hit[0], true
 	}
 	return "a file", interpreterWritesAny(cmd)
@@ -77,6 +77,7 @@ func interpreterWritesAny(cmd string) bool {
 			continue
 		}
 		lang := interpreterLang(filepath.Base(rest[0]))
+		// the whole command is scanned on purpose: a script can reach its interpreter from another segment
 		if compile := interpreterWrites[lang]; compile != nil && scriptWrites(lang, compile(), cmd) {
 			return true
 		}
@@ -99,6 +100,21 @@ func firstVerdict(in *core.Input) core.Result {
 
 // Scan denies a settings.json deny match, an AI-attribution footer and an agent's suite run; gates instruction files.
 func Scan(in *core.Input) core.Result {
+	r := scan(in)
+	// suppressResult writes its own entry; a protected edit's block carries no rule and was never logged
+	if r.Decision != core.Allow && r.Rule != "" && !strings.HasSuffix(r.Rule, "lint suppression") {
+		audit.LogSession(audit.HookBlocked, in.SessionID, "safety", r.Rule)
+	}
+	return r
+}
+
+// Verdict is Scan's decision for in with no audit entry: rtk-rewrite's stand-in, so every Scan rule applies.
+func Verdict(in *core.Input) core.Decision {
+	return scan(in).Decision
+}
+
+// scan is Scan's result; it writes no audit entry of its own.
+func scan(in *core.Input) core.Result {
 	if r := firstVerdict(in); r.Decision != core.Allow {
 		return r
 	}
@@ -108,7 +124,7 @@ func Scan(in *core.Input) core.Result {
 	}
 	judged := suiteJudged(in, suite)
 	if judged == nil {
-		return suiteDeny(in, diffForm)
+		return suiteDeny(diffForm)
 	}
 	in = judged // the checks below judge the command that will run
 	cmd := dropMessageHeredocs(dropPatchBodies(in.ToolCommand()))
@@ -119,17 +135,10 @@ func Scan(in *core.Input) core.Result {
 	if d == core.Ask {
 		detail = "ask: " + detail
 	}
-	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", detail)
 	if d == core.Ask && core.SupportsAsk(in.Agent()) {
 		return core.Result{Decision: core.Ask, Reason: strings.TrimSpace(msg), Rule: detail, Floor: true}
 	}
 	return core.Result{Decision: core.Block, Reason: strings.TrimSpace(msg), Rule: detail, Floor: true}
-}
-
-// Verdict is safety-scan's decision for in with no audit entry.
-func Verdict(in *core.Input) core.Decision {
-	d, _, _ := commandVerdict(in, dropMessageHeredocs(dropPatchBodies(in.ToolCommand())))
-	return d
 }
 
 // commandVerdict is the stricter of the shell verdict and the instruction-file verdict.
