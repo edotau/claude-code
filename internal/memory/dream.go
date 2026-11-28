@@ -949,6 +949,8 @@ const (
 	dreamP95Window       = 7 * 24 * time.Hour
 	dreamP95MinRuns      = 200
 	dreamP95Growth       = 1.2
+	dreamP95Recent       = 24 * time.Hour // a fixed hook stops being filed after a day, not a week
+	dreamP95RecentRuns   = 20
 	dreamBenchQueueAge   = 14 * 24 * time.Hour
 	dreamBenchQueueLimit = 200
 )
@@ -971,7 +973,7 @@ type dreamHookRow struct {
 	N      int       `json:"n"`
 }
 
-type dreamHookWindows struct{ before, after []float64 }
+type dreamHookWindows struct{ before, after, recent []float64 }
 
 func readDreamP95(dir string, now time.Time) ([]dreamBenchEntry, error) {
 	windows := map[string]*dreamHookWindows{}
@@ -981,39 +983,34 @@ func readDreamP95(dir string, now time.Time) ([]dreamBenchEntry, error) {
 	for ; !day.After(now); day = day.AddDate(0, 0, 1) {
 		file := filepath.Join(dir, "telemetry-"+day.Format("20060102")+".jsonl")
 		f, err := os.Open(file)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
 		if err != nil {
-			errs = append(errs, err)
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		err = scanDreamP95(f, now, windows)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(file), err))
 		}
-		if err := f.Close(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, f.Close()) // errors.Join drops a nil
 	}
 	var flags []dreamBenchEntry
-	modules := make([]string, 0, len(windows))
-	for module := range windows {
-		modules = append(modules, module)
-	}
-	slices.Sort(modules)
-	for _, module := range modules {
-		w := windows[module]
-		if min(len(w.before), len(w.after)) < dreamP95MinRuns {
-			continue
-		}
-		before, after := dreamP95(w.before), dreamP95(w.after)
-		if after > before*dreamP95Growth {
+	for _, module := range slices.Sorted(maps.Keys(windows)) {
+		if before, after, ok := windows[module].regressed(); ok {
 			flags = append(flags, dreamBenchEntry{At: now, Source: "dream-p95", Module: module,
 				Pkg: dreamHookPackage(module), BeforeMS: before, AfterMS: after})
 		}
 	}
 	return flags, errors.Join(errs...)
+}
+
+func (w *dreamHookWindows) regressed() (before, after float64, ok bool) {
+	if min(len(w.before), len(w.after)) < dreamP95MinRuns || len(w.recent) < dreamP95RecentRuns {
+		return 0, 0, false
+	}
+	before, after = dreamP95(w.before), dreamP95(w.after)
+	return before, after, after > before*dreamP95Growth && dreamP95(w.recent) > before*dreamP95Growth
 }
 
 func scanDreamP95(r io.Reader, now time.Time, windows map[string]*dreamHookWindows) error {
@@ -1046,6 +1043,9 @@ func scanDreamP95(r io.Reader, now time.Time, windows map[string]*dreamHookWindo
 			w.before = append(w.before, *row.MS)
 		} else {
 			w.after = append(w.after, *row.MS)
+			if !row.T.Before(now.Add(-dreamP95Recent)) {
+				w.recent = append(w.recent, *row.MS)
+			}
 		}
 	}
 	var err error

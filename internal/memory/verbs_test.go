@@ -272,18 +272,21 @@ func TestDreamP95Windows(t *testing.T) {
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name                  string
-		after                 float64
+		after, recent         float64
 		beforeRuns, afterRuns int
+		recentRuns            int
 		flag                  bool
 	}{
-		{"regression", 12.01, 200, 200, true},
-		{"exactly twenty percent", 12, 200, 200, false},
-		{"too few before", 50, 199, 200, false},
-		{"too few after", 50, 200, 199, false},
+		{"regression", 12.01, 12.01, 200, 200, 20, true},
+		{"exactly twenty percent", 12, 12, 200, 200, 20, false},
+		{"too few before", 50, 50, 199, 200, 20, false},
+		{"too few after", 50, 50, 200, 199, 20, false},
+		{"fixed in the last day", 50, 10, 200, 200, 20, false},
+		{"quiet in the last day", 50, 50, 200, 200, 19, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeDreamP95Rows(t, dir, now, tc.after, tc.beforeRuns, tc.afterRuns)
+			writeDreamP95Rows(t, dir, now, tc.after, tc.recent, tc.beforeRuns, tc.afterRuns, tc.recentRuns)
 			flags, err := readDreamP95(dir, now)
 			if err != nil {
 				t.Fatal(err)
@@ -299,14 +302,16 @@ func TestDreamP95Windows(t *testing.T) {
 	}
 }
 
-func writeDreamP95Rows(t *testing.T, dir string, now time.Time, after float64, beforeRuns, afterRuns int) {
+// writeDreamP95Rows puts recentRuns of the afterRuns in the last day at recent ms.
+func writeDreamP95Rows(t *testing.T, dir string, now time.Time, after, recent float64, beforeRuns, afterRuns, recentRuns int) {
 	t.Helper()
 	for _, w := range []struct {
 		at   time.Time
 		ms   float64
 		runs int
 	}{
-		{now.Add(-2 * dreamP95Window), 10, beforeRuns}, {now.Add(-dreamP95Window), after, afterRuns},
+		{now.Add(-2 * dreamP95Window), 10, beforeRuns}, {now.Add(-dreamP95Window), after, afterRuns - recentRuns},
+		{now.Add(-13 * time.Hour), recent, recentRuns}, // the day before now's file, which the outside rows own
 	} {
 		var rows strings.Builder
 		for i := range w.runs {
@@ -376,7 +381,7 @@ func TestP95ReportsFailure(t *testing.T) {
 	for _, w := range []struct {
 		age time.Duration
 		ms  float64
-	}{{10 * 24 * time.Hour, 10}, {3 * 24 * time.Hour, 20}} {
+	}{{10 * 24 * time.Hour, 10}, {time.Hour, 20}} { // the slow rows sit in the last day, or nothing is filed
 		at := time.Now().Add(-w.age)
 		var rows strings.Builder
 		for range dreamP95MinRuns {
