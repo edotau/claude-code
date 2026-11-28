@@ -35,7 +35,8 @@ type RenderOptions struct {
 	// Confirm asks whether to overwrite path given its lost hand-edited lines; nil means write and warn.
 	Confirm func(path string, lost []string) bool
 	// staged is the write queue CommitFile appends to; Stage sets it, RenderPlan.Apply runs it.
-	staged *[]stagedWrite
+	staged     *[]stagedWrite
+	projection *projectedRulesWrite
 }
 
 // RenderPlan holds ordered agent writes after all selected renders have validated.
@@ -171,7 +172,9 @@ func CommitFile(path string, raw, next []byte, existed bool, o RenderOptions, ou
 	if err := o.queue(pre); err != nil {
 		return true, err
 	}
-	return true, o.queue(stagedWrite{path: path, write: func() error { return commitWrite(path, raw, next, existed, o, out, label) }})
+	return true, o.queue(stagedWrite{path: path, write: func() error {
+		return commitWrite(path, raw, next, existed, o, out, label)
+	}, undo: o.projection.rollback})
 }
 
 // previewOrCheck is the dry-run/check half of every commit: done means the mode handled it, check runs for --check.
@@ -251,9 +254,15 @@ func commitWrite(path string, raw, next []byte, existed bool, o RenderOptions, o
 	if len(lost) > 0 && !confirmLost(path, lost, o, out, label) {
 		return nil
 	}
-	return paths.WithFileLock(baselinePath(label, path), func() error {
-		return writeLocked(path, raw, next, existed, out, label)
-	})
+	write := func() error {
+		return paths.WithFileLock(baselinePath(label, path), func() error {
+			return writeLocked(path, raw, next, existed, out, label)
+		})
+	}
+	if o.projection != nil {
+		return o.projection.commit(write)
+	}
+	return write()
 }
 
 // confirmLost reports lines the write would lose and returns false when the user kept their edits.
@@ -674,4 +683,147 @@ func MergeHooksTop(existingRaw, body []byte, classify func(json.RawMessage) (*js
 	next = maps.Clone(existingTop) // DecodeRawObject never returns a nil map
 	next["hooks"] = hooksRaw
 	return next, renderedTop, nil
+}
+
+type projectedRulesState struct {
+	Schema int                                       `json:"schema"`
+	Agents map[string]map[string]map[string][]string `json:"agents"`
+}
+
+var projectedRulesFormat = schemas.Register(schemas.Format{
+	Name: "agent-permission-projections", Owner: "internal/routing/agentconfig", Kind: schemas.Record,
+	Glob: projectedRulesPath, New: func() any { return &projectedRulesState{} }, Version: 1,
+	Keep: "ownership markers for permission rules; removing loses retraction history",
+})
+
+func projectedRulesPath() string {
+	return filepath.Join(paths.StateDir(), "agentconfig", "agent-permission-projections.json")
+}
+
+type projectedRulesWrite struct {
+	statePath, agent, vendor string
+	previous, next           map[string][]string
+	saved                    *snapshot
+}
+
+func readProjectedRules(path string) (projectedRulesState, []byte, error) {
+	raw, existed, err := ReadExisting(path)
+	state := projectedRulesState{Schema: 1, Agents: map[string]map[string]map[string][]string{}}
+	if err != nil || !existed {
+		return state, raw, err
+	}
+	state = projectedRulesState{}
+	if _, err = schemas.Decode(projectedRulesFormat, raw, &state); err != nil {
+		return state, raw, fmt.Errorf("permission projection record %s: %w", path, err)
+	}
+	if state.Agents == nil {
+		return state, raw, fmt.Errorf("permission projection record %s: missing agents object", path)
+	}
+	return state, raw, nil
+}
+
+// CommitProjectedJSONObject binds ownership to the vendor path so alternate homes cannot retract each other's rules.
+func CommitProjectedJSONObject(path string, o RenderOptions, out io.Writer, agent string, lists map[string][]string,
+	mutate func(map[string]any, bool, map[string][]string) bool) (bool, error) {
+	statePath := projectedRulesPath()
+	state, _, err := readProjectedRules(statePath)
+	if err != nil {
+		return false, err
+	}
+	vendor, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	p := &projectedRulesWrite{statePath: statePath, agent: agent, vendor: vendor, previous: state.Agents[agent][vendor]}
+	o.projection = p
+	changed, err := CommitJSONObject(path, o, out, agent+"-settings", func(obj map[string]any, existed bool) bool {
+		if !mutate(obj, existed, p.previous) {
+			return false
+		}
+		p.next = projectedRulesPresent(obj, lists)
+		return true
+	})
+	if err != nil || changed || o.DryRun || o.Check || p.next == nil || reflect.DeepEqual(p.next, p.previous) {
+		return changed, err
+	}
+	// An unchanged vendor file still owes its record, or rules already present could never be retracted later.
+	return false, o.queue(stagedWrite{path: statePath, write: func() error {
+		return p.commit(func() error { return nil })
+	}, undo: p.rollback})
+}
+
+// Record only surviving rules because vendor migrations may retire a translated legacy grant in the same render.
+func projectedRulesPresent(obj map[string]any, lists map[string][]string) map[string][]string {
+	perms, _ := obj["permissions"].(map[string]any)
+	next := make(map[string][]string, len(lists))
+	for key, rules := range lists {
+		next[key] = []string{}
+		entries, _ := perms[key].([]any)
+		for _, rule := range rules {
+			if slices.ContainsFunc(entries, func(v any) bool { s, ok := v.(string); return ok && s == rule }) {
+				next[key] = append(next[key], rule)
+			}
+		}
+	}
+	return next
+}
+
+// MergeProjectedRules retains foreign entries in place; only an exact, previously recorded string can be removed.
+func MergeProjectedRules(existing []any, previous, current []string, out io.Writer, agent, key string) []any {
+	merged := make([]any, 0, len(existing)+len(current))
+	seen := map[string]bool{}
+	for _, entry := range existing {
+		rule, plain := entry.(string)
+		if plain && slices.Contains(previous, rule) && !slices.Contains(current, rule) {
+			fmt.Fprintf(out, "%s-settings: removed %s rule %q\n", agent, key, rule)
+			continue
+		}
+		merged = append(merged, entry)
+		if plain {
+			seen[rule] = true
+		}
+	}
+	for _, rule := range current {
+		if !seen[rule] {
+			merged = append(merged, rule)
+			seen[rule] = true
+		}
+	}
+	return merged
+}
+
+func (p *projectedRulesWrite) commit(write func() error) error {
+	return paths.WithFileLock(p.statePath, func() error {
+		state, raw, err := readProjectedRules(p.statePath)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(state.Agents[p.agent][p.vendor], p.previous) {
+			return fmt.Errorf("%s-settings: permission projection record changed; re-run", p.agent)
+		}
+		state.Agents[p.agent] = maps.Clone(state.Agents[p.agent])
+		if state.Agents[p.agent] == nil {
+			state.Agents[p.agent] = map[string]map[string][]string{}
+		}
+		state.Agents[p.agent][p.vendor] = p.next
+		next, err := textutil.MarshalIndentNoEscape(state)
+		if err != nil {
+			return err
+		}
+		if err := write(); err != nil {
+			return err
+		}
+		if err := paths.AtomicWrite(p.statePath, next, 0o600); err != nil {
+			return err
+		}
+		p.saved = &snapshot{path: p.statePath, data: raw, absent: raw == nil, wrote: next}
+		return nil
+	})
+}
+
+func (p *projectedRulesWrite) rollback() error {
+	if p == nil || p.saved == nil {
+		return nil
+	}
+	return restore([]snapshot{*p.saved})
 }

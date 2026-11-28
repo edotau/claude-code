@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
 )
 
@@ -54,6 +55,7 @@ var (
 )
 
 func promptPath(root string) []check {
+	docs := instructionDocs(root)
 	return []check{
 		hop("H1 CLAUDE.md", claudeMD(root)),
 		softHop("H1 instruction-index shapes", shapeFindings(root, "instruction-index")),
@@ -65,6 +67,12 @@ func promptPath(root string) []check {
 		softHop("H5 command shapes", shapeFindings(root, "command")),
 		hop("H6 agents", agents(root)),
 		hop("H7 session prompts", sessionPrompts(root)),
+		hop("H8 path refs", docPathRefs(root, docs)),
+		softHop("H8 links and pointers", docLinks(root, docs)),
+		softHop("H8 byte caps", docSizes(root, docs)),
+		hop("H8 command frontmatter", commandFrontmatter(root, docs)),
+		hop("H8 required wording", requiredWording(root)),
+		softHop("H8 forbidden words", forbiddenWords(docs)),
 	}
 }
 
@@ -449,4 +457,247 @@ var datePartRE = sync.OnceValue(func() *regexp.Regexp {
 // isPlaceholder: <...>, {...}, a * or ? glob, or a YYYY/MM/DD segment of the file name.
 func isPlaceholder(tok string) bool {
 	return placeholderRE().MatchString(tok) || datePartRE().MatchString(filepath.Base(tok))
+}
+
+// promptDoc is one instruction file; prose has its fenced lines blanked so line numbers still match.
+type promptDoc struct {
+	rel   string
+	prose []string
+}
+
+var (
+	topDirPath = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile("`((?:rules|skills|agents|commands|internal|cmd|docs)/[A-Za-z0-9_./-]*[A-Za-z0-9_])/?`")
+	})
+	mdLink   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\]\(([^)\s]+)\)`) })
+	mdArrow  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`([A-Za-z0-9_./-]+\\.md)` → ") })
+	mdLabel  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*(?:[-*] )?\*\*([^*]+?)[:.]?\*\*`) })
+	mdHead   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*\s*$`) })
+	bannedRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(flawless|fully eliminates|leverage|synergy|essentially|simply|it is important to note|quick and rapid)\b`)
+	})
+)
+
+// docCaps are byte caps by file kind, first match wins; set above today's sizes so only outliers show.
+var docCaps = []struct {
+	prefix, suffix string
+	max            int
+}{
+	{"CLAUDE.md", "", 12000}, {"rules/", "", 25000}, {"skills/", "/SKILL.md", 12000}, {"skills/", "", 16000},
+	{"agents/", "", 12000}, {"commands/", "", 5000}, {"internal/assets/brief/", "", 6000},
+}
+
+// commandKeys is the frontmatter key set every commands/*.md file uses today.
+var commandKeys = []string{"description", "argument-hint", "disable-model-invocation", "allowed-tools"}
+
+// requiredPhrases maps a template to the wording it must keep.
+var requiredPhrases = map[string]string{
+	"internal/assets/brief/brief.tmpl": "run no test of any shape",
+	"internal/assets/brief/lens.tmpl":  "Mode: read-only review",
+}
+
+func instructionDocs(root string) []promptDoc {
+	rels := []string{"CLAUDE.md"}
+	_ = filepath.WalkDir(filepath.Join(root, "rules"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") {
+			rel, _ := filepath.Rel(root, p)
+			rels = append(rels, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	for _, g := range []string{"skills/*/SKILL.md", "skills/*/references/*.md", "agents/*.md", "commands/*.md", "internal/assets/brief/*.tmpl"} {
+		m, _ := filepath.Glob(filepath.Join(root, g))
+		for _, p := range m {
+			rel, _ := filepath.Rel(root, p)
+			if rel = filepath.ToSlash(rel); !strings.HasPrefix(rel, "skills/synced/") && !isSymlink(filepath.Join(root, strings.SplitN(rel, "/", 3)[0], strings.SplitN(rel, "/", 3)[1])) {
+				rels = append(rels, rel)
+			}
+		}
+	}
+	var out []promptDoc
+	for _, rel := range rels {
+		if ls, err := lines(filepath.Join(root, rel)); err == nil {
+			out = append(out, promptDoc{rel, unfenced(ls)})
+		}
+	}
+	return out
+}
+
+func unfenced(ls []string) []string {
+	out, fence := make([]string, len(ls)), false
+	for i, l := range ls {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fence = !fence
+		} else if !fence {
+			out[i] = l
+		}
+	}
+	return out
+}
+
+// docFindings runs fn over every non-blank prose line and formats its messages as file:line findings.
+func docFindings(docs []promptDoc, fn func(d promptDoc, l string) []string) []string {
+	var out []string
+	for _, d := range docs {
+		for i, l := range d.prose {
+			for _, msg := range fn(d, l) {
+				out = append(out, fmt.Sprintf("%s:%d: %s (fix at %s)", d.rel, i+1, msg, d.rel))
+			}
+		}
+	}
+	return out
+}
+
+func docPathRefs(root string, docs []promptDoc) []string {
+	return docFindings(docs, func(d promptDoc, l string) (out []string) {
+		for _, m := range topDirPath().FindAllStringSubmatch(l, -1) {
+			if !isPlaceholder(m[1]) && !paths.FileExists(filepath.Join(root, m[1])) && !gitIgnored(root, m[1]) {
+				out = append(out, fmt.Sprintf("`%s` does not exist", m[1]))
+			}
+		}
+		return out
+	})
+}
+
+// headingCache returns each file's headings and bold list labels (pointers may name "R22 Performance"), read once.
+func headingCache(root string) func(rel string) []string {
+	heads := map[string][]string{}
+	return func(rel string) []string {
+		if h, ok := heads[rel]; ok {
+			return h
+		}
+		ls, _ := lines(filepath.Join(root, rel))
+		h := []string{}
+		for _, l := range unfenced(ls) {
+			if m := mdHead().FindStringSubmatch(l); m != nil {
+				h = append(h, m[1])
+			} else if m := mdLabel().FindStringSubmatch(l); m != nil {
+				h = append(h, m[1])
+			}
+		}
+		heads[rel] = h
+		return h
+	}
+}
+
+// arrowMiss checks every `file.md` → Heading pointer on a line; a bare "→ Heading" is not checked.
+func arrowMiss(root, rel, l string, headingsOf func(string) []string) (out []string) {
+	for _, ix := range mdArrow().FindAllStringSubmatchIndex(l, -1) {
+		name, rest := l[ix[2]:ix[3]], l[ix[1]:]
+		target := filepath.ToSlash(filepath.Clean(name))
+		if !paths.FileExists(filepath.Join(root, target)) {
+			target = filepath.ToSlash(filepath.Join(filepath.Dir(rel), target))
+		}
+		if paths.FileExists(filepath.Join(root, target)) && !startsWithHeading(rest, headingsOf(target)) {
+			out = append(out, fmt.Sprintf("`%s` has no heading matching %q", name, strings.TrimSpace(rest)))
+		}
+	}
+	return out
+}
+
+// docLinks checks Markdown links with their #anchors and the `file.md` → Heading pointers.
+func docLinks(root string, docs []promptDoc) []string {
+	headingsOf := headingCache(root)
+	return docFindings(docs, func(d promptDoc, l string) (out []string) {
+		for _, m := range mdLink().FindAllStringSubmatch(l, -1) {
+			if msg := linkMiss(root, d.rel, m[1], headingsOf); msg != "" {
+				out = append(out, msg)
+			}
+		}
+		return append(out, arrowMiss(root, d.rel, l, headingsOf)...)
+	})
+}
+
+func linkMiss(root, rel, href string, headingsOf func(string) []string) string {
+	if strings.Contains(href, "://") || strings.HasPrefix(href, "mailto:") || strings.ContainsAny(href, "<{") {
+		return ""
+	}
+	file, anchor, _ := strings.Cut(href, "#")
+	target := rel
+	if file != "" {
+		target = filepath.ToSlash(filepath.Join(filepath.Dir(rel), file))
+	}
+	if !paths.FileExists(filepath.Join(root, target)) {
+		return fmt.Sprintf("link %q does not resolve", href)
+	}
+	if anchor != "" && strings.HasSuffix(target, ".md") && !slices.ContainsFunc(headingsOf(target), func(h string) bool { return slug(h) == anchor }) {
+		return fmt.Sprintf("link %q names no heading in %s", href, target)
+	}
+	return ""
+}
+
+var slugDrop = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^\p{L}\p{N} _-]`) })
+
+// slug is the GitHub heading anchor: lower case, punctuation dropped, spaces to hyphens.
+func slug(h string) string {
+	return strings.ReplaceAll(slugDrop().ReplaceAllString(strings.ToLower(h), ""), " ", "-")
+}
+
+// startsWithHeading: the pointer's first word is a word of a heading or bold label; prose often follows unmarked.
+func startsWithHeading(rest string, heads []string) bool {
+	words := strings.Fields(strings.ToLower(strings.ReplaceAll(rest, "`", "")))
+	if len(words) == 0 {
+		return false
+	}
+	first := strings.TrimRight(words[0], ".,;:()|")
+	return first != "" && slices.ContainsFunc(heads, func(h string) bool {
+		hw := strings.Fields(strings.ToLower(strings.ReplaceAll(h, "`", "")))
+		return slices.ContainsFunc(hw, func(w string) bool { return strings.TrimRight(w, ".,;:()|") == first })
+	})
+}
+
+func docSizes(root string, docs []promptDoc) []string {
+	var out []string
+	for _, d := range docs {
+		fi, err := os.Stat(filepath.Join(root, d.rel))
+		for _, c := range docCaps {
+			if err == nil && strings.HasPrefix(d.rel, c.prefix) && strings.HasSuffix(d.rel, c.suffix) {
+				if fi.Size() > int64(c.max) {
+					out = append(out, fmt.Sprintf("%s:1: %d bytes exceeds the %d cap (fix at %s)", d.rel, fi.Size(), c.max, d.rel))
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// commandFrontmatter limits commands/*.md keys to those in use today; the line cap is the command shape's.
+func commandFrontmatter(root string, docs []promptDoc) []string {
+	var out []string
+	for _, d := range docs {
+		b, err := os.ReadFile(filepath.Join(root, d.rel))
+		if !strings.HasPrefix(d.rel, "commands/") || err != nil {
+			continue
+		}
+		fm, _ := textutil.ParseFrontmatter(string(b))
+		for k := range fm {
+			if !slices.Contains(commandKeys, k) {
+				out = append(out, fmt.Sprintf("%s:1: frontmatter key %q is not one of %v (fix at %s)", d.rel, k, commandKeys, d.rel))
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func requiredWording(root string) []string {
+	var out []string
+	for rel, want := range requiredPhrases {
+		if b, err := os.ReadFile(filepath.Join(root, rel)); err != nil || !strings.Contains(string(b), want) {
+			out = append(out, fmt.Sprintf("%s:1: lacks required wording %q (fix at %s)", rel, want, rel))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func forbiddenWords(docs []promptDoc) []string {
+	return docFindings(slices.DeleteFunc(slices.Clone(docs), func(d promptDoc) bool { return d.rel == "rules/standards/style.md" }),
+		func(_ promptDoc, l string) (out []string) {
+			for _, w := range bannedRE().FindAllString(l, -1) {
+				out = append(out, fmt.Sprintf("style.md cuts %q", strings.ToLower(w)))
+			}
+			return out
+		})
 }

@@ -3,5 +3,6 @@ internal/routing/agentconfig/overlay_debug.go:appendOverlayDebug	unversioned: de
 internal/routing/agentconfig/vendorfile.go:CommitOverlayFile	unversioned: foreign: generated vendor overlay, vendor-owned shape
 internal/routing/agentconfig/vendorfile.go:RevertOne	unversioned: foreign: vendor config revert
 internal/routing/agentconfig/vendorfile.go:backupAndWrite	unversioned: foreign: vendor config plus its backup
+internal/routing/agentconfig/vendorfile.go:commit	agent-permission-projections
 internal/routing/agentconfig/vendorfile.go:restoreFile	unversioned: foreign: agent config restored after a failed staged render
 internal/routing/agentconfig/vendorfile.go:writeBaseline	vendor-baseline

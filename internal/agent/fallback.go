@@ -198,7 +198,7 @@ func runDispatch(ctx context.Context, c Chain, i int, disp Dispatch, lreq, req R
 	}
 	noteDropped1M(disp.Agent.Name(), lreq, notify)
 	lreq = hopGoogleTools(disp.Agent.Name(), hopCodemode(disp.Agent.Name(), lreq), notify) // this hop's own modes
-	res, err = Run(runCtx, disp.Agent, lreq, sink, notify)
+	res, err = runIndexed(runCtx, disp.Agent, lreq, sink, notify)
 	if replacement && !res.NotStarted {
 		lreq.Repicks = repickSpent(ctx, lreq.Repicks+1)
 	}

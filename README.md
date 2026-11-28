@@ -84,8 +84,9 @@ pins the session profile and `claude-code vault ls providers` shows credential s
 secrets only in the encrypted vault (`claude-code vault set`)**, never in a plain file or `settings.json`; a provider
 may read a credential you supply through `auth.command`, `auth.file` or the environment.
 The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. Commands:
-[`rules/harness/providers.md`](rules/harness/providers.md). File shape, credential order, naming, routing and the
-Databricks menu sync: [`rules/harness/providers.md`](rules/harness/providers.md).
+[`rules/harness/providers.md`](rules/harness/providers.md). File shape, naming and routing:
+[`rules/harness/providers.md`](rules/harness/providers.md). Credential order and the Databricks menu sync:
+[`rules/harness/credentials-proxy.md`](rules/harness/credentials-proxy.md).
 
 ## Safety
 

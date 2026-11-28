@@ -1,0 +1,267 @@
+package instruction
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
+)
+
+type Row struct {
+	Need  string   `json:"need"`
+	File  string   `json:"file"`
+	Globs []string `json:"globs,omitempty"`
+}
+
+func Build(root string) ([]Row, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := ruleRows(root)
+	if err != nil {
+		return nil, err
+	}
+	skills, err := skillRows(root)
+	if err != nil {
+		return nil, err
+	}
+	core, err := project.PortableCore(root)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, p := range core {
+		rows = append(rows, Row{Need: "general guidance", File: p})
+	}
+	return append(rows, skills...), nil
+}
+
+func ruleRows(root string) ([]Row, error) {
+	var rows []Row
+	err := filepath.WalkDir(filepath.Join(root, "rules"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
+			return nil
+		}
+		fm, err := readFrontmatter(p)
+		if err != nil {
+			return err
+		}
+		globs, _ := fm["paths"].([]string)
+		for _, g := range globs {
+			rows = append(rows, Row{Need: g, File: p, Globs: []string{g}})
+		}
+		return nil
+	})
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return rows, err
+}
+
+func skillRows(root string) ([]Row, error) {
+	var rows []Row
+	skills, err := os.ReadDir(filepath.Join(root, "skills"))
+	if os.IsNotExist(err) {
+		return rows, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range skills {
+		if !d.IsDir() || d.Name() == "synced" {
+			continue
+		}
+		p := filepath.Join(root, "skills", d.Name(), "SKILL.md")
+		fm, err := readFrontmatter(p)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if desc, ok := fm["description"].(string); ok && desc != "" {
+			rows = append(rows, Row{Need: strings.Join(strings.Fields(desc), " "), File: p})
+		}
+	}
+	return rows, nil
+}
+
+func readFrontmatter(p string) (map[string]any, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	fm, _ := textutil.ParseFrontmatter(string(b))
+	return fm, nil
+}
+
+func Matching(rows []Row, owned []string, workdir string) []Row {
+	var out []Row
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if seen[row.File] || !slices.ContainsFunc(owned, func(p string) bool { return matches(row.Globs, p, workdir) }) {
+			continue
+		}
+		seen[row.File] = true
+		out = append(out, row)
+		if len(out) == 12 {
+			break
+		}
+	}
+	return out
+}
+
+func matches(globs []string, p, dir string) bool {
+	if filepath.IsAbs(p) {
+		if rel, err := filepath.Rel(dir, p); err == nil {
+			p = rel
+		}
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	return slices.ContainsFunc(globs, func(g string) bool { return paths.GlobMatch(paths.CleanGlob(g), p) })
+}
+
+func Line(row Row) string {
+	const prefix = "If you need "
+	suffix := ", read " + row.File
+	room := 118 - len(prefix) - len(suffix)
+	if room < 1 {
+		return ""
+	}
+	return prefix + textutil.TruncateCells(row.Need, room, "…") + suffix
+}
+
+func Owned(prompt string) []string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		value, ok := strings.CutPrefix(line, "Owns:")
+		if !ok {
+			value, ok = strings.CutPrefix(line, "Owned:")
+		}
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if strings.HasPrefix(value, "[") {
+			var owned []string
+			if json.Unmarshal([]byte(value), &owned) == nil {
+				return owned
+			}
+			return nil
+		}
+		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+	}
+	return nil
+}
+
+func Block(root, workdir, prompt string) (string, error) {
+	owned := Owned(prompt)
+	if len(owned) == 0 {
+		return "", nil
+	}
+	if workdir == "" {
+		var err error
+		workdir, err = os.Getwd()
+		if err != nil {
+			return "", err
+		}
+	}
+	owned, err := expandOwned(owned, workdir)
+	if err != nil {
+		return "", err
+	}
+	rows, err := Build(root)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, row := range Matching(rows, owned, workdir) {
+		if line := Line(row); line != "" {
+			lines = append(lines, "- "+line)
+		}
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("\n\nInstruction index:\n%s\n", strings.Join(lines, "\n")), nil
+}
+
+func expandOwned(owned []string, workdir string) ([]string, error) {
+	out := slices.Clone(owned)
+	for _, p := range owned {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(workdir, p)
+		}
+		info, err := os.Stat(p)
+		if os.IsNotExist(err) || err == nil && !info.IsDir() {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.Type().IsRegular() {
+				out = append(out, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Markdown renders rows as the generated docs index with repo-relative links, so the tracked file names no home.
+func Markdown(root string, rows []Row) string {
+	rel := func(p string) string {
+		if r, err := filepath.Rel(root, p); err == nil {
+			return filepath.ToSlash(r)
+		}
+		return filepath.ToSlash(p)
+	}
+	var always, rules, skills, verbs []string
+	globs, order := map[string][]string{}, []string{}
+	for _, r := range rows {
+		link := fmt.Sprintf("[%s](../%s)", rel(r.File), rel(r.File))
+		switch {
+		case len(r.Globs) > 0:
+			if _, seen := globs[link]; !seen {
+				order = append(order, link)
+			}
+			globs[link] = append(globs[link], r.Globs...)
+		case r.Need == "general guidance":
+			always = append(always, "- "+link)
+		case filepath.Base(r.File) == "SKILL.md":
+			skills = append(skills, fmt.Sprintf("| %s | %s |", link, cell(r.Need)))
+		default:
+			name, help, _ := strings.Cut(r.Need, ": ")
+			verbs = append(verbs, fmt.Sprintf("| `claude-code %s` | %s | %s |", name, cell(help), link))
+		}
+	}
+	for _, link := range order {
+		rules = append(rules, fmt.Sprintf("| `%s` | %s |", strings.Join(globs[link], "`, `"), link))
+	}
+	return "# Index\n\nGenerated by `claude-code index --write`; edit the sources, never this file.\n\n" +
+		"## Always loaded\n\n" + strings.Join(always, "\n") +
+		"\n\n## Rules by code area\n\n| When working in | Read |\n| --- | --- |\n" + strings.Join(rules, "\n") +
+		"\n\n## Skills\n\n| Skill | Use for |\n| --- | --- |\n" + strings.Join(skills, "\n") +
+		"\n\n## Verbs\n\n| Verb | Does | Entry point |\n| --- | --- | --- |\n" + strings.Join(verbs, "\n") + "\n"
+}
+
+// cell keeps free text from breaking a Markdown table row.
+func cell(s string) string {
+	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "|", `\|`)
+}

@@ -55,3 +55,20 @@ func TestMergeLensDuplicates(t *testing.T) {
 		t.Errorf("findings left = %q, want the stale-contract finding kept at HIGH naming the other lens", left)
 	}
 }
+
+// drift reviews any Markdown file, so it is picked by name only and never by "all" (the six concept lenses).
+func TestDriftLensIsOutsideAll(t *testing.T) {
+	all, err := parseLenses("all")
+	if err != nil || len(all) != 6 {
+		t.Fatalf("all = %d lenses (err %v), want the six concept lenses", len(all), err)
+	}
+	for _, l := range all {
+		if l.AnyFile {
+			t.Errorf("all holds the any-file lens %s", l.ID)
+		}
+	}
+	picked, err := parseLenses("drift")
+	if err != nil || len(picked) != 1 || !picked[0].AnyFile {
+		t.Fatalf("drift = %+v (err %v), want one any-file lens", picked, err)
+	}
+}

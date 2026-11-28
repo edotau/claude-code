@@ -35,10 +35,10 @@ var doctorChecks = func(ctx context.Context) ([]check, bool) {
 var proxyCheck = proxyStatus
 
 type doctorOpts struct {
-	format                                                                        *string
-	auditMode, scan, gitScan, refresh, all, fix, prompts, list, hooks, mcp, proxy bool
-	days, since                                                                   int
-	rev, agent                                                                    string
+	format                                                                               *string
+	auditMode, scan, gitScan, refresh, all, fix, prompts, list, hooks, mcp, proxy, probe bool
+	days, since                                                                          int
+	rev, agent                                                                           string
 }
 
 var doctorPage = helptext.Page{
@@ -50,7 +50,7 @@ var doctorPage = helptext.Page{
 		"instead. --scan, --git and --secrets audit for plaintext credentials instead, text only, " +
 		"and exit 1 on any finding. --secrets --fix masks idle transcript stores in place; paths restrict this pass. --mcp prints every MCP server's live health, cross-scope drift " +
 		"and inline secrets; exits 1 on a failed server, an inline secret or an unreadable config. " +
-		"--agent <name> prints that agent's binary, login, route and projection rows and exits 1 when its binary or login fails; its JSON is {ok, checks:[{name, ok, detail}]}, with hard added on hard checks only. --prompts audits the instruction path; with --list it lists every embedded prompt text. The mode flags cannot be combined.",
+		"--agent <name> prints that agent's binary, login, route and projection rows and exits 1 when its binary or login fails; its JSON is {ok, checks:[{name, ok, detail}]}, with hard added on hard checks only. --probe dispatches a read-only review probe; --agent selects one or all. --prompts audits the instruction path; with --list it lists every embedded prompt text. The mode flags cannot be combined.",
 }
 
 func doctorFlags() (*flag.FlagSet, *doctorOpts) {
@@ -71,6 +71,7 @@ func doctorFlags() (*flag.FlagSet, *doctorOpts) {
 	fs.BoolVar(&o.mcp, "mcp", false, "MCP server health, cross-scope drift and inline plaintext secrets")
 	fs.StringVar(&o.agent, "agent", "", "one agent's binary, login, route and projection rows: "+strings.Join(agent.RosterNames(), "|"))
 	fs.BoolVar(&o.proxy, "proxy", false, "run only the proxy check; exit 1 when it fails")
+	fs.BoolVar(&o.probe, "probe", false, "dispatch read-only review probes; --agent selects one or all")
 	return fs, o
 }
 
@@ -114,7 +115,7 @@ func conflictingModes(o *doctorOpts) (string, bool) {
 		on   bool
 		name string
 	}{
-		{o.agent != "", "--agent"}, {o.prompts, "--prompts"}, {o.hooks, "--hooks"}, {o.mcp, "--mcp"}, {o.proxy, "--proxy"}, {o.auditMode, "--audit"}, {o.refresh, "--refresh"},
+		{o.probe, "--probe"}, {o.agent != "" && !o.probe, "--agent"}, {o.prompts, "--prompts"}, {o.hooks, "--hooks"}, {o.mcp, "--mcp"}, {o.proxy, "--proxy"}, {o.auditMode, "--audit"}, {o.refresh, "--refresh"},
 		{o.scan || o.gitScan || o.all, "--scan/--git/--secrets"},
 	} {
 		if m.on {
@@ -132,6 +133,9 @@ func runDoctor(o *doctorOpts, targets []string) int {
 	if msg, bad := conflictingModes(o); bad {
 		helptext.Fail("doctor: %s", msg)
 		return 2
+	}
+	if o.probe {
+		return runProbe(ctx, o)
 	}
 	if code, ok := runDoctorSubmode(ctx, o, targets); ok {
 		return code
@@ -265,7 +269,7 @@ func refreshServed(ctx context.Context) {
 // SpecNode is the `doctor` completion spec.
 func SpecNode() *helptext.Node {
 	return &helptext.Node{Flags: []helptext.Flag{helptext.BoolFlag("audit"), helptext.Plain("days"), helptext.BoolFlag("scan"), helptext.BoolFlag("git"), helptext.Plain("since"),
-		helptext.Plain("range"), helptext.BoolFlag("secrets"), helptext.BoolFlag("fix"), helptext.BoolFlag("refresh"), helptext.BoolFlag("prompts"), helptext.BoolFlag("list"), helptext.BoolFlag("hooks"), helptext.BoolFlag("mcp"), helptext.BoolFlag("proxy"), helptext.ValuedFlag("agent", agent.RosterNames), helptext.CompletionFormatFlag()}}
+		helptext.Plain("range"), helptext.BoolFlag("secrets"), helptext.BoolFlag("fix"), helptext.BoolFlag("refresh"), helptext.BoolFlag("prompts"), helptext.BoolFlag("list"), helptext.BoolFlag("hooks"), helptext.BoolFlag("mcp"), helptext.BoolFlag("proxy"), helptext.BoolFlag("probe"), helptext.ValuedFlag("agent", agent.RosterNames), helptext.CompletionFormatFlag()}}
 }
 
 // runAgent is `doctor --agent <name>`: that agent's rows; exit 1 when a hard row (binary, login) fails.

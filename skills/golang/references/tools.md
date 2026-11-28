@@ -1,7 +1,7 @@
 # Go Tools: CLIs, Modules, CI, Observability
 
 Harness CLI, dependency APIs and lint: [go.md](../../../rules/harness/go.md). Gates:
-[quality.md](../../../rules/standards/quality.md#verification-order--lint-first-always).
+[quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-final-step).
 
 ## CLI shape: a testable `run`
 

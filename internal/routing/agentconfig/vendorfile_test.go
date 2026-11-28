@@ -303,3 +303,46 @@ func TestMergeHooksTopReplacesRetiredHookBinary(t *testing.T) {
 		t.Fatalf("hooks = %s; want one %q and the user group once, no .hooks", got, fresh)
 	}
 }
+
+// A rule the harness wrote and the source later drops is removed; a hand-added rule and an unrecorded one stay.
+func TestProjectedRulesRetractOnlyRecorded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"permissions":{"deny":["mine","a","b"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(rules ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		lists := map[string][]string{"deny": rules}
+		_, err := CommitProjectedJSONObject(path, RenderOptions{}, &out, "probe-agent", lists,
+			func(obj map[string]any, _ bool, previous map[string][]string) bool {
+				perms, _ := obj["permissions"].(map[string]any)
+				existing, _ := perms["deny"].([]any)
+				obj["permissions"] = map[string]any{"deny": MergeProjectedRules(existing, previous["deny"], rules, &out, "probe-agent", "deny")}
+				return true
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(path)
+		var got struct {
+			Permissions struct{ Deny []string } `json:"permissions"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(got.Permissions.Deny, ",") + "|" + out.String()
+	}
+	// First sync changes nothing in the file (a and b are already there) yet must record them as projected.
+	if got := sync("a", "b"); !strings.HasPrefix(got, "mine,a,b|") {
+		t.Fatalf("first sync = %q", got)
+	}
+	got := sync("a")
+	if !strings.HasPrefix(got, "mine,a|") || !strings.Contains(got, `removed deny rule "b"`) {
+		t.Fatalf("dropped rule b was not retracted: %q", got)
+	}
+	// Negative control: "mine" was never projected, so dropping every source rule leaves it.
+	if got := sync(); !strings.HasPrefix(got, "mine|") {
+		t.Fatalf("hand-added rule did not survive: %q", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,12 +34,7 @@ func renderGeminiSettings(home string, o agentconfig.RenderOptions, out io.Write
 		return false, fmt.Errorf("gemini-settings: agent settings: %w", err)
 	}
 	if rec.Extras[extraUseGuardRules] == "false" {
-		if !legacyGeminiMsg(home) {
-			return false, nil
-		}
-		return agentconfig.CommitJSONObject(agySettingsPath(home), o, out, "gemini-settings", func(obj map[string]any, _ bool) bool {
-			return retireGeminiMsgRules(obj)
-		})
+		return commitGeminiGuardSettings(home, o, out, map[string][]string{"allow": {}, "ask": {}, "deny": {}}, "")
 	}
 	cfg, err := loadAgentConfig()
 	if err != nil {
@@ -55,16 +51,21 @@ func renderGeminiSettings(home string, o agentconfig.RenderOptions, out io.Write
 		"ask":   agyGuardRules(g.Ask, home, out),
 		"deny":  agyGuardRules(g.Deny, home, out),
 	}
+	return commitGeminiGuardSettings(home, o, out, lists, g.DefaultMode)
+}
+
+func commitGeminiGuardSettings(home string, o agentconfig.RenderOptions, out io.Writer, lists map[string][]string, mode string) (bool, error) {
 	path := agySettingsPath(home)
-	return agentconfig.CommitJSONObject(path, o, out, "gemini-settings", func(obj map[string]any, existed bool) bool {
-		if !applyAgySettings(obj, existed, path, lists, g.DefaultMode, out) {
-			return false
-		}
-		if legacyGeminiMsg(home) {
-			retireGeminiMsgRules(obj)
-		}
-		return true
-	})
+	return agentconfig.CommitProjectedJSONObject(path, o, out, agentid.Gemini, lists,
+		func(obj map[string]any, _ bool, previous map[string][]string) bool {
+			if !applyAgySettings(obj, path, lists, previous, mode, out) {
+				return false
+			}
+			if legacyGeminiMsg(home) {
+				retireGeminiMsgRules(obj)
+			}
+			return true
+		})
 }
 
 // renderGeminiMCP merges the harness msg MCP server into ~/.gemini/config/mcp_config.json, keeping other servers.
@@ -103,7 +104,7 @@ func retireGeminiMsgRules(obj map[string]any) bool {
 		return false
 	}
 	n := len(allow)
-	perms["allow"] = slices.DeleteFunc(allow, func(v any) bool {
+	perms["allow"] = slices.DeleteFunc(slices.Clone(allow), func(v any) bool {
 		s, _ := v.(string)
 		return s == "mcp(msg/msg_send)" || s == "mcp(msg/msg_read)" || s == "mcp__msg__msg_send" || s == "mcp__msg__msg_read"
 	})
@@ -162,17 +163,21 @@ func legacyGeminiMsg(home string) bool {
 }
 
 // applyAgySettings merges translated allow/ask/deny lists and defaultMode into obj.
-func applyAgySettings(obj map[string]any, existed bool, path string, lists map[string][]string, mode string, out io.Writer) bool {
-	if len(lists["allow"])+len(lists["ask"])+len(lists["deny"]) == 0 && mode == "" && !existed {
-		return false // nothing to sync: don't create agy's settings.json just to write an empty object
+func applyAgySettings(obj map[string]any, path string, lists, previous map[string][]string, mode string, out io.Writer) bool {
+	if len(lists["allow"])+len(lists["ask"])+len(lists["deny"]) == 0 && mode == "" && obj["permissions"] == nil {
+		return false // No rules or mode should create an otherwise absent permissions object.
 	}
 	perms, ok := agyPermissions(obj)
 	if !ok {
 		fmt.Fprintf(out, "gemini-settings: skipped: %s has a non-object permissions or non-array rule list\n", path)
 		return false
 	}
+	perms = maps.Clone(perms)
 	for _, k := range []string{"allow", "ask", "deny"} {
-		mergeAgyList(perms, k, lists[k])
+		existing, has := perms[k].([]any)
+		if has || len(lists[k]) > 0 {
+			perms[k] = agentconfig.MergeProjectedRules(existing, previous[k], lists[k], out, agentid.Gemini, k)
+		}
 	}
 	obj["permissions"] = perms
 	if mode != "" && obj["agentMode"] == nil {
@@ -197,24 +202,6 @@ func agyPermissions(obj map[string]any) (perms map[string]any, ok bool) {
 		}
 	}
 	return perms, true
-}
-
-// mergeAgyList merges rules into perms[key], preserving existing string and non-string entries without duplicates.
-func mergeAgyList(perms map[string]any, key string, rules []string) {
-	existing, has := perms[key].([]any)
-	if len(rules) == 0 && !has {
-		return
-	}
-	merged := []any{}
-	for _, d := range mergeAgyDeny(existing, rules) {
-		merged = append(merged, d)
-	}
-	for _, e := range existing { // keep entries agy may define that are not plain strings
-		if _, ok := e.(string); !ok {
-			merged = append(merged, e)
-		}
-	}
-	perms[key] = merged
 }
 
 // agyGuardRules converts Claude Code permission rules into agy action(target) rules, noting any skipped globs.
@@ -305,22 +292,6 @@ func agyPathRule(action, raw, arg, home string, out io.Writer) (string, bool) {
 		return "", false
 	}
 	return action + "(" + arg + ")", true
-}
-
-// mergeAgyDeny returns the string entries of existing, then rules, without duplicates.
-func mergeAgyDeny(existing []any, rules []string) []string {
-	all := make([]string, 0, len(existing)+len(rules))
-	for _, e := range existing {
-		if s, ok := e.(string); ok {
-			all = append(all, s)
-		}
-	}
-	seen := map[string]bool{}
-	return slices.DeleteFunc(append(all, rules...), func(s string) bool {
-		dup := seen[s]
-		seen[s] = true
-		return dup
-	})
 }
 
 var loadAgentConfig = agentconfig.LoadConfig

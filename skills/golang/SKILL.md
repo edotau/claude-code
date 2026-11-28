@@ -9,7 +9,7 @@ description: >-
 
 Load the reference for the task, two at most. Project rules win; in the claude-code harness use
 [rules/harness/go.md](../../rules/harness/go.md) for layout, CLI text, tests, lint and dependency API checks.
-Verification order belongs to [quality.md](../../rules/standards/quality.md#verification-order--lint-first-always).
+Verification order belongs to [quality.md](../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-final-step).
 
 | Task | Reference |
 | --- | --- |

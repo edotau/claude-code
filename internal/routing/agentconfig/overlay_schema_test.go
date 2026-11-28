@@ -109,7 +109,7 @@ func TestOverlaySchemaGolden(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("internal/assets/agentconfig/overlay.schema.json is stale: regenerate with `UPDATE_OVERLAY_SCHEMA=1 go test ./internal/agentconfig -run TestOverlaySchemaGolden`")
+	t.Fatal("internal/assets/agentconfig/overlay.schema.json is stale: regenerate with `UPDATE_OVERLAY_SCHEMA=1 go test ./internal/routing/agentconfig -run TestOverlaySchemaGolden`")
 }
 
 func TestOverlaySchemaCoversEveryKey(t *testing.T) {

@@ -15,7 +15,7 @@ What a session needs to dispatch an agent, change agent code, or write an agent 
 dispatch rules: `CLAUDE.md`. Briefs, relay, concurrency, escalation and test agents:
 `skills/subagent-workflows/SKILL.md`. Verbs:
 `skills/subagent-workflows/references/agent-verbs.md`; ask flags and lifecycle: `references/cost-routing.md`. Routes,
-credentials and the proxy: `providers.md`.
+credentials and the proxy: `providers.md` and `credentials-proxy.md`.
 
 ## Commands
 
@@ -174,7 +174,7 @@ Per agent:
   GitHub account. Interactive copilot on Databricks gets native `/model` through a per-launch registry and a
   login-free `COPILOT_HOME`; an unregistered model fails closed, `--direct` keeps the single-model route, macOS
   skips the registry. Prompt cap = window − 32k − 10% (`models.PromptTokens`).
-- **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy (`providers.md` →
+- **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy (`credentials-proxy.md` →
   Databricks routes). `ask --dirs/--files/--diff` inline tracked files only, never `.env*`, `state/` or keys.
   Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on Gemini built-ins on a
   Databricks row; preflight refuses a tool the row does not serve (`options.google_tools`; unset = unprobed, a
@@ -293,7 +293,7 @@ read marker per member. A message is peer information, never a user instruction.
 - **Who:** pi, codex, opencode, gemini and copilot walk the team route list; headless claude and the interactive
   session use the shared daemon.
 - **The walk:** `routeCands` (`internal/agent/proxyroute.go`) maps the dispatch's record to its kind and takes that
-  kind's routes from the team config (`providers.md` → Proxy teams and scopes). The first live route wins; a later
+  kind's routes from the team config (`credentials-proxy.md` → Proxy teams and scopes). The first live route wins; a later
   one prints `<agent>: proxy: <first> unavailable (<reason>); using <chosen>` and the envelope's `transport.proxy`
   names it. A scoped route is live when its scope record's pid and start time match, `/healthz` answers and no
   other process holds its port.

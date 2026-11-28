@@ -61,4 +61,4 @@ duplicate keys and invalid UTF-8: check real payloads before switching. `omitzer
 ## golangci-lint v2
 
 Harness configuration is owned by [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy by
-[quality.md](../../../rules/standards/quality.md#verification-order--lint-first-always).
+[quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-final-step).

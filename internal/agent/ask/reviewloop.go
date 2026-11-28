@@ -61,6 +61,7 @@ type fixOutcome struct {
 	ID     string `json:"id"`
 	Action string `json:"action" jsonschema:"enum=fix|contest|escalate"`
 	Cite   string `json:"cite,omitempty"`
+	Plan   string `json:"plan,omitempty" jsonschema:"description=one line: the intended change, only for action fix"`
 }
 
 type fixRows struct {
@@ -70,7 +71,7 @@ type fixRows struct {
 var fixOutcomesSchema = wire.SchemaFor[fixRows]()
 
 // fixLineRE is the line fallback of an agent without native structured output: "<id> fix|contest <cite>|escalate".
-var fixLineRE = regexp.MustCompile(`^\s*([A-Za-z0-9._/-]+)\s+(fix|contest|escalate)(?:\s+(\S+))?\s*$`)
+var fixLineRE = regexp.MustCompile(`^\s*([A-Za-z0-9._/-]+)\s+(fix|contest|escalate)(?:\s+(.+?))?\s*$`)
 
 // loopRoundStat is one round's cost; review tokens are summed from the reviewer's dispatch records in the round.
 type loopRoundStat struct {
@@ -330,8 +331,8 @@ func (d *reviewLoop) dryRun() int {
 		what = "concept loop"
 	}
 	fmt.Printf("review loop dry-run: %s, %d round(s)\nreviewer: %s\n", what, d.o.Rounds, reviewerLabel(d.reviewer))
-	fmt.Printf("fixer: %s, writable ask with tools, outcomes by %s\n%s\nledger: %s\n",
-		d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
+	fmt.Printf("fixer: %s, step 1 triage (read-only ask, outcomes by %s), step 2 edit (writable ask, only if a finding is fix)\n"+
+		"%s\nledger: %s\n", d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
 }
 
@@ -498,7 +499,7 @@ func (d *reviewLoop) owesFixes() bool {
 	return low > maxOpenLow
 }
 
-// fix runs one fix leaf over the open findings and records its outcomes; done is true when the fixer failed.
+// fix triages the open findings read-only, then edits for the ones triaged fix; done is true when a step failed.
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
 	open := d.openFindings()
 	if len(open) == 0 { // a not-run reviewer left nothing to fix: the next round reviews again
@@ -506,25 +507,12 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 	}
 	fixRoot := cmp.Or(d.conceptDir, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
-	writes, skip := writesAllow, "" // a diff loop's fixer may edit any file; a concept fixer only the concept
-	if d.conceptRel != "" {
-		writes = d.lens.writes
-		if d.conceptDir == d.root { // a concept outside the repo: every repo change counts
-			skip = d.conceptRel
-		}
+	outs, err := d.triage(ctx, stat, open, fixRoot, before)
+	if err == nil {
+		err = editFixes(ctx, d, stat, open, outs)
 	}
-	var outs []fixOutcome
-	var usage wire.Usage
-	var err error
-	wrote := guardWrites(ctx, "review loop", d.root, skip, writes, "fix step", func() { outs, usage, err = d.runFixer(open) })
-	stat.FixTokens = usageTokens(usage)
-	addReviewUsage(d.job, usage)
 	if err != nil {
 		loopLogf("fixer %s: %v", d.fixer, err)
-		return stopFixerFailed, true
-	}
-	if wrote {
-		loopLogf("files other than %s changed during the fix step", d.lens.concept)
 		return stopFixerFailed, true
 	}
 	if err := d.apply(outs, open, changedFiles(ctx, fixRoot, before)); err != nil {
@@ -564,20 +552,83 @@ func diffFiles(ctx context.Context, cwd, base string) ([]string, error) {
 	return files, nil
 }
 
-// runFixer dispatches one writable fix leaf and returns its per-finding outcomes.
-func (d *reviewLoop) runFixer(open []roundFinding) ([]fixOutcome, wire.Usage, error) {
-	native, schema := nativeSchema(d.fixer), ""
-	if native {
+// triage is the read-only ask: one typed outcome per open finding; a change to any file is an error for the round.
+func (d *reviewLoop) triage(ctx context.Context, stat *loopRoundStat, open []roundFinding, fixRoot string,
+	before map[string]string) ([]fixOutcome, error) {
+	snap, serr := treeState(ctx, d.root, "")
+	loopLogf("triage %d finding(s) on %s", len(open), d.fixer)
+	outs, usage, err := d.runFixer(triagePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
+	addFixTokens(d.job, stat, usage)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for f := range changedFiles(ctx, fixRoot, before) {
+		changed = append(changed, f)
+	}
+	// The tool gate refuses the triage's writes; other tree changes are usually a peer's, so they are only named.
+	if after, aerr := treeState(context.WithoutCancel(ctx), d.root, ""); serr == nil && aerr == nil && after != snap {
+		loopLogf("tree changed during triage: %s", strings.Join(changedEntries(snap, after), ", "))
+	}
+	if slices.Sort(changed); len(changed) > 0 {
+		return nil, fmt.Errorf("the read-only triage changed %s", strings.Join(slices.Compact(changed), ", "))
+	}
+	return outs, nil
+}
+
+// editFixes is the writable ask for the findings triaged fix, skipped when none; the write policy guards it.
+func editFixes(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []roundFinding, outs []fixOutcome) error {
+	var fixes []roundFinding
+	var plans []string
+	for _, f := range open {
+		if i := slices.IndexFunc(outs, func(x fixOutcome) bool { return x.ID == f.ID && x.Action == "fix" }); i >= 0 {
+			fixes, plans = append(fixes, f), append(plans, outs[i].Plan)
+		}
+	}
+	if len(fixes) == 0 {
+		return nil
+	}
+	writes, skip := writesAllow, "" // a diff loop's fixer may edit any file; a concept fixer only the concept
+	if d.conceptRel != "" {
+		writes = d.lens.writes
+		if d.conceptDir == d.root { // a concept outside the repo: every repo change counts
+			skip = d.conceptRel
+		}
+	}
+	loopLogf("fixing %d finding(s) on %s", len(fixes), d.fixer)
+	var usage wire.Usage
+	var err error
+	prompt := editPrompt(d.root, d.lens.concept, fixes, plans)
+	wrote := guardWrites(ctx, "review loop", d.root, skip, writes, "fix step", func() { _, usage, err = d.runFixer(prompt, false) })
+	addFixTokens(d.job, stat, usage)
+	if err == nil && wrote {
+		err = fmt.Errorf("files other than %s changed during the fix step", d.lens.concept)
+	}
+	return err
+}
+
+// addFixTokens counts one fixer ask into the round's fix tokens and the detached job's record.
+func addFixTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
+	stat.FixTokens += usageTokens(u)
+	addReviewUsage(job, u)
+}
+
+// runFixer dispatches one fixer ask; typed asks return their per-finding outcomes, the edit ask none.
+func (d *reviewLoop) runFixer(prompt string, typed bool) ([]fixOutcome, wire.Usage, error) {
+	schema := ""
+	if typed && nativeSchema(d.fixer) {
 		schema = fixOutcomesSchema
 	}
-	loopLogf("fixing %d finding(s) on %s", len(open), d.fixer)
-	env, err := askLeaf(d.fixer, d.root, fixerPrompt(d.root, d.lens.concept, open, native), schema)
+	env, err := askLeaf(d.fixer, d.root, prompt, schema)
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}
 	u := derefUsage(env.Usage)
 	if env.Error != nil && env.Error.Kind != "schema" { // a schema miss still fixed files: read its lines
 		return nil, u, fmt.Errorf("%s: %s", env.Error.Kind, env.Error.Message)
+	}
+	if !typed {
+		return nil, u, nil
 	}
 	if len(env.Structured) > 0 && nativeSchema(cmp.Or(env.Runner, env.Agent)) {
 		rows, _, err := wire.Decode[fixRows](string(env.Structured))
@@ -604,30 +655,51 @@ func askLeaf(agentName, root, prompt, schema string) (wire.Envelope, error) {
 	return env, nil
 }
 
-// fixerPrompt renders the fix leaf's task from the open findings; a concept loop may write only that absolute file.
-func fixerPrompt(root, concept string, open []roundFinding, native bool) string {
+// triagePrompt is the read-only ask's task: decide fix, contest or escalate per finding and edit nothing.
+func triagePrompt(root, concept string, open []roundFinding, native bool) string {
+	target := "the working tree at " + root
+	if concept != "" {
+		target = "the concept file " + concept + " (repo files under " + root + " are evidence only)"
+	}
 	var b strings.Builder
-	if concept == "" {
-		fmt.Fprintf(&b, "Fix each review finding below in the working tree at %s. Check your edits with compile and vet "+
-			"only; run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n"+
-			"A finding you judge wrong: contest it with a repo-relative path:line that shows why. "+
-			"One you cannot fix safely: escalate it.\n\nFindings (id severity file:line claim):\n", root)
-	} else {
-		fmt.Fprintf(&b, "Revise the concept file %s so it answers each review finding below; it is the only file you "+
-			"may write. A finding may cite a repo file as evidence: read it, never edit it or any other file under %s. "+
-			"Run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n"+
-			"A finding you judge wrong: contest it with a repo-relative path:line that shows why. "+
-			"One the concept cannot answer: escalate it.\n\nFindings (id severity file:line claim):\n", concept, root)
-	}
-	for _, f := range open {
-		fmt.Fprintf(&b, "%s %s %s:%d %s\n", f.ID, f.Severity, f.File, f.Line, oneLine(f.Claim))
-	}
+	fmt.Fprintf(&b, "Mode: read-only review\n\nDecide how %s answers each review finding below; edit nothing. "+
+		"fix: say the intended change in one line (plan); it must not restore code the diff under review removed. "+
+		"A finding whose only fix would restore removed code is contest or escalate with a repo-relative path:line cite. "+
+		"A finding you judge wrong: contest it with a path:line that shows why. One you cannot fix safely: escalate it.\n"+
+		"\nFindings (id severity file:line claim):\n", target)
+	writeFindings(&b, open, nil)
 	if native {
-		b.WriteString("\nAnswer with outcomes: one per finding id, action fix|contest|escalate, cite path:line for contest.\n")
+		b.WriteString("\nAnswer with outcomes: one per finding id, action fix|contest|escalate, plan for fix, cite path:line for contest.\n")
 	} else {
-		b.WriteString("\nEnd your answer with one line per finding, exactly `<id> fix`, `<id> contest <path:line>` or `<id> escalate`.\n")
+		b.WriteString("\nEnd your answer with one line per finding, exactly `<id> fix <one-line plan>`, " +
+			"`<id> contest <path:line>` or `<id> escalate`.\n")
 	}
 	return b.String()
+}
+
+// editPrompt is the writable ask's task: only the findings triaged fix, each with its plan line.
+func editPrompt(root, concept string, fixes []roundFinding, plans []string) string {
+	var b strings.Builder
+	if concept == "" {
+		fmt.Fprintf(&b, "Apply each planned change below in the working tree at %s and edit nothing else. Check your edits "+
+			"with compile and vet only; run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n", root)
+	} else {
+		fmt.Fprintf(&b, "Apply each planned change below to the concept file %s, the only file you may write; never edit any "+
+			"other file under %s. Run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n", concept, root)
+	}
+	b.WriteString("\nFindings (id severity file:line claim, then the plan):\n")
+	writeFindings(&b, fixes, plans)
+	return b.String()
+}
+
+// writeFindings lists one finding per line, each followed by its plan line when plans is given.
+func writeFindings(b *strings.Builder, fs []roundFinding, plans []string) {
+	for i, f := range fs {
+		fmt.Fprintf(b, "%s %s %s:%d %s\n", f.ID, f.Severity, f.File, f.Line, oneLine(f.Claim))
+		if i < len(plans) {
+			fmt.Fprintf(b, "  plan: %s\n", oneLine(plans[i]))
+		}
+	}
 }
 
 // parseFixLines reads "<id> fix|contest <cite>|escalate" lines; a later line for an id replaces an earlier one.
@@ -638,7 +710,12 @@ func parseFixLines(answer string) []fixOutcome {
 		if m == nil {
 			continue
 		}
-		x := fixOutcome{ID: m[1], Action: m[2], Cite: m[3]}
+		x := fixOutcome{ID: m[1], Action: m[2]}
+		if x.Action == "fix" {
+			x.Plan = m[3]
+		} else {
+			x.Cite, _, _ = strings.Cut(m[3], " ")
+		}
 		if i := slices.IndexFunc(outs, func(o fixOutcome) bool { return o.ID == x.ID }); i >= 0 {
 			outs[i] = x
 		} else {

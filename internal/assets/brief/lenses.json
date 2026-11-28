@@ -69,5 +69,17 @@
       "Which pattern from the catalogue would remove the contradiction rather than settle for a compromise, and what secondary trade-off would that pattern bring?"
     ],
     "extra": "Catalogue of ten patterns, each with the secondary trade-off it brings:\n- Segmentation: split the thing into independent parts that each meet one requirement; trade-off: more parts to coordinate.\n- Extraction: take out the troublesome part, or keep only the part that matters; trade-off: the extracted piece needs a new home.\n- Preliminary action: do the work before it is needed; trade-off: effort is spent even when it is never used.\n- Beforehand cushioning: prepare a safeguard or fallback ahead of the failure; trade-off: standing cost and one more path to test.\n- Inversion: do the opposite, or run the process the other way round; trade-off: it can confuse everything built for the usual direction.\n- Dynamics: let the thing change with the situation instead of one fixed setting; trade-off: more states to define and observe.\n- Blessing in disguise: turn the harmful factor into the useful one; trade-off: the benefit now depends on the harm continuing.\n- Intermediary: put a go-between that carries or buffers between the two sides; trade-off: another layer to maintain and to fail.\n- Self-service: have the thing serve and repair itself with what it already produces; trade-off: its failures are harder to see from outside.\n- Cheap dispensables: replace one costly durable item with many cheap disposable ones; trade-off: volume, cleanup and lower individual quality.\nRule: when the concept holds no real contradiction, give the verdict SHIP with no findings. Never invent a contradiction to fill the lens."
+  },
+  {
+    "id": "drift",
+    "title": "Drift",
+    "objective": "Compare what the attached file says with what the code does and report only the mismatches, each citing both sides as file:line.",
+    "questions": [
+      "Which command, flag, path, name, default, number or behaviour does the file state that the code contradicts or no longer has? Search the repo for each claim.",
+      "For every mismatch, what is the file line and what is the code line (file:line for both)?",
+      "Which claim could you not check against code? Leave it out: an unchecked claim is not a finding."
+    ],
+    "extra": "Rule: report a finding only when both the file line and the code line are cited as file:line. When the file and the code agree, give the verdict SHIP with no findings.",
+    "any_file": true
   }
 ]

@@ -35,6 +35,7 @@
 # legacy-layout: vault
 # legacy-layout: vendor-baseline
 # legacy-layout: worktree-land-op
+agent-permission-projections | record | 1 | state/harness/agentconfig/agent-permission-projections.json | internal/routing/agentconfig | keep
 agents-tree-scan | cache | 2 | state/harness/cache/agents-tree-scan.json | internal/agent/tree | keep
 agentversion | cache | 1 | state/harness/agentversion.json | internal/agent/tools | keep
 ask-envelope | wire | 1 | - | internal/agent/wire | keep
@@ -53,6 +54,7 @@ desktop-state | record | 1 | <fixed at init> | internal/dev/desktop | keep
 dispatch-cutoffs | cache | 1 | state/harness/agent/cutoffs.json | internal/agent | keep
 dispatch-events | log | 1 | state/harness/dispatch/*.events.jsonl | internal/agent/wire | clean:dispatch-log
 dispatch-record | record | 1 | state/harness/dispatch/*.json | internal/agent | clean:dispatch-log
+doctor-review-probe | log | 1 | state/harness/doctor/review-probes.jsonl | internal/dev/doctor | keep
 land-attempts | log | 1 | state/harness/worktree/land-attempts.jsonl | internal/dev/worktree | keep
 land-queue | record | 1 | state/harness/worktree/land-queue.json | internal/dev/worktree | keep
 live-request | wire | 1 | - | internal/agent/wire | keep

@@ -126,7 +126,7 @@ compile:  ## Build the bin/ binaries; no install
 generate: BIN := $(LINT_BIN)
 generate: compile  ## Regenerate committed files: README menu image, overlay schema, registry golden
 	$(BIN) help-svg --out docs/images/cli-menu.svg
-	UPDATE_OVERLAY_SCHEMA=1 $(GO) test ./internal/agentconfig -run '^TestOverlaySchemaGolden$$' >/dev/null
+	UPDATE_OVERLAY_SCHEMA=1 $(GO) test ./internal/routing/agentconfig -run '^TestOverlaySchemaGolden$$' >/dev/null
 	$(GO) test ./internal/cli -run '^TestContractRegistryGolden$$' -update >/dev/null
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 

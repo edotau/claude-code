@@ -32,6 +32,7 @@ type lens struct {
 	Objective string   `json:"objective"`
 	Questions []string `json:"questions"`
 	Extra     string   `json:"extra"`
+	AnyFile   bool     `json:"any_file"` // runs on any Markdown file: outside --lens all and the concept heading gate
 }
 
 var lensTable = sync.OnceValue(func() []lens {
@@ -49,7 +50,7 @@ var conceptHeadings = []string{"Problem", "Consumer", "Constraints", "Out of sco
 func parseLenses(spec string) ([]lens, error) {
 	table := lensTable()
 	if spec == "all" {
-		return table, nil
+		return slices.DeleteFunc(slices.Clone(table), func(l lens) bool { return l.AnyFile }), nil
 	}
 	var picked []lens
 	for id := range strings.SplitSeq(spec, ",") {
@@ -213,7 +214,8 @@ func prepareLens(ctx context.Context, o ReviewOptions) (lensInput, error) {
 		return in, err
 	}
 	in.secs = conceptSections(text)
-	if miss := missingHeadings(in.secs); len(miss) > 0 {
+	needHeadings := slices.ContainsFunc(lenses, func(l lens) bool { return !l.AnyFile })
+	if miss := missingHeadings(in.secs); needHeadings && len(miss) > 0 {
 		return in, fmt.Errorf("--concept %s lacks the headings: %s", o.Concept, strings.Join(miss, ", "))
 	}
 	if in.root = paths.GitTop(ctx, in.cwd); in.root == "" {
@@ -529,8 +531,11 @@ func printLensPlan(w io.Writer, st *reviewFile, r *reviewRound, secs map[string]
 	var b strings.Builder
 	reason, _ := st.stop()
 	fmt.Fprintf(&b, "<!-- ledger: %s, stop: %s; next: --round %s, review resolve %s -->\n\n", st.ID, reason, st.ID, st.ID)
-	fmt.Fprintf(&b, "## Context\n\n**Goal.** %s Success: %s\n**Out of scope.** %s\n\n**Approaches.**\n\n%s\n## Decisions\n\n%s",
-		secs["problem"], secs["success"], secs["out of scope"], planApproaches(r), planDecisions(r))
+	if secs["problem"] != "" { // a rule or doc file under an any-file lens has no concept headings to quote
+		fmt.Fprintf(&b, "## Context\n\n**Goal.** %s Success: %s\n**Out of scope.** %s\n\n**Approaches.**\n\n%s\n",
+			secs["problem"], secs["success"], secs["out of scope"], planApproaches(r))
+	}
+	fmt.Fprintf(&b, "## Decisions\n\n%s", planDecisions(r))
 	for _, v := range r.Reviewers {
 		if v.Status == "not run" {
 			fmt.Fprintf(&b, "\nNot run: %s\n", v.Agent)
