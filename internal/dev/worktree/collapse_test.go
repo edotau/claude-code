@@ -26,11 +26,10 @@ func collapseLaneFixture(t *testing.T, repo *Repo, name string, pairs ...string)
 		root := ensureFixtureRoot(t)
 		collapseOneTmpl.once.Do(func() {
 			collapseOneTmpl.main = filepath.Join(root, "collapse-repo")
-			hosttestRepo := &Repo{Main: collapseOneTmpl.main, Root: filepath.Join(root, "collapse-wt")}
 			gitRepoOnce.Do(func() { copyFixtureTree(t, gitRepo(t), filepath.Join(root, "gitrepo")) })
 			copyFixtureTree(t, filepath.Join(root, "gitrepo"), collapseOneTmpl.main)
 			collapseOneTmpl.base = headOf(collapseOneTmpl.main)
-			collapseOneTmpl.wt = filepath.Join(hosttestRepo.Root, "one")
+			collapseOneTmpl.wt = filepath.Join(root, "collapse-wt", "one")
 			commitIn(t, collapseOneTmpl.main, "worktree", "add", "-q", "-b", "worktree-one", collapseOneTmpl.wt, "HEAD")
 			writeLane(t, collapseOneTmpl.wt, "a.txt", "a")
 			commitIn(t, collapseOneTmpl.wt, "add", "a.txt")

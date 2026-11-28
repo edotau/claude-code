@@ -821,7 +821,7 @@ func (p Plan) unsetNames() []string {
 // WriteFiles writes the per-launch files the argv and env name.
 func (p Plan) WriteFiles() error {
 	for _, f := range p.Files {
-		if err := paths.AtomicWrite(f.Path, f.Data, 0o600); err != nil {
+		if _, err := paths.WriteIfChanged(f.Path, f.Data, 0o600); err != nil { // overlay paths are content-addressed
 			return err
 		}
 	}

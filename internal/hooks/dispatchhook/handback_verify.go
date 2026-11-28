@@ -40,7 +40,7 @@ func handbackVerify(in *core.Input, lr leafRead, _ time.Time) []string {
 		}
 		planPath = named
 	} else if task, ok = docs.PlanBriefTask(active, lr.scan.brief, recTask); !hasActive || !ok {
-		if task, ok = untiedTask(active, dirtyOf()); !ok {
+		if task, ok = untiedTask(active, dirtyOf); !ok {
 			return nil
 		}
 	}
@@ -163,10 +163,10 @@ func namesHarness(brief, cfg, planDir string) bool {
 }
 
 // untiedTask is the one open task of the plan whose owns: covers a dirty path; several or none is no guess.
-func untiedTask(plan plans.Plan, dirty []string) (plans.Task, bool) {
+func untiedTask(plan plans.Plan, dirty func() []string) (plans.Task, bool) {
 	var hit []plans.Task
-	for _, t := range plan.Tasks {
-		if !t.Done && !t.Dropped && len(dirtyOwned(dirty, plans.OwnedPaths(t))) > 0 {
+	for _, t := range plan.Tasks { // git status runs only once an open task is reached
+		if !t.Done && !t.Dropped && len(dirtyOwned(dirty(), plans.OwnedPaths(t))) > 0 {
 			hit = append(hit, t)
 		}
 	}

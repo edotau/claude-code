@@ -82,7 +82,7 @@ func TestDoctorHooksFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	ca := scanHookContext(filepath.Join(cfg, "projects"), time.Now(), 7*24*time.Hour, time.Second)
-	rep := hooktelemetry.Read(time.Now(), hooktelemetry.Activity)
+	rep := hooktelemetry.Read(time.Now(), hooktelemetry.Activity, int(hooktelemetry.Activity))
 	checks := buildHookAuditChecks(7, rep, ca)
 	joined := fmt.Sprintf("%+v", checks)
 	for _, want := range []string{"hook effectiveness", "hook context tokens", "optimize memory-recall", "optimize worktree-claim-check", "optimize worktree-clean-end latency"} {

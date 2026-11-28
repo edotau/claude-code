@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/core"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
@@ -478,16 +479,28 @@ func laneHits(ctx context.Context, target, verb string, args []string, live stri
 
 // stagedHits is the dirty tracked files of the live checkout under the scopes of a git add/commit (hunk mode included).
 func stagedHits(ctx context.Context, target, verb string, args []string, live string) ([]string, error) {
-	top, dirty, err := dirtySet(ctx, target)
-	if err != nil || top != live {
+	if top, _ := paths.CheckoutOf(target); top == "" || paths.Real(top) != live {
+		return nil, nil
+	}
+	var dirty map[string]bool
+	var scopes, untracked []string
+	errs := parallel.All(3, func(i int) (err error) { // three independent git reads of the same checkout
+		switch i {
+		case 0:
+			_, dirty, err = worktree.ReadDirty(ctx, live)
+		case 1:
+			scopes, err = stageScopes(ctx, live, target, verb, args)
+		default:
+			untracked, err = gitPaths(ctx, live, live, "ls-files", "--others", "--exclude-standard", "-z")
+		}
+		return err
+	})
+	parallel.Rethrow(errs...)
+	if err := cmp.Or(errs...); err != nil {
 		return nil, err
 	}
-	scopes, err := stageScopes(ctx, top, target, verb, args)
-	if err != nil {
-		return nil, err
-	}
-	if dirty, err = tracked(ctx, top, dirty); err != nil {
-		return nil, err
+	for _, p := range untracked {
+		delete(dirty, p)
 	}
 	var out []string
 	for p := range dirty {
@@ -893,19 +906,6 @@ func (w stageWords) stagesAll(verb string) bool {
 		_, all := stageFlag(verb, f)
 		return all
 	})
-}
-
-// tracked is dirty without the untracked files.
-func tracked(ctx context.Context, top string, dirty map[string]bool) (map[string]bool, error) {
-	untracked, err := gitPaths(ctx, top, top, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, err
-	}
-	out := maps.Clone(dirty)
-	for _, p := range untracked {
-		delete(out, p)
-	}
-	return out, nil
 }
 
 // stageFlag classifies one add/commit flag: whether the next word is its value, and whether it stages all tracked.

@@ -21,7 +21,7 @@ import (
 )
 
 func hookTelemetryChecks(now time.Time) []check {
-	report := hooktelemetry.Read(now, hooktelemetry.Activity)
+	report := hooktelemetry.Read(now, hooktelemetry.Activity, int(hooktelemetry.Activity))
 	modules := report.Modules()
 	detail := "module | fires | denies | overruns | p50 ms | p95 ms"
 	if len(modules) == 0 {
@@ -89,7 +89,7 @@ func runHooks(o *doctorOpts) int {
 		return helptext.FailUsage("doctor: --days must be at least 1 (try --days 7)")
 	}
 	now := time.Now()
-	rep := hooktelemetry.Read(now, hooktelemetry.Activity)
+	rep := hooktelemetry.Read(now, hooktelemetry.Activity, o.days)
 	ctxDir := filepath.Join(paths.ConfigDir(), "projects")
 	win := time.Duration(o.days) * 24 * time.Hour
 	ca := scanHookContext(ctxDir, now, win, usageBudget)

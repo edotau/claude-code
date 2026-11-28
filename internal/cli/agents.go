@@ -747,7 +747,7 @@ func printBriefPath(fs *flag.FlagSet, pos []string) int {
 // cmdAgentsMsg is `agents msg [@name|#name] [text|-]`: with text or a file it sends, without it reads what is new.
 func cmdAgentsMsg(args []string) int {
 	fs := agentsFlags("msg")
-	from := fs.String("from", "", "who you are; default the calling Claude session's name")
+	from := fs.String("from", "", "who you are; default the asked agent, else the session name")
 	format := fs.String("format", helptext.Text, "how reads print: text or json")
 	var files []string
 	helptext.ListVar(fs, &files, "file", "PATH", "attach a file (up to 8 MiB); repeatable", false)
@@ -761,7 +761,7 @@ func cmdAgentsMsg(args []string) int {
 // cmdAgentsMcp is `agents mcp --from <agent>`: the harness tools as a stdio MCP server.
 func cmdAgentsMcp(args []string) int {
 	fs := agentsFlags("mcp")
-	from := fs.String("from", "", "who you are; default the calling Claude session's name")
+	from := fs.String("from", "", "who you are; default the asked agent, else the session name")
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)

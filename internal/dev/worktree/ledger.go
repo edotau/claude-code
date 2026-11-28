@@ -99,7 +99,7 @@ func openLedger(main, name string, info ledgerInfo) error {
 		return err
 	}
 	path := ledgerPath(main, name, info.Now)
-	return withLedgerLock(path, func() error {
+	return withLedgerLock(func() error {
 		data, err := os.ReadFile(path)
 		if err == nil {
 			text := string(data)
@@ -153,7 +153,7 @@ func editLedger(cwd string, now time.Time, wait time.Duration, edit func(string)
 		return false, err
 	}
 	appended := false
-	err = withLedgerLockWithin(wait, path, func() error {
+	err = withLedgerLockWithin(wait, func() error {
 		cur, next, err := editedLedger(repo, top, path, now, wait, edit)
 		if err != nil {
 			return err
@@ -337,7 +337,7 @@ func CloseLedger(main, name string, c LedgerClose) error {
 	} else if err != nil {
 		return err
 	}
-	return withLedgerLock(path, func() error {
+	return withLedgerLock(func() error {
 		data, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
 			return nil
@@ -396,12 +396,12 @@ func commitLines(commits string) string {
 }
 
 // withLedgerLock runs fn under the memory bank lock, which every ledger writer holds (no per-file lock in the store).
-func withLedgerLock(path string, fn func() error) error {
-	return withLedgerLockWithin(memory.BankLockWait, path, fn)
+func withLedgerLock(fn func() error) error {
+	return withLedgerLockWithin(memory.BankLockWait, fn)
 }
 
 // withLedgerLockWithin is withLedgerLock with its own bank-lock wait, for best-effort callers inside a hook budget.
-func withLedgerLockWithin(wait time.Duration, path string, fn func() error) error {
+func withLedgerLockWithin(wait time.Duration, fn func() error) error {
 	return memory.WithBankLock(wait, fn)
 }
 

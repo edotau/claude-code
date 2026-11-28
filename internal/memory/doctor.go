@@ -377,7 +377,7 @@ func collectBankStats() bankStats {
 }
 
 func writeHookSignals(w io.Writer, now time.Time) {
-	hooktelemetry.Read(now, hooktelemetry.Signals).WriteSignals(w)
+	hooktelemetry.Read(now, hooktelemetry.Signals, int(hooktelemetry.Signals)).WriteSignals(w)
 }
 
 // tally counts one receipt by status.

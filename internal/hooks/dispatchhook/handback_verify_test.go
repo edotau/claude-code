@@ -31,7 +31,7 @@ func TestUntiedTask(t *testing.T) {
 		{"no owner", []string{"z.go"}, ""},
 		{"done task skipped", []string{"y/d.go"}, ""},
 	} {
-		got, ok := untiedTask(plans.Plan{Tasks: []plans.Task{a, b, done}}, c.dirty)
+		got, ok := untiedTask(plans.Plan{Tasks: []plans.Task{a, b, done}}, func() []string { return c.dirty })
 		if got.ID != c.want || ok != (c.want != "") {
 			t.Errorf("%s: got %q %v, want %q", c.name, got.ID, ok, c.want)
 		}

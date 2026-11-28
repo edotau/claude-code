@@ -143,7 +143,9 @@ func (s Shape) Files(root string) []string {
 
 var (
 	headingRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{2,4}\s+(.*?)\s*#*\s*$`) })
-	refPathRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`references/[A-Za-z0-9_./*<>{}-]+`) })
+	refPathRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:skills/[A-Za-z0-9_.-]+/)?references/[A-Za-z0-9_./*<>{}-]+`)
+	})
 )
 
 // Validate checks the entry bytes and reads the optional companions and references beside it.
@@ -316,13 +318,20 @@ func (s Shape) checkRefs(path, body string, add func(string, string, ...any)) {
 	}
 	dir := filepath.Join(filepath.Dir(path), s.RefsDir)
 	named := map[string]bool{}
+	base := filepath.Dir(path)
 	for _, p := range refPathRE().FindAllString(body, -1) {
 		p = strings.TrimRight(p, ".,;:/")
-		named[p] = true
+		at := base
+		p = strings.TrimPrefix(p, "skills/"+filepath.Base(base)+"/") // this skill's own, named repo-relative
+		if strings.HasPrefix(p, "skills/") {                         // another skill's reference, not this load table's
+			at = filepath.Dir(filepath.Dir(base))
+		} else {
+			named[p] = true
+		}
 		if strings.ContainsAny(p, "*<>{}") {
 			continue // a pattern or placeholder, not a path to stat
 		}
-		if _, err := os.Stat(filepath.Join(filepath.Dir(path), p)); err != nil {
+		if _, err := os.Stat(filepath.Join(at, p)); err != nil {
 			add("refs-missing", "%s is named but does not exist", p)
 		}
 	}

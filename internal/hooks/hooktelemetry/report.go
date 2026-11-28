@@ -52,17 +52,17 @@ type Report struct {
 	totals    map[string]int
 }
 
-// Read keeps the two views on the same bounded scan and projections.
-func Read(now time.Time, view View) Report {
+// Read scans the last days of telemetry for view; both views share one bounded scan and projections.
+func Read(now time.Time, view View, days int) Report {
 	s := Report{
-		Start:   now.AddDate(0, 0, 1-int(view)).Format(time.DateOnly),
+		Start:   now.AddDate(0, 0, 1-days).Format(time.DateOnly),
 		modules: map[string]*moduleStats{},
 		rules:   map[string]map[signalRule]int{"block": {}, "ask": {}, "refused": {}},
 		totals:  map[string]int{},
 	}
 	dir := filepath.Join(paths.StateDir(), "hooks")
 	left := int64(budget)
-	for day := range int(view) {
+	for day := range days {
 		date := now.AddDate(0, 0, -day).Format("20060102")
 		used, truncated := s.readFile(filepath.Join(dir, "telemetry-"+date+".jsonl"), left, view)
 		s.addPending(filepath.Join(dir, "telemetry-"+date+".jsonl"), view)
