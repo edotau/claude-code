@@ -36,6 +36,7 @@ type signalRow struct {
 	Verdict string         `json:"verdict"`
 	Outcome string         `json:"outcome"`
 	Sid     string         `json:"sid"`
+	Tool    string         `json:"tool"`
 	MS      jsontext.Value `json:"ms"`
 	N       int            `json:"n"`
 }
@@ -144,6 +145,12 @@ func (s *Report) mergeActivity(p *Report) {
 		m.Denies += next.Denies
 		m.Overruns += next.Overruns
 		m.durations = append(m.durations, next.durations...)
+		for tool, ms := range next.Wait {
+			if m.Wait == nil {
+				m.Wait = map[string]float64{}
+			}
+			m.Wait[tool] += ms
+		}
 	}
 }
 
@@ -263,6 +270,7 @@ type Module struct {
 	Fires, Denies, Overruns int
 	P50, P95                float64
 	HasDuration             bool
+	Wait                    map[string]float64 // summed ms per tool ("" when the event has none); a folded row counts max x n
 }
 
 type moduleStats struct {
@@ -279,6 +287,10 @@ func (m *moduleStats) record(row signalRow) {
 	}
 	if ms, err := strconv.ParseFloat(string(row.MS), 64); err == nil && ms >= 0 && len(row.MS) > 0 && row.MS[0] <= '9' {
 		m.durations = append(m.durations, ms)
+		if m.Wait == nil {
+			m.Wait = map[string]float64{}
+		}
+		m.Wait[row.Tool] += ms * float64(max(1, row.N))
 	}
 }
 

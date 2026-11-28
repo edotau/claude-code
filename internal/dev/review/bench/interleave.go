@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -378,4 +379,84 @@ func (c *Confirmation) Verdict(name string, parts []string) []string {
 		}
 	}
 	return []string{"inconclusive (not confirmed by interleaved re-run: " + cmp.Or(c.Note, "no regression in the A/B") + ")"}
+}
+
+// cmdAB is one interleaved timing of two binaries on the same args and stdin; times are wall ms.
+type cmdAB struct {
+	Old, New       string
+	Rounds         int
+	OldP50, OldP95 float64
+	NewP50, NewP95 float64
+	Same           bool    // stdout bytes and exit code matched in every round
+	Load           float64 // 1-minute load average when the run ended
+}
+
+// runCmdAB runs old then new each round, so machine load falls on both sides alike.
+func runCmdAB(ctx context.Context, bins [2]string, args []string, stdin []byte, rounds int) (cmdAB, error) {
+	res := cmdAB{Old: bins[0], New: bins[1], Rounds: rounds, Same: true}
+	var ms [2][]float64
+	for range rounds {
+		var outs [2]string
+		for i, bin := range bins {
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Stdin = bytes.NewReader(stdin)
+			start := time.Now()
+			out, err := cmd.Output()
+			ms[i] = append(ms[i], float64(time.Since(start).Microseconds())/1000)
+			if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
+				return res, fmt.Errorf("%s: %w", bin, err)
+			}
+			outs[i] = strconv.Itoa(cmd.ProcessState.ExitCode()) + "\x00" + string(out)
+		}
+		res.Same = res.Same && outs[0] == outs[1]
+	}
+	res.OldP50, res.OldP95 = quantiles(ms[0])
+	res.NewP50, res.NewP95 = quantiles(ms[1])
+	res.Load = loadAverage()
+	return res, nil
+}
+
+// quantiles is the median and the 95th percentile of v, as the hook telemetry report takes them.
+func quantiles(v []float64) (p50, p95 float64) {
+	slices.Sort(v)
+	return v[len(v)/2], v[len(v)-1-len(v)/20]
+}
+
+// abFlags declares the command A/B mode's flags.
+func abFlags(fs *flag.FlagSet, o *options) {
+	fs.StringVar(&o.ab, "ab", "", "OLD,NEW: time two binaries on the args after --, interleaved, --count rounds")
+	fs.StringVar(&o.stdin, "stdin", "", "with --ab: file fed to both binaries on stdin")
+}
+
+// runAB is `review bench --ab OLD,NEW [--stdin FILE] -- <args>`: 1 when the two outputs ever differ.
+func runAB(o options, stdout, stderr io.Writer) int {
+	old, next, ok := strings.Cut(o.ab, ",")
+	if !ok || old == "" || next == "" {
+		fmt.Fprintln(stderr, "review bench: --ab takes OLD,NEW: two binaries to run on the same arguments")
+		return 2
+	}
+	var stdin []byte
+	if o.stdin != "" {
+		var err error
+		if stdin, err = os.ReadFile(o.stdin); err != nil {
+			fmt.Fprintln(stderr, "review bench:", err)
+			return 1
+		}
+	}
+	res, err := runCmdAB(context.Background(), [2]string{old, next}, o.args, stdin, o.count)
+	if err != nil {
+		fmt.Fprintln(stderr, "review bench:", err)
+		return 1
+	}
+	if o.json {
+		_ = json.NewEncoder(stdout).Encode(res)
+	} else {
+		same := map[bool]string{true: "identical", false: "DIFFERS"}[res.Same]
+		fmt.Fprintf(stdout, "old  p50 %.1f ms  p95 %.1f ms  %s\nnew  p50 %.1f ms  p95 %.1f ms  %s\nrounds %d  load %.1f  output %s\n",
+			res.OldP50, res.OldP95, res.Old, res.NewP50, res.NewP95, res.New, res.Rounds, res.Load, same)
+	}
+	if !res.Same {
+		return 1
+	}
+	return 0
 }

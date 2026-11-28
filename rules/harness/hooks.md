@@ -211,7 +211,10 @@ tally allow/ask/block. Permission rules live in settings; ask beats allow.
 
 ## Hook performance and contract
 
-Measure doctor p95 before/after. Automated hook work changes cost only (R27).
+Measure before and after: `claude-code doctor --hooks --days N` ranks hooks by the seconds a day the user waits
+(`wait=`; `async=` ran after the tool returned), and `claude-code review bench --ab OLD,NEW --stdin <payload> --count 30
+-- hook <Event> --<module>` times two binaries interleaved on one payload and exits 1 when their output differs.
+Automated hook work changes cost only (R27).
 
 1. Loosen only; new Blocks hooks need owner approval (R13). Flag blocked leaves first; loosen for recurring false
    positives only (`skills/subagent-workflows/SKILL.md` → Error handling).

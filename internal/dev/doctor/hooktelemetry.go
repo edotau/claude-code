@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/docs"
 	"github.com/edotau/claude-code/internal/hooks/hooktelemetry"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/settings"
 )
 
 func hookTelemetryChecks(now time.Time) []check {
@@ -105,8 +106,12 @@ func buildHookAuditChecks(days int, rep hooktelemetry.Report, ca hookCtxAudit) [
 		denies += m.Denies
 		overruns += m.Overruns
 	}
-	slices.SortFunc(mods, func(a, b hooktelemetry.Module) int {
-		return cmp.Or(cmp.Compare(b.Fires, a.Fires), cmp.Compare(a.Name, b.Name))
+	wait := map[string][2]float64{} // module -> seconds a day the user waits, and seconds a day spent after the tool returned
+	for _, m := range mods {
+		wait[m.Name] = hookWait(m, days)
+	}
+	slices.SortFunc(mods, func(a, b hooktelemetry.Module) int { // the largest user wait first
+		return cmp.Or(cmp.Compare(wait[b.Name][0], wait[a.Name][0]), cmp.Compare(b.Fires, a.Fires), cmp.Compare(a.Name, b.Name))
 	})
 	out := []check{{
 		Name: "hook effectiveness",
@@ -116,13 +121,33 @@ func buildHookAuditChecks(days int, rep hooktelemetry.Report, ca hookCtxAudit) [
 	}}
 	for _, m := range mods[:min(len(mods), 10)] {
 		out = append(out, check{
-			Name:   "hook " + m.Name,
-			OK:     m.Overruns == 0,
-			Detail: fmt.Sprintf("fires=%d blocks=%d (%.2f%%) overruns=%d p50=%.1fms p95=%.1fms", m.Fires, m.Denies, pct(m.Denies, m.Fires), m.Overruns, m.P50, m.P95),
+			Name: "hook " + m.Name,
+			OK:   m.Overruns == 0,
+			Detail: fmt.Sprintf("wait=%.1fs/day async=%.1fs/day fires=%d blocks=%d (%.2f%%) overruns=%d p50=%.1fms p95=%.1fms",
+				wait[m.Name][0], wait[m.Name][1], m.Fires, m.Denies, pct(m.Denies, m.Fires), m.Overruns, m.P50, m.P95),
 		})
 	}
 	out = append(out, hookContextChecks(days, ca)...)
 	return append(out, hookOptimizationChecks(mods, ca)...)
+}
+
+// hookWait splits m's summed time into seconds a day the user waits and seconds a day its async tools ran.
+func hookWait(m hooktelemetry.Module, days int) [2]float64 {
+	var async []string
+	for _, s := range settings.Specs() {
+		if s.Name == m.Name && s.Async != "" {
+			async = append(async, strings.Split(s.Async, "|")...)
+		}
+	}
+	var w [2]float64
+	for tool, ms := range m.Wait {
+		i := 0
+		if slices.Contains(async, tool) {
+			i = 1
+		}
+		w[i] += ms / 1000 / float64(days)
+	}
+	return w
 }
 
 func hookContextChecks(days int, ca hookCtxAudit) []check {

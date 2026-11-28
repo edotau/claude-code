@@ -45,6 +45,9 @@ type options struct {
 	profile bool
 	json    bool
 	repo    string
+	ab      string   // "OLD,NEW" binaries of the interleaved command A/B
+	stdin   string   // file both --ab binaries read
+	args    []string // positional arguments: what each --ab binary runs
 	loop    loopOpts
 }
 
@@ -116,6 +119,9 @@ func RunBench(args []string, stdout, stderr io.Writer) int {
 	if done {
 		return code
 	}
+	if o.ab != "" {
+		return runAB(o, stdout, stderr)
+	}
 	if o.loop.reads() {
 		return runLoop(o, stdout, stderr)
 	}
@@ -164,13 +170,15 @@ func parseArgs(args []string, stdout, stderr io.Writer) (options, int, bool) {
 	fs.StringVar(&format, "format", "text", "text|json")
 	fs.StringVar(&o.repo, "repo", "", "internal: the repository the post-commit worker measures")
 	loopFlags(fs, &o.loop)
+	abFlags(fs, &o)
 	if helptext.WantsHelp(args) {
 		fs.SetOutput(stdout)
 		fs.Usage()
 		return o, 0, true
 	}
 	fs.SetOutput(stderr)
-	if _, err := helptext.ParseArgs(fs, args); err != nil {
+	var err error
+	if o.args, err = helptext.ParseArgs(fs, args); err != nil {
 		return o, helptext.ExitCode(err), true
 	}
 	if format != "text" && format != "json" || o.count < 1 {

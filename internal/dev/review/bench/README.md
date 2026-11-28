@@ -13,6 +13,10 @@ the run is not compared; a clean tree's run or a `--base` run becomes the new pa
 dirty tree's run leaves the old one in place. This also applies when moving
 from an old baseline without hash metadata to a new hashed run. Other saved run files remain intact.
 `--decide` returns 3 for incompatible epochs; it never treats them as an improvement or regression.
+
+`--ab OLD,NEW [--stdin FILE] --count N -- <args>` times two binaries on the same arguments and stdin, old then new
+each round so load falls on both alike. It prints p50 and p95 wall ms per side, the 1-minute load average and whether
+stdout and exit code matched in every round; a mismatch exits 1. No benchstat, no worktrees.
 Two legacy files without metadata remain comparable for existing callers.
 
 This package does not run new benchmark code against a parent commit's production code. The lane
