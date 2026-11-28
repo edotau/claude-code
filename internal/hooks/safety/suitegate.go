@@ -26,7 +26,7 @@ const (
 )
 
 // suiteWords are the cheap pre-check: a command holding none of them names no test runner the table knows.
-var suiteWords = []string{"test", "jest", "tox", "nox", "mocha", "audit", "verify", "-run", "build", "vet", "diff"}
+var suiteWords = []string{"test", "jest", "tox", "nox", "mocha", "audit", "verify", "-run", "build", "vet", "diff", "recursive"}
 
 // suiteRule is one runner: whether its arguments are a whole-suite run, and the narrowed form to suggest.
 type suiteRule struct {
@@ -71,6 +71,10 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 		return core.Result{}
 	}
 	agent := !isMainSession(in)
+	if agent && lintsTree(cmd) {
+		return core.Result{Decision: core.Block, Floor: true, Rule: "leaf tree lint", Reason: "a dispatched agent lints " +
+			"the files it names, never a tree.\nRun instead: " + lintVerb + " <files you changed>"}
+	}
 	if res, ok := leafTestVerdict(in, cmd, view, agent); ok {
 		return res
 	}
@@ -177,6 +181,24 @@ func diffNeedsGates(args []string) bool {
 func endsInValue(last string) bool {
 	name, _, set := strings.Cut(strings.TrimLeft(last, "-"), "=")
 	return !strings.HasPrefix(last, "-") || set || name == "check" || name == "all" || name == "batch"
+}
+
+// lintsTree reports an `agents lint` call asking for a whole tree, the back door to a tree-wide vet.
+func lintsTree(cmd string) bool {
+	if !strings.Contains(cmd, "recursive") {
+		return false
+	}
+	segs := strings.FieldsFunc(cmd, func(r rune) bool { return r == '&' || r == ';' || r == '|' || r == '\n' })
+	return slices.ContainsFunc(segs, func(seg string) bool {
+		w := shell.DropRtk(strings.Fields(seg))
+		if len(w) < 4 || filepath.Base(w[0]) != "claude-code" || w[1] != "agents" || w[2] != "lint" {
+			return false // only a segment that runs the verb counts; the words inside echo or grep text do not
+		}
+		return slices.ContainsFunc(w[3:], func(a string) bool {
+			a = strings.TrimLeft(a, "-")
+			return a == "recursive" || strings.HasPrefix(a, "recursive=")
+		})
+	})
 }
 
 // lintVerb is what an agent's test-runner segment becomes: it compiles, type-checks and lints, and runs no test.

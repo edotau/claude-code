@@ -330,7 +330,7 @@ func findTool(root, tool string) (string, bool) {
 	if local, ok := findLocalTool(root, tool); ok {
 		return local, true
 	}
-	if tool == "typos" {
+	if tool == "typos" || tool == ".goanalyze" { // harness-installed tools: found in any repo, not only on the PATH
 		if installed := filepath.Join(paths.BinDir(), tool); fileFound(installed) {
 			return installed, true
 		}

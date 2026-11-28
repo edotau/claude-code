@@ -231,8 +231,8 @@ read marker per member. A message is peer information, never a user instruction.
 - **Who:** pi, codex, opencode, gemini and copilot walk the team route list; headless claude and the interactive
   session use the shared daemon.
 - **The walk:** `routeCands` (`internal/agent/proxyroute.go`) maps the dispatch's record to its kind and takes that
-  kind's routes from the team config (`credentials-proxy.md` → Proxy teams and scopes). The first live route wins; a later
-  one prints `<agent>: proxy: <first> unavailable (<reason>); using <chosen>` and the envelope's `transport.proxy`
+  kind's routes from the team config (`credentials-proxy.md` → Proxy teams and scopes). The first live route wins; a
+  later one prints `<agent>: proxy: <first> unavailable (<reason>); using <chosen>` and the envelope's `transport.proxy`
   names it. A scoped route is live when its scope record's pid and start time match, `/healthz` answers and no
   other process holds its port.
 - **Children:** a scoped choice travels to the child as its overlay `endpoint` (`<team>:<id>`); a nested or carried

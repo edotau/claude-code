@@ -75,7 +75,8 @@ step (`claude-code worktree land <collector>`) once for the entire wave, never p
     or text file never forces a test edit.
   - **Plumbing:** settings merges, config fills, notices.
   - **Renames, moves and deletions.** A refactor that breaks only tests rewrites them against behaviour.
-- **The main session or a workflow test stage** writes only repairs of tests its edits broke, plus the feature's basic test.
+- **The main session or a workflow test stage** writes only repairs of tests its edits broke, plus the feature's basic
+  test.
 
 ## A test must guard
 

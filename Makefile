@@ -28,6 +28,7 @@ HOOK_BIN         = $(dir $(BIN)).hookd
 HOOK_BIN_MAX     = 28311552# 27 MiB: SQLite in the hook; linux/amd64 builds it at 26.1 MB, darwin/arm64 at 24.6 MB
 STAMP_FILE       = $(dir $(BIN)).build-stamp
 RTKWRAP_BIN      = $(dir $(BIN)).rtkwrap
+GOANALYZE_BIN    = $(dir $(BIN)).goanalyze# the .golangci.yml analyzers, linked apart so claude-code does not grow
 PKGS            := ./...
 GO_FMT_DIRS     := cmd internal
 GO_TEST_TIMEOUT ?= 300s
@@ -120,7 +121,9 @@ compile:  ## Build the bin/ binaries; no install
 	printf '%s %s %s\n' "$$stamp" "$$(wc -c < "$(BIN)" | tr -d ' ')" "$$(date -r "$(BIN)" +%s)" > "$(STAMP_FILE)$$tmp" && \
 	mv -f "$(STAMP_FILE)$$tmp" "$(STAMP_FILE)" && \
 	$(GO) build -trimpath -ldflags="-s -w" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap && \
-	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)"
+	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)" && \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(GOANALYZE_BIN)$$tmp" ./cmd/goanalyze && \
+	mv -f "$(GOANALYZE_BIN)$$tmp" "$(GOANALYZE_BIN)"
 
 # Committed files that tests compare against a render; those tests fail until this runs after a change.
 generate: BIN := $(LINT_BIN)
@@ -168,9 +171,9 @@ codesign-cert:  ## macOS: create the self-signed CODESIGN_ID cert in the login k
 	security import "$$d/id.p12" -k "$$HOME/Library/Keychains/login.keychain-db" -P "$$pw" -T /usr/bin/codesign >/dev/null; \
 	echo -e "$(C_OK)$(CODESIGN_ID) created; the next make install signs with it"
 
-clean:  ## Remove bin/claude-code and bin/.hookd
-	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(dir $(BIN)).hooks" "$(STAMP_FILE)"
-	@echo -e "$(C_OK)cleaned: $(BIN) $(HOOK_BIN) $(STAMP_FILE)"
+clean:  ## Remove bin/claude-code, bin/.hookd and bin/.goanalyze
+	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(GOANALYZE_BIN)" "$(dir $(BIN)).hooks" "$(STAMP_FILE)"
+	@echo -e "$(C_OK)cleaned: $(BIN) $(HOOK_BIN) $(GOANALYZE_BIN) $(STAMP_FILE)"
 
 sweep:  ## Remove stale state; DRY_RUN=1 previews (AGE=7d, ONLY=x)
 	@$(BIN) clean $(if $(DRY_RUN),--dry-run) $(if $(AGE),--older-than $(AGE)) $(if $(ONLY),--target $(ONLY))

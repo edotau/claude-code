@@ -9,7 +9,8 @@ description: >-
 # Databricks (dbx-expert)
 
 How an agent's model call reaches a Databricks workspace here, and what to run when it fails. Commands and gotchas
-live in `rules/harness/credentials-proxy.md` (Databricks routes, service-principal identity); this is the task-first how-to.
+live in `rules/harness/credentials-proxy.md` (Databricks routes, service-principal identity); this is the task-first
+how-to.
 
 | Need | Read |
 | --- | --- |

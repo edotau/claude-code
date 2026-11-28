@@ -92,9 +92,9 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
   `Tier: fast|standard|deep`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep the
-  session history in main; fresh-context reviewers receive only their target files and the context files (`--context`) (never
-  author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code agents
-  brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
+  session history in main; fresh-context reviewers receive only their target files and the context files (`--context`)
+  (never author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code
+  agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
 - **Report (out):** ≤8-line verdict (`DONE` · `DONE_WITH_CONCERNS` · `NEEDS_CONTEXT` · `BLOCKED` or review verdict),
   `Ran on:` receipt (`self` only for in-context), bottom-up contract (`interface`, `invariants`, `side_effects`,
   `files_changed`), gate results, decisions needed, and report path `$(claude-code memory path reports

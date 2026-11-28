@@ -92,11 +92,11 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   relay types (`codex`, `copilot`, `gemini`, `opencode`, `coworker`) hand back uncommitted for main to commit in-lane.
   An owner's "no commits" overrides both: hand back and land uncommitted.
 - **Collect, sharpen, then test once at land:** once the wave's lanes finish, main collapses them in one batch call
-  `worktree collapse <collector> <lane1> <lane2> …` (builds and vets the batch once, per lane only after that fails; no per-lane
-  review or tests). Next, run `Skill(simplify)` and the review loop (`quality.md` → Completion) on the collector. Only
-  at the final step (`worktree land <collector>`) does the test gate run once before applying the net diff uncommitted
-  to the live checkout (`testing-guidelines.md` → Several worktrees: collapse, then test once). After the diff is
-  in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its task.
+  `worktree collapse <collector> <lane1> <lane2> …` (builds and vets the batch once, per lane only after that fails; no
+  per-lane review or tests). Next, run `Skill(simplify)` and the review loop (`quality.md` → Completion) on the
+  collector. Only at the final step (`worktree land <collector>`) does the test gate run once before applying the net
+  diff uncommitted to the live checkout (`testing-guidelines.md` → Several worktrees: collapse, then test once). After
+  the diff is in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its task.
 
 ## LAST-MILE
 

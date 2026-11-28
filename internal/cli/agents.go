@@ -46,7 +46,7 @@ func agentsSpec() *helptext.Node {
 		"diff": {Flags: []helptext.Flag{flag("base"), flag("path"), flag("verify"), boolFlag("check"), valuedFlag("gates", inspect.GateNames),
 			boolFlag("all"), boolFlag("batch"), formatFlag()}},
 		"format": {Flags: []helptext.Flag{flag("path"), boolFlag("dry-run")}},
-		"lint":   {Flags: []helptext.Flag{formatFlag()}},
+		"lint":   {Flags: []helptext.Flag{formatFlag(), boolFlag("recursive")}},
 		"list":   {Flags: []helptext.Flag{flag("host"), formatFlag()}},
 		"ask":    {Flags: ask.CompletionFlags()},
 		"send":   {Flags: []helptext.Flag{flag("format"), flag("timeout")}},

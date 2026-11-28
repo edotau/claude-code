@@ -345,3 +345,24 @@ func TestLeafTestRunBecomesCheck(t *testing.T) {
 		}
 	}
 }
+
+// A leaf lints the files it names; asking for a whole tree is refused, while the main session may.
+func TestLeafCannotLintATree(t *testing.T) {
+	t.Setenv(proc.DispatchIDEnv, "")
+	mainDir, _ := suiteCheckouts(t)
+	for _, cmd := range []string{"claude-code agents lint --recursive .", "cd x && claude-code agents lint -recursive internal",
+		"rtk claude-code agents lint --recursive=true ."} {
+		if r := suiteVerdict(suitePayload(cmd, mainDir, "a1")); r.Decision != core.Block || !strings.Contains(r.Reason, lintVerb) {
+			t.Errorf("leaf %q: got %v %q, want a block naming %s", cmd, r.Decision, r.Reason, lintVerb)
+		}
+		if r := suiteVerdict(suitePayload(cmd, mainDir, "")); r.Decision != core.Allow {
+			t.Errorf("main session %q: got %v, want allow", cmd, r.Decision)
+		}
+	}
+	for _, cmd := range []string{"claude-code agents lint internal/x/a.go", "claude-code agents lint internal/x",
+		"claude-code agents lint a.go && grep -r --recursive foo ."} {
+		if r := suiteVerdict(suitePayload(cmd, mainDir, "a1")); r.Decision != core.Allow || r.UpdatedInput != nil {
+			t.Errorf("leaf %q: got %v %v, want an untouched allow", cmd, r.Decision, r.UpdatedInput)
+		}
+	}
+}

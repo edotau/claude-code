@@ -69,8 +69,8 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 | `opencode` | OpenCode | native `CLAUDE.md` plus launch overlay |
 | `pi` | Pi, behind the guard extension | none in a dispatch (`--no-context-files`) |
 
-Projection, per-agent behavior and Pi's packages and their risk: `rules/harness/agent.md`; Pi: `rules/harness/pi-carried.md`.
-Hook applicability: `rules/harness/hooks.md`.
+Projection, per-agent behavior and Pi's packages and their risk: `rules/harness/agent.md`; Pi:
+`rules/harness/pi-carried.md`. Hook applicability: `rules/harness/hooks.md`.
 Unsupported flags appear in the result's `dropped`; check capability definitions in each agent's registration
 package when a task depends on a boundary.
 

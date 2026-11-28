@@ -46,10 +46,12 @@ const (
 )
 
 type LintOptions struct {
-	Dir      string   // relative paths and printed paths are read against it
-	Paths    []string // files or directories; none: the files changed against HEAD plus untracked ones
-	JSON     bool
-	Out, Err io.Writer
+	Dir   string   // relative paths and printed paths are read against it
+	Paths []string // files or directories; none: the files changed against HEAD plus untracked ones
+	// Recursive expands a directory to its whole subtree; default is the directory's own files, i.e. one package.
+	Recursive bool
+	JSON      bool
+	Out, Err  io.Writer
 }
 
 // CheckRow is one (file, package or project; check) result.
@@ -141,7 +143,10 @@ func checkFiles(ctx context.Context, o LintOptions) ([]string, error) {
 		case err != nil:
 			missing = append(missing, p)
 		case st.IsDir():
-			fs, err := dirFiles(ctx, abs)
+			fs, err := ownFiles(abs) // one directory is one package: a tree is asked for by name, never by default
+			if o.Recursive {
+				fs, err = dirFiles(ctx, abs)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -176,7 +181,7 @@ func changedFiles(ctx context.Context, dir string) ([]string, error) {
 	return out, nil
 }
 
-// dirFiles lists a dir's tracked and unignored files in a repo, else every file outside dot dirs and node_modules.
+// dirFiles lists a dir's tracked and unignored tree in a repo, else every file outside dot dirs and node_modules.
 func dirFiles(ctx context.Context, dir string) ([]string, error) {
 	var out []string
 	if top, _ := paths.CheckoutOf(dir); top != "" {
@@ -199,6 +204,18 @@ func dirFiles(ctx context.Context, dir string) ([]string, error) {
 		}
 		return nil
 	})
+	return out, err
+}
+
+// ownFiles are the regular, non-dot files directly in dir.
+func ownFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	var out []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
 	return out, err
 }
 

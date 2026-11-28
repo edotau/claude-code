@@ -86,6 +86,7 @@ const (
 	gateVet        = "vet"
 	gateGofmt      = "gofmt"
 	gateGolangci   = "golangci-lint"
+	gateGoanalyze  = "goanalyze"
 	gatePyCompile  = "py_compile"
 	gateRuff       = "ruff"
 	gatePyright    = "pyright"
@@ -115,6 +116,8 @@ var steps = staticSteps([]step{
 		fix: []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
 		dryParse: parseFmtDiff,
 		cmd:      []string{"golangci-lint", "run", "--allow-parallel-runners", "--max-issues-per-linter=0", "--max-same-issues=0", "{pkgs}"}},
+	{kind: kindGo, gate: gateGoanalyze, globs: []string{goGlob}, install: "make compile", optional: true, parse: parseGoanalyze,
+		cmd: []string{".goanalyze", "{pkgs}"}},
 	{kind: kindPython, gate: gatePyCompile, globs: []string{pyGlob}, install: "install python3", parse: parsePyCompile,
 		cmd: []string{"python3", "-m", "py_compile", "{files}"}},
 	{kind: kindPython, gate: gateRuff, globs: []string{pyGlob}, install: "install ruff", parse: parseRuff,
@@ -290,6 +293,22 @@ func parseGolangci(out string) []Finding {
 		default:
 			rows, afterIssue = append(rows, Finding{Tool: "golangci-lint", Message: l}), false
 		}
+	}
+	return sortRows(rows)
+}
+
+// parseGoanalyze reads bin/.goanalyze's JSON lines, already in Finding's shape; any other line is kept as a row.
+func parseGoanalyze(out string) []Finding {
+	var rows []Finding
+	for l := range strings.Lines(out) {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		var f Finding
+		if json.Unmarshal([]byte(l), &f) != nil || f.Tool == "" {
+			f = Finding{Tool: gateGoanalyze, Message: l}
+		}
+		rows = append(rows, f)
 	}
 	return sortRows(rows)
 }
