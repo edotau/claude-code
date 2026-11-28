@@ -98,6 +98,75 @@ func TestExhaustedSharesSendErrorReply(t *testing.T) {
 	}
 }
 
+// cutConn drops the upstream connection without finishing the response.
+func cutConn(w http.ResponseWriter) {
+	conn, _, _ := w.(http.Hijacker).Hijack()
+	conn.Close()
+}
+
+// postBody is the response body of an authenticated POST, or "" when the transport failed.
+func postBody(t *testing.T, url, body string) string {
+	req := testRequest(t, http.MethodPost, url, strings.NewReader(body))
+	req.Header.Set("X-Api-Key", secret)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+// A failure after bytes went out never tries another provider; one before any response is committed falls back.
+func TestWalkAttemptsStopsAfterForwarding(t *testing.T) {
+	cut := cutConn
+	cases := map[string]struct {
+		up1      func(http.ResponseWriter, *http.Request, int)
+		fallback bool
+		stream   string
+	}{
+		"after headers": {func(w http.ResponseWriter, _ *http.Request, _ int) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			w.(http.Flusher).Flush()
+			cut(w)
+		}, false, `"stream":true`},
+		"partial body": {func(w http.ResponseWriter, _ *http.Request, _ int) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(200)
+			io.WriteString(w, "event: message_start\ndata: {}\n\n")
+			w.(http.Flusher).Flush()
+			cut(w)
+		}, false, `"stream":true`},
+		"before any write": {func(w http.ResponseWriter, _ *http.Request, _ int) { cut(w) }, true, `"stream":true`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			up1 := newUpstream(t, c.up1)
+			up2 := newUpstream(t, ok)
+			t.Setenv("UP1_KEY", "k1")
+			t.Setenv("UP2_KEY", "k2")
+			srv := setup(t, failoverOverlay(up1.URL, up2.URL))
+			body := `{"model":"m1-opus",` + c.stream + `}`
+			if !c.fallback { // the proxy aborts the client's stream on a mid-body upstream failure: a transport error is right
+				if got := postBody(t, srv.URL+"/p/up1/v1/messages", body); strings.Contains(got, "proxy:") {
+					t.Errorf("body %q, want no exhaustion reply appended", got)
+				}
+				if up2.hits.Load() != 0 {
+					t.Errorf("tried another provider after bytes were forwarded")
+				}
+				return
+			}
+			resp := post(t, srv.URL+"/p/up1/v1/messages", body, nil)
+			{
+				if resp.StatusCode != 200 || up2.hits.Load() != 1 {
+					t.Fatalf("status %d up2 hits %d, want a 200 from the fallback", resp.StatusCode, up2.hits.Load())
+				}
+			}
+		})
+	}
+}
+
 // bumpMtime sets an exact timestamp to exercise second-granularity registry comparisons.
 func bumpMtime(t *testing.T, path string, when time.Time) {
 	t.Helper()

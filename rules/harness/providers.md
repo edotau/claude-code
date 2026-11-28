@@ -10,8 +10,8 @@ paths:
 
 Provider schema, naming, route precedence and model selection. Elsewhere: per-call overlay
 and the top-level dispatch default (`agent.md` → Overlay); `auto`, rotation, tier fallback and refusal recovery
-(`agent.md` → Model precedence); proxy route order (`agent.md` → Proxy routes); pi wires and packages (`agent.md` →
-pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
+(`agent.md` → Model precedence); proxy route order (`agent.md` → Proxy routes); pi wires and packages (`pi-carried.md` →
+Pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
 
 ## Naming
 

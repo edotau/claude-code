@@ -14,11 +14,25 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
 )
 
+// Kind says which section of the index a row belongs to.
+type Kind string
+
+const (
+	KindAlways Kind = "always"
+	KindRule   Kind = "rule"
+	KindSkill  Kind = "skill"
+	KindVerb   Kind = "verb"
+)
+
 type Row struct {
+	Kind  Kind     `json:"kind"`
 	Need  string   `json:"need"`
 	File  string   `json:"file"`
 	Globs []string `json:"globs,omitempty"`
 }
+
+// VerbRows lists the command-table rows; internal/cli sets it so Build, doctor and the index verb share one list.
+var VerbRows func() []Row
 
 func Build(root string) ([]Row, error) {
 	root, err := filepath.Abs(root)
@@ -38,10 +52,31 @@ func Build(root string) ([]Row, error) {
 		return nil, err
 	}
 	for _, p := range core {
-		rows = append(rows, Row{Need: "general guidance", File: p})
+		rows = append(rows, Row{Kind: KindAlways, Need: "general guidance", File: p})
 	}
-	return append(rows, skills...), nil
+	rows = append(rows, skills...)
+	if VerbRows != nil {
+		rows = append(rows, VerbRows()...)
+	}
+	return rows, nil
 }
+
+// Stale renders docs/INDEX.md and reports whether the file on disk differs; an absent file is stale.
+func Stale(root string) (want string, stale bool, err error) {
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return "", false, err
+	}
+	rows, err := Build(root)
+	if err != nil {
+		return "", false, err
+	}
+	want = Markdown(root, rows)
+	have, err := os.ReadFile(IndexFile(root))
+	return want, err != nil || string(have) != want, nil
+}
+
+func IndexFile(root string) string { return filepath.Join(root, "docs", "INDEX.md") }
 
 func ruleRows(root string) ([]Row, error) {
 	var rows []Row
@@ -58,7 +93,7 @@ func ruleRows(root string) ([]Row, error) {
 		}
 		globs, _ := fm["paths"].([]string)
 		for _, g := range globs {
-			rows = append(rows, Row{Need: g, File: p, Globs: []string{g}})
+			rows = append(rows, Row{Kind: KindRule, Need: g, File: p, Globs: []string{g}})
 		}
 		return nil
 	})
@@ -90,7 +125,7 @@ func skillRows(root string) ([]Row, error) {
 			return nil, err
 		}
 		if desc, ok := fm["description"].(string); ok && desc != "" {
-			rows = append(rows, Row{Need: strings.Join(strings.Fields(desc), " "), File: p})
+			rows = append(rows, Row{Kind: KindSkill, Need: strings.Join(strings.Fields(desc), " "), File: p})
 		}
 	}
 	return rows, nil
@@ -133,7 +168,10 @@ func matches(globs []string, p, dir string) bool {
 
 func Line(row Row) string {
 	const prefix = "If you need "
-	suffix := ", read " + row.File
+	suffix := ""
+	if row.File != "" {
+		suffix = ", read " + row.File
+	}
 	room := 118 - len(prefix) - len(suffix)
 	if room < 1 {
 		return ""
@@ -235,18 +273,21 @@ func Markdown(root string, rows []Row) string {
 	var always, rules, skills, verbs []string
 	globs, order := map[string][]string{}, []string{}
 	for _, r := range rows {
-		link := fmt.Sprintf("[%s](../%s)", rel(r.File), rel(r.File))
-		switch {
-		case len(r.Globs) > 0:
+		link := ""
+		if r.File != "" {
+			link = fmt.Sprintf("[%s](../%s)", rel(r.File), rel(r.File))
+		}
+		switch r.Kind {
+		case KindRule:
 			if _, seen := globs[link]; !seen {
 				order = append(order, link)
 			}
 			globs[link] = append(globs[link], r.Globs...)
-		case r.Need == "general guidance":
+		case KindAlways:
 			always = append(always, "- "+link)
-		case filepath.Base(r.File) == "SKILL.md":
+		case KindSkill:
 			skills = append(skills, fmt.Sprintf("| %s | %s |", link, cell(r.Need)))
-		default:
+		case KindVerb:
 			name, help, _ := strings.Cut(r.Need, ": ")
 			verbs = append(verbs, fmt.Sprintf("| `claude-code %s` | %s | %s |", name, cell(help), link))
 		}

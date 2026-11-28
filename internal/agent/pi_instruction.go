@@ -12,8 +12,8 @@ import (
 func runIndexed(ctx context.Context, engine Engine, req RunOptions, sink wire.Sink, notify func(string)) (wire.Result, error) {
 	if engine.Name() == agentid.Pi {
 		block, err := instruction.Block(paths.ConfigDir(), req.WorkDir, req.Prompt)
-		if err != nil {
-			return wire.Result{Agent: agentid.Pi, Status: wire.StatusError, NotStarted: true}, err
+		if err != nil && notify != nil { // a missing index never stops a dispatch
+			notify("instruction index skipped: " + err.Error())
 		}
 		req.Prompt += block
 	}

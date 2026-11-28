@@ -220,9 +220,17 @@ var fromChatCases = []struct{ name, in, want string }{
 			"content":[{"type":"text","text":"ab"}],"usage":{"input_tokens":0,"output_tokens":0}}`,
 	},
 	{
+		name: "cache writes leave input_tokens and are reported as cache creation",
+		in: `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":5,
+			"prompt_tokens_details":{"cached_tokens":100,"cache_write_tokens":300}}}`,
+		want: `{"id":"msg_test","type":"message","role":"assistant","model":"claude-client","stop_reason":"end_turn","stop_sequence":null,
+			"content":[{"type":"text","text":"ok"}],
+			"usage":{"input_tokens":600,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":300}}`,
+	},
+	{
 		name: "content_filter with refusal",
 		in:   `{"choices":[{"message":{"content":null,"refusal":"no"},"finish_reason":"content_filter"}]}`,
-		want: `{"id":"msg_test","type":"message","role":"assistant","model":"claude-client","stop_reason":"end_turn","stop_sequence":null,
+		want: `{"id":"msg_test","type":"message","role":"assistant","model":"claude-client","stop_reason":"refusal","stop_sequence":null,
 			"content":[{"type":"text","text":"no"}],"usage":{"input_tokens":0,"output_tokens":0}}`,
 	},
 }

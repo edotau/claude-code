@@ -68,6 +68,7 @@ type chatUsage struct {
 	CompletionTokens    int `json:"completion_tokens"`
 	PromptTokensDetails *struct {
 		CachedTokens int `json:"cached_tokens"`
+		CacheWrite   int `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 }
 
@@ -79,35 +80,42 @@ func SplitCached(prompt, cached int) (input, cacheRead int) {
 	return prompt, 0
 }
 
-// split is u's prompt count as fresh input and cache reads.
-func (u *chatUsage) split() (input, cacheRead int) {
-	cached := 0
+// split is u's prompt count as fresh input, cache reads and cache writes (the same order as the ledger's split).
+func (u *chatUsage) split() (input, cacheRead, cacheWrite int) {
+	cached, written := 0, 0
 	if d := u.PromptTokensDetails; d != nil {
-		cached = d.CachedTokens
+		cached, written = d.CachedTokens, d.CacheWrite
 	}
-	return SplitCached(u.PromptTokens, cached)
+	input, cacheRead = SplitCached(u.PromptTokens, cached)
+	input, cacheWrite = SplitCached(input, written)
+	return input, cacheRead, cacheWrite
 }
 
-// anthropicUsage maps chat usage; Anthropic's input_tokens excludes cache reads.
+// anthropicUsage maps chat usage; Anthropic's input_tokens excludes cache reads and cache writes.
 func anthropicUsage(u *chatUsage) map[string]any {
 	out := map[string]any{"input_tokens": 0, "output_tokens": 0}
 	if u == nil {
 		return out
 	}
-	in, cacheRead := u.split()
+	in, cacheRead, cacheWrite := u.split()
 	if cacheRead > 0 {
 		out["cache_read_input_tokens"] = cacheRead
+	}
+	if cacheWrite > 0 {
+		out["cache_creation_input_tokens"] = cacheWrite
 	}
 	out["input_tokens"] = in
 	out["output_tokens"] = u.CompletionTokens
 	return out
 }
 
-// stopReason maps a finish_reason; providers such as Gemini report "stop" even when tools were called.
+// stopReason maps a finish_reason; Gemini reports "stop" even when tools were called.
 func stopReason(finish string, usedTools bool) string {
 	switch {
 	case finish == "length":
 		return "max_tokens"
+	case finish == "content_filter": // max_tokens would invite the client to continue a cut the filter made
+		return "refusal"
 	case usedTools:
 		return "tool_use"
 	default:

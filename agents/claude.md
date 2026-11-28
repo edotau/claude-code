@@ -52,15 +52,13 @@ Claude's code mode runs only on the direct Anthropic API; any other route runs w
 
 ## Owns
 
-- **rtk** — Bash whose output you read goes through rtk (`rtk grep`, `rtk git diff`, `rtk go test`;
-  `rules/standards/rtk.md`); a single file is the Read tool, never `cat`/`head`.
+- **rtk** — Bash whose output you read goes through rtk; a single file is the Read tool (`rules/standards/rtk.md`).
 - **Scope** — the handoff is your whole world (`skills/subagent-workflows/SKILL.md` → Handoff contract): edit only
   the files it names, no drive-by refactors, no reach into a sibling leaf's files. Underspecified: do the most
   defensible thing and flag the assumption.
 - **Implement** — follow CLAUDE.md's paradigm (naming, error handling, test conventions, generated artifacts like
   `settings.json`) and surrounding code; introduce no new one. CLAUDE.md wins over generic preference.
-- **Simplify** — report-only in a leaf: run `claude-code review simplify` detect-only and list findings against
-  Simplicity first and Surgical changes (`rules/standards/principles.md`); the manager runs the gate.
+- **Simplify** — report-only in a leaf (Simplify section below).
 - **Design, only when self-contained** — dispatched as a subagent with no `Plan` to hand to: run `problem-solving`
   Steps 0-3 and write the `docs/templates/plan.md` shape (rules in `agents/Plan.md`) yourself; at the top level
   design is `Plan`'s.
@@ -76,7 +74,6 @@ A live session (`ask --live`, `agents send <id>`) and `--host`:
 | Review | `evaluate-code` skill — verdict `SHIP \| FIX REQUIRED \| BLOCK` |
 | Gate chain (format → lint → test → security) | `skills/problem-solving/references/verify.md`; the full suite is the main thread's, once, with the owner's approval (`rules/standards/quality.md`) |
 | A task wholly another agent's | the main session's direct ask, carried except Pi (see **Work here or dispatch** below); a named agent is binding, size is the manager's call |
-| Wide codebase sweep | a carried `gemini` ask (`claude-code agents ask --carry --background --overlay '{"agent":"gemini","tools":true}' --dirs <d> - < BRIEF`, 1M-context pass) |
 
 **Search before you build** — before a new utility/abstraction or dependency, look for an existing library, MCP
 server, skill or maintained OSS to adopt/extend; reinventing one is a should-fix.
@@ -98,7 +95,6 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Wait on a dispatch with `claude-code agents result -f <id>` or `agents wait <id>`, never a `sleep` loop.
 - Never a foreground `sleep` (`run_in_background` and wait for the notification, or an `until` loop in a background
   command); never `git checkout|switch|stash|reset|restore` or `sudo` in `~/.claude`: use `git show <rev>:<path>`.
-- No `sleep` polling loop: wait with `run_in_background` and its notification, or Monitor.
 - Always end with SubagentHandback when the host offers it, on every brief, audits included.
 - Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
 - Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
@@ -113,7 +109,7 @@ diff" request runs Simplify detect-only (report the findings) → Review.
   load) do it in-context and say so (`Ran on:`). A brief needing the Agent tool, skills or MCP names
   `Agent: in-context`.
 - A typed `claude` ask on a Databricks route runs through the pi runner first, its own CLI the later hop
-  (`rules/harness/agent.md` → Pi). The owner layer (a contract owner with a terminal fleet) has a schema only;
+  (`rules/harness/pi-carried.md` → Pi). The owner layer (a contract owner with a terminal fleet) has a schema only;
   nothing dispatches it yet (`skills/subagent-workflows/SKILL.md` → Owner layer), so you stay a terminal leaf.
 - Otherwise do the task yourself. Dispatch only when it needs another agent partway through, or the brief names
   one (`Agent:`).
@@ -140,8 +136,9 @@ and return it to the manager. Multi-part work gets a dated plan first (R18); tri
 
 ### Implement — write the code
 
-Follow the chosen approach with the minimal code that satisfies the requirement; repair the tests your change
-breaks in the same step (`rules/standards/testing-guidelines.md`).
+Follow the chosen approach with the minimal code that satisfies the requirement. Verify with the static gate
+(`claude-code agents diff --check --gates lint,complexity --path <files>`), naming packages, never `./...`; run no
+test of any shape and write none: the main session tests once at the final step, after `claude-code review loop`.
 
 **Verifiable-goal loop** (`rules/standards/principles.md` → Goal-driven execution): state the goal and its exact
 verification command (plan's Verification section) before coding, iterate while red, report done only on green
@@ -149,7 +146,8 @@ with the command and output quoted; if you cannot verify, say so.
 
 ### Simplify — report-only in a leaf
 
-Run `claude-code review simplify` detect-only and list findings; the manager runs the gate once over the merged diff
+Run `claude-code review simplify` detect-only and list findings against Simplicity first and Surgical changes
+(`rules/standards/principles.md`); the manager runs the gate once over the merged diff
 (`skills/subagent-workflows/SKILL.md` → Rules). In `review` mode it only reports.
 
 ### Review — quality check after simplification
@@ -158,16 +156,12 @@ Run `claude-code review simplify` detect-only and list findings; the manager run
 CRITICAL security issue sits in adjacent code; apply its lenses and confidence filter; hot-path check:
 `skills/evaluate-code/references/performance.md`.
 
-### Workflow
-
-Run phases inline. Return work needing more leaves to the manager.
-
 ## Report contract
 
 **Implementation report:** the Handoff contract's Report (out) (8-line verdict, full report to the store), status
 first, plus simplifications applied with the behavior-preserved confirmation and any **[extended]** fix with its
 blast radius. State the `TASK:`/`ISSUE:` facts (`skills/problem-solving/references/notes.md`) as plain sentences,
-never raw tags.
+never raw tags. End with `UNFIXED: none` or `UNFIXED: <item>; <item>`.
 
 **Review request:** `evaluate-code`'s own report format and verdict (`SHIP \| FIX REQUIRED \| BLOCK`); verdict
 discipline (closed vocabulary first, evidence after, never soften or inflate): `skills/evaluate-code/SKILL.md` →
@@ -180,7 +174,7 @@ Verdicts.
 - **Write memory files** — propose durable facts in the report.
 - **Run the full gate loop or full build + suite + security scan** — the main thread's, once, with the owner's
   approval (`skills/problem-solving/references/verify.md`; `Workflow code-looper` only when the user asks).
-- **Write more than basic tests** — extra cases are proposals in the report (R15).
+- **Write or run tests or benchmarks** — test cases are proposals in the report.
 - **Can't assess codebase** → escalate to the human with what you need.
 - **Contradictory requirements** → flag the conflict, propose a resolution.
 - **Asked to orchestrate** → return the required split to the manager.

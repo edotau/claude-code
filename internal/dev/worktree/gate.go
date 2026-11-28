@@ -410,6 +410,20 @@ func relativeScope(dir, d string) string {
 	return d
 }
 
+// scopeInRoot is scope with absolute dirs made root-relative, as git status gets it; one outside the root is an error.
+func scopeInRoot(dir string, scope []string) ([]string, error) {
+	out := make([]string, 0, len(scope))
+	for _, d := range scope {
+		r := relativeScope(dir, strings.TrimSpace(d))
+		if filepath.IsAbs(r) {
+			root, _ := filepath.Abs(dir)
+			return nil, fmt.Errorf("--scope %s is outside the worktree root %s", d, paths.Canon(root))
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // toolchainGate returns the scoped gate of the first toolchain file in dir; "" and "" when none or it cannot scope.
 func toolchainGate(dir string, dirs []string) (gate, source string) {
 	switch {
@@ -447,11 +461,23 @@ func goScopeGate(dirs []string) string {
 
 // isPytestStep reports whether the last command of step is a "(...pytest...)" subshell, whose exit 5 is pytest's.
 func isPytestStep(step string) bool {
-	_, last, found := strings.Cut(step, " && ")
-	if !found {
-		last = step
+	s := strings.TrimSpace(step)
+	if !strings.HasSuffix(s, ")") {
+		return false
 	}
-	return strings.HasPrefix(strings.TrimSpace(last), "(") && strings.Contains(last, "pytest")
+	depth := 0
+	for i := len(s) - 1; i >= 0; i-- { // the "(" matching the final ")" must open a whole command
+		switch s[i] {
+		case ')':
+			depth++
+		case '(':
+			if depth--; depth == 0 {
+				head := strings.TrimSpace(s[:i])
+				return (head == "" || strings.HasSuffix(head, "&&")) && strings.Contains(s[i:], "pytest")
+			}
+		}
+	}
+	return false
 }
 
 // venvPython is the `-m` prefix of dir's .venv or venv interpreter, empty when it has neither.
@@ -757,6 +783,10 @@ var gateLocRe = regexp.MustCompile(`^\s*([^:\s][^:]*\.\w+):(\d+)(?::\d+)?:?\s*(.
 
 // RunScopedGate runs the scoped gate for dir once and returns code-observed exit, changed paths and failures.
 func RunScopedGate(ctx context.Context, dir string, scope []string, lintCheck bool) (GateRun, error) {
+	scope, err := scopeInRoot(dir, scope)
+	if err != nil {
+		return GateRun{Source: "none"}, err
+	}
 	gate, source := ScopedVerifyGate(dir, scope, lintCheck)
 	if gate == "" {
 		return GateRun{Source: source}, fmt.Errorf("no verification gate found in %s", dir)

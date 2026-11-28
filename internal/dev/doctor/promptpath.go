@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/hooks/core"
@@ -38,9 +39,6 @@ var (
 	symPair = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile("`([A-Za-z_][A-Za-z0-9_.]*)` \\(`([A-Za-z0-9_./-]+\\.go)`\\)")
 	})
-	nameLine  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^name:[ \t]*(\S+)[ \t]*$`) })
-	descLine  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^description:[ \t]*\S`) })
-	modelLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^model:[ \t]*(\S+)[ \t]*$`) })
 	modelOK   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`) })
 	namedPath = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile("(?:^|[\\s(\\[\"'`])((?:~|/)[A-Za-z0-9._@+/~-]*[A-Za-z0-9_])")
@@ -58,6 +56,7 @@ func promptPath(root string) []check {
 	docs := instructionDocs(root)
 	return []check{
 		hop("H1 CLAUDE.md", claudeMD(root)),
+		softHop("H1 docs/INDEX.md", indexStale(root)),
 		softHop("H1 instruction-index shapes", shapeFindings(root, "instruction-index")),
 		hop("H2 rules", rules(root)),
 		softHop("H2 rule shapes", shapeFindings(root, "rule")),
@@ -89,6 +88,20 @@ func softHop(name string, findings []string) check {
 		return check{Name: name, OK: true, Detail: "ok"}
 	}
 	return check{Name: name, Detail: fmt.Sprintf("warn %d advisory finding(s)\n%s", len(findings), strings.Join(findings, "\n"))}
+}
+
+// indexStale reports an absent or out-of-date docs/INDEX.md as one finding.
+func indexStale(root string) []string {
+	rel := "docs/INDEX.md"
+	if !paths.FileExists(instruction.IndexFile(root)) {
+		return []string{rel + ":1: missing (fix with `claude-code index --write`)"}
+	}
+	if _, stale, err := instruction.Stale(root); err != nil {
+		return []string{fmt.Sprintf("%s:1: cannot render: %v (fix at the instruction sources)", rel, err)}
+	} else if stale {
+		return []string{rel + ":1: stale (fix with `claude-code index --write`)"}
+	}
+	return nil
 }
 
 func lines(path string) ([]string, error) {
@@ -147,27 +160,12 @@ func rules(root string) []string {
 			out = append(out, unreadable(rel, err))
 			continue
 		}
-		if !strings.HasPrefix(rel, "rules/standards/") && !hasPaths(ls) {
+		if _, ok := frontMatter(strings.Join(ls, "\n"))["paths"]; !ok && !strings.HasPrefix(rel, "rules/standards/") {
 			out = append(out, rel+":1: no `paths:` frontmatter (fix at "+rel+")")
 		}
 		out = append(out, symbolPairs(root, rel, ls, idx)...)
 	}
 	return out
-}
-
-func hasPaths(ls []string) bool {
-	if len(ls) == 0 || strings.TrimRight(ls[0], "\r") != "---" {
-		return false
-	}
-	for _, l := range ls[1:] {
-		if strings.TrimRight(l, " \t\r") == "---" {
-			return false
-		}
-		if strings.HasPrefix(l, "paths:") {
-			return true
-		}
-	}
-	return false
 }
 
 // symbolPairs checks every `sym` (`file.go`) pair names an existing file that contains the symbol.
@@ -237,7 +235,7 @@ func skills(root string) []string {
 			out = append(out, unreadable(rel, err))
 			continue
 		}
-		out = append(out, frontName(frontMatter(b), rel, dir)...)
+		out = append(out, frontName(frontMatter(string(b)), rel, dir)...)
 	}
 	return out
 }
@@ -288,28 +286,19 @@ func isSymlink(p string) bool {
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
-// frontMatter is the text between the opening and closing "---" lines at the top of b, or "" when there is none.
-func frontMatter(b []byte) string {
-	rest, ok := strings.CutPrefix(strings.ReplaceAll(string(b), "\r\n", "\n"), "---\n")
-	if !ok {
-		return ""
-	}
-	ls := strings.Split(rest, "\n")
-	for i, l := range ls {
-		if strings.TrimRight(l, " \t") == "---" {
-			return strings.Join(ls[:i], "\n")
-		}
-	}
-	return ""
+// frontMatter is the parsed "---" block at the top of text, empty when there is none.
+func frontMatter(text string) map[string]any {
+	fm, _ := textutil.ParseFrontmatter(text)
+	return fm
 }
 
-func frontName(head, rel, want string) []string {
-	m := nameLine().FindStringSubmatch(head)
-	if m == nil {
+func frontName(fm map[string]any, rel, want string) []string {
+	name, _ := fm["name"].(string)
+	if name == "" {
 		return []string{rel + ":1: missing name (fix at " + rel + ")"}
 	}
-	if m[1] != want {
-		return []string{fmt.Sprintf("%s:1: name %q != %q (fix at %s)", rel, m[1], want, rel)}
+	if name != want {
+		return []string{fmt.Sprintf("%s:1: name %q != %q (fix at %s)", rel, name, want, rel)}
 	}
 	return nil
 }
@@ -325,13 +314,13 @@ func agents(root string) []string {
 			out = append(out, unreadable(rel, err))
 			continue
 		}
-		head := frontMatter(b)
-		out = append(out, frontName(head, rel, stem)...)
-		if !descLine().MatchString(head) {
+		fm := frontMatter(string(b))
+		out = append(out, frontName(fm, rel, stem)...)
+		if desc, _ := fm["description"].(string); desc == "" {
 			out = append(out, rel+":1: no description (fix at "+rel+")")
 		}
-		if m := modelLine().FindStringSubmatch(head); m != nil && !modelOK().MatchString(m[1]) {
-			out = append(out, fmt.Sprintf("%s:1: model %q invalid (fix at %s)", rel, m[1], rel))
+		if model, _ := fm["model"].(string); model != "" && !modelOK().MatchString(model) {
+			out = append(out, fmt.Sprintf("%s:1: model %q invalid (fix at %s)", rel, model, rel))
 		}
 	}
 	return out
@@ -670,8 +659,7 @@ func commandFrontmatter(root string, docs []promptDoc) []string {
 		if !strings.HasPrefix(d.rel, "commands/") || err != nil {
 			continue
 		}
-		fm, _ := textutil.ParseFrontmatter(string(b))
-		for k := range fm {
+		for k := range frontMatter(string(b)) {
 			if !slices.Contains(commandKeys, k) {
 				out = append(out, fmt.Sprintf("%s:1: frontmatter key %q is not one of %v (fix at %s)", d.rel, k, commandKeys, d.rel))
 			}

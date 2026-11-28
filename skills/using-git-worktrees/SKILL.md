@@ -65,6 +65,6 @@ Native `worktree-remove` uses safe branch deletion; it does not have `clean`'s l
 
 Hooks cover their registered tools and events, not every filesystem write; see `internal/platform/settings/hookspec.go`.
 Claim notices: [shared-checkout.md](references/shared-checkout.md). Dispatch and receipt checks:
-`skills/subagent-workflows/references/hook-details.md`. Policy remains in the Git rule.
+`skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`. Policy remains in the Git rule.
 
 Manual creation and dev-server setup: [manual-worktrees.md](references/manual-worktrees.md).

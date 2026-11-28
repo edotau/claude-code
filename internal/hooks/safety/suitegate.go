@@ -14,7 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-const suiteWhy = "whole-suite test run denied: the suite runs once, on the local working branch, by the main session"
+const suiteWhy = "the suite runs once, on the local working branch, by the main session"
 
 // suiteMaxCmd bounds the raw text and suiteMaxParts its heredoc-free view; the shared cleaners are quadratic beyond.
 const (
@@ -68,7 +68,7 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 	if !ok {
 		return core.Result{}
 	}
-	form := suiteText(view, in.CWD, !isMainSession(in), false, suiteMaxNest)
+	form, kind := suiteText(view, in.CWD, !isMainSession(in), false, suiteMaxNest)
 	if form == "" {
 		return core.Result{}
 	}
@@ -77,13 +77,13 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 			return res
 		}
 	}
-	return suiteDeny(form)
+	return suiteDeny(form, kind)
 }
 
-// suiteDeny is the block naming the allowed form; Scan writes its audit entry.
-func suiteDeny(form string) core.Result {
+// suiteDeny is the block naming the refused kind (build, vet or test) and the allowed form; Scan logs it.
+func suiteDeny(form, kind string) core.Result {
 	return core.Result{Decision: core.Block, Floor: true, Rule: "whole-suite test",
-		Reason: suiteWhy + ".\nRun only the tests of the files you touch, by name: " + form}
+		Reason: "whole-suite " + kind + " run denied: " + suiteWhy + ".\nRun only the tests of the files you touch, by name: " + form}
 }
 
 // suiteJudged is in carrying the command a suite rewrite will run (in itself without one); nil when it cannot be built.
@@ -107,7 +107,11 @@ func suiteRewrite(in *core.Input, cmd string) (core.Result, bool) {
 	if !ok {
 		return core.Result{}, false
 	}
-	if view, ok := suiteView(next); !ok || suiteText(view, in.CWD, true, false, suiteMaxNest) != "" {
+	view, ok := suiteView(next)
+	if !ok {
+		return core.Result{}, false
+	}
+	if form, _ := suiteText(view, in.CWD, true, false, suiteMaxNest); form != "" {
 		return core.Result{}, false // another segment still denies, or the edit did not clear this one
 	}
 	if rtkPinnedForm(paths.RTKBinary(), in.CWD, cmd).cmd != "" || rtkWithCommand(in, next) == nil {
@@ -132,8 +136,12 @@ func gatesAppended(cmd string) (string, bool) {
 		plain.WriteString(seg)
 		plain.WriteString(seps[i])
 		if diffNeedsGates(shell.HarnessArgs(shell.Tokens(seg))) {
-			trimmed := strings.TrimRight(seg, " \t")
-			seg, changed = trimmed+gatesArg+seg[len(trimmed):], true
+			// the flag goes ahead of a subshell's closing `)`; an escaped `\)` is a word, so it declines
+			end := len(strings.TrimRight(seg, " \t)"))
+			if end == 0 || seg[end-1] == '\\' {
+				return "", false
+			}
+			seg, changed = seg[:end]+gatesArg+seg[end:], true
 		}
 		out.WriteString(seg)
 		out.WriteString(seps[i])
@@ -154,10 +162,10 @@ func diffNeedsGates(args []string) bool {
 		endsInValue(rest[len(rest)-1])
 }
 
-// endsInValue is a last word that is no flag, or a flag that takes none (`--x=v`, `--check`, `--all`).
+// endsInValue is a last word that is no flag, or a flag that takes none (`--x=v`, `agents diff`'s bool flags).
 func endsInValue(last string) bool {
 	name, _, set := strings.Cut(strings.TrimLeft(last, "-"), "=")
-	return !strings.HasPrefix(last, "-") || set || name == "check" || name == "all"
+	return !strings.HasPrefix(last, "-") || set || name == "check" || name == "all" || name == "batch"
 }
 
 // suiteCandidate is the early exit: small enough to judge and naming a test-runner word.
@@ -202,9 +210,8 @@ func dropHeredocs(cmd string) (string, bool) {
 	return strings.Join(out, "\n"), true
 }
 
-// suiteText is the allowed form for the first denied whole-suite run in cmd ("" when none); nest bounds bash -c.
-func suiteText(cmd, cwd string, agent, lost bool, nest int) string {
-	form := ""
+// suiteText is the allowed form and refused kind of the first denied suite run ("" when none); nest bounds bash -c.
+func suiteText(cmd, cwd string, agent, lost bool, nest int) (form, kind string) {
 	shell.EachSegmentDir(cmd, cwd, func(seg string, _ []string, dir string, segLost bool) {
 		words, _ := shell.Redirects(seg)
 		_, dir = shell.Unwrap(shell.DropRtk(words), dir) // env -C and sudo -D move the command
@@ -214,17 +221,17 @@ func suiteText(cmd, cwd string, agent, lost bool, nest int) string {
 			if form != "" {
 				return
 			}
-			if f, at := suiteStart(start, dir, agent); f != "" && (agent || !lost && linkedWorktree(at)) {
-				form = f
+			if f, k, at := suiteStart(start, dir, agent); f != "" && (agent || !lost && linkedWorktree(at)) {
+				form, kind = f, k
 			} else if inner, ok := shell.NestedCommand(start); ok && nest > 0 && inner != judged {
 				judged = inner // a wrapped start and its unwrapped twin name one inner command
 				if view, ok := suiteView(inner); ok {
-					form = suiteText(view, dir, agent, lost, nest-1)
+					form, kind = suiteText(view, dir, agent, lost, nest-1)
 				}
 			}
 		}
 	})
-	return form
+	return form, kind
 }
 
 // linkedWorktree reports dir inside a linked git worktree: its .git file points at a gitdir holding commondir.
@@ -248,32 +255,32 @@ func linkedWorktree(dir string) bool {
 	return err == nil
 }
 
-// suiteStart is the allowed form when start is a whole-suite run, past NAME=value prefixes, and the dir it runs in.
-func suiteStart(start []string, dir string, agent bool) (form, at string) {
+// suiteStart is the allowed form and refused kind when start is a suite run, past NAME=value prefixes, and its dir.
+func suiteStart(start []string, dir string, agent bool) (form, kind, at string) {
 	for len(start) > 0 && isEnvAssign(start[0]) {
 		start = start[1:]
 	}
 	if len(start) == 0 {
-		return "", dir
+		return "", "", dir
 	}
 	if f, gateDir := harnessSuite(shell.HarnessArgs(start), agent); f != "" {
-		return f, movedDir(dir, gateDir)
+		return f, "test", movedDir(dir, gateDir)
 	}
 	return runnerSuite(filepath.Base(start[0]), start[1:], dir, agent)
 }
 
-func runnerSuite(name string, args []string, dir string, agent bool) (string, string) {
+func runnerSuite(name string, args []string, dir string, agent bool) (form, kind, at string) {
 	if agent && name == "go" && goAgentBuildVet(args) {
-		return goBuildForm, dir
+		return goBuildForm, args[0], dir // goAgentBuildVet matched args[0] as build or vet
 	}
 	rule, ok := suiteRules[name]
 	if !ok || !rule.suite(args) {
-		return "", dir
+		return "", "", dir
 	}
 	if name == "make" {
 		dir = makeDir(args, dir)
 	}
-	return rule.form, dir
+	return rule.form, "test", dir
 }
 
 func isEnvAssign(t string) bool {

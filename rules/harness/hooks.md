@@ -73,12 +73,12 @@ Bash alone reaches safety-scan; docs-placement and claim-check are not Pi module
 | Hook | Bash | Edit | Write | Read | Grep | Glob | Read |
 
 Normalize leading @, tilde and Unicode spaces; refuse file URLs/unreproducible forms.
-Judge typed and on-disk spellings. Details: `rules/harness/agent.md` → pi.
+Judge typed and on-disk spellings. Details: `rules/harness/pi-carried.md` → Pi.
 
 ## Event → hook matrix
 
 Safety policy follows; mechanism details for named hooks are in
-`skills/subagent-workflows/references/hook-details.md`.
+`skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`.
 
 `safety-scan` has five rules and applies them to every agent, leaves included. Rules 1 to 3 and 5 check
 each Bash call:

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -128,17 +129,24 @@ func ownerPriced() ([]string, error) {
 	return out, nil
 }
 
-// foldFit folds the dispatch records into fit.json (unless dry) and returns the new table.
-func foldFit(now time.Time, dry bool) (catalog.Fit, error) {
-	prev, err := catalog.ReadFit()
-	if err != nil {
-		return catalog.Fit{}, err
+// foldFit folds the dispatch records into fit.json (unless dry) and returns the new table; the write holds the lock.
+func foldFit(now time.Time, dry bool) (next catalog.Fit, err error) {
+	fold := func() error {
+		prev, err := catalog.ReadFit()
+		if err != nil {
+			return err
+		}
+		next = prev.Fold(agent.FitOutcomes(agent.RecentRecords(agent.AllRecords)), now)
+		if dry {
+			return nil
+		}
+		return catalog.SaveFit(next)
 	}
-	next := prev.Fold(agent.FitOutcomes(agent.RecentRecords(agent.AllRecords)), now)
 	if dry {
-		return next, nil
+		return next, fold()
 	}
-	return next, catalog.SaveFit(next)
+	err = paths.WithFileLock(filepath.Join(paths.StateDir(), "router", "fit.json"), fold)
+	return next, err
 }
 
 func printFit(f catalog.Fit, prices *catalog.PriceReport, now time.Time, format string) int {

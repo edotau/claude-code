@@ -63,10 +63,90 @@ func reviewWrite(in *core.Input) (string, bool) {
 	}
 	cmd := in.ToolCommand()
 	hit := slices.Concat(patchTargets(cmd, in.CWD), core.WrittenPaths(cmd, in.CWD), core.RemovedPaths(cmd, in.CWD))
+	if len(hit) == 0 {
+		hit = patchRuns(cmd, in.CWD)
+	}
 	if len(hit) > 0 {
 		return hit[0], true
 	}
 	return "a file", interpreterWritesAny(cmd)
+}
+
+// patchRuns are the dirs a `git apply|am` or `patch` run in cmd changes; the words are the cheap pre-check.
+func patchRuns(cmd, cwd string) []string {
+	if !strings.Contains(cmd, "patch") && !strings.Contains(cmd, "git") {
+		return nil
+	}
+	return core.SegmentTargets(cmd, cwd, patchRunDir)
+}
+
+// patchRunDir is "." (the dir it changes) for a patch-applying run; inspect-only forms such as --check name none.
+func patchRunDir(rest []string) []string {
+	if rest = shell.DropRtk(rest); len(rest) == 0 {
+		return nil
+	}
+	args, inspect := rest[1:], []string{"--dry-run", "--check", "--help", "--version"}
+	switch filepath.Base(rest[0]) {
+	case "git":
+		var dirs []string
+		var done bool
+		if args, inspect, dirs, done = gitPatchRun(args); done {
+			return dirs
+		}
+	case "patch":
+	default:
+		return nil
+	}
+	if i := slices.Index(args, "--"); i >= 0 { // after the terminator every word is a file name
+		args = args[:i]
+	}
+	if flagsInspect(args, inspect, optionValued(filepath.Base(rest[0]))) {
+		return nil
+	}
+	return []string{"."}
+}
+
+// gitPatchRun settles `git am` and non-patch verbs at once (done); `git apply` returns its args and inspect flags.
+func gitPatchRun(args []string) (rest, inspect, dirs []string, done bool) {
+	_, verb, args := shell.GitInvocation(args, "")
+	switch verb {
+	case "apply":
+		if slices.Contains(args, "--apply") {
+			return nil, nil, []string{"."}, true
+		}
+		return args, []string{"--check", "--stat", "--numstat", "--summary"}, nil, false
+	case "am": // am's options take values; only the leading flag is trusted to mean "print, apply nothing"
+		if len(args) > 0 && strings.HasPrefix(args[0], "--show-current-patch") {
+			return nil, nil, nil, true
+		}
+		return nil, nil, []string{"."}, true
+	}
+	return nil, nil, nil, true
+}
+
+// optionValued reports the option names whose next word is their value for a patch or git apply run.
+func optionValued(cmd string) []string {
+	if cmd == "patch" {
+		return []string{"-i", "-d", "-o", "-r", "-p", "-D", "-B", "-V", "-Y", "-z", "-F", "--input", "--directory",
+			"--reject-file", "--strip", "--output", "--prefix", "--basename-prefix", "--suffix", "--fuzz",
+			"--ifdef", "--group-format"}
+	}
+	return []string{"-p", "-C", "--directory", "--include", "--exclude", "--whitespace", "--build-fake-ancestor"}
+}
+
+// flagsInspect reports an inspection flag that is a real option: a word consumed as an option's value is skipped.
+func flagsInspect(args, inspect, valued []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, _, hasValue := strings.Cut(a, "=")
+		if slices.Contains(inspect, name) {
+			return true
+		}
+		if slices.Contains(valued, a) && !hasValue {
+			i++ // the next word is this option's value, whatever it looks like
+		}
+	}
+	return false
 }
 
 // interpreterWritesAny reports an interpreter segment whose script text holds an interpreterWrites indicator.
@@ -124,7 +204,7 @@ func scan(in *core.Input) core.Result {
 	}
 	judged := suiteJudged(in, suite)
 	if judged == nil {
-		return suiteDeny(diffForm)
+		return suiteDeny(diffForm, "test")
 	}
 	in = judged // the checks below judge the command that will run
 	cmd := dropMessageHeredocs(dropPatchBodies(in.ToolCommand()))

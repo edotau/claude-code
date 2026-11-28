@@ -542,14 +542,10 @@ func diffFiles(ctx context.Context, cwd, base string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var files []string
-	for _, u := range sections(out) {
-		if u.file != "(preamble)" && !slices.Contains(files, u.file) {
-			files = append(files, u.file)
-		}
-	}
+	files := fileList(sections(out))
+	files = slices.DeleteFunc(files, func(f string) bool { return f == "(preamble)" })
 	slices.Sort(files)
-	return files, nil
+	return slices.Compact(files), nil
 }
 
 // triage is the read-only ask: one typed outcome per open finding; a change to any file is an error for the round.
@@ -929,7 +925,7 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 	var b strings.Builder
 	writeSimplify(&b, out.Simplify)
 	b.WriteString(st.status())
-	for _, sev := range []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"} {
+	for _, sev := range lensSeverities {
 		for _, f := range out.Open {
 			if f.Severity == sev {
 				fmt.Fprintf(&b, "open %s %s %s:%d %s\n", sev, f.ID, f.File, f.Line, oneLine(f.Claim))

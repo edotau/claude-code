@@ -317,7 +317,7 @@ func (r *Router) walkAttempts(w *statusWriter, in *http.Request, body proxyBody,
 			return t.Provider.Name, t.Model, i + 1
 		}
 		lastErr = err
-		if in.Context().Err() != nil {
+		if r.noRetry(w, in, t, err) {
 			return t.Provider.Name, t.Model, i + 1
 		}
 		r.advanceLadder(&ladder, i, err)
@@ -327,6 +327,20 @@ func (r *Router) walkAttempts(w *statusWriter, in *http.Request, body proxyBody,
 		}
 	}
 	return exhausted(w, ladder.rows, lastErr)
+}
+
+// noRetry reports whether a failed try must end the walk: the client's context ended or bytes already went out.
+func (r *Router) noRetry(w *statusWriter, in *http.Request, t providers.Target, err error) bool {
+	if in.Context().Err() != nil {
+		return true
+	}
+	if w.status == 0 {
+		return false
+	}
+	if err != nil {
+		fmt.Fprintf(r.log, "proxy: %s failed after forwarding: %v\n", t.Provider.Name, err)
+	}
+	return true
 }
 
 func (r *Router) advanceLadder(l *attemptLadder, i int, err error) {

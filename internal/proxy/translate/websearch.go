@@ -172,6 +172,7 @@ type Answer struct {
 	Searches int
 	in, out  int
 	cached   int
+	written  int
 }
 
 // AddUsage sums one upstream reply's token counts.
@@ -179,8 +180,8 @@ func (a *Answer) AddUsage(u *chatUsage) {
 	if u == nil {
 		return
 	}
-	in, cr := u.split()
-	a.in, a.cached, a.out = a.in+in, a.cached+cr, a.out+u.CompletionTokens
+	in, cr, cw := u.split()
+	a.in, a.cached, a.written, a.out = a.in+in, a.cached+cr, a.written+cw, a.out+u.CompletionTokens
 }
 
 // AddText appends a text block; empty text adds none.
@@ -232,6 +233,9 @@ func (a *Answer) usage() map[string]any {
 		"server_tool_use": map[string]any{"web_search_requests": a.Searches}}
 	if a.cached > 0 {
 		u["cache_read_input_tokens"] = a.cached
+	}
+	if a.written > 0 {
+		u["cache_creation_input_tokens"] = a.written
 	}
 	return u
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,14 +56,21 @@ func cmdNext(args []string) int {
 	return 0
 }
 
+// nextWidth is the widest fact row text prints (commands print whole); --format json keeps full values.
+const nextWidth = 120
+
+// printNext prints each fact; a run of rows sharing one command prints it once, after the run.
 func printNext(name string, rows []nextRow) {
 	fmt.Println(name + ":")
 	if len(rows) == 0 {
 		fmt.Println("  none")
 		return
 	}
-	for _, r := range rows {
-		fmt.Printf("  %s\n    %s\n", r.Fact, r.Command)
+	for i, r := range rows {
+		fmt.Println(textutil.TruncateCells("  "+r.Fact, nextWidth, "..."))
+		if r.Command != "" && (i+1 == len(rows) || rows[i+1].Command != r.Command) {
+			fmt.Println("    " + r.Command)
+		}
 	}
 }
 
@@ -107,10 +115,10 @@ func collectPlans(r *nextReport, root string) error {
 		return err
 	}
 	for _, t := range p.Ready {
-		r.Plans = append(r.Plans, nextRow{t.Plan + ": " + t.ID + " ready", t.Command})
+		r.Plans = append(r.Plans, nextRow{filepath.Base(t.Plan) + ": " + t.ID + " ready", t.Command})
 	}
 	for _, t := range p.NotReady {
-		row := nextRow{t.Plan + ": " + t.ID + ": " + t.Reason, nextCommand("plan", "ready")}
+		row := nextRow{filepath.Base(t.Plan) + ": " + t.ID + ": " + t.Reason, nextCommand("plan", "ready")}
 		if !slices.Contains(r.Plans, row) { // a plan that repeats a task id would print the same fact twice
 			r.Plans = append(r.Plans, row)
 		}
@@ -128,21 +136,29 @@ func collectLanes(r *nextReport, cwd string) error {
 		return err
 	}
 	for _, lane := range lanes {
-		verb := "land"
-		if lane.EligibleForClean() {
-			verb = "clean"
-		}
-		fact := fmt.Sprintf("%s dirty=%t merged=%t %s", lane.Path, lane.Dirty, lane.Merged, strings.Join(lane.Problems, "; "))
-		r.Lanes = append(r.Lanes, nextRow{strings.TrimSpace(fact), nextCommand("worktree", verb, filepath.Base(lane.Path))})
+		r.Lanes = append(r.Lanes, laneRow(lane))
 	}
-	queued, err := worktree.ReadQueueForReport(repo.Main)
-	if err != nil {
-		return err
-	}
-	for _, q := range queued {
-		r.Landings = append(r.Landings, nextRow{q.Lane + ": " + q.Reason + " " + q.Detail, nextCommand("worktree", "land", filepath.Base(q.Lane))})
+	for _, q := range worktree.QueuedReadOnly(repo.Main) {
+		name := filepath.Base(q.Lane)
+		r.Landings = append(r.Landings, nextRow{strings.TrimSpace(name + ": " + q.Reason + " " + q.Detail), nextCommand("worktree", "land", name)})
 	}
 	return nil
+}
+
+// laneRow offers clean for a merged clean lane, land otherwise; a dirty merged lane gets no command.
+func laneRow(lane worktree.Entry) nextRow {
+	name := filepath.Base(lane.Path)
+	fact := name + ": " + strings.Join(append(lane.StatusFlags(), lane.Problems...), ", ")
+	switch {
+	case lane.Dirty && lane.Merged:
+		_, files, _ := worktree.ReadDirty(context.Background(), lane.Path)
+		return nextRow{fact + fmt.Sprintf(", holds %d uncommitted files", len(files)), ""}
+	case lane.EligibleForClean():
+		return nextRow{fact, nextCommand("worktree", "clean", name)}
+	case lane.Merged:
+		return nextRow{fact, nextCommand("worktree", "list")}
+	}
+	return nextRow{fact, nextCommand("worktree", "land", name)}
 }
 
 func collectReviews(r *nextReport) error {
@@ -166,10 +182,23 @@ func collectReviews(r *nextReport) error {
 		if strings.HasSuffix(status.String(), "stop: clean\n") {
 			continue
 		}
-		fact := id + ": " + strings.ReplaceAll(strings.TrimSpace(status.String()), "\n", "; ")
-		r.Reviews = append(r.Reviews, nextRow{fact, nextCommand("review", "round", id)})
+		r.Reviews = append(r.Reviews, nextRow{id + ": " + latestRound(status.String()), nextCommand("review", "round", id)})
 	}
 	return nil
+}
+
+// latestRound is the stop line, then the last round line of a ledger's status text.
+func latestRound(status string) string {
+	lines := strings.Split(strings.TrimSpace(status), "\n")
+	stop := lines[len(lines)-1]
+	if len(lines) == 1 {
+		return stop
+	}
+	round := lines[len(lines)-2]
+	if len(lines) == 2 && strings.Contains(round, "CRITICAL 0 HIGH 0 MEDIUM 0 LOW 0,") && !strings.Contains(round, "not run 0,") {
+		return stop + "; round 1 has no findings and at least one reviewer did not run"
+	}
+	return stop + "; " + round
 }
 
 func nextSpec() *helptext.Node {

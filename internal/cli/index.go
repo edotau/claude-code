@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -26,13 +25,12 @@ func cmdInstructionIndex(args []string) int {
 	if fs.NArg() != 0 {
 		return helptext.FailUsage("index: takes flags only")
 	}
+	if *write || *check {
+		return indexFile(*write)
+	}
 	rows, err := instruction.Build(paths.ConfigDir())
 	if err != nil {
 		return helptext.Fail("index: %v", err)
-	}
-	rows = append(rows, commandIndexRows()...)
-	if *write || *check {
-		return indexFile(rows, *write)
 	}
 	if *format == helptext.JSON {
 		return helptext.WriteJSONOrFail("index", rows)
@@ -43,13 +41,19 @@ func cmdInstructionIndex(args []string) int {
 	return 0
 }
 
+func init() { instruction.VerbRows = commandIndexRows }
+
 // indexFile writes docs/INDEX.md, or with write false reports whether it is stale.
-func indexFile(rows []instruction.Row, write bool) int {
+func indexFile(write bool) int {
 	root := paths.ConfigDir()
-	path, want := filepath.Join(root, "docs", "INDEX.md"), instruction.Markdown(root, rows)
-	if have, err := os.ReadFile(path); err == nil && string(have) == want {
+	want, stale, err := instruction.Stale(root)
+	if err != nil {
+		return helptext.Fail("index: %v", err)
+	}
+	if !stale {
 		return 0
 	}
+	path := instruction.IndexFile(root)
 	if !write {
 		return helptext.Fail("index: %s is stale; run claude-code index --write", path)
 	}
@@ -60,21 +64,22 @@ func indexFile(rows []instruction.Row, write bool) int {
 	return 0
 }
 
+// commandIndexRows roots each entry file at its last internal/ or cmd/ element so every build prints the same path.
 func commandIndexRows() []instruction.Row {
 	var rows []instruction.Row
 	for _, cmd := range commands() {
 		if cmd.run == nil {
 			continue
 		}
-		fn := runtime.FuncForPC(reflect.ValueOf(cmd.run).Pointer())
-		if fn == nil {
-			continue
+		row := instruction.Row{Kind: instruction.KindVerb, Need: cmd.name + ": " + strings.Split(cmd.summary, "\n")[0]}
+		if fn := runtime.FuncForPC(reflect.ValueOf(cmd.run).Pointer()); fn != nil {
+			file, _ := fn.FileLine(fn.Entry())
+			file = filepath.ToSlash(file)
+			if i := max(strings.LastIndex(file, "/internal/"), strings.LastIndex(file, "/cmd/")); i >= 0 {
+				row.File = filepath.Join(paths.ConfigDir(), file[i+1:])
+			}
 		}
-		file, _ := fn.FileLine(fn.Entry())
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(paths.ConfigDir(), strings.TrimPrefix(file, "github.com/edotau/claude-code/"))
-		}
-		rows = append(rows, instruction.Row{Need: cmd.name + ": " + strings.Split(cmd.summary, "\n")[0], File: file})
+		rows = append(rows, row)
 	}
 	return rows
 }

@@ -1,1 +1,1 @@
-{"schema":1,"time":"2026-01-02T03:04:05Z","commit":"0123456789abcdef","agent":"pi","model":"example","dispatch_id":"probe-1","outcome":"refused","recall":"none"}
+{"schema":1,"time":"2026-01-02T03:04:05Z","commit":"0123456789abcdef","agent":"pi","path":"own cli","model":"example","dispatch_id":"probe-1","attempts":1,"outcome":"refused","recall":"none"}

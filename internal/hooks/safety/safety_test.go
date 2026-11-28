@@ -503,6 +503,39 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 	}
 }
 
+// TestSafetyReadOnlyReviewPatchCommands: commands that apply a patch are writes; their dry-run forms are not.
+func TestSafetyReadOnlyReviewPatchCommands(t *testing.T) {
+	tempConfig(t)
+	orig := dispatchPrompt
+	dispatchPrompt = func(id string) (string, error) { return "Mode: " + id + "\n\nreview x", nil }
+	t.Cleanup(func() { dispatchPrompt = orig })
+	dir := t.TempDir()
+	block := []string{"git apply x.patch", "cat x.patch | git apply", "git am x.mbox", "bash -c 'git apply x.patch'",
+		"patch -p1 < x.patch", "patch -i x.patch", "git apply --stat --apply x.patch",
+		"patch -i --dry-run", "patch -d --check", "git apply --directory --check x.patch", "patch -d --dry-run -i x.patch",
+		"git am --resolvemsg --show-current-patch x.mbox", "git apply --build-fake-ancestor --check x.patch"}
+	allow := []string{"git apply --check x.patch", "git apply --stat x.patch", "patch --dry-run -p1 < x.patch",
+		"git log -p -1", "grep patch file", "git am --show-current-patch"}
+	verdict := func(mode, cmd string) core.Decision {
+		t.Setenv(proc.DispatchIDEnv, mode)
+		payload, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": dir, "tool_input": map[string]any{"command": cmd}})
+		return scanPayload(bytes.NewReader(payload)).Decision
+	}
+	for _, cmd := range block {
+		if got := verdict("read-only review", cmd); got != core.Block {
+			t.Errorf("read-only review ran %q: decision %d, want Block", cmd, got)
+		}
+		if got := verdict("review", cmd); got != core.Allow { // control: a plain review keeps its writes
+			t.Errorf("plain review ran %q: decision %d, want Allow", cmd, got)
+		}
+	}
+	for _, cmd := range allow {
+		if got := verdict("read-only review", cmd); got != core.Allow {
+			t.Errorf("read-only review ran %q: decision %d, want Allow", cmd, got)
+		}
+	}
+}
+
 // TestMain stubs the live-process scans so no safety test reads the machine's agents or worktree users.
 func TestMain(m *testing.M) {
 	cleanup := hosttest.Setup()

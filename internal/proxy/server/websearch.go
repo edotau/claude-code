@@ -304,7 +304,7 @@ func anthropicAsChat(body []byte) (chat []byte, content json.RawMessage, err err
 	chat, err = json.Marshal(map[string]any{
 		"choices": []any{map[string]any{"message": msg, "finish_reason": finish}},
 		"usage": map[string]any{"prompt_tokens": u.In + u.CacheRead + u.CacheWrt, "completion_tokens": u.Out,
-			"prompt_tokens_details": map[string]any{"cached_tokens": u.CacheRead}}})
+			"prompt_tokens_details": map[string]any{"cached_tokens": u.CacheRead, "cache_write_tokens": u.CacheWrt}}})
 	return chat, raw.Blocks, err
 }
 
