@@ -1,20 +1,23 @@
 package goanalyze
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/checker"
-	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/analysis/unitchecker"
 )
 
 // Exit codes: findings and load or usage errors, as `agents lint` reads them.
@@ -34,8 +37,17 @@ type Finding struct {
 	file    string
 }
 
-// Main loads the package patterns with their tests, runs the analyzers and prints the kept findings as JSON lines.
+// vetDiag is the part of a unitchecker JSON diagnostic a finding uses.
+type vetDiag struct {
+	Posn    string `json:"posn"`
+	Message string `json:"message"`
+}
+
+// Main runs as go vet's per-package tool when the go command calls it, else drives go vet and prints JSON lines.
 func Main(args []string, stdout, stderr io.Writer) int {
+	if vetToolCall(args) {
+		return vetTool(stderr)
+	}
 	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }) {
 		fmt.Fprintln(stderr, "usage: goanalyze <package pattern>...")
 		return ExitError
@@ -58,20 +70,32 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func run(patterns []string) ([]Finding, error) {
+// vetToolCall is the go command's vet tool protocol: -V=full, -flags, or flags then one unit .cfg file.
+func vetToolCall(args []string) bool {
+	return len(args) > 0 && (args[0] == "-V=full" || args[0] == "-flags" || strings.HasSuffix(args[len(args)-1], ".cfg"))
+}
+
+// vetTool analyses one package from export data; unitchecker.Main exits the process itself.
+func vetTool(stderr io.Writer) int {
 	table, err := suites()
 	if err != nil {
-		return nil, err
-	}
-	pkgs, err := load(patterns)
-	if err != nil {
-		return nil, err
+		fmt.Fprintln(stderr, "goanalyze:", err)
+		return ExitError
 	}
 	var all []*analysis.Analyzer
 	for _, s := range table {
 		all = append(all, s.analyzers...)
 	}
-	graph, err := checker.Analyze(all, pkgs, nil)
+	unitchecker.Main(all...)
+	return 0
+}
+
+func run(patterns []string) ([]Finding, error) {
+	table, err := suites()
+	if err != nil {
+		return nil, err
+	}
+	out, err := goVet(patterns)
 	if err != nil {
 		return nil, err
 	}
@@ -79,91 +103,113 @@ func run(patterns []string) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	return collect(graph, table, cwd)
+	tools := map[string]suite{}
+	for _, s := range table {
+		for _, a := range s.analyzers {
+			tools[a.Name] = s
+		}
+	}
+	return filter(out, tools, cwd)
 }
 
-// load returns the root packages: each package's test variant replaces it, and test mains are dropped.
-func load(patterns []string) ([]*packages.Package, error) {
-	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Tests: true}, patterns...)
+// goVet runs this binary as the vet tool, so the go command schedules one process per package and caches results.
+func goVet(patterns []string) ([]byte, error) {
+	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	var msgs []string
-	packages.Visit(pkgs, nil, func(p *packages.Package) {
-		for _, e := range p.Errors {
-			msgs = append(msgs, e.Error())
+	cmd := exec.CommandContext(context.Background(), "go", append([]string{"vet", "-json", "-vettool=" + self}, patterns...)...)
+	cmd.Env = append(os.Environ(), "GOPROXY=off")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, errors.New(msg)
 		}
-	})
-	if len(msgs) > 0 {
-		return nil, errors.New(strings.Join(slices.Compact(msgs), "\n"))
+		return nil, fmt.Errorf("go vet: %w", err)
 	}
-	ids := map[string]bool{}
-	for _, p := range pkgs {
-		ids[p.ID] = true
-	}
-	return slices.DeleteFunc(pkgs, func(p *packages.Package) bool {
-		return strings.HasSuffix(p.ID, ".test") || ids[p.ID+" ["+p.PkgPath+".test]"]
-	}), nil
-}
-
-// collect names each analyzer's linter, then filters the root diagnostics into findings.
-func collect(graph *checker.Graph, table []suite, cwd string) ([]Finding, error) {
-	tools := map[*analysis.Analyzer]suite{}
-	for _, s := range table {
-		for _, a := range s.analyzers {
-			tools[a] = s
-		}
-	}
-	return filter(graph, tools, cwd)
+	return out, nil
 }
 
 // filter skips generated files, applies the exclusions and directives, and merges duplicates.
-func filter(graph *checker.Graph, tools map[*analysis.Analyzer]suite, cwd string) ([]Finding, error) {
-	src, seen, generated := sources{}, map[Finding]bool{}, generatedFiles(graph)
-	var out []Finding
-	for _, act := range graph.Roots {
-		if act.Err != nil {
-			return nil, fmt.Errorf("%s on %s: %w", act.Analyzer.Name, act.Package.PkgPath, act.Err)
+func filter(out []byte, tools map[string]suite, cwd string) ([]Finding, error) {
+	src, gen, seen := sources{}, generated{}, map[Finding]bool{}
+	var kept []Finding
+	err := eachDiag(out, func(name string, d vetDiag) {
+		f := finding(name, d, tools[name], cwd)
+		if f.file == "" || gen.is(f.file) || seen[f] || !src.keep(f) {
+			return
 		}
-		for _, d := range act.Diagnostics {
-			f := finding(act, d, tools[act.Analyzer], cwd)
-			if f.file == "" || generated[f.file] || seen[f] || !src.keep(f) {
-				continue
-			}
-			seen[f] = true
-			out = append(out, f)
-		}
+		seen[f] = true
+		kept = append(kept, f)
+	})
+	if err != nil {
+		return nil, err
 	}
-	slices.SortFunc(out, func(a, b Finding) int {
+	slices.SortFunc(kept, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Tool, b.Tool),
-			cmp.Compare(a.col, b.col), cmp.Compare(a.Rule, b.Rule))
+			cmp.Compare(a.col, b.col), cmp.Compare(a.Rule, b.Rule), cmp.Compare(a.Message, b.Message))
 	})
 	// golangci's issues.uniq-by-line (default true) keeps one finding per line; assumed first by linter name.
-	return slices.CompactFunc(out, func(a, b Finding) bool { return a.Path == b.Path && a.Line == b.Line }), nil
+	return slices.CompactFunc(kept, func(a, b Finding) bool { return a.Path == b.Path && a.Line == b.Line }), nil
 }
 
-func finding(act *checker.Action, d analysis.Diagnostic, s suite, cwd string) Finding {
-	pos := act.Package.Fset.Position(d.Pos)
-	f := Finding{Line: pos.Line, Tool: s.tool, Message: d.Message, col: pos.Column, file: pos.Filename}
-	if s.ruleIsID {
-		f.Rule = act.Analyzer.Name
+// eachDiag walks go vet's JSON stream: one object per package, mapping analyzer name to diagnostics or an error.
+func eachDiag(out []byte, fn func(name string, d vetDiag)) error {
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var tree map[string]map[string]json.RawMessage
+		if err := dec.Decode(&tree); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("go vet output: %w", err)
+		}
+		for pkg, byName := range tree {
+			for name, raw := range byName {
+				if err := analyzerDiags(pkg, name, raw, fn); err != nil {
+					return err
+				}
+			}
+		}
 	}
-	f.Path = filepath.ToSlash(pos.Filename)
-	if rel, err := filepath.Rel(cwd, pos.Filename); err == nil && !strings.HasPrefix(rel, "..") {
+}
+
+// analyzerDiags passes one analyzer's diagnostics to fn; an analyzer that failed on the package is an error.
+func analyzerDiags(pkg, name string, raw json.RawMessage, fn func(name string, d vetDiag)) error {
+	var failed struct {
+		Err string `json:"error"`
+	}
+	if json.Unmarshal(raw, &failed) == nil && failed.Err != "" {
+		return fmt.Errorf("%s on %s: %s", name, pkg, failed.Err)
+	}
+	var list []vetDiag
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("go vet output for %s on %s: %w", name, pkg, err)
+	}
+	for _, d := range list {
+		fn(name, d)
+	}
+	return nil
+}
+
+// rePosn splits token.Position.String(): file:line, then :column when known.
+var rePosn = regexp.MustCompile(`^(.+?):(\d+)(?::(\d+))?$`)
+
+func finding(name string, d vetDiag, s suite, cwd string) Finding {
+	m := rePosn.FindStringSubmatch(d.Posn)
+	if m == nil {
+		return Finding{}
+	}
+	line, _ := strconv.Atoi(m[2])
+	col, _ := strconv.Atoi(m[3])
+	f := Finding{Line: line, Tool: cmp.Or(s.tool, name), Message: d.Message, col: col, file: m[1]}
+	if s.ruleIsID {
+		f.Rule = name
+	}
+	f.Path = filepath.ToSlash(m[1])
+	if rel, err := filepath.Rel(cwd, m[1]); err == nil && !strings.HasPrefix(rel, "..") {
 		f.Path = filepath.ToSlash(rel)
 	}
 	return f
-}
-
-// generatedFiles are the root files marked `Code generated … DO NOT EDIT.`, which golangci skips by default.
-func generatedFiles(graph *checker.Graph) map[string]bool {
-	out := map[string]bool{}
-	for _, act := range graph.Roots {
-		for _, f := range act.Package.Syntax {
-			if ast.IsGenerated(f) {
-				out[act.Package.Fset.File(f.Pos()).Name()] = true
-			}
-		}
-	}
-	return out
 }

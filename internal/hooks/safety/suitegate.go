@@ -204,7 +204,7 @@ func lintsTree(cmd string) bool {
 // lintVerb is what an agent's test-runner segment becomes: it compiles, type-checks and lints, and runs no test.
 const lintVerb = "claude-code agents lint"
 
-// leafRunners are the test runners a leaf may not execute, by basename; replace with internal/agent/inspect's table.
+// leafRunners are the argument rules of the runners a leaf may not execute; every key is in inspect.TestRunnerNames.
 var leafRunners = map[string]func(args []string) bool{
 	"go": goTestRuns, "pytest": notHelp, "py.test": notHelp, "tox": notHelp, "nox": notHelp, "jest": notHelp, "vitest": notHelp,
 	"mocha": notHelp, "cargo": cargoRuns, "npm": scriptRuns, "pnpm": scriptRuns, "yarn": scriptRuns, "bun": scriptRuns,

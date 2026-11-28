@@ -43,7 +43,7 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
 ## Verification Order — lint first, tests once at the final step
 
 1. **Every leaf edit: parse/compile, static lint and IDE diagnostics.** Use `ruff`, `go vet <pkg>`,
-   `claude-code agents diff --check --gates lint,complexity --path <files>` and `mcp__ide__getDiagnostics`.
+   `claude-code agents lint <files>` and `mcp__ide__getDiagnostics`.
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
 3. **Main session, every change:** verify changed behavior with a targeted assertion and negative control; a leaf
    runs no test of any shape.

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -363,6 +365,23 @@ func TestLeafCannotLintATree(t *testing.T) {
 		"claude-code agents lint a.go && grep -r --recursive foo ."} {
 		if r := suiteVerdict(suitePayload(cmd, mainDir, "a1")); r.Decision != core.Allow || r.UpdatedInput != nil {
 			t.Errorf("leaf %q: got %v %v, want an untouched allow", cmd, r.Decision, r.UpdatedInput)
+		}
+	}
+}
+
+// The gate's runner rules and the lint table's runner list name the same programs, bar the listed exemptions.
+func TestLeafRunnersMatchLintTable(t *testing.T) {
+	known := inspect.TestRunnerNames()
+	for name := range leafRunners {
+		if !slices.Contains(known, name) {
+			t.Errorf("the gate rewrites %q but the lint table does not list it as a test runner", name)
+		}
+	}
+	// no gate rule today for these; adding one is a new restriction (python is ruled through its -m pytest form)
+	exempt := []string{"gotestsum", "deno", "node", "make", "python", "python3"}
+	for _, name := range known {
+		if _, ruled := leafRunners[name]; !ruled && !slices.Contains(exempt, name) {
+			t.Errorf("the lint table lists %q as a test runner but the gate has no rule for it", name)
 		}
 	}
 }

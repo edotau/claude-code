@@ -10,7 +10,9 @@ import (
 var checkPage = helptext.Page{Usage: "claude-code agents lint [--recursive] [--format text|json] [paths...]",
 	About: "Compile or type-check and lint each file with its project's own tools:\n" +
 		"Go, Python, TypeScript/JavaScript, Rust, shell, Markdown, YAML. Never runs\n" +
-		"tests, installs nothing, reads no network. No paths: the files changed\n" +
+		"tests, installs nothing, reads no network. Also the size and complexity\n" +
+		"caps (complexity, quality rows), counting only what differs from HEAD.\n" +
+		"No paths: the files changed\n" +
 		"against HEAD plus untracked ones. A directory means its own files (one\n" +
 		"package); --recursive takes the whole tree and is refused to dispatched agents.\n" +
 		"A missing or unconfigured tool is skipped.",

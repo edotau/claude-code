@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/review/source"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -43,6 +45,7 @@ const (
 const (
 	toolchainNone = "none"
 	checkStatic   = "static"
+	kindSource    = "source" // the size and complexity caps, run over every file a detector reads
 )
 
 type LintOptions struct {
@@ -123,7 +126,9 @@ func Lint(o LintOptions) int {
 		rep.Checks = append(rep.Checks, p.Checks...)
 		rep.Findings = append(rep.Findings, p.Findings...)
 	}
-	rep.Checks = append(rep.Checks, skipped...)
+	caps := capsReport(ctx, files, o.Dir)
+	rep.Checks = append(append(rep.Checks, caps.Checks...), skipped...)
+	rep.Findings = append(rep.Findings, caps.Findings...)
 	return printCheck(o, rep)
 }
 
@@ -298,17 +303,79 @@ func (g *checkGroup) packages() []string {
 
 // runCheck runs one step under its own deadline with the offline environment.
 func runCheck(ctx context.Context, st step, in gateInput) (GateResult, time.Duration) {
+	return runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
+}
+
+// runDef runs one gate under the check deadline; a gate that fails with no output still yields a finding.
+func runDef(ctx context.Context, d gateDef, in gateInput) (GateResult, time.Duration) {
 	sctx, cancel := context.WithTimeout(withStepEnv(ctx, checkEnv()), checkStepTimeout)
 	defer cancel()
 	start := time.Now()
-	r := runGate(sctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
+	r := runGate(sctx, d, in)
 	switch {
 	case errors.Is(sctx.Err(), context.DeadlineExceeded):
 		r.Status, r.Reason, r.Findings = "skip", "timed out", nil
 	case r.Status == "FAIL" && len(r.Findings) == 0:
-		r.Findings = []Finding{{Tool: st.gate, Message: "failed with no output"}}
+		r.Findings = []Finding{{Tool: d.name, Message: "failed with no output"}}
 	}
 	return r, time.Since(start)
+}
+
+// capsGates are the `agents diff --check` gates behind the size and complexity caps, run with the same thresholds.
+var capsGates = []gateDef{{"complexity", false, complexityGate, parseComplexity}, {"quality", false, qualityGate, parseQuality}}
+
+// capsReport runs the caps over the source files, per checkout; only what differs from HEAD counts, so old debt passes.
+func capsReport(ctx context.Context, files []string, cwd string) CheckReport {
+	byRoot := map[string][]string{}
+	for _, f := range files {
+		if source.DetectLanguage(f) == "" || slices.Contains(strings.Split(filepath.ToSlash(f), "/"), "testdata") {
+			continue
+		}
+		top, _ := paths.CheckoutOf(filepath.Dir(f))
+		root := cmp.Or(top, filepath.Dir(f))
+		rel, _ := filepath.Rel(root, f)
+		byRoot[root] = append(byRoot[root], filepath.ToSlash(rel))
+	}
+	rep := CheckReport{Checks: []CheckRow{}, Findings: []Finding{}}
+	for _, root := range slices.Sorted(maps.Keys(byRoot)) {
+		g := &checkGroup{tc: toolchain{kind: kindSource}, root: root, files: byRoot[root]}
+		in := capsInput(ctx, root, g.files)
+		units := make([]string, len(g.files))
+		for i, r := range g.files {
+			units[i] = displayPath(cwd, filepath.Join(root, filepath.FromSlash(r)))
+		}
+		top, _ := paths.CheckoutOf(root)
+		for _, d := range capsGates {
+			res, took := GateResult{Name: d.name, Status: "skip", Reason: "not in a git checkout"}, time.Duration(0)
+			if top != "" || d.name != "quality" { // the quality caps read git diffs; the detectors need no repo
+				res, took = runDef(ctx, d, in)
+			}
+			if res.Reason == "advisory" { // COMPLEXITY_GATE=recommended: shown by `agents diff`, never a failure
+				res.Findings = nil
+			}
+			found := g.findings(res.Findings, cwd)
+			rep.Checks = append(rep.Checks, g.rows(d.name, units, res, found, took)...)
+			rep.Findings = append(rep.Findings, found...)
+		}
+	}
+	return rep
+}
+
+// capsInput is the gate input for files in root: the base is HEAD, and a file's old path comes from the change set.
+func capsInput(ctx context.Context, root string, rels []string) gateInput {
+	top, _ := paths.CheckoutOf(root)
+	var changed []DiffFile
+	if top != "" {
+		changed, _ = collectChanges(ctx, root, "HEAD") // no change set: every file is read against its own HEAD blob
+	}
+	in := newGateInput(root, "HEAD", changed)
+	in.files, in.srcs, in.pkgs = rels, rels, nil
+	for _, r := range rels {
+		if in.old[r] == "" && top != "" { // outside a repo there is no base: every finding counts
+			in.old[r] = r
+		}
+	}
+	return in
 }
 
 // checkEnv keeps every check offline (a cached Go toolchain still runs); bytecode goes to harness state.

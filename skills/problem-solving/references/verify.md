@@ -40,7 +40,7 @@ only in Gate 3.
 Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gates 2, 3, 4 and 6 ONCE as
 the final pass. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the remaining
 failures. Gates 2, 3, 4 and 6 belong to the main session at landing; a subagent stops after Gate 1
-(`claude-code agents diff --check --gates lint,complexity --path <files>`) and runs no test of any shape.
+(`claude-code agents lint <files>`) and runs no test of any shape.
 
 Per-gate fixes:
 

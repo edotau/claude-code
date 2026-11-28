@@ -137,7 +137,7 @@ and return it to the manager. Multi-part work gets a dated plan first (R18); tri
 ### Implement — write the code
 
 Follow the chosen approach with the minimal code that satisfies the requirement. Verify with the static gate
-(`claude-code agents diff --check --gates lint,complexity --path <files>`), naming packages, never `./...`; run no
+(`claude-code agents lint <files>`), naming packages, never `./...`; run no
 test of any shape and write none: the main session tests once at the final step, after `claude-code review loop`.
 
 **Verifiable-goal loop** (`rules/standards/principles.md` → Goal-driven execution): state the goal and its exact

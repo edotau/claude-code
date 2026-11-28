@@ -33,11 +33,11 @@ Tree selection, commits, collection, landing and cleanup: `rules/harness/workflo
 Before hand-back, a subagent validates only its owned work, cheaply (never repo-wide `./...` or package test suites):
 
 - `rtk go build <its packages>` and `go vet <its packages>`.
-- `claude-code agents diff --check --gates lint,complexity --path <its files>`.
+- `claude-code agents lint <its files>` (compile, type-check, lint, size and complexity caps; never a test).
 - No test of any shape, and no test writing: the main session tests.
 
 Subagents, including test-repair leaves, never run a package suite, `go build ./...`, or the full suite (`agents diff
---check` without `--gates` runs both `go build ./...` and package tests, so leaves pass `--gates lint,complexity`).
+--check` without `--gates` runs both `go build ./...` and package tests, so leaves use `agents lint`).
 `safety-scan` denies direct whole-suite runs to every agent and in every linked worktree. Only the final landing step
 below runs the test gate once after the review loop finishes.
 

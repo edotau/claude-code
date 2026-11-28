@@ -156,7 +156,18 @@ var TestRunnerPrefixes = [][]string{
 	{"python", "-m", "unittest"}, {"python3", "-m", "unittest"}, {"cargo", "test"}, {"cargo", "nextest"},
 	{"npm", "test"}, {"npm", "run", "test"}, {"yarn", "test"}, {"pnpm", "test"}, {"bun", "test"}, {"deno", "test"},
 	{"node", "--test"}, {"jest"}, {"vitest"}, {"npx", "jest"}, {"npx", "vitest"}, {"make", "test"},
+	{"tox"}, {"nox"}, {"mocha"}, {"bunx", "jest"}, {"bunx", "vitest"},
 }
+
+// TestRunnerNames is the one list of runner programs, sorted; the suite gate's argument rules key on it.
+var TestRunnerNames = sync.OnceValue(func() []string {
+	var names []string
+	for _, p := range TestRunnerPrefixes {
+		names = append(names, p[0])
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+})
 
 // IsTestRunner reports whether argv starts with one of TestRunnerPrefixes.
 func IsTestRunner(argv []string) bool {

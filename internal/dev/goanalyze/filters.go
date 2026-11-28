@@ -1,6 +1,9 @@
 package goanalyze
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"regexp"
 	"slices"
@@ -62,6 +65,19 @@ func (s sources) keep(f Finding) bool {
 	above := strings.TrimSpace(s.line(f.file, f.Line-1))
 	m := reDirective.FindStringSubmatchIndex(above)
 	return m == nil || m[0] != 0 || !covers(reDirective.FindStringSubmatch(above), f.Tool)
+}
+
+// generated caches which files are marked `Code generated … DO NOT EDIT.`, which golangci skips by default.
+type generated map[string]bool
+
+func (g generated) is(path string) bool {
+	v, ok := g[path]
+	if !ok {
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly|parser.ParseComments)
+		v = err == nil && ast.IsGenerated(f)
+		g[path] = v
+	}
+	return v
 }
 
 // covers reports whether a directive match names tool; one with no list covers every tool.
