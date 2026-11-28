@@ -155,9 +155,6 @@ func reviewEarly(name string, o ReviewOptions) (rc int, done bool) {
 	if err := reviewFormatError(o); err != nil {
 		return helptext.FailUsage("%s review: %v", name, err), true
 	}
-	if err := writesUsageError(o.Writes, o.Concept); err != nil {
-		return helptext.FailUsage("%s review: %v", name, err), true
-	}
 	if o.Lens != "" || o.Concept != "" {
 		if err := lensUsageError(o); err != nil {
 			return helptext.FailUsage("%s review: %v", name, err), true
@@ -192,7 +189,6 @@ type lensInput struct {
 	secs      map[string]string
 	files     []string
 	root, cwd string
-	writes    string // the --writes gate: refuse, warn or allow
 }
 
 // prepareLens validates flags, lens ids, the concept file and its headings; every error here is a usage error.
@@ -244,144 +240,70 @@ func lensReview(name string, o ReviewOptions) int {
 	if o, err = reviewModelOptions(name, o); err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	in.writes = cmp.Or(o.Writes, writesRefuse)
-	if err := checkWrites(in.writes); err != nil {
-		return helptext.FailUsage("%s review: %v", name, err)
-	}
-	if st, _, err = lensRound(ctx, name, in, st, o); err != nil && !errors.Is(err, errLensWrote) {
+	if st, _, err = lensRound(ctx, name, in, st, o); err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	r := &st.Rounds[len(st.Rounds)-1] // an invalidated round is all "not run": never clean, so the exit is non-zero
+	r := &st.Rounds[len(st.Rounds)-1]
 	if o.Format != "plan" {
 		return printRound(&st, r, o.Format)
 	}
 	return printLensPlan(os.Stdout, &st, r, in.secs)
 }
 
-// Lens write gates (--writes): lenses hold tools to search the repo but are read-only unless allowed.
-const (
-	writesRefuse = "refuse"
-	writesWarn   = "warn"
-	writesAllow  = "allow"
-)
-
-// errLensWrote marks a lens round recorded as not run because the tree changed under --writes refuse.
-var errLensWrote = errors.New("the working tree changed during the lens run; round invalidated")
-
-// writesUsageError refuses a bad --writes value, and a non-default one without --concept (it gates lens runs only).
-func writesUsageError(v, concept string) error {
-	v = cmp.Or(v, writesRefuse)
-	if err := checkWrites(v); err != nil {
-		return err
-	}
-	if concept == "" && v != writesRefuse {
-		return errors.New("--writes goes with --concept")
-	}
-	return nil
-}
-
-// checkWrites refuses a --writes value outside the closed set.
-func checkWrites(v string) error {
-	if slices.Contains([]string{writesRefuse, writesWarn, writesAllow}, v) {
-		return nil
-	}
-	return fmt.Errorf("--writes %q: want refuse, warn or allow", v)
-}
-
 // lensRound runs every lens once and records the merged reports as one ledger round; usage sums the lenses' tokens.
 func lensRound(ctx context.Context, name string, in lensInput, st reviewFile, o ReviewOptions) (reviewFile, wire.Usage, error) {
-	var reports []reviewReport
-	wrote := guardWrites(ctx, name+" review", in.root, "", in.writes, "lens run", func() {
-		reports = runLenses(name, in.lenses, in.concept, o, roundInput{files: in.files, settled: settledBlock(st.Settled)})
-	})
+	reports := runLenses(name, in.lenses, in.concept, o, roundInput{files: in.files, settled: settledBlock(st.Settled)})
 	var usage wire.Usage
 	for _, rep := range reports {
 		usage = sumReviewUsage(usage, rep.Usage)
 	}
-	if wrote {
-		for i, rep := range reports { // findings stay out of the ledger; nothing is reverted
-			reports[i] = reviewReport{Run: reviewerRun{Agent: rep.Run.Agent, Model: rep.Run.Model, Status: "not run"}}
-		}
-	} else if n := mergeLensDuplicates(reports); n > 0 {
+	if n := mergeLensDuplicates(reports); n > 0 {
 		fmt.Fprintf(os.Stderr, "review: merged %d duplicate findings across lenses\n", n)
 	}
 	st, err := updateReview(st.ID, func(s *reviewFile) error { s.addRound(reports); return nil })
-	if err == nil && wrote {
-		err = errLensWrote
-	}
 	return st, usage, err
 }
 
-// guardWrites is a backstop for edits to files git lists (the read-only tool gate prevents them): refuse returns true.
-func guardWrites(ctx context.Context, who, root, skip, writes, what string, fn func()) (refused bool) {
-	if writes == writesAllow {
-		fn()
-		return false
+// conceptOnly returns a check that fails if the fixer wrote a git-listed file but the concept; the tool gate cannot.
+func (d *reviewLoop) conceptOnly(ctx context.Context) func() error {
+	if d.conceptRel == "" { // a diff loop's fixer may edit any file
+		return func() error { return nil }
 	}
-	before, err := treeState(ctx, root, skip)
-	fn()
-	after, aerr := treeState(context.WithoutCancel(ctx), root, skip)
-	if err = cmp.Or(err, aerr); err == nil && before == after {
-		return false
+	skip := ""
+	if d.conceptDir == d.root { // a concept outside the repo: every repo change counts
+		skip = d.conceptRel
 	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %s: %v (--writes %s)\n", who, what, err, writes)
-	} else {
-		fmt.Fprintf(os.Stderr, "%s: the working tree changed during the %s (--writes %s)\n", who, what, writes)
+	before, berr := treeSum(ctx, d.root, skip)
+	return func() error {
+		after, aerr := treeSum(context.WithoutCancel(ctx), d.root, skip)
+		if err := cmp.Or(berr, aerr); err != nil {
+			return err
+		}
+		if before != after {
+			return fmt.Errorf("files other than %s changed during the fix step", d.lens.concept)
+		}
+		return nil
 	}
-	if writes != writesRefuse {
-		return false
-	}
-	for _, p := range changedEntries(before, after) {
-		fmt.Fprintln(os.Stderr, "  "+p)
-	}
-	return true
 }
 
-// treeSnap is root's porcelain entries (NUL-joined) and one hash over the content of the files they list.
-type treeSnap struct{ status, hash string }
-
-// treeState snapshots `git status` and the listed files' content but skip; equal snaps mean no change.
-func treeState(ctx context.Context, root, skip string) (treeSnap, error) {
+// treeSum is one hash over the status entries and content of the files git lists in root, except skip.
+func treeSum(ctx context.Context, root, skip string) (string, error) {
 	out, err := proc.RunGitRaw(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
-		return treeSnap{}, fmt.Errorf("tree snapshot: %w", err)
+		return "", fmt.Errorf("tree snapshot: %w", err)
 	}
-	var b strings.Builder
 	h := sha256.New()
-	for _, e := range proc.StatusEntries(out) { // a rename's source is its own NUL field, never a "XY path" entry
+	for _, e := range proc.StatusEntries(out) {
 		if e.Path == skip {
 			continue
 		}
-		b.WriteString(e.Code + " " + e.Path)
-		if e.From != "" {
-			b.WriteString(" (from " + e.From + ")")
-		}
-		b.WriteString("\x00")
+		fmt.Fprintf(h, "%s %s %s\x00", e.Code, e.Path, e.From)
 		if data, err := os.ReadFile(filepath.Join(root, e.Path)); err == nil {
-			fmt.Fprintf(h, "%d\x00", len(data)) // bytes moved from one file's end to the next file's start still differ
+			fmt.Fprintf(h, "%d\x00", len(data)) // bytes moved across a file boundary still change the hash
 			h.Write(data)
 		}
 	}
-	return treeSnap{b.String(), hex.EncodeToString(h.Sum(nil))}, nil
-}
-
-// changedEntries is the sorted paths whose porcelain entry is in one snap and not the other.
-func changedEntries(a, b treeSnap) []string {
-	var out []string
-	for _, x := range [][2]string{{a.status, b.status}, {b.status, a.status}} {
-		other := strings.Split(x[1], "\x00")
-		for e := range strings.SplitSeq(x[0], "\x00") {
-			if len(e) > 3 && !slices.Contains(other, e) && !slices.Contains(out, e[3:]) {
-				out = append(out, e[3:])
-			}
-		}
-	}
-	slices.Sort(out)
-	if len(out) == 0 && a != b {
-		return []string{"file content changed"}
-	}
-	return out
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // openLensLedger starts a ledger for a new concept review, or reopens the one named by round.

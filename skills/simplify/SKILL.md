@@ -2,7 +2,7 @@
 name: simplify
 description: >-
   Review changed code for reuse, simplification, efficiency and altitude, then apply safe fixes (quality.md
-  Verification Order step 5; overrides /simplify). Use for "/simplify", "simplify this", "clean up the diff",
+  Verification Order step 4; overrides /simplify). Use for "/simplify", "simplify this", "clean up the diff",
   "tighten before commit". Not for /code-review.
 argument-hint: "[focus on <area>] [paths…|--base <ref>]"
 ---

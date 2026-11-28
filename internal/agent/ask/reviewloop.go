@@ -29,8 +29,8 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// DefaultReviewLoopRounds is `review loop --rounds` unset: the owner's three rounds.
-const DefaultReviewLoopRounds = 3
+// DefaultReviewLoopRounds is `review loop --rounds` unset: the owner's one round (review, then one fix pass).
+const DefaultReviewLoopRounds = 1
 
 const (
 	loopModeReview     = "review"
@@ -38,7 +38,6 @@ const (
 	stopRounds         = "rounds"
 	stopFixerFailed    = "fixer-failed"
 	stopSimplifyFailed = "simplify-failed"
-	stopLensWrote      = "lens-wrote"
 	// simplifyGateTimeout bounds the final stage's build and vet, as worktree's own gate runs are.
 	simplifyGateTimeout = 20 * time.Minute
 )
@@ -49,7 +48,7 @@ type ReviewLoopOptions struct {
 	Rounds                    int
 	Uncommitted               bool
 	Base, Commit, Format, Pkg string
-	Concept, Lens, Writes     string // --concept file reviewed through --lens ids|all; --writes refuse|warn|allow
+	Concept, Lens             string // --concept file reviewed through --lens ids|all
 	Paths, Args               []string
 	DryRun, Background        bool
 	Simplify                  bool   // the final simplify stage after a clean diff loop
@@ -115,7 +114,6 @@ type reviewLoop struct {
 	lens       lensInput     // a concept loop's checked concept and lenses
 	conceptDir string        // the root conceptRel is under: the repo, or the file's own directory outside it
 	conceptRel string        // the concept file, the fixer's only writable target; "" in a diff loop
-	lensWrote  bool          // the last lens round was invalidated by --writes refuse
 	simp       *simplifyOut
 }
 
@@ -170,11 +168,8 @@ func (o ReviewLoopOptions) check() error {
 	return err
 }
 
-// checkConcept refuses --lens or --writes without --concept, and a concept loop with a diff scope or bench mode.
+// checkConcept refuses --lens without --concept, and a concept loop with a diff scope or bench mode.
 func (o ReviewLoopOptions) checkConcept() error {
-	if err := writesUsageError(o.Writes, o.Concept); err != nil {
-		return err
-	}
 	switch {
 	case o.Concept == "" && o.Lens != "":
 		return errors.New("--lens goes with --concept")
@@ -261,7 +256,6 @@ func newReviewLoop(ctx context.Context, o ReviewLoopOptions, job *agent.Record) 
 		if d.lens, err = prepareLens(ctx, ReviewOptions{Concept: o.Concept, Lens: cmp.Or(o.Lens, "all")}); err != nil {
 			return fail(true, err)
 		}
-		d.lens.writes = cmp.Or(o.Writes, writesRefuse)
 		d.conceptDir, d.conceptRel = conceptPlace(root, d.lens.concept)
 	}
 	if err := d.pickReviewer(ctx); err != nil {
@@ -343,8 +337,8 @@ func (d *reviewLoop) dryScope() string {
 		for i, l := range d.lens.lenses {
 			ids[i] = l.ID
 		}
-		return fmt.Sprintf("concept: %s (the fixer's only writable file)\nlenses: %s\nwrites: %s (backstop for lens and fix steps)",
-			d.lens.concept, strings.Join(ids, ", "), d.lens.writes)
+		return fmt.Sprintf("concept: %s (the fixer's only writable file)\nlenses: %s",
+			d.lens.concept, strings.Join(ids, ", "))
 	}
 	scope, _ := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false) // check already passed
 	stage := "after the rounds, once, on a clean stop: simplify (detector, one cleanup leaf, build and vet),\n" +
@@ -383,9 +377,6 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 		return "", false, err
 	}
 	stop, done := d.st.stop()
-	if d.lensWrote {
-		stop, done = stopLensWrote, true
-	}
 	if n < d.o.Rounds && (!done || stop == "clean" && d.owesFixes()) {
 		stop, done = d.fix(ctx, &stat) // a clean round still owes its MEDIUMs: fixed, then reviewed again
 	}
@@ -460,8 +451,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 	}
 	st, usage, err := lensRound(ctx, name, d.lens, d.st, o)
 	addTokens(d.job, stat, usage)
-	d.lensWrote = errors.Is(err, errLensWrote)
-	if err != nil && !d.lensWrote {
+	if err != nil {
 		return err
 	}
 	d.st = st
@@ -551,7 +541,6 @@ func diffFiles(ctx context.Context, cwd, base string) ([]string, error) {
 // triage is the read-only ask: one typed outcome per open finding; a change to any file is an error for the round.
 func (d *reviewLoop) triage(ctx context.Context, stat *loopRoundStat, open []roundFinding, fixRoot string,
 	before map[string]string) ([]fixOutcome, error) {
-	snap, serr := treeState(ctx, d.root, "")
 	loopLogf("triage %d finding(s) on %s", len(open), d.fixer)
 	outs, usage, err := d.runFixer(triagePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
 	addFixTokens(d.job, stat, usage)
@@ -561,10 +550,6 @@ func (d *reviewLoop) triage(ctx context.Context, stat *loopRoundStat, open []rou
 	var changed []string
 	for f := range changedFiles(ctx, fixRoot, before) {
 		changed = append(changed, f)
-	}
-	// The tool gate refuses the triage's writes; other tree changes are usually a peer's, so they are only named.
-	if after, aerr := treeState(context.WithoutCancel(ctx), d.root, ""); serr == nil && aerr == nil && after != snap {
-		loopLogf("tree changed during triage: %s", strings.Join(changedEntries(snap, after), ", "))
 	}
 	if slices.Sort(changed); len(changed) > 0 {
 		return nil, fmt.Errorf("the read-only triage changed %s", strings.Join(slices.Compact(changed), ", "))
@@ -584,21 +569,12 @@ func editFixes(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []r
 	if len(fixes) == 0 {
 		return nil
 	}
-	writes, skip := writesAllow, "" // a diff loop's fixer may edit any file; a concept fixer only the concept
-	if d.conceptRel != "" {
-		writes = d.lens.writes
-		if d.conceptDir == d.root { // a concept outside the repo: every repo change counts
-			skip = d.conceptRel
-		}
-	}
 	loopLogf("fixing %d finding(s) on %s", len(fixes), d.fixer)
-	var usage wire.Usage
-	var err error
-	prompt := editPrompt(d.root, d.lens.concept, fixes, plans)
-	wrote := guardWrites(ctx, "review loop", d.root, skip, writes, "fix step", func() { _, usage, err = d.runFixer(prompt, false) })
+	check := d.conceptOnly(ctx)
+	_, usage, err := d.runFixer(editPrompt(d.root, d.lens.concept, fixes, plans), false)
 	addFixTokens(d.job, stat, usage)
-	if err == nil && wrote {
-		err = fmt.Errorf("files other than %s changed during the fix step", d.lens.concept)
+	if err == nil {
+		err = check()
 	}
 	return err
 }
@@ -673,15 +649,18 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 	return b.String()
 }
 
+// fixerNoTests is the leaf rule every fixer prompt carries.
+const fixerNoTests = "Write no tests, run no test of any shape, run no benchmark; propose a test case in your answer instead."
+
 // editPrompt is the writable ask's task: only the findings triaged fix, each with its plan line.
 func editPrompt(root, concept string, fixes []roundFinding, plans []string) string {
 	var b strings.Builder
 	if concept == "" {
 		fmt.Fprintf(&b, "Apply each planned change below in the working tree at %s and edit nothing else. Check your edits "+
-			"with compile and vet only; run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n", root)
+			"with compile and vet only; "+fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n", root)
 	} else {
 		fmt.Fprintf(&b, "Apply each planned change below to the concept file %s, the only file you may write; never edit any "+
-			"other file under %s. Run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n", concept, root)
+			"other file under %s. "+fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n", concept, root)
 	}
 	b.WriteString("\nFindings (id severity file:line claim, then the plan):\n")
 	writeFindings(&b, fixes, plans)
@@ -751,8 +730,12 @@ func (d *reviewLoop) apply(outs []fixOutcome, open []roundFinding, changed map[s
 func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, changed map[string][]hunk) {
 	file := fixFiles(d.conceptRel, []roundFinding{f})[0] // a concept loop judges every fix on the concept file
 	hunks, touched := changed[file]
-	if x.Action == "fix" && !touched {
+	switch {
+	case x.Action == "fix" && !touched:
 		loopLogf("%s: marked fixed but %s did not change", f.ID, file)
+		return
+	case x.Action == "fix" && strings.HasSuffix(file, "_test.go"):
+		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
 	}
 	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
@@ -1110,7 +1093,7 @@ func simplifyPrompt(root string, findings []string) string {
 		"Prefer reusing an existing helper over a new one and fold duplicates into the original. "+
 		"Never remove or weaken a test, an error message or its wrapped cause, or a comment that records a gotcha, "+
 		"unit or invariant. No renames, no reformatting, no behaviour change. Check with compile and vet only; "+
-		"run no tests and no benchmarks. Never git stash, checkout, reset, restore or commit.\n"+
+		fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n"+
 		"End with one line per change, exactly `file:line — what — assumption`, then a final line "+
 		"`UNFIXED: none` or `UNFIXED: <item>; <item>`.\n\nFindings:\n", root)
 	for _, f := range findings {
@@ -1135,32 +1118,11 @@ func changeLines(answer string) []string {
 
 // spawnReviewLoop detaches this same loop (minus --background) as one job the caller reads with agents result -f.
 func spawnReviewLoop(o ReviewLoopOptions) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return helptext.Fail("review loop: %v", err)
-	}
-	ctx := context.Background()
-	req := agent.RunOptions{Agent: cmp.Or(o.Fixer, agentid.Claude), WorkDir: cwd, Background: true,
-		Prompt: fmt.Sprintf("review loop --mode %s, %d round(s)", o.Mode, o.Rounds)}
-	rec, err := newClient().Record(ctx, req, nil)
-	if err != nil {
-		return helptext.Fail("review loop: %v", err)
-	}
-	rec.Progress = fmt.Sprintf("round 0/%d", o.Rounds)
-	if err := rec.Save(); err != nil { // the child loads this record by id
-		return helptext.Fail("review loop: job record not saved: %v", err)
-	}
-	argv := append([]string{"review", "loop"}, slices.DeleteFunc(slices.Clone(o.Args), isBackgroundFlag)...)
-	if err := agent.SpawnArgvContext(ctx, &rec, append(argv, "--job", rec.ID), nil); err != nil {
-		return helptext.Fail("review loop: %v", failSpawn(&rec, err))
-	}
-	if err := rec.Save(); err != nil { // records the child's pid so status can tell running from lost
-		fmt.Fprintf(os.Stderr, "review loop: job pid not recorded: %v\n", err)
-	}
-	if err := reportBackgroundStart(o.Format, rec); err != nil {
-		return helptext.Fail("review loop: job %s started; write job id: %v", rec.ID, err)
-	}
-	return 0
+	return spawnJob("review loop", cmp.Or(o.Fixer, agentid.Claude), fmt.Sprintf("review loop --mode %s, %d round(s)", o.Mode, o.Rounds),
+		fmt.Sprintf("round 0/%d", o.Rounds), o.Format, func(id string) ([]string, []string) {
+			argv := append([]string{"review", "loop"}, slices.DeleteFunc(slices.Clone(o.Args), isBackgroundFlag)...)
+			return append(argv, "--job", id), nil
+		})
 }
 
 // closeLoopJob closes a detached loop's job record, when there is one; only err fails it.

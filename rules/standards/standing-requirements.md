@@ -21,11 +21,11 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R7 Databricks:** prefer overlay provider databricks rotating dev/qa/prod. Enforced by `agents ask` overlay
   `provider`.
 - **R8 Typed model:** no silent swaps; unserved models fail with nearest ids; reports name the model. Enforced by
-  `unservedError`; retry policy remains prose.
-- **R9 Memory recall:** every brief carries recall. Enforced by `dispatch-effort` and ask's `withRecall`.
+  `errUnserved`; retry policy remains prose.
+- **R9 Memory recall:** every brief carries recall. Enforced by `dispatch-effort` and ask's `startRecall`.
 - **R10 File-blocked:** when 2+ tasks wait on one file, propose a lane; `rules/harness/workflow-tree.md`.
-- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, audit/install/fmt/build/verify/
-  bootstrap and fixing `lint-<kind>` in the harness tree.
+- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, install/fmt/build/bootstrap
+  and fixing `lint-<kind>` in the harness tree.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
   flow for 15m is stopped as idle. An end on either limit is reported with what it left (record, lane, files, stop
   point), never taken over by rule (R34); split tasks rather than extend. Past Bash's 10m cap use `--background` and
@@ -66,9 +66,10 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
   Seek what more can safely be allowed; tightening needs the owner's explicit request.
-- **R28 Review loop:** collect finished lanes without lane reviews; run `claude-code review loop` (3 rounds, other
-  model family, no author self-report) on the merged diff before the final test gate. Merge only with no CRITICAL/HIGH;
-  never park findings. Enforced by `claude-code review loop` and the round ledger; `quality.md` → Completion.
+- **R28 Review loop:** collect finished lanes without lane reviews; run `claude-code review loop` (1 round, other
+  model family, no author self-report) on the merged diff before the final test gate. Merge only with no CRITICAL/HIGH,
+  every MEDIUM fixed and at most 4 LOW open; never park findings. Enforced by `claude-code review loop` and the round
+  ledger; `quality.md` → Completion.
 - **R29 Broken tests:** main checks whether implementation meets the task, fixes minor test drift directly, and sends
   real defects to the author/repair leaf (exact test name, then main reruns touched packages). Never delete or skip
   tests; `quality.md` → Completion.

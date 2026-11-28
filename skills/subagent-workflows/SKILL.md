@@ -62,7 +62,8 @@ Run the prescribed ask once ([agent-verbs.md](references/agent-verbs.md) → Ext
 `agents brief --path <agent>`, launch via `agents ask --background` (never shell `&` or `run_in_background`), wait once
 per turn with `agents result -f <id>` or `agents wait <id> --timeout 590s` (hand back after 4 waits if still running),
 then call `SubagentHandback` with the work agent's `ask: ran on` receipt and verdict under `## Result`. Never silently
-substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](references/hook-details.md).
+substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](references/hook-details.md),
+[hook-details-state.md](references/hook-details-state.md).
 
 ## Workflow
 
@@ -90,8 +91,8 @@ Split until files would overlap or one leaf must wait on another's result. Full 
 format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
-  `Tier: fast|standard|deep`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep Elephant
-  history in main; fresh-context reviewers receive only their target files and the context files (`--context`) (never
+  `Tier: fast|standard|deep`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep the
+  session history in main; fresh-context reviewers receive only their target files and the context files (`--context`) (never
   author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code agents
   brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
 - **Report (out):** ≤8-line verdict (`DONE` · `DONE_WITH_CONCERNS` · `NEEDS_CONTEXT` · `BLOCKED` or review verdict),
@@ -118,7 +119,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 ### Phase 3: integrate (Fan-in, Sharpening Review Loop, and Single Final Test Gate) & Phase 4: finish
 
 - **Fan-in:** inspect diff, removed-code callers, ownership and seams. Collapse finished lanes in one batch (`worktree
-  collapse <collector> <lanes...>`) so build/vet runs once.
+  collapse <collector> <lanes...>`) so build/vet runs once (per lane only after the batch fails).
 - **Sharpen before testing:** run `Skill(simplify)` once on the merged diff, then run the other-family review
   loop (`claude-code review loop`; the round ledger keeps the rounds and the stop, `rules/standards/quality.md` →
   Completion) **before** running the test suite.
@@ -137,7 +138,7 @@ committed): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit fil
 ## Rules
 
 - Use the Agent tool with a harness type, or a carried ask from main; long jobs use the External relay contract.
-- Decide the owner before gathering evidence. Simplify runs once per diff (`rules/standards/quality.md` step 5).
+- Decide the owner before gathering evidence. Simplify runs once per diff (`rules/standards/quality.md` step 4).
 - Preserve explicit agent/model choices unless authorized; models go on `ask --overlay '{"model":"<m>"}'`.
 
 ## Error handling

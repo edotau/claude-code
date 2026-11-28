@@ -15,7 +15,7 @@ internal/hooks. Change both, install projections, hand-edit existing Claude sett
 
 ## Groups and the dispatcher
 
-`settings.Registry` defines run order; codex is agent-only.
+`settings.Registry` defines run order; safety-edit, safety-claude-edit, web and codex are agent-only.
 
 | Group | Purpose |
 | --- | --- |
@@ -24,11 +24,14 @@ internal/hooks. Change both, install projections, hand-edit existing Claude sett
 | docs | Placement, plan template/copies/ticks |
 | dispatch | Spawn model, slots, recall |
 | paths | Windows/WSL prompt paths |
+| msg | Unread `agents msg` posts as context |
 | memory | Focus/recall, handoff/update |
 | format | Format this session's dirty edits |
 | review | Advisory edit findings and R28 hand-back/decision handling |
 | worktree | Create/remove, ledger, claims, notices |
 | lane | Detached landing or queue |
+| secrets | Mask vault credentials in output and transcripts |
+| web | Tavily post-processing of web results |
 | codex | Child routing and log |
 
 - One synchronous event entry reads once, budgets groups, recovers panics and merges results.
@@ -80,7 +83,7 @@ Judge typed and on-disk spellings. Details: `rules/harness/pi-carried.md` → Pi
 Safety policy follows; mechanism details for named hooks are in
 `skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`.
 
-`safety-scan` has five rules and applies them to every agent, leaves included. Rules 1 to 3 and 5 check
+`safety-scan` has six rules and applies them to every agent, leaves included. Rules 1 to 3, 5 and 6 check
 each Bash call:
 
 1. Attribution: an AI-attribution footer (`Co-Authored-By: Claude`, `Generated with Claude Code` and the like) in a
@@ -113,12 +116,15 @@ each Bash call:
    test` unfiltered; `worktree gate --run` without `--scope`, `worktree land --full-verify`) blocks in any agent and in
    any linked worktree; it allows the main session in the main checkout and every narrowed run (`go test -run
    '^TestName$' ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`).
+6. Read-only review (`internal/hooks/safety/safety.go`): a dispatch whose brief header is `Mode: read-only review`
+   is blocked from every write, by edit tools or Bash, including `git apply`, `git am` and `patch` (inspect-only
+   forms such as `--check` pass). `claude-code doctor --probe [--agent <name>]` checks this gate.
 
 Claude asks; an agent without ask gets a block. A leaf gets no exception from any rule.
 Commands are matched as invocations, not as data text. Blocks name the allowed route and the owner's `!`;
 `claude-code doctor --audit` logs no command text.
 
-- **safety-scan — PreToolUse:** enforces the five rules above.
+- **safety-scan — PreToolUse:** enforces the six rules above.
 - **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
@@ -179,12 +185,12 @@ Commands are matched as invocations, not as data text. Blocks name the allowed r
   Codex/Copilot/Gemini run synchronously.
 - **worktree-claim-check — edit/Bash pre:** note peer-held dirty edits; never refuse staging/commits.
   WORKTREE_MODE=lanes also notes tracked live-checkout edits; infra failures allow with warning.
-- **lane-land — leaf stop / background job end (carried too) / prompt:** a detached worker judges the lane once the
-  leaf or job finishes and queues it: ready (finished, `UNFIXED: none`, no safety/hookspec/settings path) or held
-  with its reason (a cut-off job names `agents ask --retry <id> --recover --runner pi|cli`). It never touches the live
-  checkout; every prompt lists queued lanes with their
-  `worktree land --resolve-agent pi <lane>` command, and the main session lands them. See `workflow-tree.md` →
-  Worktrees.
+- **lane-land / lane-land-queue — leaf stop / background job end (carried too) / prompt:** a detached worker
+  judges the lane once the leaf or job finishes and queues it: ready (finished, `UNFIXED: none`, no
+  safety/hookspec/settings path) or held with its reason (a cut-off job names
+  `agents ask --retry <id> --recover --runner pi|cli`). It never touches the live checkout; every prompt lists
+  queued lanes with their `worktree land --resolve-agent pi <lane>` command, and the main session lands them. See
+  `workflow-tree.md` → Worktrees.
 
 **dispatch-effort and spawn mod:** `harness_spawn:ready` plus session id marks readiness; query computes changed
 description/prompt/type/model without claims or recall. With the marker, pretools only emit recall, while required

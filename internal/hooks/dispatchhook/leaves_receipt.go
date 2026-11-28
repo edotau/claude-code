@@ -23,6 +23,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // resultCap bounds each end (head and tail) of a job result attached to a hand-back.
@@ -37,8 +39,9 @@ func receiptFix(in *core.Input, lr *leafRead) core.Result {
 	if len(lr.scan.askTimes) > 0 || len(lr.ids) > 0 {
 		return missingIDReceipt(in, lr, st)
 	}
-	model, _ := transcript.LastUsage(in.AgentTranscriptPath)
-	return attach(in, fmt.Sprintf("NOTE: ran on the relay model (%s), not %s.", cmp.Or(model.Model, "the leaf's own model"), st), jobOut{})
+	run := relaySelf(in)
+	note := fmt.Sprintf("NOTE: ran on the relay model (%s), not %s.", cmp.Or(run.model, "the leaf's own model"), st)
+	return attach(in, relayLine(in, relaySelfRan, run)+"\n"+note, jobOut{})
 }
 
 func dispatchReceipts(in *core.Input, lr *leafRead, recs []agent.Record, how string) core.Result {
@@ -46,7 +49,113 @@ func dispatchReceipts(in *core.Input, lr *leafRead, recs []agent.Record, how str
 	for _, rec := range recs {
 		got = append(got, dispatchReceipt(rec, how, "", *lr))
 	}
-	return attachAll(in, got)
+	return withRelayLine(in, recs, attachAll(in, got))
+}
+
+// relayLinePrefix starts the one typed line Go puts first on a relay hand-back whose asked agent's work is not proven.
+const relayLinePrefix = "RELAY:"
+
+// Statuses: relay worked itself, its ask ran nothing, no record ties, another agent ran, the label names another model.
+const (
+	relaySelfRan      = "self"
+	relayAskFailed    = "failed"
+	relayUnattributed = "unattributed"
+	relayMoved        = "moved"
+	relayRelabeled    = "relabeled"
+)
+
+// relayRun is what produced a relay's work: agent, runner and model; "" is unknown.
+type relayRun struct{ agent, runner, model string }
+
+// relaySelf is the relay itself: a claude leaf on the model its transcript last used (LastUsage skips sidechains).
+func relaySelf(in *core.Input) relayRun {
+	resps, _ := transcript.ReadResponses(in.AgentTranscriptPath)
+	run := relayRun{agent: agentid.Claude}
+	for _, r := range resps {
+		if r.Model != "" && !strings.HasPrefix(r.Model, "<") { // "<synthetic>" names no model
+			run.model = r.Model
+		}
+	}
+	return run
+}
+
+// recordRun is what a dispatch record says ran: the agent, the pi runner when it carried the run, the model.
+func recordRun(rec agent.Record) relayRun {
+	return relayRun{agent: rec.Agent, runner: rec.Runner, model: cmp.Or(rec.Model, rec.Reported, rec.Invoked)}
+}
+
+// relayLine: `RELAY: status= asked= ran= [runner=] model= family=same|other|unknown [label=]`; family is vs session.
+func relayLine(in *core.Input, status string, run relayRun) string {
+	asked := cmp.Or(leafAgentType(in), relayAgent(in)) // the type the dispatcher typed (coworker, not pi)
+	ran := cmp.Or(run.agent, "unknown")
+	if ran == relayAgent(in) {
+		ran = asked
+	}
+	parts := []string{relayLinePrefix, "status=" + status, "asked=" + asked, "ran=" + ran}
+	if run.runner != "" && run.runner != run.agent {
+		parts = append(parts, "runner="+run.runner)
+	}
+	session, _ := transcript.LastUsage(in.TranscriptPath)
+	parts = append(parts, "model="+cmp.Or(run.model, "unknown"), "family="+modelFamily(run.model, session.Model))
+	if label := leafLabel(in); label != "" && !sameModel(label, run.model) {
+		parts = append(parts, "label="+label)
+	}
+	return strings.Join(parts, " ")
+}
+
+// modelFamily is same or other for two known models, else unknown.
+func modelFamily(ran, session string) string {
+	switch {
+	case ran == "" || session == "":
+		return "unknown"
+	case router.DifferentFamily(ran, session):
+		return "other"
+	}
+	return "same"
+}
+
+// sameModel: a and b name one model, one perhaps with a provider prefix (`databricks-…`).
+func sameModel(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	return a != "" && b != "" && (strings.HasSuffix(a, b) || strings.HasSuffix(b, a))
+}
+
+// recordStatus is moved when rec ran another agent than asked, relabeled when its model is not the label's, else "".
+func recordStatus(in *core.Input, rec agent.Record) string {
+	run := recordRun(rec)
+	switch label := leafLabel(in); {
+	case run.agent != "" && run.agent != relayAgent(in): // a record that names no agent contradicts nothing
+		return relayMoved
+	case label != "" && run.model != "" && !sameModel(label, run.model):
+		return relayRelabeled
+	}
+	return ""
+}
+
+// withRelayLine puts the relay line for the newest of recs on top of res when that record contradicts the dispatch.
+func withRelayLine(in *core.Input, recs []agent.Record, res core.Result) core.Result {
+	if len(recs) == 0 {
+		return res
+	}
+	rec := recs[len(recs)-1]
+	status := recordStatus(in, rec)
+	if status == "" {
+		return res
+	}
+	return prependNote(in, res, relayLine(in, status, recordRun(rec)))
+}
+
+// prependNote adds line above res's note and attached message, attaching one when res has none.
+func prependNote(in *core.Input, res core.Result, line string) core.Result {
+	msg, ok := res.UpdatedInput["message"].(string)
+	if !ok {
+		out := attach(in, strings.TrimSpace(line+"\n"+res.SystemMessage), jobOut{})
+		out.Rule = cmp.Or(res.Rule, out.Rule)
+		return out
+	}
+	res.SystemMessage = strings.TrimSpace(line + "\n" + res.SystemMessage)
+	res.UpdatedInput["message"] = line + "\n" + msg
+	return res
 }
 
 // unattributedNote tops a report whose ask no dispatch record could be tied to.
@@ -55,11 +164,11 @@ const unattributedNote = "NOTE: the relay's ask could not be attributed to a dis
 // Only proven matches are attached; other candidates may belong to siblings.
 func missingIDReceipt(in *core.Input, lr *leafRead, st string) core.Result {
 	recs := askRecords(lr.scan.askTimes, st)
-	tied := slices.DeleteFunc(slices.Clone(recs), func(r agent.Record) bool { return !askBound(lr.scan.asks, r) })
+	tied := slices.DeleteFunc(slices.Clone(recs), func(r agent.Record) bool { return !askBound(lr.scan.asks, lr.scan.brief, r) })
 	if len(tied) > 0 {
 		return dispatchReceipts(in, lr, tied, "looked up by session, agent, brief and launch time")
 	}
-	note := unattributedNote
+	note := relayLine(in, relayUnattributed, relayRun{}) + "\n" + unattributedNote
 	if len(recs) > 0 {
 		ids := make([]string, len(recs))
 		for i, r := range recs {

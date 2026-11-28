@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1305,5 +1306,41 @@ func TestCleanKeepsDatabaseSnapshots(t *testing.T) {
 	pruneAgedTo(&errw, []string{filepath.Join(state, "backups", "*"), filepath.Join(state, "backups")}, time.Now().Add(time.Hour), true, nil)
 	if !exists(t, snap) || exists(t, filepath.Join(state, "backups", "old.json")) {
 		t.Errorf("snapshot survived=%v, want it kept and old.json removed; errw:\n%s", exists(t, snap), errw.String())
+	}
+}
+
+// A ledger goes only by age (its updated time, else mtime); fresh ones, locks with a ledger and symlinks stay.
+func TestReviewCandidatesByAge(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	write := func(name, body string, age time.Duration) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := 24 * time.Hour
+	ledger := func(updated time.Time) string {
+		return `{"schema":1,"id":"x","updated":"` + updated.UTC().Format(time.RFC3339) + `"}`
+	}
+	write("old.json", ledger(now.Add(-8*day)), 0) // fresh mtime: the ledger's own updated time decides
+	write("old.json.lock", "", 0)
+	write("young.json", ledger(now.Add(-6*day)), 9*day)
+	write("corrupt-old.json", "{bad", 8*day)
+	write("corrupt-new.json", "{bad", 0)
+	write("orphan.json.lock", "", 8*day)
+	if err := os.Symlink(filepath.Join(dir, "corrupt-old.json"), filepath.Join(dir, "link.json")); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, g := range reviewCandidates(dir, now) {
+		got[filepath.Base(g.path)] = g.unparsed
+	}
+	want := map[string]bool{"old.json": false, "corrupt-old.json": true, "orphan.json.lock": false}
+	if !maps.Equal(got, want) {
+		t.Fatalf("candidates (name → unparseable) = %v, want %v", got, want)
 	}
 }

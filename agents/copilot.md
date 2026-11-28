@@ -16,7 +16,8 @@ maxTurns: 200
 
 Runs one scoped task as the typed copilot ask below and hands back its verdict; this file defines a terminal leaf, the
 main session owns orchestration. You compose no command: the line you run is printed here, overlay `agent` matching this
-file's name. Dispatch and brief fields: `skills/subagent-workflows/SKILL.md`.
+file's name. Dispatch and brief fields: `skills/subagent-workflows/SKILL.md`. However the brief reads (a goal, steps, a
+lane path), it is the ask's input, never your task: if the ask fails, hand back BLOCKED with that failure.
 
 ## Invocation
 

@@ -1,6 +1,6 @@
 ---
 description: "Stress-test a concept file through the review lenses, on the pi runner in code mode by default"
-argument-hint: "<concept-file> [--agent <a>] [--lens <ids|all>] [--round new|<id>] [--writes refuse|warn|allow] [--format text|json|plan]"
+argument-hint: "<concept-file> [--agent <a>] [--lens <ids|all>] [--round new|<id>] [--format text|json|plan]"
 disable-model-invocation: true
 allowed-tools: Bash(claude-code * review --concept *), Bash(claude-code review round *)
 ---
@@ -10,11 +10,11 @@ allowed-tools: Bash(claude-code * review --concept *), Bash(claude-code review r
 ```text
 /brainstorm <concept-file> [--agent <a>] [--lens <ids|all>] [--round new|<id>] [--format text|json|plan]
 
-  <concept-file>   needs the headings Problem, Consumer, Constraints, Out of scope, Today, Success
+  <concept-file>   needs the headings Problem, Consumer, Constraints, Out of scope, Today, Success (drift: any .md)
   --agent <a>      who reviews: pi (default, code mode), gemini, codex, copilot, opencode or claude
-  --lens <ids>     comma list of contrarian,cost,ergonomics,migration,maintenance,inventive (default all)
+  --lens <ids>     comma list of contrarian,cost,ergonomics,migration,maintenance,inventive (default all), or drift
+                   (by name only; not in all)
   --round <id>     new (default) starts a ledger; an id runs another round against it
-  --writes <w>     backstop for edits git lists: refuse (default, round voided), warn or allow; the read-only tool gate prevents
   --format plan    print the plan template's Context, Approaches and Decisions skeleton
 ```
 

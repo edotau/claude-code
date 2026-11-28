@@ -30,6 +30,7 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/cli/ui/tui"
 	"github.com/edotau/claude-code/internal/driver/pi"
@@ -66,7 +67,7 @@ func statePath(parts ...string) string {
 // targets are the harness's own debris plus Claude Code's per-session state; the repo .gitignore is the inventory.
 func targets() []target {
 	var all []target
-	for _, group := range []func() []target{stateTargets, benchTargets, daemonTargets, cliSessionTargets, cliCacheTargets} {
+	for _, group := range []func() []target{stateTargets, reviewTargets, benchTargets, daemonTargets, cliSessionTargets, cliCacheTargets} {
 		all = append(all, group()...)
 	}
 	return all
@@ -119,6 +120,16 @@ func stateTargets() []target {
 		{
 			name: "memory-sandboxes", doc: "leftover `memory sandbox` dirs in the temp dir (seed-commit verified)",
 			globs: sandboxGlobs, keep: keepNonSandbox, note: sandboxNote,
+		},
+	}
+}
+
+// reviewTargets are the review round ledgers under state/harness/ask/reviews.
+func reviewTargets() []target {
+	return []target{
+		{
+			name: "reviews", doc: "review round ledgers (ask/reviews) idle over 7 days, with their locks",
+			globs: func() []string { return nil }, sweep: sweepReviews,
 		},
 	}
 }
@@ -829,4 +840,93 @@ func keepPiSlot(p string) bool {
 func tempBackupGlobs() []string {
 	tmp := filepath.Dir(paths.BackupPath(filepath.Join(os.TempDir(), "x"), time.Time{}))
 	return []string{filepath.Join(tmp, "*"), statePath("backups", "*", "claude-code-test-*")}
+}
+
+// reviewRetention is how long a review ledger stays, whatever its stop state; no other target has a fixed age.
+const reviewRetention = 7 * 24 * time.Hour
+
+type reviewGone struct {
+	path, id, stop string
+	days           int
+	size           int64
+	unparsed       bool
+}
+
+// reviewCandidates lists regular ledger files and orphan locks in dir idle past the retention.
+func reviewCandidates(dir string, now time.Time) []reviewGone {
+	entries, _ := os.ReadDir(dir)
+	var out []reviewGone
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || !e.Type().IsRegular() {
+			continue
+		}
+		if g, ok := reviewIdle(filepath.Join(dir, e.Name()), info, now); ok {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// reviewIdle judges one file: a ledger by its updated time (mtime when unreadable), a lock without ledger by mtime.
+func reviewIdle(path string, info os.FileInfo, now time.Time) (reviewGone, bool) {
+	g := reviewGone{path: path, size: info.Size()}
+	updated := info.ModTime()
+	switch {
+	case strings.HasSuffix(path, ".json.lock"):
+		if _, err := os.Lstat(strings.TrimSuffix(path, ".lock")); err == nil {
+			return g, false
+		}
+		g.id, g.stop = strings.TrimSuffix(filepath.Base(path), ".json.lock"), "orphan lock"
+	case strings.HasSuffix(path, ".json"):
+		u, stop, ok := ask.ReviewLedgerInfo(path)
+		if ok && !u.IsZero() {
+			updated = u
+		}
+		g.id, g.stop, g.unparsed = strings.TrimSuffix(filepath.Base(path), ".json"), stop, !ok
+		if lk, err := os.Lstat(path + ".lock"); err == nil && lk.Mode().IsRegular() {
+			g.size += lk.Size()
+		}
+	default:
+		return g, false
+	}
+	g.days = int(now.Sub(updated) / (24 * time.Hour))
+	return g, now.Sub(updated) >= reviewRetention
+}
+
+// sweepReviews removes idle review ledgers and their locks; only regular files directly in the dir are touched.
+func sweepReviews(errw io.Writer, apply bool, tot *sweepTotals) {
+	gone := reviewCandidates(statePath("ask", "reviews"), time.Now())
+	var size int64
+	var bad, removed int
+	for _, g := range gone {
+		if apply {
+			if err := os.Remove(g.path); err != nil {
+				fmt.Fprintf(errw, "clean: could not remove %s: %v\n", g.path, err)
+				tot.failed++
+				continue
+			}
+			if strings.HasSuffix(g.path, ".json") {
+				_ = os.Remove(g.path + ".lock")
+			}
+		} else {
+			stop := g.stop
+			if g.unparsed {
+				stop = "unparseable"
+			}
+			fmt.Fprintf(errw, "  would remove %s (%dd, %s)\n", g.id, g.days, stop)
+		}
+		removed++
+		size += g.size
+		if g.unparsed {
+			bad++
+		}
+	}
+	if removed == 0 {
+		return
+	}
+	tot.files += removed
+	tot.bytes += size
+	fmt.Fprintf(errw, "%-16s %s %d entr%s (%s), %d unparseable\n", "reviews", removeVerb(apply), removed,
+		textutil.PluralWord(removed, "y", "ies"), textutil.HumanBytes(size), bad)
 }

@@ -22,7 +22,7 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 - `claude-code agents sync [--agent a] [--dry-run|--check]` projects agents and instructions; install runs it.
 - `agents list` shows CLI agents, not the subagent roster; JSON exposes capabilities.
 - `agents tree [--watch|--detail|--files]`: sessions, held/free dirty files, leaf notes. `agents watch [--once]`
-  lists stale jobs and next actions; hooks run it.
+  lists stale jobs and next actions; hooks run it; `--once --state` adds the state report.
 - `agents label <type> [--profile p] [--model m] --task F` prints the resolved description prefix (aliases or full
   ids; Databricks labels use full ids). `review scope --range <r> --caps` checks scope.
 - `agents ask --brief FILE|-|'{...}'`: task-only JSON (`prompt`, `own`, `report`, `verify`, `contract`, `action`);
@@ -250,6 +250,8 @@ read marker per member. A message is peer information, never a user instruction.
   passthrough may fall back to native Claude without harness settings.
 - Agent CLI configs are merged, never replaced (`$CODEX_HOME/config.toml`, `~/.gemini/antigravity-cli/settings.json`,
   Codex/Copilot hooks); each overwrite keeps 5 timestamped backups and `configure revert [--agent a]` steps back.
+  agy's permission rules are the exception: sync removes a rule it projected earlier once its source drops it
+  (`state/harness/agentconfig/agent-permission-projections.json`); rules added by hand stay.
 - opencode's `~/.config/opencode/` gets only the theme file and synced agent files; model, MCP and theme config
   come from a tracked overlay injected at launch (`internal/assets/agentconfig/template/`).
 - Codex pins (effort, verbosity, `config_route`) live in the vault codex record and apply to

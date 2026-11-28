@@ -85,7 +85,6 @@ func buildCommands() []command {
 		{name: "clean", group: groupSession, summary: "sweep accumulated state; --dry-run previews", run: func(args []string) int { return setup.Clean(args, os.Stdout, os.Stderr) }, spec: setup.CleanSpec},
 		{name: "worktree", group: groupSession, summary: "manage worktrees in ~/worktrees/<repo>", run: cmdWorktree, spec: worktreeSpec},
 		{name: "index", group: groupSession, summary: "rules, skills and verbs: what to read for an area", run: cmdInstructionIndex, spec: instructionIndexSpec},
-		{name: "next", group: groupSession, summary: "open state and commands for it", run: cmdNext, spec: nextSpec},
 		{name: "memory", group: groupSession, summary: "session memory bank: recall, save, promote", run: cmdMemory, spec: memorySpec},
 		{name: "failures", group: groupSession, summary: "failures broadcast to live sessions: ls, claim, done, report", run: cmdFailures, spec: failuresSpec},
 		{name: "plan", group: groupSession, hidden: true, summary: "plan checklists and detectors: status, tick, assumptions, goals", run: cmdPlan, spec: planSpec},

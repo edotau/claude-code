@@ -39,7 +39,6 @@ type ReviewOptions struct {
 	Overlay                                    string
 	Round, Context                             string // --round new|<ledger id>; --context comma list
 	Concept, Lens                              string // --concept file reviewed through --lens ids|all
-	Writes                                     string // --writes refuse|warn|allow: a lens round that changed the tree
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
@@ -317,32 +316,37 @@ func printMerged(adversarial bool, parts []part, answers []string) error {
 
 // spawnSplitReview detaches this same review (minus --background) as one job that runs the parts in order.
 func spawnSplitReview(name string, args []string, n int, format string) int {
+	return spawnJob(name+" review", name, fmt.Sprintf("%s review split into %d parts", name, n), fmt.Sprintf("part 0/%d", n),
+		format, func(id string) ([]string, []string) {
+			return append([]string{name, "review"}, slices.DeleteFunc(slices.Clone(args), isBackgroundFlag)...),
+				[]string{reviewJobEnv + "=" + id}
+		})
+}
+
+// spawnJob records a background job, spawns the child argv(id) returns and reports its id; who tags errors.
+func spawnJob(who, agentName, prompt, progress, format string, argv func(id string) ([]string, []string)) int {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return helptext.Fail("%s review: %v", name, err)
+		return helptext.Fail("%s: %v", who, err)
 	}
-	req := agent.RunOptions{Agent: name, Prompt: fmt.Sprintf("%s review split into %d parts", name, n),
-		WorkDir: cwd, Background: true}
 	ctx := context.Background()
-	rec, err := newClient().Record(ctx, req, nil)
+	rec, err := newClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
 	if err != nil {
-		return helptext.Fail("%s review: %v", name, err)
+		return helptext.Fail("%s: %v", who, err)
 	}
-	rec.Progress = fmt.Sprintf("part 0/%d", n)
+	rec.Progress = progress
 	if err := rec.Save(); err != nil { // the child loads this record by id: without it the job would never be visible
-		return helptext.Fail("%s review: job record not saved: %v", name, err)
+		return helptext.Fail("%s: job record not saved: %v", who, err)
 	}
-	argv := append([]string{name, "review"}, slices.DeleteFunc(slices.Clone(args), func(a string) bool {
-		return isBackgroundFlag(a)
-	})...)
-	if err := agent.SpawnArgvContext(ctx, &rec, argv, []string{reviewJobEnv + "=" + rec.ID}); err != nil {
-		return helptext.Fail("%s review: %v", name, failSpawn(&rec, err))
+	args, env := argv(rec.ID)
+	if err := agent.SpawnArgvContext(ctx, &rec, args, env); err != nil {
+		return helptext.Fail("%s: %v", who, failSpawn(&rec, err))
 	}
 	if err := rec.Save(); err != nil { // records the child's pid so status can tell running from lost
-		fmt.Fprintf(os.Stderr, "%s review: job pid not recorded: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "%s: job pid not recorded: %v\n", who, err)
 	}
 	if err := reportBackgroundStart(format, rec); err != nil {
-		return helptext.Fail("%s review: job %s started; write job id: %v", name, rec.ID, err)
+		return helptext.Fail("%s: job %s started; write job id: %v", who, rec.ID, err)
 	}
 	return 0
 }

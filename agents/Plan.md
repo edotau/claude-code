@@ -165,7 +165,7 @@ a lead or owner, Sonnet or Haiku for executing leaves. Name first-party Anthropi
 Respect CLAUDE.md hard rules and `rules/harness/documentation.md`; dispatch shape and cost
 routing: `skills/subagent-workflows/SKILL.md`; the repo is public, CLI/TUI text ≤80 columns.
 
-Every code step names a `leaf:` and `Agent:` and leaves new tests to its implementer (R15).
+Every code step names a `leaf:` and `Agent:`; new tests are the main session's, at the final step (R15).
 Many leaf-sized tasks across disjoint packages: weigh a lane plan
 (`skills/subagent-workflows/references/lane-orchestrator.md`) against a saved workflow, and say which and why.
 

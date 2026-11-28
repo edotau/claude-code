@@ -46,7 +46,6 @@ func reviewLoop(args []string) int {
 	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
 	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
-	fs.StringVar(&o.Writes, "writes", "refuse", "concept: backstop for edits git lists: refuse|warn|allow")
 	fs.BoolVar(&o.Simplify, "simplify", true, "review: simplify once after a clean stop, then confirm")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
 		o.Paths = append(o.Paths, s)
@@ -181,7 +180,6 @@ func reviewSpec() *helptext.Node {
 		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),
 		helptext.Plain("concept"), helptext.Plain("lens"), helptext.BoolFlag("simplify"),
-		helptext.ValuedFlag("writes", func() []string { return []string{"refuse", "warn", "allow"} }),
 		helptext.BoolFlag("background"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
 	}
 	return &helptext.Node{Sub: sub}

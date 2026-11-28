@@ -798,3 +798,20 @@ func ReviewRoundStatus(id, format string, w io.Writer) error {
 	_, err = io.WriteString(w, st.status())
 	return err
 }
+
+// ReviewLedgerInfo reads a ledger file for `clean`: its updated time and stop state ("open" when no stop applies).
+func ReviewLedgerInfo(path string) (updated time.Time, stop string, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	var st reviewFile
+	if _, err := schemas.Decode(reviewFormat, b, &st); err != nil {
+		return time.Time{}, "", false
+	}
+	stop, done := st.stop()
+	if !done {
+		stop = "open"
+	}
+	return st.Updated, stop, true
+}

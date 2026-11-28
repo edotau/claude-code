@@ -32,7 +32,7 @@ task -> size -> repair | audit | evaluate | plan
 ```
 
 - Tiers follow `rules/harness/workflow-tree.md` → Workflow.
-- Specialists by model alias: Haiku sizes, gates and records; Sonnet finds, fixes and tests; `opus`/`fable` for
+- Specialists by model alias: Haiku sizes, gates and records; Sonnet finds and fixes; `opus`/`fable` for
   security, architecture and judgment calls; planning inherits the session model.
 
 ### Producer-reviewer
@@ -81,5 +81,4 @@ pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind)
 - Route findings to the package that owns the file.
 - Final sign-off: `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
 - Revert a leaf's out-of-scope hunk; a leaf never "fixes" files outside its list.
-- Pin `model` and `effort` on every stage with one verbatim `stepOf`.
 - Fix every finding, LOW included, in the round; only owner-judgment items go to a report.

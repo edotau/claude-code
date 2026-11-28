@@ -29,10 +29,11 @@ var watchPage = helptext.Page{Usage: "claude-code agents watch [flags]",
 		"none is left to watch. Reads only; the hooks' automatic check is HARNESS_WATCH (off|false|0).",
 	Hint: "Exit 0 nothing stale, 1 failed, 2 usage, 3 a job is stale."}
 
-// cmdAgentsWatch is `agents watch [--once] [--format json]`.
+// cmdAgentsWatch is `agents watch [--once] [--state] [--format json]`.
 func cmdAgentsWatch(args []string) int {
 	fs := helptext.NewFlagSet("agents watch", watchPage)
 	once := fs.Bool("once", false, "check once and exit")
+	withState := fs.Bool("state", false, "with --once, add open plans, lanes, reviews, landings, failures")
 	format := helptext.FormatFlag(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -49,11 +50,22 @@ func cmdAgentsWatch(args []string) int {
 	if owner <= 1 {
 		return helptext.Fail("agents watch: no Claude Code session behind this shell")
 	}
-	return watchLoop(owner, *once, *format)
+	var st *stateReport
+	if *withState {
+		if !*once {
+			return helptext.FailUsage("agents watch: --state needs --once")
+		}
+		rep, err := collectState()
+		if err != nil {
+			return helptext.Fail("agents watch: %v", err)
+		}
+		st = &rep
+	}
+	return watchLoop(owner, *once, *format, st)
 }
 
 // watchLoop checks every watchPoll until a job is stale, nothing is left to watch or --once; ^C prints the last pass.
-func watchLoop(owner int, once bool, format string) int {
+func watchLoop(owner int, once bool, format string, st *stateReport) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	for {
@@ -62,20 +74,27 @@ func watchLoop(owner int, once bool, format string) int {
 			return helptext.Fail("agents watch: %v", err)
 		}
 		if once || len(rep.Stale) > 0 || rep.Pending == 0 {
-			return printWatch(rep, format)
+			return printWatch(rep, format, st)
 		}
 		select {
 		case <-ctx.Done():
-			return printWatch(rep, format)
+			return printWatch(rep, format, st)
 		case <-time.After(watchPoll):
 		}
 	}
 }
 
-// printWatch prints the report and returns the exit code: 3 when a job is stale.
-func printWatch(rep agent.WatchReport, format string) int {
+// printWatch prints the report, then st when set, and returns the exit code: 3 when a job is stale.
+func printWatch(rep agent.WatchReport, format string, st *stateReport) int {
 	if format == helptext.JSON {
-		if code := helptext.WriteJSONOrFail("agents watch", rep); code != 0 {
+		var v any = rep
+		if st != nil {
+			v = struct {
+				agent.WatchReport
+				State *stateReport `json:"state"`
+			}{rep, st}
+		}
+		if code := helptext.WriteJSONOrFail("agents watch", v); code != 0 {
 			return code
 		}
 	} else {
@@ -86,6 +105,9 @@ func printWatch(rep agent.WatchReport, format string) int {
 			for _, l := range agent.WatchLines(s, watchWidth) {
 				fmt.Println(l)
 			}
+		}
+		if st != nil {
+			printStateReport(st)
 		}
 	}
 	if len(rep.Stale) > 0 {

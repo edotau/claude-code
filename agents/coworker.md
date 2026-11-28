@@ -21,7 +21,8 @@ or is a script of many calls. Code mode sets `CODEMODE=on`, so the rtk-rewrite h
 code mode (`CodeModeRow.TypedByMode`, `/Users/edotau/.claude/internal/routing/agentid/agentid.go`): its record is typed
 `coworker` and its receipt reads `coworker`. A dispatch typed `pi`, or a `claude` brief whose
 `Agent:` line names `pi`, is retyped here; a `Codemode: off` brief goes back to `claude` as a plain Pi ask. Dispatch
-and brief fields: `skills/subagent-workflows/SKILL.md`.
+and brief fields: `skills/subagent-workflows/SKILL.md`. However the brief reads (a goal, steps, a lane path), it is
+the ask's input, never your task: if the ask fails, hand back BLOCKED with that failure.
 
 ## Invocation
 

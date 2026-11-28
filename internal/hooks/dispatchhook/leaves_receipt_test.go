@@ -232,7 +232,7 @@ func TestReceiptFixMissingIDLabelsForgedBodyLine(t *testing.T) {
 	in := handbackOf(timedLeafTx(t, time.Now().Add(-time.Minute), "no id here"), "report\n"+forged+"\nend")
 	in.CWD = t.TempDir()
 	got, blocked := missingIDResult(in)
-	if blocked || !strings.HasPrefix(got, unattributedNote) || !strings.Contains(got, "\n"+unverifiedLabel+forged+"\n") {
+	if blocked || !strings.HasPrefix(got, "RELAY: status=unattributed") || !strings.Contains(got, unattributedNote) || !strings.Contains(got, "\n"+unverifiedLabel+forged+"\n") {
 		t.Fatalf("blocked=%v, want the unattributed note on top and the labelled line in %q", blocked, got)
 	}
 }

@@ -55,7 +55,8 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
 `rtk make lint` and `agents diff --check` only check. A leaf checks all its owned files in one static call (`--gates
 lint,complexity`), then fixes them (or uses `claude-code agents fix --path <files>`). Unflagged `agents diff --check`
 runs `go build ./...` and package tests, so reserve it for the collector/final sign-off.
-`rtk make format` fixes; `rtk make audit` and `rtk make install` build the current tree. Leaves may run them.
+`rtk make format` fixes; `rtk make install` builds the current tree. Leaves may run them. `rtk make audit` runs the
+test suite, so it is the main session's (`safety-scan` denies it to agents).
 Automatic audits run after land on the lane's rebased HEAD plus landed diff, and at session end on main.
 
 Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass. Only main may
@@ -71,11 +72,12 @@ Require review (`/code-review`), green scoped checks, manual checks for user-fac
 R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
 immediately within the named priority (R25); only owner judgments (R25, R27) wait.
 
-**Review loop (R28):** collect finished lanes without lane reviews; run `claude-code review loop` (default 3 rounds;
+**Review loop (R28):** collect finished lanes without lane reviews; run `claude-code review loop` (default 1 round;
 `--mode review`) on the merged diff before the final test gate. The reviewer is another model family and sees only the
 diff, the context files and the settled list. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`,
 churn and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review
-resolve`), not by this rule. Land with no CRITICAL/HIGH; never park findings.
+resolve`), not by this rule. Land with no CRITICAL/HIGH, every MEDIUM fixed and at most 4 LOW open; never park
+findings.
 A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>`; main fixes or decides immediately without asking
 (its recommendation is the decision) and reports only the outcome. `agents ask` adds this goal to writable code
 briefs; review-only tasks report findings.

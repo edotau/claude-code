@@ -128,7 +128,7 @@ Plan review. Return its verdict first.
 ```text
 Task: <plan task id>
 Objective: <checklist line, verbatim>. Edit only: <owned files>. Scratch: /tmp/<job>/; delete it when done.
-Done when: <cheap check or exact-name repaired/written test> passes and <live check> shows <expected>.
+Done when: <cheap check or exact-name repaired test> passes and <live check> shows <expected>.
 Return also: files changed, commands with exit
 code and env (cwd, CLAUDE_CONFIG_DIR), anything outside your files.
 ```

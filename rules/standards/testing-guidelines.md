@@ -54,9 +54,10 @@ background post-land audit). A single finished collector does not wait for anoth
 
 ### n > 1
 
-Each lane subagent runs only the package-scoped static checks and exact-name test above before handing back. Collapse
+Each lane subagent runs only the package-scoped static checks above before handing back. Collapse
 all finished lanes of the wave in one batch call (`claude-code worktree collapse <collector> <lane1> <lane2> …`), which
-runs `go build ./...` and `go vet` once across the merged batch. Do not run reviews or package suites between arrivals.
+builds and vets the batch once, and per lane (dropping a lane that fails) only when that fails. Do not run reviews
+or package suites between arrivals.
 
 Only after every lane of the wave is in the collector does the main session run `Skill(simplify)` and the other-family
 review loop (R28) on the merged diff. Once the review loop is clean, the main session runs the final landing
@@ -74,7 +75,7 @@ step (`claude-code worktree land <collector>`) once for the entire wave, never p
     or text file never forces a test edit.
   - **Plumbing:** settings merges, config fills, notices.
   - **Renames, moves and deletions.** A refactor that breaks only tests rewrites them against behaviour.
-- **A leaf or workflow test stage** writes only repairs of tests its edits broke, plus the feature's basic test.
+- **The main session or a workflow test stage** writes only repairs of tests its edits broke, plus the feature's basic test.
 
 ## A test must guard
 

@@ -8,14 +8,15 @@ Help: `claude-code review <tool> -h`. JSON: `--json`, except `scope --format jso
 
 Verbs below follow `claude-code review`, except the two `plan` commands:
 
-- **complexity:** `<targets...> [--threshold strict|medium|relaxed] [--ext py,ts,tsx,js,jsx,go]`.
+- **complexity:** `simplify --complexity <targets...> [--threshold strict|medium|relaxed] [--json]`.
 - **diff:** `[--diff <range>] [--file <saved.diff>]`; staged diff by default.
 - **claude-code plan assumptions:** `[plan.md|-]`; plan text only, stdin default.
 - **claude-code plan goals:** `[plan.md|-]`; plan text only, stdin default.
-- **quality:** `<file|dir> [-l <language>] [--json [-o FILE]] [--comments --format tsv]`.
+- **quality:** part of `simplify [paths...]`; `simplify --comments <paths>` lists Go comment candidates as TSV.
 - **pr:** `[repo] [-b main] [--head HEAD] [-o FILE]`.
 - **report:** `[repo] [-f text|markdown|json] [--pr-analysis F] [--quality-analysis F] [-o FILE]`.
-- **simplify:** `[paths...] [--base REF] [--threshold …] [--fail]`; `--fail` rejects `--threshold` and `--json`.
+- **simplify:** `[paths...] [--base REF] [--threshold …] [--fail]`; `--fail` rejects `--threshold`, `--json` and
+  `--complexity`.
 - **bench:** `[--bench RE] [--base] [--before F --after F]`; changed packages' benchmarks (R22).
 - **gate:** `[--repo DIR]`; staged-change summary.
 - **scope:** `(--range R | --paths p1,p2) [--caps] [--importers] [--format text|json] [--repo DIR]`.
@@ -57,6 +58,6 @@ The gate is opt-in, absent from seeded `settings.json`:
 Git setup: executable `.git/hooks/pre-commit` with `#!/bin/sh` and `exec claude-code review gate`.
 PreToolUse setup: `rules/harness/change-protocol.md`; register in `internal/platform/settings/hookspec.go` and handle in
 `internal/hooks/dispatch.go`; owner runs `claude-code configure restore` or edits settings.
-CI: use `complexity --json` on changed supported source files (skip an empty list) and
+CI: use `simplify --complexity --json` on changed supported source files (skip an empty list) and
 `diff --diff origin/main...HEAD --json`; reject FAIL, optionally WARN per team tolerance.
 Regulated repos also reject CRITICAL/HIGH from `/security-review`.

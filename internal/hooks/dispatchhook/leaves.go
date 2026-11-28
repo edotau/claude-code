@@ -364,7 +364,7 @@ func ownIDs(text string) []string {
 		}
 	}
 	var ids []string
-	if i := slices.IndexFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "ask: ") }); i >= 0 {
+	if i := slices.IndexFunc(lines, func(l string) bool { return !noteLineRe().MatchString(l) }); i >= 0 {
 		id := headID(lines[i])
 		if j := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, `{"schema":`) }); id == "" && j >= 0 {
 			id = headID(lines[j]) // the envelope follows harness stderr lines such as `copilot: GitHub account …`
@@ -373,6 +373,9 @@ func ownIDs(text string) []string {
 	}
 	return append(ids, exitID(lines))
 }
+
+// noteLineRe is a harness stderr note (`ask: `, `preflight: note: `, `codemode: off …`) printed before the launch line.
+var noteLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9._-]*: `) })
 
 // headID is the id on an ask's first output line: the `job <id> started` launch line or the json envelope's own id.
 func headID(line string) string {
@@ -395,6 +398,9 @@ func headID(line string) string {
 	return ""
 }
 
+// exitFooters start the lines an ask prints after its `ask: dispatch <id>` line.
+var exitFooters = []string{"ask: ", "observed: ", "report: ", "session: ", "resume: ", "claude-code: ", "[exited with code "}
+
 // exitID is the last `ask: dispatch <id>` line past trailing footer lines (incl. a background `[exited…]`).
 func exitID(lines []string) string {
 	failure := -1 // the last `claude-code: ` line: what follows it is that error's detail
@@ -411,7 +417,7 @@ func exitID(lines []string) string {
 		if m := ownIDRe().FindStringSubmatch(l); m != nil && m[2] != "" {
 			return m[2]
 		}
-		if !slices.ContainsFunc([]string{"ask: ", "session: ", "resume: ", "claude-code: ", "[exited with code "}, func(p string) bool { return strings.HasPrefix(l, p) }) &&
+		if !slices.ContainsFunc(exitFooters, func(p string) bool { return strings.HasPrefix(l, p) }) &&
 			(failure < 0 || i < failure) {
 			return ""
 		}
@@ -714,15 +720,30 @@ func leafAgentType(in *core.Input) string {
 	if t := in.Nested("agent_type"); t != "" {
 		return t
 	}
-	b, err := os.ReadFile(strings.TrimSuffix(in.AgentTranscriptPath, ".jsonl") + ".meta.json")
-	if err != nil {
+	return leafMeta(in).AgentType
+}
+
+// leafMetaFile is the host's meta.json beside a leaf transcript.
+type leafMetaFile struct {
+	AgentType   string `json:"agentType"`
+	Description string `json:"description"`
+}
+
+// leafMeta reads the leaf's meta.json; a missing or malformed file is empty.
+func leafMeta(in *core.Input) (m leafMetaFile) {
+	if b, err := os.ReadFile(strings.TrimSuffix(in.AgentTranscriptPath, ".jsonl") + ".meta.json"); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// leafLabel is the model prefix of the leaf's Agent description (`<model>: task`), "" when it has none.
+func leafLabel(in *core.Input) string {
+	model, _, ok := strings.Cut(leafMeta(in).Description, ": ")
+	if !ok || model == "" || strings.ContainsAny(model, " \t") {
 		return ""
 	}
-	var m struct {
-		AgentType string `json:"agentType"`
-	}
-	_ = json.Unmarshal(b, &m)
-	return m.AgentType
+	return model
 }
 
 // externalTypes are the leaf types named for the external agent they request; the type is the request.
@@ -757,24 +778,42 @@ func labelAgent(name string) bool { return name == agentid.Claude || externalAge
 
 // ranOnVerdict fixes a gated leaf's missing ran-on line: it holds, attaches or notes, and never drops the report.
 func ranOnVerdict(in *core.Input, agentID string, lr *leafRead) core.Result {
-	if !isRelay(in) || lr.scanErr != nil || lr.scan.ranOn {
+	if !isRelay(in) || lr.scanErr != nil {
 		return core.Result{}
 	}
-	ran, failed := askOutputRan(lr.scan.bgAsks)
-	if ran {
-		return core.Result{}
-	}
-	lr.scan.askFailed = lr.scan.askFailed || failed
-	if lr.scan.askFailed { // the ask ran and refused or found no agent: the failure is the report, not a reason to re-ask
-		return core.Result{SystemMessage: fmt.Sprintf("leaf %s: its ask did not run an agent", agentID)}
-	}
+	ran := lr.relayRan()
 	switch {
+	case ran && lr.scan.handedBack: // the delivered hand-back already carried any relay line
+		return core.Result{}
+	case ran: // a proven run still gets the relay line when its record contradicts the dispatch
+		return withRelayLine(in, lr.recs, core.Result{})
+	case lr.scan.askFailed: // the ask ran and refused or found no agent: the failure is the report, not a reason to re-ask
+		return askFailedNote(in, lr, agentID)
 	case lr.scan.resumed:
 		return core.Result{SystemMessage: fmt.Sprintf("leaf %s: resumed after its hand-back; no new `ask: ran on` receipt this round", agentID)}
 	case lr.scan.handedBack: // the delivered hand-back already carried the fix
 		return core.Result{}
 	}
 	return receiptFix(in, lr)
+}
+
+// relayRan: a tool result or a background ask's output holds a bound receipt; a did-not-run output marks askFailed.
+func (lr *leafRead) relayRan() bool {
+	if lr.scan.ranOn {
+		return true
+	}
+	ran, failed := askOutputRan(lr.scan.bgAsks)
+	lr.scan.askFailed = lr.scan.askFailed || failed
+	return ran
+}
+
+// askFailedNote notes an ask that ran no agent; before the hand-back, the relay line names the relay as what ran.
+func askFailedNote(in *core.Input, lr *leafRead, agentID string) core.Result {
+	note := fmt.Sprintf("leaf %s: its ask did not run an agent", agentID)
+	if lr.scan.handedBack {
+		return core.Result{SystemMessage: note}
+	}
+	return attach(in, relayLine(in, relayAskFailed, relaySelf(in))+"\n"+note, jobOut{})
 }
 
 // Handback runs the receipt and verify steps on SubagentHandback (it ends a background leaf before SubagentStop).
@@ -846,15 +885,27 @@ func (s *leafScan) addPollID(job string) {
 	if err != nil || slices.Contains(s.ids, job) || rec.Owner == 0 || rec.Owner != watchOwner() {
 		return
 	}
-	if askBound(s.asks, rec) {
+	if askBound(s.asks, s.brief, rec) {
 		s.ids = append(s.ids, job)
 	}
 }
 
-// askBound: rec was launched inside the launch window of one of asks and askTied ties it to that ask.
-func askBound(asks []askCall, rec agent.Record) bool {
+// askBound: rec was launched inside the launch window of one of asks and is tied to it by task text or leaf brief.
+func askBound(asks []askCall, brief string, rec agent.Record) bool {
 	return slices.ContainsFunc(asks, func(a askCall) bool {
-		return !a.at.IsZero() && !rec.Time.Before(a.at) && rec.Time.Sub(a.at) < askLaunchWindow && askTied(a.cmd, rec)
+		return !a.at.IsZero() && !rec.Time.Before(a.at) && rec.Time.Sub(a.at) < askLaunchWindow &&
+			(askTied(a.cmd, rec) || briefTied(a.cmd, brief, rec))
+	})
+}
+
+// briefTied: a relay passes its brief on unchanged, so it ties a `- < file` ask whose file is gone by hand-back.
+func briefTied(cmd, brief string, rec agent.Record) bool {
+	if want := withoutRecall(brief); want == "" || withoutRecall(rec.Request.Prompt) != want {
+		return false
+	}
+	return slices.ContainsFunc(shell.Segments(cmd), func(seg string) bool {
+		name, _ := askTask(seg)
+		return name == rec.Agent
 	})
 }
 
@@ -894,6 +945,7 @@ func askTask(seg string) (name, task string) {
 }
 
 func withoutRecall(prompt string) string {
+	prompt = strings.TrimRight(agent.WithoutReviewLoop(prompt), "\n") // ask appends the rule after the recall block
 	// Match AgentRecall's suffix, not a marker mentioned in the task.
 	legacy := strings.ReplaceAll(assets.MemoryRecallFooter(), "memory search --id", "memory show") // pre-2026-11-25 records
 	if strings.HasSuffix(prompt, assets.MemoryRecallFooter()) || strings.HasSuffix(prompt, legacy) {

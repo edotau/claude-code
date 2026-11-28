@@ -173,7 +173,7 @@ Verdicts.
 - **Mark done on a red verification**, or redesign the manager's approach — flag a genuine blocker.
 - **Write memory files** — propose durable facts in the report.
 - **Run the full gate loop or full build + suite + security scan** — the main thread's, once, with the owner's
-  approval (`skills/problem-solving/references/verify.md`; `Workflow code-looper` only when the user asks).
+  approval (`skills/problem-solving/references/verify.md`).
 - **Write or run tests or benchmarks** — test cases are proposals in the report.
 - **Can't assess codebase** → escalate to the human with what you need.
 - **Contradictory requirements** → flag the conflict, propose a resolution.

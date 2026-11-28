@@ -531,7 +531,7 @@ func TestHandbackGatesRanOn(t *testing.T) {
 	payload := `{"hook_event_name":"PreToolUse","tool_name":"SubagentHandback","agent_id":"a1","transcript_path":"` + parent +
 		`","tool_input":{"message":"my findings"}}`
 	r := Handback(core.ParseInput(strings.NewReader(payload)))
-	if msg, _ := r.UpdatedInput["message"].(string); r.Decision == core.Block || !strings.HasPrefix(msg, relayNote) || !strings.HasSuffix(msg, "my findings") {
+	if msg, _ := r.UpdatedInput["message"].(string); r.Decision == core.Block || !strings.HasPrefix(msg, "RELAY: status=self") || !strings.Contains(msg, relayNote) || !strings.HasSuffix(msg, "my findings") {
 		t.Fatalf("hand-back = %+v, want it through with the relay note on top of the report", r)
 	}
 	in := gatedLeafTx(t, "Objective: x\nProfile: dev\n", `{"success":true,"message":"`+handedBackMark+`."}`)
@@ -565,7 +565,7 @@ func TestRanOnRelayDidTheWork(t *testing.T) {
 	r := leafGate(in, "a1", readLeaf(in.AgentTranscriptPath, leafWants(in)))
 	blocked := r.Decision == core.Block
 	msg, _ := r.UpdatedInput["message"].(string)
-	if blocked || !strings.HasPrefix(msg, relayNote) || !strings.Contains(msg, "not codex") || !strings.HasSuffix(msg, "fixed it") {
+	if blocked || !strings.HasPrefix(msg, "RELAY: status=self asked=codex") || !strings.Contains(msg, relayNote) || !strings.Contains(msg, "not codex") || !strings.HasSuffix(msg, "fixed it") {
 		t.Fatalf("got %+v blocked=%v, want the hand-back through with the relay note", r, blocked)
 	}
 }

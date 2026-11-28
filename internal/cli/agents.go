@@ -70,7 +70,7 @@ func agentNode(name string) *helptext.Node {
 	n := &helptext.Node{Sub: map[string]*helptext.Node{
 		"review": {Flags: []helptext.Flag{boolFlag("uncommitted"), flag("base"), flag("commit"), boolFlag("pr"),
 			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("model"), flag("overlay"),
-			flag("round"), flag("context"), flag("concept"), flag("lens"), helptext.ValuedFlag("writes", func() []string { return []string{"refuse", "warn", "allow"} }),
+			flag("round"), flag("context"), flag("concept"), flag("lens"),
 			helptext.ValuedFlag("format", reviewFormats)}},
 		"transfer": {Flags: []helptext.Flag{flag("source"), boolFlag("wait")}},
 		"profile":  {Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{boolFlag("clear"), boolFlag("off")}},
@@ -110,7 +110,7 @@ var agentsPage = helptext.Page{
 		{"result", "a dispatch's answer: result [<id>] [--agent A] [-f]"},
 		{"cancel", "interrupt a running dispatch, or --lost: mark dead ones as error"},
 		{"wait", "block until dispatches finish: wait <id>... [--timeout 9m30s]"},
-		{"watch", "report this session's stale dispatches: watch [--once]"},
+		{"watch", "stale dispatches, open state: watch [--once] [--state]"},
 		{"brief", "render a leaf brief or reserve its file with --path"},
 		{"send", "send a turn to a live session, or resume a finished job"},
 		{"msg", "message an agent or chat: msg @name \"text\"; bare reads new"},
@@ -1023,7 +1023,6 @@ func agentReview(name string, args []string) int {
 	fs.StringVar(&o.Round, "round", "", "new|<ledger id>: run one recorded review round")
 	fs.StringVar(&o.Context, "context", "", "with --round: comma list of repo files to attach")
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file instead of a diff")
-	fs.StringVar(&o.Writes, "writes", "refuse", "concept: backstop for edits git lists: refuse|warn|allow")
 	fs.StringVar(&o.Lens, "lens", "", "with --concept: lens ids (comma list) or all")
 	fs.StringVar(&o.Format, "format", helptext.Text, "text|json; plan with --concept")
 	repeated := guardScopeFlags(fs)

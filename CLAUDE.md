@@ -31,8 +31,8 @@ Claude Code reads these source files directly; external CLI projections refresh 
 ## Hard rules (always on)
 
 1. **`settings.json` is yours:** hand-edited, tracked in git; install never writes an
-   existing one; the lint step only reformats it (`configure --fmt`: key order, backup kept); reset with
-   `claude-code configure --restore` (`rules/harness/settings-management.md`).
+   existing one; the lint step only reformats it (`configure fmt`: key order, backup kept); reset with
+   `claude-code configure restore` (`rules/harness/settings-management.md`).
 2. **Secrets live only in the encrypted vault (`state/vault.db`; `claude-code vault set`) or a provider's
    `auth.command`** — never in a plain file, `settings.json`, a commit, or a log line. The vault's master key
    comes from the OS keyring, `HARNESS_VAULT_KEY`, or `key_command`.
@@ -105,7 +105,7 @@ auto-loads while you work in that code). Anything unlisted: `claude-code -h`.
 | Providers, models, credentials, proxy | `claude-code doctor` · `claude-code vault set [NAME]` | `rules/harness/providers.md` · `rules/harness/credentials-proxy.md` |
 | Agents and dispatch | Agent tool (guideline 3) | `rules/harness/agent.md` · `skills/subagent-workflows/SKILL.md` |
 | Messages between agents | `claude-code agents msg --from <agent>` reads new ones · `agents msg @<name> "<text>" --from <agent>` replies | `rules/harness/agent.md` → Messages; an agent CLI reads at the start and end of a turn |
-| Memory | `claude-code memory recall <terms>` | `rules/harness/persistent-memory.md` |
+| Memory | `claude-code memory search <terms>` | `rules/harness/persistent-memory.md` |
 | Git and worktrees | `claude-code worktree create\|land <name>` | `rules/harness/workflow-tree.md` |
 | Network, web, MCP, cleanup | `claude-code doctor --mcp` · `claude-code network websearch --query "<q>"` | `rules/harness/network.md` |
 | Test, lint, review | `go test ./internal/<pkg>` · `claude-code agents diff --check` · `/code-review` | `rules/standards/quality.md` |

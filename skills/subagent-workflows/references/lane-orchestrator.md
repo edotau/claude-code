@@ -77,8 +77,8 @@ unblocked row in one message.
 Inside a linked worktree, split work into units, not files, so leaves that touch one file still run in parallel.
 Everything converges in the worktree before it merges onto the source branch; the live checkout never sees a unit file.
 
-- **New code goes in a unit file.** A leaf adding functions or tests writes them to its own file beside the target:
-  `<file>_<task>.go`, `<file>_<task>_test.go`. The dispatch table lists units, each owning its unit file.
+- **New code goes in a unit file.** A leaf adding functions writes them to its own file beside the target:
+  `<file>_<task>.go`. The dispatch table lists units, each owning its unit file.
 - **Edits to existing code** still own the real file, one leaf per file.
 - **Fold before merge.** One fold leaf moves each unit into its home file, deletes the unit files, and resolves two
   units changing the same code as a branch conflict, keeping both intents; give it every brief, not only the diffs.

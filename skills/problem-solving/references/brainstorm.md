@@ -24,10 +24,10 @@ Problem, Consumer, Constraints, Out of scope, Today, Success. Go refuses a file 
 claude-code gemini review --concept <file> --lens all --round new --format plan
 ```
 
-`--lens` takes `contrarian`, `cost`, `ergonomics`, `migration`, `maintenance`, `inventive`, a comma list or `all`.
+`--lens` takes `contrarian`, `cost`, `ergonomics`, `migration`, `maintenance`, `inventive`, a comma list or `all`
+(those six). `drift` runs only by name, on any Markdown file, without the heading check.
 A lens that fails twice is recorded `not run`; the round is not clean. Finding ids read `gemini/contrarian-1-2`.
-`--writes refuse|warn|allow` is a backstop that catches ordinary edits to files git lists; the read-only review tool
-gate does the preventing.
+The read-only review tool gate refuses a lens a write.
 
 ## Triage and hand-off
 
