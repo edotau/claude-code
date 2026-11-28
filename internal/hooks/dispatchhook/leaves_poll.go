@@ -101,6 +101,9 @@ func relayPoll(in *core.Input) (lr leafRead, job, own string, follow, ok bool) {
 
 // pollNudge (PostToolUse Bash) tells a relay whose own poll just returned on an ended job to hand back now.
 func pollNudge(in *core.Input) core.Result {
+	if in.SubagentID() == "" || !strings.Contains(in.Nested("tool_input", "command"), "result") {
+		return core.Result{}
+	}
 	if in.Nested("tool_response", "backgroundTaskId") != "" ||
 		bgOutputPattern().MatchString(cmp.Or(in.Nested("tool_response", "stdout"), in.ToolResponseText())) {
 		return core.Result{} // moved to the background: the poll has not returned

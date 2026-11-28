@@ -213,13 +213,17 @@ func saveGateStamps(ctx context.Context, gi gateInput, before []gateProof, res [
 	if !slices.Equal(before, after) {
 		return errors.New("files changed during validation; rerun the batch")
 	}
+	wrote := ""
 	for _, proof := range after {
 		if !provedGates(res, proof.gates) {
 			continue
 		}
-		if err := WriteStamp(proof.key, StampMeta{Passed: true, Gates: proof.gates, Packages: gi.pkgs}); err != nil {
+		if wrote, err = writeStamp(proof.key, StampMeta{Passed: true, Gates: proof.gates, Packages: gi.pkgs}); err != nil {
 			return err
 		}
+	}
+	if wrote != "" { // prune once per batch, not once per stamp
+		pruneStamps(filepath.Dir(wrote))
 	}
 	return nil
 }
@@ -247,15 +251,23 @@ func gateStampKeys(ctx context.Context, gi gateInput) ([]gateProof, error) {
 			groups = append(groups, []string{p})
 		}
 	}
+	tree, err := stampTreeAt(gi.root) // one walk for every group and the diff proof, not one per key
+	if err != nil {
+		return nil, err
+	}
 	var keys []gateProof
 	for _, pkgs := range groups {
-		key, err := ComputeStampKey(gi.root, pkgs, GoStampGates)
+		key, err := tree.key(pkgs, GoStampGates)
 		if err != nil {
 			return nil, err
 		}
 		keys = append(keys, gateProof{key, GoStampGates})
 	}
-	key, err := ComputeDiffStampKey(ctx, gi.root, gi.base, gi.pkgs, gi.files)
+	gates, err := diffStampGates(ctx, gi.root, gi.base, gi.files)
+	key := ""
+	if err == nil {
+		key, err = tree.key(gi.pkgs, gates)
+	}
 	return append(keys, gateProof{key, DefaultStampGates}), err
 }
 

@@ -71,14 +71,7 @@ func ViewAt(path string, fn func(*Tx) error) error {
 	if err != nil {
 		return err
 	}
-	err = db.View(func(tx *bbolt.Tx) error {
-		t := &Tx{tx}
-		if err := checkSchema(t); err != nil {
-			return err
-		}
-		return fn(t)
-	})
-	closeErr := db.Close()
+	err, closeErr := viewAndClose(db, fn)
 	if errors.Is(err, errSchemaMigration) {
 		if closeErr != nil {
 			return closeErr
@@ -92,6 +85,18 @@ func ViewAt(path string, fn func(*Tx) error) error {
 		return err
 	}
 	return closeErr
+}
+
+func viewAndClose(db *bbolt.DB, fn func(*Tx) error) (err, closeErr error) {
+	defer func() { closeErr = db.Close() }()
+	err = db.View(func(tx *bbolt.Tx) error {
+		t := &Tx{tx}
+		if err := checkSchema(t); err != nil {
+			return err
+		}
+		return fn(t)
+	})
+	return err, nil
 }
 
 func migrateSchemaAt(path string) error {

@@ -98,8 +98,13 @@ func do(ctx context.Context, c Call) (status int, body []byte, hdr http.Header, 
 	}
 	defer resp.Body.Close()
 	body, err = io.ReadAll(io.LimitReader(resp.Body, min(c.Limit, math.MaxInt64-1)+1))
-	if err == nil && int64(len(body)) > c.Limit {
-		body, err = body[:c.Limit], ErrTooLarge
+	if int64(len(body)) > c.Limit {
+		body = body[:c.Limit]
+		if err != nil {
+			err = errors.Join(ErrTooLarge, err)
+		} else {
+			err = ErrTooLarge
+		}
 	}
 	return resp.StatusCode, body, resp.Header, err
 }

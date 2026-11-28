@@ -940,11 +940,11 @@ func writeBackup(name string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return errors.Join(err, os.Remove(name))
 	}
-	return f.Close()
+	return paths.SyncDir(filepath.Dir(name))
 }
 
 // Normalize collapses duplicate keys, string-list entries and hook handlers in data, then applies Format's order.

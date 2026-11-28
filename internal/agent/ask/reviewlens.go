@@ -347,12 +347,17 @@ func treeState(ctx context.Context, root, skip string) (treeSnap, error) {
 	}
 	var b strings.Builder
 	h := sha256.New()
-	for e := range strings.SplitSeq(out, "\x00") {
-		if len(e) <= 3 || e[3:] == skip {
+	for _, e := range proc.StatusEntries(out) { // a rename's source is its own NUL field, never a "XY path" entry
+		if e.Path == skip {
 			continue
 		}
-		b.WriteString(e + "\x00")
-		if data, err := os.ReadFile(filepath.Join(root, e[3:])); err == nil {
+		b.WriteString(e.Code + " " + e.Path)
+		if e.From != "" {
+			b.WriteString(" (from " + e.From + ")")
+		}
+		b.WriteString("\x00")
+		if data, err := os.ReadFile(filepath.Join(root, e.Path)); err == nil {
+			fmt.Fprintf(h, "%d\x00", len(data)) // bytes moved from one file's end to the next file's start still differ
 			h.Write(data)
 		}
 	}

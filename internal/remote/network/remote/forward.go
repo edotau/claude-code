@@ -113,6 +113,9 @@ var startSSH = func(ctx context.Context, argv []string) (*sshConn, error) {
 	var errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = pw, &errs, 2*time.Second
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = pr.Close()
+		_ = pw.Close()
 		return nil, err
 	}
 	finished := make(chan struct{})
@@ -121,6 +124,7 @@ var startSSH = func(ctx context.Context, argv []string) (*sshConn, error) {
 		out:    bufio.NewReader(pr),
 		stderr: func() string { <-finished; return errs.String() },
 		stop: sync.OnceFunc(func() {
+			_ = pr.Close() // unblock the stdout copier before Wait, even when the caller stopped reading
 			_ = stdin.Close()
 			_ = cmd.Process.Kill()
 			<-finished

@@ -1,0 +1,57 @@
+package ask
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestConceptHeadingsGate(t *testing.T) {
+	text := "# Idea\n\n## Problem\np\n\n## Consumer\nc\n\n### constraints\nk\n\n## Out of Scope\no\n\n```\n## Today\n```\n"
+	miss := missingHeadings(conceptSections(text))
+	if !slices.Equal(miss, []string{"Today", "Success"}) {
+		t.Errorf("missing = %v, want Today and Success (a heading inside a code fence does not count)", miss)
+	}
+}
+
+func TestParseLenses(t *testing.T) {
+	all, err := parseLenses("all")
+	if err != nil || len(all) != 6 {
+		t.Fatalf("all = %d lenses, err %v, want 6", len(all), err)
+	}
+	picked, err := parseLenses("inventive, contrarian,inventive")
+	if err != nil || len(picked) != 2 || picked[0].ID != "contrarian" || picked[1].ID != "inventive" {
+		t.Errorf("picked = %+v, err %v, want contrarian then inventive, in table order, once each", picked, err)
+	}
+	if _, err := parseLenses("nosuch"); err == nil || !strings.Contains(err.Error(), "contrarian") {
+		t.Errorf("an unknown lens: err = %v, want a refusal listing the valid ids", err)
+	}
+}
+
+func TestMergeLensDuplicates(t *testing.T) {
+	lensReport := func(lens, sev string, line int, claim string) reviewReport {
+		return report("pi/"+lens, finding(sev, "concept.md", line, claim))
+	}
+	reports := []reviewReport{
+		lensReport("cost", "MEDIUM", 24, "the stored contract goes stale when the package changes"),
+		lensReport("migration", "HIGH", 26, "a stored contract goes stale after the package changes"),
+		lensReport("ergonomics", "HIGH", 80, "the hand-back footer does not show the new field"),
+	}
+	if n := mergeLensDuplicates(reports); n != 1 {
+		t.Fatalf("merged %d, want 1", n)
+	}
+	var left []string
+	for _, r := range reports {
+		for _, f := range r.Findings {
+			left = append(left, f.Severity+" "+f.Text)
+		}
+	}
+	if len(left) != 2 {
+		t.Fatalf("findings left = %q, want the merged one and the unrelated one", left)
+	}
+	if !slices.ContainsFunc(left, func(s string) bool {
+		return strings.HasPrefix(s, "HIGH ") && strings.Contains(s, "goes stale") && strings.Contains(s, "(also: ")
+	}) {
+		t.Errorf("findings left = %q, want the stale-contract finding kept at HIGH naming the other lens", left)
+	}
+}

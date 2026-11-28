@@ -669,7 +669,7 @@ func shadowFile(d fs.DirEntry) bool {
 // readShadowDoc reads rel (ok false for a missing bank file); a doc matching its recorded fingerprint is not parsed.
 func readShadowDoc(root, rel, kind string, perEntry bool, known map[string]string) (shadowDoc, bool, error) {
 	full := filepath.Join(root, filepath.FromSlash(rel))
-	fi, err := os.Stat(full)                              // stamped before the read, so a racing edit only costs a re-read
+	fi, err := os.Stat(full)
 	if errors.Is(err, fs.ErrNotExist) && kind == "bank" { // a walked file that vanished must fail, not drop its rows
 		return shadowDoc{}, false, nil
 	}
@@ -680,7 +680,7 @@ func readShadowDoc(root, rel, kind string, perEntry bool, known map[string]strin
 	if known[rel] == stamp {
 		return shadowDoc{path: rel, same: true}, true, nil
 	}
-	data, err := os.ReadFile(full)
+	data, err := readShadowBytes(full, fi)
 	if err != nil {
 		return shadowDoc{}, false, fmt.Errorf("memory: shadow read %s: %w", rel, err)
 	}
@@ -706,6 +706,23 @@ func readShadowDoc(root, rel, kind string, perEntry bool, known map[string]strin
 		d.entries = append(d.entries, shadowEntry{id: e.ID, kind: kindNames[e.Kind], lines: lines, date: e.Date, seq: e.Seq})
 	}
 	return d, true, nil
+}
+
+// readShadowBytes rejects a changed file before its bytes can replace any rows in the database.
+func readShadowBytes(full string, before os.FileInfo) ([]byte, error) {
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Stat(full)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, after) || before.Size() != after.Size() ||
+		!before.ModTime().Equal(after.ModTime()) || int64(len(data)) != before.Size() {
+		return nil, errors.New("file changed during read")
+	}
+	return data, nil
 }
 
 func joinedOrNil(lines []string, null bool) *string {

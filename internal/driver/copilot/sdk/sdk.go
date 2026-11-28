@@ -493,7 +493,7 @@ func (c *assistantCollector) onEvent(ev copilot.SessionEvent) {
 			c.addMessage(d)
 		}
 	case *copilot.AssistantUsageData:
-		c.addUsage(d)
+		c.addUsage(d, root)
 	case *copilot.SessionLimitsExhaustedRequestedData:
 		c.limit = d
 		if c.onLimit != nil {
@@ -539,14 +539,14 @@ func (c *assistantCollector) addMessage(d *copilot.AssistantMessageData) {
 }
 
 // addUsage sums one call's usage; the SDK's inputTokens include cache reads and writes, wire.Usage keeps them apart.
-func (c *assistantCollector) addUsage(d *copilot.AssistantUsageData) {
+func (c *assistantCollector) addUsage(d *copilot.AssistantUsageData, root bool) {
 	in, out := tokenCount(d.InputTokens), tokenCount(d.OutputTokens)
 	read, write := tokenCount(d.CacheReadTokens), tokenCount(d.CacheWriteTokens)
 	c.usage.InputTokens += max(in-read-write, 0)
 	c.usage.CacheReadTokens += read
 	c.usage.CacheCreationTokens += write
 	c.usage.OutputTokens += out
-	if d.FinishReason != nil {
+	if d.FinishReason != nil && root { // a sub-agent's cut-off call does not cut off the root's answer
 		c.finishR = *d.FinishReason
 	}
 	c.filter = c.filter || (d.ContentFilterTriggered != nil && *d.ContentFilterTriggered)

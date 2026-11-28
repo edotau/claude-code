@@ -211,9 +211,11 @@ func (t *RouteTable) applyRegistry(reg *providers.Registry) error {
 	if reg == nil {
 		return nil
 	}
-	for agent, rows := range reg.Routing.Cells {
-		for key, o := range rows {
-			id, err := t.applyRouteOverlayCell(agent, key, o)
+	// sorted: warnings, the first error and two keys naming one row resolve the same way every run
+	for _, agent := range slices.Sorted(maps.Keys(reg.Routing.Cells)) {
+		rows := reg.Routing.Cells[agent]
+		for _, key := range slices.Sorted(maps.Keys(rows)) {
+			id, err := t.applyRouteOverlayCell(agent, key, rows[key])
 			if errors.Is(err, errStaleCell) {
 				warnStaleCell(err)
 				continue

@@ -192,24 +192,21 @@ func contentDiffers(ctx context.Context, dir string, p pickPoint) string {
 	if err != nil {
 		return "(diff unreadable)"
 	}
+	if len(changed) == 0 {
+		return ""
+	}
+	// one diff of the two trees replaces two ls-tree calls per path: a path differs iff it is listed
+	differ, err := gitNames(ctx, dir, "diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", "HEAD", p.head)
+	if err != nil {
+		return "(diff unreadable)"
+	}
+	set := nameSet(differ)
 	for _, path := range changed {
-		inCol, err1 := treeEntry(ctx, dir, "HEAD", path)
-		inLane, err2 := treeEntry(ctx, dir, p.head, path)
-		if err1 != nil || err2 != nil || inCol != inLane {
+		if set[path] {
 			return path
 		}
 	}
 	return ""
-}
-
-// treeEntry is path's "mode type id" at rev, "" when absent; a git failure is an error, never "absent".
-func treeEntry(ctx context.Context, dir, rev, path string) (string, error) {
-	out, err := gitCmd(ctx, "-C", dir, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path).Output()
-	if err != nil {
-		return "", err
-	}
-	entry, _, _ := strings.Cut(string(out), "\t")
-	return entry, nil
 }
 
 // afterCollapsePick is a test seam between a lane's pick and its removal.

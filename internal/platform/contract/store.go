@@ -148,7 +148,8 @@ func FailUnreadable(id string) error {
 			}
 			return err // a read error may be transient: never replace on it
 		}
-		if _, err := load(p); err == nil || errors.Is(err, schemas.ErrNewer) {
+		var saved Contract
+		if _, err := schemas.Decode(Format, raw, &saved); err == nil || errors.Is(err, schemas.ErrNewer) {
 			return nil // readable or future schema: never replace
 		}
 		scope := Scope{Unit: "unreadable " + id, Kind: KindTask, Own: []string{"-"}}

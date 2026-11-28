@@ -214,8 +214,8 @@ func SplitNUL(s string) []string {
 
 // LastLine returns the last non-empty line of s, trimmed.
 func LastLine(s string) string {
-	lines := strings.Split(strings.TrimRight(s, " \t\r\n"), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+	s = strings.TrimRight(s, " \t\r\n")
+	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
 }
 
 // CompactCount spells n as 950, 94.4k, 200k or 1.2M: one decimal, a trailing ".0" dropped, millions from 999_950.

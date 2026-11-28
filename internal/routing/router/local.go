@@ -213,7 +213,7 @@ var localWaiting atomic.Int64
 
 // LocalAdmit takes the one machine-wide local slot, polling up to wait; release is never nil.
 func LocalAdmit(ctx context.Context, wait time.Duration) (release func(), err error) {
-	reg, lerr := providers.Load()
+	reg, lerr := providers.LoadShared() // read-only: LastResort and AccountOf never write the row
 	var row *providers.Provider
 	if lerr == nil {
 		row = providers.LastResort(reg)

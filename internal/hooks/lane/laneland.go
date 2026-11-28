@@ -198,7 +198,11 @@ func laneQueueKey(q worktree.QueuedLane) string {
 
 // freshQueueLines returns every lane's key, the lines not in seen (capped), the merged seen set and fresh count.
 func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, merged []string, fresh int) {
-	merged = slices.Clone(seen)
+	for _, k := range seen {
+		if !slices.Contains(merged, k) {
+			merged = append(merged, k)
+		}
+	}
 	for _, q := range lanes {
 		k := laneQueueKey(q)
 		keys = append(keys, k)

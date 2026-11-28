@@ -332,7 +332,7 @@ var divergenceCache = struct {
 
 // divergenceKey includes ref names because equal commits can belong to differently named tracking branches.
 func divergenceKey(dir string) (string, bool) {
-	key, branch, up, ok := namedRefPair(dir)
+	key, branch, up, _, ok := namedRefPair(dir)
 	return key + "\t" + branch + "\t" + up, ok
 }
 
@@ -395,11 +395,10 @@ func readDivergence(ctx context.Context, dir string) (*divergence, error) {
 
 // refNames is dir's checkout root and HEAD and upstream names from the ref files; ok=false when git must name them.
 func refNames(dir string) (top string, d *divergence, ok bool) {
-	key, branch, upRef, ok := namedRefPair(dir)
+	key, branch, upRef, common, ok := namedRefPair(dir)
 	if !ok {
 		return "", nil, false
 	}
-	_, _, common, _ := keyableCheckout(dir)
 	upName, isRef := shortRef(upRef)
 	if !isRef || ambiguousRef(common, "refs/heads/"+branch, branch) || ambiguousRef(common, upRef, upName) {
 		return "", nil, false
@@ -515,28 +514,28 @@ func cachedRevs(cache, key string) (counts, flag string, ok bool) {
 
 // refPair is "<checkout>\t<HEAD sha>\t<upstream sha>" read from the ref files; ok=false leaves it to git.
 func refPair(dir string) (string, bool) {
-	key, _, _, ok := namedRefPair(dir)
+	key, _, _, _, ok := namedRefPair(dir)
 	return key, ok
 }
 
-func namedRefPair(dir string) (key, branchName, upstream string, ok bool) {
+func namedRefPair(dir string) (key, branchName, upstream, common string, ok bool) {
 	top, gitDir, common, ok := keyableCheckout(dir)
 	if !ok {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
 	ref, symbolic := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref: ")
 	branch, isBranch := strings.CutPrefix(ref, "refs/heads/")
 	if err != nil || !symbolic || !isBranch {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	upRef, ok := upstreamRef(common, branch)
 	head, headOK := refSha(common, ref)
 	up, upOK := refSha(common, upRef)
 	if !ok || !headOK || !upOK {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
-	return top + "\t" + head + "\t" + up, branch, upRef, true
+	return top + "\t" + head + "\t" + up, branch, upRef, common, true
 }
 
 // keyableCheckout finds dir's checkout as git would; ok=false when env or repo state makes file-read counts unsafe.

@@ -40,6 +40,7 @@ func ProfileOnSignal(dir func() string) (stop func()) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
+		defer signal.Stop(ch)
 		for {
 			select {
 			case <-ch:

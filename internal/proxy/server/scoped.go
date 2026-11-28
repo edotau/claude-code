@@ -151,6 +151,7 @@ func (s *Scoped) Close() {
 	s.once.Do(func() {
 		_ = shutdownIdle(s.srv, s.r)
 		<-s.done
+		s.r.client.CloseIdleConnections() // its own transport: idle upstream conns would outlive the proxy by 90s
 		drainStateWrites(s.r)
 		s.stopRefresh()
 		s.cleanup()

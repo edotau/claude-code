@@ -602,8 +602,11 @@ func writeBackup(base string, data []byte) (string, error) {
 			return "", err
 		}
 		_, err = f.Write(data)
-		if err = errors.Join(err, f.Close()); err != nil {
+		if err = errors.Join(err, syncFile(f), f.Close()); err != nil {
 			return "", errors.Join(err, os.Remove(dest))
+		}
+		if err := syncDir(filepath.Dir(dest)); err != nil {
+			return "", err
 		}
 		return dest, nil
 	}

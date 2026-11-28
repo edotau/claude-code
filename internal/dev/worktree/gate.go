@@ -167,14 +167,17 @@ func cachedReader() func(string) (string, bool) {
 
 // listPackages runs `go list -e -json ./...` in dir and decodes its package stream.
 func listPackages(ctx context.Context, dir string) ([]goPkg, error) {
-	c := exec.CommandContext(ctx, "go", "list", "-e", "-json", "./...")
-	c.Dir, c.Env = dir, gateEnv()
+	// only the goPkg fields: the full -json record (Deps, GoFiles, …) is several times larger to emit and decode
+	fields := "-json=ImportPath,Dir,Imports,TestImports,XTestImports,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,TestGoFiles,XTestGoFiles"
+	c := exec.CommandContext(ctx, "go", "list", "-e", fields, "./...")
+	// an inherited PWD naming dir through a symlink makes Dir unresolved; callers compare against EvalSymlinks(dir)
+	c.Dir, c.Env = dir, slices.DeleteFunc(gateEnv(), func(kv string) bool { return strings.HasPrefix(kv, "PWD=") })
 	raw, err := c.Output()
 	if err != nil {
 		return nil, fmt.Errorf("go list ./...: %w (%s)", err, gitErrorDetail(err))
 	}
 	var pkgs []goPkg
-	for dec := json.NewDecoder(strings.NewReader(string(raw))); ; {
+	for dec := json.NewDecoder(bytes.NewReader(raw)); ; {
 		var p goPkg
 		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
 			return pkgs, nil
@@ -600,9 +603,11 @@ func reuseGoGate(dir string, stages [][]string) bool {
 		return false
 	}
 	args := plainGoTest(steps[0])
-	return verifyinspect.FreshPackageStamps(args, func(scope []string) (string, error) {
-		return verifyinspect.ComputeStampKey(dir, scope, verifyinspect.GoStampGates)
-	})
+	if len(args) == 0 {
+		return false
+	}
+	key, err := verifyinspect.StampKeyer(dir, verifyinspect.GoStampGates) // one tree walk for the union and each package
+	return err == nil && verifyinspect.FreshPackageStamps(args, key)
 }
 
 func plainGoTest(step plans.VerifyStep) []string {
@@ -876,20 +881,50 @@ func gateChanged(ctx context.Context, dir string, scope []string) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("git status: %w", err)
 	}
-	changed := []string{}
+	var ps []string
 	recs := strings.Split(string(data), "\x00")
 	for i := 0; i < len(recs); i++ {
 		rec := recs[i]
 		if len(rec) < 4 {
 			continue
 		}
-		p := rec[3:]
+		ps = append(ps, rec[3:])
 		if strings.ContainsAny(rec[:2], "RC") {
 			i++ // the rename source follows as its own record
 		}
-		changed = append(changed, gateStamp(ctx, dir, p))
 	}
-	return changed, nil
+	return gateStamps(ctx, dir, ps), nil
+}
+
+// gateStamps is gateStamp for each path, hashing the present ones in one git process; a refused batch goes per path.
+func gateStamps(ctx context.Context, dir string, ps []string) []string {
+	out := make([]string, len(ps))
+	var batch []int
+	var names []string
+	for i, p := range ps {
+		// --stdin-paths reads lines and C-unquotes a leading '"', so such paths go per path
+		if _, err := os.Stat(filepath.Join(dir, p)); err != nil || strings.ContainsAny(p, "\n\r") || p[0] == '"' {
+			out[i] = gateStamp(ctx, dir, p)
+		} else {
+			batch, names = append(batch, i), append(names, p)
+		}
+	}
+	if len(batch) == 0 {
+		return out
+	}
+	h := gitCmd(ctx, "hash-object", "--stdin-paths")
+	h.Dir = dir
+	h.Stdin = strings.NewReader(strings.Join(names, "\n") + "\n")
+	sums, err := h.Output()
+	lines := strings.Fields(string(sums))
+	for k, i := range batch {
+		if err == nil && len(lines) == len(batch) {
+			out[i] = ps[i] + " " + lines[k]
+		} else {
+			out[i] = gateStamp(ctx, dir, ps[i])
+		}
+	}
+	return out
 }
 
 // gateStamp is `<path> <hash>`, or `<path> deleted`; the bare path when hashing is refused.

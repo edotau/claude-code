@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,10 @@ func isWebSearch(t inTool) bool {
 
 // WebSearchOf returns the web_search server tool in an Anthropic request body, or nil.
 func WebSearchOf(body []byte) *WebSearch {
+	// cheap prefilter: skips a full-body JSON scan per attempt; a \u escape can spell the name, so it must decode
+	if !bytes.Contains(body, []byte(webSearchName)) && !bytes.Contains(body, []byte(`\u`)) {
+		return nil
+	}
 	var in struct {
 		Tools []inTool `json:"tools"`
 	}

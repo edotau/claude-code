@@ -71,16 +71,7 @@ func stampTreeAt(dir string) (stampTree, error) {
 	if err != nil {
 		return stampTree{}, err
 	}
-	tree := stampTree{env: env, read: func(p string) ([]byte, error) {
-		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("stamp: not a regular file: %s", p)
-		}
-		return os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
-	}}
+	tree := stampTree{env: env, read: stampFileReader(dir)}
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -100,6 +91,31 @@ func stampTreeAt(dir string) (stampTree, error) {
 	}
 	tree.index()
 	return tree, nil
+}
+
+// stampFileReader reads regular files under dir once each: one tree is one snapshot, so every scope reuses a read.
+func stampFileReader(dir string) func(string) ([]byte, error) {
+	var mu sync.Mutex
+	seen := map[string][]byte{}
+	return func(p string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if b, ok := seen[p]; ok {
+			return b, nil
+		}
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("stamp: not a regular file: %s", p)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
+		if err == nil {
+			seen[p] = b
+		}
+		return b, err
+	}
 }
 
 func stampSkipDir(name string) bool {
@@ -609,18 +625,23 @@ func stampPath(key string) string {
 }
 
 func WriteStamp(key string, meta StampMeta) error {
-	p := stampPath(key)
-	if p == "" || !meta.Passed {
-		return errors.New("stamp: invalid key or unsuccessful check")
-	}
-	if meta.Created.IsZero() {
-		meta.Created = time.Now()
-	}
-	if err := paths.WriteJSONNoSync(p, meta); err != nil {
+	p, err := writeStamp(key, meta)
+	if err != nil {
 		return err
 	}
 	pruneStamps(filepath.Dir(p))
 	return nil
+}
+
+// writeStamp is WriteStamp without the prune, so a batch of stamps scans the stamp directory once; p is the file.
+func writeStamp(key string, meta StampMeta) (p string, err error) {
+	if p = stampPath(key); p == "" || !meta.Passed {
+		return "", errors.New("stamp: invalid key or unsuccessful check")
+	}
+	if meta.Created.IsZero() {
+		meta.Created = time.Now()
+	}
+	return p, paths.WriteJSONNoSync(p, meta)
 }
 
 // WritePackageStamps records Go proofs only if the checked package contents still match before.
@@ -635,11 +656,13 @@ func WritePackageStamps(dir string, pkgs []string, before string) error {
 	if before != keys[0] { // keys[0] is the whole scope's key after validation
 		return errors.New("stamp: files changed during validation")
 	}
+	p := ""
 	for i, key := range keys {
-		if err := WriteStamp(key, StampMeta{Passed: true, Gates: GoStampGates, Packages: groups[i]}); err != nil {
+		if p, err = writeStamp(key, StampMeta{Passed: true, Gates: GoStampGates, Packages: groups[i]}); err != nil {
 			return err
 		}
 	}
+	pruneStamps(filepath.Dir(p))
 	return nil
 }
 
@@ -649,7 +672,21 @@ func StampKeyer(dir, gates string) (func([]string) (string, error), error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(scope []string) (string, error) { return tree.key(scope, gates) }, nil
+	var mu sync.Mutex
+	keys := map[string]string{} // FreshPackageStamps callers ask the same scope more than once
+	return func(scope []string) (string, error) {
+		id := strings.Join(scope, "\x00")
+		mu.Lock()
+		defer mu.Unlock()
+		if k, ok := keys[id]; ok {
+			return k, nil
+		}
+		k, err := tree.key(scope, gates)
+		if err == nil {
+			keys[id] = k
+		}
+		return k, err
+	}, nil
 }
 
 func packageStampKeys(dir string, pkgs []string) ([][]string, []string, error) {

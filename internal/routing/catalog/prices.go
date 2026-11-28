@@ -122,13 +122,22 @@ func (p Prices) find(prov string, priced bool, ids ...string) (ModelPrice, bool)
 		if row, ok := rows[id]; ok && (row.Priced || !priced) {
 			return row, true
 		}
-		for _, rid := range slices.Sorted(maps.Keys(rows)) {
-			if row := rows[rid]; dashed(rid) == dashed(id) && (row.Priced || !priced) {
-				return row, true
-			}
+		if rid, ok := leastDashed(rows, id, priced); ok {
+			return rows[rid], true
 		}
 	}
 	return ModelPrice{}, false
+}
+
+// leastDashed is the least key of rows spelling id with dots or dashes: the one a sorted scan meets first, unsorted.
+func leastDashed(rows map[string]ModelPrice, id string, priced bool) (string, bool) {
+	want, best, found := dashed(id), "", false
+	for rid, row := range rows {
+		if (!found || rid < best) && dashed(rid) == want && (row.Priced || !priced) {
+			best, found = rid, true
+		}
+	}
+	return best, found
 }
 
 // ListRow is provider's row for id (dots or dashes, with or without a "<provider>-" prefix), else the vendor's own row.

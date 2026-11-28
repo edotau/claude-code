@@ -465,7 +465,7 @@ func ConfineLeadContext(ctx context.Context, agentName, profile, provider string
 	case agentName != "claude":
 		return "", cp
 	}
-	reg, err := providers.Load()
+	reg, err := providers.LoadShared() // read-only: OwnProfiles only reads rows
 	// fail closed: a profile no row has, never an unconfined lead
 	if err != nil {
 		return unresolvedProfile, ""

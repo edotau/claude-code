@@ -308,3 +308,56 @@ func TestStampDiffProofIncludesWholeBuildScope(t *testing.T) {
 		t.Fatal("narrow Go test proof changed for unrelated package")
 	}
 }
+
+func TestStampKeyerMatchesIndependentKeys(t *testing.T) {
+	dir := stampRepo(t)
+	keyer, err := StampKeyer(dir, DefaultStampGates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range [][]string{{"pkg"}, {"dep"}, {"pkg", "dep"}} {
+		got, err := keyer(scope)
+		if err != nil || got != stampKey(t, dir, scope...) {
+			t.Fatalf("batch key for %v differs from independent key: %s %v", scope, got, err)
+		}
+	}
+}
+
+func TestStampFileReaderReusesReadsWithinSnapshot(t *testing.T) {
+	dir := stampRepo(t)
+	read := stampFileReader(dir)
+	first, err := read("pkg/p.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, dir, "pkg/p.go", "package pkg\n// edited\n")
+	again, err := read("pkg/p.go")
+	if err != nil || string(again) != string(first) {
+		t.Fatalf("snapshot reread the file: %q %v", again, err)
+	}
+	fresh, err := stampFileReader(dir)("pkg/p.go")
+	if err != nil || string(fresh) == string(first) {
+		t.Fatalf("new snapshot did not see the edit: %q %v", fresh, err)
+	}
+}
+
+func TestStampEditBetweenSnapshotsChangesKey(t *testing.T) {
+	dir := stampRepo(t)
+	pre, err := StampKeyer(dir, DefaultStampGates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preKey, err := pre([]string{"pkg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, dir, "dep/d.go", "package dep\nimport _ \"x/transitive\"\n// edited\n")
+	post, err := StampKeyer(dir, DefaultStampGates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postKey, err := post([]string{"pkg"})
+	if err != nil || postKey == preKey {
+		t.Fatalf("edit between snapshots kept the key: %s %v", postKey, err)
+	}
+}

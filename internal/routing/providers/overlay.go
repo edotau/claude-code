@@ -412,7 +412,8 @@ func checkAuthTypeChange(oldDoc, newDoc []byte) error {
 	if err != nil {
 		return err
 	}
-	for n, was := range oldK {
+	for _, n := range slices.Sorted(maps.Keys(oldK)) { // sorted: two changed rows always name the same one
+		was := oldK[n]
 		if now, ok := newK[n]; ok && now != was {
 			return fmt.Errorf("provider %s: auth.type %q -> %q refused without force (changes how its credential is minted)", n, was, now)
 		}

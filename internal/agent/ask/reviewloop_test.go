@@ -1,0 +1,55 @@
+package ask
+
+import "testing"
+
+func TestParseFixLines(t *testing.T) {
+	got := parseFixLines("pi/contrarian-1-2 fix\ncodex-1-1 contest a.go:5\nsome prose the fixer added\ncodex-1-3 escalate\n")
+	want := []fixOutcome{{ID: "pi/contrarian-1-2", Action: "fix"}, {ID: "codex-1-1", Action: "contest", Cite: "a.go:5"},
+		{ID: "codex-1-3", Action: "escalate"}}
+	if len(got) != len(want) {
+		t.Fatalf("parseFixLines = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("outcome %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// loopWith is a loop whose latest round holds one finding per severity given, resolved as stated.
+func loopWith(resolution string, severities ...string) *reviewLoop {
+	r := reviewRound{N: 1}
+	for _, s := range severities {
+		r.Findings = append(r.Findings, roundFinding{Severity: s, Resolution: resolution})
+	}
+	return &reviewLoop{st: reviewFile{Rounds: []reviewRound{r}}}
+}
+
+func TestOwesFixes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		d    *reviewLoop
+		want bool
+	}{
+		{"one open MEDIUM", loopWith("", "MEDIUM"), true},
+		{"four open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW"), false},
+		{"five open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW", "LOW"), true},
+		{"a MEDIUM already resolved", loopWith("fix", "MEDIUM"), false},
+		{"no round yet", &reviewLoop{}, false},
+	} {
+		if got := c.d.owesFixes(); got != c.want {
+			t.Errorf("%s: owesFixes = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNearestSpan(t *testing.T) {
+	f := roundFinding{File: "a.go", Line: 38}
+	hunks := []hunk{{start: 5, added: 2}, {start: 40, added: 1}, {start: 90, added: 0, removed: 3}}
+	if got := nearestSpan("a.go", f, hunks); got != (fixSpan{File: "a.go", Start: 40, End: 40}) {
+		t.Errorf("nearestSpan = %+v, want the hunk at line 40", got)
+	}
+	if got := nearestSpan("a.go", f, nil); got != (fixSpan{File: "a.go", Start: 38, End: 38}) {
+		t.Errorf("nearestSpan with no hunk = %+v, want the finding's own line", got)
+	}
+}

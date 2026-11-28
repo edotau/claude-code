@@ -308,17 +308,20 @@ func freshPointers(session, block string) string {
 	if session == "" {
 		return block
 	}
+	prev, _ := os.ReadFile(core.SeenFile("memory/dispatch-recall-seen", session))
+	seen := strings.Split(string(prev), "\n")
 	var out []string
 	fresh := false
 	for l := range strings.SplitSeq(block, "\n") {
 		if ptr, ok := strings.CutPrefix(l, "- "); ok {
 			key, _, _ := strings.Cut(ptr, " ")
-			if memory.HasSeenID(session, key) {
+			if key != "" && slices.Contains(seen, key) || memory.HasSeenID(session, key) {
 				continue
 			}
 			if first, _ := core.SeenAdd("memory/dispatch-recall-seen", session, key); !first {
 				continue
 			}
+			seen = append(seen, key)
 			fresh = true
 		}
 		out = append(out, l)

@@ -199,7 +199,7 @@ func childPath(path string) string {
 func childAlive(path string) bool {
 	data, err := os.ReadFile(childPath(path))
 	if err != nil {
-		return false
+		return !errors.Is(err, os.ErrNotExist) // an unreadable identity does not prove that the child exited
 	}
 	pidText, token, ok := strings.Cut(strings.TrimSpace(string(data)), " ")
 	pid, err := strconv.Atoi(pidText)

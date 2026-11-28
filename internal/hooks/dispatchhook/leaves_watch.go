@@ -129,6 +129,10 @@ func watchTickGated(in *core.Input, g *tickGate) tickResult {
 		return tickResult{}
 	}
 	key, now := watchKey(in.SessionID, owner), watchNow()
+	if info, err := os.Stat(filepath.Join(agent.WatchDir(), key+".tick")); err == nil &&
+		now.Sub(info.ModTime()) < watchEvery && !info.ModTime().After(now) {
+		return tickResult{}
+	}
 	if err := os.MkdirAll(agent.WatchDir(), 0o700); err != nil {
 		return stderrTick(errText("watch", err))
 	}
@@ -205,8 +209,10 @@ func runningLine(running []agent.Record, stale []agent.StaleJob, now time.Time) 
 			continue
 		}
 		what := "Job " + r.ID
-		if t := recordPlanTask([]agent.Record{r}); t != "" {
-			what = "Task " + t
+		if len(parts) < watchBeatMax {
+			if t := recordPlanTask([]agent.Record{r}); t != "" {
+				what = "Task " + t
+			}
 		}
 		parts = append(parts, fmt.Sprintf("%s (%s)", what, runningDetail(r, len(parts), now)))
 	}

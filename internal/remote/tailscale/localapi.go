@@ -135,9 +135,12 @@ func (ep endpoint) do(ctx context.Context, method, path string, body []byte) ([]
 		return nil, fmt.Errorf("tailscale localapi %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxLocalAPIBody))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxLocalAPIBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("tailscale localapi %s: %w", path, err)
+	}
+	if len(data) > maxLocalAPIBody {
+		return nil, fmt.Errorf("tailscale localapi %s: response exceeds %d bytes", path, maxLocalAPIBody)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("tailscale localapi %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(data)))

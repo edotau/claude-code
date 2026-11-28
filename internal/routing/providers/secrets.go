@@ -47,7 +47,7 @@ func RouteSecretGuard() func(string) bool {
 	var err error
 	return func(name string) bool {
 		if reg == nil && err == nil {
-			reg, err = Load()
+			reg, err = LoadShared() // read-only: routeSecret never writes the registry
 		}
 		return err != nil || reg.routeSecret(name)
 	}
@@ -56,7 +56,7 @@ func RouteSecretGuard() func(string) bool {
 // SecretNames unions every env var the harness reads (provider auth.env, setup-token) with the `vault set` names index.
 func SecretNames() []string {
 	var out []string
-	if reg, err := Load(); err == nil {
+	if reg, err := LoadShared(); err == nil { // read-only: names and auth env only
 		for _, n := range reg.Names() {
 			if env := reg.Providers[n].Auth.Env; env != "" {
 				out = append(out, env)

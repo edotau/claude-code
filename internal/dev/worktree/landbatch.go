@@ -407,16 +407,17 @@ func laneContentIn(ctx context.Context, main, laneHead, collectorHead string) (s
 	if err != nil {
 		return "(diff)", err
 	}
+	if len(files) == 0 {
+		return "", nil
+	}
+	// one tree diff replaces two ls-tree calls per file: a file's entry differs iff the diff lists it
+	differ, err := gitNames(ctx, main, "diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", laneHead, collectorHead)
+	if err != nil {
+		return "(diff)", err
+	}
+	set := nameSet(differ)
 	for _, f := range files {
-		want, err := treeEntry(ctx, main, laneHead, f)
-		if err != nil {
-			return f, err
-		}
-		got, err := treeEntry(ctx, main, collectorHead, f)
-		if err != nil {
-			return f, err
-		}
-		if want != got {
+		if set[f] {
 			return f, nil
 		}
 	}

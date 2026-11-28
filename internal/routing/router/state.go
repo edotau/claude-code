@@ -698,7 +698,7 @@ func ClearSecretAuth(name string) {
 // CurrentLimits reads the registry and router state; any error fails open to Base.
 func CurrentLimits() inflight.Limits {
 	cpus := runtime.NumCPU()
-	reg, err := providers.Load()
+	reg, err := providers.LoadShared() // read-only: hooks call this per dispatch, so skip Load's deep copy
 	if err != nil {
 		return inflight.ComputeLimits(nil, nil, cpus)
 	}

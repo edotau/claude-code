@@ -86,7 +86,8 @@ var spawnClear = func(self string, args []string, stdin []byte) error {
 	if werr != nil || cmd.Start() != nil {
 		return errors.New("clip --clear: could not start")
 	}
-	return cmd.Process.Release()
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // selfPath resolves the running binary; a var so tests can pin it.
