@@ -6,6 +6,7 @@ internal/dev/review/bench/bench.go:writeRunFile	unversioned: text: a benchmark r
 internal/dev/review/bench/budget.go:appendBudgetRow	unversioned: jsonl: one daily budget row per automatic run or dispatch spend under state/harness/bench
 internal/dev/review/bench/history.go:appendHistory	bench-history
 internal/dev/review/bench/history.go:recordEpochChanges	unversioned: jsonl: benchmark epoch changes in the scorecard
+internal/dev/review/bench/interleave.go:ConfirmRegressions	unversioned: json: the interleaved re-run verdict added to a post-commit bench result
 internal/dev/review/bench/interleave.go:mergeRuns	unversioned: text: interleaved benchmark rounds merged into before and after run files
 internal/dev/review/bench/loop.go:recordRow	unversioned: jsonl: one scorecard row per loop iteration under state/harness/bench
 internal/dev/review/bench/loop.go:seedFile	unversioned: jsonl: the baseline fix candidates under state/harness/bench
