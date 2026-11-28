@@ -1,0 +1,36 @@
+# Brainstorm: lens review of an idea
+
+Use it for an idea with no plan yet ("brainstorm", "half-baked idea", "stress-test this idea"). Go runs six lenses as
+parallel asks and files the findings in the review ledger; the model only writes findings.
+
+## Ask the owner first
+
+1. What is the problem, and who feels it?
+2. Who or what consumes the result (a person, a hook, an agent, another verb)?
+3. What are the hard constraints?
+4. What is out of scope?
+5. How is it handled today, and why does that fail?
+6. How will success be measured?
+
+## The concept file
+
+Write the answers to a file under `~/.claude/plans/<repo>/` with these six headings (any level, any case):
+Problem, Consumer, Constraints, Out of scope, Today, Success. Go refuses a file missing one before any model call
+(exit 2, naming them).
+
+## Run
+
+```bash
+claude-code gemini review --concept <file> --lens all --round new --format plan
+```
+
+`--lens` takes `contrarian`, `cost`, `ergonomics`, `migration`, `maintenance`, `inventive`, a comma list or `all`.
+A lens that fails twice is recorded `not run`; the round is not clean. Finding ids read `gemini/contrarian-1-2`.
+`--writes refuse|warn|allow` is a backstop that catches ordinary edits to files git lists; the read-only review tool
+gate does the preventing.
+
+## Triage and hand-off
+
+Settle each finding with `claude-code review resolve` (`fix`, `contest --cite path:line` or `escalate`), then run
+`--round <ledger id>` again; settled findings are not raised twice. `--format plan` prints the Context, Approaches
+stubs and open Decisions of `docs/templates/plan.md`: give it to the `Plan` agent, who completes each `[STUB]`.

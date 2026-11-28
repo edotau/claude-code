@@ -234,7 +234,7 @@ type effortPlan struct {
 
 // recall appends the memory-recall block to the prompt, or returns it as a note; the mod's query skips it (it stamps).
 func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, task string, asNote bool) string {
-	if e.mode == modeQuery || isGoldfishTask(task) {
+	if e.mode == modeQuery || agentpkg.IsReviewBrief(task) {
 		return ""
 	}
 	suffix, note := briefRecall(ctx, in.SessionID, task, asNote)
@@ -243,18 +243,6 @@ func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, ta
 		e.changed = true
 	}
 	return note
-}
-
-// isGoldfishTask reports whether a brief's header requests Goldfish cold-read isolation (Mode: review or Goldfish).
-func isGoldfishTask(task string) bool {
-	for l := range strings.SplitSeq(briefHeader(task), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
-		k, v = strings.ToLower(strings.TrimSpace(k)), strings.ToLower(strings.TrimSpace(v))
-		if ok && (k == "mode" && v == "review" || k == "goldfish" && v == "true" || k == "goldfishcontext") {
-			return true
-		}
-	}
-	return false
 }
 
 type recallKey struct{}
@@ -271,7 +259,7 @@ func prefetchRecall(ctx context.Context, in *core.Input) context.Context {
 		return ctx
 	}
 	_, task := spawnTask(in)
-	if isGoldfishTask(task) {
+	if agentpkg.IsReviewBrief(task) {
 		return ctx
 	}
 	p := &recallPrefetch{task: task, done: make(chan struct{})}

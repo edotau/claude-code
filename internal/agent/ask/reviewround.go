@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -91,10 +92,11 @@ type reviewFile struct {
 	Updated time.Time      `json:"updated"`
 }
 
-// reviewReport is one reviewer's run and the findings it judged.
+// reviewReport is one reviewer's run, the findings it judged and the tokens its asks used.
 type reviewReport struct {
 	Run      reviewerRun
 	Findings []quality.Finding
+	Usage    wire.Usage
 }
 
 func reviewDir() string { return filepath.Join(paths.StateDir(), "ask", "reviews") }
@@ -462,6 +464,15 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 		}
 		return helptext.Fail("%s review: %v", name, err)
 	}
+	st, _, err = recordDiffRound(name, st, diff, files, o)
+	if err != nil {
+		return helptext.Fail("%s review: %v", name, err)
+	}
+	return printRound(&st, &st.Rounds[len(st.Rounds)-1], o.Format)
+}
+
+// recordDiffRound reviews diff and records the result as st's next round; the usage is the reviewer's tokens.
+func recordDiffRound(name string, st reviewFile, diff []byte, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
 	rep := reviewReport{Run: reviewerRun{Agent: name, Status: "not run"}}
 	if len(bytes.TrimSpace(diff)) == 0 { // an unreviewed change must never read as clean
 		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
@@ -469,11 +480,8 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 		rep = runReviewer(name, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
 	}
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
-	st, err = updateReview(st.ID, func(s *reviewFile) error { s.addRound([]reviewReport{rep}); return nil })
-	if err != nil {
-		return helptext.Fail("%s review: %v", name, err)
-	}
-	return printRound(&st, &st.Rounds[len(st.Rounds)-1], o.Format)
+	st, err := updateReview(st.ID, func(s *reviewFile) error { s.addRound([]reviewReport{rep}); return nil })
+	return st, rep.Usage, err
 }
 
 // updateReview runs fn on ledger id's freshly loaded state under the ledger's file lock and saves the result.
@@ -605,51 +613,68 @@ func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) revie
 		}
 	}
 	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric, extra)
-	run := reviewerRun{Agent: name, Status: "completed"}
-	fs, model, ok := roundAttempt(name, parts, o, in)
-	if !ok {
-		fmt.Fprintf(os.Stderr, "%s review: reviewer failed or unjudged; retrying once\n", name)
+	return attemptReport(name, name, "reviewer", func() askTry { return roundAttempt(name, parts, o, in) })
+}
+
+// askTry is one reviewer ask's result; ok is false when it failed or came back unjudged.
+type askTry struct {
+	fs    []quality.Finding
+	model string
+	usage wire.Usage
+	ok    bool
+}
+
+// attemptReport tries once and, when that fails or comes back unjudged, once more; then the run is "not run".
+func attemptReport(name, label, who string, try func() askTry) reviewReport {
+	run := reviewerRun{Agent: label, Status: "completed"}
+	a := try()
+	usage := a.usage
+	if !a.ok {
+		fmt.Fprintf(os.Stderr, "%s review: %s failed or unjudged; retrying once\n", name, who)
 		run.Retried = true
-		fs, model, ok = roundAttempt(name, parts, o, in)
+		a = try()
+		usage = sumReviewUsage(usage, a.usage)
 	}
-	if !ok {
+	if !a.ok {
 		run.Status = "not run"
-		return reviewReport{Run: run}
+		return reviewReport{Run: run, Usage: usage}
 	}
-	run.Model = model
-	return reviewReport{Run: run, Findings: fs}
+	run.Model = a.model
+	return reviewReport{Run: run, Findings: a.fs, Usage: usage}
 }
 
 // roundAttempt reviews every part as JSON; ok is false when any part failed or came back unjudged.
-func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) ([]quality.Finding, string, bool) {
+func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) askTry {
 	js := make([]judged, 0, len(parts))
-	model := ""
+	var a askTry
 	for i, p := range parts {
 		focus := o.Focus
 		if len(parts) > 1 {
 			focus = strings.TrimSpace(o.Focus + "\n" + p.Header(i+1, len(parts)))
 		}
-		env, ok := roundPart(name, p.Diff, focus, o, in)
+		env, usage, ok := roundPart(name, p.Diff, focus, o, in)
+		a.usage = sumReviewUsage(a.usage, usage)
 		if !ok {
-			return nil, "", false
+			return askTry{usage: a.usage}
 		}
 		j := envJudged(env)
 		if j.Unjudged {
-			return nil, "", false
+			return askTry{usage: a.usage}
 		}
 		js = append(js, j)
-		model = cmp.Or(env.Model, model)
+		a.model = cmp.Or(env.Model, a.model)
 	}
-	return mergeJudged(js, false).Findings, model, true
+	a.fs, a.ok = mergeJudged(js, false).Findings, true
+	return a
 }
 
 // roundPart runs one part's review ask with the context files attached and the settled rows after the prompt.
-func roundPart(name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, bool) {
+func roundPart(name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, wire.Usage, bool) {
 	var env reviewEnvelope
 	args, cleanup, err := reviewArgs(name, diff, o.Adversarial, false, focus, o.Rubric, o.Model)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s review: %v\n", name, err)
-		return env, false
+		return env, wire.Usage{}, false
 	}
 	defer cleanup()
 	last := len(args) - 1
@@ -659,11 +684,9 @@ func roundPart(name string, diff []byte, focus string, o ReviewOptions, in round
 		attach = append(attach, "--attach", f)
 	}
 	o.Format = helptext.JSON
-	ans, _, rc := reviewPartAnswer(name, slices.Insert(args, last, attach...), o)
-	if rc != 0 || json.Unmarshal([]byte(ans), &env) != nil || env.Error != nil {
-		return env, false
-	}
-	return env, true
+	ans, usage, rc := reviewPartAnswer(name, slices.Insert(args, last, attach...), o)
+	ok := rc == 0 && json.Unmarshal([]byte(ans), &env) == nil && env.Error == nil
+	return env, usage, ok
 }
 
 // printRound prints the round's findings and the ledger status (or the JSON form); exit 0 only on a clean stop.

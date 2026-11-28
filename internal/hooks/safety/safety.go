@@ -10,11 +10,13 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/permission"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
@@ -23,14 +25,81 @@ func isAskLessEdit(in *core.Input) bool {
 	return in.ToolName != "" && !strings.EqualFold(in.CanonicalTool(), "Bash") && !core.SupportsAsk(in.Agent())
 }
 
-// Scan denies a settings.json deny match, an AI-attribution footer and an agent's suite run; gates instruction files.
-func Scan(in *core.Input) core.Result {
+const reviewRule = "read-only review"
+
+// dispatchPrompt is a dispatch record's prompt; a seam so tests need no stored record.
+var dispatchPrompt = func(id string) (string, error) {
+	rec, err := agent.LoadRecord(id)
+	return rec.Request.Prompt, err
+}
+
+// reviewVerdict denies a `Mode: read-only review` dispatch every write; an unreadable record allows.
+func reviewVerdict(in *core.Input) core.Result {
+	id := os.Getenv(proc.DispatchIDEnv)
+	if id == "" {
+		return core.Result{}
+	}
+	target, writes := reviewWrite(in)
+	if !writes { // the record is read only for a call that writes: one file per hook process, which judges one call
+		return core.Result{}
+	}
+	if prompt, err := dispatchPrompt(id); err != nil || !agent.IsReadOnlyReviewBrief(prompt) {
+		return core.Result{}
+	}
+	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", reviewRule)
+	return core.Result{Decision: core.Block, Floor: true, Rule: reviewRule, Reason: reviewRule +
+		": this dispatch may read and search only; report the finding instead of changing " + target}
+}
+
+// reviewWrite is the first path a call writes or removes, with the existing edit-tool and shell write detectors.
+func reviewWrite(in *core.Input) (string, bool) {
+	if tool := in.CanonicalTool(); in.ToolName != "" && !strings.EqualFold(tool, "Bash") {
+		if !editTools[strings.ToLower(tool)] && !strings.EqualFold(tool, "NotebookEdit") {
+			return "", false
+		}
+		if edits := in.EditedPaths(); len(edits) > 0 {
+			return edits[0].Path, true
+		}
+		return "a file", true
+	}
+	cmd := in.ToolCommand()
+	if hit := append(core.WrittenPaths(cmd, in.CWD), core.RemovedPaths(cmd, in.CWD)...); len(hit) > 0 {
+		return hit[0], true
+	}
+	return "a file", interpreterWritesAny(cmd)
+}
+
+// interpreterWritesAny reports an interpreter segment whose script text holds an interpreterWrites indicator.
+func interpreterWritesAny(cmd string) bool {
+	for _, seg := range shell.Segments(cmd) {
+		rest := runnerUnwrap(shell.Tokens(seg))
+		if len(rest) == 0 {
+			continue
+		}
+		lang := interpreterLang(filepath.Base(rest[0]))
+		if compile := interpreterWrites[lang]; compile != nil && scriptWrites(lang, compile(), cmd) {
+			return true
+		}
+	}
+	return false
+}
+
+// firstVerdict runs the checks ahead of the suite gate, in order: read-only review, protected edit, suppression.
+func firstVerdict(in *core.Input) core.Result {
+	if r := reviewVerdict(in); r.Decision != core.Allow {
+		return r
+	}
 	if isAskLessEdit(in) { // a protected path's block names its own rule, ahead of the instruction-file one
 		if r := protectedEdit(in); r.Decision != core.Allow {
 			return r
 		}
 	}
-	if r := suppressVerdict(in); r.Decision != core.Allow {
+	return suppressVerdict(in)
+}
+
+// Scan denies a settings.json deny match, an AI-attribution footer and an agent's suite run; gates instruction files.
+func Scan(in *core.Input) core.Result {
+	if r := firstVerdict(in); r.Decision != core.Allow {
 		return r
 	}
 	suite := suiteVerdict(in)

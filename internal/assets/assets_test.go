@@ -387,6 +387,8 @@ func briefRenderCases() []renderCase {
 		{"BriefBody", "pi", func() string { return BriefBody(BriefFrame{"pi", "own", "ver", "rep", "task", "/r", true}) }},
 		{"BriefBody", "claude", func() string { return BriefBody(BriefFrame{"claude", "", "ver", "rep", "task", "/r", false}) }},
 		{"LoopPlanner", "", func() string { return LoopPlanner("goal", 2, 5, 3, 9, digestLimit, two) }},
+		{"LensPrompt", "extra", func() string { return LensPrompt("T", "obj", []string{"q1", "q2"}, "catalogue") }},
+		{"LensPrompt", "plain", func() string { return LensPrompt("T", "obj", []string{"q1"}, "") }},
 		{"ReviewAdversarial", "", func() string { return ReviewAdversarial("clean") }},
 		{"TakeoverBrief", "", func() string { return TakeoverBrief("codex", "cut", "task", 12, two) }},
 		{"RenderSkill", "refs", func() string {

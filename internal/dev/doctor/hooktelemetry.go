@@ -156,7 +156,7 @@ func hookOptimizationChecks(mods []hooktelemetry.Module, ca hookCtxAudit) []chec
 		out = append(out, check{
 			Name: "optimize memory-recall",
 			OK:   true,
-			Detail: fmt.Sprintf("%.1f%% of hook tokens (~%d tok), %d/%d IDs used (%.2f%%), %d duplicate IDs -> dedup per session, raise score bar, and set Mode: review / GoldfishContext on cold-read briefs",
+			Detail: fmt.Sprintf("%.1f%% of hook tokens (~%d tok), %d/%d IDs used (%.2f%%), %d duplicate IDs -> dedup per session, raise score bar, and set Mode: review on cold-read briefs",
 				pct(st.bytes, ca.totalBytes), st.bytes/4, ca.recallUsed, ca.recallIDs, pct(ca.recallUsed, ca.recallIDs), ca.recallDupes),
 		})
 	}

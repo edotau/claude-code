@@ -32,10 +32,6 @@
       "Write"
     ],
     "deny": [
-      "Bash(git checkout --:*)",
-      "Bash(git clean -f:*)",
-      "Bash(git reset --hard:*)",
-      "Bash(git stash:*)",
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)",
       "Bash(sudo:*)",

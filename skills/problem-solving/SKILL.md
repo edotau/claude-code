@@ -1,6 +1,6 @@
 ---
 name: problem-solving
-description: 'Evidence loop for tasks, fixes and plans: act surgically behind TASK/AUTH/ISSUE/PENDING notes, verify by observation and report outcome-first. Use for "/problem-solving", "run the loop", "tests disagree with spec", "plan this first", "act on review feedback", "run the gates".'
+description: 'Evidence loop for tasks, fixes and plans: act surgically behind TASK/AUTH/ISSUE/PENDING notes, verify by observation and report outcome-first. Use for "/problem-solving", "run the loop", "tests disagree with spec", "plan this first", "act on review feedback", "run the gates", "brainstorm", "half-baked idea", "stress-test this idea".'
 metadata:
   version: 2.0.0
 ---
@@ -24,6 +24,7 @@ only the facts `TASK:`, `AUTH:`, `ISSUE:`, `PENDING:` stand for, as plain prose,
 | --- | --- |
 | Done criteria, gate chain, claim discipline | `references/verify.md` |
 | Acting on review feedback | `references/feedback.md` |
+| An idea with no plan yet (lens review) | `references/brainstorm.md` |
 | Plan artifact, task breakdown | `Plan` agent (`agents/Plan.md`) |
 | Scope tiering (TRIVIAL→EPIC) | `rules/harness/workflow-tree.md` → Workflow |
 | Detectors over a plan | `claude-code plan goals\|assumptions` |

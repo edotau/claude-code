@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/settings"
 )
 
@@ -447,6 +448,47 @@ func TestSafetyPiAgent(t *testing.T) {
 	t.Setenv("HARNESS_HOOK_AGENT", "pi")
 	if res := scanPayload(strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"sudo ls"}}`)); res.Decision != core.Block {
 		t.Errorf("env agent pi: decision %d, want block", res.Decision)
+	}
+}
+
+// TestSafetyReadOnlyReview: who runs what → verdict; only a `Mode: read-only review` dispatch loses its writes.
+func TestSafetyReadOnlyReview(t *testing.T) {
+	tempConfig(t)
+	briefs := map[string]string{"rr": "Mode: read-only review\n\nreview x", "rv": "Mode: review\n\nreview x",
+		"ro": "Mode: read-only\n\nread x"}
+	orig := dispatchPrompt
+	dispatchPrompt = func(id string) (string, error) { return briefs[id], nil }
+	t.Cleanup(func() { dispatchPrompt = orig })
+	dir := t.TempDir()
+	edit := map[string]any{"file_path": filepath.Join(dir, "a.go"), "old_string": "a", "new_string": "b"}
+	bash := func(cmd string) map[string]any { return map[string]any{"command": cmd} }
+	for _, c := range []struct {
+		name, dispatch, agent, tool string
+		input                       map[string]any
+		want                        core.Decision
+	}{
+		{"read-only review + Edit", "rr", "", "Edit", edit, core.Block},
+		{"read-only review + rtk git log", "rr", "", "Bash", bash("rtk git log --oneline -3"), core.Allow},
+		{"read-only review + go build ./x (writes no file the detectors see)", "rr", "", "Bash", bash("go build ./x"), core.Allow},
+		{"read-only review + redirect", "rr", "", "Bash", bash("echo x > " + filepath.Join(dir, "f")), core.Block},
+		{"read-only review + python write", "rr", "", "Bash", bash(`python3 -c "open('f','w')"`), core.Block},
+		{"pi guard path, read-only review + write", "rr", "pi", "Write", map[string]any{"file_path": filepath.Join(dir, "b"), "content": "x"}, core.Block},
+		{"plain Mode: review + Edit (unchanged)", "rv", "", "Edit", edit, core.Allow},
+		{"plain Mode: read-only + Edit (unchanged)", "ro", "", "Edit", edit, core.Allow},
+		{"no dispatch + Edit (unchanged)", "", "", "Edit", edit, core.Allow},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(proc.DispatchIDEnv, c.dispatch)
+			doc := map[string]any{"tool_name": c.tool, "cwd": dir, "tool_input": c.input}
+			if c.agent != "" {
+				doc["harness_agent"] = c.agent
+			}
+			payload, _ := json.Marshal(doc)
+			res := scanPayload(bytes.NewReader(payload))
+			if res.Decision != c.want || c.want == core.Block && !strings.HasPrefix(res.Reason, reviewRule+": this dispatch") {
+				t.Errorf("decision %d reason %q, want %d", res.Decision, res.Reason, c.want)
+			}
+		})
 	}
 }
 

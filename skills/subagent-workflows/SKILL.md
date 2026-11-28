@@ -91,7 +91,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
   `Tier: fast|standard|deep`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep Elephant
-  history in main; Goldfish leaves receive only their target files and explicit `GoldfishContext` reading list (never
+  history in main; fresh-context reviewers receive only their target files and the context files (`--context`) (never
   author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code agents
   brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
 - **Report (out):** ≤8-line verdict (`DONE` · `DONE_WITH_CONCERNS` · `NEEDS_CONTEXT` · `BLOCKED` or review verdict),
@@ -119,9 +119,9 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Fan-in:** inspect diff, removed-code callers, ownership and seams. Collapse finished lanes in one batch (`worktree
   collapse <collector> <lanes...>`) so build/vet runs once.
-- **Sharpen before testing:** run `Skill(simplify)` once on the merged diff, then run the other-family Goldfish review
-  loop (`rules/standards/quality.md` → Completion: `FIX`, `CONTEST` with `file:line` citation into `Settled`,
-  `ESCALATE`; `not run` reviewers disqualify a clean round; stop on Churn) **before** running the test suite.
+- **Sharpen before testing:** run `Skill(simplify)` once on the merged diff, then run the other-family review
+  loop (`claude-code review loop`; the round ledger keeps the rounds and the stop, `rules/standards/quality.md` →
+  Completion) **before** running the test suite.
 - **Landing & finish:** run the test gate **once** at the final step (`worktree land <collector>` or `agents diff
   --check --batch`), per `rules/harness/workflow-tree.md` → Worktrees. Send gaps to a still-running owner; never
   relaunch a user-stopped leaf; a budget-ended task gets a narrower new task, not a resend (R34). Plan ticks/strikes:

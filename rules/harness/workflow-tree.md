@@ -44,7 +44,7 @@ parallel leaves decides, not the tier.
 | 5. Refine *(opt-in)* | `general-purpose` | Self-contained brief per sub-task | Cold-start test |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology | Completed sub-tasks | Each leaf has handed back |
 | 7. Collect | `claude-code worktree collapse <collector> <lanes...>` (if lanes were used) | One collector holding every lane | No leaf still running |
-| 8. Verify & Review | `Skill(simplify)` + Goldfish review loop (`quality.md` → Completion) on collector | Simplified, review-clean diff | Review loop clean |
+| 8. Verify & Review | `Skill(simplify)` + review loop (`quality.md` → Completion) on collector | Simplified, review-clean diff | Review loop clean |
 | 9. Test & Land | `claude-code worktree land <collector>`, then `worktree clean` (if a worktree was used) | Tested, landed diff, uncommitted | Final test gate green |
 | 10. Commit | Main session, only when authorized: LAST-MILE below | Commit pushed | Clean tree, pushed |
 
@@ -69,7 +69,7 @@ parallel leaves decides, not the tier.
 - **7 Collect and 9 Land**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running on merged work; a leaf at its turn limit reports partial work without committing.
 - **8 Verify & Review**: loop and caps `skills/problem-solving/references/verify.md`. Run `Skill(simplify)` and the
-  other-family Goldfish review loop (`quality.md` → Completion) on the merged collector diff **before** running the
+  other-family review loop (`quality.md` → Completion) on the merged collector diff **before** running the
   test suite in Phase 9, so review fixes do not re-trigger test runs. **Never edit a migration to make a gate pass.**
 - **10 Commit** only when authorized: LAST-MILE below and `CLAUDE.md` hard rule 5; the main session owns release
   checks and push.
@@ -93,7 +93,7 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   An owner's "no commits" overrides both: hand back and land uncommitted.
 - **Collect, sharpen, then test once at land:** once the wave's lanes finish, main collapses them in one batch call
   `worktree collapse <collector> <lane1> <lane2> …` (verifies build/vet once across the batch; no per-lane review or
-  tests). Next, run `Skill(simplify)` and the Goldfish review loop (`quality.md` → Completion) on the collector. Only
+  tests). Next, run `Skill(simplify)` and the review loop (`quality.md` → Completion) on the collector. Only
   at the final step (`worktree land <collector>`) does the test gate run once before applying the net diff uncommitted
   to the live checkout (`testing-guidelines.md` → Several worktrees: collapse, then test once). After the diff is
   in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its task.

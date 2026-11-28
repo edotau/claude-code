@@ -47,7 +47,7 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
 3. **Main session, every change:** verify changed behavior with a targeted assertion and negative control; a leaf
    runs no test of any shape.
-4. **Simplify & Review loop (collector):** run `Skill(simplify)` and the Goldfish review loop (R28) on the merged diff
+4. **Simplify & Review loop (collector):** run `Skill(simplify)` and the review loop (R28) on the merged diff
    before running package or repo test suites, so review fixes do not re-trigger test runs.
 5. **Scoped & final test gate:** run once at the final step (`claude-code agents diff --check --batch` or `worktree
    land <collector>`). The full suite runs once at landing (`testing-guidelines.md` → Several worktrees).
@@ -71,21 +71,11 @@ Require review (`/code-review`), green scoped checks, manual checks for user-fac
 R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
 immediately within the named priority (R25); only owner judgments (R25, R27) wait.
 
-**Review loop (R28, Goldfish sharpening):** collect finished lanes without lane reviews, then run one other-family
-Goldfish review of the merged diff (passing only the spec, diff, `GoldfishContext` baseline files, and prior `Settled`
-items — never the implementer's self-report). A reviewer that fails, times out, or returns no verdict is retried once
-and recorded as **`not run`** (never counted as 0 findings / clean). Classify each finding into:
-
-- **FIX:** valid defect, regression, clarity/comprehension gap, or nit — fix in the same round without asking
-  (comprehension/clarity gaps mean the code/doc was not self-contained and cannot be contested).
-- **CONTEST:** reviewer misread the code/spec — requires a checkable `file:line` or doc/decision citation; bare
-  "intentional" without citation is invalid. Validated contests join the round's **Settled** list so fresh reviewers
-  in later rounds do not re-open them; a **Fixed** item re-opens if a later round flags the same scope.
-- **ESCALATE:** requires context outside the repo or an owner trade-off (R27) — bring to the owner.
-
-Stop the loop when a round has 0 new actionable findings and 0 `not run` reviewers, or escalate on **Churn** (a new
-finding at the scope of a prior round's fix where reverting that fix would resolve it) or 3 consecutive rounds with a
-new HIGH in one area. Land with no CRITICAL/HIGH; fix any remaining findings on main, never park them.
+**Review loop (R28):** collect finished lanes without lane reviews; run `claude-code review loop` (default 3 rounds;
+`--mode review`) on the merged diff before the final test gate. The reviewer is another model family and sees only the
+diff, the context files and the settled list. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`,
+churn and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review
+resolve`), not by this rule. Land with no CRITICAL/HIGH; never park findings.
 A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>`; main fixes or decides immediately without asking
 (its recommendation is the decision) and reports only the outcome. `agents ask` adds this goal to writable code
 briefs; review-only tasks report findings.

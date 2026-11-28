@@ -38,11 +38,13 @@ type ReviewOptions struct {
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
 	Round, Context                             string // --round new|<ledger id>; --context comma list
+	Concept, Lens                              string // --concept file reviewed through --lens ids|all
+	Writes                                     string // --writes refuse|warn|allow: a lens round that changed the tree
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
 func Review(name string, args []string, o ReviewOptions) int {
-	if rc, done := reviewLane(name, o); done {
+	if rc, done := reviewEarly(name, o); done {
 		return rc
 	}
 	if o.round() {
@@ -115,8 +117,8 @@ func reviewOverlay(o ReviewOptions) (agentconfig.Overlay, error) {
 // ultrareview is `claude review` with cloud set: the CLI's own cloud review of the branch, a base or a PR.
 func ultrareview(ov agentconfig.Overlay, o ReviewOptions) int {
 	ctx := context.Background()
-	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" || o.Round != "" {
-		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric, --model or --round")
+	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" || o.Round != "" || o.Concept != "" {
+		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric, --model, --round or --concept")
 	}
 	u := claude.Ultrareview{Base: o.Base, Commit: o.Commit, Focus: o.Focus, Uncommitted: o.Uncommitted, PR: o.PR, JSON: o.Format == "json"}
 	argv, err := u.Argv()

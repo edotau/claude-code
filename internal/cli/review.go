@@ -25,6 +25,47 @@ var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr
 	"bench":    func(a []string, _ io.Reader, o, e io.Writer) int { return bench.RunBench(normalizeBenchArgs(a), o, e) },
 	"resolve":  func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewResolve(a, o) },
 	"round":    func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewRound(a, o) },
+	"loop":     func(a []string, _ io.Reader, _, _ io.Writer) int { return reviewLoop(a) },
+}
+
+var reviewLoopPage = helptext.Page{
+	Usage: "claude-code review loop [--mode review|bench] [--concept f] [flags]",
+	About: "Review, fix and re-review in rounds; exit 0 only on a clean stop.",
+}
+
+// reviewLoop is `review loop`: parses flags, ask.ReviewLoop runs the rounds or the bench fix loop.
+func reviewLoop(args []string) int {
+	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
+	o := ask.ReviewLoopOptions{Args: args}
+	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
+	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds, or bench candidates")
+	fs.StringVar(&o.Agent, "agent", "", "reviewer; default: another model family than the fixer")
+	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
+	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
+	fs.StringVar(&o.Base, "base", "", "review: scope the branch since this ref")
+	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
+	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
+	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
+	fs.StringVar(&o.Writes, "writes", "refuse", "concept: backstop for edits git lists: refuse|warn|allow")
+	fs.BoolVar(&o.Simplify, "simplify", true, "review: simplify once after a clean stop, then confirm")
+	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
+		o.Paths = append(o.Paths, s)
+		return nil
+	})
+	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
+	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
+	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan; no model call")
+	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
+	format := helptext.FormatFlag(fs)
+	pos, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	if len(pos) != 0 {
+		return helptext.FailUsage("review loop: takes flags only, got %q", pos[0])
+	}
+	o.Format = *format
+	return ask.ReviewLoop(o)
 }
 
 var reviewResolvePage = helptext.Page{
@@ -99,6 +140,7 @@ var reviewPage = helptext.Page{
 		{"bench", "run changed packages' benchmarks, compare with the baseline"},
 		{"resolve", "mark a round finding fix, contest (--cite) or escalate"},
 		{"round", "a review ledger's rounds and stop reason"},
+		{"loop", "review → fix → review rounds, or the bench fix loop"},
 	},
 	Hint: "claude-code review <tool> -h lists that tool's flags.",
 }
@@ -134,5 +176,13 @@ func reviewSpec() *helptext.Node {
 	}
 	sub["resolve"].Flags = []helptext.Flag{helptext.Plain("cite"), helptext.Plain("span")}
 	sub["round"].Flags = []helptext.Flag{helptext.CompletionFormatFlag()}
+	sub["loop"].Flags = []helptext.Flag{
+		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
+		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("uncommitted"),
+		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),
+		helptext.Plain("concept"), helptext.Plain("lens"), helptext.BoolFlag("simplify"),
+		helptext.ValuedFlag("writes", func() []string { return []string{"refuse", "warn", "allow"} }),
+		helptext.BoolFlag("background"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
+	}
 	return &helptext.Node{Sub: sub}
 }

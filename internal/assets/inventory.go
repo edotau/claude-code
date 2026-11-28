@@ -113,6 +113,8 @@ var inventory = []struct {
 	{"brief/brief.tmpl", "tmpl", "BriefBody", func() []byte { return read("brief/brief.tmpl") }},
 	{"brief/review-loop.txt", "txt", "ReviewLoop", func() []byte { return read("brief/review-loop.txt") }},
 	{"brief/loop-planner.tmpl", "tmpl", "LoopPlanner", func() []byte { return read("brief/loop-planner.tmpl") }},
+	{"brief/lenses.json", "json", "LensTable", LensTable},
+	{"brief/lens.tmpl", "tmpl", "LensPrompt", func() []byte { return read("brief/lens.tmpl") }},
 	{"brief/review-neutral.txt", "txt", "ReviewNeutral", func() []byte { return read("brief/review-neutral.txt") }},
 	{"brief/review-adversarial.tmpl", "tmpl", "ReviewAdversarial", func() []byte { return read("brief/review-adversarial.tmpl") }},
 	{"brief/takeover.tmpl", "tmpl", "TakeoverBrief", func() []byte { return read("brief/takeover.tmpl") }},

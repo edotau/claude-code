@@ -84,12 +84,12 @@ Method: ~/.claude/skills/problem-solving/SKILL.md (Steps 0-2).
 Return also: bottom-up contract {"interface": ..., "invariants": ..., "side_effects": ..., "key_files": [...]}.
 ```
 
-## Spec Reviewer (Goldfish — never attach the implementer report)
+## Spec Reviewer
 
 ```markdown
 Specification: <requirements and acceptance criteria>.
-GoldfishContext: <baseline files to read; omit author self-reports to prevent confirmation bias>.
-Settled findings: <prior-round contested/accepted items with file:line citations; do not re-open>.
+Run as `claude-code <agent> review --round new --context <files>` (it attaches context files and settled findings;
+never attach the implementer's report).
 Scope: <base..head or changed files>. Find: missing or misread requirements; unrequested behavior or scope;
 unsupported completion or test claims. No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES
 with file:line findings.
@@ -105,12 +105,13 @@ Return also: the simplify report (Applied file:line + assumption · Flagged · B
 Δ complexity per touched function); gate output before/after; DONE (applied N, flagged M) | BLOCKED (gate red first).
 ```
 
-## Code Quality Reviewer (Goldfish — never attach the implementer or simplify report)
+## Code Quality Reviewer
 
 ```markdown
 Apply ~/.claude/skills/evaluate-code/SKILL.md's Lenses and Verdicts (performance lens on any hot path).
 Objective: review <summary>. Scope: base <rev>, head <rev>, files <list>.
-GoldfishContext: <baseline files to read>. Settled findings: <prior-round contested/accepted items; do not re-open>.
+Run as `claude-code <agent> review --round new --context <files>` (it attaches context files and settled findings;
+never attach the implementer's or simplify report).
 Only issues this change introduced (complexity is the simplify lane). Return SHIP | FIX REQUIRED | BLOCK first, then
 CRITICAL / HIGH / MEDIUM / LOW findings with file:line and a fix.
 ```

@@ -41,8 +41,8 @@ Main plans waves, dispatches, decides and integrates:
    (`interface`, `invariants`, `side_effects`, `files_changed`).
 3. Collect completed work in one batch (`worktree collapse <collector> <lanes...>`) through
    `rules/harness/workflow-tree.md` → Worktrees; fan-in does not start a per-lane review or package test suite.
-4. Run `Skill(simplify)` and the Goldfish review loop (`rules/standards/quality.md` → Completion: track `Settled` vs.
-   `Fixed` items across rounds, count failed reviewers as `not run`, stop on Churn) **before** running the final test
+4. Run `Skill(simplify)` and the review loop (`claude-code review loop`; the round ledger tracks rounds and the stop,
+   `rules/standards/quality.md` → Completion) **before** running the final test
    gate (`worktree land <collector>`).
 5. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
 6. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed

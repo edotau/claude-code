@@ -66,11 +66,9 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
   Seek what more can safely be allowed; tightening needs the owner's explicit request.
-- **R28 Review loop:** collect finished lanes without lane reviews; run one other-family Goldfish review of the merged
-  diff (no author self-report attached; `not run` reviewers never count as clean) before the final test gate. Classify
-  findings into `FIX`, `CONTEST` (requires `file:line` or doc citation; tracked in `Settled`), or `ESCALATE`; stop on
-  Churn (a fix's scope triggers an opposite finding) or 3 rounds with a new HIGH in one area. Merge only with no
-  CRITICAL/HIGH; never park findings. Enforced in `agents ask` briefs; `quality.md` → Completion.
+- **R28 Review loop:** collect finished lanes without lane reviews; run `claude-code review loop` (3 rounds, other
+  model family, no author self-report) on the merged diff before the final test gate. Merge only with no CRITICAL/HIGH;
+  never park findings. Enforced by `claude-code review loop` and the round ledger; `quality.md` → Completion.
 - **R29 Broken tests:** main checks whether implementation meets the task, fixes minor test drift directly, and sends
   real defects to the author/repair leaf (exact test name, then main reruns touched packages). Never delete or skip
   tests; `quality.md` → Completion.

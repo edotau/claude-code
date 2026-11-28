@@ -70,9 +70,8 @@ Verbs, flags and enforcement: `references/detectors.md`.
 
 ## Review a diff
 
-The built-in `/code-review` quality reviewer loads this skill. Act as a fresh-eyed **Goldfish** reviewer: read only the
-diff, the spec, the explicit `GoldfishContext` baseline files, and the prior-round `Settled` list (never the author's
-implementation report).
+The built-in `/code-review` quality reviewer loads this skill. Act as a fresh-context reviewer: read only the
+diff, the spec, the context files (`--context`) and the settled list (never the author's implementation report).
 
 1. Establish diff scope: `rtk git diff "$(git merge-base HEAD main)"...HEAD --stat`.
 2. Mechanical static gate: `claude-code agents diff --check --gates lint,complexity` (`quality.md` → Verification

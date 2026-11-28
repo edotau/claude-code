@@ -1,0 +1,73 @@
+[
+  {
+    "id": "contrarian",
+    "title": "Contrarian",
+    "objective": "Argue that this concept should not exist as written: find the existing code, verb, flag, package or library that already does most of it.",
+    "questions": [
+      "Does this need to exist at all, and what happens if nothing is built?",
+      "Which existing verb, package, flag, config key or maintained library already does most of it? Search the repo before you answer and cite what you found as file:symbol; a claim that something is new without that search is itself a finding.",
+      "Is the stated Problem the real one, or a symptom of something upstream?",
+      "What is the smallest change to what exists that would meet the Success criteria?"
+    ],
+    "extra": ""
+  },
+  {
+    "id": "cost",
+    "title": "Cost",
+    "objective": "Price the concept: tokens, wall time and process count per call and per session, and what it adds to every hook invocation or dispatch.",
+    "questions": [
+      "How many model calls, tokens and processes does one use cost, and how many does a session cost?",
+      "What does it add to the hot paths: every hook invocation, every dispatch, every prompt?",
+      "What does it cost when idle, when it fails, and when it is retried?",
+      "Which of that cost can code do instead of a model, or a cache avoid?"
+    ],
+    "extra": ""
+  },
+  {
+    "id": "ergonomics",
+    "title": "Ergonomics",
+    "objective": "Judge the interface: typed choices, fit with the neighbouring verbs, actionable errors and visible state.",
+    "questions": [
+      "Is the surface typed: does the model or user pick an id or enum while code builds the exact command, path or record?",
+      "Does it match the naming, flags and output of the neighbouring verbs, or invent a new style?",
+      "Is every failure message actionable: what went wrong, what to type next?",
+      "How would `claude-code doctor` show its state, and how would anyone notice it is stuck or stale?"
+    ],
+    "extra": ""
+  },
+  {
+    "id": "migration",
+    "title": "Migration",
+    "objective": "Follow the change through state: files, schemas, overlay keys and settings that change, old records, running sessions and rollback.",
+    "questions": [
+      "Which state files, schemas, overlay keys, settings or vault entries change shape or meaning?",
+      "What does an older record, ledger or config do when read by the new code, and the reverse?",
+      "What does a session or job started before the change do while the change lands?",
+      "How is it rolled back, and what is left behind if it is?"
+    ],
+    "extra": ""
+  },
+  {
+    "id": "maintenance",
+    "title": "Maintenance",
+    "objective": "Look a year ahead: coupling, state machines, duplicated tables and second sources that will be costly to keep right.",
+    "questions": [
+      "What does it couple to, and which change elsewhere would silently break it?",
+      "Does it add a state machine or a lifecycle that needs its own tests and recovery paths?",
+      "Does it duplicate a table, list or rule that already has an owner, creating a second source?",
+      "Who notices when it rots, and what is the cost of deleting it later?"
+    ],
+    "extra": ""
+  },
+  {
+    "id": "inventive",
+    "title": "Inventive",
+    "objective": "Name the trade-off this concept accepts as inevitable and find the pattern that removes it instead of balancing it.",
+    "questions": [
+      "Which two requirements does the concept treat as in conflict (faster but riskier, simpler but less complete)? State the contradiction in one sentence, citing the concept file line.",
+      "Is the contradiction real, or does the concept only assume it?",
+      "Which pattern from the catalogue would remove the contradiction rather than settle for a compromise, and what secondary trade-off would that pattern bring?"
+    ],
+    "extra": "Catalogue of ten patterns, each with the secondary trade-off it brings:\n- Segmentation: split the thing into independent parts that each meet one requirement; trade-off: more parts to coordinate.\n- Extraction: take out the troublesome part, or keep only the part that matters; trade-off: the extracted piece needs a new home.\n- Preliminary action: do the work before it is needed; trade-off: effort is spent even when it is never used.\n- Beforehand cushioning: prepare a safeguard or fallback ahead of the failure; trade-off: standing cost and one more path to test.\n- Inversion: do the opposite, or run the process the other way round; trade-off: it can confuse everything built for the usual direction.\n- Dynamics: let the thing change with the situation instead of one fixed setting; trade-off: more states to define and observe.\n- Blessing in disguise: turn the harmful factor into the useful one; trade-off: the benefit now depends on the harm continuing.\n- Intermediary: put a go-between that carries or buffers between the two sides; trade-off: another layer to maintain and to fail.\n- Self-service: have the thing serve and repair itself with what it already produces; trade-off: its failures are harder to see from outside.\n- Cheap dispensables: replace one costly durable item with many cheap disposable ones; trade-off: volume, cleanup and lower individual quality.\nRule: when the concept holds no real contradiction, give the verdict SHIP with no findings. Never invent a contradiction to fill the lens."
+  }
+]

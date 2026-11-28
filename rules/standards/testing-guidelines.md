@@ -47,7 +47,7 @@ or another host over ssh. Never run them where sessions work, in either case bel
 ### n = 1
 
 The collector is the only worktree, with no sibling lanes. Once its work is complete, run `Skill(simplify)` and the
-other-family Goldfish review loop (`quality.md` → Completion) on the collector **before** running the test suite, so
+other-family review loop (`quality.md` → Completion) on the collector **before** running the test suite, so
 review fixes do not re-trigger test runs. Only at the final step does the main session run `claude-code worktree land
 <collector>` (which runs the scoped package + direct-importer test gate once in the collector and queues the single
 background post-land audit). A single finished collector does not wait for another wave.
@@ -59,7 +59,7 @@ all finished lanes of the wave in one batch call (`claude-code worktree collapse
 runs `go build ./...` and `go vet` once across the merged batch. Do not run reviews or package suites between arrivals.
 
 Only after every lane of the wave is in the collector does the main session run `Skill(simplify)` and the other-family
-Goldfish review loop (R28) on the merged diff. Once the review loop is clean, the main session runs the final landing
+review loop (R28) on the merged diff. Once the review loop is clean, the main session runs the final landing
 step (`claude-code worktree land <collector>`) once for the entire wave, never per lane or per review round.
 
 ## What gets a test, and what never does

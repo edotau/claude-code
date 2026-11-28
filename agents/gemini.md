@@ -41,6 +41,7 @@ models too.
 
 - **Sweeps and traces** — the brief names the files or entry points; findings carry file, line and evidence.
 - **Cited research** and **diff review** — findings with file, line, severity and evidence; never applies fixes.
+- **Lens review of a concept file** — `claude-code gemini review --concept <file> --lens all --round new --format plan`.
 
 ## Procedure
 

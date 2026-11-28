@@ -66,11 +66,11 @@ func agentSpec(name string) func() *helptext.Node {
 }
 
 func agentNode(name string) *helptext.Node {
-	flag, boolFlag, formatFlag := helptext.Plain, helptext.BoolFlag, helptext.CompletionFormatFlag
+	flag, boolFlag := helptext.Plain, helptext.BoolFlag
 	n := &helptext.Node{Sub: map[string]*helptext.Node{
 		"review": {Flags: []helptext.Flag{boolFlag("uncommitted"), flag("base"), flag("commit"), boolFlag("pr"),
 			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("model"), flag("overlay"),
-			flag("round"), flag("context"), formatFlag()}},
+			flag("round"), flag("context"), flag("concept"), flag("lens"), flag("writes"), helptext.ValuedFlag("format", reviewFormats)}},
 		"transfer": {Flags: []helptext.Flag{flag("source"), boolFlag("wait")}},
 		"profile":  {Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{boolFlag("clear"), boolFlag("off")}},
 		"catalog":  catalogSpec(name),
@@ -1021,7 +1021,10 @@ func agentReview(name string, args []string) int {
 	fs.StringVar(&o.Overlay, "overlay", "", `{"cloud":true} runs claude ultrareview in Anthropic's cloud`)
 	fs.StringVar(&o.Round, "round", "", "new|<ledger id>: run one recorded review round")
 	fs.StringVar(&o.Context, "context", "", "with --round: comma list of repo files to attach")
-	format := helptext.FormatFlag(fs)
+	fs.StringVar(&o.Concept, "concept", "", "review this concept file instead of a diff")
+	fs.StringVar(&o.Writes, "writes", "refuse", "concept: lens writes: refuse|warn|allow")
+	fs.StringVar(&o.Lens, "lens", "", "with --concept: lens ids (comma list) or all")
+	fs.StringVar(&o.Format, "format", helptext.Text, "text|json; plan with --concept")
 	repeated := guardScopeFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args) // flags may follow `--pr 12`
 	if err != nil {
@@ -1030,10 +1033,11 @@ func agentReview(name string, args []string) int {
 	if *repeated != "" {
 		return helptext.FailUsage("%s review: --%s given more than once; put flag-like focus text after --", name, *repeated)
 	}
-	o.Format = *format
 	o.Focus = strings.Join(pos, " ")
 	return ask.Review(name, args, o)
 }
+
+func reviewFormats() []string { return []string{helptext.Text, helptext.JSON, "plan"} }
 
 // onceFlag records a scope flag set twice: the flag package keeps only the last value.
 type onceFlag struct {

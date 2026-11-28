@@ -25,6 +25,14 @@ func LoopPlanner(goal string, round, limit, maxParts, maxID, digestChars int, di
 	})
 }
 
+// LensTable is the concept-review lens list: id, title, objective, questions and extra text per lens.
+func LensTable() []byte { return read("brief/lenses.json") }
+
+// LensPrompt is the prompt of one concept-review lens.
+func LensPrompt(title, objective string, questions []string, extra string) string {
+	return renderBriefText("lens.tmpl", tmplFields{"Title": title, "Objective": objective, "Questions": questions, "Extra": extra})
+}
+
 func ReviewNeutral() string { return string(read("brief/review-neutral.txt")) }
 
 func ReviewAdversarial(clean string) string {
