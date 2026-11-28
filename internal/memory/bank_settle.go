@@ -68,7 +68,20 @@ func rotateSessionHistory(now time.Time) (int, error) {
 
 // sessionOverflow counts sessionHistory entries past the cap, shared by rotateSessionHistory and `dream --dry-run`.
 func sessionOverflow(body string) (header string, keep, overflow []string) {
-	d := ParseDoc("sessionHistory.md", []byte(body))
+	return sessionOverflowDoc(ParseDoc("sessionHistory.md", []byte(body)))
+}
+
+// sessionOverflowOps is the archive ops that rotate the loaded sessionHistory doc down to its cap.
+func sessionOverflowOps(docs map[string]Doc) []Op {
+	d := docs["sessionHistory.md"]
+	if _, keep, overflow := sessionOverflowDoc(d); len(overflow) > 0 {
+		return overflowOps(d, d, keep)
+	}
+	return nil
+}
+
+// sessionOverflowDoc is sessionOverflow on a parsed or loaded doc.
+func sessionOverflowDoc(d Doc) (header string, keep, overflow []string) {
 	header, entries := docBlocks(d, false)
 	if len(entries) <= sessionHistoryMaxEntries {
 		return header, entries, nil
@@ -202,26 +215,167 @@ func moveBankCopy(root, rel string) error {
 	return os.Remove(src)
 }
 
-// pruneHeld removes held copies older than heldMaxAge or past the newest heldMaxPerFile of their bank file.
+// pruneHeld removes expired held copies (expiredHeld), each only once every entry it holds is live or archived.
 func pruneHeld(now time.Time) error {
 	byFile, err := heldCopies()
 	if err != nil {
 		return err
 	}
-	for _, ps := range byFile {
-		ages := make(map[string]time.Time, len(ps))
-		for _, p := range ps {
-			ages[p] = heldTime(p, now)
+	f := &heldFold{now: now, live: map[string]string{}}
+	if OpenBankStore != nil {
+		f.store = newBankStore(true)
+	}
+	for rel, ps := range byFile {
+		err = errors.Join(err, f.prune(rel, expiredHeld(ps, now)))
+	}
+	return errors.Join(err, f.flush())
+}
+
+// expiredHeld is the copies of one file older than heldMaxAge or past its newest heldMaxPerFile.
+func expiredHeld(ps []string, now time.Time) []string {
+	ages := make(map[string]time.Time, len(ps))
+	for _, p := range ps {
+		ages[p] = heldTime(p, now)
+	}
+	slices.SortFunc(ps, func(a, b string) int { return ages[b].Compare(ages[a]) })
+	var out []string
+	for i, p := range ps {
+		if i >= heldMaxPerFile || now.Sub(ages[p]) > heldMaxAge {
+			out = append(out, p)
 		}
-		slices.SortFunc(ps, func(a, b string) int { return ages[b].Compare(ages[a]) })
-		for i, p := range ps {
-			if i >= heldMaxPerFile || now.Sub(ages[p]) > heldMaxAge {
-				err = errors.Join(err, os.Remove(p))
+	}
+	return out
+}
+
+// heldFold archives the entries of expiring held copies that are live nowhere, then removes those copies.
+type heldFold struct {
+	now     time.Time
+	store   BankStore // nil: no db store, so a copy with unique entries stays
+	docs    map[string]Doc
+	base    Versions
+	loadErr error
+	live    map[string]string // rel -> "\n"-bounded unmarked text of its db render, archives and queued entries
+	ops     []Op
+	after   []string // copies removed once ops commit
+}
+
+// prune removes each copy of rel that holds nothing unique and queues the unique entries of the rest.
+func (f *heldFold) prune(rel string, ps []string) error {
+	var err error
+	for _, p := range ps {
+		data, rerr := os.ReadFile(p)
+		if rerr != nil {
+			err = errors.Join(err, rerr)
+			continue
+		}
+		blocks, ok := f.unique(rel, data)
+		switch {
+		case ok && len(blocks) == 0:
+			err = errors.Join(err, os.Remove(p))
+		case ok:
+			for _, b := range blocks {
+				f.ops = append(f.ops, archiveText(rel, b, f.now))
 			}
+			f.after = append(f.after, p)
 		}
 	}
 	return err
 }
+
+// unique is a copy's entries that are live nowhere; ok is false when it cannot be folded, so the copy stays.
+func (f *heldFold) unique(rel string, data []byte) ([]string, bool) {
+	cur, _ := os.ReadFile(Path(rel))
+	if !slices.Contains(bankFiles, rel) {
+		return nil, !worthKeeping(paths.MemoryStoreDir(), rel, data, cur) // no archive doc to fold into
+	}
+	if entriesHeld(rel, data, cur) {
+		return nil, true
+	}
+	if !f.load() {
+		return nil, false
+	}
+	return f.missing(rel, data), true
+}
+
+// load reads the db docs once; false when no store is linked or it cannot load.
+func (f *heldFold) load() bool {
+	if f.store == nil || f.loadErr != nil {
+		return false
+	}
+	if f.docs == nil {
+		f.docs, f.base, f.loadErr = f.store.Load()
+	}
+	return f.loadErr == nil
+}
+
+// missing is data's entries absent, byte for byte without id markers, from rel's live text; each is queued once.
+func (f *heldFold) missing(rel string, data []byte) []string {
+	live := f.liveText(rel)
+	d := ParseDoc(rel, data)
+	var out []string
+	heading := ""
+	for _, e := range d.Entries {
+		block := strings.TrimRight(e.block(), "\n")
+		if e.Kind == KindHeading && d.Grammar != GrammarDated {
+			heading = e.Lines[0] // a heading's own prose (Lines[1:]) is kept like any other block
+			if block = strings.TrimSpace(strings.Join(e.Lines[1:], "\n")); block == "" {
+				continue
+			}
+		}
+		key := unmarked(block)
+		if strings.Contains(live, "\n"+key+"\n") {
+			continue
+		}
+		live += key + "\n"
+		out = append(out, heldBlock(rel, heading, block))
+	}
+	f.live[rel] = live
+	return out
+}
+
+// heldBlock wraps a section file's block in the section it came from, as the disk archiver writes it.
+func heldBlock(rel, heading, block string) string {
+	if sectionFiles[rel] && heading != "" {
+		return overflowBlock(rel, heading, block)
+	}
+	return block
+}
+
+// liveText is rel's db render and its archive files, id markers stripped, each line "\n"-bounded.
+func (f *heldFold) liveText(rel string) string {
+	if t, ok := f.live[rel]; ok {
+		return t
+	}
+	parts := []string{"", unmarked(string(f.docs[rel].Render()))}
+	stem := strings.TrimSuffix(rel, ".md") + "-"
+	for _, p := range ownedFiles("archive") {
+		if data, err := os.ReadFile(p); err == nil && strings.HasPrefix(filepath.Base(p), stem) {
+			parts = append(parts, unmarked(string(data)))
+		}
+	}
+	return strings.Join(parts, "\n") + "\n"
+}
+
+// flush commits the queued archive entries in one Batch, then removes the copies they came from.
+func (f *heldFold) flush() error {
+	if f.loadErr != nil {
+		fmt.Fprintln(os.Stderr, "notice: memory settle kept held copies it could not fold:", f.loadErr)
+	}
+	if len(f.ops) == 0 {
+		return nil
+	}
+	rs, err := f.store.Apply(Batch{Ops: f.ops}, f.base, f.now)
+	if err = withFailedOps(err, rs); err != nil {
+		return fmt.Errorf("fold held copies into archive/: %w", err)
+	}
+	for _, p := range f.after {
+		err = errors.Join(err, os.Remove(p))
+	}
+	return err
+}
+
+// unmarked is s without its id markers, the form held copies and live text are compared in.
+func unmarked(s string) string { return idMarker().ReplaceAllString(s, "") }
 
 // heldTime is when a held copy was kept: the keepUnique stamp ending its name, else its mtime.
 func heldTime(p string, now time.Time) time.Time {
@@ -298,11 +452,11 @@ func settleDB(now time.Time, extra []string, subject string) (rotated int, err e
 	if edb != nil && len(held) == 0 {
 		retireFilesTruth() // the guard imported the Markdown a files truth left behind, with no conflict kept apart
 	}
-	swept, rotated, err := settleFilesSkipping(now, held)
+	swept, rotated, err := settleFilesSkipping(now, held, storeLinked(edb))
 	if err != nil {
 		return rotated, err
 	}
-	if err := syncSettledDB(edb, held, now, swept); err != nil {
+	if rotated, err = syncThenRotate(edb, held, now, swept, rotated); err != nil {
 		return rotated, err
 	}
 	if err := pruneHeld(time.Now()); err != nil { // retention runs on the clock, not the settle stamp
@@ -315,13 +469,41 @@ func settleDB(now time.Time, extra []string, subject string) (rotated int, err e
 	return rotated, errors.Join(commitBanks(subject), rerr)
 }
 
-// settleFilesSkipping runs the file steps except those whose paths the guard pass left conflicted.
-func settleFilesSkipping(now time.Time, held []string) (swept []string, rotated int, err error) {
+// storeLinked reports whether settle runs on the db store: an export db is open and a bank store is linked.
+func storeLinked(edb ExportDB) bool { return edb != nil && OpenBankStore != nil }
+
+// syncThenRotate imports the file steps' changes, then rotates sessionHistory on the db store when one is linked.
+func syncThenRotate(edb ExportDB, held []string, now time.Time, swept []string, rotated int) (int, error) {
+	if err := syncSettledDB(edb, held, now, swept); err != nil || !storeLinked(edb) {
+		return rotated, err
+	}
+	return rotateStoreLocked(held, now)
+}
+
+// rotateStoreLocked rotates sessionHistory on the db store after the file steps were imported, so no side forks.
+func rotateStoreLocked(held []string, now time.Time) (int, error) {
+	if conflictsTouch(held, "sessionHistory.md", archiveRel("sessionHistory.md", now)) {
+		return 0, nil
+	}
+	n, err := archiveStoreLocked(now, sessionOverflowOps)
+	if err != nil {
+		return n, fmt.Errorf("memory settle: rotate session history: %w", err)
+	}
+	return n, nil
+}
+
+// settleFilesSkipping runs the file steps except on paths the guard left conflicted; with storeDB, rotation runs later.
+func settleFilesSkipping(now time.Time, held []string, storeDB bool) (swept []string, rotated int, err error) {
 	if len(held) > 0 {
 		fmt.Fprintln(os.Stderr, "notice: memory settle skipped conflicted paths:", strings.Join(held, ", "))
 	}
 	if !conflictsTouch(held, "sessionHistory.md", "archive/sessionHistory-"+now.Format("2006-01")+".md") { // a rotation would overwrite the kept side
-		if rotated, err = settleDir(now); err != nil {
+		if storeDB {
+			err = stampAndRevise(now)
+		} else {
+			rotated, err = settleDir(now)
+		}
+		if err != nil {
 			return nil, rotated, err
 		}
 	}
@@ -334,8 +516,11 @@ func syncSettledDB(edb ExportDB, held []string, now time.Time, swept []string) e
 	if edb == nil {
 		return nil
 	}
-	candidates := append([]string{"sessionHistory.md", "decisionLog.md", "conventions.md",
-		"archive/sessionHistory-" + now.Format("2006-01") + ".md"}, swept...)
+	candidates := append([]string{"sessionHistory.md", "decisionLog.md", "conventions.md", "activeContext.md",
+		"progress.md", archiveRel("sessionHistory.md", now)}, swept...)
+	for name := range archiveCaps {
+		candidates = append(candidates, archiveRel(name, now))
+	}
 	for _, p := range ownedFiles("archive") {
 		if rel := "archive/" + filepath.Base(p); !slices.Contains(candidates, rel) {
 			candidates = append(candidates, rel)
@@ -385,6 +570,19 @@ func openSettleExport() (ExportDB, func() error, error) {
 		return nil, noop, nil
 	}
 	return db, closeDB, err
+}
+
+// guardHeldLocked runs one guard pass with the bank lock held; storeDB is false when no db store is linked.
+func guardHeldLocked() (storeDB bool, held []string, err error) {
+	edb, closeDB, err := openSettleExport()
+	if err != nil {
+		return false, nil, err
+	}
+	if !storeLinked(edb) {
+		return false, nil, closeDB()
+	}
+	_, held, err = guardPass(edb, paths.MemoryStoreDir())
+	return true, held, errors.Join(err, closeDB())
 }
 
 // guardPass runs the export guard without retaking the held lock, printing what it imported or kept apart.
@@ -514,16 +712,21 @@ func newestMtime() time.Time {
 	return newest
 }
 
-// settleDir stamps IDs, strikes revised entries and rotates sessionHistory; it wraps only the blocks it changed.
+// settleDir stamps IDs, strikes revised entries and rotates sessionHistory on disk (the bank with no db store).
 func settleDir(now time.Time) (int, error) {
-	_, texts, err := assignIDTexts(now)
-	if err != nil {
-		return 0, err
-	}
-	if err := reviseDir(texts); err != nil {
+	if err := stampAndRevise(now); err != nil {
 		return 0, err
 	}
 	return rotateSessionHistory(now)
+}
+
+// stampAndRevise stamps IDs and strikes revised entries; it wraps only the blocks it changed.
+func stampAndRevise(now time.Time) error {
+	_, texts, err := assignIDTexts(now)
+	if err != nil {
+		return err
+	}
+	return reviseDir(texts)
 }
 
 // catalogDescMax caps a catalog description in runes, ellipsis included.

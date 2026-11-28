@@ -184,12 +184,14 @@ func (s dbBankStore) Apply(b Batch, base Versions, now time.Time) (rs []OpResult
 }
 
 func (s dbBankStore) applyLocked(b Batch, base Versions, now time.Time) (rs []OpResult, err error) {
+	// Best-effort import of pending disk edits so a disk write and this batch never fork; the after pass reports errors.
+	_, _, _ = exportAfterApply()
 	locked := dbBankStore{locked: true}
 	if err = locked.with(func(st BankStore) (e error) { rs, e = st.Apply(b, base, now); return }); err != nil {
 		return
 	}
-	clean, xerr := exportAfterApply()
-	if xerr != nil {
+	clean, indexErr, xerr := exportAfterApply()
+	if xerr = errors.Join(indexErr, xerr); xerr != nil {
 		return rs, &afterCommitError{&committedErr{fmt.Errorf("batch committed in the db; markdown export: %w", xerr)}}
 	}
 	if clean {
@@ -198,23 +200,24 @@ func (s dbBankStore) applyLocked(b Batch, base Versions, now time.Time) (rs []Op
 	return
 }
 
-// exportAfterApply runs the guard after a db commit under the held bank lock; clean means it ran with no conflict.
-func exportAfterApply() (clean bool, err error) {
+// exportAfterApply runs the guard under the held bank lock, before and after a db commit; clean means no conflict.
+func exportAfterApply() (clean bool, indexErr, err error) {
 	if OpenExportDB == nil {
-		return false, nil
+		return false, nil, nil
 	}
 	edb, closeDB, err := OpenExportDB()
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	indexErr, conflicts, err := guardPass(edb, paths.MemoryStoreDir())
-	return len(conflicts) == 0 && err == nil && indexErr == nil, errors.Join(indexErr, err, closeDB())
+	err = errors.Join(err, closeDB())
+	return len(conflicts) == 0 && err == nil && indexErr == nil, indexErr, err
 }
 
 // ApplyDocs runs b over a copy of docs; a failed op fails the batch, so a store writes nothing.
 func ApplyDocs(docs map[string]Doc, b Batch, now time.Time) (map[string]Doc, []OpResult, error) {
 	b.Ops = readAsLoaded(docs, slices.Clone(b.Ops))
-	if err := b.validate(); err != nil {
+	if err := b.validateOps(true); err != nil {
 		return nil, nil, err
 	}
 	out := maps.Clone(docs)

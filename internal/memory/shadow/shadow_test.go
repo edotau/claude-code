@@ -488,6 +488,34 @@ func TestShadowConflictKindStep(t *testing.T) {
 	}
 }
 
+// TestShadowKeepSyncTextStep: v9 keeps a stale peer row's unique text once, resolves every row and deletes none.
+func TestShadowKeepSyncTextStep(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "memory.db"), sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := sqlite.Migrate(ctx, db, memorySteps[:len(memorySteps)-1], sqlite.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	up := `{"Doc":"conventions.md","ID":"aaaa0001","Kind":"bullet","Lines":"- kept peer text"}`
+	execShadow(t, db, `INSERT INTO docs(path, kind, header, grammar) VALUES('conventions.md', 'bank', '# Conventions', 'bullets')`,
+		`INSERT INTO conflicts(entry_rowid, peer_origin, peer_seq, payload, at, kind, op) VALUES(NULL, 'p', 1, '`+up+`', 't', 'diverged', 'upsert')`,
+		`INSERT INTO conflicts(entry_rowid, peer_origin, peer_seq, payload, at, kind, op) VALUES(NULL, 'p', 2, '`+up+`', 't', 'diverged', 'upsert')`,
+		`INSERT INTO conflicts(entry_rowid, peer_origin, peer_seq, payload, at, kind, op) VALUES(NULL, 'p', 3, '', 't', 'blocked', 'order')`)
+	if _, err := migrateMemoryDB(ctx, db, sqlite.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var kept, open, rows int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM entries WHERE deleted = 0 AND lines = '- kept peer text'`).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("kept peer text rows = %d (%v), want 1", kept, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*), COALESCE(SUM(resolved = 0), 0) FROM conflicts`).Scan(&rows, &open); err != nil || rows != 3 || open != 0 {
+		t.Fatalf("conflict rows = %d, unresolved %d (%v); want 3 kept, 0 unresolved", rows, open, err)
+	}
+}
+
 // flat3Fixture is an un-upgraded store: repeated headings, an undated entry, an id-less file.
 var flat3Fixture = []struct{ rel, body string }{
 	{"decisionLog.md", "# Decision Log\n\n## 2026-01-15 — Same title <!-- id:aaaa0001 -->\n\nfirst body\n\n## 2026-01-15 — Same title\n\nsecond body\n\n## Undated entry\n\nno date here\n"},

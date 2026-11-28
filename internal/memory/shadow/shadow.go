@@ -27,7 +27,7 @@ import (
 var memorySteps = []sqlite.Step{{Name: "schema", Up: schemaV1}, {Name: "area", Up: areaV2},
 	{Name: "conflict-kind", Up: conflictKindV3}, {Name: "vectors", Up: vectorsV4}, {Name: "entry-uid", Up: entryUIDV5},
 	{Name: "doc-order", Up: orderV6}, {Name: "drop-capture", Up: dropCaptureV7},
-	{Name: "drop-sync", Up: dropSyncV8}}
+	{Name: "drop-sync", Up: dropSyncV8}, {Name: "keep-sync-text", Up: keepSyncTextV9}}
 
 // schemaV1Stmts is schema v1, one statement per Exec so a failure names its statement.
 var schemaV1Stmts = []string{

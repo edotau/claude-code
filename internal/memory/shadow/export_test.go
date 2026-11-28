@@ -116,11 +116,14 @@ func testShadowExportConflict(t *testing.T, db memory.ExportDB, root string) {
 		t.Fatal(err)
 	}
 	rep, err := memory.ExportGuardLocked(db, root)
-	if err != nil || !slices.Equal(rep.Conflicts, []string{"decisionLog.md"}) {
-		t.Fatalf("conflict ExportGuard: %+v err=%v", rep, err)
+	if err != nil || len(rep.Conflicts) != 0 || !slices.Contains(rep.Imported, "decisionLog.md") {
+		t.Fatalf("both-changed ExportGuard must converge: %+v err=%v", rep, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "decisionLog.md")); string(got) != diskEdit {
-		t.Fatalf("conflict clobbered disk: %q", got)
+		t.Fatalf("converge clobbered disk: %q", got)
+	}
+	if n := shadowCount(t, `SELECT count(*) FROM entries WHERE doc LIKE 'archive/decisionLog-%' AND deleted = 0 AND lines LIKE '%db edit.%'`); n != 1 {
+		t.Fatalf("archived db edit rows = %d, want 1 (the losing side is kept)", n)
 	}
 	if err := os.Remove(filepath.Join(root, "notes", "new.md")); err != nil {
 		t.Fatal(err)
@@ -542,7 +545,7 @@ func wantStamped(t *testing.T, rel string) {
 	}
 }
 
-func TestRebuildUnderDBTruthRefusesOnExportConflict(t *testing.T) {
+func TestRebuildUnderDBTruthConvergesSectionsConflict(t *testing.T) {
 	e := newParityEnv(t)
 	truthAdd(t, e, "base")
 	old := memory.OpenExportDB
@@ -553,11 +556,11 @@ func TestRebuildUnderDBTruthRefusesOnExportConflict(t *testing.T) {
 	if err := os.WriteFile(memory.Path("activeContext.md"), []byte(activeMarkdown(t)+"- outside\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RebuildShadow(context.Background()); err == nil {
-		t.Fatal("rebuild under db truth went ahead over an export conflict")
+	if _, err := RebuildShadow(context.Background()); err != nil {
+		t.Fatalf("rebuild after a converged sections conflict: %v", err)
 	}
-	if n := shadowCount(t, `SELECT count(*) FROM entries WHERE lines LIKE '%db only change%'`); n != 1 {
-		t.Fatalf("db rows with the db-only change = %d after the refused rebuild, want 1", n)
+	if n := shadowCount(t, `SELECT count(*) FROM entries WHERE deleted = 0 AND lines LIKE '%db only change%'`); n != 1 {
+		t.Fatalf("live db rows with the db-only change = %d after the rebuild, want 1 (kept live or archived)", n)
 	}
 }
 

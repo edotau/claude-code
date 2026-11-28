@@ -30,18 +30,45 @@ func exportBeforeRebuild() error {
 	if err != nil {
 		return err
 	}
-	rep, err := memory.ExportGuardLocked(edb, paths.MemoryStoreDir())
-	err = errors.Join(err, closeDB())
+	// a converging pass archives into db docs the next pass writes out: repeat until the files hold every entry
+	var rep memory.ExportReport
+	for range 3 {
+		if rep, err = memory.ExportGuardLocked(edb, paths.MemoryStoreDir()); err != nil || len(rep.Written)+len(rep.Imported) == 0 {
+			break
+		}
+	}
+	var open []string
 	if err == nil && len(rep.Conflicts) > 0 {
-		return fmt.Errorf("memory: export conflicts %v: list them with `memory shadow --conflicts`, then rebuild again", rep.Conflicts)
+		open, err = stillOpen(edb.(*exportDB).db, rep.Conflicts)
+	}
+	err = errors.Join(err, closeDB())
+	if err == nil && len(open) > 0 {
+		return fmt.Errorf("memory: export conflicts %v: resolve them with `memory shadow --conflicts --resolve`, then rebuild again", open)
 	}
 	return err
+}
+
+// stillOpen is the docs of a pass's conflicts that keep an unresolved row; a row the pass resolved again is gone.
+func stillOpen(db *sql.DB, docs []string) ([]string, error) {
+	var out []string
+	for _, d := range docs {
+		var n int
+		if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM conflicts
+			WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?`, d).Scan(&n); err != nil {
+			return nil, fmt.Errorf("memory: export conflicts %s: %w", d, err)
+		}
+		if n > 0 && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 type exportDB struct {
 	db    *sql.DB
 	root  string
 	moved map[int64]bool
+	open  map[string]bool // docs with an unresolved export conflict, loaded on first use
 }
 
 func openExportDB() (memory.ExportDB, func() error, error) {
@@ -117,15 +144,104 @@ func (e *exportDB) Rendered(rel string) (string, error) {
 }
 
 func (e *exportDB) MarkRendered(rel, sum string) error {
-	_, err := e.db.ExecContext(context.Background(), `INSERT INTO meta(key, value) VALUES(?, ?)
+	ctx := context.Background()
+	_, err := e.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "render:"+rel, sum)
+	if err != nil {
+		return fmt.Errorf("memory: export mark %s: %w", rel, err)
+	}
+	if memory.Mergeable(rel) { // the merge base outlives git history: kept beside the sum
+		data, rerr := e.Render(rel)
+		if rerr == nil && hex.EncodeToString(sha256Of(data)) == sum {
+			err = storeBase(ctx, e.db, rel, data)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("memory: export mark %s: %w", rel, err)
 	}
 	if err := e.stampExported(rel, sum); err != nil {
 		return err
 	}
-	return execEntryCount(context.Background(), e.db)
+	return execEntryCount(ctx, e.db)
+}
+
+func sha256Of(b []byte) []byte {
+	s := sha256.Sum256(b)
+	return s[:]
+}
+
+// storeBase keeps data as rel's merge base, meta renderbody:<rel>, for a log the guard merges.
+func storeBase(ctx context.Context, x interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, rel string, data []byte) error {
+	if !memory.Mergeable(rel) {
+		return nil
+	}
+	_, err := x.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, "renderbody:"+rel, string(data))
+	return err
+}
+
+// RenderedBytes is rel's stored merge base, nil when none was stored.
+func (e *exportDB) RenderedBytes(rel string) ([]byte, error) {
+	var val string
+	err := e.db.QueryRowContext(context.Background(), `SELECT value FROM meta WHERE key = ?`, "renderbody:"+rel).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("memory: export base %s: %w", rel, err)
+	}
+	return []byte(val), nil
+}
+
+// ResolveConflicts resolves rel's unresolved export conflict rows; the open set is read once per db.
+func (e *exportDB) ResolveConflicts(rel string) error {
+	ctx := context.Background()
+	if e.open == nil {
+		docs, err := openDocs(ctx, e.db, "")
+		if err != nil {
+			return err
+		}
+		e.open = make(map[string]bool, len(docs))
+		for _, d := range docs {
+			e.open[d] = true
+		}
+	}
+	if !e.open[rel] {
+		return nil
+	}
+	if _, err := e.db.ExecContext(ctx, `UPDATE conflicts SET resolved = 1
+		WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?`, rel); err != nil {
+		return fmt.Errorf("memory: export resolve %s: %w", rel, err)
+	}
+	delete(e.open, rel)
+	return nil
+}
+
+// openDocs lists the docs with an unresolved export conflict, of kind when kind is set.
+func openDocs(ctx context.Context, db *sql.DB, kind string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT doc FROM conflicts WHERE entry_rowid = 0 AND resolved = 0
+		AND (?1 = '' OR kind = ?1) ORDER BY doc`, kind)
+	if err != nil {
+		return nil, fmt.Errorf("memory: export conflicts: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, fmt.Errorf("memory: export conflicts: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// Archive applies Go's archive ops through the store's own Apply: one transaction, no export (the guard runs it).
+func (e *exportDB) Archive(ops []memory.Op, now time.Time) error {
+	_, err := sqlBankStore{db: e.db}.Apply(memory.Batch{Ops: ops}, nil, now)
+	return err
 }
 
 // execEntryCount keeps meta 'entries' at the live row count, which row recall checks against its imported count.
@@ -164,6 +280,9 @@ func (e *exportDB) RecordConflict(rel, kind string) error {
 	if err != nil {
 		return fmt.Errorf("memory: export conflict %s: %w", rel, err)
 	}
+	if e.open != nil {
+		e.open[rel] = true
+	}
 	return nil
 }
 
@@ -186,6 +305,9 @@ func (e *exportDB) Import(rel, wantSum string) error {
 			return err
 		}
 		if err := e.upsertImportDoc(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := storeBase(ctx, tx, rel, d.raw); err != nil {
 			return err
 		}
 		for k, v := range map[string]string{"render:" + rel: hex.EncodeToString(sum[:]), "stat:" + rel: d.stamp} {
@@ -296,7 +418,7 @@ func (e *exportDB) claimMovedRows(ctx context.Context, tx *sql.Tx, doc string, o
 		if rowids[i] != 0 || en.id == "" || count[en.id] != 1 {
 			continue
 		}
-		rowid, ok, err := e.findMovedRow(ctx, tx, doc, en.id)
+		rowid, ok, err := e.findMovedRow(ctx, tx, doc, en)
 		if err != nil {
 			return nil, err
 		}
@@ -307,35 +429,75 @@ func (e *exportDB) claimMovedRows(ctx context.Context, tx *sql.Tx, doc string, o
 	return oldLines, nil
 }
 
-// findMovedRow claims the one entries row with id in another doc when that doc already dropped it or lacks it on disk.
-func (e *exportDB) findMovedRow(ctx context.Context, tx *sql.Tx, doc, id string) (int64, bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, doc, deleted FROM entries WHERE id = ? AND doc <> ?`, id, doc)
-	if err != nil {
+// movedRow is the one entries row elsewhere with an importing entry's id.
+type movedRow struct {
+	rowid, version int64
+	src, lines     string
+	deleted        bool
+}
+
+// findMovedRow claims the one row with en's id in another doc that dropped it; a live row only per liveMoveOK.
+func (e *exportDB) findMovedRow(ctx context.Context, tx *sql.Tx, doc string, en shadowEntry) (int64, bool, error) {
+	r, found, err := oneRowWithID(ctx, tx, doc, en.id)
+	if err != nil || !found {
 		return 0, false, err
 	}
-	defer rows.Close()
-	var rowid int64
-	var src string
-	var del, n int
-	for rows.Next() {
-		if err := rows.Scan(&rowid, &src, &del); err != nil {
+	ok := e.moved[r.rowid]
+	if !r.deleted {
+		if ok, err = e.liveMoveOK(ctx, tx, r.src, r.lines, en); err != nil {
 			return 0, false, err
 		}
-		n++
-	}
-	if err := rows.Err(); err != nil || n != 1 {
-		return 0, false, err
-	}
-	ok := e.moved[rowid]
-	if del == 0 {
-		ok = e.missingFromDocFile(src, id)
 	}
 	if !ok {
 		return 0, false, nil
 	}
-	delete(e.moved, rowid)
-	_, err = tx.ExecContext(ctx, `UPDATE entries SET seq = -rowid WHERE rowid = ?`, rowid)
-	return rowid, err == nil, err
+	delete(e.moved, r.rowid)
+	res, err := tx.ExecContext(ctx, `UPDATE entries SET seq = -rowid WHERE rowid = ? AND version = ?`, r.rowid, r.version)
+	if err != nil {
+		return 0, false, err
+	}
+	claimed, err := res.RowsAffected() // compare-and-set: the row is still at the version read
+	return r.rowid, err == nil && claimed == 1, err
+}
+
+// oneRowWithID is the entries row with id outside doc; found is false unless exactly one exists.
+func oneRowWithID(ctx context.Context, tx *sql.Tx, doc, id string) (r movedRow, found bool, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, doc, deleted, lines, version FROM entries WHERE id = ? AND doc <> ?`, id, doc)
+	if err != nil {
+		return r, false, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		if err := rows.Scan(&r.rowid, &r.src, &r.deleted, &r.lines, &r.version); err != nil {
+			return r, false, err
+		}
+		n++
+	}
+	return r, n == 1, rows.Err()
+}
+
+// liveMoveOK: src's file dropped the row and the text is unchanged or src's db side still has its last render.
+func (e *exportDB) liveMoveOK(ctx context.Context, tx *sql.Tx, src, lines string, en shadowEntry) (bool, error) {
+	if !e.missingFromDocFile(src, en.id) {
+		return false, nil
+	}
+	if canonText(lines) == canonText(en.lines) {
+		return true, nil
+	}
+	var last string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, "render:"+src).Scan(&last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	cur, err := renderShadowDoc(ctx, tx, src)
+	if err != nil {
+		return false, err
+	}
+	return hex.EncodeToString(sha256Of(cur)) == last, nil
 }
 
 // missingFromDocFile reports whether src on disk lacks id (or is gone), so a later import of src will drop it.
@@ -541,6 +703,210 @@ func ClearExportConflict(id string) error {
 		return fmt.Errorf("memory: export clear %s: %w", clean, err)
 	}
 	return nil
+}
+
+// ResolveExportConflicts archives what conflict copies alone hold, backs them up and resolves safe rows; it lists each.
+func ResolveExportConflicts() (out []string, err error) {
+	err = memory.WithBankLock(0, func() error {
+		edb, closeDB, oerr := openExportDB()
+		if oerr != nil {
+			return oerr
+		}
+		out, oerr = resolveAll(edb.(*exportDB), time.Now())
+		return errors.Join(oerr, closeDB())
+	})
+	return out, err
+}
+
+// resolveAll runs guard, fold, guard (exporting the new archive text), then the row steps.
+func resolveAll(e *exportDB, now time.Time) ([]string, error) {
+	if _, err := memory.ExportGuardLocked(e, e.root); err != nil {
+		return nil, err
+	}
+	out, err := foldCopies(e, now)
+	if err != nil {
+		return out, err
+	}
+	if _, err := memory.ExportGuardLocked(e, e.root); err != nil {
+		return out, err
+	}
+	dropped, err := dropEmptyDeleted(e)
+	out = append(out, dropped...)
+	if err != nil {
+		return out, err
+	}
+	left, err := resolveSettled(e)
+	return append(out, left...), err
+}
+
+// foldCopies archives what each conflict copy of a bank or archive file holds that no live row has, then moves it.
+func foldCopies(e *exportDB, now time.Time) ([]string, error) {
+	held := memory.HeldDir()
+	copies, err := keptCopies(held)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	live := map[string]map[string]bool{}
+	for _, rel := range copies {
+		base, _ := memory.KeptCopyBase(rel)
+		name := path.Base(rel)
+		if !strings.Contains(name, ".db-conflict-") && !strings.Contains(name, ".outside-") || !archivable(base) {
+			continue // swap holds are the guard's; notes and records have no archive doc
+		}
+		if live[base] == nil {
+			if live[base], err = liveBlocks(e.db, base); err != nil {
+				return out, err
+			}
+		}
+		n, err := foldCopy(e, rel, base, live[base], now)
+		if err != nil {
+			return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
+		}
+		out = append(out, fmt.Sprintf("folded %s: %d archived", rel, n))
+	}
+	return out, nil
+}
+
+// archivable reports a bank file or an archive of one: rel whose lost entries have an archive doc.
+func archivable(rel string) bool {
+	if slices.Contains(memory.BankFiles(), rel) {
+		return true
+	}
+	src, ok := memory.ArchiveSource(path.Base(rel))
+	return ok && strings.HasPrefix(rel, "archive/") && slices.Contains(memory.BankFiles(), src+".md")
+}
+
+// foldCopy archives copy rel's entries live lacks, then backs the copy up and removes it from the held dir.
+func foldCopy(e *exportDB, rel, base string, live map[string]bool, now time.Time) (int, error) {
+	held := memory.HeldDir()
+	full := filepath.Join(held, filepath.FromSlash(rel))
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return 0, err
+	}
+	n, err := memory.FoldHeld(e, base, data, func(b string) bool { return live[liveKey(b)] }, now)
+	if err != nil {
+		return n, err
+	}
+	if _, err := paths.Backup(full, data); err != nil {
+		return n, err
+	}
+	return n, removeKeptCopy(held, rel)
+}
+
+// liveKey is an entry's text for the live check: id markers and trailing whitespace stripped.
+func liveKey(s string) string {
+	return strings.TrimRight(idMarkRE.ReplaceAllString(s, ""), " \t\n")
+}
+
+// liveBlocks is the liveKey set of every live entry of base's bank file and of every archive doc.
+func liveBlocks(db *sql.DB, base string) (map[string]bool, error) {
+	src := base
+	if s, ok := memory.ArchiveSource(path.Base(base)); ok && strings.HasPrefix(base, "archive/") {
+		src = s + ".md"
+	}
+	rows, err := db.QueryContext(context.Background(), `SELECT lines FROM entries WHERE deleted = 0
+		AND (doc = ? OR doc LIKE 'archive/%')`, src)
+	if err != nil {
+		return nil, fmt.Errorf("memory: resolve live %s: %w", base, err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var lines string
+		if err := rows.Scan(&lines); err != nil {
+			return nil, fmt.Errorf("memory: resolve live %s: %w", base, err)
+		}
+		out[liveKey(lines)] = true
+	}
+	return out, rows.Err()
+}
+
+// dropEmptyDeleted drops a deleted-outside doc whose file is gone and that has no entry rows, its text backed up.
+func dropEmptyDeleted(e *exportDB) ([]string, error) {
+	ctx := context.Background()
+	docs, err := openDocs(ctx, e.db, "deleted-outside")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, rel := range docs {
+		var n int
+		if err := e.db.QueryRowContext(ctx, `SELECT count(*) FROM entries WHERE doc = ?`, rel).Scan(&n); err != nil {
+			return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
+		}
+		if _, serr := os.Stat(filepath.Join(e.root, filepath.FromSlash(rel))); n > 0 || !errors.Is(serr, fs.ErrNotExist) {
+			out = append(out, fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n))
+			continue
+		}
+		if err := dropDoc(ctx, e, rel); err != nil {
+			return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
+		}
+		out = append(out, "dropped empty "+rel)
+	}
+	return out, nil
+}
+
+// dropDoc backs up rel's rendered text, then deletes its docs row and baselines and resolves its rows.
+func dropDoc(ctx context.Context, e *exportDB, rel string) error {
+	body, err := e.Render(rel)
+	if err == nil && strings.TrimSpace(string(body)) != "" {
+		_, err = paths.Backup(filepath.Join(e.root, filepath.FromSlash(rel)), body)
+	} else if errors.Is(err, sql.ErrNoRows) {
+		err = nil // no docs row: only the conflict rows are left
+	}
+	if err != nil {
+		return err
+	}
+	return sqlite.Tx(ctx, e.db, func(tx *sql.Tx) error {
+		for _, q := range []string{`DELETE FROM docs WHERE path = ?1`,
+			`DELETE FROM meta WHERE key IN ('render:' || ?1, 'stat:' || ?1, 'hash:' || ?1, 'renderbody:' || ?1)`,
+			`UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?1`} {
+			if _, err := tx.ExecContext(ctx, q, rel); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// resolveSettled resolves each open row whose file has no conflict copy left and agrees with the db; it lists the rest.
+func resolveSettled(e *exportDB) ([]string, error) {
+	ctx := context.Background()
+	docs, err := openDocs(ctx, e.db, "")
+	if err != nil {
+		return nil, err
+	}
+	copies, err := keptCopies(memory.HeldDir())
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, doc := range docs {
+		base, _ := memory.KeptCopyBase(doc)
+		base, _, _ = strings.Cut(base, "#")
+		if slices.ContainsFunc(copies, func(c string) bool { b, _ := memory.KeptCopyBase(c); return b == base }) || !agrees(e, base) {
+			out = append(out, "open "+doc)
+			continue
+		}
+		if _, err := e.db.ExecContext(ctx, `UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0
+			AND doc = ?`, doc); err != nil {
+			return out, fmt.Errorf("memory: resolve %s: %w", doc, err)
+		}
+		out = append(out, "resolved "+doc)
+	}
+	return out, nil
+}
+
+// agrees reports rel's file and db render holding the same bytes.
+func agrees(e *exportDB, rel string) bool {
+	disk, err := os.ReadFile(filepath.Join(e.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	cur, err := e.Render(rel)
+	return err == nil && string(cur) == string(disk)
 }
 
 // removeKeptCopy deletes rel when it is a regular file; os.Root keeps every step inside root, symlinks included.

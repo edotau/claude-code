@@ -25,11 +25,28 @@ var archiveCaps = map[string]int{
 // sectionFiles are the replace-each-session files: every "## " section stays, each keeps its top (newest) bullets.
 var sectionFiles = map[string]bool{"activeContext.md": true, "progress.md": true}
 
-// archiveOverflow moves the oldest overflow blocks of root's durable files to its archive/ and returns the count.
-func archiveOverflow(now time.Time) (int, error) {
+// archiveOverflow caps the durable files after a clean guard pass: on the db store, or on disk with none linked.
+func archiveOverflow(now time.Time) (moved int, err error) {
+	err = withBankLock(BankLockWait, func() error {
+		storeDB, held, err := guardHeldLocked()
+		if err != nil {
+			return err
+		}
+		if !storeDB {
+			moved, err = archiveFilesLocked(now)
+			return err
+		}
+		moved, err = archiveStoreLocked(now, func(docs map[string]Doc) []Op { return capOverflowOps(docs, held, now) })
+		return err
+	})
+	return moved, err
+}
+
+// archiveFilesLocked is the disk archiver for a bank with no db store, the bank lock held.
+func archiveFilesLocked(now time.Time) (int, error) {
 	total := 0
 	for name, capLines := range archiveCaps {
-		n, err := archiveFile(name, capLines, now)
+		n, err := archiveFileLocked(name, capLines, now)
 		if err != nil {
 			return total, err
 		}
@@ -38,7 +55,65 @@ func archiveOverflow(now time.Time) (int, error) {
 	return total, nil
 }
 
-// archivePath is the archive/<name>-<yyyy-mm>.md destination of archiveFile.
+// archiveStoreLocked moves the entries pick selects from the loaded store to archive/ in one Batch, lock held.
+func archiveStoreLocked(now time.Time, pick func(map[string]Doc) []Op) (int, error) {
+	st := newBankStore(true)
+	docs, base, err := st.Load()
+	if err != nil {
+		return 0, err
+	}
+	// an ambiguous ref has no version and is not writable; it stays live so one duplicate cannot refuse the batch
+	ops := slices.DeleteFunc(pick(docs), func(o Op) bool { return o.ID != "" && base[o.ID] == "" })
+	if len(ops) == 0 {
+		return 0, nil
+	}
+	rs, err := st.Apply(Batch{Ops: ops}, base, now)
+	moved := 0
+	for _, r := range rs {
+		if r.Outcome == DreamOK {
+			moved++
+		}
+	}
+	return moved, withFailedOps(err, rs)
+}
+
+// capOverflowOps is the archive ops for every capped file over its cap, skipping files the guard left held.
+func capOverflowOps(docs map[string]Doc, held []string, now time.Time) []Op {
+	var ops []Op
+	for name, capLines := range archiveCaps {
+		if conflictsTouch(held, name, archiveRel(name, now)) {
+			continue
+		}
+		d := docs[name]
+		norm := normaliseSections(d)
+		if _, keep, overflow := docOverflow(norm, capLines); len(overflow) > 0 {
+			ops = append(ops, overflowOps(d, norm, keep)...)
+		}
+	}
+	return ops
+}
+
+// overflowOps archives, by ref and with the original's bytes, each live entry of split that keep leaves out.
+func overflowOps(orig, split Doc, keep []string) []Op {
+	refs := map[string]int{}
+	live := map[string]string{}
+	for _, e := range orig.Entries {
+		refs[e.Ref()]++
+		live[e.Ref()] = contentRef(e.block())
+	}
+	kept := keptEntries(split, keep)
+	var ops []Op
+	for i, e := range split.Entries {
+		r := e.Ref()
+		if read, ok := live[r]; !kept[i] && ok && refs[r] == 1 {
+			delete(live, r) // each original moves once; an ambiguous ref stays live
+			ops = append(ops, archiveOp(r, read))
+		}
+	}
+	return ops
+}
+
+// archivePath is the archive/<name>-<yyyy-mm>.md destination of archiveFileLocked.
 func archivePath(name string, now time.Time) string {
 	return paths.MemorySub("archive", strings.TrimSuffix(name, ".md")+"-"+now.Format("2006-01")+".md")
 }
@@ -221,39 +296,41 @@ func docOverflow(d Doc, capLines int) (header string, keep, overflow []string) {
 	return header, keep, overflow
 }
 
-// archiveFile prunes the typed file name under the bank lock, archiving the oldest overflow first so nothing is lost.
+// archiveFile is archiveFileLocked under the bank lock: the disk archiver alone, with no guard pass.
 func archiveFile(name string, capLines int, now time.Time) (moved int, err error) {
-	path := Path(name)
-	err = withBankLock(BankLockWait, func() error {
-		data, err := readFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		doc := normaliseSections(ParseDoc(name, data))
-		_, keep, overflow := docOverflow(doc, capLines)
-		if len(overflow) == 0 {
-			if string(doc.Render()) != string(data) {
-				if ok, err := writeIfStill(path, data, true, doc.Render(), 0o600); err != nil || !ok {
-					return err
-				}
-				moved = 1 // report a normalization-only bank change to dream's changed probe
-			}
-			return nil
-		}
-		text, overflow := partitionDoc(doc, keep)
-		if err := appendArchiveOverflow(name, now, overflow); err != nil {
-			return err
-		}
-		if ok, err := writeIfStill(path, data, true, []byte(text), 0o600); err != nil || !ok {
-			return err
-		}
-		moved = len(overflow)
-		return nil
-	})
+	err = withBankLock(BankLockWait, func() (e error) { moved, e = archiveFileLocked(name, capLines, now); return })
 	return moved, err
+}
+
+// archiveFileLocked prunes the typed file name with the bank lock held, archiving the oldest overflow first.
+func archiveFileLocked(name string, capLines int, now time.Time) (int, error) {
+	path := Path(name)
+	data, err := readFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	doc := normaliseSections(ParseDoc(name, data))
+	_, keep, overflow := docOverflow(doc, capLines)
+	if len(overflow) == 0 {
+		if string(doc.Render()) == string(data) {
+			return 0, nil
+		}
+		if ok, err := writeIfStill(path, data, true, doc.Render(), 0o600); err != nil || !ok {
+			return 0, err
+		}
+		return 1, nil // report a normalization-only bank change to dream's changed probe
+	}
+	text, overflow := partitionDoc(doc, keep)
+	if err := appendArchiveOverflow(name, now, overflow); err != nil {
+		return 0, err
+	}
+	if ok, err := writeIfStill(path, data, true, []byte(text), 0o600); err != nil || !ok {
+		return 0, err
+	}
+	return len(overflow), nil
 }
 
 // appendArchiveOverflow appends only entries not already archived, including whitespace-variant retries.

@@ -491,11 +491,11 @@ func TestExportGuardSameIDEditKeepsOneHeldCopy(t *testing.T) {
 	for range 2 {
 		exportGuard(t, db)
 	}
-	if got := exportRead(t, root, "sessionHistory.md"); got != disk || !slices.Equal(slices.Compact(db.conflicts), []string{"both-changed sessionHistory.md"}) {
+	if got := exportRead(t, root, "sessionHistory.md"); got != disk || !slices.Equal(slices.Compact(db.conflicts), []string{"both-changed sessionHistory.md#aaaa0001"}) {
 		t.Fatalf("same-id edit = %q %v, want the disk kept and one both-changed conflict", got, db.conflicts)
 	}
 	m := heldGlob(t, "sessionHistory.md", ".db-conflict-*")
-	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != db.docs["sessionHistory.md"] {
+	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != sessionLog(sessionEntry("aaaa0001", "s", "db edit.")) {
 		t.Fatalf("held copies = %v %q, want one holding the db side", m, got)
 	}
 }

@@ -33,6 +33,13 @@ type ExportDB interface {
 	RecordConflict(rel, kind string) error // lists rel in the db conflicts table for `memory shadow --conflicts`
 }
 
+// exportStore is the export db's convergence side; a db without it keeps both-changed sides as held copies.
+type exportStore interface {
+	RenderedBytes(rel string) ([]byte, error) // the bytes last rendered or imported for rel; nil when not stored
+	ResolveConflicts(rel string) error        // resolves rel's open export conflicts once its two sides agree
+	Archive(ops []Op, now time.Time) error    // applies Go's archive ops (archiveText) in one transaction
+}
+
 // ErrExportStale is Import's refusal: the db changed since the guard rendered it.
 var ErrExportStale = errors.New("memory: export import: db changed since the check")
 
@@ -161,10 +168,7 @@ func guardOne(db ExportDB, root, rel string, inDB bool, rep *ExportReport) error
 		return writeExport(db, rel, dest, "", dbb, dbbSum, rep)
 	}
 	if bytes.Equal(disk, dbb) {
-		if last != dbbSum {
-			return db.MarkRendered(rel, dbbSum)
-		}
-		return nil
+		return markAgreed(db, rel, last, dbbSum)
 	}
 	if textutil.SHA256Hex(disk) == last {
 		return writeExport(db, rel, dest, last, dbb, dbbSum, rep)
@@ -175,11 +179,42 @@ func guardOne(db ExportDB, root, rel string, inDB bool, rep *ExportReport) error
 	return bothChanged(db, dest, rel, last, disk, dbb, rep)
 }
 
-// bothChanged merges an id-keyed log's two sides entry by entry; any other file keeps the db side as a conflict.
+// markAgreed records disk and db holding the same bytes sum and resolves rel's open conflicts.
+func markAgreed(db ExportDB, rel, last, sum string) error {
+	if last != sum {
+		if err := db.MarkRendered(rel, sum); err != nil {
+			return err
+		}
+	}
+	return resolveAgreed(db, rel)
+}
+
+// resolveAgreed marks rel's open export conflicts resolved: its two sides agree again.
+func resolveAgreed(db ExportDB, rel string) error {
+	es, ok := db.(exportStore)
+	if !ok {
+		return nil
+	}
+	if err := es.ResolveConflicts(rel); err != nil {
+		return fmt.Errorf("memory: export guard resolve %s: %w", rel, err)
+	}
+	return nil
+}
+
+// bothChanged converges a file both sides changed (section files keep disk, logs merge by entry; losers archive).
 func bothChanged(db ExportDB, dest, rel, last string, disk, dbb []byte, rep *ExportReport) error {
-	merged, ok := mergeSides(rel, historyVersion(storeRootOf(dest, rel), rel, last), disk, dbb)
+	if es, ok := db.(exportStore); ok && sectionFiles[rel] { // disk wins; the db entries it lacks go to archive/
+		if err := archiveBlocks(es, rel, diskLacks(rel, disk, dbb), time.Now()); err != nil {
+			return err
+		}
+		return importExport(db, dest, rel, textutil.SHA256Hex(dbb), dbb, rep)
+	}
+	merged, lost, ok := mergeSides(rel, mergeBase(db, dest, rel, last), disk, dbb)
 	if !ok {
 		return conflictKeep(db, dest, rel, rel, "both-changed", dbb, rep)
+	}
+	if err := keepLosers(db, dest, rel, lost, rep); err != nil {
+		return err
 	}
 	if !bytes.Equal(merged, disk) {
 		placed, stranded, err := placeFile(dest, rel, textutil.SHA256Hex(disk), merged, rep)
@@ -191,6 +226,133 @@ func bothChanged(db ExportDB, dest, rel, last string, disk, dbb []byte, rep *Exp
 		}
 	}
 	return importExport(db, dest, rel, textutil.SHA256Hex(dbb), dbb, rep)
+}
+
+// diskLacks is the archive text of the db section entries the disk file lacks, keyed as entryKeys keys them.
+func diskLacks(rel string, disk, dbb []byte) []string {
+	onDisk := map[string]bool{}
+	for _, k := range entryKeys(ParseDoc(rel, disk)) {
+		onDisk[k] = true
+	}
+	d := ParseDoc(rel, dbb)
+	keys := entryKeys(d)
+	return groupLosers(rel, d, func(i int) bool { return !onDisk[keys[i]] })
+}
+
+// mergeBase is the bytes rel last rendered: the db's stored copy when its sum is last, else a recent git version.
+func mergeBase(db ExportDB, dest, rel, last string) []byte {
+	if es, ok := db.(exportStore); ok && last != "" {
+		if b, err := es.RenderedBytes(rel); err == nil && b != nil && textutil.SHA256Hex(b) == last {
+			return b
+		}
+	}
+	return historyVersion(storeRootOf(dest, rel), rel, last)
+}
+
+// keepLosers saves the db bodies a merge passed over in archive/, else in a held copy with one row per entry.
+func keepLosers(db ExportDB, dest, rel string, lost []mergeLoss, rep *ExportReport) error {
+	if len(lost) == 0 {
+		return nil
+	}
+	now := time.Now()
+	if es, ok := db.(exportStore); ok && archiveRel(archiveOwner(rel), now) != rel { // never archive into rel itself
+		bodies := make([]string, len(lost))
+		for i, l := range lost {
+			bodies[i] = l.body
+		}
+		return archiveBlocks(es, rel, bodies, now)
+	}
+	dbb, err := db.Render(rel) // still the side the merge read: nothing wrote the db since
+	if err != nil {
+		return fmt.Errorf("memory: export guard render %s: %w", rel, err)
+	}
+	for _, l := range lost {
+		if err := conflictKeep(db, dest, rel, rel+"#"+l.ref, "both-changed", dbb, rep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// archiveBlocks appends blocks, bytes unchanged, to the month archive doc of rel's bank file; repeats are no-ops.
+func archiveBlocks(es exportStore, rel string, blocks []string, now time.Time) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	name := archiveOwner(rel)
+	ops := make([]Op, 0, len(blocks))
+	for _, b := range blocks {
+		ops = append(ops, archiveText(name, b, now))
+	}
+	if err := es.Archive(ops, now); err != nil {
+		return fmt.Errorf("memory: export guard archive %s: %w", rel, err)
+	}
+	return nil
+}
+
+// archiveOwner is the bank file whose archive takes rel's lost entries: rel, or an archive file's source.
+func archiveOwner(rel string) string {
+	if src, ok := ArchiveSource(path.Base(rel)); ok && strings.HasPrefix(rel, "archive/") {
+		return src + ".md"
+	}
+	return rel
+}
+
+// groupLosers is the archive text of d's entries that missing picks: a log entry alone, section bullets per heading.
+func groupLosers(rel string, d Doc, missing func(i int) bool) []string {
+	var out []string
+	if d.Grammar != GrammarSections {
+		for i, e := range d.Entries {
+			if text := strings.TrimRight(e.block(), "\n"); text != "" && missing(i) {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return sectionGroups(rel, d, missing)
+}
+
+// sectionGroups is the archive blocks of a section doc's picked entries, bullets grouped under their headings.
+func sectionGroups(rel string, d Doc, missing func(i int) bool) []string {
+	var out, heads []string
+	groups := map[string][]string{}
+	head := "## (no section)"
+	for i, e := range d.Entries {
+		text := strings.TrimRight(e.block(), "\n")
+		if e.Kind == KindHeading { // the heading line labels its group; only text under it is archived
+			head, text = e.Lines[0], strings.TrimSpace(strings.Join(e.Lines[1:], "\n"))
+		}
+		if text == "" || !missing(i) {
+			continue
+		}
+		if _, seen := groups[head]; !seen {
+			heads = append(heads, head)
+		}
+		groups[head] = append(groups[head], text)
+	}
+	for _, h := range heads {
+		out = append(out, sectionBlock(rel, h, strings.Join(groups[h], "\n")))
+	}
+	return out
+}
+
+// sectionBlock is one archived section block: a bank file's names its source, an archive's heading already does.
+func sectionBlock(rel, head, text string) string {
+	if sectionFiles[rel] {
+		return overflowBlock(rel, head, text)
+	}
+	return head + "\n" + text
+}
+
+// FoldHeld archives each entry of kept copy data, of bank or archive file rel, that live reports absent.
+func FoldHeld(db ExportDB, rel string, data []byte, live func(block string) bool, now time.Time) (int, error) {
+	es, ok := db.(exportStore)
+	if !ok {
+		return 0, errors.New("memory: export db cannot archive")
+	}
+	d := ParseDoc(rel, data)
+	blocks := groupLosers(rel, d, func(i int) bool { return !live(d.Entries[i].block()) })
+	return len(blocks), archiveBlocks(es, rel, blocks, now)
 }
 
 // HeldDir is the state folder for the guard's kept copies, mirroring bank-relative paths; never inside the bank.
@@ -273,7 +435,7 @@ func importExport(db ExportDB, dest, rel, want string, dbb []byte, rep *ExportRe
 		return fmt.Errorf("memory: export guard import %s: %w", rel, err)
 	}
 	rep.Imported = append(rep.Imported, rel)
-	return nil
+	return resolveAgreed(db, rel)
 }
 
 func writeExport(db ExportDB, rel, dest, seen string, data []byte, sum string, rep *ExportReport) error {
@@ -291,7 +453,7 @@ func writeExport(db ExportDB, rel, dest, seen string, data []byte, sum string, r
 		return fmt.Errorf("memory: export guard mark %s: %w", rel, err)
 	}
 	rep.Written = append(rep.Written, rel)
-	return nil
+	return resolveAgreed(db, rel)
 }
 
 // placeFile swaps data in at dest while dest still holds seen; placed is false when an outside edit got there first.
@@ -496,8 +658,8 @@ func releaseHold(db ExportDB, dest, rel, h, want string, cur []byte, rep *Export
 
 // foldHold merges the held write cur into dest's current bytes disk; folded means dest then holds all of cur.
 func foldHold(dest, rel string, base, disk, cur []byte, rep *ExportReport) (folded bool, err error) {
-	merged, ok := mergeSides(rel, base, disk, cur)
-	if !ok {
+	merged, lost, ok := mergeSides(rel, base, disk, cur)
+	if !ok || len(lost) > 0 { // an edit both made stays in the hold, kept as an outside copy
 		return false, nil
 	}
 	if bytes.Equal(merged, disk) {
@@ -730,8 +892,8 @@ func historyVersion(root, rel, sum string) []byte {
 // blobSums maps a git blob id to its bytes' sha256, which never changes.
 var blobSums sync.Map
 
-// mergeable reports a top-level or archived id-keyed log the grammar orders newest-first or appended.
-func mergeable(rel string) bool {
+// Mergeable reports a top-level or archived id-keyed log the grammar orders newest-first or appended.
+func Mergeable(rel string) bool {
 	g := grammarOf(rel)
 	top := !strings.Contains(rel, "/") || strings.HasPrefix(rel, "archive/")
 	return top && (g == GrammarDated || g == GrammarBullets)
@@ -750,8 +912,10 @@ type mergeSide struct {
 	pre  string
 	keys []string
 	ents map[string]mergeEntry
-	dup  bool // a key repeats, so entries cannot be matched one to one
 }
+
+// mergeLoss is an other-side body the merge passed over (an edit both sides made, or a preamble) and its ref.
+type mergeLoss struct{ ref, body string }
 
 func parseSide(d Doc) mergeSide {
 	s := mergeSide{doc: d, ents: map[string]mergeEntry{}}
@@ -766,8 +930,9 @@ func parseSide(d Doc) mergeSide {
 		if e.ID != "" {
 			k = "id:" + e.ID
 		}
-		if _, seen := s.ents[k]; seen {
-			s.dup = true
+		k, repeat := s.slot(k, body)
+		if repeat {
+			continue
 		}
 		s.keys = append(s.keys, k)
 		s.ents[k] = mergeEntry{body: body, tail: len(e.Lines) - n, last: i == len(d.Entries)-1}
@@ -775,45 +940,64 @@ func parseSide(d Doc) mergeSide {
 	return s
 }
 
-// mergeSides unions a log's entries from file and other in file's order; ok is false on an edit both sides made.
-func mergeSides(rel string, base, file, other []byte) (merged []byte, ok bool) {
-	if !mergeable(rel) {
-		return nil, false
+// slot is the key for body under k: a byte-identical repeat collapses into it, a differing one gets "k\x00<n>".
+func (s mergeSide) slot(k, body string) (string, bool) {
+	for n, key := 2, k; ; n, key = n+1, k+"\x00"+strconv.Itoa(n) {
+		e, seen := s.ents[key]
+		if !seen {
+			return key, false
+		}
+		if e.body == body {
+			return key, true
+		}
+	}
+}
+
+// mergeSides unions a log's entries from file and other in file's order; lost is other's side of a two-sided edit.
+func mergeSides(rel string, base, file, other []byte) (merged []byte, lost []mergeLoss, ok bool) {
+	if !Mergeable(rel) {
+		return nil, nil, false
 	}
 	f, o := parseSide(ParseDoc(rel, file)), parseSide(ParseDoc(rel, other))
 	b := mergeSide{ents: map[string]mergeEntry{}, pre: "\x00"} // no base: nothing is known deleted or unedited
 	if base != nil {
 		b = parseSide(ParseDoc(rel, base))
 	}
-	if f.dup || o.dup || b.dup {
-		return nil, false
-	}
-	pre, ok := mergePre(f, o, b)
-	if !ok {
-		return nil, false
+	pre, preLost := mergePre(f, o, b)
+	if preLost != "" {
+		lost = append(lost, mergeLoss{ref: "preamble", body: preLost})
 	}
 	var out []mergeEntry
 	for _, k := range mergeOrder(f, o) {
-		e, keep, ok := resolveEntry(k, f, o, b)
-		if !ok {
-			return nil, false
+		e, keep, loser := resolveEntry(k, f, o, b)
+		if loser != "" {
+			lost = append(lost, mergeLoss{ref: keyRef(k, loser), body: loser})
 		}
 		if keep {
 			out = append(out, e)
 		}
 	}
-	return renderMerged(pre, out, f, o), true
+	return renderMerged(pre, out, f, o), lost, true
 }
 
-// mergePre picks the preamble: file's, or other's when only other changed it from base; ok is false when both did.
-func mergePre(f, o, b mergeSide) (Doc, bool) {
-	if f.pre == o.pre {
-		return f.doc, true
+// keyRef names merge key k's entry: its id, else the contentRef of body.
+func keyRef(k, body string) string {
+	if id, ok := strings.CutPrefix(k, "id:"); ok {
+		id, _, _ = strings.Cut(id, "\x00")
+		return id
 	}
-	if f.pre == b.pre {
-		return o.doc, true
+	return contentRef(body)
+}
+
+// mergePre picks the preamble: file's, or other's when only other changed it from base; lost is other's when both did.
+func mergePre(f, o, b mergeSide) (Doc, string) {
+	switch {
+	case f.pre == o.pre || o.pre == b.pre:
+		return f.doc, ""
+	case f.pre == b.pre:
+		return o.doc, ""
 	}
-	return f.doc, o.pre == b.pre
+	return f.doc, o.pre
 }
 
 // holds reports whether the side has key k with exactly this body.
@@ -822,24 +1006,38 @@ func (s mergeSide) holds(k, body string) bool {
 	return ok && e.body == body
 }
 
-// resolveEntry picks key k's entry three ways against base b; keep is false for a one-sided delete.
-func resolveEntry(k string, f, o, b mergeSide) (e mergeEntry, keep, ok bool) {
+// resolveEntry picks key k's entry three ways against base b; lost is other's body when both sides changed it.
+func resolveEntry(k string, f, o, b mergeSide) (e mergeEntry, keep bool, lost string) {
 	fe, inF := f.ents[k]
 	oe, inO := o.ents[k]
-	_, inB := b.ents[k]
 	fSame, oSame := inF && b.holds(k, fe.body), inO && b.holds(k, oe.body) // the side left it as base had it
-	switch {
-	case inF && inO:
-		if fe.body == oe.body || oSame {
-			return fe, true, true
-		}
-		return oe, true, fSame
-	case inB: // one side dropped it: fine only when the other left it as it was
-		return mergeEntry{}, false, fSame || oSame
-	case inF:
-		return fe, true, true
+	if inF && inO {
+		return resolveBoth(fe, oe, fSame, oSame)
 	}
-	return oe, true, true
+	if _, inB := b.ents[k]; !inB { // one side added it
+		if inF {
+			return fe, true, ""
+		}
+		return oe, true, ""
+	}
+	if inF { // other dropped it: an edit on the file's side outlives the drop
+		return fe, !fSame, ""
+	}
+	if oSame {
+		return mergeEntry{}, false, ""
+	}
+	return mergeEntry{}, false, oe.body // the file dropped what other edited
+}
+
+// resolveBoth picks between two present sides: the file's edit stays in place when both edited it.
+func resolveBoth(fe, oe mergeEntry, fSame, oSame bool) (mergeEntry, bool, string) {
+	switch {
+	case fe.body == oe.body || oSame:
+		return fe, true, ""
+	case fSame:
+		return oe, true, ""
+	}
+	return fe, true, oe.body
 }
 
 // mergeOrder is file's keys, each key only other has placed after the file-only run that follows its shared anchor.

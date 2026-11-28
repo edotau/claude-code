@@ -31,10 +31,12 @@ Judgment verbs supply embedded procedures; update runs them for the live session
   `update --catchup [--dry-run] [--skip ID]`, `report`, `fmt [--check|--own]`.
 - Settle: `index`, `update --dream [--force|--dry-run]`; its dry-run audits without a model.
 - Move: `feedback promote <id> --to <target>`; `sandbox [--empty]` gives a disposable bank with origin-only vault.
-- `shadow --rebuild` rebuilds the DB from files. Export merges log changes by entry id, keeping copies only for
-  entries both disk and DB edited and whose bytes are absent from history/file.
-  Copies live in `state/harness/memory/held/`, never the bank; settle relocates old copies, keeps 7 days/20 per file.
-  `shadow --conflicts [--clear <path>]` manages them.
+- `shadow --rebuild` exports until the files settle, then rebuilds the DB from them. When both sides changed, export
+  converges against the stored merge base: logs merge by entry id; activeContext/progress keep the disk; every losing
+  DB entry moves to `archive/` (a held copy only where no archive applies). Caps, sessionHistory rotation and archives
+  run on the DB store and export. Copies live in `state/harness/memory/held/`, never the bank; settle folds an
+  expired copy's unique entries into `archive/` before deleting it (7 days/20 per file).
+  `shadow --conflicts [--resolve | --clear <path>]` lists, folds and resolves them.
 - Hooks start `watch` and `update --catchup`; catch-up also runs daily learning and drains queued jobs.
 
 ## Promotion ladder

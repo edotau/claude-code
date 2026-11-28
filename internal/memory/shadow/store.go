@@ -113,7 +113,7 @@ func (s sqlBankStore) Load() (map[string]memory.Doc, memory.Versions, error) {
 	ctx := context.Background()
 	st := bankState{}
 	err := sqlite.Tx(ctx, s.db, func(tx *sql.Tx) (err error) {
-		st, err = loadBank(ctx, tx)
+		st, err = loadBank(ctx, tx, nil)
 		return err
 	})
 	if err != nil {
@@ -127,7 +127,7 @@ func (s sqlBankStore) Apply(b memory.Batch, base memory.Versions, now time.Time)
 	ctx := context.Background()
 	var results []memory.OpResult
 	err := sqlite.Tx(ctx, s.db, func(tx *sql.Tx) error {
-		st, err := loadBank(ctx, tx)
+		st, err := loadBank(ctx, tx, archiveKeys(b, now))
 		if err != nil {
 			return err
 		}
@@ -161,15 +161,34 @@ func checkBase(b memory.Batch, base, cur memory.Versions) error {
 	return nil
 }
 
-func loadBank(ctx context.Context, tx *sql.Tx) (bankState, error) {
-	st := bankState{docs: map[string]memory.Doc{}, rows: map[string][]entryRow{}, versions: memory.Versions{}}
+// archiveKeys are the archive docs b's archive ops can name: each bank file's month of now, plus archive/ targets.
+func archiveKeys(b memory.Batch, now time.Time) []string {
+	var keys []string
 	for _, name := range memory.BankFiles() {
+		keys = append(keys, "archive/"+strings.TrimSuffix(name, ".md")+"-"+now.Format("2006-01")+".md")
+	}
+	for _, o := range b.Ops {
+		if strings.HasPrefix(o.Target, "archive/") && !slices.Contains(keys, o.Target) {
+			keys = append(keys, o.Target)
+		}
+	}
+	return keys
+}
+
+// loadBank loads the bank files and the named archive docs; archive rows stay out of versions, keeping refs unique.
+func loadBank(ctx context.Context, tx *sql.Tx, archives []string) (bankState, error) {
+	st := bankState{docs: map[string]memory.Doc{}, rows: map[string][]entryRow{}, versions: memory.Versions{}}
+	bank := memory.BankFiles()
+	for _, name := range append(slices.Clone(bank), archives...) {
 		d, err := loadDoc(ctx, tx, name)
 		if err != nil {
 			return bankState{}, err
 		}
 		st.docs[name] = d.Doc
 		st.rows[name] = d.rows
+		if !slices.Contains(bank, name) {
+			continue
+		}
 		for _, r := range d.rows {
 			ref := r.entry.Ref()
 			if _, seen := st.versions[ref]; seen {
@@ -238,9 +257,17 @@ func kindOf(name string) memory.Kind {
 	return memory.KindBullet
 }
 
-// writeBank stores every bank doc that differs from its rows: kept entries bump version only when changed.
+// writeBank stores every bank and archive/ doc that differs from its rows: kept entries bump version only when changed.
 func writeBank(ctx context.Context, tx *sql.Tx, st bankState, next map[string]memory.Doc) error {
-	for _, name := range memory.BankFiles() {
+	names := memory.BankFiles()
+	var archives []string
+	for name := range next {
+		if strings.HasPrefix(name, "archive/") {
+			archives = append(archives, name)
+		}
+	}
+	slices.Sort(archives)
+	for _, name := range append(names, archives...) {
 		if err := writeDoc(ctx, tx, name, st, next[name]); err != nil {
 			return fmt.Errorf("memory: sql store write %s: %w", name, err)
 		}
@@ -250,14 +277,11 @@ func writeBank(ctx context.Context, tx *sql.Tx, st bankState, next map[string]me
 
 func writeDoc(ctx context.Context, tx *sql.Tx, name string, st bankState, now memory.Doc) error {
 	old := st.rows[name]
-	if string(st.docs[name].Render()) == string(now.Render()) {
+	prior, next := st.docs[name].Render(), now.Render()
+	if string(prior) == string(next) {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO docs(path, kind, header, hidden, grammar, frontmatter)
-		VALUES(?, 'bank', ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET header = excluded.header,
-		hidden = excluded.hidden, frontmatter = excluded.frontmatter`,
-		name, now.Header, joinedOrNil(now.Hidden, len(now.Hidden) == 0), grammarNames[now.Grammar],
-		joinedOrNil(now.Front, now.Front == nil)); err != nil {
+	if err := putDocRow(ctx, tx, name, now, len(next) < len(prior) || len(now.Entries) < len(old)); err != nil {
 		return err
 	}
 	// free every seq first: the (doc, seq) index is unique and entries move
@@ -279,6 +303,23 @@ func writeDoc(ctx context.Context, tx *sql.Tx, name string, st bankState, now me
 		}
 	}
 	return nil
+}
+
+// putDocRow upserts name's docs row; an archive only grows, so a shrinking write refuses rather than drop stored text.
+func putDocRow(ctx context.Context, tx *sql.Tx, name string, now memory.Doc, shrinks bool) error {
+	kind := "bank"
+	if strings.HasPrefix(name, "archive/") {
+		if shrinks {
+			return errors.New("archive doc would shrink")
+		}
+		kind = "archive"
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO docs(path, kind, header, hidden, grammar, frontmatter)
+		VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET header = excluded.header,
+		hidden = excluded.hidden, frontmatter = excluded.frontmatter`,
+		name, kind, now.Header, joinedOrNil(now.Hidden, len(now.Hidden) == 0), grammarNames[now.Grammar],
+		joinedOrNil(now.Front, now.Front == nil))
+	return err
 }
 
 // slot is where an entry lands: its doc, its position, and the row it keeps (0 for a new row).

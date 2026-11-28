@@ -1,8 +1,13 @@
 package shadow
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 )
 
 const machineQ = `(SELECT value FROM meta WHERE key = 'machine_id')`
@@ -103,4 +108,117 @@ func dropSyncV8(tx *sql.Tx) (string, error) {
 		}
 	}
 	return "drop sync tables", nil
+}
+
+// syncPayload is a peer-sync upsert envelope; an order or delete payload has no Lines.
+type syncPayload struct {
+	Doc, ID, Kind, Lines, Date string
+}
+
+// syncRow is one unresolved peer conflict row without an entry_rowid.
+type syncRow struct {
+	rowid, seq          int64
+	origin, payload, at string
+}
+
+// keepSyncTextV9 resolves the NULL-entry_rowid peer rows dropSyncV8 missed, after keeping any text no live entry holds.
+func keepSyncTextV9(tx *sql.Tx) (string, error) {
+	ctx := context.Background()
+	pending, err := pendingSyncRows(ctx, tx)
+	if err != nil {
+		return "", fmt.Errorf("memory: shadow keep sync text: %w", err)
+	}
+	var live map[string]bool // built on the first row that carries text
+	kept := 0
+	for _, r := range pending {
+		p, text := syncText(r.payload)
+		if text != "" && live == nil {
+			if live, err = liveCanon(ctx, tx); err != nil {
+				return "", err
+			}
+		}
+		if text != "" && !live[canonText(text)] {
+			if err := keepSyncEntry(ctx, tx, r, p, text); err != nil {
+				return "", err
+			}
+			live[canonText(text)] = true // a repeated payload is kept once
+			kept++
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE conflicts SET resolved = 1 WHERE rowid = ?`, r.rowid); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%d peer conflicts resolved, %d texts kept", len(pending), kept), nil
+}
+
+func pendingSyncRows(ctx context.Context, tx *sql.Tx) ([]syncRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, COALESCE(peer_origin, ''), COALESCE(peer_seq, 0),
+		COALESCE(payload, ''), COALESCE(at, '') FROM conflicts WHERE entry_rowid IS NULL AND resolved = 0`)
+	if err != nil {
+		return nil, err
+	}
+	var out []syncRow
+	for rows.Next() {
+		var r syncRow
+		if err := rows.Scan(&r.rowid, &r.origin, &r.seq, &r.payload, &r.at); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// syncText is the entry text a payload carries: an upsert's lines, or the raw payload when it is not an envelope.
+func syncText(payload string) (syncPayload, string) {
+	var p syncPayload
+	if strings.TrimSpace(payload) == "" {
+		return p, ""
+	}
+	if json.Unmarshal([]byte(payload), &p) != nil {
+		return p, strings.TrimRight(payload, "\n")
+	}
+	return p, strings.TrimRight(p.Lines, "\n")
+}
+
+// liveCanon is the canonText of every live entry.
+func liveCanon(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT lines FROM entries WHERE deleted = 0`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out[canonText(l)] = true
+	}
+	return out, errors.Join(rows.Err(), rows.Close())
+}
+
+// keepSyncEntry appends text to its payload doc when that doc exists, else stores it in conflict_archive.
+func keepSyncEntry(ctx context.Context, tx *sql.Tx, r syncRow, p syncPayload, text string) error {
+	var n int
+	if p.Doc != "" {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM docs WHERE path = ?`, p.Doc).Scan(&n); err != nil {
+			return err
+		}
+	}
+	if n > 0 {
+		kind := cmp.Or(p.Kind, "bullet")
+		_, err := tx.ExecContext(ctx, `INSERT INTO entries(doc, id, seq, kind, lines, date, area, version, deleted)
+			VALUES(?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM entries WHERE doc = ?1), ?3, ?4, ?5, ?6, 1, 0)`,
+			p.Doc, p.ID, kind, text, p.Date, deriveArea(text))
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS conflict_archive(peer_origin TEXT, peer_seq INTEGER,
+		doc TEXT, id TEXT, lines TEXT NOT NULL, at TEXT)`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO conflict_archive(peer_origin, peer_seq, doc, id, lines, at)
+		VALUES(?, ?, ?, ?, ?, ?)`, r.origin, r.seq, p.Doc, p.ID, text, r.at)
+	return err
 }

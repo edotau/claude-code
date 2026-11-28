@@ -164,30 +164,39 @@ func cmdMemoryUpgrade([]string) int {
 	return helptext.FailUsage("memory upgrade: the store is the database now; it upgrades itself on the next write")
 }
 
+// memoryShadowConflicts clears one kept copy, resolves every conflict it can (printing each step), or lists them.
+func memoryShadowConflicts(clearID string, resolve bool) int {
+	var list []string
+	var err error
+	switch {
+	case clearID != "":
+		err = shadow.ClearExportConflict(clearID)
+	case resolve:
+		list, err = shadow.ResolveExportConflicts()
+	default:
+		list, err = shadow.ExportConflicts()
+	}
+	for _, l := range list {
+		fmt.Println(l)
+	}
+	if err != nil {
+		return helptext.Fail("memory shadow: %v", err)
+	}
+	return 0
+}
+
 // cmdMemoryShadow exits 1 when a file's render from rows is not byte-equal to it.
 func cmdMemoryShadow(args []string) int {
 	fs := memoryFlagSet("shadow")
 	rebuild := fs.Bool("rebuild", false, "import every in-scope memory file into state/memory.db")
 	conflicts := fs.Bool("conflicts", false, "list the unresolved export conflicts (kind, file, time)")
 	clearID := fs.String("clear", "", "with --conflicts: delete the kept copy at this store path and resolve its conflict")
+	resolve := fs.Bool("resolve", false, "with --conflicts: archive what kept copies alone hold, back them up, resolve")
 	if code, done := memoryParseNoArgs(fs, "shadow", args); done {
 		return code
 	}
-	if *clearID != "" {
-		if err := shadow.ClearExportConflict(*clearID); err != nil {
-			return helptext.Fail("memory shadow: %v", err)
-		}
-		return 0
-	}
-	if *conflicts {
-		list, err := shadow.ExportConflicts()
-		if err != nil {
-			return helptext.Fail("memory shadow: %v", err)
-		}
-		for _, l := range list {
-			fmt.Println(l)
-		}
-		return 0
+	if *conflicts || *resolve || *clearID != "" {
+		return memoryShadowConflicts(*clearID, *resolve)
 	}
 	if !*rebuild {
 		return helptext.FailUsage("memory shadow: name the action: --rebuild or --conflicts")
@@ -300,7 +309,7 @@ func memorySpec() *helptext.Node {
 		"watch":   {Flags: []helptext.Flag{helptext.Plain("session"), helptext.Plain("transcript"), helptext.Plain("cwd"), helptext.Plain("owner"), helptext.Plain("idle")}},
 		"sandbox": {Flags: []helptext.Flag{helptext.BoolFlag("empty"), helptext.Plain("format")}},
 		"extract": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("purge"), helptext.Plain("format"), helptext.Plain("out")}},
-		"shadow":  {Flags: []helptext.Flag{helptext.BoolFlag("rebuild"), helptext.BoolFlag("conflicts"), helptext.ValuedFlag("clear", nil)}},
+		"shadow":  {Flags: []helptext.Flag{helptext.BoolFlag("rebuild"), helptext.BoolFlag("conflicts"), helptext.BoolFlag("resolve"), helptext.ValuedFlag("clear", nil)}},
 		"store":   {Flags: []helptext.Flag{helptext.ValuedFlag("truth", func() []string { return []string{"db"} })}},
 	}}
 }

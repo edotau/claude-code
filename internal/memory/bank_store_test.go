@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,11 +91,12 @@ func (memTestStore) Apply(b Batch, base Versions, now time.Time) ([]OpResult, er
 	if b, err = withBase(b, contentRefs(docs)); err != nil { // the version is opaque; Read guards on content
 		return nil, err
 	}
+	archives := memArchiveDocs(docs, raw, b, now)
 	docs, results, err := ApplyDocs(docs, b, now)
 	if err != nil {
 		return results, err
 	}
-	for _, name := range bankFiles {
+	for _, name := range append(slices.Clone(bankFiles), archives...) {
 		if out := docs[name].Render(); !bytes.Equal(out, raw[name]) {
 			if err := paths.AtomicWrite(Path(name), out, 0o644); err != nil {
 				return results, err
@@ -102,6 +104,26 @@ func (memTestStore) Apply(b Batch, base Versions, now time.Time) ([]OpResult, er
 		}
 	}
 	return results, commitBanks("test: export") // the real export commits what it writes
+}
+
+// memArchiveDocs loads, like the shadow store, the month archive of each bank file and every archive op target.
+func memArchiveDocs(docs map[string]Doc, raw map[string][]byte, b Batch, now time.Time) []string {
+	var keys []string
+	for _, name := range bankFiles {
+		keys = append(keys, archiveRel(name, now))
+	}
+	for _, op := range b.Ops {
+		if strings.HasPrefix(op.Target, "archive/") {
+			keys = append(keys, op.Target)
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	for _, k := range keys {
+		raw[k], _ = os.ReadFile(Path(k))
+		docs[k] = ParseDoc(k, raw[k])
+	}
+	return keys
 }
 
 type fakeDBStore struct {
@@ -228,8 +250,8 @@ func TestDBStoreApplyLockedExportDoesNotRelock(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err != nil || opens != 1 {
-			t.Fatalf("err=%v export opens=%d, want one export", err, opens)
+		if err != nil || opens != 2 { // the guard runs before and after the commit
+			t.Fatalf("err=%v export opens=%d, want two exports", err, opens)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("a locked Apply deadlocked in the export")

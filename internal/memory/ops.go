@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -87,23 +89,136 @@ type env struct {
 	Live  func(ref string) bool                   // nil: the ref must name an entry of the doc being edited
 }
 
-// validate checks every op without touching a document; Apply runs the same per-op checks.
-func (b Batch) validate() error {
+// validate checks a model batch without touching a document; Apply runs the same per-op checks.
+func (b Batch) validate() error { return b.validateOps(false) }
+
+// validateOps with goOps also accepts Go's opArchive ops, uncapped; a model batch never takes them.
+func (b Batch) validateOps(goOps bool) error {
 	if b.Ops == nil { // a decoded answer without "ops" is malformed; "ops": [] is a valid empty batch
 		return errors.New("ops is missing")
 	}
-	if len(b.Ops) > maxBatchOps {
-		return fmt.Errorf("%d ops, at most %d", len(b.Ops), maxBatchOps)
+	n := len(b.Ops)
+	if goOps {
+		n -= len(slices.DeleteFunc(slices.Clone(b.Ops), func(o Op) bool { return o.Op != opArchive }))
+	}
+	if n > maxBatchOps {
+		return fmt.Errorf("%d ops, at most %d", n, maxBatchOps)
 	}
 	if max(len(b.Candidates), len(b.TestProposals), len(b.PlanTasks)) > maxSideOps {
 		return fmt.Errorf("candidates, test_proposals and plan_tasks take at most %d entries each", maxSideOps)
 	}
 	for i, o := range b.Ops {
-		if err := o.check(); err != nil {
+		err := o.check()
+		if goOps && o.Op == opArchive {
+			err = o.checkArchive()
+		}
+		if err != nil {
 			return fmt.Errorf("op %d: %w", i, err)
 		}
 	}
 	return nil
+}
+
+// opArchive moves bytes into archive/ for Go maintenance; it is not in opNames, so a model batch refuses it.
+const opArchive = "archive"
+
+// archiveOp moves live entry id, still at contentRef read, to its file's archive doc for the month, bytes unchanged.
+func archiveOp(id, read string) Op { return Op{Op: opArchive, ID: id, Read: read} }
+
+// archiveText appends text that has no live entry (a held copy, a sync payload) to file's archive doc for now's month.
+func archiveText(file, text string, now time.Time) Op {
+	return Op{Op: opArchive, Target: archiveRel(file, now), Text: text}
+}
+
+// archiveRel is archivePath's archive/<name>-<yyyy-mm>.md as the store's doc key.
+func archiveRel(file string, now time.Time) string {
+	return "archive/" + filepath.Base(archivePath(strings.TrimSuffix(filepath.Base(file), ".md")+".md", now))
+}
+
+func (o Op) checkArchive() error {
+	switch {
+	case o.Title+o.Section+o.Reason+o.By != "":
+		return errors.New("archive takes only id and read, or target and text")
+	case o.Target != "":
+		return checkArchiveText(o)
+	case !refOK(o.ID) || !refOK(o.Read) || o.Text != "":
+		return errors.New("archive of an entry needs its id and the read it was seen at")
+	}
+	return nil
+}
+
+func checkArchiveText(o Op) error {
+	src, ok := ArchiveSource(path.Base(o.Target))
+	if o.Target != "archive/"+path.Base(o.Target) || !ok || !slices.Contains(bankFiles, src+".md") {
+		return fmt.Errorf("archive target %q is not a bank file's archive doc", o.Target)
+	}
+	if o.ID != "" || o.Read != "" || o.Text == "" {
+		return errors.New("archive of text takes text and no id or read")
+	}
+	return nil
+}
+
+// runArchiveOp moves one entry (compare-and-set on Read) or appends text to an archive doc; it never drops text.
+func runArchiveOp(docs map[string]Doc, o Op, now time.Time) OpResult {
+	if err := o.checkArchive(); err != nil {
+		return failed("%v", err)
+	}
+	if o.Target != "" {
+		return appendArchive(docs, o.Target, o.Text)
+	}
+	name, r := routeBatchOp(docs, o)
+	if name == "" {
+		return r
+	}
+	d := docs[name]
+	i, msg := d.target(o)
+	if msg != "" {
+		return failed("%s", msg)
+	}
+	e := d.Entries[i]
+	if r := appendArchive(docs, archiveRel(name, now), archiveBlock(d, i)); r.Outcome == DreamFailed {
+		return r
+	}
+	d.Entries = removeEntry(slices.Clone(d.Entries), i)
+	docs[name] = d
+	return OpResult{ID: e.Ref(), Outcome: DreamOK}
+}
+
+// archiveBlock is entry i's bytes; a section file's bullet goes under its heading's overflow line, as archiveFile does.
+func archiveBlock(d Doc, i int) string {
+	heading := ""
+	for _, e := range d.Entries[:i] {
+		if e.Kind == KindHeading {
+			heading = e.Lines[0]
+		}
+	}
+	if !sectionFiles[d.Name] || heading == "" {
+		return d.Entries[i].block()
+	}
+	return overflowBlock(d.Name, heading, d.Entries[i].block())
+}
+
+// appendArchive appends block to the loaded archive doc key unless it already holds it; an unloaded doc refuses.
+func appendArchive(docs map[string]Doc, key, block string) OpResult {
+	cur, ok := docs[key]
+	if !ok {
+		return failed("archive doc %s is not loaded", key) // writing it fresh would drop its stored text
+	}
+	prior := string(cur.Render())
+	if fenceOpenAtEnd(prior) {
+		return failed("archive %s ends inside a code fence", key)
+	}
+	src, _ := ArchiveSource(path.Base(key))
+	_, held := archivedBlocks(src+".md", prior)
+	if slices.ContainsFunc(held, func(h string) bool { return archiveKey(h) == archiveKey(block) }) {
+		return OpResult{Outcome: DreamOK, Reason: "already archived"}
+	}
+	next := ParseDoc(key, []byte(appendedText(key, prior, []string{block})))
+	for i := range min(len(cur.Entries), len(next.Entries)) {
+		next.Entries[i].Row = cur.Entries[i].Row
+	}
+	docs[key] = next
+	return OpResult{Outcome: DreamOK}
 }
 
 func refOK(s string) bool {
@@ -371,7 +486,8 @@ func (d Doc) bodyLines(o Op, env env, sup string) ([]string, error) {
 		if o.Title == "" {
 			return nil, errors.New("a dated entry needs a title")
 		}
-		lines = []string{"## " + env.now.Format(dayLayout) + " — " + o.Title}
+		day := env.now.Format(dayLayout)
+		lines = []string{"## " + day + " — " + undated(o.Title, day)}
 		if sup != "" {
 			lines = append(lines, "Supersedes "+sup+".")
 		}
@@ -384,7 +500,7 @@ func (d Doc) bodyLines(o Op, env env, sup string) ([]string, error) {
 		if o.Text == "" {
 			return nil, errors.New("a bullet needs text")
 		}
-		lines = []string{"- " + text[0]}
+		lines = []string{"- " + unbulleted(text[0])}
 		for _, ln := range text[1:] {
 			lines = append(lines, strings.TrimRight("  "+ln, " "))
 		}
@@ -393,6 +509,25 @@ func (d Doc) bodyLines(o Op, env env, sup string) ([]string, error) {
 		}
 	}
 	return lines, checkLines(d.Grammar, lines)
+}
+
+// undated drops a leading "<day> — " a title repeats from the heading Go stamps; another date stays.
+func undated(title, day string) string {
+	p := titlePrefix().FindString(title)
+	if strings.Contains(p, day) && len(p) < len(title) {
+		return title[len(p):]
+	}
+	return title
+}
+
+// unbulleted drops a "- " or "* " the text carries, since Go writes the bullet mark itself.
+func unbulleted(s string) string {
+	for _, mark := range []string{"- ", "* "} {
+		if rest, ok := strings.CutPrefix(s, mark); ok && strings.TrimSpace(rest) != "" {
+			return rest
+		}
+	}
+	return s
 }
 
 // checkLines rejects text that would parse as another entry or leave a code fence open.
@@ -842,6 +977,12 @@ func countFailedOps(rs []OpResult) int {
 func runBatchOps(docs map[string]Doc, b Batch, now time.Time) []OpResult {
 	results := make([]OpResult, 0, len(b.Ops))
 	for _, o := range b.Ops {
+		if o.Op == opArchive {
+			r := runArchiveOp(docs, o, now)
+			r.Op = o
+			results = append(results, r)
+			continue
+		}
 		name, r := routeBatchOp(docs, o)
 		if name != "" {
 			var rs []OpResult
@@ -886,7 +1027,7 @@ func routeBatchOp(docs map[string]Doc, o Op) (string, OpResult) {
 			return name, OpResult{}
 		}
 		return "", failed("target %s is not a bank file", o.Target)
-	case !o.editsEntry():
+	case !o.editsEntry() && o.Op != opArchive:
 		return "", failed("add needs a target")
 	}
 	r, _ := parseRef(o.ID)

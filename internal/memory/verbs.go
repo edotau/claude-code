@@ -442,7 +442,7 @@ func RunDream(o DreamRunOptions) error {
 		}
 	}
 	if o.DryRun {
-		fmt.Fprint(o.Out, previewDream().report())
+		fmt.Fprint(o.Out, previewDream().report(), dreamListingReport())
 		return nil
 	}
 	d := dreamOptions{cwd: root, run: o.Run, out: o.Out, ifDue: !o.Force, trigger: cmp.Or(o.Trigger, DreamTriggerManual), forced: o.Force}.withLog()
