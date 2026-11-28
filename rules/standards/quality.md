@@ -54,7 +54,7 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
    runtime without parallel tests or changed assertions; aim <20s per package solo.
 
 `rtk make lint` and `agents diff --check` only check. A leaf checks all its owned files in one static call (`--gates
-lint,complexity`), then fixes them with `claude-code agents fix --path <files>`. Unflagged `agents diff --check`
+lint,complexity`), then fixes them with `claude-code agents format --path <files>`. Unflagged `agents diff --check`
 runs `go build ./...` and package tests, so reserve it for the collector/final sign-off.
 `rtk make format`, `rtk make audit` and `rtk make install` are the main session's; `audit` runs the test suite
 (`safety-scan` denies it to agents).

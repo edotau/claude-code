@@ -250,3 +250,25 @@ func TestKindGatesParseFindingsAndSkipMissingTools(t *testing.T) {
 		}
 	}
 }
+
+// The check table is closed to test runners: a row that would run one stops the build of the table.
+func TestStaticStepsRejectTestRunners(t *testing.T) {
+	for _, argv := range [][]string{{"go", "test", "./x"}, {".venv/bin/python", "-m", "pytest"}, {"cargo", "test"}, {"npm", "test"}} {
+		if !IsTestRunner(argv) {
+			t.Errorf("IsTestRunner(%v) = false, want true", argv)
+		}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("staticSteps accepted a row running %v", argv)
+				}
+			}()
+			staticSteps([]step{{kind: "go", gate: "bad", cmd: argv}})
+		}()
+	}
+	for _, argv := range [][]string{{"go", "vet", "./x"}, {"go", "build", "./x"}, {"cargo", "check"}, {"python3", "-m", "py_compile", "a.py"}} {
+		if IsTestRunner(argv) { // control: the compile and vet commands the table does run
+			t.Errorf("IsTestRunner(%v) = true, want false", argv)
+		}
+	}
+}

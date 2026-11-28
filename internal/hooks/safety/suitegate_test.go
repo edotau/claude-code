@@ -50,7 +50,7 @@ var diffRewrites = []struct{ cmd, want string }{
 // diffStillDenied are shapes the rewrite declines, so the deny stands: a value-less last flag, `--`, a subshell.
 var diffStillDenied = []string{
 	"claude-code agents diff --check --path", "claude-code agents diff --check -- x", "bash -c 'claude-code agents diff --check'",
-	"claude-code agents diff --check # note", "go test ./... ; claude-code agents diff --check",
+	"claude-code agents diff --check # note",
 }
 
 // narrowRuns never match: narrowed or non-test runs, and runner words that are only text (point 3 of the plan).
@@ -139,8 +139,8 @@ func TestSuiteVerdict(t *testing.T) {
 	}
 	t.Setenv(proc.DispatchIDEnv, "d1")
 	r := Scan(suitePayload("go test ./...", mainDir, ""))
-	if r.Decision != core.Block || !strings.Contains(r.Reason, goForm) || strings.Count(r.Reason, "\n") > 1 {
-		t.Errorf("Scan, dispatched agent: got %v %q, want a two-line block naming %q", r.Decision, r.Reason, goForm)
+	if !leafStopped(r) || r.Decision == core.Block && !strings.Contains(r.Reason, lintVerb) {
+		t.Errorf("Scan, dispatched agent: got %v %q %v, want a block or rewrite naming %q", r.Decision, r.Reason, r.UpdatedInput, lintVerb)
 	}
 	if r := suiteVerdict(suitePayload("claude-code worktree gate --run --scope internal/x", mainDir, "a1")); r.Decision != core.Block || !strings.Contains(r.Reason, diffForm) {
 		t.Errorf("scoped gate, subagent: got %v %q, want block naming %q", r.Decision, r.Reason, diffForm)
@@ -207,18 +207,68 @@ func suiteDiffDeniedAndScanned(t *testing.T, mainDir string) {
 	}
 }
 
-func checkSuiteCaller(t *testing.T, name, cwd, agent string, denied bool) {
+// leafStopped: the call was blocked, or rewritten to the static check with no test runner left to run.
+func leafStopped(r core.Result) bool {
+	cmd, _ := r.UpdatedInput["command"].(string)
+	return r.Decision == core.Block || strings.Contains(cmd, lintVerb) && !strings.Contains(cmd, "go test")
+}
+
+// checkLeafTestRuns: a leaf's narrowed test run is stopped too, while compile, vet and text mentions pass untouched.
+func checkLeafTestRuns(t *testing.T, name, cwd, agent string) {
+	t.Helper()
+	for _, cmd := range []string{"go test -run '^TestX$' ./internal/pkg", "go test ./internal/pkg", "go test", "go test -bench . ./...",
+		"pytest tests/test_x.py::test_y", "python -m pytest -k foo src", "jest -t name", "npm test -- -t foo", "cargo test name"} {
+		if r := suiteVerdict(suitePayload(cmd, cwd, agent)); !leafStopped(r) {
+			t.Errorf("%s: %q: got %v %v, want a block or a rewrite to %s", name, cmd, r.Decision, r.UpdatedInput, lintVerb)
+		}
+	}
+	for _, cmd := range []string{"go build ./internal/pkg", "go vet ./internal/pkg", "make lint", "echo go test ./...",
+		"git commit -m 'run go test ./...'", "grep -rn 'go test ./...' docs", "ls -la"} {
+		if r := suiteVerdict(suitePayload(cmd, cwd, agent)); r.Decision != core.Allow || r.UpdatedInput != nil {
+			t.Errorf("%s: %q: got %v %v, want an untouched allow", name, cmd, r.Decision, r.UpdatedInput)
+		}
+	}
+}
+
+// checkMainSuiteRuns: the main session's suite runs are denied only where denied says; narrowed runs always pass.
+func checkMainSuiteRuns(t *testing.T, name, cwd string, denied bool) {
 	t.Helper()
 	for _, cmd := range suiteRuns {
-		r := suiteVerdict(suitePayload(cmd, cwd, agent))
+		r := suiteVerdict(suitePayload(cmd, cwd, ""))
 		if denied != (r.Decision == core.Block) || denied && !strings.Contains(r.Reason, "main session") {
 			t.Errorf("%s: %q: got %v %q, want denied=%v", name, cmd, r.Decision, r.Reason, denied)
 		}
 	}
 	for _, cmd := range narrowRuns {
-		if r := suiteVerdict(suitePayload(cmd, cwd, agent)); r.Decision != core.Allow {
+		if r := suiteVerdict(suitePayload(cmd, cwd, "")); r.Decision != core.Allow {
 			t.Errorf("%s: %q: got %v %q, want allow", name, cmd, r.Decision, r.Reason)
 		}
+	}
+}
+
+// checkLeafSuiteRuns: a leaf's suite run is refused or rewritten to the static check; other narrow commands pass.
+func checkLeafSuiteRuns(t *testing.T, name, cwd, agent string) {
+	t.Helper()
+	for _, cmd := range suiteRuns {
+		if r := suiteVerdict(suitePayload(cmd, cwd, agent)); !leafStopped(r) {
+			t.Errorf("%s: %q: got %v %v, want a block or a rewrite to %s", name, cmd, r.Decision, r.UpdatedInput, lintVerb)
+		}
+	}
+	for _, cmd := range narrowRuns {
+		r := suiteVerdict(suitePayload(cmd, cwd, agent))
+		if untouched := r.Decision == core.Allow && r.UpdatedInput == nil; !untouched && !leafStopped(r) {
+			t.Errorf("%s: %q: got %v %q, want an allow, a block or a rewrite", name, cmd, r.Decision, r.Reason)
+		}
+	}
+	checkLeafTestRuns(t, name, cwd, agent)
+}
+
+func checkSuiteCaller(t *testing.T, name, cwd, agent string, denied bool) {
+	t.Helper()
+	if agent != "" {
+		checkLeafSuiteRuns(t, name, cwd, agent)
+	} else {
+		checkMainSuiteRuns(t, name, cwd, denied)
 	}
 	for _, cmd := range agentSuiteRuns {
 		r := suiteVerdict(suitePayload(cmd, cwd, agent))
@@ -270,5 +320,28 @@ func BenchmarkSuiteGate(b *testing.B) {
 				benchSink = suiteVerdict(in)
 			}
 		})
+	}
+}
+
+// A Claude leaf's test run becomes the static check on the same paths; pi cannot carry a rewrite, so it is told.
+func TestLeafTestRunBecomesCheck(t *testing.T) {
+	t.Setenv(proc.DispatchIDEnv, "")
+	mainDir, _ := suiteCheckouts(t)
+	for cmd, want := range map[string]string{
+		"go test ./internal/x -run '^TestA$'":             "claude-code agents lint internal/x",
+		"go test ./internal/x | tail -5":                  "claude-code agents lint internal/x | tail -5",
+		"pytest tests/test_a.py::test_b -q":               "claude-code agents lint tests/test_a.py",
+		"go test ./... ; claude-code agents diff --check": "claude-code agents lint ; claude-code agents diff --check --gates lint,complexity",
+	} {
+		r := suiteVerdict(suitePayload(cmd, mainDir, "a1"))
+		if got, _ := r.UpdatedInput["command"].(string); got != want || !strings.Contains(r.Context, "leaves run no test") {
+			t.Errorf("claude leaf %q: got %v %q (%q), want a rewrite to %q with the note", cmd, r.Decision, got, r.Context, want)
+		}
+		if r := suiteVerdict(piPayload(cmd, mainDir)); r.Decision != core.Block || !strings.Contains(r.Reason, lintVerb) {
+			t.Errorf("pi leaf %q: got %v %q, want a block naming %s", cmd, r.Decision, r.Reason, lintVerb)
+		}
+		if r := suiteVerdict(suitePayload(cmd, mainDir, "")); r.UpdatedInput != nil {
+			t.Errorf("main session %q: rewritten to %v, want it left alone", cmd, r.UpdatedInput)
+		}
 	}
 }

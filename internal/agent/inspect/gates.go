@@ -293,19 +293,32 @@ func stepGate(st step) gateFn {
 		case slices.Contains(cmd, "{pkgs}") && len(in.pkgs) == 0:
 			return "", "no Go packages", nil
 		}
-		bin := st.cmd[0]
-		if st.install != "" {
-			var ok bool
-			if bin, ok = findTool(in.root, bin); !ok {
-				reason := fmt.Sprintf("%s not installed (%s)", st.cmd[0], st.install)
-				if in.strict && !st.optional {
-					return "", "", errors.New(reason)
-				}
-				return "", reason, nil
-			}
+		bin, skip, err := stepBin(in, st)
+		if skip != "" || err != nil {
+			return "", skip, err
 		}
 		return runStep(ctx, in, st, cmd, bin, files)
 	}
+}
+
+// stepBin is the step's tool; a step the project does not configure, or a missing tool, skips (fails under --gates).
+func stepBin(in gateInput, st step) (bin, skip string, err error) {
+	if st.ready != nil {
+		if why := st.ready(in.root); why != "" {
+			return "", why, nil
+		}
+	}
+	if st.install == "" {
+		return st.cmd[0], "", nil
+	}
+	if bin, ok := stepTool(in.root, st); ok {
+		return bin, "", nil
+	}
+	reason := fmt.Sprintf("%s not installed (%s)", st.cmd[0], st.install)
+	if in.strict && !st.optional {
+		return "", "", errors.New(reason)
+	}
+	return "", reason, nil
 }
 
 // findTool prefers the repo's bin/<tool> over the PATH; mdsmith resolves through mdlint.Mdsmith.
@@ -314,7 +327,7 @@ func findTool(root, tool string) (string, bool) {
 		p := gateMdsmith(root)
 		return cmp.Or(p, tool), p != ""
 	}
-	if local := filepath.Join(root, "bin", tool); fileFound(local) {
+	if local, ok := findLocalTool(root, tool); ok {
 		return local, true
 	}
 	if tool == "typos" {
@@ -326,17 +339,41 @@ func findTool(root, tool string) (string, bool) {
 	return tool, err == nil
 }
 
+// localBinDirs are the project dirs a tool resolves from before the PATH: the repo's bin, then venv and npm bins.
+var localBinDirs = []string{"bin", ".venv/bin", "venv/bin", "node_modules/.bin"}
+
+func findLocalTool(root, tool string) (string, bool) {
+	for _, d := range localBinDirs {
+		if p := filepath.Join(root, filepath.FromSlash(d), tool); fileFound(p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// stepTool resolves the step's tool; a localOnly step never falls back to the PATH.
+func stepTool(root string, st step) (string, bool) {
+	if st.localOnly {
+		return findLocalTool(root, st.cmd[0])
+	}
+	return findTool(root, st.cmd[0])
+}
+
 func fileFound(p string) bool {
 	_, err := gateLookPath(p)
 	return err == nil
 }
 
-// runStep runs the step's command, in chunks of fileChunk files when it takes {files}; stops at the first failure.
+// runStep runs the step's command over {files} in chunks; a per-file step checks every file, others stop at a failure.
 func runStep(ctx context.Context, in gateInput, st step, cmd []string, bin string, files []string) (string, string, error) {
 	var all []string
-	chunks := [][]string{nil}
+	var first error
+	chunks, size := [][]string{nil}, fileChunk
+	if st.perFile {
+		size = 1
+	}
 	if slices.Contains(cmd, "{files}") {
-		chunks = slices.Collect(slices.Chunk(files, fileChunk))
+		chunks = slices.Collect(slices.Chunk(files, size))
 	}
 	for _, chunk := range chunks {
 		out, err := gateRun(ctx, in.root, bin, expandArgs(cmd[1:], chunk, in.pkgs)...)
@@ -344,11 +381,12 @@ func runStep(ctx context.Context, in gateInput, st step, cmd []string, bin strin
 		if err == nil && st.listsFiles && strings.TrimSpace(out) != "" {
 			err = errors.New("files need formatting")
 		}
-		if err != nil {
+		if err != nil && !st.perFile {
 			return strings.Join(all, ""), "", err
 		}
+		first = cmp.Or(first, err)
 	}
-	return strings.Join(all, ""), "", nil
+	return strings.Join(all, ""), "", first
 }
 
 // expandArgs fills the two placeholders in place; an argument is never split or joined into a shell string.
@@ -603,7 +641,7 @@ type simplifyReport struct {
 // runGateCmd runs one gate process in dir with its combined output; list args only, never a shell.
 func runGateCmd(ctx context.Context, dir, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir, cmd.Env = dir, proc.GoFlagsEnv(os.Environ(), "-trimpath")
+	cmd.Dir, cmd.Env = dir, append(proc.GoFlagsEnv(os.Environ(), "-trimpath"), stepEnv(ctx)...)
 	cmd.WaitDelay = proc.ExecWaitDelay
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf

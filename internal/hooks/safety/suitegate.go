@@ -4,6 +4,7 @@ package safety
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 const suiteWhy = "the suite runs once, on the local working branch, by the main session"
@@ -24,7 +26,7 @@ const (
 )
 
 // suiteWords are the cheap pre-check: a command holding none of them names no test runner the table knows.
-var suiteWords = []string{"test", "jest", "tox", "audit", "verify", "-run", "build", "vet", "diff"}
+var suiteWords = []string{"test", "jest", "tox", "nox", "mocha", "audit", "verify", "-run", "build", "vet", "diff"}
 
 // suiteRule is one runner: whether its arguments are a whole-suite run, and the narrowed form to suggest.
 type suiteRule struct {
@@ -68,11 +70,20 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 	if !ok {
 		return core.Result{}
 	}
-	form, kind := suiteText(view, in.CWD, !isMainSession(in), false, suiteMaxNest)
+	agent := !isMainSession(in)
+	if res, ok := leafTestVerdict(in, cmd, view, agent); ok {
+		return res
+	}
+	form, kind := suiteText(view, in.CWD, agent, false, suiteMaxNest)
 	if form == "" {
 		return core.Result{}
 	}
-	if form == diffForm && !isMainSession(in) {
+	return suiteDenyOrRewrite(in, cmd, form, kind, agent)
+}
+
+// suiteDenyOrRewrite is the deny, or for an agent's gate-less diff check the gates rewrite when it can be made.
+func suiteDenyOrRewrite(in *core.Input, cmd, form, kind string, agent bool) core.Result {
+	if form == diffForm && agent {
 		if res, ok := suiteRewrite(in, cmd); ok {
 			return res
 		}
@@ -114,7 +125,7 @@ func suiteRewrite(in *core.Input, cmd string) (core.Result, bool) {
 	if form, _ := suiteText(view, in.CWD, true, false, suiteMaxNest); form != "" {
 		return core.Result{}, false // another segment still denies, or the edit did not clear this one
 	}
-	if rtkPinnedForm(paths.RTKBinary(), in.CWD, cmd).cmd != "" || rtkWithCommand(in, next) == nil {
+	if rtkWithCommand(in, next) == nil {
 		return core.Result{}, false
 	}
 	updated := rtkAgentInput(in, next)
@@ -166,6 +177,324 @@ func diffNeedsGates(args []string) bool {
 func endsInValue(last string) bool {
 	name, _, set := strings.Cut(strings.TrimLeft(last, "-"), "=")
 	return !strings.HasPrefix(last, "-") || set || name == "check" || name == "all" || name == "batch"
+}
+
+// lintVerb is what an agent's test-runner segment becomes: it compiles, type-checks and lints, and runs no test.
+const lintVerb = "claude-code agents lint"
+
+// leafRunners are the test runners a leaf may not execute, by basename; replace with internal/agent/inspect's table.
+var leafRunners = map[string]func(args []string) bool{
+	"go": goTestRuns, "pytest": notHelp, "py.test": notHelp, "tox": notHelp, "nox": notHelp, "jest": notHelp, "vitest": notHelp,
+	"mocha": notHelp, "cargo": cargoRuns, "npm": scriptRuns, "pnpm": scriptRuns, "yarn": scriptRuns, "bun": scriptRuns,
+	"npx": npxRuns, "bunx": npxRuns,
+}
+
+// uvValueFlags take the next word as their value in `uv run`, so that word is no command.
+var uvValueFlags = []string{"--with", "--with-requirements", "--python", "-p", "--project", "--directory", "--extra",
+	"--group", "--env-file", "--package", "--index"}
+
+// goTestValueFlags are the go test flags beyond goValueFlags whose next word is their value.
+var goTestValueFlags = []string{"-run", "-bench", "-list", "-fuzz", "-fuzztime", "-fuzzminimizetime", "-fuzzcachedir"}
+
+// leafTestVerdict rewrites an agent's test runs to lintVerb, or refuses them; ok=false when cmd runs no known runner.
+func leafTestVerdict(in *core.Input, cmd, view string, agent bool) (core.Result, bool) {
+	if !agent || !runnerIn(view, suiteMaxNest) {
+		return core.Result{}, false
+	}
+	next, dirs, ok := runnersRewritten(cmd, suiteMaxNest)
+	if !ok {
+		return leafTestDeny(lintVerb + " <files you changed>"), true
+	}
+	if gated, ok := gatesAppended(next); ok {
+		next = gated
+	}
+	after, ok := suiteView(next)
+	if !ok || runnerIn(after, suiteMaxNest) {
+		return leafTestDeny(lintVerb + " <files you changed>"), true
+	}
+	if form, kind := suiteText(after, in.CWD, true, false, suiteMaxNest); form != "" {
+		return suiteDeny(form, kind), true // another segment is still a denied build, vet or gate run
+	}
+	return leafTestRewrite(in, cmd, next, dirs), true
+}
+
+// leafTestRewrite runs next in cmd's place with a note; an agent that cannot carry the rewrite is told to run next.
+func leafTestRewrite(in *core.Input, cmd, next string, dirs []string) core.Result {
+	// only Claude carries a safety-scan updatedInput; rtk-rewrite stands down for a command this gate rewrites
+	if in.Agent() != core.AgentClaude || rtkWithCommand(in, next) == nil {
+		return leafTestDeny(next)
+	}
+	updated := rtkAgentInput(in, next)
+	if updated == nil {
+		return leafTestDeny(next)
+	}
+	note := "leaves run no test: ran " + checkLine(dirs) + " instead; the main session tests"
+	return core.Result{UpdatedInput: updated, Context: note, Verdict: core.VerdictRewrite}
+}
+
+// leafTestDeny is the block naming the command to run instead of the test run.
+func leafTestDeny(run string) core.Result {
+	return core.Result{Decision: core.Block, Floor: true, Rule: "leaf test run", Reason: "leaves run no test: " +
+		"a dispatched agent compiles, type-checks and lints; the main session tests.\nRun instead: " + run}
+}
+
+// checkLine is lintVerb over dirs, each once and shell-quoted.
+func checkLine(dirs []string) string {
+	var b strings.Builder
+	b.WriteString(lintVerb)
+	for i, d := range dirs {
+		if !slices.Contains(dirs[:i], d) {
+			b.WriteString(" " + textutil.QuoteSH(d))
+		}
+	}
+	return b.String()
+}
+
+// runnerIn reports a test-runner command start in view's segments or in a `bash -c` string, nest levels deep.
+func runnerIn(view string, nest int) bool {
+	for _, seg := range shell.Segments(view) {
+		words, _ := shell.Redirects(seg)
+		for _, start := range shell.CommandStarts(words) {
+			if _, _, ok := leafStart(start); ok {
+				return true
+			}
+			if inner, ok := shell.NestedCommand(start); ok && nest > 0 {
+				if v, ok := suiteView(inner); ok && runnerIn(v, nest-1) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// runnersRewritten is cmd with each test-runner segment replaced by lintVerb and the dirs named; ok=false: cannot.
+func runnersRewritten(cmd string, nest int) (string, []string, bool) {
+	if strings.ContainsAny(cmd, "#`") || strings.Contains(cmd, "<<") || strings.Contains(cmd, "$(") {
+		return "", nil, false
+	}
+	segs, seps := shell.SegmentsSep(cmd)
+	var out, plain strings.Builder
+	var dirs []string
+	for i, seg := range segs {
+		plain.WriteString(seg + seps[i])
+		next, segDirs, ok := segRewritten(seg, nest)
+		if !ok {
+			return "", nil, false
+		}
+		out.WriteString(next + seps[i])
+		dirs = append(dirs, segDirs...)
+	}
+	return out.String(), dirs, plain.String() == cmd
+}
+
+// segRewritten is seg with its runner replaced (seg itself when it runs none); a subshell, loop or xargs declines.
+func segRewritten(seg string, nest int) (string, []string, bool) {
+	if !runnerIn(seg, nest) {
+		return seg, nil, true
+	}
+	body := strings.TrimLeft(seg, " \t")
+	lead := seg[:len(seg)-len(body)]
+	body = strings.TrimRight(body, " \t")
+	trail := seg[len(lead)+len(body):]
+	if strings.ContainsAny(body[:1], "({") || strings.ContainsAny(body[len(body)-1:], ")}") {
+		return "", nil, false
+	}
+	words, _ := shell.Redirects(body)
+	redir, ok := keptRedirect(shell.Tokens(body), words)
+	if !ok {
+		return "", nil, false
+	}
+	text, dirs, ok := startRewritten(words, nest)
+	return lead + text + redir + trail, dirs, ok
+}
+
+// keptRedirect is the one redirection a rewrite keeps, a trailing 2>&1; ok=false for any other.
+func keptRedirect(toks, words []string) (string, bool) {
+	switch {
+	case slices.Equal(toks, words):
+		return "", true
+	case len(toks) == len(words)+1 && toks[len(words)] == "2>&1" && slices.Equal(toks[:len(words)], words):
+		return " 2>&1", true
+	}
+	return "", false
+}
+
+// startRewritten is the lintVerb line for a runner segment's words, or `sh -c '<rewritten>'` for a shell string.
+func startRewritten(words []string, nest int) (string, []string, bool) {
+	if name, args, ok := leafStart(words); ok {
+		dirs, ok := runnerDirs(name, args)
+		return checkLine(dirs), dirs, ok
+	}
+	direct := shell.DropRtk(envDropped(words))
+	if nest == 0 || len(direct) != 3 || direct[1] != "-c" {
+		return "", nil, false
+	}
+	inner, ok := shell.NestedCommand(direct)
+	if !ok {
+		return "", nil, false
+	}
+	next, dirs, ok := runnersRewritten(inner, nest-1)
+	return textutil.QuoteSH(direct[0]) + " -c " + textutil.QuoteSH(next), dirs, ok
+}
+
+// envDropped is start past its NAME=value prefixes.
+func envDropped(start []string) []string {
+	for len(start) > 0 && isEnvAssign(start[0]) {
+		start = start[1:]
+	}
+	return start
+}
+
+// leafStart is start's test runner and its arguments, past NAME=value, rtk, `uv run` and `python -m pytest`.
+func leafStart(start []string) (string, []string, bool) {
+	start = envDropped(shell.DropRtk(envDropped(start)))
+	if len(start) == 0 {
+		return "", nil, false
+	}
+	name, args := filepath.Base(start[0]), start[1:]
+	switch {
+	case name == "uv" && len(args) > 0 && args[0] == "run":
+		return leafStart(uvCommand(args[1:]))
+	case name == "python" || name == "python3":
+		rest, ok := pytestArgs(args)
+		return "pytest", rest, ok && notHelp(rest)
+	}
+	run, ok := leafRunners[name]
+	return name, args, ok && run(args)
+}
+
+// uvCommand is the command `uv run` runs: the words past its options and their values.
+func uvCommand(args []string) []string {
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if skipValue(args[0], uvValueFlags) && len(args) > 1 {
+			args = args[1:]
+		}
+		if args = args[1:]; len(args) > 0 && args[0] == "--" {
+			return args[1:]
+		}
+	}
+	return args
+}
+
+// helpAsked reports a help or version flag: the run prints and executes no test.
+func helpAsked(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return slices.Contains([]string{"-h", "-help", "--help", "--version"}, a)
+	})
+}
+
+func notHelp(args []string) bool { return !helpAsked(args) }
+
+// goTestRuns is `go test` in any form but a help request (`go help test` is another verb).
+func goTestRuns(args []string) bool { return len(args) > 0 && args[0] == "test" && notHelp(args[1:]) }
+
+// cargoRuns is `cargo [+toolchain] test|nextest`.
+func cargoRuns(args []string) bool {
+	if len(args) > 0 && strings.HasPrefix(args[0], "+") {
+		args = args[1:]
+	}
+	return len(args) > 0 && (args[0] == "test" || args[0] == "nextest") && notHelp(args[1:])
+}
+
+// scriptRuns is `npm|pnpm|yarn|bun [run] test|test:*|vitest|jest|mocha`, or an exec of one.
+func scriptRuns(args []string) bool {
+	if args = jsScriptArgs(args); len(args) == 0 {
+		return false
+	}
+	if args[0] == "exec" || args[0] == "dlx" || args[0] == "x" {
+		return npxRuns(args[1:])
+	}
+	s := args[0]
+	return (slices.Contains(jsScripts, s) || s == "mocha" || s == "t" || strings.HasPrefix(s, "test:")) && notHelp(args[1:])
+}
+
+// npxRuns is `npx [-y] jest|vitest|mocha`.
+func npxRuns(args []string) bool {
+	for len(args) > 0 && (args[0] == "-y" || args[0] == "--yes" || args[0] == "--no-install") {
+		args = args[1:]
+	}
+	return len(args) > 0 && (args[0] == "vitest" || args[0] == "jest" || args[0] == "mocha") && notHelp(args[1:])
+}
+
+// runnerDirs are the paths lintVerb gets from a runner's own arguments; none means its default, the changed files.
+func runnerDirs(name string, args []string) ([]string, bool) {
+	switch name {
+	case "go":
+		return goTestDirs(args[1:])
+	case "pytest", "py.test":
+		return pytestFiles(args)
+	}
+	return nil, true
+}
+
+// goTestDirs are the package dirs of a go test run; -C, an import path or a dynamic word declines.
+func goTestDirs(args []string) ([]string, bool) {
+	var dirs []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-args" || a == "--args" || a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			dir, ok := goPkgDir(a)
+			if !ok {
+				return nil, false
+			}
+			dirs = append(dirs, dir...)
+			continue
+		}
+		skip, ok := goFlagWords(a)
+		if !ok {
+			return nil, false
+		}
+		i += skip
+	}
+	return dirs, true
+}
+
+// goFlagWords is how many words after go test flag a are its value; -C declines, as it moves every package dir.
+func goFlagWords(a string) (int, bool) {
+	name, _, attached := strings.Cut(strings.Replace(a, "--", "-", 1), "=")
+	if name == "-C" {
+		return 0, false
+	}
+	if !attached && (slices.Contains(goValueFlags, name) || slices.Contains(goTestValueFlags, name)) {
+		return 1, true
+	}
+	return 0, true
+}
+
+// goPkgDir is a relative package pattern's dir (`./internal/x/...` is internal/x); a whole tree names none.
+func goPkgDir(a string) ([]string, bool) {
+	switch {
+	case strings.ContainsAny(a, "$`*?[{~"):
+		return nil, false
+	case a == "./..." || a == "..." || a == "all":
+		return nil, true
+	case !strings.HasPrefix(a, ".") && !strings.HasPrefix(a, "/") && !strings.HasSuffix(a, ".go"):
+		return nil, false // an import path: its dir is not known without go list
+	}
+	return []string{path.Clean(strings.TrimSuffix(a, "/..."))}, true
+}
+
+// pytestFiles are the files and dirs a pytest run names, a `file::test` node id as its file.
+func pytestFiles(args []string) ([]string, bool) {
+	var files []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case skipValue(a, pyValueFlags) || skipValue(a, []string{"-k", "-m", "--deselect"}):
+			i++
+		case strings.HasPrefix(a, "-"):
+		case strings.ContainsAny(a, "$`*?~"):
+			return nil, false
+		default:
+			file, _, _ := strings.Cut(a, "::")
+			files = append(files, path.Clean(file))
+		}
+	}
+	return files, true
 }
 
 // suiteCandidate is the early exit: small enough to judge and naming a test-runner word.
@@ -529,16 +858,31 @@ func pyTree(a string) bool {
 
 // pythonSuite is `python -m pytest <suite args>`, past interpreter flags such as -u.
 func pythonSuite(args []string) bool {
+	rest, ok := pytestArgs(args)
+	return ok && pytestSuite(rest)
+}
+
+// pytestArgs is the pytest arguments of `python -m pytest …`, past interpreter flags; ok=false for any other run.
+func pytestArgs(args []string) ([]string, bool) {
+	args = pyFlagsDropped(args)
+	if len(args) > 1 && args[0] == "-m" && args[1] == "pytest" {
+		return args[2:], true
+	}
+	return nil, false
+}
+
+// pyFlagsDropped is args past the interpreter's flags such as -u; a help or version flag leaves nothing.
+func pyFlagsDropped(args []string) []string {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-m" && args[0] != "-c" {
 		if slices.Contains([]string{"-h", "--help", "-V", "--version"}, args[0]) {
-			return false
+			return nil
 		}
 		if (args[0] == "-X" || args[0] == "-W") && len(args) > 1 {
 			args = args[1:]
 		}
 		args = args[1:]
 	}
-	return len(args) > 1 && args[0] == "-m" && args[1] == "pytest" && pytestSuite(args[2:])
+	return args
 }
 
 // toxStops select an environment, list or print: whether they run the suite is not known, so they allow.
@@ -571,16 +915,22 @@ var jsScripts = []string{"test", "vitest", "jest"}
 
 // scriptSuite is `npm|pnpm|yarn|bun [run] test|test:*|vitest|jest` with suite args, or an exec of vitest or jest.
 func scriptSuite(args []string) bool {
+	args = jsScriptArgs(args)
+	if len(args) > 0 && (args[0] == "exec" || args[0] == "dlx" || args[0] == "x") {
+		return npxSuite(args[1:])
+	}
+	return len(args) > 0 && (slices.Contains(jsScripts, args[0]) || strings.HasPrefix(args[0], "test:")) && jsSuite(args[1:])
+}
+
+// jsScriptArgs is a package-manager run's words past its lead flags and a `run` verb: the script and its args.
+func jsScriptArgs(args []string) []string {
 	for len(args) > 0 && slices.Contains(jsLeadFlags, args[0]) {
 		args = args[1:]
 	}
 	if len(args) > 0 && (args[0] == "run" || args[0] == "run-script") {
 		args = args[1:]
 	}
-	if len(args) > 0 && (args[0] == "exec" || args[0] == "dlx" || args[0] == "x") {
-		return npxSuite(args[1:])
-	}
-	return len(args) > 0 && (slices.Contains(jsScripts, args[0]) || strings.HasPrefix(args[0], "test:")) && jsSuite(args[1:])
+	return args
 }
 
 // npxSuite is `npx [-y] vitest|jest` with suite args.

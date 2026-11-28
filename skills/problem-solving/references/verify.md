@@ -30,7 +30,7 @@ Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — 
 Before Gate 2 on any runnable surface: the live check (quality.md step 2) and the IDE diagnostics of each touched file
 (step 1).
 
-This harness: `claude-code agents diff --check --path <files>` (checks only; `agents fix --path <files>` fixes
+This harness: `claude-code agents diff --check --path <files>` (checks only; `agents format --path <files>` fixes
 yours; `make format`, `audit` and `install` are the main session's) → after `claude-code review loop`, the main
 session runs scoped `rtk go test ./internal/<pkg>` once at the final step, no approval needed; `rtk make audit`
 only in Gate 3.

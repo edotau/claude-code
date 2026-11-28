@@ -45,7 +45,8 @@ func agentsSpec() *helptext.Node {
 			boolFlag("i"), boolFlag("w"), boolFlag("l"), flag("path"), flag("max"), formatFlag()}},
 		"diff": {Flags: []helptext.Flag{flag("base"), flag("path"), flag("verify"), boolFlag("check"), valuedFlag("gates", inspect.GateNames),
 			boolFlag("all"), boolFlag("batch"), formatFlag()}},
-		"fix":    {Flags: []helptext.Flag{flag("path"), boolFlag("dry-run")}},
+		"format": {Flags: []helptext.Flag{flag("path"), boolFlag("dry-run")}},
+		"lint":   {Flags: []helptext.Flag{formatFlag()}},
 		"list":   {Flags: []helptext.Flag{flag("host"), formatFlag()}},
 		"ask":    {Flags: ask.CompletionFlags()},
 		"send":   {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
@@ -105,7 +106,8 @@ var agentsPage = helptext.Page{
 		{"codemode", "codemode on|off|status: this session's rtk-free shell"},
 		{"find", "search repo content, paths, Go declarations or callers"},
 		{"diff", "changed files, --path scope, Go gates; --check, --verify"},
-		{"fix", "run the make format fixers on --path files only; --dry-run"},
+		{"format", "auto-fix --path files with the make format fixers; --dry-run"},
+		{"lint", "compile, type-check and lint files; never runs tests"},
 		{"status", "dispatch state: status [<id>] [--agent A] [--all]"},
 		{"result", "a dispatch's answer: result [<id>] [--agent A] [-f]"},
 		{"cancel", "interrupt a running dispatch, or --lost: mark dead ones as error"},
@@ -145,7 +147,7 @@ var agentsSubPages = map[string][3]string{
 		"findings the change introduced), findings as `path:line: tool/rule: message` rows. --gates picks gates (lint: " +
 		"gofmt, vet, golangci-lint, docs, yaml, shell, quality; a missing golangci-lint or mdsmith then fails); --all checks the whole " +
 		"tree. --batch merges this session's queued handbacks and clears them after a full pass. --verify <id> adds a dispatch's routing proof and flags pre-existing dirty files it touched outside --path. Exit 1 gate failed or MISMATCH, 3 outside --path, 2 usage."},
-	"fix": {"fix --path <p> [flags]", "Run the fixers make format runs (gofmt, golangci-lint fmt, mdsmith fix, yamlfmt) on " +
+	"format": {"format --path <p> [flags]", "Run the fixers make format runs (gofmt, golangci-lint fmt, mdsmith fix, yamlfmt) on " +
 		"the tracked files under each --path, and nothing else. Refuses no --path, an untracked or symlinked file, and a " +
 		"file a live session or leaf holds. --dry-run lists what would change.",
 		"Exit 0 fixed or clean, 1 skipped file, missing tool or failed fixer, 2 usage."},
@@ -231,7 +233,8 @@ var agentsVerbs = map[string]func([]string) int{
 	"codemode":  cmdAgentsCodemode,
 	"dashboard": cmdAgentsDashboard,
 	"diff":      cmdAgentsDiff,
-	"fix":       cmdAgentsFix,
+	"format":    cmdAgentsFormat,
+	"lint":      cmdAgentsLint,
 	"find":      cmdAgentsFind,
 	"status":    cmdAgentsStatus,
 	"result":    cmdAgentsResult,
@@ -481,8 +484,8 @@ func cmdAgentsDiff(args []string) int {
 		Out: os.Stdout, Err: os.Stderr})
 }
 
-// cmdAgentsFix is `agents fix`: the make format fixers, scoped to the --path files.
-func cmdAgentsFix(args []string) int {
+// cmdAgentsFormat is `agents format`: the make format fixers, scoped to the --path files.
+func cmdAgentsFormat(args []string) int {
 	fs := agentsFlags("fix")
 	var sel []string
 	fs.Func("path", "files or directories to fix: a,b or repeat; trailing args add more (required)", func(v string) error {
@@ -495,9 +498,9 @@ func cmdAgentsFix(args []string) int {
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return helptext.Fail("agents fix: %v", err)
+		return helptext.Fail("agents format: %v", err)
 	}
-	return inspect.Fix(inspect.FixOptions{Dir: cwd, Paths: sel, DryRun: *dry, Out: os.Stdout, Err: os.Stderr})
+	return inspect.Format(inspect.FormatOptions{Dir: cwd, Paths: sel, DryRun: *dry, Out: os.Stdout, Err: os.Stderr})
 }
 
 func cmdAgentsFind(args []string) int {

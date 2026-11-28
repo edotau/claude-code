@@ -24,7 +24,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   `errUnserved`; retry policy remains prose.
 - **R9 Memory recall:** every brief carries recall. Enforced by `dispatch-effort` and ask's `startRecall`.
 - **R10 File-blocked:** when 2+ tasks wait on one file, propose a lane; `rules/harness/workflow-tree.md`.
-- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, `agents fix --path` on owned files
+- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, `agents format --path` on owned files
   and fixing `lint-<kind>` in the harness tree; `make format`, `audit` and `install` are the main session's.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
   flow for 15m is stopped as idle. An end on either limit is reported with what it left (record, lane, files, stop

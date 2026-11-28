@@ -329,6 +329,9 @@ func rtkRewrite(in *core.Input) core.Result {
 	if rtkwrap.CodeModeFor(in.SessionID) {
 		return core.Result{}
 	}
+	if suiteVerdict(in).UpdatedInput != nil { // the suite gate rewrites this command; a second rewrite would race it
+		return core.Result{}
+	}
 	// no permissionDecision is set, so auto mode's classifier still judges the rewritten call
 	bin := paths.RTKBinary()
 	f := rtkPinnedForm(bin, in.CWD, in.ToolCommand())

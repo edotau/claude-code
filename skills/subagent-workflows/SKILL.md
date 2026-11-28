@@ -131,7 +131,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 ## Shared tree
 
 Keep the main shell at the repo root and use absolute paths
-(`skills/using-git-worktrees/references/shared-checkout.md`). Fix only owned files with `agents fix --path <files>`;
+(`skills/using-git-worktrees/references/shared-checkout.md`). Fix only owned files with `agents format --path <files>`;
 confirm writes with `rtk git diff --stat`. Worktree unit files (`<file>_<task>.go`, folded before merge, never
 committed): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
 

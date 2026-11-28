@@ -22,7 +22,7 @@ Check `claude-code agents <verb> -h` or `claude-code <agent> <verb> -h` for exac
 | `<agent> profile`, `catalog` | Inspect pins and served models. |
 | `agents ask --waves <plan>` | Execute plan waves; `--dry-run` previews dependencies. |
 | `agents diff` | Inspect changes; `--path` scopes, `--check` validates, `--verify <id>` checks routing. |
-| `agents fix --path <files>` | Apply scoped formatters; `--dry-run` previews. |
+| `agents format --path <files>` | Apply scoped formatters; `--dry-run` previews. |
 | `agents find <pattern>` | Search content, paths or Go symbols; `--callers` is name-based. |
 
 An id is an exact dispatch id or unique prefix. Launching with `--background` returns the job id.

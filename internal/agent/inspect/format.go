@@ -1,4 +1,4 @@
-// `agents fix`: the `make format` fixers, run only on the tracked files named by --path and not held by a peer.
+// `agents format`: the `make format` fixers, run only on the tracked files named by --path and not held by a peer.
 
 package inspect
 
@@ -23,7 +23,7 @@ const (
 	FixExitUsage   = 2
 )
 
-type FixOptions struct {
+type FormatOptions struct {
 	Dir      string
 	Paths    []string
 	DryRun   bool
@@ -42,16 +42,16 @@ type fixRun struct {
 }
 
 // Fix runs each kind's fixer on the --path files; exit 0 fixed or clean, 1 anything skipped, 2 usage.
-func Fix(o FixOptions) int {
+func Format(o FormatOptions) int {
 	ctx, cancel := context.WithTimeout(context.Background(), diffGateTimeout)
 	defer cancel()
 	if len(o.Paths) == 0 {
-		fmt.Fprintln(o.Err, "agents fix: give --path for each file or directory to fix; there is no whole-tree form")
+		fmt.Fprintln(o.Err, "agents format: give --path for each file or directory to fix; there is no whole-tree form")
 		return FixExitUsage
 	}
 	r := &fixRun{dry: o.DryRun, covered: map[string]bool{}, out: o.Out, err: o.Err}
 	if err := r.resolve(ctx, o); err != nil {
-		fmt.Fprintf(o.Err, "agents fix: %v\n", err)
+		fmt.Fprintf(o.Err, "agents format: %v\n", err)
 		return FixExitUsage
 	}
 	for _, st := range steps {
@@ -61,7 +61,7 @@ func Fix(o FixOptions) int {
 }
 
 // resolve turns --path into the tracked, plain files under it; an unusable named file is skipped with a line.
-func (r *fixRun) resolve(ctx context.Context, o FixOptions) error {
+func (r *fixRun) resolve(ctx context.Context, o FormatOptions) error {
 	root, err := repoRoot(o.Dir)
 	if err != nil {
 		return err

@@ -67,7 +67,7 @@ func fixRepo(t *testing.T) string {
 
 func runFix(dir string, dry bool, sel ...string) (code int, out, errOut string) {
 	var so, se bytes.Buffer
-	code = Fix(FixOptions{Dir: dir, Paths: sel, DryRun: dry, Out: &so, Err: &se})
+	code = Format(FormatOptions{Dir: dir, Paths: sel, DryRun: dry, Out: &so, Err: &se})
 	return code, so.String(), se.String()
 }
 
