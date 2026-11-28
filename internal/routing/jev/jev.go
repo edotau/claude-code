@@ -207,8 +207,10 @@ func ask(ctx context.Context, state string, qs map[string]json.RawMessage) (Resu
 	if errors.Is(err, ErrOff) {
 		return Result{}, nil, err
 	}
-	if ctx.Err() == nil { // caller-local cancel/deadline never poisons shared backoff
+	if cerr := ctx.Err(); cerr == nil { // caller-local cancel/deadline never poisons shared backoff
 		noteOutcome(target, err, time.Since(start))
+	} else if errors.Is(cerr, context.DeadlineExceeded) && training() { // except a missed budget while training
+		noteOutcome(target, ErrTimeout, time.Since(start))
 	}
 	return Result{Ms: time.Since(start).Milliseconds()}, body, err
 }

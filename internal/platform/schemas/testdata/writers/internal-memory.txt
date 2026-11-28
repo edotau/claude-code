@@ -25,7 +25,7 @@ internal/memory/dream.go:openDreamLog	unversioned: log: per-run dream output log
 internal/memory/dream.go:queueDreamBench	unversioned: log: dream benchmark improvement queue JSONL
 internal/memory/dream.go:saveDreamBenchState	unversioned: cache: daily importer ranking and benchmark rotation cursor
 internal/memory/dream.go:stampDream	unversioned: text: per-store dream timestamp stamp
-internal/memory/embed.go:embedQueryLive	unversioned: marker: semantic-recall backoff stamp
+internal/memory/embed.go:save	unversioned: marker: semantic-recall backoff stamp
 internal/memory/embed_store.go:refreshEmbeddings	unversioned: marker: embedding refresh spawn stamp
 internal/memory/extract_run.go:appendExtractLedger	unversioned: log: extract loss and refusal ledger, text lines
 internal/memory/extract_run.go:extractClaimIndex	unversioned: git-index: exclusive purge index lock

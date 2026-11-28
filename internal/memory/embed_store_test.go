@@ -459,7 +459,7 @@ func TestEmbedQueryRequestLeavesBeforeRowsLoad(t *testing.T) {
 	}
 }
 
-// A success removes only a backoff marker older than its own attempt; one written mid-query by a timeout stays.
+// A success resets fails on a marker older than its own attempt; one written mid-query by a timeout stays untouched.
 func TestNewSemanticSuccessKeepsFreshBackoffMarker(t *testing.T) {
 	isolatedConfig1(t)
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
@@ -488,16 +488,16 @@ func TestNewSemanticSuccessKeepsFreshBackoffMarker(t *testing.T) {
 	if _, err := embedQuery(context.Background(), "q"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("a stale marker must be removed on success: %v", err)
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "0 1 0\n" {
+		t.Fatalf("a stale marker must be rewritten with fails 0 on success: %q, %v", b, err)
 	}
 	midQuery = func() { time.Sleep(30 * time.Millisecond); write(t, marker, "") } // file mtimes tick coarsely
 	// "q" is cached by now, so a new text is needed to reach the endpoint
 	if _, err := embedQuery(context.Background(), "q again"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("a marker written during the query was deleted: %v", err)
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "" {
+		t.Fatalf("a marker written during the query was changed: %q, %v", b, err)
 	}
 }
 

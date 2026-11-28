@@ -344,7 +344,7 @@ func embedQueryLive(ctx, parent context.Context, query string) (*semanticQuery, 
 	backoff := embedBackoffPath(profile)
 	pause := func() { // the caller's cancel or deadline says nothing about the endpoint
 		if parent.Err() == nil {
-			_ = paths.AtomicWriteNoSync(backoff, []byte(strings.Repeat("x", backoffFailures(backoff)+1)), 0o600)
+			noteGiveUp(backoff)
 		}
 	}
 	done := make(chan semanticResult, 1)
@@ -361,7 +361,7 @@ func embedQueryLive(ctx, parent context.Context, query string) (*semanticQuery, 
 			}
 			return nil, r.err
 		}
-		clearOldBackoff(backoff, attempt)
+		noteAnswered(backoff, attempt)
 		return newSemantic(r.vec, r.rows), nil
 	case <-ctx.Done():
 		if !answered.Load() { // an answered endpoint with a slow cache read is not a slow endpoint
@@ -371,15 +371,49 @@ func embedQueryLive(ctx, parent context.Context, query string) (*semanticQuery, 
 	}
 }
 
+// backoffRec is a profile's marker: consecutive failures, plus recent attempts and give-ups for ordering.
+type backoffRec struct {
+	fails, attempts, giveUps int
+	at                       time.Time // last write; an old bare marker holds only its size
+}
+
+// backoffCounterCap halves attempts and give-ups once attempts reach it, so the share tracks recent queries.
+const backoffCounterCap = 32
+
+// readBackoff reads the marker at path; a missing one is zero, an idle hour clears it, a bare one counts its size.
+func readBackoff(path string) backoffRec {
+	st, err := os.Stat(path)
+	if err != nil {
+		return backoffRec{}
+	}
+	rec := backoffRec{at: st.ModTime()}
+	b, _ := os.ReadFile(path)
+	if n, _ := fmt.Sscanf(string(b), "%d %d %d", &rec.fails, &rec.attempts, &rec.giveUps); n != 3 {
+		rec = backoffRec{fails: max(int(st.Size()), 1), at: st.ModTime()}
+	}
+	if time.Since(rec.at) > time.Hour { // an idle profile starts over, so one bad spell cannot demote it for good
+		rec.fails, rec.attempts, rec.giveUps = 0, 0, 0
+	}
+	rec.fails = min(rec.fails, embedBackoffDoublings+1)
+	return rec
+}
+
+func (rec backoffRec) save(path string) {
+	if rec.attempts >= backoffCounterCap {
+		rec.attempts, rec.giveUps = rec.attempts/2, rec.giveUps/2
+	}
+	_ = paths.AtomicWriteNoSync(path, fmt.Appendf(nil, "%d %d %d\n", rec.fails, rec.attempts, rec.giveUps), 0o600)
+}
+
 // backoffPause is an error naming when semantic resumes while a backoff marker is still fresh.
 func backoffPause(backoff string) error {
-	st, err := os.Stat(backoff)
-	if err != nil {
+	rec := readBackoff(backoff)
+	if rec.fails == 0 {
 		return nil
 	}
-	wait := embedBackoff << min(max(st.Size()-1, 0), embedBackoffDoublings)
-	if time.Since(st.ModTime()) < wait {
-		return fmt.Errorf("endpoint failed recently; semantic paused until %s", st.ModTime().Add(wait).Format("15:04"))
+	wait := embedBackoff << min(rec.fails-1, embedBackoffDoublings)
+	if time.Since(rec.at) < wait {
+		return fmt.Errorf("endpoint failed recently; semantic paused until %s", rec.at.Add(wait).Format("15:04"))
 	}
 	return nil
 }
@@ -387,20 +421,30 @@ func backoffPause(backoff string) error {
 // embedBackoffDoublings caps the pause at 16x embedBackoff: each consecutive failed query doubles it.
 const embedBackoffDoublings = 4
 
-// backoffFailures is the marker's consecutive-failure count (its size); a marker idle for an hour starts over.
-func backoffFailures(backoff string) int {
-	st, err := os.Stat(backoff)
-	if err != nil || time.Since(st.ModTime()) > time.Hour {
+// backoffGiveUpShare is the profile's recent share of queries it gave up on; 0 with no history.
+func backoffGiveUpShare(profile string) float64 {
+	if !safeProfile().MatchString(profile) {
 		return 0
 	}
-	return int(min(st.Size(), embedBackoffDoublings))
+	rec := readBackoff(embedBackoffPath(profile))
+	return float64(rec.giveUps) / float64(rec.attempts+4) // the prior keeps one give-up from dominating
 }
 
-// clearOldBackoff removes a backoff marker written before attempt began, since the endpoint just answered.
-func clearOldBackoff(backoff string, attempt time.Time) {
-	if st, err := os.Stat(backoff); err == nil && st.ModTime().Before(attempt) {
-		_ = os.Remove(backoff)
+// noteGiveUp counts a failed query against the marker, lengthening the pause.
+func noteGiveUp(backoff string) {
+	rec := readBackoff(backoff)
+	rec.fails, rec.attempts, rec.giveUps = min(rec.fails+1, embedBackoffDoublings+1), rec.attempts+1, rec.giveUps+1
+	rec.save(backoff)
+}
+
+// noteAnswered ends the pause for an endpoint that just answered, unless a failure landed after attempt began.
+func noteAnswered(backoff string, attempt time.Time) {
+	rec := readBackoff(backoff)
+	if !rec.at.Before(attempt) || rec.giveUps == 0 && rec.fails == 0 {
+		return
 	}
+	rec.fails, rec.attempts = 0, rec.attempts+1
+	rec.save(backoff)
 }
 
 // dominantDim returns the most frequent decoded vector dimension, with ties going to the larger dimension.
@@ -608,8 +652,37 @@ func checkEmbedBatch(vecs [][]float32, want int, dim *int) error {
 	return nil
 }
 
-// embedProfiles yields the session profile, the claude record's, then every Databricks workspace, each only if reached.
+// embedProfiles yields embedCandidates' order, with profiles that recently gave up held back, least give-ups first.
 func embedProfiles(ctx context.Context) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		type held struct {
+			name  string
+			share float64
+		}
+		var rest []held
+		for name := range embedCandidates(ctx) {
+			if share := backoffGiveUpShare(name); share > 0 {
+				rest = append(rest, held{name, share})
+			} else if !yield(name) {
+				return
+			}
+		}
+		slices.SortStableFunc(rest, func(a, b held) int {
+			if a.share == b.share {
+				return 0
+			}
+			return int(math.Copysign(1, a.share-b.share))
+		})
+		for _, h := range rest {
+			if !yield(h.name) {
+				return
+			}
+		}
+	}
+}
+
+// embedCandidates yields the session profile, the claude record's, then each Databricks workspace, only if reached.
+func embedCandidates(ctx context.Context) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		name := providers.SessionProfileContext(ctx)
 		if name != "" && !yield(name) {
@@ -648,7 +721,7 @@ func databricksProfiles() []string {
 // workspaceLoadWait bounds how long a query embedding waits on the load ranking before it takes name order.
 var workspaceLoadWait = 50 * time.Millisecond
 
-// loadRankTTL is how long one process reuses a load ranking: hedgeFunc and embedProfiles share one scan.
+// loadRankTTL is how long one process reuses a load ranking: hedgeFunc and embedCandidates share one scan.
 const loadRankTTL = 30 * time.Second
 
 // orderedProfiles is reg's ranked workspaces when the ranking lands within workspaceLoadWait, else name order.
@@ -826,19 +899,16 @@ func (r semanticResult) endpointFault() bool {
 	return r.err != nil && !r.local && !errors.Is(r.err, errEmbedMismatch)
 }
 
-// embedHedgeDelay is how long the first workspace may stay silent before a second one gets the same request.
-var embedHedgeDelay = 300 * time.Millisecond
-
 // embedHedgeFloor is the least a second workspace needs to answer; with less budget left a hedge only adds a 499.
 var embedHedgeFloor = 300 * time.Millisecond
 
-// hedgeRoom reports whether a second request launched wait from now still has embedHedgeFloor before ctx ends.
-func hedgeRoom(ctx context.Context, wait time.Duration) bool {
+// hedgeRoom reports whether a second request started now still has embedHedgeFloor before ctx ends.
+func hedgeRoom(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	dl, ok := ctx.Deadline()
-	return !ok || time.Until(dl)-wait >= embedHedgeFloor
+	return !ok || time.Until(dl) >= embedHedgeFloor
 }
 
 type embedFn = func(ctx context.Context, texts []string) ([][]float32, error)
@@ -863,54 +933,16 @@ func hedgeFunc(profile, model string) embedFn {
 	return nil
 }
 
-// hedgedEmbed runs primary, starts secondary after delay or on primary failure; first success wins, loser cancelled.
-func hedgedEmbed(ctx context.Context, delay time.Duration, texts []string, primary, secondary embedFn) ([][]float32, error) {
-	if secondary == nil {
-		return primary(ctx, texts)
+// hedgedEmbed runs primary; when it fails with room left, secondary gets the same request (no stall timer).
+func hedgedEmbed(ctx context.Context, texts []string, primary, secondary embedFn) ([][]float32, error) {
+	vecs, err := primary(ctx, texts)
+	if err == nil || secondary == nil || !hedgeRoom(ctx) {
+		return vecs, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type result struct {
-		vecs [][]float32
-		err  error
+	if vecs, err2 := secondary(ctx, texts); err2 == nil {
+		return vecs, nil
 	}
-	ch := make(chan result, 2)
-	launch := func(f embedFn) {
-		parallel.Go(func() { v, err := f(ctx, texts); ch <- result{v, err} }, func(err error) { ch <- result{err: err} })
-	}
-	launch(primary)
-	pending, hedged := 1, false
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	var tick <-chan time.Time // nil when the budget cannot fit a second answer, so a stall never fires the hedge
-	if hedgeRoom(ctx, delay) {
-		tick = timer.C
-	}
-	var firstErr error
-	for pending > 0 {
-		select {
-		case <-tick:
-			tick, hedged = nil, true
-			if hedgeRoom(ctx, 0) {
-				launch(secondary)
-				pending++
-			}
-		case r := <-ch:
-			pending--
-			if r.err == nil {
-				return r.vecs, nil
-			}
-			if firstErr == nil {
-				firstErr = r.err
-			}
-			if !hedged && hedgeRoom(ctx, 0) { // primary failed early: hedge now
-				tick, hedged = nil, true
-				launch(secondary)
-				pending++
-			}
-		}
-	}
-	return nil, firstErr
+	return nil, err
 }
 
 // querySemantic embeds query with the cache's model, then joins the rows load and checks them against the answer.
@@ -925,7 +957,7 @@ func querySemantic(ctx context.Context, profile, query, model string, rows func(
 		return semanticResult{err: fmt.Errorf("%w: built with another model", errEmbedMismatch)}
 	}
 	stop = RecallStage("embed-call")
-	vecs, err := hedgedEmbed(ctx, embedHedgeDelay, []string{query}, c.embedFunc, hedgeFunc(profile, model))
+	vecs, err := hedgedEmbed(ctx, []string{query}, c.embedFunc, hedgeFunc(profile, model))
 	stop()
 	if err == nil && len(vecs) != 1 {
 		err = errors.New("embedding endpoint returned no query vector")

@@ -908,30 +908,22 @@ func TestSemanticCacheSkipsRouterLinkWithoutCacheFile(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 }
 
-func TestHedgedEmbedSecondWinsFirstCancelled(t *testing.T) {
-	cancelled := make(chan struct{})
-	slow := func(ctx context.Context, _ []string) ([][]float32, error) {
-		<-ctx.Done()
-		close(cancelled)
-		return nil, ctx.Err()
-	}
-	fast := func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
-	v, err := hedgedEmbed(context.Background(), 5*time.Millisecond, []string{"q"}, slow, fast)
-	if err != nil || len(v) != 1 || v[0][0] != 1 {
-		t.Fatalf("got %v, %v", v, err)
-	}
-	select {
-	case <-cancelled:
-	case <-time.After(time.Second):
-		t.Fatal("first request was not cancelled")
+// Given a failed primary and budget left, When hedgedEmbed runs, Then the secondary is asked once and its answer wins.
+func TestHedgedEmbedSecondAnswersAfterPrimaryFails(t *testing.T) {
+	var second atomic.Int32
+	failing := func(context.Context, []string) ([][]float32, error) { return nil, errors.New("503") }
+	fast := func(context.Context, []string) ([][]float32, error) { second.Add(1); return [][]float32{{1}}, nil }
+	v, err := hedgedEmbed(context.Background(), []string{"q"}, failing, fast)
+	if err != nil || len(v) != 1 || v[0][0] != 1 || second.Load() != 1 {
+		t.Fatalf("got %v, %v, second calls %d", v, err, second.Load())
 	}
 }
 
-// Given the budget left cannot fit a second answer, When the primary stalls or fails, Then no second request goes out.
+// Given no budget for a second answer, When the primary answers slowly or fails, Then no second request goes out.
 func TestHedgedEmbedSkipsSecondWithoutBudget(t *testing.T) {
 	ok := func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
 	for name, primary := range map[string]embedFn{
-		"stalls then answers": func(ctx context.Context, _ []string) ([][]float32, error) {
+		"slow then answers": func(ctx context.Context, _ []string) ([][]float32, error) {
 			time.Sleep(30 * time.Millisecond)
 			return [][]float32{{2}}, nil
 		},
@@ -942,7 +934,7 @@ func TestHedgedEmbedSkipsSecondWithoutBudget(t *testing.T) {
 			secondary := func(ctx context.Context, texts []string) ([][]float32, error) { second.Add(1); return ok(ctx, texts) }
 			ctx, cancel := context.WithTimeout(context.Background(), embedHedgeFloor/2)
 			defer cancel()
-			_, err := hedgedEmbed(ctx, 5*time.Millisecond, []string{"q"}, primary, secondary)
+			_, err := hedgedEmbed(ctx, []string{"q"}, primary, secondary)
 			if (name == "fails") != (err != nil) {
 				t.Fatalf("err = %v", err)
 			}
@@ -953,22 +945,33 @@ func TestHedgedEmbedSkipsSecondWithoutBudget(t *testing.T) {
 	}
 }
 
-// Given budget for a second answer, When the primary fails or stalls, Then the second workspace answers.
+// Given budget for a second answer, When the primary fails, Then the second answers; a stalled primary gets none.
 func TestHedgedEmbedFallsBackWithBudget(t *testing.T) {
-	fast := func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
+	var second atomic.Int32
+	fast := func(context.Context, []string) ([][]float32, error) { second.Add(1); return [][]float32{{1}}, nil }
 	for name, primary := range map[string]embedFn{
 		"fails": func(context.Context, []string) ([][]float32, error) { return nil, errors.New("503") },
-		"stalls": func(ctx context.Context, _ []string) ([][]float32, error) {
+		"stalls until cancelled": func(ctx context.Context, _ []string) ([][]float32, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			second.Store(0)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*embedHedgeFloor)
 			defer cancel()
-			v, err := hedgedEmbed(ctx, 5*time.Millisecond, []string{"q"}, primary, fast)
-			if err != nil || len(v) != 1 || v[0][0] != 1 {
-				t.Fatalf("got %v, %v", v, err)
+			if name != "fails" {
+				time.AfterFunc(10*time.Millisecond, cancel)
+			}
+			v, err := hedgedEmbed(ctx, []string{"q"}, primary, fast)
+			if name == "fails" {
+				if err != nil || len(v) != 1 || v[0][0] != 1 || second.Load() != 1 {
+					t.Fatalf("got %v, %v, second calls %d", v, err, second.Load())
+				}
+				return
+			}
+			if err == nil || second.Load() != 0 {
+				t.Fatalf("stalled primary: err %v, second calls %d", err, second.Load())
 			}
 		})
 	}
