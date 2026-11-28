@@ -31,7 +31,7 @@ const cannedBench = `{"commit":"abc1234","cpus":8,"noisy_load":false,"packages":
 {"name":"Still-8","deltas":{"sec/op":{"change":"~","p":"p=1.000","significant":false}}}]}]}`
 
 func TestBenchNoticeLines(t *testing.T) {
-	got := benchNoticeLines([]byte(cannedBench))
+	got, _ := benchComparisons([]byte(cannedBench))
 	want := []string{
 		"bench abc1234 vs def5678 internal/memory: Noisy inconclusive (noisy); rerun wanted",
 		"bench abc1234 vs def5678 internal/memory: PromptRecall/bank allocs -12.00% (p=0.000); ns -13.00% (p=0.010)",
@@ -61,7 +61,8 @@ func TestBenchNoticeLines(t *testing.T) {
 
 func noticeFor(t *testing.T, raw, name string) string {
 	t.Helper()
-	for _, line := range benchNoticeLines([]byte(raw)) {
+	lines, _ := benchComparisons([]byte(raw))
+	for _, line := range lines {
 		if strings.Contains(line, name) {
 			return line
 		}
@@ -445,10 +446,11 @@ func assertBenchWaiting(t *testing.T, ch <-chan string, message string) {
 
 func stubBenchWorkers(t *testing.T) (chan string, chan struct{}, *atomic.Bool) {
 	t.Helper()
-	spawn, run, busy, poll, open := benchSpawn, benchRun, benchBusy, benchPollWait, benchMeasurementLock
+	spawn, run, busy, poll, open, confirm := benchSpawn, benchRun, benchBusy, benchPollWait, benchMeasurementLock, benchConfirmer
 	t.Cleanup(func() {
-		benchSpawn, benchRun, benchBusy, benchPollWait, benchMeasurementLock = spawn, run, busy, poll, open
+		benchSpawn, benchRun, benchBusy, benchPollWait, benchMeasurementLock, benchConfirmer = spawn, run, busy, poll, open, confirm
 	})
+	benchConfirmer = func(string, string, map[string][]string, time.Duration) error { return nil }
 	lockFile := filepath.Join(t.TempDir(), "measurement.lock")
 	benchMeasurementLock = func() (*os.File, error) { return os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600) }
 	benchSpawn = func([]string, string) int { return 1 }

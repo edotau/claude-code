@@ -2,18 +2,24 @@ package bench
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // abOptions is an interleaved run: A is the parent worktree, B the fix; rounds alternate A, B, A, B, ...
@@ -248,4 +254,128 @@ func execBench(ctx context.Context, dir string, o abOptions, out string) error {
 		return fmt.Errorf("interleave: review bench in %s: %w\n%s", dir, err, errb.String())
 	}
 	return nil
+}
+
+// gitSeam is the real seam: git for commit and dirtiness, `review bench` for rounds, decideFiles for the verdict.
+func gitSeam() abSeam {
+	return abSeam{
+		commit: func(dir string) (string, error) { return proc.GitInheritTimeout(dir, "rev-parse", "--short", "HEAD") },
+		dirty: func(dir string) (bool, error) {
+			out, err := proc.GitInheritTimeout(dir, "status", "--porcelain")
+			return out != "", err
+		},
+		bench: execBench, decide: decideFiles,
+	}
+}
+
+// Confirmation is one package's interleaved A/B of its regressed benchmarks, stored in the result as "confirm".
+type Confirmation struct {
+	Base  string   `json:"base"`
+	Asked []string `json:"asked"`          // the regressed benchmarks the A/B re-ran
+	Load  float64  `json:"load"`           // one-minute load average right after the A/B
+	Rows  []string `json:"rows,omitempty"` // the A/B's regressions that count
+	Note  string   `json:"note,omitempty"` // why the A/B proved nothing
+}
+
+var shaRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// ConfirmRegressions A/B-runs regressed benchmarks, baseline vs result commit; a failed A/B leaves a Note.
+func ConfirmRegressions(top, result string, regressed map[string][]string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	raw, err := os.ReadFile(result)
+	var doc map[string]json.RawMessage
+	var pkgs []map[string]json.RawMessage
+	if err != nil || len(regressed) == 0 {
+		return err
+	}
+	if err := errors.Join(json.Unmarshal(raw, &doc), json.Unmarshal(doc["packages"], &pkgs)); err != nil {
+		return err
+	}
+	var sha string
+	_ = json.Unmarshal(doc["commit"], &sha)
+	var errs []error
+	for _, p := range pkgs {
+		var pkg string
+		var hb struct{ Commit string }
+		_ = json.Unmarshal(p["pkg"], &pkg)
+		_ = json.Unmarshal(p["hook_baseline"], &hb)
+		if len(regressed[pkg]) == 0 {
+			continue
+		}
+		c, err := confirmPackage(ctx, top, result, hb.Commit, sha, pkg, regressed[pkg])
+		if err != nil {
+			c.Note = err.Error()
+			errs = append(errs, fmt.Errorf("%s: %w", pkg, err))
+		}
+		p["confirm"], _ = json.Marshal(c)
+	}
+	doc["packages"], _ = json.Marshal(pkgs)
+	return errors.Join(append(errs, paths.WriteJSON(result, doc))...)
+}
+
+// confirmPackage runs the A/B in detached worktrees under result's .wt. prefix, which the worker's cleanup also sweeps.
+func confirmPackage(ctx context.Context, top, result, base, sha, pkg string, names []string) (Confirmation, error) {
+	c := Confirmation{Base: base, Asked: names}
+	if !shaRe.MatchString(base) {
+		return c, errors.New("no baseline commit to compare against")
+	}
+	root, err := os.MkdirTemp(filepath.Dir(result), filepath.Base(result)+".wt.")
+	if err != nil {
+		return c, err
+	}
+	defer dropTrees(top, root)
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, w := range [][2]string{{a, base}, {b, sha}} {
+		if _, err := proc.GitInheritTimeout(top, "worktree", "add", "-q", "--detach", w[0], w[1]); err != nil {
+			return c, err
+		}
+	}
+	res, err := interleave(ctx, abOptions{A: a, B: b, Pkg: pkg, Bench: benchRegexp(names), Rounds: abRounds, Count: abCount,
+		Work: filepath.Join(root, "ab")}, gitSeam(), io.Discard)
+	_, c.Load, _ = proc.QuietMachine(ctx, 0)
+	if err != nil {
+		return c, err
+	}
+	if res.Decision.NoComparison {
+		c.Note = res.Decision.Rule
+		return c, nil
+	}
+	c.Rows = slices.DeleteFunc(slices.Clone(res.Decision.Rows), func(r string) bool { return !strings.HasPrefix(r, "regressed: ") })
+	return c, nil
+}
+
+func dropTrees(top, root string) {
+	for _, d := range []string{"a", "b"} {
+		_, _ = proc.GitInheritTimeout(top, "worktree", "remove", "--force", filepath.Join(root, d))
+	}
+	_ = os.RemoveAll(root)
+	_, _ = proc.GitInheritTimeout(top, "worktree", "prune")
+}
+
+// benchRegexp matches the top-level benchmarks of names; a sub-benchmark's parent re-runs whole.
+func benchRegexp(names []string) string {
+	var tops []string
+	for _, n := range names {
+		top, _, _ := strings.Cut(n, "/")
+		top = regexp.QuoteMeta("Benchmark" + strings.TrimPrefix(top, "Benchmark"))
+		if !slices.Contains(tops, top) {
+			tops = append(tops, top)
+		}
+	}
+	return "^(" + strings.Join(tops, "|") + ")$"
+}
+
+// Verdict keeps parts for a benchmark the A/B did not re-run or regressed too; else an inconclusive line, not filed.
+func (c *Confirmation) Verdict(name string, parts []string) []string {
+	if c == nil || !slices.Contains(c.Asked, name) {
+		return parts
+	}
+	want := "regressed: " + strings.TrimPrefix(name, "Benchmark")
+	for _, r := range c.Rows {
+		if rest, ok := strings.CutPrefix(r, want); ok && (rest == "" || strings.ContainsRune("-/ ", rune(rest[0]))) {
+			return append(parts, fmt.Sprintf("confirmed by interleaved re-run (load %.1f): %s", c.Load, r))
+		}
+	}
+	return []string{"inconclusive (not confirmed by interleaved re-run: " + cmp.Or(c.Note, "no regression in the A/B") + ")"}
 }

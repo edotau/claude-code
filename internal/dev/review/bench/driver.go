@@ -498,13 +498,7 @@ func (d *driver) interleaveLocked(ctx context.Context, c *candidate) error {
 	var err error
 	c.res, err = interleave(ctx, abOptions{A: parent, B: c.lane, Pkg: c.Pkg, Rounds: abRounds, Count: abCount,
 		Work: filepath.Join(c.work, "ab")},
-		abSeam{
-			func(dir string) (string, error) { return proc.GitInheritTimeout(dir, "rev-parse", "--short", "HEAD") },
-			func(dir string) (bool, error) {
-				out, err := proc.GitInheritTimeout(dir, "status", "--porcelain")
-				return out != "", err
-			},
-			execBench, decideFiles}, d.log)
+		gitSeam(), d.log)
 	if _, removeErr := proc.GitInheritTimeout(c.lane, "worktree", "remove", "--force", parent); removeErr != nil {
 		err = errors.Join(err, fmt.Errorf("%w: %s: %w", errParentWorktree, parent, removeErr))
 	}

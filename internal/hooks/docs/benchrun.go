@@ -617,9 +617,27 @@ func benchMeasure(base string, job benchJob, lock *os.File, underLoad bool) int 
 		benchFailNote(base+".json", "bench worker: result missing or not a bench report")
 		return code
 	}
+	benchConfirm(base, top)
 	_ = os.Remove(base + ".json.err") // success: its stderr held only progress lines
 	return 0
 }
+
+// benchConfirm re-runs regressed benchmarks interleaved against their baseline; delivery only reads the verdict.
+func benchConfirm(base, top string) {
+	raw, _ := os.ReadFile(base + ".json")
+	lines, subjects := benchComparisons(raw)
+	regressed := map[string][]string{}
+	for i, line := range lines {
+		if pkg, name, ok := strings.Cut(subjects[i], " "); ok && benchNoticeRank(line) == 1 {
+			regressed[pkg] = append(regressed[pkg], name)
+		}
+	}
+	if err := benchConfirmer(top, base+".json", regressed, benchRunTimeout); err != nil {
+		benchFailNote(base+".json", "bench worker: interleaved re-run: "+err.Error())
+	}
+}
+
+var benchConfirmer = bench.ConfirmRegressions // a seam so tests run no A/B
 
 // benchResultLoaded reports a run whose comparisons the load gate voids: the case a quiet retry can fix.
 func benchResultLoaded(result string) bool {
@@ -782,6 +800,7 @@ type benchPackage struct {
 		LoadBefore float64 `json:"load_before"`
 		LoadAfter  float64 `json:"load_after"`
 	} `json:"stats"`
+	Confirm    *bench.Confirmation `json:"confirm"`
 	Benchmarks []struct {
 		Name   string                `json:"name"`
 		Flags  []string              `json:"flags"`
@@ -941,7 +960,8 @@ func benchFinish(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	raw, _ := os.ReadFile(result)
-	lines := slices.DeleteFunc(benchNoticeLines(raw), benchQuiet)
+	all, _ := benchComparisons(raw)
+	lines := slices.DeleteFunc(all, benchQuiet)
 	if *m.Exit == 0 {
 		benchReportRegressions(raw, result)
 	}
@@ -968,13 +988,7 @@ func benchFinish(in *core.Input) core.Result {
 
 var benchSuffix = regexp.MustCompile(`-\d+$`)
 
-// Every comparison retains its own provenance and reason, including missing comparisons.
-func benchNoticeLines(raw []byte) []string {
-	lines, _ := benchComparisons(raw)
-	return lines
-}
-
-// benchComparisons returns the ranked notice lines and each line's "<pkg> <bench>" subject ("" for a missing one).
+// benchComparisons returns the ranked notice lines and each one's "<pkg> <bench>" subject ("" if missing).
 func benchComparisons(raw []byte) (lines, subjects []string) {
 	var rep benchReport
 	if json.Unmarshal(raw, &rep) != nil {
@@ -992,6 +1006,7 @@ func benchComparisons(raw []byte) (lines, subjects []string) {
 			}
 			parts := benchParts(rep.loaded(p), flags, b.Deltas)
 			name := benchSuffix.ReplaceAllString(b.Name, "")
+			parts = p.Confirm.Verdict(name, parts)
 			line := prefix + name + " " + strings.Join(parts, "; ")
 			lines, subject[line] = append(lines, line), p.Pkg+" "+name
 		}
@@ -1175,7 +1190,8 @@ func benchRegression(result string) string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range benchNoticeLines(raw) {
+	lines, _ := benchComparisons(raw)
+	for _, line := range lines {
 		if benchNoticeRank(line) == 1 {
 			return line
 		}

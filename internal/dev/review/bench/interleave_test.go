@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,5 +135,23 @@ func TestInterleaveAbortsOnNoisyRound(t *testing.T) {
 	o := abOptions{A: a, B: b, Pkg: "internal/x", Rounds: 3, Count: 1, Work: t.TempDir()}
 	if _, err := interleave(context.Background(), o, s, io.Discard); err == nil || !strings.Contains(err.Error(), "load") || len(order) != 2 {
 		t.Errorf("err = %v, runs = %v; want a load abort after 2 runs", err, order)
+	}
+}
+
+func TestConfirmationVerdict(t *testing.T) {
+	parts := []string{"sec/op +14%"}
+	c := &Confirmation{Asked: []string{"BenchmarkParse", "BenchmarkParseProse"}, Load: 2.5,
+		Rows: []string{"regressed: ParseProse-18 sec/op 1ms -> 2ms +100% (p=0.001)"}}
+	if got := c.Verdict("BenchmarkParse", parts); len(got) != 1 || !strings.HasPrefix(got[0], "inconclusive (not confirmed") {
+		t.Errorf("unconfirmed regression kept: %q", got)
+	}
+	if got := c.Verdict("BenchmarkParseProse", parts); len(got) != 2 || !strings.Contains(got[1], "confirmed by interleaved re-run (load 2.5)") {
+		t.Errorf("confirmed regression lost: %q", got)
+	}
+	if got := c.Verdict("BenchmarkOther", parts); !slices.Equal(got, parts) {
+		t.Errorf("benchmark outside the A/B changed: %q", got)
+	}
+	if got := (*Confirmation)(nil).Verdict("BenchmarkParse", parts); !slices.Equal(got, parts) {
+		t.Errorf("no A/B changed the line: %q", got)
 	}
 }
