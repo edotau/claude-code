@@ -37,9 +37,9 @@ Shell `agents ask` belongs in a carried dispatch, workflow stage or requested sc
 Relays report the inner `ask: ran on` receipt and verdict; their Haiku wrapper is not the work model. Print a leaf's
 description prefix with `claude-code agents label <type> [--model m] [--profile p] --task FILE`. Model by job: fix and
 review-loop leaves run Sonnet (review stays another family, R6), mechanical fixes `Tier: fast` with overlay
-`"model":"auto"` (R24), Opus/higher only for planning, security/guard design, architecture and judgment calls; `fable`
-only for two large designs at once. Root pins and per-call flags select external execution; never overwrite another
-machine's pins.
+`"model":"auto"` (R24), Opus/higher only for security/guard design, architecture and judgment calls; planning
+inherits the session model; `fable` only for two large designs at once. Root pins and per-call flags select external
+execution; never overwrite another machine's pins.
 
 ### Carried dispatch
 

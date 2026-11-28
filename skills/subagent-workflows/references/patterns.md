@@ -33,7 +33,7 @@ task -> size -> repair | audit | evaluate | plan
 
 - Tiers follow `rules/harness/workflow-tree.md` → Workflow.
 - Specialists by model alias: Haiku sizes, gates and records; Sonnet finds, fixes and tests; `opus`/`fable` for
-  planning, security, architecture and judgment calls.
+  security, architecture and judgment calls; planning inherits the session model.
 
 ### Producer-reviewer
 
