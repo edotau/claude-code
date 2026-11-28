@@ -37,12 +37,16 @@ type ReviewOptions struct {
 	Uncommitted, PR, Adversarial, Background   bool
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
+	Round, Context                             string // --round new|<ledger id>; --context comma list
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
 func Review(name string, args []string, o ReviewOptions) int {
 	if rc, done := reviewLane(name, o); done {
 		return rc
+	}
+	if o.round() {
+		return roundReview(name, o)
 	}
 	parent, perr := reviewParent()
 	if perr != nil { // the job record cannot be closed later, so do not run a review nobody will be told about
@@ -55,19 +59,11 @@ func Review(name string, args []string, o ReviewOptions) int {
 		}
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	scope, err := parseScope(o.Uncommitted, o.Base, o.Commit, o.PR)
+	_, diff, o, err := reviewInput(name, o)
 	if err != nil {
 		return fail(err)
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return fail(err)
-	}
-	diff, o, err := reviewInput(name, cwd, scope, o)
-	if err != nil {
-		return fail(err)
-	}
-	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric)
+	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric, 0)
 	if o.Background && o.Format == "json" && parent == nil {
 		return spawnSplitReview(name, args, len(parts), o.Format)
 	}
@@ -119,8 +115,8 @@ func reviewOverlay(o ReviewOptions) (agentconfig.Overlay, error) {
 // ultrareview is `claude review` with cloud set: the CLI's own cloud review of the branch, a base or a PR.
 func ultrareview(ov agentconfig.Overlay, o ReviewOptions) int {
 	ctx := context.Background()
-	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" {
-		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric or --model")
+	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" || o.Round != "" {
+		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric, --model or --round")
 	}
 	u := claude.Ultrareview{Base: o.Base, Commit: o.Commit, Focus: o.Focus, Uncommitted: o.Uncommitted, PR: o.PR, JSON: o.Format == "json"}
 	argv, err := u.Argv()
@@ -133,13 +129,47 @@ func ultrareview(ov agentconfig.Overlay, o ReviewOptions) int {
 	return claude.RunUltrareview(ctx, argv)
 }
 
-func reviewInput(name, cwd string, scope diffScope, o ReviewOptions) ([]byte, ReviewOptions, error) {
+// reviewInput is the working directory, the scope's diff and o with copilot's review model resolved.
+func reviewInput(name string, o ReviewOptions) (string, []byte, ReviewOptions, error) {
+	scope, err := parseScope(o.Uncommitted, o.Base, o.Commit, o.PR)
+	if err != nil {
+		return "", nil, o, err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", nil, o, err
+	}
 	diff, err := reviewDiff(cwd, scope)
 	if err != nil {
-		return nil, o, err
+		return cwd, nil, o, err
 	}
 	o, err = reviewModelOptions(name, o)
-	return diff, o, err
+	return cwd, diff, o, err
+}
+
+// round reports a ledgered review flag (--round or --context) on the command line.
+func (o ReviewOptions) round() bool { return o.Round != "" || o.Context != "" }
+
+// roundReview is `review --round`: one ledgered round in the foreground.
+func roundReview(name string, o ReviewOptions) int {
+	switch {
+	case o.Round == "":
+		return helptext.FailUsage("%s review: --context goes with --round", name)
+	case o.Background:
+		return helptext.FailUsage("%s review: --round runs in the foreground; a detached child would write the ledger", name)
+	}
+	if o.Round != "new" && (o.Uncommitted || o.PR || o.Base != "" || o.Commit != "") {
+		return helptext.FailUsage("%s review: --round %s resumes the ledger, whose scope is fixed; drop the scope flags", name, o.Round)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return helptext.Fail("%s review: %v", name, err)
+	}
+	o, err = reviewModelOptions(name, o)
+	if err != nil {
+		return helptext.Fail("%s review: %v", name, err)
+	}
+	return runRoundReview(name, cwd, o)
 }
 
 func reviewModelOptions(name string, o ReviewOptions) (ReviewOptions, error) {

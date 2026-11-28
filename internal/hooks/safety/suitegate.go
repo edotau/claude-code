@@ -73,9 +73,93 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 	if form == "" {
 		return core.Result{}
 	}
+	if form == diffForm && !isMainSession(in) {
+		if res, ok := suiteRewrite(in, cmd); ok {
+			return res
+		}
+	}
+	return suiteDeny(in, form)
+}
+
+// suiteDeny is the block naming the allowed form.
+func suiteDeny(in *core.Input, form string) core.Result {
 	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", "whole-suite test")
 	return core.Result{Decision: core.Block, Floor: true, Rule: "whole-suite test",
 		Reason: suiteWhy + ".\nRun only the tests of the files you touch, by name: " + form}
+}
+
+// suiteJudged is in carrying the command a suite rewrite will run (in itself without one); nil when it cannot be built.
+func suiteJudged(in *core.Input, suite core.Result) *core.Input {
+	next, ok := suite.UpdatedInput["command"].(string)
+	if !ok {
+		return in
+	}
+	return rtkWithCommand(in, next)
+}
+
+// gatesArg is what an agent's `agents diff --check` without --gates is rewritten to carry (the diffForm gates).
+const gatesArg = " --gates lint,complexity"
+
+// suiteRewrite adds gatesArg to a Claude agent's gate-less diff check; ok=false keeps the deny.
+func suiteRewrite(in *core.Input, cmd string) (core.Result, bool) {
+	if in.Agent() != core.AgentClaude {
+		return core.Result{}, false
+	}
+	next, ok := gatesAppended(cmd)
+	if !ok {
+		return core.Result{}, false
+	}
+	if view, ok := suiteView(next); !ok || suiteText(view, in.CWD, true, false, suiteMaxNest) != "" {
+		return core.Result{}, false // another segment still denies, or the edit did not clear this one
+	}
+	if rtkPinnedForm(paths.RTKBinary(), in.CWD, cmd).cmd != "" || rtkWithCommand(in, next) == nil {
+		return core.Result{}, false
+	}
+	updated := rtkAgentInput(in, next)
+	if updated == nil {
+		return core.Result{}, false
+	}
+	return core.Result{UpdatedInput: updated, Verdict: core.VerdictRewrite}, true
+}
+
+// gatesAppended is cmd with gatesArg on each top-level gate-less diff check; comments and heredocs decline.
+func gatesAppended(cmd string) (string, bool) {
+	if strings.ContainsAny(cmd, "#\n`") || strings.Contains(cmd, "<<") || strings.Contains(cmd, "$(") {
+		return "", false
+	}
+	segs, seps := shell.SegmentsSep(cmd)
+	var out, plain strings.Builder
+	changed := false
+	for i, seg := range segs {
+		plain.WriteString(seg)
+		plain.WriteString(seps[i])
+		if diffNeedsGates(shell.HarnessArgs(shell.Tokens(seg))) {
+			trimmed := strings.TrimRight(seg, " \t")
+			seg, changed = trimmed+gatesArg+seg[len(trimmed):], true
+		}
+		out.WriteString(seg)
+		out.WriteString(seps[i])
+	}
+	return out.String(), changed && plain.String() == cmd
+}
+
+// diffNeedsGates is `agents diff --check` with no gates flag at all, no `--`, and a last word that is no flag's value.
+func diffNeedsGates(args []string) bool {
+	rest, ok := harnessRest(args)
+	if !ok || args[0]+" "+args[1] != "agents diff" || len(rest) != len(args)-2 || !boolFlag(rest, "check") {
+		return false
+	}
+	if boolFlag(rest, "all") && strings.Trim(flagValue(rest, "path"), " ,") == "" {
+		return false
+	}
+	return !slices.ContainsFunc(rest, func(a string) bool { return strings.HasPrefix(strings.TrimLeft(a, "-"), "gates") }) &&
+		endsInValue(rest[len(rest)-1])
+}
+
+// endsInValue is a last word that is no flag, or a flag that takes none (`--x=v`, `--check`, `--all`).
+func endsInValue(last string) bool {
+	name, _, set := strings.Cut(strings.TrimLeft(last, "-"), "=")
+	return !strings.HasPrefix(last, "-") || set || name == "check" || name == "all"
 }
 
 // suiteCandidate is the early exit: small enough to judge and naming a test-runner word.
@@ -240,8 +324,13 @@ func harnessSuite(args []string, agent bool) (string, string) {
 	const wtForm = "claude-code worktree gate --run --scope <dirs you changed>, or worktree land without --full-verify"
 	switch args[0] + " " + args[1] {
 	case "worktree gate":
-		if boolFlag(rest, "run") && strings.Trim(flagValue(rest, "scope"), " ,") == "" {
-			return wtForm, flagValue(rest, "dir")
+		if boolFlag(rest, "run") {
+			if strings.Trim(flagValue(rest, "scope"), " ,") == "" {
+				return wtForm, flagValue(rest, "dir")
+			}
+			if agent {
+				return diffForm, flagValue(rest, "dir")
+			}
 		}
 	case "worktree land":
 		if boolFlag(rest, "full-verify") {

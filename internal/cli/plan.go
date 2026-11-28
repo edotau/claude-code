@@ -32,6 +32,7 @@ var planPage = helptext.Page{
 		{"tick", "tick tasks in --range <a>..<b>; --audit closes and archives plans"},
 		{"task", "tick, mark in a lane, reopen or strike one task by id or #index"},
 		{"ready", "open tasks a leaf can take now, with the free dispatch slots"},
+		{"partition", "split paths into disjoint leaf owns; direct or swarm"},
 		{"assumptions", "vague or hopeful steps in a plan"},
 		{"goals", "plan steps with no verifiable goal"},
 	},
@@ -52,6 +53,8 @@ func cmdPlan(args []string) int {
 		return cmdPlanTask(args[1:])
 	case "ready":
 		return cmdPlanReady(args[1:])
+	case "partition":
+		return cmdPlanPartition(args[1:])
 	case "assumptions":
 		return planlint.RunAssumptions(args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "goals":
@@ -169,6 +172,46 @@ func printReady(rep plans.ReadyReport) {
 }
 
 func planSlug(plan string) string { return strings.TrimSuffix(filepath.Base(plan), ".md") }
+
+// cmdPlanPartition is `plan partition`: the direct or swarm split of repo paths into disjoint leaf owns.
+func cmdPlanPartition(args []string) int {
+	fs := helptext.NewFlagSet("plan partition", helptext.Page{Usage: "claude-code plan partition <path>... [flags]",
+		About: "Split repo-relative paths into disjoint leaf owns: direct for a small scope, swarm for a wide one."})
+	format := helptext.FormatFlag(fs)
+	pos, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	if len(pos) == 0 {
+		return helptext.FailUsage("plan partition: give at least one repo-relative path")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return helptext.Fail("plan partition: %v", err)
+	}
+	top, _ := paths.CheckoutOf(cwd)
+	if top == "" {
+		return helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
+	}
+	res, err := plans.Partition(top, pos)
+	if err != nil {
+		return helptext.FailUsage("plan partition: %v", err)
+	}
+	if *format == helptext.JSON {
+		return helptext.WriteJSONOrFail("plan partition", res)
+	}
+	text, err := res.Render()
+	if err != nil {
+		return helptext.FailUsage("plan partition: %v", err)
+	}
+	c := res.Counts
+	fmt.Printf("mode: %s (%d files, %d dirs, %d packages)\n", res.Mode, c.Files, c.Directories, c.Packages)
+	fmt.Print(text)
+	if res.Large {
+		fmt.Printf("large: %d packages; ask the owner before fanning out\n", c.Packages)
+	}
+	return 0
+}
 
 func cmdPlanTick(args []string) int {
 	fs := helptext.NewFlagSet("plan tick", helptext.Page{Usage: "claude-code plan tick (--range <a>..<b> | --audit) [flags]",
@@ -594,6 +637,7 @@ func planSpec() *helptext.Node {
 		"status": {Flags: []helptext.Flag{{Name: "all", IsBool: true},
 			helptext.CompletionFormatFlag()}},
 		"ready":       {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
+		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},

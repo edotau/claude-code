@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/dev/review/diff"
@@ -21,6 +23,56 @@ var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr
 	"gate":     func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunGate(a, o, e) },
 	"scope":    func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunScope(a, o, e) },
 	"bench":    func(a []string, _ io.Reader, o, e io.Writer) int { return bench.RunBench(normalizeBenchArgs(a), o, e) },
+	"resolve":  func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewResolve(a, o) },
+	"round":    func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewRound(a, o) },
+}
+
+var reviewResolvePage = helptext.Page{
+	Usage: "claude-code review resolve <ledger> <finding> <how> [flags]",
+	About: "Record a finding as fix, contest or escalate; exit 2 on a bad id or cite.",
+}
+
+// reviewResolve is `review resolve <ledger> <finding> fix|contest|escalate [--cite path:line] [--span path:a-b]`.
+func reviewResolve(args []string, stdout io.Writer) int {
+	fs := helptext.NewFlagSet("review resolve", reviewResolvePage)
+	cite := fs.String("cite", "", "contest: path:line showing the finding is wrong")
+	span := fs.String("span", "", "fix: path:start-end lines the fix changed")
+	pos, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	if len(pos) != 3 {
+		return helptext.FailUsage("review resolve: want <ledger> <finding> fix|contest|escalate")
+	}
+	if err := ask.ResolveFinding(pos[0], pos[1], pos[2], *cite, *span); err != nil {
+		return helptext.FailUsage("%v", err)
+	}
+	if _, err := fmt.Fprintf(stdout, "%s %s\n", pos[1], pos[2]); err != nil {
+		return helptext.Fail("review resolve: %v", err)
+	}
+	return 0
+}
+
+var reviewRoundPage = helptext.Page{
+	Usage: "claude-code review round <ledger> [--format text|json]",
+	About: "Rounds, open and settled counts, not-run reviewers and the stop reason.",
+}
+
+// reviewRound is `review round <ledger>`: the ledger's status, or the whole ledger as JSON.
+func reviewRound(args []string, stdout io.Writer) int {
+	fs := helptext.NewFlagSet("review round", reviewRoundPage)
+	format := helptext.FormatFlag(fs)
+	pos, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	if len(pos) != 1 {
+		return helptext.FailUsage("review round: want one <ledger> id")
+	}
+	if err := ask.ReviewRoundStatus(pos[0], *format, stdout); err != nil {
+		return helptext.FailUsage("%v", err)
+	}
+	return 0
 }
 
 func normalizeBenchArgs(args []string) []string {
@@ -36,7 +88,7 @@ func normalizeBenchArgs(args []string) []string {
 
 var reviewPage = helptext.Page{
 	Usage: "claude-code review <tool> [args...]",
-	About: "The evaluate-code and simplify detectors as one verb; each tool has its own flags.",
+	About: "Review detectors and the review-round ledger; each tool has its own flags.",
 	Commands: [][2]string{
 		{"simplify", "complexity + quality pass (--complexity, --comments)"},
 		{"diff", "diff lines that don't trace to the task"},
@@ -45,6 +97,8 @@ var reviewPage = helptext.Page{
 		{"gate", "advisory pre-commit summary of the staged change"},
 		{"scope", "files a change or path set touches, sized in bytes"},
 		{"bench", "run changed packages' benchmarks, compare with the baseline"},
+		{"resolve", "mark a round finding fix, contest (--cite) or escalate"},
+		{"round", "a review ledger's rounds and stop reason"},
 	},
 	Hint: "claude-code review <tool> -h lists that tool's flags.",
 }
@@ -72,11 +126,13 @@ func reviewToolNames() []string {
 	return out
 }
 
-// reviewSpec is the completion node for `review`: every detector, none with completable flags.
+// reviewSpec is the completion node for `review`: the detectors offer no flags, the ledger actions theirs.
 func reviewSpec() *helptext.Node {
 	sub := map[string]*helptext.Node{}
 	for _, n := range reviewToolNames() {
 		sub[n] = &helptext.Node{}
 	}
+	sub["resolve"].Flags = []helptext.Flag{helptext.Plain("cite"), helptext.Plain("span")}
+	sub["round"].Flags = []helptext.Flag{helptext.CompletionFormatFlag()}
 	return &helptext.Node{Sub: sub}
 }

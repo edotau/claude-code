@@ -618,6 +618,79 @@ func plainGoTest(step plans.VerifyStep) []string {
 	return f[2:]
 }
 
+type gateProof struct {
+	pkgs []string
+	key  string
+	err  error
+}
+
+// gateProofBefore captures the exact Go test scope before validation, not arbitrary verify commands.
+func gateProofBefore(ctx context.Context, req LandRequest, at gateAt, gate, source string) gateProof {
+	if req.NoVerify || req.Verify != "" {
+		return gateProof{}
+	}
+	pkgs, err := gateTestPackages(ctx, at.Dir, gate, source)
+	if err != nil || len(pkgs) == 0 {
+		return gateProof{err: err}
+	}
+	key, err := verifyinspect.ComputeStampKey(at.Dir, pkgs, verifyinspect.GoStampGates)
+	return gateProof{pkgs: pkgs, key: key, err: err}
+}
+
+func gateTestPackages(ctx context.Context, dir, gate, source string) ([]string, error) {
+	if gate == fullGoGate && (source == "go.mod" || strings.HasPrefix(source, scopedGateSource)) {
+		return allGatePackages(ctx, dir)
+	}
+	if !strings.HasPrefix(source, scopedGateSource) {
+		return nil, nil
+	}
+	test, ok := strings.CutPrefix(gate, "go build ./... && go vet ./... && ")
+	if !ok {
+		return nil, nil
+	}
+	steps, err := plans.VerifyArgv(test)
+	if err != nil || len(steps) != 1 {
+		return nil, nil
+	}
+	return plainGoTest(steps[0]), nil
+}
+
+func allGatePackages(ctx context.Context, dir string) ([]string, error) {
+	list, err := listPackages(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(dir)
+	if err == nil {
+		abs, err = filepath.EvalSymlinks(abs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	pkgs := make([]string, 0, len(list))
+	for _, p := range list {
+		rel, err := filepath.Rel(abs, p.Dir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("stamp: package outside gate directory: %s", p.Dir)
+		}
+		pkgs = append(pkgs, "./"+filepath.ToSlash(rel))
+	}
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs), nil
+}
+
+func (p gateProof) write(dir string, secs map[string]float64, stderr io.Writer) {
+	if _, reused := secs["stamp-reused"]; reused {
+		return
+	}
+	if p.err == nil && len(p.pkgs) > 0 {
+		p.err = verifyinspect.WritePackageStamps(dir, p.pkgs, p.key)
+	}
+	if p.err != nil {
+		fmt.Fprintf(stderr, "worktree land: warning: package stamps: %s\n", strings.Join(strings.Fields(p.err.Error()), " "))
+	}
+}
+
 // runTimed runs steps concurrently, each with its own output buffer; the first failure cancels the rest.
 func runTimed(ctx context.Context, at gateAt, steps []string, stdout, stderr io.Writer) ([]time.Duration, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -685,6 +758,39 @@ func RunScopedGate(ctx context.Context, dir string, scope []string, lintCheck bo
 	}
 	ctx, cancel := context.WithTimeout(ctx, gateRunTimeout)
 	defer cancel()
+	return observeGate(ctx, dir, scope, gate, source)
+}
+
+// RunStaticGate is RunScopedGate without tests; a scope with no static check returns an empty Gate and no error.
+func RunStaticGate(ctx context.Context, dir string, scope []string) (GateRun, error) {
+	gate, source := staticScopeGate(dir, normalizeScope(dir, scope))
+	if gate == "" {
+		return GateRun{}, nil
+	}
+	return observeGate(ctx, dir, scope, gate, source)
+}
+
+// staticScopeGate is toolchainGate's non-test form; "" when the toolchain has only a test command or no Go is in scope.
+func staticScopeGate(dir string, dirs []string) (gate, source string) {
+	switch {
+	case paths.FileExists(filepath.Join(dir, "go.mod")):
+		scoped := len(dirs) > 0
+		if dirs = slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, d)) }); scoped && len(dirs) == 0 {
+			return "", ""
+		}
+		p := "./..."
+		if scoped {
+			p = shellQuoteAll(mapStrings(dirs, func(d string) string { return "./" + d + "/..." }))
+		}
+		return "go build " + p + " && go vet " + p, "go.mod"
+	case paths.FileExists(filepath.Join(dir, "Cargo.toml")): // cargo has no per-directory build: any scope builds the crate
+		return "cargo build", "Cargo.toml"
+	}
+	return "", ""
+}
+
+// observeGate runs gate once under ctx, recording exit, changed paths and failures; Exit stays nil if it never ended.
+func observeGate(ctx context.Context, dir string, scope []string, gate, source string) (GateRun, error) {
 	var out bytes.Buffer
 	err := runVerify(ctx, dir, gate, "", &out, &out)
 	r := GateRun{Gate: gate, Source: source, Failures: []gateFailure{}}

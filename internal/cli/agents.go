@@ -69,7 +69,8 @@ func agentNode(name string) *helptext.Node {
 	flag, boolFlag, formatFlag := helptext.Plain, helptext.BoolFlag, helptext.CompletionFormatFlag
 	n := &helptext.Node{Sub: map[string]*helptext.Node{
 		"review": {Flags: []helptext.Flag{boolFlag("uncommitted"), flag("base"), flag("commit"), boolFlag("pr"),
-			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("model"), flag("overlay"), formatFlag()}},
+			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("model"), flag("overlay"),
+			flag("round"), flag("context"), formatFlag()}},
 		"transfer": {Flags: []helptext.Flag{flag("source"), boolFlag("wait")}},
 		"profile":  {Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{boolFlag("clear"), boolFlag("off")}},
 		"catalog":  catalogSpec(name),
@@ -1018,6 +1019,8 @@ func agentReview(name string, args []string) int {
 	fs.StringVar(&o.Rubric, "rubric", "", "grade the review against this rubric file")
 	fs.StringVar(&o.Model, "model", "", "model for the review (default: the agent's pin)")
 	fs.StringVar(&o.Overlay, "overlay", "", `{"cloud":true} runs claude ultrareview in Anthropic's cloud`)
+	fs.StringVar(&o.Round, "round", "", "new|<ledger id>: run one recorded review round")
+	fs.StringVar(&o.Context, "context", "", "with --round: comma list of repo files to attach")
 	format := helptext.FormatFlag(fs)
 	repeated := guardScopeFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args) // flags may follow `--pr 12`

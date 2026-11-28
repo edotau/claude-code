@@ -1,0 +1,777 @@
+package ask
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/schemas"
+	"github.com/edotau/claude-code/internal/routing/providers"
+)
+
+const (
+	reviewStateVersion = 1
+	settleWindow       = 5 // lines either side within which a new finding is the settled one again
+	highRepeatRounds   = 3
+	// claimOverlapMin is the word overlap two claims need to be one issue: nearby lines alone can hold different bugs.
+	claimOverlapMin = 0.3
+)
+
+// reviewerRun is one reviewer's part of a round; Status is "completed" or "not run".
+type reviewerRun struct {
+	Agent   string `json:"agent"`
+	Model   string `json:"model,omitempty"`
+	Status  string `json:"status"`
+	Retried bool   `json:"retried,omitempty"`
+}
+
+type fixSpan struct {
+	File  string `json:"file"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
+// roundFinding is a finding with its stable id; Severity is never edited after creation.
+type roundFinding struct {
+	ID         string   `json:"id"`
+	Severity   string   `json:"severity"`
+	File       string   `json:"file"`
+	Line       int      `json:"line"`
+	Claim      string   `json:"claim"`
+	Resolution string   `json:"resolution,omitempty"` // "", "fix", "contest" or "escalate"
+	Cite       string   `json:"cite,omitempty"`
+	FixSpan    *fixSpan `json:"fix_span,omitempty"`
+	Reopened   bool     `json:"reopened,omitempty"`
+}
+
+// suppressedFinding is a finding dropped as a repeat of a settled one, kept so it can be re-opened by hand.
+type suppressedFinding struct {
+	Claim     string `json:"claim"`
+	File      string `json:"file"`
+	Line      int    `json:"line"`
+	Severity  string `json:"severity"`
+	SettledID string `json:"settled_id"`
+}
+
+type reviewRound struct {
+	N          int                 `json:"n"`
+	Reviewers  []reviewerRun       `json:"reviewers"`
+	Findings   []roundFinding      `json:"findings"`
+	Suppressed []suppressedFinding `json:"suppressed,omitempty"`
+}
+
+// reviewFile is the resumable review state; Base is the commit the first diff starts from, Head the HEAD at `new`.
+type reviewFile struct {
+	Schema  int            `json:"schema"`
+	ID      string         `json:"id"`
+	Head    string         `json:"head"`
+	Base    string         `json:"base,omitempty"` // empty in a ledger written before it: Head stands in
+	Repo    string         `json:"repo,omitempty"` // absolute git common dir, shared by linked worktrees; empty = unchecked
+	Dirty   []string       `json:"dirty,omitempty"`
+	Rounds  []reviewRound  `json:"rounds"`
+	Settled []roundFinding `json:"settled,omitempty"`
+	Updated time.Time      `json:"updated"`
+}
+
+// reviewReport is one reviewer's run and the findings it judged.
+type reviewReport struct {
+	Run      reviewerRun
+	Findings []quality.Finding
+}
+
+func reviewDir() string { return filepath.Join(paths.StateDir(), "ask", "reviews") }
+
+var reviewFormat = schemas.Register(schemas.Format{
+	Name: "ask-review", Owner: "internal/agent/ask", Kind: schemas.Record, Version: reviewStateVersion,
+	Glob: func() string { return filepath.Join(reviewDir(), "*.json") },
+	New:  func() any { return new(reviewFile) },
+	Keep: "round ledger of `review --round`; kept until the owner deletes it",
+})
+
+func newReviewID() string {
+	var b [3]byte
+	_, _ = rand.Read(b[:]) // a failed read leaves zeros: the stamp alone still names the review
+	return "review-" + time.Now().UTC().Format("20060102T150405.000") + "-" + hex.EncodeToString(b[:])
+}
+
+func newReviewFile(head, base string, dirty []string) reviewFile {
+	return reviewFile{Schema: reviewStateVersion, ID: newReviewID(), Head: head, Base: base, Dirty: slices.Clone(dirty)}
+}
+
+// loadReview reads a saved review by id; the id is a file stem, never a path.
+func loadReview(id string) (reviewFile, error) {
+	var st reviewFile
+	if !batchIDRE().MatchString(id) {
+		return st, fmt.Errorf("review %q: not a review id", id)
+	}
+	b, err := os.ReadFile(filepath.Join(reviewDir(), id+".json"))
+	if err != nil {
+		return st, fmt.Errorf("review: %w", err)
+	}
+	if _, err := schemas.Decode(reviewFormat, b, &st); err != nil {
+		return st, fmt.Errorf("review %s: %w", id, err)
+	}
+	return st, nil
+}
+
+// save writes the state; an error names the path.
+func (st *reviewFile) save() error {
+	st.Updated = time.Now().UTC()
+	path := filepath.Join(reviewDir(), st.ID+".json")
+	b, err := json.Marshal(st)
+	if err == nil {
+		if err = os.MkdirAll(reviewDir(), 0o700); err == nil {
+			err = paths.AtomicWrite(path, b, 0o600)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("review state not saved at %s: %w", path, err)
+	}
+	return nil
+}
+
+// sameIssue is a settled finding's repeat: same file and severity, nearby, and a claim about the same thing.
+func sameIssue(settled, f roundFinding) bool {
+	d := settled.Line - f.Line
+	return settled.File == f.File && settled.Severity == f.Severity && d >= -settleWindow && d <= settleWindow &&
+		claimOverlap(settled.Claim, f.Claim) >= claimOverlapMin
+}
+
+// claimOverlap is the Jaccard overlap of the two claims' lower-cased words of 4+ letters.
+func claimOverlap(a, b string) float64 {
+	wa, wb := claimWords(a), claimWords(b)
+	inter := 0
+	for w := range wa {
+		if wb[w] {
+			inter++
+		}
+	}
+	if union := len(wa) + len(wb) - inter; union > 0 {
+		return float64(inter) / float64(union)
+	}
+	return 0
+}
+
+func claimWords(s string) map[string]bool {
+	words := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if utf8.RuneCountInString(w) >= 4 {
+			words[w] = true
+		}
+	}
+	return words
+}
+
+// wasFixedAt reports whether f lands on the lines of an earlier fixed finding (its span, else its own line).
+func wasFixedAt(prev, f roundFinding) bool {
+	if prev.Resolution != "fix" {
+		return false
+	}
+	if s := prev.FixSpan; s != nil {
+		return s.File == f.File && f.Line >= s.Start && f.Line <= s.End
+	}
+	return prev.File == f.File && prev.Line == f.Line
+}
+
+// addRound appends a round: ids "<agent>-<round>-<n>", settled matches dropped, matches of an earlier fix Reopened.
+func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
+	r := reviewRound{N: len(st.Rounds) + 1, Findings: []roundFinding{}}
+	for _, rep := range reports {
+		r.Reviewers = append(r.Reviewers, rep.Run)
+		n := 0
+		for _, q := range rep.Findings {
+			f := roundFinding{Severity: q.Severity, File: q.File, Line: q.Line, Claim: q.Text}
+			if i := slices.IndexFunc(st.Settled, func(s roundFinding) bool { return sameIssue(s, f) }); i >= 0 {
+				r.Suppressed = append(r.Suppressed, suppressedFinding{Claim: f.Claim, File: f.File, Line: f.Line,
+					Severity: f.Severity, SettledID: st.Settled[i].ID})
+				continue
+			}
+			n++
+			f.ID = fmt.Sprintf("%s-%d-%d", rep.Run.Agent, r.N, n)
+			f.Reopened = st.reopens(f)
+			r.Findings = append(r.Findings, f)
+		}
+	}
+	st.Rounds = append(st.Rounds, r)
+	return &st.Rounds[len(st.Rounds)-1]
+}
+
+func (st *reviewFile) reopens(f roundFinding) bool {
+	for _, r := range st.Rounds {
+		if slices.ContainsFunc(r.Findings, func(p roundFinding) bool { return wasFixedAt(p, f) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *reviewFile) find(id string) *roundFinding {
+	for i := range st.Rounds {
+		for j := range st.Rounds[i].Findings {
+			if st.Rounds[i].Findings[j].ID == id {
+				return &st.Rounds[i].Findings[j]
+			}
+		}
+	}
+	return nil
+}
+
+// resolve records how a finding was handled; a contest needs a file:line under root the reviewer could read.
+func (st *reviewFile) resolve(root, id, kind, cite string) error {
+	f := st.find(id)
+	switch {
+	case f == nil:
+		return fmt.Errorf("review: no finding %q", id)
+	case settledRes(*f):
+		return fmt.Errorf("review: %q is settled (%s); a settled finding is never re-opened", id, f.Resolution)
+	}
+	switch kind {
+	case "fix", "escalate":
+	case "contest":
+		if err := checkCite(root, cite); err != nil {
+			return err
+		}
+		f.Cite = cite
+	default:
+		return fmt.Errorf("review: resolution %q is not fix, contest or escalate", kind)
+	}
+	f.Resolution = kind
+	if kind != "fix" {
+		st.Settled = append(st.Settled, *f)
+	}
+	return nil
+}
+
+// recordFix stores the lines a fix changed, so a later finding landing on them is churn.
+func (st *reviewFile) recordFix(id string, span fixSpan) error {
+	f := st.find(id)
+	if f == nil || f.Resolution != "fix" {
+		return fmt.Errorf("review: %q is not a finding resolved as fix", id)
+	}
+	f.FixSpan = &span
+	return nil
+}
+
+// citedFile reads rel under root after resolving symlinks (one inside the repo may point anywhere); why is the refusal.
+func citedFile(root, rel string) (b []byte, why string) {
+	real, err := filepath.EvalSymlinks(filepath.Join(root, rel))
+	if err != nil {
+		return nil, "names a file that cannot be read"
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if in, rerr := filepath.Rel(realRoot, real); err != nil || rerr != nil || !filepath.IsLocal(in) {
+		return nil, "resolves outside the repo"
+	}
+	if b, err = os.ReadFile(real); err != nil {
+		return nil, "names a file that cannot be read"
+	}
+	return b, ""
+}
+
+func checkCite(root, cite string) error {
+	bad := func(why string) error {
+		return fmt.Errorf("contest needs a file:line the reviewer could read: %q %s", cite, why)
+	}
+	i := strings.LastIndex(cite, ":")
+	if i < 1 {
+		return bad("is not path:line")
+	}
+	line, err := strconv.Atoi(cite[i+1:])
+	if err != nil || line < 1 {
+		return bad("has no positive line")
+	}
+	if !filepath.IsLocal(cite[:i]) {
+		return bad("names a path outside the repo")
+	}
+	b, why := citedFile(root, cite[:i])
+	if why != "" {
+		return bad(why)
+	}
+	lines := strings.Count(string(b), "\n")
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		lines++
+	}
+	if line > lines {
+		return bad("is past the end of the file")
+	}
+	return nil
+}
+
+// churn names a finding of round n that lands inside the fix span of a fix applied in round n-1, and that fix.
+func (st *reviewFile) churn(n int) (findingID, fixID string, ok bool) {
+	if n < 2 || n > len(st.Rounds) {
+		return "", "", false
+	}
+	for _, f := range st.Rounds[n-1].Findings {
+		for _, p := range st.Rounds[n-2].Findings {
+			if p.FixSpan != nil && wasFixedAt(p, f) {
+				return f.ID, p.ID, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+func settledRes(f roundFinding) bool { return f.Resolution == "contest" || f.Resolution == "escalate" }
+
+func serious(f roundFinding) bool { return f.Severity == "CRITICAL" || f.Severity == "HIGH" }
+
+func (r reviewRound) notRun() int {
+	return len(slices.DeleteFunc(slices.Clone(r.Reviewers), func(v reviewerRun) bool { return v.Status != "not run" }))
+}
+
+func (r reviewRound) clean() bool {
+	return r.notRun() == 0 && !slices.ContainsFunc(r.Findings, func(f roundFinding) bool { return serious(f) && !settledRes(f) })
+}
+
+// seriousDirs is the package directories of the round's CRITICAL/HIGH findings.
+func (r reviewRound) seriousDirs() []string {
+	var dirs []string
+	for _, f := range r.Findings {
+		if serious(f) && !slices.Contains(dirs, filepath.Dir(f.File)) {
+			dirs = append(dirs, filepath.Dir(f.File))
+		}
+	}
+	return dirs
+}
+
+func (st *reviewFile) highRepeat() bool {
+	if len(st.Rounds) < highRepeatRounds {
+		return false
+	}
+	last := st.Rounds[len(st.Rounds)-highRepeatRounds:]
+	common := last[0].seriousDirs()
+	for _, r := range last[1:] {
+		d := r.seriousDirs()
+		common = slices.DeleteFunc(common, func(x string) bool { return !slices.Contains(d, x) })
+	}
+	return len(common) > 0
+}
+
+// stop says whether the review is over: clean, churn or high-repeat; MEDIUM/LOW never block and no round cap exists.
+func (st *reviewFile) stop() (reason string, done bool) {
+	if len(st.Rounds) == 0 {
+		return "", false
+	}
+	_, _, churned := st.churn(len(st.Rounds))
+	switch {
+	case st.Rounds[len(st.Rounds)-1].clean():
+		return "clean", true
+	case churned:
+		return "churn", true
+	case st.highRepeat():
+		return "high-repeat", true
+	}
+	return "", false
+}
+
+// status is one line per round plus the stop reason.
+func (st *reviewFile) status() string {
+	var b strings.Builder
+	for _, r := range st.Rounds {
+		n := map[string]int{}
+		open, settled := 0, 0
+		for _, f := range r.Findings {
+			n[f.Severity]++
+			if settledRes(f) {
+				settled++
+			} else {
+				open++
+			}
+		}
+		fmt.Fprintf(&b, "round %d: CRITICAL %d HIGH %d MEDIUM %d LOW %d, open %d, settled %d, not run %d, suppressed %d\n",
+			r.N, n["CRITICAL"], n["HIGH"], n["MEDIUM"], n["LOW"], open, settled, r.notRun(), len(r.Suppressed))
+	}
+	if reason, done := st.stop(); done {
+		fmt.Fprintf(&b, "stop: %s\n", reason)
+	} else {
+		b.WriteString("stop: none, continue\n")
+	}
+	return b.String()
+}
+
+// settledHead opens the settled rows; the assets' prompts say what the block means.
+const settledHead = "Settled, do not raise again:"
+
+// settledBlock is the prompt tail listing settled findings, "" when none.
+func settledBlock(settled []roundFinding) string {
+	if len(settled) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n" + settledHead + "\n")
+	for _, f := range settled {
+		how := "escalated"
+		if f.Resolution == "contest" {
+			how = "contest: " + f.Cite
+		}
+		fmt.Fprintf(&b, "%s:%d %s %s (%s)\n", f.File, f.Line, f.Severity, oneLine(f.Claim), how)
+	}
+	return b.String()
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// roundInput is what a round adds to the review: attached context files and the settled rows.
+type roundInput struct {
+	files   []string
+	settled string
+}
+
+// roundOutput is `review --round --format json`: the round just run and the stop reason ("" = continue).
+type roundOutput struct {
+	Ledger string       `json:"ledger"`
+	Round  *reviewRound `json:"round"`
+	Stop   string       `json:"stop"`
+}
+
+// runRoundReview runs one round of a ledgered review, records it and prints the round and stop decision.
+func runRoundReview(name, cwd string, o ReviewOptions) int {
+	ctx, cancel := context.WithTimeout(context.Background(), reviewDiffTimeout)
+	defer cancel()
+	root := paths.GitTop(ctx, cwd)
+	if root == "" {
+		return helptext.FailUsage("%s review: --round needs a git repository", name)
+	}
+	files, err := roundContext(root, cwd, o.Context)
+	if err != nil {
+		return helptext.FailUsage("%s review: %v", name, err)
+	}
+	st, diff, err := openReview(ctx, root, cwd, o)
+	if err != nil {
+		if o.Round != "new" {
+			return helptext.FailUsage("%s review: %v", name, err)
+		}
+		return helptext.Fail("%s review: %v", name, err)
+	}
+	rep := reviewReport{Run: reviewerRun{Agent: name, Status: "not run"}}
+	if len(bytes.TrimSpace(diff)) == 0 { // an unreviewed change must never read as clean
+		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
+	} else {
+		rep = runReviewer(name, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
+	}
+	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
+	st, err = updateReview(st.ID, func(s *reviewFile) error { s.addRound([]reviewReport{rep}); return nil })
+	if err != nil {
+		return helptext.Fail("%s review: %v", name, err)
+	}
+	return printRound(&st, &st.Rounds[len(st.Rounds)-1], o.Format)
+}
+
+// updateReview runs fn on ledger id's freshly loaded state under the ledger's file lock and saves the result.
+func updateReview(id string, fn func(*reviewFile) error) (reviewFile, error) {
+	var st reviewFile
+	if !batchIDRE().MatchString(id) {
+		return st, fmt.Errorf("review %q: not a review id", id)
+	}
+	err := paths.WithFileLock(filepath.Join(reviewDir(), id+".json"), func() (err error) {
+		if st, err = loadReview(id); err != nil {
+			return err
+		}
+		if err = fn(&st); err != nil {
+			return err
+		}
+		return st.save()
+	})
+	return st, err
+}
+
+// openReview loads the ledger and its diff from the recorded base; "new" builds the scope's diff and saves a ledger.
+func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewFile, []byte, error) {
+	if o.Round != "new" {
+		st, err := loadReview(o.Round)
+		if err == nil {
+			err = st.sameRepo(ctx, root)
+		}
+		if err != nil {
+			return st, nil, err
+		}
+		out, err := diffSince(ctx, cwd, cmp.Or(st.Base, st.Head)) // a ledger from before Base holds its start in Head
+		return st, []byte(out), err
+	}
+	scope, err := parseScope(o.Uncommitted, o.Base, o.Commit, o.PR)
+	if err != nil {
+		return reviewFile{}, nil, err
+	}
+	patch, err := diff(ctx, cwd, scope)
+	if err != nil {
+		return reviewFile{}, nil, err
+	}
+	st, err := startReview(ctx, root, cwd, scope)
+	return st, patch, err
+}
+
+// repoIdentity names the repository a checkout belongs to; linked worktrees of one repo share it.
+func repoIdentity(ctx context.Context, root string) (string, error) {
+	out, err := proc.RunGit(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return strings.TrimSpace(out), err
+}
+
+// sameRepo refuses a ledger opened from another repository: its diff and citations would be that checkout's.
+func (st *reviewFile) sameRepo(ctx context.Context, root string) error {
+	if st.Repo == "" {
+		return nil
+	}
+	if got, err := repoIdentity(ctx, root); err != nil || got != st.Repo {
+		return fmt.Errorf("review %s belongs to the repository at %s, not this one", st.ID, st.Repo)
+	}
+	return nil
+}
+
+// startReview saves a new ledger recording HEAD, the scope's start commit and the dirty files as the baseline.
+func startReview(ctx context.Context, root, cwd string, scope diffScope) (reviewFile, error) {
+	head, err := proc.RunGit(ctx, root, "rev-parse", "HEAD")
+	if err != nil {
+		return reviewFile{}, fmt.Errorf("baseline HEAD: %w", err)
+	}
+	head = strings.TrimSpace(head)
+	base, err := scopeBase(ctx, cwd, scope, head)
+	if err != nil {
+		return reviewFile{}, fmt.Errorf("baseline of the scope: %w", err)
+	}
+	out, err := proc.RunGitRaw(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return reviewFile{}, fmt.Errorf("baseline dirty files: %w", err)
+	}
+	var dirty []string
+	for _, e := range proc.StatusEntries(out) {
+		dirty = append(dirty, e.Path)
+	}
+	st := newReviewFile(head, base, dirty)
+	if st.Repo, err = repoIdentity(ctx, root); err != nil {
+		return st, fmt.Errorf("baseline repository: %w", err)
+	}
+	if err := st.save(); err != nil {
+		return st, err
+	}
+	fmt.Fprintf(os.Stderr, "review: round ledger %s\n", st.ID)
+	return st, nil
+}
+
+// roundContext resolves --context's comma list; each must be a regular file inside root.
+func roundContext(root, cwd, list string) ([]string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for p := range strings.SplitSeq(list, ",") {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		abs := p
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(cwd, p)
+		}
+		real, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return nil, fmt.Errorf("--context %s: no such file", p)
+		}
+		if fi, err := os.Stat(real); err != nil || !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("--context %s: not a regular file", p)
+		}
+		if rel, err := filepath.Rel(realRoot, real); err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("--context %s: outside the repo %s", p, realRoot)
+		}
+		out = append(out, real)
+	}
+	return out, nil
+}
+
+// runReviewer runs the review once and, when that fails or comes back unjudged, once more; then it is "not run".
+func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) reviewReport {
+	extra := len(in.settled)
+	for _, f := range in.files {
+		if fi, err := os.Stat(f); err == nil {
+			extra += int(fi.Size())
+		}
+	}
+	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric, extra)
+	run := reviewerRun{Agent: name, Status: "completed"}
+	fs, model, ok := roundAttempt(name, parts, o, in)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "%s review: reviewer failed or unjudged; retrying once\n", name)
+		run.Retried = true
+		fs, model, ok = roundAttempt(name, parts, o, in)
+	}
+	if !ok {
+		run.Status = "not run"
+		return reviewReport{Run: run}
+	}
+	run.Model = model
+	return reviewReport{Run: run, Findings: fs}
+}
+
+// roundAttempt reviews every part as JSON; ok is false when any part failed or came back unjudged.
+func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) ([]quality.Finding, string, bool) {
+	js := make([]judged, 0, len(parts))
+	model := ""
+	for i, p := range parts {
+		focus := o.Focus
+		if len(parts) > 1 {
+			focus = strings.TrimSpace(o.Focus + "\n" + p.Header(i+1, len(parts)))
+		}
+		env, ok := roundPart(name, p.Diff, focus, o, in)
+		if !ok {
+			return nil, "", false
+		}
+		j := envJudged(env)
+		if j.Unjudged {
+			return nil, "", false
+		}
+		js = append(js, j)
+		model = cmp.Or(env.Model, model)
+	}
+	return mergeJudged(js, false).Findings, model, true
+}
+
+// roundPart runs one part's review ask with the context files attached and the settled rows after the prompt.
+func roundPart(name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, bool) {
+	var env reviewEnvelope
+	args, cleanup, err := reviewArgs(name, diff, o.Adversarial, false, focus, o.Rubric, o.Model)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s review: %v\n", name, err)
+		return env, false
+	}
+	defer cleanup()
+	last := len(args) - 1
+	args[last] += in.settled
+	attach := make([]string, 0, 2*len(in.files))
+	for _, f := range in.files {
+		attach = append(attach, "--attach", f)
+	}
+	o.Format = helptext.JSON
+	ans, _, rc := reviewPartAnswer(name, slices.Insert(args, last, attach...), o)
+	if rc != 0 || json.Unmarshal([]byte(ans), &env) != nil || env.Error != nil {
+		return env, false
+	}
+	return env, true
+}
+
+// printRound prints the round's findings and the ledger status (or the JSON form); exit 0 only on a clean stop.
+func printRound(st *reviewFile, r *reviewRound, format string) int {
+	reason, _ := st.stop()
+	rc := 0
+	if reason != "clean" {
+		rc = providers.ExitFindings
+	}
+	if format == helptext.JSON {
+		if err := helptext.WriteJSON(os.Stdout, roundOutput{Ledger: st.ID, Round: r, Stop: reason}); err != nil {
+			return helptext.Fail("review: %v", err)
+		}
+		return rc
+	}
+	var b strings.Builder
+	for _, f := range r.Findings {
+		fmt.Fprintf(&b, "%s %s %s:%d %s", f.ID, f.Severity, f.File, f.Line, oneLine(f.Claim))
+		if f.Reopened {
+			b.WriteString(" (reopened)")
+		}
+		b.WriteByte('\n')
+	}
+	for _, s := range r.Suppressed {
+		fmt.Fprintf(&b, "suppressed %s %s:%d (settled %s) %s\n", s.Severity, s.File, s.Line, s.SettledID, oneLine(s.Claim))
+	}
+	b.WriteString(st.status())
+	if _, err := io.WriteString(os.Stdout, b.String()); err != nil {
+		return helptext.Fail("review: %v", err)
+	}
+	return rc
+}
+
+// ResolveFinding is `review resolve`: records fix (with an optional span), contest (with a cite) or escalate.
+func ResolveFinding(ledger, finding, kind, cite, span string) error {
+	if err := resolveFlags(kind, cite, span); err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root := paths.GitTop(context.Background(), cwd)
+	if root == "" {
+		return errors.New("review: resolve runs inside the reviewed repository")
+	}
+	_, err = updateReview(ledger, func(st *reviewFile) error {
+		if err := st.sameRepo(context.Background(), root); err != nil {
+			return err
+		}
+		if err := st.resolve(root, finding, kind, cite); err != nil {
+			return err
+		}
+		if span == "" {
+			return nil
+		}
+		return st.recordSpan(finding, span)
+	})
+	return err
+}
+
+// resolveFlags checks that --cite comes only with contest and --span only with fix.
+func resolveFlags(kind, cite, span string) error {
+	switch {
+	case kind == "contest" && cite == "":
+		return errors.New("review: contest needs --cite path:line")
+	case kind != "contest" && cite != "":
+		return errors.New("review: --cite goes with contest")
+	case kind != "fix" && span != "":
+		return errors.New("review: --span goes with fix")
+	}
+	return nil
+}
+
+// recordSpan parses span and records it as finding's fix span.
+func (st *reviewFile) recordSpan(finding, span string) error {
+	s, err := parseSpan(span)
+	if err != nil {
+		return err
+	}
+	return st.recordFix(finding, s)
+}
+
+// parseSpan reads "path:start-end" with a repo-relative path and 1 <= start <= end.
+func parseSpan(s string) (fixSpan, error) {
+	bad := fmt.Errorf("review: --span %q is not path:start-end", s)
+	i := strings.LastIndex(s, ":")
+	if i < 1 || !filepath.IsLocal(s[:i]) {
+		return fixSpan{}, bad
+	}
+	a, b, ok := strings.Cut(s[i+1:], "-")
+	start, err1 := strconv.Atoi(a)
+	end, err2 := strconv.Atoi(b)
+	if !ok || err1 != nil || err2 != nil || start < 1 || end < start {
+		return fixSpan{}, bad
+	}
+	return fixSpan{File: filepath.ToSlash(s[:i]), Start: start, End: end}, nil
+}
+
+// ReviewRoundStatus is `review round`: the ledger's status text, or the whole ledger as JSON.
+func ReviewRoundStatus(id, format string, w io.Writer) error {
+	st, err := loadReview(id)
+	if err != nil {
+		return err
+	}
+	if format == helptext.JSON {
+		return helptext.WriteJSON(w, st)
+	}
+	_, err = io.WriteString(w, st.status())
+	return err
+}

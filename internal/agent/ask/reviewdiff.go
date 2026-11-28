@@ -93,25 +93,63 @@ func diff(ctx context.Context, cwd string, s diffScope) ([]byte, error) {
 
 // prDiff is the diff of HEAD against the remote's default branch.
 func prDiff(ctx context.Context, cwd string) (string, error) {
-	base, err := proc.RunGit(ctx, cwd, "rev-parse", "--abbrev-ref", "origin/HEAD")
+	base, err := prRef(ctx, cwd)
 	if err != nil {
 		return "", err
 	}
-	return rangeDiff(ctx, cwd, strings.TrimSpace(base)) // origin/<default>, not local
+	return rangeDiff(ctx, cwd, base)
+}
+
+// prRef is origin/<default>, not the local branch.
+func prRef(ctx context.Context, cwd string) (string, error) {
+	base, err := proc.RunGit(ctx, cwd, "rev-parse", "--abbrev-ref", "origin/HEAD")
+	return strings.TrimSpace(base), err
+}
+
+// emptyTree is the empty tree's id, the baseline of a repository or commit with no parent.
+func emptyTree(ctx context.Context, cwd string) (string, error) {
+	empty, err := proc.RunGit(ctx, cwd, "hash-object", "-t", "tree", os.DevNull)
+	return strings.TrimSpace(empty), err
+}
+
+// scopeBase is the commit s's diff starts from, the baseline a resumed round diffs against; head is HEAD at the start.
+func scopeBase(ctx context.Context, cwd string, s diffScope, head string) (string, error) {
+	ref := s.Ref
+	switch s.Kind {
+	case "commit":
+		if p, err := proc.RunGit(ctx, cwd, "rev-parse", "--verify", "--end-of-options", ref+"^1"); err == nil {
+			return strings.TrimSpace(p), nil
+		}
+		return emptyTree(ctx, cwd)
+	case "pr":
+		var err error
+		if ref, err = prRef(ctx, cwd); err != nil {
+			return "", err
+		}
+	case "base":
+	default:
+		return head, nil
+	}
+	base, err := proc.RunGit(ctx, cwd, "merge-base", "--end-of-options", ref, "HEAD")
+	return strings.TrimSpace(base), err
 }
 
 // uncommittedDiff is `git diff HEAD` plus the untracked files' block.
 func uncommittedDiff(ctx context.Context, cwd string) (string, error) {
-	args := []string{"diff", "HEAD"}
+	ref := "HEAD"
 	if _, herr := proc.RunGit(ctx, cwd, "rev-parse", "--verify", "--quiet", "HEAD"); herr != nil {
 		// No commits yet: diff the working tree against the empty tree, so edits made after `git add` count too.
-		empty, eerr := proc.RunGit(ctx, cwd, "hash-object", "-t", "tree", os.DevNull)
-		if eerr != nil {
+		var eerr error
+		if ref, eerr = emptyTree(ctx, cwd); eerr != nil {
 			return "", eerr
 		}
-		args = []string{"diff", strings.TrimSpace(empty)}
 	}
-	out, err := proc.RunGit(ctx, cwd, args...)
+	return diffSince(ctx, cwd, ref)
+}
+
+// diffSince is `git diff <ref>` (ref to the working tree, tracked edits) plus the untracked files' block.
+func diffSince(ctx context.Context, cwd, ref string) (string, error) {
+	out, err := proc.RunGit(ctx, cwd, "diff", "--end-of-options", ref)
 	if err != nil {
 		return "", err
 	}
@@ -255,9 +293,9 @@ func reviewArgs(agentName string, diff []byte, adversarial, background bool, foc
 	return args, cleanup, nil
 }
 
-// reviewParts reports the parts an oversized diff splits into (one part means the plain single call).
-func reviewParts(diff []byte, adversarial bool, focus, rubric string) []part {
-	promptLen := len(reviewPrompt(adversarial, focus))
+// reviewParts is the parts an oversized diff splits into; extra is other input every part carries (round context).
+func reviewParts(diff []byte, adversarial bool, focus, rubric string, extra int) []part {
+	promptLen := len(reviewPrompt(adversarial, focus)) + extra
 	if fi, err := os.Stat(rubric); rubric != "" && err == nil {
 		promptLen += int(fi.Size())
 	}

@@ -15,14 +15,19 @@ import (
 	"strings"
 	"time"
 
+	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // Hooks never link SQLite: a land appends to the spool; the auditq worker owns the table and publishes verdicts.json.
 
+// defaultAuditCommand is the hand-run audit; only the worker's run of it reuses land-gate package stamps.
+const defaultAuditCommand = "make audit"
+
 // auditCommand is the full audit started on main after a promote; empty skips it (tests).
-var auditCommand = "make audit"
+var auditCommand = defaultAuditCommand
 
 // SwapAuditCommand sets the post-promote audit command ("" skips it) and returns a restore func, for tests.
 func SwapAuditCommand(cmd string) (restore func()) {
@@ -31,8 +36,31 @@ func SwapAuditCommand(cmd string) (restore func()) {
 	return func() { auditCommand = old }
 }
 
-// AuditCommand is the command the worker runs in each audit slot.
-func AuditCommand() string { return auditCommand }
+// AuditCommandIn is the worker's audit command at dir, testing only packages without a fresh land-gate stamp.
+func AuditCommandIn(ctx context.Context, dir string) string {
+	if auditCommand != defaultAuditCommand {
+		return auditCommand
+	}
+	pkgs, err := allGatePackages(ctx, dir)
+	if err != nil || len(pkgs) == 0 {
+		return auditCommand
+	}
+	key, err := verifyinspect.StampKeyer(dir, verifyinspect.GoStampGates) // one tree walk for every package
+	if err != nil {
+		return auditCommand
+	}
+	fresh := func(scope []string) bool { return verifyinspect.FreshPackageStamps(scope, key) }
+	if fresh(pkgs) {
+		note := fmt.Sprintf("audit: tests reused for %d packages (land gate)", len(pkgs))
+		return "echo " + textutil.ShellQuote(note) + " && " + auditCommand + " SKIP_TESTS=1"
+	}
+	stale := slices.DeleteFunc(slices.Clone(pkgs), func(p string) bool { return fresh([]string{p}) })
+	if len(stale) == len(pkgs) {
+		return auditCommand
+	}
+	note := fmt.Sprintf("audit: tests ran for %d packages, reused for %d (land gate)", len(stale), len(pkgs)-len(stale))
+	return "echo " + textutil.ShellQuote(note) + " && " + auditCommand + " TEST_PKGS=" + textutil.ShellQuote(strings.Join(stale, " "))
+}
 
 // AuditStale is how long a queued audit with no run counts as in flight before it is reported hung.
 const AuditStale = time.Hour

@@ -33,13 +33,19 @@ func Scan(in *core.Input) core.Result {
 	if r := suppressVerdict(in); r.Decision != core.Allow {
 		return r
 	}
-	if r := suiteVerdict(in); r.Decision != core.Allow {
-		return r
+	suite := suiteVerdict(in)
+	if suite.Decision != core.Allow {
+		return suite
 	}
+	judged := suiteJudged(in, suite)
+	if judged == nil {
+		return suiteDeny(in, diffForm)
+	}
+	in = judged // the checks below judge the command that will run
 	cmd := dropMessageHeredocs(dropPatchBodies(in.ToolCommand()))
 	d, msg, detail := commandVerdict(in, cmd)
 	if d == core.Allow {
-		return core.Result{}
+		return suite
 	}
 	if d == core.Ask {
 		detail = "ask: " + detail

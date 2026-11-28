@@ -927,15 +927,19 @@ func deadUses(c contract.Contract) []contract.Use {
 // The settle gate gets 60 s (a cold lane gate takes ~25 s); wholeDeadline reserves it inside the ask's own timeout.
 const settleGateTimeout = 60 * time.Second
 
-// gateOf runs the scoped gate over own; nil when none is found, and a green run with unknown changed files is no pass.
+// gateOf is the static gate (build and vet, never tests: those run once at land) of own; nil when nothing is checkable.
 func gateOf(ctx context.Context, dir string, own []string) *worktree.GateRun {
+	scope := gateScope(dir, own)
+	if len(scope) == 0 { // an empty scope would mean the whole module: a leaf never builds ./...
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, settleGateTimeout)
 	defer cancel()
-	g, err := worktree.RunScopedGate(ctx, dir, gateScope(dir, own), false)
+	g, err := worktree.RunStaticGate(ctx, dir, scope)
 	if g.Gate == "" {
 		return nil
 	}
-	if err != nil && g.Exit != nil && *g.Exit == 0 {
+	if err != nil && g.Exit != nil && *g.Exit == 0 { // green with unknown changed files is no pass
 		*g.Exit = 1
 	}
 	return &g

@@ -323,7 +323,7 @@ func scopeGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource
 		// the whole suite is the Makefile gate itself, not a hard-coded go test
 		return gate, gateSource, sc, nil
 	}
-	return scoped, fmt.Sprintf("%s, tests: %d changed + %d direct importers (full suite runs in the post-land audit)",
+	return scoped, fmt.Sprintf("%s, tests: %d changed + %d direct importers (the post-land audit tests the rest)",
 		scopedGateSource, nChanged, len(pkgs)-nChanged), sc, nil
 }
 
@@ -404,6 +404,7 @@ func runGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource s
 	if len(stages) > 1 {
 		fmt.Fprintln(req.Out, "verify: build, then vet and tests")
 	}
+	proof := gateProofBefore(ctx, req, at, gate, gateSource)
 	secs, err := runStages(ctx, at, stages, req.Out, req.Err)
 	rec.gated(secs)
 	for _, t := range []*testTally{tally, errTally} {
@@ -417,6 +418,7 @@ func runGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource s
 		fmt.Fprintf(req.Err, "worktree left on disk at %s for inspection\n", at.Lane)
 		return fmt.Errorf("verify failed, not promoting: %w", err)
 	}
+	proof.write(at.Dir, secs, req.Err)
 	fmt.Fprintf(req.Out, "verify: passed (%s)\n", gateSource)
 	return nil
 }

@@ -52,11 +52,11 @@ func AllOK(cs []TaskCheck) bool {
 	})
 }
 
-// TaskVerifyInput is one task's check: Dir the tree, Base the diff check's base ("" = HEAD), Files its scope.
+// TaskVerifyInput is one task's check: Dir the tree, Base/Gates the diff check's --base/--gates ("" = default).
 type TaskVerifyInput struct {
-	Dir, Base, OutDir string
-	Task              plans.Task
-	Files             []string
+	Dir, Base, OutDir, Gates string
+	Task                     plans.Task
+	Files                    []string
 }
 
 // VerifyTask runs custom checks and one default diff check; Go validation is never duplicated.
@@ -85,6 +85,9 @@ func verifySteps(ctx context.Context, in TaskVerifyInput) []TaskCheck {
 		out = append(out, taskCheckRun(ctx, in, id, "gate", gate))
 	}
 	diff := DefaultVerify(in.Files)
+	if in.Gates != "" {
+		diff = diffCheck("claude-code agents diff --check --gates "+in.Gates, in.Files)
+	}
 	if in.Base != "" {
 		diff += " --base " + in.Base
 	}
@@ -310,12 +313,35 @@ func VerifyCommit(ctx context.Context, top, sha string, tasks []plans.Task) (map
 		return nil, err
 	}
 	defer slot.Release()
+	gates := provenGoGates(ctx, top, sha, files)
 	out := map[string][]TaskCheck{}
 	for _, t := range tasks {
-		out[cmp.Or(t.ID, t.Title)] = VerifyTask(ctx, TaskVerifyInput{Dir: slot.Dir, Base: sha + "^", Task: t, Files: files,
+		id := cmp.Or(t.ID, t.Title)
+		checks := VerifyTask(ctx, TaskVerifyInput{Dir: slot.Dir, Base: sha + "^", Task: t, Files: files, Gates: gates,
 			OutDir: filepath.Join(root, "out-"+own)})
+		if gates != "" {
+			checks = append([]TaskCheck{{Task: id, Cmd: inspect.GoStampGates + " reused (land-gate package stamps)"}}, checks...)
+		}
+		out[id] = checks
 	}
 	return out, nil
+}
+
+// provenGoGates is the diff check's remaining gates when fresh stamps prove every touched package; "" runs all.
+func provenGoGates(ctx context.Context, top, sha string, files []string) string {
+	var scope []string
+	for _, p := range goVerifyPackages(files) {
+		scope = append(scope, "./"+p)
+	}
+	proven := len(scope) > 0 && inspect.FreshPackageStamps(scope, func(s []string) (string, error) {
+		return inspect.ComputeCommitStampKey(ctx, top, sha, s, inspect.GoStampGates)
+	})
+	if !proven {
+		return ""
+	}
+	goGates := strings.Split(inspect.GoStampGates, ",")
+	rest := slices.DeleteFunc(strings.Split(inspect.DefaultStampGates, ","), func(g string) bool { return slices.Contains(goGates, g) })
+	return strings.Join(append(rest, "docs"), ",")
 }
 
 func commitVerifyFiles(ctx context.Context, top, sha string) ([]string, error) {

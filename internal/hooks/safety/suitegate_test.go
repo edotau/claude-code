@@ -33,10 +33,24 @@ var suiteRuns = []string{
 	"claude-code agents diff --check --all",
 }
 
-// agentSuiteRuns are tree-wide Go build/vet and test-running diff checks denied only to subagents.
+// agentSuiteRuns are tree-wide Go build/vet, scoped gate runs and test-running diff checks denied only to subagents.
 var agentSuiteRuns = []string{
-	"go build ./...", "go vet ./...", "rtk go build ./...", "claude-code agents diff --check",
-	"claude-code agents diff --check --path internal/x", "claude-code agents diff --check --gates lint,test --path internal/x",
+	"go build ./...", "go vet ./...", "rtk go build ./...", "claude-code agents diff --check --gates lint,test --path internal/x",
+	"claude-code agents diff --check --gates all --path internal/x", "claude-code worktree gate --run --scope internal/x",
+}
+
+// diffRewrites are an agent's gate-less diff checks: rewritten to carry the lint,complexity gates, not denied.
+var diffRewrites = []struct{ cmd, want string }{
+	{"claude-code agents diff --check", "claude-code agents diff --check --gates lint,complexity"},
+	{"claude-code agents diff --check --path internal/x", "claude-code agents diff --check --path internal/x --gates lint,complexity"},
+	{"cd internal/x && claude-code agents diff --check 2>&1 && echo ok",
+		"cd internal/x && claude-code agents diff --check 2>&1 --gates lint,complexity && echo ok"},
+}
+
+// diffStillDenied are shapes the rewrite declines, so the deny stands: a value-less last flag, `--`, a subshell.
+var diffStillDenied = []string{
+	"claude-code agents diff --check --path", "claude-code agents diff --check -- x", "bash -c 'claude-code agents diff --check'",
+	"claude-code agents diff --check # note", "go test ./... ; claude-code agents diff --check",
 }
 
 // narrowRuns never match: narrowed or non-test runs, and runner words that are only text (point 3 of the plan).
@@ -58,7 +72,7 @@ var narrowRuns = []string{
 	"cargo test name", "cargo test -p crate", "cargo build", "mvn test -Dtest=FooTest", "mvn package", "mvn test -DskipTests", "mvn --log-file test validate", "mvn test -D test=FooTest",
 	"cargo test -pmycrate", "gradle --project-dir test tasks",
 	"gradle test --tests FooTest", "gradle build -x test", "gradle test -x test", "gradle test --exclude-task=test",
-	"claude-code worktree gate --run --scope internal/x", "claude-code worktree land", "claude-code worktree gate",
+	"claude-code worktree land", "claude-code worktree gate",
 	"claude-code worktree gate --run=false", "claude-code worktree land --full-verify=false",
 	"claude-code worktree gate --run --help", "claude-code worktree gate --run --run=false",
 	"make build", "make -n test", "make -ns test", "make --include-dir test build", "make lint",
@@ -100,6 +114,13 @@ func suitePayload(cmd, cwd, agent string) *core.Input {
 	return core.ParseInput(bytes.NewReader(payload))
 }
 
+// piPayload is a dispatched Pi agent's Bash call: its guard path cannot carry an updatedInput.
+func piPayload(cmd, cwd string) *core.Input {
+	doc, _ := json.Marshal(map[string]any{"tool_name": "Bash", "cwd": cwd, "agent_id": "a1", "harness_agent": "pi",
+		"tool_input": map[string]any{"command": cmd}})
+	return core.ParseInput(bytes.NewReader(doc))
+}
+
 // The suite is denied to any agent and in any linked worktree; the main session in the main checkout runs it.
 func TestSuiteVerdict(t *testing.T) {
 	t.Setenv(proc.DispatchIDEnv, "")
@@ -120,6 +141,43 @@ func TestSuiteVerdict(t *testing.T) {
 	r := Scan(suitePayload("go test ./...", mainDir, ""))
 	if r.Decision != core.Block || !strings.Contains(r.Reason, goForm) || strings.Count(r.Reason, "\n") > 1 {
 		t.Errorf("Scan, dispatched agent: got %v %q, want a two-line block naming %q", r.Decision, r.Reason, goForm)
+	}
+	if r := suiteVerdict(suitePayload("claude-code worktree gate --run --scope internal/x", mainDir, "a1")); r.Decision != core.Block || !strings.Contains(r.Reason, diffForm) {
+		t.Errorf("scoped gate, subagent: got %v %q, want block naming %q", r.Decision, r.Reason, diffForm)
+	}
+}
+
+// A Claude agent's gate-less diff check is rewritten; Pi cannot carry it (deny); the main session is untouched.
+func TestSuiteDiffRewrite(t *testing.T) {
+	t.Setenv(proc.DispatchIDEnv, "")
+	mainDir, _ := suiteCheckouts(t)
+	for _, c := range diffRewrites {
+		r := suiteVerdict(suitePayload(c.cmd, mainDir, "a1"))
+		if got, _ := r.UpdatedInput["command"].(string); r.Verdict != core.VerdictRewrite || got != c.want {
+			t.Errorf("agent %q: got %v %q, want rewrite to %q", c.cmd, r.Decision, got, c.want)
+		}
+		if r := suiteVerdict(suitePayload(c.cmd, mainDir, "")); r.Decision != core.Allow || r.UpdatedInput != nil {
+			t.Errorf("main session %q: got %v %v, want untouched allow", c.cmd, r.Decision, r.UpdatedInput)
+		}
+		if r := suiteVerdict(piPayload(c.cmd, mainDir)); r.Decision != core.Block || r.UpdatedInput != nil {
+			t.Errorf("pi %q: got %v %v, want deny with no rewrite", c.cmd, r.Decision, r.UpdatedInput)
+		}
+	}
+	suiteDiffDeniedAndScanned(t, mainDir)
+}
+
+// suiteDiffDeniedAndScanned: declined shapes stay denied; Scan judges the rewritten command, so a footer still blocks.
+func suiteDiffDeniedAndScanned(t *testing.T, mainDir string) {
+	t.Helper()
+	for _, cmd := range diffStillDenied {
+		if r := suiteVerdict(suitePayload(cmd, mainDir, "a1")); r.Decision != core.Block {
+			t.Errorf("agent %q: got %v, want deny", cmd, r.Decision)
+		}
+	}
+	t.Setenv(proc.DispatchIDEnv, "d1")
+	r := Scan(suitePayload("claude-code agents diff --check && git commit -m 'Co-Authored-By: Claude <a@b.c>'", mainDir, ""))
+	if r.Decision != core.Block {
+		t.Errorf("Scan: a rewritten command is still judged by the deny rules, got %v", r.Decision)
 	}
 }
 

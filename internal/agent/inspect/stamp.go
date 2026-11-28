@@ -59,9 +59,17 @@ func (t *stampTree) index() {
 
 // ComputeStampKey hashes contents, not HEAD, index state, timestamps or absolute checkout paths.
 func ComputeStampKey(dir string, pkgs []string, gates string) (string, error) {
-	env, err := effectiveStampEnv(dir)
+	tree, err := stampTreeAt(dir)
 	if err != nil {
 		return "", err
+	}
+	return tree.key(pkgs, gates)
+}
+
+func stampTreeAt(dir string) (stampTree, error) {
+	env, err := effectiveStampEnv(dir)
+	if err != nil {
+		return stampTree{}, err
 	}
 	tree := stampTree{env: env, read: func(p string) ([]byte, error) {
 		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
@@ -88,9 +96,10 @@ func ComputeStampKey(dir string, pkgs []string, gates string) (string, error) {
 		return err
 	})
 	if err != nil {
-		return "", err
+		return stampTree{}, err
 	}
-	return tree.key(pkgs, gates)
+	tree.index()
+	return tree, nil
 }
 
 func stampSkipDir(name string) bool {
@@ -181,7 +190,9 @@ func readStampBlob(r *bufio.Reader) ([]byte, error) {
 }
 
 func (t stampTree) key(pkgs []string, gates string) (string, error) {
-	t.index()
+	if t.byDir == nil {
+		t.index()
+	}
 	mod, err := t.read("go.mod")
 	if err != nil {
 		return "", err
@@ -610,6 +621,56 @@ func WriteStamp(key string, meta StampMeta) error {
 	}
 	pruneStamps(filepath.Dir(p))
 	return nil
+}
+
+// WritePackageStamps records Go proofs only if the checked package contents still match before.
+func WritePackageStamps(dir string, pkgs []string, before string) error {
+	if len(pkgs) == 0 || before == "" {
+		return errors.New("stamp: missing checked packages or key")
+	}
+	groups, keys, err := packageStampKeys(dir, pkgs)
+	if err != nil {
+		return err
+	}
+	if before != keys[0] { // keys[0] is the whole scope's key after validation
+		return errors.New("stamp: files changed during validation")
+	}
+	for i, key := range keys {
+		if err := WriteStamp(key, StampMeta{Passed: true, Gates: GoStampGates, Packages: groups[i]}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// StampKeyer computes keys for any number of scopes of dir from one tree walk.
+func StampKeyer(dir, gates string) (func([]string) (string, error), error) {
+	tree, err := stampTreeAt(dir)
+	if err != nil {
+		return nil, err
+	}
+	return func(scope []string) (string, error) { return tree.key(scope, gates) }, nil
+}
+
+func packageStampKeys(dir string, pkgs []string) ([][]string, []string, error) {
+	groups := [][]string{pkgs}
+	if len(pkgs) > 1 {
+		for _, p := range pkgs {
+			groups = append(groups, []string{p})
+		}
+	}
+	tree, err := stampTreeAt(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	keys := make([]string, len(groups))
+	for i, scope := range groups {
+		keys[i], err = tree.key(scope, GoStampGates)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return groups, keys, nil
 }
 
 func HasFreshStamp(key string, maxAge time.Duration) (StampMeta, bool) {

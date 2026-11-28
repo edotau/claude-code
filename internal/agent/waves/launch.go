@@ -253,7 +253,7 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 	report := filepath.Join(options.ReportsDir, dateFirst(id, options.Day)+".md")
 	verify := spec.Verify
 	if verify == "" {
-		verify = DefaultVerify(spec.Owns)
+		verify = StaticVerify(spec.Owns)
 	}
 	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Owned: spec.Owns, Verify: verify, Report: report})
 	if err != nil {
@@ -343,10 +343,17 @@ func launchCheckEnvelope(envelope Envelope) error {
 	return nil
 }
 
-// DefaultVerify is the diff check over the owned paths.
-func DefaultVerify(owns []string) string {
+// DefaultVerify is the full diff check over the owned paths, tests included: the top-level commit and tick verify.
+func DefaultVerify(owns []string) string { return diffCheck("claude-code agents diff --check", owns) }
+
+// StaticVerify is the per-leaf check: build, lint and complexity of the owned paths, no tests (they run once at land).
+func StaticVerify(owns []string) string {
+	return diffCheck("claude-code agents diff --check --gates build,lint,complexity", owns)
+}
+
+func diffCheck(base string, owns []string) string {
 	var cmd strings.Builder
-	cmd.WriteString("claude-code agents diff --check")
+	cmd.WriteString(base)
 	for _, path := range owns {
 		textutil.WriteStrings(&cmd, " --path '", strings.ReplaceAll(path, "'", "'\"'\"'"), "'")
 	}

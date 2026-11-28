@@ -515,7 +515,7 @@ func (w *worker) runIn(parent context.Context, dir, repo string, items []worktre
 	defer logFile.Close()
 	ctx, cancel := context.WithTimeout(parent, auditTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", worktree.AuditCommand())
+	cmd := exec.CommandContext(ctx, "bash", "-c", worktree.AuditCommandIn(ctx, dir))
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, logFile, logFile
 	cmd.WaitDelay = auditGrace + proc.ExecWaitDelay // the tree sweep finishes before Run returns
 	// -trimpath, one inherited GOCACHE: a fresh tree per run still hits the test cache (fast-land 6.1)
