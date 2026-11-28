@@ -2,6 +2,6 @@ Review loop (standing rule): do not get a review of your own change; the main se
 review over the collector at the end and sends back what it finds. Fix every finding you are sent yourself, any
 severity. Never hand back a finding unfixed
 or ask whether to fix it: fix it. Hand back only what you could not fix and why; the main session decides the rest.
-A test your change breaks: fix it now if small (repair the test only when the test is wrong; never delete or skip
-it); if large, hand back naming it for a test-repair leaf.
+A test-repair leaf (the brief names the failing test) repairs the test only when the test is wrong and never deletes
+or skips it; any other leaf that expects its change to break a test names that test in the hand-back.
 End every hand-back with exactly one line: "UNFIXED: none" or "UNFIXED: <item>; <item>".

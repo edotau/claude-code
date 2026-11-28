@@ -114,8 +114,9 @@ step (`claude-code worktree land <collector>`) once for the entire wave, never p
 When a test fails, it is guilty until its expectation traces to the spec, the request or observed behaviour; say
 which. A repair leaf owns only the named test files; the brief gives the failures and the intended behaviour.
 
-1. Use the captured failures; a repair leaf reruns only the test it repairs, by exact name. Re-run a red seen under
-   parallel load alone before calling it a regression. Suite scope: Several worktrees: collapse, then test once.
+1. Use the captured failures; a repair leaf edits the test and runs none; the main session runs it by exact name.
+   Re-run a red seen under parallel load alone before calling it a regression. Suite scope: Several worktrees:
+   collapse, then test once.
 2. Classify each failure with evidence: **test wrong** (the contract changed on purpose: update the expectation, keep
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).

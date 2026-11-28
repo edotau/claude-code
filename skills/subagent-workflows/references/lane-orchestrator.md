@@ -84,7 +84,7 @@ Everything converges in the worktree before it merges onto the source branch; th
   units changing the same code as a branch conflict, keeping both intents; give it every brief, not only the diffs.
 - **Never commit a unit file.** It breaks the one-test-file-per-source rule (`rules/harness/go.md`); the gate catches
   one left behind.
-- A test leaf proves teeth on a scratch copy (`go test -overlay`), never by editing source an editor leaf owns.
+- A repair leaf edits only the test file; it never edits source an editor leaf owns and runs no test.
 
 ## Test scenarios
 

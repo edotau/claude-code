@@ -50,13 +50,14 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
 4. **Simplify & Review loop (collector):** run `Skill(simplify)` and the review loop (R28) on the merged diff
    before running package or repo test suites, so review fixes do not re-trigger test runs.
 5. **Scoped & final test gate:** run once at the final step (`claude-code agents diff --check --batch` or `worktree
-   land <collector>`). The full suite runs once at landing (`testing-guidelines.md` → Several worktrees).
+   land <collector>`). The full suite runs once at landing (`testing-guidelines.md` → Several worktrees). Cut test
+   runtime without parallel tests or changed assertions; aim <20s per package solo.
 
 `rtk make lint` and `agents diff --check` only check. A leaf checks all its owned files in one static call (`--gates
-lint,complexity`), then fixes them (or uses `claude-code agents fix --path <files>`). Unflagged `agents diff --check`
+lint,complexity`), then fixes them with `claude-code agents fix --path <files>`. Unflagged `agents diff --check`
 runs `go build ./...` and package tests, so reserve it for the collector/final sign-off.
-`rtk make format` fixes; `rtk make install` builds the current tree. Leaves may run them. `rtk make audit` runs the
-test suite, so it is the main session's (`safety-scan` denies it to agents).
+`rtk make format`, `rtk make audit` and `rtk make install` are the main session's; `audit` runs the test suite
+(`safety-scan` denies it to agents).
 Automatic audits run after land on the lane's rebased HEAD plus landed diff, and at session end on main.
 
 Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass. Only main may
@@ -85,5 +86,5 @@ briefs; review-only tasks report findings.
 **Broken tests (R29):** repair a wrong test immediately if small, else use a test-repair leaf
 (`skills/subagent-workflows/SKILL.md`); send real regressions to the implementer/code-fix leaf.
 Main triages collector failures: fix minor causes itself; send real defects with output to the lane/new leaf.
-Leaves run only the repaired test by exact name; main then reruns every package touched by repairs/failing lanes.
+A repair leaf edits the test and runs none; main runs it, then reruns every package touched by repairs/failing lanes.
 Never delete or skip tests; queue repairs under heavy concurrent load.

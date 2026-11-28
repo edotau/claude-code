@@ -72,7 +72,7 @@ A live session (`ask --live`, `agents send <id>`) and `--host`:
 | --- | --- |
 | Design/plan | `Plan` agent (`agents/Plan.md`); trivial/single-file work skips the plan, say so and implement directly |
 | Review | `evaluate-code` skill — verdict `SHIP \| FIX REQUIRED \| BLOCK` |
-| Gate chain (format → lint → test → security) | `skills/problem-solving/references/verify.md`; the full suite is the main thread's, once, with the owner's approval (`rules/standards/quality.md`) |
+| Gate chain (format → lint → test → security) | `skills/problem-solving/references/verify.md`; the full suite is the main thread's, once, at landing (`rules/standards/quality.md`) |
 | A task wholly another agent's | the main session's direct ask, carried except Pi (see **Work here or dispatch** below); a named agent is binding, size is the manager's call |
 
 **Search before you build** — before a new utility/abstraction or dependency, look for an existing library, MCP
@@ -172,8 +172,8 @@ Verdicts.
 - **Spawn subagents** or edit outside your assigned files; a Workflow only when the brief names it, headless.
 - **Mark done on a red verification**, or redesign the manager's approach — flag a genuine blocker.
 - **Write memory files** — propose durable facts in the report.
-- **Run the full gate loop or full build + suite + security scan** — the main thread's, once, with the owner's
-  approval (`skills/problem-solving/references/verify.md`).
+- **Run the full gate loop or full build + suite + security scan** — the main thread's, once, at landing
+  (`skills/problem-solving/references/verify.md`).
 - **Write or run tests or benchmarks** — test cases are proposals in the report.
 - **Can't assess codebase** → escalate to the human with what you need.
 - **Contradictory requirements** → flag the conflict, propose a resolution.

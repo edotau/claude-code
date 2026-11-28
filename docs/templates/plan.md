@@ -146,6 +146,5 @@ point if a session, agent or worktree is lost. Mark an item **you** when only th
 - [ ] Phase 2.1 — <name> — leaf: <subagent_type>, Agent: <agent> — owns: <files>
 - [ ] Live check on the real surface
 - [ ] Basic tests that the feature works (a couple of seconds to run at most; more cases: proposals)
-- [ ] Review — `claude-code codex review --adversarial --base <branch>`
-- [ ] Fix review findings — `/code-review high --max-findings all --fix "<every finding>"` to the R28 bar
+- [ ] Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar
 - [ ] Full suite once

@@ -10,7 +10,7 @@ Task:
 ## Leaf rules
 
 - Never revert a change you did not make; no `git commit`, `stash`, `checkout`, `reset` or `restore`.
-- Working in a lane (`~/worktrees/<repo>/<name>`): once verify and review pass, commit your owned files there with
+- Working in a lane (`~/worktrees/<repo>/<name>`): once verify passes, commit your owned files there with
   `claude-code worktree commit --task <id> -m <msg> <files>` before handing back; `lane-land` then lands it.
 {{template "no-sleep"}}- Always end with SubagentHandback when the host offers it, on every brief, audits included.
 - Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend

@@ -24,8 +24,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   `errUnserved`; retry policy remains prose.
 - **R9 Memory recall:** every brief carries recall. Enforced by `dispatch-effort` and ask's `startRecall`.
 - **R10 File-blocked:** when 2+ tasks wait on one file, propose a lane; `rules/harness/workflow-tree.md`.
-- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, install/fmt/build/bootstrap
-  and fixing `lint-<kind>` in the harness tree.
+- **R11 make:** leaf targets/checks follow `quality.md`: lint, scoped diff checks, `agents fix --path` on owned files
+  and fixing `lint-<kind>` in the harness tree; `make format`, `audit` and `install` are the main session's.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
   flow for 15m is stopped as idle. An end on either limit is reported with what it left (record, lane, files, stop
   point), never taken over by rule (R34); split tasks rather than extend. Past Bash's 10m cap use `--background` and
@@ -37,9 +37,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   redaction and `secrets-out`/`secrets-end`.
 - **R15 Plan tests:** default to basic feature tests (seconds); defer long tests to dream. Enforced in templates and
   dream Phase 5c.
-- **R16 Test time:** reduce runtime without parallel tests or changed assertions. Leaves run only `--gates
-  lint,complexity` (compile and syntax checks, no test of any shape); package/suite tests run once at the final
-  landing step after the review loop finishes. Aim <20s/pkg solo.
+- **R16 Test time:** leaves run no test; tests run once at the final step (`quality.md` → Verification Order).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfiltration reviews go to Gemini first. GPT briefs ask about
   robustness and data loss, not attacks, to avoid vendor-filter refusals.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
@@ -53,10 +51,11 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
   loaded benchmarks. Enforced in part by post-commit bench and doctor; hook changes affect cost only (R27).
 - **R23 Continuous ship:** lanes land on the local working branch without a full build or audit; tests run once,
-  at the head (owner, 2026-11-28). A push to origin needs a green full build and `make audit` first, then Mac
-  install/live check; WSL follows R19. Landed code may be imperfect: sessions tell each other over `agents msg` what
-  broke, agree who takes the fix and keep moving; this is coordination, not a gate. Added restrictions wait for
-  approval (`CLAUDE.md`, `rules/harness/workflow-tree.md`).
+  at the head (owner, 2026-11-28); a finished lane lands uncommitted or queues for main (`lane-land`). A push to
+  origin needs a green full build and `make audit` first, then Mac install/live check; WSL follows R19. Landed
+  code may be imperfect: sessions tell each other over `agents msg` what broke, agree who takes the fix and keep
+  moving; this is coordination, not a gate. Added restrictions wait for approval (`CLAUDE.md`,
+  `rules/harness/workflow-tree.md`).
 - **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`
   (exclude Codex on Databricks); judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or
@@ -66,17 +65,12 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
   Seek what more can safely be allowed; tightening needs the owner's explicit request.
-- **R28 Review loop:** collect finished lanes without lane reviews; run `claude-code review loop` (1 round, other
-  model family, no author self-report) on the merged diff before the final test gate. Merge only with no CRITICAL/HIGH,
-  every MEDIUM fixed and at most 4 LOW open; never park findings. Enforced by `claude-code review loop` and the round
-  ledger; `quality.md` → Completion.
-- **R29 Broken tests:** main checks whether implementation meets the task, fixes minor test drift directly, and sends
-  real defects to the author/repair leaf (exact test name, then main reruns touched packages). Never delete or skip
-  tests; `quality.md` → Completion.
+- **R28 Review loop:** `claude-code review loop` (default 1 round, other model family) on the merged diff; land bar in
+  `quality.md` → Completion. Enforced by the round ledger.
+- **R29 Broken tests:** repair, never delete or skip; `quality.md` → Completion.
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies
   (`agent.md` → Dispatch behavior).
-- **R31 Land on completion:** finished lanes land locally uncommitted or queue for main. Enforced by `lane-land`;
-  `rules/harness/workflow-tree.md` → Worktrees.
+- **R31 Land on completion:** see R23. Enforced by `lane-land`.
 - **R33 Peer coordination:** message holders of needed files/plans/areas immediately (`ListAgents`, `SendMessage`),
   record holdings/landing times in the plan, work free areas, and re-check after their estimate. Never idle on peers
   or edit files they hold.
