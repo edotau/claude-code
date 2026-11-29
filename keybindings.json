@@ -38,7 +38,7 @@
         "meta+t": "chat:thinkingToggle",
         "meta+w": "chat:workflowKeywordToggle",
         "enter": "chat:submit",
-        "ctrl+x enter": "chat:queueSubmit",
+        "ctrl+x enter": "chat:submit",
         "ctrl+x ctrl+s": "chat:sendNow",
         "ctrl+enter": "chat:queueSubmit",
         "ctrl+j": "chat:newline",

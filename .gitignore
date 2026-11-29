@@ -114,3 +114,5 @@ dev-mods/
 
 # local, unversioned: the Jev trainer and its tool installer
 /scripts/jev/
+# local, unversioned: share the Magnitude model on the LAN
+/scripts/magnitude/

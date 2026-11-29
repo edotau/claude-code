@@ -193,6 +193,7 @@
   "prefersReducedMotion": true,
   "skipDangerousModePermissionPrompt": false,
   "tui": "fullscreen",
+  "advisorModel": "fable",
   "theme": "auto",
   "awaySummaryEnabled": false,
   "autoScrollEnabled": true,
