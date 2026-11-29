@@ -5,8 +5,8 @@ paths:
 # Workflow and Worktrees
 
 One process from request to commit: the pipeline says which phases a task runs, Worktrees says which tree each phase
-works in and how lanes are collected and landed, LAST-MILE and the git rules cover the commit, and the last section
-protects the shared checkout.
+works in and how lanes are collected and landed, LAST-MILE (the steps before a commit) and the git rules cover the
+commit, and the last section protects the shared checkout.
 
 ## Workflow
 
@@ -27,7 +27,7 @@ Terms used below:
   Agent type is `claude`.
 - `Phase W.k` in a plan is a task id, wave W and work item k; it is not a pipeline phase, so plan task `Phase 2.1`
   has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
-  `excluded` is the commit report's list of unrelated staged entries left untouched.
+  `excluded` is the commit report's list of changes you did not make, staged or not, left untouched.
 - The Databricks arm (R20) is the default route of a dispatched leaf: one of the configured Databricks workspace
   profiles, a different one per dispatch in turn. It is chosen per dispatch and is not a session state; a leaf whose
   brief or overlay names a route uses that route.
@@ -71,9 +71,9 @@ parallel.
 | 3. Research (only when the change adds a new utility, dependency or abstraction; runs beside Phase 4, and its findings join the plan before approval) | `gh search`, `skills/web-explorer/SKILL.md`, or a carried `gemini` ask | Prior art + library refs | ≥1 reference, or "nothing found" |
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
-| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
+| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes (that ask was answered before the first change) | Completed sub-tasks | Each leaf has handed back |
 | 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
-| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on collector | Simplified, review-clean diff | No CRITICAL or HIGH, every MEDIUM fixed, at most 4 LOW open |
+| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on the collector, or on the working-tree diff when no worktree was used | Simplified, review-clean diff | No CRITICAL or HIGH, every MEDIUM fixed, at most 4 LOW open |
 | 9. Test & Land | `claude-code worktree land <collector>` (its scoped gate: changed and importing packages, in the collector); with no worktree, run that gate on the live checkout with `claude-code agents diff --check` | Tested, landed diff, uncommitted | Final test gate green |
 | 10. Commit | Main session, only when authorized: LAST-MILE below; then `worktree clean` | Commit on the local branch; a push only per `CLAUDE.md` hard rule 5 | Nothing of this task left uncommitted; others' files stay, listed under `excluded` |
 
@@ -93,10 +93,9 @@ parallel.
   `codex` ask for HIGH+: `skills/evaluate-code/references/task-review.md` → Plan review.
 - **5 Refine**: one brief per sub-task with the fields in `skills/subagent-workflows/references/prompts.md` →
   Handoff contract details.
-- **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's
-  `Phase W.k` waves run with `claude-code agents ask --waves <plan>` (the verb makes no commit of its own; lane commits
-  follow Worktrees below;
-  `skills/subagent-workflows/references/agent-verbs.md`).
+- **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's task ids
+  (`Phase W.k`, Terms above) run in waves with `claude-code agents ask --waves <plan>` (the verb makes no commit of its
+  own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Collect and 9 Land**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running on merged work; a leaf at its turn limit reports partial work without committing.
 - **8 Verify & Review**: loop and caps `skills/problem-solving/references/verify.md`. Run `Skill(simplify)` and the
@@ -121,7 +120,8 @@ including in `lanes` mode. Command flags, seeding and recovery: `skills/using-gi
 - **Topology:** when lanes are in use, `n` is the number of subagents writing in parallel. `n = 1` creates one collector
   (`claude-code worktree create <name>` from the working branch), which is also the one lane, so there is nothing to
   collapse;
-  `n > 1` creates one collector plus one lane per parallel subagent from the collector's head, never from `main`.
+  `n > 1` creates one collector the same way plus one lane per parallel subagent from the collector's head. The
+  collector always starts from the working branch and a lane from the collector, never from `main`.
 - **Lane hand-back:** each subagent edits only its owned files and runs only static/compile checks
   (`rules/standards/testing-guidelines.md`) — no test of any shape, never repo-wide `go build ./...` or package test
   suites. When commits are authorized, Claude-type leaves commit their named files in-lane (`worktree commit --task <id>
@@ -172,9 +172,10 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 Never `git stash` in any worktree: the stash list is shared. In `~/.claude` (the harness repository itself, one checkout
 shared by every session), never stash, checkout, switch, reset, restore, `git clean`, rebase or amend a commit. Never
 amend, rebase or reset commits in a shared checkout; rewrite history only in your own linked worktree, and only commits
-that are not yet landed or pushed. Never reset or rebase `main`. Creating a branch with `git branch <name>` (without
-switching to it), unstaging a named file (`git restore --staged <file>`, which changes only the index, never the working
-tree) and dry runs are fine. Coordination: `skills/using-git-worktrees/references/shared-checkout.md`.
+that are not yet landed or pushed. `main` is never reset, rebased or otherwise rewritten, in any checkout. Creating a
+branch with `git branch <name>` (without switching to it), unstaging a named file (`git restore --staged <file>`, which
+changes only the index, never the working tree) and dry runs are fine. Coordination:
+`skills/using-git-worktrees/references/shared-checkout.md`.
 
 **A change you did not make is the owner's.** An edit, new file or deletion you did not make in this task belongs to the
 owner or a peer: never revert, overwrite, reformat or "clean up" it, even when it fails a gate. Build on it and report
