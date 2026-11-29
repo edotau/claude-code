@@ -18,6 +18,9 @@ func ProxyTeams() []byte { return read("proxy/teams.json") }
 // ShellGuards is the shell guard vocabulary source.
 func ShellGuards() []byte { return read("shell/guards.json") }
 
+// GateRules is safety-scan's typed rule list.
+func GateRules() []byte { return read("shell/gate-rules.json") }
+
 // AgentDefaults is the built-in external agent configuration.
 func AgentDefaults() []byte { return read("agentconfig/agents.json") }
 

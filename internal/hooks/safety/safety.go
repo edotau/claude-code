@@ -208,13 +208,13 @@ func scan(in *core.Input) core.Result {
 	}
 	judged := suiteJudged(in, suite)
 	if judged == nil {
-		return suiteDeny(diffForm, "test")
+		return suiteDeny(diffForm, "test", !isMainSession(in))
 	}
 	in = judged // the checks below judge the command that will run
 	cmd := dropMessageHeredocs(dropPatchBodies(in.ToolCommand()))
 	d, msg, detail := commandVerdict(in, cmd)
 	if d == core.Allow {
-		return suite
+		return advised(in, cmd, suite)
 	}
 	if d == core.Ask {
 		detail = "ask: " + detail

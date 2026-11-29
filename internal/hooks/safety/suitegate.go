@@ -92,13 +92,20 @@ func suiteDenyOrRewrite(in *core.Input, cmd, form, kind string, agent bool) core
 			return res
 		}
 	}
-	return suiteDeny(form, kind)
+	return suiteDeny(form, kind, agent)
 }
 
-// suiteDeny is the block naming the refused kind (build, vet or test) and the allowed form; Scan logs it.
-func suiteDeny(form, kind string) core.Result {
+// suiteDeny is the block naming the refused kind and the allowed form (lintVerb for an agent's test); Scan logs it.
+func suiteDeny(form, kind string, agent bool) core.Result {
+	next := "Run only the tests of the files you touch, by name: "
+	if agent {
+		next = "Leaves run no test; check only the files you changed: "
+		if kind == "test" && form != diffForm {
+			form = lintVerb + " <files you changed>"
+		}
+	}
 	return core.Result{Decision: core.Block, Floor: true, Rule: "whole-suite test",
-		Reason: "whole-suite " + kind + " run denied: " + suiteWhy + ".\nRun only the tests of the files you touch, by name: " + form}
+		Reason: "whole-suite " + kind + " run denied: " + suiteWhy + ".\n" + next + form}
 }
 
 // suiteJudged is in carrying the command a suite rewrite will run (in itself without one); nil when it cannot be built.
@@ -235,7 +242,7 @@ func leafTestVerdict(in *core.Input, cmd, view string, agent bool) (core.Result,
 		return leafTestDeny(lintVerb + " <files you changed>"), true
 	}
 	if form, kind := suiteText(after, in.CWD, true, false, suiteMaxNest); form != "" {
-		return suiteDeny(form, kind), true // another segment is still a denied build, vet or gate run
+		return suiteDeny(form, kind, true), true // another segment is still a denied build, vet or gate run
 	}
 	return leafTestRewrite(in, cmd, next, dirs), true
 }

@@ -3,6 +3,7 @@ package safety
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,6 +103,48 @@ func TestDropInertHeredocsKeepsBodyWhenPathedShellRunsFile(t *testing.T) {
 	if got := dropInertHeredocs(cmd); !strings.Contains(got, "curl") {
 		t.Errorf("body dropped though /bin/bash runs the file: %q", got)
 	}
+}
+
+// TestGateRulesKeepVerdicts: every TestSafety case keeps its decision, reason and rule with the gate rules loaded.
+func TestGateRulesKeepVerdicts(t *testing.T) {
+	t.Run("tier tables", func(t *testing.T) {
+		hosttest.TierHarness(t)
+		keepVerdicts(t, slices.Concat(applyPatchCases(), falsePositiveCases(), dataOnlyCases(), shellFeedCases(),
+			executedHeredocCases()))
+	})
+	t.Run("mention tables", func(t *testing.T) {
+		tempConfig(t)
+		cases := []safetyTierCase{{"git add -A && sudo ls", core.Block}, {"sed -i s/a/b/ /src-outside-temp/x.go; sudo ls", core.Block},
+			{"git add .", core.Allow}, {"perl -pi -e s/a/b/ /src-outside-temp/x.go", core.Allow}}
+		for _, cmd := range slices.Concat(inertMentions, removedRulesAllow) {
+			cases = append(cases, safetyTierCase{cmd, core.Allow})
+		}
+		for _, c := range stillCaught {
+			cases = append(cases, safetyTierCase{c.cmd, c.want})
+		}
+		keepVerdicts(t, cases)
+	})
+}
+
+// keepVerdicts judges each case with the embedded list, then without it; only an allow's context may differ.
+func keepVerdicts(t *testing.T, cases []safetyTierCase) {
+	t.Helper()
+	with := make([]core.Result, len(cases))
+	for i, c := range cases {
+		in := core.ParseInput(hosttest.BashPayload(c.cmd))
+		if with[i] = Scan(in); with[i].Decision != c.want || Verdict(in) != c.want {
+			t.Errorf("%q: Scan %v Verdict %v, want %v", c.cmd, with[i].Decision, Verdict(in), c.want)
+		}
+	}
+	activeGateRules = func() []GateRule { return nil }
+	t.Cleanup(func() { activeGateRules = gateRules })
+	for i, c := range cases {
+		w, wo := with[i], Scan(core.ParseInput(hosttest.BashPayload(c.cmd)))
+		if w.Decision != wo.Decision || w.Reason != wo.Reason || w.Rule != wo.Rule || w.Decision != core.Allow && w.Context != wo.Context {
+			t.Errorf("%q: the gate rules changed the result: %+v, without them %+v", c.cmd, w, wo)
+		}
+	}
+	activeGateRules = gateRules
 }
 
 func TestDropDataHeredocsKeepsLinesAfterHereStringAndProcessSubstitution(t *testing.T) {

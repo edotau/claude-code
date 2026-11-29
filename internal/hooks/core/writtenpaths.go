@@ -212,6 +212,18 @@ func redirectTargets(toks []string) []string {
 	return out
 }
 
+// InPlaceFiles are the files an in-place editor command (sed -i, perl -i) rewrites; nil for any other command.
+func InPlaceFiles(toks []string) []string {
+	if len(toks) < 2 {
+		return nil
+	}
+	letters, ok := writerScriptFlags()[filepath.Base(toks[0])]
+	if !ok {
+		return nil
+	}
+	return inPlaceFiles(toks[1:], strings.Join(letters, ""))
+}
+
 // commandTargets are the files the command word itself writes: sed -i, perl -i, tee, cp, mv, install.
 func commandTargets(toks []string) []string {
 	if len(toks) < 2 {
@@ -219,8 +231,8 @@ func commandTargets(toks []string) []string {
 	}
 	args := toks[1:]
 	name := filepath.Base(toks[0])
-	if letters, ok := writerScriptFlags()[name]; ok {
-		return inPlaceFiles(args, strings.Join(letters, ""))
+	if _, ok := writerScriptFlags()[name]; ok {
+		return InPlaceFiles(toks)
 	}
 	switch {
 	case writerOperandCommands()[name]:

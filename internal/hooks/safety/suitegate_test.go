@@ -139,6 +139,7 @@ func TestSuiteVerdict(t *testing.T) {
 	if r := suiteVerdict(suitePayload("go test ./...", mainDir, "")); r.Reason != "" {
 		t.Errorf("allowed run carries a reason %q", r.Reason)
 	}
+	suiteDenyNamesNext(t, mainDir, linked)
 	t.Setenv(proc.DispatchIDEnv, "d1")
 	r := Scan(suitePayload("go test ./...", mainDir, ""))
 	if !leafStopped(r) || r.Decision == core.Block && !strings.Contains(r.Reason, lintVerb) {
@@ -146,6 +147,18 @@ func TestSuiteVerdict(t *testing.T) {
 	}
 	if r := suiteVerdict(suitePayload("claude-code worktree gate --run --scope internal/x", mainDir, "a1")); r.Decision != core.Block || !strings.Contains(r.Reason, diffForm) {
 		t.Errorf("scoped gate, subagent: got %v %q, want block naming %q", r.Decision, r.Reason, diffForm)
+	}
+}
+
+// suiteDenyNamesNext: a leaf is told it runs no test (lintVerb instead); the main session in a lane runs named tests.
+func suiteDenyNamesNext(t *testing.T, mainDir, linked string) {
+	t.Helper()
+	if r := suiteVerdict(suitePayload("make test", mainDir, "a1")); r.Decision != core.Block ||
+		!strings.Contains(r.Reason, "Leaves run no test") || !strings.Contains(r.Reason, lintVerb) || strings.Contains(r.Reason, goForm) {
+		t.Errorf("make test, subagent: got %v %q, want a block saying leaves run no test, naming %q", r.Decision, r.Reason, lintVerb)
+	}
+	if r := suiteVerdict(suitePayload("go test ./...", linked, "")); r.Decision != core.Block || !strings.Contains(r.Reason, goForm) {
+		t.Errorf("main session, linked worktree: got %v %q, want a block naming %q", r.Decision, r.Reason, goForm)
 	}
 }
 

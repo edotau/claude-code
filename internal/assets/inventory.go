@@ -35,6 +35,7 @@ var inventory = []struct {
 	{"router/jev-tier.json", "json", "JevTier", JevTier},
 	{"proxy/teams.json", "json", "ProxyTeams", ProxyTeams},
 	{"shell/guards.json", "json", "ShellGuards", ShellGuards},
+	{"shell/gate-rules.json", "json", "GateRules", GateRules},
 	{"agentconfig/agents.json", "json", "AgentDefaults", AgentDefaults},
 	{"agentconfig/overlay.schema.json", "json", "OverlaySchemaSnapshot", OverlaySchemaSnapshot},
 	{"agentconfig/template/opencode.json", "json", "OpencodeConfigTemplate", OpencodeConfigTemplate},
