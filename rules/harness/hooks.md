@@ -141,8 +141,8 @@ Commands are matched as invocations, not as data text. Blocks name the allowed r
 - **dispatch-failure / dispatch-workflow / dispatch-stop — failure/post/stop:** retire slots, attach finished receipts
   or note running/missing external dispatches; never hold a leaf stop.
 - **dispatch-handback — SubagentHandback PreToolUse:** wait at most 13s, attach finished receipts or a running note;
-  never refuse or impose Bash poll limits. Named plan tasks get their allowlisted verify/scoped owned-file gate
-  within the budget, with results attached.
+  never impose Bash poll limits; refuses (twice, then delivers `BLOCKED:`) a relay hand-back whose asked agent never
+  ran. Named plan tasks get their allowlisted verify/scoped owned-file gate within the budget, with results attached.
 - **docs-plan — one module on PostToolUse `Write|Edit|ExitPlanMode|Bash` (Bash async) and Stop**, by the tool it gets:
   Write/Edit mirrors to a dated repo-tagged file from first write (slug from Suggested slug or H1, shared lock);
   ExitPlanMode files the approved text, adds a missing checklist, verifies and removes the draft; Bash ticks commits per

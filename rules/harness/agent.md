@@ -203,7 +203,9 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
   gemini, opencode, coworker), which run their baked Databricks overlay, wait and check. Vendor verbs and
   `runner:own` keep vendor logins. Unnamed Claude code leaves run Pi first; typed Claude on Databricks uses the pi
   runner unless `runner:own`. Owner contracts: `skills/subagent-workflows/SKILL.md` → Owner layer; Databricks arm:
-  R20. `dispatch-effort` corrects a missing or wrong model prefix, never denies it. Auto host/profile:
+  R20. A relay whose hand-back shows its asked agent never ran (`RELAY: status=self`) is blocked twice with a
+  re-run-the-ask reason, then delivered as `BLOCKED: asked agent <x> did not run`, never as the asked agent's work.
+  `dispatch-effort` corrects a missing or wrong model prefix, never denies it. Auto host/profile:
   `rules/harness/network.md`.
 
 ## Messages

@@ -40,8 +40,34 @@ func receiptFix(in *core.Input, lr *leafRead) core.Result {
 		return missingIDReceipt(in, lr, st)
 	}
 	run := relaySelf(in)
+	if in.ToolName == "SubagentHandback" { // a stop only notes; the hand-back is where the relay's own work is refused
+		return relayNotRun(in, lr, st, run)
+	}
 	note := fmt.Sprintf("NOTE: ran on the relay model (%s), not %s.", cmp.Or(run.model, "the leaf's own model"), st)
 	return attach(in, relayLine(in, relaySelfRan, run)+"\n"+note, jobOut{})
+}
+
+// relayBlockMark tags the deny reason so noteHandback can count this leaf's refused hand-backs from its transcript.
+const (
+	relayBlockMark = "RELAY-BLOCK:"
+	relayBlockMax  = 2
+)
+
+// relayNotRun blocks a hand-back whose asked agent never ran; after relayBlockMax blocks it delivers a typed failure.
+func relayNotRun(in *core.Input, lr *leafRead, st string, run relayRun) core.Result {
+	if len(lr.scan.blocked) < relayBlockMax {
+		return core.Result{Decision: core.Block, Rule: "relay-not-run", Verdict: core.VerdictBlock, Reason: fmt.Sprintf(
+			"%s asked agent %s has not run: run the baked `claude-code agents ask` line from your agent definition now "+
+				"(the one ask with its overlay and the brief file) and hand back that result, not your own work (attempt %d of %d).",
+			relayBlockMark, st, len(lr.scan.blocked)+1, relayBlockMax)}
+	}
+	res := attach(in, relayLine(in, relaySelfRan, run), jobOut{})
+	res = prependNote(in, res, fmt.Sprintf("BLOCKED: asked agent %s did not run; the relay model's text below is unverified", st))
+	if msg, ok := res.UpdatedInput["message"].(string); ok {
+		res.UpdatedInput["message"] = labelUnverified(msg)
+	}
+	res.Rule, res.Verdict = "relay-not-run", core.VerdictRefused
+	return res
 }
 
 func dispatchReceipts(in *core.Input, lr *leafRead, recs []agent.Record, how string) core.Result {

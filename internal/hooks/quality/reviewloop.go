@@ -217,6 +217,7 @@ const turnTailBytes = 512 << 10
 type turnBlock struct {
 	Type, Text, Name, ID string
 	ToolUseID            string `json:"tool_use_id"`
+	IsError              bool   `json:"is_error"`
 	Input                json.RawMessage
 }
 

@@ -45,6 +45,21 @@ func TestLaneLandLeafReportReadsHandback(t *testing.T) {
 	}
 }
 
+// A hand-back the hook denied (is_error result) is not the lane's report.
+func TestLaneLandLeafReportSkipsDeniedHandback(t *testing.T) {
+	tr := filepath.Join(t.TempDir(), "agent-a.jsonl")
+	lines := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"SubagentHandback",` +
+		`"input":{"message":"claimed\nUNFIXED: none"}}]}}` + "\n" +
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"denied"}]}}` + "\n" +
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"still working\nUNFIXED: left"}]}}` + "\n"
+	if err := os.WriteFile(tr, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := leafReport(tr); strings.Contains(got, "claimed") {
+		t.Fatalf("leafReport = %q, read a denied hand-back", got)
+	}
+}
+
 func TestLaneLandTranscriptStampMovesWhenLeafRunsAgain(t *testing.T) {
 	tr := filepath.Join(t.TempDir(), "agent-a.jsonl")
 	if err := os.WriteFile(tr, []byte("a\n"), 0o600); err != nil {

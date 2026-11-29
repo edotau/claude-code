@@ -531,8 +531,8 @@ func TestHandbackGatesRanOn(t *testing.T) {
 	payload := `{"hook_event_name":"PreToolUse","tool_name":"SubagentHandback","agent_id":"a1","transcript_path":"` + parent +
 		`","tool_input":{"message":"my findings"}}`
 	r := Handback(core.ParseInput(strings.NewReader(payload)))
-	if msg, _ := r.UpdatedInput["message"].(string); r.Decision == core.Block || !strings.HasPrefix(msg, "RELAY: status=self") || !strings.Contains(msg, relayNote) || !strings.HasSuffix(msg, "my findings") {
-		t.Fatalf("hand-back = %+v, want it through with the relay note on top of the report", r)
+	if r.Decision != core.Block || !strings.Contains(r.Reason, relayBlockMark) {
+		t.Fatalf("hand-back = %+v, want a block telling the relay to run its ask", r)
 	}
 	in := gatedLeafTx(t, "Objective: x\nProfile: dev\n", `{"success":true,"message":"`+handedBackMark+`."}`)
 	if r := leafStopNote(in, "a1"); r.Decision == core.Block {
@@ -555,7 +555,7 @@ func appendLines(t *testing.T, path string, lines ...string) {
 	}
 }
 
-// A relay that edited files passes with the note on top.
+// A relay that edited files itself is blocked first, then delivered as a typed failure after relayBlockMax blocks.
 func TestRanOnRelayDidTheWork(t *testing.T) {
 	in := gatedLeafTx(t, "Objective: x\nAgent: codex\n", "ls output")
 	edit, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{
@@ -563,10 +563,21 @@ func TestRanOnRelayDidTheWork(t *testing.T) {
 	appendLines(t, in.AgentTranscriptPath, string(edit), txResult("e1", "edited"))
 	in = handbackOf(in, "fixed it")
 	r := leafGate(in, "a1", readLeaf(in.AgentTranscriptPath, leafWants(in)))
-	blocked := r.Decision == core.Block
+	if r.Decision != core.Block || !strings.Contains(r.Reason, relayBlockMark) {
+		t.Fatalf("first hand-back = %+v, want a block", r)
+	}
+	for i := range relayBlockMax {
+		id := "h" + strconv.Itoa(i)
+		call, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{
+			{"type": "tool_use", "id": id, "name": "SubagentHandback", "input": map[string]any{}}}}})
+		deny, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{
+			{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "PreToolUse hook error: " + r.Reason}}}})
+		appendLines(t, in.AgentTranscriptPath, string(call), string(deny))
+	}
+	r = leafGate(in, "a1", readLeaf(in.AgentTranscriptPath, leafWants(in)))
 	msg, _ := r.UpdatedInput["message"].(string)
-	if blocked || !strings.HasPrefix(msg, "RELAY: status=self asked=codex") || !strings.Contains(msg, relayNote) || !strings.Contains(msg, "not codex") || !strings.HasSuffix(msg, "fixed it") {
-		t.Fatalf("got %+v blocked=%v, want the hand-back through with the relay note", r, blocked)
+	if r.Decision == core.Block || r.Verdict == core.VerdictPassed || !strings.HasPrefix(msg, "BLOCKED: asked agent codex did not run; the relay model's text below is unverified") || !strings.HasSuffix(msg, "fixed it") {
+		t.Fatalf("after retries got %+v, want the typed failure delivered, not passed", r)
 	}
 }
 
@@ -1234,5 +1245,41 @@ func TestReleaseReportsMiddleJob(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(worktree.FailuresDir(), "failures.jsonl"))
 	if err != nil || bytes.Count(data, []byte("\n")) != 1 || !bytes.Contains(data, []byte(b)) {
 		t.Fatalf("want one failure for the middle job: %v: %s", err, data)
+	}
+}
+
+// A relay block counts once per SubagentHandback tool-use id; another tool's error carrying the mark is not a count.
+func TestRelayBlocksCountPerHandbackCall(t *testing.T) {
+	s := leafScan{handbacks: map[string]bool{"h": true}}
+	deny := func(id string) leafToolResult {
+		c, _ := json.Marshal("PreToolUse:SubagentHandback hook error: [x]: " + relayBlockMark + " run it")
+		return leafToolResult{ToolUseID: id, IsError: true, Content: c}
+	}
+	s.scanResult(deny("h"))
+	s.scanResult(deny("h"))
+	s.scanResult(deny("bash1"))
+	s.addCalls(json.RawMessage(`[{"type":"tool_use","id":"h","name":"SubagentHandback"}]`), time.Time{}) // a replayed call
+	s.scanResult(deny("h"))
+	if len(s.blocked) != 1 {
+		t.Fatalf("blocked = %v, want the one id counted once despite the replayed call", s.blocked)
+	}
+}
+
+// An ask whose is_error result holds a receipt and a nested denial line ran; a denial of the call itself did not.
+func TestRanOnAskNestedDenialStillRan(t *testing.T) {
+	gatedLeafTx(t, "Objective: x\nAgent: codex\n", "ls output") // fresh CLAUDE_CONFIG_DIR
+	writeDispatch(t, leafJob, record(leafJob, "ok", 0))
+	receipt := "ask: ran on codex · gpt-5 · profile x\nask: dispatch " + leafJob
+	nested := "ask: ran on codex · gpt-5 · profile x\nPreToolUse:Bash hook error: nested denied line\nask: dispatch " + leafJob
+	for text, want := range map[string]bool{
+		nested: true, // ask's own output ends with its dispatch line; the denial is a line the task printed
+		"PreToolUse:Bash hook error: denied\n" + receipt: false,
+	} {
+		c, _ := json.Marshal(text)
+		s := leafScan{askCalls: map[string]bool{"a": true}}
+		s.scanResult(leafToolResult{ToolUseID: "a", IsError: true, Content: c})
+		if s.ranOn != want {
+			t.Errorf("ranOn = %v for %q, want %v", s.ranOn, text, want)
+		}
 	}
 }

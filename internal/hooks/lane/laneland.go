@@ -134,17 +134,32 @@ func HandbackVerdict(h *wire.Handback) string {
 	return h.Status // a decorated "none." item never clears an unfinished run
 }
 
-// leafReport is the leaf's SubagentHandback message, else its final assistant text.
+// handbackMessage is a SubagentHandback call's report, "" for another tool or an empty one.
+func handbackMessage(name string, input json.RawMessage) string {
+	var hb struct{ Message string }
+	if name != "SubagentHandback" || json.Unmarshal(input, &hb) != nil {
+		return ""
+	}
+	return hb.Message
+}
+
+// leafReport is the leaf's delivered SubagentHandback message, else its final assistant text.
 func leafReport(transcript string) string {
+	refused := map[string]bool{} // a denied hand-back (is_error result) was never delivered
 	for _, line := range slices.Backward(bytes.Split(quality.TailOf(transcript), []byte("\n"))) {
 		role, blocks, ok := quality.TurnEntry(line)
-		if !ok || role != "assistant" {
+		if !ok {
+			continue
+		}
+		if role == "user" {
+			for _, b := range blocks {
+				refused[b.ToolUseID] = refused[b.ToolUseID] || b.IsError
+			}
 			continue
 		}
 		for _, b := range slices.Backward(blocks) {
-			var hb struct{ Message string }
-			if b.Name == "SubagentHandback" && json.Unmarshal(b.Input, &hb) == nil && hb.Message != "" {
-				return hb.Message
+			if m := handbackMessage(b.Name, b.Input); m != "" && !refused[b.ID] {
+				return m
 			}
 		}
 	}

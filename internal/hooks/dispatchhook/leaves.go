@@ -430,6 +430,8 @@ var (
 	toolUseKey, toolResultKey = []byte(`"tool_use"`), []byte(`"tool_result"`)
 	bashToolKey, userTypeKey  = []byte(`"Bash"`), []byte(`"user"`)
 	handedBackKey             = []byte(handedBackMark)
+	relayBlockKey             = []byte(relayBlockMark)
+	handbackToolKey           = []byte(`"SubagentHandback"`)
 	bgOutputKey               = []byte("Output is being written to: /")
 )
 
@@ -457,7 +459,9 @@ type leafScan struct {
 	reviewCalls       map[string]bool // tool_use ids of `<agent> review` calls: a receipt only, never a job to wait on
 	ids               []string        // dispatch ids those calls' own results printed, in order: the leaf's jobs
 	ranOn, handedBack bool
-	askFailed         bool // an ask call's result says no agent ran
+	handbacks         map[string]bool // SubagentHandback tool_use ids
+	blocked           map[string]bool // ids of hand-backs refused with relayBlockMark: the retry count, each id once even if replayed
+	askFailed         bool            // an ask call's result says no agent ran
 	resumed           bool
 	bgAsks            []string
 	polls             map[string]pollCall // tool_use id → each `agents result <id>` call
@@ -469,11 +473,11 @@ func (s *leafScan) hasTrackedCalls() bool {
 }
 
 func (s *leafScan) wantsLine(b []byte) bool {
-	if bytes.Contains(b, toolUseKey) && bytes.Contains(b, bashToolKey) {
+	if bytes.Contains(b, toolUseKey) && (bytes.Contains(b, bashToolKey) || bytes.Contains(b, handbackToolKey)) {
 		return true
 	}
 	if bytes.Contains(b, toolResultKey) {
-		return s.hasTrackedCalls() || bytes.Contains(b, handedBackKey)
+		return s.hasTrackedCalls() || bytes.Contains(b, handedBackKey) || bytes.Contains(b, relayBlockKey)
 	}
 	return (!s.seenBrief || s.handedBack) && bytes.Contains(b, userTypeKey)
 }
@@ -551,6 +555,17 @@ func askOutputRan(paths []string) (ran, failed bool) {
 	return ran, failed
 }
 
+// noteHandbackCall keeps a SubagentHandback call's tool-use id, to count its refusals.
+func (s *leafScan) noteHandbackCall(it leafToolUse) {
+	if it.Type != "tool_use" || it.Name != "SubagentHandback" || it.ID == "" {
+		return
+	}
+	if s.handbacks == nil {
+		s.handbacks = map[string]bool{}
+	}
+	s.handbacks[it.ID] = true
+}
+
 // addCalls records the ids (and time, when known) of the Bash calls in an assistant message that run an ask or result.
 func (s *leafScan) addCalls(content json.RawMessage, at time.Time) {
 	var items []leafToolUse
@@ -558,6 +573,7 @@ func (s *leafScan) addCalls(content json.RawMessage, at time.Time) {
 		return
 	}
 	for _, it := range items {
+		s.noteHandbackCall(it)
 		if it.Type != "tool_use" || it.Name != "Bash" {
 			continue
 		}
@@ -621,6 +637,13 @@ func (s *leafScan) isTrackedResult(id string) bool {
 }
 
 func (s *leafScan) noteHandback(it leafToolResult) {
+	// A PreToolUse deny is an is_error result "PreToolUse:<Tool> hook error: [...]: <reason>", so the mark comes through.
+	if s.handbacks[it.ToolUseID] && it.IsError && bytes.Contains(it.Content, relayBlockKey) {
+		if s.blocked == nil {
+			s.blocked = map[string]bool{}
+		}
+		s.blocked[it.ToolUseID] = true
+	}
 	if !it.IsError && bytes.Contains(it.Content, handedBackKey) && strings.Contains(transcript.ContentText(it.Content), handedBackMark) {
 		s.handedBack, s.reported = true, slices.Clone(s.ids)
 	}
@@ -959,5 +982,6 @@ func withoutRecall(prompt string) string {
 func normalizeTask(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 var hookDenyRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?im)^\s*PreToolUse[^\n]*(?:hook error|denied|blocked)|"permissionDecision"\s*:\s*"deny"`)
+	// Anchored at the result's start: a denial of this very call, not a nested line a command printed.
+	return regexp.MustCompile(`(?i)^\s*(?:PreToolUse[^\n]*(?:hook error|denied|blocked)|[^\n]{0,200}"permissionDecision"\s*:\s*"deny")`)
 })
