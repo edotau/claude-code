@@ -170,7 +170,7 @@ func checkLaunchAgentInstall(t *testing.T, home, bin string, stub *ctlStub) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{bin, "<string>--serve</string>", launchSocket(home), "inetdCompatibility", launchLabel} {
+	for _, want := range []string{bin, "clip --serve", launchSocket(home), "inetdCompatibility", launchLabel} {
 		if !strings.Contains(string(plist), want) {
 			t.Errorf("plist lacks %q", want)
 		}
@@ -236,7 +236,7 @@ func TestRenderPlistBridgeWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/opt/cc/claude-code", "<string>--serve</string>", launchSocket(home), "inetdCompatibility", launchLabel} {
+	for _, want := range []string{"/opt/cc/claude-code", "clip --serve", launchSocket(home), "inetdCompatibility", launchLabel} {
 		if !strings.Contains(string(plist), want) {
 			t.Errorf("plist lacks %q", want)
 		}

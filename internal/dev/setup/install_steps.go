@@ -283,11 +283,11 @@ exec %s network browser --open "$@"
 
 // writeClaudeLauncher replaces BinDir/claude (the old native link or a stale script) with the launcher script.
 func writeClaudeLauncher(w io.Writer, target string, dryRun bool) error {
-	body := []byte(fmt.Sprintf(claudeLauncherScript, textutil.QuoteSH(target)))
+	body := fmt.Appendf(nil, claudeLauncherScript, textutil.QuoteSH(target))
 	if err := writeLauncher(w, "claude", body, target+" claude --launcher", dryRun); err != nil {
 		return err
 	}
-	body = []byte(fmt.Sprintf(browserLauncherScript, textutil.QuoteSH(target)))
+	body = fmt.Appendf(nil, browserLauncherScript, textutil.QuoteSH(target))
 	return writeLauncher(w, "browser", body, target+" network browser --open", dryRun)
 }
 

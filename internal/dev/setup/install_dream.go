@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"text/template"
 
 	"github.com/edotau/claude-code/internal/platform/launchd"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // installDreamAgent is a var so tests never bootstrap the developer's real launchd agent.
@@ -31,14 +33,9 @@ var dreamPlistTmpl = template.Must(template.New("dream").Parse(`<?xml version="1
 	<key>Label</key><string>{{.Label}}</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>{{.Bin}}</string>
-		<string>memory</string>
-		<string>update</string>
-		<string>--dream</string>
-		<string>--trigger</string>
-		<string>schedule</string>
-		<string>--cwd</string>
-		<string>{{.Cwd}}</string>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>{{.Cmd}}</string>
 	</array>
 	<key>StartInterval</key><integer>{{.Every}}</integer>
 	<key>RunAtLoad</key><false/>
@@ -50,9 +47,11 @@ var dreamPlistTmpl = template.Must(template.New("dream").Parse(`<?xml version="1
 </plist>
 `))
 
-// renderDreamPlist fills the template with XML-escaped values.
+// renderDreamPlist fills the template with XML-escaped values; /bin/sh is the stable (Apple-signed) program.
 func renderDreamPlist(bin, cwd, logPath string) ([]byte, error) {
-	vals := map[string]string{"Label": dreamLabel, "Bin": bin, "Cwd": cwd, "Log": logPath}
+	cmd := "exec " + strings.Join([]string{textutil.ShellQuote(bin), "memory", "update", "--dream", "--trigger",
+		"schedule", "--cwd", textutil.ShellQuote(cwd)}, " ")
+	vals := map[string]string{"Label": dreamLabel, "Cmd": cmd, "Log": logPath}
 	for k, v := range vals {
 		esc, err := launchd.XMLText(v)
 		if err != nil {
@@ -61,8 +60,8 @@ func renderDreamPlist(bin, cwd, logPath string) ([]byte, error) {
 		vals[k] = esc
 	}
 	var buf bytes.Buffer
-	err := dreamPlistTmpl.Execute(&buf, struct{ Label, Bin, Cwd, Log, Every string }{
-		vals["Label"], vals["Bin"], vals["Cwd"], vals["Log"], strconv.Itoa(dreamEvery)})
+	err := dreamPlistTmpl.Execute(&buf, struct{ Label, Cmd, Log, Every string }{
+		vals["Label"], vals["Cmd"], vals["Log"], strconv.Itoa(dreamEvery)})
 	return buf.Bytes(), err
 }
 
