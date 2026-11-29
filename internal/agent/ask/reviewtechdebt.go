@@ -150,6 +150,7 @@ func fileTechdebt(root string, f roundFinding, ledger, evidence string, now time
 // settleTechdebt files open LOW and MEDIUM findings outside diff's changed lines; HIGH+ stay open for triage.
 func (d *reviewLoop) settleTechdebt(diff []byte) error {
 	set := parseChangedLines(string(diff))
+	d.changed = set
 	if len(set) == 0 {
 		return nil
 	}

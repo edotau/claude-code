@@ -115,6 +115,7 @@ type reviewLoop struct {
 	conceptDir string        // the root conceptRel is under: the repo, or the file's own directory outside it
 	conceptRel string        // the concept file, the fixer's only writable target; "" in a diff loop
 	simp       *simplifyOut
+	changed    changedSet // the changed lines of the last diff round, for triaged techdebt
 }
 
 // ReviewLoop is `review loop`: review, fix and re-review rounds on one ledger, or the bench fix loop.
@@ -642,7 +643,7 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 		"A finding whose only fix would restore removed code is contest or escalate with a repo-relative path:line cite. "+
 		"A finding you judge wrong: contest it with a path:line that shows why. One you cannot fix safely: escalate it. "+
 		"A HIGH or CRITICAL finding outside the changed lines may be a regression the change caused at an unchanged caller: "+
-		"techdebt only with a path:line or command in cite proving it reproduces on the base, else fix or escalate.\n"+
+		"techdebt only with a path:line in cite where it reproduces on the base, else fix or escalate.\n"+
 		"\nFindings (id severity file:line claim):\n", target)
 	writeFindings(&b, open, nil)
 	if native {
@@ -743,7 +744,7 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
 	}
-	if x.Action == resTechdebt && !fileTriaged(d.root, d.conceptRel, s.ID, f, x.Cite) {
+	if x.Action == resTechdebt && !fileTriaged(d.root, d.conceptRel, s.ID, d.changed, f, x.Cite) {
 		return
 	}
 	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
@@ -758,10 +759,17 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 	loopLogf("%s: %s", f.ID, x.Action)
 }
 
-// fileTriaged files a finding the fixer settled as techdebt; it needs evidence and is never a concept finding.
-func fileTriaged(root, concept, ledger string, f roundFinding, evidence string) bool {
-	if evidence == "" || concept != "" {
-		loopLogf("%s: stays open: techdebt needs base evidence in a diff loop", f.ID)
+// fileTriaged files a finding the fixer settled as techdebt: outside the changed lines, cited by a readable path:line.
+func fileTriaged(root, concept, ledger string, changed changedSet, f roundFinding, evidence string) bool {
+	switch err := checkCite(root, evidence); {
+	case concept != "" || len(changed) == 0:
+		loopLogf("%s: stays open: techdebt is for a diff loop with a known diff", f.ID)
+		return false
+	case changed.has(repoRel(root, f.File), f.Line):
+		loopLogf("%s: stays open: the finding is in the changed lines, not techdebt", f.ID)
+		return false
+	case err != nil:
+		loopLogf("%s: stays open: techdebt evidence: %v", f.ID, err)
 		return false
 	}
 	if _, err := fileTechdebt(root, f, ledger, evidence, time.Now()); err != nil {
