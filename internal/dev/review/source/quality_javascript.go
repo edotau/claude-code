@@ -1,6 +1,10 @@
 package source
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+	"sync"
+)
 
 // jsCode blanks literals and comments without moving source offsets or newlines.
 func jsCode(content string) string {
@@ -82,6 +86,49 @@ func jsFunctionBody(code string, start int) string {
 		}
 	}
 	return code[start:]
+}
+
+// jsScan is content with JS/TS literals and comments blanked (offsets kept); other languages pass through.
+func jsScan(content, language string) string {
+	if language == "javascript" || language == "typescript" {
+		return jsCode(content)
+	}
+	return content
+}
+
+// jsClassBody is the braced class body after the name in literal-blanked code, or "" when it has none.
+func jsClassBody(code string, nameEnd int) string {
+	open := strings.IndexByte(code[nameEnd:], '{')
+	if open < 0 {
+		return ""
+	}
+	return jsFunctionBody(code, nameEnd+open)
+}
+
+var jsMemberPattern = sync.OnceValue(func() *regexp.Regexp {
+	const lead = `(?m)(?:^|[{};])\s*(?:(?:static|async|get|set|public|private|protected|readonly|override|declare)\s+)*`
+	const method = `\*?\s*#?[\w$]+\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?::[^{;=]*)?\{`
+	const arrowField = `#?[\w$]+\s*[?!]?\s*(?::[^=;{]*)?=\s*(?:async\s+)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=;{]*)?=>`
+	return regexp.MustCompile(lead + `(?:` + method + `|` + arrowField + `)`)
+})
+
+// jsMethodCount counts member definitions at the top level of a braced class body; nested blocks collapse to {}.
+func jsMethodCount(body string) int {
+	var top strings.Builder
+	depth := 0
+	for i := range len(body) {
+		c := body[i]
+		if c == '}' {
+			depth--
+		}
+		if depth <= 1 {
+			top.WriteByte(c)
+		}
+		if c == '{' {
+			depth++
+		}
+	}
+	return len(jsMemberPattern().FindAllString(top.String(), -1))
 }
 
 func jsExpressionEnd(code string) int {

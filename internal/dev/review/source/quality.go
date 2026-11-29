@@ -54,11 +54,9 @@ var classPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
 
 var methodPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
 	return map[string]*regexp.Regexp{
-		"python":     regexp.MustCompile(`def\s+\w+\s*\(`),
-		"typescript": regexp.MustCompile(`(?:public|private|protected)?\s*\w+\s*\([^)]*\)\s*[:{]`),
-		"javascript": regexp.MustCompile(`\w+\s*\([^)]*\)\s*\{`),
-		"swift":      regexp.MustCompile(`func\s+\w+`),
-		"kotlin":     regexp.MustCompile(`fun\s+\w+`),
+		"python": regexp.MustCompile(`def\s+\w+\s*\(`),
+		"swift":  regexp.MustCompile(`func\s+\w+`),
+		"kotlin": regexp.MustCompile(`fun\s+\w+`),
 	}
 })
 
@@ -145,10 +143,7 @@ func findFunctions(content, language string) ([]FunctionInfo, error) {
 	if !ok {
 		pattern = functionPatterns()["python"]
 	}
-	scan := content
-	if language == "typescript" || language == "javascript" {
-		scan = jsCode(content)
-	}
+	scan := jsScan(content, language)
 	var out []FunctionInfo
 	for _, loc := range pattern.FindAllStringSubmatchIndex(scan, -1) {
 		name, paramsStr := functionNameParams(submatchStrings(content, loc, pattern))
@@ -274,10 +269,13 @@ func functionBody(content string, matchEnd int, pattern *regexp.Regexp) string {
 	return remaining
 }
 
-// classBody is the text a class match owns: Python ends it by indent, other languages at the next class match.
+// classBody is a class's text: Python ends at dedent, JS/TS at its closing brace, others at the next class match.
 func classBody(content string, m []int, pattern *regexp.Regexp, language string) string {
-	if language == "python" {
+	switch language {
+	case "python":
 		return pythonClassBody(content, m[2], m[3])
+	case "javascript", "typescript":
+		return jsClassBody(content, m[3])
 	}
 	return functionBody(content, m[1], pattern)
 }
@@ -394,6 +392,23 @@ func lineStartMatches(content string, anchored *regexp.Regexp, prefixes ...strin
 	return out
 }
 
+// classMethodCount counts a class body's methods; Go methods live outside the type, so goCount comes in.
+func classMethodCount(body, language string, goCount int) int {
+	switch language {
+	case "go":
+		return goCount
+	case "python":
+		return pythonMethodCount(body, methodPatterns()["python"])
+	case "javascript", "typescript":
+		return jsMethodCount(body)
+	}
+	pattern, ok := methodPatterns()[language]
+	if !ok {
+		pattern = methodPatterns()["python"]
+	}
+	return len(pattern.FindAllString(body, -1))
+}
+
 // findClasses ports quality_core.find_classes.
 func findClasses(content, language string) []ClassInfo {
 	if language == "go" && !strings.Contains(content, "struct") {
@@ -403,13 +418,10 @@ func findClasses(content, language string) []ClassInfo {
 	if !ok {
 		pattern = classPatterns()["python"]
 	}
-	matches := pattern.FindAllStringSubmatchIndex(content, -1)
+	scan := jsScan(content, language)
+	matches := pattern.FindAllStringSubmatchIndex(scan, -1)
 	if len(matches) == 0 {
 		return nil
-	}
-	methodPattern, ok := methodPatterns()[language]
-	if !ok {
-		methodPattern = methodPatterns()["python"]
 	}
 	var goMethods map[string]int
 	if language == "go" {
@@ -418,19 +430,10 @@ func findClasses(content, language string) []ClassInfo {
 	var out []ClassInfo
 	for _, m := range matches {
 		name := content[m[2]:m[3]]
-		body := classBody(content, m, pattern, language)
-		var methods int
-		switch language {
-		case "go":
-			methods = goMethods[name]
-		case "python":
-			methods = pythonMethodCount(body, methodPattern)
-		default:
-			methods = len(methodPattern.FindAllString(body, -1))
-		}
+		body := classBody(scan, m, pattern, language)
 		out = append(out, ClassInfo{
 			Name:    name,
-			Methods: methods,
+			Methods: classMethodCount(body, language, goMethods[name]),
 			Lines:   textLines(body),
 		})
 	}

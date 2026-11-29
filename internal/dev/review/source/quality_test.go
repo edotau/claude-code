@@ -402,7 +402,8 @@ func TestQualityPythonGodClassAcrossHeaderShapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var src strings.Builder
-			src.WriteString(tc.header + "\n")
+			src.WriteString(tc.header)
+			src.WriteByte('\n')
 			for i := range 21 {
 				fmt.Fprintf(&src, "    def method%d(self):\n        pass\n", i)
 			}
