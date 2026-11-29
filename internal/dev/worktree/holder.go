@@ -50,8 +50,6 @@ type holderSet struct {
 	want  map[string]bool
 	out   map[string]Holder
 	alive func(int) bool
-	// goneOnly skips a live owner's file without decoding it (ownerHolds), as only gone holders are wanted
-	goneOnly bool
 }
 
 func (hs holderSet) put(abs string, h Holder) {
@@ -92,14 +90,26 @@ func ClaimHolders(top string, rels []string, alive func(int) bool) map[string]Ho
 
 // GoneHolders maps each path under top that a gone owner's claims file names to that holder.
 func GoneHolders(top string, alive func(int) bool) map[string]Holder {
-	hs := holderSet{top: top, out: map[string]Holder{}, alive: alive, goneOnly: true}
+	if !anyGoneOwner(alive) {
+		return map[string]Holder{} // the usual case: no file is decoded
+	}
+	hs := holderSet{top: top, out: map[string]Holder{}, alive: alive}
 	hs.claims(nil)
 	for rel, h := range hs.out {
-		if h.Live { // a file whose owner revived between the check and the decode
+		if h.Live {
 			delete(hs.out, rel)
 		}
 	}
 	return hs.out
+}
+
+// anyGoneOwner reports that some claims file has a dead owner pid or a reused one (ownerHolds decodes one line).
+func anyGoneOwner(alive func(int) bool) bool {
+	entries, _ := os.ReadDir(ClaimsDir())
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		pid, _, ok := claimsOwner(e.Name())
+		return ok && !ownerHolds(filepath.Join(ClaimsDir(), e.Name()), pid, alive)
+	})
 }
 
 func derefList(p *[]string) []string {
@@ -118,9 +128,6 @@ func (hs holderSet) claims(sessions map[string]SessionEntry) {
 			continue
 		}
 		file := filepath.Join(ClaimsDir(), e.Name())
-		if hs.goneOnly && ownerHolds(file, pid, hs.alive) {
-			continue
-		}
 		var claims []Claim
 		_ = scanFile(file, func(c Claim) { claims = append(claims, c) })
 		live := hs.alive(pid) && !claimsReused(pid, claims)
