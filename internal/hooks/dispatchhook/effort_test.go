@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -981,11 +983,13 @@ func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
 	}
 }
 
-// A compound verify command runs whole inside the workdir, background parts included.
+// A verify command reaches bash in the workdir as one argument: background parts and comments stay inside it.
 func TestRelayVerifyCompoundStaysInWorkdir(t *testing.T) {
-	got, _ := assets.RelayPrompt("codex", "/dev/null", "/tmp/w", nil, "go test ./a & go test ./b; wait", nil)
-	if !strings.Contains(got, "cd /tmp/w && (go test ./a & go test ./b; wait)") {
-		t.Errorf("verify not wrapped in a workdir subshell: %q", got)
+	for _, verify := range []string{"go test ./a & go test ./b; wait", "go test ./... # scoped check"} {
+		got, _ := assets.RelayPrompt("codex", "/dev/null", "/tmp/w", nil, verify, nil)
+		if want := strconv.Quote("cd /tmp/w && bash -c " + textutil.QuoteSH(verify)); !strings.Contains(got, want) {
+			t.Errorf("verify %q not passed whole to bash in the workdir: %q", verify, got)
+		}
 	}
 }
 
