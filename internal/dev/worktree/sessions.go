@@ -181,7 +181,11 @@ func ownerHolds(file string, pid int, alive func(int) bool) bool {
 		}
 	})
 	var c Claim
-	return last == nil || json.Unmarshal(last, &c) != nil || c.OwnerStart == "" || !reused(pid, c.OwnerStart)
+	if last == nil {
+		return true
+	}
+	// a torn newest line falls back to the full decode, which skips it
+	return json.Unmarshal(last, &c) == nil && c.Path != "" && c.OwnerStart != "" && !reused(pid, c.OwnerStart)
 }
 
 var ownerStartKey = []byte(`"owner_start"`)

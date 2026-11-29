@@ -230,25 +230,45 @@ func appendClaims(file string, lines []worktree.Claim) {
 	_ = paths.AppendLine(file, buf.Bytes())
 }
 
-// compactTail bounds the dedupe read: lines are time-ordered and only those within 60 s matter.
+// compactTail is the first dedupe read; it grows 4x while the oldest line read is still inside the 60 s window.
 const compactTail = 64 << 10
 
 func compactClaims(file string, lines []worktree.Claim) []worktree.Claim {
-	raw, err := readTail(file, compactTail)
-	if err != nil || len(raw) == 0 {
+	if len(lines) == 0 {
 		return lines
 	}
-	last := map[string]int64{}
-	for l := range bytes.SplitSeq(raw, []byte("\n")) {
-		var prev claim
-		if json.Unmarshal(l, &prev) == nil && prev.Path != "" {
-			last[prev.Path+"\x00"+prev.Agent] = prev.TS
+	var last map[string]int64
+	for n := int64(compactTail); ; n *= 4 {
+		var done bool
+		var err error
+		if last, done, err = lastTS(file, n, lines[0].TS-60); err != nil {
+			return lines
+		}
+		if done {
+			break
 		}
 	}
 	return slices.DeleteFunc(lines, func(c worktree.Claim) bool {
 		ts, ok := last[c.Path+"\x00"+c.Agent]
 		return ok && c.TS >= ts && c.TS-ts < 60
 	})
+}
+
+// lastTS maps path+agent to its newest ts in the last n bytes; done once the window or the file start was read.
+func lastTS(file string, n, window int64) (last map[string]int64, done bool, err error) {
+	raw, err := readTail(file, n)
+	if err != nil || len(raw) == 0 {
+		return nil, true, err
+	}
+	last = map[string]int64{}
+	for l := range bytes.SplitSeq(raw, []byte("\n")) {
+		var prev claim
+		if json.Unmarshal(l, &prev) == nil && prev.Path != "" {
+			last[prev.Path+"\x00"+prev.Agent] = prev.TS
+			done = done || prev.TS <= window
+		}
+	}
+	return last, done || int64(len(raw)) < n, nil
 }
 
 // readTail is the last n bytes of file (all of it when shorter); a torn first line fails to decode and is skipped.
