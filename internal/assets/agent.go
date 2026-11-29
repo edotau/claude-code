@@ -160,7 +160,7 @@ type RelayRow struct {
 
 // RenderPrompts renders every generated standalone prompt; Path is config-dir relative, Body unwrapped.
 func RenderPrompts() ([]SkillFile, error) {
-	rows, err := relayRows()
+	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -183,9 +183,10 @@ func RenderPrompts() ([]SkillFile, error) {
 	return out, nil
 }
 
-func relayRows() ([]RelayRow, error) {
+// relayRows decodes agent/relays.json; each exported caller reads the file itself so the inventory sees its readers.
+func relayRows(raw []byte) ([]RelayRow, error) {
 	var rows []RelayRow
-	dec := json.NewDecoder(bytes.NewReader(read("agent/relays.json")))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&rows); err != nil {
 		return nil, fmt.Errorf("agent/relays.json: %w", err)
@@ -195,7 +196,7 @@ func relayRows() ([]RelayRow, error) {
 
 // RelayPrompt is a relay leaf's fixed prompt: its baked ask reading the brief file; ok is false for a non-relay type.
 func RelayPrompt(name, briefPath, workdir string) (prompt string, ok bool) {
-	rows, err := relayRows()
+	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
 		return "", false
 	}
