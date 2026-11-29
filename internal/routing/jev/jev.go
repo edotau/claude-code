@@ -434,6 +434,14 @@ func topProb(a answer) float64 {
 	return top
 }
 
+// failure maps a transport error to ErrTimeout when ctx expired, else def.
+func failure(ctx context.Context, def error) error {
+	if ctx.Err() != nil {
+		return ErrTimeout
+	}
+	return def
+}
+
 // post sends payload as JSON to base (def when "") plus path within d; "off", or "" under test, is ErrOff.
 func post(ctx context.Context, d time.Duration, base, def, path string, payload any) ([]byte, error) {
 	if base == "off" || base == "" && testing.Testing() { // a test binary never reaches the real server
@@ -449,18 +457,12 @@ func post(ctx context.Context, d time.Duration, base, def, path string, payload 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ErrTimeout
-		}
-		return nil, ErrDown
+		return nil, failure(ctx, ErrDown)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ErrTimeout
-		}
-		return nil, ErrBadResponse
+		return nil, failure(ctx, ErrBadResponse)
 	}
 	if resp.StatusCode >= 500 {
 		return nil, fmt.Errorf("%w: %w: status %d", ErrBadResponse, errServer, resp.StatusCode)
