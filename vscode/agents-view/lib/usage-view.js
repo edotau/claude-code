@@ -29,6 +29,7 @@ class UsageViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: roots };
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((m) => {
+      if (m.type === 'ready' && this.model) this.post({ type: 'usage', model: this.model, error: '', at: Date.now() });
       if (m.type === 'ready' || m.type === 'refresh') this.tick();
     });
     view.onDidChangeVisibility(() => this.syncTimer());

@@ -78,7 +78,7 @@
     const box = el('div', 'detail');
     if (!d) box.append(el('div', 'muted', 'Loading...'));
     else if (d.error) box.append(el('div', 'err', d.error));
-    else if (t.kind === 'subagent') subagentDetail(box, d);
+    else if (t.kind === 'subagent' || t.kind === 'workflow') subagentDetail(box, d);
     else textDetail(box, t, d);
     return box;
   }

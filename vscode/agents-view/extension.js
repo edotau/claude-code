@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { buildModel, diffModel } = require('./lib/model');
+const { buildModel, diffModel, findAgent, planTick } = require('./lib/model');
 const { UsageViewProvider, USAGE_VIEW_ID } = require('./lib/usage-view');
 
 const VIEW_ID = 'agentsView.tasks';
@@ -54,6 +54,9 @@ class AgentsViewProvider {
     this.model = null;
     this.tasks = new Map();
     this.expanded = new Map();
+    this.pending = false;
+    this.loading = new Set();
+    this.lastDetail = new Map();
   }
 
   resolveWebviewView(view) {
@@ -97,7 +100,9 @@ class AgentsViewProvider {
   }
 
   async tick(force) {
-    if (this.busy) return;
+    const plan = planTick(this.busy, this.pending, force);
+    this.pending = plan.pending;
+    if (!plan.run) return;
     this.busy = true;
     try {
       const tree = JSON.parse(await run(['agents', 'tree', '--format', 'json']));
@@ -109,12 +114,21 @@ class AgentsViewProvider {
       this.updateStatus(next.running);
       if (d.changed || force) {
         this.post({ type: 'model', model: next, error: '' });
-        for (const id of d.ids) if (this.expanded.get(id)) this.loadDetail(id);
       }
+      this.refreshDetails(d.ids);
     } catch (e) {
       this.post({ type: 'model', model: this.model, error: e.message });
     } finally {
       this.busy = false;
+      if (this.pending) { this.pending = false; this.tick(true); }
+    }
+  }
+
+  // Expanded tasks that changed or are still running get their detail re-read each tick.
+  refreshDetails(changedIds) {
+    const changed = new Set(changedIds);
+    for (const [id, e] of this.tasks) {
+      if (this.expanded.get(id) && (changed.has(id) || e.task.status === 'running')) this.loadDetail(id);
     }
   }
 
@@ -124,31 +138,41 @@ class AgentsViewProvider {
     if (n > 0) this.status.show(); else this.status.hide();
   }
 
-  async loadDetail(id) {
-    const e = this.tasks.get(id);
-    if (!e) return;
+  async readDetail(id, e) {
     const t = e.task;
+    if (t.kind === 'subagent' || t.kind === 'workflow') {
+      const tree = JSON.parse(await run(['agents', 'tree', '--detail', '--session', e.sid, '--format', 'json']));
+      const sub = findAgent((tree.sessions || []).find((x) => x.id === e.sid) || {}, id);
+      return { type: 'detail', id, steps: sub.steps || [], result: sub.result || '' };
+    }
+    const file = t.kind === 'shell' ? t.output : t.log;
+    return { type: 'detail', id, text: file ? tailFile(file, TAIL_LINES) : '' };
+  }
+
+  // Posts only when the content differs from the last post; one load per task at a time.
+  async loadDetail(id, force) {
+    const e = this.tasks.get(id);
+    if (!e || this.loading.has(id)) return;
+    this.loading.add(id);
     try {
-      if (t.kind === 'subagent') {
-        const tree = JSON.parse(await run(['agents', 'tree', '--detail', '--session', e.sid, '--format', 'json']));
-        const s = ((tree.sessions || []).find((x) => x.id === e.sid) || {}).subagents || [];
-        const sub = s.find((x) => x.id === id) || {};
-        this.post({ type: 'detail', id, steps: sub.steps || [], result: sub.result || '' });
-      } else if (t.kind === 'shell') {
-        this.post({ type: 'detail', id, text: t.output ? tailFile(t.output, TAIL_LINES) : '' });
-      } else {
-        this.post({ type: 'detail', id, text: t.log ? tailFile(t.log, TAIL_LINES) : '' });
-      }
-    } catch (err) {
-      this.post({ type: 'detail', id, error: err.message });
+      let msg;
+      try { msg = await this.readDetail(id, e); } catch (err) { msg = { type: 'detail', id, error: err.message }; }
+      const key = JSON.stringify(msg);
+      if (force || this.lastDetail.get(id) !== key) { this.lastDetail.set(id, key); this.post(msg); }
+    } finally {
+      this.loading.delete(id);
     }
   }
 
   async onMessage(m) {
-    if (m.type === 'ready') return this.tick(true);
+    if (m.type === 'ready') {
+      this.lastDetail.clear();
+      if (this.model) this.post({ type: 'model', model: this.model, error: '' });
+      return this.tick(true);
+    }
     if (m.type === 'toggle') {
       this.expanded.set(m.id, !!m.open);
-      if (m.open) this.loadDetail(m.id);
+      if (m.open) this.loadDetail(m.id, true);
       return;
     }
     const e = this.tasks.get(m.id);

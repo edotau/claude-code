@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { mapStatus, buildModel, diffModel, formatElapsed } = require('../lib/model');
+const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick } = require('../lib/model');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const tree = {
@@ -36,6 +36,21 @@ test('diff reports only changed ids', () => {
   t2.sessions[2].subagents[0].status = 'finished';
   const d = diffModel(a, buildModel(t2, NOW));
   assert.deepEqual(d, { changed: true, ids: ['a'] });
+});
+
+test('workflow phase agents are tasks and count as running', () => {
+  const t = { sessions: [{ id: 'w', live: true, workflows: [{ id: 'wf', name: 'build', phases: [
+    { name: 'impl', agents: [{ id: 'x1', description: 'edit', status: 'running' }] }] }] }] };
+  const m = buildModel(t, NOW);
+  assert.equal(m.running, 1);
+  assert.equal(m.sessions[0].tasks[0].kind, 'workflow');
+  assert.equal(m.sessions[0].tasks[0].description, 'build / impl: edit');
+  assert.equal(findAgent(t.sessions[0], 'x1').id, 'x1');
+});
+
+test('forced tick during a busy tick is kept pending', () => {
+  assert.deepEqual(planTick(true, false, true), { run: false, pending: true });
+  assert.deepEqual(planTick(false, true, false), { run: true, pending: false });
 });
 
 test('elapsed', () => {

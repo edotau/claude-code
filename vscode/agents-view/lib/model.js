@@ -56,9 +56,39 @@ function shellTask(s) {
   };
 }
 
+// Phase agents of every workflow, as tasks labelled "<workflow> / <phase>: <description>".
+function workflowTasks(s) {
+  const seen = new Set((s.subagents || []).map((a) => a.id));
+  const out = [];
+  for (const w of s.workflows || []) {
+    for (const p of w.phases || []) {
+      for (const a of p.agents || []) {
+        if (seen.has(a.id)) continue;
+        seen.add(a.id);
+        const t = subagentTask(a);
+        const label = [w.name || w.id, p.name].filter(Boolean).join(' / ');
+        out.push({ ...t, kind: 'workflow', description: label + ': ' + t.description });
+      }
+    }
+  }
+  return out;
+}
+
+// Finds a subagent or workflow phase agent by id in one raw session.
+function findAgent(s, id) {
+  const all = (s.subagents || []).concat(...(s.workflows || []).map((w) => [].concat(...(w.phases || []).map((p) => p.agents || []))));
+  return all.find((a) => a.id === id) || {};
+}
+
+// A forced tick requested while one runs is remembered and re-run after it.
+function planTick(busy, pending, force) {
+  return busy ? { run: false, pending: pending || !!force } : { run: true, pending: false };
+}
+
 function sessionModel(s, now) {
   const tasks = [].concat(
     (s.subagents || []).map(subagentTask),
+    workflowTasks(s),
     (s.dispatches || []).map(dispatchTask),
     (s.shells || []).map(shellTask),
   );
@@ -95,4 +125,4 @@ function diffModel(prev, next) {
   return { changed: ids.length > 0 || shape(prev) !== shape(next), ids };
 }
 
-module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel };
+module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick };
