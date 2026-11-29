@@ -252,11 +252,13 @@ func shellVerdict(in *core.Input, cmd string) (core.Decision, string, string) {
 		return d, msg, detail
 	}
 	// A plain Python stdin script's body is Python and data text is no invocation; interpreterWrite judges its paths.
-	py := withPyLaunches(dropPyScripts(cmd))
-	asked := intentView(py, false)
-	plain := asked // intentView(cmd, false), the same view when no Python script was dropped
-	if py != cmd {
-		plain = intentView(cmd, false)
+	py := sync.OnceValue(func() string { return withPyLaunches(dropPyScripts(cmd)) })
+	asked := sync.OnceValue(func() string { return intentView(py(), false) })
+	plain := func() string { // intentView(cmd, false), the same view as asked when no Python script was dropped
+		if py() == cmd {
+			return asked()
+		}
+		return intentView(cmd, false)
 	}
 	return settingsVerdict(in, cmd, asked, plain)
 }
@@ -280,19 +282,22 @@ func attributionVerdict(in *core.Input) (core.Decision, string, string) {
 }
 
 // settingsVerdict denies a command a settings.json deny rule covers; a fuzzy interpreter write asks.
-func settingsVerdict(in *core.Input, cmd, asked, plain string) (core.Decision, string, string) {
+func settingsVerdict(in *core.Input, cmd string, asked, plain func() string) (core.Decision, string, string) {
 	p, cwd := livePolicy(), in.CWD
 	switch rule, f := fedRuleHit(cmd, cwd, p.bashDeny), protectedWriteGlobs(cmd, cwd, func() []string { return p.edit.at(cwd) }); {
 	case rule != "":
 		return core.Block, core.SafetyMessage(in, core.Block, assets.SafetyDenyWhat(), rule,
 			assets.SafetyDenyHint()+ownerRoute), "settings deny"
-	case sudoDenied() && sudoInvoked(asked, cwd):
+	case sudoDenied() && textutil.ContainsAny(shellQuoteStripper.Replace(cmd), "sudo", "doas", "python") && sudoInvoked(asked(), cwd):
 		return core.Block, core.SafetyMessage(in, core.Block, assets.SafetySudoWhat(), "", sudoHint), "sudo"
 	case f != "":
 		return core.Block, core.SafetyMessage(in, core.Block, assets.SafetyProtectedWhat(), f,
 			assets.SafetyProtectedHint()), "protected write"
 	}
-	if needle, _ := interpreterWrite(plain, p.editDeny); needle != "" { // fuzzy: asks; Scan blocks without ask
+	if len(p.editDeny) == 0 || !textutil.ContainsAny(shellQuoteStripper.Replace(cmd), interpreterWords...) {
+		return core.Allow, "", ""
+	}
+	if needle, _ := interpreterWrite(plain(), p.editDeny); needle != "" { // fuzzy: asks; Scan blocks without ask
 		return core.Ask, core.SafetyMessage(in, core.Ask, assets.SafetyInterpreterWhat(), needle, assets.SafetyInterpreterHint()), "interpreter protected write"
 	}
 	return core.Allow, "", ""
