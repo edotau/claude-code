@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +22,6 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -987,7 +985,7 @@ func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
 func TestRelayVerifyCompoundStaysInWorkdir(t *testing.T) {
 	for _, verify := range []string{"go test ./a & go test ./b; wait", "go test ./... # scoped check"} {
 		got, _ := assets.RelayPrompt("codex", "/dev/null", "/tmp/w", nil, verify, nil)
-		if want := strconv.Quote("cd /tmp/w && bash -c " + textutil.QuoteSH(verify)); !strings.Contains(got, want) {
+		if want := "cd /tmp/w && bash -c '" + verify + "'"; !strings.Contains(got, want) {
 			t.Errorf("verify %q not passed whole to bash in the workdir: %q", verify, got)
 		}
 	}
