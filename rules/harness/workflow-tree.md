@@ -28,10 +28,14 @@ CLASSIFY → REVIEW → CODEBASE INTEL → RESEARCH → PLAN → [REFINE: opt-in
 | HIGH | Cross-module, `4+` packages | **Parallel Subagent Swarm** (recursive partition depth 2); full pipeline |
 | EPIC | Multi-session, architectural | **Parallel Subagent Swarm** (recursive partition depth 2–3); phased across sessions |
 
-Small subtrees (`<= 5` files/dirs in one package, `TRIVIAL`/`LOW`) run directly in the root thread to avoid subagent
-spawn/relay overhead. Larger trees (`> 5` files/dirs) separate leaf components from intermediate architectural groupings
-and fan out disjoint worker partitions (`Owns:`). Which git tree a tier uses follows Worktrees below: the number of
-parallel leaves decides, not the tier.
+**The split is computed, not judged:** `claude-code plan partition <path>...` prints `direct` or `swarm` and, for a
+swarm, one task line per partition with disjoint `owns:`. It is `swarm` when the paths span more than one directory
+and hold more than 5 files or more than one package; it makes 3 to 5 partitions, descends at most 3 levels and marks
+`large` above 15 packages (ask the owner first). Add `--run "<task>"` to dispatch one leaf per partition and wait
+for them (`--agent`, `--overlay` as `agents ask`; direct dispatches nothing). This is the one statement of the rule;
+other files point here. Judgment stays with the session: what is cross-module or architectural, where the seams
+are, and whether a split is worth it. Which git tree a tier uses follows Worktrees below: the number of parallel
+leaves decides, not the tier.
 
 ### Phases
 
@@ -51,11 +55,10 @@ parallel leaves decides, not the tier.
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
   `claude-code codex review [--adversarial] --base <branch>`, around Phase 8.
-- **2 Intel (Scale-Adaptive Partitioning):** for `≤5` files/dirs, read sequentially inline (or in one `Explore` leaf).
-  For `>5` dirs/packages, partition at `depth = 1` (descend to `depth = 2..3` if `<3` nodes; if `>5`, take the 3–4
-  largest subtrees plus 1 combined sibling partition; cap at 5 parallel `Explore` leaves; ask before fanning out across
-  `>15` packages). Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`). Each leaf returns a bottom-up
-  contract (`interface`, `invariants`, `side_effects`, `key_files`) so parent planning never re-reads raw leaf files.
+- **2 Intel:** a `direct` scope (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` scope gets one
+  `Explore` leaf per partition, at most 5. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
+  Each leaf returns a bottom-up contract (`interface`, `invariants`, `side_effects`, `key_files`) so parent planning
+  never re-reads raw leaf files.
 - **3 Research** order: `gh search code|repos`, web search via `skills/web-explorer/SKILL.md`, package registries
   (prefer battle-tested libraries). Start the research (a carried `gemini` ask, fallback a `claude` leaf) and `Plan` in
   one message, in the background; relay findings to the running `Plan` with `SendMessage`, or merge at review.

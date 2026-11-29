@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -29,6 +30,20 @@ type Spec struct {
 	Owns                                      []string
 	Scope                                     string // dry-run only: scoped or detect-only
 	Waits                                     string // dry-run only: the siblings it waits on, or its hold
+}
+
+// PartitionSpecs is one leaf per partition of a swarm result, each owning only that partition's paths.
+func PartitionSpecs(res plans.PartitionResult, task, agentName, workdir string) ([]Spec, error) {
+	if _, err := res.Render(); err != nil { // the check the printed task lines get: every own must parse back
+		return nil, err
+	}
+	owns := res.LeafOwns()
+	specs := make([]Spec, len(res.Partitions))
+	for i, p := range res.Partitions {
+		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns[i],
+			Task: task + "\n\nScope: " + p.Root + ", the owned paths only."}
+	}
+	return specs, nil
 }
 
 // LaunchOptions supplies wave-wide routing and the memory reports directory.

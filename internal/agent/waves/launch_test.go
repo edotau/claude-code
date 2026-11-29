@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
@@ -393,5 +394,36 @@ func TestLaunchLineCarriesGroup(t *testing.T) {
 	}
 	if line.Group != "plan-w1" {
 		t.Errorf("Group = %q, want plan-w1", line.Group)
+	}
+}
+
+// A swarm partition becomes one launchable leaf per partition, each owning only its own directory.
+func TestPartitionSpecsOneLeafPerPartition(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"a/x.go", "a/y.go", "b/z.go", "c/w.go"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package p\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := plans.Partition(root, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := PartitionSpecs(res, "do it", "", root)
+	if err != nil || len(specs) != 3 {
+		t.Fatalf("specs = %+v, err %v; want 3", specs, err)
+	}
+	for i, want := range []string{"./a", "./b", "./c"} {
+		s := specs[i]
+		if s.ID != fmt.Sprintf("1.%d", i+1) || !slices.Equal(s.Owns, []string{want}) || !strings.HasPrefix(s.Task, "do it") || s.Workdir != root {
+			t.Errorf("spec %d = %+v, want id 1.%d owning %s", i, s, i+1, want)
+		}
+	}
+	if _, err := launchLines(specs, LaunchOptions{Slug: "partition-x", ReportsDir: t.TempDir()}); err != nil {
+		t.Errorf("the specs do not render as batch lines: %v", err)
 	}
 }

@@ -67,13 +67,10 @@ substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](refe
 
 ## Workflow
 
-### Phase 0: intake, recursive partitioning and execution mode routing
+### Phase 0: intake and execution mode
 
-Tier in `rules/harness/workflow-tree.md` → Workflow picks the execution mode:
-
-- **Direct Root Execution (`<= 5` dirs/files in 1 pkg, `TRIVIAL`/`LOW`):** Run directly in the root thread.
-- **Parallel Subagent Swarm (`> 5` dirs/files or multi-pkg `MEDIUM+`):** Recursively partition leaf components vs.
-  intermediate architectural groupings at depth `1..3` into disjoint `Owns:` subtrees with bottom-up contracts.
+`claude-code plan partition <path>...` picks the mode, direct or swarm, and `--run "<task>"` dispatches a swarm:
+`rules/harness/workflow-tree.md` → Scope tiers.
 
 | Shape | Do |
 | --- | --- |

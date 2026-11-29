@@ -23,7 +23,10 @@ type stepResult struct {
 	Tail  []string `json:"tail,omitempty"`
 }
 
-func (r *runner) fingerprint(path string) (string, error) {
+func (r *runner) fingerprint(path string) (string, error) { return FingerprintTree(r.o.Dir, path) }
+
+// FingerprintTree hashes every file under path (a file, directory or glob) inside the checkout dir.
+func FingerprintTree(dir, path string) (string, error) {
 	var paths []string
 	for _, pattern := range checkScope([]string{path}) {
 		if _, err := os.Lstat(pattern); err == nil { // a literal path holding [, * or ? is not a pattern
@@ -54,7 +57,7 @@ func (r *runner) fingerprint(path string) (string, error) {
 	}
 	slices.Sort(files)
 	hash := sha256.New()
-	fps, err := fingerprintFiles(r.o.Dir, files)
+	fps, err := fingerprintFiles(dir, files)
 	if err != nil {
 		return "", err
 	}

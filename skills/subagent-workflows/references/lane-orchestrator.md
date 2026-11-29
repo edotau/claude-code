@@ -34,8 +34,8 @@ A fleet leaf stays terminal; use the validation and commit rules in `../SKILL.md
 
 Main plans waves, dispatches, decides and integrates:
 
-1. **Scale-adaptive partitioning:** for `≤5` files/dirs, execute sequentially without swarm overhead; for `>5`
-   dirs/packages, partition at adaptive depth `1..3` into `3–5` disjoint subtrees (ask before `>15` packages).
+1. **Partition:** `claude-code plan partition <path>...` (`rules/harness/workflow-tree.md` → Scope tiers); its task
+   lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning bottom-up contracts
    (`interface`, `invariants`, `side_effects`, `files_changed`).

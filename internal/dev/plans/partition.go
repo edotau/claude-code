@@ -227,8 +227,8 @@ func partitionDisjoint(partitions []WorkPartition) error {
 	return waveOverlap(wave)
 }
 
-// renderedOwns is each partition's owns, a wholly owned directory at or under a requested one as a single entry.
-func (r PartitionResult) renderedOwns() [][]string {
+// LeafOwns is each partition's owns, a wholly owned directory at or under a requested one as a single entry.
+func (r PartitionResult) LeafOwns() [][]string {
 	total := map[string]int{}
 	mine := make([]map[string]int, len(r.Partitions))
 	for i, p := range r.Partitions {
@@ -272,7 +272,7 @@ func (r PartitionResult) Render() (string, error) {
 		return "", fmt.Errorf("partition: unknown mode %q", r.Mode)
 	}
 	var out strings.Builder
-	rendered := r.renderedOwns()
+	rendered := r.LeafOwns()
 	for i, partition := range r.Partitions {
 		fmt.Fprintf(&out, "- [ ] Phase 1.%d — %s — leaf: claude, Agent: claude — owns: %s\n",
 			i+1, partition.Root, strings.Join(rendered[i], ", "))
