@@ -132,20 +132,26 @@ func stubFixer(t *testing.T, prompts *[]string, root string) {
 	}
 }
 
-func TestTriagedTechdebtNeedsEvidence(t *testing.T) {
+func TestTriagedTechdebtNeedsOutOfDiffAndReadableCite(t *testing.T) {
 	d := loopWithFindings(t)
 	open := d.openFindings()
-	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt}}, open, nil); err != nil {
-		t.Fatal(err)
+	for _, o := range []fixOutcome{
+		{ID: "r-1-3", Action: resTechdebt}, {ID: "r-1-3", Action: resTechdebt, Cite: "nope.go:1"},
+		{ID: "r-1-3", Action: resTechdebt, Cite: "a.go:9"}, {ID: "r-1-3", Action: resTechdebt, Cite: "fails on the base"},
+		{ID: "r-1-1", Action: resTechdebt, Cite: "a.go:1"}, // in the diff: never techdebt
+	} {
+		if err := d.apply([]fixOutcome{o}, open, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.st.find(o.ID).Resolution; got != "" {
+			t.Fatalf("%s cite %q settled as %q, want open", o.ID, o.Cite, got)
+		}
 	}
-	if got := d.st.find("r-1-3").Resolution; got != "" {
-		t.Fatalf("techdebt without evidence settled as %q", got)
-	}
-	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt, Cite: "caller.go:7 fails on the base too"}}, open, nil); err != nil {
+	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt, Cite: "a.go:1"}}, open, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.st.find("r-1-3").Resolution; got != resTechdebt {
-		t.Errorf("techdebt with evidence settled as %q", got)
+		t.Errorf("out-of-diff HIGH with a readable cite settled as %q, want techdebt", got)
 	}
 }
 
