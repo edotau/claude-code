@@ -430,11 +430,8 @@ func TestLabelBriefHeaderMatchesSplit(t *testing.T) {
 	}
 }
 
-func TestPhase11HookDeadline(t *testing.T) {
+func TestPhase11HookMissNeverWaitsOnJev(t *testing.T) {
 	effortHome(t)
-	old := jevHookBudget
-	jevHookBudget = 200 * time.Millisecond // the stalled test server is waited on for the budget, not a real second
-	t.Cleanup(func() { jevHookBudget = old })
 	var hits atomic.Int32
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -445,53 +442,41 @@ func TestPhase11HookDeadline(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 	t.Setenv("HARNESS_"+"JEV_URL", srv.URL)
+	var spawns atomic.Int32
+	old := jevFillSpawn
+	jevFillSpawn = func(string, string) bool { spawns.Add(1); return true }
+	t.Cleanup(func() { jevFillSpawn = old })
 	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"prompt":"fix the typo in phase11 deadline help text"}}`), "")
-	ctx, cancel := withJevHookBudget(context.Background())
-	defer cancel()
-	_, task := spawnTask(in)
-	p := &recallPrefetch{task: task, done: make(chan struct{})}
-	close(p.done)
-	ctx = context.WithValue(ctx, recallKey{}, p)
-	start := time.Now()
-	res := agentEffortResult(ctx, in)
-	elapsed := time.Since(start)
-	if elapsed < jevHookBudget-50*time.Millisecond || elapsed > jevHookBudget+250*time.Millisecond {
-		t.Fatalf("hook Jev budget was not %s: %s", jevHookBudget, elapsed)
+	for range 2 { // the second miss finds the first one's marker: one fill per brief
+		start := time.Now()
+		res := agentEffortResult(context.Background(), in)
+		if elapsed := time.Since(start); elapsed > 150*time.Millisecond {
+			t.Fatalf("hook waited on a stalled Jev: %s", elapsed)
+		}
+		if res.UpdatedInput["model"] != "haiku" {
+			t.Fatalf("no keyword fallback: %+v", res)
+		}
+		if typ, _ := res.UpdatedInput["subagent_type"].(string); typ != "" {
+			t.Fatalf("miss changed agent type to %q", typ)
+		}
 	}
-	if hits.Load() != 1 || res.UpdatedInput["model"] != "haiku" {
-		t.Fatalf("no clean single-call keyword fallback: hits=%d result=%+v", hits.Load(), res)
-	}
-	if typ, _ := res.UpdatedInput["subagent_type"].(string); typ != "" {
-		t.Fatalf("timeout changed agent type to %q", typ)
+	if hits.Load() != 0 || spawns.Load() != 2 { // one tier fill and one agent fill, none in the hook
+		t.Fatalf("hook called Jev or spawned wrongly: hits=%d spawns=%d", hits.Load(), spawns.Load())
 	}
 }
 
-func TestPhase11HookJevOverlapsRecall(t *testing.T) {
+func TestPhase11HookCacheHitUsesJevAnswer(t *testing.T) {
 	effortHome(t)
-	started := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		close(started)
-		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
-	}))
-	defer srv.Close()
-	t.Setenv("HARNESS_"+"JEV_URL", srv.URL)
-	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"implement phase11 overlapped recall classification"}}`), "")
-	_, task := spawnTask(in)
-	p := &recallPrefetch{task: task, done: make(chan struct{})}
-	ctx := context.WithValue(context.Background(), recallKey{}, p)
-	done := make(chan core.Result, 1)
-	go func() { done <- agentEffortResult(ctx, in) }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		close(p.done)
-		<-done
-		t.Fatal("Jev waited for recall before starting")
+	const task = "implement phase11 cached classification"
+	writeJevEntry(jevKey(jevKindTier, task), jevEntry{Alias: "opus", Signal: "jev:deep", At: time.Now().Unix()})
+	writeJevEntry(jevKey(jevKindAgent, task), jevEntry{Pick: "codex", At: time.Now().Unix()})
+	old := jevFillSpawn
+	jevFillSpawn = func(string, string) bool { t.Error("a hit spawned a fill"); return false }
+	t.Cleanup(func() { jevFillSpawn = old })
+	if alias, signal := hookTier(context.Background(), task); alias != "opus" || signal != "cached-jev:deep" {
+		t.Fatalf("tier = %q, %q", alias, signal)
 	}
-	close(p.done)
-	res := <-done
-	if res.UpdatedInput["model"] != "opus" {
-		t.Fatalf("healthy classification lost: %+v", res)
+	if got := hookAgent(task); got != "codex" {
+		t.Fatalf("agent pick = %q", got)
 	}
 }

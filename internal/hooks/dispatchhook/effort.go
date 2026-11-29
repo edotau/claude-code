@@ -19,7 +19,6 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/routing/agentid"
-	"github.com/edotau/claude-code/internal/routing/jev"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
@@ -34,17 +33,18 @@ var (
 	blankLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\n[ \t\r]*\n\s*`) })
 )
 
-// jevHookBudget is how long a dispatch hook waits for Open-Jev: its median answer is about 0.7 s; tests shrink it.
-var jevHookBudget = time.Second
+// jevHookBudget bounds the detached fill's Jev call (a helper takes 2.5 s); the hook never waits on it.
+var jevHookBudget = 5 * time.Second
 
 type jevHookKey struct{}
 
-// withJevHookBudget caps Jev only; recall and other hook operations retain their caller context.
+// withJevHookBudget gives Jev-bound calls an expired context, so they fall to keyword rules; recall keeps its own.
 func withJevHookBudget(ctx context.Context) (context.Context, context.CancelFunc) {
 	if ctx.Value(jevHookKey{}) != nil {
 		return ctx, func() {}
 	}
-	jevCtx, cancel := context.WithTimeout(ctx, jev.Budget(jevHookBudget))
+	jevCtx, cancel := context.WithCancel(ctx)
+	cancel()
 	return context.WithValue(ctx, jevHookKey{}, jevCtx), cancel
 }
 
@@ -151,9 +151,6 @@ func effortFor(ctx context.Context, in *core.Input, mode spawnMode) core.Result 
 	e := &effortPlan{updated: updated, run: newDispatchRun(session), mode: mode}
 	e.retype(in, fixType)
 	task = e.keepPiAgent(in, fixType, promptField, task)
-	if !explicitModel(in) && !fixedModelTypes[in.Nested("tool_input", "subagent_type")] {
-		go agentpkg.TaskTierCtx(hookJevContext(ctx), task)
-	}
 	return e.finish(ctx, in, promptField, task)
 }
 
@@ -209,7 +206,7 @@ func effortFixType(ctx context.Context, in *core.Input) string {
 		return to
 	}
 	if st == "" && !explicitModel(in) && !agentLineRe().MatchString(briefHeader(prompt)) {
-		if to := agentid.SubagentType(agentpkg.JevAgentCtx(hookJevContext(ctx), prompt)); to != "" && slices.Contains(dispatchTypes(), to) {
+		if to := agentid.SubagentType(hookAgent(prompt)); to != "" && slices.Contains(dispatchTypes(), to) {
 			return to
 		}
 	}

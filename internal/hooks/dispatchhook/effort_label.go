@@ -225,7 +225,7 @@ func pinModelCtx(ctx context.Context, run *dispatchRun, in *core.Input, updated 
 	}
 	model, signal := lookupPin(effectiveType(updated), task)
 	if model == "" {
-		model, signal = agentpkg.TaskTierCtx(hookJevContext(ctx), task)
+		model, signal = hookTier(ctx, task)
 	}
 	if model == "" {
 		return "", ""
@@ -394,7 +394,7 @@ func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any
 	}
 	q.Task = task
 	if q.Model == "" {
-		q.Default, _ = agentpkg.TaskTierCtx(hookJevContext(ctx), q.Task) // the ask runs its pin, else the task tier
+		q.Default, _ = hookTier(ctx, q.Task) // the ask runs its pin, else the task tier
 	}
 	return q, true
 }
@@ -480,7 +480,7 @@ func labelRoute(ctx context.Context, run *dispatchRun, updated map[string]any, s
 	if err != nil {
 		return agentpkg.ModelRoute{Agent: q.Agent}, false, false, err
 	}
-	hint, _ := agentpkg.TaskTierCtx(hookJevContext(ctx), task)
+	hint, _ := hookTier(ctx, task)
 	if hint == "" {
 		hint = router.RuleClassifier{}.Alias(agentpkg.WithoutReviewLoop(task))
 	}
