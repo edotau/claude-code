@@ -50,17 +50,16 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R22 Performance:** make the same work faster, removing no checks; profile and measure before/after for every
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
   loaded benchmarks. Enforced in part by post-commit bench and doctor; hook changes affect cost only (R27).
-- **R23 Land commit-ready, test at the head:** every tracked edit, the main session's included, happens in a
-  worktree (`WORKTREE_MODE=lanes` is the default), never uncommitted in the live checkout. A lane runs build,
-  `go vet`, lint and the review loop (R28) and fixes what it finds; `worktree land` then tests its changed packages and
-  lands it as commits on the head of the local working branch, without asking and without a full build or audit.
-  Tests run once, at the head (owner, 2026-11-28): everything landed is tested together once at that head (changed +
-  importing packages) and fixed there in new
-  commits; a larger failure goes back into a worktree for its own review, fix and land loop. When a landing breaks
-  something, the sessions involved say so over `agents msg`, agree who takes the fix and keep moving (R38).
-  An owner's in-session "no commits" overrides: lanes stay unlanded in their worktrees. A push to origin needs a
-  green full build and `make audit` first, then Mac install/live check; WSL follows R19. Added restrictions wait
-  for approval (R13) (owner, 2026-11-28, 2026-11-29). Enforced by `lane-land` and `worktree land` (lane gate, then the head test).
+- **R23 Land commit-ready, test at the head:** every tracked edit, the main session's included, happens in a worktree
+  (`WORKTREE_MODE=lanes` is the default), never uncommitted in the live checkout. A lane runs build, `go vet`, lint and
+  the review loop (R28) and fixes what it finds; `worktree land` then tests its changed packages and lands it as commits
+  on the head of the local working branch, without asking and without a full build or audit. Tests run once, at the head
+  (owner, 2026-11-28): everything landed is tested together once at that head (changed + importing packages) and fixed
+  there in new commits; a larger failure goes back into a worktree for its own review, fix and land loop. When a landing
+  breaks something, the sessions involved say so over `agents msg`, agree who takes the fix and keep moving (R38). An
+  owner's in-session "no commits" overrides: lanes stay unlanded in their worktrees. A push to origin needs a green full
+  build and `make audit` first, then Mac install/live check; WSL follows R19. Added restrictions wait for approval (R13)
+  (owner, 2026-11-28, 2026-11-29). Enforced by `lane-land` and `worktree land` (lane gate, then the head test).
 - **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`
   (exclude Codex on Databricks); judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or

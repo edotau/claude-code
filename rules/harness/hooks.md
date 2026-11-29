@@ -98,8 +98,8 @@ each Bash call:
 4. Lint suppression (owner, 2026-11-24; `internal/hooks/safety/suppress.go`): an edit that ADDS a lint or type-check
    suppression marker asks in the main session (refactor is the default; approve only a disproportionate fix) and
    denies an agent, which hands the line back in `UNFIXED` with its reason. Existing lines, Bash and `.md`/`.mdx` never
-   count. The main session's ask needs the owner's `safety-scan` matcher to name `Bash|Write|Edit|MultiEdit|NotebookEdit`.
-   Markers and ask layout: `hook-details.md` → safety-scan.
+   count. The main session's ask needs the owner's `safety-scan` matcher to name
+   `Bash|Write|Edit|MultiEdit|NotebookEdit`. Markers and ask layout: `hook-details.md` → safety-scan.
 5. Whole-suite test run (owner, 2026-11-26; `internal/hooks/safety/suitegate.go`): blocks in any agent and any linked
    worktree; the main session in the main checkout and every narrowed run (one package, `-run`, a test file, `-k`)
    pass. Patterns: `hook-details.md` → safety-scan.

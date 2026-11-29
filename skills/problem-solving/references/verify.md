@@ -13,10 +13,10 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 
 ## Gate Sequence
 
-Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check,
-`Skill(simplify)` and the review loop, then scoped tests once at the branch head after landing; the full build + suite + security
-scan only before a push (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with
-`claude-code agents format --path <files>`. Gate names for the report:
+Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check, `Skill(simplify)`
+and the review loop, then scoped tests once at the branch head after landing; the full build + suite + security scan
+only before a push (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with `claude-code
+agents format --path <files>`. Gate names for the report:
 
 ```text
 Gate 1: FORMAT/LINT   — formatters + linters clean                         — every iteration
@@ -29,10 +29,10 @@ Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — 
 
 ## Gate Loop (max 5 iterations per change set)
 
-Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gate 2 once at the head; Gates 3, 4 and 6
-run once before a push. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the remaining
-failures. Gates 2, 3, 4 and 6 belong to the main session at the branch head after landing; a subagent stops after Gate 1
-(`claude-code agents lint <files>`) and runs no test of any shape.
+Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gate 2 once at the head; Gates
+3, 4 and 6 run once before a push. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the
+remaining failures. Gates 2, 3, 4 and 6 belong to the main session at the branch head after landing; a subagent stops
+after Gate 1 (`claude-code agents lint <files>`) and runs no test of any shape.
 
 Per-gate fixes:
 
