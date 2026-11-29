@@ -107,7 +107,7 @@ func relayTranscript(t *testing.T, prompt string, calls ...[2]string) string {
 // relayHandback runs the hand-back hook, in cwd, on a relay whose transcript is tx.
 func relayHandback(t *testing.T, tx, cwd, message string) core.Result {
 	t.Helper()
-	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "SubagentHandback", "agent_id": "a1",
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "SubagentHandback", "agent_id": "a1", "session_id": "s1",
 		"agent_transcript_path": tx, "cwd": cwd, "tool_input": map[string]any{"message": message}})
 	return dispatchhook.Handback(core.ParseInput(strings.NewReader(string(payload))))
 }
