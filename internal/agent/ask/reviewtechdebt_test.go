@@ -3,12 +3,15 @@ package ask
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
@@ -186,5 +189,29 @@ func TestRoundsCap(t *testing.T) {
 	}
 	if o.Rounds = DefaultReviewLoopRounds; o.check() != nil {
 		t.Error("the default rounds must pass")
+	}
+}
+
+// Concurrent first writes to one area note leave one header and every entry.
+func TestFileTechdebtConcurrentFirstWrite(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f := roundFinding{ID: fmt.Sprintf("r-1-%d", i), Severity: "LOW", File: "internal/cli/x.go", Line: i + 1, Claim: "c"}
+			if _, err := fileTechdebt(t.TempDir(), f, "L", time.Now()); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	b, err := os.ReadFile(paths.MemorySub("techdebt", "cli.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(b), "# Techdebt: cli"); n != 1 || strings.Count(string(b), "\n- **") != 8 {
+		t.Errorf("headers = %d, note:\n%s", n, b)
 	}
 }

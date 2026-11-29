@@ -228,7 +228,7 @@ func verifyLine(workdir, verify string) string {
 		return ""
 	}
 	if workdir != "" {
-		verify = "cd " + textutil.QuoteSH(workdir) + " && " + verify
+		verify = "cd " + textutil.QuoteSH(workdir) + " && (" + verify + ")" // the subshell keeps every part in workdir
 	}
 	return strconv.Quote(verify)
 }

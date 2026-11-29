@@ -981,6 +981,14 @@ func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
 	}
 }
 
+// A compound verify command runs whole inside the workdir, background parts included.
+func TestRelayVerifyCompoundStaysInWorkdir(t *testing.T) {
+	got, _ := assets.RelayPrompt("codex", "/dev/null", "/tmp/w", nil, "go test ./a & go test ./b; wait", nil)
+	if !strings.Contains(got, "cd /tmp/w && (go test ./a & go test ./b; wait)") {
+		t.Errorf("verify not wrapped in a workdir subshell: %q", got)
+	}
+}
+
 // The verb's --profile and --model reach the relay's generated ask, not only its label route.
 func TestRelayOverridesReachAsk(t *testing.T) {
 	run := newDispatchRun(nil)
