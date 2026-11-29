@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"math/big"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -403,11 +404,29 @@ func spanPairs(s string) [][2]string {
 	return [][2]string{{"{", "}"}, {"[", "]"}}
 }
 
+// lastFenceJSON is the last fenced block of s when it is valid JSON; the return block goes last, after any other fence.
+func lastFenceJSON(s string) (string, bool) {
+	i := strings.LastIndex(s, "```")
+	if i <= 0 {
+		return "", false
+	}
+	j := strings.LastIndex(s[:i], "```")
+	if j < 0 {
+		return "", false
+	}
+	body := s[j+3 : i]
+	t := strings.TrimSpace(body[strings.IndexByte(body, '\n')+1:])
+	return t, json.Valid([]byte(t))
+}
+
 // jsonSpan is the JSON in an answer: the text itself, a fenced block, or the outermost {...} / [...] span.
 func jsonSpan(answer string) string {
 	s := strings.TrimSpace(answer)
 	if json.Valid([]byte(s)) {
 		return s
+	}
+	if t, ok := lastFenceJSON(s); ok {
+		return t
 	}
 	if _, after, ok := strings.Cut(s, "```"); ok {
 		body := after
@@ -561,6 +580,71 @@ type SubtreeIndex struct {
 
 // SubtreeIndexSchema returns the JSON Schema for SubtreeIndex.
 func SubtreeIndexSchema() string { return SchemaFor[SubtreeIndex]() }
+
+// handbackSchemas is the Handback schema without and with the changes key required.
+var handbackSchemas = sync.OnceValue(func() [2]string {
+	base := SchemaFor[Handback]()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(base), &m); err != nil {
+		panic("wire.HandbackSchema: " + err.Error())
+	}
+	m["required"] = append(m["required"].([]any), "changes")
+	w, err := json.Marshal(m)
+	if err != nil {
+		panic("wire.HandbackSchema: " + err.Error())
+	}
+	return [2]string{base, string(w)}
+})
+
+// HandbackSchema is the worker-return schema; writes also requires the changes key.
+func HandbackSchema(writes bool) string {
+	if writes {
+		return handbackSchemas()[1]
+	}
+	return handbackSchemas()[0]
+}
+
+// IsHandbackSchema reports whether schema is a HandbackSchema; Pi answers it with its handback tool.
+func IsHandbackSchema(schema string) bool {
+	c := compactJSON(schema)
+	return c == compactJSON(handbackSchemas()[0]) || c == compactJSON(handbackSchemas()[1])
+}
+
+// Merge is x plus more, one entry per cleaned path sorted by path; same-path lists are unioned, summaries joined.
+func (x SubtreeIndex) Merge(more ...SubtreeIndex) SubtreeIndex {
+	by := map[string]*SubtreeContract{}
+	for _, ix := range append([]SubtreeIndex{x}, more...) {
+		for _, e := range ix.SubtreeIndex {
+			p := path.Clean(filepath.ToSlash(e.Path))
+			cur := by[p]
+			if cur == nil {
+				cur = &SubtreeContract{Path: p}
+				by[p] = cur
+			}
+			if e.Summary != "" && !strings.Contains(cur.Summary, e.Summary) {
+				cur.Summary = strings.TrimPrefix(cur.Summary+"; "+e.Summary, "; ")
+			}
+			cur.Interface, cur.Invariants = union(cur.Interface, e.Interface), union(cur.Invariants, e.Invariants)
+			cur.SideEffects, cur.KeyFiles = union(cur.SideEffects, e.SideEffects), union(cur.KeyFiles, e.KeyFiles)
+		}
+	}
+	out := SubtreeIndex{SubtreeIndex: make([]SubtreeContract, 0, len(by))}
+	for _, p := range slices.Sorted(maps.Keys(by)) {
+		out.SubtreeIndex = append(out.SubtreeIndex, *by[p])
+	}
+	return out
+}
+
+// union is a plus the items of b it lacks, in order.
+func union(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, s := range b {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 // DecodeSubtreeIndex extracts SubtreeContract items from a SubtreeIndex wrapper or a single SubtreeContract object.
 func DecodeSubtreeIndex(answer string) ([]SubtreeContract, []string, error) {

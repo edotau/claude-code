@@ -286,7 +286,7 @@ func applyCaps(c Caps, req RunOptions) (out RunOptions, dropped, emulated []stri
 	}
 	drop(c.SystemPrompt, req.SystemPrompt != "", "--system-prompt", func() { req.SystemPrompt = "" })
 	drop(c.AppendSystemPrompt, req.AppendSystemPrompt != "", "--append-system-prompt", func() { req.AppendSystemPrompt = "" })
-	if req.OutputSchema != "" && c.OutputSchema != Native { // the answer is validated either way; only the instruction differs
+	if req.OutputSchema != "" && c.OutputSchema != Native && !(c.OutputSchema == None && wire.IsHandbackSchema(req.OutputSchema)) { // the answer is validated either way; only the instruction differs
 		req.Prompt += wire.SchemaInstruction(req.OutputSchema)
 		emulated = append(emulated, "--output-schema")
 	}
@@ -295,3 +295,23 @@ func applyCaps(c Caps, req RunOptions) (out RunOptions, dropped, emulated []stri
 
 // checkPersonaModel refuses a persona's `model: <profile>:<id>`: the front matter's profile key carries the row.
 func checkPersonaModel(p *Schema) error { return providers.CheckModelShared(p.Model) }
+
+// adoptHandback sets the typed return from the checked JSON and renders the answer from it.
+func adoptHandback(res *wire.Result) {
+	if h, _, err := wire.Decode[wire.Handback](string(res.Structured)); err == nil {
+		res.Handback, res.Answer = &h, h.Footer()
+	}
+}
+
+// structureHandback fills Structured from Pi's handback tool answer, which arrives typed instead of as text.
+func structureHandback(res *wire.Result) {
+	if res.Handback != nil && len(res.Structured) == 0 {
+		res.Structured, _ = json.Marshal(res.Handback)
+	}
+}
+
+// repairOptions is the one-shot rerun of a rejected typed return: the answer is data, tools only for Pi's handback.
+func repairOptions(req RunOptions, engine string, err error, answer string) RunOptions {
+	req.Prompt, req.Tools = assets.AgentSchemaRepair(err.Error(), answer), engine == "pi"
+	return req
+}

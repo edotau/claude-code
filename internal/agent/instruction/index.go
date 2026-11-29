@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
@@ -64,19 +66,54 @@ func Build(root string) ([]Row, error) {
 	return rows, nil
 }
 
-// Stale renders docs/INDEX.md and reports whether the file on disk differs; an absent file is stale.
-func Stale(root string) (want string, stale bool, err error) {
-	root, err = filepath.Abs(root)
+// Stale renders docs/INDEX.md and, in the checkout, the generated prompts; it returns files differing on disk.
+func Stale(root string) ([]assets.SkillFile, error) {
+	root, err := filepath.Abs(root)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
 	rows, err := Build(root)
 	if err != nil {
-		return "", false, err
+		return nil, err
 	}
-	want = Markdown(root, trackedOnly(root, rows))
-	have, err := os.ReadFile(IndexFile(root))
-	return want, err != nil || string(have) != want, nil
+	want := []assets.SkillFile{{Path: "docs/INDEX.md", Body: Markdown(root, trackedOnly(root, rows))}}
+	if paths.FileExists(filepath.Join(root, "internal", "assets", "agent", "relays.json")) { // fixture roots skip
+		prompts, err := assets.RenderPrompts()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range prompts {
+			want = append(want, assets.SkillFile{Path: p.Path, Body: wrapProse(p.Body)})
+		}
+	}
+	var stale []assets.SkillFile
+	for _, f := range want {
+		if have, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err != nil || string(have) != f.Body {
+			stale = append(stale, f)
+		}
+	}
+	return stale, nil
+}
+
+// wrapProse wraps prose lines over mdlint.Width; frontmatter, fenced code and table rows stay as rendered.
+func wrapProse(body string) string {
+	var out []string
+	front, fence := strings.HasPrefix(body, "---\n"), false
+	for i, l := range strings.Split(body, "\n") {
+		switch {
+		case front:
+			front = i == 0 || l != "---"
+			out = append(out, l)
+		case strings.HasPrefix(strings.TrimSpace(l), "```"):
+			fence = !fence
+			out = append(out, l)
+		case fence || strings.HasPrefix(l, "|"):
+			out = append(out, l)
+		default:
+			out = append(out, mdlint.WrapItem(l)...)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // trackedOnly drops rule and skill rows git does not track (the owner's own skill dirs): the index is a tracked file.
@@ -95,8 +132,6 @@ func trackedOnly(root string, rows []Row) []Row {
 		return (r.Kind == KindSkill || r.Kind == KindRule) && !tracked[r.File]
 	})
 }
-
-func IndexFile(root string) string { return filepath.Join(root, "docs", "INDEX.md") }
 
 func ruleRows(root string) ([]Row, error) {
 	var rows []Row

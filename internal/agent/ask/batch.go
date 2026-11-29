@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -235,6 +236,7 @@ func lineRequest(l parsedLine, agentName string, base agent.RunOptions) (agent.R
 	if err := lineCapable(name, &req); err != nil {
 		return req, name, fmt.Errorf("line %d: %w", l.N, err)
 	}
+	req.OutputSchema = cmp.Or(req.OutputSchema, lineTask(tl).ReturnSchema()) // an overlay or batch schema wins
 	tl.Prompt = req.Prompt
 	if req.Prompt, err = lineBrief(tl, name, req); err != nil {
 		return req, name, fmt.Errorf("line %d: %w", l.N, err)
@@ -267,8 +269,21 @@ func lineBrief(tl batchLine, agentName string, base agent.RunOptions) (string, e
 		argv = append(argv, "--codemode", base.Codemode)
 	}
 	argv = append(argv, "--tools="+strconv.FormatBool(*cmp.Or(tl.Tools, &base.Tools)))
-	brief, _, err := specBrief(tl.Prompt, argv, Task{Own: tl.Own, Report: tl.Report, Verify: tl.Verify})
+	brief, _, err := specBrief(tl.Prompt, argv, lineTask(tl))
 	return brief, err
+}
+
+// ReturnSchema is the typed return a task brief answers with: changes required when it owns files; "" for no task.
+func (t Task) ReturnSchema() string {
+	if !t.Set() {
+		return ""
+	}
+	return wire.HandbackSchema(len(t.Own) > 0)
+}
+
+// lineTask is the task keys a batch line sets.
+func lineTask(tl batchLine) Task {
+	return Task{Own: tl.Own, Report: tl.Report, Verify: tl.Verify}
 }
 
 // errColonForm marks a refused provider:profile value; a batch counts it as a usage error.

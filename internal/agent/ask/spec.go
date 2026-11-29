@@ -459,11 +459,19 @@ func specBrief(prompt string, argv []string, t Task) (string, *contractOpen, err
 		}
 	}
 	brief, err := agent.RenderBrief(agent.BriefInput{Task: prompt, Agent: bf.name, Owned: t.Own, Report: t.Report,
-		Verify: t.Verify, PlanTask: bf.planTask, Tier: bf.tier, CodeMode: &bf.codeMode})
+		Verify: t.Verify, PlanTask: bf.planTask, Tier: bf.tier, CodeMode: &bf.codeMode, Handback: bf.handback()})
 	if err == nil && o != nil {
 		brief += contractBlock(o)
 	}
 	return brief, o, err
+}
+
+// handback is the return contract the brief asks: json, or none for pi (its handback tool) and an explicit schema.
+func (bf briefFlags) handback() string {
+	if bf.schemaSet || bf.name == "pi" {
+		return ""
+	}
+	return "json"
 }
 
 // briefFlags is what the merged argv dispatches, as the brief renders it.
@@ -471,6 +479,7 @@ type briefFlags struct {
 	name, planTask, tier string
 	workdir              string
 	codeMode             bool
+	schemaSet            bool // an explicit --output-schema or overlay outputSchema replaces the default return
 }
 
 // briefTarget is the agent, code mode, plan task and tier the merged argv dispatches, resolved as the real run will.
@@ -491,7 +500,8 @@ func briefTarget(argv []string) (briefFlags, error) {
 		}
 	}
 	mode, _, _ := validateCodemode(f.codemode, name, "", f.tools, directRoute(f.provider, f.profile))
-	return briefFlags{name: name, planTask: f.planTask, tier: f.tier, workdir: f.workdir, codeMode: mode != "" && mode != "off"}, nil
+	return briefFlags{name: name, planTask: f.planTask, tier: f.tier, workdir: f.workdir, codeMode: mode != "" && mode != "off",
+		schemaSet: helptext.Explicit(fs, "output-schema")}, nil
 }
 
 // typeOverlayArg types a readable --overlay's per-run keys (agent, tier, code mode) for the brief; the real parse errs.
@@ -536,6 +546,9 @@ func withPrompt(f *askFlags, out, args, pos []string, prompt string, task Task) 
 		return nil, err
 	}
 	f.verify = task.Verify
+	if task.Set() && !explicitSchema(target) { // prepended: a flag after a "--" would be positional
+		out = append([]string{"--output-schema", task.ReturnSchema()}, out...)
+	}
 	if prompt != "" && len(pos) == 0 {
 		if _, term := walkArgs(args, []string{briefFlagName}); term < 0 {
 			out = append(out, "--")
@@ -543,6 +556,12 @@ func withPrompt(f *askFlags, out, args, pos []string, prompt string, task Task) 
 		out = append(out, prompt)
 	}
 	return out, nil
+}
+
+// explicitSchema reports whether argv names an output schema, which the task's default return must not replace.
+func explicitSchema(argv []string) bool {
+	bf, _ := briefTarget(argv)
+	return bf.schemaSet
 }
 
 // briefArgv validates task keys against positional prompt and stdin overlay, returning args for briefTarget.

@@ -53,16 +53,16 @@ function allowVerdict(v: any): Verdict {
 // running holds the tool calls in flight; handback checks it, so a handback is the last thing the run does.
 const running = new Set<string>()
 
-// The contract package's enums (contract.TestsValues, contract.Methods); a Go test pins these spellings.
-const HANDBACK_TESTS = ["judged", "executed", "unknown"]
-const HANDBACK_METHODS = ["solo", "fleet"]
+// The handback tool's JSON Schema, written by Go (wire.HandbackSchema); its enums are the validation below.
+const HANDBACK_SCHEMA: any = __HANDBACK_SCHEMA__
+const HANDBACK_STATUSES: string[] = HANDBACK_SCHEMA.properties.status.enum
 
 // handbackError names the first missing or wrong handback field, or "" when the call is complete.
 function handbackError(p: any): string {
-  if (!["DONE", "DONE_WITH_CONCERNS", "NEEDS_CONTEXT", "BLOCKED"].includes(p?.status)) return "status must be DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED"
+  if (!HANDBACK_STATUSES.includes(p?.status)) return "status must be " + HANDBACK_STATUSES.join(", ")
   if (typeof p.summary !== "string" || !p.summary.trim()) return "summary must be a non-empty string"
   if (!Array.isArray(p.unfixed) || p.unfixed.some((s: any) => typeof s !== "string")) return "unfixed must be an array of strings (empty if none)"
-  return enumError("tests", p.tests, HANDBACK_TESTS) || enumError("method", p.method, HANDBACK_METHODS)
+  return enumError("tests", p.tests, HANDBACK_SCHEMA.properties.tests.enum) || enumError("method", p.method, HANDBACK_SCHEMA.properties.method.enum)
 }
 
 // enumError is "" for an omitted or listed value, else the retry text naming the field.
@@ -131,10 +131,7 @@ const ACTIONS: Record<string, any> = {
   handback: { label: "Hand back", executionMode: "sequential", promptSnippet: "handback: report the task's outcome; call it once, last",
     constrainedSampling: { type: "json_schema", strict: "prefer" },
     description: "Finish: report the outcome of the task. Call once, last.",
-    parameters: { type: "object", additionalProperties: false, required: ["status", "summary", "unfixed"],
-      properties: { status: { type: "string", enum: ["DONE", "DONE_WITH_CONCERNS", "NEEDS_CONTEXT", "BLOCKED"] },
-        summary: { type: "string" }, unfixed: { type: "array", items: { type: "string" } },
-        tests: { type: "string", enum: HANDBACK_TESTS }, method: { type: "string", enum: HANDBACK_METHODS } } } },
+    parameters: HANDBACK_SCHEMA },
 }
 
 // stopTree ends the action's process tree: taskkill /T on Windows, SIGTERM (the gate reaps its tree) elsewhere.

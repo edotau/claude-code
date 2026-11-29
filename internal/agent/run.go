@@ -362,8 +362,28 @@ func (c *Client) Run(ctx context.Context, o RunOptions, out wire.Sink) (wire.Res
 	return c.Exec(ctx, p, out, RunRecordedOpts{})
 }
 
-// Run drops unsupported fields loudly, then runs r under DefaultPolicy with req.Timeout per attempt.
+// Run is runEngine plus one repair rerun when the typed return missed its schema.
 func Run(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, notify func(string)) (wire.Result, error) {
+	res, err := runEngine(ctx, r, req, sink, notify)
+	if err == nil || !wire.IsSchemaError(err) || !wire.IsHandbackSchema(req.OutputSchema) || ctx.Err() != nil {
+		return res, err
+	}
+	again, err2 := runEngine(ctx, r, repairOptions(req, r.Name(), err, res.Answer), sink, notify)
+	total := wire.Usage{ // both runs count toward budgets and the token ledger
+		InputTokens: res.Usage.InputTokens + again.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens + again.Usage.OutputTokens,
+		CacheCreationTokens: res.Usage.CacheCreationTokens + again.Usage.CacheCreationTokens,
+		CacheReadTokens:     res.Usage.CacheReadTokens + again.Usage.CacheReadTokens, CostUSD: res.Usage.CostUSD + again.Usage.CostUSD,
+	}
+	if err2 == nil {
+		again.Usage = total
+		return again, nil
+	}
+	res.Usage, res.Status, res.Handback = total, wire.StatusPartial, nil // the answer is kept; the handback is reported missing
+	return res, err
+}
+
+// runEngine drops unsupported fields loudly, then runs r under DefaultPolicy with req.Timeout per attempt.
+func runEngine(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, notify func(string)) (wire.Result, error) {
 	ctx, req.Values = RunValues(ctx, req.Values)
 	if sink == nil {
 		sink = wire.Discard
@@ -432,7 +452,13 @@ func refuseToollessEdit(req RunOptions) error {
 func checkAnswer(res *wire.Result, schema, name string) *retry.Error {
 	var e *retry.Error
 	if schema != "" {
-		e = checkStructured(res, schema, name)
+		typed := wire.IsHandbackSchema(schema)
+		if typed {
+			structureHandback(res)
+		}
+		if e = checkStructured(res, schema, name); e == nil && typed {
+			adoptHandback(res)
+		}
 	}
 	if e == nil && emptyAnswer(*res) {
 		progressed := res.Usage.OutputTokens > 0 // output was produced but no answer: do not rerun it elsewhere

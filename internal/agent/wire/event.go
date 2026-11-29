@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -367,12 +366,7 @@ func (l *EventLog) writeLocked(ev Event) {
 		ev.Envelope = &env
 	}
 	if ev.Envelope != nil && ev.Envelope.Handback != nil {
-		env, h := *ev.Envelope, *ev.Envelope.Handback
-		h.Summary = textutil.RedactSecrets(h.Summary)
-		h.Unfixed = slices.Clone(h.Unfixed)
-		for i, item := range h.Unfixed {
-			h.Unfixed[i] = textutil.RedactSecrets(item)
-		}
+		env, h := *ev.Envelope, ev.Envelope.Handback.Redact(textutil.RedactSecrets)
 		env.Handback = &h
 		ev.Envelope = &env
 	}

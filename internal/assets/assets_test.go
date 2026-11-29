@@ -128,10 +128,20 @@ func withoutFieldsHeader(src []byte) []byte {
 	return rest
 }
 
+// eachReaderRenders checks every accessor of a comma-separated list renders its template with sample input.
+func eachReaderRenders(kind, reader string) bool {
+	for name := range strings.SplitSeq(reader, ",") {
+		if !inventoryBytesMatch(nil, kind, name, nil) {
+			return false
+		}
+	}
+	return true
+}
+
 // readerBytesErr requires the exact embedded bytes; only a rendered workflow skeleton may lose its header.
 func readerBytesErr(path, kind, reader string, read func() []byte) error {
 	want, err := files.ReadFile(path)
-	if err == nil && (inventoryBytesMatch(read, kind, reader, want) ||
+	if err == nil && (inventoryBytesMatch(read, kind, reader, want) || read == nil && eachReaderRenders(kind, reader) ||
 		strings.HasSuffix(path, ".js.tmpl") && inventoryBytesMatch(read, kind, reader, withoutFieldsHeader(want))) {
 		return nil
 	}
@@ -305,6 +315,15 @@ func agentRenderCases() []renderCase {
 		{"AgentPersona", "", func() string { return AgentPersona(PersonaFrame{"nm", "desc", two}) }},
 		{"AgentMidRun", "edit", func() string { return AgentMidRun("who", "part", "rec", two, true) }},
 		{"AgentMidRun", "read", func() string { return AgentMidRun("who", "part", "rec", two, false) }},
+		{"AgentSchemaRepair", "", func() string { return AgentSchemaRepair("x", "ans") }},
+		{"RenderPrompts", "", func() string {
+			rows, err := RenderPrompts()
+			var out strings.Builder
+			for _, r := range rows {
+				out.WriteString(r.Body)
+			}
+			return mustRender(out.String(), err)
+		}},
 		{"AgentPartial", "", func() string { return AgentPartial(two) }},
 		{"AgentReconcile", "", func() string { return AgentReconcile(two) }},
 		{"AgentHandoff", "", func() string { return AgentHandoff("codex", two) }},
@@ -384,8 +403,12 @@ func planHookRenderCases() []renderCase {
 
 func briefRenderCases() []renderCase {
 	return []renderCase{
-		{"BriefBody", "pi", func() string { return BriefBody(BriefFrame{"pi", "own", "ver", "rep", "task", "/r", true}) }},
-		{"BriefBody", "claude", func() string { return BriefBody(BriefFrame{"claude", "", "ver", "rep", "task", "/r", false}) }},
+		{"BriefBody", "pi", func() string {
+			return BriefBody(BriefFrame{Agent: "pi", OwnedLine: "own", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r", Rtk: true})
+		}},
+		{"BriefBody", "claude", func() string {
+			return BriefBody(BriefFrame{Agent: "claude", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r"})
+		}},
 		{"LoopPlanner", "", func() string { return LoopPlanner("goal", 2, 5, 3, 9, digestLimit, two) }},
 		{"LensPrompt", "extra", func() string { return LensPrompt("T", "obj", []string{"q1", "q2"}, "catalogue") }},
 		{"LensPrompt", "plain", func() string { return LensPrompt("T", "obj", []string{"q1"}, "") }},
@@ -753,6 +776,9 @@ func TestReviewBriefFieldsDeclared(t *testing.T) {
 			t.Fatalf("%s: %v", path, err)
 		}
 		set := map[string]*parse.ListNode{path: trees["brief"].Root}
+		for _, src := range briefAssociated(path) {
+			maps.Copy(set, definesOf(t, src))
+		}
 		for _, p := range declarationProblems(set, path, true) {
 			t.Error(p)
 		}
@@ -766,6 +792,33 @@ func TestReviewBriefFieldsDeclared(t *testing.T) {
 			t.Error(p)
 		}
 	}
+}
+
+// briefAssociated lists the files whose defines renderBrief shares with a brief.
+func briefAssociated(path string) []string {
+	out := []string{"brief/brief.tmpl", path}
+	if path == "review/bench/briefs/review.tmpl" {
+		out = append(out, "review/bench/briefs/fix.tmpl")
+	}
+	return out
+}
+
+// definesOf parses a template file and returns its {{define}} blocks by bare name, as text/template shares them.
+func definesOf(t *testing.T, path string) map[string]*parse.ListNode {
+	t.Helper()
+	trees := map[string]*parse.Tree{}
+	root := parse.New("~file")
+	root.Mode = parse.ParseComments
+	if _, err := root.Parse(string(read(path)), "", "", trees, templateFuncs); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	out := map[string]*parse.ListNode{}
+	for name, tree := range trees {
+		if name != "~file" {
+			out[name] = tree.Root
+		}
+	}
+	return out
 }
 
 // itemFieldProblems checks each named range scope's item fields against the element type of that input field.

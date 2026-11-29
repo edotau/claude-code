@@ -15,10 +15,10 @@ import (
 func cmdInstructionIndex(args []string) int {
 	fs := helptext.NewFlagSet("index", helptext.Page{
 		Usage: "claude-code index [--format text|json] [--write|--check]",
-		About: "List instruction sources and command entry points."})
+		About: "List instruction sources; --write renders docs/INDEX.md and generated prompts."})
 	format := helptext.FormatFlag(fs)
-	write := fs.Bool("write", false, "write docs/INDEX.md from the current sources")
-	check := fs.Bool("check", false, "exit 1 when docs/INDEX.md differs from the current sources")
+	write := fs.Bool("write", false, "write docs/INDEX.md and generated prompts from the sources")
+	check := fs.Bool("check", false, "exit 1 when a generated file differs from its sources")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -43,24 +43,27 @@ func cmdInstructionIndex(args []string) int {
 
 func init() { instruction.VerbRows = commandIndexRows }
 
-// indexFile writes docs/INDEX.md, or with write false reports whether it is stale.
+// indexFile writes the stale generated files (docs/INDEX.md and prompts), or with write false reports them.
 func indexFile(write bool) int {
 	root := paths.ConfigDir()
-	want, stale, err := instruction.Stale(root)
+	stale, err := instruction.Stale(root)
 	if err != nil {
 		return helptext.Fail("index: %v", err)
 	}
-	if !stale {
-		return 0
+	if !write && len(stale) > 0 {
+		names := make([]string, len(stale))
+		for i, f := range stale {
+			names[i] = f.Path
+		}
+		return helptext.Fail("index: stale: %s; run claude-code index --write", strings.Join(names, ", "))
 	}
-	path := instruction.IndexFile(root)
-	if !write {
-		return helptext.Fail("index: %s is stale; run claude-code index --write", path)
+	for _, f := range stale {
+		path := filepath.Join(root, filepath.FromSlash(f.Path))
+		if err := paths.AtomicWrite(path, []byte(f.Body), 0o644); err != nil {
+			return helptext.Fail("index: %v", err)
+		}
+		fmt.Println("wrote", path)
 	}
-	if err := paths.AtomicWrite(path, []byte(want), 0o644); err != nil {
-		return helptext.Fail("index: %v", err)
-	}
-	fmt.Println("wrote", path)
 	return 0
 }
 

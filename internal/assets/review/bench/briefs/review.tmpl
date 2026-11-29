@@ -44,12 +44,10 @@ The owner decides that exception; a reviewer must not silently approve it. Name 
 
 ## Leaf rules
 
-- Read-only: never edit files, revert anyone's changes, or commit, stash, checkout, reset, restore, switch, merge, or push.
-- No benchmark edits or deletions; D6 requires owner approval for every deletion batch.
-- D1 allows only driver commits in lanes; never commit on main, merge a lane, or advance rolling.txt before merge.
-- Never wipe or rewrite the dispatch environment, print credentials, use sudo, or delete files.
-- Never use foreground sleep; use background work and its completion notification.
-- {{if not .CodeMode}}Shell output uses rtk; use rtk read for files and rtk bypass when exact bytes matter. {{end}}Run only scoped checks.
+- Read-only: never edit files or delete files.
+{{template "bench-rules"}}- D1 allows only driver commits in lanes; never commit on main, merge a lane, or advance rolling.txt before merge.
+- Never print credentials.
+{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}{{end}}- Run only scoped checks.
 - Report unowned compile failures and missing evidence; do not repair them or launch a lower-tier judgment.
 
 ## Reporting contract

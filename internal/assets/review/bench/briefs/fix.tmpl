@@ -28,7 +28,6 @@ Reduce allocations, use independent concurrency, consider caching, or make fewer
 Never remove any check, error path, cancellation, ordering guarantee, or required work to improve a benchmark.
 Caching requires owner approval before KEEP, even if outputs appear identical; report freshness and invalidation.
 Keep all benchmark files and *_test.go unchanged: editing them changes the epoch and invalidates the comparison.
-Do not edit, rewrite, replace, or delete benchmarks; D6 requires owner approval for every deletion batch.
 If a safe fix needs files outside Owned, stop and report the blocker.
 
 ## Verification
@@ -48,13 +47,10 @@ Inspect the entire lane diff for ownership and unchanged benchmarks. Run Skill(s
 
 ## Leaf rules
 
-- Never revert a change you did not make; no git commit, stash, checkout, reset, restore, switch, merge, or push.
-- Edit only the named production files with Edit or Write, never a splice script, sed -i, perl -pi, or shell heredoc.
+{{template "bench-rules"}}- Edit only the named production files with Edit or Write, never a splice script, sed -i, perl -pi, or shell heredoc.
 - Report compile errors in unowned files; do not fix them. Do not add tests or modify existing tests in this fix lane.
-- Never wipe or rewrite the dispatch environment, print credentials, use sudo, or delete outside scratch directories.
-- Never use foreground sleep; use background work and its completion notification.
-{{if not .CodeMode}}- Shell output uses rtk; use rtk read for files and rtk bypass when exact bytes matter. go vet stays bare.
-{{end}}- Run scoped checks only, never the full suite. Fix leaves use Databricks with the harness's R6 model mix.
+- Never print credentials or delete outside scratch directories.
+{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}{{end}}- Run scoped checks only, never the full suite. Fix leaves use Databricks with the harness's R6 model mix.
 - Hand back uncommitted. D1 reserves commits for the driver in lanes only; never commit on main or merge a lane.
 - Do not record a KEEP or advance rolling.txt; the driver owns decisions and baseline promotion after merge.
 
@@ -64,3 +60,6 @@ Return the full report in your final answer, opening with DONE, DONE_WITH_CONCER
 Include absolute files with numstat, commands and exit codes, before/after numbers, output-identity evidence,
 checks preserved, cache/concurrency risks, gross production lines added/deleted, and anything blocked.
 Name the unchanged benchmark epoch evidence and what the driver needs for its interleaved run and Opus review.
+{{define "bench-rules"}}{{/* fields: - */}}- Never revert a change you did not make; no git commit, stash, checkout, reset, restore, switch, merge, or push.
+- No benchmark edits or deletions; D6 requires owner approval for every deletion batch.
+{{end}}

@@ -1,0 +1,148 @@
+[
+  {
+    "name": "codex",
+    "description": [
+      "Cross-family review, plan vetting, delegated edits and scoped verification as codex: a scoped terminal leaf whose",
+      "work runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"codex\",\"codemode\":\"on\"}` on the Databricks route."
+    ],
+    "color": "red",
+    "maxTurns": 250,
+    "briefAgent": "codex",
+    "route": "No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line, else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the run's receipt names what ran (its own CLI is the fallback hop). The Codex CLI itself stays reachable from the main session: `claude-code codex …`, or overlay `{\"runner\":\"cli\"}`. Role rotation covers codex's models too.",
+    "owns": [
+      "**Cross-family diff review** — the brief carries the diff scope and the review checklist; verdicts `SHIP | FIX REQUIRED | BLOCK`.",
+      "**Task-brief vetting** before implementation, **the scoped gate run** (`skills/problem-solving/references/verify.md`, touched packages only) and **any delegated edit** in the files the brief names."
+    ],
+    "overlay": {
+      "agent": "codex",
+      "provider": "databricks",
+      "profile": "auto",
+      "codemode": "on",
+      "timeout": "60m",
+      "tools": true
+    },
+    "commandOverlay": {
+      "agent": "codex",
+      "tools": true
+    },
+    "command": "Send a task to the codex agent on its own pin, here or on --host <host>"
+  },
+  {
+    "name": "copilot",
+    "description": [
+      "Test repair, mechanical edits, review and authorized LAST-MILE landings as copilot: a scoped terminal leaf whose work",
+      "runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"copilot\",\"codemode\":\"on\"}` on the Databricks route."
+    ],
+    "color": "cyan",
+    "maxTurns": 200,
+    "briefAgent": "copilot",
+    "route": "No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line, else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the run's receipt names what ran (its own CLI is the fallback hop). The Copilot CLI on its own login stays reachable from the main session: `claude-code copilot …`, or overlay `{\"runner\":\"cli\"}`. Role rotation covers copilot's models too.",
+    "owns": [
+      "**Test repair** — briefs name `rules/standards/testing-guidelines.md` → TEST; a regression is reported, never greened.",
+      "**Authorized landings** — briefs name `rules/harness/workflow-tree.md` → LAST-MILE.",
+      "**Mechanical edits and diff review** in the files and scope the brief names."
+    ],
+    "overlay": {
+      "agent": "copilot",
+      "provider": "databricks",
+      "profile": "auto",
+      "codemode": "on",
+      "timeout": "60m",
+      "tools": true
+    },
+    "commandOverlay": {
+      "agent": "copilot",
+      "tools": true
+    },
+    "command": "Send a task to the copilot agent on its own pin, here or on --host <host>"
+  },
+  {
+    "name": "gemini",
+    "description": [
+      "Codebase sweeps, targeted traces, cited research and diff review as gemini: a scoped terminal leaf whose work runs",
+      "as one typed `claude-code agents ask` with overlay `{\"agent\":\"gemini\"}` on agy, its own pin (Google first-party)."
+    ],
+    "color": "purple",
+    "maxTurns": 200,
+    "briefAgent": "gemini",
+    "route": "No overlay `provider`, `profile` or `model`: the ask runs agy on gemini's own pin (`claude-code gateway resolve gemini`, Google first-party) and the model comes from the brief's `Tier:` line, else its wording. Databricks only when the owner names it for a dispatch (overlay `\"provider\":\"databricks\",\"profile\":\"<p>\"`, R20); the receipt names what ran. Role rotation covers gemini's models too.",
+    "owns": [
+      "**Sweeps and traces** — the brief names the files or entry points; findings carry file, line and evidence.",
+      "**Cited research** and **diff review** — findings with file, line, severity and evidence; never applies fixes.",
+      "**Lens review of a concept file** — `claude-code gemini review --concept <file> --lens all --round new --format plan`."
+    ],
+    "overlay": {
+      "agent": "gemini",
+      "timeout": "60m",
+      "tools": true
+    },
+    "commandOverlay": {
+      "agent": "gemini",
+      "tools": true
+    },
+    "command": "Send a task to the gemini agent on its own pin, here or on --host <host>"
+  },
+  {
+    "name": "opencode",
+    "description": [
+      "Code and documentation work, library lookups and diff review as opencode: a scoped terminal leaf whose work runs as",
+      "one typed `claude-code agents ask` with overlay `{\"agent\":\"opencode\"}` on the Databricks route."
+    ],
+    "color": "yellow",
+    "maxTurns": 200,
+    "briefAgent": "opencode",
+    "extra": "**Code mode** (only when the brief says so) — the same ask with `\"codemode\":\"on\"` in the overlay:\n\n```bash\nclaude-code agents ask --background --overlay '{\"agent\":\"opencode\",\"provider\":\"databricks\",\"profile\":\"auto\",\"codemode\":\"on\",\"timeout\":\"60m\",\"tools\":true}' - < PATH\n```\n\nIt sets `CODEMODE=on` and opencode's `OPENCODE_EXPERIMENTAL_CODE_MODE`, so rtk is off inside the run. Overlay `\"codemode\":\"only\"` is not offered for opencode (it runs off with a note). Its effect on opencode's tool list is unverified.",
+    "route": "No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line, else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the run's receipt names what ran (its own CLI is the fallback hop). The OpenCode CLI and its catalog stay reachable from the main session: `claude-code opencode …`, or overlay `{\"runner\":\"cli\"}`. Role rotation covers opencode's models too.",
+    "owns": [
+      "**Code changes and doc updates** in the files the brief names; **doc lookups** from current official sources.",
+      "**Diff review** — findings with file, line, severity and evidence."
+    ],
+    "overlay": {
+      "agent": "opencode",
+      "provider": "databricks",
+      "profile": "auto",
+      "timeout": "60m",
+      "tools": true
+    },
+    "commandOverlay": {
+      "agent": "opencode",
+      "tools": true
+    },
+    "command": "Send a task to the opencode agent on its own pin, here or on --host <host>"
+  },
+  {
+    "name": "coworker",
+    "description": [
+      "Script-style work that needs raw tool output, as pi in code mode: a scoped terminal leaf whose work runs as one typed",
+      "`claude-code agents ask` with overlay `{\"agent\":\"pi\",\"codemode\":\"on\"}` on the Databricks route, with rtk off inside the run."
+    ],
+    "color": "orange",
+    "maxTurns": 200,
+    "briefAgent": "pi",
+    "role": "Runs one scoped task as the typed Pi code-mode ask below and hands back its verdict; this file defines a terminal leaf, the main session owns orchestration. Pick it when the work parses tool output (counts, JSON, file lists, exact bytes) or is a script of many calls. Code mode sets `CODEMODE=on`, so the rtk-rewrite hook, the rtkwrap shims and `rtkwrap.ForModel` leave every command bare (`rules/standards/rtk.md` → Code mode). The type `coworker` means Pi in code mode (`CodeModeRow.TypedByMode`, `/Users/edotau/.claude/internal/routing/agentid/agentid.go`): its record is typed `coworker` and its receipt reads `coworker`. A dispatch typed `pi`, or a `claude` brief whose `Agent:` line names `pi`, is retyped here; a `Codemode: off` brief goes back to `claude` as a plain Pi ask.",
+    "invocation": "**In a session** — `Agent` with `subagent_type: coworker`, `/coworker <task>`, or a dispatch brief. **Headless** — the same ask from the main session (`rules/harness/pi-carried.md` → Pi); overlay `\"agent\":\"coworker\"` is the same run.",
+    "route": "Overlay `\"codemode\":\"only\"` routes every tool through scripts; use it only when the brief says so. No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line, else its wording. Role rotation covers Pi's models too. The run's receipt names what ran; its record shows code mode on.",
+    "owns": [
+      "**Script-style edits and audits** in the files the brief names, with raw (unprefixed) tool output.",
+      "**Exact-output tasks** — counts, file lists and JSON a later step compares."
+    ],
+    "plain": true,
+    "overlay": {
+      "agent": "pi",
+      "provider": "databricks",
+      "profile": "auto",
+      "codemode": "on",
+      "timeout": "60m",
+      "tools": true
+    },
+    "commandOverlay": {
+      "agent": "pi",
+      "provider": "databricks",
+      "profile": "auto",
+      "autonomous": true,
+      "codemode": "on",
+      "tools": true
+    },
+    "command": "Send a task to the coworker (pi in code mode) on the Databricks arm, here or on --host <host>"
+  }
+]

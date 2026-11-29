@@ -1,8 +1,11 @@
 package assets
 
+import "cmp"
+
 type BriefFrame struct {
 	Agent, OwnedLine, Verify, Report, Task, ReportsDir string
-	Rtk                                                bool // the rtk shell-output line shows
+	Rtk                                                bool   // the rtk shell-output line shows
+	Handback                                           string // "tool", "json" or "": how the return contract is asked
 }
 
 var briefTemplates = loadTemplates("brief/*.tmpl")
@@ -10,9 +13,10 @@ var briefTemplates = loadTemplates("brief/*.tmpl")
 func renderBriefText(name string, input any) string { return renderFrom(briefTemplates(), name, input) }
 
 func BriefBody(in BriefFrame) string {
+	handback := cmp.Or(in.Handback, map[bool]string{true: "tool"}[in.Agent == "pi"])
 	return renderBriefText("brief.tmpl", tmplFields{
 		"Agent": in.Agent, "OwnedLine": in.OwnedLine, "Verify": in.Verify, "Report": in.Report, "Task": in.Task,
-		"ReportsDir": in.ReportsDir, "Rtk": in.Rtk, "Handback": in.Agent == "pi",
+		"ReportsDir": in.ReportsDir, "Rtk": in.Rtk, "Handback": handback, "HandbackTool": handback == "tool", "HandbackBlock": false,
 	})
 }
 

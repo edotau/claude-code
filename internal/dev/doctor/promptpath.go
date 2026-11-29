@@ -56,7 +56,7 @@ func promptPath(root string) []check {
 	docs := instructionDocs(root)
 	return []check{
 		hop("H1 CLAUDE.md", claudeMD(root)),
-		softHop("H1 docs/INDEX.md", indexStale(root)),
+		hop("H1 generated files", generatedStale(root)),
 		softHop("H1 instruction-index shapes", shapeFindings(root, "instruction-index")),
 		hop("H2 rules", rules(root)),
 		softHop("H2 rule shapes", shapeFindings(root, "rule")),
@@ -90,18 +90,17 @@ func softHop(name string, findings []string) check {
 	return check{Name: name, Detail: fmt.Sprintf("warn %d advisory finding(s)\n%s", len(findings), strings.Join(findings, "\n"))}
 }
 
-// indexStale reports an absent or out-of-date docs/INDEX.md as one finding.
-func indexStale(root string) []string {
-	rel := "docs/INDEX.md"
-	if !paths.FileExists(instruction.IndexFile(root)) {
-		return []string{rel + ":1: missing (fix with `claude-code index --write`)"}
+// generatedStale reports each absent or out-of-date generated file (docs/INDEX.md, prompts) as one finding.
+func generatedStale(root string) []string {
+	stale, err := instruction.Stale(root)
+	if err != nil {
+		return []string{fmt.Sprintf("docs/INDEX.md:1: cannot render: %v (fix at the instruction sources)", err)}
 	}
-	if _, stale, err := instruction.Stale(root); err != nil {
-		return []string{fmt.Sprintf("%s:1: cannot render: %v (fix at the instruction sources)", rel, err)}
-	} else if stale {
-		return []string{rel + ":1: stale (fix with `claude-code index --write`)"}
+	var out []string
+	for _, f := range stale {
+		out = append(out, f.Path+":1: stale (fix with `claude-code index --write`; a hand edit belongs in its sources)")
 	}
-	return nil
+	return out
 }
 
 func lines(path string) ([]string, error) {

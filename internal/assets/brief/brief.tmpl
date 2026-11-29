@@ -1,4 +1,4 @@
-{{/* fields: Agent Handback OwnedLine Report ReportsDir Rtk Task Verify */}}{{if .Agent}}Agent: {{.Agent}}
+{{/* fields: Agent Handback HandbackBlock HandbackTool OwnedLine Report ReportsDir Rtk Task Verify */}}{{if .Agent}}Agent: {{.Agent}}
 {{end}}Owned: {{.OwnedLine}}
 Mode: implementation; edit only owned files
 {{if .Verify}}Verify: {{.Verify}}
@@ -12,17 +12,11 @@ Task:
 - Never revert a change you did not make; no `git commit`, `stash`, `checkout`, `reset` or `restore`.
 - Working in a lane (`~/worktrees/<repo>/<name>`): once verify passes, commit your owned files there with
   `claude-code worktree commit --task <id> -m <msg> <files>` before handing back; `lane-land` then lands it.
-{{template "no-sleep"}}- Always end with SubagentHandback when the host offers it, on every brief, audits included.
-- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
+{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
   it; never a new `HARNESS_*` name; say in the hand-back what you reused or why nothing fit.
-- Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
-- Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
-  `safety-scan` blocks it for a leaf; hand the exact command back for the main session to run.
-- CLAUDE.md: main session only (`safety-scan` blocks a leaf's write). Hand the change back to the main session (or
+{{template "heredoc"}}{{template "env-wipe"}}- CLAUDE.md: main session only (`safety-scan` blocks a leaf's write). Hand the change back to the main session (or
   message it) with the exact file path and the edit to make.
-- Edit source with Edit or Write, never a splice script, `sed -i` or `perl -pi`; mutation-test a copy under `$TMPDIR`;
-  no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential variable, even piped to `grep`.
-- A `python3` heredoc that rewrites a file is a splice script; write a helper script with Write, not heredoc + chmod.
+{{template "edit-tools"}}- A `python3` heredoc that rewrites a file is a splice script; write a helper script with Write, not heredoc + chmod.
 - Every `rm` names a literal path: no `$(...)`, unquoted variable or glob; never `rm` in `bash -c`/`sh -c`.
 - Never read/export live vault or provider config (`vault ls`, `vault get`) unless the brief names it; use fixtures.
 - Edit only the owned files; a package owns the `_test.go` of each owned source file. A compile error in a file you do
@@ -44,12 +38,20 @@ Task:
 gross production lines added and deleted, what net growth clarified, and anything blocked.
 Final answer: at most 8 lines: done or not, verify result, observable proof, gross production lines added
 and deleted, anything blocked, and the full report path.
-{{if .Handback}}{{template "handback"}}{{end}}{{define "no-sleep"}}{{/* fields: - */}}- Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
+{{if .Handback}}{{template "handback" .}}{{end}}{{define "subagent-handback"}}{{/* fields: - */}}- Always end with SubagentHandback when the host offers it, on every brief, audits included.
+{{end}}{{define "heredoc"}}{{/* fields: - */}}- Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
+{{end}}{{define "env-wipe"}}{{/* fields: - */}}- Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
+  `safety-scan` blocks it for a leaf; hand the exact command back for the main session to run.
+{{end}}{{define "edit-tools"}}{{/* fields: - */}}- Edit source with Edit or Write, never a splice script, `sed -i` or `perl -pi`; mutation-test a copy under `$TMPDIR`;
+  no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential variable, even piped to `grep`.
+{{end}}{{define "no-sleep"}}{{/* fields: - */}}- Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
   `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or `git log`.
 {{end}}{{define "rtk"}}{{/* fields: - */}}- Shell output you read goes through rtk: `rtk git|go|grep|rg|ls|find|diff|wc …`, `rtk grep -n`, `rtk git diff`, `rtk go test`; one file
   is the Read tool, never cat/head; exact bytes: `rtk bypass <cmd>`.
 {{end}}{{define "verify-order"}}{{/* fields: - */}}- Order: format → lint → live check → Skill(simplify); run no test of any shape and write none, never `./...`; the main session tests at sign-off. `claude-code agents lint <files>` is the one check: it compiles, type-checks, lints and applies the size and complexity caps in any language; a test command you type runs it instead.
-{{end}}{{define "handback"}}{{/* fields: - */}}Finish by calling the `handback` tool once, last, with `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
+{{end}}{{define "handback"}}{{/* fields: HandbackBlock HandbackTool */}}{{if .HandbackTool}}Finish by calling the `handback` tool once, last, with{{else}}{{if .HandbackBlock}}End with one fenced `json` block, after the report and its `UNFIXED:` line, with{{else}}Answer with only the JSON return, with{{end}}{{end}} `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
 `summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
-unknown) and `method` (solo, or fleet if you sub-contracted): the harness builds the verdict and the `UNFIXED:` line.
+unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit: file, line, what, assumption;
+required when you own files) and `subtree_index` (one entry per file or directory you read or own: path, summary,
+interface, invariants, side_effects, key_files){{if .HandbackBlock}}.{{else}}: the harness builds the verdict and the `UNFIXED:` line.{{end}}
 {{end}}

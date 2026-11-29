@@ -75,7 +75,8 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 
 ## Leaf rules
 
-- Never revert a change you did not make; no `git commit`, `stash`, `checkout`, `reset` or `restore`.
+- The brief's own leaf rules (`internal/assets/brief/brief.tmpl`) ride every `agents ask --waves` brief; list only
+  this plan's extra rules here.
 - Reproduce before fixing; the live before/after run is the evidence; a regression test is an owner-approved proposal.
 - Write the full report to `<store>/reports/`; return a verdict of at most 8 lines.
 

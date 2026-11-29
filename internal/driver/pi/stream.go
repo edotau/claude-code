@@ -12,7 +12,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/platform/contract"
 )
 
 // piEvent is one line of `pi --mode json`; only the fields the parser and the driver read are decoded.
@@ -100,40 +99,10 @@ func parseEvents(br *bufio.Reader, sink wire.Sink, onMeaningful func(), onEvent 
 	return res, err
 }
 
-// handbackStatuses is the schema's status enum: the verdict words.
-var handbackStatuses = []string{"DONE", "DONE_WITH_CONCERNS", "NEEDS_CONTEXT", "BLOCKED"}
-
-// optionalEnum is "" for an absent field; a stated one (null included) must be a string listed in allowed.
-func optionalEnum[T ~string](raw json.RawMessage, allowed []T) (T, bool) {
-	if raw == nil {
-		return "", true
-	}
-	var s T
-	if json.Unmarshal(raw, &s) != nil || !slices.Contains(allowed, s) {
-		return "", false
-	}
-	return s, true
-}
-
-// parseHandback decodes a call's args; ok is false for a malformed call or a status outside the enum.
-func parseHandback(args json.RawMessage) (h wire.Handback, ok bool) {
-	var raw struct {
-		Status  string          `json:"status"`
-		Summary *string         `json:"summary"`
-		Unfixed *[]string       `json:"unfixed"`
-		Tests   json.RawMessage `json:"tests"`
-		Method  json.RawMessage `json:"method"`
-	}
-	// sampling is only "preferred" strict, so every required field is checked here
-	if json.Unmarshal(args, &raw) != nil || !slices.Contains(handbackStatuses, raw.Status) || raw.Summary == nil || raw.Unfixed == nil {
-		return wire.Handback{}, false
-	}
-	tests, okT := optionalEnum(raw.Tests, contract.TestsValues())
-	method, okM := optionalEnum(raw.Method, contract.Methods())
-	if !okT || !okM {
-		return wire.Handback{}, false
-	}
-	return wire.Handback{Status: raw.Status, Summary: *raw.Summary, Unfixed: *raw.Unfixed, Tests: tests, Method: method}, true
+// parseHandback decodes a call's args; ok is false for a call that fails the handback schema.
+func parseHandback(args json.RawMessage) (wire.Handback, bool) {
+	h, _, err := wire.Decode[wire.Handback](string(args))
+	return h, err == nil
 }
 
 // piTurn is parseEvents' state across one run's events.

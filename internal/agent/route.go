@@ -90,7 +90,7 @@ func runnerLoses(pi Caps, req RunOptions) string {
 	}{
 		{req.Fleet && pi.Fleet == None, "fleet"}, {req.EnableMemory && pi.Memory == None, "memory"},
 		{req.Direct && pi.Direct == None, "--direct"}, {req.DebugFile != "" && pi.DebugFile == None, "--debug-file"},
-		{req.OutputSchema != "" && pi.OutputSchema == None, "--output-schema"}, {req.SessionID != "", "a vendor session"},
+		{req.OutputSchema != "" && pi.OutputSchema == None && !wire.IsHandbackSchema(req.OutputSchema), "--output-schema"}, {req.SessionID != "", "a vendor session"},
 		{req.Carry, "--carry"}, {req.Native, "--native"}, {req.Host != "", "--host"}, {req.Identity != "", "--as"},
 		{req.BudgetUSD != nil || req.BudgetCredits != nil, "a vendor budget"},
 	}

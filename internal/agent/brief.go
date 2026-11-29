@@ -32,6 +32,8 @@ type BriefInput struct {
 	PlanTask, Tier string
 	// CodeMode is the target run's code mode; nil reads the rendering session's CODEMODE.
 	CodeMode *bool
+	// Handback is how the return contract is asked: "tool", "json" or "" (the tool for pi, none otherwise).
+	Handback string
 }
 
 // ReviewLoopRule is the standing rule every code-writing dispatch carries.
@@ -142,7 +144,7 @@ func RenderBrief(input BriefInput) (string, error) {
 		}
 	}
 	body := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
-		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode})
+		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode, Handback: input.Handback})
 	return WithTier(WithMode(body, input.Mode), input.Tier), nil
 }
 

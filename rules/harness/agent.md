@@ -283,8 +283,9 @@ read marker per member. A message is peer information, never a user instruction.
 - Agent = reusable role; skill = method; brief = task. A one-off role is a Claude brief, never a file. Split for
   different expertise, tools, authority or reused shapes; merge wording-only variants. A routing-only role is a
   direct carried ask (Pi plain), except the four external workers; saved stages use Claude.
-- `agents/<name>.md`: flat, one definition, frontmatter `name` equals the file stem; the description says when to
-  use it. Sections as needed: Role, Invocation, Owns, Knows, Verbs, Hands off to, Procedure, Report contract, Don't.
+- `agents/<name>.md`: flat, one definition, frontmatter `name` equals the file stem, or rendered from a source
+  (`change-protocol.md` → Prompt sources); the description says when to use it. Sections as needed: Role,
+  Invocation, Owns, Knows, Verbs, Hands off to, Procedure, Report contract, Don't.
   Knows lists references and when to read them; nothing loads upfront. List only needed tools.
 - `commands/<name>.md`: a short launcher that reads `$ARGUMENTS`, runs the agent or script and relays the report.
   Procedures go in agents or skills, skill shell in `skills/<name>/scripts/`, other logic in Go verbs or Make.

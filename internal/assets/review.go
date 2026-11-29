@@ -45,13 +45,21 @@ var (
 	autofixCache     = briefCache{name: "fix", label: "autofix brief"}
 )
 
-func renderBrief(cache *briefCache, source string, data any) (string, error) {
+func renderBrief(cache *briefCache, source, shared string, data any) (string, error) {
 	cache.once.Do(func() {
 		t := template.New(cache.name).Option("missingkey=error")
 		if cache.shell {
 			t = t.Funcs(template.FuncMap{"sh": func(s string) string {
 				return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 			}})
+		}
+		if _, cache.err = t.New("brief.tmpl").Parse(string(read("brief/brief.tmpl"))); cache.err != nil {
+			return
+		}
+		if shared != "" {
+			if _, cache.err = t.New("shared").Parse(shared); cache.err != nil {
+				return
+			}
 		}
 		cache.tmpl, cache.err = t.Parse(source)
 	})
@@ -66,15 +74,16 @@ func renderBrief(cache *briefCache, source string, data any) (string, error) {
 }
 
 func BenchFixBrief(in BenchFixInput) (string, error) {
-	return renderBrief(&benchFixCache, string(read("review/bench/briefs/fix.tmpl")), in)
+	return renderBrief(&benchFixCache, string(read("review/bench/briefs/fix.tmpl")), "", in)
 }
 
 func BenchReviewBrief(in BenchReviewInput) (string, error) {
-	return renderBrief(&benchReviewCache, string(read("review/bench/briefs/review.tmpl")), in)
+	return renderBrief(&benchReviewCache, string(read("review/bench/briefs/review.tmpl")),
+		string(read("review/bench/briefs/fix.tmpl")), in)
 }
 
 func AutofixBrief(in AutofixInput) (string, error) {
-	return renderBrief(&autofixCache, string(read("review/autofix/briefs/fix.tmpl")), in)
+	return renderBrief(&autofixCache, string(read("review/autofix/briefs/fix.tmpl")), "", in)
 }
 
 func text(b []byte) string { return strings.TrimSuffix(string(b), "\n") }

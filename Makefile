@@ -127,10 +127,11 @@ compile:  ## Build the bin/ binaries; no install
 
 # Committed files that tests compare against a render; those tests fail until this runs after a change.
 generate: BIN := $(LINT_BIN)
-generate: compile  ## Regenerate committed files: README menu image, overlay schema, registry golden
+generate: compile  ## Regenerate committed files: README menu image, overlay schema, registry golden, INDEX.md, prompts
 	$(BIN) help-svg --out docs/images/cli-menu.svg
 	UPDATE_OVERLAY_SCHEMA=1 $(GO) test ./internal/routing/agentconfig -run '^TestOverlaySchemaGolden$$' >/dev/null
 	$(GO) test ./internal/cli -run '^TestContractRegistryGolden$$' -update >/dev/null
+	$(BIN) index --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
 build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit

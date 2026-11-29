@@ -132,20 +132,60 @@ type StoppedAt struct {
 
 // Handback is the typed outcome a run reports; the answer's footer is only its rendering (Footer).
 type Handback struct {
-	Status  string   `json:"status"` // DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED
+	Status  string   `json:"status" jsonschema:"enum=DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED"`
 	Summary string   `json:"summary"`
 	Unfixed []string `json:"unfixed"`
 	// Tests and Method are empty when the worker did not state them (unmet for a contract).
-	Tests  contract.Tests  `json:"tests,omitempty"`
-	Method contract.Method `json:"method,omitempty"`
+	Tests        contract.Tests  `json:"tests,omitempty" jsonschema:"enum=judged|executed|unknown"`
+	Method       contract.Method `json:"method,omitempty" jsonschema:"enum=solo|fleet"`
+	Changes      []Change        `json:"changes,omitempty"` // a writing leaf's edits; HandbackSchema(true) requires the key
+	SubtreeIndex                 // subtree_index: the paths the leaf read or owns, bottom-up
 }
 
-// Footer is the verdict line and the one UNFIXED line; "UNFIXED: none" only for DONE with no items.
+// Change is one edit a writing leaf reports; String is the review loop's `file:line — what — assumption` line.
+type Change struct {
+	File       string `json:"file"`
+	Line       int    `json:"line"`
+	What       string `json:"what"`
+	Assumption string `json:"assumption"`
+}
+
+func (c Change) String() string {
+	return fmt.Sprintf("%s:%d — %s — %s", c.File, c.Line, oneLine(c.What), oneLine(c.Assumption))
+}
+
+// oneLine collapses whitespace so a newline never forges a line.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// Redact is h with mask applied to every model-written string.
+func (h Handback) Redact(mask func(string) string) Handback {
+	each := func(s []string) []string {
+		out := slices.Clone(s)
+		for i := range out {
+			out[i] = mask(out[i])
+		}
+		return out
+	}
+	h.Summary, h.Unfixed = mask(h.Summary), each(h.Unfixed)
+	h.Changes = slices.Clone(h.Changes)
+	for i := range h.Changes {
+		h.Changes[i].What, h.Changes[i].Assumption = mask(h.Changes[i].What), mask(h.Changes[i].Assumption)
+	}
+	idx := slices.Clone(h.SubtreeIndex.SubtreeIndex)
+	for i, e := range idx {
+		e.Summary, e.Interface = mask(e.Summary), each(e.Interface)
+		e.Invariants, e.SideEffects = each(e.Invariants), each(e.SideEffects)
+		idx[i] = e
+	}
+	h.SubtreeIndex.SubtreeIndex = idx
+	return h
+}
+
+// Footer is the verdict, change and index lines, then one UNFIXED line; "UNFIXED: none" only for DONE with no items.
 func (h Handback) Footer() string {
-	one := func(s string) string { return strings.Join(strings.Fields(s), " ") } // a newline never forges a line
 	var items []string
 	for _, s := range h.Unfixed {
-		if s = one(s); s != "" && !strings.EqualFold(s, "none") {
+		if s = oneLine(s); s != "" && !strings.EqualFold(s, "none") {
 			items = append(items, s)
 		}
 	}
@@ -157,11 +197,19 @@ func (h Handback) Footer() string {
 	default:
 		unfixed = h.Status // an unfinished or concerned run is never "UNFIXED: none"
 	}
-	head := h.Status
-	if s := one(h.Summary); s != "" {
-		head += ": " + s
+	var b strings.Builder
+	b.WriteString(h.Status)
+	if s := oneLine(h.Summary); s != "" {
+		b.WriteString(": " + s)
 	}
-	return head + "\nUNFIXED: " + unfixed
+	for _, c := range h.Changes {
+		b.WriteString("\n- " + c.String())
+	}
+	for _, e := range h.SubtreeIndex.SubtreeIndex {
+		b.WriteString("\n- " + e.Path + " — " + oneLine(e.Summary))
+	}
+	b.WriteString("\nUNFIXED: " + unfixed)
+	return b.String()
 }
 
 // VerifyResult is what the harness observed running a spec's verify steps; Exit is the first failing step's.

@@ -1,6 +1,10 @@
 package assets
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -20,19 +24,21 @@ type PackCoverage struct {
 	Reasons                      string
 }
 
-func loadTemplates(glob string) func() map[string]*parse.ListNode {
+func loadTemplates(globs ...string) func() map[string]*parse.ListNode {
 	return sync.OnceValue(func() map[string]*parse.ListNode {
-		names, err := fs.Glob(files, glob)
-		if err != nil {
-			panic("assets: templates " + glob + ": " + err.Error())
-		}
-		roots := make(map[string]*parse.ListNode, len(names))
-		for _, name := range names {
-			for key, root := range parseTemplates(path.Base(name), read(name)) {
-				if _, dup := roots[key]; dup {
-					panic("assets: duplicate template " + key + " in " + glob)
+		roots := map[string]*parse.ListNode{}
+		for _, glob := range globs {
+			names, err := fs.Glob(files, glob)
+			if err != nil {
+				panic("assets: templates " + glob + ": " + err.Error())
+			}
+			for _, name := range names {
+				for key, root := range parseTemplates(path.Base(name), read(name)) {
+					if _, dup := roots[key]; dup {
+						panic("assets: duplicate template " + key + " in " + glob)
+					}
+					roots[key] = root
 				}
-				roots[key] = root
 			}
 		}
 		return roots
@@ -40,7 +46,7 @@ func loadTemplates(glob string) func() map[string]*parse.ListNode {
 }
 
 var (
-	agentTemplates = loadTemplates("agent/*.tmpl")
+	agentTemplates = loadTemplates("agent/*.tmpl", "brief/brief.tmpl")
 	hookTemplates  = loadTemplates("hooks/*.tmpl")
 )
 
@@ -123,6 +129,107 @@ func ContractBlock(in ContractFrame) string {
 }
 
 func AgentSchemaInstruction(schema string) string { return renderAgent("misc/schema", schema) }
+
+// AgentSchemaRepair asks once for a corrected typed answer; answer is the rejected text, clipped to its last 16 KiB.
+func AgentSchemaRepair(err, answer string) string {
+	if len(answer) > 16<<10 {
+		answer = strings.ToValidUTF8(answer[len(answer)-16<<10:], "")
+	}
+	return renderAgent("misc/repair", tmplFields{"Err": err, "Answer": answer})
+}
+
+// RelayRow is one relay type's row in agent/relays.json: its agents/<name>.md and commands/<name>.md text.
+type RelayRow struct {
+	Name           string          `json:"name"`
+	Description    []string        `json:"description"`
+	Color          string          `json:"color"`
+	MaxTurns       int             `json:"maxTurns"`
+	BriefAgent     string          `json:"briefAgent"`
+	Role           string          `json:"role,omitempty"`
+	Invocation     string          `json:"invocation,omitempty"`
+	Route          string          `json:"route"`
+	Extra          string          `json:"extra,omitempty"`
+	Owns           []string        `json:"owns"`
+	Plain          bool            `json:"plain,omitempty"`
+	Overlay        json.RawMessage `json:"overlay"`
+	CommandOverlay json.RawMessage `json:"commandOverlay"`
+	Command        string          `json:"command"`
+}
+
+// RenderPrompts renders every generated standalone prompt; Path is config-dir relative, Body unwrapped.
+func RenderPrompts() ([]SkillFile, error) {
+	var rows []RelayRow
+	dec := json.NewDecoder(bytes.NewReader(read("agent/relays.json")))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rows); err != nil {
+		return nil, fmt.Errorf("agent/relays.json: %w", err)
+	}
+	const relaySrc = "internal/assets/agent/relays.json and relay.tmpl"
+	out := []SkillFile{{Path: "agents/claude.md",
+		Body: withMarker(renderAgent("claude.tmpl", tmplFields{"HandbackTool": false, "HandbackBlock": true}), "internal/assets/agent/claude.tmpl")}}
+	for _, r := range rows {
+		f, err := relayFields(r)
+		if err != nil {
+			return nil, fmt.Errorf("agent/relays.json %s: %w", r.Name, err)
+		}
+		cmd := "relay/command"
+		if r.Plain {
+			cmd = "relay/plain-command"
+		}
+		out = append(out,
+			SkillFile{Path: "agents/" + r.Name + ".md", Body: withMarker(renderAgent("relay/agent", pick(f, relayAgentKeys)), relaySrc)},
+			SkillFile{Path: "commands/" + r.Name + ".md", Body: withMarker(renderAgent(cmd, pick(f, relayCommandKeys)), relaySrc)})
+	}
+	return out, nil
+}
+
+// relayAgentKeys and relayCommandKeys are the fields relay.tmpl's agent and command defines declare.
+var (
+	relayAgentKeys   = []string{"BriefAgent", "Color", "Description", "Extra", "Invocation", "MaxTurns", "Name", "Overlay", "Owns", "Role", "Route"}
+	relayCommandKeys = []string{"AskAgent", "BriefAgent", "Command", "CommandOverlay", "Name"}
+)
+
+// pick is f limited to keys, so a define receives only the fields it declares.
+func pick(f tmplFields, keys []string) tmplFields {
+	out := tmplFields{}
+	for _, k := range keys {
+		if v, ok := f[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// relayFields is a row's template input; the two overlays are compacted so the ask lines print as Go built them.
+func relayFields(r RelayRow) (tmplFields, error) {
+	var ov, cmd bytes.Buffer
+	if err := json.Compact(&ov, r.Overlay); err != nil {
+		return nil, err
+	}
+	if err := json.Compact(&cmd, r.CommandOverlay); err != nil {
+		return nil, err
+	}
+	var who struct {
+		Agent string `json:"agent"`
+	}
+	if err := json.Unmarshal(r.Overlay, &who); err != nil || who.Agent == "" {
+		return nil, errors.New("overlay needs an agent")
+	}
+	return tmplFields{"Name": r.Name, "Description": r.Description, "Color": r.Color, "MaxTurns": r.MaxTurns,
+		"BriefAgent": r.BriefAgent, "Role": r.Role, "Invocation": r.Invocation, "Route": r.Route, "Extra": r.Extra,
+		"Owns": r.Owns, "Plain": r.Plain, "Command": r.Command, "AskAgent": who.Agent,
+		"Overlay": ov.String(), "CommandOverlay": cmd.String()}, nil
+}
+
+// withMarker puts docs/INDEX.md's generated line, as a comment, after the frontmatter.
+func withMarker(body, src string) string {
+	head, rest, ok := strings.Cut(strings.TrimPrefix(body, "---\n"), "\n---\n")
+	if !ok {
+		panic("assets: " + src + ": a rendered prompt needs frontmatter")
+	}
+	return "---\n" + head + "\n---\n\n<!-- Generated by `claude-code index --write` from " + src +
+		"; edit the sources, never this file. -->\n\n" + strings.TrimLeft(rest, "\n")
+}
 
 func PackPrompt(task, inventory, blocks string) string {
 	return renderAgent("pack-prompt.tmpl", tmplFields{"Task": task, "Inventory": inventory, "Blocks": blocks})

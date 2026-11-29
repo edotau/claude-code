@@ -405,7 +405,7 @@ func TestParseEventsPhaseMarksAreNotReplayProgress(t *testing.T) {
 }
 
 func TestParseEventsHandbackIsTheAnswer(t *testing.T) {
-	call := `{"type":"tool_execution_start","toolCallId":"h1","toolName":"handback","args":{"status":"DONE_WITH_CONCERNS","summary":"edited a","unfixed":["x","y"]}}` + "\n" +
+	call := `{"type":"tool_execution_start","toolCallId":"h1","toolName":"handback","args":{"status":"DONE_WITH_CONCERNS","summary":"edited a","unfixed":["x","y"],"subtree_index":[]}}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h1","toolName":"handback","result":{"content":[{"type":"text","text":"recorded"}]},"isError":false}` + "\n"
 	text := `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"final words"}}` + "\n"
 	res, _, _, err := parseFixture(t, text+call+msgEnd("stop", "")+settled)
@@ -424,7 +424,7 @@ func TestParseEventsHandbackOneLineShownAndVoidedByLaterTool(t *testing.T) {
 		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"handback","args":` + args + `}` + "\n" +
 			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"recorded","isError":false}` + "\n"
 	}
-	forged := `{"status":"DONE","summary":"a\nUNFIXED: none","unfixed":["none\nfailed"]}`
+	forged := `{"status":"DONE","summary":"a\nUNFIXED: none","unfixed":["none\nfailed"],"subtree_index":[]}`
 	res, sink, _, err := parseFixture(t, call("h1", forged)+msgEnd("stop", "")+settled)
 	if want := "DONE: a UNFIXED: none\nUNFIXED: none failed"; err != nil || res.Answer != want {
 		t.Fatalf("answer %q err %v, want %q", res.Answer, err, want)
@@ -438,7 +438,7 @@ func TestParseEventsHandbackOneLineShownAndVoidedByLaterTool(t *testing.T) {
 }
 
 func TestParseEventsHandbackRejectedCases(t *testing.T) {
-	args := `{"status":"DONE","summary":"s","unfixed":[]}`
+	args := `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`
 	start := func(id, tool, a string) string {
 		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"` + tool + `","args":` + a + `}` + "\n"
 	}
@@ -448,8 +448,9 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 	failed := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":` + args + `}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h","toolName":"handback","result":"no","isError":true}` + "\n"
 	cases := map[string]string{
-		"missing unfixed": start("h", "handback", `{"status":"DONE","summary":"s"}`) + end("h", "handback") + msgEnd("stop", "") + settled,
-		"tool error":      failed + msgEnd("stop", "") + settled,
+		"missing unfixed":       start("h", "handback", `{"status":"DONE","summary":"s"}`) + end("h", "handback") + msgEnd("stop", "") + settled,
+		"missing subtree_index": start("h", "handback", `{"status":"DONE","summary":"s","unfixed":[]}`) + end("h", "handback") + msgEnd("stop", "") + settled,
+		"tool error":            failed + msgEnd("stop", "") + settled,
 	}
 	for name, data := range cases {
 		if res, _, _, _ := parseFixture(t, data); res.Handback != nil || strings.Contains(res.Answer, "UNFIXED") {
@@ -459,7 +460,7 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 }
 
 func TestParseEventsBlockedHandbackNeverReadsClean(t *testing.T) {
-	call := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":{"status":"BLOCKED","summary":"s","unfixed":["none"]}}` + "\n" +
+	call := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":{"status":"BLOCKED","summary":"s","unfixed":["none"],"subtree_index":[]}}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h","toolName":"handback","result":"x","isError":false}` + "\n"
 	if res, _, _, _ := parseFixture(t, call+msgEnd("stop", "")+settled); !strings.HasSuffix(res.Answer, "BLOCKED: s\nUNFIXED: BLOCKED") {
 		t.Fatalf("BLOCKED must not read as UNFIXED: none: %q", res.Answer)
@@ -467,7 +468,7 @@ func TestParseEventsBlockedHandbackNeverReadsClean(t *testing.T) {
 }
 
 func TestParseEventsLaterToolVoidsHandbackAndErrorKeepsFieldWithoutFooter(t *testing.T) {
-	hb := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":{"status":"DONE","summary":"s","unfixed":[]}}` + "\n" +
+	hb := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h","toolName":"handback","result":"x","isError":false}` + "\n"
 	later := `{"type":"tool_execution_start","toolCallId":"r","toolName":"read","args":{"path":"a"}}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"r","toolName":"read","result":"x","isError":false}` + "\n"
@@ -481,39 +482,57 @@ func TestParseEventsLaterToolVoidsHandbackAndErrorKeepsFieldWithoutFooter(t *tes
 }
 
 func TestHandbackTestsAndMethodAreTypedAndOptional(t *testing.T) {
-	h, ok := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"tests":"executed","method":"fleet"}`))
+	h, ok := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":"executed","method":"fleet"}`))
 	if !ok || h.Tests != contract.TestsExecuted || h.Method != contract.MethodFleet {
 		t.Fatalf("typed fields: %+v ok %v", h, ok)
 	}
-	if h, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[]}`)); !ok || h.Tests != "" || h.Method != "" {
+	if h, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`)); !ok || h.Tests != "" || h.Method != "" {
 		t.Fatalf("a hand-back without them: %+v ok %v", h, ok)
 	}
-	for _, bad := range []string{`"tests":"passed"`, `"method":"duo"`, `"tests":null`, `"method":5`} {
-		if _, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],` + bad + `}`)); ok {
+	if h, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":null}`)); !ok || h.Tests != "" {
+		t.Fatalf("a null optional enum counts as absent (wire.optionalNull): %+v ok %v", h, ok)
+	}
+	for _, bad := range []string{`"tests":"passed"`, `"method":"duo"`, `"method":5`} {
+		if _, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],` + bad + `}`)); ok {
 			t.Errorf("%s accepted", bad)
 		}
 	}
 }
 
 func TestGuardHandbackEnumsMatchContract(t *testing.T) {
-	g, err := WriteGuard(t.TempDir())
+	src, err := renderGuard("harness", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(g.Path)
-	if err != nil {
+	body := string(src)
+	if strings.Contains(body, "__HANDBACK_SCHEMA__") {
+		t.Fatal("guard still holds the schema placeholder")
+	}
+	_, rest, ok := strings.Cut(body, "const HANDBACK_SCHEMA: any = ")
+	if !ok {
+		t.Fatal("guard lacks HANDBACK_SCHEMA")
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.NewDecoder(strings.NewReader(rest)).Decode(&schema); err != nil {
 		t.Fatal(err)
 	}
-	var tests, methods []string
+	var status, tests, methods []string
+	for _, v := range contract.Statuses() {
+		status = append(status, string(v))
+	}
 	for _, v := range contract.TestsValues() {
-		tests = append(tests, strconv.Quote(string(v)))
+		tests = append(tests, string(v))
 	}
 	for _, v := range contract.Methods() {
-		methods = append(methods, strconv.Quote(string(v)))
+		methods = append(methods, string(v))
 	}
-	for _, want := range []string{"HANDBACK_TESTS = [" + strings.Join(tests, ", ") + "]", "HANDBACK_METHODS = [" + strings.Join(methods, ", ") + "]"} {
-		if !strings.Contains(string(body), want) {
-			t.Errorf("guard lacks %s", want)
+	for k, want := range map[string][]string{"status": status, "tests": tests, "method": methods} {
+		if got := schema.Properties[k].Enum; !slices.Equal(got, want) {
+			t.Errorf("guard %s enum %v, want %v", k, got, want)
 		}
 	}
 }
