@@ -113,6 +113,14 @@ safety-scan.
 - **safety-scan — PreToolUse:** enforces the six rules above.
 - **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
+  - **Config:** `rtk make install` renders `config.toml` with telemetry off and `exclude_commands` for
+    `go vet`, `go test -v`, `go test -list`.
+  - **Per agent:** claude/codex/opencode use the `rtk-rewrite` hook; copilot its SDK shell tool; pi PATH shims.
+    agy (gemini) gets awareness text only. `claude-code doctor` shows one rtk row per agent.
+  - **Awareness (agy, in GEMINI.md):** prefix external programs, leave builtins bare; use `rtk bypass <cmd>` for
+    exact output, `rtk recall <hash>` for elided output; skip rtk in code mode.
+  - **No `No hook installed` banner:** launches and harness rtk calls set `RTK_SUPPRESS_HOOK_WARNING=1` and
+    `RTK_TELEMETRY_DISABLED=1`.
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
 - **docs-placement — write/edit/Bash PreToolUse:** `documentation.md` → Placement; ordinary leaf Bash blocks become

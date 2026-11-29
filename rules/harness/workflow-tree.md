@@ -47,13 +47,12 @@ Terms used below:
 **Three choices, made differently.** The tier (the table's first column) picks which phases run. Its counts (files,
 directories, packages) are the ones `plan partition` reports; the words (cross-module, architectural, multi-session) are
 the session's judgment and can raise a tier, as can the session's choice to dispatch a partition on its own. The mode,
-direct or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per
-partition with disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or
-more than one package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found below the
-common parent of the given paths by descending at most 3 directory levels. Above 15 packages it prints a `large` line;
-`--run` dispatches at once, so ask the owner before passing `--run` on such a scope. Add `--run "<task>"` to dispatch
-one leaf per partition and wait for them (`--agent` and `--overlay` work as on `agents ask`:
-`skills/subagent-workflows/references/agent-verbs.md`, overlay keys `rules/harness/agent.md` → Overlay). When the
+direct or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, 3 to 5 task lines
+with disjoint `owns:`: swarm when the paths span more than one directory with more than 5 files or more than one
+package, partitions at most 3 levels below their common parent, and a `large` line above 15 packages (ask the owner
+before `--run` there). `--run "<task>"` dispatches one leaf per partition and waits (`--agent`, `--overlay` as on
+`agents ask`: `skills/subagent-workflows/references/agent-verbs.md`, overlay keys `rules/harness/agent.md` → Overlay).
+When the
 computed mode is `direct`, `--run` dispatches nothing. This is the one statement of the rule; other files point here.
 Whether the leaves get git worktrees is a third, separate choice: a swarm does not by itself mean lanes. Worktrees below
 decides it from `WORKTREE_MODE` and from how many subagents write in parallel.

@@ -205,7 +205,8 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
 - External agents run as direct carried asks (Pi plain) or the relay Agent types (`CLAUDE.md` guideline 3, R20).
   Vendor verbs and `runner:own` keep vendor logins; typed Claude on Databricks uses the pi runner unless `runner:own`.
   Relay receipt gate: `hooks.md` → dispatch-handback; label fixes: dispatch-effort. Owner contracts:
-  `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host/profile: `rules/harness/network.md`.
+  `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host: `rules/harness/network.md`; auto profile:
+  Model precedence above.
 
 ## Messages
 

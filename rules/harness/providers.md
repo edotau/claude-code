@@ -28,7 +28,7 @@ Pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
 | label | `<agent> → <provider>·<profile>/<model>`, e.g. `copilot → databricks·dev/databricks-claude-opus-5-5` |
 | vault secret name | the tree path flattened, stopping at auth; a profile named after its provider is written once (`DATABRICKS_PROD_OAUTH`, `ANTHROPIC_KEY`) |
 | vendor-read env | `ANTHROPIC_*`, `CLAUDE_CODE_*`, `COPILOT_*`: exported only at launch, never renamed; exported `CLAUDE_PROFILE` marks the session, it is not a setting |
-| retired words | vendor (→ agent); router for the daemon (→ proxy); slot (→ model alias); leg (→ dispatch); family (→ provider); preference, saved override (→ agent record). `claude-code review simplify` advises on them (`internal/assets/review/source/retired_words.json`) |
+| retired words | vendor (→ agent); router for the daemon (→ proxy); leg (→ dispatch); preference, saved override (→ agent record). Those listed in `internal/assets/review/source/retired_words.json` get a `claude-code review simplify` advisory |
 
 | Provider | Profiles | Auth | Secret |
 | --- | --- | --- | --- |

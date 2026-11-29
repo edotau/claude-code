@@ -58,6 +58,9 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
   `claude-code review simplify --fail` enforces quality caps and test-file layout.
 - Process-global env/cwd changes go through `internal/platform/proc`; direct calls are allowed only there, in
   `internal/platform/hosttest` and tests. Per-run values use `proc.WithValues`/`agent.RunValues`.
+- **Program code:** program-parsed output stays bare in Go `exec`, Makefiles, hooks, CI and scripts.
+  Model-read output in Go uses `rtkwrap.ForModel` (`internal/platform/rtkwrap/form.go`), never hard-coded `rtk`;
+  it falls back to bare commands in code mode, without rtk or on a veto.
 - CLI lint does not include gopls checks such as `writestring`; also check editor diagnostics.
 - Verify dependency APIs with `go doc <pkg>.<Sym>` or the module cache, never memory.
 - Follow `quality.md` → Verification Order and `standing-requirements.md` R16/R32 for test scope.
