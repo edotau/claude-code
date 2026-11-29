@@ -59,12 +59,21 @@ func fileTechdebt(root string, f roundFinding, ledger string, now time.Time) (st
 	head := fmt.Sprintf("---\nname: techdebt-%s\ndescription: Review findings main filed instead of fixing in the lane\n"+
 		"metadata:\n  node_type: memory\n  type: project\n---\n\n# Techdebt: %s\n\n", area, area)
 	// A new note is written whole beside the path and linked in: link fails if a concurrent writer made it first.
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	if err := os.WriteFile(tmp, []byte(head+entry), 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return path, err
 	}
-	err := os.Link(tmp, path)
-	_ = os.Remove(tmp)
+	_, werr := tmp.WriteString(head + entry)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		err = os.Link(tmp.Name(), path)
+	}
+	_ = os.Remove(tmp.Name())
+	if werr != nil {
+		return path, werr
+	}
 	if err == nil || !os.IsExist(err) {
 		return path, err
 	}
@@ -72,7 +81,7 @@ func fileTechdebt(root string, f roundFinding, ledger string, now time.Time) (st
 	if err != nil {
 		return path, err
 	}
-	_, werr := fh.WriteString(entry) // one O_APPEND write, so concurrent entries never interleave
+	_, werr = fh.WriteString(entry) // one O_APPEND write, so concurrent entries never interleave
 	if cerr := fh.Close(); werr == nil {
 		werr = cerr
 	}
