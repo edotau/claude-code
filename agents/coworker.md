@@ -33,7 +33,7 @@ The one ask (PATH is the file `claude-code agents brief --path pi` prints; add `
 has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"pi","provider":"databricks","profile":"prod","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"pi","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 Overlay `"codemode":"only"` routes every tool through scripts; use it only when the brief says so. No overlay `profile`

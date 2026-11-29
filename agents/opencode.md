@@ -29,7 +29,7 @@ The one ask (PATH is the file `claude-code agents brief --path opencode` prints;
 brief has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"opencode","provider":"databricks","profile":"dev","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"opencode","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
 ```
 
 No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:`
@@ -41,7 +41,7 @@ opencode's models too.
 **Code mode** (only when the brief says so) — the same ask with `"codemode":"on"` in the overlay:
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"opencode","provider":"databricks","profile":"qa","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"opencode","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 It sets `CODEMODE=on` and opencode's `OPENCODE_EXPERIMENTAL_CODE_MODE`, so rtk is off inside the run.

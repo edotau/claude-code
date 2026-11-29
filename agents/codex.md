@@ -29,7 +29,7 @@ The one ask (PATH is the file `claude-code agents brief --path codex` prints; ad
 has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"codex","provider":"databricks","profile":"dev","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"codex","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:`

@@ -29,7 +29,7 @@ The one ask (PATH is the file `claude-code agents brief --path copilot` prints; 
 brief has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"copilot","provider":"databricks","profile":"qa","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"copilot","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:`
