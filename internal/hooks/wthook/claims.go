@@ -124,11 +124,11 @@ func collectClaims(in *core.Input, owner int, edits []string, staged bool) []wor
 	for _, p := range edits {
 		lines = append(lines, worktree.Claim{Path: p, Agent: stamp, TS: now})
 	}
+	if isBash(in) && len(lines) > 0 {
+		lines = filterDirty(lines, !staged)
+	}
 	if staged {
 		lines = append(lines, stagedClaims(in, now, stamp)...) // external-agent edits are claimed when staged
-	}
-	if isBash(in) {
-		lines = filterDirty(lines, !staged)
 	}
 	if len(lines) == 0 {
 		return lines
@@ -191,21 +191,26 @@ func addedPaths(ctx context.Context, target string, args []string) []string {
 		return nil
 	}
 	top = paths.Real(top)
-	scopes, err := stageScopes(ctx, top, target, "add", args)
+	w := splitStage("add", args)
+	fromFile, err := readPathspecFile(target, w)
 	if err != nil {
 		return nil
+	}
+	if ops := append(w.ops, fromFile...); len(ops) > 0 {
+		staged, err := gitPaths(ctx, top, target, append([]string{"diff", "--cached", "--name-only", "-z", "--"}, ops...)...)
+		if err != nil {
+			return nil
+		}
+		return staged
+	}
+	if file, _ := pathspecFile(w); file != "" {
+		return nil // add --pathspec-from-file stages only the file's entries; an empty file stages nothing
 	}
 	staged, err := gitPaths(ctx, top, top, "diff", "--cached", "--name-only", "-z")
 	if err != nil {
 		return nil
 	}
-	var out []string
-	for _, p := range staged {
-		if underAny(p, scopes) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return staged
 }
 
 // appendClaims appends lines to file under its lock; any error drops them (the ledger is advisory).

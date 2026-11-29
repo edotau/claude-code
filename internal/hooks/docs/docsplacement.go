@@ -108,10 +108,16 @@ func noteRedirect(in *core.Input) (core.Result, bool) {
 		return core.Result{}, false
 	}
 	from := in.Nested("tool_input", "file_path")
+	if from == "" {
+		return core.Result{}, false
+	}
+	folder := memory.NoteFolder(filepath.Base(from))
+	if folder == "" {
+		return core.Result{}, false
+	}
 	abs := paths.AnchorPath(from, in.CWD)
 	base := filepath.Base(abs)
-	folder := memory.NoteFolder(base)
-	if from == "" || folder == "" || !paths.SameFile(filepath.Dir(abs), paths.MemoryStoreDir()) {
+	if !paths.SameFile(filepath.Dir(abs), paths.MemoryStoreDir()) {
 		return core.Result{}, false
 	}
 	updated := in.CloneToolInput()
@@ -135,6 +141,9 @@ func storeNameRedirect(in *core.Input) (core.Result, bool) {
 	if name == base { // pure string check first: most writes are already dated or exempt
 		return core.Result{}, false
 	}
+	if !mayBeStoreSubdir(dir) {
+		return core.Result{}, false
+	}
 	if _, err := os.Stat(abs); err == nil {
 		return core.Result{}, false
 	}
@@ -149,6 +158,15 @@ func storeNameRedirect(in *core.Input) (core.Result, bool) {
 	dest := freeName(filepath.Join(dir, name))
 	updated["file_path"] = dest
 	return core.Result{UpdatedInput: updated, SystemMessage: assets.HookMemoryStoreName(from, dest)}, true
+}
+
+func mayBeStoreSubdir(dir string) bool {
+	switch strings.ToLower(filepath.Base(dir)) {
+	case "handoffs", "reports", "worktrees":
+		return true
+	}
+	fi, err := os.Lstat(dir)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
 // freeName returns path, or the first free <stem>-2<ext>, -3, … when path exists.
@@ -263,14 +281,12 @@ func harnessDocsPlacement(ctx context.Context, in *core.Input, stderr io.Writer,
 
 // stranded: a new untracked root file or ignored docs/ page; any existing file is the owner's.
 func stranded(ctx context.Context, root, rel, abs string, inDocs bool) bool {
-	_, statErr := os.Stat(abs)
-	exists := statErr == nil
+	if _, statErr := os.Stat(abs); statErr == nil {
+		return false
+	}
 	if inDocs {
 		ignored, _ := isIgnored(ctx, root, rel) // true only when git answered cleanly
-		return !exists && ignored && ctx.Err() == nil
-	}
-	if exists {
-		return false
+		return ignored && ctx.Err() == nil
 	}
 	// A git error (e.g. a `.git` git itself rejects) fails open: only clean git answers block a new file.
 	ignored := make(chan error, 1)

@@ -7,10 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -158,14 +156,7 @@ func leafReport(transcript string) string {
 const laneQueueMax = 5
 
 // laneTipTime is the commit time of the lane's branch tip (0 when unknown); a seam so tests need no git.
-var laneTipTime = func(lane string) int64 {
-	out, err := exec.Command("git", "-C", lane, "log", "-1", "--format=%ct").Output()
-	n, perr := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil || perr != nil {
-		return 0
-	}
-	return n
-}
+var laneTipTime = worktree.HeadCommitTime
 
 // liveQueued is this repo's queued lanes minus those whose branch tip moved after the entry was written.
 func liveQueued(main string) []worktree.QueuedLane {

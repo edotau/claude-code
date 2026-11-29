@@ -396,9 +396,16 @@ func lineStartMatches(content string, anchored *regexp.Regexp, prefixes ...strin
 
 // findClasses ports quality_core.find_classes.
 func findClasses(content, language string) []ClassInfo {
+	if language == "go" && !strings.Contains(content, "struct") {
+		return nil
+	}
 	pattern, ok := classPatterns()[language]
 	if !ok {
 		pattern = classPatterns()["python"]
+	}
+	matches := pattern.FindAllStringSubmatchIndex(content, -1)
+	if len(matches) == 0 {
+		return nil
 	}
 	methodPattern, ok := methodPatterns()[language]
 	if !ok {
@@ -409,7 +416,7 @@ func findClasses(content, language string) []ClassInfo {
 		goMethods = goMethodCounts(content)
 	}
 	var out []ClassInfo
-	for _, m := range pattern.FindAllStringSubmatchIndex(content, -1) {
+	for _, m := range matches {
 		name := content[m[2]:m[3]]
 		body := classBody(content, m, pattern, language)
 		var methods int
@@ -490,25 +497,36 @@ func checkCodeSmells(content, lang string, functions []FunctionInfo, classes []C
 func lineSmells(content string) []Smell {
 	var smells []Smell
 	closer := ""
-	for i, line := range strings.Split(content, "\n") {
-		lineNo := i + 1
+	lineNo := 0
+	for line := range strings.SplitSeq(content, "\n") {
+		lineNo++
 		trimmed := strings.TrimSpace(line)
 		var prose bool
 		prose, closer = proseLine(trimmed, closer)
-		skip := prose || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") ||
-			isKeywordLine(trimmed, "import") || isKeywordLine(trimmed, "from")
-		if !skip {
+		if !prose && !skipMagicLine(trimmed) {
 			if m, ok := magicNumberOnLine(line); ok {
 				smells = append(smells, Smell{Type: "magic_number", Severity: "low",
 					Message: fmt.Sprintf("Magic number %s should be a named constant", m), Location: fmt.Sprintf("line %d", lineNo)})
 			}
 		}
-		if strings.ContainsAny(line, "#/") && commentedCodePattern().MatchString(line) {
+		if isCommentedCode(trimmed, line) {
 			smells = append(smells, Smell{Type: "commented_code", Severity: "low",
 				Message: "Commented-out code should be removed", Location: fmt.Sprintf("line %d", lineNo)})
 		}
 	}
 	return smells
+}
+
+func skipMagicLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") ||
+		isKeywordLine(trimmed, "import") || isKeywordLine(trimmed, "from")
+}
+
+func isCommentedCode(trimmed, line string) bool {
+	if !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "//") {
+		return false
+	}
+	return strings.IndexByte("{:;(", trimmed[len(trimmed)-1]) >= 0 && commentedCodePattern().MatchString(line)
 }
 
 // proseLine reports whether a line is inside a docstring or block comment, and the closer still open after it.
@@ -934,12 +952,18 @@ func unclosedDelim(t, closer string) string {
 
 // blockSmells evaluates one block: exemptions first, then line length, then the prose-line count.
 func blockSmells(b commentBlock, lang string) []Smell {
+	if b.header || len(b.lines) == 1 && len(b.lines[0]) <= maxCommentLineChars {
+		return nil
+	}
 	prose := proseLines(b, lang)
-	if b.header || (len(prose) > 0 && commentExempt(prose[0])) {
+	if len(prose) > 0 && commentExempt(prose[0]) {
 		return nil
 	}
 	var out []Smell
 	for i, line := range b.lines {
+		if len(line) <= maxCommentLineChars {
+			continue
+		}
 		if n := utf8.RuneCountInString(line); n > maxCommentLineChars {
 			out = append(out, Smell{Type: "long_comment_line", Severity: "low",
 				Message:  fmt.Sprintf("Comment line is %d chars (max: %d)", n, maxCommentLineChars),

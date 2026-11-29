@@ -115,7 +115,10 @@ func parseWavesBytes(file string, raw []byte) (WavePlan, error) {
 			return p, err
 		}
 		attrs := waveAttributes(task.Title)
-		_, _, owns, _, _, _ := parseTaskText("owns: " + attrs["owns"])
+		var owns []string
+		if attrs["owns"] != "" {
+			_, _, owns, _, _, _ = parseTaskText("owns: " + attrs["owns"])
+		}
 		t := WaveTask{ID: "Phase " + m[1] + "." + strings.ToUpper(m[2]), Wave: n, Agent: attrs["agent"],
 			Leaf: attrs["leaf"], Profile: attrs["profile"], Owns: ownEntries(owns, nil),
 			Verify: attrs["verify"], Findings: attrs["findings"], Task: bodies[m[1]+"."+strings.ToUpper(m[2])],

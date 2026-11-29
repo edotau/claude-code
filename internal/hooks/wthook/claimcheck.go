@@ -589,22 +589,33 @@ func (v claimView) editCheck(p string) core.Result {
 	if err != nil {
 		return claimWarn(err)
 	}
-	// only a claim the last mark left unretired needs a new one: one line per peer edit, not per own edit
-	if top != "" && !dirty[p] && slices.ContainsFunc(v.claims[p], func(h worktree.ClaimHit) bool { return h.TS >= v.cleanAt(p) }) {
-		markClean(v.in.SessionID, p) // nobody's hunks are left in p: claims made before now are retired
+	v.retireIfClean(top, p, dirty)
+	if !unseenDirtyClaim(v.in.SessionID, top, p, dirty, v.claims[p]) {
+		return core.Result{}
 	}
 	hits, err := worktree.FreshHits(v.ctx, top, p, dirty, v.claims[p], v.cleanAt(p))
 	if err != nil {
 		return claimWarn(err)
 	}
+	return formatEditAdvisory(v.in.SessionID, top, p, hits)
+}
+
+func (v claimView) retireIfClean(top, p string, dirty map[string]bool) {
+	// only a claim the last mark left unretired needs a new one: one line per peer edit, not per own edit
+	if top != "" && !dirty[p] && slices.ContainsFunc(v.claims[p], func(h worktree.ClaimHit) bool { return h.TS >= v.cleanAt(p) }) {
+		markClean(v.in.SessionID, p) // nobody's hunks are left in p: claims made before now are retired
+	}
+}
+
+func formatEditAdvisory(session, top, p string, hits []worktree.ClaimHit) core.Result {
 	rel, _ := paths.RelWithin(top, p)
 	var lines []string
 	for _, h := range hits {
-		if firstSighting(v.in.SessionID, p+"\t"+h.Who) {
+		if firstSighting(session, p+"\t"+h.Who) {
 			lines = append(lines, fmt.Sprintf("%s has uncommitted edits by %s (since %s)", cmp.Or(rel, p), h.Who, clock(h.TS)))
 		}
 	}
-	if len(lines) > 0 && firstSighting(v.in.SessionID, howToMark) {
+	if len(lines) > 0 && firstSighting(session, howToMark) {
 		lines[0] += assets.HookClaimHowTo()
 	}
 	for i := range lines {
@@ -663,6 +674,14 @@ func (v claimView) cleanAt(p string) int64 {
 const seenKind = "worktree-busy"
 
 func seenFile(session string) string { return core.SeenFile(seenKind, session) }
+
+// unseenDirtyClaim reports whether p is dirty in top and at least one claimant has not yet been reported to session.
+func unseenDirtyClaim(session, top, p string, dirty map[string]bool, claims []worktree.ClaimHit) bool {
+	return top != "" && dirty[p] && slices.ContainsFunc(claims, func(h worktree.ClaimHit) bool {
+		seen, err := core.SeenHas(seenKind, session, p+"\t"+h.Who)
+		return err != nil || !seen
+	})
+}
 
 // firstSighting reports whether key is new to this session, warning on stderr and failing open on a store error.
 func firstSighting(session, key string) bool {

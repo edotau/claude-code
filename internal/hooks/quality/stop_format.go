@@ -52,22 +52,9 @@ func StopFormat(in *core.Input) core.Result {
 		fmt.Fprintf(os.Stderr, "format-stop: transcript scan: %v\n", err)
 	}
 	allow := allowSet(cwd, edited)
-	carry, missing := prev.Stamps, map[skipKey]int(nil)
-	if len(allow) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), stopFormatGitTimeout)
-		defer cancel()
-		changed, gitTimedOut := dirtyAndStore(ctx, cwd, allow)
-		if gitTimedOut && len(changed) == 0 { // a git timeout is not a clean tree: keep the stamps
-			return core.Result{}
-		}
-		var eligible []string
-		eligible, carry = selectForFormat(cwd, changed, prev.Stamps, allow) // nothing dirty drops the stale stamps
-		if gitTimedOut {
-			carry = maps.Clone(prev.Stamps)
-		}
-		var stamps map[string]string
-		stamps, missing = formatAll(eligible)
-		maps.Copy(carry, stamps)
+	carry, missing, timedOut := formatDirtyAllowed(cwd, allow, prev.Stamps)
+	if timedOut {
+		return core.Result{}
 	}
 	if scan.Offset > 0 { // persist the scan offset even when nothing was edited, so the next Stop skips the old bytes
 		out := stampFile{Schema: stopFormatSchema, Stamps: carry, Transcript: in.TranscriptPath, Offset: scan.Offset, Sum: scan.Sum, Edited: edited}
@@ -78,6 +65,28 @@ func StopFormat(in *core.Input) core.Result {
 		}
 	}
 	return core.Result{SystemMessage: missingNotes(in.SessionID, missing)}
+}
+
+func formatDirtyAllowed(cwd string, allow map[string]bool, prev map[string]string) (carry map[string]string, missing map[skipKey]int, abort bool) {
+	if len(allow) == 0 || steadyStamps(allow, prev) {
+		return prev, nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), stopFormatGitTimeout)
+	defer cancel()
+	changed, gitTimedOut := dirtyAndStore(ctx, cwd, allow)
+	if gitTimedOut && len(changed) == 0 { // a git timeout is not a clean tree: keep the stamps
+		return nil, nil, true
+	}
+	eligible, carry := selectForFormat(cwd, changed, prev, allow) // nothing dirty drops the stale stamps
+	if gitTimedOut {
+		carry = maps.Clone(prev)
+	}
+	if len(eligible) == 0 {
+		return carry, nil, false
+	}
+	stamps, missing := formatAll(eligible)
+	maps.Copy(carry, stamps)
+	return carry, missing, false
 }
 
 // dirtyAndStore is git's dirty files plus the store Markdown git cannot list; on a git timeout only the store files.
@@ -192,6 +201,32 @@ func selectForFormat(cwd string, changed []string, prev map[string]string, allow
 	sort.SliceStable(eligible, func(i, j int) bool { return modified[eligible[i]].After(modified[eligible[j]]) })
 	eligible = eligible[:min(len(eligible), stopFormatMaxFiles)]
 	return eligible, carry
+}
+
+// steadyStamps reports that every eligible allow file matches its cached mtime+size and no stamp is stale.
+func steadyStamps(allow map[string]bool, stamps map[string]string) bool {
+	if len(stamps) == 0 {
+		return false
+	}
+	for full, want := range stamps {
+		if !allow[full] || currentStamp(full) != want {
+			return false
+		}
+	}
+	for full := range allow {
+		if stamps[full] == "" && currentStamp(full) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func currentStamp(full string) string {
+	fi, err := os.Stat(full)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > stopFormatMaxSize {
+		return ""
+	}
+	return stampKey(fi)
 }
 
 // formatAll formats files concurrently (deadline: running stay unstamped, queued skip); missing counts per absent tool.

@@ -382,14 +382,14 @@ func SimplicityFindingsWithBaseline(path, after string, baseline func() (string,
 type keyedFinding struct{ key, text string }
 
 // complexityKeyed keys content's complexity findings; a syntax error yields none, keeping the edit hook quiet.
-func complexityKeyed(path, content string) []keyedFinding {
+func complexityKeyed(path, content string) ([]keyedFinding, []FunctionInfo) {
 	cl := DetectComplexityLang(path)
 	if cl == "" {
-		return nil
+		return nil, nil
 	}
-	r, err := complexityContent(path, content, cl, complexityThresholds["medium"])
+	r, goFns, err := complexityContentWithFuncs(path, content, cl, complexityThresholds["medium"])
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var out []keyedFinding
 	for _, f := range r.Findings {
@@ -399,7 +399,7 @@ func complexityKeyed(path, content string) []keyedFinding {
 		}
 		out = append(out, keyedFinding{"c|" + f.Rule + "|" + f.Message, loc + f.Message})
 	}
-	return out
+	return out, goFns
 }
 
 // simplicityKeyed lists every finding of content with a line-free key and a located one-line text.
@@ -407,8 +407,8 @@ func simplicityKeyed(path, content, lang string) []keyedFinding {
 	if content == "" {
 		return nil
 	}
-	out := complexityKeyed(path, content)
-	if smells, err := qualitySmells(content, lang); err == nil {
+	out, goFns := complexityKeyed(path, content)
+	if smells, err := qualitySmells(content, lang, goFns); err == nil {
 		for _, s := range smells {
 			if smellReported(s, out) {
 				continue
@@ -425,18 +425,29 @@ func simplicityKeyed(path, content, lang string) []keyedFinding {
 }
 
 // qualitySmells is QualityContent's Smells alone, without the line counts, SOLID checks and score it would discard.
-func qualitySmells(content, lang string) ([]Smell, error) {
-	functions, err := findFunctions(content, lang)
-	if err != nil {
-		return nil, err
+func qualitySmells(content, lang string, goFns []FunctionInfo) ([]Smell, error) {
+	functions := goFns
+	if lang != "go" || functions == nil {
+		var err error
+		if functions, err = findFunctions(content, lang); err != nil {
+			return nil, err
+		}
 	}
 	return checkCodeSmells(content, lang, functions, findClasses(content, lang)), nil
 }
 
 // smellReported is a long_function or high_complexity smell whose function the complexity check already flagged.
 func smellReported(s Smell, found []keyedFinding) bool {
-	rule := map[string]string{"long_function": "c|function-length|", "high_complexity": "c|cyclomatic-complexity|"}[s.Type]
-	return rule != "" && slices.ContainsFunc(found, func(f keyedFinding) bool {
+	rule := ""
+	switch s.Type {
+	case "long_function":
+		rule = "c|function-length|"
+	case "high_complexity":
+		rule = "c|cyclomatic-complexity|"
+	default:
+		return false
+	}
+	return slices.ContainsFunc(found, func(f keyedFinding) bool {
 		return strings.HasPrefix(f.key, rule+"'"+s.Location+"'")
 	})
 }

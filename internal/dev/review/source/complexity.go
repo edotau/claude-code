@@ -152,12 +152,19 @@ func testFileLines(path string) int {
 
 // complexityContent is analyzeFileComplexity over already-read text.
 func complexityContent(path, text, lang string, th thresholds) (*fileResult, error) {
+	r, _, err := complexityContentWithFuncs(path, text, lang, th)
+	return r, err
+}
+
+// complexityContentWithFuncs also returns Go's FunctionInfo slice so simplify skips a second AST parse.
+func complexityContentWithFuncs(path, text, lang string, th thresholds) (*fileResult, []FunctionInfo, error) {
 	lineCount := 0
 	if text != "" { // splitlines() gives 0 lines for "" and drops a trailing newline's empty tail
-		lineCount = len(strings.Split(strings.TrimSuffix(text, "\n"), "\n"))
+		lineCount = textLines(strings.TrimSuffix(text, "\n"))
 	}
 
 	var findings []Finding
+	var goFns []FunctionInfo
 	if maxLines := max(th.MaxFileLines, testFileLines(path)); lineCount > maxLines {
 		findings = append(findings, Finding{Rule: "file-length", Severity: "warn",
 			Message: fmt.Sprintf("%d lines (max %d). Consider splitting.", lineCount, maxLines)})
@@ -166,9 +173,10 @@ func complexityContent(path, text, lang string, th thresholds) (*fileResult, err
 	case "python":
 		findings = append(findings, analyzePython(text, lineCount, th)...)
 	case "go":
-		goFindings, err := analyzeGo(path, text, th)
-		if err != nil {
-			return nil, err
+		var goFindings []Finding
+		var err error
+		if goFindings, goFns, err = analyzeGoWithFuncs(path, text, th); err != nil {
+			return nil, nil, err
 		}
 		findings = append(findings, goFindings...)
 	default:
@@ -183,7 +191,7 @@ func complexityContent(path, text, lang string, th thresholds) (*fileResult, err
 			score -= 5
 		}
 	}
-	return &fileResult{File: path, Language: lang, Lines: lineCount, Score: max(score, 0), Findings: NonNil(findings)}, nil
+	return &fileResult{File: path, Language: lang, Lines: lineCount, Score: max(score, 0), Findings: NonNil(findings)}, goFns, nil
 }
 
 // importCountFinding is the shared import-coupling check.
@@ -335,27 +343,32 @@ func hasComplexityExtension(path string, extensions []string) bool {
 // errGoSyntax marks Go source that does not parse; --complexity exits 1 for it.
 var errGoSyntax = errors.New("go syntax error")
 
-// analyzeGo scores Go source with go/ast; source that does not parse is an error, never a clean score.
-func analyzeGo(path, text string, th thresholds) ([]Finding, error) {
+// analyzeGoWithFuncs scores Go source with go/ast; source that does not parse is an error, never a clean score.
+func analyzeGoWithFuncs(path, text string, th thresholds) ([]Finding, []FunctionInfo, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, text, parser.SkipObjectResolution)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errGoSyntax, err)
+		return nil, nil, fmt.Errorf("%w: %w", errGoSyntax, err)
 	}
 	var findings []Finding
+	fns := make([]FunctionInfo, 0, len(file.Decls))
 	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-			findings = append(findings, goFunctionFindings(fset, fn, th)...)
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
 		}
+		cyclo := 1
+		if fn.Body != nil {
+			cyclo = goCyclomatic(fn.Body)
+			start, end := fset.Position(fn.Pos()), fset.Position(fn.End())
+			findings = append(findings, functionFindings(fn.Name.Name, start.Line, end.Line-start.Line+1, cyclo, goNesting(fn.Body, 0), th)...)
+		}
+		bodyStart := fset.Position(fn.Type.Params.Closing).Offset + 1
+		body := text[bodyStart:fset.Position(fn.End()).Offset]
+		fns = append(fns, FunctionInfo{Name: fn.Name.Name, Parameters: goParamCount(fn.Type.Params), Lines: textLines(body), Complexity: cyclo})
 	}
 	findings = append(findings, importCountFinding(len(file.Imports), th)...)
-	return findings, nil
-}
-
-func goFunctionFindings(fset *token.FileSet, fn *ast.FuncDecl, th thresholds) []Finding {
-	start, end := fset.Position(fn.Pos()), fset.Position(fn.End())
-	name, line := fn.Name.Name, start.Line
-	return functionFindings(name, line, end.Line-start.Line+1, goCyclomatic(fn.Body), goNesting(fn.Body, 0), th)
+	return findings, fns, nil
 }
 
 // goCyclomatic is 1 + if/for/range/case/comm clauses + short-circuit operators.

@@ -295,7 +295,15 @@ func isUndatedDraft(abs string) bool {
 		return false
 	}
 	dir, root := filepath.Clean(filepath.Dir(abs)), filepath.Clean(plansRoot())
-	return dir == root || paths.Real(dir) == paths.Real(root)
+	if dir == root {
+		return true
+	}
+	if !strings.EqualFold(filepath.Base(dir), "plans") {
+		if fi, err := os.Lstat(dir); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return false
+		}
+	}
+	return paths.Real(dir) == paths.Real(root)
 }
 
 // templateHeading is one section the plan template's requires, matched by level + a text prefix.
@@ -575,8 +583,7 @@ func mirrorSource(in *core.Input) (path string, content []byte, ok bool) {
 	if tool != "" && tool != "write" && tool != "edit" && tool != "create" {
 		return "", nil, false
 	}
-	path, ok = draftTarget(in)
-	if !ok {
+	if path, ok = draftTarget(in); !ok {
 		return "", nil, false
 	}
 	content, err := os.ReadFile(path)

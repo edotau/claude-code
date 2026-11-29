@@ -118,11 +118,13 @@ func parseBytes(path string, b []byte) Plan {
 			text = strings.ReplaceAll(text, "~~", "")
 		}
 		t.ID, t.Title, t.Owns, t.Sha, t.Claim, t.Partial = parseTaskText(text)
-		if m := reopenRe().FindStringSubmatch(text); m != nil {
-			t.Reopened = m[1]
-		}
-		if m := laneRe().FindStringSubmatch(text); m != nil {
-			t.Lane, t.LaneSha = m[1], m[2]
+		if strings.Contains(text, "<!--") {
+			if m := reopenRe().FindStringSubmatch(text); m != nil {
+				t.Reopened = m[1]
+			}
+			if m := laneRe().FindStringSubmatch(text); m != nil {
+				t.Lane, t.LaneSha = m[1], m[2]
+			}
 		}
 		p.Tasks = append(p.Tasks, t)
 		i = end
@@ -151,20 +153,28 @@ func struck(first string) bool {
 func continuation(lines []string, i, indent int) (string, int) {
 	end := i
 	var cont strings.Builder
-	list := listLine()
 	for j := i + 1; j < len(lines); j++ {
 		line := lines[j]
-		if strings.TrimSpace(line) == "" || list.MatchString(line) || isFence(line) {
+		trimmed := strings.TrimLeft(line, " \t")
+		if len(line)-len(trimmed) <= indent || strings.TrimSpace(trimmed) == "" {
 			break
 		}
-		if len(line)-len(strings.TrimLeft(line, " \t")) <= indent {
+		if isListStart(trimmed) || isFence(trimmed) {
 			break
 		}
 		cont.WriteString(" ")
-		cont.WriteString(strings.TrimSpace(line))
+		cont.WriteString(strings.TrimSpace(trimmed))
 		end = j
 	}
 	return cont.String(), end
+}
+
+func isListStart(trimmed string) bool {
+	c := trimmed[0]
+	if c != '-' && c != '*' && c != '+' && (c < '0' || c > '9') {
+		return false
+	}
+	return listLine().MatchString(trimmed)
 }
 
 // fenceOpen is the opening fence's character and length; a closer needs the same character and at least that length.
@@ -207,6 +217,27 @@ func isFence(line string) bool {
 
 // parseTaskText splits a joined item into id, title and the owns/sha/claim/partial metadata.
 func parseTaskText(text string) (id, title string, owns []string, sha, claim string, partial []string) {
+	raw := text
+	if strings.Contains(text, "<!--") {
+		raw, claim, partial = stripTaskComments(text)
+	}
+	cleaned := collapseSpaces(raw)
+	cleaned, sha = stripTrailingSha(cleaned)
+	title = cleaned
+	id = matchTaskID(cleaned)
+	if idx := lastOwnsEnd(cleaned); idx >= 0 {
+		rest := cleaned[idx:]
+		if strings.Contains(rest, "(") {
+			rest = ownParen().ReplaceAllStringFunc(rest, func(n string) string { return strings.ReplaceAll(n, ",", "\x00") })
+		}
+		for _, o := range textutil.SplitCSV(rest) { // a comma inside a "(note, more)" does not split
+			owns = append(owns, strings.ReplaceAll(o, "\x00", ","))
+		}
+	}
+	return id, title, owns, sha, claim, partial
+}
+
+func stripTaskComments(text string) (raw, claim string, partial []string) {
 	var clean strings.Builder
 	last := 0
 	for _, s := range commentRe().FindAllStringSubmatchIndex(text, -1) {
@@ -222,23 +253,66 @@ func parseTaskText(text string) (id, title string, owns []string, sha, claim str
 		}
 	}
 	clean.WriteString(text[last:])
-	cleaned := strings.Join(strings.Fields(clean.String()), " ")
-	if m := shaParen().FindStringSubmatch(cleaned); m != nil {
-		sha = m[1]
-		cleaned = strings.TrimSpace(cleaned[:len(cleaned)-len(m[0])])
-	} else if m := shaDash().FindStringSubmatch(cleaned); m != nil {
-		sha = m[1]
-		cleaned = strings.TrimSpace(cleaned[:len(cleaned)-len(m[0])])
-	}
-	title = cleaned
-	id = cmp.Or(idPhase().FindString(cleaned), idLane().FindString(cleaned), idLetter().FindString(cleaned))
-	if locs := ownsKey().FindAllStringIndex(cleaned, -1); len(locs) > 0 { // regexp offsets index cleaned itself; ToLower can change byte length
-		masked := ownParen().ReplaceAllStringFunc(cleaned[locs[len(locs)-1][1]:], func(n string) string { return strings.ReplaceAll(n, ",", "\x00") })
-		for _, o := range textutil.SplitCSV(masked) { // a comma inside a "(note, more)" does not split
-			owns = append(owns, strings.ReplaceAll(o, "\x00", ","))
+	return clean.String(), claim, partial
+}
+
+func collapseSpaces(s string) string {
+	s = strings.TrimSpace(s)
+	for i := 0; i < len(s); i++ {
+		if needsFieldCollapse(s, i) {
+			return strings.Join(strings.Fields(s), " ")
 		}
 	}
-	return id, title, owns, sha, claim, partial
+	return s
+}
+
+func needsFieldCollapse(s string, i int) bool {
+	b := s[i]
+	if b == ' ' {
+		return i+1 < len(s) && s[i+1] == ' '
+	}
+	return b < ' ' || b >= 0x80 && strings.ContainsRune("\u0085\u00a0", rune(b))
+}
+
+func stripTrailingSha(cleaned string) (string, string) {
+	if strings.HasSuffix(cleaned, ")") {
+		if m := shaParen().FindStringSubmatch(cleaned); m != nil {
+			return strings.TrimSpace(cleaned[:len(cleaned)-len(m[0])]), m[1]
+		}
+	} else if len(cleaned) >= 9 && isHexByte(cleaned[len(cleaned)-1]) {
+		if m := shaDash().FindStringSubmatch(cleaned); m != nil {
+			return strings.TrimSpace(cleaned[:len(cleaned)-len(m[0])]), m[1]
+		}
+	}
+	return cleaned, ""
+}
+
+func isHexByte(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+}
+
+func matchTaskID(cleaned string) string {
+	if cleaned == "" {
+		return ""
+	}
+	switch c := cleaned[0]; {
+	case c >= '0' && c <= '9':
+		return idLane().FindString(cleaned)
+	case c == 'p' || c == 'P':
+		return cmp.Or(idPhase().FindString(cleaned), idLetter().FindString(cleaned))
+	case c >= 'A' && c <= 'Z':
+		return idLetter().FindString(cleaned)
+	}
+	return ""
+}
+
+func lastOwnsEnd(s string) int {
+	for i := len(s) - 5; i >= 0; i-- {
+		if s[i+4] == ':' && strings.EqualFold(s[i:i+4], "owns") {
+			return i + 5
+		}
+	}
+	return -1
 }
 
 // Home is the plans directory for repoRoot: plans/<Name(repoRoot)>.
