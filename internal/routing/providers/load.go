@@ -467,13 +467,13 @@ func nameGithubRows(reg *Registry, warn bool) map[string]string {
 }
 
 func yieldOpencodeID(reg *Registry) {
-	held := map[string]bool{}
-	for _, n := range reg.ProfilesOf("github") {
+	held, github := map[string]bool{}, reg.ProfilesOf("github")
+	for _, n := range github {
 		if p := reg.Providers[n]; p.Login != "" && p.OpencodeID != "" {
 			held[p.OpencodeID] = true
 		}
 	}
-	for _, n := range reg.ProfilesOf("github") {
+	for _, n := range github {
 		if p := reg.Providers[n]; p.Login == "" && held[p.OpencodeID] {
 			p.OpencodeID = ""
 		}

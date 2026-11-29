@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -32,10 +33,11 @@ func ParseDotenv(r io.Reader) (pairs []Pair, problems []string) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+		trimmed := bytes.TrimSpace(sc.Bytes())
+		if len(trimmed) == 0 || trimmed[0] == '#' {
 			continue
 		}
+		line := sc.Text()
 		name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
 		value = UnquoteDotenv(value)
 		switch {

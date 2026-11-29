@@ -243,6 +243,9 @@ const markerOpen, markerClose = "<!-- id:", " -->"
 
 // marker finds the last "<!-- id:REF -->" outside a backtick code span in one forward scan; lo and hi bound it.
 func marker(line string) (r ref, lo, hi int, ok bool) {
+	if !strings.Contains(line, markerOpen) {
+		return
+	}
 	spans, pos, closeAt := codeSpans(line), 0, -1
 	for {
 		i := strings.Index(line[pos:], markerOpen)

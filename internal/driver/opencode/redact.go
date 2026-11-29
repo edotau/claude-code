@@ -32,10 +32,7 @@ var envReferenceRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCo
 
 // redactProviderOptions masks headers and literal API keys, preserving environment references.
 func redactProviderOptions(raw any) {
-	providers, ok := raw.(map[string]any)
-	if !ok {
-		return
-	}
+	providers, _ := raw.(map[string]any)
 	for _, p := range providers {
 		entry, ok := p.(map[string]any)
 		if !ok {
@@ -52,10 +49,7 @@ func redactProviderOptions(raw any) {
 }
 
 func redactMCP(raw any) {
-	servers, ok := raw.(map[string]any)
-	if !ok {
-		return
-	}
+	servers, _ := raw.(map[string]any)
 	for _, s := range servers {
 		entry, ok := s.(map[string]any)
 		if !ok {

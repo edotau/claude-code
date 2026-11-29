@@ -125,8 +125,8 @@ func heredocBodies(cmd string) (spans [][2]int, ok bool) {
 		if m == nil || strings.Contains(lines[i], "<<<") {
 			continue
 		}
-		g := core.HeredocOp().FindStringSubmatch(lines[i])
-		if end := core.HeredocEnd(lines, i+1, g[2]+g[3]+g[4], g[1] == "-"); end > i+1 {
+		delim := lines[i][max(m[4], m[6], m[8]):max(m[5], m[7], m[9])]
+		if end := core.HeredocEnd(lines, i+1, delim, m[3] > m[2]); end > i+1 {
 			spans = append(spans, [2]int{i + 1, end})
 			i = end - 1
 		}

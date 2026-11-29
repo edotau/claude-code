@@ -386,14 +386,15 @@ func (r *Registry) Names() []string {
 func (r *Registry) validate() error {
 	var errs []string
 	valid := map[string]bool{ProtocolAnthropic: true, ProtocolOpenAI: true, ProtocolResponses: true, ProtocolGemini: true}
-	for _, n := range r.Names() {
+	names := r.Names()
+	for _, n := range names {
 		errs = append(errs, validateProvider(n, r.Providers[n], valid)...)
 	}
 	// the opencode hub picks the owner of an id, so each has one (chatgpt, not openai, owns "openai")
-	errs = append(errs, uniqueOwner(r, func(p *Provider) string { return p.OpencodeID },
+	errs = append(errs, uniqueOwner(r, names, func(p *Provider) string { return p.OpencodeID },
 		"%s and %s both claim opencodeID %q; one profile owns it")...)
 	secret := func(p *Provider) string { return cmp.Or(AuthSecretName(p), keySecretName(p)) }
-	errs = append(errs, uniqueOwner(r, secret, "%s and %s would share sealed secret %s; rename one")...)
+	errs = append(errs, uniqueOwner(r, names, secret, "%s and %s would share sealed secret %s; rename one")...)
 	errs = append(errs, validateOneLastResort(r)...)
 	errs = append(errs, validateNameRefs(r)...)
 	errs = append(errs, validateRouting(r.Routing)...)
@@ -405,10 +406,10 @@ func (r *Registry) validate() error {
 }
 
 // uniqueOwner reports every pair of providers whose key (blank = none) collides; msg takes (owner, name, key).
-func uniqueOwner(r *Registry, key func(*Provider) string, msg string) []string {
+func uniqueOwner(r *Registry, names []string, key func(*Provider) string, msg string) []string {
 	var errs []string
 	owner := map[string]string{}
-	for _, n := range r.Names() {
+	for _, n := range names {
 		k := key(r.Providers[n])
 		if k == "" {
 			continue

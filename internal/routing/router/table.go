@@ -372,9 +372,10 @@ func (t *RouteTable) AliasOf(model string) string {
 
 // aliasOfCell is the alias whose table cell (any agent) runs the same model as bare in any spelling; "" if none.
 func (t *RouteTable) aliasOfCell(bare string) string {
+	key := models.ModelKey(bare)
 	for _, alias := range Aliases {
 		for _, agent := range TableAgents {
-			if m := t.Rows[agent][alias].Model; models.SameModel(m, bare) {
+			if models.ModelKey(t.Rows[agent][alias].Model) == key {
 				return alias
 			}
 		}

@@ -226,20 +226,6 @@ func nearestDispatch(recs []Record, chain map[int]int) (Record, error) {
 	return best, nil
 }
 
-func minDispatchCap(a, b *int, fallback int) int {
-	x, y := fallback, fallback
-	if a != nil && *a >= 0 {
-		x = *a
-	}
-	if b != nil && *b >= 0 {
-		y = *b
-	}
-	if x == 0 || y > 0 && y < x {
-		return y
-	}
-	return x
-}
-
 // dispatchExe is the binary every dispatch record's pid runs: the ask process or its --job child.
 const dispatchExe = "claude-code"
 

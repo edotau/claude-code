@@ -53,7 +53,10 @@ func dispatchLimit(ctx context.Context, key string, fallback int) int {
 	case env == nil:
 		return *ov
 	}
-	return minDispatchCap(ov, env, fallback)
+	if *ov == 0 || *env > 0 && *env < *ov {
+		return *env
+	}
+	return *ov
 }
 
 // ErrTreeBudget marks a nested dispatch refused because its tree spent its token budget.

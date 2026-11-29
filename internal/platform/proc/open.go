@@ -66,7 +66,7 @@ func OpenURL(url string, purpose OpenPurpose) error {
 	case "print":
 		return printURL(url)
 	case "browser":
-		return startDetached(b, url)
+		return StartDetached(b, url)
 	case "vscode":
 		return orPrint(url, vscodeOpen(code, sock, "--openExternal", url))
 	}
@@ -134,8 +134,6 @@ const maxScript = 4 << 10
 
 func sshSession() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" }
 
-func startDetached(name, url string) error { return StartDetached(name, url) }
-
 // StartDetached starts name with args and returns without waiting; the program outlives this call.
 func StartDetached(name string, args ...string) error {
 	cmd := exec.CommandContext(context.Background(), name, args...)
@@ -150,7 +148,7 @@ func StartDetached(name string, args ...string) error {
 func openDesktop(url string) error {
 	ps := filepath.Join(wslMount(), winPowerShell)
 	if _, err := os.Stat(ps); openGOOS == "darwin" || !openWSL() || err != nil {
-		return startDetached(Opener(), url)
+		return StartDetached(Opener(), url)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

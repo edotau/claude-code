@@ -276,16 +276,19 @@ func trailingMarker(line string) (text, id string) {
 
 // bankFmtTokenize splits s on bare spaces; spaces inside a code span, link or HTML comment stay glued.
 func bankFmtTokenize(s string) []string {
-	protected := make([]bool, len(s))
-	for _, sp := range append(codeSpans(s), bankFmtSpan().FindAllStringIndex(s, -1)...) {
-		for i := sp[0]; i < sp[1]; i++ {
-			protected[i] = true
+	var protected []bool
+	if strings.ContainsAny(s, "`[<") {
+		protected = make([]bool, len(s))
+		for _, sp := range append(codeSpans(s), bankFmtSpan().FindAllStringIndex(s, -1)...) {
+			for i := sp[0]; i < sp[1]; i++ {
+				protected[i] = true
+			}
 		}
 	}
 	var tokens []string
 	start := 0
 	for i := 0; i < len(s); i++ {
-		if s[i] == ' ' && !protected[i] {
+		if s[i] == ' ' && (protected == nil || !protected[i]) {
 			if start < i {
 				tokens = append(tokens, s[start:i])
 			}
