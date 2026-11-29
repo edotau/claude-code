@@ -69,7 +69,7 @@ func menuRows() []menuRow {
 			slices.SortStableFunc(group, func(a, b command) int { return strings.Compare(a.name, b.name) })
 		}
 		for _, c := range group {
-			rows = append(rows, menuRow{name: fmt.Sprintf("%-*s", nameWidth, c.name), summary: c.summary,
+			rows = append(rows, menuRow{name: c.name + strings.Repeat(" ", max(0, nameWidth-len(c.name))), summary: c.summary,
 				frac: float64(n) / float64(max(total-1, 1))})
 			n++
 		}

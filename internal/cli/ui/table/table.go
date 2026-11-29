@@ -19,10 +19,17 @@ func Truncate(s string, width int) string {
 
 // TruncateMiddle clips s to width cells keeping both ends, so names that share a long prefix stay distinct.
 func TruncateMiddle(s string, width int) string {
-	if width <= 2 || textutil.DisplayWidth(s) <= width {
+	if width <= 2 {
 		return Truncate(s, width)
 	}
+	w := textutil.DisplayWidth(s)
+	if w <= width {
+		return s
+	}
 	tail := (width - 1) / 2
+	if w == len(s) {
+		return s[:width-1-tail] + "…" + s[len(s)-tail:]
+	}
 	return textutil.TruncateCells(s, width-1-tail, "") + "…" + textutil.SuffixCells(s, tail)
 }
 

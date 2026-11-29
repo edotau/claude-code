@@ -128,6 +128,10 @@ func hiddenCommands() []command {
 const completionBin = "claude-code"
 
 func completionEngine() helptext.Engine {
+	var verbs []helptext.Verb
+	for _, c := range commands() {
+		verbs = append(verbs, helptext.Verb{Name: c.name, Hidden: c.hidden})
+	}
 	return helptext.Engine{
 		Tree: specTree,
 		Resolve: func(word string) (string, bool) {
@@ -136,13 +140,7 @@ func completionEngine() helptext.Engine {
 			}
 			return "", false
 		},
-		Verbs: func() []helptext.Verb {
-			var verbs []helptext.Verb
-			for _, c := range commands() {
-				verbs = append(verbs, helptext.Verb{Name: c.name, Hidden: c.hidden})
-			}
-			return verbs
-		},
+		Verbs: func() []helptext.Verb { return verbs },
 	}
 }
 

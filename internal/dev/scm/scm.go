@@ -72,9 +72,8 @@ type Repo struct {
 // Detect classifies a git remote URL; any non-GitHub remote is Bitbucket.
 func Detect(remote string) (Repo, error) {
 	host, path, ok := splitRemote(strings.TrimSpace(remote))
-	shown := redact(remote)
 	if !ok {
-		return Repo{}, fmt.Errorf("cannot parse git remote %q", shown)
+		return Repo{}, fmt.Errorf("cannot parse git remote %q", redact(remote))
 	}
 	lower := strings.ToLower(host)
 	isHTTP := strings.HasPrefix(strings.TrimSpace(remote), "http")
@@ -82,11 +81,11 @@ func Detect(remote string) (Repo, error) {
 	parts := strings.FieldsFunc(strings.TrimSuffix(strings.TrimRight(path, "/"), ".git"), func(r rune) bool { return r == '/' })
 	if lower == "github.com" || strings.HasSuffix(lower, ".github.com") {
 		if len(parts) != 2 {
-			return Repo{}, fmt.Errorf("remote %q is not owner/repo", shown)
+			return Repo{}, fmt.Errorf("remote %q is not owner/repo", redact(remote))
 		}
 		return Repo{GitHub, host, parts[0], parts[1]}, nil
 	}
-	return bitbucketRepo(host, parts, isHTTP, isSCP, shown)
+	return bitbucketRepo(host, parts, isHTTP, isSCP, remote)
 }
 
 // bitbucketRepo reads {project}/{repo} behind /scm/ (https) or a leading ssh port segment of an scp-like remote.
@@ -102,7 +101,7 @@ func bitbucketRepo(host string, parts []string, isHTTP, isSCP bool, remote strin
 		parts = parts[1:]
 	}
 	if len(parts) != 2 || (isHTTP && !hasScm) {
-		return Repo{}, fmt.Errorf("remote %q is not a Bitbucket {project}/{repo} path", remote)
+		return Repo{}, fmt.Errorf("remote %q is not a Bitbucket {project}/{repo} path", redact(remote))
 	}
 	return Repo{bitbucket, host, strings.ToUpper(parts[0]), parts[1]}, nil
 }

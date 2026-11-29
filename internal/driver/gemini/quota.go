@@ -158,26 +158,25 @@ func usageText(out []byte) []byte {
 func ParseQuotas(out []byte) []QuotaRow {
 	var rows []QuotaRow
 	for line := range strings.SplitSeq(string(out), "\n") {
-		var f [4]string
-		n := 0
-		for field := range strings.SplitSeq(strings.TrimRight(line, "\r"), "\t") {
-			f[n] = field
-			n++
-			if n == len(f) {
-				break
-			}
-		}
-		if n < 3 {
+		line = strings.TrimRight(line, "\r")
+		pool, rest, ok := strings.Cut(line, "\t")
+		if !ok {
 			continue
 		}
-		pct, ok := strings.CutSuffix(strings.TrimSpace(f[2]), "%")
+		limit, rest, ok := strings.Cut(rest, "\t")
+		if !ok {
+			continue
+		}
+		percent, reset, hasReset := strings.Cut(rest, "\t")
+		pct, ok := strings.CutSuffix(strings.TrimSpace(percent), "%")
 		v, err := strconv.ParseFloat(pct, 64)
 		if !ok || err != nil || !(v >= 0 && v <= 100) {
 			continue
 		}
-		r := QuotaRow{Pool: strings.TrimSpace(f[0]), Limit: strings.TrimSpace(f[1]), Remaining: v}
-		if n > 3 {
-			r.Reset, _ = time.Parse(time.RFC3339, strings.TrimSpace(f[3]))
+		r := QuotaRow{Pool: strings.TrimSpace(pool), Limit: strings.TrimSpace(limit), Remaining: v}
+		if hasReset {
+			reset, _, _ = strings.Cut(reset, "\t")
+			r.Reset, _ = time.Parse(time.RFC3339, strings.TrimSpace(reset))
 		}
 		rows = append(rows, r)
 	}

@@ -846,7 +846,7 @@ func commentSmells(content, lang string) []Smell {
 // commentScanner is the state of one scanCommentBlocks pass.
 type commentScanner struct {
 	blocks  []commentBlock
-	cur     *commentBlock
+	cur     commentBlock
 	marker  string
 	lang    string
 	delim   string
@@ -854,9 +854,9 @@ type commentScanner struct {
 }
 
 func (sc *commentScanner) flush() {
-	if sc.cur != nil {
-		sc.blocks = append(sc.blocks, *sc.cur)
-		sc.cur = nil
+	if sc.cur.lines != nil {
+		sc.blocks = append(sc.blocks, sc.cur)
+		sc.cur = commentBlock{}
 	}
 }
 
@@ -876,13 +876,13 @@ func (sc *commentScanner) scanLine(i int, line string) {
 	case t == "":
 		sc.flush()
 	case strings.HasPrefix(t, sc.marker):
-		if sc.cur == nil {
-			sc.cur = &commentBlock{start: i + 1, header: !sc.sawCode}
+		if sc.cur.lines == nil {
+			sc.cur = commentBlock{start: i + 1, header: !sc.sawCode}
 		}
 		sc.cur.lines = append(sc.cur.lines, line)
 	case open != "":
 		sc.flush()
-		sc.cur = &commentBlock{start: i + 1, header: !sc.sawCode, lines: []string{line}}
+		sc.cur = commentBlock{start: i + 1, header: !sc.sawCode, lines: []string{line}}
 		sc.delim = unclosedDelim(t, open)
 		if sc.delim == "" {
 			sc.flush()

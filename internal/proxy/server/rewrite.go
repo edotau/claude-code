@@ -378,16 +378,18 @@ func userAgent(agent string) string {
 
 // agentToken keeps [A-Za-z0-9._-] from the client-controlled agent name, capped; "" when nothing survives.
 func agentToken(s string) string {
-	var b strings.Builder
+	var buf [maxAgentToken]byte
+	n := 0
 	for _, c := range s {
-		if b.Len() >= maxAgentToken {
+		if n == len(buf) {
 			break
 		}
 		if isTokenRune(c) {
-			b.WriteRune(c)
+			buf[n] = byte(c)
+			n++
 		}
 	}
-	return b.String()
+	return string(buf[:n])
 }
 
 // isTokenRune reports whether c is in [A-Za-z0-9._-].
