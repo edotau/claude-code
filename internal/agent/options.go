@@ -19,7 +19,8 @@ type Option struct {
 	Billing  string   `json:"billing"`
 	Ready    bool     `json:"ready"`
 	Reason   string   `json:"reason,omitempty"`
-	Models   []string `json:"models,omitempty"` // READY ids from a fresh Databricks listing; nil = the row's own catalog
+	Models   []string `json:"models"`         // READY, unheld ids from a fresh Databricks listing; null = own catalog, [] = none ready
+	Held     []string `json:"held,omitempty"` // own-catalog rows (nil Models): model ids on a live hold, to skip
 }
 
 var optionsMemo struct {
@@ -47,11 +48,15 @@ func buildOptions(reg *providers.Registry, st router.State, now time.Time) []Opt
 	var out []Option
 	for _, name := range reg.Names() {
 		p := reg.Providers[name]
-		why, models := optionNotReady(p, st, now), readyModels(p, now)
+		why := optionNotReady(p, st, now)
+		models, held := readyModels(p, st, now), []string(nil)
+		if models == nil {
+			held = heldModels(p, st, now)
+		}
 		for _, a := range agents {
 			if optionServes(a, p) {
 				out = append(out, Option{Agent: a, Provider: p.Provider, Profile: p.Name, Billing: router.DefaultBilling(p),
-					Ready: why == "", Reason: why, Models: models})
+					Ready: why == "", Reason: why, Models: models, Held: held})
 			}
 		}
 	}
@@ -82,8 +87,8 @@ func optionNotReady(p *providers.Provider, st router.State, now time.Time) strin
 	return ""
 }
 
-// readyModels is a Databricks row's READY served ids from a fresh listing; nil for other rows or a cold listing.
-func readyModels(p *providers.Provider, now time.Time) []string {
+// readyModels is a Databricks row's READY, unheld served ids from a fresh listing; nil for other rows or a cold one.
+func readyModels(p *providers.Provider, st router.State, now time.Time) []string {
 	if p.Preset != providers.PresetDatabricks {
 		return nil
 	}
@@ -91,11 +96,31 @@ func readyModels(p *providers.Provider, now time.Time) []string {
 	if !ok {
 		return nil
 	}
-	var out []string
+	account := router.AccountOf(p)
+	out := []string{}
 	for _, m := range s.Models {
-		if m.IsReady() {
-			out = append(out, m.ID)
+		if !m.IsReady() || st.ModelDead(account, m.ID, now) || st.ModelCoolingUntil(account, m.ID).After(now) {
+			continue
+		}
+		if ready, fresh := router.ServedReady(p, m.ID, now); fresh && !ready {
+			continue // an unserved mark
+		}
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// heldModels is the sorted model keys with a live quota-dead or per-model cooling mark on p's account.
+func heldModels(p *providers.Provider, st router.State, now time.Time) []string {
+	e := st[router.AccountOf(p)]
+	var out []string
+	for _, marks := range []map[string]time.Time{e.ModelDead, e.Cooling} {
+		for key, until := range marks {
+			if key != "·" && until.After(now) && !slices.Contains(out, key) {
+				out = append(out, key)
+			}
 		}
 	}
+	slices.Sort(out)
 	return out
 }

@@ -210,7 +210,11 @@ func cmdOptionsTable(provider, format string) int {
 		if !o.Ready {
 			state = "not ready: " + o.Reason
 		}
-		fmt.Fprintf(os.Stdout, "%-9s %s·%-14s %-12s %3d models  %s\n", o.Agent, o.Provider, o.Profile, o.Billing, len(o.Models), state)
+		held := ""
+		if len(o.Held) > 0 {
+			held = fmt.Sprintf("  %d held", len(o.Held))
+		}
+		fmt.Fprintf(os.Stdout, "%-9s %s·%-14s %-12s %3d models%s  %s\n", o.Agent, o.Provider, o.Profile, o.Billing, len(o.Models), held, state)
 	}
 	return 0
 }
