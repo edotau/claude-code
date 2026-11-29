@@ -39,7 +39,7 @@ Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecy
 - `--batch <jsonl> --jobs N` runs explicit batches; `--waves <plan>` uses plan dependencies.
   Inspect `--wave`, `--status`, `--fresh`, `--gate` and `--profiles` in help before use.
 - `--session` resumes a session; `--retry` replays a recorded dispatch. Recovery authority:
-  `../SKILL.md` → Error handling. A budget-ended task is main's work, not a retry recipe.
+  `../SKILL.md` → Gotchas. A budget-ended task is main's work, not a retry recipe.
 - Interactive launch flags are distinct; inspect `<agent> -h`. `--print-env` previews launch resolution,
   `--docs` prints vendor help.
 

@@ -34,7 +34,7 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
   responses route`) and so is `gemini` (agy takes no custom base URL). A dispatch inside a Databricks fence cannot
   leave it (`outside overlay databricks·prod`): start local asks from a session without one.
 - One local model serves every leaf; serialize local tasks or route independent work to Databricks.
-  Budget-ended work: `../SKILL.md` → Error handling.
+  Budget-ended work: `../SKILL.md` → Gotchas.
 
 ## Fallback
 

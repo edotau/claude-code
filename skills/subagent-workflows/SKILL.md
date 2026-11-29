@@ -133,19 +133,13 @@ Keep the main shell at the repo root and use absolute paths
 Fix only owned files with `agents format --path <files>`; confirm writes with `rtk git diff --stat`. Worktree unit files
 (`<file>_<task>.go`, folded before merge): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
 
-## Rules
+## Gotchas
 
-- Use the Agent tool with a harness type, or a carried ask from main; long jobs use the External relay contract.
-- Decide the owner before gathering evidence. Simplify runs once per diff (`rules/standards/quality.md` step 4).
-- Preserve explicit agent/model choices unless authorized; models go on `ask --overlay '{"model":"<m>"}'`.
-
-## Error handling
-
-| Situation | Strategy |
-| --- | --- |
-| One leaf fails · budget ended | R34: read the report (id, files, stop point); dispatch a narrower task to another agent or route. |
-| Most leaves fail | Stop and tell the owner; the brief or plan is wrong. |
-| Unowned edit | Report it; remove only hunks proven to be the leaf's, preserving pre-existing edits. |
-| Block on a leaf | Report the refusal; guard policy: `rules/harness/hooks.md` → `safety-scan`. |
-| Missing credential or route | Report BLOCKED with the fix command; no silent in-context substitution. |
-| Quota pressure | Preserve model choice; fallback: [cost-routing.md](references/cost-routing.md). |
+- Decide the owner before gathering evidence; an unowned task gets edited twice.
+- Preserve explicit agent/model choices unless authorized; models go on `ask --overlay '{"model":"<m>"}'`, not `Model:`.
+- One leaf fails or its budget ends: read the report (id, files, stop point); dispatch a narrower task elsewhere (R34).
+- Most leaves fail: stop and tell the owner; the brief or plan is wrong.
+- Unowned edit: report it; remove only hunks proven to be the leaf's, so pre-existing edits survive.
+- Block on a leaf: report the refusal; guard policy: `rules/harness/hooks.md` → `safety-scan`.
+- Missing credential or route: report BLOCKED with the fix command; no silent in-context substitution.
+- Quota pressure: preserve model choice; fallback: [cost-routing.md](references/cost-routing.md).

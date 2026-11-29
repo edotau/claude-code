@@ -47,7 +47,7 @@ the one check, report in two sentences. Any doubt: full loop.
 Route by where the answer lives; name any route other than "run the loop" in the report.
 
 - Something you can open (spec, file, output, docs) → run the loop.
-- A technique you don't know → research it (Step 2's budget), then loop.
+- A technique you don't know → research it (Step 2, time-boxed), then loop.
 - Only your own inference → say so, label it low-confidence (failure mode 18, costume rigor).
 - A recurring procedure the harness lacks → `claude-code memory feedback promote <id> --to skill`.
 
@@ -81,13 +81,10 @@ call can. No nameable verification → ask one question first.
    source) or say none is reachable.
 3. **Parallelize the independent and expensive** (fetches, lookups, explorations) in **one** batch; chain local reads
    only when each shapes the next. Cap by context weight (subagent-workflows → Concurrency).
-4. **Time-box.** One round plus one follow-up; a third needs a stated reason; two fruitless lookups = stop.
-5. **Establish intent before changing behavior.** The culprit is the code or the check: find the intended behavior
-   (README, spec, docstring, type); any two of code, check, spec disagreeing is a surprise → rule 6.
-6. **Surprises re-route the loop.** State any contradiction of your expectation: it changes what done means → Step 1;
+4. **Establish intent before changing behavior.** The culprit is the code or the check: find the intended behavior
+   (README, spec, docstring, type); any two of code, check, spec disagreeing is a surprise → rule 5.
+5. **Surprises re-route the loop.** State any contradiction of your expectation: it changes what done means → Step 1;
    what's asked → Step 0; otherwise report and continue.
-7. **Aggregate output is a candidate list, not a finding.** Open each grep/scanner/linter/subagent hit before it
-   enters a report (placeholders, vendored files and examples are noise); a raw count is costume rigor.
 
 ## Step 3 — Decide and commit
 
@@ -97,7 +94,7 @@ Synthesize **one** recommendation; alternatives you seriously weighed get one li
 deploy, delete shared data, payment, permission change; local edits are reversible) need the user's own words as an
 `AUTH:` quote (`references/notes.md`); no quote in this conversation, no action: propose it as a next step.
 
-Declare the scope (files or surfaces touched); needing more mid-work is a surprise (Step 2 rule 6).
+Declare the scope (files or surfaces touched); needing more mid-work is a surprise (Step 2 rule 5).
 
 ## Step 4 — Act surgically
 
@@ -110,10 +107,6 @@ Declare the scope (files or surfaces touched); needing more mid-work is a surpri
    description, stop and surface that.
 4. **Track multi-part work**: ≥3 heterogeneous steps or >~5 similar items get a written checklist; audit it against
    the ask before reporting.
-5. **Failed-edit ladder.** Re-read the region, adjust the match, retry once; then widen; full rewrite last, saying
-   why. Never retry a failed call verbatim.
-6. **Standing prohibitions**, absent explicit instruction: never commit or push, weaken a check or fabricate what it
-   looks for, touch secrets or env files, add a dependency, or write outside the declared scope.
 
 ## Step 5 — Verify by observation
 
@@ -141,6 +134,13 @@ No method scaffolding; each forced note becomes its plain sentence (`references/
 - **Hostile-reviewer reread**, then the **artifact gate** (last check before sending): behavior changed with no
   `TASK:` fact, outward action with no `AUTH:` fact, defect fixed with no `ISSUE:` sweep, prescribed follow-up
   untaken with no `PENDING:` fact. Add what is owed (`references/notes.md`).
+
+## Gotchas
+
+- Time-box research: one round plus one follow-up; a third needs a stated reason; two fruitless lookups = stop.
+- Aggregate output is a candidate list; open each grep/scanner/subagent hit first, because a raw count is costume rigor.
+- Failed edit: re-read, adjust the match, retry once, widen, full rewrite last (say why); never retry verbatim.
+- Unless told to, never commit/push, weaken or fake a check, touch secrets/env, add a dependency; stay in scope.
 
 ## Modes
 

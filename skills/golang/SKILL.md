@@ -9,8 +9,7 @@ description: >-
 
 Load the reference for the task, two at most. Project rules win; in the claude-code harness use
 [rules/harness/go.md](../../rules/harness/go.md) for layout, CLI text, tests, lint and dependency API checks.
-Verification order belongs to
-[quality.md](../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-final-step).
+Verification order: `rules/standards/quality.md` → Verification Order.
 
 | Task | Reference |
 | --- | --- |
@@ -22,5 +21,13 @@ Verification order belongs to
 
 ## Loop
 
-Check the module's `go` directive before using a newer API. For questions local source and `go doc` cannot answer,
-use the [web-explorer skill](../web-explorer/SKILL.md); its search and extraction instructions own the commands.
+For questions local source and `go doc` cannot answer, use the [web-explorer skill](../web-explorer/SKILL.md);
+its search and extraction instructions own the commands.
+
+## Gotchas
+
+- Check the module's `go` directive before using a newer API; an unsupported call breaks the build on older toolchains.
+- Every goroutine needs an exit and a waiter, so expose a blocking `Run(ctx)`:
+  [performance.md](references/performance.md).
+- Log or return an error, not both; `%w` makes a cause API: [errors-testing.md](references/errors-testing.md).
+- Harness layout, CLI text, tests and lint override this skill; `rules/harness/go.md` → Style and lint.

@@ -146,7 +146,7 @@ with the command and output quoted; if you cannot verify, say so.
 
 Run `claude-code review simplify` detect-only and list findings against Simplicity first and Surgical changes
 (`rules/standards/principles.md`); the manager runs the gate once over the merged diff
-(`skills/subagent-workflows/SKILL.md` → Rules). In `review` mode it only reports.
+(`skills/subagent-workflows/SKILL.md` → Gotchas). In `review` mode it only reports.
 
 ### Review — quality check after simplification
 

@@ -14,20 +14,7 @@ references were dropped — fetch the matching page under `https://tailscale.com
 
 ## How references work
 
-`aperture.md`, `api.md`, `tsnet.md` give a stable mental model plus docs URLs to **WebFetch for current detail**;
-without
-WebFetch, answer inline and name the page. `cli.md`: verify flags with `tailscale help <subcommand>` first.
-
-## Authoring defaults
-
-For a tailnet policy file (deny-by-default):
-
-- **Use grants, not ACLs.** Grants cover network access plus application capabilities (Aperture, Taildrive); ACLs are
-  for reading existing policies only. Conversion: [access-control.md](references/access-control.md); comparison:
-  <https://tailscale.com/docs/reference/grants-vs-acls>.
-- **Grants are only for access rules.** `"ssh"`, `"autoApprovers"`, `"nodeAttrs"` (e.g. Funnel), `"postures"` and
-  `"groups"`/`"tagOwners"` keep their own syntax.
-- User devices belong to a user account; servers and non-user devices use tags and auth keys.
+`aperture.md`, `api.md`, `tsnet.md` give a stable mental model plus docs URLs to **WebFetch for current detail**.
 
 ## Find your task
 
@@ -46,3 +33,15 @@ For a tailnet policy file (deny-by-default):
 | Build a Go program that joins the tailnet, or give an agent its own identity | [tsnet.md](references/tsnet.md) |
 | Script the tailnet (devices, DNS, policy file, webhooks, auth keys) | [api.md](references/api.md) |
 | Look up a CLI command or flag | [cli.md](references/cli.md) |
+
+## Gotchas
+
+- Without WebFetch, answer inline and name the docs page, because the references hold URLs, not current detail.
+- `cli.md` is a summary, so verify flags with `tailscale help <subcommand>` first.
+- For a tailnet policy file (deny-by-default) use grants, not ACLs; grants cover network access plus application
+  capabilities (Aperture, Taildrive), and ACLs are for reading existing policies only.
+- Grants are only for access rules; `"ssh"`, `"autoApprovers"`, `"nodeAttrs"` (e.g. Funnel), `"postures"` and
+  `"groups"`/`"tagOwners"` keep their own syntax.
+- Convert ACLs per [access-control.md](references/access-control.md); comparison:
+  <https://tailscale.com/docs/reference/grants-vs-acls>.
+- User devices belong to a user account; servers and non-user devices use tags and auth keys, so tag them.

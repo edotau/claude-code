@@ -17,7 +17,7 @@ the auto-mode classifier may still review some Chrome actions.
 
 `claude-code network browser` lists the browsers, the system default (Linux: from `xdg-settings`/`xdg-mime`) and
 each one's control paths; an installed browser that is not ready gets an indented `fix:` line with the exact next
-step (`fix` field with `--format json`). Run it on the machine where the browser is.
+step (`fix` field with `--format json`).
 
 | Column | Meaning |
 | --- | --- |
@@ -28,14 +28,13 @@ step (`fix` field with `--format json`). Run it on the machine where the browser
 Chromium-family browsers (chrome, edge, brave, arc, vivaldi, chromium) can run the Claude extension; Safari and
 Firefox have no Claude extension. `--setup --browser <b>` acts where it can: on WSL it starts the Windows browser with
 CDP and registers the chrome-devtools MCP; elsewhere it opens the extension install page in the named browser (Linux:
-`gtk-launch`, the browser's binary, else `xdg-open`) or prints the fix. It never writes the native host: `claude
---chrome` does. `--dry-run` shows the actions first.
+`gtk-launch`, the browser's binary, else `xdg-open`) or prints the fix. `--dry-run` shows the actions first.
 
 ## 2. Open a link where the person sits
 
-Use `claude-code network browser --open <url>` (or a file path) rather than calling `open` or `xdg-open` yourself:
-it knows where the screen is. Install writes `~/.claude/bin/browser`, which runs the same verb; it does not set
-`$BROWSER`. To route other tools' links (CLIs that honour `$BROWSER`) the same way, the person adds
+Use `claude-code network browser --open <url>` (or a file path); it knows where the screen is. Install writes
+`~/.claude/bin/browser`, which runs the same verb; it does not set `$BROWSER`.
+To route other tools' links (CLIs that honour `$BROWSER`) the same way, the person adds
 `export BROWSER=~/.claude/bin/browser` to their shell rc on that machine; `echo $BROWSER` shows whether it is set.
 The route the verb picks, first match wins:
 
@@ -63,10 +62,16 @@ the callback port back, and `--host-browser` opens the box's browser instead (`d
 | The person's own Chrome, with their sign-ins | `mcp__claude-in-chrome__*` | the `chrome-browser` skill |
 | The Claude desktop app's browser pane | `mcp__Claude_Browser__*` (or `mcp__remote-devices__Claude_Browser__*`) | the `built-in-browser` skill |
 
-The Chrome tools act in the Chrome on the machine where the extension runs, usually the person's Mac, not the remote
-box this session may be on. If the tools do not answer, run `claude-code network browser` there and fix the row whose
-`extension` or `host` is not `ready` with `--setup`.
+If the tools do not answer, run `claude-code network browser` on the extension's machine and fix the row whose
+`extension` or `host` is not `ready` with `--setup`. Load every browser tool you need in one ToolSearch call, look at
+the open tabs first, and work in a new tab.
 
-- Load every browser tool you need in one ToolSearch call, look at the open tabs first, and work in a new tab.
-- Never trigger an alert, confirm or prompt dialog: it blocks the extension until the person dismisses it.
-- After two or three failed attempts at the same action, stop and ask the person how to proceed.
+## Gotchas
+
+- Run `claude-code network browser` on the machine where the browser is, because it inspects that machine only.
+- `--setup` never writes the native host; `claude --chrome` does.
+- Use `network browser --open`, not `open` or `xdg-open`, because only the verb knows where the person's screen is.
+- The Chrome tools act in the Chrome where the extension runs, usually the person's Mac; the remote box is not it.
+- Never trigger an alert, confirm or prompt dialog; it blocks the extension until the person dismisses it.
+- After two or three failed attempts at the same action, stop and ask the person; more retries will not help.
+- Remote `--host` and browser setup are stated once; see `rules/harness/network.md` → Network, Web, MCP, Cleanup.

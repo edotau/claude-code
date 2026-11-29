@@ -218,7 +218,7 @@ Measure before and after: `claude-code doctor hooks --days N` ranks hooks by the
 Automated hook work changes cost only (R27).
 
 1. Loosen only; new Blocks hooks need owner approval (R13). Flag blocked leaves first; loosen for recurring false
-   positives only (`skills/subagent-workflows/SKILL.md` → Error handling).
+   positives only (`skills/subagent-workflows/SKILL.md` → Gotchas).
 2. Auto-fix deterministic problems; deny only when code cannot decide.
 3. Use narrow matchers and rare events; wildcard/per-edit/per-prompt processes cost every call.
 4. Set Spec Budget (default 5s); use `core.HookContext(name)` and shorter I/O waits, degrading on expiry.

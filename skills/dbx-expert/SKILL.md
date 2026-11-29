@@ -19,6 +19,11 @@ how-to.
 | A workload on a cluster (warm, SSH tunnel, ship, run, fetch) | [references/remote-compute.md](references/remote-compute.md) |
 | The databricks CLI: sign in, profiles, commands, querying data | [references/cli.md](references/cli.md) |
 | Python SDK code, with runnable examples | [references/sdk.md](references/sdk.md) |
+| Runnable SDK example: auth, profiles | `references/examples/1-authentication.py` |
+| Runnable SDK example: clusters, jobs | `references/examples/2-clusters-and-jobs.py` |
+| Runnable SDK example: SQL, warehouses | `references/examples/3-sql-and-warehouses.py` |
+| Runnable SDK example: Unity Catalog | `references/examples/4-unity-catalog.py` |
+| Runnable SDK example: serving, vector search | `references/examples/5-serving-and-vector-search.py` |
 | This machine's real hosts, cluster ids and SSH aliases (gitignored; may be absent) | `references/local/hosts.md` |
 | Anything else | <https://docs.databricks.com/llms.txt> (fetch the index, then the page) |
 
@@ -31,8 +36,6 @@ agent (claude|codex|copilot|gemini|opencode|pi)
 ```
 
 - Three workspaces are three profiles: `dev`, `qa`, `prod`. Agents call only the proxy, never the workspace.
-- Model traffic uses only workspace `/serving-endpoints/...` routes, never AI Gateway. A row with another
-  `options.wire` is refused.
 - Credentials sit only in the encrypted vault or a provider's `auth.command`, never in a file or a log line.
 - Every agent shares one proxy, the `shared` team on the daemon (`claude-code doctor` shows `teams: 1 teams`).
   More teams are data: `claude-code vault set overlay proxy-teams --file <f>` checks the document (`reserved` ≤ 16)
@@ -59,8 +62,7 @@ A model the fresh listing lacks prints `served: no` with the served alternatives
   shadows the vault entry is flagged `(shadows the vault entry)`: unset it or accept it.
 - Sign in: `claude-code databricks login --profile <p>`. Smoke test: `claude-code databricks check --all`.
 - Tokens refresh early (half their life, at most 20 minutes) and the proxy refreshes behind the request. It loads new
-  token code only on `claude-code gateway proxy --restart`. A process killed mid-refresh can lose a user login: renew
-  it with `databricks login --profile <p>`.
+  token code only on `claude-code gateway proxy --restart`.
 - One service-principal mint per token lifetime, across processes; each mint writes an `sp_mint` row to
   `state/harness/audit.jsonl`.
 
@@ -71,8 +73,6 @@ A model the fresh listing lacks prints `served: no` with the served alternatives
   `ANTHROPIC_BASE_URL` is the loopback proxy; any other base gets exit 1 and the host named, never the token.
 - An editor needs a named client token: `claude-code gateway proxy --secret --client-token <name>` prints it once;
   `--revoke-client-token <name>` deletes it. It reaches only `/p/<profile>/` serving routes.
-- Never print, paste or store a token. Credential verbs print `<redacted: N bytes>` unless `--secret`, which only
-  the main session may run.
 
 ## Add or check a model
 
@@ -93,10 +93,6 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
   Still finish with a real call:
   `claude-code agents ask --overlay '{"agent":"<a>","provider":"databricks","profile":"dev","model":"<id>"}'
   -- "say pong"`.
-- Do not hand-edit generated agent menus: Codex catalog, OpenCode menu, Copilot catalog, Pi `models.json`.
-  Change the source (discover, drop, the vault overlay), then `claude-code configure restore --agent all`
-  (one agent: `--agent <a>`). Codex and Pi also rebuild theirs at launch from the cached listing.
-- Refresh a stale listing: `claude-code doctor --refresh` or `claude-code models preflight --live`.
 
 ## Prompt caching
 
@@ -121,11 +117,19 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 - A billed report from `system.billing` is not available yet: it needs `USE SCHEMA` and `SELECT` on `system.billing`
   and `system.serving` for the identity that runs the query. The three workspaces share one metastore.
 
-## Do not
+## Gotchas
 
-- Use AI Gateway routes, or call a workspace directly from an agent or with `curl` (probe with `agents ask`; read
-  metadata with `claude-code databricks api <path> --profile <p>`, whose serving-endpoints output lists creator
-  addresses: keep it on the machine).
-- Put a secret in a file, a brief, a commit or a log.
-- Hand-edit generated agent configs or `settings.json` (`rules/harness/settings-management.md`).
-- Change production from a session: it is read-only; deploys go through its pipeline.
+- Model traffic uses serving-endpoints routes only; the rule:
+  `rules/harness/credentials-proxy.md` → Databricks routes (key rule).
+- Never call a workspace directly from an agent or with `curl`; probe with `agents ask` and read metadata with
+  `claude-code databricks api <path> --profile <p>`, whose serving-endpoints output lists creator addresses — keep
+  it on the machine.
+- Never print, paste or store a token, nor put a secret in a file, brief, commit or log; the rule:
+  `rules/harness/credentials-proxy.md` → Credentials.
+- Credential verbs print `<redacted: N bytes>` unless `--secret`; only the main session may run it.
+- Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`) or `settings.json`;
+  a restore overwrites them, so change the source, then `claude-code configure restore --agent all` (`--agent <a>`).
+- Codex and Pi rebuild their menus at launch from the cached listing; refresh a stale one with `claude-code doctor
+  --refresh` or `claude-code models preflight --live`.
+- A process killed mid-token-refresh can lose a user login, so renew it with `databricks login --profile <p>`.
+- Production is read-only from a session; deploys go through its pipeline.

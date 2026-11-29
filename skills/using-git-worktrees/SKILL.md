@@ -11,8 +11,7 @@ Tree selection and lifecycle: [Git and Worktrees](../../rules/harness/workflow-t
 
 ## Verbs
 
-Check `claude-code worktree <verb> -h`. Flags precede names; `commit` also accepts interspersed flags.
-Use the directory basename (`agent-<id>`), not the branch (`worktree-agent-<id>`).
+Check `claude-code worktree <verb> -h`.
 
 | Verb | Use |
 | --- | --- |
@@ -35,18 +34,15 @@ worktrees are not reseeded. Implementation: `internal/dev/worktree/{seed,venvove
 
 Follow [Worktrees](../../rules/harness/workflow-tree.md#worktrees) for creation, collection and commit authorization.
 
-Current `collapse` cherry-picks lane commits and runs build/vet, not tests. It removes only a fully collected,
-unchanged, clean, idle lane; inspect any retained lane before cleanup. A failed pick is rolled back in the collector.
-Current `land` commits dirty lane files before integration. These mechanics do not implement uncommitted collection
-under a no-commits hold; retain the diff for main rather than treating either verb as commit-free.
+`collapse` cherry-picks lane commits and runs build/vet, not tests. It removes only a fully collected,
+unchanged, clean, idle lane; a failed pick is rolled back in the collector.
 
 ### Land: effects and recovery
 
 Sign-off: `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
 
 `land` pins the primary branch and both heads, rebases in the collector and verifies the rebased tree. `--target`
-requires the primary checkout's current branch. A preview neither runs verification nor proves landing will pass.
-`--verify` overrides gate detection; detection details are in `internal/dev/worktree/gate.go`.
+requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`).
 
 - Rebase conflict: resolve in the collector and retry; `--resolve-agent <agent>` delegates resolution,
   `--resume` reattaches to it.
@@ -57,14 +53,24 @@ requires the primary checkout's current branch. A preview neither runs verificat
 
 `clean` checks ownership, locks, liveness and whether the diff is in `HEAD`; ancestry alone is not required.
 A lane the ledger shows collapsed or landed at its current head passes without `--force`; a later lane commit refuses.
-`clean --force` acts on an existing worktree, not a branch-only remainder, and still refuses main, locks or active use.
 Discard authorization: `rules/standards/principles.md` → Communication.
-Native `worktree-remove` uses safe branch deletion; it does not have `clean`'s landed-diff check.
 
 ### Hook enforcement vs. policy
 
-Hooks cover their registered tools and events, not every filesystem write; see `internal/platform/settings/hookspec.go`.
+Hooks and registered events: `internal/platform/settings/hookspec.go`.
 Claim notices: [shared-checkout.md](references/shared-checkout.md). Dispatch and receipt checks:
 `skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`. Policy remains in the Git rule.
 
 Manual creation and dev-server setup: [manual-worktrees.md](references/manual-worktrees.md).
+
+## Gotchas
+
+- Flags precede names; `commit` also accepts interspersed flags, so put flags first elsewhere.
+- Use the directory basename (`agent-<id>`), not the branch (`worktree-agent-<id>`), because verbs take worktree names.
+- Live-checkout git bans, because one checkout is shared: `rules/harness/workflow-tree.md` → Shared checkout.
+- `collapse` and `land` are not commit-free; `land` commits dirty lane files, so retain the diff
+  under a no-commits hold.
+- A `land --dry-run` preview runs no verification, so it does not prove landing will pass.
+- `clean --force` acts on an existing worktree, not a branch-only remainder; it still refuses main, locks or active use.
+- Native `worktree-remove` uses safe branch deletion; it lacks `clean`'s landed-diff check, so prefer `clean`.
+- Hooks cover their registered tools and events, not every filesystem write; policy stays in the Git rule.

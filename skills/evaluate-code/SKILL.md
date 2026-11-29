@@ -50,13 +50,12 @@ examples: `references/anti-patterns.md`.
 
 ### Performance
 
-For queries, data loops, hot paths or speed/memory reviews, measure first; no number means hypothesis.
+For queries, data loops, hot paths or speed/memory reviews, measure first.
 Use `references/performance.md`.
 
 ### Cross-boundary
 
 For signatures, argv/env builders, flags, formats and shared APIs, read producer and every consumer together.
-Exercise every consumer path before calling the seam verified.
 
 ### PR / API contract
 
@@ -77,17 +76,24 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 2. Mechanical static gate: `claude-code agents diff --check --gates lint,complexity` (`quality.md` → Verification
    Order; package/repo test suites run once at the final landing step after the review loop completes).
 3. Run detectors on changed files unless the brief already carries their output.
-4. Apply lenses to diff/files, not session history. Do not re-open items in the brief's `Settled` list unless new edits
-   invalidated their cited `file:line` proof. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
+4. Apply lenses to diff/files, not session history. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
    severity: `references/completion-criteria.md`; resolution buckets (`FIX`, `CONTEST`, `ESCALATE`, `SETTLED`),
    `not run` reviewer accounting, and Churn stop: `rules/standards/quality.md` → Completion.
 
 ## Verdicts
 
-Put the verdict alone on the first line, evidence after. An unreproducible claim is **UNVERIFIABLE** (claim status,
-not verdict). Never soften failure or inflate a caveat.
+Put the verdict alone on the first line, evidence after.
 
 - **Review:** **SHIP** = no CRITICAL/HIGH, MEDIUM fixed first; **FIX REQUIRED** = HIGH without CRITICAL;
   **BLOCK** = any CRITICAL (`claude-code <agent> review` uses these too).
 - **Judge:** `VERIFIED | VERIFIED WITH CAVEATS | REFUTED` (`references/judge.md`).
 - **Task brief / plan:** `READY | NEEDS CLARIFICATION` (`references/task-review.md`).
+
+## Gotchas
+
+- A performance finding with no measured number is a hypothesis; label it so until it is timed.
+- Exercise every consumer path before calling a cross-boundary seam verified; the producer alone proves nothing.
+- Do not re-open `Settled` items unless new edits voided their cited `file:line` proof; they were already decided.
+- An unreproducible claim is **UNVERIFIABLE**; that is a claim status, not a verdict.
+- Never soften a failure or inflate a caveat; the verdict vocabulary is closed so readers can act on it.
+- Resolution buckets, `not run` accounting, Churn stop; `rules/standards/quality.md` → Completion.
