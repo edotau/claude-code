@@ -200,7 +200,8 @@ func TestGatewayPathAndIDRefusedWithoutUpstreamCall(t *testing.T) {
 	up := newGatewayUp(t)
 	srv, _, _ := gatewayRouter(t, up, nil)
 	for _, c := range []struct{ path, body string }{
-		{"/p/dbx/responses/responses", `{"model":"system.ai.gpt-6-2-sol","input":"hi"}`},
+		// an id with no serving name; a known one normalizes to its /serving-endpoints name, which is not the gateway
+		{"/p/dbx/responses/responses", `{"model":"system.ai.gateway-only-model","input":"hi"}`},
 		{"/p/dbx/openai/ai-gateway/mlflow/v1/chat/completions", `{"model":"databricks-gpt-6-2-sol","messages":[]}`},
 	} {
 		resp := ptDo(t, http.MethodPost, srv.URL+c.path, c.body, nil)
@@ -209,6 +210,6 @@ func TestGatewayPathAndIDRefusedWithoutUpstreamCall(t *testing.T) {
 		}
 	}
 	if n := len(up.got()); n != 0 {
-		t.Errorf("%d upstream calls, want none", n)
+		t.Errorf("%d upstream calls, want none: %v", n, up.got())
 	}
 }
