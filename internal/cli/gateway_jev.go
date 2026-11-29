@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -19,16 +20,20 @@ import (
 // jevOpts are `gateway jev`'s flag values.
 type jevOpts struct {
 	status, train, attach, stop, options, worker bool // worker: hidden re-exec of --train --bg
+	iterate                                      bool
+	rounds                                       int
 	bg, fg, fresh                                bool
 	labels, tasks, trainer, out, serve, service  string
-	labelsSet, tasksSet                          bool
+	labelsSet, tasksSet, roundsSet               bool
 	format                                       *string
+	posArgs                                      []string // --iterate MODEL TEACHERS
 	extra                                        []string
 }
 
 func jevFlags() (*flag.FlagSet, *jevOpts) {
 	fs := helptext.NewFlagSet("gateway jev", helptext.Page{
-		Usage: "claude-code gateway jev [flags] [-- trainer options]",
+		Usage: "claude-code gateway jev [flags] [-- trainer options]\n" +
+			"claude-code gateway jev --iterate [--rounds N] [MODEL [TEACHERS]] [-- iterate.sh options]",
 		About: "Operate the Open-Jev classifier: its training job and the server's state. No flag = --status.\n" +
 			"The job's files live in <out>/job; --trainer and --out are remembered after first use.\n" +
 			"Options after -- go to the trainer and are kept across restarts of that job.",
@@ -41,6 +46,8 @@ func jevFlags() (*flag.FlagSet, *jevOpts) {
 	fs.BoolVar(&o.fresh, "fresh", false, "with --train: forget the previous job and start over")
 	fs.StringVar(&o.labels, "labels", "", "with --train on a new job: the jury label directory")
 	fs.StringVar(&o.tasks, "tasks", "", "with --train on a new job: run this one pass instead of tier,agent then tier")
+	fs.BoolVar(&o.iterate, "iterate", false, "loop harvest, gold, judge, train; MODEL (default jev) TEACHERS (argon,astra)")
+	fs.IntVar(&o.rounds, "rounds", 3, "with --iterate: rounds to run")
 	fs.BoolVar(&o.attach, "attach", false, "follow the running job's output until it ends; Ctrl-C detaches")
 	fs.BoolVar(&o.stop, "stop", false, "stop the job's worker and trainer processes; --train continues it")
 	fs.BoolVar(&o.options, "options", false, "print the trainer's own option list")
@@ -63,15 +70,18 @@ func jevSplitArgs(args []string) (flags, extra []string) {
 }
 
 // check rejects stray args and flag combinations; ok is false when code is the exit status.
-func (o *jevOpts) check(fs *flag.FlagSet) (code int, ok bool) {
+func (o *jevOpts) check() (code int, ok bool) {
 	actions := 0
-	for _, b := range []bool{o.status, o.train, o.attach, o.stop, o.options, o.serve != ""} {
+	for _, b := range []bool{o.status, o.train, o.iterate, o.attach, o.stop, o.options, o.serve != ""} {
 		if b {
 			actions++
 		}
 	}
-	if fs.NArg() > 0 {
-		return helptext.FailUsage("gateway jev: unexpected argument %q (trainer options go after --)", fs.Arg(0)), false
+	if msg := o.iterateCombo(len(o.posArgs)); msg != "" {
+		return helptext.FailUsage("gateway jev: %s", msg), false
+	}
+	if len(o.posArgs) > 0 && !o.iterate {
+		return helptext.FailUsage("gateway jev: unexpected argument %q (trainer options go after --)", o.posArgs[0]), false
 	}
 	if msg := o.combo(actions); msg != "" {
 		return helptext.FailUsage("gateway jev: %s", msg), false
@@ -81,7 +91,20 @@ func (o *jevOpts) check(fs *flag.FlagSet) (code int, ok bool) {
 
 // trainFlags reports any flag that only --train takes.
 func (o *jevOpts) trainFlags() bool {
-	return o.bg || o.fg || o.fresh || o.labelsSet || o.tasksSet || len(o.extra) > 0
+	return o.bg || o.fg || o.fresh || o.labelsSet || o.tasksSet || (len(o.extra) > 0 && !o.iterate)
+}
+
+// iterateCombo names a bad use of --iterate's arguments or --rounds, else "".
+func (o *jevOpts) iterateCombo(narg int) string {
+	switch {
+	case o.iterate && narg > 2:
+		return "--iterate takes at most MODEL and TEACHERS"
+	case o.roundsSet && !o.iterate:
+		return "--rounds needs --iterate"
+	case o.rounds < 1:
+		return "--rounds must be at least 1"
+	}
+	return ""
 }
 
 // combo names the first bad flag combination, else "".
@@ -91,7 +114,7 @@ func (o *jevOpts) combo(actions int) string {
 	case o.worker && (actions > 0 || only):
 		return "--worker is reserved for detached launches"
 	case actions > 1:
-		return "at most one of --status, --train, --attach, --stop, --options, --serve"
+		return "at most one of --status, --train, --iterate, --attach, --stop, --options, --serve"
 	case !o.train && only:
 		return "--bg, --fg, --fresh, --labels, --tasks and -- options need --train"
 	case o.bg && o.fg:
@@ -100,6 +123,18 @@ func (o *jevOpts) combo(actions int) string {
 		return "--format json applies to --status only"
 	}
 	return ""
+}
+
+// jevPositionals collects the non-flag args, parsing the flags between them, so MODEL TEACHERS --rounds 5 works.
+func jevPositionals(fs *flag.FlagSet) ([]string, error) {
+	var pos []string
+	for fs.NArg() > 0 {
+		pos = append(pos, fs.Arg(0))
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return nil, err
+		}
+	}
+	return pos, nil
 }
 
 // cmdGatewayJev is `gateway jev`: at most one action flag, no flag = --status; stray args are errors.
@@ -113,11 +148,17 @@ func cmdGatewayJev(args []string) int {
 		return code
 	}
 	o.extra = extra
+	pos, err := jevPositionals(fs)
+	if err != nil {
+		return helptext.FailUsage("gateway jev: %v", err)
+	}
+	o.posArgs = pos
 	fs.Visit(func(f *flag.Flag) {
 		o.labelsSet = o.labelsSet || f.Name == "labels"
 		o.tasksSet = o.tasksSet || f.Name == "tasks"
+		o.roundsSet = o.roundsSet || f.Name == "rounds"
 	})
-	if code, ok := o.check(fs); !ok {
+	if code, ok := o.check(); !ok {
 		return code
 	}
 	j, err := jev.Resolve(o.trainer, o.out, o.service)
@@ -144,6 +185,10 @@ func jevRun(ctx context.Context, j jev.Job, o *jevOpts) int {
 		return jevFail(j.Worker(ctx, os.Stdout))
 	case o.train:
 		return jevTrain(ctx, j, o)
+	case o.iterate:
+		pos := append(slices.Clip(o.posArgs), "", "") // check allows at most two
+		return jevFail(j.Iterate(ctx, jev.IterateOpts{Model: pos[0], Teachers: pos[1], Rounds: o.rounds,
+			Extra: o.extra}, os.Stdout))
 	case o.attach:
 		return jevFail(j.Attach(ctx, os.Stdout))
 	case o.stop:
