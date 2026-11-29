@@ -25,7 +25,8 @@ var gatewayResolvePage = helptext.Page{
 	Usage: "claude-code gateway resolve <agent> [flags]",
 	About: "Print the overlay and wire id <agent> runs a model string as (read-only). " +
 		"--all-profiles resolves on every profile; --live also checks credential, listing and READY. " +
-		"all --model auto --all-profiles prints every rotation row x agent x tier pool.",
+		"all --model auto --all-profiles prints every rotation row x agent x tier pool; " +
+		"options lists every agent x row that could run now, from stored facts (--provider narrows it).",
 	Hint: "Exit 0, 1 no profile passed, 2 usage or a model the agent cannot run.",
 }
 
@@ -69,6 +70,9 @@ func cmdGatewayResolve(args []string) int {
 	task, err := agent.ReadBrief(o.task)
 	if err != nil {
 		return helptext.Fail("gateway resolve: %v", err)
+	}
+	if words[0] == optionsWord {
+		return cmdOptionsTable(o.Provider, o.format)
 	}
 	if words[0] == poolAll {
 		return cmdPoolTable(ctx, poolUsable(o.all, o.live, o.Model, o.Profile, o.Provider, o.overlay), task, o.tools, o.Fallback, o.format)
@@ -183,6 +187,32 @@ func printRows(rows []resolve.ProfileRow, format string) int {
 		return 0
 	}
 	return 1
+}
+
+// optionsWord is the agent word for `gateway resolve options`: every agent x row from stored facts, no network.
+const optionsWord = "options"
+
+// cmdOptionsTable prints the available-options rows, narrowed to one provider when --provider names it.
+func cmdOptionsTable(provider, format string) int {
+	reg, err := providers.Load()
+	if err != nil {
+		return helptext.Fail("gateway resolve: %v", err)
+	}
+	rows := slices.DeleteFunc(agent.AvailableOptions(reg, time.Now()), func(o agent.Option) bool {
+		return provider != "" && o.Provider != provider
+	})
+	if format == helptext.JSON {
+		_ = helptext.WriteJSON(os.Stdout, rows)
+		return 0
+	}
+	for _, o := range rows {
+		state := "ready"
+		if !o.Ready {
+			state = "not ready: " + o.Reason
+		}
+		fmt.Fprintf(os.Stdout, "%-9s %s·%-14s %-12s %3d models  %s\n", o.Agent, o.Provider, o.Profile, o.Billing, len(o.Models), state)
+	}
+	return 0
 }
 
 // poolAll is the agent word for `gateway resolve all`: every rotation row x agent x tier, read-only.
