@@ -13,6 +13,7 @@ import (
 	"time"
 
 	agentpkg "github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -384,10 +385,14 @@ func pinnedModel(updated map[string]any) string {
 func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any, st, task string) (agentpkg.ModelQuery, bool) {
 	agent := workAgent(st, task)
 	q := agentpkg.ModelQuery{Agent: cmp.Or(agent, agentid.Claude), Profile: run.profile}
-	q.Provider, q.Profile = askRoute(agent, q.Profile)
-	q.Model = pinnedModel(updated)
-	if q.Model == "" && agent != "" && run.model != "inherit" {
-		q.Model = run.model // the verb's --model is the ask's, an alias included
+	if baked, ok := relayAskLine(st); ok { // the Agent call's model pin only picks the carrier
+		q.Provider, q.Profile, q.Model = relayRoute(run, baked)
+	} else {
+		q.Provider, q.Profile = askRoute(agent, q.Profile)
+		q.Model = pinnedModel(updated)
+		if q.Model == "" && agent != "" && run.model != "inherit" {
+			q.Model = run.model // the verb's --model is the ask's, an alias included
+		}
 	}
 	if q.Model == "" && agent == "" && q.Profile == "" {
 		return q, false // an in-context leaf: its own model
@@ -397,6 +402,35 @@ func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any
 		q.Default, _ = hookTier(q.Task) // the ask runs its pin, else the task tier
 	}
 	return q, true
+}
+
+// relayRoute is a relay's ask route: its baked overlay, with the verb's --profile and --model beating it.
+func relayRoute(run *dispatchRun, baked askLine) (provider, profile, model string) {
+	provider, profile, model = baked.Provider, baked.Profile, baked.Model
+	if run.profile != "" {
+		provider = ""
+	}
+	if run.model != "" && run.model != "inherit" {
+		model = run.model
+	}
+	return provider, profile, model
+}
+
+// relayAskLine is the overlay route of the ask assets.RelayPrompt builds for a relay type, the line the relay runs.
+func relayAskLine(st string) (askLine, bool) {
+	if !externalTypes[st] {
+		return askLine{}, false
+	}
+	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "")
+	if !ok {
+		return askLine{}, false
+	}
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if w := quotedFields(line); len(w) > 3 && w[0] == "claude-code" && w[1] == "agents" && w[2] == "ask" {
+			return readAskLine(w[3:])
+		}
+	}
+	return askLine{}, false
 }
 
 // askRoute is the agent file's baked --provider and --profile for the leaf's work agent, unless a profile is typed.

@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/hooks/dispatchhook"
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -70,23 +72,28 @@ func chainFixture(t *testing.T) {
 	}
 }
 
-// relayTranscript is a codex relay's transcript: its brief and, with askLine, its one Bash ask and result.
-func relayTranscript(t *testing.T, prompt, askLine, result string) string {
+// relayCarrier is the Haiku model the relay itself runs on; no reported field may name it.
+const relayCarrier = "claude-haiku-4-5"
+
+// relayTranscript is a codex relay's transcript: its prompt and one Bash call and result per [command, result] pair.
+func relayTranscript(t *testing.T, prompt string, calls ...[2]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "subagents")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	line := func(v any) string { b, _ := json.Marshal(v); return string(b) + "\n" }
-	body := line(map[string]any{"type": "user", "message": map[string]any{"content": prompt}})
-	if askLine != "" {
-		body += line(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{
-			{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": askLine}}}}})
-		body += line(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{
-			{"type": "tool_result", "tool_use_id": "toolu_1", "content": result}}}})
+	var body strings.Builder
+	body.WriteString(line(map[string]any{"type": "user", "message": map[string]any{"content": prompt}}))
+	for i, c := range calls {
+		id := "toolu_" + strconv.Itoa(i+1)
+		body.WriteString(line(map[string]any{"type": "assistant", "message": map[string]any{"model": relayCarrier, "content": []map[string]any{
+			{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": c[0]}}}}}))
+		body.WriteString(line(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{
+			{"type": "tool_result", "tool_use_id": id, "content": c[1]}}}}))
 	}
 	tx := filepath.Join(dir, "agent-a1.jsonl")
-	if err := os.WriteFile(tx, []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(tx, []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agent-a1.meta.json"), []byte(`{"agentType":"codex"}`), 0o600); err != nil {
@@ -95,11 +102,11 @@ func relayTranscript(t *testing.T, prompt, askLine, result string) string {
 	return tx
 }
 
-// relayHandback runs the hand-back hook on a relay whose transcript is tx.
-func relayHandback(t *testing.T, tx, message string) core.Result {
+// relayHandback runs the hand-back hook, in cwd, on a relay whose transcript is tx.
+func relayHandback(t *testing.T, tx, cwd, message string) core.Result {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "SubagentHandback", "agent_id": "a1",
-		"agent_transcript_path": tx, "cwd": t.TempDir(), "tool_input": map[string]any{"message": message}})
+		"agent_transcript_path": tx, "cwd": cwd, "tool_input": map[string]any{"message": message}})
 	return dispatchhook.Handback(core.ParseInput(strings.NewReader(string(payload))))
 }
 
@@ -111,10 +118,10 @@ type chainHop struct {
 }
 
 // chainDispatch runs the Agent PreToolUse hook on a Haiku-carried codex relay and parses the ask line it bakes.
-func chainDispatch(t *testing.T) chainHop {
+func chainDispatch(t *testing.T, brief string) chainHop {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Agent", "session_id": "s1", "cwd": t.TempDir(),
-		"tool_input": map[string]any{"subagent_type": "codex", "model": "haiku", "description": "haiku: review the diff", "prompt": chainBriefIn}})
+		"tool_input": map[string]any{"subagent_type": "codex", "model": "haiku", "description": "haiku: review the diff", "prompt": brief}})
 	res := dispatchhook.EffortSpawn(core.ParseInput(strings.NewReader(string(raw))))
 	h := chainHop{}
 	h.prompt, _ = res.UpdatedInput["prompt"].(string)
@@ -137,8 +144,16 @@ func chainDispatch(t *testing.T) chainHop {
 	return h
 }
 
-// chainAsk runs the parsed request in the foreground (a background ask only re-execs itself) with the brief on stdin.
-func chainAsk(t *testing.T, h chainHop) (out, stderr string, rec agent.Record) {
+// chainJob is one background job as the relay sees it: the launch output, the wait row, and the child's output.
+type chainJob struct {
+	id, started, waitRow, out, stderr string
+	rec                               agent.Record
+}
+
+var jobStartedRe = regexp.MustCompile(`job (\S+) started`)
+
+// chainLaunch runs the ask with --background on the brief file: the job id, launch output and child argv.
+func chainLaunch(t *testing.T, h chainHop) (id, started string, child []string) {
 	t.Helper()
 	in, err := os.Open(h.briefPath)
 	if err != nil {
@@ -148,13 +163,33 @@ func chainAsk(t *testing.T, h chainHop) (out, stderr string, rec agent.Record) {
 	oldIn := os.Stdin
 	os.Stdin = in
 	t.Cleanup(func() { os.Stdin = oldIn })
-	args := slices.DeleteFunc(slices.Clone(h.args), func(w string) bool { return w == "--background" })
-	code, out, stderr := runCLI(t, append([]string{"ask"}, args...)...)
-	recs := agent.RecentRecords(1)
-	if code != 0 || len(recs) != 1 {
-		t.Fatalf("ask exit %d, %d records\nstdout: %s\nstderr: %s", code, len(recs), out, stderr)
+	t.Cleanup(agent.StubSpawnForTest(func(argv []string) error { child = argv; return nil }))
+	code, started, stderr := runCLI(t, append([]string{"ask"}, h.args...)...)
+	m := jobStartedRe.FindStringSubmatch(started)
+	if code != 0 || m == nil || len(child) < 4 || child[2] != "--job" || child[3] != m[1] {
+		t.Fatalf("background ask exit %d, child argv %q\nstdout: %s\nstderr: %s; want `job <id> started` and an `--job <id>` child", code, child, started, stderr)
 	}
-	return out, stderr, recs[0]
+	return m[1], started, child
+}
+
+// chainBackground runs the child argv in-process (no test re-exec), then waits with agent.Wait as `agents wait` does.
+func chainBackground(t *testing.T, h chainHop) chainJob {
+	t.Helper()
+	id, started, child := chainLaunch(t, h)
+	j := chainJob{id: id, started: started}
+	var code int
+	if code, j.out, j.stderr = runCLI(t, append([]string{"ask"}, child[2:]...)...); code != 0 {
+		t.Fatalf("job %s exit %d\nstdout: %s\nstderr: %s", j.id, code, j.out, j.stderr)
+	}
+	rows, err := agent.Wait(t.Context(), []string{j.id}, 10*time.Second, 20*time.Millisecond)
+	if err != nil || len(rows) != 1 || rows[0].State != agent.WaitDone {
+		t.Fatalf("wait %s = %+v, %v; want done", j.id, rows, err)
+	}
+	j.waitRow = rows[0].Line()
+	if j.rec, err = agent.LoadRecord(j.id); err != nil {
+		t.Fatal(err)
+	}
+	return j
 }
 
 // noRunnerNamed fails when a reported field names the Haiku carrier or the pi runner instead of what ask ran.
@@ -167,32 +202,37 @@ func noRunnerNamed(t *testing.T, field, text string) {
 	}
 }
 
-// One relay dispatch end to end with no real CLI; the final hand-back is passed with receipts and blocked without.
+// One relay dispatch end to end with no real CLI: the background job, its wait and result, then the hand-back verdict.
 func TestRelayChainCodexAstra(t *testing.T) {
 	if testing.Short() {
 		t.Skip("pre-ship tier: fake vendor spawns")
 	}
 	chainFixture(t)
 	t.Setenv("TMPDIR", t.TempDir())
-	h := chainDispatch(t)
-	chainCheckHop(t, h)
-	out, stderr, rec := chainAsk(t, h)
-	if rec.Agent != "codex" || !strings.Contains(rec.Request.Prompt, "review the diff for regressions") {
-		t.Fatalf("record = %+v, want one codex record holding the brief", rec)
+	repo := hosttest.Repo(t)
+	plan := filepath.Join(repo, "plans", "2026-11-29-chain.md")
+	hosttest.WriteRel(t, repo, "plans/2026-11-29-chain.md", "# P\n\n- [ ] 1.2 review the diff owns: internal/x.go\n")
+	h := chainDispatch(t, chainBriefIn+"Task 1.2 of "+plan+"\n")
+	chainCheckHop(t, h, plan)
+	j := chainBackground(t, h)
+	if j.rec.Agent != "codex" || !strings.Contains(j.rec.Request.Prompt, "review the diff for regressions") {
+		t.Fatalf("record = %+v, want one codex record holding the brief", j.rec)
 	}
-	got := chainReceipts(t, stderr, rec.ID)
+	got := chainReceipts(t, j.stderr, j.id)
 	noRunnerNamed(t, "ran-on receipt", got)
-	if hb, _, err := wire.Decode[wire.Handback](strings.TrimSpace(out)); err != nil || hb.Status != "DONE" || hb.Summary != "reviewed the diff" {
-		t.Fatalf("answer %q decodes to %+v, %v; want DONE under HandbackSchema", out, hb, err)
+	if hb, _, err := wire.Decode[wire.Handback](strings.TrimSpace(j.out)); err != nil || hb.Status != "DONE" || hb.Summary != "reviewed the diff" {
+		t.Fatalf("answer %q decodes to %+v, %v; want DONE under HandbackSchema", j.out, hb, err)
 	}
-	chainHandback(t, h, out, stderr, got)
+	chainHandback(t, h, j, got, repo)
 }
 
-// chainHandback feeds the relay's hand-back through the hook: receipts pass, a self-answer is blocked.
-func chainHandback(t *testing.T, h chainHop, out, stderr, receipts string) {
+// chainHandback feeds the relay's launch, wait and result calls through the hook, then the not-run paths.
+func chainHandback(t *testing.T, h chainHop, j chainJob, receipts, repo string) {
 	t.Helper()
-	submitted := strings.TrimSpace(out) + "\n" + receipts
-	pass := relayHandback(t, relayTranscript(t, h.prompt, h.askLine, out+stderr), submitted)
+	calls := [][2]string{{h.askLine, j.started}, {"claude-code agents wait " + j.id + " --timeout 9m", j.waitRow},
+		{"claude-code agents result -f " + j.id, j.out + j.stderr}}
+	submitted := strings.TrimSpace(j.out) + "\n" + receipts
+	pass := relayHandback(t, relayTranscript(t, h.prompt, calls...), repo, submitted)
 	if pass.Decision == core.Block || pass.Rule == "relay-not-run" || pass.Verdict == core.VerdictRefused {
 		t.Fatalf("hand-back with the ask's receipts = %+v, want it passed", pass)
 	}
@@ -203,15 +243,36 @@ func chainHandback(t *testing.T, h chainHop, out, stderr, receipts string) {
 	if !strings.Contains(msg, "ask: ran on codex") {
 		t.Errorf("delivered message %q lost the ran-on receipt", msg)
 	}
+	if !strings.Contains(msg, "dispatch "+j.id+" ") {
+		t.Errorf("delivered message %q does not bind job %s from the relay's launch output", msg, j.id)
+	}
+	if !strings.Contains(msg, "verify 1.2:") { // only the brief file names the plan; the wrapper prompt does not
+		t.Errorf("delivered message %q lacks the verify line for the task the brief file names", msg)
+	}
 	noRunnerNamed(t, "delivered hand-back", msg+pass.SystemMessage)
-	self := relayHandback(t, relayTranscript(t, h.prompt, "", ""), "DONE: I reviewed the diff myself\nUNFIXED: none")
+	chainNotRun(t, h, j, repo)
+}
+
+// chainNotRun: the self-answer and failed-ask paths name the asked agent, never the carrier.
+func chainNotRun(t *testing.T, h chainHop, j chainJob, repo string) {
+	t.Helper()
+	other := [2]string{"echo working", "working"} // a Bash call that is no ask, so the carrier's model is in its transcript
+	self := relayHandback(t, relayTranscript(t, h.prompt, other), repo, "DONE: I reviewed the diff myself\nUNFIXED: none")
 	if self.Decision != core.Block || self.Rule != "relay-not-run" {
 		t.Fatalf("hand-back with no ask receipt = %+v, want Block by relay-not-run", self)
 	}
+	noRunnerNamed(t, "self-answer block", self.Reason+self.SystemMessage)
+	failed := relayHandback(t, relayTranscript(t, h.prompt, [2]string{h.askLine, "claude-code: ask: boom"}), repo, "BLOCKED: the ask failed\nUNFIXED: none")
+	text, _ := failed.UpdatedInput["message"].(string)
+	text += failed.Reason + failed.SystemMessage
+	noRunnerNamed(t, "failed-ask hand-back", text)
+	if i := strings.Index(text, "RELAY:"); i >= 0 && (!strings.Contains(text[i:], "asked=codex") || !strings.Contains(text[i:], "ran=none")) {
+		t.Errorf("failed-ask RELAY line in %q, want the asked agent and ran=none", text)
+	}
 }
 
-// chainCheckHop asserts the label and the typed request the hook baked.
-func chainCheckHop(t *testing.T, h chainHop) {
+// chainCheckHop asserts the label, the typed request the hook baked and the caller's brief in the file.
+func chainCheckHop(t *testing.T, h chainHop, plan string) {
 	t.Helper()
 	if !strings.HasPrefix(h.desc, chainServed+": ") {
 		t.Errorf("description = %q, want it to lead with the served id %s", h.desc, chainServed)
@@ -220,8 +281,11 @@ func chainCheckHop(t *testing.T, h chainHop) {
 	if a := h.ask; a.Value("agent") != "codex" || a.Value("provider") != "databricks" || !a.Has("background") || a.Prompt() != "" {
 		t.Fatalf("ask line %q parsed to agent=%q provider=%q, want a background codex ask on databricks reading stdin", h.askLine, a.Value("agent"), a.Value("provider"))
 	}
-	if brief, err := os.ReadFile(h.briefPath); err != nil || !strings.HasPrefix(string(brief), chainBriefIn) {
-		t.Fatalf("brief file %s = %q (%v), want the caller's prompt first", h.briefPath, brief, err)
+	if brief, err := os.ReadFile(h.briefPath); err != nil || !strings.HasPrefix(string(brief), chainBriefIn) || !strings.Contains(string(brief), plan) {
+		t.Fatalf("brief file %s = %q (%v), want the caller's prompt first and its plan task", h.briefPath, brief, err)
+	}
+	if strings.Contains(h.prompt, plan) {
+		t.Errorf("relay prompt %q repeats the brief; the brief belongs in the file only", h.prompt)
 	}
 }
 

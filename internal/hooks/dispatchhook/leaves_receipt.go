@@ -23,7 +23,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/textutil"
-	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
@@ -39,12 +38,11 @@ func receiptFix(in *core.Input, lr *leafRead) core.Result {
 	if len(lr.scan.askTimes) > 0 || len(lr.ids) > 0 {
 		return missingIDReceipt(in, lr, st)
 	}
-	run := relaySelf(in)
 	if in.ToolName == "SubagentHandback" { // a stop only notes; the hand-back is where the relay's own work is refused
-		return relayNotRun(in, lr, st, run)
+		return relayNotRun(in, lr, st)
 	}
-	note := fmt.Sprintf("NOTE: ran on the relay model (%s), not %s.", cmp.Or(run.model, "the leaf's own model"), st)
-	return attach(in, relayLine(in, relaySelfRan, run)+"\n"+note, jobOut{})
+	note := fmt.Sprintf("NOTE: ran on the relay model, not %s; %s did not run.", st, st)
+	return attach(in, relayLine(in, relaySelfRan, relayRun{})+"\n"+note, jobOut{})
 }
 
 // relayBlockMark tags the deny reason so noteHandback can count this leaf's refused hand-backs from its transcript.
@@ -54,14 +52,14 @@ const (
 )
 
 // relayNotRun blocks a hand-back whose asked agent never ran; after relayBlockMax blocks it delivers a typed failure.
-func relayNotRun(in *core.Input, lr *leafRead, st string, run relayRun) core.Result {
+func relayNotRun(in *core.Input, lr *leafRead, st string) core.Result {
 	if len(lr.scan.blocked) < relayBlockMax {
 		return core.Result{Decision: core.Block, Rule: "relay-not-run", Verdict: core.VerdictBlock, Reason: fmt.Sprintf(
 			"%s asked agent %s has not run: run the baked `claude-code agents ask` line from your agent definition now "+
 				"(the one ask with its overlay and the brief file) and hand back that result, not your own work (attempt %d of %d).",
 			relayBlockMark, st, len(lr.scan.blocked)+1, relayBlockMax)}
 	}
-	res := attach(in, relayLine(in, relaySelfRan, run), jobOut{})
+	res := attach(in, relayLine(in, relaySelfRan, relayRun{}), jobOut{})
 	res = prependNote(in, res, fmt.Sprintf("BLOCKED: asked agent %s did not run; the relay model's text below is unverified", st))
 	if msg, ok := res.UpdatedInput["message"].(string); ok {
 		res.UpdatedInput["message"] = labelUnverified(msg)
@@ -93,26 +91,18 @@ const (
 // relayRun is what produced a relay's work: agent, runner and model; "" is unknown.
 type relayRun struct{ agent, runner, model string }
 
-// relaySelf is the relay itself: a claude leaf on the model its transcript last used (LastUsage skips sidechains).
-func relaySelf(in *core.Input) relayRun {
-	resps, _ := transcript.ReadResponses(in.AgentTranscriptPath)
-	run := relayRun{agent: agentid.Claude}
-	for _, r := range resps {
-		if r.Model != "" && !strings.HasPrefix(r.Model, "<") { // "<synthetic>" names no model
-			run.model = r.Model
-		}
-	}
-	return run
-}
-
 // recordRun is what a dispatch record says ran: the agent, the pi runner when it carried the run, the model.
 func recordRun(rec agent.Record) relayRun {
 	return relayRun{agent: rec.Agent, runner: rec.Runner, model: cmp.Or(rec.Model, rec.Reported, rec.Invoked)}
 }
 
-// relayLine: `RELAY: status= asked= ran= [runner=] model= family=same|other|unknown [label=]`; family is vs session.
+// relayLine: `RELAY: status= asked= ran= [runner=] model= family= [label=]`; an unrun relay says ran=none.
 func relayLine(in *core.Input, status string, run relayRun) string {
 	asked := cmp.Or(leafAgentType(in), relayAgent(in)) // the type the dispatcher typed (coworker, not pi)
+	switch status {
+	case relaySelfRan, relayAskFailed, relayUnattributed:
+		return strings.Join([]string{relayLinePrefix, "status=" + status, "asked=" + asked, "ran=none"}, " ")
+	}
 	ran := cmp.Or(run.agent, "unknown")
 	if ran == relayAgent(in) {
 		ran = asked

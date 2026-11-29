@@ -126,6 +126,7 @@ func effortFor(ctx context.Context, in *core.Input, mode spawnMode) core.Result 
 	}
 
 	promptField, task := spawnTask(in)
+	task = relayBrief(task) // a resent relay wrapper classifies on the brief its ask reads
 
 	session := func() string { u, _ := transcript.LastUsage(in.TranscriptPath); return u.Model }
 	e := &effortPlan{updated: updated, run: newDispatchRun(session), mode: mode}
@@ -159,8 +160,8 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 	return e.result()
 }
 
-// workdirRe reads a brief header's `Workdir:` line, which the relay's ask turns into --workdir.
-var workdirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Workdir:[ \t]*(\S+)[ \t\r]*$`) })
+// workdirRe reads a brief header's `Workdir:` line (the rest of the line, spaces allowed) for the ask's --workdir.
+var workdirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Workdir:[ \t]*(.+?)[ \t\r]*$`) })
 
 // relayPrompt swaps a relay type's prompt for its fixed ask: the brief goes to a file and the relay only runs the line.
 func (e *effortPlan) relayPrompt(promptField string) {
@@ -169,19 +170,20 @@ func (e *effortPlan) relayPrompt(promptField string) {
 	if promptField != "prompt" || !externalTypes[st] || brief == "" || strings.HasPrefix(brief, assets.RelayPromptMarker) {
 		return
 	}
-	workdir := ""
-	if m := workdirRe().FindStringSubmatch(briefHeader(brief)); m != nil {
+	workdir, header := "", briefHeader(brief)
+	if m := workdirRe().FindStringSubmatch(header); m != nil {
 		workdir = m[1]
 	}
-	path, err := agentpkg.NewBriefPath(st)
-	if err == nil {
-		err = os.WriteFile(path, []byte(brief), 0o600)
+	codemode := ""
+	if m := codemodeRe().FindStringSubmatch(header); m != nil {
+		codemode = m[1]
 	}
+	path, err := agentpkg.WriteBrief(st, brief)
 	if err != nil {
 		e.fix("dispatch-effort: relay brief file not written (" + err.Error() + "); the relay runs on the caller's prompt")
 		return
 	}
-	if prompt, ok := assets.RelayPrompt(st, path, workdir); ok {
+	if prompt, ok := assets.RelayPrompt(st, path, workdir, codemode); ok {
 		e.updated[promptField] = prompt
 		e.changed = true
 	}
@@ -207,7 +209,7 @@ func (e *effortPlan) retyped(st string) bool {
 
 // effortFixType is the type to retype to: a stale name's, code mode's, or confident Open-Jev's; "" for none.
 func effortFixType(ctx context.Context, in *core.Input) string {
-	st, prompt := in.Nested("tool_input", "subagent_type"), in.Nested("tool_input", "prompt")
+	st, prompt := in.Nested("tool_input", "subagent_type"), relayBrief(in.Nested("tool_input", "prompt"))
 	if to := staleTypeTarget(st); to != "" { // a bare "pi" is the coworker type now
 		return cmp.Or(codemodeTarget(to, prompt), to)
 	}
@@ -240,8 +242,8 @@ type effortPlan struct {
 
 // recall appends the memory-recall block to the prompt, or returns it as a note; the mod's query skips it (it stamps).
 func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, task string, asNote bool) string {
-	if e.mode == modeQuery || agentpkg.IsReviewBrief(task) {
-		return ""
+	if wrapped, _ := e.updated[promptField].(string); e.mode == modeQuery || agentpkg.IsReviewBrief(task) || strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
+		return "" // a resent relay wrapper already has its recall in the brief file
 	}
 	suffix, note := briefRecall(ctx, in.SessionID, task, asNote)
 	if suffix != "" {

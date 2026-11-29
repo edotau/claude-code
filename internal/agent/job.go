@@ -74,6 +74,16 @@ func startTreeAndRepo(ctx context.Context, workdir string) func() (string, strin
 // executable is swapped by tests.
 var executable = os.Executable
 
+// spawnStub, when set, receives the detached child's argv instead of a process being started.
+var spawnStub func(argv []string) error
+
+// StubSpawnForTest hands the detached child's argv to fn, not a process, for other packages' tests.
+func StubSpawnForTest(fn func(argv []string) error) (restore func()) {
+	old := spawnStub
+	spawnStub = fn
+	return func() { spawnStub = old }
+}
+
 // SpawnContext re-execs claude-code detached on rec; it never saves, as a post-Start save could clobber a fast child.
 func SpawnContext(ctx context.Context, rec *Record, extra []string) error {
 	return SpawnArgvContext(ctx, rec, append([]string{"agents", "ask", "--job", rec.ID}, extra...), nil)
@@ -91,6 +101,10 @@ func SpawnArgvContext(ctx context.Context, rec *Record, argv, env []string) erro
 		}
 		routeMu.Unlock()
 		defer forgetChosenProxy(ctx)
+	}
+	if spawnStub != nil {
+		rec.Background = true
+		return spawnStub(argv)
 	}
 	exe, err := executable()
 	if err != nil {

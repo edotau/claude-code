@@ -253,7 +253,10 @@ var briefName = sync.OnceValue(func() *regexp.Regexp {
 })
 
 // NewBriefPath reserves an empty private file before returning its absolute path.
-func NewBriefPath(name string) (string, error) {
+func NewBriefPath(name string) (string, error) { return WriteBrief(name, "") }
+
+// WriteBrief reserves a private file and writes content through the exclusive-create handle, never reopening by path.
+func WriteBrief(name, content string) (string, error) {
 	if !briefAgent().MatchString(name) {
 		return "", fmt.Errorf("invalid brief agent %q", name)
 	}
@@ -270,10 +273,10 @@ func NewBriefPath(name string) (string, error) {
 	if name != "" {
 		prefix += "-" + name
 	}
-	return reserveBrief(dir, prefix)
+	return reserveBrief(dir, prefix, content)
 }
 
-func reserveBrief(dir, prefix string) (string, error) {
+func reserveBrief(dir, prefix, content string) (string, error) {
 	for {
 		var random [16]byte
 		if _, err := io.ReadFull(briefRandom, random[:]); err != nil {
@@ -287,8 +290,9 @@ func reserveBrief(dir, prefix string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("create brief: %w", err)
 		}
-		if err := file.Close(); err != nil {
-			return "", fmt.Errorf("close brief: %w", err)
+		_, werr := file.WriteString(content)
+		if cerr := file.Close(); werr != nil || cerr != nil {
+			return "", fmt.Errorf("write brief: %w", cmp.Or(werr, cerr))
 		}
 		return path, nil
 	}

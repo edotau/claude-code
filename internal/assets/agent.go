@@ -194,8 +194,8 @@ func relayRows(raw []byte) ([]RelayRow, error) {
 	return rows, nil
 }
 
-// RelayPrompt is a relay leaf's fixed prompt: its baked ask reading the brief file; ok is false for a non-relay type.
-func RelayPrompt(name, briefPath, workdir string) (prompt string, ok bool) {
+// RelayPrompt is a relay's fixed prompt, its baked ask on the brief file; a codemode overrides the overlay's.
+func RelayPrompt(name, briefPath, workdir, codemode string) (prompt string, ok bool) {
 	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
 		return "", false
@@ -208,13 +208,30 @@ func RelayPrompt(name, briefPath, workdir string) (prompt string, ok bool) {
 		if err != nil {
 			return "", false
 		}
-		ask := "claude-code agents ask --background --overlay '" + f["Overlay"].(string) + "'"
+		overlay := f["Overlay"].(string)
+		if codemode != "" {
+			if overlay, err = withCodemode(overlay, codemode); err != nil {
+				return "", false
+			}
+		}
+		ask := "claude-code agents ask --background --overlay '" + overlay + "'"
 		if workdir != "" {
 			ask += " --workdir " + textutil.QuoteSH(workdir)
 		}
 		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name}), true
 	}
 	return "", false
+}
+
+// withCodemode is the compact overlay JSON with its codemode key set to mode.
+func withCodemode(overlay, mode string) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(overlay), &m); err != nil {
+		return "", err
+	}
+	m["codemode"] = strings.ToLower(mode)
+	out, err := json.Marshal(m)
+	return string(out), err
 }
 
 // RelayPromptMarker starts every RelayPrompt, so a hook can tell its own rewrite from a dispatcher's prompt.

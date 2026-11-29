@@ -834,7 +834,7 @@ func askFailedNote(in *core.Input, lr *leafRead, agentID string) core.Result {
 	if lr.scan.handedBack {
 		return core.Result{SystemMessage: note}
 	}
-	return attach(in, relayLine(in, relayAskFailed, relaySelf(in))+"\n"+note, jobOut{})
+	return attach(in, relayLine(in, relayAskFailed, relayRun{})+"\n"+note, jobOut{})
 }
 
 // Handback runs the receipt and verify steps on SubagentHandback (it ends a background leaf before SubagentStop).
