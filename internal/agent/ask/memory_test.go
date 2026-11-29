@@ -373,6 +373,9 @@ func leadRegistry(def string, withDbx bool) *providers.Registry {
 	if withDbx {
 		reg.Providers["w2"], reg.Providers["w1"] = row(providers.GroupDatabricks, false), row(providers.GroupDatabricks, false)
 	}
+	for name, p := range reg.Providers { // the loader names each row after its key
+		p.Name = name
+	}
 	return reg
 }
 
