@@ -3,8 +3,10 @@ package vscode
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 func reportMerge(label, dest string, result mergeResult) {
@@ -21,7 +23,8 @@ func reportMerge(label, dest string, result mergeResult) {
 // Run is `configure vscode`: flags only, it merges the settings and keybindings templates.
 func Run(args []string) int {
 	fs := helptext.NewFlagSet("configure vscode", helptext.Page{Usage: "claude-code configure vscode [flags]",
-		About: "Merge embedded templates into VS Code's settings.json and keybindings.\n" +
+		About: "Merge embedded templates into VS Code's settings.json and keybindings,\n" +
+			"for the default profile and every named profile with its own settings.\n" +
 			"settings.json is the User scope, which Settings Sync syncs; under\n" +
 			"~/.vscode-server it is the Machine scope, which Settings Sync skips.\n" +
 			"Skip keybindings on headless boxes with only ~/.vscode-server."})
@@ -43,18 +46,42 @@ func vscodeSync(o syncOptions, check, dryRun bool) int {
 		return 2
 	}
 	o.Check = check || dryRun
-	out, err := syncAll(o)
-	if err != nil {
-		return helptext.Fail("vscode: %v", err)
+	code := 0
+	for _, run := range append([]syncOptions{o}, profileRuns(o)...) {
+		out, err := syncAll(run)
+		if err != nil {
+			return helptext.Fail("vscode: %v", err)
+		}
+		code = max(code, vscodeReport{out}.emit(check, dryRun))
 	}
-	r := vscodeReport{out}
+	return code
+}
+
+// profileRuns is one run per named VS Code profile that has its own settings.json; none for an explicit dest.
+func profileRuns(o syncOptions) []syncOptions {
+	user, err := paths.VSCodeSettings()
+	if o.Dest != "" || err != nil {
+		return nil
+	}
+	dests, _ := filepath.Glob(filepath.Join(filepath.Dir(user), "profiles", "*", "settings.json"))
+	runs := make([]syncOptions, 0, len(dests))
+	for _, d := range dests {
+		run := o
+		run.Dest = d
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// emit reports one run in the asked mode; only --check returns nonzero, on drift.
+func (o vscodeReport) emit(check, dryRun bool) int {
 	switch {
 	case check:
-		return r.check()
+		return o.check()
 	case dryRun:
-		r.dryRun()
+		o.dryRun()
 	default:
-		r.apply()
+		o.apply()
 	}
 	return 0
 }
