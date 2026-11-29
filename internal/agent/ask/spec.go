@@ -468,8 +468,8 @@ func specBrief(prompt string, argv []string, t Task) (string, *contractOpen, err
 
 // handback is the return contract the brief asks: json, or none for pi (its handback tool) and an explicit schema.
 func (bf briefFlags) handback() string {
-	if bf.schemaSet || bf.name == "pi" {
-		return ""
+	if bf.schemaSet || bf.name == "pi" && !bf.toolsOff {
+		return "" // pi with tools answers through its handback tool; without tools it has no guard, so it gets the text
 	}
 	return "json"
 }
@@ -480,6 +480,7 @@ type briefFlags struct {
 	workdir              string
 	codeMode             bool
 	schemaSet            bool // an explicit --output-schema or overlay outputSchema replaces the default return
+	toolsOff             bool // --tools=false or --no-tools: pi then runs without its guard and handback tool
 }
 
 // briefTarget is the agent, code mode, plan task and tier the merged argv dispatches, resolved as the real run will.
@@ -503,7 +504,19 @@ func briefTarget(argv []string) (briefFlags, error) {
 	}
 	mode, _, _ := validateCodemode(c.codemode, name, "", c.tools, directRoute(c.provider, c.profile))
 	return briefFlags{name: name, planTask: f.planTask, tier: c.tier, workdir: f.workdir, codeMode: mode != "" && mode != "off",
-		schemaSet: r.typed("output-schema")}, nil
+		schemaSet: r.typed("output-schema") || overlaySchema(f.overlay) != "", toolsOff: !c.tools || c.noTools}, nil
+}
+
+// overlaySchema is the outputSchema the ask's merged overlay (--overlay over the stored one) sets, or "".
+func overlaySchema(value string) string {
+	if value == "-" || value == "" && agentconfig.DispatchOverlayContext(context.Background(), "") == "-" { // stdin is the brief's
+		return ""
+	}
+	ov, err := LoadOverlay(context.Background(), value, "")
+	if err != nil {
+		return ""
+	}
+	return ov.OutputSchema
 }
 
 // typeOverlayArg types a readable --overlay's per-run keys (agent, tier, code mode) for the brief; the real parse errs.

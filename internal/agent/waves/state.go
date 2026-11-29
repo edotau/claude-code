@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent/inspect"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -71,10 +72,11 @@ type LeafState struct {
 	Verify       *stepResult       `json:"verify,omitempty"`
 	Mismatch     bool              `json:"mismatch"`
 	Verdict      string            `json:"verdict,omitempty"`
-	Wrote        []CheckViolation  `json:"wrote,omitempty"`      // other packages' paths changed while it ran alone
-	Scoped       bool              `json:"scoped"`               // launched with writes to other packages' files denied
-	ElapsedMs    int64             `json:"elapsed_ms,omitempty"` // the dispatch's run time, from its routing proof
-	Blocked      string            `json:"blocked,omitempty"`    // why a skipped leaf never launched
+	Wrote        []CheckViolation  `json:"wrote,omitempty"`        // other packages' paths changed while it ran alone
+	Scoped       bool              `json:"scoped"`                 // launched with writes to other packages' files denied
+	ElapsedMs    int64             `json:"elapsed_ms,omitempty"`   // the dispatch's run time, from its routing proof
+	Blocked      string            `json:"blocked,omitempty"`      // why a skipped leaf never launched
+	SubtreeIndex wire.SubtreeIndex `json:"subtree_index,omitzero"` // its latest return only, so a rerun replaces it
 }
 
 // FingerprintGit returns a FingerprintFunc hashing files with `git hash-object`; paths outside dir are refused.

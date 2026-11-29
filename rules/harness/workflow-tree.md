@@ -73,7 +73,7 @@ decides it from `WORKTREE_MODE` and from how many subagents write in parallel.
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes (the `WORKTREE_MODE` ask comes before the first parallel dispatch) | Completed sub-tasks | Each leaf has handed back |
 | 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
-| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on the collector, or on the working-tree diff when no worktree was used | Simplified, review-clean diff | No CRITICAL or HIGH, every MEDIUM fixed, at most 4 LOW open |
+| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on the collector, or on the working-tree diff when no worktree was used | Simplified, review-clean diff | Every finding fixed or contested with a cite (`quality.md` → Completion) |
 | 9. Test & Land | `claude-code worktree land <collector>` (its scoped gate: changed and importing packages, in the collector); with no worktree, run that gate on the live checkout with `claude-code agents diff --check` | Tested, landed diff, uncommitted | Final test gate green |
 | 10. Commit | Main session, only when authorized: LAST-MILE below; then `worktree clean` | Commit on the local branch; a push only per `CLAUDE.md` hard rule 5 | Nothing of this task left uncommitted; others' files stay, listed under `excluded` |
 
@@ -82,8 +82,9 @@ decides it from `WORKTREE_MODE` and from how many subagents write in parallel.
   `claude-code codex review [--adversarial] --base <branch>`, around Phase 8.
 - **2 Intel:** a `direct` mode (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` mode gets one
   `Explore` leaf per partition, at most 5. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
-  Each leaf returns a bottom-up contract (`interface`, `invariants`, `side_effects`, `key_files`) so parent planning
-  never re-reads raw leaf files.
+  Each leaf's bottom-up contract is the typed return's `subtree_index`
+  (`skills/subagent-workflows/references/prompts.md` → Handoff contract details), so parent planning never re-reads
+  raw leaf files.
 - **3 Research** order: `gh search code|repos`, web search via `skills/web-explorer/SKILL.md`, package registries
   (prefer battle-tested libraries). Start the research (a carried `gemini` ask, fallback a `claude` leaf) and `Plan` in
   one message, in the background; relay findings to the running `Plan` with `SendMessage`, or merge them into the

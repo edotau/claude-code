@@ -98,8 +98,8 @@ immediately within the named priority (R25); only owner judgments (R25, R27) wai
 `--mode review`) on the merged diff before the final test gate. The reviewer is another model family and sees only the
 diff, the context files and the settled list. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`,
 churn and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review
-resolve`), not by this rule. Land with no CRITICAL/HIGH, every MEDIUM fixed and at most 4 LOW open; never park
-findings.
+resolve`), not by this rule. Land only with every finding at every severity (LOW included) fixed, or contested with a
+`file:line` cite (owner, 2026-11-29); never park findings.
 A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>`; main fixes or decides immediately without asking
 (its recommendation is the decision) and reports only the outcome. `agents ask` adds this goal to writable code
 briefs; review-only tasks report findings.

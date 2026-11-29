@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,4 +154,28 @@ func lastText(lines []string) string {
 		}
 	}
 	return ""
+}
+
+func TestHandbackItemsReadsTheTypedReturnFirst(t *testing.T) {
+	typed := func(status string, unfixed ...string) string {
+		u, _ := json.Marshal(append([]string{}, unfixed...))
+		return "report text\nUNFIXED: legacy item\n```json\n" +
+			`{"status":"` + status + `","summary":"s","unfixed":` + string(u) + `,"subtree_index":[]}` + "\n```"
+	}
+	for _, tc := range []struct {
+		name, report string
+		want         []string
+	}{
+		{"clean DONE beats a stale legacy line", typed("DONE"), []string{"none"}},
+		{"unfinished with no items reports its status", typed("BLOCKED"), []string{"BLOCKED"}},
+		{"typed items win over the legacy line", typed("DONE_WITH_CONCERNS", "a", "b"), []string{"a", "b"}},
+		{"malformed typed return falls back to the line", "x\nUNFIXED: legacy item\n```json\n{\"status\":\"DONE\"}\n```", []string{"legacy item"}},
+		{"no typed return reads the line", "x\nUNFIXED: one; two", []string{"one", "two"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HandbackItems(tc.report); !slices.Equal(got, tc.want) {
+				t.Fatalf("HandbackItems = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

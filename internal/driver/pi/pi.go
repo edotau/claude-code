@@ -97,7 +97,7 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 		env = append(env, packageDirsEnv+"="+strings.Join(pkgDirs, string(filepath.ListSeparator)))
 	}
 	if h.Tools {
-		g, err := writeGuard(dir)
+		g, err := writeGuard(dir, writesSchema(h.OutputSchema))
 		if err != nil {
 			remove()
 			return nil, nil, err

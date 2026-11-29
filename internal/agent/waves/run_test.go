@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
+
 	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -407,5 +409,28 @@ func resumeRelaunchesDependent(t *testing.T, plan string) {
 	}
 	if len(f.calls) != 2 || f.calls[0][0].ID != "1.1" || f.calls[1][0].ID != "1.2" {
 		t.Fatalf("resume launched %+v, want 1.1 then its dependent 1.2", f.calls)
+	}
+}
+
+func TestEarlierIndexAndIndexBlock(t *testing.T) {
+	entry := func(p, sum string) wire.SubtreeIndex {
+		return wire.SubtreeIndex{SubtreeIndex: []wire.SubtreeContract{{Path: p, Summary: sum, Interface: []string{"F()"}}}}
+	}
+	s := State{Waves: []WaveState{
+		{N: 3, Leaves: []LeafState{{ID: "3.1", SubtreeIndex: entry("/r/c.go", "later")}}},
+		{N: 1, Leaves: []LeafState{{ID: "1.1", SubtreeIndex: entry("/r/a.go", "first")}}},
+		{N: 2, Leaves: []LeafState{{ID: "2.1", SubtreeIndex: entry("/r/b.go", "now")}}},
+	}}
+	idx := earlierIndex(s, 2)
+	if len(idx.SubtreeIndex) != 1 || idx.SubtreeIndex[0].Path != "/r/a.go" {
+		t.Fatalf("earlierIndex(2) = %+v, want only wave 1", idx)
+	}
+	block := indexFor(earlierIndex(s, 4), []string{"/r/a.go", "/r/c.go"}, "/r")
+	if !strings.Contains(block, "a.go — first") || !strings.Contains(block, "c.go — later") ||
+		strings.Contains(block, "b.go") || !strings.Contains(block, "interface: F()") {
+		t.Fatalf("index block filtered to owned paths with the whole contract:\n%s", block)
+	}
+	if indexFor(idx, []string{"/r/z.go"}, "/r") != "" {
+		t.Fatal("a leaf owning nothing indexed gets no block")
 	}
 }

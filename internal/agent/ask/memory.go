@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -109,7 +110,7 @@ func answerJob(ctx context.Context, opts agent.RunOptions, res wire.Result, reje
 	if opts.OutputSchema != "" {
 		if bad := cmp.Or(rejected, memory.ValidateBatchAnswer(text)); bad != nil {
 			note := memory.JobOutput(ctx, os.Stderr)
-			prompt := opts.Prompt + "\n\nYour previous answer was rejected: " + bad.Error() + "\nReturn a corrected typed batch."
+			prompt := opts.Prompt + "\n\n" + assets.AgentSchemaRepair(bad.Error(), text)
 			alt, who, err := fb.Run(ctx, prompt, opts.WorkDir, opts.OutputSchema)
 			if err != nil {
 				return nil, fmt.Errorf("%s answered an invalid batch (%v); code-mode fallback on %s failed: %w", cmp.Or(res.Model, res.Agent), bad, cmp.Or(who, "opus"), err)

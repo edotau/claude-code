@@ -16,7 +16,9 @@ write work included. `make` and live checks stay with the main session.
 
 - **Isolation:** a private agent dir under the harness state dir (nothing in `~/.pi`); `--no-context-files
   --no-mcp --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand
-  alone: no CLAUDE.md, skills or MCP. Pi has no permission prompts or sandbox; hook overrides are not inherited.
+  alone: no CLAUDE.md, skills or MCP. Pi answers a fan-out brief through its `handback` tool, whose schema is generated
+  from Go (`skills/subagent-workflows/references/prompts.md` → Handoff contract details). Pi has no permission
+  prompts or sandbox; hook overrides are not inherited.
 - **Tools:** read, bash, edit, write, grep, find, ls through the guard extension, which calls `hook PreToolUse
   --pi-guard` (`rules/harness/hooks.md` → Pi · plugin). A missing guard or wrong Pi version fails closed. An
   overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter auto.

@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -61,18 +62,25 @@ func guardBudgetMs() (int64, error) {
 }
 
 // renderGuard fills the template's literals: the harness binary, the Pi version the guard was verified on, the budget.
-func renderGuard(bin string, budgetMs int64) ([]byte, error) {
+func renderGuard(bin string, budgetMs int64, writes bool) ([]byte, error) {
 	binJSON, err := json.Marshal(bin)
 	if err != nil {
 		return nil, err
 	}
 	r := strings.NewReplacer("__BIN__", string(binJSON), "__PI_VERSION__", strconv.Quote(tools.PiPin), "__BUDGET_MS__", strconv.FormatInt(budgetMs, 10),
-		"__HANDBACK_SCHEMA__", wire.HandbackSchema(false))
+		"__HANDBACK_SCHEMA__", wire.HandbackSchema(writes))
 	return []byte(r.Replace(assets.PiGuardSource())), nil
 }
 
+// writesSchema reports whether schema is the write variant of the handback schema, which also requires changes.
+func writesSchema(schema string) bool {
+	var a, b bytes.Buffer
+	return json.Compact(&a, []byte(schema)) == nil && json.Compact(&b, []byte(wire.HandbackSchema(true))) == nil &&
+		a.String() == b.String()
+}
+
 // WriteGuard writes the extension (0600) into runDir, a private dir the harness made, and mints this run's nonce.
-func WriteGuard(runDir string) (Guard, error) {
+func WriteGuard(runDir string, writes bool) (Guard, error) {
 	bin, err := paths.SelfBinary()
 	if err != nil {
 		bin = filepath.Join(paths.BinDir(), paths.HookBinaryName) // a missing binary makes the guard block every call
@@ -83,7 +91,7 @@ func WriteGuard(runDir string) (Guard, error) {
 	if err != nil {
 		return Guard{}, err
 	}
-	body, err := renderGuard(bin, budget)
+	body, err := renderGuard(bin, budget, writes)
 	if err != nil {
 		return Guard{}, err
 	}

@@ -182,7 +182,7 @@ func cmdPlanPartition(args []string) int {
 	format := helptext.FormatFlag(fs)
 	run := fs.String("run", "", "dispatch this task: one leaf per swarm partition; direct runs nothing")
 	agentName := fs.String("agent", "", "with --run: the leaves' agent (default: the brief's own route)")
-	readOnly := fs.Bool("read-only", false, "with --run: read-only review mode with typed SubtreeIndex output")
+	readOnly := fs.Bool("read-only", false, "with --run: read-only review mode with typed handback output")
 	contract := fs.Bool("contract", false, "scope leaf ownership to package contract Markdown files")
 	targetFile := fs.String("target-filename", "README.md", "with --contract: contract Markdown basename")
 	routeFlags := ask.RegisterRouteFlags(fs)
@@ -302,6 +302,13 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 	for _, l := range leaves {
 		fmt.Printf("%s %s: %s %s report %s\n", l.ID, l.Root, l.Status, l.Dispatch, l.Report)
 	}
+	var idx []wire.SubtreeIndex
+	for _, l := range leaves {
+		idx = append(idx, wire.SubtreeIndex{SubtreeIndex: l.Contracts})
+	}
+	for _, c := range (wire.SubtreeIndex{}).Merge(idx...).SubtreeIndex {
+		fmt.Printf("%s — %s\n", c.Path, c.Summary)
+	}
 	return code
 }
 
@@ -322,10 +329,9 @@ func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunO
 			return waves.FingerprintTree(top, filepath.Join(top, own)) // owns are repo-relative, the cwd may not be
 		}}
 	if o.readOnly {
-		lOpts.OutputSchema = wire.SubtreeIndexSchema()
+		lOpts.OutputSchema = wire.HandbackSchema(false)
 		for i := range specs {
 			specs[i].Mode, specs[i].Verify = "read-only review", "true"
-			specs[i].Task += "\n\nReturn JSON matching SubtreeIndex (subtree_index: [{path, summary, interface, invariants, side_effects, key_files}])."
 		}
 	}
 	return specs, lOpts, nil

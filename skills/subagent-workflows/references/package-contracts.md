@@ -21,7 +21,8 @@ claude-code agents brief --shape contract --name <pkg> --description "<summary>"
 With `--contract` (and optional `--target-filename <name>`, default `README.md`), `plan partition` maps each partition's
 source paths to `Context:` and assigns `Owns: ["./<pkg>/<target-filename>"]` with this reference as `Method:`, so leaves
 never receive write ownership over functional source code. With `--read-only`, leaves run in `Mode: read-only review`
-with `OutputSchema` set to `wire.SubtreeIndexSchema()` and decode `subtree_index` entries into the JSON output.
+with the default `wire.HandbackSchema(false)` return (`prompts.md` → Handoff contract details) and decode its
+`subtree_index` entries into the JSON output.
 
 Classify a component by the interface it offers, even when it has child directories. Grouping directories describe
 relationships among children. Work bottom-up. Where a partition splits a component, gather evidence from its leaves
@@ -51,7 +52,7 @@ the group. Describe a shared guarantee once at the level that enforces it.
 ## Hand-back and verification
 
 Use the Phase 2 Intel hand-back from [Workflow and Worktrees](../../../rules/harness/workflow-tree.md#phases) and the
-typed `wire.SubtreeIndex` schema (`internal/agent/wire/schema.go`):
+`subtree_index` shape (`wire.SubtreeIndexSchema`, `internal/agent/wire/schema.go`):
 
 ```json
 {

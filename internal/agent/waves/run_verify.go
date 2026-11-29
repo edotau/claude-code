@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
+
 	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -76,7 +78,10 @@ func (r *runner) record(w WaveState, envelopes []Envelope) (WaveState, error) {
 		}
 		l := w.Leaves[i]
 		l.Status, l.DispatchID, l.Saved, l.Verdict, l.Scoped = e.Status, e.DispatchID, e.Report, "pending", e.Scoped
-		l.Wrote, l.Blocked = relFiles(r.o.Dir, e.Foreign), e.Blocked
+		l.Wrote, l.Blocked, l.SubtreeIndex = relFiles(r.o.Dir, e.Foreign), e.Blocked, wire.SubtreeIndex{}
+		if e.Handback != nil {
+			l.SubtreeIndex = e.Handback.SubtreeIndex
+		}
 		fingerprints, err := FingerprintAll(r.fingerprint, l.Owns)
 		if err != nil {
 			return w, err

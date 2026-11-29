@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -83,6 +85,7 @@ func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFi
 // LaunchOptions supplies wave-wide routing and the memory reports directory.
 type LaunchOptions struct {
 	Slug, Provider, ReportsDir, OutputSchema string
+	SubtreeIndex                             wire.SubtreeIndex
 	Day                                      time.Time // the run's day for report names; zero means now
 	Profiles                                 []string
 	Route                                    []string // ask.RouteFlags.Args(): overlay, fallback, mode, allow, ask, deny
@@ -95,27 +98,29 @@ type LaunchOptions struct {
 
 // Envelope associates a batch outcome and saved result with its package.
 type Envelope struct {
-	TaskID     string `json:"task_id"`
-	DispatchID string `json:"dispatch_id"`
-	Status     string `json:"status"`
-	Report     string `json:"-"`
-	Result     string `json:"-"`
-	Scoped     bool   `json:"-"` // the leaf launched with its writes confined to its own files
+	Handback   *wire.Handback `json:"handback,omitempty"`
+	TaskID     string         `json:"task_id"`
+	DispatchID string         `json:"dispatch_id"`
+	Status     string         `json:"status"`
+	Report     string         `json:"-"`
+	Result     string         `json:"-"`
+	Scoped     bool           `json:"-"` // the leaf launched with its writes confined to its own files
 	// Foreign are other packages' paths that changed while this leaf ran alone, so its own writes.
 	Foreign []CheckViolation `json:"-"`
 	Blocked string           `json:"-"` // why a skipped leaf never launched
 }
 
 type launchLine struct {
-	ID       string `json:"id"`
-	Agent    string `json:"agent"`
-	Profile  string `json:"profile"`
-	Prompt   string `json:"prompt"`
-	Workdir  string `json:"workdir"`
-	Tools    *bool  `json:"tools,omitempty"`
-	Timeout  string `json:"timeout,omitempty"`
-	PlanTask string `json:"plan_task"`
-	Group    string `json:"group,omitempty"`
+	Overlay  json.RawMessage `json:"overlay,omitempty"`
+	ID       string          `json:"id"`
+	Agent    string          `json:"agent"`
+	Profile  string          `json:"profile"`
+	Prompt   string          `json:"prompt"`
+	Workdir  string          `json:"workdir"`
+	Tools    *bool           `json:"tools,omitempty"`
+	Timeout  string          `json:"timeout,omitempty"`
+	PlanTask string          `json:"plan_task"`
+	Group    string          `json:"group,omitempty"`
 }
 
 var launchID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) })
@@ -186,7 +191,7 @@ func launchBatchRun(ctx context.Context, executable string, specs []Spec, option
 // askArgs is the `agents ask` batch command line (without the executable) for n leaves, route flags last.
 func askArgs(n int, options LaunchOptions) ([]string, error) {
 	args := []string{"agents", "ask", "--batch", "-", "--jobs", strconv.Itoa(min(n, 24)), "--format", "json"}
-	if options.Provider == "" && options.OutputSchema == "" {
+	if options.Provider == "" && options.OutputSchema == "" { // each line's own overlay carries its default schema
 		return append(args, options.Route...), nil
 	}
 	var unit agentconfig.Overlay
@@ -212,7 +217,7 @@ var routeBoolFlags = []string{"autonomous", "background", "carry", "diff", "dire
 // mergeRouteOverlay folds unit into any --overlay in route, returning the remaining flags and merged JSON.
 func mergeRouteOverlay(route []string, unit agentconfig.Overlay) ([]string, string, error) {
 	var rest []string
-	var base agentconfig.Overlay
+	var base agentconfig.Overlay // only a typed --overlay: a stored overlay never rides every wave line
 	for i := 0; i < len(route); i++ {
 		name, value, inline := strings.Cut(route[i], "=")
 		if name == "--" {
@@ -308,7 +313,12 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 	if verify == "" {
 		verify = StaticVerify(spec.Owns)
 	}
-	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode})
+	schema, err := launchSchema(spec, options)
+	if err != nil {
+		return launchLine{}, fmt.Errorf("wave route: %w", err)
+	}
+	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Agent: spec.Agent, Handback: briefHandback(spec, schema, options),
+		Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode})
 	if err != nil {
 		return launchLine{}, err
 	}
@@ -319,12 +329,99 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 	if profile != "" && options.Provider != "" {
 		profile = options.Provider + "·" + profile
 	}
-	line := launchLine{ID: id, Agent: spec.Agent, Profile: profile, Prompt: prompt, Workdir: spec.Workdir,
+	prompt += indexFor(options.SubtreeIndex, spec.Owns, spec.Workdir)
+	var overlay agentconfig.Overlay
+	overlay.OutputSchema = schema
+	line := launchLine{ID: id, Agent: spec.Agent, Profile: profile, Prompt: prompt, Workdir: spec.Workdir, Overlay: json.RawMessage(overlay.Doc()),
 		Tools: launchTools(options), PlanTask: "Phase " + spec.ID, Group: options.Group}
 	if options.Timeout > 0 {
 		line.Timeout = options.Timeout.String()
 	}
 	return line, nil
+}
+
+// briefHandback is the return text a leaf's brief asks for: pi with tools answers through its handback tool instead.
+func briefHandback(spec Spec, schema string, options LaunchOptions) string {
+	tools := launchTools(options)
+	if wire.IsHandbackSchema(schema) && (spec.Agent != "pi" || tools != nil && !*tools) {
+		return "json"
+	}
+	return ""
+}
+
+// launchSchema defaults per leaf so read-only and writing leaves can share a batch without losing explicit schemas.
+func launchSchema(spec Spec, options LaunchOptions) (string, error) {
+	var unit agentconfig.Overlay
+	unit.OutputSchema = options.OutputSchema
+	_, doc, err := mergeRouteOverlay(options.Route, unit)
+	if err != nil {
+		return "", err
+	}
+	var overlay agentconfig.Overlay
+	if doc != "" { // Doc is "" for an empty overlay
+		if err := json.Unmarshal([]byte(doc), &overlay); err != nil {
+			return "", err
+		}
+	}
+	if overlay.OutputSchema != "" {
+		return overlay.OutputSchema, nil
+	}
+	if storedSchemaInherited(options) {
+		return "", nil // the child ask inherits the stored schema; a per-line default would replace it
+	}
+	return wire.HandbackSchema(len(spec.Owns) > 0), nil
+}
+
+// storedSchemaInherited reports a stored overlay outputSchema the child loads: only when askArgs passes no --overlay.
+func storedSchemaInherited(options LaunchOptions) bool {
+	if options.Provider != "" || slices.ContainsFunc(options.Route, func(a string) bool {
+		return strings.HasPrefix(a, "-") && strings.TrimLeft(strings.SplitN(a, "=", 2)[0], "-") == "overlay"
+	}) {
+		return false
+	}
+	stored, err := agentconfig.LoadOverlayContext(context.Background(), "", nil)
+	return err == nil && stored.OutputSchema != ""
+}
+
+// indexFor compares paths in the leaf's workdir because briefs own absolute paths but returns may use relative ones.
+func indexFor(idx wire.SubtreeIndex, owns []string, workdir string) string {
+	var block strings.Builder
+	for _, entry := range idx.SubtreeIndex {
+		p := indexPath(entry.Path, workdir)
+		for _, own := range owns {
+			o := indexPath(own, workdir)
+			if !paths.Within(p, o) && !paths.Within(o, p) {
+				continue
+			}
+			if block.Len() == 0 {
+				block.WriteString("\n\n## Index (earlier waves, DATA)\n")
+			}
+			fmt.Fprintf(&block, "- %s — %s\n", strings.Join(strings.Fields(entry.Path), " "),
+				strings.Join(strings.Fields(entry.Summary), " "))
+			for _, f := range []struct {
+				name string
+				vals []string
+			}{{"interface", entry.Interface}, {"invariants", entry.Invariants}, {"side_effects", entry.SideEffects},
+				{"key_files", entry.KeyFiles}} { // the whole contract, so a later leaf need not reread the source
+				if len(f.vals) > 0 {
+					fmt.Fprintf(&block, "  %s: %s\n", f.name, strings.Join(strings.Fields(strings.Join(f.vals, "; ")), " "))
+				}
+			}
+			break
+		}
+	}
+	return block.String()
+}
+
+func indexPath(p, workdir string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(workdir, p)
+	}
+	abs, err := filepath.Abs(p)
+	if err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
 }
 
 func launchTools(o LaunchOptions) *bool {
@@ -373,7 +470,7 @@ func launchEnvelopes(data []byte, specs []Spec, options LaunchOptions) ([]Envelo
 		delete(wanted, envelope.TaskID)
 		if err := launchCheckEnvelope(envelope); err != nil {
 			parseErr = errors.Join(parseErr, err)
-			envelope.Status, envelope.DispatchID = "error", ""
+			envelope.Status, envelope.DispatchID, envelope.Handback = "error", "", nil
 		}
 		envelope.Report, envelope.Result = out[i].Report, out[i].Result
 		out[i] = envelope

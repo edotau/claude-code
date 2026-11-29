@@ -2,6 +2,7 @@ package waves
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -363,9 +365,27 @@ func (r *runner) launch(ctx context.Context, specs, wave []Spec) ([]Envelope, er
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	waveNumber, _, _ := strings.Cut(specs[0].ID, ".")
+	n, _ := strconv.Atoi(waveNumber)
 	return r.h.launch(ctx, r.o.Executable, specs, LaunchOptions{Slug: r.slug, ReportsDir: r.reports, Day: r.day,
 		Provider: r.o.Provider, Profiles: r.o.Profiles, Route: r.o.Route, Timeout: r.o.Timeout, Wave: wave,
-		Fingerprint: r.fingerprint, Group: r.group})
+		Fingerprint: r.fingerprint, Group: r.group, SubtreeIndex: earlierIndex(r.state, n)})
+}
+
+// earlierIndex merges waves before n in order; each leaf keeps only its latest return, so a rerun replaces it.
+func earlierIndex(s State, n int) wire.SubtreeIndex {
+	var idx wire.SubtreeIndex
+	waves := slices.Clone(s.Waves)
+	slices.SortFunc(waves, func(a, b WaveState) int { return cmp.Compare(a.N, b.N) })
+	for _, w := range waves {
+		if w.N >= n {
+			continue
+		}
+		for _, l := range w.Leaves {
+			idx = idx.Merge(l.SubtreeIndex)
+		}
+	}
+	return idx
 }
 
 func (r *runner) planWave(w plans.Wave) ([]Spec, WaveState, []Spec, bool, error) {

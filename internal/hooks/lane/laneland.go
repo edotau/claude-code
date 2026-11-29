@@ -114,9 +114,9 @@ func laneOf(p string) string {
 	return paths.Canon(top)
 }
 
-// laneVerdict is "none" for a clean UNFIXED line, "missing" without one, else the unfixed items.
+// laneVerdict is "none" for a clean typed return or UNFIXED line, "missing" without one, else the unfixed items.
 func laneVerdict(report string) string {
-	items := quality.UnfixedItems(report)
+	items := quality.HandbackItems(report)
 	switch {
 	case len(items) == 0:
 		return "missing"

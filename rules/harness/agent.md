@@ -75,7 +75,7 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 (omitted/older accepted), a private regular file ≤64 KiB, inline JSON or `-`. A typed unknown key stops with a
 named-key error; a stored unknown key warns and is dropped; invalid values stop, except malformed optional caps,
 which use defaults. File ownership, env-name refusals, relaunch and `--env`:
-`skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay.
+`skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay; `outputSchema`: `prompts.md` → Handoff.
 
 - **Source:** ask uses `--overlay`, else the run's `COWORKER_OVERLAY`, else the vault default (top level only);
   the three are never merged. A typed flag overrides an inherited or stored key; settings sit below.

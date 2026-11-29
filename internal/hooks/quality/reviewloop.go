@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -128,7 +129,7 @@ func reviewHandback(report string) core.Result {
 		return core.Result{} // a prompt that is not a notification, or an empty response
 	}
 	noLine := assets.HookReviewNoLine()
-	items := UnfixedItems(report)
+	items := HandbackItems(report)
 	if len(items) == 0 {
 		return core.Result{Context: noLine} // an empty footer is not a clean one
 	}
@@ -142,6 +143,14 @@ func reviewHandback(report string) core.Result {
 		items = append(items[:maxHandbackItems], "- and "+strconv.Itoa(extra)+" more: read the full UNFIXED line")
 	}
 	return core.Result{Context: assets.HookReviewFixHead() + strings.Join(items, "\n")}
+}
+
+// HandbackItems is the unfixed items of a report's typed hand-back, else of its last UNFIXED line.
+func HandbackItems(report string) []string {
+	if h, _, err := wire.Decode[wire.Handback](report); err == nil {
+		return UnfixedItems(h.Footer()) // Footer puts the status in for an unfinished run with no items
+	}
+	return UnfixedItems(report)
 }
 
 // UnfixedItems is the items of a report's last UNFIXED line; nil when it has none or the line is empty.

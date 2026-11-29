@@ -998,13 +998,13 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 		return nil, err
 	}
 	before := contentSnapshot(s.root, files)
-	env, leafErr := askLeaf(s.fixer, s.root, simplifyPrompt(s.root, findings), "")
+	env, leafErr := askLeaf(s.fixer, s.root, simplifyPrompt(s.root, findings), wire.HandbackSchema(true))
 	if leafErr == nil && env.Error != nil {
 		leafErr = fmt.Errorf("leaf %s: %s: %s", s.fixer, env.Error.Kind, env.Error.Message)
 	}
 	usage := derefUsage(env.Usage)
 	addReviewUsage(s.job, usage)
-	out := &simplifyOut{Changes: changeLines(env.Answer), Tokens: usageTokens(usage)}
+	out := &simplifyOut{Changes: simplifyLines(env), Tokens: usageTokens(usage)}
 	s.delta(ctx, before, out)
 	return out, errors.Join(leafErr, s.gate(ctx))
 }
@@ -1094,9 +1094,7 @@ func simplifyPrompt(root string, findings []string) string {
 		"Prefer reusing an existing helper over a new one and fold duplicates into the original. "+
 		"Never remove or weaken a test, an error message or its wrapped cause, or a comment that records a gotcha, "+
 		"unit or invariant. No renames, no reformatting, no behaviour change. Check with compile and vet only; "+
-		fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n"+
-		"End with one line per change, exactly `file:line — what — assumption`, then a final line "+
-		"`UNFIXED: none` or `UNFIXED: <item>; <item>`.\n\nFindings:\n", root)
+		fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n\nFindings:\n", root)
 	for _, f := range findings {
 		b.WriteString(f)
 		b.WriteByte('\n')
@@ -1104,10 +1102,35 @@ func simplifyPrompt(root string, findings []string) string {
 	return b.String()
 }
 
+// simplifyLines renders the leaf's typed changes and UNFIXED line; the text parse is only for a missing handback.
+func simplifyLines(env wire.Envelope) []string {
+	if env.Handback == nil {
+		return changeLines(env.Answer)
+	}
+	var items []string
+	for _, s := range env.Handback.Unfixed {
+		if s = oneLine(s); s != "" && !strings.EqualFold(s, "none") {
+			items = append(items, s)
+		}
+	}
+	out := make([]string, 0, len(env.Handback.Changes)+1)
+	for _, c := range env.Handback.Changes {
+		out = append(out, c.String())
+	}
+	unfixed := strings.Join(items, "; ")
+	if unfixed == "" {
+		unfixed = env.Handback.Status
+		if unfixed == "DONE" {
+			unfixed = "none"
+		}
+	}
+	return append(out, "UNFIXED: "+unfixed)
+}
+
 // changeLineRE is a cleanup leaf's report line: "file:line — what — assumption" or the final "UNFIXED:" line.
 var changeLineRE = regexp.MustCompile(`^(?:[-*]\s+)?(\S+:\d+\s+—\s.*|UNFIXED:.*)$`)
 
-// changeLines is the leaf answer's change lines and its UNFIXED line, backticks and list bullets dropped.
+// changeLines keeps legacy answers readable when the cleanup leaf has no typed handback.
 func changeLines(answer string) []string {
 	var out []string
 	for l := range strings.Lines(answer) {

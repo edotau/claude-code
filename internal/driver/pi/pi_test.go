@@ -101,7 +101,7 @@ func TestWireRefusals(t *testing.T) {
 func guardedEnv(t *testing.T) (env []string, g Guard) {
 	t.Helper()
 	dir := t.TempDir()
-	g, err := WriteGuard(dir)
+	g, err := WriteGuard(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}

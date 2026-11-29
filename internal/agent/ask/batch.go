@@ -236,11 +236,11 @@ func lineRequest(l parsedLine, agentName string, base agent.RunOptions) (agent.R
 	if err := lineCapable(name, &req); err != nil {
 		return req, name, fmt.Errorf("line %d: %w", l.N, err)
 	}
-	req.OutputSchema = cmp.Or(req.OutputSchema, lineTask(tl).ReturnSchema()) // an overlay or batch schema wins
 	tl.Prompt = req.Prompt
-	if req.Prompt, err = lineBrief(tl, name, req); err != nil {
+	if req.Prompt, err = lineBrief(tl, name, req); err != nil { // before the task default fills OutputSchema
 		return req, name, fmt.Errorf("line %d: %w", l.N, err)
 	}
+	req.OutputSchema = cmp.Or(req.OutputSchema, lineTask(tl).ReturnSchema()) // an overlay or batch schema wins
 	return req, name, nil
 }
 
@@ -269,6 +269,9 @@ func lineBrief(tl batchLine, agentName string, base agent.RunOptions) (string, e
 		argv = append(argv, "--codemode", base.Codemode)
 	}
 	argv = append(argv, "--tools="+strconv.FormatBool(*cmp.Or(tl.Tools, &base.Tools)))
+	if base.OutputSchema != "" { // the line's own schema replaces the json return, as an explicit flag would
+		argv = append(argv, "--output-schema", base.OutputSchema)
+	}
 	brief, _, err := specBrief(tl.Prompt, argv, lineTask(tl))
 	return brief, err
 }

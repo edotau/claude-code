@@ -384,14 +384,15 @@ func Names() []string {
 
 // Headless is the non-interactive form of a run; zero Tools means tools are disabled where the CLI allows it.
 type Headless struct {
-	Prompt     string
-	Effort     string
-	SessionID  string
-	Tools      bool
-	Autonomous bool     // opencode: --auto
-	Attach     []string // opencode: one -f per path
-	WorkDir    string   // opencode: --dir; cmd.Dir alone doesn't move opencode's own cwd resolution
-	NoPersist  bool     // codex: --ephemeral
+	Prompt       string
+	Effort       string
+	SessionID    string
+	Tools        bool
+	Autonomous   bool     // opencode: --auto
+	Attach       []string // opencode: one -f per path
+	WorkDir      string   // opencode: --dir; cmd.Dir alone doesn't move opencode's own cwd resolution
+	NoPersist    bool     // codex: --ephemeral
+	OutputSchema string   // pi: the guard renders the handback schema variant this names
 
 	GoogleTools []string // gemini: --google-tools
 }

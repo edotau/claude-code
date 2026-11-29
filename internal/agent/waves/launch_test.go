@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
+
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -439,5 +441,31 @@ func TestContractSpecs(t *testing.T) {
 	}
 	if !slices.Equal(contracts[0].Owns, []string{"./a/README.md"}) || !strings.Contains(contracts[0].Task, "Context: ./a/x.go") {
 		t.Fatalf("contract spec 0 = %+v", contracts[0])
+	}
+}
+
+func TestLaunchSchemaPerLeaf(t *testing.T) {
+	explicit := `{"type":"object"}`
+	for _, tc := range []struct {
+		name, stored string
+		owns, route  []string
+		options      string
+		want         string
+	}{
+		{name: "read leaf defaults to the read schema", want: wire.HandbackSchema(false)},
+		{name: "writing leaf defaults to the write schema", owns: []string{"/tmp/a.go"}, want: wire.HandbackSchema(true)},
+		{name: "wave schema wins", owns: []string{"/tmp/a.go"}, options: explicit, want: explicit},
+		{name: "typed route overlay wins", route: []string{"--overlay", `{"outputSchema":` + strconv.Quote(explicit) + `}`}, want: explicit},
+		{name: "stored overlay is inherited", stored: `{"outputSchema":` + strconv.Quote(explicit) + `}`, owns: []string{"/tmp/a.go"}},
+		{name: "a typed overlay replaces the stored one", stored: `{"outputSchema":` + strconv.Quote(explicit) + `}`,
+			route: []string{"--overlay", `{"fallback":"none"}`}, want: wire.HandbackSchema(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("COWORKER_OVERLAY", tc.stored)
+			got, err := launchSchema(Spec{ID: "1.1", Owns: tc.owns}, LaunchOptions{OutputSchema: tc.options, Route: tc.route})
+			if err != nil || got != tc.want {
+				t.Fatalf("schema %.60q err %v, want %.60q", got, err, tc.want)
+			}
+		})
 	}
 }

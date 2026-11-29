@@ -36,6 +36,15 @@ full report (root cause, before/after output, numstat, teeth proof, commands) go
 `$(claude-code memory path reports YYYY-MM-DD-<name>.md)`. Scratch files only under `/tmp/<job>/`, removed before
 reporting.
 
+**Typed return** — every fan-out leaf (task-key brief, batch line, wave leaf, partition leaf) returns `wire.Handback`
+(`internal/agent/wire/envelope.go`: status, summary, unfixed, tests, method, changes, `subtree_index`), checked by
+`wire.HandbackSchema(writes)`; `changes` is required when the brief owns files. The text lives once, in the `handback`
+define of `internal/assets/brief/brief.tmpl`. An explicit or stored overlay `outputSchema` replaces the default; a
+schema miss gets one repair rerun, then status `partial`. Pi answers through its `handback` tool; Agent-tool subagents
+end with the report, the `UNFIXED:` line and a fenced `json` block (`agents/claude.md`). A wave merges its leaves'
+`subtree_index` (`wire.SubtreeIndex.Merge`) into its `state.json`, and the next wave's briefs get an `## Index` block
+filtered to their owned paths. `wire.SubtreeIndexSchema` stays the standalone index schema.
+
 **Ownership** — one writer per file, split by file not topic; one package parallelizes when each leaf creates its own
 new file and reports its API surface; the manager makes the integration edit and owns decisions. Leaves remain
 terminal (an external `ask` is allowed). Commit authority: `rules/harness/workflow-tree.md` → Worktrees.
@@ -81,7 +90,7 @@ Budget: <requests or minutes>; stop at it and return what you have.
 Tools: <exact tool names and auth state>. On an auth failure or denial, stop and report the tool and the redacted error
 — no unchanged retry, no other tool around it. Links: after a 404, search for the real link, never guess.
 Method: ~/.claude/skills/problem-solving/SKILL.md (Steps 0-2).
-Return also: bottom-up contract {"interface": ..., "invariants": ..., "side_effects": ..., "key_files": [...]}.
+Return: the typed return (Handoff contract details), `subtree_index` entries per subtree read.
 ```
 
 ## Spec Reviewer

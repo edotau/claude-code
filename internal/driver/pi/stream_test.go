@@ -500,7 +500,7 @@ func TestHandbackTestsAndMethodAreTypedAndOptional(t *testing.T) {
 }
 
 func TestGuardHandbackEnumsMatchContract(t *testing.T) {
-	src, err := renderGuard("harness", 1000)
+	src, err := renderGuard("harness", 1000, false)
 	if err != nil {
 		t.Fatal(err)
 	}

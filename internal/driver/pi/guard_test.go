@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
+
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/tools"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -19,7 +21,7 @@ import (
 
 func TestGuardWritesPrivateExtension(t *testing.T) {
 	dir := t.TempDir()
-	g, err := WriteGuard(dir)
+	g, err := WriteGuard(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +43,7 @@ func TestGuardWritesPrivateExtension(t *testing.T) {
 }
 
 func TestGuardArgvAndEnv(t *testing.T) {
-	g, err := WriteGuard(t.TempDir())
+	g, err := WriteGuard(t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +56,7 @@ func TestGuardArgvAndEnv(t *testing.T) {
 }
 
 func TestGuardReadyNeedsTheNonce(t *testing.T) {
-	g, err := WriteGuard(t.TempDir())
+	g, err := WriteGuard(t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,14 +72,14 @@ func TestGuardReadyNeedsTheNonce(t *testing.T) {
 }
 
 func TestGuardPinsVerifiedPi(t *testing.T) {
-	body, err := renderGuard("/bin/x", 7000)
+	body, err := renderGuard("/bin/x", 7000, false)
 	if err != nil || !strings.Contains(string(body), "VERIFIED_PI: string = "+strconv.Quote(tools.PiPin)) {
 		t.Fatalf("guard does not carry the install pin %s: %v", tools.PiPin, err)
 	}
 }
 
 func TestGuardDefinesMsgAction(t *testing.T) {
-	g, err := WriteGuard(t.TempDir())
+	g, err := WriteGuard(t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +223,18 @@ func TestHeadlessPromptNeverParsesAsAFlag(t *testing.T) {
 		piEngine{}.After(p, agent.RunOptions{})
 		if n := len(p.Argv); n < 2 || p.Argv[n-2] != "--" || p.Argv[n-1] != want {
 			t.Errorf("prompt %q: argv tail %v, want -- %q", prompt, p.Argv, want)
+		}
+	}
+}
+
+func TestGuardRendersTheWriteSchemaForAWritingRun(t *testing.T) {
+	if !writesSchema(wire.HandbackSchema(true)) || writesSchema(wire.HandbackSchema(false)) || writesSchema("") {
+		t.Fatal("writesSchema must be true only for the write variant")
+	}
+	for _, writes := range []bool{false, true} {
+		src, err := renderGuard("harness", 1000, writes)
+		if err != nil || !strings.Contains(string(src), wire.HandbackSchema(writes)) {
+			t.Fatalf("writes=%v: guard lacks HandbackSchema(%v), err %v", writes, writes, err)
 		}
 	}
 }
