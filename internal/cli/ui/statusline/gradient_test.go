@@ -67,7 +67,7 @@ func TestGradientLine(t *testing.T) {
 	}
 	git("add", "f")
 	git("commit", "-qm", "f")
-	const ctx = " | claude-opus-5-5 ~ ultra ~ ctx ━━━━━━━━━━ 31% · 310k/1M 7d:15%"
+	const ctx = " | claude-opus-5-5 ~ ultra ~ ctx ━━━─────── 31% · 310k/1M 7d:15%"
 	if got := plain(renderStatusline([]byte(gradientPayload(repo)), "gradient")); !strings.HasSuffix(got, ctx) {
 		t.Errorf("clean tree: %q must end %q (profile only, id without claude-)", got, ctx)
 	}
@@ -128,7 +128,7 @@ func TestGradientEmptyCellsVisible(t *testing.T) {
 	line := renderStatusline([]byte(gradientPayload(t.TempDir())), "gradient")
 	sep := line[:strings.Index(line, "|")]
 	dimSGR := sep[strings.LastIndex(sep, "\x1b["):]
-	if strings.Count(line, dimSGR+"━") != 7 {
+	if strings.Count(line, dimSGR+"─") != 7 {
 		t.Errorf("want 7 empty cells painted %q (the | color) at 31%%: %q", dimSGR, line)
 	}
 }

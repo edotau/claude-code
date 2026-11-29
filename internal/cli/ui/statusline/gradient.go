@@ -71,7 +71,7 @@ func writeVelocity(out *strings.Builder, vel, sep string, col, width int) {
 
 func appendPaintedCell(buf []byte, c cell, mode string, dim, rgb ansi.RGB) []byte {
 	switch c.kind {
-	case "sep", "empty": // empty bar cells take the separator dim: the trough tone all but vanished on them
+	case "sep", "empty": // empty ─ cells take the separator dim: the trough tone all but vanished on them
 		buf = ansi.AppendFgSeq(buf, mode, dim, false)
 	case "dot":
 		buf = ansi.AppendFgSeq(buf, mode, ansi.TowardWhite(rgb, 0.45), true)
@@ -171,10 +171,11 @@ func (b *cellBuf) pushContextBlock(v values, sepMajor string, lead bool) bool {
 		b.pushSep(sepMajor)
 	}
 	d := v.two
-	filled, track := twoBar(d.ctxPct, 10)
+	bar := twoBar(d.ctxPct, 10)
 	b.push("ctx ", "g")
+	filled := strings.TrimRight(bar, "─")
 	b.push(filled, "filled")
-	b.push(track, "empty")
+	b.push(bar[len(filled):], "empty")
 	b.push(fmt.Sprintf(" %d%%", clampPct(int(math.Round(d.ctxPct)))), "g")
 	b.pushBreakable(twoSep, "g")
 	b.push(tokenCount(d.tokens)+"/"+tokenCount(d.size), "g")
