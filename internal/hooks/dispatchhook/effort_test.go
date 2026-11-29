@@ -867,7 +867,7 @@ func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 func TestRelayWrapperRebuiltForDispatchedType(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
-	path, err := agentpkg.WriteBrief("codex", "review the diff")
+	path, err := agentpkg.WriteBrief(agentpkg.SessionBriefName("codex", ""), "review the diff")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +939,7 @@ func TestRetypedRelayWrapperRestoresBrief(t *testing.T) {
 	stubLabelModels(t, "")
 	t.Setenv("TMPDIR", t.TempDir())
 	brief := "Agent: pi\nCodemode: off\n\nreview the diff"
-	path, err := agentpkg.WriteBrief("coworker", brief)
+	path, err := agentpkg.WriteBrief(agentpkg.SessionBriefName("coworker", ""), brief)
 	if err != nil {
 		t.Fatal(err)
 	}
