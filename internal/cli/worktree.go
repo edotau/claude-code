@@ -389,7 +389,7 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 
 func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree collapse", helptext.Page{Usage: "claude-code worktree collapse [--dry-run] <collector> <lane>...",
-		About: "Cherry-pick each lane's own commits into <collector> (created from main), building and vetting per lane."})
+		About: "Cherry-pick each lane's own commits into <collector> (created from the working branch); builds and vets the batch once, per lane only when that fails."})
 	dryRun := fs.Bool("dry-run", false, "print the pick plan and change nothing")
 	if code, done := helptext.Parse(fs, args); done {
 		return code

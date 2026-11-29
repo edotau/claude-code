@@ -12,31 +12,49 @@ protects the shared checkout.
 
 The pipeline for non-trivial work; dispatch follows `CLAUDE.md` guideline 3, brief and relay rules
 `skills/subagent-workflows/SKILL.md`. Skip phases outside the requested scope, including commits for an edit-only
-task. Phase 3 runs beside Phase 4 and joins at review.
+task. Phase 0 is the classification under Scope tiers; the Phases table covers Phases 1–10. Phase 3 runs beside
+Phase 4, and its findings join the plan before Phase 4's approval.
 
 ```text
-CLASSIFY → REVIEW → CODEBASE INTEL → RESEARCH → PLAN → [REFINE: opt-in] → DISPATCH → COLLECT → VERIFY → LAND → COMMIT
+0 CLASSIFY → 1 REVIEW → 2 INTEL → 3 RESEARCH → 4 PLAN → [5 REFINE: opt-in] → 6 DISPATCH → 7 COLLECT → 8 VERIFY → 9 LAND → 10 COMMIT
 ```
 
-### Scope tiers (Phase 0, Recursive Partitioning & Execution Modes)
+Terms used below:
 
-| Scope | Signal / Subtree Scale | Execution Mode & Pipeline |
+- `R<n>` (R18, R20, …) is a numbered owner requirement in `rules/standards/standing-requirements.md`.
+- The main session is the session the owner talks to; `main` in backticks is the git branch.
+- A leaf is a dispatched subagent that does one task and dispatches no further; a Claude-type leaf is one whose
+  Agent type is `claude`.
+- `Phase W.k` in a plan is wave W, package k. `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
+  `excluded` is the commit report's list of unrelated staged entries left untouched.
+- The Databricks arm (R20) is the default route of a dispatched leaf: a Databricks profile, rotated. It is chosen
+  per dispatch and is not a session state; a leaf whose brief or overlay names a route uses that route.
+- A carried ask, Pi and the pi runner: `rules/harness/pi-carried.md`. The relay types are the five Agent types that
+  forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
+- A lane is the linked git worktree one parallel subagent writes in. The collector is the worktree that gathers the
+  lanes and is the one landed. LAST-MILE is this file's section on the steps before a commit.
+
+### Scope tiers (Phase 0: classify)
+
+| Scope | Signal | Usual mode (`plan partition` computes it) and phases |
 | --- | --- | --- |
-| TRIVIAL | Single-line fix, typo, rename | **Direct Root Execution** (inline in current thread); `go vet` + lint |
-| LOW | `<= 5` files in 1 package, or any one directory | **Direct Root Execution** (inline in current thread); phases 2, 8, targeted test |
-| MEDIUM | 2+ directories holding `> 5` files or 2–3 packages | **Parallel Subagent Swarm**; phases 1–4, 6–10 |
-| HIGH | Cross-module, `4+` packages | **Parallel Subagent Swarm**; full pipeline |
-| EPIC | Multi-session, architectural | **Parallel Subagent Swarm**; phased across sessions |
+| TRIVIAL | Single-line fix, typo, rename | direct (inline in the current thread); `go vet` + lint only, then Phase 10 when a commit is authorized |
+| LOW | `<= 5` files in 1 package, or any one directory | direct (inline in the current thread); phases 2 and 8 on the working-tree diff, a targeted test in place of Phase 9, then Phase 10 when a commit is authorized |
+| MEDIUM | 2+ directories that together hold `> 5` files, or that span 2–3 packages | swarm; phases 1–4, 6–10 |
+| HIGH | Cross-module, `4+` packages | swarm; phases 1–4, 6–10, and 5 when opted in |
+| EPIC | Multi-session, architectural | swarm; HIGH's phases, one plan wave per session |
 
-**Two choices, made differently.** The tier (the table's first column) picks which phases run and is judged by the
-session: what is cross-module or architectural, where the seams are, whether a split is worth it. The mode, direct
-or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per partition
-with disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or more
-than one package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found by descending
-at most 3 directory levels. Above 15 packages it prints a `large` line and still runs: ask the owner before
-dispatching that many. Add `--run "<task>"` to dispatch one leaf per partition and wait for them (`--agent`,
-`--overlay` as `agents ask`; direct dispatches nothing). This is the one statement of the rule; other files point
-here. Whether the leaves get git worktrees is a third, separate choice: Worktrees below.
+**Three choices, made differently.** The tier (the table's first column) picks which phases run. Its counts (files,
+directories, packages) are the ones `plan partition` reports; the words (cross-module, architectural, multi-session) are
+the session's judgment and can raise a tier, as can a split the session decides is worth it. The mode, direct or swarm,
+is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per partition with
+disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or more than one
+package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found by descending at most 3
+directory levels. Above 15 packages it prints a `large` line and still runs: ask the owner before dispatching that many.
+Add `--run "<task>"` to dispatch one leaf per partition and wait for them (`--agent`, `--overlay` as `agents ask`;
+direct dispatches nothing). This is the one statement of the rule; other files point here. Whether the leaves get git
+worktrees is a third, separate choice: a swarm does not by itself mean lanes. Worktrees below decides it from
+`WORKTREE_MODE` and from how many subagents write in parallel.
 
 ### Phases
 
@@ -44,14 +62,14 @@ here. Whether the leaves get git worktrees is a third, separate choice: Worktree
 | --- | --- | --- | --- |
 | 1. Review (MEDIUM+) | `Plan`, or a carried `codex` ask | Refined Task Brief | READY / NEEDS CLARIFICATION |
 | 2. Codebase intel | Scoped `Explore` leaves, or one carried `gemini` sweep | Codebase Context Brief | Structure, conventions, deps |
-| 3. Research (new code) | `gh search`, `skills/web-explorer/SKILL.md`, or a carried `gemini` ask | Prior art + library refs | ≥1 reference, or "nothing found" |
+| 3. Research (only when the change adds a new utility, dependency or abstraction) | `gh search`, `skills/web-explorer/SKILL.md`, or a carried `gemini` ask | Prior art + library refs | ≥1 reference, or "nothing found" |
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
-| 5. Refine *(opt-in)* | `general-purpose` | Self-contained brief per sub-task | Cold-start test |
+| 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology | Completed sub-tasks | Each leaf has handed back |
-| 7. Collect | `claude-code worktree collapse <collector> <lanes...>` (if lanes were used) | One collector holding every lane | No leaf still running |
-| 8. Verify & Review | `Skill(simplify)` + review loop (`quality.md` → Completion) on collector | Simplified, review-clean diff | Review loop clean |
-| 9. Test & Land | `claude-code worktree land <collector>`, then `worktree clean` (if a worktree was used) | Tested, landed diff, uncommitted | Final test gate green |
-| 10. Commit | Main session, only when authorized: LAST-MILE below | Commit pushed | Clean tree, pushed |
+| 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
+| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on collector | Simplified, review-clean diff | No CRITICAL or HIGH, every MEDIUM fixed, at most 4 LOW open |
+| 9. Test & Land | `claude-code worktree land <collector>`, then `worktree clean`; with no worktree, the scoped test gate runs on the live checkout | Tested, landed diff, uncommitted | Final test gate green |
+| 10. Commit | Main session, only when authorized: LAST-MILE below | Commit on the local branch; a push only per `CLAUDE.md` hard rule 5 | Clean tree |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
@@ -62,19 +80,22 @@ here. Whether the leaves get git worktrees is a third, separate choice: Worktree
   never re-reads raw leaf files.
 - **3 Research** order: `gh search code|repos`, web search via `skills/web-explorer/SKILL.md`, package registries
   (prefer battle-tested libraries). Start the research (a carried `gemini` ask, fallback a `claude` leaf) and `Plan` in
-  one message, in the background; relay findings to the running `Plan` with `SendMessage`, or merge at review.
+  one message, in the background; relay findings to the running `Plan` with `SendMessage`, or merge them into the
+  draft at its review. The plan is not put up for approval until research has returned findings or "nothing found".
 - **4 Plan** (rules `agents/Plan.md`, shape `docs/templates/plan.md`; multi-part work plans first, R18): review the
   draft before asking approval — in-context for MEDIUM, a carried `codex` ask for HIGH+:
   `skills/evaluate-code/references/task-review.md` → Plan review.
-- **5 Refine**: one brief per sub-task with the fields in `skills/subagent-workflows/SKILL.md` → Handoff contract.
+- **5 Refine**: one brief per sub-task with the fields in `skills/subagent-workflows/references/prompts.md` →
+  Handoff contract details.
 - **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's
   `Phase W.k` waves run with `claude-code agents ask --waves <plan>` (never commits;
   `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Collect and 9 Land**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running on merged work; a leaf at its turn limit reports partial work without committing.
 - **8 Verify & Review**: loop and caps `skills/problem-solving/references/verify.md`. Run `Skill(simplify)` and the
-  other-family review loop (`quality.md` → Completion) on the merged collector diff **before** running the
-  test suite in Phase 9, so review fixes do not re-trigger test runs. **Never edit a migration to make a gate pass.**
+  other-family review loop (`rules/standards/quality.md` → Completion) on the merged collector diff **before** running
+  the test suite in Phase 9, so review fixes do not re-trigger test runs. **Never edit a migration (a file that changes
+  a database or stored-state schema) to make a gate pass.**
 - **10 Commit** only when authorized: LAST-MILE below and `CLAUDE.md` hard rule 5; the main session owns release
   checks and push.
 
@@ -82,31 +103,37 @@ Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
 
 ## Worktrees
 
-**Default is the current branch, with no worktree.** Worktrees exist only for parallel subagents. Vault env
-`WORKTREE_MODE=off|false|0` (case-insensitive) always uses the current branch; `lanes` uses lanes for parallel work
-without asking; unset means ask the owner once before the first change whether parallel work may use lanes.
-With no parallel work, the live checkout is the only tree and there is no worktree, including in `lanes` mode.
-Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
+**Default is the current branch, with no worktree.** Worktrees exist only for parallel subagents. `WORKTREE_MODE` is a
+vault env value (`claude-code vault set env WORKTREE_MODE lanes`, `claude-code vault rm env WORKTREE_MODE` to unset; not
+a shell or `settings.json` variable) with three states, case-insensitive: `off`, `false` or `0` always uses the current
+branch; `lanes` uses lanes for parallel work without asking; unset means ask the owner once per session before the first
+change whether parallel work may use lanes. Any other value is treated as unset. With no parallel work, the live
+checkout is the only tree and there is no worktree, including in `lanes` mode. Command flags, seeding and recovery:
+`skills/using-git-worktrees/SKILL.md`.
 
-- **Topology:** `n = 1` creates one collector (`claude-code worktree create <name>` from the working branch); `n > 1`
-  creates one collector plus one lane per parallel subagent from the collector's head, never from `main`.
+- **Topology:** when lanes are in use, `n` is the number of subagents writing in parallel. `n = 1` creates one collector
+  (`claude-code worktree create <name>` from the working branch) and no separate lane, so there is nothing to collapse;
+  `n > 1` creates one collector plus one lane per parallel subagent from the collector's head, never from `main`.
 - **Lane hand-back:** each subagent edits only its owned files and runs only static/compile checks
-  (`testing-guidelines.md`) — no test of any shape, never repo-wide `go build ./...` or package test suites. When
-  commits are authorized, Claude leaves commit named files in-lane (`worktree commit --task <id> -m <msg> <files>`);
-  relay types (`codex`, `copilot`, `gemini`, `opencode`, `coworker`) hand back uncommitted for main to commit in-lane.
-  An owner's "no commits" overrides both: hand back and land uncommitted.
-- **Collect, sharpen, then test once at land:** once the wave's lanes finish, main collapses them in one batch call
-  `worktree collapse <collector> <lane1> <lane2> …` (builds and vets the batch once, per lane only after that fails; no
-  per-lane review or tests). Next, run `Skill(simplify)` and the review loop (`quality.md` → Completion) on the
-  collector. Only at the final step (`worktree land <collector>`) does the test gate run once before applying the net
-  diff uncommitted to the live checkout (`testing-guidelines.md` → Several worktrees: collapse, then test once). After
-  the diff is in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its task.
+  (`rules/standards/testing-guidelines.md`) — no test of any shape, never repo-wide `go build ./...` or package test
+  suites. When commits are authorized, Claude-type leaves commit their named files in-lane (`worktree commit --task <id>
+  -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`, `opencode`, `coworker`) hand back uncommitted for the
+  main session to commit in-lane. An owner's "no commits" overrides both: hand back and land uncommitted.
+- **Collect, sharpen, then test once at land:** once the wave's lanes finish, the main session collapses them in one
+  batch call `worktree collapse <collector> <lane1> <lane2> …` (builds and vets the batch once, per lane only after that
+  fails; no per-lane review or tests). Next, run `Skill(simplify)` and the review loop (`rules/standards/quality.md` →
+  Completion) on the collector. Only at the final step (`worktree land <collector>`) does the test gate run once before
+  applying the net diff uncommitted to the live checkout (`rules/standards/testing-guidelines.md` → Several worktrees:
+  collapse, then test once). After the diff is in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its
+  task. With `n = 1` there is nothing to collapse and Phase 7 does not run.
 
 ## LAST-MILE
 
 Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 5).
-For an authorized landing, inspect the tree before resuming and follow Worktrees above; testing belongs only at
-`testing-guidelines.md` → Several worktrees: collapse, then test once, not in a second post-landing gate chain.
+For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
+follow Worktrees above; testing belongs only at
+`rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once, not in a second post-landing
+gate chain.
 
 Before committing, separate your changes from pre-existing dirt and inspect the selected and staged diffs for
 secrets. Leave unrelated index entries untouched and report them under `excluded`. Use the owner's commit message;
@@ -122,7 +149,8 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 2. **Branches** — `feature/<domain>-<component>`, `fix/<issue>-<description>`, `docs/<component>`,
    `hotfix/<issue>-<description>`, `test/<feature>`; delete after merging, subject to Worktrees' cleanup rule above.
 3. **Stage named files only** — never `git add -A`, `git add .` or a directory. Commit with
-   `claude-code worktree commit --task <id> -m <msg> <files>`, explicitly naming every file. Commit only when the
+   `claude-code worktree commit --task <id> -m <msg> <files>`, explicitly naming every file; `<id>` is the plan
+   task the commit finishes (`Phase 2.1`), and `--task` is left out when no plan names the work. Commit only when the
    request or approved wave plan authorizes it; otherwise confirm first.
    Plan completion: `standing-requirements.md` → R1.
    **An owner's "no commits" means nothing commits anywhere, lanes included; hand back and land uncommitted.**
@@ -132,10 +160,12 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 
 ## Shared checkout
 
-Never `git stash` in any worktree: the stash list is shared. In `~/.claude`, never stash, checkout, switch, reset,
-restore, clean, rebase or amend a commit. Never amend, rebase or reset commits in a shared checkout; rewrite history
-only in your own linked worktree. Never reset or rebase `main`. A new branch, unstaging named files and dry runs are
-fine. Coordination: `skills/using-git-worktrees/references/shared-checkout.md`.
+Never `git stash` in any worktree: the stash list is shared. In `~/.claude` (the harness repository itself, one checkout
+shared by every session), never stash, checkout, switch, reset, restore, clean, rebase or amend a commit. Never amend,
+rebase or reset commits in a shared checkout; rewrite history only in your own linked worktree, and only commits that
+are not yet landed or pushed. Never reset or rebase `main`. Creating a branch with `git branch <name>` (without
+switching to it), unstaging named files and dry runs are fine. Coordination:
+`skills/using-git-worktrees/references/shared-checkout.md`.
 
 **A change you did not make is the owner's.** An edit, new file or deletion you did not make in this task belongs
 to the owner or a peer: never revert, overwrite, reformat or "clean up" it, even when it fails a gate. Build on it
