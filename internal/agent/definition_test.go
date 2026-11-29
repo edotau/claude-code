@@ -301,7 +301,7 @@ func TestApplyCapsPiHandbackInstruction(t *testing.T) {
 		wantTool             int
 	}{
 		{"a raw prompt gets the handback-tool instruction", "Simplify.", hb, 1},
-		{"a brief that already says so is not repeated", "Finish by calling the `handback` tool once.", hb, 1},
+		{"a brief that already says so still gets the instruction appended", "Finish by calling the `handback` tool once.", hb, 2},
 		{"another schema is not the handback tool's", "Simplify.", `{"type":"object"}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
