@@ -614,3 +614,17 @@ func TestSyncKeepsCustomProcessWrapper(t *testing.T) {
 		t.Errorf("custom claudeProcessWrapper = %v, want kept", got)
 	}
 }
+
+// The template's per-OS key lands in "key" (the only field keybindings.json reads); no per-OS field is written.
+func TestForPlatformResolvesKey(t *testing.T) {
+	in := []map[string]any{{"key": "ctrl+alt+1", "mac": "cmd+alt+1", "command": "c"}, {"key": "shift+enter", "command": "s"}}
+	for goos, want := range map[string]string{"darwin": "cmd+alt+1", "linux": "ctrl+alt+1", "windows": "ctrl+alt+1"} {
+		out := forPlatform(in, goos)
+		if out[0]["key"] != want || out[1]["key"] != "shift+enter" || out[0]["mac"] != nil {
+			t.Errorf("%s: forPlatform = %v, want key %s and no mac field", goos, out, want)
+		}
+	}
+	if in[0]["key"] != "ctrl+alt+1" || in[0]["mac"] == nil {
+		t.Errorf("forPlatform changed its input: %v", in[0])
+	}
+}

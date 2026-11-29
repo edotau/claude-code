@@ -1,5 +1,11 @@
 [
   {
+    "key": "shift+enter",
+    "command": "workbench.action.terminal.sendSequence",
+    "args": { "text": "\u001b\r" },
+    "when": "terminalFocus"
+  },
+  {
     "key": "ctrl+alt+1",
     "mac": "cmd+alt+1",
     "command": "workbench.action.terminal.newWithProfile",

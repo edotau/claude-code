@@ -3,6 +3,7 @@ package vscode
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,12 +54,32 @@ func syncKeybindings(template, dest string, check bool) (mergeResult, error) {
 	if err := json.Unmarshal(textutil.StripJSONC(rawTemplate), &overlay); err != nil {
 		return mergeResult{}, fmt.Errorf("keybindings template: %w", err)
 	}
+	overlay = forPlatform(overlay, keybindingsGOOS)
 	var result mergeResult
 	err := withLock("vscode-keybindings.lock", dest, check, func() (mergeErr error) {
 		result, mergeErr = mergeKeybindings(dest, overlay, check)
 		return mergeErr
 	})
 	return result, err
+}
+
+// platformKeys are the per-OS fields of an extension's keybinding contribution; keybindings.json reads only "key".
+var platformKeys = map[string]string{"darwin": "mac", "windows": "win", "linux": "linux"}
+
+// forPlatform writes each entry's goos field into "key" and drops every per-OS field, which keybindings.json ignores.
+func forPlatform(entries []map[string]any, goos string) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		c := maps.Clone(e)
+		if k, ok := c[platformKeys[goos]].(string); ok {
+			c["key"] = k
+		}
+		for _, f := range platformKeys {
+			delete(c, f)
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func mergeKeybindings(dest string, overlay []map[string]any, check bool) (mergeResult, error) {
