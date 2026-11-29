@@ -176,6 +176,15 @@ func saveScanCache(c *scanCache) {
 func (c *scanCache) syncLaunchers() {
 	c.Launch = c.recs.Launchers
 	c.dirty = c.dirty || c.recs.LaunchersGrew
+	if c.Launch == nil {
+		return
+	}
+	for name := range c.Disp { // a rendering outlives its record only until the next save
+		if _, ok := c.Launch[name]; !ok {
+			delete(c.Disp, name)
+			c.dirty = true
+		}
+	}
 }
 
 // next readies a cache kept across watch ticks: the dispatch-dir listing and the used set are per build.

@@ -90,7 +90,7 @@ func ReadNamed(name string) (Record, error) {
 
 // pruneLaunchers drops cached launchers of records no longer listed.
 func (x *RecordIndex) pruneLaunchers(names []string) {
-	if len(x.Launchers) <= len(names) {
+	if len(x.Launchers) == 0 {
 		return
 	}
 	live := make(map[string]bool, len(names))
