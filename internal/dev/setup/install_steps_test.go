@@ -184,7 +184,7 @@ func assertReplacedVendorLinks(t *testing.T, sources map[string]string, output s
 		if _, err := paths.AgentBin(name); err != nil {
 			t.Errorf("installed vendor %s: %v", name, err)
 		}
-		want := "link     " + dst + " → " + source
+		want := "link     " + source
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in output:\n%s", want, output)
 		}

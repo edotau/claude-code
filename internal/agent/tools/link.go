@@ -6,21 +6,28 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/edotau/claude-code/internal/cli/ui/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
 // Link points BinDir/<bin> at each agent's PATH copy (names empty = all); never fatal, errors print.
 func Link(w io.Writer, names []string, dryRun bool) {
+	on := ansi.Enabled(w)
 	for _, r := range LinkResults(names, dryRun) {
-		fmt.Fprintf(w, "  %-8s %s\n", r.Status, r.Detail)
+		detail := r.Detail
+		if r.Link != "" { // a symlink's target in ls's default link color (LS_COLORS ln=01;36)
+			detail = ansi.Style(on, ansi.Bold+ansi.Cyan, r.Link) + strings.TrimPrefix(detail, r.Link)
+		}
+		fmt.Fprintf(w, "  %-8s %s\n", r.Status, detail)
 	}
 }
 
-// LinkResult is one agent's bin/ link outcome: Status is the %-8s verb ("ok", "link", "keep", ...), Bin the name.
+// LinkResult is one agent's bin/ outcome; Link is the symlink target leading Detail when bin/<Bin> is a link.
 type LinkResult struct {
-	Bin, Status, Detail string
+	Bin, Status, Detail, Link string
 }
 
 // LinkResults computes Link's per-agent outcomes (side effects on a real run), for callers rendering a compact summary.
@@ -34,14 +41,15 @@ func LinkResults(names []string, dryRun bool) []LinkResult {
 		if !ok || (len(names) > 0 && !slices.Contains(names, t.Name)) {
 			continue
 		}
-		status, detail := linkOne(t, bin, dryRun)
-		out = append(out, LinkResult{Bin: bin, Status: status, Detail: detail})
+		r := linkOne(t, bin, dryRun)
+		r.Bin = bin
+		out = append(out, r)
 	}
 	return out
 }
 
 // linkOne applies the bin/ rule to one agent: keep a regular file, else link the PATH entry, else drop the link.
-func linkOne(t tool, bin string, dryRun bool) (status, detail string) {
+func linkOne(t tool, bin string, dryRun bool) LinkResult {
 	dst := filepath.Join(paths.BinDir(), bin)
 	c := linkCandidate(t)
 	missing := fmt.Sprintf("%s not installed (claude-code install --tools=%s)", bin, t.Name)
@@ -50,26 +58,22 @@ func linkOne(t tool, bin string, dryRun bool) (status, detail string) {
 	case err == nil:
 		return linkExisting(t, dst, c, missing, fi, dryRun)
 	case !os.IsNotExist(err):
-		return "error", err.Error()
+		return LinkResult{Status: "error", Detail: err.Error()}
 	case c != "":
 		return linkNew(dst, c, dryRun)
 	}
-	return "missing", missing
+	return LinkResult{Status: "missing", Detail: missing}
 }
 
-// linkExisting classifies an existing dst: keep a regular file or a matching link, else relink or drop it.
-func linkExisting(t tool, dst, c, missing string, fi os.FileInfo, dryRun bool) (status, detail string) {
+// linkExisting keeps a regular file or matching link, else relinks or drops; details name the binary that runs.
+func linkExisting(t tool, dst, c, missing string, fi os.FileInfo, dryRun bool) LinkResult {
 	switch {
 	case fi.Mode().IsRegular():
-		line := dst + " (installed here)"
-		if c != "" {
-			line += " · also on PATH: " + c
-		}
-		return "keep", line
+		return LinkResult{Status: "keep", Detail: dst + " (installed here)"}
 	case fi.Mode()&os.ModeSymlink == 0:
-		return "skip", dst + " (not a file or link)"
+		return LinkResult{Status: "skip", Detail: dst + " (not a file or link)"}
 	case c != "" && readlink(dst) == c:
-		return "ok", dst + " → " + c
+		return LinkResult{Status: "ok", Detail: c, Link: c}
 	case c != "":
 		return linkNew(dst, c, dryRun)
 	}
@@ -77,41 +81,44 @@ func linkExisting(t tool, dst, c, missing string, fi os.FileInfo, dryRun bool) (
 }
 
 // linkNew links dst to the PATH candidate c (dry run: reports it only).
-func linkNew(dst, c string, dryRun bool) (status, detail string) {
+func linkNew(dst, c string, dryRun bool) LinkResult {
 	suffix := ""
 	if npmPrefixFromBinary(c) != "" {
 		suffix = " (npm-global)"
 	}
+	linked := LinkResult{Status: "link", Detail: c + suffix, Link: c}
 	if dryRun {
-		return "link", dst + " → " + c + suffix
+		return linked
 	}
 	switch kept, err := replaceLink(dst, c); {
 	case err != nil:
-		return "error", err.Error()
+		return LinkResult{Status: "error", Detail: err.Error()}
 	case kept:
 		// dst became a regular file between the check above and the rename: keep it, not the link.
-		return "keep", dst + " (installed here)"
+		return LinkResult{Status: "keep", Detail: dst + " (installed here)"}
 	default:
-		return "link", dst + " → " + c + suffix
+		return linked
 	}
 }
 
 // dropLink handles a link with no PATH/local-bin candidate.
-func dropLink(t tool, dst, missing string, dryRun bool) (status, detail string) {
+func dropLink(t tool, dst, missing string, dryRun bool) LinkResult {
 	// A symlink to a real, executable, non-shim target is the user's own link, kept; a dangling or shim link is removed.
 	if _, err := paths.AgentBin(t.Name); err == nil {
-		return "keep", dst + " → " + readlink(dst) + " (existing link)"
+		target := readlink(dst)
+		return LinkResult{Status: "keep", Detail: target + " (existing link)", Link: target}
 	}
+	removed := LinkResult{Status: "remove", Detail: dst + "; " + missing}
 	if dryRun {
-		return "remove", dst + "; " + missing
+		return removed
 	}
 	switch kept, err := removeUnlessFile(dst); {
 	case err != nil:
-		return "error", err.Error()
+		return LinkResult{Status: "error", Detail: err.Error()}
 	case kept:
-		return "keep", dst + " (installed here)"
+		return LinkResult{Status: "keep", Detail: dst + " (installed here)"}
 	}
-	return "remove", dst + "; " + missing
+	return removed
 }
 
 // removeUnlessFile removes dst under the bin lock; kept=true when a direct install now occupies dst.

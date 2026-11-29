@@ -455,12 +455,12 @@ func TestPiIgnoresStrayPathCopy(t *testing.T) {
 	if want := "link " + filepath.Join(paths.BinDir(), "pi"); !strings.Contains(out.String(), want) {
 		t.Errorf("dry-run %q does not link into BinDir (%q)", out.String(), want)
 	}
-	if st, d := linkOne(tl, "pi", true); st != "missing" {
-		t.Errorf("no state install: linkOne = %s %s, want missing", st, d)
+	if r := linkOne(tl, "pi", true); r.Status != "missing" {
+		t.Errorf("no state install: linkOne = %s %s, want missing", r.Status, r.Detail)
 	}
 	own := filepath.Join(piPrefix(), "node_modules", ".bin", "pi")
 	writeToolsFixture(t, own, "#!/bin/sh\nexit 0\n", 0o755)
-	if st, d := linkOne(tl, "pi", true); st != "link" || !strings.Contains(d, own) {
-		t.Errorf("linkOne = %s %s, want link to %s", st, d, own)
+	if r := linkOne(tl, "pi", true); r.Status != "link" || r.Link != own {
+		t.Errorf("linkOne = %s %s, want link to %s", r.Status, r.Detail, own)
 	}
 }

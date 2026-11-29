@@ -111,9 +111,9 @@ func mutateBinForRegression(name, dst string) error {
 		}
 		return err
 	case "remove":
-		status, detail := dropLink(tool{Name: "codex", Binary: "codex"}, dst, "missing", false)
-		if status != "keep" {
-			return fmt.Errorf("dropLink = %s %s, want keep", status, detail)
+		r := dropLink(tool{Name: "codex", Binary: "codex"}, dst, "missing", false)
+		if r.Status != "keep" {
+			return fmt.Errorf("dropLink = %s %s, want keep", r.Status, r.Detail)
 		}
 		return nil
 	default:

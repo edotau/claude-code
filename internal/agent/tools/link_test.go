@@ -29,13 +29,13 @@ func TestLinkVendorsLinksPathEntryAndIsIdempotent(t *testing.T) {
 	if got := readlink(dst); got != candidate {
 		t.Fatalf("gemini link target = %q, want PATH entry %q", got, candidate)
 	}
-	if want := "link     " + dst + " → " + candidate; !strings.Contains(first.String(), want) {
+	if want := "link     " + candidate; !strings.Contains(first.String(), want) {
 		t.Errorf("first output = %q, want %q", first.String(), want)
 	}
 
 	var second bytes.Buffer
 	Link(&second, []string{"agy"}, false)
-	if want := "ok       " + dst + " → " + candidate; !strings.Contains(second.String(), want) {
+	if want := "ok       " + candidate; !strings.Contains(second.String(), want) {
 		t.Errorf("second output = %q, want %q", second.String(), want)
 	}
 }
@@ -53,7 +53,7 @@ func TestLinkVendorsKeepsDirectFileAndReportsPathCopy(t *testing.T) {
 	if got, err := os.Lstat(dst); err != nil || !got.Mode().IsRegular() {
 		t.Fatalf("direct install changed: stat = %v, err = %v", got, err)
 	}
-	if want := "keep     " + dst + " (installed here) · also on PATH: " + candidate; !strings.Contains(out.String(), want) {
+	if want := "keep     " + dst + " (installed here)"; !strings.Contains(out.String(), want) {
 		t.Errorf("output = %q, want %q", out.String(), want)
 	}
 }
@@ -104,7 +104,7 @@ func TestLinkVendorsKeepsWorkingLinkWithoutCandidate(t *testing.T) {
 	if got := readlink(dst); got != target {
 		t.Fatalf("existing link target changed: got %q, want untouched %q", got, target)
 	}
-	if want := "keep     " + dst + " → " + target + " (existing link)"; !strings.Contains(out.String(), want) {
+	if want := "keep     " + target + " (existing link)"; !strings.Contains(out.String(), want) {
 		t.Errorf("output = %q, want %q", out.String(), want)
 	}
 }
@@ -132,7 +132,7 @@ func TestLinkVendorsRelinksSymlinkWhenNoRealCodexInstall(t *testing.T) {
 	if got := readlink(dst); got != candidate {
 		t.Errorf("relinked target = %q, want the current PATH candidate %q", got, candidate)
 	}
-	if want := "link     " + dst + " → " + candidate; !strings.Contains(out.String(), want) {
+	if want := "link     " + candidate; !strings.Contains(out.String(), want) {
 		t.Errorf("output = %q, want %q", out.String(), want)
 	}
 }
@@ -178,7 +178,7 @@ func TestLinkVendorsUsesLocalBinFallback(t *testing.T) {
 	if got := readlink(dst); got != candidate {
 		t.Fatalf("codex link target = %q, want local-bin candidate %q", got, candidate)
 	}
-	if !strings.Contains(out.String(), "link     "+dst+" → "+candidate) {
+	if !strings.Contains(out.String(), "link     "+candidate) {
 		t.Errorf("output = %q, want local-bin link", out.String())
 	}
 }
@@ -197,7 +197,7 @@ func TestLinkVendorsMarksNPMGlobalCandidate(t *testing.T) {
 	if got := readlink(dst); got != candidate {
 		t.Fatalf("copilot link target = %q, want PATH entry %q", got, candidate)
 	}
-	if !strings.Contains(out.String(), "link     "+dst+" → "+candidate+" (npm-global)") {
+	if !strings.Contains(out.String(), "link     "+candidate+" (npm-global)") {
 		t.Errorf("output = %q, want npm-global marker", out.String())
 	}
 }
@@ -216,7 +216,7 @@ func TestLinkVendorsDryRunDoesNotChangeDisk(t *testing.T) {
 	if got := readlink(dst); got != oldTarget {
 		t.Fatalf("dry-run changed link target to %q, want %q", got, oldTarget)
 	}
-	if !strings.Contains(out.String(), "link     "+dst+" → "+candidate) {
+	if !strings.Contains(out.String(), "link     "+candidate) {
 		t.Errorf("output = %q, want planned link", out.String())
 	}
 }
