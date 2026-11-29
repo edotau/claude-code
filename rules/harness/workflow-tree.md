@@ -95,8 +95,8 @@ decides it from `WORKTREE_MODE` (lanes by default).
   own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`. Each lane runs `Skill(simplify)` and
   the other-family review loop (`rules/standards/quality.md` → Completion) on its own diff after build, vet and lint;
-  no test runs before Phase 9, so review fixes do not re-trigger test runs. A leaf at its turn limit reports partial
-  work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a migration (a file that
+  no test runs before `worktree land`'s changed-package tests, so review fixes do not re-trigger test runs. A leaf
+  at its turn limit reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a migration (a file that
   changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running in a lane before landing it.
