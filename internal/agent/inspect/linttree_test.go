@@ -68,6 +68,9 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 			map[string]CheckStatus{"a": CheckFindings, "c": CheckFindings, "t": CheckFindings}, true},
 		{"test-only break in b", map[string]string{"b/b_test.go": "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { undefinedName() }\n"},
 			map[string]CheckStatus{"a": CheckOK, "c": CheckOK, "t": CheckOK}, false},
+		{"load failure in a production package named like a test variant blocks its importer",
+			map[string]string{"b/h.go": "package b\n\nimport _ \"fx/h_test\"\n", "h_test/h.go": "package h\n\nimport _ \"example.com/nope\"\n"},
+			map[string]CheckStatus{"a": CheckFindings, "c": CheckOK, "t": CheckFindings, "h_test": CheckFindings}, false}, // a names root h_test
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

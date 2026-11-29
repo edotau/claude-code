@@ -26,7 +26,7 @@ func (g *checkGroup) treeReport(ctx context.Context, cwd string) CheckReport {
 	if g.tc.kind != kindGo || len(own) == 0 {
 		return CheckReport{}
 	}
-	imports, importers, err := diff.GoImportGraph(g.root, true, checkEnv())
+	imports, importers, err := diff.GoImportGraph(ctx, g.root, true, true, checkEnv())
 	if err != nil {
 		return CheckReport{Checks: []CheckRow{{Path: displayPath(cwd, g.root), Toolchain: g.tc.kind, Check: checkTree,
 			Status: CheckSkipped, Reason: err.Error()}}}
@@ -187,7 +187,7 @@ func (g *checkGroup) parseDepList(out string) (dirOf map[string]string, depsOf m
 		}
 		rel = filepath.ToSlash(rel)
 		dirOf[f[0]], depsOf[f[0]] = rel, strings.Fields(f[2])
-		if f[3] != "" && !strings.ContainsAny(f[0], " ") && !strings.HasSuffix(f[0], "_test") { // variants block nobody
+		if f[3] != "" && !strings.ContainsAny(f[0], " ") { // variant ids ("pkg [pkg.test]") hold a space and block nobody
 			failed[f[0]] = f[3] // keyed by production import path: E own error, D a dependency's
 		}
 	}

@@ -343,7 +343,7 @@ func scopePackages(root string, files []scopeFile) ([]scopePackage, error) {
 	if len(goDirs) == 0 {
 		return pkgs, nil
 	}
-	_, importers, err := GoImportGraph(root, false, nil)
+	_, importers, err := GoImportGraph(context.Background(), root, false, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +353,9 @@ func scopePackages(root string, files []scopeFile) ([]scopePackage, error) {
 	return pkgs, nil
 }
 
-// GoImportGraph maps in-repo dirs to their imports and importers; tests adds _test imports, env extends go list's.
-func GoImportGraph(root string, tests bool, env []string) (imports, importers map[string][]string, err error) {
+// GoImportGraph maps dirs to imports and importers; tests adds _test imports, lenient is go list -e, env extends it.
+func GoImportGraph(ctx context.Context, root string, tests, lenient bool, env []string) (
+	imports, importers map[string][]string, err error) {
 	mod, err := modulePath(root)
 	if err != nil {
 		return nil, nil, err
@@ -363,7 +364,7 @@ func GoImportGraph(root string, tests bool, env []string) (imports, importers ma
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := goListPackages(root, realRoot, tests, env)
+	out, err := goListPackages(ctx, root, realRoot, tests, lenient, env)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -443,14 +444,18 @@ func modulePath(root string) (string, error) {
 }
 
 // goListPackages runs `go list ./...` in root (realRoot is its symlink-free path): one "dir<TAB>imports..." line each.
-func goListPackages(root, realRoot string, tests bool, env []string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func goListPackages(ctx context.Context, root, realRoot string, tests, lenient bool, env []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	format := "{{.Dir}}\t{{join .Imports \" \"}}"
 	if tests {
 		format += " {{join .TestImports \" \"}} {{join .XTestImports \" \"}}"
 	}
-	cmd := exec.CommandContext(ctx, "go", "list", "-e", "-f", format, "./...")
+	args := []string{"list", "-f", format, "./..."}
+	if lenient {
+		args = slices.Insert(args, 1, "-e")
+	}
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
 	// exec sets PWD=root, and go list trusts it: pin it to the real path so {{.Dir}} matches realRoot.
 	cmd.Env = append(append(os.Environ(), env...), "PWD="+realRoot)

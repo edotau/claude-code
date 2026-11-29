@@ -2,6 +2,7 @@ package diff
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -202,7 +203,7 @@ func TestGoImportersRootPaths(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, err := GoImportGraph(tc.root(t, tc.pkgDir), false, nil)
+			_, got, err := GoImportGraph(context.Background(), tc.root(t, tc.pkgDir), false, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
