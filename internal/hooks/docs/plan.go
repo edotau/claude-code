@@ -444,34 +444,50 @@ func strayFolderDest(in *core.Input, abs string) (dest string, ok bool, err erro
 	return dest, err == nil, err
 }
 
-// strayBash rewrites a command creating a plan under another plans/<x>/ to the dated path, else blocks with it.
+// strayBash rewrites a command creating plans under other plans/<x>/ folders to dated paths, else blocks with them.
 func strayBash(in *core.Input) (core.Result, bool) {
 	if in.CanonicalTool() != "Bash" {
 		return core.Result{}, false
 	}
 	cmd := in.ToolCommand()
+	var moves [][2]string
 	for _, abs := range core.WrittenPathsPrecise(cmd, in.CWD) {
 		if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
 			continue
 		}
 		if dest, ok, err := strayFolderDest(in, abs); ok && err == nil {
-			return rewriteBashPath(in, cmd, abs, dest), true
+			moves = append(moves, [2]string{abs, dest})
 		}
 	}
-	return core.Result{}, false
+	if len(moves) == 0 {
+		return core.Result{}, false
+	}
+	return rewriteBashPaths(in, cmd, moves), true
 }
 
-func rewriteBashPath(in *core.Input, cmd, abs, dest string) core.Result {
+// rewriteBashPaths moves every misplaced target (and a mkdir of its folder) to the dated path, or blocks if one cannot.
+func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result {
 	updated := in.CloneToolInput()
-	oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
-	spelled := spelling(cmd, abs)
-	if in.Agent() != core.AgentClaude || !strings.Contains(cmd, spelled) || updated == nil {
-		return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
+	out, msgs, made := cmd, []string{}, []string{}
+	for _, m := range moves {
+		abs, dest := m[0], m[1]
+		spelled := spelling(cmd, abs)
+		if in.Agent() != core.AgentClaude || !strings.Contains(out, spelled) || updated == nil {
+			return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
+		}
+		oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
+		out = strings.ReplaceAll(out, spelled, dest)
+		out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+newDir)
+		msgs = append(msgs, assets.HookPlanPathMoved(abs, dest))
+		if !slices.Contains(made, newDir) {
+			made = append(made, newDir)
+		}
 	}
-	out := strings.ReplaceAll(cmd, spelled, dest)
-	out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+newDir)
-	updated["command"] = "mkdir -p " + strconv.Quote(newDir) + " && " + out
-	msg := assets.HookPlanPathMoved(abs, dest)
+	for _, d := range made {
+		out = "mkdir -p " + strconv.Quote(d) + " && " + out
+	}
+	updated["command"] = out
+	msg := strings.Join(msgs, "\n")
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
 }
 

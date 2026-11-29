@@ -74,7 +74,7 @@ func docsPlan(in *core.Input) core.Result {
 	case tool == "Bash":
 		return docs.TickOrBench(in)
 	case tool == "" && in.Nested("tool_input", "file_path") == "": // a Stop payload names no tool
-		note := docs.SweepRoot(in)
+		note := docs.SweepRoot()
 		res := dispatchhook.StopWatched(in)
 		res.SystemMessage = core.JoinNonEmpty("\n", res.SystemMessage, note)
 		return res

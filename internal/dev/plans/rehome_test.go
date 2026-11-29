@@ -106,3 +106,45 @@ func TestRehomeLeavesAnOlderCopyWithAnOpenClaim(t *testing.T) {
 		t.Fatalf("claimed plan moved: %v", err)
 	}
 }
+
+func TestRehomeAtomicWriteFailureLeavesTheReferenceIntact(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	cfg := hermetic(t)
+	writeFile(t, filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md"), "a\n")
+	dir := filepath.Join(cfg, "memory")
+	ref := filepath.Join(dir, "note.md")
+	writeFile(t, ref, "see plans/claude/2026-11-29-a.md\n")
+	if err := os.Chmod(dir, 0o500); err != nil { // the temp sibling cannot be created
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dir, 0o755) }()
+	if _, err := Rehome("claude", "claude-code", false); err == nil {
+		t.Fatal("want the write failure")
+	}
+	if got := readFile(t, ref); got != "see plans/claude/2026-11-29-a.md\n" {
+		t.Errorf("reference = %q, want it untouched", got)
+	}
+}
+
+func TestRehomeUnreadableReferenceMovesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	cfg := hermetic(t)
+	plan := filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md")
+	writeFile(t, plan, "a\n")
+	ref := filepath.Join(cfg, "memory", "locked.md")
+	writeFile(t, ref, "plans/claude/2026-11-29-a.md\n")
+	if err := os.Chmod(ref, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(ref, 0o644) }()
+	if _, err := Rehome("claude", "claude-code", false); err == nil {
+		t.Fatal("want the read failure")
+	}
+	if _, err := os.Stat(plan); err != nil {
+		t.Fatalf("a plan moved despite the failed reference read: %v", err)
+	}
+}

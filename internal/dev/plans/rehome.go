@@ -16,8 +16,8 @@ import (
 // refRoots are the config subtrees and files whose Markdown and .dest records may name a plan path.
 var refRoots = []string{"memory", "plans", "skills", "rules", "agents", "commands", "docs", "CLAUDE.md"}
 
-// writeRef writes a rewritten reference file; a test swaps it to fail.
-var writeRef = os.WriteFile
+// writeRef replaces a reference file atomically; a test swaps it to fail.
+var writeRef = paths.AtomicWrite
 
 // rehomeStep is one planned file: what to do with plans/<from>/<name>.
 type rehomeStep struct {
@@ -201,40 +201,61 @@ func rewriteRefs(steps []rehomeStep, from, to string) error {
 	for _, r := range refRoots {
 		roots = append(roots, filepath.Join(paths.ConfigDir(), r))
 	}
+	var edits []refEdit // read and plan every rewrite first, so a read error stops before anything is written
 	for _, r := range roots {
-		if err := walkRefs(r, repl); err != nil {
+		more, err := collectRefs(r, repl)
+		if err != nil {
+			return err
+		}
+		edits = append(edits, more...)
+	}
+	for _, e := range edits {
+		if err := writeRef(e.path, e.data, e.mode); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func walkRefs(root string, repl *strings.Replacer) error {
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+type refEdit struct {
+	path string
+	data []byte
+	mode os.FileMode
+}
+
+// collectRefs lists the rewrites under root; a root that does not exist holds none, any other error stops the run.
+func collectRefs(root string, repl *strings.Replacer) ([]refEdit, error) {
+	var edits []refEdit
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
-			return nil // a missing root or unreadable subtree holds no reference to fix
+			return err
 		case d.IsDir() && d.Name() == ".git":
 			return filepath.SkipDir
 		case !d.Type().IsRegular() || !strings.HasSuffix(p, ".md") && !strings.HasSuffix(p, ".dest"):
 			return nil
 		}
-		return replaceInFile(p, repl)
+		e, ok, err := refEditOf(p, d, repl)
+		if ok {
+			edits = append(edits, e)
+		}
+		return err
 	})
+	if _, serr := os.Lstat(root); errors.Is(err, fs.ErrNotExist) && errors.Is(serr, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return edits, err
 }
 
-func replaceInFile(p string, repl *strings.Replacer) error {
+func refEditOf(p string, d fs.DirEntry, repl *strings.Replacer) (refEdit, bool, error) {
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return nil
+		return refEdit{}, false, err
 	}
 	out := repl.Replace(string(b))
-	if out == string(b) {
-		return nil
+	fi, err := d.Info()
+	if err != nil || out == string(b) {
+		return refEdit{}, false, err
 	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		return err
-	}
-	return writeRef(p, []byte(out), fi.Mode().Perm())
+	return refEdit{p, []byte(out), fi.Mode().Perm()}, true, nil
 }

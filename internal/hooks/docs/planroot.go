@@ -14,44 +14,37 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// sweepAbandonedAge is how long a recorded draft sits quiet before the Stop sweep treats its session as gone.
+// sweepAbandonedAge is how long a recorded draft sits quiet before the sweep reports it.
 var sweepAbandonedAge = 24 * time.Hour
 
-// SweepRoot re-files abandoned drafts that have a .dest record (their owner) and names unowned root files once.
-func SweepRoot(in *core.Input) (note string) {
+// SweepRoot only reports root files once: unowned ones, and recorded drafts abandoned for a day. It never writes a plan.
+func SweepRoot() (note string) {
 	entries, err := os.ReadDir(plansRoot())
 	if err != nil {
 		return ""
 	}
-	var unowned []string
+	var left []string
 	for _, e := range entries {
-		if p := filepath.Join(plansRoot(), e.Name()); e.Type().IsRegular() && isUndatedDraft(p) && sweepOne(in, e, p) {
-			unowned = append(unowned, p)
+		if p := filepath.Join(plansRoot(), e.Name()); e.Type().IsRegular() && isUndatedDraft(p) && reportable(e) && firstSighting(e.Name()) {
+			left = append(left, p)
 		}
 	}
-	if len(unowned) == 0 {
+	if len(left) == 0 {
 		return ""
 	}
-	note = "plans root holds files with no recorded owner, left in place: " + strings.Join(unowned, ", ") +
+	note = "plans root holds drafts nobody is editing, left in place: " + strings.Join(left, ", ") +
 		"; move each to its repo's plans folder or run `claude-code plan rehome`"
 	fmt.Fprintln(os.Stderr, "plan-sweep: "+note)
 	return note
 }
 
-// sweepOne files an abandoned recorded draft; it reports a draft with no owner not yet reported.
-func sweepOne(in *core.Input, e os.DirEntry, p string) (newlyUnowned bool) {
+// reportable is an unowned draft, or a recorded one quiet for sweepAbandonedAge.
+func reportable(e os.DirEntry) bool {
 	if _, recorded := plans.ReadRecordedDest(e.Name()); !recorded {
-		return firstSighting(e.Name())
+		return true
 	}
 	fi, err := e.Info()
-	content, rerr := os.ReadFile(p)
-	if err != nil || rerr != nil || time.Since(fi.ModTime()) < sweepAbandonedAge {
-		return false
-	}
-	if _, err := fileRootDraft(in, p, content, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "plan-sweep: %v\n", err)
-	}
-	return false
+	return err == nil && time.Since(fi.ModTime()) >= sweepAbandonedAge
 }
 
 // firstSighting records name as reported and says whether this is the first time.

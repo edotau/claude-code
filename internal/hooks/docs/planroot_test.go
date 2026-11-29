@@ -70,10 +70,6 @@ func TestNonPlanRootFileMovesToDatedName(t *testing.T) {
 	wantRootEmpty(t, cfg)
 }
 
-func stopInput(cwd string) *core.Input {
-	return core.ParseInput(strings.NewReader(`{"hook_event_name":"Stop","cwd":"` + cwd + `"}`))
-}
-
 func TestSweepLeavesUnownedDraftsAndReportsOnce(t *testing.T) {
 	cfg := rootEnv(t)
 	repoB := hosttest.Repo(t)
@@ -82,10 +78,10 @@ func TestSweepLeavesUnownedDraftsAndReportsOnce(t *testing.T) {
 	if err := os.Chtimes(draft, past, past); err != nil {
 		t.Fatal(err)
 	}
-	if note := SweepRoot(stopInput(repoB)); !strings.Contains(note, draft) {
+	if note := SweepRoot(); !strings.Contains(note, draft) {
 		t.Fatalf("first sweep note = %q, want it to name %s", note, draft)
 	}
-	if note := SweepRoot(stopInput(repoB)); note != "" {
+	if note := SweepRoot(); note != "" {
 		t.Fatalf("second sweep repeats the report: %q", note)
 	}
 	if _, err := os.Stat(draft); err != nil {
@@ -94,23 +90,6 @@ func TestSweepLeavesUnownedDraftsAndReportsOnce(t *testing.T) {
 	if n := countPlanFiles(t, plans.Home(repoB)); n != 0 {
 		t.Fatalf("the stopping session's repo received %d file(s)", n)
 	}
-}
-
-func TestSweepFilesAbandonedDraftIntoItsOwnerRepoNotTheStoppingOne(t *testing.T) {
-	cfg := rootEnv(t)
-	repoA, repoB := hosttest.Repo(t), hosttest.Repo(t)
-	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "owned-words.md", planTemplate)
-	mirrorRun(t, "plan-mode mirror in repo A", "Write", repoA, draft)
-	past := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(draft, past, past); err != nil {
-		t.Fatal(err)
-	}
-	SweepRoot(stopInput(repoB))
-	wantMirrorFile(t, filepath.Join(plans.Home(repoA), dateStamp()+"-widget-refactor.md"), planTemplate, "owner repo plan")
-	if n := countPlanFiles(t, plans.Home(repoB)); n != 0 {
-		t.Fatalf("the stopping repo received %d file(s)", n)
-	}
-	wantRootEmpty(t, cfg)
 }
 
 func TestWriteToWrongPlansFolderIsRewrittenToHome(t *testing.T) {
@@ -142,33 +121,6 @@ func TestBashWriteToWrongPlansFolderIsRewritten(t *testing.T) {
 	}
 }
 
-func TestSweepResyncsRecordedDraftIntoItsDestWithoutSecondCopy(t *testing.T) {
-	cfg := rootEnv(t)
-	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", planTemplate)
-	mirrorRun(t, "plan-mode mirror", "Write", cfg, draft) // no mode: records the dest and keeps the draft
-	edited := strings.Replace(planTemplate, "why\n", "edited after the mirror\n", 1)
-	writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", edited)
-	stop := core.ParseInput(strings.NewReader(`{"hook_event_name":"Stop","cwd":"` + cfg + `"}`))
-	quiet := time.Now().Add(-30 * time.Minute)
-	if err := os.Chtimes(draft, quiet, quiet); err != nil {
-		t.Fatal(err)
-	}
-	SweepRoot(stop)
-	if _, err := os.Stat(draft); err != nil {
-		t.Fatalf("a recorded draft quiet for 30 minutes belongs to a live plan session: %v", err)
-	}
-	past := time.Now().Add(-2 * sweepAbandonedAge)
-	if err := os.Chtimes(draft, past, past); err != nil {
-		t.Fatal(err)
-	}
-	SweepRoot(stop)
-	wantMirrorFile(t, filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md"), edited, "re-synced plan")
-	if n := countPlanFiles(t, plans.Home(cfg)); n != 1 {
-		t.Fatalf("home holds %d files, want 1", n)
-	}
-	wantRootEmpty(t, cfg)
-}
-
 func TestMirrorResultTellsTheModelWhereThePlanMoved(t *testing.T) {
 	cfg := rootEnv(t)
 	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", planTemplate)
@@ -178,5 +130,41 @@ func TestMirrorResultTellsTheModelWhereThePlanMoved(t *testing.T) {
 	want := filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md")
 	if !strings.Contains(res.Context, "plan filed at "+want) || !strings.Contains(res.Context, "edit "+want) {
 		t.Fatalf("context = %q", res.Context)
+	}
+}
+
+func TestSweepNeverWritesOverADatedPlan(t *testing.T) {
+	cfg := rootEnv(t)
+	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", planTemplate)
+	mirrorRun(t, "plan-mode mirror", "Write", cfg, draft) // no mode: records the dest and keeps the draft
+	dated := filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md")
+	edited := strings.Replace(planTemplate, "why\n", "edited in the dated plan\n", 1)
+	if err := os.WriteFile(dated, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-2 * sweepAbandonedAge)
+	if err := os.Chtimes(draft, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if note := SweepRoot(); !strings.Contains(note, draft) {
+		t.Fatalf("note = %q, want the abandoned draft named", note)
+	}
+	wantMirrorFile(t, dated, edited, "dated plan")
+	if _, err := os.Stat(draft); err != nil {
+		t.Fatalf("the sweep must leave the draft: %v", err)
+	}
+}
+
+func TestBashRewritesEveryMisplacedPlanInOneCommand(t *testing.T) {
+	cfg := rootEnv(t)
+	a, b := filepath.Join(cfg, "plans", "elsewhere", "2026-11-29-one.md"), filepath.Join(cfg, "plans", "other", "2026-11-29-two.md")
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
+		"tool_input": map[string]string{"command": "echo 1 > " + a + " && echo 2 > " + b}})
+	res, ok := strayBash(core.ParseInput(bytes.NewReader(payload)))
+	cmd, _ := res.UpdatedInput["command"].(string)
+	home := plans.Home(cfg)
+	if !ok || strings.Contains(cmd, "elsewhere") || strings.Contains(cmd, "other") ||
+		!strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-one.md")) || !strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-two.md")) {
+		t.Fatalf("strayBash = %+v, want both targets rewritten into %s", res, home)
 	}
 }
