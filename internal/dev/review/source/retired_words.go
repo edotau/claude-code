@@ -24,8 +24,7 @@ var retiredWords = sync.OnceValue(func() vocabulary {
 })
 
 type vocabulary struct {
-	Words      map[string]retiredWord
-	Exceptions map[string][]string
+	Words map[string]retiredWord
 }
 
 type retiredWord struct {
@@ -78,7 +77,7 @@ func appendNamingAdvice(out []namingAdvisory, line int, surface, name string) []
 	for s := range nameSegments(name) {
 		word := strings.ToLower(s)
 		rule, ok := v.Words[word]
-		if !ok || slices.Contains(v.Exceptions[word], name) {
+		if !ok {
 			continue
 		}
 		a := namingAdvisory{line: line, surface: surface, name: name, word: word, use: rule.Use, why: rule.Why}

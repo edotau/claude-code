@@ -25,7 +25,7 @@ func BenchmarkCommentViolations(b *testing.B) {
 func TestRunSimplifyFailRetiredNames(t *testing.T) {
 	dir := gitFixture(t)
 	base := "package fx\n\nimport \"github.com/edotau/claude-code/internal/cli/ui/helptext\"\n\n" +
-		"type Old struct { Name string `json:\"old_family\"` }\n"
+		"type Old struct { Name string `json:\"old_vendor\"` }\n"
 	hosttest.WriteRel(t, dir, "fx.go", base)
 	hosttest.In(t, dir, "add", "fx.go")
 	hosttest.In(t, dir, "commit", "-qm", "naming baseline")
@@ -34,19 +34,19 @@ func TestRunSimplifyFailRetiredNames(t *testing.T) {
 	}{
 		{
 			"added tag",
-			"type New struct { Name string `json:\"modelTier,omitempty\"` }\n",
-			"fx.go:6: advisory: retired word \"tier\" in json tag \"modelTier\" (use model alias): " +
-				"A model selector names an alias; tier bucket remains the exception for an ordered Databricks list.\n",
+			"type New struct { Name string `json:\"legCount,omitempty\"` }\n",
+			"fx.go:6: advisory: retired word \"leg\" in json tag \"legCount\" (use dispatch): " +
+				"Dispatch is the chosen name for a unit of agent work, including its fallback chain.\n",
 		},
 		{
 			"added flag",
-			"func flags() {\n fs := helptext.NewFlagSet(\"test\", helptext.Page{})\n fs.String(\"runner-name\", \"\", \"\")\n}\n",
-			"fx.go:8: advisory: retired word \"runner\" in flag \"runner-name\" (use agent): " +
+			"func flags() {\n fs := helptext.NewFlagSet(\"test\", helptext.Page{})\n fs.String(\"vendor-name\", \"\", \"\")\n}\n",
+			"fx.go:8: advisory: retired word \"vendor\" in flag \"vendor-name\" (use agent): " +
 				"The CLI doing the work is an agent, separate from the provider hosting its endpoint.\n",
 		},
 		{
-			"nonsegment and exception",
-			"type New struct { A string `json:\"frontier\"`; B string `json:\"tier_bucket\"` }\n",
+			"nonsegment and words back in use",
+			"type New struct { A string `json:\"legacy\"`; B string `json:\"runner_tier\"`; C string `json:\"pin\"` }\n",
 			"",
 		},
 	} {
