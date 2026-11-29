@@ -93,11 +93,11 @@ decides it from `WORKTREE_MODE` (lanes by default).
 - **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's task ids
   (`Phase W.k`, Terms above) run in waves with `claude-code agents ask --waves <plan>` (the verb makes no commit of its
   own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
-- **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`. Each lane runs `Skill(simplify)` and
-  the other-family review loop (`rules/standards/quality.md` → Completion) on its own diff after build, vet and lint;
-  no test runs before `worktree land`'s changed-package tests, so review fixes do not re-trigger test runs. A leaf
-  at its turn limit reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a migration (a file that
-  changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
+- **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`. Each lane runs `Skill(simplify)` and the
+  other-family review loop (`rules/standards/quality.md` → Completion) on its own diff after build, vet and lint; no
+  test runs before `worktree land`'s changed-package tests, so review fixes do not re-trigger test runs. A leaf at its
+  turn limit reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
+  migration (a file that changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running in a lane before landing it.
 - **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 4).
