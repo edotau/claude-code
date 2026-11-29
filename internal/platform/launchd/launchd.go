@@ -24,6 +24,11 @@ type Agent struct {
 	Prep                 func() error // creates directories needed by the job
 }
 
+// ShellExec prefixes ProgramArguments so macOS tracks Apple-signed /bin/sh, not each ad-hoc rebuild of the binary.
+const ShellExec = `<string>/bin/sh</string>
+		<string>-c</string>
+		<string>exec "$0" "$@"</string>`
+
 const ctlTimeout = 30 * time.Second // bounds each launchctl call so a wedged launchd cannot hang install
 
 // Ctl runs launchctl with a timeout and folds its output into the error. Tests replace it.

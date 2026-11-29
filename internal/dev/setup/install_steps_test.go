@@ -545,7 +545,7 @@ func TestRenderDreamPlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"/b/cc&amp;", "--trigger schedule", "<integer>21600</integer>", "<key>RunAtLoad</key><false/>"} {
+	for _, want := range []string{"/b/cc&amp;", "<string>schedule</string>", "<integer>21600</integer>", "<key>RunAtLoad</key><false/>"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("plist missing %q", want)
 		}

@@ -22,7 +22,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/launchd"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // sshTimeout bounds one bridge round trip: the Mac side runs osascript per paste (~0.3–1s).
@@ -491,9 +490,10 @@ var plistTmpl = sync.OnceValue(func() *template.Template {
 	<string>` + launchLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/sh</string>
-		<string>-c</string>
-		<string>{{xml .Cmd}}</string>
+		` + launchd.ShellExec + `
+		<string>{{xml .Bin}}</string>
+		<string>clip</string>
+		<string>--serve</string>
 	</array>
 	<key>inetdCompatibility</key>
 	<dict>
@@ -522,10 +522,9 @@ func launchPlistPath(home string) string {
 	return filepath.Join(home, "Library", "LaunchAgents", launchLabel+".plist")
 }
 
-// renderPlist runs the binary under /bin/sh (Apple-signed) so background-item tracking sees a stable program.
 func renderPlist(bin, home string) ([]byte, error) {
 	var buf bytes.Buffer
-	err := plistTmpl().Execute(&buf, struct{ Cmd, Sock string }{"exec " + textutil.ShellQuote(bin) + " clip --serve", launchSocket(home)})
+	err := plistTmpl().Execute(&buf, struct{ Bin, Sock string }{bin, launchSocket(home)})
 	return buf.Bytes(), err
 }
 
