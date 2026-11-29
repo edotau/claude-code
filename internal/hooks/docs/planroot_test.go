@@ -140,11 +140,20 @@ func TestSweepResyncsRecordedDraftIntoItsDestWithoutSecondCopy(t *testing.T) {
 	mirrorRun(t, "plan-mode mirror", "Write", cfg, draft) // no mode: records the dest and keeps the draft
 	edited := strings.Replace(planTemplate, "why\n", "edited after the mirror\n", 1)
 	writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", edited)
+	stop := core.ParseInput(strings.NewReader(`{"hook_event_name":"Stop","cwd":"` + cfg + `"}`))
+	quiet := time.Now().Add(-30 * time.Minute)
+	if err := os.Chtimes(draft, quiet, quiet); err != nil {
+		t.Fatal(err)
+	}
+	SweepRoot(stop)
+	if _, err := os.Stat(draft); err != nil {
+		t.Fatalf("a recorded draft quiet for 30 minutes belongs to a live plan session: %v", err)
+	}
 	past := time.Now().Add(-2 * sweepRecordedAge)
 	if err := os.Chtimes(draft, past, past); err != nil {
 		t.Fatal(err)
 	}
-	SweepRoot(core.ParseInput(strings.NewReader(`{"hook_event_name":"Stop","cwd":"` + cfg + `"}`)))
+	SweepRoot(stop)
 	wantMirrorFile(t, filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md"), edited, "re-synced plan")
 	if n := countPlanFiles(t, plans.Home(cfg)); n != 1 {
 		t.Fatalf("home holds %d files, want 1", n)

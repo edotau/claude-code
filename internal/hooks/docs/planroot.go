@@ -14,10 +14,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// Quiet time before the Stop sweep files a root draft: an hour, or ten minutes once a .dest record shows it mirrored.
+// Quiet time before the Stop sweep files a root draft: an hour, or a day once a .dest record shows a live plan session.
 var (
 	sweepMinAge      = time.Hour
-	sweepRecordedAge = 10 * time.Minute
+	sweepRecordedAge = 24 * time.Hour
 )
 
 // SweepRoot files every stale undated *.md left at the plans root into its dated home and deletes the draft.
