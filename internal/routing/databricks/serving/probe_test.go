@@ -489,3 +489,19 @@ func TestProbeRetryGatewayOnlyWinsOverFirst400(t *testing.T) {
 		t.Fatalf("results=%+v err=%v, want the gateway-only 403 verdict", got, err)
 	}
 }
+
+// A 307 into /ai-gateway is reported, never followed: the redirected gateway receives zero requests.
+func TestProbeDoesNotFollowRedirectIntoGateway(t *testing.T) {
+	var gateway atomic.Int32
+	p, srv := probeEnv(t, "gwredirect", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/ai-gateway/") {
+			gateway.Add(1)
+			return
+		}
+		http.Redirect(w, r, "/ai-gateway/anthropic/v1/messages", http.StatusTemporaryRedirect)
+	})
+	rep, err := ProbeOnce(context.Background(), p, CheckOptions{Client: srv.Client()}, ProbeCall{URL: srv.URL + "/serving-endpoints/m", Body: map[string]any{}})
+	if err != nil || rep.HTTP != http.StatusTemporaryRedirect || gateway.Load() != 0 {
+		t.Fatalf("rep=%+v err=%v gateway requests=%d, want the 307 reported and none followed", rep, err, gateway.Load())
+	}
+}

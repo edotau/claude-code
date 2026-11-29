@@ -36,12 +36,20 @@ func BaseURL(host, dialect string) string {
 	return ""
 }
 
-// IsGatewayPath is a path under Unity AI Gateway (/ai-gateway or a system.ai model), never called by the harness.
-func IsGatewayPath(path string) bool {
-	for range 3 { // percent-escapes (even doubled) must not hide the segment
-		low := strings.ToLower(path)
-		if strings.Contains(low, "/ai-gateway") || strings.Contains(low, "system.ai.") {
-			return true
+// IsGatewayPath is a URL or path with a decoded segment `ai-gateway` or a `system.ai.` model, never called by the harness.
+func IsGatewayPath(raw string) bool {
+	path := raw
+	if u, err := url.Parse(raw); err == nil && (u.Host != "" || u.Scheme != "") {
+		path = u.EscapedPath() // a host or query never counts
+	} else {
+		path, _, _ = strings.Cut(path, "?")
+		path, _, _ = strings.Cut(path, "#")
+	}
+	for range 3 { // percent-escapes (even doubled) must not hide a segment
+		for seg := range strings.SplitSeq(strings.ToLower(path), "/") {
+			if seg == "ai-gateway" || strings.HasPrefix(seg, "system.ai.") {
+				return true
+			}
 		}
 		dec, err := url.PathUnescape(path)
 		if err != nil || dec == path {
