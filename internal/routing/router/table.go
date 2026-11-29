@@ -23,6 +23,17 @@ import (
 // Aliases are the routed aliases, strongest first; fable stays Claude Code's own alias.
 var Aliases = providers.RouteAliases
 
+// ReviewFamily is the family reviewer picks compare: Claude for a Claude id or alias, else the model's, else agentName.
+func ReviewFamily(agentName, model string) string {
+	switch {
+	case models.FamilyOf(model) != "" || slices.Contains(Aliases, model):
+		return agentid.Claude
+	case model != "":
+		return models.FamilyName(model)
+	}
+	return agentName
+}
+
 // TableAgents are the table's columns in roster order; ties in a pick's cost score keep this order.
 var TableAgents = providers.RouteAgents
 

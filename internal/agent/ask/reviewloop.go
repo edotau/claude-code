@@ -53,6 +53,7 @@ type ReviewLoopOptions struct {
 	DryRun, Background        bool
 	Simplify                  bool   // the final simplify stage after a clean diff loop
 	Job                       string // internal: the job record a detached loop closes
+	Reserved                  string // internal, bench: the commit sha whose loop slot the post-commit worker reserved
 }
 
 // fixOutcome is the fixer's typed answer for one finding; its schema is generated from it.
@@ -163,8 +164,8 @@ func (o ReviewLoopOptions) check() error {
 		return fmt.Errorf("--rounds is at most %d in review mode: one fix round, then one final review", DefaultReviewLoopRounds)
 	case o.Mode != loopModeReview:
 		return fmt.Errorf("--mode %q: want review or bench", o.Mode)
-	case o.Pkg != "" || len(o.Paths) > 0:
-		return errors.New("--path and --pkg go with --mode bench")
+	case o.Pkg != "" || len(o.Paths) > 0 || o.Reserved != "":
+		return errors.New("--path, --pkg and --reserved go with --mode bench")
 	}
 	_, err := parseScope(o.Uncommitted, o.Base, o.Commit, false)
 	return err
@@ -203,6 +204,9 @@ func runBenchLoop(o ReviewLoopOptions) int {
 	}
 	for _, p := range o.Paths {
 		args = append(args, "--path", p)
+	}
+	if o.Reserved != "" {
+		args = append(args, "--reserved", o.Reserved)
 	}
 	if o.DryRun {
 		fmt.Printf("review loop dry-run: mode bench, %d candidate(s)\nruns: claude-code review bench %s\n",
@@ -281,24 +285,8 @@ func (d *reviewLoop) pickReviewer(ctx context.Context) error {
 		return nil
 	}
 	r, err := ReviewerFor(ctx, d.fixer, fixerModel(ctx, d.fixer))
-	if err == nil && r.SameFamily { // the fixer's own ladder had no other family: take any ready roster agent that is one
-		r = otherFamilyAgent(d.fixer, r)
-	}
 	d.reviewer = r
 	return err
-}
-
-// otherFamilyAgent is the first available roster agent of another family than author's, else fallback unchanged.
-func otherFamilyAgent(author string, fallback Reviewer) Reviewer {
-	for _, n := range agent.RosterNames() {
-		if n == agentid.Pi || reviewFamily(n, "") == reviewFamily(author, "") {
-			continue // pi is a runner with no family of its own
-		}
-		if a, err := agent.Lookup(n); err == nil && a.Available() == nil {
-			return Reviewer{Agent: n}
-		}
-	}
-	return fallback
 }
 
 // fixerModel is the model the fixer's first hop runs, the author of every later change; else this run's author.

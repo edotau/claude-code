@@ -188,7 +188,7 @@ type Reviewer struct {
 	SameFamily   bool
 }
 
-// ReviewerFor is the first ready hop of another family on authorAgent's ladder, else Claude one tier up, flagged.
+// ReviewerFor is the first ready other-family hop or roster agent for authorAgent, else Claude a tier up, flagged.
 func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
 	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: authorAgent, Fallback: route.FallbackAgents, Preview: true})
 	if err != nil {
@@ -198,30 +198,36 @@ func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer
 	for _, d := range ch.Dispatches {
 		hops = append(hops, Reviewer{Agent: d.Agent.Name(), Model: d.Model})
 	}
-	return pickReviewer(authorModel, hops), nil
+	r := pickReviewer(authorModel, hops)
+	if r.SameFamily { // the ladder had no other family: take any ready roster agent that is one
+		r = rosterReviewer(authorAgent, r)
+	}
+	return r, nil
+}
+
+// rosterReviewer is the first available roster agent of another family than author's, else fallback unchanged.
+func rosterReviewer(author string, fallback Reviewer) Reviewer {
+	for _, n := range agent.RosterNames() {
+		if n == agentid.Pi || router.ReviewFamily(n, "") == router.ReviewFamily(author, "") {
+			continue // pi is a runner with no family of its own
+		}
+		if a, err := agent.Lookup(n); err == nil && a.Available() == nil {
+			return Reviewer{Agent: n}
+		}
+	}
+	return fallback
 }
 
 // pickReviewer is ReviewerFor over the ladder's hops in order; router.Aliases runs from the top tier down.
 func pickReviewer(authorModel string, hops []Reviewer) Reviewer {
-	author := reviewFamily("", authorModel)
+	author := router.ReviewFamily("", authorModel)
 	for _, h := range hops {
-		if f := reviewFamily(h.Agent, h.Model); f != "" && f != author {
+		if f := router.ReviewFamily(h.Agent, h.Model); f != "" && f != author {
 			return h
 		}
 	}
 	tier := slices.Index(router.Aliases, models.FamilyOf(authorModel))
 	return Reviewer{Agent: agentid.Claude, Model: router.Aliases[max(tier-1, 0)], SameFamily: author == agentid.Claude}
-}
-
-// reviewFamily is model's family (a Claude id or tier alias is Claude's), else the agent's name for an unnamed model.
-func reviewFamily(agentName, model string) string {
-	switch {
-	case models.FamilyOf(model) != "" || slices.Contains(router.Aliases, model):
-		return agentid.Claude
-	case model != "":
-		return models.FamilyName(model)
-	}
-	return agentName
 }
 
 func reviewAuthorModel() string {

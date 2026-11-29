@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/routing/catalog"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 var modelFamilies = []string{"gpt", "gemini", "grok", "claude", "kimi", "mai"}
@@ -40,11 +41,8 @@ func modelFamily(id string) string {
 	if _, bare, ok := strings.Cut(id, ":"); ok {
 		id = bare
 	}
-	id = catalog.ID(id)
-	for _, family := range modelFamilies {
-		if strings.HasPrefix(id, family+"-") {
-			return family
-		}
+	if family := router.ReviewFamily("", catalog.ID(id)); slices.Contains(modelFamilies, family) {
+		return family
 	}
 	return ""
 }
