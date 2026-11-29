@@ -1,13 +1,16 @@
 package instruction
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -71,9 +74,26 @@ func Stale(root string) (want string, stale bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	want = Markdown(root, rows)
+	want = Markdown(root, trackedOnly(root, rows))
 	have, err := os.ReadFile(IndexFile(root))
 	return want, err != nil || string(have) != want, nil
+}
+
+// trackedOnly drops rule and skill rows git does not track (the owner's own skill dirs): the index is a tracked file.
+func trackedOnly(root string, rows []Row) []Row {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills").Output()
+	if err != nil {
+		return rows // not a checkout: every row stays
+	}
+	tracked := map[string]bool{}
+	for f := range strings.SplitSeq(string(out), "\x00") {
+		tracked[filepath.Join(root, filepath.FromSlash(f))] = true
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
+		return (r.Kind == KindSkill || r.Kind == KindRule) && !tracked[r.File]
+	})
 }
 
 func IndexFile(root string) string { return filepath.Join(root, "docs", "INDEX.md") }
