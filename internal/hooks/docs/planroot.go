@@ -14,8 +14,11 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// sweepMinAge is how long a root draft sits untouched before the Stop sweep files it; a live session edits sooner.
-var sweepMinAge = time.Hour
+// Quiet time before the Stop sweep files a root draft: an hour, or ten minutes once a .dest record shows it mirrored.
+var (
+	sweepMinAge      = time.Hour
+	sweepRecordedAge = 10 * time.Minute
+)
 
 // SweepRoot files every stale undated *.md left at the plans root into its dated home and deletes the draft.
 func SweepRoot(in *core.Input) {
@@ -30,47 +33,54 @@ func SweepRoot(in *core.Input) {
 		}
 		fi, err := e.Info()
 		content, rerr := os.ReadFile(p)
-		if err != nil || rerr != nil || time.Since(fi.ModTime()) < sweepMinAge {
+		age := sweepMinAge
+		if _, recorded := plans.ReadRecordedDest(e.Name()); recorded {
+			age = sweepRecordedAge
+		}
+		if err != nil || rerr != nil || time.Since(fi.ModTime()) < age {
 			continue
 		}
-		if err := fileRootDraft(in, p, content, os.Stderr); err != nil {
+		if _, err := fileRootDraft(in, p, content, os.Stderr); err != nil {
 			fmt.Fprintf(os.Stderr, "plan-sweep: %v\n", err)
 		}
 	}
 }
 
-// fileRootDraft moves a root draft to its dated home (the recorded dest, else a fresh one) and deletes the draft.
-func fileRootDraft(in *core.Input, path string, content []byte, stderr io.Writer) error {
-	return paths.WithFileLockWithin(filepath.Join(paths.StateDir(), "plan-mirror"), hookLockWait, func() error {
-		return moveRootDraft(in, path, content, stderr)
+// fileRootDraft moves a root draft to its dated home and deletes it; the note tells the model where the plan lives.
+func fileRootDraft(in *core.Input, path string, content []byte, stderr io.Writer) (note string, err error) {
+	err = paths.WithFileLockWithin(filepath.Join(paths.StateDir(), "plan-mirror"), hookLockWait, func() error {
+		var e error
+		note, e = moveRootDraft(in, path, content, stderr)
+		return e
 	})
+	return note, err
 }
 
-func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer) error {
+func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer) (string, error) {
 	base := filepath.Base(path)
 	template := len(missingTemplate(string(content))) == 0
 	title := draftTitle(base, content)
 	dest, err := fileTarget(in, path, content, template, title, stderr)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if cur, err := os.ReadFile(path); err == nil && !bytes.Equal(cur, content) {
 		fmt.Fprintf(stderr, "plan-mirror: %s changed while filing; keeping it\n", path)
-		return nil
+		return "", nil
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
+		return "", err
 	}
 	dropRecord(plans.DestRecordPath(base), stderr)
+	note := "plan filed at " + dest + "; " + path + " was removed, so edit " + dest
 	if dest == "" {
-		fmt.Fprintf(stderr, "plan-mirror: %s is already filed; the draft was removed\n", path)
-		return nil
+		note = path + " was already filed in its dated plan home and removed"
 	}
-	fmt.Fprintf(stderr, "plan-mirror: moved %s to %s; the draft was removed\n", path, dest)
-	if template {
+	fmt.Fprintf(stderr, "plan-mirror: %s\n", note)
+	if template && dest != "" {
 		archiveStrayCopies(in, title, dest, stderr)
 	}
-	return nil
+	return note, nil
 }
 
 // fileTarget writes the draft to its dated file and returns it; "" means nothing needed writing.

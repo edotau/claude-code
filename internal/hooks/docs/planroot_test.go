@@ -120,3 +120,46 @@ func TestWriteToWrongPlansFolderIsRewrittenToHome(t *testing.T) {
 		t.Fatalf("dest = %q, want %q", dest, want)
 	}
 }
+
+func TestBashWriteToWrongPlansFolderIsRewritten(t *testing.T) {
+	cfg := rootEnv(t)
+	wrong := filepath.Join(cfg, "plans", "elsewhere", "2026-11-29-new-thing.md")
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
+		"tool_input": map[string]string{"command": "cat > " + wrong + " <<'EOF'\nbody\nEOF"}})
+	res, ok := strayBash(core.ParseInput(bytes.NewReader(b)))
+	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")
+	cmd, _ := res.UpdatedInput["command"].(string)
+	if !ok || !strings.HasPrefix(cmd, "cat > "+want+" ") || !strings.Contains(res.Context, want) {
+		t.Fatalf("strayBash = %+v, ok=%v, want the command rewritten to %s", res, ok, want)
+	}
+}
+
+func TestSweepResyncsRecordedDraftIntoItsDestWithoutSecondCopy(t *testing.T) {
+	cfg := rootEnv(t)
+	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", planTemplate)
+	mirrorRun(t, "plan-mode mirror", "Write", cfg, draft) // no mode: records the dest and keeps the draft
+	edited := strings.Replace(planTemplate, "why\n", "edited after the mirror\n", 1)
+	writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", edited)
+	past := time.Now().Add(-2 * sweepRecordedAge)
+	if err := os.Chtimes(draft, past, past); err != nil {
+		t.Fatal(err)
+	}
+	SweepRoot(core.ParseInput(strings.NewReader(`{"hook_event_name":"Stop","cwd":"` + cfg + `"}`)))
+	wantMirrorFile(t, filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md"), edited, "re-synced plan")
+	if n := countPlanFiles(t, plans.Home(cfg)); n != 1 {
+		t.Fatalf("home holds %d files, want 1", n)
+	}
+	wantRootEmpty(t, cfg)
+}
+
+func TestMirrorResultTellsTheModelWhereThePlanMoved(t *testing.T) {
+	cfg := rootEnv(t)
+	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "wobbly-words.md", planTemplate)
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Write", "cwd": cfg,
+		"permission_mode": "default", "tool_input": map[string]string{"file_path": draft}})
+	res := MirrorResult(core.ParseInput(bytes.NewReader(b)))
+	want := filepath.Join(plans.Home(cfg), dateStamp()+"-widget-refactor.md")
+	if !strings.Contains(res.Context, "plan filed at "+want) || !strings.Contains(res.Context, "edit "+want) {
+		t.Fatalf("context = %q", res.Context)
+	}
+}

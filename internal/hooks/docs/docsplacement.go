@@ -42,6 +42,9 @@ func Placement(in *core.Input) core.Result {
 	if res, ok := storeNameRedirect(in); ok {
 		return res
 	}
+	if res, ok := strayBash(in); ok {
+		return res
+	}
 	dest, err := planDest(in)
 	var placed core.Result
 	if dest == "" { // a dated plan dest is rewritten (or blocked) below, never placement-denied

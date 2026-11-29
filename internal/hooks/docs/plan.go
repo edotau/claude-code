@@ -393,7 +393,8 @@ func rewritePlanPath(in *core.Input, dest string) core.Result {
 		return core.Result{}
 	}
 	updated["file_path"] = dest
-	return core.Result{UpdatedInput: updated, SystemMessage: assets.HookPlanPathMoved(from, dest)}
+	msg := assets.HookPlanPathMoved(from, dest)
+	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
 }
 
 // planDest is the dated plans-home path for a first Write of a plan-named markdown at a repo root or docs/.
@@ -442,6 +443,37 @@ func strayFolderDest(in *core.Input, abs string) (dest string, ok bool, err erro
 	}
 	dest, err = freeDated(filepath.Join(home, stem))
 	return dest, err == nil, err
+}
+
+// strayBash rewrites a command creating a plan under another plans/<x>/ to the dated path, else blocks with it.
+func strayBash(in *core.Input) (core.Result, bool) {
+	if in.CanonicalTool() != "Bash" {
+		return core.Result{}, false
+	}
+	cmd := in.ToolCommand()
+	for _, abs := range core.WrittenPathsPrecise(cmd, in.CWD) {
+		if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
+			continue
+		}
+		if dest, ok, err := strayFolderDest(in, abs); ok && err == nil {
+			return rewriteBashPath(in, cmd, abs, dest), true
+		}
+	}
+	return core.Result{}, false
+}
+
+func rewriteBashPath(in *core.Input, cmd, abs, dest string) core.Result {
+	spelled := abs
+	if h, err := os.UserHomeDir(); err == nil && strings.HasPrefix(abs, h+string(filepath.Separator)) && !strings.Contains(cmd, abs) {
+		spelled = "~" + abs[len(h):]
+	}
+	updated := in.CloneToolInput()
+	if in.Agent() != core.AgentClaude || !strings.Contains(cmd, spelled) || updated == nil {
+		return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
+	}
+	updated["command"] = strings.ReplaceAll(cmd, spelled, dest)
+	msg := assets.HookPlanPathMoved(abs, dest)
+	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
 }
 
 // freeDated is the first absent datedNames candidate; a stat failure is returned.
@@ -565,18 +597,33 @@ var hookLockWait = time.Second
 
 // Mirror (PostToolUse Write|Edit) copies each undated-draft write to its dated file; the first dest is recorded.
 func Mirror(in *core.Input, stderr io.Writer) int {
+	_, code := mirror(in, stderr)
+	return code
+}
+
+// MirrorResult is Mirror as a hook Result: a moved draft's new path reaches the model as additionalContext.
+func MirrorResult(in *core.Input) core.Result {
+	var b bytes.Buffer
+	note, code := mirror(in, &b)
+	res := core.ExitResult(code, b.String())
+	res.Context = note
+	return res
+}
+
+func mirror(in *core.Input, stderr io.Writer) (note string, code int) {
 	if p := paths.AnchorPath(in.Nested("tool_input", "file_path"), in.CWD); isMarkdownPath(p) && paths.InsideDir(p, plansRoot()) {
 		plans.RecordBorn(p) // a dated plan written by the tool itself; drafts get theirs in writePlan
 	}
 	path, content, ok := mirrorSource(in)
 	if !ok {
-		return core.ExitProceed
+		return note, core.ExitProceed
 	}
 	if in.PermissionMode != "" && in.PermissionMode != "plan" { // plan mode keeps editing the draft until approval
-		if err := fileRootDraft(in, path, content, stderr); err != nil {
+		var err error
+		if note, err = fileRootDraft(in, path, content, stderr); err != nil {
 			fmt.Fprintf(stderr, "plan-mirror: %v\n", err)
 		}
-		return core.ExitProceed
+		return note, core.ExitProceed
 	}
 	err := paths.WithFileLockWithin(filepath.Join(paths.StateDir(), "plan-mirror"), hookLockWait, func() error {
 		return writeMirroredDraft(in, path, content)
@@ -584,7 +631,7 @@ func Mirror(in *core.Input, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "plan-mirror: %v\n", err)
 	}
-	return core.ExitProceed
+	return note, core.ExitProceed
 }
 
 func writeMirroredDraft(in *core.Input, path string, content []byte) error {

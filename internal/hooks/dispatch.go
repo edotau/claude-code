@@ -63,7 +63,7 @@ func viaStderr(f func(*core.Input, io.Writer) int) core.Runner {
 
 var (
 	planSave   = viaStderr(docs.Save)
-	planMirror = viaStderr(docs.Mirror)
+	planMirror = docs.MirrorResult
 )
 
 // docsPlan is the docs-plan module: save on ExitPlanMode, tick or bench on Bash, the watchdog at Stop, else mirror.
