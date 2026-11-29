@@ -78,15 +78,7 @@ func memorySubPage(sub string) helptext.Page {
 			m = [2]string{s.args, s.about}
 		}
 	}
-	return helptext.Page{Usage: memorySynopsis(sub, m[0]), About: m[1]}
-}
-
-// memorySynopsis is `claude-code memory <sub> [flags] <args>`, the usage line of sub's page and its errors.
-func memorySynopsis(sub, args string) string {
-	if strings.HasPrefix(args, "<id> --to") || strings.HasPrefix(args, "<old-id> --with") {
-		return "claude-code memory " + sub + " " + args + " [flags]"
-	}
-	return strings.TrimSpace("claude-code memory " + sub + " [flags] " + args)
+	return helptext.Page{Usage: strings.TrimSpace("claude-code memory " + sub + " [flags] " + m[0]), About: m[1]}
 }
 
 // memoryFlagSet builds the per-subcommand flag.FlagSet shared by every handler below.
@@ -404,7 +396,11 @@ func cmdMemorySearch(args []string) int {
 		return helptext.FailUsage("memory search: %s", msg)
 	}
 	if *explain {
-		return memorySearchExplain(q.terms, q.json())
+		if q.json() {
+			return helptext.FailUsage("memory search: --explain and --format json cannot be combined")
+		}
+		memory.RecallExplain(os.Stdout, q.terms)
+		return 0
 	}
 	if helptext.Explicit(q.fs, "open") {
 		return memorySearchOpen(q, *open)
@@ -836,15 +832,6 @@ func memoryFeedbackPromote(verb, tail, about string, args []string) int {
 		return helptext.Fail("memory feedback promote: %v", err)
 	}
 	fmt.Print(out)
-	return 0
-}
-
-// memorySearchExplain prints the hook's recall selection; --explain refuses --format json.
-func memorySearchExplain(query string, json bool) int {
-	if json {
-		return helptext.FailUsage("memory search: --explain and --format json cannot be combined")
-	}
-	memory.RecallExplain(os.Stdout, query)
 	return 0
 }
 

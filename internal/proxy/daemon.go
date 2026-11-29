@@ -172,9 +172,6 @@ func ensure(ctx context.Context, port int) (string, error) {
 		}
 		reportDeadDaemon()
 		if err := spawnDaemon(port); err != nil {
-			if errors.Is(err, ErrTestBinary) {
-				return err
-			}
 			return err
 		}
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {

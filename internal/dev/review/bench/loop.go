@@ -414,16 +414,12 @@ func cmpItems(a, b Item, pkgFix map[string]float64) int {
 		return c
 	}
 	if wa, wb := a.Kind == "weak", b.Kind == "weak"; wa != wb {
-		return cmp.Compare(btoi(wb), btoi(wa))
-	}
-	return strings.Compare(a.Pkg+a.What, b.Pkg+b.What)
-}
-
-func btoi(b bool) int {
-	if b {
+		if wa {
+			return -1
+		}
 		return 1
 	}
-	return 0
+	return strings.Compare(a.Pkg+a.What, b.Pkg+b.What)
 }
 
 // rank drops closed items, merges duplicates, and orders by score; a weak item ranks just above its package's fix.

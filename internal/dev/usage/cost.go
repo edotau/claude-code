@@ -138,17 +138,15 @@ func compareCostRows(a, b costRow) int {
 	return strings.Compare(a.Model, b.Model)
 }
 
-// printCostSection prints the estimate table, each profile's models then its total line, and a caption.
+// printCostSection prints sorted estimateCost rows with each profile's total line and a caption.
 func printCostSection(out io.Writer, rows []costRow, scope string) {
 	if len(rows) == 0 {
 		return
 	}
-	sub := slices.Clone(rows)
-	slices.SortStableFunc(sub, compareCostRows)
 	fmt.Fprintf(out, "\nCOST, %s (%s)\n", scope, costEst)
-	head, body := costTable(sub)
+	head, body := costTable(rows)
 	fmt.Fprint(out, table.Render(head, []int{14, 28}, body, costWidth))
-	fmt.Fprintln(out, costCaption(sub))
+	fmt.Fprintln(out, costCaption(rows))
 }
 
 // Budget is one workspace budget's current spend, read by the caller so usage never imports databricks.

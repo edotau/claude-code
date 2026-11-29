@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,13 +76,8 @@ func isShellAfterExit(c paneCapture) bool {
 
 // lastNonEmptyLine returns the last line of s with any content, or "" if s is blank.
 func lastNonEmptyLine(s string) string {
-	lines := strings.Split(s, "\n")
-	for _, line := range slices.Backward(lines) {
-		if t := strings.TrimSpace(line); t != "" {
-			return t
-		}
-	}
-	return ""
+	s = strings.TrimSpace(s)
+	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
 }
 
 // normalizePane strips ANSI and animation noise so unchanged content fingerprints the same across samples.

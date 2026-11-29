@@ -42,9 +42,6 @@ func Out(in *core.Input) core.Result {
 			updated[key] = string(b) // only a string that held a value changes; other keys, types and absence stay
 		}
 	}
-	if updated == nil {
-		return core.Result{Stderr: note, SystemMessage: msg}
-	}
 	return core.Result{UpdatedToolOutput: updated, Stderr: note, SystemMessage: msg}
 }
 

@@ -70,11 +70,11 @@ type Loaded struct {
 }
 
 type manifest struct {
-	Name, Version  string
-	Bin            json.RawMessage
-	Scripts        map[string]json.RawMessage
-	Pi             map[string]json.RawMessage
-	HasPi, HasDeps bool
+	Name, Version string
+	Bin           json.RawMessage
+	Scripts       map[string]json.RawMessage
+	Pi            map[string]json.RawMessage
+	HasDeps       bool
 }
 
 // readManifest decodes package.json by exact key as Node does; Go's struct decoding would fold "PI" into "pi".
@@ -102,7 +102,6 @@ func readManifest(dir string) (manifest, error) {
 	if !bytes.HasPrefix(bytes.TrimSpace(pi), []byte("{")) || json.Unmarshal(pi, &m.Pi) != nil {
 		return manifest{}, fmt.Errorf("package review: %s: pi must be an object", dir)
 	}
-	m.HasPi = true
 	return m, nil
 }
 
