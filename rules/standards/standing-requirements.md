@@ -69,8 +69,9 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
   Seek what more can safely be allowed; tightening needs the owner's explicit request (R13).
-- **R28 Review loop:** `claude-code review loop` (default 1 round, other model family) on each lane's diff after
-  vet/lint, before it lands (R23); land bar in `quality.md` → Completion. Enforced by the round ledger.
+- **R28 Review loop:** `claude-code review loop` (one fix round, one final review, other model family; techdebt only
+  through triage) on each lane's diff after vet/lint, before it lands (R23); land bar in `quality.md` → Completion.
+  Enforced by the round ledger.
 - **R29 Broken tests:** `quality.md` → Completion.
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies
   (`agent.md` → Dispatch behavior). It blocks deny matches and AI attribution (`hooks.md`), keeps CLAUDE.md writes

@@ -68,7 +68,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
-| 7. Lane gate | In each lane: build, vet, lint, `Skill(simplify)` + ledgered review loop (`rules/standards/quality.md` → Completion) on the lane's diff | Simplified, review-clean lane | Every finding fixed in the lane or contested with a cite |
+| 7. Lane gate | In each lane: build, vet, lint, `Skill(simplify)` + ledgered review loop (`rules/standards/quality.md` → Completion) on the lane's diff | Simplified, review-clean lane | One fix round and a final ledger review; every in-diff finding fixed in the lane or contested with a cite, techdebt only through triage (`quality.md` → Completion) |
 | 8. Land | `claude-code worktree land <lane>` | Lane commits on the working-branch head | Lane gate and ledger clean; no leaf still running in the lane |
 | 9. Head test | Main session: tests run once over everything landed (changed + importing packages) at the head | Tested head | Green; a failure is fixed in new commits, never reverted |
 | 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |

@@ -249,14 +249,14 @@ func (st *reviewFile) resolve(root, id, kind, cite string) error {
 		return fmt.Errorf("review: %q is settled (%s); a settled finding is never re-opened", id, f.Resolution)
 	}
 	switch kind {
-	case "fix", "escalate":
+	case "fix", "escalate", resTechdebt:
 	case "contest":
 		if err := checkCite(root, cite); err != nil {
 			return err
 		}
 		f.Cite = cite
 	default:
-		return fmt.Errorf("review: resolution %q is not fix, contest or escalate", kind)
+		return fmt.Errorf("review: resolution %q is not fix, contest, escalate or techdebt", kind)
 	}
 	f.Resolution = kind
 	if kind != "fix" {
@@ -335,7 +335,9 @@ func (st *reviewFile) churn(n int) (findingID, fixID string, ok bool) {
 	return "", "", false
 }
 
-func settledRes(f roundFinding) bool { return f.Resolution == "contest" || f.Resolution == "escalate" }
+func settledRes(f roundFinding) bool {
+	return f.Resolution == "contest" || f.Resolution == "escalate" || f.Resolution == resTechdebt
+}
 
 func serious(f roundFinding) bool { return f.Severity == "CRITICAL" || f.Severity == "HIGH" }
 
@@ -424,10 +426,7 @@ func settledBlock(settled []roundFinding) string {
 	var b strings.Builder
 	b.WriteString("\n\n" + settledHead + "\n")
 	for _, f := range settled {
-		how := "escalated"
-		if f.Resolution == "contest" {
-			how = "contest: " + f.Cite
-		}
+		how := cmp.Or(map[string]string{"escalate": "escalated", resTechdebt: "filed as techdebt"}[f.Resolution], "contest: "+f.Cite)
 		fmt.Fprintf(&b, "%s:%d %s %s (%s)\n", f.File, f.Line, f.Severity, oneLine(f.Claim), how)
 	}
 	return b.String()
@@ -828,6 +827,8 @@ func resolveFlags(kind, cite, span string) error {
 		return errors.New("review: contest needs --cite path:line")
 	case kind != "contest" && cite != "":
 		return errors.New("review: --cite goes with contest")
+	case kind == resTechdebt:
+		return errors.New("review: techdebt is filed by `review loop` only")
 	case kind != "fix" && span != "":
 		return errors.New("review: --span goes with fix")
 	}

@@ -29,8 +29,8 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// DefaultReviewLoopRounds is `review loop --rounds` unset: the owner's one round (review, then one fix pass).
-const DefaultReviewLoopRounds = 1
+// DefaultReviewLoopRounds is `review loop --rounds` unset and its review-mode cap: review, one fix, one final review.
+const DefaultReviewLoopRounds = 2
 
 const (
 	loopModeReview     = "review"
@@ -159,6 +159,8 @@ func (o ReviewLoopOptions) check() error {
 		return errors.New("--rounds needs at least 1")
 	case o.Mode == loopModeBench:
 		return o.checkBench()
+	case o.Rounds > DefaultReviewLoopRounds:
+		return fmt.Errorf("--rounds is at most %d in review mode: one fix round, then one final review", DefaultReviewLoopRounds)
 	case o.Mode != loopModeReview:
 		return fmt.Errorf("--mode %q: want review or bench", o.Mode)
 	case o.Pkg != "" || len(o.Paths) > 0:
@@ -425,10 +427,11 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	}
 	st, usage, err := recordDiffRound(name, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
-	if err == nil {
-		d.st = st
+	if err != nil {
+		return err
 	}
-	return err
+	d.st = st
+	return d.settleTechdebt(diff)
 }
 
 // addTokens counts a reviewer's usage into the round's stat and the detached job's record.
