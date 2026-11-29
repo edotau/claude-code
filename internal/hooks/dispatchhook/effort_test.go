@@ -1018,3 +1018,28 @@ func askLineOf(t *testing.T, prompt string) string {
 	t.Fatalf("no ask line in %q", prompt)
 	return ""
 }
+
+// A marker prompt whose brief file is gone or another session's is denied, never wrapped again as a fresh brief.
+func TestRelayMarkerPromptWithoutOwnBriefDenied(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	own, err := agentpkg.WriteBrief(agentpkg.SessionBriefName("codex", "sess-1"), "the real brief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, _ := assets.RelayPrompt("codex", own, "", nil, "", nil)
+	doc := func(session string) string {
+		raw, _ := json.Marshal(map[string]any{"session_id": session, "tool_name": "Agent", "tool_input": map[string]any{
+			"subagent_type": "codex", "model": "haiku", "description": "haiku: review", "prompt": wrapper}})
+		return string(raw)
+	}
+	if res := effortResult(doc("sess-2")); res.Decision != core.Block || !strings.Contains(res.Reason, "resend the original brief") {
+		t.Errorf("foreign-session brief: %+v, want a deny", res)
+	}
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	if res := effortResult(doc("sess-1")); res.Decision != core.Block || !strings.Contains(res.Reason, "resend the original brief") {
+		t.Errorf("missing brief file: %+v, want a deny", res)
+	}
+}

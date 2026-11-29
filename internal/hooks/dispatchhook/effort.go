@@ -198,6 +198,9 @@ func (e *effortPlan) relayPrompt(promptField, session string) string {
 		return ""
 	}
 	path, brief, ok := relayBriefFile(prompt, session)
+	if !ok && strings.HasPrefix(prompt, assets.RelayPromptMarker) {
+		return "dispatch-effort: this relay prompt's brief file is missing or another session's; resend the original brief"
+	}
 	if !ok {
 		brief = prompt
 	}
