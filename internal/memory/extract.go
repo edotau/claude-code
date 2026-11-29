@@ -132,11 +132,7 @@ func checkExtractLoss(sources map[string][]byte, ans extractRewriteAnswer, live 
 			entries[source] += "\n" + entry.Text
 		}
 	}
-	paths := make([]string, 0, len(sources))
-	for source := range sources {
-		paths = append(paths, source)
-	}
-	slices.Sort(paths)
+	paths := slices.Sorted(maps.Keys(sources))
 	for _, source := range paths {
 		purged := slices.Contains(ans.Purge, source)
 		body := string(sources[source])
@@ -706,11 +702,7 @@ func extractApplyRollback(written map[string]appliedWrite, cause error) error {
 }
 
 func extractWriteChanges(root *os.Root, changes, before map[string][]byte, written map[string]appliedWrite) error {
-	rels := make([]string, 0, len(changes))
-	for rel := range changes {
-		rels = append(rels, rel)
-	}
-	slices.Sort(rels)
+	rels := slices.Sorted(maps.Keys(changes))
 	for _, rel := range rels {
 		if err := extractWriteOne(root, rel, changes[rel], before, written); err != nil {
 			return err

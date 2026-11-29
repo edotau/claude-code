@@ -218,11 +218,8 @@ func reportUnchanged(path string, next []byte, existed bool, o RenderOptions, ou
 				return err
 			}
 		}
-		fmt.Fprintf(out, "%s: %s unchanged\n", label, path)
-		return nil
-	}
-	// Seed a missing baseline from an unchanged file, or later hand edits go undetected.
-	if _, err := os.Stat(baselinePath(label, path)); os.IsNotExist(err) && existed {
+	} else if _, err := os.Stat(baselinePath(label, path)); os.IsNotExist(err) && existed {
+		// Seed a missing baseline from an unchanged file, or later hand edits go undetected.
 		if err := o.queue(stagedWrite{write: func() error { return seedBaseline(label, path, next, out) }}); err != nil {
 			return err
 		}

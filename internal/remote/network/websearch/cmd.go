@@ -3,7 +3,6 @@ package websearch
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -46,25 +45,16 @@ func Cmd(args []string) int {
 		}
 		return extractURLs(context.Background(), *extract, lib.Extract)
 	}
-	if err := joinPositionalQuery(fs, query); err != nil {
-		return helptext.FailUsage("network websearch: %v", err)
+	if fs.NArg() > 0 {
+		if *query != "" {
+			return helptext.FailUsage("network websearch: give the query either positionally or via --query, not both")
+		}
+		*query = strings.Join(fs.Args(), " ")
 	}
 	if *query != "" {
 		return oneShot(context.Background(), *query, *maxResults, lib.SearchText, os.Stdout)
 	}
 	return run(context.Background())
-}
-
-// joinPositionalQuery folds positional args into *query; giving both forms is an error.
-func joinPositionalQuery(fs *flag.FlagSet, query *string) error {
-	if fs.NArg() == 0 {
-		return nil
-	}
-	if *query != "" {
-		return errors.New("give the query either positionally or via --query, not both")
-	}
-	*query = strings.Join(fs.Args(), " ")
-	return nil
 }
 
 // run wires stdin/stdout to a default (Tavily-backed) server. Entry point for the CLI command.

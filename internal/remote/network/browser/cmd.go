@@ -59,7 +59,13 @@ func Cmd(args []string) int {
 		registerDeviceHosts()
 		return openTarget(*open)
 	}
-	return networkBrowserListOrSetup(fs, *setup, *name, *dryRun, *format)
+	if *setup {
+		return networkBrowserSetup(*name, *dryRun, *format)
+	}
+	if bad := setupFlagsSet(fs); bad != "" {
+		return helptext.FailUsage("network browser: --%s belongs to --setup", bad)
+	}
+	return networkBrowserList(*format)
 }
 
 // openTarget opens an http(s) URL or an existing file and nothing else; target reaches the opener as one argument.
@@ -81,16 +87,6 @@ func openTarget(target string) int {
 func regularFile(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular()
-}
-
-func networkBrowserListOrSetup(fs *flag.FlagSet, setup bool, name string, dryRun bool, format string) int {
-	if setup {
-		return networkBrowserSetup(name, dryRun, format)
-	}
-	if bad := setupFlagsSet(fs); bad != "" {
-		return helptext.FailUsage("network browser: --%s belongs to --setup", bad)
-	}
-	return networkBrowserList(format)
 }
 
 // setupFlagsSet names the last setup-only flag given, "" when none.

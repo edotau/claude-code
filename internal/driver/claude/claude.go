@@ -194,8 +194,11 @@ func launchTarget(ctx context.Context, req agent.RunOptions) providers.Target {
 
 // claudeCmd renders the settings onto args, resolves the launch plan and returns the unstarted child (--env last).
 func claudeCmd(ctx context.Context, req agent.RunOptions, args []string, prompt string) (*exec.Cmd, *retry.TailBuffer, agent.ClaudeLaunch, error) {
-	if err := refuseClaudeCmd(req); err != nil {
+	if err := refuseCapabilities(req); err != nil {
 		return nil, nil, agent.ClaudeLaunch{}, err
+	}
+	if req.Launcher == nil {
+		return nil, nil, agent.ClaudeLaunch{}, errors.New("claude: no launcher (caller must set RunOptions.Launcher)")
 	}
 	origArgs := args
 	p := agent.CLIPrep{Argv: args}
@@ -260,17 +263,6 @@ func childBase(argv, env []string) string {
 		}
 	}
 	return base
-}
-
-// refuseClaudeCmd is claudeCmd's refusal before any resolution: an unsupported capability or no launcher.
-func refuseClaudeCmd(req agent.RunOptions) error {
-	if err := refuseCapabilities(req); err != nil {
-		return err
-	}
-	if req.Launcher == nil {
-		return errors.New("claude: no launcher (caller must set RunOptions.Launcher)")
-	}
-	return nil
 }
 
 // claudeChild is the unstarted child for the resolved launch, its --env applied last.

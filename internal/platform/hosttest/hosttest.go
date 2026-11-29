@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -104,12 +105,7 @@ func setHostEnv(path, home string) {
 }
 
 func scrubbed(name string) bool {
-	for _, p := range scrubPrefixes {
-		if strings.HasPrefix(name, p) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(scrubPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 // keepGo pins the Go toolchain locations while HOME still points at the real home, so nested `go` calls keep caches.

@@ -676,9 +676,6 @@ func decodeState(raw []byte) (State, error) {
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&s); err != nil {
 		return State{}, err
 	}
-	if s == nil {
-		s = State{}
-	}
 	return s, nil
 }
 

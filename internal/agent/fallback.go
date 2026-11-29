@@ -50,7 +50,7 @@ func runWithFallback(ctx context.Context, c Chain, req RunOptions, sink wire.Sin
 	if c.Dispatches[0].fallsBack(c.Want) { // a skip already moved the chain off the requested step
 		s.noteSkips(notify)
 	}
-	if len(c.Dispatches) > 1 && editing(req) { // successor's `git log <start>..HEAD` needs the pre-dispatch HEAD
+	if len(c.Dispatches) > 1 && req.Tools { // successor's `git log <start>..HEAD` needs the pre-dispatch HEAD
 		s.startHead = gitHead(ctx, req.WorkDir)
 	}
 	if err := s.walk(ctx, c, sink, notify); err != nil {
@@ -528,8 +528,6 @@ var gitHead = func(ctx context.Context, dir string) string {
 	return head
 }
 
-func editing(req RunOptions) bool { return req.Tools }
-
 // midRunPrompt hands the next hop the task, the cut-off hop's partial answer as data, and a reconcile-first note.
 func midRunPrompt(who, partial, startHead string, edit bool, prompt string) string {
 	reconcile := ""
@@ -591,7 +589,7 @@ type fallbackState struct {
 
 // nextPrompt prefixes the cut-off note after a mid-run cut; read-only with no partial answer keeps the bare task.
 func (s *fallbackState) nextPrompt(midRun bool) string {
-	edit := editing(s.req)
+	edit := s.req.Tools
 	if !midRun || (!edit && s.res.Answer == "") {
 		return s.task
 	}

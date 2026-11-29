@@ -115,8 +115,10 @@ func cmdAgentsStatus(args []string) int {
 	switch {
 	case *agentName != "":
 		return statusAgent(*agentName, pos, *all, *format)
+	case len(pos) == 0 && *format != helptext.JSON:
+		return ask.DispatchLog("agents status", *format)
 	case len(pos) == 0:
-		return agentsDispatchLog(*format)
+		return helptext.WriteJSONOrFail("agents status", agent.RecentRecords(20))
 	}
 	return statusOne(pos[0], *format)
 }
@@ -181,13 +183,6 @@ func contractTermLines(c contract.Contract) []string {
 		lines = append(lines, strings.TrimRight(fmt.Sprintf("  term %s %s by %s %s", t, verdict, by, ev), " "))
 	}
 	return lines
-}
-
-func agentsDispatchLog(format string) int {
-	if format != helptext.JSON {
-		return ask.DispatchLog("agents status", format)
-	}
-	return helptext.WriteJSONOrFail("agents status", agent.RecentRecords(20))
 }
 
 // resultFlags are the `agents result` flags.

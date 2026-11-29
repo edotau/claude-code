@@ -185,7 +185,6 @@ const leafTail = 256 << 10
 type claimView struct {
 	ctx    context.Context
 	in     *core.Input
-	cmd    string // the Bash command, a worktree-commit call written as its git commit
 	claims map[string][]worktree.ClaimHit
 	clean  func() map[string]int64
 	scopes map[string][]string
@@ -281,11 +280,11 @@ func ClaimCheck(in *core.Input) core.Result {
 // checkRest is the claim and notice check that follows the lanes verdict.
 func checkRest(ctx context.Context, in *core.Input, cmd string, edits []string, git bool) core.Result {
 	if !isBash(in) {
-		return claimResult(ctx, in, cmd, edits)
+		return claimResult(ctx, in, edits)
 	}
 	res := core.Result{}
 	if len(edits) > 0 {
-		res = claimResult(ctx, in, cmd, edits)
+		res = claimResult(ctx, in, edits)
 	}
 	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in.SessionID)) {
 		return res
@@ -527,14 +526,14 @@ func applyDry(flags []string) bool {
 }
 
 // claimResult runs the edit check on each edited path against the live claims.
-func claimResult(ctx context.Context, in *core.Input, cmd string, edits []string) core.Result {
+func claimResult(ctx context.Context, in *core.Input, edits []string) core.Result {
 	if len(edits) == 0 {
 		return core.Result{}
 	}
 	claims, err := liveClaims(in) // on error, the claims from the readable files still come back
 	res := core.Result{}
 	if slices.ContainsFunc(edits, func(p string) bool { return len(claims[p]) > 0 }) {
-		v := claimView{ctx: ctx, in: in, cmd: cmd, claims: claims, status: map[string]dirtyState{},
+		v := claimView{ctx: ctx, in: in, claims: claims, status: map[string]dirtyState{},
 			clean: sync.OnceValue(func() map[string]int64 { return cleanMarks(in.SessionID) })}
 		v.scopePaths(edits)
 		for _, p := range edits {

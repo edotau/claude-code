@@ -159,16 +159,14 @@ func transcriptSelected(path string, targets []string) bool {
 
 func scanTranscriptStore(s transcriptStore, counter *secretredact.Counter, fix bool, targets []string, cutoff time.Time, slots chan struct{}) transcriptCounts {
 	c := transcriptCounts{skipped: map[string]int{}}
-	var wg sync.WaitGroup
-	results := make(chan transcriptCounts)
-	total := collectTranscriptCounts(results)
 	root, err := filepath.Abs(s.root)
 	if err != nil {
-		close(results)
-		mergeTranscriptCounts(&c, <-total)
 		transcriptFailure(&c, err)
 		return c
 	}
+	var wg sync.WaitGroup
+	results := make(chan transcriptCounts)
+	total := collectTranscriptCounts(results)
 	root = resolvedPath(root) // a link leading to the store is the owner's layout; the walk and the fix stay below it
 	s.root = root
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {

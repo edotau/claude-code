@@ -357,21 +357,11 @@ func pickPlans(dir, worktree, plan string, drafts []string, commits []Commit, w 
 		return []string{plan}, nil, false, nil
 	}
 	targets, allow := tickTargets(dir, worktree, drafts, commits)
-	var tied []string
 	if len(targets) > 0 {
-		return targets, allow, false, printTie(w, tied)
+		return targets, allow, false, nil
 	}
 	_, err := fmt.Fprintln(w, "plans: no plan owns these files; nothing to tick")
 	return nil, nil, true, err
-}
-
-// printTie prints TieNote when plans tied.
-func printTie(w io.Writer, tied []string) error {
-	if n := TieNote(tied); n != "" {
-		_, err := fmt.Fprintln(w, n)
-		return err
-	}
-	return nil
 }
 
 // PlanTick is what one commit ticked, noted and covered without naming in one plan.

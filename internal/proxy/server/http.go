@@ -42,8 +42,14 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 	sse := strings.Contains(resp.Header.Get("Content-Type"), "event-stream")
 	for {
 		n, err := resp.Body.Read(buf[:])
-		if n > 0 && !forward(w, flush, buf[:n], sse, &watch) {
-			return
+		if n > 0 {
+			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				return
+			}
+			flush()
+			if sse {
+				watch.see(buf[:n])
+			}
 		}
 		if err == nil {
 			continue
@@ -53,18 +59,6 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 		}
 		return
 	}
-}
-
-// forward writes one upstream chunk to the client and feeds the terminal-event watch; false once the client is gone.
-func forward(w http.ResponseWriter, flush func(), chunk []byte, sse bool, watch *terminalWatch) bool {
-	if _, err := w.Write(chunk); err != nil {
-		return false
-	}
-	flush()
-	if sse {
-		watch.see(chunk)
-	}
-	return true
 }
 
 // breakStream flags a mid-body upstream failure: the handler logs and meters first, then aborts the client stream.

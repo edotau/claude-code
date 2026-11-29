@@ -862,7 +862,6 @@ func openDreamLog() (*os.File, error) {
 // pruneDreamLogs keeps the newest keep stamped dream logs plus any a result record names (not dream-launchd.log).
 func pruneDreamLogs(dir string, keep int) {
 	logs, _ := filepath.Glob(filepath.Join(dir, "dream-[0-9]*.log"))
-	slices.Sort(logs)
 	named := map[string]bool{} // a log a retained result record names stays
 	recs, _ := LastDreamResults(dreamResultsKeep)
 	for _, r := range recs {

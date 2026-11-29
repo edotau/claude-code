@@ -312,14 +312,17 @@ func runSimplifyReport(files, unreadable []string, parsed simplifyArgs, stdout, 
 			fmt.Fprintf(stderr, "Error: %s\n", err)
 			return 1
 		}
-		return simplifyExit(report)
+	} else {
+		if report.Summary.Files == 0 && len(report.Failed) == 0 {
+			fmt.Fprintln(stdout, "No changed source files.")
+			return 0
+		}
+		printSimplifyReport(stdout, report, parsed.threshold)
 	}
-	if report.Summary.Files == 0 && len(report.Failed) == 0 {
-		fmt.Fprintln(stdout, "No changed source files.")
-		return 0
+	if len(report.Failed) > 0 {
+		return 1
 	}
-	printSimplifyReport(stdout, report, parsed.threshold)
-	return simplifyExit(report)
+	return 0
 }
 
 // runComplexityOnly prints the complexity check alone; an unreadable or unparsable file exits 1.
@@ -340,14 +343,6 @@ func runComplexityOnly(files, unreadable []string, parsed simplifyArgs, stdout, 
 		return 1
 	}
 	if failed+len(unreadable) > 0 {
-		return 1
-	}
-	return 0
-}
-
-// simplifyExit is 1 when any file could not be analyzed, so a dropped file never reads as clean.
-func simplifyExit(r simplifyReport) int {
-	if len(r.Failed) > 0 {
 		return 1
 	}
 	return 0

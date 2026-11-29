@@ -56,14 +56,14 @@ func overlayTx(tx *vault.Tx, old string, apply, force bool,
 	if err != nil {
 		return nil, nil, err
 	}
-	if oldDoc, err = nestedDoc(top); err != nil {
-		return oldDoc, nil, err
-	}
 	flat, owner, err := flattenTop(top)
 	if err != nil {
-		return oldDoc, nil, err
+		return nil, nil, err
 	}
 	order := profileOrder(top["providers"])
+	if oldDoc, err = renderNested(flat, owner, order); err != nil {
+		return oldDoc, nil, err
+	}
 	if err := fn(flat, tx); err != nil {
 		return oldDoc, nil, err
 	}
@@ -189,15 +189,6 @@ func renderNested(flat map[string]json.RawMessage, owner map[string]string, orde
 		return nil, err
 	}
 	return append(nd, '\n'), nil
-}
-
-// nestedDoc is the document with its providers value nested; a providers value that does not parse is an error.
-func nestedDoc(top map[string]json.RawMessage) ([]byte, error) {
-	flat, owner, err := flattenTop(top)
-	if err != nil {
-		return nil, err
-	}
-	return renderNested(flat, owner, profileOrder(top["providers"]))
 }
 
 // inferProvider files a new row without an owner under its own provider field, else databricks (preset or sealed auth).

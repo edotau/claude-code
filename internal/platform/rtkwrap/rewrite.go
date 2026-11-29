@@ -2,6 +2,7 @@
 package rtkwrap
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -628,7 +629,7 @@ func joinRedirect(out, redir string) string {
 func (r *rewriter) lineRange(cmd string) (string, bool) {
 	px := prefixRx()
 	if m := px["headRange"].FindStringSubmatch(cmd); m != nil {
-		return r.readForm(m[5], firstNonEmpty(m[1:5]), "--head-lines")
+		return r.readForm(m[5], cmp.Or(m[1:5]...), "--head-lines")
 	}
 	if m := px["headBare"].FindStringSubmatch(cmd); m != nil {
 		if out, ok := r.readForm(m[1], "10", "--head-lines"); ok {
@@ -639,18 +640,9 @@ func (r *rewriter) lineRange(cmd string) (string, bool) {
 		return "", false
 	}
 	if m := px["tailRange"].FindStringSubmatch(cmd); m != nil {
-		return r.readForm(m[5], firstNonEmpty(m[1:5]), "--tail-lines")
+		return r.readForm(m[5], cmp.Or(m[1:5]...), "--tail-lines")
 	}
 	return "", false
-}
-
-func firstNonEmpty(list []string) string {
-	for _, s := range list {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 // readForm is `rtk read FILE FLAG N` when file is one concrete operand; non-ASCII is left to the binary.

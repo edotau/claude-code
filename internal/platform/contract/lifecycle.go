@@ -82,9 +82,7 @@ func (c Contract) Start(dispatch string) (Contract, error) {
 		return c, refuse("start", c.state, ErrInput, "dispatch id %q is empty or not the contract's %q", dispatch, c.ID)
 	}
 	n := c.clone()
-	if n.ID == "" {
-		n.ID = dispatch
-	}
+	n.ID = dispatch
 	n.Holders, n.state = []string{dispatch}, StateWorking
 	return n, nil
 }

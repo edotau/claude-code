@@ -465,7 +465,6 @@ func (t *RouteTable) gateOpencodeCandidate(
 }
 
 type opencodeSub struct {
-	id      string
 	c       Cell
 	billing string
 	state   string
@@ -507,7 +506,7 @@ func (t *RouteTable) gateOpencodeSub(
 	if !pass {
 		return opencodeSub{}, false
 	}
-	return opencodeSub{id, c, billing, cand.State}, true
+	return opencodeSub{c, billing, cand.State}, true
 }
 
 // gatherCandidates gates want, other agents, then FallbackAll Claude; free+paid groups remain inseparable.

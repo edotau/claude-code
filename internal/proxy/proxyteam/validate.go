@@ -21,8 +21,12 @@ func Validate(c Config) []Problem {
 	for _, t := range c.Teams {
 		validateValues(t, add)
 		validateChain(c, t, add)
-		defaults += b2i(t.Default)
-		shared += b2i(t.Lifetime == LifetimeShared)
+		if t.Default {
+			defaults++
+		}
+		if t.Lifetime == LifetimeShared {
+			shared++
+		}
 	}
 	if defaults != 1 {
 		add("", "default", "want exactly one default team, have %d", defaults)
@@ -31,13 +35,6 @@ func Validate(c Config) []Problem {
 		add("", "lifetime", "want exactly one team with lifetime %q, have %d", LifetimeShared, shared)
 	}
 	return ps
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 func validateNamesAndKinds(c Config, add adder) {

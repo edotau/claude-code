@@ -286,10 +286,11 @@ func commonDir(gitDir string) string {
 	if err != nil {
 		return gitDir
 	}
-	if common := strings.TrimSpace(string(raw)); filepath.IsAbs(common) {
+	common := strings.TrimSpace(string(raw))
+	if filepath.IsAbs(common) {
 		return common
 	}
-	return filepath.Join(gitDir, strings.TrimSpace(string(raw)))
+	return filepath.Join(gitDir, common)
 }
 
 // remoteShortName is "origin/main" for "ref: refs/remotes/origin/main"; ok=false for any other content.

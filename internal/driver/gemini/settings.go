@@ -493,9 +493,6 @@ func agyGoogleToolsHeader(p *providers.Provider, base string, names []string) (s
 		googletools.ModelPrefix + base, nil
 }
 
-// agySettingsKey maps a tool to its agy --settings key; Phase 0.1 found none, so every tool is refused.
-var agySettingsKey = map[googletools.Tool]string{}
-
 // agyLoginGoogleTools refuses a tool agy's own Google login has no setting for.
 func agyLoginGoogleTools(p *providers.Provider, model string, names []string) error {
 	asked, err := googletools.Parse(names)
@@ -506,11 +503,9 @@ func agyLoginGoogleTools(p *providers.Provider, model string, names []string) er
 	if p != nil {
 		profile = p.Name
 	}
-	for _, t := range asked {
-		if _, ok := agySettingsKey[t]; !ok {
-			return &agent.PreflightError{Finding: agent.Finding{Check: "google-tools", Profile: profile, Model: model,
-				Detail: "agy's own login has no setting for google tool " + string(t)}}
-		}
+	if len(asked) > 0 { // agy has no --settings key for any tool (Phase 0.1), so the first is refused
+		return &agent.PreflightError{Finding: agent.Finding{Check: "google-tools", Profile: profile, Model: model,
+			Detail: "agy's own login has no setting for google tool " + string(asked[0])}}
 	}
 	return nil
 }

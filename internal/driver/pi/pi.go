@@ -96,9 +96,13 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 	if len(pkgDirs) > 0 { // After appends them behind the guard's -e, which it adds later
 		env = append(env, packageDirsEnv+"="+strings.Join(pkgDirs, string(filepath.ListSeparator)))
 	}
-	if env, err = withGuard(env, dir, h.Tools); err != nil {
-		remove()
-		return nil, nil, err
+	if h.Tools {
+		g, err := writeGuard(dir)
+		if err != nil {
+			remove()
+			return nil, nil, err
+		}
+		env = append(env, g.Env()...)
 	}
 	argv = append(append([]string{"--mode", "json"}, lockdownArgv...), "--model", model)
 	argv = append(argv, thinking...)
@@ -238,18 +242,6 @@ func thinkingArgv(effort string) ([]string, error) {
 		return nil, fmt.Errorf("pi: effort %q is not one of %s", effort, strings.Join(agentid.NativeEfforts(agentid.Pi), ", "))
 	}
 	return []string{"--thinking", native}, nil
-}
-
-// withGuard adds the guard's env for a tools run; fail closed: no guard written, no tools run.
-func withGuard(env []string, dir string, tools bool) ([]string, error) {
-	if !tools {
-		return env, nil
-	}
-	g, err := writeGuard(dir)
-	if err != nil {
-		return nil, err
-	}
-	return append(env, g.Env()...), nil
 }
 
 // RenderSettings adds the base settings and a cleanup that removes the run's private agent dir.

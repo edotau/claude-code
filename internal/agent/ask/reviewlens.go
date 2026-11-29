@@ -123,14 +123,12 @@ func missingHeadings(secs map[string]string) []string {
 
 // lensUsageError is the refusal of a flag combination a lens review cannot honour, nil when fine.
 func lensUsageError(o ReviewOptions) error {
-	scope := []bool{o.Uncommitted, o.PR, o.Base != "", o.Commit != ""}
-	solo := []bool{o.Background, o.Adversarial, o.Rubric != ""}
 	switch {
 	case o.Concept == "":
 		return errors.New("--lens goes with --concept")
-	case slices.Contains(scope, true):
+	case o.Uncommitted || o.PR || o.Base != "" || o.Commit != "":
 		return errors.New("--concept reviews a file, not a diff: drop --uncommitted, --base, --commit and --pr")
-	case slices.Contains(solo, true):
+	case o.Background || o.Adversarial || o.Rubric != "":
 		return errors.New("--concept runs in the foreground and takes no --background, --adversarial or --rubric")
 	}
 	return nil
@@ -366,7 +364,7 @@ func mergeLensDuplicates(reports []reviewReport) int {
 func mergeGroup(reports []reviewReport, group []lensDup, dropped map[lensDup]bool) {
 	keep := group[0]
 	for _, g := range group[1:] {
-		if lensRank(lensFinding(reports, g).Severity) < lensRank(lensFinding(reports, keep).Severity) {
+		if lensRank(reports[g.r].Findings[g.f].Severity) < lensRank(reports[keep.r].Findings[keep.f].Severity) {
 			keep = g
 		}
 	}
@@ -380,16 +378,12 @@ func mergeGroup(reports []reviewReport, group []lensDup, dropped map[lensDup]boo
 	reports[keep.r].Findings[keep.f].Text += " (also: " + strings.Join(also, ", ") + ")"
 }
 
-func lensFinding(reports []reviewReport, d lensDup) quality.Finding {
-	return reports[d.r].Findings[d.f]
-}
-
 // lensGroup is a plus later findings of other lenses: same file, lines within settleWindow, claimOverlapMin claims.
 func lensGroup(reports []reviewReport, a lensDup, later []lensDup, dropped map[lensDup]bool) []lensDup {
 	group := []lensDup{a}
-	x := lensFinding(reports, a)
+	x := reports[a.r].Findings[a.f]
 	for _, b := range later {
-		y := lensFinding(reports, b)
+		y := reports[b.r].Findings[b.f]
 		if !dropped[b] && b.r != a.r && x.File == y.File && max(x.Line-y.Line, y.Line-x.Line) <= settleWindow &&
 			claimOverlap(x.Text, y.Text) >= claimOverlapMin {
 			group = append(group, b)

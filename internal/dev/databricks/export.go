@@ -58,7 +58,8 @@ func exportRowsFor(pick bool, rename renameFlag) ([]exportRow, int) {
 	}
 	rows, skipped := exportRows(reg)
 	if pick && len(rows) > 0 {
-		if rows, err = pickExport(rows); err != nil {
+		if rows, err = pickSubset("Export rows (Enter toggles)", "export the checked rows", rows,
+			func(r exportRow) [2]string { return [2]string{r.ID, r.Auth + " " + r.Host} }); err != nil {
 			return nil, fail("export: %v", err)
 		}
 	}
@@ -132,11 +133,6 @@ func mergeInto(out string, rows []exportRow, force bool) (string, []exportRow, e
 		return "", nil, err
 	}
 	return msg + "merged into " + out + "\n", written, nil
-}
-
-func pickExport(rows []exportRow) ([]exportRow, error) {
-	return pickSubset("Export rows (Enter toggles)", "export the checked rows", rows,
-		func(r exportRow) [2]string { return [2]string{r.ID, r.Auth + " " + r.Host} })
 }
 
 // writeFile0600 writes text to path atomically with mode 0600; an existing path needs force.

@@ -99,13 +99,11 @@ func claimRows(in ReadyInput, rows []ReadyTask) {
 	for i, o := range owns {
 		owns[i] = relPath(in.Root, o)
 	}
-	claims, err := repoClaims(context.Background(), in.Root, touching(in, owns))
+	claims := dirtyClaims(context.Background(), in.Root, touching(in, owns))
 	held := relClaims(in.Root, claims)
 	keys := slices.Sorted(maps.Keys(held))
 	for i := range rows {
-		if rows[i].Reason == "" && err != nil {
-			rows[i].Reason = "lane claims unreadable: " + err.Error() // an unread lane may hold the files
-		} else if rows[i].Reason == "" {
+		if rows[i].Reason == "" {
 			rows[i].Reason = claimReason(in.Root, rows[i].Owns, held, keys)
 		}
 	}
@@ -314,11 +312,6 @@ func checkoutPath(root, p string) (string, string) {
 		}
 	}
 	return "", p
-}
-
-// repoClaims is live with each claim on a file clean in its checkout released: only a live edit claims a file.
-func repoClaims(ctx context.Context, root string, live map[string][]string) (map[string][]string, error) {
-	return dirtyClaims(ctx, root, live), nil
 }
 
 // treeDirty is which of rels (rename sources too) have an uncommitted diff in dir; nil when status fails.

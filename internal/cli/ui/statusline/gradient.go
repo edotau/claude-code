@@ -227,9 +227,6 @@ func (b *cellBuf) pushMetrics(v values, cfg config) {
 
 // gradientTexts is a segment's text; the model carries the profile.
 func gradientTexts(v values, key string) []string {
-	if key == "model" && !v.two.hasCtx {
-		return []string{v.model, v.profile}
-	}
 	if key == "model" {
 		return []string{v.model, v.profile}
 	}
