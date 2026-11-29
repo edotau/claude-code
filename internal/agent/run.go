@@ -196,7 +196,11 @@ func (c *Client) withDefaults(o RunOptions) (RunOptions, error) {
 		fallback = router.BareFallback(valuesContext(context.Background(), o.Values))
 	}
 	o.FallbackDefaulted = o.FallbackDefaulted || o.Fallback == "" // the env default filled below is no typed mode
-	o.Agent, o.Fallback, o.Launcher = cmp.Or(o.Agent, JevAgent(o.Prompt), "claude"), cmp.Or(o.Fallback, fallback), c.Launcher
+	// cmp.Or evaluates every argument, so the classifier is asked only when no agent was typed.
+	if o.Agent == "" {
+		o.Agent = cmp.Or(JevAgent(o.Prompt), "claude")
+	}
+	o.Fallback, o.Launcher = cmp.Or(o.Fallback, fallback), c.Launcher
 	if o.SessionID != "" {
 		o.Fallback = route.FallbackNone
 	}

@@ -19,7 +19,7 @@ import (
 // sessionStartContext runs StartSession and returns the context it renders ("" when silent).
 func sessionStartContext(t *testing.T, session, cwd string) string {
 	t.Helper()
-	return StartSession(session, cwd, time.Now())
+	return StartSession(session, cwd, time.Now(), nil)
 }
 
 // memoryGitRepo git-inits a fresh repo under a temp dir, skipping the test when git is missing.
@@ -86,12 +86,12 @@ func TestSessionStartProbeIDDoesNotClobberLastSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	const real = "33333333-3333-4333-8333-333333333333"
-	StartSession(real, repo, time.Now())
+	StartSession(real, repo, time.Now(), nil)
 	chain := filepath.Join(paths.MemoryStateDir(), "last-session")
 	if e, ok := readChain(chain); !ok || e != real {
 		t.Fatalf("a UUID session id must advance last-session: %+v ok=%v", e, ok)
 	}
-	StartSession("probe-x", repo, time.Now())
+	StartSession("probe-x", repo, time.Now(), nil)
 	if e, ok := readChain(chain); !ok || e != real {
 		t.Errorf("a probe id must not clobber last-session: got %+v, want %s", e, real)
 	}
@@ -124,7 +124,7 @@ func TestSessionStartLinksNativeMemoryAfterCutover(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	StartSession("s1", repo, time.Now())
+	StartSession("s1", repo, time.Now(), nil)
 
 	res, ok := linkNativeFor(repo, nil)
 	if !ok {
@@ -157,7 +157,7 @@ func TestSessionStartFirstSessionLinksScaffoldedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	StartSession("first", repo, time.Now())
+	StartSession("first", repo, time.Now(), nil)
 
 	res, ok := linkNativeFor(repo, nil)
 	if !ok || res.action != "ok" || res.target != paths.MemoryStoreDir() {
@@ -199,7 +199,7 @@ func TestSessionStartCatchUpUpdateChildNeverSpawns(t *testing.T) {
 	t.Cleanup(func() { spawn.catchup = orig })
 
 	t.Setenv(UpdateChildEnv, "1")
-	got := StartSession("44444444-4444-4444-8444-444444444445", repo, time.Now())
+	got := StartSession("44444444-4444-4444-8444-444444444445", repo, time.Now(), nil)
 	if sweeps != 0 {
 		t.Errorf("an update child must never spawn the catch-up sweep, calls=%d", sweeps)
 	}
@@ -219,7 +219,7 @@ func TestStartSessionProbesBankOnce(t *testing.T) {
 	orig := hasBank
 	hasBank = func() bool { probes++; return orig() }
 	t.Cleanup(func() { hasBank = orig })
-	StartSession("00000000-0000-4000-8000-0000000000a0", root, time.Now())
+	StartSession("00000000-0000-4000-8000-0000000000a0", root, time.Now(), nil)
 	if probes != 1 {
 		t.Fatalf("bank probes per StartSession = %d, want 1", probes)
 	}

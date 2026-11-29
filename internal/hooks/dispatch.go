@@ -317,7 +317,7 @@ func (m *dispatchMerge) apply(s step, event string) (gateFailed bool) {
 	default:
 		r, dur, err := s.wait()
 		rule, verdict := tagOf(s.b.Spec.Name, r, err)
-		m.rows = append(m.rows, hooktelemetry.Row{Event: event, Module: s.b.Spec.Name, Outcome: outcomeOf(s.b, r, err), Dur: dur, Rule: rule, Verdict: verdict})
+		m.rows = append(m.rows, hooktelemetry.Row{Event: event, Module: s.b.Spec.Name, Outcome: outcomeOf(s.b, r, err), Dur: dur, Rule: rule, Verdict: verdict, Legs: r.Legs})
 		if err != nil {
 			return m.failed(s.b, err)
 		}
@@ -591,7 +591,7 @@ func runModuleDirect(event, name string, run core.Runner, stdin io.Reader, stdou
 	dur := time.Since(start)
 	code := emitDirect(event, name, o, stdout, &boundedHookWriter{w: stderr})
 	rule, verdict := tagOf(name, o.res, o.err)
-	row := hooktelemetry.Row{Event: spec.Event, Module: name, Outcome: outcomeOf(Bound{Spec: spec}, o.res, o.err), Dur: dur, Rule: rule, Verdict: verdict}
+	row := hooktelemetry.Row{Event: spec.Event, Module: name, Outcome: outcomeOf(Bound{Spec: spec}, o.res, o.err), Dur: dur, Rule: rule, Verdict: verdict, Legs: o.res.Legs}
 	if o.in != nil {
 		row.Sid, row.Tool = o.in.SessionID, o.in.ToolName
 	}

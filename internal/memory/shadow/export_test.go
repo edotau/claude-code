@@ -99,22 +99,15 @@ func testShadowExportImport(t *testing.T, db memory.ExportDB, root, fbBody strin
 func testShadowExportConflict(t *testing.T, db memory.ExportDB, root string) {
 	t.Helper()
 	sdb, err := sqlite.Open(ShadowDBPath(), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	defer sdb.Close()
 	store := sqlBankStore{db: sdb}
 	_, vers, err := store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Apply(memory.Batch{Ops: []memory.Op{{Op: "update", ID: "0123abcd", Text: "Why: db edit."}}}, vers, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
+	_, err = store.Apply(memory.Batch{Ops: []memory.Op{{Op: "update", ID: "0123abcd", Text: "Why: db edit."}}}, vers, time.Now())
+	noErr(t, err)
 	diskEdit := "# Decision Log\n\n## 2026-01-15 — Pick db <!-- id:0123abcd -->\n\nWhy: disk edit.\n"
-	if err := os.WriteFile(filepath.Join(root, "decisionLog.md"), []byte(diskEdit), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(root, "decisionLog.md"), []byte(diskEdit), 0o600))
 	rep, err := memory.ExportGuardLocked(db, root)
 	if err != nil || len(rep.Conflicts) != 0 || !slices.Contains(rep.Imported, "decisionLog.md") {
 		t.Fatalf("both-changed ExportGuard must converge: %+v err=%v", rep, err)
@@ -125,9 +118,7 @@ func testShadowExportConflict(t *testing.T, db memory.ExportDB, root string) {
 	if n := shadowCount(t, `SELECT count(*) FROM entries WHERE doc LIKE 'archive/decisionLog-%' AND deleted = 0 AND lines LIKE '%db edit.%'`); n != 1 {
 		t.Fatalf("archived db edit rows = %d, want 1 (the losing side is kept)", n)
 	}
-	if err := os.Remove(filepath.Join(root, "notes", "new.md")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Remove(filepath.Join(root, "notes", "new.md")))
 	rep, err = memory.ExportGuardLocked(db, root)
 	if err != nil || !slices.Contains(rep.Conflicts, "notes/new.md") {
 		t.Fatalf("delete ExportGuard: %+v err=%v", rep, err)

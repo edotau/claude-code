@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/dev/plans"
@@ -29,35 +30,60 @@ func Start(in *core.Input) core.Result {
 	now := time.Now()
 	claude.NoteSession(in.SessionID) // a session the launcher never named (/clear, a fork) still resumes on its launch
 	var ctx, notice, plansLine string
+	var mu sync.Mutex // the three legs mark concurrently
+	legs := map[string]time.Duration{}
+	mark := func(leg string, start time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		legs[leg] += time.Since(start)
+	}
 	parallel.Rethrow(parallel.All(3, func(i int) error {
+		t := time.Now()
 		switch i {
 		case 0:
-			ctx = memory.StartSession(in.SessionID, cwd, now)
+			ctx = memory.StartSession(in.SessionID, cwd, now, mark)
 		case 1:
 			reg := loadRegistry() // one registry load serves the served refresh and the pin check
 			pins := pinsOf(hctx, reg, now)
+			mark("pins", t)
+			t = time.Now()
 			refreshServed(reg, pins, cwd, now)
+			mark("served", t)
+			t = time.Now()
 			notice = preflightNotice(reg, pins)
+			mark("notice", t)
 		default:
 			plansLine = openPlansLine(cwd)
+			mark("plans", t)
 		}
 		return nil
 	})...)
-	res := core.Result{Context: core.JoinContext(ctx, notice, plansLine)}
-	if !memory.IsUpdateChild() {
+	res := core.Result{Context: core.JoinContext(ctx, notice, plansLine), Legs: legs}
+	if t := time.Now(); !memory.IsUpdateChild() {
 		res.SystemMessage = memory.ConsumeCatchupNote()
+		mark("catchup", t)
 	}
 	if in.Source == "compact" || in.Source == "clear" {
-		if note := memory.ResumeNote(in.Source, in.SessionID, cwd, now); note != "" {
-			res.SystemMessage = core.JoinNonEmpty("; ", res.SystemMessage, note)
-			body := ""
-			if in.Source == "compact" {
-				remaining := core.ContextCapChars - len(core.JoinContext(res.Context, note)) - len("\n\n")
-				body = memory.StewardHandoffBodyBudget(in.SessionID, now, remaining)
-			}
-			res.Context = core.JoinContext(res.Context, body, note)
-		}
+		t := time.Now()
+		res = withResume(in, res, cwd, now)
+		mark("resume", t)
 	}
+	return res
+}
+
+// withResume adds the compact/clear resume note and, after a compact, the steward handoff body that fits.
+func withResume(in *core.Input, res core.Result, cwd string, now time.Time) core.Result {
+	note := memory.ResumeNote(in.Source, in.SessionID, cwd, now)
+	if note == "" {
+		return res
+	}
+	res.SystemMessage = core.JoinNonEmpty("; ", res.SystemMessage, note)
+	body := ""
+	if in.Source == "compact" {
+		remaining := core.ContextCapChars - len(core.JoinContext(res.Context, note)) - len("\n\n")
+		body = memory.StewardHandoffBodyBudget(in.SessionID, now, remaining)
+	}
+	res.Context = core.JoinContext(res.Context, body, note)
 	return res
 }
 

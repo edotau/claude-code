@@ -14,8 +14,8 @@ func TestRecordAppendsOneLinePerRow(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hooks")
 	now := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)
 	deadline := time.Now().Add(time.Hour)
-	recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 1500 * time.Microsecond, "", "", "", ""}, {"Stop", "b", OutcomeDeny, time.Millisecond, "", "", "", ""}}, now, deadline)
-	recordTelemetry(dir, []Row{{"Stop", "c", OutcomePanic, 0, "", "", "", ""}}, now, deadline)
+	recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 1500 * time.Microsecond, "", "", "", "", nil}, {"Stop", "b", OutcomeDeny, time.Millisecond, "", "", "", "", nil}}, now, deadline)
+	recordTelemetry(dir, []Row{{"Stop", "c", OutcomePanic, 0, "", "", "", "", nil}}, now, deadline)
 	files, _ := filepath.Glob(filepath.Join(dir, "telemetry-*.jsonl"))
 	if len(files) != 1 {
 		t.Fatalf("files = %v", files)
@@ -48,7 +48,7 @@ func checkTelemetryStorageBounds(t *testing.T, dir, file string, now time.Time) 
 	if err := os.Truncate(file, telemetryDailyBytes); err != nil {
 		t.Fatal(err)
 	}
-	recordTelemetry(dir, []Row{{"Stop", "full", OutcomeOK, 0, "", "", "", ""}}, now, time.Now().Add(time.Hour))
+	recordTelemetry(dir, []Row{{"Stop", "full", OutcomeOK, 0, "", "", "", "", nil}}, now, time.Now().Add(time.Hour))
 	if st, err := os.Stat(file); err != nil || st.Size() != telemetryDailyBytes {
 		t.Fatalf("daily ceiling: stat %v, err %v", st, err)
 	}
@@ -62,7 +62,7 @@ func TestRecordKeepsRecordingPastTheOldCapAndMarksTheDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := func(m string) {
-		recordTelemetry(dir, []Row{{"Stop", m, OutcomeOK, 2 * time.Millisecond, "", "", "", ""}}, now, time.Now().Add(time.Hour))
+		recordTelemetry(dir, []Row{{"Stop", m, OutcomeOK, 2 * time.Millisecond, "", "", "", "", nil}}, now, time.Now().Add(time.Hour))
 	}
 	record("after-old-cap")
 	if raw, _ := os.ReadFile(file); !strings.Contains(string(raw), "after-old-cap") {
@@ -102,11 +102,11 @@ func TestPruneTelemetryBoundsTotalBytes(t *testing.T) {
 }
 
 func TestRecordOffAndTestBinaryWriteNothing(t *testing.T) {
-	Record([]Row{{"Stop", "a", OutcomeOK, 0, "", "", "", ""}}) // test binary: no directory, no write
+	Record([]Row{{"Stop", "a", OutcomeOK, 0, "", "", "", "", nil}}) // test binary: no directory, no write
 	dir := t.TempDir()
 	defer DirForTest(dir)()
 	t.Setenv(telemetryEnv, "off")
-	Record([]Row{{"Stop", "a", OutcomeOK, 0, "", "", "", ""}})
+	Record([]Row{{"Stop", "a", OutcomeOK, 0, "", "", "", "", nil}})
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Errorf("off wrote %v", ents)
 	}
@@ -116,7 +116,7 @@ func BenchmarkRecord(b *testing.B) {
 	defer DirForTest(b.TempDir())()
 	rows := make([]Row, 8)
 	for i := range rows {
-		rows[i] = Row{"UserPromptSubmit", "memory-recall", OutcomeOK, time.Millisecond, "", "", "", ""}
+		rows[i] = Row{"UserPromptSubmit", "memory-recall", OutcomeOK, time.Millisecond, "", "", "", "", nil}
 	}
 	for b.Loop() {
 		Record(rows)
@@ -129,9 +129,9 @@ func TestFastPassesFoldIntoOneCounterRowPerMinute(t *testing.T) {
 	dir := telemetryDir()
 	now := time.Date(2026, time.November, 20, 12, 0, 10, 0, time.UTC)
 	for range 5 {
-		recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 100 * time.Microsecond, "", "", "", ""}}, now, time.Now().Add(time.Hour))
+		recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 100 * time.Microsecond, "", "", "", "", nil}}, now, time.Now().Add(time.Hour))
 	}
-	recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 0, "", "", "", ""}}, now.Add(time.Minute), time.Now().Add(time.Hour))
+	recordTelemetry(dir, []Row{{"Stop", "a", OutcomeOK, 0, "", "", "", "", nil}}, now.Add(time.Minute), time.Now().Add(time.Hour))
 	raw, _ := os.ReadFile(filepath.Join(dir, "telemetry-20261120.jsonl"))
 	if got := strings.Count(string(raw), "\n"); got != 1 || !strings.Contains(string(raw), `"n":5`) {
 		t.Errorf("rows = %q, want one counter row n=5", raw)

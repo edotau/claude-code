@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 func decisionName(d Decision, askAsDeny bool) string {
@@ -189,6 +190,8 @@ type Result struct {
 	ExitCode          int // non-zero exit other than 2; honored only from the worktree group
 	// Rule and Verdict name what decided, for telemetry only; empty fills from the module and the decision.
 	Rule, Verdict string
+	// Legs are per-step times under fixed code-constant names, for telemetry only.
+	Legs map[string]time.Duration
 	// Floor marks a block no leaf loosening may allow: code floor, settings deny, dispatch deny, a failed gate.
 	Floor bool
 }

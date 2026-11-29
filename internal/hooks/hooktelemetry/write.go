@@ -35,20 +35,36 @@ type Row struct {
 	Dur                    time.Duration
 	Sid, Tool              string
 	Rule, Verdict          string
+	Legs                   map[string]time.Duration // per-step times under code-constant names
 }
 
 type telemetryLine struct {
-	T       string  `json:"t"`
-	Event   string  `json:"event"`
-	Module  string  `json:"module"`
-	Ms      float64 `json:"ms"`
-	Outcome string  `json:"outcome"`
-	Sid     string  `json:"sid,omitempty"`
-	Tool    string  `json:"tool,omitempty"`
-	Rule    string  `json:"rule,omitempty"`
-	Verdict string  `json:"verdict,omitempty"`
-	N       int     `json:"n,omitempty"`     // set on a folded counter row: passes in the minute, Ms is their max
-	Cache   string  `json:"cache,omitempty"` // paths.CacheSummary at record time
+	T       string             `json:"t"`
+	Event   string             `json:"event"`
+	Module  string             `json:"module"`
+	Ms      float64            `json:"ms"`
+	Outcome string             `json:"outcome"`
+	Sid     string             `json:"sid,omitempty"`
+	Tool    string             `json:"tool,omitempty"`
+	Rule    string             `json:"rule,omitempty"`
+	Verdict string             `json:"verdict,omitempty"`
+	N       int                `json:"n,omitempty"`     // set on a folded counter row: passes in the minute, Ms is their max
+	Cache   string             `json:"cache,omitempty"` // paths.CacheSummary at record time
+	Legs    map[string]float64 `json:"legs,omitempty"`  // Row.Legs in ms
+}
+
+const legResolution = 100 * time.Microsecond
+
+// legsMs is legs in milliseconds at legResolution; nil when there are none.
+func legsMs(legs map[string]time.Duration) map[string]float64 {
+	if len(legs) == 0 {
+		return nil
+	}
+	out := make(map[string]float64, len(legs))
+	for k, d := range legs {
+		out[k] = float64(d.Round(legResolution)) / float64(time.Millisecond)
+	}
+	return out
 }
 
 const telemetrySidLen = 8
@@ -145,7 +161,7 @@ func appendRows(dir, file string, rows []Row, now, deadline time.Time) {
 			continue
 		}
 		line, err := json.Marshal(telemetryLine{now.Format(time.RFC3339), r.Event, r.Module, float64(r.Dur) / float64(time.Millisecond), r.Outcome,
-			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache})
+			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache, legsMs(r.Legs)})
 		if err != nil {
 			return
 		}

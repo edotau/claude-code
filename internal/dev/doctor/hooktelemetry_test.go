@@ -68,7 +68,7 @@ func TestDoctorHooksFlag(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dayFile := "telemetry-" + time.Now().UTC().Format("20060102") + ".jsonl"
+	dayFile := "telemetry-" + time.Now().Format("20060102") + ".jsonl"
 	var tel strings.Builder
 	for range 120 {
 		tel.WriteString(`{"module":"worktree-claim-check","outcome":"ok","ms":2,"sid":"a1b2c3d4"}` + "\n")

@@ -42,7 +42,8 @@ internal/hooks. Change both, install projections, hand-edit existing Claude sett
 - No per-group switch: declared groups run. One-launch debug override: `HARNESS_HOOK_SKIP=<module>[,…]` or all
   in hook env; all spares safety-scan unless named. Fix narrowly or delete spec/handler; never skip via vault.
 
-Telemetry records event/module/outcome/duration/session-id prefix/tool/rule/verdict, never command/path/brief/secrets.
+Telemetry records event/module/outcome/duration/session-id prefix/tool/rule/verdict and per-step `legs` (fixed
+step names; memory-start), never command/path/brief/secrets.
 Day files in `state/harness/hooks/` retain 14 days, cap at 16 MiB and mark dropped rows.
 Doctor reports seven-day fires, denies, overruns and p95; a dropped tail is not evidence of inactivity.
 

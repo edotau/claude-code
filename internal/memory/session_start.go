@@ -19,28 +19,42 @@ import (
 // hasBank is bankExists behind a seam; tests count the bank probes one start makes.
 var hasBank = bankExists
 
-// StartSession records the session root, renders the note line + bank surface and advances the session chain.
-func StartSession(sessionID, cwd string, now time.Time) string {
+// StartSession records the session root, renders the bank surface and advances the chain; mark times steps (nil ok).
+func StartSession(sessionID, cwd string, now time.Time, mark func(leg string, start time.Time)) string {
+	if mark == nil {
+		mark = func(string, time.Time) {}
+	}
+	t := time.Now()
 	probe := &revParse{dir: cwd} // the root record and the native link share one git probe of cwd
 	recordSessionRoot(sessionID, cwd, probe)
+	mark("root", t)
+	t = time.Now()
 	had := hasBank()
 	prefix, banked := maybeAutoInit(cwd, had) // the gate probe; a scaffold and the surface re-probe
+	mark("init", t)
 	if !had {
 		probe = nil // a scaffold may have made a repo git would now find for cwd
 	}
-	if !IsUpdateChild() {
+	if t = time.Now(); !IsUpdateChild() {
 		linkNativeFor(cwd, probe) // after the scaffold, so the link targets the store Init named (origin record in the vault)
+		mark("link", t)
 	}
+	t = time.Now()
 	chain := filepath.Join(paths.MemoryStateDir(), "last-session")
 	out := sessionSurfaceText(cwd, prefix, chain, sessionID, now, doctorNoticeAt)
-	if !IsUpdateChild() {
+	mark("surface", t)
+	if t = time.Now(); !IsUpdateChild() {
 		startWorkers(cwd, sessionID, now, banked)
+		mark("workers", t)
+		t = time.Now()
 		// Every SessionStart (startup, resume, clear, compact) restarts what recall treats as already in context.
 		resetSeen(sessionID, out)
+		mark("seen", t)
 	}
 	// An update worker is never the next "previous session"; a non-UUID (probe) id must not clobber the pointer.
-	if looksLikeSessionID(sessionID) && !IsUpdateChild() {
+	if t = time.Now(); looksLikeSessionID(sessionID) && !IsUpdateChild() {
 		writeChain(chain, sessionID)
+		mark("chain", t)
 	}
 	return out
 }
