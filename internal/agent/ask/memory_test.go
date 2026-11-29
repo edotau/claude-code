@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -359,5 +360,61 @@ func TestRunTasksOrdersConfidentJevNeeds(t *testing.T) {
 	runTasks(t.Context(), tasks, poolOptions{ID: "batch-jev", Jobs: 2, Out: &bytes.Buffer{}})
 	if !bSawADone.Load() {
 		t.Fatal("task b started before task a finished despite confident jev.Needs=yes")
+	}
+}
+
+func leadRegistry(def string, withDbx bool) *providers.Registry {
+	row := func(provider string, lastResort bool) *providers.Provider {
+		return &providers.Provider{Provider: provider, Options: providers.Options{LastResort: lastResort}}
+	}
+	reg := &providers.Registry{Default: def, Providers: map[string]*providers.Provider{
+		"shared": row("magnitude", false), "local": row("magnitude", true), "norm": row("anthropic", false),
+	}}
+	if withDbx {
+		reg.Providers["w2"], reg.Providers["w1"] = row(providers.GroupDatabricks, false), row(providers.GroupDatabricks, false)
+	}
+	return reg
+}
+
+func TestSharedMagnitudeLead(t *testing.T) {
+	norm := route.Route{Provider: "anthropic", Profile: "norm"}
+	noLocal := leadRegistry("", false)
+	delete(noLocal.Providers, "local")
+	tests := []struct {
+		name, session, record string
+		reg                   *providers.Registry
+		want                  route.Route
+		ok                    bool
+	}{
+		{"record normal row wins", "shared", "norm", leadRegistry("", true), norm, true},
+		{"record magnitude falls to default", "shared", "shared", leadRegistry("norm", false), norm, true},
+		{"record last resort falls to default", "shared", "local", leadRegistry("norm", false), norm, true},
+		{"no record falls to default", "shared", "", leadRegistry("norm", false), norm, true},
+		{"default unusable falls to first databricks", "shared", "", leadRegistry("local", true),
+			route.Route{Provider: providers.GroupDatabricks, Profile: "w1"}, true},
+		{"nothing else falls to last resort", "shared", "", leadRegistry("", false),
+			route.Route{Provider: "magnitude", Profile: "local"}, true},
+		{"no last resort leaves the lead", "shared", "", noLocal, route.Route{}, false},
+		{"normal session lead is kept", "norm", "", leadRegistry("norm", true), route.Route{}, false},
+		{"last-resort session lead is kept", "local", "", leadRegistry("norm", true), route.Route{}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			vaulttest.Use(t)
+			t.Setenv(providers.EnvSessionProfile, tc.session)
+			if tc.record != "" {
+				vaulttest.SetRecord(t, "claude", "profile", tc.record)
+			}
+			got, ok := sharedMagnitudeLead(context.Background(), tc.reg)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("sharedMagnitudeLead = %+v, %v; want %+v, %v", got, ok, tc.want, tc.ok)
+			}
+			if ok {
+				o := hopOptions(agent.RunOptions{Lead: "shared", Account: "acct", Provider: "shared"}, got)
+				if o.Route != got || o.Provider != got.Profile || o.Lead != got.Profile || o.Account != "" {
+					t.Fatalf("hopOptions = %+v; want route and provider agreeing on %+v", o, got)
+				}
+			}
+		})
 	}
 }
