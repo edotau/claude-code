@@ -238,7 +238,7 @@ func lensReview(name string, o ReviewOptions) int {
 	if o, err = reviewModelOptions(name, o); err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	if st, _, err = lensRound(ctx, name, in, st, o); err != nil {
+	if st, _, err = lensRound(name, in, st, o); err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
 	r := &st.Rounds[len(st.Rounds)-1]
@@ -249,7 +249,7 @@ func lensReview(name string, o ReviewOptions) int {
 }
 
 // lensRound runs every lens once and records the merged reports as one ledger round; usage sums the lenses' tokens.
-func lensRound(ctx context.Context, name string, in lensInput, st reviewFile, o ReviewOptions) (reviewFile, wire.Usage, error) {
+func lensRound(name string, in lensInput, st reviewFile, o ReviewOptions) (reviewFile, wire.Usage, error) {
 	reports := runLenses(name, in.lenses, in.concept, o, roundInput{files: in.files, settled: settledBlock(st.Settled)})
 	var usage wire.Usage
 	for _, rep := range reports {

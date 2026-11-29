@@ -309,14 +309,14 @@ func TestSchemaRejectedSendsAFatalAnswerToTheFallback(t *testing.T) {
 	opts := agent.RunOptions{OutputSchema: memory.BatchSchema()}
 	_, _, serr := wire.Structured("not json", memory.BatchSchema())
 	fatal := &retry.Error{Kind: retry.KindFatal, Err: serr}
-	if schemaRejected(opts, wire.Result{}, fatal) == nil {
+	if schemaRejected(opts, fatal) == nil {
 		t.Error("a fatal schema failure with an answer must go to the fallback")
 	}
 	for name, got := range map[string]error{
-		"transient":  schemaRejected(opts, wire.Result{Answer: "x"}, &retry.Error{Kind: retry.KindTransient, Err: errors.New("t")}),
-		"startup":    schemaRejected(opts, wire.Result{}, &retry.Error{Kind: retry.KindFatal, Err: errors.New("boom")}),
-		"no schema":  schemaRejected(agent.RunOptions{}, wire.Result{Answer: "x"}, fatal),
-		"no failure": schemaRejected(opts, wire.Result{Answer: "x"}, nil),
+		"transient":  schemaRejected(opts, &retry.Error{Kind: retry.KindTransient, Err: errors.New("t")}),
+		"startup":    schemaRejected(opts, &retry.Error{Kind: retry.KindFatal, Err: errors.New("boom")}),
+		"no schema":  schemaRejected(agent.RunOptions{}, fatal),
+		"no failure": schemaRejected(opts, nil),
 	} {
 		if got != nil {
 			t.Errorf("%s: schemaRejected = %v, want nil", name, got)

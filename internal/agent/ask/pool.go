@@ -450,7 +450,7 @@ func runAskBatch(ctx context.Context, fs *flag.FlagSet, src string, o batchOpts,
 	if err := checkBatchFlags(fs, o); err != nil {
 		return failAskCode("text", o.Agent, err, 2)
 	}
-	return runAskBatchInput(ctx, fs, src, o, base)
+	return runAskBatchInput(ctx, src, o, base)
 }
 
 func checkBatchFlags(fs *flag.FlagSet, o batchOpts) error {
@@ -480,7 +480,7 @@ func checkBatchRun(fs *flag.FlagSet, o batchOpts) error {
 	return nil
 }
 
-func runAskBatchInput(ctx context.Context, fs *flag.FlagSet, src string, o batchOpts, base agent.RunOptions) int {
+func runAskBatchInput(ctx context.Context, src string, o batchOpts, base agent.RunOptions) int {
 	in := io.Reader(os.Stdin)
 	if src != "-" {
 		f, err := os.Open(src)

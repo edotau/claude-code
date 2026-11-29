@@ -83,7 +83,7 @@ func answerText(res wire.Result) string {
 }
 
 // schemaRejected is err when the schema check refused the hop's typed answer; else nil.
-func schemaRejected(opts agent.RunOptions, res wire.Result, err error) error {
+func schemaRejected(opts agent.RunOptions, err error) error {
 	if e, _ := errors.AsType[*retry.Error](err); opts.OutputSchema != "" && e != nil && e.Kind == retry.KindFatal && wire.IsSchemaError(err) {
 		return err
 	}
@@ -296,10 +296,13 @@ func MemoryRunner() memory.AgentFunc {
 		if rerr != nil {
 			reg = &providers.Registry{}
 		}
+		if hop, ok := sharedMagnitudeLead(ctx, reg); ok {
+			opts = hopOptions(opts, hop)
+		}
 		res, err := run(ctx, opts)
 		plan, _ := agent.PlanOfError(err)
 		first := attempt{res: res, profile: cmp.Or(res.Provider, planLeadProfile(plan), providers.SessionLeadContext(ctx, reg, true)), err: err}
-		if rej := schemaRejected(opts, res, err); err == nil || rej != nil {
+		if rej := schemaRejected(opts, err); err == nil || rej != nil {
 			by, err := answerJob(ctx, opts, res, rej)
 			if err != nil {
 				reportFailure(ctx, reg, attempt{res: res, profile: first.profile, err: err})
@@ -314,6 +317,26 @@ func MemoryRunner() memory.AgentFunc {
 		}
 		return memoryWalk(ctx, run, reg, opts, first)
 	}
+}
+
+// sharedMagnitudeLead is the pin hop replacing a session lead on a non-last-resort magnitude row; false keeps the lead.
+func sharedMagnitudeLead(ctx context.Context, reg *providers.Registry) (route.Route, bool) {
+	shared := func(name string) bool {
+		p := reg.Providers[name]
+		return p != nil && p.Provider == "magnitude" && !p.Options.LastResort
+	}
+	if !shared(providers.SessionLeadContext(ctx, reg, true)) {
+		return route.Route{}, false
+	}
+	for _, name := range []string{providers.RecordProfile("claude"), reg.Default} {
+		if p := reg.Providers[name]; p != nil && !shared(name) {
+			return route.Route{Provider: p.Provider, Profile: name}, true
+		}
+	}
+	if dbx := providers.DatabricksProfiles(reg); len(dbx) > 0 {
+		return route.Route{Provider: providers.GroupDatabricks, Profile: dbx[0]}, true
+	}
+	return lastResortRoute(reg)
 }
 
 // hopOptions aims opts at one hop: route and legacy provider agree, and no lead or account from the pin survives.
@@ -346,7 +369,7 @@ func memoryWalk(ctx context.Context, run hopRun, reg *providers.Registry, opts a
 		}
 		res, err := func() (wire.Result, error) { defer release(); return run(ctx, hopOptions(opts, hop)) }()
 		who = memoryWho(res, local)
-		if rej := schemaRejected(opts, res, err); err == nil || rej != nil {
+		if rej := schemaRejected(opts, err); err == nil || rej != nil {
 			by, err := answerJob(ctx, opts, res, rej)
 			if err != nil {
 				reportFailure(ctx, reg, attempt{res: res, profile: hop.Profile, local: local, err: err})

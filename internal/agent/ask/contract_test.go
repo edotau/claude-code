@@ -243,7 +243,9 @@ func completeReport(t *testing.T, name string) string {
 	p := scratchFile(t, paths.MemorySubDir("reports"), name)
 	var body strings.Builder
 	for _, field := range contract.ReportFields() {
-		body.WriteString("## " + field + "\n")
+		body.WriteString("## ")
+		body.WriteString(field)
+		body.WriteByte('\n')
 		if field == "Gross production lines added and deleted" {
 			body.WriteString("Added: 0\nDeleted: 0\nScratch: 1 added (not production).\n")
 		} else {

@@ -449,7 +449,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 			return err
 		}
 	}
-	st, usage, err := lensRound(ctx, name, d.lens, d.st, o)
+	st, usage, err := lensRound(name, d.lens, d.st, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
 		return err
@@ -939,7 +939,8 @@ func writeSimplify(b *strings.Builder, s *simplifyOut) {
 	}
 	fmt.Fprintf(b, "simplify: %d file(s) changed, +%d -%d lines\n", s.Files, s.Added, s.Removed)
 	for _, c := range s.Changes {
-		b.WriteString(c + "\n")
+		b.WriteString(c)
+		b.WriteByte('\n')
 	}
 	fmt.Fprintf(b, "simplify stage: fix %d tokens, %s\n", s.Tokens, (time.Duration(s.Ms) * time.Millisecond).Round(time.Second))
 }
@@ -1097,7 +1098,8 @@ func simplifyPrompt(root string, findings []string) string {
 		"End with one line per change, exactly `file:line — what — assumption`, then a final line "+
 		"`UNFIXED: none` or `UNFIXED: <item>; <item>`.\n\nFindings:\n", root)
 	for _, f := range findings {
-		b.WriteString(f + "\n")
+		b.WriteString(f)
+		b.WriteByte('\n')
 	}
 	return b.String()
 }
