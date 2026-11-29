@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"text/template/parse"
+
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 type PersonaFrame struct{ Name, Description, Prompt string }
@@ -158,11 +160,9 @@ type RelayRow struct {
 
 // RenderPrompts renders every generated standalone prompt; Path is config-dir relative, Body unwrapped.
 func RenderPrompts() ([]SkillFile, error) {
-	var rows []RelayRow
-	dec := json.NewDecoder(bytes.NewReader(read("agent/relays.json")))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&rows); err != nil {
-		return nil, fmt.Errorf("agent/relays.json: %w", err)
+	rows, err := relayRows()
+	if err != nil {
+		return nil, err
 	}
 	const relaySrc = "internal/assets/agent/relays.json and relay.tmpl"
 	out := []SkillFile{{Path: "agents/claude.md",
@@ -182,6 +182,42 @@ func RenderPrompts() ([]SkillFile, error) {
 	}
 	return out, nil
 }
+
+func relayRows() ([]RelayRow, error) {
+	var rows []RelayRow
+	dec := json.NewDecoder(bytes.NewReader(read("agent/relays.json")))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rows); err != nil {
+		return nil, fmt.Errorf("agent/relays.json: %w", err)
+	}
+	return rows, nil
+}
+
+// RelayPrompt is a relay leaf's fixed prompt: its baked ask reading the brief file; ok is false for a non-relay type.
+func RelayPrompt(name, briefPath, workdir string) (prompt string, ok bool) {
+	rows, err := relayRows()
+	if err != nil {
+		return "", false
+	}
+	for _, r := range rows {
+		if r.Name != name {
+			continue
+		}
+		f, err := relayFields(r)
+		if err != nil {
+			return "", false
+		}
+		ask := "claude-code agents ask --background --overlay '" + f["Overlay"].(string) + "'"
+		if workdir != "" {
+			ask += " --workdir " + textutil.QuoteSH(workdir)
+		}
+		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name}), true
+	}
+	return "", false
+}
+
+// RelayPromptMarker starts every RelayPrompt, so a hook can tell its own rewrite from a dispatcher's prompt.
+const RelayPromptMarker = "RELAY ASK (written by the dispatch hook)"
 
 // relayAgentKeys and relayCommandKeys are the fields relay.tmpl's agent and command defines declare.
 var (

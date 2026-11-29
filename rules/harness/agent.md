@@ -204,7 +204,10 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
   rounds. Sources: `commands/*.md`.
 - External agents run as direct carried asks (Pi plain) or the relay Agent types (`CLAUDE.md` guideline 3, R20).
   Vendor verbs and `runner:own` keep vendor logins; typed Claude on Databricks uses the pi runner unless `runner:own`.
-  Relay receipt gate: `hooks.md` → dispatch-handback; label fixes: dispatch-effort. Owner contracts:
+  Relay receipt gate: `hooks.md` → dispatch-handback (`RELAY: status=self` is blocked twice, then delivered as
+  `BLOCKED: asked agent <x> did not run`); label fixes: dispatch-effort.
+  Root fix: `dispatch-effort` writes a relay spawn's brief to a file and rewrites the prompt (updatedInput) to the
+  one baked ask reading it (`assets.RelayPrompt`); relay types carry only `Bash`. Owner contracts:
   `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host: `rules/harness/network.md`; auto profile:
   Model precedence above.
 

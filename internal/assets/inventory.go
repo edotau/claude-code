@@ -86,7 +86,7 @@ var inventory = []struct {
 	{"agent/rubric.tmpl", "tmpl", "AgentRubricBody", func() []byte { return read("agent/rubric.tmpl") }},
 	{"agent/misc.tmpl", "tmpl", "AgentHandoff,AgentMidRun,AgentPartial,AgentPersona,AgentReconcile,AgentSchemaInstruction,AgentSchemaRepair,ContractBlock,PackCoverageWarning", func() []byte { return read("agent/misc.tmpl") }},
 	{"agent/relays.json", "json", "RenderPrompts", func() []byte { return read("agent/relays.json") }},
-	{"agent/relay.tmpl", "tmpl", "RenderPrompts", func() []byte { return read("agent/relay.tmpl") }},
+	{"agent/relay.tmpl", "tmpl", "RelayPrompt,RenderPrompts", func() []byte { return read("agent/relay.tmpl") }},
 	{"agent/claude.tmpl", "tmpl", "RenderPrompts", func() []byte { return read("agent/claude.tmpl") }},
 	{"agent/recovery.tmpl", "tmpl", "AgentRecovery", func() []byte { return read("agent/recovery.tmpl") }},
 	{"agent/pack-prompt.tmpl", "tmpl", "PackPrompt", func() []byte { return read("agent/pack-prompt.tmpl") }},

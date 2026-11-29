@@ -4,7 +4,7 @@ description: |
   Codebase sweeps, targeted traces, cited research and diff review as gemini: a scoped terminal leaf whose work runs
   as one typed `claude-code agents ask` with overlay `{"agent":"gemini"}` on agy, its own pin (Google first-party).
 color: purple
-tools: [Read, Write, Edit, Grep, Glob, Bash]
+tools: [Bash]
 model: haiku
 effort: low
 maxTurns: 200
@@ -50,9 +50,10 @@ rotation covers gemini's models too.
 
 Run each step once; prefix every tool description with `gemini:`.
 
-1. Run `claude-code agents brief --path gemini`; Read the path it prints, then Write the caller's brief to it unchanged.
-2. Run the ask above (it carries `--background`). It prints `job <id> started`; on usage, a refusal or a failed start,
-   hand back the exact command, output and exit code. Never do the task yourself.
+1. The dispatch hook already wrote the caller's brief to a file and put the exact ask in your prompt
+   (`claude-code agents brief --path gemini` is its path source); you have no tool to write or read it.
+2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
+   refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
    running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
 4. Verify the claim: `rtk git diff --stat` shows only the brief's owned files, and the brief's `Verify:` command passes

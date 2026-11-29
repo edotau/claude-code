@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agentpkg "github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/transcript"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/memory"
@@ -140,6 +141,7 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 	if e.mode == modeDeferred {
 		return core.Result{Context: extraNote}
 	}
+	e.relayPrompt(promptField)
 	if !fixedModelTypes[st] {
 		pinNote, pinMsg := pinModelCtx(ctx, e.run, in, e.updated, task)
 		e.fix(pinNote)
@@ -155,6 +157,34 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 		e.changed, e.systemMessage = false, ""
 	}
 	return e.result()
+}
+
+// workdirRe reads a brief header's `Workdir:` line, which the relay's ask turns into --workdir.
+var workdirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Workdir:[ \t]*(\S+)[ \t\r]*$`) })
+
+// relayPrompt swaps a relay type's prompt for its fixed ask: the brief goes to a file and the relay only runs the line.
+func (e *effortPlan) relayPrompt(promptField string) {
+	st, _ := e.updated["subagent_type"].(string)
+	brief, _ := e.updated[promptField].(string)
+	if promptField != "prompt" || !externalTypes[st] || brief == "" || strings.HasPrefix(brief, assets.RelayPromptMarker) {
+		return
+	}
+	workdir := ""
+	if m := workdirRe().FindStringSubmatch(briefHeader(brief)); m != nil {
+		workdir = m[1]
+	}
+	path, err := agentpkg.NewBriefPath(st)
+	if err == nil {
+		err = os.WriteFile(path, []byte(brief), 0o600)
+	}
+	if err != nil {
+		e.fix("dispatch-effort: relay brief file not written (" + err.Error() + "); the relay runs on the caller's prompt")
+		return
+	}
+	if prompt, ok := assets.RelayPrompt(st, path, workdir); ok {
+		e.updated[promptField] = prompt
+		e.changed = true
+	}
 }
 
 // keepPiAgent adds an `Agent: pi` header line to a brief retyped from a Pi type to claude, so the leaf still runs Pi.

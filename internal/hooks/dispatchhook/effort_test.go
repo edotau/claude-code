@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	agentpkg "github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/assets"
 	_ "github.com/edotau/claude-code/internal/driver/claude" // registers the claude row an unsigned agent's pick falls through to
 	_ "github.com/edotau/claude-code/internal/driver/codex"
 	_ "github.com/edotau/claude-code/internal/driver/copilot"
@@ -788,4 +790,27 @@ func dispatchEffortFixture(b *testing.B) string {
 		}
 	}
 	return repo
+}
+
+// A relay spawn's prompt becomes its fixed ask reading a brief file that holds the caller's prompt; a rerun keeps it.
+func TestRelayPromptRewrittenToFixedAsk(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	spawn := func(prompt string) core.Result {
+		raw, _ := json.Marshal(map[string]any{"tool_name": "Agent", "tool_input": map[string]any{
+			"subagent_type": "codex", "model": "haiku", "description": "haiku: review", "prompt": prompt}})
+		return effortResult(string(raw))
+	}
+	res := spawn("Workdir: /tmp/w\n\nreview the diff")
+	prompt, _ := res.UpdatedInput["prompt"].(string)
+	m := regexp.MustCompile(`- < (\S+)`).FindStringSubmatch(prompt)
+	if !strings.HasPrefix(prompt, assets.RelayPromptMarker) || m == nil || !strings.Contains(prompt, `"agent":"codex"`) || !strings.Contains(prompt, "--workdir /tmp/w") {
+		t.Fatalf("prompt = %q, want the fixed codex ask with its workdir", prompt)
+	}
+	if got, _ := os.ReadFile(m[1]); !strings.Contains(string(got), "review the diff") {
+		t.Fatalf("brief file = %q, want the caller's prompt", got)
+	}
+	if again, _ := spawn(prompt).UpdatedInput["prompt"].(string); again != "" && again != prompt {
+		t.Fatalf("a rewritten prompt was rewritten again: %q", again)
+	}
 }

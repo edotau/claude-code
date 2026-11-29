@@ -519,7 +519,7 @@ func (s *leafScan) addLine(b []byte) {
 	case m.Type != "user":
 	case !s.seenBrief && !bytes.Contains(b, toolResultKey): // the first user message is the brief
 		s.seenBrief = true
-		s.brief = transcript.ContentText(m.Message.Content)
+		s.brief = relayBrief(transcript.ContentText(m.Message.Content))
 	default:
 		s.addResults(m.Message.Content)
 	}
@@ -963,6 +963,21 @@ func askTask(seg string) (name, task string) {
 		task = string(b)
 	}
 	return name, normalizeTask(task)
+}
+
+// relayBrief is the caller's brief behind a hook-written relay prompt (read from its ask's file); else text.
+func relayBrief(text string) string {
+	if !strings.HasPrefix(text, assets.RelayPromptMarker) {
+		return text
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if _, file, err := relayInput(line); err == nil && file != "" {
+			if b, err := os.ReadFile(file); err == nil {
+				return string(b)
+			}
+		}
+	}
+	return text
 }
 
 func withoutRecall(prompt string) string {
