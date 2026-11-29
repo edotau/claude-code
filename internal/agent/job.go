@@ -238,7 +238,7 @@ func Cancel(rec *Record) error {
 	return err
 }
 
-// cancel reports false only when the job had exited and settled its record before any signal was sent.
+// cancel reports false when the job settled its own record before this cancel could end it.
 func cancel(rec *Record) (bool, error) {
 	if rec.PID <= 0 {
 		return false, fmt.Errorf("dispatch %q has no pid to cancel", rec.ID)
@@ -250,19 +250,38 @@ func cancel(rec *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if settledAlready(rec) {
+		return false, nil
+	}
 	if err := stopJob(rec); err != nil {
 		if errors.Is(err, errNotSignalled) { // once signalled the cancel stays: the job may be dying
 			_ = ClearCancelling(rec.ID, token)
 		}
 		return false, err
 	}
-	if _, err := failIfRunning(rec, "cancelled by claude-code agents cancel", false); err != nil {
-		return false, err
+	return finishCancel(rec)
+}
+
+// finishCancel ends a signalled job as cancelled; an end the job wrote after the signal counts unless it is ok.
+func finishCancel(rec *Record) (bool, error) {
+	applied, err := failIfRunning(rec, "cancelled by claude-code agents cancel", false)
+	if err != nil || !applied {
+		return err == nil && rec.Status != "ok", err
 	}
 	if err := failHeldContract(rec.ID); err != nil { // the killed process cannot settle it: no holder stays working
 		return false, err
 	}
-	return true, nil // the signal stopped a live job; its own end state written on the way out is still this cancel's
+	return true, nil
+}
+
+// settledAlready reports a job that ended before any signal, leaving rec as it ended.
+func settledAlready(rec *Record) bool {
+	cur, err := LoadRecord(rec.ID)
+	if err != nil || cur.Status == "running" {
+		return false
+	}
+	*rec = cur
+	return true
 }
 
 // failHeldContract fails the working contract holder currently holds, cancelled; none is not an error.
@@ -557,6 +576,9 @@ func CancelJob(ctx context.Context, name, cwd, ref string) (CancelResult, error)
 	rec, err := resolveJob(ctx, name, cwd, ref, func(r Record) bool { return r.Alive() })
 	if err != nil {
 		return CancelResult{}, err
+	}
+	if rec.Status != "running" {
+		return CancelResult{Record: rec, AlreadyFinished: true}, nil
 	}
 	if !rec.Alive() {
 		return CancelResult{}, fmt.Errorf("job %s is not running", rec.ID)

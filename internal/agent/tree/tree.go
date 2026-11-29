@@ -56,7 +56,10 @@ type Subagent struct {
 	ID          string     `json:"id"`
 	Type        string     `json:"type"` // the agent that runs: a claude relay row reads as its external agent
 	Description string     `json:"description"`
-	Status      string     `json:"status"` // running|finished|error|stale
+	Transcript  string     `json:"transcript"`       // absolute path of the agent-<id>.jsonl
+	Steps       []Step     `json:"steps,omitempty"`  // --detail --session: the last stepLimit tool calls, texts and results
+	Result      string     `json:"result,omitempty"` // --detail --session: the final SubagentHandback message
+	Status      string     `json:"status"`           // running|finished|error|stale
 	Depth       int        `json:"depth"`
 	Tokens      Tokens     `json:"tokens"`
 	LastTool    string     `json:"lastTool"`
@@ -94,6 +97,7 @@ type Dispatch struct {
 	Route          string `json:"route,omitempty"`   // the overlay confinement it was launched on; "" is no overlay confinement
 	Proxy          string `json:"proxy,omitempty"`   // the proxy route label the final attempt ran through, once recorded
 	Task           string `json:"task,omitempty"`    // first line of the brief's task, past any Owned/Mode/Verify header
+	Log            string `json:"log,omitempty"`     // absolute path of the run's combined stdout+stderr log
 
 	Files []string `json:"files,omitempty"` // --files: files the run wrote that are still dirty, repo-relative
 	Note  string   `json:"note,omitempty"`  // --files: the run's latest undelivered note to its dispatcher
@@ -153,12 +157,15 @@ type Session struct {
 	Tokens    Tokens        `json:"tokens"`
 	Subagents []Subagent    `json:"subagents"`
 	Workflows []WorkflowRun `json:"workflows,omitempty"`
+	Shells    []Shell       `json:"shells,omitempty"`    // background Bash tasks the session launched
 	Name      string        `json:"name,omitempty"`      // live registry (sessions/<pid>.json) name
 	PID       int           `json:"pid,omitempty"`       // live CLI process id
 	Live      bool          `json:"live,omitempty"`      // a live registry entry names this session
 	CLIStatus string        `json:"cliStatus,omitempty"` // registry status: idle|busy|waiting
 	Mode      string        `json:"mode,omitempty"`      // launch mode: interactive|bg
 	Notes     []string      `json:"notes,omitempty"`     // --files: undelivered notes from this session's subagents
+
+	Dispatches []Dispatch `json:"dispatches,omitempty"` // every dispatch this session launched, flat, children carry parent
 }
 
 // Tree is the stable `agents tree --format json` schema; live sessions also carry registry fields.
@@ -178,6 +185,7 @@ type Options struct {
 	Session string
 	Now     func() time.Time
 	Files   bool       // add the files each leaf holds, its latest note, and the free files
+	Steps   bool       // with Session: each subagent's last steps and final result
 	scans   *scanCache // kept across watch ticks; nil loads and saves one per build
 }
 
@@ -212,6 +220,9 @@ func listing(claudeDir string, opts Options, showAll bool) (*Tree, error) {
 	if opts.Files {
 		attachHoldings(tree, cwdTop(), opts.now())
 	}
+	if opts.Steps && opts.Session != "" {
+		attachSteps(tree)
+	}
 	return tree, nil
 }
 
@@ -242,10 +253,33 @@ func build(claudeDir string, opts Options) (*Tree, error) {
 		if e, ok := reg[s.ID]; ok {
 			s = applyRegistry(s, e)
 		}
+		if !s.Live {
+			s.Shells = settleShells(s.Shells)
+		}
 		tree.Sessions = append(tree.Sessions, s)
 	}
 	slices.SortStableFunc(tree.Sessions, func(a, b Session) int { return b.Updated.Compare(a.Updated) })
+	attachLaunched(tree.Sessions, scans, opts, now)
 	return tree, nil
+}
+
+// attachLaunched gives each session the dispatches it launched (any status, children by parent id), newest first.
+func attachLaunched(sessions []Session, scans *scanCache, opts Options, now time.Time) {
+	ids := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		ids[s.ID] = true
+	}
+	var since time.Time
+	if opts.Session == "" {
+		since = now.Add(-time.Duration(max(opts.Days, 1)) * 24 * time.Hour)
+	}
+	by := map[string][]Dispatch{}
+	for _, rec := range scans.recs.LaunchedBy(ids, since) {
+		by[rec.Launcher] = append([]Dispatch{dispatchFromRecord(rec, "", now)}, by[rec.Launcher]...)
+	}
+	for i := range sessions {
+		sessions[i].Dispatches = by[sessions[i].ID]
+	}
 }
 
 func appendLiveTranscripts(all []transcriptFile, reg map[string]regEntry, sessionFiles []string) []string {
@@ -362,6 +396,7 @@ func buildSession(transcriptPath string, now time.Time, scans *scanCache) Sessio
 		Updated:  updated,
 		Status:   sessionStatus(updated, now),
 		headless: head.headless,
+		Shells:   scans.scanMain(transcriptPath).shells(project, id),
 	}
 
 	for _, agentFile := range transcript.WorkflowAgentFiles(filepath.Join(sessionDir, "subagents")) {
@@ -415,6 +450,7 @@ func buildSubagent(transcriptPath string, now time.Time, cwd string, scans *scan
 		ID:          id,
 		Type:        meta.AgentType,
 		Description: meta.Description,
+		Transcript:  transcriptPath,
 		Status:      subagentStatus(meta.Finished, updated, now),
 		Depth:       meta.SpawnDepth,
 		Tokens:      e.totals(),

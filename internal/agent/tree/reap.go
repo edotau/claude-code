@@ -482,10 +482,14 @@ func dispatchFromRecord(rec agent.Record, matched string, now time.Time) Dispatc
 		usage = &live
 	}
 	task = strings.TrimSpace(contractNote(rec.ID) + " " + task)
+	status := rec.Status
+	if status == "error" && rec.FailKind == agent.FailCancelled {
+		status = "cancelled"
+	}
 	return applySignal(Dispatch{
 		ID: rec.ID, Agent: rec.Agent, Provider: rec.Provider, Model: cmp.Or(rec.Model, rec.Request.Model),
-		Status: rec.Status, Duration: duration, Fallback: rec.Fallback, Runner: agent.RunnerOf(rec), recType: rec.Type,
-		FallbackReason: rec.FallbackReason, Matched: matched, Route: route.Join(rec.Route.Provider, rec.Route.Profile), Task: task, Proxy: rec.Proxy,
+		Status: status, Duration: duration, Fallback: rec.Fallback, Runner: agent.RunnerOf(rec), recType: rec.Type,
+		FallbackReason: rec.FallbackReason, Matched: matched, Route: route.Join(rec.Route.Provider, rec.Route.Profile), Task: task, Proxy: rec.Proxy, Log: rec.LogPath(),
 		Parent: rec.Parent, Depth: rec.Depth, Usage: usage,
 		carry: rec.Request.Carry, codeMode: answeredInCodeMode(rec), routeKind: cmp.Or(rec.RanRoute.Provider, rec.Route.Provider), takeover: rec.TakeoverOf != "", launch: launchLabel(rec),
 	}, rec, now)

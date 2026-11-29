@@ -346,7 +346,7 @@ func cmdAgentsTree(args []string) int {
 		return 2
 	}
 	all := *detail || *session != "" // a named session shows whole; json always does
-	opts := tree.Options{Days: *days, Session: *session, Files: *files}
+	opts := tree.Options{Days: *days, Session: *session, Files: *files, Steps: *detail && *format == helptext.JSON}
 	return tree.Show(paths.ConfigDir(), opts, tree.View{JSON: *format == helptext.JSON, All: all,
 		Watch: *watch, Interval: *interval})
 }

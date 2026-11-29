@@ -92,6 +92,7 @@ type Record struct {
 	ToolStats      ToolStats   `json:"tool_stats,omitempty"`    // per tool name: calls, errors, total ms
 	Progress       string      `json:"progress,omitempty"`      // "part 2/3"
 	Owner          int         `json:"owner,omitempty"`         // launching Claude Code session pid (inflight.SessionOwner)
+	Launcher       string      `json:"launcher,omitempty"`      // Claude Code session id that launched the root dispatch
 	Host           string      `json:"host,omitempty"`          // ask --host: the ssh host the dispatch ran on
 	FallbackPolicy string      `json:"fallback_mode,omitempty"` // the --fallback mode asked for (all|agents|none)
 	RoutePlan      *RoutePlan  `json:"route_plan,omitempty"`    // the dispatch's one routing decision; nil on an old record
@@ -250,8 +251,18 @@ func NewRecord(name string, req RunOptions, now time.Time) Record {
 	rec := Record{Schema: dispatchSchema, ID: recordID(now, name), Time: now.UTC(), Agent: name, Request: req, Status: "running",
 		Parent: parent, Depth: depth, MaxDepth: &maxDepth, MaxChildren: &children, MaxTreeTokens: &treeTokens,
 		Route: route.Route{Provider: provider, Profile: profile}, Experiment: experimentOf(name, req), Role: string(dispatchRole(context.Background(), req.Prompt))}
+	rec.Launcher = launcherSession(ctx, parent)
 	rec.Overlay = storeOverlay(rec)
 	return rec
+}
+
+// launcherSession is the launching session's env id for a top-level dispatch; a child keeps its parent record's.
+func launcherSession(ctx context.Context, parent string) string {
+	if parent == "" {
+		return proc.Value(ctx, paths.SessionIDEnv)
+	}
+	pr, _ := parentRecord(parent)
+	return pr.Launcher
 }
 
 // Experimenter is an optional Driver method: the trial a run of req carries, for the record.
@@ -878,6 +889,39 @@ func (x *RecordIndex) Load(ids []string) []Record {
 	var out []Record
 	for _, id := range ids {
 		if r, err := loadRecord(id, x.list); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// LaunchedBy loads, oldest first, records at or after since (zero: all) launched by sessions; decodes matches only.
+func (x *RecordIndex) LaunchedBy(sessions map[string]bool, since time.Time) []Record {
+	dir := paths.DispatchDir()
+	names, _ := x.list(dir)
+	from := ""
+	if !since.IsZero() {
+		from = since.UTC().Format("20060102T150405")
+	}
+	marker := []byte(`"launcher": "`)
+	var out []Record
+	for _, n := range names {
+		if n < from {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			continue
+		}
+		_, rest, ok := bytes.Cut(b, marker)
+		if !ok {
+			continue
+		}
+		id, _, _ := bytes.Cut(rest, []byte(`"`))
+		if !sessions[string(id)] {
+			continue
+		}
+		if r, err := decodeRecord(b); err == nil {
 			out = append(out, r)
 		}
 	}

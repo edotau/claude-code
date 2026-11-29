@@ -28,7 +28,7 @@ func TestSaveScanCachePrunesDeletedTranscriptWhenClean(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"schema":2,"files":{` + strconv.Quote(gone) + `:{"size":1}}}`
+	seed := `{"schema":` + strconv.Itoa(scanCacheSchema) + `,"files":{` + strconv.Quote(gone) + `:{"size":1}}}`
 	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}

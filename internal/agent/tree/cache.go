@@ -21,7 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
-const scanCacheSchema = 2
+const scanCacheSchema = 3
 
 var usageKey = []byte(`"usage"`)
 
@@ -45,6 +45,9 @@ type scanEntry struct {
 	Resp    []respTokens `json:"resp,omitempty"`
 	IDs     []string     `json:"dispatch_ids,omitempty"`
 	Model   string       `json:"model,omitempty"` // message.model of the newest usage-bearing response
+
+	Shells  []shellRec `json:"shells,omitempty"`   // main transcripts only: background Bash launches
+	TaskDir string     `json:"task_dir,omitempty"` // the dir an observed task output file sits in
 
 	MetaOK    bool         `json:"meta_ok,omitempty"` // Meta and Phase describe the .meta.json stamped below
 	MetaSize  int64        `json:"meta_size,omitempty"`
@@ -240,7 +243,12 @@ func (c *scanCache) touch() {
 }
 
 // scan returns the transcript's entry, resuming at the cached offset; a nil cache or read failure gives a throwaway.
-func (c *scanCache) scan(path string) *scanEntry {
+func (c *scanCache) scan(path string) *scanEntry { return c.scanKind(path, false) }
+
+// scanMain is scan for a main session transcript: it folds background shells, not token totals.
+func (c *scanCache) scanMain(path string) *scanEntry { return c.scanKind(path, true) }
+
+func (c *scanCache) scanKind(path string, main bool) *scanEntry {
 	info, err := os.Stat(path)
 	if err != nil {
 		return &scanEntry{}
@@ -254,7 +262,7 @@ func (c *scanCache) scan(path string) *scanEntry {
 		return e
 	}
 	e = e.resumeFrom(info.Size())
-	if err := foldFrom(path, e); err != nil {
+	if err := foldFrom(path, e, main); err != nil {
 		return &scanEntry{IDs: e.IDs}
 	}
 	e.Size, e.MtimeNS = info.Size(), info.ModTime().UnixNano()
@@ -269,11 +277,12 @@ func (e *scanEntry) resumeFrom(size int64) *scanEntry {
 	if e == nil || size <= e.Size || e.Offset > size {
 		return &scanEntry{}
 	}
-	return &scanEntry{Offset: e.Offset, Fixed: e.Fixed, Resp: slices.Clone(e.Resp), IDs: slices.Clone(e.IDs), Model: e.Model}
+	return &scanEntry{Offset: e.Offset, Fixed: e.Fixed, Resp: slices.Clone(e.Resp), IDs: slices.Clone(e.IDs), Model: e.Model,
+		Shells: slices.Clone(e.Shells), TaskDir: e.TaskDir}
 }
 
-// foldFrom folds the complete lines after e.Offset into e and advances the offset.
-func foldFrom(path string, e *scanEntry) error {
+// foldFrom folds the complete lines after e.Offset into e (shells when main, else tokens) and advances the offset.
+func foldFrom(path string, e *scanEntry, main bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -282,7 +291,12 @@ func foldFrom(path string, e *scanEntry) error {
 	if _, err := f.Seek(e.Offset, io.SeekStart); err != nil {
 		return err
 	}
-	n, err := textutil.ScanRawLines(f, true, newFolder(e).add)
+	fold := newFolder(e)
+	add := fold.add
+	if main {
+		add = fold.addMain
+	}
+	n, err := textutil.ScanRawLines(f, true, add)
 	e.Offset += n
 	return err
 }
