@@ -75,8 +75,13 @@ test('detail plan: one entry per session for expanded subagents, files separate'
   assert.deepEqual(p.others, ['f']);
 });
 
-test('step id is stable across polls and distinguishes position', () => {
-  const s = { at: '2026-11-29T10:00:00Z', tool: 'Bash' };
-  assert.equal(stepId('t', 2, s), stepId('t', 2, { ...s, text: 'more' }));
-  assert.notEqual(stepId('t', 2, s), stepId('t', 3, s));
+test('step id keys on seq so a sliding window keeps surviving keys', () => {
+  const win = (from, to) => Array.from({ length: to - from }, (_, i) => ({ seq: from + i, tool: 'Bash' }));
+  const keys = (w) => w.map((s, i) => stepId('t', i, s));
+  const a = keys(win(0, 100));
+  const b = keys(win(50, 150));
+  assert.deepEqual(b.slice(0, 50), a.slice(50));
+  assert.equal(new Set([...a, ...b]).size, a.length + b.length - b.slice(0, 50).length);
+  const old = { at: '2026-11-29T10:00:00Z', tool: 'Bash' };
+  assert.notEqual(stepId('t', 2, old), stepId('t', 3, old));
 });

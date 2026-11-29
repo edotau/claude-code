@@ -45,7 +45,7 @@ type shellRec struct {
 }
 
 var shellMarkers = [][]byte{
-	[]byte(`"run_in_background":true`), []byte(`"backgroundTaskId"`), []byte(`<task-notification>`), []byte(`.output`),
+	[]byte(`"run_in_background"`), []byte(`"backgroundTaskId"`), []byte(`<task-notification>`), []byte(`.output`),
 }
 
 var (

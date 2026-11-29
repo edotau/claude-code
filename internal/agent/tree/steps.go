@@ -5,6 +5,7 @@ package tree
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -25,6 +26,8 @@ type Step struct {
 	Text  string    `json:"text,omitempty"`
 	At    time.Time `json:"at"`
 	Error bool      `json:"error,omitempty"` // the tool call's result came back as an error
+	Seq   int       `json:"seq"`             // absolute 0-based position among all the transcript's steps
+	id    string    // tool_use id, to evict its index entry
 }
 
 // stepLine is the transcript record subset the steps read.
@@ -60,42 +63,57 @@ func fillSteps(sub *Subagent) {
 		return
 	}
 	defer f.Close() // read-only handle: a close error loses nothing
-	var steps []Step
-	index := map[string]int{} // tool_use id -> its step, to flag an error result
-	_, _ = textutil.ScanRawLines(f, true, func(line []byte) {
-		steps = foldStep(steps, index, line, &sub.Result)
-	})
-	sub.Steps = steps[max(len(steps)-stepLimit, 0):]
+	w := &stepWindow{index: map[string]int{}}
+	_, _ = textutil.ScanRawLines(f, true, func(line []byte) { w.fold(line, &sub.Result) })
+	sub.Steps = slices.Clone(w.steps)
 }
 
-// foldStep appends one record's steps; index positions stay valid because steps only grow until the final cut.
-func foldStep(steps []Step, index map[string]int, line []byte, result *string) []Step {
+// stepWindow holds the newest stepLimit steps; base is how many older steps were evicted.
+type stepWindow struct {
+	steps []Step
+	index map[string]int // tool_use id -> absolute seq, to flag an error result
+	base  int
+}
+
+// fold adds one record's steps.
+func (w *stepWindow) fold(line []byte, result *string) {
 	var rec stepLine
 	if json.Unmarshal(line, &rec) != nil || (rec.Type != "assistant" && rec.Type != "user") {
-		return steps
+		return
 	}
 	var blocks []transcriptBlock
 	if json.Unmarshal(rec.Message.Content, &blocks) != nil {
-		return steps
+		return
 	}
 	at := parseRFC3339(rec.Timestamp)
 	for _, b := range blocks {
 		if rec.Type == "user" {
-			flagError(steps, index, b)
+			w.flagError(b)
 		} else if st, ok := assistantStep(b, at, result); ok {
-			if st.Kind == "tool" {
-				index[b.ID] = len(steps)
-			}
-			steps = append(steps, st)
+			w.add(st, b.ID)
 		}
 	}
-	return steps
 }
 
-// flagError marks the tool step a failed tool_result answers.
-func flagError(steps []Step, index map[string]int, b transcriptBlock) {
-	if i, ok := index[b.ToolUseID]; ok && b.Type == "tool_result" && b.IsError {
-		steps[i].Error = true
+func (w *stepWindow) add(st Step, id string) {
+	st.Seq = w.base + len(w.steps)
+	if len(w.steps) == stepLimit {
+		delete(w.index, w.steps[0].id)
+		copy(w.steps, w.steps[1:])
+		w.steps = w.steps[:stepLimit-1]
+		w.base++
+	}
+	if st.Kind == "tool" {
+		st.id = id
+		w.index[id] = st.Seq
+	}
+	w.steps = append(w.steps, st)
+}
+
+// flagError marks the tool step a failed tool_result answers; an evicted step is gone from the index.
+func (w *stepWindow) flagError(b transcriptBlock) {
+	if seq, ok := w.index[b.ToolUseID]; ok && b.Type == "tool_result" && b.IsError {
+		w.steps[seq-w.base].Error = true
 	}
 }
 

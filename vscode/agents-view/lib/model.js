@@ -103,8 +103,9 @@ function detailPlan(tasks, expanded, changed) {
   return { sessions, others };
 }
 
-// Stable id of a step across polls: task id, position and its timestamp or tool.
+// Stable id of a step across polls: the backend's absolute seq, else (older binaries) window index plus time/tool.
 function stepId(taskId, i, step) {
+  if (step && typeof step.seq === 'number') return taskId + ':' + step.seq;
   return [taskId, i, (step && (step.at || step.tool || step.kind)) || ''].join('|');
 }
 
