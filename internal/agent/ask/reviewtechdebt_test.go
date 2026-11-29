@@ -102,9 +102,12 @@ func TestInDiffFindingGoesToFixerOnce(t *testing.T) {
 	if len(prompts) != 2 {
 		t.Fatalf("fixer asks = %d, want triage + one edit", len(prompts))
 	}
+	if !strings.Contains(prompts[0], "r-1-3") { // triage sees the HIGH caller; the edit ask holds only what triage planned
+		t.Errorf("triage prompt must hold the out-of-diff HIGH caller:\n%s", prompts[0])
+	}
 	for _, p := range prompts {
-		if strings.Contains(p, "r-1-2") || !strings.Contains(p, "r-1-1") || !strings.Contains(p, "r-1-3") {
-			t.Errorf("fixer prompt must hold the in-diff finding and the HIGH caller, not the MEDIUM techdebt:\n%s", p)
+		if strings.Contains(p, "r-1-2") || !strings.Contains(p, "r-1-1") {
+			t.Errorf("fixer prompt must hold the in-diff finding, not the MEDIUM techdebt:\n%s", p)
 		}
 	}
 	if got := d.st.find("r-1-1").Resolution; got != "fix" {
