@@ -432,7 +432,8 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return err
 	}
 	d.st = st
-	return d.settleTechdebt(diff)
+	d.noteChanged(diff)
+	return nil
 }
 
 // addTokens counts a reviewer's usage into the round's stat and the detached job's record.

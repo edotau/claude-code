@@ -50,7 +50,7 @@ func TestTechdebtArea(t *testing.T) {
 	}
 }
 
-// loopWithFindings is a loop whose round 1 holds an in-diff and a pre-existing finding, already settled.
+// loopWithFindings is a loop whose round 1 holds an in-diff finding and two outside the changed lines.
 func loopWithFindings(t *testing.T) *reviewLoop {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -69,9 +69,7 @@ func loopWithFindings(t *testing.T) *reviewLoop {
 		t.Fatal(err)
 	}
 	d := &reviewLoop{root: root, fixer: "claude", st: st}
-	if err := d.settleTechdebt([]byte(hunkDiff)); err != nil {
-		t.Fatal(err)
-	}
+	d.noteChanged([]byte(hunkDiff))
 	return d
 }
 
@@ -90,22 +88,16 @@ func gitBase(t *testing.T, root string) string {
 	return strings.TrimSpace(head)
 }
 
-func TestPreExistingFindingFiledAsTechdebt(t *testing.T) {
+// Being outside the changed lines settles nothing: every finding stays open for triage.
+func TestNoFindingSettlesByLocation(t *testing.T) {
 	d := loopWithFindings(t)
-	if got := d.st.find("r-1-2").Resolution; got != resTechdebt {
-		t.Fatalf("pre-existing resolution = %q, want techdebt", got)
-	}
-	for _, id := range []string{"r-1-1", "r-1-3"} { // in the diff, and a HIGH at an unchanged caller
+	for _, id := range []string{"r-1-1", "r-1-2", "r-1-3"} {
 		if got := d.st.find(id).Resolution; got != "" {
 			t.Errorf("%s resolution = %q, want open", id, got)
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "memory", "techdebt", "cli.md"))
-	if err != nil || !strings.Contains(string(b), "internal/cli/old.go:40") || !strings.Contains(string(b), d.st.ID) {
-		t.Fatalf("techdebt note = %q, %v", b, err)
-	}
-	if _, done := d.st.stop(); done {
-		t.Fatal("the in-diff HIGH is still open; the loop must not stop clean")
+	if _, err := os.Stat(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "memory", "techdebt")); !os.IsNotExist(err) {
+		t.Fatalf("techdebt filed without triage: %v", err)
 	}
 }
 
@@ -119,13 +111,13 @@ func TestInDiffFindingGoesToFixerOnce(t *testing.T) {
 	if len(prompts) != 2 {
 		t.Fatalf("fixer asks = %d, want triage + one edit", len(prompts))
 	}
-	if !strings.Contains(prompts[0], "r-1-3") { // triage sees the HIGH caller; the edit ask holds only what triage planned
-		t.Errorf("triage prompt must hold the out-of-diff HIGH caller:\n%s", prompts[0])
-	}
-	for _, p := range prompts {
-		if strings.Contains(p, "r-1-2") || !strings.Contains(p, "r-1-1") {
-			t.Errorf("fixer prompt must hold the in-diff finding, not the MEDIUM techdebt:\n%s", p)
+	for _, id := range []string{"r-1-1", "r-1-2", "r-1-3"} { // triage sees every open finding
+		if !strings.Contains(prompts[0], id) {
+			t.Errorf("triage prompt lacks %s:\n%s", id, prompts[0])
 		}
+	}
+	if !strings.Contains(prompts[1], "r-1-1") { // the edit ask holds only what triage planned
+		t.Errorf("edit prompt lacks the planned r-1-1:\n%s", prompts[1])
 	}
 	if got := d.st.find("r-1-1").Resolution; got != "fix" {
 		t.Errorf("in-diff resolution = %q, want fix", got)

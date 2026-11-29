@@ -150,38 +150,9 @@ func fileTechdebt(root string, f roundFinding, ledger, evidence string, now time
 	return path, werr
 }
 
-// settleTechdebt files open LOW and MEDIUM findings outside diff's changed lines; HIGH+ stay open for triage.
-func (d *reviewLoop) settleTechdebt(diff []byte) error {
-	set := parseChangedLines(string(diff))
-	d.changed = set
-	if len(set) == 0 {
-		return nil
-	}
-	pre := d.latest(func(f roundFinding) bool {
-		return f.Resolution != "" || serious(f) || set.has(repoRel(d.root, f.File), f.Line) // HIGH+ may hit an unchanged caller
-	})
-	if len(pre) == 0 {
-		return nil
-	}
-	now := time.Now()
-	for _, f := range pre {
-		if _, err := fileTechdebt(d.root, f, d.st.ID, "", now); err != nil {
-			return fmt.Errorf("techdebt not filed for %s: %w", f.ID, err)
-		}
-	}
-	st, err := updateReview(d.st.ID, func(s *reviewFile) error {
-		for _, f := range pre {
-			if err := s.resolve(d.root, f.ID, resTechdebt, ""); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		d.st = st
-		loopLogf("%d finding(s) outside the changed lines filed as techdebt", len(pre))
-	}
-	return err
+// noteChanged records diff's changed lines; triage may settle a finding outside them as techdebt only with a base cite.
+func (d *reviewLoop) noteChanged(diff []byte) {
+	d.changed = parseChangedLines(string(diff))
 }
 
 // baseCite checks that cite is path:line within the file as it is on base, so new code is no evidence.
