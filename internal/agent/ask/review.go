@@ -188,7 +188,7 @@ type Reviewer struct {
 	SameFamily   bool
 }
 
-// ReviewerFor is the first ready other-family hop or roster agent for authorAgent, else Claude a tier up, flagged.
+// ReviewerFor is the first ready other-family hop for authorAgent, else Claude a tier up, flagged same-family.
 func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
 	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: authorAgent, Fallback: route.FallbackAgents, Preview: true})
 	if err != nil {
@@ -198,25 +198,7 @@ func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer
 	for _, d := range ch.Dispatches {
 		hops = append(hops, Reviewer{Agent: d.Agent.Name(), Model: d.Model})
 	}
-	r := pickReviewer(authorModel, hops)
-	if r.SameFamily { // the ladder had no other family: take any ready roster agent that is one
-		r = rosterReviewer(authorAgent, authorModel, r)
-	}
-	return r, nil
-}
-
-// rosterReviewer is the first available roster agent of another family than the author's model, else fallback unchanged.
-func rosterReviewer(author, authorModel string, fallback Reviewer) Reviewer {
-	fam := router.ReviewFamily(author, authorModel) // a pi author running Claude is the claude family
-	for _, n := range agent.RosterNames() {
-		if n == agentid.Pi || router.ReviewFamily(n, "") == fam {
-			continue // pi is a runner with no family of its own
-		}
-		if a, err := agent.Lookup(n); err == nil && a.Available() == nil {
-			return Reviewer{Agent: n}
-		}
-	}
-	return fallback
+	return pickReviewer(authorModel, hops), nil
 }
 
 // pickReviewer is ReviewerFor over the ladder's hops in order; router.Aliases runs from the top tier down.
