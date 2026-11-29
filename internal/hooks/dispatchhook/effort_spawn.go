@@ -88,6 +88,9 @@ func spawnAnswer(in *core.Input) core.Result {
 	if res.Decision == core.Allow {
 		maps.Copy(out, changedFields(in.ToolInput(), res.UpdatedInput, true))
 	}
+	if res.Decision == core.Block { // the mod has no deny field: the spawn's prompt becomes the refusal its agent hands back
+		out["prompt"] = "BLOCKED by the dispatch hook: " + res.Reason + "\nRun no command and do no task; hand back BLOCKED with this reason."
+	}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return core.Result{Stdout: "{}", Stderr: "dispatch-effort: spawn answer: " + err.Error()}

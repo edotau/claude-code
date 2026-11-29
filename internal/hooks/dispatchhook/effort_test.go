@@ -953,3 +953,14 @@ func TestRetypedRelayWrapperRestoresBrief(t *testing.T) {
 		t.Fatalf("retyped = %q with prompt %q, want claude and the original brief", st, got)
 	}
 }
+
+// The spawn mod query for a relay whose brief cannot be written answers a refusal prompt, not `{}` and the raw brief.
+func TestSpawnAnswerRefusesWhenRelayBriefNotWritten(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	res := spawnAnswer(core.ParseInput(strings.NewReader(relaySpawnDoc("codex", "review the diff", ""))))
+	var out map[string]string
+	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || !strings.Contains(out["prompt"], "no ask to run") || strings.Contains(out["prompt"], "review the diff") {
+		t.Fatalf("answer %q (%v), want a prompt that refuses with the reason and drops the brief", res.Stdout, err)
+	}
+}
