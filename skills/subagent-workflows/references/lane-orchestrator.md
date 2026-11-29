@@ -85,6 +85,6 @@ Everything converges in the worktree before it merges onto the source branch; th
 
 ## Test scenarios
 
-- **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the collector sign-off.
+- **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the head test.
 - **Error**: report a failed or budget-ended leaf (id, files, stop point) and dispatch the rest as a narrower task
   (R34).

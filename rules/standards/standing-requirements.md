@@ -51,7 +51,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   loaded benchmarks. Enforced in part by post-commit bench and doctor; hook changes affect cost only (R27).
 - **R23 Land commit-ready, test at the head:** every tracked edit, the main session's included, happens in a
   worktree (`WORKTREE_MODE=lanes` is the default), never uncommitted in the live checkout. A lane runs build,
-  `go vet`, lint and targeted tests (its changed packages only), then the review loop (R28), fixes what it finds and
+  `go vet` and lint, no tests, then the review loop (R28), fixes what it finds and
   lands as commits on the head of the local working branch, without asking and without a full build or audit.
   Tests run once, at the head (owner, 2026-11-28): everything landed is tested together once at that head (changed +
   importing packages) and fixed there in new

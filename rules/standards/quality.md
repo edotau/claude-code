@@ -88,8 +88,8 @@ Require review (`/code-review`), green scoped checks, manual checks for user-fac
 R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
 at once (R25); only owner judgments (R25, R27) wait.
 
-**Review loop (R28):** collect finished lanes without lane reviews; run `claude-code review loop` (default 1 round;
-`--mode review`) on the merged diff before the final test gate. The reviewer is another model family and sees only the
+**Review loop (R28):** each lane runs `claude-code review loop` (default 1 round; `--mode review`) on its own diff
+in its lane gate, before landing. The reviewer is another model family and sees only the
 diff, the context files and the settled list. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`,
 churn and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review
 resolve`), not by this rule. Land only with every finding at every severity (LOW included) fixed, or contested with a

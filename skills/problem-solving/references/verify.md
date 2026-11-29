@@ -20,8 +20,8 @@ head after landing (main session only). Leaf check: `claude-code agents lint <fi
 
 ```text
 Gate 1: FORMAT/LINT   — formatters + linters clean                         — every iteration
-Gate 2: SCOPED TESTS  — the tests for the packages/modules touched, named  — main session, once at the final step
-Gate 3: FINAL PASS    — full build + full test suite + security scan      — ONCE at landing, main session
+Gate 2: SCOPED TESTS  — the tests for the packages/modules touched, named  — main session, once at the head after landing
+Gate 3: FINAL PASS    — full build + full test suite + security scan      — ONCE at the head, main session
 Gate 4: AUTH/SEC      — auth verification (auth changes only); no hardcoded secrets — part of the final pass
 Gate 5: SIMPLIFY      — Skill(simplify) over the diff, before Gate 2      — every code change, no approval
 Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — part of the final pass
@@ -31,7 +31,7 @@ Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — 
 
 Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gates 2, 3, 4 and 6 ONCE as
 the final pass. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the remaining
-failures. Gates 2, 3, 4 and 6 belong to the main session at landing; a subagent stops after Gate 1
+failures. Gates 2, 3, 4 and 6 belong to the main session at the branch head after landing; a subagent stops after Gate 1
 (`claude-code agents lint <files>`) and runs no test of any shape.
 
 Per-gate fixes:

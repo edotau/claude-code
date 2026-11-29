@@ -68,10 +68,10 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
-| 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
-| 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on the collector, or on the working-tree diff when no worktree was used | Simplified, review-clean diff | Every finding fixed or contested with a cite (`quality.md` → Completion) |
-| 9. Test & Land | `claude-code worktree land <collector>` (its scoped gate: changed and importing packages, in the collector); with no worktree, run that gate on the live checkout with `claude-code agents diff --check` | Tested, landed diff, uncommitted | Final test gate green |
-| 10. Commit | Main session, only when authorized: LAST-MILE below; then `worktree clean` | Commit on the local branch; a push only per `CLAUDE.md` hard rule 4 | Nothing of this task left uncommitted; others' files stay, listed under `excluded` |
+| 7. Lane gate | In each lane: build, vet, lint, `Skill(simplify)` + ledgered review loop (`rules/standards/quality.md` → Completion) on the lane's diff | Simplified, review-clean lane | Every finding fixed in the lane or contested with a cite |
+| 8. Land | `claude-code worktree land <lane>` | Lane commits on the working-branch head | Lane gate and ledger clean; no leaf still running in the lane |
+| 9. Head test | Main session: tests run once over everything landed (changed + importing packages) at the head | Tested head | Green; a failure is fixed in new commits, never reverted |
+| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 5 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
@@ -100,7 +100,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
   changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running in a lane before landing it.
-- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 4).
+- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 5).
 
 Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
 
