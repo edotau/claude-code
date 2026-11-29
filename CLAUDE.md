@@ -38,16 +38,15 @@ Claude Code reads these source files directly; external CLI projections refresh 
    comes from the OS keyring, `HARNESS_VAULT_KEY`, or `key_command`.
 3. **Commit messages carry NO AI-attribution footers** (`Co-Authored-By: Claude`,
    `Generated with Claude Code`, …) — this overrides any default that says to add them.
-4. **Never `git stash` / `checkout` / `reset` / `restore`, and never rewrite a shared commit (`commit --amend`,
-   `rebase`), in the live checkout (`~/.claude`).** It is one checkout shared by parallel subagents and every live
-   session; fix a commit with a new one. Worktree choice and commands: `rules/harness/workflow-tree.md`.
-5. **Finish at the requested boundary.** A review or an edit task stops there. To land an authorized change,
-   follow `rules/harness/workflow-tree.md`. A lane lands on the local working branch without asking and without a
-   full build or audit (uncommitted in the live checkout; the owner commits) unless its diff adds a restriction.
+4. **Finish at the requested boundary.** A review or an edit task stops there. To land an authorized change,
+   follow `rules/harness/workflow-tree.md` (R23): every tracked edit happens in a worktree; a lane passes build, vet,
+   lint and the review loop, then lands as commits on the local working branch's head without asking and without a
+   full build or audit, unless its diff adds a restriction. Everything landed is tested once at the head and fixed
+   there in new commits; when a landing breaks something, the sessions involved say so over `agents msg`, agree who
+   takes the fix (usually whoever landed it; a repair leaf for a conflict) and keep moving (R38).
    **A push to origin main needs a green full build (macOS, `GOOS=linux` build, `GOOS=windows` vet) and `make audit`
-   first**; then install and live-check on the Mac (the required check; WSL is a periodic sync, R19). Landed code
-   may be imperfect: when a landing breaks something, the sessions involved say so over `agents msg`, agree who
-   takes the fix (usually whoever landed it; a repair leaf for a conflict) and keep moving. `make install` after pulls.
+   first**; then install and live-check on the Mac (the required check; WSL is a periodic sync, R19). `make install`
+   after pulls.
 
 ## Behavioral guidelines
 
@@ -90,7 +89,8 @@ Claude Code reads these source files directly; external CLI projections refresh 
    (`cat f` → `rtk read f`; the form `rtk rewrite '<cmd>'` prints; exact output and program code stay bare:
    `rules/standards/rtk.md`); Agent `description` is `<model>: lower-case task`.
 
-Simplicity, comments, verification order and testing: `rules/standards/` (always loaded).
+Simplicity, comments and verification order: `rules/standards/` (always loaded); testing:
+`rules/standards/testing-guidelines.md` (loads with test files).
 
 ## How-to — by area
 

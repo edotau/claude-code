@@ -71,7 +71,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 7. Lane gate | In each lane: build, vet, lint, `Skill(simplify)` + ledgered review loop (`rules/standards/quality.md` → Completion) on the lane's diff | Simplified, review-clean lane | Every finding fixed in the lane or contested with a cite |
 | 8. Land | `claude-code worktree land <lane>` | Lane commits on the working-branch head | Lane gate and ledger clean; no leaf still running in the lane |
 | 9. Head test | Main session: tests run once over everything landed (changed + importing packages) at the head | Tested head | Green; a failure is fixed in new commits, never reverted |
-| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 5 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |
+| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
@@ -100,7 +100,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
   changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running in a lane before landing it.
-- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 5).
+- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 4).
 
 Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
 
