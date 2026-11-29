@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -750,8 +751,10 @@ const (
 )
 
 var (
-	benchLaneName   = regexp.MustCompile(`^bench-[a-z0-9._-]+-[0-9]{8}-[0-9]+$`)
-	autofixLaneName = regexp.MustCompile(`^autofix-[0-9a-f]{7}$`)
+	benchLaneName = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^bench-[a-z0-9._-]+-[0-9]{8}-[0-9]+$`)
+	})
+	autofixLaneName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^autofix-[0-9a-f]{7}$`) })
 	laneList        = func(ctx context.Context, top string) (string, error) {
 		bin, err := laneBin()
 		if err != nil {
@@ -805,7 +808,7 @@ func autoLanes(ctx context.Context, top string) ([]autoLane, error) {
 	lanes := make([]autoLane, 0, len(listed))
 	for _, lane := range listed {
 		name := filepath.Base(lane.Path)
-		if (benchLaneName.MatchString(name) || autofixLaneName.MatchString(name)) && lane.Branch == "worktree-"+name {
+		if (benchLaneName().MatchString(name) || autofixLaneName().MatchString(name)) && lane.Branch == "worktree-"+name {
 			lane.Name = name
 			lanes = append(lanes, lane)
 		}

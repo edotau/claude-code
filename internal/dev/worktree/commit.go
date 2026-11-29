@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/dev/plans"
@@ -162,10 +163,12 @@ func titleText(title, id string) string {
 	return strings.TrimSpace(title)
 }
 
-var commitShortstat = regexp.MustCompile(`^ [0-9]+ files? changed(?:, [0-9]+ (?:insertions?\(\+\)|deletions?\(-\)))*$`)
+var commitShortstat = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^ [0-9]+ files? changed(?:, [0-9]+ (?:insertions?\(\+\)|deletions?\(-\)))*$`)
+})
 
 func withoutShortstat(out string) string {
-	return strings.Join(slices.DeleteFunc(strings.Split(out, "\n"), commitShortstat.MatchString), "\n")
+	return strings.Join(slices.DeleteFunc(strings.Split(out, "\n"), commitShortstat().MatchString), "\n")
 }
 
 // tickPlans ticks the plans the new HEAD advances for every agent; a failure never fails the commit.

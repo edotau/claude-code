@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -42,7 +43,7 @@ var tierNames = []string{"fast", "standard", "deep"}
 // durationPattern is the Go duration syntax the schema and checkTimeout both enforce (no sign, a unit on every part).
 const durationPattern = `^(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:ns|us|µs|μs|ms|s|m|h))+$`
 
-var durationRE = regexp.MustCompile(durationPattern)
+var durationRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(durationPattern) })
 
 // googleToolsPattern is a comma list of the built tool names, optional spaces after commas.
 func googleToolsPattern() string {
@@ -50,7 +51,7 @@ func googleToolsPattern() string {
 	return "^" + n + "(?:, *" + n + ")*$"
 }
 
-var googleToolsRE = regexp.MustCompile(googleToolsPattern())
+var googleToolsRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(googleToolsPattern()) })
 
 // flags is the tri-state bool keys; the first two are restrictions (once true they stay true).
 func (k *runKeys) flags() []**bool {
@@ -146,7 +147,7 @@ func (o Overlay) checkTimeout() error {
 	if o.Timeout == "" {
 		return nil
 	}
-	if d, err := time.ParseDuration(o.Timeout); err != nil || d <= 0 || !durationRE.MatchString(o.Timeout) {
+	if d, err := time.ParseDuration(o.Timeout); err != nil || d <= 0 || !durationRE().MatchString(o.Timeout) {
 		return errors.New("timeout: want a positive Go duration such as 9m30s")
 	}
 	return nil
@@ -156,7 +157,7 @@ func (o Overlay) checkGoogleTools() error {
 	if o.GoogleTools == "" {
 		return nil
 	}
-	if _, err := googletools.Parse(strings.Split(o.GoogleTools, ",")); err != nil || !googleToolsRE.MatchString(o.GoogleTools) {
+	if _, err := googletools.Parse(strings.Split(o.GoogleTools, ",")); err != nil || !googleToolsRE().MatchString(o.GoogleTools) {
 		return errors.New("googleTools: want a comma list of " + googletools.Join(googletools.All))
 	}
 	return nil

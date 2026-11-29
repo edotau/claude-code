@@ -573,13 +573,20 @@ const (
 )
 
 // archiveNameRE matches src-first, src-archive and date-first overflow names; one source group is set.
-var archiveNameRE = regexp.MustCompile(`^(?:` + archiveSrc + `-` + archiveMonth + `(?:-\d{2}-` + archiveSlug + `|-` + archiveWord + `)?|` +
-	archiveSrc + `-archive|` +
-	archiveDate + `-` + archiveSrc + `-overflow(?:-` + archiveSlug + `)?)\.md$`)
+var archiveNameRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:` + archiveSrc + `-` + archiveMonth + `(?:-\d{2}-` + archiveSlug + `|-` + archiveWord + `)?|` +
+		archiveSrc + `-archive|` +
+		archiveDate + `-` + archiveSrc + `-overflow(?:-` + archiveSlug + `)?)\.md$`)
+})
+
+// idRef is a block reference: a persisted 8-hex id (or id-alias) or a z-prefixed contentRef.
+var idRef = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(z[0-9a-f]{8}|[0-9a-f]{8}(-[a-z0-9-]+)?)$`)
+})
 
 // ArchiveSource maps an archive file name to its bank source; ok is false for any other name.
 func ArchiveSource(name string) (src string, ok bool) {
-	m := archiveNameRE.FindStringSubmatch(name)
+	m := archiveNameRE().FindStringSubmatch(name)
 	if m == nil {
 		return "", false
 	}
@@ -594,7 +601,7 @@ func ArchiveSource(name string) (src string, ok bool) {
 // skipImportDir reports a store folder a bank scan never enters: git, locks and anything outside the flat folders.
 func skipImportDir(rel, name string) bool {
 	return name == ".git" || name == "locks" || name == ".locks" ||
-		rel != "." && !slices.Contains(flatSubs, strings.Split(rel, "/")[0])
+		rel != "." && !slices.Contains(flatSubs(), strings.Split(rel, "/")[0])
 }
 
 // foldSkips reports the generated router and lock files, which do not travel.

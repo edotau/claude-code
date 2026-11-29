@@ -179,7 +179,7 @@ func groupCandidate(group []observation) (Item, bool) {
 	}
 	at := measured[len(measured)-1]
 	last := group[at]
-	name := procSuffix.ReplaceAllString(last.Benchmark, "")
+	name := procSuffix().ReplaceAllString(last.Benchmark, "")
 	it := Item{Pkg: last.Pkg, Source: "history"}
 	switch verdict, _ := measurementVerdict(group[:at+1], last); verdict {
 	case "costly":

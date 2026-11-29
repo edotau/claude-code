@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -28,11 +27,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
-
-var idRefRE = regexp.MustCompile(`^(z[0-9a-f]{8}|[0-9a-f]{8}(-[a-z0-9-]+)?)$`)
-
-// idRef is a block reference: a persisted 8-hex id (or id-alias) or a z-prefixed contentRef.
-func idRef() *regexp.Regexp { return idRefRE }
 
 // SearchOptions is one `memory search`; Expand lets a lone block reference resolve to its block.
 type SearchOptions struct {

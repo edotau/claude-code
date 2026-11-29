@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 )
@@ -31,19 +32,21 @@ type diffArgs struct {
 }
 
 // scopeEntry is a gate scope directory's allowed spelling; IsLocal also bars absolute and ".." paths.
-var scopeEntry = regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`)
+var scopeEntry = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._/@+-]+$`) })
 
 // Table is every typed action, in tool-list order.
-var Table = []Spec{
-	{Name: "gate", Description: "Run the scoped quality gate (worktree gate --run).",
-		Schema: schemaOf[gateArgs](), Argv: gateArgv},
-	{Name: "diff", Description: "List changed files as JSON, scoped by paths; check adds the Go and docs gates.",
-		Schema: schemaOf[diffArgs](), Argv: diffArgv},
-}
+var Table = sync.OnceValue(func() []Spec {
+	return []Spec{
+		{Name: "gate", Description: "Run the scoped quality gate (worktree gate --run).",
+			Schema: schemaOf[gateArgs](), Argv: gateArgv},
+		{Name: "diff", Description: "List changed files as JSON, scoped by paths; check adds the Go and docs gates.",
+			Schema: schemaOf[diffArgs](), Argv: diffArgv},
+	}
+})
 
 // Argv builds the sub-argv of the named action; the second result is false for an unknown name.
 func Argv(name string, args json.RawMessage) ([]string, bool, error) {
-	for _, s := range Table {
+	for _, s := range Table() {
 		if s.Name == name {
 			argv, err := s.Argv(args)
 			return argv, true, err
@@ -87,7 +90,7 @@ func gateArgv(raw json.RawMessage) ([]string, error) {
 		return nil, errors.New("gate: at most 256 scope entries")
 	}
 	for _, s := range a.Scope {
-		if strings.HasPrefix(s, "-") || !filepath.IsLocal(s) || !scopeEntry.MatchString(s) {
+		if strings.HasPrefix(s, "-") || !filepath.IsLocal(s) || !scopeEntry().MatchString(s) {
 			return nil, fmt.Errorf("gate: scope entry %q is not a clean relative directory", s)
 		}
 	}

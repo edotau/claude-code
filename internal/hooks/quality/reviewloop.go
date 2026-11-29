@@ -11,20 +11,27 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-var unfixedLine = regexp.MustCompile(`(?im)^[\s>*_-]*UNFIXED:[ \t]*(.*)$`)
+var unfixedLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?im)^[\s>*_-]*UNFIXED:[ \t]*(.*)$`) })
 
 const maxHandbackItems = 12
 
 var (
-	verdictLine = regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SHIP|FIX REQUIRED|BLOCK)[*_.]*[ \t]*$`)
-	findingLine = regexp.MustCompile(`(?im)^[\s*_-]*(?:\d+[.)][ \t]*)?[*_]*\[?(CRITICAL|HIGH|MEDIUM|LOW)\]?[*_]*[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
-	quotedBlock = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^[ \\t]*>[^\\n]*$)")
+	verdictLine = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SHIP|FIX REQUIRED|BLOCK)[*_.]*[ \t]*$`)
+	})
+	findingLine = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?im)^[\s*_-]*(?:\d+[.)][ \t]*)?[*_]*\[?(CRITICAL|HIGH|MEDIUM|LOW)\]?[*_]*[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
+	})
+	quotedBlock = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^[ \\t]*>[^\\n]*$)")
+	})
 )
 
 // Finding is one "[SEVERITY] file:line — text" line of a review report.
@@ -36,7 +43,7 @@ type Finding struct {
 // ParseFindings is the finding lines of a report outside quoted blocks, severity upper-cased.
 func ParseFindings(report string) []Finding {
 	var out []Finding
-	for _, m := range findingLine.FindAllStringSubmatch(unquoted(report), -1) {
+	for _, m := range findingLine().FindAllStringSubmatch(unquoted(report), -1) {
 		n, _ := strconv.Atoi(m[3])
 		out = append(out, Finding{strings.ToUpper(m[1]), m[2], strings.TrimSpace(m[4]), n})
 	}
@@ -45,7 +52,7 @@ func ParseFindings(report string) []Finding {
 
 // StatedVerdict is the SHIP, FIX REQUIRED or BLOCK a report states outside quoted blocks, else "".
 func StatedVerdict(report string) string {
-	if v := verdictLine.FindStringSubmatch(unquoted(report)); v != nil {
+	if v := verdictLine().FindStringSubmatch(unquoted(report)); v != nil {
 		return strings.ToUpper(v[1])
 	}
 	return ""
@@ -56,7 +63,7 @@ func unquoted(report string) string {
 	if !strings.Contains(report, "```") && !strings.Contains(report, "~~~") && !strings.Contains(report, ">") {
 		return report
 	}
-	return quotedBlock.ReplaceAllString(report, "")
+	return quotedBlock().ReplaceAllString(report, "")
 }
 
 // ComputeVerdict is the one reducer: CRITICAL BLOCK, HIGH FIX REQUIRED, unjudged, MEDIUM/LOW mergeable, else SHIP.
@@ -139,7 +146,7 @@ func reviewHandback(report string) core.Result {
 
 // UnfixedItems is the items of a report's last UNFIXED line; nil when it has none or the line is empty.
 func UnfixedItems(report string) []string {
-	m := unfixedLine.FindAllStringSubmatch(report, -1)
+	m := unfixedLine().FindAllStringSubmatch(report, -1)
 	if len(m) == 0 {
 		return nil
 	}
@@ -177,9 +184,15 @@ func responseStrings(v any, out []string) []string {
 }
 
 var (
-	askTopic = regexp.MustCompile(`(?i)\b(?:fix(?:es|ed|ing)?|findings?|reviews?)\b`)
-	askFix   = regexp.MustCompile(`(?i)\b(?:want me to|should i|shall i|would you like me to|do you want me to) fix\b`)
-	quoted   = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^(?: {4}|\\t)[^\\n]*$)|(?m:^[ \\t]*>[^\\n]*$)|`[^`\\n]*`|“[^”]*”|‘[^’]*’|\"[^\"]*\"|(?:^|[\\s(])'[^'\\n]*'")
+	askTopic = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:fix(?:es|ed|ing)?|findings?|reviews?)\b`)
+	})
+	askFix = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:want me to|should i|shall i|would you like me to|do you want me to) fix\b`)
+	})
+	quoted = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^(?: {4}|\\t)[^\\n]*$)|(?m:^[ \\t]*>[^\\n]*$)|`[^`\\n]*`|“[^”]*”|‘[^’]*’|\"[^\"]*\"|(?:^|[\\s(])'[^'\\n]*'")
+	})
 )
 
 const decideReason = "Decide and act: the owner's standing rule is that decisions are made now, not asked (R28)"
@@ -193,7 +206,7 @@ func ReviewDecide(in *core.Input) core.Result {
 	if text == "" {
 		text = in.Nested("last_assistant_message") // the record was cut by the tail cap or the transcript is unreadable
 	}
-	if askFix.MatchString(quoted.ReplaceAllString(text, " ")) || askTopic.MatchString(asks) {
+	if askFix().MatchString(quoted().ReplaceAllString(text, " ")) || askTopic().MatchString(asks) {
 		return core.Result{Decision: core.Block, Reason: decideReason}
 	}
 	return core.Result{}

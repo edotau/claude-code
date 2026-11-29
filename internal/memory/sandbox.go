@@ -176,7 +176,7 @@ func placeStoreRels(dst string, rels []string, empty bool) ([]string, error) {
 // ownedStoreRels lists the files the bank owns: top-level, in the shared subdirs, and under its bundle dirs.
 func ownedStoreRels() []string {
 	var rels []string
-	for _, dir := range append([]string{""}, flatSubs...) {
+	for _, dir := range append([]string{""}, flatSubs()...) {
 		rels = append(rels, ownedIn(dir)...)
 	}
 	return rels

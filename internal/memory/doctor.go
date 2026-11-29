@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -515,7 +516,7 @@ type candidate struct {
 }
 
 var (
-	candidateIDRE    = regexp.MustCompile(`^fc-[a-z0-9][a-z0-9-]*$`)
+	candidateIDRE    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^fc-[a-z0-9][a-z0-9-]*$`) })
 	candidateKinds   = []string{"prose", "hook", "verb", "test"}
 	candidateSizes   = []string{"small", "medium", "large"}
 	candidateMaxText = 200
@@ -657,7 +658,7 @@ func checkCandidateLine(line string, n int, seen map[string]int) []string {
 	}
 	var out []string
 	switch {
-	case !candidateIDRE.MatchString(c.ID):
+	case !candidateIDRE().MatchString(c.ID):
 		out = append(out, "id must match fc-<slug> (lower-case letters, digits, hyphens)")
 	case seen[c.ID] > 0:
 		out = append(out, fmt.Sprintf("duplicate id (first at line %d)", seen[c.ID]))

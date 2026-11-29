@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,7 +28,9 @@ const (
 	dayLayout   = "2006-01-02"
 )
 
-var datedPointerRe = regexp.MustCompile(`^Replaced by \S+ \(\d{4}-\d{2}-\d{2}\)\.$`)
+var datedPointerRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^Replaced by \S+ \(\d{4}-\d{2}-\d{2}\)\.$`)
+})
 
 var (
 	opNames      = []string{"add", "update", "supersede", "close", "noop"}
@@ -795,7 +798,7 @@ func retypeSuperseded(d Doc, i int, o Op, env env) (Doc, OpResult) {
 		return d, failed("already superseded")
 	}
 	same := OpResult{ID: e.Ref(), Outcome: DreamNoop, Reason: "already typed"}
-	if len(e.Lines) > 1 && datedPointerRe.MatchString(strings.TrimSpace(e.Lines[1])) && isSupersededTitle(e.Lines[0]) {
+	if len(e.Lines) > 1 && datedPointerRe().MatchString(strings.TrimSpace(e.Lines[1])) && isSupersededTitle(e.Lines[0]) {
 		return d, same
 	}
 	pre := docEntry(strings.Split(dropPointer(e.block()), "\n"))

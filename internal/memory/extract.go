@@ -115,13 +115,19 @@ type extractRewriteAnswer struct {
 }
 
 var (
-	extractIDPattern    = regexp.MustCompile(`z?[0-9a-f]{8}`)
-	extractDatePattern  = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
-	extractPathPattern  = regexp.MustCompile(`(?:/Users/|/home/|/tmp/|/var/|/etc/|/opt/|~/|\$HOME/)[^\s\x60"'<>()[\]{}*|#]+`)
-	extractSHAPattern   = regexp.MustCompile(`[0-9a-f]{7,40}`)
-	extractQuotePattern = regexp.MustCompile(`"[^"]+"|\x{201c}[^\x{201d}]+\x{201d}|(?:^|[\s(])'[^'\n]{3,}'`)
-	extractTickPattern  = regexp.MustCompile("`[^`\\n]+`")
-	extractOpenPattern  = regexp.MustCompile(`^\s*(?:- \[ \]|NEXT:)|TODO|UNRESOLVED`)
+	extractIDPattern   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`z?[0-9a-f]{8}`) })
+	extractDatePattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d{4}-\d{2}-\d{2}`) })
+	extractPathPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:/Users/|/home/|/tmp/|/var/|/etc/|/opt/|~/|\$HOME/)[^\s\x60"'<>()[\]{}*|#]+`)
+	})
+	extractSHAPattern   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[0-9a-f]{7,40}`) })
+	extractQuotePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`"[^"]+"|\x{201c}[^\x{201d}]+\x{201d}|(?:^|[\s(])'[^'\n]{3,}'`)
+	})
+	extractTickPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`\\n]+`") })
+	extractOpenPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s*(?:- \[ \]|NEXT:)|TODO|UNRESOLVED`)
+	})
 )
 
 // checkExtractLoss refuses a rewrite that drops source facts needed for recall.
@@ -151,9 +157,9 @@ func extractLossTokens(source, body, entry string, purged bool, live func(string
 		kind string
 		re   *regexp.Regexp
 	}{
-		{"id", extractIDPattern}, {"date", extractDatePattern},
-		{"path", extractPathPattern}, {"commit sha", extractSHAPattern},
-		{"search term", extractTickPattern},
+		{"id", extractIDPattern()}, {"date", extractDatePattern()},
+		{"path", extractPathPattern()}, {"commit sha", extractSHAPattern()},
+		{"search term", extractTickPattern()},
 	} {
 		for _, match := range rule.re.FindAllStringIndex(body, -1) {
 			item := extractLossItem(body, match, rule.kind)
@@ -247,7 +253,7 @@ func extractLossLines(source, body, entry string, purged bool) error {
 			kind = "owner words"
 		case strings.HasPrefix(trimmed, "DECISION:"):
 			kind = "decision"
-		case extractOpenPattern.MatchString(line):
+		case extractOpenPattern().MatchString(line):
 			kind = "open item"
 		}
 		if kind != "" && (purged || !strings.Contains(entry, line)) {
@@ -264,7 +270,7 @@ func extractOwnerQuoteLoss(source, line, entry string, purged bool) error {
 	if !strings.Contains(strings.ToLower(line), "owner") {
 		return nil
 	}
-	for _, quote := range extractQuotePattern.FindAllString(line, -1) {
+	for _, quote := range extractQuotePattern().FindAllString(line, -1) {
 		quote = strings.TrimLeft(quote, " \t(")
 		if purged || !strings.Contains(entry, quote) {
 			return fmt.Errorf("extract loss %s: dropped owner quote %q", source, quote)

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -879,10 +880,8 @@ const (
 	dreamRtkTop     = 10
 )
 
-var (
-	rtkWordRe = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,32}$`)
-	rtkFlagRe = regexp.MustCompile(`^-(?:[A-Za-z]|-[a-z][a-z-]{1,20})$`) // one bare flag; "-ePAT" or "--k=v" carry values
-)
+var rtkWordRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._+-]{1,32}$`) })
+var rtkFlagRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-(?:[A-Za-z]|-[a-z][a-z-]{1,20})$`) }) // one bare flag; "-ePAT" or "--k=v" carry values
 
 type rtkMiss struct {
 	Command string `json:"command"`
@@ -892,10 +891,10 @@ type rtkMiss struct {
 // rtkMissWord keeps the command word and its first flag only, never paths or arguments.
 func rtkMissWord(cmd string) string {
 	f := strings.Fields(cmd)
-	if len(f) == 0 || !rtkWordRe.MatchString(f[0]) {
+	if len(f) == 0 || !rtkWordRe().MatchString(f[0]) {
 		return ""
 	}
-	if len(f) > 1 && rtkFlagRe.MatchString(f[1]) {
+	if len(f) > 1 && rtkFlagRe().MatchString(f[1]) {
 		return f[0] + " " + f[1]
 	}
 	return f[0]

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -68,10 +69,10 @@ func LocalFindings(in []Finding) (kept []Finding, dropped int) {
 }
 
 // safePath is the charset a path may use where it is named in Owned: and the Verify command line.
-var safePath = regexp.MustCompile(`^[\w.+/-]+$`)
+var safePath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[\w.+/-]+$`) })
 
 func localPath(p string) bool {
-	return safePath.MatchString(p) && filepath.IsLocal(p) && !strings.HasPrefix(p, "-") && path.Clean(p) == p
+	return safePath().MatchString(p) && filepath.IsLocal(p) && !strings.HasPrefix(p, "-") && path.Clean(p) == p
 }
 
 // Attempts reads the attempts ledger; a missing ledger is empty, a corrupt row an error.

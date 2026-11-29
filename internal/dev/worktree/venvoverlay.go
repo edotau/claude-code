@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,12 +22,16 @@ import (
 const venvBuildTimeout = 2 * time.Minute
 
 var (
-	mappingStart = regexp.MustCompile(`(?m)^MAPPING\b[^=\n]*=\s*\{`)
+	mappingStart = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^MAPPING\b[^=\n]*=\s*\{`) })
 	// mappingPair is one 'name': 'path' pair, either quote style, of a setuptools editable finder's MAPPING table.
-	mappingPair = regexp.MustCompile(`(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")`)
-	unescapePy  = strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`)
+	mappingPair = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*:\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")`)
+	})
+	unescapePy = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`) })
 	// envPython is a `#!/usr/bin/env python[3[.x]]` shebang start, which PATH would resolve outside the lane venv.
-	envPython = regexp.MustCompile(`^#!\s*/usr/bin/env\s+(-S\s+)?python(?:3(?:\.[0-9]+)?)?(\s|$)`)
+	envPython = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^#!\s*/usr/bin/env\s+(-S\s+)?python(?:3(?:\.[0-9]+)?)?(\s|$)`)
+	})
 )
 
 // overlayVenv builds the lane's own venv at target that reuses the primary venv's packages but imports lane source.
@@ -256,7 +261,7 @@ func copyScript(src, dst, lanePy string, rep *strings.Replacer) error {
 
 // laneShebang points an `env python` shebang at lanePy, keeping `env -S`; an unsafe path leaves the row alone.
 func laneShebang(head, lanePy string) string {
-	m := envPython.FindStringSubmatchIndex(head)
+	m := envPython().FindStringSubmatchIndex(head)
 	if m == nil || strings.ContainsAny(lanePy, " \t$\"'\\`") {
 		return head
 	}
@@ -327,13 +332,13 @@ func foreignEditable(line string) bool {
 
 // parseMapping reads the name -> path pairs of a setuptools editable finder's MAPPING table, across lines.
 func parseMapping(src string) map[string]string {
-	loc := mappingStart.FindStringIndex(src)
+	loc := mappingStart().FindStringIndex(src)
 	if loc == nil {
 		return nil
 	}
 	pairs := map[string]string{}
-	for _, m := range mappingPair.FindAllStringSubmatch(mappingBody(src[loc[1]:]), -1) {
-		pairs[unescapePy.Replace(m[1]+m[2])] = unescapePy.Replace(m[3] + m[4])
+	for _, m := range mappingPair().FindAllStringSubmatch(mappingBody(src[loc[1]:]), -1) {
+		pairs[unescapePy().Replace(m[1]+m[2])] = unescapePy().Replace(m[3] + m[4])
 	}
 	return pairs
 }

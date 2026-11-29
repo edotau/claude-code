@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -277,7 +278,7 @@ func readJSONL[T any](file string) ([]T, error) {
 	return out, nil
 }
 
-var procSuffix = regexp.MustCompile(`-\d+$`)
+var procSuffix = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`-\d+$`) })
 
 // collect gathers every candidate from the queue, post-commit results and seeds.
 func collect(root string) ([]Item, error) {
@@ -333,7 +334,7 @@ func fromReport(rep Report, src string) []Item {
 	var out []Item
 	for _, p := range rep.Packages {
 		for _, s := range p.Benchmarks {
-			name := procSuffix.ReplaceAllString(s.Name, "")
+			name := procSuffix().ReplaceAllString(s.Name, "")
 			var weak []string
 			for _, fl := range s.Flags {
 				if fl == "noisy" || fl == "slow" {
@@ -650,12 +651,14 @@ func decideRule(wins int, counted, outweighed, minor []string, speed float64) st
 	return "significant improvement, no regression"
 }
 
-var headerNum = regexp.MustCompile(`(?m)^# (cpus|load-before|load-after): ([0-9.]+)`)
+var headerNum = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^# (cpus|load-before|load-after): ([0-9.]+)`)
+})
 
 // loadNoisy reports whether a stored run's header shows load above half the CPUs.
 func loadNoisy(text string) bool {
 	var cpus, load float64
-	for _, m := range headerNum.FindAllStringSubmatch(text, -1) {
+	for _, m := range headerNum().FindAllStringSubmatch(text, -1) {
 		v, _ := strconv.ParseFloat(m[2], 64)
 		if m[1] == "cpus" {
 			cpus = v

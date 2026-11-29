@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Class names a gate finding kind; Deterministic ones have a mechanical fixer, the rest need a fix leaf.
@@ -38,10 +39,12 @@ func (c Class) Deterministic() bool {
 }
 
 var (
-	reANSI     = regexp.MustCompile(`\x1b\[[0-9;]*m`) // renderGates colors FAIL and skip on a terminal
-	reHeader   = regexp.MustCompile(`^(FAIL|ok|skip) (.+?) \((?:[\d.]+s|.+)\)$`)
-	reWithPath = regexp.MustCompile(`^(.+?)(?::(\d+))?: ([\w-]+)(?:/([\w-]+))?: (.*)$`)
-	reNoPath   = regexp.MustCompile(`^([\w-]+)(?:/([\w-]+))?: (.*)$`)
+	reANSI     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\x1b\[[0-9;]*m`) }) // renderGates colors FAIL and skip on a terminal
+	reHeader   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(FAIL|ok|skip) (.+?) \((?:[\d.]+s|.+)\)$`) })
+	reWithPath = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(.+?)(?::(\d+))?: ([\w-]+)(?:/([\w-]+))?: (.*)$`)
+	})
+	reNoPath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([\w-]+)(?:/([\w-]+))?: (.*)$`) })
 )
 
 // Classify reads the finding rows under each FAIL gate into classes, in input order; unknown rows are dropped.
@@ -49,7 +52,7 @@ func Classify(gateOutput string) []Finding {
 	var out []Finding
 	gate := ""
 	for line := range strings.Lines(gateOutput) {
-		line = strings.TrimSpace(reANSI.ReplaceAllString(line, ""))
+		line = strings.TrimSpace(reANSI().ReplaceAllString(line, ""))
 		if line == "" {
 			continue
 		}
@@ -57,7 +60,7 @@ func Classify(gateOutput string) []Finding {
 			gate = ""
 			continue
 		}
-		if m := reHeader.FindStringSubmatch(line); m != nil {
+		if m := reHeader().FindStringSubmatch(line); m != nil {
 			gate = ""
 			if m[1] == "FAIL" {
 				gate = m[2]
@@ -88,11 +91,11 @@ func classifyLine(gate, line string) (Finding, bool) {
 
 // parseFindingLine splits inspect.Finding.String(): `[path[:line]: ]tool[/rule]: message`.
 func parseFindingLine(line string) (path string, lineNum int, tool, rule, msg string, ok bool) {
-	if m := reWithPath.FindStringSubmatch(line); m != nil && isPath(m[1]) {
+	if m := reWithPath().FindStringSubmatch(line); m != nil && isPath(m[1]) {
 		n, _ := strconv.Atoi(m[2]) // empty when the row has no line number
 		return m[1], n, m[3], m[4], m[5], true
 	}
-	if m := reNoPath.FindStringSubmatch(line); m != nil {
+	if m := reNoPath().FindStringSubmatch(line); m != nil {
 		return "", 0, m[1], m[2], m[3], true
 	}
 	return "", 0, "", "", "", false

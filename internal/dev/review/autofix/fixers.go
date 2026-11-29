@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/dev/plans"
@@ -258,8 +259,8 @@ func finishRepair(ctx context.Context, bin string, res Result) (Result, string, 
 func failedGates(out string) string {
 	var gates []string
 	for line := range strings.Lines(out) {
-		m := reHeader.FindStringSubmatch(strings.TrimSpace(reANSI.ReplaceAllString(line, "")))
-		if m != nil && m[1] == "FAIL" && safeGate.MatchString(m[2]) {
+		m := reHeader().FindStringSubmatch(strings.TrimSpace(reANSI().ReplaceAllString(line, "")))
+		if m != nil && m[1] == "FAIL" && safeGate().MatchString(m[2]) {
 			gates = append(gates, m[2])
 		}
 	}
@@ -271,7 +272,7 @@ func failedGates(out string) string {
 }
 
 // safeGate keeps a gate name a plain word, so a crafted header carries no text into a notice.
-var safeGate = regexp.MustCompile(`^[\w-]{1,40}$`)
+var safeGate = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[\w-]{1,40}$`) })
 
 func repairClasses(classes []Class) string {
 	names := make([]string, len(classes))

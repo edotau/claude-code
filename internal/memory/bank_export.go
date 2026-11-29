@@ -568,11 +568,13 @@ func holdAside(dest, base string) (hold string, moved bool, err error) {
 const holdMark = ".export-old-"
 
 // keptCopyRE matches the basenames of the copies the guard keeps in the held dir.
-var keptCopyRE = regexp.MustCompile(`^(.+)\.(?:outside-[0-9a-f]{12}-[0-9a-z]+|export-old-[0-9a-f]{12}-[0-9a-z]+|db-conflict-[0-9a-f]{12}(?:-[0-9a-z]+)?)$`)
+var keptCopyRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(.+)\.(?:outside-[0-9a-f]{12}-[0-9a-z]+|export-old-[0-9a-f]{12}-[0-9a-z]+|db-conflict-[0-9a-f]{12}(?:-[0-9a-z]+)?)$`)
+})
 
 // KeptCopyBase is the file a kept copy belongs to; ok is false unless the basename is exactly a kept-copy name.
 func KeptCopyBase(rel string) (string, bool) {
-	m := keptCopyRE.FindStringSubmatch(path.Base(rel))
+	m := keptCopyRE().FindStringSubmatch(path.Base(rel))
 	if m == nil {
 		return rel, false
 	}

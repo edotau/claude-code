@@ -779,7 +779,9 @@ type GateRun struct {
 
 const gateRunTimeout = 20 * time.Minute
 
-var gateLocRe = regexp.MustCompile(`^\s*([^:\s][^:]*\.\w+):(\d+)(?::\d+)?:?\s*(.*)$`)
+var gateLocRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*([^:\s][^:]*\.\w+):(\d+)(?::\d+)?:?\s*(.*)$`)
+})
 
 // RunScopedGate runs the scoped gate for dir once and returns code-observed exit, changed paths and failures.
 func RunScopedGate(ctx context.Context, dir string, scope []string, lintCheck bool) (GateRun, error) {
@@ -856,14 +858,16 @@ func shortID(parts ...string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-var gateNoiseRe = regexp.MustCompile(`\b\d+(?:\.\d+)?(?:ms|s)\b|(?:/private)?/(?:tmp|var/folders)/[^ :]+(?::\d+){0,2}`)
+var gateNoiseRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b\d+(?:\.\d+)?(?:ms|s)\b|(?:/private)?/(?:tmp|var/folders)/[^ :]+(?::\d+){0,2}`)
+})
 
 // assignDiagnosticIDs stamps each failure; repeats of one file and text mix in their occurrence number (run-local).
 func assignDiagnosticIDs(fails []gateFailure) {
 	seen := map[string]int{}
 	for i := range fails {
 		first, _, _ := strings.Cut(fails[i].Text, "\n")
-		key := fails[i].File + "\x00" + strings.TrimSpace(gateNoiseRe.ReplaceAllString(first, ""))
+		key := fails[i].File + "\x00" + strings.TrimSpace(gateNoiseRe().ReplaceAllString(first, ""))
 		n := seen[key]
 		seen[key]++
 		fails[i].DiagnosticID = shortID(key, strconv.Itoa(n))
@@ -875,7 +879,7 @@ func parseGateFailures(out string) []gateFailure {
 	fails := []gateFailure{}
 	var last, firstFail string
 	for line := range strings.SplitSeq(out, "\n") {
-		if m := gateLocRe.FindStringSubmatch(line); m != nil {
+		if m := gateLocRe().FindStringSubmatch(line); m != nil {
 			n, _ := strconv.Atoi(m[2])
 			fails = append(fails, gateFailure{File: strings.TrimPrefix(m[1], "./"), Line: n, Text: strings.TrimSpace(m[3])})
 		} else if t := strings.TrimSpace(line); t != "" {

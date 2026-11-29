@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -29,8 +30,10 @@ const (
 
 var (
 	candidateStatuses = []string{"", statusApproved, statusEnforced}
-	enforcedByRE      = regexp.MustCompile(`^(?:[0-9a-f]{7,40}|[^\s:]+:[1-9][0-9]*)$`)
-	errNoCandidate    = errors.New("no candidate with that id")
+	enforcedByRE      = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:[0-9a-f]{7,40}|[^\s:]+:[1-9][0-9]*)$`)
+	})
+	errNoCandidate = errors.New("no candidate with that id")
 )
 
 // statusProblems checks status and enforced_by: an enforced record needs its pointer, no other has one.
@@ -42,7 +45,7 @@ func statusProblems(c candidate) []string {
 	switch {
 	case c.EnforcedBy != "" && c.Status != statusEnforced:
 		out = append(out, "enforced_by belongs only on an enforced record")
-	case c.Status == statusEnforced && !enforcedByRE.MatchString(c.EnforcedBy):
+	case c.Status == statusEnforced && !enforcedByRE().MatchString(c.EnforcedBy):
 		out = append(out, "an enforced record needs enforced_by: a commit sha or file:line")
 	}
 	return out
@@ -253,7 +256,7 @@ func replaceCandidate(text, id string, edit func(*candidate) error) (string, err
 // enforcedRefProblem accepts a commit reachable from main or master, or an existing file:line in the repository.
 func enforcedRefProblem(ref string) error {
 	switch {
-	case !enforcedByRE.MatchString(ref):
+	case !enforcedByRE().MatchString(ref):
 		return errors.New("close wants a commit sha (7-40 hex digits) or file:line")
 	case strings.Contains(ref, ":"):
 		return fileLineProblem(ref)
@@ -434,7 +437,7 @@ type testProposal struct {
 	Source  string `json:"source,omitempty"`
 }
 
-var fenceRE = regexp.MustCompile("^(`{3,})[ \t]*([^`\\s]*)[^`]*$")
+var fenceRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("^(`{3,})[ \t]*([^`\\s]*)[^`]*$") })
 
 // proposalBlocks returns the body lines of each top-level proposed_tests fence; a fence nested in another is skipped.
 func proposalBlocks(report string) (blocks [][]string) {
@@ -443,7 +446,7 @@ func proposalBlocks(report string) (blocks [][]string) {
 	var cur []string
 	for line := range strings.SplitSeq(report, "\n") {
 		line = strings.TrimRight(line, "\r")
-		m := fenceRE.FindStringSubmatch(line)
+		m := fenceRE().FindStringSubmatch(line)
 		switch {
 		case open == "" && m != nil:
 			open, isProposal, cur = m[1], m[2] == "proposed_tests", nil

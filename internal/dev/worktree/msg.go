@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -33,7 +34,7 @@ const (
 // ErrMsgInput marks a refused chat name, empty or oversize text or unreadable attachment: a usage error.
 var ErrMsgInput = errors.New("chat input")
 
-var chatNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var chatNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`) })
 
 // MsgFile is one attachment: where it came from and the copy kept under the chat.
 type MsgFile struct {
@@ -67,8 +68,8 @@ func chatCursor(chat, member string) string {
 }
 
 func checkName(kind, s string) error {
-	if !chatNameRe.MatchString(s) {
-		return fmt.Errorf("%w: %s %q must match %s", ErrMsgInput, kind, s, chatNameRe)
+	if !chatNameRe().MatchString(s) {
+		return fmt.Errorf("%w: %s %q must match %s", ErrMsgInput, kind, s, chatNameRe())
 	}
 	return nil
 }

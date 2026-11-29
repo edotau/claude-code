@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
@@ -115,12 +116,12 @@ type AuditRow struct {
 }
 
 // auditTarget matches an `audit:` rule line, not an `audit :=` variable assignment.
-var auditTarget = regexp.MustCompile(`(?m)^audit\s*:($|[^=])`)
+var auditTarget = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^audit\s*:($|[^=])`) })
 
 // hasAuditTarget reports whether the repo's Makefile defines an audit target.
 func hasAuditTarget(repo string) bool {
 	data, err := os.ReadFile(filepath.Join(repo, "Makefile"))
-	return err == nil && auditTarget.Match(data)
+	return err == nil && auditTarget().Match(data)
 }
 
 // AuditDir holds the store, the spool, the published rows, report markers and run logs.

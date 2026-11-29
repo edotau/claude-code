@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
@@ -338,12 +339,12 @@ func changedFiles(top string) ([]string, error) {
 	return out, nil
 }
 
-var benchFunc = regexp.MustCompile(`(?m)^func Benchmark`)
+var benchFunc = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^func Benchmark`) })
 
 func hasBenchmarks(dir string) bool {
 	files, _ := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil && benchFunc.Match(b) {
+		if b, err := os.ReadFile(f); err == nil && benchFunc().Match(b) {
 			return true
 		}
 	}
@@ -515,11 +516,11 @@ func baselineHold(scores []Score) string {
 	return ""
 }
 
-var headerCommit = regexp.MustCompile(`(?m)^# commit: ([0-9a-f]+)$`)
+var headerCommit = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^# commit: ([0-9a-f]+)$`) })
 
 // rolledBack is a hold reason when the run's commit is a strict ancestor of the baseline's: a historical run.
 func rolledBack(top, old, body string) string {
-	oc, nc := headerCommit.FindStringSubmatch(old), headerCommit.FindStringSubmatch(body)
+	oc, nc := headerCommit().FindStringSubmatch(old), headerCommit().FindStringSubmatch(body)
 	if top == "" || oc == nil || nc == nil || strings.HasPrefix(oc[1], nc[1]) || strings.HasPrefix(nc[1], oc[1]) {
 		return ""
 	}

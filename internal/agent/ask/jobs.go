@@ -587,7 +587,7 @@ func ServeHarness(from string) int {
 		return code
 	}
 	tools := msgTools(sender)
-	for _, spec := range acts.Table {
+	for _, spec := range acts.Table() {
 		tools = append(tools, mcpstdio.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Schema,
 			Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return runTableAction(ctx, spec, raw) }})
 	}

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -52,11 +53,11 @@ func budgetLimit(kind string) int {
 
 func validBudgetRow(row budgetRow) bool {
 	return !row.At.IsZero() && budgetLimit(row.Kind) > 0 && row.Tokens >= 0 &&
-		(!row.Started || row.Tokens == 0 && row.Dispatch == "" && workerSHA.MatchString(row.ID))
+		(!row.Started || row.Tokens == 0 && row.Dispatch == "" && workerSHA().MatchString(row.ID))
 }
 
 // workerSHA is the only --reserved id the post-commit worker writes: a full commit sha.
-var workerSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var workerSHA = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
 
 func readBudget() ([]budgetRow, error) {
 	f, err := os.Open(budgetFile())
@@ -152,7 +153,7 @@ func admitLoop(reserved string, now time.Time) (why string, err error) {
 
 // consumeReservation checks and marks sha's reservation started under the ledger lock Reserve holds: one start each.
 func consumeReservation(sha string, now time.Time) (why string, err error) {
-	if !workerSHA.MatchString(sha) {
+	if !workerSHA().MatchString(sha) {
 		return "--reserved takes a worker's 40-hex commit sha", nil
 	}
 	data, err := json.Marshal(budgetRow{At: now, Kind: KindBenchLoop, ID: sha, Started: true})

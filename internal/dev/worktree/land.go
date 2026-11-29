@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -339,14 +340,16 @@ type testTally struct {
 }
 
 // tallyHeader matches the "# <import path>" line go build and go vet print above a package's errors.
-var tallyHeader = regexp.MustCompile(`^# (\S+)`)
+var tallyHeader = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^# (\S+)`) })
 
 // tallyResult matches bare "ok  \t<import path>" and "FAIL\t<import path>" lines (also "[build failed]").
-var tallyResult = regexp.MustCompile(`^(ok *\t|FAIL[ \t]+)(\S+)`)
+var tallyResult = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(ok *\t|FAIL[ \t]+)(\S+)`) })
 
 // tallyError matches a compiler or vet "file:line: message" line that is not a warning or note.
-var tallyError = regexp.MustCompile(`^(vet: )?[^\s:]+:\d+(:\d+)?: (\S)`)
-var tallyWarn = regexp.MustCompile(`^(vet: )?[^\s:]+:\d+(:\d+)?: (warning|note):`)
+var tallyError = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(vet: )?[^\s:]+:\d+(:\d+)?: (\S)`) })
+var tallyWarn = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(vet: )?[^\s:]+:\d+(:\d+)?: (warning|note):`)
+})
 
 // tallyLineCap bounds the bytes kept of one line; a package line fits well within it.
 const tallyLineCap = 512
@@ -367,13 +370,13 @@ func (c *testTally) Write(p []byte) (int, error) {
 func (c *testTally) flush() {
 	line := c.line
 	c.line = c.line[:0]
-	if h := tallyHeader.FindSubmatch(line); h != nil {
+	if h := tallyHeader().FindSubmatch(line); h != nil {
 		c.endHeader()
 		c.header = string(h[1])
-	} else if c.header != "" && tallyError.Match(line) && !tallyWarn.Match(line) {
+	} else if c.header != "" && tallyError().Match(line) && !tallyWarn().Match(line) {
 		c.errs = true
 	}
-	m := tallyResult.FindSubmatch(line)
+	m := tallyResult().FindSubmatch(line)
 	switch {
 	case m == nil:
 	case m[1][0] == 'o':
@@ -651,7 +654,9 @@ var ErrLandRefused = errors.New("land refused")
 const gitlinkMode = "160000"
 
 // gitlinkPatch matches a patch header touching a submodule entry, which git apply cannot update without an index.
-var gitlinkPatch = regexp.MustCompile(`(?m)^(?:index \S+ ` + gitlinkMode + `|(?:old|new|deleted file|new file) mode ` + gitlinkMode + `)`)
+var gitlinkPatch = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^(?:index \S+ ` + gitlinkMode + `|(?:old|new|deleted file|new file) mode ` + gitlinkMode + `)`)
+})
 
 // applyLaneDiff applies the net diff from..to unstaged; a landed path dirty in the live tree is merged, not refused.
 func applyLaneDiff(ctx context.Context, main, from, to string, res *LandResult) error {
@@ -663,7 +668,7 @@ func applyLaneDiff(ctx context.Context, main, from, to string, res *LandResult) 
 	if len(patch) == 0 {
 		return nil
 	}
-	if gitlinkPatch.Match(patch) {
+	if gitlinkPatch().Match(patch) {
 		return fmt.Errorf("the lane changes a submodule, which cannot land uncommitted: %w", ErrLandRefused)
 	}
 	files, err := laneFiles(ctx, main, from, to)

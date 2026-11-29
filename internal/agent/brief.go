@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -57,12 +58,14 @@ func reviewLoopCandidate(req RunOptions) bool {
 // answerOnlyMax is the brief length under which a plain question or reply-style ask writes no code.
 const answerOnlyMax = 200
 
-var answerLeadRe = regexp.MustCompile(`(?i)^\W*(reply|say|answer|respond|echo|print|what|which|who|where|why|how many|explain|summari[sz]e)\b`)
+var answerLeadRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^\W*(reply|say|answer|respond|echo|print|what|which|who|where|why|how many|explain|summari[sz]e)\b`)
+})
 
 // answerOnly is a short brief that opens as a question or a reply request and has no edit wording or file path.
 func answerOnly(brief string) bool {
 	b := strings.TrimSpace(brief)
-	return len(b) < answerOnlyMax && answerLeadRe.MatchString(b) && !editRe().MatchString(b) && !fileTaskRe().MatchString(b)
+	return len(b) < answerOnlyMax && answerLeadRe().MatchString(b) && !editRe().MatchString(b) && !fileTaskRe().MatchString(b)
 }
 
 // WithReviewLoop is req.Prompt plus ReviewLoopRule, once, when the run can write code.
@@ -138,7 +141,7 @@ func RenderBrief(input BriefInput) (string, error) {
 	return WithTier(body, input.Tier), nil
 }
 
-var reportSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
+var reportSlugRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9]+`) })
 
 // reportPath is a unique dated report file under dir, named by the plan task id plus random hex.
 func reportPath(dir, planTask string) (string, error) {
@@ -146,7 +149,7 @@ func reportPath(dir, planTask string) (string, error) {
 	if _, err := io.ReadFull(briefRandom, random[:]); err != nil {
 		return "", fmt.Errorf("report name randomness: %w", err)
 	}
-	slug := strings.Trim(reportSlugRe.ReplaceAllString(strings.ToLower(planTask), "-"), "-")
+	slug := strings.Trim(reportSlugRe().ReplaceAllString(strings.ToLower(planTask), "-"), "-")
 	if slug == "" {
 		slug = "leaf"
 	}
@@ -229,12 +232,14 @@ func ReadBrief(path string) (string, error) {
 
 var briefDir = os.TempDir
 var briefRandom = rand.Reader
-var briefAgent = regexp.MustCompile(`^[a-zA-Z0-9_-]*$`)
-var briefName = regexp.MustCompile(`^claude-code-brief-[0-9]{8}(?:-[a-zA-Z0-9_-]+)?-[0-9a-f]{32}\.md$`)
+var briefAgent = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9_-]*$`) })
+var briefName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^claude-code-brief-[0-9]{8}(?:-[a-zA-Z0-9_-]+)?-[0-9a-f]{32}\.md$`)
+})
 
 // NewBriefPath reserves an empty private file before returning its absolute path.
 func NewBriefPath(name string) (string, error) {
-	if !briefAgent.MatchString(name) {
+	if !briefAgent().MatchString(name) {
 		return "", fmt.Errorf("invalid brief agent %q", name)
 	}
 
@@ -283,7 +288,7 @@ func pruneBriefs(dir string, now time.Time) error {
 		return fmt.Errorf("list briefs: %w", err)
 	}
 	for _, entry := range entries {
-		if !briefName.MatchString(entry.Name()) || !entry.Type().IsRegular() {
+		if !briefName().MatchString(entry.Name()) || !entry.Type().IsRegular() {
 			continue
 		}
 		info, err := entry.Info()

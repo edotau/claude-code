@@ -227,7 +227,7 @@ func mergeRuns(dst string, files []string) error {
 			return fmt.Errorf("interleave: benchmark epochs changed between rounds (%s)", f)
 		}
 		for line := range strings.SplitSeq(string(b), "\n") {
-			if strings.HasPrefix(line, "Benchmark") || headerNum.MatchString(line) {
+			if strings.HasPrefix(line, "Benchmark") || headerNum().MatchString(line) {
 				sb.WriteString(line)
 				sb.WriteByte('\n')
 			}
@@ -278,7 +278,7 @@ type Confirmation struct {
 	Note  string   `json:"note,omitempty"` // why the A/B proved nothing
 }
 
-var shaRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+var shaRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{7,40}$`) })
 
 // ConfirmRegressions A/B-runs regressed benchmarks, baseline vs result commit; a failed A/B leaves a Note.
 func ConfirmRegressions(top, result string, regressed map[string][]string, timeout time.Duration) error {
@@ -318,7 +318,7 @@ func ConfirmRegressions(top, result string, regressed map[string][]string, timeo
 // confirmPackage runs the A/B in detached worktrees under result's .wt. prefix, which the worker's cleanup also sweeps.
 func confirmPackage(ctx context.Context, top, result, base, sha, pkg string, names []string) (Confirmation, error) {
 	c := Confirmation{Base: base, Asked: names}
-	if !shaRe.MatchString(base) {
+	if !shaRe().MatchString(base) {
 		return c, errors.New("no baseline commit to compare against")
 	}
 	root, err := os.MkdirTemp(filepath.Dir(result), filepath.Base(result)+".wt.")

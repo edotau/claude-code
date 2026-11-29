@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -82,7 +83,7 @@ func StoreLayoutVersion(stamp string) (int, error) {
 const homeDir = "home"
 
 // flatSubs derives the store folders from the asset roles so sandbox and import never miss one.
-var flatSubs = storeFolderNames()
+var flatSubs = sync.OnceValue(storeFolderNames)
 
 // withBankLock is WithBankLock for writers.
 func withBankLock(wait time.Duration, fn func() error) error {
@@ -245,7 +246,7 @@ func readAsLoaded(docs map[string]Doc, ops []Op) []Op {
 	return ops
 }
 
-var planShaRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+var planShaRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{7,40}$`) })
 
 // checkOpenPlanTasks verifies every plan task in tasks is still open before applying a dream batch.
 func checkOpenPlanTasks(tasks []PlanTaskOp) error {
@@ -292,7 +293,7 @@ func (r *dreamRan) checkPlanTask(t PlanTaskOp) error {
 		return errors.New("the task is already closed")
 	}
 	switch {
-	case t.Action == "done" && planShaRE.MatchString(t.Sha):
+	case t.Action == "done" && planShaRE().MatchString(t.Sha):
 		return nil
 	case t.Action == "strike":
 		return plans.CheckStrike(t.Reason, t.Evidence)

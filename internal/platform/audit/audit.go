@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -202,10 +203,12 @@ func readFile(path string, since time.Time) ([]Event, error) {
 
 // realSession is a UUID (Claude Code) or a ses_ id (opencode); anything else is a test or probe stand-in.
 func realSession(id string) bool {
-	return strings.HasPrefix(id, "ses_") && len(id) >= 20 || uuidShape.MatchString(id)
+	return strings.HasPrefix(id, "ses_") && len(id) >= 20 || uuidShape().MatchString(id)
 }
 
-var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var uuidShape = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+})
 
 // Synthetic counts hook_blocked events whose session id is empty or not a real session's shape.
 func Synthetic(events []Event) int {

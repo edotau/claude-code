@@ -259,7 +259,7 @@ const epochPrefix = "# bench-epochs: "
 
 func benchmarkFunc(name string) string {
 	root, _, _ := strings.Cut(name, "/")
-	return procSuffix.ReplaceAllString(root, "")
+	return procSuffix().ReplaceAllString(root, "")
 }
 
 type testFile struct {
