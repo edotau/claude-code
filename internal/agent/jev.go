@@ -26,10 +26,11 @@ type JevShadow struct {
 	Ms         int64   `json:"ms,omitempty"`
 	Agent      string  `json:"agent,omitempty"` // Open-Jev's agent type pick
 	AgentConf  float64 `json:"agent_conf,omitempty"`
-	Helper     string  `json:"helper,omitempty"`  // helper's tier: local Qwen when Open-Jev is unsure, Haiku while Jev trains
-	Final      string  `json:"final,omitempty"`   // Open-Jev if confident, else fast when Qwen says fast, else keyword
-	Keyword    string  `json:"keyword,omitempty"` // TaskTier's pick for the same brief: fast | standard | deep
-	Warning    string  `json:"warning,omitempty"` // down | timeout | bad-response | off | training: keywords decided
+	Helper     string  `json:"helper,omitempty"`    // helper's tier: local Qwen when Open-Jev is unsure, Haiku while Jev trains
+	HelperBy   string  `json:"helper_by,omitempty"` // backend that gave Helper: haiku | local
+	Final      string  `json:"final,omitempty"`     // Open-Jev if confident, else fast when Qwen says fast, else keyword
+	Keyword    string  `json:"keyword,omitempty"`   // TaskTier's pick for the same brief: fast | standard | deep
+	Warning    string  `json:"warning,omitempty"`   // down | timeout | bad-response | off | training: keywords decided
 }
 
 type jevCall struct {
@@ -109,6 +110,7 @@ type jevClassification struct {
 	agentOnce   sync.Once     // the agent question is asked only when someone wants it
 	shadow      JevShadow
 	helper      string
+	helperBy    string
 	agent       jev.Result
 }
 
@@ -126,7 +128,16 @@ const (
 	helperNeeds = 1500 * time.Millisecond
 	haikuNeeds  = 2500 * time.Millisecond
 	haikuLimit  = 8 * time.Second
+	localLimit  = 4 * time.Second // hard cap on the local helper call
 )
+
+// classifierOrder is the configured routing.classifier; nil (unset) keeps the built-in order.
+func classifierOrder() []string {
+	if reg := loadRegistryWarn(); reg != nil {
+		return reg.Routing.Classifier
+	}
+	return nil
+}
 
 func newJevClassification(ctx context.Context) *jevClassification {
 	return &jevClassification{ctx: ctx, tierReady: make(chan struct{}), helperReady: make(chan struct{}),
@@ -137,6 +148,11 @@ func newJevClassification(ctx context.Context) *jevClassification {
 func (c *jevClassification) run(brief string) {
 	defer close(c.tierReady)
 	c.text = jevBrief(brief)
+	order := classifierOrder()
+	if order != nil && !slices.Contains(order, providers.ClassifierJev) { // not a listed backend: no call
+		c.shadow, c.tierErr = JevShadow{Keyword: tierName(brief), Warning: jev.ClassOff}, jev.ErrOff
+		return
+	}
 	if jev.Training() { // the GPU is the trainer's: no Jev or helper call, so the keyword rules decide
 		c.shadow, c.tierErr = JevShadow{Keyword: tierName(brief), Warning: jev.ClassTraining}, jev.ErrTraining
 		return
@@ -152,14 +168,37 @@ func (c *jevClassification) wantHelper() {
 		go func() {
 			defer close(c.helperReady)
 			<-c.tierReady
+			if order := classifierOrder(); order != nil {
+				c.helper, c.helperBy = c.askListed(order)
+				return
+			}
 			switch {
 			case errors.Is(c.tierErr, jev.ErrTraining): // Jev was not asked, so a hosted model decides
-				c.helper = askHaiku(c.ctx, c.text)
+				c.helper, c.helperBy = askHaiku(c.ctx, c.text), providers.ClassifierHaiku
 			case c.tierErr == nil && c.shadow.Confidence < jev.Confident:
-				c.helper = askHelper(c.ctx, c.text)
+				c.helper, c.helperBy = askHelper(c.ctx, c.text), providers.ClassifierLocal
 			}
 		}()
 	})
+}
+
+// askListed walks the configured helpers in order until one names a tier; a confident Jev needs none.
+func (c *jevClassification) askListed(order []string) (tier, by string) {
+	if c.tierErr == nil && c.shadow.Confidence >= jev.Confident {
+		return "", ""
+	}
+	for _, n := range order {
+		switch n {
+		case providers.ClassifierHaiku:
+			tier = askHaiku(c.ctx, c.text)
+		case providers.ClassifierLocal:
+			tier = askHelper(c.ctx, c.text)
+		}
+		if tier != "" {
+			return tier, n
+		}
+	}
+	return "", ""
 }
 
 // askHaiku is the session's Haiku tier for brief over one bounded direct call, when this caller's budget fits it.
@@ -217,6 +256,8 @@ func askHelper(ctx context.Context, text string) string {
 	if d, ok := ctx.Deadline(); ok && time.Until(d) < helperNeeds {
 		return "" // the local model cannot answer inside this caller's budget, so the keywords decide now
 	}
+	ctx, cancel := context.WithTimeout(ctx, localLimit)
+	defer cancel()
 	if row := providers.LastResort(loadRegistryWarn()); row != nil {
 		tier, _ := jev.Helper(ctx, row.BaseURL, row.Models["haiku"], text)
 		return tier
@@ -245,7 +286,7 @@ func (c *jevClassification) withHelper() JevShadow {
 	s := c.shadow
 	select {
 	case <-c.helperReady:
-		s.Helper = c.helper
+		s.Helper, s.HelperBy = c.helper, c.helperBy
 	default:
 	}
 	return s
@@ -418,7 +459,7 @@ func (j JevShadow) routed() (tier, source string) {
 		return j.Pick, "jev"
 	case j.Helper == "" || j.Helper == "fast" && j.Keyword == "deep":
 		return "", ""
-	case j.Warning == jev.ClassTraining:
+	case j.HelperBy == providers.ClassifierHaiku:
 		return j.Helper, "haiku"
 	}
 	return j.Helper, "jev-qwen"

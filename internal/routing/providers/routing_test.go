@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -229,6 +230,20 @@ func TestFormatUSD(t *testing.T) {
 	for v, want := range map[float64]string{0.0001: "$0.0001", 0: "$0.00", 0.01: "$0.01", 12.345: "$12.35"} {
 		if got := FormatUSD(v); got != want {
 			t.Errorf("FormatUSD(%v) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+// An explicit empty classifier list (keywords only) must survive a save and reload, apart from unset.
+func TestRoutingClassifierEmptyRoundTrip(t *testing.T) {
+	for _, in := range []Routing{{}, {Classifier: []string{}}} {
+		b, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out Routing
+		if err := json.Unmarshal(b, &out); err != nil || (out.Classifier == nil) != (in.Classifier == nil) {
+			t.Fatalf("round trip of %#v via %s = %#v, %v", in.Classifier, b, out.Classifier, err)
 		}
 	}
 }

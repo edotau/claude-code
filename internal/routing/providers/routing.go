@@ -36,6 +36,34 @@ type Routing struct {
 	Opencode OpencodeRouting   `json:"opencode,omitzero"`
 	// SpendCap stops the proxy's metered calls at a USD spend; nil fields are off (the default).
 	SpendCap SpendCap `json:"spendCap,omitzero"`
+	// Classifier orders the tier classifier backends (ClassifierBackends); nil = jev, haiku, local; [] = keywords only.
+	Classifier []string `json:"classifier,omitzero"`
+}
+
+// Tier classifier backend names for Routing.Classifier; the keyword rules are always the last resort and take no entry.
+const (
+	ClassifierJev   = "jev"
+	ClassifierHaiku = "haiku"
+	ClassifierLocal = "local"
+)
+
+// ClassifierBackends are the names Routing.Classifier accepts.
+var ClassifierBackends = []string{ClassifierJev, ClassifierHaiku, ClassifierLocal}
+
+// validateClassifier flags an unknown or repeated backend, and jev anywhere but first (it also answers the agent pick).
+func validateClassifier(order []string) []string {
+	var errs []string
+	for i, n := range order {
+		switch {
+		case !slices.Contains(ClassifierBackends, n):
+			errs = append(errs, fmt.Sprintf("routing.classifier names unknown backend %q (%s)", n, strings.Join(ClassifierBackends, ", ")))
+		case slices.Index(order, n) != i:
+			errs = append(errs, fmt.Sprintf("routing.classifier lists %q twice", n))
+		case n == ClassifierJev && i != 0:
+			errs = append(errs, "routing.classifier: jev must be first when listed")
+		}
+	}
+	return errs
 }
 
 // SpendCap is the proxy's metered-spend cap in USD per session and per local day; nil is off.
@@ -159,6 +187,7 @@ func validateRouting(r Routing) []string {
 		errs = append(errs, err.Error())
 	}
 	errs = append(errs, validateSpendCap(r.SpendCap)...)
+	errs = append(errs, validateClassifier(r.Classifier)...)
 	return append(errs, validateOpencodeRouting(r.Opencode)...)
 }
 

@@ -97,6 +97,13 @@ each alias per provider.
 | GPT family | `sol`, `astra`, `terra`, `luna` = the highest version the row's listing serves READY (`6.1` = `6-1` < `6.2` < `7`); no listing or member falls back to today's id. A concrete id stays that id |
 | Which alias | `opus` for architecture and max-reasoning research; `sonnet` for review, orchestration and exploration; planning inherits the session model (`agents/Plan.md`); `haiku` for frequent cheap leaves; `gemini` for sweeps beyond a session window (1M tokens) |
 
+## Tier classifier order
+
+`routing.classifier` (vault overlay `providers` → `routing`, e.g. `["jev","haiku","local"]`) orders the tier backends:
+`jev` (first when listed, 3 s), `haiku` (hosted direct call, 8 s), `local` (Magnitude helper, 4 s). Unset = Jev, Haiku
+only while Jev trains, local when Jev is unsure. A listed order asks the helpers in turn whenever Jev is not confident;
+omitting `jev` skips it. Keywords always decide last. Unknown, repeated or misplaced names fail validation.
+
 ## Served-aware Databricks routing
 
 `configure routing` → `servedAware` (off by default) checks codex, copilot and opencode picks against the cached
