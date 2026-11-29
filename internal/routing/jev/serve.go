@@ -224,7 +224,7 @@ func (j Job) Serve(ctx context.Context, checkpoint string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if checkpoint == j.Serving(ctx) {
+	if state, _, _ := Server(ctx); state == "up" && checkpoint == j.Serving(ctx) {
 		fmt.Fprintf(w, "already serving %s\n", checkpoint)
 		return nil
 	}

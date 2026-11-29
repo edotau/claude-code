@@ -271,7 +271,7 @@ func needsFieldCollapse(s string, i int) bool {
 	if b == ' ' {
 		return i+1 < len(s) && s[i+1] == ' '
 	}
-	return b < ' ' || b >= 0x80 && strings.ContainsRune("\u0085\u00a0", rune(b))
+	return b < ' ' || b >= 0x80 // any non-ASCII byte may start a Unicode space: let strings.Fields decide
 }
 
 func stripTrailingSha(cleaned string) (string, string) {
