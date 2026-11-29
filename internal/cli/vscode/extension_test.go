@@ -38,7 +38,7 @@ func TestLinkExtensionCreatesSymlink(t *testing.T) {
 	claudeHome := extensionHome(t)
 	extensionsDir := filepath.Join(t.TempDir(), "extensions")
 
-	result, err := linkExtension(claudeHome, extensionsDir, false)
+	result, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, false)
 	if err != nil {
 		t.Fatalf("linkExtension: %v", err)
 	}
@@ -59,10 +59,10 @@ func TestLinkExtensionIsIdempotent(t *testing.T) {
 	claudeHome := extensionHome(t)
 	extensionsDir := filepath.Join(t.TempDir(), "extensions")
 
-	if _, err := linkExtension(claudeHome, extensionsDir, false); err != nil {
+	if _, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, false); err != nil {
 		t.Fatalf("first link: %v", err)
 	}
-	result, err := linkExtension(claudeHome, extensionsDir, false)
+	result, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, false)
 	if err != nil {
 		t.Fatalf("second link: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestLinkExtensionCheckReportsDriftWithoutWriting(t *testing.T) {
 	claudeHome := extensionHome(t)
 	extensionsDir := filepath.Join(t.TempDir(), "extensions")
 
-	result, err := linkExtension(claudeHome, extensionsDir, true)
+	result, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, true)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestLinkExtensionReplacesAStaleTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := linkExtension(claudeHome, extensionsDir, false)
+	result, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, false)
 	if err != nil {
 		t.Fatalf("relink: %v", err)
 	}
@@ -156,13 +156,13 @@ func TestDefaultExtensionsDirFallsBackToDesktopClient(t *testing.T) {
 func TestLinkExtensionCheckRejectsDeletedSource(t *testing.T) {
 	home := extensionHome(t)
 	extensions := t.TempDir()
-	if _, err := linkExtension(home, extensions, false); err != nil {
+	if _, err := linkExtension(filepath.Join(home, "vscode", "databricks-models"), extensions, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(filepath.Join(home, "vscode", "databricks-models")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := linkExtension(home, extensions, true)
+	_, err := linkExtension(filepath.Join(home, "vscode", "databricks-models"), extensions, true)
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("check of dangling matching link = %v, want missing-source error", err)
 	}
@@ -183,7 +183,7 @@ func TestLinkExtensionPropagatesChtimesError(t *testing.T) {
 	chtimes = func(name string, _, _ time.Time) error { touched = name; return injected }
 	t.Cleanup(func() { chtimes = orig })
 
-	if _, err := linkExtension(claudeHome, extensionsDir, false); !errors.Is(err, injected) {
+	if _, err := linkExtension(filepath.Join(claudeHome, "vscode", "databricks-models"), extensionsDir, false); !errors.Is(err, injected) {
 		t.Fatalf("linkExtension = %v, want the chtimes error", err)
 	}
 	if touched != source {

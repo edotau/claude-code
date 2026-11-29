@@ -31,13 +31,31 @@ func extensionDirName(source string) (string, error) {
 	return m.Publisher + "." + m.Name + "-" + m.Version, nil
 }
 
-// extensionSource is the tracked extension folder under the claude home.
-func extensionSource(claudeHome string) string {
-	return filepath.Join(claudeHome, "vscode", "databricks-models")
+// extensionsRoot is the tracked folder whose subfolders with a package.json are the extensions.
+func extensionsRoot(claudeHome string) string {
+	return filepath.Join(claudeHome, "vscode")
+}
+
+// extensionSources lists the extension folders under the claude home, sorted by name; a missing root is fs.ErrNotExist.
+func extensionSources(claudeHome string) ([]string, error) {
+	root := extensionsRoot(claudeHome)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		dir := filepath.Join(root, e.Name())
+		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
+			out = append(out, dir)
+		}
+	}
+	return out, nil
 }
 
 // extensionResult reports whether linkExtension changed the symlink, and where it points.
 type extensionResult struct {
+	Name    string // source folder name
 	Changed bool
 	Target  string
 }
@@ -60,9 +78,8 @@ func defaultExtensionsDir() (string, error) {
 	return filepath.Join(home, ".vscode", "extensions"), nil
 }
 
-// linkExtension symlinks the tracked extension into extensionsDir; idempotent, and check=true reports without touching.
-func linkExtension(claudeHome, extensionsDir string, check bool) (extensionResult, error) {
-	source := extensionSource(claudeHome)
+// linkExtension symlinks the extension folder source into extensionsDir; idempotent, check=true only reports.
+func linkExtension(source, extensionsDir string, check bool) (extensionResult, error) {
 	name, err := extensionDirName(source)
 	if err != nil {
 		return extensionResult{}, err
@@ -71,7 +88,7 @@ func linkExtension(claudeHome, extensionsDir string, check bool) (extensionResul
 	current, err := os.Readlink(target)
 	changed := err != nil || current != source
 	if check {
-		return extensionResult{Changed: changed, Target: target}, nil
+		return extensionResult{Name: filepath.Base(source), Changed: changed, Target: target}, nil
 	}
 	if changed {
 		if err := replaceLink(extensionsDir, source, target); err != nil {
@@ -81,7 +98,7 @@ func linkExtension(claudeHome, extensionsDir string, check bool) (extensionResul
 	if err := bumpManifestScan(source); err != nil {
 		return extensionResult{}, err
 	}
-	return extensionResult{Changed: changed, Target: target}, nil
+	return extensionResult{Name: filepath.Base(source), Changed: changed, Target: target}, nil
 }
 
 // replaceLink points target at source, creating extensionsDir and dropping a stale symlink first.

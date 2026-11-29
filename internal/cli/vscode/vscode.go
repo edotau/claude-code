@@ -192,8 +192,8 @@ type outcome struct {
 	Skip       bool // keybindings were not synced; Note says why
 	Note       string
 	KbResult   mergeResult
-	ExtResult  extensionResult
-	ExtNote    string // why the extension was not linked (its source folder is missing)
+	ExtResults []extensionResult
+	ExtNote    string // why the extensions were not linked (no source folder, or a Windows link failure)
 }
 
 // syncAll merges the settings and keybindings templates (the latter unless no local client), then links the extension.
@@ -222,27 +222,35 @@ func syncAll(o syncOptions) (outcome, error) {
 	return out, err
 }
 
-// syncExtension links the extension into o's extensions dir; a missing source folder is noted, not an error.
+// syncExtension links every extension folder into o's extensions dir; a missing source folder is noted, not an error.
 func syncExtension(out *outcome, o syncOptions) error {
 	home := paths.ConfigDir()
-	if _, err := os.Stat(extensionSource(home)); errors.Is(err, fs.ErrNotExist) {
-		out.ExtNote = "source " + extensionSource(home) + " not found"
+	sources, err := extensionSources(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		out.ExtNote = "source " + extensionsRoot(home) + " not found"
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	dir := o.ExtensionsDir
 	if dir == "" {
-		var err error
 		if dir, err = defaultExtensionsDir(); err != nil {
 			return err
 		}
 	}
-	res, err := linkExtension(home, dir, o.Check)
-	if err != nil && runtime.GOOS == "windows" {
-		out.ExtNote = "link failed (Windows symlinks need Developer Mode): " + err.Error()
-		return nil
+	for _, source := range sources {
+		res, err := linkExtension(source, dir, o.Check)
+		if err != nil && runtime.GOOS == "windows" {
+			out.ExtNote = "link failed (Windows symlinks need Developer Mode): " + err.Error()
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out.ExtResults = append(out.ExtResults, res)
 	}
-	out.ExtResult = res
-	return err
+	return nil
 }
 
 // resolveDest places keybindings.json: explicit wins, then the explicit settings dest's directory, else the User dir.

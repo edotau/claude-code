@@ -1,0 +1,98 @@
+'use strict';
+// Pure helpers: tree JSON -> grouped view model, diffing, elapsed formatting.
+
+const DAY_MS = 24 * 3600 * 1000;
+
+const STATUS = {
+  running: 'running', active: 'running', stale: 'stale',
+  finished: 'ok', completed: 'ok', complete: 'ok', done: 'ok', ok: 'ok', success: 'ok',
+  failed: 'error', error: 'error', killed: 'error', cancelled: 'error', canceled: 'error',
+};
+
+function mapStatus(raw) {
+  return STATUS[String(raw || '').toLowerCase()] || 'unknown';
+}
+
+const first = (...v) => v.find(Boolean) || '';
+
+function ms(t) {
+  const v = t ? Date.parse(t) : NaN;
+  return Number.isNaN(v) ? 0 : v;
+}
+
+function tok(t) {
+  return { in: (t && t.in) || 0, out: (t && t.out) || 0 };
+}
+
+function splitModel(desc) {
+  const m = /^([A-Za-z0-9._-]+-[A-Za-z0-9._-]+): (.*)$/s.exec(desc || '');
+  return m ? { model: m[1], description: m[2] } : { model: '', description: desc || '' };
+}
+
+function subagentTask(s) {
+  const d = splitModel(s.description);
+  return {
+    id: s.id, kind: 'subagent', status: mapStatus(s.status), description: d.description || s.id,
+    agent: s.type || s.agent || '', model: s.model || d.model, started: ms(s.started),
+    ended: s.status === 'running' ? 0 : ms(s.updated), tokens: tok(s.tokens),
+    transcript: s.transcript || '', lastTool: s.lastTool || '', depth: s.depth || 0,
+  };
+}
+
+function dispatchTask(d) {
+  return {
+    id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: first(d.description, d.task, d.id),
+    agent: first(d.agent), model: first(d.model), started: ms(first(d.started, d.created)),
+    ended: ms(first(d.ended, d.finished)), tokens: tok(d.usage || d.tokens), task: first(d.task),
+    route: first(d.route, d.provider), log: first(d.log),
+  };
+}
+
+function shellTask(s) {
+  return {
+    id: s.id, kind: 'shell', status: mapStatus(s.status), description: s.description || s.command || s.id,
+    agent: '', model: '', started: ms(s.started), ended: ms(s.ended), tokens: tok(null),
+    command: s.command || '', output: s.output || '',
+  };
+}
+
+function sessionModel(s, now) {
+  const tasks = [].concat(
+    (s.subagents || []).map(subagentTask),
+    (s.dispatches || []).map(dispatchTask),
+    (s.shells || []).map(shellTask),
+  );
+  const updated = ms(s.updated);
+  const live = !!s.live;
+  return {
+    id: s.id, title: first(s.title, s.name, s.id), cwd: first(s.cwd), branch: first(s.branch), live,
+    updated, tasks, running: tasks.filter((t) => t.status === 'running').length,
+    older: !live && s.status === 'idle' && now - updated > DAY_MS && !tasks.some((t) => t.status === 'running'),
+  };
+}
+
+function buildModel(tree, now) {
+  const sessions = ((tree && tree.sessions) || []).map((s) => sessionModel(s, now));
+  sessions.sort((a, b) => (b.live - a.live) || (b.updated - a.updated));
+  return { sessions, running: sessions.reduce((n, s) => n + s.running, 0) };
+}
+
+function formatElapsed(startMs, endMs) {
+  if (!startMs) return '';
+  const sec = Math.max(0, Math.floor(((endMs || Date.now()) - startMs) / 1000));
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+  return Math.floor(sec / 3600) + 'h ' + Math.floor((sec % 3600) / 60) + 'm';
+}
+
+// Returns task ids whose data changed, plus whether the session list changed at all.
+function diffModel(prev, next) {
+  const old = new Map();
+  for (const s of (prev && prev.sessions) || []) for (const t of s.tasks) old.set(t.id, JSON.stringify(t));
+  const ids = [];
+  for (const s of next.sessions) for (const t of s.tasks) if (old.get(t.id) !== JSON.stringify(t)) ids.push(t.id);
+  const shape = (m) => JSON.stringify((m ? m.sessions : []).map((s) => [s.id, s.title, s.live, s.older, s.updated, s.tasks.length]));
+  return { changed: ids.length > 0 || shape(prev) !== shape(next), ids };
+}
+
+module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel };

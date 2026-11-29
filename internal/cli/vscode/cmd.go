@@ -111,9 +111,11 @@ func (o vscodeReport) check() int {
 		fmt.Fprintf(os.Stderr, "claude-code: vscode DRIFT %s\n", o.KbDestPath)
 		drift = true
 	}
-	if o.ExtNote == "" && o.ExtResult.Changed {
-		fmt.Fprintf(os.Stderr, "claude-code: vscode DRIFT %s\n", o.ExtResult.Target)
-		drift = true
+	for _, r := range o.ExtResults {
+		if o.ExtNote == "" && r.Changed {
+			fmt.Fprintf(os.Stderr, "claude-code: vscode DRIFT %s\n", r.Target)
+			drift = true
+		}
 	}
 	if drift {
 		return 1
@@ -140,7 +142,9 @@ func (o vscodeReport) reportExtension(report func(label, dest string, changed bo
 		fmt.Printf("claude-code: vscode extension skipped: %s\n", o.ExtNote)
 		return
 	}
-	report("extension", o.ExtResult.Target, o.ExtResult.Changed)
+	for _, r := range o.ExtResults {
+		report("extension "+r.Name, r.Target, r.Changed)
+	}
 }
 
 // reportLinked is reportDryRun's apply-time twin: it says "linked" when the symlink changed.
