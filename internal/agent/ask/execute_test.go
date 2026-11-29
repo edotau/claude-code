@@ -191,11 +191,15 @@ func TestRelayChainCodexAstra(t *testing.T) {
 // chainHandback feeds the relay's hand-back through the hook: receipts pass, a self-answer is blocked.
 func chainHandback(t *testing.T, h chainHop, out, stderr, receipts string) {
 	t.Helper()
-	pass := relayHandback(t, relayTranscript(t, h.prompt, h.askLine, out+stderr), strings.TrimSpace(out)+"\n"+receipts)
+	submitted := strings.TrimSpace(out) + "\n" + receipts
+	pass := relayHandback(t, relayTranscript(t, h.prompt, h.askLine, out+stderr), submitted)
 	if pass.Decision == core.Block || pass.Rule == "relay-not-run" || pass.Verdict == core.VerdictRefused {
 		t.Fatalf("hand-back with the ask's receipts = %+v, want it passed", pass)
 	}
-	msg, _ := pass.UpdatedInput["message"].(string)
+	msg, rewritten := pass.UpdatedInput["message"].(string)
+	if !rewritten { // the hook left the message as submitted
+		msg = submitted
+	}
 	if !strings.Contains(msg, "ask: ran on codex") {
 		t.Errorf("delivered message %q lost the ran-on receipt", msg)
 	}
