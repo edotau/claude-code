@@ -58,3 +58,24 @@ func checkSkillEvals(t *testing.T, sk SkillScaffold) {
 		t.Fatalf("empty non-trigger section: %v", fs)
 	}
 }
+
+func TestRenderContractPassesItsShape(t *testing.T) {
+	cf, err := RenderContract("internal/cli/vscode", "VS Code keybinding and settings sync.")
+	if err != nil || cf.Path != "internal/cli/vscode/README.md" {
+		t.Fatalf("RenderContract: %+v, %v", cf, err)
+	}
+	shape, ok := ShapeByID("contract")
+	if !ok {
+		t.Fatal("missing contract shape")
+	}
+	if fs := shape.Validate(cf.Path, []byte(cf.Body)); len(fs) != 0 {
+		t.Fatalf("contract scaffold findings: %v", fs)
+	}
+	cut, _, _ := strings.Cut(cf.Body, "## Verification")
+	if fs := shape.Validate(cf.Path, []byte(cut)); len(fs) != 1 || fs[0].Rule != "sec-required" {
+		t.Fatalf("missing Verification gave %v, want sec-required", fs)
+	}
+	if _, err := RenderContract("../escape", ""); err == nil {
+		t.Fatal("accepted parent traversal")
+	}
+}

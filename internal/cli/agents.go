@@ -693,6 +693,13 @@ func renderShapeBrief(fs *flag.FlagSet, sf *shapeFlags, pos []string) int {
 		fs.Usage()
 		return 2
 	}
+	if sf.id == "contract" {
+		out, err := agent.ScaffoldContract(paths.ConfigDir(), sf.in.Name, sf.in.Description, *sf.write)
+		if err != nil {
+			return helptext.Fail("agents brief: %v", err)
+		}
+		return printOut(out)
+	}
 	if err := sf.in.ReadSynthesis(sf.from); err != nil {
 		return helptext.Fail("agents brief: --from %s: %v", sf.from, err)
 	}

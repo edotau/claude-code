@@ -1,4 +1,5 @@
 internal/agent/ancestry.go:indexedAncestors	unversioned: cache: .children.idx ancestry index, rebuilt when missing or bad
+internal/agent/brief.go:ScaffoldContract	unversioned: contract: new package contract file from agents brief --shape contract --write, exclusive create, never overwrites
 internal/agent/brief.go:reserveBrief	unversioned: marker: empty relay brief file reserved by exclusive create; the relay fills it
 internal/agent/brief.go:writeSkillFiles	unversioned: skill: new skills/<stem>/ tree from agents brief --shape --write, never overwrites
 internal/agent/cutoffs.go:updateCutoffs	dispatch-cutoffs

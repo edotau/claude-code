@@ -2,12 +2,14 @@ package waves
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,10 +28,10 @@ import (
 
 // Spec supplies one package's brief and batch routing, with ID expressed as W.k.
 type Spec struct {
-	ID, Agent, Profile, Task, Workdir, Verify string
-	Owns                                      []string
-	Scope                                     string // dry-run only: scoped or detect-only
-	Waits                                     string // dry-run only: the siblings it waits on, or its hold
+	ID, Agent, Profile, Task, Workdir, Verify, Mode string
+	Owns                                            []string
+	Scope                                           string // dry-run only: scoped or detect-only
+	Waits                                           string // dry-run only: the siblings it waits on, or its hold
 }
 
 // PartitionSpecs is one leaf per partition of a swarm result, each owning only that partition's paths.
@@ -46,17 +48,49 @@ func PartitionSpecs(res plans.PartitionResult, task, agentName, workdir string) 
 	return specs, nil
 }
 
+// ContractPath returns the repo-relative contract Markdown path under root for targetFile (default README.md).
+func ContractPath(root, targetFile string) (string, error) {
+	base := cmp.Or(strings.TrimSpace(targetFile), "README.md")
+	if strings.ContainsAny(base, `/\`) || base == "." || base == ".." {
+		return "", fmt.Errorf("contract target filename %q must be a single file basename", targetFile)
+	}
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(root), "./"))
+	if clean == "." || clean == "" {
+		return "./" + base, nil
+	}
+	return "./" + path.Join(clean, base), nil
+}
+
+// ContractSpecs builds one contract-writing leaf per partition: source paths are Context and Owns is <root>/<target>.
+func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFile string) ([]Spec, error) {
+	if _, err := res.Render(); err != nil {
+		return nil, err
+	}
+	ctxPaths := res.LeafOwns()
+	specs := make([]Spec, len(res.Partitions))
+	for i, p := range res.Partitions {
+		dst, err := ContractPath(p.Root, targetFile)
+		if err != nil {
+			return nil, err
+		}
+		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: []string{dst},
+			Task: task + "\n\nMethod: skills/subagent-workflows/references/package-contracts.md\nContext: " +
+				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + dst + "."}
+	}
+	return specs, nil
+}
+
 // LaunchOptions supplies wave-wide routing and the memory reports directory.
 type LaunchOptions struct {
-	Slug, Provider, ReportsDir string
-	Day                        time.Time // the run's day for report names; zero means now
-	Profiles                   []string
-	Route                      []string // ask.RouteFlags.Args(): overlay, fallback, mode, allow, ask, deny
-	Tools                      *bool
-	Timeout                    time.Duration
-	Group                      string          // the phase proxy scope id the leaves route through, "" for none
-	Wave                       []Spec          // every package of the wave: the files a leaf must not write
-	Fingerprint                FingerprintFunc // hashes an owned path; a leaf run alone is checked on the others'
+	Slug, Provider, ReportsDir, OutputSchema string
+	Day                                      time.Time // the run's day for report names; zero means now
+	Profiles                                 []string
+	Route                                    []string // ask.RouteFlags.Args(): overlay, fallback, mode, allow, ask, deny
+	Tools                                    *bool
+	Timeout                                  time.Duration
+	Group                                    string          // the phase proxy scope id the leaves route through, "" for none
+	Wave                                     []Spec          // every package of the wave: the files a leaf must not write
+	Fingerprint                              FingerprintFunc // hashes an owned path; a leaf run alone is checked on the others'
 }
 
 // Envelope associates a batch outcome and saved result with its package.
@@ -152,12 +186,16 @@ func launchBatchRun(ctx context.Context, executable string, specs []Spec, option
 // askArgs is the `agents ask` batch command line (without the executable) for n leaves, route flags last.
 func askArgs(n int, options LaunchOptions) ([]string, error) {
 	args := []string{"agents", "ask", "--batch", "-", "--jobs", strconv.Itoa(min(n, 24)), "--format", "json"}
-	if options.Provider == "" {
+	if options.Provider == "" && options.OutputSchema == "" {
 		return append(args, options.Route...), nil
 	}
-	unit := agentconfig.Overlay{Provider: options.Provider, Profile: route.AutoArm} // a provider alone is its auto profile
-	if len(options.Profiles) > 0 {
-		unit.Profile = options.Profiles[0]
+	var unit agentconfig.Overlay
+	unit.OutputSchema = options.OutputSchema
+	if options.Provider != "" {
+		unit.Provider, unit.Profile = options.Provider, route.AutoArm // a provider alone is its auto profile
+		if len(options.Profiles) > 0 {
+			unit.Profile = options.Profiles[0]
+		}
 	}
 	rest, merged, err := mergeRouteOverlay(options.Route, unit)
 	if err != nil {
@@ -270,7 +308,7 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 	if verify == "" {
 		verify = StaticVerify(spec.Owns)
 	}
-	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Owned: spec.Owns, Verify: verify, Report: report})
+	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode})
 	if err != nil {
 		return launchLine{}, err
 	}

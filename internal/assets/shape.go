@@ -96,6 +96,16 @@ var Shapes = []Shape{{
 		{Heading: "Behavioral guidelines", Required: true},
 		{Heading: "How-to — by area", Required: true},
 	},
+}, {
+	ID: "contract", MaxLines: 200, H1Count: 1,
+	Sections: []Section{
+		{Heading: "Overview", Required: true, Ordered: true},
+		{Heading: "Interface", Required: true, Ordered: true},
+		{Heading: "Invariants", Required: true, Ordered: true},
+		{Heading: "Side Effects", Required: true, Ordered: true},
+		{Heading: "Key Files", Required: true, Ordered: true},
+		{Heading: "Verification", Required: true, Ordered: true},
+	},
 }}
 
 // ShapeByID returns the table row with that id.
@@ -110,6 +120,9 @@ func ShapeByID(id string) (Shape, bool) {
 
 // Files lists the shape's entry files under root, minus the excluded prefixes.
 func (s Shape) Files(root string) []string {
+	if s.Glob == "" {
+		return nil
+	}
 	var all []string
 	if prefix, suffix, ok := strings.Cut(s.Glob, "**/"); ok {
 		base := filepath.Join(root, prefix)
@@ -518,4 +531,48 @@ func clauseEnd(desc string, start int) int {
 		}
 	}
 	return len(desc)
+}
+
+var contractBodies = map[string]string{
+	"Overview":     "<Responsibility, callers and the boundary where work passes to another component or external system.>",
+	"Interface":    "- `<Symbol>` — <inputs, outputs and observable failure behavior>.",
+	"Invariants":   "- <Guarantee callers can rely on, the conditions under which it holds and where it is enforced.>",
+	"Side Effects": "- <Observable writes, external calls and state changes, including when they occur.>",
+	"Key Files":    "- `<file.go>` — <entry points, invariants or tests anchoring this contract>.",
+}
+
+// RenderContract builds a package contract README whose section order comes from the contract Shapes row.
+func RenderContract(name, description string) (SkillFile, error) {
+	rel, pkg, err := contractTarget(name)
+	if err != nil {
+		return SkillFile{}, err
+	}
+	shape, _ := ShapeByID("contract")
+	var b strings.Builder
+	fmt.Fprintf(&b, "# `%s`\n", pkg)
+	for _, sec := range shape.Sections {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", sec.Heading, contractSectionBody(sec.Heading, pkg, description))
+	}
+	return SkillFile{Path: rel, Body: b.String()}, nil
+}
+
+func contractTarget(name string) (rel, pkg string, err error) {
+	rel = strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(name))), "./")
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "..") {
+		return "", "", fmt.Errorf("%q is not a repo-relative package or Markdown path", name)
+	}
+	if strings.HasSuffix(rel, ".md") {
+		return rel, path.Dir(rel), nil
+	}
+	return path.Join(rel, "README.md"), rel, nil
+}
+
+func contractSectionBody(heading, pkg, description string) string {
+	if heading == "Overview" && strings.TrimSpace(description) != "" {
+		return strings.TrimSpace(description)
+	}
+	if heading == "Verification" {
+		return "- `rtk go test ./" + strings.TrimPrefix(pkg, "./") + "`"
+	}
+	return contractBodies[heading]
 }

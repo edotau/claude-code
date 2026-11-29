@@ -317,3 +317,38 @@ func TestPlanPartitionRun(t *testing.T) {
 		t.Errorf("a failed leaf: exit %d, want 1", code)
 	}
 }
+
+func TestPlanPartitionContractAndReadOnly(t *testing.T) {
+	repo := paths.Real(hosttest.Repo(t))
+	for _, f := range []string{"a/x.go", "a/y.go", "b/z.go", "c/w.go"} {
+		hosttest.WriteRel(t, repo, f, "package p\n")
+	}
+	t.Chdir(repo)
+	resFile := filepath.Join(t.TempDir(), "res.json")
+	hosttest.WriteRel(t, filepath.Dir(resFile), filepath.Base(resFile), `{"subtree_index":[{"path":"./a","summary":"pkg a","key_files":["a/x.go"]}]}`)
+	var gotSpecs []waves.Spec
+	var gotOpts waves.LaunchOptions
+	old := partitionLaunch
+	t.Cleanup(func() { partitionLaunch = old })
+	partitionLaunch = func(_ context.Context, _ string, specs []waves.Spec, o waves.LaunchOptions) ([]waves.Envelope, error) {
+		gotSpecs, gotOpts = specs, o
+		return []waves.Envelope{{TaskID: "1.1", Status: "ok", DispatchID: "d1.1", Result: resFile},
+			{TaskID: "1.2", Status: "ok", DispatchID: "d1.2"}, {TaskID: "1.3", Status: "ok", DispatchID: "d1.3"}}, nil
+	}
+	code, stdout, _ := hosttest.CaptureOutput(t, func() int {
+		return cmdPlanPartition([]string{"a", "b", "c", "--contract", "--target-filename", "CONTRACT.md", "--run", "doc"})
+	})
+	if code != 0 || !slices.Equal(gotSpecs[0].Owns, []string{"./a/CONTRACT.md"}) {
+		t.Fatalf("contract run: code=%d specs=%+v out=%s", code, gotSpecs, stdout)
+	}
+	code, stdout, _ = hosttest.CaptureOutput(t, func() int {
+		return cmdPlanPartition([]string{"a", "b", "c", "--read-only", "--run", "scan", "--format", "json"})
+	})
+	var leaves []partitionLeaf
+	if err := json.Unmarshal([]byte(stdout), &leaves); err != nil || code != 0 {
+		t.Fatalf("read-only decode: code=%d err=%v out=%s", code, err, stdout)
+	}
+	if gotSpecs[0].Mode != "read-only review" || gotOpts.OutputSchema == "" || len(leaves[0].Contracts) != 1 {
+		t.Fatalf("read-only leaves: mode=%q schema=%q leaves=%+v", gotSpecs[0].Mode, gotOpts.OutputSchema, leaves)
+	}
+}

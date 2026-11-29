@@ -427,3 +427,17 @@ func TestPartitionSpecsOneLeafPerPartition(t *testing.T) {
 		t.Errorf("the specs do not render as batch lines: %v", err)
 	}
 }
+
+func TestContractSpecs(t *testing.T) {
+	res := plans.PartitionResult{Mode: "swarm", Partitions: []plans.WorkPartition{
+		{Root: "a", Owns: []string{"a/x.go"}},
+		{Root: "b", Owns: []string{"b/z.go"}},
+	}}
+	contracts, err := ContractSpecs(res, "document contracts", "claude", "/repo", "README.md")
+	if err != nil || len(contracts) != 2 {
+		t.Fatalf("ContractSpecs = %+v, err %v", contracts, err)
+	}
+	if !slices.Equal(contracts[0].Owns, []string{"./a/README.md"}) || !strings.Contains(contracts[0].Task, "Context: ./a/x.go") {
+		t.Fatalf("contract spec 0 = %+v", contracts[0])
+	}
+}

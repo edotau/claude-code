@@ -3,7 +3,7 @@ name: subagent-workflows
 description: >-
   Run multi-agent work end to end: shape selection (fan-out, lanes, waves, tournament), briefs, dispatch, fan-in
   and hand-back. Use for "fan this out", "dispatch agents", "write a brief", "which agent", "run the plan",
-  "fix failing tests".
+  "fix failing tests", or documenting package contracts and subtree blueprints.
 ---
 
 # Subagent Workflows
@@ -69,8 +69,9 @@ substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](refe
 
 ### Phase 0: intake and execution mode
 
-`claude-code plan partition <path>...` picks the mode, direct or swarm, and `--run "<task>"` dispatches a swarm:
-`rules/harness/workflow-tree.md` → Scope tiers.
+`claude-code plan partition <path>...` picks direct or swarm mode (`--run "<task>"` dispatches; `--contract` scopes
+`Owns:` to package `README.md` files: [package-contracts.md](references/package-contracts.md); tiers:
+`rules/harness/workflow-tree.md` → Scope tiers).
 
 | Shape | Do |
 | --- | --- |
@@ -128,9 +129,9 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 ## Shared tree
 
 Keep the main shell at the repo root and use absolute paths
-(`skills/using-git-worktrees/references/shared-checkout.md`). Fix only owned files with `agents format --path <files>`;
-confirm writes with `rtk git diff --stat`. Worktree unit files (`<file>_<task>.go`, folded before merge, never
-committed): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
+(`skills/using-git-worktrees/references/shared-checkout.md`).
+Fix only owned files with `agents format --path <files>`; confirm writes with `rtk git diff --stat`. Worktree unit files
+(`<file>_<task>.go`, folded before merge): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
 
 ## Rules
 

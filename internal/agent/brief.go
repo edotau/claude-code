@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ type BriefInput struct {
 	Owned  []string
 	Report string
 	Verify string
+	Mode   string
 	// PlanTask is the plan task id the header's `Task:` line carries; Tier is one of TierNames.
 	PlanTask, Tier string
 	// CodeMode is the target run's code mode; nil reads the rendering session's CODEMODE.
@@ -104,6 +106,9 @@ func (input BriefInput) validate() error {
 	if strings.ContainsAny(input.PlanTask, "\r\n") {
 		return errors.New("plan task must fit on one line")
 	}
+	if strings.ContainsAny(input.Mode, "\r\n") {
+		return errors.New("mode must fit on one line")
+	}
 	if input.Tier != "" && !slices.Contains(TierNames(), input.Tier) {
 		return fmt.Errorf("tier %q: want one of %s", input.Tier, strings.Join(TierNames(), ", "))
 	}
@@ -138,7 +143,15 @@ func RenderBrief(input BriefInput) (string, error) {
 	}
 	body := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
 		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode})
-	return WithTier(body, input.Tier), nil
+	return WithTier(WithMode(body, input.Mode), input.Tier), nil
+}
+
+// WithMode replaces the brief header's default Mode: line when mode is non-empty.
+func WithMode(brief, mode string) string {
+	if strings.TrimSpace(mode) == "" {
+		return brief
+	}
+	return strings.Replace(brief, "\nMode: implementation; edit only owned files\n", "\nMode: "+strings.TrimSpace(mode)+"\n", 1)
 }
 
 var reportSlugRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^a-z0-9]+`) })
@@ -418,4 +431,34 @@ func writeSkillFiles(root string, sk assets.SkillScaffold) error {
 		}
 	}
 	return nil
+}
+
+// ScaffoldContract renders a package contract README, checks it against its shape, and writes it when write is set.
+func ScaffoldContract(root, name, description string, write bool) (string, error) {
+	cf, err := assets.RenderContract(name, description)
+	if err != nil {
+		return "", err
+	}
+	shape, _ := assets.ShapeByID("contract")
+	if fs := shape.Validate(cf.Path, []byte(cf.Body)); len(fs) > 0 {
+		return "", fmt.Errorf("contract scaffold breaks its own shape: %s", fs[0].Msg)
+	}
+	if !write {
+		return cf.Body, nil
+	}
+	cwd, _ := os.Getwd()
+	top, _ := paths.CheckoutOf(cwd)
+	dst := filepath.Join(cmp.Or(top, root), filepath.FromSlash(cf.Path))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", fmt.Errorf("refusing to write: %w", err)
+	}
+	_, writeErr := f.WriteString(cf.Body)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return "", err
+	}
+	return "wrote " + dst + "\n", nil
 }

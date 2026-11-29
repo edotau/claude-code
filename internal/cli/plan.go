@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/waves"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/review/planlint"
@@ -181,6 +182,9 @@ func cmdPlanPartition(args []string) int {
 	format := helptext.FormatFlag(fs)
 	run := fs.String("run", "", "dispatch this task: one leaf per swarm partition; direct runs nothing")
 	agentName := fs.String("agent", "", "with --run: the leaves' agent (default: the brief's own route)")
+	readOnly := fs.Bool("read-only", false, "with --run: read-only review mode with typed SubtreeIndex output")
+	contract := fs.Bool("contract", false, "scope leaf ownership to package contract Markdown files")
+	targetFile := fs.String("target-filename", "README.md", "with --contract: contract Markdown basename")
 	routeFlags := ask.RegisterRouteFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -188,6 +192,9 @@ func cmdPlanPartition(args []string) int {
 	}
 	if len(pos) == 0 {
 		return helptext.FailUsage("plan partition: give at least one repo-relative path")
+	}
+	if *readOnly && *contract {
+		return helptext.FailUsage("plan partition: --read-only and --contract are mutually exclusive")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -201,13 +208,42 @@ func cmdPlanPartition(args []string) int {
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
-	if strings.TrimSpace(*run) != "" && res.Mode == "swarm" {
-		return runPartition(top, res, *run, *agentName, routeFlags, *format == helptext.JSON)
+	pOpts := partitionRunOpts{task: *run, agent: *agentName, readOnly: *readOnly, contract: *contract, targetFile: *targetFile}
+	return finishPartition(top, res, pOpts, routeFlags, *format == helptext.JSON)
+}
+
+type partitionRunOpts struct {
+	task, agent, targetFile string
+	readOnly, contract      bool
+}
+
+func finishPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf *ask.RouteFlags, asJSON bool) int {
+	if strings.TrimSpace(o.task) != "" && res.Mode == "swarm" {
+		return runPartition(top, res, o, rf, asJSON)
 	}
-	if *format == helptext.JSON {
+	if o.contract {
+		var err error
+		if res, err = contractPartition(res, o.targetFile); err != nil {
+			return helptext.FailUsage("plan partition: %v", err)
+		}
+	}
+	if asJSON {
 		return helptext.WriteJSONOrFail("plan partition", res)
 	}
 	return printPartition(res)
+}
+
+func contractPartition(res plans.PartitionResult, targetFile string) (plans.PartitionResult, error) {
+	out := res
+	out.Partitions = slices.Clone(res.Partitions)
+	for i, p := range out.Partitions {
+		dst, err := waves.ContractPath(p.Root, targetFile)
+		if err != nil {
+			return plans.PartitionResult{}, err
+		}
+		out.Partitions[i].Owns = []string{dst}
+	}
+	return out, nil
 }
 
 // printPartition prints the mode line and the task lines a plan can take as they are.
@@ -227,45 +263,35 @@ func printPartition(res plans.PartitionResult) int {
 
 // partitionLeaf is one dispatched partition's outcome.
 type partitionLeaf struct {
-	ID       string   `json:"id"`
-	Root     string   `json:"root"`
-	Owns     []string `json:"owns"`
-	Status   string   `json:"status"`
-	Dispatch string   `json:"dispatch_id,omitempty"`
-	Report   string   `json:"report"`
-	Result   string   `json:"result"`
-	Blocked  string   `json:"blocked,omitempty"`
+	ID        string                 `json:"id"`
+	Root      string                 `json:"root"`
+	Owns      []string               `json:"owns"`
+	Status    string                 `json:"status"`
+	Dispatch  string                 `json:"dispatch_id,omitempty"`
+	Report    string                 `json:"report"`
+	Result    string                 `json:"result"`
+	Blocked   string                 `json:"blocked,omitempty"`
+	Contracts []wire.SubtreeContract `json:"subtree_index,omitempty"`
 }
 
 // partitionLaunch is waves.Launch; tests swap it so no leaf is dispatched.
 var partitionLaunch = waves.Launch
 
 // runPartition dispatches one leaf per swarm partition and prints each outcome; exit 1 when any leaf is not ok.
-func runPartition(top string, res plans.PartitionResult, task, agentName string, rf *ask.RouteFlags, asJSON bool) int {
+func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf *ask.RouteFlags, asJSON bool) int {
 	routeArgs, err := rf.Args()
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
-	specs, err := waves.PartitionSpecs(res, task, agentName, top)
+	specs, lOpts, err := buildPartitionLaunch(top, res, o, routeArgs)
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
 	if res.Large {
 		fmt.Fprintf(os.Stderr, "plan partition: large scope, %d packages in %d leaves\n", res.Counts.Packages, len(specs))
 	}
-	envs, runErr := partitionLaunch(context.Background(), "", specs, waves.LaunchOptions{
-		Slug: "partition-" + time.Now().Format("20060102T150405"), ReportsDir: paths.MemorySubDir("reports"),
-		Route: routeArgs, Wave: specs, Fingerprint: func(own string) (string, error) {
-			return waves.FingerprintTree(top, filepath.Join(top, own)) // owns are repo-relative, the cwd may not be
-		}})
-	leaves, code := make([]partitionLeaf, 0, len(envs)), 0
-	for i, e := range envs {
-		leaves = append(leaves, partitionLeaf{ID: specs[i].ID, Root: res.Partitions[i].Root, Owns: specs[i].Owns,
-			Status: e.Status, Dispatch: e.DispatchID, Report: e.Report, Result: e.Result, Blocked: e.Blocked})
-		if e.Status != "ok" {
-			code = 1
-		}
-	}
+	envs, runErr := partitionLaunch(context.Background(), "", specs, lOpts)
+	leaves, code := collectPartitionLeaves(res, specs, envs, o.readOnly)
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "plan partition: %v\n", runErr)
 		code = 1
@@ -277,6 +303,52 @@ func runPartition(top string, res plans.PartitionResult, task, agentName string,
 		fmt.Printf("%s %s: %s %s report %s\n", l.ID, l.Root, l.Status, l.Dispatch, l.Report)
 	}
 	return code
+}
+
+func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunOpts, routeArgs []string) ([]waves.Spec, waves.LaunchOptions, error) {
+	var specs []waves.Spec
+	var err error
+	if o.contract {
+		specs, err = waves.ContractSpecs(res, o.task, o.agent, top, o.targetFile)
+	} else {
+		specs, err = waves.PartitionSpecs(res, o.task, o.agent, top)
+	}
+	if err != nil {
+		return nil, waves.LaunchOptions{}, err
+	}
+	lOpts := waves.LaunchOptions{Slug: "partition-" + time.Now().Format("20060102T150405"),
+		ReportsDir: paths.MemorySubDir("reports"), Route: routeArgs, Wave: specs,
+		Fingerprint: func(own string) (string, error) {
+			return waves.FingerprintTree(top, filepath.Join(top, own)) // owns are repo-relative, the cwd may not be
+		}}
+	if o.readOnly {
+		lOpts.OutputSchema = wire.SubtreeIndexSchema()
+		for i := range specs {
+			specs[i].Mode, specs[i].Verify = "read-only review", "true"
+			specs[i].Task += "\n\nReturn JSON matching SubtreeIndex (subtree_index: [{path, summary, interface, invariants, side_effects, key_files}])."
+		}
+	}
+	return specs, lOpts, nil
+}
+
+func collectPartitionLeaves(res plans.PartitionResult, specs []waves.Spec, envs []waves.Envelope, readOnly bool) ([]partitionLeaf, int) {
+	leaves, code := make([]partitionLeaf, 0, len(envs)), 0
+	for i, e := range envs {
+		leaf := partitionLeaf{ID: specs[i].ID, Root: res.Partitions[i].Root, Owns: specs[i].Owns,
+			Status: e.Status, Dispatch: e.DispatchID, Report: e.Report, Result: e.Result, Blocked: e.Blocked}
+		if readOnly && e.Result != "" {
+			if raw, err := os.ReadFile(e.Result); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+				if contracts, _, decErr := wire.DecodeSubtreeIndex(string(raw)); decErr == nil {
+					leaf.Contracts = contracts
+				}
+			}
+		}
+		leaves = append(leaves, leaf)
+		if e.Status != "ok" {
+			code = 1
+		}
+	}
+	return leaves, code
 }
 
 func cmdPlanTick(args []string) int {
@@ -703,7 +775,7 @@ func planSpec() *helptext.Node {
 		"status": {Flags: []helptext.Flag{{Name: "all", IsBool: true},
 			helptext.CompletionFormatFlag()}},
 		"ready":       {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
-		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "run"}, {Name: "agent"}, {Name: "overlay"}, {Name: "fallback"}}},
+		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, {Name: "overlay"}, {Name: "fallback"}}},
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},

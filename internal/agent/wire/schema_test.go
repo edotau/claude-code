@@ -298,3 +298,19 @@ func TestDecode(t *testing.T) {
 		t.Fatal("type violation must error")
 	}
 }
+
+func TestSubtreeIndexSchemaAndDecode(t *testing.T) {
+	raw := "Result:\n```json\n" + `{"subtree_index":[{"path":"internal/cli","summary":"CLI verbs",` +
+		`"interface":["Run"],"invariants":["exit code 0..2"],"side_effects":["stdout"],"key_files":["internal/cli/plan.go"],"extra":1}]}` + "\n```"
+	items, notes, err := DecodeSubtreeIndex(raw)
+	if err != nil || len(items) != 1 || items[0].Path != "internal/cli" || !slices.Equal(items[0].KeyFiles, []string{"internal/cli/plan.go"}) {
+		t.Fatalf("wrapped decode: items=%+v notes=%v err=%v", items, notes, err)
+	}
+	single, _, err := DecodeSubtreeIndex(`{"path":"internal/assets","summary":"Embedded templates"}`)
+	if err != nil || len(single) != 1 || single[0].Path != "internal/assets" {
+		t.Fatalf("single decode: items=%+v err=%v", single, err)
+	}
+	if _, _, err := DecodeSubtreeIndex(`{"path":"only-path"}`); err == nil {
+		t.Fatal("missing required summary must fail")
+	}
+}

@@ -543,3 +543,33 @@ func fieldSchema(f reflect.StructField, path map[reflect.Type]bool) map[string]a
 	}
 	return p
 }
+
+// SubtreeContract is one component or grouping entry returned by a read-only or contract partition leaf.
+type SubtreeContract struct {
+	Path        string   `json:"path"`
+	Summary     string   `json:"summary"`
+	Interface   []string `json:"interface,omitempty"`
+	Invariants  []string `json:"invariants,omitempty"`
+	SideEffects []string `json:"side_effects,omitempty"`
+	KeyFiles    []string `json:"key_files,omitempty"`
+}
+
+// SubtreeIndex is the structured return envelope for a subtree partition leaf (`subtree_index`).
+type SubtreeIndex struct {
+	SubtreeIndex []SubtreeContract `json:"subtree_index"`
+}
+
+// SubtreeIndexSchema returns the JSON Schema for SubtreeIndex.
+func SubtreeIndexSchema() string { return SchemaFor[SubtreeIndex]() }
+
+// DecodeSubtreeIndex extracts SubtreeContract items from a SubtreeIndex wrapper or a single SubtreeContract object.
+func DecodeSubtreeIndex(answer string) ([]SubtreeContract, []string, error) {
+	if idx, notes, err := Decode[SubtreeIndex](answer); err == nil {
+		return idx.SubtreeIndex, notes, nil
+	}
+	one, notes, err := Decode[SubtreeContract](answer)
+	if err != nil {
+		return nil, nil, err
+	}
+	return []SubtreeContract{one}, notes, nil
+}
