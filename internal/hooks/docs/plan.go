@@ -53,7 +53,6 @@ func Save(in *core.Input, stderr io.Writer) int {
 		return core.ExitProceed
 	}
 	audit.Log(audit.PlanSaved, "save-plan", dest)
-	archiveStrayCopies(in, title, dest, stderr)
 	retireDraft(draftPath, approvedText, stderr)
 	return core.ExitProceed
 }
@@ -463,17 +462,25 @@ func strayBash(in *core.Input) (core.Result, bool) {
 }
 
 func rewriteBashPath(in *core.Input, cmd, abs, dest string) core.Result {
-	spelled := abs
-	if h, err := os.UserHomeDir(); err == nil && strings.HasPrefix(abs, h+string(filepath.Separator)) && !strings.Contains(cmd, abs) {
-		spelled = "~" + abs[len(h):]
-	}
 	updated := in.CloneToolInput()
+	oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
+	spelled := spelling(cmd, abs)
 	if in.Agent() != core.AgentClaude || !strings.Contains(cmd, spelled) || updated == nil {
 		return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
 	}
-	updated["command"] = strings.ReplaceAll(cmd, spelled, dest)
+	out := strings.ReplaceAll(cmd, spelled, dest)
+	out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+newDir)
+	updated["command"] = "mkdir -p " + strconv.Quote(newDir) + " && " + out
 	msg := assets.HookPlanPathMoved(abs, dest)
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
+}
+
+// spelling is p as cmd writes it: absolute, else the ~/ form when only that appears.
+func spelling(cmd, p string) string {
+	if h, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, h+string(filepath.Separator)) && !strings.Contains(cmd, p) {
+		return "~" + p[len(h):]
+	}
+	return p
 }
 
 // freeDated is the first absent datedNames candidate; a stat failure is returned.

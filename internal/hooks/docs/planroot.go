@@ -14,36 +14,56 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// Quiet time before the Stop sweep files a root draft: an hour, or a day once a .dest record shows a live plan session.
-var (
-	sweepMinAge      = time.Hour
-	sweepRecordedAge = 24 * time.Hour
-)
+// sweepAbandonedAge is how long a recorded draft sits quiet before the Stop sweep treats its session as gone.
+var sweepAbandonedAge = 24 * time.Hour
 
-// SweepRoot files every stale undated *.md left at the plans root into its dated home and deletes the draft.
-func SweepRoot(in *core.Input) {
+// SweepRoot re-files abandoned drafts that have a .dest record (their owner) and names unowned root files once.
+func SweepRoot(in *core.Input) (note string) {
 	entries, err := os.ReadDir(plansRoot())
 	if err != nil {
-		return
+		return ""
 	}
+	var unowned []string
 	for _, e := range entries {
-		p := filepath.Join(plansRoot(), e.Name())
-		if !e.Type().IsRegular() || !isUndatedDraft(p) {
-			continue
-		}
-		fi, err := e.Info()
-		content, rerr := os.ReadFile(p)
-		age := sweepMinAge
-		if _, recorded := plans.ReadRecordedDest(e.Name()); recorded {
-			age = sweepRecordedAge
-		}
-		if err != nil || rerr != nil || time.Since(fi.ModTime()) < age {
-			continue
-		}
-		if _, err := fileRootDraft(in, p, content, os.Stderr); err != nil {
-			fmt.Fprintf(os.Stderr, "plan-sweep: %v\n", err)
+		if p := filepath.Join(plansRoot(), e.Name()); e.Type().IsRegular() && isUndatedDraft(p) && sweepOne(in, e, p) {
+			unowned = append(unowned, p)
 		}
 	}
+	if len(unowned) == 0 {
+		return ""
+	}
+	note = "plans root holds files with no recorded owner, left in place: " + strings.Join(unowned, ", ") +
+		"; move each to its repo's plans folder or run `claude-code plan rehome`"
+	fmt.Fprintln(os.Stderr, "plan-sweep: "+note)
+	return note
+}
+
+// sweepOne files an abandoned recorded draft; it reports a draft with no owner not yet reported.
+func sweepOne(in *core.Input, e os.DirEntry, p string) (newlyUnowned bool) {
+	if _, recorded := plans.ReadRecordedDest(e.Name()); !recorded {
+		return firstSighting(e.Name())
+	}
+	fi, err := e.Info()
+	content, rerr := os.ReadFile(p)
+	if err != nil || rerr != nil || time.Since(fi.ModTime()) < sweepAbandonedAge {
+		return false
+	}
+	if _, err := fileRootDraft(in, p, content, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "plan-sweep: %v\n", err)
+	}
+	return false
+}
+
+// firstSighting records name as reported and says whether this is the first time.
+func firstSighting(name string) bool {
+	marker := filepath.Join(paths.StateDir(), "plan-sweep-seen", name)
+	if _, err := os.Stat(marker); err == nil {
+		return false
+	}
+	if os.MkdirAll(filepath.Dir(marker), 0o700) != nil {
+		return false
+	}
+	return os.WriteFile(marker, nil, 0o600) == nil
 }
 
 // fileRootDraft moves a root draft to its dated home and deletes it; the note tells the model where the plan lives.
@@ -77,9 +97,6 @@ func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 		note = path + " was already filed in its dated plan home and removed"
 	}
 	fmt.Fprintf(stderr, "plan-mirror: %s\n", note)
-	if template && dest != "" {
-		archiveStrayCopies(in, title, dest, stderr)
-	}
 	return note, nil
 }
 
@@ -127,40 +144,4 @@ func alreadyFiled(home string, content []byte, template bool) bool {
 		}
 	}
 	return false
-}
-
-// archiveStrayCopies archives same-titled dated plans from the folder this checkout's folder name would have made.
-func archiveStrayCopies(in *core.Input, title, dest string, stderr io.Writer) {
-	root := planRoot(in, in.CWD)
-	home := filepath.Dir(dest)
-	alias := paths.CheckoutFolderName(root)
-	if title == "plan" || alias == "" || alias == filepath.Base(home) {
-		return
-	}
-	dir := filepath.Join(filepath.Dir(home), alias)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.Type().IsRegular() || !sameTitle(e.Name(), title) {
-			continue
-		}
-		if err := plans.ArchiveStray(root, filepath.Join(dir, e.Name())); err != nil {
-			fmt.Fprintf(stderr, "plan-mirror: archive %s: %v\n", e.Name(), err)
-		}
-	}
-}
-
-// sameTitle reports whether name is <date>-<title>.md or <date>-<title>-<n>.md.
-func sameTitle(name, title string) bool {
-	if !undatedNameRe().MatchString(name) || !strings.HasSuffix(name, ".md") {
-		return false
-	}
-	rest, ok := strings.CutPrefix(strings.TrimSuffix(name, ".md")[len("2006-01-02-"):], title)
-	if !ok || rest == "" {
-		return ok
-	}
-	n, ok := strings.CutPrefix(rest, "-")
-	return ok && n != "" && strings.Trim(n, "0123456789") == ""
 }

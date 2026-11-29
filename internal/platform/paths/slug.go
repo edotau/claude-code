@@ -74,14 +74,6 @@ func RepoName(root string) Repo {
 	return Repo{Name: repoPart(filepath.Base(main)), Owner: repoPart(filepath.Base(filepath.Dir(main))), Key: main}
 }
 
-// CheckoutFolderName is the folder-name fallback RepoName uses for root's main checkout; "" outside a checkout.
-func CheckoutFolderName(root string) string {
-	if _, main := CheckoutOf(root); main != "" {
-		return repoPart(filepath.Base(Canon(main)))
-	}
-	return ""
-}
-
 // originURLFile reads origin's url from main's plain .git/config; ok=false (ask git) for any layout it cannot decide.
 func originURLFile(main string) (url string, ok bool) {
 	raw, err := os.ReadFile(filepath.Join(main, ".git", "config"))

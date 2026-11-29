@@ -51,3 +51,58 @@ func TestRehomeRejectsPathLikeNames(t *testing.T) {
 		t.Fatal("want an error for a path-like folder")
 	}
 }
+
+func TestRehomeRefusesNestedDirsAndListsThem(t *testing.T) {
+	cfg := hermetic(t)
+	writeFile(t, filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md"), "a\n")
+	writeFile(t, filepath.Join(cfg, "plans", "claude", "sub", "b.md"), "b\n")
+	_, err := Rehome("claude", "claude-code", false)
+	if err == nil || !strings.Contains(err.Error(), "sub") {
+		t.Fatalf("err = %v, want a refusal naming sub", err)
+	}
+	if _, serr := os.Stat(filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md")); serr != nil {
+		t.Fatalf("nothing may move after a refusal: %v", serr)
+	}
+}
+
+func TestRehomeResumesAfterARewriteFailure(t *testing.T) {
+	cfg := hermetic(t)
+	writeFile(t, filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md"), "a\n")
+	ref := filepath.Join(cfg, "memory", "note.md")
+	writeFile(t, ref, "see plans/claude/2026-11-29-a.md and plans/claude/other.md\n")
+	real := writeRef
+	writeRef = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+	if _, err := Rehome("claude", "claude-code", false); err == nil {
+		t.Fatal("want the rewrite failure")
+	}
+	writeRef = real
+	if _, err := os.Stat(filepath.Join(cfg, "plans", "claude", "2026-11-29-a.md")); err != nil {
+		t.Fatalf("the plan moved before its references were repointed: %v", err)
+	}
+	if _, err := Rehome("claude", "claude-code", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, ref); !strings.Contains(got, "plans/claude-code/2026-11-29-a.md") || !strings.Contains(got, "plans/claude/other.md") {
+		t.Errorf("reference = %q, want only the moved file repointed", got)
+	}
+	if _, err := os.Stat(filepath.Join(cfg, "plans", "claude")); !os.IsNotExist(err) {
+		t.Errorf("source folder kept after a complete rerun: %v", err)
+	}
+}
+
+func TestRehomeLeavesAnOlderCopyWithAnOpenClaim(t *testing.T) {
+	cfg := hermetic(t)
+	oldPath := filepath.Join(cfg, "plans", "claude", "2026-11-29-dup.md")
+	writeFile(t, oldPath, "- [ ] 1.1 Task owns: a.go <!-- working: lane-x -->\n")
+	writeFile(t, filepath.Join(cfg, "plans", "claude-code", "2026-11-29-dup.md"), "newer\n")
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(oldPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Rehome("claude", "claude-code", false); err == nil || !strings.Contains(err.Error(), "open claimed task") {
+		t.Fatalf("err = %v, want the claimed copy left in place", err)
+	}
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("claimed plan moved: %v", err)
+	}
+}
