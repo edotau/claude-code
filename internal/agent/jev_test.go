@@ -361,3 +361,14 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 		t.Fatalf("waiter ignored deadline: %q, %s", got, time.Since(start))
 	}
 }
+
+// askJevClassify runs one unshared classification to completion, helper included.
+func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
+	c := newJevClassification(ctx)
+	c.wantAgent()
+	c.wantHelper()
+	c.run(brief)
+	<-c.agentReady
+	<-c.helperReady
+	return c.withHelper(), c.agent
+}

@@ -240,17 +240,6 @@ func (c *jevClassification) wantAgent() {
 	})
 }
 
-// askJevClassify runs one unshared classification to completion.
-func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
-	c := newJevClassification(ctx)
-	c.wantAgent()
-	c.wantHelper()
-	c.run(brief)
-	<-c.agentReady
-	<-c.helperReady
-	return c.withHelper(), c.agent
-}
-
 // withHelper is the shadow plus the helper's opinion when one was asked and is in; it never waits.
 func (c *jevClassification) withHelper() JevShadow {
 	s := c.shadow
