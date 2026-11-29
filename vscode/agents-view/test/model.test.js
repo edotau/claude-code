@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick, shouldPost, detailPlan, stepId } = require('../lib/model');
+const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick, shouldPost, detailPlan, stepId, dispatchTask } = require('../lib/model');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const tree = {
@@ -84,4 +84,15 @@ test('step id keys on seq so a sliding window keeps surviving keys', () => {
   assert.equal(new Set([...a, ...b]).size, a.length + b.length - b.slice(0, 50).length);
   const old = { at: '2026-11-29T10:00:00Z', tool: 'Bash' };
   assert.notEqual(stepId('t', 2, old), stepId('t', 3, old));
+});
+
+test('dispatch timing comes from the serialized duration', () => {
+  const now = 1_000_000;
+  const done = dispatchTask({ id: 'd1', status: 'ok', duration: '1m3.5s' }, now);
+  assert.equal(done.started, now - 63500);
+  assert.equal(done.ended, now);
+  const live = dispatchTask({ id: 'd2', status: 'running', duration: '850ms' }, now);
+  assert.equal(live.started, now - 850);
+  assert.equal(live.ended, 0);
+  assert.equal(dispatchTask({ id: 'd3', status: 'ok' }, now).started, 0);
 });

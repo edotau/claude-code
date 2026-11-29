@@ -39,12 +39,28 @@ function subagentTask(s) {
   };
 }
 
-function dispatchTask(d) {
+// goDuration parses a Go duration string ("1m3.5s", "850ms") into milliseconds; 0 when unparseable.
+function goDuration(s) {
+  const unit = { h: 3600000, m: 60000, s: 1000, ms: 1, us: 0.001, 'µs': 0.001, ns: 0.000001 };
+  let total = 0;
+  for (const [, n, u] of String(s || '').matchAll(/([\d.]+)(ms|us|µs|ns|h|m|s)/g)) total += parseFloat(n) * unit[u];
+  return total;
+}
+
+// dispatchTimes derives start/end from the record's duration, the only timing Dispatch carries.
+function dispatchTimes(d, now) {
+  const dur = goDuration(d.duration);
+  if (!dur) return { started: 0, ended: 0 };
+  const running = mapStatus(d.status) === 'running';
+  return { started: now - dur, ended: running ? 0 : now };
+}
+
+function dispatchTask(d, now = Date.now()) {
+  const t = dispatchTimes(d, now);
   return {
     id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: first(d.description, d.task, d.id),
-    agent: first(d.agent), model: first(d.model), started: ms(first(d.started, d.created)),
-    ended: ms(first(d.ended, d.finished)), tokens: tok(d.usage || d.tokens), task: first(d.task),
-    route: first(d.route, d.provider), log: first(d.log),
+    agent: first(d.agent), model: first(d.model), started: t.started, ended: t.ended,
+    tokens: tok(d.usage || d.tokens), task: first(d.task), route: first(d.route, d.provider), log: first(d.log),
   };
 }
 
@@ -113,7 +129,7 @@ function sessionModel(s, now) {
   const tasks = [].concat(
     (s.subagents || []).map(subagentTask),
     workflowTasks(s),
-    (s.dispatches || []).map(dispatchTask),
+    (s.dispatches || []).map((d) => dispatchTask(d)),
     (s.shells || []).map(shellTask),
   );
   const updated = ms(s.updated);
@@ -149,4 +165,4 @@ function diffModel(prev, next) {
   return { changed: ids.length > 0 || shape(prev) !== shape(next), ids };
 }
 
-module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick, shouldPost, detailPlan, stepId };
+module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick, shouldPost, detailPlan, stepId, dispatchTask };
