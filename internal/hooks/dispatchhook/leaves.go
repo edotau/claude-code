@@ -57,9 +57,7 @@ func Effort(in *core.Input) core.Result {
 	if !core.SpawnTools[in.ToolName] && in.ToolName != "Workflow" {
 		return core.Result{}
 	}
-	ctx, cancel := withJevHookBudget(context.Background()) // the hook entry has no caller context
-	defer cancel()
-	ctx = prefetchRecall(ctx, in)
+	ctx := prefetchRecall(context.Background(), in) // the hook entry has no caller context
 	defer waitRecall(ctx)
 	owner := inflight.SessionOwner()
 	if owner == 0 {

@@ -330,7 +330,7 @@ func databricksRow(reg *providers.Registry, profile string) bool {
 func planTier(ctx context.Context, reg *providers.Registry, o RunOptions, pool []Workspace) Tier {
 	classify := TaskTier
 	if o.Model != "" && !IsAuto(o.Model) && o.Fallback == route.FallbackNone {
-		classify = keywordTier // a pinned model cannot move, so no classifier or helper is asked
+		classify = KeywordTier // a pinned model cannot move, so no classifier or helper is asked
 	}
 	asked, signal := classify(o.Prompt)
 	t := Tier{Asked: asked, Signal: signal, Alias: asked}

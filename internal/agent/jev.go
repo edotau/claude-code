@@ -81,7 +81,7 @@ func stopJev(id string) {
 
 // tierName is the keyword classifier's pick for brief as a tier name ("" for none).
 func tierName(brief string) string {
-	alias, _ := keywordTier(brief)
+	alias, _ := KeywordTier(brief)
 	for name, a := range tierAliases {
 		if a == alias {
 			return name
@@ -377,12 +377,12 @@ func jevTierCtx(ctx context.Context, brief string) (alias, signal string) {
 func TaskTierCtx(ctx context.Context, brief string) (alias, signal string) {
 	brief = WithoutReviewLoop(brief)
 	if tierLineRe().MatchString(brief) {
-		return keywordTier(brief)
+		return KeywordTier(brief)
 	}
 	if alias, signal := jevTierCtx(ctx, brief); alias != "" {
 		return alias, signal
 	}
-	return keywordTier(brief)
+	return KeywordTier(brief)
 }
 
 // JevPair is Open-Jev's shadow answer to "does B need A's result first?"; it changes no dispatch order.

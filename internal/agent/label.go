@@ -311,11 +311,11 @@ func TaskTier(brief string) (alias, signal string) {
 	if alias, signal := jevTier(brief); alias != "" {
 		return alias, signal
 	}
-	return keywordTier(brief)
+	return KeywordTier(brief)
 }
 
-// keywordTier classifies brief by its `Tier:` line or keyword rules alone, without calling Open-Jev.
-func keywordTier(brief string) (alias, signal string) {
+// KeywordTier classifies brief by its `Tier:` line or keyword rules alone, without calling Open-Jev.
+func KeywordTier(brief string) (alias, signal string) {
 	brief = WithoutReviewLoop(brief)
 	if m := tierLineRe().FindStringSubmatch(brief); m != nil {
 		return tierAliases[strings.ToLower(m[1])], "Tier: " + strings.ToLower(m[1])

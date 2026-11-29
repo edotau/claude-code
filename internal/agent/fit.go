@@ -30,7 +30,7 @@ func fitTier(r Record) string {
 	if r.RoutePlan != nil && r.RoutePlan.Tier.Asked != "" {
 		return r.RoutePlan.Tier.Asked
 	}
-	alias, _ := keywordTier(r.Request.Prompt)
+	alias, _ := KeywordTier(r.Request.Prompt)
 	return alias
 }
 

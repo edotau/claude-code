@@ -445,7 +445,7 @@ func TestPhase11HookMissNeverWaitsOnJev(t *testing.T) {
 	t.Setenv("HARNESS_"+"JEV_URL", srv.URL)
 	var spawns atomic.Int32
 	old := jevFillSpawn
-	jevFillSpawn = func(string, string) bool { spawns.Add(1); return true }
+	jevFillSpawn = func(string) bool { spawns.Add(1); return true }
 	t.Cleanup(func() { jevFillSpawn = old })
 	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"prompt":"fix the typo in phase11 deadline help text"}}`), "")
 	for range 2 { // the second miss finds the first one's marker: one fill per brief
@@ -461,7 +461,7 @@ func TestPhase11HookMissNeverWaitsOnJev(t *testing.T) {
 			t.Fatalf("miss changed agent type to %q", typ)
 		}
 	}
-	if hits.Load() != 0 || spawns.Load() != 2 { // one tier fill and one agent fill, none in the hook
+	if hits.Load() != 0 || spawns.Load() != 1 { // one fill answers tier and agent for the brief; none in the hook
 		t.Fatalf("hook called Jev or spawned wrongly: hits=%d spawns=%d", hits.Load(), spawns.Load())
 	}
 }
@@ -472,9 +472,9 @@ func TestPhase11HookCacheHitUsesJevAnswer(t *testing.T) {
 	writeJevEntry(jevKey(jevKindTier, task), jevEntry{Alias: "opus", Signal: "jev:deep", At: time.Now().Unix()})
 	writeJevEntry(jevKey(jevKindAgent, task), jevEntry{Pick: "codex", At: time.Now().Unix()})
 	old := jevFillSpawn
-	jevFillSpawn = func(string, string) bool { t.Error("a hit spawned a fill"); return false }
+	jevFillSpawn = func(string) bool { t.Error("a hit spawned a fill"); return false }
 	t.Cleanup(func() { jevFillSpawn = old })
-	if alias, signal := hookTier(context.Background(), task); alias != "opus" || signal != "cached-jev:deep" {
+	if alias, signal := hookTier(task); alias != "opus" || signal != "cached-jev:deep" {
 		t.Fatalf("tier = %q, %q", alias, signal)
 	}
 	if got := hookAgent(task); got != "codex" {
@@ -494,27 +494,21 @@ func TestPhase11JevFillCachesTierAndAgentAndClearsMarker(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("HARNESS_"+"JEV_URL", srv.URL)
 	const task = "implement phase11 background fill caching"
-	filled := map[string]string{} // kind -> key
+	var fills int
 	old := jevFillSpawn
-	jevFillSpawn = func(kind, key string) bool { filled[kind] = key; runJevFill(kind, key); return true }
+	jevFillSpawn = func(key string) bool { fills++; runJevFill(key); return true }
 	t.Cleanup(func() { jevFillSpawn = old })
 	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"prompt":"`+task+`"}}`), "")
 	agentEffortResult(context.Background(), in)
-	if len(filled) != 2 {
-		t.Fatalf("miss did not run both fills: %v", filled)
-	}
-	now := time.Now()
-	tier, _ := readJevEntry(filled[jevKindTier], now)
-	agent, _ := readJevEntry(filled[jevKindAgent], now)
-	if tier.Alias != "opus" || tier.Signal != "jev:deep" || agent.Pick != "codex" {
-		t.Fatalf("entries: tier %+v, agent %+v", tier, agent)
+	if fills == 0 {
+		t.Fatal("a miss started no fill")
 	}
 	if left, _ := filepath.Glob(filepath.Join(jevCacheDir(), "*.brief")); len(left) != 0 {
 		t.Fatalf("markers not cleared: %v", left)
 	}
-	jevFillSpawn = func(string, string) bool { t.Error("a hit spawned a fill"); return false }
+	jevFillSpawn = func(string) bool { t.Error("a hit spawned a fill"); return false }
 	before := hits.Load()
-	alias, signal := hookTier(context.Background(), task)
+	alias, signal := hookTier(task)
 	if got := hookAgent(task); alias != "opus" || signal != "cached-jev:deep" || got != "codex" || hits.Load() != before {
 		t.Fatalf("second call = %q, %q, %q, jev requests %d -> %d", alias, signal, got, before, hits.Load())
 	}

@@ -16,12 +16,13 @@ import (
 	"github.com/edotau/claude-code/internal/routing/jev"
 )
 
-// jevFillArg starts the detached fill: `<kind> <key>`; the hook exits before Jev answers, so a goroutine would be lost.
+// jevFillArg starts the detached fill: `<fill key>`; the hook exits before Jev answers, so a goroutine would be lost.
 const jevFillArg = "--internal-jev-fill"
 
 const (
 	jevKindTier  = "tier"
 	jevKindAgent = "agent"
+	jevKindFill  = "fill" // the marker key: one Jev classification answers tier and agent
 	jevCacheTTL  = time.Hour
 	jevFillStale = 2 * time.Minute // an older marker is a dead fill, replaced by the next miss
 )
@@ -35,8 +36,8 @@ type jevEntry struct {
 }
 
 func init() {
-	if len(os.Args) == 4 && os.Args[1] == jevFillArg {
-		runJevFill(os.Args[2], os.Args[3])
+	if len(os.Args) == 3 && os.Args[1] == jevFillArg {
+		runJevFill(os.Args[2])
 		os.Exit(0)
 	}
 }
@@ -124,9 +125,9 @@ func pruneJevCache(now time.Time) {
 }
 
 // jevFillSpawn starts the detached fill; a seam, and proc refuses to relaunch the test binary.
-var jevFillSpawn = func(kind, key string) bool {
+var jevFillSpawn = func(key string) bool {
 	self, err := paths.SelfBinary()
-	return err == nil && proc.SpawnDetached(self, []string{jevFillArg, kind, key}, paths.StateDir(), nil)
+	return err == nil && proc.SpawnDetached(self, []string{jevFillArg, key}, paths.StateDir(), nil)
 }
 
 // jevCached is the cached Jev answer; a miss starts the one detached fill for this brief and returns false.
@@ -138,20 +139,20 @@ func jevCached(kind, brief string) (jevEntry, bool) {
 	if e, ok := readJevEntry(key, time.Now()); ok {
 		return e, true
 	}
-	if claimJevFill(key, brief) {
-		if !jevFillSpawn(kind, key) {
-			_ = os.Remove(jevBriefPath(key))
+	if fill := jevKey(jevKindFill, brief); claimJevFill(fill, brief) { // one fill answers every kind for the brief
+		if !jevFillSpawn(fill) {
+			_ = os.Remove(jevBriefPath(fill))
 		}
 	}
 	return jevEntry{}, false
 }
 
-// hookTier is Jev's cached tier tagged "cached-", else the keyword tier at once (the hook's Jev context is expired).
-func hookTier(ctx context.Context, task string) (alias, signal string) {
+// hookTier is Jev's cached tier tagged "cached-", else the keyword tier; a miss never starts a Jev call in the hook.
+func hookTier(task string) (alias, signal string) {
 	if e, ok := jevCached(jevKindTier, task); ok && e.Alias != "" {
 		return e.Alias, "cached-" + e.Signal
 	}
-	return agentpkg.TaskTierCtx(hookJevContext(ctx), task)
+	return agentpkg.KeywordTier(agentpkg.WithoutReviewLoop(task))
 }
 
 // hookAgent is Jev's cached confident agent pick; "" on a miss, which starts the fill.
@@ -167,23 +168,20 @@ func jevSourced(signal string) bool {
 }
 
 // runJevFill asks Jev with the normal budget and stores the answer; it always clears the marker.
-func runJevFill(kind, key string) {
+func runJevFill(key string) {
 	defer func() { _ = os.Remove(jevBriefPath(key)) }()
 	defer pruneJevCache(time.Now()) // the detached fill, never the hook, walks the whole cache dir
 	b, err := os.ReadFile(jevBriefPath(key))
 	if err != nil {
 		return
 	}
+	brief := string(b)
 	ctx, cancel := context.WithTimeout(context.Background(), jev.Budget(jevHookBudget))
 	defer cancel()
-	e := jevEntry{At: time.Now().Unix()}
-	switch kind {
-	case jevKindTier:
-		if alias, signal := agentpkg.TaskTierCtx(ctx, string(b)); jevSourced(signal) {
-			e.Alias, e.Signal = alias, signal
-		}
-	case jevKindAgent:
-		e.Pick = agentpkg.JevAgentCtx(ctx, string(b))
+	tier := jevEntry{At: time.Now().Unix()}
+	if alias, signal := agentpkg.TaskTierCtx(ctx, brief); jevSourced(signal) {
+		tier.Alias, tier.Signal = alias, signal
 	}
-	writeJevEntry(key, e)
+	writeJevEntry(jevKey(jevKindTier, brief), tier)
+	writeJevEntry(jevKey(jevKindAgent, brief), jevEntry{Pick: agentpkg.JevAgentCtx(ctx, brief), At: tier.At})
 }

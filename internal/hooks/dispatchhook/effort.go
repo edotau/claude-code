@@ -36,25 +36,6 @@ var (
 // jevHookBudget bounds the detached fill's Jev call (a helper takes 2.5 s); the hook never waits on it.
 var jevHookBudget = 5 * time.Second
 
-type jevHookKey struct{}
-
-// withJevHookBudget gives Jev-bound calls an expired context, so they fall to keyword rules; recall keeps its own.
-func withJevHookBudget(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx.Value(jevHookKey{}) != nil {
-		return ctx, func() {}
-	}
-	jevCtx, cancel := context.WithCancel(ctx)
-	cancel()
-	return context.WithValue(ctx, jevHookKey{}, jevCtx), cancel
-}
-
-func hookJevContext(ctx context.Context) context.Context {
-	if jevCtx, ok := ctx.Value(jevHookKey{}).(context.Context); ok {
-		return jevCtx
-	}
-	return ctx
-}
-
 // dispatchRun memoizes one hook run's agent-file and provider-registry reads; session is the session's model id.
 type dispatchRun struct {
 	session  func() string
@@ -130,8 +111,6 @@ func effortFor(ctx context.Context, in *core.Input, mode spawnMode) core.Result 
 	if !core.SpawnTools[in.ToolName] {
 		return core.Result{}
 	}
-	ctx, cancel := withJevHookBudget(ctx)
-	defer cancel()
 	fixType := effortFixType(ctx, in)
 	if fixType != "" && mode == modeDeferred {
 		mode = modeToday // the host validates the type before agent.spawn, so only this hook can retype
