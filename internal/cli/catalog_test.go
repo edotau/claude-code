@@ -54,6 +54,8 @@ func catalogEnv(t *testing.T) func() []string {
 			_, _ = w.Write([]byte(`{"id":"catalog-subject","active":true}`))
 		case "/api/2.0/serving-endpoints":
 			_, _ = w.Write([]byte(catalogListing))
+		case "/api/2.1/unity-catalog/models":
+			_, _ = w.Write([]byte(`{"registered_models":[]}`))
 		default:
 			_ = json.NewDecoder(r.Body).Decode(&map[string]any{})
 			_, _ = w.Write([]byte(okStream))
@@ -101,7 +103,7 @@ func TestCatalogListCheckSyncPerAgent(t *testing.T) {
 		t.Errorf("bare catalog = %q, want list's %q", bare, list)
 	}
 	for _, p := range seen() {
-		if !strings.HasPrefix(p, "/serving-endpoints/") && !strings.HasPrefix(p, "/api/2.0/") {
+		if !strings.HasPrefix(p, "/serving-endpoints/") && !strings.HasPrefix(p, "/api/2.") {
 			t.Errorf("catalog reached %s; want only /serving-endpoints routes and the listing/identity APIs", p)
 		}
 	}
@@ -689,6 +691,8 @@ func (f *syncFake) serve(t *testing.T, probe []http.HandlerFunc) http.HandlerFun
 			f.list.Add(1)
 			w.WriteHeader(int(f.listCode.Load()))
 			_, _ = w.Write([]byte(f.listing.Load().(string)))
+		case "/api/2.1/unity-catalog/models":
+			_, _ = w.Write([]byte(`{"registered_models":[]}`))
 		default:
 			if len(probe) > 0 {
 				probe[0](w, r)
