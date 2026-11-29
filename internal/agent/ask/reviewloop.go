@@ -196,8 +196,8 @@ func (o ReviewLoopOptions) checkBench() error {
 	return nil
 }
 
-// runBenchLoop runs the existing benchmark fix loop: its lane, measurement, KEEP/REVERT and scorecard are its own.
-func runBenchLoop(o ReviewLoopOptions) int {
+// benchArgs is the `review bench` argv for o, carrying a slot the post-commit worker already reserved.
+func benchArgs(o ReviewLoopOptions) []string {
 	args := []string{"--loop", "--max", strconv.Itoa(o.Rounds)}
 	if o.Pkg != "" {
 		args = append(args, "--pkg", o.Pkg)
@@ -208,6 +208,12 @@ func runBenchLoop(o ReviewLoopOptions) int {
 	if o.Reserved != "" {
 		args = append(args, "--reserved", o.Reserved)
 	}
+	return args
+}
+
+// runBenchLoop runs the existing benchmark fix loop: its lane, measurement, KEEP/REVERT and scorecard are its own.
+func runBenchLoop(o ReviewLoopOptions) int {
+	args := benchArgs(o)
 	if o.DryRun {
 		fmt.Printf("review loop dry-run: mode bench, %d candidate(s)\nruns: claude-code review bench %s\n",
 			o.Rounds, strings.Join(args, " "))

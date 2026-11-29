@@ -88,8 +88,8 @@ Return: the typed return (Handoff contract details), `subtree_index` entries per
 
 ```markdown
 Specification: <requirements and acceptance criteria>.
-Run as `claude-code review loop --base <rev>` (ledgered; it picks the other-family reviewer and carries the settled
-list; never attach the implementer's report).
+Run as `claude-code <agent> review --round new --context <files>` (a ledgered round that attaches the spec and
+context files and settled findings; never attach the implementer's report).
 Scope: <base..head or changed files>. Find: missing or misread requirements; unrequested behavior or scope;
 unsupported completion or test claims. No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES
 with file:line findings.

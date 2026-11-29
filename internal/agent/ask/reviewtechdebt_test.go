@@ -182,6 +182,17 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 	}
 }
 
+// A reserved sha reaches review bench in bench mode and is refused in review mode.
+func TestReservedForwardsOnlyInBenchMode(t *testing.T) {
+	o := ReviewLoopOptions{Mode: loopModeBench, Rounds: 1, Reserved: "abc123"}
+	if args := benchArgs(o); !slices.Contains(args, "--reserved") || args[len(args)-1] != "abc123" {
+		t.Errorf("bench args = %q, want --reserved abc123", args)
+	}
+	if o.Mode = loopModeReview; o.check() == nil {
+		t.Error("--reserved in review mode must be refused")
+	}
+}
+
 func TestRoundsCap(t *testing.T) {
 	o := ReviewLoopOptions{Mode: loopModeReview, Rounds: 3}
 	if err := o.check(); err == nil {
