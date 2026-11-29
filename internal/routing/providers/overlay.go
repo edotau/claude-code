@@ -236,7 +236,70 @@ func AddGithubAccount(login string) error {
 }
 
 func updateProviderFields(name string, update func(map[string]json.RawMessage) error) error {
-	_, _, err := UpdateOverlayDocForce(true, false, func(top map[string]json.RawMessage, _ *vault.Tx) error {
+	return editProviderFields(true, name, update)
+}
+
+// SetProviderRow sets base_url and merges routes into name, seeding a new profile from provider's built-in row.
+func SetProviderRow(name, provider, baseURL string, routes map[string]string, apply bool) error {
+	return editProviderFields(apply, name, func(entry map[string]json.RawMessage) error {
+		if len(entry) == 0 {
+			seed, err := seedRow(provider)
+			if err != nil {
+				return err
+			}
+			maps.Copy(entry, seed)
+		}
+		merged := map[string]string{}
+		if raw, ok := entry["routes"]; ok {
+			if err := json.Unmarshal(raw, &merged); err != nil {
+				return fmt.Errorf("vault overlay/providers: routes: %w", err)
+			}
+		}
+		maps.Copy(merged, routes)
+		fields := map[string]any{"routes": merged}
+		if baseURL != "" {
+			fields["base_url"] = baseURL
+		}
+		for k, v := range fields {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			entry[k] = b
+		}
+		return nil
+	})
+}
+
+// seedRow is provider's first built-in row minus routes, options, opencodeID and a key row's command/env/file.
+func seedRow(provider string) (map[string]json.RawMessage, error) {
+	if provider == GroupDatabricks || provider == "github" {
+		return nil, fmt.Errorf("provider %s profiles come from `claude-code configure %s`", provider, provider)
+	}
+	builtins := builtinProviders()
+	for _, n := range slices.Sorted(maps.Keys(builtins)) {
+		if builtins[n] != provider {
+			continue
+		}
+		seed, err := builtinEntry(n)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range []string{"routes", "options", "opencodeID"} {
+			delete(seed, k)
+		}
+		var auth Auth
+		if json.Unmarshal(seed["auth"], &auth) == nil && auth.Type == AuthKey {
+			seed["auth"] = json.RawMessage(`{"type":"key"}`)
+		}
+		seed["provider"], _ = json.Marshal(provider)
+		return seed, nil
+	}
+	return nil, fmt.Errorf("provider %s has no built-in row to seed from", provider)
+}
+
+func editProviderFields(apply bool, name string, update func(map[string]json.RawMessage) error) error {
+	_, _, err := UpdateOverlayDocForce(apply, false, func(top map[string]json.RawMessage, _ *vault.Tx) error {
 		return EditProviderRows(top, "vault overlay/providers: providers", func(provs map[string]map[string]json.RawMessage) error {
 			entry := provs[name]
 			if entry == nil {

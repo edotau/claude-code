@@ -57,7 +57,8 @@ var configurePage = helptext.Page{
 		"claude-code configure agents <agent> key=value... [--dry-run]\n" +
 		"claude-code configure routing <key>=<value>... [--dry-run]\n" +
 		"claude-code configure provider --all [<profile>] [--check]\n" +
-		"claude-code configure provider <profile> options.<key>=<value>...",
+		"claude-code configure provider <profile> options.<key>=<value>...\n" +
+		"claude-code configure provider <name> provider=<p> base_url=<u> ...",
 	About: "Guided setup for the profile, model pins and each agent CLI; bare opens a menu on a terminal " +
 		"(agents, tools, settings), else walks every page in order. " +
 		"restore resets settings.json to the template (backup first), then re-renders the agent configs; " +
@@ -65,6 +66,8 @@ var configurePage = helptext.Page{
 		"revert puts agent configs back from their backups. fmt reorders settings.json (or --out) to schemastore " +
 		"order and sorts env and string lists; fmt --check writes nothing and exits 1 at the first misplaced path. " +
 		"With restore or revert, --agent is a comma list without claude. " +
+		"provider <name> provider=<p> base_url=<u> adds a remote profile seeded from <p>'s built-in row " +
+		"(its key is vault secret <PROVIDER>_<NAME>_KEY); on an existing one it sets base_url; routes.<dialect>=<url> adds a route. " +
 		"provider --format json applies to --all; claude-code vault ls providers shows credential state; " +
 		"switch <profile> picks the session profile.",
 	Commands: [][2]string{

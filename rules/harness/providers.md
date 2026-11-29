@@ -37,7 +37,12 @@ Pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
 | github | `copilot` (own login), one row per GitHub username | `cli` (gh / `copilot login`) | `COPILOT_GITHUB_TOKEN` (optional; beats gh's active account) |
 | openai | `chatgpt` · `openai` | `cli` · `key` | none · `OPENAI_KEY` |
 | google | `antigravity` | `cli` | none |
-| magnitude | `local` (127.0.0.1:10100, chat only) | `key` (`echo local`) | none |
+| magnitude | `local` (127.0.0.1:10100, chat only) · remote profiles you add | `key` (`echo local` on `local`) | none on `local` · `MAGNITUDE_<PROFILE>_KEY` |
+
+A remote Magnitude server (e.g. over Tailscale): `claude-code configure provider <name> provider=magnitude
+base_url=<url>/inference/v1 routes.anthropic=<url>/inference/anthropic [--dry-run]` seeds a row from `local` (no
+`last_resort`, which needs loopback), then `claude-code vault set MAGNITUDE_<NAME>_KEY`. `provider=` only names a new
+profile; an existing one cannot change provider.
 
 opencode's go/zen accounts stay outside the tree for now (`OPENCODE_API_KEY`). A Claude subscription keeps Remote
 Control; API keys pay per token. For headless Max, configure mints `claude setup-token` into vault
