@@ -746,7 +746,7 @@ func prepareBenchLoopDecision(t *testing.T, scenario string, now time.Time, top 
 
 func assertBenchLoopSpawn(t *testing.T, bin string, args []string, dir, top string) {
 	t.Helper()
-	want := "review bench --loop --max 1 --reserved " // the worker names the commit whose slot it reserved
+	want := "review loop --mode bench --rounds 1 --reserved " // the worker names the commit whose slot it reserved
 	got := strings.Join(args, " ")
 	if bin == "" || !strings.HasPrefix(got, want) || len(got) != len(want)+40 || dir != top {
 		t.Errorf("unexpected detached spawn: %q %v %q", bin, args, dir)

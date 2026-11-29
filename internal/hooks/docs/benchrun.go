@@ -555,7 +555,7 @@ func benchLaunchLoop(job benchJob, now time.Time) string {
 	if ok, why := bench.Reserve(bench.KindBenchLoop, job.SHA, now); !ok {
 		return "budget refused: " + why
 	}
-	if !benchLoopSpawn(bin, []string{"review", "bench", "--loop", "--max", "1", "--reserved", job.SHA}, job.Top, nil) {
+	if !benchLoopSpawn(bin, []string{"review", "loop", "--mode", "bench", "--rounds", "1", "--reserved", job.SHA}, job.Top, nil) {
 		return "loop launch failed"
 	}
 	return "loop launched"

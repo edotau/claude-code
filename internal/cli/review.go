@@ -85,6 +85,7 @@ func reviewLoop(args []string) int {
 	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan; no model call")
 	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
+	fs.StringVar(&o.Reserved, "reserved", "", "internal, bench: the commit whose loop slot the post-commit worker reserved")
 	format := helptext.FormatFlag(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
