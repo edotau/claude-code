@@ -28,7 +28,7 @@ const retiredHookBin = binDir + ".hooks"
 // AgentEnv identifies the agent invoking a hook with a shared payload contract.
 const AgentEnv = "HARNESS_HOOK_AGENT"
 
-// HookControlPrefix starts every variable that switches a hook off or changes its verdict (HARNESS_HOOK_SKIP, _AGENT, ...).
+// HookControlPrefix starts every variable that changes a hook's verdict (HARNESS_HOOK_AGENT, ...).
 const HookControlPrefix = "HARNESS_HOOK_"
 
 // IsHookControlEnv reports whether an environment variable name is a hook-control variable, whatever its case.
@@ -70,7 +70,6 @@ type EventSpec struct {
 	Plugin        []string      // agents whose in-process plugin runs the module
 	StatusMessage string        // spinner text Claude Code shows while the hook runs
 	Async         string        // Matcher alternatives Claude runs in the background entry, after the tool returns
-	AlwaysOn      bool          // HARNESS_HOOK_SKIP=all spares it; only its own name skips it
 	FailExit      bool          // a failed or overrun run exits 1, never 0
 	Raw           bool          // may return a raw stdout and exit code, which the dispatcher otherwise rejects
 	BlockJSON     []string      // agents that also get the JSON deny on stdout when it blocks
@@ -126,15 +125,15 @@ const sec = time.Second
 var Registry = []Group{
 	// safety-scan denies only settings.json deny matches, AI footers, a subagent's CLAUDE.md write, a suite run.
 	{Name: "safety", Gate: true, Events: []EventSpec{
-		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "Bash", Budget: 5 * sec, StatusMessage: "Checking command safety", Blocks: true, AlwaysOn: true, BlockJSON: []string{"copilot"}, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode", "pi"}},
+		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "Bash", Budget: 5 * sec, StatusMessage: "Checking command safety", Blocks: true, BlockJSON: []string{"copilot"}, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode", "pi"}},
 	}},
 	// Every agent's edit and read tools reach safety-scan for the settings.json deny rows of those tools.
 	{Name: "safety-edit", Gate: true, AgentOnly: true, Events: []EventSpec{
-		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "Write|Edit|Read|Grep|Glob|WebFetch|WebSearch", Budget: 5 * sec, Blocks: true, AlwaysOn: true, BlockJSON: []string{"copilot"}, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode", "pi"}},
+		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "Write|Edit|Read|Grep|Glob|WebFetch|WebSearch", Budget: 5 * sec, Blocks: true, BlockJSON: []string{"copilot"}, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode", "pi"}},
 	}},
 	// Claude's edit tools reach safety-scan for the instruction-file rule through every launch's --settings layer.
 	{Name: "safety-claude-edit", Gate: true, AgentOnly: true, Events: []EventSpec{
-		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "MultiEdit|Write|Edit|NotebookEdit", Budget: 5 * sec, Blocks: true, AlwaysOn: true},
+		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "MultiEdit|Write|Edit|NotebookEdit", Budget: 5 * sec, Blocks: true},
 	}},
 	{Name: "rtk", Events: []EventSpec{
 		// Claude Code uses the pure-Go fast-path PreToolUse hook; external CLIs use bin/.rtkwrap PATH shims.

@@ -174,13 +174,15 @@ func TestDocsPlacementNamesCanonicalPaths(t *testing.T) {
 		filepath.Join(global, "plans"),
 		"handoffs in ",
 		"reports in ",
-		"HARNESS_HOOK_SKIP=docs-placement",
 		"`touch <file> && git add -N <file>`",
 		"rules/harness/documentation.md",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("block message missing %q:\n%s", want, stderr.String())
 		}
+	}
+	if strings.Contains(stderr.String(), "HOOK_SKIP") {
+		t.Errorf("block message names the removed hook skip:\n%s", stderr.String())
 	}
 }
 

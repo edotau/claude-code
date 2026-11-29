@@ -648,7 +648,8 @@ func wantVendorPromptDoc(t *testing.T, vendor string, doc map[string]any) {
 	}
 }
 
-func TestDispatchHookSkip(t *testing.T) {
+// TestDispatchHasNoHookSkip: no environment variable skips a module; the removed HARNESS_HOOK_SKIP is inert.
+func TestDispatchHasNoHookSkip(t *testing.T) {
 	var mu sync.Mutex
 	ran := map[string]bool{}
 	mk := func(n string) Bound {
@@ -659,34 +660,15 @@ func TestDispatchHookSkip(t *testing.T) {
 			return core.Result{}
 		})
 	}
-	for _, c := range []struct {
-		name, env string
-		ran       []string
-		notes     []string
-	}{
-		{"unset", "", []string{"docs-placement", "safety-scan"}, nil},
-		{"listed", "docs-placement", []string{"safety-scan"}, []string{"hook docs-placement skipped (HARNESS_HOOK_SKIP)"}},
-		{"all spares guards", "all", []string{"safety-scan"}, []string{"hook docs-placement skipped (HARNESS_HOOK_SKIP)"}},
-		{"explicit guard", "safety-scan", []string{"docs-placement"}, []string{"hook safety-scan skipped (HARNESS_HOOK_SKIP) — guards off"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			clear(ran)
-			t.Setenv("HARNESS_HOOK_SKIP", c.env)
-			res, _ := Dispatch([]Bound{mk("docs-placement"), mk("safety-scan")}, "PreToolUse", bashInput(), io.Discard)
-			for _, n := range []string{"docs-placement", "safety-scan"} {
-				if want := slices.Contains(c.ran, n) || c.env == ""; ran[n] != want {
-					t.Errorf("%s ran = %v, want %v", n, ran[n], want)
-				}
-			}
-			for _, n := range c.notes {
-				if !strings.Contains(res.SystemMessage, n) {
-					t.Errorf("systemMessage %q lacks %q", res.SystemMessage, n)
-				}
-			}
-			if c.notes == nil && res.SystemMessage != "" {
-				t.Errorf("unexpected note %q", res.SystemMessage)
-			}
-		})
+	t.Setenv("HARNESS_HOOK_SKIP", "docs-placement,safety-scan,all")
+	res, _ := Dispatch([]Bound{mk("docs-placement"), mk("safety-scan")}, "PreToolUse", bashInput(), io.Discard)
+	for _, n := range []string{"docs-placement", "safety-scan"} {
+		if !ran[n] {
+			t.Errorf("%s did not run", n)
+		}
+	}
+	if res.SystemMessage != "" {
+		t.Errorf("unexpected note %q", res.SystemMessage)
 	}
 }
 
@@ -882,8 +864,8 @@ func BenchmarkDispatch(b *testing.B) {
 	}
 }
 
-func TestPiGuardIgnoresHookSkipEnv(t *testing.T) {
-	t.Setenv("HARNESS_HOOK_SKIP", "safety-scan,all")
+func TestPiGuardIgnoresHookControlEnv(t *testing.T) {
+	t.Setenv(settings.AgentEnv, "codex")
 	t.Setenv("harness_hook_agent", "codex")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -894,10 +876,10 @@ func TestPiGuardIgnoresHookSkipEnv(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	if strings.Contains(out.String(), `"allow"`) {
-		t.Errorf("an inherited HARNESS_HOOK_SKIP disabled the guard: %s", out.String())
+		t.Errorf("an inherited hook-control variable disabled the guard: %s", out.String())
 	}
-	if os.Getenv("HARNESS_HOOK_SKIP") != "" {
-		t.Error("the guard left the skip variable set")
+	if os.Getenv(settings.AgentEnv) != "" || os.Getenv("harness_hook_agent") != "" {
+		t.Error("the guard left a hook-control variable set")
 	}
 }
 

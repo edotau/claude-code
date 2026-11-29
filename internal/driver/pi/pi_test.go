@@ -228,11 +228,11 @@ func TestRefuseRequest(t *testing.T) {
 		"tools":             {agent.RunOptions{Tools: true}, ""},
 		"nonce env":         {agent.RunOptions{Env: []string{"HARNESS_PI_GUARD_NONCE=x"}}, "HARNESS_PI_GUARD_NONCE"},
 		"agent dir env":     {agent.RunOptions{Env: []string{agentDirEnv + "=/x"}}, agentDirEnv},
-		"hook skip env":     {agent.RunOptions{Env: []string{"HARNESS_HOOK_SKIP=safety-scan"}}, "HARNESS_HOOK_SKIP"},
+		"hook agent env":    {agent.RunOptions{Env: []string{"HARNESS_HOOK_AGENT=x"}}, "HARNESS_HOOK_AGENT"},
 		"hook env, cased":   {agent.RunOptions{Env: []string{"harness_hook_agent=x"}}, "harness_hook_agent"},
 		"agent dir, lower":  {agent.RunOptions{Env: []string{strings.ToLower(agentDirEnv) + "=/x"}}, strings.ToLower(agentDirEnv)},
 		"overlay lower":     {agent.RunOptions{OverlaySet: []string{"harness_pi_guard_nonce"}}, "harness_pi_guard_nonce"},
-		"overlay hook set":  {agent.RunOptions{OverlaySet: []string{"HARNESS_HOOK_SKIP"}}, "HARNESS_HOOK_SKIP"},
+		"overlay hook set":  {agent.RunOptions{OverlaySet: []string{"HARNESS_HOOK_AGENT"}}, "HARNESS_HOOK_AGENT"},
 		"overlay agent dir": {agent.RunOptions{OverlaySet: []string{agentDirEnv}}, agentDirEnv},
 		"other env":         {agent.RunOptions{Env: []string{"FOO=1"}}, ""},
 	} {
@@ -310,7 +310,7 @@ func TestAfterDeliversAttachmentsBeforePrompt(t *testing.T) {
 }
 
 func TestWithoutHookControl(t *testing.T) {
-	got := withoutHookControl([]string{"A=1", "HARNESS_HOOK_SKIP=all", "harness_hook_agent=x", "HARNESS_HOOKS=keep", "HARNESS_DISPATCH_ID=x"})
+	got := withoutHookControl([]string{"A=1", "HARNESS_HOOK_AGENT=codex", "harness_hook_agent=x", "HARNESS_HOOKS=keep", "HARNESS_DISPATCH_ID=x"})
 	if want := []string{"A=1", "HARNESS_HOOKS=keep", "HARNESS_DISPATCH_ID=x"}; !slices.Equal(got, want) {
 		t.Errorf("env = %v, want %v", got, want)
 	}
@@ -331,9 +331,9 @@ func TestRowRegistered(t *testing.T) {
 }
 
 func TestChildCmdCarriesNoHookControl(t *testing.T) {
-	t.Setenv("HARNESS_HOOK_SKIP", "safety-scan")
-	t.Setenv("HARNESS_KEEP_ENV", "HARNESS_HOOK_SKIP")
-	cmd, _ := childCmd(t.Context(), "pi", agent.CLIPrep{Env: []string{"HARNESS_HOOK_AGENT=x", "KEEP=1"}}, agent.RunOptions{KeepEnv: []string{"HARNESS_HOOK_SKIP"}})
+	t.Setenv("harness_hook_agent", "codex")
+	t.Setenv("HARNESS_KEEP_ENV", "harness_hook_agent")
+	cmd, _ := childCmd(t.Context(), "pi", agent.CLIPrep{Env: []string{"HARNESS_HOOK_AGENT=x", "KEEP=1"}}, agent.RunOptions{KeepEnv: []string{"harness_hook_agent"}})
 	for _, kv := range cmd.Env {
 		if strings.HasPrefix(strings.ToUpper(kv), "HARNESS_HOOK_") {
 			t.Errorf("child env holds %s", kv)

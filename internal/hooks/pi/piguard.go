@@ -54,7 +54,7 @@ var piTools = map[string]string{"bash": "Bash", "edit": "Edit", "write": "Write"
 
 // Guard answers one raw Pi tool call on stdout; any failure to read or answer is a block, never an allow.
 func Guard(stdin io.Reader, stdout, stderr io.Writer, modules func(tool string, payload []byte) string) int {
-	dropHookControlEnv() // fail closed: an inherited HARNESS_HOOK_SKIP must never turn the guards off
+	dropHookControlEnv() // fail closed: an inherited hook-control variable must never change a guard's verdict
 	var c piCall
 	v := piVerdict{Block: "pi guard: unreadable tool call; blocked"}
 	dec := json.NewDecoder(stdin)

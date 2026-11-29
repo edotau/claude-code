@@ -279,11 +279,11 @@ func (m *dispatchMerge) failed(b Bound, err error) (gateFailed bool) {
 	return gateFailed
 }
 
-// step is one matched handler: a skip note, an unreadable-payload block, or a started run to collect.
+// step is one matched handler: an unreadable-payload block, or a started run to collect.
 type step struct {
-	b           Bound
-	note, block string
-	wait        func() (core.Result, time.Duration, error)
+	b     Bound
+	block string
+	wait  func() (core.Result, time.Duration, error)
 }
 
 // plan starts every runnable handler for event at once and lists the steps in declaration order.
@@ -294,9 +294,7 @@ func plan(bound []Bound, event string, in *core.Input, wg *sync.WaitGroup) (step
 			continue
 		}
 		hit := matchTool(b.Spec.Matcher, tool)
-		switch note := skipNote(b.Spec.Name); {
-		case note != "" && hit:
-			steps = append(steps, step{b: b, note: note})
+		switch {
 		case problem != "" && b.Spec.Blocks: // tool unknown: every gate fails closed
 			steps = append(steps, step{b: b, block: unreadable(b.Spec.Name, problem)})
 		case hit:
@@ -310,8 +308,6 @@ func plan(bound []Bound, event string, in *core.Input, wg *sync.WaitGroup) (step
 // apply folds one step into the merge in declaration order; it reports whether a gate failed closed.
 func (m *dispatchMerge) apply(s step, event string) (gateFailed bool) {
 	switch {
-	case s.note != "":
-		m.sys = append(m.sys, s.note)
 	case s.block != "":
 		m.merged.Decision, m.merged.Reason, m.merged.Floor = core.Block, s.block, true
 	default:
@@ -355,27 +351,6 @@ func dispatch(bound []Bound, event string, in *core.Input, log io.Writer) (core.
 		m.rows[i].Sid, m.rows[i].Tool = in.SessionID, in.ToolName
 	}
 	return m.merged, m.rows, m.firstErr
-}
-
-// hookSkipEnv lists hook modules to skip (or "all"), read only from the hook process's own environment.
-const hookSkipEnv = "HARNESS_HOOK_SKIP"
-
-// skipNote is the note for a module HARNESS_HOOK_SKIP skips, or "" when it runs.
-func skipNote(name string) string {
-	var all bool
-	alwaysOn := specOf(name).AlwaysOn
-	for f := range strings.SplitSeq(os.Getenv(hookSkipEnv), ",") {
-		switch f = strings.TrimSpace(f); {
-		case f == name && alwaysOn:
-			return "hook " + name + " skipped (" + hookSkipEnv + ") — guards off"
-		case f == name, f == "all" && !alwaysOn:
-			all = true
-		}
-	}
-	if all {
-		return "hook " + name + " skipped (" + hookSkipEnv + ")"
-	}
-	return ""
 }
 
 // unreadable is a gate's fail-closed reason when its hook payload could not be read or parsed.
@@ -506,10 +481,6 @@ func runDirect(event, name string, stdin io.Reader, stdout, stderr io.Writer) in
 	run, ok := native[name]
 	if !ok {
 		return core.ExitProceed
-	}
-	spec := specOn(name, event)
-	if note := skipNote(name); note != "" {
-		return core.Emit(os.Getenv(settings.AgentEnv), spec.Event, core.Result{SystemMessage: note}, stdout, stderr)
 	}
 	return runModuleDirect(event, name, run, stdin, stdout, stderr)
 }
