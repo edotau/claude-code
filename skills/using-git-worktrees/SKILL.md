@@ -67,7 +67,8 @@ Manual creation and dev-server setup: [manual-worktrees.md](references/manual-wo
 
 - Flags precede names; `commit` also accepts interspersed flags, so put flags first elsewhere.
 - Use the directory basename (`agent-<id>`), not the branch (`worktree-agent-<id>`), because verbs take worktree names.
-- Live-checkout git bans, because one checkout is shared: `rules/harness/workflow-tree.md` → Shared checkout.
+- A change you did not make is the owner's, because one checkout is shared: `rules/harness/workflow-tree.md` →
+  Shared checkout.
 - `collapse` and `land` are not commit-free; `land` commits dirty lane files, so retain the diff
   under a no-commits hold.
 - A `land --dry-run` preview runs no verification, so it does not prove landing will pass.

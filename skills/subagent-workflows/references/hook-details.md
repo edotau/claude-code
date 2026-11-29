@@ -7,8 +7,8 @@ The worktree, docs-plan, memory, secrets, watchdog and pi-guard cells: `hook-det
 
 ## safety-scan
 
-The order and the six rules live in `rules/harness/hooks.md`; this is the detail. A leaf's edit-tool write to a
-protected file is refused by `safety-scan` on codex, gemini, opencode, pi and copilot.
+Order: `rules/harness/hooks.md`. Rules 1–2 detail (attribution, deny); 3–6 live with their enforcers (3–5 detail
+below). A leaf's edit-tool write to a protected file is refused on codex, gemini, opencode, pi and copilot.
 
 **Attribution footer.** `Co-Authored-By:` naming Claude, Anthropic, Codex, Copilot, Gemini, OpenCode or agy, or
 `Generated with|by` one of them, blocks on every agent when it opens a line of a message: a commit, merge or tag
@@ -30,6 +30,29 @@ inside the config dir or home, through a symlink, `..` or glob, or beside `ln`/`
 (`python`, `node`, `perl`, `ruby`, `deno`, `bun`) naming a protected path beside a write call **asks** on Claude and
 blocks on codex, copilot and agy; reads pass. Blocks name the allowed route and that the owner can run it with `!`.
 A Go or other compiled program's own `exec.Command("sudo", …)` is out of the hook's reach.
+
+**Deny glob semantics.** `//` absolute, `~/`, `/` = `~/.claude/`, `**/`, relative = cwd; no deny source besides
+`settings.json` and its template.
+
+**CLAUDE.md (rule 3) shapes.** A subagent is one with a payload `agent_id` or a dispatch id. The rule covers a file
+named `CLAUDE.md` in any directory, or a symlink to one, case-folded where the filesystem folds case. Shapes: edit
+tools, `apply_patch` (tool or shell), redirect (a `$NAME` target the command assigns the file), `tee`, `sed -i`,
+`perl -i`, `cp`/`mv`/`install` (`-t DIR`), `ln` (source or link), `rm` and `git checkout|restore|rm|mv|clean`.
+Claude's edit tools reach the rule through every harness launch's `--settings` layer (group `safety-claude-edit`).
+
+**Lint suppression (rule 4) markers and ask layout.** An Edit, Write, MultiEdit, NotebookEdit or `apply_patch` that
+ADDS a line with a lint or type-check suppression marker (`noqa`, `type: ignore`, `pylint: disable`, `pyright: ignore`,
+`eslint-disable`, `nolint`, `@ts-ignore`, `shellcheck disable`, Rust `allow`; one regexp table) is refused; lines
+already in the old text or file never count. The main session's ask leads "refactor is the default; approve only if
+the fix is disproportionate", then marker, file:line, the line and its reason (the comment after the marker or the
+comment line above, else "no reason given"). Leaves reach it through `safety-claude-edit`; the main session needs the
+owner's `settings.json` `safety-scan` matcher to name the edit tools.
+
+**Whole-suite test run (rule 5) patterns.** Blocked: `go test ./...`, `<dir>/...`, `all` or a `$(…)` list;
+`make test|audit|verify`; `pytest`/`tox` over nothing, directories or globs; `npm|pnpm|yarn|bun test`,
+`run test*|vitest|jest`, `npx vitest|jest` over nothing or directories; `cargo|mvn|gradle test` unfiltered;
+`worktree gate --run` without `--scope`, `worktree land --full-verify`. Narrowed runs pass: `go test -run '^TestName$'
+./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`.
 
 Both rules match a real invocation, never words in data: a `claude-code agents|memory|plan` brief, an agent CLI prompt,
 a heredoc fed to `cat > f`, `tee f` or a data command when no file runs in the same line, `grep`/`rg`/`sed` patterns
@@ -115,17 +138,14 @@ transcript printed is still running passes with a visible note naming that dispa
 (reachable through the type gate's fallback) whose tool results carry no `ask: ran on <agent> ·` line or `ran_on`
 field is checked for a receipt.
 Its job is an id its own `agents ask|result` call printed, else a record of that agent started
-within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls it
-every 25 ms for up to 13 s and passes at once when it ends; otherwise (and at once for a stop) it is held, not
-counted, naming `claude-code agents result -f <id>`, until the job ends or the 2 h cap (then it passes with a note); a
-hold keeps every finished job's answer and the later pass attaches them in dispatch order; once ended it passes with a
-top-line note quoting the record's `ran on` line (fallback included) and, on a hand-back, the job's result appended to
-`message`: one summary line and its last message in full; an answer the report already quotes is replaced by `(final
-answer already in the report above)`. (2) No job: it passes with a top-line note that the work was done on the relay
-model, not on the agent. (3) Every hold saves the report it carried (`message`, else the last assistant text) to the
-reports home and names the path. A stop has no input to rewrite, so it gets the note as a system message only.
-Unreadable transcripts fail open. A stop it isn't blocking kills the leaf's leftover background shells (its own task ids
-only).
+within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls it every 25 ms for up to 13 s; one
+still running then passes with a note naming `agents result <id>`, never a hold. Ended jobs pass with a
+top-line note quoting the record's `ran on` line (fallback included), every finished job attached in dispatch order,
+and, on a hand-back, the job's result appended to `message`: one summary line and its last message in full; an answer
+the report already quotes is replaced by `(final answer already in the report above)`. (2) No job: it passes with a
+top-line note that the work was done on the relay model, not on the agent. A stop has no input to rewrite, so it gets
+the note as a system message only. Unreadable transcripts fail open. A stop kills the leaf's leftover background shells
+(own task ids).
 
 On Bash, `dispatch-workflow` (the synchronous entry, so the line reaches the model) gives a subagent of an external
 type (`relayLeaf`; never a `claude` leaf or the main session) whose own `agents result` poll returned on an
