@@ -174,9 +174,16 @@ func rtkGatesAllow(in *core.Input) bool {
 	return true
 }
 
+var rtkBashMatchers sync.Map
+
 func rtkMatchesBash(matcher string) bool {
+	if v, ok := rtkBashMatchers.Load(matcher); ok {
+		return v.(bool)
+	}
 	re, err := regexp.Compile("^(?:" + matcher + ")$")
-	return err == nil && re.MatchString("Bash")
+	hit := err == nil && re.MatchString("Bash")
+	rtkBashMatchers.Store(matcher, hit)
+	return hit
 }
 
 // rtkJudges are side-effect-free stand-ins for the Bash PreToolUse modules; a module missing here stops the rewrite.
@@ -449,6 +456,10 @@ var rtkDoubleQuoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`,
 
 // claudePrintRun reports whether a chain segment launches a headless claude print run (-p/--print).
 func claudePrintRun(cmd string) bool {
+	if clean := shellQuoteStripper.Replace(cmd); !strings.Contains(clean, "-p") ||
+		!textutil.ContainsAny(clean, "claude", paths.HookBinaryName) {
+		return false
+	}
 	for _, seg := range shell.Segments(cmd) {
 		if w := unwrapAll(shell.Tokens(seg)); len(w) > 0 && claudePrintArgs(filepath.Base(w[0]), w[1:]) {
 			return true

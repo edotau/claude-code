@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/permission"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // isAskLessEdit marks a non-Bash tool on an agent with no ask path (every non-Claude agent's edit tools).
@@ -151,6 +152,9 @@ func flagsInspect(args, inspect, valued []string) bool {
 
 // interpreterWritesAny reports an interpreter segment whose script text holds an interpreterWrites indicator.
 func interpreterWritesAny(cmd string) bool {
+	if !textutil.ContainsAny(shellQuoteStripper.Replace(cmd), interpreterWords...) {
+		return false
+	}
 	for _, seg := range shell.Segments(cmd) {
 		rest := runnerUnwrap(shell.Tokens(seg))
 		if len(rest) == 0 {
@@ -233,6 +237,12 @@ func commandVerdict(in *core.Input, cmd string) (core.Decision, string, string) 
 	return d, msg, detail
 }
 
+// shellQuoteStripper removes shell quotes, escapes and line continuations for fast keyword pre-checks.
+var shellQuoteStripper = strings.NewReplacer("'", "", `"`, "", `\`, "", "\n", "")
+
+// interpreterWords are the words an interpreterLang program name contains.
+var interpreterWords = []string{"python", "node", "deno", "bun", "perl", "ruby"}
+
 // shellVerdict judges cmd: an attribution footer first, then the settings deny rules.
 func shellVerdict(in *core.Input, cmd string) (core.Decision, string, string) {
 	if in.ToolName != "" && !strings.EqualFold(in.CanonicalTool(), "Bash") || cmd == "" {
@@ -253,8 +263,15 @@ func shellVerdict(in *core.Input, cmd string) (core.Decision, string, string) {
 
 // attributionVerdict blocks an AI-attribution footer in a commit, merge or tag message or a PR title or body.
 func attributionVerdict(in *core.Input) (core.Decision, string, string) {
-	view := intentView(withPyLaunches(dropPyScripts(dropPatchBodies(in.ToolCommand()))), true)
-	if shell.AttributionFooterCommit(view, in.CWD) || shell.FooterFileWritten(in.ToolCommand(), in.CWD) {
+	raw := in.ToolCommand()
+	clean := shellQuoteStripper.Replace(raw)
+	if !textutil.ContainsAny(strings.ToLower(clean), "co-authored-by", "generated", "python") &&
+		(!textutil.ContainsAny(clean, "commit", "merge", "tag", "pr") ||
+			!textutil.ContainsAny(clean, "-F", "--file", "-t", "body-file")) {
+		return core.Allow, "", ""
+	}
+	view := intentView(withPyLaunches(dropPyScripts(dropPatchBodies(raw))), true)
+	if shell.AttributionFooterCommit(view, in.CWD) || shell.FooterFileWritten(raw, in.CWD) {
 		what := assets.SafetyAttributionWhat()
 		hint := assets.SafetyAttributionHint() + ownerRoute
 		return core.Block, core.SafetyMessage(in, core.Block, what, "", hint), "attribution footer"
@@ -580,6 +597,9 @@ func homePrefix() string {
 
 // interpreterWrite is the raw glob's needle (and glob) an interpreter command's text mentions beside a write indicator.
 func interpreterWrite(cmd string, raw []string) (needle, glob string) {
+	if len(raw) == 0 || !textutil.ContainsAny(shellQuoteStripper.Replace(cmd), interpreterWords...) {
+		return "", ""
+	}
 	cmd = core.DropDataHeredocs(cmd)
 	heredoc := strings.Contains(cmd, "<<")   // a script body sits on lines after its interpreter's segment
 	whole := paths.FoldCase(pyUsedText(cmd)) // a Python comment or prose string only mentions a path
