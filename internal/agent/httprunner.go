@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/remote/egress"
+	"github.com/edotau/claude-code/internal/routing/catalog"
+	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/served"
 )
@@ -42,7 +45,23 @@ var oneShotClient = httpx.NewClient(0, func() http.RoundTripper {
 	tlsCfg.ClientSessionCache = tls.NewLRUClientSessionCache(64) // a reconnect resumes TLS instead of a full handshake
 	t.TLSClientConfig = tlsCfg
 	return t
-}(), httpx.SameOriginRedirect)
+}(), oneShotRedirect)
+
+// oneShotRedirect is SameOriginRedirect that also refuses a redirect leaving the endpoint's path tree.
+func oneShotRedirect(req *http.Request, via []*http.Request) error {
+	if err := httpx.SameOriginRedirect(req, via); err != nil {
+		return err
+	}
+	if served.IsGatewayPath(req.URL.Path) || firstSegment(req.URL.Path) != firstSegment(via[0].URL.Path) {
+		return errors.New("refused redirect: it leaves the serving endpoint, and the harness never routes to Unity AI Gateway")
+	}
+	return nil
+}
+
+func firstSegment(path string) string {
+	seg, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return seg
+}
 
 // CanOneShotHTTP reports whether req on (p, model) can stream directly over HTTP without a child CLI.
 func CanOneShotHTTP(p *providers.Provider, model string, req RunOptions) bool {
@@ -81,12 +100,17 @@ func OneShotHTTP(ctx context.Context, t providers.Target, req RunOptions, sink w
 	if !ok {
 		return wire.Result{}, errors.New("no supported HTTP one-shot dialect")
 	}
+	if served.IsGatewayPath(url) || served.IsGatewayModel(t.Model) ||
+		t.Provider.Preset == providers.PresetDatabricks && catalog.GatewayIDs(t.Provider)[providers.MenuID(t.Model)] {
+		return wire.Result{}, gatewayRefused(served.GatewayRefusal(t.Model))
+	}
 	payload, err := oneShotBody(dialect, t.Model, req)
 	if err != nil {
 		return wire.Result{}, err
 	}
 	resp, err := sendOneShot(ctx, t.Provider, dialect, url, payload)
 	if err != nil {
+		err = markGatewayOnly(t, err)
 		return wire.Result{Provider: t.Provider.Name, Model: t.Model}, err
 	}
 	defer resp.Body.Close()
@@ -98,6 +122,27 @@ func OneShotHTTP(ctx context.Context, t providers.Target, req RunOptions, sink w
 		res.Reported = strings.TrimSpace(served)
 	}
 	return res, err
+}
+
+// gatewayRefused is the fatal refusal of a gateway-only model: no retry, fallback or credential refresh follows it.
+func gatewayRefused(msg string) error {
+	return &retry.Error{Kind: retry.KindFatal, Err: errors.New(msg)}
+}
+
+// markGatewayOnly marks the model a Databricks gateway-only 403 names and turns that 403 into the refusal.
+func markGatewayOnly(t providers.Target, err error) error {
+	var he *oneShotHTTPErr
+	if t.Provider.Preset != providers.PresetDatabricks || !errors.As(err, &he) {
+		return err
+	}
+	id, ok := serving.GatewayOnly(he.status, he.msg)
+	if !ok {
+		return err
+	}
+	if rerr := catalog.RecordGateway(t.Provider, id, time.Now()); rerr != nil {
+		fmt.Fprintf(os.Stderr, "%s: record gateway %s: %v\n", t.Provider.Name, id, rerr)
+	}
+	return gatewayRefused(served.GatewayRefusal(t.Model))
 }
 
 func oneShotBody(dialect, model string, req RunOptions) ([]byte, error) {

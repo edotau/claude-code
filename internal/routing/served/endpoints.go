@@ -33,6 +33,22 @@ func BaseURL(host, dialect string) string {
 	return ""
 }
 
+// IsGatewayPath is a path under Unity AI Gateway (/ai-gateway or a system.ai model), never called by the harness.
+func IsGatewayPath(path string) bool {
+	low := strings.ToLower(path)
+	return strings.Contains(low, "/ai-gateway") || strings.Contains(low, "system.ai.")
+}
+
+// IsGatewayModel is a Unity Catalog system.ai model id, only AI Gateway serves under that name.
+func IsGatewayModel(id string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), "system.ai")
+}
+
+// GatewayRefusal is the one message every refused gateway-only model, path or id carries.
+func GatewayRefusal(what string) string {
+	return what + " is served only via Unity AI Gateway, which the harness never routes to; use another model"
+}
+
 // ClientPath returns the serving request path under a dialect's base URL (including ?alt=sse for streamed Gemini).
 func ClientPath(dialect, wireModel string, stream bool) string {
 	switch dialect {

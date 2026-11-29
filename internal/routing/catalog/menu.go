@@ -82,8 +82,12 @@ func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids [
 	for _, m := range menu {
 		responses[m.ID] = m.Responses
 	}
+	marked := GatewayIDs(p)
 	targets := make([]serving.CheckTarget, 0, len(ids))
 	for _, id := range ids {
+		if marked[providers.MenuID(models.Wire("databricks-serving", id))] {
+			continue // gateway-only: never probed again
+		}
 		r, exists := responses[id]
 		if !exists {
 			r = models.ResponsesOnly(id)
@@ -96,6 +100,13 @@ func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids [
 		serving.CheckOptions{ClientRoutes: true, Concurrency: 4, Timeout: 30 * time.Second})
 	if err != nil {
 		return fmt.Errorf("serving verification did not complete; no discovery/menu writes: %w", err)
+	}
+	for _, c := range checks {
+		if gid, ok := serving.GatewayOnly(c.HTTP, c.Error); ok && providers.MenuID(gid) == providers.MenuID(models.Wire("databricks-serving", c.ID)) {
+			if err := RecordGateway(p, gid, time.Now()); err != nil {
+				return fmt.Errorf("gateway-only verdict for %s not saved: %w", gid, err)
+			}
+		}
 	}
 	snapshot.Checks = serving.SanitizeChecks(checks)
 	snapshot.CheckedAt = time.Now().UTC()

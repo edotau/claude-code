@@ -324,6 +324,10 @@ func (r *Router) walkAttempts(w *statusWriter, in *http.Request, body proxyBody,
 			r.clearOnSuccess(t.Provider, w.status)
 			return t.Provider.Name, t.Model, i + 1
 		}
+		if refusal, ok := errors.AsType[*gatewayRefusal](err); ok { // final: no sibling, failover or replay
+			writeError(w, http.StatusForbidden, "proxy: "+t.Provider.Name+": "+refusal.Error())
+			return t.Provider.Name, t.Model, i + 1
+		}
 		lastErr = err
 		if r.noRetry(w, in, t, err) {
 			return t.Provider.Name, t.Model, i + 1
@@ -640,7 +644,7 @@ func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body prox
 		}
 	}
 	hopIn := withFastHeader(in, !last, t.Model)
-	resp, err := r.viaServing(t, func() (*http.Response, error) {
+	resp, err := r.viaServing(t, url, func() (*http.Response, error) {
 		return r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
 			return r.sendRequestBody(hopIn, http.MethodPost, p, url, out, headers, credential)
 		})
@@ -697,8 +701,9 @@ func (r *Router) tryOpenAI(w *statusWriter, in *http.Request, body []byte, t pro
 			h.Set("Accept", "text/event-stream")
 		}
 	}
-	resp, err := r.viaServing(t, func() (*http.Response, error) {
-		return r.sendMethod(in, http.MethodPost, p, served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false), out, hdr)
+	url := served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false)
+	resp, err := r.viaServing(t, url, func() (*http.Response, error) {
+		return r.sendMethod(in, http.MethodPost, p, url, out, hdr)
 	})
 	if err != nil {
 		return false, err

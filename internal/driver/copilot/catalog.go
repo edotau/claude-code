@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,7 +250,7 @@ func relistCopilotEndpoints(ctx context.Context, reg *providers.Registry, p *pro
 	if err != nil {
 		return nil, err
 	}
-	return copilotServingChatRows(infos, providers.OpencodeMenu()), nil
+	return withoutGateway(p, copilotServingChatRows(infos, providers.OpencodeMenu())), nil
 }
 
 // copilotRefresh lists live and seals, keeping old's Checks; a failed seal only costs the next launch a listing.
@@ -307,7 +308,8 @@ type CopilotEndpoint struct {
 
 // discoverCopilotEndpoints reads the resolved Databricks profile p's READY chat endpoints for a launch.
 func discoverCopilotEndpoints(ctx context.Context, reg *providers.Registry, p *providers.Provider) ([]CopilotEndpoint, error) {
-	return copilotEndpointRows(copilotModelInfos(ctx, reg, p))
+	rows, err := copilotEndpointRows(copilotModelInfos(ctx, reg, p))
+	return withoutGateway(p, rows), err
 }
 
 // copilotEndpointRows keeps the READY chat endpoints of a model read, marking the curated-menu ones.
@@ -320,6 +322,12 @@ func copilotEndpointRows(infos []providers.ModelInfo, snapshot bool, err error) 
 		rows[i].Snapshot = snapshot
 	}
 	return rows, nil
+}
+
+// withoutGateway drops the endpoints p's picker marks gateway-only; Unity AI Gateway is never routed to.
+func withoutGateway(p *providers.Provider, rows []CopilotEndpoint) []CopilotEndpoint {
+	marked := catalog.GatewayIDs(p)
+	return slices.DeleteFunc(rows, func(r CopilotEndpoint) bool { return marked[providers.MenuID(r.ID)] })
 }
 
 // copilotServingChatRows keeps READY llm/v1/chat endpoints in order, marking menu ones (with or without "databricks-").
@@ -362,5 +370,6 @@ func CopilotModelSource(ctx context.Context, reg *providers.Registry, profile st
 	if err != nil {
 		return CopilotCatalog{}, err
 	}
+	rows = withoutGateway(p, rows)
 	return CopilotCatalog{Source: name + " serving endpoints", Profile: name, Databricks: true, Rows: rows}, nil
 }

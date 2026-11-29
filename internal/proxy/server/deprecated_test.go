@@ -143,29 +143,48 @@ func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (*httptest.Serv
 	return srv, router, log
 }
 
-// A gateway-only 403 marks the model (logged once, persisted) with no AI Gateway replay; the next call is refused.
+const gatewayRefusalText = "databricks-gpt-6-2-sol is served only via Unity AI Gateway, which the harness never routes to; use another model"
+
+func refusalBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+// The first gateway-only 403 is one upstream call and the refusal; the next call is refused without any upstream call.
 func TestGatewayOnly403MarksAndRefuses(t *testing.T) {
 	up := newGatewayUp(t)
 	srv, r, log := gatewayRouter(t, up, nil)
 	body := `{"model":"databricks-gpt-6-2-sol","input":"hi"}`
-	if resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil); resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status %d, want the workspace's 403", resp.StatusCode)
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil)
+	if got := refusalBody(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, gatewayRefusalText) {
+		t.Fatalf("first answer %d %q, want 403 with %q", resp.StatusCode, got, gatewayRefusalText)
 	}
 	r.bg.Wait()
-	before := len(up.got())
-	if resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil); resp.StatusCode == http.StatusOK {
-		t.Fatalf("marked model status %d, want a refusal", resp.StatusCode)
+	if n := len(up.got()); n != 1 {
+		t.Fatalf("first request made %d upstream calls, want exactly 1 (no remint, no sibling, no replay)", n)
+	}
+	resp = ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil)
+	if got := refusalBody(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, gatewayRefusalText) {
+		t.Fatalf("marked answer %d %q, want 403 with %q", resp.StatusCode, got, gatewayRefusalText)
 	}
 	for _, c := range up.got() {
 		if strings.HasPrefix(c.uri, "/ai-gateway/") {
 			t.Fatalf("a call reached %s; the harness never routes to AI Gateway", c.uri)
 		}
 	}
-	if n := len(up.got()); n != before {
-		t.Errorf("marked model sent %d more upstream calls, want none", n-before)
+	if n := len(up.got()); n != 1 {
+		t.Errorf("marked model sent %d upstream calls in total, want 1", n)
 	}
-	if n := strings.Count(log.String(), "gateway-only; refused"); n != 1 {
-		t.Errorf("log %q has %d gateway lines, want 1", log.String(), n)
+	checkGatewayMark(t, log.String())
+}
+
+// checkGatewayMark asserts the mark was logged once and persisted in the picker record.
+func checkGatewayMark(t *testing.T, log string) {
+	t.Helper()
+	if n := strings.Count(log, "gateway-only; refused"); n != 1 {
+		t.Errorf("log %q has %d gateway lines, want 1", log, n)
 	}
 	fresh, err := providers.Load()
 	if err != nil {
@@ -173,5 +192,23 @@ func TestGatewayOnly403MarksAndRefuses(t *testing.T) {
 	}
 	if !catalog.GatewayIDs(fresh.Providers["dbx"])["gpt-6-2-sol"] {
 		t.Error("gateway mark not persisted in the picker record")
+	}
+}
+
+// A system.ai id in the body or an /ai-gateway path never leaves the proxy, marked or not.
+func TestGatewayPathAndIDRefusedWithoutUpstreamCall(t *testing.T) {
+	up := newGatewayUp(t)
+	srv, _, _ := gatewayRouter(t, up, nil)
+	for _, c := range []struct{ path, body string }{
+		{"/p/dbx/responses/responses", `{"model":"system.ai.gpt-6-2-sol","input":"hi"}`},
+		{"/p/dbx/openai/ai-gateway/mlflow/v1/chat/completions", `{"model":"databricks-gpt-6-2-sol","messages":[]}`},
+	} {
+		resp := ptDo(t, http.MethodPost, srv.URL+c.path, c.body, nil)
+		if got := refusalBody(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, "Unity AI Gateway") {
+			t.Errorf("%s answered %d %q, want a 403 gateway refusal", c.path, resp.StatusCode, got)
+		}
+	}
+	if n := len(up.got()); n != 0 {
+		t.Errorf("%d upstream calls, want none", n)
 	}
 }

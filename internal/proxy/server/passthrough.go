@@ -358,6 +358,10 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop
 		hopIn := withFastHeader(in, len(tried) == 1 && sessionFailoverProvider(in) != "", cur.model)
 		resp, body, retried, err := r.sendHopServing(hopIn, cur, dialect)
+		if refusal, ok := errors.AsType[*gatewayRefusal](err); ok { // final: no sibling, failover or replay
+			writeError(sw, http.StatusForbidden, "proxy: "+cur.p.Name+": "+refusal.Error())
+			return cur.model, "", cur.p.Name
+		}
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
 				cur = next
@@ -597,12 +601,15 @@ func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 
 // sendHopServing is sendHop that refuses a marked gateway-only model and marks one on its 403.
 func (r *Router) sendHopServing(in *http.Request, cur passthroughHop, dialect string) (*http.Response, []byte, string, error) {
-	if err := r.refuseGateway(cur.p, cur.model); err != nil {
+	// the endpoint is the body's model, else the one the path names (a marked endpoint with no model field)
+	endpoint := ledgerModel(in, cur.model)
+	if err := r.refuseGateway(cur.p, endpoint, cur.path.Path, in.URL.Path, cur.target()); err != nil {
 		return nil, nil, "", err
 	}
 	resp, body, retried, err := r.sendHop(in, cur, cur.target(), isChatCompletion(dialect, cur.path.Path))
-	if err == nil {
-		r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp)
+	if err == nil && r.learnGateway(providers.Target{Provider: cur.p, Model: endpoint}, resp) {
+		drain(resp)
+		return nil, nil, "", &gatewayRefusal{served.GatewayRefusal(endpoint)}
 	}
 	return resp, body, retried, err
 }

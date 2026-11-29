@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,7 +215,33 @@ func Read(scope Scope, refresh bool) (Snapshot, bool, error) {
 
 // validCachedSnapshot decodes raw into snapshot and reports whether it is a complete schema-1 snapshot for scope.
 func validCachedSnapshot(raw string, scope Scope, snapshot *Snapshot) bool {
-	return json.Unmarshal([]byte(raw), snapshot) == nil && snapshot.Scope == scope && completeSnapshot(*snapshot)
+	if json.Unmarshal([]byte(raw), snapshot) != nil || snapshot.Scope != scope || !completeSnapshot(*snapshot) {
+		return false
+	}
+	dropLegacyGateway(raw, snapshot)
+	return true
+}
+
+// dropLegacyGateway removes the system.ai endpoints an older binary stored in Models with a "Gateway":true marker.
+func dropLegacyGateway(raw string, snapshot *Snapshot) {
+	var legacy struct {
+		Models []struct {
+			ID      string
+			Gateway bool
+		}
+	}
+	if json.Unmarshal([]byte(raw), &legacy) != nil {
+		return
+	}
+	hide := map[string]bool{}
+	for _, m := range legacy.Models {
+		if m.Gateway {
+			hide[m.ID] = true
+		}
+	}
+	if len(hide) > 0 {
+		snapshot.Models = slices.DeleteFunc(snapshot.Models, func(m providers.ModelInfo) bool { return hide[m.ID] })
+	}
 }
 
 // Discover reads under a subject validated within identityTTL, else validates first; refresh skips stale discovery.

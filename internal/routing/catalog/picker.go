@@ -516,6 +516,23 @@ func decodePicker(raw, scope string) (pickerCatalog, error) {
 // hidden is every id kept out of general menus: the dropped and the gateway-only ones.
 func (c pickerCatalog) hidden() []string { return slices.Concat(c.Dropped, c.Gateway) }
 
+// gatewaySet is the MenuIDs marked gateway-only, a legacy "gateway-only" drop counting as a mark.
+func (c pickerCatalog) gatewaySet() map[string]bool {
+	out := providers.MenuIDSet(c.Gateway)
+	for _, id := range c.Dropped {
+		if strings.HasPrefix(c.DroppedWhy[id], "gateway-only") {
+			out[providers.MenuID(id)] = true
+		}
+	}
+	return out
+}
+
+// withoutHidden is infos minus the ids kept out of general menus.
+func (c pickerCatalog) withoutHidden(infos []providers.ModelInfo) []providers.ModelInfo {
+	hide := providers.MenuIDSet(c.hidden())
+	return slices.DeleteFunc(slices.Clone(infos), func(m providers.ModelInfo) bool { return hide[providers.MenuID(m.ID)] })
+}
+
 // pickerRecord reads this profile's record; only a missing record counts as empty.
 func pickerRecord(p *providers.Provider) (pickerCatalog, error) {
 	raw, found, err := vault.ReadCache(pickerKey(p))
@@ -531,7 +548,7 @@ func pickerRecord(p *providers.Provider) (pickerCatalog, error) {
 // PickerModels reads this profile's additions; only a missing record counts as empty.
 func PickerModels(p *providers.Provider) ([]providers.ModelInfo, error) {
 	c, err := pickerRecord(p)
-	return c.Models, err
+	return c.withoutHidden(c.Models), err
 }
 
 // PickerDropped reads the ids dropped from this profile's picker.
@@ -745,7 +762,7 @@ func RecordGateway(p *providers.Provider, id string, at time.Time) error {
 	name, scope := pickerKey(p), pickerScope(p)
 	return updatePicker(func(tx *vault.Tx, key *vault.Key) error {
 		c, err := txPicker(tx, key, name, scope)
-		if err != nil || providers.MenuIDSet(c.Gateway)[providers.MenuID(id)] {
+		if err != nil || c.gatewaySet()[providers.MenuID(id)] {
 			return err
 		}
 		c.Gateway = append(slices.Clone(c.Gateway), id)
@@ -760,7 +777,7 @@ func RecordGateway(p *providers.Provider, id string, at time.Time) error {
 // GatewayIDs is the MenuID set of ids p's picker marks as served through the AI Gateway; empty when none.
 func GatewayIDs(p *providers.Provider) map[string]bool {
 	c, _ := pickerRecord(p)
-	return providers.MenuIDSet(c.Gateway)
+	return c.gatewaySet()
 }
 
 // DroppedReasons is p's recorded drop reasons by id ("deprecated 2026-11-20", "gateway-only 2026-11-21").
@@ -794,7 +811,7 @@ func OpencodeMenuFor(p *providers.Provider) ([]providers.OpencodeModel, error) {
 	}
 	dropped := providers.MenuIDSet(c.hidden())
 	out = slices.DeleteFunc(out, func(m providers.OpencodeModel) bool { return dropped[providers.MenuID(m.ID)] })
-	saved := c.Models
+	saved := c.withoutHidden(c.Models)
 	seen := make(map[string]bool)
 	for _, m := range out {
 		seen[p.WireModel(m.ID)] = true

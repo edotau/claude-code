@@ -580,7 +580,7 @@ func printDiscoverText(results []catalog.DiscoverResult) error {
 			fmt.Fprintf(&b, "  dropped as unserved: %s\n", strings.Join(r.Deprecated, ", "))
 		}
 		if len(r.Gateway) > 0 {
-			fmt.Fprintf(&b, "  gateway-only, hidden from menus (VS Code extension only): %s\n", strings.Join(r.Gateway, ", "))
+			fmt.Fprintf(&b, "  gateway-only, hidden from menus (the harness never routes to Unity AI Gateway): %s\n", strings.Join(r.Gateway, ", "))
 		}
 		if r.ProbeNote != "" {
 			fmt.Fprintf(&b, "  %s\n", r.ProbeNote)

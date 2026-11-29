@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // noteUnserved drops the endpoint a Databricks 400 (deprecated) names, off the request path.
@@ -150,22 +151,33 @@ func (r *Router) learnGateway(t providers.Target, resp *http.Response) bool {
 	return ok
 }
 
-// refuseGateway refuses a model the workspace serves only via Unity AI Gateway, which the harness never routes to.
-func (r *Router) refuseGateway(p *providers.Provider, model string) error {
-	if !r.gatewayMarked(p, model) {
-		return nil
+// gatewayRefusal is the final answer for a gateway-only model, path or id: no failover, no sibling, no replay.
+type gatewayRefusal struct{ msg string }
+
+func (e *gatewayRefusal) Error() string { return e.msg }
+
+// refuseGateway refuses a system.ai id, a gateway path, or a model or endpoint the picker marks gateway-only.
+func (r *Router) refuseGateway(p *providers.Provider, model string, paths ...string) error {
+	for _, path := range paths {
+		if served.IsGatewayPath(path) {
+			return &gatewayRefusal{served.GatewayRefusal("the AI Gateway path " + path)}
+		}
 	}
-	return fmt.Errorf("%s is served only via Unity AI Gateway, which the harness never routes to; use another model", model)
+	if served.IsGatewayModel(model) || r.gatewayMarked(p, model) {
+		return &gatewayRefusal{served.GatewayRefusal(model)}
+	}
+	return nil
 }
 
-// viaServing refuses a marked model, else sends on the serving endpoint and marks the model on a gateway-only 403.
-func (r *Router) viaServing(t providers.Target, send func() (*http.Response, error)) (*http.Response, error) {
-	if err := r.refuseGateway(t.Provider, t.Model); err != nil {
+// viaServing refuses a gateway-only request, else sends; a gateway-only 403 marks the model and is refused.
+func (r *Router) viaServing(t providers.Target, url string, send func() (*http.Response, error)) (*http.Response, error) {
+	if err := r.refuseGateway(t.Provider, t.Model, url); err != nil {
 		return nil, err
 	}
 	resp, err := send()
-	if err == nil {
-		r.learnGateway(t, resp)
+	if err == nil && r.learnGateway(t, resp) {
+		drain(resp)
+		return nil, &gatewayRefusal{served.GatewayRefusal(t.Model)}
 	}
 	return resp, err
 }
