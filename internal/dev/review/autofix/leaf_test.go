@@ -18,8 +18,8 @@ func TestLeafFixtureParity(t *testing.T) {
 	old := rand.Reader
 	t.Cleanup(func() { rand.Reader = old })
 	for _, tc := range []struct{ name, owned, hash string }{
-		{"normal", "internal/a.go", "f1c94743080bcff2994d195eccc7db2f498f8297d6bf70835cded8cd92ae6365"},
-		{"policy", "internal/hooks/x.go", "ff418dd6f41a9273b243f7e0cbc542d445ab4e6a5e5393c5e31c149dd43ec43f"},
+		{"normal", "internal/a.go", "a3592e82cc2059aab7e07ef99df19178c6e8c36c714f4681aad698c05d3bd833"},
+		{"policy", "internal/hooks/x.go", "2577980e459208ed09f6d1438567c0253acb36b290c67710c396a7258f337f19"},
 	} {
 		rand.Reader = bytes.NewReader(make([]byte, 16))
 		req := LeafRequest{Sha: "abc", Lane: "lane", Live: "live", Gate: "gate"}

@@ -286,7 +286,7 @@ func applyCaps(c Caps, req RunOptions) (out RunOptions, dropped, emulated []stri
 	}
 	drop(c.SystemPrompt, req.SystemPrompt != "", "--system-prompt", func() { req.SystemPrompt = "" })
 	drop(c.AppendSystemPrompt, req.AppendSystemPrompt != "", "--append-system-prompt", func() { req.AppendSystemPrompt = "" })
-	if req.OutputSchema != "" && c.OutputSchema != Native && !(c.OutputSchema == None && wire.IsHandbackSchema(req.OutputSchema)) { // the answer is validated either way; only the instruction differs
+	if req.OutputSchema != "" && c.OutputSchema != Native && (c.OutputSchema != None || !wire.IsHandbackSchema(req.OutputSchema)) { // the answer is validated either way; only the instruction differs
 		req.Prompt += wire.SchemaInstruction(req.OutputSchema)
 		emulated = append(emulated, "--output-schema")
 	}
