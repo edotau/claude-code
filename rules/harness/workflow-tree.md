@@ -23,19 +23,20 @@ CLASSIFY → REVIEW → CODEBASE INTEL → RESEARCH → PLAN → [REFINE: opt-in
 | Scope | Signal / Subtree Scale | Execution Mode & Pipeline |
 | --- | --- | --- |
 | TRIVIAL | Single-line fix, typo, rename | **Direct Root Execution** (inline in current thread); `go vet` + lint |
-| LOW | `<= 5` files/dirs in 1 package | **Direct Root Execution** (inline in current thread); phases 2, 8, targeted test |
-| MEDIUM | `> 5` files/dirs or 2–3 packages | **Parallel Subagent Swarm** (recursive partition depth 1); phases 1–4, 6–10 |
-| HIGH | Cross-module, `4+` packages | **Parallel Subagent Swarm** (recursive partition depth 2); full pipeline |
-| EPIC | Multi-session, architectural | **Parallel Subagent Swarm** (recursive partition depth 2–3); phased across sessions |
+| LOW | `<= 5` files in 1 package, or any one directory | **Direct Root Execution** (inline in current thread); phases 2, 8, targeted test |
+| MEDIUM | 2+ directories holding `> 5` files or 2–3 packages | **Parallel Subagent Swarm**; phases 1–4, 6–10 |
+| HIGH | Cross-module, `4+` packages | **Parallel Subagent Swarm**; full pipeline |
+| EPIC | Multi-session, architectural | **Parallel Subagent Swarm**; phased across sessions |
 
-**The split is computed, not judged:** `claude-code plan partition <path>...` prints `direct` or `swarm` and, for a
-swarm, one task line per partition with disjoint `owns:`. It is `swarm` when the paths span more than one directory
-and hold more than 5 files or more than one package; it makes 3 to 5 partitions, descends at most 3 levels and marks
-`large` above 15 packages (ask the owner first). Add `--run "<task>"` to dispatch one leaf per partition and wait
-for them (`--agent`, `--overlay` as `agents ask`; direct dispatches nothing). This is the one statement of the rule;
-other files point here. Judgment stays with the session: what is cross-module or architectural, where the seams
-are, and whether a split is worth it. Which git tree a tier uses follows Worktrees below: the number of parallel
-leaves decides, not the tier.
+**Two choices, made differently.** The tier (the table's first column) picks which phases run and is judged by the
+session: what is cross-module or architectural, where the seams are, whether a split is worth it. The mode, direct
+or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per partition
+with disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or more
+than one package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found by descending
+at most 3 directory levels. Above 15 packages it prints a `large` line and still runs: ask the owner before
+dispatching that many. Add `--run "<task>"` to dispatch one leaf per partition and wait for them (`--agent`,
+`--overlay` as `agents ask`; direct dispatches nothing). This is the one statement of the rule; other files point
+here. Whether the leaves get git worktrees is a third, separate choice: Worktrees below.
 
 ### Phases
 

@@ -81,5 +81,18 @@
     ],
     "extra": "Rule: report a finding only when both the file line and the code line are cited as file:line. When the file and the code agree, give the verdict SHIP with no findings.",
     "any_file": true
+  },
+  {
+    "id": "comprehension",
+    "title": "Comprehension",
+    "objective": "Read the attached file as someone who has just joined, with no history: report what such a reader cannot follow or would act on wrongly.",
+    "questions": [
+      "Which term, acronym, id or name is used before it is defined, or never defined in the file or the file it points to?",
+      "Which instruction can be read two ways, and what would each reading make the reader do?",
+      "Which pointer (a path, a section name, a command) does not resolve? Open each one you cite.",
+      "Which step assumes knowledge of an earlier decision, session or file that the reader is not given?"
+    ],
+    "extra": "Rule: quote the exact words at file:line for every finding and say what the reader does wrong because of them. Style, tone and length are not findings.",
+    "any_file": true
   }
 ]
