@@ -11,12 +11,12 @@ protects the shared checkout.
 ## Workflow
 
 The pipeline for non-trivial work; dispatch follows `CLAUDE.md` guideline 3, brief and relay rules
-`skills/subagent-workflows/SKILL.md`. Skip phases outside the requested scope, including commits for an edit-only
-task. Phase 0 is the classification under Scope tiers; the Phases table covers Phases 1–10. Phase 3 runs beside
+`skills/subagent-workflows/SKILL.md`. Skip phases outside the requested scope, including commits for an edit-only task.
+Phase 0 is the classification under Scope tiers; the Phases table covers Phases 1–10. Phase 3, when it runs, runs beside
 Phase 4, and its findings join the plan before Phase 4's approval.
 
 ```text
-0 CLASSIFY → 1 REVIEW → 2 INTEL → 3 RESEARCH → 4 PLAN → [5 REFINE: opt-in] → 6 DISPATCH → 7 COLLECT → 8 VERIFY → 9 LAND → 10 COMMIT
+0 CLASSIFY → 1 REVIEW → 2 INTEL → 3 RESEARCH → 4 PLAN → [5 REFINE: when needed] → 6 DISPATCH → 7 COLLECT → 8 VERIFY → 9 LAND → 10 COMMIT
 ```
 
 Terms used below:
@@ -25,11 +25,15 @@ Terms used below:
 - The main session is the session the owner talks to; `main` in backticks is the git branch.
 - A leaf is a dispatched subagent that does one task and dispatches no further; a Claude-type leaf is one whose
   Agent type is `claude`.
-- `Phase W.k` in a plan is wave W, package k. `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
+- `Phase W.k` in a plan is a task id, wave W and package k; it is not a pipeline phase, so plan task `Phase 2.1`
+  has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
   `excluded` is the commit report's list of unrelated staged entries left untouched.
-- The Databricks arm (R20) is the default route of a dispatched leaf: a Databricks profile, rotated. It is chosen
-  per dispatch and is not a session state; a leaf whose brief or overlay names a route uses that route.
-- A carried ask, Pi and the pi runner: `rules/harness/pi-carried.md`. The relay types are the five Agent types that
+- The Databricks arm (R20) is the default route of a dispatched leaf: one of the configured Databricks workspace
+  profiles, a different one per dispatch in turn. It is chosen per dispatch and is not a session state; a leaf whose
+  brief or overlay names a route uses that route.
+- A carried ask runs another agent's CLI through `claude-code agents ask --carry` and passes its output back
+  unchanged. Pi is an agent CLI the harness runs on Databricks; the pi runner is Pi running another agent's task.
+  Both: `rules/harness/pi-carried.md`. The relay types are the five Agent types that
   forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
 - A lane is the linked git worktree one parallel subagent writes in. The collector is the worktree that gathers the
   lanes and is the one landed. LAST-MILE is this file's section on the steps before a commit.
@@ -41,20 +45,21 @@ Terms used below:
 | TRIVIAL | Single-line fix, typo, rename | direct (inline in the current thread); `go vet` + lint only, then Phase 10 when a commit is authorized |
 | LOW | `<= 5` files in 1 package, or any one directory | direct (inline in the current thread); phases 2 and 8 on the working-tree diff, a targeted test in place of Phase 9, then Phase 10 when a commit is authorized |
 | MEDIUM | 2+ directories that together hold `> 5` files, or that span 2–3 packages | swarm; phases 1–4, 6–10 |
-| HIGH | Cross-module, `4+` packages | swarm; phases 1–4, 6–10, and 5 when opted in |
+| HIGH | Cross-module, `4+` packages | swarm; phases 1–4, 6–10, and 5 when a brief would not stand alone |
 | EPIC | Multi-session, architectural | swarm; HIGH's phases, one plan wave per session |
 
 **Three choices, made differently.** The tier (the table's first column) picks which phases run. Its counts (files,
 directories, packages) are the ones `plan partition` reports; the words (cross-module, architectural, multi-session) are
-the session's judgment and can raise a tier, as can a split the session decides is worth it. The mode, direct or swarm,
-is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per partition with
-disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or more than one
-package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found by descending at most 3
-directory levels. Above 15 packages it prints a `large` line and still runs: ask the owner before dispatching that many.
-Add `--run "<task>"` to dispatch one leaf per partition and wait for them (`--agent`, `--overlay` as `agents ask`;
-direct dispatches nothing). This is the one statement of the rule; other files point here. Whether the leaves get git
-worktrees is a third, separate choice: a swarm does not by itself mean lanes. Worktrees below decides it from
-`WORKTREE_MODE` and from how many subagents write in parallel.
+the session's judgment and can raise a tier, as can the session's choice to dispatch a partition on its own. The mode,
+direct or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, one task line per
+partition with disjoint `owns:`. It is `swarm` when the paths span more than one directory and hold more than 5 files or
+more than one package; otherwise `direct`. The command picks the partitions itself: 3 to 5 of them, found by descending
+at most 3 directory levels. Above 15 packages it prints a `large` line and still runs: ask the owner before dispatching
+that many. Add `--run "<task>"` to dispatch one leaf per partition and wait for them (`--agent` and `--overlay` work as
+on `agents ask`: `skills/subagent-workflows/references/agent-verbs.md`; direct dispatches nothing). This is the one
+statement of the rule; other files point here. Whether the leaves get git worktrees is a third, separate choice: a swarm
+does not by itself mean lanes. Worktrees below decides it from `WORKTREE_MODE` and from how many subagents write in
+parallel.
 
 ### Phases
 
@@ -65,7 +70,7 @@ worktrees is a third, separate choice: a swarm does not by itself mean lanes. Wo
 | 3. Research (only when the change adds a new utility, dependency or abstraction) | `gh search`, `skills/web-explorer/SKILL.md`, or a carried `gemini` ask | Prior art + library refs | ≥1 reference, or "nothing found" |
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
-| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology | Completed sub-tasks | Each leaf has handed back |
+| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology, after the `WORKTREE_MODE` ask in Worktrees below | Completed sub-tasks | Each leaf has handed back |
 | 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
 | 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on collector | Simplified, review-clean diff | No CRITICAL or HIGH, every MEDIUM fixed, at most 4 LOW open |
 | 9. Test & Land | `claude-code worktree land <collector>`, then `worktree clean`; with no worktree, the scoped test gate runs on the live checkout | Tested, landed diff, uncommitted | Final test gate green |
@@ -74,7 +79,7 @@ worktrees is a third, separate choice: a swarm does not by itself mean lanes. Wo
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
   `claude-code codex review [--adversarial] --base <branch>`, around Phase 8.
-- **2 Intel:** a `direct` scope (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` scope gets one
+- **2 Intel:** a `direct` mode (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` mode gets one
   `Explore` leaf per partition, at most 5. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
   Each leaf returns a bottom-up contract (`interface`, `invariants`, `side_effects`, `key_files`) so parent planning
   never re-reads raw leaf files.
@@ -88,7 +93,8 @@ worktrees is a third, separate choice: a swarm does not by itself mean lanes. Wo
 - **5 Refine**: one brief per sub-task with the fields in `skills/subagent-workflows/references/prompts.md` →
   Handoff contract details.
 - **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's
-  `Phase W.k` waves run with `claude-code agents ask --waves <plan>` (never commits;
+  `Phase W.k` waves run with `claude-code agents ask --waves <plan>` (the verb makes no commit of its own; lane commits
+  follow Worktrees below;
   `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Collect and 9 Land**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
   Stop any leaf still running on merged work; a leaf at its turn limit reports partial work without committing.
@@ -124,8 +130,9 @@ checkout is the only tree and there is no worktree, including in `lanes` mode. C
   fails; no per-lane review or tests). Next, run `Skill(simplify)` and the review loop (`rules/standards/quality.md` →
   Completion) on the collector. Only at the final step (`worktree land <collector>`) does the test gate run once before
   applying the net diff uncommitted to the live checkout (`rules/standards/testing-guidelines.md` → Several worktrees:
-  collapse, then test once). After the diff is in `HEAD`, run `worktree clean <name>`; no finished worktree outlives its
-  task. With `n = 1` there is nothing to collapse and Phase 7 does not run.
+  collapse, then test once). Once the Phase 10 commit has put the diff in `HEAD` (landing alone leaves it uncommitted),
+  run `worktree clean <name>`; no finished worktree outlives its task. With `n = 1` there is nothing to collapse and
+  Phase 7 does not run.
 
 ## LAST-MILE
 
