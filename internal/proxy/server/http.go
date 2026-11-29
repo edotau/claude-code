@@ -30,7 +30,7 @@ var relayBufs = sync.Pool{New: func() any { return new([relayChunk]byte) }}
 
 func relay(w http.ResponseWriter, resp *http.Response) {
 	if refusedRedirect(w, resp) {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return
 	}
 	relayBody(w, resp)
