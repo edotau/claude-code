@@ -36,7 +36,9 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 - `agents ask --loop "<goal>"` (top level only) plans rounds on `--loop-planner` (claude), runs them on the
   `--batch` pool, retries a failed part once on claude (not a typed model or `"fallback":"none"`), keeps state in
   `state/harness/ask/loops/<id>.json`; resume with `--loop-resume <id>`.
-- Reviews: `/code-review` or `claude-code codex review [--adversarial] [--base <b>]`.
+- Reviews: diffs go through `claude-code review loop` (ledgered, other family); `/code-review` is the in-session
+  fresh-context pass; `claude-code <agent> review [--adversarial] [--base <b>]` is the unledgered primitive the loop
+  calls.
 - Cloud execution needs outermost overlay `{"cloud":true}` and the vendor login: `claude-code claude review
   [--base b|--pr]` runs ultrareview; `claude-code codex cloud exec "<q>" --env <id>` submits. Cloud
   status/list/diff/apply need no opt-in. Vendor passthrough refuses ultrareview/cloud exec; use the harness lane.

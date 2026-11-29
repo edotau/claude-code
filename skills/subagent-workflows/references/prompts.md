@@ -88,8 +88,8 @@ Return: the typed return (Handoff contract details), `subtree_index` entries per
 
 ```markdown
 Specification: <requirements and acceptance criteria>.
-Run as `claude-code <agent> review --round new --context <files>` (it attaches context files and settled findings;
-never attach the implementer's report).
+Run as `claude-code review loop --base <rev>` (ledgered; it picks the other-family reviewer and carries the settled
+list; never attach the implementer's report).
 Scope: <base..head or changed files>. Find: missing or misread requirements; unrequested behavior or scope;
 unsupported completion or test claims. No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES
 with file:line findings.
@@ -110,8 +110,8 @@ Return also: the simplify report (Applied file:line + assumption · Flagged · B
 ```markdown
 Apply ~/.claude/skills/evaluate-code/SKILL.md's Lenses and Verdicts (performance lens on any hot path).
 Objective: review <summary>. Scope: base <rev>, head <rev>, files <list>.
-Run as `claude-code <agent> review --round new --context <files>` (it attaches context files and settled findings;
-never attach the implementer's or simplify report).
+Run as `claude-code review loop --base <rev>` (ledgered; it picks the other-family reviewer and carries the settled
+list; never attach the implementer's or simplify report).
 Only issues this change introduced (complexity is the simplify lane). Return SHIP | FIX REQUIRED | BLOCK first, then
 CRITICAL / HIGH / MEDIUM / LOW findings with file:line and a fix.
 ```

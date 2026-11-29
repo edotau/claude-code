@@ -69,6 +69,8 @@ Verbs, flags and enforcement: `references/detectors.md`.
 
 ## Review a diff
 
+The lane gate for a diff is `claude-code review loop`; the steps below are the reviewer's own procedure.
+
 The built-in `/code-review` quality reviewer loads this skill. Act as a fresh-context reviewer: read only the
 diff, the spec, the context files (`--context`) and the settled list (never the author's implementation report).
 

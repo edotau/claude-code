@@ -74,8 +74,8 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
-  agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
-  `claude-code codex review [--adversarial] --base <branch>`, around Phase 7.
+  agent choice `skills/subagent-workflows/references/cost-routing.md`. On a finished diff the review is
+  `claude-code review loop --base <branch>` (Phase 7).
 - **2 Intel:** a `direct` mode (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` mode gets one
   `Explore` leaf per partition, at most 5. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
   Each leaf's bottom-up contract is the typed return's `subtree_index`

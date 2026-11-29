@@ -56,7 +56,7 @@ unblocked row in one message.
 | A: fix flag parse | `/r/internal/cli/args.go` | none | claude |
 | B: fix flag help | `/r/internal/cli/args.go` | A (lane 2 of 2) | claude (lane of A) |
 | C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
-| D: head test + fixes | landed packages | lanes A–C landed | main session (repair leaf for tests) |
+| D: `claude-code review loop`, head test + fixes | landed packages | lanes A–C landed | main session (repair leaf for tests) |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
   same package, behavior unchanged) so they run in parallel; if not worth it, show that file's queue and length.

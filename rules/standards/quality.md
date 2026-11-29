@@ -84,7 +84,7 @@ Live-first and test contracts: `testing-guidelines.md`.
 
 ## Completion
 
-Require review (`/code-review`), green scoped checks, manual checks for user-facing changes, current docs/links and
+Require review (`claude-code review loop` on the diff; `/code-review` only as the in-session fresh-context pass), green scoped checks, manual checks for user-facing changes, current docs/links and
 R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
 at once (R25); only owner judgments (R25, R27) wait.
 
