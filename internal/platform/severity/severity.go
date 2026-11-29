@@ -1,0 +1,99 @@
+// Package severity is the one bug-severity vocabulary for reviews, lint, workflows and briefs.
+package severity
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Level is a bug severity; a higher value is more severe and the zero value is unknown.
+type Level int
+
+const (
+	Unknown Level = iota
+	Low
+	Medium
+	High
+	Critical
+)
+
+var names = [...]string{Unknown: "UNKNOWN", Low: "LOW", Medium: "MEDIUM", High: "HIGH", Critical: "CRITICAL"}
+
+// aliases maps every accepted lower-case spelling to its level; output is always the upper-case name.
+var aliases = map[string]Level{
+	"low": Low, "nit": Low, "info": Low,
+	"medium": Medium, "p2": Medium, "warn": Medium, "warning": Medium,
+	"high": High, "p1": High, "important": High,
+	"critical": Critical, "p0": Critical,
+}
+
+// Levels lists the known levels from most to least severe, for schema enums and ordering.
+func Levels() []Level { return []Level{Critical, High, Medium, Low} }
+
+// Names lists the upper-case level names from most to least severe.
+func Names() []string {
+	out := make([]string, 0, 4)
+	for _, l := range Levels() {
+		out = append(out, l.String())
+	}
+	return out
+}
+
+func (l Level) String() string {
+	if l < Unknown || l > Critical {
+		return names[Unknown]
+	}
+	return names[l]
+}
+
+// Parse reads a level or alias, case-insensitively; pre_existing and other tags are not levels.
+func Parse(s string) (Level, bool) {
+	l, ok := aliases[strings.ToLower(strings.TrimSpace(s))]
+	return l, ok
+}
+
+// Bar is the least severe level a fixer must still fix.
+type Bar Level
+
+// DefaultBar is the land bar: every finding at every severity, LOW included (owner, 2026-11-29).
+const DefaultBar = Bar(Low)
+
+// ParseBar reads CRITICAL, HIGH+, MEDIUM+ or all; empty means DefaultBar.
+func ParseBar(s string) (Bar, error) {
+	t := strings.TrimSpace(s)
+	switch strings.ToLower(t) {
+	case "", "all", "low+":
+		return DefaultBar, nil
+	case "critical":
+		return Bar(Critical), nil
+	}
+	if base, ok := strings.CutSuffix(t, "+"); ok {
+		if l, known := Parse(base); known && l != Critical {
+			return Bar(l), nil
+		}
+	}
+	return DefaultBar, fmt.Errorf("unknown fix bar %q (want CRITICAL, HIGH+, MEDIUM+ or all)", s)
+}
+
+func (b Bar) String() string {
+	switch Level(b) {
+	case Critical:
+		return "CRITICAL"
+	case Low, Unknown:
+		return "all"
+	}
+	return Level(b).String() + "+"
+}
+
+// Serious reports whether a finding at level l must be fixed under bar b; an unknown level always is.
+func (b Bar) Serious(l Level) bool { return l == Unknown || l >= Level(max(b, DefaultBar)) }
+
+// Owes reports whether counts hold any open finding the bar requires fixed.
+func (b Bar) Owes(counts map[Level]int) bool {
+	for l, n := range counts {
+		if n > 0 && b.Serious(l) {
+			return true
+		}
+	}
+	return false
+}
