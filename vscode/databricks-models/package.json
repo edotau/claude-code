@@ -26,12 +26,6 @@
         "category": "Databricks Models"
       },
       {
-        "command": "databricksModels.switchProfile",
-        "title": "Switch Databricks Profile",
-        "icon": "$(cloud)",
-        "category": "Databricks Models"
-      },
-      {
         "command": "databricksModels.showModels",
         "title": "Show Databricks Models",
         "icon": "$(list-flat)",

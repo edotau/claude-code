@@ -299,9 +299,13 @@ class ProxyTokens {
 
 // ---- provider ----
 
-const PROFILE_KEY = 'databricksModels.profile';
-const REFRESH_LABEL = 'Refresh';
-const SHOW_LABEL = 'Show all models';
+const ENABLED_KEY = 'databricksModels.enabledProfiles'; // globalState: the profile names whose models the picker lists
+const GATEWAY_SUFFIX = /\(AI Gateway\)\s*$/i;
+
+/** AI Gateway entries are not served through the profile proxy; the harness listing should not emit them. */
+const isGateway = (m) => GATEWAY_SUFFIX.test(String(m.name || '')) || m.gateway === true || m.aiGateway === true;
+/** The picker/route id of a model: unique across profiles even when two profiles serve the same model id. */
+const modelKey = (profile, id) => `${profile}/${id}`;
 
 class ChatProvider {
   /** deps: run(argv) -> stdout of the claude-code binary, fetch, log(line), state (globalState-like get/update). */
@@ -311,7 +315,7 @@ class ChatProvider {
     this.log = log;
     this.state = state;
     this.tokens = new ProxyTokens(run, log);
-    this.listing = undefined; // session cache of the harness list: Promise<{profiles, models: Map<vscodeId, {...}>}>
+    this.listing = undefined; // session cache of the harness list: Promise<{profiles, models: Map<profile/id, {...}>}>
     this.changed = new vscode.EventEmitter();
     this.onDidChangeLanguageModelChatInformation = this.changed.event;
   }
@@ -326,7 +330,9 @@ class ChatProvider {
     const raw = JSON.parse(await this.run(['configure', 'vscode', '--models'])).profiles || [];
     const models = new Map();
     for (const p of raw) {
-      for (const m of p.models || []) models.set(`${p.profile}:${m.id}`, { ...m, profile: p.profile, base: p.base });
+      for (const m of p.models || []) {
+        if (!isGateway(m)) models.set(modelKey(p.profile, m.id), { ...m, profile: p.profile, base: p.base });
+      }
     }
     this.log(`models: ${models.size} across ${raw.length} profile(s)`);
     return { profiles: raw.map((p) => p.profile), models };
@@ -343,42 +349,31 @@ class ChatProvider {
     }
   }
 
-  activeOf(profiles) {
-    const stored = this.state && this.state.get(PROFILE_KEY);
-    if (stored && !profiles.includes(stored)) this.log(`stored profile ${stored} is gone; using ${profiles[0]}`);
-    return profiles.includes(stored) ? stored : profiles[0];
+  /**
+   * The enabled profiles in listing order: the stored choice minus vanished profiles,
+   * every profile when none is stored.
+   */
+  enabledOf(profiles) {
+    const stored = this.state && this.state.get(ENABLED_KEY);
+    if (!Array.isArray(stored)) return [...profiles];
+    return profiles.filter((p) => stored.includes(p));
   }
 
-  /** The active profile and every profile the harness returned. */
+  /** The enabled profiles and every profile the harness returned. */
   async summary() {
     const { profiles } = await this.ensure();
-    return { active: this.activeOf(profiles), profiles };
+    return { enabled: this.enabledOf(profiles), profiles };
   }
 
-  async setProfile(profile) {
-    if (this.state) await this.state.update(PROFILE_KEY, profile);
+  /** Turns one profile on or off; unknown profiles are ignored. Persists and asks VS Code to list again. */
+  async setEnabled(profile, on) {
+    const { profiles } = await this.ensure();
+    if (!profiles.includes(profile)) return;
+    const next = new Set(this.enabledOf(profiles));
+    if (on) next.add(profile);
+    else next.delete(profile);
+    if (this.state) await this.state.update(ENABLED_KEY, profiles.filter((p) => next.has(p)));
     this.changed.fire();
-  }
-
-  /** Quick pick over the harness's profiles plus Refresh; a profile applies at once, Refresh keeps the current one. */
-  async switchProfile() {
-    let summary;
-    try {
-      summary = await this.summary();
-    } catch (err) {
-      this.log(`model list failed: ${err.message}`);
-      return;
-    }
-    const items = [
-      ...summary.profiles.map((label) => ({ label, description: label === summary.active ? 'current' : '', picked: label === summary.active })),
-      { label: REFRESH_LABEL, description: 'refetch the model list' },
-      { label: SHOW_LABEL, description: 'open the models tab with a profile toggle' },
-    ];
-    const choice = await vscode.window.showQuickPick(items, { placeHolder: `Databricks profile (current: ${summary.active})` });
-    if (!choice) return;
-    if (choice.label === REFRESH_LABEL) return this.refresh();
-    if (choice.label === SHOW_LABEL) return vscode.commands.executeCommand('databricksModels.showModels');
-    if (choice.label !== summary.active) await this.setProfile(choice.label);
   }
 
   async provideLanguageModelChatInformation() {
@@ -389,13 +384,13 @@ class ChatProvider {
       this.log(`model list failed: ${err.message}`);
       return [];
     }
-    const active = this.activeOf(listing.profiles);
+    const enabled = new Set(this.enabledOf(listing.profiles));
     return [...listing.models]
-      .filter(([, m]) => m.profile === active)
+      .filter(([, m]) => enabled.has(m.profile))
       .map(([id, m]) => ({
         id,
-        name: m.name || m.id,
-        family: m.id,
+        name: `${m.name || m.id} (${m.profile})`,
+        family: id,
         version: '1.0.0',
         detail: `Databricks ${m.profile}`,
         // the window holds input and the reserved output, so the picker's input limit leaves room for the reply
@@ -447,7 +442,7 @@ class ChatProvider {
   }
 
   async provideLanguageModelChatResponse(model, messages, options, progress, token) {
-    const m = (await this.ensure()).models.get(model.id); // any profile's model, not only the listed ones
+    const m = (await this.ensure()).models.get(model.id); // any profile's model, enabled or not
     if (!m) throw new Error(`unknown model ${model.id}: refresh the model list`);
     const wire = WIRES[m.wire];
     if (!wire) throw new Error(`model ${model.id} has an unsupported wire: ${m.wire}`);
@@ -467,4 +462,4 @@ class ChatProvider {
   }
 }
 
-module.exports = { VENDOR, WIRES, ChatProvider, ProxyTokens, sseEvents };
+module.exports = { VENDOR, WIRES, ENABLED_KEY, modelKey, ChatProvider, ProxyTokens, sseEvents };

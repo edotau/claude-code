@@ -3,9 +3,16 @@
 Lists the harness's Databricks models in VS Code's chat model picker (Copilot Chat Ask and Agent mode), also in the
 Agents window. Requests go through the harness's loopback proxy; the model list comes from
 `claude-code configure vscode --models`, and each model uses its own wire (OpenAI chat/completions, Anthropic
-Messages or the OpenAI Responses API). A status-bar item switches the profile and refreshes the list.
-`Databricks Models: Show Databricks Models` opens one editor tab listing the served models, with a profile toggle on
-top (it also sets the chat picker's profile).
+Messages or the OpenAI Responses API).
+
+`Databricks Models: Show Databricks Models` opens one editor tab: a checkbox per profile on top (built from the
+profiles the harness lists), then one collapsible section per enabled profile with its models (name, wire, context
+window, tool calling and vision badges). The status-bar item reads "Databricks: N profiles" and opens that tab.
+
+The chat picker lists the models of every enabled profile at once. Each entry is named `<model> (<profile>)`, has the
+id `<profile>/<model id>` and sends its requests to its own profile's proxy base. The enabled profiles are kept in
+VS Code's global state under `databricksModels.enabledProfiles` (default: every listed profile). Models whose name ends
+with "(AI Gateway)" or that carry a gateway flag are skipped.
 
 `claude-code configure vscode` links this extension into VS Code. VS Code needs a full quit (not a window reload) to
 pick up a new build.

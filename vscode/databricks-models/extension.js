@@ -1,5 +1,5 @@
 'use strict';
-// Registers the Databricks chat model provider, its status-bar profile switch and the refresh command.
+// Registers the Databricks chat model provider, its status-bar profile summary and the refresh command.
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -35,11 +35,11 @@ function activate(context) {
   const binary = harnessBinary();
   const provider = new ChatProvider({ run: (argv) => runBinary(binary, argv), log: (line) => out.appendLine(line), state: context.globalState });
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  item.command = 'databricksModels.switchProfile';
-  item.tooltip = 'Switch the Databricks profile whose models the chat picker lists';
+  item.command = 'databricksModels.showModels';
+  item.tooltip = 'Open the Databricks models page: toggle profiles and see their models';
   const showProfile = async () => {
-    const { active, profiles } = await provider.summary().catch(() => ({ profiles: [] }));
-    item.text = `$(cloud) Databricks: ${active}`;
+    const { enabled, profiles } = await provider.summary().catch(() => ({ enabled: [], profiles: [] }));
+    item.text = `$(cloud) Databricks: ${enabled.length} profile${enabled.length === 1 ? '' : 's'}`;
     if (profiles.length) item.show();
     else item.hide();
   };
@@ -50,7 +50,6 @@ function activate(context) {
     item,
     vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
     vscode.commands.registerCommand('databricksModels.refresh', () => provider.refresh()),
-    vscode.commands.registerCommand('databricksModels.switchProfile', () => provider.switchProfile()),
     vscode.commands.registerCommand('databricksModels.showModels', () => showModelsPanel(provider, (line) => out.appendLine(line))),
   );
 }

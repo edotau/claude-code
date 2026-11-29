@@ -51,7 +51,7 @@ const HISTORY = [
 
 async function chat(provider, modelName, messages, options) {
   const parts = [];
-  await provider.provideLanguageModelChatResponse({ id: `dev:${modelName}` }, messages, options || {}, { report: (p) => parts.push(p) }, { isCancellationRequested: false });
+  await provider.provideLanguageModelChatResponse({ id: modelName.includes('/') ? modelName : `dev/${modelName}` }, messages, options || {}, { report: (p) => parts.push(p) }, { isCancellationRequested: false });
   return parts;
 }
 const textOfParts = (parts) => parts.filter((p) => p.value).map((p) => p.value).join('');
@@ -65,7 +65,7 @@ test('models come from `configure vscode --models` and carry its limits', async 
   const infos = await provider.provideLanguageModelChatInformation();
   await provider.provideLanguageModelChatInformation();
   assert.deepEqual(runs, ['configure vscode --models'], 'listed once per session');
-  assert.deepEqual(infos.map((i) => i.id), ['dev:m-openai', 'dev:m-claude', 'dev:m-resp']);
+  assert.deepEqual(infos.map((i) => i.id), ['dev/m-openai', 'dev/m-claude', 'dev/m-resp']);
   assert.equal(infos[0].maxInputTokens, 200000 - 32000); // the window minus the reserved output
   assert.equal(infos[0].capabilities.toolCalling, true);
 });
@@ -182,49 +182,64 @@ test('a second 401 after the refresh surfaces the proxy error and logs no token'
   assert.ok(logs.length > 0 && !logs.join('\n').includes('cct_'), 'log holds byte counts only');
 });
 
-const ids = async (provider) => (await provider.provideLanguageModelChatInformation()).map((i) => i.id);
-const pick = (label) => { vscode.window.showQuickPick = async (items) => { pick.items = items; return items.find((i) => i.label === label); }; };
+const infosOf = (provider) => provider.provideLanguageModelChatInformation();
+const SAME = { profiles: ['dev', 'qa'].map((p) => ({ profile: p, base: `http://127.0.0.1:1/p/${p}`, models: [model('shared', 'openai', '/openai/chat/completions')] })) };
 
-test('only the active profile is listed; the first is the default', async () => {
+test('every profile is enabled by default and listed at once, with unique profile-carrying ids', async () => {
   const { provider } = setup([], { listing: THREE, state: fakeState() });
-  assert.deepEqual(await ids(provider), ['dev:m-dev']);
+  const infos = await infosOf(provider);
+  assert.deepEqual(infos.map((i) => i.id), ['dev/m-dev', 'qa/m-qa', 'prod/m-prod']);
+  assert.ok(infos.every((i) => i.name.endsWith(`(${i.id.split('/')[0]})`) && i.detail.includes(i.id.split('/')[0])));
 });
 
-test('choosing a profile relists it and fires the change event once; the pick marks the current one', async () => {
-  const { provider } = setup([], { listing: THREE, state: fakeState() });
+test('the same model id in two profiles stays distinct and each request goes to its own base', async () => {
+  const { provider, fetches, runs } = setup([sse(delta({ content: 'a' }, 'stop')), sse(delta({ content: 'b' }, 'stop'))], { listing: SAME, state: fakeState() });
+  assert.deepEqual((await infosOf(provider)).map((i) => i.id), ['dev/shared', 'qa/shared']);
+  await chat(provider, 'dev/shared', [user('x')]);
+  await chat(provider, 'qa/shared', [user('x')]);
+  assert.deepEqual(fetches.map((f) => f.url), ['http://127.0.0.1:1/p/dev/openai/chat/completions', 'http://127.0.0.1:1/p/qa/openai/chat/completions']);
+  assert.deepEqual(fetches.map((f) => f.body.model), ['shared', 'shared'], 'the wire carries the plain model id');
+  assert.deepEqual(runs.filter((r) => r.startsWith('resolve')).map((r) => r.split(' ')[4]), ['dev', 'qa'], 'a token per profile');
+});
+
+test('only enabled profiles are listed; the choice persists, survives a restart and ignores vanished profiles', async () => {
+  const state = fakeState();
+  const first = setup([], { listing: THREE, state }).provider;
   let fired = 0;
-  provider.onDidChangeLanguageModelChatInformation(() => fired++);
-  pick('qa');
-  await provider.switchProfile();
-  assert.deepEqual(pick.items.map((i) => i.label), ['dev', 'qa', 'prod', 'Refresh', 'Show all models']);
-  assert.equal(pick.items[0].description, 'current');
-  assert.equal(fired, 1);
-  assert.deepEqual(await ids(provider), ['qa:m-qa']);
+  first.onDidChangeLanguageModelChatInformation(() => fired++);
+  await first.setEnabled('qa', false);
+  await first.setEnabled('nope', true);
+  assert.equal(fired, 1, 'an unknown profile changes nothing');
+  assert.deepEqual(state.store.get('databricksModels.enabledProfiles'), ['dev', 'prod']);
+  assert.deepEqual((await infosOf(first)).map((i) => i.id), ['dev/m-dev', 'prod/m-prod']);
+  state.store.set('databricksModels.enabledProfiles', ['prod', 'gone']);
+  assert.deepEqual((await infosOf(setup([], { listing: THREE, state }).provider)).map((i) => i.id), ['prod/m-prod']);
+  await first.setEnabled('qa', true);
+  assert.deepEqual(state.store.get('databricksModels.enabledProfiles'), ['qa', 'prod'], 'listing order, from the stored choice');
 });
 
-test('Refresh refetches the list and keeps the profile', async () => {
-  const { provider, runs } = setup([], { listing: THREE, state: fakeState(new Map([['databricksModels.profile', 'prod']])) });
-  await ids(provider);
-  pick('Refresh');
-  await provider.switchProfile();
-  assert.deepEqual(await ids(provider), ['prod:m-prod']);
+test('Refresh refetches the list and keeps the enabled profiles', async () => {
+  const { provider, runs } = setup([], { listing: THREE, state: fakeState(new Map([['databricksModels.enabledProfiles', ['prod']]])) });
+  await infosOf(provider);
+  provider.refresh();
+  assert.deepEqual((await infosOf(provider)).map((i) => i.id), ['prod/m-prod']);
   assert.equal(runs.filter((r) => r.startsWith('configure')).length, 2);
 });
 
-test('the choice survives a restart; a vanished stored profile falls back to the first and logs it', async () => {
-  const state = fakeState();
-  pick('prod');
-  await setup([], { listing: THREE, state }).provider.switchProfile();
-  assert.deepEqual(await ids(setup([], { listing: THREE, state }).provider), ['prod:m-prod']);
-  state.store.set('databricksModels.profile', 'gone');
-  const { provider, logs } = setup([], { listing: THREE, state });
-  assert.deepEqual(await ids(provider), ['dev:m-dev']);
-  assert.ok(logs.some((l) => l.includes('gone')));
+test('AI Gateway models are dropped by name suffix or flag', async () => {
+  const listing = { profiles: [{ profile: 'dev', base: BASE, models: [
+    model('keep', 'openai', '/x'),
+    model('g1', 'openai', '/x', { name: 'Some Model (AI Gateway)' }),
+    model('g2', 'openai', '/x', { gateway: true }),
+    model('g3', 'openai', '/x', { aiGateway: true }),
+  ] }] };
+  const { provider } = setup([], { listing, state: fakeState() });
+  assert.deepEqual((await infosOf(provider)).map((i) => i.id), ['dev/keep']);
 });
 
-test('a model of a non-active profile is still served on its own route, even before any listing', async () => {
-  const { provider, fetches } = setup([sse(delta({ content: 'ok' }, 'stop'))], { listing: THREE, state: fakeState() });
-  await provider.provideLanguageModelChatResponse({ id: 'prod:m-prod' }, [user('x')], {}, { report() {} }, { isCancellationRequested: false });
+test('a model of a disabled profile is still served on its own route, even before any listing', async () => {
+  const { provider, fetches } = setup([sse(delta({ content: 'ok' }, 'stop'))], { listing: THREE, state: fakeState(new Map([['databricksModels.enabledProfiles', ['dev']]])) });
+  await provider.provideLanguageModelChatResponse({ id: 'prod/m-prod' }, [user('x')], {}, { report() {} }, { isCancellationRequested: false });
   assert.equal(fetches[0].url, 'http://127.0.0.1:1/p/prod/openai/chat/completions');
 });
 
@@ -235,8 +250,8 @@ test('models tab data groups every profile, sorted, with no base URL or path', a
     ['dev:b', { id: 'b', profile: 'dev', wire: 'anthropic', vision: true }],
     ['dev:a', { id: 'a', profile: 'dev', wire: 'openai', toolCalling: false }],
   ]) };
-  const d = panelData(listing, 'qa');
-  assert.equal(d.active, 'qa');
+  const d = panelData(listing, ['qa']);
+  assert.deepEqual(d.enabled, ['qa']);
   assert.deepEqual(d.byProfile.dev.map((m) => m.id), ['a', 'b']);
   assert.equal(d.byProfile.dev[0].toolCalling, false);
   assert.equal(d.byProfile.dev[1].vision, true);
