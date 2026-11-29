@@ -487,8 +487,10 @@ func cleanBusyReason(dest, knownGitDir string, in func(string) ([]Proc, error)) 
 	gitDir = knownGitDir
 	if gitDir == "" {
 		var err error
-		if gitDir, _, err = gitDirsOf(ctx, dest); err != nil {
-			return "", "lock check failed: " + err.Error()
+		if gitDir, err = gitDirFromPath(dest); err != nil { // the .git entry answers, as in List; git answers the rest
+			if gitDir, _, err = gitDirsOf(ctx, dest); err != nil {
+				return "", "lock check failed: " + err.Error()
+			}
 		}
 	}
 	if reason := lockReason(isLockedAt(gitDir)); reason != "" {

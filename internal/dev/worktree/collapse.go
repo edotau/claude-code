@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -249,13 +250,19 @@ func collapseReady(ctx context.Context, dir string) error {
 	if len(out) > 0 {
 		return fmt.Errorf("has uncommitted changes: %s", strings.Join(strings.Fields(string(out)), " "))
 	}
-	for _, p := range []string{"CHERRY_PICK_HEAD", "MERGE_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"} {
-		gp, err := gitCmd(ctx, "-C", dir, "rev-parse", "--path-format=absolute", "--git-path", p).Output()
-		if err != nil {
-			return fmt.Errorf("git rev-parse --git-path %s: %w", p, err)
-		}
-		if _, err := os.Stat(strings.TrimSpace(string(gp))); err == nil {
-			return fmt.Errorf("has an operation in progress (%s)", p)
+	markers := []string{"CHERRY_PICK_HEAD", "MERGE_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"}
+	args := []string{"-C", dir, "rev-parse", "--path-format=absolute"}
+	for _, p := range markers {
+		args = append(args, "--git-path", p)
+	}
+	out, err = gitCmd(ctx, args...).Output() // one git process answers all five paths, one per line
+	paths := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if err != nil || len(paths) != len(markers) {
+		return fmt.Errorf("git rev-parse --git-path: %w", cmp.Or(err, errors.New("unexpected output")))
+	}
+	for i, gp := range paths {
+		if _, err := os.Stat(gp); err == nil {
+			return fmt.Errorf("has an operation in progress (%s)", markers[i])
 		}
 	}
 	return nil
