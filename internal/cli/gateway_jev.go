@@ -36,7 +36,7 @@ func jevFlags() (*flag.FlagSet, *jevOpts) {
 			"claude-code gateway jev --iterate [--rounds N] [MODEL [TEACHERS]] [--...]",
 		About: "Operate the Open-Jev classifier: its training job and the server's state. No flag = --status.\n" +
 			"The job's files live in <out>/job; --trainer and --out are remembered after first use.\n" +
-			"Options after -- go to the trainer (iterate.sh with --iterate) and are kept across restarts of that job.",
+			"Options after -- go to the trainer and are kept across restarts of that job; with --iterate, to iterate.sh once.",
 	})
 	o := &jevOpts{}
 	fs.BoolVar(&o.status, "status", false, "Jev server up/down, the job's state, passes, labels, options, latest log lines")
