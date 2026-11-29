@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
@@ -331,10 +332,8 @@ func ReadOwnBrief(path, session string) (string, bool) {
 	if !briefOfSession(filepath.Base(path), session) {
 		return "", false
 	}
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() { // a FIFO would block the open below
-		return "", false
-	}
-	file, err := paths.OpenNoFollow(path, os.O_RDONLY, 0) // a symlink swapped in after the Lstat is refused by the open
+	// O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO from blocking; the Stat below rejects either non-file.
+	file, err := paths.OpenNoFollow(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", false
 	}
