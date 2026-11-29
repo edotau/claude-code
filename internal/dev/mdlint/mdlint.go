@@ -175,9 +175,14 @@ func leadingSpace(s string) string { return s[:len(s)-len(strings.TrimLeft(s, " 
 // atoms splits on spaces outside backtick spans and link text/targets.
 func atoms(s string) []string {
 	var out []string
-	start, tick, depth := 0, false, 0
+	start, tick, depth, prev := 0, false, 0, ' '
 	for i, r := range s {
+		if r == '(' && prev != ']' && depth == 0 { // only a link target stays whole; prose parentheses may wrap
+			prev = r
+			continue
+		}
 		tick, depth = track(r, tick, depth)
+		prev = r
 		if r == ' ' && !tick && depth == 0 {
 			if i > start {
 				out = append(out, s[start:i])
