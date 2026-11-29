@@ -265,8 +265,11 @@ func cancel(rec *Record) (bool, error) {
 // finishCancel ends a signalled job as cancelled; an end the job wrote after the signal counts unless it is ok.
 func finishCancel(rec *Record) (bool, error) {
 	applied, err := failIfRunning(rec, "cancelled by claude-code agents cancel", false)
-	if err != nil || !applied {
-		return err == nil && rec.Status != "ok", err
+	if err != nil {
+		return false, err
+	}
+	if !applied && rec.Status == "ok" {
+		return false, nil
 	}
 	if err := failHeldContract(rec.ID); err != nil { // the killed process cannot settle it: no holder stays working
 		return false, err
@@ -577,8 +580,8 @@ func CancelJob(ctx context.Context, name, cwd, ref string) (CancelResult, error)
 	if err != nil {
 		return CancelResult{}, err
 	}
-	if rec.Status != "running" {
-		return CancelResult{Record: rec, AlreadyFinished: true}, nil
+	if rec.Status != "running" { // nothing to stop: an error, so `cancel && …` never reads it as a cancel
+		return CancelResult{}, fmt.Errorf("job %s already finished: %s", rec.ID, rec.Status)
 	}
 	if !rec.Alive() {
 		return CancelResult{}, fmt.Errorf("job %s is not running", rec.ID)
