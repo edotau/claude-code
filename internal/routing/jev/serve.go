@@ -115,9 +115,9 @@ func reports(out string) []passReport {
 	return all
 }
 
-// servable allows a run's base checkpoint or one whose report says it passed the gold gate.
+// servable allows a run's base checkpoint or one whose report, in the output dir or beside it, passed the gold gate.
 func (j Job) servable(checkpoint string) error {
-	for _, r := range reports(j.Out) {
+	for _, r := range append(reports(j.Out), reports(filepath.Dir(checkpoint))...) {
 		if checkpoint == r.Base || r.Gate.Passed && checkpoint == r.Gate.Checkpoint {
 			return nil
 		}
