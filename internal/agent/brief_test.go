@@ -280,3 +280,26 @@ func TestWriteBriefSizeLimit(t *testing.T) {
 		t.Error("brief one byte over the limit was written")
 	}
 }
+
+// A symlink at a hook-named brief path is refused even when its target is a regular file.
+func TestReadOwnBriefRefusesSymlink(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := WriteBrief(SessionBriefName("codex", "s"), "real")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target.md")
+	if err := os.WriteFile(target, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if got, ok := ReadOwnBrief(path, "s"); ok {
+		t.Errorf("symlinked brief read: %q", got)
+	}
+}

@@ -404,14 +404,31 @@ func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any
 	return q, true
 }
 
-// relayRoute is a relay's ask route: its baked overlay, with the verb's --profile and --model beating it.
-func relayRoute(run *dispatchRun, baked askLine) (provider, profile, model string) {
-	provider, profile, model = baked.Provider, baked.Profile, baked.Model
+// relayOverrides are the overlay keys a relay's ask and its label share: the verb's --profile and --model beat the
+// baked route ("" deletes the baked provider, which travels with its profile), plus a brief's codemode.
+func relayOverrides(run *dispatchRun, codemode string) map[string]string {
+	over := map[string]string{}
+	if codemode != "" {
+		over["codemode"] = strings.ToLower(codemode)
+	}
 	if run.profile != "" {
-		provider, profile = "", run.profile
+		over["provider"], over["profile"] = "", run.profile
 	}
 	if run.model != "" && run.model != "inherit" {
-		model = run.model
+		over["model"] = run.model
+	}
+	return over
+}
+
+// relayRoute is a relay's ask route: its baked overlay with relayOverrides applied.
+func relayRoute(run *dispatchRun, baked askLine) (provider, profile, model string) {
+	provider, profile, model = baked.Provider, baked.Profile, baked.Model
+	over := relayOverrides(run, "")
+	if p, ok := over["profile"]; ok {
+		provider, profile = over["provider"], p
+	}
+	if m, ok := over["model"]; ok {
+		model = m
 	}
 	return provider, profile, model
 }
@@ -421,7 +438,7 @@ func relayAskLine(st string) (askLine, bool) {
 	if !externalTypes[st] {
 		return askLine{}, false
 	}
-	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "", "", nil)
+	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", nil, "", nil)
 	if !ok {
 		return askLine{}, false
 	}

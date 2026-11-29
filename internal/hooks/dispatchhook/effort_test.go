@@ -871,7 +871,7 @@ func TestRelayWrapperRebuiltForDispatchedType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codex, _ := assets.RelayPrompt("codex", path, "", "", "", nil)
+	codex, _ := assets.RelayPrompt("codex", path, "", nil, "", nil)
 	res := effortResult(relaySpawnDoc("gemini", codex, ""))
 	got, _ := res.UpdatedInput["prompt"].(string)
 	if !strings.Contains(got, `"agent":"gemini"`) || strings.Contains(got, `"agent":"codex"`) || !strings.Contains(got, path) {
@@ -943,7 +943,7 @@ func TestRetypedRelayWrapperRestoresBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper, ok := assets.RelayPrompt("coworker", path, "", "off", "", nil)
+	wrapper, ok := assets.RelayPrompt("coworker", path, "", map[string]string{"codemode": "off"}, "", nil)
 	if !ok {
 		t.Fatal("no coworker relay prompt")
 	}
@@ -974,9 +974,36 @@ func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for workdir, want := range map[string]string{"/tmp/w x": "`rtk git -C '/tmp/w x' diff --stat`", "": "`rtk git diff --stat`"} {
-		got, _ := assets.RelayPrompt("codex", path, workdir, "", "", nil)
+		got, _ := assets.RelayPrompt("codex", path, workdir, nil, "", nil)
 		if !strings.Contains(got, want) {
 			t.Errorf("workdir %q: prompt lacks %s: %q", workdir, want, got)
 		}
 	}
+}
+
+// The verb's --profile and --model reach the relay's generated ask, not only its label route.
+func TestRelayOverridesReachAsk(t *testing.T) {
+	run := newDispatchRun(nil)
+	run.profile, run.model = "qa", "sonnet"
+	got, _ := assets.RelayPrompt("codex", "/dev/null", "", relayOverrides(run, "Off"), "", nil)
+	baked, _ := relayAskLine("codex")
+	ask, _ := readAskLine(quotedFields(askLineOf(t, got))[3:])
+	if ask.Profile != "qa" || ask.Provider != "" || ask.Model != "sonnet" || !strings.Contains(got, `"codemode":"off"`) {
+		t.Errorf("ask route = %+v in %q, want qa/sonnet with no provider", ask, got)
+	}
+	if p, pr, m := relayRoute(run, baked); p != ask.Provider || pr != ask.Profile || m != ask.Model {
+		t.Errorf("label route %q/%q/%q differs from the ask's %+v", p, pr, m, ask)
+	}
+}
+
+// askLineOf is the `claude-code agents ask` line of a relay prompt.
+func askLineOf(t *testing.T, prompt string) string {
+	t.Helper()
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if strings.HasPrefix(line, "claude-code agents ask ") {
+			return line
+		}
+	}
+	t.Fatalf("no ask line in %q", prompt)
+	return ""
 }

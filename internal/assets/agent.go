@@ -195,8 +195,8 @@ func relayRows(raw []byte) ([]RelayRow, error) {
 	return rows, nil
 }
 
-// RelayPrompt is a relay's fixed prompt on the brief file; codemode overrides the overlay's; verify, owned ride quoted.
-func RelayPrompt(name, briefPath, workdir, codemode, verify string, owned []string) (prompt string, ok bool) {
+// RelayPrompt is a relay's fixed prompt on the brief file; over sets overlay keys ("" deletes); verify, owned ride quoted.
+func RelayPrompt(name, briefPath, workdir string, over map[string]string, verify string, owned []string) (prompt string, ok bool) {
 	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
 		return "", false
@@ -210,10 +210,8 @@ func RelayPrompt(name, briefPath, workdir, codemode, verify string, owned []stri
 			return "", false
 		}
 		overlay := f["Overlay"].(string)
-		if codemode != "" {
-			if overlay, err = withCodemode(overlay, codemode); err != nil {
-				return "", false
-			}
+		if overlay, err = withOverlay(overlay, over); err != nil {
+			return "", false
 		}
 		ask := "claude-code agents ask --background --overlay '" + overlay + "'"
 		if workdir != "" {
@@ -252,13 +250,19 @@ func ownedLine(owned []string) string {
 	return string(b)
 }
 
-// withCodemode is the compact overlay JSON with its codemode key set to mode.
-func withCodemode(overlay, mode string) (string, error) {
+// withOverlay is the compact overlay JSON with each over key set to its value, or deleted for "".
+func withOverlay(overlay string, over map[string]string) (string, error) {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(overlay), &m); err != nil {
 		return "", err
 	}
-	m["codemode"] = strings.ToLower(mode)
+	for k, v := range over {
+		if v == "" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+	}
 	out, err := json.Marshal(m)
 	return string(out), err
 }

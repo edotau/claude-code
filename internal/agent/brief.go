@@ -331,14 +331,14 @@ func ReadOwnBrief(path, session string) (string, bool) {
 	if !briefOfSession(filepath.Base(path), session) {
 		return "", false
 	}
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-		return "", false
-	}
-	file, err := os.Open(path)
+	file, err := paths.OpenNoFollow(path, os.O_RDONLY, 0) // a symlink at the path is refused by the open itself
 	if err != nil {
 		return "", false
 	}
 	defer file.Close()
+	if fi, err := file.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
 	b, err := io.ReadAll(io.LimitReader(file, briefReadMax+1))
 	return string(b), err == nil && len(b) <= briefReadMax
 }

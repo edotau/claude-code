@@ -209,7 +209,7 @@ func (e *effortPlan) relayPrompt(promptField, session string) string {
 			return "dispatch-effort: relay brief file not written (" + err.Error() + "); the Bash-only " + st + " relay has no ask to run"
 		}
 	}
-	if wrapped, ok := assets.RelayPrompt(st, path, workdir, codemode, verify, agentpkg.ParseOwned(header)); ok && wrapped != prompt {
+	if wrapped, ok := assets.RelayPrompt(st, path, workdir, relayOverrides(e.run, codemode), verify, agentpkg.ParseOwned(header)); ok && wrapped != prompt {
 		e.updated[promptField] = wrapped
 		e.changed = true
 	}
