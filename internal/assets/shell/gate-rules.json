@@ -1,7 +1,7 @@
 [
   {
     "id": "stage-named-files",
-    "match": {"git": {"verbs": ["add"], "flags": ["-A", "--all", "-u", "--update"], "dirs": true}},
+    "match": {"git": {"verbs": ["add"], "flags": ["-A", "--all"], "dirs": true}},
     "decision": "advise",
     "reason": "stage named files only: claude-code worktree commit --task <id> -m <msg> <files>",
     "source": "rules/harness/workflow-tree.md"
