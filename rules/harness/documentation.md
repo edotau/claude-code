@@ -31,7 +31,7 @@ Harness Markdown goes to the homes below, never a repo root or gitignored `docs/
 - **Plan:** `~/.claude/plans/<name>/YYYY-MM-DD-<slug>.md` (gitignored), the only home. `<name>` is the origin
   remote's repo name, else the git repo's directory basename, else the directory's basename (`<owner>-<repo>` on a
   remote-name collision). `docs-plan` dates the first write and files approval; plans root drafts move to the dated
-  home and the hook deletes the draft (the Stop sweep re-files only drafts with a recorded owner, a day old; unowned ones stay and are reported once); a new file under another
+  home and the hook deletes the draft (the Stop sweep only reports leftover drafts once and never writes a plan); a new file under another
   `plans/<x>/` is redirected there; `claude-code plan rehome --from <x>` migrates a wrong folder.
   The `Plan` subagent's writes pass only under `~/.claude/plans/`; the leaf allow-and-note exception never lifts this.
 - **Session handoff:** `~/.claude/memory/handoffs/YYYY-MM-DD-<topic>.md`, only when activeContext cannot hold it;

@@ -17,7 +17,7 @@ import (
 // sweepAbandonedAge is how long a recorded draft sits quiet before the sweep reports it.
 var sweepAbandonedAge = 24 * time.Hour
 
-// SweepRoot only reports root files once: unowned ones, and recorded drafts abandoned for a day. It never writes a plan.
+// SweepRoot reports unowned and day-abandoned root drafts once; it never writes a plan.
 func SweepRoot() (note string) {
 	entries, err := os.ReadDir(plansRoot())
 	if err != nil {

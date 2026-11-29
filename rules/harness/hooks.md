@@ -140,7 +140,7 @@ safety-scan.
 - **docs-plan — one module on PostToolUse `Write|Edit|ExitPlanMode|Bash` (Bash async) and Stop**, by the tool it gets:
   Write/Edit mirrors to a dated repo-tagged file from first write (slug from Suggested slug or H1, shared lock);
   ExitPlanMode files the approved text, adds a missing checklist, verifies and removes the draft; outside plan mode a
-  plans-root draft is moved to the dated home and deleted, and Stop re-files only day-old drafts with a recorded owner, naming unowned ones once; Bash ticks commits per
+  plans-root draft is moved to the dated home and deleted, and Stop only names leftover drafts once, never writing a plan; Bash ticks commits per
   `workflow-tree.md` rule 3. Verify in scratch; red stays open; coverage never ticks.
   Ready tasks get context, never a block. Autofill claims ready briefs while slots remain and sends one detached
   ask batch through overlay at sonnet tier (R35); `HARNESS_AUTOFILL=off` stops it. Its Stop slot hosts the watchdog.
