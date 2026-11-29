@@ -98,8 +98,9 @@ type commentScan struct {
 }
 
 func newCommentScan(src string, cut bool) *commentScan {
-	s := &commentScan{src: src, cut: cut, rangeEnd: -1, lastCase: strings.LastIndex(src, "case")}
+	s := &commentScan{src: src, cut: cut, rangeEnd: -1, lastCase: -1}
 	if cut {
+		s.lastCase = strings.LastIndex(src, "case")
 		s.mask = make([]bool, 0, len(src))
 		s.bare = make([]bool, 0, len(src))
 		s.buf = make([]byte, 0, len(src))

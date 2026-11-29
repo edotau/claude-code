@@ -68,6 +68,11 @@ func (s Served) indexed() Served {
 		if _, dup := s.idx[m.ID]; !dup {
 			s.idx[m.ID] = i
 		}
+		if rest, ok := strings.CutPrefix(m.ID, models.DatabricksPrefix); ok {
+			if _, dup := s.idx[rest]; !dup {
+				s.idx[rest] = i
+			}
+		}
 	}
 	return s
 }
@@ -82,20 +87,10 @@ type WireNamer interface {
 	WireModel(string) string
 }
 
-// lookup is the earliest position of wire or databricks-<wire>, the scan's tie rule.
-func (s Served) lookup(wire string) (int, bool) {
-	i, ok := s.idx[wire]
-	j, ok2 := s.idx[models.DatabricksPrefix+wire]
-	if ok2 && (!ok || j < i) {
-		return j, true
-	}
-	return i, ok
-}
-
 // FindWire matches wire (or databricks-<wire>) in s.Models; false when unlisted.
 func (s Served) FindWire(wire string) (ServedModel, bool) {
 	if s.idx != nil {
-		i, ok := s.lookup(wire)
+		i, ok := s.idx[wire]
 		if !ok {
 			return ServedModel{}, false
 		}
