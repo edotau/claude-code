@@ -41,15 +41,21 @@ func parseChangedLines(diff string) changedSet {
 		case cur != "" && strings.HasPrefix(l, "deleted file mode "):
 			set[cur] = []lineSpan{{1, math.MaxInt}} // every line of a removed file is changed
 		case cur != "" && strings.HasPrefix(l, "@@ "):
-			var n int
-			if next, n = hunkSide(l, "+"); n == 0 {
-				next++ // a pure deletion's header names the line before it
-			}
+			next = firstNewLine(l)
 		case next > 0:
 			next = set.bodyLine(cur, l, next)
 		}
 	}
 	return set
+}
+
+// firstNewLine is the new-side line a hunk body starts on; a pure deletion's header names the line before it.
+func firstNewLine(header string) int {
+	start, n := hunkSide(header, "+")
+	if n == 0 {
+		return start + 1
+	}
+	return start
 }
 
 // bodyLine records one hunk body line of file and returns the next new-side line number.
