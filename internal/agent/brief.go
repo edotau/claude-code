@@ -331,7 +331,10 @@ func ReadOwnBrief(path, session string) (string, bool) {
 	if !briefOfSession(filepath.Base(path), session) {
 		return "", false
 	}
-	file, err := paths.OpenNoFollow(path, os.O_RDONLY, 0) // a symlink at the path is refused by the open itself
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() { // a FIFO would block the open below
+		return "", false
+	}
+	file, err := paths.OpenNoFollow(path, os.O_RDONLY, 0) // a symlink swapped in after the Lstat is refused by the open
 	if err != nil {
 		return "", false
 	}
