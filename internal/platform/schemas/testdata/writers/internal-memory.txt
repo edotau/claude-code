@@ -35,7 +35,7 @@ internal/memory/extract_run.go:writeExtractOutput	unversioned: report: extract.j
 internal/memory/queue.go:queueAdd	unversioned: marker: memory worker job queue file, one JSON job per kind and key
 internal/memory/queue.go:spawnSelf	unversioned: log: detached worker log, humans only
 internal/memory/recall.go:markSeen	unversioned: log: seen-ids list, text lines
-internal/memory/recall.go:resetSeen	unversioned: log: seen-ids list rewrite; marker: prune stamp
+internal/memory/recall.go:resetSeen	unversioned: log: seen-ids list rewrite
 internal/memory/recall.go:writeQueryVec	unversioned: cache: query embedding per model and query hash, 24h, 200 files
 internal/memory/recall_log.go:appendAccessLines	unversioned: log: memory access log, text lines
 internal/memory/recall_log.go:learnRecallLocked	unversioned: cache: rolling recall tallies and access log checkpoints

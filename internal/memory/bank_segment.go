@@ -119,6 +119,53 @@ const (
 type segDoc struct {
 	text string
 	dl   uint32
+	from int // 1 + the old segment's document this one was copied from; 0 when it was tokenized
+}
+
+// segTerm is one term of a document: its index in the segment's term table and its weighted count.
+type segTerm struct {
+	term, tf uint32
+}
+
+// segReuse serves blocks an older segment of the same file already indexed, so only changed blocks are tokenized.
+type segReuse struct {
+	old    segView
+	byText map[string]int // a block's text -> its document in old
+	terms  []string
+	perDoc [][]segTerm
+}
+
+// newSegReuse inverts old's postings into per-document term lists; nil when old holds nothing to reuse.
+func newSegReuse(old segView) *segReuse {
+	l, ok := old.layout()
+	if !ok || l.ndocs == 0 || !old.valid() {
+		return nil
+	}
+	r := &segReuse{old: old, byText: make(map[string]int, l.ndocs), terms: make([]string, l.nterms), perDoc: make([][]segTerm, l.ndocs)}
+	for i := range int(l.ndocs) {
+		text, _ := old.docView(i)
+		r.byText[text] = i
+	}
+	flat := make([]segTerm, 0, l.nposts)
+	counts := make([]uint32, l.ndocs)
+	for p := range l.nposts {
+		counts[old.u32(l.postStart+4+p*8)]++
+	}
+	for d, n := range counts {
+		r.perDoc[d] = flat[len(flat) : len(flat) : len(flat)+int(n)]
+		flat = flat[:len(flat)+int(n)]
+	}
+	for t := range l.nterms {
+		off := l.termStart + 4 + t*16
+		start := l.blobStart + old.u32(off)
+		r.terms[t] = string(old[start : start+old.u32(off+4)])
+		posts := l.postStart + 4 + old.u32(off+8)
+		for p := range old.u32(off + 12) {
+			d := old.u32(posts + p*8)
+			r.perDoc[d] = append(r.perDoc[d], segTerm{uint32(t), uint32(old.u32(posts + p*8 + 4))})
+		}
+	}
+	return r
 }
 
 type segPosting struct {
@@ -126,9 +173,19 @@ type segPosting struct {
 }
 
 // indexBlocks builds each indexable block's document and the per-term postings; blocks with no terms are dropped.
-func indexBlocks(blocks []string) (docs []segDoc, postings map[string][]segPosting, sumdl uint64, nposts int) {
+func indexBlocks(blocks []string, reuse *segReuse) (docs []segDoc, postings map[string][]segPosting, sumdl uint64, nposts int) {
 	postings = map[string][]segPosting{}
 	for _, block := range blocks {
+		if j, ok := reuse.find(block); ok { // an unchanged block keeps its terms and length: same postings, no tokenizing
+			_, dl := reuse.old.docRaw(j)
+			for _, e := range reuse.perDoc[j] {
+				postings[reuse.terms[e.term]] = append(postings[reuse.terms[e.term]], segPosting{uint32(len(docs)), e.tf})
+			}
+			nposts += len(reuse.perDoc[j])
+			docs = append(docs, segDoc{block, dl, j + 1})
+			sumdl += uint64(dl)
+			continue
+		}
 		tf := map[string]uint32{}
 		var dl uint32
 		first, rest, _ := strings.Cut(block, "\n")
@@ -147,14 +204,27 @@ func indexBlocks(blocks []string) (docs []segDoc, postings map[string][]segPosti
 			postings[term] = append(postings[term], segPosting{uint32(len(docs)), count})
 			nposts++
 		}
-		docs = append(docs, segDoc{block, dl})
+		docs = append(docs, segDoc{block, dl, 0})
 		sumdl += uint64(dl)
 	}
 	return docs, postings, sumdl, nposts
 }
 
-func encodeSegment(blocks []string) segView {
-	docs, postings, sumdl, nposts := indexBlocks(blocks)
+// find is block's document in the old segment; false with no reuse or a block the old segment does not hold.
+func (r *segReuse) find(block string) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	j, ok := r.byText[block]
+	return j, ok
+}
+
+func encodeSegment(blocks []string) segView { return encodeSegmentFrom(blocks, nil) }
+
+// encodeSegmentFrom is encodeSegment, byte for byte, copying from old every block old already indexed.
+func encodeSegmentFrom(blocks []string, old segView) segView {
+	reuse := newSegReuse(old)
+	docs, postings, sumdl, nposts := indexBlocks(blocks, reuse)
 	terms := make([]string, 0, len(postings))
 	for term := range postings {
 		terms = append(terms, term)
@@ -187,10 +257,15 @@ func encodeSegment(blocks []string) segView {
 		binary.LittleEndian.PutUint32(s[off:], d.dl)
 		binary.LittleEndian.PutUint32(s[off+4:], uint32(len(s)-blobStart))
 		binary.LittleEndian.PutUint32(s[off+8:], uint32(len(d.text)))
-		binary.LittleEndian.PutUint64(s[off+12:], blockSum(d.text))
-		copy(s[off+20:off+20+refWidth], blockRef(d.text, ""))
-		if isSupersededBlock(d.text) {
-			s[off+20+refWidth] = 1
+		if d.from > 0 { // sum, ref and the superseded flag depend on the text alone
+			was := segHeader + (d.from-1)*docStride
+			copy(s[off+12:off+docStride], old[was+12:was+docStride])
+		} else {
+			binary.LittleEndian.PutUint64(s[off+12:], blockSum(d.text))
+			copy(s[off+20:off+20+refWidth], blockRef(d.text, ""))
+			if isSupersededBlock(d.text) {
+				s[off+20+refWidth] = 1
+			}
 		}
 		s = append(s, d.text...)
 	}

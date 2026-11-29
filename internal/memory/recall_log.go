@@ -849,13 +849,13 @@ func (e indexed) fresh(info os.FileInfo) (segView, bool) {
 	return e.seg, true
 }
 
-// encodeFile reads and indexes f; nil when it cannot be read.
-func encodeFile(f corpusFile) segView {
+// encodeFile reads and indexes f, copying from old the blocks old already holds; nil when f cannot be read.
+func encodeFile(f corpusFile, old segView) segView {
 	data, err := os.ReadFile(f.path)
 	if err != nil {
 		return nil
 	}
-	return encodeSegment(parseBlocks(f.mode, filepath.Base(f.path), data))
+	return encodeSegmentFrom(parseBlocks(f.mode, filepath.Base(f.path), data), old)
 }
 
 // loadSegments is files' segments from the index; with terms and RowRecall set, stale files come from the row store.
@@ -884,6 +884,7 @@ func loadSegments(files []corpusFile, persist bool, terms []string) []segView {
 			segs[i] = seg
 			continue
 		}
+		segs[i] = index[key].seg // the stale segment: encodeMissing copies its unchanged blocks, then replaces it
 		missing = append(missing, i)
 		infos = append(infos, info)
 	}
@@ -936,9 +937,9 @@ func encodeMissing(files []corpusFile, missing []int, segs []segView, terms []st
 	_, err := parallel.Map(context.Background(), missing, corpusReadWorkers, func(_ context.Context, i int) (struct{}, error) {
 		rel := strings.TrimPrefix(files[i].path, store)
 		if data, fromRows := docs[filepath.ToSlash(rel)]; fromRows {
-			segs[i] = encodeSegment(parseBlocks(files[i].mode, filepath.Base(files[i].path), data))
+			segs[i] = encodeSegmentFrom(parseBlocks(files[i].mode, filepath.Base(files[i].path), data), segs[i])
 		} else {
-			segs[i] = encodeFile(files[i])
+			segs[i] = encodeFile(files[i], segs[i])
 		}
 		return struct{}{}, nil
 	})

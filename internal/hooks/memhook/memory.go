@@ -198,6 +198,7 @@ func sessionUpdate(in *core.Input) (notSaved bool) {
 func End(in *core.Input) core.Result {
 	in = AgentInput(sessionRootInput(in))
 	memory.RefreshStaleEmbeddings(in.CWD)
+	memory.PruneSessionState(time.Now()) // here, not at SessionStart: nobody waits on a closing session
 	if !memory.Updatable(in.SessionID, in.TranscriptPath) {
 		return core.Result{}
 	}

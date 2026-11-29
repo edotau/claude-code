@@ -24,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 )
 
 // recallPicks is the common query preparation and selection for prompt, agent and diagnostic recall.
@@ -656,6 +657,13 @@ const seenMaxAge = 7 * 24 * time.Hour
 // seenPruneEvery spaces the prune: it stats every session state file (17,000 on a busy week).
 const seenPruneEvery = 10 * time.Minute
 
+// PruneSessionState drops session state older than seenMaxAge, at most once per seenPruneEvery across processes.
+func PruneSessionState(now time.Time) {
+	if catalog.ClaimEvery("memory-prune", seenPruneEvery, now) {
+		pruneSeen(filepath.Join(paths.MemoryStateDir(), "recall-seen"))
+	}
+}
+
 // sessionIDShape matches a Claude Code session id (UUID), rejecting probe/test payloads like "probe-x".
 var sessionIDShape = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -703,15 +711,6 @@ func resetSeen(sessionID, surface string) {
 	if p == "" {
 		return
 	}
-	pruned := make(chan struct{})
-	stamp := filepath.Join(paths.MemoryStateDir(), "prune.stamp")
-	if fi, err := os.Stat(stamp); err == nil && time.Since(fi.ModTime()) < seenPruneEvery {
-		close(pruned)
-	} else {
-		_ = os.MkdirAll(filepath.Dir(stamp), 0o700)
-		_ = os.WriteFile(stamp, nil, 0o600)
-		parallel.Go(func() { defer close(pruned); pruneSeen(filepath.Dir(p)) }, func(error) {})
-	}
 	flat := appendFields(nil, surface)
 	var norm []byte
 	var b strings.Builder
@@ -731,7 +730,6 @@ func resetSeen(sessionID, surface string) {
 			}
 		}
 	}
-	<-pruned
 	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	_ = paths.AtomicWriteNoSync(p, []byte(b.String()), 0o600)
 }
