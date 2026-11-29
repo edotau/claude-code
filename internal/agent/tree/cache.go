@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -21,7 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
-const scanCacheSchema = 3
+const scanCacheSchema = 3 // Launch was added without a bump: an older file lacks it and refills
 
 var usageKey = []byte(`"usage"`)
 
@@ -60,10 +61,37 @@ type scanEntry struct {
 	Act    *Activity `json:"act,omitempty"`
 }
 
+// cachedDispatch is a settled record's Dispatch (contract note excluded), valid while the file's size and mtime hold.
+type cachedDispatch struct {
+	Size      int64    `json:"size"`
+	MtimeNS   int64    `json:"mtime_ns"`
+	D         Dispatch `json:"d"`
+	RecType   string   `json:"rec_type,omitempty"`
+	CodeMode  bool     `json:"code_mode,omitempty"`
+	Carry     bool     `json:"carry,omitempty"`
+	Takeover  bool     `json:"takeover,omitempty"`
+	RouteKind string   `json:"route_kind,omitempty"`
+	Launch    string   `json:"launch,omitempty"`
+}
+
+func newCachedDispatch(d Dispatch, size, mtime int64) *cachedDispatch {
+	return &cachedDispatch{Size: size, MtimeNS: mtime, D: d, RecType: d.recType, CodeMode: d.codeMode, Carry: d.carry,
+		Takeover: d.takeover, RouteKind: d.routeKind, Launch: d.launch}
+}
+
+// dispatch restores the unexported fields JSON drops.
+func (e *cachedDispatch) dispatch() Dispatch {
+	d := e.D
+	d.recType, d.codeMode, d.carry, d.takeover, d.routeKind, d.launch = e.RecType, e.CodeMode, e.Carry, e.Takeover, e.RouteKind, e.Launch
+	return d
+}
+
 // scanCache is state/harness/cache/agents-tree-scan.json: transcript path -> scanEntry, decoded on first lookup.
 type scanCache struct {
 	Schema  int                        `json:"schema"`
-	Files   map[string]json.RawMessage `json:"files"` // untouched entries are written back verbatim
+	Files   map[string]json.RawMessage `json:"files"`            // untouched entries are written back verbatim
+	Launch  map[string]string          `json:"launch,omitempty"` // dispatch record file name -> launcher session id
+	Disp    map[string]*cachedDispatch `json:"disp,omitempty"`   // dispatch record file name -> its settled rendering
 	entries map[string]*scanEntry      // looked-up entries, re-encoded into Files on save
 	used    map[string]bool
 	dirty   bool
@@ -89,6 +117,10 @@ func loadScanCache() *scanCache {
 		c.Files = map[string]json.RawMessage{}
 	}
 	c.Schema, c.entries, c.used = scanCacheSchema, map[string]*scanEntry{}, map[string]bool{}
+	c.recs.Launchers = c.Launch
+	if c.Disp == nil {
+		c.Disp = map[string]*cachedDispatch{}
+	}
 	return c
 }
 
@@ -111,6 +143,7 @@ func (c *scanCache) lookup(path string) *scanEntry {
 
 // saveScanCache drops entries whose transcript is gone, then writes the file when anything changed; best effort.
 func saveScanCache(c *scanCache) {
+	c.syncLaunchers()
 	for p := range c.Files {
 		if c.used[p] {
 			continue
@@ -138,10 +171,16 @@ func saveScanCache(c *scanCache) {
 	c.dirty = false
 }
 
+// syncLaunchers adopts the launcher map LaunchedNames filled, marking the cache for a rewrite when it changed.
+func (c *scanCache) syncLaunchers() {
+	c.Launch = c.recs.Launchers
+	c.dirty = c.dirty || c.recs.LaunchersGrew
+}
+
 // next readies a cache kept across watch ticks: the dispatch-dir listing and the used set are per build.
 func (c *scanCache) next() {
 	clear(c.used)
-	c.recs = agent.RecordIndex{}
+	c.recs = agent.RecordIndex{Launchers: c.Launch}
 }
 
 // records loads ids through the build's index, first dropping a gone full built-in id so it never lists the dir.
@@ -338,4 +377,33 @@ func (c *scanCache) activity(e *scanEntry, path, cwd string) Activity {
 	e.ActOK, e.ActKey, e.Act = true, key, &act
 	c.touch()
 	return act
+}
+
+// launchedDispatch renders the record file name; a settled record is read once and then served from Disp.
+func (c *scanCache) launchedDispatch(name string, now time.Time) (Dispatch, bool) {
+	if c.Disp == nil {
+		c.Disp = map[string]*cachedDispatch{}
+	}
+	path := filepath.Join(paths.DispatchDir(), name)
+	info, err := os.Stat(path)
+	if err != nil {
+		return Dispatch{}, false
+	}
+	size, mtime := info.Size(), info.ModTime().UnixNano()
+	if e := c.Disp[name]; e != nil && e.Size == size && e.MtimeNS == mtime {
+		d := e.dispatch()
+		d.Task = strings.TrimSpace(contractNote(d.ID) + " " + d.Task)
+		return d, true
+	}
+	rec, err := agent.ReadNamed(name)
+	if err != nil {
+		return Dispatch{}, false
+	}
+	d := dispatchBase(rec, "", now)
+	if rec.Status != statusRunning {
+		c.Disp[name] = newCachedDispatch(d, size, mtime)
+		c.touch()
+	}
+	d.Task = strings.TrimSpace(contractNote(rec.ID) + " " + d.Task)
+	return applySignal(d, rec, now), true
 }

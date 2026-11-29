@@ -275,8 +275,19 @@ func attachLaunched(sessions []Session, scans *scanCache, opts Options, now time
 		since = now.Add(-time.Duration(max(opts.Days, 1)) * 24 * time.Hour)
 	}
 	by := map[string][]Dispatch{}
-	for _, rec := range scans.recs.LaunchedBy(ids, since) {
-		by[rec.Launcher] = append([]Dispatch{dispatchFromRecord(rec, "", now)}, by[rec.Launcher]...)
+	for _, l := range scans.recs.LaunchedNames(ids, since) {
+		if d, ok := scans.launchedDispatch(l.Name, now); ok {
+			by[l.Launcher] = append(by[l.Launcher], d)
+		}
+	}
+	for _, ds := range by {
+		slices.Reverse(ds) // names run oldest first; sessions list newest first
+	}
+	for n := range scans.Disp {
+		if _, ok := scans.recs.Launchers[n]; !ok {
+			delete(scans.Disp, n)
+			scans.touch()
+		}
 	}
 	for i := range sessions {
 		sessions[i].Dispatches = by[sessions[i].ID]

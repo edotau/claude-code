@@ -867,67 +867,6 @@ func LoadRecord(id string) (Record, error) {
 	return loadRecord(id, recordNames)
 }
 
-// RecordIndex loads many records while listing the dispatch dir at most once; the zero value is ready.
-type RecordIndex struct {
-	names  []string
-	listed bool
-}
-
-func (x *RecordIndex) list(dir string) ([]string, error) {
-	if x.listed {
-		return x.names, nil
-	}
-	names, err := recordNames(dir)
-	if err == nil {
-		x.names, x.listed = names, true
-	}
-	return names, err
-}
-
-// Load resolves each id like LoadRecord and skips the ones that do not resolve.
-func (x *RecordIndex) Load(ids []string) []Record {
-	var out []Record
-	for _, id := range ids {
-		if r, err := loadRecord(id, x.list); err == nil {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// LaunchedBy loads, oldest first, records at or after since (zero: all) launched by sessions; decodes matches only.
-func (x *RecordIndex) LaunchedBy(sessions map[string]bool, since time.Time) []Record {
-	dir := paths.DispatchDir()
-	names, _ := x.list(dir)
-	from := ""
-	if !since.IsZero() {
-		from = since.UTC().Format("20060102T150405")
-	}
-	marker := []byte(`"launcher": "`)
-	var out []Record
-	for _, n := range names {
-		if n < from {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, n))
-		if err != nil {
-			continue
-		}
-		_, rest, ok := bytes.Cut(b, marker)
-		if !ok {
-			continue
-		}
-		id, _, _ := bytes.Cut(rest, []byte(`"`))
-		if !sessions[string(id)] {
-			continue
-		}
-		if r, err := decodeRecord(b); err == nil {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // loadRecord resolves id with an exact read first, then a prefix match over the names list(dir) returns.
 func loadRecord(id string, list func(dir string) ([]string, error)) (Record, error) {
 	if id == "" { // an empty prefix would match every record

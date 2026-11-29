@@ -471,6 +471,13 @@ func firstTimestamp(path string) time.Time {
 
 // dispatchFromRecord renders a dispatch record; a still-running record reports its elapsed time so far.
 func dispatchFromRecord(rec agent.Record, matched string, now time.Time) Dispatch {
+	d := dispatchBase(rec, matched, now)
+	d.Task = strings.TrimSpace(contractNote(rec.ID) + " " + d.Task)
+	return applySignal(d, rec, now)
+}
+
+// dispatchBase is dispatchFromRecord before the contract note and the running-state signals, which change over time.
+func dispatchBase(rec agent.Record, matched string, now time.Time) Dispatch {
 	duration := rec.Elapsed()
 	if duration == "" && rec.Status == "running" {
 		duration = now.Sub(rec.Time).Round(time.Second).String()
@@ -481,18 +488,17 @@ func dispatchFromRecord(rec agent.Record, matched string, now time.Time) Dispatc
 		live := rec.Activity.Usage // a running record has only the 2 s activity snapshot
 		usage = &live
 	}
-	task = strings.TrimSpace(contractNote(rec.ID) + " " + task)
 	status := rec.Status
 	if status == "error" && rec.FailKind == agent.FailCancelled {
 		status = "cancelled"
 	}
-	return applySignal(Dispatch{
+	return Dispatch{
 		ID: rec.ID, Agent: rec.Agent, Provider: rec.Provider, Model: cmp.Or(rec.Model, rec.Request.Model),
 		Status: status, Duration: duration, Started: rec.Time.UTC(), Fallback: rec.Fallback, Runner: agent.RunnerOf(rec), recType: rec.Type,
 		FallbackReason: rec.FallbackReason, Matched: matched, Route: route.Join(rec.Route.Provider, rec.Route.Profile), Task: task, Proxy: rec.Proxy, Log: rec.LogPath(),
 		Parent: rec.Parent, Depth: rec.Depth, Usage: usage,
 		carry: rec.Request.Carry, codeMode: answeredInCodeMode(rec), routeKind: cmp.Or(rec.RanRoute.Provider, rec.Route.Provider), takeover: rec.TakeoverOf != "", launch: launchLabel(rec),
-	}, rec, now)
+	}
 }
 
 // answeredInCodeMode: the record asked pi for codemode and pi (not a fallback agent) answered.
