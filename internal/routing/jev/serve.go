@@ -1,6 +1,7 @@
 package jev
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -80,25 +82,78 @@ func (j Job) Serving(ctx context.Context) string {
 	return args[at]
 }
 
+// ServeLatest is the --serve value, and the JEV_SERVE setting, that picks the newest kept gold-gate pass.
+const ServeLatest = "latest"
+
+// sentContract is the input contract the harness sends the server; a checkpoint trained on another is not picked.
+const sentContract = 1
+
+// roundRE reads N from a kept pass's folder name, round<N>-pass-checkpoint-<tasks>.
+var roundRE = regexp.MustCompile(`^round(\d+)-pass-checkpoint-`)
+
+// passReport is the part of a trainer report that serving reads.
+type passReport struct {
+	Base     string `json:"base_checkpoint"`
+	Contract int    `json:"contract"` // absent in reports written before contract 2 existed, which were all contract 1
+	Gate     struct {
+		RunID      string `json:"run_id"`
+		Passed     bool   `json:"passed"`
+		Checkpoint string `json:"checkpoint"`
+	} `json:"gold_gate"`
+}
+
+// reports reads every readable report*.json in the output directory.
+func reports(out string) []passReport {
+	files, _ := filepath.Glob(filepath.Join(out, "report*.json"))
+	var all []passReport
+	for _, file := range files {
+		var r passReport
+		if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &r) == nil {
+			all = append(all, r)
+		}
+	}
+	return all
+}
+
 // servable allows a run's base checkpoint or one whose report says it passed the gold gate.
 func (j Job) servable(checkpoint string) error {
-	reports, _ := filepath.Glob(filepath.Join(j.Out, "report*.json"))
-	for _, file := range reports {
-		var r struct {
-			Base string `json:"base_checkpoint"`
-			Gate struct {
-				Passed     bool   `json:"passed"`
-				Checkpoint string `json:"checkpoint"`
-			} `json:"gold_gate"`
-		}
-		if b, err := os.ReadFile(file); err != nil || json.Unmarshal(b, &r) != nil {
-			continue
-		}
+	for _, r := range reports(j.Out) {
 		if checkpoint == r.Base || r.Gate.Passed && checkpoint == r.Gate.Checkpoint {
 			return nil
 		}
 	}
 	return usage("%s is neither a run's base checkpoint nor one that passed the gold gate (reports in %s)", checkpoint, j.Out)
+}
+
+// roundOf is the round number in a kept pass's path, 0 for any other checkpoint (the working one is overwritten).
+func roundOf(checkpoint string) int {
+	m := roundRE.FindStringSubmatch(filepath.Base(checkpoint))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+// Latest is the highest-numbered kept pass on the contract the harness sends; skipped names newer ones passed over.
+func (j Job) Latest() (checkpoint string, skipped []string, err error) {
+	best := 0
+	for _, r := range reports(j.Out) {
+		n := roundOf(r.Gate.Checkpoint)
+		if !r.Gate.Passed || n <= best || !paths.IsDir(r.Gate.Checkpoint) {
+			continue
+		}
+		if c := cmp.Or(r.Contract, 1); c != sentContract {
+			skipped = append(skipped, fmt.Sprintf("%s (input contract %d; the harness sends %d)", filepath.Base(r.Gate.Checkpoint), c, sentContract))
+			continue
+		}
+		best, checkpoint = n, r.Gate.Checkpoint
+	}
+	skipped = slices.DeleteFunc(skipped, func(s string) bool { return roundOf(s) < best })
+	if checkpoint == "" {
+		return "", skipped, usage("no kept gold-gate pass to serve in %s (skipped: %s)", j.Out, cmp.Or(strings.Join(skipped, ", "), "none"))
+	}
+	return checkpoint, skipped, nil
 }
 
 // reload restarts the login item from its file; bootstrap is retried while launchd finishes unloading the old one.
@@ -165,12 +220,13 @@ func (j Job) Serve(ctx context.Context, checkpoint string, w io.Writer) error {
 	case j.Service == "":
 		return usage("no login item remembered: pass --service FILE (kept after first use)")
 	}
-	checkpoint, err := filepath.Abs(checkpoint)
-	if err == nil {
-		err = j.servable(checkpoint)
-	}
+	checkpoint, err := pick(j, checkpoint, w)
 	if err != nil {
 		return err
+	}
+	if checkpoint == j.Serving(ctx) {
+		fmt.Fprintf(w, "already serving %s\n", checkpoint)
+		return nil
 	}
 	old, backup, err := j.repoint(ctx, checkpoint)
 	if err != nil {
@@ -183,6 +239,22 @@ func (j Job) Serve(ctx context.Context, checkpoint string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "serving %s\nserver: up (%s) %s\nlogin item backup: %s\n", checkpoint, target, model, backup)
 	return nil
+}
+
+// pick turns --serve's value into a servable checkpoint path; "latest" is Latest, with what it skipped printed.
+func pick(j Job, checkpoint string, w io.Writer) (string, error) {
+	if checkpoint == ServeLatest {
+		latest, skipped, err := j.Latest()
+		for _, s := range skipped {
+			fmt.Fprintf(w, "not picked: %s\n", s)
+		}
+		return latest, err
+	}
+	checkpoint, err := filepath.Abs(checkpoint)
+	if err != nil {
+		return "", err
+	}
+	return checkpoint, j.servable(checkpoint)
 }
 
 // putBack restores the login item after a failed restart and starts the previous server again; it returns cause.

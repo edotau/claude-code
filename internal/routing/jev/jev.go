@@ -230,7 +230,7 @@ var training = sync.OnceValue(func() bool {
 	if err != nil || r.Out == "" {
 		return false
 	}
-	j := Job(r)
+	j := Job{Trainer: r.Trainer, Out: r.Out, Service: r.Service}
 	pid, err := strconv.Atoi(readTrim(j.file("pid")))
 	return err == nil && j.recorded(pid) // start time, not the executable: the hook binary is not the worker's
 })

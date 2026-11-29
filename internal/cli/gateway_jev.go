@@ -1,16 +1,19 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/routing/jev"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // jevOpts are `gateway jev`'s flag values.
@@ -42,7 +45,7 @@ func jevFlags() (*flag.FlagSet, *jevOpts) {
 	fs.BoolVar(&o.stop, "stop", false, "stop the job's worker and trainer processes; --train continues it")
 	fs.BoolVar(&o.options, "options", false, "print the trainer's own option list")
 	fs.StringVar(&o.trainer, "trainer", "", "directory holding run-finetune-jev.sh (remembered after first use)")
-	fs.StringVar(&o.serve, "serve", "", "serve this checkpoint: it must be a run's base or have passed the gold gate")
+	fs.StringVar(&o.serve, "serve", "", "serve this checkpoint (a run's base or a gold-gate pass), or \"latest\" for the newest kept pass")
 	fs.StringVar(&o.service, "service", "", "the server's login item file (remembered after first use)")
 	fs.StringVar(&o.out, "out", "", "output directory for checkpoints and reports (remembered after first use)")
 	o.format = helptext.FormatFlagWithUsage(fs, "output: text|json (json: --status only)")
@@ -121,9 +124,17 @@ func cmdGatewayJev(args []string) int {
 	if err != nil {
 		return jevFail(err)
 	}
+	j.AutoServe = jevServeSetting()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return jevRun(ctx, j, o)
+}
+
+// jevServeEnv names the setting that makes a finished training job serve its checkpoint; process env beats vault env.
+const jevServeEnv = "JEV_SERVE"
+
+func jevServeSetting() string {
+	return strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv(jevServeEnv), providers.CustomEnv()[jevServeEnv])))
 }
 
 // jevRun runs the one action the flags name; none is --status.

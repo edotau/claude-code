@@ -50,6 +50,7 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 | `OPENCODE_DB` | opencode's database: a name under its data dir, an absolute path, or `:memory:` |
 | `DATABRICKS_CONFIG_FILE` | Databricks CLI config file (`~/.databrickscfg`) |
 | `CLAUDE_WL_PASTE_PROXY` | `wl-paste` proxy: `0` off, `1` intercept, `reject`; unset = automatic |
+| `JEV_SERVE=latest` | a finished Jev training job serves its newest kept pass; unset = serve by hand |
 
 ## Databricks routes (key rule)
 
@@ -85,7 +86,7 @@ claude-code gateway proxy --serve --scope <team>@<id> # standing scoped proxy on
 | Request path | (1) requires a loopback `Host` and a scoped token (Session tokens below); (2) resolves a plain model id or alias on its route and strips `[1m]`; (3) passes `anthropic` routes through, translates Messages ⇄ chat-completions for `openai` routes (streaming, tools); (4) refreshes the credential and replays once on 401/403 (the error names the remedy for the row's auth type); (5) fails over along `fallback` on 429/5xx/connect error before the first byte; (6) on a hard-quota 429 demotes opus → sonnet → haiku and skips the dead model for 30 minutes; (7) returns an upstream 400 `prompt is too long` as a clean `invalid_request_error`, never retried |
 | Upstream | Provider hostnames resolving into the local network are refused (a literal IP or `localhost` is allowed). Upstream requests carry `User-Agent: claude-code/<version> <agent>` |
 | Daemon binary | The shared daemon and standing scopes spawn from installed `bin/claude-code`, never a lane or `/tmp` build. `make install` runs `gateway proxy --restart --if-changed`; the status line and doctor compare `proxy.json`'s executable SHA-256 with the installed binary, and the first idle poll replaces a stale or down daemon. Streams drain up to 2 minutes while the replacement (with new token code) serves; `--stop` waits as long |
-| Jev | `claude-code gateway jev` (flags: `-h`) runs the Open-Jev classifier; `--serve` restores the old login item if the server stays down. `train-jev.sh` is a thin front for it; `doctor` has a `jev` row |
+| Jev | `claude-code gateway jev` (flags: `-h`) runs the Open-Jev classifier; `--serve <checkpoint>|latest` restores the old login item if the server stays down. A passing run is kept as `round<N>-pass-checkpoint-<tasks>` with a report recording its input contract; `latest` is the highest round on the contract the harness sends, and `--status` names it. `train-jev.sh` is a thin front for it; `doctor` has a `jev` row |
 
 ### Session tokens
 

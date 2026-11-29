@@ -47,7 +47,10 @@ func (e *UsageError) Error() string { return e.Msg }
 func usage(format string, a ...any) error { return &UsageError{Msg: fmt.Sprintf(format, a...)} }
 
 // Job holds the trainer and output directories; its files share <Out>/job with the shell script.
-type Job struct{ Trainer, Out, Service string }
+type Job struct {
+	Trainer, Out, Service string
+	AutoServe             string // "latest": a finished job serves the newest kept pass (the JEV_SERVE setting)
+}
 
 // StartOpts are the choices of a Start: Extra goes to the trainer and is kept across restarts.
 type StartOpts struct {
@@ -69,7 +72,9 @@ type Status struct {
 	URL     string      `json:"url"`
 	Model   string      `json:"model,omitempty"`   // what the server says it serves
 	Serving string      `json:"serving,omitempty"` // the checkpoint the login item starts it with
-	State   string      `json:"state"`             // running, complete or not running
+	Newest  string      `json:"newest,omitempty"`  // what --serve latest would pick
+	Auto    string      `json:"auto_serve,omitempty"`
+	State   string      `json:"state"` // running, complete or not running
 	PID     int         `json:"pid,omitempty"`
 	Labels  string      `json:"labels"`
 	Options string      `json:"options"`
@@ -584,7 +589,84 @@ func (j Job) Worker(ctx context.Context, w io.Writer) error {
 	for _, l := range matchTail(j.file("train.log"), goldRE, 6) {
 		fmt.Fprintln(w, l)
 	}
+	finish(ctx, j, w)
 	return nil
+}
+
+// finish keeps a passing run's checkpoint under a round name and, when AutoServe says so, serves the newest one.
+func finish(ctx context.Context, j Job, w io.Writer) {
+	switch kept, err := keepPass(j); {
+	case err != nil:
+		jobf(w, "checkpoint not kept: %v", err)
+	case kept != "":
+		jobf(w, "kept as %s", kept)
+	}
+	if j.AutoServe != ServeLatest {
+		return
+	}
+	if err := j.Serve(ctx, ServeLatest, w); err != nil {
+		jobf(w, "not served: %v", err)
+	}
+}
+
+// contractOf is the input contract in trainer options a (--contract N); 1 when the option is absent.
+func contractOf(a []string) int {
+	for i, arg := range a {
+		v, ok := strings.CutPrefix(arg, "--contract=")
+		if !ok && arg == "--contract" && i+1 < len(a) {
+			v, ok = a[i+1], true
+		}
+		if n, err := strconv.Atoi(v); ok && err == nil {
+			return n
+		}
+	}
+	return 1
+}
+
+// keepPass copies the last pass's passing checkpoint to the next round<N>-pass-checkpoint-<tasks>, with its report.
+func keepPass(j Job) (string, error) {
+	passes := j.passes()
+	name := strings.ReplaceAll(passes[len(passes)-1], ",", "-")
+	var rep map[string]any
+	raw, err := os.ReadFile(report(j.Out, name))
+	if err != nil || json.Unmarshal(raw, &rep) != nil {
+		return "", fmt.Errorf("read %s: %w", report(j.Out, name), cmp.Or(err, errors.New("not a JSON object")))
+	}
+	gate, _ := rep["gold_gate"].(map[string]any)
+	src, _ := gate["checkpoint"].(string)
+	if passed, _ := gate["passed"].(bool); !passed || roundOf(src) > 0 {
+		return "", nil // a failed gate keeps nothing; a round name is already a kept copy
+	}
+	kept, round := keptRound(j.Out, gate["run_id"])
+	if kept != "" {
+		return kept, nil
+	}
+	label := fmt.Sprintf("round%d-pass", round)
+	dest := filepath.Join(j.Out, label+"-checkpoint-"+name)
+	if err := os.CopyFS(dest, os.DirFS(src)); err != nil {
+		return "", err
+	}
+	gate["checkpoint"], gate["copied_from"], rep["contract"] = dest, src, contractOf(optionArgs(j))
+	out, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return dest, paths.AtomicWrite(report(j.Out, label+"-"+name), append(out, '\n'), 0o644)
+}
+
+// keptRound is the kept copy of run runID when one exists, else the next free round number in out.
+func keptRound(out string, runID any) (kept string, next int) {
+	for _, r := range reports(out) {
+		if roundOf(r.Gate.Checkpoint) > 0 && r.Gate.RunID == runID {
+			return r.Gate.Checkpoint, 0
+		}
+	}
+	next = 1
+	dirs, _ := filepath.Glob(filepath.Join(out, "round*-pass-checkpoint-*"))
+	for _, d := range dirs {
+		next = max(next, roundOf(d)+1)
+	}
+	return "", next
 }
 
 // runPass runs one trainer pass on the labels, keeping the machine awake when caffeinate exists.
@@ -639,6 +721,8 @@ func (j Job) Status(ctx context.Context) Status {
 	var st Status
 	st.Server, st.URL, st.Model = Server(ctx)
 	st.Serving = j.Serving(ctx)
+	st.Newest, _, _ = j.Latest()
+	st.Auto = j.AutoServe
 	st.PID = j.PID()
 	switch {
 	case st.PID > 0:
@@ -661,6 +745,9 @@ func (s Status) Text(w io.Writer) {
 	fmt.Fprintf(w, "server: %s (%s)%s\n", s.Server, s.URL, map[bool]string{true: " " + s.Model}[s.Model != ""])
 	if s.Serving != "" {
 		fmt.Fprintf(w, "serving: %s\n", s.Serving)
+	}
+	if s.Newest != "" {
+		fmt.Fprintf(w, "newest kept pass: %s (JEV_SERVE=%s)\n", s.Newest, cmp.Or(s.Auto, "unset: serve by hand"))
 	}
 	switch s.State {
 	case "running":
@@ -839,10 +926,11 @@ func Resolve(trainer, out, service string) (Job, error) {
 			return Job{}, err
 		}
 	}
-	if remembered(j) == r {
+	keep := remembered{Trainer: j.Trainer, Out: j.Out, Service: j.Service}
+	if keep == r {
 		return j, nil
 	}
-	b, err := json.Marshal(remembered(j))
+	b, err := json.Marshal(keep)
 	if err != nil {
 		return Job{}, err
 	}
