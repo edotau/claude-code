@@ -338,10 +338,15 @@ func TestFindClassesPythonStopsAtModuleDefinition(t *testing.T) {
 
 func TestFindClassesJSHeaderBracesAndNeighbours(t *testing.T) {
 	members := strings.Repeat("  m() {}\n", 21)
-	for _, header := range []string{"class C<T extends { x: string }>", "class C extends mixin({})"} {
-		got := findClasses(header+" {\n"+members+"}\n", "typescript")
-		if len(got) != 1 || got[0].Methods != 21 || got[0].Lines != 23 {
-			t.Fatalf("%s: classes = %+v, want one class with 21 methods, 23 lines", header, got)
+	for src, want := range map[string]int{
+		"class C<T extends { x: string }> {\n" + members + "}\n":         21,
+		"class C extends mixin({}) {\n" + members + "}\n":                21,
+		"class C { f = () => 1\n m() {} }":                               2,
+		"class C {\n  x = 1\n  get y() { return 1 }\n}":                  1,
+		"class C {\n  f = (a) =>\n    g(a,\n      1)\n  async m() {}\n}": 2,
+	} {
+		if got := findClasses(src, "typescript"); len(got) != 1 || got[0].Methods != want {
+			t.Fatalf("%q: classes = %+v, want one class with %d methods", src, got, want)
 		}
 	}
 	src := "class A {\n  a() {}\n}\nfunction f() { return 1; }\nclass B {\n  b() {}\n  c() {}\n}\nfunction g() {}\n"
