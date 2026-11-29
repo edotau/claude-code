@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -478,5 +479,43 @@ func TestPhase11HookCacheHitUsesJevAnswer(t *testing.T) {
 	}
 	if got := hookAgent(task); got != "codex" {
 		t.Fatalf("agent pick = %q", got)
+	}
+}
+
+func TestPhase11JevFillCachesTierAndAgentAndClearsMarker(t *testing.T) {
+	effortHome(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(`{"answers":{"tier":{"choice":"deep","probabilities":{"fast":0.02,"standard":0.08,"deep":0.90}},` +
+			`"agent":{"choice":"codex","probabilities":{"codex":1}}}}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HARNESS_"+"JEV_URL", srv.URL)
+	const task = "implement phase11 background fill caching"
+	filled := map[string]string{} // kind -> key
+	old := jevFillSpawn
+	jevFillSpawn = func(kind, key string) bool { filled[kind] = key; runJevFill(kind, key); return true }
+	t.Cleanup(func() { jevFillSpawn = old })
+	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"prompt":"`+task+`"}}`), "")
+	agentEffortResult(context.Background(), in)
+	if len(filled) != 2 || hits.Load() == 0 {
+		t.Fatalf("miss did not run both fills: %v, hits=%d", filled, hits.Load())
+	}
+	now := time.Now()
+	tier, _ := readJevEntry(filled[jevKindTier], now)
+	agent, _ := readJevEntry(filled[jevKindAgent], now)
+	if tier.Alias != "opus" || tier.Signal != "jev:deep" || agent.Pick != "codex" {
+		t.Fatalf("entries: tier %+v, agent %+v", tier, agent)
+	}
+	if left, _ := filepath.Glob(filepath.Join(jevCacheDir(), "*.brief")); len(left) != 0 {
+		t.Fatalf("markers not cleared: %v", left)
+	}
+	jevFillSpawn = func(string, string) bool { t.Error("a hit spawned a fill"); return false }
+	before := hits.Load()
+	alias, signal := hookTier(context.Background(), task)
+	if got := hookAgent(task); alias != "opus" || signal != "cached-jev:deep" || got != "codex" || hits.Load() != before {
+		t.Fatalf("second call = %q, %q, %q, jev requests %d -> %d", alias, signal, got, before, hits.Load())
 	}
 }
