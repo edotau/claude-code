@@ -208,6 +208,50 @@ func containingOracle(s segView, term string) []string {
 	return out
 }
 
+// Reusing an old segment must give the same bytes as a full encode, whatever changed between the two block lists.
+func TestEncodeSegmentFromMatchesFullEncode(t *testing.T) {
+	blocks := []string{
+		"## router retry\nrouter retries a rate limit once",
+		"## marked entry <!-- id:0123abcd -->\nproxy keeps the marker",
+		"## SUPERSEDED old pin\nthe pin moved to the vault",
+		"- worktree lanes land on main",
+		"---",
+		"## memory index\nsegments copy unchanged blocks",
+	}
+	edited := slices.Clone(blocks)
+	edited[3] = "- worktree lanes land on the working branch"
+	reordered := slices.Clone(blocks)
+	slices.Reverse(reordered)
+	garbage := append(segView{}, encodeSegment(blocks)[:20]...)
+	cases := []struct {
+		name      string
+		old, next []string
+		oldSeg    segView
+	}{
+		{name: "same", old: blocks, next: blocks},
+		{name: "append", old: blocks[:4], next: blocks},
+		{name: "prepend", old: blocks[1:], next: blocks},
+		{name: "removed middle", old: blocks, next: slices.Delete(slices.Clone(blocks), 2, 3)},
+		{name: "one edited", old: blocks, next: edited},
+		{name: "reordered", old: blocks, next: reordered},
+		{name: "duplicated", old: blocks, next: append(slices.Clone(blocks), blocks[0])},
+		{name: "nil old", next: blocks},
+		{name: "truncated old", next: blocks, oldSeg: garbage},
+	}
+	for _, c := range cases {
+		old := c.oldSeg
+		if old == nil && c.old != nil {
+			old = encodeSegment(c.old)
+		}
+		if got, want := encodeSegmentFrom(c.next, old), encodeSegment(c.next); !bytes.Equal(got, want) {
+			t.Errorf("%s: reuse encode differs from full encode (%d vs %d bytes)", c.name, len(got), len(want))
+		}
+	}
+	if full := encodeSegment(blocks); !full.docSuperseded(2) {
+		t.Fatal("fixture lost its superseded block; the flag copy is not exercised")
+	}
+}
+
 // A segment whose term starts are scrambled (a damaged or foreign file) must end the term walk, never loop.
 func TestContainingTerminatesOnScrambledTermStarts(t *testing.T) {
 	base := encodeSegment([]string{"- agent subagent agents reagent agentic", "- routing router rerouting routed"})
