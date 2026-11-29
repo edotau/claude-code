@@ -3,6 +3,7 @@ package redact
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -253,5 +254,38 @@ func TestFileWindowBoundary(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || len(after) != len(input) || !json.Valid(after) || bytes.Contains(after, []byte(value)) {
 		t.Fatal("boundary overwrite invariant")
+	}
+}
+
+// Guards H8: FileAt refuses a hard-linked file with ErrHardLink and writes nothing; a plain file still masks.
+func TestFileAtHardLink(t *testing.T) {
+	const value = "FAKE-SECRET-0123456789abcdef"
+	m := FromValues([]string{value})
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	body := []byte(`{"k":"` + value + `"}` + "\n")
+	if err := errors.Join(os.WriteFile(filepath.Join(dir, "linked.jsonl"), body, 0o600),
+		os.WriteFile(filepath.Join(dir, "plain.jsonl"), body, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other.jsonl")
+	if err := os.Link(filepath.Join(dir, "linked.jsonl"), other); err != nil {
+		t.Skipf("hard links unsupported: %v", err)
+	}
+	if hits, err := FileAt(root, "linked.jsonl", m, 0); !errors.Is(err, ErrHardLink) || hits != 0 {
+		t.Fatalf("linked: hits %d err %v, want ErrHardLink", hits, err)
+	}
+	if a, _ := os.ReadFile(filepath.Join(dir, "linked.jsonl")); !bytes.Equal(a, body) {
+		t.Fatal("linked file changed")
+	}
+	if b, _ := os.ReadFile(other); !bytes.Equal(b, body) {
+		t.Fatal("other name changed")
+	}
+	if hits, err := FileAt(root, "plain.jsonl", m, 0); err != nil || hits != 1 {
+		t.Fatalf("plain: hits %d err %v, want 1", hits, err)
 	}
 }

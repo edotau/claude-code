@@ -17,12 +17,12 @@ import (
 
 func TestTranscriptFix(t *testing.T) {
 	files, original, young, outside := transcriptFixture(t)
-	report := transcriptRun(t, 1, "--secrets", "--since", "1")
+	report := transcriptRun(t, 1, "secrets", "--since", "1")
 	if !strings.Contains(report, "matches 8") {
 		t.Fatal("report missed placeholder matches")
 	}
 	transcriptUnchanged(t, append(files, young, outside), original)
-	fixed := transcriptRun(t, 0, "--secrets", "--fix", "--since", "1")
+	fixed := transcriptRun(t, 0, "secrets", "--fix", "--since", "1")
 	for _, want := range []string{"masked files 3, matches masked 6", "temporary task outputs: scanned 1, with matches 1, matches 2, masked files 1", "skipped: not idle 1", "skipped: symlink or outside root 1", "skipped: not yet enabled 1"} {
 		if !strings.Contains(fixed, want) {
 			t.Fatalf("missing count: %s", want)
@@ -30,13 +30,13 @@ func TestTranscriptFix(t *testing.T) {
 	}
 	transcriptMasked(t, files, original)
 	transcriptUnchanged(t, []string{young, outside}, original)
-	again := transcriptRun(t, 0, "--secrets", "--fix", "--since", "1")
+	again := transcriptRun(t, 0, "secrets", "--fix", "--since", "1")
 	if strings.Contains(again, "masked files 1") || strings.Contains(again, "masked files 3") {
 		t.Fatal("repeat changed files")
 	}
 	invalid := filepath.Join(filepath.Dir(young), "invalid.jsonl")
 	transcriptWrite(t, invalid, []byte(transcriptFake), 20*time.Minute)
-	result := transcriptRun(t, 0, "--secrets", "--fix", invalid)
+	result := transcriptRun(t, 0, "secrets", "--fix", invalid)
 	if !strings.Contains(result, "skipped: would not stay valid 1") {
 		t.Fatal("missing invalid-file skip")
 	}
@@ -157,19 +157,19 @@ func TestTranscriptWindow(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	path := filepath.Join(cfg, "projects", "old.jsonl")
 	transcriptWrite(t, path, []byte(transcriptFake), 8*24*time.Hour)
-	_, opts := doctorFlags()
+	_, opts := doctorFlags("secrets")
 	if opts.days != 7 {
 		t.Fatal("default window is not seven days")
 	}
 	var report bytes.Buffer
-	if code := transcriptAudit(&report, false, nil, opts.days); code != 0 {
+	if code, _ := transcriptAudit(&report, false, nil, opts.days); code != 0 {
 		t.Fatalf("default exit %d", code)
 	}
 	if !strings.Contains(report.String(), "claude projects: scanned 0") || !strings.Contains(report.String(), "older (include with --days 0) 1") {
 		t.Fatal("old transcript not explicitly skipped")
 	}
 	report.Reset()
-	if code := transcriptAudit(&report, false, nil, 0); code != 1 {
+	if code, _ := transcriptAudit(&report, false, nil, 0); code != 1 {
 		t.Fatalf("all ages exit %d", code)
 	}
 	if !strings.Contains(report.String(), "claude projects: scanned 1, with matches 1, matches 1") {
@@ -186,7 +186,7 @@ func TestTranscriptBreakdown(t *testing.T) {
 
 	transcriptWrite(t, filepath.Join(cfg, "projects", "s.jsonl"), []byte(listed+" "+transcriptFake+" "+listed+"\n"), time.Hour)
 	var report bytes.Buffer
-	transcriptAudit(&report, false, nil, 0)
+	_, _ = transcriptAudit(&report, false, nil, 0)
 	for _, want := range []string{"claude projects: scanned 1, with matches 1, matches 1,", "vault value: 1 from 1 needles",
 		fmt.Sprintf(`FAKE_TOKEN "" raw %d B: 1`, len(transcriptFake))} {
 		if !strings.Contains(report.String(), want) {
@@ -321,4 +321,75 @@ func transcriptBenchmarkFiles(b *testing.B, count, size int) []string {
 		files[i] = path
 	}
 	return files
+}
+
+// transcriptIsolate points the stores at temp dirs (config, HOME, TMPDIR, cwd) and returns the config dir.
+func transcriptIsolate(t *testing.T) string {
+	t.Helper()
+	cfg := useTranscriptValues(t, map[string]string{"FAKE_TOKEN": transcriptFake})
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(doctorGitFixture(t, false))
+	return cfg
+}
+
+// Guards H8: --fix never writes through a hard link; both names keep their bytes and the store names the file.
+func TestTranscriptFixLeavesHardLinkedFile(t *testing.T) {
+	cfg := transcriptIsolate(t)
+	body := []byte(`{"raw":"` + transcriptFake + `"}` + "\n")
+	a := filepath.Join(cfg, "projects", "p", "a.jsonl")
+	transcriptWrite(t, a, body, 20*time.Minute)
+	b := filepath.Join(t.TempDir(), "b.jsonl") // outside the store, so only a.jsonl is walked
+	if err := os.Link(a, b); err != nil {
+		t.Skipf("hard links unsupported: %v", err)
+	}
+	_, out, _ := hosttest.CaptureOutput(t, func() int { return Run([]string{"secrets", "--fix", "--format", "json"}) })
+	transcriptUnchanged(t, []string{a, b}, body)
+	var doc secretsJSON
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v", err)
+	}
+	for _, s := range doc.Transcripts.Stores {
+		if s.Name != "claude projects" {
+			continue
+		}
+		if s.Skipped["hard link"] != 1 || len(s.HardLinked) != 1 || filepath.Base(s.HardLinked[0]) != "a.jsonl" {
+			t.Fatalf("hard link not reported: skipped=%v hard_linked=%v", s.Skipped, s.HardLinked)
+		}
+		return
+	}
+	t.Fatal("claude projects store missing from the document")
+}
+
+// Guards C3: `secrets --format json` on a clean store prints exactly one JSON document on stdout, with the audits map.
+func TestSecretsJSONIsOneDocument(t *testing.T) {
+	transcriptIsolate(t)
+	_, out, _ := hosttest.CaptureOutput(t, func() int { return Run([]string{"secrets", "--format", "json"}) })
+	var doc secretsJSON
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v", err)
+	}
+	for _, key := range []string{"scan", "git", "vault"} {
+		if _, ok := doc.Audits[key]; !ok {
+			t.Errorf("audits lacks %q: %v", key, doc.Audits)
+		}
+	}
+}
+
+// A target is a file or a directory: a directory selects the files under it, not a sibling sharing its prefix.
+func TestTranscriptSelectedDirectoryTarget(t *testing.T) {
+	sep := string(filepath.Separator)
+	dir := sep + "store" + sep + "proj"
+	for path, want := range map[string]bool{
+		dir + sep + "a.jsonl":               true,
+		dir + sep + "sub" + sep + "b.jsonl": true,
+		dir + "-other" + sep + "c.jsonl":    false,
+		sep + "store" + sep + "x.jsonl":     false,
+	} {
+		if got := transcriptSelected(path, []string{dir}); got != want {
+			t.Errorf("dir target, %s: selected %v, want %v", path, got, want)
+		}
+	}
+	if !transcriptSelected(dir+sep+"a.jsonl", []string{dir + sep + "a.jsonl"}) || !transcriptSelected(dir, nil) {
+		t.Error("exact file target or no targets must still select")
+	}
 }

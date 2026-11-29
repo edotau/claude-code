@@ -50,14 +50,14 @@ func TestDoctorSecretAuditExitCodes(t *testing.T) {
 					want = 1
 				}
 				if code != want {
-					t.Errorf("doctor --%s exit %d, want %d", mode, code, want)
+					t.Errorf("doctor %s exit %d, want %d", mode, code, want)
 				}
 				if strings.Contains(stdout+stderr, value) {
 					t.Fatal("doctor leaked the fake raw value")
 				}
-				prefix := "doctor --scan:"
+				prefix := "doctor scan:"
 				if mode == "git" {
-					prefix = "doctor --git:"
+					prefix = "doctor git:"
 				}
 				if !strings.Contains(stdout, prefix) {
 					t.Errorf("missing audit prefix %q", prefix)
@@ -81,7 +81,7 @@ func doctorSecretAuditFixture(t *testing.T, mode string, finding bool) ([]string
 	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--" + mode}
+	args := []string{mode}
 	if mode == "scan" {
 		return append(args, path), value
 	}
@@ -109,7 +109,7 @@ func TestDoctorSecretsWorstExitWins(t *testing.T) {
 				wrongVaultKey(t)
 			}
 			code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-				return Run([]string{"--secrets", "--since", "1"})
+				return Run([]string{"secrets", "--since", "1"})
 			})
 			if code != 1 {
 				t.Errorf("%s finding was lost: exit %d, want 1", finding, code)
@@ -124,9 +124,8 @@ func TestDoctorSecretsWorstExitWins(t *testing.T) {
 func TestDoctorAuditUsageErrors(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	for _, args := range [][]string{
-		{"unexpected"}, {"--git", "unexpected"},
-		{"--scan", "--format", "json"}, {"--git", "--format", "json"},
-		{"--secrets", "--format", "json"},
+		{"unexpected"}, {"git", "unexpected"},
+		{"scan", "--format", "json"}, {"git", "--format", "json"},
 	} {
 		code, _, _ := hosttest.CaptureOutput(t, func() int { return Run(args) })
 		if code != 2 {
@@ -202,15 +201,15 @@ func checkDoctorVaultJSON(t *testing.T, stdout string) {
 	}
 }
 
-// doctor --audit (text) reproduces exactly what the old `audit` verb printed for the same fixture log
+// doctor audit (text) reproduces exactly what the old `audit` verb printed for the same fixture log
 func TestDoctorAuditTextMatchesOldAuditFormat(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	audit.Log(audit.ProviderSwitch, "gemini", "")
 	audit.LogSession(audit.HookBlocked, "0f0ce843-24b4-492c-af96-5fc141ea3371", "safety", "destructive command")
 
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--audit"}) })
+	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"audit"}) })
 	if code != 0 {
-		t.Fatalf("doctor --audit = %d, want 0: %s", code, stderr)
+		t.Fatalf("doctor audit = %d, want 0: %s", code, stderr)
 	}
 
 	ev, err := audit.Read(time.Time{})
@@ -229,23 +228,23 @@ func TestDoctorAuditTextMatchesOldAuditFormat(t *testing.T) {
 		want.WriteString("\n")
 	}
 	if stdout != want.String() {
-		t.Errorf("doctor --audit text =\n%q\nwant\n%q", stdout, want.String())
+		t.Errorf("doctor audit text =\n%q\nwant\n%q", stdout, want.String())
 	}
 	audit.Log(audit.HookBlocked, "safety", "destructive command") // a probe run: no session id
-	_, stdout, _ = hosttest.CaptureOutput(t, func() int { return Run([]string{"--audit"}) })
+	_, stdout, _ = hosttest.CaptureOutput(t, func() int { return Run([]string{"audit"}) })
 	if !strings.HasSuffix(stdout, "1 of 2 hook_blocked had a test/probe session id (empty or not a real session's shape)\n") {
-		t.Errorf("doctor --audit text = %q, want the test/probe count last", stdout)
+		t.Errorf("doctor audit text = %q, want the test/probe count last", stdout)
 	}
 }
 
-// doctor --audit --format json carries the same Days/Summary/Events shape the old `audit --format json` printed.
+// doctor audit --format json carries the same Days/Summary/Events shape the old `audit --format json` printed.
 func TestDoctorAuditJSONShape(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	audit.Log(audit.SecretSet, "OPENAI_API_KEY", "")
 
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--audit", "--format", "json"}) })
+	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"audit", "--format", "json"}) })
 	if code != 0 {
-		t.Fatalf("doctor --audit --format json = %d, want 0: %s", code, stderr)
+		t.Fatalf("doctor audit --format json = %d, want 0: %s", code, stderr)
 	}
 	var got struct {
 		Days    int                  `json:"days"`
@@ -253,7 +252,7 @@ func TestDoctorAuditJSONShape(t *testing.T) {
 		Events  []audit.Event        `json:"events"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("doctor --audit --format json did not decode: %v\n%s", err, stdout)
+		t.Fatalf("doctor audit --format json did not decode: %v\n%s", err, stdout)
 	}
 	if got.Days != 7 {
 		t.Errorf("Days = %d, want 7 (default)", got.Days)
@@ -263,12 +262,12 @@ func TestDoctorAuditJSONShape(t *testing.T) {
 	}
 }
 
-// doctor --audit --days rejects a non-positive value with exit 2 and says what to pass instead.
+// doctor audit --days rejects a non-positive value with exit 2 and says what to pass instead.
 func TestDoctorAuditRejectsNonPositiveDays(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--audit", "--days", "0"}) })
+	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"audit", "--days", "0"}) })
 	if code != 2 {
-		t.Errorf("doctor --audit --days 0 = %d, want 2", code)
+		t.Errorf("doctor audit --days 0 = %d, want 2", code)
 	}
 	if !strings.Contains(stderr, "--days must be at least 1") || !strings.Contains(stderr, "try --days 7") {
 		t.Errorf("stderr = %q, want the --days minimum and a suggested value", stderr)
@@ -296,30 +295,35 @@ func TestDoctorJSONWriteError(t *testing.T) {
 	}
 }
 
-// Regression: doctor --audit --format json exits non-zero when writing to stdout fails.
+// Regression: doctor audit --format json exits non-zero when writing to stdout fails.
 func TestDoctorAuditJSONWriteError(t *testing.T) {
 	hosttest.ClosedStdout(t)
 
-	code := Run([]string{"--audit", "--format", "json"})
+	code := Run([]string{"audit", "--format", "json"})
 	if code == 0 {
-		t.Errorf("doctor --audit --format json on closed stdout: exit %d, want non-zero", code)
+		t.Errorf("doctor audit --format json on closed stdout: exit %d, want non-zero", code)
 	}
 }
 
-func TestDoctorRejectsConflictingModes(t *testing.T) {
+func TestDoctorRejectsUnknownVerbAndBarePositional(t *testing.T) {
 	vaulttest.UseFreshKey(t)
-	for _, args := range [][]string{
-		{"--scan", "--audit"}, {"--secrets", "--refresh"},
-		{"--git", "--audit"}, {"--audit", "--refresh"},
-		{"--mcp", "--scan"}, {"--prompts", "--audit"}, {"--prompts", "--mcp"},
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unknown verb", []string{"bogus"}, "unknown subcommand"},
+		{"positional on bare doctor", []string{"--refresh", "extra"}, "unexpected arguments"},
 	} {
-		code, _, errOut := hosttest.CaptureOutput(t, func() int { return Run(args) })
-		if code != 2 {
-			t.Errorf("doctor %v exit %d, want 2", args, code)
-		}
-		if !strings.Contains(errOut, "cannot combine") {
-			t.Errorf("doctor %v stderr %q does not name the conflict", args, errOut)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			code, _, errOut := hosttest.CaptureOutput(t, func() int { return Run(tc.args) })
+			if code != 2 {
+				t.Errorf("doctor %v exit %d, want 2", tc.args, code)
+			}
+			if !strings.Contains(errOut, tc.want) {
+				t.Errorf("doctor %v stderr %q, want %q", tc.args, errOut, tc.want)
+			}
+		})
 	}
 }
 
@@ -339,9 +343,9 @@ func TestDoctorProxyFlag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proxyCheck = func(context.Context) (string, bool) { return tc.detail, tc.bad }
-			code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--proxy"}) })
+			code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"proxy"}) })
 			if code != tc.want || !strings.Contains(stdout, "proxy") || !strings.Contains(stdout, tc.detail) {
-				t.Fatalf("doctor --proxy = (%d, %q, %q), want exit %d with %q", code, stdout, stderr, tc.want, tc.detail)
+				t.Fatalf("doctor proxy = (%d, %q, %q), want exit %d with %q", code, stdout, stderr, tc.want, tc.detail)
 			}
 		})
 	}
@@ -356,7 +360,7 @@ func TestMain(m *testing.M) {
 
 func TestDoctorAgentRows(t *testing.T) {
 	doctorScratch(t)
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--agent", "codex"}) })
+	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"agent", "codex"}) })
 	if code != 1 {
 		t.Errorf("exit %d, want 1 (binary and login missing in a scratch dir)", code)
 	}
@@ -366,7 +370,7 @@ func TestDoctorAgentRows(t *testing.T) {
 			t.Errorf("missing row %q in %q (stderr %q)", want, stdout, stderr)
 		}
 	}
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--agent", "nope"}) }); code != 2 ||
+	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"agent", "nope"}) }); code != 2 ||
 		!strings.Contains(stderr, "unknown agent") {
 		t.Errorf("unknown agent: exit %d, stderr %q, want 2 naming the roster", code, stderr)
 	}
@@ -383,7 +387,7 @@ func TestDoctorAgentHealthy(t *testing.T) {
 	if err := os.MkdirAll(proj, 0o755); err != nil || os.WriteFile(filepath.Join(proj, "a.md"), nil, 0o644) != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--agent", "codex", "--format", "json"}) })
+	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"agent", "codex", "--format", "json"}) })
 	if code != 0 {
 		t.Fatalf("healthy codex exit %d, want 0: %s %s", code, stdout, stderr)
 	}
@@ -404,7 +408,7 @@ func TestDoctorAgentHealthy(t *testing.T) {
 	if d := got.Checks[3].Detail; !strings.HasPrefix(d, "1 agent(s) at ") {
 		t.Errorf("projection detail = %q", d)
 	}
-	_, text, _ := hosttest.CaptureOutput(t, func() int { return Run([]string{"--agent", "claude"}) })
+	_, text, _ := hosttest.CaptureOutput(t, func() int { return Run([]string{"agent", "claude"}) })
 	for _, want := range []string{"claude binary", "claude login", "claude route", "claude projection"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("claude rows lack %q: %q", want, text)

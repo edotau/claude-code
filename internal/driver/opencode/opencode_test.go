@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -237,15 +236,17 @@ func TestOpencodeLaunchEnvIncludesVaultCredential(t *testing.T) {
 // No login and no key stays quiet; an unreadable login store and a failed overlay write each print one notice line.
 func TestOpencodeLaunchEnvReportsErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name, version string
-		listErr       error
-		want          []string
+		name, auth string
+		want       []string
 	}{
-		{"missing credential is silent", "1.19.3", nil, []string{"opencode.json"}},
-		{"unreadable login store is reported", "2.0.0", errors.New("store locked"), []string{"could not be read", "opencode.json"}},
+		{"missing credential is silent", "", []string{"opencode.json"}},
+		{"unreadable login store is reported", "{bad", []string{"could not be read", "opencode.json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fakeOpencode(t, tc.version, "", tc.listErr)
+			data, _ := fakeOpencode(t, "1.19.3", "", nil)
+			if tc.auth != "" {
+				writeAuthJSON(t, data, tc.auth)
+			}
 			vaulttest.Use(t)
 			t.Setenv(opencodeAPIKeyEnv, "")
 			if err := os.MkdirAll(filepath.Join(paths.StateDir(), "opencode", "opencode.json"), 0o700); err != nil {

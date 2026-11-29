@@ -44,6 +44,7 @@ func Serve(ctx context.Context, port int) error {
 	}
 	defer cleanup()
 	proxy.RetireOlder(prev, st.Port) // a co-bound older daemon drains and exits; clients never see a closed port
+	defer proxy.StartMask(st)()
 
 	r := newRouter(secret)
 	defer drainStateWrites(r) // in-flight state writes finish before the process exits, within a short bound

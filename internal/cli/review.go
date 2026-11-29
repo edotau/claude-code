@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent/ask"
+	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/dev/review/diff"
@@ -16,6 +17,7 @@ import (
 
 // reviewTools are the evaluate-code/simplify detectors, each keeping its former Python CLI.
 var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr io.Writer) int{
+	"lint":     func(a []string, _ io.Reader, o, e io.Writer) int { return reviewLint(a, o, e) },
 	"simplify": func(a []string, _ io.Reader, o, e io.Writer) int { return source.RunSimplify(a, o, e) },
 	"diff":     func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunDiff(a, o, e) },
 	"pr":       func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunPR(a, o, e) },
@@ -26,6 +28,34 @@ var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr
 	"resolve":  func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewResolve(a, o) },
 	"round":    func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewRound(a, o) },
 	"loop":     func(a []string, _ io.Reader, _, _ io.Writer) int { return reviewLoop(a) },
+}
+
+var reviewLintPage = helptext.Page{
+	Usage: "claude-code review lint [--base <rev>] [--format text|json] <pkg>...",
+	About: "Run golangci-lint on Go packages, reporting only new issues since the base revision.",
+}
+
+func reviewLint(args []string, stdout, stderr io.Writer) int {
+	fs := helptext.NewFlagSet("review lint", reviewLintPage)
+	fs.SetOutput(stderr)
+	base := fs.String("base", "main", "report only issues new since this revision")
+	format := helptext.FormatFlag(fs)
+	pkgs, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	if len(pkgs) == 0 {
+		fmt.Fprintln(stderr, "review lint: want at least one Go package pattern (./path or ./path/...)")
+		return inspect.CheckExitUsage
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(stderr, "review lint: %v\n", err)
+		return inspect.CheckExitUsage
+	}
+	return inspect.LintPackages(inspect.PackageLintOptions{
+		Dir: dir, Base: *base, Format: *format, Pkgs: pkgs, Out: stdout, Err: stderr,
+	})
 }
 
 var reviewLoopPage = helptext.Page{
@@ -130,6 +160,7 @@ var reviewPage = helptext.Page{
 	Usage: "claude-code review <tool> [args...]",
 	About: "Review detectors and the review-round ledger; each tool has its own flags.",
 	Commands: [][2]string{
+		{"lint", "golangci-lint on packages, new issues since --base"},
 		{"simplify", "complexity + quality pass (--complexity, --comments)"},
 		{"diff", "diff lines that don't trace to the task"},
 		{"pr", "a branch's changes by category, risk and review order"},
@@ -173,6 +204,7 @@ func reviewSpec() *helptext.Node {
 	for _, n := range reviewToolNames() {
 		sub[n] = &helptext.Node{}
 	}
+	sub["lint"].Flags = []helptext.Flag{helptext.Plain("base"), helptext.CompletionFormatFlag()}
 	sub["resolve"].Flags = []helptext.Flag{helptext.Plain("cite"), helptext.Plain("span")}
 	sub["round"].Flags = []helptext.Flag{helptext.CompletionFormatFlag()}
 	sub["loop"].Flags = []helptext.Flag{

@@ -16,7 +16,6 @@
 # legacy-layout: msg-log
 # legacy-layout: notices
 # legacy-layout: oauth-usage-cache
-# legacy-layout: opencode-auth-cache
 # legacy-layout: opencode-models-check
 # legacy-layout: opencode-overlay
 # legacy-layout: picker-additions
@@ -65,7 +64,6 @@ model-prices | cache | 1 | state/harness/router/prices.json | internal/routing/c
 msg-log | log | 1 | state/harness/msgs/*/log.jsonl | internal/dev/worktree | keep
 notices | log | 1 | state/harness/notices/*.jsonl | internal/dev/worktree | keep
 oauth-usage-cache | cache | 1 | state/harness/cache/claude-oauth-usage.json | internal/dev/usage | keep
-opencode-auth-cache | cache | 1 | state/harness/vendors/opencode-auth.json | internal/driver/opencode | keep
 opencode-models-check | cache | 2 | state/harness/opencode-models-check.json | internal/routing/catalog | keep
 opencode-overlay | derived | 1 | state/harness/opencode/*.json | internal/routing/agentconfig | keep
 pi-config | derived | 1 | state/harness/pi/*/runs/*/*.json | internal/driver/pi | clean:pi-runs

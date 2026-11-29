@@ -105,5 +105,5 @@ auto-loads while you work in that code). Anything unlisted: `claude-code -h`.
 | Messages between agents | `claude-code agents msg --from <agent>` reads new ones · `agents msg @<name> "<text>" --from <agent>` replies | `rules/harness/agent.md` → Messages; an agent CLI reads at the start and end of a turn |
 | Memory | `claude-code memory search <terms>` | `rules/harness/persistent-memory.md` |
 | Git and worktrees | `claude-code worktree create\|land <name>` | `rules/harness/workflow-tree.md` |
-| Network, web, MCP, cleanup | `claude-code doctor --mcp` · `claude-code network websearch --query "<q>"` | `rules/harness/network.md` |
+| Network, web, MCP, cleanup | `claude-code doctor mcp` · `claude-code network websearch --query "<q>"` | `rules/harness/network.md` |
 | Test, lint, review | `go test ./internal/<pkg>` · `claude-code agents diff --check` · `/code-review` | `rules/standards/quality.md` |

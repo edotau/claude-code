@@ -299,14 +299,14 @@ func (s *secretScanner) scanConfigs(targets []string) int {
 		s.scanVault()
 	}
 	if n := len(s.Findings); n > 0 {
-		fmt.Fprintf(s.Out, "doctor --scan: %d finding(s) — move inline values into the vault with `claude-code vault set`.\n", n)
+		fmt.Fprintf(s.Out, "doctor scan: %d finding(s) — move inline values into the vault with `claude-code vault set`.\n", n)
 		return providers.ExitFindings
 	}
-	fmt.Fprintln(s.Out, "doctor --scan: clean.")
+	fmt.Fprintln(s.Out, "doctor scan: clean.")
 	return providers.ExitClean
 }
 
-// auditOpts selects the credential audits doctor --scan/--git/--secrets runs.
+// auditOpts selects the credential audits doctor scan|git|secrets runs.
 type auditOpts struct {
 	Scan, Git, Vault bool
 	Targets          []string
@@ -335,7 +335,7 @@ func auditReports(w io.Writer, o auditOpts) int {
 		fmt.Fprint(w, sep)
 		dir, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "claude-code: doctor --git: %v\n", err)
+			fmt.Fprintf(os.Stderr, "claude-code: doctor git: %v\n", err)
 			return 1
 		}
 		rc, sep = max(rc, providers.ScanGit(w, dir, o.Rev, o.Since)), "\n"

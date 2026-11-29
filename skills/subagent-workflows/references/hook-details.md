@@ -49,7 +49,7 @@ A file the same command line writes from `echo`/`printf` (a redirect or `tee`) a
 write-path checks (this hook and docs-placement) read glued and fd redirects (`a>f`, `cp a f 2>&1`, `>|f`), keep a
 subshell's `cd` inside it, and take `mv -t DIR`'s sources, not `DIR`, as moved away. `safety-scan` places a
 command's relative operand (`..` included) in the session cwd under a Read deny, refusing a climbing one only after
-a cd to an unknown dir. Blocks log to `claude-code doctor --audit` by reason, pattern and session id, never the
+a cd to an unknown dir. Blocks log to `claude-code doctor audit` by reason, pattern and session id, never the
 command text.
 
 A plain Python script fed on stdin (`python3 [-I…] - <<'EOF'`, `uv run python -`; quoted delimiter or a body with no

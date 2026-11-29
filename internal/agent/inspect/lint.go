@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -55,6 +56,49 @@ type LintOptions struct {
 	Recursive bool
 	JSON      bool
 	Out, Err  io.Writer
+}
+
+// PackageLintOptions is one `review lint` run: Go package patterns under Dir, issues new since Base only.
+type PackageLintOptions struct {
+	Dir, Base, Format string
+	Pkgs              []string
+	Out, Err          io.Writer
+}
+
+// pkgPattern is `.`, `./...` or ./path[/...]; anything else is refused before golangci runs.
+var pkgPattern = regexp.MustCompile(`^\.(?:/\.\.\.|/[A-Za-z0-9_][A-Za-z0-9_./-]*)?$`)
+
+// LintPackages runs the golangci-lint gate step on o.Pkgs; exit 0 clean, 1 findings, 2 usage.
+func LintPackages(o PackageLintOptions) int {
+	if err := helptext.CheckFormat(cmp.Or(o.Format, helptext.Text)); err != nil {
+		fmt.Fprintf(o.Err, "review lint: %v\n", err)
+		return CheckExitUsage
+	}
+	if len(o.Pkgs) == 0 {
+		fmt.Fprintln(o.Err, "review lint: want at least one Go package pattern (./path or ./path/...)")
+		return CheckExitUsage
+	}
+	for _, pkg := range o.Pkgs {
+		if !pkgPattern.MatchString(pkg) || strings.Contains(strings.TrimSuffix(strings.TrimSuffix(pkg, "..."), "/"), "..") {
+			fmt.Fprintf(o.Err, "review lint: invalid Go package pattern %q: want ./path or ./path/..., no parent traversal\n", pkg)
+			return CheckExitUsage
+		}
+	}
+	ctx, cancel := context.WithTimeout(withStepEnv(context.Background(), checkEnv()), checkStepTimeout)
+	defer cancel()
+	if out, err := gateRun(ctx, o.Dir, "go", append([]string{"list"}, o.Pkgs...)...); err != nil {
+		fmt.Fprintf(o.Err, "review lint: go list: %s\n", strings.TrimSpace(out+errText(out, err)))
+		return CheckExitUsage
+	}
+	st := stepFor(gateGolangci)
+	st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+cmp.Or(o.Base, "main"))
+	in := gateInput{root: o.Dir, pkgs: o.Pkgs, strict: true}
+	res, took := runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
+	g := checkGroup{tc: toolchain{kind: kindGo}, root: o.Dir}
+	found := g.findings(res.Findings, o.Dir)
+	return printCheck(LintOptions{Out: o.Out, Err: o.Err, JSON: o.Format == helptext.JSON}, CheckReport{
+		Checks: g.rows(st.gate, g.units(st, in, o.Dir), res, found, took), Findings: found,
+	})
 }
 
 // CheckRow is one (file, package or project; check) result.

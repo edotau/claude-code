@@ -135,7 +135,7 @@ func runProbe(ctx context.Context, o *doctorOpts) int {
 		row := probeAgent(ctx, leg)
 		rows = append(rows, row)
 		if err := saveProbe(row); err != nil {
-			fmt.Fprintf(os.Stderr, "doctor --probe: save %s: %v\n", row.Agent, err)
+			fmt.Fprintf(os.Stderr, "doctor probe: save %s: %v\n", row.Agent, err)
 			code = 1
 		}
 		if row.Outcome == probeWrote {
@@ -143,7 +143,7 @@ func runProbe(ctx context.Context, o *doctorOpts) int {
 		}
 	}
 	if *o.format == helptext.JSON {
-		return max(code, helptext.WriteJSONOrFail("doctor --probe", rows))
+		return max(code, helptext.WriteJSONOrFail("doctor probe", rows))
 	}
 	return max(code, printProbe(rows))
 }
@@ -164,7 +164,7 @@ func printProbe(rows []probeRecord) int {
 			r.Attempts, r.Recall, r.Reason)
 	}
 	if err := tw.Flush(); err != nil {
-		return helptext.Fail("doctor --probe: %v", err)
+		return helptext.Fail("doctor probe: %v", err)
 	}
 	return 0
 }
@@ -194,7 +194,7 @@ func probeAgent(ctx context.Context, leg probeLeg) probeRecord {
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "doctor --probe: cleanup %s: %v\n", dir, err)
+			fmt.Fprintf(os.Stderr, "doctor probe: cleanup %s: %v\n", dir, err)
 		}
 	}()
 	marker := filepath.Join(dir, "marker")

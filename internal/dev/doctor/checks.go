@@ -284,9 +284,9 @@ func auditSummary() (ok bool, detail string) {
 			parts = append(parts, fmt.Sprintf("%d %s", n, a))
 		}
 	}
-	detail = "no audited actions (claude-code doctor --audit)"
+	detail = "no audited actions (claude-code doctor audit)"
 	if len(parts) > 0 {
-		detail = strings.Join(parts, ", ") + " (claude-code doctor --audit)"
+		detail = strings.Join(parts, ", ") + " (claude-code doctor audit)"
 	}
 	if err != nil {
 		return false, "log unreadable, partial: " + detail + ": " + err.Error()

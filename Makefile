@@ -390,15 +390,15 @@ verify: audit  ## audit + doctor + proxy status
 audit-%: BIN := $(LINT_BIN)
 audit-%: $(AUDIT_PRE)  # (audit) one check of $(AUDIT_WHAT)
 	@case "$*" in \
-	git) if [ -n "$(AUDIT_GIT_RANGE)" ]; then exec $(BIN) doctor --git --range '$(AUDIT_GIT_RANGE)'; fi; \
-		if ! n=$$(git rev-list --count '@{u}..HEAD' 2>/dev/null); then exec $(BIN) doctor --git --since $(AUDIT_GIT_FALLBACK); fi; \
-		if [ "$$n" = 0 ]; then echo -e "$(C_NOTE)doctor --git skipped (no unpushed commits)"; exit 0; fi; \
-		$(BIN) doctor --git --range '@{u}..HEAD' ;; \
+	git) if [ -n "$(AUDIT_GIT_RANGE)" ]; then exec $(BIN) doctor git --range '$(AUDIT_GIT_RANGE)'; fi; \
+		if ! n=$$(git rev-list --count '@{u}..HEAD' 2>/dev/null); then exec $(BIN) doctor git --since $(AUDIT_GIT_FALLBACK); fi; \
+		if [ "$$n" = 0 ]; then echo -e "$(C_NOTE)doctor git skipped (no unpushed commits)"; exit 0; fi; \
+		$(BIN) doctor git --range '@{u}..HEAD' ;; \
 	vuln) if ! command -v govulncheck >/dev/null 2>&1; then echo -e "$(C_NOTE)govulncheck not installed — skipped (make install)"; \
 		elif ! curl -fsS -m 5 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \
 			echo -e "$(C_NOTE)govulncheck skipped (vuln.go.dev unreachable)"; \
 		else govulncheck $(PKGS); fi ;; \
-	prompts) $(BIN) doctor --prompts ;; \
+	prompts) $(BIN) doctor prompts ;; \
 	sync) out="$$(CLAUDE_CONFIG_DIR=$(CURDIR) $(BIN) agents sync --dry-run 2>&1)" || { echo "$$out"; \
 		echo -e "$(C_NOTE)sync drift: running agents sync"; CLAUDE_CONFIG_DIR=$(CURDIR) $(BIN) agents sync || exit 1; } ;; \
 	*) printf "Unknown audit '%s' (use %s)\n" "$*" "$(subst $(C_SP),|,$(AUDIT_WHAT))"; exit 1 ;; \

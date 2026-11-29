@@ -371,10 +371,10 @@ type options struct {
 	JSON          bool
 }
 
-// summary is the one-row `doctor` view of the config scan, without the live `claude mcp list` (doctor --mcp runs it).
+// summary is the one-row `doctor` view of the config scan, without the live `claude mcp list` (doctor mcp runs it).
 func summary(o options) (ok bool, detail string) {
 	rep := configReport(o)
-	detail = fmt.Sprintf("%d defined, %d secrets, %d unscanned; doctor --mcp for live health",
+	detail = fmt.Sprintf("%d defined, %d secrets, %d unscanned; doctor mcp for live health",
 		len(rep.Defs), len(rep.Secrets), len(rep.Unscanned))
 	return rep.ExitCode() == 0, detail
 }
@@ -394,7 +394,7 @@ func doctorMCP(w io.Writer, o options) int {
 		printReport(ew, rep)
 	}
 	if ew.Err != nil {
-		fmt.Fprintln(os.Stderr, "doctor --mcp: could not write report:", ew.Err)
+		fmt.Fprintln(os.Stderr, "doctor mcp: could not write report:", ew.Err)
 		return 1
 	}
 	return rep.ExitCode()

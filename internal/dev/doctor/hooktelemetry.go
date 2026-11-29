@@ -78,13 +78,13 @@ type hookCtxStat struct {
 	count, bytes, dupes int
 }
 
-// hookCtxAudit holds aggregated transcript context injection stats for `doctor --hooks`.
+// hookCtxAudit holds aggregated transcript context injection stats for `doctor hooks`.
 type hookCtxAudit struct {
 	sessions, totalBytes, recallIDs, recallDupes, recallUsed int
 	cats                                                     map[string]*hookCtxStat
 }
 
-// runHooks implements `claude-code doctor --hooks [--days N] [--format text|json]`.
+// runHooks implements `claude-code doctor hooks [--days N] [--format text|json]`.
 func runHooks(o *doctorOpts) int {
 	if o.days < 1 {
 		return helptext.FailUsage("doctor: --days must be at least 1 (try --days 7)")

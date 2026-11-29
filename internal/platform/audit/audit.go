@@ -239,14 +239,14 @@ var format = schemas.Register(schemas.Format{
 	Version: schemaVersion, Keep: "audit trail is kept; rotated at 1 MiB", Migrate: schemas.SameShape,
 })
 
-// Report prints the typed action log (switches, pins, secret sets, safety blocks, failovers) for `doctor --audit`.
+// Report prints the typed action log (switches, pins, secret sets, safety blocks, failovers) for `doctor audit`.
 func Report(days int, format string) int {
 	if days <= 0 {
-		return helptext.FailUsage("doctor --audit: --days must be at least 1, got %d; try --days 7", days)
+		return helptext.FailUsage("doctor audit: --days must be at least 1, got %d; try --days 7", days)
 	}
 	ev, err := Read(time.Now().AddDate(0, 0, -days))
 	if err != nil {
-		return helptext.Fail("doctor --audit: %v", err)
+		return helptext.Fail("doctor audit: %v", err)
 	}
 	if format == helptext.JSON {
 		if err := helptext.WriteJSON(os.Stdout, struct {
@@ -255,7 +255,7 @@ func Report(days int, format string) int {
 			Synthetic int            `json:"hook_blocked_synthetic"`
 			Events    []Event        `json:"events"`
 		}{days, Summary(ev), Synthetic(ev), ev}); err != nil {
-			return helptext.Fail("doctor --audit: %v", err)
+			return helptext.Fail("doctor audit: %v", err)
 		}
 		return 0
 	}

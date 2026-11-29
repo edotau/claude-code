@@ -8,7 +8,7 @@ paths:
 
 - Web: `claude-code network websearch --query "<query>"` or `--extract <url>`; `skills/web-explorer/SKILL.md`.
 - Browser setup: `claude-code network browser [--setup --browser <b>]`.
-- MCP: `claude-code doctor --mcp [--format json]` is read-only. Propose removal/scope fixes or moving tokens
+- MCP: `claude-code doctor mcp [--format json]` is read-only. Propose removal/scope fixes or moving tokens
   to vault-backed `${ENV}`; never remove/rotate without owner confirmation.
 - Cleanup: `claude-code clean [--list|--dry-run]` applies by default, never sweeps credentials/settings.
   Projections/sessions require opt-in `--target`.

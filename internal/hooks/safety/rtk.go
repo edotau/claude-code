@@ -376,9 +376,6 @@ func rtkPinnedForm(bin, cwd, cmd string) rtkForm {
 	return rtkForm{cmd: pinned, word: word, found: found, onPath: onPath}
 }
 
-// rtkRewriteWords are the words rtk rewrite acts on; TestRTKRewriteWordsMatchRTK fails when rtk outgrows them.
-var rtkRewriteWords = sync.OnceValue(func() map[string]bool { return shell.GuardSet("rtk_rewrite_words") })
-
 // rtkMayRewrite is false only when no word of cmd is one rtk rewrites, so skipping the ~10 ms exec loses nothing.
 func rtkMayRewrite(cmd string) bool { return rtkwrap.MayRewrite(cmd) }
 

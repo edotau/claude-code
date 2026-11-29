@@ -119,11 +119,11 @@ each Bash call:
    '^TestName$' ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`).
 6. Read-only review (`internal/hooks/safety/safety.go`): a dispatch whose brief header is `Mode: read-only review`
    is blocked from every write, by edit tools or Bash, including `git apply`, `git am` and `patch` (inspect-only
-   forms such as `--check` pass). `claude-code doctor --probe [--agent <name>]` checks this gate.
+   forms such as `--check` pass). `claude-code doctor probe [--agent <name>]` checks this gate.
 
 Claude asks; an agent without ask gets a block. A leaf gets no exception from any rule.
 Commands are matched as invocations, not as data text. Blocks name the allowed route and the owner's `!`;
-`claude-code doctor --audit` logs no command text.
+`claude-code doctor audit` logs no command text.
 
 - **safety-scan — PreToolUse:** enforces the six rules above.
 - **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
@@ -212,7 +212,7 @@ tally allow/ask/block. Permission rules live in settings; ask beats allow.
 
 ## Hook performance and contract
 
-Measure before and after: `claude-code doctor --hooks --days N` ranks hooks by the seconds a day the user waits
+Measure before and after: `claude-code doctor hooks --days N` ranks hooks by the seconds a day the user waits
 (`wait=`; `async=` ran after the tool returned), and `claude-code review bench --ab OLD,NEW --stdin <payload> --count 30
 -- hook <Event> --<module>` times two binaries interleaved on one payload and exits 1 when their output differs.
 Automated hook work changes cost only (R27).

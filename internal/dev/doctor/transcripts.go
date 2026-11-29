@@ -37,6 +37,7 @@ type transcriptCounts struct {
 	scanned, found, matches, masked, maskedMatches, failed int
 	bytes                                                  int64
 	skipped                                                map[string]int
+	hardLinked                                             []string // paths relative to the store, refused by redact.ErrHardLink
 }
 
 func transcriptStores() []transcriptStore {
@@ -79,7 +80,9 @@ func transcriptMatcher() (*secretredact.Matcher, error) {
 	return m, nil
 }
 
-func transcriptAudit(w io.Writer, fix bool, targets []string, days int) int {
+// transcriptAudit prints the store report to w and returns the worst exit plus the same data as a typed document.
+func transcriptAudit(w io.Writer, fix bool, targets []string, days int) (int, transcriptsJSON) {
+	doc := transcriptsJSON{Stores: []storeJSON{}}
 	ew := &textutil.ErrWriter{W: w}
 	fmt.Fprintln(ew, "\n== transcript stores ==")
 	m, err := transcriptMatcher()
@@ -87,34 +90,40 @@ func transcriptAudit(w io.Writer, fix bool, targets []string, days int) int {
 	if err != nil {
 		m = secretredact.WithEnvKey(secretredact.FromValues(nil))
 		fmt.Fprintln(ew, "  ⚠ vault unavailable: shapes only")
+		doc.VaultUnavailable = true
 		if !errors.Is(err, vault.ErrLocked) {
 			rc = 1
 		}
 	}
 	fmt.Fprintf(ew, "  vault values: %d, skipped: %d\n", m.Values(), m.Skipped)
+	doc.VaultValues, doc.VaultSkipped = m.Values(), m.Skipped
 	for result := range transcriptResults(m, fix, targets, days) {
 		printTranscriptCounts(ew, result.store, result.counts)
 		printTranscriptTally(ew, result.tally)
+		doc.Stores = append(doc.Stores, newStoreJSON(result))
 		if result.counts.failed > 0 || (!fix && result.counts.matches > 0) {
 			rc = 1
 		}
 	}
 	fmt.Fprintln(ew, "  agy and OpenCode: skipped: SQLite out of scope")
 	if ew.Err != nil {
-		return 1
+		return 1, doc
 	}
-	return rc
+	return rc, doc
 }
 
 func printTranscriptCounts(w io.Writer, store transcriptStore, c transcriptCounts) {
 	fmt.Fprintf(w, "  %s: scanned %d, with matches %d, matches %d, masked files %d, matches masked %d, bytes %d",
 		store.name, c.scanned, c.found, c.matches, c.masked, c.maskedMatches, c.bytes)
-	for _, reason := range []string{"older (include with --days 0)", "not yet enabled", "symlink or outside root", "not idle", "would not stay valid", "error"} {
+	for _, reason := range []string{"older (include with --days 0)", "not yet enabled", "symlink or outside root", "not idle", "would not stay valid", "hard link", "error"} {
 		if n := c.skipped[reason]; n > 0 || (reason == "not yet enabled" && store.disabled) {
 			fmt.Fprintf(w, ", skipped: %s %d", reason, n)
 		}
 	}
 	fmt.Fprintln(w)
+	for _, p := range c.hardLinked {
+		fmt.Fprintf(w, "    hard-linked, not masked: %s\n", p)
+	}
 }
 
 // tallyTop is how many vault needles and mask lengths the breakdown names, busiest first.
@@ -154,7 +163,9 @@ func transcriptSelected(path string, targets []string) bool {
 	if len(targets) == 0 {
 		return true
 	}
-	return slices.Contains(targets, path)
+	return slices.ContainsFunc(targets, func(t string) bool {
+		return path == t || strings.HasPrefix(path, strings.TrimSuffix(t, string(filepath.Separator))+string(filepath.Separator))
+	})
 }
 
 func scanTranscriptStore(s transcriptStore, counter *secretredact.Counter, fix bool, targets []string, cutoff time.Time, slots chan struct{}) transcriptCounts {
@@ -189,6 +200,7 @@ func scanTranscriptStore(s transcriptStore, counter *secretredact.Counter, fix b
 	wg.Wait()
 	close(results)
 	mergeTranscriptCounts(&c, <-total)
+	slices.Sort(c.hardLinked)
 	return c
 }
 
@@ -227,7 +239,7 @@ func scanTranscriptEntry(c *transcriptCounts, s transcriptStore, path string, d 
 	c.bytes += info.Size()
 	hits, err := transcriptFile(s.root, path, counter, fix)
 	if err != nil {
-		transcriptFailure(c, err)
+		transcriptFailure(c, err, s.root, path)
 		return
 	}
 	recordTranscriptHits(c, hits, fix)
@@ -259,7 +271,18 @@ func transcriptWalkEntry(c *transcriptCounts, s transcriptStore, root, path stri
 	return !d.IsDir() && s.accept(path) && transcriptSelected(path, targets)
 }
 
-func transcriptFailure(c *transcriptCounts, err error) {
+// transcriptFailure files err under a skip reason; a hard-link refusal keeps its path (where = root, path).
+func transcriptFailure(c *transcriptCounts, err error, where ...string) {
+	if errors.Is(err, secretredact.ErrHardLink) && len(where) == 2 {
+		rel, rerr := filepath.Rel(where[0], where[1])
+		if rerr != nil || rel == "." {
+			rel = filepath.Base(where[1])
+		}
+		c.hardLinked = append(c.hardLinked, rel)
+		c.skipped["hard link"]++
+		c.failed++
+		return
+	}
 	// The core currently exposes validation failure only as a sanitized error string.
 	if strings.Contains(err.Error(), "invalid changed JSON line") || errors.Is(err, errTranscriptInvalid) {
 		c.skipped["would not stay valid"]++
@@ -271,7 +294,7 @@ func transcriptFailure(c *transcriptCounts, err error) {
 
 var errTranscriptInvalid = errors.New("transcript would not stay valid")
 
-// transcriptFile counts path's hits, or with fix masks it under the store root (a one-file store opens from its dir).
+// transcriptFile counts path's hits; with fix it tallies first, then masks under root (a one-file store: its dir).
 func transcriptFile(root, path string, counter *secretredact.Counter, fix bool) (int, error) {
 	if !fix {
 		return counter.File(path)
@@ -285,6 +308,9 @@ func transcriptFile(root, path string, counter *secretredact.Counter, fix bool) 
 		if m.Mask(b) > 0 && !json.Valid(b) {
 			return 0, errTranscriptInvalid
 		}
+	}
+	if _, err := counter.File(path); err != nil {
+		return 0, err
 	}
 	if path == root {
 		root = filepath.Dir(root)
@@ -347,7 +373,60 @@ func mergeTranscriptCounts(c *transcriptCounts, entry transcriptCounts) {
 	c.maskedMatches += entry.maskedMatches
 	c.failed += entry.failed
 	c.bytes += entry.bytes
+	c.hardLinked = append(c.hardLinked, entry.hardLinked...)
 	for reason, n := range entry.skipped {
 		c.skipped[reason] += n
 	}
+}
+
+// secretsJSON is the `doctor secrets --format json` document; needles name records, never value bytes.
+type secretsJSON struct {
+	OK          bool            `json:"ok"`
+	Audits      map[string]int  `json:"audits"` // scan, git, vault -> exit code; absent when not run
+	Transcripts transcriptsJSON `json:"transcripts"`
+}
+
+type transcriptsJSON struct {
+	VaultValues      int         `json:"vault_values"`
+	VaultSkipped     int         `json:"vault_skipped"`
+	VaultUnavailable bool        `json:"vault_unavailable"`
+	Stores           []storeJSON `json:"stores"`
+}
+
+// storeJSON: with --fix, Kinds are the matches counted before the mask pass.
+type storeJSON struct {
+	Name          string         `json:"name"`
+	Scanned       int            `json:"scanned"`
+	Found         int            `json:"found"`
+	Matches       int            `json:"matches"`
+	Masked        int            `json:"masked"`
+	MaskedMatches int            `json:"masked_matches"`
+	Failed        int            `json:"failed"`
+	Bytes         int64          `json:"bytes"`
+	Skipped       map[string]int `json:"skipped"`
+	Kinds         map[string]int `json:"kinds"`
+	Needles       []needleJSON   `json:"needles"`
+	Masks         map[int]int    `json:"masks"`
+	HardLinked    []string       `json:"hard_linked,omitempty"`
+}
+
+type needleJSON struct {
+	Record string `json:"record"`
+	Field  string `json:"field"`
+	Form   string `json:"form"`
+	Len    int    `json:"len"`
+	Count  int    `json:"count"`
+}
+
+func newStoreJSON(r transcriptResult) storeJSON {
+	c, t := r.counts, r.tally
+	out := storeJSON{Name: r.store.name, Scanned: c.scanned, Found: c.found, Matches: c.matches, Masked: c.masked,
+		MaskedMatches: c.maskedMatches, Failed: c.failed, Bytes: c.bytes, Skipped: c.skipped,
+		Kinds: maps.Clone(t.Kinds), Masks: maps.Clone(t.Masks), HardLinked: c.hardLinked, Needles: []needleJSON{}}
+	for _, o := range slices.SortedFunc(maps.Keys(t.Needles), func(a, b secretredact.Origin) int {
+		return cmp.Or(t.Needles[b]-t.Needles[a], cmp.Compare(a.Record+a.Field+a.Form, b.Record+b.Field+b.Form))
+	}) {
+		out.Needles = append(out.Needles, needleJSON{o.Record, o.Field, o.Form, o.Len, t.Needles[o]})
+	}
+	return out
 }

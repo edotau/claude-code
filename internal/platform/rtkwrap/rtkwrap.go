@@ -55,7 +55,7 @@ func CodemodeOn(v string) bool {
 	return false
 }
 
-// Names are the shimmed commands: rtk_rewrite_words entries that are real command heads (TestNamesAreRTKWords).
+// Names are the shimmed commands: ruleWords entries that are real command heads (TestNamesAreRTKWords).
 var Names = []string{"curl", "df", "diff", "docker", "du", "find", "gh", "git", "go", "golangci-lint", "grep", "jq",
 	"kubectl", "ls", "make", "ps", "rg", "ssh", "stat", "tree", "wc"}
 

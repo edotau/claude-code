@@ -269,7 +269,7 @@ func runCaptured(t *testing.T, args ...string) (int, string) {
 }
 
 func TestPromptsListJSONAccessorsAreArrays(t *testing.T) {
-	code, out := runCaptured(t, "--prompts", "--list", "--format", "json")
+	code, out := runCaptured(t, "prompts", "--list", "--format", "json")
 	var rows []struct {
 		Accessors []string `json:"accessors"`
 	}
@@ -279,7 +279,7 @@ func TestPromptsListJSONAccessorsAreArrays(t *testing.T) {
 }
 
 func TestPromptsListPrintsOneRowPerText(t *testing.T) {
-	code, out := runCaptured(t, "--prompts", "--list")
+	code, out := runCaptured(t, "prompts", "--list")
 	rows := strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || len(rows) != len(assets.Inventory()) || !strings.Contains(rows[0], "catalog/ranks.json") {
 		t.Fatalf("exit %d, %d rows, first %q", code, len(rows), rows[0])

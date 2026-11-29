@@ -1,6 +1,6 @@
-// opencode_page.go — the opencode submenu as a searchable account list (tui.List): every stored or env-backed
-// connection, add one via `opencode auth login`, make one active (2.x), log one out (ctrl+d twice), plus model and
-// profile rows. Every other agent keeps runAgentMenu.
+// opencode_page.go — the opencode submenu as a searchable account list (tui.List): every stored connection, add one
+// via `opencode auth login`, log one out (ctrl+d twice), plus model and profile rows. Every other agent keeps
+// runAgentMenu.
 package menu
 
 import (
@@ -21,9 +21,7 @@ import (
 // Seams for the opencode page; tests replace them so no real opencode or terminal is touched.
 var (
 	opencodeAuth           = opencode.OpencodeAuth
-	opencodeMajor          = opencode.OpencodeMajor
 	opencodeLogoutArgv     = opencode.OpencodeLogoutArgv
-	opencodeSwitchArgv     = opencode.OpencodeSwitchArgv
 	invalidateOpencodeAuth = opencode.InvalidateOpencodeAuth
 	opencodeList           = tui.List
 	runAttached            = proc.RunAttached
@@ -75,16 +73,8 @@ type opencodePage struct {
 	conns int
 }
 
-// ocDetail is an account row's middle column: the credential label, or $NAME for an env-backed one.
-func ocDetail(c opencode.OpencodeConn) string {
-	if c.Kind == "env" {
-		return "$" + c.Label
-	}
-	return c.Label
-}
-
-// buildOpencodePage turns the adapter's data into rows; major is opencode's major version (0 unknown).
-func buildOpencodePage(d *dialog, ints []opencode.OpencodeIntegration, major int) opencodePage {
+// buildOpencodePage turns the adapter's data into rows.
+func buildOpencodePage(d *dialog, ints []opencode.OpencodeIntegration) opencodePage {
 	var p opencodePage
 	p.rows, p.conns = opencodeAccountRows(ints)
 	if d.reg != nil {
@@ -96,7 +86,7 @@ func buildOpencodePage(d *dialog, ints []opencode.OpencodeIntegration, major int
 	p.rows = append(p.rows, ocRow{row: tui.ListRow{Label: "+ Add account", Detail: "add a login with opencode auth login",
 		Section: "actions"}, run: ocAddAccount})
 	p.rows = append(p.rows, ocRow{row: tui.ListRow{Label: "Back", Detail: "return to the previous menu"}, back: true})
-	p.title = opencodeTitle(d, p.conns, major)
+	p.title = opencodeTitle(d, p.conns)
 	return p
 }
 
@@ -105,9 +95,13 @@ func opencodeAccountRows(ints []opencode.OpencodeIntegration) (rows []ocRow, con
 	for _, in := range ints {
 		routed := in.ID == opencode.OpencodeCredID("opencode-go") && len(in.Conns) > 0
 		for _, c := range in.Conns {
+			// routed marks the login claude-code's routed dispatches use
+			status := ""
+			if routed {
+				status = "routed"
+			}
 			rows = append(rows, ocRow{row: tui.ListRow{
-				Label: opencodeName(in), Detail: ocDetail(c), Status: strings.Join(connStatus(c, routed), " · "),
-				OK: c.NeedsAuth == "", Section: "accounts",
+				Label: opencodeName(in), Detail: c.Label, Status: status, OK: true, Section: "accounts",
 			}, in: in, conn: &c})
 			conns++
 		}
@@ -116,23 +110,6 @@ func opencodeAccountRows(ints []opencode.OpencodeIntegration) (rows []ocRow, con
 		rows = append(rows, ocRow{row: tui.ListRow{Label: "not connected", Section: "accounts"}})
 	}
 	return rows, conns
-}
-
-// connStatus lists the status notes of one credential; routed marks the one claude-code's routed dispatches use.
-func connStatus(c opencode.OpencodeConn, routed bool) []string {
-	var status []string
-	switch {
-	case c.Kind == "env":
-		status = append(status, "env var")
-	case c.NeedsAuth != "":
-		status = append(status, "sign in required")
-	case c.Active:
-		status = append(status, "active")
-	}
-	if routed && c.Kind != "env" {
-		status = append(status, "routed")
-	}
-	return status
 }
 
 // opencodeProfileRows are the profile-section rows: Pin / default, Databricks, Model, Fallback.
@@ -146,8 +123,8 @@ func opencodeProfileRows(d *dialog) []ocRow {
 	return rows
 }
 
-// opencodeTitle is "opencode (current: <state> · <n accounts|not connected>[ · opencode N.x])".
-func opencodeTitle(d *dialog, conns, major int) string {
+// opencodeTitle is "opencode (current: <state> · <n accounts|not connected>)".
+func opencodeTitle(d *dialog, conns int) string {
 	st := opencodeMenu(d).state
 	cur := st.label()
 	if st.verified {
@@ -156,9 +133,6 @@ func opencodeTitle(d *dialog, conns, major int) string {
 	title := "opencode (current: " + cur + " · not connected"
 	if conns > 0 {
 		title = fmt.Sprintf("opencode (current: %s · %d %s", cur, conns, textutil.PluralWord(conns, "account", "accounts"))
-	}
-	if major > 0 {
-		title += fmt.Sprintf(" · opencode %d.x", major)
 	}
 	return title + ")"
 }
@@ -182,7 +156,7 @@ func runOpencodePage(d *dialog) {
 			lastErr = err.Error()
 			d.printf("opencode: %v\n", err)
 		}
-		p := buildOpencodePage(d, ints, opencodeMajor())
+		p := buildOpencodePage(d, ints)
 		res, lerr := opencodeList(p.spec(), start)
 		if lerr != nil || res.Index < 0 || res.Index >= len(p.rows) {
 			return
@@ -204,8 +178,6 @@ func runOpencodeRow(d *dialog, r ocRow, action string) bool {
 			r.run(d)
 		}
 	case r.conn == nil:
-	case r.conn.Kind == "env":
-		d.printf("%s: comes from $%s; unset it to disconnect\n", r.row.Label, r.conn.Label)
 	case action == "logout":
 		ocLogout(d, r)
 	default:
@@ -214,12 +186,9 @@ func runOpencodeRow(d *dialog, r ocRow, action string) bool {
 	return true
 }
 
-// ocAccountActions is the per-credential page: Make active (2.x, not already active) and Log out; Back is the shell's.
+// ocAccountActions is the per-credential page: Set up Databricks (databricks only) and Log out; Back is the shell's.
 func ocAccountActions(d *dialog, r ocRow) {
 	var rows []shellRow
-	if sw, _ := opencodeSwitchArgv(r.in.ID, r.conn.ID); sw != nil && !r.conn.Active {
-		rows = append(rows, shellRow{Name: "Make active", Run: func() bool { ocSwitch(d, r, sw); return true }})
-	}
 	if r.in.ID == "databricks" {
 		rows = append(rows, shellRow{Name: "Set up Databricks", Run: func() bool { ocSetUpDatabricks(d); return true }})
 	}
@@ -257,7 +226,7 @@ func ocSetUpDatabricks(d *dialog) {
 
 // ocLogout runs opencode's own non-interactive logout for one account (the double press or [y/N] already confirmed).
 func ocLogout(d *dialog, r ocRow) {
-	argv, err := opencodeLogoutArgv(r.in.ID, r.conn.ID)
+	argv, err := opencodeLogoutArgv(r.in.ID)
 	if err != nil {
 		d.printf("%s: %v\n", r.row.Label, err)
 		return
@@ -281,15 +250,6 @@ func ocRunAttached(d *dialog, label, verb string, argv []string) (ok bool) {
 		return true
 	}
 	return false
-}
-
-// ocSwitch makes r's credential the integration's active one (opencode 2.x).
-func ocSwitch(d *dialog, r ocRow, argv []string) {
-	if ocRunAttached(d, r.row.Label, "switch", argv) {
-		d.changed = true
-		configure.DiscoverAfterSignin()
-		d.printf("%s: %s is now active\n", r.row.Label, r.row.Detail)
-	}
 }
 
 // ocAddAccount runs ocSignInPin and prints its sign-in failure.
@@ -334,17 +294,12 @@ func ocSignInPin(d *dialog) error {
 	return nil
 }
 
-// ocConns counts the usable stored credentials of integration id in ints; env-backed and expired ones do not count.
+// ocConns counts the stored credentials of integration id in ints.
 func ocConns(ints []opencode.OpencodeIntegration, id string) int {
 	n := 0
 	for _, in := range ints {
-		if in.ID != id {
-			continue
-		}
-		for _, c := range in.Conns {
-			if c.Kind != "env" && c.NeedsAuth == "" {
-				n++
-			}
+		if in.ID == id {
+			n += len(in.Conns)
 		}
 	}
 	return n

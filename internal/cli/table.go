@@ -95,7 +95,7 @@ func buildCommands() []command {
 		{name: "failures", group: groupSession, summary: "failures broadcast to live sessions: ls, claim, done, report", run: cmdFailures, spec: failuresSpec},
 		{name: "plan", group: groupSession, hidden: true, summary: "plan checklists and detectors: status, tick, assumptions, goals", run: cmdPlan, spec: planSpec},
 		// DIAGNOSTICS
-		{name: "doctor", group: groupDiagnostics, summary: "read-only health checks (--audit: action log)", run: doctor.Run, spec: doctor.SpecNode},
+		{name: "doctor", group: groupDiagnostics, summary: "read-only health checks (audit: action log)", run: doctor.Run, spec: doctor.SpecNode},
 		{name: "usage", group: groupDiagnostics, summary: "token totals, peak rate, profile quotas, context by source", run: func(a []string) int {
 			return usagecmd.RunWithBudgets(a, paths.ConfigDir(), os.Stdout, os.Stderr, usageBudgets)
 		}, spec: usagecmd.Spec},

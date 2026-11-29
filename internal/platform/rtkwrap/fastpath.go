@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
 // FastPath is `rtk rewrite`'s answer for cmd sans exec when certain: "" runs cmd as typed, else the rewrite.
@@ -62,9 +61,6 @@ func customFilters() bool {
 	})
 }
 
-// rewriteWords are the words rtk rewrite may act on, loaded once from guards.json.
-var rewriteWords = sync.OnceValue(func() map[string]bool { return shell.GuardSet("rtk_rewrite_words") })
-
 // wordRun is one word of a command, and versioned a versioned spelling of one (gcc-13, python3.12).
 var wordRun = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\w.+-]+`) })
 var versioned = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[-.]?[0-9][0-9.]*$`) })
@@ -75,7 +71,7 @@ func MayRewrite(cmd string) bool {
 }
 
 func isRewriteWord(w string) bool {
-	return rewriteWords()[w] || rewriteWords()[versioned().ReplaceAllString(w, "")]
+	return ruleWords()[w] || ruleWords()[versioned().ReplaceAllString(w, "")]
 }
 
 // rtkReadEnv are the RTK_* names the rtk 1.1.0 binary reads (its strings, no dynamic names), bar the harness pair.

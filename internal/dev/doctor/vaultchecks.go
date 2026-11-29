@@ -22,7 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// vaultCheck is one vault-health row; a failed Gate row fails doctor --secrets, the rest only advise.
+// vaultCheck is one vault-health row; a failed Gate row fails doctor secrets, the rest only advise.
 type vaultCheck struct {
 	Name   string
 	OK     bool

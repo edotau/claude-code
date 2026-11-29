@@ -112,7 +112,7 @@ For shared-checkout guards, see `CLAUDE.md` hard rule 4; for Git and commit-mess
 
 Codex, Copilot, Gemini and OpenCode launched through `claude-code <agent>` also lose inherited `*_KEY`, `*_TOKEN`,
 `*_SECRET` and `*_PASSWORD` variables.
-`claude-code doctor --scan`, `--git` and `--secrets` audit configs and history for leaked credentials.
+`claude-code doctor scan`, `git` and `secrets` audit configs and history for leaked credentials.
 
 **What the guards are not.** They read command text, so they catch mistakes and obvious misuse, not a determined
 program that hides what it runs. For real isolation use the container image (`container/`) and the vendor sandboxes.

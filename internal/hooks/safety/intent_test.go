@@ -1,6 +1,9 @@
 package safety
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Given xargs options with values, Then the command past them is judged: a nested sudo is seen, a plain one is not.
 func TestSudoRunsPastXargsOptions(t *testing.T) {
@@ -12,5 +15,25 @@ func TestSudoRunsPastXargsOptions(t *testing.T) {
 		if got := sudoRuns(cmd, 0); got != want {
 			t.Errorf("%q: got %v, want %v", cmd, got, want)
 		}
+	}
+}
+
+// Guards quotedOp: an operator inside a quote is text, one opening a `"$(cat <<'EOF'` substitution or unquoted is code.
+func TestQuotedOp(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, line string
+		want               bool
+	}{
+		{"double-quoted operator", "", `echo "<<'PY'"`, true},
+		{"single-quoted operator", "", `echo '<<PY'`, true},
+		{"operator in substitution", "", `echo "$(cat <<'PY'`, false},
+		{"unquoted operator", "", `cat <<'PY'`, false},
+		{"quote opened on an earlier line", `echo "`, `<<PY`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := quotedOp(tc.before, tc.line, strings.Index(tc.line, "<<")); got != tc.want {
+				t.Errorf("quotedOp(%q, %q) = %v, want %v", tc.before, tc.line, got, tc.want)
+			}
+		})
 	}
 }

@@ -245,7 +245,7 @@ func opencodeCopilotTarget(reg *providers.Registry) (providers.Target, string, b
 	return providers.Target{Provider: p, Model: p.Models[models.Opus]}, "opencode's own GitHub Copilot login (opencode auth login)", true
 }
 
-// OpencodeCopilotLoginPresent checks opencode's stored github-copilot login (1.x auth.json or 2.x CLI).
+// OpencodeCopilotLoginPresent checks opencode's stored github-copilot login (auth.json).
 func OpencodeCopilotLoginPresent() bool {
 	return slices.Contains(listOpencodeLogins(), "github-copilot")
 }
@@ -657,7 +657,7 @@ var ownLogin = paths.NewMemo[ownLoginKey, bool]("opencode.ownlogin")
 
 // OpencodeOwnLoginPresent checks stored Go/Zen login or vault key, reusing the answer for ownLoginTTL.
 func OpencodeOwnLoginPresent() bool {
-	_, _, key := opencodeAuthKeys()
+	_, key := opencodeAuthKeys()
 	ok, _ := ownLogin.Do(ownLoginKey{key, os.Getenv(opencodeAPIKeyEnv)}, ownLoginKeep,
 		func() (bool, error) {
 			_, err := opencodeCredential("opencode-go")

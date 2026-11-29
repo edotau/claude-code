@@ -87,7 +87,7 @@ func withResume(in *core.Input, res core.Result, cwd string, now time.Time) core
 	return res
 }
 
-// StartText is Start's context for an audit (doctor --prompts): nothing is written, spawned or consumed.
+// StartText is Start's context for an audit (doctor prompts): nothing is written, spawned or consumed.
 func StartText(in *core.Input) core.Result {
 	ctx, cancel := core.HookContext("memory-start")
 	defer cancel()

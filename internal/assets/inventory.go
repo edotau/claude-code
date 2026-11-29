@@ -8,7 +8,7 @@ import (
 	"text/template/parse"
 )
 
-// inventory is the closed list of embedded files: a test keeps it equal to files/; doctor --prompts --list prints it.
+// inventory is the closed list of embedded files: a test keeps it equal to files/; doctor prompts --list prints it.
 var inventory = []struct {
 	path, kind, reader string
 	read               func() []byte

@@ -16,6 +16,9 @@ var alive = func(pid int) bool {
 
 func kill(pid int) error { return terminate(pid) }
 
+// noCoreDump has no core limit to set here; StartMask never serves on these platforms.
+func noCoreDump() error { return nil }
+
 func terminate(pid int) error {
 	p, err := os.FindProcess(pid)
 	if err != nil {

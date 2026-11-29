@@ -375,7 +375,7 @@ func secretsDoctorChecks() (checks []check, gateOK bool) {
 	return checks, gateOK
 }
 
-// printVault prints the vault rows as ✓/✗ lines for doctor --secrets; false when a gating row failed.
+// printVault prints the vault rows as ✓/✗ lines for doctor secrets; false when a gating row failed.
 func printVault(w io.Writer) bool {
 	checks, ok := secretsDoctorChecks()
 	fmt.Fprintln(w, "== vault checks ==")

@@ -626,8 +626,9 @@ func TestRTKRewriteWordsMatchRTK(t *testing.T) {
 	}
 	help, _ := exec.Command(bin, "--help").Output()
 	for _, m := range regexp.MustCompile(`(?m)^  ([a-z][\w-]*)\s{2,}`).FindAllStringSubmatch(string(help), -1) {
-		if !rtkRewriteWords()[m[1]] {
-			t.Errorf("rtk command %q is missing from rtk_rewrite_words", m[1])
+		cmd := m[1] + " x"
+		if out, _ := exec.Command(bin, "rewrite", "--", cmd).Output(); len(out) > 0 && !rtkwrap.MayRewrite(m[1]) {
+			t.Errorf("rtk rewrites %q, but %q is not a rewrite word", cmd, m[1])
 		}
 	}
 	out, _ := exec.Command(bin, "rewrite", "--", rtkSample).Output()

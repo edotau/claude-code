@@ -31,16 +31,6 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-var gitDirArg = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`\bgit\s+(?:-c\s+(?:"[^"]*"|'[^']*'|\S+)\s+|-\S+\s+)*?-C\s+("[^"]+"|'[^']+'|\S+)`)
-})
-
-var cmdSegment = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`&&|\|\||[;|\n]`) })
-
-var leadingCD = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\s*cd\s+("[^"]+"|'[^']+'|[^\s&;]+)\s*&&`)
-})
-
 const harnessCommitPattern = `(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+commit\b`
 
 // tickMatch matches git or harness commits, alone or behind rtk or a && chain.
@@ -101,9 +91,28 @@ func Tick(in *core.Input) core.Result {
 	return res
 }
 
+// commitTargets are the trees cmd's commit, merge, pull and worktree-commit calls run in, then cwd; "" is unknowable.
+func commitTargets(cwd, cmd string) []string {
+	var out []string
+	shell.EachGit(cmd, cwd, func(target, verb string, _ []string) bool {
+		switch verb {
+		case "commit", "merge", "pull", shell.WorktreeCommit:
+			out = append(out, target)
+		case shell.Uninspectable:
+			out = append(out, "")
+		}
+		return false
+	})
+	return append(out, cwd)
+}
+
 var anyDirArg = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\s-C\s+("[^"]+"|'[^']+'|\S+)`) })
 
 var cdCall = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|[^\w./-])(?:cd|pushd)\s`) })
+
+var leadingCD = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*cd\s+("[^"]+"|'[^']+'|[^\s&;]+)\s*&&`)
+})
 
 // relativeRepeatedC reports several -C args with a relative one, which git resolves cumulatively.
 func relativeRepeatedC(cmd string) bool {
@@ -113,16 +122,39 @@ func relativeRepeatedC(cmd string) bool {
 	})
 }
 
-// ticksRepo is the one main checkout cmd's repos resolve to; "" when none or several, so no other repo is named.
-func ticksRepo(cwd, cmd string) string {
-	cands, base, lead := commitCandidates(cwd, cmd), cwd, leadingCD().FindStringSubmatch(cmd)
-	if lead != nil {
-		cands, base = cands[:len(cands)-1], candidateDir(lead[1], cwd) // the cd target replaces cwd
+// ticksCandidates: commit targets, every -C arg, each command's dir; ok is false when a dir is lost or uninspectable.
+func ticksCandidates(cwd, cmd string) (cands []string, ok bool) {
+	cands = commitTargets(cwd, cmd)
+	commits := len(cands) - 1
+	if slices.Contains(cands, "") {
+		return nil, false
 	}
-	for _, m := range anyDirArg().FindAllStringSubmatch(cmd, -1) { // every -C names a repo, whatever the verb
+	base, lead := cwd, leadingCD().FindStringSubmatch(cmd)
+	if lead != nil {
+		base = candidateDir(lead[1], cwd) // the cd target replaces cwd
+		cands = cands[:len(cands)-1]
+	}
+	for _, m := range anyDirArg().FindAllStringSubmatch(cmd, -1) {
 		cands = append(cands, candidateDir(m[1], base))
 	}
-	if len(cdCall().FindAllString(cmd, 2)) > len(lead)/2 || relativeRepeatedC(cmd) { // a cd past the leading one or a chained relative -C: unknowable
+	lost := false
+	shell.EachSegmentDir(cmd, cwd, func(_ string, _ []string, dir string, segLost bool) {
+		cands, lost = append(cands, dir), lost || segLost
+	})
+	// a cd past the leading one is unknowable for a plan-task call; a commit's own target already follows it
+	cdPast := len(cdCall().FindAllString(cmd, 2)) > len(lead)/2 && commits == 0
+	return cands, !lost && !cdPast && !relativeRepeatedC(cmd)
+}
+
+// candidateDir unquotes p, expands a leading ~ or ~/ and anchors a relative path to base.
+func candidateDir(p, base string) string {
+	return paths.AnchorPath(paths.ExpandHome(strings.Trim(p, `"'`)), base)
+}
+
+// ticksRepo is the one main checkout cmd's repos resolve to; "" when none or several, so no other repo is named.
+func ticksRepo(cwd, cmd string) string {
+	cands, ok := ticksCandidates(cwd, cmd)
+	if !ok {
 		return ""
 	}
 	var main string
@@ -219,7 +251,7 @@ const recentWindow = 2 * time.Minute
 func recentHead(cwd, cmd string) string {
 	ctx, cancel := core.HookContext("docs-plan")
 	defer cancel()
-	for _, d := range commitCandidates(cwd, cmd) {
+	for _, d := range commitTargets(cwd, cmd) {
 		if d == "" {
 			continue
 		}
@@ -261,10 +293,10 @@ func tickCommit(in *core.Input, cmd, sha string, stderr io.Writer) []string {
 	return blocks
 }
 
-// commitRepoDir is the candidate dir (commit -C args, leading cd, cwd) whose HEAD is sha, else the first holding it.
+// commitRepoDir is the candidate dir (commit targets, cwd) whose HEAD is sha, else the first holding it.
 func commitRepoDir(ctx context.Context, cwd, cmd, sha string) (dir, full string) {
 	var holders, fulls []string
-	for _, d := range commitCandidates(cwd, cmd) {
+	for _, d := range commitTargets(cwd, cmd) {
 		if d == "" {
 			continue
 		}
@@ -285,32 +317,6 @@ func commitRepoDir(ctx context.Context, cwd, cmd, sha string) (dir, full string)
 		return holders[0], fulls[0]
 	}
 	return "", sha
-}
-
-// commitCandidates lists dirs a commit may have run in: -C args, a leading cd, then cwd; a relative -C uses the cd.
-func commitCandidates(cwd, cmd string) []string {
-	base, cdFound := cwd, false
-	if m := leadingCD().FindStringSubmatch(cmd); m != nil {
-		base, cdFound = candidateDir(m[1], cwd), true
-	}
-	var cands []string
-	for _, seg := range cmdSegment().Split(cmd, -1) { // only commit invocations name a candidate repo
-		if !core.GitCommitCmd().MatchString(seg) && !strings.Contains(seg, "merge") && !strings.Contains(seg, "pull") {
-			continue
-		}
-		if m := gitDirArg().FindStringSubmatch(seg); m != nil {
-			cands = append(cands, candidateDir(m[1], base))
-		}
-	}
-	if cdFound {
-		cands = append(cands, base)
-	}
-	return append(cands, cwd)
-}
-
-// candidateDir unquotes p, expands a leading ~ or ~/ and anchors a relative path to base.
-func candidateDir(p, base string) string {
-	return paths.AnchorPath(paths.ExpandHome(strings.Trim(p, `"'`)), base)
 }
 
 var briefTaskRe = sync.OnceValue(func() *regexp.Regexp {
@@ -615,7 +621,7 @@ func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir strin
 	if !landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd) {
 		return "", "", ""
 	}
-	for _, d := range commitCandidates(cwd, cmd) {
+	for _, d := range commitTargets(cwd, cmd) {
 		raw, err := proc.RunGit(ctx, d, "reflog", "-2", "--date=unix", "--format=%H%x00%gs%x00%gd", "HEAD")
 		if d == "" || err != nil {
 			continue

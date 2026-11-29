@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/models"
 )
@@ -377,6 +378,9 @@ func FileAt(root *os.Root, name string, m *Matcher, idle time.Duration) (hits in
 	return hits, skipped
 }
 
+// ErrHardLink: the file has other names (or its link count is unknown), so an in-place write is refused.
+var ErrHardLink = errors.New("redact: hard-linked file (link count above 1, or unknown)")
+
 // openNoLinks opens name under root read-write; a link, or an object swapped between check and open, fails it.
 func openNoLinks(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if !filepath.IsLocal(name) {
@@ -406,11 +410,22 @@ func openNoLinks(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, errors.New("redact: file open failed")
 	}
-	if current, err := f.Stat(); err != nil || !os.SameFile(info, current) {
+	if err := checkOpened(f, info); err != nil {
 		_ = f.Close()
-		return nil, nil, errors.New("redact: file changed before open")
+		return nil, nil, err
 	}
 	return f, info, nil
+}
+
+// checkOpened fails when f is not the object Lstat saw, or has other hard-link names (count above 1 or unknown).
+func checkOpened(f *os.File, info os.FileInfo) error {
+	if current, err := f.Stat(); err != nil || !os.SameFile(info, current) {
+		return errors.New("redact: file changed before open")
+	}
+	if n, ok := paths.LinkCount(f); !ok || n > 1 { // an in-place write would change every linked name
+		return ErrHardLink
+	}
+	return nil
 }
 
 // enterDir opens the real directory name under dir, refusing a link and a directory swapped in after the check.

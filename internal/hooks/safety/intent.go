@@ -60,28 +60,18 @@ const bodySlot = "\x00HEREDOCBODY"
 
 // blankData blanks each data segment's words (substitutions kept); kept heredoc bodies are never judged as shell.
 func blankData(cmd string, keepCommit bool) string {
-	return blankSegments(cmd, true, func(segs, seps []string, i int, runs bool) bool {
-		return dataSegment(segs[i], runs, keepCommit) && dataPipeline(segs, seps, i, runs, keepCommit)
-	})
-}
-
-// blankSegments cuts each segment blank picks to its substitutions; lift keeps heredoc bodies out of the segments.
-func blankSegments(cmd string, lift bool, blank func(segs, seps []string, i int, runs bool) bool) string {
 	if strings.Contains(cmd, ">(") || strings.Contains(cmd, "<(") || fdToSubst().MatchString(cmd) {
 		return cmd
 	}
-	outer, bodies, runs := cmd, []string(nil), false
-	if lift {
-		var ok bool
-		if outer, bodies, ok = liftBodies(cmd); !ok {
-			return cmd
-		}
-		runs = core.RunsWrittenFile().MatchString(outer)
+	outer, bodies, ok := liftBodies(cmd)
+	if !ok {
+		return cmd
 	}
+	runs := core.RunsWrittenFile().MatchString(outer)
 	segs, seps := shell.SegmentsSep(outer)
 	var b strings.Builder
 	for i, seg := range segs {
-		if blank(segs, seps, i, runs) {
+		if dataSegment(segs[i], runs, keepCommit) && dataPipeline(segs, seps, i, runs, keepCommit) {
 			seg = keptSubstitutions(seg)
 		}
 		b.WriteString(seg)

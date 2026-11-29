@@ -93,8 +93,9 @@ func TestCompletionExact(t *testing.T) {
 		{"gemini catalog despite bare launcher", []string{"gemini", "ca"}, []string{"catalog"}},
 		{"install flags", []string{"install", "--"}, []string{"--dry-run", "--missing", "--tools", "--verbose"}},
 		{"theme flags", []string{"configure", "theme", "--"}, []string{"--palettes", "--reset"}},
-		{"doctor flags", []string{"doctor", "--"}, []string{"--agent", "--audit", "--days", "--fix", "--format", "--git", "--hooks", "--list", "--mcp",
-			"--probe", "--prompts", "--proxy", "--range", "--refresh", "--scan", "--secrets", "--since"}},
+		{"doctor subverbs", []string{"doctor", ""}, []string{"agent", "audit", "git", "hooks", "mcp", "probe", "prompts", "proxy", "scan", "secrets", "--format", "--refresh"}},
+		{"doctor flags", []string{"doctor", "--"}, []string{"--format", "--refresh"}},
+		{"doctor secrets flags", []string{"doctor", "secrets", "--"}, []string{"--days", "--fix", "--format", "--range", "--since"}},
 		{"ask --agent values", []string{"agents", "ask", "--agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}},
 		{"ask --model has no domain", []string{"agents", "ask", "--model", ""}, nil},
 		{"bare flag keeps prefix match", []string{"agents", "ask", "--agent"}, []string{"--agent", "--agents"}},
@@ -129,7 +130,7 @@ func TestCompletionContains(t *testing.T) {
 		{"agents status --agent values", []string{"agents", "status", "--agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode"}},
 		{"agents cancel flags", []string{"agents", "cancel", "--"}, []string{"--dry-run", "--lost"}},
 		{"vendor profile flags", []string{"codex", "profile", "--"}, []string{"--clear", "--off"}},
-		{"doctor --agent values", []string{"doctor", "--agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}},
+		{"doctor agent values", []string{"doctor", "agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := candidates(tc.words...)
@@ -861,7 +862,7 @@ func helpAllowsNoRows(path []string) bool {
 		"hook": true, "clip": true, "configure history diff": true,
 		"failures done": true, "memory init": true,
 		"opencode catalog remove": true, "opencode catalog reset": true,
-		"databricks open-url": true,
+		"databricks open-url": true, "doctor scan": true,
 	}
 	if len(path) == 2 && slices.Contains([]string{"copilot", "codex", "gemini", "opencode"}, path[0]) &&
 		slices.Contains([]string{"catalog", "models"}, path[1]) {

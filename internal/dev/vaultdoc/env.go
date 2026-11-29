@@ -37,7 +37,7 @@ func checkEnvName(name string) error {
 	return nil
 }
 
-// checkEnvSet applies the name check, then refuses credential-like names and values `doctor --scan` flags.
+// checkEnvSet applies the name check, then refuses credential-like names and values `doctor scan` flags.
 func checkEnvSet(name, value string) error {
 	if err := checkEnvName(name); err != nil {
 		return err

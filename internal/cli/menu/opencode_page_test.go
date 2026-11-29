@@ -21,7 +21,6 @@ type ocFake struct {
 	ints        []opencode.OpencodeIntegration
 	after       []opencode.OpencodeIntegration // ints once a login ran, when set
 	err         error
-	major       int
 	answers     []tui.ListResult
 	specs       []tui.ListSpec
 	ran         [][]string
@@ -34,25 +33,15 @@ type ocFake struct {
 
 func installOCFake(t *testing.T, f *ocFake) {
 	t.Helper()
-	oa, om, ol, osw, oi, oli, ora, oc, olk := opencodeAuth, opencodeMajor, opencodeLogoutArgv, opencodeSwitchArgv,
+	oa, ol, oi, oli, ora, oc, olk := opencodeAuth, opencodeLogoutArgv,
 		invalidateOpencodeAuth, opencodeList, runAttached, confirmKey, lookOpencode
 	t.Cleanup(func() {
-		opencodeAuth, opencodeMajor, opencodeLogoutArgv, opencodeSwitchArgv = oa, om, ol, osw
+		opencodeAuth, opencodeLogoutArgv = oa, ol
 		invalidateOpencodeAuth, opencodeList, runAttached, confirmKey, lookOpencode = oi, oli, ora, oc, olk
 	})
 	opencodeAuth = func() ([]opencode.OpencodeIntegration, error) { return f.ints, f.err }
-	opencodeMajor = func() int { return f.major }
-	opencodeLogoutArgv = func(id, cred string) ([]string, error) {
-		if f.major >= 2 {
-			return []string{"/real/opencode", "auth", "logout", id, cred}, nil
-		}
+	opencodeLogoutArgv = func(id string) ([]string, error) {
 		return []string{"/real/opencode", "auth", "logout", id}, nil
-	}
-	opencodeSwitchArgv = func(id, cred string) ([]string, error) {
-		if f.major >= 2 {
-			return []string{"/real/opencode", "auth", "switch", id, cred}, nil
-		}
-		return nil, nil
 	}
 	invalidateOpencodeAuth = func() { f.invalidated++ }
 	opencodeList = func(spec tui.ListSpec, start int) (tui.ListResult, error) {
@@ -91,28 +80,14 @@ func v1Data() []opencode.OpencodeIntegration {
 	}
 }
 
-// v2Data is the 2.x shape: an active credential plus an env connection, and one needing sign-in.
-func v2Data() []opencode.OpencodeIntegration {
-	return []opencode.OpencodeIntegration{
-		{ID: "github-copilot", Name: "GitHub Copilot", Conns: []opencode.OpencodeConn{
-			{Kind: "credential", ID: "cred-1", Label: "work", Method: "oauth", Active: true},
-			{Kind: "credential", ID: "cred-2", Label: "personal", Method: "oauth"},
-			{Kind: "env", ID: "GITHUB_TOKEN", Label: "GITHUB_TOKEN"},
-		}},
-		{ID: "openai", Name: "OpenAI", Conns: []opencode.OpencodeConn{
-			{Kind: "credential", ID: "cred-3", Label: "OAuth", Method: "oauth", NeedsAuth: "token expired"},
-		}},
-	}
-}
-
 func rowsOfPage(p opencodePage) []tui.ListRow {
 	return p.spec().Rows
 }
 
 func TestOpencodePageRows1x(t *testing.T) {
 	d, _ := ocDialog()
-	p := buildOpencodePage(d, v1Data(), 1)
-	if p.title != "opencode (current: not set up · 5 accounts · opencode 1.x)" {
+	p := buildOpencodePage(d, v1Data())
+	if p.title != "opencode (current: not set up · 5 accounts)" {
 		t.Errorf("title = %q", p.title)
 	}
 	want := []tui.ListRow{
@@ -135,27 +110,9 @@ func TestOpencodePageRows1x(t *testing.T) {
 	}
 }
 
-func TestOpencodePageRows2x(t *testing.T) {
-	d, _ := ocDialog()
-	p := buildOpencodePage(d, v2Data(), 2)
-	if p.title != "opencode (current: not set up · 4 accounts · opencode 2.x)" {
-		t.Errorf("title = %q", p.title)
-	}
-	got := rowsOfPage(p)
-	want := []tui.ListRow{
-		{Label: "GitHub Copilot", Detail: "work", Status: "active", OK: true, Section: "accounts"},
-		{Label: "GitHub Copilot", Detail: "personal", OK: true, Section: "accounts"},
-		{Label: "GitHub Copilot", Detail: "$GITHUB_TOKEN", Status: "env var", OK: true, Section: "accounts"},
-		{Label: "OpenAI", Detail: "OAuth", Status: "sign in required", OK: false, Section: "accounts"},
-	}
-	if !reflect.DeepEqual(got[:4], want) {
-		t.Errorf("rows =\n%+v\nwant\n%+v", got[:4], want)
-	}
-}
-
 func TestOpencodePageNotConnected(t *testing.T) {
 	d, _ := ocDialog()
-	p := buildOpencodePage(d, nil, 0)
+	p := buildOpencodePage(d, nil)
 	if p.title != "opencode (current: not set up · not connected)" {
 		t.Errorf("title = %q", p.title)
 	}
@@ -171,7 +128,7 @@ func TestOpencodePageNotConnected(t *testing.T) {
 }
 
 func TestOpencodePageEscReturns(t *testing.T) {
-	f := &ocFake{ints: v1Data(), major: 1}
+	f := &ocFake{ints: v1Data()}
 	installOCFake(t, f)
 	d, out := ocDialog()
 	runOpencodePage(d)
@@ -181,41 +138,31 @@ func TestOpencodePageEscReturns(t *testing.T) {
 }
 
 func TestOpencodePageCtrlDLogout(t *testing.T) {
-	for _, c := range []struct {
-		major int
-		ints  []opencode.OpencodeIntegration
-		row   int
-		want  []string
-		name  string
-	}{
-		{1, v1Data(), 1, []string{"/real/opencode", "auth", "logout", "github-copilot"}, "GitHub Copilot"},
-		{2, v2Data(), 1, []string{"/real/opencode", "auth", "logout", "github-copilot", "cred-2"}, "GitHub Copilot"},
-	} {
-		f := &ocFake{ints: c.ints, major: c.major, answers: []tui.ListResult{{Index: c.row, Action: "logout"}}}
-		installOCFake(t, f)
-		d, out := ocDialog()
-		runOpencodePage(d)
-		if len(f.ran) != 1 || !reflect.DeepEqual(f.ran[0], c.want) {
-			t.Errorf("%d.x ran %v, want %v", c.major, f.ran, c.want)
-		}
-		if f.invalidated != 1 || !d.changed || !strings.Contains(out.String(), "Removed account from "+c.name) {
-			t.Errorf("%d.x invalidated=%d changed=%v out=%q", c.major, f.invalidated, d.changed, out.String())
-		}
-		if len(f.specs) != 2 || len(f.asked) != 0 {
-			t.Errorf("%d.x specs=%d asked=%v", c.major, len(f.specs), f.asked)
-		}
+	f := &ocFake{ints: v1Data(), answers: []tui.ListResult{{Index: 1, Action: "logout"}}}
+	installOCFake(t, f)
+	d, out := ocDialog()
+	runOpencodePage(d)
+	want := []string{"/real/opencode", "auth", "logout", "github-copilot"}
+	if len(f.ran) != 1 || !reflect.DeepEqual(f.ran[0], want) {
+		t.Errorf("ran %v, want %v", f.ran, want)
+	}
+	if f.invalidated != 1 || !d.changed || !strings.Contains(out.String(), "Removed account from GitHub Copilot") {
+		t.Errorf("invalidated=%d changed=%v out=%q", f.invalidated, d.changed, out.String())
+	}
+	if len(f.specs) != 2 || len(f.asked) != 0 {
+		t.Errorf("specs=%d asked=%v", len(f.specs), f.asked)
 	}
 }
 
 func TestOpencodePageLogoutCancelledAndError(t *testing.T) {
-	f := &ocFake{ints: v1Data(), major: 1, cancel: true, answers: []tui.ListResult{{Index: 0, Action: "logout"}}}
+	f := &ocFake{ints: v1Data(), cancel: true, answers: []tui.ListResult{{Index: 0, Action: "logout"}}}
 	installOCFake(t, f)
 	d, out := ocDialog()
 	runOpencodePage(d)
 	if d.changed || !strings.Contains(out.String(), "Databricks: logout cancelled") {
 		t.Errorf("cancel: changed=%v out=%q", d.changed, out.String())
 	}
-	f2 := &ocFake{ints: v1Data(), major: 1, runErr: errors.New("exit status 1"), answers: []tui.ListResult{{Index: 0, Action: "logout"}}}
+	f2 := &ocFake{ints: v1Data(), runErr: errors.New("exit status 1"), answers: []tui.ListResult{{Index: 0, Action: "logout"}}}
 	installOCFake(t, f2)
 	d2, out2 := ocDialog()
 	runOpencodePage(d2)
@@ -224,23 +171,10 @@ func TestOpencodePageLogoutCancelledAndError(t *testing.T) {
 	}
 }
 
-func TestOpencodePageEnvRowRefusesLogout(t *testing.T) {
-	f := &ocFake{ints: v2Data(), major: 2, answers: []tui.ListResult{{Index: 2, Action: "logout"}, {Index: 2}}}
-	installOCFake(t, f)
-	d, out := ocDialog()
-	runOpencodePage(d)
-	if len(f.ran) != 0 || d.changed || len(f.specs) != 3 {
-		t.Errorf("env row ran %v changed=%v specs=%d", f.ran, d.changed, len(f.specs))
-	}
-	if n := strings.Count(out.String(), "GitHub Copilot: comes from $GITHUB_TOKEN; unset it to disconnect"); n != 2 {
-		t.Errorf("env message x%d: %q", n, out.String())
-	}
-}
-
 // actionLabels runs Enter on row and returns the action page's labels (answering blank there).
-func actionLabels(t *testing.T, major int, ints []opencode.OpencodeIntegration, row int) []string {
+func actionLabels(t *testing.T, ints []opencode.OpencodeIntegration, row int) []string {
 	t.Helper()
-	f := &ocFake{ints: ints, major: major, answers: []tui.ListResult{{Index: row}, {Index: -1}}}
+	f := &ocFake{ints: ints, answers: []tui.ListResult{{Index: row}, {Index: -1}}}
 	installOCFake(t, f)
 	d, out := ocDialog("\n")
 	runOpencodePage(d)
@@ -253,41 +187,21 @@ func actionLabels(t *testing.T, major int, ints []opencode.OpencodeIntegration, 
 	return labels
 }
 
-func TestOpencodePageSwitchOfferedOnlyOn2xInactive(t *testing.T) {
-	if got := strings.Join(actionLabels(t, 1, v1Data(), 1), ","); got != "Log out" {
-		t.Errorf("1.x actions = %s", got)
-	}
-	if got := strings.Join(actionLabels(t, 2, v2Data(), 0), ","); got != "Log out" {
-		t.Errorf("2.x active actions = %s", got)
-	}
-	if got := strings.Join(actionLabels(t, 2, v2Data(), 1), ","); got != "Make active,Log out" {
-		t.Errorf("2.x inactive actions = %s", got)
-	}
-}
-
-func TestOpencodePageMakeActive(t *testing.T) {
-	f := &ocFake{ints: v2Data(), major: 2, answers: []tui.ListResult{{Index: 1}}}
-	installOCFake(t, f)
-	d, out := ocDialog("1\n")
-	runOpencodePage(d)
-	want := []string{"/real/opencode", "auth", "switch", "github-copilot", "cred-2"}
-	if len(f.ran) != 1 || !reflect.DeepEqual(f.ran[0], want) {
-		t.Errorf("ran %v, want %v", f.ran, want)
-	}
-	if !d.changed || f.invalidated != 1 || !strings.Contains(out.String(), "GitHub Copilot: personal is now active") {
-		t.Errorf("changed=%v invalidated=%d out=%q", d.changed, f.invalidated, out.String())
+func TestOpencodePageAccountActions(t *testing.T) {
+	if got := strings.Join(actionLabels(t, v1Data(), 1), ","); got != "Log out" {
+		t.Errorf("actions = %s", got)
 	}
 }
 
 func TestOpencodePageActionLogOutConfirms(t *testing.T) {
-	f := &ocFake{ints: v1Data(), major: 1, answers: []tui.ListResult{{Index: 3}}}
+	f := &ocFake{ints: v1Data(), answers: []tui.ListResult{{Index: 3}}}
 	installOCFake(t, f)
 	d, _ := ocDialog("1\n")
 	runOpencodePage(d)
 	if len(f.ran) != 0 || len(f.asked) != 1 || f.asked[0] != "Log out of OpenAI (OAuth)?" {
 		t.Errorf("declined: ran=%v asked=%v", f.ran, f.asked)
 	}
-	f2 := &ocFake{ints: v1Data(), major: 1, confirm: true, answers: []tui.ListResult{{Index: 3}}}
+	f2 := &ocFake{ints: v1Data(), confirm: true, answers: []tui.ListResult{{Index: 3}}}
 	installOCFake(t, f2)
 	d2, out2 := ocDialog("1\n")
 	runOpencodePage(d2)
@@ -299,7 +213,7 @@ func TestOpencodePageActionLogOutConfirms(t *testing.T) {
 
 func TestOpencodePageAddAccount(t *testing.T) {
 	addRow := len(v1Data()) + 1
-	f := &ocFake{ints: v1Data(), major: 1, cancel: true, answers: []tui.ListResult{{Index: addRow}, {Index: addRow, Action: "logout"}}}
+	f := &ocFake{ints: v1Data(), cancel: true, answers: []tui.ListResult{{Index: addRow}, {Index: addRow, Action: "logout"}}}
 	installOCFake(t, f)
 	d, out := ocDialog()
 	runOpencodePage(d)
@@ -310,7 +224,7 @@ func TestOpencodePageAddAccount(t *testing.T) {
 		t.Errorf("cancel: changed=%v out=%q", d.changed, out.String())
 	}
 
-	f2 := &ocFake{ints: v1Data(), major: 1, answers: []tui.ListResult{{Index: addRow}}}
+	f2 := &ocFake{ints: v1Data(), answers: []tui.ListResult{{Index: addRow}}}
 	installOCFake(t, f2)
 	d2, out2 := ocDialog()
 	runOpencodePage(d2)
@@ -318,7 +232,7 @@ func TestOpencodePageAddAccount(t *testing.T) {
 		t.Errorf("ok: changed=%v invalidated=%d out=%q", d2.changed, f2.invalidated, out2.String())
 	}
 
-	f3 := &ocFake{ints: v1Data(), major: 1, answers: []tui.ListResult{{Index: addRow}}}
+	f3 := &ocFake{ints: v1Data(), answers: []tui.ListResult{{Index: addRow}}}
 	installOCFake(t, f3)
 	lookOpencode = func(string) (string, error) { return "", errors.New("opencode: not found on PATH") }
 	d3, out3 := ocDialog()
@@ -329,12 +243,12 @@ func TestOpencodePageAddAccount(t *testing.T) {
 }
 
 func TestOpencodePageAdapterErrorStillRenders(t *testing.T) {
-	f := &ocFake{ints: v1Data()[:1], major: 2, err: errors.New("opencode auth list: timeout"),
+	f := &ocFake{ints: v1Data()[:1], err: errors.New("opencode auth.json: unexpected EOF"),
 		answers: []tui.ListResult{{Index: 0}, {Index: -1}}}
 	installOCFake(t, f)
 	d, out := ocDialog()
 	runOpencodePage(d)
-	if n := strings.Count(out.String(), "opencode: opencode auth list: timeout"); n != 1 {
+	if n := strings.Count(out.String(), "opencode: opencode auth.json: unexpected EOF"); n != 1 {
 		t.Errorf("error printed x%d: %q", n, out.String())
 	}
 	if len(f.specs) != 2 || f.specs[0].Rows[0].Label != "Databricks" {
@@ -411,7 +325,7 @@ func TestOpencodeDatabricksRowSetsUp(t *testing.T) {
 			d.br = bufio.NewReader(strings.NewReader(c.input))
 			df := &dbxFake{}
 			installDbxFake(t, df)
-			f := &ocFake{ints: v1Data(), major: 1, answers: []tui.ListResult{{Index: 0}}}
+			f := &ocFake{ints: v1Data(), answers: []tui.ListResult{{Index: 0}}}
 			installOCFake(t, f)
 			runOpencodePage(d)
 			if got := strings.Join(df.calls, ","); got != c.want {
@@ -442,7 +356,7 @@ func TestOpencodeAddAccountPinsVerifiedCopilot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := menuTestEnv(t)
 			vaulttest.SetRecord(t, "opencode", "profile", tc.pin)
-			installOCFake(t, &ocFake{major: 1, after: tc.after})
+			installOCFake(t, &ocFake{after: tc.after})
 			d, out := ocDialog()
 			d.reg = reg
 			ocAddAccount(d)

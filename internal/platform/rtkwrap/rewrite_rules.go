@@ -492,3 +492,30 @@ func isPHPTool(n string) bool {
 // blockKeywords open or close a multi-line construct, so a block holding one passes through whole.
 var blockKeywords = []string{"for", "while", "until", "if", "then", "else", "elif", "fi", "do", "done", "case", "esac",
 	"select", "function", "coproc", "{", "}", "(", ")"}
+
+// filterHead matches a tomlFilters pattern's leading word, an optional `(runner\s+)?` before and `(a|b)` after it.
+var filterHead = regexp.MustCompile(`^\^(?:\(([\w-]+)\\s\+\)\?)?([\w-]+)(?:\(([\w|\\+]+)\))?`)
+
+// ruleWords are the heads rtk rewrites: first words of rule prefixes and filter patterns, plus the env wrapper.
+var ruleWords = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{"env": true}
+	for _, r := range rtkRules {
+		for _, p := range r.prefixes {
+			w, _, _ := strings.Cut(p, " ")
+			out[w] = true
+		}
+	}
+	for _, f := range tomlFilters {
+		m := filterHead.FindStringSubmatch(f)
+		if m == nil {
+			continue
+		}
+		for alt := range strings.SplitSeq(m[3], "|") {
+			out[m[2]+strings.ReplaceAll(alt, `\+`, "+")] = true
+		}
+		if m[1] != "" && !filterReserved[m[1]] {
+			out[m[1]] = true
+		}
+	}
+	return out
+})

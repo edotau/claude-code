@@ -202,7 +202,7 @@ func ScanGit(out io.Writer, dir, rev string, since int) int {
 	}
 	if len(findings) == 0 {
 		fmt.Fprintln(out, "  ✓ no secret-shaped or workspace-identifier additions in scanned history")
-		fmt.Fprintln(out, "doctor --git: clean.")
+		fmt.Fprintln(out, "doctor git: clean.")
 		return ExitClean
 	}
 	for _, f := range findings {
@@ -212,7 +212,7 @@ func ScanGit(out io.Writer, dir, rev string, since int) int {
 		}
 		fmt.Fprintf(out, "  ⚠ %s — secret-shaped addition (rotate + scrub history)\n", f)
 	}
-	fmt.Fprintf(out, "doctor --git: %d finding(s).\n", len(findings))
+	fmt.Fprintf(out, "doctor git: %d finding(s).\n", len(findings))
 	return ExitFindings
 }
 

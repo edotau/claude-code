@@ -533,11 +533,14 @@ func TestLaneLandDirtyOverlapKeepsBothSides(t *testing.T) {
 	}
 }
 
-// A lane's uncommitted tracked edits are committed before the land and land with it; a dry run only counts them.
+// A lane's uncommitted edits and new files are committed before the land and land with it; a dry run only counts them.
 func TestLaneLandCommitsLaneDirt(t *testing.T) {
 	repo, main, wt := laneLandFixture(t)
 	landFixtureWrite(t, wt, "f.txt", "lane\n", "lane change")
 	if err := os.WriteFile(filepath.Join(wt, "f.txt"), []byte("lane, then more\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "new.txt"), []byte("new\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := headOf(wt)
@@ -545,7 +548,7 @@ func TestLaneLandCommitsLaneDirt(t *testing.T) {
 	if _, err := PlanOrResolve(t.Context(), repo, laneRequest("a", &out), true); err != nil {
 		t.Fatal(err)
 	}
-	requireContains(t, "dry run", out.String(), "would commit 1 uncommitted lane files")
+	requireContains(t, "dry run", out.String(), "would commit 2 uncommitted lane files")
 	if headOf(wt) != before {
 		t.Fatal("dry run committed in the lane")
 	}
@@ -554,6 +557,7 @@ func TestLaneLandCommitsLaneDirt(t *testing.T) {
 		t.Fatalf("Land = %+v, %v; want it landed past the lane's dirt", outcome, err)
 	}
 	requireFileContent(t, filepath.Join(main, "f.txt"), "lane, then more\n")
+	requireFileContent(t, filepath.Join(main, "new.txt"), "new\n")
 }
 
 // Trunk moving while the gate runs refuses the fast-forward and says re-run; the lane stays.

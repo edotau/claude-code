@@ -6,7 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +179,113 @@ func TestIsModelIDExactOnly(t *testing.T) {
 		if m := FromValues([]string{v}); m.String(v) == v {
 			t.Errorf("%q left unmasked", v)
 		}
+	}
+}
+
+// maskServer serves the mask route on a socket in a fresh 0700 temp dir; tamper edits the reply before it is sent.
+func maskServer(t *testing.T, m *Matcher, tamper func(body []byte, hits []int) ([]byte, []int)) (sock string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets with peer credentials")
+	}
+	t.Setenv("HARNESS_VAULT_KEY", "") // an env key makes ProxyMask fall back to the local path
+	dir, err := os.MkdirTemp("", "mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock = filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lens, _ := ParseCounts(r.Header.Get(MaskPartsHeader))
+		body, _ := io.ReadAll(r.Body)
+		hits, off := make([]int, len(lens)), 0
+		for i, n := range lens {
+			hits[i] = m.Mask(body[off : off+n : off+n])
+			off += n
+		}
+		if tamper != nil {
+			body, hits = tamper(body, hits)
+		}
+		w.Header().Set(MaskHitsHeader, JoinCounts(hits))
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return sock
+}
+
+// Guards H6: a proxy round trip returns the bytes and hit counts the local matcher gives, over several parts.
+func TestProxyMaskMatchesLocal(t *testing.T) {
+	const value = "FAKE-SECRET-0123456789abcdef"
+	m := FromValues([]string{value})
+	sock := maskServer(t, m, nil)
+	inputs := []string{"clean text", "a " + value + " b", ""}
+	remote, local := make([][]byte, len(inputs)), make([][]byte, len(inputs))
+	for i, s := range inputs {
+		remote[i], local[i] = []byte(s), []byte(s)
+	}
+	hits, ok := ProxyMask(sock, remote, 2*time.Second)
+	if !ok {
+		t.Fatal("proxy round trip failed")
+	}
+	for i := range local {
+		if want := m.Mask(local[i]); hits[i] != want || !bytes.Equal(remote[i], local[i]) {
+			t.Errorf("part %d: hits %d bytes %q, local hits %d bytes %q", i, hits[i], remote[i], want, local[i])
+		}
+	}
+}
+
+// Guards H6: a reply of the wrong length, or hits that disagree with the bytes, leaves the parts unchanged.
+func TestProxyMaskRejectsBadReply(t *testing.T) {
+	const value = "FAKE-SECRET-0123456789abcdef"
+	m := FromValues([]string{value})
+	in := "x " + value
+	for name, tamper := range map[string]func([]byte, []int) ([]byte, []int){
+		"short body":              func(b []byte, h []int) ([]byte, []int) { return b[:len(b)-1], h },
+		"long body":               func(b []byte, h []int) ([]byte, []int) { return append(b, 'x'), h },
+		"hits on unchanged bytes": func(b []byte, h []int) ([]byte, []int) { return []byte(in), h },
+		"hits denied":             func(b []byte, h []int) ([]byte, []int) { return b, []int{0} },
+		"wrong hit list":          func(b []byte, h []int) ([]byte, []int) { return b, []int{h[0], 0} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sock := maskServer(t, m, tamper)
+			parts := [][]byte{[]byte(in)}
+			if hits, ok := ProxyMask(sock, parts, 2*time.Second); ok || hits != nil || string(parts[0]) != in {
+				t.Fatalf("accepted: ok=%v hits=%v part=%q", ok, hits, parts[0])
+			}
+		})
+	}
+}
+
+// Guards H6: a socket whose directory is group- or world-accessible is never dialed; a zero wait returns at once.
+func TestProxyMaskRefusals(t *testing.T) {
+	m := FromValues([]string{"FAKE-SECRET-0123456789abcdef"})
+	sock := maskServer(t, m, nil)
+	parts := [][]byte{[]byte("clean")}
+	if _, ok := ProxyMask(sock, parts, 0); ok {
+		t.Error("wait 0 accepted")
+	}
+	if _, ok := ProxyMask(sock, parts, -time.Second); ok {
+		t.Error("negative wait accepted")
+	}
+	if _, ok := ProxyMask(sock, parts, 2*time.Second); !ok {
+		t.Fatal("control: 0700 dir refused")
+	}
+	if err := os.Chmod(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ProxyMask(sock, parts, 2*time.Second); ok {
+		t.Error("0755 socket dir accepted")
 	}
 }

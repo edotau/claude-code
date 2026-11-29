@@ -20,13 +20,13 @@ Credentials, environment overrides, the proxy and Databricks specifics. Task-fir
 | Redaction | Credential verbs (`vault get`, `resolve`, `gateway proxy --client-token`, `tailscale --token`) redact unless `--secret`, which only the main session may use. Leaves receive credentials at launch through vault env `@secret` or overlay `set` with `@secret:<NAME>` |
 | Databricks | `oauth` seals refresh and access tokens together; `pat` is sealed; `m2m` mints from its sealed SP secret. `databricks token [--copy]` shows type, length and expiry only; a copy clears after 30 s and avoids WSL Win+V history (a clipboard manager or a killed clear process can retain it) |
 | Vault key | 32 random bytes from `HARNESS_VAULT_KEY` → OS keyring (service `claude-code`) → `key_command` (a JSON argv, no shell). No key file is written; a headless box sets the first or the last. `HARNESS_VAULT_KEY` is moved out of every `claude-code` process's env at start (`vault.AdoptEnvKey`): only the launched Claude Code session gets it. `vault rotate-secret` re-seals and keeps old keys |
-| Transcripts | `doctor --secrets --fix` masks idle Claude and harness transcript stores in place at the same byte length; optional paths restrict the pass (Codex and Copilot stores not yet). `--secrets` scans transcripts modified within seven days (`--days N`, `0` = all); `--since N` limits git commits only |
+| Transcripts | `doctor secrets --fix` masks idle Claude and harness transcript stores in place at the same byte length; optional paths restrict the pass (Codex and Copilot stores not yet). `doctor secrets` scans transcripts modified within seven days (`--days N`, `0` = all); `--since N` limits git commits only |
 
 ```bash
 claude-code vault set [secrets KEY]                  # bare on a terminal = guided dialog
 claude-code vault import keys.env                    # then delete the plaintext file
 claude-code vault get --secret KEY... | ssh box claude-code vault import - --yes
-claude-code doctor --scan|--git|--secrets            # leak audits; never print values
+claude-code doctor scan|git|secrets            # leak audits; never print values
 ```
 
 ### Environment overrides

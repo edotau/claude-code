@@ -53,6 +53,7 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
 
 ## Style and lint
 
+- `claude-code review lint ./internal/<pkg>/...` runs golangci-lint on packages, new issues since main.
 - Godoc follows `rules/standards/quality.md` → Comments; `Deprecated:` paragraphs are exempt.
   Package narrative belongs in README/docs, not `doc.go`.
 - `.golangci.yml`: `linters.default: none`, explicit enables including `modernize`, `gocognit` threshold 30.

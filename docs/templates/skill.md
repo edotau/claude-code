@@ -1,7 +1,7 @@
 # Skill template
 
 The skill scaffold is embedded in the binary (`internal/assets/skill/skill.tmpl`); its section order comes from the
-`skill` row of `assets.Shapes`, the table `claude-code doctor --prompts` checks.
+`skill` row of `assets.Shapes`, the table `claude-code doctor prompts` checks.
 
 ```bash
 rtk claude-code agents brief --shape skill --name <stem> --description "<what it does>" \

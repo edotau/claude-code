@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,142 +32,154 @@ var doctorChecks = func(ctx context.Context) ([]check, bool) {
 	return append(checks, check{Name: "mcp", OK: mcpOK, Detail: detail}), ok
 }
 
-// proxyCheck is a test seam over proxyStatus for `doctor --proxy`.
+// proxyCheck is a test seam over proxyStatus for `doctor proxy`.
 var proxyCheck = proxyStatus
 
+// doctorOpts holds the flags of whichever verb ran; a verb registers only the ones it reads.
 type doctorOpts struct {
-	format                                                                               *string
-	auditMode, scan, gitScan, refresh, all, fix, prompts, list, hooks, mcp, proxy, probe bool
-	days, since                                                                          int
-	rev, agent                                                                           string
+	format             *string
+	verb               string
+	refresh, fix, list bool
+	days, since        int
+	rev, agent         string
+}
+
+// doctorVerb is one `doctor <name>` sub-verb: its help, its flag registration and its runner.
+type doctorVerb struct {
+	about, usage string
+	maxArgs      int // positional arguments allowed; -1 = any
+	flags        func(fs *flag.FlagSet, o *doctorOpts)
+	run          func(ctx context.Context, o *doctorOpts, args []string) int
+}
+
+var daysFlag = func(usage string) func(fs *flag.FlagSet, o *doctorOpts) {
+	return func(fs *flag.FlagSet, o *doctorOpts) { fs.IntVar(&o.days, "days", 7, usage) }
+}
+
+func formatOnly(fs *flag.FlagSet, o *doctorOpts) { o.format = helptext.FormatFlag(fs) }
+
+func historyFlags(fs *flag.FlagSet, o *doctorOpts) {
+	fs.IntVar(&o.since, "since", 0, "only the last N commits (0 = all)")
+	fs.StringVar(&o.rev, "range", "", "only this revision range, e.g. @{u}..HEAD")
+}
+
+// doctorVerbs is the sub-verb table; the key "" is the bare health check.
+var doctorVerbs = map[string]doctorVerb{
+	"": {maxArgs: 0, flags: func(fs *flag.FlagSet, o *doctorOpts) {
+		formatOnly(fs, o)
+		fs.BoolVar(&o.refresh, "refresh", false, "re-list pinned Databricks models into the cache first")
+	}, run: func(ctx context.Context, o *doctorOpts, _ []string) int {
+		if o.refresh {
+			refreshServed(ctx)
+		}
+		checks, ok := doctorChecks(ctx)
+		return printChecks(o, checks, ok)
+	}},
+	"agent": {about: "one agent's binary, login, route and projection rows",
+		usage: "<name>", maxArgs: 1, flags: formatOnly, run: runAgent},
+	"probe": {about: "dispatch read-only review probes; --agent selects one or all", maxArgs: 0,
+		flags: func(fs *flag.FlagSet, o *doctorOpts) {
+			formatOnly(fs, o)
+			fs.StringVar(&o.agent, "agent", "", "one agent, or all: "+strings.Join(agent.RosterNames(), "|"))
+		}, run: func(ctx context.Context, o *doctorOpts, _ []string) int { return runProbe(ctx, o) }},
+	"prompts": {about: "audit the CLAUDE.md, rules, skills and agents prompts", maxArgs: 0,
+		flags: func(fs *flag.FlagSet, o *doctorOpts) {
+			formatOnly(fs, o)
+			fs.BoolVar(&o.list, "list", false, "list every embedded prompt text")
+		}, run: func(_ context.Context, o *doctorOpts, _ []string) int { return runPrompts(o) }},
+	"hooks": {about: "hook telemetry, context bytes and suggestions", maxArgs: 0,
+		flags: func(fs *flag.FlagSet, o *doctorOpts) {
+			formatOnly(fs, o)
+			daysFlag("last N days")(fs, o)
+		}, run: func(_ context.Context, o *doctorOpts, _ []string) int { return runHooks(o) }},
+	"mcp": {about: "MCP server health, scope drift and inline secrets",
+		maxArgs: 0, flags: formatOnly,
+		run: func(_ context.Context, o *doctorOpts, _ []string) int {
+			return doctorMCP(os.Stdout, mcpOptions(*o.format == helptext.JSON))
+		}},
+	"proxy": {about: "run only the proxy check; exit 1 when it fails", maxArgs: 0, flags: formatOnly, run: runProxy},
+	"audit": {about: "the typed action log (switches, pins, keys, blocks)",
+		maxArgs: 0, flags: func(fs *flag.FlagSet, o *doctorOpts) {
+			formatOnly(fs, o)
+			daysFlag("last N days (0 = all)")(fs, o)
+		}, run: func(_ context.Context, o *doctorOpts, _ []string) int { return audit.Report(o.days, *o.format) }},
+	"scan": {about: "inline secrets in paths, else configs and vault",
+		usage: "[path...]", maxArgs: -1, run: runAuditVerb},
+	"git": {about: "committed secrets in this repo's git history",
+		maxArgs: 0, flags: historyFlags, run: runAuditVerb},
+	"secrets": {about: "scan, git, vault and transcript checks; worst exit wins", usage: "[path...]", maxArgs: -1,
+		flags: func(fs *flag.FlagSet, o *doctorOpts) {
+			formatOnly(fs, o)
+			historyFlags(fs, o)
+			daysFlag("transcripts: last N days (0 = all)")(fs, o)
+			fs.BoolVar(&o.fix, "fix", false, "mask idle transcript files in place")
+		}, run: runAuditVerb},
 }
 
 var doctorPage = helptext.Page{
-	Usage: "claude-code doctor [flags] [--scan [path...]]",
+	Usage: "claude-code doctor [<verb>] [flags]",
 	About: "Check binaries, providers, credentials and the proxy; exits 1 when a hard check fails " +
 		"(claude binary, provider registry, session credential), soft rows only report. " +
-		"Without --fix, writes only caches: the version cache, --refresh's model cache and the credential probe's refreshed token slots. --audit prints the action log (profile " +
-		"switches, pins, secret sets, key use, safety blocks, failovers, tailscale and setup actions) " +
-		"instead. --scan, --git and --secrets audit for plaintext credentials instead, text only, " +
-		"and exit 1 on any finding. --secrets --fix masks idle transcript stores in place; paths restrict this pass. --mcp prints every MCP server's live health, cross-scope drift " +
-		"and inline secrets; exits 1 on a failed server, an inline secret or an unreadable config. " +
-		"--agent <name> prints that agent's binary, login, route and projection rows and exits 1 when its binary or login fails; its JSON is {ok, checks:[{name, ok, detail}]}, with hard added on hard checks only. --probe dispatches a read-only review probe; --agent selects one or all. --prompts audits the instruction path; with --list it lists every embedded prompt text. The mode flags cannot be combined.",
+		"Without a verb, writes only caches: the version cache, --refresh's model cache and the credential probe's " +
+		"refreshed token slots. `doctor <verb> -h` lists that verb's flags.",
+	Commands: doctorCommands(),
 }
 
-func doctorFlags() (*flag.FlagSet, *doctorOpts) {
-	fs := helptext.NewFlagSet("doctor", doctorPage)
-	o := &doctorOpts{format: helptext.FormatFlag(fs)}
-	fs.BoolVar(&o.auditMode, "audit", false, "print the typed action log instead of health checks")
-	fs.IntVar(&o.days, "days", 7, "with --audit/--secrets: last N days (0 = all)")
-	fs.BoolVar(&o.scan, "scan", false, "scan paths given, else configs and vault, for inline secrets")
-	fs.BoolVar(&o.gitScan, "git", false, "scan this repo's git history for committed secrets")
-	fs.IntVar(&o.since, "since", 0, "with --git or --secrets: only the last N commits (0 = all)")
-	fs.StringVar(&o.rev, "range", "", "with --git or --secrets: only this revision range, e.g. @{u}..HEAD")
-	fs.BoolVar(&o.refresh, "refresh", false, "re-list pinned Databricks models into the cache first")
-	fs.BoolVar(&o.all, "secrets", false, "--scan, --git, vault and transcript checks; worst exit wins")
-	fs.BoolVar(&o.fix, "fix", false, "with --secrets: mask idle transcript files in place")
-	fs.BoolVar(&o.prompts, "prompts", false, "audit the CLAUDE.md, rules, skills and agents instruction path")
-	fs.BoolVar(&o.list, "list", false, "with --prompts: list every embedded prompt text")
-	fs.BoolVar(&o.hooks, "hooks", false, "audit hook telemetry, context token bytes and optimization suggestions")
-	fs.BoolVar(&o.mcp, "mcp", false, "MCP server health, cross-scope drift and inline plaintext secrets")
-	fs.StringVar(&o.agent, "agent", "", "one agent's binary, login, route and projection rows: "+strings.Join(agent.RosterNames(), "|"))
-	fs.BoolVar(&o.proxy, "proxy", false, "run only the proxy check; exit 1 when it fails")
-	fs.BoolVar(&o.probe, "probe", false, "dispatch read-only review probes; --agent selects one or all")
+func doctorCommands() [][2]string {
+	var rows [][2]string
+	for name, v := range doctorVerbs {
+		if name != "" {
+			rows = append(rows, [2]string{name, v.about})
+		}
+	}
+	slices.SortFunc(rows, func(a, b [2]string) int { return cmp.Compare(a[0], b[0]) })
+	return rows
+}
+
+// doctorFlags builds verb's FlagSet and options; "" is the bare health check.
+func doctorFlags(verb string) (*flag.FlagSet, *doctorOpts) {
+	v := doctorVerbs[verb]
+	page := doctorPage
+	name := "doctor"
+	if verb != "" {
+		name = "doctor " + verb
+		page = helptext.Page{Usage: strings.TrimSpace("claude-code doctor " + verb + " [flags] " + v.usage), About: v.about}
+	}
+	fs := helptext.NewFlagSet(name, page)
+	o := &doctorOpts{format: new(string), verb: verb}
+	if v.flags != nil {
+		v.flags(fs, o)
+	}
 	return fs, o
 }
 
-// Run is the `doctor` verb.
+// Run is the `doctor` verb: a leading verb word picks a sub-verb, else the bare health check runs.
 func Run(args []string) int {
-	fs, o := doctorFlags()
-	if code, done := helptext.Parse(fs, args); done {
-		return code
-	}
-	if len(fs.Args()) > 0 && !o.scan && (!o.all || !o.fix) {
-		helptext.Fail("doctor: unexpected arguments %v (paths go after --scan)", fs.Args())
-		return 2
-	}
-	if msg, bad := strayFlags(fs, o); bad {
-		return helptext.FailUsage("doctor: %s", msg)
-	}
-	return runDoctor(o, fs.Args())
-}
-
-// strayFlags names the first of --days, --since, --range given without the mode that reads it.
-func strayFlags(fs *flag.FlagSet, o *doctorOpts) (string, bool) {
-	git := o.gitScan || o.all
-	for _, f := range []struct {
-		name, mode string
-		on         bool
-	}{
-		{"days", "--audit, --hooks or --secrets", o.auditMode || o.all || o.hooks}, {"since", "--git or --secrets", git}, {"range", "--git or --secrets", git},
-		{"fix", "--secrets", o.all}, {"list", "--prompts", o.prompts},
-	} {
-		if helptext.Explicit(fs, f.name) && !f.on {
-			return fmt.Sprintf("--%s only applies with %s; add it or drop --%s", f.name, f.mode, f.name), true
+	verb := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		verb, args = args[0], args[1:]
+		if _, ok := doctorVerbs[verb]; !ok || verb == "" {
+			helptext.Fail("doctor: unknown subcommand %q", verb)
+			doctorPage.Fprint(os.Stderr)
+			return 2
 		}
 	}
-	return "", false
+	fs, o := doctorFlags(verb)
+	rest, err := helptext.ParseArgs(fs, args)
+	if err != nil {
+		return helptext.ExitCode(err)
+	}
+	v := doctorVerbs[verb]
+	if v.maxArgs >= 0 && len(rest) > v.maxArgs {
+		return helptext.FailUsage("doctor %s: unexpected arguments %v", verb, rest[v.maxArgs:])
+	}
+	return v.run(context.Background(), o, rest)
 }
 
-// conflictingModes names the first pair of mode flags that would silently drop one another.
-func conflictingModes(o *doctorOpts) (string, bool) {
-	var set []string
-	for _, m := range []struct {
-		on   bool
-		name string
-	}{
-		{o.probe, "--probe"}, {o.agent != "" && !o.probe, "--agent"}, {o.prompts, "--prompts"}, {o.hooks, "--hooks"}, {o.mcp, "--mcp"}, {o.proxy, "--proxy"}, {o.auditMode, "--audit"}, {o.refresh, "--refresh"},
-		{o.scan || o.gitScan || o.all, "--scan/--git/--secrets"},
-	} {
-		if m.on {
-			set = append(set, m.name)
-		}
-	}
-	if len(set) < 2 {
-		return "", false
-	}
-	return set[0] + " cannot combine with " + strings.Join(set[1:], ", "), true
-}
-
-func runDoctor(o *doctorOpts, targets []string) int {
-	ctx := context.Background()
-	if msg, bad := conflictingModes(o); bad {
-		helptext.Fail("doctor: %s", msg)
-		return 2
-	}
-	if o.probe {
-		return runProbe(ctx, o)
-	}
-	if code, ok := runDoctorSubmode(ctx, o, targets); ok {
-		return code
-	}
-	if o.refresh {
-		refreshServed(ctx)
-	}
-	checks, ok := doctorChecks(ctx)
-	return printChecks(o, checks, ok)
-}
-
-func runDoctorSubmode(ctx context.Context, o *doctorOpts, targets []string) (int, bool) {
-	switch {
-	case o.agent != "":
-		return runAgent(ctx, o), true
-	case o.prompts:
-		return runPrompts(o), true
-	case o.hooks:
-		return runHooks(o), true
-	case o.mcp:
-		return doctorMCP(os.Stdout, mcpOptions(*o.format == helptext.JSON)), true
-	case o.proxy:
-		detail, bad := proxyCheck(ctx)
-		rows := append([]check{{Name: "proxy", OK: !bad, Detail: detail}}, proxyListenerChecks(ctx)...)
-		return printChecks(o, rows, !bad), true
-	case o.scan || o.gitScan || o.all:
-		return runDoctorAudits(o, targets), true
-	case o.auditMode:
-		return audit.Report(o.days, *o.format), true
-	}
-	return 0, false
+func runProxy(ctx context.Context, o *doctorOpts, _ []string) int {
+	detail, bad := proxyCheck(ctx)
+	rows := append([]check{{Name: "proxy", OK: !bad, Detail: detail}}, proxyListenerChecks(ctx)...)
+	return printChecks(o, rows, !bad)
 }
 
 // printChecks renders checks as JSON or text and returns the exit code: 1 when !ok.
@@ -240,21 +253,50 @@ func mcpOptions(asJSON bool) options {
 	}
 }
 
-func runDoctorAudits(o *doctorOpts, targets []string) int {
-	if *o.format == helptext.JSON {
-		helptext.Fail("doctor: --scan, --git and --secrets print text only")
-		return 2
+// runAuditVerb is `doctor scan|git|secrets`; secrets runs all audits and alone takes --format json.
+func runAuditVerb(_ context.Context, o *doctorOpts, targets []string) int {
+	all := o.verb == "secrets"
+	if all && o.days < 0 {
+		return helptext.FailUsage("doctor secrets: --days must be nonnegative (0 = all)")
 	}
-	if o.all && o.days < 0 {
-		return helptext.FailUsage("doctor: --days must be nonnegative (0 = all)")
+	asJSON := all && *o.format == helptext.JSON
+	out := io.Writer(os.Stdout)
+	if asJSON {
+		out = os.Stderr // stdout carries only the document
+	}
+	rc, doc := 0, secretsJSON{Audits: map[string]int{}}
+	if !o.fix || len(targets) == 0 {
+		rc = runAuditSet(out, auditOpts{Scan: o.verb == "scan" || all, Git: o.verb == "git" || all, Vault: all,
+			Targets: targets, Rev: o.rev, Since: o.since}, asJSON, doc.Audits)
+	}
+	if !all {
+		return rc
+	}
+	trc, tdoc := transcriptAudit(out, o.fix, targets, o.days)
+	return secretsExit(max(rc, trc), asJSON, doc, tdoc)
+}
+
+// secretsExit writes the JSON document when asJSON and returns the worst of rc and the write's exit.
+func secretsExit(rc int, asJSON bool, doc secretsJSON, t transcriptsJSON) int {
+	if !asJSON {
+		return rc
+	}
+	doc.Transcripts, doc.OK = t, rc == 0
+	return max(rc, helptext.WriteJSONOrFail("doctor secrets", doc))
+}
+
+// runAuditSet runs a's audits as one text report; for JSON it runs each alone and records its exit in codes.
+func runAuditSet(w io.Writer, a auditOpts, asJSON bool, codes map[string]int) int {
+	if !asJSON {
+		return runAudits(w, a)
 	}
 	rc := 0
-	if !o.fix || len(targets) == 0 {
-		rc = runAudits(os.Stdout, auditOpts{Scan: o.scan || o.all, Git: o.gitScan || o.all, Vault: o.all,
-			Targets: targets, Rev: o.rev, Since: o.since})
-	}
-	if o.all {
-		rc = max(rc, transcriptAudit(os.Stdout, o.fix, targets, o.days))
+	for name, one := range map[string]auditOpts{"scan": {Scan: a.Scan, Targets: a.Targets}, "git": {Git: a.Git, Rev: a.Rev, Since: a.Since},
+		"vault": {Vault: a.Vault}} {
+		if one.Scan || one.Git || one.Vault {
+			codes[name] = runAudits(w, one)
+			rc = max(rc, codes[name])
+		}
 	}
 	return rc
 }
@@ -266,14 +308,31 @@ func refreshServed(ctx context.Context) {
 	}
 }
 
-// SpecNode is the `doctor` completion spec.
+// SpecNode is the `doctor` completion spec: the bare check's flags plus one node per sub-verb.
 func SpecNode() *helptext.Node {
-	return &helptext.Node{Flags: []helptext.Flag{helptext.BoolFlag("audit"), helptext.Plain("days"), helptext.BoolFlag("scan"), helptext.BoolFlag("git"), helptext.Plain("since"),
-		helptext.Plain("range"), helptext.BoolFlag("secrets"), helptext.BoolFlag("fix"), helptext.BoolFlag("refresh"), helptext.BoolFlag("prompts"), helptext.BoolFlag("list"), helptext.BoolFlag("hooks"), helptext.BoolFlag("mcp"), helptext.BoolFlag("proxy"), helptext.BoolFlag("probe"), helptext.ValuedFlag("agent", agent.RosterNames), helptext.CompletionFormatFlag()}}
+	values := map[string]func() []string{"agent": agent.RosterNames}
+	node := &helptext.Node{Sub: map[string]*helptext.Node{}}
+	for name := range doctorVerbs {
+		fs, _ := doctorFlags(name)
+		n := &helptext.Node{Flags: helptext.FlagsOf(fs, values)}
+		if name == "agent" {
+			n.Args = []func() []string{agent.RosterNames}
+		}
+		if name == "" {
+			node.Flags = n.Flags
+			continue
+		}
+		node.Sub[name] = n
+	}
+	return node
 }
 
-// runAgent is `doctor --agent <name>`: that agent's rows; exit 1 when a hard row (binary, login) fails.
-func runAgent(ctx context.Context, o *doctorOpts) int {
+// runAgent is `doctor agent <name>`: that agent's rows; exit 1 when a hard row (binary, login) fails.
+func runAgent(ctx context.Context, o *doctorOpts, args []string) int {
+	if len(args) == 0 {
+		return helptext.FailUsage("doctor agent: name required (%s)", strings.Join(agent.RosterNames(), "|"))
+	}
+	o.agent = args[0]
 	s, ok := agent.LookupSchema(o.agent)
 	if !ok {
 		return helptext.FailUsage("doctor: unknown agent %q (%s)", o.agent, strings.Join(agent.RosterNames(), "|"))

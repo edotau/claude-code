@@ -930,21 +930,21 @@ func claudeCodeCheck(w []string) bool {
 	return len(w) >= 4 && w[1] == "agents" && w[2] == "diff" && diffArgsOK(w[3:])
 }
 
-// doctorArgsOK is at most one of --prompts, --mcp plus --format; --fix, --scan and the rest write.
+// doctorArgsOK is bare doctor or its prompts or mcp verb, plus --format; secrets, scan and the rest write.
 func doctorArgsOK(args []string) bool {
-	modes := 0
+	if len(args) > 0 && (args[0] == "prompts" || args[0] == "mcp") {
+		args = args[1:]
+	}
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--format" && i+1 < len(args) && slices.Contains([]string{"json", "text"}, args[i+1]):
 			i++
 		case a == "--format=json" || a == "--format=text":
-		case slices.Contains([]string{"--prompts", "--mcp"}, a):
-			modes++
 		default:
 			return false
 		}
 	}
-	return modes <= 1
+	return true
 }
 
 // diffArgsOK is --check with --path <repo-relative> and --gates <names>; the harness supplies --base itself.

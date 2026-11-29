@@ -3,8 +3,15 @@ package secrets
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,5 +159,131 @@ func BenchmarkSecretsOut(b *testing.B) {
 				Out(in)
 			}
 		})
+	}
+}
+
+// serveMask points maskSocket at a socket in a fresh 0700 dir served by h, and counts the requests it gets.
+func serveMask(t *testing.T, h http.HandlerFunc) *atomic.Int32 {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets with peer credentials")
+	}
+	t.Setenv("HARNESS_VAULT_KEY", "") // an env key makes ProxyMask fall back to the local path
+	dir, err := os.MkdirTemp("", "mk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var reqs atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reqs.Add(1); h(w, r) })}
+	go func() { _ = srv.Serve(ln) }()
+	prev := maskSocket
+	maskSocket = func() string { return sock }
+	t.Cleanup(func() { _ = srv.Close(); maskSocket = prev })
+	return &reqs
+}
+
+// proxyMasking is the proxy's handler over m: same bytes masked per part, hits per part.
+func proxyMasking(m *redact.Matcher) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		lens, _ := redact.ParseCounts(r.Header.Get(redact.MaskPartsHeader))
+		body, _ := io.ReadAll(r.Body)
+		hits, off := make([]int, len(lens)), 0
+		for i, n := range lens {
+			hits[i] = m.Mask(body[off : off+n : off+n])
+			off += n
+		}
+		w.Header().Set(redact.MaskHitsHeader, redact.JoinCounts(hits))
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
+	}
+}
+
+func outStreams(t *testing.T, res core.Result) (stdout, stderr string) {
+	t.Helper()
+	stdout, _ = res.UpdatedToolOutput["stdout"].(string)
+	stderr, _ = res.UpdatedToolOutput["stderr"].(string)
+	return stdout, stderr
+}
+
+// Both streams go to the proxy in one request; the local vault holds nothing, so only the proxy can have masked them.
+func TestSecretsOutMasksBothStreamsViaProxy(t *testing.T) {
+	redact.StubValues(t, nil)
+	reqs := serveMask(t, proxyMasking(redact.FromValues([]string{fakeSecret})))
+	res := Out(bashOutput("out="+fakeSecret, "err="+fakeSecret))
+	stdout, stderr := outStreams(t, res)
+	if reqs.Load() != 1 || strings.Contains(stdout, fakeSecret) || strings.Contains(stderr, fakeSecret) ||
+		len(stdout) != len("out="+fakeSecret) || len(stderr) != len("err="+fakeSecret) || res.Stderr != "" || res.SystemMessage != "" {
+		t.Errorf("requests %d, stdout %q, stderr %q, note %q; want one request, both masked at length, no note", reqs.Load(), stdout, stderr, res.Stderr)
+	}
+}
+
+// A proxy that is absent, answers garbage or answers late leaves the local vault path the same result.
+func TestSecretsOutProxyMissFallsBackToLocal(t *testing.T) {
+	in := func() *core.Input { return bashOutput("out="+fakeSecret, "err="+fakeSecret) }
+	redact.StubValues(t, []string{fakeSecret})
+	want := Out(in())
+	if o, e := outStreams(t, want); strings.Contains(o, fakeSecret) || strings.Contains(e, fakeSecret) {
+		t.Fatalf("local masking baseline left the value: %q %q", o, e)
+	}
+	garbage := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(redact.MaskHitsHeader, "0,0") // claims nothing changed and the wrong length
+		_, _ = w.Write([]byte("short"))
+	}
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(10 * proxyWait):
+		case <-r.Context().Done():
+			return
+		}
+		proxyMasking(redact.FromValues([]string{fakeSecret}))(w, r)
+	}
+	for name, h := range map[string]http.HandlerFunc{"malformed reply": garbage, "timed-out reply": slow} {
+		reqs := serveMask(t, h)
+		got := Out(in())
+		if reqs.Load() != 1 || !sameResult(got, want) {
+			t.Errorf("%s: requests %d, result %+v; want one request then the local result %+v", name, reqs.Load(), got, want)
+		}
+	}
+	prev := maskSocket
+	maskSocket = func() string { return filepath.Join(t.TempDir(), "none.sock") }
+	t.Cleanup(func() { maskSocket = prev })
+	if got := Out(in()); !sameResult(got, want) {
+		t.Errorf("unavailable socket: result %+v; want the local result %+v", got, want)
+	}
+}
+
+func sameResult(a, b core.Result) bool {
+	ao, ae := a.UpdatedToolOutput["stdout"], a.UpdatedToolOutput["stderr"]
+	bo, be := b.UpdatedToolOutput["stdout"], b.UpdatedToolOutput["stderr"]
+	return ao == bo && ae == be && a.Stderr == b.Stderr && a.SystemMessage == b.SystemMessage
+}
+
+// Through the proxy, only a stream that held a value changes; other fields and non-string values stay as sent.
+func TestSecretsOutViaProxyKeepsOtherFields(t *testing.T) {
+	redact.StubValues(t, nil)
+	serveMask(t, proxyMasking(redact.FromValues([]string{fakeSecret})))
+	in := core.ParseInput(strings.NewReader(`{"tool_name":"Bash","tool_response":{"stdout":"t=` + fakeSecret +
+		`","stderr":{"isImage":true},"interrupted":false,"n":3,"list":[1,"a"],"note":"keep ` + fakeSecret + `"}}`))
+	got := Out(in).UpdatedToolOutput
+	orig := in.Field("tool_response").(map[string]any)
+	if got == nil || strings.Contains(got["stdout"].(string), fakeSecret) {
+		t.Fatalf("stdout not masked: %v", got)
+	}
+	for _, k := range []string{"stderr", "interrupted", "n", "list", "note"} {
+		if fmt.Sprint(got[k]) != fmt.Sprint(orig[k]) {
+			t.Errorf("field %q = %v, want %v untouched", k, got[k], orig[k])
+		}
+	}
+	if len(got) != len(orig) {
+		t.Errorf("response %v has %d keys, want %d", got, len(got), len(orig))
 	}
 }
