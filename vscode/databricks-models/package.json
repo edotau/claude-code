@@ -1,0 +1,63 @@
+{
+  "name": "databricks-models",
+  "displayName": "Databricks models (claude-code)",
+  "description": "Databricks models in VS Code's chat model picker, through the claude-code loopback proxy.",
+  "version": "0.1.0",
+  "publisher": "claude-code",
+  "engines": {
+    "vscode": "^1.128.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "databricksModels.refresh",
+        "title": "Refresh Databricks Chat Models",
+        "category": "Databricks Models"
+      },
+      {
+        "command": "databricksModels.switchProfile",
+        "title": "Switch Databricks Profile",
+        "icon": "$(cloud)",
+        "category": "Databricks Models"
+      }
+    ],
+    "configuration": {
+      "title": "Databricks Models",
+      "properties": {
+        "databricksModels.binary": {
+          "type": "string",
+          "default": "claude-code",
+          "description": "Path or name of the claude-code binary.",
+          "scope": "machine",
+          "restricted": true
+        }
+      }
+    },
+    "languageModelChatProviders": [
+      {
+        "vendor": "claude-code-databricks",
+        "displayName": "Claude Code Databricks"
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "Only runs the claude-code binary; never evaluates workspace content."
+    },
+    "agentsWindow": {
+      "supported": true
+    }
+  }
+}

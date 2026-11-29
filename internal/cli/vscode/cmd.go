@@ -20,18 +20,29 @@ func reportMerge(label, dest string, result mergeResult) {
 	}
 }
 
-// Run is `configure vscode`: flags only, it merges the settings and keybindings templates.
+// Run is `configure vscode`: merges the settings and keybindings templates and links the extension.
 func Run(args []string) int {
 	fs := helptext.NewFlagSet("configure vscode", helptext.Page{Usage: "claude-code configure vscode [flags]",
 		About: "Merge embedded templates into VS Code's settings.json and keybindings,\n" +
 			"for the default profile and every named profile with its own settings.\n" +
 			"settings.json is the User scope, which Settings Sync syncs; under\n" +
 			"~/.vscode-server it is the Machine scope, which Settings Sync skips.\n" +
-			"Skip keybindings on headless boxes with only ~/.vscode-server."})
+			"Skip keybindings on headless boxes with only ~/.vscode-server.\n" +
+			"Link the Databricks models extension into the extensions directory."})
 	check := fs.Bool("check", false, "report drift without writing; exit 1 on drift")
 	dryRun := fs.Bool("dry-run", false, "preview the merge, no write")
+	models := fs.Bool("models", false, "print Databricks chat models as JSON; writes nothing")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
+	}
+	if *models {
+		if *check || *dryRun || fs.NArg() > 0 {
+			return helptext.Fail("configure vscode: --models takes no other flag or argument")
+		}
+		if err := printModels(os.Stdout); err != nil {
+			return helptext.Fail("vscode: %v", err)
+		}
+		return 0
 	}
 	if fs.NArg() > 0 { // a stray argument must not fall through to a merge
 		return helptext.Fail("configure vscode: unexpected argument %q", fs.Arg(0))
@@ -100,6 +111,10 @@ func (o vscodeReport) check() int {
 		fmt.Fprintf(os.Stderr, "claude-code: vscode DRIFT %s\n", o.KbDestPath)
 		drift = true
 	}
+	if o.ExtNote == "" && o.ExtResult.Changed {
+		fmt.Fprintf(os.Stderr, "claude-code: vscode DRIFT %s\n", o.ExtResult.Target)
+		drift = true
+	}
 	if drift {
 		return 1
 	}
@@ -108,13 +123,33 @@ func (o vscodeReport) check() int {
 }
 
 func (o vscodeReport) dryRun() {
+	defer o.reportExtension(reportDryRun)
 	reportDryRun("template", o.DestPath, o.Result.Changed)
 	reportSkip("keybindings", o.Skip, o.Note, func() { reportDryRun("keybindings template", o.KbDestPath, o.KbResult.Changed) })
 }
 
 func (o vscodeReport) apply() {
+	defer o.reportExtension(reportLinked)
 	reportMerge("template", o.DestPath, o.Result)
 	reportSkip("keybindings", o.Skip, o.Note, func() { reportMerge("keybindings template", o.KbDestPath, o.KbResult) })
+}
+
+// reportExtension prints the extension link line, or why it was skipped.
+func (o vscodeReport) reportExtension(report func(label, dest string, changed bool)) {
+	if o.ExtNote != "" {
+		fmt.Printf("claude-code: vscode extension skipped: %s\n", o.ExtNote)
+		return
+	}
+	report("extension", o.ExtResult.Target, o.ExtResult.Changed)
+}
+
+// reportLinked is reportDryRun's apply-time twin: it says "linked" when the symlink changed.
+func reportLinked(label, dest string, changed bool) {
+	if changed {
+		fmt.Printf("claude-code: vscode linked %s -> %s\n", label, dest)
+		return
+	}
+	fmt.Printf("claude-code: vscode %s in sync %s\n", label, dest)
 }
 
 // reportSkip prints label's skip note, or calls report when that part ran.
@@ -136,5 +171,5 @@ func reportDryRun(label, dest string, changed bool) {
 
 // Spec is the completion node for `configure vscode`.
 func Spec() *helptext.Node {
-	return &helptext.Node{Flags: []helptext.Flag{helptext.BoolFlag("check"), helptext.BoolFlag("dry-run")}}
+	return &helptext.Node{Flags: []helptext.Flag{helptext.BoolFlag("check"), helptext.BoolFlag("dry-run"), helptext.BoolFlag("models")}}
 }

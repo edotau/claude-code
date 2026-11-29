@@ -4,11 +4,14 @@ package vscode
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 
@@ -177,11 +180,11 @@ func writeGuarded(dest, label string, rawBase, body []byte) (mergeResult, error)
 
 // syncOptions are `configure vscode`'s paths; an empty field resolves to the platform default.
 type syncOptions struct {
-	Template, Dest, KeybindingsTemplate, KeybindingsDest string
-	Check                                                bool // never write (--check and --dry-run)
+	Template, Dest, ExtensionsDir, KeybindingsTemplate, KeybindingsDest string
+	Check                                                               bool // never write (--check and --dry-run)
 }
 
-// outcome is one sync run's results: the settings template and the keybindings.
+// outcome is one sync run's results: settings template, keybindings and extension link.
 type outcome struct {
 	DestPath   string
 	Result     mergeResult
@@ -189,9 +192,11 @@ type outcome struct {
 	Skip       bool // keybindings were not synced; Note says why
 	Note       string
 	KbResult   mergeResult
+	ExtResult  extensionResult
+	ExtNote    string // why the extension was not linked (its source folder is missing)
 }
 
-// syncAll merges the settings template, then the keybindings template unless this host has no local client.
+// syncAll merges the settings and keybindings templates (the latter unless no local client), then links the extension.
 func syncAll(o syncOptions) (outcome, error) {
 	out := outcome{DestPath: o.Dest}
 	if o.Dest == "" {
@@ -205,11 +210,39 @@ func syncAll(o syncOptions) (outcome, error) {
 	if out.Result, err = syncSettings(o.Template, out.DestPath, paths.ConfigDir(), paths.BinDir(), o.Check); err != nil {
 		return out, err
 	}
-	if out.KbDestPath, out.Skip, out.Note, err = resolveDest(o.KeybindingsDest, o.Dest); err != nil || out.Skip {
+	if out.KbDestPath, out.Skip, out.Note, err = resolveDest(o.KeybindingsDest, o.Dest); err != nil {
 		return out, err
 	}
-	out.KbResult, err = syncKeybindings(o.KeybindingsTemplate, out.KbDestPath, o.Check)
+	if !out.Skip {
+		if out.KbResult, err = syncKeybindings(o.KeybindingsTemplate, out.KbDestPath, o.Check); err != nil {
+			return out, err
+		}
+	}
+	err = syncExtension(&out, o)
 	return out, err
+}
+
+// syncExtension links the extension into o's extensions dir; a missing source folder is noted, not an error.
+func syncExtension(out *outcome, o syncOptions) error {
+	home := paths.ConfigDir()
+	if _, err := os.Stat(extensionSource(home)); errors.Is(err, fs.ErrNotExist) {
+		out.ExtNote = "source " + extensionSource(home) + " not found"
+		return nil
+	}
+	dir := o.ExtensionsDir
+	if dir == "" {
+		var err error
+		if dir, err = defaultExtensionsDir(); err != nil {
+			return err
+		}
+	}
+	res, err := linkExtension(home, dir, o.Check)
+	if err != nil && runtime.GOOS == "windows" {
+		out.ExtNote = "link failed (Windows symlinks need Developer Mode): " + err.Error()
+		return nil
+	}
+	out.ExtResult = res
+	return err
 }
 
 // resolveDest places keybindings.json: explicit wins, then the explicit settings dest's directory, else the User dir.

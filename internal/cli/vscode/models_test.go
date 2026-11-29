@@ -1,0 +1,89 @@
+package vscode
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/vault"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/databricks/serving"
+	"github.com/edotau/claude-code/internal/routing/providers"
+)
+
+// testBase stands in for the running proxy's base URL.
+const testBase = "http://127.0.0.1:1"
+
+// seedDatabricks registers dev (signed in, cached listing), prod (signed in, cold) and qa (signed out).
+func seedDatabricks(t *testing.T) {
+	t.Helper()
+	vaulttest.UseKeyring(t)
+	t.Setenv("DEV_TOKEN", "blurfle-dev-workspace-mash")
+	t.Setenv("PROD_TOKEN", "blurfle-prod-workspace-mash")
+	row := func(name, env string) string {
+		return `"` + name + `":{"preset":"databricks","host":"https://` + name + `.cloud.databricks.com",` +
+			`"auth":{"type":"key","env":"` + env + `"}}`
+	}
+	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{`+row("dev", "DEV_TOKEN")+","+
+		row("qa", "QA_TOKEN")+","+row("prod", "PROD_TOKEN")+`}}}`)
+	reg, err := providers.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := reg.Providers["dev"]
+	scope, err := serving.NewScope(p, "subject-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := serving.Snapshot{Schema: 1, Scope: scope, DiscoveredAt: time.Now().UTC(), Models: []providers.ModelInfo{
+		{ID: "databricks-claude-opus-5-5", Task: "llm/v1/chat", Ready: "READY"},
+		{ID: "databricks-gpt-6-1-sol", Task: "llm/v1/chat", Ready: "READY"},
+		{ID: "databricks-qwen3-next-80b", Task: "llm/v1/chat", Ready: "READY"},
+		{ID: "databricks-gte-large-en", Task: "llm/v1/embeddings", Ready: "READY"},
+		{ID: "databricks-llama-9", Task: "llm/v1/chat", Ready: "NOT_READY"},
+	}}
+	if err := serving.Save(p, snap); err != nil {
+		t.Fatal(err)
+	}
+	orig := routerBase
+	routerBase = func(context.Context) string { return testBase }
+	t.Cleanup(func() { routerBase = orig })
+}
+
+// --models lists dev's three READY chat endpoints with the session base, whatever the chat models file holds.
+func TestPrintModelsListsDevEndpoints(t *testing.T) {
+	seedDatabricks(t)
+	var buf bytes.Buffer
+	if err := printModels(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Profiles []struct {
+			Profile, Base string
+			Models        []struct{ ID, Wire, Path string }
+		}
+	}
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil || len(out.Profiles) != 1 {
+		t.Fatalf("print = %s (%v)", buf.Bytes(), err)
+	}
+	p := out.Profiles[0]
+	if p.Profile != "dev" || p.Base != testBase+"/p/dev" || len(p.Models) != 3 {
+		t.Fatalf("profile = %+v, want dev at %s with 3 models", p, testBase+"/p/dev")
+	}
+}
+
+// An endpoint the profile has no route for is left out; the Responses one carries statefulResponses=false.
+func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
+	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks,
+		Routes: map[string]string{providers.ProtocolResponses: "https://dev.cloud.databricks.com/serving-endpoints"}}
+	got := profileModels(p, []providers.ModelInfo{
+		{ID: "databricks-gpt-6-1-sol", Task: "llm/v1/chat", Ready: "READY"},
+		{ID: "databricks-qwen3-next-80b", Task: "llm/v1/chat", Ready: "READY"},
+	})
+	if len(got) != 1 || got[0].ID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
+		got[0].StatefulResponses == nil || *got[0].StatefulResponses {
+		t.Fatalf("models = %+v, want only the stateless Responses endpoint (no openai route for qwen)", got)
+	}
+}

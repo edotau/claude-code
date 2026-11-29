@@ -1,0 +1,58 @@
+'use strict';
+// Registers the Databricks chat model provider, its status-bar profile switch and the refresh command.
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vscode = require('vscode');
+const { VENDOR, ChatProvider } = require('./lib/chat-provider');
+
+const SUBPROCESS_TIMEOUT_MS = 60_000; // bounds a hung claude-code child
+const MAX_BUFFER = 10_485_760;
+
+function runBinary(binary, argv) {
+  return new Promise((resolve, reject) => {
+    execFile(binary, argv, { maxBuffer: MAX_BUFFER, timeout: SUBPROCESS_TIMEOUT_MS }, (err, stdout, stderr) => {
+      if (!err) return resolve(stdout);
+      if (err.code === 'ENOENT') return reject(new Error(`binary not found: ${binary}`));
+      if (err.killed) return reject(new Error(`${binary} timed out after ${SUBPROCESS_TIMEOUT_MS / 1_000}s`));
+      return reject(new Error(stderr && stderr.trim() ? stderr.trim() : err.message));
+    });
+  });
+}
+
+/** The claude-code binary: the user-level setting only (a workspace must not pick what runs), else the harness bin. */
+function harnessBinary() {
+  const set = vscode.workspace.getConfiguration('databricksModels').inspect('binary')?.globalValue || 'claude-code';
+  const own = path.join(os.homedir(), '.claude', 'bin', 'claude-code');
+  return set === 'claude-code' && fs.existsSync(own) ? own : set;
+}
+
+function activate(context) {
+  if (!vscode.lm || !vscode.lm.registerLanguageModelChatProvider) return;
+  const out = vscode.window.createOutputChannel('Databricks Models');
+  const binary = harnessBinary();
+  const provider = new ChatProvider({ run: (argv) => runBinary(binary, argv), log: (line) => out.appendLine(line), state: context.globalState });
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  item.command = 'databricksModels.switchProfile';
+  item.tooltip = 'Switch the Databricks profile whose models the chat picker lists';
+  const showProfile = async () => {
+    const { active, profiles } = await provider.summary().catch(() => ({ profiles: [] }));
+    item.text = `$(cloud) Databricks: ${active}`;
+    if (profiles.length) item.show();
+    else item.hide();
+  };
+  provider.onDidChangeLanguageModelChatInformation(showProfile);
+  showProfile();
+  context.subscriptions.push(
+    out,
+    item,
+    vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
+    vscode.commands.registerCommand('databricksModels.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('databricksModels.switchProfile', () => provider.switchProfile()),
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate, runBinary, harnessBinary };

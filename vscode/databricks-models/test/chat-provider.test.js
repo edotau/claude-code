@@ -1,0 +1,229 @@
+'use strict';
+// Contract: the provider lists the harness's models, sends one request per turn in the model's wire format,
+// reports streamed text and tool calls, retries a 401 once with a fresh token, and never logs a token.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { vscode } = require('./fake-vscode');
+const { ChatProvider } = require('../lib/chat-provider');
+
+const BASE = 'http://127.0.0.1:1/p/dev';
+const model = (id, wire, path, extra) => ({ id, name: id, wire, path, contextWindow: 200000, maxOutputTokens: 32000, toolCalling: true, vision: false, ...extra });
+const LISTING = { profiles: [{ profile: 'dev', base: BASE, models: [
+  model('m-openai', 'openai', '/openai/chat/completions'),
+  model('m-claude', 'anthropic', '/anthropic/v1/messages'),
+  model('m-resp', 'responses', '/openai/responses', { statefulResponses: false }),
+] }] };
+const SECRET = 'cct_tokensecret1';
+
+const sse = (...events) => ({ ok: true, status: 200, body: [new TextEncoder().encode(events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join(''))] });
+const delta = (d, finish) => ({ choices: [{ delta: d, finish_reason: finish || null }] });
+
+const THREE = { profiles: ['dev', 'qa', 'prod'].map((p) => ({ profile: p, base: `http://127.0.0.1:1/p/${p}`, models: [model(`m-${p}`, 'openai', '/openai/chat/completions')] })) };
+const fakeState = (store = new Map()) => ({ store, get: (k) => store.get(k), update: async (k, v) => store.set(k, v) });
+
+function setup(responses, { listing = LISTING, state } = {}) {
+  const runs = [], fetches = [], logs = [];
+  let n = 0;
+  const run = async (argv) => {
+    runs.push(argv.join(' '));
+    if (argv[0] === 'configure') return JSON.stringify(listing);
+    return `${SECRET}${n++}\n`;
+  };
+  const fetch = async (url, init) => {
+    fetches.push({ url, init, body: JSON.parse(init.body) });
+    return responses.shift();
+  };
+  return { runs, fetches, logs, provider: new ChatProvider({ run, fetch, state, log: (l) => logs.push(l) }) };
+}
+
+const text = (s) => new vscode.LanguageModelTextPart(s);
+const user = (s) => ({ role: 1, content: [text(s)] });
+const SYSTEM = { role: 3, content: [text('be brief')] };
+const TOOL = { name: 'read', description: 'd', inputSchema: { type: 'object' } };
+// A tool round trip: the assistant called read, the tool answered, the user follows up.
+const HISTORY = [
+  SYSTEM,
+  user('hi'),
+  { role: 2, content: [text('looking'), new vscode.LanguageModelToolCallPart('c0', 'read', { p: 0 })] },
+  { role: 1, content: [new vscode.LanguageModelToolResultPart('c0', [text('file body')])] },
+  user('thanks'),
+];
+
+async function chat(provider, modelName, messages, options) {
+  const parts = [];
+  await provider.provideLanguageModelChatResponse({ id: `dev:${modelName}` }, messages, options || {}, { report: (p) => parts.push(p) }, { isCancellationRequested: false });
+  return parts;
+}
+const textOfParts = (parts) => parts.filter((p) => p.value).map((p) => p.value).join('');
+const callOf = (parts) => {
+  const c = parts.find((p) => p.callId);
+  return [c.callId, c.name, c.input];
+};
+
+test('models come from `configure vscode --models` and carry its limits', async () => {
+  const { provider, runs } = setup([]);
+  const infos = await provider.provideLanguageModelChatInformation();
+  await provider.provideLanguageModelChatInformation();
+  assert.deepEqual(runs, ['configure vscode --models'], 'listed once per session');
+  assert.deepEqual(infos.map((i) => i.id), ['dev:m-openai', 'dev:m-claude', 'dev:m-resp']);
+  assert.equal(infos[0].maxInputTokens, 200000 - 32000); // the window minus the reserved output
+  assert.equal(infos[0].capabilities.toolCalling, true);
+});
+
+test('openai wire: chat/completions body, streamed text and a tool call', async () => {
+  const { provider, fetches } = setup([sse(
+    delta({ content: 'hel' }), delta({ content: 'lo' }),
+    delta({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'read', arguments: '{"p"' } }] }),
+    delta({ tool_calls: [{ index: 0, function: { arguments: ':1}' } }] }, 'tool_calls'), '[DONE]')]);
+  const parts = await chat(provider, 'm-openai', HISTORY, { tools: [TOOL] });
+  const f = fetches[0];
+  assert.equal(f.url, `${BASE}/openai/chat/completions`);
+  assert.equal(f.init.headers.Authorization, `Bearer ${SECRET}0`);
+  assert.deepEqual(f.body.messages, [
+    { role: 'system', content: 'be brief' },
+    { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    { role: 'assistant', content: 'looking', tool_calls: [{ id: 'c0', type: 'function', function: { name: 'read', arguments: '{"p":0}' } }] },
+    { role: 'tool', tool_call_id: 'c0', content: 'file body' },
+    { role: 'user', content: [{ type: 'text', text: 'thanks' }] },
+  ]);
+  assert.equal(f.body.model, 'm-openai');
+  assert.equal(f.body.stream, true);
+  assert.equal(f.body.tools[0].function.name, 'read');
+  assert.equal(textOfParts(parts), 'hello');
+  assert.deepEqual(callOf(parts), ['c1', 'read', { p: 1 }]);
+});
+
+test('anthropic wire: Messages body with system on top, tool_use/tool_result blocks, SSE deltas', async () => {
+  const { provider, fetches } = setup([sse(
+    { type: 'message_start', message: {} },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hel' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } },
+    { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'tu1', name: 'read', input: {} } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"p"' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: ':1}' } },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' } },
+    { type: 'message_stop' })]);
+  const parts = await chat(provider, 'm-claude', HISTORY, { tools: [TOOL] });
+  const f = fetches[0];
+  assert.equal(f.url, `${BASE}/anthropic/v1/messages`);
+  assert.equal(f.init.headers.Authorization, `Bearer ${SECRET}0`);
+  assert.equal(f.body.system, 'be brief');
+  assert.equal(f.body.max_tokens, 32000);
+  assert.deepEqual(f.body.messages, [
+    { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'looking' }, { type: 'tool_use', id: 'c0', name: 'read', input: { p: 0 } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c0', content: 'file body' }] },
+    { role: 'user', content: [{ type: 'text', text: 'thanks' }] },
+  ]);
+  assert.deepEqual(f.body.tools, [{ name: 'read', description: 'd', input_schema: { type: 'object' } }]);
+  assert.equal(textOfParts(parts), 'hello');
+  assert.deepEqual(callOf(parts), ['tu1', 'read', { p: 1 }]);
+});
+
+test('responses wire: full-history input items, function_call events, nothing stored', async () => {
+  const { provider, fetches } = setup([sse(
+    { type: 'response.output_text.delta', output_index: 0, delta: 'hel' },
+    { type: 'response.output_text.delta', output_index: 0, delta: 'lo' },
+    { type: 'response.output_item.added', output_index: 1, item: { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'read', arguments: '' } },
+    { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'fc_1', delta: '{"p"' },
+    { type: 'response.function_call_arguments.delta', output_index: 1, item_id: 'fc_1', delta: ':1}' },
+    { type: 'response.function_call_arguments.done', output_index: 1, item_id: 'fc_1', arguments: '{"p":1}' },
+    { type: 'response.output_item.done', output_index: 1, item: { type: 'function_call', id: 'fc_1', call_id: 'c1', name: 'read', arguments: '{"p":1}' } },
+    { type: 'response.completed', response: {} })]);
+  const parts = await chat(provider, 'm-resp', HISTORY, { tools: [TOOL] });
+  const f = fetches[0];
+  assert.equal(f.url, `${BASE}/openai/responses`);
+  assert.equal(f.body.store, false);
+  assert.equal(f.body.instructions, 'be brief');
+  assert.deepEqual(f.body.input, [
+    { role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+    { role: 'assistant', content: [{ type: 'output_text', text: 'looking' }] },
+    { type: 'function_call', call_id: 'c0', name: 'read', arguments: '{"p":0}' },
+    { type: 'function_call_output', call_id: 'c0', output: 'file body' },
+    { role: 'user', content: [{ type: 'input_text', text: 'thanks' }] },
+  ]);
+  assert.deepEqual(f.body.tools, [{ type: 'function', name: 'read', description: 'd', parameters: { type: 'object' } }]);
+  assert.equal(textOfParts(parts), 'hello');
+  assert.deepEqual(callOf(parts), ['c1', 'read', { p: 1 }]);
+});
+
+test('a stream that ends before the model finished is an error', async () => {
+  const { provider } = setup([sse(delta({ content: 'partial' }))]);
+  await assert.rejects(chat(provider, 'm-openai', [user('x')]), /ended before the model finished/);
+});
+
+test('a 401 fetches one new token and retries once; no token reaches the log', async () => {
+  const { provider, fetches, runs, logs } = setup([{ status: 401, ok: false }, sse(delta({ content: 'ok' }, 'stop'), '[DONE]')]);
+  const parts = await chat(provider, 'm-openai', [user('x')]);
+  assert.equal(parts[0].value, 'ok');
+  assert.equal(fetches.length, 2);
+  assert.deepEqual(runs.filter((r) => r.startsWith('resolve')).map((r) => r.endsWith('--refresh')), [false, true], 'only the renewal forces a new token');
+  assert.equal(fetches[0].init.headers.Authorization, `Bearer ${SECRET}0`);
+  assert.equal(fetches[1].init.headers.Authorization, `Bearer ${SECRET}1`);
+  assert.ok(logs.length > 0 && !logs.join('\n').includes('cct_'), 'log holds byte counts only');
+});
+
+const ask = (provider) => chat(provider, 'm-openai', [user('x')]);
+
+test('two concurrent 401s share one refresh', async () => {
+  const { provider, runs } = setup([{ status: 401, ok: false }, { status: 401, ok: false }, sse(delta({ content: 'a' }, 'stop')), sse(delta({ content: 'b' }, 'stop'))]);
+  await provider.provideLanguageModelChatInformation();
+  await provider.tokens.get('dev');
+  await Promise.all([ask(provider), ask(provider)]);
+  assert.equal(runs.filter((r) => r.endsWith('--refresh')).length, 1, 'one refresh for both callers');
+});
+
+test('a second 401 after the refresh surfaces the proxy error and logs no token', async () => {
+  const body = async () => 'invalid session token';
+  const { provider, runs, logs } = setup([{ status: 401, ok: false }, { status: 401, ok: false, text: body }]);
+  await assert.rejects(ask(provider), /proxy returned 401: invalid session token/);
+  assert.equal(runs.filter((r) => r.endsWith('--refresh')).length, 1, 'refreshed once, no loop');
+  assert.ok(logs.length > 0 && !logs.join('\n').includes('cct_'), 'log holds byte counts only');
+});
+
+const ids = async (provider) => (await provider.provideLanguageModelChatInformation()).map((i) => i.id);
+const pick = (label) => { vscode.window.showQuickPick = async (items) => { pick.items = items; return items.find((i) => i.label === label); }; };
+
+test('only the active profile is listed; the first is the default', async () => {
+  const { provider } = setup([], { listing: THREE, state: fakeState() });
+  assert.deepEqual(await ids(provider), ['dev:m-dev']);
+});
+
+test('choosing a profile relists it and fires the change event once; the pick marks the current one', async () => {
+  const { provider } = setup([], { listing: THREE, state: fakeState() });
+  let fired = 0;
+  provider.onDidChangeLanguageModelChatInformation(() => fired++);
+  pick('qa');
+  await provider.switchProfile();
+  assert.deepEqual(pick.items.map((i) => i.label), ['dev', 'qa', 'prod', 'Refresh']);
+  assert.equal(pick.items[0].description, 'current');
+  assert.equal(fired, 1);
+  assert.deepEqual(await ids(provider), ['qa:m-qa']);
+});
+
+test('Refresh refetches the list and keeps the profile', async () => {
+  const { provider, runs } = setup([], { listing: THREE, state: fakeState(new Map([['databricksModels.profile', 'prod']])) });
+  await ids(provider);
+  pick('Refresh');
+  await provider.switchProfile();
+  assert.deepEqual(await ids(provider), ['prod:m-prod']);
+  assert.equal(runs.filter((r) => r.startsWith('configure')).length, 2);
+});
+
+test('the choice survives a restart; a vanished stored profile falls back to the first and logs it', async () => {
+  const state = fakeState();
+  pick('prod');
+  await setup([], { listing: THREE, state }).provider.switchProfile();
+  assert.deepEqual(await ids(setup([], { listing: THREE, state }).provider), ['prod:m-prod']);
+  state.store.set('databricksModels.profile', 'gone');
+  const { provider, logs } = setup([], { listing: THREE, state });
+  assert.deepEqual(await ids(provider), ['dev:m-dev']);
+  assert.ok(logs.some((l) => l.includes('gone')));
+});
+
+test('a model of a non-active profile is still served on its own route, even before any listing', async () => {
+  const { provider, fetches } = setup([sse(delta({ content: 'ok' }, 'stop'))], { listing: THREE, state: fakeState() });
+  await provider.provideLanguageModelChatResponse({ id: 'prod:m-prod' }, [user('x')], {}, { report() {} }, { isCancellationRequested: false });
+  assert.equal(fetches[0].url, 'http://127.0.0.1:1/p/prod/openai/chat/completions');
+});

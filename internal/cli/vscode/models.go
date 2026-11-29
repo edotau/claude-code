@@ -1,0 +1,135 @@
+package vscode
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/proxy"
+	"github.com/edotau/claude-code/internal/routing/catalog"
+	"github.com/edotau/claude-code/internal/routing/databricks/serving"
+	"github.com/edotau/claude-code/internal/routing/models"
+	"github.com/edotau/claude-code/internal/routing/providers"
+	endpoints "github.com/edotau/claude-code/internal/routing/served"
+)
+
+// maxOutputCap is the output cap current Claude/GPT tiers accept.
+const maxOutputCap = 32_000
+
+// wirePath maps a router wire to the path the proxy serves it on, appended to the /p/<profile> session base.
+var wirePath = map[string]string{
+	providers.ProtocolAnthropic: endpoints.ClientPath(providers.ProtocolAnthropic, "", false),
+	providers.ProtocolOpenAI:    "/" + providers.ProtocolOpenAI + endpoints.ClientPath(providers.ProtocolOpenAI, "", false),
+	providers.ProtocolResponses: "/" + providers.ProtocolResponses + endpoints.ClientPath(providers.ProtocolResponses, "", false),
+}
+
+// modelEntry is one chat model in the --models JSON.
+type modelEntry struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Wire              string `json:"wire"`
+	Path              string `json:"path"`
+	ContextWindow     int    `json:"contextWindow"`
+	MaxOutputTokens   int    `json:"maxOutputTokens"`
+	ToolCalling       bool   `json:"toolCalling"`
+	Vision            bool   `json:"vision"`
+	StatefulResponses *bool  `json:"statefulResponses,omitempty"`
+}
+
+// profileEntry is one signed-in profile's models behind its proxy session base.
+type profileEntry struct {
+	Profile string       `json:"profile"`
+	Base    string       `json:"base"`
+	Models  []modelEntry `json:"models"`
+}
+
+// routerBase is a seam for tests: the running proxy probe.
+var routerBase = runningRouterBase
+
+// runningRouterBase is the running proxy's base (its port may have moved), else the default port.
+func runningRouterBase(ctx context.Context) string {
+	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	port := proxy.DefaultPort
+	if st, ok := proxy.Running(probe); ok {
+		port = st.Port
+	}
+	return proxy.ViaBaseContext(ctx, proxy.Base(port))
+}
+
+// buildProfiles lists every signed-in Databricks serving profile's cached READY chat endpoints, no network.
+func buildProfiles(ctx context.Context) ([]profileEntry, error) {
+	reg, err := providers.Load()
+	if err != nil {
+		return nil, err
+	}
+	out := []profileEntry{}
+	base := ""
+	for _, name := range reg.ProfilesOf(providers.GroupDatabricks) {
+		p := reg.Providers[name]
+		if reg.ServingRow(name) != nil || p.Auth.Login != "" || !providers.CredentialPresent(p) {
+			continue
+		}
+		snap, ok := serving.RecallCtx(ctx, p)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no cached listing, profile skipped "+
+				"(claude-code models preflight --discover %s)\n", name, name)
+			continue
+		}
+		if base == "" {
+			base = routerBase(ctx)
+		}
+		out = append(out, profileEntry{Profile: name, Base: proxy.SessionBase(base, name), Models: profileModels(p, snap.Models)})
+	}
+	return out, nil
+}
+
+// profileModels maps p's READY chat endpoints to entries; an endpoint p has no route for is left out.
+func profileModels(p *providers.Provider, infos []providers.ModelInfo) []modelEntry {
+	out := []modelEntry{}
+	gateway := catalog.GatewayIDs(p)
+	for _, info := range infos {
+		if !info.ReadyChat() {
+			continue
+		}
+		if wire, ok, _ := providers.WireFor(p, info.ID); ok {
+			m := modelFor(p, info, wire)
+			if gateway[providers.MenuID(info.ID)] {
+				m.Name += " (AI Gateway)" // the proxy sends it to Unity AI Gateway, which bills the per-user budget
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// modelFor is one model: the full endpoint name as id and label, with the wire and path that serve it.
+func modelFor(p *providers.Provider, info providers.ModelInfo, wire string) modelEntry {
+	output := maxOutputCap
+	if l, ok := models.Limits(info.ID); ok && l.Output > 0 {
+		output = min(output, l.Output)
+	}
+	m := modelEntry{ID: info.ID, Name: info.ID, Wire: wire, Path: wirePath[wire], ContextWindow: providers.Window(p, info.ID),
+		MaxOutputTokens: output, ToolCalling: true,
+		Vision: models.FamilyKind(info.ID) == models.FamilyClaude || strings.Contains(info.Capabilities, "vision")}
+	if wire == providers.ProtocolResponses {
+		stateless := false // Databricks keeps no prior responses: send full history every turn
+		m.StatefulResponses = &stateless
+	}
+	return m
+}
+
+// printModels writes the Databricks chat models as JSON for the editor's chat provider; it never writes a file.
+func printModels(w io.Writer) error {
+	profiles, err := buildProfiles(context.Background())
+	if err != nil {
+		return fmt.Errorf("models: %w", err)
+	}
+	return json.NewEncoder(w).Encode(struct {
+		Profiles []profileEntry `json:"profiles"`
+	}{profiles})
+}
