@@ -54,20 +54,21 @@ Run each step once; prefix every tool description with `codex:`.
 1. Run `claude-code agents brief --path codex`; Read the path it prints, then Write the caller's brief to it unchanged.
 2. Run the ask above (it carries `--background`). It prints `job <id> started`; on usage, a refusal or a failed start,
    hand back the exact command, output and exit code. Never do the task yourself.
-3. Run `claude-code agents wait <id> --timeout 9m` (under the 10m Bash cap); if it exits 4 (job still running) after 2
-   such waits (15m), hand back the id, `claude-code agents result -f <id>` and "job still running".
+3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
+   running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
 4. Verify the claim: `rtk git diff --stat` shows only the brief's owned files, and the brief's `Verify:` command passes
    (run it once). A miss goes in the report; never repair it yourself.
-
-Wait, hand-back and receipt rules: `skills/subagent-workflows/SKILL.md` → External relay contract.
 
 ## Report contract
 
 `SubagentHandback` with the `ask: ran on …` line exactly as printed and the job id, then the verdict under `## Result`
 (at most 8 lines: Status `DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED` or a review's verdict word, the verify
-result, the changed files), and a final `UNFIXED:` line.
+result, the changed files), and a final `UNFIXED:` line. Put manager messages that arrived during the wait under "Open
+items (not delivered to the job)"; add `Relay note:` for dispatch errors; after the hand-back, answer later
+notifications with "already reported".
 
 ## Don't
 
 - Add, drop or swap a flag on the ask, start a second ask, or do the task in-context.
 - Edit, commit, or write memory files; propose memory in the report.
+- Inside the vendor CLI or Pi, invoke the wrapper or ask again.

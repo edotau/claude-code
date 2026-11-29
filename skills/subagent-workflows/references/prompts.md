@@ -51,18 +51,9 @@ terminal (an external `ask` is allowed). Commit authority: `rules/harness/workfl
 
 ## Every brief adds
 
-```text
-Agent: <in-context | pi (default for code leaves) | work agent matching the selected leaf type>
-Shared tree: follow CLAUDE.md hard rule 4 and rules/harness/workflow-tree.md.
-Confirm each write with `rtk git diff --stat -- <file>`.
-Terminal leaf: never dispatch subagents or commit; external wrappers follow the shared relay contract.
-Before a behavior change write TASK: code does X; check expects Y; spec says Z (Y vs Z disagree: fix the side the spec
-contradicts, or stop and report). After a defect fix write ISSUE: searched <pattern> — found <N> other sites:
-<files|none>; before reporting PENDING: <skipped follow-up or none>. Report all as plain sentences.
-Return: status DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED,
-Ran on: <work receipt; self only for claude, Explore, Plan or Agent: in-context>.
-After a Pi fallback, include the failed Pi line before self.
-```
+`claude-code agents brief --task F --own P…` renders the leaf rules, reporting contract and typed return
+(`internal/assets/brief/brief.tmpl`); add only the `Agent:` line (`in-context`, `pi`, or the selected type's work
+agent).
 
 Templates list only their own lines. Reviewers inspect the artifact, never the report about it.
 Use Spec Reviewer and Code Quality Reviewer as lenses of the shared collector review, after simplify.
@@ -107,7 +98,7 @@ with file:line findings.
 ## Simplifier
 
 ```markdown
-Simplify, behavior-preserving: `Skill(simplify)` under `rules/standards/quality.md` → Simplify (a terminal leaf runs
+Simplify, behavior-preserving: `Skill(simplify)` under `rules/standards/quality.md` → Verification Order (a terminal leaf runs
 its four angles itself). Scope: base <rev>, head <rev>. May edit: <changed files>; an out-of-diff edit only with
 its blast radius in the report. Cheap check, before and after: `<command allowed by testing-guidelines.md>`
 Return also: the simplify report (Applied file:line + assumption · Flagged · Bugs found · Skipped; Δ lines and

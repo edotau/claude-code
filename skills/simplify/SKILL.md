@@ -11,7 +11,7 @@ argument-hint: "[focus on <area>] [paths…|--base <ref>]"
 
 Review what changed, then apply only the fixes you can prove safe. Replaces the built-in `/simplify` (stock
 behavior: [builtin-behavior.md](references/builtin-behavior.md)); its apply-gate is the Gate section below
-(`rules/standards/quality.md` → Simplify points here).
+(`rules/standards/quality.md` → Verification Order points here).
 
 ## Phase 1 - Scope
 

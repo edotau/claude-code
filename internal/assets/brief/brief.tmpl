@@ -12,7 +12,7 @@ Task:
 - Never revert a change you did not make; no `git commit`, `stash`, `checkout`, `reset` or `restore`.
 - Working in a lane (`~/worktrees/<repo>/<name>`): once verify passes, commit your owned files there with
   `claude-code worktree commit --task <id> -m <msg> <files>` before handing back; `lane-land` then lands it.
-{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
+{{template "simplest"}}{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
   it; never a new `HARNESS_*` name; say in the hand-back what you reused or why nothing fit.
 {{template "heredoc"}}{{template "env-wipe"}}- CLAUDE.md: main session only (`safety-scan` blocks a leaf's write). Hand the change back to the main session (or
   message it) with the exact file path and the edit to make.
@@ -24,10 +24,11 @@ Task:
 - Write no tests and run no benchmarks; test cases are proposals in the hand-back, as a ```proposed_tests fence in the full report (JSON lines, Go reads it there), e.g. {"pkg":"internal/x","case":"empty input → error","reason":"guards the nil path","runtime":"<5ms"}; a bug fix shows its live
   before/after run. End the report with `UNFIXED: none` or `UNFIXED: <item>; <item>`. Name packages, never
   `go build ./...`, `go vet ./...` or tree patterns.
+- Write `TASK:` before a behavior change, `ISSUE:` (other sites found) after a defect fix.
 {{if .Rtk}}{{template "rtk"}}{{end}}{{template "verify-order"}}- A relay waiting on this job: the moment `claude-code agents result -f <id>` returns with the job ended, hand back
   the job's result as your next action; do nothing in between.
-- Code leaves run on the Databricks arm (the coworker overlay `{"provider":"databricks","profile":"auto",
-  "remote":"auto"}`), spread over dev/qa/prod; docs leaves on claude sonnet.
+- Nested code asks: the Databricks arm (R20; overlay
+  `{"provider":"databricks","profile":"auto","remote":"auto"}`); docs leaves run claude sonnet.
 
 ## Reporting contract
 
@@ -41,14 +42,16 @@ and deleted, anything blocked, and the full report path.
 {{if .Handback}}{{template "handback" .}}{{end}}{{define "subagent-handback"}}{{/* fields: - */}}- Always end with SubagentHandback when the host offers it, on every brief, audits included.
 {{end}}{{define "heredoc"}}{{/* fields: - */}}- Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
 {{end}}{{define "env-wipe"}}{{/* fields: - */}}- Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
-  `safety-scan` blocks it for a leaf; hand the exact command back for the main session to run.
-{{end}}{{define "edit-tools"}}{{/* fields: - */}}- Edit source with Edit or Write, never a splice script, `sed -i` or `perl -pi`; mutation-test a copy under `$TMPDIR`;
-  no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential variable, even piped to `grep`.
+  hand the exact command back for the main session to run.
+{{end}}{{define "edit-tools"}}{{/* fields: - */}}- Edit source with Edit or Write, never a splice script (`safety-scan` advises on `sed -i`/`perl -pi`);
+  mutation-test a copy under `$TMPDIR`; no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential
+  variable, even piped to `grep`.
+{{end}}{{define "simplest"}}{{/* fields: - */}}- Pick the simplest working solution for every task.
 {{end}}{{define "no-sleep"}}{{/* fields: - */}}- Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
   `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or `git log`.
 {{end}}{{define "rtk"}}{{/* fields: - */}}- Shell output you read goes through rtk: `rtk git|go|grep|rg|ls|find|diff|wc …`, `rtk grep -n`, `rtk git diff`, `rtk go test`; one file
   is the Read tool, never cat/head; exact bytes: `rtk bypass <cmd>`.
-{{end}}{{define "verify-order"}}{{/* fields: - */}}- Order: format → lint → live check → Skill(simplify); run no test of any shape and write none, never `./...`; the main session tests at sign-off. `claude-code agents lint <files>` is the one check: it compiles, type-checks, lints and applies the size and complexity caps in any language; a test command you type runs it instead.
+{{end}}{{define "verify-order"}}{{/* fields: - */}}- Order: format → lint → live check; run no test of any shape and write none, never `./...`; the main session tests at sign-off. `claude-code agents lint <files>` is the one check: it compiles, type-checks, lints and applies the size and complexity caps in any language; a test command you type runs it instead.
 {{end}}{{define "handback"}}{{/* fields: HandbackBlock HandbackTool */}}{{if .HandbackTool}}Finish by calling the `handback` tool once, last, with{{else}}{{if .HandbackBlock}}End with one fenced `json` block, after the report and its `UNFIXED:` line, with{{else}}Answer with only the JSON return, with{{end}}{{end}} `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
 `summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
 unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit: file, line, what, assumption;

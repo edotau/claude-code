@@ -7,7 +7,7 @@ The worktree, docs-plan, memory, secrets, watchdog and pi-guard cells: `hook-det
 
 ## safety-scan
 
-The order and the two rules live in `rules/harness/hooks.md`; this is the detail. A leaf's edit-tool write to a
+The order and the six rules live in `rules/harness/hooks.md`; this is the detail. A leaf's edit-tool write to a
 protected file is refused by `safety-scan` on codex, gemini, opencode, pi and copilot.
 
 **Attribution footer.** `Co-Authored-By:` naming Claude, Anthropic, Codex, Copilot, Gemini, OpenCode or agy, or
@@ -86,7 +86,6 @@ Besides Write/Edit targets it checks `apply_patch` headers and Bash write target
 in `docs/` is rewritten to the dated plans home (denied with the fix where the host cannot rewrite). A Claude first
 write to a native plan draft that lacks only `# Plan:` or `## Tasks` is rewritten with a note; any other first write
 lacking the `docs/templates/plan.md` headings is denied, listing them. A leaf's Bash block becomes allow + note.
-`HARNESS_HOOK_SKIP=docs-placement` skips both the placement block and the plan checks.
 
 ## dispatch-effort
 
@@ -111,10 +110,10 @@ hook-modified input once)
 `dispatch-handback` (PreToolUse on `SubagentHandback`, 15 s budget) runs the same two gates on a background leaf's
 hand-back, which ends it before SubagentStop; the verbs below say hand-back or stop for that reason.
 
-Retire the spawn's slots. `dispatch-stop` first blocks a leaf's stop (up to 2 hours from the dispatch's start, then a
-visible fail-open) while a `job <id> started` its own transcript printed is still running, naming `claude-code agents
-result -f <id>`; a blocked stop retires nothing. An external-type leaf (reachable through the type gate's fallback)
-whose tool results carry no `ask: ran on <agent> ·` line or `ran_on` field is checked for a receipt.
+Retire the spawn's slots. `dispatch-stop` never holds a leaf's stop: a stop while a `job <id> started` its own
+transcript printed is still running passes with a visible note naming that dispatch. An external-type leaf
+(reachable through the type gate's fallback) whose tool results carry no `ask: ran on <agent> ·` line or `ran_on`
+field is checked for a receipt.
 Its job is an id its own `agents ask|result` call printed, else a record of that agent started
 within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls it
 every 25 ms for up to 13 s and passes at once when it ends; otherwise (and at once for a stop) it is held, not

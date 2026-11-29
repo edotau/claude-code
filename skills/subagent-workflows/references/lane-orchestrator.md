@@ -37,15 +37,10 @@ Main plans waves, dispatches, decides and integrates:
 1. **Partition:** `claude-code plan partition <path>...` (`rules/harness/workflow-tree.md` → Scope tiers); its task
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
-   `claude-code agents lint` (no test of any shape), returning bottom-up contracts
-   (`interface`, `invariants`, `side_effects`, `key_files`).
-3. Collect completed work in one batch (`worktree collapse <collector> <lanes...>`) through
-   `rules/harness/workflow-tree.md` → Worktrees; fan-in does not start a per-lane review or package test suite.
-4. Run `Skill(simplify)` and the review loop (`claude-code review loop`; the round ledger tracks rounds and the stop,
-   `rules/standards/quality.md` → Completion) **before** running the final test
-   gate (`worktree land <collector>`).
-5. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
-6. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
+   `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
+3. Collect, sharpen and land per `rules/harness/workflow-tree.md` → Worktrees.
+4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
+5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.
 
 ## Dispatch table
@@ -89,4 +84,5 @@ Everything converges in the worktree before it merges onto the source branch; th
 ## Test scenarios
 
 - **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the collector sign-off.
-- **Error**: main finishes a failed leaf's partial work before sign-off; report an unresolved blocker.
+- **Error**: report a failed or budget-ended leaf (id, files, stop point) and dispatch the rest as a narrower task
+  (R34).

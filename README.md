@@ -93,8 +93,7 @@ The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. C
 The guards are Claude Code hooks (`internal/hooks/safety/`, `internal/hooks/wthook/`) and a permission layer for the
 other agent CLIs (`internal/agent/`). "Main" is the interactive session you drive; a "leaf" is a dispatched agent or
 subagent. Per-hook matrix: [`rules/harness/hooks.md`](rules/harness/hooks.md).
-For shared-checkout guards, see `CLAUDE.md` hard rule 4; for Git and commit-message rules, see
-[`rules/harness/workflow-tree.md`](rules/harness/workflow-tree.md).
+For Git and commit-message rules, see [`rules/harness/workflow-tree.md`](rules/harness/workflow-tree.md).
 
 | Situation | What happens | Applies to |
 | --- | --- | --- |

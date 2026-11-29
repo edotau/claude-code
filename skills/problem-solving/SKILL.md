@@ -26,7 +26,7 @@ only the facts `TASK:`, `AUTH:`, `ISSUE:`, `PENDING:` stand for, as plain prose,
 | Acting on review feedback | `references/feedback.md` |
 | An idea with no plan yet (lens review) | `references/brainstorm.md` |
 | Plan artifact, task breakdown | `Plan` agent (`agents/Plan.md`) |
-| Scope tiering (TRIVIAL→EPIC) | `rules/harness/workflow-tree.md` → Workflow |
+| Scope tiering (TRIVIAL→EPIC) | `rules/harness/workflow-tree.md` → Scope tiers |
 | Detectors over a plan | `claude-code plan goals\|assumptions` |
 
 ## Usage
@@ -113,8 +113,8 @@ Declare the scope (files or surfaces touched); needing more mid-work is a surpri
 Iron law and gate chain: `references/verify.md`. Three parts:
 
 - **(a)** the Step 1 criterion passes, **observed** (it ran, it rendered, it counted), not inferred from reading code.
-- **(b)** the surrounding system still works (tests, build, lint of the touched area); a green targeted check with a
-  broken build **fails**.
+- **(b)** the surrounding system still works (build, lint, and for the main session the scoped tests, of the touched
+  area); a green targeted check with a broken build **fails**.
 - **(c)** after fixing a defect, write the forced `ISSUE:` sweep before reporting it fixed (`references/notes.md`).
 
 Code: live first (on the Mac, R19), then tests with teeth (`rules/standards/testing-guidelines.md`).

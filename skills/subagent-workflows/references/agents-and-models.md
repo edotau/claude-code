@@ -60,24 +60,11 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 
 ## Execution surfaces
 
-| Agent | CLI | Instructions |
-| --- | --- | --- |
-| `claude` | Claude Code | `~/.claude/CLAUDE.md` and native scoped rules |
-| `codex` | OpenAI Codex | `~/.codex/AGENTS.md`, rendered by sync |
-| `copilot` | Copilot SDK for headless ask | rendered instructions plus SDK context |
-| `gemini` | Antigravity (`agy`) | `~/.gemini/GEMINI.md`, rendered by sync |
-| `opencode` | OpenCode | native `CLAUDE.md` plus launch overlay |
-| `pi` | Pi, behind the guard extension | none in a dispatch (`--no-context-files`) |
-
-Projection, per-agent behavior and Pi's packages and their risk: `rules/harness/agent.md`; Pi:
-`rules/harness/pi-carried.md`. Hook applicability: `rules/harness/hooks.md`.
+Instructions per agent: `rules/harness/agent.md` → Config writes and parity.
 Unsupported flags appear in the result's `dropped`; check capability definitions in each agent's registration
 package when a task depends on a boundary.
 
 ## Per-call routes
 
-`--overlay '{"provider":"databricks","profile":"<profile>"}'` selects the Databricks arm without changing the pin
-(`auto`, `--remote`, `--host`: `rules/harness/network.md`); `"provider":"databricks","profile":"<p>"`
-is the same with the profile
-picked ([cost-routing.md](cost-routing.md) → Local route). Report the actual run receipt, not a
-planned model.
+`--overlay '{"provider":"databricks","profile":"<p>|auto"}'` selects the Databricks arm for one call without changing
+the pin (`auto`, `--remote`, `--host`: `rules/harness/network.md`). Report the actual run receipt, not a planned model.

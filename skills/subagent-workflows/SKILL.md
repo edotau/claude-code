@@ -35,11 +35,10 @@ Shell `agents ask` belongs in a carried dispatch, workflow stage or requested sc
 | `claude-code-guide` · `statusline-setup` | Host guidance on Claude Code/SDK/API · Host status-line configuration. |
 
 Relays report the inner `ask: ran on` receipt and verdict; their Haiku wrapper is not the work model. Print a leaf's
-description prefix with `claude-code agents label <type> [--model m] [--profile p] --task FILE`. Model by job: fix and
-review-loop leaves run Sonnet (review stays another family, R6), mechanical fixes `Tier: fast` with overlay
-`"model":"auto"` (R24), Opus/higher only for security/guard design, architecture and judgment calls; planning
-inherits the session model; `fable` only for two large designs at once. Root pins and per-call flags select external
-execution; never overwrite another machine's pins.
+description prefix with `claude-code agents label <type> [--model m] [--profile p] --task FILE`. Model by job: R6 and
+R24; Opus or higher only for security/guard design, architecture and judgment calls; planning inherits the session
+model; `fable` only for two large designs at once. Root pins and per-call flags select external execution; never
+overwrite another machine's pins.
 
 ### Carried dispatch
 
@@ -58,11 +57,8 @@ retypes to `coworker` (`Codemode: off` keeps plain Pi). Briefs needing Agent/ski
 
 ### External relay contract
 
-Run the prescribed ask once ([agent-verbs.md](references/agent-verbs.md) → External relay checklist): reserve with
-`agents brief --path <agent>`, launch via `agents ask --background` (never shell `&` or `run_in_background`), wait once
-per turn with `agents result -f <id>` or `agents wait <id> --timeout 590s` (hand back after 4 waits if still running),
-then call `SubagentHandback` with the work agent's `ask: ran on` receipt and verdict under `## Result`. Never silently
-substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](references/hook-details.md),
+Relay agents run the procedure, waits and receipt rules rendered from `internal/assets/agent/relay.tmpl`; never
+silently substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](references/hook-details.md),
 [hook-details-state.md](references/hook-details-state.md).
 
 ## Workflow
@@ -93,10 +89,10 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   session history in main; fresh-context reviewers receive only their target files and the context files (`--context`)
   (never author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code
   agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
-- **Report (out):** ≤8-line verdict (`DONE` · `DONE_WITH_CONCERNS` · `NEEDS_CONTEXT` · `BLOCKED` or review verdict),
-  `Ran on:` receipt (`self` only for in-context), bottom-up contract (`interface`, `invariants`, `side_effects`,
-  `key_files`), gate results, decisions needed, and report path `$(claude-code memory path reports
-  YYYY-MM-DD-<name>.md)`. Scratch only under `/tmp/<job>/`, removed before hand-back.
+- **Report (out):** ≤8-line verdict with the `Ran on:` receipt (`self` only for in-context), the full report at
+  `$(claude-code memory path reports YYYY-MM-DD-<name>.md)` and the typed return:
+  [prompts.md](references/prompts.md) → Handoff contract details. Scratch only under `/tmp/<job>/`, removed before
+  hand-back.
 - **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
   Worktrees.
 
@@ -114,17 +110,12 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 - **Tests:** `rules/standards/testing-guidelines.md`. Use implementer for small repairs or carried `copilot` ask with
   TEST and exact failing names; main owns the live check.
 
-### Phase 3: integrate (Fan-in, Sharpening Review Loop, and Single Final Test Gate) & Phase 4: finish
+### Phase 3: integrate & Phase 4: finish
 
-- **Fan-in:** inspect diff, removed-code callers, ownership and seams. Collapse finished lanes in one batch (`worktree
-  collapse <collector> <lanes...>`) so build/vet runs once (per lane only after the batch fails).
-- **Sharpen before testing:** run `Skill(simplify)` once on the merged diff, then run the other-family review
-  loop (`claude-code review loop`; the round ledger keeps the rounds and the stop, `rules/standards/quality.md` →
-  Completion) **before** running the test suite.
-- **Landing & finish:** run the test gate **once** at the final step (`worktree land <collector>` or `agents diff
-  --check --batch`), per `rules/harness/workflow-tree.md` → Worktrees. Send gaps to a still-running owner; never
-  relaunch a user-stopped leaf; a budget-ended task gets a narrower new task, not a resend (R34). Plan ticks/strikes:
-  `rules/standards/standing-requirements.md` → R1 and R2.
+- **Fan-in:** inspect diff, removed-code callers, ownership and seams.
+- **Collect, sharpen, land:** `rules/harness/workflow-tree.md` → Worktrees.
+- Send gaps to a still-running owner; never relaunch a user-stopped leaf; budget-ended work: R34. Plan ticks/strikes:
+  R1, R2.
 
 ## Shared tree
 
@@ -136,8 +127,7 @@ Fix only owned files with `agents format --path <files>`; confirm writes with `r
 ## Gotchas
 
 - Decide the owner before gathering evidence; an unowned task gets edited twice.
-- Preserve explicit agent/model choices unless authorized; models go on `ask --overlay '{"model":"<m>"}'`, not `Model:`.
-- One leaf fails or its budget ends: read the report (id, files, stop point); dispatch a narrower task elsewhere (R34).
+- Preserve explicit agent/model choices unless authorized; a silent swap misreports what ran (R8).
 - Most leaves fail: stop and tell the owner; the brief or plan is wrong.
 - Unowned edit: report it; remove only hunks proven to be the leaf's, so pre-existing edits survive.
 - Block on a leaf: report the refusal; guard policy: `rules/harness/hooks.md` → `safety-scan`.

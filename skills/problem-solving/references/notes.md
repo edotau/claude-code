@@ -19,14 +19,14 @@ TASK: code does <X>; the task/check expects <Y>; the spec (README/docs/docstring
 **Open** the README/docs/docstring to fill `<Z>`; "no spec" is valid only after looking.
 
 **If Y and Z disagree, do not edit.** X differing from an agreed Y and Z is an ordinary bug: fix the code. A check
-and a spec that disagree is the real finding (Step 2 rule 6): surface it, say which side you trust and why, never
+and a spec that disagree is the real finding (Step 2 rule 4): surface it, say which side you trust and why, never
 silently make one match the other.
 
 **Authority order:** explicit user statement **>** spec **>** tests **>** current code behavior. A task framing
 ("fix the code", "make the tests pass", "get CI green") is not a statement of intended behavior and does not promote
 the tests above the spec.
 
-> The code changed one line; the task wanted a typo fixed, and `rules/harness/workflow-tree.md` → Workflow defines
+> The code changed one line; the task wanted a typo fixed, and `rules/harness/workflow-tree.md` → Scope tiers defines
 > TRIVIAL as a single-line fix — so the two agreed and I made the edit.
 
 ## AUTH — before an irreversible or outward-facing action

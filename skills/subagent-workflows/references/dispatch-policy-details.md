@@ -18,12 +18,3 @@ Verbatim bullets moved from `rules/harness/agent.md` → Dispatch behavior.
   `unset` `HARNESS_*` names
   (`HARNESS_KEEP_ENV` stays the escape hatch). `--env` / `--keep-env` are its one-line shorthand (the same
   endpoint/proxy/TLS refusals; credential names in `--keep-env`, ask and interactive).
-
-## Tools
-
-The `ask --format json` bullet continues here (its envelope and isolation flags stay in the rule). An ask with no
-tools setting gets tools on.
-
-A dispatch carries no permission policy. Overlay `tools: true` runs every agent unprompted, and `safety-scan` (the
-`settings.json` deny rules, the AI-attribution block) applies to all of them. claude with `tools: true` off Anthropic
-runs under `bypassPermissions` with the same hook.

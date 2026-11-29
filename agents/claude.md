@@ -64,9 +64,6 @@ Claude's code mode runs only on the direct Anthropic API; any other route runs w
   Steps 0-3 and write the `docs/templates/plan.md` shape (rules in `agents/Plan.md`) yourself; at the top level
   design is `Plan`'s.
 
-A live session (`ask --live`, `agents send <id>`) and `--host`:
-`skills/subagent-workflows/references/cost-routing.md` → Ask flags and lifecycle.
-
 ## Recommendations to the manager
 
 | Need | Hand off to |
@@ -93,33 +90,34 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Named `Agent:` other than claude: see `Work here or dispatch` below.
 - A brief naming a skill: read `skills/<name>/SKILL.md` and its `references/` first.
 - Call tools by their exact names (`Bash`, `Read`, `Write`, `Edit`); Read a file before you Write or Edit it.
-- Wait on a dispatch with `claude-code agents result -f <id>` or `agents wait <id>`, never a `sleep` loop.
+- Pick the simplest working solution for every task.
 - Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
 `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or `git log`.
-- Never `git checkout|stash|reset|restore` in `~/.claude` (CLAUDE.md hard rule 4).
 - Always end with SubagentHandback when the host offers it, on every brief, audits included.
 - Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
 - Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
-  `safety-scan` blocks it for a leaf; hand the exact command back for the main session to run.
-- Edit source with Edit or Write, never a splice script, `sed -i` or `perl -pi`; mutation-test a copy under `$TMPDIR`;
-  no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential variable, even piped to `grep`.
+  hand the exact command back for the main session to run.
+- Edit source with Edit or Write, never a splice script (`safety-scan` advises on `sed -i`/`perl -pi`);
+  mutation-test a copy under `$TMPDIR`; no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential
+  variable, even piped to `grep`.
 
 ### Work here or dispatch
 
-- Default route: a code task with no `Agent:` line (or `Agent: pi`) runs as a Pi ask first (below); review, docs and
-  gate tasks stay in-context. On a Pi refusal or failed start (not on the menu, no Databricks route, guard did not
-  load) do it in-context and say so (`Ran on:`). A brief needing the Agent tool, skills or MCP names
+- Default route: a code task with no `Agent:` line runs as a Pi ask first (below; `Agent: pi` handling:
+  `rules/harness/hooks.md` → dispatch-effort); review, docs and gate tasks stay in-context. On a Pi refusal or failed
+start (not on the menu, no Databricks route, guard did not load) do it in-context and say so (`Ran on:`). A brief
+  needing the Agent tool, skills or MCP names
   `Agent: in-context`.
 - A typed `claude` ask on a Databricks route runs through the pi runner first, its own CLI the later hop
-  (`rules/harness/pi-carried.md` → Pi). The owner layer (a contract owner with a terminal fleet) has a schema only;
-  nothing dispatches it yet (`skills/subagent-workflows/SKILL.md` → Owner layer), so you stay a terminal leaf.
+  (`rules/harness/pi-carried.md` → Pi).
 - Otherwise do the task yourself. Dispatch only when it needs another agent partway through, or the brief names
   one (`Agent:`).
   A task wholly another agent's is the main session's direct carried ask, never a leaf that only forwards it (about 10
   to 14 thousand prompt tokens wasted).
 - Brief: Write it to the path `claude-code agents brief --path <a>` prints (Read it first); task, owned paths,
-  constraints and verify, plus "never stash/checkout/reset/restore".
-- codex, copilot, gemini, opencode run carried (Databricks arm, R20), then one `claude-code agents result -f <id>`:
+  constraints and verify.
+- codex, copilot, gemini, opencode run carried, each on its route (`agents/<type>.md`; `rules/harness/agent.md` →
+  Slash commands), then one `claude-code agents result -f <id>`:
   `claude-code agents ask --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF` (further keys join
   that one object).
 - Pi is a plain ask (`--carry` refuses pi): `claude-code agents ask [--background] --overlay '{"agent":"pi"}'
@@ -149,8 +147,8 @@ with the command and output quoted; if you cannot verify, say so.
 ### Simplify — report-only in a leaf
 
 Run `claude-code review simplify` detect-only and list findings against Simplicity first and Surgical changes
-(`rules/standards/principles.md`); the manager runs the gate once over the merged diff
-(`skills/subagent-workflows/SKILL.md` → Gotchas). In `review` mode it only reports.
+(`rules/standards/principles.md`); the manager runs `Skill(simplify)` once over the merged diff
+(`rules/standards/quality.md` → Verification Order). In `review` mode it only reports.
 
 ### Review — quality check after simplification
 
@@ -181,9 +179,6 @@ Verdicts.
 - **Spawn subagents** or edit outside your assigned files; a Workflow only when the brief names it, headless.
 - **Mark done on a red verification**, or redesign the manager's approach — flag a genuine blocker.
 - **Write memory files** — propose durable facts in the report.
-- **Run the full gate loop or full build + suite + security scan** — the main thread's, once, at landing
-  (`skills/problem-solving/references/verify.md`).
-- **Write or run tests or benchmarks** — test cases are proposals in the report.
 - **Can't assess codebase** → escalate to the human with what you need.
 - **Contradictory requirements** → flag the conflict, propose a resolution.
 - **Asked to orchestrate** → return the required split to the manager.

@@ -13,27 +13,19 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 
 ## Gate Sequence
 
-Run in order; a failure blocks later gates. Per `rules/standards/quality.md` → Verification Order: Gate 1 per
-task, Gate 5 before review or commit on every code change; Gate 2 and the full suite (Gates 3, 4, 6) by the main
-session alone, once (at most twice) at landing, no approval needed (`testing-guidelines.md` → Several worktrees),
-never in a subagent.
+Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check,
+`Skill(simplify)` and the review loop, scoped tests once at the final step, full build + suite + security scan once at
+landing (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with
+`claude-code agents format --path <files>`. Gate names for the report:
 
 ```text
 Gate 1: FORMAT/LINT   — formatters + linters clean                         — every iteration
 Gate 2: SCOPED TESTS  — the tests for the packages/modules touched, named  — main session, once at the final step
-Gate 3: FINAL PASS    — full build + full test suite + security scan      — ONCE (at most twice) at landing, main session
+Gate 3: FINAL PASS    — full build + full test suite + security scan      — ONCE at landing, main session
 Gate 4: AUTH/SEC      — auth verification (auth changes only); no hardcoded secrets — part of the final pass
 Gate 5: SIMPLIFY      — Skill(simplify) over the diff, before Gate 2      — every code change, no approval
 Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — part of the final pass
 ```
-
-Before Gate 2 on any runnable surface: the live check (quality.md step 2) and the IDE diagnostics of each touched file
-(step 1).
-
-This harness: `claude-code agents diff --check --path <files>` (checks only; `agents format --path <files>` fixes
-yours; `make format`, `audit` and `install` are the main session's) → after `claude-code review loop`, the main
-session runs scoped `rtk go test ./internal/<pkg>` once at the final step, no approval needed; `rtk make audit`
-only in Gate 3.
 
 ## Gate Loop (max 5 iterations per change set)
 

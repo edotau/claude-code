@@ -61,12 +61,10 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
   A run that ended on another step reads `ask: ran on <agent> · <account> · <model> · fallback from <requested>
   (<first reason>)`; the envelope carries `requested`. Codex asked for a model its workspace cannot serve over
   Responses fails the `wire` check instead of running another model.
-- **Pins**: `claude-code <agent> profile <p>` keeps that agent on one profile; overlay `model` > `model: auto` >
-  `<AGENT>_MODEL`/record model > the task tier (a `Tier: fast|standard|deep` line in the brief wins, else its wording)
-  ranked on the row; `gateway resolve <a> --model auto --task F [--tools]` prints the pick
-  and why; overlay `profile` is one dispatch that pins with `fallback: none` and leads (still falling back) with any
-  other explicit `fallback`. The legacy `--profile` flag takes a registry row or `session`, never `auto`, which is valid
-  only as overlay `profile`.
+- **Pins**: `claude-code <agent> profile <p>` keeps that agent on one profile; model order: `rules/harness/agent.md` →
+  Model precedence; `gateway resolve <a> --model auto --task F [--tools]` prints the pick and why. Overlay `profile`
+  pins with `fallback: none` and leads (still falling back) with any other explicit `fallback`; `auto` is valid only
+  as overlay `profile`.
   Without a fresh listing an untyped Databricks run takes the row's tier model and says so; with one it takes
   the ranked pick, so the model can change after a listing refresh.
 - A `<agent>: session profile … cannot serve …; using <x>` line is the credential route, not a fallback: report

@@ -12,7 +12,8 @@ Severity: `../SKILL.md` → Lenses → Discipline. Verbs: `detectors.md`.
 
 ## #2 Simplicity First
 
-Flag speculative generality; fix through `skills/simplify/SKILL.md` (`rules/standards/quality.md` → Simplify).
+Flag speculative generality; fix through `skills/simplify/SKILL.md` (`rules/standards/quality.md` → Verification
+Order).
 `claude-code review simplify --complexity` signals:
 
 - **A3. Single-product factory:** `premature-abstraction`, `class-density`.

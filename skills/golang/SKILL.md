@@ -30,4 +30,3 @@ its search and extraction instructions own the commands.
 - Every goroutine needs an exit and a waiter, so expose a blocking `Run(ctx)`:
   [performance.md](references/performance.md).
 - Log or return an error, not both; `%w` makes a cause API: [errors-testing.md](references/errors-testing.md).
-- Harness layout, CLI text, tests and lint override this skill; `rules/harness/go.md` → Style and lint.

@@ -77,8 +77,9 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
    Order; package/repo test suites run once at the final landing step after the review loop completes).
 3. Run detectors on changed files unless the brief already carries their output.
 4. Apply lenses to diff/files, not session history. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
-   severity: `references/completion-criteria.md`; resolution buckets (`FIX`, `CONTEST`, `ESCALATE`, `SETTLED`),
-   `not run` reviewer accounting, and Churn stop: `rules/standards/quality.md` → Completion.
+   severity: `references/completion-criteria.md`; record each finding with `claude-code review resolve <ledger>
+   <finding> fix|contest|escalate` (contest needs `--cite path:line`); `claude-code review round <ledger>` shows rounds,
+   not-run reviewers and the stop.
 
 ## Verdicts
 
@@ -96,4 +97,3 @@ Put the verdict alone on the first line, evidence after.
 - Do not re-open `Settled` items unless new edits voided their cited `file:line` proof; they were already decided.
 - An unreproducible claim is **UNVERIFIABLE**; that is a claim status, not a verdict.
 - Never soften a failure or inflate a caveat; the verdict vocabulary is closed so readers can act on it.
-- Resolution buckets, `not run` accounting, Churn stop; `rules/standards/quality.md` → Completion.
