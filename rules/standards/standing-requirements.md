@@ -34,7 +34,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   redaction and `secrets-out`/`secrets-end`.
 - **R15 Plan tests:** default to one basic test per feature (seconds), written without asking; defer long tests to
   dream. Enforced in templates and dream Phase 5c.
-- **R16 Test time:** leaves run no test; tests run once at the branch head (R23; `quality.md` → Verification Order).
+- **R16 Test time:** leaves run no test; `worktree land` tests a lane's changed packages, then everything landed
+  once at the branch head (R23; `quality.md` → Verification Order).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfiltration reviews go to Gemini first. GPT briefs ask about
   robustness and data loss, not attacks, to avoid vendor-filter refusals.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
@@ -59,8 +60,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   something, the sessions involved say so over `agents msg`, agree who takes the fix and keep moving (R38).
   An owner's in-session "no commits" overrides: lanes stay unlanded in their worktrees. A push to origin needs a
   green full build and `make audit` first, then Mac install/live check; WSL follows R19. Added restrictions wait
-  for approval (R13) (owner, 2026-11-28, 2026-11-29). Enforced by `lane-land`; the lane gate and head test are
-  pending.
+  for approval (R13) (owner, 2026-11-28, 2026-11-29). Enforced by `lane-land` and `worktree land` (lane gate, then the head test).
 - **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`
   (exclude Codex on Databricks); judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or

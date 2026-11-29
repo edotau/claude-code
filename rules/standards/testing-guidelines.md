@@ -40,7 +40,8 @@ another host over ssh, never where sessions work.
 ### Lane gate
 
 After its static checks, each lane runs `Skill(simplify)` and the other-family review loop (R28) on its own diff and
-fixes every finding in the lane before it lands. No tests run in a lane, so review fixes never re-trigger a test run.
+fixes every finding in the lane before it lands. Leaves run no tests; `worktree land` tests the lane's changed
+packages after review, so review fixes never re-trigger a test run.
 
 ### Head test
 
