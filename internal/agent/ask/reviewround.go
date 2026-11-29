@@ -797,7 +797,7 @@ func printRound(st *reviewFile, r *reviewRound, format string) int {
 	return rc
 }
 
-// ResolveFinding is `review resolve`: records fix (with an optional span), contest (with a cite) or escalate.
+// ResolveFinding is `review resolve`: fix (optional span), contest (cite), escalate, or techdebt (filed to memory).
 func ResolveFinding(ledger, finding, kind, cite, span string) error {
 	if err := resolveFlags(kind, cite, span); err != nil {
 		return err
@@ -817,6 +817,10 @@ func ResolveFinding(ledger, finding, kind, cite, span string) error {
 		if err := st.resolve(root, finding, kind, cite); err != nil {
 			return err
 		}
+		if kind == resTechdebt {
+			_, err := fileTechdebt(root, *st.find(finding), st.ID, time.Now())
+			return err
+		}
 		if span == "" {
 			return nil
 		}
@@ -832,8 +836,6 @@ func resolveFlags(kind, cite, span string) error {
 		return errors.New("review: contest needs --cite path:line")
 	case kind != "contest" && cite != "":
 		return errors.New("review: --cite goes with contest")
-	case kind == resTechdebt:
-		return errors.New("review: techdebt is filed by `review loop` only")
 	case kind != "fix" && span != "":
 		return errors.New("review: --span goes with fix")
 	}

@@ -99,10 +99,10 @@ func reviewLoop(args []string) int {
 
 var reviewResolvePage = helptext.Page{
 	Usage: "claude-code review resolve <ledger> <finding> <how> [flags]",
-	About: "Record a finding as fix, contest or escalate; exit 1 on a bad id, cite or ledger.",
+	About: "Record a finding as fix, contest, escalate or techdebt (filed to memory/techdebt); exit 1 on a bad id, cite or ledger.",
 }
 
-// reviewResolve is `review resolve <ledger> <finding> fix|contest|escalate [--cite path:line] [--span path:a-b]`.
+// reviewResolve is `review resolve <ledger> <finding> fix|contest|escalate|techdebt [--cite p:l] [--span p:a-b]`.
 func reviewResolve(args []string, stdout io.Writer) int {
 	fs := helptext.NewFlagSet("review resolve", reviewResolvePage)
 	cite := fs.String("cite", "", "contest: path:line showing the finding is wrong")
@@ -112,7 +112,7 @@ func reviewResolve(args []string, stdout io.Writer) int {
 		return helptext.ExitCode(err)
 	}
 	if len(pos) != 3 {
-		return helptext.FailUsage("review resolve: want <ledger> <finding> fix|contest|escalate")
+		return helptext.FailUsage("review resolve: want <ledger> <finding> fix|contest|escalate|techdebt")
 	}
 	if err := ask.ResolveFinding(pos[0], pos[1], pos[2], *cite, *span); err != nil {
 		return helptext.Fail("%v", err)

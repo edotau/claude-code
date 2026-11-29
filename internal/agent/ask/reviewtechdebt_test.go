@@ -6,40 +6,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 )
-
-const hunkDiff = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -10,0 +11,3 @@\n+x\n+y\n+z\n" +
-	"@@ -20,2 +24,0 @@\n-gone\n-gone\n" +
-	"diff --git a/old.go b/new.go\nsimilarity index 90%\nrename from old.go\nrename to new.go\n@@ -5 +5 @@\n-a\n+b\n" +
-	"diff --git a/ctx.go b/ctx.go\n--- a/ctx.go\n+++ b/ctx.go\n@@ -8,6 +8,7 @@\n c8\n c9\n c10\n+added11\n c12\n c13\n c14\n" +
-	"diff --git a/dead.go b/dead.go\ndeleted file mode 100644\n--- a/dead.go\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-x\n-y\n-z\n" +
-	"new file: fresh.go\nline1\n@@ -1 +1 @@\nline3\n"
-
-func TestChangedSetHas(t *testing.T) {
-	set := parseChangedLines(hunkDiff)
-	for _, c := range []struct {
-		file string
-		line int
-		want bool
-	}{
-		{"a.go", 10, false}, {"a.go", 11, true}, {"a.go", 13, true}, {"a.go", 14, false}, // added 11-13
-		{"a.go", 23, false}, {"a.go", 24, true}, {"a.go", 25, true}, {"a.go", 26, false}, // deletion marks 24 and 25
-		{"new.go", 5, true}, {"new.go", 6, false}, {"old.go", 5, false}, // rename: the new path
-		{"dead.go", 99, true},                                                                                           // deleted file: touched
-		{"ctx.go", 8, false}, {"ctx.go", 10, false}, {"ctx.go", 11, true}, {"ctx.go", 12, false}, {"ctx.go", 14, false}, // -U3 context
-		{"fresh.go", 500, true}, {"fresh.go", 0, true}, // untracked: whole file, its content never parsed as hunks
-		{"other.go", 1, false}, {"a.go", 0, true},
-	} {
-		if got := set.has(c.file, c.line); got != c.want {
-			t.Errorf("has(%s:%d) = %v, want %v", c.file, c.line, got, c.want)
-		}
-	}
-}
 
 func TestTechdebtArea(t *testing.T) {
 	for in, want := range map[string]string{"internal/agent/ask/x.go": "agents", "internal/cli/x.go": "cli",
@@ -50,7 +26,7 @@ func TestTechdebtArea(t *testing.T) {
 	}
 }
 
-// loopWithFindings is a loop whose round 1 holds an in-diff finding and two outside the changed lines.
+// loopWithFindings is a loop whose round 1 holds three open findings.
 func loopWithFindings(t *testing.T) *reviewLoop {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -68,9 +44,7 @@ func loopWithFindings(t *testing.T) *reviewLoop {
 	if err := st.save(); err != nil {
 		t.Fatal(err)
 	}
-	d := &reviewLoop{root: root, fixer: "claude", st: st}
-	d.noteChanged([]byte(hunkDiff))
-	return d
+	return &reviewLoop{root: root, fixer: "claude", st: st}
 }
 
 // gitBase commits root's files in a new repository and returns the commit, the review base.
@@ -86,19 +60,6 @@ func gitBase(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(head)
-}
-
-// Being outside the changed lines settles nothing: every finding stays open for triage.
-func TestNoFindingSettlesByLocation(t *testing.T) {
-	d := loopWithFindings(t)
-	for _, id := range []string{"r-1-1", "r-1-2", "r-1-3"} {
-		if got := d.st.find(id).Resolution; got != "" {
-			t.Errorf("%s resolution = %q, want open", id, got)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "memory", "techdebt")); !os.IsNotExist(err) {
-		t.Fatalf("techdebt filed without triage: %v", err)
-	}
 }
 
 func TestInDiffFindingGoesToFixerOnce(t *testing.T) {
@@ -141,30 +102,72 @@ func stubFixer(t *testing.T, prompts *[]string, root string) {
 	}
 }
 
-func TestTriagedTechdebtNeedsOutOfDiffAndReadableCite(t *testing.T) {
+// The fixer cannot settle a finding as techdebt: the action is not in its answer lines, so the finding stays open.
+func TestFixerCannotFileTechdebt(t *testing.T) {
+	if got := parseFixLines("r-1-3 techdebt a.go:1\nr-1-1 fix change it"); len(got) != 1 || got[0].ID != "r-1-1" {
+		t.Fatalf("parsed %+v, want only the fix line", got)
+	}
+}
+
+// `review resolve <ledger> <id> techdebt` files the finding to memory and settles it like a contest.
+func TestResolveTechdebtFilesAndSettles(t *testing.T) {
 	d := loopWithFindings(t)
-	open := d.openFindings()
-	if err := os.WriteFile(filepath.Join(d.root, "added.go"), []byte("x\ny\n"), 0o644); err != nil {
+	t.Chdir(d.root)
+	if err := ResolveFinding(d.st.ID, "r-1-2", resTechdebt, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	for _, o := range []fixOutcome{
-		{ID: "r-1-3", Action: resTechdebt, Cite: "added.go:1"}, // exists only in the working tree, not on the base
-		{ID: "r-1-3", Action: resTechdebt}, {ID: "r-1-3", Action: resTechdebt, Cite: "nope.go:1"},
-		{ID: "r-1-3", Action: resTechdebt, Cite: "a.go:9"}, {ID: "r-1-3", Action: resTechdebt, Cite: "fails on the base"},
-		{ID: "r-1-1", Action: resTechdebt, Cite: "a.go:1"}, // in the diff: never techdebt
-	} {
-		if err := d.apply([]fixOutcome{o}, open, nil); err != nil {
-			t.Fatal(err)
-		}
-		if got := d.st.find(o.ID).Resolution; got != "" {
-			t.Fatalf("%s cite %q settled as %q, want open", o.ID, o.Cite, got)
-		}
-	}
-	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt, Cite: "a.go:1"}}, open, nil); err != nil {
+	st, err := loadReview(d.st.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.st.find("r-1-3").Resolution; got != resTechdebt {
-		t.Errorf("out-of-diff HIGH with a readable cite settled as %q, want techdebt", got)
+	if got := st.find("r-1-2"); got.Resolution != resTechdebt || !settledRes(*got) {
+		t.Errorf("r-1-2 = %+v, want settled techdebt", got)
+	}
+	b, err := os.ReadFile(paths.MemorySub("techdebt", "cli.md"))
+	if err != nil || !strings.Contains(string(b), "internal/cli/old.go:40") || !strings.Contains(string(b), d.st.ID) {
+		t.Errorf("techdebt note = %q, err %v", b, err)
+	}
+	if err := ResolveFinding(d.st.ID, "r-1-3", resTechdebt, "a.go:1", ""); err == nil {
+		t.Error("--cite with techdebt must be refused")
+	}
+}
+
+// One review, one fix pass, one final review: no second fix pass, and an open finding is no clean stop.
+func TestLoopOneFixPassThenFinalReview(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	vaulttest.Use(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitBase(t, root)
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("one\nextra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	var fixerAsks []string
+	stubFixer(t, &fixerAsks, root)
+	fixer, reviews := reviewAskCmd, 0
+	reviewAskCmd = func(args []string, out io.Writer) int {
+		if slices.Contains(args, "--tools") { // the fixer's ask
+			return fixer(args, out)
+		}
+		reviews++
+		ans := `{"findings":[{"file":"a.go","line":1,"severity":"HIGH","claim":"still wrong"}]}`
+		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "codex"))
+		return 0
+	}
+	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: DefaultReviewLoopRounds, Uncommitted: true, Format: helptext.JSON},
+		root: root, cwd: root, fixer: "claude", reviewer: Reviewer{Agent: "codex"}}
+	stop, err := d.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviews != 2 || len(fixerAsks) != 2 {
+		t.Errorf("reviews = %d, fixer asks = %d, want 2 reviews and one fix pass (triage + edit)", reviews, len(fixerAsks))
+	}
+	if stop == "clean" || len(d.lastOpen()) == 0 {
+		t.Errorf("stop = %q with %d open; an open finding after the final review is not clean", stop, len(d.lastOpen()))
 	}
 }
 

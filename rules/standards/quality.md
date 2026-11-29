@@ -91,11 +91,11 @@ at once (R25); only owner judgments (R25, R27) wait.
 **Review loop (R28):** each lane runs `claude-code review loop` (`--mode review`) on its own diff in its lane gate,
 before landing: one fix round, one final review, then land once the ledger stops clean (`worktree land` refuses
 otherwise); an open in-diff finding is fixed in the lane or contested with a cite. The reviewer is another model
-family and sees only the diff, the context files and the settled list. A finding settles as `techdebt` (filed in
-`memory/techdebt/<area>.md`) only through triage, outside the changed lines and with a `path:line` cite that exists
-on the base. A finding that returns after a fix means the mechanism is wrong: rewrite it, do not patch again; reviews
-do not fix a design by themselves. Every finding at every severity (LOW included) is fixed, contested with a
-`file:line` cite or triaged as above; never park findings. Rounds, retry-once-then-`not run`,
+family and sees only the diff, the context files and the settled list. A leftover finding after the final review is
+fixed, contested with a cite, or filed by main with `review resolve <ledger> <id> techdebt`; the loop never files
+techdebt itself. A finding that returns after a fix means the mechanism is wrong: rewrite it, do not patch again;
+reviews do not fix a design by themselves. Every finding at every severity (LOW included) is fixed, contested with a
+`file:line` cite or filed as above; never park findings. Rounds, retry-once-then-`not run`,
 settle/contest-needs-`file:line`, churn and the stop decision are kept by the round ledger in Go (`claude-code review
 round <ledger>`, `review resolve`), not by this rule (owner, 2026-11-29).
 A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>` (`agents ask` adds this to writable code briefs;
