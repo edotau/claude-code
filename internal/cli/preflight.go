@@ -9,7 +9,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/preflight"
+	usagecmd "github.com/edotau/claude-code/internal/dev/usage"
 	"github.com/edotau/claude-code/internal/driver/copilot"
+	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -19,6 +21,11 @@ func preflightRefresh(ctx context.Context, reg *providers.Registry) {
 	ctx, cancel := context.WithTimeout(ctx, preflight.Budget)
 	defer cancel()
 	preflight.RefreshStale(ctx, reg, preflight.Check(ctx, reg, now), now, false)
+}
+
+func init() {
+	preflight.RefreshQuota = func(ctx context.Context, key string) { usagecmd.RefreshAccount(ctx, key) }
+	preflight.WarmGemini = func(ctx context.Context) { _, _ = gemini.Quotas(ctx) }
 }
 
 // preflightDiscover re-seals one profile's model snapshot within the preflight budget.

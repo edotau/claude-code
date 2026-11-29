@@ -77,6 +77,7 @@ func RefreshStale(ctx context.Context, reg *providers.Registry, ps []Pin, now ti
 			copilotauth.Reset()
 		})
 	}
+	wg.Go(func() { prefetchFacts(ctx, reg, ps, now) })
 	wg.Wait()
 	return errs
 }
