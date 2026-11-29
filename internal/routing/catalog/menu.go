@@ -77,7 +77,7 @@ func withoutDropped(ids []string, menu []providers.OpencodeModel, dropped map[st
 	return keep, skipped
 }
 
-func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids []string, menu []providers.OpencodeModel) error {
+func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids []string, menu []providers.OpencodeModel, apply bool) error {
 	responses := make(map[string]bool, len(menu))
 	for _, m := range menu {
 		responses[m.ID] = m.Responses
@@ -101,6 +101,18 @@ func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids [
 	if err != nil {
 		return fmt.Errorf("serving verification did not complete; no discovery/menu writes: %w", err)
 	}
+	if apply { // a dry run writes no picker state
+		if err := recordGatewayChecks(p, checks); err != nil {
+			return err
+		}
+	}
+	snapshot.Checks = serving.SanitizeChecks(checks)
+	snapshot.CheckedAt = time.Now().UTC()
+	return nil
+}
+
+// recordGatewayChecks persists the gateway-only verdicts among checks.
+func recordGatewayChecks(p *providers.Provider, checks []serving.CheckResult) error {
 	for _, c := range checks {
 		if gid, ok := serving.GatewayOnly(c.HTTP, c.Error); ok && providers.MenuID(gid) == providers.MenuID(models.Wire("databricks-serving", c.ID)) {
 			if err := RecordGateway(p, gid, time.Now()); err != nil {
@@ -108,8 +120,6 @@ func opencodeSyncVerify(p *providers.Provider, snapshot *serving.Snapshot, ids [
 			}
 		}
 	}
-	snapshot.Checks = serving.SanitizeChecks(checks)
-	snapshot.CheckedAt = time.Now().UTC()
 	return nil
 }
 
@@ -440,7 +450,7 @@ func MenuSync(p *providers.Provider, snapshot serving.Snapshot, opts SyncOptions
 	}
 	addable, skippedDropped := withoutDropped(ids, menu, dropped)
 	if opts.Verify {
-		if err := opencodeSyncVerify(p, &snapshot, addable, menu); err != nil {
+		if err := opencodeSyncVerify(p, &snapshot, addable, menu, opts.Apply); err != nil {
 			return SyncPlan{}, err
 		}
 	}

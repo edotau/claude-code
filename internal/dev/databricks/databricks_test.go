@@ -787,3 +787,14 @@ func TestProbeStreamsAndNamesBrokenStream(t *testing.T) {
 		t.Errorf("probe = %q, want a stream broken verdict with the event count", got)
 	}
 }
+
+// `databricks check` refuses a gateway base without sending a request.
+func TestProbeRefusesGatewayBase(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	p := &providers.Provider{Name: "p", Protocol: providers.ProtocolAnthropic, BaseURL: srv.URL + "/ai-gateway/anthropic"}
+	if got := probe(context.Background(), p, "test-token", "m"); !strings.Contains(got, "Unity AI Gateway") || hits.Load() != 0 {
+		t.Errorf("probe = %q with %d requests, want a gateway refusal and none sent", got, hits.Load())
+	}
+}

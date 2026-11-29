@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/remote/egress"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // idleTimeout cuts a wedged upstream stream; a var so tests need not wait 10 minutes.
@@ -28,6 +29,14 @@ const relayChunk = 32 << 10
 var relayBufs = sync.Pool{New: func() any { return new([relayChunk]byte) }}
 
 func relay(w http.ResponseWriter, resp *http.Response) {
+	if refusedRedirect(w, resp) {
+		resp.Body.Close()
+		return
+	}
+	relayBody(w, resp)
+}
+
+func relayBody(w http.ResponseWriter, resp *http.Response) {
 	defer resp.Body.Close()
 	for k, vs := range resp.Header {
 		if !hopHeaders[http.CanonicalHeaderKey(k)] {
@@ -59,6 +68,36 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 		}
 		return
 	}
+}
+
+// refusedRedirect answers a 3xx to a gateway path with the refusal and strips a Location leaving the serving path.
+func refusedRedirect(w http.ResponseWriter, resp *http.Response) bool {
+	if resp.StatusCode/100 != 3 || relayableLocation(resp) {
+		return false
+	}
+	if served.IsGatewayPath(resp.Header.Get("Location")) {
+		writeError(w, http.StatusForbidden, "proxy: "+served.GatewayRefusal("the redirect target"))
+		return true
+	}
+	resp.Header.Del("Location")
+	return false
+}
+
+// relayableLocation is a 3xx Location that stays on the upstream host and its serving path, never a gateway path.
+func relayableLocation(resp *http.Response) bool {
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return true
+	}
+	if resp.Request == nil || resp.Request.URL == nil {
+		return false
+	}
+	u, err := resp.Request.URL.Parse(loc)
+	if err != nil || served.IsGatewayPath(loc) || served.IsGatewayPath(u.Path) || u.Host != resp.Request.URL.Host {
+		return false
+	}
+	first := func(p string) string { s, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/"); return s }
+	return first(u.Path) == first(resp.Request.URL.Path)
 }
 
 // breakStream flags a mid-body upstream failure: the handler logs and meters first, then aborts the client stream.

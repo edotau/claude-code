@@ -395,3 +395,30 @@ func BenchmarkRelaySSE(b *testing.B) {
 		relay(httptest.NewRecorder(), resp)
 	}
 }
+
+// A relayed 3xx never carries a gateway Location (it is answered with the refusal) nor one leaving the serving path.
+func TestRelayRedirectLocation(t *testing.T) {
+	for _, c := range []struct {
+		loc        string
+		wantStatus int
+		wantLoc    string
+	}{
+		{"https://w.example.com/ai-gateway/mlflow/v1/x", http.StatusForbidden, ""},
+		{"/serving-endpoints/system.ai.model/invocations", http.StatusForbidden, ""},
+		{"https://other.example.com/serving-endpoints/m", http.StatusFound, ""},
+		{"/login", http.StatusFound, ""},
+		{"/serving-endpoints/m2", http.StatusFound, "/serving-endpoints/m2"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://w.example.com/serving-endpoints/m", nil)
+		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {c.loc}},
+			Body: io.NopCloser(strings.NewReader("")), Request: req}
+		rec := httptest.NewRecorder()
+		relay(rec, resp)
+		if rec.Code != c.wantStatus || rec.Header().Get("Location") != c.wantLoc {
+			t.Errorf("Location %q: status %d Location %q, want %d %q", c.loc, rec.Code, rec.Header().Get("Location"), c.wantStatus, c.wantLoc)
+		}
+		if c.wantStatus == http.StatusForbidden && !strings.Contains(rec.Body.String(), "Unity AI Gateway") {
+			t.Errorf("Location %q: body %q lacks the gateway refusal", c.loc, rec.Body.String())
+		}
+	}
+}

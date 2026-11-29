@@ -2,9 +2,13 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -126,21 +130,27 @@ func newGatewayUp(t *testing.T) *rawUp {
 	return u
 }
 
-func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (*httptest.Server, *Router, *lockedBuf) {
+// gatewayRouter serves dbx plus a configured sibling dbx2 on the same host; dbx mints through a counted command.
+func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (srv *httptest.Server, router *Router, log *lockedBuf, mints string) {
 	t.Helper()
 	t.Setenv("DBX_KEY", "dbx-token")
-	log := &lockedBuf{}
-	var router *Router
-	srv := setupRouter(t, `{"default":"dbx","providers":{"databricks":{"dbx":{"preset":"databricks","host":"`+up.URL+`",`+
-		`"base_url":"`+up.URL+`/serving-endpoints/anthropic","routes":{"openai":"`+up.URL+`/serving-endpoints",`+
-		`"responses":"`+up.URL+`/serving-endpoints"},"auth":{"type":"key","env":"DBX_KEY"},`+
-		`"models":{"opus":"databricks-gpt-6-2-sol"}}}}}`, func(r *Router) {
+	log = &lockedBuf{}
+	mints = filepath.Join(t.TempDir(), "n")
+	cmd := fmt.Sprintf(`n=$(cat %q 2>/dev/null || echo 0); n=$((n+1)); echo $n > %q; echo key$n`, mints, mints)
+	row := func(auth string) string {
+		return `{"preset":"databricks","host":"` + up.URL + `","base_url":"` + up.URL + `/serving-endpoints/anthropic",` +
+			`"routes":{"openai":"` + up.URL + `/serving-endpoints","responses":"` + up.URL + `/serving-endpoints"},` +
+			`"auth":` + auth + `,"models":{"opus":"databricks-gpt-6-2-sol"}}`
+	}
+	cmdAuth, _ := json.Marshal(map[string]any{"type": "key", "header": "bearer", "command": cmd, "ttl": 3600})
+	srv = setupRouter(t, `{"default":"dbx","fallback":["dbx2"],"providers":{"databricks":{"dbx":`+row(string(cmdAuth))+
+		`,"dbx2":`+row(`{"type":"key","env":"DBX_KEY"}`)+`}}}`, func(r *Router) {
 		r.client, r.log, router = up.Client(), log, r
 		if tweak != nil {
 			tweak(r)
 		}
 	})
-	return srv, router, log
+	return srv, router, log, mints
 }
 
 const gatewayRefusalText = "databricks-gpt-6-2-sol is served only via Unity AI Gateway, which the harness never routes to; use another model"
@@ -155,7 +165,7 @@ func refusalBody(t *testing.T, resp *http.Response) string {
 // The first gateway-only 403 is one upstream call and the refusal; the next call is refused without any upstream call.
 func TestGatewayOnly403MarksAndRefuses(t *testing.T) {
 	up := newGatewayUp(t)
-	srv, r, log := gatewayRouter(t, up, nil)
+	srv, r, log, mints := gatewayRouter(t, up, nil)
 	body := `{"model":"databricks-gpt-6-2-sol","input":"hi"}`
 	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil)
 	if got := refusalBody(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, gatewayRefusalText) {
@@ -163,7 +173,10 @@ func TestGatewayOnly403MarksAndRefuses(t *testing.T) {
 	}
 	r.bg.Wait()
 	if n := len(up.got()); n != 1 {
-		t.Fatalf("first request made %d upstream calls, want exactly 1 (no remint, no sibling, no replay)", n)
+		t.Fatalf("first request made %d upstream calls, want exactly 1 (no sibling, no replay)", n)
+	}
+	if n, _ := os.ReadFile(mints); strings.TrimSpace(string(n)) != "1" {
+		t.Fatalf("mints %q, want 1 (the initial mint, no remint after the refusal)", n)
 	}
 	resp = ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil)
 	if got := refusalBody(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, gatewayRefusalText) {
@@ -198,7 +211,7 @@ func checkGatewayMark(t *testing.T, log string) {
 // A system.ai id in the body or an /ai-gateway path never leaves the proxy, marked or not.
 func TestGatewayPathAndIDRefusedWithoutUpstreamCall(t *testing.T) {
 	up := newGatewayUp(t)
-	srv, _, _ := gatewayRouter(t, up, nil)
+	srv, _, _, _ := gatewayRouter(t, up, nil)
 	for _, c := range []struct{ path, body string }{
 		// an id with no serving name; a known one normalizes to its /serving-endpoints name, which is not the gateway
 		{"/p/dbx/responses/responses", `{"model":"system.ai.gateway-only-model","input":"hi"}`},

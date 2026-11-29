@@ -309,3 +309,25 @@ func TestTPMHopsHonorTokenScope(t *testing.T) {
 		}
 	}
 }
+
+// A gateway-marked model is refused before TPM cooling can swap the workspace: no call reaches the sibling.
+func TestMarkedModelRefusedBeforeTPMCoolingHop(t *testing.T) {
+	srv, routed, second := tpmScopeRig(t, false)
+	reg, err := routed.registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model = "databricks-test-model"
+	routed.markGateway(reg.Providers["first"], model, model)
+	routed.coolModel(providers.Target{Provider: reg.Providers["first"], Model: model},
+		&http.Response{Header: http.Header{"Retry-After": {"60"}}})
+	routed.bg.Wait()
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/first/v1/messages", `{"model":"`+model+`","contents":[]}`,
+		map[string]string{proxy.ClientHeader: secret})
+	if got := body(t, resp); resp.StatusCode != http.StatusForbidden || !strings.Contains(got, "Unity AI Gateway") {
+		t.Fatalf("status=%d %s, want a 403 gateway refusal", resp.StatusCode, got)
+	}
+	if n := len(second.got()); n != 0 {
+		t.Fatalf("sibling got %d calls, want none", n)
+	}
+}

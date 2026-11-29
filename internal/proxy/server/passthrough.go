@@ -352,7 +352,8 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 	p, path := cur.p, cur.path
 	tried := map[string]bool{p.Name: true}
 	tc := passthroughTPM{in: in, origin: p, dialect: dialect, tried: tried, path: path, original: original}
-	if r.modelCooling(providers.Target{Provider: p, Model: cur.model}) {
+	gw := r.refuseGateway(p, ledgerModel(in, cur.model), path.Path, in.URL.Path, cur.target())
+	if gw == nil && r.modelCooling(providers.Target{Provider: p, Model: cur.model}) { // a marked model never hops
 		cur, _ = r.tpmPassthroughHop(&tc, cur, "TPM cooling")
 	}
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop

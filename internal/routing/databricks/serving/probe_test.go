@@ -451,3 +451,22 @@ func TestUnservedEndpointNeedsTheExplicitAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A gateway-only 403 is the endpoint's verdict (one request, no tools-less retry); a gateway URL is never sent.
+func TestProbeGatewayOnly403KeepsVerdictWithoutRetry(t *testing.T) {
+	var calls atomic.Int32
+	p, srv := probeEnv(t, "gwonly", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Foundation model endpoint 'databricks-glm-5-2' is a newly launched model available only via Unity Gateway"}`))
+	})
+	targets := []CheckTarget{{ID: "glm-5-2", Wire: "databricks-glm-5-2"}}
+	got, err := Probe(context.Background(), p, targets, CheckOptions{Client: srv.Client(), ClientRoutes: true})
+	if _, gw := GatewayOnly(got[0].HTTP, got[0].Error); err != nil || !gw || got[0].Status != StatusFail || calls.Load() != 1 {
+		t.Fatalf("results=%+v err=%v calls=%d, want one failed gateway-only call", got, err, calls.Load())
+	}
+	_, err = ProbeOnce(context.Background(), p, CheckOptions{Client: srv.Client()}, ProbeCall{URL: srv.URL + "/ai-gateway/anthropic/v1/messages"})
+	if err == nil || !strings.Contains(err.Error(), "Unity AI Gateway") || calls.Load() != 1 {
+		t.Fatalf("gateway base: err=%v calls=%d, want a refusal with no request", err, calls.Load())
+	}
+}

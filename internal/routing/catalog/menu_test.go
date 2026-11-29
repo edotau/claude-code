@@ -1,10 +1,14 @@
 package catalog
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -180,6 +184,29 @@ func TestMenuAddServedRequiresReadyChat(t *testing.T) {
 	for _, id := range []string{"emb", "warming"} {
 		if _, _, err := MenuAddServed(id, false, false, false, lookup); err == nil || !strings.Contains(err.Error(), "READY llm/v1/chat") {
 			t.Errorf("%s: err = %v, want a READY llm/v1/chat refusal", id, err)
+		}
+	}
+}
+
+// `catalog sync --verify` without Apply learns a gateway-only 403 but writes no picker state; with Apply it persists.
+func TestMenuSyncVerifyPersistsGatewayMarkOnlyOnApply(t *testing.T) {
+	vaulttest.Use(t)
+	t.Setenv("SYNC_GW_TOKEN", "synthetic-token")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Foundation model endpoint 'databricks-gpt-5-1' is a newly launched model available only via Unity Gateway"}`))
+	}))
+	t.Cleanup(srv.Close)
+	p := &providers.Provider{Name: "syncgw", Preset: providers.PresetDatabricks, Host: srv.URL,
+		Protocol: providers.ProtocolOpenAI, BaseURL: srv.URL + "/serving-endpoints",
+		Auth: providers.Auth{Type: providers.AuthKey, Env: "SYNC_GW_TOKEN"}}
+	snap := serving.Snapshot{Models: []providers.ModelInfo{{ID: "databricks-gpt-5-1", Ready: "READY", Task: "llm/v1/chat"}}}
+	for _, apply := range []bool{false, true} {
+		if _, err := MenuSync(p, snap, SyncOptions{Verify: true, Apply: apply}); err != nil {
+			t.Fatal(err)
+		}
+		if got := GatewayIDs(p)["gpt-5-1"]; got != apply {
+			t.Fatalf("apply=%v: gateway mark persisted = %v, want %v", apply, got, apply)
 		}
 	}
 }

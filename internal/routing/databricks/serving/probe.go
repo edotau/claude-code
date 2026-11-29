@@ -174,7 +174,7 @@ func probeOne(ctx context.Context, p *providers.Provider, o CheckOptions, t Chec
 			r.Status = StatusTransient
 			return r
 		}
-		if rep.Denied { // a spend-budget 403 denies the endpoint, not the tools: no tools-less retry
+		if _, gw := GatewayOnly(rep.HTTP, rep.Body); rep.Denied || gw { // endpoint verdicts, not tool ones: no retry
 			return r
 		}
 		return retryToolsLess(ctx, p, o, r, ProbeCall{URL: url, Body: body(false), Anthropic: anthropic})
@@ -298,6 +298,9 @@ type ProbeReply struct {
 // ProbeOnce sends c, resent once with budgetRetryTokens when a reasoning model ran out; zero options as in Probe.
 func ProbeOnce(ctx context.Context, p *providers.Provider, o CheckOptions, c ProbeCall) (ProbeReply, error) {
 	o.Client, o.Timeout = cmp.Or(o.Client, http.DefaultClient), cmp.Or(o.Timeout, 30*time.Second)
+	if served.IsGatewayPath(c.URL) {
+		return ProbeReply{}, errors.New(served.GatewayRefusal("the AI Gateway path " + c.URL))
+	}
 	r, err := probeRequest(ctx, p, o, c)
 	if err != nil || r.HTTP != http.StatusBadRequest || !strings.Contains(r.Body, budgetExhausted) {
 		return r, err

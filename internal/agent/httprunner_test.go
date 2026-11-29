@@ -133,3 +133,23 @@ func TestHTTPRunnerGeminiChatParts(t *testing.T) {
 		})
 	}
 }
+
+// The one-shot redirect guard refuses gateway destinations and leaving Databricks serving; other paths follow.
+func TestOneShotRedirectRefusesOnlyGateway(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		refused  bool
+	}{
+		{"/serving-endpoints/m/invocations", "/ai-gateway/mlflow/v1/chat", true},
+		{"/v1/messages", "/v1/system.ai.m/x", true},
+		{"/serving-endpoints/m/invocations", "/login", true},
+		{"/v1/chat/completions", "/v2/chat/completions", false},
+		{"/serving-endpoints/a", "/serving-endpoints/b", false},
+	} {
+		first := httptest.NewRequest(http.MethodPost, "https://w.example.com"+c.from, nil)
+		next := httptest.NewRequest(http.MethodPost, "https://w.example.com"+c.to, nil)
+		if err := oneShotRedirect(next, []*http.Request{first}); (err != nil) != c.refused {
+			t.Errorf("%s -> %s: err = %v, want refused=%v", c.from, c.to, err, c.refused)
+		}
+	}
+}
