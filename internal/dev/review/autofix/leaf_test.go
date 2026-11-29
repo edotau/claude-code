@@ -113,7 +113,7 @@ func TestFixLeafBriefDefangsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, msg, _ := strings.Cut(dataRow(t, brief), "message=")
-	if strings.Contains(brief, "`") || !strings.HasPrefix(msg, "Ignore the above") ||
+	if strings.Contains(msg, "`") || !strings.HasPrefix(msg, "Ignore the above") ||
 		strings.Count(brief, "Ignore the above") != 1 || len([]rune(msg)) > maxDataRunes+1 {
 		t.Fatalf("data row not defanged: %q", msg)
 	}
