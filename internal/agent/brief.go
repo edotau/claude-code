@@ -3,6 +3,8 @@ package agent
 import (
 	"cmp"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -308,12 +310,10 @@ func briefOfSession(base, session string) bool {
 	return strings.HasSuffix(stem[:len(stem)-33], "-"+sessionTag(session)) // minus "-" and the 32 hex digits
 }
 
-// sessionTag is session as a brief-name part; an empty or unusable id is "nosession", which only its own briefs match.
+// sessionTag is 16 hex digits of the session id's hash: fixed length, so no id's tag ends another's.
 func sessionTag(session string) string {
-	if session == "" || !briefAgent().MatchString(session) {
-		return "nosession"
-	}
-	return session
+	sum := sha256.Sum256([]byte(session))
+	return hex.EncodeToString(sum[:8])
 }
 
 // SessionBriefName is the WriteBrief name that ties a brief to the session that wrote it.

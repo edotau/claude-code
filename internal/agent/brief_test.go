@@ -245,3 +245,22 @@ func TestBriefAlwaysBakesReportPath(t *testing.T) {
 		t.Fatalf("report path not baked uniquely: %v %v\n%s", errA, errB, a)
 	}
 }
+
+// A brief is readable only by the exact session that wrote it; no id that is a suffix of another's matches.
+func TestReadOwnBriefSessionSuffixCollisions(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	sessions := []string{"sess-1", "1", "-1", "", "nosession", "a-sess-1", "sess-1-"}
+	for _, owner := range sessions {
+		path, err := WriteBrief(SessionBriefName("codex", owner), "brief of "+owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range sessions {
+			got, ok := ReadOwnBrief(path, other)
+			if ok != (other == owner) || (ok && got != "brief of "+owner) {
+				t.Errorf("brief of %q read by %q: ok=%v got=%q", owner, other, ok, got)
+			}
+		}
+	}
+}

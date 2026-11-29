@@ -219,7 +219,7 @@ func RelayPrompt(name, briefPath, workdir, codemode, verify string, owned []stri
 		if workdir != "" {
 			ask += " --workdir " + textutil.QuoteSH(workdir)
 		}
-		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name, "Verify": verifyLine(workdir, verify), "Owned": ownedLine(owned)}), true
+		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name, "Verify": verifyLine(workdir, verify), "Diff": diffLine(workdir), "Owned": ownedLine(owned)}), true
 	}
 	return "", false
 }
@@ -233,6 +233,14 @@ func verifyLine(workdir, verify string) string {
 		verify = "cd " + textutil.QuoteSH(workdir) + " && " + verify
 	}
 	return strconv.Quote(verify)
+}
+
+// diffLine is the diff check step 4 runs, in the brief's workdir when it has one (the relay's cwd is not the leaf's).
+func diffLine(workdir string) string {
+	if workdir == "" {
+		return "rtk git diff --stat"
+	}
+	return "rtk git -C " + textutil.QuoteSH(workdir) + " diff --stat"
 }
 
 // ownedLine is the brief's owned paths as a JSON array of strings; "" for none.

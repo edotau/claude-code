@@ -834,7 +834,7 @@ func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("not a brief"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(filepath.Dir(own), "claude-code-brief-20260101-codex-sess-1-"+strings.Repeat("a", 32)+".md")
+	link := own[:len(own)-len(".md")-32] + strings.Repeat("a", 32) + ".md"
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
@@ -962,5 +962,21 @@ func TestSpawnAnswerRefusesWhenRelayBriefNotWritten(t *testing.T) {
 	var out map[string]string
 	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || !strings.Contains(out["prompt"], "no ask to run") || strings.Contains(out["prompt"], "review the diff") {
 		t.Fatalf("answer %q (%v), want a prompt that refuses with the reason and drops the brief", res.Stdout, err)
+	}
+}
+
+// A brief's Workdir differs from the relay's cwd: the diff check in the prompt runs in the workdir.
+func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := agentpkg.WriteBrief(agentpkg.SessionBriefName("codex", ""), "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for workdir, want := range map[string]string{"/tmp/w x": "`rtk git -C '/tmp/w x' diff --stat`", "": "`rtk git diff --stat`"} {
+		got, _ := assets.RelayPrompt("codex", path, workdir, "", "", []string{"a.go"})
+		if !strings.Contains(got, want) {
+			t.Errorf("workdir %q: prompt lacks %s: %q", workdir, want, got)
+		}
 	}
 }
