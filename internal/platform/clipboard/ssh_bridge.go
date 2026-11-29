@@ -490,6 +490,7 @@ var plistTmpl = sync.OnceValue(func() *template.Template {
 	<string>` + launchLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
+		` + launchd.ShellExec + `
 		<string>{{xml .Bin}}</string>
 		<string>clip</string>
 		<string>--serve</string>

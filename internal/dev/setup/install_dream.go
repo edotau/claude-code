@@ -31,6 +31,7 @@ var dreamPlistTmpl = template.Must(template.New("dream").Parse(`<?xml version="1
 	<key>Label</key><string>{{.Label}}</string>
 	<key>ProgramArguments</key>
 	<array>
+		` + launchd.ShellExec + `
 		<string>{{.Bin}}</string>
 		<string>memory</string>
 		<string>update</string>
