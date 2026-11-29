@@ -197,14 +197,12 @@ func TestFileTechdebtConcurrentFirstWrite(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	var wg sync.WaitGroup
 	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			f := roundFinding{ID: fmt.Sprintf("r-1-%d", i), Severity: "LOW", File: "internal/cli/x.go", Line: i + 1, Claim: "c"}
 			if _, err := fileTechdebt(t.TempDir(), f, "L", time.Now()); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	b, err := os.ReadFile(paths.MemorySub("techdebt", "cli.md"))
