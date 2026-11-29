@@ -196,7 +196,7 @@ test('choosing a profile relists it and fires the change event once; the pick ma
   provider.onDidChangeLanguageModelChatInformation(() => fired++);
   pick('qa');
   await provider.switchProfile();
-  assert.deepEqual(pick.items.map((i) => i.label), ['dev', 'qa', 'prod', 'Refresh']);
+  assert.deepEqual(pick.items.map((i) => i.label), ['dev', 'qa', 'prod', 'Refresh', 'Show all models']);
   assert.equal(pick.items[0].description, 'current');
   assert.equal(fired, 1);
   assert.deepEqual(await ids(provider), ['qa:m-qa']);
@@ -226,4 +226,19 @@ test('a model of a non-active profile is still served on its own route, even bef
   const { provider, fetches } = setup([sse(delta({ content: 'ok' }, 'stop'))], { listing: THREE, state: fakeState() });
   await provider.provideLanguageModelChatResponse({ id: 'prod:m-prod' }, [user('x')], {}, { report() {} }, { isCancellationRequested: false });
   assert.equal(fetches[0].url, 'http://127.0.0.1:1/p/prod/openai/chat/completions');
+});
+
+test('models tab data groups every profile, sorted, with no base URL or path', async () => {
+  const { panelData } = require('../lib/models-panel');
+  const listing = { profiles: ['dev', 'qa'], models: new Map([
+    ['qa:z', { id: 'z', profile: 'qa', wire: 'openai', base: BASE, path: '/x' }],
+    ['dev:b', { id: 'b', profile: 'dev', wire: 'anthropic', vision: true }],
+    ['dev:a', { id: 'a', profile: 'dev', wire: 'openai', toolCalling: false }],
+  ]) };
+  const d = panelData(listing, 'qa');
+  assert.equal(d.active, 'qa');
+  assert.deepEqual(d.byProfile.dev.map((m) => m.id), ['a', 'b']);
+  assert.equal(d.byProfile.dev[0].toolCalling, false);
+  assert.equal(d.byProfile.dev[1].vision, true);
+  assert.ok(!JSON.stringify(d).includes(BASE));
 });

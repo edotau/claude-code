@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vscode = require('vscode');
 const { VENDOR, ChatProvider } = require('./lib/chat-provider');
+const { showModelsPanel } = require('./lib/models-panel');
 
 const SUBPROCESS_TIMEOUT_MS = 60_000; // bounds a hung claude-code child
 const MAX_BUFFER = 10_485_760;
@@ -50,6 +51,7 @@ function activate(context) {
     vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
     vscode.commands.registerCommand('databricksModels.refresh', () => provider.refresh()),
     vscode.commands.registerCommand('databricksModels.switchProfile', () => provider.switchProfile()),
+    vscode.commands.registerCommand('databricksModels.showModels', () => showModelsPanel(provider, (line) => out.appendLine(line))),
   );
 }
 

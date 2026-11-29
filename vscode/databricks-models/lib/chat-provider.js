@@ -301,6 +301,7 @@ class ProxyTokens {
 
 const PROFILE_KEY = 'databricksModels.profile';
 const REFRESH_LABEL = 'Refresh';
+const SHOW_LABEL = 'Show all models';
 
 class ChatProvider {
   /** deps: run(argv) -> stdout of the claude-code binary, fetch, log(line), state (globalState-like get/update). */
@@ -371,10 +372,12 @@ class ChatProvider {
     const items = [
       ...summary.profiles.map((label) => ({ label, description: label === summary.active ? 'current' : '', picked: label === summary.active })),
       { label: REFRESH_LABEL, description: 'refetch the model list' },
+      { label: SHOW_LABEL, description: 'open the models tab with a profile toggle' },
     ];
     const choice = await vscode.window.showQuickPick(items, { placeHolder: `Databricks profile (current: ${summary.active})` });
     if (!choice) return;
     if (choice.label === REFRESH_LABEL) return this.refresh();
+    if (choice.label === SHOW_LABEL) return vscode.commands.executeCommand('databricksModels.showModels');
     if (choice.label !== summary.active) await this.setProfile(choice.label);
   }
 
