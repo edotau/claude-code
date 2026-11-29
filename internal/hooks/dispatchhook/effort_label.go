@@ -408,7 +408,7 @@ func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any
 func relayRoute(run *dispatchRun, baked askLine) (provider, profile, model string) {
 	provider, profile, model = baked.Provider, baked.Profile, baked.Model
 	if run.profile != "" {
-		provider = ""
+		provider, profile = "", run.profile
 	}
 	if run.model != "" && run.model != "inherit" {
 		model = run.model
@@ -421,7 +421,7 @@ func relayAskLine(st string) (askLine, bool) {
 	if !externalTypes[st] {
 		return askLine{}, false
 	}
-	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "", "")
+	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "", "", nil)
 	if !ok {
 		return askLine{}, false
 	}

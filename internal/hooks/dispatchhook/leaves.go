@@ -63,7 +63,8 @@ func Effort(in *core.Input) core.Result {
 	if owner == 0 {
 		return agentEffortResult(ctx, in) // an unidentifiable owner claims nothing: fail open
 	}
-	plan := docs.PrefetchPlan(in) // read-only, so it overlaps the recall; the claim write stays after the cap check
+	claimIn := claimInput(in)
+	plan := docs.PrefetchPlan(claimIn) // read-only, so it overlaps the recall; the claim write stays after the cap check
 	account, lim := sessionCap(ctx)
 	claim := inflight.Claim{Owner: owner, ID: in.Nested("tool_use_id"), Account: account, N: 1, Transcript: in.TranscriptPath}
 	res := agentEffortResult(ctx, in)
@@ -74,7 +75,16 @@ func Effort(in *core.Input) core.Result {
 		claim.N = min(max(workflowLeaves(in, res), 1), lim.For(account), lim.Total)
 	}
 	inflight.TryClaim(claim, lim) // the slot is recorded for display; a spawn over the cap is never refused
-	return core.WithStderr(res, docs.ClaimPlanTask(in, claim.ID, plan))
+	return core.WithStderr(res, docs.ClaimPlanTask(claimIn, claim.ID, plan))
+}
+
+// claimInput is in, with a resent relay wrapper's prompt swapped for its brief so the claim sees `Task:`.
+func claimInput(in *core.Input) *core.Input {
+	prompt := in.Nested("tool_input", "prompt")
+	if brief := relayBrief(prompt, in.SessionID); brief != prompt {
+		return in.WithToolField("prompt", brief)
+	}
+	return in
 }
 
 // sessionCap reads billing account and limits on two goroutines; both only read caches; recall's session id is "".
@@ -169,11 +179,14 @@ var loadDispatch = func(id string) (agent.Record, error) {
 }
 
 // leafWant selects what one pass over a leaf transcript collects.
-type leafWant struct{ ids, brief, files bool }
+type leafWant struct {
+	ids, brief, files bool
+	session           string // the dispatching session: a relay brief file must be its own
+}
 
 // leafWants is what the stop gates and the reaper read from the stopping leaf's transcript.
 func leafWants(in *core.Input) leafWant {
-	return leafWant{ids: in.Agent() == core.AgentClaude, brief: true, files: true}
+	return leafWant{ids: in.Agent() == core.AgentClaude, brief: true, files: true, session: in.SessionID}
 }
 
 // leafRead is one pass over a leaf transcript: its dispatch ids, brief scan and background output files.
@@ -188,6 +201,7 @@ type leafRead struct {
 
 // readLeaf reads the transcript once; an empty path reads nothing and reports an open error.
 func readLeaf(path string, w leafWant, cwd ...string) (r leafRead) {
+	r.scan.session = w.session
 	if len(cwd) > 0 {
 		r.scan.cwd = cwd[0]
 	}
@@ -446,7 +460,7 @@ var didNotRunRe = sync.OnceValue(func() *regexp.Regexp {
 
 // leafScan is what the gates read from a leaf transcript: ask calls and their results, the hand-back, prior blocks.
 type leafScan struct {
-	cwd               string
+	cwd, session      string
 	brief             string // the leaf's first user message
 	pendingAsks       map[string]time.Time
 	seenBrief         bool
@@ -519,7 +533,7 @@ func (s *leafScan) addLine(b []byte) {
 	case m.Type != "user":
 	case !s.seenBrief && !bytes.Contains(b, toolResultKey): // the first user message is the brief
 		s.seenBrief = true
-		s.brief = relayBrief(transcript.ContentText(m.Message.Content))
+		s.brief = relayBrief(transcript.ContentText(m.Message.Content), s.session)
 	default:
 		s.addResults(m.Message.Content)
 	}
@@ -965,17 +979,25 @@ func askTask(seg string) (name, task string) {
 	return name, normalizeTask(task)
 }
 
-// relayBrief is the caller's brief behind a hook-written relay prompt, read only from a file the hook wrote; else text.
-func relayBrief(text string) string {
+// relayBriefFile is the file and content behind a hook-written relay prompt, only if this session's hook wrote it.
+func relayBriefFile(text, session string) (path, brief string, ok bool) {
 	if !strings.HasPrefix(text, assets.RelayPromptMarker) {
-		return text
+		return "", "", false
 	}
 	for line := range strings.SplitSeq(text, "\n") {
 		if _, file, err := relayInput(line); err == nil && file != "" {
-			if b, ok := agent.ReadOwnBrief(file); ok {
-				return b
+			if b, ok := agent.ReadOwnBrief(file, session); ok {
+				return file, b, true
 			}
 		}
+	}
+	return "", "", false
+}
+
+// relayBrief is the caller's brief behind a hook-written relay prompt; else text.
+func relayBrief(text, session string) string {
+	if _, b, ok := relayBriefFile(text, session); ok {
+		return b
 	}
 	return text
 }

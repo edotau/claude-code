@@ -324,7 +324,7 @@ func agentRenderCases() []renderCase {
 			}
 			return mustRender(out.String(), err)
 		}},
-		{"RelayPrompt", "", func() string { p, _ := RelayPrompt("codex", "/tmp/b.md", "/tmp/w", "", ""); return p }},
+		{"RelayPrompt", "", func() string { p, _ := RelayPrompt("codex", "/tmp/b.md", "/tmp/w", "", "", nil); return p }},
 		{"AgentPartial", "", func() string { return AgentPartial(two) }},
 		{"AgentReconcile", "", func() string { return AgentReconcile(two) }},
 		{"AgentHandoff", "", func() string { return AgentHandoff("codex", two) }},

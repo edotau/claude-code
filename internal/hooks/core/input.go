@@ -307,6 +307,19 @@ func (in *Input) ToolInput() map[string]any {
 	return input
 }
 
+// WithToolField is a copy of in whose tool_input has key set to value; in is unchanged.
+func (in *Input) WithToolField(key, value string) *Input {
+	c := *in
+	c.doc = maps.Clone(in.doc)
+	input := in.CloneToolInput()
+	if input == nil {
+		input = map[string]any{}
+	}
+	input[key] = value
+	c.doc["tool_input"] = input
+	return &c
+}
+
 // CloneToolInput preserves arguments while allowing a hook to replace individual keys.
 func (in *Input) CloneToolInput() map[string]any {
 	return maps.Clone(in.ToolInput())

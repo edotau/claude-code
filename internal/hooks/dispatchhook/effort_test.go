@@ -822,11 +822,11 @@ func relaySpawnDoc(st, prompt, mode string) string {
 	return string(raw)
 }
 
-// A marker prompt naming a file the hook did not write (outside the brief dir, a symlink) is the prompt, never a brief.
+// A marker prompt naming a file the hook did not write (outside the brief dir, a symlink, another session) is no brief.
 func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
-	own, err := agentpkg.WriteBrief("codex", "the real brief")
+	own, err := agentpkg.WriteBrief(agentpkg.SessionBriefName("codex", "sess-1"), "the real brief")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -834,20 +834,80 @@ func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("not a brief"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(filepath.Dir(own), "claude-code-brief-20260101-"+strings.Repeat("a", 32)+".md")
+	link := filepath.Join(filepath.Dir(own), "claude-code-brief-20260101-codex-sess-1-"+strings.Repeat("a", 32)+".md")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
 	wrap := func(path string) string {
 		return assets.RelayPromptMarker + ":\n```bash\nclaude-code agents ask - < " + path + "\n```\n"
 	}
-	if got := relayBrief(wrap(own)); got != "the real brief" {
+	if got := relayBrief(wrap(own), "sess-1"); got != "the real brief" {
 		t.Errorf("own brief = %q, want its content", got)
 	}
+	if got := relayBrief(wrap(own), "sess-2"); got != wrap(own) {
+		t.Errorf("another session read the brief: %q", got)
+	}
 	for _, path := range []string{outside, link} {
-		if got := relayBrief(wrap(path)); got != wrap(path) {
+		if got := relayBrief(wrap(path), "sess-1"); got != wrap(path) {
 			t.Errorf("relayBrief read %s: %q, want the prompt itself", path, got)
 		}
+	}
+	wrapped := assets.RelayPromptMarker + ":\n```bash\nclaude-code agents ask - < " + own + "\n```\n"
+	if got := claimInput(core.ParseInput(strings.NewReader(relaySpawnDoc("codex", wrapped, "")))).Nested("tool_input", "prompt"); got != wrapped {
+		t.Errorf("claim input without a session read the brief of session sess-1: %q", got)
+	}
+	doc := map[string]any{"session_id": "sess-1", "tool_name": "Agent", "tool_input": map[string]any{"subagent_type": "codex", "prompt": wrapped}}
+	raw, _ := json.Marshal(doc)
+	if got := claimInput(core.ParseInput(bytes.NewReader(raw))).Nested("tool_input", "prompt"); got != "the real brief" {
+		t.Errorf("claim input = %q, want the wrapped brief so a resent relay still claims its Task:", got)
+	}
+}
+
+// A marker prompt built for another relay type is rebuilt for the dispatched one on the same brief file.
+func TestRelayWrapperRebuiltForDispatchedType(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := agentpkg.WriteBrief("codex", "review the diff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex, _ := assets.RelayPrompt("codex", path, "", "", "", nil)
+	res := effortResult(relaySpawnDoc("gemini", codex, ""))
+	got, _ := res.UpdatedInput["prompt"].(string)
+	if !strings.Contains(got, `"agent":"gemini"`) || strings.Contains(got, `"agent":"codex"`) || !strings.Contains(got, path) {
+		t.Fatalf("prompt = %q, want the gemini ask on the same brief file", got)
+	}
+}
+
+// A brief that cannot be written denies the relay call: a Bash-only relay never starts with no ask.
+func TestRelayBriefWriteFailureDenies(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	res := effortResult(relaySpawnDoc("codex", "review the diff", ""))
+	if res.Decision != core.Block || !strings.Contains(res.Reason, "no ask to run") {
+		t.Fatalf("result = %+v, want a block naming the missing ask", res)
+	}
+}
+
+// The auto-mode resend names the Agent tool's own keys, not the spawn mod's.
+func TestChangedFieldsNamesAgentKeys(t *testing.T) {
+	orig := map[string]any{"subagent_type": "a", "prompt": "p"}
+	upd := map[string]any{"subagent_type": "b", "prompt": "q"}
+	if got := changedFields(orig, upd, false); got["subagent_type"] != "b" || got["prompt"] != "q" || got["subagentType"] != nil {
+		t.Errorf("agent keys = %v", got)
+	}
+	if got := changedFields(orig, upd, true); got["subagentType"] != "b" || got["subagent_type"] != nil {
+		t.Errorf("mod keys = %v", got)
+	}
+}
+
+// An explicit --profile replaces the baked profile:auto in a relay's label route.
+func TestRelayRouteProfileBeatsBakedAuto(t *testing.T) {
+	run := newDispatchRun(nil)
+	run.profile = "qa"
+	provider, profile, _ := relayRoute(run, askLine{Provider: "databricks", Profile: "auto"})
+	if provider != "" || profile != "qa" {
+		t.Errorf("route = %q/%q, want the typed profile qa and no baked provider", provider, profile)
 	}
 }
 
@@ -883,7 +943,7 @@ func TestRetypedRelayWrapperRestoresBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper, ok := assets.RelayPrompt("coworker", path, "", "off", "")
+	wrapper, ok := assets.RelayPrompt("coworker", path, "", "off", "", nil)
 	if !ok {
 		t.Fatal("no coworker relay prompt")
 	}

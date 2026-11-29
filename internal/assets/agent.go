@@ -195,8 +195,8 @@ func relayRows(raw []byte) ([]RelayRow, error) {
 	return rows, nil
 }
 
-// RelayPrompt is a relay's fixed prompt on the brief file; codemode overrides the overlay's, verify rides along quoted.
-func RelayPrompt(name, briefPath, workdir, codemode, verify string) (prompt string, ok bool) {
+// RelayPrompt is a relay's fixed prompt on the brief file; codemode overrides the overlay's; verify, owned ride quoted.
+func RelayPrompt(name, briefPath, workdir, codemode, verify string, owned []string) (prompt string, ok bool) {
 	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
 		return "", false
@@ -219,17 +219,29 @@ func RelayPrompt(name, briefPath, workdir, codemode, verify string) (prompt stri
 		if workdir != "" {
 			ask += " --workdir " + textutil.QuoteSH(workdir)
 		}
-		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name, "Verify": verifyLine(verify)}), true
+		return renderAgent("relay/prompt", tmplFields{"Ask": ask + " - < " + textutil.QuoteSH(briefPath), "Marker": RelayPromptMarker, "Name": name, "Verify": verifyLine(workdir, verify), "Owned": ownedLine(owned)}), true
 	}
 	return "", false
 }
 
-// verifyLine is the brief's verify command as one quoted Go string, "" for none.
-func verifyLine(verify string) string {
+// verifyLine is the brief's verify command, run in its workdir, as one quoted Go string; "" for none.
+func verifyLine(workdir, verify string) string {
 	if verify = strings.TrimSpace(verify); verify == "" {
 		return ""
 	}
+	if workdir != "" {
+		verify = "cd " + textutil.QuoteSH(workdir) + " && " + verify
+	}
 	return strconv.Quote(verify)
+}
+
+// ownedLine is the brief's owned paths as a JSON array of strings; "" for none.
+func ownedLine(owned []string) string {
+	if len(owned) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(owned)
+	return string(b)
 }
 
 // withCodemode is the compact overlay JSON with its codemode key set to mode.

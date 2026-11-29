@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/dispatchhook"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -164,11 +165,19 @@ func chainLaunch(t *testing.T, h chainHop) (id, started string, child []string) 
 	oldIn := os.Stdin
 	os.Stdin = in
 	t.Cleanup(func() { os.Stdin = oldIn })
-	t.Cleanup(agent.StubSpawnForTest(func(argv []string) error { child = argv; return nil }))
+	var childEnv []string
+	var logPath string
+	t.Cleanup(agent.StubSpawnForTest(func(argv, env []string, log string) error { child, childEnv, logPath = argv, env, log; return nil }))
 	code, started, stderr := runCLI(t, append([]string{"ask"}, h.args...)...)
 	m := jobStartedRe.FindStringSubmatch(started)
 	if code != 0 || m == nil || len(child) < 4 || child[2] != "--job" || child[3] != m[1] {
 		t.Fatalf("background ask exit %d, child argv %q\nstdout: %s\nstderr: %s; want `job <id> started` and an `--job <id>` child", code, child, started, stderr)
+	}
+	if !slices.Contains(childEnv, proc.DispatchIDEnv+"="+m[1]) {
+		t.Fatalf("child env lacks %s=%s", proc.DispatchIDEnv, m[1])
+	}
+	if fi, err := os.Stat(logPath); err != nil || fi.IsDir() {
+		t.Fatalf("detached log %q was not opened: %v", logPath, err)
 	}
 	return m[1], started, child
 }

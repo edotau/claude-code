@@ -74,14 +74,32 @@ func startTreeAndRepo(ctx context.Context, workdir string) func() (string, strin
 // executable is swapped by tests.
 var executable = os.Executable
 
-// spawnStub, when set, receives the detached child's argv instead of a process being started.
-var spawnStub func(argv []string) error
+// spawnStub, when set, receives the detached child's argv, built environment and opened log path, not a process.
+var spawnStub func(argv, env []string, logPath string) error
 
-// StubSpawnForTest hands the detached child's argv to fn, not a process, for other packages' tests.
-func StubSpawnForTest(fn func(argv []string) error) (restore func()) {
+// StubSpawnForTest hands the detached child's argv, environment and log path to fn, for other packages' tests.
+func StubSpawnForTest(fn func(argv, env []string, logPath string) error) (restore func()) {
 	old := spawnStub
 	spawnStub = fn
 	return func() { spawnStub = old }
+}
+
+func openJobLog(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_TRUNC, 0o600)
+}
+
+// stubSpawn opens the job log like a real spawn, hands the child to the stub and marks rec background on success.
+func stubSpawn(rec *Record, argv, env []string, logPath string) error {
+	logFile, err := openJobLog(logPath)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	if err := spawnStub(argv, env, logPath); err != nil {
+		return err
+	}
+	rec.Background = true
+	return nil
 }
 
 // SpawnContext re-execs claude-code detached on rec; it never saves, as a post-Start save could clobber a fast child.
@@ -102,13 +120,10 @@ func SpawnArgvContext(ctx context.Context, rec *Record, argv, env []string) erro
 		routeMu.Unlock()
 		defer forgetChosenProxy(ctx)
 	}
+	childEnv := func() []string { return (EnvSpec{Mode: EnvClaude, Extra: env}).Environ(context.WithoutCancel(ctx)) }
+	logPath := rec.LogPath()
 	if spawnStub != nil {
-		_ = (EnvSpec{Mode: EnvClaude, Extra: env}).Environ(context.WithoutCancel(ctx)) // the seam builds the same env
-		if err := spawnStub(argv); err != nil {
-			return err
-		}
-		rec.Background = true
-		return nil
+		return stubSpawn(rec, argv, childEnv(), logPath)
 	}
 	exe, err := executable()
 	if err != nil {
@@ -117,15 +132,14 @@ func SpawnArgvContext(ctx context.Context, rec *Record, argv, env []string) erro
 	if proc.IsSelfUnderTest(exe) {
 		return errors.New("agent: refusing to relaunch the test binary as a job")
 	}
-	logPath := rec.LogPath()
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_TRUNC, 0o600)
+	logFile, err := openJobLog(logPath)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
 	cmd := exec.CommandContext(context.Background(), exe, argv...) // detached child must outlive this process, not any caller ctx
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.Env = (EnvSpec{Mode: EnvClaude, Extra: env}).Environ(context.WithoutCancel(ctx))
+	cmd.Env = childEnv()
 	proc.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err

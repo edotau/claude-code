@@ -302,10 +302,30 @@ func reserveBrief(dir, prefix, content string) (string, error) {
 // briefReadMax bounds ReadOwnBrief: a brief the hook wrote is a prompt, never megabytes.
 const briefReadMax = 1 << 20
 
-// ReadOwnBrief reads path only when WriteBrief could have made it: in the brief dir, a plain file, at most 1 MiB.
-func ReadOwnBrief(path string) (string, bool) {
+// briefOfSession: a brief name made by SessionBriefName for session (any name when session is unusable as one).
+func briefOfSession(base, session string) bool {
+	if session == "" || !briefAgent().MatchString(session) {
+		return true
+	}
+	stem := strings.TrimSuffix(base, ".md")
+	return strings.HasSuffix(stem[:len(stem)-33], "-"+session) // minus "-" and the 32 hex digits
+}
+
+// SessionBriefName is the WriteBrief name that ties a brief to the session that wrote it.
+func SessionBriefName(name, session string) string {
+	if session == "" || !briefAgent().MatchString(session) {
+		return name
+	}
+	return name + "-" + session
+}
+
+// ReadOwnBrief reads path only if WriteBrief made it for session: in the brief dir, a plain file, at most 1 MiB.
+func ReadOwnBrief(path, session string) (string, bool) {
 	dir, err := filepath.Abs(briefDir())
 	if err != nil || filepath.Dir(path) != dir || !briefName().MatchString(filepath.Base(path)) {
+		return "", false
+	}
+	if !briefOfSession(filepath.Base(path), session) {
 		return "", false
 	}
 	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {

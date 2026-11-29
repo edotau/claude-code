@@ -86,7 +86,7 @@ func spawnAnswer(in *core.Input) core.Result {
 	res := effortFor(context.Background(), in, modeQuery)
 	out := map[string]any{}
 	if res.Decision == core.Allow {
-		maps.Copy(out, changedFields(in.ToolInput(), res.UpdatedInput))
+		maps.Copy(out, changedFields(in.ToolInput(), res.UpdatedInput, true))
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -95,12 +95,12 @@ func spawnAnswer(in *core.Input) core.Result {
 	return core.Result{Stdout: string(raw)}
 }
 
-// changedFields is the spawn fields whose value in updated differs from orig, under the mod's field names.
-func changedFields(orig, updated map[string]any) map[string]any {
+// changedFields is the spawn fields changed in updated, under the mod's names (mod) or the Agent tool's.
+func changedFields(orig, updated map[string]any, mod bool) map[string]any {
 	out := map[string]any{}
 	for _, f := range spawnFields {
 		if v, _ := updated[f[0]].(string); v != "" && v != orig[f[0]] {
-			out[f[1]] = v
+			out[map[bool]string{true: f[1], false: f[0]}[mod]] = v
 		}
 	}
 	return out
