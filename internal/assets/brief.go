@@ -12,6 +12,11 @@ var briefTemplates = loadTemplates("brief/*.tmpl")
 
 func renderBriefText(name string, input any) string { return renderFrom(briefTemplates(), name, input) }
 
+// PiHandback is the shared return contract worded for Pi's handback tool, for a prompt no brief rendered.
+func PiHandback() string {
+	return renderBriefText("brief/handback", tmplFields{"HandbackTool": true, "HandbackBlock": false})
+}
+
 func BriefBody(in BriefFrame) string {
 	handback := cmp.Or(in.Handback, map[bool]string{true: "tool"}[in.Agent == "pi"])
 	return renderBriefText("brief.tmpl", tmplFields{

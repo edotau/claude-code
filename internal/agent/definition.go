@@ -286,7 +286,13 @@ func applyCaps(c Caps, req RunOptions) (out RunOptions, dropped, emulated []stri
 	}
 	drop(c.SystemPrompt, req.SystemPrompt != "", "--system-prompt", func() { req.SystemPrompt = "" })
 	drop(c.AppendSystemPrompt, req.AppendSystemPrompt != "", "--append-system-prompt", func() { req.AppendSystemPrompt = "" })
-	if req.OutputSchema != "" && c.OutputSchema != Native && (c.OutputSchema != None || !wire.IsHandbackSchema(req.OutputSchema)) { // the answer is validated either way; only the instruction differs
+	switch {
+	case req.OutputSchema == "" || c.OutputSchema == Native:
+	case c.OutputSchema == None && wire.IsHandbackSchema(req.OutputSchema): // pi answers through its handback tool
+		if !strings.Contains(req.Prompt, "`handback` tool") { // a raw prompt (review loop, memory) has no brief saying so
+			req.Prompt += "\n\n" + assets.PiHandback()
+		}
+	default: // the answer is validated either way; only the instruction differs
 		req.Prompt += wire.SchemaInstruction(req.OutputSchema)
 		emulated = append(emulated, "--output-schema")
 	}

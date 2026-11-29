@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/agent/wire"
 )
 
 func TestLoadSchemaUnknown(t *testing.T) {
@@ -289,5 +291,24 @@ func TestApplyCapsNoneDropsSystemPrompt(t *testing.T) {
 	if !slices.Equal(dropped, []string{"--system-prompt", "--append-system-prompt"}) || len(emulated) != 0 || out.Prompt != "T" ||
 		out.SystemPrompt != "" || out.AppendSystemPrompt != "" {
 		t.Errorf("out=%+v dropped=%v emulated=%v", out, dropped, emulated)
+	}
+}
+
+func TestApplyCapsPiHandbackInstruction(t *testing.T) {
+	hb := wire.HandbackSchema(true)
+	for _, tc := range []struct {
+		name, prompt, schema string
+		wantTool             int
+	}{
+		{"a raw prompt gets the handback-tool instruction", "Simplify.", hb, 1},
+		{"a brief that already says so is not repeated", "Finish by calling the `handback` tool once.", hb, 1},
+		{"another schema is not the handback tool's", "Simplify.", `{"type":"object"}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, _ := applyCaps(Caps{OutputSchema: None}, RunOptions{Prompt: tc.prompt, OutputSchema: tc.schema})
+			if got := strings.Count(out.Prompt, "`handback` tool"); got != tc.wantTool {
+				t.Fatalf("handback-tool mentions = %d, want %d:\n%s", got, tc.wantTool, out.Prompt)
+			}
+		})
 	}
 }
