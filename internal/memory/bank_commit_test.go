@@ -291,8 +291,8 @@ func TestEnsureRefreshesStaleHarnessGitignore(t *testing.T) {
 	if err := r.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	wsl := gitignoreHeader + "\n*.lock\n.postharvest*\n.promote.lock\n.archive*\nmine/\n" // mine/: a user line
-	write(t, filepath.Join(store, ".gitignore"), wsl)
+	stale := gitignoreHeader + "\naccess.log\nmine/\n" // an older harness copy plus mine/, a user line
+	write(t, filepath.Join(store, ".gitignore"), stale)
 	if err := r.Ensure(); err != nil {
 		t.Fatal(err)
 	}

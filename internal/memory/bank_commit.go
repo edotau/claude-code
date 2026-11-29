@@ -405,9 +405,8 @@ func (r storeRepo) syncGitignore() error {
 	}
 	var want strings.Builder
 	want.WriteString(storeGitignore)
-	for line := range strings.SplitSeq(string(cur), "\n") { // the user's own lines stay; retired harness ones go
-		if line != "" && line != gitignoreHeader && !slices.Contains(retiredGitignore, line) &&
-			!strings.Contains("\n"+storeGitignore, "\n"+line+"\n") {
+	for line := range strings.SplitSeq(string(cur), "\n") { // the user's own lines stay after the harness's
+		if line != "" && line != gitignoreHeader && !strings.Contains("\n"+storeGitignore, "\n"+line+"\n") {
 			want.WriteString(line + "\n")
 		}
 	}
@@ -416,9 +415,6 @@ func (r storeRepo) syncGitignore() error {
 	}
 	return paths.AtomicWrite(dest, []byte(want.String()), 0o644)
 }
-
-// retiredGitignore lists lines older binaries wrote under the header; a refresh drops them.
-var retiredGitignore = []string{"*.lock", ".postharvest*", ".promote.lock", ".archive*"}
 
 func (r storeRepo) initIfAbsent(gitDir string) error {
 	if r.exists() {
