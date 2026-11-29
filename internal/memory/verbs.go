@@ -57,7 +57,7 @@ func Search(o SearchOptions) searchResult {
 		}
 	}
 	stop := RecallStage("search")
-	hits := SearchBank(o.Query, o.K)
+	hits := searchBank(o.Query, o.K, true)
 	stop()
 	logHits(hits, AccessSearch, now, "")
 	return searchResult{Hits: hits}

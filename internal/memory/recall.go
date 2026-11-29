@@ -378,12 +378,15 @@ func searchRecallTerms(terms []string, k int, persist bool) ([]SearchHit, []corp
 }
 
 // SearchBank is the one ranking: replaced entries give way to their replacement, k best (0 = all); no index write.
-func SearchBank(q string, k int) []SearchHit {
+func SearchBank(q string, k int) []SearchHit { return searchBank(q, k, false) }
+
+// searchBank is SearchBank; persist saves the segments it had to encode, so the next search reads them.
+func searchBank(q string, k int, persist bool) []SearchHit {
 	terms := contentTerms(q)
 	if len(terms) == 0 {
 		return nil
 	}
-	ranked, files, segs := searchRecallTerms(terms, 0, false)
+	ranked, files, segs := searchRecallTerms(terms, 0, persist)
 	hits := followReplaced(ranked, files, segs)
 	if k > 0 && len(hits) > k {
 		hits = hits[:k]
@@ -652,6 +655,9 @@ func recallPool(cands []SearchHit, top float64, need int, sem *semanticQuery, tr
 // seenMaxAge prunes per-session seen sets; a session idle this long has long since compacted or ended.
 const seenMaxAge = 7 * 24 * time.Hour
 
+// seenPruneEvery spaces the prune: it stats every session state file (17,000 on a busy week).
+const seenPruneEvery = 10 * time.Minute
+
 // sessionIDShape matches a Claude Code session id (UUID), rejecting probe/test payloads like "probe-x".
 var sessionIDShape = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -700,7 +706,14 @@ func resetSeen(sessionID, surface string) {
 		return
 	}
 	pruned := make(chan struct{})
-	parallel.Go(func() { defer close(pruned); pruneSeen(filepath.Dir(p)) }, func(error) {})
+	stamp := filepath.Join(paths.MemoryStateDir(), "prune.stamp")
+	if fi, err := os.Stat(stamp); err == nil && time.Since(fi.ModTime()) < seenPruneEvery {
+		close(pruned)
+	} else {
+		_ = os.MkdirAll(filepath.Dir(stamp), 0o700)
+		_ = os.WriteFile(stamp, nil, 0o600)
+		parallel.Go(func() { defer close(pruned); pruneSeen(filepath.Dir(p)) }, func(error) {})
+	}
 	flat := appendFields(nil, surface)
 	var norm []byte
 	var b strings.Builder
