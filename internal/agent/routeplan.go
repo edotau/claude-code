@@ -328,7 +328,11 @@ func databricksRow(reg *providers.Registry, profile string) bool {
 
 // planTier is the brief's tier and, for an untyped model on a Databricks lead, the rotation's step-up.
 func planTier(ctx context.Context, reg *providers.Registry, o RunOptions, pool []Workspace) Tier {
-	asked, signal := TaskTier(o.Prompt)
+	classify := TaskTier
+	if o.Model != "" && !IsAuto(o.Model) && o.Fallback == route.FallbackNone {
+		classify = keywordTier // a pinned model cannot move, so no classifier or helper is asked
+	}
+	asked, signal := classify(o.Prompt)
 	t := Tier{Asked: asked, Signal: signal, Alias: asked}
 	if !mayStepUp(reg, o, asked, pool) {
 		return t

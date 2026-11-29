@@ -93,11 +93,13 @@ const (
 	ClassTimeout     = "timeout"
 	ClassBadResponse = "bad-response"
 	ClassOff         = "off"
+	ClassTraining    = "training" // Jev was not asked: its training job holds the GPU
 )
 
 // Typed errors, one per class.
 var (
 	ErrOff         = errors.New("jev: off")
+	ErrTraining    = errors.New("jev: not asked while training")
 	ErrDown        = errors.New("jev: server down")
 	ErrTimeout     = errors.New("jev: timeout")
 	ErrBadResponse = errors.New("jev: bad response")
@@ -118,6 +120,8 @@ func Class(err error) string {
 		return ""
 	case errors.Is(err, ErrOff):
 		return ClassOff
+	case errors.Is(err, ErrTraining):
+		return ClassTraining
 	case errors.Is(err, ErrTimeout), errors.Is(err, context.DeadlineExceeded):
 		return ClassTimeout
 	case errors.Is(err, ErrBadResponse):
@@ -149,17 +153,17 @@ const needsQuestion = `{"type":"choice","instructions":"Does task B need the res
 
 // Tier classifies the 3-way tier of the first 3500 characters of brief.
 func Tier(ctx context.Context, brief string) (Result, error) {
-	return one(ctx, clip(brief), "tier", assets.JevTier(), "fast", "standard", "deep")
+	return one(ctx, Clip(brief), "tier", assets.JevTier(), "fast", "standard", "deep")
 }
 
 // Agent classifies only the agent type of brief (7 candidates); Pick is one of Agents.
 func Agent(ctx context.Context, brief string) (Result, error) {
-	return one(ctx, clip(brief), "agent", json.RawMessage(agentQuestion), Agents...)
+	return one(ctx, Clip(brief), "agent", json.RawMessage(agentQuestion), Agents...)
 }
 
 // Classify asks tier and agent together in one request.
 func Classify(ctx context.Context, brief string) (tier Result, agent Result, err error) {
-	res, body, err := ask(ctx, clip(brief), map[string]json.RawMessage{
+	res, body, err := ask(ctx, Clip(brief), map[string]json.RawMessage{
 		"tier": assets.JevTier(), "agent": json.RawMessage(agentQuestion),
 	})
 	if err != nil {
@@ -174,7 +178,7 @@ func Classify(ctx context.Context, brief string) (tier Result, agent Result, err
 
 // Needs asks whether task b needs task a's result first; Pick is "yes" or "no".
 func Needs(ctx context.Context, a, b string) (Result, error) {
-	state := "Task A:\n" + clip(a) + "\n\nTask B:\n" + clip(b)
+	state := "Task A:\n" + Clip(a) + "\n\nTask B:\n" + Clip(b)
 	return one(ctx, state, "needs", json.RawMessage(needsQuestion), "yes", "no")
 }
 
@@ -221,10 +225,13 @@ const backoffTTL = 30 * time.Second
 // trainingStretch multiplies every Open-Jev budget while its training job shares the GPU; tune it with the budgets.
 const trainingStretch = 2.5
 
-// training reports the remembered job's worker is alive with its recorded start time, once per process.
+// training reports a live training lock holder, or the remembered job's worker, once per process.
 var training = sync.OnceValue(func() bool {
 	if testing.Testing() { // a test binary never reads the machine's job
 		return false
+	}
+	if pid, err := strconv.Atoi(readTrim(trainLockPID())); err == nil && proc.Alive(pid) {
+		return true // run-finetune-jev.sh holds this lock for any training, gateway job or not
 	}
 	r, err := loadRemembered()
 	if err != nil || r.Out == "" {
@@ -234,6 +241,9 @@ var training = sync.OnceValue(func() bool {
 	pid, err := strconv.Atoi(readTrim(j.file("pid")))
 	return err == nil && j.recorded(pid) // start time, not the executable: the hook binary is not the worker's
 })
+
+// trainLockPID is the pid file inside run-finetune-jev.sh's one-at-a-time training lock.
+func trainLockPID() string { return filepath.Join(paths.StateDir(), "jev", "train.lock", "pid") }
 
 // Budget is d, stretched while training runs: a slower answer then is expected, not a fault.
 func Budget(d time.Duration) time.Duration {
@@ -408,7 +418,8 @@ func writeBackoffAtomic(p string, data []byte) {
 	}
 }
 
-func clip(s string) string {
+// Clip cuts a brief to the length every classifier is sent.
+func Clip(s string) string {
 	if r := []rune(s); len(r) > maxBrief {
 		return string(r[:maxBrief])
 	}

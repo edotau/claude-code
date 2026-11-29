@@ -34,7 +34,7 @@ func Helper(ctx context.Context, base, model, brief string) (string, error) {
 	body, err := post(ctx, timeout, override, url, "", map[string]any{
 		"model": model, "reasoning_effort": "none", "max_tokens": 64,
 		"response_format": map[string]string{"type": "json_object"},
-		"messages":        []map[string]string{{"role": "system", "content": helperPrompt()}, {"role": "user", "content": clip(brief)}},
+		"messages":        []map[string]string{{"role": "system", "content": HelperPrompt()}, {"role": "user", "content": Clip(brief)}},
 	})
 	if ctx.Err() == nil {
 		noteOutcome(target, err, time.Since(start))
@@ -53,10 +53,21 @@ func parseHelper(body []byte) (string, error) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
+	if json.Unmarshal(body, &out) != nil || len(out.Choices) == 0 {
+		return "", ErrBadResponse
+	}
+	return HelperTier(out.Choices[0].Message.Content)
+}
+
+// HelperTier is the tier in a helper's {"tier": ...} answer; any other answer is ErrBadResponse.
+func HelperTier(answer string) (string, error) {
 	var got struct {
 		Tier string `json:"tier"`
 	}
-	if json.Unmarshal(body, &out) != nil || len(out.Choices) == 0 || json.Unmarshal([]byte(out.Choices[0].Message.Content), &got) != nil {
+	if i, j := strings.Index(answer, "{"), strings.LastIndex(answer, "}"); i >= 0 && j > i {
+		answer = answer[i : j+1] // a hosted model may fence its JSON
+	}
+	if json.Unmarshal([]byte(answer), &got) != nil {
 		return "", ErrBadResponse
 	}
 	switch got.Tier {
@@ -66,7 +77,8 @@ func parseHelper(body []byte) (string, error) {
 	return "", ErrBadResponse
 }
 
-func helperPrompt() string {
+// HelperPrompt is every helper model's system prompt: the tier criteria plus jury exemplars.
+func HelperPrompt() string {
 	var q struct {
 		Instructions string            `json:"instructions"`
 		Criteria     map[string]string `json:"criteria"`

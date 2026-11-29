@@ -4,14 +4,18 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/jev"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -22,10 +26,10 @@ type JevShadow struct {
 	Ms         int64   `json:"ms,omitempty"`
 	Agent      string  `json:"agent,omitempty"` // Open-Jev's agent type pick
 	AgentConf  float64 `json:"agent_conf,omitempty"`
-	Helper     string  `json:"helper,omitempty"`  // local Qwen's tier, asked only when Open-Jev is unsure
+	Helper     string  `json:"helper,omitempty"`  // helper's tier: local Qwen when Open-Jev is unsure, Haiku while Jev trains
 	Final      string  `json:"final,omitempty"`   // Open-Jev if confident, else fast when Qwen says fast, else keyword
 	Keyword    string  `json:"keyword,omitempty"` // TaskTier's pick for the same brief: fast | standard | deep
-	Warning    string  `json:"warning,omitempty"` // down | timeout | bad-response | off: the keyword tier was used
+	Warning    string  `json:"warning,omitempty"` // down | timeout | bad-response | off | training: keywords decided
 }
 
 type jevCall struct {
@@ -95,15 +99,17 @@ func jevOnce[T any](kind, brief string, ask func() T) T {
 }
 
 type jevClassification struct {
-	ctx        context.Context
-	text       string
-	tierErr    error
-	tierAsked  chan struct{} // closed once Open-Jev has answered the tier question
-	tierReady  chan struct{} // closed once any helper opinion is in too (shadow is set)
-	agentReady chan struct{} // closed once the agent answer is in (agent is set)
-	agentOnce  sync.Once     // the agent question is asked only when someone wants it
-	shadow     JevShadow
-	agent      jev.Result
+	ctx         context.Context
+	text        string
+	tierErr     error
+	tierReady   chan struct{} // closed once Open-Jev has answered the tier question (shadow is set)
+	helperReady chan struct{} // closed once any helper opinion is in (helper is set)
+	agentReady  chan struct{} // closed once the agent answer is in (agent is set)
+	helperOnce  sync.Once     // the helper is asked only by a caller that routes on the tier
+	agentOnce   sync.Once     // the agent question is asked only when someone wants it
+	shadow      JevShadow
+	helper      string
+	agent       jev.Result
 }
 
 // jevShared starts or joins the one request for brief; the first asker's context bounds it.
@@ -115,11 +121,15 @@ func jevShared(ctx context.Context, brief string) *jevClassification {
 	})
 }
 
-// helperNeeds is the least time the local helper model takes on a real brief (1.7 s and up, measured).
-const helperNeeds = 1500 * time.Millisecond
+// Least time each helper takes on a real brief (1.7 s, 2.4 s measured); haikuLimit bounds a stuck hosted call.
+const (
+	helperNeeds = 1500 * time.Millisecond
+	haikuNeeds  = 2500 * time.Millisecond
+	haikuLimit  = 8 * time.Second
+)
 
 func newJevClassification(ctx context.Context) *jevClassification {
-	return &jevClassification{ctx: ctx, tierAsked: make(chan struct{}), tierReady: make(chan struct{}),
+	return &jevClassification{ctx: ctx, tierReady: make(chan struct{}), helperReady: make(chan struct{}),
 		agentReady: make(chan struct{})}
 }
 
@@ -127,19 +137,91 @@ func newJevClassification(ctx context.Context) *jevClassification {
 func (c *jevClassification) run(brief string) {
 	defer close(c.tierReady)
 	c.text = jevBrief(brief)
+	if jev.Training() { // the GPU is the trainer's: no Jev or helper call, so the keyword rules decide
+		c.shadow, c.tierErr = JevShadow{Keyword: tierName(brief), Warning: jev.ClassTraining}, jev.ErrTraining
+		return
+	}
 	res, err := jev.Tier(c.ctx, c.text)
 	c.shadow = JevShadow{Pick: res.Pick, Confidence: res.Confidence, Ms: res.Ms, Keyword: tierName(brief), Warning: jev.Class(err)}
 	c.tierErr = err
-	close(c.tierAsked)
-	if err != nil || res.Confidence >= jev.Confident {
-		return
+}
+
+// wantHelper asks the helper once after an unsure tier; a shadow-only caller (a typed-model ask) never pays for it.
+func (c *jevClassification) wantHelper() {
+	c.helperOnce.Do(func() {
+		go func() {
+			defer close(c.helperReady)
+			<-c.tierReady
+			switch {
+			case errors.Is(c.tierErr, jev.ErrTraining): // Jev was not asked, so a hosted model decides
+				c.helper = askHaiku(c.ctx, c.text)
+			case c.tierErr == nil && c.shadow.Confidence < jev.Confident:
+				c.helper = askHelper(c.ctx, c.text)
+			}
+		}()
+	})
+}
+
+// askHaiku is the session's Haiku tier for brief over one bounded direct call, when this caller's budget fits it.
+func askHaiku(ctx context.Context, text string) string {
+	if d, ok := ctx.Deadline(); ok && time.Until(d) < haikuNeeds {
+		return ""
 	}
-	if d, ok := c.ctx.Deadline(); ok && time.Until(d) < helperNeeds {
-		return // the local model cannot answer inside this caller's budget, so the keywords decide now
+	ctx, cancel := context.WithTimeout(ctx, haikuLimit)
+	defer cancel()
+	req := RunOptions{Agent: agentid.Claude, Model: models.Haiku, SystemPrompt: jev.HelperPrompt(), HTTPDirect: true}
+	ctx, req.Values = RunValues(ctx, req.Values)
+	t, ok := haikuTarget(ctx, req)
+	if !ok {
+		return ""
+	}
+	req.Prompt = jev.Clip(text)
+	res, err := OneShotHTTP(ctx, t, req, wire.Discard)
+	if err != nil {
+		return ""
+	}
+	tier, _ := jev.HelperTier(res.Answer)
+	return tier
+}
+
+// haikuTarget is a hosted Haiku that takes direct calls, Databricks first; no brief, which would re-enter here.
+func haikuTarget(ctx context.Context, req RunOptions) (providers.Target, bool) {
+	if t, own, err := SchemaFor(agentid.Claude).TargetCtx(ctx, req); err == nil && !own && CanOneShotHTTP(t.Provider, t.Model, req) {
+		return t, true
+	}
+	reg := loadRegistryWarn()
+	if reg == nil {
+		return providers.Target{}, false
+	}
+	names := reg.Names()
+	slices.SortStableFunc(names, func(a, b string) int { // Databricks rows first (R7), registry order otherwise
+		return cmp.Compare(databricksRank(reg.Providers[a]), databricksRank(reg.Providers[b]))
+	})
+	for _, n := range names {
+		if p := reg.Providers[n]; p != nil && !p.Options.LastResort && CanOneShotHTTP(p, p.Models[models.Haiku], req) {
+			return providers.Target{Provider: p, Model: p.Models[models.Haiku]}, true
+		}
+	}
+	return providers.Target{}, false
+}
+
+func databricksRank(p *providers.Provider) int {
+	if p != nil && p.Preset == providers.PresetDatabricks {
+		return 0
+	}
+	return 1
+}
+
+// askHelper is the local model's tier for an unsure brief, when this caller's budget fits it.
+func askHelper(ctx context.Context, text string) string {
+	if d, ok := ctx.Deadline(); ok && time.Until(d) < helperNeeds {
+		return "" // the local model cannot answer inside this caller's budget, so the keywords decide now
 	}
 	if row := providers.LastResort(loadRegistryWarn()); row != nil {
-		c.shadow.Helper, _ = jev.Helper(c.ctx, row.BaseURL, row.Models["haiku"], c.text)
+		tier, _ := jev.Helper(ctx, row.BaseURL, row.Models["haiku"], text)
+		return tier
 	}
+	return ""
 }
 
 // wantAgent asks the agent question once, after the tier's: a dispatch hook that only needs the tier never pays for it.
@@ -147,7 +229,7 @@ func (c *jevClassification) wantAgent() {
 	c.agentOnce.Do(func() {
 		go func() {
 			defer close(c.agentReady)
-			<-c.tierAsked
+			<-c.tierReady
 			if c.tierErr != nil {
 				return
 			}
@@ -162,9 +244,22 @@ func (c *jevClassification) wantAgent() {
 func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 	c := newJevClassification(ctx)
 	c.wantAgent()
+	c.wantHelper()
 	c.run(brief)
 	<-c.agentReady
-	return c.shadow, c.agent
+	<-c.helperReady
+	return c.withHelper(), c.agent
+}
+
+// withHelper is the shadow plus the helper's opinion when one was asked and is in; it never waits.
+func (c *jevClassification) withHelper() JevShadow {
+	s := c.shadow
+	select {
+	case <-c.helperReady:
+		s.Helper = c.helper
+	default:
+	}
+	return s
 }
 
 // wait reports whether ch closed before ctx or the shared call's own context ended.
@@ -189,7 +284,7 @@ func jevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 	c := jevShared(ctx, brief)
 	c.wantAgent()
 	if c.wait(ctx, c.tierReady) && c.wait(ctx, c.agentReady) {
-		return c.shadow, c.agent
+		return c.withHelper(), c.agent
 	}
 	return JevShadow{Keyword: tierName(brief), Warning: jev.ClassTimeout}, jev.Result{}
 }
@@ -198,8 +293,9 @@ func jevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 func jevTierAnswer(ctx context.Context, brief string) JevShadow {
 	brief = WithoutReviewLoop(brief)
 	c := jevShared(ctx, brief)
-	if c.wait(ctx, c.tierReady) {
-		return c.shadow
+	c.wantHelper()
+	if c.wait(ctx, c.tierReady) && c.wait(ctx, c.helperReady) {
+		return c.withHelper()
 	}
 	return JevShadow{Keyword: tierName(brief), Warning: jev.ClassTimeout}
 }
@@ -326,13 +422,15 @@ func jevBrief(prompt string) string {
 	return strings.TrimSpace(jevBlankRe().ReplaceAllString(text, "\n\n"))
 }
 
-// routed is the tier a confident Open-Jev or the Qwen helper decides, and which did; a helper never turns deep to fast.
+// routed is the tier a confident Open-Jev or a helper decides, and which did; a helper never turns deep to fast.
 func (j JevShadow) routed() (tier, source string) {
 	switch {
 	case j.Warning == "" && j.Confidence >= jev.Confident:
 		return j.Pick, "jev"
 	case j.Helper == "" || j.Helper == "fast" && j.Keyword == "deep":
 		return "", ""
+	case j.Warning == jev.ClassTraining:
+		return j.Helper, "haiku"
 	}
 	return j.Helper, "jev-qwen"
 }
