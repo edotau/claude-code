@@ -38,6 +38,8 @@ func parseChangedLines(diff string) changedSet {
 		case strings.HasPrefix(l, "diff --git "):
 			cur, _ = sectionPath(l)
 			set[cur], next = nil, 0
+		case cur != "" && strings.HasPrefix(l, "deleted file mode "):
+			set[cur] = []lineSpan{{1, math.MaxInt}} // every line of a removed file is changed
 		case cur != "" && strings.HasPrefix(l, "@@ "):
 			var n int
 			if next, n = hunkSide(l, "+"); n == 0 {

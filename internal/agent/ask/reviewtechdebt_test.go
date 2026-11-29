@@ -16,7 +16,7 @@ const hunkDiff = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -10,0 +11
 	"@@ -20,2 +24,0 @@\n-gone\n-gone\n" +
 	"diff --git a/old.go b/new.go\nsimilarity index 90%\nrename from old.go\nrename to new.go\n@@ -5 +5 @@\n-a\n+b\n" +
 	"diff --git a/ctx.go b/ctx.go\n--- a/ctx.go\n+++ b/ctx.go\n@@ -8,6 +8,7 @@\n c8\n c9\n c10\n+added11\n c12\n c13\n c14\n" +
-	"diff --git a/dead.go b/dead.go\ndeleted file mode 100644\n" +
+	"diff --git a/dead.go b/dead.go\ndeleted file mode 100644\n--- a/dead.go\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-x\n-y\n-z\n" +
 	"new file: fresh.go\nline1\n@@ -1 +1 @@\nline3\n"
 
 func TestChangedSetHas(t *testing.T) {
