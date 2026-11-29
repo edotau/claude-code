@@ -14,15 +14,13 @@ Language specifics: `rules/software/<lang>/` (Go: `rules/harness/go.md`).
 ## Code Quality Checklist
 
 Functions ≤ 50 lines; files ≤ 1200 (tests ≤ 1500); imports ≤ 25; nesting ≤ 4 (use early returns).
-No hardcoded values, secrets or debug prints. `rtk make lint` (`claude-code review simplify --fail`) enforces
-caps on new Go lines and advises on retired words in added Go JSON tags and flags. Trim comments first.
-Vault `COMPLEXITY_GATE=strict|recommended` defaults to `strict`; `recommended` makes `agents diff --check`
-report high/cyclomatic complexity once per function as advisory. Other caps still fail.
+No hardcoded values, secrets or debug prints. Enforced on new Go lines by `rtk make lint` (`review simplify --fail`,
+which also advises on retired words in JSON tags and flags) and `agents diff --check`; vault `COMPLEXITY_GATE`
+`strict` (default) or `recommended` (complexity advisory once per function; other caps still fail). Trim comments first.
 
-Caps encourage stable reuse: write once, stress-test, reuse with minimal further tests. Never meet a cap by
-adding/splitting files or thin wrappers. Find existing code, fold duplicates, extend the closest function and
-remove what reuse makes dead. A new file needs a distinct role. Report file count and net lines; reduce code,
-tests and test runtime where possible.
+Meet a cap by reuse, never by adding or splitting files or thin wrappers: find existing code, fold duplicates, extend
+the closest function and remove what reuse makes dead; a new file needs a distinct role. Write once, stress-test,
+reuse with minimal further tests. Report file count and net lines; reduce code, tests and test runtime where possible.
 
 ## Comments
 
@@ -33,8 +31,6 @@ Enforced by the same gate; cleanup list: `claude-code review simplify --comments
 - Explain only a why, gotcha, unit or invariant the code cannot show; never narrate the next line, name or signature.
 - Docstrings: one line (≤ ~80 chars) only when useful; usually none for unexported symbols. Do not list what code shows.
 - Shorten verbose comments you pass to one complete sentence that keeps the point.
-
-Performance: same work, no checks dropped, measured before/after (`standing-requirements.md` → R22).
 
 ## Writing
 
@@ -57,10 +53,6 @@ A claim about existing or tested behaviour says only what its evidence shows. Ev
 | relocate | It matters at one step: move it to the step where the reader makes that choice. |
 | keep | Evidence backs it. |
 
-## Simplify — the gate behind `skills/simplify`
-
-Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbers): `skills/simplify/SKILL.md`.
-
 ## Verification Order — lint first, tests once at the final step
 
 1. **Every leaf edit: parse/compile, static lint and IDE diagnostics.** Use `ruff`, `go vet <pkg>`,
@@ -68,23 +60,24 @@ Apply-gate (assumption before each cut, never-cut list, reuse, thresholds, numbe
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
 3. **Main session, every change:** verify changed behavior with a targeted assertion and negative control; a leaf
    runs no test of any shape.
-4. **Simplify & Review loop (collector):** run `Skill(simplify)` and the review loop (R28) on the merged diff
-   before running package or repo test suites, so review fixes do not re-trigger test runs.
+4. **Simplify & Review loop (collector):** run `Skill(simplify)` (apply-gate: `skills/simplify/SKILL.md`) and the
+   review loop (R28) on the merged diff before running package or repo test suites, so review fixes do not re-trigger
+   test runs.
 5. **Scoped & final test gate:** run once at the final step (`claude-code agents diff --check --batch` or `worktree
    land <collector>`). The full suite runs once at landing (`testing-guidelines.md` → Several worktrees). Cut test
    runtime without parallel tests or changed assertions; aim <20s per package solo.
 
-`rtk make lint` and `agents diff --check` only check. A leaf checks all its owned files in one static call (`--gates
-lint,complexity`), then fixes them with `claude-code agents format --path <files>`. Unflagged `agents diff --check`
-runs `go build ./...` and package tests, so reserve it for the collector/final sign-off.
-`rtk make format`, `rtk make audit` and `rtk make install` are the main session's; `audit` runs the test suite
-(`safety-scan` denies it to agents).
-Automatic audits run after land on the lane's rebased HEAD plus landed diff, and at session end on main.
+`rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one static call (`--gates
+lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged `agents diff --check` runs
+`go build ./...` and package tests (collector or final sign-off only). `make format`, `audit` and `install` are the main
+session's (`safety-scan` denies agents `audit`). Audits run automatically after land on the lane's rebased HEAD plus
+landed diff, and at session end on main.
 
-Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass. Only main may
-ask the owner for a rare, disproportionate-fix exception; agents never do. Lint gates later steps; keep development
-checks to touched packages. IDE diagnostics are independent: never claim clean from CLI lint alone; identify
-pre-existing findings. Steps 1, 2, 4 and 5 are prose-enforced; hooks only format at Stop and advise on review.
+Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass (`safety-scan` asks in
+main and denies agents). Only main may ask the owner for a rare, disproportionate-fix exception; agents never do. Lint
+gates later steps; keep development checks to touched packages. IDE diagnostics are independent: never claim clean
+from CLI lint alone; identify pre-existing findings. Steps 1, 2 and 4 are prose-enforced; `safety-scan` blocks only
+an agent's whole-suite run; other hooks format at Stop and advise on review.
 Report steps run and skipped. Judge the command's own exit code (`set -o pipefail`), never `| tail`.
 Live-first and test contracts: `testing-guidelines.md`.
 
@@ -92,7 +85,7 @@ Live-first and test contracts: `testing-guidelines.md`.
 
 Require review (`/code-review`), green scoped checks, manual checks for user-facing changes, current docs/links and
 R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
-immediately within the named priority (R25); only owner judgments (R25, R27) wait.
+at once (R25); only owner judgments (R25, R27) wait.
 
 **Review loop (R28):** collect finished lanes without lane reviews; run `claude-code review loop` (default 1 round;
 `--mode review`) on the merged diff before the final test gate. The reviewer is another model family and sees only the
@@ -100,9 +93,9 @@ diff, the context files and the settled list. Rounds, retry-once-then-`not run`,
 churn and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review
 resolve`), not by this rule. Land only with every finding at every severity (LOW included) fixed, or contested with a
 `file:line` cite (owner, 2026-11-29); never park findings.
-A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>`; main fixes or decides immediately without asking
-(its recommendation is the decision) and reports only the outcome. `agents ask` adds this goal to writable code
-briefs; review-only tasks report findings.
+A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>` (`agents ask` adds this to writable code briefs;
+review-only tasks report findings); main fixes or decides immediately without asking (its recommendation is the
+decision) and reports only the outcome.
 
 **Broken tests (R29):** repair a wrong test immediately if small, else use a test-repair leaf
 (`skills/subagent-workflows/SKILL.md`); send real regressions to the implementer/code-fix leaf.

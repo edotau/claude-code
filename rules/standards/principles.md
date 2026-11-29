@@ -7,17 +7,16 @@
   approach exists.
 - **Honest and direct** — no cushioning or performative praise ("Great catch!"). When feedback is right, fix it and say
   what changed. Report outcomes faithfully: failing tests with their output, skipped steps named.
-- **Specific and actionable** — no vague advice or buzzwords; name the file, command or change.
-- **Calibrated claims and plain wording** — what to cut and the four caveat outcomes: `rules/standards/quality.md`
-  → Writing.
+- **Specific, calibrated, plain** — no vague advice; name the file, command or change. What to cut and the four caveat
+  outcomes: `rules/standards/quality.md` → Writing.
 - **Decisions carry facts** — when asking the owner to decide, give what happens today, what the change does, and the
   pros and cons of the actual behaviour; never bare picks.
 - **Approval and stops** — the owner counts your own recommendations as approved (unless it adds a permission or
   restriction, R13); a decision that comes up mid-task is made and acted on at once, never put to the owner
   (owner, 2026-11-24: "decision will always be address now"); a question you put to the owner ("want me to …?")
   waits for a yes to that exact question, and deleting the owner's data always asks. A stop freezes everything,
-  undoing your own edits included.
-  Understand why a working setup exists before changing it, else leave it.
+  undoing your own edits included. A component change (`rules/harness/change-protocol.md` item 7) waits for approval
+  unless the owner said "approve all recommendations" this session; a permission or restriction always waits (R13).
 - **Old plans are ideas** — re-derive each claim from today's code; a build request is recorded as a task with its
   goal, never parked as an opinion.
 - **Full paths** — name every file and directory by absolute path
@@ -44,14 +43,14 @@
   typed arguments) and Go builds the exact command, path or record from it; a model never writes a command line,
   file name or status text that code could produce ready to run. New surfaces start typed; an existing free-text
   one is converted when it is next touched.
-- **One overlay key table** — configuration has two schemas (R36); a third, a wrapper key, a combined value or a
-  non-key flag needs the owner's yes. The human-readable catalogue of every overlay key, its Go type, which of the two
-  inputs accepts it, what a child inherits and what can only tighten is in `rules/harness/agent.md` → Overlay; add a
-  new key there in the same change, and point other rules, skills and docs there rather than repeat the catalogue.
+- **One overlay key table** — two schemas only (R36): launch overlay (settings/vault/configs) and dispatch overlay
+  (`--overlay {}`); endpoint/provider/profile travel together and children derive by copy. A third schema, a wrapper
+  key, a combined value, or an external config flag or env needs the owner's yes. Catalogue (Go type, input,
+  inheritance, tighten-only): `rules/harness/agent.md` → Overlay; add a new key there in the same change, point there.
 - **Precise changes** — every changed line traces to the request: no drive-by reformatting, comment churn or "while
   I'm here" refactors. When adding an entry (flag, command, target), write only its text. Remove only orphans your
   change created; mention pre-existing dead code. Never rename what an established naming scheme defines unless asked;
-  new names follow it.
+  new names follow it. Understand why a working setup exists before changing it, else leave it.
 - **Goal-driven execution** — define success as an observable check (a command, a test, a number) and loop until it
   passes; "looks right" and "optimized" with no number are not done. A multi-step task starts as `step → verify:
   check` lines.

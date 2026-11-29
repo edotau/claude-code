@@ -27,42 +27,18 @@ writing any NEW test.** A test written first pins your guess, not the behavior.
 
 ## Several worktrees: collapse, then test once
 
-Here n counts lanes in a parallel wave.
-Tree selection, commits, collection, landing and cleanup: `rules/harness/workflow-tree.md` → Worktrees.
+Lane count, trees, commits and cleanup: `rules/harness/workflow-tree.md` → Worktrees. Before hand-back a subagent,
+test-repair leaves included, validates only its owned work: `rtk go build <pkgs>`, `go vet <pkgs>`, `claude-code agents
+lint <files>`. It runs no test of any shape and writes none, never a package suite or `go build ./...` (`safety-scan`
+denies whole-suite runs to agents and in linked worktrees).
 
-Before hand-back, a subagent validates only its owned work, cheaply (never repo-wide `./...` or package test suites):
+The main session collapses a wave's finished lanes in one `worktree collapse <collector> <lanes…>` (per lane, dropping
+a lane that fails, only when the batch fails), then runs `Skill(simplify)` and the review loop (R28) on the collector,
+then `worktree land <collector>` once: the scoped package and direct-importer gate, plus one queued background audit.
+Never per lane or per review round; with n = 1 a finished collector does not wait for another wave.
 
-- `rtk go build <its packages>` and `go vet <its packages>`.
-- `claude-code agents lint <its files>` (compile, type-check, lint, size and complexity caps, plus `vet (tree)` rows for
-  the packages one hop from its own; never a test).
-- No test of any shape, and no test writing: the main session tests.
-
-Subagents, including test-repair leaves, never run a package suite, `go build ./...`, or the full suite (`agents diff
---check` without `--gates` runs both `go build ./...` and package tests, so leaves use `agents lint`).
-`safety-scan` denies direct whole-suite runs to every agent and in every linked worktree. Only the final landing step
-below runs the test gate once after the review loop finishes.
-
-Heavy runs (capacity benchmark, long soak, timing gate) run on their own machine: a podman pod, Databricks cluster
-or another host over ssh. Never run them where sessions work, in either case below.
-
-### n = 1
-
-The collector is the only worktree, with no sibling lanes. Once its work is complete, run `Skill(simplify)` and the
-other-family review loop (`quality.md` → Completion) on the collector **before** running the test suite, so
-review fixes do not re-trigger test runs. Only at the final step does the main session run `claude-code worktree land
-<collector>` (which runs the scoped package + direct-importer test gate once in the collector and queues the single
-background post-land audit). A single finished collector does not wait for another wave.
-
-### n > 1
-
-Each lane subagent runs only the package-scoped static checks above before handing back. Collapse
-all finished lanes of the wave in one batch call (`claude-code worktree collapse <collector> <lane1> <lane2> …`), which
-builds and vets the batch once, and per lane (dropping a lane that fails) only when that fails. Do not run reviews
-or package suites between arrivals.
-
-Only after every lane of the wave is in the collector does the main session run `Skill(simplify)` and the other-family
-review loop (R28) on the merged diff. Once the review loop is clean, the main session runs the final landing
-step (`claude-code worktree land <collector>`) once for the entire wave, never per lane or per review round.
+Heavy runs (capacity benchmark, long soak, timing gate) run on their own machine: a podman pod, Databricks cluster or
+another host over ssh, never where sessions work.
 
 ## What gets a test, and what never does
 
@@ -111,19 +87,16 @@ step (`claude-code worktree land <collector>`) once for the entire wave, never p
 
 ## TEST
 
-### When a test fails
-
 When a test fails, it is guilty until its expectation traces to the spec, the request or observed behaviour; say
 which. A repair leaf owns only the named test files; the brief gives the failures and the intended behaviour.
 
-1. Use the captured failures; a repair leaf edits the test and runs none; the main session runs it by exact name.
-   Re-run a red seen under parallel load alone before calling it a regression. Suite scope: Several worktrees:
-   collapse, then test once.
+1. Use the captured failures (repair-leaf contract: `quality.md` → Completion → Broken tests; main runs by exact
+   name). Re-run a red seen under parallel load alone before calling it a regression.
 2. Classify each failure with evidence: **test wrong** (the contract changed on purpose: update the expectation, keep
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).
 3. Repair only test-wrong failures, re-run, and report before and after counts from real output; after 3 attempts on
    one test, report it instead.
 
-Never change product code to green a repair, weaken an assertion, skip or delete a test to clear a failure, edit a
+Never change product code to green a repair, weaken an assertion, edit a
 migration to go green, or invent a framework.
