@@ -408,3 +408,35 @@ func TestClaimEmptyStageSkipsOwnerToken(t *testing.T) {
 		t.Fatalf("empty batch wrote claims: %v", err)
 	}
 }
+
+// compactClaims matches a full-file scan across chunk growth, out-of-order appends, torn and malformed lines.
+func TestCompactClaimsMatchesFullScan(t *testing.T) {
+	const now = int64(1_000_000)
+	line := func(path, agent string, ts int64) string {
+		b, _ := json.Marshal(claim{claimsSchema, worktree.Claim{Path: path, Agent: agent, TS: ts}})
+		return string(b) + "\n"
+	}
+	var sb strings.Builder
+	sb.WriteString("{torn half line\n" + "not json\n")
+	sb.WriteString(line("a.go", "x", now-30)) // recent claim of a.go by x
+	for i := range 4000 {                     // pushes a.go's claim past the first 64 KiB tail
+		sb.WriteString(line("filler.go", "y", now-20+int64(i%5)))
+	}
+	sb.WriteString(line("a.go", "x", now-400)) // older record appended late (concurrent writer)
+	sb.WriteString(line("b.go", "x", now-30))
+	file := filepath.Join(t.TempDir(), "claims.jsonl")
+	if err := os.WriteFile(file, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := []worktree.Claim{
+		{Path: "a.go", Agent: "x", TS: now}, // dup of the recent a.go claim: dropped
+		{Path: "a.go", Agent: "z", TS: now}, // other agent: kept
+		{Path: "b.go", Agent: "x", TS: now}, // dup: dropped
+		{Path: "c.go", Agent: "x", TS: now}, // never claimed: kept
+	}
+	got := compactClaims(file, slices.Clone(in))
+	want := []worktree.Claim{in[1], in[3]}
+	if !slices.Equal(got, want) {
+		t.Fatalf("compactClaims = %+v, want %+v", got, want)
+	}
+}

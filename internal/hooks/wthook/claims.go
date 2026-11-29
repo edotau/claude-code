@@ -233,6 +233,9 @@ func appendClaims(file string, lines []worktree.Claim) {
 // compactTail is the first dedupe read; it grows 4x while the oldest line read is still inside the 60 s window.
 const compactTail = 64 << 10
 
+// compactSlack (seconds) is how far before the window the oldest read line must be before the tail stops growing.
+const compactSlack = 300
+
 func compactClaims(file string, lines []worktree.Claim) []worktree.Claim {
 	if len(lines) == 0 {
 		return lines
@@ -261,11 +264,16 @@ func lastTS(file string, n, window int64) (last map[string]int64, done bool, err
 		return nil, true, err
 	}
 	last = map[string]int64{}
+	first := true
 	for l := range bytes.SplitSeq(raw, []byte("\n")) {
 		var prev claim
-		if json.Unmarshal(l, &prev) == nil && prev.Path != "" {
-			last[prev.Path+"\x00"+prev.Agent] = prev.TS
-			done = done || prev.TS <= window
+		if json.Unmarshal(l, &prev) != nil || prev.Path == "" {
+			continue
+		}
+		key := prev.Path + "\x00" + prev.Agent
+		last[key] = max(last[key], prev.TS) // an out-of-order append never lowers a key's newest ts
+		if first {                          // only the oldest line read decides; the slack covers writers appending a little out of order
+			done, first = prev.TS <= window-compactSlack, false
 		}
 	}
 	return last, done || int64(len(raw)) < n, nil

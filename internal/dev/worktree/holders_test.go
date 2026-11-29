@@ -302,3 +302,34 @@ func TestPathHoldersLiveOrInherited(t *testing.T) {
 		t.Errorf("b.txt holder = %+v %q, want inherited from sess4243", h, h.Note())
 	}
 }
+
+// GoneHolders' fast path agrees with the full decode: live owners give nothing, a dead or torn-newest owner is named.
+func TestGoneHoldersFastPathMatchesFullDecode(t *testing.T) {
+	top := t.TempDir()
+	dir := ClaimsDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(pid int, body string) {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d-sess%d.jsonl", pid, pid)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimLine := func(rel string) string { return fmt.Sprintf("{\"path\":%q,\"ts\":1}\n", filepath.Join(top, rel)) }
+	write(5001, claimLine("live.txt"))
+	if got := GoneHolders(top, func(int) bool { return true }); len(got) != 0 {
+		t.Fatalf("all owners live: GoneHolders = %v, want none", got)
+	}
+	write(5002, claimLine("dead.txt"))
+	write(5003, claimLine("torn.txt")+"{\"path\":") // legacy line, then a torn newest record
+	alive := func(pid int) bool { return pid != 5002 && pid != 5003 }
+	got := GoneHolders(top, alive)
+	for _, rel := range []string{"dead.txt", "torn.txt"} {
+		if h, ok := got[rel]; !ok || h.Live {
+			t.Errorf("%s: holder %+v (present %v), want a gone holder", rel, h, ok)
+		}
+	}
+	if _, ok := got["live.txt"]; ok {
+		t.Errorf("live.txt is held by a live owner, want it absent")
+	}
+}
