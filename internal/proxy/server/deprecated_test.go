@@ -143,7 +143,7 @@ func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (*httptest.Serv
 	return srv, router, log
 }
 
-// A gateway-only 403 marks the model (logged once, persisted), never replays on the AI Gateway; the next call is refused.
+// A gateway-only 403 marks the model (logged once, persisted) with no AI Gateway replay; the next call is refused.
 func TestGatewayOnly403MarksAndRefuses(t *testing.T) {
 	up := newGatewayUp(t)
 	srv, r, log := gatewayRouter(t, up, nil)
