@@ -588,13 +588,21 @@ var handbackSchemas = sync.OnceValue(func() [2]string {
 	if err := json.Unmarshal([]byte(base), &m); err != nil {
 		panic("wire.HandbackSchema: " + err.Error())
 	}
-	m["required"] = append(m["required"].([]any), "changes")
-	w, err := json.Marshal(m)
-	if err != nil {
-		panic("wire.HandbackSchema: " + err.Error())
+	req := slices.DeleteFunc(slices.Clone(m["required"].([]any)), func(k any) bool { return k == "changes" })
+	var out [2]string
+	for i, r := range [][]any{req, append(slices.Clone(req), "changes")} { // only a writing leaf must send changes
+		m["required"] = r
+		b, err := json.Marshal(m)
+		if err != nil {
+			panic("wire.HandbackSchema: " + err.Error())
+		}
+		out[i] = string(b)
 	}
-	return [2]string{base, string(w)}
+	return out
 })
+
+// init makes Decode[Handback] check the read schema: changes is required only of a writing leaf.
+func init() { decodeSchemas.Store(reflect.TypeFor[Handback](), HandbackSchema(false)) }
 
 // HandbackSchema is the worker-return schema; writes also requires the changes key.
 func HandbackSchema(writes bool) string {

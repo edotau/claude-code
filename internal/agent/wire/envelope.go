@@ -138,7 +138,7 @@ type Handback struct {
 	// Tests and Method are empty when the worker did not state them (unmet for a contract).
 	Tests        contract.Tests  `json:"tests,omitempty" jsonschema:"enum=judged|executed|unknown"`
 	Method       contract.Method `json:"method,omitempty" jsonschema:"enum=solo|fleet"`
-	Changes      []Change        `json:"changes,omitempty"` // a writing leaf's edits; HandbackSchema(true) requires the key
+	Changes      []Change        `json:"changes"` // no omitempty: an empty list must survive a re-marshal for HandbackSchema(true)
 	SubtreeIndex                 // subtree_index: the paths the leaf read or owns, bottom-up
 }
 
@@ -151,7 +151,7 @@ type Change struct {
 }
 
 func (c Change) String() string {
-	return fmt.Sprintf("%s:%d — %s — %s", c.File, c.Line, oneLine(c.What), oneLine(c.Assumption))
+	return fmt.Sprintf("%s:%d — %s — %s", oneLine(c.File), c.Line, oneLine(c.What), oneLine(c.Assumption))
 }
 
 // oneLine collapses whitespace so a newline never forges a line.
@@ -169,11 +169,12 @@ func (h Handback) Redact(mask func(string) string) Handback {
 	h.Summary, h.Unfixed = mask(h.Summary), each(h.Unfixed)
 	h.Changes = slices.Clone(h.Changes)
 	for i := range h.Changes {
-		h.Changes[i].What, h.Changes[i].Assumption = mask(h.Changes[i].What), mask(h.Changes[i].Assumption)
+		c := &h.Changes[i]
+		c.File, c.What, c.Assumption = mask(c.File), mask(c.What), mask(c.Assumption)
 	}
 	idx := slices.Clone(h.SubtreeIndex.SubtreeIndex)
 	for i, e := range idx {
-		e.Summary, e.Interface = mask(e.Summary), each(e.Interface)
+		e.Path, e.Summary, e.Interface, e.KeyFiles = mask(e.Path), mask(e.Summary), each(e.Interface), each(e.KeyFiles)
 		e.Invariants, e.SideEffects = each(e.Invariants), each(e.SideEffects)
 		idx[i] = e
 	}
@@ -206,7 +207,7 @@ func (h Handback) Footer() string {
 		b.WriteString("\n- " + c.String())
 	}
 	for _, e := range h.SubtreeIndex.SubtreeIndex {
-		b.WriteString("\n- " + e.Path + " — " + oneLine(e.Summary))
+		b.WriteString("\n- " + oneLine(e.Path) + " — " + oneLine(e.Summary))
 	}
 	b.WriteString("\nUNFIXED: " + unfixed)
 	return b.String()
