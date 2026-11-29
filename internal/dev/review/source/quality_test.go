@@ -336,6 +336,21 @@ func TestFindClassesPythonStopsAtModuleDefinition(t *testing.T) {
 	}
 }
 
+func TestFindClassesJSHeaderBracesAndNeighbours(t *testing.T) {
+	members := strings.Repeat("  m() {}\n", 21)
+	for _, header := range []string{"class C<T extends { x: string }>", "class C extends mixin({})"} {
+		got := findClasses(header+" {\n"+members+"}\n", "typescript")
+		if len(got) != 1 || got[0].Methods != 21 || got[0].Lines != 23 {
+			t.Fatalf("%s: classes = %+v, want one class with 21 methods, 23 lines", header, got)
+		}
+	}
+	src := "class A {\n  a() {}\n}\nfunction f() { return 1; }\nclass B {\n  b() {}\n  c() {}\n}\nfunction g() {}\n"
+	got := findClasses(src, "javascript")
+	if len(got) != 2 || got[0].Methods != 1 || got[1].Methods != 2 {
+		t.Fatalf("classes = %+v, want A with 1 and B with 2 methods", got)
+	}
+}
+
 func TestWalkSourceFilesTracksTraversalFailures(t *testing.T) {
 	dir := t.TempDir()
 	hosttest.WriteRel(t, dir, "not-directory", "contents")

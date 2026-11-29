@@ -98,11 +98,32 @@ func jsScan(content, language string) string {
 
 // jsClassBody is the braced class body after the name in literal-blanked code, or "" when it has none.
 func jsClassBody(code string, nameEnd int) string {
-	open := strings.IndexByte(code[nameEnd:], '{')
-	if open < 0 {
-		return ""
+	depth := 0 // nesting of <>, () and {} inside the header (generics, constraints, extends calls)
+	for i := nameEnd; i < len(code); i++ {
+		if depth == 0 && code[i] == '{' {
+			return jsFunctionBody(code, i)
+		}
+		if depth == 0 && code[i] == ';' {
+			return ""
+		}
+		depth = max(0, depth+jsHeaderDelta(code, i))
 	}
-	return jsFunctionBody(code, nameEnd+open)
+	return ""
+}
+
+// jsHeaderDelta is the nesting change of the header byte at i; the > of => closes nothing.
+func jsHeaderDelta(code string, i int) int {
+	switch code[i] {
+	case '{', '<', '(':
+		return 1
+	case '}', ')':
+		return -1
+	case '>':
+		if code[i-1] != '=' {
+			return -1
+		}
+	}
+	return 0
 }
 
 var jsMemberPattern = sync.OnceValue(func() *regexp.Regexp {
