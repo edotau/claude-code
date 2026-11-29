@@ -88,7 +88,6 @@ func buildCommands() []command {
 		{name: "tailscale", group: groupAuth, summary: "tailnet: status, connect, token, exit node, subnet", run: tailscale.Cmd, spec: func() *helptext.Node { return &helptext.Node{Flags: tailscale.Flags()} }},
 		{name: "gateway", group: groupAuth, summary: "which agent + model a task routes to; the loopback proxy", run: cmdGateway, spec: gatewaySpec},
 		// SESSION
-		{name: "switch", group: groupSession, hidden: true, summary: "set the session profile on every agent that serves it", run: cmdSwitch, spec: switchSpec},
 		{name: "clean", group: groupSession, summary: "sweep accumulated state; --dry-run previews", run: func(args []string) int { return setup.Clean(args, os.Stdout, os.Stderr) }, spec: setup.CleanSpec},
 		{name: "worktree", group: groupSession, summary: "manage worktrees in ~/worktrees/<repo>", run: cmdWorktree, spec: worktreeSpec},
 		{name: "index", group: groupSession, summary: "rules, skills and verbs: what to read for an area", run: cmdInstructionIndex, spec: instructionIndexSpec},

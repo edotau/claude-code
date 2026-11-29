@@ -72,7 +72,7 @@ func TestCompletionTopLevel(t *testing.T) {
 		}
 	}
 	for _, hidden := range []string{"models", "agents", "review",
-		"completion", "__complete", "hook", "statusline", "version", "switch", "resolve", "claude"} {
+		"completion", "__complete", "hook", "statusline", "version", "resolve", "claude"} {
 		if slices.Contains(got, hidden) {
 			t.Errorf("top-level candidates must not offer hidden %q: %v", hidden, got)
 		}
@@ -95,7 +95,6 @@ func TestCompletionExact(t *testing.T) {
 		{"theme flags", []string{"configure", "theme", "--"}, []string{"--palettes", "--reset"}},
 		{"doctor flags", []string{"doctor", "--"}, []string{"--agent", "--audit", "--days", "--fix", "--format", "--git", "--hooks", "--list", "--mcp",
 			"--probe", "--prompts", "--proxy", "--range", "--refresh", "--scan", "--secrets", "--since"}},
-		{"switch values", []string{"switch", ""}, providers.ProfileNames()},
 		{"ask --agent values", []string{"agents", "ask", "--agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}},
 		{"ask --model has no domain", []string{"agents", "ask", "--model", ""}, nil},
 		{"bare flag keeps prefix match", []string{"agents", "ask", "--agent"}, []string{"--agent", "--agents"}},
@@ -408,7 +407,6 @@ func TestGoldenProbesNowNonEmpty(t *testing.T) {
 		name  string
 		words []string
 	}{
-		{"switch openrouter", []string{"switch", "openrouter", ""}},
 		{"agents sync --agent", []string{"agents", "sync", "--agent", ""}},
 		{"ask --agent codex", []string{"agents", "ask", "--agent", "codex", ""}},
 		{"vault set", []string{"vault", "set", ""}},
@@ -623,11 +621,11 @@ func TestMenuRowsFit(t *testing.T) {
 	}
 }
 
-// Retired verbs (use was switch's old name) stay unknown: no dispatch, menu row or completion.
+// Retired verbs stay unknown: no dispatch, menu row or completion.
 func TestOldVerbsAreUnknownCommands(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	for _, old := range []string{"web", "mcp", "generate", "vscode", "settings", "statusline", "route",
-		"router", "secrets", "providers", "token", "config", "use"} {
+		"router", "secrets", "providers", "token", "config", "use", "switch"} {
 		if lookup(old) != nil {
 			t.Errorf("lookup(%q) still resolves", old)
 		}
@@ -635,9 +633,6 @@ func TestOldVerbsAreUnknownCommands(t *testing.T) {
 		if code != 2 || !strings.Contains(stderr, fmt.Sprintf("unknown command %q", old)) {
 			t.Errorf("%s: exit %d, stderr %q, want exit 2 unknown command", old, code, stderr)
 		}
-	}
-	if lookup("switch") == nil {
-		t.Error("switch (use's replacement) does not resolve")
 	}
 	for prefix, retired := range map[string]string{"us": "use", "tok": "token"} {
 		if got := candidates(prefix); slices.Contains(got, retired) {

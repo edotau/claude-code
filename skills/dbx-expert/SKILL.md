@@ -46,7 +46,7 @@ First match wins; the full ladder is in `rules/harness/providers.md` (Routing pr
 2. `--provider databricks --profile <p>`: the pool rotates over the workspaces (vault order dev, prod, qa).
    `--model auto`
    rotates models only, on the workspace the route names.
-3. The session profile, then the agent's pin (`claude-code switch <profile>` sets the session one).
+3. The session profile, then the agent's pin (`claude-code --profile <profile>` sets the session one).
 
 Print the decision without running anything: `claude-code gateway resolve <agent> --model <m> [--profile <p>]`.
 A model the fresh listing lacks prints `served: no` with the served alternatives.

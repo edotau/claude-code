@@ -39,6 +39,8 @@ const defaultAnthropicBase = "https://api.anthropic.com"
 
 const oauthKey = "CLAUDE_CODE_OAUTH_TOKEN"
 
+const helperTTLEnv = "CLAUDE_CODE_API_KEY_HELPER_TTL_MS"
+
 // dropLaunchOwned is launch.env minus the names the launch wipes and resolves itself, so it never redirects the route.
 func dropLaunchOwned(env []string) []string {
 	return slices.DeleteFunc(env, func(kv string) bool {
@@ -132,6 +134,7 @@ func injectVaultKey(ctx context.Context, plan *agent.Plan) {
 func newClaudePlan(bin string, o agent.LaunchOptions, sel providers.Selection, passthrough bool) (agent.Plan, error) {
 	p := sel.Provider
 	plan := agent.Plan{Binary: bin, Set: map[string]string{}, Unset: append([]string(nil), providers.WipeKeys...)}
+	plan.Unset = append(plan.Unset, helperTTLEnv, ProxyKeyEnv) // another launch's helper wiring never rides into this one
 	if !passthrough {
 		plan.Unset = append(plan.Unset, oauthKey)
 	}
@@ -245,20 +248,19 @@ func keepShellKeys(ctx context.Context, plan *agent.Plan, keys []string, inherit
 	}
 }
 
-// sessionProxyBase reports raw is the proxy base this harness session was launched on (/p/<CLAUDE_PROFILE>).
-func sessionProxyBase(ctx context.Context, raw string) bool {
+// sessionProxyBase reports raw is a /p/<profile> base on the live harness proxy: a launch set it, never the user.
+func sessionProxyBase(raw string) bool {
 	u, err := url.Parse(raw)
-	sp := providers.SessionProfileContext(ctx)
-	if err != nil || sp == "" || strings.TrimRight(u.Path, "/") != "/p/"+sp {
+	if err != nil {
 		return false
 	}
-	st, err := readProxyState() // a /p/<profile> base on another port is the user's own override, not this session's
+	st, err := readProxyState() // a /p/<profile> base on another port is the user's own override, not a launch's
 	return err == nil && st.Port != 0 && u.Port() == strconv.Itoa(st.Port)
 }
 
 // inheritedBase: the shell base is this session's (proxy, /p/<profile>, direct route); a hop drops it, keeps its login.
 func inheritedBase(ctx context.Context, base, own string) bool {
-	if isProxySessionBase(base) && (isProxySessionBase(own) && sameHostPort(base, own) || sessionProxyBase(ctx, base) || scopedProxyBase(base)) {
+	if isProxySessionBase(base) && (isProxySessionBase(own) && sameHostPort(base, own) || sessionProxyBase(base) || scopedProxyBase(base)) {
 		return true
 	}
 	return sessionRouteBase(ctx, base)
@@ -372,7 +374,7 @@ func putLaunchDoc(plan *agent.Plan, path string, doc map[string]any) error {
 
 // dropKeyHelper removes the apiKeyHelper and its TTL var; the rest of the --settings layer stays.
 func dropKeyHelper(plan *agent.Plan) {
-	delete(plan.Set, "CLAUDE_CODE_API_KEY_HELPER_TTL_MS")
+	delete(plan.Set, helperTTLEnv)
 	doc, path, err := launchDoc(*plan)
 	if doc == nil {
 		return
@@ -664,7 +666,7 @@ func configureClaudeProxy(ctx context.Context, sel providers.Selection, p *provi
 func refuseCLIAliases(sel providers.Selection, passthrough bool) error {
 	for _, t := range sel.Aliases {
 		if t.Provider.Auth.Method() == providers.AuthCLI && !passthrough {
-			return fmt.Errorf("model on %s: its cli login needs a cli-login session profile — claude-code switch %s, or pick a key profile", t.Provider.Name, t.Provider.Name)
+			return fmt.Errorf("model on %s: its cli login needs a cli-login session profile — claude-code --profile %s, or pick a key profile", t.Provider.Name, t.Provider.Name)
 		}
 	}
 	return nil
@@ -725,11 +727,11 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 	if passthrough { // no apiKeyHelper: Claude Code disables subscription OAuth whenever one is set
 		passthroughOAuth(ctx, plan, args)
 	} else {
-		plan.Set["CLAUDE_CODE_API_KEY_HELPER_TTL_MS"] = "300000"
+		plan.Set[helperTTLEnv] = "300000"
 		doc["apiKeyHelper"] = helper
 	}
 	doc["modelPicker"] = modelPicker(sel)
-	if ms := launchModelSettings(sel, p); len(ms) > 0 {
+	if ms := launchModelSettings(sel); len(ms) > 0 {
 		doc["modelSettings"] = ms
 	}
 	plan.Argv = []string{"--settings", path}
@@ -737,7 +739,7 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 }
 
 // launchModelSettings keys models.ModelSettings by the exact Claude ids sent; Claude Code's match skips Databricks ids.
-func launchModelSettings(sel providers.Selection, p *providers.Provider) map[string]models.ModelSetting {
+func launchModelSettings(sel providers.Selection) map[string]models.ModelSetting {
 	out := map[string]models.ModelSetting{}
 	for _, ms := range models.ModelSettings {
 		for _, alias := range ms.Models {
@@ -843,7 +845,7 @@ func Launch(alias string, args []string) int {
 	}
 	opts.Alias = alias
 	plan, err := sessionPlan(as, &opts, rest)
-	return agent.RunPlan("claude", plan, opts, err)
+	return runClaude(plan, opts, err)
 }
 
 // bareHelp is a lone help flag; `claude mcp --help` still goes to claude so the subcommand's help is kept.
@@ -881,7 +883,7 @@ func LaunchAnthropic(args []string, vaultSet func(name string) int) int {
 		}
 	}
 	plan, err := anthropicPlan(context.Background(), o, rest, secret)
-	return agent.RunPlan("claude", plan, o.LaunchOptions, err)
+	return runClaude(plan, o.LaunchOptions, err)
 }
 
 // codemodeSettings is the --settings arg that turns the row's vendor code mode on; the var rides settings env only.

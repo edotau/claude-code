@@ -8,25 +8,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
-	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // fakeModelsServer serves the OpenAI-shaped {"data":[{"id":...}]} catalog listLive's non-copilot dispatch GETs.
@@ -260,298 +256,6 @@ func TestListLiveNonDatabricksHasNoTaskReady(t *testing.T) {
 	_, js, _ := hosttest.CaptureOutput(t, func() int { return listLive(fakeProvider(srv.URL), helptext.JSON) })
 	if strings.Contains(js, `"task"`) || strings.Contains(js, `"ready"`) {
 		t.Errorf("json = %s, want no task/ready keys", js)
-	}
-}
-
-// qaProfile seeds a hermetic vault with a Databricks row "qa" at host, served-aware routing set to on.
-func qaProfile(t *testing.T, host string, on bool) {
-	t.Helper()
-	cliScratch(t)
-	vaulttest.Use(t)
-	row := `{"routing":{"servedAware":%t},"providers":{"databricks":{"qa":{"preset":"databricks","host":%q,` +
-		`"auth":{"type":"pat"}}}}}`
-	vaulttest.Put(t, vault.Overlay, "providers", fmt.Sprintf(row, on, host))
-	vaulttest.Secret(t, "DATABRICKS_QA_PAT", "qZkiibmfkedl")
-}
-
-// statusServer answers every request with code and counts them.
-func statusServer(t *testing.T, code int) (*httptest.Server, *int) {
-	t.Helper()
-	n := new(int)
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		*n++
-		w.WriteHeader(code)
-	}))
-	useTLSTransport(t, srv)
-	return srv, n
-}
-
-// switch onto a Databricks profile with no cache lists the workspace once and caches it.
-func TestSwitchWarmsMissingServedCache(t *testing.T) {
-	srv, got := dbxCLIServer(t)
-	qaProfile(t, srv.URL, true)
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa"}) })
-	if code != 0 || !strings.Contains(stdout, "profile pinned: qa") {
-		t.Fatalf("exit %d, stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if len(*got) == 0 {
-		t.Fatal("switch made no listing request")
-	}
-	if s, ok := served.Load("qa"); !ok || len(s.Models) != 3 {
-		t.Fatalf("cache after switch = %+v ok=%v, want the 3 listed endpoints", s, ok)
-	}
-}
-
-// a listing failure prints the warning and still exits 0 with the pin written.
-func TestSwitchRefreshFailurePrintsAndExitsZero(t *testing.T) {
-	origSleep := textutil.RetrySleep
-	textutil.RetrySleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
-	t.Cleanup(func() { textutil.RetrySleep = origSleep })
-	srv, n := statusServer(t, http.StatusInternalServerError)
-	qaProfile(t, srv.URL, true)
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa"}) })
-	if code != 0 || !strings.Contains(stdout, "profile pinned: qa") || !strings.Contains(stdout, "listing refresh failed") {
-		t.Fatalf("exit %d, stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if *n == 0 {
-		t.Error("the refresh never reached the server")
-	}
-}
-
-// --dry-run previews the pin and touches neither the vault nor the network.
-func TestSwitchDryRunMakesNoRequests(t *testing.T) {
-	srv, got := dbxCLIServer(t)
-	qaProfile(t, srv.URL, true)
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa", "--dry-run"}) }); code != 0 {
-		t.Fatalf("exit %d, stderr=%q", code, stderr)
-	}
-	if len(*got) != 0 {
-		t.Fatalf("dry-run made requests: %v", *got)
-	}
-	if _, ok := served.Load("qa"); ok {
-		t.Error("dry-run wrote a cache")
-	}
-}
-
-// --dry-run without a profile exits 2 (a script must not see success); bare switch still prints usage and exits 0.
-func TestSwitchDryRunNeedsProfile(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want int
-	}{{[]string{"--dry-run"}, 2}, {nil, 0}} {
-		if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdSwitch(tc.args) }); code != tc.want {
-			t.Errorf("switch %v exit %d, want %d", tc.args, code, tc.want)
-		}
-	}
-}
-
-// switch off (the default): the pin lands and no request is made.
-func TestSwitchWithSwitchOffMakesNoRequests(t *testing.T) {
-	srv, got := dbxCLIServer(t)
-	qaProfile(t, srv.URL, false)
-	if code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa"}) }); code != 0 || !strings.Contains(out, "pinned") {
-		t.Fatalf("exit %d out=%q", code, out)
-	}
-	if len(*got) != 0 {
-		t.Fatalf("switch off still made requests: %v", *got)
-	}
-}
-
-// devQAProfiles is qaProfile plus a second databricks row, "dev", for a fixed-pin move.
-func devQAProfiles(t *testing.T, host string) {
-	t.Helper()
-	qaProfile(t, host, false)
-	row := `{"providers":{"databricks":{"qa":{"preset":"databricks","host":%q,"auth":{"type":"pat"}},` +
-		`"dev":{"preset":"databricks","host":%q,"auth":{"type":"pat"}}}}}`
-	vaulttest.Put(t, vault.Overlay, "providers", fmt.Sprintf(row, host, host))
-}
-
-// Each retention branch checks the complete persisted record, not just its printed label.
-func TestSwitchRetentionMatrix(t *testing.T) {
-	for _, tc := range []switchMatrixCase{{"pool", "codex", "databricks", route.Route{Provider: "databricks", Profile: "auto"}, false},
-		{"fixed implicit", "codex", "dev", route.Route{Profile: "dev"}, true},
-		{"fixed explicit", "codex", "dev", route.Route{Provider: "databricks", Profile: "dev"}, true},
-		{"own login on another provider", "codex", "chatgpt", route.Route{Provider: "openai", Profile: "chatgpt"}, false},
-		{"account", "copilot", "work", route.Route{Provider: "github", Account: "work"}, false},
-		{"other provider", "codex", "anthropic", route.Route{Provider: "anthropic", Profile: "anthropic"}, false},
-		{"off", "codex", "off", route.Route{}, false},
-		{"unknown", "codex", "ghost", route.Route{Profile: "ghost"}, false},
-		{"unresolved auto", "codex", "auto", route.Route{Profile: "auto"}, false},
-		{"unservable fixed", "gemini", "dev", route.Route{Provider: "databricks", Profile: "dev"}, false},
-		{"already on target", "codex", "qa", route.Route{Provider: "databricks", Profile: "qa"}, false},
-		{"already on target implicit", "claude", "qa", route.Route{Profile: "qa"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assertSwitchMatrixCase(t, tc)
-		})
-	}
-}
-
-type switchMatrixCase struct {
-	name, agent, label string
-	rt                 route.Route
-	move               bool
-}
-
-func assertSwitchMatrixCase(t *testing.T, tc switchMatrixCase) {
-	t.Helper()
-	srv, _ := dbxCLIServer(t)
-	devQAProfiles(t, srv.URL)
-	before := switchRecordFixture(tc.rt)
-	if err := vault.SetAgentRecord(tc.agent, before); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := vault.AgentRecords(agent.RosterNames())
-	code, out, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa", "--dry-run"}) })
-	if code != 0 {
-		t.Fatalf("preview exit %d: %s", code, stderr)
-	}
-	assertSwitchMatrixPreview(t, tc, out)
-	if got := vault.AgentRecords(agent.RosterNames()); !reflect.DeepEqual(got, snapshot) {
-		t.Fatalf("preview wrote records: %+v", got)
-	}
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa"}) }); code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	want := before
-	if tc.move {
-		want.Route = route.Route{Provider: "databricks", Profile: "qa"}
-	}
-	snapshot[tc.agent] = want
-	if tc.agent != "claude" {
-		snapshot["claude"] = vault.AgentRecord{Route: route.Route{Provider: "databricks", Profile: "qa"}}
-	}
-	if got := vault.AgentRecords(agent.RosterNames()); !reflect.DeepEqual(got, snapshot) {
-		t.Fatalf("records = %+v, want %+v", got, snapshot)
-	}
-}
-
-func assertSwitchMatrixPreview(t *testing.T, tc switchMatrixCase, out string) {
-	t.Helper()
-	if tc.move {
-		if !strings.Contains(out, tc.agent+".route.profile: dev → qa") {
-			t.Fatalf("preview = %q", out)
-		}
-	} else if !strings.Contains(out, tc.agent+": "+tc.label+" (kept)") {
-		t.Fatalf("preview = %q", out)
-	}
-	if !tc.move && strings.Contains(out, tc.agent+".route.") {
-		t.Fatalf("kept agent has diff: %q", out)
-	}
-}
-
-func switchRecordFixture(rt route.Route) vault.AgentRecord {
-	return vault.AgentRecord{Route: rt, Model: "pinned", Effort: "high", Context: "large",
-		Aliases: map[string]string{"opus": "custom"}, Extras: map[string]string{"custom": "keep"},
-		FallbackRoute: route.Route{Provider: "databricks", Profile: "dev"},
-		Launch:        &vault.AgentLaunch{Env: []string{"EXAMPLE=kept"}, Args: []string{"--verbose"}}}
-}
-
-// Qualified and bare labels must produce the same canonical route in both preview and write paths.
-func TestSwitchQualifiedProfileCanonicalRoundTrip(t *testing.T) {
-	for _, spelling := range []string{"ultra", "anthropic·ultra"} {
-		t.Run(spelling, func(t *testing.T) {
-			cliScratch(t)
-			vaulttest.Use(t)
-			vaulttest.Put(t, vault.Overlay, "providers", `{"routing":{"servedAware":false},"providers":{"databricks":{"prod":{"preset":"databricks","host":"https://adb-1.azuredatabricks.net","auth":{"type":"pat"}}},"anthropic":{"ultra":{"protocol":"anthropic","base_url":"https://api.anthropic.com","auth":{"type":"cli","login":"claude"}}}}}`)
-			before := switchRecordFixture(route.Route{Provider: "databricks", Profile: "prod"})
-			own := switchRecordFixture(route.Route{Provider: "openai", Profile: "chatgpt"})
-			for name, rec := range map[string]vault.AgentRecord{"claude": before, "codex": own} {
-				if err := vault.SetAgentRecord(name, rec); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, step := range []struct{ input, provider, profile string }{
-				{spelling, "anthropic", "ultra"}, {"databricks·prod", "databricks", "prod"}, {spelling, "anthropic", "ultra"},
-			} {
-				before = assertSwitchRoundTripStep(t, step.input, route.Route{Provider: step.provider, Profile: step.profile}, before)
-				if got := vault.GetAgentRecord("codex"); !reflect.DeepEqual(got, own) {
-					t.Fatalf("own login changed: %+v", got)
-				}
-			}
-		})
-	}
-}
-
-func assertSwitchRoundTripStep(t *testing.T, target string, rt route.Route, before vault.AgentRecord) vault.AgentRecord {
-	t.Helper()
-	code, out, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{target, "--dry-run"}) })
-	if code != 0 {
-		t.Fatalf("preview exit %d: %s", code, stderr)
-	}
-	for _, want := range []string{"claude.route.profile:", "→ " + rt.Profile, "codex: chatgpt (kept)"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("preview %s: missing %q in %q", target, want, out)
-		}
-	}
-	if got := vault.GetAgentRecord("claude"); !reflect.DeepEqual(got, before) {
-		t.Fatalf("preview wrote: %+v", got)
-	}
-	if code, out, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{target}) }); code != 0 || !strings.Contains(out, "profile pinned: "+rt.Profile) {
-		t.Fatalf("switch: %d %q %q", code, out, stderr)
-	}
-	before.Route = rt
-	if got := vault.GetAgentRecord("claude"); !reflect.DeepEqual(got, before) {
-		t.Fatalf("written = %+v, want %+v", got, before)
-	}
-	return before
-}
-
-func assertSwitchDryRunWritesNothing(t *testing.T) {
-	t.Helper()
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa", "--dry-run"}) }); code != 0 {
-		t.Fatalf("dry-run exit %d stderr=%q", code, stderr)
-	}
-	if recs := vault.AgentRecords(agent.RosterNames()); recs["codex"].EffectiveRoute().Profile != "dev" || recs["claude"].EffectiveRoute().Profile == "qa" {
-		t.Fatalf("dry-run wrote records: %+v", recs)
-	}
-}
-
-// switch skips an agent that cannot serve the profile; --dry-run writes no record.
-func TestSwitchSkipsUnservable(t *testing.T) {
-	srv, _ := dbxCLIServer(t)
-	devQAProfiles(t, srv.URL)
-	t.Chdir(t.TempDir())
-	for name, p := range map[string]string{"codex": "dev", "gemini": "antigravity"} {
-		if err := vault.SetAgentRecord(name, vault.AgentRecord{Route: route.Route{Profile: p}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertSwitchDryRunWritesNothing(t)
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"qa"}) }); code != 0 {
-		t.Fatalf("exit %d stderr=%q", code, stderr)
-	}
-	recs := vault.AgentRecords(agent.RosterNames())
-	if recs["codex"].EffectiveRoute().Profile != "qa" || recs["gemini"].EffectiveRoute().Profile != "antigravity" {
-		t.Errorf("codex=%q gemini=%q, want qa and gemini untouched", recs["codex"].EffectiveRoute().Profile, recs["gemini"].EffectiveRoute().Profile)
-	}
-}
-
-// switch databricks names the profiles to run instead of the bare unknown-profile error.
-func TestSwitchPoolNameHint(t *testing.T) {
-	srv, _ := dbxCLIServer(t)
-	qaProfile(t, srv.URL, false)
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"databricks"}) })
-	if code == 0 || !strings.Contains(stderr, "pool-pinned agents already rotate") || !strings.Contains(stderr, "qa") {
-		t.Fatalf("exit %d stderr=%q", code, stderr)
-	}
-}
-
-func TestAgentRecordCommandsRejectUnreadableRecords(t *testing.T) {
-	for _, args := range [][]string{{"openai", "--dry-run"}, {"openai"}} {
-		t.Run(strings.Join(args, "/"), func(t *testing.T) {
-			cliScratch(t)
-			vaulttest.Use(t)
-			vaulttest.Put(t, vault.Overlay, vault.AgentRecordsKey, "{")
-			code, out, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch(args) })
-			context := "switch profile: "
-			if len(args) > 1 {
-				context = "switch preview: "
-			}
-			if code != 1 || out != "" || !strings.Contains(stderr, context+"vault: agent-records is corrupt") {
-				t.Fatalf("switch: exit=%d stdout=%q stderr=%q", code, out, stderr)
-			}
-		})
 	}
 }
 
@@ -1077,25 +781,6 @@ func TestResolveProxyRefusesForeignBase(t *testing.T) {
 		code, out, stderr := hosttest.CaptureOutput(t, func() int { return cmdResolve([]string{"--secret", "--proxy"}) })
 		if code != want || (want == 1 && (out != "" || strings.Contains(stderr, "cct_GUARD_TEST") || !strings.Contains(stderr, "api.anthropic.com"))) {
 			t.Errorf("base %s: exit %d stdout %q stderr %q; want exit %d", base, code, out, stderr, want)
-		}
-	}
-}
-
-func TestSwitchRejectsMismatchedQualifier(t *testing.T) {
-	cliScratch(t)
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"anthropic":{"ultra":{"protocol":"anthropic","base_url":"https://api.anthropic.com","auth":{"type":"cli","login":"claude"}}}}}`)
-	if code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch([]string{"anthropic·ultra", "--dry-run"}) }); code != 0 {
-		t.Fatalf("positive control exit %d: %s", code, stderr)
-	}
-	before := vault.AgentRecords(agent.RosterNames())
-	for _, args := range [][]string{{"openai·ultra", "--dry-run"}, {"openai·ultra"}} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdSwitch(args) })
-		if code == 0 || !strings.Contains(stderr, "unknown profile") {
-			t.Fatalf("exit %d stderr=%q", code, stderr)
-		}
-		if got := vault.AgentRecords(agent.RosterNames()); !reflect.DeepEqual(got, before) {
-			t.Fatalf("rejected target wrote %+v", got)
 		}
 	}
 }

@@ -197,9 +197,6 @@ func AuditRecords(before, after map[string]vault.AgentRecord) {
 	}
 }
 
-// AuditSwitch records a session-profile switch.
-func AuditSwitch(profile string) { audit.Log(audit.ProviderSwitch, profile, pinCaller()) }
-
 // AuditModelPin records a claude model pin for alias ("" = every alias); an empty spec is an unpin.
 func AuditModelPin(alias, spec string) {
 	key := "claude.model"
@@ -268,7 +265,7 @@ func RenderPins() ([]byte, error) {
 	}
 	keys := slices.Sorted(maps.Keys(pins))
 	var b strings.Builder
-	b.WriteString("# Managed by `claude-code switch` / `claude-code models --pin`.\n")
+	b.WriteString("# Managed by `claude-code models --pin`.\n")
 	for _, k := range keys {
 		b.WriteString(k)
 		b.WriteString("=")

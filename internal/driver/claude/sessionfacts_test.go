@@ -20,7 +20,7 @@ const twoProfiles = `{"fallback": [], "providers": {"anthropic": {"gw": {"protoc
 	"openai": {"ollama": {"protocol": "openai", "base_url": "http://127.0.0.1:1/v1", "auth": {"type": "none"},
 	"models": {"opus": "qwen3-coder", "sonnet": "qwen3-coder", "haiku": "qwen3-coder"}}}}}`
 
-// A session launched on ollama resumes on ollama after `switch gw`; a typed --profile on the resume line wins.
+// A session launched on ollama resumes on ollama after a changed stored profile; a typed --profile wins.
 func TestResumeKeepsLaunchProfile(t *testing.T) {
 	hermetic(t, twoProfiles)
 	t.Setenv("TEST_GW_KEY", "secret-value")
@@ -32,7 +32,7 @@ func TestResumeKeepsLaunchProfile(t *testing.T) {
 	if id == "" {
 		t.Fatalf("fresh launch argv = %v, want --session-id <uuid>", fresh.Argv)
 	}
-	vaulttest.SetRecord(t, "claude", "profile", "gw") // switch gw, in another terminal
+	vaulttest.SetRecord(t, "claude", "profile", "gw") // a changed stored profile, in another terminal
 
 	for _, tc := range []struct {
 		args []string
@@ -40,8 +40,8 @@ func TestResumeKeepsLaunchProfile(t *testing.T) {
 	}{
 		{[]string{"--resume", id}, "ollama"},
 		{[]string{"--resume", id, "--profile", "gw", "--model", "claude-opus-4-6"}, "gw"},
-		{[]string{"--resume", unknownID, "-r" + id}, "ollama"}, // the last selector is the one claude opens
-		{[]string{"--resume", unknownID}, "gw"},                // an id with no record: today's stored profile
+		{[]string{"--resume", unknownID, "-r" + id}, "gw"}, // the last selector is the one claude opens; the typed move stuck
+		{[]string{"--resume", unknownID}, "gw"},            // an id with no record: today's stored profile
 	} {
 		_, plan, err := planLaunch("/opt/claude", tc.args)
 		if err != nil {
@@ -119,7 +119,7 @@ func TestResumeKeepsDefaultAlias(t *testing.T) {
 	}
 }
 
-// A fresh launch saves its launch overlay (provider, profile, model); resume derives from it after vault switch.
+// A fresh launch saves its launch overlay (provider, profile, model); resume derives from it after a changed profile.
 func TestSessionOverlayResume(t *testing.T) {
 	hermetic(t, twoProfiles)
 	t.Setenv("TEST_GW_KEY", "secret-value")

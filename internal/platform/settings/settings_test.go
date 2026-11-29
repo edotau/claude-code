@@ -390,3 +390,21 @@ func TestNormalize(t *testing.T) {
 		})
 	}
 }
+
+// dropKeyLine cuts only the top-level key's line at any indent; the last entry's comma moves, a multi-line value stays.
+func TestDropKeyLine(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"middle", "{\n  \"a\": [1,\n    2],\n  \"model\": \"x\",\n  \"b\": true\n}\n", "{\n  \"a\": [1,\n    2],\n  \"b\": true\n}\n"},
+		{"last", "{\n  \"a\": 1,\n  \"model\": \"x\"\n}\n", "{\n  \"a\": 1\n}\n"},
+		{"tab indent, space before colon", "{\n\t\"model\" : \"x\",\n\t\"b\": 1\n}\n", "{\n\t\"b\": 1\n}\n"},
+		{"nested first", "{\n  \"a\": {\n    \"model\": \"y\"\n  },\n  \"model\": \"x\"\n}\n", "{\n  \"a\": {\n    \"model\": \"y\"\n  }\n}\n"},
+		{"absent", "{\n  \"a\": 1\n}\n", ""},
+		{"nested only", "{\n  \"a\": {\n    \"model\": \"x\"\n  }\n}\n", ""},
+		{"multi-line value", "{\n  \"a\": 1,\n  \"model\": {\n    \"x\": 1\n  }\n}\n", ""},
+	} {
+		out, ok := dropKeyLine([]byte(tc.in), "model")
+		if ok != (tc.want != "") || ok && string(out) != tc.want {
+			t.Errorf("%s: dropKeyLine = %q, %v; want %q", tc.name, out, ok, tc.want)
+		}
+	}
+}

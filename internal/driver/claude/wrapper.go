@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -56,7 +57,17 @@ func LaunchWrapped(args []string) int {
 		}
 	}
 	plan.Set[launcherEnv] = strconv.Itoa(os.Getpid())
-	return agent.RunPlan("claude", plan, opts, nil)
+	return runClaude(plan, opts, nil)
+}
+
+// runClaude runs a planned launch, first dropping the "model" /model saved in user settings: the launch sets the model.
+func runClaude(plan agent.Plan, opts agent.LaunchOptions, err error) int {
+	if err == nil && !opts.PrintEnv {
+		if _, derr := settings.DropKeyFile(settings.SettingsFile(), "model"); derr != nil && !os.IsNotExist(derr) {
+			fmt.Fprintf(os.Stderr, "claude: settings.json model not removed: %v\n", derr)
+		}
+	}
+	return agent.RunPlan("claude", plan, opts, err)
 }
 
 // launchUsage is a refused launch input: a *agent.UsageError or a <profile>:<model> refusal.

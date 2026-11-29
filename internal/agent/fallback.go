@@ -438,7 +438,7 @@ func everyHopFailed(reasons []string, last error) error {
 func switchHint(reasons []string) string {
 	for _, r := range reasons {
 		if strings.HasPrefix(r, "claude") && strings.Contains(strings.ToLower(r), "exhausted") {
-			return "\nrun claude-code switch <profile> to move Claude Code to another profile"
+			return "\nrun claude-code --profile <profile> to launch Claude Code on another profile"
 		}
 	}
 	return ""

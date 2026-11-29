@@ -132,5 +132,5 @@ func FableHint(model string) string {
 	if !strings.EqualFold(model, models.Fable) && (!claude || fam != models.Fable) {
 		return ""
 	}
-	return "Fable is served only on anthropic; run `claude-code switch ultra` (or `claude-code --profile ultra` for one launch)"
+	return "Fable is served only on anthropic; launch with `claude-code --profile ultra`"
 }

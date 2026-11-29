@@ -108,6 +108,63 @@ func FormatFile(file string) (backup string, err error) {
 	return backup, err
 }
 
+// DropKeyFile removes top-level key's own line from file, leaving every other byte; false when absent or not one line.
+func DropKeyFile(file, key string) (dropped bool, err error) {
+	file, err = filepath.EvalSymlinks(file)
+	if err != nil {
+		return false, err
+	}
+	err = paths.WithFileLock(file, func() error {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		out, ok := dropKeyLine(data, key)
+		if !ok {
+			return nil
+		}
+		fi, err := os.Stat(file)
+		if err != nil {
+			return err
+		}
+		dropped = true
+		return paths.AtomicWrite(file, out, fi.Mode().Perm())
+	})
+	return dropped, err
+}
+
+// dropKeyLine cuts the one line holding top-level key; ok only when the result is data's object minus that key.
+func dropKeyLine(data []byte, key string) ([]byte, bool) {
+	var before map[string]json.RawMessage
+	if json.Unmarshal(data, &before) != nil || before[key] == nil {
+		return nil, false
+	}
+	delete(before, key)
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	for i := 1; i < len(lines); i++ { // any indent; a nested key of the same name fails the comparison and is skipped
+		rest, found := bytes.CutPrefix(bytes.TrimLeft(lines[i], " \t"), []byte(`"`+key+`"`))
+		if !found || !bytes.HasPrefix(bytes.TrimLeft(rest, " \t"), []byte(":")) {
+			continue
+		}
+		var after map[string]json.RawMessage
+		out := bytes.Join(cutLine(lines, i), nil)
+		if json.Unmarshal(out, &after) == nil && maps.EqualFunc(before, after, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
+			return out, true
+		}
+	}
+	return nil, false
+}
+
+// cutLine is lines without line i; when i ends without a comma (the last entry) the line before it loses its own.
+func cutLine(lines [][]byte, i int) [][]byte {
+	out := slices.Delete(slices.Clone(lines), i, i+1)
+	if !bytes.HasSuffix(bytes.TrimSpace(lines[i]), []byte(",")) {
+		prev := bytes.TrimRight(lines[i-1], " \t\r\n")
+		out[i-1] = slices.Concat(bytes.TrimSuffix(prev, []byte(",")), lines[i-1][len(prev):])
+	}
+	return out
+}
+
 // Unformatted names the first path where data differs from its Format, "" when it is already formatted.
 func Unformatted(data []byte) (string, error) {
 	_, path, err := format(data)

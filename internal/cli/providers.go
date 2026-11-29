@@ -11,12 +11,10 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/configure"
-	"github.com/edotau/claude-code/internal/dev/preflight"
 	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/driver/copilot"
 	"github.com/edotau/claude-code/internal/platform/audit"
@@ -175,91 +173,6 @@ func listLive(p *providers.Provider, format string) int {
 		return helptext.Fail("models: %v", err)
 	}
 	return 0
-}
-
-var switchPage = helptext.Page{
-	Usage: "claude-code switch <profile> [flags]",
-	About: "Sets the profile on claude and each other agent pinned to a fixed profile of the same provider; pool pins, " +
-		"own-login, account and off pins, and other providers are kept. Relaunch to apply. " +
-		"One launch only: claude-code --profile <p>.",
-	Hint: "claude-code vault ls providers shows each profile's credential state.",
-}
-
-// cmdSwitch moves claude and eligible fixed same-provider pins; other routes are retained.
-func cmdSwitch(args []string) int {
-	dryRun, args := helptext.ExtractBool(args, "dry-run")
-	if len(args) == 0 && !dryRun || len(args) > 0 && isHelpVerb(args[0]) {
-		switchUsage()
-		return 0
-	}
-	if len(args) != 1 { // --dry-run without a profile is a usage error, not success
-		switchUsage()
-		return 2
-	}
-	reg, err := providers.Load()
-	if err != nil {
-		return helptext.Fail("%v", err)
-	}
-	profile, err := switchTarget(reg, args[0])
-	if err != nil {
-		return helptext.Fail("%v", err)
-	}
-	if dryRun {
-		return previewSwitchProfile(reg, profile)
-	}
-	return applySwitchProfile(reg, profile)
-}
-
-func applySwitchProfile(reg *providers.Registry, profile string) int {
-	if err := configure.SwitchProfile(reg, profile); err != nil {
-		return helptext.Fail("%v", err)
-	}
-	if err := stdoutf("switch", "profile pinned: %s (relaunch to apply)\n", profile); err != nil {
-		return helptext.Fail("%v", err)
-	}
-	if note := providers.SessionNote(profile); note != "" {
-		if err := stdoutf("switch", "%s\n", note); err != nil {
-			return helptext.Fail("%v", err)
-		}
-	}
-	preflight.Warm(context.Background(), os.Stdout, reg, time.Now())
-	return 0
-}
-
-// switchTarget rejects the pool name with a hint, else an unknown profile.
-func switchTarget(reg *providers.Registry, name string) (string, error) {
-	if name == agent.PoolPin {
-		if len(reg.ProfilesOf(providers.GroupDatabricks)) == 0 {
-			return "", fmt.Errorf("%q is the pool, not a profile: configure a Databricks profile first", name)
-		}
-		return "", fmt.Errorf("%q is the pool, not a profile: name one (%s); pool-pinned agents already rotate",
-			name, strings.Join(reg.ProfilesOf(providers.GroupDatabricks), ", "))
-	}
-	p, err := reg.Get(name)
-	if err != nil {
-		return "", err
-	}
-	return p.Name, nil
-}
-
-func previewSwitchProfile(reg *providers.Registry, profile string) int {
-	recs, err := vault.ReadAgentRecords(agent.RosterNames())
-	if err != nil {
-		return helptext.Fail("switch preview: %v", err)
-	}
-	after := maps.Clone(recs)
-	configure.SwitchRecords(reg, after, profile)
-	if err := printLines(providers.DryRunLines(recs, after, keptLines(reg, recs, profile))); err != nil {
-		return helptext.Fail("switch preview: %v", err)
-	}
-	return 0
-}
-
-// switchUsage prints switch's page; helptext.ExtractBool pulls its one flag out, so this FlagSet only renders it.
-func switchUsage() {
-	fs := helptext.NewFlagSet("switch", switchPage)
-	fs.Bool("dry-run", false, "print the agent record change, write nothing")
-	fs.Usage()
 }
 
 var resolvePage = helptext.Page{
@@ -495,22 +408,7 @@ func scopedProxyToken(ctx context.Context, profile string, refresh bool, pid int
 	return resolveProxyToken(ctx, scope, pid)
 }
 
-// keptLines lists "agent: off (kept)" or "agent: <pin> (kept)" for each agent a switch to profile leaves alone.
-func keptLines(reg *providers.Registry, recs map[string]vault.AgentRecord, profile string) []string {
-	_, off, kept := configure.SwitchTargets(reg, recs, profile)
-	var lines []string
-	for _, n := range off {
-		lines = append(lines, n+": off (kept)")
-	}
-	for _, n := range kept {
-		rec := recs[n]
-		rec.Route = providers.CompleteRoute(reg, rec.EffectiveRoute())
-		lines = append(lines, n+": "+configure.PinLabel(rec)+" (kept)")
-	}
-	return lines
-}
-
-// printRecordDiff previews model-pin changes; switch uses one snapshot for both its diff and kept notes.
+// printRecordDiff previews model-pin changes from one snapshot for both its diff and notes.
 func printRecordDiff(apply func(map[string]vault.AgentRecord), notes []string) int {
 	before, err := vault.ReadAgentRecords(agent.RosterNames())
 	if err != nil {
@@ -712,11 +610,6 @@ func modelsSpec() *helptext.Node {
 		helptext.BoolFlag("verify"), helptext.CompletionFormatFlag()}}
 	return &helptext.Node{Sub: map[string]*helptext.Node{"discover": discover, "preflight": preflightSpec()}, Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames),
 		helptext.BoolFlag("unpin"), helptext.BoolFlag("live"), {Name: "pin", Values: modelPinAliases}, helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag()}}
-}
-
-// switchSpec is the completion node for the switch verb.
-func switchSpec() *helptext.Node {
-	return &helptext.Node{Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run")}}
 }
 
 // resolveSpec is the completion node for the resolve verb.

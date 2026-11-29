@@ -272,7 +272,7 @@ func modelTableLines(infos []ModelInfo) []string {
 	return lines
 }
 
-// DryRunLines is the shared --dry-run body for switch and models: the record change plus notes, or that there is none.
+// DryRunLines is the --dry-run body for models: the record change plus notes, or that there is none.
 func DryRunLines(before, after map[string]vault.AgentRecord, notes []string) []string {
 	reg, _ := LoadShared() // a failed load only skips the provider fill
 	diff := append(recordDiff(reg, before, after), notes...)

@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -34,6 +35,8 @@ type legacyLaunchFacts struct {
 type sessionRecord struct {
 	ov       agentconfig.Overlay
 	fenceDoc string
+	id       string // the resumed session's id
+	moved    bool   // typed flags moved the route or model off the saved launch
 }
 
 var sessionIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -103,8 +106,7 @@ func prepareSession(opts *agent.LaunchOptions, args []string) (rest []string, id
 				return args, "", nil, &agent.UsageError{Msg: "session launch record: " + deriveErr.Error(), Err: deriveErr}
 			}
 			opts.Route, opts.Provider, opts.Model, opts.Resumed = eff.Route(), eff.Profile, eff.Model, true
-			rec.ov, rec.fenceDoc = eff, sessionFenceDoc(eff, rec.fenceDoc)
-			pin = &rec
+			pin = rec.resumedOn(rid, eff)
 		}
 		return args, flagArg(args, "--session-id"), pin, nil // a fork names its own id
 	}
@@ -122,6 +124,23 @@ func prepareSession(opts *agent.LaunchOptions, args []string) (rest []string, id
 		return args, "", nil, nil
 	}
 	return append([]string{"--session-id", id}, args...), id, nil, nil
+}
+
+// resumedOn is the record moved to eff, the overlay this resume of session id runs on.
+func (f sessionRecord) resumedOn(id string, eff agentconfig.Overlay) *sessionRecord {
+	f.id, f.moved = id, eff.Route() != f.ov.Route() || eff.Model != f.ov.Model
+	f.ov, f.fenceDoc = eff, sessionFenceDoc(eff, f.fenceDoc)
+	return &f
+}
+
+// saveMoved rewrites a plain resume's record when typed flags moved it: the new route is that session's launch now.
+func (f *sessionRecord) saveMoved(fork bool, model string) error {
+	if f == nil || !f.moved || fork {
+		return nil
+	}
+	ov := f.ov
+	ov.Model = cmp.Or(model, ov.Model)
+	return saveLaunchOverlay(factsPath(f.id), ov)
 }
 
 func resumeOverlay(base agentconfig.Overlay, opts agent.LaunchOptions) (agentconfig.Overlay, error) {
@@ -151,7 +170,25 @@ func resumeOverlay(base agentconfig.Overlay, opts agent.LaunchOptions) (agentcon
 	if err == nil {
 		eff, _, err = agentconfig.ApplyOverlay(reg, nil, flags, agentconfig.Overlay{}, eff)
 	}
+	eff.Model = carriedModel(reg, eff, base, opts.ModelFlag || typed.Model != "")
 	return eff, err
+}
+
+// carriedModel: on a new profile, saved's alias when accepted there, else "" (its main model); ids are per provider.
+func carriedModel(reg *providers.Registry, eff, saved agentconfig.Overlay, typed bool) string {
+	if typed || eff.Profile == saved.Profile {
+		return eff.Model
+	}
+	profile := eff.Profile
+	alias := agent.ModelAlias(saved.Model)
+	p, err := reg.Get(profile)
+	if alias == "" || err != nil {
+		return ""
+	}
+	if _, err := agent.AcceptModel(agentid.Claude, p, alias, time.Now()); err != nil {
+		return ""
+	}
+	return alias
 }
 
 // sessionPlan builds an interactive launch: a resume derives from its overlay, fresh launches save it.
@@ -180,11 +217,14 @@ func sessionPlan(as string, opts *agent.LaunchOptions, args []string) (agent.Pla
 	if pin != nil {
 		plan.Values = opts.Values // withOverlay hands the child this snapshot's fence, not the shell's
 	}
-	if id != "" && !opts.PrintEnv {
-		model := plan.Set["ANTHROPIC_MODEL"]
-		if slices.Contains(plan.Keep, "ANTHROPIC_MODEL") {
-			model = proc.Value(ctx, "ANTHROPIC_MODEL")
-		}
+	model := planModel(ctx, plan)
+	if opts.PrintEnv {
+		return plan, nil
+	}
+	if err := pin.saveMoved(id != "", model); err != nil {
+		return agent.Plan{}, fmt.Errorf("save session launch record: %w", err)
+	}
+	if id != "" {
 		savedCtx, err := sessionOverlayContext(ctx, opts.Overlay)
 		if err != nil {
 			return agent.Plan{}, err
@@ -198,6 +238,14 @@ func sessionPlan(as string, opts *agent.LaunchOptions, args []string) (agent.Pla
 		}
 	}
 	return plan, nil
+}
+
+// planModel is the main model the child runs: the plan's, or the shell's when the launch keeps it.
+func planModel(ctx context.Context, plan agent.Plan) string {
+	if slices.Contains(plan.Keep, "ANTHROPIC_MODEL") {
+		return proc.Value(ctx, "ANTHROPIC_MODEL")
+	}
+	return plan.Set["ANTHROPIC_MODEL"]
 }
 
 func sessionOverlayContext(ctx context.Context, typed string) (context.Context, error) {
@@ -354,6 +402,10 @@ func writeLaunchOverlay(id string, ov agentconfig.Overlay) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return saveLaunchOverlay(path, ov)
+}
+
+func saveLaunchOverlay(path string, ov agentconfig.Overlay) error {
 	data, err := json.Marshal(ov)
 	if err != nil {
 		return err

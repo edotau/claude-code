@@ -520,7 +520,7 @@ func renderPayload(t *testing.T, model string) string {
 	return plain(renderStatusline([]byte(payload), "minimal"))
 }
 
-// Regression: another session's `switch` rewrites the vault pin; this session's label follows its own env.
+// Regression: another session's changed stored profile rewrites the vault pin; this session's label follows its own env.
 func TestLabelTracksSessionEnvOverVaultPin(t *testing.T) {
 	hermetic(t)
 	labelRegistry(t)

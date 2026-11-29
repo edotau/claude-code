@@ -11,6 +11,9 @@ Ownership and reset: `CLAUDE.md` hard rule 1.
 `configure fmt` sorts keys to schemastore order, env keys and permission lists; other lists and values stay intact.
 It keeps a backup in `state/harness/backups/`; explicit `--fmt --check --out <file>` stays strict.
 
+Every Claude launch removes the top-level `model` line that `/model` and `--model` save there (the launch sets the
+model itself): only that line is cut, with no backup; a `model` value spread over several lines is left alone.
+
 - Hand-edit permissions, env, statusLine and hooks in `~/.claude/settings.json`, then run `claude-code doctor`.
 - Vault env: `claude-code vault set env NAME VALUE`, `vault rm env NAME`, `vault ls env`.
   Replacements ask; `--yes` skips the ask and is required headless.

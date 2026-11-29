@@ -276,7 +276,7 @@ func printProviderPicks(d *dialog, cur string) []vaultdoc.ProviderEntry {
 }
 
 func printProviderStatus(d *dialog, cur string) {
-	d.printf("configured profile: %s; to change: claude-code switch <profile>\n", cur)
+	d.printf("configured profile: %s; to change: claude-code configure agents claude profile=<profile>\n", cur)
 	if sp := providers.SessionProfileContext(context.Background()); sp != "" {
 		d.printf("this session: %s\n", sp)
 	}

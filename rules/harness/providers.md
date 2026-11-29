@@ -49,7 +49,7 @@ Control; API keys pay per token. For headless Max, configure mints `claude setup
 claude-code doctor                               # binaries, providers, credentials and proxy
 claude-code vault ls providers [name]            # provider rows and credential state
 claude-code configure provider --all [<profile>] # sign-in checks; --check requires all to pass
-claude-code switch <profile> [--dry-run]         # session profile; --profile selects one launch
+claude-code --profile <profile>                  # selects one launch; stored default: configure agents claude profile=<p>
 claude-code models discover [--profile <p>]      # live preview; --apply saves; models -h: --pin, --live
 claude-code models learn                         # router/fit.json; 14-day shadow, then auto reorders
 ```
@@ -72,7 +72,7 @@ Inspect the first hop and model: `claude-code gateway resolve <agent> [--model m
 | --- | --- |
 | One interface | Flags (`--profile`, `--model`, `--as`, `--fallback`, `--host`, `--remote`), `COWORKER_OVERLAY`, waves, coworker specs, `configure` menus and agent records normalise into one overlay whose route is one unit, taken whole from one source; launch, preflight, labels and `ran on` read it |
 | Model string | Only a plain model id, an alias or `auto`; the profile/provider travels as the route (overlay `{"provider":"databricks","profile":"qa"}`, `--profile`, `--provider` or the record). A prefixed value such as `dev:opus` is refused at every input, naming that overlay form. `auto` rotates models only, never the route. Every Claude alias resolves on the session's own profile: a cross-profile alias pin is ignored with a note |
-| Model order | `--model` > an external agent's shell `<AGENT>_MODEL` > the record's `model`. `switch` and `<agent> profile` write the record |
+| Model order | `--model` > an external agent's shell `<AGENT>_MODEL` > the record's `model`. `<agent> profile` writes the record |
 | Profile order | Route whole from the first source naming any of it: `--profile` or overlay `profile` (provider from that row, never the session) > overlay `provider`, then `account` > the session profile (with its model for the agent) > the record's profile or account > the registry default > the agent's own sign-in row. Overlay `{"provider":"databricks","profile":"auto"}` or a pool pin picks the pool before these (first valid workspace in vault order dev, prod, qa; least-busy under `auto`); a record on the agent's own sign-in row (copilot's GitHub, gemini's Google) skips the session |
 | Typed model checks | Absent from a fresh listing = refused under any fallback, nearest ids named; no fresh listing = unverified; an unknown id on an own-login or custom row with no listing or snapshot is noted, not refused. A runtime-gone model is refused under any fallback; a GitHub login's model is checked against its Copilot catalog snapshot |
 | Spelling | Databricks `databricks-<canonical>` (a bare id gains the prefix only when the workspace serves it); first-party Anthropic bare; GitHub, ChatGPT and agy dotted. Claude 5+ is 1M by default; `[1m]` only for opus/sonnet 4.x |
@@ -100,7 +100,7 @@ never touches the network. Auto pools and cold or empty listings: `agent.md` →
 | Topic | Rule |
 | --- | --- |
 | Preflight | Refuses an unlisted name (cold listing: skipped with a note); needs a token covering the run timeout plus 2 minutes, unless keepalive or an SP mint just renewed it. Never blocks a launch over 30 seconds |
-| Refresh | `make install`, `doctor --refresh`, `models preflight --live`; when on, also `switch`, `<agent> profile`, `configure` exit and a detached session-start refresh (which also runs the daily learn steps) |
+| Refresh | `make install`, `doctor --refresh`, `models preflight --live`; when on, also `<agent> profile`, `configure` exit and a detached session-start refresh (which also runs the daily learn steps) |
 | A swap ignores the alias | A non-READY alias-derived pick becomes the first READY entry in menu order, so sonnet can land on opus; menu order is the control. A typed or record model that is not READY is never swapped: it is skipped (`<m> is not served on <p>`) |
 | Live rescue | A codex `ENDPOINT_NOT_FOUND` marks the model unserved for 1h and retries once on the next READY Responses model; an exact `--model` never retries |
 | Capability, quota | A fresh listing's `api_types` decide whether codex can use a model (Grok stays out). An OpenCode own-plan usage limit fails fast as `quota`, holding `opencode·go` until its reported reset |

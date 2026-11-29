@@ -436,7 +436,7 @@ func unroutable(p *providers.Provider, clientAuth bool) string {
 	if p.Auth.Method() == providers.AuthCLI && !clientAuth {
 		return fmt.Sprintf(
 			"provider %s uses passthrough auth but the request carries no client credential; "+
-				"launch it as the session provider (claude-code switch %s) so its login reaches the router",
+				"launch it as the session provider (claude-code --profile %s) so its login reaches the router",
 			p.Name,
 			p.Name,
 		)

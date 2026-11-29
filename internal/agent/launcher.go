@@ -176,14 +176,14 @@ func applyRoute(sel *providers.Selection, r ModelRoute, o LaunchOptions, session
 
 // MainAlias is the alias whose model is the launch's main model: the one --model names, else the verb's, else opus.
 func MainAlias(o LaunchOptions) string {
-	if a := typedAlias(o.Model); a != "" {
+	if a := ModelAlias(o.Model); a != "" {
 		return a
 	}
 	return cmp.Or(o.Alias, models.Opus)
 }
 
-// typedAlias is the Claude family alias a --model names (alias or catalog id), "" when none.
-func typedAlias(s string) string {
+// ModelAlias is the Claude family alias a model names (alias or catalog id), "" when none.
+func ModelAlias(s string) string {
 	if name := strings.ToLower(models.Strip1M(strings.TrimSpace(s))); slices.Contains(models.AliasNames, name) {
 		return name
 	}
