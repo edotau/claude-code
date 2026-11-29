@@ -200,15 +200,16 @@ func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer
 	}
 	r := pickReviewer(authorModel, hops)
 	if r.SameFamily { // the ladder had no other family: take any ready roster agent that is one
-		r = rosterReviewer(authorAgent, r)
+		r = rosterReviewer(authorAgent, authorModel, r)
 	}
 	return r, nil
 }
 
-// rosterReviewer is the first available roster agent of another family than author's, else fallback unchanged.
-func rosterReviewer(author string, fallback Reviewer) Reviewer {
+// rosterReviewer is the first available roster agent of another family than the author's model, else fallback unchanged.
+func rosterReviewer(author, authorModel string, fallback Reviewer) Reviewer {
+	fam := router.ReviewFamily(author, authorModel) // a pi author running Claude is the claude family
 	for _, n := range agent.RosterNames() {
-		if n == agentid.Pi || router.ReviewFamily(n, "") == router.ReviewFamily(author, "") {
+		if n == agentid.Pi || router.ReviewFamily(n, "") == fam {
 			continue // pi is a runner with no family of its own
 		}
 		if a, err := agent.Lookup(n); err == nil && a.Available() == nil {
