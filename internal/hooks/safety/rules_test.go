@@ -81,12 +81,13 @@ func gateRuleCases(sub string) []ruleCase {
 	return []ruleCase{
 		{"git add -A", stage}, {"git add --all", stage}, {"git add .", stage}, {"git add internal/", stage},
 		{"git add " + sub, stage}, {"git -C " + sub + " add .", stage}, {"rtk git add -A", stage},
+		{"git add -u", stage}, {"git add --update", stage},
 		{"sed -i 's/a/b/' /src-outside-temp/main.go", edit}, {"sed -E -i '' 's/a/b/' /src-outside-temp/main.go", edit},
 		{"perl -pi -e 's/a/b/' /src-outside-temp/main.go", edit}, {"perl -i -pe 's/a/b/' /src-outside-temp/main.go", edit},
 		{"bash -c \"sed -i s/a/b/ /src-outside-temp/main.go\"", edit},
 		// inert text and named targets stay silent
 		{`echo "git add -A"`, ""}, {`git commit -m "chore: never git add -A"`, ""}, {"git add main.go", ""},
-		{"git add -A main.go", ""}, {"git add -u -- main.go", ""}, {`echo "sed -i s/a/b/ /src-outside-temp/x.go"`, ""},
+		{"git add -A main.go", ""}, {"git add -u -- main.go", ""}, {"git add -u main.go", ""}, {`echo "sed -i s/a/b/ /src-outside-temp/x.go"`, ""},
 		{"sed 's/a/b/' /src-outside-temp/main.go", ""}, {"sed -i 's/a/b/' " + filepath.Join(os.TempDir(), "copy.go"), ""},
 		{`git commit -m "fix: sed -i was wrong"`, ""},
 	}

@@ -45,11 +45,11 @@ packages after review, so review fixes never re-trigger a test run.
 
 ### Head test
 
-Lanes land as commits on the working-branch head (`claude-code worktree land <lane>`; `--drain` lands every ready
-lane). Everything landed is then tested together once: one scoped `go test` over the changed and directly importing
-packages of the landed lanes, once per batch, never per lane or per review round (a lane landed alone gets the run for
-its packages). Failures are triaged there (TEST below) and fixed in new commits on the head. `--full-verify` runs the
-full suite on demand; the full build and `make audit` run before a push.
+Lanes land as commits on the working-branch head (`claude-code worktree land <lane>`; `--drain` lands every ready lane).
+Everything landed is then tested together once: one scoped `go test` over the changed and directly importing packages of
+the landed lanes, once per batch, never per review round. This is separate from the lane gate's changed-package tests,
+which run before a lane lands. Failures are triaged there (TEST below) and fixed in new commits on the head.
+`--full-verify` runs the full suite on demand; the full build and `make audit` run before a push.
 
 ## What gets a test, and what never does
 
