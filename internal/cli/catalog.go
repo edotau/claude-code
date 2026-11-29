@@ -46,7 +46,7 @@ func catalogFlags(name, verb string) []helptext.Flag {
 	if name == "opencode" && verb != "" {
 		return helptext.FlagsOf(newOpencodeOpts(verb).fs, values)
 	}
-	return helptext.FlagsOf((&catalogOpts{name: name, verb: verb}).bind(), values)
+	return helptext.FlagsOf((&catalogOpts{name: name, verb: verb}).bind(helptext.Page{}), values)
 }
 
 // catalogPage is `<agent> catalog -h`.
@@ -90,9 +90,9 @@ type catalogOpts struct {
 	timeout                     time.Duration
 }
 
-// bind registers the flags verb ("" = bare) takes on a new FlagSet whose -h renders the catalog page.
-func (o *catalogOpts) bind() *flag.FlagSet {
-	fs := helptext.NewFlagSet(strings.TrimSpace(o.name+" catalog "+o.verb), catalogPage(o.name))
+// bind registers the flags verb ("" = bare) takes on a new FlagSet whose -h renders page.
+func (o *catalogOpts) bind(page helptext.Page) *flag.FlagSet {
+	fs := helptext.NewFlagSet(strings.TrimSpace(o.name+" catalog "+o.verb), page)
 	fs.StringVar(&o.profile, "profile", "", "Databricks profile (default: "+o.name+"'s pin, else the session)")
 	switch o.verb {
 	case "check":
@@ -116,7 +116,7 @@ func agentCatalog(name string, args []string) int {
 		return code
 	}
 	o := &catalogOpts{name: name, verb: verb, format: helptext.Text}
-	pos, err := helptext.ParseArgs(o.bind(), args)
+	pos, err := helptext.ParseArgs(o.bind(catalogPage(name)), args)
 	if err != nil {
 		return helptext.ExitCode(err)
 	}

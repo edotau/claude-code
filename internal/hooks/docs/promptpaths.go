@@ -95,15 +95,17 @@ func scanTokens(text string, s tokenScan) []pathToken {
 	return out
 }
 
-// fieldMatches equals re.FindAllStringSubmatch(text, -1): no bare match spans a split, and ^ or \b see a field as text.
+// fieldMatches scans distinct fields: scanTokens drops duplicates, no match spans a split, and ^ or \b see fields as text.
 func fieldMatches(re func() *regexp.Regexp, text string, escSpace bool, may func(string) bool) [][]string {
+	seen := map[string]bool{}
 	var out [][]string
 	start := 0
 	for i := 0; i <= len(text); i++ {
 		if i < len(text) && !splitsField(text, i, escSpace) {
 			continue
 		}
-		if f := text[start:i]; f != "" && may(f) {
+		if f := text[start:i]; f != "" && may(f) && !seen[f] {
+			seen[f] = true
 			out = append(out, re().FindAllStringSubmatch(f, -1)...)
 		}
 		start = i + 1
