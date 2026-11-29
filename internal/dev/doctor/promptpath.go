@@ -27,7 +27,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
 )
 
-const claudeMDCap = 200
+const claudeMDCap = 120
 
 // Probe payload for H7; the hooks only read it, the session id is a fixed name.
 const probeSession, probePrompt, probeRecallHits = "doctor-prompts-probe", "plan memory recall probe", 8

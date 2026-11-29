@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,6 +37,15 @@ func TestH1ClaudeMDPathsResolve(t *testing.T) {
 	}
 	hosttest.WriteRel(t, root, "CLAUDE.md", "# x\n`rules/gone.md`\n")
 	wantOne(t, claudeMD(root), "CLAUDE.md:2:", "`rules/gone.md` does not exist", "(fix at CLAUDE.md)")
+
+	// The line cap: claudeMDCap lines pass, one more is a finding.
+	hosttest.WriteRel(t, root, "CLAUDE.md", strings.Repeat("x\n", claudeMDCap))
+	if got := claudeMD(root); len(got) != 0 {
+		t.Fatalf("%d lines: findings = %q", claudeMDCap, got)
+	}
+	hosttest.WriteRel(t, root, "CLAUDE.md", strings.Repeat("x\n", claudeMDCap+1))
+	over := strconv.Itoa(claudeMDCap+1) + " lines exceeds the " + strconv.Itoa(claudeMDCap) + " cap"
+	wantOne(t, claudeMD(root), over)
 
 	// A gitignored path (local-only, absent on a fresh clone) is not a finding; an unignored one still is.
 	if err := exec.Command("git", "-C", root, "init", "-q").Run(); err != nil {
