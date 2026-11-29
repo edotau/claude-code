@@ -145,16 +145,24 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	var fixerAsks []string
-	stubFixer(t, &fixerAsks, root)
-	fixer, reviews := reviewAskCmd, 0
+	orig := reviewAskCmd
+	t.Cleanup(func() { reviewAskCmd = orig })
+	fixerAsks, reviews := 0, 0
 	reviewAskCmd = func(args []string, out io.Writer) int {
-		if slices.Contains(args, "--tools") { // the fixer's ask
-			return fixer(args, out)
+		if slices.Contains(args, "--tools") { // the fixer: triage plans the fix, then the edit ask changes a.go
+			fixerAsks++
+			ans := "codex-1-1 fix change it"
+			if fixerAsks == 2 {
+				ans = "done"
+				_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("one\ntwo\n"), 0o644)
+			}
+			_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "fixer"))
+			return 0
 		}
 		reviews++
-		ans := `{"findings":[{"file":"a.go","line":1,"severity":"HIGH","claim":"still wrong"}]}`
-		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "codex"))
+		env := wire.NewEnvelope(wire.Result{Answer: "FIX REQUIRED"}, nil, "codex")
+		env.Structured = json.RawMessage(`{"findings":[{"file":"a.go","line":1,"severity":"HIGH","claim":"still wrong"}]}`)
+		_ = json.NewEncoder(out).Encode(env)
 		return 0
 	}
 	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: DefaultReviewLoopRounds, Uncommitted: true, Format: helptext.JSON},
@@ -163,8 +171,8 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reviews != 2 || len(fixerAsks) != 2 {
-		t.Errorf("reviews = %d, fixer asks = %d, want 2 reviews and one fix pass (triage + edit)", reviews, len(fixerAsks))
+	if reviews != 2 || fixerAsks != 2 {
+		t.Errorf("reviews = %d, fixer asks = %d, want 2 reviews and one fix pass (triage + edit)", reviews, fixerAsks)
 	}
 	if stop == "clean" || len(d.lastOpen()) == 0 {
 		t.Errorf("stop = %q with %d open; an open finding after the final review is not clean", stop, len(d.lastOpen()))
