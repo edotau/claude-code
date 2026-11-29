@@ -404,8 +404,7 @@ func labelQueryCtx(ctx context.Context, run *dispatchRun, updated map[string]any
 	return q, true
 }
 
-// relayOverrides are the overlay keys a relay's ask and its label share: the verb's --profile and --model beat the
-// baked route ("" deletes the baked provider, which travels with its profile), plus a brief's codemode.
+// relayOverrides are the overlay keys the ask and its label share: --profile/--model beat the baked route, plus codemode.
 func relayOverrides(run *dispatchRun, codemode string) map[string]string {
 	over := map[string]string{}
 	if codemode != "" {

@@ -195,7 +195,7 @@ func relayRows(raw []byte) ([]RelayRow, error) {
 	return rows, nil
 }
 
-// RelayPrompt is a relay's fixed prompt on the brief file; over sets overlay keys ("" deletes); verify, owned ride quoted.
+// RelayPrompt is a relay's fixed prompt on the brief file; over sets overlay keys ("" deletes); verify, owned quoted.
 func RelayPrompt(name, briefPath, workdir string, over map[string]string, verify string, owned []string) (prompt string, ok bool) {
 	rows, err := relayRows(read("agent/relays.json"))
 	if err != nil {
