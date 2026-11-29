@@ -179,14 +179,20 @@ func wasStacked(b commentBlock, base []commentBlock) bool {
 // commentViolations are the stacked-block (made or grown by the change) and over-long comment smells on changed lines.
 func commentViolations(text, base string, spans lineSpans) []string {
 	var out []string
-	baseBlocks := scanCommentBlocks(base, "go")
+	var baseBlocks []commentBlock
+	scanned := false
 	for _, b := range scanCommentBlocks(text, "go") {
 		if !spans.touches(b.start, b.start+len(b.lines)-1) {
 			continue
 		}
 		for _, s := range blockSmells(b, "go") {
-			if s.Type == "long_comment" && wasStacked(b, baseBlocks) {
-				continue
+			if s.Type == "long_comment" {
+				if !scanned {
+					baseBlocks, scanned = scanCommentBlocks(base, "go"), true
+				}
+				if wasStacked(b, baseBlocks) {
+					continue
+				}
 			}
 			line := b.start
 			if s.Type == "long_comment_line" {
