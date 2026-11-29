@@ -36,7 +36,7 @@ var planPage = helptext.Page{
 		{"tick", "tick tasks in --range <a>..<b>; --audit closes and archives plans"},
 		{"task", "tick, mark in a lane, reopen or strike one task by id or #index"},
 		{"ready", "open tasks a leaf can take now, with the free dispatch slots"},
-		{"rehome", "move a wrong plans folder into this repo's folder, archive older same-name copies, repoint references"},
+		{"rehome", "move a wrong plans folder into this repo's and repoint references"},
 		{"partition", "split paths into disjoint leaf owns; direct or swarm"},
 		{"assumptions", "vague or hopeful steps in a plan"},
 		{"goals", "plan steps with no verifiable goal"},
