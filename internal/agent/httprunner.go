@@ -55,7 +55,7 @@ func oneShotRedirect(req *http.Request, via []*http.Request) error {
 	serving := strings.Trim(served.ServingRoot, "/")
 	leaves := firstSegment(via[0].URL.Path) == serving && firstSegment(req.URL.Path) != serving
 	if served.IsGatewayPath(req.URL.Path) || leaves {
-		return errors.New("refused redirect: it leaves the serving endpoint, and the harness never routes to Unity AI Gateway")
+		return gatewayRefused("refused redirect: it leaves the serving endpoint, and the harness never routes to Unity AI Gateway")
 	}
 	return nil
 }
@@ -241,6 +241,10 @@ func sendOneShot(ctx context.Context, p *providers.Provider, dialect, url string
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		// http.Client wraps a CheckRedirect error in *url.Error; keep the fatal kind
+		if fatal, ok := errors.AsType[*retry.Error](err); ok {
+			return nil, fatal
 		}
 		return nil, &oneShotHTTPErr{msg: err.Error()}
 	}

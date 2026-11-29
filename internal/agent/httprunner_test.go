@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -131,6 +133,28 @@ func TestHTTPRunnerGeminiChatParts(t *testing.T) {
 				t.Fatalf("result=%+v stream=%q err=%v, want %+v", res, stream.String(), err, want)
 			}
 		})
+	}
+}
+
+func TestOneShotHTTPGatewayRedirectIsFatal(t *testing.T) {
+	var gatewayHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/ai-gateway/") {
+			gatewayHits.Add(1)
+			return
+		}
+		http.Redirect(w, r, "/ai-gateway/mlflow/v1/chat", http.StatusFound)
+	}))
+	defer srv.Close()
+	p := &providers.Provider{Name: "testp", Protocol: providers.ProtocolOpenAI, BaseURL: srv.URL,
+		Auth: providers.Auth{Type: providers.AuthNone}}
+	_, err := OneShotHTTP(t.Context(), providers.Target{Provider: p, Model: "m1"}, RunOptions{Prompt: "ping"}, wire.Discard)
+	var re *retry.Error
+	if !errors.As(err, &re) || re.Kind != retry.KindFatal {
+		t.Fatalf("err = %v, want a fatal retry.Error", err)
+	}
+	if n := gatewayHits.Load(); n != 0 {
+		t.Fatalf("gateway destination got %d requests, want 0", n)
 	}
 }
 
