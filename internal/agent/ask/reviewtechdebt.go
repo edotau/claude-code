@@ -21,9 +21,9 @@ type lineSpan struct{ start, end int }
 // changedSet maps each file in a diff (new-side path) to its changed new-side lines; no spans = touched, no line info.
 type changedSet map[string][]lineSpan
 
-// parseChangedLines reads a diff's changed new-side lines and untracked files; a deletion marks both neighbours.
+// parseChangedLines reads added new-side lines and untracked files; deletions mark both neighbours, context never.
 func parseChangedLines(diff string) changedSet {
-	set, untracked, cur := changedSet{}, false, ""
+	set, untracked, cur, next := changedSet{}, false, "", 0
 	for l := range strings.Lines(diff) {
 		l = strings.TrimRight(l, "\n")
 		if p, ok := strings.CutPrefix(l, "new file: "); ok {
@@ -37,17 +37,31 @@ func parseChangedLines(diff string) changedSet {
 		switch {
 		case strings.HasPrefix(l, "diff --git "):
 			cur, _ = sectionPath(l)
-			set[cur] = nil
+			set[cur], next = nil, 0
 		case cur != "" && strings.HasPrefix(l, "@@ "):
-			start, n := hunkSide(l, "+")
-			end := start + n - 1
-			if n == 0 {
-				end = start + 1
+			var n int
+			if next, n = hunkSide(l, "+"); n == 0 {
+				next++ // a pure deletion's header names the line before it
 			}
-			set[cur] = append(set[cur], lineSpan{start, end})
+		case next > 0:
+			next = set.bodyLine(cur, l, next)
 		}
 	}
 	return set
+}
+
+// bodyLine records one hunk body line of file and returns the next new-side line number.
+func (c changedSet) bodyLine(file, l string, next int) int {
+	switch {
+	case strings.HasPrefix(l, "+"):
+		c[file] = append(c[file], lineSpan{next, next})
+		return next + 1
+	case strings.HasPrefix(l, "-"):
+		c[file] = append(c[file], lineSpan{max(next-1, 1), next})
+	case strings.HasPrefix(l, " "):
+		return next + 1
+	}
+	return next
 }
 
 // has reports whether file:line is in the changed lines; a touched file with no line info (deleted, binary) counts.
@@ -93,13 +107,17 @@ func techdebtArea(file string) string {
 }
 
 // techdebtLine is one appended entry: severity, file:line, date, ledger finding id, then the claim.
-func techdebtLine(f roundFinding, ledger string, now time.Time) string {
-	return fmt.Sprintf("- **%s:%d** (%s, %s, ledger %s %s) %s\n", f.File, f.Line, now.UTC().Format("2006-01-02"), f.Severity,
+func techdebtLine(f roundFinding, ledger, evidence string, now time.Time) string {
+	l := fmt.Sprintf("- **%s:%d** (%s, %s, ledger %s %s) %s", f.File, f.Line, now.UTC().Format("2006-01-02"), f.Severity,
 		ledger, f.ID, oneLine(f.Claim))
+	if evidence != "" {
+		l += " (reproduces on base: " + oneLine(evidence) + ")"
+	}
+	return l + "\n"
 }
 
 // fileTechdebt appends f to the area's techdebt note, creating it with front matter; it returns the file path.
-func fileTechdebt(root string, f roundFinding, ledger string, now time.Time) (string, error) {
+func fileTechdebt(root string, f roundFinding, ledger, evidence string, now time.Time) (string, error) {
 	area := techdebtArea(repoRel(root, f.File))
 	path := paths.MemorySub("techdebt", area+".md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -114,31 +132,28 @@ func fileTechdebt(root string, f roundFinding, ledger string, now time.Time) (st
 	if err != nil {
 		return path, err
 	}
-	_, werr := fh.WriteString(head + techdebtLine(f, ledger, now))
+	_, werr := fh.WriteString(head + techdebtLine(f, ledger, evidence, now))
 	if cerr := fh.Close(); werr == nil {
 		werr = cerr
 	}
 	return path, werr
 }
 
-// settleTechdebt files open findings outside diff's changed lines and settles them, so the fixer never sees them.
+// settleTechdebt files open LOW and MEDIUM findings outside diff's changed lines; HIGH+ stay open for triage.
 func (d *reviewLoop) settleTechdebt(diff []byte) error {
 	set := parseChangedLines(string(diff))
 	if len(set) == 0 {
 		return nil
 	}
-	var pre []roundFinding
-	for _, f := range d.openFindings() {
-		if !set.has(repoRel(d.root, f.File), f.Line) {
-			pre = append(pre, f)
-		}
-	}
+	pre := d.latest(func(f roundFinding) bool {
+		return f.Resolution != "" || serious(f) || set.has(repoRel(d.root, f.File), f.Line) // HIGH+ may hit an unchanged caller
+	})
 	if len(pre) == 0 {
 		return nil
 	}
 	now := time.Now()
 	for _, f := range pre {
-		if _, err := fileTechdebt(d.root, f, d.st.ID, now); err != nil {
+		if _, err := fileTechdebt(d.root, f, d.st.ID, "", now); err != nil {
 			return fmt.Errorf("techdebt not filed for %s: %w", f.ID, err)
 		}
 	}

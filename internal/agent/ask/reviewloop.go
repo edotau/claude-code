@@ -58,7 +58,7 @@ type ReviewLoopOptions struct {
 // fixOutcome is the fixer's typed answer for one finding; its schema is generated from it.
 type fixOutcome struct {
 	ID     string `json:"id"`
-	Action string `json:"action" jsonschema:"enum=fix|contest|escalate"`
+	Action string `json:"action" jsonschema:"enum=fix|contest|escalate|techdebt"`
 	Cite   string `json:"cite,omitempty"`
 	Plan   string `json:"plan,omitempty" jsonschema:"description=one line: the intended change, only for action fix"`
 }
@@ -69,8 +69,8 @@ type fixRows struct {
 
 var fixOutcomesSchema = wire.SchemaFor[fixRows]()
 
-// fixLineRE is the line fallback of an agent without native structured output: "<id> fix|contest <cite>|escalate".
-var fixLineRE = regexp.MustCompile(`^\s*([A-Za-z0-9._/-]+)\s+(fix|contest|escalate)(?:\s+(.+?))?\s*$`)
+// fixLineRE is the line fallback without native structured output: "<id> fix|contest|techdebt <cite>|escalate".
+var fixLineRE = regexp.MustCompile(`^\s*([A-Za-z0-9._/-]+)\s+(fix|contest|escalate|techdebt)(?:\s+(.+?))?\s*$`)
 
 // loopRoundStat is one round's cost; review tokens are summed from the reviewer's dispatch records in the round.
 type loopRoundStat struct {
@@ -640,7 +640,9 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 	fmt.Fprintf(&b, "Mode: read-only review\n\nDecide how %s answers each review finding below; edit nothing. "+
 		"fix: say the intended change in one line (plan); it must not restore code the diff under review removed. "+
 		"A finding whose only fix would restore removed code is contest or escalate with a repo-relative path:line cite. "+
-		"A finding you judge wrong: contest it with a path:line that shows why. One you cannot fix safely: escalate it.\n"+
+		"A finding you judge wrong: contest it with a path:line that shows why. One you cannot fix safely: escalate it. "+
+		"A HIGH or CRITICAL finding outside the changed lines may be a regression the change caused at an unchanged caller: "+
+		"techdebt only with a path:line or command in cite proving it reproduces on the base, else fix or escalate.\n"+
 		"\nFindings (id severity file:line claim):\n", target)
 	writeFindings(&b, open, nil)
 	if native {
@@ -741,6 +743,9 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
 	}
+	if x.Action == resTechdebt && !fileTriaged(d.root, d.conceptRel, s.ID, f, x.Cite) {
+		return
+	}
 	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
 		loopLogf("%s: stays open: %v", f.ID, err)
 		return
@@ -751,6 +756,19 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 		}
 	}
 	loopLogf("%s: %s", f.ID, x.Action)
+}
+
+// fileTriaged files a finding the fixer settled as techdebt; it needs evidence and is never a concept finding.
+func fileTriaged(root, concept, ledger string, f roundFinding, evidence string) bool {
+	if evidence == "" || concept != "" {
+		loopLogf("%s: stays open: techdebt needs base evidence in a diff loop", f.ID)
+		return false
+	}
+	if _, err := fileTechdebt(root, f, ledger, evidence, time.Now()); err != nil {
+		loopLogf("%s: stays open: techdebt not filed: %v", f.ID, err)
+		return false
+	}
+	return true
 }
 
 // contentSnapshot is the content of each repo-relative file, "" for a missing one; a non-local path is skipped.

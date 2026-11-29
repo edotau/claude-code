@@ -15,6 +15,7 @@ import (
 const hunkDiff = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -10,0 +11,3 @@\n+x\n+y\n+z\n" +
 	"@@ -20,2 +24,0 @@\n-gone\n-gone\n" +
 	"diff --git a/old.go b/new.go\nsimilarity index 90%\nrename from old.go\nrename to new.go\n@@ -5 +5 @@\n-a\n+b\n" +
+	"diff --git a/ctx.go b/ctx.go\n--- a/ctx.go\n+++ b/ctx.go\n@@ -8,6 +8,7 @@\n c8\n c9\n c10\n+added11\n c12\n c13\n c14\n" +
 	"diff --git a/dead.go b/dead.go\ndeleted file mode 100644\n" +
 	"new file: fresh.go\nline1\n@@ -1 +1 @@\nline3\n"
 
@@ -28,7 +29,8 @@ func TestChangedSetHas(t *testing.T) {
 		{"a.go", 10, false}, {"a.go", 11, true}, {"a.go", 13, true}, {"a.go", 14, false}, // added 11-13
 		{"a.go", 23, false}, {"a.go", 24, true}, {"a.go", 25, true}, {"a.go", 26, false}, // deletion marks 24 and 25
 		{"new.go", 5, true}, {"new.go", 6, false}, {"old.go", 5, false}, // rename: the new path
-		{"dead.go", 99, true},                          // deleted file: touched
+		{"dead.go", 99, true},                                                                                           // deleted file: touched
+		{"ctx.go", 8, false}, {"ctx.go", 10, false}, {"ctx.go", 11, true}, {"ctx.go", 12, false}, {"ctx.go", 14, false}, // -U3 context
 		{"fresh.go", 500, true}, {"fresh.go", 0, true}, // untracked: whole file, its content never parsed as hunks
 		{"other.go", 1, false}, {"a.go", 0, true},
 	} {
@@ -58,7 +60,8 @@ func loopWithFindings(t *testing.T) *reviewLoop {
 	st := newReviewFile("h", "b", nil)
 	st.Rounds = []reviewRound{{N: 1, Findings: []roundFinding{
 		{ID: "r-1-1", Severity: "HIGH", File: "a.go", Line: 12, Claim: "in diff"},
-		{ID: "r-1-2", Severity: "CRITICAL", File: "internal/cli/old.go", Line: 40, Claim: "pre existing"},
+		{ID: "r-1-2", Severity: "MEDIUM", File: "internal/cli/old.go", Line: 40, Claim: "pre existing"},
+		{ID: "r-1-3", Severity: "HIGH", File: "internal/cli/caller.go", Line: 7, Claim: "unchanged caller broken by the change"},
 	}}}
 	if err := st.save(); err != nil {
 		t.Fatal(err)
@@ -75,8 +78,10 @@ func TestPreExistingFindingFiledAsTechdebt(t *testing.T) {
 	if got := d.st.find("r-1-2").Resolution; got != resTechdebt {
 		t.Fatalf("pre-existing resolution = %q, want techdebt", got)
 	}
-	if got := d.st.find("r-1-1").Resolution; got != "" {
-		t.Errorf("in-diff resolution = %q, want open", got)
+	for _, id := range []string{"r-1-1", "r-1-3"} { // in the diff, and a HIGH at an unchanged caller
+		if got := d.st.find(id).Resolution; got != "" {
+			t.Errorf("%s resolution = %q, want open", id, got)
+		}
 	}
 	b, err := os.ReadFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "memory", "techdebt", "cli.md"))
 	if err != nil || !strings.Contains(string(b), "internal/cli/old.go:40") || !strings.Contains(string(b), d.st.ID) {
@@ -98,8 +103,8 @@ func TestInDiffFindingGoesToFixerOnce(t *testing.T) {
 		t.Fatalf("fixer asks = %d, want triage + one edit", len(prompts))
 	}
 	for _, p := range prompts {
-		if strings.Contains(p, "r-1-2") || !strings.Contains(p, "r-1-1") {
-			t.Errorf("fixer prompt must hold only the in-diff finding:\n%s", p)
+		if strings.Contains(p, "r-1-2") || !strings.Contains(p, "r-1-1") || !strings.Contains(p, "r-1-3") {
+			t.Errorf("fixer prompt must hold the in-diff finding and the HIGH caller, not the MEDIUM techdebt:\n%s", p)
 		}
 	}
 	if got := d.st.find("r-1-1").Resolution; got != "fix" {
@@ -121,6 +126,23 @@ func stubFixer(t *testing.T, prompts *[]string, root string) {
 		}
 		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "fixer"))
 		return 0
+	}
+}
+
+func TestTriagedTechdebtNeedsEvidence(t *testing.T) {
+	d := loopWithFindings(t)
+	open := d.openFindings()
+	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt}}, open, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.st.find("r-1-3").Resolution; got != "" {
+		t.Fatalf("techdebt without evidence settled as %q", got)
+	}
+	if err := d.apply([]fixOutcome{{ID: "r-1-3", Action: resTechdebt, Cite: "caller.go:7 fails on the base too"}}, open, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.st.find("r-1-3").Resolution; got != resTechdebt {
+		t.Errorf("techdebt with evidence settled as %q", got)
 	}
 }
 
