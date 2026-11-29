@@ -484,9 +484,6 @@ const AgentHeader = "X-Claude-Code-Agent"
 // AdvisorHeader marks a session launched with an advisor (`--model fable`, a source available); its value is the model.
 const AdvisorHeader = "X-Claude-Code-Advisor"
 
-// AgentVSCode is the AgentHeader value the VS Code Databricks chat-model extension sends; only it may reach AI Gateway.
-const AgentVSCode = "vscode"
-
 // IdentityHeader carries a launch's Databricks identity (providers.WithIdentity) to the proxy's credential mint.
 const IdentityHeader = "X-Claude-Code-Identity"
 

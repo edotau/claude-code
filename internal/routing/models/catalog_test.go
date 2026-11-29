@@ -6,20 +6,6 @@ import (
 	_ "github.com/edotau/claude-code/internal/platform/nonet"
 )
 
-func TestGatewayID(t *testing.T) {
-	for in, want := range map[string]string{
-		"databricks-gpt-6-2-sol":         "system.ai.gpt-6-2-sol",
-		"gpt-6-2-sol":                    "system.ai.gpt-6-2-sol",
-		"system.ai.gpt-6-2-sol":          "system.ai.gpt-6-2-sol",
-		"system.ai-gpt-6-2-sol":          "system.ai.gpt-6-2-sol",
-		"databricks-claude-opus-5-5[1m]": "system.ai.claude-opus-5-5",
-	} {
-		if got := GatewayID(in); got != want {
-			t.Errorf("GatewayID(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestDottedOneM(t *testing.T) {
 	if _, maj, min, _ := ParseClaudeID("claude-opus-5.5"); maj != 5 || min != 5 {
 		t.Errorf("claude-opus-5.5 parsed %d.%d", maj, min)

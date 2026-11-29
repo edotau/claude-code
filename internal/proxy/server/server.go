@@ -621,9 +621,16 @@ func answerCount(w http.ResponseWriter, body []byte) (bool, error) {
 func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body proxyBody, t providers.Target, route,
 	clientModel string, count, last bool) (bool, error) {
 	p := t.Provider
-	servingURL := served.EndpointURL(route, providers.ProtocolAnthropic, t.Model, false)
+	url := served.EndpointURL(route, providers.ProtocolAnthropic, t.Model, false)
 	if count {
-		servingURL += "/count_tokens"
+		url += "/count_tokens"
+	}
+	if in.URL.RawQuery != "" {
+		url += "?" + in.URL.RawQuery
+	}
+	out, err := anthropicBody(t, body, r.rewriteFiles(in, p, route, body, count))
+	if err != nil {
+		return false, err
 	}
 	headers := func(h http.Header) {
 		copyRequestHeaders(h, in.Header)
@@ -633,23 +640,11 @@ func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body prox
 		}
 	}
 	hopIn := withFastHeader(in, !last, t.Model)
-	send := func(url string, tt providers.Target) (*http.Response, error) {
-		if in.URL.RawQuery != "" {
-			url += "?" + in.URL.RawQuery
-		}
-		out, err := anthropicBody(tt, body, r.rewriteFiles(in, p, route, body, count))
-		if err != nil {
-			return nil, err
-		}
+	resp, err := r.viaServing(t, func() (*http.Response, error) {
 		return r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
 			return r.sendRequestBody(hopIn, http.MethodPost, p, url, out, headers, credential)
 		})
-	}
-	dialect := providers.ProtocolAnthropic
-	if count {
-		dialect = "" // count_tokens has no gateway path, and an empty dialect has no gateway URL
-	}
-	resp, err := r.viaGateway(in, t, dialect, servingURL, send)
+	})
 	if err != nil {
 		return false, err
 	}
@@ -702,16 +697,8 @@ func (r *Router) tryOpenAI(w *statusWriter, in *http.Request, body []byte, t pro
 			h.Set("Accept", "text/event-stream")
 		}
 	}
-	servingURL := served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false)
-	resp, err := r.viaGateway(in, t, providers.ProtocolOpenAI, servingURL, func(url string, tt providers.Target) (*http.Response, error) {
-		b := out
-		if tt.Model != t.Model {
-			var err error
-			if b, err = withModel(out, tt.Model); err != nil {
-				return nil, err
-			}
-		}
-		return r.sendMethod(in, http.MethodPost, p, url, b, hdr)
+	resp, err := r.viaServing(t, func() (*http.Response, error) {
+		return r.sendMethod(in, http.MethodPost, p, served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false), out, hdr)
 	})
 	if err != nil {
 		return false, err

@@ -7,13 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
-	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
-	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // noteUnserved drops the endpoint a Databricks 400 (deprecated) names, off the request path.
@@ -120,7 +117,7 @@ func (r *Router) markGateway(p *providers.Provider, model, id string) {
 	if seen {
 		return
 	}
-	fmt.Fprintf(r.log, "proxy: %s answered %s gateway-only; served via AI Gateway\n", p.Name, id)
+	fmt.Fprintf(r.log, "proxy: %s answered %s gateway-only; refused and hidden from menus\n", p.Name, id)
 	row := r.sameRow(p) // the picker scope hashes the registry row, never a routed copy
 	if row == nil {
 		return
@@ -153,72 +150,22 @@ func (r *Router) learnGateway(t providers.Target, resp *http.Response) bool {
 	return ok
 }
 
-// gatewayTarget is t on the AI Gateway for dialect: its URL and t with the gateway id; false when t is not marked.
-func (r *Router) gatewayTarget(t providers.Target, dialect string) (string, providers.Target, bool) {
-	if !r.gatewayMarked(t.Provider, t.Model) {
-		return "", t, false
+// refuseGateway refuses a model the workspace serves only via Unity AI Gateway, which the harness never routes to.
+func (r *Router) refuseGateway(p *providers.Provider, model string) error {
+	if !r.gatewayMarked(p, model) {
+		return nil
 	}
-	u := served.GatewayURL(providers.PresetHost(t.Provider.Host), dialect)
-	if u == "" {
-		return "", t, false
-	}
-	t.Model = models.GatewayID(t.Model)
-	return u, t, true
+	return fmt.Errorf("%s is served only via Unity AI Gateway, which the harness never routes to; use another model", model)
 }
 
-// fromExtension is a request the VS Code extension sent, the only AI Gateway caller (a header, not a credential).
-func fromExtension(in *http.Request) bool {
-	return in.Header.Get(proxy.AgentHeader) == proxy.AgentVSCode
-}
-
-// errGatewayExtension refuses a gateway-only model to every caller but the extension.
-func errGatewayExtension(model string) error {
-	return fmt.Errorf("%s is served only via Unity AI Gateway, which only the VS Code Databricks chat-model extension uses", model)
-}
-
-// viaGateway sends on servingURL; the extension's marked model goes to the AI Gateway, others' is refused.
-func (r *Router) viaGateway(in *http.Request, t providers.Target, dialect, servingURL string,
-	send func(url string, t providers.Target) (*http.Response, error)) (*http.Response, error) {
-	ext := fromExtension(in)
-	if !ext && r.gatewayMarked(t.Provider, t.Model) {
-		return nil, errGatewayExtension(t.Model)
+// viaServing refuses a marked model, else sends on the serving endpoint and marks the model on a gateway-only 403.
+func (r *Router) viaServing(t providers.Target, send func() (*http.Response, error)) (*http.Response, error) {
+	if err := r.refuseGateway(t.Provider, t.Model); err != nil {
+		return nil, err
 	}
-	if u, gt, ok := r.gatewayTarget(t, dialect); ok && ext {
-		return send(u, gt)
+	resp, err := send()
+	if err == nil {
+		r.learnGateway(t, resp)
 	}
-	resp, err := send(servingURL, t)
-	if err != nil || !r.learnGateway(t, resp) || !ext {
-		return resp, err
-	}
-	u, gt, ok := r.gatewayTarget(t, dialect)
-	if !ok {
-		return resp, nil
-	}
-	drain(resp)
-	return send(u, gt)
-}
-
-// gatewayHop is the passthrough hop on the AI Gateway: its one URL and the body with the gateway model id.
-func (r *Router) gatewayHop(in *http.Request, cur passthroughHop, dialect string) (string, passthroughHop, bool) {
-	if in.Method != http.MethodPost || !isResponsesCreate(dialect, cur.path.Path) && !isChatCompletion(dialect, cur.path.Path) {
-		return "", cur, false
-	}
-	u, gt, ok := r.gatewayTarget(providers.Target{Provider: cur.p, Model: cur.model}, dialect)
-	if !ok {
-		return "", cur, false
-	}
-	body, err := withModel(cur.body, gt.Model)
-	if err != nil {
-		return "", cur, false
-	}
-	cur.body = body
-	if in.URL.RawQuery != "" {
-		u += "?" + in.URL.RawQuery
-	}
-	return u, cur, true
-}
-
-// isResponsesCreate is a Responses create call (".../responses"), not a subresource such as /responses/compact.
-func isResponsesCreate(dialect, path string) bool {
-	return dialect == providers.ProtocolResponses && (path == "responses" || strings.HasSuffix(path, "/responses"))
+	return resp, err
 }

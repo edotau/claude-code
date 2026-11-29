@@ -505,35 +505,12 @@ func decodePicker(raw, scope string) (pickerCatalog, error) {
 	if json.Unmarshal([]byte(raw), &c) != nil || c.Schema != 1 || c.Scope != scope {
 		return c, errors.New("invalid picker additions schema or scope; refusing to overwrite")
 	}
-	c = moveGatewayDrops(c)
 	for _, m := range c.Models {
 		if m.ID == "" {
 			return c, errors.New("invalid picker additions entry; refusing to overwrite")
 		}
 	}
 	return c, nil
-}
-
-// moveGatewayDrops moves "gateway-only" drops (the old 403 verdict) into Gateway; other drops stay.
-func moveGatewayDrops(c pickerCatalog) pickerCatalog {
-	var moved []string
-	for _, id := range c.Dropped {
-		if strings.HasPrefix(c.DroppedWhy[id], "gateway-only") {
-			moved = append(moved, id)
-		}
-	}
-	if len(moved) == 0 {
-		return c
-	}
-	c.Dropped = slices.DeleteFunc(slices.Clone(c.Dropped), func(id string) bool { return slices.Contains(moved, id) })
-	c.DroppedWhy = maps.Clone(c.DroppedWhy)
-	for _, id := range moved {
-		delete(c.DroppedWhy, id)
-		if !providers.MenuIDSet(c.Gateway)[providers.MenuID(id)] {
-			c.Gateway = append(slices.Clone(c.Gateway), id)
-		}
-	}
-	return c
 }
 
 // hidden is every id kept out of general menus: the dropped and the gateway-only ones.

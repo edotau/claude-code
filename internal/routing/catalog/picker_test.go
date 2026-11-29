@@ -238,16 +238,19 @@ func seedPicker(t *testing.T, p *providers.Provider, c pickerCatalog) {
 	}
 }
 
-// An old "gateway-only" drop reads as Gateway; both stay hidden from menus, only the Gateway set is the extension's.
-func TestGatewayOnlyDropMigratesToGateway(t *testing.T) {
+// An old "gateway-only" drop stays a drop and a gateway mark hides the id like one; only the mark counts as gateway.
+func TestGatewayMarkIsHiddenLikeADrop(t *testing.T) {
 	p := dropFixture(t)
-	seedPicker(t, p, pickerCatalog{Dropped: []string{"databricks-gw", "databricks-old"},
-		DroppedWhy: map[string]string{"databricks-gw": "gateway-only 2026-11-21", "databricks-old": "deprecated 2026-11-20"}})
+	seedPicker(t, p, pickerCatalog{Dropped: []string{"databricks-old"},
+		DroppedWhy: map[string]string{"databricks-old": "gateway-only 2026-11-21"}})
+	if err := RecordGateway(p, "databricks-gw", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if got, _ := PickerDropped(p); !slices.Equal(got, []string{"databricks-old", "databricks-gw"}) {
 		t.Fatalf("hidden = %v, want databricks-old and databricks-gw", got)
 	}
 	if got := GatewayIDs(p); !got[providers.MenuID("databricks-gw")] || len(got) != 1 {
-		t.Fatalf("gateway = %v, want databricks-gw", got)
+		t.Fatalf("gateway = %v, want databricks-gw alone", got)
 	}
 }
 

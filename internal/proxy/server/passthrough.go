@@ -357,7 +357,7 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 	}
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop
 		hopIn := withFastHeader(in, len(tried) == 1 && sessionFailoverProvider(in) != "", cur.model)
-		resp, body, retried, err := r.sendHopGateway(hopIn, cur, dialect)
+		resp, body, retried, err := r.sendHopServing(hopIn, cur, dialect)
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
 				cur = next
@@ -595,26 +595,16 @@ func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 	return resp, body, retried, nil
 }
 
-// sendHopGateway is sendHop; the extension's marked model goes to the AI Gateway, others' is refused.
-func (r *Router) sendHopGateway(in *http.Request, cur passthroughHop, dialect string) (*http.Response, []byte, string, error) {
-	chat := isChatCompletion(dialect, cur.path.Path)
-	ext := fromExtension(in)
-	if !ext && r.gatewayMarked(cur.p, cur.model) {
-		return nil, nil, "", errGatewayExtension(cur.model)
+// sendHopServing is sendHop that refuses a marked gateway-only model and marks one on its 403.
+func (r *Router) sendHopServing(in *http.Request, cur passthroughHop, dialect string) (*http.Response, []byte, string, error) {
+	if err := r.refuseGateway(cur.p, cur.model); err != nil {
+		return nil, nil, "", err
 	}
-	if u, gh, ok := r.gatewayHop(in, cur, dialect); ok && ext {
-		return r.sendHop(in, gh, u, chat)
+	resp, body, retried, err := r.sendHop(in, cur, cur.target(), isChatCompletion(dialect, cur.path.Path))
+	if err == nil {
+		r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp)
 	}
-	resp, body, retried, err := r.sendHop(in, cur, cur.target(), chat)
-	if err != nil || !r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp) || !ext {
-		return resp, body, retried, err
-	}
-	u, gh, ok := r.gatewayHop(in, cur, dialect)
-	if !ok {
-		return resp, body, retried, nil
-	}
-	drain(resp)
-	return r.sendHop(in, gh, u, chat)
+	return resp, body, retried, err
 }
 
 // withEffortNone is body with reasoning_effort "none" (nil when not a JSON object) and whether it carries tools.
