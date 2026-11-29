@@ -30,6 +30,14 @@ type bashUse struct {
 	at        time.Time
 }
 
+// bashRec is a bashUse as cached, so a result in a later scan can still bind it.
+type bashRec struct {
+	ID   string    `json:"id"`
+	Desc string    `json:"desc,omitempty"`
+	Cmd  string    `json:"cmd,omitempty"`
+	At   time.Time `json:"at"`
+}
+
 // Shell is one background Bash task of a session; Status is running|completed|failed|killed|unknown.
 type Shell struct {
 	ID          string    `json:"id"`
@@ -143,6 +151,18 @@ func (f *folder) rememberBash(id string, u bashUse) {
 	if len(f.bashOrder) > bashRecentMax {
 		delete(f.bash, f.bashOrder[0])
 		f.bashOrder = f.bashOrder[1:]
+	}
+}
+
+// saveBash writes the still-unbound foreground calls, oldest first, back to the entry.
+func (f *folder) saveBash() {
+	f.e.Bash = nil
+	done := map[string]bool{}
+	for _, id := range f.bashOrder {
+		if u, ok := f.bash[id]; ok && !done[id] {
+			done[id] = true
+			f.e.Bash = append(f.e.Bash, bashRec{ID: id, Desc: u.desc, Cmd: u.cmd, At: u.at})
+		}
 	}
 }
 

@@ -49,6 +49,7 @@ type scanEntry struct {
 
 	Shells  []shellRec `json:"shells,omitempty"`   // main transcripts only: background Bash launches
 	TaskDir string     `json:"task_dir,omitempty"` // the dir an observed task output file sits in
+	Bash    []bashRec  `json:"bash,omitempty"`     // main transcripts only: foreground Bash calls awaiting a result
 
 	MetaOK    bool         `json:"meta_ok,omitempty"` // Meta and Phase describe the .meta.json stamped below
 	MetaSize  int64        `json:"meta_size,omitempty"`
@@ -247,6 +248,9 @@ func newFolder(e *scanEntry) *folder {
 	for _, id := range e.IDs {
 		f.seen[id] = true
 	}
+	for _, r := range e.Bash {
+		f.rememberBash(r.ID, bashUse{desc: r.Desc, cmd: r.Cmd, at: r.At})
+	}
 	return f
 }
 
@@ -320,7 +324,7 @@ func (e *scanEntry) resumeFrom(size int64) *scanEntry {
 		return &scanEntry{}
 	}
 	return &scanEntry{Offset: e.Offset, Fixed: e.Fixed, Resp: slices.Clone(e.Resp), IDs: slices.Clone(e.IDs), Model: e.Model,
-		Shells: slices.Clone(e.Shells), TaskDir: e.TaskDir}
+		Shells: slices.Clone(e.Shells), TaskDir: e.TaskDir, Bash: slices.Clone(e.Bash)}
 }
 
 // foldFrom folds the complete lines after e.Offset into e (shells when main, else tokens) and advances the offset.
@@ -339,6 +343,9 @@ func foldFrom(path string, e *scanEntry, main bool) error {
 		add = fold.addMain
 	}
 	n, err := textutil.ScanRawLines(f, true, add)
+	if main {
+		fold.saveBash()
+	}
 	e.Offset += n
 	return err
 }
