@@ -686,12 +686,17 @@ func requiredWording(root string) []string {
 	return out
 }
 
+// writingRule is the rule whose Writing table quotes the banned words.
+const writingRule = "rules/standards/quality.md"
+
 func forbiddenWords(docs []promptDoc) []string {
-	return docFindings(slices.DeleteFunc(slices.Clone(docs), func(d promptDoc) bool { return d.rel == "rules/standards/style.md" }),
-		func(_ promptDoc, l string) (out []string) {
-			for _, w := range bannedRE().FindAllString(l, -1) {
-				out = append(out, fmt.Sprintf("style.md cuts %q", strings.ToLower(w)))
-			}
-			return out
-		})
+	return docFindings(docs, func(d promptDoc, l string) (out []string) {
+		if d.rel == writingRule && strings.HasPrefix(strings.TrimSpace(l), "|") { // the table that lists the words
+			return nil
+		}
+		for _, w := range bannedRE().FindAllString(l, -1) {
+			out = append(out, fmt.Sprintf("%s → Writing cuts %q", writingRule, strings.ToLower(w)))
+		}
+		return out
+	})
 }

@@ -8,7 +8,7 @@
 - **Honest and direct** — no cushioning or performative praise ("Great catch!"). When feedback is right, fix it and say
   what changed. Report outcomes faithfully: failing tests with their output, skipped steps named.
 - **Specific and actionable** — no vague advice or buzzwords; name the file, command or change.
-- **Calibrated claims and plain wording** — what to cut and the four caveat outcomes: `rules/standards/style.md`.
+- **Calibrated claims and plain wording** — what to cut and the four caveat outcomes: `rules/standards/quality.md` → Writing.
 - **Decisions carry facts** — when asking the owner to decide, give what happens today, what the change does, and the
   pros and cons of the actual behaviour; never bare picks.
 - **Approval and stops** — the owner counts your own recommendations as approved (unless it adds a permission or
