@@ -329,7 +329,8 @@ func sharedMagnitudeLead(ctx context.Context, reg *providers.Registry) (route.Ro
 		return route.Route{}, false
 	}
 	for _, name := range []string{providers.RecordProfile("claude"), reg.Default} {
-		if p := reg.Providers[name]; p != nil && !shared(name) {
+		if p := reg.Providers[name]; p != nil && p.Provider != "magnitude" { // local last resort stays last
+
 			return route.Route{Provider: p.Provider, Profile: name}, true
 		}
 	}

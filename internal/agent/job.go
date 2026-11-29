@@ -250,7 +250,8 @@ func cancel(rec *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if settledAlready(rec) {
+	if settledAlready(rec) { // nothing was signalled: drop the marker so the finished record carries no cancel
+		_ = ClearCancelling(rec.ID, token)
 		return false, nil
 	}
 	if err := stopJob(rec); err != nil {
