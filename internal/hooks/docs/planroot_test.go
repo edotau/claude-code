@@ -115,7 +115,7 @@ func TestBashWriteToWrongPlansFolderIsRewritten(t *testing.T) {
 	res, ok := strayBash(core.ParseInput(bytes.NewReader(b)))
 	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")
 	cmd, _ := res.UpdatedInput["command"].(string)
-	if !ok || !strings.HasPrefix(cmd, "mkdir -p \""+filepath.Dir(want)+"\" && ") || !strings.Contains(cmd, "cat > "+want+" ") ||
+	if !ok || !strings.HasPrefix(cmd, "mkdir -p "+filepath.Dir(want)+" && ") || !strings.Contains(cmd, "cat > "+want+" ") ||
 		strings.Contains(cmd, "elsewhere") || !strings.Contains(res.Context, want) {
 		t.Fatalf("strayBash = %+v, ok=%v, want the command rewritten to %s", res, ok, want)
 	}
@@ -166,5 +166,33 @@ func TestBashRewritesEveryMisplacedPlanInOneCommand(t *testing.T) {
 	if !ok || strings.Contains(cmd, "elsewhere") || strings.Contains(cmd, "other") ||
 		!strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-one.md")) || !strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-two.md")) {
 		t.Fatalf("strayBash = %+v, want both targets rewritten into %s", res, home)
+	}
+}
+
+func TestBashSameBasenameFromTwoFoldersGetsDistinctDestinations(t *testing.T) {
+	cfg := rootEnv(t)
+	a, b := filepath.Join(cfg, "plans", "elsewhere", "2026-11-29-same.md"), filepath.Join(cfg, "plans", "other", "2026-11-29-same.md")
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
+		"tool_input": map[string]string{"command": "echo 1 > " + a + " && echo 2 > " + b}})
+	res, ok := strayBash(core.ParseInput(bytes.NewReader(payload)))
+	cmd, _ := res.UpdatedInput["command"].(string)
+	home := plans.Home(cfg)
+	if !ok || !strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-same.md")+" ") ||
+		!strings.Contains(cmd, "> "+filepath.Join(home, "2026-11-29-same-2.md")) {
+		t.Fatalf("strayBash = %+v, want two distinct destinations in %s", res, home)
+	}
+}
+
+func TestBashRewriteQuotesADestinationWithASpace(t *testing.T) {
+	cfg := filepath.Join(rootEnv(t), "my config")
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	wrong := filepath.Join(cfg, "plans", "elsewhere", "2026-11-29-new-thing.md")
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
+		"tool_input": map[string]string{"command": "echo 1 > " + wrong}})
+	res, ok := strayBash(core.ParseInput(bytes.NewReader(payload)))
+	cmd, _ := res.UpdatedInput["command"].(string)
+	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")
+	if !ok || !strings.Contains(cmd, "> '"+want+"'") || !strings.HasPrefix(cmd, "mkdir -p '"+filepath.Dir(want)+"' && ") {
+		t.Fatalf("strayBash command = %q, want the paths single-quoted", cmd)
 	}
 }

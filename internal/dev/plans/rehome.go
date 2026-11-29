@@ -213,6 +213,9 @@ func rewriteRefs(steps []rehomeStep, from, to string) error {
 		if err := writeRef(e.path, e.data, e.mode); err != nil {
 			return err
 		}
+		if err := os.Chtimes(e.path, e.mod, e.mod); err != nil { // keeps a rerun's newer/older collision decision
+			return err
+		}
 	}
 	return nil
 }
@@ -221,6 +224,7 @@ type refEdit struct {
 	path string
 	data []byte
 	mode os.FileMode
+	mod  time.Time
 }
 
 // collectRefs lists the rewrites under root; a root that does not exist holds none, any other error stops the run.
@@ -257,5 +261,5 @@ func refEditOf(p string, d fs.DirEntry, repl *strings.Replacer) (refEdit, bool, 
 	if err != nil || out == string(b) {
 		return refEdit{}, false, err
 	}
-	return refEdit{p, []byte(out), fi.Mode().Perm()}, true, nil
+	return refEdit{p, []byte(out), fi.Mode().Perm(), fi.ModTime()}, true, nil
 }

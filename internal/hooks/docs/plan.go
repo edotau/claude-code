@@ -429,8 +429,8 @@ func rootPlanDest(in *core.Input, abs string) (string, error) {
 	return freeDated(filepath.Join(planHome(in, root), time.Now().Format("2006-01-02")+"-"+slug))
 }
 
-// strayFolderDest is the dated path in this cwd's plans home for a new file written to another plans/<x>/ folder.
-func strayFolderDest(in *core.Input, abs string) (dest string, ok bool, err error) {
+// strayFolderDest is the dated plans-home path for a file written to another plans/<x>/ folder, skipping taken.
+func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, ok bool, err error) {
 	dir := filepath.Dir(abs)
 	home := planHome(in, in.CWD)
 	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || paths.SamePath(dir, home) {
@@ -440,7 +440,7 @@ func strayFolderDest(in *core.Input, abs string) (dest string, ok bool, err erro
 	if !undatedNameRe().MatchString(stem + "-") {
 		stem = time.Now().Format("2006-01-02") + "-" + paths.Slug(stem, "-", 60, "plan")
 	}
-	dest, err = freeDated(filepath.Join(home, stem))
+	dest, err = freeDated(filepath.Join(home, stem), taken...)
 	return dest, err == nil, err
 }
 
@@ -455,7 +455,11 @@ func strayBash(in *core.Input) (core.Result, bool) {
 		if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
 			continue
 		}
-		if dest, ok, err := strayFolderDest(in, abs); ok && err == nil {
+		taken := make([]string, len(moves))
+		for i, m := range moves {
+			taken[i] = m[1]
+		}
+		if dest, ok, err := strayFolderDest(in, abs, taken...); ok && err == nil {
 			moves = append(moves, [2]string{abs, dest})
 		}
 	}
@@ -476,15 +480,15 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 			return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
 		}
 		oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
-		out = strings.ReplaceAll(out, spelled, dest)
-		out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+newDir)
+		out = strings.ReplaceAll(out, spelled, textutil.QuoteSH(dest))
+		out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+textutil.QuoteSH(newDir))
 		msgs = append(msgs, assets.HookPlanPathMoved(abs, dest))
 		if !slices.Contains(made, newDir) {
 			made = append(made, newDir)
 		}
 	}
 	for _, d := range made {
-		out = "mkdir -p " + strconv.Quote(d) + " && " + out
+		out = "mkdir -p " + textutil.QuoteSH(d) + " && " + out
 	}
 	updated["command"] = out
 	msg := strings.Join(msgs, "\n")
@@ -499,9 +503,12 @@ func spelling(cmd, p string) string {
 	return p
 }
 
-// freeDated is the first absent datedNames candidate; a stat failure is returned.
-func freeDated(prefix string) (string, error) {
+// freeDated is the first absent datedNames candidate not in taken; a stat failure is returned.
+func freeDated(prefix string, taken ...string) (string, error) {
 	for cand := range datedNames(prefix) {
+		if slices.Contains(taken, cand) {
+			continue
+		}
 		_, err := os.Stat(cand)
 		if os.IsNotExist(err) {
 			return cand, nil

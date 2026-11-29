@@ -148,3 +148,38 @@ func TestRehomeUnreadableReferenceMovesNothing(t *testing.T) {
 		t.Fatalf("a plan moved despite the failed reference read: %v", err)
 	}
 }
+
+func TestRehomeRerunKeepsTheCollisionDecisionAfterARewriteFailure(t *testing.T) {
+	cfg := hermetic(t)
+	srcPlan := filepath.Join(cfg, "plans", "claude", "2026-11-29-dup.md")
+	dstPlan := filepath.Join(cfg, "plans", "claude-code", "2026-11-29-dup.md")
+	writeFile(t, srcPlan, "older source, see plans/claude/2026-11-29-dup.md\n")
+	writeFile(t, dstPlan, "newer dest\n")
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(srcPlan, past, past); err != nil {
+		t.Fatal(err)
+	}
+	failing := filepath.Join(cfg, "docs", "z.md") // docs is walked after plans, so the source plan is rewritten first
+	writeFile(t, failing, "plans/claude/2026-11-29-dup.md\n")
+	real := writeRef
+	writeRef = func(p string, b []byte, m os.FileMode) error {
+		if p == failing {
+			return os.ErrPermission
+		}
+		return real(p, b, m)
+	}
+	_, err := Rehome("claude", "claude-code", false)
+	writeRef = real
+	if err == nil {
+		t.Fatal("want the rewrite failure")
+	}
+	if got := mtime(srcPlan); !got.Equal(past) {
+		t.Fatalf("source plan mtime = %v, want the original %v kept", got, past)
+	}
+	if _, err := Rehome("claude", "claude-code", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, dstPlan); got != "newer dest\n" {
+		t.Errorf("dest = %q, want the newer copy kept", got)
+	}
+}
