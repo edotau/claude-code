@@ -1,5 +1,6 @@
 internal/hooks/dispatchhook/codex_route.go:appendCodexRoute	codex-routing
 internal/hooks/dispatchhook/effort_dispatchlabel.go:dispatchLabelsLine	unversioned: cache: last session model the label line was shown for
 internal/hooks/dispatchhook/effort_jevcache.go:claimJevFill	unversioned: marker: <brief hash>.brief, exclusive create holding the brief for one detached Jev fill
+internal/hooks/dispatchhook/effort_jevcache.go:pruneJevCache	unversioned: marker: empty .pruned stamp whose mtime spaces full cache scans to one per TTL
 internal/hooks/dispatchhook/effort_jevcache.go:writeJevEntry	unversioned: cache: <brief hash>.json, Jev tier/agent answer for one brief, 1 h TTL
 internal/hooks/dispatchhook/leaves_watch.go:writeWatch	unversioned: marker: stuck-leaf watchdog tick, seen, resumed and collected files

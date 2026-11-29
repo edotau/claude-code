@@ -74,10 +74,14 @@ func claimJevFill(key, brief string) bool {
 	}
 	f, err := os.OpenFile(jevBriefPath(key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		if fi, serr := os.Stat(jevBriefPath(key)); serr == nil && time.Since(fi.ModTime()) > jevFillStale {
-			_ = os.Remove(jevBriefPath(key))
+		fi, serr := os.Stat(jevBriefPath(key))
+		if serr != nil || time.Since(fi.ModTime()) <= jevFillStale || os.Remove(jevBriefPath(key)) != nil {
+			return false
 		}
-		return false
+		// a dead fill's marker is gone: claim once more so this request starts the replacement
+		if f, err = os.OpenFile(jevBriefPath(key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
+			return false
+		}
 	}
 	_, err = f.WriteString(brief)
 	if cerr := f.Close(); err == nil {
@@ -91,6 +95,11 @@ func claimJevFill(key, brief string) bool {
 
 // pruneJevCache deletes expired .json entries and stale .brief markers, reading at most jevPruneMax dir entries.
 func pruneJevCache(now time.Time) {
+	stamp := filepath.Join(jevCacheDir(), ".pruned") // a full scan at most once per TTL, not once per fill
+	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < jevCacheTTL {
+		return
+	}
+	_ = os.WriteFile(stamp, nil, 0o600)
 	d, err := os.Open(jevCacheDir())
 	if err != nil {
 		return
