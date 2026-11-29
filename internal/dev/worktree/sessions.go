@@ -133,6 +133,17 @@ func claimsOwner(name string) (int, string, bool) {
 
 // scanFile decodes the last claimTail bytes of file line by line; a file already removed is no error.
 func scanFile(file string, fn func(Claim)) error {
+	return scanLines(file, func(b []byte) {
+		var c Claim
+		// the first line after a tail seek is usually torn and fails to decode
+		if json.Unmarshal(b, &c) == nil && c.Path != "" {
+			fn(c)
+		}
+	})
+}
+
+// scanLines calls fn with each line of file's last claimTail bytes; fn's slice is valid only during the call.
+func scanLines(file string, fn func([]byte)) error {
 	f, err := os.Open(file)
 	if os.IsNotExist(err) {
 		return nil
@@ -153,14 +164,27 @@ func scanFile(file string, fn func(Claim)) error {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), claimTail)
 	for sc.Scan() {
-		var c Claim
-		if json.Unmarshal(sc.Bytes(), &c) == nil && c.Path != "" {
-			// the first line after a tail seek is usually torn and fails to decode
-			fn(c)
-		}
+		fn(sc.Bytes())
 	}
 	return sc.Err()
 }
+
+// ownerHolds reports that file's owner is alive and its newest start token still names it, decoding one line only.
+func ownerHolds(file string, pid int, alive func(int) bool) bool {
+	if !alive(pid) {
+		return false
+	}
+	var last []byte
+	_ = scanLines(file, func(b []byte) {
+		if bytes.Contains(b, ownerStartKey) {
+			last = append(last[:0], b...)
+		}
+	})
+	var c Claim
+	return last == nil || json.Unmarshal(last, &c) != nil || c.OwnerStart == "" || !reused(pid, c.OwnerStart)
+}
+
+var ownerStartKey = []byte(`"owner_start"`)
 
 // ClaimHit is one live claim on a path by someone other than the caller: who, and their newest edit's time.
 type ClaimHit struct {

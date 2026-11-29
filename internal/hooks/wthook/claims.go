@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -229,8 +230,11 @@ func appendClaims(file string, lines []worktree.Claim) {
 	_ = paths.AppendLine(file, buf.Bytes())
 }
 
+// compactTail bounds the dedupe read: lines are time-ordered and only those within 60 s matter.
+const compactTail = 64 << 10
+
 func compactClaims(file string, lines []worktree.Claim) []worktree.Claim {
-	raw, err := os.ReadFile(file)
+	raw, err := readTail(file, compactTail)
 	if err != nil || len(raw) == 0 {
 		return lines
 	}
@@ -245,4 +249,23 @@ func compactClaims(file string, lines []worktree.Claim) []worktree.Claim {
 		ts, ok := last[c.Path+"\x00"+c.Agent]
 		return ok && c.TS >= ts && c.TS-ts < 60
 	})
+}
+
+// readTail is the last n bytes of file (all of it when shorter); a torn first line fails to decode and is skipped.
+func readTail(file string, n int64) ([]byte, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, min(n, st.Size()))
+	_, err = f.ReadAt(buf, st.Size()-int64(len(buf)))
+	if err == io.EOF {
+		err = nil
+	}
+	return buf, err
 }
