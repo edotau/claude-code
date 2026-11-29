@@ -38,8 +38,7 @@ Performance: same work, no checks dropped, measured before/after (`standing-requ
 
 ## Writing
 
-Applies to every reply, brief, report, plan, rule, skill and code comment, in any language or repository. It names no
-tool or language on purpose: a project's own terms come from that project's files.
+Applies to every reply, brief, report, plan, rule, skill and code comment, in any language or repository.
 
 | Cut | What |
 | --- | --- |

@@ -29,7 +29,7 @@ type CollapseRequest struct {
 
 type collapseLane struct{ name, dir, branch string }
 
-// Collapse picks each lane into the collector and verifies the batch once (per lane if that fails); a failed lane is dropped.
+// Collapse picks each lane into the collector and verifies the batch once (per lane on failure); failed lanes drop.
 func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 	lanes, err := collapseLanes(ctx, repo, req)
 	if err != nil {
