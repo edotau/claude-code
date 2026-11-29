@@ -67,11 +67,10 @@ var externalDrops = []externalDrop{
 	{file: "CLAUDE.md", heading: "## Where things live"},
 	{file: "CLAUDE.md", linePrefix: "3. **Dispatch with the Agent tool.**"},
 	{file: "CLAUDE.md", linePrefix: "4. **Tag notable moments**"},
-	{file: "CLAUDE.md", linePrefix: "5. **Finish at the requested boundary.**"},
+	{file: "CLAUDE.md", linePrefix: "4. **Finish at the requested boundary.**"},
 	{file: "CLAUDE.md", heading: "## How-to — by area"},
 	{file: "CLAUDE.md", linePrefix: "Injected into **every** session"},
 	{file: "CLAUDE.md", linePrefix: "Depth lives elsewhere:"},
-	{file: "quality.md", heading: "## Simplify — the gate behind `skills/simplify`"},
 }
 
 // dropForExternal removes the externalDrops entries for the file at path from body; absent entries are skipped.
