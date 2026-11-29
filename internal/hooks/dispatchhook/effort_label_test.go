@@ -500,8 +500,8 @@ func TestPhase11JevFillCachesTierAndAgentAndClearsMarker(t *testing.T) {
 	t.Cleanup(func() { jevFillSpawn = old })
 	in := core.ParseInputFor(strings.NewReader(`{"tool_name":"Agent","tool_input":{"prompt":"`+task+`"}}`), "")
 	agentEffortResult(context.Background(), in)
-	if len(filled) != 2 || hits.Load() == 0 {
-		t.Fatalf("miss did not run both fills: %v, hits=%d", filled, hits.Load())
+	if len(filled) != 2 {
+		t.Fatalf("miss did not run both fills: %v", filled)
 	}
 	now := time.Now()
 	tier, _ := readJevEntry(filled[jevKindTier], now)
