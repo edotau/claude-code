@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -243,7 +244,7 @@ func chainHandback(t *testing.T, h chainHop, j chainJob, receipts, repo string) 
 	if !strings.Contains(msg, "ask: ran on codex") {
 		t.Errorf("delivered message %q lost the ran-on receipt", msg)
 	}
-	if !strings.Contains(msg, "dispatch "+j.id+" ") {
+	if !slices.ContainsFunc(strings.Fields(msg), func(w string) bool { return w == j.id }) || !strings.Contains(msg, "dispatch "+j.id) {
 		t.Errorf("delivered message %q does not bind job %s from the relay's launch output", msg, j.id)
 	}
 	if !strings.Contains(msg, "verify 1.2:") { // only the brief file names the plan; the wrapper prompt does not

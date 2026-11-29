@@ -361,8 +361,8 @@ func workspaceAuth(ctx context.Context, p *providers.Provider, now time.Time) *F
 	if wall := time.Now(); wall.After(now) {
 		now = wall
 	}
-	if loadState().VerifiedOK(router.AccountOf(p), workspaceKey(p), verdictFP(ctx, p), now) {
-		return nil
+	if loadState().VerifiedOK(router.AccountOf(p), workspaceKey(p), verdictFP(ctx, p), now) || Peeking(ctx) {
+		return nil // a label peeks: it never probes, so it never stores a verdict
 	}
 	if probeWorkspace(ctx, p) != "auth" {
 		return nil

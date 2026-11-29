@@ -48,7 +48,9 @@ func TestLabelModelExactDispatchModel(t *testing.T) {
 	t.Setenv(route.OverlayVar, "")
 	var seen agentpkg.ModelQuery
 	stubResolve(t, func(q agentpkg.ModelQuery) string { seen = q; return "wire-id" })
-	labelModel(context.Background(), newDispatchRun(nil), map[string]any{"model": "gpt-6-sol"}, "codex", "")
+	run := newDispatchRun(nil)
+	run.model = "gpt-6-sol" // a relay's Agent-call pin only picks the carrier; the ask's --model is the verb's
+	labelModel(context.Background(), run, map[string]any{}, "codex", "")
 	if seen.Agent != "codex" || seen.Model != "gpt-6-sol" || seen.Default != "" {
 		t.Errorf("query = %+v, want codex/gpt-6-sol with no default", seen)
 	}
@@ -116,8 +118,10 @@ func TestAutoRunLineLabelsNext(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	stubLabelModels(t, "m-1")
 	run := func(model, desc string) string {
-		u := map[string]any{"subagent_type": "opencode", "description": desc, "model": model}
-		applyLabel(context.Background(), newDispatchRun(nil), u, "x")
+		u := map[string]any{"subagent_type": "opencode", "description": desc}
+		r := newDispatchRun(nil)
+		r.model = model // the ask's --model; the Agent call's own pin never reaches a relay's ask
+		applyLabel(context.Background(), r, u, "x")
 		d, _ := u["description"].(string)
 		return d
 	}
