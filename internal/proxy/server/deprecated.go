@@ -166,7 +166,7 @@ func (r *Router) gatewayTarget(t providers.Target, dialect string) (string, prov
 	return u, t, true
 }
 
-// fromExtension is a request the VS Code extension sent, the only caller on the AI Gateway (a header, not a credential).
+// fromExtension is a request the VS Code extension sent, the only AI Gateway caller (a header, not a credential).
 func fromExtension(in *http.Request) bool {
 	return in.Header.Get(proxy.AgentHeader) == proxy.AgentVSCode
 }
