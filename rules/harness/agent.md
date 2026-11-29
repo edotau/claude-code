@@ -49,7 +49,7 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 - R30: tools run whole and unprompted, Claude under `bypassPermissions`; `--workdir` is not a write boundary.
 - Tools default on. Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls,
   gemini receives an instruction only, codex keeps a read-only shell. `noTools` is Claude-only. An allow rule never
-  reopens a deny. Details: `skills/subagent-workflows/references/dispatch-policy-details.md` → Tools.
+  reopens a deny.
 - `ask --format json` envelope: `agent`, `status` (`ok|error|partial|quota|stalled`), `model` (what ran),
   `invoked_model` (what was asked), `answer`, `usage`, `duration_ms`, `fallback*`, `handoff`, `transport`,
   `route`/`requested_route` objects. Isolation: overlay `noPersist` (claude, codex), `debugFile` (claude, gemini).

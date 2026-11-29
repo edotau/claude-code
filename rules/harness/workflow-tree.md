@@ -98,7 +98,7 @@ decides it from `WORKTREE_MODE` and from how many subagents write in parallel.
   other-family review loop (`rules/standards/quality.md` → Completion) on the merged collector diff **before** running
   the test suite in Phase 9, so review fixes do not re-trigger test runs. **Never edit a migration (a file that changes
   a database or stored-state schema) to make a gate pass;** add a new migration instead.
-- **10 Commit** only when authorized: LAST-MILE below and `CLAUDE.md` hard rule 5; the main session owns release
+- **10 Commit** only when authorized: LAST-MILE below and `CLAUDE.md` hard rule 4; the main session owns release
   checks and push.
 
 Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
