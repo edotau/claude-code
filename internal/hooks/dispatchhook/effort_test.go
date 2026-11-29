@@ -996,6 +996,17 @@ func TestRelayOverridesReachAsk(t *testing.T) {
 	}
 }
 
+// An apostrophe in an override stays inside the --overlay argument.
+func TestRelayOverlayQuotesApostrophe(t *testing.T) {
+	run := newDispatchRun(nil)
+	run.model = "it's; touch /tmp/x"
+	got, _ := assets.RelayPrompt("codex", "/dev/null", "", relayOverrides(run, ""), "", nil)
+	ask, _ := readAskLine(quotedFields(askLineOf(t, got))[3:])
+	if ask.Model != run.model {
+		t.Errorf("model = %q, want %q intact in %q", ask.Model, run.model, got)
+	}
+}
+
 // askLineOf is the `claude-code agents ask` line of a relay prompt.
 func askLineOf(t *testing.T, prompt string) string {
 	t.Helper()
