@@ -579,6 +579,9 @@ func printDiscoverText(results []catalog.DiscoverResult) error {
 		if len(r.Deprecated) > 0 {
 			fmt.Fprintf(&b, "  dropped as unserved: %s\n", strings.Join(r.Deprecated, ", "))
 		}
+		if len(r.Gateway) > 0 {
+			fmt.Fprintf(&b, "  served via AI Gateway: %s\n", strings.Join(r.Gateway, ", "))
+		}
 		if r.ProbeNote != "" {
 			fmt.Fprintf(&b, "  %s\n", r.ProbeNote)
 		}

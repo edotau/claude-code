@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -279,6 +281,7 @@ type ModelInfo struct {
 	ModelClass   string   `json:",omitempty"`
 	ContextToken int      `json:",omitempty"`
 	OutputToken  int      `json:",omitempty"`
+	Gateway      bool     `json:",omitempty"` // left out of the serving list; the probe or the proxy decides whether AI Gateway serves it
 }
 
 // ReadyChat reports a READY llm/v1/chat serving endpoint.
@@ -292,12 +295,80 @@ func ListModels(ctx context.Context, p *Provider) ([]ModelInfo, error) {
 	}
 	out := make([]ModelInfo, len(entries))
 	for i, e := range entries {
-		name := cmp.Or(e.name, displayName(e.id))
-		caps := endpointCapabilities(e)
-		out[i] = ModelInfo{ID: e.id, Name: name, UseCase: models.UseCase(e.id, name), Capabilities: caps, Task: e.task, Ready: e.ready,
-			APITypes: e.apiTypes, ModelClass: e.class, ContextToken: e.context, OutputToken: e.output}
+		out[i] = entryInfo(e)
 	}
 	return out, nil
+}
+
+// entryInfo is one live entry as a ModelInfo, with a name derived from the id when the catalog sends none.
+func entryInfo(e liveModelEntry) ModelInfo {
+	name := cmp.Or(e.name, displayName(e.id))
+	return ModelInfo{ID: e.id, Name: name, UseCase: models.UseCase(e.id, name), Capabilities: endpointCapabilities(e),
+		Task: e.task, Ready: e.ready, APITypes: e.apiTypes, ModelClass: e.class, ContextToken: e.context, OutputToken: e.output}
+}
+
+// gatewayModelCap bounds the per-endpoint GETs one listing may add.
+const gatewayModelCap = 32
+
+// systemAIPageSize is Unity Catalog's largest page; system.ai holds about 120 models, so one page reads them all.
+const systemAIPageSize = 1000
+
+// GatewayModels adds the system.ai chat endpoints a serving list hides; a failed read keeps known as it is.
+func GatewayModels(ctx context.Context, p *Provider, known []ModelInfo) []ModelInfo {
+	if p.Preset != PresetDatabricks {
+		return known
+	}
+	host := PresetHost(p.Host)
+	have := map[string]bool{}
+	for _, m := range known {
+		have[m.ID] = true
+	}
+	out, added := known, 0
+	for _, name := range systemAIModels(ctx, p, host) {
+		if !strings.HasPrefix(name, models.DatabricksPrefix) || have[name] || added == gatewayModelCap {
+			continue
+		}
+		added++
+		if info, ok := gatewayEndpoint(ctx, p, host, name); ok {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// systemAIModels lists the registered model names in Unity Catalog's system.ai schema; nil on any failure.
+func systemAIModels(ctx context.Context, p *Provider, host string) []string {
+	status, body, err := getCatalog(ctx, p, host+"/api/2.1/unity-catalog/models?catalog_name=system&schema_name=ai&max_results="+
+		strconv.Itoa(systemAIPageSize), http.Header{})
+	var doc struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"registered_models"`
+	}
+	if err != nil || status != http.StatusOK || json.Unmarshal(body, &doc) != nil {
+		return nil
+	}
+	names := make([]string, len(doc.Models))
+	for i, m := range doc.Models {
+		names[i] = m.Name
+	}
+	return names
+}
+
+// gatewayEndpoint reads one endpoint by name; only a READY chat endpoint counts.
+func gatewayEndpoint(ctx context.Context, p *Provider, host, name string) (ModelInfo, bool) {
+	u := host + "/api/2.0/serving-endpoints/" + url.PathEscape(name)
+	status, body, err := getCatalog(ctx, p, u, http.Header{})
+	if err != nil || status != http.StatusOK {
+		return ModelInfo{}, false
+	}
+	entries, err := decodeServingEndpoints(u, []byte(`{"endpoints":[`+string(body)+`]}`))
+	if err != nil || len(entries) != 1 {
+		return ModelInfo{}, false
+	}
+	info := entryInfo(entries[0])
+	info.Gateway = true
+	return info, info.ReadyChat()
 }
 
 // endpointCapabilities joins a Databricks endpoint's task and ready state, e.g. "llm/v1/chat · READY"; "" otherwise.

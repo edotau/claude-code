@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +22,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/remote/egress"
+	"github.com/edotau/claude-code/internal/routing/catalog"
+	"github.com/edotau/claude-code/internal/routing/databricks/serving"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/served"
 )
@@ -81,11 +85,7 @@ func OneShotHTTP(ctx context.Context, t providers.Target, req RunOptions, sink w
 	if !ok {
 		return wire.Result{}, errors.New("no supported HTTP one-shot dialect")
 	}
-	payload, err := oneShotBody(dialect, t.Model, req)
-	if err != nil {
-		return wire.Result{}, err
-	}
-	resp, err := sendOneShot(ctx, t.Provider, dialect, url, payload)
+	resp, err := sendOneShotGateway(ctx, t, req, dialect, url)
 	if err != nil {
 		return wire.Result{Provider: t.Provider.Name, Model: t.Model}, err
 	}
@@ -172,6 +172,38 @@ func bodyErrorCode(body []byte) string {
 func oneShotOutputLimit() error {
 	return &retry.Error{Kind: retry.KindFatal, Budget: retry.BudgetOutput,
 		Err: errors.New("one-shot answer cut off at the output token limit")}
+}
+
+// sendOneShotGateway sends a marked gateway-only model to AI Gateway; another's gateway-only 403 replays there once.
+func sendOneShotGateway(ctx context.Context, t providers.Target, req RunOptions, dialect, url string) (*http.Response, error) {
+	p, model := t.Provider, t.Model
+	gatewayURL := ""
+	if p.Preset == providers.PresetDatabricks {
+		gatewayURL = served.GatewayURL(providers.PresetHost(p.Host), dialect)
+	}
+	if gatewayURL != "" && catalog.GatewayIDs(p)[providers.MenuID(model)] {
+		url, model = gatewayURL, models.GatewayID(model)
+	}
+	payload, err := oneShotBody(dialect, model, req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := sendOneShot(ctx, p, dialect, url, payload)
+	var he *oneShotHTTPErr
+	if err == nil || gatewayURL == "" || url == gatewayURL || !errors.As(err, &he) {
+		return resp, err
+	}
+	id, ok := serving.GatewayOnly(he.status, he.msg)
+	if !ok {
+		return resp, err
+	}
+	if rerr := catalog.RecordGateway(p, id, time.Now()); rerr != nil {
+		fmt.Fprintf(os.Stderr, "%s: record gateway %s: %v\n", p.Name, id, rerr)
+	}
+	if payload, err = oneShotBody(dialect, models.GatewayID(model), req); err != nil {
+		return nil, err
+	}
+	return sendOneShot(ctx, p, dialect, gatewayURL, payload)
 }
 
 func sendOneShot(ctx context.Context, p *providers.Provider, dialect, url string, payload []byte) (*http.Response, error) {

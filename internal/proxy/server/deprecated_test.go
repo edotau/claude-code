@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -98,5 +100,100 @@ func TestFailoverRecordsInTheScopeTheCLIReads(t *testing.T) {
 	}
 	if routedDropped, _ := catalog.PickerDropped(&routed); len(routedDropped) != 0 {
 		t.Errorf("routed copy's scope holds %v, want the record only in the registry row's scope", routedDropped)
+	}
+}
+
+const gatewayOnlyBody = `{"error_code":"PERMISSION_DENIED","message":"Foundation model endpoint 'databricks-gpt-6-2-sol' ` +
+	`is a newly launched model available only via Unity Gateway"}`
+
+// newGatewayUp answers 403 gateway-only on /serving-endpoints and 200 on /ai-gateway; its URL is the host.
+func newGatewayUp(t *testing.T) *rawUp {
+	t.Helper()
+	u := &rawUp{}
+	u.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		u.mu.Lock()
+		u.reqs = append(u.reqs, recorded{r.Method, r.RequestURI, string(b), r.Header.Clone()})
+		u.mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/ai-gateway/") {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, gatewayOnlyBody)
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (*httptest.Server, *Router, *lockedBuf) {
+	t.Helper()
+	t.Setenv("DBX_KEY", "dbx-token")
+	log := &lockedBuf{}
+	var router *Router
+	srv := setupRouter(t, `{"default":"dbx","providers":{"databricks":{"dbx":{"preset":"databricks","host":"`+up.URL+`",`+
+		`"base_url":"`+up.URL+`/serving-endpoints/anthropic","routes":{"openai":"`+up.URL+`/serving-endpoints",`+
+		`"responses":"`+up.URL+`/serving-endpoints"},"auth":{"type":"key","env":"DBX_KEY"},`+
+		`"models":{"opus":"databricks-gpt-6-2-sol"}}}}}`, func(r *Router) {
+		r.client, r.log, router = up.Client(), log, r
+		if tweak != nil {
+			tweak(r)
+		}
+	})
+	return srv, router, log
+}
+
+// A gateway-only 403 marks the model, replays once on the AI Gateway with the same bearer, and persists the mark.
+func TestGatewayOnly403RetriesOnTheGateway(t *testing.T) {
+	up := newGatewayUp(t)
+	srv, r, log := gatewayRouter(t, up, nil)
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", `{"model":"databricks-gpt-6-2-sol","input":"hi"}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want the gateway's 200", resp.StatusCode)
+	}
+	r.bg.Wait()
+	g := up.got()
+	last := g[len(g)-1]
+	if last.uri != "/ai-gateway/mlflow/v1/responses" || passthroughModel([]byte(last.body)) != "system.ai.gpt-6-2-sol" {
+		t.Fatalf("last upstream call %s %s, want the gateway path with model system.ai.gpt-6-2-sol", last.uri, last.body)
+	}
+	if first := g[0]; !strings.HasPrefix(first.uri, "/serving-endpoints/") ||
+		first.hdr.Get("Authorization") != last.hdr.Get("Authorization") || last.hdr.Get("Authorization") != "Bearer dbx-token" {
+		t.Errorf("first call %s auth %q, last auth %q; want serving first and the same bearer",
+			first.uri, first.hdr.Get("Authorization"), last.hdr.Get("Authorization"))
+	}
+	if n := strings.Count(log.String(), "served via AI Gateway"); n != 1 {
+		t.Errorf("log %q has %d gateway lines, want 1", log.String(), n)
+	}
+	fresh, err := providers.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !catalog.GatewayIDs(fresh.Providers["dbx"])["gpt-6-2-sol"] {
+		t.Error("gateway mark not persisted in the picker record")
+	}
+}
+
+// A pre-marked model goes straight to the gateway: the serving path is never called.
+func TestGatewayMarkedModelSkipsServing(t *testing.T) {
+	up := newGatewayUp(t)
+	srv, _, _ := gatewayRouter(t, up, func(r *Router) {
+		reg, err := r.registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope := gatewayScope(reg.Providers["dbx"])
+		r.gateway[scope+":gpt-6-2-sol"], r.gatewayAt[scope] = time.Now(), time.Now()
+	})
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/openai/chat/completions",
+		`{"model":"databricks-gpt-6-2-sol","messages":[]}`, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want 200", resp.StatusCode)
+	}
+	g := up.got()
+	if len(g) != 1 || g[0].uri != "/ai-gateway/mlflow/v1/chat/completions" ||
+		passthroughModel([]byte(g[0].body)) != "system.ai.gpt-6-2-sol" {
+		t.Fatalf("upstream calls %+v, want one gateway chat call with model system.ai.gpt-6-2-sol", g)
 	}
 }

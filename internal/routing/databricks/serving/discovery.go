@@ -242,6 +242,7 @@ func Discover(ctx context.Context, p *providers.Provider, refresh bool) (Snapsho
 	if err != nil {
 		return Snapshot{}, errors.New("serving endpoints discovery failed; no stale cache fallback")
 	}
+	infos = providers.GatewayModels(ctx, p, infos)
 	return Snapshot{Schema: 1, Scope: scope, DiscoveredAt: time.Now().UTC(), Models: infos,
 		CheckedAt: old.CheckedAt, Checks: old.Checks, Identity: identity}, nil
 }

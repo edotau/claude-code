@@ -51,7 +51,11 @@ func DiscoverModels(ctx context.Context, p *Provider) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return discoverPages(ctx, p, source, base)
+	out, err := discoverPages(ctx, p, source, base)
+	if err != nil || source != "databricks-serving-endpoints" {
+		return out, err
+	}
+	return GatewayModels(ctx, p, out), nil
 }
 
 // discoverPages walks base's catalog pages (base's own query kept) with a cursor-loop guard and a 100-page cap.

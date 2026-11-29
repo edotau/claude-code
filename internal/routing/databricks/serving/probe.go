@@ -123,21 +123,28 @@ var deprecatedEndpointRE = regexp.MustCompile(`This endpoint ([A-Za-z0-9._-]+) i
 
 var gatewayOnlyRE = regexp.MustCompile(`Foundation model endpoint '([A-Za-z0-9._-]+)' is a newly launched model available only via Unity Gateway`)
 
-// UnservedEndpoint is the endpoint and reason ("deprecated", "gateway-only") of the two explicit not-ours answers.
+// UnservedEndpoint is the endpoint and reason ("deprecated") of the explicit 400 not-ours answer.
 func UnservedEndpoint(status int, body string) (id, reason string, ok bool) {
-	re, reason := deprecatedEndpointRE, "deprecated"
-	switch status {
-	case http.StatusBadRequest:
-	case http.StatusForbidden:
-		re, reason = gatewayOnlyRE, "gateway-only"
-	default:
+	if status != http.StatusBadRequest {
 		return "", "", false
 	}
-	m := re.FindStringSubmatch(body)
+	m := deprecatedEndpointRE.FindStringSubmatch(body)
 	if m == nil {
 		return "", "", false
 	}
-	return m[1], reason, true
+	return m[1], "deprecated", true
+}
+
+// GatewayOnly is the endpoint a 403 names as available only via Unity AI Gateway.
+func GatewayOnly(status int, body string) (id string, ok bool) {
+	if status != http.StatusForbidden {
+		return "", false
+	}
+	m := gatewayOnlyRE.FindStringSubmatch(body)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
 }
 
 // TransientHTTP reports a status that is a passing condition rather than a verdict on the model.

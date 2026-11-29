@@ -430,12 +430,24 @@ func TestUnservedEndpointNeedsTheExplicitAnswer(t *testing.T) {
 	if id, _, ok := UnservedEndpoint(400, body); !ok || id != "databricks-gpt-5" {
 		t.Errorf("400 = %q %v, want databricks-gpt-5", id, ok)
 	}
+	const gw = `{"message":"Foundation model endpoint 'databricks-gpt-6-2-sol' is a newly launched model available only via Unity Gateway"}`
 	for _, c := range []struct {
 		code int
 		body string
-	}{{429, body}, {503, body}, {200, body}, {401, body}, {400, `{"message":"bad request shape"}`}} {
+	}{{429, body}, {503, body}, {200, body}, {401, body}, {403, gw}, {400, `{"message":"bad request shape"}`}} {
 		if _, _, ok := UnservedEndpoint(c.code, c.body); ok {
 			t.Errorf("HTTP %d %q qualified, want not", c.code, c.body)
+		}
+	}
+	if id, ok := GatewayOnly(403, gw); !ok || id != "databricks-gpt-6-2-sol" {
+		t.Errorf("GatewayOnly 403 = %q %v, want databricks-gpt-6-2-sol", id, ok)
+	}
+	for _, c := range []struct {
+		code int
+		body string
+	}{{400, gw}, {200, gw}, {403, `{"message":"forbidden"}`}} {
+		if _, ok := GatewayOnly(c.code, c.body); ok {
+			t.Errorf("GatewayOnly HTTP %d %q qualified, want not", c.code, c.body)
 		}
 	}
 }

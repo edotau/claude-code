@@ -65,6 +65,8 @@ func discoveryEnv(t *testing.T) (*providers.Provider, *discoveryFake) {
 			f.list.Add(1)
 			w.WriteHeader(int(f.listCode.Load()))
 			_, _ = w.Write([]byte(`{"endpoints":[{"name":"databricks-encrypted-sentinel","task":"llm/v1/chat","state":{"ready":"READY"}}]}`))
+		case "/api/2.1/unity-catalog/models": // the gateway-only lookup; nothing extra here
+			_, _ = w.Write([]byte(`{"registered_models":[{"name":"databricks-encrypted-sentinel"}]}`))
 		default:
 			t.Errorf("unexpected HTTP path %s", r.URL.Path)
 			http.Error(w, "unexpected path", 404)

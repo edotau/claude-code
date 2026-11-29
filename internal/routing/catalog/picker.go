@@ -62,6 +62,7 @@ type DiscoverResult struct {
 	Discovered   int                   `json:"discovered"`
 	Additions    []providers.ModelInfo `json:"additions"`
 	Dropped      []string              `json:"skipped_dropped,omitempty"`
+	Gateway      []string              `json:"gateway,omitempty"`
 	Deprecated   []string              `json:"dropped_deprecated,omitempty"`
 	ProbeNote    string                `json:"probe_note,omitempty"`
 	Destinations []string              `json:"destinations"`
@@ -136,7 +137,7 @@ func discoverPickerProfile(p *providers.Provider, github githubLister, apply, ve
 		return r
 	}
 	r.Dropped = withReasons(p, r.Dropped)
-	r.Deprecated, r.ProbeNote = databricksListing(ctx, p, live, apply, verify)
+	r.Deprecated, r.Gateway, r.ProbeNote = databricksListing(ctx, p, live, apply, verify)
 	var added []providers.ModelInfo
 	if apply {
 		added, err = AppendPickerModels(p, live)
@@ -234,31 +235,46 @@ func DropPickerProfiles(reg *providers.Registry, names, ids []string, undrop, gl
 var probeEndpoints = serving.Probe
 
 // databricksListing keeps an applied listing's api_types and limits, then drops the ids the probe finds unserved.
-func databricksListing(ctx context.Context, p *providers.Provider, live []providers.ModelInfo, apply, verify bool) (dropped []string, note string) {
+func databricksListing(ctx context.Context, p *providers.Provider, live []providers.ModelInfo, apply, verify bool) (dropped, gateway []string, note string) {
 	if p.Preset != providers.PresetDatabricks {
-		return nil, ""
+		return nil, nil, ""
 	}
 	if !apply {
-		return nil, "no deprecation probe sent in a preview; --apply probes new ids (--verify also the saved ones)"
+		return nil, nil, "no deprecation probe sent in a preview; --apply probes new ids (--verify also the saved ones)"
 	}
 	if err := serving.WarmServed(p.Name, live, time.Now()); err != nil {
 		fmt.Fprintf(os.Stderr, "copilot: %s served listing not saved: %v\n", p.Name, err)
 	}
 	ids, err := probeCandidates(p, live, verify)
 	if err != nil {
-		return nil, "deprecation probe skipped: " + err.Error()
+		return nil, nil, "deprecation probe skipped: " + err.Error()
 	}
-	unserved, broken, err := unservedIDs(ctx, p, live, ids)
-	for i := 0; err == nil && i < len(unserved); i++ {
-		_, err = RecordDropped(p, unserved[i].ID, unserved[i].Reason, time.Now())
+	unserved, gateway, broken, err := unservedIDs(ctx, p, live, ids)
+	if err == nil {
+		err = recordVerdicts(p, unserved, gateway)
 	}
 	if err != nil {
-		return nil, "deprecation probe changed nothing: " + err.Error()
+		return nil, nil, "deprecation probe changed nothing: " + err.Error()
 	}
 	for _, u := range unserved {
 		dropped = append(dropped, u.ID)
 	}
-	return dropped, brokenNote(broken)
+	return dropped, gateway, brokenNote(broken)
+}
+
+// recordVerdicts drops the deprecated ids and marks the gateway-only ones.
+func recordVerdicts(p *providers.Provider, unserved []unservedID, gateway []string) error {
+	for _, u := range unserved {
+		if _, err := RecordDropped(p, u.ID, u.Reason, time.Now()); err != nil {
+			return err
+		}
+	}
+	for _, id := range gateway {
+		if err := RecordGateway(p, id, time.Now()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // withReasons appends each id's recorded drop reason, e.g. "gpt-5 (deprecated 2026-11-20)".
@@ -307,10 +323,10 @@ func probeCandidates(p *providers.Provider, live []providers.ModelInfo, verify b
 
 type unservedID struct{ ID, Reason string }
 
-// unservedIDs sends ids one request on the route each speaks and returns those answered deprecated or gateway-only.
-func unservedIDs(ctx context.Context, p *providers.Provider, live []providers.ModelInfo, ids []string) (dropped []unservedID, broken []string, err error) {
+// unservedIDs sends ids one request on the route each speaks; those answered deprecated drop, gateway-only get marked.
+func unservedIDs(ctx context.Context, p *providers.Provider, live []providers.ModelInfo, ids []string) (dropped []unservedID, gateway, broken []string, err error) {
 	if len(ids) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	byID := make(map[string]providers.ModelInfo, len(live))
 	for _, m := range live {
@@ -327,10 +343,10 @@ func unservedIDs(ctx context.Context, p *providers.Provider, live []providers.Mo
 	defer cancel()
 	results, err := probeEndpoints(ctx, p, targets, serving.CheckOptions{ClientRoutes: true, Concurrency: 4, Timeout: 30 * time.Second})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	dropped, broken = probeVerdicts(results)
-	return dropped, broken, nil
+	dropped, gateway, broken = probeVerdicts(results)
+	return dropped, gateway, broken, nil
 }
 
 func unservedAnswer(r serving.CheckResult) (reason string, ok bool) {
@@ -338,18 +354,25 @@ func unservedAnswer(r serving.CheckResult) (reason string, ok bool) {
 	return reason, ok && id == r.ID
 }
 
-// probeVerdicts splits results into unserved ids and "id: reason" lines for streams that broke.
-func probeVerdicts(results []serving.CheckResult) (dropped []unservedID, broken []string) {
+func gatewayAnswer(r serving.CheckResult) bool {
+	id, ok := serving.GatewayOnly(r.HTTP, r.Error)
+	return ok && id == r.ID
+}
+
+// probeVerdicts splits results into unserved ids, gateway-only ids and "id: reason" lines for streams that broke.
+func probeVerdicts(results []serving.CheckResult) (dropped []unservedID, gateway, broken []string) {
 	for _, r := range results {
 		reason, unserved := unservedAnswer(r)
 		switch {
+		case gatewayAnswer(r):
+			gateway = append(gateway, r.ID)
 		case unserved:
 			dropped = append(dropped, unservedID{r.ID, reason})
 		case r.Status == serving.StatusBroken:
 			broken = append(broken, r.ID+": "+r.Error)
 		}
 	}
-	return dropped, broken
+	return dropped, gateway, broken
 }
 
 // SpawnDiscover starts `models preflight --discover <profile>` detached (a goroutine would die at a launch's exec)
@@ -450,6 +473,8 @@ type pickerCatalog struct {
 	Dropped []string `json:"dropped,omitempty"`
 	// DroppedWhy maps a dropped id to "deprecated <date>"; absent for a hand drop.
 	DroppedWhy map[string]string `json:"dropped_why,omitempty"`
+	// Gateway holds MenuIDs the AI Gateway serves though /serving-endpoints answers 403; they stay listed.
+	Gateway []string `json:"gateway,omitempty"`
 }
 
 var _ = schemas.Register(schemas.Format{
@@ -480,12 +505,35 @@ func decodePicker(raw, scope string) (pickerCatalog, error) {
 	if json.Unmarshal([]byte(raw), &c) != nil || c.Schema != 1 || c.Scope != scope {
 		return c, errors.New("invalid picker additions schema or scope; refusing to overwrite")
 	}
+	c = moveGatewayDrops(c)
 	for _, m := range c.Models {
 		if m.ID == "" {
 			return c, errors.New("invalid picker additions entry; refusing to overwrite")
 		}
 	}
 	return c, nil
+}
+
+// moveGatewayDrops moves "gateway-only" drops (the old 403 verdict) into Gateway; other drops stay.
+func moveGatewayDrops(c pickerCatalog) pickerCatalog {
+	var moved []string
+	for _, id := range c.Dropped {
+		if strings.HasPrefix(c.DroppedWhy[id], "gateway-only") {
+			moved = append(moved, id)
+		}
+	}
+	if len(moved) == 0 {
+		return c
+	}
+	c.Dropped = slices.DeleteFunc(slices.Clone(c.Dropped), func(id string) bool { return slices.Contains(moved, id) })
+	c.DroppedWhy = maps.Clone(c.DroppedWhy)
+	for _, id := range moved {
+		delete(c.DroppedWhy, id)
+		if !providers.MenuIDSet(c.Gateway)[providers.MenuID(id)] {
+			c.Gateway = append(slices.Clone(c.Gateway), id)
+		}
+	}
+	return c
 }
 
 // pickerRecord reads this profile's record; only a missing record counts as empty.
@@ -635,6 +683,7 @@ func applyDrop(p *providers.Provider, c pickerCatalog, ids []string, undrop bool
 		maps.DeleteFunc(next.DroppedWhy, func(id, _ string) bool { return want[providers.MenuID(id)] })
 		return next, nil
 	}
+	next.Gateway = slices.DeleteFunc(slices.Clone(c.Gateway), func(id string) bool { return want[providers.MenuID(id)] })
 	next.Models = nil
 	for _, m := range c.Models {
 		if want[providers.MenuID(m.ID)] {
@@ -650,6 +699,10 @@ func applyDrop(p *providers.Provider, c pickerCatalog, ids []string, undrop bool
 		}
 	}
 	return next, removed
+}
+
+func sameMarks(a, b pickerCatalog) bool {
+	return slices.Equal(a.Dropped, b.Dropped) && slices.Equal(a.Gateway, b.Gateway)
 }
 
 // EditPickerDrops (un)drops ids on p's picker; write false previews; removed lists the additions a drop removes.
@@ -670,8 +723,7 @@ func EditPickerDrops(p *providers.Provider, ids []string, undrop, write bool) (r
 		}
 		var next pickerCatalog
 		next, removed = applyDrop(p, c, ids, undrop)
-		unchanged := slices.Equal(c.Dropped, next.Dropped) && len(removed) == 0
-		if unchanged || (!undrop && len(removed) == 0 && p.Preset != providers.PresetDatabricks) {
+		if sameMarks(c, next) && len(removed) == 0 || (!undrop && len(removed) == 0 && p.Preset != providers.PresetDatabricks) {
 			return nil
 		}
 		data, err := json.Marshal(next)
@@ -706,6 +758,29 @@ func RecordDropped(p *providers.Provider, id, reason string, at time.Time) (adde
 		return tx.PutCache(name, string(data), "picker additions", time.Now().UTC())
 	})
 	return added, err
+}
+
+// RecordGateway marks id as served through the AI Gateway on p's picker; a repeat changes nothing.
+func RecordGateway(p *providers.Provider, id string, at time.Time) error {
+	name, scope := pickerKey(p), pickerScope(p)
+	return updatePicker(func(tx *vault.Tx, key *vault.Key) error {
+		c, err := txPicker(tx, key, name, scope)
+		if err != nil || providers.MenuIDSet(c.Gateway)[providers.MenuID(id)] {
+			return err
+		}
+		c.Gateway = append(slices.Clone(c.Gateway), id)
+		data, err := json.Marshal(c)
+		if err != nil {
+			return errors.New("cannot encode picker additions")
+		}
+		return tx.PutCache(name, string(data), "picker additions", at.UTC())
+	})
+}
+
+// GatewayIDs is the MenuID set of ids p's picker marks as served through the AI Gateway; empty when none.
+func GatewayIDs(p *providers.Provider) map[string]bool {
+	c, _ := pickerRecord(p)
+	return providers.MenuIDSet(c.Gateway)
 }
 
 // DroppedReasons is p's recorded drop reasons by id ("deprecated 2026-11-20", "gateway-only 2026-11-21").

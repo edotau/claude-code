@@ -33,6 +33,28 @@ func BaseURL(host, dialect string) string {
 	return ""
 }
 
+// GatewayPath is dialect's Unity AI Gateway request path, or "" for a dialect the gateway does not serve.
+func GatewayPath(dialect string) string {
+	switch dialect {
+	case ProtocolAnthropic:
+		return "/ai-gateway/anthropic/v1/messages"
+	case ProtocolResponses:
+		return "/ai-gateway/mlflow/v1/responses"
+	case ProtocolOpenAI:
+		return "/ai-gateway/mlflow/v1/chat/completions"
+	}
+	return ""
+}
+
+// GatewayURL joins host with dialect's gateway path; "" when the path is empty.
+func GatewayURL(host, dialect string) string {
+	p := GatewayPath(dialect)
+	if p == "" {
+		return ""
+	}
+	return strings.TrimRight(host, "/") + p
+}
+
 // ClientPath returns the serving request path under a dialect's base URL (including ?alt=sse for streamed Gemini).
 func ClientPath(dialect, wireModel string, stream bool) string {
 	switch dialect {

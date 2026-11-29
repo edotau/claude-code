@@ -2,14 +2,17 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
+	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -219,5 +222,51 @@ func TestOpencodeMenuForAliasModels(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: alias model on menu = %v, want %v", p.Name, got, want)
 		}
+	}
+}
+
+// seedPicker writes c as p's saved picker record, as an older binary would have.
+func seedPicker(t *testing.T, p *providers.Provider, c pickerCatalog) {
+	t.Helper()
+	c.Schema, c.Scope = 1, pickerScope(p)
+	data, _ := json.Marshal(c)
+	err := updatePicker(func(tx *vault.Tx, _ *vault.Key) error {
+		return tx.PutCache(pickerKey(p), string(data), "picker additions", time.Now().UTC())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An old "gateway-only" drop reads as Gateway, not dropped; a deprecated drop stays dropped.
+func TestGatewayOnlyDropMigratesToGateway(t *testing.T) {
+	p := dropFixture(t)
+	seedPicker(t, p, pickerCatalog{Dropped: []string{"databricks-gw", "databricks-old"},
+		DroppedWhy: map[string]string{"databricks-gw": "gateway-only 2026-11-21", "databricks-old": "deprecated 2026-11-20"}})
+	if got, _ := PickerDropped(p); !slices.Equal(got, []string{"databricks-old"}) {
+		t.Fatalf("dropped = %v, want only databricks-old", got)
+	}
+	if got := GatewayIDs(p); !got[providers.MenuID("databricks-gw")] || len(got) != 1 {
+		t.Fatalf("gateway = %v, want databricks-gw", got)
+	}
+}
+
+// A hand --drop of a gateway id removes it from Gateway; --undrop does not add it back.
+func TestHandDropWinsOverGateway(t *testing.T) {
+	p := dropFixture(t)
+	if err := RecordGateway(p, "databricks-gw", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EditPickerDrops(p, []string{"databricks-gw"}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := PickerDropped(p); !slices.Equal(got, []string{"databricks-gw"}) || len(GatewayIDs(p)) != 0 {
+		t.Fatalf("dropped = %v, gateway = %v; want the hand drop alone", got, GatewayIDs(p))
+	}
+	if _, err := EditPickerDrops(p, []string{"databricks-gw"}, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(GatewayIDs(p)) != 0 {
+		t.Fatalf("gateway = %v after undrop, want none", GatewayIDs(p))
 	}
 }

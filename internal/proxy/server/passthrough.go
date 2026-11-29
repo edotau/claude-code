@@ -357,7 +357,7 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 	}
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop
 		hopIn := withFastHeader(in, len(tried) == 1 && sessionFailoverProvider(in) != "", cur.model)
-		resp, body, retried, err := r.sendHop(hopIn, cur, cur.target(), isChatCompletion(dialect, cur.path.Path))
+		resp, body, retried, err := r.sendHopGateway(hopIn, cur, dialect)
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
 				cur = next
@@ -593,6 +593,24 @@ func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 	}
 	resp, body, retried := r.retryWithoutEffort(in, cur.p, target, cur.model, resp, cur.body)
 	return resp, body, retried, nil
+}
+
+// sendHopGateway is sendHop on the AI Gateway for a marked model; a gateway-only 403 marks it and replays once there.
+func (r *Router) sendHopGateway(in *http.Request, cur passthroughHop, dialect string) (*http.Response, []byte, string, error) {
+	chat := isChatCompletion(dialect, cur.path.Path)
+	if u, gh, ok := r.gatewayHop(in, cur, dialect); ok {
+		return r.sendHop(in, gh, u, chat)
+	}
+	resp, body, retried, err := r.sendHop(in, cur, cur.target(), chat)
+	if err != nil || !r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp) {
+		return resp, body, retried, err
+	}
+	u, gh, ok := r.gatewayHop(in, cur, dialect)
+	if !ok {
+		return resp, body, retried, nil
+	}
+	drain(resp)
+	return r.sendHop(in, gh, u, chat)
 }
 
 // withEffortNone is body with reasoning_effort "none" (nil when not a JSON object) and whether it carries tools.

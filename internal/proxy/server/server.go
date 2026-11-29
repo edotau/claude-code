@@ -83,6 +83,10 @@ type Router struct {
 	headers  map[string]string // validated HARNESS_HEADERS, canonical names
 	swapMu   sync.Mutex
 	swapSeen map[string]time.Time // when each (profile, asked, served) swap was last logged, guarded by swapMu
+
+	// provider:MenuID pairs served via the AI Gateway, and when each provider's record was last read; guarded by mu
+	gateway   map[string]time.Time // gateway-only marks, keyed scope:MenuID; the value is when it was learned here
+	gatewayAt map[string]time.Time
 }
 
 // quotaDeadFor is how long a hard-quota model is skipped before the router tries it again.
@@ -95,7 +99,8 @@ func newRouterWith(secret string, mk func(string, func() time.Time) *sessionStor
 	r := &Router{secret: secret, client: guardedClient(), log: os.Stderr, now: time.Now,
 		cool: map[string]time.Time{}, dead: map[string]time.Time{}, deadAt: map[string]time.Time{},
 		cred: map[string]time.Time{}, credGen: map[string]int{},
-		marked: map[string]bool{}, deprecated: map[string]bool{}, used: map[string]profileUse{}, ka: newKeepalive(), oauth: providers.HeadlessOAuthToken}
+		marked: map[string]bool{}, deprecated: map[string]bool{},
+		gateway: map[string]time.Time{}, gatewayAt: map[string]time.Time{}, used: map[string]profileUse{}, ka: newKeepalive(), oauth: providers.HeadlessOAuthToken}
 	r.sessions = mk(secret, func() time.Time { return r.now() })
 	r.clients = &clientTokens{load: loadClientHashes}
 	r.headers = parseHeaders(os.Getenv(headersEnv), r.log)
@@ -611,16 +616,9 @@ func answerCount(w http.ResponseWriter, body []byte) (bool, error) {
 func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body proxyBody, t providers.Target, route,
 	clientModel string, count, last bool) (bool, error) {
 	p := t.Provider
-	url := served.EndpointURL(route, providers.ProtocolAnthropic, t.Model, false)
+	servingURL := served.EndpointURL(route, providers.ProtocolAnthropic, t.Model, false)
 	if count {
-		url += "/count_tokens"
-	}
-	if in.URL.RawQuery != "" {
-		url += "?" + in.URL.RawQuery
-	}
-	out, err := anthropicBody(t, body, r.rewriteFiles(in, p, route, body, count))
-	if err != nil {
-		return false, err
+		servingURL += "/count_tokens"
 	}
 	headers := func(h http.Header) {
 		copyRequestHeaders(h, in.Header)
@@ -630,9 +628,23 @@ func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body prox
 		}
 	}
 	hopIn := withFastHeader(in, !last, t.Model)
-	resp, err := r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
-		return r.sendRequestBody(hopIn, http.MethodPost, p, url, out, headers, credential)
-	})
+	send := func(url string, tt providers.Target) (*http.Response, error) {
+		if in.URL.RawQuery != "" {
+			url += "?" + in.URL.RawQuery
+		}
+		out, err := anthropicBody(tt, body, r.rewriteFiles(in, p, route, body, count))
+		if err != nil {
+			return nil, err
+		}
+		return r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
+			return r.sendRequestBody(hopIn, http.MethodPost, p, url, out, headers, credential)
+		})
+	}
+	dialect := providers.ProtocolAnthropic
+	if count {
+		dialect = "" // count_tokens has no gateway path, and an empty dialect has no gateway URL
+	}
+	resp, err := r.viaGateway(t, dialect, servingURL, send)
 	if err != nil {
 		return false, err
 	}
@@ -679,11 +691,22 @@ func (r *Router) tryOpenAI(w *statusWriter, in *http.Request, body []byte, t pro
 	if ws := translate.WebSearchOf(body); ws != nil {
 		return r.tryWebSearch(w, in, out, ws, t, clientModel, stream, last)
 	}
-	resp, err := r.sendMethod(in, http.MethodPost, p, served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false), out, func(h http.Header) {
+	hdr := func(h http.Header) {
 		h.Set("Content-Type", "application/json")
 		if stream {
 			h.Set("Accept", "text/event-stream")
 		}
+	}
+	servingURL := served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false)
+	resp, err := r.viaGateway(t, providers.ProtocolOpenAI, servingURL, func(url string, tt providers.Target) (*http.Response, error) {
+		b := out
+		if tt.Model != t.Model {
+			var err error
+			if b, err = withModel(out, tt.Model); err != nil {
+				return nil, err
+			}
+		}
+		return r.sendMethod(in, http.MethodPost, p, url, b, hdr)
 	})
 	if err != nil {
 		return false, err
@@ -775,6 +798,9 @@ func replayReminted(ctx context.Context, p *providers.Provider, sent string,
 }
 
 func authRejected(resp *http.Response, p *providers.Provider) bool {
+	if gatewayOnly403(resp, p) { // a workspace answer about the model, not the credential: the gateway replay handles it
+		return false
+	}
 	return (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || invalidToken(resp, p)) &&
 		p.Auth.HeaderStyle() != ""
 }

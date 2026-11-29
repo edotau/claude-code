@@ -208,6 +208,12 @@ func stripWirePrefix(s string) (rest string, ok bool) {
 	return s, false
 }
 
+// GatewayID is id's Unity AI Gateway spelling: [1m] and any wire prefix cut, then "system.ai." added.
+func GatewayID(id string) string {
+	rest, _ := stripWirePrefix(Strip1M(strings.TrimSpace(id)))
+	return "system.ai." + rest
+}
+
 // SameModel reports whether a and b name one model across spellings: case, [1m], wire prefixes, aliases, short forms.
 func SameModel(a, b string) bool { return ModelKey(a) == ModelKey(b) }
 
