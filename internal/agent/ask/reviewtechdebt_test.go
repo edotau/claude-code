@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const hunkDiff = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -10,0 +11,3 @@\n+x\n+y\n+z\n" +
@@ -57,7 +58,8 @@ func loopWithFindings(t *testing.T) *reviewLoop {
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := newReviewFile("h", "b", nil)
+	base := gitBase(t, root)
+	st := newReviewFile(base, base, nil)
 	st.Rounds = []reviewRound{{N: 1, Findings: []roundFinding{
 		{ID: "r-1-1", Severity: "HIGH", File: "a.go", Line: 12, Claim: "in diff"},
 		{ID: "r-1-2", Severity: "MEDIUM", File: "internal/cli/old.go", Line: 40, Claim: "pre existing"},
@@ -71,6 +73,21 @@ func loopWithFindings(t *testing.T) *reviewLoop {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// gitBase commits root's files in a new repository and returns the commit, the review base.
+func gitBase(t *testing.T, root string) string {
+	t.Helper()
+	for _, a := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"}} {
+		if _, err := proc.RunGit(context.Background(), root, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err := proc.RunGit(context.Background(), root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(head)
 }
 
 func TestPreExistingFindingFiledAsTechdebt(t *testing.T) {
@@ -135,7 +152,11 @@ func stubFixer(t *testing.T, prompts *[]string, root string) {
 func TestTriagedTechdebtNeedsOutOfDiffAndReadableCite(t *testing.T) {
 	d := loopWithFindings(t)
 	open := d.openFindings()
+	if err := os.WriteFile(filepath.Join(d.root, "added.go"), []byte("x\ny\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, o := range []fixOutcome{
+		{ID: "r-1-3", Action: resTechdebt, Cite: "added.go:1"}, // exists only in the working tree, not on the base
 		{ID: "r-1-3", Action: resTechdebt}, {ID: "r-1-3", Action: resTechdebt, Cite: "nope.go:1"},
 		{ID: "r-1-3", Action: resTechdebt, Cite: "a.go:9"}, {ID: "r-1-3", Action: resTechdebt, Cite: "fails on the base"},
 		{ID: "r-1-1", Action: resTechdebt, Cite: "a.go:1"}, // in the diff: never techdebt

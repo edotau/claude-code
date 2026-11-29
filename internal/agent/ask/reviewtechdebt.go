@@ -1,15 +1,18 @@
 package ask
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // resTechdebt is the typed settled outcome of a finding outside the lane's changed lines: filed, never fixed.
@@ -179,4 +182,24 @@ func (d *reviewLoop) settleTechdebt(diff []byte) error {
 		loopLogf("%d finding(s) outside the changed lines filed as techdebt", len(pre))
 	}
 	return err
+}
+
+// baseCite checks that cite is path:line within the file as it is on base, so new code is no evidence.
+func baseCite(root, base, cite string) error {
+	i := strings.LastIndex(cite, ":")
+	line, err := strconv.Atoi(cite[i+1:])
+	switch {
+	case i < 1 || err != nil || line < 1 || !filepath.IsLocal(cite[:i]):
+		return fmt.Errorf("%q is not a repo-relative path:line", cite)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reviewDiffTimeout)
+	defer cancel()
+	b, err := proc.RunGitRaw(ctx, root, "show", base+":"+filepath.ToSlash(cite[:i]))
+	if err != nil {
+		return fmt.Errorf("%q is not a file on the review base %s", cite[:i], base)
+	}
+	if line > numLines([]byte(b)) {
+		return fmt.Errorf("%q is past the end of the file on the review base", cite)
+	}
+	return nil
 }

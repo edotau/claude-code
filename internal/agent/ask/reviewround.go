@@ -291,6 +291,15 @@ func citedFile(root, rel string) (b []byte, why string) {
 	return b, ""
 }
 
+// numLines is the number of lines in b; an unterminated last line counts.
+func numLines(b []byte) int {
+	n := bytes.Count(b, []byte("\n"))
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
 func checkCite(root, cite string) error {
 	bad := func(why string) error {
 		return fmt.Errorf("contest needs a file:line the reviewer could read: %q %s", cite, why)
@@ -310,11 +319,7 @@ func checkCite(root, cite string) error {
 	if why != "" {
 		return bad(why)
 	}
-	lines := strings.Count(string(b), "\n")
-	if len(b) > 0 && b[len(b)-1] != '\n' {
-		lines++
-	}
-	if line > lines {
+	if line > numLines(b) {
 		return bad("is past the end of the file")
 	}
 	return nil

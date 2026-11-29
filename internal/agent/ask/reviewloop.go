@@ -744,7 +744,7 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
 	}
-	if x.Action == resTechdebt && !fileTriaged(d.root, d.conceptRel, s.ID, d.changed, f, x.Cite) {
+	if x.Action == resTechdebt && !fileTriaged(d.root, d.conceptRel, cmp.Or(d.st.Base, d.st.Head), s.ID, d.changed, f, x.Cite) {
 		return
 	}
 	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
@@ -759,9 +759,9 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 	loopLogf("%s: %s", f.ID, x.Action)
 }
 
-// fileTriaged files a finding the fixer settled as techdebt: outside the changed lines, cited by a readable path:line.
-func fileTriaged(root, concept, ledger string, changed changedSet, f roundFinding, evidence string) bool {
-	switch err := checkCite(root, evidence); {
+// fileTriaged files a finding the fixer settled as techdebt: outside the changed lines, cited by a path:line on base.
+func fileTriaged(root, concept, base, ledger string, changed changedSet, f roundFinding, evidence string) bool {
+	switch err := baseCite(root, base, evidence); {
 	case concept != "" || len(changed) == 0:
 		loopLogf("%s: stays open: techdebt is for a diff loop with a known diff", f.ID)
 		return false
