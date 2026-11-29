@@ -446,6 +446,9 @@ func TestPlanMirrorRepoTaggedWhenCWDIsAnotherRepo(t *testing.T) {
 func countPlanFiles(t *testing.T, dir string) int {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) { // a home that was never created holds no plan
+		return 0
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
