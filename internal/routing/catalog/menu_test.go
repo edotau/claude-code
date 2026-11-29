@@ -192,11 +192,14 @@ func TestMenuAddServedRequiresReadyChat(t *testing.T) {
 func TestMenuSyncVerifyPersistsGatewayMarkOnlyOnApply(t *testing.T) {
 	vaulttest.Use(t)
 	t.Setenv("SYNC_GW_TOKEN", "synthetic-token")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"Foundation model endpoint 'databricks-gpt-5-1' is a newly launched model available only via Unity Gateway"}`))
 	}))
 	t.Cleanup(srv.Close)
+	old := http.DefaultClient.Transport // Probe has no client seam: trust the test server through the default client
+	http.DefaultClient.Transport = srv.Client().Transport
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
 	p := &providers.Provider{Name: "syncgw", Preset: providers.PresetDatabricks, Host: srv.URL,
 		Protocol: providers.ProtocolOpenAI, BaseURL: srv.URL + "/serving-endpoints",
 		Auth: providers.Auth{Type: providers.AuthKey, Env: "SYNC_GW_TOKEN"}}

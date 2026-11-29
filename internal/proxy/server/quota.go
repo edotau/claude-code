@@ -271,7 +271,7 @@ func (l attemptLadder) lacks(now time.Time) func(providers.Target) bool {
 
 // tpmFront starts a ladder whose first row holds a per-minute-token cool on its model on the next workspace instead.
 func (r *Router) tpmFront(in *http.Request, l *attemptLadder) bool {
-	if len(l.rows) == 0 || !r.modelCooling(l.rows[0]) {
+	if len(l.rows) == 0 || !r.modelCooling(l.rows[0]) || r.refuseGateway(l.rows[0].Provider, l.rows[0].Model) != nil {
 		return false
 	}
 	next, ok := r.tpmHop(in, l.rows[0], l.lacks(r.now()))
