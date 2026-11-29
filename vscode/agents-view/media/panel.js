@@ -3,7 +3,7 @@
   const vscode = acquireVsCodeApi();
   const root = document.getElementById('root');
   const saved = vscode.getState() || {};
-  const state = { open: saved.open || {}, closed: saved.closed || {}, older: !!saved.older };
+  const state = { open: saved.open || {}, closed: saved.closed || {}, steps: saved.steps || {}, older: !!saved.older };
   let model = { sessions: [] };
   let error = '';
   const details = new Map();
@@ -39,12 +39,17 @@
     return el('pre', 'block ' + (cls || ''), text);
   }
 
-  function collapsible(head, body, cls) {
+  function collapsible(head, body, cls, key) {
     const wrap = el('div', 'step ' + (cls || ''));
     const h = el('div', 'step-head', null, { tabindex: '0', role: 'button', 'aria-expanded': 'false' });
     h.appendChild(head);
-    body.hidden = true;
-    const flip = () => { body.hidden = !body.hidden; h.setAttribute('aria-expanded', String(!body.hidden)); };
+    body.hidden = !(key && state.steps[key]);
+    h.setAttribute('aria-expanded', String(!body.hidden));
+    const flip = () => {
+      body.hidden = !body.hidden;
+      h.setAttribute('aria-expanded', String(!body.hidden));
+      if (key) { if (body.hidden) delete state.steps[key]; else state.steps[key] = true; save(); }
+    };
     h.addEventListener('click', flip);
     h.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); flip(); } });
     wrap.append(h, body);
@@ -56,7 +61,7 @@
     head.append(el('span', 'tool', s.kind === 'tool' ? s.tool || 'tool' : s.kind));
     if (s.arg) head.append(el('span', 'arg', s.arg));
     const body = pre(s.text || '(no content)');
-    return collapsible(head, body, s.error ? 'error' : '');
+    return collapsible(head, body, s.error ? 'error' : '', s.key);
   }
 
   function subagentDetail(box, d) {
@@ -122,6 +127,7 @@
   }
 
   function onKey(e, head, toggle) {
+    if (e.target !== head) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const all = Array.from(root.querySelectorAll('.card-head, .sess-head'));

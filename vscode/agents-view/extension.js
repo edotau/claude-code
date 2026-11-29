@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { buildModel, diffModel, findAgent, planTick } = require('./lib/model');
+const { buildModel, diffModel, findAgent, planTick, shouldPost, detailPlan, stepId } = require('./lib/model');
 const { UsageViewProvider, USAGE_VIEW_ID } = require('./lib/usage-view');
 
 const VIEW_ID = 'agentsView.tasks';
@@ -57,6 +57,9 @@ class AgentsViewProvider {
     this.pending = false;
     this.loading = new Set();
     this.lastDetail = new Map();
+    this.lastError = '';
+    this.loadingSess = new Set();
+    this.queued = new Map();
   }
 
   resolveWebviewView(view) {
@@ -112,11 +115,11 @@ class AgentsViewProvider {
       this.tasks = new Map();
       for (const s of next.sessions) for (const t of s.tasks) this.tasks.set(t.id, { task: t, sid: s.id });
       this.updateStatus(next.running);
-      if (d.changed || force) {
-        this.post({ type: 'model', model: next, error: '' });
-      }
+      if (shouldPost(d.changed, force, this.lastError)) this.post({ type: 'model', model: next, error: '' });
+      this.lastError = '';
       this.refreshDetails(d.ids);
     } catch (e) {
+      this.lastError = e.message;
       this.post({ type: 'model', model: this.model, error: e.message });
     } finally {
       this.busy = false;
@@ -126,10 +129,9 @@ class AgentsViewProvider {
 
   // Expanded tasks that changed or are still running get their detail re-read each tick.
   refreshDetails(changedIds) {
-    const changed = new Set(changedIds);
-    for (const [id, e] of this.tasks) {
-      if (this.expanded.get(id) && (changed.has(id) || e.task.status === 'running')) this.loadDetail(id);
-    }
+    const plan = detailPlan(this.tasks, this.expanded, new Set(changedIds));
+    for (const id of plan.others) this.loadDetail(id);
+    for (const [sid, ids] of plan.sessions) this.loadSession(sid, ids);
   }
 
   updateStatus(n) {
@@ -140,25 +142,55 @@ class AgentsViewProvider {
 
   async readDetail(id, e) {
     const t = e.task;
-    if (t.kind === 'subagent' || t.kind === 'workflow') {
-      const tree = JSON.parse(await run(['agents', 'tree', '--detail', '--session', e.sid, '--format', 'json']));
-      const sub = findAgent((tree.sessions || []).find((x) => x.id === e.sid) || {}, id);
-      return { type: 'detail', id, steps: sub.steps || [], result: sub.result || '' };
-    }
     const file = t.kind === 'shell' ? t.output : t.log;
     return { type: 'detail', id, text: file ? tailFile(file, TAIL_LINES) : '' };
+  }
+
+  postDetail(msg, force) {
+    const key = JSON.stringify(msg);
+    if (force || this.lastDetail.get(msg.id) !== key) { this.lastDetail.set(msg.id, key); this.post(msg); }
+  }
+
+  // One detail command per session; requests arriving meanwhile are queued and re-run after it.
+  async loadSession(sid, ids, force) {
+    if (this.loadingSess.has(sid)) {
+      const q = this.queued.get(sid) || new Map();
+      for (const id of ids) q.set(id, q.get(id) || !!force);
+      this.queued.set(sid, q);
+      return;
+    }
+    this.loadingSess.add(sid);
+    try {
+      let raw = {};
+      let error = '';
+      try {
+        const tree = JSON.parse(await run(['agents', 'tree', '--detail', '--session', sid, '--format', 'json']));
+        raw = (tree.sessions || []).find((x) => x.id === sid) || {};
+      } catch (err) { error = err.message; }
+      for (const id of ids) {
+        const a = findAgent(raw, id);
+        const steps = (a.steps || []).map((s, i) => ({ ...s, key: stepId(id, i, s) }));
+        this.postDetail(error ? { type: 'detail', id, error } : { type: 'detail', id, steps, result: a.result || '' }, force);
+      }
+    } finally {
+      this.loadingSess.delete(sid);
+      const q = this.queued.get(sid);
+      this.queued.delete(sid);
+      if (q) this.loadSession(sid, [...q.keys()], [...q.values()].some(Boolean));
+    }
   }
 
   // Posts only when the content differs from the last post; one load per task at a time.
   async loadDetail(id, force) {
     const e = this.tasks.get(id);
-    if (!e || this.loading.has(id)) return;
+    if (!e) return;
+    if (e.task.kind === 'subagent' || e.task.kind === 'workflow') return this.loadSession(e.sid, [id], force);
+    if (this.loading.has(id)) return;
     this.loading.add(id);
     try {
       let msg;
       try { msg = await this.readDetail(id, e); } catch (err) { msg = { type: 'detail', id, error: err.message }; }
-      const key = JSON.stringify(msg);
-      if (force || this.lastDetail.get(id) !== key) { this.lastDetail.set(id, key); this.post(msg); }
+      this.postDetail(msg, force);
     } finally {
       this.loading.delete(id);
     }

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick } = require('../lib/model');
+const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick, shouldPost, detailPlan, stepId } = require('../lib/model');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 const tree = {
@@ -56,4 +56,27 @@ test('forced tick during a busy tick is kept pending', () => {
 test('elapsed', () => {
   assert.equal(formatElapsed(0, 5), '');
   assert.equal(formatElapsed(1000, 66000), '1m 5s');
+});
+
+test('an unchanged model still posts to clear an earlier error', () => {
+  assert.equal(shouldPost(false, false, ''), false);
+  assert.equal(shouldPost(false, false, 'boom'), true);
+  assert.equal(shouldPost(true, false, ''), true);
+});
+
+test('detail plan: one entry per session for expanded subagents, files separate', () => {
+  const task = (kind, status) => ({ task: { kind, status }, sid: kind === 'dispatch' ? 'd' : 's1' });
+  const tasks = new Map([['a', task('subagent', 'running')], ['b', task('workflow', 'ok')],
+    ['c', task('subagent', 'running')], ['e', { task: { kind: 'subagent', status: 'ok' }, sid: 's2' }],
+    ['f', task('dispatch', 'running')]]);
+  const expanded = new Map([['a', true], ['b', true], ['e', true], ['f', true]]);
+  const p = detailPlan(tasks, expanded, new Set(['b']));
+  assert.deepEqual([...p.sessions], [['s1', ['a', 'b']]]);
+  assert.deepEqual(p.others, ['f']);
+});
+
+test('step id is stable across polls and distinguishes position', () => {
+  const s = { at: '2026-11-29T10:00:00Z', tool: 'Bash' };
+  assert.equal(stepId('t', 2, s), stepId('t', 2, { ...s, text: 'more' }));
+  assert.notEqual(stepId('t', 2, s), stepId('t', 3, s));
 });

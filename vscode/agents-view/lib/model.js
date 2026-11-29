@@ -85,6 +85,29 @@ function planTick(busy, pending, force) {
   return busy ? { run: false, pending: pending || !!force } : { run: true, pending: false };
 }
 
+// A tick posts when the model changed, was forced, or must clear an error shown by an earlier tick.
+function shouldPost(changed, force, lastError) {
+  return !!(changed || force || lastError);
+}
+
+// Expanded tasks to re-read: subagent/workflow ids grouped by session (one request each), the rest in `others`.
+function detailPlan(tasks, expanded, changed) {
+  const sessions = new Map();
+  const others = [];
+  for (const [id, e] of tasks) {
+    if (!expanded.get(id) || !(changed.has(id) || e.task.status === 'running')) continue;
+    if (e.task.kind !== 'subagent' && e.task.kind !== 'workflow') { others.push(id); continue; }
+    if (!sessions.has(e.sid)) sessions.set(e.sid, []);
+    sessions.get(e.sid).push(id);
+  }
+  return { sessions, others };
+}
+
+// Stable id of a step across polls: task id, position and its timestamp or tool.
+function stepId(taskId, i, step) {
+  return [taskId, i, (step && (step.at || step.tool || step.kind)) || ''].join('|');
+}
+
 function sessionModel(s, now) {
   const tasks = [].concat(
     (s.subagents || []).map(subagentTask),
@@ -125,4 +148,4 @@ function diffModel(prev, next) {
   return { changed: ids.length > 0 || shape(prev) !== shape(next), ids };
 }
 
-module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick };
+module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick, shouldPost, detailPlan, stepId };
