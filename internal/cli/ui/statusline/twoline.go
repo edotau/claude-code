@@ -51,10 +51,17 @@ func (d *twoData) fillContext(in input) {
 	}
 }
 
-// twoBar is w cells of ━ (filled) then ─ for pct percent, rounded (p*w+50)/100.
-func twoBar(pct float64, w int) string {
+// twoBar is w cells of ━ split at pct percent, rounded (p*w+50)/100; one glyph keeps both parts level in any font.
+func twoBar(pct float64, w int) (filled, track string) {
 	n := (clampPct(int(pct+0.5))*w + 50) / 100
-	return strings.Repeat("━", n) + strings.Repeat("─", w-n)
+	return strings.Repeat("━", n), strings.Repeat("━", w-n)
+}
+
+// barSegs is "<label> <bar> <pct>%" as cells of key: the unfilled track is the same ramp, dimmed.
+func barSegs(key, label string, pct float64, w int) []twoSeg {
+	filled, track := twoBar(pct, w)
+	return []twoSeg{{key: key, text: label + " " + filled}, {key: key, text: track, dim: true},
+		{key: key, text: fmt.Sprintf(" %d%%", clampPct(int(math.Round(pct))))}}
 }
 
 const twoSep = " · "
@@ -82,13 +89,12 @@ func twolineRows(v values) (row1, row2 []twoSeg) {
 	}
 	row1 = appendVelocity(row1, v.adds, v.dels, v.baseKind)
 	if d.hasCtx {
-		ctx := "ctx " + twoBar(d.ctxPct, 20) + fmt.Sprintf(" %d%%", clampPct(int(math.Round(d.ctxPct))))
 		toks := tokenCount(d.tokens) + "/" + tokenCount(d.size)
-		row2 = appendSep(row2, twoSeg{key: "context", text: ctx})
+		row2 = appendSep(row2, barSegs("context", "ctx", d.ctxPct, 20)...)
 		row2 = appendSep(row2, twoSeg{key: "tokens", text: toks})
 	}
 	if d.week >= 0 {
-		row2 = appendSep(row2, twoSeg{key: "limit7d", text: fmt.Sprintf("7d %s %d%%", twoBar(float64(d.week), 10), d.week)})
+		row2 = appendSep(row2, barSegs("limit7d", "7d", float64(d.week), 10)...)
 	}
 	return row1, row2
 }
@@ -115,11 +121,11 @@ func appendVelocity(row []twoSeg, adds, dels int, kind string) []twoSeg {
 }
 
 // appendSep appends s after a separator when row already has cells.
-func appendSep(row []twoSeg, s twoSeg) []twoSeg {
+func appendSep(row []twoSeg, s ...twoSeg) []twoSeg {
 	if len(row) > 0 {
 		row = append(row, twoSeg{key: "sep", text: twoSep})
 	}
-	return append(row, s)
+	return append(row, s...)
 }
 
 // twoShade is how far a derived cell background darkens its ramp color toward black.
