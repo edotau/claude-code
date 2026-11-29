@@ -89,6 +89,31 @@ func claimJevFill(key, brief string) bool {
 	return err == nil
 }
 
+// pruneJevCache deletes expired .json entries and stale .brief markers, reading at most jevPruneMax dir entries.
+func pruneJevCache(now time.Time) {
+	d, err := os.Open(jevCacheDir())
+	if err != nil {
+		return
+	}
+	defer d.Close()
+	des, _ := d.ReadDir(-1)
+	for _, de := range des {
+		name := de.Name()
+		var ttl time.Duration
+		switch filepath.Ext(name) {
+		case ".json":
+			ttl = jevCacheTTL
+		case ".brief":
+			ttl = jevFillStale
+		default:
+			continue
+		}
+		if fi, err := de.Info(); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > ttl {
+			_ = os.Remove(filepath.Join(jevCacheDir(), name))
+		}
+	}
+}
+
 // jevFillSpawn starts the detached fill; a seam, and proc refuses to relaunch the test binary.
 var jevFillSpawn = func(kind, key string) bool {
 	self, err := paths.SelfBinary()
@@ -104,8 +129,10 @@ func jevCached(kind, brief string) (jevEntry, bool) {
 	if e, ok := readJevEntry(key, time.Now()); ok {
 		return e, true
 	}
-	if claimJevFill(key, brief) && !jevFillSpawn(kind, key) {
-		_ = os.Remove(jevBriefPath(key))
+	if claimJevFill(key, brief) {
+		if !jevFillSpawn(kind, key) {
+			_ = os.Remove(jevBriefPath(key))
+		}
 	}
 	return jevEntry{}, false
 }
@@ -133,6 +160,7 @@ func jevSourced(signal string) bool {
 // runJevFill asks Jev with the normal budget and stores the answer; it always clears the marker.
 func runJevFill(kind, key string) {
 	defer func() { _ = os.Remove(jevBriefPath(key)) }()
+	defer pruneJevCache(time.Now()) // the detached fill, never the hook, walks the whole cache dir
 	b, err := os.ReadFile(jevBriefPath(key))
 	if err != nil {
 		return
