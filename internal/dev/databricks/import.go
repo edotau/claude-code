@@ -104,8 +104,7 @@ func importCandidates(path string, pick bool) ([]cfgCandidate, error) {
 		return nil, fmt.Errorf("no profiles in %s", path)
 	}
 	if pick {
-		return pickSubset("Import profiles (Enter toggles)", "import the checked profiles", cands,
-			func(c cfgCandidate) [2]string { return [2]string{c.Name, c.Host} })
+		return pickCandidates(cands)
 	}
 	return cands, nil
 }
@@ -223,6 +222,12 @@ func printImportTable(rows []importRow) {
 	}
 }
 
+// pickCandidates toggles candidates in the arrow-key picker until Done; Esc cancels.
+func pickCandidates(cands []cfgCandidate) ([]cfgCandidate, error) {
+	return pickSubset("Import profiles (Enter toggles)", "import the checked profiles", cands,
+		func(c cfgCandidate) [2]string { return [2]string{c.Name, c.Host} })
+}
+
 // pickSubset runs pickToggle over items labelled by label and keeps the checked ones.
 func pickSubset[T any](title, doneNote string, items []T, label func(T) [2]string) ([]T, error) {
 	labels := make([][2]string, len(items))
@@ -297,16 +302,25 @@ func pickPairings(cands []cfgCandidate, existing map[string]json.RawMessage, opt
 func hostPairs(plan []importRow, host string) [][2]cfgCandidate {
 	var pairs [][2]cfgCandidate
 	for _, principal := range plan {
-		if principal.Host != host || principal.Auth != providers.AuthM2M || principal.Action == "skip" || principal.PairSet {
+		if !openPrincipal(principal, host) {
 			continue
 		}
 		for _, u := range plan {
-			if u.Auth == providers.AuthOAuth && u.Action != "skip" && !u.PairingSet && u.Host == host {
+			if openUser(u, host) {
 				pairs = append(pairs, [2]cfgCandidate{principal.cfgCandidate, u.cfgCandidate})
 			}
 		}
 	}
 	return pairs
+}
+
+// openPrincipal is a service principal row on host that is still unpaired and not skipped.
+func openPrincipal(r importRow, host string) bool {
+	return r.Host == host && r.Auth == providers.AuthM2M && r.Action != "skip" && !r.PairSet
+}
+
+func openUser(r importRow, host string) bool {
+	return r.Auth == providers.AuthOAuth && r.Action != "skip" && !r.PairingSet && r.Host == host
 }
 
 // pickHostPair asks about one host's pairs, closest name match first, and records the answer in choices.
