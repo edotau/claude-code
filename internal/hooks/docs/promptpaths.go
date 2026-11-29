@@ -95,7 +95,7 @@ func scanTokens(text string, s tokenScan) []pathToken {
 	return out
 }
 
-// fieldMatches scans distinct fields: scanTokens drops duplicates, no match spans a split, and ^ or \b see fields as text.
+// fieldMatches scans distinct fields (scanTokens drops repeats); no match spans a split; ^ and \b see a field as text.
 func fieldMatches(re func() *regexp.Regexp, text string, escSpace bool, may func(string) bool) [][]string {
 	seen := map[string]bool{}
 	var out [][]string
