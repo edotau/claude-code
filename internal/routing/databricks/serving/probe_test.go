@@ -470,3 +470,22 @@ func TestProbeGatewayOnly403KeepsVerdictWithoutRetry(t *testing.T) {
 		t.Fatalf("gateway base: err=%v calls=%d, want a refusal with no request", err, calls.Load())
 	}
 }
+
+// A gateway-only 403 on the tools-less retry wins over the first attempt's 400.
+func TestProbeRetryGatewayOnlyWinsOverFirst400(t *testing.T) {
+	p, srv := probeEnv(t, "gwretry", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, withTools := body["tools"]; withTools {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Foundation model endpoint 'databricks-glm-5-2' is a newly launched model available only via Unity Gateway"}`))
+	})
+	targets := []CheckTarget{{ID: "glm-5-2", Wire: "databricks-glm-5-2"}}
+	got, err := Probe(context.Background(), p, targets, CheckOptions{Client: srv.Client(), ClientRoutes: true})
+	if _, gw := GatewayOnly(got[0].HTTP, got[0].Error); err != nil || !gw || got[0].Status != StatusFail {
+		t.Fatalf("results=%+v err=%v, want the gateway-only 403 verdict", got, err)
+	}
+}

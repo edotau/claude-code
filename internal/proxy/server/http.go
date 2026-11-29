@@ -28,15 +28,16 @@ const relayChunk = 32 << 10
 
 var relayBufs = sync.Pool{New: func() any { return new([relayChunk]byte) }}
 
-func relay(w http.ResponseWriter, resp *http.Response) {
-	if refusedRedirect(w, resp) {
+// relayFor is relay that first applies the Databricks redirect restriction when p is a Databricks row.
+func relayFor(w http.ResponseWriter, resp *http.Response, p *providers.Provider) {
+	if p != nil && p.Preset == providers.PresetDatabricks && refusedRedirect(w, resp) {
 		_ = resp.Body.Close()
 		return
 	}
-	relayBody(w, resp)
+	relay(w, resp)
 }
 
-func relayBody(w http.ResponseWriter, resp *http.Response) {
+func relay(w http.ResponseWriter, resp *http.Response) {
 	defer resp.Body.Close()
 	for k, vs := range resp.Header {
 		if !hopHeaders[http.CanonicalHeaderKey(k)] {

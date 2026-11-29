@@ -192,8 +192,10 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 		h.Set("Accept", "application/json")
 	}
 	hopIn := withFastHeader(in, !a.last, a.t.Model)
-	resp, err := a.r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
-		return a.r.sendRequestBody(hopIn, http.MethodPost, p, url, proxyBody{raw: body, model: a.t.Model}, headers, credential)
+	resp, err := a.r.viaServing(a.t, url, func() (*http.Response, error) {
+		return a.r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
+			return a.r.sendRequestBody(hopIn, http.MethodPost, p, url, proxyBody{raw: body, model: a.t.Model}, headers, credential)
+		})
 	})
 	if err != nil {
 		return nil, false, err
@@ -203,7 +205,7 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 	}
 	if resp.StatusCode != http.StatusOK {
 		noRetryIfSpent(in, resp.Header)
-		relay(w, resp)
+		relayFor(w, resp, p)
 		return nil, true, nil
 	}
 	defer resp.Body.Close()
@@ -750,8 +752,11 @@ func (r *Router) chatRound(w *statusWriter, in *http.Request, t providers.Target
 	reply *translate.Reply, done bool, err error) {
 	p := t.Provider
 	route, _ := p.Route(providers.ProtocolOpenAI)
-	resp, err := r.sendMethod(in, http.MethodPost, p, route+"/chat/completions", chat, func(h http.Header) {
-		h.Set("Content-Type", "application/json")
+	url := route + "/chat/completions"
+	resp, err := r.viaServing(t, url, func() (*http.Response, error) {
+		return r.sendMethod(in, http.MethodPost, p, url, chat, func(h http.Header) {
+			h.Set("Content-Type", "application/json")
+		})
 	})
 	if err != nil {
 		return nil, false, err

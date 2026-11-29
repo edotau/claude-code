@@ -483,7 +483,7 @@ func (r *Router) relayPassthrough(sw *statusWriter, in *http.Request, p *provide
 		overflowRewrite(resp) // a no-op on every status but 400/413, so successful replies pay nothing
 	}
 	tail := teeUsageTail(resp, in, p, dialect)
-	relay(sw, resp)
+	relayFor(sw, resp, p)
 	if tail != nil {
 		logLedgerUsage(in, p, ledgerModel(in, model), scrapeUsage(tail.Bytes(), dialect))
 	}

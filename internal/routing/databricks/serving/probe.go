@@ -198,7 +198,11 @@ func probeTarget(p *providers.Provider, o CheckOptions, t CheckTarget, chatBase,
 // retryToolsLess resends c without tools after a non-transient failure and folds the verdict into r.
 func retryToolsLess(ctx context.Context, p *providers.Provider, o CheckOptions, r CheckResult, c ProbeCall) CheckResult {
 	rep2, err2 := ProbeOnce(ctx, p, o, c)
+	_, gw := GatewayOnly(rep2.HTTP, rep2.Body)
 	switch {
+	case err2 == nil && gw: // the endpoint's verdict beats the first attempt's 400
+		r.Status, r.HTTP, r.LatencyMS = StatusFail, rep2.HTTP, rep2.LatencyMS
+		r.Error = fmt.Sprintf("HTTP %d: %s", rep2.HTTP, TruncateMsg([]byte(rep2.Body)))
 	case err2 == nil && rep2.Broken != "":
 		r.Status, r.HTTP, r.LatencyMS, r.Error, r.Events, r.Bytes = StatusBroken, rep2.HTTP, rep2.LatencyMS, rep2.Broken, rep2.Events, rep2.Bytes
 	case err2 == nil && rep2.HTTP/100 == 2:

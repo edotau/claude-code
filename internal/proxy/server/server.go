@@ -439,6 +439,9 @@ func (r *Router) noteFailure(ladder []providers.Target, i int, err error) []prov
 
 // attempts is the target then each usable fallback provider; cooling-down providers sink to the end.
 func (r *Router) attempts(in *http.Request, reg *providers.Registry, target providers.Target, clientAuth bool) attemptLadder {
+	if r.refuseGateway(target.Provider, target.Model) != nil { // a marked model is refused as asked: no demotion, cooling or sibling
+		return attemptLadder{rows: []providers.Target{target}, primary: target, coolingFrom: 1, spendCap: reg.Routing.SpendCap}
+	}
 	out := r.failoverLadderFor(in, reg, target, clientAuth)
 	for i, t := range out { // replace any model this key cannot use with its provider's next slot up front
 		if r.isDead(t) {
@@ -669,11 +672,11 @@ func (r *Router) relayAnthropic(w http.ResponseWriter, in *http.Request, p *prov
 		var capture headTailBuffer
 		orig := resp.Body
 		resp.Body = teeReadCloser{io.TeeReader(orig, &capture), orig}
-		relay(w, resp)
+		relayFor(w, resp, p)
 		logLedgerUsage(in, p, model, scrapeAnthropicUsage(capture.Bytes()))
 		return
 	}
-	relay(w, resp)
+	relayFor(w, resp, p)
 }
 
 func anthropicBody(t providers.Target, body, out proxyBody) (proxyBody, error) {

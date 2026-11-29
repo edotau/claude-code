@@ -1,7 +1,10 @@
 // Package serving owns Databricks serving-endpoint URL derivation and the served-models disk cache.
 package served
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 const (
 	// ServingRoot is the Databricks workspace serving-endpoints path prefix.
@@ -35,8 +38,18 @@ func BaseURL(host, dialect string) string {
 
 // IsGatewayPath is a path under Unity AI Gateway (/ai-gateway or a system.ai model), never called by the harness.
 func IsGatewayPath(path string) bool {
-	low := strings.ToLower(path)
-	return strings.Contains(low, "/ai-gateway") || strings.Contains(low, "system.ai.")
+	for range 3 { // percent-escapes (even doubled) must not hide the segment
+		low := strings.ToLower(path)
+		if strings.Contains(low, "/ai-gateway") || strings.Contains(low, "system.ai.") {
+			return true
+		}
+		dec, err := url.PathUnescape(path)
+		if err != nil || dec == path {
+			return false
+		}
+		path = dec
+	}
+	return false
 }
 
 // IsGatewayModel is a Unity Catalog system.ai model id, only AI Gateway serves under that name.

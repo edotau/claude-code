@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -224,5 +225,44 @@ func TestGatewayPathAndIDRefusedWithoutUpstreamCall(t *testing.T) {
 	}
 	if n := len(up.got()); n != 0 {
 		t.Errorf("%d upstream calls, want none: %v", n, up.got())
+	}
+}
+
+// The translated web-search chat round is refused and marked like any serving call, then refused without a call.
+func TestChatRoundRefusesGatewayOnly(t *testing.T) {
+	up := newGatewayUp(t)
+	_, r, _, _ := gatewayRouter(t, up, nil)
+	reg, err := r.registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := providers.Target{Provider: reg.Providers["dbx"], Model: "databricks-gpt-6-2-sol"}
+	for range 2 {
+		in := httptest.NewRequest(http.MethodPost, "/p/dbx/v1/messages", nil)
+		_, _, err := r.chatRound(nil, in, target, []byte(`{}`), true)
+		if _, ok := errors.AsType[*gatewayRefusal](err); !ok {
+			t.Fatalf("chatRound err = %v, want a gateway refusal", err)
+		}
+	}
+	r.bg.Wait()
+	if n := len(up.got()); n != 1 {
+		t.Errorf("%d upstream calls, want 1 (the marking 403, then none)", n)
+	}
+}
+
+// A marked primary keeps a one-row ladder: no sibling, fallback or demotion can take its place.
+func TestAttemptsMarkedPrimaryHasNoSibling(t *testing.T) {
+	up := newGatewayUp(t)
+	_, r, _, _ := gatewayRouter(t, up, nil)
+	reg, err := r.registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := providers.Target{Provider: reg.Providers["dbx"], Model: "databricks-gpt-6-2-sol"}
+	r.markGateway(target.Provider, target.Model, target.Model)
+	r.bg.Wait()
+	in := httptest.NewRequest(http.MethodPost, "/p/dbx/v1/messages", nil)
+	if rows := r.attempts(in, reg, target, false).rows; len(rows) != 1 || rows[0].Provider.Name != "dbx" {
+		t.Fatalf("ladder rows = %+v, want only the marked primary", rows)
 	}
 }

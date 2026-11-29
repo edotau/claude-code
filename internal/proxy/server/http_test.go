@@ -413,12 +413,24 @@ func TestRelayRedirectLocation(t *testing.T) {
 		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {c.loc}},
 			Body: io.NopCloser(strings.NewReader("")), Request: req}
 		rec := httptest.NewRecorder()
-		relay(rec, resp)
+		relayFor(rec, resp, &providers.Provider{Preset: providers.PresetDatabricks})
 		if rec.Code != c.wantStatus || rec.Header().Get("Location") != c.wantLoc {
 			t.Errorf("Location %q: status %d Location %q, want %d %q", c.loc, rec.Code, rec.Header().Get("Location"), c.wantStatus, c.wantLoc)
 		}
 		if c.wantStatus == http.StatusForbidden && !strings.Contains(rec.Body.String(), "Unity AI Gateway") {
 			t.Errorf("Location %q: body %q lacks the gateway refusal", c.loc, rec.Body.String())
 		}
+	}
+}
+
+// A non-Databricks provider keeps its Location header on a relayed 3xx.
+func TestRelayForKeepsLocationOffDatabricks(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "https://api.example.com/v1/messages", nil)
+	resp := &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {"/v2/messages"}},
+		Body: io.NopCloser(strings.NewReader("")), Request: req}
+	rec := httptest.NewRecorder()
+	relayFor(rec, resp, &providers.Provider{Name: "plain"})
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/v2/messages" {
+		t.Errorf("status %d Location %q, want the redirect relayed unchanged", rec.Code, rec.Header().Get("Location"))
 	}
 }
