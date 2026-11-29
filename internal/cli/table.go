@@ -53,13 +53,20 @@ const (
 var alphabetical = map[string]bool{groupAuth: true, groupSession: true, groupDiagnostics: true, groupSettings: true}
 
 var (
-	commandsInit  sync.Once
-	commandsCache []command
+	commandsInit   sync.Once
+	commandsCache  []command
+	commandsByName map[string]*command
 )
 
 // commands returns the fixed verb table, built once per process; callers must not mutate it.
 func commands() []command {
-	commandsInit.Do(func() { commandsCache = buildCommands() })
+	commandsInit.Do(func() {
+		commandsCache = buildCommands()
+		commandsByName = make(map[string]*command, len(commandsCache))
+		for i := len(commandsCache) - 1; i >= 0; i-- {
+			commandsByName[commandsCache[i].name] = &commandsCache[i]
+		}
+	})
 	return commandsCache
 }
 
@@ -250,13 +257,8 @@ func helpOrBare(page helptext.Page, args []string) (code int, ok bool) {
 
 // lookup finds a command by its name.
 func lookup(name string) *command {
-	cmds := commands()
-	for i := range cmds {
-		if cmds[i].name == name {
-			return &cmds[i]
-		}
-	}
-	return nil
+	commands()
+	return commandsByName[name]
 }
 
 // wireSeams sets the cross-package UI seams once, in a fixed order, before any verb runs.

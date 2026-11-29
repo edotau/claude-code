@@ -445,6 +445,12 @@ var datePartRE = sync.OnceValue(func() *regexp.Regexp {
 
 // isPlaceholder: <...>, {...}, a * or ? glob, or a YYYY/MM/DD segment of the file name.
 func isPlaceholder(tok string) bool {
+	if !strings.ContainsAny(tok, "*?<{") {
+		base := filepath.Base(tok)
+		if !strings.Contains(base, "YYYY") && !strings.Contains(base, "MM") && !strings.Contains(base, "DD") {
+			return false
+		}
+	}
 	return placeholderRE().MatchString(tok) || datePartRE().MatchString(filepath.Base(tok))
 }
 

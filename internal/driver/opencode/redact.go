@@ -132,12 +132,18 @@ func redactURLQuery(entry map[string]any) {
 	entry["url"] = u.String() + marker
 }
 
-var rawUserinfoRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([^:/?#]*://)[^/?#]*@`) })
-
 // redactRawURL is redactURLQuery's string-level form for a URL net/url rejects.
 func redactRawURL(raw string) string {
 	if strings.ContainsRune(raw, '@') {
-		raw = rawUserinfoRE().ReplaceAllString(raw, "$1")
+		if scheme, rest, ok := strings.Cut(raw, "://"); ok && !strings.ContainsAny(scheme, ":/?#") {
+			end := strings.IndexAny(rest, "/?#")
+			if end < 0 {
+				end = len(rest)
+			}
+			if at := strings.LastIndexByte(rest[:end], '@'); at >= 0 {
+				raw = scheme + "://" + rest[at+1:]
+			}
+		}
 	}
 	marker := ""
 	if i := strings.IndexByte(raw, '#'); i >= 0 {

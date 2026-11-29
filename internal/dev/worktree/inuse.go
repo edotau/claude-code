@@ -357,6 +357,9 @@ var commName func(pid int) string
 
 // descendsFrom reports whether pid's parent chain passes through any pid in roots.
 func descendsFrom(pid int, roots map[int]bool) bool {
+	if len(roots) == 0 {
+		return false
+	}
 	for anc := range ancestry(pid) {
 		if anc != pid && roots[anc] {
 			return true

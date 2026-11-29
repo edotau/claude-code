@@ -316,10 +316,12 @@ func render(title string, s pickState, color bool) string {
 			b.WriteString("\x1b[K\r\n")
 			continue
 		}
-		prefix, line := "  ", ansi.Status(color, muteDetail(color, row))
+		prefix, line := "  ", ""
 		if i == s.sel {
 			prefix = accentMark(color, "▸") + " "
 			line = selected(color, ansi.Strip(row))
+		} else {
+			line = ansi.Status(color, muteDetail(color, row))
 		}
 		b.WriteString(prefix)
 		b.WriteString(line)

@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"crypto/rand"
@@ -12,7 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -310,12 +311,7 @@ func topK(all []scoredHit, k int) []scoredHit {
 		}
 	}
 	out := []scoredHit(h)
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].cos != out[j].cos {
-			return out[i].cos > out[j].cos
-		}
-		return out[i].idx < out[j].idx
-	})
+	slices.SortFunc(out, func(a, b scoredHit) int { return cmp.Or(cmp.Compare(b.cos, a.cos), cmp.Compare(a.idx, b.idx)) })
 	return out
 }
 
