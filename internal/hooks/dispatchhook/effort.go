@@ -190,7 +190,7 @@ func headerValue(re *regexp.Regexp, header string) string {
 	return ""
 }
 
-// relayPrompt wraps a relay prompt in its fixed ask (a session's own marker prompt is rebuilt for the type); non-empty denies.
+// relayPrompt wraps a relay prompt in its fixed ask (this session's marker prompt is rebuilt for the type); "" or a deny.
 func (e *effortPlan) relayPrompt(promptField, session string) string {
 	st, _ := e.updated["subagent_type"].(string)
 	prompt, _ := e.updated[promptField].(string)
