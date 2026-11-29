@@ -4,6 +4,7 @@ package tree
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,10 +17,18 @@ import (
 )
 
 const (
-	shellUnknown = "unknown" // no notification and the session is not live: the exit was never recorded
-	shellCmdMax  = 1000
-	shellDescMax = 200
+	shellUnknown  = "unknown" // no notification and the session is not live: the exit was never recorded
+	shellCmdMax   = 1000
+	shellDescMax  = 200
+	bashRecentMax = 256 // foreground Bash calls kept so a late-backgrounded one can still be bound
+	bashRecentCmd = 500
 )
+
+// bashUse is a foreground Bash tool_use kept until its result shows whether it moved to the background.
+type bashUse struct {
+	desc, cmd string
+	at        time.Time
+}
 
 // Shell is one background Bash task of a session; Status is running|completed|failed|killed|unknown.
 type Shell struct {
@@ -45,7 +54,7 @@ type shellRec struct {
 }
 
 var shellMarkers = [][]byte{
-	[]byte(`"run_in_background"`), []byte(`"backgroundTaskId"`), []byte(`<task-notification>`), []byte(`.output`),
+	[]byte(`"name":"Bash"`), []byte(`"run_in_background"`), []byte(`"backgroundTaskId"`), []byte(`<task-notification>`), []byte(`.output`),
 }
 
 var (
@@ -108,13 +117,32 @@ func (f *folder) addLaunches(rec shellLine, at time.Time) {
 		return
 	}
 	for _, b := range blocks {
-		if b.Type == "tool_use" && b.Name == "Bash" && b.Input.Background {
-			f.e.Shells = append(f.e.Shells, shellRec{
-				TU: b.ID, Started: at,
-				Desc: textutil.CapRunes(textutil.OneLine(b.Input.Description), shellDescMax, "…"),
-				Cmd:  textutil.CapRunes(textutil.RedactSecrets(b.Input.Command), shellCmdMax, "…"),
-			})
+		if b.Type != "tool_use" || b.Name != "Bash" {
+			continue
 		}
+		desc := textutil.CapRunes(textutil.OneLine(b.Input.Description), shellDescMax, "…")
+		if b.Input.Background {
+			f.e.Shells = append(f.e.Shells, shellRec{
+				TU: b.ID, Started: at, Desc: desc,
+				Cmd: textutil.CapRunes(textutil.RedactSecrets(b.Input.Command), shellCmdMax, "…"),
+			})
+			continue
+		}
+		f.rememberBash(b.ID, bashUse{desc: desc, at: at,
+			cmd: textutil.CapRunes(textutil.RedactSecrets(b.Input.Command), bashRecentCmd, "…")})
+	}
+}
+
+// rememberBash keeps the newest bashRecentMax foreground calls, evicting the oldest.
+func (f *folder) rememberBash(id string, u bashUse) {
+	if f.bash == nil {
+		f.bash = map[string]bashUse{}
+	}
+	f.bash[id] = u
+	f.bashOrder = append(f.bashOrder, id)
+	if len(f.bashOrder) > bashRecentMax {
+		delete(f.bash, f.bashOrder[0])
+		f.bashOrder = f.bashOrder[1:]
 	}
 }
 
@@ -135,12 +163,32 @@ func (f *folder) addTaskID(rec shellLine) {
 		return
 	}
 	for _, b := range blocks {
-		for i := range f.e.Shells {
-			if r := &f.e.Shells[i]; r.TU == b.ToolUseID && r.ID == "" {
-				r.ID = res.TaskID
-			}
+		if b.ToolUseID != "" && !f.bindTask(b.ToolUseID, res.TaskID) {
+			f.lateShell(b.ToolUseID, res.TaskID)
 		}
 	}
+}
+
+// bindTask names the task id of the explicit launch tu; false when tu launched none.
+func (f *folder) bindTask(tu, id string) bool {
+	for i := range f.e.Shells {
+		if r := &f.e.Shells[i]; r.TU == tu {
+			r.ID = cmp.Or(r.ID, id)
+			return true
+		}
+	}
+	return false
+}
+
+// lateShell records a foreground Bash call that was moved to the background: its result carries the task id.
+func (f *folder) lateShell(tu, id string) {
+	u, ok := f.bash[tu]
+	if !ok {
+		return
+	}
+	f.e.Shells = append(f.e.Shells, shellRec{TU: tu, ID: id, Desc: u.desc, Started: u.at,
+		Cmd: textutil.CapRunes(u.cmd, shellCmdMax, "…")})
+	delete(f.bash, tu)
 }
 
 // addNotifications closes the shells named by the line's task-notification blocks; the first notification wins.

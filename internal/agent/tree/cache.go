@@ -195,6 +195,9 @@ type folder struct {
 	e    *scanEntry
 	byID map[string]int
 	seen map[string]bool
+
+	bash      map[string]bashUse // recent foreground Bash calls by tool_use id (this scan only)
+	bashOrder []string
 }
 
 func newFolder(e *scanEntry) *folder {

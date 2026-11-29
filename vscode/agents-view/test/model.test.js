@@ -86,13 +86,16 @@ test('step id keys on seq so a sliding window keeps surviving keys', () => {
   assert.notEqual(stepId('t', 2, old), stepId('t', 3, old));
 });
 
-test('dispatch timing comes from the serialized duration', () => {
-  const now = 1_000_000;
-  const done = dispatchTask({ id: 'd1', status: 'ok', duration: '1m3.5s' }, now);
-  assert.equal(done.started, now - 63500);
-  assert.equal(done.ended, now);
-  const live = dispatchTask({ id: 'd2', status: 'running', duration: '850ms' }, now);
-  assert.equal(live.started, now - 850);
+test('dispatch timing is anchored on started and stable across polls', () => {
+  const started = '2026-11-29T19:00:00Z';
+  const t0 = Date.parse(started);
+  const a = dispatchTask({ id: 'd1', status: 'ok', started, duration: '1m3.5s' });
+  const b = dispatchTask({ id: 'd1', status: 'ok', started, duration: '1m3.5s' });
+  assert.deepEqual(a, b);
+  assert.equal(a.started, t0);
+  assert.equal(a.ended, t0 + 63500);
+  const live = dispatchTask({ id: 'd2', status: 'running', started, duration: '850ms' });
+  assert.equal(live.started, t0);
   assert.equal(live.ended, 0);
-  assert.equal(dispatchTask({ id: 'd3', status: 'ok' }, now).started, 0);
+  assert.equal(dispatchTask({ id: 'd3', status: 'ok' }).started, 0);
 });

@@ -47,16 +47,16 @@ function goDuration(s) {
   return total;
 }
 
-// dispatchTimes derives start/end from the record's duration, the only timing Dispatch carries.
-function dispatchTimes(d, now) {
-  const dur = goDuration(d.duration);
-  if (!dur) return { started: 0, ended: 0 };
+// dispatchTimes anchors on the record's start time; duration gives a finished dispatch its end, independent of now.
+function dispatchTimes(d) {
+  const started = ms(d.started);
   const running = mapStatus(d.status) === 'running';
-  return { started: now - dur, ended: running ? 0 : now };
+  if (!started) return { started: 0, ended: 0 };
+  return { started, ended: running ? 0 : started + goDuration(d.duration) };
 }
 
-function dispatchTask(d, now = Date.now()) {
-  const t = dispatchTimes(d, now);
+function dispatchTask(d) {
+  const t = dispatchTimes(d);
   return {
     id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: first(d.description, d.task, d.id),
     agent: first(d.agent), model: first(d.model), started: t.started, ended: t.ended,
@@ -129,7 +129,7 @@ function sessionModel(s, now) {
   const tasks = [].concat(
     (s.subagents || []).map(subagentTask),
     workflowTasks(s),
-    (s.dispatches || []).map((d) => dispatchTask(d)),
+    (s.dispatches || []).map(dispatchTask),
     (s.shells || []).map(shellTask),
   );
   const updated = ms(s.updated);

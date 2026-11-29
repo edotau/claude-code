@@ -83,21 +83,22 @@ type Activity struct {
 // Dispatch is one `claude-code agents ask` a relay subagent launched, read from state/harness/dispatch/<id>.json.
 type Dispatch struct {
 	total          subtreeTotal
-	ID             string `json:"id"`
-	Agent          string `json:"agent"`
-	Provider       string `json:"provider,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Status         string `json:"status"` // running|ok|error, mirroring agent.Record
-	Duration       string `json:"duration,omitempty"`
-	Runner         string `json:"runner,omitempty"` // "pi" when the pi runner carried the asked agent's run
-	Fallback       string `json:"fallback,omitempty"`
-	FallbackReason string `json:"fallbackReason,omitempty"`
-	Matched        string `json:"matched,omitempty"` // "heuristic" when inferred rather than read directly
-	Repo           string `json:"repo,omitempty"`    // main checkout root; set on the machine-wide running list
-	Route          string `json:"route,omitempty"`   // the overlay confinement it was launched on; "" is no overlay confinement
-	Proxy          string `json:"proxy,omitempty"`   // the proxy route label the final attempt ran through, once recorded
-	Task           string `json:"task,omitempty"`    // first line of the brief's task, past any Owned/Mode/Verify header
-	Log            string `json:"log,omitempty"`     // absolute path of the run's combined stdout+stderr log
+	ID             string    `json:"id"`
+	Agent          string    `json:"agent"`
+	Provider       string    `json:"provider,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	Status         string    `json:"status"` // running|ok|error, mirroring agent.Record
+	Duration       string    `json:"duration,omitempty"`
+	Started        time.Time `json:"started,omitzero"` // the record's start; elapsed is started + duration
+	Runner         string    `json:"runner,omitempty"` // "pi" when the pi runner carried the asked agent's run
+	Fallback       string    `json:"fallback,omitempty"`
+	FallbackReason string    `json:"fallbackReason,omitempty"`
+	Matched        string    `json:"matched,omitempty"` // "heuristic" when inferred rather than read directly
+	Repo           string    `json:"repo,omitempty"`    // main checkout root; set on the machine-wide running list
+	Route          string    `json:"route,omitempty"`   // the overlay confinement it was launched on; "" is no overlay confinement
+	Proxy          string    `json:"proxy,omitempty"`   // the proxy route label the final attempt ran through, once recorded
+	Task           string    `json:"task,omitempty"`    // first line of the brief's task, past any Owned/Mode/Verify header
+	Log            string    `json:"log,omitempty"`     // absolute path of the run's combined stdout+stderr log
 
 	Files []string `json:"files,omitempty"` // --files: files the run wrote that are still dirty, repo-relative
 	Note  string   `json:"note,omitempty"`  // --files: the run's latest undelivered note to its dispatcher
