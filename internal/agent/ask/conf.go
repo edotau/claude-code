@@ -21,7 +21,7 @@ type runConf struct {
 
 // keySet binds the config flags to c: Set types a key onto the settings and Explicit reports it typed.
 func keySet(c *runConf) *flag.FlagSet {
-	ks := flag.NewFlagSet("keys", flag.ContinueOnError)
+	ks := helptext.NewFlagSet("keys", helptext.Page{Usage: "ask config keys (internal; never printed)"})
 	ks.SetOutput(io.Discard)
 	registerConfFlags(ks, c) // registering resets c to the defaults: the caller fills it after
 	return ks
