@@ -341,6 +341,8 @@ func TestFindClassesJSHeaderBracesAndNeighbours(t *testing.T) {
 	for src, want := range map[string]int{
 		"class C<T extends { x: string }> {\n" + members + "}\n":         21,
 		"class C extends mixin({}) {\n" + members + "}\n":                21,
+		"class C extends mixin(a < b ? X : Y) {\n" + members + "}\n":     21,
+		"class C extends mixin(a > b ? X : Y) {\n" + members + "}\n":     21,
 		"class C { f = () => 1\n m() {} }":                               2,
 		"class C {\n  x = 1\n  get y() { return 1 }\n}":                  1,
 		"class C {\n  f = (a) =>\n    g(a,\n      1)\n  async m() {}\n}": 2,

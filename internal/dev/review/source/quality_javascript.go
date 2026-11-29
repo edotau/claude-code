@@ -98,28 +98,39 @@ func jsScan(content, language string) string {
 
 // jsClassBody is the braced class body after the name in literal-blanked code, or "" when it has none.
 func jsClassBody(code string, nameEnd int) string {
-	depth := 0 // nesting of <>, () and {} inside the header (generics, constraints, extends calls)
+	depth, parens := 0, 0 // depth nests <> and {} (generics, constraints); parens nests () of extends calls
 	for i := nameEnd; i < len(code); i++ {
-		if depth == 0 && code[i] == '{' {
+		if depth == 0 && parens == 0 && code[i] == '{' {
 			return jsFunctionBody(code, i)
 		}
-		if depth == 0 && code[i] == ';' {
+		if depth == 0 && parens == 0 && code[i] == ';' {
 			return ""
 		}
-		depth = max(0, depth+jsHeaderDelta(code, i))
+		switch code[i] {
+		case '(':
+			parens++
+		case ')':
+			parens = max(0, parens-1)
+		default:
+			depth = max(0, depth+jsHeaderDelta(code, i, parens > 0))
+		}
 	}
 	return ""
 }
 
-// jsHeaderDelta is the nesting change of the header byte at i; the > of => closes nothing.
-func jsHeaderDelta(code string, i int) int {
+// jsHeaderDelta is the <>/{} nesting change of the header byte at i; inside parens < and > are operators.
+func jsHeaderDelta(code string, i int, inParens bool) int {
 	switch code[i] {
-	case '{', '<', '(':
+	case '{':
 		return 1
-	case '}', ')':
+	case '<':
+		if !inParens {
+			return 1
+		}
+	case '}':
 		return -1
 	case '>':
-		if code[i-1] != '=' {
+		if !inParens && code[i-1] != '=' {
 			return -1
 		}
 	}
