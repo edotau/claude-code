@@ -39,8 +39,7 @@ internal/hooks. Change both, install projections, hand-edit existing Claude sett
 - Safety runs separately so other groups cannot delay a block.
 - Async PostToolUse runs Bash plan ticks/claims after tool return; notes arrive later.
   Keep the sync Bash matcher for dispatch hooks; install the async entry per settings-management.
-- No per-group switch: declared groups run. One-launch debug override: `HARNESS_HOOK_SKIP=<module>[,…]` or all
-  in hook env; all spares safety-scan unless named. Fix narrowly or delete spec/handler; never skip via vault.
+- No per-group switch or skip: declared groups run; fix a misbehaving module narrowly or delete its spec and handler.
 
 Telemetry records event/module/outcome/duration/session-id prefix/tool/rule/verdict and per-step `legs` (fixed
 step names; memory-start), never command/path/brief/secrets.
@@ -87,43 +86,29 @@ Safety policy follows; mechanism details for named hooks are in
 `safety-scan` has six rules and applies them to every agent, leaves included. Rules 1 to 3, 5 and 6 check
 each Bash call:
 
-1. Attribution: an AI-attribution footer (`Co-Authored-By: Claude`, `Generated with Claude Code` and the like) in a
-   commit, merge or tag message, or in a PR title or body, blocks (`CLAUDE.md` hard rule 3). The PR forms are
-   `gh pr create` and `gh pr edit` (`--title`/`-t`, `--body`/`-b`, the contents of a `--body-file`/`-F` file) and
-   `claude-code worktree pr create`; a message file the same command writes counts.
-2. Deny rules: a command that matches a `permissions.deny` rule in `~/.claude/settings.json` (template fallback, no
-   other file) blocks; `sudo` follows `Bash(sudo:*)`. A write to a path an `Edit(...)` deny glob covers blocks too,
-   whether by redirect, `cp`/`mv`/`rm` or an interpreter script (`//` absolute, `~/`, `/` = `~/.claude/`, `**/`,
-   relative = cwd); an interpreter script that only may write one asks.
-3. CLAUDE.md: main session only (owner, 2026-11-24). A subagent (payload `agent_id`, or `HARNESS_DISPATCH_ID` set)
-   that writes, moves, links or removes a file named `CLAUDE.md` (any directory, or a symlink to one; case-folded
-   where the filesystem folds case) is blocked and told to hand the change back to the main session with the exact
-   path and edit. A user-started Pi has no dispatch id, so it is the main session. Shapes: edit tools, `apply_patch`
-   (tool or shell), redirect (a `$NAME` target the command assigns the file), `tee`, `sed -i`, `perl -i`,
-   `cp`/`mv`/`install` (`-t DIR`), `ln` (source or link), `rm` and `git checkout|restore|rm|mv|clean`. Claude's edit
-   tools reach the rule through every harness launch's `--settings` layer (group `safety-claude-edit`).
-4. Lint suppression (owner, 2026-11-24; `internal/hooks/safety/suppress.go`): main session: ask; agents: deny. An
-   Edit, Write, MultiEdit, NotebookEdit or `apply_patch` that ADDS a line with a lint or type-check suppression marker
-   (`noqa`, `type: ignore`, `pylint: disable`, `pyright: ignore`, `eslint-disable`, `nolint`, `@ts-ignore`, `shellcheck
-   disable`, Rust `allow`; one regexp table) is refused; lines already in the old text or file never count, and Bash
-   and `.md`/`.mdx` files are exempt. The main session's ask is a rare exception: it leads "refactor is the default;
-   approve only if the fix is disproportionate", then marker, file:line, the line and its reason (the comment after
-   the marker or the comment line above, else "no reason given"). An agent gets a deny telling it to hand the line back
-   in `UNFIXED` with its reason. Leaves reach it through `safety-claude-edit`; the main session needs the owner's
-   `settings.json` `safety-scan` matcher to name the edit tools (`Bash|Write|Edit|MultiEdit|NotebookEdit`).
-5. Whole-suite test run (owner, 2026-11-26; `internal/hooks/safety/suitegate.go`): a whole-suite run (`go test ./...`,
-   `<dir>/...`, `all` or a `$(…)` list; `make test|audit|verify`; `pytest`/`tox` over nothing, directories or globs;
-   `npm|pnpm|yarn|bun test`, `run test*|vitest|jest`, `npx vitest|jest` over nothing or directories; `cargo|mvn|gradle
-   test` unfiltered; `worktree gate --run` without `--scope`, `worktree land --full-verify`) blocks in any agent and in
-   any linked worktree; it allows the main session in the main checkout and every narrowed run (`go test -run
-   '^TestName$' ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`).
+1. Attribution: an AI-attribution footer in a commit, merge or tag message, or a PR title or body, blocks (`CLAUDE.md`
+   hard rule 3).
+2. Deny rules: a command matching a `permissions.deny` rule in `~/.claude/settings.json` (template fallback) blocks,
+   `sudo` per `Bash(sudo:*)`; so does a write to a path an `Edit(...)` deny glob covers; an interpreter script that
+   only may write one asks. Forms and glob semantics: `hook-details.md` → safety-scan.
+3. CLAUDE.md: main session only (owner, 2026-11-24; R13). A subagent (payload `agent_id` or a dispatch id) that
+   writes, moves, links or removes any `CLAUDE.md` is blocked and told to hand back the exact path and edit; a
+   user-started Pi is the main session. Claude's edit tools reach it through the `safety-claude-edit` launch layer;
+   shapes: `hook-details.md` → safety-scan.
+4. Lint suppression (owner, 2026-11-24; `internal/hooks/safety/suppress.go`): an edit that ADDS a lint or type-check
+   suppression marker asks in the main session (refactor is the default; approve only a disproportionate fix) and
+   denies an agent, which hands the line back in `UNFIXED` with its reason. Existing lines, Bash and `.md`/`.mdx` never
+   count. The main session's ask needs the owner's `safety-scan` matcher to name `Bash|Write|Edit|MultiEdit|NotebookEdit`.
+   Markers and ask layout: `hook-details.md` → safety-scan.
+5. Whole-suite test run (owner, 2026-11-26; `internal/hooks/safety/suitegate.go`): blocks in any agent and any linked
+   worktree; the main session in the main checkout and every narrowed run (one package, `-run`, a test file, `-k`)
+   pass. Patterns: `hook-details.md` → safety-scan.
 6. Read-only review (`internal/hooks/safety/safety.go`): a dispatch whose brief header is `Mode: read-only review`
    is blocked from every write, by edit tools or Bash, including `git apply`, `git am` and `patch` (inspect-only
    forms such as `--check` pass). `claude-code doctor probe [--agent <name>]` checks this gate.
 
-Claude asks; an agent without ask gets a block. A leaf gets no exception from any rule.
-Commands are matched as invocations, not as data text. Blocks name the allowed route and the owner's `!`;
-`claude-code doctor audit` logs no command text.
+A leaf gets no exception from any rule; invocation matching, block wording and audit logging: `hook-details.md` →
+safety-scan.
 
 - **safety-scan — PreToolUse:** enforces the six rules above.
 - **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
@@ -135,7 +120,8 @@ Commands are matched as invocations, not as data text. Blocks name the allowed r
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.
-- **dispatch cap / slots:** 24 per available account, machine-wide, capped at 4 × CPUs.
+- **dispatch cap / slots:** 24 per available account (a profile's `concurrency` overrides), machine-wide, capped at
+  4 × CPUs.
   Excess spawns are unrecorded, never blocked. Description is resolved `<model>: <task>`;
   `agents label <type>` computes it; auto labels peek.
 - **dispatch-failure / dispatch-workflow / dispatch-stop — failure/post/stop:** retire slots, attach finished receipts
@@ -205,7 +191,7 @@ Without the mod, including headless/other CLIs, hooks rewrite normally.
 2. Name instructions and the evidence artifact in the block.
 3. Release only on evidence (mtime, receipt, exit).
 4. Cap Stop gates with visible fail-open. Input gates reject and allow retries.
-   Infra fails open except workflow route-preview errors; Blocks hooks fail closed on panic, timeout or bad payload.
+   Infra fails open; Blocks hooks fail closed on panic, timeout or bad payload.
 
 Test block, evidence-release and cap paths. Live probes read payloads from data files, not quoted command text;
 tally allow/ask/block. Permission rules live in settings; ask beats allow.
@@ -231,4 +217,3 @@ Automated hook work changes cost only (R27).
 11. Failure policy: Authoring a gate, item 4.
 
 Debug with doctor, telemetry and a saved-payload single-module replay; read status/output separately.
-Use the one-launch override above only to diagnose, then fix/delete the module.

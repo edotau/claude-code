@@ -9,8 +9,8 @@ Extends [quality.md](../../standards/quality.md).
 
 - Use ruff (`ruff check --fix`, `ruff format`, 120 columns); annotate every function signature.
   Prefer `@dataclass(frozen=True)` or `typing.NamedTuple`.
-- Follow the comment cap; delete commented-out code. Keep gotcha constraints, drop their history.
-  Logger and exception strings are code, not comments to trim.
+- Delete commented-out code; keep gotcha constraints, drop their history. Logger and exception strings are code,
+  not comments to trim.
 - Docstrings: one-line description, then `Args:` and `Return:`, nothing else. This shape is exempt from the cap;
   keep every argument entry. Never add `Raises:`.
 

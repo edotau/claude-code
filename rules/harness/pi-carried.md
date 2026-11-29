@@ -11,8 +11,8 @@ other agent CLIs: `agent.md`.
 ## Pi
 
 Pi (`@earendil-works/pi-coding-agent`, pinned 1.6.0, Node 22.19+) runs on a Databricks profile through the proxy with
-no login of its own: `agents ask --overlay '{"agent":"pi"}'`. It is the default leaf (Claude in-context on refusal),
-write work included. `make` and live checks stay with the main session.
+no login of its own: `agents ask --overlay '{"agent":"pi"}'`; the default leaf per R20, write work included. `make` and
+live checks stay with the main session.
 
 - **Isolation:** a private agent dir under the harness state dir (nothing in `~/.pi`); `--no-context-files
   --no-mcp --no-approve --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand
@@ -42,12 +42,10 @@ write work included. `make` and live checks stay with the main session.
 - **rtk wrapping:** on for every Pi launch except code mode: stand-ins under `state/harness/rtkwrap/bin` run `rtk
   <cmd>` only when stdout is a pipe and Pi's own tool shell ran the command; any failure runs the real binary.
   Decisions log to `state/harness/rtkwrap/decisions.jsonl`. Windows has no shims. Other agents: `rtk.md`.
-- **Code mode** (per call, trial): overlay `"codemode":"off|on|only"` with `tools`, or `CODEMODE` per machine (a
-  typed value wins). Pi loads `builtin:codemode` (scripts call the guard's tools in a sandbox; `only` routes every
-  tool through scripts); claude takes `on` only on the direct Anthropic route; opencode takes `on`. A run that
-  cannot give it runs with code mode off and prints `codemode: off for <agent> (<reason>)`. Code mode never wraps
-  with rtk. `"agent":"coworker"` is `"agent":"pi","codemode":"on"`. Use it for read-heavy fan-out (audits, sweeps),
-  not single reads or edits.
+- **Code mode:** precedence and rtk-off: `rules/standards/rtk.md` → Code mode. Pi loads `builtin:codemode` (scripts
+  call the guard's tools in a sandbox; `only` routes every tool through scripts); claude takes `on` only on the direct
+  Anthropic route, opencode takes `on`; others run with it off and print `codemode: off for <agent> (<reason>)`.
+  `"agent":"coworker"` is `"agent":"pi","codemode":"on"`, for read-heavy fan-out, not single reads or edits.
 - **Packages:** the owner pins an exact list: `claude-code configure agents pi packages=<spec>[,…]` where a spec is
   `npm:[@scope/]name@<x.y.z>`, `git:<host>/<owner>/<repo>@<40-hex commit>` or a local path. They install
   credential-free into `state/harness/pi/packages`. A package that ships code is refused unless its exact spec is

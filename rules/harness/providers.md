@@ -28,7 +28,7 @@ Pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
 | label | `<agent> → <provider>·<profile>/<model>`, e.g. `copilot → databricks·dev/databricks-claude-opus-5-5` |
 | vault secret name | the tree path flattened, stopping at auth; a profile named after its provider is written once (`DATABRICKS_PROD_OAUTH`, `ANTHROPIC_KEY`) |
 | vendor-read env | `ANTHROPIC_*`, `CLAUDE_CODE_*`, `COPILOT_*`: exported only at launch, never renamed; exported `CLAUDE_PROFILE` marks the session, it is not a setting |
-| retired words | runner, vendor (→ agent); router for the daemon (→ proxy); slot, tier (→ model alias; "tier bucket" stays: an alias's ordered Databricks list in `internal/assets/router/table.json`); leg (→ dispatch); family (→ provider); pin, preference, saved override (→ agent record; `models --pin` keeps its name); first-party (→ Anthropic, or the agent's own login) |
+| retired words | vendor (→ agent); router for the daemon (→ proxy); slot (→ model alias); leg (→ dispatch); family (→ provider); preference, saved override (→ agent record). `claude-code review simplify` advises on them (`internal/assets/review/source/retired_words.json`) |
 
 | Provider | Profiles | Auth | Secret |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ claude-code models learn                         # router/fit.json; 14-day shado
 
 | Topic | Rule |
 | --- | --- |
-| Rows | Built-ins: `internal/assets/providers/defaults.json` (provider-keyed). The vault's provider overlay (rows from `configure github\|databricks`) replaces a built-in **by name**; `null` removes it. A profile sets `protocol` (`anthropic\|openai\|responses\|gemini`), `base_url`, extra `routes`, `auth` (may set its own header), model aliases and upstream `headers`; the registry sets `default` and a `fallback` ladder (which uses the proxy). Claude alias pins steer each profile's slot; an unpinned Databricks slot uses Claude Code's id, mapped by the proxy |
+| Rows | Built-ins: `internal/assets/providers/defaults.json` (provider-keyed). The vault's provider overlay (rows from `configure github\|databricks`) replaces a built-in **by name**; `null` removes it. A profile sets `protocol` (`anthropic\|openai\|responses\|gemini`), `base_url`, extra `routes`, `auth` (may set its own header), model aliases and upstream `headers`; the registry sets `default` and a `fallback` ladder (which uses the proxy). Claude alias pins steer each profile's alias; an unpinned Databricks alias uses Claude Code's id, mapped by the proxy |
 | Vault | `state/vault.db` holds custom launch env, provider/agent overlays and `key_command` as one JSON document, plus sealed secrets. An env value may name `@secret` for the vault secret of that name. Agent records carry route objects (`provider`, `profile`), model, effort and alias pins. Verbs: `claude-code vault -h` |
 | Discovery | Preview is the CLI default; `/discover-models` applies by default. `--apply` appends to sealed records scoped by profile, routes, spelling and account; keeps aliases, pins and the legacy menu; missing entries stay saved. Saved choices feed the configure and agent pickers and routed OpenCode catalogs; Codex takes Responses entries only. Copilot needs an explicit profile login and saves additions as history only (its picker uses the live catalog) |
 | Proof | **A listing proves neither inference access, tool support nor current availability.** Verify a route with a real `claude-code agents ask`, never `curl` |
@@ -94,7 +94,7 @@ each alias per provider.
 | Topic | Rule |
 | --- | --- |
 | Databricks alias | The first member of its bucket (`internal/assets/router/table.json` → `databricks`) the agent can run and, with a fresh listing, the workspace lists READY. Explicit `--model`, overlay `model` and record model outrank the bucket |
-| GPT family | `sol`, `astra`, `terra`, `luna` = the highest version the row's listing serves READY (`6.1` = `6-1` < `6.2` < `7`); no listing or member falls back to today's id. A concrete id stays that id |
+| GPT aliases | `sol`, `astra`, `terra`, `luna` = the highest version the row's listing serves READY (`6.1` = `6-1` < `6.2` < `7`); no listing or member falls back to today's id. A concrete id stays that id |
 | Which alias | `opus` for architecture and max-reasoning research; `sonnet` for review, orchestration and exploration; planning inherits the session model (`agents/Plan.md`); `haiku` for frequent cheap leaves; `gemini` for sweeps beyond a session window (1M tokens) |
 
 ## Tier classifier order

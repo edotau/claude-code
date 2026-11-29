@@ -4,13 +4,13 @@ paths:
 ---
 # Memory Bank — Session-to-Session Store (`~/.claude/memory/`)
 
-One local-only git repo, never pushed, serves every workspace/provider/profile.
+One local-only git repo, never pushed.
 `claude-code memory path` prints it; SessionStart repairs project memory symlinks to it.
 Keep session state here; point to durable rules/CLAUDE.md instead of copying them.
 
 Five typed files sit beside native topic files, generated MEMORY/catalog and append-only index.
 Folders: archive, handoffs, reports, knowledge, worktrees, feedback, notes, techdebt.
-No repo-key prefixes; handoff/report/worktree names are dated. Techdebt is searchable/cataloged, never prompt recall.
+Handoff/report/worktree names are dated. Techdebt is searchable/cataloged, never prompt recall.
 Layout stamp: `.layout` (`flat 3`).
 `memory path [handoffs|reports|knowledge|worktrees|techdebt] [NAME]` strips old key prefixes, adds missing
 `.md` and dates dated-folder names; no NAME prints the root. Placement: `rules/harness/documentation.md`.
@@ -62,19 +62,12 @@ Typed files have no frontmatter. Preserve note metadata, including pinned.
 `memory index` files loose feedback notes under feedback and other non-core notes under notes.
 Generated catalog is rewritten whole; never hand-edit generated MEMORY.md.
 
-Index is append-only for Go: preserve owner edits and entry bytes, deduplicate identical entries, never reorder or
-truncate. Entries start at column-zero list items/bare links (leading text is an entry); preserve interior headings,
-blanks, CR/BOM, excluding edge separators. Store indented records ending `<!-- end of entry -->`.
-Tolerate unknown index text without altering it.
-
-Refresh uses the bank lock and refuses symlinks, non-regular files or aliasing among index, MEMORY, catalog and
-`state/harness/memory/memory-md.prev`. Generated blocks are hash-proven against `memory-md.gen`;
-unproven text is input. Fold the kept copy before replacing it; preserve concurrent writers by installing only
-where no file exists and restore moved text on failure. Cross-volume rename refuses without changing MEMORY.
-Exact parsing/install protocol: `internal/memory/bank_region.go`.
-Open handles written after the next moving refresh can lose input; stale index saves can lose appended records.
-Git retains commits; failed installation retains moved text in the kept copy for recovery.
-A hand-deleted index record returns while pending MEMORY input or the kept copy still holds it; remove it there too.
+Index is append-only for Go: owner edits, entry bytes and unknown text are kept; identical entries dedup; nothing is
+reordered or truncated. Refresh holds the bank lock and refuses symlinks, non-regular files or aliasing among index,
+MEMORY, catalog and `state/harness/memory/memory-md.prev`; protocol: `internal/memory/bank_region.go`. Open handles
+across a moving refresh and stale index saves can lose input; git keeps commits and a failed install keeps moved text
+in the kept copy. A hand-deleted index record returns while pending MEMORY input or the kept copy still holds it;
+remove it there too.
 
 Only `metadata.pinned: true` pins. MEMORY shows pinned/newest notes (20 newest pointers), using built rows for entries
 over 512 bytes, four lines or containing markers; dated handoff/report/knowledge pointers join newest.
@@ -83,10 +76,8 @@ It includes 10 newest unresolved entries plus a count. Failed refreshes set sess
 
 ## Maintenance
 
-Follow `principles.md` → Maintenance and cleanup. Fold extra facts into the kept note; retain its name and metadata,
-including pinned if any merged note was pinned. Repoint every wikilink/path/link, including editable index entries.
-Run `claude-code memory index` last to regenerate MEMORY/catalog.
-Delete folded files once; the bank is local to this machine.
+Follow `principles.md` → Maintenance and cleanup; a merged note keeps its name, metadata and any pinned flag;
+repoint links including editable index entries, delete folded files, then run `claude-code memory index` last.
 
 ## Replaced entries
 
@@ -99,17 +90,10 @@ unavailable. Search still lists originals; search-by-id prints their pointers.
 
 ## Caps
 
-| File | Limit |
-| --- | --- |
-| progress | 60 lines |
-| activeContext / conventions | 80 lines each |
-| decisionLog | 200 lines |
-| sessionHistory | 30 entries, then rotation |
-| Generated MEMORY | 120 lines / 12 KB; newest pointers drop before pins |
-| Loader / pins | 200 lines / 25 KB; oldest pins drop, refresh fails with advice |
-
-Caps live in `fileCaps`, `sessionHistoryMaxEntries`, `bankIndexMax*` and `loaderMax*`.
-Dream archives overflow; activeContext/progress split by section into monthly archive files.
+Go enforces (`fileCaps`, `sessionHistoryMaxEntries`, `bankIndexMax*`, `loaderMax*`): progress 60 lines,
+activeContext and conventions 80, decisionLog 200, sessionHistory 30 entries then rotation; generated MEMORY 120
+lines / 12 KB (newest pointers drop before pins); loader 200 lines / 25 KB (oldest pins drop, refresh fails with
+advice). Dream archives overflow; activeContext/progress split by section into monthly archive files.
 
 ## Who writes what
 
@@ -124,7 +108,7 @@ Dream archives overflow; activeContext/progress split by section into monthly ar
   PreCompact also updates. Live updates audit recent plans after unlock; historical replay skips this;
   audit failures do not fail update. Dispatched leaves are not saved by their own hooks.
 - At the steward threshold, the same Stop worker writes `handoffs/<date>-session-<id8>.md`; run/completion markers
-  prevent duplicates and validate full session identity. Reload budgets 9,500 characters, preserving path/notice.
+  prevent duplicates and validate full session identity.
   Detached updates (`CLAUDE_MEMORY_DETACHED`) wait up to 16 minutes for the lock; foreground waits 5 seconds.
   Safety refusal with no bank edits retries once, then records blocked without blocking Stop.
 - **memory-compact:** writes a fact-only `handoffs/YYYY-MM-DD-compact-<id8>.md`, one per session/day, rewritten.
@@ -142,7 +126,8 @@ Dream archives overflow; activeContext/progress split by section into monthly ar
   Review rejects unknown fields, fewer than two evidence files, missing store evidence, outside targets,
   duplicate ids and credentials. Approved/enforced records carry status/enforced_by and are skipped.
   After owner approval main runs `feedback approve <id>`, its launch, then `feedback close <id> <sha|file:line>`;
-  closing is refused in memory jobs and commit shas must be on main. Test proposals go to `techdebt/tests.md`.
+  closing is refused in memory jobs and commit shas must be on main. Test proposals go to `techdebt/tests.jsonl`
+  (Go-kept); `techdebt/tests.md` stays the owner's.
 - **memory index:** capture model-added index entries, regenerate MEMORY/catalog, rotate history and commit the store.
   Dry-run writes nothing. Index/dream/update/review refresh the cached session-start notice;
   review adds 14 days of hook verdict/cap counts, while `--notice` omits them.

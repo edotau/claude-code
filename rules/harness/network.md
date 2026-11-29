@@ -10,14 +10,12 @@ paths:
 - Browser setup: `claude-code network browser [--setup --browser <b>]`.
 - MCP: `claude-code doctor mcp [--format json]` is read-only. Propose removal/scope fixes or moving tokens
   to vault-backed `${ENV}`; never remove/rotate without owner confirmation.
-- Cleanup: `claude-code clean [--list|--dry-run]` applies by default, never sweeps credentials/settings.
-  Projections/sessions require opt-in `--target`.
-  `rtk make sweep [DRY_RUN=1] [AGE=7d] [ONLY=<targets>]` removes; preview first as needed.
+- Cleanup: `claude-code clean [--list|--dry-run]` never touches credentials, settings or memory; opt-in targets need
+  `--target`. `rtk make sweep [DRY_RUN=1] [AGE=7d] [ONLY=<targets>]` wraps it.
 - Tailscale: `claude-code tailscale --token` needs the owner's terminal, browser re-auth and vault OAuth client
   credentials or API key.
-- Proxy: `claude-code gateway proxy --status` lists standing scopes; `--stop` stops them and the daemon.
-  `--restart --if-changed` restarts only after binary changes (install/status line run it when idle).
-  Actual changed-binary restarts stop tunnels; plain restart leaves them. In-flight requests need `--force`.
+- Proxy: `claude-code gateway proxy -h`; `--status` lists standing scopes, `--stop` stops them and the daemon.
+  Restart rules: `credentials-proxy.md` → Proxy.
 - `claude-code --host <h> <verb …>` runs remotely over SSH, with TTY on a terminal.
   Databricks login forwards the callback or uses `--host-browser`.
   `--remote <h>` runs here but sends Databricks HTTPS through that host's SOCKS tunnel.
@@ -41,16 +39,8 @@ to a readable/traversable path. Other managed certs use `state/certs/<area>/` un
 - Auto host/remote: process then vault `CLAUDE_REMOTE_HOST` (first comma-separated entry), else the sole online
   tailnet peer answering `claude-code version` within 5 seconds (10-minute auto-host.json cache).
   Zero/multiple peers fail. This machine's DNS/hostname/first label runs locally without SSH/tunnel.
-- Auto profile chooses locally eligible Databricks rows (credential, no auth mark, model served), with no token probe:
-  revoked logins fail on request. Exclude rate-limit cooldowns; choose fewest dispatches, least recently picked, name.
-  Never name a profile auto. Batch chooses per line, counting prior picks as load.
-  Unserved typed models fail with up to five served ids unless explicit fallback pin/agents/all permits swapping.
-- A 429 before any answer cools the row and tries other workspaces before fallback; none fails with tried workspaces.
-  Named profiles, explicit batch-line profiles, session/live/background launches and host asks stay pinned;
-  unpinned batch lines and background job children may move.
+- Auto profile, 429 cooldown and pinning: `agent.md` → Model precedence.
 - Remote asks preflight target binary, agent CLI, Databricks profile and model before running the task.
-- Claude web tools use Tavily via launch hooks; Databricks proxy handles search already, so only fetch is replaced.
-  Hook details: `rules/harness/hooks.md` → Event → hook matrix.
 
 ## Clipboard over SSH
 

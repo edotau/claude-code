@@ -23,11 +23,9 @@ These conventions for `github.com/edotau/claude-code` override the general golan
   migrated on read; `state/harness/backups/`: plaintext backups via `paths.Backup`. Doctor reports formats.
 - Outside state: machine-wide `/tmp/claude-code-bench-<uid>` lock, `$TMPDIR/claude-code-verify` trees,
   `~/.claude/run/clip.sock`, bin, plans, memory, settings and vendor homes.
-- `docs/templates/` indexes embedded templates. `container/` holds the Ubuntu podman image
-  (`make image|image-audit|image-shell`); rootless Linux installs Tailscale static binaries without starting its daemon.
-- TypeScript mods: slash-usage, dispatch-spawn, codemode (`/codemode on|off|status`); build with `tsc -p mods/<name>`.
-  agents-band is unloaded by default; add its path to `CLAUDE_CODE_PLUGIN_DIRS`, then `/reload-plugins`.
-  It shows leaf claims/notes and free dirty files (`agents tree --files`).
+- `docs/templates/` indexes embedded templates. Rootless Linux installs Tailscale static binaries without its daemon.
+- Mods (`CLAUDE.md` → Where things live) build with `tsc -p mods/<name>`; codemode adds `/codemode on|off|status`.
+  agents-band (leaf claims/notes, free dirty files) loads only via `CLAUDE_CODE_PLUGIN_DIRS`, then `/reload-plugins`.
 - No DI container, cobra or viper: wire explicitly in `Run`; parse config in the area's package.
 
 ## CLI and TUI text
@@ -41,10 +39,10 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
 
 ## Tests
 
-- `foo.go` has one `foo_test.go`, including benchmarks, fuzz and examples, ordered by subject.
-  Use `foo_regression_test.go` only for 2+ regressions. Every test file maps to an existing source, uses internal
-  `package foo` and has no build tags; only `internal/memory/jobscope_test.go` is exempt (import cycle).
-  `TestMain` goes in the main source's test file. Merge a source with 0–1 tests and no distinct role into its sibling.
+- `foo.go` has one `foo_test.go` (benchmarks, fuzz, examples), ordered by subject; `TestMain` goes in the main source's
+  test file; merge a source with 0–1 tests and no distinct role into its sibling. `review simplify --fail` enforces
+  the rest (internal package, matching source, no build tags, `_regression_test.go` for 2+ only; exemptions
+  `testLayoutExempt`).
 - Fix test import cycles in production code with a `SwapX`/`StubX` seam or a shared package.
   Register importer fixture rows in `TestMain`; missing rows fail.
 - Put `go test -c`, CPU/memory profiles and the test binary under scratch paths, using `-o`; never in the repo.

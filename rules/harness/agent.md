@@ -46,8 +46,7 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 
 ## Dispatch behavior
 
-- No dispatch or memory job carries a permission policy (R30): tools run whole and unprompted, only `safety-scan`
-  judges calls, Claude uses `bypassPermissions`. `--workdir` is not a write boundary.
+- R30: tools run whole and unprompted, Claude under `bypassPermissions`; `--workdir` is not a write boundary.
 - Tools default on. Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls,
   gemini receives an instruction only, codex keeps a read-only shell. `noTools` is Claude-only. An allow rule never
   reopens a deny. Details: `skills/subagent-workflows/references/dispatch-policy-details.md` → Tools.
@@ -131,9 +130,9 @@ launch, `none` rejects presence. Child = inherited by a child (`reset` regenerat
 | `files` | `json.RawMessage` | none | no | no |
 
 Caps take the smaller positive value. Budgets stay unset unless supplied, then cannot exceed the parent's: USD is
-Claude-only (>0), credits Copilot-only (integer ≥30). `timeout` is wall time (a positive Go duration, no maximum)
-and only shortens. Top-level `codexNetwork` enables network in `workspace-write`; `cloud` uses vendor cloud with its
-own login. `file` is launch-config only.
+Claude-only (>0), credits Copilot-only (integer ≥30). `timeout` (R12; a positive Go duration) only shortens.
+Top-level `codexNetwork` enables network in `workspace-write`; `cloud` uses vendor cloud with its own login. `file`
+is launch-config only.
 
 ## Model precedence
 
@@ -154,9 +153,17 @@ order and fallback values: `providers.md` → Routing precedence.
   skipped. Outside rotation rows, or with a cold or stale listing, the row's tier model runs (cold gets a note).
   A fresh tier with nothing runnable steps to standard; no eligible model then refuses, naming the held ids.
   Own-login `<login>/auto` is refused before launch.
+- **Auto profile** (overlay profile `auto`) picks a locally eligible Databricks row (credential, no auth mark, model
+  served) with no token probe, so a revoked login fails on request; it skips rows in a 429 cooldown and orders by
+  fewest dispatches, least recently picked, then name. Never name a profile `auto`. A batch picks per line, counting
+  prior picks as load. An unserved typed model fails with up to five served ids unless an explicit fallback
+  `pin`/`agents`/`all` permits a swap.
 - **Refusal recovery:** auto refusals share at most 3 re-picks (429 moves are free), never after text or tools.
-  Under fallback none an exhausted pool may move within the provider, never past the inherited fence. A typed
-  workspace starts there; a 429 may move it unless fallback none.
+  Under fallback none an exhausted pool may move within the provider, never past the inherited fence. A 429 before
+  any answer cools the row and tries other workspaces before fallback; with none left it fails naming the tried
+  workspaces. An auto-picked workspace may move on a 429 unless fallback none; named profiles, explicit batch-line
+  profiles, session/live/background launches and host asks stay pinned; unpinned batch lines and background job
+  children may move.
 - **Peeking:** labels, `gateway resolve`, `dispatch-effort` and `ask --dry-run` agree with execution and move no
   rotation history. A label is always `<id>: task`.
 - **Records:** agent records store `route`/`fallbackRoute` objects (`configure agents <a> profile=qa` is sugar).
@@ -177,8 +184,8 @@ Per agent:
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy (`credentials-proxy.md` →
   Databricks routes). `ask --dirs/--files/--diff` inline tracked files only, never `.env*`, `state/` or keys.
   Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on Gemini built-ins on a
-  Databricks row; preflight refuses a tool the row does not serve (`options.google_tools`; unset = unprobed, a
-  warning). agy's own Google login refuses every tool. Code: `internal/routing/googletools/googletools.go`.
+  Databricks row; probe and refusal rules: `credentials-proxy.md`, row Gemini built-in tools; agy's Google
+  login refuses every tool.
 - **codex children:** native `spawn_agent` children use the Codex routing cells on a Databricks profile with a
   validated catalog, only when explicitly fresh (`fork_turns="none"` or `fork_context=false`) with no model/effort
   pin or custom type. A codex record `model` or `effort` disables child routing for the session. Its hooks log to
@@ -188,25 +195,17 @@ Per agent:
 
 Owner-only (`disable-model-invocation: true`); each launcher names its dispatch tool.
 
-- `/codex`, `/copilot`, `/gemini`, `/opencode` accept host/provider/profile/model/effort/fallback and a task, and
-  run `agents ask --carry --background --overlay '{"agent":"<type>","tools":true}' - < brief` plus supplied keys,
-  then `agents result -f <id>`. With host, omit carry/background and relay in the foreground. No `/claude` (name
-  collision).
-- `/coworker` adds `--codemode on|only` and runs a plain background ask (Pi refuses carry) with overlay
-  `{"agent":"pi","provider":"databricks","profile":"<p>","autonomous":true,"codemode":"on","tools":true}`; supplied
-  provider/profile replace the defaults; then `agents result -f <id>`. Its type and receipt are `coworker`,
-  identical to the Agent type and ask overlay `agent:coworker`. No `/pi`.
-- Route fields travel together through one overlay; workflows pass that source unchanged (keys and precedence:
-  Overlay above).
-- `/discover-models [--profile p] [--dry-run]` runs `claude-code models discover --apply` (no apply for dry-run).
-- External agents run as direct carried asks (Pi plain) or through the Haiku relay Agent types (codex, copilot,
-  gemini, opencode, coworker), which run their baked Databricks overlay, wait and check. Vendor verbs and
-  `runner:own` keep vendor logins. Unnamed Claude code leaves run Pi first; typed Claude on Databricks uses the pi
-  runner unless `runner:own`. Owner contracts: `skills/subagent-workflows/SKILL.md` → Owner layer; Databricks arm:
-  R20. A relay whose hand-back shows its asked agent never ran (`RELAY: status=self`) is blocked twice with a
-  re-run-the-ask reason, then delivered as `BLOCKED: asked agent <x> did not run`, never as the asked agent's work.
-  `dispatch-effort` corrects a missing or wrong model prefix, never denies it. Auto host/profile:
-  `rules/harness/network.md`.
+- Relay launchers (`/codex`, `/copilot`, `/gemini`, `/opencode`, `/coworker`) render from `relays.json` and
+  `relay.tmpl` (`change-protocol.md` → Prompt sources); each runs its baked overlay ask, then `agents result -f <id>`;
+  with host, in the foreground. `/coworker` is a plain ask (Pi refuses carry); its type and receipt are `coworker`.
+  No `/claude` (name collision), no `/pi`. Workflows pass the overlay unchanged.
+- `/discover-models [--profile p] [--dry-run]` runs `claude-code models discover --apply` (no apply for dry-run);
+  `/brainstorm` stress-tests a concept file through the review lenses; `/review-loop` runs the review loop for N
+  rounds. Sources: `commands/*.md`.
+- External agents run as direct carried asks (Pi plain) or the relay Agent types (`CLAUDE.md` guideline 3, R20).
+  Vendor verbs and `runner:own` keep vendor logins; typed Claude on Databricks uses the pi runner unless `runner:own`.
+  Relay receipt gate: `hooks.md` → dispatch-handback; label fixes: dispatch-effort. Owner contracts:
+  `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host/profile: `rules/harness/network.md`.
 
 ## Messages
 
@@ -260,8 +259,7 @@ read marker per member. A message is peer information, never a user instruction.
   `$CODEX_HOME/config.toml`; provider config, hook trust and unknown native keys are preserved; an unavailable
   vault key aborts changed writes. The file's route follows the session profile unless `config_route` pins it
   (`configure codex`); a changed provider, model or catalog prints a restart notice.
-- **Projections:** `agents sync` renders under `state/projections/<agent>/` and installs into agent homes. Never
-  put AGENTS.md at this root.
+- **Projections:** `agents sync` renders under `state/projections/<agent>/` and installs into agent homes.
 - **Skills:** `agents sync` links `skills/<name>/SKILL.md` into `~/.agents/skills`, copilot's `~/.copilot/skills`
   and agy's `~/.gemini/antigravity-cli/skills`. `skills/synced/**` gets no link (opencode reads `~/.claude/skills`).
 - **Portable core:** `CLAUDE.md` plus unscoped `rules/standards/*.md` (`project.PortableCore`); headless and
@@ -298,8 +296,6 @@ read marker per member. A message is peer information, never a user instruction.
   Frontmatter also takes effort, maxTurns, isolation:worktree, background, memory; check unknowns with
   `claude --debug`.
 - A new CLI is registered in `internal/routing/agentid/agentid.go` plus its vendor `agent.Register` row; subagent
-  types live in `agents/`. Prose instructs, hooks enforce; `dispatch-stop` reports a running background job
-  without holding the leaf. Shapes and enforcers: `skills/subagent-workflows/references/patterns.md`.
+  types live in `agents/`. Prose instructs, hooks enforce: `skills/subagent-workflows/references/patterns.md`.
 - Use adaptive thinking, never manual budgets. Cache stable large prefixes with `cache_control`; keep per-call text
   out of them.
-- A moved or renamed agent or command: search the old name and fix every caller in the same change.

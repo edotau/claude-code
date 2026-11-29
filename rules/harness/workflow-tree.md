@@ -28,12 +28,8 @@ Terms used below:
 - `Phase W.k` in a plan is a task id, wave W and work item k; it is not a pipeline phase, so plan task `Phase 2.1`
   has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
   `excluded` is the commit report's list of changes you did not make, staged or not, left untouched.
-- The Databricks arm (R20) is the default route of a dispatched leaf: one of the configured Databricks workspace
-  profiles, a different one per dispatch in turn. It is chosen per dispatch and is not a session state; a leaf whose
-  brief or overlay names a route uses that route.
-- A carried ask runs another agent's CLI through `claude-code agents ask --carry` and passes its output back
-  unchanged. Pi is an agent CLI the harness runs on Databricks; the pi runner is Pi running another agent's task.
-  Both: `rules/harness/pi-carried.md`. The relay types are the five Agent types that
+- Databricks arm: R20. Carried asks, Pi and the pi runner: `rules/harness/pi-carried.md`.
+  The relay types are the five Agent types that
   forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
 - A lane is the linked git worktree one parallel subagent writes in. The collector is the worktree that gathers the
   lanes and is the one landed. LAST-MILE is this file's section on the steps before a commit.
@@ -71,11 +67,11 @@ decides it from `WORKTREE_MODE` and from how many subagents write in parallel.
 | 3. Research (only when the change adds a new utility, dependency or abstraction; runs beside Phase 4, and its findings join the plan before approval) | `gh search`, `skills/web-explorer/SKILL.md`, or a carried `gemini` ask | Prior art + library refs | ≥1 reference, or "nothing found" |
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
-| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes (the `WORKTREE_MODE` ask comes before the first parallel dispatch) | Completed sub-tasks | Each leaf has handed back |
+| 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
 | 7. Collect | `claude-code worktree collapse <collector> <lanes...>`; skipped when no worktree was used or the collector is the only one | One collector holding every lane | No leaf still running |
 | 8. Verify & Review | `Skill(simplify)` + review loop (`rules/standards/quality.md` → Completion) on the collector, or on the working-tree diff when no worktree was used | Simplified, review-clean diff | Every finding fixed or contested with a cite (`quality.md` → Completion) |
 | 9. Test & Land | `claude-code worktree land <collector>` (its scoped gate: changed and importing packages, in the collector); with no worktree, run that gate on the live checkout with `claude-code agents diff --check` | Tested, landed diff, uncommitted | Final test gate green |
-| 10. Commit | Main session, only when authorized: LAST-MILE below; then `worktree clean` | Commit on the local branch; a push only per `CLAUDE.md` hard rule 5 | Nothing of this task left uncommitted; others' files stay, listed under `excluded` |
+| 10. Commit | Main session, only when authorized: LAST-MILE below; then `worktree clean` | Commit on the local branch; a push only per `CLAUDE.md` hard rule 4 | Nothing of this task left uncommitted; others' files stay, listed under `excluded` |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. The same pass on a finished diff is
@@ -141,7 +137,7 @@ checkout is the only tree and there is no worktree, including in `lanes` mode. C
 
 ## LAST-MILE
 
-Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 5).
+Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 4).
 For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
 follow Worktrees above; testing belongs only at
 `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once, not in a second post-landing
@@ -154,13 +150,14 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 
 ## Git rules
 
-1. **Conventional Commits** — `<type>[scope][!]: <description>`; types: `feat`, `fix`, `docs`, `style`, `refactor`,
-   `perf`, `test`, `chore`, `ci`, `build`, `revert`. A subject over 150 characters warns; 2 lines max plus a
-   `BREAKING CHANGE:` line. Use `Fixes #42` where an issue exists; a body line only for what the diff cannot show.
-   No AI-attribution footers in commits, merges, tags or PRs (`safety-scan` blocks them).
-2. **Branches** — `feature/<domain>-<component>`, `fix/<issue>-<description>`, `docs/<component>`,
-   `hotfix/<issue>-<description>`, `test/<feature>`; delete after merging, subject to Worktrees' cleanup rule above.
-3. **Stage named files only** — never `git add -A`, `git add .` or a directory. Commit with
+1. **Conventional Commits** — `<type>[scope][!]: <description>`; `worktree commit` refuses other subjects, drops
+   AI-attribution footers and warns over 150 characters or 2 body lines (`internal/dev/worktree/commit.go:371`;
+   footers elsewhere: `safety-scan`, CLAUDE.md hard rule 3). `Fixes #42` where an issue exists; a body line only for
+   what the diff cannot show.
+2. **Branches** — lanes use `worktree create`'s `worktree-<name>`; other branches `feature/<domain>-<component>`,
+   `fix/<issue>-<description>`, `docs/<component>`, `hotfix/<issue>-<description>`, `test/<feature>`; delete after
+   merging, per Worktrees' cleanup rule.
+3. **Stage named files only** (`safety-scan` advises on `git add -A`, `git add .` or a directory). Commit with
    `claude-code worktree commit --task <id> -m <msg> <files>`, explicitly naming every file; `<id>` is the plan
    task the commit finishes (`Phase 2.1`), and `--task` is left out when no plan names the work. Commit only when the
    request or approved wave plan authorizes it; otherwise confirm first.
@@ -168,17 +165,9 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
    **An owner's "no commits" means nothing commits anywhere, lanes included; hand back and land uncommitted.**
 4. **Atomic commits:** one logical change each. Never force-push a shared branch, rewrite published commits or skip
    gates. Read scoped checks' exit codes before pushing; chain with `&&`, never `;`. A docs commit requires a clean
-   `claude-code agents diff --check`. Push only as directed by `CLAUDE.md` hard rule 5.
+   `claude-code agents diff --check --gates docs --path <files>`.
 
 ## Shared checkout
-
-Never `git stash` in any worktree: the stash list is shared. In `~/.claude` (the harness repository itself, one checkout
-shared by every session), never stash, checkout, switch, reset, restore, `git clean`, rebase or amend a commit. Never
-amend, rebase or reset commits in a shared checkout; rewrite history only in your own linked worktree, and only commits
-that are not yet landed or pushed. `main` is never reset, rebased or otherwise rewritten, in any checkout. Creating a
-branch with `git branch <name>` (without switching to it), unstaging a named file (`git restore --staged <file>`, which
-changes only the index, never the working tree) and dry runs are fine. Coordination:
-`skills/using-git-worktrees/references/shared-checkout.md`.
 
 **A change you did not make is the owner's.** An edit, new file or deletion you did not make in this task belongs to the
 owner or a peer: never revert, overwrite, reformat or "clean up" it, even when it fails a gate. Build on it and report

@@ -19,14 +19,15 @@ Act on every applicable item when changing hooks, settings, agent configs, agent
    `claude-code doctor`, and install hook/spec changes with `rtk make install` for native projections.
 2. **Agent or command moved/renamed:** follow `rules/harness/agent.md` → Authoring;
    search the old name and fix every caller in the same change.
-3. **Rule added/moved:** new `harness/` rules need `paths:`; unscoped `standards/*.md`
-   are the always-on core. Fix overlay extends links, the `CLAUDE.md` index, skills and commands in the same change.
+3. **Rule added/moved:** `harness/` rules need `paths:` (doctor prompts H2); unscoped `standards/*.md` are the
+   always-on core. Fix links, the `CLAUDE.md` index, skills and commands in the same change.
 4. **Skill, CLAUDE.md or roster changed:** run `claude-code agents sync`, then `claude-code agents sync --check`.
    If projection roots are unwritable, report the boundary and exact pending command.
 5. **File writer or disk format changed:** register/classify it in `internal/platform/schemas`, including
    `testdata/writers/<pkg>.txt` and the registry golden. Refresh hook/settings goldens and examples in the same change.
 6. **Record:** the commit message names what was rebuilt and deferred.
-7. **Component added/changed (agent, skill, hook, plugin):** write a manifest of files/actions and get approval first.
+7. **Component added/changed (agent, skill, hook, plugin):** write a manifest of files/actions and get approval
+   first, unless the owner approved all recommendations this session; a permission or restriction always waits (R13).
 8. **Instruction path changed:** run `claude-code doctor prompts` and fix findings at their origin. This covers
    rules, skills, CLAUDE.md, plan templates, agents and session-start/recall hooks.
 9. **Standalone prompt text:** follow Prompt sources below; never hand-edit a rendered file.
@@ -65,5 +66,5 @@ written once in an embedded template and rendered into each file; rules, skills 
 | Hand-written agent or command | `agents/<name>.md`, `commands/<name>.md` (`agent.md` → Authoring) | `claude-code agents sync` | doctor prompts H5, H6, H8 |
 | Skill | `skills/<name>/SKILL.md` from `claude-code agents brief --shape skill`; link to the owning rule | `claude-code agents sync` | doctor prompts H3 (`assets.Shapes` skill row) |
 | Rule | the owning `rules/**/*.md`; others link to it | `claude-code index --write` | doctor prompts H1, H2 |
-| Embedded template or brief | `internal/assets/<area>/*.tmpl` and its `inventory.go` row | `rtk make install` | `TestTemplatesRender`, inventory test, doctor prompts H8 |
+| Embedded template or brief | `internal/assets/<area>/*.tmpl` and its row in `internal/assets/inventory.go` | `rtk make install` | `TestTemplatesRender`, inventory test, doctor prompts H8 |
 | Plan, skill or contract template | `docs/templates/plan.md`; `assets.Shapes` rows for skill and contract | — | doctor prompts H3, H4 |
