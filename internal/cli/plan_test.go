@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -267,5 +270,50 @@ func TestTickGreenPostsReadyLine(t *testing.T) {
 	_, out, _ := hosttest.CaptureOutput(t, func() int { return tickGreen("", repo, sha, p.Tasks, map[string]bool{"1.1": true}) })
 	if calls != 1 || !strings.Contains(out, "READYLINE") {
 		t.Fatalf("ready calls %d, output %q", calls, out)
+	}
+}
+
+// --run dispatches only a swarm, one leaf per partition, from any directory; a leaf that is not ok exits 1.
+func TestPlanPartitionRun(t *testing.T) {
+	repo := paths.Real(hosttest.Repo(t))
+	for _, f := range []string{"a/x.go", "a/y.go", "b/z.go", "c/w.go"} {
+		p := filepath.Join(repo, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package p\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(filepath.Join(repo, "a")) // owns stay repo-relative from a subdirectory
+	var got []waves.Spec
+	var route []string
+	status := "ok"
+	old := partitionLaunch
+	t.Cleanup(func() { partitionLaunch = old })
+	partitionLaunch = func(_ context.Context, _ string, specs []waves.Spec, o waves.LaunchOptions) ([]waves.Envelope, error) {
+		got, route = specs, o.Route
+		out := make([]waves.Envelope, len(specs))
+		for i, s := range specs {
+			out[i] = waves.Envelope{TaskID: s.ID, Status: status, DispatchID: "d" + s.ID}
+		}
+		return out, nil
+	}
+	code, stdout, _ := hosttest.CaptureOutput(t, func() int { return cmdPlanPartition([]string{"a", "--run", "task"}) })
+	if code != 0 || got != nil || !strings.Contains(stdout, "mode: direct") {
+		t.Fatalf("direct: exit %d, dispatched %v, stdout %q; want no dispatch", code, got, stdout)
+	}
+	args := []string{"a", "b", "c", "--run", "task", "--overlay", `{"agent":"claude"}`, "--format", "json"}
+	code, stdout, _ = hosttest.CaptureOutput(t, func() int { return cmdPlanPartition(args) })
+	var leaves []partitionLeaf
+	if err := json.Unmarshal([]byte(stdout), &leaves); err != nil || code != 0 || len(got) != 3 || len(leaves) != 3 {
+		t.Fatalf("swarm: exit %d, %d specs, stdout %q, err %v; want 3 ok leaves", code, len(got), stdout, err)
+	}
+	if got[1].Workdir != repo || !slices.Equal(got[1].Owns, []string{"./b"}) || leaves[1].Dispatch != "d1.2" || !slices.Contains(route, "--overlay") {
+		t.Errorf("leaf 2: spec %+v, leaf %+v, route %v", got[1], leaves[1], route)
+	}
+	status = "error"
+	if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdPlanPartition(args) }); code != 1 {
+		t.Errorf("a failed leaf: exit %d, want 1", code)
 	}
 }

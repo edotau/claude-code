@@ -237,6 +237,9 @@ type partitionLeaf struct {
 	Blocked  string   `json:"blocked,omitempty"`
 }
 
+// partitionLaunch is waves.Launch; tests swap it so no leaf is dispatched.
+var partitionLaunch = waves.Launch
+
 // runPartition dispatches one leaf per swarm partition and prints each outcome; exit 1 when any leaf is not ok.
 func runPartition(top string, res plans.PartitionResult, task, agentName string, rf *ask.RouteFlags, asJSON bool) int {
 	routeArgs, err := rf.Args()
@@ -250,7 +253,7 @@ func runPartition(top string, res plans.PartitionResult, task, agentName string,
 	if res.Large {
 		fmt.Fprintf(os.Stderr, "plan partition: large scope, %d packages in %d leaves\n", res.Counts.Packages, len(specs))
 	}
-	envs, runErr := waves.Launch(context.Background(), "", specs, waves.LaunchOptions{
+	envs, runErr := partitionLaunch(context.Background(), "", specs, waves.LaunchOptions{
 		Slug: "partition-" + time.Now().Format("20060102T150405"), ReportsDir: paths.MemorySubDir("reports"),
 		Route: routeArgs, Wave: specs, Fingerprint: func(own string) (string, error) {
 			return waves.FingerprintTree(top, filepath.Join(top, own)) // owns are repo-relative, the cwd may not be
