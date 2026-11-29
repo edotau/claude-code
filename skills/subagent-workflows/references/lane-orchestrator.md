@@ -38,7 +38,7 @@ Main plans waves, dispatches, decides and integrates:
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning bottom-up contracts
-   (`interface`, `invariants`, `side_effects`, `files_changed`).
+   (`interface`, `invariants`, `side_effects`, `key_files`).
 3. Collect completed work in one batch (`worktree collapse <collector> <lanes...>`) through
    `rules/harness/workflow-tree.md` → Worktrees; fan-in does not start a per-lane review or package test suite.
 4. Run `Skill(simplify)` and the review loop (`claude-code review loop`; the round ledger tracks rounds and the stop,

@@ -94,7 +94,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
 - **Report (out):** ≤8-line verdict (`DONE` · `DONE_WITH_CONCERNS` · `NEEDS_CONTEXT` · `BLOCKED` or review verdict),
   `Ran on:` receipt (`self` only for in-context), bottom-up contract (`interface`, `invariants`, `side_effects`,
-  `files_changed`), gate results, decisions needed, and report path `$(claude-code memory path reports
+  `key_files`), gate results, decisions needed, and report path `$(claude-code memory path reports
   YYYY-MM-DD-<name>.md)`. Scratch only under `/tmp/<job>/`, removed before hand-back.
 - **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
   Worktrees.
