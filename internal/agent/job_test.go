@@ -873,6 +873,37 @@ func TestCancelJobRunningJobSettlingOnSignalIsCancelled(t *testing.T) {
 	}
 }
 
+// A job that settles ok while the signal lands was not cancelled and keeps no cancel marker.
+func TestCancelJobRunningJobSettlingOkOnSignalIsNotCancelled(t *testing.T) {
+	setConfigDir(t)
+	rec := NewRecord("codex", RunOptions{Prompt: "p"}, time.Now())
+	rec.PID = os.Getpid()
+	rec.PIDStart, _ = proc.StartTime(rec.PID)
+	if err := rec.Save(); err != nil {
+		t.Fatal(err)
+	}
+	old := stopJob
+	stopJob = func(r *Record) error {
+		_, _, err := UpdateRunning(r.ID, func(cur Record) Record {
+			cur.Status = "ok"
+			return cur
+		})
+		return err
+	}
+	t.Cleanup(func() { stopJob = old })
+	got, err := CancelJob(context.Background(), "codex", "", rec.ID)
+	if err != nil || !got.AlreadyFinished || got.Status != "ok" {
+		t.Fatalf("CancelJob = finished=%t status=%q, %v; want an ok job reported as already finished", got.AlreadyFinished, got.Status, err)
+	}
+	saved, err := LoadRecord(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Cancel.phase() != cancelNone {
+		t.Fatalf("saved cancel phase = %q, want none", saved.Cancel.phase())
+	}
+}
+
 // Status with a ref decodes only the files it prefixes yet answers like the full-history resolution did.
 func TestStatusRefMatchesFullHistoryResolution(t *testing.T) {
 	setConfigDir(t)

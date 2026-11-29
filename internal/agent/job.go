@@ -260,16 +260,17 @@ func cancel(rec *Record) (bool, error) {
 		}
 		return false, err
 	}
-	return finishCancel(rec)
+	return finishCancel(rec, token)
 }
 
 // finishCancel ends a signalled job as cancelled; an end the job wrote after the signal counts unless it is ok.
-func finishCancel(rec *Record) (bool, error) {
+func finishCancel(rec *Record, token string) (bool, error) {
 	applied, err := failIfRunning(rec, "cancelled by claude-code agents cancel", false)
 	if err != nil {
 		return false, err
 	}
-	if !applied && rec.Status == "ok" {
+	if !applied && rec.Status == "ok" { // the job finished successfully: it carries no cancel marker
+		_ = ClearCancelling(rec.ID, token)
 		return false, nil
 	}
 	if err := failHeldContract(rec.ID); err != nil { // the killed process cannot settle it: no holder stays working

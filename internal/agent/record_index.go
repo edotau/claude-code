@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"time"
@@ -54,7 +55,7 @@ func (x *RecordIndex) LaunchedNames(sessions map[string]bool, since time.Time) [
 	if !since.IsZero() {
 		from = since.UTC().Format("20060102T150405")
 	}
-	marker := []byte(`"launcher": "`)
+	marker := []byte(`"launcher"`)
 	if x.Launchers == nil {
 		x.Launchers = map[string]string{}
 	}
@@ -69,9 +70,14 @@ func (x *RecordIndex) LaunchedNames(sessions map[string]bool, since time.Time) [
 			if err != nil {
 				continue
 			}
-			if _, rest, ok := bytes.Cut(b, marker); ok {
-				id, _, _ := bytes.Cut(rest, []byte(`"`))
-				launcher = string(id)
+			if bytes.Contains(b, marker) {
+				var head struct {
+					Launcher string `json:"launcher"`
+				}
+				if json.Unmarshal(b, &head) != nil {
+					continue // undecodable now (maybe mid-write): retry on the next listing
+				}
+				launcher = head.Launcher
 			}
 			x.Launchers[n], x.LaunchersGrew = launcher, true
 		}
