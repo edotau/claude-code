@@ -208,8 +208,8 @@ func TestRelayChainCodexAstra(t *testing.T) {
 		t.Skip("pre-ship tier: fake vendor spawns")
 	}
 	chainFixture(t)
+	repo := hosttest.Repo(t) // before TMPDIR moves: the shared template repo must outlive this test's temp dir
 	t.Setenv("TMPDIR", t.TempDir())
-	repo := hosttest.Repo(t)
 	plan := filepath.Join(repo, "plans", "2026-11-29-chain.md")
 	hosttest.WriteRel(t, repo, "plans/2026-11-29-chain.md", "# P\n\n- [ ] 1.2 review the diff owns: internal/x.go\n")
 	h := chainDispatch(t, chainBriefIn+"Task 1.2 of "+plan+"\n")
