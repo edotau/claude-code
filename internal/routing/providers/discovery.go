@@ -160,19 +160,14 @@ func decodeCatalogPage(body []byte, source string) (doc catalogDoc, empty bool, 
 	if len(fields) == 0 && array != "data" {
 		return doc, true, nil
 	}
-	if !validCatalogArray(fields, array) {
+	raw := strings.TrimSpace(string(fields[array]))
+	if len(raw) == 0 || raw[0] != '[' || jsonSet(fields["error"]) || jsonSet(fields["error_code"]) {
 		return doc, false, errors.New("catalog response missing expected model array or contains an error")
 	}
 	if json.Unmarshal(body, &doc) != nil {
 		return doc, false, errors.New("invalid catalog JSON response")
 	}
 	return doc, false, nil
-}
-
-// validCatalogArray reports a JSON-array model field with no error field beside it.
-func validCatalogArray(fields map[string]json.RawMessage, array string) bool {
-	raw := strings.TrimSpace(string(fields[array]))
-	return len(raw) > 0 && raw[0] == '[' && !jsonSet(fields["error"]) && !jsonSet(fields["error_code"])
 }
 
 // catalogArrayKey is the JSON field holding a source's model array.

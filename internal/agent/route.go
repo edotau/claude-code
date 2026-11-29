@@ -281,8 +281,6 @@ func (rc routeCtx) finishChain(c Chain, pick router.PickResult) Chain {
 		c.Skipped = slices.DeleteFunc(c.Skipped, func(s string) bool {
 			return slices.ContainsFunc(pick.Skipped, func(k router.Skip) bool { return k.Outside() && s == k.Agent+": "+k.Reason })
 		})
-	}
-	if len(c.Dispatches) > 0 {
 		if databricksDispatch(rc.reg, c.Dispatches[0]) {
 			rc.pf.note(proxyNote())
 		}

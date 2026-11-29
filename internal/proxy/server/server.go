@@ -88,7 +88,7 @@ type Router struct {
 // quotaDeadFor is how long a hard-quota model is skipped before the router tries it again.
 const quotaDeadFor = 30 * time.Minute
 
-func newRouter(secret string) *Router { return newRouterWith(secret, newSessionStore) }
+func newRouter(secret string) *Router { return newRouterWith(secret, newMemorySessionStore) }
 
 // newRouterWith builds a router whose session store comes from mk, so a scoped one never reads the daemon's files.
 func newRouterWith(secret string, mk func(string, func() time.Time) *sessionStore) *Router {

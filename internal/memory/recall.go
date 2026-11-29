@@ -86,14 +86,12 @@ func lexicalSufficient(seen map[string]bool, terms []string, ranked []SearchHit,
 		return false
 	}
 	full := distinctCount(terms, 0)
-	bodies := 0
 	for _, p := range picks {
 		if p.hit.Matched < full {
 			return false
 		}
-		bodies++
 	}
-	return bodies >= recallBodies || (bodies == 1 && len(picks) == 1)
+	return true
 }
 
 func skipRecallQuery(query string, tokens []string, semantic bool) bool {

@@ -54,13 +54,13 @@ var detectBrowsers = func() (browser.Report, error) { return browser.DetectDefau
 // modsLoadedDetail checks the template env every harness launch fills (mods, auto-compact the compact hooks rely on):
 // settings.json must not drop a template mod, and inside a Claude session each template key must reach the env.
 func modsLoadedDetail() (bool, string) {
-	tmpl := settings.Template()
-	want := pluginDirs(tmpl)
+	tmpl := settingsEnv(settings.Template())
+	want := filepath.SplitList(tmpl["CLAUDE_CODE_PLUGIN_DIRS"])
 	var user []byte
 	if b, err := os.ReadFile(settings.SettingsFile()); err == nil { // a missing file sets no dirs
 		user = b
 	}
-	if have := pluginDirs(user); len(have) > 0 {
+	if have := filepath.SplitList(settingsEnv(user)["CLAUDE_CODE_PLUGIN_DIRS"]); len(have) > 0 {
 		var missing []string
 		for _, d := range want {
 			if !slices.Contains(have, d) {
@@ -76,7 +76,7 @@ func modsLoadedDetail() (bool, string) {
 		return true, "template mods and env keys are not dropped by settings.json"
 	}
 	var unset []string
-	for _, k := range templateEnvKeys(tmpl) {
+	for _, k := range slices.Sorted(maps.Keys(tmpl)) {
 		if _, ok := os.LookupEnv(k); !ok {
 			unset = append(unset, k)
 		}
@@ -87,22 +87,13 @@ func modsLoadedDetail() (bool, string) {
 	return true, "this session has every template mod and env key"
 }
 
-// templateEnvKeys lists the template's env keys in order.
-func templateEnvKeys(doc []byte) []string {
+// settingsEnv reads env from a settings document, retaining any partially decoded values.
+func settingsEnv(doc []byte) map[string]string {
 	var d struct {
 		Env map[string]string `json:"env"`
 	}
-	_ = json.Unmarshal(doc, &d) // the embedded template always parses
-	return slices.Sorted(maps.Keys(d.Env))
-}
-
-// pluginDirs reads env.CLAUDE_CODE_PLUGIN_DIRS from a settings document; none when it is absent or unparsable.
-func pluginDirs(doc []byte) []string {
-	var d struct {
-		Env map[string]string `json:"env"`
-	}
-	_ = json.Unmarshal(doc, &d) // an unparsable file names no dirs
-	return filepath.SplitList(d.Env["CLAUDE_CODE_PLUGIN_DIRS"])
+	_ = json.Unmarshal(doc, &d)
+	return d.Env
 }
 
 // strayClaudeJSON flags ~/.claude/.claude.json, which claude reads instead of ~/.claude.json under CLAUDE_CONFIG_DIR.

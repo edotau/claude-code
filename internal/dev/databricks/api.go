@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -231,15 +230,11 @@ func decodeBudgetSpend(body []byte) ([]BudgetSpend, error) {
 		for _, alert := range budget.Alerts {
 			spend, errSpend := alert.Spend.Float64()
 			limit, errLimit := alert.Threshold.Float64()
-			if errSpend != nil || errLimit != nil || !finiteBudget(spend) || !finiteBudget(limit) || spend < 0 || limit <= 0 {
+			if errSpend != nil || errLimit != nil || spend < 0 || limit <= 0 {
 				return nil, fmt.Errorf("invalid spend or limit for budget %d", i+1)
 			}
 			out = append(out, BudgetSpend{Budget: i + 1, Scope: alert.Scope, Period: alert.Period, Spend: spend, Limit: limit})
 		}
 	}
 	return out, nil
-}
-
-func finiteBudget(n float64) bool {
-	return !math.IsNaN(n) && !math.IsInf(n, 0)
 }

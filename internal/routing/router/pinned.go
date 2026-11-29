@@ -281,15 +281,8 @@ func pickedAt(history Entry, agent, entry string) time.Time {
 func RotationOrder(e, history Entry, agent string, pool []string, now time.Time) []string {
 	held := func(m string) bool { return HeldUntil(e, agent, m, now) != nil }
 	return slices.SortedStableFunc(slices.Values(pool), func(a, b string) int {
-		return cmp.Or(boolRank(held(a))-boolRank(held(b)), pickedAt(history, agent, a).Compare(pickedAt(history, agent, b)))
+		return cmp.Or(rank(held(a))-rank(held(b)), pickedAt(history, agent, a).Compare(pickedAt(history, agent, b)))
 	})
-}
-
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // ServedPool drops entries a fresh listing marks not READY; unchanged when the switch is off or the cache cold.

@@ -91,17 +91,12 @@ func Remove(in *core.Input, stderr io.Writer) int {
 		_, derr := proc.RunGit(ctx, main, "branch", "-d", b)
 		branchDeleted = derr == nil
 	}
-	closeRemoved(main, path, strings.TrimSpace(head), branchDeleted, stderr)
-	return core.ExitProceed
-}
-
-// closeRemoved records the removal in the worktree ledger; a failed write only warns.
-func closeRemoved(main, path, head string, branchDeleted bool, stderr io.Writer) {
 	if err := worktree.CloseLedger(main, filepath.Base(filepath.Clean(path)), worktree.LedgerClose{
-		Via: "remove", Head: head, BranchDeleted: branchDeleted,
+		Via: "remove", Head: strings.TrimSpace(head), BranchDeleted: branchDeleted,
 	}); err != nil {
 		fmt.Fprintf(stderr, "worktree-remove: warning: ledger: %v\n", err)
 	}
+	return core.ExitProceed
 }
 
 // worktreeModeEnv is the vault's worktree mode; only `lanes` changes this hook package's behaviour.
@@ -294,9 +289,15 @@ func divergedLine(ctx context.Context, in *core.Input, run *hookRun) (string, er
 	if d == nil || err != nil {
 		return "", err
 	}
-	shared, err := checkoutShared(run)
-	if !shared || err != nil {
-		return "", err
+	top := run.checkout().top
+	if top == "" {
+		return "", nil
+	}
+	if top != paths.Real(paths.ConfigDir()) {
+		peers, err := run.peers()
+		if len(peers) == 0 || err != nil {
+			return "", err
+		}
 	}
 	if !firstSighting(in.SessionID, "diverged\t"+d.head+"\t"+d.up) {
 		return "", nil
@@ -707,19 +708,6 @@ func refSha(common, ref string) (string, bool) {
 func isOID(s string) bool {
 	_, err := hex.DecodeString(s)
 	return err == nil && (len(s) == 40 || len(s) == 64)
-}
-
-// checkoutShared is true for the live config tree or a checkout a peer session works in.
-func checkoutShared(run *hookRun) (bool, error) {
-	top := run.checkout().top
-	if top == "" {
-		return false, nil
-	}
-	if top == paths.Real(paths.ConfigDir()) {
-		return true, nil
-	}
-	peers, err := run.peers()
-	return len(peers) > 0, err
 }
 
 // CleanEnd (SessionEnd) removes the repo's finished lanes (CleanFinished), one line each; never fails or blocks.

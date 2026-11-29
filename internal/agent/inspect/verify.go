@@ -114,16 +114,10 @@ func routingMismatches(rec agent.Record) []string {
 	if p := rec.Request.Provider; p != "" && !strings.Contains(rec.Provider+" "+ran, p) {
 		out = append(out, fmt.Sprintf("workspace: asked for %q, ran on %q", p, cmp.Or(ran, rec.Provider)))
 	}
-	return append(out, modelMismatch(rec)...)
-}
-
-// modelMismatch compares the requested model with the one that ran; an alias that is part of the real name passes.
-func modelMismatch(rec agent.Record) []string {
-	m := rec.Request.Model
-	if m == "" || rec.Model == "" || strings.Contains(rec.Model+" "+rec.Invoked, m) {
-		return nil
+	if m := rec.Request.Model; m != "" && rec.Model != "" && !strings.Contains(rec.Model+" "+rec.Invoked, m) {
+		out = append(out, fmt.Sprintf("model: asked for %q, ran %q", m, rec.Model))
 	}
-	return []string{fmt.Sprintf("model: asked for %q, ran %q", m, rec.Model)}
+	return out
 }
 
 var tokensRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`tokens in=(\d+) out=(\d+)`) })

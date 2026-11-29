@@ -38,17 +38,11 @@ func PIDsNamed(names map[string]bool) ([]int, error) {
 	var pids []int
 	for i := range all {
 		pid := int(all[i].Proc.P_pid)
-		if AgentName(cString(all[i].Proc.P_comm[:]), func() string { return Exe(pid) }, names) != "" {
+		if AgentName(unix.ByteSliceToString(all[i].Proc.P_comm[:]), func() string { return Exe(pid) }, names) != "" {
 			pids = append(pids, pid)
 		}
 	}
 	return pids, nil
-}
-
-// cString is b up to its first NUL.
-func cString(b []byte) string {
-	n, _, _ := strings.Cut(string(b), "\x00")
-	return n
 }
 
 // Descendants returns pid's children, grandchildren, ... from the kernel process table.

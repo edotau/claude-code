@@ -240,7 +240,8 @@ func extractListSteps(text string) []string {
 		case fence.skip(line):
 			b.add(line)
 		case b.building && headingRe().MatchString(line) && !stepRe().MatchString(stripped):
-			b.end() // a heading ends the last step's body
+			b.flush() // a heading ends the last step's body
+			b.current, b.building = nil, false
 		case stepRe().MatchString(stripped):
 			b.flush()
 			b.current, b.building = []string{stripped}, true
@@ -270,12 +271,6 @@ func (b *stepBuilder) flush() {
 	if b.building {
 		b.steps = append(b.steps, strings.Join(b.current, "\n"))
 	}
-}
-
-// end flushes the current step and leaves none open.
-func (b *stepBuilder) end() {
-	b.flush()
-	b.current, b.building = nil, false
 }
 
 func scoreStep(step string) (int, string) {

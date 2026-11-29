@@ -2,7 +2,6 @@ package hosttest
 
 import (
 	"os"
-	"strings"
 	"testing"
 	"unsafe"
 
@@ -36,10 +35,7 @@ func PTY(t testing.TB) (master, slave *os.File) {
 			t.Fatal(err)
 		}
 	}
-	name := string(nameBuf[:])
-	if i := strings.IndexByte(name, 0); i >= 0 {
-		name = name[:i]
-	}
+	name := unix.ByteSliceToString(nameBuf[:])
 	slave, err = os.OpenFile(name, os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -518,13 +518,10 @@ func (r Record) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if readErr == nil && bytes.Equal(old, b) {
-		noteActiveGen()
-		syncActiveMarker(dir, r.ID, r.Status == "running")
-		return nil // identical bytes on disk: skip the temp write, fsync and rename
-	}
-	if err := paths.AtomicWrite(path, b, 0o600); err != nil {
-		return err
+	if readErr != nil || !bytes.Equal(old, b) { // identical bytes skip the temp write, fsync and rename
+		if err := paths.AtomicWrite(path, b, 0o600); err != nil {
+			return err
+		}
 	}
 	noteActiveGen()
 	syncActiveMarker(dir, r.ID, r.Status == "running")

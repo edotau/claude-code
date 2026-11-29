@@ -494,21 +494,13 @@ func configureRestore(agents, out string, renderAgents bool) int {
 	if err := unknownAgent(agents); err != nil {
 		return helptext.Fail("%v", err)
 	}
-	if msg := restoreConflict(agents, out, renderAgents); msg != "" {
-		return helptext.Fail("%s", msg)
+	if out != "" && (renderAgents || agents != "") {
+		return helptext.Fail("configure: --out resets a settings file; --agent never writes one")
 	}
 	if err := configure.Restore(os.Stdout, agents, out, renderAgents); err != nil {
 		return helptext.Fail("%v", err)
 	}
 	return 0
-}
-
-// restoreConflict names the restore flag combination that cannot run, or "".
-func restoreConflict(agents, out string, renderAgents bool) string {
-	if out != "" && (renderAgents || agents != "") {
-		return "configure: --out resets a settings file; --agent never writes one"
-	}
-	return ""
 }
 
 // configureRevert runs revert; extras is true when a flag that only restore takes was given.

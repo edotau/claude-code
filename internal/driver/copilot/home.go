@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -411,11 +412,7 @@ func mergeCopilotHooks(existingRaw, body []byte) ([]byte, error) {
 	if version == 0 {
 		version = 1
 	}
-	versionRaw, err := textutil.MarshalNoEscape(version)
-	if err != nil {
-		return nil, err
-	}
-	next["version"] = versionRaw
+	next["version"] = json.RawMessage(strconv.Itoa(version))
 	return textutil.MarshalIndentNoEscape(next)
 }
 

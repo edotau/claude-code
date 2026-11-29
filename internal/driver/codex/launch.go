@@ -147,11 +147,8 @@ var codexCaches = [][2]string{{"GOCACHE", "go-build"}, {"GOLANGCI_LINT_CACHE", "
 // codexToolsEnv adds the network note and, under workspace-write, temp-dir Go caches the caller left unset.
 func codexToolsEnv(ctx context.Context, env []string, tools bool, sandbox string) (out, notes []string, remove func(), err error) {
 	remove = func() {}
-	if !tools {
+	if !tools || sandbox != "workspace-write" {
 		return env, nil, remove, nil
-	}
-	if sandbox != "workspace-write" {
-		return env, notes, remove, nil
 	}
 	network, err := codexNetwork(ctx, tools, sandbox)
 	if err != nil {

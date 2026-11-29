@@ -3,7 +3,6 @@
 package safety
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
@@ -22,7 +20,7 @@ var instructionNames = []string{"CLAUDE.md"}
 
 // instructionVerdict blocks a subagent's (agent_id or a dispatch id) write to CLAUDE.md; a user-started Pi is main.
 func instructionVerdict(in *core.Input, cmd string) (core.Decision, string, string) {
-	if in.AgentID == "" && os.Getenv(proc.DispatchIDEnv) == "" {
+	if isMainSession(in) {
 		return core.Allow, "", ""
 	}
 	f := instructionTarget(in, cmd)

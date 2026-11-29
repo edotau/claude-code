@@ -278,7 +278,7 @@ func (g *checkGroup) run(ctx context.Context, cwd string) CheckReport {
 			continue
 		}
 		st.globs = g.tc.globs()
-		res, took := runCheck(ctx, st, in)
+		res, took := runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
 		found := g.findings(res.Findings, cwd)
 		rep.Checks = append(rep.Checks, g.rows(st.gate, g.units(st, in, cwd), res, found, took)...)
 		rep.Findings = append(rep.Findings, found...)
@@ -299,11 +299,6 @@ func (g *checkGroup) packages() []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// runCheck runs one step under its own deadline with the offline environment.
-func runCheck(ctx context.Context, st step, in gateInput) (GateResult, time.Duration) {
-	return runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
 }
 
 // runDef runs one gate under the check deadline; a gate that fails with no output still yields a finding.

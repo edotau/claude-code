@@ -474,17 +474,6 @@ func (t schemaType) first() string {
 	return ""
 }
 
-// branches lists the non-null type names.
-func (t schemaType) branches() []string {
-	var out []string
-	for _, m := range t {
-		if m != "null" {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
 // schemaEnum keeps the string members of an "enum" and ignores others (null, numbers).
 type schemaEnum []string
 
@@ -540,7 +529,10 @@ func (n schemaNode) flatten() schemaNode {
 func (n schemaNode) unionBranches() []schemaNode {
 	out := slices.Concat(n.AnyOf, n.OneOf)
 	if len(out) == 0 {
-		for _, t := range n.Type.branches() {
+		for _, t := range n.Type {
+			if t == "null" {
+				continue
+			}
 			out = append(out, schemaNode{Type: schemaType{t}, Enum: n.Enum, Minimum: n.Minimum, Maximum: n.Maximum,
 				ExMinimum: n.ExMinimum, ExMaximum: n.ExMaximum, Pattern: n.Pattern, Items: n.Items, Properties: n.Properties})
 		}

@@ -185,9 +185,7 @@ func (a *auditRun) auditPlan(d datedPlan, commits []Commit, history []auditCommi
 	if err := a.trailers(d.path, tasks, commits); err != nil {
 		return err
 	}
-	if err := a.ownedSubjects(d.path, tasks, history); err != nil {
-		return err
-	}
+	a.ownedSubjects(d.path, tasks, history)
 	return a.process(d.path, tasks)
 }
 
@@ -354,7 +352,7 @@ func auditOverlap(title, subject []string) bool {
 	return shared >= 2
 }
 
-func (a *auditRun) ownedSubjects(plan string, tasks []Task, history []auditCommit) error {
+func (a *auditRun) ownedSubjects(plan string, tasks []Task, history []auditCommit) {
 	for i := range tasks {
 		t := &tasks[i]
 		if !open(*t) {
@@ -366,11 +364,8 @@ func (a *auditRun) ownedSubjects(plan string, tasks []Task, history []auditCommi
 		if found, ok := findTask(Plan{Tasks: tasks}, cmp.Or(t.ID, t.Title)); !ok || found.Start != t.Start {
 			continue
 		}
-		if err := a.ownedSubject(plan, t, history); err != nil {
-			return err
-		}
+		a.ownedSubject(plan, t, history)
 	}
-	return nil
 }
 
 var snapshotSHA = sync.OnceValue(func() *regexp.Regexp {
@@ -395,7 +390,7 @@ func (r *reach) predates(born int64, c auditCommit, snapshot int) bool {
 }
 
 // ownedSubject reports a landed commit matching t's subject and files; an unnamed commit never ticks.
-func (a *auditRun) ownedSubject(plan string, t *Task, history []auditCommit) error {
+func (a *auditRun) ownedSubject(plan string, t *Task, history []auditCommit) {
 	words, owns, candidate := auditWords(t.Title), auditOwns(*t), ""
 	snapshot, born := a.landed.index(planSnapshot(plan)), planBorn(plan, !a.dry).Unix()
 	for _, c := range history {
@@ -410,7 +405,7 @@ func (a *auditRun) ownedSubject(plan string, t *Task, history []auditCommit) err
 		}
 		if ownedEvidence(a.root, owns, c.files) && a.landed.has(c.sha) {
 			a.report(plan, cmp.Or(t.ID, t.Title), "owned files + subject, no Task trailer: not ticked", c.sha[:7]+" "+c.subject)
-			return nil
+			return
 		}
 	}
 	problem := "open task: no landed evidence"
@@ -418,7 +413,6 @@ func (a *auditRun) ownedSubject(plan string, t *Task, history []auditCommit) err
 		problem = "subject overlap only"
 	}
 	a.report(plan, cmp.Or(t.ID, t.Title), problem, candidate)
-	return nil
 }
 
 // auditOwns is t's owns: (a wave attribute wins) with backticks dropped; ownEntries strips notes and spaces.

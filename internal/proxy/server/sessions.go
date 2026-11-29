@@ -42,10 +42,6 @@ func newMemorySessionStore(secret string, now func() time.Time) *sessionStore {
 	return &sessionStore{secret: secret, seen: map[string]*seenSession{}, now: now, procStart: proc.StartTime}
 }
 
-func newSessionStore(secret string, now func() time.Time) *sessionStore {
-	return newMemorySessionStore(secret, now)
-}
-
 // validProfile reports whether profile is non-empty and free of URL-structure characters.
 func validProfile(profile string) bool {
 	return profile != "" && !strings.ContainsAny(profile, "/?#")

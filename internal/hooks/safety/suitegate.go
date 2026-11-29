@@ -608,9 +608,7 @@ func linkedWorktree(dir string) bool {
 
 // suiteStart is the allowed form and refused kind when start is a suite run, past NAME=value prefixes, and its dir.
 func suiteStart(start []string, dir string, agent bool) (form, kind, at string) {
-	for len(start) > 0 && isEnvAssign(start[0]) {
-		start = start[1:]
-	}
+	start = envDropped(start)
 	if len(start) == 0 {
 		return "", "", dir
 	}
