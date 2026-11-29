@@ -263,6 +263,9 @@ func WriteBrief(name, content string) (string, error) {
 		return "", fmt.Errorf("invalid brief agent %q", name)
 	}
 
+	if len(content) > briefReadMax {
+		return "", fmt.Errorf("brief is %d bytes, over the %d byte limit", len(content), briefReadMax)
+	}
 	dir, err := filepath.Abs(briefDir())
 	if err != nil {
 		return "", fmt.Errorf("brief directory: %w", err)
@@ -301,7 +304,7 @@ func reserveBrief(dir, prefix, content string) (string, error) {
 	}
 }
 
-// briefReadMax bounds ReadOwnBrief: a brief the hook wrote is a prompt, never megabytes.
+// briefReadMax bounds WriteBrief and ReadOwnBrief: a brief is a prompt, never megabytes.
 const briefReadMax = 1 << 20
 
 // briefOfSession: a brief name made by SessionBriefName for session.

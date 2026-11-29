@@ -974,7 +974,7 @@ func TestRelayPromptDiffRunsInWorkdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for workdir, want := range map[string]string{"/tmp/w x": "`rtk git -C '/tmp/w x' diff --stat`", "": "`rtk git diff --stat`"} {
-		got, _ := assets.RelayPrompt("codex", path, workdir, "", "", []string{"a.go"})
+		got, _ := assets.RelayPrompt("codex", path, workdir, "", "", nil)
 		if !strings.Contains(got, want) {
 			t.Errorf("workdir %q: prompt lacks %s: %q", workdir, want, got)
 		}

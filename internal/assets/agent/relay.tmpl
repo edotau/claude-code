@@ -58,7 +58,8 @@ Run each step once; prefix every tool description with `{{.Name}}:`.
 ```
 
 Then follow your {{.Name}} Procedure from step 3 (wait, verify, hand back); if the command fails, hand back BLOCKED with its output.
-{{if .Owned}}The brief's owned files, a JSON array (step 4's diff check, run as `{{.Diff}}`): {{.Owned}}
+Step 4's diff check runs as `{{.Diff}}`.
+{{if .Owned}}The brief's owned files, a JSON array: {{.Owned}}
 {{end}}{{if .Verify}}The brief's `Verify:` command, already in its workdir and quoted (run its text once in step 4): {{.Verify}}
 {{end}}{{end}}{{define "command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}---
 description: "{{.Command}}"

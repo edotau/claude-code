@@ -264,3 +264,19 @@ func TestReadOwnBriefSessionSuffixCollisions(t *testing.T) {
 		}
 	}
 }
+
+// A brief of exactly briefReadMax bytes is written and read back; one byte more is refused.
+func TestWriteBriefSizeLimit(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	path, err := WriteBrief(SessionBriefName("codex", "s"), strings.Repeat("a", briefReadMax))
+	if err != nil {
+		t.Fatalf("brief at the limit refused: %v", err)
+	}
+	if got, ok := ReadOwnBrief(path, "s"); !ok || len(got) != briefReadMax {
+		t.Errorf("brief at the limit read back ok=%v len=%d", ok, len(got))
+	}
+	if _, err := WriteBrief(SessionBriefName("codex", "s"), strings.Repeat("a", briefReadMax+1)); err == nil {
+		t.Error("brief one byte over the limit was written")
+	}
+}
