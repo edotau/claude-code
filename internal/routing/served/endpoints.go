@@ -36,7 +36,7 @@ func BaseURL(host, dialect string) string {
 	return ""
 }
 
-// IsGatewayPath is a URL or path with a decoded segment `ai-gateway` or a `system.ai.` model, never called by the harness.
+// IsGatewayPath is a URL or path with a decoded `ai-gateway` segment or `system.ai.` model segment, never called.
 func IsGatewayPath(raw string) bool {
 	path := raw
 	if u, err := url.Parse(raw); err == nil && (u.Host != "" || u.Scheme != "") {
