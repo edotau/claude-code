@@ -6,3 +6,4 @@ internal/agent/ask/resultsave.go:SaveResult	unversioned: export: a dispatch's an
 internal/agent/ask/reviewdiff.go:reviewArgs	unversioned: foreign: temp diff handed to a vendor CLI
 internal/agent/ask/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
 internal/agent/ask/reviewround.go:save	ask-review
+internal/agent/ask/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt
