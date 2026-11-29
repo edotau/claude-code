@@ -48,10 +48,14 @@ type askRun struct {
 	ctx         context.Context // the run's values: the phases that export lay theirs over a snapshot of the env
 	f           *askFlags
 	fs          *flag.FlagSet
+	line        runConf       // the config flags as parsed: read once, by takeFlags
+	lineTyped   []string      // the config flags typed on this line
+	conf        runConf       // the run's settings: the overlay's keys, a replayed record's, what the phases resolve
+	keys        *flag.FlagSet // conf's keys: Set types one, Explicit reports it typed
 	args        []string
 	pos         []string  // the task words: what is left once every flag, before or after them, is parsed
 	out         io.Writer // where the answer and envelope go: stdout, or a review part's buffer
-	ref         string    // the raw selector Prepare resolves; f.name becomes the agent so envelopes publish it
+	ref         string    // the raw selector Prepare resolves; conf.name becomes the agent so envelopes publish it
 	ag          string
 	persona     *agent.Schema
 	defs        map[string]*agent.Schema
@@ -59,7 +63,7 @@ type askRun struct {
 	typedOv     agentconfig.Overlay // --overlay as typed on this line (ovTyped); its per-run keys count as typed flags
 	ovTyped     bool
 	inherited   agentconfig.Overlay // the resolved parent document this invocation started under, before its own route
-	projected   []string            // the flags typeOverlay set from typedOv; a --retry re-parse sets them again
+	projected   []string            // the keys typeOverlay set from typedOv; a --retry sets them again
 	flagRoute   bool                // --profile / --provider name a route: it replaces every lower layer
 	recCoworker route.Route         // the confinement a --retry/--job record ran on
 	confined    bool                // the confinement filled the lead: resolveLead treats it as typed
@@ -108,14 +112,16 @@ func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
 	if done {
 		return code
 	}
-	if !helptext.Explicit(fs, "fallback") {
-		f.fallback = envFallback(ctx)
-		if !router.ValidFallback(f.fallback) {
-			return failAskCode(f.format, f.name, fmt.Errorf("%s=%q unknown (%s)", router.EnvFallback, f.fallback, strings.Join(route.FallbackModes, "|")), 2)
+	r := (&askRun{args: args, pos: pos, carryVerify: carried}).takeFlags(fs, f)
+	c := &r.conf
+	if !r.typed("fallback") {
+		c.fallback = envFallback(ctx)
+		if !router.ValidFallback(c.fallback) {
+			return failAskCode(f.format, c.name, fmt.Errorf("%s=%q unknown (%s)", router.EnvFallback, c.fallback, strings.Join(route.FallbackModes, "|")), 2)
 		}
 	}
-	if remote.IsSelf(f.host) { // --host naming this machine runs here
-		f.host = ""
+	if remote.IsSelf(c.host) { // --host naming this machine runs here
+		c.host = ""
 	}
 	if f.format == helptext.Text {
 		masked := maskedOut(out)
@@ -123,7 +129,7 @@ func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
 		out = masked
 	}
 	if f.action != "" { // a typed no-model step: no routing, no agent
-		return runAction(ctx, fs, f, out)
+		return runAction(ctx, r, out)
 	}
 	if f.dryRun { // a dry-run pick gets one peek mark, the workspace's included
 		ctx = agent.PeekContext(ctx)
@@ -133,7 +139,7 @@ func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
 	var stopCache func()
 	ctx, stopCache = agent.WithWorkspaceCache(ctx)
 	defer stopCache()
-	r := &askRun{ctx: withContract(withPlanTask(ctx, f.planTask), f.contract), f: f, fs: fs, args: args, pos: pos, out: out, carryVerify: carried}
+	r.ctx, r.out = withContract(withPlanTask(ctx, f.planTask), f.contract), out
 	for _, phase := range []func() (int, bool){r.config, r.prelude, r.mergeFlags, r.selectAgent, r.carryMode, r.dispatchMode, r.resolveRecord, r.checkArm, r.resolveLead, r.export} {
 		if code, done := phase(); done {
 			return code
@@ -144,24 +150,24 @@ func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
 
 var checkAncestry = agent.CheckAncestorDispatch
 
-// markTyped records a --model typed on this command line; auto asks for rotation and pins nothing.
-func markTyped(fs *flag.FlagSet, f *askFlags) {
-	if helptext.Explicit(fs, "model") {
-		auto := agent.IsAuto(f.model)
-		f.modelTyped = f.model != "" && !auto
+// markTyped records a model typed on this run; auto asks for rotation and pins nothing.
+func markTyped(keys *flag.FlagSet, c *runConf) {
+	if helptext.Explicit(keys, "model") {
+		auto := agent.IsAuto(c.model)
+		c.modelTyped = c.model != "" && !auto
 	}
-	f.timeoutTyped = f.timeoutTyped || helptext.Explicit(fs, "timeout")
+	c.timeoutTyped = c.timeoutTyped || helptext.Explicit(keys, "timeout")
 }
 
-// defaultTools turns tools on when neither --tools nor --no-tools was typed; a --job/--retry record then sets its own.
-func defaultTools(fs *flag.FlagSet, f *askFlags) {
-	if !f.noTools && !helptext.Explicit(fs, "tools") {
-		f.tools = true
+// defaultTools turns tools on when neither tools nor noTools was typed; a --job/--retry record then sets its own.
+func defaultTools(keys *flag.FlagSet, c *runConf) {
+	if !c.noTools && !helptext.Explicit(keys, "tools") {
+		c.tools = true
 	}
 }
 
 func (r *askRun) fail(err error, code int) (int, bool) {
-	return failAskCode(r.f.format, r.f.name, err, code), true
+	return failAskCode(r.f.format, r.conf.name, err, code), true
 }
 
 // config loads the overlay once: a typed one's per-run keys type their flags, a stored one folds under them.
@@ -187,10 +193,10 @@ func (r *askRun) config() (int, bool) {
 	if err != nil {
 		return r.fail(err, 2)
 	}
-	r.f.runner = cmp.Or(r.f.runner, r.ov.Runner)
-	r.ov.Runner = r.f.runner // carryOverlay hands it to piRunnerAsked
-	markTyped(r.fs, r.f)     // after typeOverlay: an overlay model or timeout is typed like its flag
-	defaultTools(r.fs, r.f)
+	r.conf.runner = cmp.Or(r.conf.runner, r.ov.Runner)
+	r.ov.Runner = r.conf.runner // carryOverlay hands it to piRunnerAsked
+	markTyped(r.keys, &r.conf)  // after typeOverlay: an overlay model or timeout is typed like its flag
+	defaultTools(r.keys, &r.conf)
 	return 0, false
 }
 
@@ -209,35 +215,35 @@ func takeConfig(r *askRun, ov, typed agentconfig.Overlay) error {
 	if err := r.remoteWithHost(); err != nil {
 		return err
 	}
-	f := r.f
-	fr := flagRoute(f)
+	f, c := r.f, &r.conf
+	fr := flagRoute(c)
 	r.flagRoute = !fr.IsZero()
 	fence := f.overlay == "" && proc.Value(r.ctx, route.OverlayVar) != "" // inherited from a parent dispatch
 	cmdTyped := f.overlay != ""
 	r.typedOv = typed
 	if cmdTyped {
-		if err := flagConflict(r.fs, f, fr, typed); err != nil {
+		if err := flagConflict(r.keys, c, f.as, fr, typed); err != nil {
 			return err
 		}
 		r.ovTyped = true
-		r.projected = typeOverlay(r.fs, typed, nil, true)
+		r.projected = typeOverlay(r.keys, typed, nil, true)
 	}
 	if r.flagRoute && !fence && (!cmdTyped || typed.Provider == "") { // a stored unit yields; a typed one agreed
 		r.ov, r.inherited = r.ov.WithoutRoute(), r.inherited.WithoutRoute()
 	}
-	r.projected = append(r.projected, typeInherited(r.fs, r.ov, nil)...)
-	r.ov.Fold(r.fs) // what is left untyped: the stored layer's settings
+	r.projected = append(r.projected, typeInherited(r.keys, r.ov, nil)...)
+	r.ov.Fold(r.keys) // what is left untyped: the stored layer's settings
 	return nil
 }
 
-// typeInherited types ov's run keys no flag holds (retype: keys a --retry re-sets over the record).
-func typeInherited(fs *flag.FlagSet, ov agentconfig.Overlay, retype []string) []string {
+// typeInherited types ov's run keys none typed holds (retype: keys a --retry re-sets over the record).
+func typeInherited(keys *flag.FlagSet, ov agentconfig.Overlay, retype []string) []string {
 	ov.Model, ov.Effort, ov.Fallback, ov.Runner, ov.Host, ov.Agent, ov.Agents = "", "", "", "", "", "", nil
-	typedHere := func(n string) bool { return helptext.Explicit(fs, n) && !slices.Contains(retype, n) }
+	typedHere := func(n string) bool { return helptext.Explicit(keys, n) && !slices.Contains(retype, n) }
 	if typedHere("tools") || typedHere("no-tools") {
 		ov.Tools, ov.NoTools = nil, nil // a stored half never refuses a typed flag
 	}
-	return typeOverlay(fs, settleTools(ov), retype, false)
+	return typeOverlay(keys, settleTools(ov), retype, false)
 }
 
 // LoadOverlay is the stored overlay ($COWORKER_OVERLAY, else the vault's) with --overlay value laid over it.
@@ -284,7 +290,7 @@ func localHost(o agentconfig.Overlay) agentconfig.Overlay {
 
 // remoteWithHost refuses an overlay remote on a run that goes to --host (typed, or restored from a record).
 func (r *askRun) remoteWithHost() error {
-	if r.ov.Remote != "" && r.f.host != "" {
+	if r.ov.Remote != "" && r.conf.host != "" {
 		return fmt.Errorf("overlay %w", agentconfig.ErrRemoteWithHost)
 	}
 	return nil
@@ -327,30 +333,30 @@ func taskFromStdin(task []string) bool {
 
 // prelude validates the flags.
 func (r *askRun) prelude() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	var err error
-	if f.pack, err = askPack(r.fs, f); err != nil {
+	if f.pack, err = askPack(r.fs, f, c.host); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := cmp.Or(checkTypedRoute(f, proc.Value(r.ctx, route.OverlayVar)), dryCombos(f), runnerCheck(f), agentid.ValidEffort(f.name, f.effort), tierCheck(f), planTaskCheck(f), contractHostCheck(f), askCheckFlags(f.env, f.keepEnv, f.format, f.fallback, f.background, f.job, f.tools, f.noTools)); err != nil {
+	if err := cmp.Or(checkTypedRoute(f, c, proc.Value(r.ctx, route.OverlayVar)), dryCombos(f), runnerCheck(c.runner), agentid.ValidEffort(c.name, c.effort), tierCheck(f, c.tier), planTaskCheck(f), contractHostCheck(f, c.host), askCheckFlags(c.env, c.keepEnv, f.format, c.fallback, f.background, f.job, c.tools, c.noTools)); err != nil {
 		return r.fail(err, 2)
 	}
 	if f.save != "" && (f.background || f.live || f.batchSrc != "") {
 		return r.fail(errors.New("--save needs a foreground run: not with --background, --live or --batch"), 2)
 	}
-	if r.schema, err = resolveOutputSchema(f.outputSchema); err != nil {
+	if r.schema, err = resolveOutputSchema(c.outputSchema); err != nil {
 		return r.fail(err, 2)
 	}
 	return 0, false
 }
 
-// tierCheck refuses a --tier outside the tier list, or on a run that sizes more than one task.
-func tierCheck(f *askFlags) error {
+// tierCheck refuses a tier outside the tier list, or on a run that sizes more than one task.
+func tierCheck(f *askFlags, tier string) error {
 	switch {
-	case f.tier == "":
+	case tier == "":
 		return nil
-	case !slices.Contains(agent.TierNames(), f.tier):
-		return fmt.Errorf("--tier %q unknown (%s)", f.tier, strings.Join(agent.TierNames(), "|"))
+	case !slices.Contains(agent.TierNames(), tier):
+		return fmt.Errorf("--tier %q unknown (%s)", tier, strings.Join(agent.TierNames(), "|"))
 	case f.batchSrc != "" || f.live || f.loop || f.loopResume != "":
 		return errors.New("--tier sizes one task: not with --batch, --live or --loop (put a Tier: line in each brief)")
 	}
@@ -370,42 +376,42 @@ func jobAncestry(ctx context.Context, job string) (context.Context, error) {
 	return ancestorContext(ctx), nil
 }
 
-// codeModeType turns code mode on for the coworker type, through the flag set so the canonical argv carries it.
-func codeModeType(fs *flag.FlagSet, ref string, f *askFlags) {
-	if ref == agentid.CoworkerType && f.codemode == "" {
-		_ = fs.Set("codemode", "on")
+// codeModeType turns code mode on for the coworker type, typed so the canonical argv carries it.
+func codeModeType(keys *flag.FlagSet, ref string, c *runConf) {
+	if ref == agentid.CoworkerType && c.codemode == "" {
+		_ = keys.Set("codemode", "on")
 	}
 }
 
 // selectAgent resolves the --agent selector and checks the flag combinations it enables.
 func (r *askRun) selectAgent() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	var err error
-	if r.defs, err = parseAgentDefs(string(f.agents), f.host); err != nil {
+	if r.defs, err = parseAgentDefs(string(c.agents), c.host); err != nil {
 		return r.fail(err, 2)
 	}
-	r.ref = f.name
+	r.ref = c.name
 	if r.ag, r.persona, err = agent.SelectAgent(r.ref, r.defs); err != nil {
 		return r.fail(err, 2)
 	}
-	f.name = r.ag
-	codeModeType(r.fs, r.ref, f)
-	if err := agent.ValidateAs(f.as, f.name); err != nil { // against the resolved agent: a claude persona passes
+	c.name = r.ag
+	codeModeType(r.keys, r.ref, c)
+	if err := agent.ValidateAs(f.as, c.name); err != nil { // against the resolved agent: a claude persona passes
 		return r.fail(err, 2)
 	}
-	if err := resolveCodemode(f, r.codemodeRoute()); err != nil {
+	if err := resolveCodemode(c, r.codemodeRoute()); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := askCheckCombos(r.fs, f.name, f.live, r.persona != nil, f.host, f.background, f.job, f.batchSrc, len(f.env) > 0); err != nil {
+	if err := askCheckCombos(r, c.name, f.live, r.persona != nil, c.host, f.background, f.job, f.batchSrc, len(c.env) > 0); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := overlayLocal(r.ov, f.live, f.host); err != nil {
+	if err := overlayLocal(r.ov, f.live, c.host); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := r.ov.CheckCloudAgent(f.name); err != nil {
+	if err := r.ov.CheckCloudAgent(c.name); err != nil {
 		return r.fail(err, 2)
 	}
-	if f.host != "" && f.provider != "" { // remote ask carries --profile, never a --provider lead
+	if c.host != "" && c.provider != "" { // remote ask carries --profile, never a --provider lead
 		return r.fail(errors.New("--host cannot be combined with --provider: name the far side's profile with --profile"), 2)
 	}
 	return 0, false
@@ -413,25 +419,25 @@ func (r *askRun) selectAgent() (int, bool) {
 
 // checkArm applies the overlay's confinement for the agent and refuses flags leaving it (exit 2; preflight: 1).
 func (r *askRun) checkArm() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	r.ctx = providers.WithIdentity(r.ctx, cmp.Or(f.as, providers.IdentityHeadless))
 	agent.SetWorkspaceCacheContext(r.ctx)
 	value, err := confinementValue(r)
 	if err != nil {
 		return r.fail(err, 2)
 	}
-	value = r.poolValue(cmp.Or(value, typedArm(f)))
+	value = r.poolValue(cmp.Or(value, typedArm(f, c)))
 	agentName, batchLines := confineAgent(r.ov, f, r.ag)
 	picks := armAutoPick(r.ctx, value)
-	fallback := f.fallback
-	if !r.swap && typedModel(f.model) { // an env default never moves a typed model to another agent or arm (R8)
-		fallback, f.fallback = route.FallbackNone, route.FallbackNone
+	fallback := c.fallback
+	if !r.swap && typedModel(c.model) { // an env default never moves a typed model to another agent or arm (R8)
+		fallback, c.fallback = route.FallbackNone, route.FallbackNone
 	}
 	moves := r.typedStart(value, fallback)
 	before := r.ctx
 	ownUnit := r.origins().Of("unit") == agentconfig.OriginFlag
 	// applied here, not in export: CheckArm, ConfineLead and resolveLead read the confinement from the run's values
-	ctx, err := ApplyRouteOverlay(r.ctx, value, f.profile, agentName, f.model, fallback)
+	ctx, err := ApplyRouteOverlay(r.ctx, value, c.profile, agentName, c.model, fallback)
 	if err != nil {
 		return refuse(r, err, fallback)
 	}
@@ -440,11 +446,11 @@ func (r *askRun) checkArm() (int, bool) {
 	if r.ctx, err = withEndpoint(r.ctx, r.ov.Route()); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := cmp.Or(checkNative(r.nativeFenceCtx(ownUnit, before), f.native), CheckArm(r.ctx, r.ag, f.profile, f.provider, f.model, f.direct)); err != nil {
+	if err := cmp.Or(checkNative(r.nativeFenceCtx(ownUnit, before), c.native), CheckArm(r.ctx, r.ag, c.profile, c.provider, c.model, c.direct)); err != nil {
 		return r.fail(err, 2)
 	}
 	if !batchLines {
-		r.confined = confineLead(r.ctx, r.ag, f) || r.confined
+		r.confined = confineLead(r.ctx, r.ag, c) || r.confined
 	}
 	return 0, false
 }
@@ -481,7 +487,7 @@ func refuse(r *askRun, err error, fallback string) (int, bool) {
 
 // recordRefusal concludes a job's record, else records a single task with a prompt; a --batch base refusal has none.
 func recordRefusal(r *askRun, err error, fallback string) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if r.jobRec != nil {
 		agent.RecordRefusal(r.ag, r.jobRec.Request, r.jobRec, err)
 		return
@@ -493,7 +499,7 @@ func recordRefusal(r *askRun, err error, fallback string) {
 	if perr != nil || strings.TrimSpace(prompt) == "" {
 		return
 	}
-	f.timeout = askTimeout(r.fs, r.ov, f.timeout, f.retry, f.job, f.tools)
+	c.timeout = askTimeout(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools)
 	req, rerr := r.request(prompt)
 	if rerr != nil {
 		return
@@ -504,14 +510,14 @@ func recordRefusal(r *askRun, err error, fallback string) {
 
 // poolValue is value, or the pool confinement for --provider databricks alone, a pool pin, or a model the pin lacks.
 func (r *askRun) poolValue(value route.Route) route.Route {
-	f := r.f
-	r.swap = helptext.Explicit(r.fs, "fallback") && f.fallback != route.FallbackNone
+	c := &r.conf
+	r.swap = r.typed("fallback") && c.fallback != route.FallbackNone
 	auto := route.Route{Provider: router.RouteDatabricks, Profile: route.AutoArm}
-	f.native = ownLoginNative(r.ag, f, value)
+	c.native = ownLoginNative(r.ag, c, value)
 	switch {
-	case !value.IsZero() || f.profile != "" || f.host != "" || r.jobRec != nil || f.native:
-	case f.provider == router.RouteDatabricks:
-		f.provider = ""
+	case !value.IsZero() || c.profile != "" || c.host != "" || r.jobRec != nil || c.native:
+	case c.provider == router.RouteDatabricks:
+		c.provider = ""
 		return auto
 	case pinMoves(r):
 		return auto
@@ -523,8 +529,8 @@ func (r *askRun) poolValue(value route.Route) route.Route {
 
 // poolPinned reports an unled, unbatched run on a stored pool pin, including held runs.
 func poolPinned(r *askRun) bool {
-	f := r.f
-	return f.provider == "" && f.batchSrc == "" && agent.PoolPicks(r.ag, f.model, false)
+	c := &r.conf
+	return c.provider == "" && r.f.batchSrc == "" && agent.PoolPicks(r.ag, c.model, false)
 }
 
 // storedWorkspace is the pool pick, except a live or resumed run stays on databricks:<its session's workspace>.
@@ -542,11 +548,11 @@ func storedWorkspace(r *askRun, pool route.Route) route.Route {
 
 // pinMoves reports an unled, unbatched run off its pin: a typed model the pin lacks.
 func pinMoves(r *askRun) bool {
-	f := r.f
-	if f.provider != "" || f.batchSrc != "" {
+	c := &r.conf
+	if c.provider != "" || r.f.batchSrc != "" {
 		return false
 	}
-	return !r.swap && typedModel(f.model) && r.pinLacks(f.model)
+	return !r.swap && typedModel(c.model) && r.pinLacks(c.model)
 }
 
 // confineAgent is the agent the confinement is applied for ("" when each batch line confines its own), and that flag.
@@ -581,11 +587,11 @@ func ApplyCode(err error) int {
 	return 2
 }
 
-// confineLead narrows --provider and the lead to the overlay's confinement, reporting whether either changed.
-func confineLead(ctx context.Context, ag string, f *askFlags) bool {
-	profile, provider := router.ConfineLeadContext(ctx, ag, f.profile, f.provider)
-	changed := profile != f.profile || provider != f.provider
-	f.profile, f.provider = profile, provider
+// confineLead narrows the provider and lead to the overlay's confinement, reporting whether either changed.
+func confineLead(ctx context.Context, ag string, c *runConf) bool {
+	profile, provider := router.ConfineLeadContext(ctx, ag, c.profile, c.provider)
+	changed := profile != c.profile || provider != c.provider
+	c.profile, c.provider = profile, provider
 	return changed
 }
 
@@ -611,19 +617,19 @@ func (r *askRun) fenceTyped() bool {
 
 // fallbackDefaulted: --fallback was not typed, and a --job/--retry replay's record says its mode was a default too.
 func (r *askRun) fallbackDefaulted() bool {
-	untyped := r.fs != nil && !helptext.Explicit(r.fs, "fallback")
+	untyped := r.keys != nil && !r.typed("fallback")
 	return untyped && (r.f.retry == "" && r.f.job == "" || r.replayed.FallbackDefaulted)
 }
 
-// resumeModel keeps a resumed session's model and row; a typed --model wins, a replay keeps the record's own route.
-func resumeModel(f *askFlags) {
-	if f.model != "" {
+// resumeModel keeps a resumed session's model and row; a typed model wins, a replay keeps the record's own route.
+func resumeModel(f *askFlags, c *runConf) {
+	if c.model != "" {
 		return
 	}
 	profile, model := agent.SessionModel(f.session)
-	f.model = model
+	c.model = model
 	if f.retry == "" && f.job == "" {
-		f.profile = cmp.Or(f.profile, profile)
+		c.profile = cmp.Or(c.profile, profile)
 	}
 }
 
@@ -636,11 +642,11 @@ func (r *askRun) codemodeRoute() route.Route {
 	return rt
 }
 
-// resolveCodemode settles f.codemode and its reason for the resolved agent and route, noting a fall back to off.
-func resolveCodemode(f *askFlags, rt route.Route) (err error) {
-	direct := directRoute(cmp.Or(f.provider, rt.Provider), cmp.Or(f.profile, rt.Profile))
-	f.codemode, f.codemodeReason, err = validateCodemode(f.codemode, f.name, f.runner, f.tools, direct)
-	noteCodemodeOff(f.name, f.codemodeReason)
+// resolveCodemode settles c.codemode and its reason for the resolved agent and route, noting a fall back to off.
+func resolveCodemode(c *runConf, rt route.Route) (err error) {
+	direct := directRoute(cmp.Or(c.provider, rt.Provider), cmp.Or(c.profile, rt.Profile))
+	c.codemode, c.codemodeReason, err = validateCodemode(c.codemode, c.name, c.runner, c.tools, direct)
+	noteCodemodeOff(c.name, c.codemodeReason)
 	return err
 }
 
@@ -655,7 +661,7 @@ func (r *askRun) origins() agentconfig.Provenance {
 
 // request is batchBase plus the single-task fields.
 func (r *askRun) request(prompt string) (agent.RunOptions, error) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.retry == "" && f.job == "" { // a replayed record keeps its own verify
 		f.verify = cmp.Or(f.verify, r.carryVerify)
 	}
@@ -663,21 +669,21 @@ func (r *askRun) request(prompt string) (agent.RunOptions, error) {
 	if err != nil {
 		return o, err
 	}
-	o.Prompt, o.SessionID, o.Attach, o.DebugFile, o.Pack, o.Agent = prompt, f.session, []string(f.attach), f.debugFile, f.pack, r.ref
-	o.Persona, o.Fallback, o.Native, o.Host, o.Rubric, o.Background = r.persona, f.fallback, f.native, f.host, f.rubric, f.background
+	o.Prompt, o.SessionID, o.Attach, o.DebugFile, o.Pack, o.Agent = prompt, f.session, []string(f.attach), c.debugFile, f.pack, r.ref
+	o.Persona, o.Fallback, o.Native, o.Host, o.Rubric, o.Background = r.persona, c.fallback, c.native, c.host, f.rubric, f.background
 	o.AutoArm, o.Verify = r.auto != "", f.verify
 	return o, nil
 }
 
 // routesItself: a record (no route flag typed), the --host end, or no profile/provider leaves the lead to Prepare.
 func (r *askRun) routesItself() bool {
-	typed := helptext.Explicit(r.fs, "profile") || helptext.Explicit(r.fs, "provider") || helptext.Explicit(r.fs, "fallback") || r.confined
-	return !typed || r.f.host != "" || (r.f.profile == "" && r.f.provider == "")
+	typed := r.typed("profile") || r.typed("provider") || r.typed("fallback") || r.confined
+	return !typed || r.conf.host != "" || (r.conf.profile == "" && r.conf.provider == "")
 }
 
 // resolveLead turns route flags typed on this command line into a routed lead (agent.LeadFor); a pin keeps --profile.
 func (r *askRun) resolveLead() (int, bool) {
-	lead, err := narrowLead(r.ag, r.f, !r.routesItself(), fencedWorkspace(r.ctx, r.f))
+	lead, err := narrowLead(r.ag, r.f, &r.conf, !r.routesItself(), fencedWorkspace(r.ctx, &r.conf))
 	if err != nil {
 		return r.fail(err, 2)
 	}
@@ -686,8 +692,8 @@ func (r *askRun) resolveLead() (int, bool) {
 }
 
 // fencedWorkspace is the workspace the run's confinement names for a provider-only --provider databricks ask, else "".
-func fencedWorkspace(ctx context.Context, f *askFlags) string {
-	if f.provider != router.RouteDatabricks || f.profile != "" {
+func fencedWorkspace(ctx context.Context, c *runConf) string {
+	if c.provider != router.RouteDatabricks || c.profile != "" {
 		return ""
 	}
 	if p := router.ArmProfileContext(ctx); p != route.AutoArm {
@@ -696,20 +702,20 @@ func fencedWorkspace(ctx context.Context, f *askFlags) string {
 	return ""
 }
 
-// narrowLead routes f's --provider/--profile (a fenced workspace first) into a lead and f.profile when routed.
-func narrowLead(ag string, f *askFlags, routed bool, fenced string) (string, error) {
+// narrowLead routes c's provider/profile (a fenced workspace first) into a lead and c.profile when routed.
+func narrowLead(ag string, f *askFlags, c *runConf, routed bool, fenced string) (string, error) {
 	if !routed {
 		return "", nil
 	}
-	fallback := f.fallback
+	fallback := c.fallback
 	if f.session != "" { // a resumed session runs one hop
 		fallback = route.FallbackNone
 	}
-	q := agent.RouteReq{Agent: ag, Model: f.model, Profile: cmp.Or(f.profile, fenced), Provider: f.provider, Fallback: fallback}
+	q := agent.RouteReq{Agent: ag, Model: c.model, Profile: cmp.Or(c.profile, fenced), Provider: c.provider, Fallback: fallback}
 	lead, provider, err := routedLead(q, agent.VaultAgentIsClaude(ag) || f.live)
 	if err != nil {
 		return "", err
 	}
-	f.profile = provider
+	c.profile = provider
 	return lead, nil
 }

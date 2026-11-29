@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -698,18 +697,18 @@ var liveExclusive = []string{"background", "host", "batch", "retry", "job", "env
 	"rubric", "stdin-framed", "fallback", "native"}
 
 // askLiveCheck rejects --live with a persona, another agent, a task, or a flag a held-open session cannot honor.
-func askLiveCheck(fs *flag.FlagSet, name string, hasPersona bool) error {
+func askLiveCheck(r *askRun, name string, hasPersona bool) error {
 	if hasPersona {
 		return errors.New("--live cannot run a persona (agents/<name>.md or an --agents key): use a plain vendor")
 	}
 	if row, _ := agent.LookupSchema(name); !row.HasLive() {
 		return fmt.Errorf("--live is claude or gemini only, not %s", name)
 	}
-	if fs.NArg() > 0 {
+	if r.fs.NArg() > 0 {
 		return errors.New("--live takes no task: start it, then claude-code agents send <id> <task>")
 	}
 	for _, f := range liveExclusive {
-		if helptext.Explicit(fs, f) {
+		if r.typed(f) {
 			return fmt.Errorf("--live cannot be combined with --%s", f)
 		}
 	}
@@ -718,12 +717,12 @@ func askLiveCheck(fs *flag.FlagSet, name string, hasPersona bool) error {
 
 // liveRequest is the RunOptions a live holder keeps for its whole session.
 func liveRequest(ctx context.Context, r *askRun, name string) agent.RunOptions {
-	f := r.f
+	f, c := r.f, &r.conf
 	_, cprof := router.ConfinedContext(ctx) // a live holder runs one hop with no chain: it starts on the confinement's profile
-	return agent.RunOptions{Model: f.model, ModelTyped: f.modelTyped, TimeoutTyped: f.timeoutTyped, Provider: cmp.Or(router.ArmProfileContext(ctx), cprof, f.profile), Effort: f.effort, WorkDir: f.workdir, SessionID: f.session,
-		Tools: f.tools, NoTools: f.noTools, Fleet: f.fleet, EnableMemory: f.enableMemory, Timeout: f.timeout, KeepEnv: f.keepEnv, NoPersist: f.noPersist,
-		DebugFile: absDebugFile(f.debugFile), SystemPrompt: f.systemPrompt, AppendSystemPrompt: f.appendSystemPrompt,
-		Autonomous: f.autonomous, Direct: f.direct, Lead: r.lead, Agent: name, Background: true, Codemode: f.codemode}
+	return agent.RunOptions{Model: c.model, ModelTyped: c.modelTyped, TimeoutTyped: c.timeoutTyped, Provider: cmp.Or(router.ArmProfileContext(ctx), cprof, c.profile), Effort: c.effort, WorkDir: f.workdir, SessionID: f.session,
+		Tools: c.tools, NoTools: c.noTools, Fleet: c.fleet, EnableMemory: c.enableMemory, Timeout: c.timeout, KeepEnv: c.keepEnv, NoPersist: c.noPersist,
+		DebugFile: absDebugFile(c.debugFile), SystemPrompt: c.systemPrompt, AppendSystemPrompt: c.appendSystemPrompt,
+		Autonomous: c.autonomous, Direct: c.direct, Lead: r.lead, Agent: name, Background: true, Codemode: c.codemode}
 }
 
 func startLive(ctx context.Context, r *askRun, name, as, format string) int {

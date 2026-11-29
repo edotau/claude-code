@@ -298,14 +298,15 @@ func lineRoute(l parsedLine, req *agent.RunOptions) error {
 		req.Lead = ""
 		req.Account = ""
 	}
-	fs, f := askFlagSet()
+	var c runConf
+	keys := keySet(&c) // the line's profile and model typed as keys, like the flags they once were
 	if tl.Profile != "" {
-		_ = fs.Set("profile", tl.Profile)
+		_ = keys.Set("profile", tl.Profile)
 	}
 	if tl.Model != "" {
-		_ = fs.Set("model", tl.Model)
+		_ = keys.Set("model", tl.Model)
 	}
-	fr := flagRoute(f)
+	fr := flagRoute(&c)
 	if len(tl.Overlay) == 0 {
 		if !fr.IsZero() {
 			req.Route = fr
@@ -319,14 +320,14 @@ func lineRoute(l parsedLine, req *agent.RunOptions) error {
 	if err != nil {
 		return err
 	}
-	return applyLineOverlay(req, fs, f, fr, ov)
+	return applyLineOverlay(req, keys, &c, fr, ov)
 }
 
-func applyLineOverlay(req *agent.RunOptions, fs *flag.FlagSet, f *askFlags, fr route.Route, ov agentconfig.Overlay) error {
-	if fr.IsZero() && f.profile != "" {
-		fr = route.Route{Profile: f.profile} // still name a mistyped profile in the conflict
+func applyLineOverlay(req *agent.RunOptions, keys *flag.FlagSet, c *runConf, fr route.Route, ov agentconfig.Overlay) error {
+	if fr.IsZero() && c.profile != "" {
+		fr = route.Route{Profile: c.profile} // still name a mistyped profile in the conflict
 	}
-	if err := flagConflict(fs, f, fr, ov); err != nil {
+	if err := flagConflict(keys, c, "", fr, ov); err != nil {
 		return err
 	}
 	if ov.Provider != "" {
@@ -334,11 +335,11 @@ func applyLineOverlay(req *agent.RunOptions, fs *flag.FlagSet, f *askFlags, fr r
 		req.Direct = ov.Endpoint == endpointDirect
 		req.Lead = ""
 	}
-	req.Model, req.Effort = cmp.Or(f.model, ov.Model, req.Model), cmp.Or(ov.Effort, req.Effort)
+	req.Model, req.Effort = cmp.Or(c.model, ov.Model, req.Model), cmp.Or(ov.Effort, req.Effort)
 	if ov.Fallback != "" {
 		req.Fallback, req.FallbackDefaulted = ov.Fallback, false
 	}
-	if f.model == "" && ov.Model != "" {
+	if c.model == "" && ov.Model != "" {
 		req.ModelTyped = !agent.IsAuto(ov.Model) // the line overlay's model won: typed unless auto, so no fallback swaps it
 	}
 	if err := lineRunOptions(req, settleTools(ov)); err != nil {

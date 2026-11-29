@@ -121,8 +121,8 @@ func TestAbandonLiveMarksRecordFailed(t *testing.T) {
 
 // A live session keeps its flags.
 func TestLiveRequestCarriesFlags(t *testing.T) {
-	f := askFlags{tools: true, noTools: true, fleet: true, enableMemory: true}
-	got := liveRequest(t.Context(), &askRun{f: &f}, "claude")
+	c := runConf{tools: true, noTools: true, fleet: true, enableMemory: true}
+	got := liveRequest(t.Context(), &askRun{f: &askFlags{}, conf: c}, "claude")
 	if !got.Tools || !got.NoTools || !got.Fleet || !got.EnableMemory {
 		t.Errorf("live request lost a flag: %+v", got)
 	}
@@ -140,8 +140,7 @@ func TestLiveRequestStartsOnConfinedProfile(t *testing.T) {
 		if tc.confinement == "" {
 			t.Setenv(route.OverlayVar, "")
 		}
-		f := askFlags{profile: tc.typed}
-		if got := liveRequest(t.Context(), &askRun{f: &f}, "gemini").Provider; got != tc.want {
+		if got := liveRequest(t.Context(), &askRun{f: &askFlags{}, conf: runConf{profile: tc.typed}}, "gemini").Provider; got != tc.want {
 			t.Errorf("confinement %q, typed %q: Provider = %q, want %q", tc.confinement, tc.typed, got, tc.want)
 		}
 	}
@@ -209,15 +208,15 @@ func checkCLIBoundary(t *testing.T, mode string, req agent.RunOptions) {
 	t.Helper()
 	code, _, stderr := hosttest.CaptureOutput(t, func() int {
 		if mode == "live" {
-			f := askFlags{noTools: true}
-			return startLive(t.Context(), &askRun{f: &f}, "codex", "", "json")
+			return startLive(t.Context(), &askRun{f: &askFlags{}, conf: runConf{noTools: true}}, "codex", "", "json")
 		}
 		fs, _ := askFlagSet()
 		var job *agent.Record
 		if mode == "job" {
 			job = &agent.Record{Request: req}
 		}
-		r := &askRun{fs: fs, f: &askFlags{name: "codex", format: "json", background: mode == "background"}, jobRec: job, out: io.Discard}
+		r := (&askRun{jobRec: job, out: io.Discard}).takeFlags(fs, &askFlags{format: "json", background: mode == "background"})
+		r.conf.name = "codex"
 		return r.prepareAndRun(context.Background(), req)
 	})
 	if code != 2 || !strings.Contains(stderr, "--no-tools") {

@@ -25,36 +25,35 @@ import (
 )
 
 // RouteFlags holds the ask flags the wave runner shares: --overlay and --fallback.
-type RouteFlags struct{ f askFlags }
+type RouteFlags struct{ fallback, overlay string }
 
 // RegisterRouteFlags adds those flags to fs through ask's own definitions.
 func RegisterRouteFlags(fs *flag.FlagSet) *RouteFlags {
 	r := &RouteFlags{}
-	registerFallbackFlag(fs, &r.f)
-	registerOverlayFlag(fs, &r.f)
+	registerFallbackFlag(fs, &r.fallback)
+	registerOverlayFlag(fs, &r.overlay)
 	return r
 }
 
 // Args re-emits the route flags as a single --overlay document, so a child ask run routes as the caller did.
 func (r *RouteFlags) Args() ([]string, error) {
-	f := &r.f
-	if f.overlay == "-" {
+	if r.overlay == "-" {
 		return nil, errors.New("--overlay - reads stdin, which a batch child needs; pass a file or inline JSON")
 	}
-	if f.fallback == "" {
-		if f.overlay == "" {
+	if r.fallback == "" {
+		if r.overlay == "" {
 			return nil, nil
 		}
-		return []string{"--overlay", f.overlay}, nil
+		return []string{"--overlay", r.overlay}, nil
 	}
 	var base agentconfig.Overlay
-	if f.overlay != "" {
+	if r.overlay != "" {
 		var err error
-		if base, err = agentconfig.LoadOverlayFrom(context.Background(), f.overlay, nil, true); err != nil {
+		if base, err = agentconfig.LoadOverlayFrom(context.Background(), r.overlay, nil, true); err != nil {
 			return nil, err
 		}
 	}
-	ov, err := base.Derive(agentconfig.Overlay{Fallback: f.fallback}, agentconfig.HopAppend)
+	ov, err := base.Derive(agentconfig.Overlay{Fallback: r.fallback}, agentconfig.HopAppend)
 	if err != nil {
 		return nil, err
 	}
@@ -88,29 +87,29 @@ func newClient() *agent.Client {
 		func(s string) { fmt.Fprintln(os.Stderr, "ask:", s) })
 }
 
-// applyRecordTo copies a logged dispatch's request onto r's flags via ReplayOverlay; env notes go to errw.
+// applyRecordTo copies a logged dispatch's request onto r's settings via ReplayOverlay; env notes go to errw.
 func (r *askRun) applyRecordTo(rec agent.Record, errw io.Writer) error {
 	ov, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{})
 	if err != nil {
 		return err
 	}
-	f, u := r.f, ov.Route()
-	f.name, f.profile, f.model, f.effort = rec.Agent, replayedProfile(rec.Request.Provider, u), cmp.Or(ov.Model, rec.Request.Model), rec.Request.Effort
-	f.workdir, f.session, f.tools, f.timeout = rec.Request.WorkDir, rec.Request.SessionID, rec.Request.Tools, rec.Request.Timeout
-	f.attach, f.autonomous, f.fleet, f.enableMemory = attachFlag(rec.Request.Attach), rec.Request.Autonomous, rec.Request.Fleet, rec.Request.EnableMemory
-	f.keepEnv, f.direct, f.noTools = rec.Request.KeepEnv, rec.Request.Direct, rec.Request.NoTools
-	f.noPersist, f.debugFile = rec.Request.NoPersist, rec.Request.DebugFile
-	f.systemPrompt, f.appendSystemPrompt, f.outputSchema = rec.Request.SystemPrompt, rec.Request.AppendSystemPrompt, rec.Request.OutputSchema
-	f.host, f.codemode, f.verify = rec.Host, rec.Request.Codemode, rec.Request.Verify
+	f, c, u := r.f, &r.conf, ov.Route()
+	c.name, c.profile, c.model, c.effort = rec.Agent, replayedProfile(rec.Request.Provider, u), cmp.Or(ov.Model, rec.Request.Model), rec.Request.Effort
+	f.workdir, f.session, c.tools, c.timeout = rec.Request.WorkDir, rec.Request.SessionID, rec.Request.Tools, rec.Request.Timeout
+	f.attach, c.autonomous, c.fleet, c.enableMemory = attachFlag(rec.Request.Attach), rec.Request.Autonomous, rec.Request.Fleet, rec.Request.EnableMemory
+	c.keepEnv, c.direct, c.noTools = rec.Request.KeepEnv, rec.Request.Direct, rec.Request.NoTools
+	c.noPersist, c.debugFile = rec.Request.NoPersist, rec.Request.DebugFile
+	c.systemPrompt, c.appendSystemPrompt, c.outputSchema = rec.Request.SystemPrompt, rec.Request.AppendSystemPrompt, rec.Request.OutputSchema
+	c.host, c.codemode, f.verify = rec.Host, rec.Request.Codemode, rec.Request.Verify
 	if rec.Request.Runner != "" { // records from before the field keep this run's runner
-		f.runner = rec.Request.Runner
+		c.runner = rec.Request.Runner
 	}
 	if len(rec.Request.GoogleTools) > 0 {
-		f.googleTools = strings.Join(rec.Request.GoogleTools, ",")
+		c.googleTools = strings.Join(rec.Request.GoogleTools, ",")
 	}
-	f.native, f.pack, r.persona = rec.Request.Native, rec.Request.Pack, rec.Request.Persona
+	c.native, f.pack, r.persona = rec.Request.Native, rec.Request.Pack, rec.Request.Persona
 	if fb := cmp.Or(ov.Fallback, rec.FallbackPolicy); fb != "" { // records from before the field keep this run's default
-		f.fallback = fb
+		c.fallback = fb
 	}
 	if !u.IsZero() { // the workspace the run was confined to; an overlay provider still wins (checkArm)
 		r.recCoworker = u
@@ -131,7 +130,7 @@ func replayedProfile(recorded string, u route.Route) string {
 
 // piRunnerTyped: this line typed runner pi, which cannot carry a recorded --as identity.
 func (r *askRun) piRunnerTyped() bool {
-	return r.f.runner == route.RunnerPi && (helptext.Explicit(r.fs, "runner") || r.typedOv.Runner != "")
+	return r.conf.runner == route.RunnerPi && (r.typed("runner") || r.typedOv.Runner != "")
 }
 
 // mergeRecordOverlay replays rec's stored overlay limits and unit under any keys typed on this command line.
@@ -175,44 +174,44 @@ func (r *askRun) flagOverlayKeys() []string {
 // retypeOverlay sets the typed --overlay's and parent fence's keys again after a --retry re-parse.
 func (r *askRun) retypeOverlay() {
 	if r.ovTyped {
-		typeOverlay(r.fs, r.typedOv, r.projected, true)
+		typeOverlay(r.keys, r.typedOv, r.projected, true)
 	}
-	typeInherited(r.fs, r.ov, r.projected) // the parent's fence keys beat the record; typed flags beat both
+	typeInherited(r.keys, r.ov, r.projected) // the parent's fence keys beat the record; typed flags beat both
 	if r.ov.Timeout != "" && !r.origins().Typed("timeout") {
-		r.f.timeoutTyped = false // an inherited deadline replaced the record's, typed or not
+		r.conf.timeoutTyped = false // an inherited deadline replaced the record's, typed or not
 	}
 }
 
 // resolveRecord reads the task and applies a --job or --retry record over the flags.
 func (r *askRun) resolveRecord() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	r.prompt = strings.Join(r.pos, " ")
-	typedTools := f.googleTools
+	typedTools := c.googleTools
 	if rc, done := r.applyRecord(); done {
 		return rc, true
 	}
-	f.googleTools = cmp.Or(typedTools, f.googleTools) // a typed list beats the record's
+	c.googleTools = cmp.Or(typedTools, c.googleTools) // a typed list beats the record's
 	var err error
-	markTyped(r.fs, f) // again: applyRecord loaded the record's flag; a --model on this line beats it
-	resumeModel(f)
+	markTyped(r.keys, c) // again: applyRecord loaded the record's model; a model typed on this run beats it
+	resumeModel(f, c)
 	if rc, done := r.guardResubmit(); done {
 		return rc, true
 	}
-	if err := recordTools(f); err != nil {
+	if err := recordTools(f, c); err != nil {
 		return r.fail(err, 2)
 	}
-	if r.ref, r.ag, err = askReselect(r.ref, r.ag, &f.name, &r.persona, r.defs); err != nil {
+	if r.ref, r.ag, err = askReselect(r.ref, r.ag, &c.name, &r.persona, r.defs); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := resolveAskHost(r.ov, f); err != nil {
+	if err := resolveAskHost(r.ov, f, c); err != nil {
 		return r.fail(err, 2)
 	}
-	r.ov.Runner = cmp.Or(f.runner, r.ov.Runner) // a replayed record's runner reaches the chain too
-	if err := cmp.Or(finalGoogleTools(f, typedTools), r.replayCodemode()); err != nil {
+	r.ov.Runner = cmp.Or(c.runner, r.ov.Runner) // a replayed record's runner reaches the chain too
+	if err := cmp.Or(finalGoogleTools(c, typedTools), r.replayCodemode()); err != nil {
 		return r.fail(err, 2)
 	}
-	if f.outputSchema != "" { // re-resolve: a --retry/--job record may hold a resolved schema
-		if r.schema, err = resolveOutputSchema(f.outputSchema); err != nil {
+	if c.outputSchema != "" { // re-resolve: a --retry/--job record may hold a resolved schema
+		if r.schema, err = resolveOutputSchema(c.outputSchema); err != nil {
 			return r.fail(err, 2)
 		}
 	}
@@ -224,12 +223,12 @@ func (r *askRun) replayCodemode() error {
 	if r.f.retry == "" && r.f.job == "" {
 		return nil
 	}
-	return resolveCodemode(r.f, r.codemodeRoute())
+	return resolveCodemode(&r.conf, r.codemodeRoute())
 }
 
 // recordTools refuses the tools pair a --job/--retry record completes.
-func recordTools(f *askFlags) error {
-	if err := askExclusive(f.background, f.job, f.tools, f.noTools); err != nil {
+func recordTools(f *askFlags, c *runConf) error {
+	if err := askExclusive(f.background, f.job, c.tools, c.noTools); err != nil {
 		return fmt.Errorf("%w: the replayed record sets one; type it off (--tools=false or --no-tools=false)", err)
 	}
 	return nil
@@ -264,12 +263,12 @@ func (r *askRun) applyRecord() (int, bool) {
 	if rc, done := r.applyRetryRecord(); done {
 		return rc, true
 	}
-	r.ov.Fold(r.fs) // the overlay beats a --retry record
+	r.ov.Fold(r.keys) // the overlay beats a --retry record
 	return 0, false
 }
 
 func (r *askRun) applyRetryRecord() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.retry == "" {
 		return 0, false
 	}
@@ -281,7 +280,7 @@ func (r *askRun) applyRetryRecord() (int, bool) {
 		return r.fail(err, 2)
 	}
 	r.ctx = retryLineage(r.ctx, rec)
-	if resumes(rec, f.name) && !f.recover && !helptext.Explicit(r.fs, "session") {
+	if resumes(rec, c.name) && !f.recover && !helptext.Explicit(r.fs, "session") {
 		f.session = cmp.Or(rec.SessionID, f.session)
 	}
 	return 0, false
@@ -315,37 +314,37 @@ func (r *askRun) takeRecordFence(req agent.RunOptions) (int, bool) {
 }
 
 // resolveAskHost re-checks the overlay against --host and resolves it; a --retry/--job record may carry a --host.
-func resolveAskHost(ov agentconfig.Overlay, f *askFlags) error {
-	if err := overlayLocal(ov, f.live, f.host); err != nil {
+func resolveAskHost(ov agentconfig.Overlay, f *askFlags, c *runConf) error {
+	if err := overlayLocal(ov, f.live, c.host); err != nil {
 		return err
 	}
 	var err error
-	if f.host, err = remote.ResolveAuto(f.host); err != nil { // here: a --retry re-parse may have typed auto again
+	if c.host, err = remote.ResolveAuto(c.host); err != nil { // here: a --retry re-parse may have typed auto again
 		return fmt.Errorf("%s %w", remote.Flag, err)
 	}
-	if remote.IsSelf(f.host) { // --host naming this machine runs here
-		f.host = ""
+	if remote.IsSelf(c.host) { // --host naming this machine runs here
+		c.host = ""
 	}
 	return nil
 }
 
 // loadAskJob loads a --job record for a background run continuation; rc/done are set only on an early return.
 func loadAskJob(r *askRun) (rec *agent.Record, rc int, done bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.job == "" {
 		return nil, 0, false
 	}
 	claimed, err := agent.ClaimJob(f.job) // claims the record for this process
 	if errors.Is(err, agent.ErrJobNotFresh) {
-		return nil, failAskCode(f.format, f.name, err, 2), true
+		return nil, failAskCode(f.format, c.name, err, 2), true
 	}
 	if err != nil {
-		return nil, failAsk(f.format, f.name, err), true
+		return nil, failAsk(f.format, c.name, err), true
 	}
 	if err := r.applyRecordTo(claimed, os.Stderr); err != nil {
-		return nil, failAskCode(f.format, f.name, err, 2), true
+		return nil, failAskCode(f.format, c.name, err, 2), true
 	}
-	f.modelTyped, f.timeoutTyped = claimed.Request.ModelTyped, claimed.Request.TimeoutTyped
+	c.modelTyped, c.timeoutTyped = claimed.Request.ModelTyped, claimed.Request.TimeoutTyped
 	r.lead, r.replayed = claimed.Request.Lead, claimed.Request // the detached child leads with the profile the parent resolved
 	r.prompt, f.rubric = claimed.Request.Prompt, ""
 	return &claimed, 0, false
@@ -353,38 +352,39 @@ func loadAskJob(r *askRun) (rec *agent.Record, rc int, done bool) {
 
 // loadAskRetry loads a --retry record, re-applies flags typed here, and marks r.ctx with the retried id and plan.
 func loadAskRetry(r *askRun) (rc int, done bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.retry == "" {
 		return 0, false
 	}
 	rec, err := agent.LoadRecord(f.retry)
 	if err != nil {
-		return failAsk(f.format, f.name, err), true
+		return failAsk(f.format, c.name, err), true
 	}
 	// The logged request wins; only flags typed on this command line override it.
 	if err := r.applyRecordTo(rec, os.Stderr); err != nil {
-		return failAskCode(f.format, f.name, err, 2), true
+		return failAskCode(f.format, c.name, err, 2), true
 	}
-	f.modelTyped, f.timeoutTyped = rec.Request.ModelTyped, rec.Request.TimeoutTyped
+	c.modelTyped, c.timeoutTyped = rec.Request.ModelTyped, rec.Request.TimeoutTyped
 	r.lead, r.replayed = replayedProfile(rec.Request.Lead, r.recCoworker), rec.Request // the routed lead is not a flag: the replay leads with it
 	clearTyped(r)
 	if _, err := helptext.ParseArgs(r.fs, r.args); err != nil { // re-apply explicit flags over the record
-		return failAskCode(f.format, f.name, err, 2), true
+		return failAskCode(f.format, c.name, err, 2), true
 	}
+	r.typeLine()
 	r.retypeOverlay() // before the cut-off move and the plan read them, like the flags just re-parsed
-	if err := retryWorkdir(r.fs, &f.workdir, f.host, rec); err != nil {
-		return failAskCode(f.format, f.name, err, 2), true
+	if err := retryWorkdir(r.fs, &f.workdir, c.host, rec); err != nil {
+		return failAskCode(f.format, c.name, err, 2), true
 	}
 	r.prompt, f.rubric = cmp.Or(r.prompt, rec.Request.Prompt), "" // a typed task replaces the logged one
 	fmt.Fprintf(os.Stderr, "ask: retrying %s (%s, was %s)\n", rec.ID, rec.Agent, rec.Status)
 	moved := moveOffCutoff(r, rec, os.Stderr, "")
 	r.ctx = withPlanTask(r.ctx, cmp.Or(planTaskOf(r.ctx), rec.PlanTask)) // the retry counts against the same task
-	r.ctx = agent.WithRetried(r.ctx, agent.Retried{ID: rec.ID, Plan: replayPlan(r.fs, rec, moved)})
+	r.ctx = agent.WithRetried(r.ctx, agent.Retried{ID: rec.ID, Plan: replayPlan(r.keys, rec, moved)})
 	return 0, false
 }
 
 // replayPlan is rec's plan for its retry: a cut-off workspace never leads, a claude move is its runner (D5).
-func replayPlan(fs *flag.FlagSet, rec agent.Record, moved bool) *agent.RoutePlan {
+func replayPlan(keys *flag.FlagSet, rec agent.Record, moved bool) *agent.RoutePlan {
 	if rec.RoutePlan == nil {
 		return nil // a record from before route_plan replays as today
 	}
@@ -396,13 +396,13 @@ func replayPlan(fs *flag.FlagSet, rec agent.Record, moved bool) *agent.RoutePlan
 		p.Agent, p.Barred = agentid.Claude, "a cut-off retry runs claude's own CLI"
 		p.Runners = []agent.Runner{{Kind: agent.RunnerCLI, Agent: agentid.Claude}}
 	}
-	if helptext.Explicit(fs, "runner") {
+	if helptext.Explicit(keys, "runner") {
 		p.Runners = nil
 	}
-	if helptext.Explicit(fs, "fallback") {
+	if helptext.Explicit(keys, "fallback") {
 		p.Fallback = router.Policy{}
 	}
-	if helptext.Explicit(fs, "profile") || helptext.Explicit(fs, "provider") {
+	if helptext.Explicit(keys, "profile") || helptext.Explicit(keys, "provider") {
 		p.Pool, p.Admitted, p.Fence, p.Fenced = nil, nil, route.Fence{}, false
 	}
 	return &p
@@ -439,19 +439,19 @@ func keepReason(typedModel, noFallback bool, ran string) string {
 
 // moveOffCutoff sends a cut-off run's retry to claude when nothing typed pins the route, else says how to move.
 func moveOffCutoff(r *askRun, rec agent.Record, errw io.Writer, ago string) (moved bool) {
-	if !rec.CutOff() || rec.BudgetKind != "" || (ago == "" && helptext.Explicit(r.fs, "agent")) { // a resubmit always types --agent; a budget end never moves
+	if !rec.CutOff() || rec.BudgetKind != "" || (ago == "" && r.typed("agent")) { // a resubmit always types --agent; a budget end never moves
 		return false
 	}
-	f := r.f
+	c := &r.conf
 	ran := cmp.Or(rec.RanAs, rec.Agent)
-	auto := agent.IsAuto(f.model) // typed auto asks for rotation, not a pin
-	typed, none := f.modelTyped || helptext.Explicit(r.fs, "model") && !auto, f.fallback == route.FallbackNone
+	auto := agent.IsAuto(c.model) // typed auto asks for rotation, not a pin
+	typed, none := c.modelTyped || r.typed("model") && !auto, c.fallback == route.FallbackNone
 	id := rec.ID + ago
 	if why := keepReason(typed, none, ran); why != "" {
 		fmt.Fprintf(errw, "ask: %s cut off (%s) on %s; this retry keeps it (%s)\n", id, rec.Cutoff, ran, why)
 		return false
 	}
-	f.name, f.model, r.lead, r.recCoworker = "claude", "", "", route.Route{}
+	c.name, c.model, r.lead, r.recCoworker = "claude", "", "", route.Route{}
 	force := "--agent " + ran + " forces the original"
 	if ago != "" {
 		force = "--model or --fallback none keeps the original"
@@ -462,13 +462,13 @@ func moveOffCutoff(r *askRun, rec agent.Record, errw io.Writer, ago string) (mov
 
 // guardResubmit reads a plain ask's task early (stdin once) so a resubmit of a recent cutoff can leave its route.
 func (r *askRun) guardResubmit() (int, bool) {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.retry != "" || f.job != "" || f.stdinFramed || f.live || r.persona != nil {
 		return 0, false
 	}
 	prompt, err := resolveAskPrompt(r.prompt)
 	if err != nil {
-		return failAsk(f.format, f.name, err), true
+		return failAsk(f.format, c.name, err), true
 	}
 	r.prompt = prompt // stdin is read once; execute takes it from here
 	guardResubmit(r, prompt, os.Stderr, time.Now())
@@ -511,14 +511,14 @@ func inLineage(caller, id string) bool {
 
 // guardResubmit applies moveOffCutoff to a plain ask whose agent, model and task cut off within the last hour.
 func guardResubmit(r *askRun, prompt string, errw io.Writer, now time.Time) {
-	e, ok := agent.RecentCutoff(agent.CutoffKey(r.f.name, r.f.model, prompt), now)
+	e, ok := agent.RecentCutoff(agent.CutoffKey(r.conf.name, r.conf.model, prompt), now)
 	if !ok {
 		return
 	}
 	moveOffCutoff(r, agent.Record{ID: e.ID, Agent: e.Agent, Cutoff: e.Kind}, errw, " ("+now.Sub(e.Time).Truncate(time.Second).String()+" ago)")
 }
 
-// clearTyped drops the record's lead and list values for flags typed on this command line; the re-parse sets them.
+// clearTyped drops the record's lead and attachments for flags typed on this command line; the re-parse sets them.
 func clearTyped(r *askRun) {
 	r.fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -526,10 +526,6 @@ func clearTyped(r *askRun) {
 			r.lead = ""
 		case "attach":
 			r.f.attach = nil
-		case "keep-env":
-			r.f.keepEnv = nil
-		case "env":
-			r.f.env = nil
 		}
 	})
 }

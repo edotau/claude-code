@@ -167,7 +167,8 @@ func TestCarryLinesKeepToolsTier(t *testing.T) {
 	if err := fs.Parse([]string{"--agent", "gemini", "--tools=false"}); err != nil {
 		t.Fatal(err)
 	}
-	inner := canonicalArgv(fs, f.listValues(), "task", true, nil)
+	r := (&askRun{}).takeFlags(fs, f)
+	inner := canonicalArgv(r.argvFlags(), r.conf.listValues(), "task", true, nil)
 	pi, err := takeoverArgv(t.Context(), inner)
 	if err != nil {
 		t.Fatal(err)
@@ -249,10 +250,10 @@ func TestTakeCarryVerifyReadsTheSnapshotWhenOneIsInstalled(t *testing.T) {
 
 func TestFencedWorkspaceIsTheConfinementOfAProviderOnlyAsk(t *testing.T) {
 	ctx := proc.WithValues(context.Background(), proc.Values{"COWORKER_OVERLAY": `{"provider":"databricks","profile":"prod"}`})
-	if got := fencedWorkspace(ctx, &askFlags{provider: "databricks"}); got != "prod" {
+	if got := fencedWorkspace(ctx, &runConf{provider: "databricks"}); got != "prod" {
 		t.Errorf("fenced = %q, want prod", got)
 	}
-	if got := fencedWorkspace(ctx, &askFlags{provider: "databricks", profile: "dev"}); got != "" {
+	if got := fencedWorkspace(ctx, &runConf{provider: "databricks", profile: "dev"}); got != "" {
 		t.Errorf("a typed profile keeps its own lead, got %q", got)
 	}
 }

@@ -288,7 +288,7 @@ func TestLoopPlannerAskCarriesTimeout(t *testing.T) {
 		return 0
 	}
 	t.Cleanup(func() { loopAsk = orig })
-	if _, _, err := (&askRun{fs: fs, f: f}).loopPlanFn()(context.Background(), "claude", "plan"); err != nil {
+	if _, _, err := (&askRun{}).takeFlags(fs, f).loopPlanFn()(context.Background(), "claude", "plan"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(strings.Join(got, " "), "--timeout 45s") {

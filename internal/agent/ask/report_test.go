@@ -292,12 +292,12 @@ func TestPoolValue(t *testing.T) {
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		r := &askRun{ctx: t.Context(), f: f, fs: fs, ag: "opencode"}
+		r := (&askRun{ctx: t.Context(), ag: "opencode"}).takeFlags(fs, f)
 		if got := r.poolValue(route.Route{}); got != c.want {
 			t.Errorf("%s: poolValue = %+v, want %q", c.name, got, c.want)
 		}
-		if own := strings.Contains(c.name, "own-login"); f.native != own {
-			t.Errorf("%s: native = %v, want %v", c.name, f.native, own)
+		if own := strings.Contains(c.name, "own-login"); r.conf.native != own {
+			t.Errorf("%s: native = %v, want %v", c.name, r.conf.native, own)
 		}
 	}
 }
@@ -320,7 +320,7 @@ func TestPoolValueStoredPinTakesOneWorkspace(t *testing.T) {
 			if f.live || f.session != "" {
 				want = route.Route{Provider: "databricks", Profile: "dev"}
 			}
-			r := &askRun{ctx: t.Context(), f: f, fs: fs, ag: ag}
+			r := (&askRun{ctx: t.Context(), ag: ag}).takeFlags(fs, f)
 			if got := r.poolValue(route.Route{}); got != want {
 				t.Errorf("%s args %q: poolValue = %+v, want %q", ag, parsed, got, want)
 			}

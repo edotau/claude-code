@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -96,16 +95,22 @@ func (b *capBuffer) Write(p []byte) (int, error) {
 	return b.b.Write(p)
 }
 
+// actionRunShaped reports a flag that changes how a model run is dispatched.
+func actionRunShaped(f *askFlags, c *runConf) bool {
+	return c.host != "" || f.batchSrc != "" || f.live || f.loop || f.background || f.carry ||
+		f.waves != "" || f.retry != "" || f.job != ""
+}
+
 // actionRefusal names the run-shaping flag an action cannot honor, else "".
-func actionRefusal(f *askFlags) string {
+func actionRefusal(f *askFlags, c *runConf) string {
 	switch {
 	case f.dryRun:
 		return "--dry-run"
-	case f.host != "", f.batchSrc != "", f.live, f.loop, f.background, f.carry, f.waves != "", f.retry != "", f.job != "":
+	case actionRunShaped(f, c):
 		return "--host, --batch, --live, --loop, --background, --carry, --waves, --retry and --job"
-	case f.tier != "" || f.effort != "" || f.overlay != "" || f.session != "":
+	case c.tier != "" || c.effort != "" || f.overlay != "" || f.session != "":
 		return "--tier, --effort, --overlay and --session"
-	case f.verify != "" || f.outputSchema != "" || f.planTask != "" || f.save != "":
+	case f.verify != "" || c.outputSchema != "" || f.planTask != "" || f.save != "":
 		return "--verify, --output-schema, --plan-task and --save"
 	case f.format != helptext.JSON && f.format != helptext.Text:
 		return "--format " + f.format
@@ -114,8 +119,8 @@ func actionRefusal(f *askFlags) string {
 }
 
 // actionCheck is the usage error for an action the harness cannot run as asked, else nil.
-func actionCheck(f *askFlags) error {
-	if why := actionRefusal(f); why != "" {
+func actionCheck(f *askFlags, c *runConf) error {
+	if why := actionRefusal(f, c); why != "" {
 		return fmt.Errorf("brief action runs no model: not with %s", why)
 	}
 	action := f.action
@@ -150,13 +155,14 @@ func claimAction(ctx context.Context, f *askFlags) (agent.Record, int) {
 }
 
 // runAction runs the spec's action in a plain child with no model and reports it as a dispatch on "local".
-func runAction(ctx context.Context, fs *flag.FlagSet, f *askFlags, out io.Writer) int {
-	if err := actionCheck(f); err != nil {
+func runAction(ctx context.Context, r *askRun, out io.Writer) int {
+	f, c := r.f, &r.conf
+	if err := actionCheck(f, c); err != nil {
 		return failAskCode(f.format, localAgent, err, 2)
 	}
 	agentName := ""
-	if helptext.Explicit(fs, "agent") {
-		agentName = f.name
+	if r.typed("agent") {
+		agentName = c.name
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -167,7 +173,7 @@ func runAction(ctx context.Context, fs *flag.FlagSet, f *askFlags, out io.Writer
 		return code
 	}
 	begin := time.Now()
-	buf, stderr, runErr := runActionChild(ctx, f, exe, actionArgv(f.action, f.actionOwn, agentName, f.model, f.workdir))
+	buf, stderr, runErr := runActionChild(ctx, f, c.timeout, exe, actionArgv(f.action, f.actionOwn, agentName, c.model, f.workdir))
 	runErr = errors.Join(runErr, finishAction(&rec, buf, stderr, runErr, time.Since(begin)))
 	return reportAction(out, f, rec, buf.String(), runErr)
 }
@@ -197,10 +203,10 @@ func reportAction(out io.Writer, f *askFlags, rec agent.Record, answer string, r
 }
 
 // runActionChild runs argv under --timeout; a gate run that reports a red gate in its JSON is an error too.
-func runActionChild(ctx context.Context, f *askFlags, exe string, argv []string) (stdout, stderr *capBuffer, err error) {
-	if f.timeout > 0 {
+func runActionChild(ctx context.Context, f *askFlags, timeout time.Duration, exe string, argv []string) (stdout, stderr *capBuffer, err error) {
+	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, f.timeout)
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	stdout, stderr = &capBuffer{}, &capBuffer{}

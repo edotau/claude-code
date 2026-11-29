@@ -41,11 +41,11 @@ func (r *askRun) dispatchMode() (int, bool) {
 
 // batchInputs is what --batch and --loop need from the flags: the pool options and the base request.
 func batchInputs(r *askRun) (o batchOpts, base agent.RunOptions, code int, done bool) {
-	f := r.f
+	c := &r.conf
 	if code, done := r.resolveLead(); done { // validates --provider/--profile and sets r.lead for batchBase
 		return o, base, code, true
 	}
-	if err := googleToolsCheck(f); err != nil { // batchBase reads the list without a parse error; check it here
+	if err := googleToolsCheck(c); err != nil { // batchBase reads the list without a parse error; check it here
 		code, done = r.fail(err, 2)
 		return o, base, code, done
 	}
@@ -53,7 +53,7 @@ func batchInputs(r *askRun) (o batchOpts, base agent.RunOptions, code int, done 
 	if r.auto != "" {
 		o.Reg, _ = providers.Load() // a failed load keeps the batch's shared pick
 	}
-	ov, err := resolveOverlay(r.ov, f.env, f.keepEnv, false)
+	ov, err := resolveOverlay(r.ov, c.env, c.keepEnv, false)
 	if err != nil {
 		code, done = r.fail(err, 2)
 		return o, base, code, done
@@ -71,9 +71,9 @@ func batchInputs(r *askRun) (o batchOpts, base agent.RunOptions, code int, done 
 
 // batchOpts is the pool options the flags give --batch and --loop; TimeoutHeld is read from them, never re-derived.
 func (r *askRun) batchOpts() batchOpts {
-	f := r.f
-	return batchOpts{Jobs: f.jobs, FailFast: f.failFast, Agent: r.ref, Fallback: f.fallback, Native: f.native, Auto: r.auto, Identity: f.as,
-		Swap: r.swap, Pending: map[string]int{}, TimeoutHeld: timeoutHeld(r.fs, r.ov)}
+	f, c := r.f, &r.conf
+	return batchOpts{Jobs: f.jobs, FailFast: f.failFast, Agent: r.ref, Fallback: c.fallback, Native: c.native, Auto: r.auto, Identity: f.as,
+		Swap: r.swap, Pending: map[string]int{}, TimeoutHeld: timeoutHeld(r.keys, r.ov)}
 }
 
 // runBatch runs --batch to completion; every path ends the run.
@@ -82,7 +82,7 @@ func (r *askRun) runBatch() (int, bool) {
 	if done {
 		return code, true
 	}
-	return runAskBatch(r.ctx, r.fs, r.f.batchSrc, o, base), true
+	return runAskBatch(r.ctx, r, r.f.batchSrc, o, base), true
 }
 
 // batchOnlyFlags refuses the first --batch-only flag typed without --batch.
@@ -96,35 +96,35 @@ func batchOnlyFlags(fs *flag.FlagSet) error {
 }
 
 func (r *askRun) batchBase() (agent.RunOptions, error) {
-	f := r.f
-	googleTools, err := googleToolNames(f.googleTools)
+	f, c := r.f, &r.conf
+	googleTools, err := googleToolNames(c.googleTools)
 	if err != nil {
 		return agent.RunOptions{}, err
 	}
 	_, values := agent.RunValues(r.ctx, nil)
-	return agent.RunOptions{Model: f.model, ModelTyped: f.modelTyped, Provider: f.profile, Account: r.ov.Account, Lead: r.lead, Effort: f.effort, WorkDir: f.workdir, Tools: f.tools, NoTools: f.noTools, HTTPDirect: !f.tools && r.fs != nil && helptext.Explicit(r.fs, "tools"),
-		Timeout: f.timeout, TimeoutTyped: f.timeoutTyped, KeepEnv: f.keepEnv, Autonomous: f.autonomous, Fleet: f.fleet, Codemode: f.codemode, CodemodeReason: f.codemodeReason, Runner: cmp.Or(f.runner, r.ov.Runner), GoogleTools: googleTools, EnableMemory: f.enableMemory, Direct: f.direct,
-		NoPersist: f.noPersist, SystemPrompt: f.systemPrompt, AppendSystemPrompt: f.appendSystemPrompt,
-		Env: f.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated, FallbackDefaulted: r.fallbackDefaulted(),
+	return agent.RunOptions{Model: c.model, ModelTyped: c.modelTyped, Provider: c.profile, Account: r.ov.Account, Lead: r.lead, Effort: c.effort, WorkDir: f.workdir, Tools: c.tools, NoTools: c.noTools, HTTPDirect: !c.tools && r.typed("tools"),
+		Timeout: c.timeout, TimeoutTyped: c.timeoutTyped, KeepEnv: c.keepEnv, Autonomous: c.autonomous, Fleet: c.fleet, Codemode: c.codemode, CodemodeReason: c.codemodeReason, Runner: cmp.Or(c.runner, r.ov.Runner), GoogleTools: googleTools, EnableMemory: c.enableMemory, Direct: c.direct,
+		NoPersist: c.noPersist, SystemPrompt: c.systemPrompt, AppendSystemPrompt: c.appendSystemPrompt,
+		Env: c.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated, FallbackDefaulted: r.fallbackDefaulted(),
 		FenceTyped: r.fenceTyped(), TypedFlags: r.f.cli, InheritedOverlay: r.inherited.Doc()}, nil
 }
 
 // execute starts a live session or runs the one task.
 func (r *askRun) execute() int {
-	f := r.f
+	f, c := r.f, &r.conf
 	if f.live {
-		return startLive(r.ctx, r, f.name, f.as, f.format)
+		return startLive(r.ctx, r, c.name, f.as, f.format)
 	}
 	if r.jobRec != nil && r.jobRec.Live {
 		return agent.RunHolder(r.jobRec, newClient().Launcher)
 	}
 	framed, prompt, err := r.readPrompt()
 	if err != nil {
-		return failAsk(f.format, f.name, err)
+		return failAsk(f.format, c.name, err)
 	}
 	if strings.TrimSpace(prompt) == "" {
 		r.fs.Usage()
-		printAskFailure(f.format, f.name, errors.New("no task: give a prompt, or \"-\" to read stdin"))
+		printAskFailure(f.format, c.name, errors.New("no task: give a prompt, or \"-\" to read stdin"))
 		return 2
 	}
 	join := r.joinRecall(framed != nil, prompt)
@@ -133,12 +133,12 @@ func (r *askRun) execute() int {
 	if framed != nil { // the remote end of `ask --host`: stdin closing means the local side cancelled or vanished
 		go func() { _, _ = io.Copy(io.Discard, framed); stop() }()
 	}
-	f.timeout = askTimeout(r.fs, r.ov, f.timeout, f.retry, f.job, f.tools)
-	warnAskMemory(r.ag, f.enableMemory)
-	f.debugFile = absDebugFile(f.debugFile)
+	c.timeout = askTimeout(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools)
+	warnAskMemory(r.ag, c.enableMemory)
+	c.debugFile = absDebugFile(c.debugFile)
 	req, err := r.request(join())
 	if err != nil {
-		return failAsk(f.format, f.name, err)
+		return failAsk(f.format, c.name, err)
 	}
 	return r.prepareAndRun(ctx, req)
 }
@@ -171,21 +171,21 @@ func (r *askRun) prepareAndRun(ctx context.Context, req agent.RunOptions) int {
 
 // overlayedReq applies the resolved overlay to req and checks the agent can run it.
 func (r *askRun) overlayedReq(ctx context.Context, req agent.RunOptions) (agent.RunOptions, error) {
-	f := r.f
-	ov, err := resolveOverlay(r.ov, f.env, f.keepEnv, f.background)
+	f, c := r.f, &r.conf
+	ov, err := resolveOverlay(r.ov, c.env, c.keepEnv, f.background)
 	if err != nil {
 		return req, err
 	}
 	req = req.ApplyOverlay(ctx, ov)
-	return req, agent.CheckCapabilities(f.name, req)
+	return req, agent.CheckCapabilities(c.name, req)
 }
 
 // askPrepare prepares the dispatch, then detaches or runs it and reports.
 func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armRetry) int {
-	f := r.f
+	f, c := r.f, &r.conf
 	req, err := r.overlayedReq(ctx, req)
 	if err != nil {
-		return failAskCode(f.format, f.name, err, 2)
+		return failAskCode(f.format, c.name, err, 2)
 	}
 	cl := newClient()
 	ctx = providers.WithIdentity(ctx, cmp.Or(f.as, providers.IdentityHeadless)) // headless: a paired row tries its SP first
@@ -194,26 +194,26 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 		return dryRun(ctx, req, dry, f.format, r.out)
 	}
 	if err := claimRecover(ctx); err != nil {
-		return failAsk(f.format, f.name, err)
+		return failAsk(f.format, c.name, err)
 	}
 	prepared, err := prepareRun(ctx, cl, req, r.jobRec, run)
 	if err != nil {
-		return failAskCode(f.format, f.name, err, prepareExitCode(err))
+		return failAskCode(f.format, c.name, err, prepareExitCode(err))
 	}
 	if err := takeClaim(r.jobRec, prepared.Record.ID); err != nil {
 		if r.jobRec != nil {
 			agent.RecordRefusal(r.jobRec.Agent, req, r.jobRec, err)
 		}
-		return failAsk(f.format, f.name, err)
+		return failAsk(f.format, c.name, err)
 	}
 	finishRecover(ctx, prepared.Record.ID)
 	if err := startAsk(ctx, r.jobRec, &prepared.Record); err != nil {
-		return failAsk(f.format, f.name, err)
+		return failAsk(f.format, c.name, err)
 	}
 	markRetryOf(ctx, &prepared.Record, f.background)
 	saveErr := startPrepared(cl, prepared, f.background)
 	if f.background {
-		return spawnHeld(ctx, r.fs, prepared, f.native, f.format, f.name, saveErr)
+		return spawnHeld(ctx, r.argvFlags(), prepared, c.native, f.format, c.name, saveErr)
 	}
 	if code, unsaved := unsavedHeld(ctx, prepared.Record, f.format, saveErr); unsaved {
 		return code
@@ -307,11 +307,11 @@ func prepareRun(ctx context.Context, cl *agent.Client, req agent.RunOptions, job
 }
 
 // askSpawn detaches a prepared dispatch as a background job; its child starts from the run values it was prepared with.
-func askSpawn(ctx context.Context, fs *flag.FlagSet, prepared *agent.Prepared, native bool, format, name string) int {
+func askSpawn(ctx context.Context, typed []*flag.Flag, prepared *agent.Prepared, native bool, format, name string) int {
 	if prepared.Opts.Values != nil {
 		ctx = proc.WithValues(ctx, prepared.Opts.Values)
 	}
-	if err := agent.SpawnContext(ctx, &prepared.Record, backgroundExtraFlags(fs, prepared.Opts.Fallback, native)); err != nil {
+	if err := agent.SpawnContext(ctx, &prepared.Record, backgroundExtraFlags(typed, prepared.Opts.Fallback, native)); err != nil {
 		return failAsk(format, name, failSpawn(&prepared.Record, err))
 	}
 	if err := reportBackgroundStart(format, prepared.Record); err != nil {
@@ -335,9 +335,9 @@ func sinkTo(out io.Writer, format, dispatchID string) wire.Sink {
 }
 
 // backgroundExtraFlags carries explicit routing and identity flags over to the spawned --job child.
-func backgroundExtraFlags(fs *flag.FlagSet, fallback string, native bool) []string {
+func backgroundExtraFlags(typed []*flag.Flag, fallback string, native bool) []string {
 	var extra []string
-	fs.Visit(func(f *flag.Flag) {
+	for _, f := range typed {
 		switch f.Name {
 		case "as":
 			extra = append(extra, "--as", f.Value.String())
@@ -348,7 +348,7 @@ func backgroundExtraFlags(fs *flag.FlagSet, fallback string, native bool) []stri
 				extra = append(extra, "--native")
 			}
 		}
-	})
+	}
 	return extra
 }
 

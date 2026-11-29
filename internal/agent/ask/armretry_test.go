@@ -251,7 +251,7 @@ func TestArmRunServesJobAndKeepsExclusions(t *testing.T) {
 	}
 	for name, mut := range map[string]func(*askRun){
 		"session": func(r *askRun) { r.f.session = "s" }, "live": func(r *askRun) { r.f.live = true },
-		"host": func(r *askRun) { r.f.host = "h" }, "not auto": func(r *askRun) { r.auto = "" },
+		"host": func(r *askRun) { r.conf.host = "h" }, "not auto": func(r *askRun) { r.auto = "" },
 	} {
 		if a := run(mut); a != nil {
 			t.Errorf("%s: armRun = %+v, want nil", name, a)
@@ -551,13 +551,13 @@ func TestCheckArmClampsFallbackForTypedModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			mode, _ := router.FallbackSetting(t.Context(), "")
-			f.fallback = router.ParseFallback(mode)
-			r := &askRun{ctx: t.Context(), fs: fs, f: f, ag: "codex"}
+			r := (&askRun{ctx: t.Context(), ag: "codex"}).takeFlags(fs, f)
+			r.conf.fallback = router.ParseFallback(mode)
 			if code, failed := r.checkArm(); failed {
 				t.Fatalf("%s: checkArm exit %d", model, code)
 			}
-			if f.fallback != want {
-				t.Errorf("%s: f.fallback = %q, want %q", model, f.fallback, want)
+			if r.conf.fallback != want {
+				t.Errorf("%s: fallback = %q, want %q", model, r.conf.fallback, want)
 			}
 		}
 	})

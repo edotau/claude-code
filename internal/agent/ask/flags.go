@@ -29,36 +29,26 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// askFlags are the values of ask's flags.
+// askFlags are the values of ask's flags; conf holds the config flags, read once into the run's settings (D8).
 type askFlags struct {
-	name, fallback, profile, as, tier, model, effort, workdir, session, debugFile, systemPrompt, appendSystemPrompt, outputSchema, host, format, rubric, retry, job, batchSrc, overlay string
-	modelTyped, timeoutTyped                                                                                                                                                           bool
-	recover                                                                                                                                                                            bool
-	native, tools, noTools, noPersist, direct, autonomous, fleet, enableMemory, stdinFramed, live, background, failFast, carry                                                         bool
-	timeout                                                                                                                                                                            time.Duration
-	jobs, maxFiles, maxFileBytes                                                                                                                                                       int
-	dirs, files, save                                                                                                                                                                  string
-	diff, index                                                                                                                                                                        bool
-	pack                                                                                                                                                                               *pack.Spec
-	agents                                                                                                                                                                             agentsFlag
-	attach                                                                                                                                                                             attachFlag
-	keepEnv                                                                                                                                                                            []string
-	codemode                                                                                                                                                                           string
-	googleTools                                                                                                                                                                        string
-	codemodeReason                                                                                                                                                                     string
-	runner                                                                                                                                                                             string
-	provider                                                                                                                                                                           string
-	env                                                                                                                                                                                []string
-	brief, verify, action                                                                                                                                                              string
-	actionOwn                                                                                                                                                                          []string
-	contract                                                                                                                                                                           *contractOpen
-	planTask                                                                                                                                                                           string
-	dryRun                                                                                                                                                                             bool
-	loop                                                                                                                                                                               bool
-	waves                                                                                                                                                                              string
-	loopPlanner, loopResume                                                                                                                                                            string
-	loopRounds, loopBudget                                                                                                                                                             int
-	cli                                                                                                                                                                                []string
+	conf                                                                runConf
+	as, workdir, session, format, rubric, retry, job, batchSrc, overlay string
+	recover, stdinFramed, live, background, failFast, carry             bool
+	jobs, maxFiles, maxFileBytes                                        int
+	dirs, files, save                                                   string
+	diff, index                                                         bool
+	pack                                                                *pack.Spec
+	attach                                                              attachFlag
+	brief, verify, action                                               string
+	actionOwn                                                           []string
+	contract                                                            *contractOpen
+	planTask                                                            string
+	dryRun                                                              bool
+	loop                                                                bool
+	waves                                                               string
+	loopPlanner, loopResume                                             string
+	loopRounds, loopBudget                                              int
+	cli                                                                 []string
 }
 
 // CompletionFlags lists ask's flags for tab completion; choice flags offer the schema's Choices lists.
@@ -84,53 +74,58 @@ func engineNames() []string {
 func askFlagSet() (*flag.FlagSet, *askFlags) {
 	fs := helptext.NewFlagSet("ask", askPage)
 	f := &askFlags{}
-	fs.StringVar(&f.name, "agent", "claude", "agent, agents/<name>.md, <agent>:<name>, or an --agents key")
-	fs.Var(&f.agents, "agents", "agent definitions: --agent takes their keys")
-	registerFallbackFlag(fs, f)
-	fs.BoolVar(&f.native, "native", false, "opencode: skip the hub ladder; run on its default login")
-	fs.StringVar(&f.profile, "profile", "", "profile, or session; leads, then the pin (--fallback none pins)")
-	fs.StringVar(&f.provider, "provider", "", "lead on this provider's signed-in profile; falls back like --fallback")
+	registerConfFlags(fs, &f.conf)
 	fs.StringVar(&f.as, "as", "", "claude only: auto|user|sp (default: the profile's)")
-	fs.StringVar(&f.model, "model", "", "alias (opus), version (opus-5-5) or wire id")
 	fs.StringVar(&f.planTask, "plan-task", "", "plan task id this one ask implements: the record's plan_task and a brief's Task: line")
-	fs.StringVar(&f.tier, "tier", "", "task tier: "+strings.Join(agent.TierNames(), "|")+"; heads the brief with a Tier: line, sized under --model auto")
-	fs.StringVar(&f.effort, "effort", "", "reasoning effort: "+strings.Join(agentid.EffortNames(), "|"))
 	fs.StringVar(&f.workdir, "workdir", "", "working directory for the agent")
 	fs.StringVar(&f.session, "session", "", "resume this session id")
-	fs.BoolVar(&f.tools, "tools", false, "tool use where the agent can gate it (default: on; --tools=false or --no-tools turns it off)")
-	fs.BoolVar(&f.noTools, "no-tools", false, "claude only: answer from the profile directly, no tools; not with --tools")
-	fs.BoolVar(&f.noPersist, "no-persist", false, "claude, codex: do not save the session for later resume")
-	fs.StringVar(&f.debugFile, "debug-file", "", "claude, gemini: write the agent's debug log to this path")
 	fs.Var(&f.attach, "attach", "attach a file (repeatable); task text precedes every attachment")
-	helptext.ListVar(fs, &f.keepEnv, "keep-env", "NAME,NAME", "keep NAME[,NAME] from the credential scrub (repeatable)", true)
-	helptext.ListVar(fs, &f.env, "env", "NAME=VALUE", "agent env NAME=VALUE (repeatable); no credentials", false)
 	askRunFlags(fs, f)
 	return fs, f
 }
 
-// registerFallbackFlag and registerOverlayFlag are the flag definitions ask and dispatch share.
-func registerFallbackFlag(fs *flag.FlagSet, f *askFlags) {
-	fs.StringVar(&f.fallback, "fallback", "", strings.Join(route.FallbackModes, "|")+"; default from "+router.EnvFallback)
+// registerConfFlags defines the config flags on c: the parse binds them to askFlags, the run's key set to its settings.
+func registerConfFlags(fs *flag.FlagSet, c *runConf) {
+	fs.StringVar(&c.name, "agent", "claude", "agent, agents/<name>.md, <agent>:<name>, or an --agents key")
+	fs.Var(&c.agents, "agents", "agent definitions: --agent takes their keys")
+	registerFallbackFlag(fs, &c.fallback)
+	fs.BoolVar(&c.native, "native", false, "opencode: skip the hub ladder; run on its default login")
+	fs.StringVar(&c.profile, "profile", "", "profile, or session; leads, then the pin (--fallback none pins)")
+	fs.StringVar(&c.provider, "provider", "", "lead on this provider's signed-in profile; falls back like --fallback")
+	fs.StringVar(&c.model, "model", "", "alias (opus), version (opus-5-5) or wire id")
+	fs.StringVar(&c.tier, "tier", "", "task tier: "+strings.Join(agent.TierNames(), "|")+"; heads the brief with a Tier: line, sized under --model auto")
+	fs.StringVar(&c.effort, "effort", "", "reasoning effort: "+strings.Join(agentid.EffortNames(), "|"))
+	fs.BoolVar(&c.tools, "tools", false, "tool use where the agent can gate it (default: on; --tools=false or --no-tools turns it off)")
+	fs.BoolVar(&c.noTools, "no-tools", false, "claude only: answer from the profile directly, no tools; not with --tools")
+	fs.BoolVar(&c.noPersist, "no-persist", false, "claude, codex: do not save the session for later resume")
+	fs.StringVar(&c.debugFile, "debug-file", "", "claude, gemini: write the agent's debug log to this path")
+	helptext.ListVar(fs, &c.keepEnv, "keep-env", "NAME,NAME", "keep NAME[,NAME] from the credential scrub (repeatable)", true)
+	helptext.ListVar(fs, &c.env, "env", "NAME=VALUE", "agent env NAME=VALUE (repeatable); no credentials", false)
+	fs.StringVar(&c.systemPrompt, "system-prompt", "", "replace the system prompt (gemini: as a preamble)")
+	fs.StringVar(&c.appendSystemPrompt, "append-system-prompt", "", "append to the system prompt (else a preamble)")
+	fs.StringVar(&c.outputSchema, "output-schema", "", "JSON Schema (file or inline) the answer must satisfy; envelope gains structured")
+	fs.BoolVar(&c.direct, "direct", false, "agents: hand the CLI the profile route, skip the proxy")
+	fs.BoolVar(&c.autonomous, "autonomous", false, "run without stopping to ask (not codex)")
+	fs.BoolVar(&c.fleet, "fleet", false, "copilot only: run the task in Copilot's fleet mode (parallel subagents)")
+	fs.BoolVar(&c.enableMemory, "enable-memory", false, "copilot only: turn on session memory")
+	fs.StringVar(&c.codemode, "codemode", "", strings.Join(agentid.CodeModeAgents(), "|")+": "+strings.Join(route.Codemodes, "|")+"; off overrides CODEMODE; on/only need --tools; only is pi's")
+	fs.StringVar(&c.runner, "runner", "", strings.Join(route.Runners, "|")+": pi runner (default on Databricks) or the agent's own CLI")
+	fs.StringVar(&c.googleTools, "google-tools", "", "gemini: Google built-ins, comma list (search,url,code)")
+	fs.DurationVar(&c.timeout, "timeout", agent.DefaultToolsTimeout, "wall time, no maximum; idle 15m w/o tokens stops it; past 10m Bash cap use --background")
+	fs.StringVar(&c.host, "host", "", "ssh host (alias, tailnet, auto); confinement rides")
 }
 
-func registerOverlayFlag(fs *flag.FlagSet, f *askFlags) {
-	fs.StringVar(&f.overlay, "overlay", "", "config: file, JSON or -; else $"+route.OverlayVar)
+// registerFallbackFlag and registerOverlayFlag are the flag definitions ask and dispatch share.
+func registerFallbackFlag(fs *flag.FlagSet, fallback *string) {
+	fs.StringVar(fallback, "fallback", "", strings.Join(route.FallbackModes, "|")+"; default from "+router.EnvFallback)
+}
+
+func registerOverlayFlag(fs *flag.FlagSet, overlay *string) {
+	fs.StringVar(overlay, "overlay", "", "config: file, JSON or -; else $"+route.OverlayVar)
 }
 
 func askRunFlags(fs *flag.FlagSet, f *askFlags) {
-	fs.StringVar(&f.systemPrompt, "system-prompt", "", "replace the system prompt (gemini: as a preamble)")
-	fs.StringVar(&f.appendSystemPrompt, "append-system-prompt", "", "append to the system prompt (else a preamble)")
-	fs.StringVar(&f.outputSchema, "output-schema", "", "JSON Schema (file or inline) the answer must satisfy; envelope gains structured")
-	fs.BoolVar(&f.direct, "direct", false, "agents: hand the CLI the profile route, skip the proxy")
-	fs.BoolVar(&f.autonomous, "autonomous", false, "run without stopping to ask (not codex)")
-	fs.BoolVar(&f.fleet, "fleet", false, "copilot only: run the task in Copilot's fleet mode (parallel subagents)")
-	fs.BoolVar(&f.enableMemory, "enable-memory", false, "copilot only: turn on session memory")
-	fs.StringVar(&f.codemode, "codemode", "", strings.Join(agentid.CodeModeAgents(), "|")+": "+strings.Join(route.Codemodes, "|")+"; off overrides CODEMODE; on/only need --tools; only is pi's")
-	fs.StringVar(&f.runner, "runner", "", strings.Join(route.Runners, "|")+": pi runner (default on Databricks) or the agent's own CLI")
-	fs.StringVar(&f.googleTools, "google-tools", "", "gemini: Google built-ins, comma list (search,url,code)")
-	fs.DurationVar(&f.timeout, "timeout", agent.DefaultToolsTimeout, "wall time, no maximum; idle 15m w/o tokens stops it; past 10m Bash cap use --background")
 	fs.BoolVar(&f.stdinFramed, "stdin-framed", false, "internal: prompt is stdin up to a NUL byte; the run is cancelled when stdin then closes")
-	fs.StringVar(&f.host, "host", "", "ssh host (alias, tailnet, auto); confinement rides")
 	fs.StringVar(&f.format, "format", "text", "stream text, print the JSON result envelope, or stream-json NDJSON events")
 	fs.StringVar(&f.dirs, "dirs", "", "comma-separated dirs whose tracked files are inlined (never .env*, state/, keys)")
 	fs.StringVar(&f.files, "files", "", "comma-separated file globs to inline")
@@ -154,7 +149,7 @@ func askRunFlags(fs *flag.FlagSet, f *askFlags) {
 	fs.StringVar(&f.loopPlanner, "loop-planner", "claude", "loop: agent that plans each round")
 	fs.IntVar(&f.loopBudget, "loop-budget-tokens", 0, "loop: stop past this many tokens (0 = none)")
 	fs.StringVar(&f.loopResume, "loop-resume", "", "continue the saved loop <id>")
-	registerOverlayFlag(fs, f)
+	registerOverlayFlag(fs, &f.overlay)
 	fs.StringVar(&f.brief, "brief", "", "the task as JSON (prompt, own, report, verify, contract, action): file, inline {...} or -")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print route and argv; no model call")
 	registerWavesFlags(fs, f)
@@ -248,11 +243,11 @@ func noteCodemodeOff(ag, reason string) {
 }
 
 // askPack builds the pack spec from --dirs/--files/--diff; nil when none is set. The tuning flags need one.
-func askPack(fs *flag.FlagSet, f *askFlags) (*pack.Spec, error) {
+func askPack(fs *flag.FlagSet, f *askFlags, host string) (*pack.Spec, error) {
 	if f.dirs == "" && f.files == "" && !f.diff {
 		return nil, packTuningUnset(fs)
 	}
-	if err := packCombos(f); err != nil {
+	if err := packCombos(f, host); err != nil {
 		return nil, err
 	}
 	return &pack.Spec{Dirs: textutil.SplitCSV(f.dirs), Files: textutil.SplitCSV(f.files), Diff: f.diff, Index: f.index,
@@ -260,11 +255,11 @@ func askPack(fs *flag.FlagSet, f *askFlags) (*pack.Spec, error) {
 }
 
 // packCombos refuses negative pack limits and a pack with --batch, --live or --host.
-func packCombos(f *askFlags) error {
+func packCombos(f *askFlags, host string) error {
 	switch {
 	case f.maxFiles < 0 || f.maxFileBytes < 0:
 		return errors.New("--max-files and --max-file-bytes cannot be negative")
-	case f.batchSrc != "" || f.live || f.host != "":
+	case f.batchSrc != "" || f.live || host != "":
 		return errors.New("--dirs/--files/--diff cannot be combined with --batch, --live or --host")
 	}
 	return nil
@@ -281,9 +276,9 @@ func packTuningUnset(fs *flag.FlagSet) error {
 }
 
 // askCheckCombos rejects the flag combinations that need the resolved agent.
-func askCheckCombos(fs *flag.FlagSet, name string, live, hasPersona bool, host string, background bool, job, batchSrc string, hasEnv bool) error {
+func askCheckCombos(r *askRun, name string, live, hasPersona bool, host string, background bool, job, batchSrc string, hasEnv bool) error {
 	if live {
-		if err := askLiveCheck(fs, name, hasPersona); err != nil {
+		if err := askLiveCheck(r, name, hasPersona); err != nil {
 			return err
 		}
 	}
@@ -382,27 +377,27 @@ func validateAskFlags(format, fallback string) error {
 }
 
 // googleToolsCheck refuses --google-tools on another agent or with an unknown or held tool.
-func googleToolsCheck(f *askFlags) error {
-	if f.googleTools == "" {
+func googleToolsCheck(c *runConf) error {
+	if c.googleTools == "" {
 		return nil
 	}
-	if f.name != "" && f.name != agentid.Gemini {
-		return fmt.Errorf("--google-tools is gemini only, not %s", f.name)
+	if c.name != "" && c.name != agentid.Gemini {
+		return fmt.Errorf("--google-tools is gemini only, not %s", c.name)
 	}
-	_, err := googleToolNames(f.googleTools)
+	_, err := googleToolNames(c.googleTools)
 	return err
 }
 
 // finalGoogleTools runs on the final agent: off gemini a record-only list is dropped with a note, a typed one refused.
-func finalGoogleTools(f *askFlags, typed string) error {
-	if typed == "" && f.googleTools != "" {
+func finalGoogleTools(c *runConf, typed string) error {
+	if typed == "" && c.googleTools != "" {
 		var tools []string
-		if tools = []string{f.googleTools}; f.name != "" {
-			dropGoogleTools(f.name, &tools)
+		if tools = []string{c.googleTools}; c.name != "" {
+			dropGoogleTools(c.name, &tools)
 		}
-		f.googleTools = strings.Join(tools, "")
+		c.googleTools = strings.Join(tools, "")
 	}
-	return googleToolsCheck(f)
+	return googleToolsCheck(c)
 }
 
 // dropGoogleTools clears an inherited list for an agent other than gemini, with a note.
@@ -431,9 +426,9 @@ func enumFlag(name, value string, choices []string) error {
 	return nil
 }
 
-// runnerCheck refuses a --runner outside route.Runners.
-func runnerCheck(f *askFlags) error {
-	return enumFlag("runner", f.runner, route.Runners)
+// runnerCheck refuses a runner outside route.Runners.
+func runnerCheck(runner string) error {
+	return enumFlag("runner", runner, route.Runners)
 }
 
 // askExclusive rejects flag pairs that cannot be combined.
@@ -515,16 +510,16 @@ func resolveOutputSchema(arg string) (string, error) {
 }
 
 // askTimeout is the deadline: a fresh --tools run with neither --timeout nor an overlay timeout gets the 45m default.
-func askTimeout(fs *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool) time.Duration {
-	if retry == "" && job == "" && tools && !timeoutHeld(fs, ov) {
+func askTimeout(keys *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool) time.Duration {
+	if retry == "" && job == "" && tools && !timeoutHeld(keys, ov) {
 		return agent.DefaultToolsTimeout
 	}
 	return timeout
 }
 
 // timeoutHeld reports a typed --timeout or an overlay timeout: the tools default never replaces it.
-func timeoutHeld(fs *flag.FlagSet, ov agentconfig.Overlay) bool {
-	return ov.Timeout != "" || helptext.Explicit(fs, "timeout")
+func timeoutHeld(keys *flag.FlagSet, ov agentconfig.Overlay) bool {
+	return ov.Timeout != "" || helptext.Explicit(keys, "timeout")
 }
 
 // resolveOverlay resolves the overlay's vault refs, failing closed; --background leaves that to its --job child.
@@ -589,23 +584,23 @@ func absDebugFile(p string) string {
 }
 
 // flagRoute (zero if none): --profile R takes R's provider, not the session's; --provider P: pool {P, auto} or its row.
-func flagRoute(f *askFlags) route.Route {
+func flagRoute(c *runConf) route.Route {
 	reg, err := providers.Load()
 	if err != nil {
 		reg = &providers.Registry{}
 	}
 	switch {
-	case f.profile != "":
-		if row := reg.Row(f.profile); row != nil {
-			return route.Route{Provider: row.Provider, Profile: f.profile}
+	case c.profile != "":
+		if row := reg.Row(c.profile); row != nil {
+			return route.Route{Provider: row.Provider, Profile: c.profile}
 		}
-	case f.provider == router.RouteDatabricks:
-		return route.Route{Provider: f.provider, Profile: route.AutoArm}
-	case f.provider != "":
-		if rows := reg.ProfilesOf(f.provider); len(rows) == 1 {
-			return route.Route{Provider: f.provider, Profile: rows[0]}
+	case c.provider == router.RouteDatabricks:
+		return route.Route{Provider: c.provider, Profile: route.AutoArm}
+	case c.provider != "":
+		if rows := reg.ProfilesOf(c.provider); len(rows) == 1 {
+			return route.Route{Provider: c.provider, Profile: rows[0]}
 		}
-		return route.Route{Provider: f.provider}
+		return route.Route{Provider: c.provider}
 	}
 	return route.Route{}
 }
@@ -613,18 +608,18 @@ func flagRoute(f *askFlags) route.Route {
 const routeForms = "use --provider P --profile N or --overlay '{\"provider\":\"P\",\"profile\":\"N\"}'"
 
 // checkTypedRoute refuses the colon form on every input, then a half-typed route (see checkRoutePair).
-func checkTypedRoute(f *askFlags, envOverlay string) error {
-	if strings.Contains(f.provider+f.profile, ":") || route.ColonForm(f.overlay) || route.ColonForm(envOverlay) {
+func checkTypedRoute(f *askFlags, c *runConf, envOverlay string) error {
+	if strings.Contains(c.provider+c.profile, ":") || route.ColonForm(f.overlay) || route.ColonForm(envOverlay) {
 		return errors.New("the provider:profile form is not accepted: " + routeForms)
 	}
-	if cmp.Or(f.overlay, envOverlay, f.host, f.job, f.retry, f.batchSrc) != "" || f.native {
+	if cmp.Or(f.overlay, envOverlay, c.host, f.job, f.retry, f.batchSrc) != "" || c.native {
 		return nil
 	}
 	reg, err := providers.Load()
 	if err != nil {
 		return nil
 	}
-	return checkRoutePair(reg, f.provider, f.profile)
+	return checkRoutePair(reg, c.provider, c.profile)
 }
 
 // checkRoutePair refuses a provider with profiles typed without one, and a registry profile typed without its provider.
@@ -639,21 +634,21 @@ func checkRoutePair(reg *providers.Registry, provider, profile string) error {
 }
 
 // flagConflict refuses a typed flag setting a key of the typed --overlay or a batch line's to another value.
-func flagConflict(fs *flag.FlagSet, f *askFlags, fr route.Route, ov agentconfig.Overlay) error {
-	return cmp.Or(unitConflict(f, fr, ov), settingConflict(fs, ov))
+func flagConflict(keys *flag.FlagSet, conf *runConf, as string, fr route.Route, ov agentconfig.Overlay) error {
+	return cmp.Or(unitConflict(conf, as, fr, ov), settingConflict(keys, ov))
 }
 
 // unitConflict refuses a typed route flag naming another unit than the --overlay; a per-run flag beats its key instead.
-func unitConflict(f *askFlags, fr route.Route, ov agentconfig.Overlay) error {
+func unitConflict(conf *runConf, as string, fr route.Route, ov agentconfig.Overlay) error {
 	or := ov.Route()
-	name, val := "--profile", f.profile
-	if f.profile == "" {
-		name, val = "--provider", f.provider
+	name, val := "--profile", conf.profile
+	if conf.profile == "" {
+		name, val = "--provider", conf.provider
 	}
 	for _, c := range []struct{ flag, val, key, flagKey, ov string }{
 		{name, val, "provider", fr.Provider, or.Provider},
 		{name, val, "profile", fr.Profile, or.Profile},
-		{"--as", f.as, "identity", f.as, or.Identity},
+		{"--as", as, "identity", as, or.Identity},
 	} {
 		if c.flagKey != "" && c.ov != "" && c.flagKey != c.ov {
 			return fmt.Errorf("%s %s conflicts with overlay %s %s", c.flag, c.val, c.key, c.ov)
@@ -663,11 +658,11 @@ func unitConflict(f *askFlags, fr route.Route, ov agentconfig.Overlay) error {
 }
 
 // settingConflict refuses a typed per-run flag whose value differs from its overlay key; an equal pair is one setting.
-func settingConflict(fs *flag.FlagSet, ov agentconfig.Overlay) error {
+func settingConflict(keys *flag.FlagSet, ov agentconfig.Overlay) error {
 	values := overlayFlags(ov)
 	for _, key := range slices.Sorted(maps.Keys(values)) {
-		v := fs.Lookup(key).Value.String()
-		if helptext.Explicit(fs, key) && v != "" && v != values[key] && !sameSetting(key, v, values[key]) {
+		v := keys.Lookup(key).Value.String()
+		if helptext.Explicit(keys, key) && v != "" && v != values[key] && !sameSetting(key, v, values[key]) {
 			return fmt.Errorf("--%s %s conflicts with overlay %s %s: give it once, or the same value", key, v, key, values[key])
 		}
 	}
@@ -690,7 +685,7 @@ func (r *askRun) readPrompt() (*bufio.Reader, string, error) {
 		return readFramedPrompt(os.Stdin)
 	}
 	prompt, err := resolveAskPrompt(r.prompt)
-	return nil, agent.WithTier(prompt, r.f.tier), err
+	return nil, agent.WithTier(prompt, r.conf.tier), err
 }
 
 // planTaskCheck refuses a --plan-task that is not a plan id, or on a run that dispatches more than one task.
@@ -709,8 +704,8 @@ func planTaskCheck(f *askFlags) error {
 }
 
 // contractHostCheck refuses a spec contract on --host: its lane, gate and proxy terms are observed on this machine.
-func contractHostCheck(f *askFlags) error {
-	if f.contract != nil && f.host != "" {
+func contractHostCheck(f *askFlags, host string) error {
+	if f.contract != nil && host != "" {
 		return errors.New("brief key contract cannot run with --host: its terms are observed on this machine")
 	}
 	return nil

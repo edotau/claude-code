@@ -51,12 +51,12 @@ func (r *askRun) jobAutoArm() bool { return r.jobRec != nil && r.jobRec.Request.
 
 // armRun is the retry state of r's run, or nil when it was not an auto pick or cannot move (job, host, resume).
 func (r *askRun) armRun() *armRetry {
-	f := r.f
-	if r.auto == "" || f.host != "" || f.background || f.live || f.session != "" {
+	f, c := r.f, &r.conf
+	if r.auto == "" || c.host != "" || f.background || f.live || f.session != "" {
 		return nil
 	}
-	return &armRetry{agentName: r.ag, model: f.model, fallback: f.fallback, format: f.format, save: f.save, out: r.out, job: r.jobRec != nil,
-		strict: !r.swap && typedModel(f.model), tried: []string{r.auto}}
+	return &armRetry{agentName: r.ag, model: c.model, fallback: c.fallback, format: f.format, save: f.save, out: r.out, job: r.jobRec != nil,
+		strict: !r.swap && typedModel(c.model), tried: []string{r.auto}}
 }
 
 // probe yields pre-progress workspace failures without widening the requested provider group.

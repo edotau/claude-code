@@ -62,16 +62,16 @@ func ApplyRoute(ctx context.Context, want route.Route, profile, agentName, model
 }
 
 // typedArm is the Databricks workspace a typed --profile names, so nested dispatches inherit its fence.
-func typedArm(f *askFlags) route.Route {
-	if f.profile == "" || cmp.Or(f.host, f.job, f.retry, f.batchSrc) != "" {
+func typedArm(f *askFlags, c *runConf) route.Route {
+	if c.profile == "" || cmp.Or(c.host, f.job, f.retry, f.batchSrc) != "" {
 		return route.Route{}
 	}
-	return TypedWorkspace(f.profile)
+	return TypedWorkspace(c.profile)
 }
 
 // TypedWorkspace is the Databricks workspace a --profile names, else the zero route.
 func TypedWorkspace(profile string) route.Route {
-	if fr := flagRoute(&askFlags{profile: profile}); fr.Provider == router.RouteDatabricks && fr.Profile != route.AutoArm {
+	if fr := flagRoute(&runConf{profile: profile}); fr.Provider == router.RouteDatabricks && fr.Profile != route.AutoArm {
 		return route.Route{Provider: fr.Provider, Profile: fr.Profile}
 	}
 	return route.Route{}
@@ -84,8 +84,8 @@ func typedMoves(ctx context.Context, p, profile, fallback string) bool {
 
 // typedStart reports value is r's own typed --profile workspace and typedMoves lets it move.
 func (r *askRun) typedStart(value route.Route, fallback string) bool {
-	f := r.f
-	return !value.IsZero() && value == typedArm(f) && typedMoves(r.ctx, f.profile, f.profile, fallback)
+	c := &r.conf
+	return !value.IsZero() && value == typedArm(r.f, c) && typedMoves(r.ctx, c.profile, c.profile, fallback)
 }
 
 // withValues is ctx whose run values are set laid over its own: what the run exports, with nothing set process-wide.
@@ -593,10 +593,10 @@ func (r *askRun) pinLacks(model string) bool {
 	return agent.FreshModelFinding(r.ag, p, providers.ConcreteModel(r.ag, p, model), time.Now()) != nil
 }
 
-// ownLoginNative is f.native, or true for a typed opencode own-login model with no confinement: it wins over a pin.
-func ownLoginNative(agentName string, f *askFlags, value route.Route) bool {
-	return f.native || value.IsZero() && agentName == agentid.OpenCode && f.profile == "" && f.provider == "" && f.host == "" &&
-		providers.OpencodeOwnModel(f.model)
+// ownLoginNative is c.native, or true for a typed opencode own-login model with no confinement: it wins over a pin.
+func ownLoginNative(agentName string, c *runConf, value route.Route) bool {
+	return c.native || value.IsZero() && agentName == agentid.OpenCode && c.profile == "" && c.provider == "" && c.host == "" &&
+		providers.OpencodeOwnModel(c.model)
 }
 
 // recoveryFence restores the recorded parent's fence before retry flags or overlays can select a route.

@@ -895,12 +895,12 @@ func TestResolveLeadNamedProfileLeads(t *testing.T) {
 		if err := fs.Parse(c.args); err != nil {
 			t.Fatal(err)
 		}
-		r := &askRun{fs: fs, f: f, ag: "codex"}
+		r := (&askRun{ag: "codex"}).takeFlags(fs, f)
 		if code, done := r.resolveLead(); done {
 			t.Fatalf("%v: resolveLead exit %d", c.args, code)
 		}
-		if r.lead != c.wantLead || f.profile != c.wantProv {
-			t.Errorf("%v: lead %q profile %q, want lead %q profile %q", c.args, r.lead, f.profile, c.wantLead, c.wantProv)
+		if r.lead != c.wantLead || r.conf.profile != c.wantProv {
+			t.Errorf("%v: lead %q profile %q, want lead %q profile %q", c.args, r.lead, r.conf.profile, c.wantLead, c.wantProv)
 		}
 	}
 }
@@ -1317,8 +1317,9 @@ func TestRefuseRecords(t *testing.T) {
 	for _, c := range cases {
 		t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 		fs, f := askFlagSet()
-		f.tools, f.batchSrc = true, c.batch
-		r := &askRun{ctx: t.Context(), f: f, fs: fs, ag: "codex", prompt: c.prompt}
+		f.batchSrc = c.batch
+		r := (&askRun{ctx: t.Context(), ag: "codex", prompt: c.prompt}).takeFlags(fs, f)
+		r.conf.tools = true
 		if c.job { // a running job record: the refusal must conclude it, never add a second
 			rec := agent.ClaimRecord("codex", agent.RunOptions{Prompt: c.prompt, Tools: true}, time.Now())
 			r.jobRec = &rec
@@ -1386,11 +1387,11 @@ func TestJoinRecallDefersBackgroundToJobChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := "stage the deploy pipeline staging signoff rollout " + strings.Repeat("and verify the result ", 10)
-	parent := &askRun{ctx: t.Context(), f: &askFlags{tools: true, background: true}}
+	parent := &askRun{ctx: t.Context(), f: &askFlags{background: true}, conf: runConf{tools: true}}
 	if got := parent.joinRecall(false, task)(); strings.Contains(got, "<memory-recall>") {
 		t.Fatalf("background parent attached recall: %q", got)
 	}
-	child := &askRun{ctx: t.Context(), f: &askFlags{tools: true}, jobRec: &agent.Record{ID: "job-1"}}
+	child := &askRun{ctx: t.Context(), f: &askFlags{}, conf: runConf{tools: true}, jobRec: &agent.Record{ID: "job-1"}}
 	withLoop := agent.MarkReviewLoop(agent.RunOptions{Tools: true, Prompt: task}).Prompt
 	if got := child.joinRecall(false, withLoop)(); strings.Count(got, "<memory-recall>") != 1 || strings.Contains(got, agent.ReviewLoopRule) {
 		t.Fatalf("job child recall = %q, want one recall block on the base prompt", got)

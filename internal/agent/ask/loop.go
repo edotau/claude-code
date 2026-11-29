@@ -551,9 +551,9 @@ func (r *askRun) loopGoal() (string, loopFile, error) {
 }
 
 func (r *askRun) loopConfig() loopCfg {
-	f := r.f
-	cfg := loopCfg{Rounds: f.loopRounds, Budget: f.loopBudget, Planner: f.loopPlanner, TypedModel: f.modelTyped,
-		NoMove: f.fallback == route.FallbackNone, JSON: f.format == helptext.JSON, Out: r.out, Log: r.out}
+	f, c := r.f, &r.conf
+	cfg := loopCfg{Rounds: f.loopRounds, Budget: f.loopBudget, Planner: f.loopPlanner, TypedModel: c.modelTyped,
+		NoMove: c.fallback == route.FallbackNone, JSON: f.format == helptext.JSON, Out: r.out, Log: r.out}
 	if cfg.JSON {
 		cfg.Log = os.Stderr
 	}
@@ -572,7 +572,7 @@ func (r *askRun) loopDry(cfg loopCfg, goal string) int {
 }
 
 func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, wire.Usage, error) {
-	f := r.f
+	f, c := r.f, &r.conf
 	return func(ctx context.Context, planner, prompt string) (loopPlan, wire.Usage, error) {
 		args := []string{"--agent", planner, "--format", "json", "--output-schema", loopPlanSchema}
 		for _, kv := range [][2]string{{"workdir", f.workdir}, {"as", f.as}} {
@@ -580,11 +580,11 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 				args = append(args, "--"+kv[0], kv[1])
 			}
 		}
-		if helptext.Explicit(r.fs, "fallback") {
-			args = append(args, "--fallback", f.fallback)
+		if r.typed("fallback") {
+			args = append(args, "--fallback", c.fallback)
 		}
 		// Nested ask: without this it waits out the tools default, not this run's deadline.
-		if d := askTimeout(r.fs, r.ov, f.timeout, "", "", true); d > 0 {
+		if d := askTimeout(r.keys, r.ov, c.timeout, "", "", true); d > 0 {
 			args = append(args, "--timeout", d.String())
 		}
 		var buf bytes.Buffer

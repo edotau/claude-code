@@ -48,7 +48,7 @@ func TestAskPackFlagCombos(t *testing.T) {
 			if err := fs.Parse(tt.args); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := askPack(fs, f); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := askPack(fs, f, f.conf.host); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("askPack(%v) = %v, want an error containing %q", tt.args, err, tt.want)
 			}
 		})
@@ -57,7 +57,7 @@ func TestAskPackFlagCombos(t *testing.T) {
 	if err := fs.Parse([]string{"--dirs", "a,b", "--index", "--max-files", "0", "--diff"}); err != nil {
 		t.Fatal(err)
 	}
-	f.pack, _ = askPack(fs, f)
+	f.pack, _ = askPack(fs, f, f.conf.host)
 	req, _ := (&askRun{ctx: t.Context(), f: f}).request("task")
 	if p := req.Pack; p == nil || len(p.Dirs) != 2 || !p.Diff || !p.Index || !p.IndexOnly {
 		t.Fatalf("request.Pack = %+v, want dirs a,b + diff + index + index-only", p)
@@ -100,8 +100,8 @@ func TestKeepEnvFlagSet(t *testing.T) {
 	if err := fs.Parse([]string{"--keep-env", "DATABRICKS_HOST,DATABRICKS_TOKEN", "--keep-env", "HOME"}); err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if !slices.Equal(f.keepEnv, []string{"DATABRICKS_HOST", "DATABRICKS_TOKEN", "HOME"}) {
-		t.Errorf("keepEnv = %q, want accumulated comma-split names", f.keepEnv)
+	if !slices.Equal(f.conf.keepEnv, []string{"DATABRICKS_HOST", "DATABRICKS_TOKEN", "HOME"}) {
+		t.Errorf("keepEnv = %q, want accumulated comma-split names", f.conf.keepEnv)
 	}
 }
 
@@ -131,14 +131,14 @@ func TestAttachFlagSetRejectsBinary(t *testing.T) {
 func TestApplyRecordRoundTripsNoTools(t *testing.T) {
 	r := &askRun{f: &askFlags{}}
 	_ = r.applyRecordTo(agent.Record{Agent: "claude", Request: agent.RunOptions{NoTools: true}}, io.Discard)
-	if !r.f.noTools || r.f.tools {
-		t.Errorf("noTools=%v tools=%v; want noTools on, tools off", r.f.noTools, r.f.tools)
+	if !r.conf.noTools || r.conf.tools {
+		t.Errorf("noTools=%v tools=%v; want noTools on, tools off", r.conf.noTools, r.conf.tools)
 	}
 	// Negative control: a record without NoTools clears an earlier value.
-	r.f.noTools = true
+	r.conf.noTools = true
 	_ = r.applyRecordTo(agent.Record{Agent: "claude", Request: agent.RunOptions{Tools: true}}, io.Discard)
-	if r.f.noTools || !r.f.tools {
-		t.Errorf("noTools=%v tools=%v; want tools on, noTools off", r.f.noTools, r.f.tools)
+	if r.conf.noTools || !r.conf.tools {
+		t.Errorf("noTools=%v tools=%v; want tools on, noTools off", r.conf.noTools, r.conf.tools)
 	}
 }
 
@@ -146,10 +146,10 @@ func TestApplyRecordRoundTripsNoTools(t *testing.T) {
 func TestApplyRecordRestoresRunner(t *testing.T) {
 	r := &askRun{f: &askFlags{}}
 	_ = r.applyRecordTo(agent.Record{Agent: "codex", Request: agent.RunOptions{Runner: "cli"}}, io.Discard)
-	if r.f.runner != "cli" {
-		t.Errorf("runner = %q, want own", r.f.runner)
+	if r.conf.runner != "cli" {
+		t.Errorf("runner = %q, want own", r.conf.runner)
 	}
-	if mode, why, _ := validateCodemode("on", "codex", r.f.runner, true, false); mode != "off" || why == "" {
+	if mode, why, _ := validateCodemode("on", "codex", r.conf.runner, true, false); mode != "off" || why == "" {
 		t.Errorf("own runner codemode = %q %q, want off with a reason", mode, why)
 	}
 }
@@ -164,9 +164,9 @@ func TestDefaultToolsOn(t *testing.T) {
 		if err := fs.Parse(tc.args); err != nil {
 			t.Fatal(err)
 		}
-		defaultTools(fs, f)
-		if f.tools != tc.want {
-			t.Errorf("args %v: tools = %v, want %v", tc.args, f.tools, tc.want)
+		defaultTools(fs, &f.conf)
+		if f.conf.tools != tc.want {
+			t.Errorf("args %v: tools = %v, want %v", tc.args, f.conf.tools, tc.want)
 		}
 	}
 }
@@ -249,7 +249,7 @@ func TestAskJobRestoresRecordedLead(t *testing.T) {
 	if err := fs.Parse([]string{"--job", rec.ID}); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: t.Context(), fs: fs, f: f}
+	r := (&askRun{ctx: t.Context()}).takeFlags(fs, f)
 	if code, done := r.applyRecord(); done || code != 0 {
 		t.Fatalf("applyRecord = %d, %v", code, done)
 	}
@@ -280,14 +280,14 @@ func TestAskRetryPreservesRecordedLead(t *testing.T) {
 			if err := fs.Parse(args); err != nil {
 				t.Fatal(err)
 			}
-			r := &askRun{ctx: t.Context(), fs: fs, f: f, args: args}
+			r := (&askRun{ctx: t.Context(), args: args}).takeFlags(fs, f)
 			if code, done := loadAskRetry(r); done || code != 0 {
 				t.Fatalf("loadAskRetry = %d, %v", code, done)
 			}
 			if got, _ := r.request(r.prompt); got.Lead != tc.wantLead {
 				t.Fatalf("replayed lead = %q, want %q", got.Lead, tc.wantLead)
 			}
-			if got := f.profile + f.provider; got != tc.wantRoute {
+			if got := r.conf.profile + r.conf.provider; got != tc.wantRoute {
 				t.Fatalf("explicit route = %q, want %q", got, tc.wantRoute)
 			}
 		})
@@ -311,7 +311,7 @@ func TestRetryLeadFollowsAnsweringRoute(t *testing.T) {
 	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: t.Context(), fs: fs, f: f, args: args}
+	r := (&askRun{ctx: t.Context(), args: args}).takeFlags(fs, f)
 	if code, done := loadAskRetry(r); done || code != 0 {
 		t.Fatalf("loadAskRetry = %d, %v", code, done)
 	}
@@ -376,7 +376,7 @@ func TestRecordOverlayReplaysIdentity(t *testing.T) {
 			if err := fs.Parse(tc.args); err != nil {
 				t.Fatal(err)
 			}
-			r := &askRun{ctx: t.Context(), fs: fs, f: f, typedOv: tc.typed, ovTyped: !tc.typed.Route().IsZero(), flagRoute: tc.flagRoute}
+			r := (&askRun{ctx: t.Context(), typedOv: tc.typed, ovTyped: !tc.typed.Route().IsZero(), flagRoute: tc.flagRoute}).takeFlags(fs, f)
 			if err := r.mergeRecordOverlay(rec); err != nil {
 				t.Fatal(err)
 			}
@@ -460,12 +460,12 @@ func TestAskRetryWorkdir(t *testing.T) {
 			if err := fs.Parse(args); err != nil {
 				t.Fatal(err)
 			}
-			r := &askRun{ctx: t.Context(), fs: fs, f: f, args: args}
+			r := (&askRun{ctx: t.Context(), args: args}).takeFlags(fs, f)
 			code, done := loadAskRetry(r)
 			if tc.fail != (done && code == 2) {
 				t.Fatalf("loadAskRetry = %d, %v, fail want %v", code, done, tc.fail)
 			}
-			if !tc.fail && (f.workdir != tc.want || !f.timeoutTyped) { // the record's timeout_typed must survive the replay
+			if !tc.fail && (f.workdir != tc.want || !r.conf.timeoutTyped) { // the record's timeout_typed must survive the replay
 				t.Fatalf("workdir = %q, want %q", f.workdir, tc.want)
 			}
 		})
@@ -491,13 +491,13 @@ func TestAskRetryFallbackFromEnv(t *testing.T) {
 				t.Fatal(err)
 			}
 			mode, _ := router.FallbackSetting(t.Context(), "")
-			f.fallback = router.ParseFallback(mode) // runTo does this before the phases when --fallback is not typed
-			r := &askRun{ctx: t.Context(), fs: fs, f: f, args: args}
+			r := (&askRun{ctx: t.Context(), args: args}).takeFlags(fs, f)
+			r.conf.fallback = router.ParseFallback(mode) // runCtx does this before the phases when --fallback is not typed
 			if code, done := loadAskRetry(r); done || code != 0 {
 				t.Fatalf("loadAskRetry = %d, %v", code, done)
 			}
-			if f.fallback != tc.want {
-				t.Fatalf("fallback = %q, want %q", f.fallback, tc.want)
+			if r.conf.fallback != tc.want {
+				t.Fatalf("fallback = %q, want %q", r.conf.fallback, tc.want)
 			}
 		})
 	}
@@ -552,8 +552,8 @@ func TestParseAskArgsFlagPositions(t *testing.T) {
 		fs, f := askFlagSet()
 		fs.SetOutput(io.Discard)
 		pos, code, _ := parseAskArgs(fs, r.args)
-		if code != r.code || !slices.Equal(pos, r.pos) || f.tools != r.tools || f.profile != r.profile {
-			t.Errorf("%s: got pos %q code %d tools %v profile %q, want %q %d %v %q", r.name, pos, code, f.tools, f.profile, r.pos, r.code, r.tools, r.profile)
+		if code != r.code || !slices.Equal(pos, r.pos) || f.conf.tools != r.tools || f.conf.profile != r.profile {
+			t.Errorf("%s: got pos %q code %d tools %v profile %q, want %q %d %v %q", r.name, pos, code, f.conf.tools, f.conf.profile, r.pos, r.code, r.tools, r.profile)
 		}
 		w, ok := dispatchhook.ParseAskWords(r.args)
 		if ok != (r.code == 0) || ok && (!slices.Equal(w.Pos, r.pos) || w.Has("tools") != r.tools || w.Value("profile") != r.profile) {
@@ -624,15 +624,15 @@ func TestMoveOffCutoff(t *testing.T) {
 			if err := fs.Parse(args); err != nil {
 				t.Fatal(err)
 			}
-			r := &askRun{ctx: t.Context(), fs: fs, f: f}
-			f.name, f.model, f.fallback, f.modelTyped = tc.rec.Agent, cmp.Or(f.model, "gpt-x"), tc.fallback, tc.typedModel
+			r := (&askRun{ctx: t.Context()}).takeFlags(fs, f)
+			r.conf.name, r.conf.model, r.conf.fallback, r.conf.modelTyped = tc.rec.Agent, cmp.Or(r.conf.model, "gpt-x"), tc.fallback, tc.typedModel
 			var note strings.Builder
 			moveOffCutoff(r, tc.rec, &note, "")
-			if f.name != tc.wantAgent || (tc.wantNote == "") != (note.Len() == 0) || !strings.Contains(note.String(), tc.wantNote) {
-				t.Fatalf("agent %q note %q, want %q containing %q", f.name, note.String(), tc.wantAgent, tc.wantNote)
+			if r.conf.name != tc.wantAgent || (tc.wantNote == "") != (note.Len() == 0) || !strings.Contains(note.String(), tc.wantNote) {
+				t.Fatalf("agent %q note %q, want %q containing %q", r.conf.name, note.String(), tc.wantAgent, tc.wantNote)
 			}
-			if tc.wantAgent == "claude" && tc.rec.Agent != "claude" && f.model != "" {
-				t.Fatalf("model %q kept across the move", f.model)
+			if tc.wantAgent == "claude" && tc.rec.Agent != "claude" && r.conf.model != "" {
+				t.Fatalf("model %q kept across the move", r.conf.model)
 			}
 		})
 	}
@@ -673,12 +673,12 @@ func TestGuardResubmit(t *testing.T) {
 			if err := fs.Parse([]string{"--agent=" + tc.ran}); err != nil { // a resubmit always types --agent
 				t.Fatal(err)
 			}
-			r := &askRun{ctx: t.Context(), fs: fs, f: f}
-			f.name, f.model, f.fallback, f.modelTyped = tc.ran, "gpt-x", tc.fallback, tc.typed
+			r := (&askRun{ctx: t.Context()}).takeFlags(fs, f)
+			r.conf.name, r.conf.model, r.conf.fallback, r.conf.modelTyped = tc.ran, "gpt-x", tc.fallback, tc.typed
 			var note strings.Builder
 			guardResubmit(r, "task \n", &note, now)
-			if f.name != tc.wantAgent || (tc.wantNote == "") != (note.Len() == 0) || !strings.Contains(note.String(), tc.wantNote) {
-				t.Fatalf("agent %q note %q, want %q containing %q", f.name, note.String(), tc.wantAgent, tc.wantNote)
+			if r.conf.name != tc.wantAgent || (tc.wantNote == "") != (note.Len() == 0) || !strings.Contains(note.String(), tc.wantNote) {
+				t.Fatalf("agent %q note %q, want %q containing %q", r.conf.name, note.String(), tc.wantAgent, tc.wantNote)
 			}
 		})
 	}
@@ -691,9 +691,9 @@ func TestMarkTypedAutoIsNoPin(t *testing.T) {
 		if err := fs.Parse([]string{"--model", model}); err != nil {
 			t.Fatal(err)
 		}
-		markTyped(fs, f)
-		if f.modelTyped != want {
-			t.Fatalf("--model %s typed = %v, want %v", model, f.modelTyped, want)
+		markTyped(fs, &f.conf)
+		if f.conf.modelTyped != want {
+			t.Fatalf("--model %s typed = %v, want %v", model, f.conf.modelTyped, want)
 		}
 	}
 }
@@ -711,22 +711,22 @@ func TestFlagRouteTakenWhole(t *testing.T) {
 		}
 		return fs, f
 	}
-	if _, f := parse("--profile", "dev"); flagRoute(f) != (route.Route{Provider: "databricks", Profile: "dev"}) {
-		t.Errorf("--profile dev under an ultra session = %+v, want {databricks dev}", flagRoute(f))
+	if _, f := parse("--profile", "dev"); flagRoute(&f.conf) != (route.Route{Provider: "databricks", Profile: "dev"}) {
+		t.Errorf("--profile dev under an ultra session = %+v, want {databricks dev}", flagRoute(&f.conf))
 	}
 	fs, f := parse("--provider", "databricks")
-	r := &askRun{ctx: t.Context(), fs: fs, f: f, ag: "opencode", recCoworker: route.Route{Provider: "databricks", Profile: "qa"}, flagRoute: true}
+	r := (&askRun{ctx: t.Context(), ag: "opencode", recCoworker: route.Route{Provider: "databricks", Profile: "qa"}, flagRoute: true}).takeFlags(fs, f)
 	value, err := confinementValue(r)
 	if got := r.poolValue(value); err != nil || got != (route.Route{Provider: "databricks", Profile: "auto"}) {
 		t.Errorf("record qa with --provider databricks: confinement %+v (err %v), want databricks:auto", got, err)
 	}
 	ov := agentconfig.Overlay{Provider: "databricks", Profile: "dev"}
 	fs, f = parse("--profile", "dev")
-	if err := flagConflict(fs, f, flagRoute(f), ov); err != nil {
+	if err := flagConflict(fs, &f.conf, f.as, flagRoute(&f.conf), ov); err != nil {
 		t.Errorf("equal --profile dev and overlay dev: %v, want none", err)
 	}
 	fs, f = parse("--model", "opus")
-	if err := flagConflict(fs, f, flagRoute(f), agentconfig.Overlay{Model: "sonnet"}); err == nil {
+	if err := flagConflict(fs, &f.conf, f.as, flagRoute(&f.conf), agentconfig.Overlay{Model: "sonnet"}); err == nil {
 		t.Error("--model opus against overlay sonnet: want a conflict")
 	}
 }
@@ -820,32 +820,32 @@ func TestCodemodeLineAndDirectRoute(t *testing.T) {
 func TestReplayCodemode(t *testing.T) {
 	anthropic := route.Route{Provider: "anthropic", Profile: "my-anthropic"}
 	for _, tc := range []struct {
-		name string
-		f    askFlags
-		r    askRun
-		want string
+		name    string
+		f       askFlags
+		profile string
+		r       askRun
+		want    string
 	}{
-		{"a gateway profile", askFlags{profile: "dev", retry: "x"}, askRun{}, "off"},
-		{"not a replay", askFlags{profile: "dev"}, askRun{}, "on"},
-		{"the overlay's direct route", askFlags{profile: "my-anthropic", retry: "x"}, askRun{ov: agentconfig.Overlay{Provider: "anthropic", Profile: "my-anthropic"}}, "on"},
-		{"the record's route alone", askFlags{profile: "my-anthropic", retry: "x"}, askRun{recCoworker: anthropic}, "on"},
-		{"the record's route under --job", askFlags{profile: "my-anthropic", job: "x"}, askRun{recCoworker: anthropic}, "on"},
-		{"a typed route drops the record's", askFlags{profile: "my-anthropic", retry: "x"}, askRun{recCoworker: anthropic, flagRoute: true}, "off"},
+		{"a gateway profile", askFlags{retry: "x"}, "dev", askRun{}, "off"},
+		{"not a replay", askFlags{}, "dev", askRun{}, "on"},
+		{"the overlay's direct route", askFlags{retry: "x"}, "my-anthropic", askRun{ov: agentconfig.Overlay{Provider: "anthropic", Profile: "my-anthropic"}}, "on"},
+		{"the record's route alone", askFlags{retry: "x"}, "my-anthropic", askRun{recCoworker: anthropic}, "on"},
+		{"the record's route under --job", askFlags{job: "x"}, "my-anthropic", askRun{recCoworker: anthropic}, "on"},
+		{"a typed route drops the record's", askFlags{retry: "x"}, "my-anthropic", askRun{recCoworker: anthropic, flagRoute: true}, "off"},
 	} {
-		f, r := tc.f, tc.r
-		f.name, f.codemode, f.tools = "claude", "on", true
-		r.f = &f
-		if err := r.replayCodemode(); err != nil || f.codemode != tc.want {
-			t.Errorf("%s: code mode %q (%v), want %s", tc.name, f.codemode, err, tc.want)
+		f, r := tc.f, &tc.r
+		r.f, r.conf = &f, runConf{name: "claude", codemode: "on", tools: true, profile: tc.profile}
+		if err := r.replayCodemode(); err != nil || r.conf.codemode != tc.want {
+			t.Errorf("%s: code mode %q (%v), want %s", tc.name, r.conf.codemode, err, tc.want)
 		}
 	}
 }
 
 func TestRunnerFlagValidatesAndCarries(t *testing.T) {
-	if err := runnerCheck(&askFlags{runner: "bogus"}); err == nil {
+	if err := runnerCheck("bogus"); err == nil {
 		t.Fatal("--runner bogus accepted")
 	}
-	if err := runnerCheck(&askFlags{runner: "cli"}); err != nil {
+	if err := runnerCheck("cli"); err != nil {
 		t.Fatalf("--runner cli: %v", err)
 	}
 	ctx, err := carryOverlay(context.Background(), agentconfig.Overlay{Runner: "cli"})
@@ -884,30 +884,30 @@ func TestVaultCodemodeDoesNotLeadPiRunner(t *testing.T) {
 }
 
 func TestGoogleToolsFlag(t *testing.T) {
-	if err := googleToolsCheck(&askFlags{name: "gemini", googleTools: "url,code"}); err != nil {
+	if err := googleToolsCheck(&runConf{name: "gemini", googleTools: "url,code"}); err != nil {
 		t.Fatalf("url,code: %v", err)
 	}
-	for _, f := range []*askFlags{{name: "codex", googleTools: "url"}, {name: "gemini", googleTools: "bogus"}, {name: "gemini", googleTools: "computer_use"}, {name: "gemini", googleTools: "computer"}} {
+	for _, f := range []*runConf{{name: "codex", googleTools: "url"}, {name: "gemini", googleTools: "bogus"}, {name: "gemini", googleTools: "computer_use"}, {name: "gemini", googleTools: "computer"}} {
 		if googleToolsCheck(f) == nil {
 			t.Errorf("accepted %+v", f)
 		}
 	}
 	r := &askRun{f: &askFlags{}}
 	_ = r.applyRecordTo(agent.Record{Agent: "gemini", Request: agent.RunOptions{GoogleTools: []string{"url", "code"}}}, io.Discard)
-	if r.f.googleTools != "url,code" {
-		t.Errorf("replayed google tools = %q", r.f.googleTools)
+	if r.conf.googleTools != "url,code" {
+		t.Errorf("replayed google tools = %q", r.conf.googleTools)
 	}
 }
 
 func TestFinalGoogleToolsDropsRecordOnly(t *testing.T) {
-	f := &askFlags{name: "claude", googleTools: "url"}
-	if err := finalGoogleTools(f, ""); err != nil || f.googleTools != "" {
-		t.Fatalf("record-only: err=%v tools=%q", err, f.googleTools)
+	c := &runConf{name: "claude", googleTools: "url"}
+	if err := finalGoogleTools(c, ""); err != nil || c.googleTools != "" {
+		t.Fatalf("record-only: err=%v tools=%q", err, c.googleTools)
 	}
-	if finalGoogleTools(&askFlags{name: "codex", googleTools: "url"}, "url") == nil {
+	if finalGoogleTools(&runConf{name: "codex", googleTools: "url"}, "url") == nil {
 		t.Fatal("typed list on codex accepted")
 	}
-	if err := finalGoogleTools(&askFlags{name: "gemini", googleTools: "url"}, "url"); err != nil {
+	if err := finalGoogleTools(&runConf{name: "gemini", googleTools: "url"}, "url"); err != nil {
 		t.Fatalf("gemini: %v", err)
 	}
 	req := agent.RunOptions{GoogleTools: []string{"url"}}
@@ -946,7 +946,7 @@ func TestRetryJobChildReplaysPlan(t *testing.T) {
 	if err := fs.Parse([]string{"--job", rec.ID}); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: t.Context(), fs: fs, f: f, args: []string{"--job", rec.ID}}
+	r := (&askRun{ctx: t.Context(), args: []string{"--job", rec.ID}}).takeFlags(fs, f)
 	if rc, done := r.applyRecord(); done || rc != 0 {
 		t.Fatalf("applyRecord = %d, %v", rc, done)
 	}
@@ -964,7 +964,7 @@ func TestCheckRoutePair(t *testing.T) {
 	if err := checkRoutePair(reg, "", ""); err != nil {
 		t.Errorf("no route: %v", err)
 	}
-	if err := checkTypedRoute(&askFlags{provider: "databricks:dev"}, ""); err == nil {
+	if err := checkTypedRoute(&askFlags{}, &runConf{provider: "databricks:dev"}, ""); err == nil {
 		t.Error("colon form accepted")
 	}
 	if err := checkRoutePair(reg, "", "databricks·dev"); err == nil {
@@ -1003,9 +1003,10 @@ func TestFlagOverlayLaunchAskModelPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ov.Fold(fs)
-		if f.model != launch.Model {
-			t.Errorf("%v: ask model %q, launch model %q", args, f.model, launch.Model)
+		r := (&askRun{}).takeFlags(fs, f)
+		ov.Fold(r.keys)
+		if r.conf.model != launch.Model {
+			t.Errorf("%v: ask model %q, launch model %q", args, r.conf.model, launch.Model)
 		}
 	}
 }

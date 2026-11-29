@@ -227,7 +227,7 @@ func TestSettleContractFailsOnRedGate(t *testing.T) {
 }
 
 func TestContractRefusalsAndDeadlineEnd(t *testing.T) {
-	if err := contractHostCheck(&askFlags{contract: &contractOpen{}, host: "box"}); err == nil {
+	if err := contractHostCheck(&askFlags{contract: &contractOpen{}}, "box"); err == nil {
 		t.Fatal("contract with --host accepted")
 	}
 	if err := planTaskCheck(&askFlags{planTask: "Phase 1", job: "j-1"}); err == nil {

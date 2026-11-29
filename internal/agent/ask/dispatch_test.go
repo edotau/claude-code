@@ -164,7 +164,7 @@ func TestRouteFlagsArgsCoverEveryRouteFlag(t *testing.T) {
 	if len(got) != 2 || got[0] != "--overlay" || json.Unmarshal([]byte(got[1]), &ov) != nil || ov.Runner != "cli" || ov.Fallback != "none" {
 		t.Fatalf("route.Args() = %q, want one --overlay carrying runner and fallback", got)
 	}
-	if _, err := (&RouteFlags{f: askFlags{overlay: "-"}}).Args(); err == nil {
+	if _, err := (&RouteFlags{overlay: "-"}).Args(); err == nil {
 		t.Error("--overlay - must be refused: stdin carries the batch lines")
 	}
 }
@@ -173,7 +173,7 @@ func TestRouteFlagsArgsCoverEveryRouteFlag(t *testing.T) {
 func TestAskSpawnFailureFinishesRecord(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	rec := agent.ClaimRecord("claude", agent.RunOptions{}, time.Now())
-	if code := askSpawn(t.Context(), flag.NewFlagSet("ask", flag.ContinueOnError), &agent.Prepared{Record: rec}, false, helptext.Text, "claude"); code != 1 {
+	if code := askSpawn(t.Context(), nil, &agent.Prepared{Record: rec}, false, helptext.Text, "claude"); code != 1 {
 		t.Fatalf("askSpawn = %d, want 1", code)
 	}
 	got, err := agent.LoadRecord(rec.ID)

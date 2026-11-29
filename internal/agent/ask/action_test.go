@@ -15,11 +15,11 @@ func TestActionCheckRefusals(t *testing.T) {
 		"gateway own": {action: "gateway", actionOwn: []string{"a.go"}, format: "json"},
 		"waves":       {action: "gate", waves: "plan.md", format: "json"},
 	} {
-		if actionCheck(f) == nil {
+		if actionCheck(f, &runConf{}) == nil {
 			t.Errorf("%s: want a refusal", name)
 		}
 	}
-	if err := actionCheck(&askFlags{action: "gateway", format: "json"}); err != nil {
+	if err := actionCheck(&askFlags{action: "gateway", format: "json"}, &runConf{}); err != nil {
 		t.Errorf("plain gateway: %v", err)
 	}
 }
@@ -38,7 +38,7 @@ func TestWholeDeadlineCapsAttemptsAndSettle(t *testing.T) {
 }
 
 func TestActionChildKeepsStderrOutOfAnswer(t *testing.T) {
-	out, errb, err := runActionChild(context.Background(), &askFlags{action: "diff"}, "sh", []string{"-c", "echo '{}'; echo noise >&2"})
+	out, errb, err := runActionChild(context.Background(), &askFlags{action: "diff"}, 0, "sh", []string{"-c", "echo '{}'; echo noise >&2"})
 	if err != nil || out.String() != "{}\n" || errb.String() != "noise\n" {
 		t.Errorf("stdout %q stderr %q err %v, want the streams apart", out, errb, err)
 	}
@@ -59,7 +59,7 @@ func TestActionArgvWorkdir(t *testing.T) {
 		if got := actionArgv(action, own, "", "", work); !strings.HasSuffix(strings.Join(got, " "), "--scope pkg") {
 			t.Errorf("%s argv = %q", action, got)
 		}
-		if err := actionCheck(&askFlags{action: action, actionOwn: own, workdir: work, format: "json"}); err != nil {
+		if err := actionCheck(&askFlags{action: action, actionOwn: own, workdir: work, format: "json"}, &runConf{}); err != nil {
 			t.Errorf("%s check: %v", action, err)
 		}
 	}

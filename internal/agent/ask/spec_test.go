@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -502,11 +501,12 @@ func TestFlagAndOverlayKeyDedupOrConflict(t *testing.T) {
 	if err := fs.Parse([]string{"--host", "east"}); err != nil {
 		t.Fatal(err)
 	}
+	r := (&askRun{}).takeFlags(fs, flags)
 	typed := agentconfig.Overlay{Host: "west"}
-	typeOverlay(fs, typed, nil, true)
-	origins := agentconfig.Origins([]string{"host"}, typed, agentconfig.Overlay{}, flagsOverlay(fs))
-	if flags.host != "east" || origins.Of("host") != agentconfig.OriginFlag {
-		t.Fatalf("host %q, origin %v, want the typed flag's east over overlay west", flags.host, origins.Of("host"))
+	typeOverlay(r.keys, typed, nil, true)
+	origins := agentconfig.Origins([]string{"host"}, typed, agentconfig.Overlay{}, flagsOverlay(r.keys))
+	if r.conf.host != "east" || origins.Of("host") != agentconfig.OriginFlag {
+		t.Fatalf("host %q, origin %v, want the typed flag's east over overlay west", r.conf.host, origins.Of("host"))
 	}
 }
 
@@ -516,24 +516,26 @@ func TestTypedOverlayKeysAreTyped(t *testing.T) {
 	if err := fs.Parse([]string{"--tier", "deep"}); err != nil {
 		t.Fatal(err)
 	}
+	r := (&askRun{}).takeFlags(fs, f)
 	ov := agentconfig.Overlay{Model: "sonnet", Fallback: "none"}
 	ov.Tier, ov.Timeout, ov.Endpoint, ov.Tools = "fast", "5m", endpointDirect, new(false)
-	set := typeOverlay(fs, ov, nil, true)
-	markTyped(fs, f)
+	set := typeOverlay(r.keys, ov, nil, true)
+	c := &r.conf
+	markTyped(r.keys, c)
 	type typedness struct {
 		model, timeout, fallback, direct, tools bool
 		tier                                    string
 		d                                       time.Duration
 	}
-	got := typedness{f.modelTyped, f.timeoutTyped, helptext.Explicit(fs, "fallback"), f.direct, f.tools, f.tier, f.timeout}
+	got := typedness{c.modelTyped, c.timeoutTyped, r.typed("fallback"), c.direct, c.tools, c.tier, c.timeout}
 	if want := (typedness{true, true, true, true, false, "deep", 5 * time.Minute}); got != want {
 		t.Errorf("typed = %+v, want %+v (the typed --tier deep wins)", got, want)
 	}
-	f.model = "record"
-	typeOverlay(fs, ov, set, true)
-	back := flagsOverlay(fs)
-	if f.model != "sonnet" || back.Model != "sonnet" || back.Tier != "deep" || back.Timeout != "5m0s" {
-		t.Errorf("retype left model %q; flagsOverlay = %+v, want the typed flags as keys", f.model, back)
+	c.model = "record"
+	typeOverlay(r.keys, ov, set, true)
+	back := flagsOverlay(r.keys)
+	if c.model != "sonnet" || back.Model != "sonnet" || back.Tier != "deep" || back.Timeout != "5m0s" {
+		t.Errorf("retype left model %q; flagsOverlay = %+v, want the typed keys as an overlay", c.model, back)
 	}
 }
 
@@ -576,7 +578,7 @@ func TestTypedConfigOverlayLetsFlagRouteReplaceStoredUnit(t *testing.T) {
 	}
 	var stored agentconfig.Overlay
 	stored.Provider, stored.Profile, stored.Model = "databricks", "dev", "sonnet"
-	r := &askRun{ctx: context.Background(), f: f, fs: fs}
+	r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 	if err := takeConfig(r, stored, agentconfig.Overlay{Model: "sonnet"}); err != nil || r.ov.Provider != "" || !r.ovTyped {
 		t.Fatalf("err %v provider %q typed %v, want the stored unit dropped and the overlay typed", err, r.ov.Provider, r.ovTyped)
 	}
@@ -605,13 +607,13 @@ func TestFlagRouteIsTheOverlayUnit(t *testing.T) {
 		if err := fs.Parse(strings.Split(args, "|")); err != nil {
 			t.Fatal(err)
 		}
-		r := &askRun{ctx: context.Background(), f: f, fs: fs}
+		r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 		if code, done := r.mergeFlags(); done {
 			t.Fatalf("%s: mergeFlags exit %d", args, code)
 		}
-		got := r.ov.Provider == "anthropic" && r.ov.Profile == "anthropic" && f.profile == "" && f.provider == ""
+		got := r.ov.Provider == "anthropic" && r.ov.Profile == "anthropic" && r.conf.profile == "" && r.conf.provider == ""
 		if got != folded {
-			t.Errorf("%s: unit %+v flags %q/%q, want folded %v", args, r.ov.Route(), f.provider, f.profile, folded)
+			t.Errorf("%s: unit %+v flags %q/%q, want folded %v", args, r.ov.Route(), r.conf.provider, r.conf.profile, folded)
 		}
 	}
 }
@@ -625,17 +627,17 @@ func TestFoldedRouteRetypedAndSeenByCodemode(t *testing.T) {
 	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: context.Background(), f: f, fs: fs, args: args}
+	r := (&askRun{ctx: context.Background(), args: args}).takeFlags(fs, f)
 	if code, done := r.mergeFlags(); done {
 		t.Fatalf("mergeFlags exit %d", code)
 	}
-	f.tools = true
-	if err := resolveCodemode(f, r.ov.Route()); err != nil || f.codemode != "on" {
-		t.Errorf("anthropic route folded: code mode %q, %v, want on", f.codemode, err)
+	r.conf.tools = true
+	if err := resolveCodemode(&r.conf, r.ov.Route()); err != nil || r.conf.codemode != "on" {
+		t.Errorf("anthropic route folded: code mode %q, %v, want on", r.conf.codemode, err)
 	}
 	r.retypeRoute()
-	if f.profile != "anthropic" || f.provider != "anthropic" || !helptext.Explicit(fs, "profile") {
-		t.Errorf("route flags %q/%q after retype, want anthropic/anthropic typed", f.provider, f.profile)
+	if r.conf.profile != "anthropic" || r.conf.provider != "anthropic" || !r.typed("profile") {
+		t.Errorf("route flags %q/%q after retype, want anthropic/anthropic typed", r.conf.provider, r.conf.profile)
 	}
 }
 
@@ -645,12 +647,12 @@ func TestInheritedOverlayRunKeysApply(t *testing.T) {
 	t.Setenv(route.OverlayVar, "")
 	ctx := proc.WithValues(context.Background(), proc.Values{route.OverlayVar: `{"tools":false,"noPersist":true,"timeout":"30s"}`})
 	fs, f := askFlagSet()
-	r := &askRun{ctx: ctx, f: f, fs: fs}
+	r := (&askRun{ctx: ctx}).takeFlags(fs, f)
 	if code, done := r.config(); done {
 		t.Fatalf("config exit %d", code)
 	}
-	if f.tools || !f.noPersist || f.timeout != 30*time.Second || f.timeoutTyped {
-		t.Errorf("tools %v noPersist %v timeout %v typed %v, want false true 30s false", f.tools, f.noPersist, f.timeout, f.timeoutTyped)
+	if r.conf.tools || !r.conf.noPersist || r.conf.timeout != 30*time.Second || r.conf.timeoutTyped {
+		t.Errorf("tools %v noPersist %v timeout %v typed %v, want false true 30s false", r.conf.tools, r.conf.noPersist, r.conf.timeout, r.conf.timeoutTyped)
 	}
 }
 
@@ -660,14 +662,14 @@ func TestRetryKeepsInheritedRunKeys(t *testing.T) {
 	t.Setenv(route.OverlayVar, "")
 	ctx := proc.WithValues(context.Background(), proc.Values{route.OverlayVar: `{"tools":false,"noPersist":true,"timeout":"30s"}`})
 	fs, f := askFlagSet()
-	r := &askRun{ctx: ctx, f: f, fs: fs}
+	r := (&askRun{ctx: ctx}).takeFlags(fs, f)
 	if code, done := r.config(); done {
 		t.Fatalf("config exit %d", code)
 	}
-	f.tools, f.noPersist, f.timeout = true, false, 5*time.Minute // what Apply(record) wrote
+	r.conf.tools, r.conf.noPersist, r.conf.timeout = true, false, 5*time.Minute // what Apply(record) wrote
 	r.retypeOverlay()
-	if f.tools || !f.noPersist || f.timeout != 30*time.Second || f.timeoutTyped {
-		t.Errorf("tools %v noPersist %v timeout %v typed %v after retry, want false true 30s false", f.tools, f.noPersist, f.timeout, f.timeoutTyped)
+	if r.conf.tools || !r.conf.noPersist || r.conf.timeout != 30*time.Second || r.conf.timeoutTyped {
+		t.Errorf("tools %v noPersist %v timeout %v typed %v after retry, want false true 30s false", r.conf.tools, r.conf.noPersist, r.conf.timeout, r.conf.timeoutTyped)
 	}
 }
 
@@ -681,7 +683,7 @@ func TestTimeoutFlagOutsideDomainClearsOverlayKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.cli = typedFlags(fs)
-		r := &askRun{ctx: context.Background(), f: f, fs: fs}
+		r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 		r.ov.Timeout = "30s"
 		if code, done := r.mergeFlags(); done || r.ov.Timeout != "" {
 			t.Errorf("--timeout %s: exit %d overlay timeout %q, want empty", d, code, r.ov.Timeout)
@@ -698,20 +700,20 @@ func TestDirectFalseAndTimeoutFlagDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cli = typedFlags(fs)
-	r := &askRun{ctx: context.Background(), f: f, fs: fs}
+	r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 	r.ov.Provider, r.ov.Profile, r.ov.Endpoint = "anthropic", "anthropic", endpointDirect
 	if code, done := r.mergeFlags(); done {
 		t.Fatalf("mergeFlags exit %d", code)
 	}
-	if r.ov.Endpoint != "" || f.timeout != 48*time.Hour {
-		t.Errorf("endpoint %q timeout %v, want empty and 48h", r.ov.Endpoint, f.timeout)
+	if r.ov.Endpoint != "" || r.conf.timeout != 48*time.Hour {
+		t.Errorf("endpoint %q timeout %v, want empty and 48h", r.ov.Endpoint, r.conf.timeout)
 	}
 	fs, f = askFlagSet()
 	if err := fs.Parse([]string{"--timeout", "0"}); err != nil {
 		t.Fatal(err)
 	}
 	f.cli = typedFlags(fs)
-	r = &askRun{ctx: context.Background(), f: f, fs: fs}
+	r = (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 	if code, done := r.mergeFlags(); done {
 		t.Fatalf("--timeout 0: mergeFlags exit %d", code)
 	}
@@ -724,9 +726,9 @@ func TestFlagRouteMismatchRefused(t *testing.T) {
 	if err := fs.Parse([]string{"--provider", "openai", "--profile", "anthropic"}); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: context.Background(), f: f, fs: fs}
-	if _, err := r.flagUnit(agentconfig.Overlay{}); err == nil || f.provider != "openai" {
-		t.Fatalf("err %v provider %q, want a refusal that leaves the flags", err, f.provider)
+	r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
+	if _, err := r.flagUnit(agentconfig.Overlay{}); err == nil || r.conf.provider != "openai" {
+		t.Fatalf("err %v provider %q, want a refusal that leaves the flags", err, r.conf.provider)
 	}
 }
 
@@ -788,7 +790,7 @@ func TestFoldedFlagRouteIsFenceTyped(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.cli = typedFlags(fs)
-		r := &askRun{ctx: context.Background(), f: f, fs: fs}
+		r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 		if code, done := r.mergeFlags(); done {
 			t.Fatalf("%v: mergeFlags exit %d", args, code)
 		}
@@ -817,14 +819,14 @@ func TestRetryInheritedTimeoutDropsRecordTyped(t *testing.T) {
 	t.Setenv(route.OverlayVar, "")
 	ctx := proc.WithValues(context.Background(), proc.Values{route.OverlayVar: `{"timeout":"30s"}`})
 	fs, f := askFlagSet()
-	r := &askRun{ctx: ctx, f: f, fs: fs}
+	r := (&askRun{ctx: ctx}).takeFlags(fs, f)
 	if code, done := r.config(); done {
 		t.Fatalf("config exit %d", code)
 	}
-	f.timeout, f.timeoutTyped = 5*time.Minute, true // what Apply(record) wrote
+	r.conf.timeout, r.conf.timeoutTyped = 5*time.Minute, true // what Apply(record) wrote
 	r.retypeOverlay()
-	if f.timeout != 30*time.Second || f.timeoutTyped {
-		t.Errorf("timeout %v typed %v after retry, want 30s untyped", f.timeout, f.timeoutTyped)
+	if r.conf.timeout != 30*time.Second || r.conf.timeoutTyped {
+		t.Errorf("timeout %v typed %v after retry, want 30s untyped", r.conf.timeout, r.conf.timeoutTyped)
 	}
 }
 
@@ -837,8 +839,8 @@ func TestStoredOverlayNotLoadedAsTyped(t *testing.T) {
 		t.Errorf("reviewLane on a stored env doc: rc %d done %v, want it loaded as stored", rc, done)
 	}
 	req := agent.RunOptions{Values: proc.Values{route.OverlayVar: doc}}
-	fs, f := askFlagSet()
-	if err := applyLineOverlay(&req, fs, f, route.Route{}, agentconfig.Overlay{Runner: "cli"}); err != nil {
+	var c runConf
+	if err := applyLineOverlay(&req, keySet(&c), &c, route.Route{}, agentconfig.Overlay{Runner: "cli"}); err != nil {
 		t.Errorf("applyLineOverlay over a stored base document: %v", err)
 	}
 }
@@ -853,7 +855,7 @@ func TestClearedTimeoutReachesChildDoc(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cli = typedFlags(fs)
-	r := &askRun{ctx: old, f: f, fs: fs}
+	r := (&askRun{ctx: old}).takeFlags(fs, f)
 	r.ov.Timeout = "30s"
 	if code, done := r.mergeFlags(); done {
 		t.Fatalf("mergeFlags exit %d", code)
@@ -894,7 +896,7 @@ func TestProjectedValueKeepsItsOrigin(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		f.cli = typedFlags(fs) // before takeConfig projects the overlay's keys onto the flag set
-		r := &askRun{ctx: context.Background(), f: f, fs: fs}
+		r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 		if err := takeConfig(r, tc.typed, tc.typed); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -917,7 +919,7 @@ func TestBriefBesideOverlayOrigins(t *testing.T) {
 	if done || code != 0 {
 		t.Fatalf("parseAsk: code=%d done=%v", code, done)
 	}
-	r := &askRun{ctx: context.Background(), f: f, fs: fs}
+	r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 	_, cDone := r.config()
 	_, mDone := r.mergeFlags()
 	want := agentconfig.Overlay{Schema: r.ov.Schema, Provider: "anthropic", Profile: "anthropic", Model: "sonnet"}
@@ -941,7 +943,7 @@ func TestInheritedFenceIsTheResolvedDocument(t *testing.T) {
 	t.Setenv(route.OverlayVar, "")
 	ctx := proc.WithValues(context.Background(), proc.Values{route.OverlayVar: file})
 	fs, f := askFlagSet()
-	r := &askRun{ctx: ctx, f: f, fs: fs}
+	r := (&askRun{ctx: ctx}).takeFlags(fs, f)
 	if code, done := r.config(); done {
 		t.Fatalf("config exit %d", code)
 	}
@@ -969,7 +971,7 @@ func relaunchPhases(t *testing.T, carried string, req agent.RunOptions) (code in
 	if err := fs.Parse([]string{"--job", rec.ID, "--native", "--fallback", "none"}); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: proc.WithValues(t.Context(), proc.Values{route.OverlayVar: carried}), f: f, fs: fs, ag: "opencode"}
+	r := (&askRun{ctx: proc.WithValues(t.Context(), proc.Values{route.OverlayVar: carried}), ag: "opencode"}).takeFlags(fs, f)
 	phases := []func() (int, bool){r.config, r.applyRecord, r.checkArm}
 	code, _, stderr = hosttest.CaptureOutput(t, func() int {
 		for _, phase := range phases {
@@ -1012,7 +1014,7 @@ func TestBatchToolsDefaultKeepsOverlayTimeout(t *testing.T) {
 		ov   agentconfig.Overlay
 		want time.Duration
 	}{{"an overlay timeout", agentconfig.Overlay{Timeout: "30s"}, 30 * time.Second}, {"none held", agentconfig.Overlay{}, agent.DefaultToolsTimeout}} {
-		r := &askRun{ctx: t.Context(), f: f, fs: fs, ov: tc.ov, ref: "opencode"}
+		r := (&askRun{ctx: t.Context(), ov: tc.ov, ref: "opencode"}).takeFlags(fs, f)
 		o := r.batchOpts()
 		o.Agent, o.Fallback = "opencode", "all"
 		line := parsedLine{N: 1, Task: batchLine{ID: "a", Prompt: "go"}}
@@ -1027,9 +1029,9 @@ func TestBatchToolsDefaultKeepsOverlayTimeout(t *testing.T) {
 			_, _ = out.Write([]byte(`{"status":"ok","structured":{"done":true,"summary":"s","parts":[]}}`))
 			return 0
 		}
-		f.timeout = 30 * time.Second
+		r.conf.timeout = 30 * time.Second
 		if tc.ov.Timeout == "" {
-			f.timeout = 0
+			r.conf.timeout = 0
 		}
 		_, _, perr := r.loopPlanFn()(t.Context(), "claude", "plan")
 		loopAsk = orig

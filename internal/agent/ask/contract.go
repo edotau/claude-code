@@ -670,13 +670,13 @@ func unsavedHeld(ctx context.Context, rec agent.Record, format string, saveErr e
 }
 
 // spawnHeld detaches a background dispatch; a job that never started fails the contract opened for it.
-func spawnHeld(ctx context.Context, fs *flag.FlagSet, p *agent.Prepared, native bool, format, name string,
+func spawnHeld(ctx context.Context, typed []*flag.Flag, p *agent.Prepared, native bool, format, name string,
 	saveErr error) int {
 	var code int
 	if saveErr != nil { // the --job child loads this record; without it the job never starts
 		code = failAsk(format, name, fmt.Errorf("save dispatch record: %w", saveErr))
 	} else {
-		code = askSpawn(ctx, fs, p, native, format, name)
+		code = askSpawn(ctx, typed, p, native, format, name)
 	}
 	if rec, err := agent.LoadRecord(p.Record.ID); code != 0 && (err != nil || !rec.Alive()) { // a started job settles its own
 		rollbackRetry(ctx, p.Record.ID)

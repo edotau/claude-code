@@ -310,28 +310,28 @@ func overlayFlags(ov agentconfig.Overlay) map[string]string {
 	return out
 }
 
-// typeOverlay fs.Sets ov's per-run keys (untyped timeout stays untyped); a flag wins unless in retype.
-func typeOverlay(fs *flag.FlagSet, ov agentconfig.Overlay, retype []string, typed bool) []string {
+// typeOverlay types ov's per-run keys onto keys (untyped timeout stays untyped); a typed key wins unless in retype.
+func typeOverlay(keys *flag.FlagSet, ov agentconfig.Overlay, retype []string, typed bool) []string {
 	var set []string
 	for name, v := range overlayFlags(ov) {
-		if helptext.Explicit(fs, name) && !slices.Contains(retype, name) {
+		if helptext.Explicit(keys, name) && !slices.Contains(retype, name) {
 			continue
 		}
 		if name == "timeout" && !typed { // an inherited deadline leaves slow-model handling and cutoff records on
-			_ = fs.Lookup(name).Value.Set(v) // not fs.Set: the flag stays untyped
+			_ = keys.Lookup(name).Value.Set(v) // not keys.Set: the key stays untyped
 			continue
 		}
-		_ = fs.Set(name, v) // the overlay's own decode checked v against the same rule the flag holds
+		_ = keys.Set(name, v) // the overlay's own decode checked v against the same rule the flag holds
 		set = append(set, name)
 	}
 	return set
 }
 
-// flagsOverlay is the per-run flags typed on fs as overlay keys; --agents counts only as inline JSON.
-func flagsOverlay(fs *flag.FlagSet) agentconfig.Overlay {
+// flagsOverlay is the per-run keys typed on keys as an overlay; agents counts only as inline JSON.
+func flagsOverlay(keys *flag.FlagSet) agentconfig.Overlay {
 	var o agentconfig.Overlay
 	strs, bools := runKeyFields(&o)
-	fs.Visit(func(fl *flag.Flag) {
+	keys.Visit(func(fl *flag.Flag) {
 		v := fl.Value.String()
 		if p, ok := strs[fl.Name]; ok {
 			*p = v
@@ -365,10 +365,10 @@ func overlayTimeout(v string, d time.Duration) string {
 	return v
 }
 
-// mergeFlags lays the per-run flags typed here onto the overlay (HopAppend), after their own checks ran.
+// mergeFlags lays the per-run keys typed here onto the overlay (HopAppend), after their own checks ran.
 func (r *askRun) mergeFlags() (int, bool) {
-	fo, err := r.flagUnit(flagsOverlay(r.fs))
-	fo.Timeout = overlayTimeout(fo.Timeout, r.f.timeout)
+	fo, err := r.flagUnit(flagsOverlay(r.keys))
+	fo.Timeout = overlayTimeout(fo.Timeout, r.conf.timeout)
 	if err != nil {
 		return r.fail(err, 2)
 	}
@@ -387,9 +387,9 @@ func (r *askRun) mergeFlags() (int, bool) {
 // directEndpoint sets or clears ov's endpoint direct as --direct says: it is the unit's endpoint, and false wins.
 func (r *askRun) directEndpoint(ov agentconfig.Overlay) agentconfig.Overlay {
 	switch {
-	case r.f.direct && ov.Provider != "" && ov.Profile != "":
+	case r.conf.direct && ov.Provider != "" && ov.Profile != "":
 		ov.Endpoint = endpointDirect
-	case !r.f.direct && slices.Contains(r.f.cli, "direct") && ov.Endpoint == endpointDirect:
+	case !r.conf.direct && slices.Contains(r.f.cli, "direct") && ov.Endpoint == endpointDirect:
 		ov.Endpoint = ""
 	}
 	return ov
@@ -397,40 +397,40 @@ func (r *askRun) directEndpoint(ov agentconfig.Overlay) agentconfig.Overlay {
 
 // flagUnit makes the --provider/--profile route fo's unit and clears the flags: it runs as an overlay unit (owner).
 func (r *askRun) flagUnit(fo agentconfig.Overlay) (agentconfig.Overlay, error) {
-	f := r.f
-	fr := flagRoute(f)
-	if fr.Profile == "" || cmp.Or(f.host, f.job, f.retry, f.batchSrc) != "" {
+	f, c := r.f, &r.conf
+	fr := flagRoute(c)
+	if fr.Profile == "" || cmp.Or(c.host, f.job, f.retry, f.batchSrc) != "" {
 		return fo, nil // none, the session lead, a provider alone without a row, or a run the record or far side routes
 	}
-	if f.provider != "" && f.provider != fr.Provider {
-		return fo, fmt.Errorf("--profile %s is a %s profile, not %s: %s", f.profile, fr.Provider, f.provider, routeForms)
+	if c.provider != "" && c.provider != fr.Provider {
+		return fo, fmt.Errorf("--profile %s is a %s profile, not %s: %s", c.profile, fr.Provider, c.provider, routeForms)
 	}
-	if err := flagFence(r.ctx, f.profile, f.provider, false); err != nil { // name the flag before it becomes the unit
+	if err := flagFence(r.ctx, c.profile, c.provider, false); err != nil { // name the flag before it becomes the unit
 		return fo, err
 	}
 	u := agent.UnitOf(r.ov, fr.Provider, fr.Profile) // the overlay's endpoint, identity and account on the same provider
 	fo.Endpoint, fo.Provider, fo.Profile, fo.Identity, fo.Account = u.Endpoint, u.Provider, u.Profile, u.Identity, u.Account
-	f.profile, f.provider = "", ""
+	c.profile, c.provider = "", ""
 	return fo, nil
 }
 
-// withoutTyped is ov less each per-run key whose flag fs holds typed: what still needs an --overlay on a re-run's argv.
-func withoutTyped(fs *flag.FlagSet, ov agentconfig.Overlay) agentconfig.Overlay {
+// withoutTyped is ov less each per-run key keys holds typed: what still needs an --overlay on a re-run's argv.
+func withoutTyped(keys *flag.FlagSet, ov agentconfig.Overlay) agentconfig.Overlay {
 	strs, bools := runKeyFields(&ov)
 	for name, p := range strs {
-		if helptext.Explicit(fs, name) {
+		if helptext.Explicit(keys, name) {
 			*p = ""
 		}
 	}
 	for name, p := range bools {
-		if helptext.Explicit(fs, name) {
+		if helptext.Explicit(keys, name) {
 			*p = nil
 		}
 	}
-	if helptext.Explicit(fs, "agents") {
+	if helptext.Explicit(keys, "agents") {
 		ov.Agents = nil
 	}
-	if ov.Endpoint == endpointDirect && helptext.Explicit(fs, "direct") {
+	if ov.Endpoint == endpointDirect && helptext.Explicit(keys, "direct") {
 		ov.Endpoint = ""
 	}
 	return ov
@@ -487,30 +487,32 @@ func briefTarget(argv []string) (briefFlags, error) {
 	fs, f := askFlagSet()
 	fs.SetOutput(io.Discard)
 	_, _ = helptext.ParseArgs(fs, argv) // the real parse reports a bad flag
-	typeOverlayArg(fs, f.overlay)
+	r := (&askRun{}).takeFlags(fs, f)
+	typeOverlayArg(r.keys, f.overlay)
 	if f.batchSrc != "" || f.loop || f.live || f.waves != "" || f.retry != "" || f.job != "" {
 		return briefFlags{}, errors.New("brief own, report, verify and contract are for one new dispatch: not with --batch, --loop, " +
 			"--live, --waves, --retry or --job")
 	}
-	defaultTools(fs, f)
-	name := f.name
-	if defs, err := parseAgentDefs(string(f.agents), f.host); err == nil {
+	c := &r.conf
+	defaultTools(r.keys, c)
+	name := c.name
+	if defs, err := parseAgentDefs(string(c.agents), c.host); err == nil {
 		if ag, _, err := agent.SelectAgent(name, defs); err == nil {
 			name = ag
 		}
 	}
-	mode, _, _ := validateCodemode(f.codemode, name, "", f.tools, directRoute(f.provider, f.profile))
-	return briefFlags{name: name, planTask: f.planTask, tier: f.tier, workdir: f.workdir, codeMode: mode != "" && mode != "off",
-		schemaSet: helptext.Explicit(fs, "output-schema")}, nil
+	mode, _, _ := validateCodemode(c.codemode, name, "", c.tools, directRoute(c.provider, c.profile))
+	return briefFlags{name: name, planTask: f.planTask, tier: c.tier, workdir: f.workdir, codeMode: mode != "" && mode != "off",
+		schemaSet: r.typed("output-schema")}, nil
 }
 
 // typeOverlayArg types a readable --overlay's per-run keys (agent, tier, code mode) for the brief; the real parse errs.
-func typeOverlayArg(fs *flag.FlagSet, value string) {
+func typeOverlayArg(keys *flag.FlagSet, value string) {
 	if value == "" || value == "-" {
 		return
 	}
 	if ov, err := agentconfig.LoadOverlayFrom(context.Background(), value, nil, true); err == nil {
-		typeOverlay(fs, ov, nil, true)
+		typeOverlay(keys, ov, nil, true)
 	}
 }
 
@@ -577,18 +579,19 @@ func briefArgv(overlay string, out, pos []string, prompt string, task Task) ([]s
 
 // runWaves runs --waves unless a typed or overlay host is set: the wave runner dispatches leaves on this machine.
 func runWaves(f *askFlags, raw []string) int {
-	if f.host == "" && f.overlay != "-" {
+	c := f.conf // the waves path's one read of the config flags: it runs no ask of its own
+	if c.host == "" && f.overlay != "-" {
 		ov, err := LoadOverlay(context.Background(), f.overlay, "")
 		if err != nil {
-			return failAskCode(f.format, f.name, err, 2)
+			return failAskCode(f.format, c.name, err, 2)
 		}
-		f.host = ov.Host
+		c.host = ov.Host
 	}
-	if f.host == "" {
+	if c.host == "" {
 		return Waves(raw)
 	}
 	err := errors.New("--waves cannot take --host: the wave runner dispatches leaves on this machine (use --remote to run the whole waves on a host)")
-	return failAskCode(f.format, f.name, err, 2)
+	return failAskCode(f.format, c.name, err, 2)
 }
 
 // parseAsk parses args, re-parses them with --brief's prompt when given, then refuses a leading agent word.
@@ -607,7 +610,7 @@ func parseAsk(args []string) (*flag.FlagSet, *askFlags, []string, []string, int,
 		return fs, f, args, pos, code, true
 	}
 	if err := refuseAgentWord(fs, args, pos); err != nil {
-		return fs, f, args, pos, failAskCode(f.format, f.name, err, 2), true
+		return fs, f, args, pos, failAskCode(f.format, f.conf.name, err, 2), true
 	}
 	return fs, f, args, pos, 0, false
 }
@@ -616,7 +619,7 @@ func parseAsk(args []string) (*flag.FlagSet, *askFlags, []string, []string, int,
 func reparseBrief(f *askFlags, args, pos []string) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
 	merged, err := withBrief(f, args, pos)
 	if err != nil {
-		return nil, f, args, nil, failAskCode(f.format, f.name, err, 2), true
+		return nil, f, args, nil, failAskCode(f.format, f.conf.name, err, 2), true
 	}
 	fs, nf := askFlagSet()
 	pos, code, done := parseAskArgs(fs, merged)
@@ -700,14 +703,14 @@ func dropBrief(args []string) []string {
 }
 
 // canonicalArgv is the typed flags in name order plus the task: the command a re-run types.
-func canonicalArgv(fs *flag.FlagSet, lists map[string][]string, prompt string, fromStdin bool, overlayArg *string, skip ...string) []string {
+func canonicalArgv(typed []*flag.Flag, lists map[string][]string, prompt string, fromStdin bool, overlayArg *string, skip ...string) []string {
 	argv := []string{"claude-code", "agents", "ask"}
-	fs.Visit(func(f *flag.Flag) {
+	for _, f := range typed {
 		if canonicalArgvSkip(f.Name) || slices.Contains(skip, f.Name) {
-			return
+			continue
 		}
 		argv = append(argv, canonicalArgvFlag(f, overlayArg, lists)...)
-	})
+	}
 	if fromStdin {
 		return append(argv, "-")
 	}
@@ -718,9 +721,22 @@ func canonicalArgvSkip(name string) bool {
 	return name == briefFlagName || name == "dry-run"
 }
 
-// listValues is each unsplit repeatable flag's elements: a value may hold a comma, so String()+SplitCSV would split it.
-func (f *askFlags) listValues() map[string][]string {
-	return map[string][]string{"env": f.env}
+// listValues is each unsplit repeatable key's elements: a value may hold a comma, so String()+SplitCSV would split it.
+func (c *runConf) listValues() map[string][]string {
+	return map[string][]string{"env": c.env}
+}
+
+// argvFlags is what this run typed, in name order: the command line's other flags and the run's typed keys.
+func (r *askRun) argvFlags() []*flag.Flag {
+	var out []*flag.Flag
+	r.fs.Visit(func(f *flag.Flag) {
+		if r.keys.Lookup(f.Name) == nil {
+			out = append(out, f)
+		}
+	})
+	r.keys.Visit(func(f *flag.Flag) { out = append(out, f) })
+	slices.SortFunc(out, func(a, b *flag.Flag) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 func canonicalArgvFlag(f *flag.Flag, overlayArg *string, lists map[string][]string) []string {
@@ -766,16 +782,13 @@ func dryCombos(f *askFlags) error {
 	return nil
 }
 
-// retypeRoute types the --profile/--provider this line typed that folding or resolveLead moved off the flags.
+// retypeRoute types the --profile/--provider this line typed that folding or resolveLead moved off the keys.
 func (r *askRun) retypeRoute() {
-	fs, typed := askFlagSet()
-	fs.SetOutput(io.Discard)
-	_, _ = helptext.ParseArgs(fs, r.args)
-	if r.f.profile == "" && typed.profile != "" {
-		_ = r.fs.Set("profile", typed.profile)
+	if r.conf.profile == "" && r.line.profile != "" {
+		_ = r.keys.Set("profile", r.line.profile)
 	}
-	if r.f.provider == "" && typed.provider != "" {
-		_ = r.fs.Set("provider", typed.provider)
+	if r.conf.provider == "" && r.line.provider != "" {
+		_ = r.keys.Set("provider", r.line.provider)
 	}
 }
 
@@ -785,11 +798,11 @@ func (r *askRun) dryCtx(ctx context.Context, prompt string) context.Context {
 		return ctx
 	}
 	r.retypeRoute()
-	if fr := flagRoute(r.f); r.f.host == "" && r.f.provider == "" && r.f.profile != "" && fr.Provider != "" { // the re-run types the pair
-		_ = r.fs.Set("provider", fr.Provider)
+	if fr := flagRoute(&r.conf); r.conf.host == "" && r.conf.provider == "" && r.conf.profile != "" && fr.Provider != "" { // the re-run types the pair
+		_ = r.keys.Set("provider", fr.Provider)
 	}
 	overlayArg := r.canonicalOverlayArg()
-	argv := canonicalArgv(r.fs, r.f.listValues(), prompt, taskFromStdin(r.pos), overlayArg)
+	argv := canonicalArgv(r.argvFlags(), r.conf.listValues(), prompt, taskFromStdin(r.pos), overlayArg)
 	ov := r.ov
 	ov.Schema = 0 // a flag line and its overlay twin preview the same document
 	return context.WithValue(ctx, dryKey{}, dryDoc{Overlay: ov, Argv: textutil.ShellJoin(argv), Terms: r.f.contract.terms()})
@@ -800,7 +813,7 @@ func (r *askRun) canonicalOverlayArg() *string {
 	if !r.ovTyped {
 		return nil
 	}
-	ov := withoutTyped(r.fs, r.typedOv)
+	ov := withoutTyped(r.keys, r.typedOv)
 	ov.Schema = 0
 	if ov.Empty() && !ov.Routed() {
 		value := ""

@@ -446,25 +446,25 @@ func (b *batchRun) recoverTask(t batchTask, rec *agent.Record, start time.Time, 
 var batchExclusive = []string{"retry", "job", "background", "session", "attach", "rubric", "debug-file"}
 
 // runAskBatch runs the JSONL tasks in src (a file, or "-" for stdin) on a bounded pool, one envelope per line.
-func runAskBatch(ctx context.Context, fs *flag.FlagSet, src string, o batchOpts, base agent.RunOptions) int {
-	if err := checkBatchFlags(fs, o); err != nil {
+func runAskBatch(ctx context.Context, r *askRun, src string, o batchOpts, base agent.RunOptions) int {
+	if err := checkBatchFlags(r, o); err != nil {
 		return failAskCode("text", o.Agent, err, 2)
 	}
 	return runAskBatchInput(ctx, src, o, base)
 }
 
-func checkBatchFlags(fs *flag.FlagSet, o batchOpts) error {
+func checkBatchFlags(r *askRun, o batchOpts) error {
 	var bad error
-	if fs.NArg() > 0 {
+	if r.fs.NArg() > 0 {
 		bad = errors.New("--batch takes tasks from the JSONL source, not a positional task")
 	}
 	for _, f := range batchExclusive {
-		if helptext.Explicit(fs, f) {
+		if r.typed(f) {
 			bad = fmt.Errorf("--batch cannot be combined with --%s", f)
 		}
 	}
 	if bad == nil {
-		bad = checkBatchRun(fs, o)
+		bad = checkBatchRun(r.fs, o)
 	}
 	return bad
 }

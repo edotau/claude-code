@@ -81,7 +81,7 @@ func (r *askRun) carryMode() (int, bool) {
 	if err != nil {
 		return r.fail(err, 1)
 	}
-	prompt = agent.WithTier(prompt, f.tier)
+	prompt = agent.WithTier(prompt, r.conf.tier)
 	if strings.TrimSpace(prompt) == "" {
 		return r.fail(errors.New("no task: give a prompt, or \"-\" to read stdin"), 2)
 	}
@@ -119,16 +119,16 @@ func (r *askRun) carryJob() (int, bool) {
 
 // carryCheck refuses the run shapes --carry cannot pass through, then an agent whose row does not carry.
 func carryCheck(r *askRun) error {
-	f := r.f
+	f, c := r.f, &r.conf
 	switch {
-	case f.live || f.batchSrc != "" || f.loop || f.loopResume != "" || f.waves != "" || cmp.Or(f.retry, f.host) != "" || f.dryRun:
+	case f.live || f.batchSrc != "" || f.loop || f.loopResume != "" || f.waves != "" || cmp.Or(f.retry, c.host) != "" || f.dryRun:
 		return errors.New("--carry runs one plain task: not with --live, --batch, --loop, --waves, --retry, --host or --dry-run")
-	case len(f.env) > 0:
+	case len(c.env) > 0:
 		return errors.New("--carry cannot pass --env: its values would ride the child's command line")
 	case f.overlay == "-":
 		return errors.New("--carry gives the task on stdin: pass --overlay as a file or inline JSON")
 	}
-	return carryAgent(f.name, r.persona != nil)
+	return carryAgent(c.name, r.persona != nil)
 }
 
 // carryAgent refuses pi, claude, a persona and any agent whose roster row lacks Carry.
@@ -144,23 +144,23 @@ func carryAgent(name string, persona bool) error {
 
 // carryRecord claims and saves the outer record: request.carry and the inner line (task on stdin).
 func (r *askRun) carryRecord(prompt string) (agent.Record, error) {
-	f := r.f
-	if err := r.fs.Set("agent", f.name); err != nil { // the inner line names the agent
+	f, c := r.f, &r.conf
+	if err := r.keys.Set("agent", c.name); err != nil { // the inner line names the agent
 		return agent.Record{}, err
 	}
-	r.retypeRoute() // flagUnit folded the route off the flags; the child types it again
-	folded := foldedArgv(r.fs, r.ov)
-	argv := canonicalArgv(r.fs, f.listValues(), prompt, true, nil, "carry", "background")
+	r.retypeRoute() // flagUnit folded the route off the keys; the child types it again
+	folded := foldedArgv(r.keys, r.ov)
+	argv := canonicalArgv(r.argvFlags(), c.listValues(), prompt, true, nil, "carry", "background")
 	_, values := agent.RunValues(r.ctx, nil)
-	typed := f.modelTyped || slices.Contains(folded, "--model") && !agent.IsAuto(f.model) // the child types it
-	req := agent.RunOptions{Prompt: prompt, Agent: f.name, Model: f.model, ModelTyped: typed, Tools: f.tools,
-		WorkDir: f.workdir, Timeout: f.timeout, TimeoutTyped: f.timeoutTyped, Verify: f.verify,
+	typed := c.modelTyped || slices.Contains(folded, "--model") && !agent.IsAuto(c.model) // the child types it
+	req := agent.RunOptions{Prompt: prompt, Agent: c.name, Model: c.model, ModelTyped: typed, Tools: c.tools,
+		WorkDir: f.workdir, Timeout: c.timeout, TimeoutTyped: c.timeoutTyped, Verify: f.verify,
 		Carry: true, CarryArgv: slices.Insert(argv, len(argv)-1, folded...), Values: values}
-	rec, err := agent.ClaimAskRecord(r.ctx, f.name, req, f.workdir, f.background)
+	rec, err := agent.ClaimAskRecord(r.ctx, c.name, req, f.workdir, f.background)
 	if err != nil {
 		return rec, err
 	}
-	rec.FallbackPolicy, rec.Background = f.fallback, f.background // background: the --job child claims the pid
+	rec.FallbackPolicy, rec.Background = c.fallback, f.background // background: the --job child claims the pid
 	if !f.background {
 		rec.PIDStart, _ = proc.StartTime(rec.PID) // the carried child's live ancestor
 	}
@@ -168,11 +168,11 @@ func (r *askRun) carryRecord(prompt string) (agent.Record, error) {
 }
 
 // foldedArgv is the model, effort and fallback the overlay folded in untyped, as typed flags for the inner line.
-func foldedArgv(fs *flag.FlagSet, ov agentconfig.Overlay) []string {
+func foldedArgv(keys *flag.FlagSet, ov agentconfig.Overlay) []string {
 	var out []string
 	for _, kv := range [][2]string{{"model", ov.Model}, {"effort", ov.Effort}, {"fallback", ov.Fallback}} {
-		if kv[1] != "" && !helptext.Explicit(fs, kv[0]) {
-			out = append(out, "--"+kv[0], fs.Lookup(kv[0]).Value.String())
+		if kv[1] != "" && !helptext.Explicit(keys, kv[0]) {
+			out = append(out, "--"+kv[0], keys.Lookup(kv[0]).Value.String())
 		}
 	}
 	return out
@@ -403,8 +403,9 @@ func takeoverArgv(ctx context.Context, inner []string) ([]string, error) {
 		return nil, err
 	}
 	argv := []string{"claude-code", "agents", "ask", "--agent", agentid.Pi, "--format", f.format}
-	defaultTools(fs, f)
-	if f.tools {
+	line := f.conf // this parse's one read of the config flags
+	defaultTools(fs, &line)
+	if line.tools {
 		argv = append(argv, "--tools")
 	} else {
 		argv = append(argv, "--tools=false") // a toolless carried run gets a toolless Pi

@@ -808,7 +808,7 @@ func TestTypedArmExportsFence(t *testing.T) {
 	if err := fs.Parse([]string{"--profile", "qa", "--fallback", "all"}); err != nil {
 		t.Fatal(err)
 	}
-	r := &askRun{ctx: t.Context(), f: f, fs: fs, ag: "codex"}
+	r := (&askRun{ctx: t.Context(), ag: "codex"}).takeFlags(fs, f)
 	_, done := r.checkArm()
 	got, err := agentconfig.LoadOverlayContext(r.ctx, "", nil)
 	if done || got.Route() != (route.Route{Provider: "databricks", Profile: "qa"}) {
@@ -817,11 +817,11 @@ func TestTypedArmExportsFence(t *testing.T) {
 	if r.auto != "qa" || agent.AutoFailoverProvider(r.ctx) != router.RouteDatabricks {
 		t.Errorf("typed qa under --fallback all: auto = %q, failover = %q; want a movable start", r.auto, agent.AutoFailoverProvider(r.ctx))
 	}
-	f.fallback, r.ctx, r.auto = route.FallbackNone, t.Context(), ""
+	r.conf.fallback, r.ctx, r.auto = route.FallbackNone, t.Context(), ""
 	if r.checkArm(); r.auto != "" || agent.AutoFailoverProvider(r.ctx) != "" {
 		t.Errorf("typed qa under --fallback none: auto = %q, failover = %q; want a lock", r.auto, agent.AutoFailoverProvider(r.ctx))
 	}
-	f.fallback, r.auto = route.FallbackAll, ""
+	r.conf.fallback, r.auto = route.FallbackAll, ""
 	r.ctx = proc.WithValues(t.Context(), proc.Values{route.OverlayVar: agentconfig.Overlay{Provider: "databricks", Profile: "dev"}.Doc()})
 	if code, done := r.checkArm(); !done || code != 2 {
 		t.Errorf("inherited dev fence: checkArm = %d, %v; want refusal", code, done)
