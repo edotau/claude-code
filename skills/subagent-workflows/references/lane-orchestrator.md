@@ -38,7 +38,9 @@ Main plans waves, dispatches, decides and integrates:
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
-3. Collect, sharpen and land per `rules/harness/workflow-tree.md` → Worktrees.
+3. Gate each finished lane (build, vet, lint, simplify, review loop; no package test suite), land it as commits on the
+   working-branch head (`--drain` for every ready lane), then test everything landed once at the head:
+   `rules/harness/workflow-tree.md` → Worktrees.
 4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
 5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.
@@ -54,7 +56,7 @@ unblocked row in one message.
 | A: fix flag parse | `/r/internal/cli/args.go` | none | claude |
 | B: fix flag help | `/r/internal/cli/args.go` | A (lane 2 of 2) | claude (lane of A) |
 | C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
-| D: review merged diff | collector files | all implementation lanes collected | other-family reviewer |
+| D: head test + fixes | landed packages | lanes A–C landed | main session (repair leaf for tests) |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
   same package, behavior unchanged) so they run in parallel; if not worth it, show that file's queue and length.

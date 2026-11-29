@@ -10,7 +10,7 @@ metadata:
 
 # Evaluate Code
 
-Review existing work: findings and a verdict, read-only unless the collector review permits fixes
+Review existing work: findings and a verdict, read-only unless the lane review permits fixes
 (`rules/standards/quality.md` → Completion). Judge and task-review modes remain read-only.
 
 ## Pick your path

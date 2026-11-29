@@ -63,5 +63,5 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
   it falls back to bare commands in code mode, without rtk or on a veto.
 - CLI lint does not include gopls checks such as `writestring`; also check editor diagnostics.
 - Verify dependency APIs with `go doc <pkg>.<Sym>` or the module cache, never memory.
-- Follow `quality.md` → Verification Order and `standing-requirements.md` R16/R32 for test scope.
+- Follow `quality.md` → Verification Order and `standing-requirements.md` R16/R23 for test scope.
   Check portability with `GOOS=linux rtk go build ./...` and `GOOS=windows go vet ./...`.

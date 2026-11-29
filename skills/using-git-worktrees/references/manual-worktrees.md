@@ -29,7 +29,7 @@ Grant a sandbox the worktree root rather than only a source subdirectory so `.gi
 Reuse dependencies only when compatible. A plain `.venv` symlink can still import the **primary** checkout's
 editable source; the harness overlay avoids that when it can. For manual lanes, check imports resolve to lane
 source or create a lane-local environment. Copy `.env` only to an absent, ignored destination; never commit secrets.
-Check scope: `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
+Check scope: `rules/standards/testing-guidelines.md` → Several worktrees.
 
 ## Parallel dev servers
 

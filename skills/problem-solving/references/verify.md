@@ -14,8 +14,8 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 ## Gate Sequence
 
 Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check,
-`Skill(simplify)` and the review loop, scoped tests once at the final step, full build + suite + security scan once at
-landing (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with
+`Skill(simplify)` and the review loop, then scoped tests and the full build + suite + security scan once at the branch
+head after landing (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with
 `claude-code agents format --path <files>`. Gate names for the report:
 
 ```text

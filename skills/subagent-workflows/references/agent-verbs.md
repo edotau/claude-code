@@ -27,7 +27,7 @@ Check `claude-code agents <verb> -h` or `claude-code <agent> <verb> -h` for exac
 
 An id is an exact dispatch id or unique prefix. Launching with `--background` returns the job id.
 Detailed result formats and flags belong to CLI help, not copied schemas.
-Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
+Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees.
 
 ## Headless `ask` flags and overlay keys
 

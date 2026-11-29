@@ -161,7 +161,7 @@ kimi, grok and qwen only.
 Respect CLAUDE.md hard rules and `rules/harness/documentation.md`; dispatch shape and cost
 routing: `skills/subagent-workflows/SKILL.md`; the repo is public, CLI/TUI text ≤80 columns.
 
-Every code step names a `leaf:` and `Agent:`; new tests are the main session's, at the final step (R15).
+Every code step names a `leaf:` and `Agent:`; new tests are the main session's, at the final step (R16).
 Many leaf-sized tasks across disjoint packages: choose a lane plan
 (`skills/subagent-workflows/references/lane-orchestrator.md`) or `agents ask --waves <plan>`, and say which and why.
 

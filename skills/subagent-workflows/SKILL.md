@@ -100,10 +100,10 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Concurrency:** cap in `rules/harness/hooks.md`. Dispatch every unblocked task and refill on each hand-back,
   spreading leaves across Databricks profiles (R20) and vendor CLIs.
-- **Dispatch workflow (R32):** tree selection/collection in `rules/harness/workflow-tree.md` → Worktrees; validation
-  in `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once. Pi/external agents
-  implement and fix; Claude verifies cheap checks; main integrates. Reviewer family differs from author's (R6); review
-  loop: `rules/standards/quality.md` → Completion.
+- **Dispatch workflow (R32):** one lane per task; tree selection, lane gate and landing in
+  `rules/harness/workflow-tree.md` → Worktrees; validation in `rules/standards/testing-guidelines.md` → Several
+  worktrees. Pi/external agents implement and fix; Claude verifies cheap checks; main integrates. Reviewer family
+  differs from author's (R6); review loop: `rules/standards/quality.md` → Completion.
 - **Owner layer (the contract):** `contract` on `agents ask --brief` defines `unit`, `kind`, `limits`,
   `role: owner|fleet` and `parent`. Wave loop, dispatch table and hot-file splitting:
   [lane-orchestrator.md](references/lane-orchestrator.md).
@@ -112,8 +112,10 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 ### Phase 3: integrate & Phase 4: finish
 
-- **Fan-in:** inspect diff, removed-code callers, ownership and seams.
-- **Collect, sharpen, land:** `rules/harness/workflow-tree.md` → Worktrees.
+- **Fan-in:** inspect each lane's diff, removed-code callers, ownership and seams.
+- **Lane gate, land, head test:** each lane is gated (simplify, review loop, every finding fixed in the lane), lands
+  as commits on the working-branch head and everything landed is tested once there: `rules/harness/workflow-tree.md`
+  → Worktrees.
 - Send gaps to a still-running owner; never relaunch a user-stopped leaf; budget-ended work: R34. Plan ticks/strikes:
   R1, R2.
 

@@ -33,7 +33,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
   `skills/evaluate-code/references/task-review.md`.
   Skill or plugin audit: `claude-code agents ask --overlay '{"agent":"codex"}'` with
   `skills/evaluate-code/references/codex-skill-plugin-review.md`. Gate scope:
-  `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
+  `rules/standards/testing-guidelines.md` → Several worktrees.
   Handing a session over: `claude-code codex transfer`.
 - Account and pin: `claude-code configure agents --agent codex`, model ids from `codex debug models`; `codex profile
   <p>` pins the profile (`--off` stops routing, `--clear` returns to its own login); `doctor agent codex` checks.

@@ -55,10 +55,10 @@ main -> explore -> plan -> parallel leaves -> collector -> sign-off
 
 ### Sequential plan and tournament
 
-- Sequential plan: dispatch each dependent task when its input is ready. Final review and validation:
-  `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
+- Sequential plan: dispatch each dependent task when its input is ready. Review and validation:
+  `rules/standards/testing-guidelines.md` → Several worktrees.
 - Tournament: baseline the evaluation, send the same brief to each candidate, then re-measure the results.
-  A tie is not a win. Preserve losing work for the owner's decision; integrate the winner through the collector.
+  A tie is not a win. Preserve losing work for the owner's decision; land the winner's lane.
   Tree selection and cleanup: `rules/harness/workflow-tree.md` → Worktrees.
 
 ### Not used
@@ -73,11 +73,11 @@ pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind)
 
 ## Lessons from the trial
 
-- Stream discovery into fixes; final review belongs to collector sign-off.
+- Stream discovery into fixes; review belongs to each lane's gate.
 - Record in-run, not in a hook: PostToolUse(Workflow) fires at launch.
 - Re-derive blind, and treat a failed re-derivation as unverified, never refuted.
 - A fixer that is not `done` is red even when the gate passes.
 - Route findings to the package that owns the file.
-- Final sign-off: `rules/standards/testing-guidelines.md` → Several worktrees: collapse, then test once.
+- Final sign-off: `rules/standards/testing-guidelines.md` → Several worktrees.
 - Revert a leaf's out-of-scope hunk; a leaf never "fixes" files outside its list.
 - Fix every finding, LOW included, in the round; only owner-judgment items go to a report.

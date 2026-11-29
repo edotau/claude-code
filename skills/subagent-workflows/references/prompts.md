@@ -56,7 +56,7 @@ terminal (an external `ask` is allowed). Commit authority: `rules/harness/workfl
 agent).
 
 Templates list only their own lines. Reviewers inspect the artifact, never the report about it.
-Use Spec Reviewer and Code Quality Reviewer as lenses of the shared collector review, after simplify.
+Use Spec Reviewer and Code Quality Reviewer as lenses of the lane's review, after simplify.
 
 ## Implementer
 

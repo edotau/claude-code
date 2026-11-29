@@ -25,20 +25,30 @@ writing any NEW test.** A test written first pins your guess, not the behavior.
 - **Repairing existing tests** the change breaks is not new testing; the implementer or a repair leaf does it.
 - **No real input:** say so, ask for exactly what is needed, and mark anything written as unverified.
 
-## Several worktrees: collapse, then test once
+## Several worktrees: land, then test once at the head
 
-Lane count, trees, commits and cleanup: `rules/harness/workflow-tree.md` → Worktrees. Before hand-back a subagent,
-test-repair leaves included, validates only its owned work: `rtk go build <pkgs>`, `go vet <pkgs>`, `claude-code agents
-lint <files>`. It runs no test of any shape and writes none, never a package suite or `go build ./...` (`safety-scan`
-denies whole-suite runs to agents and in linked worktrees).
-
-The main session collapses a wave's finished lanes in one `worktree collapse <collector> <lanes…>` (per lane, dropping
-a lane that fails, only when the batch fails), then runs `Skill(simplify)` and the review loop (R28) on the collector,
-then `worktree land <collector>` once: the scoped package and direct-importer gate, plus one queued background audit.
-Never per lane or per review round; with n = 1 a finished collector does not wait for another wave.
+Tree selection, commits, the lane gate, landing and cleanup: `rules/harness/workflow-tree.md` → Worktrees. Before
+hand-back a subagent, test-repair leaves included, validates only its owned work with static checks: `rtk go build
+<pkgs>`, `go vet <pkgs>`, `claude-code agents lint <files>` (compile, type-check, lint, caps, `vet (tree)` rows one
+hop out). It runs no test of any shape and writes none, never repo-wide `./...` or `agents diff --check` without
+`--gates` (that runs `go build ./...` and package tests); `safety-scan` denies whole-suite runs to agents and in
+linked worktrees.
 
 Heavy runs (capacity benchmark, long soak, timing gate) run on their own machine: a podman pod, Databricks cluster or
 another host over ssh, never where sessions work.
+
+### Lane gate
+
+After its static checks, each lane runs `Skill(simplify)` and the other-family review loop (R28) on its own diff and
+fixes every finding in the lane before it lands. No tests run in a lane, so review fixes never re-trigger a test run.
+
+### Head test
+
+Lanes land as commits on the working-branch head (`claude-code worktree land <lane>`; `--drain` lands every ready
+lane). Everything landed is then tested together once: one scoped `go test` over the changed and directly importing
+packages of the landed lanes, once per batch, never per lane or per review round (a lane landed alone gets the run for
+its packages). Failures are triaged there (TEST below) and fixed in new commits on the head. `--full-verify` runs the
+full suite on demand; the full build and `make audit` run before a push.
 
 ## What gets a test, and what never does
 
@@ -91,7 +101,7 @@ When a test fails, it is guilty until its expectation traces to the spec, the re
 which. A repair leaf owns only the named test files; the brief gives the failures and the intended behaviour.
 
 1. Use the captured failures (repair-leaf contract: `quality.md` → Completion → Broken tests; main runs by exact
-   name). Re-run a red seen under parallel load alone before calling it a regression.
+   name). Re-run a red seen under parallel load alone before calling it a regression. Suite scope: Several worktrees.
 2. Classify each failure with evidence: **test wrong** (the contract changed on purpose: update the expectation, keep
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).

@@ -53,25 +53,26 @@ A claim about existing or tested behaviour says only what its evidence shows. Ev
 | relocate | It matters at one step: move it to the step where the reader makes that choice. |
 | keep | Evidence backs it. |
 
-## Verification Order — lint first, tests once at the final step
+## Verification Order — lint first, tests once at the branch head
 
 1. **Every leaf edit: parse/compile, static lint and IDE diagnostics.** Use `ruff`, `go vet <pkg>`,
    `claude-code agents lint <files>` and `mcp__ide__getDiagnostics`.
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
 3. **Main session, every change:** verify changed behavior with a targeted assertion and negative control; a leaf
    runs no test of any shape.
-4. **Simplify & Review loop (collector):** run `Skill(simplify)` (apply-gate: `skills/simplify/SKILL.md`) and the
-   review loop (R28) on the merged diff before running package or repo test suites, so review fixes do not re-trigger
-   test runs.
-5. **Scoped & final test gate:** run once at the final step (`claude-code agents diff --check --batch` or `worktree
-   land <collector>`). The full suite runs once at landing (`testing-guidelines.md` → Several worktrees). Cut test
+4. **Simplify & Review loop (each lane):** after build, vet and lint, run `Skill(simplify)` (apply-gate:
+   `skills/simplify/SKILL.md`) and the review loop (R28) on the lane's diff and fix what it finds before the lane
+   lands, so review fixes never re-trigger test runs.
+5. **Scoped test run, once at the branch head:** after lanes land as commits, run one scoped test run over all
+   landed work (`claude-code worktree land` runs it; `--drain` once per batch) and fix failures there in new commits
+   (R23; `testing-guidelines.md` → Several worktrees). The full build and `make audit` run before a push. Cut test
    runtime without parallel tests or changed assertions; aim <20s per package solo.
 
 `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one static call (`--gates
 lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged `agents diff --check` runs
-`go build ./...` and package tests (collector or final sign-off only). `make format`, `audit` and `install` are the main
-session's (`safety-scan` denies agents `audit`). Audits run automatically after land on the lane's rebased HEAD plus
-landed diff, and at session end on main.
+`go build ./...` and package tests (head test run only). `make format`, `audit` and `install` are the main session's
+(`safety-scan` denies agents `audit`). Audits run automatically after land on the lane's rebased HEAD plus landed
+diff, and at session end on main.
 
 Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass (`safety-scan` asks in
 main and denies agents). Only main may ask the owner for a rare, disproportionate-fix exception; agents never do. Lint
@@ -99,6 +100,7 @@ decision) and reports only the outcome.
 
 **Broken tests (R29):** repair a wrong test immediately if small, else use a test-repair leaf
 (`skills/subagent-workflows/SKILL.md`); send real regressions to the implementer/code-fix leaf.
-Main triages collector failures: fix minor causes itself; send real defects with output to the lane/new leaf.
+Main triages head test failures: fix minor causes itself; send real defects with output to the author or a new
+leaf; fixes land as new commits on the head.
 A repair leaf edits the test and runs none; main runs it, then reruns every package touched by repairs/failing lanes.
 Never delete or skip tests; queue repairs under heavy concurrent load.
