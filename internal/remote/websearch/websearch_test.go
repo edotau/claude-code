@@ -562,3 +562,37 @@ func TestServeBoundsRequests(t *testing.T) {
 		}
 	})
 }
+
+func TestPostTavilyNotSentUnlessWritten(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	_, err = postTavily(context.Background(), time.Second, "http://"+addr, "search", "", []byte(`{}`), 1024)
+	if !NotSent(err) {
+		t.Fatalf("unreachable address must be not sent: %v", err)
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no", http.StatusProxyAuthRequired)
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = &http.Transport{Proxy: http.ProxyURL(pu)}
+	defer func() { http.DefaultClient.Transport = old }()
+	_, err = postTavily(context.Background(), time.Second, "https://example.invalid", "search", "", []byte(`{}`), 1024)
+	if !NotSent(err) {
+		t.Fatalf("rejected CONNECT must be not sent: %v", err)
+	}
+	http.DefaultClient.Transport = old
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	_, err = postTavily(context.Background(), time.Second, srv.URL, "search", "", []byte(`{}`), 1024)
+	if err == nil || NotSent(err) {
+		t.Fatalf("a written request is sent: %v", err)
+	}
+}

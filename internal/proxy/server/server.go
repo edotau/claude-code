@@ -586,6 +586,7 @@ func (r *Router) try(w *statusWriter, in *http.Request, body proxyBody, t provid
 	if job, yes := r.anthropicSearchJob(t, body.raw, route, clientModel, last); yes && !count {
 		return r.tryAnthropicSearch(w, in, body.raw, job)
 	}
+	body = flattenAdvisorHistory(t, body)
 	if ok && (!count || t.Provider.Preset != providers.PresetDatabricks) && !searchOverChat(t.Provider, body.raw) {
 		return r.tryAnthropic(w, in, body, t, route, clientModel, count, last)
 	}

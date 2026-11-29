@@ -322,3 +322,29 @@ func TestLedgerRowCarriesDurationAndCost(t *testing.T) {
 		t.Errorf("entry = %+v, want first>=20, total>=first, cost %v", e, want)
 	}
 }
+
+func TestScrapeChatUsageTruncatedKeepsCompleteCounters(t *testing.T) {
+	u := scrapeChatUsage([]byte(`{"usage":{"prompt_tokens":120,"completion_tokens":`))
+	if u.input != 120 || u.output != 0 {
+		t.Errorf("usage = %+v, want input 120 output 0", u)
+	}
+}
+
+func TestCutUsageMergesCompleteCounters(t *testing.T) {
+	chat := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2}} {"usage":{"prompt_tokens":20,"completion_tokens":3`)
+	if u := scrapeChatUsage(chat); u.input != 20 || u.output != 2 {
+		t.Errorf("chat: a cut object keeps its finished counter and the earlier value for the rest: %+v", u)
+	}
+	ant := []byte(`{"usage":{"input_tokens":5,"output_tokens":1}} {"usage":{"input_tokens":5,"output_tokens":9,"cache_read_input_tokens":4,"cache_creation_inp`)
+	if u := scrapeAnthropicUsage(ant); u.output != 9 || u.cacheRead != 4 || u.input != 5 {
+		t.Errorf("anthropic: %+v", u)
+	}
+}
+
+// A cut chat usage object keeps its finished nested cache counter, so cached tokens are not billed as uncached.
+func TestCutChatUsageKeepsCachedDetails(t *testing.T) {
+	body := []byte(`data: {"usage":{"prompt_tokens":120,"prompt_tokens_details":{"cached_tokens":100},"completion_tokens":`)
+	if u := scrapeChatUsage(body); u.input != 20 || u.cacheRead != 100 {
+		t.Fatalf("got %+v, want input 20 and cacheRead 100", u)
+	}
+}

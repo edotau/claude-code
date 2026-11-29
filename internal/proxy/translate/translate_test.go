@@ -655,8 +655,7 @@ func BenchmarkStream(b *testing.B) {
 	b.Logf("output sha256: %s (%d bytes)", hex.EncodeToString(sum[:]), golden.Len())
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if err := StreamChat(io.Discard, nil, bytes.NewReader(raw), "bench-model"); err != nil {
 			b.Fatal(err)
 		}
@@ -788,5 +787,43 @@ func BenchmarkCountTokens(b *testing.B) {
 		if _, err := CountTokens(benchMessagesBody); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestAnswerSSECitationsAndStopSequence(t *testing.T) {
+	a := &Answer{Model: "m", Stop: "stop_sequence", StopSequence: "END", Content: []map[string]any{
+		{"type": "text", "text": "hi", "citations": []any{map[string]any{"type": "web_search_result_location", "url": "https://e.com"}}}}}
+	var buf bytes.Buffer
+	if err := a.WriteSSE(&buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	d, c := strings.Index(out, `"text_delta"`), strings.Index(out, `{"citation":{"type":"web_search_result_location"`)
+	if d < 0 || c < d || !strings.Contains(out, `"type":"citations_delta"`) || !strings.Contains(out, `"stop_sequence":"END"`) {
+		t.Errorf("stream lacks citations_delta after text_delta or stop_sequence: %s", out)
+	}
+}
+
+func TestAnswerSSEThinkingStreamsDeltas(t *testing.T) {
+	a := &Answer{Model: "m", Stop: "end_turn", Content: []map[string]any{
+		{"type": "thinking", "thinking": "hmm", "signature": "sig"}, {"type": "redacted_thinking", "data": "x"}}}
+	var buf bytes.Buffer
+	if err := a.WriteSSE(&buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	// encoding/json sorts map keys, so each object reads in key order
+	s := strings.Index(out, `{"thinking":"","type":"thinking"}`)
+	d := strings.Index(out, `{"thinking":"hmm","type":"thinking_delta"}`)
+	g := strings.Index(out, `{"signature":"sig","type":"signature_delta"}`)
+	if s < 0 || d < s || g < d || !strings.Contains(out, `"content_block":{"data":"x","type":"redacted_thinking"}`) {
+		t.Errorf("thinking not streamed as start, thinking_delta, signature_delta: %s", out)
+	}
+}
+
+func TestAppendRoundPrefixesErrorResults(t *testing.T) {
+	out, err := AppendRound([]byte(`{"messages":[]}`), &Reply{}, []ToolResult{{ID: "u1", Text: "boom", IsError: true}, {ID: "u2", Text: "ok"}})
+	if err != nil || !strings.Contains(string(out), `"error: boom"`) || !strings.Contains(string(out), `"ok"`) {
+		t.Errorf("error result not prefixed: %s %v", out, err)
 	}
 }

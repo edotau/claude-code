@@ -378,6 +378,7 @@ func (r *Router) admit(req *http.Request) *http.Request {
 		}
 		r.touch(req.Context(), scope...)
 		ctx := context.WithValue(req.Context(), scopeKey{}, scope)
+		ctx = context.WithValue(ctx, fenceKey{}, sessionFence{open: c.Open, names: c.Fence})
 		// a fenced token never fails over: the sibling profiles of its provider lie outside the fence
 		if c.Failover != "" && !c.Fenced() {
 			ctx = context.WithValue(ctx, failoverProviderKey{}, c.Failover)

@@ -41,6 +41,8 @@ type inTool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 
 	MaxUses        int      `json:"max_uses"`
+	Model          string   `json:"model"`
+	MaxTokens      int      `json:"max_tokens"`
 	AllowedDomains []string `json:"allowed_domains"`
 	BlockedDomains []string `json:"blocked_domains"`
 }
@@ -439,7 +441,33 @@ func appendUser(msgs []chatMessage, blocks []block) ([]chatMessage, error) {
 	return msgs, nil
 }
 
+// advisorAsText re-expresses advisor server blocks as assistant text: a chat call needs a tool message to answer it.
+func advisorAsText(blocks []block) []block {
+	out := make([]block, 0, len(blocks))
+	for _, b := range blocks {
+		switch {
+		case b.Type == "server_tool_use" && b.Name == AdvisorName:
+		case b.Type == "advisor_tool_result":
+			var c struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(b.Content, &c)
+			switch c.Type {
+			case "advisor_result":
+				out = append(out, block{Type: "text", Text: "Advisor:\n" + c.Text})
+			case "advisor_redacted_result":
+				out = append(out, block{Type: "text", Text: "Advisor: (earlier advice, not readable here)"})
+			}
+		default:
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 func appendAssistant(msgs []chatMessage, blocks []block, wireModel string) []chatMessage {
+	blocks = advisorAsText(blocks)
 	var calls []chatToolCall
 	var results []chatMessage
 	var buf bytes.Buffer

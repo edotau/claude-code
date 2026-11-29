@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,25 +52,40 @@ func (r *Router) tryWebSearch(w *statusWriter, in *http.Request, chat []byte, ws
 	if err != nil {
 		return false, err
 	}
-	return r.searchLoop(w, in, chat, searchJob{chatWire{r, t, last}, ws, t, clientModel, stream})
+	return r.searchLoop(w, in, chat, searchJob{wire: chatWire{r, t, last}, ws: ws, t: t, clientModel: clientModel, stream: stream})
 }
 
-// searchJob is what a search loop answers for: the tool's limits, the target and the client's model and stream flag.
+// searchJob is what a loop answers for: the bridged tools' limits (either may be nil), the target, model and stream.
 type searchJob struct {
 	wire        searchWire
 	ws          *translate.WebSearch
+	adv         *translate.Advisor
 	t           providers.Target
 	clientModel string
 	stream      bool
 }
 
+// loopRounds bounds a loop: one round per allowed call, one recovery round per enabled tool, one to answer.
+func loopRounds(job searchJob) int {
+	n := searchLimit(job.ws) + advisorLimit(job.adv) + 1
+	for _, on := range []bool{job.ws != nil, job.adv != nil} {
+		if on {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *Router) searchLoop(w *statusWriter, in *http.Request, body []byte, job searchJob) (bool, error) {
-	ws, t, stream, wire := job.ws, job.t, job.stream, job.wire
-	limit := searchLimit(ws)
+	t, stream, wire := job.t, job.stream, job.wire
+	rounds := loopRounds(job)
 	ans := &translate.Answer{Model: reportedModel(job.clientModel, t)}
-	for round := 0; round <= limit+2 && ans.Stop == ""; round++ {
-		reply, done, err := wire.round(w, in, body)
-		if done || err != nil {
+	for round := 0; round < rounds && ans.Stop == ""; round++ {
+		if round > 0 && r.capStop(in, t, ans) {
+			break
+		}
+		reply, done, err := wire.round(w, spentRequest(in, ans), body)
+		if done, err = r.failSpent(w, t, ans, done, err); done || err != nil {
 			return done, err
 		}
 		if body, err = r.searchStep(in, job, ans, reply, body); err != nil {
@@ -84,6 +101,58 @@ func (r *Router) searchLoop(w *statusWriter, in *http.Request, body []byte, job 
 	return true, nil
 }
 
+// spentKey marks a request context whose answer already holds paid bridged calls.
+type spentKey struct{}
+
+// spentRequest is in marked spent once ans holds paid calls, so a terminal upstream error is relayed as no-retry.
+func spentRequest(in *http.Request, ans *translate.Answer) *http.Request {
+	if ans.Searches+ans.Advices == 0 {
+		return in
+	}
+	return in.WithContext(context.WithValue(in.Context(), spentKey{}, true))
+}
+
+// noRetryIfSpent sets X-Should-Retry: false on h for a spent request, so the client does not buy the calls again.
+func noRetryIfSpent(in *http.Request, h http.Header) {
+	if in != nil && in.Context().Value(spentKey{}) != nil {
+		h.Set("X-Should-Retry", "false")
+	}
+}
+
+// failSpent turns an upstream failure after paid bridged calls into a client error, which a sibling row would repeat.
+func (r *Router) failSpent(w *statusWriter, t providers.Target, ans *translate.Answer, done bool, err error) (bool, error) {
+	if err == nil || ans.Searches+ans.Advices == 0 {
+		return done, err
+	}
+	status := http.StatusBadGateway
+	var fe *fallbackError
+	if errors.As(err, &fe) && fe.status >= 400 {
+		status = fe.status
+	}
+	fmt.Fprintf(r.log, "proxy: %s bridged loop failed after paid calls: %v\n", t.Provider.Name, err)
+	w.Header().Set("X-Should-Retry", "false")
+	writeError(w, status, "upstream failed after the proxy ran web_search or advisor calls; not retried to avoid repeating them")
+	return true, nil
+}
+
+// capStop announces a reached spend cap on ans before a follow-up round, which is another metered call.
+func (r *Router) capStop(in *http.Request, t providers.Target, ans *translate.Answer) bool {
+	msg, hit := r.capHit(in, t.Provider)
+	if hit {
+		ans.AddText("The proxy stopped before the next upstream round: " + strings.TrimPrefix(msg, "proxy: "))
+	}
+	return hit
+}
+
+// capHit is spendCapHit's text for a metered provider whose spend cap is reached; a registry error fails open.
+func (r *Router) capHit(in *http.Request, p *providers.Provider) (string, bool) {
+	reg, err := r.registry()
+	if err != nil || !metered(p) {
+		return "", false
+	}
+	return r.spendCapHit(in, reg.Routing.SpendCap)
+}
+
 // searchOverChat reports a Databricks request whose web_search server tool its Anthropic route rejects.
 func searchOverChat(p *providers.Provider, body []byte) bool {
 	_, chat := p.Route(providers.ProtocolOpenAI)
@@ -92,11 +161,25 @@ func searchOverChat(p *providers.Provider, body []byte) bool {
 
 // anthropicWire runs the search loop on a Databricks Anthropic route, which rejects the server tool.
 type anthropicWire struct {
-	r     *Router
-	t     providers.Target
-	route string
-	last  bool
-	reply json.RawMessage // the last reply's content blocks, replayed as the assistant turn
+	r       *Router
+	t       providers.Target
+	route   string
+	last    bool
+	reply   json.RawMessage // the last reply's content blocks, replayed as the assistant turn
+	stop    string          // the last reply's stop_reason
+	stopSeq string          // the last reply's stop_sequence
+}
+
+// nativeWire is a wire whose last reply can be relayed as it came, with its own blocks and stop_reason.
+type nativeWire interface {
+	native() (blocks []map[string]any, stop, stopSeq string, err error)
+}
+
+func (a *anthropicWire) native() ([]map[string]any, string, string, error) {
+	dec := json.NewDecoder(bytes.NewReader(a.reply))
+	dec.UseNumber() // keeps integer ids exact
+	var blocks []map[string]any
+	return blocks, cmp.Or(a.stop, "end_turn"), a.stopSeq, dec.Decode(&blocks)
 }
 
 func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*translate.Reply, bool, error) {
@@ -108,8 +191,9 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 		h.Set("Content-Type", "application/json")
 		h.Set("Accept", "application/json")
 	}
-	resp, err := a.r.sendWithAuth(in, p, func(credential string) (*http.Response, error) {
-		return a.r.sendRequestBody(in, http.MethodPost, p, url, proxyBody{raw: body, model: a.t.Model}, headers, credential)
+	hopIn := withFastHeader(in, !a.last, a.t.Model)
+	resp, err := a.r.sendWithAuth(hopIn, p, func(credential string) (*http.Response, error) {
+		return a.r.sendRequestBody(hopIn, http.MethodPost, p, url, proxyBody{raw: body, model: a.t.Model}, headers, credential)
 	})
 	if err != nil {
 		return nil, false, err
@@ -118,25 +202,32 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 		return nil, false, &fallbackError{error: errors.New(resp.Status), status: resp.StatusCode, hard: hard}
 	}
 	if resp.StatusCode != http.StatusOK {
+		noRetryIfSpent(in, resp.Header)
 		relay(w, resp)
 		return nil, true, nil
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if metered(p) { // before the read error: a truncated 200 was still billed for the usage it carried
+		logLedgerUsage(in, p, a.t.Model, scrapeAnthropicUsage(b))
+	}
 	if err != nil {
 		return nil, false, err
 	}
 	if len(b) > maxBody {
 		return nil, false, fmt.Errorf("upstream reply exceeds %d bytes", maxBody)
 	}
-	if metered(p) {
-		logLedgerUsage(in, p, a.t.Model, scrapeAnthropicUsage(b))
-	}
 	chat, content, err := anthropicAsChat(b)
 	if err != nil {
 		return nil, false, err
 	}
 	a.reply = content
+	var head struct {
+		Stop    string `json:"stop_reason"`
+		StopSeq string `json:"stop_sequence"`
+	}
+	_ = json.Unmarshal(b, &head)
+	a.stop, a.stopSeq = head.Stop, head.StopSeq
 	reply, err := translate.ParseReply(chat)
 	return reply, false, err
 }
@@ -144,22 +235,117 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 func (a *anthropicWire) next(body []byte, _ *translate.Reply, results []translate.ToolResult) ([]byte, error) {
 	var blocks []map[string]any
 	for _, res := range results {
-		blocks = append(blocks, map[string]any{"type": "tool_result", "tool_use_id": res.ID, "content": res.Text})
+		block := map[string]any{"type": "tool_result", "tool_use_id": res.ID, "content": res.Text}
+		if res.IsError {
+			block["is_error"] = true
+		}
+		blocks = append(blocks, block)
 	}
 	user, err := json.Marshal(blocks)
 	if err != nil {
 		return nil, err
 	}
+	if body, err = autoToolChoice(body); err != nil {
+		return nil, err
+	}
 	return appendMessages(body, []map[string]any{{"role": "assistant", "content": a.reply}, {"role": "user", "content": json.RawMessage(user)}})
 }
 
-// anthropicSearchJob is the loop for a Databricks request with web_search and no chat route to divert it to.
+// autoToolChoice makes a tool_choice that forces any tool or a bridged one "auto", so a follow-up round can answer.
+func autoToolChoice(body []byte) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return nil, err
+	}
+	var tc struct {
+		Type       string `json:"type"`
+		Name       string `json:"name"`
+		NoParallel bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(top["tool_choice"], &tc) != nil {
+		return body, nil
+	}
+	if forced := tc.Type == "any" || tc.Type == "tool" && (tc.Name == "advisor" || tc.Name == "web_search"); !forced {
+		return body, nil
+	}
+	top["tool_choice"] = json.RawMessage(`{"type":"auto"}`)
+	if tc.NoParallel { // the caller's parallel opt-out outlives the forced choice
+		top["tool_choice"] = json.RawMessage(`{"type":"auto","disable_parallel_tool_use":true}`)
+	}
+	return json.Marshal(top)
+}
+
+// anthropicSearchJob is the loop for a Databricks request with web_search or advisor and no chat route to divert it to.
 func (r *Router) anthropicSearchJob(t providers.Target, body []byte, route, clientModel string, last bool) (searchJob, bool) {
-	if route == "" || t.Provider.Preset != providers.PresetDatabricks || searchOverChat(t.Provider, body) {
+	if route == "" || t.Provider.Preset != providers.PresetDatabricks {
 		return searchJob{}, false
 	}
-	ws := translate.WebSearchOf(body)
-	return searchJob{wire: &anthropicWire{r: r, t: t, route: route, last: last}, ws: ws, t: t, clientModel: clientModel}, ws != nil
+	ws, adv := translate.WebSearchOf(body), advisorBridged(body)
+	if adv == nil && searchOverChat(t.Provider, body) { // search alone keeps the chat diversion; with advice it stays here
+		return searchJob{}, false
+	}
+	wire := &anthropicWire{r: r, t: t, route: route, last: last}
+	return searchJob{wire: wire, ws: ws, adv: adv, t: t, clientModel: clientModel}, ws != nil || adv != nil
+}
+
+// flattenAdvisorHistory rewrites earlier proxy-made advisor blocks as text on a Databricks row, which 400s on them.
+func flattenAdvisorHistory(t providers.Target, body proxyBody) proxyBody {
+	if t.Provider.Preset != providers.PresetDatabricks || !bytes.Contains(body.raw, []byte("advisor_tool_result")) &&
+		!bytes.Contains(body.raw, []byte(`\u`)) { // a \u escape can spell the type, as in WebSearchOf
+		return body
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body.raw, &top) != nil || top["messages"] == nil || !hasAdvisorResult(top["messages"]) {
+		return body
+	}
+	msgs, err := flattenSearchHistory(top["messages"])
+	if err != nil {
+		return body
+	}
+	top["messages"] = msgs
+	raw, err := json.Marshal(top)
+	if err != nil {
+		return body
+	}
+	return decodeProxyBody(raw)
+}
+
+// hasAdvisorResult decodes the history, so an escaped type counts and an unrelated \u escape does not.
+func hasAdvisorResult(msgs json.RawMessage) bool {
+	var list []struct {
+		Content []struct {
+			Type string `json:"type"`
+		} `json:"content"`
+	}
+	_ = json.Unmarshal(msgs, &list) // a string content leaves Content empty, which has no advisor block
+	for _, m := range list {
+		for _, b := range m.Content {
+			if b.Type == "advisor_tool_result" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// advisorBridged is the request's advisor server tool, or nil when a same-named client tool makes calls ambiguous.
+func advisorBridged(body []byte) *translate.Advisor {
+	adv := translate.AdvisorOf(body)
+	if adv == nil {
+		return nil
+	}
+	var in struct {
+		Tools []struct{ Name, Type string } `json:"tools"`
+	}
+	if json.Unmarshal(body, &in) != nil {
+		return nil
+	}
+	for _, t := range in.Tools {
+		if t.Name == translate.AdvisorName && !strings.HasPrefix(t.Type, "advisor_") {
+			return nil
+		}
+	}
+	return adv
 }
 
 // tryAnthropicSearch answers web_search on a Databricks Anthropic route: the server tool becomes a client tool.
@@ -185,14 +371,13 @@ func anthropicSearchBody(body []byte, model string) (out []byte, stream bool, er
 	if err := json.Unmarshal(top["tools"], &tools); err != nil {
 		return nil, false, err
 	}
+	bridgeAdvisor := advisorBridged(body) != nil
 	for i, t := range tools {
 		var name, typ string
 		_ = json.Unmarshal(t["name"], &name)
 		_ = json.Unmarshal(t["type"], &typ)
-		if name == "web_search" && strings.HasPrefix(typ, "web_search") {
-			description, _ := json.Marshal(assets.ProxySearchDescription())
-			tools[i] = map[string]json.RawMessage{"name": json.RawMessage(`"web_search"`),
-				"description": description, "input_schema": json.RawMessage(assets.ProxySearchSchema())}
+		if c := bridgedClientTool(name, typ, bridgeAdvisor); c != nil {
+			tools[i] = c
 		}
 	}
 	top["tools"], _ = json.Marshal(tools)
@@ -203,33 +388,121 @@ func anthropicSearchBody(body []byte, model string) (out []byte, stream bool, er
 	return out, stream, err
 }
 
-// flattenSearchHistory turns earlier turns' server search blocks into plain text, which the route accepts.
+// advisorToolDescription tells the executor how to use the client tool that replaces the advisor server tool.
+const advisorToolDescription = "Call with no input to get strategic advice from a stronger reviewer that sees the " +
+	"whole conversation; use it before substantive work and before declaring the task done."
+
+// bridgedClientTool is the client tool that replaces a web_search or advisor server tool, or nil for any other tool.
+func bridgedClientTool(name, typ string, advisor bool) map[string]json.RawMessage {
+	switch {
+	case name == "web_search" && strings.HasPrefix(typ, "web_search"):
+		description, _ := json.Marshal(assets.ProxySearchDescription())
+		return map[string]json.RawMessage{"name": json.RawMessage(`"web_search"`),
+			"description": description, "input_schema": json.RawMessage(assets.ProxySearchSchema())}
+	case advisor && name == translate.AdvisorName && strings.HasPrefix(typ, "advisor_"):
+		description, _ := json.Marshal(advisorToolDescription)
+		return map[string]json.RawMessage{"name": json.RawMessage(`"advisor"`), "description": description,
+			"input_schema": json.RawMessage(`{"type":"object","properties":{}}`)}
+	}
+	return nil
+}
+
+// advisorHistoryBlock is an earlier advisor result as a text block; nil drops an error result.
+func advisorHistoryBlock(content any) map[string]any {
+	c, _ := content.(map[string]any)
+	switch c["type"] {
+	case "advisor_result":
+		text, _ := c["text"].(string)
+		return map[string]any{"type": "text", "text": "Advisor:\n" + text}
+	case "advisor_redacted_result":
+		return map[string]any{"type": "text", "text": "Advisor: (earlier advice, not readable here)"}
+	}
+	return nil
+}
+
+// emptiedPlaceholder keeps a message that held only bridged blocks, where dropping it would join two same-role turns.
+const emptiedPlaceholder = `[{"type":"text","text":"(earlier server tool output omitted)"}]`
+
+// flattenSearchHistory turns earlier turns' server search and advisor blocks into plain text, which the route accepts.
 func flattenSearchHistory(raw json.RawMessage) (json.RawMessage, error) {
 	var msgs []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &msgs); err != nil {
 		return nil, err
 	}
-	for _, m := range msgs {
-		var blocks []map[string]any
-		if json.Unmarshal(m["content"], &blocks) != nil {
-			continue
+	out := make([]map[string]json.RawMessage, 0, len(msgs))
+	for i, m := range msgs {
+		content, empty := flattenContent(m["content"])
+		if content != nil {
+			m["content"] = content
 		}
-		kept := blocks[:0]
-		for _, b := range blocks {
-			switch b["type"] {
-			case "server_tool_use":
+		if empty {
+			if len(out) > 0 && i+1 < len(msgs) && messageRole(out[len(out)-1]) != messageRole(msgs[i+1]) {
 				continue
-			case "web_search_tool_result":
-				b = map[string]any{"type": "text", "text": "Web search results:\n" + searchBlockText(b["content"])}
 			}
-			kept = append(kept, b)
+			m["content"] = json.RawMessage(emptiedPlaceholder)
 		}
-		m["content"], _ = json.Marshal(kept)
+		out = append(out, m)
 	}
-	return json.Marshal(msgs)
+	return json.Marshal(out)
+}
+
+func messageRole(m map[string]json.RawMessage) string {
+	var role string
+	_ = json.Unmarshal(m["role"], &role)
+	return role
+}
+
+// flattenContent rewrites a message's block list, leaving untouched blocks byte for byte; empty means none are left.
+func flattenContent(content json.RawMessage) (out json.RawMessage, empty bool) {
+	var blocks []json.RawMessage
+	if json.Unmarshal(content, &blocks) != nil {
+		return content, false
+	}
+	kept := make([]json.RawMessage, 0, len(blocks))
+	for _, b := range blocks {
+		if nb := flattenBlock(b); nb != nil {
+			kept = append(kept, nb)
+		}
+	}
+	out, _ = json.Marshal(kept)
+	return out, len(kept) == 0
+}
+
+// flattenBlock is a block as plain text where it is a bridged tool's result, nil where it is dropped, else unchanged.
+func flattenBlock(raw json.RawMessage) json.RawMessage {
+	var b struct {
+		Type    string `json:"type"`
+		Name    string `json:"name"`
+		Content any    `json:"content"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return raw
+	}
+	var text map[string]any
+	switch b.Type {
+	case "server_tool_use":
+		if b.Name == "web_search" || b.Name == translate.AdvisorName {
+			return nil
+		}
+		return raw
+	case "web_search_tool_result":
+		text = map[string]any{"type": "text", "text": "Web search results:\n" + searchBlockText(b.Content)}
+	case "advisor_tool_result":
+		if text = advisorHistoryBlock(b.Content); text == nil {
+			return nil
+		}
+	default:
+		return raw
+	}
+	out, _ := json.Marshal(text)
+	return out
 }
 
 func searchBlockText(content any) string {
+	if e, _ := content.(map[string]any); e != nil && e["type"] == "web_search_tool_result_error" {
+		code, _ := e["error_code"].(string)
+		return "Web search failed: " + code
+	}
 	list, _ := content.([]any)
 	var hits []translate.SearchHit
 	for _, e := range list {
@@ -248,12 +521,16 @@ func appendMessages(body []byte, turns []map[string]any) ([]byte, error) {
 	if err := json.Unmarshal(body, &top); err != nil {
 		return nil, err
 	}
-	var msgs []any
+	var msgs []json.RawMessage
 	if err := json.Unmarshal(top["messages"], &msgs); err != nil {
 		return nil, err
 	}
 	for _, t := range turns {
-		msgs = append(msgs, t)
+		raw, err := json.Marshal(t)
+		if err != nil {
+			return nil, err
+		}
+		msgs = append(msgs, raw)
 	}
 	top["messages"], _ = json.Marshal(msgs)
 	return json.Marshal(top)
@@ -308,41 +585,116 @@ func anthropicAsChat(body []byte) (chat []byte, content json.RawMessage, err err
 	return chat, raw.Blocks, err
 }
 
-// searchLimit is the request's max_uses, held to searchRoundCap.
+// searchLimit is the request's max_uses, held to searchRoundCap; 0 when the request has no web_search.
 func searchLimit(ws *translate.WebSearch) int {
+	if ws == nil {
+		return 0
+	}
 	if ws.MaxUses <= 0 || ws.MaxUses > searchRoundCap {
 		return searchRoundCap
 	}
 	return ws.MaxUses
 }
 
-// searchStep records one upstream reply on ans; when the model asked only for searches it returns the next chat body.
+// searchStep records one reply on ans; after bridged-only calls it returns the next body, else it ends the answer.
 func (r *Router) searchStep(in *http.Request, job searchJob, ans *translate.Answer,
 	reply *translate.Reply, chat []byte) ([]byte, error) {
-	ws, wire := job.ws, job.wire
-	limit := searchLimit(ws)
 	ans.AddUsage(reply.Usage)
-	ans.AddText(reply.Text)
-	searches, others := splitSearches(reply.Calls)
-	results := r.runSearches(in, ws, limit, ans, searches)
-	if len(searches) > 0 && len(others) == 0 {
-		return wire.next(chat, reply, results)
+	searches, advice, others := splitSearches(job, reply.Calls)
+	native, stop, seq, nativeOK := nativeReply(job.wire)
+	if nativeOK && len(searches)+len(advice) == 0 { // nothing bridged: the client gets the upstream blocks as sent
+		ans.Content, ans.Stop, ans.StopSequence = thinkingFirst(ans.Content, native), stop, seq
+		return chat, nil
+	}
+	mixed := len(others) > 0
+	leadText(ans, reply, native, nativeOK, mixed)
+	start := len(ans.Content)
+	results := r.runSearches(in, job.ws, searchLimit(job.ws), ans, searches)
+	results = append(results, r.runAdvice(in, job, ans, chat, reply, advice, results)...)
+	if !mixed && len(searches)+len(advice) > 0 {
+		return job.wire.next(chat, reply, results)
+	}
+	if nativeOK {
+		bridged := append([]map[string]any(nil), ans.Content[start:]...) // out below reuses this backing array
+		ans.Content = spliceNative(ans.Content[:start], bridged, native, append(searches, advice...))
+		ans.Stop, ans.StopSequence = stop, seq
+		return chat, nil
 	}
 	ans.AddCalls(others)
 	ans.End(reply.Finish)
 	return chat, nil
 }
 
-// splitSearches separates the web_search calls the gateway answers from the client's own tool calls.
-func splitSearches(calls []translate.Call) (searches, others []translate.Call) {
-	for _, c := range calls {
-		if c.Name == "web_search" {
-			searches = append(searches, c)
+// nativeReply is the wire's last reply as sent upstream; ok is false when the wire has none or it does not decode.
+func nativeReply(wire any) (native []map[string]any, stop, seq string, ok bool) {
+	nw, isNative := wire.(nativeWire)
+	if !isNative {
+		return nil, "", "", false
+	}
+	native, stop, seq, err := nw.native()
+	return native, stop, seq, err == nil
+}
+
+// leadText records the reply text ahead of the bridged answers: plain text, or a bridge-only round's native blocks.
+func leadText(ans *translate.Answer, reply *translate.Reply, native []map[string]any, nativeOK, mixed bool) {
+	switch {
+	case !nativeOK:
+		ans.AddText(reply.Text)
+	case !mixed: // a bridge-only round keeps its native text blocks, citations included
+		for _, b := range native {
+			if b["type"] == "text" {
+				ans.Content = append(ans.Content, b)
+			}
+		}
+	}
+}
+
+// thinkingFirst puts the reply's thinking blocks ahead of the earlier blocks, then the rest of the reply.
+func thinkingFirst(earlier, native []map[string]any) []map[string]any {
+	var think, rest []map[string]any
+	for _, b := range native {
+		if t := b["type"]; t == "thinking" || t == "redacted_thinking" {
+			think = append(think, b)
 		} else {
+			rest = append(rest, b)
+		}
+	}
+	out := append(think, earlier...)
+	return append(out, rest...)
+}
+
+// spliceNative is the upstream's blocks with each bridged tool_use replaced by its answer pair, thinking first.
+func spliceNative(out, bridged, native []map[string]any, calls []translate.Call) []map[string]any {
+	pairs := map[string][]map[string]any{}
+	for i, c := range calls {
+		if 2*i+2 <= len(bridged) {
+			pairs[c.ID] = bridged[2*i : 2*i+2]
+		}
+	}
+	var rest []map[string]any
+	for _, b := range native {
+		if id, _ := b["id"].(string); b["type"] == "tool_use" && pairs[id] != nil {
+			rest = append(rest, pairs[id]...)
+			continue
+		}
+		rest = append(rest, b)
+	}
+	return thinkingFirst(out, rest)
+}
+
+// splitSearches separates the web_search and advisor calls the gateway answers from the client's own tool calls.
+func splitSearches(job searchJob, calls []translate.Call) (searches, advice, others []translate.Call) {
+	for _, c := range calls {
+		switch {
+		case c.Name == "web_search" && job.ws != nil:
+			searches = append(searches, c)
+		case c.Name == translate.AdvisorName && job.adv != nil:
+			advice = append(advice, c)
+		default:
 			others = append(others, c)
 		}
 	}
-	return searches, others
+	return searches, advice, others
 }
 
 // runSearches searches for each call, records the blocks on ans, and returns the tool results for the model.
@@ -353,6 +705,7 @@ func (r *Router) runSearches(in *http.Request, ws *translate.WebSearch, limit in
 		q := strings.TrimSpace(c.SearchQuery())
 		var hits []translate.SearchHit
 		code, text := "", ""
+		sentFailed := false
 		switch {
 		case q == "":
 			code, text = translate.SearchBadInput, "web_search needs a non-empty query"
@@ -363,6 +716,7 @@ func (r *Router) runSearches(in *http.Request, ws *translate.WebSearch, limit in
 			if err != nil {
 				fmt.Fprintf(r.log, "proxy: web_search: %v\n", err)
 				code, text = translate.SearchUnavailable, "web search is unavailable right now"
+				sentFailed = !websearch.NotSent(err)
 				break
 			}
 			for _, h := range found {
@@ -371,7 +725,10 @@ func (r *Router) runSearches(in *http.Request, ws *translate.WebSearch, limit in
 			text = hitsText(hits)
 		}
 		ans.AddSearch(q, hits, code)
-		out = append(out, translate.ToolResult{ID: c.ID, Text: text})
+		if sentFailed { // the request reached the search provider, so it counts as spent
+			ans.Searches++
+		}
+		out = append(out, translate.ToolResult{ID: c.ID, Text: text, IsError: code != ""})
 	}
 	return out
 }
@@ -408,6 +765,7 @@ func (r *Router) chatRound(w *statusWriter, in *http.Request, t providers.Target
 		return nil, false, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		noRetryIfSpent(in, w.Header())
 		writeJSON(w, resp.StatusCode, translate.FromChatError(resp.StatusCode, b))
 		return nil, true, nil
 	}

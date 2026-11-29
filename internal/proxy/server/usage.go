@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,12 +36,17 @@ type ledgerUsage struct{ input, output, cacheRead, cacheWrite, cacheWrite1h int 
 
 // usageObjects returns every complete JSON object value of key in body, in order; a cut or malformed one is skipped.
 func usageObjects(body []byte, key string) [][]byte {
+	out, _ := scanUsage(body, key)
+	return out
+}
+
+// scanUsage is usageObjects plus the cut-off object that ends the body, nil when the last one is complete.
+func scanUsage(body []byte, key string) (out [][]byte, cut []byte) {
 	needle := []byte(`"` + key + `"`)
-	var out [][]byte
 	for off := 0; ; {
 		i := bytes.Index(body[off:], needle)
 		if i < 0 {
-			return out
+			return out, cut
 		}
 		j := skipSpace(body, off+i+len(needle))
 		if off = j; j >= len(body) || body[j] != ':' {
@@ -49,7 +56,9 @@ func usageObjects(body []byte, key string) [][]byte {
 			continue
 		}
 		if end := objectEnd(body[j:min(len(body), j+usageObjectCap)]); end > 0 {
-			out, off = append(out, body[j:j+end]), j+end
+			out, off, cut = append(out, body[j:j+end]), j+end, nil
+		} else if j+usageObjectCap >= len(body) {
+			cut = body[j:]
 		}
 	}
 }
@@ -93,23 +102,46 @@ func scrapeChatUsage(body []byte) ledgerUsage {
 
 // scrapeLastUsage parses the last usage object using the dialect's field names; input excludes cache reads and writes.
 func scrapeLastUsage(body []byte, inKey, outKey, detailsKey string) ledgerUsage {
-	matches := usageObjects(body, "usage")
-	if len(matches) == 0 {
-		return ledgerUsage{}
-	}
+	matches, cut := scanUsage(body, "usage")
 	var raw map[string]json.RawMessage
-	if json.Unmarshal(matches[len(matches)-1], &raw) != nil {
+	if len(matches) > 0 && json.Unmarshal(matches[len(matches)-1], &raw) != nil {
 		return ledgerUsage{}
 	}
+	if raw == nil && cut == nil {
+		return ledgerUsage{}
+	}
+	if raw == nil {
+		raw = map[string]json.RawMessage{}
+	}
+	done := completeCounts(cut)
+	maps.Copy(raw, done) // a cut object overrides only the counters it finished
 	var details struct {
 		Cached int `json:"cached_tokens"`
 		Write  int `json:"cache_write_tokens"`
 	}
 	_ = json.Unmarshal(raw[detailsKey], &details)
+	// completeCounts flattens the nested details object, so its finished cache counters come back by name
+	if c, ok := done["cached_tokens"]; ok {
+		details.Cached = count(c)
+	}
+	if c, ok := done["cache_write_tokens"]; ok {
+		details.Write = count(c)
+	}
 	// An absent or null count is 0: an embeddings usage has no completion_tokens, and the prompt count still counts.
 	input, cacheRead := translate.SplitCached(count(raw[inKey]), details.Cached)
 	input, cacheWrite := translate.SplitCached(input, details.Write)
 	return ledgerUsage{input: input, output: count(raw[outKey]), cacheRead: cacheRead, cacheWrite: cacheWrite}
+}
+
+var countField = regexp.MustCompile(`"(\w+)"\s*:\s*(\d+)\s*[,}]`)
+
+// completeCounts reads a cut-off object's numeric fields that end in a delimiter; a half-written number is skipped.
+func completeCounts(cut []byte) map[string]json.RawMessage {
+	raw := map[string]json.RawMessage{}
+	for _, m := range countField.FindAllSubmatch(cut, -1) {
+		raw[string(m[1])] = m[2]
+	}
+	return raw
 }
 
 // geminiUsage is one usageMetadata object; promptTokenCount includes cachedContentTokenCount.
@@ -147,7 +179,8 @@ func count(raw json.RawMessage) int {
 // scrapeAnthropicUsage takes each field's max across usage objects: stream usage is cumulative, a sum double-counts.
 func scrapeAnthropicUsage(body []byte) ledgerUsage {
 	var u ledgerUsage
-	for _, m := range usageObjects(body, "usage") {
+	objs, cut := scanUsage(body, "usage")
+	for _, m := range objs {
 		var raw struct {
 			Input      int `json:"input_tokens"`
 			Output     int `json:"output_tokens"`
@@ -165,6 +198,12 @@ func scrapeAnthropicUsage(body []byte) ledgerUsage {
 			u.cacheWrite1h = max(u.cacheWrite1h, raw.Creation.OneHour)
 		}
 	}
+	c := completeCounts(cut) // a cut object adds only the counters it finished
+	u.input = max(u.input, count(c["input_tokens"]))
+	u.output = max(u.output, count(c["output_tokens"]))
+	u.cacheRead = max(u.cacheRead, count(c["cache_read_input_tokens"]))
+	u.cacheWrite = max(u.cacheWrite, count(c["cache_creation_input_tokens"]))
+	u.cacheWrite1h = max(u.cacheWrite1h, count(c["ephemeral_1h_input_tokens"]))
 	return u
 }
 

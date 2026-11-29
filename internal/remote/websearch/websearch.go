@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,6 +44,17 @@ const keyName = "TAVILY_API_KEY"
 
 // mintHint points at where a fresh key comes from.
 const mintHint = "mint one at app.tavily.com → API keys"
+
+// notSent marks a failure before any request reached Tavily (no usable key); the search was not billed.
+type notSent struct{ error }
+
+func (e notSent) Unwrap() error { return e.error }
+
+// NotSent reports whether err failed before the request left, so nothing was spent at the search provider.
+func NotSent(err error) bool {
+	var n notSent
+	return errors.As(err, &n)
+}
 
 // ResolveKey returns the Tavily API key (vault, then env); an unreadable vault is its own error, never "unset".
 func ResolveKey() (string, error) {
@@ -169,7 +182,7 @@ func Search(ctx context.Context, query string, maxResults int, allowed, blocked 
 func fetchResults(ctx context.Context, query string, maxResults int, allowed, blocked []string) (string, []tavilyResult, error) {
 	apiKey, err := ResolveKey()
 	if err != nil {
-		return "", nil, err
+		return "", nil, notSent{err}
 	}
 	req := map[string]any{"api_key": apiKey, "query": query, "max_results": maxResults, "search_depth": "basic"}
 	if len(allowed) > 0 {
@@ -201,11 +214,15 @@ func postTavily(ctx context.Context, timeout time.Duration, endpoint, what, apiK
 	if apiKey != "" {
 		hdr.Set("Authorization", "Bearer "+apiKey)
 	}
+	var wrote atomic.Bool // WroteRequest fires once the request is on the wire, so a failure before it spent nothing
+	reqCtx = httptrace.WithClientTrace(reqCtx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) }})
 	status, raw, _, err := httpx.Do(reqCtx, httpx.Call{Client: http.DefaultClient, Method: http.MethodPost, URL: endpoint,
 		Header: hdr, Body: body, Limit: limit})
 	switch {
+	case status == 0 && !wrote.Load():
+		return nil, notSent{fmt.Errorf("could not reach Tavily (%w)", err)}
 	case status == 0:
-		return nil, fmt.Errorf("could not reach Tavily (%v)", err)
+		return nil, fmt.Errorf("could not reach Tavily (%w)", err)
 	case status != http.StatusOK:
 		return nil, fmt.Errorf("%s with Tavily failed (HTTP %d)", what, status)
 	case errors.Is(err, httpx.ErrTooLarge):

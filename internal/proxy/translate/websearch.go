@@ -110,7 +110,10 @@ func (c Call) SearchQuery() string {
 }
 
 // ToolResult answers one tool call by id.
-type ToolResult struct{ ID, Text string }
+type ToolResult struct {
+	ID, Text string
+	IsError  bool // the call failed: unavailable, over its limit or bad input
+}
 
 // NonStreaming returns a chat body asking for one buffered reply, without the user field Claude chat endpoints reject.
 func NonStreaming(chat []byte) ([]byte, error) {
@@ -148,7 +151,11 @@ func AppendRound(chat []byte, r *Reply, results []ToolResult) ([]byte, error) {
 	}
 	add := []chatMessage{turn}
 	for _, res := range results {
-		add = append(add, chatMessage{Role: "tool", ToolCallID: res.ID, Content: res.Text})
+		text := res.Text
+		if res.IsError { // chat completions has no error flag on a tool message
+			text = "error: " + text
+		}
+		add = append(add, chatMessage{Role: "tool", ToolCallID: res.ID, Content: text})
 	}
 	for _, m := range add {
 		raw, err := json.Marshal(m)
@@ -166,13 +173,15 @@ type SearchHit struct{ Title, URL, Snippet string }
 
 // Answer is an Anthropic reply assembled across search rounds.
 type Answer struct {
-	Model    string
-	Content  []map[string]any
-	Stop     string
-	Searches int
-	in, out  int
-	cached   int
-	written  int
+	Model        string
+	Content      []map[string]any
+	Stop         string
+	StopSequence string // the upstream's stop_sequence, relayed with a native reply
+	Searches     int
+	Advices      int
+	in, out      int
+	cached       int
+	written      int
 }
 
 // AddUsage sums one upstream reply's token counts.
@@ -202,7 +211,7 @@ func (a *Answer) AddCalls(calls []Call) {
 // AddSearch appends the server_tool_use block and its result; a non-empty errCode makes the result an error block.
 func (a *Answer) AddSearch(query string, hits []SearchHit, errCode string) {
 	id := newID("srvtoolu_")
-	if errCode != SearchMaxUses {
+	if errCode == "" { // a failure that reached the provider is counted by the caller
 		a.Searches++
 	}
 	result := []map[string]any{}
@@ -240,10 +249,18 @@ func (a *Answer) usage() map[string]any {
 	return u
 }
 
+// stopSeq is the stop_sequence field: the matched sequence, else null.
+func (a *Answer) stopSeq() any {
+	if a.StopSequence == "" {
+		return nil
+	}
+	return a.StopSequence
+}
+
 // JSON renders the reply as an Anthropic Messages response.
 func (a *Answer) JSON() ([]byte, error) {
 	return json.Marshal(map[string]any{"id": newID("msg_"), "type": "message", "role": "assistant", "model": a.Model,
-		"content": a.Content, "stop_reason": a.Stop, "stop_sequence": nil, "usage": a.usage()})
+		"content": a.Content, "stop_reason": a.Stop, "stop_sequence": a.stopSeq(), "usage": a.usage()})
 }
 
 // WriteSSE replays the reply as an Anthropic event stream.
@@ -268,7 +285,7 @@ func (a *Answer) WriteSSE(w io.Writer, flush func()) error {
 			return err
 		}
 	}
-	delta := map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": a.Stop, "stop_sequence": nil},
+	delta := map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": a.Stop, "stop_sequence": a.stopSeq()},
 		"usage": a.usage()}
 	if err := send("message_delta", delta); err != nil {
 		return err
@@ -279,10 +296,18 @@ func (a *Answer) WriteSSE(w io.Writer, flush func()) error {
 // sendBlock streams one content block: its start, the body as a single delta where it has one, and its stop.
 func sendBlock(send func(string, any) error, i int, b map[string]any) error {
 	opening, delta := b, map[string]any(nil)
+	var extra []map[string]any // citations_delta events follow a text block's text_delta
 	switch b["type"] {
 	case "text":
 		opening = map[string]any{"type": "text", "text": ""}
 		delta = map[string]any{"type": "text_delta", "text": b["text"]}
+		extra = citationDeltas(b["citations"])
+	case "thinking":
+		opening = map[string]any{"type": "thinking", "thinking": ""}
+		delta = map[string]any{"type": "thinking_delta", "thinking": b["thinking"]}
+		if sig, ok := b["signature"]; ok {
+			extra = []map[string]any{{"type": "signature_delta", "signature": sig}}
+		}
 	case "tool_use", "server_tool_use":
 		opening = map[string]any{"type": b["type"], "id": b["id"], "name": b["name"], "input": map[string]any{}}
 		raw, _ := json.Marshal(b["input"])
@@ -296,5 +321,24 @@ func sendBlock(send func(string, any) error, i int, b map[string]any) error {
 			return err
 		}
 	}
+	for _, d := range extra {
+		if err := send("content_block_delta", map[string]any{"type": "content_block_delta", "index": i, "delta": d}); err != nil {
+			return err
+		}
+	}
 	return send("content_block_stop", map[string]any{"type": "content_block_stop", "index": i})
+}
+
+// citationDeltas is one citations_delta per citation of a text block; none for a missing or empty list.
+func citationDeltas(citations any) []map[string]any {
+	raw, _ := json.Marshal(citations)
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, c := range list {
+		out = append(out, map[string]any{"type": "citations_delta", "citation": c})
+	}
+	return out
 }

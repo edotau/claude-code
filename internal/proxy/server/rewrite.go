@@ -25,6 +25,15 @@ import (
 // scopeKey carries the profiles a session or client token is confined to; absent for the router secret.
 type scopeKey struct{}
 
+// fenceKey carries a session token's sessionFence; absent for the router secret.
+type fenceKey struct{}
+
+// sessionFence is a token's confinement: open when explicitly unconfined, else the profile names its fence lists.
+type sessionFence struct {
+	open  bool
+	names []string
+}
+
 // failoverProviderKey carries an auto-minted token's same-provider server-side failover group (never widens paths).
 type failoverProviderKey struct{}
 
@@ -306,6 +315,9 @@ func copyRequestHeaders(dst, src http.Header) {
 	}
 }
 
+// databricksRejectedBetas are the anthropic-beta values Databricks' Anthropic endpoint answers with a 400.
+var databricksRejectedBetas = map[string]bool{"advanced-tool-use-2025-11-20": true, "advisor-tool-2026-03-01": true}
+
 // dropDatabricksBetas removes the anthropic-beta values Databricks' Anthropic endpoint rejects with a 400.
 func dropDatabricksBetas(p *providers.Provider, h http.Header) {
 	vals := h.Values("Anthropic-Beta")
@@ -315,7 +327,7 @@ func dropDatabricksBetas(p *providers.Provider, h http.Header) {
 	var kept []string
 	for _, v := range vals {
 		for _, b := range textutil.SplitCSV(v) {
-			if b != "advanced-tool-use-2025-11-20" {
+			if !databricksRejectedBetas[b] {
 				kept = append(kept, b)
 			}
 		}

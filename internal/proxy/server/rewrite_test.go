@@ -146,6 +146,7 @@ func TestDropDatabricksBetas(t *testing.T) {
 		{"advanced-tool-use-2025-11-20", ""},
 		{"context-1m-2025-08-07,advanced-tool-use-2025-11-20", "context-1m-2025-08-07"},
 		{"context-1m-2025-08-07", "context-1m-2025-08-07"},
+		{"advisor-tool-2026-03-01,context-1m-2025-08-07", "context-1m-2025-08-07"},
 	} {
 		h := http.Header{"Anthropic-Beta": {c.in}}
 		dropDatabricksBetas(&providers.Provider{Preset: providers.PresetDatabricks}, h)
