@@ -343,7 +343,7 @@ func scopePackages(root string, files []scopeFile) ([]scopePackage, error) {
 	if len(goDirs) == 0 {
 		return pkgs, nil
 	}
-	importers, err := goImporters(root)
+	_, importers, err := GoImportGraph(root, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -353,29 +353,40 @@ func scopePackages(root string, files []scopeFile) ([]scopePackage, error) {
 	return pkgs, nil
 }
 
-// goImporters maps each in-repo package dir to the sorted in-repo dirs whose packages import it.
-func goImporters(root string) (map[string][]string, error) {
+// GoImportGraph maps in-repo dirs to their imports and importers; tests adds _test imports, env extends go list's.
+func GoImportGraph(root string, tests bool, env []string) (imports, importers map[string][]string, err error) {
 	mod, err := modulePath(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out, err := goListPackages(root, realRoot)
+	out, err := goListPackages(root, realRoot, tests, env)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	froms, err := scopeImportEdges(out, realRoot, mod)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	importers := make(map[string][]string, len(froms))
+	tos := map[string]map[string]bool{}
+	importers = make(map[string][]string, len(froms))
 	for to, set := range froms {
 		importers[to] = slices.Sorted(maps.Keys(set))
+		for from := range set {
+			if tos[from] == nil {
+				tos[from] = map[string]bool{}
+			}
+			tos[from][to] = true
+		}
 	}
-	return importers, nil
+	imports = make(map[string][]string, len(tos))
+	for from, set := range tos {
+		imports[from] = slices.Sorted(maps.Keys(set))
+	}
+	return imports, importers, nil
 }
 
 // scopeImportEdges reads `go list` lines ("dir<TAB>imports...") into importee dir -> set of importer dirs.
@@ -393,7 +404,7 @@ func scopeImportEdges(out, realRoot, mod string) (map[string]map[string]bool, er
 		from = filepath.ToSlash(from)
 		for imp := range strings.FieldsSeq(imports) {
 			to, ok := inRepoDir(mod, imp)
-			if !ok {
+			if !ok || to == from {
 				continue
 			}
 			if froms[to] == nil {
@@ -432,13 +443,17 @@ func modulePath(root string) (string, error) {
 }
 
 // goListPackages runs `go list ./...` in root (realRoot is its symlink-free path): one "dir<TAB>imports..." line each.
-func goListPackages(root, realRoot string) (string, error) {
+func goListPackages(root, realRoot string, tests bool, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "list", "-f", "{{.Dir}}\t{{join .Imports \" \"}}", "./...")
+	format := "{{.Dir}}\t{{join .Imports \" \"}}"
+	if tests {
+		format += " {{join .TestImports \" \"}} {{join .XTestImports \" \"}}"
+	}
+	cmd := exec.CommandContext(ctx, "go", "list", "-e", "-f", format, "./...")
 	cmd.Dir = root
 	// exec sets PWD=root, and go list trusts it: pin it to the real path so {{.Dir}} matches realRoot.
-	cmd.Env = append(os.Environ(), "PWD="+realRoot)
+	cmd.Env = append(append(os.Environ(), env...), "PWD="+realRoot)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -163,6 +163,9 @@ func Lint(o LintOptions) int {
 	parts := make([]CheckReport, len(groups))
 	parallel.Rethrow(parallel.All(len(groups), func(i int) error {
 		parts[i] = groups[i].run(ctx, o.Dir)
+		tree := groups[i].treeReport(ctx, o.Dir)
+		parts[i].Checks = append(parts[i].Checks, tree.Checks...)
+		parts[i].Findings = append(parts[i].Findings, tree.Findings...)
 		return nil
 	})...)
 	rep := CheckReport{Checks: []CheckRow{}, Findings: []Finding{}}
@@ -323,6 +326,9 @@ func (g *checkGroup) run(ctx context.Context, cwd string) CheckReport {
 		}
 		st.globs = g.tc.globs()
 		res, took := runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
+		if st.gate == gateVet || st.gate == gateBuild {
+			res.Findings = append(res.Findings, g.unvetted(ctx, in.pkgs, res)...)
+		}
 		found := g.findings(res.Findings, cwd)
 		rep.Checks = append(rep.Checks, g.rows(st.gate, g.units(st, in, cwd), res, found, took)...)
 		rep.Findings = append(rep.Findings, found...)
@@ -470,7 +476,10 @@ func (g *checkGroup) units(st step, in gateInput, cwd string) []string {
 func (g *checkGroup) rows(check string, units []string, res GateResult, found []Finding, took time.Duration) []CheckRow {
 	counts := make([]int, len(units))
 	for _, f := range found {
-		i := slices.IndexFunc(units, func(u string) bool { return f.Path == u || filepath.Dir(f.Path) == u })
+		i := slices.Index(units, f.Path) // a package-level finding names the package dir, which is also a parent unit's dir
+		if i < 0 {
+			i = slices.IndexFunc(units, func(u string) bool { return filepath.Dir(f.Path) == u })
+		}
 		counts[max(i, 0)]++
 	}
 	out := make([]CheckRow, len(units))

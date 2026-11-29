@@ -168,7 +168,7 @@ func TestRunScopeEdges(t *testing.T) {
 	})
 }
 
-// goImporters maps each package to its importers whether the root path has a space or is reached through a symlink.
+// GoImportGraph maps each package to its importers whether the root path has a space or is reached through a symlink.
 func TestGoImportersRootPaths(t *testing.T) {
 	hosttest.SkipOnWindows(t, "symlinks")
 	t.Setenv("GOWORK", "off")
@@ -202,7 +202,7 @@ func TestGoImportersRootPaths(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := goImporters(tc.root(t, tc.pkgDir))
+			_, got, err := GoImportGraph(tc.root(t, tc.pkgDir), false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

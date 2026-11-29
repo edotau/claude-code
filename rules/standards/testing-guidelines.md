@@ -33,7 +33,8 @@ Tree selection, commits, collection, landing and cleanup: `rules/harness/workflo
 Before hand-back, a subagent validates only its owned work, cheaply (never repo-wide `./...` or package test suites):
 
 - `rtk go build <its packages>` and `go vet <its packages>`.
-- `claude-code agents lint <its files>` (compile, type-check, lint, size and complexity caps; never a test).
+- `claude-code agents lint <its files>` (compile, type-check, lint, size and complexity caps, plus `vet (tree)` rows for
+  the packages one hop from its own; never a test).
 - No test of any shape, and no test writing: the main session tests.
 
 Subagents, including test-repair leaves, never run a package suite, `go build ./...`, or the full suite (`agents diff

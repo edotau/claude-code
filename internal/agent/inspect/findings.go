@@ -246,7 +246,12 @@ func parseLine(tool, l string, rules []lineRule) Finding {
 // sortRows orders rows by path then line, keeping the tool's own order among equals.
 func sortRows(rows []Finding) []Finding {
 	slices.SortStableFunc(rows, func(a, b Finding) int { return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line)) })
-	return rows
+	seen := map[Finding]bool{} // go vet repeats a package's error for its test variant
+	return slices.DeleteFunc(rows, func(f Finding) bool {
+		dup := seen[f]
+		seen[f] = true
+		return dup
+	})
 }
 
 var (
