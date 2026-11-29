@@ -53,24 +53,36 @@ func (r DrainResult) Line() string {
 }
 
 // DrainQueue is the one drainer of a checkout: ready lanes batch under one gate, a failed gate falls back lane by lane.
-func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainResult, err error) {
+func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainResult, ht *HeadTestResult, err error) {
 	lease := operationLeasePath(repo.Main, drainRunName)
 	if err := os.MkdirAll(filepath.Dir(lease), 0o755); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ran, err := paths.TryFileLock(lease, 0, func() error {
 		_ = paths.AtomicWrite(lease+".who", []byte(strconv.Itoa(os.Getpid())+"\n"+cmp.Or(os.Getenv(LandWaitEnv), "manual drain")+"\n"), 0o600)
-		res = drain(ctx, repo, req)
+		res, ht = drainAndTest(ctx, repo, req)
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !ran {
 		pid, by := leaseHolder(lease + ".who")
-		return nil, fmt.Errorf("%w (pid %s, %s)", ErrDrainerBusy, pid, by)
+		return nil, nil, fmt.Errorf("%w (pid %s, %s)", ErrDrainerBusy, pid, by)
 	}
-	return res, nil
+	return res, ht, nil
+}
+
+// drainAndTest lands every ready lane as commits (no per-lane test), then runs the one head test over their union.
+func drainAndTest(ctx context.Context, repo *Repo, req LandRequest) ([]DrainResult, *HeadTestResult) {
+	before := headOf(repo.Main)
+	inner := req
+	inner.NoHeadTest = true
+	res := drain(ctx, repo, inner)
+	if req.NoVerify || req.FullVerify || req.Verify != "" || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
+		return res, nil
+	}
+	return res, runHeadTest(ctx, repo, req, before, headOf(repo.Main))
 }
 
 func readyLanes(repo *Repo, readOnly bool) (names []string) {
@@ -116,7 +128,7 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 	case len(usable) > 0:
 		lines = append(lines, fmt.Sprintf("drain: would batch %s under one gate", strings.Join(usable, ", ")))
 	}
-	return append(lines, gateLine)
+	return append(lines, gateLine, "head test: one go test over the changed + importing packages of every landed lane, after the commits")
 }
 
 func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
@@ -202,7 +214,7 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 	}
 	var head string
 	breq := req
-	breq.Name, breq.NoClean, breq.AfterLand = b.collector, false, func(h string) { head = h }
+	breq.Name, breq.NoClean, breq.ReviewChecked, breq.AfterLand = b.collector, false, true, func(h string) { head = h }
 	fmt.Fprintf(req.Out, "drain: %d lanes in batch %s, one gate\n", len(picked), b.collector)
 	out, err := batchLand(ctx, repo, breq)
 	// head is set once the apply succeeded; a later cleanup error then leaves the work landed in the live tree
@@ -237,17 +249,12 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, names []string) (res []DrainResult, lanes []collapseLane, picked []string) {
 	creq := CollapseRequest{Out: req.Out, Keep: true}
 	for _, n := range names {
-		head := ""
-		if dir, err := resolveWorktree(ctx, repo, n); err == nil {
-			head = headOf(dir)
+		l, left := b.pinLane(ctx, repo, req, n, creq)
+		if left != "" {
+			res = append(res, DrainResult{Lane: n, Left: left})
+			continue
 		}
-		creq.Lanes = []string{n}
-		if l, err := collapseLanes(ctx, repo, creq); err != nil {
-			res = append(res, DrainResult{Lane: n, Left: err.Error()})
-		} else {
-			lanes = append(lanes, l...)
-			b.heads[n] = head
-		}
+		lanes = append(lanes, l...)
 	}
 	if len(lanes) == 0 {
 		return res, nil, nil
@@ -267,6 +274,53 @@ func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, nam
 		b.discard(repo, req.Err)
 	}
 	return res, lanes, picked
+}
+
+// pinLane resolves lane n for the batch with its head pinned at its review check; left is why it stays queued.
+func (b *batchRun) pinLane(ctx context.Context, repo *Repo, req LandRequest, n string, creq CollapseRequest) (l []collapseLane, left string) {
+	dir := laneDirOf(ctx, repo, n)
+	head := ""
+	if dir != "" {
+		head = headOf(dir)
+	}
+	creq.Lanes = []string{n}
+	if why := reviewHold(ctx, repo, req, dir); why != "" {
+		return nil, why
+	}
+	if dir != "" && headOf(dir) != head {
+		return nil, "lane moved after its review check; left queued for the next drain"
+	}
+	afterReviewCheck(dir)
+	l, err := collapseLanes(ctx, repo, creq)
+	if err != nil {
+		return nil, err.Error()
+	}
+	for i := range l {
+		l[i].pin = head // exactly the commit the review check covered, never a later tip
+	}
+	b.heads[n] = head
+	return l, ""
+}
+
+// afterReviewCheck is a test seam between a lane's review check and its pick.
+var afterReviewCheck = func(string) {}
+
+// reviewHold is why a drain leaves the lane at dir queued for its review ("" = reviewed, or --no-verify).
+func reviewHold(ctx context.Context, repo *Repo, req LandRequest, dir string) string {
+	if req.NoVerify {
+		return ""
+	}
+	target := headOf(repo.Main)
+	if why := laneReviewProblem(ctx, dir, target); why != "" {
+		return why + "; review it first: " + reviewCmd(dir, target)
+	}
+	return ""
+}
+
+// laneDirOf is the lane's worktree path, "" when it does not resolve.
+func laneDirOf(ctx context.Context, repo *Repo, name string) string {
+	dir, _ := resolveWorktree(ctx, repo, name)
+	return dir
 }
 
 // collectorName is a fresh collector name: one-second time plus a random suffix; tests swap it.

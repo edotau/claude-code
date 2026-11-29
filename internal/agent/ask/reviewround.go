@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -81,15 +82,17 @@ type reviewRound struct {
 
 // reviewFile is the resumable review state; Base is the commit the first diff starts from, Head the HEAD at `new`.
 type reviewFile struct {
-	Schema  int            `json:"schema"`
-	ID      string         `json:"id"`
-	Head    string         `json:"head"`
-	Base    string         `json:"base,omitempty"` // empty in a ledger written before it: Head stands in
-	Repo    string         `json:"repo,omitempty"` // absolute git common dir, shared by linked worktrees; empty = unchecked
-	Dirty   []string       `json:"dirty,omitempty"`
-	Rounds  []reviewRound  `json:"rounds"`
-	Settled []roundFinding `json:"settled,omitempty"`
-	Updated time.Time      `json:"updated"`
+	Schema   int            `json:"schema"`
+	ID       string         `json:"id"`
+	Head     string         `json:"head"`
+	Base     string         `json:"base,omitempty"`     // empty in a ledger written before it: Head stands in
+	Repo     string         `json:"repo,omitempty"`     // absolute git common dir, shared by linked worktrees; empty = unchecked
+	Reviewed string         `json:"reviewed,omitempty"` // patch id of the change the newest diff round saw
+	Tree     string         `json:"tree,omitempty"`     // checkout the review was opened in: the lane gate finds a lane's ledger by it
+	Dirty    []string       `json:"dirty,omitempty"`
+	Rounds   []reviewRound  `json:"rounds"`
+	Settled  []roundFinding `json:"settled,omitempty"`
+	Updated  time.Time      `json:"updated"`
 }
 
 // reviewReport is one reviewer's run, the findings it judged and the tokens its asks used.
@@ -457,14 +460,14 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 	if err != nil {
 		return helptext.FailUsage("%s review: %v", name, err)
 	}
-	st, diff, err := openReview(ctx, root, cwd, o)
+	st, diff, snap, err := openReview(ctx, root, cwd, o)
 	if err != nil {
 		if o.Round != "new" {
 			return helptext.FailUsage("%s review: %v", name, err)
 		}
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	st, _, err = recordDiffRound(name, st, diff, files, o)
+	st, _, err = recordDiffRound(name, st, diff, snap, files, o)
 	if err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
@@ -472,17 +475,57 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 }
 
 // recordDiffRound reviews diff and records the result as st's next round; the usage is the reviewer's tokens.
-func recordDiffRound(name string, st reviewFile, diff []byte, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
+func recordDiffRound(name string, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
+	reviewed := snap // the patch id of the checkout the diff was built from (openReview), "" when it moved meanwhile
 	rep := reviewReport{Run: reviewerRun{Agent: name, Status: "not run"}}
 	if len(bytes.TrimSpace(diff)) == 0 { // an unreviewed change must never read as clean
 		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
 	} else {
 		rep = runReviewer(name, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
 	}
+	if reviewed != "" && reviewedPatch(st) != reviewed {
+		reviewed = "" // the checkout changed while the reviewer ran: that review covers no known change
+	}
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
-	st, err := updateReview(st.ID, func(s *reviewFile) error { s.addRound([]reviewReport{rep}); return nil })
+	tree := st.Tree
+	st, err := updateReview(st.ID, func(s *reviewFile) error {
+		s.addRound([]reviewReport{rep})
+		s.Reviewed, s.Tree = reviewed, cmp.Or(s.Tree, tree)
+		return nil
+	})
 	return st, rep.Usage, err
 }
+
+// reviewedPatch is the patch id of what the checkout holds now against the ledger's base, "" when it cannot be read.
+func reviewedPatch(st reviewFile) string {
+	if st.Tree == "" {
+		return ""
+	}
+	return patchOf(st.Tree, cmp.Or(st.Base, st.Head))
+}
+
+// patchOf is the patch id of tree's content against base, "" when it cannot be read.
+func patchOf(tree, base string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), reviewedPatchWait)
+	defer cancel()
+	id, _ := worktree.PatchID(ctx, tree, base)
+	return id
+}
+
+// snapshotAround runs build and returns the patch id of root against base when it was the same before and after.
+func snapshotAround(root, base string, build func() error) (string, error) {
+	before := patchOf(root, base)
+	if err := build(); err != nil {
+		return "", err
+	}
+	if patchOf(root, base) != before {
+		return "", nil
+	}
+	return before, nil
+}
+
+// reviewedPatchWait bounds the patch-id read after a round.
+const reviewedPatchWait = 30 * time.Second
 
 // updateReview runs fn on ledger id's freshly loaded state under the ledger's file lock and saves the result.
 func updateReview(id string, fn func(*reviewFile) error) (reviewFile, error) {
@@ -503,28 +546,57 @@ func updateReview(id string, fn func(*reviewFile) error) (reviewFile, error) {
 }
 
 // openReview loads the ledger and its diff from the recorded base; "new" builds the scope's diff and saves a ledger.
-func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewFile, []byte, error) {
+func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewFile, []byte, string, error) {
 	if o.Round != "new" {
-		st, err := loadReview(o.Round)
-		if err == nil {
-			err = st.sameRepo(ctx, root)
-		}
-		if err != nil {
-			return st, nil, err
-		}
-		out, err := diffSince(ctx, cwd, cmp.Or(st.Base, st.Head)) // a ledger from before Base holds its start in Head
-		return st, []byte(out), err
+		return resumeReview(ctx, root, cwd, o.Round)
 	}
 	scope, err := parseScope(o.Uncommitted, o.Base, o.Commit, o.PR)
 	if err != nil {
-		return reviewFile{}, nil, err
+		return reviewFile{}, nil, "", err
 	}
-	patch, err := diff(ctx, cwd, scope)
+	head, err := proc.RunGit(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
-		return reviewFile{}, nil, err
+		return reviewFile{}, nil, "", fmt.Errorf("baseline HEAD: %w", err)
+	}
+	base, err := scopeBase(ctx, cwd, scope, strings.TrimSpace(head))
+	if err != nil {
+		return reviewFile{}, nil, "", fmt.Errorf("baseline of the scope: %w", err)
+	}
+	var patch []byte
+	build := func() (err error) {
+		patch, err = diff(ctx, cwd, scope)
+		return err
+	}
+	snap := ""
+	if o.Commit != "" || o.PR { // those review one commit or a PR, not the whole checkout the fingerprint covers
+		err = build()
+	} else {
+		snap, err = snapshotAround(root, base, build)
+	}
+	if err != nil {
+		return reviewFile{}, nil, "", err
 	}
 	st, err := startReview(ctx, root, cwd, scope)
-	return st, patch, err
+	return st, patch, snap, err
+}
+
+// resumeReview loads ledger id and diffs the checkout from its base; a ledger with no Tree is bound to this checkout.
+func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte, string, error) {
+	st, err := loadReview(id)
+	if err == nil {
+		err = st.sameRepo(ctx, root)
+	}
+	if err != nil {
+		return st, nil, "", err
+	}
+	st.Tree = cmp.Or(st.Tree, paths.CanonDeep(root))
+	var patch []byte
+	snap, err := snapshotAround(root, cmp.Or(st.Base, st.Head), func() error { // a ledger from before Base holds its start in Head
+		out, err := diffSince(ctx, cwd, cmp.Or(st.Base, st.Head))
+		patch = []byte(out)
+		return err
+	})
+	return st, patch, snap, err
 }
 
 // repoIdentity names the repository a checkout belongs to; linked worktrees of one repo share it.
@@ -564,6 +636,7 @@ func startReview(ctx context.Context, root, cwd string, scope diffScope) (review
 		dirty = append(dirty, e.Path)
 	}
 	st := newReviewFile(head, base, dirty)
+	st.Tree = paths.CanonDeep(root)
 	if st.Repo, err = repoIdentity(ctx, root); err != nil {
 		return st, fmt.Errorf("baseline repository: %w", err)
 	}
@@ -814,4 +887,48 @@ func ReviewLedgerInfo(path string) (updated time.Time, stop string, ok bool) {
 		stop = "open"
 	}
 	return st.Updated, stop, true
+}
+
+// decodeTree decodes a ledger into st and returns its tree, "" when it is unreadable or names none.
+func decodeTree(b []byte, st *reviewFile) string {
+	if _, err := schemas.Decode(reviewFormat, b, st); err != nil {
+		return ""
+	}
+	return st.Tree
+}
+
+func init() { worktree.LaneReviewReader = LaneReview }
+
+// LaneReview reads the newest ledger opened in the checkout tree and counts what its last round left open.
+func LaneReview(tree string) (worktree.ReviewVerdict, error) {
+	want := paths.CanonDeep(tree)
+	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
+	var best reviewFile
+	for _, f := range files {
+		var st reviewFile
+		if b, err := os.ReadFile(f); err == nil && decodeTree(b, &st) == want && st.Updated.After(best.Updated) {
+			best = st
+		}
+	}
+	if best.ID == "" {
+		return worktree.ReviewVerdict{}, nil
+	}
+	stop, done := best.stop()
+	if !done {
+		stop = "open"
+	}
+	return worktree.ReviewVerdict{ID: best.ID, Reviewed: best.Reviewed, Repo: best.Repo, Stop: stop, Found: true, Open: best.openBySeverity()}, nil
+}
+
+// openBySeverity counts the last round's findings nobody has resolved.
+func (st *reviewFile) openBySeverity() map[string]int {
+	open := map[string]int{}
+	if n := len(st.Rounds); n > 0 {
+		for _, f := range st.Rounds[n-1].Findings {
+			if f.Resolution == "" {
+				open[f.Severity]++
+			}
+		}
+	}
+	return open
 }

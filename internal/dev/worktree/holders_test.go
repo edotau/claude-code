@@ -280,3 +280,25 @@ func TestNoteDispatcherSkipsRepeatsAndRefusesASixthNote(t *testing.T) {
 		t.Errorf("refused note was written: %d notes", len(got))
 	}
 }
+
+// A claim of a live owner reports "held by"; one whose owner is gone reports "inherited from".
+func TestPathHoldersLiveOrInherited(t *testing.T) {
+	top := t.TempDir()
+	dir := ClaimsDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for pid, rel := range map[int]string{4242: "a.txt", 4243: "b.txt"} {
+		line := fmt.Sprintf("{\"path\":%q,\"ts\":1}\n", filepath.Join(top, rel))
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d-sess%d.jsonl", pid, pid)), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := ClaimHolders(top, []string{"a.txt", "b.txt"}, func(pid int) bool { return pid == 4242 })
+	if h := got["a.txt"]; !h.Live || !strings.Contains(h.Note(), "held by sess4242") {
+		t.Errorf("a.txt holder = %+v %q, want live", h, h.Note())
+	}
+	if h := got["b.txt"]; h.Live || h.Note() != "inherited from sess4243" {
+		t.Errorf("b.txt holder = %+v %q, want inherited from sess4243", h, h.Note())
+	}
+}

@@ -296,15 +296,19 @@ func msgNotice(chat string, msg Message) string {
 	return text
 }
 
-type sessionReg struct {
+// SessionEntry is one <config>/sessions/<pid>.json: Claude Code's own record of a running CLI process.
+type SessionEntry struct {
 	PID       int    `json:"pid"`
 	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
 	Name      string `json:"name"`
+	Status    string `json:"status"` // idle|busy|waiting
+	Kind      string `json:"kind"`   // interactive|bg
 	ProcStart string `json:"procStart"`
 }
 
 // memberName is a registry entry's chat member name: its session name, else the first 8 characters of its id.
-func (s sessionReg) memberName() string {
+func (s SessionEntry) memberName() string {
 	name := s.Name
 	if name == "" && len(s.SessionID) >= 8 {
 		name = s.SessionID[:8]
@@ -312,12 +316,12 @@ func (s sessionReg) memberName() string {
 	return paths.Slug(name, "", 64, "")
 }
 
-// readSessionRegistry reads <config>/sessions/<pid>.json, the same files SessionLabel and sessionLive read.
-func readSessionRegistry() []sessionReg {
-	files, _ := filepath.Glob(filepath.Join(paths.ConfigDir(), "sessions", "*.json"))
-	var out []sessionReg
+// ReadSessions reads <claudeDir>/sessions/<pid>.json, live or not.
+func ReadSessions(claudeDir string) []SessionEntry {
+	files, _ := filepath.Glob(filepath.Join(claudeDir, "sessions", "*.json"))
+	var out []SessionEntry
 	for _, f := range files {
-		var e sessionReg
+		var e SessionEntry
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &e) == nil && e.SessionID != "" && e.PID > 0 {
 			out = append(out, e)
 		}
@@ -328,8 +332,8 @@ func readSessionRegistry() []sessionReg {
 // liveSessionIDs maps member name → session id for every live registered Claude session.
 func liveSessionIDs() map[string]string {
 	out := map[string]string{}
-	for _, e := range readSessionRegistry() {
-		if name := e.memberName(); name != "" && proc.Alive(e.PID) && !startChanged(e.PID, e.ProcStart) {
+	for _, e := range ReadSessions(paths.ConfigDir()) {
+		if name := e.memberName(); name != "" && e.Live(proc.Alive) {
 			out[name] = e.SessionID
 		}
 	}
@@ -339,7 +343,7 @@ func liveSessionIDs() map[string]string {
 // CallerName is the chat member name of the calling Claude session, or "" outside one.
 func CallerName() string {
 	id := os.Getenv(paths.SessionIDEnv)
-	for _, e := range readSessionRegistry() {
+	for _, e := range ReadSessions(paths.ConfigDir()) {
 		if id != "" && e.SessionID == id {
 			return e.memberName()
 		}
@@ -363,8 +367,8 @@ func CallerNameWithin(dispatchPID int) string {
 		chain = chain[:i]
 	}
 	id := os.Getenv(paths.SessionIDEnv)
-	for _, e := range readSessionRegistry() {
-		if id != "" && e.SessionID == id && slices.Contains(chain, e.PID) && proc.Alive(e.PID) && !startChanged(e.PID, e.ProcStart) {
+	for _, e := range ReadSessions(paths.ConfigDir()) {
+		if id != "" && e.SessionID == id && slices.Contains(chain, e.PID) && e.Live(proc.Alive) {
 			return e.memberName()
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,8 @@ type CollapseRequest struct {
 	Out       io.Writer
 }
 
-type collapseLane struct{ name, dir, branch string }
+// collapseLane's pin, when set, is the one commit to pick instead of the branch tip.
+type collapseLane struct{ name, dir, branch, pin string }
 
 // Collapse picks each lane into the collector and verifies the batch once (per lane on failure); failed lanes drop.
 func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
@@ -99,10 +101,11 @@ func collapseTryPicks(ctx context.Context, dir string, lanes []collapseLane, dry
 	var steps []pickedLane
 	var allFiles []string
 	for _, l := range lanes {
-		before := pickPoint{head: headOf(l.dir)}
-		base, _ := gitCmd(ctx, "-C", dir, "merge-base", "HEAD", l.branch).Output()
+		ref := cmp.Or(l.pin, l.branch)
+		before := pickPoint{head: cmp.Or(l.pin, headOf(l.dir))}
+		base, _ := gitCmd(ctx, "-C", dir, "merge-base", "HEAD", ref).Output()
 		before.base = strings.TrimSpace(string(base))
-		shas, files, err := collapsePlan(ctx, dir, l.branch)
+		shas, files, err := collapsePlan(ctx, dir, ref)
 		if err == nil && !dry {
 			err = collapsePick(ctx, dir, shas, files, verify)
 		}
@@ -224,7 +227,7 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 	}
 	out, err := gitCmd(ctx, "-C", l.dir, "status", "--porcelain", "--untracked-files=all").Output()
 	if err != nil || len(strings.TrimSpace(string(out))) > 0 {
-		return "kept: uncommitted or untracked files"
+		return "kept: uncommitted or untracked files" + dirtyHolders(ctx, l.dir)
 	}
 	if _, reason := cleanBusyReason(l.dir, "", nil); reason != "" {
 		return "kept: " + reason
@@ -239,6 +242,26 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 		fmt.Fprintf(os.Stderr, "worktree collapse: warning: ledger: %v\n", err)
 	}
 	return "removed"
+}
+
+// dirtyHolders is "; <path> (held by X | inherited from X), ..." for the lane's dirty files someone holds, else "".
+func dirtyHolders(ctx context.Context, dir string) string {
+	dirty, err := targetDirtyPaths(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	rels := slices.Sorted(maps.Keys(dirty))
+	held := PathHolders(dir, rels)
+	var shown []string
+	for _, r := range rels {
+		if _, ok := held[r]; ok {
+			shown = append(shown, r)
+		}
+	}
+	if len(shown) == 0 {
+		return ""
+	}
+	return "; " + withHolders(shown, held)
 }
 
 // collapseReady refuses a collector with tracked edits or a cherry-pick, merge, revert or rebase in progress.
@@ -283,7 +306,7 @@ func collapseLanes(ctx context.Context, repo *Repo, req CollapseRequest) ([]coll
 			bad = append(bad, name+" (no branch)")
 			continue
 		}
-		lanes = append(lanes, collapseLane{name, dest, branch})
+		lanes = append(lanes, collapseLane{name: name, dir: dest, branch: branch})
 	}
 	if len(bad) > 0 {
 		return nil, fmt.Errorf("%w: refused before picking anything: %s", ErrCollapseStopped, strings.Join(bad, ", "))

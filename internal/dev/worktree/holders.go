@@ -210,20 +210,10 @@ func OwnerSession(pid int) string {
 // sessionLive reports that session has a live registered Claude Code process or a live in-flight spawn marker.
 func sessionLive(session string) bool {
 	slug := SessionSlug(session)
-	files, _ := filepath.Glob(filepath.Join(paths.ConfigDir(), "sessions", "*.json"))
-	for _, f := range files {
-		var e struct {
-			PID       int    `json:"pid"`
-			SessionID string `json:"sessionId"`
-			ProcStart string `json:"procStart"`
-		}
-		b, err := os.ReadFile(f)
-		if err != nil || json.Unmarshal(b, &e) != nil || e.SessionID == "" || e.PID <= 0 || SessionSlug(e.SessionID) != slug {
-			continue
-		}
-		if proc.Alive(e.PID) && !startChanged(e.PID, e.ProcStart) {
-			return true
-		}
+	if slices.ContainsFunc(ReadSessions(paths.ConfigDir()), func(e SessionEntry) bool {
+		return SessionSlug(e.SessionID) == slug && e.Live(proc.Alive)
+	}) {
+		return true
 	}
 	return slices.ContainsFunc(inflight.LiveLeaves(time.Now()), func(l inflight.Leaf) bool {
 		return transcriptSlug(l.Transcript) == slug

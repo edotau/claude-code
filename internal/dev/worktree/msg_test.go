@@ -120,7 +120,7 @@ func TestSentItemsReadReceiptTransition(t *testing.T) {
 func TestCallerNameWithinSkipsOuterSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(paths.SessionIDEnv, "child-session")
-	raw, _ := json.Marshal(sessionReg{PID: os.Getpid(), SessionID: "child-session", Name: "child-name"})
+	raw, _ := json.Marshal(SessionEntry{PID: os.Getpid(), SessionID: "child-session", Name: "child-name"})
 	path := filepath.Join(paths.ConfigDir(), "sessions", "fixture.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)

@@ -99,15 +99,17 @@ func TestClaimCheck(t *testing.T) {
 	claimEdit(t, repo, liveOwner, "A", "a.txt")
 	claimEdit(t, repo, deadOwner, "D", "b.txt")
 	edit := map[string]any{"file_path": filepath.Join(repo, "a.txt")}
-	if r := claimCheckOn(t, repo, "B", "Edit", edit); !strings.Contains(r.Context, "a.txt has uncommitted edits by") {
-		t.Fatalf("first edit of A's file: context %q; want the advisory", r.Context)
+	// the first scan removes the dead owner's file, so its dirty b.txt is reported there, whatever path is edited
+	if r := claimCheckOn(t, repo, "B", "Edit", edit); !strings.Contains(r.Context, "a.txt has uncommitted edits by") ||
+		!strings.Contains(r.Context, "b.txt: inherited from d") {
+		t.Fatalf("first edit of A's file: context %q; want the advisory and b.txt inherited from the dead owner d", r.Context)
 	}
 	if r := claimCheckOn(t, repo, "B", "Edit", edit); r.Context != "" {
 		t.Fatalf("repeat edit must be silent, got %q", r.Context)
 	}
 	bEdit := map[string]any{"file_path": filepath.Join(repo, "b.txt")}
 	if r := claimCheckOn(t, repo, "B", "Edit", bEdit); r.Context != "" {
-		t.Fatalf("edit of b.txt: context %q; want none (b.txt's owner is dead)", r.Context)
+		t.Fatalf("edit of b.txt: context %q; want none (reported once, the owner's file is gone)", r.Context)
 	}
 	if _, err := os.Stat(claimsFile(deadOwner, "D")); !os.IsNotExist(err) {
 		t.Fatalf("dead owner's claims file must be removed, stat err = %v", err)

@@ -418,12 +418,12 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return err
 	}
 	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
-	st, diff, err := openReview(dctx, d.root, d.cwd, o)
+	st, diff, snap, err := openReview(dctx, d.root, d.cwd, o)
 	cancel()
 	if err != nil {
 		return err
 	}
-	st, usage, err := recordDiffRound(name, st, diff, nil, o)
+	st, usage, err := recordDiffRound(name, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err == nil {
 		d.st = st

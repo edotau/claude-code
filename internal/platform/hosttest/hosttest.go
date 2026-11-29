@@ -316,6 +316,47 @@ func FakeOpencode(t *testing.T, body string) string {
 	return dir
 }
 
+// FakeGo is a `go` stub first on PATH: real `go list`, passing build and vet, and a `go test` that logs cwd and args.
+type FakeGo struct{ log, base string }
+
+// GoCall is one `go test` run the stub saw.
+type GoCall struct{ Cwd, Args string }
+
+// NewFakeGo stubs go for a land from base; a `go test` once main leaves base is the head test (fails if failHead).
+func NewFakeGo(t *testing.T, main, base string, failHead bool) *FakeGo {
+	t.Helper()
+	SkipOnWindows(t, "#!/bin/sh stub")
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &FakeGo{log: filepath.Join(t.TempDir(), "go-test.log"), base: base}
+	fail := "0"
+	if failHead {
+		fail = "1"
+	}
+	script := "#!/bin/sh\ncase \"$1\" in\nlist) exec '" + realGo + "' \"$@\" ;;\n" +
+		"test) head=$(git -C '" + main + "' rev-parse HEAD)\n" +
+		"printf '%s\\t%s\\t%s\\n' \"$head\" \"$(pwd -P)\" \"$*\" >> '" + f.log + "'\n" +
+		"if [ \"$head\" != '" + base + "' ] && [ " + fail + " = 1 ]; then printf 'FAIL\\texample.com/m/internal/foo\\t0.01s\\n'; exit 1; fi ;;\n" +
+		"esac\nexit 0\n"
+	bin := filepath.Join(t.TempDir(), "go")
+	WriteExec(t, bin, script)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return f
+}
+
+// HeadCalls are the `go test` runs made after main's HEAD left the base, in order.
+func (f *FakeGo) HeadCalls() (calls []GoCall) {
+	raw, _ := os.ReadFile(f.log)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		if parts := strings.SplitN(line, "\t", 3); len(parts) == 3 && parts[0] != f.base {
+			calls = append(calls, GoCall{Cwd: parts[1], Args: parts[2]})
+		}
+	}
+	return calls
+}
+
 // WriteEdits writes a Claude transcript of n Edit tool calls at path.
 func WriteEdits(t *testing.T, path string, n int) {
 	t.Helper()

@@ -26,7 +26,11 @@ import (
 // landFixtureWrite writes content to file in dir and commits it with msg to build divergent history.
 func landFixtureWrite(t *testing.T, dir, file, content, msg string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+	path := filepath.Join(dir, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	landFixtureRun(t, dir, "add", file)

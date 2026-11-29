@@ -215,13 +215,31 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 	default:
 		hit := restrictionFiles(laneChanged(repo, j.lane))
 		if len(hit) == 0 {
-			return false
+			return gateHold(j, repo, q)
 		}
 		q.Reason, q.Detail = "adds a restriction, waits for the owner's yes", capText(strings.Join(hit, ", "))
 		q.Next = "after the owner's yes: " + land
 	}
 	return true
 }
+
+// gateHold runs the lane's build + vet and reads its review ledger: not ready holds, ready names the gate result.
+func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout)
+	defer cancel()
+	base, _, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
+	detail, hold := worktree.LaneReadiness(ctx, j.lane, strings.Join(base, ""))
+	if hold == "" {
+		q.Detail = detail
+		return false
+	}
+	q.Reason, q.Detail = "build, vet or review not clean", capText(detail)
+	q.Next = "cd " + j.lane + " && claude-code review loop --base " + strings.Join(base, "") + " (fix build or vet first), then " + laneLandCmd(j.lane)
+	return true
+}
+
+// laneGateTimeout bounds the worker's build + vet of one lane.
+const laneGateTimeout = 10 * time.Minute
 
 // verdictHold holds a lane whose run is not finished or whose report is not a clean `UNFIXED: none`.
 func verdictHold(j laneJob, q *worktree.QueuedLane) bool {

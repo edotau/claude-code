@@ -29,7 +29,7 @@ var worktreePage = helptext.Page{
 	Commands: [][2]string{
 		{"list", "every worktree with status, reopen and cleanup commands"},
 		{"create", "new worktree on branch worktree-<name> (--branch)"},
-		{"land", "verified land on local, uncommitted; --dry-run, --resume"},
+		{"land", "gated fast-forward to the lane, one head test; --dry-run, --resume"},
 		{"collapse", "merge finished lanes into one collector, removing each (--dry-run)"},
 		{"clean", "remove a landed worktree or its kept branch (--force, --dry-run)"},
 		{"clean-all", "remove every eligible worktree (--dry-run|--yes)"},
@@ -44,15 +44,17 @@ var worktreePage = helptext.Page{
 }
 
 // worktreeVerifyNote explains land's modes and verification gate; it trails both the verb and the land page.
-const worktreeVerifyNote = `Land on local: uncommitted changes in your checkout; you commit.
-A landed path you already edited is three-way merged into your file; where
+const worktreeVerifyNote = `Land on local: the lane's commits fast-forward your branch; nothing is applied.
+A landed path you have uncommitted edits in keeps them, three-way merged; where
 both sides changed the same lines, conflict markers are left in it.
 Rebase in the lane; a conflict aborts it, keeps the lane as it was, exits 3.
-Verify in the lane on the rebased tree, before landing.
-Set --verify or detect a gate from Makefile's test target, go.mod, pyproject,
-package.json, or Cargo.toml. Without a gate, landing is refused.
-Makefile + go.mod: build+vet all, test changed, importing and registry pkgs;
---full-verify runs the full Makefile gate. Only --no-verify skips the gate.`
+Lane gate, on the rebased tree: build, vet, lint, changed-package tests, then
+the lane's review ledger (review loop --base <base>) must stop clean.
+Then go test runs once over the changed + importing packages at the head; a
+failure never reverts the land, fixes land as new commits.
+--verify sets the gate, else one is detected (Makefile test, go.mod, pyproject,
+package.json, Cargo.toml); --full-verify runs the full gate in the lane;
+only --no-verify skips the gate and the ledger check.`
 
 // cmdWorktree dispatches the worktree verb tree.
 func cmdWorktree(args []string) int {
@@ -311,7 +313,7 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 // cmdWorktreeLand previews (--dry-run) or applies Preflight's two-phase land under one worktree lease.
 func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --resume [flags] <name>",
-		About: "Rebase <name> onto main, verify, then land it on your checkout as uncommitted changes.", Hint: worktreeVerifyNote})
+		About: "Rebase <name> onto main, gate it (build, vet, lint, clean review), fast-forward your branch to it as commits, then run go test once over its packages.", Hint: worktreeVerifyNote})
 	dryRun := fs.Bool("dry-run", false, "preview the plan and predicted conflicts without landing")
 	target := fs.String("target", "", "require this main branch (default: current branch)")
 	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful land")
@@ -366,7 +368,7 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 		}
 		return 0
 	}
-	results, err := worktree.DrainQueue(ctx, repo, req)
+	results, headTest, err := worktree.DrainQueue(ctx, repo, req)
 	if errors.Is(err, worktree.ErrDrainerBusy) {
 		fmt.Println(err)
 		return 0
@@ -383,6 +385,9 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 		if r.Err != nil {
 			code = 1
 		}
+	}
+	if headTest != nil && headTest.Err != nil {
+		code = 1 // the lanes stay landed; the head test printed the failing packages and the repair step
 	}
 	return code
 }
@@ -463,6 +468,9 @@ func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 		fmt.Printf("worktree left on disk; clean up with: claude-code worktree clean %s\n", textutil.ShellQuote(req.Name))
 	default:
 		printCleanResult(*out.Clean, false)
+	}
+	if out.HeadTest != nil && out.HeadTest.Err != nil {
+		return 1 // landed and committed; the head test printed the failing packages and the repair step
 	}
 	return 0
 }

@@ -134,7 +134,7 @@ func TestLandFailedFirstGateRecordsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	binDir := t.TempDir()
-	stub := "#!/bin/sh\ncase \"$1\" in\nlist) exec " + realGo + " \"$@\" ;;\ntest) printf 'FAIL\\texample.com/m/internal/foo\\t0.01s\\n'; exit 1 ;;\n*) exit 0 ;;\nesac\n"
+	stub := "#!/bin/sh\ncase \"$1\" in\nlist) exec " + realGo + " \"$@\" ;;\nvet) printf 'FAIL\\texample.com/m/internal/foo\\t0.01s\\n'; exit 1 ;;\n*) exit 0 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}

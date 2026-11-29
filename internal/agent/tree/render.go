@@ -69,7 +69,7 @@ func renderTree(w io.Writer, tree *Tree, now time.Time, width int, paint string)
 		}
 	}
 	addTeams(&l, tree.Teams, tree.TeamWarnings, tree.Dispatches)
-	addFree(&l, tree.Free)
+	addFree(&l, tree.Free, tree.Inherited)
 	for _, line := range l.lines(width, paint) {
 		fmt.Fprintln(w, line)
 	}

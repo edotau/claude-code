@@ -303,7 +303,11 @@ func TestCmdWorktreeCleanForceNeverTouchesMainCheckout(t *testing.T) {
 // landFixtureCLIWrite writes and commits a file, with the test identity set in local repo config.
 func landFixtureCLIWrite(t *testing.T, dir, file, content, msg string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+	path := filepath.Join(dir, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	landFixtureCLIRun(t, dir, "add", file)
@@ -380,7 +384,7 @@ var worktreeLandCases = []worktreeLandCase{
 	{name: "the retired --merge flag is an unknown flag", commit: featureEdit, args: []string{"--no-verify", "--merge"},
 		exit: 2, stderr: "merge", kept: true, readOnly: true},
 	{name: "no-verify lands uncommitted, removes the worktree, keeps the branch", commit: featureEdit,
-		args: []string{"--no-verify"}, ok: true, out: []string{"landed feature: 1 files uncommitted", "branch worktree-feature kept"},
+		args: []string{"--no-verify"}, ok: true, out: []string{"landed feature: 1 files committed", "branch worktree-feature kept"},
 		landed: true},
 	{name: "a dirty landed path keeps both sides with markers", commit: featureEdit, dirty: true,
 		args: []string{"--no-verify"}, ok: true, out: []string{"conflict markers left in (both sides changed the same lines): g.txt"}},
@@ -472,8 +476,8 @@ func runWorktreeLandCase(t *testing.T, tc worktreeLandCase, shared sharedLandFix
 // requireMainState checks main's HEAD, its g.txt (landed or the owner's own) and whether the worktree remains.
 func requireMainState(t *testing.T, repo, wt string, tc worktreeLandCase, wantHead string) {
 	t.Helper()
-	if cliHeadOf(t, repo) != wantHead {
-		t.Errorf("main HEAD = %s, want unmoved %s", cliHeadOf(t, repo), wantHead)
+	if moved := tc.ok && !tc.readOnly; (cliHeadOf(t, repo) != wantHead) != moved {
+		t.Errorf("main HEAD = %s, want moved=%v from %s", cliHeadOf(t, repo), moved, wantHead)
 	}
 	got, _ := os.ReadFile(filepath.Join(repo, "g.txt"))
 	if tc.landed && string(got) != "feature only\n" || tc.dirty && (!strings.Contains(string(got), "mine\n") || !strings.Contains(string(got), "feature only\n")) {
@@ -895,7 +899,7 @@ func TestCmdWorktreeLandDrainDryRunChangesNothing(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errb)
 	}
-	requireStdout(t, out, []string{"dry run", "feature", "would land feature"}, []string{"landed"})
+	requireStdout(t, out, []string{"dry run", "feature", "would land feature", "head test: one go test"}, []string{"landed feature"})
 	if _, err := os.Stat(filepath.Join(repo, "g.txt")); err == nil {
 		t.Error("dry-run drain landed the lane into the live tree")
 	}
@@ -904,5 +908,39 @@ func TestCmdWorktreeLandDrainDryRunChangesNothing(t *testing.T) {
 	}
 	if q := worktree.Queued(repo); len(q) != 1 {
 		t.Errorf("queue = %+v, want the lane still queued", q)
+	}
+}
+
+// `worktree land` exits 0 when the head test passes and 1 when it fails, with the land kept either way.
+func TestCmdWorktreeLandExitsNonzeroWhenHeadTestFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fail     bool
+		wantExit int
+	}{{"passes", false, 0}, {"fails", true, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := worktree.LaneReviewReader
+			worktree.LaneReviewReader = nil // the review ledger is not under test
+			t.Cleanup(func() { worktree.LaneReviewReader = reader })
+			repo := landFixtureCLISetup(t)
+			wt := landFixtureCLIWorktreePath(t, repo)
+			landFixtureCLIWrite(t, repo, "go.mod", "module example.com/m\n\ngo 1.22\n", "mod")
+			base := cliHeadOf(t, repo)
+			// the gate is detected in the lane before the rebase, so the lane needs go.mod and no rebase to do
+			landFixtureCLIRun(t, wt, "merge", "--ff-only", base)
+			landFixtureCLIWrite(t, wt, "internal/foo/foo.go", "package foo\n", "feat: foo")
+			laneHead := cliHeadOf(t, wt)
+			fake := hosttest.NewFakeGo(t, repo, base, tc.fail)
+			code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"land", "feature"}) })
+			if code != tc.wantExit {
+				t.Fatalf("exit %d, want %d\nstdout %q\nstderr %q", code, tc.wantExit, out, errb)
+			}
+			if got := cliHeadOf(t, repo); got != laneHead || len(fake.HeadCalls()) != 1 {
+				t.Fatalf("main HEAD %s (want %s), head test calls %+v, want one", got, laneHead, fake.HeadCalls())
+			}
+			if failed := strings.Contains(errb, "head test: FAILED"); failed != tc.fail {
+				t.Fatalf("stderr %q, FAILED line present = %v, want %v", errb, failed, tc.fail)
+			}
+		})
 	}
 }

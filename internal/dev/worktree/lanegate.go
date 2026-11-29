@@ -1,0 +1,290 @@
+// The lane gate (build + vet + lint, then a clean review ledger) and the head test that follows a land.
+
+package worktree
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
+)
+
+// laneGateSource prefixes the source of the gate a Go lane runs: build, vet and lint, never tests.
+const laneGateSource = scopedGateSource + ", lane gate"
+
+// readinessCap bounds the build or vet output quoted in a hold reason.
+const readinessCap = 200
+
+// maxOpenLow is how many LOW findings a lane may land with.
+const maxOpenLow = 4
+
+// ReviewVerdict is the newest review ledger opened in a lane: its stop state and the findings still open.
+type ReviewVerdict struct {
+	ID       string
+	Reviewed string         // patch id of the change the last round reviewed; the lane must carry the same one
+	Repo     string         // git common dir the review opened in; "" in an older ledger
+	Stop     string         // clean, churn, high-repeat or open
+	Found    bool           // a ledger exists for the lane
+	Open     map[string]int // unresolved findings of the last round by severity
+}
+
+// LaneReviewReader reads the lane's newest review ledger; internal/agent/ask sets it (it imports this package).
+var LaneReviewReader func(tree string) (ReviewVerdict, error)
+
+// Problem is why the ledger does not clear the lane ("" = clean stop, nothing open above LOW, at most 4 LOW).
+func (v ReviewVerdict) Problem() string {
+	switch high := v.Open["CRITICAL"] + v.Open["HIGH"] + v.Open["MEDIUM"]; {
+	case !v.Found:
+		return "not reviewed: no review ledger for this lane"
+	case v.Stop != "clean":
+		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
+	case high > 0:
+		return fmt.Sprintf("review %s has %d open CRITICAL/HIGH/MEDIUM findings", v.ID, high)
+	case v.Open["LOW"] > maxOpenLow:
+		return fmt.Sprintf("review %s has %d open LOW findings (at most %d)", v.ID, v.Open["LOW"], maxOpenLow)
+	}
+	return ""
+}
+
+// covers reports that the ledger was opened in this lane's repository and reviewed the very change the lane has now.
+func (v ReviewVerdict) covers(ctx context.Context, tree, target string) bool {
+	if v.Repo != "" {
+		if out, err := runGit(ctx, tree, nil, "rev-parse", "--path-format=absolute", "--git-common-dir"); err != nil || strings.TrimSpace(string(out)) != v.Repo {
+			return false
+		}
+	}
+	base, err := runGit(ctx, tree, nil, "merge-base", "HEAD", target)
+	if err != nil || v.Reviewed == "" {
+		return false
+	}
+	got, err := PatchID(ctx, tree, strings.TrimSpace(string(base)))
+	return err == nil && got == v.Reviewed
+}
+
+// PatchID is the sha256 of the binary diff of everything in dir (tracked, staged, untracked) against base; "" for none.
+func PatchID(ctx context.Context, dir, base string) (string, error) {
+	f, err := os.CreateTemp("", "patchid-index-")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name) // git writes a fresh index there
+	defer func() { _ = os.Remove(name) }()
+	env := []string{"GIT_INDEX_FILE=" + name}
+	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "-A"}} {
+		if _, err := runGit(ctx, dir, env, args...); err != nil {
+			return "", fmt.Errorf("git %s: %w", args[0], err)
+		}
+	}
+	patch, err := runGit(ctx, dir, env, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", base)
+	if err != nil || len(bytes.TrimSpace(patch)) == 0 {
+		return "", err
+	}
+	sum := sha256.Sum256(patch) // git patch-id ignores whitespace, which can change behavior
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// reviewOf reads the lane's ledger and says why it does not clear the lane ("" = clear, or no reader is set).
+func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why string, err error) {
+	if LaneReviewReader == nil {
+		return v, "", nil
+	}
+	if v, err = LaneReviewReader(tree); err != nil {
+		return v, "", err
+	}
+	if why = v.Problem(); why == "" && !v.covers(ctx, tree, target) {
+		why = "review " + v.ID + " did not review this lane's current change (commits changed after it, or another lane)"
+	}
+	return v, why, nil
+}
+
+// reviewCmd is the exact command that reviews the lane at lane against base.
+func reviewCmd(lane, base string) string {
+	return "cd " + textutil.ShellQuote(lane) + " && claude-code review loop --base " + textutil.ShellQuote(base)
+}
+
+// reviewGate refuses to promote a lane whose review ledger is missing or not clean; --no-verify skips it.
+func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
+	if req.NoVerify || req.ReviewChecked || LaneReviewReader == nil {
+		return nil
+	}
+	v, why, err := reviewOf(ctx, plan.WorktreePath, plan.TargetOID)
+	if err != nil {
+		return fmt.Errorf("read the review ledger: %w", err)
+	}
+	if why != "" {
+		return fmt.Errorf("lane not ready, not promoting: %s; review it first: %s: %w", why, reviewCmd(plan.WorktreePath, plan.TargetOID), ErrLandRefused)
+	}
+	fmt.Fprintf(req.Out, "review: clean (ledger %s)\n", v.ID)
+	return nil
+}
+
+// laneGoGate is build, vet and (when golangci-lint and claude-code are installed) lint of pkgs new since base.
+func laneGoGate(base string, pkgs []string) string {
+	gate := "go build ./... && go vet ./..."
+	if _, err := exec.LookPath("golangci-lint"); err != nil {
+		return gate
+	}
+	if _, err := exec.LookPath("claude-code"); err != nil {
+		return gate
+	}
+	args := mapStrings(pkgs, func(p string) string { return textutil.QuoteSH("./" + p) })
+	if len(args) == 0 || slices.Contains(pkgs, ".") { // the root package has no pattern of its own
+		args = []string{"./..."}
+	}
+	return gate + " && claude-code review lint --base " + textutil.QuoteSH(base) + " " + strings.Join(args, " ")
+}
+
+// changedTests is the go test command over the changed packages only (not their importers), "" when none exist.
+func changedTests(sc gateScope) string {
+	var pkgs []string
+	for _, p := range slices.Sorted(maps.Keys(sc.Changed)) {
+		if sc.Tested[p] {
+			pkgs = append(pkgs, textutil.QuoteSH("./"+p))
+		}
+	}
+	if len(pkgs) == 0 {
+		return ""
+	}
+	return "go test " + strings.Join(pkgs, " ")
+}
+
+// laneGate is the gate scopeGate returns for a Go lane: build + vet + lint + tests of the changed packages.
+func laneGate(base string, sc gateScope) (gate, source string) {
+	changed := slices.Sorted(maps.Keys(sc.Changed))
+	gate = laneGoGate(base, slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return !sc.Tested[p] })) // a removed package has no directory to lint
+	if t := changedTests(sc); t != "" {
+		gate += " && " + t
+	}
+	return gate, fmt.Sprintf("%s: build + vet + lint + test on %d changed packages; importers are tested at the head", laneGateSource, len(changed))
+}
+
+// goReadiness runs build + vet + the changed-package tests in the lane: a detail on success, a hold reason on failure.
+func goReadiness(ctx context.Context, lane, target string) (detail, hold string) {
+	if !paths.FileExists(filepath.Join(lane, "go.mod")) {
+		return "", ""
+	}
+	if out, err := runGit(ctx, lane, nil, "rev-parse", "--verify", "HEAD"); err != nil || len(out) == 0 {
+		return "", ""
+	}
+	check := "go build ./... && go vet ./..."
+	if _, _, _, sc, err := scopedGoGate(ctx, lane, target); err == nil && sc.Scoped {
+		if t := changedTests(sc); t != "" {
+			check += " && " + t
+		}
+	}
+	var buf strings.Builder
+	if err := runVerify(ctx, lane, check, "", &buf, &buf); err != nil {
+		return "build+vet+test failed", "build, vet or changed-package tests fail in the lane: " + oneLine(strings.TrimSpace(buf.String()), readinessCap)
+	}
+	return "build+vet+test ok", ""
+}
+
+// LaneReadiness is lane-land's check, build + vet + changed-package tests and the ledger: detail is the gate result.
+func LaneReadiness(ctx context.Context, lane, target string) (detail, hold string) {
+	var parts []string
+	d, hold := goReadiness(ctx, lane, target)
+	if hold != "" {
+		return d, hold
+	}
+	if d != "" {
+		parts = append(parts, d)
+	}
+	if LaneReviewReader == nil {
+		return strings.Join(parts, ", "), ""
+	}
+	v, why, err := reviewOf(ctx, lane, target)
+	if err != nil {
+		return strings.Join(parts, ", "), "review ledger unreadable: " + err.Error()
+	}
+	if why != "" {
+		return strings.Join(append(parts, why), ", "), why
+	}
+	return strings.Join(append(parts, "review clean ("+v.ID+")"), ", "), ""
+}
+
+// HeadTestResult is the one go test run over the packages a land (or a drain) changed, at the head of the checkout.
+type HeadTestResult struct {
+	Cmd    string
+	Failed []string // packages that failed to build or test
+	Err    error
+}
+
+// runHeadTest runs go test once at the head over from..to's changed packages and importers; a failure never reverts.
+func runHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to string) *HeadTestResult {
+	if _, err := runGit(ctx, repo.Main, nil, "cat-file", "-e", to+":go.mod"); from == to || err != nil { // not the dirty live tree
+		return nil
+	}
+	// a pinned checkout of the landed head: the live tree holds uncommitted edits and merge markers the head must not see
+	held := HoldGate(ctx, repo.Main, to, req.Name, req.Out)
+	defer held.Release()
+	if held == nil {
+		err := errors.New("no isolated checkout of the landed head for the test run")
+		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test` on a clean checkout of %s\n", err, ShortOID(to))
+		return &HeadTestResult{Err: err}
+	}
+	dir := held.Where(repo.Main)
+	_, pkgs, _, sc, err := scopedGoGate(ctx, dir, from)
+	if err != nil {
+		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test ./...` on a clean checkout of %s\n", err, ShortOID(to))
+		return &HeadTestResult{Err: err}
+	}
+	args := []string{"./..."}
+	if sc.Scoped {
+		if len(pkgs) == 0 {
+			return nil
+		}
+		args = mapStrings(pkgs, func(p string) string { return "./" + p })
+	}
+	res := &HeadTestResult{Cmd: "go test " + strings.Join(args, " ")}
+	fmt.Fprintf(req.Out, "head test: %s\n", res.Cmd)
+	tally, errTally := &testTally{w: req.Out}, &testTally{w: req.Err}
+	cmd := exec.CommandContext(ctx, "go", append([]string{"test"}, args...)...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, gateEnv(), tally, errTally
+	cmd.WaitDelay = gateWaitDelay
+	start := time.Now()
+	res.Err = cmd.Run()
+	for _, t := range []*testTally{tally, errTally} {
+		t.flush()
+		t.endHeader()
+	}
+	res.Failed = slices.Concat(tally.failed, tally.built, errTally.built, errTally.failed)
+	if res.Err == nil {
+		fmt.Fprintf(req.Out, "head test: passed, %d packages ok in %s\n", tally.passed, time.Since(start).Round(time.Second))
+		return res
+	}
+	fmt.Fprintf(req.Err, "head test: FAILED %s; the land stays (it is committed): repair it as new commits — a small fix: edit and commit at the head; "+
+		"a larger one: `claude-code worktree create fix-%s`, fix and review it there, `claude-code worktree land fix-%s`\n",
+		cmpFailed(res.Failed), req.Name, req.Name)
+	return res
+}
+
+// cmpFailed names the failing packages, or says none were parsed from the output.
+func cmpFailed(failed []string) string {
+	if len(failed) == 0 {
+		return "(see the output above)"
+	}
+	return strings.Join(failed, " ")
+}
+
+// laneReviewProblem is why the review ledger of the lane at tree does not clear it ("" = clear or no reader).
+func laneReviewProblem(ctx context.Context, tree, target string) string {
+	_, why, err := reviewOf(ctx, tree, target)
+	if err != nil {
+		return "review ledger unreadable: " + err.Error()
+	}
+	return why
+}

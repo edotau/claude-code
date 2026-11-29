@@ -335,7 +335,7 @@ func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string
 		rel, _ := paths.RelWithin(live, p)
 		names = append(names, rel)
 	}
-	what := fmt.Sprintf("lanes mode: %d tracked file(s) of the live checkout (%s) will change; a lane lands there uncommitted only after a clean gate",
+	what := fmt.Sprintf("lanes mode: %d tracked file(s) of the live checkout (%s) will change; a lane lands there as commits only after its gate and a clean review",
 		len(hits), strings.Join(names, ", "))
 	create, dir := laneTarget(live, hits[0], in.SessionID+"/"+in.AgentID)
 	hint := strings.NewReplacer("~/worktrees/<repo>/<slug>", dir,
@@ -530,8 +530,9 @@ func claimResult(ctx context.Context, in *core.Input, edits []string) core.Resul
 	if len(edits) == 0 {
 		return core.Result{}
 	}
-	claims, err := liveClaims(in) // on error, the claims from the readable files still come back
-	res := core.Result{}
+	gone := inheritedNote(ctx, in, edits) // before liveClaims, whose scan removes a gone owner's claims file
+	claims, err := liveClaims(in)         // on error, the claims from the readable files still come back
+	res := core.Result{Context: gone}
 	if slices.ContainsFunc(edits, func(p string) bool { return len(claims[p]) > 0 }) {
 		v := claimView{ctx: ctx, in: in, claims: claims, status: map[string]dirtyState{},
 			clean: sync.OnceValue(func() map[string]int64 { return cleanMarks(in.SessionID) })}
@@ -546,6 +547,30 @@ func claimResult(ctx context.Context, in *core.Input, edits []string) core.Resul
 		res.Stderr = strings.TrimSpace(claimWarn(err).Stderr + "\n" + res.Stderr)
 	}
 	return res
+}
+
+// inheritedNote names the dirty paths of gone holders in the edited checkout; the first scan removes their files.
+func inheritedNote(ctx context.Context, in *core.Input, edits []string) string {
+	top, _ := paths.CheckoutOf(edits[0])
+	if top == "" {
+		return ""
+	}
+	gone := worktree.GoneHolders(paths.Real(top), claimAlive)
+	if len(gone) == 0 {
+		return ""
+	}
+	top, dirty, _ := dirtySet(ctx, edits[0])
+	self := worktree.SessionSlug(in.SessionID)
+	var lines []string
+	for _, rel := range slices.Sorted(maps.Keys(gone)) {
+		if h := gone[rel]; dirty[filepath.Join(top, rel)] && !strings.HasPrefix(h.Name, self) && len(lines) < claimShown {
+			lines = append(lines, rel+": "+h.Note())
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "worktree-claim-check: " + strings.Join(lines, "; ") + "; the holder is gone, so this session inherits that work: finish, review and commit it as your own"
 }
 
 // claimWarn is the fail-open result for a check that could not run.

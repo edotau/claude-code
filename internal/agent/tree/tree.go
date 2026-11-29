@@ -5,7 +5,6 @@ package tree
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -171,11 +170,12 @@ type Session struct {
 
 // Tree is the stable `agents tree --format json` schema; live sessions also carry registry fields.
 type Tree struct {
-	Sessions     []Session  `json:"sessions"`
-	Dispatches   []Dispatch `json:"dispatches,omitempty"`   // unscoped views: live dispatch jobs machine-wide
-	Free         []string   `json:"free,omitempty"`         // --files: dirty files in this repo that no live leaf holds
-	TeamWarnings []string   `json:"teamWarnings,omitempty"` // team config or proxy state that could not be read
-	Teams        []TeamNode `json:"teams,omitempty"`        // --detail and json: proxy teams, their proxies and dispatches
+	Sessions     []Session         `json:"sessions"`
+	Dispatches   []Dispatch        `json:"dispatches,omitempty"`   // unscoped views: live dispatch jobs machine-wide
+	Free         []string          `json:"free,omitempty"`         // --files: dirty files in this repo that no live leaf holds
+	Inherited    map[string]string `json:"inherited,omitempty"`    // --files: a free file's gone holder, whose work the session inherits
+	TeamWarnings []string          `json:"teamWarnings,omitempty"` // team config or proxy state that could not be read
+	Teams        []TeamNode        `json:"teams,omitempty"`        // --detail and json: proxy teams, their proxies and dispatches
 
 	detail bool // --detail: each dispatch row is followed by its id and task
 }
@@ -294,7 +294,7 @@ func attachLaunched(sessions []Session, scans *scanCache, opts Options, now time
 	}
 }
 
-func appendLiveTranscripts(all []transcriptFile, reg map[string]regEntry, sessionFiles []string) []string {
+func appendLiveTranscripts(all []transcriptFile, reg map[string]worktree.SessionEntry, sessionFiles []string) []string {
 	have := map[string]bool{}
 	for _, f := range sessionFiles {
 		have[sessionIDFromPath(f)] = true
@@ -562,39 +562,16 @@ func filterIdleSessions(sessions []Session) []Session {
 	return kept
 }
 
-// regEntry is one ~/.claude/sessions/<pid>.json: Claude Code's own record of a running CLI process.
-type regEntry struct {
-	PID       int    `json:"pid"`
-	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd"`
-	Name      string `json:"name"`
-	Status    string `json:"status"` // idle|busy|waiting
-	Kind      string `json:"kind"`   // interactive|bg; Claude Code's own key, surfaced as Session.Mode
-}
-
 // pidAlive is a var so tests can stub the liveness probe.
 var pidAlive = proc.Alive
 
-// readRegistry returns the live sessions/*.json entries keyed by session id; unreadable or dead ones are skipped.
-func readRegistry(claudeDir string) map[string]regEntry {
-	out := map[string]regEntry{}
-	files, _ := filepath.Glob(filepath.Join(claudeDir, "sessions", "*.json"))
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		var e regEntry
-		if json.Unmarshal(data, &e) != nil || e.PID <= 0 || e.SessionID == "" || !pidAlive(e.PID) {
-			continue
-		}
-		out[e.SessionID] = e
-	}
-	return out
+// readRegistry returns the live sessions/*.json entries by session id (the shared holder-liveness reader).
+func readRegistry(claudeDir string) map[string]worktree.SessionEntry {
+	return worktree.LiveSessions(claudeDir, pidAlive)
 }
 
 // applyRegistry copies a live registry entry onto s; a busy CLI is active, any other live state idle.
-func applyRegistry(s Session, e regEntry) Session {
+func applyRegistry(s Session, e worktree.SessionEntry) Session {
 	s.Name, s.PID, s.Live, s.CLIStatus, s.Mode = e.Name, e.PID, true, e.Status, e.Kind
 	if s.Cwd == "" {
 		s.Cwd = e.Cwd
@@ -607,7 +584,7 @@ func applyRegistry(s Session, e regEntry) Session {
 }
 
 // liveTranscripts picks projects/*/<id>.jsonl out of all for each registry entry not already in have.
-func liveTranscripts(all []transcriptFile, reg map[string]regEntry, have map[string]bool) []string {
+func liveTranscripts(all []transcriptFile, reg map[string]worktree.SessionEntry, have map[string]bool) []string {
 	byName := map[string][]string{}
 	for _, f := range all {
 		n := filepath.Base(f.path)
@@ -732,6 +709,7 @@ func attachHoldings(t *Tree, top string, now time.Time) {
 		fmt.Fprintln(os.Stderr, "agents tree: files:", err)
 	}
 	t.Free = h.Free
+	t.Inherited = inheritedFrom(top, h.Free)
 	for i := range t.Sessions {
 		s := &t.Sessions[i]
 		for j := range s.Subagents {
@@ -749,6 +727,17 @@ func attachHoldings(t *Tree, top string, now time.Time) {
 	for i := range t.Dispatches {
 		attachDispatch(&t.Dispatches[i], h)
 	}
+}
+
+// inheritedFrom maps each of free that a gone holder left to that holder's name.
+func inheritedFrom(top string, free []string) map[string]string {
+	out := map[string]string{}
+	for p, holder := range worktree.PathHolders(top, free) {
+		if !holder.Live {
+			out[p] = holder.Name
+		}
+	}
+	return out
 }
 
 // cwdTop is the repo the verb runs in; "" outside one.
@@ -809,13 +798,16 @@ func addHeld(l *layout, indent int, files []string, note string) {
 }
 
 // addFree adds the dirty files no live leaf holds, after the sessions.
-func addFree(l *layout, free []string) {
+func addFree(l *layout, free []string, inherited map[string]string) {
 	if len(free) == 0 {
 		return
 	}
 	l.sep()
 	l.free(0, fmt.Sprintf("free: %d dirty, held by no live leaf", len(free)))
 	for _, f := range free[:min(len(free), freeShown)] {
+		if from := inherited[f]; from != "" {
+			f += " (inherited from " + from + ")"
+		}
 		l.free(2, f)
 	}
 	if len(free) > freeShown {

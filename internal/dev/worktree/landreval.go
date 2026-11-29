@@ -199,6 +199,9 @@ func (l *relander) recheck(ctx context.Context, from string) error {
 		fmt.Fprintf(l.req.Err, "re-check: gate slot reset failed (%v); gating in the lane\n", err)
 		l.h = nil
 	}
+	if strings.HasPrefix(l.source, laneGateSource) {
+		return l.recheckLaneGate(ctx)
+	}
 	dir := l.h.Where(l.plan.WorktreePath)
 	list, abs, files, next, err := scopeAt(ctx, l.plan, dir)
 	if err != nil {
@@ -209,7 +212,21 @@ func (l *relander) recheck(ctx context.Context, from string) error {
 		return err
 	}
 	rv := revalidate(list, abs, l.first, files, strings.Join(moved, "\x00"))
-	gate, source := l.gate, l.source
+	gate, source := l.revalGate(rv)
+	fmt.Fprintf(l.req.Out, "re-check:   target moved to %s; reval %s\n", ShortOID(l.plan.TargetOID), l.rec.a.Reval)
+	l.first = next
+	if next.Scoped {
+		l.rec.scoped(next)
+	}
+	if err := runGate(ctx, l.req, l.h.At(l.plan), gate, source, l.rec); err != nil {
+		return err
+	}
+	return reviewGate(ctx, l.req, l.plan) // the rebase changed the patch: the earlier approval does not carry over
+}
+
+// revalGate is the gate the re-check runs for rv, recording the revalidation kind on the attempt.
+func (l *relander) revalGate(rv reval) (gate, source string) {
+	gate, source = l.gate, l.source
 	l.rec.a.Reval, l.rec.a.Retested = RevalReused, len(rv.Retest)
 	switch {
 	case rv.Kind == revalFull && l.first.Scoped:
@@ -222,12 +239,17 @@ func (l *relander) recheck(ctx context.Context, from string) error {
 		}
 		gate, source = scopedGateCommand(rv.Retest), scopedGateSource
 	}
-	fmt.Fprintf(l.req.Out, "re-check:   target moved to %s; reval %s\n", ShortOID(l.plan.TargetOID), l.rec.a.Reval)
-	l.first = next
-	if next.Scoped {
-		l.rec.scoped(next)
+	return gate, source
+}
+
+// recheckLaneGate runs build + vet + lint again and re-reads the review of the rebased change.
+func (l *relander) recheckLaneGate(ctx context.Context) error {
+	l.rec.a.Reval = RevalFull
+	fmt.Fprintf(l.req.Out, "re-check:   target moved to %s; lane gate again\n", ShortOID(l.plan.TargetOID))
+	if err := runGate(ctx, l.req, l.h.At(l.plan), l.gate, l.source, l.rec); err != nil {
+		return err
 	}
-	return runGate(ctx, l.req, l.h.At(l.plan), gate, source, l.rec)
+	return reviewGate(ctx, l.req, l.plan)
 }
 
 // round promotes the lane, or re-integrates and re-checks it when the target moved (again), all under one lock hold.

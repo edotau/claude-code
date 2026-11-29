@@ -645,7 +645,7 @@ func stubPidAlive(t *testing.T, fn func(int) bool) {
 // regFixture lays down a registry entry plus its transcript (aged by age) under claudeDir.
 func regFixture(t *testing.T, claudeDir, id string, pid int, age time.Duration, now time.Time) {
 	t.Helper()
-	entry, _ := json.Marshal(regEntry{PID: pid, SessionID: id, Cwd: "/repo", Name: "name-" + id, Status: "waiting", Kind: "interactive"})
+	entry, _ := json.Marshal(worktree.SessionEntry{PID: pid, SessionID: id, Cwd: "/repo", Name: "name-" + id, Status: "waiting", Kind: "interactive"})
 	writeFile(t, filepath.Join(claudeDir, "sessions", fmt.Sprintf("%d.json", pid)), string(entry), time.Time{})
 	writeFile(t, filepath.Join(claudeDir, "projects", "-repo", id+".jsonl"),
 		`{"type":"user","cwd":"/repo","message":{"content":[{"type":"text","text":"hi"}]}}`+"\n", now.Add(-age))

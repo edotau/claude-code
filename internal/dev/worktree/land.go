@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -31,12 +30,15 @@ var ErrRebaseConflict = errors.New("rebase conflict")
 
 // LandResult reports one terminal transition ("integrate" or "promote"); ResumeHint is set when the caller must retry.
 type LandResult struct {
-	Phase      string
-	BeforeOID  string
-	AfterOID   string
-	ResumeHint string
-	Merged     []string // landed paths merged cleanly into uncommitted live edits
-	Conflicted []string // landed paths left with conflict markers where both sides changed the same lines
+	Phase         string
+	BeforeOID     string
+	AfterOID      string
+	ResumeHint    string
+	Merged        []string // landed paths merged cleanly into uncommitted live edits
+	Conflicted    []string // landed paths left with conflict markers where both sides changed the same lines
+	Unstaged      []string // merged paths whose staged edit is now an unstaged one (the bytes stay in the file)
+	StagedSaved   []string // "<path> -> <file>": staged bytes the live file lacked, kept in the git dir
+	KeptUntracked []string // "<path> -> <file>": untracked files that sat where a directory was needed, moved to the git dir
 }
 
 // integrateTarget rebases the lane onto the pinned target inside the lane (never repo.Main); a lane on it is kept.
@@ -112,7 +114,7 @@ func promoteLocked(ctx context.Context, repo *Repo, plan *LandPlan) (*LandResult
 		return nil, err
 	}
 	res = &LandResult{Phase: "land", BeforeOID: freshTarget, AfterOID: freshSource}
-	return res, applyLaneDiff(ctx, repo.Main, freshTarget, freshSource, res)
+	return res, fastForward(ctx, repo.Main, freshTarget, freshSource, res)
 }
 
 // promoteStateChecks requires the pinned target, no operation in progress there, and a clean source worktree.
@@ -137,26 +139,14 @@ func promoteStateChecks(ctx context.Context, repo *Repo, plan *LandPlan) error {
 	return laneLiveCheck(plan.WorktreePath)
 }
 
-// laneLiveCheck refuses while a dispatch job or a process has its cwd in the lane.
+// laneLiveCheck reports a lane not ready while a dispatch job or a process has its cwd in it (the lane's own leaf).
 func laneLiveCheck(lane string) error {
-	self := ancestry(os.Getpid())
-	rec, ok, err := agent.LiveJobIn(lane, self)
+	h, ok, err := laneHolder(lane, ancestry(os.Getpid()))
 	if err != nil {
 		return fmt.Errorf("promote: read dispatch records: %w", err)
 	}
 	if ok {
-		return errors.New("promote: leaf or job not finished: job " + rec.ID + " is live in the lane")
-	}
-	in := liveLister()
-	if in == nil {
-		return nil
-	}
-	p, err := foreignProc(in, paths.CanonDeep(lane), self)
-	if err != nil {
-		return err
-	}
-	if p != nil {
-		return fmt.Errorf("promote: leaf or job not finished: pid %d (%s) is live in the lane", p.PID, p.Comm)
+		return fmt.Errorf("promote: leaf or job not finished: %s is live in the lane", h.Name)
 	}
 	return nil
 }
@@ -206,6 +196,8 @@ type LandRequest struct {
 	Name, Target, ResolveAgent, Verify    string
 	waited                                time.Duration
 	Resume, NoClean, FullVerify, NoVerify bool
+	NoHeadTest                            bool // a drain runs the head test once over every lane it landed
+	ReviewChecked                         bool // a drain checked each lane's ledger before batching them
 	Out, Err                              io.Writer
 	ShowPlan                              func(*LandPlan)
 	ShowResolved                          func(*LandResult)
@@ -214,8 +206,9 @@ type LandRequest struct {
 
 // landOutcome is a finished land: Blocked means the plan was refused (already shown); Clean is nil when NoClean.
 type landOutcome struct {
-	Blocked bool
-	Clean   *CleanResult
+	Blocked  bool
+	Clean    *CleanResult
+	HeadTest *HeadTestResult // the go test run at the head after the land; nil when none ran
 }
 
 // ShortOID is the 8-char form of an object id used in progress lines.
@@ -288,6 +281,9 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	if err := runGate(ctx, req, h.At(plan), gate, gateSource, rec); err != nil {
 		return nil, err
 	}
+	if err := reviewGate(ctx, req, plan); err != nil {
+		return nil, err
+	}
 
 	l := &relander{repo: repo, plan: plan, req: req, gate: gate, source: gateSource, first: first, rec: rec, h: h}
 	landed, err := l.promoteLoop(ctx)
@@ -306,26 +302,25 @@ func printRebase(out io.Writer, plan *LandPlan, r *LandResult) {
 	fmt.Fprintf(out, "rebased:    %s -> %s in %s\n", ShortOID(r.BeforeOID), ShortOID(r.AfterOID), plan.WorktreePath)
 }
 
-// wantsScope reports whether scopeGate narrows a Makefile test gate: not with FullVerify or without a go.mod.
+// wantsScope reports whether scopeGate swaps a Go repo's test gate for the lane gate (not with FullVerify).
 func wantsScope(dir string, req LandRequest, gateSource string) bool {
-	return gateSource == "Makefile" && !req.FullVerify && paths.FileExists(filepath.Join(dir, "go.mod"))
+	return (gateSource == "Makefile" || gateSource == "go.mod") && !req.FullVerify && paths.FileExists(filepath.Join(dir, "go.mod"))
 }
 
-// scopeGate narrows a Makefile test gate to the changed Go packages at at, returning what that gate covers.
+// scopeGate swaps a Go repo's gate for the lane gate (build, vet, lint, changed-package tests); importers wait.
 func scopeGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource string) (g, source string, sc gateScope, err error) {
 	if !wantsScope(at.Dir, req, gateSource) {
 		return gate, gateSource, sc, nil
 	}
-	scoped, pkgs, nChanged, sc, err := scopedGoGate(ctx, at.Dir, at.Base)
+	_, _, _, sc, err = scopedGoGate(ctx, at.Dir, at.Base)
 	if err != nil {
 		return "", "", sc, fmt.Errorf("scoped gate: %w", err)
 	}
-	if !sc.Scoped {
-		// the whole suite is the Makefile gate itself, not a hard-coded go test
+	if !sc.Scoped { // go.mod or an unowned file: the changed packages are unknown, so the full pre-land gate runs
 		return gate, gateSource, sc, nil
 	}
-	return scoped, fmt.Sprintf("%s, tests: %d changed + %d direct importers (the post-land audit tests the rest)",
-		scopedGateSource, nChanged, len(pkgs)-nChanged), sc, nil
+	g, source = laneGate(at.Base, sc)
+	return g, source, sc, nil
 }
 
 // testTally passes writes through and tallies bare go test ok and FAIL lines, even split across writes.
@@ -621,7 +616,7 @@ func previewLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandReques
 	fmt.Fprintf(req.Out, "would: rebase %s onto %s inside the lane; a conflict aborts it, lane unchanged (exit 3)\n",
 		plan.WorktreePath, plan.TargetRef)
 	fmt.Fprintf(req.Out, "would: verify in the lane: %s\n", verify)
-	fmt.Fprintf(req.Out, "would: apply the lane's diff uncommitted to the live tree, merging into any landed path you edited; %s\n", clean)
+	fmt.Fprintf(req.Out, "would: fast-forward %s to the lane head as commits, keeping uncommitted edits in landed paths (3-way merged); %s\n", plan.TargetRef, clean)
 	changed, err := targetTouchedPaths(ctx, repo.Main, plan.TargetOID+"..."+plan.SourceOID)
 	if err != nil {
 		return err
@@ -648,58 +643,8 @@ func previewLane(out io.Writer, repo *Repo, lane string) error {
 	return nil
 }
 
-// ErrLandRefused marks a land stopped before it changed the live tree: the apply or a merge failed.
+// ErrLandRefused marks a land stopped before it changed the live checkout: the branch move, a merge or the lane gate.
 var ErrLandRefused = errors.New("land refused")
-
-const gitlinkMode = "160000"
-
-// gitlinkPatch matches a patch header touching a submodule entry, which git apply cannot update without an index.
-var gitlinkPatch = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?m)^(?:index \S+ ` + gitlinkMode + `|(?:old|new|deleted file|new file) mode ` + gitlinkMode + `)`)
-})
-
-// applyLaneDiff applies the net diff from..to unstaged; a landed path dirty in the live tree is merged, not refused.
-func applyLaneDiff(ctx context.Context, main, from, to string, res *LandResult) error {
-	patch, err := runGit(ctx, main, nil, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
-		"--src-prefix=a/", "--dst-prefix=b/", "--no-relative", "--no-color", "--submodule=short", from, to, "--")
-	if err != nil {
-		return fmt.Errorf("git diff %s..%s: %w", ShortOID(from), ShortOID(to), err)
-	}
-	if len(patch) == 0 {
-		return nil
-	}
-	if gitlinkPatch().Match(patch) {
-		return fmt.Errorf("the lane changes a submodule, which cannot land uncommitted: %w", ErrLandRefused)
-	}
-	files, err := laneFiles(ctx, main, from, to)
-	if err != nil {
-		return err
-	}
-	merges, err := mergeDirtyPaths(ctx, main, from, to, files)
-	if err != nil {
-		return err
-	}
-	skip := excludeArgs(merges)
-	if len(merges) < len(files) {
-		if out, err := gitApply(ctx, main, patch, append([]string{"--check"}, skip...)...); err != nil {
-			return fmt.Errorf("git apply --check in %s: %s; nothing changed: %w", main, out, ErrLandRefused)
-		}
-		if out, err := gitApply(context.WithoutCancel(ctx), main, patch, skip...); err != nil {
-			return fmt.Errorf("git apply in %s failed after a clean --check, so the live tree may be partly changed "+
-				"(the lane and its branch are intact; compare with `git status`): %s: %w", main, out, err)
-		}
-	}
-	noteMerges(res, merges)
-	return writeMerges(main, merges)
-}
-
-// gitApply feeds patch to `git apply --binary` in main (extra flags first) and returns its trimmed output.
-func gitApply(ctx context.Context, main string, patch []byte, extra ...string) (string, error) {
-	cmd := gitCmd(ctx, append(append([]string{"-C", main, "apply", "--binary", "--whitespace=nowarn"}, extra...), "-")...)
-	cmd.Stdin = bytes.NewReader(patch)
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
-}
 
 // laneFiles lists every path the diff a..b touches, both sides of a rename.
 func laneFiles(ctx context.Context, dir, a, b string) ([]string, error) {
@@ -737,23 +682,55 @@ func afterLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 		}
 	}
 	printLanded(ctx, repo, req, landed, "branch "+branch+" kept")
+	if req.wantsHeadTest() {
+		out.HeadTest = runHeadTest(ctx, repo, req, landed.BeforeOID, landed.AfterOID)
+	}
 	return out, nil
+}
+
+// wantsHeadTest: a land runs the head test unless a drain does it once, or the gate already ran the tests.
+func (r LandRequest) wantsHeadTest() bool {
+	return !r.NoHeadTest && !r.NoVerify && !r.FullVerify && r.Verify == ""
 }
 
 // printLanded prints the one-line result, the landed diff stat and where plan ticks went.
 func printLanded(ctx context.Context, repo *Repo, req LandRequest, landed *LandResult, state string) {
 	files, _ := targetTouchedPaths(ctx, repo.Main, landed.BeforeOID+".."+landed.AfterOID)
-	fmt.Fprintf(req.Out, "landed %s: %d files uncommitted in %s; %s\n", req.Name, len(files), repo.Main, state)
+	branch, _ := currentWorktreeBranch(repo.Main)
+	fmt.Fprintf(req.Out, "landed %s: %d files committed, %s at %s in %s; %s\n", req.Name, len(files),
+		cmp.Or(branch, "HEAD"), ShortOID(landed.AfterOID), repo.Main, state)
+	holders := PathHolders(repo.Main, slices.Concat(landed.Merged, landed.Conflicted))
 	if len(landed.Merged) > 0 {
-		fmt.Fprintf(req.Out, "merged into your uncommitted edits: %s\n", strings.Join(landed.Merged, ", "))
+		fmt.Fprintf(req.Out, "kept your uncommitted edits, merged in: %s\n", withHolders(landed.Merged, holders))
+	}
+	if len(landed.Unstaged) > 0 {
+		fmt.Fprintf(req.Out, "staged edits now unstaged (content kept in the file): %s\n", strings.Join(landed.Unstaged, ", "))
+	}
+	if len(landed.StagedSaved) > 0 {
+		fmt.Fprintf(req.Out, "staged bytes the file did not hold, kept: %s\n", strings.Join(landed.StagedSaved, "; "))
+	}
+	for _, k := range landed.KeptUntracked {
+		fmt.Fprintf(req.Out, "kept untracked %s\n", k)
 	}
 	if len(landed.Conflicted) > 0 {
-		fmt.Fprintf(req.Out, "conflict markers left in (both sides changed the same lines): %s\n", strings.Join(landed.Conflicted, ", "))
+		fmt.Fprintf(req.Out, "conflict markers left in (both sides changed the same lines): %s\n", withHolders(landed.Conflicted, holders))
 	}
 	if stat, err := runGit(ctx, repo.Main, nil, "diff", "--stat", landed.BeforeOID, landed.AfterOID, "--"); err == nil {
 		fmt.Fprint(req.Out, string(stat))
 	}
 	fmt.Fprintln(req.Out, "plan ticks: none at landing; they tick when you commit with Task: trailers or run `plan task --done`")
+}
+
+// withHolders joins paths, each followed by its holder's note ("inherited from X" for a gone one).
+func withHolders(rels []string, holders map[string]Holder) string {
+	parts := make([]string, len(rels))
+	for i, r := range rels {
+		parts[i] = r
+		if h, ok := holders[r]; ok {
+			parts[i] += " (" + h.Note() + ")"
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // removeLanded removes a landed lane's worktree once it is idle; its branch always stays until `worktree clean`.

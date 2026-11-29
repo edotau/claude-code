@@ -14,10 +14,15 @@ internal/dev/worktree/land.go:acquire	unversioned: text: the land-lock holder pi
 internal/dev/worktree/land.go:editQueueWithin	land-queue
 internal/dev/worktree/land.go:withLandRun	unversioned: text: the land-lease owner file (pid and lane) beside the lease lock
 internal/dev/worktree/landbatch.go:DrainQueue	unversioned: text: the drainer lease holder pid and who, beside the drain lease
+internal/dev/worktree/landmerge.go:lockIndex	unversioned: git index: the private land index renamed over the real one from a held index.lock, git's own protocol
+internal/dev/worktree/landmerge.go:openLock	unversioned: empty lock: index.lock created O_EXCL, git's own lock file
+internal/dev/worktree/landmerge.go:restorePath	unversioned: working-tree file: a touched path's pre-land bytes written back when a land is undone
+internal/dev/worktree/landmerge.go:saveStagedOnly	unversioned: blob bytes: staged-only content kept under <gitdir>/land-staged/<to>/<path>
 internal/dev/worktree/landmerge.go:writeMerges	unversioned: text: the merged landed files written into the live tree
 internal/dev/worktree/landmerge.go:writeSides	unversioned: text: a landed file three-way merged with the live edit, conflict markers kept
 internal/dev/worktree/landstats.go:recordAttempt	land-attempts
 internal/dev/worktree/landstats.go:trimAttempts	land-attempts
+internal/dev/worktree/lanegate.go:PatchID	unversioned: scratch: the lane diff written to a temp file to hash it
 internal/dev/worktree/ledger.go:CloseLedger	unversioned: memory-bank: worktree ledger close
 internal/dev/worktree/ledger.go:editLedger	unversioned: memory-bank: worktree ledger log line and task fill
 internal/dev/worktree/ledger.go:openLedger	unversioned: memory-bank: worktree ledger open
