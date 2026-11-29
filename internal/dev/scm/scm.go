@@ -124,6 +124,9 @@ func redact(remote string) string {
 }
 
 func splitRemote(r string) (host, path string, ok bool) {
+	if h, p, ok := plainHTTPSRemote(r); ok {
+		return h, p, true
+	}
 	if strings.Contains(r, "://") {
 		u, err := url.Parse(r)
 		if err != nil || u.Hostname() == "" {
@@ -134,6 +137,33 @@ func splitRemote(r string) (host, path string, ok bool) {
 	at := strings.LastIndex(r, "@")
 	h, p, found := strings.Cut(r[at+1:], ":")
 	return h, p, found && h != "" && p != ""
+}
+
+// plainHTTPSRemote handles only URLs whose host and path need no URL decoding or validation.
+func plainHTTPSRemote(r string) (host, path string, ok bool) {
+	if !strings.HasPrefix(r, "https://") {
+		return "", "", false
+	}
+	h, p, found := strings.Cut(r[len("https://"):], "/")
+	if !found || h == "" || !plainURLPart(h, false) || !plainURLPart(p, true) {
+		return "", "", false
+	}
+	return h, "/" + p, true
+}
+
+func plainURLPart(s string, path bool) bool {
+	punct := ".-"
+	if path {
+		punct = ".-/_"
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(punct, c) >= 0 {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // OriginURL reads the current directory's origin remote.

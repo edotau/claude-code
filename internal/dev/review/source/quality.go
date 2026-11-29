@@ -967,7 +967,7 @@ func proseLines(b commentBlock, lang string) []string {
 			continue
 		}
 		text := commentText(t, lang)
-		if commentSectionHeader().MatchString(text) {
+		if strings.Contains(text, ":") && commentSectionHeader().MatchString(text) {
 			break
 		}
 		if text == "" || strings.Trim(text, "-=") == "" || textutil.HasAnyPrefix(text, commentTags...) {

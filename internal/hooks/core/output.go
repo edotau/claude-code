@@ -25,39 +25,50 @@ type claudeStyle struct {
 	allowWithInput bool // an updatedInput on PreToolUse is an explicit allow
 }
 
+// claudeInner keeps map-key order on the wire; pointers preserve present-but-empty reasons and maps.
+type claudeInner struct {
+	AdditionalContext        string          `json:"additionalContext,omitempty"`
+	HookEventName            string          `json:"hookEventName"`
+	PermissionDecision       string          `json:"permissionDecision,omitempty"`
+	PermissionDecisionReason *string         `json:"permissionDecisionReason,omitempty"`
+	UpdatedInput             *map[string]any `json:"updatedInput,omitempty"`
+	UpdatedToolOutput        *map[string]any `json:"updatedToolOutput,omitempty"`
+}
+
 // claudeDoc renders the hookSpecificOutput document with one agent's deviations from Claude's shape.
 func claudeDoc(event string, r Result, style claudeStyle) string {
 	if r.Stdout != "" {
 		return r.Stdout
 	}
-	inner := map[string]any{}
+	inner := claudeInner{AdditionalContext: r.Context}
 	if event == "PreToolUse" {
 		switch d := decisionName(r.Decision, style.askAsDeny); {
 		case d != "":
-			inner["permissionDecision"] = d
-			inner["permissionDecisionReason"] = r.Reason
+			inner.PermissionDecision = d
+			inner.PermissionDecisionReason = &r.Reason
 		case style.allowWithInput && r.UpdatedInput != nil:
-			inner["permissionDecision"] = "allow"
+			inner.PermissionDecision = "allow"
 		}
 		if r.UpdatedInput != nil {
-			inner["updatedInput"] = r.UpdatedInput
+			inner.UpdatedInput = &r.UpdatedInput
 		}
 	}
 	if event == "PostToolUse" && r.UpdatedToolOutput != nil {
-		inner["updatedToolOutput"] = r.UpdatedToolOutput
+		inner.UpdatedToolOutput = &r.UpdatedToolOutput
 	}
-	if r.Context != "" {
-		inner["additionalContext"] = r.Context
+	doc := struct {
+		HookSpecificOutput *claudeInner `json:"hookSpecificOutput,omitempty"`
+		SystemMessage      string       `json:"systemMessage,omitempty"`
+	}{SystemMessage: r.SystemMessage}
+	if inner != (claudeInner{}) {
+		inner.HookEventName = event
+		doc.HookSpecificOutput = &inner
 	}
-	doc := map[string]any{}
-	if len(inner) > 0 {
-		inner["hookEventName"] = event
-		doc["hookSpecificOutput"] = inner
+	if doc.HookSpecificOutput == nil && doc.SystemMessage == "" {
+		return ""
 	}
-	if r.SystemMessage != "" {
-		doc["systemMessage"] = r.SystemMessage
-	}
-	return marshalDoc(doc)
+	b, _ := json.Marshal(doc)
+	return string(b)
 }
 
 // outputCopilot is Copilot's flat shape; it has no ask, so ask is deny.
