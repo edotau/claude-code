@@ -928,8 +928,24 @@ func archivable(p Plan) (Summary, bool) {
 	return s, s.Ticked == s.Total && s.Total+s.Dropped > 0 && !slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.Claim != "" })
 }
 
-func archiveDir(root string) string {
-	return filepath.Join(paths.MemoryStoreDir(), "archive", "plans", Name(root))
+// ArchiveStray moves a plan filed under a wrong folder into root's archive home, leaving it when the target exists.
+func ArchiveStray(root, planPath string) error {
+	to := filepath.Join(archiveDir(root), filepath.Base(planPath))
+	return paths.WithFileLock(plansLock(), func() error {
+		if _, err := os.Lstat(to); err == nil {
+			return nil
+		}
+		return movePlan(Change{
+			Time: now(), Plan: planPath, Action: "archive", Rule: "stale repo folder",
+			Evidence: "same title filed under " + Name(root), Reopen: fmt.Sprintf("mv %s %s", to, planPath),
+		}, to)
+	})
+}
+
+func archiveDir(root string) string { return archiveDirNamed(Name(root)) }
+
+func archiveDirNamed(name string) string {
+	return filepath.Join(paths.MemoryStoreDir(), "archive", "plans", name)
 }
 
 // movePlan renames c.Plan to to and logs c; a failed log moves the plan back, so every move has its Reopen line.

@@ -2,6 +2,7 @@ package paths
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -53,14 +54,14 @@ const HomeRepo = "@home"
 // Repo is a checkout's name, the owner a clash qualifies it with, and the key (origin URL, else path) owning it.
 type Repo struct{ Name, Owner, Key string }
 
-// RepoName names root's git repo: origin's last path element, else the main checkout's folder; HomeRepo outside git.
+// RepoName names root's git repo: origin's last path element, else the main checkout's folder, else root's folder.
 func RepoName(root string) Repo {
 	if root == "" {
 		return Repo{Name: HomeRepo}
 	}
 	top, main := CheckoutOf(root)
 	if top == "" {
-		return Repo{Name: HomeRepo}
+		return Repo{Name: cmp.Or(repoPart(filepath.Base(root)), HomeRepo)}
 	}
 	url, ok := originURLFile(main)
 	if !ok {
@@ -71,6 +72,14 @@ func RepoName(root string) Repo {
 	}
 	main = Canon(main) // one key per checkout, whichever symlinked spelling reached it
 	return Repo{Name: repoPart(filepath.Base(main)), Owner: repoPart(filepath.Base(filepath.Dir(main))), Key: main}
+}
+
+// CheckoutFolderName is the folder-name fallback RepoName uses for root's main checkout; "" outside a checkout.
+func CheckoutFolderName(root string) string {
+	if _, main := CheckoutOf(root); main != "" {
+		return repoPart(filepath.Base(Canon(main)))
+	}
+	return ""
 }
 
 // originURLFile reads origin's url from main's plain .git/config; ok=false (ask git) for any layout it cannot decide.

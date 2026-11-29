@@ -74,6 +74,7 @@ func docsPlan(in *core.Input) core.Result {
 	case tool == "Bash":
 		return docs.TickOrBench(in)
 	case tool == "" && in.Nested("tool_input", "file_path") == "": // a Stop payload names no tool
+		docs.SweepRoot(in)
 		return dispatchhook.StopWatched(in)
 	}
 	return planMirror(in)

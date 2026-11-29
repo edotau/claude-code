@@ -53,6 +53,7 @@ func Save(in *core.Input, stderr io.Writer) int {
 		return core.ExitProceed
 	}
 	audit.Log(audit.PlanSaved, "save-plan", dest)
+	archiveStrayCopies(in, title, dest, stderr)
 	retireDraft(draftPath, approvedText, stderr)
 	return core.ExitProceed
 }
@@ -214,14 +215,17 @@ func planRepoRoot(cwd string) string {
 }
 
 // planHome files by Claude's launch dir (a cd moves cwd, not CLAUDE_PROJECT_DIR; other CLIs inherit it), else fallback.
-func planHome(in *core.Input, fallback string) string {
+func planHome(in *core.Input, fallback string) string { return plans.Home(planRoot(in, fallback)) }
+
+// planRoot is the checkout planHome files under.
+func planRoot(in *core.Input, fallback string) string {
 	if cfg := paths.ConfigDir(); paths.SameFile(planRepoRoot(fallback), cfg) { // a harness plan from any launch dir
-		return plans.Home(cfg)
+		return cfg
 	}
 	if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" && filepath.IsAbs(d) && in.Agent() == core.AgentClaude {
 		fallback = d
 	}
-	return plans.Home(planRepoRoot(fallback))
+	return planRepoRoot(fallback)
 }
 
 // planGitRoot is planRepoRoot without the cwd fallback: "" when cwd is in no repo.
@@ -398,11 +402,19 @@ func planDest(in *core.Input) (string, error) {
 		return "", nil
 	}
 	abs := paths.AnchorPath(in.Nested("tool_input", "file_path"), in.CWD)
-	base := filepath.Base(abs)
-	if !isMarkdownPath(abs) || !hasNameToken(base, "plan", "plans") {
+	if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
 		return "", nil
 	}
-	if _, err := os.Stat(abs); err == nil {
+	if dest, ok, err := strayFolderDest(in, abs); ok || err != nil {
+		return dest, err
+	}
+	return rootPlanDest(in, abs)
+}
+
+// rootPlanDest is the dated plan path for a plan-named markdown first written at a repo root or docs/.
+func rootPlanDest(in *core.Input, abs string) (string, error) {
+	base := filepath.Base(abs)
+	if !hasNameToken(base, "plan", "plans") {
 		return "", nil
 	}
 	dir := filepath.Dir(abs)
@@ -415,6 +427,21 @@ func planDest(in *core.Input) (string, error) {
 	}
 	slug := paths.Slug(strings.TrimSuffix(base, filepath.Ext(base)), "-", 60, "plan")
 	return freeDated(filepath.Join(planHome(in, root), time.Now().Format("2006-01-02")+"-"+slug))
+}
+
+// strayFolderDest is the dated path in this cwd's plans home for a new file written to another plans/<x>/ folder.
+func strayFolderDest(in *core.Input, abs string) (dest string, ok bool, err error) {
+	dir := filepath.Dir(abs)
+	home := planHome(in, in.CWD)
+	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || paths.SamePath(dir, home) {
+		return "", false, nil
+	}
+	stem := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+	if !undatedNameRe().MatchString(stem + "-") {
+		stem = time.Now().Format("2006-01-02") + "-" + paths.Slug(stem, "-", 60, "plan")
+	}
+	dest, err = freeDated(filepath.Join(home, stem))
+	return dest, err == nil, err
 }
 
 // freeDated is the first absent datedNames candidate; a stat failure is returned.
@@ -543,6 +570,12 @@ func Mirror(in *core.Input, stderr io.Writer) int {
 	}
 	path, content, ok := mirrorSource(in)
 	if !ok {
+		return core.ExitProceed
+	}
+	if in.PermissionMode != "" && in.PermissionMode != "plan" { // plan mode keeps editing the draft until approval
+		if err := fileRootDraft(in, path, content, stderr); err != nil {
+			fmt.Fprintf(stderr, "plan-mirror: %v\n", err)
+		}
 		return core.ExitProceed
 	}
 	err := paths.WithFileLockWithin(filepath.Join(paths.StateDir(), "plan-mirror"), hookLockWait, func() error {
