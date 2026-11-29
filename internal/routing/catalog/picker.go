@@ -473,7 +473,7 @@ type pickerCatalog struct {
 	Dropped []string `json:"dropped,omitempty"`
 	// DroppedWhy maps a dropped id to "deprecated <date>"; absent for a hand drop.
 	DroppedWhy map[string]string `json:"dropped_why,omitempty"`
-	// Gateway holds MenuIDs the AI Gateway serves though /serving-endpoints answers 403; they stay listed.
+	// Gateway holds MenuIDs only the AI Gateway serves; hidden from menus, used by the VS Code extension.
 	Gateway []string `json:"gateway,omitempty"`
 }
 
@@ -536,6 +536,9 @@ func moveGatewayDrops(c pickerCatalog) pickerCatalog {
 	return c
 }
 
+// hidden is every id kept out of general menus: the dropped and the gateway-only ones.
+func (c pickerCatalog) hidden() []string { return slices.Concat(c.Dropped, c.Gateway) }
+
 // pickerRecord reads this profile's record; only a missing record counts as empty.
 func pickerRecord(p *providers.Provider) (pickerCatalog, error) {
 	raw, found, err := vault.ReadCache(pickerKey(p))
@@ -557,7 +560,7 @@ func PickerModels(p *providers.Provider) ([]providers.ModelInfo, error) {
 // PickerDropped reads the ids dropped from this profile's picker.
 func PickerDropped(p *providers.Provider) ([]string, error) {
 	c, err := pickerRecord(p)
-	return c.Dropped, err
+	return c.hidden(), err
 }
 
 // pickerNewWithBaseline excludes configured aliases and the baseline menu using known wire equivalence.
@@ -609,7 +612,7 @@ func previewPickerModels(p *providers.Provider, live []providers.ModelInfo) ([]p
 	if err != nil {
 		return nil, err
 	}
-	return pickerNewWithBaseline(p, c.Models, live, providers.OpencodeMenu(), c.Dropped), nil
+	return pickerNewWithBaseline(p, c.Models, live, providers.OpencodeMenu(), c.hidden()), nil
 }
 
 // AppendPickerModels atomically appends additions without losing concurrent updates.
@@ -624,7 +627,7 @@ func AppendPickerModels(p *providers.Provider, live []providers.ModelInfo) (adde
 			return err
 		}
 		// Use the captured baseline to avoid a nested vault view inside this transaction.
-		added = pickerNewWithBaseline(p, c.Models, live, baseline, c.Dropped)
+		added = pickerNewWithBaseline(p, c.Models, live, baseline, c.hidden())
 		if len(added) == 0 {
 			return nil
 		}
@@ -792,10 +795,10 @@ func DroppedReasons(p *providers.Provider) (map[string]string, error) {
 // droppedLive is the dropped ids of p that the live listing still serves, for discovery to report as skipped.
 func droppedLive(p *providers.Provider, live []providers.ModelInfo) ([]string, error) {
 	c, err := pickerRecord(p)
-	if err != nil || len(c.Dropped) == 0 {
+	if err != nil || len(c.hidden()) == 0 {
 		return nil, err
 	}
-	drop := providers.MenuIDSet(c.Dropped)
+	drop := providers.MenuIDSet(c.hidden())
 	var out []string
 	for _, m := range live {
 		if drop[providers.MenuID(m.ID)] {
@@ -812,7 +815,7 @@ func OpencodeMenuFor(p *providers.Provider) ([]providers.OpencodeModel, error) {
 	if err != nil {
 		return out, err
 	}
-	dropped := providers.MenuIDSet(c.Dropped)
+	dropped := providers.MenuIDSet(c.hidden())
 	out = slices.DeleteFunc(out, func(m providers.OpencodeModel) bool { return dropped[providers.MenuID(m.ID)] })
 	saved := c.Models
 	seen := make(map[string]bool)

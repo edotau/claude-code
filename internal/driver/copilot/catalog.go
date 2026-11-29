@@ -260,9 +260,8 @@ func copilotRefresh(ctx context.Context, p *providers.Provider, scope serving.Sc
 	if err != nil {
 		return nil, err
 	}
-	infos = providers.GatewayModels(ctx, p, infos) // the endpoints the serving list hides; sealed with the rest
 	snapshot := serving.Snapshot{Schema: 1, Scope: scope, DiscoveredAt: time.Now().UTC(), Models: infos,
-		CheckedAt: old.CheckedAt, Checks: old.Checks}
+		Gateway: providers.GatewayModels(ctx, p, infos), CheckedAt: old.CheckedAt, Checks: old.Checks}
 	if _, err := catalog.Seal(p, snapshot, false); err != nil {
 		fmt.Fprintf(os.Stderr, "copilot: %s discovery not saved: %v\n", p.Name, err)
 	}

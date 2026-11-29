@@ -281,7 +281,6 @@ type ModelInfo struct {
 	ModelClass   string   `json:",omitempty"`
 	ContextToken int      `json:",omitempty"`
 	OutputToken  int      `json:",omitempty"`
-	Gateway      bool     `json:",omitempty"` // left out of the serving list; the probe or the proxy decides whether AI Gateway serves it
 }
 
 // ReadyChat reports a READY llm/v1/chat serving endpoint.
@@ -313,17 +312,18 @@ const gatewayModelCap = 32
 // systemAIPageSize is Unity Catalog's largest page; system.ai holds about 120 models, so one page reads them all.
 const systemAIPageSize = 1000
 
-// GatewayModels adds the system.ai chat endpoints a serving list hides; a failed read keeps known as it is.
+// GatewayModels lists the system.ai chat endpoints the serving list known hides; only the VS Code extension uses them.
 func GatewayModels(ctx context.Context, p *Provider, known []ModelInfo) []ModelInfo {
 	if p.Preset != PresetDatabricks {
-		return known
+		return nil
 	}
 	host := PresetHost(p.Host)
 	have := map[string]bool{}
 	for _, m := range known {
 		have[m.ID] = true
 	}
-	out, added := known, 0
+	var out []ModelInfo
+	added := 0
 	for _, name := range systemAIModels(ctx, p, host) {
 		if !strings.HasPrefix(name, models.DatabricksPrefix) || have[name] || added == gatewayModelCap {
 			continue
@@ -367,7 +367,6 @@ func gatewayEndpoint(ctx context.Context, p *Provider, host, name string) (Model
 		return ModelInfo{}, false
 	}
 	info := entryInfo(entries[0])
-	info.Gateway = true
 	return info, info.ReadyChat()
 }
 

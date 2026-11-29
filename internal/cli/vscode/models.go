@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,23 +84,26 @@ func buildProfiles(ctx context.Context) ([]profileEntry, error) {
 		if base == "" {
 			base = routerBase(ctx)
 		}
-		out = append(out, profileEntry{Profile: name, Base: proxy.SessionBase(base, name), Models: profileModels(p, snap.Models)})
+		out = append(out, profileEntry{Profile: name, Base: proxy.SessionBase(base, name), Models: profileModels(p, snap)})
 	}
 	return out, nil
 }
 
-// profileModels maps p's READY chat endpoints to entries; an endpoint p has no route for is left out.
-func profileModels(p *providers.Provider, infos []providers.ModelInfo) []modelEntry {
+// profileModels maps snap's READY chat endpoints to entries, gateway-only ones labelled; unroutable ones are left out.
+func profileModels(p *providers.Provider, snap serving.Snapshot) []modelEntry {
 	out := []modelEntry{}
 	gateway := catalog.GatewayIDs(p)
-	for _, info := range infos {
+	for _, info := range snap.Gateway {
+		gateway[providers.MenuID(info.ID)] = true
+	}
+	for _, info := range slices.Concat(snap.Models, snap.Gateway) {
 		if !info.ReadyChat() {
 			continue
 		}
 		if wire, ok, _ := providers.WireFor(p, info.ID); ok {
 			m := modelFor(p, info, wire)
 			if gateway[providers.MenuID(info.ID)] {
-				m.Name += " (AI Gateway)" // the proxy sends it to Unity AI Gateway, which bills the per-user budget
+				m.Name += " (AI Gateway)" // only this extension reaches Unity AI Gateway; it bills the per-user budget
 			}
 			out = append(out, m)
 		}

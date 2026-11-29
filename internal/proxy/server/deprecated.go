@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
@@ -165,14 +166,28 @@ func (r *Router) gatewayTarget(t providers.Target, dialect string) (string, prov
 	return u, t, true
 }
 
-// viaGateway sends on the AI Gateway for a marked model, else on servingURL and replays once on a gateway-only 403.
-func (r *Router) viaGateway(t providers.Target, dialect, servingURL string,
+// fromExtension is a request the VS Code extension sent, the only caller on the AI Gateway (a header, not a credential).
+func fromExtension(in *http.Request) bool {
+	return in.Header.Get(proxy.AgentHeader) == proxy.AgentVSCode
+}
+
+// errGatewayExtension refuses a gateway-only model to every caller but the extension.
+func errGatewayExtension(model string) error {
+	return fmt.Errorf("%s is served only via Unity AI Gateway, which only the VS Code Databricks chat-model extension uses", model)
+}
+
+// viaGateway sends on servingURL; the extension's marked model goes to the AI Gateway, others' is refused.
+func (r *Router) viaGateway(in *http.Request, t providers.Target, dialect, servingURL string,
 	send func(url string, t providers.Target) (*http.Response, error)) (*http.Response, error) {
-	if u, gt, ok := r.gatewayTarget(t, dialect); ok {
+	ext := fromExtension(in)
+	if !ext && r.gatewayMarked(t.Provider, t.Model) {
+		return nil, errGatewayExtension(t.Model)
+	}
+	if u, gt, ok := r.gatewayTarget(t, dialect); ok && ext {
 		return send(u, gt)
 	}
 	resp, err := send(servingURL, t)
-	if err != nil || !r.learnGateway(t, resp) {
+	if err != nil || !r.learnGateway(t, resp) || !ext {
 		return resp, err
 	}
 	u, gt, ok := r.gatewayTarget(t, dialect)

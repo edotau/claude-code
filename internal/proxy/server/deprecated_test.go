@@ -12,6 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -144,11 +145,14 @@ func gatewayRouter(t *testing.T, up *rawUp, tweak func(*Router)) (*httptest.Serv
 	return srv, router, log
 }
 
-// A gateway-only 403 marks the model, replays once on the AI Gateway with the same bearer, and persists the mark.
+// vscodeHdr is what the VS Code chat-model extension sends; no other caller may reach the AI Gateway.
+var vscodeHdr = map[string]string{proxy.AgentHeader: proxy.AgentVSCode}
+
+// For the extension a gateway-only 403 marks the model, replays once on the gateway with the same bearer, persisted.
 func TestGatewayOnly403RetriesOnTheGateway(t *testing.T) {
 	up := newGatewayUp(t)
 	srv, r, log := gatewayRouter(t, up, nil)
-	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", `{"model":"databricks-gpt-6-2-sol","input":"hi"}`, nil)
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", `{"model":"databricks-gpt-6-2-sol","input":"hi"}`, vscodeHdr)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, want the gateway's 200", resp.StatusCode)
 	}
@@ -175,7 +179,7 @@ func TestGatewayOnly403RetriesOnTheGateway(t *testing.T) {
 	}
 }
 
-// A pre-marked model goes straight to the gateway: the serving path is never called.
+// For the extension a pre-marked model goes straight to the gateway: the serving path is never called.
 func TestGatewayMarkedModelSkipsServing(t *testing.T) {
 	up := newGatewayUp(t)
 	srv, _, _ := gatewayRouter(t, up, func(r *Router) {
@@ -187,7 +191,7 @@ func TestGatewayMarkedModelSkipsServing(t *testing.T) {
 		r.gateway[scope+":gpt-6-2-sol"], r.gatewayAt[scope] = time.Now(), time.Now()
 	})
 	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/openai/chat/completions",
-		`{"model":"databricks-gpt-6-2-sol","messages":[]}`, nil)
+		`{"model":"databricks-gpt-6-2-sol","messages":[]}`, vscodeHdr)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d, want 200", resp.StatusCode)
 	}
@@ -195,5 +199,25 @@ func TestGatewayMarkedModelSkipsServing(t *testing.T) {
 	if len(g) != 1 || g[0].uri != "/ai-gateway/mlflow/v1/chat/completions" ||
 		passthroughModel([]byte(g[0].body)) != "system.ai.gpt-6-2-sol" {
 		t.Fatalf("upstream calls %+v, want one gateway chat call with model system.ai.gpt-6-2-sol", g)
+	}
+}
+
+// Any other caller never reaches the AI Gateway: the first answer is the 403 and marks the model, then it is refused.
+func TestGatewayOnlyRefusedOutsideTheExtension(t *testing.T) {
+	up := newGatewayUp(t)
+	srv, r, _ := gatewayRouter(t, up, nil)
+	body := `{"model":"databricks-gpt-6-2-sol","input":"hi"}`
+	if resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil); resp.StatusCode == http.StatusOK {
+		t.Fatalf("status %d, want the workspace's refusal", resp.StatusCode)
+	}
+	r.bg.Wait()
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/dbx/responses/responses", body, nil)
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("marked model status %d, want a refusal", resp.StatusCode)
+	}
+	for _, c := range up.got() {
+		if strings.HasPrefix(c.uri, "/ai-gateway/") {
+			t.Fatalf("non-extension call reached %s", c.uri)
+		}
 	}
 }

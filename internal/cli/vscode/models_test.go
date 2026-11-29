@@ -78,10 +78,13 @@ func TestPrintModelsListsDevEndpoints(t *testing.T) {
 func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
 	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks,
 		Routes: map[string]string{providers.ProtocolResponses: "https://dev.cloud.databricks.com/serving-endpoints"}}
-	got := profileModels(p, []providers.ModelInfo{
+	got := profileModels(p, serving.Snapshot{Models: []providers.ModelInfo{
 		{ID: "databricks-gpt-6-1-sol", Task: "llm/v1/chat", Ready: "READY"},
 		{ID: "databricks-qwen3-next-80b", Task: "llm/v1/chat", Ready: "READY"},
-	})
+	}, Gateway: []providers.ModelInfo{{ID: "databricks-gpt-6-2-sol", Task: "llm/v1/chat", Ready: "READY"}}})
+	if len(got) == 2 && got[1].ID == "databricks-gpt-6-2-sol" && got[1].Name == "databricks-gpt-6-2-sol (AI Gateway)" {
+		got = got[:1] // the gateway-only endpoint is listed, labelled
+	}
 	if len(got) != 1 || got[0].ID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
 		got[0].StatefulResponses == nil || *got[0].StatefulResponses {
 		t.Fatalf("models = %+v, want only the stateless Responses endpoint (no openai route for qwen)", got)

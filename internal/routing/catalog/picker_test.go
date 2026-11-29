@@ -238,13 +238,13 @@ func seedPicker(t *testing.T, p *providers.Provider, c pickerCatalog) {
 	}
 }
 
-// An old "gateway-only" drop reads as Gateway, not dropped; a deprecated drop stays dropped.
+// An old "gateway-only" drop reads as Gateway; both stay hidden from menus, only the Gateway set is the extension's.
 func TestGatewayOnlyDropMigratesToGateway(t *testing.T) {
 	p := dropFixture(t)
 	seedPicker(t, p, pickerCatalog{Dropped: []string{"databricks-gw", "databricks-old"},
 		DroppedWhy: map[string]string{"databricks-gw": "gateway-only 2026-11-21", "databricks-old": "deprecated 2026-11-20"}})
-	if got, _ := PickerDropped(p); !slices.Equal(got, []string{"databricks-old"}) {
-		t.Fatalf("dropped = %v, want only databricks-old", got)
+	if got, _ := PickerDropped(p); !slices.Equal(got, []string{"databricks-old", "databricks-gw"}) {
+		t.Fatalf("hidden = %v, want databricks-old and databricks-gw", got)
 	}
 	if got := GatewayIDs(p); !got[providers.MenuID("databricks-gw")] || len(got) != 1 {
 		t.Fatalf("gateway = %v, want databricks-gw", got)

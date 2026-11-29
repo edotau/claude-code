@@ -649,7 +649,7 @@ func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body prox
 	if count {
 		dialect = "" // count_tokens has no gateway path, and an empty dialect has no gateway URL
 	}
-	resp, err := r.viaGateway(t, dialect, servingURL, send)
+	resp, err := r.viaGateway(in, t, dialect, servingURL, send)
 	if err != nil {
 		return false, err
 	}
@@ -703,7 +703,7 @@ func (r *Router) tryOpenAI(w *statusWriter, in *http.Request, body []byte, t pro
 		}
 	}
 	servingURL := served.EndpointURL(route, providers.ProtocolOpenAI, t.Model, false)
-	resp, err := r.viaGateway(t, providers.ProtocolOpenAI, servingURL, func(url string, tt providers.Target) (*http.Response, error) {
+	resp, err := r.viaGateway(in, t, providers.ProtocolOpenAI, servingURL, func(url string, tt providers.Target) (*http.Response, error) {
 		b := out
 		if tt.Model != t.Model {
 			var err error
@@ -803,7 +803,7 @@ func replayReminted(ctx context.Context, p *providers.Provider, sent string,
 }
 
 func authRejected(resp *http.Response, p *providers.Provider) bool {
-	if gatewayOnly403(resp, p) { // a workspace answer about the model, not the credential: the gateway replay handles it
+	if gatewayOnly403(resp, p) { // a workspace answer about the model, not the credential
 		return false
 	}
 	return (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || invalidToken(resp, p)) &&

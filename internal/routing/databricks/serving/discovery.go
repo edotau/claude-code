@@ -38,6 +38,7 @@ type Snapshot struct {
 	Scope        Scope                 `json:"scope"`
 	DiscoveredAt time.Time             `json:"discovered_at"`
 	Models       []providers.ModelInfo `json:"models"`
+	Gateway      []providers.ModelInfo `json:"gateway,omitempty"` // endpoints only Unity AI Gateway serves; the VS Code extension's
 	CheckedAt    time.Time             `json:"checked_at,omitzero"`
 	Checks       []CheckResult         `json:"checks,omitempty"`
 	CacheHit     bool                  `json:"-"`
@@ -242,8 +243,7 @@ func Discover(ctx context.Context, p *providers.Provider, refresh bool) (Snapsho
 	if err != nil {
 		return Snapshot{}, errors.New("serving endpoints discovery failed; no stale cache fallback")
 	}
-	infos = providers.GatewayModels(ctx, p, infos)
-	return Snapshot{Schema: 1, Scope: scope, DiscoveredAt: time.Now().UTC(), Models: infos,
+	return Snapshot{Schema: 1, Scope: scope, DiscoveredAt: time.Now().UTC(), Models: infos, Gateway: providers.GatewayModels(ctx, p, infos),
 		CheckedAt: old.CheckedAt, Checks: old.Checks, Identity: identity}, nil
 }
 

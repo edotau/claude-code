@@ -595,14 +595,18 @@ func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 	return resp, body, retried, nil
 }
 
-// sendHopGateway is sendHop on the AI Gateway for a marked model; a gateway-only 403 marks it and replays once there.
+// sendHopGateway is sendHop; the extension's marked model goes to the AI Gateway, others' is refused.
 func (r *Router) sendHopGateway(in *http.Request, cur passthroughHop, dialect string) (*http.Response, []byte, string, error) {
 	chat := isChatCompletion(dialect, cur.path.Path)
-	if u, gh, ok := r.gatewayHop(in, cur, dialect); ok {
+	ext := fromExtension(in)
+	if !ext && r.gatewayMarked(cur.p, cur.model) {
+		return nil, nil, "", errGatewayExtension(cur.model)
+	}
+	if u, gh, ok := r.gatewayHop(in, cur, dialect); ok && ext {
 		return r.sendHop(in, gh, u, chat)
 	}
 	resp, body, retried, err := r.sendHop(in, cur, cur.target(), chat)
-	if err != nil || !r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp) {
+	if err != nil || !r.learnGateway(providers.Target{Provider: cur.p, Model: cur.model}, resp) || !ext {
 		return resp, body, retried, err
 	}
 	u, gh, ok := r.gatewayHop(in, cur, dialect)
