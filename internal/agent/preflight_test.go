@@ -549,3 +549,31 @@ func TestPreflightWorkspaceCacheDeduplicatesCheck(t *testing.T) {
 		t.Fatalf("workspace probes within cache scope = %d, want 1", calls)
 	}
 }
+
+// A peek skips the probe, so its cached findings must not answer a live admission in the same scope.
+func TestPreflightWorkspaceCacheKeepsPeekApart(t *testing.T) {
+	vaulttest.Use(t)
+	p := &providers.Provider{Name: "peekkey", Provider: "databricks", Preset: providers.PresetDatabricks,
+		Host: "https://peekkey.example.com", Auth: providers.Auth{Type: providers.AuthPAT}}
+	if err := vault.Store(providers.AuthSecretName(p), "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = preflightTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errors.New("network unreachable")
+	})
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	ctx, stop := WithWorkspaceCache(providers.WithIdentity(context.Background(), providers.IdentityHeadless))
+	defer stop()
+	now := time.Now()
+	_ = launchWorkspaceFindings(PeekContext(ctx), "claude", p, router.State{}, now, &Preflight{})
+	if calls != 0 {
+		t.Fatalf("a peek probed %d times, want 0", calls)
+	}
+	_ = launchWorkspaceFindings(ctx, "claude", p, router.State{}, now, &Preflight{})
+	if calls != 1 {
+		t.Fatalf("live probes after a peek = %d, want 1", calls)
+	}
+}

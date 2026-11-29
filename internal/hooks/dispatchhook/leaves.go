@@ -965,15 +965,15 @@ func askTask(seg string) (name, task string) {
 	return name, normalizeTask(task)
 }
 
-// relayBrief is the caller's brief behind a hook-written relay prompt (read from its ask's file); else text.
+// relayBrief is the caller's brief behind a hook-written relay prompt, read only from a file the hook wrote; else text.
 func relayBrief(text string) string {
 	if !strings.HasPrefix(text, assets.RelayPromptMarker) {
 		return text
 	}
 	for line := range strings.SplitSeq(text, "\n") {
 		if _, file, err := relayInput(line); err == nil && file != "" {
-			if b, err := os.ReadFile(file); err == nil {
-				return string(b)
+			if b, ok := agent.ReadOwnBrief(file); ok {
+				return b
 			}
 		}
 	}

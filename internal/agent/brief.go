@@ -292,10 +292,32 @@ func reserveBrief(dir, prefix, content string) (string, error) {
 		}
 		_, werr := file.WriteString(content)
 		if cerr := file.Close(); werr != nil || cerr != nil {
+			_ = os.Remove(path)
 			return "", fmt.Errorf("write brief: %w", cmp.Or(werr, cerr))
 		}
 		return path, nil
 	}
+}
+
+// briefReadMax bounds ReadOwnBrief: a brief the hook wrote is a prompt, never megabytes.
+const briefReadMax = 1 << 20
+
+// ReadOwnBrief reads path only when WriteBrief could have made it: in the brief dir, a plain file, at most 1 MiB.
+func ReadOwnBrief(path string) (string, bool) {
+	dir, err := filepath.Abs(briefDir())
+	if err != nil || filepath.Dir(path) != dir || !briefName().MatchString(filepath.Base(path)) {
+		return "", false
+	}
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return "", false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	b, err := io.ReadAll(io.LimitReader(file, briefReadMax+1))
+	return string(b), err == nil && len(b) <= briefReadMax
 }
 
 // briefMaxAge is how old a brief file gets before the sweep removes it.

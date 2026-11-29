@@ -96,11 +96,13 @@ func recordRun(rec agent.Record) relayRun {
 	return relayRun{agent: rec.Agent, runner: rec.Runner, model: cmp.Or(rec.Model, rec.Reported, rec.Invoked)}
 }
 
-// relayLine: `RELAY: status= asked= ran= [runner=] model= family= [label=]`; an unrun relay says ran=none.
+// relayLine: `RELAY: status= asked= ran= [runner=] model= family= [label=]`; ran=none unrun, ran=unknown no record.
 func relayLine(in *core.Input, status string, run relayRun) string {
 	asked := cmp.Or(leafAgentType(in), relayAgent(in)) // the type the dispatcher typed (coworker, not pi)
 	switch status {
-	case relaySelfRan, relayAskFailed, relayUnattributed:
+	case relayUnattributed:
+		return strings.Join([]string{relayLinePrefix, "status=" + status, "asked=" + asked, "ran=unknown"}, " ")
+	case relaySelfRan, relayAskFailed:
 		return strings.Join([]string{relayLinePrefix, "status=" + status, "asked=" + asked, "ran=none"}, " ")
 	}
 	ran := cmp.Or(run.agent, "unknown")

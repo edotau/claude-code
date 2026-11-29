@@ -103,8 +103,12 @@ func SpawnArgvContext(ctx context.Context, rec *Record, argv, env []string) erro
 		defer forgetChosenProxy(ctx)
 	}
 	if spawnStub != nil {
+		_ = (EnvSpec{Mode: EnvClaude, Extra: env}).Environ(context.WithoutCancel(ctx)) // the seam builds the same env
+		if err := spawnStub(argv); err != nil {
+			return err
+		}
 		rec.Background = true
-		return spawnStub(argv)
+		return nil
 	}
 	exe, err := executable()
 	if err != nil {

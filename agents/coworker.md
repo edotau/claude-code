@@ -58,8 +58,8 @@ Run each step once; prefix every tool description with `coworker:`.
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
    running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
-4. Verify the claim: `rtk git diff --stat` shows only the brief's owned files, and the brief's `Verify:` command passes
-   (run it once). A miss goes in the report; never repair it yourself.
+4. Verify the claim: `rtk git diff --stat` shows only the brief's owned files, and the `Verify:` command quoted in your
+   prompt, if any, passes (run it once). A miss goes in the report; never repair it yourself.
 
 ## Report contract
 

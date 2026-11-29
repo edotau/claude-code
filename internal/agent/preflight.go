@@ -170,7 +170,7 @@ func checkWorkspaceCached(ctx context.Context, p *providers.Provider, st router.
 		return checkWorkspace(ctx, p, st, now, budget, pf, cmdRoute)
 	}
 	key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%t", p.Name, p.Host, p.BaseURL, p.Identity, p.Auth.Type,
-		p.Auth.Command, verdictFP(ctx, p), st[router.AccountOf(p)].AuthAt.UnixNano(), cmdRoute)
+		p.Auth.Command, verdictFP(ctx, p), st[router.AccountOf(p)].AuthAt.UnixNano(), cmdRoute) + fmt.Sprintf("|peek=%t", Peeking(ctx))
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok {
 		c.mu.Unlock()

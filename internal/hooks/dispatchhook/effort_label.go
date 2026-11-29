@@ -421,7 +421,7 @@ func relayAskLine(st string) (askLine, bool) {
 	if !externalTypes[st] {
 		return askLine{}, false
 	}
-	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "")
+	prompt, ok := assets.RelayPrompt(st, "/dev/null", "", "", "")
 	if !ok {
 		return askLine{}, false
 	}

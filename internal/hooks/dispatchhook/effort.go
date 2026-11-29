@@ -151,7 +151,11 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 		e.label(ctx, task)
 	}
 	e.note = strings.TrimSpace(e.note + "\n" + extraNote)
-	if in.Nested("permission_mode") == "auto" && e.changed && e.mode != modeQuery && !e.retyped(st) {
+	auto := in.Nested("permission_mode") == "auto" && e.changed && e.mode != modeQuery
+	if res, denied := e.relayDeny(in, promptField, auto); denied {
+		return res
+	}
+	if auto && !e.retyped(st) {
 		// auto mode gives no verdict on a hook-changed input: send the fixes as context, leave the call as sent
 		fields, _ := json.Marshal(changedFields(in.ToolInput(), e.updated))
 		e.note = strings.TrimSpace(e.note + "\ndispatch-effort: auto mode leaves this call unchanged; resend with " + string(fields))
@@ -160,8 +164,21 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 	return e.result()
 }
 
+// relayDeny blocks an auto-mode relay call this hook just wrapped: a Bash-only relay cannot run a raw brief.
+func (e *effortPlan) relayDeny(in *core.Input, promptField string, auto bool) (core.Result, bool) {
+	wrapped, _ := e.updated[promptField].(string)
+	if !auto || !strings.HasPrefix(wrapped, assets.RelayPromptMarker) || strings.HasPrefix(in.Nested("tool_input", "prompt"), assets.RelayPromptMarker) {
+		return core.Result{}, false
+	}
+	fields, _ := json.Marshal(changedFields(in.ToolInput(), e.updated))
+	return core.Result{Decision: core.Block, Reason: "dispatch-effort: auto mode cannot apply the relay's fixed prompt; resend this Agent call with " + string(fields) + " (copy it as is)"}, true
+}
+
 // workdirRe reads a brief header's `Workdir:` line (the rest of the line, spaces allowed) for the ask's --workdir.
 var workdirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Workdir:[ \t]*(.+?)[ \t\r]*$`) })
+
+// verifyRe reads a brief header's one-line `Verify:` command, which the relay cannot read from the brief file.
+var verifyRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Verify:[ \t]*(.+?)[ \t\r]*$`) })
 
 // relayPrompt swaps a relay type's prompt for its fixed ask: the brief goes to a file and the relay only runs the line.
 func (e *effortPlan) relayPrompt(promptField string) {
@@ -183,15 +200,22 @@ func (e *effortPlan) relayPrompt(promptField string) {
 		e.fix("dispatch-effort: relay brief file not written (" + err.Error() + "); the relay runs on the caller's prompt")
 		return
 	}
-	if prompt, ok := assets.RelayPrompt(st, path, workdir, codemode); ok {
+	verify := ""
+	if m := verifyRe().FindStringSubmatch(header); m != nil {
+		verify = m[1]
+	}
+	if prompt, ok := assets.RelayPrompt(st, path, workdir, codemode, verify); ok {
 		e.updated[promptField] = prompt
 		e.changed = true
 	}
 }
 
-// keepPiAgent adds an `Agent: pi` header line to a brief retyped from a Pi type to claude, so the leaf still runs Pi.
+// keepPiAgent restores a retyped relay wrapper's brief, then adds `Agent: pi` to a Pi type's brief retyped to claude.
 func (e *effortPlan) keepPiAgent(in *core.Input, fixType, promptField, task string) string {
 	st := in.Nested("tool_input", "subagent_type")
+	if raw := in.Nested("tool_input", "prompt"); fixType != "" && promptField == "prompt" && strings.HasPrefix(raw, assets.RelayPromptMarker) && task != raw {
+		e.updated[promptField] = task
+	}
 	piType := agentid.AgentOfType(st) == agentid.Pi || staleTypeTarget(st) != ""
 	if fixType != agentid.Claude || !piType || promptField != "prompt" || agentLineRe().MatchString(briefHeader(task)) {
 		return task

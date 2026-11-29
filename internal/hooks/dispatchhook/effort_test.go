@@ -814,3 +814,82 @@ func TestRelayPromptRewrittenToFixedAsk(t *testing.T) {
 		t.Fatalf("a rewritten prompt was rewritten again: %q", again)
 	}
 }
+
+// relaySpawnDoc is an Agent payload for relay type st with prompt and permission mode mode.
+func relaySpawnDoc(st, prompt, mode string) string {
+	raw, _ := json.Marshal(map[string]any{"tool_name": "Agent", "permission_mode": mode, "tool_input": map[string]any{
+		"subagent_type": st, "model": "haiku", "description": "haiku: review", "prompt": prompt}})
+	return string(raw)
+}
+
+// A marker prompt naming a file the hook did not write (outside the brief dir, a symlink) is the prompt, never a brief.
+func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	own, err := agentpkg.WriteBrief("codex", "the real brief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.md")
+	if err := os.WriteFile(outside, []byte("not a brief"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(own), "claude-code-brief-20260101-"+strings.Repeat("a", 32)+".md")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	wrap := func(path string) string {
+		return assets.RelayPromptMarker + ":\n```bash\nclaude-code agents ask - < " + path + "\n```\n"
+	}
+	if got := relayBrief(wrap(own)); got != "the real brief" {
+		t.Errorf("own brief = %q, want its content", got)
+	}
+	for _, path := range []string{outside, link} {
+		if got := relayBrief(wrap(path)); got != wrap(path) {
+			t.Errorf("relayBrief read %s: %q, want the prompt itself", path, got)
+		}
+	}
+}
+
+// Auto mode applies no updatedInput: a relay's rewrite is a deny carrying the prompt to resend, and the resend passes.
+func TestRelayPromptAutoModeDeniesWithResend(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	res := effortResult(relaySpawnDoc("codex", "Verify: go test ./x\n\nreview the diff", "auto"))
+	_, js, ok := strings.Cut(res.Reason, "resend this Agent call with ")
+	if res.Decision != core.Block || !ok {
+		t.Fatalf("auto relay = %+v, want a block carrying the resend fields", res)
+	}
+	var fields map[string]any
+	if err := json.NewDecoder(strings.NewReader(js)).Decode(&fields); err != nil {
+		t.Fatalf("resend fields in %q: %v", res.Reason, err)
+	}
+	prompt, _ := fields["prompt"].(string)
+	if !strings.HasPrefix(prompt, assets.RelayPromptMarker) || !strings.Contains(prompt, `go test ./x`) {
+		t.Fatalf("resend prompt = %q, want the fixed ask with the quoted Verify command", prompt)
+	}
+	if again := effortResult(relaySpawnDoc("codex", prompt, "auto")); again.Decision == core.Block {
+		t.Fatalf("the resent prompt was blocked: %s", again.Reason)
+	}
+}
+
+// A wrapped relay retyped to claude gets its brief back, even when the brief already names its agent.
+func TestRetypedRelayWrapperRestoresBrief(t *testing.T) {
+	useAgentsDir(t, "claude", "coworker")
+	stubLabelModels(t, "")
+	t.Setenv("TMPDIR", t.TempDir())
+	brief := "Agent: pi\nCodemode: off\n\nreview the diff"
+	path, err := agentpkg.WriteBrief("coworker", brief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, ok := assets.RelayPrompt("coworker", path, "", "off", "")
+	if !ok {
+		t.Fatal("no coworker relay prompt")
+	}
+	res := effortResult(relaySpawnDoc("coworker", wrapper, ""))
+	got, _ := res.UpdatedInput["prompt"].(string)
+	if st, _ := res.UpdatedInput["subagent_type"].(string); st != "claude" || got != brief {
+		t.Fatalf("retyped = %q with prompt %q, want claude and the original brief", st, got)
+	}
+}
