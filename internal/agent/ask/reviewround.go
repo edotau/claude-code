@@ -391,7 +391,7 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	if len(st.Rounds) == 0 {
 		return "", false
 	}
-	if last := st.Rounds[len(st.Rounds)-1]; last.Phase == phaseSelf { // a self phase ends only on a clean round
+	if last := st.Rounds[len(st.Rounds)-1]; last.Phase == phaseSelf { // a self phase stops early only when clean; the round cap hands over
 		return "clean", last.clean(st.Bar)
 	}
 	_, _, churned := st.churn(len(st.Rounds))

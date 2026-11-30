@@ -39,6 +39,7 @@ const (
 	stopFixerFailed    = "fixer-failed"
 	stopSimplifyFailed = "simplify-failed"
 	stopFinal          = "final"
+	stopHandover       = "handover"
 	phaseOther         = "other"
 	phaseSelf          = "self"
 	phaseFinal         = "final"
@@ -47,7 +48,7 @@ const (
 // ReviewLoopOptions are `review loop`'s flags; Args is the command line a --background child replays.
 type ReviewLoopOptions struct {
 	Mode, Agent, Fixer        string
-	Phase                     string // other (default), self (fixer's family, no cap) or final (one other-family round)
+	Phase                     string // other (default), self (fixer's family, capped like the rest) or final (one other-family round)
 	Rounds                    int
 	Uncommitted               bool
 	Base, Commit, Format, Pkg string
@@ -157,7 +158,7 @@ func (o ReviewLoopOptions) check() error {
 		return errors.New("--rounds needs at least 1")
 	case o.Mode == loopModeBench:
 		return o.checkBench()
-	case o.Rounds > DefaultReviewLoopRounds && o.Phase != phaseSelf:
+	case o.Rounds > DefaultReviewLoopRounds:
 		return fmt.Errorf("--rounds is at most %d in review mode: a diff still not clean after %d rounds needs a redesign, "+
 			"not another round", DefaultReviewLoopRounds, DefaultReviewLoopRounds)
 	case o.Mode != loopModeReview:
@@ -473,7 +474,7 @@ func loopLogf(format string, a ...any) {
 
 // run drives rounds: review, stop check, then a fix pass for every round short of the bar, until one is clean.
 func (d *reviewLoop) run(ctx context.Context) (string, error) {
-	for n := 1; d.o.Phase == phaseSelf || n <= d.o.Rounds; n++ {
+	for n := 1; n <= d.o.Rounds; n++ {
 		step := d.round
 		if d.o.Phase == phaseFinal {
 			step = d.finalRound
@@ -503,6 +504,9 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	if !done || stop == "clean" && d.owesFixes() {
 		if capped(d.o, n) {
 			stop, done = stopRounds, true
+			if d.o.Phase == phaseSelf {
+				stop = stopHandover
+			}
 		} else {
 			stop, done = d.fix(ctx, &stat) // re-read every open finding: fix it or contest it with a cite
 		}
@@ -1074,6 +1078,8 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 		out.Next = redesignNext(d.root, &d.st)
 	case stopFinal:
 		out.Next = selfRerun(d.o)
+	case stopHandover:
+		out.Next = handoverNext(d.o, d.st.ID)
 	}
 	var err error
 	if d.o.Format == helptext.JSON {

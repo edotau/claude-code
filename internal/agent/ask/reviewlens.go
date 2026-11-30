@@ -518,7 +518,7 @@ func (o ReviewLoopOptions) checkPhase() error {
 func roundsLine(o ReviewLoopOptions) string {
 	switch o.Phase {
 	case phaseSelf:
-		return "phase self, no cap, the fixer's family reviews, stop only on a clean round"
+		return fmt.Sprintf("phase self, up to %d rounds, then main resolves; the fixer's family reviews", o.Rounds)
 	case phaseFinal:
 		return "phase final, 1 round on the current tree, another family than the fixer's, no fix pass"
 	}
@@ -557,6 +557,20 @@ func selfRerun(o ReviewLoopOptions) string {
 	return cmd
 }
 
+// handoverNext tells main to resolve the open findings of ledger itself, then run the final phase on o's scope.
+func handoverNext(o ReviewLoopOptions, ledger string) string {
+	final := "claude-code review loop --phase final"
+	switch {
+	case o.Commit != "":
+		final += " --commit " + strconv.Quote(o.Commit)
+	case o.Base != "":
+		final += " --base " + strconv.Quote(o.Base)
+	default:
+		final += " --uncommitted"
+	}
+	return "resolve the open findings yourself: claude-code review resolve " + ledger + " <id> fix|contest|techdebt; then run " + final
+}
+
 // roundFamilies is the distinct model families of a round's reviewers, comma-joined in order.
 func roundFamilies(rs []reviewerRun) string {
 	var fams []string
@@ -573,5 +587,5 @@ func simplifiesIn(o ReviewLoopOptions, n int) bool {
 	return n == 1 && o.Simplify && o.Concept == "" && o.Phase != phaseSelf
 }
 
-// capped is whether round n is the last the cap allows; a self phase has no cap.
-func capped(o ReviewLoopOptions, n int) bool { return n == o.Rounds && o.Phase != phaseSelf }
+// capped is whether round n is the last the cap allows.
+func capped(o ReviewLoopOptions, n int) bool { return n == o.Rounds }
