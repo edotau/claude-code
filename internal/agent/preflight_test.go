@@ -592,7 +592,8 @@ func pairedOAuth(t *testing.T, userLife, spLife time.Duration) *providers.Provid
 	return p
 }
 
-// --user on a paired profile renews the user login: the keepalive context carries the identity and the user record is judged.
+// --user on a paired profile renews the user login: the keepalive context carries the identity and the user record
+// is judged.
 func TestTokenFindingUserRenewsUserOnPairedProfile(t *testing.T) {
 	p := pairedOAuth(t, 5*time.Minute, 5*time.Hour)
 	var got string
