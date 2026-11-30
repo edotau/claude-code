@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -59,9 +60,13 @@ func reviewLint(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
+// benchLoopCandidates is the bench loop's candidate count when --rounds is unset.
+const benchLoopCandidates = 2
+
 var reviewLoopPage = helptext.Page{
 	Usage: "claude-code review loop [--mode review|bench] [--concept f] [flags]",
-	About: "Review, fix and re-review in rounds; exit 0 only on a clean stop.",
+	About: "Review, fix and re-review in rounds (at most 3, stopping at the first clean one); exit 0 only on a clean stop.\n" +
+		"Round 1 runs the simplify stage to completion first, then the 2-3 reviewers read the simplified tree at once.",
 }
 
 // reviewLoop is `review loop`: parses flags, ask.ReviewLoop runs the rounds or the bench fix loop.
@@ -69,7 +74,7 @@ func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
 	o := ask.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds (1..3, stops at the first clean one), or bench candidates")
+	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds (1..3, stops at the first clean one; default 3), or bench candidates (default 2)")
 	fs.StringVar(&o.Agent, "agent", "", "reviewers, comma list; default: 2-3 of other model families than the fixer")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
@@ -77,7 +82,7 @@ func reviewLoop(args []string) int {
 	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
 	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
-	fs.BoolVar(&o.Simplify, "simplify", true, "review: run the simplify stage in round 1, beside the reviewers")
+	fs.BoolVar(&o.Simplify, "simplify", true, "review: run the simplify stage before round 1's review")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
 		o.Paths = append(o.Paths, s)
 		return nil
@@ -100,6 +105,11 @@ func reviewLoop(args []string) int {
 		return helptext.FailUsage("review loop: takes flags only, got %q", pos[0])
 	}
 	o.Format = *format
+	roundsSet := false
+	fs.Visit(func(f *flag.Flag) { roundsSet = roundsSet || f.Name == "rounds" })
+	if !roundsSet && o.Mode == "bench" {
+		o.Rounds = benchLoopCandidates
+	}
 	return ask.ReviewLoop(o)
 }
 

@@ -40,6 +40,7 @@ const (
 // reviewerRun is one reviewer's part of a round; Status is "completed" or "not run".
 type reviewerRun struct {
 	Agent   string `json:"agent"`
+	ID      string `json:"id,omitempty"` // the instance id when one agent runs twice in a round; finding ids use it
 	Model   string `json:"model,omitempty"`
 	Status  string `json:"status"`
 	Retried bool   `json:"retried,omitempty"`
@@ -211,7 +212,7 @@ func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
 				continue
 			}
 			n++
-			f.ID = fmt.Sprintf("%s-%d-%d", rep.Run.Agent, r.N, n)
+			f.ID = fmt.Sprintf("%s-%d-%d", cmp.Or(rep.Run.ID, rep.Run.Agent), r.N, n)
 			f.Reopened = st.reopens(f)
 			r.Findings = append(r.Findings, f)
 		}
@@ -494,7 +495,7 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 	for i, rep := range reports {
 		usage = sumReviewUsage(usage, rep.Usage)
 		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
-			reports[i].Run.Agent += "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
+			reports[i].Run.ID = rep.Run.Agent + "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
 		}
 	}
 	if n := mergeLensDuplicates(reports); n > 0 {

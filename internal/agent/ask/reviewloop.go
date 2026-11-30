@@ -50,7 +50,7 @@ type ReviewLoopOptions struct {
 	Paths, Args               []string
 	DryRun, Background        bool
 	Fix                       fixBar // --fix: the least severe level still fixed; zero is the default bar
-	Simplify                  bool   // the simplify stage, run in round 1 beside the reviewers
+	Simplify                  bool   // the simplify stage, run to completion before round 1's review
 	Job                       string // internal: the job record a detached loop closes
 	Reserved                  string // internal, bench: the commit sha whose loop slot the post-commit worker reserved
 }
@@ -85,6 +85,7 @@ type reviewLoopOut struct {
 	Ledger   string          `json:"ledger"`
 	Rounds   []loopRoundStat `json:"rounds"`
 	Simplify *simplifyOut    `json:"simplify,omitempty"`
+	SimpFail bool            `json:"simplify_failed,omitempty"`
 	Stop     string          `json:"stop"`
 	Open     []roundFinding  `json:"open"`
 	Test     string          `json:"test"`
@@ -106,7 +107,6 @@ type reviewLoop struct {
 	conceptDir string        // the root conceptRel is under: the repo, or the file's own directory outside it
 	conceptRel string        // the concept file, the fixer's only writable target; "" in a diff loop
 	simp       *simplifyOut
-	simpWrote  bool // round 1 reviewed a tree the simplify stage was changing
 	simpFailed bool
 }
 
@@ -167,6 +167,8 @@ func (o ReviewLoopOptions) check() error {
 // checkConcept refuses --lens without --concept, and a concept loop with a diff scope or bench mode.
 func (o ReviewLoopOptions) checkConcept() error {
 	switch {
+	case o.Concept != "" && strings.Contains(o.Agent, ","):
+		return errors.New("--concept reviews through one agent: drop the comma list from --agent")
 	case o.Concept == "" && o.Lens != "":
 		return errors.New("--lens goes with --concept")
 	case o.Concept == "":
@@ -231,8 +233,11 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		closeLoopJob(job, err)
 		return helptext.Fail("review loop: %v", err)
 	}
-	if stop == "clean" && d.simpFailed {
-		stop = stopSimplifyFailed
+	if d.simpFailed {
+		loopLogf("simplify failed; its edits to the tree, if any, stay")
+		if stop == "clean" {
+			stop = stopSimplifyFailed
+		}
 	}
 	rc = d.finish(ctx, stop)
 	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
@@ -292,13 +297,9 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 		return nil
 	}
 	author := fixerModel(ctx, d.fixer)
-	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: d.fixer, Fallback: route.FallbackAgents, Preview: true})
+	hops, err := ReviewHops(ctx, d.fixer, route.FallbackAgents)
 	if err != nil {
 		return err
-	}
-	hops := make([]Reviewer, 0, len(ch.Dispatches))
-	for _, h := range ch.Dispatches {
-		hops = append(hops, Reviewer{Agent: h.Agent.Name(), Model: h.Model})
 	}
 	d.reviewers = pickReviewers(author, hops, reviewerCount(ctx, d))
 	d.reviewer = d.reviewers[0]
@@ -328,7 +329,11 @@ func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
 
 // reviewerCount is 2 reviewers, 3 when the diff spans 4+ Go packages or touches the safety hooks or settings.
 func reviewerCount(ctx context.Context, d *reviewLoop) int {
-	files, err := diffFiles(ctx, d.cwd, d.baseRef(ctx))
+	base, err := d.baseRef(ctx)
+	if err != nil {
+		return 2
+	}
+	files, err := diffFiles(ctx, d.cwd, base)
 	if err != nil {
 		return 2
 	}
@@ -347,17 +352,26 @@ func reviewerCount(ctx context.Context, d *reviewLoop) int {
 	return 2
 }
 
-// baseRef is the commit the loop's diff scope starts from, the ledger's base before it exists.
-func (d *reviewLoop) baseRef(ctx context.Context) string {
+// baseRef is the commit the loop's diff scope starts from, the ledger's base before it exists; an error when unreadable.
+func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 	if d.base == "" {
 		d.base = cmp.Or(d.st.Base, d.st.Head)
 	}
 	if d.base == "" {
 		head, _ := proc.RunGit(ctx, d.root, "rev-parse", "HEAD")
-		scope, _ := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false) // check already passed
-		d.base, _ = scopeBase(ctx, d.cwd, scope, strings.TrimSpace(head))
+		scope, err := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false)
+		if err != nil {
+			return "", err
+		}
+		if d.base, err = scopeBase(ctx, d.cwd, scope, strings.TrimSpace(head)); err != nil {
+			d.base = ""
+			return "", err
+		}
 	}
-	return d.base
+	if d.base == "" {
+		return "", errors.New("the diff base is empty")
+	}
+	return d.base, nil
 }
 
 // reviewerList is every reviewer of a round; a loop built with only reviewer set has that one.
@@ -404,7 +418,7 @@ func (d *reviewLoop) dryRun() int {
 	rs := reviewerList(d)
 	simp := ""
 	if d.o.Simplify && d.o.Concept == "" {
-		simp = " + simplify in round 1"
+		simp = " + simplify before round 1's review"
 	}
 	fmt.Printf("review loop dry-run: %s\nrounds: 1..%d, %d reviewer(s)%s, stop at first clean round\nfix: %s\nreviewers: %s\n",
 		what, d.o.Rounds, len(rs), simp, d.o.Fix, reviewerLabels(rs))
@@ -450,22 +464,20 @@ func (d *reviewLoop) run(ctx context.Context) (string, error) {
 	return stopRounds, nil
 }
 
-// round runs review n, with the simplify stage beside it in round 1; a round short of the bar gets a fix pass.
+// round runs review n, with the simplify stage before it in round 1; a round short of the bar gets a fix pass.
 func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	setReviewProgress(d.job, fmt.Sprintf("round %d/%d", n, d.o.Rounds))
 	start := time.Now()
 	stat := loopRoundStat{N: n}
-	join := func() {}
 	if n == 1 && d.o.Simplify && d.o.Concept == "" {
-		join = startSimplify(ctx, d)
+		d.simplify(ctx) // finished before the review, so its diff, findings and cites come from the simplified tree
 	}
 	err := d.review(ctx, &stat)
-	join()
 	if err != nil {
 		return "", false, err
 	}
 	stop, done := d.st.stop()
-	if !done || stop == "clean" && owesRound(d, n) {
+	if !done || stop == "clean" && d.owesFixes() {
 		if n == d.o.Rounds {
 			stop, done = stopRounds, true
 		} else {
@@ -477,36 +489,33 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	return stop, done, nil
 }
 
-// owesRound: a clean round still owes its open findings, and a tree simplify changed meanwhile was not reviewed whole.
-func owesRound(d *reviewLoop, n int) bool { return d.owesFixes() || n == 1 && d.simpWrote }
-
-// startSimplify runs the simplify stage in the background and returns the join; its outcome lands in d.simp.
-func startSimplify(ctx context.Context, d *reviewLoop) func() {
-	setReviewProgress(d.job, "round 1: review and simplify")
-	s := simplifyStage{root: d.root, cwd: d.cwd, base: d.baseRef(ctx), fixer: d.fixer}
-	before := patchOf(d.root, s.base)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		start := time.Now()
-		out, err := s.run(ctx)
-		if out != nil {
-			out.Ms = time.Since(start).Milliseconds()
-		}
-		d.simp = out
-		if err != nil {
-			loopLogf("simplify: %v", err)
-			d.simpFailed = true
-		}
-	}()
-	return func() {
-		<-done
-		files := 0
-		if d.simp != nil {
-			files = d.simp.Files
-			addReviewUsage(d.job, d.simp.usage)
-		}
-		d.simpWrote = simplifyWrote(before, patchOf(d.root, s.base), files)
+// simplify runs the simplify stage to completion; its outcome lands in d.simp. An unreadable or empty base skips it.
+func (d *reviewLoop) simplify(ctx context.Context) {
+	base, err := d.baseRef(ctx)
+	if err != nil {
+		loopLogf("simplify skipped: %v", err)
+		return
+	}
+	setReviewProgress(d.job, "round 1: simplify")
+	s := simplifyStage{root: d.root, cwd: d.cwd, base: base, fixer: d.fixer}
+	before := patchOf(d.root, base)
+	start := time.Now()
+	out, err := s.run(ctx)
+	if out != nil {
+		out.Ms = time.Since(start).Milliseconds()
+		addReviewUsage(d.job, out.usage)
+	}
+	d.simp = out
+	if err != nil {
+		loopLogf("simplify: %v", err)
+		d.simpFailed = true
+	}
+	files := 0
+	if out != nil {
+		files = out.Files
+	}
+	if simplifyWrote(before, patchOf(d.root, base), files) {
+		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
 	}
 }
 
@@ -999,7 +1008,7 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	if stop == "clean" {
 		rc = 0
 	}
-	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Simplify: d.simp, Stop: stop, Open: d.lastOpen()}
+	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: d.lastOpen()}
 	if d.o.Concept != "" {
 		out.Concept = d.lens.concept
 		out.Next = "claude-code " + d.reviewer.Agent + " review --concept " + strconv.Quote(d.lens.concept) +
@@ -1023,6 +1032,9 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 func loopText(st *reviewFile, out reviewLoopOut) string {
 	var b strings.Builder
 	writeSimplify(&b, out.Simplify)
+	if out.SimpFail {
+		b.WriteString("simplify: failed; see the log above\n")
+	}
 	b.WriteString(st.status())
 	for _, f := range bySeverity(out.Open) {
 		fmt.Fprintf(&b, "open %s %s %s:%d %s\n", f.Severity, f.ID, f.File, f.Line, oneLine(f.Claim))
