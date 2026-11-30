@@ -724,7 +724,7 @@ func geminiMenu(d *dialog) agentMenu {
 		{"Login", "browser sign-in (agy)", "", func() bool {
 			return runAgy(d)
 		}},
-		{"VS Code profile", "open a VS Code window whose Antigravity extension runs on a profile", "", func() bool {
+		{"VS Code profile", "open VS Code with Antigravity on a profile", "", func() bool {
 			return geminiVSCodeWindow(d)
 		}},
 	}}
