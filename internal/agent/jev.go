@@ -352,7 +352,35 @@ func JevAgentCtx(ctx context.Context, brief string) string {
 		return ""
 	}
 	if res := jevAgentAnswer(ctx, brief); res.Confidence >= jev.Confident && agentid.Known(res.Pick) {
-		return res.Pick
+		return MaskAgent(res.Pick)
+	}
+	return ""
+}
+
+// MaskAgent is pick when it has a ready available-options row, else the next ready agent; pick when unjudgeable.
+func MaskAgent(pick string) string {
+	reg := loadRegistryWarn()
+	if reg == nil {
+		return pick
+	}
+	return maskAgent(AvailableOptions(reg, time.Now()), pick)
+}
+
+func maskAgent(rows []Option, pick string) string {
+	order := append([]string{agentid.Claude}, DefaultAgents...)
+	if !slices.Contains(order, pick) { // pi and local have no options rows
+		return pick
+	}
+	ready := func(a string) bool {
+		return slices.ContainsFunc(rows, func(o Option) bool { return o.Agent == a && o.Ready })
+	}
+	if ready(pick) {
+		return pick
+	}
+	for _, a := range order {
+		if ready(a) {
+			return a
+		}
 	}
 	return ""
 }

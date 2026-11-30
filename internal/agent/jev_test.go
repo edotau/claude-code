@@ -372,3 +372,16 @@ func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 	<-c.helperReady
 	return c.withHelper(), c.agent
 }
+
+func TestMaskAgentSkipsAgentWithNoReadyRow(t *testing.T) {
+	rows := []Option{{Agent: "codex", Ready: false}, {Agent: "claude", Ready: true}, {Agent: "gemini", Ready: true}}
+	if got := maskAgent(rows, "codex"); got != "claude" {
+		t.Fatalf("maskAgent(codex unready) = %q, want claude", got)
+	}
+	if got := maskAgent(rows, "gemini"); got != "gemini" {
+		t.Fatalf("maskAgent(gemini ready) = %q, want gemini", got)
+	}
+	if got := maskAgent(nil, "copilot"); got != "" {
+		t.Fatalf("maskAgent with no ready row = %q, want empty", got)
+	}
+}
