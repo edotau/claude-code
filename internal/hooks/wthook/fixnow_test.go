@@ -34,13 +34,13 @@ func reportFail(t *testing.T, kind worktree.FailureKind, subject string) string 
 // TestFixNowModesOnce: idle text at Stop, present text after a prompt, once per session with no plain repeat.
 func TestFixNowModesOnce(t *testing.T) {
 	cwd := fixNowEnv(t)
-	reportFail(t, worktree.FailAudit, "x")
+	id := reportFail(t, worktree.FailAudit, "x")
+	spawned, old := 0, fixNowSpawn
+	fixNowSpawn = func(string, []string) bool { spawned++; return true }
+	t.Cleanup(func() { fixNowSpawn = old })
 	idle := FixNow(&core.Input{SessionID: "sB", CWD: cwd})
-	for _, want := range []string{"fix now: audit x: boom; claim: claude-code failures claim ", "apply the recommended fix now",
-		"-autofix-audit-x.md", "owner idle: no prompt for 10m0s", "adds a restriction waits for the owner"} {
-		if idle.Decision != core.Block || !strings.Contains(idle.Reason, want) {
-			t.Fatalf("idle stop = %+v, want a continuation with %q", idle, want)
-		}
+	if want := "fix-now: dispatched " + id + " to claude; retry queued"; idle.Decision != core.Allow || idle.Context != want || spawned != 1 {
+		t.Fatalf("idle stop = %+v (spawned %d), want allow with %q", idle, spawned, want)
 	}
 	if again := FixNow(&core.Input{SessionID: "sB", CWD: cwd}); again.Decision != core.Allow {
 		t.Fatalf("second stop = %+v, want nothing (once per session)", again)
@@ -62,7 +62,7 @@ func TestFixNowClaimedGetsNothing(t *testing.T) {
 	if _, err := worktree.ClaimFailure(worktree.FailuresDir(), reportFail(t, worktree.FailContract, "z"), "peer"); err != nil {
 		t.Fatal(err)
 	}
-	if got := FixNow(&core.Input{SessionID: "sC", CWD: cwd}); strings.Contains(got.Reason, "contract z") {
+	if got := FixNow(&core.Input{SessionID: "sC", CWD: cwd}); strings.Contains(got.Context, "dispatched") {
 		t.Fatalf("claimed stop = %+v, want no directive", got)
 	}
 }
