@@ -88,10 +88,23 @@ func buildProfiles(ctx context.Context) ([]profileEntry, error) {
 	return out, nil
 }
 
-// profileModels maps p's READY chat endpoints to entries, leaving out unroutable and gateway-only ones.
+// failedIDs is the MenuID set saved probes reject (picker drops, failed checks); no verdict stays listed.
+func failedIDs(p *providers.Provider) map[string]bool {
+	dropped, _ := catalog.PickerDropped(p)
+	out := providers.MenuIDSet(dropped)
+	checks, _ := catalog.LoadCheckCache(p.Name)
+	for id, r := range checks {
+		if r.Status == serving.StatusFail || r.Status == serving.StatusBroken {
+			out[providers.MenuID(id)] = true
+		}
+	}
+	return out
+}
+
+// profileModels maps p's READY chat endpoints to entries, leaving out unroutable ones and ids a saved probe rejected.
 func profileModels(p *providers.Provider, infos []providers.ModelInfo) []modelEntry {
 	out := []modelEntry{}
-	hidden := catalog.GatewayIDs(p)
+	hidden := failedIDs(p)
 	for _, info := range infos {
 		if !info.ReadyChat() || hidden[providers.MenuID(info.ID)] {
 			continue
