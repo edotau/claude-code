@@ -240,7 +240,7 @@ func landFixtureAssertMainUntouched(t *testing.T, main, wantHEAD string) {
 	}
 }
 
-func TestScreenCheckoutsNotesTargetMismatch(t *testing.T) {
+func TestScreenCheckoutsStopsOnTargetMismatch(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
 	plan := &LandPlan{WorktreePath: filepath.Join(t.TempDir(), "missing-worktree")}
@@ -619,7 +619,7 @@ func conflictedOwnedWorktree(t *testing.T, session string) *Repo {
 }
 
 // A live process other than the caller inside the lane is noted on stderr, never an issue.
-func TestPreflightNotesLaneInUseByAnotherProcess(t *testing.T) {
+func TestPreflightRefusesLaneInUseByAnotherProcess(t *testing.T) {
 	repo := conflictedOwnedWorktree(t, "owner-S")
 	for _, tc := range []struct{ pid int }{{os.Getpid()}, {os.Getpid() + 100000}} {
 		stubProcesses(t, func(string) ([]Proc, error) { return []Proc{{PID: tc.pid, Comm: "vim"}}, nil })
