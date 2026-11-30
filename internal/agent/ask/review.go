@@ -450,3 +450,11 @@ func addReviewUsage(parent *agent.Record, usage wire.Usage) {
 	}
 	parent.Usage = &total
 }
+
+// modelAlias is the alias backing a model id (the id itself when it is an alias or has none).
+func modelAlias(model string) string {
+	if canonical, _, ok := models.Resolve(model); ok {
+		return cmp.Or(models.AliasOf(canonical), model)
+	}
+	return model
+}

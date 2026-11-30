@@ -342,11 +342,12 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 // pickReviewers is up to n reviewers, each from a different model family, by pickReviewer's order and fallback.
 func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
 	var out []Reviewer
+	authorAlias := modelAlias(authorModel)
 	for len(out) < n {
 		r := pickReviewer(authorModel, hops)
 		if slices.Contains(out, r) { // only the same-family fallback repeats: take another tier of it for a second sample
 			i := slices.IndexFunc(router.Aliases, func(m string) bool {
-				return m != authorModel && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
+				return m != authorAlias && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
 			})
 			if i < 0 {
 				break
