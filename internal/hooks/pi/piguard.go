@@ -32,6 +32,7 @@ const GuardName = "pi-guard"
 type piCall struct {
 	Tool      string         `json:"tool"`
 	Input     map[string]any `json:"input"`
+	Repair    bool           `json:"repair,omitempty"`    // only repair a handback's arguments; Pi calls this before its own validation
 	Exhausted bool           `json:"exhausted,omitempty"` // a handback call after its retries: record it, never refuse
 	CWD       string         `json:"cwd"`
 	SessionID string         `json:"session_id"`
@@ -41,14 +42,15 @@ type piCall struct {
 
 // piVerdict is the whole reply: Block blocks, only Allow runs the tool (on Path or Run); Usage is a tool error.
 type piVerdict struct {
-	Allow  bool     `json:"allow,omitempty"`
-	Block  string   `json:"block,omitempty"`
-	Path   string   `json:"path,omitempty"`
-	Run    []string `json:"run,omitempty"`
-	Usage  string   `json:"usage,omitempty"`
-	Notice string   `json:"notice,omitempty"` // one line the tool result carries: the contract budget notice
-	Text   string   `json:"text,omitempty"`   // the verify result: the fixing turn's redacted text, "" when it passed
-	Stdin  string   `json:"stdin,omitempty"`  // the text the Run argv reads on stdin: a report's body
+	Allow  bool           `json:"allow,omitempty"`
+	Block  string         `json:"block,omitempty"`
+	Path   string         `json:"path,omitempty"`
+	Run    []string       `json:"run,omitempty"`
+	Usage  string         `json:"usage,omitempty"`
+	Args   map[string]any `json:"args,omitempty"`   // the repaired handback arguments, set only when something was mended
+	Notice string         `json:"notice,omitempty"` // one line the tool result carries: the contract budget notice
+	Text   string         `json:"text,omitempty"`   // the verify result: the fixing turn's redacted text, "" when it passed
+	Stdin  string         `json:"stdin,omitempty"`  // the text the Run argv reads on stdin: a report's body
 }
 
 // piTools maps Pi's tool names to the Claude names the hooks match on.
@@ -87,6 +89,9 @@ func dropHookControlEnv() {
 
 // judgePi judges the call, then adds the owner's budget notice; a dispatch at the budget runs nothing.
 func judgePi(c piCall) piVerdict {
+	if c.Repair {
+		return repairHandbackArgs(c.Input)
+	}
 	v := judgePiCall(c)
 	if !v.Allow {
 		return v
@@ -457,6 +462,20 @@ func judgePiAction(c piCall) piVerdict {
 		v.Stdin = strOf(c.Input["body"])
 	}
 	return v
+}
+
+// repairHandbackArgs is an allow carrying the call's arguments with their known slips mended; none mended: no Args.
+func repairHandbackArgs(input map[string]any) piVerdict {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return piVerdict{Allow: true}
+	}
+	fixed, notes := wire.RepairHandback(string(raw))
+	var args map[string]any
+	if len(notes) == 0 || json.Unmarshal([]byte(fixed), &args) != nil {
+		return piVerdict{Allow: true}
+	}
+	return piVerdict{Allow: true, Args: args}
 }
 
 // judgeHandback allows a repaired call with a notice; a still-invalid one is an "incomplete" usage (a retry).

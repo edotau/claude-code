@@ -24,20 +24,21 @@ function hookEnv(): Record<string, string> {
   return env
 }
 
+const isObject = (a: any): boolean => typeof a === "object" && a !== null && !Array.isArray(a)
 const strArray = (a: any): boolean => Array.isArray(a) && a.every((s: any) => typeof s === "string")
 
 // judge sends the raw call to the harness, which normalizes the path and runs every hook; only {allow:true} allows.
-type Verdict = { block?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
-function judge(tool: string, input: any, cwd: string, sid: string, exhausted = false): Verdict {
+type Verdict = { args?: any; block?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
+function judge(tool: string, input: any, cwd: string, sid: string, exhausted = false, repair = false): Verdict {
   const stuck = (why: string) => ({ block: "pi guard: " + why + "; blocked" })
   try {
-    const out = execFileSync(BIN, ["hook", "PreToolUse", "--pi-guard"], { input: JSON.stringify({ tool, input, cwd, session_id: sid, exhausted }),
+    const out = execFileSync(BIN, ["hook", "PreToolUse", "--pi-guard"], { input: JSON.stringify({ tool, input, cwd, session_id: sid, exhausted, repair }),
       env: hookEnv(), timeout: BUDGET_MS, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"] })
     const v = JSON.parse(out)
     if (typeof v.block === "string" && v.block) return { block: v.block }
     if (typeof v.usage === "string" && v.usage && v.allow !== true) return { usage: v.usage }
     if (v.allow !== true) return stuck("unrecognized verdict")
-    return allowVerdict(v)
+    return { ...allowVerdict(v), args: isObject(v.args) ? v.args : undefined }
   } catch (err: any) {
     return stuck(err.signal ? "timed out (" + err.signal + ")" : String(err.code ?? err.message ?? "exit " + err.status))
   }
@@ -118,6 +119,8 @@ const ACTIONS: Record<string, any> = {
         text: { type: "string" }, files: { type: "array", items: { type: "string" }, description: "absolute paths to attach" } } } },
   handback: { label: "Hand back", executionMode: "sequential", promptSnippet: "handback: report the task's outcome; call it once, last",
     constrainedSampling: { type: "json_schema", strict: "prefer" },
+    // Pi validates arguments before execute: Go mends the known slips first (wire.RepairHandback); any failure keeps them
+    prepareArguments: (args: any) => (isObject(args) ? judge("handback", args, process.cwd(), "", false, true).args ?? args : args),
     description: "Finish: report the outcome of the task. Call once, last.",
     parameters: HANDBACK_SCHEMA },
 }

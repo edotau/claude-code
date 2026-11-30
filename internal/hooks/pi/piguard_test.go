@@ -173,6 +173,10 @@ func TestPiHandbackRepairedOrIncomplete(t *testing.T) {
 	if v := piGuard(t, "handback", slipped); !v.Allow || v.Run != nil || v.Usage != "" || !strings.Contains(v.Notice, "unfixed") {
 		t.Errorf("slipped handback = %+v, want allowed with a repair notice", v)
 	}
+	call := piCall{Tool: "handback", Repair: true, Input: map[string]any{"status": "DONE", "summary": "s", "unfixed": "x"}, modules: noModules}
+	if v := judgePi(call); !v.Allow || v.Args["unfixed"] == nil || len(v.Args["unfixed"].([]any)) != 1 || v.Args["subtree_index"] == nil {
+		t.Errorf("repair mode = %+v, want the mended arguments", v)
+	}
 	for _, in := range []map[string]any{{"status": "MAYBE", "summary": "s"}, {"status": "DONE", "summary": ""}, {"nope": 1}} {
 		if v := piGuard(t, "handback", in); v.Allow || v.Block != "" || !strings.HasPrefix(v.Usage, "handback incomplete: ") {
 			t.Errorf("handback %v = %+v, want an incomplete usage", in, v)
