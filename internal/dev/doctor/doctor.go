@@ -75,7 +75,7 @@ var doctorVerbs = map[string]doctorVerb{
 		fs.BoolVar(&o.refresh, "refresh", false, "re-list pinned Databricks models into the cache first")
 		allBuildsFlag(fs, o)
 	}, run: func(ctx context.Context, o *doctorOpts, _ []string) int {
-		hookAllBuilds = o.allBuilds
+		ctx = withAllBuilds(ctx, o.allBuilds)
 		if o.refresh {
 			refreshServed(ctx)
 		}

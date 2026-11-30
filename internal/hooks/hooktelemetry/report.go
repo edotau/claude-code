@@ -189,7 +189,7 @@ func (s *Report) add(line []byte, view View) {
 		return
 	}
 	if s.build != "" && row.Build != s.build {
-		s.Older++
+		s.Older += max(row.N, 1)
 		return
 	}
 	s.addRow(row, view)

@@ -22,6 +22,7 @@ type foldEntry struct {
 // foldState is the pending minute of counters, kept beside the day file until the minute rolls over.
 type foldState struct {
 	Minute string            `json:"minute"`
+	Build  string            `json:"build,omitempty"` // build that recorded the counters
 	Rows   []foldEntry       `json:"rows"`
 	Cache  []paths.CacheStat `json:"cache,omitempty"` // summed per cache name across the folded passes
 }
@@ -53,6 +54,9 @@ func saveFold(file string, st foldState) {
 
 // add counts the row into st.
 func (st *foldState) add(r Row) {
+	if b := Build(); st.Build != b {
+		st.Build = b // a pending fold from another build keeps its label only until counters are flushed below
+	}
 	ms := float64(r.Dur) / float64(time.Millisecond)
 	for i, e := range st.Rows {
 		if e.Event == r.Event && e.Module == r.Module {
@@ -80,7 +84,7 @@ func (st foldState) addCache(stats []paths.CacheStat) foldState {
 		cache[i].Evictions += c.Evictions
 	}
 	sort.Slice(cache, func(i, j int) bool { return cache[i].Name < cache[j].Name })
-	return foldState{st.Minute, st.Rows, cache}
+	return foldState{st.Minute, st.Build, st.Rows, cache}
 }
 
 func (st foldState) cacheSummary() string {
@@ -96,7 +100,7 @@ func (st foldState) flushLines() [][]byte {
 	var out [][]byte
 	cache := st.cacheSummary()
 	for _, e := range st.Rows {
-		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Cache: cache, Build: Build()})
+		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Cache: cache, Build: st.Build})
 		if err == nil {
 			cache = "" // the minute's cache sums ride the first row only
 			out = append(out, append(line, '\n'))

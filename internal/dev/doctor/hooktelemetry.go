@@ -21,8 +21,14 @@ import (
 	"github.com/edotau/claude-code/internal/platform/settings"
 )
 
-// hookAllBuilds is set by `doctor --all-builds`; the default table counts only the current build's rows.
-var hookAllBuilds bool
+type allBuildsKey struct{}
+
+// withAllBuilds carries `doctor --all-builds`; the default table counts only the current build's rows.
+func withAllBuilds(ctx context.Context, v bool) context.Context {
+	return context.WithValue(ctx, allBuildsKey{}, v)
+}
+
+func allBuildsFrom(ctx context.Context) bool { v, _ := ctx.Value(allBuildsKey{}).(bool); return v }
 
 // currentBuild is the build whose rows a hook table counts; "" counts all.
 func currentBuild(all bool) string {
@@ -39,8 +45,8 @@ func olderNote(n int) string {
 	return fmt.Sprintf(" (+%d older-build rows hidden; --all-builds shows them)", n)
 }
 
-func hookTelemetryChecks(now time.Time) []check {
-	report := hooktelemetry.ReadBuild(now, hooktelemetry.Activity, int(hooktelemetry.Activity), currentBuild(hookAllBuilds))
+func hookTelemetryChecks(now time.Time, allBuilds bool) []check {
+	report := hooktelemetry.ReadBuild(now, hooktelemetry.Activity, int(hooktelemetry.Activity), currentBuild(allBuilds))
 	modules := report.Modules()
 	detail := "module | fires | denies | overruns | p50 ms | p95 ms"
 	if len(modules) == 0 {
