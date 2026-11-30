@@ -399,7 +399,7 @@ func goWithFiles(dir, d string) (string, bool) {
 	return d, !noGo(filepath.Join(dir, goDir(d)))
 }
 
-// goPackage: go.mod/go.sum is the module, another file its dir, a .go file its package, a gone dir its parent.
+// goPackage: go.mod/go.sum is the module, a file its dir or package, a gone file's dir its nearest existing parent.
 func goPackage(dir, d string) string {
 	switch base := path.Base(d); {
 	case base == "go.mod" || base == "go.sum":
@@ -411,6 +411,8 @@ func goPackage(dir, d string) string {
 		return d
 	case isFile(filepath.Join(dir, d)):
 		return path.Dir(d)
+	case filepath.Ext(d) == "":
+		return d // a directory scope stays as given, on disk or not
 	}
 	return nearestExisting(dir, d)
 }
