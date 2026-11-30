@@ -368,7 +368,7 @@ func TestRecallUncachedEntryKeepsFullKeywordScore(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBank(t, "decisionLog.md", plain("edited after the index")) // ffff0001 now has no valid vector
-	got := PromptRecall(context.Background(), "u", "walrus harbour tide ledger zeta")
+	got := semanticRecall("u", "walrus harbour tide ledger zeta")
 	if !strings.Contains(got, "ffff0001") || strings.Contains(got, "ffff0002") {
 		t.Errorf("the uncached keyword match must retain its full score and floor out the weaker semantic match:\n%s", got)
 	}
