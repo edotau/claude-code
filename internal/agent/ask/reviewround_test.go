@@ -289,7 +289,7 @@ func TestWriteReviewReportWrapsAndIsIdempotent(t *testing.T) {
 	if strings.Count(got, "\n") <= strings.Count(st.markdown(), "\n") {
 		t.Error("the long finding line was not wrapped")
 	}
-	for _, line := range strings.SplitSeq(got, "\n") {
+	for line := range strings.SplitSeq(got, "\n") {
 		if n := utf8.RuneCountInString(line); n > mdlint.Width {
 			t.Errorf("line of %d runes exceeds %d: %q", n, mdlint.Width, line)
 		}
