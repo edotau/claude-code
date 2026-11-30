@@ -87,6 +87,7 @@ func validateClassifier(order []string) []string {
 	var errs []string
 	for i, n := range order {
 		switch {
+		case n == "haiku" || n == "local": // retired backends: tolerated so older configs still load
 		case !slices.Contains(ClassifierBackends, n):
 			errs = append(errs, fmt.Sprintf("routing.classifier names unknown backend %q (%s)", n, strings.Join(ClassifierBackends, ", ")))
 		case slices.Index(order, n) != i:

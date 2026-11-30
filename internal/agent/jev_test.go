@@ -135,28 +135,23 @@ func TestJevBriefStripsRecallAndMeta(t *testing.T) {
 }
 
 func TestTaskTierUsesConfidentJev(t *testing.T) {
-	var body, qwenBody string
+	var body string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 	t.Cleanup(srv.Close)
 	t.Setenv("HARNESS_JEV_URL", srv.URL)
-	qsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(qwenBody)) }))
-	t.Cleanup(qsrv.Close)
 
 	hi := `{"answers":{"tier":{"choice":"deep","probabilities":{"fast":0.02,"standard":0.08,"deep":0.90}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
 	lo := `{"answers":{"tier":{"choice":"deep","probabilities":{"fast":0.10,"standard":0.20,"deep":0.70}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
 	for _, tc := range []struct {
-		jev, qwen, brief, wantAlias, wantSig string
+		jev, brief, wantAlias, wantSig string
 	}{
-		{hi, "", "update the config loader", models.Opus, "jev:deep"},
-		{hi, "", "Tier: fast\nupdate the config loader", models.Haiku, "Tier: fast"},
-		{lo, "", "update the config loader", models.Sonnet, "standard"},
-		{lo, `{"choices":[{"message":{"content":"{\"reason\":\"Trivial\",\"tier\":\"fast\"}"}}]}`, "design the multi-file architecture for auth", models.Opus, "deep:auth"},
+		{hi, "update the config loader", models.Opus, "jev:deep"},
+		{hi, "Tier: fast\nupdate the config loader", models.Haiku, "Tier: fast"},
+		{lo, "update the config loader", models.Sonnet, "standard"},
+		{lo, "design the multi-file architecture for auth", models.Opus, "deep:auth"},
 	} {
-		body, qwenBody = tc.jev, tc.qwen
+		body = tc.jev
 		jevMemo.Clear()
-		if tc.qwen != "" {
-			t.Setenv("HARNESS_JEV_QWEN_URL", qsrv.URL)
-		}
 		if got, sig := TaskTier(tc.brief); got != tc.wantAlias || sig != tc.wantSig {
 			t.Fatalf("TaskTier(%q): got (%q, %q), want (%q, %q)", tc.brief, got, sig, tc.wantAlias, tc.wantSig)
 		}
