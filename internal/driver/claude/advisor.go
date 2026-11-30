@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/proxy"
@@ -41,6 +42,15 @@ func namesFable(model string) bool {
 type advisorLaunch struct {
 	o       agent.LaunchOptions
 	proxied bool
+}
+
+// plansDir is the native plan-mode folder of the launch's work dir (empty: the process cwd).
+func (a advisorLaunch) plansDir() string {
+	workDir := a.o.WorkDir
+	if workDir == "" {
+		workDir, _ = os.Getwd() // an unreadable cwd names the @home folder
+	}
+	return plans.Home(workDir)
 }
 
 // applyAdvisor sets advisorModel and the proxy mark only on a proxied --model fable launch with a source available.

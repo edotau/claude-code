@@ -9,12 +9,11 @@ import (
 	"slices"
 
 	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// LaunchSettings is the --settings layer of every Claude launch; workDir (empty: the process cwd) picks the plan home.
-func LaunchSettings(databricks bool, workDir string) (map[string]any, error) {
+// LaunchSettings is the --settings layer of every Claude launch; plansDir is the native plan-mode folder.
+func LaunchSettings(databricks bool, plansDir string) (map[string]any, error) {
 	var auto map[string]any
 	if err := json.Unmarshal(assets.SettingsAutoMode(), &auto); err != nil {
 		return nil, fmt.Errorf("embedded automode.json: %w", err)
@@ -26,10 +25,7 @@ func LaunchSettings(databricks bool, workDir string) (map[string]any, error) {
 		doc["disableRemoteControl"] = true
 	}
 	doc["hooks"] = launchHooks()
-	if workDir == "" {
-		workDir, _ = os.Getwd() // an unreadable cwd names the @home folder
-	}
-	doc["plansDirectory"] = plans.Home(workDir) // native plan mode drafts in the repo's plan folder
+	doc["plansDirectory"] = plansDir // native plan mode drafts in the repo's plan folder
 	return doc, nil
 }
 

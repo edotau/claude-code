@@ -807,7 +807,7 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 			plan.Set[k] = v
 		}
 	}
-	doc, err := settings.LaunchSettings(p.Preset == providers.PresetDatabricks, adv.o.WorkDir)
+	doc, err := settings.LaunchSettings(p.Preset == providers.PresetDatabricks, adv.plansDir())
 	if err != nil {
 		return err
 	}
