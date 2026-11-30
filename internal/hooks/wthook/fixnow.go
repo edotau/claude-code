@@ -153,7 +153,14 @@ var fixNowSpawn = func(dir string, args []string) bool {
 // fixNowAuditArg is the worker's retry entry: queue a fresh audit on the checkout's head (cwd).
 const fixNowAuditArg = "--internal-fixnow-audit"
 
+// fixNowReleaseArg is the worker's cleanup entry: drop the session's claim on a failure (args: id, session slug).
+const fixNowReleaseArg = "--internal-fixnow-release"
+
 func init() {
+	if len(os.Args) == 4 && os.Args[1] == fixNowReleaseArg {
+		_ = worktree.ReleaseFailure(worktree.FailuresDir(), os.Args[2], os.Args[3])
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == fixNowAuditArg {
 		if cwd, err := os.Getwd(); err == nil {
 			if repo, err := worktree.ResolveRepo(cwd); err == nil {
@@ -186,8 +193,10 @@ func fixNowDispatch(r worktree.Failure, session, mainRepo string) (lane string, 
 		return "", false
 	}
 	lane = "fixnow-" + r.ID[:min(7, len(r.ID))]
-	const script = `id=$1; s=$2; lane=$3; d=$4; shift 4; dir=$("$0" worktree create "$lane") || exit 0; ` +
-		`fix=$("$0" failures claim "$id" --session "$s") || exit 0; (cd "$dir" && sh -c "$fix"); ` +
+	const script = `id=$1; s=$2; lane=$3; d=$4; shift 4; rel() { "$0" ` + fixNowReleaseArg + ` "$id" "$s"; }; ` +
+		`dir=$("$0" worktree create "$lane") || { rel; exit 0; }; ` +
+		`fix=$("$0" failures claim "$id" --session "$s") || exit 0; ` +
+		`(cd "$dir" && sh -c "$fix") || { rel; exit 0; }; ` +
 		`if [ $# -gt 0 ]; then "$0" "$@" || exit 0; fi; [ "$d" = 1 ] && "$0" failures done "$id"`
 	argv, markDone := fixNowRetry(r)
 	done := "0"
@@ -195,7 +204,11 @@ func fixNowDispatch(r worktree.Failure, session, mainRepo string) (lane string, 
 		done = "1"
 	}
 	args := append([]string{"-c", script, self, r.ID, me, lane, done}, argv...)
-	return lane, fixNowSpawn(cmp.Or(r.Repo, mainRepo), args)
+	if !fixNowSpawn(cmp.Or(r.Repo, mainRepo), args) {
+		_ = worktree.ReleaseFailure(worktree.FailuresDir(), r.ID, me)
+		return lane, false
+	}
+	return lane, true
 }
 
 // FixNow (Stop, main session) dispatches a fix leaf and a retry per failure this session is due; never blocks.
