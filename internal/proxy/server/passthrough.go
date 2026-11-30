@@ -382,12 +382,13 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 		}
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
-				cur, prevErr = next, err
+				cur, prevErr = next, err // prev keeps an earlier upstream status across send-error hops
 				continue
 			}
-			if !prev.relayOnRefusal(sw, err) {
-				r.finishPassthroughSendErr(sw, in, cur.p, err)
+			if prev.relayOnRefusal(sw, err) {
+				return cur.model, "", prev.name
 			}
+			r.finishPassthroughSendErr(sw, in, cur.p, err)
 			return cur.model, "", cur.p.Name
 		}
 		cur.body = body
