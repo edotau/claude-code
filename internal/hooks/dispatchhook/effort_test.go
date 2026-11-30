@@ -911,25 +911,14 @@ func TestRelayRouteProfileBeatsBakedAuto(t *testing.T) {
 	}
 }
 
-// Auto mode applies no updatedInput: a relay's rewrite is a deny carrying the prompt to resend, and the resend passes.
+// Auto mode rewrites a relay prompt in place with the fixed ask, never a deny.
 func TestRelayPromptAutoModeDeniesWithResend(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	res := effortResult(relaySpawnDoc("codex", "Verify: go test ./x\n\nreview the diff", "auto"))
-	_, js, ok := strings.Cut(res.Reason, "resend this Agent call with ")
-	if res.Decision != core.Block || !ok {
-		t.Fatalf("auto relay = %+v, want a block carrying the resend fields", res)
-	}
-	var fields map[string]any
-	if err := json.NewDecoder(strings.NewReader(js)).Decode(&fields); err != nil {
-		t.Fatalf("resend fields in %q: %v", res.Reason, err)
-	}
-	prompt, _ := fields["prompt"].(string)
-	if !strings.HasPrefix(prompt, assets.RelayPromptMarker) || !strings.Contains(prompt, `go test ./x`) {
-		t.Fatalf("resend prompt = %q, want the fixed ask with the quoted Verify command", prompt)
-	}
-	if again := effortResult(relaySpawnDoc("codex", prompt, "auto")); again.Decision == core.Block {
-		t.Fatalf("the resent prompt was blocked: %s", again.Reason)
+	prompt, _ := res.UpdatedInput["prompt"].(string)
+	if res.Decision == core.Block || !strings.HasPrefix(prompt, assets.RelayPromptMarker) || !strings.Contains(prompt, `go test ./x`) {
+		t.Fatalf("auto relay = %+v, want updatedInput with the fixed ask carrying the Verify command", res)
 	}
 }
 

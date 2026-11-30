@@ -12,7 +12,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/agent/waves"
-	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/core"
@@ -21,7 +20,6 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
-	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
 // handbackVerify only queues work; the main agent owns the single batched validation pass.
@@ -198,7 +196,7 @@ func dirtyOwned(dirty, owned []string) []string {
 	return out
 }
 
-// withVerify puts the verify lines and an advisory return note on top of the hand-back message.
+// withVerify puts the verify lines on top of the hand-back message.
 func withVerify(in *core.Input, res core.Result, lines []string) core.Result {
 	if in.ToolName != "SubagentHandback" {
 		return res
@@ -210,24 +208,10 @@ func withVerify(in *core.Input, res core.Result, lines []string) core.Result {
 		}
 	}
 	msg, _ := updated["message"].(string)
-	if note := returnNote(in, msg); note != "" {
-		lines = append(slices.Clone(lines), note)
-	}
 	if len(lines) == 0 {
 		return res
 	}
 	updated["message"] = strings.Join(lines, "\n") + "\n\n" + msg
 	res.UpdatedInput = updated
 	return res
-}
-
-// returnNote is the advisory line for a claude leaf's hand-back with no valid typed return; other types carry none.
-func returnNote(in *core.Input, msg string) string {
-	if leafAgentType(in) != agentid.Claude {
-		return ""
-	}
-	if _, _, err := wire.Decode[wire.Handback](msg); err != nil {
-		return "typed return missing or invalid: " + err.Error() + "; call SubagentHandback again ending with the JSON return block"
-	}
-	return ""
 }

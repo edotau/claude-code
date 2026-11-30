@@ -154,26 +154,13 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 	}
 	e.note = strings.TrimSpace(e.note + "\n" + extraNote)
 	auto := in.Nested("permission_mode") == "auto" && e.changed && e.mode != modeQuery
-	if res, denied := e.relayDeny(in, promptField, auto); denied {
-		return res
-	}
-	if auto && !e.retyped(st) {
+	if auto && !e.retyped(st) && !e.relayRewritten(in, promptField) {
 		// auto mode gives no verdict on a hook-changed input: send the fixes as context, leave the call as sent
 		fields, _ := json.Marshal(changedFields(in.ToolInput(), e.updated, false))
 		e.note = strings.TrimSpace(e.note + "\ndispatch-effort: auto mode leaves this call unchanged; resend with " + string(fields))
 		e.changed, e.systemMessage = false, ""
 	}
 	return e.result()
-}
-
-// relayDeny blocks an auto-mode relay call whose prompt this hook rewrote: a Bash-only relay cannot run a raw brief.
-func (e *effortPlan) relayDeny(in *core.Input, promptField string, auto bool) (core.Result, bool) {
-	wrapped, _ := e.updated[promptField].(string)
-	if !auto || !strings.HasPrefix(wrapped, assets.RelayPromptMarker) || wrapped == in.Nested("tool_input", "prompt") {
-		return core.Result{}, false
-	}
-	fields, _ := json.Marshal(changedFields(in.ToolInput(), e.updated, false))
-	return core.Result{Decision: core.Block, Reason: "dispatch-effort: auto mode cannot apply the relay's fixed prompt; resend this Agent call with " + string(fields) + " (copy it as is)"}, true
 }
 
 // workdirRe reads a brief header's `Workdir:` line (the rest of the line, spaces allowed) for the ask's --workdir.
@@ -233,6 +220,12 @@ func (e *effortPlan) keepPiAgent(in *core.Input, fixType, promptField, task stri
 	e.updated[promptField] = task
 	e.systemMessage = strings.TrimSpace(e.systemMessage + " Added `Agent: pi` to the brief so the claude leaf runs a plain Pi ask.")
 	return task
+}
+
+// relayRewritten is true when this hook replaced the prompt with the relay wrapper, which applies in place in any mode.
+func (e *effortPlan) relayRewritten(in *core.Input, promptField string) bool {
+	wrapped, _ := e.updated[promptField].(string)
+	return strings.HasPrefix(wrapped, assets.RelayPromptMarker) && wrapped != in.Nested("tool_input", "prompt")
 }
 
 func (e *effortPlan) retyped(st string) bool {
