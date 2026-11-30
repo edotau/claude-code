@@ -629,7 +629,7 @@ func RepairHandback(raw string) (string, []string) {
 	return out, notes
 }
 
-// DecodeHandback repairs then decodes a handback call; an empty summary is invalid. The guard and the stream both use it.
+// DecodeHandback repairs then decodes a handback call; an empty summary is invalid; guard and stream share it.
 func DecodeHandback(raw string) (Handback, []string, error) {
 	fixed, notes := RepairHandback(raw)
 	h, _, err := Decode[Handback](fixed)
