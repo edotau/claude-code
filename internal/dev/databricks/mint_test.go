@@ -287,7 +287,7 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	row := &providers.Provider{Name: "mrow", Identity: providers.IdentityAuto, Auth: providers.Auth{Type: providers.AuthOAuth}}
+	row := &providers.Provider{Name: "mrow", Auth: providers.Auth{Type: providers.AuthOAuth}}
 	newer := func(name string) { // the record minted last carries the later mtime
 		past := time.Now().Add(-time.Hour)
 		for _, n := range []string{"mrow", "mrow.sp"} {
@@ -312,10 +312,6 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 	check(sp)
 	newer("mrow") // a login that just minted (or the SP fallback to it) is the latest
 	check(user)
-	row.Identity = providers.IdentitySP // a stored sp identity selects the SP with no --as
-	if got, ok := storedExpiry(context.Background(), row); !ok || !got.Equal(sp) {
-		t.Errorf("stored sp: expiry %v ok=%v, want %v", got, ok, sp)
-	}
 }
 
 // The minted kind comes from the token: an SP token (sub == client_id) is m2m even on an oauth row.

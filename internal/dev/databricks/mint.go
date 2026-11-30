@@ -60,15 +60,8 @@ func Mint(ctx context.Context, name string) (MintResult, string, error) {
 // storedExpiry is the expiry record of the credential ctx's identity mints
 func storedExpiry(ctx context.Context, p *providers.Provider) (time.Time, bool) {
 	if p.Auth.Type == providers.AuthOAuth {
-		as := providers.IdentityFrom(ctx)
-		if as == providers.IdentityHeadless {
-			as = ""
-		}
-		mode, err := providers.ResolveIdentity(p.Identity, as)
-		if err == nil && mode != providers.IdentityUser {
-			exp, _, ok := providers.TokenExpiryMethodFor(p.Name, mode)
-			return exp, ok
-		}
+		exp, _, ok := providers.TokenExpiryMethodFor(p.Name, providers.CredentialKind(ctx, p))
+		return exp, ok
 	}
 	return providers.TokenExpiry(p.Name)
 }
@@ -219,17 +212,14 @@ func rollbackPAT(secret, old string, had bool, undo func() error) error {
 // authKinds maps --auth to the identity it mints as; pat has none, the profile itself must be a PAT row.
 var authKinds = map[string]string{providers.AuthOAuth: providers.IdentityUser, providers.AuthM2M: providers.IdentitySP, providers.AuthPAT: ""}
 
-// authIdentity resolves --auth against p and --as: the identity to mint as, or why p cannot serve that kind.
-func authIdentity(p *providers.Provider, auth, as string) (string, error) {
+// authIdentity resolves --auth against p: the identity to mint as, or why p cannot serve that kind.
+func authIdentity(p *providers.Provider, auth string) (string, error) {
 	if auth == "" {
-		return as, nil
+		return "", nil
 	}
 	identity, known := authKinds[auth]
 	if !known {
 		return "", fmt.Errorf("--auth must be oauth, m2m or pat (got %q)", auth)
-	}
-	if as != "" {
-		return "", errors.New("--auth and --as both pick the credential; pass one")
 	}
 	if err := kindServed(p, auth); err != nil {
 		return "", err
@@ -256,9 +246,9 @@ func kindServed(p *providers.Provider, auth string) error {
 
 // mintFlags is `databricks token`'s parsed command line.
 type mintFlags struct {
-	dryRun, doCopy    bool
-	clearAfter        time.Duration
-	profile, as, auth string
+	dryRun, doCopy bool
+	clearAfter     time.Duration
+	profile, auth  string
 }
 
 // parseMint binds and parses token's flags; done reports the exit code to return instead of minting.
@@ -268,7 +258,6 @@ func parseMint(args []string) (f mintFlags, code int, done bool) {
 	fs.BoolVar(&f.doCopy, "copy", false, "put the token on the clipboard, then clear it")
 	fs.DurationVar(&f.clearAfter, "clear-after", clipboard.DefaultClearAfter, "with --copy: clear the clipboard after this long")
 	profileFlagVar(fs, &f.profile, profileUsage)
-	fs.StringVar(&f.as, "as", "", "identity to mint as: user|sp (default: the profile's identity setting)")
 	fs.StringVar(&f.auth, "auth", "", "credential kind to fetch: oauth|m2m|pat (default: the profile's own)")
 	names, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -279,9 +268,6 @@ func parseMint(args []string) (f mintFlags, code int, done bool) {
 	}
 	if err := checkProfileFlag(fs, f.profile); err != nil {
 		return f, failCode(2, "token: %v", err), true
-	}
-	if _, err := providers.ResolveIdentity("", f.as); err != nil || f.as == providers.IdentityAuto {
-		return f, fail("token: --as must be user or sp"), true
 	}
 	return f, 0, false
 }
@@ -301,17 +287,18 @@ func mint(args []string) int {
 	if name == "" {
 		return fail("token: %v", errNoProfile)
 	}
+	id := ""
 	if p, err := reg.Get(name); err == nil {
-		if f.as, err = authIdentity(p, f.auth, f.as); err != nil {
+		if id, err = authIdentity(p, f.auth); err != nil {
 			return fail("token: %v", err)
 		}
 	}
 	if f.dryRun {
-		return mintDryRun(reg, name, f.as, f.doCopy)
+		return mintDryRun(reg, name, id, f.doCopy)
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	res, tok, err := Mint(providers.WithIdentity(ctx, f.as), name)
+	res, tok, err := Mint(providers.WithIdentity(ctx, id), name)
 	if err != nil {
 		return fail("token: %v", err)
 	}
@@ -364,7 +351,7 @@ func mintDryRun(reg *providers.Registry, name, as string, doCopy bool) int {
 		return fail("token: %v", err)
 	}
 	if as == "" {
-		as = "the profile's identity"
+		as = "the default identity"
 	}
 	fmt.Printf("would mint a fresh token for %s (%s) as %s; copy=%t; nothing written\n", p.Name, authLabel(p), as, doCopy)
 	return 0

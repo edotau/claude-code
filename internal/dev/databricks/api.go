@@ -23,7 +23,7 @@ import (
 )
 
 var apiPage = helptext.Page{
-	Usage: "claude-code databricks api /api/<path> [--profile <name>] [--as user|sp]",
+	Usage: "claude-code databricks api /api/<path> [--profile <name>] [--user]",
 	About: "GET an allow-listed workspace metadata path with a Databricks profile's credential and print the\n" +
 		"JSON body. Read-only: GET only, no redirect is followed, the token is never printed. Allowed:\n" +
 		"serving-endpoints, sql/warehouses, sql/statements, scim Me, unity-catalog metastore, catalogs,\n" +
@@ -113,9 +113,10 @@ func apiGet(ctx context.Context, p *providers.Provider, host, path string) (int,
 // apiVerb is `databricks api <path>`: an authenticated GET, so no one reaches for curl with a token.
 func apiVerb(args []string) int {
 	fs := helptext.NewFlagSet("databricks api", apiPage)
-	var profile, as string
+	var profile string
+	var user bool
 	profileFlagVar(fs, &profile, profileUsage)
-	fs.StringVar(&as, "as", "", "identity to call as: user|sp (default: the profile's identity setting)")
+	fs.BoolVar(&user, "user", false, "call as your own login, not the paired service principal")
 	rest, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)
@@ -128,13 +129,10 @@ func apiVerb(args []string) int {
 	if err != nil {
 		return failCode(2, "api: %v", err)
 	}
-	if _, err := providers.ResolveIdentity("", as); err != nil || as == providers.IdentityAuto {
-		return failCode(2, "api: --as must be user or sp")
-	}
 	if err := checkProfileFlag(fs, profile); err != nil {
 		return failCode(2, "api: %v", err)
 	}
-	return apiRun(profile, as, target)
+	return apiRun(profile, user, target)
 }
 
 func failCode(code int, format string, a ...any) int {
@@ -143,7 +141,7 @@ func failCode(code int, format string, a ...any) int {
 }
 
 // apiRun resolves the profile and prints the reply: JSON indented, a non-2xx as status and body on stderr.
-func apiRun(profile, as, path string) int {
+func apiRun(profile string, user bool, path string) int {
 	reg, err := providers.Load()
 	if err != nil {
 		return fail("api: %v", err)
@@ -162,7 +160,7 @@ func apiRun(profile, as, path string) int {
 	if host == "" {
 		return fail("api: %s has no https workspace host", name)
 	}
-	status, body, err := apiGet(providers.WithIdentity(ctx, as), p, host, path)
+	status, body, err := apiGet(providers.WithIdentity(ctx, map[bool]string{true: providers.IdentityUser}[user]), p, host, path)
 	if ue, ok := errors.AsType[*url.Error](err); ok { // the url.Error text names the host
 		err = ue.Err
 	}
