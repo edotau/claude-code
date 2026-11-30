@@ -621,6 +621,16 @@ func planAgentTestHome(t *testing.T) (string, error) {
 	return cfg, os.Symlink(t.TempDir(), filepath.Join(home, "escape"))
 }
 
+func planAgentInput(tool, path string) map[string]string {
+	switch tool {
+	case "apply_patch":
+		return map[string]string{"patchText": "*** Begin Patch\n" + path + "\n*** End Patch"}
+	case "Bash":
+		return map[string]string{"command": path}
+	}
+	return map[string]string{"file_path": path}
+}
+
 func TestPlacementPlanAgentWritesOnlyPlans(t *testing.T) {
 	cfg, linkErr := planAgentTestHome(t)
 	home := filepath.Join(cfg, "plans")
@@ -650,20 +660,17 @@ func TestPlacementPlanAgentWritesOnlyPlans(t *testing.T) {
 		{"patch move", "Plan", "apply_patch", "*** Update File: plans/x.txt\n*** Move to: x.go", cfg, "opencode", true},
 		{"bash write", "Plan", "Bash", "echo x > x.go", cfg, "", true},
 		{"bash read", "Plan", "Bash", "git log -1", cfg, "", false},
+		{"bash literal var plan", "Plan", "Bash", "P=" + home + "/x.md; sed -i s/a/b/ $P", cfg, "", false},
+		{"bash literal var source", "Plan", "Bash", "P=" + cfg + "/x.go; sed -i s/a/b/ $P", cfg, "", true},
+		{"bash dynamic var", "Plan", "Bash", "P=$(pwd)/x.go; sed -i s/a/b/ $P", cfg, "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if c.name == "symlink escape" && linkErr != nil {
+			if linkErr != nil && c.name == "symlink escape" {
 				t.Skipf("symlinks unavailable: %v", linkErr)
 			}
-			input := map[string]string{"file_path": c.path}
-			switch c.tool {
-			case "apply_patch":
-				input = map[string]string{"patchText": "*** Begin Patch\n" + c.path + "\n*** End Patch"}
-			case "Bash":
-				input = map[string]string{"command": c.path}
-			}
-			b, _ := json.Marshal(map[string]any{"tool_name": c.tool, "agent_type": c.agent, "cwd": c.cwd, "tool_input": input})
+			b, _ := json.Marshal(map[string]any{"tool_name": c.tool, "agent_type": c.agent, "cwd": c.cwd,
+				"tool_input": planAgentInput(c.tool, c.path)})
 			in := core.ParseInputFor(bytes.NewReader(b), c.host)
 			if r := Placement(in); r.Decision == core.Block != c.block || c.block && r.Rule != "plan-agent-write" {
 				t.Fatalf("decision = %v rule = %q, block want %v", r.Decision, r.Rule, c.block)

@@ -89,7 +89,7 @@ func planAgentBlock(in *core.Input) core.Result {
 	}
 	edits := in.EditedPaths()
 	if tool == "bash" {
-		for _, path := range core.WrittenPathsPrecise(in.ToolCommand(), in.CWD) {
+		for _, path := range core.WrittenPathsPrecise(core.ExpandLiteralAssignments(in.ToolCommand()), in.CWD) {
 			edits = append(edits, textutil.FileEdit{Path: path})
 		}
 	} else if p := core.ToolPath(in.ToolInput()); p != "" || len(edits) == 0 { // EditedPaths drops file_path beside a patch key

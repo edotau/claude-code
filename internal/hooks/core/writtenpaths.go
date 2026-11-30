@@ -59,6 +59,21 @@ func WrittenPathsPrecise(cmd, cwd string) []string {
 	return slices.DeleteFunc(all, func(p string) bool { return !slices.Contains(precise, p) })
 }
 
+// literalAssign matches a statement-leading `NAME=literal` followed by `;`, `&&`, a newline or the end.
+var literalAssign = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)(?:^|[;&]\s*)([A-Za-z_][A-Za-z0-9_]*)=("[^"$` + "`" + `\\]*"|'[^']*'|[^\s;&|<>$` + "`" + `"'()\\]+)[ \t]*(?:;|&&|\n|$)`)
+})
+
+// ExpandLiteralAssignments replaces $NAME and ${NAME} after a literal `NAME=value` statement with that value.
+func ExpandLiteralAssignments(cmd string) string {
+	for _, m := range literalAssign().FindAllStringSubmatchIndex(cmd, -1) {
+		name, val := cmd[m[2]:m[3]], strings.Trim(cmd[m[4]:m[5]], `"'`)
+		ref := regexp.MustCompile(`\$\{` + name + `\}|\$` + name + `\b`)
+		cmd = cmd[:m[1]] + ref.ReplaceAllLiteralString(cmd[m[1]:], val)
+	}
+	return cmd
+}
+
 // appendPrecise is appendTargets that reads only unquoted redirects and drops relative targets after a dynamic cd.
 func appendPrecise(out []string, cmd, cwd string, depth int) []string {
 	shell.EachSegmentDir(cmd, cwd, func(seg string, toks []string, dir string, lost bool) {
