@@ -68,7 +68,7 @@ func renderGuard(bin string, budgetMs int64, writes bool) ([]byte, error) {
 		return nil, err
 	}
 	r := strings.NewReplacer("__BIN__", string(binJSON), "__PI_VERSION__", strconv.Quote(tools.PiPin), "__BUDGET_MS__", strconv.FormatInt(budgetMs, 10),
-		"__HANDBACK_SCHEMA__", wire.HandbackSchema(writes), "__HANDBACK_RETRIES__", strconv.Itoa(wire.HandbackRetries))
+		"__HANDBACK_SCHEMA__", wire.HandbackSchema(writes))
 	return []byte(r.Replace(assets.PiGuardSource())), nil
 }
 

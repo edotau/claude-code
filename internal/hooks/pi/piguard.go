@@ -32,8 +32,7 @@ const GuardName = "pi-guard"
 type piCall struct {
 	Tool      string         `json:"tool"`
 	Input     map[string]any `json:"input"`
-	Repair    bool           `json:"repair,omitempty"`    // only repair a handback's arguments; Pi calls this before its own validation
-	Exhausted bool           `json:"exhausted,omitempty"` // a handback call after its retries: record it, never refuse
+	Repair    bool           `json:"repair,omitempty"` // only repair a handback's arguments; Pi calls this before its own validation
 	CWD       string         `json:"cwd"`
 	SessionID string         `json:"session_id"`
 
@@ -485,10 +484,7 @@ func judgeHandback(c piCall, keysErr error) piVerdict {
 		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
 	_, notes, err := wire.DecodeHandback(string(raw))
-	if err = cmp.Or(keysErr, err); err != nil && c.Exhausted {
-		return piVerdict{Allow: true, Notice: "handback recorded as " + string(contract.StatusDoneWithConcerns) + ": " + err.Error()}
-	}
-	if err != nil {
+	if err = cmp.Or(keysErr, err); err != nil {
 		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
 	v := piVerdict{Allow: true}

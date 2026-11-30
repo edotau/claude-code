@@ -274,7 +274,7 @@ func (t *piTurn) toolEnd(ev piEvent) error {
 	if h, ok := t.calls[ev.ToolCallID]; ok {
 		delete(t.calls, ev.ToolCallID)
 		if !ev.IsError {
-			t.res.Handback, t.invalid = &h, 0 // the last successful call wins; the guard makes it final, and resets its count
+			t.res.Handback, t.invalid = &h, 0 // the last successful call wins and resets the count
 		}
 	}
 	t.noteBad(ev)
@@ -300,7 +300,7 @@ func (t *piTurn) noteBad(ev piEvent) {
 	}
 	if t.invalid++; t.invalid > wire.HandbackRetries {
 		h := wire.ExhaustedHandback(b.raw, []string{problem})
-		t.res.Handback, t.invalid = &h, 0 // the guard starts its count over too
+		t.res.Handback, t.invalid = &h, 0 // the run ends on it as on a valid handback: the model stops, the answer carries it
 	}
 }
 

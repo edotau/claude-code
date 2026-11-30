@@ -464,8 +464,10 @@ func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
 		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"handback","args":` + a + `}` + "\n" +
 			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"` + res + `","isError":` + isErr + `}` + "\n"
 	}
+	var answer string
 	recorded := func(data string) *wire.Handback {
 		res, _, _, _ := parseFixture(t, data+msgEnd("stop", "")+settled)
+		answer = res.Answer
 		return res.Handback
 	}
 	args := `{"status":"MAYBE","summary":"s","unfixed":["x"]}`
@@ -479,6 +481,8 @@ func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
 		h := recorded(data)
 		if h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
 			t.Errorf("%s: the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", name, h)
+		} else if !strings.Contains(answer, "DONE_WITH_CONCERNS: s") {
+			t.Errorf("%s: the run's answer does not end on the record: %q", name, answer)
 		}
 	}
 }
