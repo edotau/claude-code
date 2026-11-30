@@ -66,7 +66,8 @@ Steps 0–3 with these planning mechanics:
    (minimum change, no speculative features or one-use abstractions) and say what you left out (Plan rules →
    Decided). A decision that is the user's goes in `## Decisions` (a checkbox item `D<n> — …` with
    lettered options, Today, Recommended, Blocks and `Answer: —`, ticked when decided), never picked silently or left
-   only in prose.
+   only in prose. Write no task detail before the Context + Decisions stop is approved; then write `## Tasks`
+   in full for the second approval (template: Approval stop 1).
 
 For work spanning sessions: research first (`Explore`, or a carried `gemini` ask), then design interfaces and data
 flow. A plan revised mid-execution records what changed and why, re-checks dependencies and parallel-safe markers,

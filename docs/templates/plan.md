@@ -112,6 +112,9 @@ the item stays (history in one place), and an open one keeps the plan waiting on
   Today: <what happens now> · Recommended: <letter> — <why> · Blocks: <phases or waves that wait on it>
   Answer: —
 
+**Approval stop 1:** Context and Decisions are approved first (goal, target shape, approaches, every D-item
+answered or recommended). Write `## Tasks` in full only after that, then get stop 2: the Tasks approved.
+
 ## Tasks
 
 A phase is a group of tasks, not a unit of work: each `### Phase` section lists its task ids. Every task is leaf-sized
