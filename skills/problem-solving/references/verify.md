@@ -13,8 +13,8 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 
 ## Gate Sequence
 
-Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check, `Skill(simplify)`
-and the review loop, then scoped tests once at the branch head after landing; the full build + suite + security scan
+Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check, the review loop
+(simplify is its round 1), then the head test once after landing; the full build + suite + security scan
 only before a push (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with `claude-code
 agents format --path <files>`. Gate names for the report:
 
@@ -23,7 +23,7 @@ Gate 1: FORMAT/LINT   — formatters + linters clean                         —
 Gate 2: SCOPED TESTS  — the tests for the packages/modules touched, named  — main session, once at the head after landing
 Gate 3: FINAL PASS    — full build + full test suite + security scan      — before a push, main session
 Gate 4: AUTH/SEC      — auth verification (auth changes only); no hardcoded secrets — part of the final pass
-Gate 5: SIMPLIFY      — Skill(simplify) over the diff, before Gate 2      — every code change, no approval
+Gate 5: REVIEW LOOP   — `review loop` on the diff, simplify in its round 1 — every lane, before Gate 2
 Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — part of the final pass
 ```
 
@@ -32,7 +32,7 @@ Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — 
 Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gate 2 once at the head; Gates
 3, 4 and 6 run once before a push. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the
 remaining failures. Gates 2, 3, 4 and 6 belong to the main session at the branch head after landing; a subagent stops
-after Gate 1 (`claude-code agents lint <files>`) and runs no test of any shape.
+after Gate 1 (`claude-code agents lint <files>`); its test rule is `quality.md` → Verification Order step 3.
 
 Per-gate fixes:
 

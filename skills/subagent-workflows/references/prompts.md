@@ -98,8 +98,8 @@ with file:line findings.
 ## Simplifier
 
 ```markdown
-Simplify, behavior-preserving: `Skill(simplify)` under `rules/standards/quality.md` → Verification Order (a terminal leaf runs
-its four angles itself). Scope: base <rev>, head <rev>. May edit: <changed files>; an out-of-diff edit only with
+Simplify, behavior-preserving: `Skill(simplify)` (round 1 of the review loop runs it, `quality.md` → Completion; a
+terminal leaf runs its four angles itself). Scope: base <rev>, head <rev>. May edit: <changed files>; an out-of-diff edit only with
 its blast radius in the report. Cheap check, before and after: `<command allowed by testing-guidelines.md>`
 Return also: the simplify report (Applied file:line + assumption · Flagged · Bugs found · Skipped; Δ lines and
 Δ complexity per touched function); gate output before/after; DONE (applied N, flagged M) | BLOCKED (gate red first).
@@ -110,8 +110,8 @@ Return also: the simplify report (Applied file:line + assumption · Flagged · B
 ```markdown
 Apply ~/.claude/skills/evaluate-code/SKILL.md's Lenses and Verdicts (performance lens on any hot path).
 Objective: review <summary>. Scope: base <rev>, head <rev>, files <list>.
-Run as `claude-code review loop --base <rev>` (ledgered; it picks the other-family reviewer and carries the settled
-list; never attach the implementer's or simplify report).
+Run as `claude-code review loop --base <rev>` (ledgered; it picks 2 to 3 other-family reviewers and carries the
+settled list; never attach the implementer's or simplify report).
 Only issues this change introduced (complexity is the simplify lane). Return SHIP | FIX REQUIRED | BLOCK first, then
 CRITICAL / HIGH / MEDIUM / LOW findings with file:line and a fix.
 ```

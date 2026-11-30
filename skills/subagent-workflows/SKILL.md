@@ -100,8 +100,8 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 ### Phase 2: dispatch — Concurrency, Dispatch workflow (R32) and Owner layer
 
-- **Concurrency:** cap in `rules/harness/hooks.md`. Dispatch every unblocked task and refill on each hand-back,
-  spreading leaves across Databricks profiles (R20) and vendor CLIs.
+- **Concurrency:** only the machine bounds it (`rules/harness/hooks.md` → dispatch cap). Dispatch every unblocked task
+  and refill on each hand-back, spread evenly across providers, profiles (R20) and vendor CLIs.
 - **Dispatch workflow (R32):** one lane per task; tree selection, lane gate and landing in
   `rules/harness/workflow-tree.md` → Worktrees; validation in `rules/standards/testing-guidelines.md` → Several
   worktrees. Pi/external agents implement and fix; Claude verifies cheap checks; main integrates. Reviewer family
@@ -115,9 +115,8 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 ### Phase 3: integrate & Phase 4: finish
 
 - **Fan-in:** inspect each lane's diff, removed-code callers, ownership and seams.
-- **Lane gate, land, head test:** each lane is gated (simplify, review loop, every finding fixed in the lane), lands
-  as commits on the working-branch head and everything landed is tested once there: `rules/harness/workflow-tree.md`
-  → Worktrees.
+- **Lane gate, land, head test:** `rules/harness/workflow-tree.md` → Worktrees; the review loop is
+  `rules/standards/quality.md` → Completion, the one queued test run `testing-guidelines.md` → Head test.
 - Send gaps to a still-running owner; never relaunch a user-stopped leaf; budget-ended work: R34. Plan ticks/strikes:
   R1, R2.
 

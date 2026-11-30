@@ -7,8 +7,9 @@ docs-placement and the dispatch hooks are in `hook-details.md`.
 
 Notes dirty files claimed by live sessions or sibling leaves; never refuses an edit, stage or commit for a claim.
 `WORKTREE_MODE=lanes` adds advisory tracked-file notices in the live checkout and once per session in other primary
-checkouts. Dead owners' claims are removed; process start tokens distinguish pid reuse. Git calls also receive
-drained notices and divergence context. Implementation: `internal/hooks/wthook/claimcheck.go`.
+checkouts (an interactive session from a main checkout already starts in its own `quick-<id>` lane).
+Dead owners' claims are removed; process start tokens distinguish pid reuse. Git calls also receive drained notices
+and divergence context. Implementation: `internal/hooks/wthook/claimcheck.go`.
 Coordination: `skills/using-git-worktrees/references/shared-checkout.md`.
 
 ## worktree-claim

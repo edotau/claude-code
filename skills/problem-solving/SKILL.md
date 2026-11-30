@@ -80,7 +80,7 @@ call can. No nameable verification → ask one question first.
    path from recall: fetch current docs (`opencode` agent in DOC-LOOKUP mode, Context7 MCP, `web-explorer`, installed
    source) or say none is reachable.
 3. **Parallelize the independent and expensive** (fetches, lookups, explorations) in **one** batch; chain local reads
-   only when each shapes the next. Cap by context weight (subagent-workflows → Concurrency).
+   only when each shapes the next (subagent-workflows → Concurrency).
 4. **Establish intent before changing behavior.** The culprit is the code or the check: find the intended behavior
    (README, spec, docstring, type); any two of code, check, spec disagreeing is a surprise → rule 5.
 5. **Surprises re-route the loop.** State any contradiction of your expectation: it changes what done means → Step 1;

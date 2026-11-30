@@ -38,7 +38,7 @@ Adapted from anthropics/knowledge-work-plugins (engineering), Apache-2.0.
 ## Lenses
 
 Report changed-code findings at >80% confidence. Verify in code, consolidate similar findings and list all at once,
-including style (R28).
+including style; fixing LOW is optional (`rules/standards/quality.md` → Completion).
 
 ### Discipline — the four principles
 
@@ -76,10 +76,10 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 
 1. Establish diff scope: `rtk git diff "$(git merge-base HEAD main)"...HEAD --stat`.
 2. Mechanical static gate: `claude-code agents diff --check --gates lint,complexity` (`quality.md` → Verification
-   Order; package/repo test suites run once at the final landing step after the review loop completes).
+   Order; tests run once at the head, `testing-guidelines.md` → Head test).
 3. Run detectors on changed files unless the brief already carries their output.
 4. Apply lenses to diff/files, not session history. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
-   severity: `references/completion-criteria.md`; record each finding with `claude-code review resolve <ledger>
+   severity and fix bar: `quality.md` → Completion; record each finding with `claude-code review resolve <ledger>
    <finding> fix|contest|escalate` (contest needs `--cite path:line`); `claude-code review round <ledger>` shows rounds,
    not-run reviewers and the stop.
 
@@ -87,8 +87,8 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 
 Put the verdict alone on the first line, evidence after.
 
-- **Review:** **SHIP** = no CRITICAL/HIGH and no open MEDIUM; **FIX REQUIRED** = HIGH without CRITICAL;
-  **BLOCK** = any CRITICAL (`claude-code <agent> review` uses these too).
+- **Review:** **SHIP** = nothing open at or above the fix bar; **FIX REQUIRED** = HIGH or MEDIUM open, no CRITICAL;
+  **BLOCK** = any CRITICAL (levels and bar: `quality.md` → Completion; `claude-code <agent> review` uses these too).
 - **Judge:** `VERIFIED | VERIFIED WITH CAVEATS | REFUTED` (`references/judge.md`).
 - **Task brief / plan:** `READY | NEEDS CLARIFICATION` (`references/task-review.md`).
 

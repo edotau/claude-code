@@ -20,7 +20,7 @@ Check `claude-code worktree <verb> -h`.
 | `gate` | Inspect verification; `--dir`, `--scope`, `--lint-check`, `--format json`; `--run` executes. |
 | `commit` | Named files, `-m <msg>`, `--task <id>`, `--plan <file>`; `--list` and `--dry-run` preview. |
 | `collapse <collector> <lane>...` | Collect finished lanes; `--dry-run` previews. |
-| `land <lane>` | Land a gated lane as commits on the head, then head-test it; `--drain`, `--verify <cmd>`, `--full-verify`, `--target <branch>`, `--dry-run`. |
+| `land <lane>` | Land a gated lane as commits on the head, then queue the head test; `--drain`, `--verify <cmd>`, `--full-verify`, `--target <branch>`, `--dry-run`. |
 | `clean <name>` | Remove an eligible worktree or kept branch; `--dry-run` previews; `--force` discards work. |
 | `clean-all` | Preview eligible worktrees; `--yes` applies, `--dry-run` overrides it. |
 | `base <ref>` / `base --clear` | Pin or clear the status-line diff base. |
@@ -35,12 +35,12 @@ worktrees are not reseeded. Implementation: `internal/dev/worktree/{seed,venvove
 Follow [Worktrees](../../rules/harness/workflow-tree.md#worktrees) for creation, the lane gate, landing and commit
 authorization.
 
-`collapse` cherry-picks lane commits and runs build/vet, not tests. It removes only a fully collected,
-unchanged, clean, idle lane; a failed pick is rolled back in the collector.
+`collapse` cherry-picks lane commits and runs build/vet, not tests; the collector gets one review for all its lanes.
+It removes only a fully collected, unchanged, clean, idle lane; a failed pick is rolled back in the collector.
 
 ### Land: effects and recovery
 
-Sign-off: `rules/standards/testing-guidelines.md` → Several worktrees.
+Sign-off: `rules/standards/testing-guidelines.md` → Head test.
 
 `land` pins the primary branch and both heads, rebases in the collector and verifies the rebased tree. `--target`
 requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`).
@@ -51,7 +51,8 @@ requires the primary checkout's current branch. `--verify` overrides gate detect
 - Dirty local overlap: a landed path with someone's uncommitted edits keeps them, 3-way merged on top; the land
   names the path and its holder. Resolve any conflict markers, preserving both sides' intent; a live holder is
   coordinated with, an inactive one's edits are inherited (R38).
-- Head test failure: the lane's commits stay landed; fix in new commits on the head (a repair leaf for tests, R29).
+- Head test failure: the lane's commits stay landed; the red run names the culprit lane and messages its session; fix
+  in new commits on the head (a repair leaf for tests, R29).
 - Successful land: cleanup follows the Git rule; `--no-clean` keeps the worktree.
 
 `clean` checks ownership, locks, liveness and whether the diff is in `HEAD`; ancestry alone is not required.

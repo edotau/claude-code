@@ -2,7 +2,7 @@
 name: simplify
 description: >-
   Review changed code for reuse, simplification, efficiency and altitude, then apply safe fixes (quality.md
-  Verification Order step 4; overrides /simplify). Use for "/simplify", "simplify this", "clean up the diff",
+  Completion, review loop round 1; overrides /simplify). Use for "/simplify", "simplify this", "clean up the diff",
   "tighten before commit". Not for /code-review.
 argument-hint: "[focus on <area>] [paths…|--base <ref>]"
 ---
@@ -11,7 +11,7 @@ argument-hint: "[focus on <area>] [paths…|--base <ref>]"
 
 Review what changed, then apply only the fixes you can prove safe. Replaces the built-in `/simplify` (stock
 behavior: [builtin-behavior.md](references/builtin-behavior.md)); its apply-gate is the Gate section below
-(`rules/standards/quality.md` → Verification Order points here).
+(`rules/standards/quality.md` → Completion points here).
 
 ## Phase 1 - Scope
 

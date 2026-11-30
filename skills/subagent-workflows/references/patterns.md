@@ -80,5 +80,4 @@ pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind)
 - Route findings to the package that owns the file.
 - Final sign-off: `rules/standards/testing-guidelines.md` → Several worktrees.
 - Revert a leaf's out-of-scope hunk; a leaf never "fixes" files outside its list.
-- Fix every finding at or above the bar (`quality.md` → Completion) in the round; LOW cleanup is optional;
-  only owner-judgment items go to a report.
+- Findings: fix bar and what goes to a report: `quality.md` → Completion.

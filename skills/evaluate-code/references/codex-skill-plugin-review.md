@@ -10,7 +10,7 @@ Routing: `skills/subagent-workflows/references/agents-and-models.md` → Codex t
 2. Check YAML between `---`, required `name`/`description`, substantial body.
 3. Assess trigger coverage, content quality, progressive disclosure and supporting files' quality/relevance/correctness.
 4. Flag vague/missing triggers, second-person description, excess body content, missing useful examples/references.
-5. Classify critical/major/minor = CRITICAL/HIGH/MEDIUM+LOW (`completion-criteria.md`).
+5. Classify critical/major/minor = CRITICAL/HIGH/MEDIUM+LOW (`rules/standards/quality.md` → Completion).
 6. Recommend concrete fixes by impact; show before/after when helpful.
 
 ### SKILL Output Format
