@@ -31,7 +31,8 @@
       "Is the surface typed: does the model or user pick an id or enum while code builds the exact command, path or record?",
       "Does it match the naming, flags and output of the neighbouring verbs, or invent a new style?",
       "Is every failure message actionable: what went wrong, what to type next?",
-      "How would `claude-code doctor` show its state, and how would anyone notice it is stuck or stale?"
+      "How would `claude-code doctor` show its state, and how would anyone notice it is stuck or stale?",
+      "What tracing and telemetry let an operator follow one request end to end and diagnose where it failed or slowed down?"
     ],
     "extra": ""
   },
@@ -79,20 +80,21 @@
       "For every mismatch, what is the file line and what is the code line (file:line for both)?",
       "Which claim could you not check against code? Leave it out: an unchecked claim is not a finding."
     ],
-    "extra": "Rule: report a finding only when both the file line and the code line are cited as file:line. When the file and the code agree, give the verdict SHIP with no findings.",
+    "extra": "Rule: report a finding only when both the file line and the code line are cited as file:line. A file the doc proposes to create is not a finding. When the file and the code agree, give the verdict SHIP with no findings.",
     "any_file": true
   },
   {
     "id": "comprehension",
     "title": "Comprehension",
-    "objective": "Read the attached file as someone who has just joined, with no history: report what such a reader cannot follow or would act on wrongly.",
+    "objective": "Read the attached file as someone who has just joined, with no history: first paraphrase its purpose, then examine its terms and report what such a reader cannot follow or would act on wrongly.",
     "questions": [
+      "First, paraphrase the purpose of the attached file in your own words: what is it for, and who is it for? If you cannot, say what prevents you before examining terms.",
       "Which term, acronym, id or name is used before it is defined, or never defined in the file or the file it points to?",
       "Which instruction can be read two ways, and what would each reading make the reader do?",
       "Which pointer (a path, a section name, a command) does not resolve? Open each one you cite.",
       "Which step assumes knowledge of an earlier decision, session or file that the reader is not given?"
     ],
-    "extra": "Rule: quote the exact words at file:line for every finding and say what the reader does wrong because of them. Style, tone and length are not findings.",
+    "extra": "Rule: cannot paraphrase the purpose is HIGH. Quote the exact words at file:line for every finding and say what the reader does wrong because of them. Style, tone and length are not findings.",
     "any_file": true
   }
 ]
