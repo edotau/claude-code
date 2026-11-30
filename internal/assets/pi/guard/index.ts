@@ -120,7 +120,7 @@ const ACTIONS: Record<string, any> = {
     constrainedSampling: { type: "json_schema", strict: "prefer" },
     // Pi validates arguments before execute: Go mends the known slips first (wire.RepairHandback); any failure keeps them
     prepareArguments: (args: any) => {
-      const v: Verdict = isObject(args) ? judge("handback", args, process.cwd(), "", false, true) : {}
+      const v: Verdict = isObject(args) ? judge("handback", args, process.cwd(), "", true) : {}
       repairNotice = v.args ? v.notice : undefined
       return v.args ?? args
     },

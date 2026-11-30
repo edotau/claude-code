@@ -477,7 +477,7 @@ func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
 	if recorded(bad+bad) != nil || recorded(blocked+blocked+blocked) != nil || recorded(bad+bad+good+bad+bad) != nil {
 		t.Error("two invalid calls are retries, a block is no attempt, a valid call resets the count and an invalid one after it voids the verdict")
 	}
-	for name, data := range map[string]string{"results": bad + bad + bad, "pi errors": fail + fail + fail, "mixed": bad + fail + bad} {
+	for name, data := range map[string]string{"results": bad + bad + bad, "four": bad + bad + bad + bad, "pi errors": fail + fail + fail, "mixed": bad + fail + bad} {
 		h := recorded(data)
 		if h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
 			t.Errorf("%s: the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", name, h)
