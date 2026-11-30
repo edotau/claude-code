@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/routing/models"
@@ -123,8 +124,8 @@ func addAdvisorTool(body proxyBody, tools []byte, id string) proxyBody {
 	}
 	tool, _ := json.Marshal(map[string]string{"type": "advisor_20260301", "name": translate.AdvisorName, "model": id})
 	top := maps.Clone(body.top)
-	top["tools"], _ = json.Marshal(append(list, tool))
-	raw, err := json.Marshal(top)
+	top["tools"], _ = textutil.MarshalNoEscape(append(list, tool))
+	raw, err := textutil.MarshalNoEscape(top)
 	if err != nil {
 		return body
 	}
