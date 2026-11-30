@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -146,7 +147,7 @@ func pruneAutofill(root string) {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-		if wd := batchRoot(id); wd == "" || wd == root || filepath.Base(filepath.Dir(wd)) == strings.TrimPrefix(filepath.Base(root), ".") {
+		if wd := batchRoot(id); wd == "" || wd == root || strings.HasPrefix(wd, paths.LaneRoot(root)+string(filepath.Separator)) {
 			_ = os.Remove(filepath.Join(autofillDir(), e.Name()))
 		}
 	}
@@ -517,16 +518,17 @@ func (j autofillJob) launch(ctx context.Context) string {
 // PlaceLane opens (or resumes) lane name of the repo at root and returns its directory; nil links no lane creator.
 var PlaceLane func(root, name string) (string, error)
 
-// openLane puts j's leaf in its own lane named id and points the brief's live-checkout paths into it (R23).
+// openLane puts j's leaf in lane id and names it in the brief (R23); no creator keeps the live root.
 func (j *autofillJob) openLane(id string) error {
 	if PlaceLane == nil {
-		return errors.New("no lane creator linked")
+		fmt.Fprintln(os.Stderr, "autofill: no lane creator linked; the leaf runs in the live checkout")
+		return nil
 	}
 	dir, err := PlaceLane(j.root, id)
 	if err != nil {
 		return err
 	}
-	j.dir, j.prompt = dir, strings.ReplaceAll(j.prompt, j.root, dir)
+	j.dir, j.prompt = dir, "Lane: "+dir+" — edit only here; shared paths (plans, memory, state) stay under "+j.root+".\n"+j.prompt
 	return nil
 }
 
