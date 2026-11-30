@@ -123,12 +123,22 @@ func laneVerdict(report string) string {
 	case quality.UnfixedNone(items):
 		return "none"
 	}
+	// leaves run no tests by rule, so a "tests not run" note is not unfixed work
+	items = slices.DeleteFunc(items, func(it string) bool { return strings.HasPrefix(strings.ToLower(it), "tests not run") })
+	if len(items) == 0 {
+		return "none"
+	}
 	return strings.Join(items, "; ")
 }
 
 // HandbackVerdict is the unfixed verdict of a typed hand-back.
 func HandbackVerdict(h *wire.Handback) string {
-	if v := laneVerdict(h.Footer()); v != "none" || h.Status == "DONE" {
+	done := h.Status == "DONE" || h.Status == "DONE_WITH_CONCERNS"
+	v := laneVerdict(h.Footer())
+	if v == h.Status && done {
+		return "none" // concerns with no unfixed items land as ready
+	}
+	if v != "none" || done {
 		return v
 	}
 	return h.Status // a decorated "none." item never clears an unfinished run

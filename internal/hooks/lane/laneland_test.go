@@ -26,6 +26,8 @@ func TestLaneLandVerdict(t *testing.T) {
 		"done":                        "missing",
 		"UNFIXED:":                    "missing",
 		"UNFIXED: a flaky test; lint": "a flaky test; lint",
+		"UNFIXED: tests not run (hook blocks leaf go test)": "none",
+		"UNFIXED: tests not run; lint":                      "lint",
 	} {
 		if got := laneVerdict(report); got != want {
 			t.Errorf("laneVerdict(%q) = %q, want %q", report, got, want)
@@ -175,6 +177,9 @@ func TestHandbackVerdictReadsTypedStatus(t *testing.T) {
 		if got := HandbackVerdict(&want); got != h {
 			t.Errorf("HandbackVerdict(%+v) = %q, want %q", want, got, h)
 		}
+	}
+	if got := HandbackVerdict(&wire.Handback{Status: "DONE_WITH_CONCERNS", Summary: "s"}); got != "none" {
+		t.Errorf("DONE_WITH_CONCERNS with no unfixed items = %q, want none", got)
 	}
 }
 
