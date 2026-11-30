@@ -589,11 +589,8 @@ func carryOverlay(ctx context.Context, ov agentconfig.Overlay) (context.Context,
 func (r *askRun) pinLacks(model string) bool {
 	pin, err := agent.PinnedProfile(r.ctx, r.ag)
 	reg, rerr := providers.Load()
-	if err != nil || rerr != nil {
-		return false
-	}
-	if pin == "" || reg.Providers[pin].Preset != providers.PresetDatabricks {
-		// gemini's pin is Google (or its own login): it lacks every databricks-* id, which takes the pool
+	if err != nil || rerr != nil || pin == "" || reg.Providers[pin].Preset != providers.PresetDatabricks {
+		// no resolved Databricks pin (gemini's is Google or its own login): a databricks-* id takes the pool
 		return agentid.Routing(r.ag).GoogleOrDatabricks && strings.HasPrefix(strings.ToLower(model), models.DatabricksPrefix)
 	}
 	p := reg.Providers[pin]
