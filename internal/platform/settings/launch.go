@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -25,6 +26,8 @@ func LaunchSettings(databricks bool) (map[string]any, error) {
 		doc["disableRemoteControl"] = true
 	}
 	doc["hooks"] = launchHooks()
+	cwd, _ := os.Getwd()                    // an unreadable cwd names the @home folder
+	doc["plansDirectory"] = plans.Home(cwd) // native plan mode drafts in the repo's plan folder
 	return doc, nil
 }
 
