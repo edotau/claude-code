@@ -191,6 +191,9 @@
   },
   "spinnerTipsEnabled": false,
   "prefersReducedMotion": true,
+  "worktree": {
+    "baseRef": "head"
+  },
   "skipDangerousModePermissionPrompt": false,
   "tui": "fullscreen",
   "advisorModel": "fable",
@@ -203,8 +206,5 @@
   "remoteControlAtStartup": true,
   "askUserQuestionTimeout": "5m",
   "autoConnectIde": false,
-  "idleCompaction": false,
-  "worktree": {
-    "baseRef": "head"
-  }
+  "idleCompaction": false
 }
