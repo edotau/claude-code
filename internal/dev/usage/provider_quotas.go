@@ -4,12 +4,9 @@
 package usage
 
 import (
-	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -25,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/table"
 	"github.com/edotau/claude-code/internal/dev/github"
 	"github.com/edotau/claude-code/internal/driver/codex"
+	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -338,31 +336,6 @@ func printLedgerSection(out io.Writer, aggs []ledgerAgg, swaps []swapAgg, since 
 
 func dash(s string) string { return cmp.Or(s, "-") }
 
-// agyUsageBucket is one rate-limit bucket inside an agy usage group; disabled buckets carry no numbers.
-type agyUsageBucket struct {
-	Window        string  `json:"window"`
-	RemainingFrac float64 `json:"remaining_fraction"`
-	ResetTime     string  `json:"reset_time"`
-	Disabled      bool    `json:"disabled"`
-}
-
-// agyUsageGroup is one named group of buckets ("Gemini Models", "Claude and GPT models", ...).
-type agyUsageGroup struct {
-	Name    string           `json:"name"`
-	Buckets []agyUsageBucket `json:"buckets"`
-}
-
-// agyUsageResult mirrors agy -p "/usage" --output-format json: one top-level status plus the usage command.
-type agyUsageResult struct {
-	Status  string `json:"status"`
-	Command struct {
-		Name string `json:"name"`
-		Data struct {
-			Groups []agyUsageGroup `json:"groups"`
-		} `json:"data"`
-	} `json:"command"`
-}
-
 // antigravityQuotas reads agy's `/usage` output: one quota row per enabled bucket, "google"/"Antigravity".
 func antigravityQuotas(ctx context.Context) []quota {
 	out, err := agyUsageCmd(ctx)
@@ -378,9 +351,9 @@ func antigravityQuotas(ctx context.Context) []quota {
 	if i := strings.Index(string(out), "AGY_ERROR:"); i >= 0 {
 		return agyNote("agy usage failed: " + commandErrorLine(out[i:], err))
 	}
-	res, findErr := findAgyUsageResult(out)
-	if findErr != nil {
-		return agyNote("agy usage failed: " + findErr.Error())
+	res, ok := gemini.ParseUsageReply(out)
+	if !ok || res.Command.Name != "usage" {
+		return agyNote("agy usage failed: no successful usage result in agy output")
 	}
 	return agyUsageRows(res)
 }
@@ -390,7 +363,7 @@ func agyNote(note string) []quota {
 }
 
 // agyUsageRows turns every enabled bucket into one quota row, detail carrying the bucket's group label.
-func agyUsageRows(res agyUsageResult) []quota {
+func agyUsageRows(res gemini.UsageReply) []quota {
 	var out []quota
 	for _, g := range res.Command.Data.Groups {
 		for _, b := range g.Buckets {
@@ -412,26 +385,6 @@ func agyUsageRows(res agyUsageResult) []quota {
 		return agyNote("agy usage reported no buckets")
 	}
 	return out
-}
-
-// findAgyUsageResult scans stdout line by line for the first JSON object naming the usage command.
-func findAgyUsageResult(out []byte) (agyUsageResult, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		var res agyUsageResult
-		if err := json.Unmarshal(line, &res); err != nil {
-			continue
-		}
-		if res.Status == "SUCCESS" && res.Command.Name == "usage" {
-			return res, nil
-		}
-	}
-	return agyUsageResult{}, errors.New("no successful usage result in agy output")
 }
 
 // commandErrorLine trims a command's combined error to one line, capped at 80 chars, never the whole stream.

@@ -143,12 +143,50 @@ func fetchUsage(ctx context.Context) (quotaRead, error) {
 	return quotaRead{rows: rows, out: out, runErr: runErr}, err
 }
 
+// UsageBucket is one rate-limit bucket inside an agy usage group; disabled buckets carry no numbers.
+type UsageBucket struct {
+	Window        string  `json:"window"`
+	RemainingFrac float64 `json:"remaining_fraction"`
+	ResetTime     string  `json:"reset_time"`
+	Disabled      bool    `json:"disabled"`
+}
+
+// UsageGroup is one named group of buckets ("Gemini Models", "Claude and GPT models", ...).
+type UsageGroup struct {
+	Name    string        `json:"name"`
+	Buckets []UsageBucket `json:"buckets"`
+}
+
+// UsageReply is agy -p "/usage" --output-format json: the limits as tab-separated text and as typed groups.
+type UsageReply struct {
+	Status   string `json:"status"`
+	Response string `json:"response"`
+	Command  struct {
+		Name string `json:"name"`
+		Data struct {
+			Groups []UsageGroup `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
+}
+
+// ParseUsageReply is the first SUCCESS JSON object line of agy's stdout; banner and log lines are skipped.
+func ParseUsageReply(out []byte) (UsageReply, bool) {
+	for line := range bytes.SplitSeq(out, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var res UsageReply
+		if json.Unmarshal(line, &res) == nil && res.Status == "SUCCESS" {
+			return res, true
+		}
+	}
+	return UsageReply{}, false
+}
+
 // usageText is the tab-separated text of agy's JSON reply (its "response" field); other output passes through.
 func usageText(out []byte) []byte {
-	var res struct {
-		Response string `json:"response"`
-	}
-	if t := bytes.TrimSpace(out); len(t) > 0 && t[0] == '{' && json.Unmarshal(t, &res) == nil {
+	if res, ok := ParseUsageReply(out); ok {
 		return []byte(res.Response)
 	}
 	return out
