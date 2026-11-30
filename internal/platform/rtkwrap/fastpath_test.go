@@ -217,6 +217,15 @@ func TestRTKFastPathDecisions(t *testing.T) {
 	}
 }
 
+// A stand-in rtk binary changes only the path the caller pins, not what the Go rule table decides.
+func TestFastPathIgnoresStandInRTK(t *testing.T) {
+	rtkHome(t)
+	t.Setenv(paths.RTKBinaryEnv, "/stand/in/rtk")
+	if got, ok := FastPath("git status"); !ok || got != "rtk git status" {
+		t.Errorf("FastPath with a stand-in = %q, %v; want %q, true", got, ok, "rtk git status")
+	}
+}
+
 func TestRTKFastPathSimpleRewriteNeedsKnownConfig(t *testing.T) {
 	ex, ok := parseExcludes([]byte("# Rendered by the claude-code harness.\n\n[hooks]\n" +
 		`exclude_commands = ["go vet", "go test -v", "go test -list"]` + "\n\n[telemetry]\nenabled = false\n"))

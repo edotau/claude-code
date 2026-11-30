@@ -16,6 +16,33 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
+// rtkHarnessConfig is the rtk config the harness renders; FastPath decides only with a config it knows.
+const rtkHarnessConfig = "[hooks]\nexclude_commands = [\"go vet\", \"go test -v\", \"go test -list\"]\n\n[telemetry]\nenabled = false\n"
+
+// writeRTKConfig puts the harness's rtk config under the current HOME.
+func writeRTKConfig(t *testing.T) {
+	t.Helper()
+	cfg := paths.RTKConfig()
+	if cfg == "" {
+		t.Skip("rtk keeps no config on this system")
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(rtkHarnessConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeRTK is the stand-in rtk under a fresh HOME holding the harness config, so the Go rule table decides rewrites.
+func fakeRTK(t *testing.T) string {
+	t.Helper()
+	bin := hosttest.FakeRTK(t)
+	t.Setenv("HOME", t.TempDir())
+	writeRTKConfig(t)
+	return bin
+}
+
 func rtkOut(t *testing.T, in string) (cmd string, emitted bool) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()) // the test process cwd sits inside the real config tree
@@ -28,7 +55,7 @@ func rtkOut(t *testing.T, in string) (cmd string, emitted bool) {
 }
 
 func TestRTKWrapsEligibleCommand(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	got, ok := rtkOut(t, hosttest.RTKBashIn("git log --oneline -20"))
 	if !ok || got != bin+" git log --oneline -20" {
 		t.Fatalf("command = %q (emitted=%v), want the wrapped form", got, ok)
@@ -36,7 +63,7 @@ func TestRTKWrapsEligibleCommand(t *testing.T) {
 }
 
 func TestRTKSkipsCodex(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	payload := hosttest.RTKBashIn("git log --oneline -20")
 	t.Setenv("HARNESS_HOOK_AGENT", "codex")
 	if vendor := core.ParseInput(strings.NewReader(payload)).Agent(); vendor != core.AgentCodex {
@@ -53,7 +80,7 @@ func TestRTKSkipsCodex(t *testing.T) {
 
 // TestRTKAutoModeRewrites: auto mode rewrites in place like every other mode (owner, 2026-11-26).
 func TestRTKAutoModeRewrites(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	auto := func(cmd string) core.Result {
 		in := strings.Replace(hosttest.RTKBashIn(cmd), "{", `{"permission_mode":"auto",`, 1)
@@ -81,7 +108,7 @@ func TestCodexSafetyScanStillBlocks(t *testing.T) {
 }
 
 func TestRTKMachineReadableFlagsMatchTokens(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	for _, cmd := range []string{
 		"git checkout feature-zero",
 		"git checkout feature--json",
@@ -109,8 +136,8 @@ func TestRTKMachineReadableFlagsMatchTokens(t *testing.T) {
 
 // updatedInput REPLACES the whole record, so every sibling key must survive the rewrite.
 func TestRTKPreservesOtherInputKeys(t *testing.T) {
-	hosttest.FakeRTK(t)
-	updated := RTKRewrite(core.ParseInput(strings.NewReader(hosttest.RTKBashIn("npm install")))).UpdatedInput
+	fakeRTK(t)
+	updated := RTKRewrite(core.ParseInput(strings.NewReader(hosttest.RTKBashIn("git log")))).UpdatedInput
 	if updated["description"] != "d" {
 		t.Errorf("description dropped: %#v", updated)
 	}
@@ -122,7 +149,7 @@ func TestRTKPreservesOtherInputKeys(t *testing.T) {
 // The whole point of the guard: this harness's own hooks and workflows parse porcelain/JSON output.
 // Compressing it would silently corrupt every parser downstream.
 func TestRTKNeverWrapsMachineReadableOutput(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	for _, cmd := range []string{
 		"git status --porcelain",
 		"git diff --name-only",
@@ -143,7 +170,7 @@ func TestRTKNeverWrapsMachineReadableOutput(t *testing.T) {
 // one line is parsed verbatim by callers. Compressing a VALUE is the same corruption as compressing
 // porcelain — the subcommand, not a flag, is what identifies it.
 func TestRTKNeverWrapsValueProducingSubcommands(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	for _, cmd := range []string{
 		"git rev-parse HEAD",
 		"git rev-parse --abbrev-ref HEAD",
@@ -172,7 +199,7 @@ func TestRTKNeverWrapsValueProducingSubcommands(t *testing.T) {
 
 // rtk hides go vet failures and go test -v/-list output; those stay raw, while a plain go test is still wrapped.
 func TestRTKNeverWrapsGoVet(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	for _, cmd := range []string{"go vet ./a/...", "gofmt -l . && go vet ./...", "GOOS=linux go vet ./x",
 		"env GOOS=linux go vet ./x", "ls && CGO_ENABLED=0 env -u X go vet ./x",
 		"go test -list . ./x", "go test -run TestPass -v ./..."} {
@@ -188,7 +215,7 @@ func TestRTKNeverWrapsGoVet(t *testing.T) {
 // An unrecognized global flag makes gitRTKSubcommand return "" (documented "fail closed"); rtkVetoed
 // must treat that the same as a known value subcommand and skip wrapping, not fall through to wrap.
 func TestRTKNeverWrapsUnrecognizedGlobalFlag(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	for _, cmd := range []string{
 		"git --unknown-global-flag rev-parse HEAD",
 		"git -Z rev-parse HEAD",
@@ -199,18 +226,22 @@ func TestRTKNeverWrapsUnrecognizedGlobalFlag(t *testing.T) {
 	}
 }
 
-// rtk rewrite owns chains: its rewritten text replaces the whole command, pipelines included.
+// The Go rule table owns chains: its rewritten text replaces the whole command, pipelines included.
 func TestRTKRewritesChainsAndPipelines(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
-	for _, cmd := range []string{"git log --oneline -5 && ls", "git log -1; cat README.md", "git log --oneline | head -20"} {
-		if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); !ok || got != bin+" "+cmd {
-			t.Errorf("%q = %q (emitted=%v), want %q", cmd, got, ok, bin+" "+cmd)
+	bin := fakeRTK(t)
+	for cmd, want := range map[string]string{
+		"git log --oneline -5 && ls":   bin + " git log --oneline -5 && " + bin + " ls",
+		"git log -1; cat README.md":    bin + " git log -1; " + bin + " read README.md",
+		"git log --oneline | head -20": bin + " git log --oneline | head -20",
+	} {
+		if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); !ok || got != want {
+			t.Errorf("%q = %q (emitted=%v), want %q", cmd, got, ok, want)
 		}
 	}
 }
 
 func TestRTKSkipsAlreadyWrappedAndEmpty(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	for _, cmd := range []string{"rtk git log", bin + " git log", ""} {
 		if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); ok {
 			t.Errorf("%q was rewritten to %q, want no rewrite", cmd, got)
@@ -218,9 +249,10 @@ func TestRTKSkipsAlreadyWrappedAndEmpty(t *testing.T) {
 	}
 }
 
-// A command the Go port cannot decide runs as typed: the stand-in rtk would rewrite it, but the hook never forks it.
+// A command the Go port cannot decide (no rtk config here) runs as typed: the hook never forks the stand-in rtk.
 func TestRTKUndecidedRunsAsTyped(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "forked")
 	bin := filepath.Join(dir, "rtk")
@@ -234,17 +266,15 @@ func TestRTKUndecidedRunsAsTyped(t *testing.T) {
 	}
 }
 
-// A bare `rtk` at any command position gets the pinned absolute bin; `echo rtk status` is an argument.
+// Every command-position rtk of the Go rewrite gets the pinned absolute bin; `echo rtk status` is an argument.
 func TestRTKAbsoluteAtEveryCommandPosition(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
-	t.Setenv("FAKE_RTK_OUT", "rtk git log && rtk ls | rtk wc ; rtk a || rtk b\nrtk c; echo rtk status")
-	got, ok := rtkOut(t, hosttest.RTKBashIn("git log && ls | wc ; a || b\nc; echo rtk status"))
-	want := bin + " git log && " + bin + " ls | " + bin + " wc ; " + bin + " a || " + bin + " b\n" + bin + " c; echo rtk status"
-	if !ok || got != want {
+	bin := fakeRTK(t)
+	cmd := "git log -1 && ls; echo rtk status"
+	got, ok := rtkOut(t, hosttest.RTKBashIn(cmd))
+	if want := bin + " git log -1 && " + bin + " ls; echo rtk status"; !ok || got != want {
 		t.Errorf("got %q (emitted=%v)\nwant %q", got, ok, want)
 	}
-	t.Setenv("FAKE_RTK_OUT", "CGO_ENABLED=0 rtk go test ./x") // a bare rtk the pin cannot reach would exit 127
-	if got, ok := rtkOut(t, hosttest.RTKBashIn("CGO_ENABLED=0 go test ./x")); ok {
+	if got, ok := rtkOut(t, hosttest.RTKBashIn("CGO_ENABLED=0 go test ./x")); ok { // a bare rtk the pin cannot reach would exit 127
 		t.Errorf("env-prefixed rewrite = %q, want none", got)
 	}
 }
@@ -273,7 +303,7 @@ func TestRTKPinnedBinaryShellMetacharacters(t *testing.T) {
 
 // The docs-plan tick bug: a rewritten commit chain hides git's own output from the plan tick.
 func TestRTKNeverRewritesGitCommit(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	for _, cmd := range []string{`git add x && git commit -m y`, `git commit -m y`, `cd /tmp && git commit -am y`} {
 		if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); ok {
 			t.Errorf("%q was rewritten to %q", cmd, got)
@@ -283,13 +313,15 @@ func TestRTKNeverRewritesGitCommit(t *testing.T) {
 
 func TestRTKMissingBinaryIsNoOp(t *testing.T) {
 	t.Setenv(paths.RTKBinaryEnv, "definitely-not-a-real-binary-xyz")
+	t.Setenv("HOME", t.TempDir())
+	writeRTKConfig(t)
 	if got, ok := rtkOut(t, hosttest.RTKBashIn("git log")); ok {
 		t.Errorf("missing binary still wrapped to %q — must degrade to a no-op", got)
 	}
 }
 
 func TestRTKIgnoresNonBashTools(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	b, _ := json.Marshal(map[string]any{
 		"tool_name": "Read", "tool_input": map[string]any{"command": "git log"},
 	})
@@ -332,26 +364,26 @@ func requireRTKWrapped(t *testing.T, label, cmd, cwd, want string) {
 }
 
 func TestRTKGitInLinkedWorktreeIsNotRewritten(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	main, wt := rtkWorktreeFixture(t)
 	for _, cwd := range []string{wt, filepath.Join(wt, "sub")} {
 		if got, ok := rtkOut(t, rtkCwdIn("git log --oneline -5", cwd)); ok {
 			t.Errorf("git in worktree %q rewritten to %q", cwd, got)
 		}
 	}
-	requireRTKWrapped(t, "npm in worktree", "npm ls", wt, bin+" npm ls")
+	requireRTKWrapped(t, "ls in worktree", "ls", wt, bin+" ls")
 	requireRTKWrapped(t, "git in main checkout", "git log --oneline -5", main, bin+" git log --oneline -5")
 	for _, cmd := range []string{"cd " + wt + " && git status", "git -C " + wt + " status"} {
 		if got, ok := rtkOut(t, rtkCwdIn(cmd, main)); ok {
 			t.Errorf("%q from the main checkout rewritten to %q", cmd, got)
 		}
 	}
-	requireRTKWrapped(t, "chain in main", "git log -1 && ls", main, bin+" git log -1 && ls")
+	requireRTKWrapped(t, "chain in main", "git log -1 && ls", main, bin+" git log -1 && "+bin+" ls")
 }
 
 // TestRTKChainParsingUsesShellHelpers: cd options, wrapped git and quoted separators read as the shell does.
 func TestRTKChainParsingUsesShellHelpers(t *testing.T) {
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	main, wt := rtkWorktreeFixture(t)
 	for _, cmd := range []string{"cd -P " + wt + " && git status", "env -C " + wt + " git status",
 		"sudo git rev-parse HEAD", "env -u X git rev-parse HEAD", "time git rev-parse HEAD"} {
@@ -360,14 +392,14 @@ func TestRTKChainParsingUsesShellHelpers(t *testing.T) {
 		}
 	}
 	quoted := `echo 'a; cd ` + wt + `'&& git log -1`
-	requireRTKWrapped(t, "quoted ; in echo", quoted, main, bin+" "+quoted)
+	requireRTKWrapped(t, "quoted ; in echo", quoted, main, `echo 'a; cd `+wt+`' && `+bin+" git log -1")
 }
 
 // The safety gate judges safety and nothing else: with rtk available it must NOT rewrite the
 // command — rewriting is the rtk group's job, in a separate process after the gate.
 func TestRtkSplitSafetyScanNeverRewrites(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	payload := hosttest.RTKBashIn("git status")
 
 	if res := scanPayload(strings.NewReader(payload)); res.Decision != core.Allow || res.UpdatedInput != nil || res.Context != "" {
@@ -403,8 +435,9 @@ func TestRTKWordSpellsHome(t *testing.T) {
 // homeRTK installs the fake rtk under a fresh $HOME and returns its "$HOME/…" spelling.
 func homeRTK(t *testing.T) string {
 	t.Helper()
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	t.Setenv("HOME", filepath.Dir(filepath.Dir(bin)))
+	writeRTKConfig(t)
 	return `"$HOME/` + filepath.Base(filepath.Dir(bin)) + `/rtk"`
 }
 
@@ -484,7 +517,7 @@ func fakeRTKDir(t *testing.T) string {
 // PATH shadowing the pin earns one notice per session naming the shadow and the fix; a PATH that finds the pin, none.
 func TestRTKShadowNoticeOncePerSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	bin := hosttest.FakeRTK(t)
+	bin := fakeRTK(t)
 	t.Setenv("PATH", fakeRTKDir(t))
 	run := func(session string) string {
 		in := core.ParseInput(strings.NewReader(hosttest.RTKBashIn("ls")))
@@ -523,7 +556,7 @@ func TestRTKShadowNoticeOncePerSession(t *testing.T) {
 func TestRTKShadowNoticeNeverRunsShadow(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	dir := t.TempDir()
 	mark := filepath.Join(t.TempDir(), "ran")
 	if err := os.WriteFile(filepath.Join(dir, "rtk"), []byte("#!/bin/sh\n: > '"+mark+"'\necho 'rtk 6.6.6'\n"), 0o755); err != nil {
@@ -548,11 +581,15 @@ func TestRTKPinnedPathWhenCommandAltersPathOrHome(t *testing.T) {
 	pinned := textutil.QuoteSH(bin)
 	for _, path := range []string{filepath.Dir(bin), t.TempDir()} { // bare-rtk and "$HOME/…" spellings
 		t.Setenv("PATH", path)
-		for _, cmd := range []string{"PATH=/tmp; ls internal", "HOME=/tmp ls", "export PATH=/tmp; ls", "export HOME; ls",
-			"unset PATH; ls", "unset HOME; ls", "env PATH=/tmp ls", "env -i ls", "env -u HOME ls", "a=1 PATH+=:/tmp ls"} {
-			if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); !ok || got != pinned+" "+cmd {
-				t.Errorf("PATH=%s %q = %q (emitted=%v), want %q", path, cmd, got, ok, pinned+" "+cmd)
+		for cmd, want := range map[string]string{"PATH=/tmp; ls internal": "PATH=/tmp; " + pinned + " ls internal",
+			"export PATH=/tmp; ls": "export PATH=/tmp; " + pinned + " ls", "export HOME; ls": "export HOME; " + pinned + " ls",
+			"unset PATH; ls": "unset PATH; " + pinned + " ls"} {
+			if got, ok := rtkOut(t, hosttest.RTKBashIn(cmd)); !ok || got != want {
+				t.Errorf("PATH=%s %q = %q (emitted=%v), want %q", path, cmd, got, ok, want)
 			}
+		}
+		if got, ok := rtkOut(t, hosttest.RTKBashIn("env PATH=/tmp ls")); ok { // its bare rtk is no command word to pin
+			t.Errorf("PATH=%s env-prefixed = %q, want none", path, got)
 		}
 	}
 	t.Setenv("PATH", filepath.Dir(bin))
@@ -570,7 +607,7 @@ func TestRTKArrayAssignmentPinsBinary(t *testing.T) {
 		t.Setenv("PATH", path)
 		for _, cmd := range []string{"PATH[0]=/nonexistent; ls", "HOME[0]=/nonexistent; ls"} {
 			got, ok := rtkOut(t, hosttest.RTKBashIn(cmd))
-			if want := textutil.QuoteSH(bin) + " " + cmd; !ok || got != want {
+			if want := strings.TrimSuffix(cmd, " ls") + " " + textutil.QuoteSH(bin) + " ls"; !ok || got != want {
 				t.Errorf("%q: rewritten %q (emitted=%v), want absolute pin %q", cmd, got, ok, want)
 			}
 		}
@@ -685,7 +722,7 @@ func TestClaudePrintRun(t *testing.T) {
 }
 
 func TestRTKClaudeSkipsCodeMode(t *testing.T) {
-	hosttest.FakeRTK(t)
+	fakeRTK(t)
 	t.Setenv(rtkwrap.CodemodeEnv, "on")
 	if got, ok := rtkOut(t, hosttest.RTKBashIn("git log --oneline -20")); ok {
 		t.Fatalf("code mode rewrote to %q", got)

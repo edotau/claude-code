@@ -74,7 +74,7 @@ func TestForModelCacheSkipsFailuresAndTracksConfig(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		config = filepath.Join(home, "Library", "Application Support", "rtk", "config.toml")
 	}
-	hosttest.WriteRel(t, filepath.Dir(config), filepath.Base(config), "[hooks]\n")
+	hosttest.WriteRel(t, filepath.Dir(config), filepath.Base(config), "[display]\ncolor = true\n") // a config the Go port does not decide, so the stand-in is asked
 	t.Setenv("FAKE_RTK_OUT", "rtk git log -8 --second")
 	if got := ForModel(ctx, "git log -8", cwd); !strings.HasSuffix(got, "--second") {
 		t.Errorf("after a config edit: ForModel = %q, want the new form", got)

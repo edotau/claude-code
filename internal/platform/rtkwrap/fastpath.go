@@ -22,9 +22,6 @@ func FastPath(cmd string) (rewritten string, decided bool) {
 	if !MayRewrite(cmd) {
 		return "", true
 	}
-	if os.Getenv(paths.RTKBinaryEnv) != "" { // a stand-in rtk (a wrapper, a test fake) answers for itself
-		return "", false
-	}
 	if rtkGitCommits(cmd) { // the harness never wraps a commit, whatever rtk says
 		return "", true
 	}
