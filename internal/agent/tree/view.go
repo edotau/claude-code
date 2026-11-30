@@ -15,7 +15,7 @@ import (
 )
 
 // dashFooter is the key hint under the dashboard's rows.
-const dashFooter = "↑↓ move · ←→ fold · enter expand · o open · c cancel · y id · r result · q quit"
+const dashFooter = "↑↓ move · ←→ fold · enter expand · o open · m chat · c cancel · y id · r result · q quit"
 
 // footerRows are the lines under the rows: the status line (blank when unset) and dashFooter.
 const footerRows = 2

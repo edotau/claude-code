@@ -264,6 +264,26 @@ func resolveDest(explicit, dest string) (path string, skip bool, note string, er
 	return defaultKeybindingsDest()
 }
 
+// ChatKeybinding is the VS Code keybinding entry for goos (runtime.GOOS when "") that launches `agents msg --tui`.
+func ChatKeybinding(goos string) map[string]any {
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	entries := forPlatform([]map[string]any{{
+		"key":     "ctrl+shift+m",
+		"mac":     "cmd+shift+m",
+		"command": "workbench.action.terminal.sendSequence",
+		"args":    map[string]any{"text": "claude-code agents msg --tui\r"},
+		"when":    "terminalFocus",
+	}}, goos)
+	return entries[0]
+}
+
+// ChatKeybindingJSON returns the indented JSON keybinding entry for opening the Agent Chat TUI in VS Code.
+func ChatKeybindingJSON(goos string) ([]byte, error) {
+	return marshalJSONC(ChatKeybinding(goos), "")
+}
+
 // skipToken is the index past the string or comment starting at b[i] (a line comment stops at its newline), else i.
 func skipToken(b []byte, i int) int {
 	switch {

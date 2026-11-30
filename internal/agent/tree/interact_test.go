@@ -14,10 +14,57 @@ import (
 )
 
 func TestDecodeKeys(t *testing.T) {
-	got := decodeKeys([]byte("\x1b[A\x1bOBj\rq\x1bx\x1b[3~cY"))
-	want := []key{keyUp, keyDown, keyDown, keyEnter, keyQuit, keyEsc, keyOther, keyOther, keyOther, keyCancel, keyConfirm}
+	got := decodeKeys([]byte("\x1b[A\x1bOBj\rq\x1bx\x1b[3~cYm"))
+	want := []key{keyUp, keyDown, keyDown, keyEnter, keyQuit, keyEsc, keyOther, keyOther, keyOther, keyCancel, keyConfirm, keyChat}
 	if !slices.Equal(got, want) {
 		t.Errorf("decodeKeys = %v, want %v", got, want)
+	}
+}
+
+func TestDashboardChatKeyTargets(t *testing.T) {
+	orig := chatRunner
+	var ran []string
+	chatRunner = func(_ context.Context, args []string) error {
+		ran = slices.Clone(args)
+		return nil
+	}
+	t.Cleanup(func() { chatRunner = orig })
+
+	nodes := []Node{
+		{Kind: KindSession, ID: "s-live", Session: &Session{ID: "s-live", Live: true, Name: "alpha"}},
+		{Kind: KindSession, ID: "s-idle", Session: &Session{ID: "s-idle", Live: false, Name: "stale"}},
+		{Kind: KindDispatch, ID: "d-1", Agent: "codex", Dispatch: &Dispatch{Agent: "codex"}},
+		{Kind: KindSubagent, ID: "sub-1", Subagent: &Subagent{ID: "sub-1", Type: "claude"}},
+	}
+	var restored, resumed int
+	d := &dashboard{
+		ctx:     t.Context(),
+		out:     io.Discard,
+		nodes:   nodes,
+		restore: func() { restored++ },
+		resume:  func() { resumed++ },
+		st:      dashState{height: 24},
+	}
+
+	cases := []struct {
+		sel  int
+		want []string
+	}{
+		{0, []string{"agents", "msg", "--tui", "--chat", "@alpha"}},
+		{1, []string{"agents", "msg", "--tui"}},
+		{2, []string{"agents", "msg", "--tui", "--chat", "@codex"}},
+		{3, []string{"agents", "msg", "--tui"}},
+	}
+	for i, tc := range cases {
+		d.st.sel = tc.sel
+		d.loaded = time.Now()
+		d.onKey(keyChat)
+		if !slices.Equal(ran, tc.want) {
+			t.Errorf("sel %d: args = %v, want %v", tc.sel, ran, tc.want)
+		}
+		if !d.loaded.IsZero() || restored != i+1 || resumed != i+1 {
+			t.Errorf("sel %d: loaded=%v restored=%d resumed=%d", tc.sel, d.loaded, restored, resumed)
+		}
 	}
 }
 

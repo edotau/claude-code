@@ -32,6 +32,7 @@ const (
 	keyRight
 	keyEnter
 	keyOpen
+	keyChat
 	keyEsc
 	keyQuit
 	keyCancel
@@ -56,8 +57,8 @@ var keySeqs = []struct {
 	k   key
 }{{"\x1b[A", keyUp}, {"\x1bOA", keyUp}, {"\x1b[B", keyDown}, {"\x1bOB", keyDown},
 	{"\x1b[C", keyRight}, {"\x1bOC", keyRight}, {"\x1b[D", keyLeft}, {"\x1bOD", keyLeft},
-	{"k", keyUp}, {"j", keyDown}, {"l", keyRight}, {"h", keyLeft}, {"\r", keyEnter}, {"\n", keyEnter}, {"o", keyOpen}, {"q", keyQuit},
-	{"c", keyCancel}, {"y", keyCopy}, {"r", keyResult}, {"Y", keyConfirm}}
+	{"k", keyUp}, {"j", keyDown}, {"l", keyRight}, {"h", keyLeft}, {"\r", keyEnter}, {"\n", keyEnter}, {"o", keyOpen}, {"m", keyChat},
+	{"q", keyQuit}, {"c", keyCancel}, {"y", keyCopy}, {"r", keyResult}, {"Y", keyConfirm}}
 
 // decodeKeys maps raw terminal bytes to keys: keySeqs, then a lone Esc; any other sequence or byte is keyOther.
 func decodeKeys(b []byte) []key {
@@ -128,6 +129,8 @@ type dashboard struct {
 	opts      Options
 	view      View
 	keys      <-chan key
+	restore   func()
+	resume    func()
 	out       io.Writer
 	f         frame
 	tree      *Tree
@@ -156,8 +159,9 @@ func runDashboard(claudeDir string, opts Options, v View) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	w, h := termSize()
-	d := &dashboard{ctx: ctx, claudeDir: claudeDir, opts: opts, view: v, keys: keys, out: os.Stdout,
-		f: frame{paint: activePaint(os.Stdout)}, st: dashState{width: w, height: h}}
+	d := &dashboard{ctx: ctx, claudeDir: claudeDir, opts: opts, view: v, keys: keys, restore: restore,
+		resume: func() { _, _ = stty("-icanon", "-echo", "min", "1"); fmt.Print("\x1b[?1049h\x1b[?25l") },
+		out:    os.Stdout, f: frame{paint: activePaint(os.Stdout)}, st: dashState{width: w, height: h}}
 	return d.run()
 }
 
@@ -217,6 +221,10 @@ func (d *dashboard) reloadDue() error {
 // onKey opens the selected dispatch's pane on o with no cancel armed, else applies the key and performs its effect.
 func (d *dashboard) onKey(k key) {
 	vis := visible(d.nodes, d.st.open)
+	if d.st.pending == "" && k == keyChat {
+		d.openChat(vis)
+		return
+	}
 	if k == keyOpen && d.st.pending == "" && d.st.sel < len(vis) {
 		switch n := vis[d.st.sel]; {
 		case n.Kind == KindDispatch:
@@ -230,6 +238,58 @@ func (d *dashboard) onKey(k key) {
 	var e effect
 	d.st, e = onKey(d.st, k, d.nodes)
 	d.st.status = perform(e, d.out)
+}
+
+// chatRunner launches `claude-code agents msg --tui` with inherited stdio; tests swap it to capture the target.
+var chatRunner = func(ctx context.Context, args []string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "claude-code"
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// chatTarget returns "@<name>" for a live Claude session or an external dispatch with a known name/agent, else "".
+func chatTarget(n Node) string {
+	switch n.Kind {
+	case KindSession:
+		if n.Session != nil && n.Session.Live && n.Session.Name != "" {
+			return "@" + strings.TrimPrefix(n.Session.Name, "@")
+		}
+	case KindDispatch:
+		var name string
+		if n.Dispatch != nil {
+			name = n.Dispatch.Agent
+		}
+		name, _, _ = strings.Cut(cmp.Or(n.Agent, name), "→")
+		if name != "" {
+			return "@" + strings.TrimPrefix(name, "@")
+		}
+	}
+	return ""
+}
+
+// openChat suspends raw mode and the alternate screen, runs the chat TUI, then restores raw mode and reloads.
+func (d *dashboard) openChat(vis []Node) {
+	args := []string{"agents", "msg", "--tui"}
+	if d.st.sel >= 0 && d.st.sel < len(vis) {
+		if target := chatTarget(vis[d.st.sel]); target != "" {
+			args = append(args, "--chat", target)
+		}
+	}
+	if d.restore != nil {
+		d.restore()
+	}
+	err := chatRunner(d.ctx, args)
+	if d.resume != nil {
+		d.resume()
+	}
+	d.loaded = time.Time{}
+	if err != nil {
+		d.st.status = actionLine(fmt.Sprintf("chat: %v", err))
+	}
 }
 
 // draw lays the frame out for the current terminal size and writes it without a trailing newline, so nothing scrolls.
