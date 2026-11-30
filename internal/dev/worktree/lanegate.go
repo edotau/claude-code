@@ -126,21 +126,29 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	if v.Found && v.Phase == "self" && v.owesMain() {
 		return v, "review " + v.ID + ": resolve the self round's open findings first (claude-code review resolve " + v.ID + " <id> fix|contest|techdebt)", nil
 	}
-	if v.Found && v.Phase == "self" && v.covers(ctx, tree, target) { // the other-family round is the lander's to run
-		cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)
-		cmd.Dir, cmd.Stdout, cmd.Stderr = tree, os.Stderr, os.Stderr
-		_ = cmd.Run() // a non-clean round shows in the re-read ledger
-		if v, err = LaneReviewReader(tree); err != nil {
-			return v, "", err
-		}
-		if v.Phase == "self" {
-			return v, "review " + v.ID + ": the final review round did not complete", nil
-		}
+	if v, why, err = finalRound(ctx, tree, target, v); err != nil || why != "" {
+		return v, why, err
 	}
 	if why = v.Problem(); why == "" && !v.covers(ctx, tree, target) {
 		why = "review " + v.ID + " did not review this lane's current change (commits changed after it, or another lane)"
 	}
 	return v, why, nil
+}
+
+// finalRound runs the other-family round the lander owns after a covering self round, or again when the head moved past
+// a final one (the loop re-syncs the head into the lane first); why is set when the round did not complete.
+func finalRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
+	if !v.Found || (v.Phase != "self" && v.Phase != "final") || v.covers(ctx, tree, target) != (v.Phase == "self") {
+		return v, "", nil
+	}
+	cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = tree, os.Stderr, os.Stderr
+	_ = cmd.Run() // a non-clean round shows in the re-read ledger
+	v, err := LaneReviewReader(tree)
+	if err != nil || v.Phase != "self" {
+		return v, "", err
+	}
+	return v, "review " + v.ID + ": the final review round did not complete", nil
 }
 
 // reviewCmd is the exact command that reviews the lane at lane against base.

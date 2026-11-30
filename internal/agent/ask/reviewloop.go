@@ -226,6 +226,12 @@ func runBenchLoop(o ReviewLoopOptions) int {
 
 func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	ctx := context.Background()
+	if o.Phase == phaseFinal && o.Base != "" && !o.DryRun {
+		if err := syncBaseIntoLane(ctx, o.Base); err != nil {
+			closeLoopJob(job, err)
+			return helptext.Fail("review loop: %v", err)
+		}
+	}
 	d, rc := newReviewLoop(ctx, o, job)
 	if d == nil {
 		return rc
@@ -249,6 +255,24 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	rc = d.finish(ctx, stop)
 	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
 	return rc
+}
+
+// syncBaseIntoLane merges base into the lane so the final round reviews the tree that lands; a conflict aborts the
+// merge (lane unchanged) and names its files, since neither side may be dropped.
+func syncBaseIntoLane(ctx context.Context, base string) error {
+	out, err := exec.CommandContext(ctx, "git", "merge", "--no-edit", base).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	files, _ := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=U").Output()
+	if abort, aerr := exec.CommandContext(ctx, "git", "merge", "--abort").CombinedOutput(); aerr != nil && len(files) > 0 {
+		return fmt.Errorf("merge of %s conflicted and git merge --abort failed, abort by hand: %v (%s)", base, aerr, bytes.TrimSpace(abort))
+	}
+	if len(files) > 0 {
+		return fmt.Errorf("syncing %s into the lane conflicted in %s; lane unchanged, resolve it in the lane "+
+			"(worktree land --resolve-agent <agent>) and re-run", base, strings.Join(strings.Fields(string(files)), ", "))
+	}
+	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
 }
 
 // recheckSimplify reruns the gate if simplify failed or wrote after fix rounds; a new break is the fixer's.
