@@ -250,7 +250,7 @@ func expiredHeld(ps []string, now time.Time) []string {
 // heldFold archives the entries of expiring held copies that are live nowhere, then removes those copies.
 type heldFold struct {
 	now     time.Time
-	store   BankStore // nil: no db store, so a copy with unique entries stays
+	store   BankStore // nil: no db store, so expired copies are removed unfolded
 	docs    map[string]Doc
 	base    Versions
 	loadErr error
@@ -282,7 +282,7 @@ func (f *heldFold) prune(rel string, ps []string) error {
 	return err
 }
 
-// unique is a copy's entries that are live nowhere; ok is false when it cannot be folded, so the copy stays.
+// unique is a copy's entries that are live nowhere; with no db to fold into the copy expires unfolded.
 func (f *heldFold) unique(rel string, data []byte) ([]string, bool) {
 	cur, _ := os.ReadFile(Path(rel))
 	if !slices.Contains(bankFiles, rel) {
@@ -292,7 +292,7 @@ func (f *heldFold) unique(rel string, data []byte) ([]string, bool) {
 		return nil, true
 	}
 	if !f.load() {
-		return nil, false
+		return nil, f.store == nil // no db: expire the copy so held/ stays bounded; a failed load keeps it
 	}
 	return f.missing(rel, data), true
 }
@@ -364,7 +364,7 @@ func (f *heldFold) flush() error {
 	if len(f.ops) == 0 {
 		return nil
 	}
-	rs, err := f.store.Apply(Batch{Ops: f.ops}, f.base, f.now)
+	rs, err := f.store.Apply(GoBatch(f.ops), f.base, f.now)
 	if err = withFailedOps(err, rs); err != nil {
 		return fmt.Errorf("fold held copies into archive/: %w", err)
 	}

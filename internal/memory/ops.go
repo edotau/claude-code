@@ -63,7 +63,12 @@ type Batch struct {
 	Candidates    []candidate    `json:"candidates,omitempty"`     // dream 5b: feedback candidates, proposed by Go
 	TestProposals []testProposal `json:"test_proposals,omitempty"` // dream 5c: tests proposed, not written
 	PlanTasks     []PlanTaskOp   `json:"plan_tasks,omitempty"`     // dream 5d: open plan tasks to tick or strike
+
+	goOps bool // Go maintenance built this batch: opArchive ops are accepted; never decoded from a model answer
 }
+
+// GoBatch is a batch of Go maintenance ops, the only kind that may carry opArchive ops.
+func GoBatch(ops []Op) Batch { return Batch{Ops: ops, goOps: true} }
 
 // PlanTaskOp closes one open plan task: Action done (Sha optional) or strike (Reason and Evidence).
 type PlanTaskOp struct {
@@ -978,10 +983,14 @@ func countFailedOps(rs []OpResult) int {
 
 // runBatchOps applies the ops one by one in batch order, each to the file it routes to; every op reports.
 func runBatchOps(docs map[string]Doc, b Batch, now time.Time) []OpResult {
+	goOps := b.goOps
 	results := make([]OpResult, 0, len(b.Ops))
 	for _, o := range b.Ops {
 		if o.Op == opArchive {
-			r := runArchiveOp(docs, o, now)
+			r := OpResult{Outcome: DreamFailed, Reason: "archive ops are Go-only"}
+			if goOps {
+				r = runArchiveOp(docs, o, now)
+			}
 			r.Op = o
 			results = append(results, r)
 			continue

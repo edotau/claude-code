@@ -67,7 +67,7 @@ func archiveStoreLocked(now time.Time, pick func(map[string]Doc) []Op) (int, err
 	if len(ops) == 0 {
 		return 0, nil
 	}
-	rs, err := st.Apply(Batch{Ops: ops}, base, now)
+	rs, err := st.Apply(GoBatch(ops), base, now)
 	moved := 0
 	for _, r := range rs {
 		if r.Outcome == DreamOK {

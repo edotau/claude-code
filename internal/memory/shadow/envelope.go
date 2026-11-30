@@ -209,9 +209,18 @@ func keepSyncEntry(ctx context.Context, tx *sql.Tx, r syncRow, p syncPayload, te
 	}
 	if n > 0 {
 		kind := cmp.Or(p.Kind, "bullet")
+		id := p.ID
+		if id != "" { // a live entry already under this id would make the ref ambiguous: the peer text goes unstamped
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM entries WHERE doc = ? AND id = ? AND deleted = 0`, p.Doc, id).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				id = ""
+			}
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO entries(doc, id, seq, kind, lines, date, area, version, deleted)
 			VALUES(?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM entries WHERE doc = ?1), ?3, ?4, ?5, ?6, 1, 0)`,
-			p.Doc, p.ID, kind, text, p.Date, deriveArea(text))
+			p.Doc, id, kind, text, p.Date, deriveArea(text))
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS conflict_archive(peer_origin TEXT, peer_seq INTEGER,

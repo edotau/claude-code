@@ -187,6 +187,9 @@ func cmdMemoryShadow(args []string) int {
 	if code, done := memoryParseNoArgs(fs, "shadow", args); done {
 		return code
 	}
+	if msg := shadowConflictFlagErr(*conflicts, *resolve, *clearID); msg != "" {
+		return helptext.FailUsage("memory shadow: %s", msg)
+	}
 	if *conflicts || *resolve || *clearID != "" {
 		return memoryShadowConflicts(*clearID, *resolve)
 	}
@@ -202,6 +205,17 @@ func cmdMemoryShadow(args []string) int {
 		return helptext.Fail("memory shadow: render differs for %s", strings.Join(rep.Mismatched[:min(5, len(rep.Mismatched))], ", "))
 	}
 	return 0
+}
+
+// shadowConflictFlagErr names a misuse of --resolve and --clear, which act only with --conflicts and one at a time.
+func shadowConflictFlagErr(conflicts, resolve bool, clearID string) string {
+	switch {
+	case (resolve || clearID != "") && !conflicts:
+		return "--resolve and --clear need --conflicts"
+	case resolve && clearID != "":
+		return "--clear and --resolve are separate actions: name one"
+	}
+	return ""
 }
 
 // cmdMemoryStore prints the store's truth; the db is the only one, so --truth files is refused.

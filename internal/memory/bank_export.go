@@ -249,29 +249,48 @@ func mergeBase(db ExportDB, dest, rel, last string) []byte {
 	return historyVersion(storeRootOf(dest, rel), rel, last)
 }
 
-// keepLosers saves the db bodies a merge passed over in archive/, else in a held copy with one row per entry.
+// archiveTarget is db as an archiver when rel's bank file has an archive doc other than rel itself.
+func archiveTarget(db ExportDB, rel string, now time.Time) (exportStore, bool) {
+	es, ok := db.(exportStore)
+	owner := archiveOwner(rel)
+	return es, ok && slices.Contains(bankFiles, owner) && archiveRel(owner, now) != rel
+}
+
+func lossBodies(ls []mergeLoss) []string {
+	out := make([]string, len(ls))
+	for i, l := range ls {
+		out[i] = l.body
+	}
+	return out
+}
+
+// keepLosers archives the db entry bodies a merge passed over; preamble losses and the no-archive fallback are held.
 func keepLosers(db ExportDB, dest, rel string, lost []mergeLoss, rep *ExportReport) error {
 	if len(lost) == 0 {
 		return nil
 	}
 	now := time.Now()
-	if es, ok := db.(exportStore); ok && archiveRel(archiveOwner(rel), now) != rel { // never archive into rel itself
-		bodies := make([]string, len(lost))
-		for i, l := range lost {
-			bodies[i] = l.body
+	var entries []mergeLoss
+	for _, l := range lost {
+		if !l.preamble {
+			entries = append(entries, l)
+			continue
 		}
-		return archiveBlocks(es, rel, bodies, now)
+		if err := conflictKeep(db, dest, rel, rel+"#"+l.ref, "both-changed", []byte(l.body+"\n"), rep); err != nil {
+			return err
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if es, ok := archiveTarget(db, rel, now); ok {
+		return archiveBlocks(es, rel, lossBodies(entries), now)
 	}
 	dbb, err := db.Render(rel) // still the side the merge read: nothing wrote the db since
 	if err != nil {
 		return fmt.Errorf("memory: export guard render %s: %w", rel, err)
 	}
-	for _, l := range lost {
-		if err := conflictKeep(db, dest, rel, rel+"#"+l.ref, "both-changed", dbb, rep); err != nil {
-			return err
-		}
-	}
-	return nil
+	return conflictKeep(db, dest, rel, rel+"#"+entries[0].ref, "both-changed", dbb, rep) // one whole-file copy holds every loser
 }
 
 // archiveBlocks appends blocks, bytes unchanged, to the month archive doc of rel's bank file; repeats are no-ops.
@@ -917,7 +936,10 @@ type mergeSide struct {
 }
 
 // mergeLoss is an other-side body the merge passed over (an edit both sides made, or a preamble) and its ref.
-type mergeLoss struct{ ref, body string }
+type mergeLoss struct {
+	ref, body string
+	preamble  bool // a preamble is held as a copy: it is header text, not an entry
+}
 
 func parseSide(d Doc) mergeSide {
 	s := mergeSide{doc: d, ents: map[string]mergeEntry{}}
@@ -967,7 +989,7 @@ func mergeSides(rel string, base, file, other []byte) (merged []byte, lost []mer
 	}
 	pre, preLost := mergePre(f, o, b)
 	if preLost != "" {
-		lost = append(lost, mergeLoss{ref: "preamble", body: preLost})
+		lost = append(lost, mergeLoss{ref: "preamble", body: preLost, preamble: true})
 	}
 	var out []mergeEntry
 	for _, k := range mergeOrder(f, o) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/transcript"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // layoutFile stamps the store root with layoutFlat, the one-bank layout.
@@ -185,8 +187,10 @@ func (s dbBankStore) Apply(b Batch, base Versions, now time.Time) (rs []OpResult
 }
 
 func (s dbBankStore) applyLocked(b Batch, base Versions, now time.Time) (rs []OpResult, err error) {
-	// Best-effort import of pending disk edits so a disk write and this batch never fork; the after pass reports errors.
-	_, _, _ = exportAfterApply()
+	// Import pending disk edits first so a disk write and this batch never fork; a failure refuses the batch.
+	if err = exportBeforeApply(); err != nil {
+		return nil, fmt.Errorf("memory: import outside edits before the batch: %w", err)
+	}
 	locked := dbBankStore{locked: true}
 	if err = locked.with(func(st BankStore) (e error) { rs, e = st.Apply(b, base, now); return }); err != nil {
 		return
@@ -199,6 +203,52 @@ func (s dbBankStore) applyLocked(b Batch, base Versions, now time.Time) (rs []Op
 		retireFilesTruth() // the guard imported the Markdown a files truth left behind, with no conflict kept apart
 	}
 	return
+}
+
+// exportBeforeApply runs the guard only when a bank file on disk differs from what the db last rendered for it.
+func exportBeforeApply() error {
+	if OpenExportDB == nil {
+		return nil
+	}
+	edb, closeDB, err := OpenExportDB()
+	if err != nil {
+		return err
+	}
+	changed, err := diskChanged(edb, paths.MemoryStoreDir())
+	if err == nil && changed {
+		_, _, err = guardPass(edb, paths.MemoryStoreDir())
+	}
+	return errors.Join(err, closeDB())
+}
+
+// diskChanged reports whether any file or doc differs from the sum the db last rendered or imported for it.
+func diskChanged(db ExportDB, root string) (bool, error) {
+	walked, err := db.Walk()
+	if err != nil {
+		return false, err
+	}
+	dbPaths, err := db.Paths()
+	if err != nil {
+		return false, err
+	}
+	for _, rel := range unionSorted(walked, dbPaths) {
+		last, err := db.Rendered(rel)
+		if err != nil {
+			return false, err
+		}
+		disk, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if last != "" {
+				return true, nil
+			}
+		case err != nil:
+			return false, err
+		case textutil.SHA256Hex(disk) != last:
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // exportAfterApply runs the guard under the held bank lock, before and after a db commit; clean means no conflict.
@@ -218,7 +268,7 @@ func exportAfterApply() (clean bool, indexErr, err error) {
 // ApplyDocs runs b over a copy of docs; a failed op fails the batch, so a store writes nothing.
 func ApplyDocs(docs map[string]Doc, b Batch, now time.Time) (map[string]Doc, []OpResult, error) {
 	b.Ops = readAsLoaded(docs, slices.Clone(b.Ops))
-	if err := b.validateOps(true); err != nil {
+	if err := b.validateOps(b.goOps); err != nil {
 		return nil, nil, err
 	}
 	out := maps.Clone(docs)

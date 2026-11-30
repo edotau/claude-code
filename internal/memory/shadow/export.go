@@ -38,30 +38,14 @@ func exportBeforeRebuild() error {
 		}
 	}
 	var open []string
-	if err == nil && len(rep.Conflicts) > 0 {
-		open, err = stillOpen(edb.(*exportDB).db, rep.Conflicts)
+	if sdb, ok := edb.(*exportDB); ok && err == nil { // an injected export db keeps no conflict table
+		open, err = openDocs(context.Background(), sdb.db, "")
 	}
 	err = errors.Join(err, closeDB())
 	if err == nil && len(open) > 0 {
 		return fmt.Errorf("memory: export conflicts %v: resolve them with `memory shadow --conflicts --resolve`, then rebuild again", open)
 	}
 	return err
-}
-
-// stillOpen is the docs of a pass's conflicts that keep an unresolved row; a row the pass resolved again is gone.
-func stillOpen(db *sql.DB, docs []string) ([]string, error) {
-	var out []string
-	for _, d := range docs {
-		var n int
-		if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM conflicts
-			WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?`, d).Scan(&n); err != nil {
-			return nil, fmt.Errorf("memory: export conflicts %s: %w", d, err)
-		}
-		if n > 0 && !slices.Contains(out, d) {
-			out = append(out, d)
-		}
-	}
-	return out, nil
 }
 
 type exportDB struct {
@@ -240,7 +224,7 @@ func openDocs(ctx context.Context, db *sql.DB, kind string) ([]string, error) {
 
 // Archive applies Go's archive ops through the store's own Apply: one transaction, no export (the guard runs it).
 func (e *exportDB) Archive(ops []memory.Op, now time.Time) error {
-	_, err := sqlBankStore{db: e.db}.Apply(memory.Batch{Ops: ops}, nil, now)
+	_, err := sqlBankStore{db: e.db}.Apply(memory.GoBatch(ops), nil, now)
 	return err
 }
 
@@ -707,7 +691,7 @@ func ClearExportConflict(id string) error {
 
 // ResolveExportConflicts archives what conflict copies alone hold, backs them up and resolves safe rows; it lists each.
 func ResolveExportConflicts() (out []string, err error) {
-	err = memory.WithBankLock(0, func() error {
+	err = memory.WithBankLock(memory.BankLockWait, func() error {
 		edb, closeDB, oerr := openExportDB()
 		if oerr != nil {
 			return oerr
