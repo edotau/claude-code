@@ -197,6 +197,10 @@ func (c *Client) withDefaults(o RunOptions) (RunOptions, error) {
 	}
 	o.FallbackDefaulted = o.FallbackDefaulted || o.Fallback == "" // the env default filled below is no typed mode
 	// cmp.Or evaluates every argument, so the classifier is asked only when no agent was typed.
+	if o.Agent == AutoModel {
+		o.AgentAuto = true
+		o.Agent = "claude"
+	}
 	if o.Agent == "" {
 		o.Agent = cmp.Or(JevAgent(o.Prompt), "claude")
 	}
@@ -713,6 +717,8 @@ type RunOptions struct {
 	InheritedOverlay string   `json:"inherited_overlay,omitempty"`
 	// Rotated: Lead and Model are a role rotation's pick, so a --job or --retry replay leads with them again.
 	Rotated bool `json:"rotated,omitempty"`
+	// AgentAuto: no agent was typed (or --agent auto); eligible for cross-vendor tier pool rotation.
+	AgentAuto bool `json:"agent_auto,omitempty"`
 }
 
 // readLegacyProvider moves an older record's "provider:profile" Provider into Route, leaving the profile in Provider.

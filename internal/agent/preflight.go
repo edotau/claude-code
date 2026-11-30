@@ -524,7 +524,7 @@ func coldCustomWire(agentName string, p *providers.Provider, wire, note string) 
 
 // preflightResponsesMismatch preserves the Responses wire refusal before the served-model refusal.
 func preflightResponsesMismatch(agentName string, p *providers.Provider, wire string) bool {
-	return speaksResponses(agentName) && p.Preset == providers.PresetDatabricks &&
+	return agentid.Routing(agentName).ResponsesRoute && p.Preset == providers.PresetDatabricks &&
 		wire != "" && !providers.ResponsesServable(p, wire)
 }
 

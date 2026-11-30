@@ -78,7 +78,7 @@ func CompletionFlags() []helptext.Flag {
 }
 
 func engineNames() []string {
-	var out []string
+	out := []string{agent.AutoModel}
 	for _, r := range agent.Engines() {
 		out = append(out, r.Name())
 	}
@@ -100,7 +100,7 @@ func askFlagSet() (*flag.FlagSet, *askFlags) {
 
 // registerConfFlags defines the config flags on c: the parse binds them to askFlags, the run's key set to its settings.
 func registerConfFlags(fs *flag.FlagSet, c *runConf) {
-	fs.StringVar(&c.name, "agent", "claude", "agent, agents/<name>.md, <agent>:<name>, or an --agents key")
+	fs.StringVar(&c.name, "agent", "claude", "agent, auto, agents/<name>.md, <agent>:<name>, or an --agents key")
 	fs.Var(&c.agents, "agents", "agent definitions: --agent takes their keys")
 	registerFallbackFlag(fs, &c.fallback)
 	fs.BoolVar(&c.native, "native", false, "opencode: skip the hub ladder; run on its default login")

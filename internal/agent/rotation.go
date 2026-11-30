@@ -449,7 +449,7 @@ func dropRotation(o RunOptions) RunOptions {
 // replayRotation re-leads a replayed rotation (--job, --retry, background) whose record marks it Rotated.
 func replayRotation(ctx context.Context, o RunOptions) (context.Context, RunOptions) {
 	// a recorded one-hop mode or identity replays on the recorded lead itself; only a confinement stops the re-lead
-	replay := o.Rotated && o.Lead != "" && o.Provider == "" && !o.ModelTyped && VaultAgentIsClaude(o.Agent)
+	replay := o.Rotated && o.Lead != "" && o.Provider == "" && !o.ModelTyped
 	if !replay || confinedRoute(ctx) {
 		return ctx, dropRotation(o)
 	}

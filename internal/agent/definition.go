@@ -164,8 +164,11 @@ func buildAgents(wire map[string]agentsDef) (map[string]*Schema, error) {
 	return agents, nil
 }
 
-// SelectAgent resolves an --agent value: a roster name, an agents key, vendor:name, or agents/<name>.md or a file.
+// SelectAgent resolves --agent: auto, a roster name, an agents key, vendor:name, or agents/<name>.md or a file.
 func SelectAgent(ref string, agents map[string]*Schema) (agent string, def *Schema, err error) {
+	if ref == AutoModel {
+		return agentid.Claude, nil, nil
+	}
 	if _, ok := LookupSchema(ref); ok {
 		return ref, nil, nil
 	}

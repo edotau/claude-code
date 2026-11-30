@@ -108,8 +108,10 @@ func (r *askRun) batchBase() (agent.RunOptions, error) {
 	return agent.RunOptions{Model: c.model, ModelTyped: c.modelTyped, Provider: c.profile, Account: r.ov.Account, Lead: r.lead, Effort: c.effort, WorkDir: f.workdir, Tools: c.tools, NoTools: c.noTools, HTTPDirect: !c.tools && r.typed("tools"),
 		Timeout: c.timeout, TimeoutTyped: c.timeoutTyped, KeepEnv: c.keepEnv, Autonomous: c.autonomous, Fleet: c.fleet, Codemode: c.codemode, CodemodeReason: c.codemodeReason, Runner: cmp.Or(c.runner, r.ov.Runner), GoogleTools: googleTools, EnableMemory: c.enableMemory, Direct: c.direct,
 		NoPersist: c.noPersist, SystemPrompt: c.systemPrompt, AppendSystemPrompt: c.appendSystemPrompt,
-		Env: c.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated, FallbackDefaulted: r.fallbackDefaulted(),
-		FenceTyped: r.fenceTyped(), TypedFlags: r.f.cli, InheritedOverlay: r.inherited.Doc()}, nil
+		Env: c.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated,
+		AgentAuto:         (f.retry == "" && f.job == "" && r.persona == nil) && (!r.typed("agent") || r.ref == agent.AutoModel),
+		FallbackDefaulted: r.fallbackDefaulted(),
+		FenceTyped:        r.fenceTyped(), TypedFlags: r.f.cli, InheritedOverlay: r.inherited.Doc()}, nil
 }
 
 // execute starts a live session or runs the one task.

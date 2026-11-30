@@ -392,3 +392,26 @@ func TestPickRoleCellEven(t *testing.T) {
 		t.Fatalf("counts over %d cells = %v, want 3 each", len(cells), counts)
 	}
 }
+
+// PickTierKey prefers the lowest live load first, then cycles least-recently-picked evenly; peeks stamp nothing.
+func TestPickTierKeyLoadAndLRU(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	keys := []string{"anth/opus", "ws-a/opus", "ws-b/opus", "gh/opus"}
+	now := time.Now()
+	if got, err := PickTierKey("deep", keys, map[string]int{"anth/opus": 2, "ws-a/opus": 1}, false, now); err != nil || got != "ws-b/opus" {
+		t.Fatalf("live load peek = (%q, %v), want ws-b/opus", got, err)
+	}
+	counts := map[string]int{}
+	for range 12 {
+		k, err := PickTierKey("deep", keys, nil, true, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts[k]++
+	}
+	for _, k := range keys {
+		if counts[k] != 3 {
+			t.Fatalf("LRU counts = %v, want 3 for every slot", counts)
+		}
+	}
+}

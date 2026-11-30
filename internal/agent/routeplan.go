@@ -579,9 +579,12 @@ func (c *Client) planOptions(ctx context.Context, o RunOptions) (RunOptions, err
 	return o, nil
 }
 
-// planEngine makes the sole role rotation and chooses the local or remote engine.
+// planEngine makes the sole role or tier-pool rotation and chooses the local or remote engine.
 func planEngine(ctx context.Context, o RunOptions) (context.Context, RunOptions, roleNote, Engine, error) {
-	ctx, o, rotated, rerr := rotateRole(ctx, o)
+	ctx, o, rotated, didTier, rerr := rotateTierPool(ctx, o)
+	if !didTier && rerr == nil {
+		ctx, o, rotated, rerr = rotateRole(ctx, o)
+	}
 	r, err := Lookup(o.Agent)
 	if err = cmp.Or(rerr, err); err != nil {
 		return ctx, o, rotated, nil, err

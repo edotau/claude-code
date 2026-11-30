@@ -27,6 +27,8 @@ type armPicks struct {
 	Recent map[string][]time.Time `json:"recent,omitempty"` // picks inside armPendingWindow: load before a child registers
 	// Roles is each role's last rotation pick per cell, keyed by RoleCell.Key: an untyped Claude dispatch's history.
 	Roles map[string]map[string]time.Time `json:"roles,omitempty"`
+	// Tiers is each tier's last rotation pick per slot (profile/model): cross-vendor spread history.
+	Tiers map[string]map[string]time.Time `json:"tiers,omitempty"`
 }
 
 const armPicksSchema = 1
@@ -333,6 +335,63 @@ func PickRoleCell(role Role, cells []RoleCell, stamp bool, now time.Time) (RoleC
 		rank(readArmPicks())
 	}
 	return pick, err
+}
+
+// PickTierKey picks the lowest-load, least-recently-picked key of keys (ties in keys order); stamp records it locked.
+func PickTierKey(tier string, keys []string, live map[string]int, stamp bool, now time.Time) (string, error) {
+	if len(keys) == 0 {
+		return "", errors.New("no tier slot to pick")
+	}
+	var pick string
+	rank := func(picks armPicks) {
+		hist := picks.Tiers[tier]
+		pick = slices.MinFunc(keys, func(a, b string) int {
+			if c := cmp.Compare(live[a], live[b]); c != 0 {
+				return c
+			}
+			return hist[a].Compare(hist[b])
+		})
+	}
+	if !stamp {
+		rank(readArmPicks())
+		return pick, nil
+	}
+	err := paths.WithFileLockWithin(armPicksFile(), roleLockWait, func() error {
+		picks := readArmPicks()
+		rank(picks)
+		tiers := maps.Clone(picks.Tiers)
+		if tiers == nil {
+			tiers = map[string]map[string]time.Time{}
+		}
+		hist := maps.Clone(tiers[tier])
+		if hist == nil {
+			hist = map[string]time.Time{}
+		}
+		hist[pick] = newestStamp(armPicks{Picked: tiers[tier]}, now)
+		tiers[tier] = hist
+		picks.Tiers = tiers
+		return writeArmPicks(picks)
+	})
+	if err != nil && pick == "" {
+		rank(readArmPicks())
+	}
+	return pick, err
+}
+
+// TierLiveLoad returns current live inflight counts keyed by profile name for the given profiles.
+func TierLiveLoad(reg *providers.Registry, profiles []string) map[string]int {
+	if reg == nil || len(profiles) == 0 {
+		return nil
+	}
+	var ps []*providers.Provider
+	seen := map[string]bool{}
+	for _, name := range profiles {
+		if p := reg.Row(name); p != nil && !seen[name] {
+			seen[name] = true
+			ps = append(ps, p)
+		}
+	}
+	return liveByWorkspace(ps)
 }
 
 // RoleProviderOf is the ClaudeProviders name of registry row: its group, or <group>-<row> for a workspace; "" for none.

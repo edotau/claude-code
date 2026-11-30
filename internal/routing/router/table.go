@@ -68,6 +68,9 @@ func databricksTiers() map[string][]string {
 	return f.Databricks
 }
 
+// DatabricksBucket returns a copy of alias's ordered canonical model bucket from table.json.
+func DatabricksBucket(alias string) []string { return slices.Clone(databricksTiers()[alias]) }
+
 // DatabricksModel is the first member of alias's bucket agent runs and nothing marks unusable, for p; "" if none.
 func DatabricksModel(agent, alias string, p *providers.Provider) string {
 	return databricksModel(ProviderAccount, agent, alias, p)
