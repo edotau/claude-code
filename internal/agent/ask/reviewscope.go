@@ -137,15 +137,38 @@ func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, le
 	if _, err := gitIn(ctx, dir, "", "", "read-tree", "-u", "--reset", tree); err != nil {
 		return nil, err
 	}
+	check, err := s.laneGuard(ctx, tree)
+	if err != nil {
+		return nil, err
+	}
 	leafErr := leaf(dir)
-	if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree { // the leaf wrote the lane by its absolute path
-		return nil, errors.Join(leafErr, err, s.undoLaneWrites(ctx, tree))
+	if err := check(); err != nil {
+		return nil, errors.Join(leafErr, err)
 	}
 	keep, dropped, err := scopedPatch(ctx, dir, tree, scope)
 	if err == nil && keep != "" {
 		_, err = gitIn(ctx, s.root, "", keep, "apply", "--unidiff-zero")
 	}
 	return dropped, errors.Join(leafErr, err)
+}
+
+// laneGuard snapshots the lane's real index; its check finds a direct lane write and has git put lane and index back.
+func (s simplifyStage) laneGuard(ctx context.Context, tree string) (func() error, error) {
+	p, err := gitIn(ctx, s.root, "", "", "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return nil, err
+	}
+	path := strings.TrimSpace(p)
+	idx, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree {
+			return errors.Join(err, s.undoLaneWrites(ctx, tree), os.WriteFile(path, idx, 0o600))
+		}
+		return nil
+	}, nil
 }
 
 // undoLaneWrites has git put every lane path the leaf changed back to tree (worktree only) and says it did.
