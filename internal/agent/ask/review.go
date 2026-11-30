@@ -188,17 +188,50 @@ type Reviewer struct {
 	SameFamily   bool
 }
 
-// ReviewerFor is the first ready other-family hop for authorAgent, else Claude a tier up, flagged same-family.
+// ReviewerFor is an other-family hop from the author's ladder, else the roster, else Claude a tier up flagged (R6).
 func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
-	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: authorAgent, Fallback: route.FallbackAgents, Preview: true})
+	hops, err := ReviewHops(ctx, authorAgent)
 	if err != nil {
 		return Reviewer{}, err
+	}
+	r := pickReviewer(authorModel, hops)
+	if r.SameFamily {
+		r = rosterReviewer(ctx, authorAgent, authorModel, r)
+	}
+	return r, nil
+}
+
+// ReviewHops is agentName's preview ladder (agent fallback on) as reviewer hops, in order.
+func ReviewHops(ctx context.Context, agentName string) ([]Reviewer, error) {
+	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: agentName, Fallback: route.FallbackAgents, Preview: true})
+	if err != nil {
+		return nil, err
 	}
 	hops := make([]Reviewer, 0, len(ch.Dispatches))
 	for _, d := range ch.Dispatches {
 		hops = append(hops, Reviewer{Agent: d.Agent.Name(), Model: d.Model})
 	}
-	return pickReviewer(authorModel, hops), nil
+	return hops, nil
+}
+
+// rosterReviewer is the first available roster agent whose first hop's model is another family, else fallback.
+func rosterReviewer(ctx context.Context, author, authorModel string, fallback Reviewer) Reviewer {
+	for _, n := range agent.RosterNames() {
+		if n == agentid.Pi || n == author {
+			continue // pi is a runner with no family of its own
+		}
+		if a, err := agent.Lookup(n); err != nil || a.Available() != nil {
+			continue
+		}
+		hops, err := ReviewHops(ctx, n)
+		if err != nil || len(hops) == 0 {
+			continue
+		}
+		if r := pickReviewer(authorModel, hops[:1]); !r.SameFamily && r.Agent == hops[0].Agent {
+			return Reviewer{Agent: n, Model: r.Model} // the asked agent, never its runner (pi); only its first hop counts
+		}
+	}
+	return fallback
 }
 
 // pickReviewer is ReviewerFor over the ladder's hops in order; router.Aliases runs from the top tier down.
