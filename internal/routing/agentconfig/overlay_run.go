@@ -87,6 +87,11 @@ func (k *runKeys) merge(add runKeys, tighten bool) {
 	if len(add.Agents) > 0 {
 		k.Agents = add.Agents
 	}
+	k.mergeControls(add, tighten)
+}
+
+// mergeControls lays add's tri-state bool keys over k; see merge for tighten.
+func (k *runKeys) mergeControls(add runKeys, tighten bool) {
 	if add.Tools != nil && (!tighten || k.Tools == nil || *k.Tools) {
 		k.Tools = add.Tools
 	}
