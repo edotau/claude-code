@@ -1324,8 +1324,8 @@ func TestLaneModeEnvPrecedence(t *testing.T) {
 			vaulttest.Put(t, vault.Env, worktreeModeEnv, c.vault)
 		}
 		ctx := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: c.env})
-		if got := laneMode(ctx); got != c.want {
-			t.Errorf("env %q vault %q: laneMode = %v, want %v", c.env, c.vault, got, c.want)
+		if got := LaneMode(ctx); got != c.want {
+			t.Errorf("env %q vault %q: LaneMode = %v, want %v", c.env, c.vault, got, c.want)
 		}
 	}
 }

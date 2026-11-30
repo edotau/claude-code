@@ -19,7 +19,9 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
+	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // Options is the ask --waves library contract.
@@ -33,6 +35,7 @@ type Options struct {
 	Profiles                    []string
 	Timeout                     time.Duration
 	Dir                         string
+	Lanes                       bool // each task runs in its own worktree lane (WORKTREE_MODE not off); false keeps Dir
 	Executable                  string
 	Out, Err                    io.Writer
 	notify                      func(w WaveState, report string) // a background job's per-wave notice hook
@@ -53,6 +56,7 @@ type runner struct {
 	launched                 map[string]bool        // leaf ids this run launches, in any wave; their kept dependents relaunch
 	checked                  map[string]checkResult // verify results taken at release, reused by verifyLeaf
 	group                    string                 // the phase proxy id of the wave being run
+	lanes                    laneSet                // each leaf's lane, filled per wave when o.Lanes
 }
 
 type checkResult struct {
@@ -288,6 +292,81 @@ func (r *runner) specs(w plans.Wave) ([]Spec, []string) {
 	return specs, manual
 }
 
+// lane is one task's worktree and the commit its owned-file check diffs against.
+type lane struct{ dir, base string }
+
+// laneSet maps leaf ids to their lanes; a path or leaf with none belongs to the live checkout.
+type laneSet struct{ byID map[string]lane }
+
+// dirFor is the checkout holding path: the lane it sits in, else live.
+func (ls laneSet) dirFor(path, live string) string {
+	for _, l := range ls.byID {
+		if paths.Within(path, l.dir) {
+			return l.dir
+		}
+	}
+	return live
+}
+
+// leafDir is the checkout leaf id works in.
+func (ls laneSet) leafDir(id, live string) string {
+	if l, ok := ls.byID[id]; ok {
+		return l.dir
+	}
+	return live
+}
+
+// open creates (or resumes) lane name for leaf id and records its fork point from the live head.
+func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, log io.Writer) (lane, error) {
+	if l, ok := ls.byID[id]; ok {
+		return l, nil
+	}
+	if ls.byID == nil {
+		ls.byID = map[string]lane{}
+	}
+	dir, err := worktree.Create(repo, name, worktree.CreateOptions{Session: "waves", Log: log})
+	if err != nil {
+		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+	}
+	base, err := proc.RunGit(context.Background(), dir, "merge-base", "HEAD", head) // the fork point, also on a resumed lane
+	if err != nil {
+		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+	}
+	ls.byID[id] = lane{dir: dir, base: strings.TrimSpace(base)}
+	return ls.byID[id], nil
+}
+
+// place gives each spec its own lane named <slug>-<id> and moves its workdir and owned paths into it.
+func (ls *laneSet) place(specs []Spec, live, slug string, log io.Writer) error {
+	repo, err := worktree.ResolveRepo(live)
+	if err != nil {
+		return err
+	}
+	head, err := proc.RunGit(context.Background(), live, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	for i, s := range specs {
+		l, err := ls.open(repo, slug+"-"+s.ID, s.ID, head, log)
+		if err != nil {
+			return err
+		}
+		for j, own := range s.Owns {
+			if specs[i].Owns[j], err = intoLane(own, live, l.dir); err != nil {
+				return err
+			}
+		}
+		specs[i].Workdir = l.dir
+	}
+	return nil
+}
+
+// intoLane is own, a path under live, at the same place under dir.
+func intoLane(own, live, dir string) (string, error) {
+	rel, err := filepath.Rel(live, own)
+	return filepath.Join(dir, rel), err
+}
+
 func (r *runner) wave(ctx context.Context, w plans.Wave) (int, error) {
 	specs, ws, launch, skip, err := r.planWave(w)
 	if err != nil {
@@ -388,13 +467,24 @@ func earlierIndex(s State, n int) wire.SubtreeIndex {
 	return idx
 }
 
-func (r *runner) planWave(w plans.Wave) ([]Spec, WaveState, []Spec, bool, error) {
+// decideWave plans wave w's leaves, moves them into lanes and takes the resume decision over their owned files.
+func decideWave(r *runner, w plans.Wave) ([]Spec, []string, DecideResult, error) {
 	specs, manual := r.specs(w)
+	if r.o.Lanes && !r.o.DryRun && !r.o.Status && len(specs) > 0 {
+		if err := r.lanes.place(specs, r.o.Dir, r.slug, r.o.Err); err != nil {
+			return nil, nil, DecideResult{}, err
+		}
+	}
 	ids := make([]string, len(specs))
 	for i, s := range specs {
 		ids[i] = s.ID
 	}
 	decision, err := Decide(r.state, w.Number, ids, r.fingerprint)
+	return specs, manual, decision, err
+}
+
+func (r *runner) planWave(w plans.Wave) ([]Spec, WaveState, []Spec, bool, error) {
+	specs, manual, decision, err := decideWave(r, w)
 	if err != nil {
 		return nil, WaveState{}, nil, false, err
 	}
@@ -429,7 +519,7 @@ func (r *runner) planWave(w plans.Wave) ([]Spec, WaveState, []Spec, bool, error)
 
 // snapshotDirty adds the files dirty before a launch to the snapshot, so a leaf answers only for its own run's writes.
 func (r *runner) snapshotDirty(launching bool, ws WaveState) error {
-	if !launching {
+	if !launching || r.o.Lanes { // a lane starts clean: the live checkout's dirt is not its leaf's to answer for
 		return r.save(ws)
 	}
 	_, dirty, err := StateGitHead(r.o.Dir)

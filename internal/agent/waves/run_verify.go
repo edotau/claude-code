@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/dev/plans"
+	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -25,7 +28,9 @@ type stepResult struct {
 	Tail  []string `json:"tail,omitempty"`
 }
 
-func (r *runner) fingerprint(path string) (string, error) { return FingerprintTree(r.o.Dir, path) }
+func (r *runner) fingerprint(path string) (string, error) {
+	return FingerprintTree(r.lanes.dirFor(path, r.o.Dir), path)
+}
 
 // FingerprintTree hashes every file under path (a file, directory or glob) inside the checkout dir.
 func FingerprintTree(dir, path string) (string, error) {
@@ -78,7 +83,7 @@ func (r *runner) record(w WaveState, envelopes []Envelope) (WaveState, error) {
 		}
 		l := w.Leaves[i]
 		l.Status, l.DispatchID, l.Saved, l.Verdict, l.Scoped = e.Status, e.DispatchID, e.Report, "pending", e.Scoped
-		l.Wrote, l.Blocked, l.SubtreeIndex = relFiles(r.o.Dir, e.Foreign), e.Blocked, wire.SubtreeIndex{}
+		l.Wrote, l.Blocked, l.SubtreeIndex = relFiles(r.lanes.leafDir(id, r.o.Dir), e.Foreign), e.Blocked, wire.SubtreeIndex{}
 		if e.Handback != nil {
 			l.SubtreeIndex = e.Handback.SubtreeIndex
 		}
@@ -142,7 +147,7 @@ func (r *runner) verify(ctx context.Context, wave plans.Wave, w WaveState, specs
 
 func (r *runner) complete(ctx context.Context, wave plans.Wave, w WaveState, code int) (int, error) {
 	if cmd := r.gate(wave); cmd != "" {
-		result, err := r.step(ctx, cmd, fmt.Sprintf("wave-%d", w.N), nil)
+		result, err := r.step(ctx, r.o.Dir, cmd, fmt.Sprintf("wave-%d", w.N), nil)
 		w.Verifier = &result
 		if err != nil || result.Exit != 0 {
 			code, w.Reason = 1, "wave gate failed"
@@ -170,7 +175,7 @@ func (r *runner) verifyLeaf(ctx context.Context, w WaveState, s Spec) (WaveState
 		return w, r.save(w)
 	}
 	if l.DispatchID != "" {
-		proof, err := RoutingProof(r.h.check, r.o.Dir, l.DispatchID)
+		proof, err := RoutingProof(r.h.check, r.lanes.leafDir(l.ID, r.o.Dir), l.DispatchID)
 		if err != nil {
 			return w, err
 		}
@@ -187,6 +192,9 @@ func (r *runner) verifyLeaf(ctx context.Context, w WaveState, s Spec) (WaveState
 	}
 	passed = passed && !slices.ContainsFunc(w.Gates, func(g inspect.GateResult) bool { return g.Status == "FAIL" })
 	if leafPassed(l, w, passed) {
+		if err = r.lanes.commit(ctx, l, r.o.Plan, r.o.Err); err != nil {
+			return w, err
+		}
 		l.Verdict = LeafStateOK
 	}
 	w = w.WithLeaf(l)
@@ -220,12 +228,12 @@ func (r *runner) taskCheck(ctx context.Context, s Spec) (bool, *stepResult, erro
 	if defaultTaskCheck(s) {
 		cmd = DefaultVerify(s.Owns)
 	}
-	result, err := r.step(ctx, cmd, "verify-"+s.ID, s.Owns)
+	result, err := r.step(ctx, r.lanes.leafDir(s.ID, r.o.Dir), cmd, "verify-"+s.ID, s.Owns)
 	return result.Exit == 0, &result, err
 }
 
-func (r *runner) step(ctx context.Context, cmd, name string, owns []string) (stepResult, error) {
-	result, err := GateRun(ctx, r.h.check, GateInput{Dir: r.o.Dir, Cmd: cmd, OutPath: filepath.Join(r.dir, name+".txt"),
+func (r *runner) step(ctx context.Context, dir, cmd, name string, owns []string) (stepResult, error) {
+	result, err := GateRun(ctx, r.h.check, GateInput{Dir: dir, Cmd: cmd, OutPath: filepath.Join(r.dir, name+".txt"),
 		Env: []string{"BASE=" + r.state.Base, "OWNED=" + strings.Join(owns, "\n")}})
 	return stepResult{Cmd: cmd, Exit: result.Exit, Saved: result.Saved, Tail: result.Tail}, err
 }
@@ -237,7 +245,12 @@ func (r *runner) checkWave(w WaveState) (WaveState, int, error) {
 		packages = append(packages, CheckPackage{ID: l.ID, Dispatch: l.DispatchID, Owns: l.Owns, Scoped: l.Scoped})
 	}
 	if len(packages) > 0 {
-		res, err := CheckUnion(r.h.check, CheckUnionInput{Dir: r.o.Dir, Base: r.state.Base, Launch: r.state.Dirty, Packages: packages})
+		in := CheckUnionInput{Dir: r.o.Dir, Base: r.state.Base, Launch: r.state.Dirty, Packages: packages}
+		check := func() (CheckUnionResult, error) { return CheckUnion(r.h.check, in) }
+		if r.o.Lanes {
+			check = func() (CheckUnionResult, error) { return r.lanes.check(r.h.check, in) }
+		}
+		res, err := check()
 		if err != nil {
 			return w, 1, err
 		}
@@ -258,6 +271,53 @@ func (r *runner) checkWave(w WaveState) (WaveState, int, error) {
 		}
 	}
 	return w, code, nil
+}
+
+// check checks the packages each against its own lane's fork point; a leaf with none is checked as live.
+func (ls laneSet) check(env CheckEnv, live CheckUnionInput) (CheckUnionResult, error) {
+	var out CheckUnionResult
+	for _, p := range live.Packages {
+		in := live
+		in.Packages = []CheckPackage{p}
+		if l, ok := ls.byID[p.ID]; ok {
+			in = CheckUnionInput{Dir: l.dir, Base: l.base, Packages: in.Packages}
+		}
+		res, err := CheckUnion(env, in)
+		if err != nil {
+			return CheckUnionResult{}, err
+		}
+		if out.Exit == 0 {
+			out.Exit = res.Exit
+		}
+		out.Outside = append(out.Outside, res.Outside...)
+		out.Violations = append(out.Violations, res.Violations...)
+		out.Unattributed = append(out.Unattributed, res.Unattributed...)
+		out.Gates = append(out.Gates, res.Gates...)
+		out.Fallback = append(out.Fallback, res.Fallback...)
+	}
+	return out, nil
+}
+
+// commit commits a verified leaf's owned files in its lane as `worktree commit --task` would.
+func (ls laneSet) commit(ctx context.Context, l LeafState, plan string, out io.Writer) error {
+	ln, ok := ls.byID[l.ID]
+	if !ok {
+		return nil
+	}
+	req := worktree.CommitRequest{Dir: ln.dir, Type: "feat", Tasks: []string{"Phase " + l.ID}, Plan: plan, Paths: l.Owns, Out: out}
+	err := worktree.Commit(ctx, req)
+	var ce *worktree.CommitError
+	if errors.As(err, &ce) && ce.Code == 2 { // the plan holds no title for the subject
+		req.Message = "complete task " + l.ID
+		err = worktree.Commit(ctx, req)
+	}
+	if errors.As(err, &ce) && strings.Contains(ce.Msg, "nothing to commit") {
+		return nil // the leaf changed none of its files
+	}
+	if err != nil {
+		return fmt.Errorf("commit task %s in %s: %w", l.ID, ln.dir, err)
+	}
+	return nil
 }
 
 func leafPassed(l LeafState, w WaveState, passed bool) bool {

@@ -105,7 +105,7 @@ var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", 
 
 // laneArgs starts an interactive session from a main checkout in its own lane (`--worktree quick-<6 hex>`).
 func laneArgs(ctx context.Context, o agent.LaunchOptions, args []string) []string {
-	if o.Dispatch || o.Resumed || !laneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
+	if o.Dispatch || o.Resumed || !LaneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
 		return nil
 	}
 	id, err := newSessionID() // its first 6 hex digits are random
@@ -125,8 +125,8 @@ func inMainCheckout() bool {
 	return top != "" && top == main
 }
 
-// laneMode is WORKTREE_MODE (process env, else vault env) not off, false or 0.
-func laneMode(ctx context.Context) bool {
+// LaneMode is WORKTREE_MODE (process env, else vault env) not off, false or 0.
+func LaneMode(ctx context.Context) bool {
 	v := strings.TrimSpace(proc.Value(ctx, worktreeModeEnv))
 	if v == "" {
 		v = strings.TrimSpace(providers.CustomEnv()[worktreeModeEnv])

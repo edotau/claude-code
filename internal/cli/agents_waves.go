@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/waves"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -96,6 +97,7 @@ func dispatchWaves(pos []string, route *ask.RouteFlags, o *waves.Options, job wa
 	if err != nil {
 		return helptext.Fail("agents ask --waves: %v", err)
 	}
+	o.Lanes = claude.LaneMode(ctx)
 	if job.background {
 		return waves.Background(ctx, *o, job.args)
 	}
