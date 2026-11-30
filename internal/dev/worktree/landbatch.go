@@ -79,11 +79,15 @@ func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainRe
 	return res, ht, nil
 }
 
-// drainPasses drains until a pass lands nothing; lanes staged during a pass are taken by the next one.
+// drainPasses drains until a pass lands nothing; a later pass takes only lanes this drain has not handled yet.
 func drainPasses(ctx context.Context, repo *Repo, req LandRequest) (all []DrainResult, ht *HeadTestResult, read int64) {
+	handled := map[string]bool{}
 	for {
 		read = time.Now().Unix()
-		res, h := drainAndTest(ctx, repo, req)
+		res, h := drainAndTest(ctx, repo, req, handled)
+		for _, r := range res {
+			handled[r.Lane] = true
+		}
 		all, ht = append(all, res...), cmp.Or(h, ht)
 		if ctx.Err() != nil || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
 			return all, ht, read
@@ -92,11 +96,11 @@ func drainPasses(ctx context.Context, repo *Repo, req LandRequest) (all []DrainR
 }
 
 // drainAndTest lands every ready lane as commits (no per-lane test), then runs the one head test over their union.
-func drainAndTest(ctx context.Context, repo *Repo, req LandRequest) ([]DrainResult, *HeadTestResult) {
+func drainAndTest(ctx context.Context, repo *Repo, req LandRequest, handled map[string]bool) ([]DrainResult, *HeadTestResult) {
 	before := headOf(repo.Main)
 	inner := req
 	inner.NoHeadTest = true
-	res := drain(ctx, repo, inner)
+	res := drain(ctx, repo, inner, handled)
 	if req.NoVerify || req.FullVerify || req.Verify != "" || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
 		return res, nil
 	}
@@ -161,8 +165,8 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 
 const headTestLine = "head test: one queued go test over the changed + importing packages of every landed lane, after the commits"
 
-func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
-	names := readyLanes(repo, false)
+func drain(ctx context.Context, repo *Repo, req LandRequest, handled map[string]bool) []DrainResult {
+	names := slices.DeleteFunc(readyLanes(repo, false), func(n string) bool { return handled[n] })
 	var res []DrainResult
 	// Child lanes skip their own review; their collector reviews the combined patch once.
 	for _, name := range slices.Clone(names) {
@@ -181,8 +185,13 @@ func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
 	switch len(names) {
 	case 0:
 		return res
-	case 1:
-		return append(res, landOne(ctx, repo, req, names[0], landLeased))
+	case 1: // one try at the lease, as a batch does: a lane another land holds stays queued, never waited on
+		holdLanes(repo, names, nil, &res, func(held []string) {
+			if len(held) == 1 {
+				res = append(res, landOne(ctx, repo, req, held[0], Land))
+			}
+		})
+		return res
 	}
 	return append(res, landBatch(ctx, repo, req, names)...)
 }
