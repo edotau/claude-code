@@ -116,8 +116,8 @@ which. A repair leaf owns only the named test files; the brief gives the failure
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).
 3. Repair only test-wrong failures; validate with static checks (`claude-code agents lint <test-files>`) and return the
-   patch and captured before-counts. Main reruns the named tests and records the after-counts; after 3 unsuccessful
-   repair attempts on one test, report the unresolved cause instead.
+   patch and captured before-counts. Main reruns the named tests and records the after-counts; a test whose main-session
+   rerun still fails after 3 repair patches is reported with its unresolved cause instead.
 
 Never change product code to green a repair, weaken an assertion, edit a
 migration to go green, or invent a framework.

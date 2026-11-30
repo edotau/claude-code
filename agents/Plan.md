@@ -114,8 +114,7 @@ Every phase is:
 - **Placeholder-free** — no "TBD", "TODO", "implement later", "add error handling / validation", "handle edge
   cases", "write tests for the above" without the test, or "similar to Phase N" (repeat it: tasks get read out of
   order); no type or function that no phase defines.
-- **Exact** — affected files, interfaces, invariants, and each command with its expected output; include exact code
-  only for a critical algorithm, migration or non-obvious contract, leaving routine implementation to the owning leaf.
+- **Exact** — the code for every code change, each command with its expected output.
 - **Tagged** — CLAUDE.md guideline 4's tags, one per line; one `DECISION:` per design choice.
 - **Explicit on dependencies** — parallel-safe phases are marked; disjoint packages run in parallel.
 - **Leaf-sized tasks** — see the template's `## Tasks` leaf-size definition.
