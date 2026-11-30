@@ -142,21 +142,22 @@ within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls 
 still running then passes with a note naming `agents result <id>`, never a hold. Ended jobs pass with a
 top-line note quoting the record's `ran on` line (fallback included), every finished job attached in dispatch order,
 and, on a hand-back, the job's result appended to `message`: one summary line and its last message in full; an answer
-the report already quotes is replaced by `(final answer already in the report above)`. (2) No job: it passes with a
-top-line note that the work was done on the relay model, not on the agent. A stop has no input to rewrite, so it gets
-the note as a system message only. Unreadable transcripts fail open. A stop kills the leaf's leftover background shells
-(own task ids).
+the report already quotes is replaced by `(final answer already in the report above)`. (2) No job: `SubagentStop`
+passes with a top-line note that the work was done on the relay model, not on the agent (as a system message only);
+`SubagentHandback` refuses the relay's self-work twice, then delivers an explicitly `BLOCKED`, unverified report.
+Unreadable transcripts fail open. A stop kills the leaf's leftover background shells (own task ids).
 
 On Bash, `dispatch-workflow` (the synchronous entry, so the line reaches the model) gives a subagent of an external
 type (`relayLeaf`; never a `claude` leaf or the main session) whose own `agents result` poll returned on an
 ended job the context line `job <id> ended: hand back now with this result`, and marks jobs it read collected for the
 stuck-leaf watchdog.
 
-On a hand-back naming a plan task (dispatch `plan_task` or the brief's `Task:`), `dispatch-handback` runs the task's
-`verify:` and the scoped gate on the leaf's owned dirty files within the budget and puts `verify <id>: …` lines, then a
+On a hand-back naming a plan task (dispatch `plan_task` or the brief's `Task:`), `dispatch-handback` queues the task's
+deferred checks (`waves.DeferredChecks`) for the main session and prepends
+`verify <id>: queued for main batch (run: claude-code agents diff --check --batch)` plus a
 `commit+tick: [cd <lane> && ]claude-code worktree commit --task '<id>' --plan <file> --type "<type>" <file ids>` line
-for the main session, on top of the message; it never holds. A rejected shape prints `verify not run: shape` and leaves
-only the scoped gate. For the `verify:` allowlist, see `VerifyShape` in `internal/dev/plans/waves.go`.
+for the main session, on top of the message; it never holds or runs Go itself. For the `verify:` allowlist, see
+`VerifyShape` in `internal/dev/plans/waves.go`.
 
 `dispatch-handback` prepends the note and receipt and appends the job result to the hand-back `message`. When a leaf
 started several jobs, every finished job's answer is attached in dispatch order, each under its own receipt line,

@@ -23,7 +23,8 @@ and in what order, [patterns.md](references/patterns.md) = which shape.
 
 ## Leaf types
 
-Shell `agents ask` belongs in a carried dispatch, workflow stage or requested script (`rules/harness/agent.md`).
+Shell `agents ask` belongs in a carried dispatch, dependency wave (`agents ask --waves`) or requested script
+(`rules/harness/agent.md`). Saved JS workflows are not supported.
 
 | Leaf | Role |
 | --- | --- |
@@ -82,26 +83,19 @@ silently substitute an agent or manufacture a receipt. Hook gates: [hook-details
 
 ### Phase 1: prepare — Handoff contract
 
-Split until files would overlap or one leaf must wait on another's result. Full field rules, templates and report
-format: [prompts.md](references/prompts.md) → Handoff contract details.
-
-- **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
-  `Tier: fast|standard|deep|frontier`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep
-  the session history in main; fresh-context reviewers receive only their target files and the context files
-  (`--context`) (never author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with
-  `claude-code
-  agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
-- **Report (out):** ≤8-line verdict with the `Ran on:` receipt (`self` only for in-context), the full report at
-  `$(claude-code memory path reports YYYY-MM-DD-<name>.md)` and the typed return:
-  [prompts.md](references/prompts.md) → Handoff contract details. Scratch only under `/tmp/<job>/`, removed before
-  hand-back.
-- **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
-  Worktrees.
+Split until files would overlap or one leaf must wait on another's result. Render the self-contained brief, leaf rules
+and return instructions with `claude-code agents brief --task F --own P…` (`agents diff --verify <id>` checks
+`Owned:`). Keep session history in main; fresh-context reviewers receive only target and `--context` files. Put `model`
+in `--overlay`, not `Model:` (`rules/harness/agent.md`). Field placement, read-only `Mode:` handling, report persistence
+and templates: [prompts.md](references/prompts.md) → Handoff contract details; typed return shape:
+`wire.Handback`/`HandbackSchema`. One writer per file; leaves stay terminal; commit authority:
+`rules/harness/workflow-tree.md` → Worktrees.
 
 ### Phase 2: dispatch — Concurrency, Dispatch workflow (R32) and Owner layer
 
-- **Concurrency:** only the machine bounds it (`rules/harness/hooks.md` → dispatch cap). Dispatch every unblocked task
-  and refill on each hand-back, spread evenly across providers, profiles (R20) and vendor CLIs.
+- **Concurrency:** machine/account slots (`rules/harness/hooks.md` → dispatch cap) and nested dispatch caps
+  (`rules/harness/agent.md` → Caps) bound fan-out. Dispatch every unblocked task and refill on each hand-back, spread
+  evenly across providers, profiles (R20) and vendor CLIs.
 - **Dispatch workflow (R32):** one lane per task; tree selection, lane gate and landing in
   `rules/harness/workflow-tree.md` → Worktrees; validation in `rules/standards/testing-guidelines.md` → Several
   worktrees. Pi/external agents implement and fix; Claude verifies cheap checks; main integrates. Reviewer family
@@ -124,8 +118,10 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 Keep the main shell at the repo root and use absolute paths
 (`skills/using-git-worktrees/references/shared-checkout.md`).
-Fix only owned files with `agents format --path <files>`; confirm writes with `rtk git diff --stat`. Worktree unit files
-(`<file>_<task>.go`, folded before merge): [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
+Fix only owned files with `agents format --path <files>`; inspect the reported lane explicitly with
+`git -C <lane> status --short` and `git -C <lane> diff <base> -- <owned-paths>` (never main's unqualified diff).
+Worktree unit files (`<file>_<task>.go`, folded before merge):
+[lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
 
 ## Gotchas
 

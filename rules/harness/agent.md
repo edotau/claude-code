@@ -14,7 +14,8 @@ paths:
 What a session needs to dispatch an agent, change agent code, or write an agent or command file. Roster and
 dispatch rules: `CLAUDE.md`. Briefs, relay, concurrency, escalation and test agents:
 `skills/subagent-workflows/SKILL.md`. Verbs:
-`skills/subagent-workflows/references/agent-verbs.md`; ask flags and lifecycle: `references/cost-routing.md`. Routes,
+`skills/subagent-workflows/references/agent-verbs.md`; ask flags and lifecycle:
+`skills/subagent-workflows/references/cost-routing.md`. Routes,
 credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and carried asks: `pi-carried.md`.
 
 ## Commands
@@ -59,12 +60,14 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
   `model`, `agent` or `"fallback":"none"` pins the route or claude itself was cut off; it names the move. A plain
   resubmit of the same agent, model and task within 60 minutes gets the same rule
   (`state/harness/agent/cutoffs.json`, task hashes only); a successful run on the route clears its entry.
-- **Caps:** nesting depth 5, live children per parent 8, tokens under the root 20,000,000 (`0` = no cap; invalid
-  uses the default). Each resolves env (`HARNESS_DISPATCH_MAX_DEPTH`, `_MAX_CHILDREN`, `_MAX_TREE_TOKENS`) > overlay
-  (`maxDepth`, `maxChildren`, `maxTreeTokens`) > default, propagates to descendants, applies to nested dispatches
-  only and refuses terminally; a running dispatch is never stopped. With no dispatch id in its env, a dispatch finds
-  its parent by walking its parent processes (macOS and Linux), so `env -i` in a leaf does not make a top-level
-  dispatch; the route fence is not restored that way. A live top-level `--carry` level is not counted.
+- **Caps:** nesting depth 5, live children per parent 8, tokens under the root 20,000,000 (`0` = no cap for that
+  source; invalid uses the default). Without an explicit bound use the default; with env
+  (`HARNESS_DISPATCH_MAX_DEPTH`, `_MAX_CHILDREN`, `_MAX_TREE_TOKENS`) and overlay (`maxDepth`, `maxChildren`,
+  `maxTreeTokens`) bounds use the tighter positive limit (zero does not erase the other source's positive cap). Caps
+  propagate to descendants, apply to nested dispatches only and refuse terminally; a running dispatch is never stopped.
+  With no dispatch id in its env, a dispatch finds its parent by walking its parent processes (macOS and Linux), so
+  `env -i` in a leaf does not make a top-level dispatch; the route fence is not restored that way. A live top-level
+  `--carry` level is not counted.
 - **Memory jobs:** `memory update` (`--dream`) and catch-up run claude on their prompt only, with tools, each hop at
   `"fallback":"none"`: the pin, the other Databricks workspaces, then `magnitude`/`local` when its `/models` answers
   within 2 s (marked lower trust).
@@ -76,7 +79,8 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 (omitted/older accepted), a private regular file ≤64 KiB, inline JSON or `-`. A typed unknown key stops with a
 named-key error; a stored unknown key warns and is dropped; invalid values stop, except malformed optional caps,
 which use defaults. File ownership, env-name refusals, relaunch and `--env`:
-`skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay; `outputSchema`: `prompts.md` → Handoff.
+`skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay; `outputSchema`:
+`skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
 - **Source:** ask uses `--overlay`, else the run's `COWORKER_OVERLAY`, else the vault default (top level only);
   the three are never merged. A typed flag overrides an inherited or stored key; settings sit below.
@@ -106,9 +110,10 @@ which use defaults. File ownership, env-name refusals, relaunch and `--env`:
 - **Interactive launch:** needs explicit `--overlay`; it skips keys only `ask`/`gateway` use (`fallback`, `cloud`,
   budgets, `tokenCommand`, `codexNetwork`) with a note when typed; the fence still binds at token mint.
 
-The table is the only overlay key catalogue. Schema `both` = launch and dispatch, `dispatch` rejects set values at
-launch, `none` rejects presence. Child = inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen,
-`fenced` follows the inherited fence, `if set` caps an explicit value. Acceptance does not promise consumer support.
+The table is the only overlay key catalogue. Schema `both` = accepted for launch and dispatch, `dispatch` = launch
+drops the key and warns when explicitly supplied (not enforced at launch), `none` = rejects presence. Child =
+inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen, `fenced` follows the inherited fence,
+`if set` caps an explicit value. Acceptance does not promise consumer support.
 
 | Key | Type | Schema | Child | Tighten |
 | --- | --- | --- | --- | --- |
@@ -214,7 +219,8 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
   `/brainstorm` stress-tests a concept file through the review lenses; `/review-loop` runs the review loop for N
   rounds. Sources: `commands/*.md`.
 - External agents run as direct carried asks (Pi plain) or the relay Agent types (`CLAUDE.md` guideline 3, R20).
-  Vendor verbs and `runner:own` keep vendor logins; typed Claude on Databricks uses the pi runner unless `runner:own`.
+  Vendor verbs and `{"runner":"cli"}` keep vendor logins; typed Claude on Databricks uses the pi runner unless
+  `{"runner":"cli"}`.
   Relay receipt gate: `hooks.md` → dispatch-handback (`RELAY: status=self` is blocked twice, then delivered as
   `BLOCKED: asked agent <x> did not run`); label fixes: dispatch-effort.
   Root fix: `dispatch-effort` writes a relay spawn's brief to a file and rewrites the prompt (updatedInput) to the

@@ -94,7 +94,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
   (`Phase W.k`, Terms above) run in waves with `claude-code agents ask --waves <plan>` (the verb makes no commit of its
   own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`, rounds and bar `quality.md` →
-  Completion; no test runs before the head test, so review fixes do not re-trigger test runs. A leaf at its turn limit
+  Completion; leaves run static checks only, so review fixes do not re-trigger test runs. A leaf at its turn limit
   reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
   migration (a file that changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`,
@@ -111,8 +111,9 @@ rm env WORKTREE_MODE` to unset; not a shell or `settings.json` variable), case-i
 value uses lanes without asking; `off`, `false` or `0` keeps edits on the current branch in the live checkout.
 Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
-- **Topology:** one lane per task (R32): `claude-code worktree create <name>` from the working branch, never from
-  `main`, for each writer, the main session's own edits included; each lane lands on its own.
+- **Topology:** one lane per task (R32): `claude-code worktree create <name>` from the working branch (`worktree.baseRef:
+  head` from a primary checkout, or a collector's HEAD), never from `main`, for each writer, the main session's own edits
+  included; each lane lands on its own.
 - **Lane hand-back:** each subagent edits only its owned files and runs only static checks; leaves run no test
   (`rules/standards/quality.md` → Verification Order). When commits are authorized, Claude-type leaves commit their
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
@@ -120,12 +121,11 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   commits" overrides both: nothing commits and lanes stay unlanded in their worktrees.
 - **Lane gate, land, then test once at the head (R23):** a lane lands only after its gate: build, `go vet` and lint on
   its touched packages, then the review loop (`rules/standards/quality.md` → Completion), every finding fixed in the
-  lane. `claude-code worktree land <lane>` rebases the lane onto the working-branch head when the head moved
-  (re-running build and vet only) and fast-forwards the branch, so the lane's commits land as commits and the live
-  checkout's tracked tree stays `HEAD` plus the owner's own edits; `worktree land --drain` lands every ready lane. A
-  landed path someone has uncommitted edits in keeps them, merged on top, and the land names the path and its holder.
-  The head test and its fixes: `rules/standards/testing-guidelines.md` → Head test. Once a lane has landed, run
-  `worktree clean <name>`; no finished worktree outlives its task.
+  lane. `claude-code worktree land <lane>` rebases onto the working-branch head, runs the rebased lane's build, vet,
+  lint and changed-package tests (rechecking the gate and review ledger if the head moved), fast-forwards the branch,
+  and queues the head test (`rules/standards/testing-guidelines.md` → Lane gate and Head test); `worktree land --drain`
+  lands every ready lane. A landed path someone has uncommitted edits in keeps them, merged on top, and the land names
+  the path and its holder. Once a lane has landed, run `worktree clean <name>`; no finished worktree outlives its task.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
   live holder is coordinated with over `agents msg` (R33), an inactive holder's work is inherited, finished, reviewed
   and committed by the session that met it.

@@ -128,15 +128,16 @@ safety-scan.
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.
-- **dispatch cap / slots:** only the machine bounds fan-out (4 × CPUs, memory); the per-account 24 (a profile's
-  `concurrency` overrides) spreads leaves evenly across providers and profiles (D28).
-  Excess spawns are unrecorded, never blocked. Description is resolved `<model>: <task>`;
-  `agents label <type>` computes it; auto labels peek.
+- **dispatch cap / slots:** machine bounds (4 × CPUs, memory) and nested dispatch caps (`rules/harness/agent.md` →
+  Caps) limit fan-out; the per-account 24 (a profile's `concurrency` overrides) spreads leaves evenly across providers
+  and profiles (D28). Excess slot spawns are unrecorded, while nested cap breaches refuse terminally. Description is
+  resolved `<model>: <task>`; `agents label <type>` computes it; auto labels peek.
 - **dispatch-failure / dispatch-workflow / dispatch-stop — failure/post/stop:** retire slots, attach finished receipts
   or note running/missing external dispatches; never hold a leaf stop.
 - **dispatch-handback — SubagentHandback PreToolUse:** wait at most 13s, attach finished receipts or a running note;
   never impose Bash poll limits; refuses (twice, then delivers `BLOCKED:`) a relay hand-back whose asked agent never
-  ran. Named plan tasks get their allowlisted verify/scoped owned-file gate within the budget, with results attached.
+  ran. Named plan tasks get their deferred checks queued for main (`verify <id>: queued for main batch`) plus a commit
+  suggestion, not an executed pass receipt.
 - **docs-plan — one module on PostToolUse `Write|Edit|ExitPlanMode|Bash` (Bash async) and Stop**, by the tool it gets:
   Write/Edit mirrors to a dated file in the plan home (`documentation.md` → Placement) from first write (slug from
   Suggested slug or H1, shared lock);
