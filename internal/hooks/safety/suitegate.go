@@ -299,7 +299,7 @@ func runnerIn(view string, nest int) bool {
 
 // runnersRewritten is cmd with each test-runner segment replaced by lintVerb and the dirs named; ok=false: cannot.
 func runnersRewritten(cmd string, nest int) (string, []string, bool) {
-	if strings.ContainsAny(cmd, "#`") || strings.Contains(cmd, "<<") || strings.Contains(cmd, "$(") {
+	if strings.Contains(cmd, "<<") { // a heredoc body is text: a rewrite would change the file it writes
 		return "", nil, false
 	}
 	segs, seps := shell.SegmentsSep(cmd)
@@ -321,6 +321,9 @@ func runnersRewritten(cmd string, nest int) (string, []string, bool) {
 func segRewritten(seg string, nest int) (string, []string, bool) {
 	if !runnerIn(seg, nest) {
 		return seg, nil, true
+	}
+	if strings.ContainsAny(seg, "#`") || strings.Contains(seg, "$(") {
+		return "", nil, false // a comment or substitution beside the runner: only a segment that runs none keeps its text
 	}
 	body := strings.TrimLeft(seg, " \t")
 	lead := seg[:len(seg)-len(body)]
