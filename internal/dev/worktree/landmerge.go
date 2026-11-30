@@ -481,7 +481,7 @@ func checkoutChanged(ctx context.Context, main, from, to string, files []string,
 // keptMove is an untracked file or symlink moved to kept because it sat where a landed path needs a directory.
 type keptMove struct{ orig, kept string }
 
-// keepObstructions moves untracked files in the lane's way aside (in undo); a directory at a rel is refused.
+// keepObstructions moves untracked files and directories in the lane's way aside (in undo).
 func keepObstructions(ctx context.Context, main, from, to string, rels []string, undo *landUndo) error {
 	tracked, err := entryTypes(ctx, main, from, rels)
 	if err != nil {
@@ -495,7 +495,7 @@ func keepObstructions(ctx context.Context, main, from, to string, rels []string,
 	return nil
 }
 
-// keepPath walks rel's ancestors: the first non-directory one, or rel itself when from does not track it, moves aside.
+// keepPath moves aside the first non-directory ancestor of rel, or rel itself unless git overwrites its file.
 func keepPath(ctx context.Context, main, to, rel string, tracked bool, undo *landUndo) error {
 	parts := strings.Split(rel, "/")
 	for i := range parts {
@@ -505,10 +505,8 @@ func keepPath(ctx context.Context, main, to, rel string, tracked bool, undo *lan
 		switch {
 		case err != nil:
 			return nil // nothing exists below a missing ancestor
-		case fi.IsDir() && last:
-			return fmt.Errorf("%s is a directory with files git does not track, in the way of the lane's file; move them away first", rel)
-		case fi.IsDir():
-		case last && tracked:
+		case fi.IsDir() && !last:
+		case last && tracked && !fi.IsDir():
 			return nil // git overwrites its own file
 		default:
 			return moveAside(ctx, main, to, sub, undo)

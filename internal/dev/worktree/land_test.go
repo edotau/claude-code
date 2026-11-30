@@ -971,11 +971,14 @@ func TestCheckoutChangedKeepsUntrackedFilesUnderReplacedDirectory(t *testing.T) 
 		t.Fatal(err)
 	}
 	idx := filepath.Join(main, ".git", "index")
-	err := checkoutChanged(t.Context(), main, headOf(main), headOf(wt), []string{"d", "d/tracked"}, nil, idx, &landUndo{})
-	if err == nil || !strings.Contains(err.Error(), "in the way") {
-		t.Fatalf("checkoutChanged = %v, want a refusal naming the obstructing directory", err)
+	undo := &landUndo{}
+	if err := checkoutChanged(t.Context(), main, headOf(main), headOf(wt), []string{"d", "d/tracked"}, nil, idx, undo); err != nil {
+		t.Fatalf("checkoutChanged = %v, want the obstructing directory moved aside", err)
 	}
-	requireFileContent(t, mine, "keep\n")
+	if len(undo.kept) != 1 {
+		t.Fatalf("kept = %+v, want the directory moved aside", undo.kept)
+	}
+	requireFileContent(t, filepath.Join(undo.kept[0].kept, "mine"), "keep\n")
 }
 
 // A lane file replacing a directory whose tracked files it deletes lands cleanly.
