@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -165,7 +166,7 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 // printListConverted names the rows stored from a `vault ls providers` document; stored is nil for an overlay document.
 func printListConverted(w io.Writer, stored []string) {
 	if stored != nil {
-		fmt.Fprintf(w, "converted the vault ls providers list; rows stored: %s\n", strings.Join(stored, ", "))
+		fmt.Fprintf(w, "converted the vault ls providers list; rows stored: %s\n", cmp.Or(strings.Join(stored, ", "), "none"))
 	}
 }
 

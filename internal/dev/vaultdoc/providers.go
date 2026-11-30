@@ -127,6 +127,9 @@ func OverlayFromList(doc []byte) (out []byte, stored []string, err error) {
 			return nil
 		})
 	})
+	if stored == nil {
+		stored = []string{} // a list document with no changed row: non-nil so the caller reports "none"
+	}
 	return out, stored, err
 }
 
@@ -167,6 +170,9 @@ func changedFields(e ProviderEntry, cur *providers.Provider) map[string]any {
 	fields := map[string]any{}
 	if e.Protocol != cur.Protocol {
 		fields["protocol"] = e.Protocol
+	}
+	if e.Group != "" && e.Group != cur.Provider {
+		fields["provider"] = e.Group // the listing's group is the row's provider family
 	}
 	if !reflect.DeepEqual(e.Options, cur.Options) {
 		fields["options"] = e.Options
