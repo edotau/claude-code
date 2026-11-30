@@ -154,7 +154,8 @@
     "editor.wordWrap": "off"
   },
   "terminal.external.osxExec": "Ghostty.app",
-  "settingsSync.ignoredSettings": ["terminal.integrated.commandsToSkipShell", "chat.mcp.access", "terminal.external.osxExec"],
+  "terminal.external.linuxExec": "ghostty",
+  "settingsSync.ignoredSettings": ["terminal.integrated.commandsToSkipShell", "chat.mcp.access", "terminal.external.osxExec", "terminal.external.linuxExec"],
   "terminal.integrated.tabs.title": "${shellType}",
   "chat.agentFilesLocations": {".github/agents": true, ".claude/agents": true, "~/.copilot/agents": false},
   "chat.instructionsFilesLocations": {".github/instructions": true, ".claude/rules": true, "~/.copilot/instructions": true, "~/.claude/rules": true},
