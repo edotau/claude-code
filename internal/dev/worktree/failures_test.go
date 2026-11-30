@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
@@ -76,13 +76,8 @@ func TestFailuresTrimKeepsNewest(t *testing.T) {
 }
 
 func TestAutofixHeld(t *testing.T) {
-	repo, root := t.TempDir(), t.TempDir()
-	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"},
-		{"branch", "worktree-autofix-abcdef0"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
-			t.Skipf("git %v: %v %s", args, err, out)
-		}
-	}
+	repo, root := gitRepo(t), t.TempDir()
+	hosttest.WriteRel(t, repo, ".git/refs/heads/worktree-autofix-abcdef0", readRef(t, repo, "refs/heads/main")+"\n")
 	held, free := "lane@abcdef0", "lane@1234567"
 	for _, subj := range []string{held, free} {
 		if _, err := ReportFailure(root, Failure{Kind: FailAudit, Subject: subj, Repo: repo}); err != nil {

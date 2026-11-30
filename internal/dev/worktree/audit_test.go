@@ -2,31 +2,21 @@ package worktree
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
+// auditFixtureRepo copies the shared template repo (no git spawn) and adds a Makefile; head is its commit sha.
 func auditFixtureRepo(t *testing.T) (dir, head string) {
 	t.Helper()
-	dir = t.TempDir()
-	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"}} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("audit:\n\ttrue\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir, strings.TrimSpace(string(out))
+	dir = gitRepo(t)
+	hosttest.WriteRel(t, dir, "Makefile", "audit:\n\ttrue\n")
+	return dir, readRef(t, dir, "refs/heads/main")
 }
 
 // A spooled audit blocks a second start of the same sha; with no worker it is not reported.
