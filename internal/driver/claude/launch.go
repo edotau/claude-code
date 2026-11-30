@@ -83,7 +83,7 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 		return agent.Plan{}, err
 	}
 	warnLostRemoteControl(&plan, proxied, passthrough, args)
-	if err := applyOverlay(ctx, &plan, passthrough, args, helper, overlayPath, sel); err != nil {
+	if err := applyOverlay(ctx, &plan, passthrough, args, helper, overlayPath, sel, advisorLaunch{o, proxied}); err != nil {
 		return agent.Plan{}, err
 	}
 	if err := renderIfInteractive(ctx, &plan, providers.Target{Provider: p, Model: o.Model}, args); err != nil {
@@ -712,7 +712,8 @@ func claudeLaunchBinaries(o agent.LaunchOptions) (string, string, error) {
 }
 
 // applyOverlay sets the passthrough OAuth handling or the apiKeyHelper, and writes the launch's one --settings layer.
-func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args []string, helper, path string, sel providers.Selection) error {
+func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args []string, helper, path string,
+	sel providers.Selection, adv advisorLaunch) error {
 	p := sel.Provider
 	// Provider env (non-secret by Validate) rides the child's process env: Claude Code reads it before settings load.
 	for k, v := range providerEnv(ctx, p.Env) {
@@ -735,7 +736,10 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 		doc["modelSettings"] = ms
 	}
 	plan.Argv = []string{"--settings", path}
-	return putLaunchDoc(plan, path, doc)
+	if err := putLaunchDoc(plan, path, doc); err != nil {
+		return err
+	}
+	return applyAdvisor(plan, adv)
 }
 
 // launchModelSettings keys models.ModelSettings by the exact Claude ids sent; Claude Code's match skips Databricks ids.

@@ -4,10 +4,6 @@ paths:
 ---
 # Workflow and Worktrees
 
-One process from request to commit: the pipeline says which phases a task runs, Worktrees says which tree each phase
-works in and how lanes are gated and landed, LAST-MILE (the steps before a commit) and the git rules cover the
-commit, and the last section protects the shared checkout.
-
 ## Workflow
 
 The pipeline for non-trivial work; dispatch follows `CLAUDE.md` guideline 3, brief and relay rules

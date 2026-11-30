@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
@@ -71,6 +72,8 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 		{"load failure in a production package named like a test variant blocks its importer",
 			map[string]string{"b/h.go": "package b\n\nimport _ \"fx/h_test\"\n", "h_test/h.go": "package h\n\nimport _ \"example.com/nope\"\n"},
 			map[string]CheckStatus{"a": CheckFindings, "c": CheckOK, "t": CheckFindings, "h_test": CheckFindings}, false}, // a names root h_test
+		{"type error in c (parses) reaches a and t through b", map[string]string{"c/u.go": "package c\n\nvar X int = \"s\"\n"},
+			map[string]CheckStatus{"a": CheckFindings, "c": CheckFindings, "t": CheckFindings}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +86,9 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 				if got[pkg] != status {
 					t.Errorf("tree row %s = %q, want %q (all %v)", pkg, got[pkg], status, got)
 				}
+			}
+			if slices.ContainsFunc(rep.Findings, func(f Finding) bool { return strings.HasPrefix(f.Message, "not checked (dependency build") }) {
+				t.Fatalf("the export load failed, so rows came from the blanket fallback: %v", rep.Findings)
 			}
 			hit := slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Path == "a" && f.Message == notRun })
 			if hit != tc.msg {

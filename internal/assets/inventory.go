@@ -115,6 +115,7 @@ var inventory = []struct {
 	{"memory/prompts/replacement-unavailable.txt", "txt", "MemoryReplacementUnavailable", func() []byte { return read("memory/prompts/replacement-unavailable.txt") }},
 	{"hooks/lane.tmpl", "tmpl", "HookLaneQueueLine,HookLaneQueueMore", func() []byte { return read("hooks/lane.tmpl") }},
 	{"brief/brief.tmpl", "tmpl", "BriefBody,PiHandback", func() []byte { return read("brief/brief.tmpl") }},
+	{"brief/handback.schema.json", "json", "HandbackSchemaSnapshot", HandbackSchemaSnapshot},
 	{"brief/review-loop.txt", "txt", "ReviewLoop", func() []byte { return read("brief/review-loop.txt") }},
 	{"brief/loop-planner.tmpl", "tmpl", "LoopPlanner", func() []byte { return read("brief/loop-planner.tmpl") }},
 	{"brief/lenses.json", "json", "LensTable", LensTable},

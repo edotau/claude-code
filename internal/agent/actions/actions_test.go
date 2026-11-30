@@ -8,8 +8,8 @@ import (
 
 func TestTableArgv(t *testing.T) {
 	for _, c := range []struct{ name, args, want string }{
-		{"gate", ``, "worktree gate --run"},
-		{"gate", `{"scope":["internal/pi","cmd"]}`, "worktree gate --run --scope internal/pi,cmd"},
+		{"gate", ``, "agents lint --format json"},
+		{"gate", `{"scope":["internal/pi","cmd"]}`, "agents lint --format json internal/pi cmd"},
 		{"diff", `{"paths":["a.go","b"],"check":true}`, "agents diff --format json --path a.go --path b --check"},
 	} {
 		got, ok, err := Argv(c.name, json.RawMessage(c.args))

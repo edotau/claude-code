@@ -50,6 +50,23 @@ func TestActionArgvGatewayNeverFallsBack(t *testing.T) {
 	}
 }
 
+func TestActionArgvGateScope(t *testing.T) {
+	g := strings.Join(actionArgv("gate", []string{"a", "b"}, "", "", ""), " ")
+	if g != "worktree gate --run --scope a,b" {
+		t.Errorf("gate argv %q", g)
+	}
+	s := strings.Join(actionArgv("scope", []string{"a"}, "", "", ""), " ")
+	if s != "worktree gate --format json --scope a" {
+		t.Errorf("scope argv %q", s)
+	}
+	if g := strings.Join(actionArgv("gate", nil, "", "", ""), " "); g != "worktree gate --run" {
+		t.Errorf("empty-scope gate argv %q", g)
+	}
+	if got := actionArgv("gate", []string{"../x"}, "", "", ""); got != nil {
+		t.Errorf("bad scope argv %q, want nil", got)
+	}
+}
+
 // A brief's absolute own path becomes relative to the child's workdir, not the dispatcher's cwd.
 func TestActionArgvWorkdir(t *testing.T) {
 	work := t.TempDir()

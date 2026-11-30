@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/dev/review/diff"
 	"github.com/edotau/claude-code/internal/dev/review/source"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // reviewTools are the evaluate-code/simplify detectors, each keeping its former Python CLI.
@@ -83,6 +84,10 @@ func reviewLoop(args []string) int {
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
 	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
+	fs.Func("fix", "review: least severe level still fixed: CRITICAL, HIGH+, MEDIUM+ (default) or all; lane landing checks MEDIUM+ regardless", func(s string) (err error) {
+		o.Fix, err = severity.ParseBar(s)
+		return err
+	})
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan; no model call")
 	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
 	fs.StringVar(&o.Reserved, "reserved", "", "internal, bench: the commit whose loop slot the post-commit worker reserved")

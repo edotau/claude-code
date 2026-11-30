@@ -51,6 +51,7 @@ type ReviewLoopOptions struct {
 	Concept, Lens             string // --concept file reviewed through --lens ids|all
 	Paths, Args               []string
 	DryRun, Background        bool
+	Fix                       fixBar // --fix: the least severe level still fixed; zero is the default bar
 	Simplify                  bool   // the final simplify stage after a clean diff loop
 	Job                       string // internal: the job record a detached loop closes
 	Reserved                  string // internal, bench: the commit sha whose loop slot the post-commit worker reserved
@@ -320,7 +321,7 @@ func (d *reviewLoop) dryRun() int {
 	if d.o.Concept != "" {
 		what = "concept loop"
 	}
-	fmt.Printf("review loop dry-run: %s, %d round(s)\nreviewer: %s\n", what, d.o.Rounds, reviewerLabel(d.reviewer))
+	fmt.Printf("review loop dry-run: %s, %d round(s)\nfix: %s\nreviewer: %s\n", what, d.o.Rounds, d.o.Fix, reviewerLabel(d.reviewer))
 	fmt.Printf("fixer: %s, step 1 triage (read-only ask, outcomes by %s), step 2 edit (writable ask, only if a finding is fix)\n"+
 		"%s\nledger: %s\n", d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
@@ -419,6 +420,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	if err != nil {
 		return err
 	}
+	st.Bar = d.o.Fix // set before the round is saved, so a reload sees the loop's bar
 	st, usage, err := recordDiffRound(name, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -446,6 +448,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 			return err
 		}
 	}
+	d.st.Bar = d.o.Fix
 	st, usage, err := lensRound(name, d.lens, d.st, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -470,21 +473,6 @@ func (d *reviewLoop) openFindings() []roundFinding {
 
 // lastOpen is the last round's findings not settled: what the main session still owns.
 func (d *reviewLoop) lastOpen() []roundFinding { return d.latest(settledRes) }
-
-// maxOpenLow is how many LOW findings may stay open; every MEDIUM is fixed (the owner's bar beyond the land gate).
-const maxOpenLow = 4
-
-// owesFixes reports open findings a clean round still has to fix: any MEDIUM, or more LOW than maxOpenLow.
-func (d *reviewLoop) owesFixes() bool {
-	low := 0
-	for _, f := range d.openFindings() {
-		if f.Severity != "LOW" {
-			return true
-		}
-		low++
-	}
-	return low > maxOpenLow
-}
 
 // fix triages the open findings read-only, then edits for the ones triaged fix; done is true when a step failed.
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
@@ -588,7 +576,7 @@ func (d *reviewLoop) runFixer(prompt string, typed bool) ([]fixOutcome, wire.Usa
 	if typed && nativeSchema(d.fixer) {
 		schema = fixOutcomesSchema
 	}
-	env, err := askLeaf(d.fixer, d.root, prompt, schema)
+	env, err := askLeaf(d.fixer, d.root, agent.WithFix(prompt, cmp.Or(d.o.Fix, defaultFixBar)), schema)
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}
@@ -709,6 +697,7 @@ func (d *reviewLoop) apply(outs []fixOutcome, open []roundFinding, changed map[s
 		byID[x.ID] = x
 	}
 	st, err := updateReview(d.st.ID, func(s *reviewFile) error {
+		s.Bar = d.o.Fix
 		for _, f := range open {
 			if x, ok := byID[f.ID]; ok {
 				d.applyOne(s, f, x, changed)
@@ -906,12 +895,8 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 	var b strings.Builder
 	writeSimplify(&b, out.Simplify)
 	b.WriteString(st.status())
-	for _, sev := range lensSeverities {
-		for _, f := range out.Open {
-			if f.Severity == sev {
-				fmt.Fprintf(&b, "open %s %s %s:%d %s\n", sev, f.ID, f.File, f.Line, oneLine(f.Claim))
-			}
-		}
+	for _, f := range bySeverity(out.Open) {
+		fmt.Fprintf(&b, "open %s %s %s:%d %s\n", f.Severity, f.ID, f.File, f.Line, oneLine(f.Claim))
 	}
 	for _, s := range out.Rounds {
 		fmt.Fprintf(&b, "round %d: review %d tokens, fix %d tokens, %s\n", s.N, s.ReviewTokens, s.FixTokens,
@@ -943,11 +928,12 @@ func writeSimplify(b *strings.Builder, s *simplifyOut) {
 	fmt.Fprintf(b, "simplify stage: fix %d tokens, %s\n", s.Tokens, (time.Duration(s.Ms) * time.Millisecond).Round(time.Second))
 }
 
-// finalStage is simplify once, then one report-only review if it changed files; a failure is simplify-failed.
+// finalStage is simplify once, then one report-only review if the patch id changed, also after a failed stage.
 func (d *reviewLoop) finalStage(ctx context.Context) string {
 	setReviewProgress(d.job, "simplify")
-	start := time.Now()
 	s := simplifyStage{root: d.root, cwd: d.cwd, base: cmp.Or(d.st.Base, d.st.Head), fixer: d.fixer, job: d.job}
+	before := patchOf(d.root, s.base)
+	start := time.Now()
 	out, err := s.run(ctx)
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
@@ -955,14 +941,37 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	d.simp = out
 	if err != nil {
 		loopLogf("simplify: %v", err)
-		return stopSimplifyFailed
 	}
-	if out.Files == 0 {
+	files := 0
+	if out != nil {
+		files = out.Files
+	}
+	if !simplifyWrote(before, patchOf(d.root, s.base), files) || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil {
+			return stopSimplifyFailed
+		}
 		return "clean"
 	}
+	stop := confirmSimplify(ctx, d)
+	if err != nil {
+		return stopSimplifyFailed
+	}
+	return stop
+}
+
+// simplifyWrote: did the stage change land's patch id? An unread id falls back to the file count.
+func simplifyWrote(before, after string, files int) bool {
+	if before == "" || after == "" {
+		return files > 0
+	}
+	return before != after
+}
+
+// confirmSimplify is the report-only review of what simplify wrote; findings still open end the loop, not "continue".
+func confirmSimplify(ctx context.Context, d *reviewLoop) string {
 	stat := loopRoundStat{N: len(d.stats) + 1}
-	start = time.Now()
-	err = d.review(ctx, &stat)
+	start := time.Now()
+	err := d.review(ctx, &stat)
 	stat.Ms = time.Since(start).Milliseconds()
 	d.stats = append(d.stats, stat)
 	if err != nil {
@@ -973,7 +982,7 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	if stop == "clean" && d.owesFixes() {
 		return stopRounds
 	}
-	return cmp.Or(stop, stopRounds) // findings still open: the loop is over, not "continue"
+	return cmp.Or(stop, stopRounds)
 }
 
 // simplifyStage is the diff loop's last step: the simplify detector, one cleanup leaf, then build and vet.

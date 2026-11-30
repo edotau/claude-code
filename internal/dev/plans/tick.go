@@ -854,10 +854,26 @@ func announce(plan, id string, dryRun bool) bool {
 	return true
 }
 
+// landingKey is a memo key for a landing of root; the end is blank when only the prefix is wanted.
+func landingKey(root string, ends ...string) string {
+	return strings.Join(append([]string{"landing", paths.Canon(root)}, ends...), "\t")
+}
+
+// LandingClaimed reports whether a landing of root already ended at sha.
+func LandingClaimed(root, sha string) bool {
+	prefix := landingKey(root) + "\t"
+	for _, k := range readMemo() {
+		if strings.HasPrefix(k, prefix) && strings.HasSuffix(k, "\t"+sha) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClaimLanding records a reflog move in the bounded memo before processing it.
 func ClaimLanding(root, before, after string) (fresh bool, err error) {
 	err = paths.WithFileLock(plansLock(), func() error {
-		key := "landing\t" + root + "\t" + before + "\t" + after
+		key := landingKey(root, before, after)
 		keys := readMemo()
 		if slices.Contains(keys, key) {
 			return nil

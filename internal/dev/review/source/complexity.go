@@ -285,7 +285,7 @@ func printComplexityReport(out io.Writer, s complexitySummary) error {
 			if f.Line > 0 {
 				loc = fmt.Sprintf("  line %d", f.Line)
 			}
-			fmt.Fprintf(&w, "    [%s] %s%s: %s\n", strings.ToUpper(f.Severity), f.Rule, loc, f.Message)
+			fmt.Fprintf(&w, "    [%s] %s%s: %s\n", displaySeverity(f.Severity), f.Rule, loc, f.Message)
 		}
 		fmt.Fprintln(&w)
 	}

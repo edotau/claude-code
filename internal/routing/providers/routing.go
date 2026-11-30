@@ -38,6 +38,40 @@ type Routing struct {
 	SpendCap SpendCap `json:"spendCap,omitzero"`
 	// Classifier orders the tier classifier backends (ClassifierBackends); nil = jev, haiku, local; [] = keywords only.
 	Classifier []string `json:"classifier,omitzero"`
+	// ModelRoutes orders each model's route rows as "provider:profile" ("auto" = any profile), keyed by alias or id.
+	ModelRoutes map[string][]string `json:"modelRoutes,omitzero"`
+}
+
+// RouteAuto is a ModelRoutes profile matching any profile of the provider; other profiles are not validated.
+const RouteAuto = "auto"
+
+// SplitModelRoute splits a ModelRoutes entry "provider:profile"; ok is false unless both parts are set.
+func SplitModelRoute(entry string) (provider, profile string, ok bool) {
+	provider, profile, ok = strings.Cut(entry, ":")
+	return provider, profile, ok && provider != "" && profile != ""
+}
+
+// validateModelRoutes flags an unknown model key, a malformed or unknown-provider entry, or a repeated entry.
+func validateModelRoutes(routes map[string][]string) []string {
+	var errs []string
+	for _, model := range slices.Sorted(maps.Keys(routes)) {
+		if !validRouteRow(model) {
+			errs = append(errs, fmt.Sprintf("routing.modelRoutes names unknown alias or Claude id %q", model))
+		}
+		if len(routes[model]) == 0 {
+			errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s lists no route", model))
+		}
+		for i, e := range routes[model] {
+			prov, _, ok := SplitModelRoute(e)
+			switch {
+			case slices.Index(routes[model], e) != i:
+				errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s lists %q twice", model, e))
+			case !ok || !slices.Contains(providerKeys, prov):
+				errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s entry %q must be provider:profile of a known provider", model, e))
+			}
+		}
+	}
+	return errs
 }
 
 // Tier classifier backend names for Routing.Classifier; the keyword rules are always the last resort and take no entry.
@@ -86,7 +120,7 @@ func validateSpendCap(c SpendCap) []string {
 		v    *float64
 	}{{"dayUSD", c.DayUSD}, {"sessionUSD", c.SessionUSD}} {
 		if f.v != nil && !(*f.v > 0 && *f.v <= maxSpendCapUSD) {
-			errs = append(errs, "spendCap."+f.name+": must be a finite USD amount in (0, 1000000]")
+			errs = append(errs, fmt.Sprintf("spendCap.%s: must be a finite USD amount in (0, %d]", f.name, maxSpendCapUSD))
 		}
 	}
 	return errs
@@ -188,6 +222,7 @@ func validateRouting(r Routing) []string {
 	}
 	errs = append(errs, validateSpendCap(r.SpendCap)...)
 	errs = append(errs, validateClassifier(r.Classifier)...)
+	errs = append(errs, validateModelRoutes(r.ModelRoutes)...)
 	return append(errs, validateOpencodeRouting(r.Opencode)...)
 }
 

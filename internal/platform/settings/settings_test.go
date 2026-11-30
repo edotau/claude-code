@@ -408,3 +408,26 @@ func TestDropKeyLine(t *testing.T) {
 		}
 	}
 }
+
+func TestDropKeyFileBackup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	file := filepath.Join(dir, "settings.json")
+	if _, _, err := DropKeyFileBackup(file, "advisorModel"); err == nil {
+		t.Error("a missing file must fail")
+	}
+	body := "{\n  \"a\": 1,\n  \"advisorModel\": \"fable\"\n}\n"
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bak, dropped, err := DropKeyFileBackup(file, "nope")
+	if err != nil || dropped || bak != "" {
+		t.Errorf("absent key: backup=%q dropped=%v err=%v", bak, dropped, err)
+	}
+	bak, dropped, err = DropKeyFileBackup(file, "advisorModel")
+	got, _ := os.ReadFile(file)
+	old, _ := os.ReadFile(bak)
+	if err != nil || !dropped || string(got) != "{\n  \"a\": 1\n}\n" || string(old) != body {
+		t.Errorf("backup=%q dropped=%v err=%v file=%q backup body=%q", bak, dropped, err, got, old)
+	}
+}

@@ -27,10 +27,11 @@ import (
 
 // ExtractRunOptions selects a read-only classification or an explicitly requested purge.
 type ExtractRunOptions struct {
-	DryRun bool
-	Purge  bool
-	Format string
-	Out    string
+	DryRun  bool
+	Purge   bool
+	ByClass bool // dry run only: list what each per-class rule would remove or rewrite
+	Format  string
+	Out     string
 }
 
 // extractRunReport includes the classified rows and the timestamp-free comparison digest.
@@ -42,6 +43,7 @@ type extractRunReport struct {
 
 // RunExtract classifies or purges the store without calling a model.
 func RunExtract(o ExtractRunOptions, w io.Writer) error {
+	o.DryRun = o.DryRun || !o.Purge // the default is the dry run
 	if err := validateExtractRun(o); err != nil {
 		return err
 	}
@@ -70,8 +72,8 @@ func RunExtract(o ExtractRunOptions, w io.Writer) error {
 }
 
 func validateExtractRun(o ExtractRunOptions) error {
-	if !o.DryRun && !o.Purge {
-		return errors.New("specify --dry-run or --purge")
+	if o.ByClass && o.Purge {
+		return errors.New("--by-class is a dry run: drop --purge")
 	}
 	if o.Format != "" && o.Format != "text" && o.Format != "json" {
 		return errors.New("--format must be text or json")
@@ -92,6 +94,9 @@ func extractRun(root string, o ExtractRunOptions) (rep extractRunReport, err err
 	rep.ExtractResult = result
 	if err != nil {
 		return rep, err
+	}
+	if o.ByClass {
+		extractClassify(&rep.ExtractResult)
 	}
 	rep.RemainingSHA256, err = extractRemainingHash(root)
 	if err != nil {
@@ -133,7 +138,38 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 	if o.Format == "json" {
 		return json.NewEncoder(w).Encode(rep)
 	}
-	return printExtract(w, rep)
+	if err := printExtract(w, rep); err != nil || !o.ByClass {
+		return err
+	}
+	return printExtractClasses(w, rep)
+}
+
+func printExtractClasses(w io.Writer, rep extractRunReport) error {
+	for _, c := range rep.Classes {
+		effect := c.Effect
+		if c.Proposed {
+			effect += "(proposed)"
+		}
+		if _, err := fmt.Fprintf(w, "class %s effect=%s files=%d bytes=%d why=%q\n", c.Class, effect, c.Files, c.Bytes, c.Why); err != nil {
+			return err
+		}
+		for _, p := range c.Paths {
+			if _, err := fmt.Fprintf(w, "  %s\n", p); err != nil {
+				return err
+			}
+		}
+	}
+	classified, unclassified := 0, 0
+	for _, r := range rep.Rows {
+		if r.Class != "" {
+			classified++
+		} else if r.Action != extractKeep {
+			unclassified++
+		}
+	}
+	_, err := fmt.Fprintf(w, "dry run: nothing deleted; %d classes, %d files; %d candidates unclassified\n",
+		len(rep.Classes), classified, unclassified)
+	return err
 }
 
 func extractRunOptions(strict bool) (extractOptions, error) {

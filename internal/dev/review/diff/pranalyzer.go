@@ -14,8 +14,8 @@ import (
 	"github.com/edotau/claude-code/internal/dev/review/source"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/shell"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 type fileCategory struct {
@@ -111,7 +111,7 @@ type PRRisks struct {
 	Low      []PRRisk `json:"low"`
 }
 
-// bucket returns the list for sev, or nil when sev is not in severityOrder.
+// bucket returns the list for sev, or nil when sev is not a PR risk tier.
 func (r *PRRisks) bucket(sev string) *[]PRRisk {
 	switch sev {
 	case "critical":
@@ -454,8 +454,9 @@ func printPRReport(w io.Writer, r PRReport) {
 	fmt.Fprintf(w, "Commits: %d\n", s.Commits)
 
 	fmt.Fprintln(w, "\n--- RISK SUMMARY ---")
-	for _, sev := range severityOrder {
-		fmt.Fprintf(w, "%s: %d\n", textutil.Title(sev), len(*r.Risks.bucket(sev)))
+	for _, level := range severity.Levels() {
+		sev := strings.ToLower(level.String())
+		fmt.Fprintf(w, "%s: %d\n", level, len(*r.Risks.bucket(sev)))
 	}
 
 	printRiskList(w, "CRITICAL", r.Risks.Critical)

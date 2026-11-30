@@ -1,6 +1,7 @@
 package instruction
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -66,7 +68,10 @@ func Build(root string) ([]Row, error) {
 	return rows, nil
 }
 
-// Stale renders docs/INDEX.md and, in the checkout, the generated prompts; it returns files differing on disk.
+// HandbackSchemaFile is the generated wire.HandbackSchema(true) the prompts embed; a change needs a rebuild.
+const HandbackSchemaFile = "internal/assets/brief/handback.schema.json"
+
+// Stale renders docs/INDEX.md and, in the checkout, the handback schema and prompts; it returns the files that differ.
 func Stale(root string) ([]assets.SkillFile, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -76,23 +81,37 @@ func Stale(root string) ([]assets.SkillFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	want := []assets.SkillFile{{Path: "docs/INDEX.md", Body: Markdown(root, trackedOnly(root, rows))}}
-	if paths.FileExists(filepath.Join(root, "internal", "assets", "agent", "relays.json")) { // fixture roots skip
-		prompts, err := assets.RenderPrompts()
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range prompts {
-			want = append(want, assets.SkillFile{Path: p.Path, Body: wrapProse(p.Body)})
-		}
+	stale := differing(root, assets.SkillFile{Path: "docs/INDEX.md", Body: Markdown(root, trackedOnly(root, rows))})
+	if !paths.FileExists(filepath.Join(root, "internal", "assets", "agent", "relays.json")) { // fixture roots skip
+		return stale, nil
 	}
-	var stale []assets.SkillFile
-	for _, f := range want {
-		if have, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err != nil || string(have) != f.Body {
-			stale = append(stale, f)
-		}
+	var schema bytes.Buffer
+	if err := json.Indent(&schema, []byte(wire.HandbackSchema(true)), "", "  "); err != nil {
+		return nil, err
+	}
+	want := assets.SkillFile{Path: HandbackSchemaFile, Body: schema.String() + "\n"}
+	if schemaStale := differing(root, want); schemaStale != nil {
+		return append(stale, schemaStale...), nil // the prompts render from it after a rebuild
+	}
+	if string(assets.HandbackSchemaSnapshot()) != want.Body {
+		return nil, fmt.Errorf("this binary embeds a different %s: rebuild claude-code, then rerun", HandbackSchemaFile)
+	}
+	prompts, err := assets.RenderPrompts()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range prompts {
+		stale = append(stale, differing(root, assets.SkillFile{Path: p.Path, Body: wrapProse(p.Body)})...)
 	}
 	return stale, nil
+}
+
+// differing is f when the file on disk under root is missing or holds other bytes, else nothing.
+func differing(root string, f assets.SkillFile) []assets.SkillFile {
+	if have, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err == nil && string(have) == f.Body {
+		return nil
+	}
+	return []assets.SkillFile{f}
 }
 
 // wrapProse wraps prose lines over mdlint.Width; frontmatter, fenced code and table rows stay as rendered.
@@ -223,11 +242,12 @@ func matches(globs []string, p, dir string) bool {
 
 func Line(row Row) string {
 	const prefix = "If you need "
+	const lineWidth = 118
 	suffix := ""
 	if row.File != "" {
 		suffix = ", read " + row.File
 	}
-	room := 118 - len(prefix) - len(suffix)
+	room := lineWidth - len(prefix) - len(suffix)
 	if room < 1 {
 		return ""
 	}

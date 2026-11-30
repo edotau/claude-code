@@ -259,10 +259,10 @@ func printSimplifyReport(w io.Writer, r simplifyReport, threshold string) {
 			if c.Line > 0 {
 				loc = fmt.Sprintf(" line %d", c.Line)
 			}
-			fmt.Fprintf(w, "    [%s] %s%s: %s\n", strings.ToUpper(c.Severity), c.Rule, loc, c.Message)
+			fmt.Fprintf(w, "    [%s] %s%s: %s\n", displaySeverity(c.Severity), c.Rule, loc, c.Message)
 		}
 		for _, s := range f.Quality.Smells {
-			fmt.Fprintf(w, "    [%s] %s (%s): %s\n", strings.ToUpper(s.Severity), s.Type, s.Location, s.Message)
+			fmt.Fprintf(w, "    [%s] %s (%s): %s\n", displaySeverity(s.Severity), s.Type, s.Location, s.Message)
 		}
 	}
 	for _, f := range r.Failed {

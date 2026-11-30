@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edotau/claude-code/internal/assets"
 )
 
 func TestStructuredRejectsMalformedConstraints(t *testing.T) {
@@ -312,5 +314,36 @@ func TestSubtreeIndexSchemaAndDecode(t *testing.T) {
 	}
 	if _, _, err := DecodeSubtreeIndex(`{"path":"only-path"}`); err == nil {
 		t.Fatal("missing required summary must fail")
+	}
+}
+
+func TestHandbackShapeInPromptsValidates(t *testing.T) {
+	if compactJSON(string(assets.HandbackSchemaSnapshot())) != compactJSON(HandbackSchema(true)) {
+		t.Fatal("internal/assets/brief/handback.schema.json differs from HandbackSchema(true): run claude-code index --write")
+	}
+	_, rest, _ := strings.Cut(assets.PiHandback(), "Shape `")
+	line, _, _ := strings.Cut(rest, "`")
+	var hb Handback // typed decode: changes must be objects with a numeric line, interface a string array
+	err := json.Unmarshal([]byte(line), &hb)
+	hasInterface := func(c SubtreeContract) bool { return c.Interface != nil }
+	if err != nil || len(hb.Changes) != 1 || !slices.ContainsFunc(hb.SubtreeIndex.SubtreeIndex, hasInterface) {
+		t.Fatalf("shape does not decode as one change and one subtree entry with an interface array (err=%v): %q", err, rest)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
+	files, err := assets.RenderPrompts()
+	i := slices.IndexFunc(files, func(f assets.SkillFile) bool { return f.Path == "agents/claude.md" })
+	if err != nil || i < 0 || !strings.Contains(files[i].Body, "Shape `"+line+"`.") {
+		t.Fatalf("agents/claude.md render lacks the shape line (err=%v)", err)
+	}
+	m["status"], m["tests"], m["method"] = "DONE", "judged", "solo" // the enum fields show "a|b"
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Structured(string(b), HandbackSchema(true)); err != nil {
+		t.Fatalf("shape does not satisfy HandbackSchema: %v\n%s", err, line)
 	}
 }

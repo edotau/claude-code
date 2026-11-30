@@ -13,16 +13,17 @@ import (
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/source"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 func calculateReviewScore(pr *prInput, quality *qualityInput) int {
-	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
-	for _, sev := range severityOrder {
-		counts[sev] += len(pr.Risks[sev])
+	counts := map[severity.Level]int{}
+	for _, level := range severity.Levels() {
+		counts[level] += len(pr.Risks[strings.ToLower(level.String())])
 	}
 	for _, issue := range extractQualityIssues(quality) {
-		if _, ok := counts[issue.Severity]; ok {
-			counts[issue.Severity]++
+		if level := sevRank(issue.Severity); level != severity.Unknown {
+			counts[level]++
 		}
 	}
 
@@ -58,10 +59,10 @@ func determineVerdict(score, criticalCount, highCount int) (string, string) {
 
 func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 	findings := []Finding{}
-	for _, sev := range severityOrder {
-		for _, k := range pr.Risks[sev] {
+	for _, level := range severity.Levels() {
+		for _, k := range pr.Risks[strings.ToLower(level.String())] {
 			findings = append(findings, Finding{
-				Source: "pr_analysis", Severity: sev, Category: cmp.Or(k.Name, "unknown"),
+				Source: "pr_analysis", Severity: strings.ToLower(level.String()), Category: cmp.Or(k.Name, "unknown"),
 				Message: k.Message, File: k.File, Count: new(k.Count),
 			})
 		}
@@ -73,7 +74,7 @@ func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 		})
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
-		return severityWeights[findings[i].Severity] > severityWeights[findings[j].Severity]
+		return sortWeight(findings[i].Severity) > sortWeight(findings[j].Severity)
 	})
 	return findings
 }
@@ -134,16 +135,23 @@ func generateActionItems(findings []Finding) []ActionItem {
 
 // priorityFor maps a severity to P0 (critical), P1 (high) or P2.
 func priorityFor(sev string) string {
-	return "P" + strconv.Itoa(2-sevRank(sev))
+	return "P" + strconv.Itoa(min(int(severity.Critical-sevRank(sev)), 2))
 }
 
-// sevRank orders severities critical > high > anything else (medium and low tie at 0).
-func sevRank(sev string) int {
-	i := slices.Index(severityOrder, sev)
-	if i < 0 {
-		return 0
+// sevRank is the level of an exact lower-case severity key; info, warning and other tags rank Unknown (tie).
+func sevRank(sev string) severity.Level {
+	if level, ok := severity.Parse(sev); ok && sev == strings.ToLower(level.String()) {
+		return level
 	}
-	return max(2-i, 0)
+	return severity.Unknown
+}
+
+// sortWeight orders findings by level, with info above other unranked tags as before.
+func sortWeight(sev string) int {
+	if sev == "info" {
+		return 1
+	}
+	return 2 * int(sevRank(sev))
 }
 
 // loadPRAnalysis returns the override when given, else runs the PR analysis.

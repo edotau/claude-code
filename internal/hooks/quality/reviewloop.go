@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 var unfixedLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?im)^[\s>*_-]*UNFIXED:[ \t]*(.*)$`) })
@@ -28,7 +29,7 @@ var (
 		return regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SHIP|FIX REQUIRED|BLOCK)[*_.]*[ \t]*$`)
 	})
 	findingLine = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?im)^[\s*_-]*(?:\d+[.)][ \t]*)?[*_]*\[?(CRITICAL|HIGH|MEDIUM|LOW)\]?[*_]*[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
+		return regexp.MustCompile(`(?im)^[\s*_-]*(?:\d+[.)][ \t]*)?[*_]*\[?(` + strings.Join(severity.Names(), "|") + `)\]?[*_]*[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
 	})
 	quotedBlock = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^[ \\t]*>[^\\n]*$)")
@@ -67,21 +68,21 @@ func unquoted(report string) string {
 	return quotedBlock().ReplaceAllString(report, "")
 }
 
-// ComputeVerdict is the one reducer: CRITICAL BLOCK, HIGH FIX REQUIRED, unjudged, MEDIUM/LOW mergeable, else SHIP.
-func ComputeVerdict(fs []Finding, unjudged bool) (verdict string, mergeable bool) {
-	n := map[string]int{}
+// ComputeVerdict is the one reducer: CRITICAL BLOCK, HIGH or unjudged not mergeable, MEDIUM/LOW mergeable below bar.
+func ComputeVerdict(fs []Finding, unjudged bool, bar severity.Bar) (verdict string, mergeable bool) {
+	n := map[severity.Level]int{}
 	for _, f := range fs {
-		n[f.Severity]++
+		n[severity.Of(f.Severity)]++
 	}
 	switch {
-	case n["CRITICAL"] > 0:
+	case n[severity.Critical] > 0:
 		return "BLOCK", false
-	case n["HIGH"] > 0:
+	case n[severity.High] > 0:
 		return "FIX REQUIRED", false
 	case unjudged:
 		return "unjudged", false
-	case n["MEDIUM"]+n["LOW"] > 0:
-		return "FIX REQUIRED", true
+	case n[severity.Medium]+n[severity.Low] > 0:
+		return "FIX REQUIRED", !bar.Owes(n)
 	}
 	return "SHIP", false
 }
@@ -94,11 +95,11 @@ func verdictMismatch(report string) string {
 	}
 	var serious []Finding // the hook flags CRITICAL/HIGH only
 	for _, f := range ParseFindings(report) {
-		if f.Severity == "CRITICAL" || f.Severity == "HIGH" {
+		if severity.Of(f.Severity) >= severity.High {
 			serious = append(serious, f)
 		}
 	}
-	computed, _ := ComputeVerdict(serious, false)
+	computed, _ := ComputeVerdict(serious, false, severity.DefaultBar)
 	rank := map[string]int{"SHIP": 0, "FIX REQUIRED": 1, "BLOCK": 2}
 	if rank[stated] < rank[computed] {
 		return "The report states " + stated + " but its CRITICAL/HIGH findings compute " + computed + ". "

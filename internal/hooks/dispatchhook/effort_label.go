@@ -189,6 +189,17 @@ func (r *dispatchRun) databricksID(m string) string {
 	return m
 }
 
+// readyHookAgent is a Jev pick masked by the options rows; "" when none is ready or the mask fell to claude.
+func readyHookAgent(pick string) string {
+	if pick == "" {
+		return ""
+	}
+	if to := agentpkg.MaskAgent(pick); to == pick || to != agentid.Claude {
+		return to
+	}
+	return "" // a masked fallback to claude is the unretyped default
+}
+
 // workAgent is the external agent doing the work ("" = Claude): the type's agent, or for claude its Agent: line's one.
 func workAgent(st, task string) string {
 	if externalTypes[st] {

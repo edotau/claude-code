@@ -42,8 +42,9 @@ overwrite another machine's pins.
 
 ### Carried dispatch
 
-For `Carry` agents (codex, copilot, gemini, opencode) or plain Pi, run the ask in the background and wait once
-([agent-verbs.md](references/agent-verbs.md) → Carried dispatch details; policy:
+For `Carry` agents (codex, copilot, gemini, opencode) or plain Pi, run the ask in the background and wait with one
+`agents result -f <id>` (a relay agent's wait rule: `internal/assets/agent/relay.tmpl` → Procedure step 3;
+[agent-verbs.md](references/agent-verbs.md) → Carried dispatch details; policy:
 [dispatch-policy-details.md](references/dispatch-policy-details.md)):
 
 ```bash

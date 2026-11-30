@@ -188,17 +188,63 @@ type Reviewer struct {
 	SameFamily   bool
 }
 
-// ReviewerFor is the first ready other-family hop for authorAgent, else Claude a tier up, flagged same-family.
+// ReviewerFor is an other-family hop from the author's ladder, else the roster, else Claude a tier up flagged (R6).
 func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
-	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: authorAgent, Fallback: route.FallbackAgents, Preview: true})
+	hops, err := ReviewHops(ctx, authorAgent, route.FallbackAgents)
 	if err != nil {
 		return Reviewer{}, err
+	}
+	r := pickReviewer(authorModel, hops)
+	if r.SameFamily {
+		r = rosterReviewer(ctx, authorAgent, authorModel, r)
+	}
+	return r, nil
+}
+
+// ReviewHops is agentName's preview ladder under fallback (route.FallbackAgents or FallbackNone) as reviewer hops.
+func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, error) {
+	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: agentName, Fallback: fallback, Preview: true})
+	if err != nil {
+		return nil, err
 	}
 	hops := make([]Reviewer, 0, len(ch.Dispatches))
 	for _, d := range ch.Dispatches {
 		hops = append(hops, Reviewer{Agent: d.Agent.Name(), Model: d.Model})
 	}
-	return pickReviewer(authorModel, hops), nil
+	return hops, nil
+}
+
+// rosterHop is one roster agent's own first hop (no agent fallback); ok is false when it is unavailable.
+type rosterHop struct {
+	Name string
+	Hop  Reviewer
+	OK   bool
+}
+
+// rosterReviewer is the first available roster agent whose own first hop's model is another family, else fallback.
+func rosterReviewer(ctx context.Context, author, authorModel string, fallback Reviewer) Reviewer {
+	var cands []rosterHop
+	for _, n := range agent.RosterNames() {
+		c := rosterHop{Name: n} // available means its own route resolves, through a runner (pi) or natively
+		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
+			c.Hop, c.OK = hops[0], true
+		}
+		cands = append(cands, c)
+	}
+	return pickRoster(author, authorModel, cands, fallback)
+}
+
+// pickRoster skips pi (a runner), the author and unavailable agents, and labels a pick with the asked agent's name.
+func pickRoster(author, authorModel string, cands []rosterHop, fallback Reviewer) Reviewer {
+	for _, c := range cands {
+		if c.Name == agentid.Pi || c.Name == author || !c.OK {
+			continue
+		}
+		if r := pickReviewer(authorModel, []Reviewer{c.Hop}); !r.SameFamily {
+			return Reviewer{Agent: c.Name, Model: r.Model}
+		}
+	}
+	return fallback
 }
 
 // pickReviewer is ReviewerFor over the ladder's hops in order; router.Aliases runs from the top tier down.

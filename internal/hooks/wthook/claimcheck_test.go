@@ -35,6 +35,14 @@ func claimFixture(t *testing.T) string {
 	orig := claimAlive
 	claimAlive = func(pid int) bool { return pid == liveOwner }
 	t.Cleanup(func() { claimAlive = orig })
+	origComm := claimComm
+	claimComm = func(pid int) string { // fake owner pids must not name a real host process
+		if pid == os.Getpid() {
+			return origComm(pid)
+		}
+		return ""
+	}
+	t.Cleanup(func() { claimComm = origComm })
 	return repo
 }
 

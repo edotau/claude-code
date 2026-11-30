@@ -9,8 +9,10 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/dev/review/source"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // riskItem is one PR-analysis risk; Count is 1 when the input omitted it.
@@ -51,7 +53,8 @@ func prInputOf(r PRReport) *prInput {
 		in.Complexity = r.Summary.ComplexityScore
 	}
 	if r.Risks != nil {
-		for _, sev := range severityOrder {
+		for _, level := range severity.Levels() {
+			sev := strings.ToLower(level.String())
 			for _, k := range *r.Risks.bucket(sev) {
 				in.Risks[sev] = append(in.Risks[sev], riskItem{k.Name, k.Message, k.File, k.Count})
 			}
@@ -136,7 +139,8 @@ func validatePRAnalysis(m map[string]json.RawMessage) error {
 		}
 	}
 	risks, _ := rawObject(m["risks"])
-	for _, sev := range severityOrder {
+	for _, level := range severity.Levels() {
+		sev := strings.ToLower(level.String())
 		if v, ok := risks[sev]; ok && !isJSONKind(v, '[') {
 			return fmt.Errorf("not PR analysis output: risks.%s must be an array", sev)
 		}
@@ -180,7 +184,8 @@ func decodePRAnalysis(m map[string]json.RawMessage) *prInput {
 		}
 	}
 	risks, _ := rawObject(m["risks"])
-	for _, sev := range severityOrder {
+	for _, level := range severity.Levels() {
+		sev := strings.ToLower(level.String())
 		items, _ := rawArray(risks[sev])
 		for _, item := range items {
 			in.Risks[sev] = append(in.Risks[sev], decodeRisk(item))
@@ -291,16 +296,24 @@ func extractQualityIssues(q *qualityInput) []qualityIssue {
 	for _, fr := range q.Files {
 		for _, s := range fr.Smells {
 			issues = append(issues, qualityIssue{
-				cmp.Or(s.Severity, "medium"), cmp.Or(s.Type, "smell"), s.Message, fr.File, s.Location,
+				reportSeverity(cmp.Or(s.Severity, severity.Medium.String())), cmp.Or(s.Type, "smell"), s.Message, fr.File, s.Location,
 			})
 		}
 		for _, v := range fr.Violations {
 			issues = append(issues, qualityIssue{
-				cmp.Or(v.Severity, "medium"), cmp.Or(v.Principle, "solid"), v.Message, fr.File, "",
+				reportSeverity(cmp.Or(v.Severity, severity.Medium.String())), cmp.Or(v.Principle, "solid"), v.Message, fr.File, "",
 			})
 		}
 	}
 	return issues
+}
+
+// reportSeverity lower-cases a level name to the JSON spelling, leaving aliases and other tags intact.
+func reportSeverity(s string) string {
+	if level, ok := severity.Parse(s); ok && strings.EqualFold(level.String(), s) {
+		return strings.ToLower(s)
+	}
+	return s
 }
 
 // The raw* readers are deliberately lenient: a missing or wrong-typed value yields the zero value.

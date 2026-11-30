@@ -36,6 +36,8 @@ model itself): only that line is cut, with no backup; a `model` value spread ove
 
 - A missing file is seeded from `internal/assets/settings/template.json` and `internal/platform/settings/hookspec.go`.
   Install only validates an existing file; hook changes reach it by hand edit or explicit restore.
+  Exception (owner, 2026-11-29): a proxied launch removes a Fable `advisorModel` when no advisor source is
+  configured (backup kept).
 - `make install` compiles first; a bare `claude-code install` needs `make compile` (`bin/.hookd`). `bin/claude-code`
   and `bin/.hookd` share `bin/.build-stamp`; a mismatch hands hooks to `bin/claude-code`.
 - Launch `--settings` fills missing template env keys and missing top-level keys whole; an existing key always wins.

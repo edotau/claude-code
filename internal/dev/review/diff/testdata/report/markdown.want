@@ -13,10 +13,10 @@
 
 | Severity | Count |
 |----------|-------|
-| Critical | 1 |
-| High | 1 |
-| Medium | 0 |
-| Low | 3 |
+| CRITICAL | 1 |
+| HIGH | 1 |
+| MEDIUM | 0 |
+| LOW | 3 |
 
 ### Change Statistics
 
@@ -38,12 +38,12 @@
 5. 🟡 **[P2]** Remove commented-out code (version control preserves history)
    - Files: app.js
 
-## Critical Issues (Must Fix)
+## CRITICAL Issues (Must Fix)
 
 - **hardcoded_secrets** in `auth.js`
   - Potential hardcoded secret detected
 
-## High Priority Issues
+## HIGH Priority Issues
 
 - **debugger** in `app.js`
   - Debugger statement found

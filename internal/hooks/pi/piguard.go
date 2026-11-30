@@ -359,10 +359,7 @@ func piActionArgv(tool string, input map[string]any, cwd string) ([]string, erro
 		return nil, err
 	}
 	argv, _, err := actions.Argv("gate", raw)
-	if err != nil {
-		return nil, err
-	}
-	return slices.Insert(argv, 3, "--format", "json"), nil // after "worktree gate --run", before --scope
+	return argv, err
 }
 
 // piReportArgv files the body as the run's own report; the model supplies neither the dispatch id nor the argv.

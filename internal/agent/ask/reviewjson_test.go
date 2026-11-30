@@ -96,7 +96,7 @@ func TestJudgeReportComputesVerdict(t *testing.T) {
 		high, medium int
 	}{
 		{"SHIP\n[HIGH] a.go:3 — lost error — return it\n", "FIX REQUIRED", false, 1, 0},
-		{"SHIP\n[MEDIUM] a.go:3 — naming\n- [LOW] b.go:9 — typo\n", "FIX REQUIRED", true, 0, 1},
+		{"SHIP\n[MEDIUM] a.go:3 — naming\n- [LOW] b.go:9 — typo\n", "FIX REQUIRED", false, 0, 1}, // MEDIUM+ bar (D10)
 		{"FIX REQUIRED\n[HIGH] no line number here\n", "unjudged", false, 0, 0},
 		{"SHIP\n", "SHIP", false, 0, 0},
 		{"looks fine to me", "unjudged", false, 0, 0},

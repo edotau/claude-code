@@ -8,14 +8,13 @@ import (
 
 	"github.com/edotau/claude-code/internal/dev/review/source"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 func pyPercent(x float64) string {
 	return fmt.Sprintf("%.0f%%", x*100)
 }
-
-var severityWeights = map[string]int{"critical": 100, "high": 75, "medium": 50, "low": 25, "info": 10}
 
 type verdictThreshold struct {
 	name     string
@@ -36,9 +35,8 @@ var verdictRationales = map[string]string{
 	"request_changes":          "Several issues need to be addressed",
 }
 
-var deductionWeights = map[string]int{"critical": 15, "high": 8, "medium": 3, "low": 1}
-var deductionCaps = map[string]int{"critical": 60, "high": 40, "medium": 20, "low": 10}
-var severityOrder = []string{"critical", "high", "medium", "low"}
+var deductionWeights = map[severity.Level]int{severity.Critical: 15, severity.High: 8, severity.Medium: 3, severity.Low: 1}
+var deductionCaps = map[severity.Level]int{severity.Critical: 60, severity.High: 40, severity.Medium: 20, severity.Low: 10}
 
 // Finding is a report line item; Count (risks) and Line (quality issues) are pointers so the unset one is omitted.
 type Finding struct {
@@ -82,16 +80,16 @@ type ReportMetadata struct {
 	Version     string `json:"version"`
 }
 
-// bucket returns the counter for sev, or nil when sev is not in severityOrder.
+// bucket returns the counter for an exact lower-case level key (critical..low), otherwise nil.
 func (c *ReportIssueCounts) bucket(sev string) *int {
-	switch sev {
-	case "critical":
+	switch sevRank(sev) {
+	case severity.Critical:
 		return &c.Critical
-	case "high":
+	case severity.High:
 		return &c.High
-	case "medium":
+	case severity.Medium:
 		return &c.Medium
-	case "low":
+	case severity.Low:
 		return &c.Low
 	}
 	return nil
@@ -186,17 +184,17 @@ func formatMarkdownReport(r Report) string {
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "| Severity | Count |")
 	fmt.Fprintln(&b, "|----------|-------|")
-	for _, sev := range severityOrder {
-		fmt.Fprintf(&b, "| %s | %d |\n", textutil.Title(sev), *r.Summary.IssueCounts.bucket(sev))
+	for _, sev := range severity.Levels() {
+		fmt.Fprintf(&b, "| %s | %d |\n", sev, *r.Summary.IssueCounts.bucket(strings.ToLower(sev.String())))
 	}
 	fmt.Fprintln(&b)
 
 	renderMarkdownChangeStats(&b, r.PRSummary)
 
 	renderMarkdownActionItems(&b, r.ActionItems)
-	renderMarkdownFindings(&b, "Critical Issues (Must Fix)", filterFindings(r.Findings, "critical"))
+	renderMarkdownFindings(&b, "CRITICAL Issues (Must Fix)", filterFindings(r.Findings, "critical"))
 	high := filterFindings(r.Findings, "high")
-	renderMarkdownFindings(&b, "High Priority Issues", high[:min(len(high), 10)])
+	renderMarkdownFindings(&b, "HIGH Priority Issues", high[:min(len(high), 10)])
 
 	renderMarkdownReviewOrder(&b, r.ReviewOrder)
 
@@ -267,7 +265,7 @@ func renderMarkdownFindings(b *strings.Builder, title string, findings []Finding
 func filterFindings(findings []Finding, sev string) []Finding {
 	var out []Finding
 	for _, f := range findings {
-		if f.Severity == sev {
+		if sevRank(f.Severity) == sevRank(sev) {
 			out = append(out, f)
 		}
 	}
@@ -289,8 +287,8 @@ func formatTextReport(r Report) string {
 	fmt.Fprintf(&b, "RATIONALE: %s\n", r.Summary.Rationale)
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "--- ISSUE SUMMARY ---")
-	for _, sev := range severityOrder {
-		fmt.Fprintf(&b, "  %s: %d\n", textutil.Title(sev), *r.Summary.IssueCounts.bucket(sev))
+	for _, sev := range severity.Levels() {
+		fmt.Fprintf(&b, "  %s: %d\n", sev, *r.Summary.IssueCounts.bucket(strings.ToLower(sev.String())))
 	}
 	fmt.Fprintln(&b)
 

@@ -33,7 +33,7 @@ func TestOwesFixes(t *testing.T) {
 	}{
 		{"one open MEDIUM", loopWith("", "MEDIUM"), true},
 		{"four open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW"), false},
-		{"five open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW", "LOW"), true},
+		{"five open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW", "LOW"), false}, // LOW is optional (D10)
 		{"a MEDIUM already resolved", loopWith("fix", "MEDIUM"), false},
 		{"no round yet", &reviewLoop{}, false},
 	} {
@@ -51,5 +51,17 @@ func TestNearestSpan(t *testing.T) {
 	}
 	if got := nearestSpan("a.go", f, nil); got != (fixSpan{File: "a.go", Start: 38, End: 38}) {
 		t.Errorf("nearestSpan with no hunk = %+v, want the finding's own line", got)
+	}
+}
+
+func TestSimplifyWrote(t *testing.T) {
+	for _, c := range []struct {
+		before, after string
+		files         int
+		want          bool
+	}{{"a", "a", 3, false}, {"a", "b", 0, true}, {"", "", 0, false}, {"", "", 2, true}, {"a", "", 0, false}, {"", "b", 1, true}} {
+		if got := simplifyWrote(c.before, c.after, c.files); got != c.want {
+			t.Errorf("simplifyWrote(%q, %q, %d) = %v, want %v", c.before, c.after, c.files, got, c.want)
+		}
 	}
 }

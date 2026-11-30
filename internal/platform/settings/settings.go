@@ -110,9 +110,19 @@ func FormatFile(file string) (backup string, err error) {
 
 // DropKeyFile removes top-level key's own line from file, leaving every other byte; false when absent or not one line.
 func DropKeyFile(file, key string) (dropped bool, err error) {
+	_, dropped, err = dropKeyFile(file, key, false)
+	return dropped, err
+}
+
+// DropKeyFileBackup is DropKeyFile that first copies file to the backup store; backup is its path.
+func DropKeyFileBackup(file, key string) (backup string, dropped bool, err error) {
+	return dropKeyFile(file, key, true)
+}
+
+func dropKeyFile(file, key string, keep bool) (backup string, dropped bool, err error) {
 	file, err = filepath.EvalSymlinks(file)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	err = paths.WithFileLock(file, func() error {
 		data, err := os.ReadFile(file)
@@ -128,9 +138,13 @@ func DropKeyFile(file, key string) (dropped bool, err error) {
 			return err
 		}
 		dropped = true
+		if keep {
+			backup, err = paths.WriteIfUnchanged(file, data, out, fi.Mode().Perm(), "settings.json")
+			return err
+		}
 		return paths.AtomicWrite(file, out, fi.Mode().Perm())
 	})
-	return dropped, err
+	return backup, dropped, err
 }
 
 // dropKeyLine cuts the one line holding top-level key; ok only when the result is data's object minus that key.

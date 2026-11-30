@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -340,13 +341,19 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	jevMemo.Clear()
 	t.Cleanup(jevMemo.Clear)
 	started, release := make(chan struct{}), make(chan struct{})
+	var reqs atomic.Int32
+	var relOnce sync.Once
+	free := func() { relOnce.Do(func() { close(release) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		close(started)
+		if reqs.Add(1) == 1 {
+			close(started)
+		}
 		<-release
 		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
 	}))
 	defer srv.Close()
+	defer free() // runs before srv.Close so a blocked handler cannot hang cleanup
 	t.Setenv("HARNESS_JEV_URL", srv.URL)
 	owner := make(chan struct{})
 	go func() { defer close(owner); JevAgent("shared waiter deadline") }()
@@ -355,10 +362,14 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	got := JevAgentCtx(ctx, "shared waiter deadline")
-	close(release)
+	elapsed := time.Since(start)
+	free()
 	<-owner
-	if got != "" || time.Since(start) > 250*time.Millisecond {
-		t.Fatalf("waiter ignored deadline: %q, %s", got, time.Since(start))
+	if n := reqs.Load(); n != 2 { // the owner's tier and agent questions; a waiter's own request makes 3
+		t.Fatalf("shared waiter must not send its own request: server saw %d requests, want 2", n)
+	}
+	if got != "" || elapsed > 250*time.Millisecond {
+		t.Fatalf("waiter ignored deadline: %q, %s", got, elapsed)
 	}
 }
 
@@ -377,5 +388,34 @@ func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 func TestTierNameFrontierIsDeep(t *testing.T) {
 	if got, want := tierName("Tier: frontier\nfix it"), tierName("Tier: deep\nfix it"); got != want || got == "" {
 		t.Errorf("tierName(frontier) = %q, want deep's %q", got, want)
+	}
+}
+
+func TestMaskAgentSkipsAgentWithNoReadyRow(t *testing.T) {
+	rows := []Option{{Agent: "codex", Ready: false}, {Agent: "claude", Ready: true}, {Agent: "gemini", Ready: true}}
+	if got := maskAgent(rows, "codex"); got != "claude" {
+		t.Fatalf("maskAgent(codex unready) = %q, want claude", got)
+	}
+	if got := maskAgent(rows, "gemini"); got != "gemini" {
+		t.Fatalf("maskAgent(gemini ready) = %q, want gemini", got)
+	}
+	if got := maskAgent(rows[:1], "codex"); got != "" {
+		t.Fatalf("maskAgent with no ready row = %q, want empty", got)
+	}
+	if got := maskAgent(rows, "pi"); got != "pi" {
+		t.Fatalf("maskAgent(pi) = %q, want pi passed through", got)
+	}
+	if got := maskAgent(rows, "opencode"); got != "claude" {
+		t.Fatalf("maskAgent(opencode no row) = %q, want claude", got)
+	}
+	if got := maskAgent(rows, ""); got != "" {
+		t.Fatalf("maskAgent(empty pick) = %q, want empty", got)
+	}
+	unready := []Option{{Agent: "claude", Ready: false}, {Agent: DefaultAgents[0], Ready: true}}
+	if got := maskAgent(unready, "claude"); got != DefaultAgents[0] {
+		t.Fatalf("maskAgent(claude unready) = %q, want %q", got, DefaultAgents[0])
+	}
+	if got := maskAgent(nil, "codex"); got != "codex" {
+		t.Fatalf("maskAgent with no rows = %q, want the pick", got)
 	}
 }

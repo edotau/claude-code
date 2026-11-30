@@ -12,6 +12,8 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -186,6 +188,7 @@ func consultWith(t *testing.T, token string, statuses ...int) ([]*http.Request, 
 	r := newRouter("s")
 	r.log = io.Discard
 	r.oauth = func() string { return token }
+	t.Cleanup(r.bg.Wait) // a late hold write must not race TempDir removal
 	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -290,5 +293,260 @@ func TestReadAdviceOversizedKeepsUsage(t *testing.T) {
 	b, billed, err := readAdvice(resp, "up")
 	if err == nil || !billed || scrapeAnthropicUsage(b).input != 9 {
 		t.Errorf("an oversized 200 was paid for: billed=%v err=%v usage=%+v", billed, err, scrapeAnthropicUsage(b))
+	}
+}
+
+// advisorRouter is a router with a sealed subscription token, an API key and the fixed clock *now.
+func advisorRouter(t *testing.T, token string, now *time.Time) *Router {
+	t.Helper()
+	vaulttest.Use(t) // a hold persists to quota.json: keep it out of the shared home
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
+	r := newRouter("s")
+	r.log = io.Discard
+	r.oauth = func() string { return token }
+	r.now = func() time.Time { return *now }
+	t.Cleanup(r.bg.Wait)
+	return r
+}
+
+func marked(model string) *http.Request {
+	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	if model != "" {
+		in.Header.Set(proxy.AdvisorHeader, model)
+	}
+	return in
+}
+
+func TestWithAdvisorTool(t *testing.T) {
+	const withTools = `{"model":"m","tools":[{"name":"Bash","input_schema":{}}],"messages":[{"role":"user","content":"<a & b>"}]}`
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	other := providers.Target{Provider: &providers.Provider{Name: "o", Preset: "openai"}, Model: "m"}
+	const set = "claude-fable-5-2"
+	cases := []struct {
+		name, mark, body string
+		tgt              providers.Target
+		count, want      bool
+	}{
+		{"injected", set, withTools, dbx, false, true},
+		{"alias mark", "fable", withTools, dbx, false, true},
+		{"no tools", set, `{"model":"m","messages":[]}`, dbx, false, false},
+		{"empty tools", set, `{"tools":[],"messages":[]}`, dbx, false, false},
+		{"count_tokens", set, withTools, dbx, true, false},
+		{"advisor present", set, `{"tools":[{"type":"advisor_20260301","name":"advisor","model":"x"}]}`, dbx, false, false},
+		{"session not marked", "", withTools, dbx, false, false},
+		{"not databricks", set, withTools, other, false, false},
+	}
+	now := time.Now()
+	for _, c := range cases {
+		r := advisorRouter(t, "tok", &now)
+		got := r.withAdvisorTool(marked(c.mark), c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
+		adv, sent := translate.AdvisorOf(got.raw), translate.AdvisorOf([]byte(c.body)) != nil // a client-sent advisor stays
+		if (adv != nil) != (c.want || sent) || c.want && (adv.Model != set || !strings.Contains(string(got.raw), `"Bash"`)) {
+			t.Errorf("%s: advisor = %+v, body %s", c.name, adv, got.raw)
+		}
+		if !c.want && string(got.raw) != c.body {
+			t.Errorf("%s: body changed: %s", c.name, got.raw)
+		}
+	}
+}
+
+func TestWithAdvisorToolKeepsMessages(t *testing.T) {
+	now := time.Now()
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	body := `{"model":"m","tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"<a & b>"}]}`
+	got := advisorRouter(t, "tok", &now).withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true).raw
+	var out struct {
+		Model    string
+		Tools    []map[string]string
+		Messages []struct{ Content string }
+	}
+	if err := json.Unmarshal(got, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Model != "m" || len(out.Tools) != 2 || out.Tools[1]["model"] != "claude-fable-5-2" || out.Messages[0].Content != "<a & b>" {
+		t.Errorf("only the tool may be added: %s", got)
+	}
+}
+
+func TestWithAdvisorToolSkipsFencedAway(t *testing.T) {
+	now := time.Now()
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	in := marked("fable")
+	in = in.WithContext(context.WithValue(context.WithValue(in.Context(), scopeKey{}, []string{"dev"}), fenceKey{}, sessionFence{}))
+	body := `{"tools":[{"name":"Bash"}]}`
+	if got := advisorRouter(t, "tok", &now).withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
+		t.Errorf("the consultation cannot run, so no tool is added: %s", got.raw)
+	}
+}
+
+func resp429(retryAfter string) *http.Response {
+	h := http.Header{}
+	if retryAfter != "" {
+		h.Set("Retry-After", retryAfter)
+	}
+	return &http.Response{StatusCode: http.StatusTooManyRequests, Header: h}
+}
+
+func TestAdvisorHoldRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"seconds", "90", 90 * time.Second},
+		{"http date", now.Add(2 * time.Minute).Format(http.TimeFormat), 2 * time.Minute},
+		{"absent", "", defaultCooldown},
+		{"garbage", "soon", defaultCooldown},
+		{"capped", "86400", maxCooldown},
+	} {
+		r := advisorRouter(t, "tok", &now)
+		r.holdAdvisor(srcSubscription, resp429(c.header))
+		if r.advisorHeld(srcSubscription) != true || r.advisorHold[srcSubscription] != now.Add(c.want) {
+			t.Errorf("%s: held until %v, want %v", c.name, r.advisorHold[srcSubscription], now.Add(c.want))
+		}
+		if r.advisorHeld(srcAPIKey) {
+			t.Errorf("%s: the other source must stay available", c.name)
+		}
+	}
+}
+
+// A hold only extends, and a new router reads the persisted hold.
+func TestAdvisorHoldExtendsAndSurvivesRestart(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	r := advisorRouter(t, "tok", &now)
+	r.holdAdvisor(srcSubscription, resp429("120"))
+	r.holdAdvisor(srcSubscription, resp429("10"))
+	if want := now.Add(120 * time.Second); r.advisorHold[srcSubscription] != want {
+		t.Errorf("a shorter 429 shortened the hold: %v, want %v", r.advisorHold[srcSubscription], want)
+	}
+	r.bg.Wait()
+	r2 := newRouter("s")
+	r2.now = func() time.Time { return now }
+	if !r2.advisorHeld(srcSubscription) || r2.advisorHeld(srcAPIKey) {
+		t.Error("a restarted proxy must read the persisted subscription hold only")
+	}
+}
+
+func TestAdvisorHoldLogsOnce(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	var log strings.Builder
+	r.log = &log
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	if n := strings.Count(log.String(), "advisor source=subscription held until"); n != 1 {
+		t.Errorf("logged %d times, want once: %q", n, log.String())
+	}
+}
+
+// A subscription 429 sends the next consultation straight to the API key; the hold ends with the clock.
+func TestConsultSkipsHeldSubscription(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	var hosts []string
+	var subs int
+	status := http.StatusTooManyRequests
+	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		sub := req.Header.Get("Authorization") != ""
+		st := http.StatusOK
+		if sub {
+			subs++
+			st = status
+		}
+		hosts = append(hosts, req.Header.Get("X-Api-Key"))
+		return &http.Response{StatusCode: st, Status: http.StatusText(st), Header: http.Header{"Retry-After": {"60"}},
+			Body: io.NopCloser(strings.NewReader(`{"stop_reason":"end_turn","content":[{"type":"text","text":"advice"}]}`))}, nil
+	})}
+	ask := func() error {
+		_, _, _, err := r.consult(httptest.NewRequest(http.MethodPost, "/", nil), &translate.Advisor{}, []byte(`{"messages":[]}`), nil, nil)
+		return err
+	}
+	for range 2 {
+		if err := ask(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if subs != 1 || len(hosts) != 3 {
+		t.Fatalf("subscription requests %d of %d, want 1 of 3 (the second call skips the held source)", subs, len(hosts))
+	}
+	now, status = now.Add(61*time.Second), http.StatusOK
+	if err := ask(); err != nil || subs != 2 {
+		t.Errorf("after the hold the subscription is tried again: subs=%d err=%v", subs, err)
+	}
+}
+
+// With both sources held no tool is added, and a consultation that is still asked fails without a request.
+func TestAdvisorBothHeldAddsNothing(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	body := `{"tools":[{"name":"Bash"}]}`
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
+		t.Fatal("the API key is still available: the tool must be added")
+	}
+	r.holdAdvisor(srcAPIKey, resp429("60"))
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
+		t.Errorf("both held: no tool, got %s", got.raw)
+	}
+	r.client = &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("a held source must send nothing")
+		return nil, io.EOF
+	})}
+	if _, _, _, err := r.consult(httptest.NewRequest(http.MethodPost, "/", nil), &translate.Advisor{}, []byte(`{"messages":[]}`), nil, nil); err == nil {
+		t.Error("both held: the consultation must fail")
+	}
+	now = now.Add(2 * time.Minute)
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
+		t.Error("after expiry the tool is added again")
+	}
+}
+
+// try on a Databricks Anthropic row: the upstream gets the advisor as a client tool, and the bridge answers its call.
+func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
+	vaulttest.Use(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
+	t.Setenv("DBX_KEY", "k")
+	var mu sync.Mutex
+	var upstream []string
+	consulted := 0
+	r := newRouter("s")
+	r.log = io.Discard
+	r.oauth = func() string { return "tok" }
+	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reply := `{"stop_reason":"end_turn","content":[{"type":"text","text":"advice"}]}`
+		if req.URL.Host == "dbx.test" {
+			b, _ := io.ReadAll(req.Body)
+			upstream = append(upstream, string(b))
+			reply = `{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}`
+			if len(upstream) == 1 {
+				reply = `{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"a1","name":"advisor","input":{}}]}`
+			}
+		} else {
+			consulted++
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})}
+	p := &providers.Provider{Name: "d", Preset: providers.PresetDatabricks, Protocol: providers.ProtocolAnthropic,
+		BaseURL: "http://dbx.test", Auth: providers.Auth{Type: providers.AuthKey, Header: "x-api-key", Env: "DBX_KEY"}}
+	body := decodeProxyBody([]byte(`{"model":"databricks-claude-opus-5-5","max_tokens":9,"tools":[{"name":"Bash","input_schema":{}}],` +
+		`"messages":[{"role":"user","content":"hi"}]}`))
+	rec := httptest.NewRecorder()
+	in := marked("fable")
+	done, err := r.try(&statusWriter{ResponseWriter: rec}, in, body, providers.Target{Provider: p, Model: "databricks-claude-opus-5-5"},
+		"claude-opus-5-5", false, true)
+	if !done || err != nil || len(upstream) == 0 {
+		t.Fatalf("try: done=%v err=%v upstream=%d", done, err, len(upstream))
+	}
+	if first := upstream[0]; !strings.Contains(first, `"name":"advisor"`) || strings.Contains(first, "advisor_20260301") {
+		t.Errorf("upstream must get the advisor as a client tool: %s", first)
+	}
+	if consulted != 1 || !strings.Contains(rec.Body.String(), "advisor_tool_result") {
+		t.Errorf("bridge did not handle the call: consulted=%d reply=%s", consulted, rec.Body.String())
 	}
 }

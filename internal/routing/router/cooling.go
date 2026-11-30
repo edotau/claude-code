@@ -52,3 +52,17 @@ func (s State) accountCooling(acct accountFn, account string, now time.Time) boo
 	_, p, ok := strings.Cut(account, "·")
 	return ok && p != "" && p != "own" && s.CoolingUntil(acct(p)).After(now)
 }
+
+// Advisor sources: each is held on its own in quota.json after a 429, under AdvisorAccount(source).
+const (
+	AdvisorSubscription = "subscription"
+	AdvisorAPIKey       = "apikey"
+)
+
+// AdvisorAccount is the quota.json account that holds an advisor source's 429 hold.
+func AdvisorAccount(source string) string { return "advisor:" + source }
+
+// AdvisorAvailable is true when a configured source is not held; the proxy and the launcher decide with it.
+func AdvisorAvailable(token, key, tokenHeld, keyHeld bool) bool {
+	return token && !tokenHeld || key && !keyHeld
+}

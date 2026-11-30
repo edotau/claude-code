@@ -300,7 +300,7 @@ func memorySpec() *helptext.Node {
 		"fmt":     {Flags: []helptext.Flag{helptext.BoolFlag("check"), helptext.BoolFlag("own")}},
 		"watch":   {Flags: []helptext.Flag{helptext.Plain("session"), helptext.Plain("transcript"), helptext.Plain("cwd"), helptext.Plain("owner"), helptext.Plain("idle")}},
 		"sandbox": {Flags: []helptext.Flag{helptext.BoolFlag("empty"), helptext.Plain("format")}},
-		"extract": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("purge"), helptext.Plain("format"), helptext.Plain("out")}},
+		"extract": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("purge"), helptext.BoolFlag("by-class"), helptext.Plain("format"), helptext.Plain("out")}},
 		"shadow":  {Flags: []helptext.Flag{helptext.BoolFlag("rebuild"), helptext.BoolFlag("conflicts"), helptext.BoolFlag("resolve"), helptext.ValuedFlag("clear", nil)}},
 		"store":   {Flags: []helptext.Flag{helptext.ValuedFlag("truth", func() []string { return []string{"db"} })}},
 	}}
@@ -888,20 +888,18 @@ func printMemorySandbox(res memory.SandboxResult, format string) int {
 
 func cmdMemoryExtract(args []string) int {
 	fs := memoryFlagSet("extract")
-	dry := fs.Bool("dry-run", false, "classify and list purge candidates; write nothing in the store")
+	dry := fs.Bool("dry-run", false, "classify and list purge candidates; write nothing in the store (the default without --purge)")
 	purge := fs.Bool("purge", false, "purge only proven-dead files in one local commit; no model")
+	byClass := fs.Bool("by-class", false, "dry run: list what each per-class rule would remove or rewrite, and why")
 	format := fs.String("format", "text", "output format: text|json")
 	out := fs.String("out", "", "write typed extract.json rows outside the store")
 	if code, done := memoryParseNoArgs(fs, "extract", args); done {
 		return code
 	}
-	if !*dry && !*purge {
-		return helptext.FailUsage("memory extract: specify --dry-run or --purge")
-	}
 	if *format != "text" && *format != "json" {
 		return helptext.FailUsage("memory extract: --format must be text or json")
 	}
-	if err := memory.RunExtract(memory.ExtractRunOptions{DryRun: *dry, Purge: *purge, Format: *format, Out: *out}, os.Stdout); err != nil {
+	if err := memory.RunExtract(memory.ExtractRunOptions{DryRun: *dry, Purge: *purge, ByClass: *byClass, Format: *format, Out: *out}, os.Stdout); err != nil {
 		return helptext.Fail("memory extract: %v", err)
 	}
 	return 0

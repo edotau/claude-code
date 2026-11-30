@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -802,6 +803,14 @@ type Smell struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Location string `json:"location"`
+}
+
+// displaySeverity is the canonical level name of a detector tag, else the tag upper-cased.
+func displaySeverity(s string) string {
+	if level, ok := severity.Parse(s); ok {
+		return level.String()
+	}
+	return strings.ToUpper(s)
 }
 
 // SolidViolation is one entry from quality_core.check_solid_violations.

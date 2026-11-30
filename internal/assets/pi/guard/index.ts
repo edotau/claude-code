@@ -102,8 +102,8 @@ function withNotice(res: any, notice?: string): any {
 // ACTIONS are plain JSON Schema tools: the model picks the action and typed arguments, Go builds the argv.
 const ACTIONS: Record<string, any> = {
   gate: { label: "Gate", executionMode: "sequential",
-    promptSnippet: "gate: run the repo's build, vet and test gate (use it instead of typing go test in bash)",
-    description: "Run the repo's scoped build, vet and test gate; returns {gate,exit,changed,failures}",
+    promptSnippet: "gate: run the repo's static lint gate on changed files or dirs (it runs no tests)",
+    description: "Run the repo's static lint gate (agents lint) on scope dirs, else changed files; runs no tests",
     parameters: { type: "object", additionalProperties: false,
       properties: { scope: { type: "array", items: { type: "string" }, description: "dirs to limit the gate to" } } } },
   dispatch: { label: "Dispatch", executionMode: "parallel",

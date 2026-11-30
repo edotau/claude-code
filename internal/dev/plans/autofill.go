@@ -48,6 +48,7 @@ var autofillTiers = map[string][]string{
 var overTier = []string{"opus", "fable", "sol", "astra", "argon", "pro", "ultra", "deep"}
 
 var (
+	briefRoute   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[\s>*-]*(?:Provider|Profile):[ \t]*\S`) })
 	briefTier    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[\s>*-]*Tier:[ \t]*(.+)`) })
 	modelWord    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[a-z0-9][a-z0-9.-]*`) })
 	autofillTask = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._ -]{1,64}$`) })
@@ -264,7 +265,7 @@ func autofillLocked(ctx context.Context, in AutofillInput) AutofillResult {
 		res.Lines = append(res.Lines, "plans: autofill stopped: "+err.Error())
 		return res
 	}
-	slots := in.Slots - recentSpawns()
+	slots := in.Slots - recentSpawns() // Slots is the machine cap (D28): it bounds a burst, not the ready count
 	if slots <= 0 {
 		return res
 	}
@@ -470,6 +471,21 @@ func releaseUnsent(j autofillJob, id, batch string) string {
 	return ""
 }
 
+// overlay is the line's overlay: its model, and the auto profile pick for an even spread unless the brief pins a route.
+func (j autofillJob) overlay() map[string]string {
+	o := map[string]string{"model": j.model}
+	switch j.agent {
+	case "claude", "codex", "opencode", "coworker": // only agents on databricks rows; copilot and a pinned gemini keep their route
+	default:
+		return o
+	}
+	head, _, _ := strings.Cut(j.prompt, "\n\n") // header lines lead the brief; body text never pins a route
+	if !briefRoute().MatchString(head) {
+		o["provider"], o["profile"] = "databricks", "auto"
+	}
+	return o
+}
+
 // write saves the one batch line and returns its path.
 func (j autofillJob) write(id string) (string, error) {
 	tools := true
@@ -481,7 +497,7 @@ func (j autofillJob) write(id string) (string, error) {
 		Workdir  string            `json:"workdir"`
 		Tools    *bool             `json:"tools"`
 		PlanTask string            `json:"plan_task"`
-	}{id, j.agent, map[string]string{"model": j.model}, j.prompt, j.root, &tools, j.key})
+	}{id, j.agent, j.overlay(), j.prompt, j.root, &tools, j.key})
 	if err != nil {
 		return "", err
 	}

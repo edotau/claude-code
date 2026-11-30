@@ -250,7 +250,7 @@ func effortFixType(ctx context.Context, in *core.Input) string {
 		return to
 	}
 	if st == "" && !explicitModel(in) && !agentLineRe().MatchString(briefHeader(prompt)) {
-		if to := agentid.SubagentType(hookAgent(prompt)); to != "" && slices.Contains(dispatchTypes(), to) {
+		if to := agentid.SubagentType(readyHookAgent(hookAgent(prompt))); to != "" && slices.Contains(dispatchTypes(), to) {
 			return to
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -26,9 +27,6 @@ const laneGateSource = scopedGateSource + ", lane gate"
 
 // readinessCap bounds the build or vet output quoted in a hold reason.
 const readinessCap = 200
-
-// maxOpenLow is how many LOW findings a lane may land with.
-const maxOpenLow = 4
 
 // ReviewVerdict is the newest review ledger opened in a lane: its stop state and the findings still open.
 type ReviewVerdict struct {
@@ -43,19 +41,28 @@ type ReviewVerdict struct {
 // LaneReviewReader reads the lane's newest review ledger; internal/agent/ask sets it (it imports this package).
 var LaneReviewReader func(tree string) (ReviewVerdict, error)
 
-// Problem is why the ledger does not clear the lane ("" = clean stop, nothing open above LOW, at most 4 LOW).
+// Problem is why the ledger does not clear the lane ("" = clean stop, nothing open at the default fix bar).
 func (v ReviewVerdict) Problem() string {
-	switch high := v.Open["CRITICAL"] + v.Open["HIGH"] + v.Open["MEDIUM"]; {
+	switch {
 	case !v.Found:
 		return "not reviewed: no review ledger for this lane"
 	case v.Stop != "clean":
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
-	case high > 0:
-		return fmt.Sprintf("review %s has %d open CRITICAL/HIGH/MEDIUM findings", v.ID, high)
-	case v.Open["LOW"] > maxOpenLow:
-		return fmt.Sprintf("review %s has %d open LOW findings (at most %d)", v.ID, v.Open["LOW"], maxOpenLow)
+	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
+		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
 	}
 	return ""
+}
+
+// owedLine lists the open counts the bar requires fixed, most severe first.
+func owedLine(bar severity.Bar, counts map[severity.Level]int) string {
+	var parts []string
+	for _, l := range severity.Levels() {
+		if counts[l] > 0 && bar.Serious(l) {
+			parts = append(parts, fmt.Sprintf("%s %d", l, counts[l]))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // covers reports that the ledger was opened in this lane's repository and reviewed the very change the lane has now.

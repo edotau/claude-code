@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // fileFinding is one finding with what identifies it across versions of a file: kind, function name and value.
@@ -50,17 +51,25 @@ func (rep simplifyReport) findings(dir string) []fileFinding {
 	for _, f := range rep.Files {
 		rel := strings.TrimPrefix(f.File, dir+"/")
 		for _, c := range f.Complexity {
-			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, c.Severity, c.Rule, c.Message)
+			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, tagOf(c.Severity), c.Rule, c.Message)
 			out = append(out, newFinding(rel, c.Rule, "", c.Message, line))
 		}
 		for _, s := range f.Quality.Smells {
-			if s.Severity == "medium" || s.Severity == "high" || s.Severity == "critical" {
-				line := fmt.Sprintf("%s %s [%s] %s: %s", f.File, s.Location, s.Severity, s.Type, s.Message)
+			if level, _ := severity.Parse(s.Severity); level >= severity.Medium && s.Severity == strings.ToLower(level.String()) {
+				line := fmt.Sprintf("%s %s [%s] %s: %s", f.File, s.Location, level, s.Type, s.Message)
 				out = append(out, newFinding(rel, s.Type, s.Location, s.Message, line))
 			}
 		}
 	}
 	return out
+}
+
+// tagOf is the upper-case level name of a detector tag, or the tag itself when it is not a level.
+func tagOf(tag string) string {
+	if level, ok := severity.Parse(tag); ok {
+		return level.String()
+	}
+	return tag
 }
 
 // introduced drops findings the base already had (same file, kind, function, value); note says why a base read failed.
