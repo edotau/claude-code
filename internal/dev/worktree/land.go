@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -719,7 +720,21 @@ func printLanded(ctx context.Context, repo *Repo, req LandRequest, landed *LandR
 	if stat, err := runGit(ctx, repo.Main, nil, "diff", "--stat", landed.BeforeOID, landed.AfterOID, "--"); err == nil {
 		fmt.Fprint(req.Out, string(stat))
 	}
-	fmt.Fprintln(req.Out, "plan ticks: none at landing; they tick when you commit with Task: trailers or run `plan task --done`")
+	tickLanded(ctx, repo.Main, req, landed)
+}
+
+// tickLanded ticks the tasks the landed range's Task trailers name, matched by plan slug; a failure is a note (R40).
+func tickLanded(ctx context.Context, main string, req LandRequest, landed *LandResult) {
+	if landed.BeforeOID == "" || landed.BeforeOID == landed.AfterOID {
+		return
+	}
+	var buf bytes.Buffer
+	rng := landed.BeforeOID + ".." + landed.AfterOID
+	if err := plans.TickRange(ctx, main, "", rng, "", plans.MirrorDests(), false, &buf); err != nil {
+		fmt.Fprintf(req.Out, "plan ticks: not ticked at landing (%v); run `claude-code plan tick --range %s`\n", err, rng)
+		return
+	}
+	fmt.Fprint(req.Out, buf.String())
 }
 
 // withHolders joins paths, each followed by its holder's note ("inherited from X" for a gone one).
