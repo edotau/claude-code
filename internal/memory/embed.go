@@ -39,8 +39,8 @@ const (
 	embedBackoff   = time.Minute   // after a failed query, keyword-only for this long
 )
 
-// embedRecallWait is the hard budget for the per-prompt embedding, credential included; tests shorten it.
-var embedRecallWait = 500 * time.Millisecond
+// embedRecallWait is the per-prompt embedding budget; past it recall is lexical only (D12). Tests shorten it.
+var embedRecallWait = 150 * time.Millisecond
 
 var safeProfile = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
