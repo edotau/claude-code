@@ -203,5 +203,8 @@
   "remoteControlAtStartup": true,
   "askUserQuestionTimeout": "5m",
   "autoConnectIde": false,
-  "idleCompaction": false
+  "idleCompaction": false,
+  "worktree": {
+    "baseRef": "head"
+  }
 }
