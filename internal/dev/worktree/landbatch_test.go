@@ -493,3 +493,33 @@ func TestDrainQueueReviewsStagedBatchOnce(t *testing.T) {
 	}
 	requireFileContent(t, filepath.Join(repo.Main, "review-fix.txt"), "fix\n")
 }
+
+// Two lanes edit one line: the first lands in the batch, the second alone afterwards through the resolver.
+func TestDrainQueueConflictedLaneLandsThroughResolver(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.txt")
+	a, b := laneDir(t, repo, "a"), laneDir(t, repo, "b")
+	landFixtureWrite(t, a, "f.txt", "A\n", "feat: a edits f")
+	landFixtureWrite(t, b, "f.txt", "B\n", "feat: b edits f")
+	orig := runResolveAgent
+	t.Cleanup(func() { runResolveAgent = orig })
+	resolved := 0
+	runResolveAgent = func(_ context.Context, _, _, dir string, _ time.Duration) (askEnvelope, error) {
+		resolved++
+		return askEnvelope{}, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("AB\n"), 0o600)
+	}
+	res, _, err := DrainQueue(t.Context(), repo, req)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("results %+v err %v", res, err)
+	}
+	byLane := map[string]DrainResult{}
+	for _, r := range res {
+		byLane[r.Lane] = r
+	}
+	if ra, rb := byLane["a"], byLane["b"]; !ra.Landed || !ra.Batch || !rb.Landed || rb.Batch || rb.Err != nil {
+		t.Fatalf("results %+v, want a landed in the batch and b landed alone", res)
+	}
+	if left := Queued(repo.Main); resolved != 1 || len(left) != 0 {
+		t.Fatalf("resolver ran %d times, queue = %+v; want 1 and empty", resolved, left)
+	}
+	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
+}
