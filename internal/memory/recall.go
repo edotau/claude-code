@@ -44,7 +44,7 @@ func recallPicksSeen(ctx context.Context, seen map[string]bool, query string, se
 		tr = &trace
 		recallCacheInfo(tr)
 	}
-	if skipRecallQuery(q, tokens) {
+	if skipRecallQuery(q, tokens, semantic) {
 		trace.embeddings = "skipped: empty, command, update child or fewer than four distinct terms"
 		return nil, trace
 	}
@@ -99,9 +99,12 @@ func lexicalSufficient(seen map[string]bool, terms []string, ranked []SearchHit,
 	return true
 }
 
-func skipRecallQuery(query string, tokens []string) bool {
-	return query == "" || strings.HasPrefix(query, "/") || IsUpdateChild() || distinctCount(tokens, 3) < recallMinTerms
+func skipRecallQuery(query string, tokens []string, semantic bool) bool {
+	return query == "" || (semantic && promptSkipped(query)) || distinctCount(tokens, 3) < recallMinTerms
 }
+
+// promptSkipped is a slash command or a memory-update child: prompt recall stays silent for both.
+func promptSkipped(query string) bool { return strings.HasPrefix(query, "/") || IsUpdateChild() }
 
 type semanticReady struct {
 	sem *semanticQuery
@@ -266,7 +269,7 @@ func recallContextFor(picks []recallPick, expand, warm bool, terms []string) (st
 func recallBudget(warm bool) (bodies, pointers, capChars int, floor float64) {
 	t := recallTune
 	if warm {
-		return 1, 2, recallWarmCapChars, 0.6
+		return 1, 2, t.warmCapChars, 0.6
 	}
 	return recallBodies, recallPointers, t.capChars, t.floor
 }
@@ -274,6 +277,9 @@ func recallBudget(warm bool) (bodies, pointers, capChars int, floor float64) {
 // PromptRecall is the keyword-only UserPromptSubmit recall block (embedding cost ~250ms and precision), "" on no match.
 func PromptRecall(ctx context.Context, sessionID, prompt string) string {
 	defer FlushRecallTiming()
+	if promptSkipped(strings.TrimSpace(prompt)) {
+		return ""
+	}
 	picks, trace := recallPicks(ctx, sessionID, prompt, false, false)
 	expand := !trace.seen[expandKey]
 	context, hits := recallContextFor(picks, expand, trace.seen["turn:3"], trace.terms)
@@ -485,10 +491,11 @@ type recallParams struct {
 	pointerRunes int
 	sentence     bool // pointers end at their first full sentence instead of a rune cap
 	capChars     int
+	warmCapChars int
 	floor        float64
 }
 
-var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, floor: recallScoreFloor}
+var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, warmCapChars: recallWarmCapChars, floor: recallScoreFloor}
 
 // Recall caps: under 4 distinct terms BM25 ranks noise; the total bounds the per-turn context cost.
 const (

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,7 +28,7 @@ func (p EvalParams) tune() recallParams {
 	}
 	t.sentence = p.Sentence
 	if p.BlockCap > 0 {
-		t.capChars = p.BlockCap
+		t.capChars, t.warmCapChars = p.BlockCap, p.BlockCap*recallWarmCapChars/recallTotalCapChars
 	}
 	if p.Floor > 0 {
 		t.floor = p.Floor
@@ -50,6 +51,9 @@ func RecallEval(ctx context.Context, prompt string, p EvalParams) (text string, 
 	}
 	evalMode, evalFreshQuery = true, p.FreshQuery
 	defer func() { embedRecallWait, evalMode, evalFreshQuery = savedWait, false, false }()
+	if promptSkipped(strings.TrimSpace(prompt)) {
+		return "", nil
+	}
 	seen := p.Seen
 	if seen == nil {
 		seen = map[string]bool{}
@@ -83,7 +87,10 @@ func EmbedQueryEval(ctx context.Context, query string, wait time.Duration) (time
 	evalMu.Lock()
 	defer evalMu.Unlock()
 	saved := embedRecallWait
-	embedRecallWait, evalMode, evalFreshQuery = wait, true, true
+	if wait > 0 {
+		embedRecallWait = wait
+	}
+	evalMode, evalFreshQuery = true, true
 	defer func() { embedRecallWait, evalMode, evalFreshQuery = saved, false, false }()
 	start := time.Now()
 	_, err := embedQuery(ctx, query)
