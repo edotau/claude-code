@@ -277,14 +277,14 @@ func TestResolveModelGeminiNoProfile(t *testing.T) {
 			t.Errorf("%s: got %s, %v; want %s", c.name, r.Profile, err, c.profile)
 		}
 	}
-	q := ModelQuery{Agent: "gemini", Model: "databricks-claude-sonnet-5-5", Profile: "antigravity", Session: "dev"}
-	if _, err := resolveQ(reg, q, time.Now()); !errors.Is(err, ErrModelRoute) {
-		t.Errorf("explicit --profile antigravity must win and refuse a databricks- model: %v", err)
+	q := ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-argon", Profile: "antigravity", Session: "dev"}
+	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-argon" {
+		t.Errorf("explicit --profile antigravity must win and spell the id bare: %+v, %v", r, err)
 	}
 	reg.Default = "antigravity"
-	q = ModelQuery{Agent: "gemini", Model: "databricks-claude-sonnet-5-5", PinProfile: "antigravity"}
-	if _, err := resolveQ(reg, q, time.Now()); !errors.Is(err, ErrModelRoute) {
-		t.Errorf("no Databricks row anywhere must refuse, got %v", err)
+	q = ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-argon", PinProfile: "antigravity"}
+	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-argon" {
+		t.Errorf("no Databricks row anywhere must run on the own sign-in, bare: %+v, %v", r, err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -392,10 +393,14 @@ func (t *RouteTable) gateBase(
 	} else {
 		group = t.gateAgent(ctx, alias, agent, st, o, now, configured, res)
 		group = append(group, t.gateRecordFallback(ctx, pg, alias, agent, spec, group, st, o, now, configured, res)...)
-		// native agy login: the GEMINI_MODEL pin beats the table cell
+		// native agy login: the GEMINI_MODEL pin beats the table cell, spelled bare (model ids are provider-neutral)
 		if agent == "gemini" && spec.Model != "" {
+			pin := spec.Model
+			if canonical, _, ok := models.Resolve(pin); ok && strings.HasPrefix(pin, models.DatabricksPrefix) {
+				pin = canonical
+			}
 			for i := range group {
-				group[i].Model = spec.Model
+				group[i].Model = pin
 			}
 		}
 	}
