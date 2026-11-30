@@ -348,7 +348,10 @@ func printLeafLines(leaves []partitionLeaf) {
 		if l.Dispatch != "" {
 			line += " " + l.Dispatch
 		}
-		line += " report " + l.Report
+		line += " report"
+		if l.Report != "" {
+			line += " " + l.Report
+		}
 		if l.Status != "ok" && l.Blocked != "" {
 			line += " blocked: " + l.Blocked
 		}
