@@ -185,10 +185,10 @@ func hookAgent(prompt string) string {
 	return e.Pick
 }
 
-// jevSourced reports whether a TaskTier signal came from Jev or a helper (source:tier), not from keyword rules.
+// jevSourced reports whether a TaskTier signal came from Jev (jev:tier), not from keyword rules.
 func jevSourced(signal string) bool {
 	src, _, _ := strings.Cut(signal, ":")
-	return src == "jev" || src == "jev-qwen" || src == "haiku"
+	return src == "jev"
 }
 
 // runJevFill asks Jev with the normal budget and stores the answer; it always clears the marker.

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -134,6 +135,12 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	if err != nil {
 		return helptext.Fail("vault set overlay: %v", err)
 	}
+	var stored []string
+	if key == "providers" {
+		if raw, stored, err = vaultdoc.OverlayFromList(raw); err != nil {
+			return helptext.Fail("vault set overlay: providers: %v", err)
+		}
+	}
 	if err := overlayTable[i].validate(raw); err != nil {
 		why := "invalid document"
 		if key == vault.AgentRecordsKey { // validateAgentRecords errors never echo a value
@@ -143,6 +150,7 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	}
 	if dryRun {
 		fmt.Fprintf(os.Stdout, "dry run: overlay %s would be set to %d bytes; nothing written\n", key, len(raw))
+		printListConverted(os.Stdout, stored)
 		return 0
 	}
 	old, err := vaultdoc.SetOverlay(key, string(raw))
@@ -151,7 +159,15 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	}
 	audit.Log(audit.OverlaySet, key, fmt.Sprintf("%d -> %d bytes", old, len(raw)))
 	fmt.Fprintf(os.Stderr, "overlay %s set: %d -> %d bytes\n", key, old, len(raw))
+	printListConverted(os.Stderr, stored)
 	return 0
+}
+
+// printListConverted names the rows stored from a `vault ls providers` document; stored is nil for an overlay document.
+func printListConverted(w io.Writer, stored []string) {
+	if stored != nil {
+		fmt.Fprintf(w, "converted the vault ls providers list; rows stored: %s\n", cmp.Or(strings.Join(stored, ", "), "none"))
+	}
 }
 
 func readOverlayDoc(path string) ([]byte, error) {
