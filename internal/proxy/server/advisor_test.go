@@ -6,14 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -295,43 +295,53 @@ func TestReadAdviceOversizedKeepsUsage(t *testing.T) {
 	}
 }
 
-// useSettings points the config dir at a temp settings.json holding body ("" writes none).
-func useSettings(t *testing.T, body string) string {
+// advisorRouter is a router with a sealed subscription token, an API key and the fixed clock *now.
+func advisorRouter(t *testing.T, token string, now *time.Time) *Router {
 	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	if body != "" {
-		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	vaulttest.Use(t) // a hold persists to quota.json: keep it out of the shared home
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
+	r := newRouter("s")
+	r.log = io.Discard
+	r.oauth = func() string { return token }
+	r.now = func() time.Time { return *now }
+	t.Cleanup(r.bg.Wait)
+	return r
+}
+
+func marked(model string) *http.Request {
+	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	if model != "" {
+		in.Header.Set(proxy.AdvisorHeader, model)
 	}
-	return filepath.Join(dir, "settings.json")
+	return in
 }
 
 func TestWithAdvisorTool(t *testing.T) {
 	const withTools = `{"model":"m","tools":[{"name":"Bash","input_schema":{}}],"messages":[{"role":"user","content":"<a & b>"}]}`
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
 	other := providers.Target{Provider: &providers.Provider{Name: "o", Preset: "openai"}, Model: "m"}
-	const set, unset = `{"advisorModel":"claude-fable-5-2"}`, `{}`
+	const set = "claude-fable-5-2"
 	cases := []struct {
-		name, settings, body string
-		tgt                  providers.Target
-		count, want          bool
+		name, mark, body string
+		tgt              providers.Target
+		count, want      bool
 	}{
 		{"injected", set, withTools, dbx, false, true},
+		{"alias mark", "fable", withTools, dbx, false, true},
 		{"no tools", set, `{"model":"m","messages":[]}`, dbx, false, false},
 		{"empty tools", set, `{"tools":[],"messages":[]}`, dbx, false, false},
 		{"count_tokens", set, withTools, dbx, true, false},
 		{"advisor present", set, `{"tools":[{"type":"advisor_20260301","name":"advisor","model":"x"}]}`, dbx, false, false},
-		{"advisor unset", unset, withTools, dbx, false, false},
+		{"session not marked", "", withTools, dbx, false, false},
 		{"not databricks", set, withTools, other, false, false},
 	}
+	now := time.Now()
 	for _, c := range cases {
-		useSettings(t, c.settings)
-		in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
-		got := newRouter("s").withAdvisorTool(in, c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
+		r := advisorRouter(t, "tok", &now)
+		got := r.withAdvisorTool(marked(c.mark), c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
 		adv, sent := translate.AdvisorOf(got.raw), translate.AdvisorOf([]byte(c.body)) != nil // a client-sent advisor stays
-		if (adv != nil) != (c.want || sent) || c.want && (adv.Model != "claude-fable-5-2" || !strings.Contains(string(got.raw), `"Bash"`)) {
+		if (adv != nil) != (c.want || sent) || c.want && (adv.Model != set || !strings.Contains(string(got.raw), `"Bash"`)) {
 			t.Errorf("%s: advisor = %+v, body %s", c.name, adv, got.raw)
 		}
 		if !c.want && string(got.raw) != c.body {
@@ -341,11 +351,10 @@ func TestWithAdvisorTool(t *testing.T) {
 }
 
 func TestWithAdvisorToolKeepsMessages(t *testing.T) {
-	useSettings(t, `{"advisorModel":"fable"}`)
+	now := time.Now()
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
 	body := `{"model":"m","tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"<a & b>"}]}`
-	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
-	got := newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true).raw
+	got := advisorRouter(t, "tok", &now).withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true).raw
 	var out struct {
 		Model    string
 		Tools    []map[string]string
@@ -360,65 +369,126 @@ func TestWithAdvisorToolKeepsMessages(t *testing.T) {
 }
 
 func TestWithAdvisorToolSkipsFencedAway(t *testing.T) {
-	useSettings(t, `{"advisorModel":"fable"}`)
+	now := time.Now()
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
-	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	in := marked("fable")
 	in = in.WithContext(context.WithValue(context.WithValue(in.Context(), scopeKey{}, []string{"dev"}), fenceKey{}, sessionFence{}))
 	body := `{"tools":[{"name":"Bash"}]}`
-	if got := newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
+	if got := advisorRouter(t, "tok", &now).withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
 		t.Errorf("the consultation cannot run, so no tool is added: %s", got.raw)
 	}
 }
 
-func writeSettingsAt(t *testing.T, file, body string, mod time.Duration) {
-	t.Helper()
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+func resp429(retryAfter string) *http.Response {
+	h := http.Header{}
+	if retryAfter != "" {
+		h.Set("Retry-After", retryAfter)
 	}
-	at := time.Now().Add(mod)
-	if err := os.Chtimes(file, at, at); err != nil {
-		t.Fatal(err)
+	return &http.Response{StatusCode: 429, Header: h}
+}
+
+func TestAdvisorHoldRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"seconds", "90", 90 * time.Second},
+		{"http date", now.Add(2 * time.Minute).Format(http.TimeFormat), 2 * time.Minute},
+		{"absent", "", defaultCooldown},
+		{"garbage", "soon", defaultCooldown},
+		{"capped", "86400", maxCooldown},
+	} {
+		r := advisorRouter(t, "tok", &now)
+		r.holdAdvisor(srcSubscription, resp429(c.header))
+		if r.advisorHeld(srcSubscription) != true || r.advisorHold[srcSubscription] != now.Add(c.want) {
+			t.Errorf("%s: held until %v, want %v", c.name, r.advisorHold[srcSubscription], now.Add(c.want))
+		}
+		if r.advisorHeld(srcAPIKey) {
+			t.Errorf("%s: the other source must stay available", c.name)
+		}
 	}
 }
 
-func TestSettingsAdvisorIDFollowsFile(t *testing.T) {
-	file := useSettings(t, `{"advisorModel":"fable"}`)
-	r := newRouter("s")
-	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
-		t.Fatalf("alias: %q", got)
-	}
-	if got := newRouter("s").settingsAdvisorID(); got != "claude-fable-5-2" {
-		t.Errorf("second router: %q", got)
-	}
-	write := func(body string, mod time.Duration) { writeSettingsAt(t, file, body, mod) }
-	write(`{"advisorModel":"nosuchmodel-zz"}`, time.Minute)
-	if got := r.settingsAdvisorID(); got != "" {
-		t.Errorf("unknown alias: %q", got)
-	}
-	write(`{"advisorModel":"fable"}`, 2*time.Minute)
-	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
-		t.Errorf("a changed mtime must reload: %q", got)
-	}
-	write(`{bad`, 3*time.Minute)
-	if got := r.settingsAdvisorID(); got != "" {
-		t.Errorf("unparsable: %q", got)
-	}
-	write(`{"advisorModel":"fable"}`, 3*time.Minute) // same mtime as the failed parse: it was not cached
-	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
-		t.Errorf("a failed parse was cached: %q", got)
+func TestAdvisorHoldLogsOnce(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	var log strings.Builder
+	r.log = &log
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	if n := strings.Count(log.String(), "advisor source=subscription held until"); n != 1 {
+		t.Errorf("logged %d times, want once: %q", n, log.String())
 	}
 }
 
-func TestSettingsAdvisorIDMissingFile(t *testing.T) {
-	useSettings(t, "")
-	if got := newRouter("s").settingsAdvisorID(); got != "" {
-		t.Errorf("no settings file: %q", got)
+// A subscription 429 sends the next consultation straight to the API key; the hold ends with the clock.
+func TestConsultSkipsHeldSubscription(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	var hosts []string
+	var subs int
+	status := http.StatusTooManyRequests
+	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		sub := req.Header.Get("Authorization") != ""
+		st := http.StatusOK
+		if sub {
+			subs++
+			st = status
+		}
+		hosts = append(hosts, req.Header.Get("X-Api-Key"))
+		return &http.Response{StatusCode: st, Status: http.StatusText(st), Header: http.Header{"Retry-After": {"60"}},
+			Body: io.NopCloser(strings.NewReader(`{"stop_reason":"end_turn","content":[{"type":"text","text":"advice"}]}`))}, nil
+	})}
+	ask := func() error {
+		_, _, _, err := r.consult(httptest.NewRequest(http.MethodPost, "/", nil), &translate.Advisor{}, []byte(`{"messages":[]}`), nil, nil)
+		return err
+	}
+	for range 2 {
+		if err := ask(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if subs != 1 || len(hosts) != 3 {
+		t.Fatalf("subscription requests %d of %d, want 1 of 3 (the second call skips the held source)", subs, len(hosts))
+	}
+	now, status = now.Add(61*time.Second), http.StatusOK
+	if err := ask(); err != nil || subs != 2 {
+		t.Errorf("after the hold the subscription is tried again: subs=%d err=%v", subs, err)
+	}
+}
+
+// With both sources held no tool is added, and a consultation that is still asked fails without a request.
+func TestAdvisorBothHeldAddsNothing(t *testing.T) {
+	now := time.Now()
+	r := advisorRouter(t, "tok", &now)
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	body := `{"tools":[{"name":"Bash"}]}`
+	r.holdAdvisor(srcSubscription, resp429("60"))
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
+		t.Fatal("the API key is still available: the tool must be added")
+	}
+	r.holdAdvisor(srcAPIKey, resp429("60"))
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
+		t.Errorf("both held: no tool, got %s", got.raw)
+	}
+	r.client = &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("a held source must send nothing")
+		return nil, io.EOF
+	})}
+	if _, _, _, err := r.consult(httptest.NewRequest(http.MethodPost, "/", nil), &translate.Advisor{}, []byte(`{"messages":[]}`), nil, nil); err == nil {
+		t.Error("both held: the consultation must fail")
+	}
+	now = now.Add(2 * time.Minute)
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
+		t.Error("after expiry the tool is added again")
 	}
 }
 
 // try on a Databricks Anthropic row: the upstream gets the advisor as a client tool, and the bridge answers its call.
 func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
-	useSettings(t, `{"advisorModel":"fable"}`)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
 	t.Setenv("DBX_KEY", "k")
 	var mu sync.Mutex
 	var upstream []string
@@ -448,7 +518,7 @@ func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
 	body := decodeProxyBody([]byte(`{"model":"databricks-claude-opus-5-5","max_tokens":9,"tools":[{"name":"Bash","input_schema":{}}],` +
 		`"messages":[{"role":"user","content":"hi"}]}`))
 	rec := httptest.NewRecorder()
-	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	in := marked("fable")
 	done, err := r.try(&statusWriter{ResponseWriter: rec}, in, body, providers.Target{Provider: p, Model: "databricks-claude-opus-5-5"},
 		"claude-opus-5-5", false, true)
 	if !done || err != nil || len(upstream) == 0 {

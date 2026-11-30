@@ -416,7 +416,7 @@ const maxHeadersBytes = 4 << 10
 
 // launcherHeaders are the proxy's own request headers; they never go upstream.
 var launcherHeaders = []string{
-	proxy.AgentHeader, proxy.IdentityHeader, "X-Claude-Code-Session-Id", proxy.ClientHeader,
+	proxy.AgentHeader, proxy.IdentityHeader, proxy.AdvisorHeader, "X-Claude-Code-Session-Id", proxy.ClientHeader,
 }
 
 // protectedHeaders can never be set from HARNESS_HEADERS: credentials, attribution, and framing.

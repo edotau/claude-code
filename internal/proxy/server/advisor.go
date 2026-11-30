@@ -10,16 +10,16 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/edotau/claude-code/internal/platform/settings"
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/router"
 	"github.com/edotau/claude-code/internal/routing/served"
 )
 
@@ -39,50 +39,59 @@ const (
 		"and what to check before it finishes. Do not call tools."
 )
 
-// settingsAdvisorID is user settings.json's advisorModel as a canonical id, cached by mtime and size; "" if unset.
-func (r *Router) settingsAdvisorID() string {
-	file := settings.SettingsFile()
-	fi, err := os.Stat(file)
-	r.advisorMu.Lock()
-	defer r.advisorMu.Unlock()
-	if err != nil {
-		r.advisorStamp, r.advisorSize, r.advisorID = time.Time{}, 0, ""
-		return ""
-	}
-	if fi.ModTime().Equal(r.advisorStamp) && fi.Size() == r.advisorSize {
-		return r.advisorID
-	}
-	raw, err := os.ReadFile(file)
-	var s struct {
-		AdvisorModel string `json:"advisorModel"`
-	}
-	if err != nil || json.Unmarshal(raw, &s) != nil {
-		return "" // a failed read or parse is not cached: the next request retries
-	}
-	r.advisorID = ""
-	if s.AdvisorModel != "" {
-		r.advisorID, _, _ = models.Resolve(s.AdvisorModel)
-	}
-	r.advisorStamp, r.advisorSize = fi.ModTime(), fi.Size()
-	return r.advisorID
-}
-
-// withAdvisorTool adds the advisor tool to a Databricks request with tools and none, if settings name one.
+// withAdvisorTool adds the advisor tool to a Databricks session marked proxy.AdvisorHeader while a source is available.
 func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
 	if count || !anthropic || t.Provider.Preset != providers.PresetDatabricks {
 		return body
 	}
-	id := r.settingsAdvisorID()
+	id, _, _ := models.Resolve(in.Header.Get(proxy.AdvisorHeader))
 	tools := bytes.TrimSpace(body.top["tools"])
 	var names []struct{ Name string }
 	if id == "" || json.Unmarshal(tools, &names) != nil || len(names) == 0 || slices.ContainsFunc(names,
 		func(n struct{ Name string }) bool { return n.Name == translate.AdvisorName }) {
 		return body
 	}
-	if _, _, _, err := r.advisorTarget(in, &translate.Advisor{Model: id}); err != nil {
+	p, _, _, err := r.advisorTarget(in, &translate.Advisor{Model: id})
+	if err != nil || !r.advisorAvailable(p) {
 		return body
 	}
 	return addAdvisorTool(body, tools, id)
+}
+
+const (
+	srcSubscription = router.AdvisorSubscription
+	srcAPIKey       = router.AdvisorAPIKey
+)
+
+// advisorHeld reports whether src is inside a 429 hold.
+func (r *Router) advisorHeld(src string) bool {
+	r.advisorMu.Lock()
+	defer r.advisorMu.Unlock()
+	return r.now().Before(r.advisorHold[src])
+}
+
+// holdAdvisor holds src for resp's Retry-After (retryAfter: defaultCooldown, capped at maxCooldown) and logs once.
+func (r *Router) holdAdvisor(src string, resp *http.Response) {
+	now := r.now()
+	until := now.Add(retryAfter(resp.Header, now))
+	r.advisorMu.Lock()
+	was := now.Before(r.advisorHold[src])
+	if r.advisorHold == nil {
+		r.advisorHold = map[string]time.Time{}
+	}
+	r.advisorHold[src] = until
+	r.advisorMu.Unlock()
+	if was {
+		return
+	}
+	fmt.Fprintf(r.log, "proxy: advisor source=%s held until %s (429)\n", src, until.Format(time.RFC3339))
+	goStateWrite(r, func() { _, _ = router.MarkCooling(router.AdvisorAccount(src), until, now) }) // the launcher reads it
+}
+
+// advisorAvailable is true when a configured source is not held; it reads cached lookups and never mints a token.
+func (r *Router) advisorAvailable(p *providers.Provider) bool {
+	return router.AdvisorAvailable(r.oauthToken() != "", r.credentialPresent(p),
+		r.advisorHeld(srcSubscription), r.advisorHeld(srcAPIKey))
 }
 
 // addAdvisorTool appends the advisor server tool to tools and re-encodes the top level, as flattenAdvisorHistory does.
@@ -189,7 +198,7 @@ func (r *Router) consult(in *http.Request, adv *translate.Advisor, round []byte,
 	defer cancel()
 	in = in.WithContext(ctx)
 	url := served.EndpointURL(route, providers.ProtocolAnthropic, model, false)
-	if tok := r.oauthToken(); tok != "" { // the subscription is unmetered: no spend cap, no ledger cost
+	if tok := r.oauthToken(); tok != "" && !r.advisorHeld(srcSubscription) { // the subscription is unmetered: no spend cap, no ledger cost
 		b, billed, retry, err := r.sendSubscription(in, url, body, tok)
 		if !retry {
 			if err != nil {
@@ -206,6 +215,9 @@ func (r *Router) consult(in *http.Request, adv *translate.Advisor, round []byte,
 // consultAPIKey is the API-key attempt: spend cap first, then a ledger row for the usage.
 func (r *Router) consultAPIKey(in *http.Request, p *providers.Provider, url string, body []byte,
 	model string) (advice, stop string, billed bool, err error) {
+	if r.advisorHeld(srcAPIKey) {
+		return "", "", false, errors.New("advisor api key is held after a 429")
+	}
 	if reg, rerr := r.registry(); rerr == nil && metered(p) {
 		if msg, hit := r.spendCapHit(in, reg.Routing.SpendCap); hit {
 			return "", "", false, errors.New(msg)
@@ -249,6 +261,9 @@ func (r *Router) sendSubscription(in *http.Request, url string, body []byte, tok
 	}
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden:
+		if resp.StatusCode == http.StatusTooManyRequests {
+			r.holdAdvisor(srcSubscription, resp)
+		}
 		_ = resp.Body.Close() // no drain: a stalled error body must not hold up the api-key fallback
 		fmt.Fprintf(r.log, "proxy: advisor subscription answered %s; falling back to the api key\n", resp.Status)
 		return nil, false, true, nil
@@ -268,6 +283,9 @@ func (r *Router) sendAdvice(in *http.Request, p *providers.Provider, url string,
 		return nil, false, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		r.holdAdvisor(srcAPIKey, resp)
+	}
 	return readAdvice(resp, p.Name)
 }
 

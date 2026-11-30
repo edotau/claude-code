@@ -481,6 +481,9 @@ func WriteState(st State) (func(), error) {
 // AgentHeader is the optional launcher-set header (claude, agent, copilot, desktop) attributing a ledger entry.
 const AgentHeader = "X-Claude-Code-Agent"
 
+// AdvisorHeader marks a session launched with an advisor (`--model fable`, a source available); its value is the model.
+const AdvisorHeader = "X-Claude-Code-Advisor"
+
 // IdentityHeader carries a launch's Databricks identity (providers.WithIdentity) to the proxy's credential mint.
 const IdentityHeader = "X-Claude-Code-Identity"
 

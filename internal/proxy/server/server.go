@@ -88,10 +88,8 @@ type Router struct {
 	gateway   map[string]time.Time // gateway-only marks, keyed scope:MenuID; the value is when it was learned here
 	gatewayAt map[string]time.Time
 
-	advisorMu    sync.Mutex
-	advisorStamp time.Time // settings.json mtime advisorID was read at
-	advisorSize  int64     // and its size, for file systems with coarse mtimes
-	advisorID    string    // the canonical id of settings.json's advisorModel; "" = none
+	advisorMu   sync.Mutex
+	advisorHold map[string]time.Time // advisor source → held until (after a 429), guarded by advisorMu
 }
 
 // quotaDeadFor is how long a hard-quota model is skipped before the router tries it again.

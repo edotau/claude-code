@@ -66,6 +66,7 @@ func runClaude(plan agent.Plan, opts agent.LaunchOptions, err error) int {
 		if _, derr := settings.DropKeyFile(settings.SettingsFile(), "model"); derr != nil && !os.IsNotExist(derr) {
 			fmt.Fprintf(os.Stderr, "claude: settings.json model not removed: %v\n", derr)
 		}
+		dropUnavailableAdvisor()
 	}
 	return agent.RunPlan("claude", plan, opts, err)
 }
