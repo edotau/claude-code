@@ -313,7 +313,7 @@ type divergence struct {
 }
 
 // divergedLine returns the line the last background scan left for this session, and starts the next scan when due.
-func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, error) {
+func divergedLine(ctx context.Context, in *core.Input, run *hookRun) (string, error) {
 	file := divergedLineFile(in.SessionID)
 	// Rename first so a result published meanwhile lands in a fresh file instead of being deleted unread.
 	taken := fmt.Sprintf("%s.%d.%d", file, os.Getpid(), time.Now().UnixNano())
@@ -326,7 +326,11 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
 		// A line published for another checkout is dropped unseen; the pair is marked seen only on delivery.
 		if key, text, ok := strings.Cut(rest, "\n"); ok {
-			if line = strings.TrimSpace(text); line != "" && !firstSighting(in.SessionID, key) {
+			line = strings.TrimSpace(text)
+			if line != "" && !divergenceCurrent(ctx, run.dir, key) {
+				line = "" // HEAD or upstream moved since publication: stale, dropped unseen
+			}
+			if line != "" && !firstSighting(in.SessionID, key) {
 				line = "" // an overlapping worker republished a pair already delivered
 			}
 		}
@@ -335,6 +339,12 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 		return line, errors.New("divergence scan did not start")
 	}
 	return line, nil
+}
+
+// divergenceCurrent reports whether dir still diverges with exactly the (HEAD, upstream) pair recorded in key.
+func divergenceCurrent(ctx context.Context, dir, key string) bool {
+	d, err := divergedAt(ctx, dir)
+	return err == nil && d != nil && key == "diverged\t"+d.head+"\t"+d.up
 }
 
 // divergedLineFile is where the worker leaves the session's line (empty when none).
