@@ -578,7 +578,7 @@ func ClearStoppedClaim(in *core.Input, dirs []string, id string) error {
 }
 
 func tickFastForward(in *core.Input, cmd string) core.Result {
-	if !strings.Contains(cmd, "merge") && !strings.Contains(cmd, "pull") && !worktreeLand().MatchString(cmd) {
+	if !strings.Contains(cmd, "merge") && !strings.Contains(cmd, "pull") && !hasWorktreeLand(cmd) {
 		return core.Result{}
 	}
 	ctx, cancel := core.HookContext("docs-plan")
@@ -624,9 +624,25 @@ var worktreeLand = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+land\b`)
 })
 
+// hasWorktreeLand verifies with shell tokenization that cmd runs `worktree land`, not a quoted or echoed string.
+func hasWorktreeLand(cmd string) bool {
+	if !worktreeLand().MatchString(cmd) {
+		return false
+	}
+	found := false
+	shell.EachSegmentDir(cmd, "", func(_ string, toks []string, _ string, _ bool) {
+		for i := 0; i+2 < len(toks); i++ {
+			if b := filepath.Base(toks[i]); (b == "claude-code" || b == ".hookd") && toks[i+1] == "worktree" && toks[i+2] == "land" {
+				found = true
+			}
+		}
+	})
+	return found
+}
+
 // landedRange is the HEAD move a fresh merge, pull or worktree land left in the reflog, whatever a later command did.
 func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir string, capped bool) {
-	land := worktreeLand().MatchString(cmd)
+	land := hasWorktreeLand(cmd)
 	if !land && (!landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd)) {
 		return "", "", "", false
 	}
@@ -659,33 +675,50 @@ func reflogLanding(ctx context.Context, d string, many bool, claimed func(sha st
 		return "", "", false
 	}
 	rows := strings.Split(strings.TrimSpace(raw), "\n")
-	if len(rows) < 2 || !freshLanding(rows[0], false) {
+	if len(rows) < 2 || !freshLanding(rows[0], many) {
 		return "", "", false
 	}
 	last := 0
 	if many {
-		last = lastLandRow(rows, claimed)
+		last, capped = lastLandRow(rows, claimed)
 	}
 	after, _, _ = strings.Cut(rows[0], "\x00")
 	before, _, _ = strings.Cut(rows[last+1], "\x00")
-	return before, after, many && len(rows) > landingRowCap
+	return before, after, capped
 }
 
-// lastLandRow is the oldest row of the land starting at rows[0], skipping commit rows; a claimed sha ends it.
-func lastLandRow(rows []string, claimed func(sha string) bool) int {
-	last := 0
+// landGap is the longest pause between two rows of one land; an older row belongs to another command.
+const landGap = 5 * time.Minute
+
+var reflogTime = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`HEAD@\{(\d+)\}$`) })
+
+// rowTime is a reflog row's unix time (zero when unreadable).
+func rowTime(row string) time.Time {
+	if m := reflogTime().FindStringSubmatch(row); m != nil {
+		if sec, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			return time.Unix(sec, 0)
+		}
+	}
+	return time.Time{}
+}
+
+// lastLandRow is the oldest row of rows[0]'s land (commit rows skipped); a claimed sha or landGap ends it.
+func lastLandRow(rows []string, claimed func(sha string) bool) (last int, capped bool) {
+	prev := rowTime(rows[0])
 	for k := 1; k < len(rows)-1; k++ {
 		sha, rest, _ := strings.Cut(rows[k], "\x00")
+		at := rowTime(rows[k])
 		switch {
-		case claimed != nil && claimed(sha):
-			return last
+		case claimed != nil && claimed(sha), prev.Sub(at) > landGap:
+			return last, false
 		case freshLanding(rows[k], true):
 			last = k
 		case !strings.HasPrefix(rest, "commit"):
-			return last
+			return last, false
 		}
+		prev = at
 	}
-	return last
+	return last, len(rows) > landingRowCap && last == len(rows)-2
 }
 
 // freshLanding reports a landing row within recentWindow; landOnly takes only `worktree land:` rows.
