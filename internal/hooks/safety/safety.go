@@ -190,7 +190,7 @@ func interpreterWritesAny(cmd string) bool {
 	return false
 }
 
-// firstVerdict runs the checks ahead of the suite gate, in order: read-only review, protected edit, suppression.
+// firstVerdict runs the checks ahead of the suite gate: read-only review, protected edit, suppression, restriction.
 func firstVerdict(in *core.Input) core.Result {
 	if r := reviewVerdict(in); r.Decision != core.Allow {
 		return r
@@ -200,7 +200,10 @@ func firstVerdict(in *core.Input) core.Result {
 			return r
 		}
 	}
-	return suppressVerdict(in)
+	if r := suppressVerdict(in); r.Decision != core.Allow {
+		return r
+	}
+	return restrictionVerdict(in)
 }
 
 // Scan denies a settings.json deny match, an AI-attribution footer and an agent's suite run; gates instruction files.
