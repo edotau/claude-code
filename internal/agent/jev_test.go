@@ -14,7 +14,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/routing/jev"
 	"github.com/edotau/claude-code/internal/routing/models"
-	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // hangJev serves /v1/systemone only once the client leaves, so a shadow call stays mid-flight until cancel.
@@ -151,7 +150,6 @@ func TestTaskTierUsesConfidentJev(t *testing.T) {
 		{hi, "", "update the config loader", models.Opus, "jev:deep"},
 		{hi, "", "Tier: fast\nupdate the config loader", models.Haiku, "Tier: fast"},
 		{lo, "", "update the config loader", models.Sonnet, "standard"},
-		{lo, `{"choices":[{"message":{"content":"{\"reason\":\"Scoped\",\"tier\":\"deep\"}"}}]}`, "update the config loader", models.Opus, "jev-qwen:deep"},
 		{lo, `{"choices":[{"message":{"content":"{\"reason\":\"Trivial\",\"tier\":\"fast\"}"}}]}`, "design the multi-file architecture for auth", models.Opus, "deep:auth"},
 	} {
 		body, qwenBody = tc.jev, tc.qwen
@@ -165,18 +163,12 @@ func TestTaskTierUsesConfidentJev(t *testing.T) {
 	}
 }
 
-func TestJevShadowFinalHelperSafety(t *testing.T) {
-	if got := (JevShadow{Pick: "standard", Confidence: 0.60, Helper: "deep", Keyword: "standard"}).final(); got != "deep" {
-		t.Fatalf("helper deep = %q, want deep", got)
-	}
+func TestJevShadowFinal(t *testing.T) {
 	if got := (JevShadow{Pick: "standard", Confidence: 0.97, Keyword: "deep"}).final(); got != "standard" {
 		t.Errorf("a confident Open-Jev pick should overrule a keyword deep, got %q", got)
 	}
 	if got := (JevShadow{Pick: "deep", Confidence: 0.97, Keyword: "standard"}).final(); got != "deep" {
 		t.Errorf("a confident Open-Jev could not raise standard to deep: %q", got)
-	}
-	if got := (JevShadow{Pick: "standard", Confidence: 0.60, Helper: "fast", Keyword: "deep"}).final(); got != "deep" {
-		t.Fatalf("helper fast on deep keyword = %q, want deep", got)
 	}
 	if got := (JevShadow{Pick: "standard", Confidence: 0.80, Keyword: "deep"}).final(); got != "standard" {
 		t.Errorf("a tier pick at 0.80 is past the 0.75 bar and should stand, got %q", got)
@@ -203,33 +195,9 @@ func TestJevAgentPicksConfidentKnownVendor(t *testing.T) {
 	}
 }
 
-func TestPhase11HelperGuard(t *testing.T) {
-	if providers.LastResort(loadRegistryWarn()) == nil {
-		t.Fatal("fixture needs a helper provider to test the guard")
-	}
-	var helperHits atomic.Int32
-	helper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		helperHits.Add(1)
-		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"{\"tier\":\"fast\"}"}}]}`)
-	}))
-	defer helper.Close()
-	t.Setenv("HARNESS_JEV_QWEN_URL", helper.URL)
+func TestJevErrorClasses(t *testing.T) {
 	for _, class := range []string{jev.ClassDown, jev.ClassOff, jev.ClassTimeout, jev.ClassBadResponse, "backoff"} {
-		t.Run(class, func(t *testing.T) {
-			checkPhase11HelperGuard(t, class)
-			if helperHits.Load() != 0 {
-				t.Fatalf("helper called on %s", class)
-			}
-		})
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"standard","probabilities":{"standard":0.7,"fast":0.3}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
-	}))
-	defer srv.Close()
-	t.Setenv("HARNESS_JEV_URL", srv.URL)
-	j, _ := askJevClassify(context.Background(), "positive helper control")
-	if helperHits.Load() != 1 || j.Helper != "fast" {
-		t.Fatalf("healthy low-confidence helper never ran: %+v hits=%d", j, helperHits.Load())
+		t.Run(class, func(t *testing.T) { checkPhase11HelperGuard(t, class) })
 	}
 }
 
@@ -263,8 +231,8 @@ func checkPhase11HelperGuard(t *testing.T, class string) {
 		class = jev.ClassDown
 	}
 	j, _ := askJevClassify(ctx, "helper guard "+class)
-	if j.Warning != class || j.Helper != "" {
-		t.Fatalf("got %+v, want error %s without helper", j, class)
+	if j.Warning != class {
+		t.Fatalf("got %+v, want error %s", j, class)
 	}
 }
 
@@ -316,33 +284,6 @@ func checkPhase11Shared(t *testing.T, brief string) {
 	}
 }
 
-func TestPhase11SlowHelperDoesNotDelayAgent(t *testing.T) {
-	jevMemo.Clear()
-	t.Cleanup(jevMemo.Clear)
-	release := make(chan struct{})
-	helper := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-	defer helper.Close()
-	defer close(release)
-	t.Setenv("HARNESS_JEV_QWEN_URL", helper.URL)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"standard","probabilities":{"standard":0.5,"fast":0.5}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
-	}))
-	defer srv.Close()
-	t.Setenv("HARNESS_JEV_URL", srv.URL)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	start := time.Now()
-	if got := JevAgentCtx(ctx, "slow helper brief"); got != "codex" || time.Since(start) > time.Second {
-		t.Fatalf("agent=%q after %s: blocked on the helper", got, time.Since(start))
-	}
-	tctx, tcancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer tcancel()
-	if j := jevTierAnswer(tctx, "slow helper brief"); j.Warning != jev.ClassTimeout {
-		t.Fatalf("tier should wait on its own deadline for the helper: %+v", j)
-	}
-}
-
 func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	jevMemo.Clear()
 	t.Cleanup(jevMemo.Clear)
@@ -379,15 +320,13 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	}
 }
 
-// askJevClassify runs one unshared classification to completion, helper included.
+// askJevClassify runs one unshared classification to completion.
 func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 	c := newJevClassification(ctx)
 	c.wantAgent()
-	c.wantHelper()
 	c.run(brief)
 	<-c.agentReady
-	<-c.helperReady
-	return c.withHelper(), c.agent
+	return c.shadow, c.agent
 }
 
 // Jev stays 3-tier: a frontier brief is labelled deep.
