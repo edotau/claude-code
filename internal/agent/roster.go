@@ -391,6 +391,17 @@ func IsGateway(base string) bool {
 	return err == nil && u.Host != googleHost
 }
 
+// geminiPrefix is a proxy's deployment prefix: path without Gemini's own API suffix (/v1beta/openai and kin).
+func geminiPrefix(path string) string {
+	path = strings.TrimSuffix(path, "/")
+	for _, s := range []string{"/v1beta/openai", "/v1/openai", "/openai", "/v1beta", "/v1"} {
+		if cut, ok := strings.CutSuffix(path, s); ok {
+			return cut
+		}
+	}
+	return path
+}
+
 // GeminiBaseURL is a key row's GOOGLE_GEMINI_BASE_URL: its env, a gateway gemini route, else a custom base_url origin.
 func GeminiBaseURL(p *providers.Provider) string {
 	if u := p.Env["GOOGLE_GEMINI_BASE_URL"]; u != "" {
@@ -400,7 +411,7 @@ func GeminiBaseURL(p *providers.Provider) string {
 		return u
 	}
 	if b, err := url.Parse(p.BaseURL); p.BaseURL != "" && err == nil && IsGateway(p.BaseURL) {
-		return b.Scheme + "://" + b.Host // never Google's default host for a profile that names another
+		return b.Scheme + "://" + b.Host + geminiPrefix(b.Path) // never Google's default host for one that names another
 	}
 	return ""
 }
