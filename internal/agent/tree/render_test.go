@@ -644,10 +644,10 @@ func TestJobMarkerColourOnOff(t *testing.T) {
 	if got := l.lines(0, "")[0]; strings.Contains(got, "\x1b") {
 		t.Errorf("plain row has escapes: %q", got)
 	}
-	l = layout{}
+	l = layout{active: true}
 	addJobRow(&l, levelJob, append([]string{"✗"}, jobCells(Dispatch{Agent: "pi", Status: statusError}, time.Now())...), Dispatch{Status: statusError}, false)
-	if got := l.lines(0, "\x1b[36m")[0]; !strings.Contains(got, ansi.Red+"✗"+ansi.Reset) {
-		t.Errorf("painted row = %q, want a red marker", got)
+	if got := l.lines(0, "\x1b[36m")[0]; !strings.Contains(got, paletteFor("\x1b[36m").err+"✗"+ansi.Reset) {
+		t.Errorf("painted row = %q, want high-contrast error marker", got)
 	}
 }
 

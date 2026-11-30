@@ -67,7 +67,7 @@ func renderTree(w io.Writer, tree *Tree, now time.Time, width int, paint string)
 			if key := fmt.Sprint(l.active, n.Session.Cwd); key != repo { // Build lists each repo's sessions together
 				repo = key
 				l.sep()
-				l.free(0, cmp.Or(n.Session.Cwd, "(unknown)"))
+				l.heading(cmp.Or(n.Session.Cwd, "(unknown)"))
 			}
 			addSession(&l, n, &c)
 		}

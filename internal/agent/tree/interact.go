@@ -358,7 +358,9 @@ func (d *dashboard) drawPane(s paneSet, head []string, f *paneFeeds) (paneSet, e
 	rows := paneRows(head, w, h)
 	s.ev, s.raw = paneResize(s.ev, rows), paneResize(s.raw, rows)
 	s = paneDrain(s, f)
-	return s, d.flush(paneLines(s.cur(), head, w, h))
+	pw := min(max(w, 0), maxLineWidth)
+	lines := paintPaneLines(paneLines(s.cur(), head, w, h), len(paneHead(head, pw, h)), pw, d.f.paint)
+	return s, d.flush(lines)
 }
 
 // termSize is stdout's columns and rows, 80x24 when it cannot be read.

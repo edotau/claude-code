@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/cli/ui/ansi"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -25,8 +24,8 @@ const (
 	minTreeRows  = 3
 )
 
-// maxLineWidth caps a dashboard line on a wide terminal: CLI and TUI rows stay within 80 columns.
-const maxLineWidth = 80
+// maxLineWidth caps a dashboard line on ultra-wide terminals while letting wide panes show full models and activity.
+const maxLineWidth = 160
 
 // dashState is the dashboard between frames; every transition returns a new state.
 type dashState struct {
@@ -230,12 +229,17 @@ type rowCtx struct {
 func dashLines(s dashState, nodes []Node, now time.Time, paint string) []string {
 	vis := visible(nodes, s.open)
 	width := min(max(s.width, 1), maxLineWidth)
+	pal := paletteFor(paint)
 	var head []string
 	if headerRows(s) != 0 {
 		head = headerLines(*s.header, width)
+		for i, line := range head {
+			head[i] = pal.styleBar(line, width)
+		}
 	}
 	if len(vis) == 0 {
-		return append(head, "agents dashboard: no active sessions or dispatches in scope", s.status, dashFooter)
+		msg := pal.wrap(pal.muted, "agents dashboard: no active sessions or dispatches in scope")
+		return append(head, msg, pal.wrap(pal.warn, s.status), pal.styleFooter(dashFooter, width))
 	}
 	home, _ := os.UserHomeDir()
 	c := rowCtx{now: now, home: home, open: s.open}
@@ -261,8 +265,8 @@ func dashLines(s dashState, nodes []Node, now time.Time, paint string) []string 
 		top = min(end-viewRows(s), starts[s.sel]) // the selection's detail lines show when they fit, its row always
 	}
 	lines = lines[top:min(top+viewRows(s), len(lines))]
-	foot := ansi.Style(paint != "", ansi.Dim, textutil.TruncateCells(dashFooter, width, "…"))
-	return append(append(head, lines...), textutil.TruncateCells(s.status, width, "…"), foot)
+	status := pal.wrap(pal.warn, textutil.TruncateCells(s.status, width, "…"))
+	return append(append(head, lines...), status, pal.styleFooter(dashFooter, width))
 }
 
 // addNode adds n's own row: a ▸/▾ twist, the depth's indent, then the cells `agents tree` prints for its kind.

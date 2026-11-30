@@ -68,8 +68,10 @@ type row struct {
 	cells         []string
 	hot           uint8  // bit c set: fixed cell c is painted when the layout is rendered with a paint
 	tint          string // SGR code for the marker glyph, applied only when the layout is painted
-	sel           bool   // the interactive selection: the whole row prints in reverse video
+	sel           bool   // the interactive selection: painted with the minimal selection highlight
 	head          bool   // column names: sized by the data rows, clipped to them
+	section       bool   // section heading (repo path or active dispatches summary)
+	active        bool   // belongs to the active section; inactive rows stay uncolored so active work stands out
 }
 
 // layout collects rows in print order so column widths can be measured across a whole level before any line is built.
@@ -79,7 +81,7 @@ type layout struct {
 }
 
 func (l *layout) add(level int, cells ...string) {
-	l.rows = append(l.rows, row{level: level, indent: levelIndent[level], cells: cells})
+	l.rows = append(l.rows, row{level: level, indent: levelIndent[level], cells: cells, active: l.active})
 }
 
 // mark makes the cells in bits of the last row hot when it sits in the active section and on is true.
@@ -100,7 +102,12 @@ func (l *layout) sep() {
 func (l *layout) selectLast(sel bool) { l.rows[len(l.rows)-1].sel = sel }
 
 func (l *layout) free(indent int, text string) {
-	l.rows = append(l.rows, row{level: levelFree, indent: indent, cells: []string{text}})
+	l.rows = append(l.rows, row{level: levelFree, indent: indent, cells: []string{text}, active: l.active})
+}
+
+// heading adds a top-level section header row (repo path or active dispatches summary).
+func (l *layout) heading(text string) {
+	l.rows = append(l.rows, row{level: levelFree, indent: 0, cells: []string{text}, section: true, active: l.active})
 }
 
 // lines builds one line per row, clipped to width (0 = whole); it clips the rows' cells in place, so call it once.
@@ -116,24 +123,39 @@ func (l *layout) lines(width int, paint string) []string {
 			}
 		}
 	}
+	pal := paletteFor(paint)
 	out := make([]string, len(rows))
 	for i, r := range rows {
-		ws := widths[r.level]
-		var leafWidths [8]int
-		if r.level == levelSubagent && r.cells[5] == "" && width > 0 &&
-			width-prefixWidth(ws, r.indent) < minText {
-			copy(leafWidths[:], ws)
-			leafWidths[5] = 0
-			ws = leafWidths[:len(ws)]
-		}
+		ws := rowWidths(r, widths[r.level], width)
 		if r.sel {
-			r.hot = 0 // a cell's paint reset would end the reverse video early
-			out[i] = "\x1b[7m" + r.line(ws, width, paint) + "\x1b[27m"
+			out[i] = renderSelected(r, ws, width, pal)
 			continue
 		}
-		out[i] = r.line(ws, width, paint)
+		out[i] = r.line(ws, width, pal.active(r.active))
 	}
 	return out
+}
+
+// rowWidths reclaims the empty subtree-total slot on narrow subagent leaf rows.
+func rowWidths(r row, ws []int, width int) []int {
+	if r.level != levelSubagent || r.cells[5] != "" || width <= 0 || width-prefixWidth(ws, r.indent) >= minText {
+		return ws
+	}
+	leaf := slices.Clone(ws)
+	leaf[5] = 0
+	return leaf
+}
+
+// renderSelected renders the dashboard's selected row on the minimal highlight surface (reverse video if plain).
+func renderSelected(r row, ws []int, width int, pal tuiPalette) string {
+	plain := r.line(ws, width, tuiPalette{})
+	if pal.on {
+		if width > 0 {
+			plain = textutil.PadCells(plain, width, false)
+		}
+		return pal.sel + plain + ansi.Reset
+	}
+	return "\x1b[7m" + plain + "\x1b[27m"
 }
 
 // capped returns rows whose fixed cells are clipped to their column's max, for a terminal only.
@@ -300,30 +322,55 @@ func prefixWidth(ws []int, indent int) int {
 }
 
 // line pads r's visible fixed columns to ws, then the text, and clips the whole row to width (0 = no clip).
-func (r row) line(ws []int, width int, paint string) string {
-	var b strings.Builder
-	extra := 0
-	if r.hot != 0 {
-		extra = len(levelCols[r.level]) * (len(paint) + len(ansi.Reset))
+func (r row) line(ws []int, width int, pal tuiPalette) string {
+	if r.level == levelFree {
+		text := r.tailText(width-r.indent, width)
+		if text == "" {
+			return ""
+		}
+		lead := strings.Repeat(" ", r.indent)
+		if r.section {
+			return lead + pal.styleSection(text)
+		}
+		return lead + pal.styleTail(levelFree, text)
 	}
-	b.Grow(max(width, prefixWidth(ws, r.indent)+len(r.cells[len(r.cells)-1])) + extra)
+	if r.head {
+		plain := r.plainLine(ws, width)
+		return pal.wrap(pal.colHead, plain)
+	}
+	if width > 0 && prefixWidth(ws, r.indent) > width {
+		return textutil.TruncateCells(r.plainLine(ws, width), width, "…")
+	}
+	var b strings.Builder
 	b.WriteString(strings.Repeat(" ", r.indent))
-	pos := r.indent
 	for c := range levelCols[r.level] {
 		size := ws[c]
 		if size == 0 {
 			continue
 		}
-		r.writeCell(&b, c, size, width <= 0 || pos+size <= width, paint)
-		pos += size + len(gap)
+		r.writeCell(&b, c, size, pal)
 		b.WriteString(gap)
 	}
-	b.WriteString(r.tailText(width-prefixWidth(ws, r.indent), width))
-	line := strings.TrimRight(b.String(), " ")
-	if width > 0 && prefixWidth(ws, r.indent) > width {
-		line = textutil.TruncateCells(line, width, "…")
+	tail := r.tailText(width-prefixWidth(ws, r.indent), width)
+	if tail == "" {
+		return strings.TrimRight(b.String(), " ")
 	}
-	return line
+	b.WriteString(pal.styleTail(r.level, tail))
+	return b.String()
+}
+
+// plainLine builds r without ANSI escapes, used for selection, headers and overflow truncation.
+func (r row) plainLine(ws []int, width int) string {
+	var b strings.Builder
+	b.WriteString(strings.Repeat(" ", r.indent))
+	for c := range levelCols[r.level] {
+		if size := ws[c]; size > 0 {
+			b.WriteString(textutil.PadCells(r.cellText(c, size), size, levelCols[r.level][c].right))
+			b.WriteString(gap)
+		}
+	}
+	b.WriteString(r.tailText(width-prefixWidth(ws, r.indent), width))
+	return strings.TrimRight(b.String(), " ")
 }
 
 // tailText clips r's trailing text cell to avail on a terminal; fixed-column dispatch rows drop stubs under minFitText.
@@ -346,19 +393,18 @@ func (r row) cellText(c, size int) string {
 	return r.cells[c]
 }
 
-func (r row) writeCell(b *strings.Builder, c, size int, visible bool, paint string) {
-	hot := paint != "" && r.hot>>c&1 != 0 && visible
-	if hot {
-		b.WriteString(paint)
+func (r row) writeCell(b *strings.Builder, c, size int, pal tuiPalette) {
+	raw := r.cellText(c, size)
+	padded := textutil.PadCells(raw, size, levelCols[r.level][c].right)
+	if !pal.on {
+		b.WriteString(padded)
+		return
 	}
-	padded := textutil.PadCells(r.cellText(c, size), size, levelCols[r.level][c].right)
-	if c == 0 && r.tint != "" && paint != "" && !r.sel {
-		padded = tintGlyph(padded, r.tint)
+	if c == 0 && (r.level == levelDispatch || r.level == levelJob || r.level == levelSubagent) {
+		b.WriteString(tintGlyph(padded, pal.glyphSeq(raw)))
+		return
 	}
-	b.WriteString(padded)
-	if hot {
-		b.WriteString(ansi.Reset)
-	}
+	b.WriteString(pal.wrap(pal.cellSeq(r, c, raw), padded))
 }
 
 // tintGlyph pads on plain text, then wraps the last visible glyph alone in tint.

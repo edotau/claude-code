@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/cli/ui/ansi"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	_ "github.com/edotau/claude-code/internal/driver/claude" // the vendors register their roster rows from their own init
 	_ "github.com/edotau/claude-code/internal/driver/codex"
@@ -854,7 +853,7 @@ func TestTreeRowWidths(t *testing.T) {
 		{"queued dispatch", nodes[2].ID}} {
 		row := slices.IndexFunc(rows, func(n Node) bool { return n.ID == tt.id })
 		t.Run(tt.name, func(t *testing.T) {
-			for _, width := range []int{120, 80, 60, 40, 20} {
+			for _, width := range []int{200, 120, 80, 60, 40, 20} {
 				t.Run(strconv.Itoa(width), func(t *testing.T) {
 					s := clamp(dashState{width: width, height: 24, open: open, selID: nodeKey(rows[row])}, rows)
 					lines := dashLines(s, nodes, time.Unix(0, 0), "\x1b[36m")
@@ -862,11 +861,11 @@ func TestTreeRowWidths(t *testing.T) {
 						t.Fatalf("got %d lines, want %d", len(lines), len(rows)+footerRows)
 					}
 					for _, line := range lines {
-						if got := textutil.DisplayWidth(ansi.Strip(line)); got > min(width, 80) {
-							t.Errorf("line width %d exceeds %d: %q", got, min(width, 80), line)
+						if got := textutil.DisplayWidth(stripEsc(line)); got > min(width, maxLineWidth) {
+							t.Errorf("line width %d exceeds %d: %q", got, min(width, maxLineWidth), line)
 						}
 					}
-					if line := printable(ansi.Strip(lines[row])); !strings.Contains(line, "…") {
+					if line := printable(stripEsc(lines[row])); !strings.Contains(line, "…") {
 						t.Errorf("over-long row lacks final ellipsis: %q", line)
 					}
 				})

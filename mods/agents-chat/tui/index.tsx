@@ -11,15 +11,20 @@ import type { Key } from 'ink'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  FAMILY_COLOR, allChat, clip, clockTime, expandHome, familyOf, fetchHistory, fetchRoster, fileName, isChat, mentionHint, parseCommand,
+  allChat, clip, clockTime, expandHome, familyOf, fetchHistory, fetchRoster, fileName, isChat, mentionHint, parseCommand,
   plain, receipt, relTime, sendMessage, sortChats, step, wrap,
 } from '../hooks/chat.ts'
 import type { History, PeerInfo, Roster, Run } from '../hooks/chat.ts'
+import { nextTheme, resolveTheme } from './theme.ts'
+import type { ChatTheme, ThemeName } from './theme.ts'
 
-const USAGE = 'usage: agents-chat-tui [--chat <#room|@peer>] [--from <name>] [--config-dir <dir>]'
+const USAGE = 'usage: agents-chat-tui [--chat <#room|@peer>] [--from <name>] [--theme <minimal|gemini>] [--config-dir <dir>]'
+const FLAG_OPTS = {
+  chat: { type: 'string' }, from: { type: 'string' }, theme: { type: 'string' }, 'config-dir': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+} as const
 const flags = (() => {
   try {
-    return parseArgs({ options: { chat: { type: 'string' }, from: { type: 'string' }, 'config-dir': { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values
+    return parseArgs({ options: FLAG_OPTS }).values
   } catch (err) {
     console.error(`${err instanceof Error ? err.message : String(err)}\n${USAGE}`)
     process.exit(2)
@@ -33,6 +38,10 @@ if (flags.chat !== undefined && !isChat(flags.chat)) {
   console.error(`--chat takes '#room' or '@peer', got ${JSON.stringify(flags.chat)}\n${USAGE}`)
   process.exit(2)
 }
+if (flags.theme !== undefined && flags.theme !== 'minimal' && flags.theme !== 'gemini') {
+  console.error(`--theme takes 'minimal' or 'gemini', got ${JSON.stringify(flags.theme)}\n${USAGE}`)
+  process.exit(2)
+}
 
 const CONFIG = path.resolve(flags['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'))
 const MSGS = path.join(CONFIG, 'state', 'harness', 'msgs')
@@ -41,13 +50,12 @@ const LOCAL_BIN = path.join(CONFIG, 'bin', 'claude-code')
 const BIN = fs.existsSync(LOCAL_BIN) ? LOCAL_BIN : 'claude-code'
 const ENV = flags['config-dir'] ? { ...process.env, CLAUDE_CONFIG_DIR: CONFIG } : process.env
 const FROM = flags.from
+const INIT_THEME: ThemeName = flags.theme === 'gemini' ? 'gemini' : 'minimal'
 
 const POLL_MS = 1500
 const WATCH_MS = 150
-const SIDE = 28
 const GENERAL = '#general'
 const OLD_BINARY = 'rooms and history need a newer claude-code; sending works'
-const KEYS = '[Tab] switch pane  [n] new room/dm  [r] refresh  [q/Esc] close'
 
 const run: Run = (argv, stdin) =>
   new Promise(resolve => {
@@ -92,7 +100,7 @@ async function loadStore(live: Live, apply: Apply): Promise<void> {
   if (chat === (live.picked || allChat(got.value))) apply.history(log.value)
 }
 
-// useChat owns the store reads: a poll every 1.5 s, plus one right after the message store changes on disk.
+// useChat owns the store reads: live Go watch stream with poll/fs fallback.
 function useChat() {
   const [roster, setRoster] = useState<Roster | null>(null)
   const [history, setHistory] = useState<History | null>(null)
@@ -220,107 +228,157 @@ function sidebarItems(roster: Roster | null, active: string): { rooms: Item[]; p
   }
 }
 
-function SideRow({ item, isActive, isCursor }: { item: Item; isActive: boolean; isCursor: boolean }) {
-  const badge = item.unread > 0 ? ` [${item.unread}]` : ''
+function SideRow(p: { item: Item; isActive: boolean; isCursor: boolean; sideW: number; th: ChatTheme }) {
+  const { item, isActive, isCursor, sideW, th } = p
+  const badge = item.unread > 0 ? ` ${item.unread} ` : ''
   const tag = plain(item.peer?.model ?? item.peer?.status ?? '', 12)
-  const name = clip(plain(item.label, 40), SIDE - 7 - badge.length - (tag ? tag.length + 1 : 0))
+  const nameMax = Math.max(6, sideW - 7 - (badge ? badge.length + 1 : 0) - (tag ? tag.length + 1 : 0))
+  const name = clip(plain(item.label, 40), nameMax)
+  const bg = isCursor || isActive ? th.activeBg : undefined
+  const nameColor = isCursor ? th.bright : item.peer ? th.family[familyOf(item.label)] : isActive ? th.accent : th.text
 
   return (
-    <Text wrap="truncate" inverse={isCursor} bold={isActive || item.unread > 0}>
-      {isActive ? '▸' : ' '}
-      {item.peer && <Text color={item.peer.online ? 'green' : undefined} dimColor={!item.peer.online}>{item.peer.online ? '●' : '○'} </Text>}
-      <Text color={item.peer ? FAMILY_COLOR[familyOf(item.label)] : undefined}>{name}</Text>
-      <Text color="yellow">{badge}</Text>
-      {tag !== '' && <Text dimColor> {tag}</Text>}
-    </Text>
+    <Box width={sideW - 4}>
+      <Text wrap="truncate" backgroundColor={bg} bold={isActive || isCursor || item.unread > 0}>
+        <Text color={isActive || isCursor ? th.accent : th.muted}>{isActive ? '▸ ' : '  '}</Text>
+        {item.peer && <Text color={item.peer.online ? th.online : th.offline}>{item.peer.online ? '●' : '○'} </Text>}
+        <Text color={nameColor}>{name}</Text>
+        {badge !== '' && <Text backgroundColor={th.badgeBg} color={th.badgeFg} bold> {badge.trim()} </Text>}
+        {tag !== '' && <Text color={th.muted}> {tag}</Text>}
+      </Text>
+    </Box>
   )
 }
 
-function Sidebar(p: { rooms: Item[]; peers: Item[]; active: string; cursor: number; isFocused: boolean; rows: number }) {
-  const row = (item: Item, i: number) => <SideRow key={item.chat} item={item} isActive={item.chat === p.active} isCursor={p.isFocused && i === p.cursor} />
-  const room = Math.max(2, p.rows - 5)
+function Sidebar(p: { rooms: Item[]; peers: Item[]; active: string; cursor: number; isFocused: boolean; rows: number; sideW: number; th: ChatTheme }) {
+  const { th, sideW } = p
+  const row = (item: Item, i: number) => (
+    <SideRow key={item.chat} item={item} isActive={item.chat === p.active} isCursor={p.isFocused && i === p.cursor} sideW={sideW} th={th} />
+  )
+  const room = Math.max(2, p.rows - 6)
   const rooms = p.rooms.slice(0, Math.max(1, Math.min(p.rooms.length, room - Math.min(p.peers.length, Math.floor(room / 2)))))
   const peers = p.peers.slice(0, Math.max(0, room - rooms.length))
 
   return (
-    <Box width={SIDE} height={p.rows} flexDirection="column" borderStyle="single" borderColor={p.isFocused ? 'cyan' : 'gray'} paddingX={1}>
-      <Text bold dimColor>ROOMS</Text>
+    <Box width={sideW} height={p.rows} flexDirection="column" borderStyle="round" borderColor={p.isFocused ? th.focusBorder : th.idleBorder} paddingX={1}>
+      <Text bold color={th.section}>ROOMS</Text>
       {rooms.map(row)}
-      <Text bold dimColor>LIVE PEERS</Text>
-      {peers.length === 0 && <Text dimColor>none yet</Text>}
+      <Box marginTop={1}><Text bold color={th.section}>LIVE PEERS</Text></Box>
+      {peers.length === 0 && <Text color={th.muted}>none online yet</Text>}
       {peers.map((item, i) => row(item, p.rooms.length + i))}
     </Box>
   )
 }
 
-type Line = { time?: string; from?: string; text: string; tail?: string; mark?: string; isNew?: boolean }
+type Line = { blank?: boolean; time?: string; from?: string; text: string; tail?: string; mark?: string; isNew?: boolean }
 
-// linesOf lays the transcript out as screen rows: sender and time on a message's first row, pills and receipt on its last.
+// linesOf lays the transcript out as screen rows with a breathing line between different senders.
 function linesOf(history: History | null, width: number, nowMs: number): Line[] {
   if (history === null) return []
-
-  return history.messages.flatMap(m => {
+  const out: Line[] = []
+  let prevFrom = ''
+  for (const m of history.messages) {
+    if (prevFrom !== '' && prevFrom !== m.from) out.push({ blank: true, text: '' })
+    prevFrom = m.from
     const time = `${clockTime(m.ts)} ${relTime(m.ts, nowMs).padStart(3)}`
     const tail = (m.files ?? []).map(f => ` [📎 ${plain(fileName(f.path), 30)}]`).join('')
     const mark = receipt(m, history.self, history.members)
-    const body = wrap(m.text, Math.max(10, width - time.length - m.from.length - 2))
-    const rows: Line[] = body.map((text, i) => (i === 0 ? { time, from: m.from, text, isNew: m.unread === true } : { text: `${' '.repeat(time.length + 1)}${text}` }))
+    const body = wrap(m.text, Math.max(12, width - time.length - m.from.length - 5))
+    const rows: Line[] = body.map((text, i) =>
+      (i === 0 ? { time, from: m.from, text, isNew: m.unread === true } : { text: `${' '.repeat(time.length + 3)}${text}`, isNew: m.unread === true }),
+    )
     rows[rows.length - 1] = { ...rows[rows.length - 1]!, tail, mark }
+    out.push(...rows)
+  }
 
-    return rows
-  })
+  return out
 }
 
-function Row({ line: l }: { line: Line }) {
+function Row({ line: l, th }: { line: Line; th: ChatTheme }) {
+  if (l.blank) return <Text> </Text>
   const family = familyOf(l.from ?? '')
+  const bar = l.isNew ? '▎ ' : '  '
 
   return (
     <Text wrap="truncate">
-      {l.from !== undefined && <Text dimColor>{l.time} </Text>}
-      {l.from !== undefined && <Text color={FAMILY_COLOR[family]} bold={family === 'owner' || l.isNew}>{l.from} </Text>}
-      {l.text}
-      <Text color="yellow">{l.tail}</Text>
-      {l.mark ? <Text color={l.mark === '✓✓' ? 'green' : undefined} dimColor={l.mark === '✓'}> {l.mark}</Text> : null}
+      <Text color={l.isNew ? th.warn : th.idleBorder}>{bar}</Text>
+      {l.from !== undefined && <Text color={th.muted}>{l.time} </Text>}
+      {l.from !== undefined && <Text color={th.family[family]} bold>{l.from} </Text>}
+      <Text color={l.isNew ? th.bright : th.text} bold={l.isNew === true}>{l.text}</Text>
+      {l.tail ? <Text color={th.badgeFg}>{l.tail}</Text> : null}
+      {l.mark ? <Text color={l.mark === '✓✓' ? th.online : th.muted} bold={l.mark === '✓✓'}> {l.mark}</Text> : null}
     </Text>
   )
 }
 
-function Transcript({ lines, rows, offset, isLoading }: { lines: Line[]; rows: number; offset: number; isLoading: boolean }) {
+function Transcript({ lines, rows, offset, isLoading, th }: { lines: Line[]; rows: number; offset: number; isLoading: boolean; th: ChatTheme }) {
   const end = lines.length - offset
   const shown = lines.slice(Math.max(0, end - rows), end)
-  const empty = isLoading ? 'loading…' : 'no messages yet: type one below'
+  const empty = isLoading ? 'loading…' : 'no messages yet — type below and press Enter'
 
   return (
     <Box height={rows} flexDirection="column" justifyContent="flex-end">
-      {shown.length === 0 && <Text dimColor>{empty}</Text>}
-      {shown.map((l, i) => <Row key={i} line={l} />)}
+      {shown.length === 0 && <Text color={th.muted}>  {empty}</Text>}
+      {shown.map((l, i) => <Row key={i} line={l} th={th} />)}
     </Box>
   )
 }
 
-function Header({ chat, history, roster, width, offset }: { chat: string; history: History | null; roster: Roster | null; width: number; offset: number }) {
+function KeyCap({ k, label, th }: { k: string; label: string; th: ChatTheme }) {
+  return (
+    <Text>
+      <Text bold color={th.accent}>{k}</Text>
+      <Text color={th.muted}> {label}</Text>
+    </Text>
+  )
+}
+
+function Header(p: { chat: string; history: History | null; roster: Roster | null; width: number; offset: number; th: ChatTheme }) {
+  const { chat, history, roster, width, offset, th } = p
   const members = history?.members ?? roster?.chats.find(c => c.chat === chat)?.members ?? []
-  const online = (roster?.peers ?? []).filter(p => p.online).length
-  const who = members.length ? ` · ${members.join(', ')}` : ''
+  const online = (roster?.peers ?? []).filter(peer => peer.online).length
+  const who = clip(members.length ? ` · ${members.join(', ')}` : '', Math.max(0, width - chat.length - 30))
+  const rule = '─'.repeat(Math.max(1, width))
+  const title = (
+    <Text wrap="truncate">
+      <Text bold color={th.accent}>{chat}</Text>
+      <Text color={th.text}>{who}</Text>
+      <Text color={th.online} bold> · ● {online} online</Text>
+      {offset > 0 && <Text color={th.warn} bold> · ↑{offset}</Text>}
+    </Text>
+  )
 
   return (
-    <Box flexDirection="column" height={2}>
-      <Text wrap="truncate"><Text bold color="cyan">{chat}</Text>{clip(who, Math.max(0, width - chat.length - 22))}<Text dimColor> · {online} online{offset > 0 ? ` · ↑${offset}` : ''}</Text></Text>
-      <Text dimColor wrap="truncate">{KEYS}</Text>
+    <Box flexDirection="column" height={3}>
+      <Box backgroundColor={th.activeBg} paddingX={1} width={width}>{title}</Box>
+      <Text wrap="truncate">
+        {' '}<KeyCap k="Tab" label="pane" th={th} /><Text color={th.idleBorder}> · </Text>
+        <KeyCap k="n" label="new" th={th} /><Text color={th.idleBorder}> · </Text>
+        <KeyCap k="r" label="refresh" th={th} /><Text color={th.idleBorder}> · </Text>
+        <KeyCap k="t" label={`theme:${th.name}`} th={th} /><Text color={th.idleBorder}> · </Text>
+        <KeyCap k="Esc" label="close" th={th} />
+      </Text>
+      <Text color={th.idleBorder} wrap="truncate">{rule}</Text>
     </Box>
   )
 }
 
-function Composer(p: { chat: string; draft: string; hint: string; isFocused: boolean; width: number }) {
+function Composer(p: { chat: string; draft: string; hint: string; isNote: boolean; isFocused: boolean; width: number; th: ChatTheme }) {
+  const { th } = p
   const room = Math.max(4, p.width - p.chat.length - 8)
   const shown = Array.from(p.draft).slice(-room).join('')
+  const line = (
+    <Text wrap="truncate">
+      <Text bold color={p.isFocused ? th.accent : th.muted}>{p.chat} › </Text>
+      <Text color={th.bright}>{shown}</Text>
+      {p.isFocused ? <Text color={th.accent} bold>█</Text> : null}
+    </Text>
+  )
 
   return (
     <Box flexDirection="column" height={4}>
-      <Box borderStyle="single" borderColor={p.isFocused ? 'cyan' : 'gray'} paddingX={1}>
-        <Text wrap="truncate"><Text dimColor>{p.chat} › </Text>{shown}{p.isFocused ? <Text inverse> </Text> : null}</Text>
-      </Box>
-      <Text dimColor wrap="truncate"> {p.hint}</Text>
+      <Box borderStyle="round" borderColor={p.isFocused ? th.accent : th.idleBorder} paddingX={1}>{line}</Box>
+      <Text color={p.isNote ? th.warn : th.muted} bold={p.isNote} wrap="truncate"> {p.hint}</Text>
     </Box>
   )
 }
@@ -343,7 +401,7 @@ function useLive<T>(initial: T) {
 
 type Chat = ReturnType<typeof useChat>
 type Focus = 'compose' | 'side'
-type Keys = { chat: Chat; items: Item[]; hints: string[]; page: number; scroll: (by: number) => void; go: (chat: string) => void }
+type Keys = { chat: Chat; items: Item[]; hints: string[]; page: number; scroll: (by: number) => void; go: (chat: string) => void; cycleTheme: () => void }
 
 // useComposer holds the draft and the held attachments, and sends one line.
 function useComposer(chat: Chat, go: (chat: string) => void) {
@@ -367,16 +425,22 @@ function useComposer(chat: Chat, go: (chat: string) => void) {
 type Composing = ReturnType<typeof useComposer>
 type Side = { at: number; move: (to: number) => void; focusCompose: () => void; exit: () => void }
 
-// sideKey: arrows move the cursor, Enter opens the chat under it, n starts a new room or DM.
+// sideKey: arrows move the cursor, Enter opens the chat under it, n starts a new room or DM, t cycles theme.
 function sideKey(k: Keys, c: Composing, s: Side, input: string, key: Key): void {
+  const delta = key.upArrow ? -1 : key.downArrow ? 1 : 0
+  if (delta !== 0) return s.move(Math.max(0, Math.min(k.items.length - 1, s.at + delta)))
+  const actions: Record<string, () => void> = {
+    r: () => void k.chat.refresh(),
+    t: k.cycleTheme,
+    q: s.exit,
+    n: () => { c.setDraft('/room #'); s.focusCompose() },
+  }
+  if (actions[input]) return actions[input]()
   const item = k.items[s.at]
-  if (key.upArrow || key.downArrow) return s.move(Math.max(0, Math.min(k.items.length - 1, s.at + (key.upArrow ? -1 : 1))))
-  if (input === 'r') return void k.chat.refresh()
-  if (input === 'q') return s.exit()
-  const isOpening = key.return && item !== undefined
-  if (isOpening) k.go(item.chat)
-  if (input === 'n') c.setDraft('/room #')
-  if (input === 'n' || isOpening) s.focusCompose()
+  if (key.return && item !== undefined) {
+    k.go(item.chat)
+    s.focusCompose()
+  }
 }
 
 // typeText appends typed text; text and Enter arriving in one chunk are one input, cut at the newline and sent.
@@ -419,29 +483,33 @@ function useKeys(k: Keys, c: Composing) {
 function App() {
   const { columns, rows } = useWindowSize()
   const chat = useChat()
+  const [themeName, setThemeName] = useState<ThemeName>(INIT_THEME)
   const [offset, setOffset] = useState(0)
+  const th = resolveTheme(themeName)
+  const sideW = Math.min(34, Math.max(26, Math.floor(columns * 0.26)))
   const side = useMemo(() => sidebarItems(chat.roster, chat.chat), [chat.roster, chat.chat])
-  const width = Math.max(20, columns - SIDE - 1)
-  const bodyRows = Math.max(3, rows - 6)
+  const width = Math.max(24, columns - sideW - 1)
+  const bodyRows = Math.max(3, rows - 7)
   const lines = useMemo(() => linesOf(chat.history, width, Date.now()), [chat.history, width])
   const scroll = (by: number): void => setOffset(o => Math.max(0, Math.min(Math.max(0, lines.length - bodyRows), o + by)))
   const go = (to: string): void => {
     setOffset(0)
     if (to !== chat.chat) chat.open(to)
   }
+  const cycleTheme = useCallback(() => setThemeName(prev => nextTheme(prev)), [])
   const composer = useComposer(chat, go)
   const hints = mentionHint(composer.draft, chat.roster?.peers ?? [])
-  const keys = useKeys({ chat, items: [...side.rooms, ...side.peers], hints, page: bodyRows - 1, scroll, go }, composer)
+  const keys = useKeys({ chat, items: [...side.rooms, ...side.peers], hints, page: bodyRows - 1, scroll, go, cycleTheme }, composer)
   const held = composer.files.length ? `📎 ${composer.files.map(f => plain(fileName(f), 24)).join(', ')} · ` : ''
   const hint = hints.length ? `Tab completes: ${hints.join('  ')}` : `${held}${chat.note || HELP}`
 
   return (
     <Box width={columns} height={rows}>
-      <Sidebar rooms={side.rooms} peers={side.peers} active={chat.chat} cursor={keys.cursor} isFocused={keys.focus === 'side'} rows={rows} />
+      <Sidebar rooms={side.rooms} peers={side.peers} active={chat.chat} cursor={keys.cursor} isFocused={keys.focus === 'side'} rows={rows} sideW={sideW} th={th} />
       <Box flexDirection="column" width={width} paddingLeft={1}>
-        <Header chat={chat.chat} history={chat.history} roster={chat.roster} width={width} offset={offset} />
-        <Transcript lines={lines} rows={bodyRows} offset={offset} isLoading={chat.history === null && chat.note === ''} />
-        <Composer chat={chat.chat} draft={composer.draft} hint={hint} isFocused={keys.focus === 'compose'} width={width} />
+        <Header chat={chat.chat} history={chat.history} roster={chat.roster} width={width} offset={offset} th={th} />
+        <Transcript lines={lines} rows={bodyRows} offset={offset} isLoading={chat.history === null && chat.note === ''} th={th} />
+        <Composer chat={chat.chat} draft={composer.draft} hint={hint} isNote={chat.note !== '' || hints.length > 0} isFocused={keys.focus === 'compose'} width={width} th={th} />
       </Box>
     </Box>
   )

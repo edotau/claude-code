@@ -43,8 +43,8 @@ func TestEventLine(t *testing.T) {
 			t.Errorf("%s: paneEventLine = %q, %v; want %q, %v", tt.name, got, ok, tt.want, tt.ok)
 		}
 	}
-	long := `{"schema":1,"type":"text","text":"` + strings.Repeat("x", 100) + `"}`
-	if got, _ := line(long, 200); len([]rune(got)) != maxLineWidth || !strings.HasSuffix(got, "…") {
+	long := `{"schema":1,"type":"text","text":"` + strings.Repeat("x", maxLineWidth+20) + `"}`
+	if got, _ := line(long, maxLineWidth+40); len([]rune(got)) != maxLineWidth || !strings.HasSuffix(got, "…") {
 		t.Errorf("wide terminal line = %q, want %d cells ending in …", got, maxLineWidth)
 	}
 }

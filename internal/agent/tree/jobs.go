@@ -267,7 +267,7 @@ func addJobs(l *layout, nodes []Node, now time.Time, detail bool) {
 		return
 	}
 	l.sep()
-	l.free(0, jobSummaryHeader(rows))
+	l.heading(jobSummaryHeader(rows))
 	actHead := ""
 	if slices.ContainsFunc(rows, func(r nested) bool { return jobActivity(r.Dispatch, true) != "" }) {
 		actHead = "activity"
