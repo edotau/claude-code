@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -457,4 +458,38 @@ func TestDrainQueueCollectsOnlyTheReviewedCommit(t *testing.T) {
 	if got := queuedNames(repo); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("queue = %v, want only a (moved after its check)", got)
 	}
+}
+
+// The staged lanes' one batch is reviewed once, on the collector, and both lanes land with it.
+func TestDrainQueueReviewsStagedBatchOnce(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.txt")
+	for _, n := range []string{"a", "b"} {
+		if err := EnqueueWithin(queueEditWait, QueuedLane{Lane: laneDir(t, repo, n), Repo: repo.Main, Reason: QueueStaged, Next: StagedNext}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	swapCollectorNames(t, "land-batch-rv")
+	collector := laneDir(t, repo, "land-batch-rv")
+	orig, origRound := LaneReviewReader, runLaneRound
+	t.Cleanup(func() { LaneReviewReader, runLaneRound = orig, origRound })
+	var rounds []string
+	runLaneRound = func(_ context.Context, tree string, _ []string) {
+		rounds = append(rounds, tree)
+		landFixtureWrite(t, tree, "review-fix.txt", "fix\n", "fix(review): round 1 fixes")
+	}
+	LaneReviewReader = func(tree string) (ReviewVerdict, error) {
+		id, err := PatchID(t.Context(), tree, headOf(repo.Main))
+		return ReviewVerdict{ID: "review-x", Stop: "clean", Found: true, Reviewed: id}, err
+	}
+	res, _, err := DrainQueue(t.Context(), repo, req)
+	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
+		t.Fatalf("results %+v err %v", res, err)
+	}
+	if len(rounds) != 1 || rounds[0] != collector {
+		t.Fatalf("review rounds in %v, want one in the collector %s", rounds, collector)
+	}
+	if left := Queued(repo.Main); len(left) != 0 {
+		t.Fatalf("queue = %+v, want empty", left)
+	}
+	requireFileContent(t, filepath.Join(repo.Main, "review-fix.txt"), "fix\n")
 }
