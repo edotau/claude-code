@@ -335,8 +335,7 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 	return gate, source
 }
 
-// scopeTargets normalizes scope and splits docs; a deleted .go file stays as its own target in a Go module, any other
-// deleted file maps to its directory (see goPackage for the climb past gone directories).
+// scopeTargets normalizes scope, splits docs; a deleted .go file stays a target, other deleted files map to their dir.
 func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string) {
 	targets := normalizeScope(dir, scope)
 	goMod := paths.FileExists(filepath.Join(dir, "go.mod"))
@@ -366,8 +365,7 @@ func nearestExisting(dir, d string) string {
 	return d
 }
 
-// validGoScope maps targets to Go packages (see goPackage); a directory with no .go file climbs to the nearest
-// ancestor that has one (testdata, embed assets), dropping only when the module has none.
+// validGoScope maps targets to Go packages (goPackage); a dir with no .go file climbs to an ancestor with one.
 func validGoScope(dir string, dirs []string) []string {
 	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
 		return dirs
@@ -397,8 +395,7 @@ func goWithFiles(dir, d string) (string, bool) {
 	return d, !noGo(filepath.Join(dir, goDir(d)))
 }
 
-// goPackage: go.mod/go.sum is the module, another file its directory, a .go file its package (a deleted one too),
-// a gone directory its nearest existing parent.
+// goPackage: go.mod/go.sum is the module, another file its dir, a .go file its package, a gone dir its parent.
 func goPackage(dir, d string) string {
 	switch base := path.Base(d); {
 	case base == "go.mod" || base == "go.sum":

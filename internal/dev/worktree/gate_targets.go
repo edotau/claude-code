@@ -87,11 +87,11 @@ func gradleTargetGate(dir string, _ []string) string {
 	return noteFull("gradle has no narrowed form", tool+" test")
 }
 
-// ctestTargetGate runs from build/ when only that holds CTestTestfile.cmake; --no-tests=error fails an empty run.
+// ctestTargetGate rebuilds, then runs from build/ when only that holds CTestTestfile.cmake; an empty run fails.
 func ctestTargetGate(dir string, _ []string) string {
-	cmd := "ctest --no-tests=error"
+	cmd := "cmake --build . && ctest --no-tests=error"
 	if !paths.FileExists(filepath.Join(dir, "CTestTestfile.cmake")) && paths.FileExists(filepath.Join(dir, "build", "CTestTestfile.cmake")) {
-		cmd = "ctest --test-dir build --no-tests=error"
+		cmd = "cmake --build build && ctest --test-dir build --no-tests=error"
 	}
 	return noteFull("ctest has no narrowed form", cmd)
 }

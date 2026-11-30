@@ -153,7 +153,7 @@ func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
 			continue
 		}
 		names = slices.DeleteFunc(names, func(n string) bool { return n == name })
-		err := Collapse(ctx, repo, CollapseRequest{Collector: collector, Lanes: []string{name}, Out: req.Out})
+		err := Collapse(ctx, repo, CollapseRequest{Collector: collector, Lanes: []string{name}, Keep: req.NoClean, Out: req.Out})
 		if err != nil {
 			res = append(res, DrainResult{Lane: name, Err: err})
 		} else {
