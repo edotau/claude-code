@@ -640,7 +640,7 @@ func hasWorktreeLand(cmd string) bool {
 	return found
 }
 
-// landedRange is the HEAD move a fresh merge, pull or worktree land left in the reflog, whatever a later command did.
+// landedRange is the HEAD move a fresh merge, pull or worktree land left as the newest reflog row.
 func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir string, capped bool) {
 	land := hasWorktreeLand(cmd)
 	if !land && (!landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd)) {
@@ -650,7 +650,8 @@ func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir strin
 		if _, main := paths.CheckoutOf(d); land && d != "" && main != "" {
 			d = main // a land moves the main checkout's HEAD, not the lane's
 		}
-		claimed := func(sha string) bool { return plans.LandingClaimed(toplevel(d), sha) }
+		top := toplevel(d) // the same root tickFastForward claims with (plantick.go:590-591)
+		claimed := func(sha string) bool { return plans.LandingClaimed(top, sha) }
 		if before, after, capped = reflogLanding(ctx, d, land, claimed); before != "" {
 			return before, after, d, capped
 		}
@@ -718,7 +719,7 @@ func lastLandRow(rows []string, claimed func(sha string) bool) (last int, capped
 		}
 		prev = at
 	}
-	return last, len(rows) > landingRowCap && last == len(rows)-2
+	return last, len(rows) > landingRowCap // every row read, no stop reached: older lands may lie past the cap
 }
 
 // freshLanding reports a landing row within recentWindow; landOnly takes only `worktree land:` rows.
