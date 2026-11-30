@@ -277,8 +277,7 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	rec.pin(plan, &rec.a.Seconds.Rebase)
 	printRebase(req.Out, plan, integrated)
 
-	h, early := holdLandGate(ctx, repo, plan, req, gate, gateSource)
-	rec.stage(&rec.a.Seconds.Wait)
+	h, early := holdLandGate(ctx, repo, plan, req, gate, gateSource, rec)
 	defer func() { h.Release() }()
 	if early != nil {
 		return nil, early
@@ -309,11 +308,15 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 }
 
 // holdLandGate takes a gate slot if the gate wants one, reviewing the lane while it waits (early = that error).
-func holdLandGate(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest, gate, gateSource string) (h *HeldGate, early error) {
+func holdLandGate(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest, gate, gateSource string, rec *attempt) (h *HeldGate, early error) {
 	if gate == "" || (!usesGateSlot(gate, gateSource) && !wantsScope(plan.WorktreePath, req, gateSource)) {
 		return nil, nil
 	}
-	h = HoldGate(ctx, repo.Main, plan.IntegratedOID, req.Name, req.Out, func() { early = reviewGate(ctx, req, plan) })
+	h = HoldGate(ctx, repo.Main, plan.IntegratedOID, req.Name, req.Out, func() error {
+		early = reviewGate(ctx, req, plan)
+		return early
+	})
+	rec.stage(&rec.a.Seconds.Wait)
 	return h, early
 }
 
@@ -1045,8 +1048,8 @@ func usesGateSlot(gate, source string) bool {
 	return gate == fullGoGate || strings.HasPrefix(source, scopedGateSource)
 }
 
-// HoldGate acquires a slot at oid, waiting up to 10 min (whileBusy runs once, uncounted); nil on failure.
-func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer, whileBusy func()) *HeldGate {
+// HoldGate acquires a slot at oid, waiting up to 10 min while all are busy; nil on failure or a whileBusy error.
+func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer, whileBusy func() error) *HeldGate {
 	deadline := time.Now().Add(gateSlotWait)
 	for warned := false; ; warned = true {
 		s, err := TryAcquireSlot(ctx, top, oid)
@@ -1061,17 +1064,25 @@ func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer, whileBu
 			return nil
 		}
 		if !warned {
-			fmt.Fprintf(out, "land %s: waiting for a gate slot (%d busy)\n", lane, slotCount)
-			if whileBusy != nil {
-				whileBusy()
-				deadline = time.Now().Add(gateSlotWait)
+			if busyReview(out, lane, whileBusy) != nil {
+				return nil
 			}
+			deadline = time.Now().Add(gateSlotWait)
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(gateSlotPoll):
 		}
 	}
+}
+
+// busyReview prints the wait line, then runs whileBusy (a review) once; the wait clock restarts after it.
+func busyReview(out io.Writer, lane string, whileBusy func() error) error {
+	fmt.Fprintf(out, "land %s: waiting for a gate slot (%d busy)\n", lane, slotCount)
+	if whileBusy == nil {
+		return nil
+	}
+	return whileBusy()
 }
 
 // Where is the dir to gate in: the slot, or laneDir when nothing is held.
