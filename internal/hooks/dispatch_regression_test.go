@@ -660,14 +660,14 @@ func TestCodexFileWriteRunsDocGates(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
 	repo, _ := filepath.EvalSymlinks(hosttest.Repo(t))
 	for _, c := range []struct {
-		gate  string
-		files []string
-		block bool
+		gate     string
+		files    []string
+		redirect bool // a native Claude Write of a stray markdown is rewritten; nothing here is denied
 	}{
 		{"docs-placement", []string{"NOTES.md"}, true},
 		{"docs-placement", []string{"README.md"}, false},
 		{"docs-placement", []string{"src/a.go", "STRAY.md"}, true},
-		{"docs-placement", []string{filepath.Join(cfg, "plans", "draft.md")}, true},
+		{"docs-placement", []string{filepath.Join(cfg, "plans", "draft.md")}, false},
 	} {
 		if m := renderedMatcher(t, codex.CodexJSON, settings.EventPreToolUse, c.gate); !regexp.MustCompile(`^(?:` + m + `)$`).MatchString("apply_patch") {
 			t.Errorf("%s: Codex's rendered matcher %q never selects apply_patch", c.gate, m)
@@ -675,13 +675,17 @@ func TestCodexFileWriteRunsDocGates(t *testing.T) {
 		for _, agent := range []string{core.AgentClaude, core.AgentCodex} {
 			t.Setenv(settings.AgentEnv, agent)
 			for _, flag := range []string{"--" + c.gate, settings.AllFlag} {
-				got := false
+				redirected, deny := false, false
 				for _, p := range writePayloads(agent, repo, c.files) {
 					code, stdout, _ := runFlags(settings.EventPreToolUse, strings.NewReader(p), flag)
-					got = got || denied(code, stdout)
+					deny = deny || denied(code, stdout)
+					redirected = redirected || strings.Contains(stdout, `"updatedInput"`)
 				}
-				if got != c.block {
-					t.Errorf("%s %s %s %v: denied=%v, want %v", agent, flag, c.gate, c.files, got, c.block)
+				if deny {
+					t.Errorf("%s %s %s %v: denied, want a redirect or note", agent, flag, c.gate, c.files)
+				}
+				if want := c.redirect && agent == core.AgentClaude; redirected != want {
+					t.Errorf("%s %s %s %v: redirected=%v, want %v", agent, flag, c.gate, c.files, redirected, want)
 				}
 			}
 		}

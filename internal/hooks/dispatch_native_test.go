@@ -146,7 +146,7 @@ func allowInput(t *testing.T, tool, agentID, cwd string, in map[string]any) *cor
 	return core.ParseInput(bytes.NewReader(b))
 }
 
-// A leaf's Bash block from docs-placement is allowed with a note; the module still blocks.
+// A Bash write of a stray markdown is a note, not a block, for a leaf too; nothing is left to lift.
 func TestLeafBashAllowLiftsPlacement(t *testing.T) {
 	t.Setenv(proc.DispatchIDEnv, "")
 	repo, _ := filepath.EvalSymlinks(hosttest.Repo(t))
@@ -159,12 +159,11 @@ func TestLeafBashAllowLiftsPlacement(t *testing.T) {
 	}
 	for _, c := range cases {
 		in := map[string]any{"command": c.cmd}
-		if r := c.raw(allowInput(t, "Bash", "a1", repo, in)); r.Decision != core.Block {
-			t.Fatalf("%s raw for a leaf: %q gave %v, want a block to lift", c.module, c.cmd, r.Decision)
+		if r := c.raw(allowInput(t, "Bash", "a1", repo, in)); r.Decision == core.Block || r.SystemMessage == "" {
+			t.Fatalf("%s raw for a leaf: %q gave %+v, want a SystemMessage note and no block", c.module, c.cmd, r)
 		}
-		r := native[c.module](allowInput(t, "Bash", "a1", repo, in))
-		if r.Decision != core.Allow || r.Verdict != core.VerdictPassed || !strings.Contains(r.Context, "allowed for an agent") {
-			t.Errorf("%s as a leaf: decision %v verdict %q context %q, want allow with a note", c.module, r.Decision, r.Verdict, r.Context)
+		if r := native[c.module](allowInput(t, "Bash", "a1", repo, in)); r.Decision == core.Block || r.SystemMessage == "" {
+			t.Errorf("%s as a leaf: %+v, want a note and no block", c.module, r)
 		}
 	}
 }

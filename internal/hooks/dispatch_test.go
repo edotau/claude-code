@@ -191,7 +191,7 @@ func guardBindingProbes() map[string]bindingProbe {
 			repo := hosttest.Repo(t)
 			return writeProbe(repo, filepath.Join(repo, "NOTES.md"), "# n\n"),
 				func(r core.Result) bool {
-					return r.Decision == core.Block && strings.Contains(r.Reason, "docs-placement")
+					return len(r.UpdatedInput) > 0 && strings.Contains(r.SystemMessage, "docs-placement")
 				}
 		},
 		"dispatch-effort": func(*testing.T, string) (string, func(core.Result) bool) {
@@ -425,7 +425,7 @@ func TestHookFlagAllIncludesGateBareExcludes(t *testing.T) {
 	}
 }
 
-// docs-placement runs inside the bare PreToolUse dispatcher and its block survives as the merged deny.
+// docs-placement runs inside the bare PreToolUse dispatcher and a stray Write is redirected, not denied.
 func TestHookDocsPlacementBlocksThroughDispatcher(t *testing.T) {
 	flagHarness(t)
 	repo := hosttest.Repo(t)
@@ -437,8 +437,8 @@ func TestHookDocsPlacementBlocksThroughDispatcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errb := runFlags("PreToolUse", bytes.NewReader(payload))
-	if code != core.ExitProceed || !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "docs-placement: BLOCKED") {
-		t.Errorf("bare hook PreToolUse on a root NOTES.md = %d %q %q, want the docs-placement deny", code, out, errb)
+	if code != core.ExitProceed || denied(code, out) || !strings.Contains(out, `"updatedInput"`) || !strings.Contains(out, "docs-placement") {
+		t.Errorf("bare hook PreToolUse on a root NOTES.md = %d %q %q, want a docs-placement redirect and no deny", code, out, errb)
 	}
 }
 
