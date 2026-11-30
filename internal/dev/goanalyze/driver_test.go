@@ -150,6 +150,20 @@ func TestApplyFixesRewritesPackage(t *testing.T) {
 	}
 }
 
+// A fix target outside cwd is dropped, never rebased onto a local file with the same name.
+func TestFixTargetRejectsOutsidePaths(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := fixEnv{cwd: dir}
+	for _, file := range []string{filepath.Join(t.TempDir(), "a.go"), "a.go"} {
+		if p, ok := v.target(file, 1); ok {
+			t.Errorf("target(%s) = %s, want rejected", file, p)
+		}
+	}
+}
+
 func TestWithin(t *testing.T) {
 	for file, want := range map[string]bool{"/c/a.go": true, "/c/..foo.go": true, "/c/../a.go": false, "/x/a.go": false, "/c": true} {
 		if got := within("/c", file); got != want {

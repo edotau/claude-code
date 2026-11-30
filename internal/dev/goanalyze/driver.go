@@ -485,10 +485,10 @@ type fixEnv struct {
 	loaded map[string][]byte
 }
 
-// target resolves an edit's file to its checkout path; false when generated, excluded or outside the checkout.
+// target keeps an edit's exact file; false when generated, excluded or outside the checkout (never rebased).
 func (v fixEnv) target(file string, line int) (string, bool) {
-	p, ok := inCheckout(file, v.cwd)
-	if !ok || v.gen.is(p) {
+	p := file
+	if !filepath.IsAbs(p) || !within(v.cwd, p) || v.gen.is(p) {
 		return "", false
 	}
 	return p, v.src.keep(Finding{Line: line, Tool: v.tool.tool, file: p, Path: relPath(p, v.cwd)})
