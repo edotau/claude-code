@@ -31,7 +31,8 @@ Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees.
 
 ## Headless `ask` flags and overlay keys
 
-Use `claude-code agents ask --overlay '{"agent":"<agent>"}' <task>`; stdin uses `-`.
+Use `claude-code agents ask [--agent all|first-party|native|hybrids|<agent>] <task>` (or `--overlay '{"agent":"…"}'`);
+omitting `--agent` defaults to `all` (hybrid `pi`/native tier rotation across ready profiles), and stdin uses `-`.
 Overlay keys, defaults and inheritance: `rules/harness/agent.md` → Overlay.
 Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecycle.
 

@@ -107,6 +107,13 @@ backends: `jev` (local fine-tuned `/v1/systemone`, 3 s), `fast` (first ready `fa
 `["jev","fast"]`; `[]` disables classifiers (keywords only). Backends run in listed order until one returns a valid
 tier; keywords always decide last. Unknown or repeated names fail validation (retired `"haiku"` is tolerated).
 
+Untyped dispatches spread tokens across ready `(profile, model)` tier slots (`internal/agent/tierpool.go`) by lowest
+live inflight load then shared per-tier LRU (`route-auto.json`), running `pi` on proxy-routed profiles and the native
+CLI on Anthropic and OAuth logins. `--agent` (or overlay `agent`) takes a pool group — `all` / `auto` (default when
+omitted), `first-party` (Claude, non-`gpt-oss` GPT, Gemini), `native` (Claude on Anthropic + Databricks), `hybrids`
+(OpenCode, Copilot) — or a single agent name (still rotating across that agent's ready profiles). `routing.modelRoutes`
+scopes the profiles (`provider:auto` expands dynamically to every ready profile of that provider).
+
 ## Served-aware Databricks routing
 
 `configure routing` → `servedAware` (off by default) checks codex, copilot and opencode picks against the cached

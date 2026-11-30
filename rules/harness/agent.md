@@ -92,12 +92,10 @@ which use defaults. File ownership, env-name refusals, relaunch and `--env`:
   `auto`; `ask --profile auto` and `label` refuse it. A batch-wide flag must agree with a line's overlay.
 - **Model routes:** vault overlay `providers` → `routing.modelRoutes` (`providers.Routing`, not a dispatch key; an
   overlay's set map replaces the whole) maps a model alias or Claude id to ordered `provider:profile` rows (`auto` =
-  any profile), e.g. `opus: ["databricks:auto","anthropic:ultra"]`. `agent.FilterOptions` applies a dispatch's
-  constraints (provider, profile, fence, no metered) to the options cache; `agent.ModelRows` then lists the ready rows
-  serving the model in that order, skipping held models. Profiles are not validated (a typo matches no row).
-  `agent.ResolveTier` maps tier + effort through the route table cells to the agent's model and native effort on the
-  first ready row of that order (unset: flat-billed rows first, the local last resort skipped), stepping tiers with a
-  note before failing with the nearest ids; no dispatch calls it yet, so setting the key changes no dispatch.
+  any profile), e.g. `opus: ["databricks:auto","anthropic:auto"]`. `agent.TierPool` and `PickTierSlot` (used by
+  `rotateTierPool` on untyped pool-group and external-agent dispatches) expand those rows dynamically across every ready
+  non-`last_resort` profile, skipping held or unserved models, and rotate slots by live inflight load then shared
+  per-tier LRU (`providers.md` → Tier classifier order). `agent.ResolveTier` resolves a single agent's first ready row.
 - **Children:** a dispatch derives a copy of the parent's overlay plus the call's input (`Overlay.Derive`) and never
   writes back. Children take only the table's inherited keys, then their own; shell model variables and kept
   credentials do not cross. A dispatch child is fenced to the leaf's concrete profile within the inherited fence

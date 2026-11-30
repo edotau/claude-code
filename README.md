@@ -45,7 +45,9 @@ claude-code configure                 # guided setup; reuses existing logins and
 claude-code vault set                 # store a credential in the encrypted vault (guided on a terminal)
 claude-code anthropic --model opus    # Claude Code on Anthropic; also sonnet, haiku, fable
 claude-code agents list               # which agent CLIs are installed
-claude-code agents ask --overlay '{"agent":"codex"}' "Review this branch."   # one-shot task, tools on by default
+claude-code agents ask "Review this branch."                                 # spreads across ready tier slots (tools on)
+claude-code agents ask --agent first-party "Design the migration."           # Claude, GPT and Gemini only (hybrid pi/CLI)
+claude-code agents ask --agent gemini --google-tools search "Latest Go API"  # pin one agent manually
 claude-code memory search <terms>     # search the memory bank
 ```
 
@@ -68,10 +70,14 @@ The full map is `CLAUDE.md` → Where things live. State formats, backups, `cont
 
 ## Agents and dispatch
 
-`claude-code agents ask --overlay '{"agent":"<name>"}' "<task>"` runs a task on another agent CLI and prints an
-envelope; tools are on by default; `"tools":false` turns them off (how that is enforced differs per agent, see
-Safety). Batches, retries, remote hosts and reviews: `claude-code agents ask -h` and
-[`rules/harness/agent.md`](rules/harness/agent.md). Examples:
+`claude-code agents ask "<task>"` classifies the brief's tier (`fast` / `standard` / `deep`, via `routing.classifier`
+default `["jev","fast"]`, keywords last) and rotates across every ready `(profile, model)` slot for that tier by
+lowest live load then least-recently-picked (`pi` for proxy-routed profiles, native CLI for Anthropic and OAuth logins).
+Pass `--agent <group|name>` (or `--overlay '{"agent":"..."}'`) to scope it: pool groups `all` (default) · `first-party`
+(Claude, GPT, Gemini) · `native` (Claude across Anthropic and Databricks) · `hybrids` (OpenCode, Copilot), or pin one
+agent (`claude`, `codex`, `gemini`, `opencode`, `copilot`, `pi`) while still rotating across its ready profiles. Tools
+are on by default; `"tools":false` turns them off (enforcement differs per agent, see Safety). Batches, retries, remote
+hosts and reviews: `claude-code agents ask -h` and [`rules/harness/agent.md`](rules/harness/agent.md). Examples:
 [`skills/subagent-workflows/references/agent-verbs.md`](skills/subagent-workflows/references/agent-verbs.md).
 In-session fan-out:
 [`rules/harness/workflow-tree.md`](rules/harness/workflow-tree.md) → Workflow.
@@ -83,9 +89,8 @@ model id per profile. Built-ins are in `internal/assets/providers/defaults.json`
 selects a launch's profile and `claude-code vault ls providers` shows credential state. **The harness itself stores
 secrets only in the encrypted vault (`claude-code vault set`)**, never in a plain file or `settings.json`; a provider
 may read a credential you supply through `auth.command`, `auth.file` or the environment.
-The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. Commands:
-[`rules/harness/providers.md`](rules/harness/providers.md). File shape, naming and routing:
-[`rules/harness/providers.md`](rules/harness/providers.md). Credential order and the Databricks menu sync:
+The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. Commands, file shape, naming and
+routing: [`rules/harness/providers.md`](rules/harness/providers.md). Credential order and the Databricks menu sync:
 [`rules/harness/credentials-proxy.md`](rules/harness/credentials-proxy.md).
 
 ## Safety
