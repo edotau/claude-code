@@ -91,6 +91,7 @@ type extractRow struct {
 	Signals     extractSignals `json:"signals"`
 	SHA256      string         `json:"sha256"`
 	DuplicateOf string         `json:"duplicate_of,omitempty"`
+	Class       extractClass   `json:"class,omitempty"` // per-class rule; report only, never changes Action
 }
 
 // extractGroup contains only candidates of one action and UTC modification week; keep rows are never batched.
@@ -784,6 +785,7 @@ type extractFolderTotal struct {
 type ExtractResult struct {
 	Rows    []extractRow         `json:"rows"`
 	Folders []extractFolderTotal `json:"folders"`
+	Classes []extractClassTotal  `json:"classes,omitempty"`
 }
 
 var extractFolderBudgets = map[string]int{"reports": 400, "worktrees": 150, "handoffs": 60, "archive": 200}
@@ -825,6 +827,7 @@ func classifyExtract(storeRoot string, opts extractOptions) (ExtractResult, erro
 		}
 	}
 	extractDuplicates(files)
+	extractClassify(files)
 	return extractResult(files), nil
 }
 
@@ -1167,6 +1170,7 @@ func extractResult(files []extractFile) ExtractResult {
 		result.Folders = append(result.Folders, *total)
 	}
 	slices.SortFunc(result.Folders, func(a, b extractFolderTotal) int { return strings.Compare(a.Folder, b.Folder) })
+	result.Classes = extractClassTotals(result.Rows)
 	return result
 }
 

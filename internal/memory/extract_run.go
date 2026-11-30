@@ -27,10 +27,11 @@ import (
 
 // ExtractRunOptions selects a read-only classification or an explicitly requested purge.
 type ExtractRunOptions struct {
-	DryRun bool
-	Purge  bool
-	Format string
-	Out    string
+	DryRun  bool
+	Purge   bool
+	ByClass bool // dry run only: list what each per-class rule would remove or rewrite
+	Format  string
+	Out     string
 }
 
 // extractRunReport includes the classified rows and the timestamp-free comparison digest.
@@ -72,6 +73,9 @@ func RunExtract(o ExtractRunOptions, w io.Writer) error {
 func validateExtractRun(o ExtractRunOptions) error {
 	if !o.DryRun && !o.Purge {
 		return errors.New("specify --dry-run or --purge")
+	}
+	if o.ByClass && !o.DryRun {
+		return errors.New("--by-class runs only with --dry-run; the per-class purge waits for the owner's yes")
 	}
 	if o.Format != "" && o.Format != "text" && o.Format != "json" {
 		return errors.New("--format must be text or json")
@@ -133,7 +137,25 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 	if o.Format == "json" {
 		return json.NewEncoder(w).Encode(rep)
 	}
+	if o.ByClass {
+		return printExtractClasses(w, rep)
+	}
 	return printExtract(w, rep)
+}
+
+func printExtractClasses(w io.Writer, rep extractRunReport) error {
+	for _, c := range rep.Classes {
+		if _, err := fmt.Fprintf(w, "class %s effect=%s files=%d bytes=%d why=%q\n", c.Class, c.Effect, c.Files, c.Bytes, c.Why); err != nil {
+			return err
+		}
+		for _, p := range c.Paths {
+			if _, err := fmt.Fprintf(w, "  %s\n", p); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := fmt.Fprintf(w, "dry run: nothing deleted; %d classes\n", len(rep.Classes))
+	return err
 }
 
 func extractRunOptions(strict bool) (extractOptions, error) {
