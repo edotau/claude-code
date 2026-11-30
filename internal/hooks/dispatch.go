@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -173,7 +174,9 @@ type dispatchMerge struct {
 	firstErr       error
 	log            io.Writer
 	rows           []hooktelemetry.Row
-	timeoutInput   map[string]any // bash-timeout's updated input, laid over another handler's rewrite at the end
+	orig           map[string]any    // the call's input before any rewrite
+	setBy          map[string]string // updatedInput key -> module that last set it
+	timeoutInput   map[string]any    // bash-timeout's updated input, laid over another handler's rewrite at the end
 }
 
 // applyTimeout sets bash-timeout's timeout on the merged update, or adopts its input when nothing else rewrote.
@@ -208,11 +211,7 @@ func (m *dispatchMerge) add(b Bound, event string, r core.Result) {
 		m.wtAt = append(m.wtAt, len(m.ctx)-1)
 	}
 	if r.UpdatedInput != nil {
-		if merged.UpdatedInput != nil {
-			m.fail(fmt.Errorf("%s/%s: second updatedInput on %s", b.Group, b.Spec.Name, event))
-			return
-		}
-		merged.UpdatedInput = r.UpdatedInput
+		m.composeInput(b.Spec.Name, r.UpdatedInput)
 	}
 	if r.UpdatedToolOutput != nil {
 		if merged.UpdatedToolOutput != nil {
@@ -222,6 +221,29 @@ func (m *dispatchMerge) add(b Bound, event string, r core.Result) {
 		merged.UpdatedToolOutput = r.UpdatedToolOutput
 	}
 	m.addWorktree(b, r)
+}
+
+// composeInput layers a rewrite over earlier ones: unchanged keys keep them, a conflicting key goes to the later one.
+func (m *dispatchMerge) composeInput(name string, up map[string]any) {
+	out := maps.Clone(m.merged.UpdatedInput)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for k, v := range up {
+		prev, seen := out[k]
+		if orig, had := m.orig[k]; had && reflect.DeepEqual(orig, v) && seen {
+			continue
+		}
+		if seen && !reflect.DeepEqual(prev, v) {
+			fmt.Fprintf(m.log, "hook dispatch: updatedInput.%s set by %s and %s; %s wins\n", k, m.setBy[k], name, name)
+		}
+		out[k] = v
+		if m.setBy == nil {
+			m.setBy = map[string]string{}
+		}
+		m.setBy[k] = name
+	}
+	m.merged.UpdatedInput = out
 }
 
 // joinContext joins the contexts in order; over the cap the worktree group's go first, so the cut falls elsewhere.
@@ -336,7 +358,7 @@ func Dispatch(bound []Bound, event string, in *core.Input, log io.Writer) (core.
 }
 
 func dispatch(bound []Bound, event string, in *core.Input, log io.Writer) (core.Result, []hooktelemetry.Row, error) {
-	m := &dispatchMerge{log: log}
+	m := &dispatchMerge{log: log, orig: in.ToolInput()}
 	var wg sync.WaitGroup
 	steps := plan(bound, event, in, &wg)
 	var gateFailed bool

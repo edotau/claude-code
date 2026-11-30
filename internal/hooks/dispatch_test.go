@@ -90,8 +90,8 @@ func TestDispatchSecondUpdatedInputAndRawStdout(t *testing.T) {
 		return func(*core.Input) core.Result { return core.Result{UpdatedInput: map[string]any{"k": v}} }
 	}
 	res, err := Dispatch([]Bound{bound("u1", "", time.Second, up(1)), bound("u2", "", time.Second, up(2))}, "PreToolUse", bashInput(), &bytes.Buffer{})
-	if err == nil || res.UpdatedInput["k"] != 1 {
-		t.Errorf("second updatedInput must error and be dropped: %v %+v", err, res)
+	if err != nil || res.UpdatedInput["k"] != 2 {
+		t.Errorf("second updatedInput must compose, later wins: %v %+v", err, res)
 	}
 	raw := func(*core.Input) core.Result { return core.Result{Stdout: "RAW"} }
 	res, err = Dispatch([]Bound{bound("other", "", time.Second, raw)}, "PreToolUse", bashInput(), &bytes.Buffer{})
