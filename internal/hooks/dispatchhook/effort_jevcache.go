@@ -73,25 +73,41 @@ func claimJevFill(key, brief string) bool {
 	if os.MkdirAll(jevCacheDir(), 0o755) != nil {
 		return false
 	}
-	f, err := os.OpenFile(jevBriefPath(key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.CreateTemp(jevCacheDir(), key+".claim*")
 	if err != nil {
-		fi, serr := os.Stat(jevBriefPath(key))
-		if serr != nil || time.Since(fi.ModTime()) <= jevFillStale || os.Remove(jevBriefPath(key)) != nil {
-			return false
-		}
-		// a dead fill's marker is gone: claim once more so this request starts the replacement
-		if f, err = os.OpenFile(jevBriefPath(key), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
-			return false
-		}
+		return false
 	}
+	own := f.Name()
+	defer func() { _ = os.Remove(own) }()
 	_, err = f.WriteString(brief)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(jevBriefPath(key))
+		return false
 	}
-	return err == nil
+	marker := jevBriefPath(key)
+	if os.Link(own, marker) == nil { // link fails when a marker exists, and the content is complete on arrival
+		return true
+	}
+	return takeOverStaleMarker(own, marker)
+}
+
+// takeOverStaleMarker replaces a dead fill's marker with own; only the hook whose rename succeeds wins.
+func takeOverStaleMarker(own, marker string) bool {
+	if fi, err := os.Stat(marker); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+		return false
+	}
+	taken := own + ".stale"
+	if os.Rename(marker, taken) != nil {
+		return false
+	}
+	defer func() { _ = os.Remove(taken) }()
+	if fi, err := os.Stat(taken); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+		_ = os.Link(taken, marker) // a rival replaced it first: put the live marker back
+		return false
+	}
+	return os.Link(own, marker) == nil
 }
 
 // pruneJevCache deletes expired .json entries and stale .brief markers, reading at most jevPruneMax dir entries.

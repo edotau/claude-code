@@ -803,6 +803,21 @@ func TestPlanGatePatchKeys(t *testing.T) {
 	}
 }
 
+// A cd into the old folder still names it: its mkdir stays (folder absent) and the write moves to the dated path.
+func TestRewriteMkdirsKeepsMkdirWhenCdNamesOldFolder(t *testing.T) {
+	cfg := rootEnv(t)
+	oldDir := filepath.Join(cfg, "plans", "elsewhere")
+	wrong := filepath.Join(oldDir, "2026-11-29-dated-plan.md")
+	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
+		"tool_input": map[string]string{"command": "mkdir -p " + oldDir + " && cd " + oldDir + " && cat > " + wrong + " <<'EOF'\nbody\nEOF"}})
+	res, ok := strayBash(core.ParseInput(bytes.NewReader(b)))
+	want := filepath.Join(plans.Home(cfg), "2026-11-29-dated-plan.md")
+	cmd, _ := res.UpdatedInput["command"].(string)
+	if !ok || !strings.Contains(cmd, "mkdir -p "+oldDir+" && cd "+oldDir) || !strings.Contains(cmd, "cat > "+want+" ") {
+		t.Fatalf("strayBash = %+v, ok=%v, want the old mkdir kept and the write at %s", res, ok, want)
+	}
+}
+
 func BenchmarkMirrorUnchangedDraft(b *testing.B) {
 	cfg := b.TempDir()
 	b.Setenv("CLAUDE_CONFIG_DIR", cfg)
