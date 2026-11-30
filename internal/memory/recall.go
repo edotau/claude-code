@@ -29,6 +29,11 @@ import (
 
 // recallPicks is the common query preparation and selection for prompt, agent and diagnostic recall.
 func recallPicks(ctx context.Context, session, query string, semantic, explain bool) ([]recallPick, recallTrace) {
+	return recallPicksSeen(ctx, seenBlocks(session), query, semantic, explain)
+}
+
+// recallPicksSeen is recallPicks over a caller-held seen set (the eval keeps it in memory).
+func recallPicksSeen(ctx context.Context, seen map[string]bool, query string, semantic, explain bool) ([]recallPick, recallTrace) {
 	trace := recallTrace{silent: true, embeddings: "not requested", cacheAge: "not inspected"}
 	q := textutil.TruncateRunes(strings.TrimSpace(query), recallQueryCapRunes)
 	tokens := textutil.Tokenize(q)
@@ -51,7 +56,6 @@ func recallPicks(ctx context.Context, session, query string, semantic, explain b
 	counted, weighed := make(chan boosts, 1), make(chan boosts, 1) // both load beside the bank search and each other
 	parallel.Go(func() { counted <- boosts{counts: returnCounts(time.Now())} }, func(err error) { counted <- boosts{err: err} })
 	parallel.Go(func() { weighed <- boosts{weights: recallWeights()} }, func(err error) { weighed <- boosts{err: err} })
-	seen := seenBlocks(session)
 	trace.seen = seen
 	ranked, files, segs := searchRecallTerms(terms, 0, true)
 	ranked = followReplaced(ranked, files, segs)
@@ -163,7 +167,20 @@ func recallBodyLine(e memoryEntry) string {
 }
 
 func recallPointerLine(e memoryEntry) string {
-	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallPointerCapRunes), false)
+	if recallTune.sentence {
+		return assets.MemoryRecallLine("", firstSentence(e.pointer()), false)
+	}
+	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallTune.pointerRunes), false)
+}
+
+// firstSentence is s up to and including its first sentence end (". ", "! ", "? " or the end of s).
+func firstSentence(s string) string {
+	for i := 0; i+1 < len(s); i++ {
+		if strings.ContainsRune(".!?", rune(s[i])) && s[i+1] == ' ' {
+			return s[:i+1]
+		}
+	}
+	return s
 }
 
 func capRecallPreview(s string, limit int) string {
@@ -215,10 +232,11 @@ func recallContextFor(picks []recallPick, expand, warm bool) (string, []SearchHi
 }
 
 func recallBudget(warm bool) (bodies, pointers, capChars int, floor float64) {
+	t := recallTune
 	if warm {
-		return 1, 2, recallTotalCapChars / 2, 0.6
+		return 1, 2, t.capChars / 2, 0.6
 	}
-	return recallBodies, recallPointers, recallTotalCapChars, recallScoreFloor
+	return recallBodies, recallPointers, t.capChars, t.floor
 }
 
 // PromptRecall is the UserPromptSubmit recall block for prompt, "" when nothing clears the floor.
@@ -433,6 +451,16 @@ func capRecallLines(lines []string) (string, int) {
 	return "", 0
 }
 
+// recallParams are the tunable recall settings; recallTune holds the live ones, the defaults outside RecallEval.
+type recallParams struct {
+	pointerRunes int
+	sentence     bool // pointers end at their first full sentence instead of a rune cap
+	capChars     int
+	floor        float64
+}
+
+var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, floor: recallScoreFloor}
+
 // Recall caps: under 4 distinct terms BM25 ranks noise; the total bounds the per-turn context cost.
 const (
 	recallMinTerms        = 4
@@ -628,7 +656,7 @@ func scoreRecall(c recallPick, top float64, admitted bool, sem *semanticQuery) (
 func recallPool(cands []SearchHit, top float64, need int, sem *semanticQuery, trace *recallTrace) []recallPick {
 	var pool []recallPick
 	for _, h := range cands {
-		kwOK := h.Matched >= need && h.Score >= top*recallScoreFloor
+		kwOK := h.Matched >= need && h.Score >= top*recallTune.floor
 		c := recallPick{hit: h}
 		c.score, kwOK = scoreRecall(c, top, kwOK, sem)
 		if !kwOK {
