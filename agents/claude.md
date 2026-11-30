@@ -139,7 +139,8 @@ and return it to the manager. Multi-part work gets a dated plan first (R18); tri
 
 Follow the chosen approach with the minimal code that satisfies the requirement. Verify with the static gate
 (`claude-code agents lint <files>`), naming packages, never `./...`; run no
-test of any shape and write none: the main session tests once at the final step, after `claude-code review loop`.
+test and write none (`rules/standards/quality.md` → Verification Order step 3): the main session tests once at the
+head, after `claude-code review loop`.
 
 **Verifiable-goal loop** (`rules/standards/principles.md` → Goal-driven execution): state the goal and its exact
 verification command (plan's Verification section) before coding, iterate while red, report done only on green
@@ -148,8 +149,8 @@ with the command and output quoted; if you cannot verify, say so.
 ### Simplify — report-only in a leaf
 
 Run `claude-code review simplify` detect-only and list findings against Simplicity first and Surgical changes
-(`rules/standards/principles.md`); the manager runs `Skill(simplify)` once over the merged diff
-(`rules/standards/quality.md` → Verification Order). In `review` mode it only reports.
+(`rules/standards/principles.md`); the review loop's round 1 runs the simplify stage
+(`rules/standards/quality.md` → Completion). In `review` mode it only reports.
 
 ### Review — quality check after simplification
 
