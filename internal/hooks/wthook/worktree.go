@@ -322,10 +322,14 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 		raw, _ = os.ReadFile(taken)
 		_ = os.Remove(taken)
 	}
-	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
-		return strings.TrimSpace(string(raw)), errors.New("divergence scan did not start")
+	line := ""
+	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
+		line = strings.TrimSpace(rest) // a line published for another checkout is dropped
 	}
-	return strings.TrimSpace(string(raw)), nil
+	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
+		return line, errors.New("divergence scan did not start")
+	}
+	return line, nil
 }
 
 // divergedLineFile is where the worker leaves the session's line (empty when none).
@@ -333,7 +337,7 @@ func divergedLineFile(session string) string {
 	return filepath.Join(paths.StateDir(), "worktree-diverged", worktree.SessionSlug(session)+".line")
 }
 
-// scanDiverged names a shared checkout's divergence once per (HEAD, upstream) pair, returning the seen key the caller records once published.
+// scanDiverged names a shared checkout's divergence once per (HEAD, upstream) pair; returns line and seen key.
 func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, string, error) {
 	d, err := divergedAt(ctx, run.dir)
 	if d == nil || err != nil {
@@ -367,7 +371,8 @@ func runBusyRefresh(session, dir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	in := &core.Input{SessionID: session, CWD: dir}
-	line, key, err := scanDiverged(ctx, in, newRun(ctx, in))
+	run := newRun(ctx, in)
+	line, key, err := scanDiverged(ctx, in, run)
 	if err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
@@ -380,7 +385,7 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	if err := paths.AtomicWriteNoSync(file, []byte(line), 0o600); err != nil {
+	if err := paths.AtomicWriteNoSync(file, []byte(run.checkout().top+"\n"+line), 0o600); err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
