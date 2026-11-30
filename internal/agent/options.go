@@ -148,11 +148,12 @@ func FilterOptions(rows []Option, c Constraints) []Option {
 
 // ModelRows is the ready rows serving model, in the order of its routing.modelRoutes entries ("provider:profile").
 func ModelRows(rows []Option, model string, routes []string) []Option {
-	return slices.DeleteFunc(routeOrder(rows, routes), func(o Option) bool { return !optionServesModel(o, model) })
+	return routeOrder(rows, routes, func(o Option) bool { return optionServesModel(o, model) })
 }
 
-// routeOrder is the ready rows in routes order, each provider·profile once.
-func routeOrder(rows []Option, routes []string) []Option {
+// routeOrder is the ready rows in routes order, each provider·profile once; keep (nil: all) filters before the
+// once-mark, so a refused row never shadows a later row of the same provider·profile.
+func routeOrder(rows []Option, routes []string, keep func(Option) bool) []Option {
 	var out []Option
 	type key struct{ prov, prof string }
 	seen := map[key]bool{}
@@ -162,7 +163,7 @@ func routeOrder(rows []Option, routes []string) []Option {
 			continue
 		}
 		for _, o := range rows {
-			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && !seen[key{o.Provider, o.Profile}] {
+			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && (keep == nil || keep(o)) && !seen[key{o.Provider, o.Profile}] {
 				seen[key{o.Provider, o.Profile}] = true
 				out = append(out, o)
 			}
@@ -232,15 +233,20 @@ type tierResolver struct {
 // on is the first row in alias's route order whose model passes the served check; zero when none does.
 func (tr *tierResolver) on(alias string) Resolution {
 	cell, _ := tr.t.Cell(tr.agent, alias)
-	for _, o := range routeOrder(tr.own, aliasRoutes(tr.reg, alias, tr.own)) {
+	pick := func(o Option) (*providers.Provider, string) {
 		p := tr.reg.Row(o.Profile)
 		m := cmp.Or(router.DatabricksModel(tr.agent, alias, p), cell.Model)
 		if m == "" && alias == models.Fable && agentid.Routing(tr.agent).AnthropicRoute {
 			m = alias // Claude Code runs its own fable alias; the table has no fable row
 		}
 		if m == "" || p == nil || !optionServesModel(o, m) {
-			continue
+			return nil, ""
 		}
+		return p, m
+	}
+	eligible := func(o Option) bool { p, _ := pick(o); return p != nil }
+	for _, o := range routeOrder(tr.own, aliasRoutes(tr.reg, alias, tr.own), eligible) {
+		p, m := pick(o)
 		wire, failed, _ := checkServed(tr.agent, p, m, tr.now)
 		if failed != nil {
 			tr.misses = append(tr.misses, failed.Served...)
