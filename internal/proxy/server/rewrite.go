@@ -43,6 +43,12 @@ func sessionScope(in *http.Request) ([]string, bool) {
 	return scope, ok
 }
 
+// fenced reports a token with a closed confinement fence; the router secret and a scope-only token are not.
+func fenced(in *http.Request) bool {
+	f, _ := in.Context().Value(fenceKey{}).(sessionFence)
+	return !f.open && len(f.names) > 0
+}
+
 // sessionFailoverProvider is the provider group allowed for internal failover hops, or "" when pinned to scope.
 func sessionFailoverProvider(in *http.Request) string {
 	if in == nil {
