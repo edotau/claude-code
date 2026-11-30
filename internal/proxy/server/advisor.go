@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -38,17 +39,17 @@ const (
 		"and what to check before it finishes. Do not call tools."
 )
 
-// settingsAdvisorID is the user settings.json advisorModel as a canonical id, cached by mtime; "" if unset or unknown.
+// settingsAdvisorID is user settings.json's advisorModel as a canonical id, cached by mtime and size; "" if unset.
 func (r *Router) settingsAdvisorID() string {
 	file := settings.SettingsFile()
 	fi, err := os.Stat(file)
 	r.advisorMu.Lock()
 	defer r.advisorMu.Unlock()
 	if err != nil {
-		r.advisorStamp, r.advisorID = time.Time{}, ""
+		r.advisorStamp, r.advisorSize, r.advisorID = time.Time{}, 0, ""
 		return ""
 	}
-	if fi.ModTime().Equal(r.advisorStamp) {
+	if fi.ModTime().Equal(r.advisorStamp) && fi.Size() == r.advisorSize {
 		return r.advisorID
 	}
 	raw, err := os.ReadFile(file)
@@ -62,7 +63,7 @@ func (r *Router) settingsAdvisorID() string {
 	if s.AdvisorModel != "" {
 		r.advisorID, _, _ = models.Resolve(s.AdvisorModel)
 	}
-	r.advisorStamp = fi.ModTime()
+	r.advisorStamp, r.advisorSize = fi.ModTime(), fi.Size()
 	return r.advisorID
 }
 
@@ -81,18 +82,23 @@ func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body prox
 	if _, _, _, err := r.advisorTarget(in, &translate.Advisor{Model: id}); err != nil {
 		return body
 	}
-	return spliceAdvisorTool(body, tools, id)
+	return addAdvisorTool(body, tools, id)
 }
 
-// spliceAdvisorTool inserts the tool before the closing "]" of tools, leaving every other byte of the body as sent.
-func spliceAdvisorTool(body proxyBody, tools []byte, id string) proxyBody {
-	// tools is a subslice of raw (decodeProxyBody), so its offset is the capacity difference
-	end := cap(body.raw) - cap(tools) + len(tools) - 1
-	if end < 0 || end >= len(body.raw) || body.raw[end] != ']' {
+// addAdvisorTool appends the advisor server tool to tools and re-encodes the top level, as flattenAdvisorHistory does.
+func addAdvisorTool(body proxyBody, tools []byte, id string) proxyBody {
+	var list []json.RawMessage
+	if json.Unmarshal(tools, &list) != nil {
 		return body
 	}
 	tool, _ := json.Marshal(map[string]string{"type": "advisor_20260301", "name": translate.AdvisorName, "model": id})
-	return decodeProxyBody(slices.Concat(body.raw[:end], []byte(","), tool, body.raw[end:]))
+	top := maps.Clone(body.top)
+	top["tools"], _ = json.Marshal(append(list, tool))
+	raw, err := json.Marshal(top)
+	if err != nil {
+		return body
+	}
+	return decodeProxyBody(raw)
 }
 
 // advisorLimit is the tool's max_uses (default 3), held to searchRoundCap; 0 when the request has no advisor.

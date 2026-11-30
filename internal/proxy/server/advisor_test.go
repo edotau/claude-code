@@ -340,15 +340,22 @@ func TestWithAdvisorTool(t *testing.T) {
 	}
 }
 
-func TestWithAdvisorToolKeepsBodyBytes(t *testing.T) {
+func TestWithAdvisorToolKeepsMessages(t *testing.T) {
 	useSettings(t, `{"advisorModel":"fable"}`)
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
 	body := `{"model":"m","tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"<a & b>"}]}`
 	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
-	got := string(newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true).raw)
-	want := strings.Replace(body, `{"name":"Bash"}]`, `{"name":"Bash"},{"model":"claude-fable-5-2","name":"advisor","type":"advisor_20260301"}]`, 1)
-	if got != want {
-		t.Errorf("only the tool may be added:\n got %s\nwant %s", got, want)
+	got := newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true).raw
+	var out struct {
+		Model    string
+		Tools    []map[string]string
+		Messages []struct{ Content string }
+	}
+	if err := json.Unmarshal(got, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Model != "m" || len(out.Tools) != 2 || out.Tools[1]["model"] != "claude-fable-5-2" || out.Messages[0].Content != "<a & b>" {
+		t.Errorf("only the tool may be added: %s", got)
 	}
 }
 

@@ -90,6 +90,7 @@ type Router struct {
 
 	advisorMu    sync.Mutex
 	advisorStamp time.Time // settings.json mtime advisorID was read at
+	advisorSize  int64     // and its size, for file systems with coarse mtimes
 	advisorID    string    // the canonical id of settings.json's advisorModel; "" = none
 }
 
