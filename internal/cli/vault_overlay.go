@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/vaultdoc"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/vault"
+	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/proxyteam"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -160,7 +161,19 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	audit.Log(audit.OverlaySet, key, fmt.Sprintf("%d -> %d bytes", old, len(raw)))
 	fmt.Fprintf(os.Stderr, "overlay %s set: %d -> %d bytes\n", key, old, len(raw))
 	printListConverted(os.Stderr, stored)
+	reloadProxy(key)
 	return 0
+}
+
+// reloadProxy restarts a running proxy after a providers set: it reads the registry once, at start.
+func reloadProxy(key string) {
+	switch {
+	case key != "providers":
+	case proxy.SpawnReload():
+		fmt.Fprintln(os.Stderr, "proxy: restarting in the background to load the new providers")
+	default:
+		fmt.Fprintln(os.Stderr, "proxy: could not start a reload; run claude-code gateway proxy --restart --force")
+	}
 }
 
 // printListConverted names the rows stored from a `vault ls providers` document; stored is nil for an overlay document.

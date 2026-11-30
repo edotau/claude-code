@@ -105,11 +105,16 @@ func SpawnStart() bool { return spawnClaimed("--start") }
 // SpawnReplace replaces a stale daemon detached (`--restart --if-changed`: skipped while requests are in flight).
 func SpawnReplace() bool { return spawnClaimed("--restart", "--if-changed") }
 
+// SpawnReload restarts a running proxy detached to reread the providers; in-flight streams drain on the old one.
+func SpawnReload() bool { return spawnProxy("--restart", "--force") }
+
 // spawnClaimed runs `gateway proxy <args>` detached under the watchdog's one claim per restartRetry.
 func spawnClaimed(args ...string) bool {
-	if !claimRestart(time.Now()) {
-		return false
-	}
+	return claimRestart(time.Now()) && spawnProxy(args...)
+}
+
+// spawnProxy runs `gateway proxy <args>` detached from the installed shared binary.
+func spawnProxy(args ...string) bool {
 	exe, err := paths.SelfBinary()
 	if err != nil {
 		return false
