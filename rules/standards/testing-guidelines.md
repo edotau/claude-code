@@ -111,12 +111,12 @@ When a test fails, it is guilty until its expectation traces to the spec, the re
 which. A repair leaf owns only the named test files; the brief gives the failures and the intended behaviour.
 
 1. Use the captured failures (repair-leaf contract: `quality.md` → Completion → Broken tests; main runs by exact
-   name). Re-run a red seen under parallel load alone before calling it a regression. Suite scope: Several worktrees.
+   name). Main re-runs a red seen under parallel load alone before calling it a regression. Scope: Several worktrees.
 2. Classify each failure with evidence: **test wrong** (the contract changed on purpose: update the expectation, keep
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).
-3. Repair only test-wrong failures, re-run, and report before and after counts from real output; after 3 attempts on
-   one test, report it instead.
+3. Repair only test-wrong failures; validate with `claude-code agents lint <test-files>`. Main re-runs by exact name
+   and reports before/after counts from real output; after 3 failed repair rounds on one test, report it instead.
 
 Never change product code to green a repair, weaken an assertion, edit a
 migration to go green, or invent a framework.

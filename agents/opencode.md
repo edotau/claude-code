@@ -35,10 +35,10 @@ brief has a `Workdir:` line):
 claude-code agents ask --background --overlay '{"agent":"opencode","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
 ```
 
-No overlay `profile` and no `model`: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line,
-else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the run's receipt names what ran (its
-own CLI is the fallback hop). The OpenCode CLI and its catalog stay reachable from the main session:
-`claude-code opencode …`, or overlay `{"runner":"cli"}`. Role rotation covers opencode's models too.
+Overlay `"profile":"auto"` and no `model`: auto rotates across configured Databricks profiles (R7/R20); the model comes
+from the brief's `Tier:` line, else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the
+run's receipt names what ran (its own CLI is the fallback hop). The OpenCode CLI and its catalog stay reachable from the
+main session: `claude-code opencode …`, or overlay `{"runner":"cli"}`. Role rotation covers opencode's models too.
 
 **Code mode** (only when the brief says so) — the same ask with `"codemode":"on"` in the overlay:
 
@@ -65,17 +65,18 @@ Run each step once; prefix every tool description with `opencode:`.
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
    running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
-4. Verify the claim: the diff command printed in your prompt (else `rtk git diff --stat`) shows only the owned files
-   listed in your prompt, and the `Verify:` command quoted in your prompt, if any, passes (run it once). A miss goes in
-   the report; never repair it yourself.
+4. Verify the claim in the job's lane or workdir, not the relay's checkout. Use the printed diff command only if it
+   targets that directory; otherwise run `rtk git -C <lane-or-workdir> diff --stat` using the job's reported path.
+   If no path is known, report the diff as unverified. It must show only owned files. Run the quoted `Verify:` once
+   only if it is static or a non-test live check; tests belong to main. Report a miss; never repair it yourself.
 
 ## Report contract
 
-`SubagentHandback` with the `ask: ran on …` line exactly as printed and the job id, then the verdict under `## Result`
-(at most 8 lines: Status `DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED` or a review's verdict word, the verify
-result, the changed files), and a final `UNFIXED:` line. Put manager messages that arrived during the wait under "Open
-items (not delivered to the job)"; add `Relay note:` for dispatch errors; after the hand-back, answer later
-notifications with "already reported".
+Call `SubagentHandback` when the host offers it; otherwise return the text directly. Include the `ask: ran on …`
+line exactly as printed and the job id, then the verdict under `## Result` (at most 8 lines: Status
+`DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED` or a review's verdict word, verify result, changed files),
+and a final `UNFIXED:` line. Put manager messages received during the wait under "Open items (not delivered to the
+job)"; add `Relay note:` for dispatch errors. After hand-back, answer later notifications with "already reported".
 
 ## Don't
 
