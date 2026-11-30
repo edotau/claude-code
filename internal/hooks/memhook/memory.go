@@ -28,7 +28,6 @@ func Start(in *core.Input) core.Result {
 	defer cancel()
 	cwd := cwdOf(in)
 	now := time.Now()
-	claude.NoteSession(in.SessionID) // a session the launcher never named (/clear, a fork) still resumes on its launch
 	var ctx, notice, plansLine string
 	var mu sync.Mutex // the three legs mark concurrently
 	legs := map[string]time.Duration{}
@@ -37,11 +36,15 @@ func Start(in *core.Input) core.Result {
 		defer mu.Unlock()
 		legs[leg] += time.Since(start)
 	}
+	t0 := time.Now()
+	claude.NoteSession(in.SessionID) // a session the launcher never named (/clear, a fork) still resumes on its launch
+	mark("note", t0)
 	parallel.Rethrow(parallel.All(3, func(i int) error {
 		t := time.Now()
 		switch i {
 		case 0:
 			ctx = memory.StartSession(in.SessionID, cwd, now, mark)
+			mark("session", t)
 		case 1:
 			reg := loadRegistry() // one registry load serves the served refresh and the pin check
 			pins := pinsOf(hctx, reg, now)
@@ -63,16 +66,16 @@ func Start(in *core.Input) core.Result {
 		res.SystemMessage = memory.ConsumeCatchupNote()
 		mark("catchup", t)
 	}
-	if in.Source == "compact" || in.Source == "clear" {
-		t := time.Now()
-		res = withResume(in, res, cwd, now)
-		mark("resume", t)
-	}
+	res = withResume(in, res, cwd, now, mark)
 	return res
 }
 
 // withResume adds the compact/clear resume note and, after a compact, the steward handoff body that fits.
-func withResume(in *core.Input, res core.Result, cwd string, now time.Time) core.Result {
+func withResume(in *core.Input, res core.Result, cwd string, now time.Time, mark func(string, time.Time)) core.Result {
+	if in.Source != "compact" && in.Source != "clear" {
+		return res
+	}
+	defer mark("resume", time.Now())
 	note := memory.ResumeNote(in.Source, in.SessionID, cwd, now)
 	if note == "" {
 		return res
