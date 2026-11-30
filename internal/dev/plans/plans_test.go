@@ -831,12 +831,12 @@ func TestArchiveEligibility(t *testing.T) {
 	}
 }
 
-// Rule 6: the archive folder is the plans folder's name, @home included; no hard-coded harness name.
+// Rule 6: the archive folder is the plans folder's name, home included; no hard-coded harness name.
 func TestArchiveDirIsThePlansName(t *testing.T) {
 	hermetic(t)
 	repo := gitRepo(t, "main")
 	hosttest.In(t, repo, "remote", "add", "origin", "https://example.invalid/acme/widget.git")
-	for root, want := range map[string]string{"": "@home", repo: "widget"} {
+	for root, want := range map[string]string{"": "home", repo: "widget"} {
 		if got := archiveDir(root); got != filepath.Join(paths.MemoryStoreDir(), "archive", "plans", want) {
 			t.Errorf("archiveDir(%q) = %s, want archive/plans/%s", root, got, want)
 		}

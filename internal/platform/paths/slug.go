@@ -47,8 +47,8 @@ func ProjectSlug(root string) string {
 	return string(b)
 }
 
-// HomeRepo names the work outside any git repo; '@' never survives repoPart, so no repo can claim it.
-const HomeRepo = "@home"
+// HomeRepo names the work outside any git repo; a repo named home is owner-qualified (plans.pickName).
+const HomeRepo = "home"
 
 // Repo is a checkout's name, the owner a clash qualifies it with, and the key (origin URL, else path) owning it.
 type Repo struct{ Name, Owner, Key string }

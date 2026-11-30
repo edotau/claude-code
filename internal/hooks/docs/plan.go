@@ -455,7 +455,7 @@ func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, 
 	return dest, err == nil, err
 }
 
-// strayExempt is a plans/<x>/ folder a write may stay in: archive/, @home, a repo home, or one holding a dated plan.
+// strayExempt is a plans/<x>/ folder a write may stay in: archive/, home, a repo home, or one holding a dated plan.
 func strayExempt(dir string) bool {
 	name := filepath.Base(dir)
 	if name == "archive" || name == paths.HomeRepo || plans.IsRepoFolder(name) {

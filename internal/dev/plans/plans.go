@@ -339,24 +339,21 @@ func Name(repoRoot string) string {
 	return name
 }
 
-// keylessName is a folder name outside git: root's directory name, or @home when a repo already claimed it.
+// keylessName is a folder name outside git: root's directory name, or home for ~, no name, archive or a repo's folder.
 func keylessName(root, name string) string {
-	if name == paths.HomeRepo && root != "" {
+	if name == paths.HomeRepo && root != "" && !isUserHome(root) {
 		name = cmp.Or(paths.FolderName(root), paths.HomeRepo)
 	}
 	if reg, err := cachedNames(); name == "archive" || err == nil && reg[name] != "" { // archive/ is the archive folder
 		return paths.HomeRepo
 	}
-	if name != paths.HomeRepo && !hasEntries(name) && hasEntries(paths.HomeRepo) {
-		return paths.HomeRepo // legacy plans stay readable until the new folder holds its own
-	}
 	return name
 }
 
-// hasEntries reports whether the plans folder name holds any file.
-func hasEntries(name string) bool {
-	entries, err := os.ReadDir(filepath.Join(paths.ConfigDir(), "plans", name))
-	return err == nil && len(entries) > 0
+// isUserHome reports whether root is the user's home directory, whose plans file under home.
+func isUserHome(root string) bool {
+	h, err := os.UserHomeDir()
+	return err == nil && filepath.Clean(root) == filepath.Clean(h)
 }
 
 // namesSnap is the registry as last read, valid while the file's mtime and size match.
@@ -439,10 +436,10 @@ func claimName(repo paths.Repo) string {
 
 // pickName is repo's name under reg and whether reg lacks that claim.
 func pickName(reg map[string]string, repo paths.Repo) (string, bool) {
-	if owner, ok := reg[repo.Name]; !ok || owner == repo.Key || repo.Owner == "" {
+	if owner, ok := reg[repo.Name]; repo.Name != paths.HomeRepo && (!ok || owner == repo.Key || repo.Owner == "") {
 		return repo.Name, !ok
 	}
-	q := paths.Slug(repo.Owner+"-"+repo.Name, "._-", 0, repo.Name)
+	q := paths.Slug(cmp.Or(repo.Owner, "repo")+"-"+repo.Name, "._-", 0, repo.Name) // home is the non-repo folder
 	return q, reg[q] == ""
 }
 
@@ -480,7 +477,7 @@ func PlanRepo(plan, cwdTop string) string {
 	return ""
 }
 
-// homeOf is the plan's directory when it is a direct child of the plans root, else the @home folder.
+// homeOf is the plan's directory when it is a direct child of the plans root, else the home folder.
 func homeOf(plan string) string {
 	dir := filepath.Dir(plan)
 	if paths.SamePath(filepath.Dir(dir), filepath.Join(paths.ConfigDir(), "plans")) {
