@@ -223,25 +223,38 @@ func (m *dispatchMerge) add(b Bound, event string, r core.Result) {
 	m.addWorktree(b, r)
 }
 
-// composeInput layers a rewrite over earlier ones: unchanged keys keep them, a conflicting key goes to the later one.
+// composeInput layers a rewrite over earlier ones: each rewrite is a full map, diffed against the original input.
+// Changed or added keys are set, original keys it omits are deletions, and unchanged keys carried through neither
+// restore a deletion nor undo an earlier change. A conflicting key goes to the later handler.
+// Limit: a later deliberate revert to the original value is indistinguishable from a carry-through and is ignored.
 func (m *dispatchMerge) composeInput(name string, up map[string]any) {
 	out := maps.Clone(m.merged.UpdatedInput)
 	if out == nil {
 		out = map[string]any{}
 	}
+	if m.setBy == nil {
+		m.setBy = map[string]string{}
+	}
 	for k, v := range up {
 		prev, seen := out[k]
-		if orig, had := m.orig[k]; had && reflect.DeepEqual(orig, v) && seen {
+		by, touched := m.setBy[k]
+		if orig, had := m.orig[k]; had && reflect.DeepEqual(orig, v) {
+			if !touched {
+				out[k] = v
+			}
 			continue
 		}
-		if seen && !reflect.DeepEqual(prev, v) {
-			fmt.Fprintf(m.log, "hook dispatch: updatedInput.%s set by %s and %s; %s wins\n", k, m.setBy[k], name, name)
+		if touched && (!seen || !reflect.DeepEqual(prev, v)) {
+			fmt.Fprintf(m.log, "hook dispatch: updatedInput.%s set by %s and %s; %s wins\n", k, by, name, name)
 		}
 		out[k] = v
-		if m.setBy == nil {
-			m.setBy = map[string]string{}
-		}
 		m.setBy[k] = name
+	}
+	for k := range m.orig {
+		if _, kept := up[k]; !kept {
+			delete(out, k)
+			m.setBy[k] = name
+		}
 	}
 	m.merged.UpdatedInput = out
 }
@@ -358,7 +371,7 @@ func Dispatch(bound []Bound, event string, in *core.Input, log io.Writer) (core.
 }
 
 func dispatch(bound []Bound, event string, in *core.Input, log io.Writer) (core.Result, []hooktelemetry.Row, error) {
-	m := &dispatchMerge{log: log, orig: in.ToolInput()}
+	m := &dispatchMerge{log: log, orig: in.CloneToolInput()}
 	var wg sync.WaitGroup
 	steps := plan(bound, event, in, &wg)
 	var gateFailed bool
