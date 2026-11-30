@@ -529,6 +529,10 @@ func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
 
 // simplify runs the simplify stage to completion; its outcome lands in d.simp. An unreadable or empty base skips it.
 func (d *reviewLoop) simplify(ctx context.Context) {
+	if d.o.Commit != "" && !commitIsHead(ctx, d.root, d.o.Commit) { // base X^ would let the leaf edit every file changed since X
+		loopLogf("simplify skipped: --commit %s is not HEAD", d.o.Commit)
+		return
+	}
 	base, err := d.baseRef(ctx)
 	if err != nil {
 		loopLogf("simplify skipped: %v", err)
@@ -558,6 +562,13 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	if simplifyWrote(before, patchOf(d.root, base), files) {
 		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
 	}
+}
+
+// commitIsHead reports whether --commit resolves to HEAD; an unresolvable ref counts as not HEAD.
+func commitIsHead(ctx context.Context, root, commit string) bool {
+	c, err := proc.RunGit(ctx, root, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
+	h, herr := proc.RunGit(ctx, root, "rev-parse", "HEAD")
+	return err == nil && herr == nil && strings.TrimSpace(c) == strings.TrimSpace(h)
 }
 
 // review runs one ledgered round, a diff round or a concept lens round, and prints it unless the format is JSON.
