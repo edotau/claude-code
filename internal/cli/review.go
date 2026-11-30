@@ -177,7 +177,7 @@ var reviewPage = helptext.Page{
 	Usage: "claude-code review <tool> [args...]",
 	About: "Review detectors and the review-round ledger; each tool has its own flags.",
 	Commands: [][2]string{
-		{"lint", "goanalyze on packages (golangci-lint since --base in a repo with its own config)"},
+		{"lint", "goanalyze on packages; golangci-lint if the repo has its config"},
 		{"simplify", "complexity + quality pass (--complexity, --comments)"},
 		{"diff", "diff lines that don't trace to the task"},
 		{"pr", "a branch's changes by category, risk and review order"},
