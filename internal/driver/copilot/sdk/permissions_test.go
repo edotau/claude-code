@@ -87,8 +87,8 @@ func TestPermissionHandlerRecordsApproval(t *testing.T) {
 	}
 }
 
-// verdict names a decision for the conformance table.
-func verdict(d rpc.PermissionDecision) string {
+// decisionName names a decision for the conformance table.
+func decisionName(d rpc.PermissionDecision) string {
 	switch d.(type) {
 	case *rpc.PermissionDecisionApproveOnce:
 		return "approve"
@@ -108,32 +108,35 @@ func TestPermissionConformanceCopilotColumn(t *testing.T) {
 		reqs = append(reqs, c.req)
 	}
 	for _, tc := range []struct {
-		cell     string
-		o        Options
-		managed  bool
-		want     string
-		toolsOn  bool
-		approves bool
+		cell    string
+		o       Options
+		managed bool
+		want    string
+		toolsOn bool
 	}{
-		{"C1 C5 C7 tools on approves", Options{AllowAllTools: true}, false, "approve", true, true},
-		{"C6 fleet leaves the verdict alone", Options{AllowAllTools: true, Fleet: true}, false, "approve", true, true},
-		{"managed settings win", Options{AllowAllTools: true}, true, "noresult", true, true},
-		{"C9 tools off rejects", Options{}, false, "reject", false, false},
-		{"C9 tools off ignores managed settings", Options{}, true, "reject", false, false},
+		// C1, C5 and C7 give the same result in the copilot column.
+		{"C1 C5 C7 tools on approves", Options{AllowAllTools: true}, false, "approve", true},
+		{"C6 fleet leaves the verdict alone", Options{AllowAllTools: true, Fleet: true}, false, "approve", true},
+		// The handler records approval before returning noresult; managed settings then decide the verdict.
+		{"managed settings win", Options{AllowAllTools: true}, true, "noresult", true},
+		{"C9 tools off rejects", Options{}, false, "reject", false},
+		{"C9 tools off ignores managed settings", Options{}, true, "reject", false},
 	} {
-		if got := buildSessionConfig(tc.o).AvailableTools == nil; got != tc.toolsOn {
-			t.Errorf("%s: tool list left unset = %v, want %v", tc.cell, got, tc.toolsOn)
-		}
-		for _, r := range reqs {
-			var approved atomic.Bool
-			inv := copilot.PermissionInvocation{ManagedSettingsEnabled: tc.managed}
-			d, err := permissionHandler(tc.o, &approved)(r, inv)
-			if err != nil {
-				t.Fatalf("%s/%s: %v", tc.cell, r.Kind(), err)
+		t.Run(tc.cell, func(t *testing.T) {
+			if got := buildSessionConfig(tc.o).AvailableTools == nil; got != tc.toolsOn {
+				t.Errorf("%s: tool list left unset = %v, want %v", tc.cell, got, tc.toolsOn)
 			}
-			if got := verdict(d); got != tc.want || approved.Load() != tc.approves {
-				t.Errorf("%s/%s: %s approved %v; want %s %v", tc.cell, r.Kind(), got, approved.Load(), tc.want, tc.approves)
+			for _, r := range reqs {
+				var approved atomic.Bool
+				inv := copilot.PermissionInvocation{ManagedSettingsEnabled: tc.managed}
+				d, err := permissionHandler(tc.o, &approved)(r, inv)
+				if err != nil {
+					t.Fatalf("%s/%s: %v", tc.cell, r.Kind(), err)
+				}
+				if got := decisionName(d); got != tc.want || approved.Load() != tc.toolsOn {
+					t.Errorf("%s/%s: %s approved %v; want %s %v", tc.cell, r.Kind(), got, approved.Load(), tc.want, tc.toolsOn)
+				}
 			}
-		}
+		})
 	}
 }
