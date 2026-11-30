@@ -301,6 +301,7 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	hops = append(hops, rosterHops(d.fixer, rosterCands(ctx))...) // other families after the author's own ladder
 	d.reviewers = pickReviewers(author, hops, reviewerCount(ctx, d))
 	d.reviewer = d.reviewers[0]
 	return nil

@@ -223,15 +223,31 @@ type rosterHop struct {
 
 // rosterReviewer is the first available roster agent whose own first hop's model is another family, else fallback.
 func rosterReviewer(ctx context.Context, author, authorModel string, fallback Reviewer) Reviewer {
+	return pickRoster(author, authorModel, rosterCands(ctx), fallback)
+}
+
+// rosterCands is every roster agent's own first hop; available means its own route resolves, through a runner or natively.
+func rosterCands(ctx context.Context) []rosterHop {
 	var cands []rosterHop
 	for _, n := range agent.RosterNames() {
-		c := rosterHop{Name: n} // available means its own route resolves, through a runner (pi) or natively
+		c := rosterHop{Name: n}
 		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
 			c.Hop, c.OK = hops[0], true
 		}
 		cands = append(cands, c)
 	}
-	return pickRoster(author, authorModel, cands, fallback)
+	return cands
+}
+
+// rosterHops is the available roster hops other than pi and the author, each labelled with the asked agent's name.
+func rosterHops(author string, cands []rosterHop) []Reviewer {
+	var out []Reviewer
+	for _, c := range cands {
+		if c.OK && c.Name != agentid.Pi && c.Name != author {
+			out = append(out, Reviewer{Agent: c.Name, Model: c.Hop.Model})
+		}
+	}
+	return out
 }
 
 // pickRoster skips pi (a runner), the author and unavailable agents, and labels a pick with the asked agent's name.
