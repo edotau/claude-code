@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/schemas"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -118,7 +118,7 @@ var reviewFormat = schemas.Register(schemas.Format{
 func newReviewID() string {
 	var b [3]byte
 	_, _ = rand.Read(b[:]) // a failed read leaves zeros: the stamp alone still names the review
-	return "review-" + time.Now().UTC().Format("20060102T150405.000") + "-" + hex.EncodeToString(b[:])
+	return fmt.Sprintf("review-%s-%x", time.Now().UTC().Format("20060102T150405.000"), b)
 }
 
 func newReviewFile(head, base string, dirty []string) reviewFile {
@@ -253,7 +253,11 @@ func (st *reviewFile) resolve(root, id, kind, cite string) error {
 		return fmt.Errorf("review: %q is settled (%s); a settled finding is never re-opened", id, f.Resolution)
 	}
 	switch kind {
-	case "fix", "escalate", resTechdebt:
+	case "fix":
+	case "escalate", resTechdebt:
+		if severity.Of(f.Severity) >= severity.High {
+			return fmt.Errorf("review: %q is %s: fix it, or contest it with a file:line", id, f.Severity)
+		}
 	case "contest":
 		if err := checkCite(root, cite); err != nil {
 			return err
