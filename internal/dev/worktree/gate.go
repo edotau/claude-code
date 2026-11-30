@@ -322,8 +322,8 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 		return docsGateOrNone(docs)
 	}
 	gate, source = toolchainGate(dir, dirs)
-	if source == "" {
-		return docsGateOrNone(docs)
+	if source == "" { // code targets the toolchain cannot scope: docs checks alone would pass them unverified
+		return "", "none"
 	}
 	// Only a Go module with an explicit lint target has a scoped lint check.
 	if lintCheck && scopedLintAvailable(dir) {
@@ -382,7 +382,8 @@ func validGoScope(dir string, dirs []string) []string {
 
 // goWithFiles widens a .go target to its dir when ./dir would fail, and climbs a no-.go dir to one with Go files.
 func goWithFiles(dir, d string) (string, bool) {
-	if strings.HasSuffix(d, ".go") && (inTestdata(d) || !hasDirectGo(filepath.Join(dir, path.Dir(d)))) {
+	d = outsideTestdata(d) // a fixture belongs to the package that owns its testdata
+	if strings.HasSuffix(d, ".go") && !hasDirectGo(filepath.Join(dir, path.Dir(d))) {
 		d = path.Dir(d)
 	}
 	up := goDir(d)
@@ -411,7 +412,13 @@ func goPackage(dir, d string) string {
 	return nearestExisting(dir, d)
 }
 
-func inTestdata(t string) bool { return slices.Contains(strings.Split(t, "/"), "testdata") }
+func outsideTestdata(t string) string {
+	parts := strings.Split(t, "/")
+	if i := slices.Index(parts, "testdata"); i >= 0 {
+		return path.Join(append([]string{"."}, parts[:i]...)...)
+	}
+	return t
+}
 
 // hasDirectGo reports whether d itself (not a subdirectory) holds a .go file.
 func hasDirectGo(d string) bool {
