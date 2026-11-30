@@ -288,7 +288,7 @@ func loginForward(args []string) ([]string, int) {
 		return slices.Delete(slices.Clone(args), i, i+1), 0
 	}
 	flags := flagValues(args[2:])
-	if flags["as"] == "sp" || boolFlagOn(args[2:], "dry-run", "h", "help") {
+	if boolFlagOn(args[2:], "dry-run", "h", "help") {
 		return args, 0
 	}
 	port, out := oauth.DefaultPort, slices.Clone(args)
