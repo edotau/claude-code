@@ -5,6 +5,9 @@ package tree
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -164,7 +167,7 @@ func jobCells(d Dispatch, now time.Time) []string {
 
 // jobMarker is the job's status glyph.
 func jobMarker(d Dispatch) string {
-	if d.Status == "lost" {
+	if d.Status == statusLost {
 		return statusGlyph(statusError)
 	}
 	if d.Status == "ok" {
@@ -173,12 +176,104 @@ func jobMarker(d Dispatch) string {
 	return statusGlyph(d.Status)
 }
 
-// addJobs adds the machine-wide dispatch job nodes under a column-name row, one row each; detail adds the lines.
+// jobSummaryHeader summarizes active dispatch counts (running, quiet, lost) above the top-level jobs table.
+func jobSummaryHeader(rows []nested) string {
+	var running, quiet, lost int
+	for _, r := range rows {
+		switch r.Status {
+		case statusRunning:
+			running++
+			if r.Quiet {
+				quiet++
+			}
+		case statusLost:
+			lost++
+		}
+	}
+	var parts []string
+	if running > 0 {
+		parts = append(parts, fmt.Sprintf("%d running", running))
+	}
+	if quiet > 0 {
+		parts = append(parts, fmt.Sprintf("%d quiet", quiet))
+	}
+	if lost > 0 {
+		parts = append(parts, fmt.Sprintf("%d lost", lost))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("active dispatches (%d)", len(rows))
+	}
+	return "active dispatches (" + strings.Join(parts, " · ") + ")"
+}
+
+// jobActivity is the trailing activity text of a dispatch row: optional [repo], short clock id, and live/task summary.
+func jobActivity(d Dispatch, showRepo bool) string {
+	var body []string
+	if clock := dispatchClock(d.ID); clock != "" {
+		body = append(body, clock)
+	}
+	switch {
+	case d.Status == statusLost && d.Task != "":
+		body = append(body, "lost · "+textutil.OneLine(d.Task))
+	case d.Status == statusLost:
+		body = append(body, "lost · run `agents cancel --lost`")
+	case d.Live != "":
+		body = append(body, textutil.OneLine(d.Live))
+	case d.Task != "":
+		body = append(body, textutil.OneLine(d.Task))
+	}
+	summary := strings.Join(body, " · ")
+	if !showRepo {
+		return summary
+	}
+	tag := repoTag(cmp.Or(d.cwd, d.Repo))
+	return strings.TrimSpace(tag + " " + summary)
+}
+
+// dispatchClock extracts the HHMMSS clock from a standard YYYYMMDDTHHMMSS.mmm-agent dispatch id.
+func dispatchClock(id string) string {
+	_, rest, ok := strings.Cut(id, "T")
+	if !ok {
+		return ""
+	}
+	clock, _, _ := strings.Cut(rest, ".")
+	if len(clock) < 6 {
+		return ""
+	}
+	return clock[:6]
+}
+
+// repoTag formats a dispatch's repo or worktree directory as a compact [name] or [wt/<name>] tag.
+func repoTag(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	clean := filepath.Clean(dir)
+	base := filepath.Base(clean)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	if strings.Contains(clean, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) ||
+		strings.Contains(clean, string(filepath.Separator)+".worktrees"+string(filepath.Separator)) {
+		return "[wt/" + base + "]"
+	}
+	return "[" + base + "]"
+}
+
+// addJobs adds the machine-wide dispatch job nodes under a summary and column-name row; detail adds expansion lines.
 func addJobs(l *layout, nodes []Node, now time.Time, detail bool) {
-	l.sep()
-	l.add(levelJob, "", "agent", "model", "provider", "", "in", "out", "idle", "time", "")
-	l.rows[len(l.rows)-1].head = true
 	rows := nodeRows(nodes)
+	if len(rows) == 0 {
+		return
+	}
+	l.sep()
+	l.free(0, jobSummaryHeader(rows))
+	actHead := ""
+	if slices.ContainsFunc(rows, func(r nested) bool { return jobActivity(r.Dispatch, true) != "" }) {
+		actHead = "activity"
+	}
+	l.add(levelJob, "", "agent", "model", "provider", "", "in", "out", "idle", "time", actHead)
+	l.rows[len(l.rows)-1].head = true
 	for _, n := range rows {
 		cells := jobCells(n.Dispatch, now)
 		cells[0] = n.guide + cells[0]
@@ -192,14 +287,26 @@ func addJobs(l *layout, nodes []Node, now time.Time, detail bool) {
 	}
 }
 
-// dispatchExpansion is the two lines under an expanded dispatch row: its task, then status, route, model and id.
+// dispatchExpansion is the lines under an expanded dispatch row: task, identity, and optional live/workdir context.
 func dispatchExpansion(d Dispatch) []string {
 	detail := []string{d.Status}
 	if d.Fallback != "" {
 		detail = append(detail, strings.TrimSpace(d.Fallback+"→"+d.Agent+" ⚠ "+d.FallbackReason))
 	}
 	detail = append(detail, d.routeText(), strings.TrimPrefix(cmp.Or(d.Model, "default"), databricksPrefix), "id "+d.ID)
-	return []string{"└─ " + textutil.OneLine(d.Task), "   " + strings.Join(detail, " · ")}
+	lines := []string{"└─ " + textutil.OneLine(d.Task), "   " + strings.Join(detail, " · ")}
+	var extra []string
+	if dir := cmp.Or(d.cwd, d.Repo); dir != "" {
+		home, _ := os.UserHomeDir()
+		extra = append(extra, stripPaths(dir, home, ""))
+	}
+	if d.Live != "" {
+		extra = append(extra, "live: "+textutil.OneLine(d.Live))
+	}
+	if len(extra) > 0 {
+		lines = append(lines, "   "+strings.Join(extra, " · "))
+	}
+	return lines
 }
 
 // routeText is "<provider>·<profile>", or what is known of the two, else where().

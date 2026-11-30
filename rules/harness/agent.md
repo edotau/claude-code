@@ -21,7 +21,8 @@ credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and car
 
 - `claude-code agents sync [--agent a] [--dry-run|--check]` projects agents and instructions; install runs it.
 - `agents list` shows CLI agents, not the subagent roster; JSON exposes capabilities.
-- `agents tree [--watch|--detail|--files]`: sessions, held/free dirty files, leaf notes. `agents watch [--once]`
+- `agents tree [--jobs|--detail|--files]`: active sessions, dispatches, held/free dirty files, leaf notes;
+  `agents dashboard` for live redraws. `agents watch [--once]`
   lists stale jobs and next actions; hooks run it; `--once --state` adds the state report.
 - `agents label <type> [--profile p] [--model m] --task F` prints the resolved description prefix (aliases or full
   ids; Databricks labels use full ids). `review scope --range <r> --caps` checks scope.

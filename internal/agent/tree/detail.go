@@ -92,10 +92,7 @@ func eventParts(ev wire.Event) []string {
 func viaTag(ev wire.Event) string {
 	id := ev.Via
 	agentName := cmp.Or(ev.Agent, id[strings.LastIndexByte(id, '-')+1:])
-	clock := treeShortID(id)
-	if _, rest, ok := strings.Cut(id, "T"); ok {
-		clock, _, _ = strings.Cut(rest, ".")
-	}
+	clock := cmp.Or(dispatchClock(id), treeShortID(id))
 	return "↳ " + agentName + "·" + clock
 }
 

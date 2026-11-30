@@ -36,9 +36,9 @@ func agentsSpec() *helptext.Node {
 		"sync": {Flags: []helptext.Flag{valuedFlag("agent", project.Names), boolFlag("dry-run"), boolFlag("check"),
 			formatFlag()}},
 		"dashboard": {Flags: []helptext.Flag{flag("days"), flag("session"), boolFlag("detail"), flag("interval"),
-			boolFlag("files")}},
+			boolFlag("files"), boolFlag("jobs")}},
 		"tree": {Flags: []helptext.Flag{flag("days"), flag("session"), boolFlag("detail"),
-			boolFlag("watch"), flag("interval"), boolFlag("files"), formatFlag()}},
+			boolFlag("files"), boolFlag("jobs"), formatFlag()}},
 		"codemode": {Flags: []helptext.Flag{flag("session")}},
 		"label":    {Flags: []helptext.Flag{flag("model"), flag("profile"), flag("task"), flag("session-model"), formatFlag()}},
 		"find": {Flags: []helptext.Flag{boolFlag("name"), boolFlag("func"), boolFlag("def"), boolFlag("callers"),
@@ -101,7 +101,7 @@ var agentsPage = helptext.Page{
 		{"list", "list each agent, its availability and honored fields; --format json"},
 		{"ask", "one-shot task on an agent; --format json = envelope"},
 		{"sync", "project agents/ + CLAUDE.md into every agent home; link skills"},
-		{"tree", "live tree of sessions, subagents and dispatches; --watch"},
+		{"tree", "live tree of sessions, subagents and active dispatches; --jobs"},
 		{"dashboard", "walk the live tree: move, expand, collapse; enter follows a job"},
 		{"label", "print a leaf's dispatch description prefix"},
 		{"codemode", "codemode on|off|status: this session's rtk-free shell"},
@@ -132,11 +132,12 @@ var agentsSubPages = map[string][3]string{
 		"file, install them into the agent homes, and link skills/ into ~/.agents/skills " +
 		"(plus gemini's and copilot's own skills dirs). Also re-renders each agent's native hook and config files " +
 		"(codex, opencode, gemini, copilot); --check reports a stale one."},
-	"tree": {"tree [flags]", "Live tree of running Claude sessions, their subagents and agent dispatches, in every repo. " +
-		"--detail adds idle, stale and finished work in the --days window, and each dispatch's task and id line. Subagent columns: marker, agent, model, " +
-		"↑tokens in, ↓tokens out, Σ subtree total, age, idle; piped output is unclipped, a terminal clips rows to 80 columns. " +
-		"--files adds each leaf's still-dirty files (claims ledger, or a dispatch's run), its latest undelivered note, and the dirty files no live leaf holds.",
-		"Exit 0, 2 usage (bad --format, --watch with json, or a non-positive --interval)."},
+	"tree": {"tree [flags]", "Live tree of active Claude sessions, their subagents and agent dispatches, in every repo. " +
+		"--jobs lists all active dispatches machine-wide (running, quiet and unreaped lost) without scanning session transcripts. " +
+		"--detail adds idle, stale and finished work in the --days window, and expands each dispatch's task, route and id. " +
+		"--files adds each leaf's still-dirty files, its latest undelivered note, and the dirty files no live leaf holds. " +
+		"Use `agents dashboard` for live redraws and interactive inspection.",
+		"Exit 0, 2 usage (bad --format or --jobs with --session)."},
 	"codemode": {"codemode on|off|status [flags]", "Turn this Claude session's code mode on (Bash calls are not " +
 		"rewritten to rtk) or off, or print its state. Dispatched children keep their own --codemode.",
 		"Prints codemode: on|off (<source>). Exit 0, 2 usage."},
@@ -329,41 +330,28 @@ func agentConfigsExit(changed []string, err error, check bool) int {
 	return 0
 }
 
-// cmdAgentsTree is `agents tree`; --watch clears and redraws every --interval until a render fails.
+// cmdAgentsTree is `agents tree`: snapshot of active sessions, subagents and dispatches (or --jobs only).
 func cmdAgentsTree(args []string) int {
 	fs := agentsFlags("tree")
-	days := fs.Int("days", 1, "last N days; ignored with --session")
-	session := fs.String("session", "", "scope to one session id (every project dir is searched)")
-	detail := fs.Bool("detail", false, "also show idle, stale, finished work; dispatch task and id")
-	watch := fs.Bool("watch", false, "clear and re-render on --interval (text only)")
-	interval := fs.Duration("interval", 2*time.Second, "redraw interval for --watch")
-	files := fs.Bool("files", false, "show each leaf's dirty files and note, and the free files")
+	tf := bindTreeFlags(fs)
 	format := helptext.FormatFlag(fs)
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
-	if err := checkTreeFlags(*format, *watch, *interval); err != nil {
+	if err := checkTreeFlags(*format, tf); err != nil {
 		fmt.Fprintln(os.Stderr, "agents tree:", err)
 		return 2
 	}
-	all := *detail || *session != "" // a named session shows whole; json always does
-	opts := tree.Options{Days: *days, Session: *session, Files: *files, Steps: *detail && *format == helptext.JSON}
-	return tree.Show(paths.ConfigDir(), opts, tree.View{JSON: *format == helptext.JSON, All: all,
-		Watch: *watch, Interval: *interval})
+	opts, v := tf.toTree(*format == helptext.JSON, 0)
+	return tree.Show(paths.ConfigDir(), opts, v)
 }
 
-// checkTreeFlags rejects an invalid --format and the --watch combinations that cannot run.
-func checkTreeFlags(format string, watch bool, interval time.Duration) error {
+// checkTreeFlags rejects an invalid --format or incompatible scope flags.
+func checkTreeFlags(format string, tf *treeFlags) error {
 	if err := helptext.CheckFormat(format); err != nil {
 		return err
 	}
-	if watch && format == helptext.JSON {
-		return errors.New("--watch has no JSON form; drop --format json")
-	}
-	if watch && interval <= 0 {
-		return errors.New("--interval must be positive")
-	}
-	return nil
+	return tf.validate()
 }
 
 // cmdAgentsLabel is `agents label <type>`: the description prefix the hook would write for this dispatch.

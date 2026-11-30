@@ -27,30 +27,28 @@ import (
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
-// runningDispatches lists live dispatch jobs machine-wide (every repo, any age), newest first.
+// runningDispatches lists active dispatch jobs machine-wide (running first, then unreaped lost), newest first.
 func runningDispatches(now time.Time) []Dispatch {
-	var dispatches []Dispatch
+	var live, lost []Dispatch
 	recs, _ := agent.RunningRecent(agent.AllRecords)
 	for _, rec := range recs {
-		if !rec.Alive() {
-			continue
-		}
 		disp := dispatchFromRecord(rec, "", now)
 		disp.Repo = rec.Repo
-		disp.sessionID, disp.cwd, disp.started, disp.prompt = rec.SessionID, rec.Request.WorkDir, rec.Time, rec.Request.Prompt
-		if disp.cwd == "" {
-			disp.cwd = rec.Repo
+		disp.sessionID, disp.cwd, disp.started, disp.prompt = rec.SessionID, cmp.Or(rec.Request.WorkDir, rec.Repo), rec.Time, rec.Request.Prompt
+		if disp.Status == statusLost {
+			lost = append(lost, disp)
+		} else {
+			live = append(live, disp)
 		}
-		dispatches = append(dispatches, disp)
 	}
-	return dispatches
+	return append(live, lost...)
 }
 
 // dropDispatchSessions returns sessions minus bare rows that duplicate a running headless claude dispatch.
 func dropDispatchSessions(sessions []Session, dispatches []Dispatch) []Session {
 	out := make([]Session, 0, len(sessions))
 	for _, s := range sessions {
-		if len(s.Subagents) == 0 && len(s.Workflows) == 0 && matchesClaudeDispatch(s, dispatches) {
+		if len(s.Subagents) == 0 && len(s.Workflows) == 0 && len(s.Dispatches) == 0 && matchesClaudeDispatch(s, dispatches) {
 			continue
 		}
 		out = append(out, s)
@@ -58,9 +56,12 @@ func dropDispatchSessions(sessions []Session, dispatches []Dispatch) []Session {
 	return out
 }
 
-// matchesClaudeDispatch reports whether s is the session a running claude dispatch spawned (by id, else by cwd+time).
+// matchesClaudeDispatch reports whether s is the session a live claude dispatch spawned (by id, else by cwd+time).
 func matchesClaudeDispatch(s Session, dispatches []Dispatch) bool {
 	for _, l := range dispatches {
+		if l.Status == statusLost {
+			continue
+		}
 		if s, ok := agent.LookupSchema(l.Agent); !ok || s.External() {
 			continue
 		}
@@ -495,8 +496,8 @@ func dispatchBase(rec agent.Record, matched string, now time.Time) Dispatch {
 	return Dispatch{
 		ID: rec.ID, Agent: rec.Agent, Provider: rec.Provider, Model: cmp.Or(rec.Model, rec.Request.Model),
 		Status: status, Duration: duration, Started: rec.Time.UTC(), Fallback: rec.Fallback, Runner: agent.RunnerOf(rec), recType: rec.Type,
-		FallbackReason: rec.FallbackReason, Matched: matched, Route: route.Join(rec.Route.Provider, rec.Route.Profile), Task: task, Proxy: rec.Proxy, Log: rec.LogPath(),
-		Parent: rec.Parent, Depth: rec.Depth, Usage: usage,
+		FallbackReason: rec.FallbackReason, Matched: matched, Repo: rec.Repo, Route: route.Join(rec.Route.Provider, rec.Route.Profile), Task: task, Proxy: rec.Proxy, Log: rec.LogPath(),
+		Parent: rec.Parent, Depth: rec.Depth, Usage: usage, cwd: cmp.Or(rec.Request.WorkDir, rec.Repo),
 		carry: rec.Request.Carry, codeMode: answeredInCodeMode(rec), routeKind: cmp.Or(rec.RanRoute.Provider, rec.Route.Provider), takeover: rec.TakeoverOf != "", launch: launchLabel(rec),
 	}
 }

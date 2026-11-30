@@ -190,16 +190,16 @@ func TestRenderNestsDispatches(t *testing.T) {
 	// legacy first, then the chain given grandchild-first: the children must still follow their parents
 	lines := render(0, legacy, chain[2], chain[1], chain[0])
 	for i, want := range []string{"codex", "claude", "└─ codex", "   └─ opencode"} {
-		if i+1 >= len(lines) || !strings.Contains(strings.Join(strings.Fields(lines[i+1]), "  "), strings.Join(strings.Fields(want), "  ")) {
+		if i+2 >= len(lines) || !strings.Contains(strings.Join(strings.Fields(lines[i+2]), "  "), strings.Join(strings.Fields(want), "  ")) {
 			t.Fatalf("row %d want %q in %q", i, want, strings.Join(lines, "\n"))
 		}
 	}
 	for i, want := range []string{"↓500", "↓8k", "↓6k"} {
-		if got := strings.Join(strings.Fields(lines[i+2]), " "); !strings.Contains(got, want) || strings.Contains(got, "Σ") {
+		if got := strings.Join(strings.Fields(lines[i+3]), " "); !strings.Contains(got, want) || strings.Contains(got, "Σ") {
 			t.Errorf("row %q: want tokens %q", got, want)
 		}
 	}
-	if got, alone := strings.Fields(lines[1]), strings.Fields(render(0, legacy)[1]); !slices.Equal(got, alone) {
+	if got, alone := strings.Fields(lines[2]), strings.Fields(render(0, legacy)[2]); !slices.Equal(got, alone) {
 		t.Errorf("legacy row = %q, want %q as when alone", got, alone)
 	}
 	for _, line := range render(80, legacy, chain[0], chain[1], chain[2]) {

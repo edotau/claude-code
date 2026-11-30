@@ -74,10 +74,11 @@ func TestJobRowsFitAndAlign(t *testing.T) {
 	}
 	var b strings.Builder
 	renderTree(&b, &Tree{Dispatches: ds}, now, 80, "")
-	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")[1:]
-	if len(lines) != 3 {
-		t.Fatalf("rows:\n%s", strings.Join(lines, "\n"))
+	all := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	if len(all) != 5 || all[0] != "active dispatches (3 running)" {
+		t.Fatalf("output:\n%s", b.String())
 	}
+	lines := all[2:]
 	for _, line := range lines {
 		if n := textutil.DisplayWidth(line); n > 80 {
 			t.Errorf("row is %d columns, want <= 80: %q", n, line)
@@ -120,7 +121,7 @@ func TestJobRowsTypeLabelsAndAlignedRoute(t *testing.T) {
 	ds := []Dispatch{run("codex", "databricks-gpt-6-sol", "databricks", "qa"), run("pi", "databricks-kimi-k3", "databricks", "dev")}
 	var b strings.Builder
 	renderTree(&b, &Tree{Dispatches: ds}, now, 0, "")
-	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")[1:]
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")[2:]
 	if strings.Index(lines[0], "databricks") != strings.Index(lines[1], "databricks") ||
 		strings.Index(lines[0], "qa") != strings.Index(lines[1], "dev") {
 		t.Errorf("route columns not aligned:\n%s", strings.Join(lines, "\n"))
@@ -133,5 +134,58 @@ func TestJobRowExactWidthKeepsProfile(t *testing.T) {
 	l.add(levelJob, "●", "pi", "gpt-6-sol", "databricks", "dev", "", "", "", "9s", "")
 	if got := l.lines(41, "")[0]; !strings.Contains(got, "dev") || !strings.HasSuffix(got, "9s") {
 		t.Errorf("row = %q, want profile and elapsed at width 41", got)
+	}
+}
+
+func TestJobSummaryHeaderAndActivity(t *testing.T) {
+	now := time.Now()
+	ds := []Dispatch{
+		{ID: "20261130T175715.873-codex", Agent: "codex", Model: "gpt-6", Status: statusRunning, Duration: "2m",
+			Repo: "/tmp/worktrees/claude/feat-a", Live: "4 tools · bash: go test", Task: "ignored when live"},
+		{ID: "20261130T175102.000-gemini", Agent: "gemini", Model: "gemini-4", Status: statusRunning, Quiet: true,
+			Duration: "8m", Repo: "/tmp/repo-b", Task: "audit dispatch rendering"},
+		{ID: "20261130T174209.000-opencode", Agent: "opencode", Model: "gpt-6", Status: statusLost, Duration: "15m",
+			Repo: "/tmp/repo-b"},
+	}
+	var b strings.Builder
+	renderTree(&b, &Tree{Dispatches: ds}, now, 0, "")
+	out := b.String()
+	for _, want := range []string{
+		"active dispatches (2 running · 1 quiet · 1 lost)",
+		"activity",
+		"[wt/feat-a] 175715 · 4 tools · bash: go test",
+		"[repo-b] 175102 · audit dispatch rendering",
+		"[repo-b] 174209 · lost · run `agents cancel --lost`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestBuildDeduplicatesOwnedDispatchesAndShowsDirectSessionDispatches(t *testing.T) {
+	now := time.Now()
+	subDisp := Dispatch{ID: "20261130T100001.000-codex", Agent: "codex", Status: statusRunning, Duration: "1m", Task: "sub task"}
+	directDisp := Dispatch{ID: "20261130T100002.000-gemini", Agent: "gemini", Status: statusRunning, Duration: "30s", Task: "direct task"}
+	standalone := Dispatch{ID: "20261130T100003.000-pi", Agent: "pi", Status: statusLost, Duration: "5m", Task: "orphan task"}
+	sessions := []Session{{
+		ID: "s1", Cwd: "/tmp/repo", Status: statusIdle, Updated: now.Add(-time.Hour),
+		Subagents:  []Subagent{{ID: "sub1", Type: "claude", Status: statusRunning, Dispatches: []Dispatch{subDisp}}},
+		Dispatches: []Dispatch{subDisp, directDisp},
+	}}
+	if !sessions[0].isActive() {
+		t.Fatal("session with active dispatches must be active")
+	}
+	nodes := Build(sessions, []Dispatch{subDisp, directDisp, standalone})
+	if len(nodes) != 2 || nodes[0].Kind != KindSession || nodes[1].Kind != KindDispatch || nodes[1].ID != standalone.ID {
+		t.Fatalf("nodes = %+v, want session then only standalone dispatch", nodes)
+	}
+	if len(nodes[0].Children) != 2 || nodes[0].Children[1].Kind != KindDispatch || nodes[0].Children[1].ID != directDisp.ID {
+		t.Fatalf("session children = %+v, want subagent + direct dispatch (deduped)", nodes[0].Children)
+	}
+	// Verify dashboard rendering handles a direct KindDispatch under KindSession without panicking.
+	lines := dashLines(dashState{width: 80, height: 24}, nodes, now, "")
+	if !strings.Contains(strings.Join(lines, "\n"), "gemini") {
+		t.Errorf("dashLines missing direct session dispatch:\n%s", strings.Join(lines, "\n"))
 	}
 }

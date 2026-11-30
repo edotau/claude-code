@@ -45,7 +45,11 @@ func renderText(w io.Writer, tree *Tree, now time.Time) error {
 // renderTree writes active sessions and jobs, a blank line, then inactive sessions; rows clip to width before paint.
 func renderTree(w io.Writer, tree *Tree, now time.Time, width int, paint string) {
 	if tree.empty() {
-		fmt.Fprintln(w, "agents tree: no sessions in scope")
+		if tree.jobsOnly {
+			fmt.Fprintln(w, "agents tree: no active dispatches")
+		} else {
+			fmt.Fprintln(w, "agents tree: no active sessions or dispatches in scope")
+		}
 		return
 	}
 	c := rowCtx{now: now, detail: tree.detail}
@@ -80,9 +84,15 @@ func (t *Tree) empty() bool {
 	return len(t.Sessions)+len(t.Dispatches)+len(t.Teams)+len(t.TeamWarnings) == 0
 }
 
-// isActive: the session is busy (or written recently), or anything in its subtree is running; stale never counts.
+// active is true for a dispatch that is still running or dead/unreaped ("lost").
+func (d Dispatch) active() bool {
+	return d.Status == statusRunning || d.Status == statusLost
+}
+
+// isActive: the session is busy (or written recently), or anything in its subtree is active; stale never counts.
 func (s Session) isActive() bool {
-	if s.Status == statusActive || slices.ContainsFunc(s.Subagents, Subagent.running) {
+	if s.Status == statusActive || slices.ContainsFunc(s.Subagents, Subagent.running) ||
+		slices.ContainsFunc(s.Dispatches, Dispatch.active) {
 		return true
 	}
 	hot := false
@@ -93,10 +103,9 @@ func (s Session) isActive() bool {
 	return hot
 }
 
-// running: the subagent, or a dispatch it launched, is still running.
+// running: the subagent, or a dispatch it launched, is still active.
 func (sub Subagent) running() bool {
-	live := func(d Dispatch) bool { return d.Status == statusRunning }
-	return sub.Status == statusRunning || slices.ContainsFunc(sub.Dispatches, live)
+	return sub.Status == statusRunning || slices.ContainsFunc(sub.Dispatches, Dispatch.active)
 }
 
 // repoGroup is one cwd's sessions, newest first.
@@ -129,7 +138,7 @@ func groupByRepo(sessions []Session, active bool) []repoGroup {
 	return groups
 }
 
-// addSession adds session node n's row, then its subagents and workflow runs.
+// addSession adds session node n's row, then its subagents, workflow runs and direct dispatches.
 func addSession(l *layout, n Node, c *rowCtx) {
 	s := n.Session
 	c.cwd = s.Cwd
@@ -137,12 +146,25 @@ func addSession(l *layout, n Node, c *rowCtx) {
 	for _, note := range s.Notes {
 		addHeld(l, 4, nil, note)
 	}
+	var direct []Node
 	for _, child := range n.Children {
-		if child.Kind == KindWorkflow {
+		switch child.Kind {
+		case KindWorkflow:
 			addWorkflowRun(l, child, c)
-		} else {
+		case KindDispatch:
+			direct = append(direct, child)
+		default:
 			addSubagent(l, child, c)
 		}
+	}
+	for _, r := range nodeRows(direct) {
+		addJobRow(l, levelDispatch, append([]string{r.guide + "↳"}, jobCells(r.Dispatch, c.now)...), r.Dispatch, false)
+		if c.detail {
+			for _, line := range dispatchExpansion(r.Dispatch) {
+				l.free(10, line)
+			}
+		}
+		addHeld(l, 10, r.Files, r.Note)
 	}
 }
 
@@ -230,7 +252,7 @@ func addJobRow(l *layout, level int, cells []string, d Dispatch, sel bool) {
 	if level == levelDispatch {
 		cells[0] += jobMarker(d) // the ↳ stays; the glyph is last for the tint
 	}
-	l.add(level, append(cells, "")...)
+	l.add(level, append(cells, jobActivity(d, level == levelJob))...)
 	l.rows[len(l.rows)-1].tint = markerTint(d)
 	l.selectLast(sel)
 }
@@ -310,34 +332,14 @@ func treeShortID(id string) string {
 	return string(r[:8])
 }
 
-// View is how `agents tree` shows the listing: JSON or text, every entry or only running work, once or redrawn.
+// View is how `agents tree` or `agents dashboard` shows the listing: JSON or text, active-only or all, reload interval.
 type View struct {
-	JSON, All, Watch bool
-	Interval         time.Duration
+	JSON, All bool
+	Interval  time.Duration // dashboard reload interval; unused by Show
 }
 
-// Show renders the tree once, or with v.Watch redraws it in place every v.Interval until a render fails.
+// Show renders the tree once as JSON or text.
 func Show(claudeDir string, opts Options, v View) int {
-	var f *frame
-	if v.Watch {
-		opts.scans = loadScanCache()
-		if rowWidth(os.Stdout) > 0 {
-			f = &frame{paint: activePaint(os.Stdout)}
-		}
-	}
-	for {
-		if v.Watch && f == nil {
-			fmt.Print("\x1b[H\x1b[2J") // piped: no in-place redraw, keep wiping between frames
-		}
-		if code := show(claudeDir, opts, v, f); code != 0 || !v.Watch {
-			return code
-		}
-		time.Sleep(v.Interval)
-	}
-}
-
-// show lists the tree once and writes it as JSON or text, or as a watch frame when f is set.
-func show(claudeDir string, opts Options, v View, f *frame) int {
 	listing, err := listing(claudeDir, opts, v.All || v.JSON)
 	if err == nil && v.JSON {
 		err = helptext.WriteJSON(os.Stdout, listing)
@@ -350,13 +352,7 @@ func show(claudeDir string, opts Options, v View, f *frame) int {
 		return 0
 	}
 	listing.detail = v.All
-	if f != nil {
-		f.width = rowWidth(os.Stdout)
-		err = f.draw(os.Stdout, listing, time.Now())
-	} else {
-		err = renderText(os.Stdout, listing, time.Now())
-	}
-	if err != nil {
+	if err := renderText(os.Stdout, listing, time.Now()); err != nil {
 		return helptext.Fail("agents tree: %v", err)
 	}
 	return 0

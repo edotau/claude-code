@@ -234,17 +234,35 @@ func TestCmdAgentsTreeFormatJSON(t *testing.T) {
 	}
 }
 
-// An unknown --format and a non-positive --watch --interval are refused (exit 2) instead of running.
+// An unknown --format, removed --watch, and --jobs with --session are refused (exit 2) instead of running.
 func TestCmdAgentsTreeRejectsBadFlags(t *testing.T) {
 	cfgDir(t)
 	for name, args := range map[string][]string{
-		"unknown format": {"tree", "--format", "xml"},
-		"interval 0":     {"tree", "--watch", "--interval", "0"},
-		"interval -1s":   {"tree", "--watch", "--interval", "-1s"},
+		"unknown format":   {"tree", "--format", "xml"},
+		"removed watch":    {"tree", "--watch"},
+		"removed interval": {"tree", "--interval", "1s"},
+		"jobs and session": {"tree", "--jobs", "--session", "s1"},
 	} {
 		if code, _, stderr := runAgents(t, args...); code != 2 || stderr == "" {
 			t.Errorf("%s: exit %d stderr %q, want exit 2 with a message", name, code, stderr)
 		}
+	}
+}
+
+// agents tree --jobs lists active (running and unreaped lost) dispatches machine-wide without scanning sessions.
+func TestCmdAgentsTreeJobsListsRunningAndLost(t *testing.T) {
+	cfgDir(t)
+	writeDispatch(t, "20261024T000002.000-codex", "running", os.Getpid(), 72*time.Hour)
+	writeDispatch(t, "20261024T000004.000-gemini", "running", 2147483646, time.Hour)
+	writeDispatch(t, "20261024T000003.000-codex", "ok", os.Getpid(), time.Minute)
+	stdout := okAgents(t, "tree", "--jobs")
+	for _, want := range []string{"active dispatches (1 running · 1 quiet · 1 lost)", "000002", "000004", "lost"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("--jobs missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "000003") {
+		t.Errorf("finished dispatch listed by --jobs:\n%s", stdout)
 	}
 }
 

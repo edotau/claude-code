@@ -235,7 +235,7 @@ func dashLines(s dashState, nodes []Node, now time.Time, paint string) []string 
 		head = headerLines(*s.header, width)
 	}
 	if len(vis) == 0 {
-		return append(head, "agents dashboard: no sessions in scope", s.status, dashFooter)
+		return append(head, "agents dashboard: no active sessions or dispatches in scope", s.status, dashFooter)
 	}
 	home, _ := os.UserHomeDir()
 	c := rowCtx{now: now, home: home, open: s.open}
@@ -273,7 +273,7 @@ func addNode(l *layout, n Node, c *rowCtx, sel bool) {
 	}
 	switch n.Kind {
 	case KindSession:
-		c.cwd = n.Session.Cwd
+		c.cwd, c.sub = n.Session.Cwd, Node{}
 		addSessionRow(l, *n.Session, c.now, twist)
 	case KindWorkflow:
 		addRunRow(l, *n.Workflow, c.now, twist)
@@ -282,9 +282,13 @@ func addNode(l *layout, n Node, c *rowCtx, sel bool) {
 		addSubagentRow(l, *n.Subagent, c, twist, n.Subagent.running())
 	default:
 		level, marker := levelJob, twist+strings.Repeat("  ", n.Depth)+jobMarker(*n.Dispatch)
-		if c.inSession { // the printed tree's ↳ row; a guide column per level below the subagent
-			guide := strings.Repeat("   ", max(n.Depth-c.sub.Depth-1, 0))
-			level, marker = levelDispatch, twist+subNest(*c.sub.Subagent)+guide+"↳"
+		if c.inSession { // the printed tree's ↳ row; a guide column per level below the session or subagent
+			nest, baseDepth := "", 0
+			if c.sub.Subagent != nil {
+				nest, baseDepth = subNest(*c.sub.Subagent), c.sub.Depth
+			}
+			guide := strings.Repeat("   ", max(n.Depth-baseDepth-1, 0))
+			level, marker = levelDispatch, twist+nest+guide+"↳"
 		}
 		addJobRow(l, level, append([]string{marker}, jobCells(*n.Dispatch, c.now)...), *n.Dispatch, sel)
 		return

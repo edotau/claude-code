@@ -35,33 +35,77 @@ func (t Tree) MarshalJSON() ([]byte, error) {
 	}{plain: plain(t), Nodes: Build(t.Sessions, t.Dispatches)})
 }
 
-// Build follows printed order; a carrier is never a node, its newest child takes its place.
+// Build follows printed order; a carrier is never a node, and dispatches already under sessions are not duplicated.
 func Build(sessions []Session, records []Dispatch) []Node {
-	var nodes []Node
+	owned := map[string]bool{}
+	var activeNodes, idleNodes []Node
 	for _, active := range []bool{true, false} {
+		dst := &activeNodes
 		if !active {
-			nodes = append(nodes, dispatchNodes(records, 0)...)
+			dst = &idleNodes
 		}
 		for _, repo := range groupByRepo(sessions, active) {
 			for _, session := range repo.sessions {
-				nodes = append(nodes, sessionNode(session))
+				sn := sessionNode(session)
+				collectDispatchIDs(sn, owned)
+				*dst = append(*dst, sn)
 			}
 		}
 	}
-	return nodes
+	jobs := filterOwnedJobs(dispatchNodes(records, 0), owned)
+	return append(append(activeNodes, jobs...), idleNodes...)
+}
+
+// collectDispatchIDs records every dispatch node ID and folded carrier Via ID under n.
+func collectDispatchIDs(n Node, ids map[string]bool) {
+	if n.Kind == KindDispatch {
+		ids[n.ID] = true
+		if n.Via != "" {
+			ids[n.Via] = true
+		}
+		if n.Dispatch != nil && n.Dispatch.ID != "" {
+			ids[n.Dispatch.ID] = true
+		}
+	}
+	for _, c := range n.Children {
+		collectDispatchIDs(c, ids)
+	}
+}
+
+// filterOwnedJobs drops top-level job nodes already rendered inside a session subtree.
+func filterOwnedJobs(jobs []Node, owned map[string]bool) []Node {
+	if len(owned) == 0 {
+		return jobs
+	}
+	out := make([]Node, 0, len(jobs))
+	for _, n := range jobs {
+		if owned[n.ID] || (n.Via != "" && owned[n.Via]) || (n.Dispatch != nil && owned[n.Dispatch.ID]) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func sessionNode(session Session) Node {
 	n := Node{Kind: KindSession, ID: session.ID, Session: &session}
+	seen := map[string]bool{}
 	for _, sub := range session.Subagents {
-		n.Children = append(n.Children, subagentNode(sub, 1))
+		sn := subagentNode(sub, 1)
+		collectDispatchIDs(sn, seen)
+		n.Children = append(n.Children, sn)
 	}
 	for _, run := range session.Workflows {
 		workflow := Node{Kind: KindWorkflow, ID: run.ID, Agent: run.Name, Depth: 1, Workflow: &run}
 		forEachRunAgent(run, func(sub Subagent) {
-			workflow.Children = append(workflow.Children, subagentNode(sub, 2))
+			sn := subagentNode(sub, 2)
+			collectDispatchIDs(sn, seen)
+			workflow.Children = append(workflow.Children, sn)
 		})
 		n.Children = append(n.Children, workflow)
+	}
+	if direct := filterOwnedJobs(dispatchNodes(session.Dispatches, 1), seen); len(direct) > 0 {
+		n.Children = append(n.Children, direct...)
 	}
 	return n
 }

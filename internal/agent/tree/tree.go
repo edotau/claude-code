@@ -177,15 +177,17 @@ type Tree struct {
 	TeamWarnings []string          `json:"teamWarnings,omitempty"` // team config or proxy state that could not be read
 	Teams        []TeamNode        `json:"teams,omitempty"`        // --detail and json: proxy teams, their proxies and dispatches
 
-	detail bool // --detail: each dispatch row is followed by its id and task
+	detail   bool // --detail: each dispatch row is followed by its id and task
+	jobsOnly bool // --jobs: active dispatches machine-wide without session transcript scanning
 }
 
-// Options scopes a build by Days (ignored with Session) or one Session id; Now defaults to time.Now.
+// Options scopes a build by Days (ignored with Session or Jobs) or one Session id; Now defaults to time.Now.
 type Options struct {
 	Days    int
 	Session string
 	Now     func() time.Time
 	Files   bool       // add the files each leaf holds, its latest note, and the free files
+	Jobs    bool       // list active dispatches machine-wide without scanning session transcripts
 	Steps   bool       // with Session: each subagent's last steps and final result
 	scans   *scanCache // kept across watch ticks; nil loads and saves one per build
 }
@@ -198,8 +200,11 @@ func (o Options) now() time.Time {
 	return time.Now()
 }
 
-// listing is the tree the `agents tree` verb shows: build, the idle filter unless showAll, and running dispatches.
+// listing is the tree `agents tree` shows: --jobs loads only dispatches, else sessions plus running/lost dispatches.
 func listing(claudeDir string, opts Options, showAll bool) (*Tree, error) {
+	if opts.Jobs {
+		return jobsListing(opts, showAll), nil
+	}
 	tree, err := build(claudeDir, opts)
 	if err != nil {
 		return nil, err
@@ -225,6 +230,20 @@ func listing(claudeDir string, opts Options, showAll bool) (*Tree, error) {
 		attachSteps(tree)
 	}
 	return tree, nil
+}
+
+// jobsListing builds the --jobs view: all active dispatches machine-wide, skipping session transcript scans.
+func jobsListing(opts Options, showAll bool) *Tree {
+	now := opts.now()
+	t := &Tree{Sessions: []Session{}, Dispatches: runningDispatches(now), jobsOnly: true}
+	cacheDispatchTotals(t.Dispatches)
+	if showAll {
+		t.Teams, t.TeamWarnings = loadTeams(t.Dispatches)
+	}
+	if opts.Files {
+		attachHoldings(t, cwdTop(), now)
+	}
+	return t
 }
 
 // build scans claudeDir/projects for every session in scope, newest first.
@@ -320,6 +339,7 @@ const (
 	statusActive   = "active"
 	statusIdle     = "idle"
 	statusRunning  = "running"
+	statusLost     = "lost"
 	statusFinished = "finished"
 	statusError    = "error"
 	statusStale    = "stale"
@@ -603,6 +623,7 @@ func liveTranscripts(all []transcriptFile, reg map[string]worktree.SessionEntry,
 // activeSession hides completed rows without changing full-subtree totals.
 func activeSession(s Session) Session {
 	s.Subagents = activeSubagents(s.Subagents)
+	s.Dispatches = activeDispatches(s.Dispatches)
 	s.Workflows = slices.Clone(s.Workflows)
 	for i, run := range s.Workflows {
 		run.Phases = slices.Clone(run.Phases)
@@ -626,19 +647,25 @@ func activeSubagents(subs []Subagent) []Subagent {
 		if !sub.running() {
 			continue
 		}
-		if len(sub.Dispatches) > 0 {
-			nodes := nestDispatches(sub.Dispatches)
-			keep := make(map[string]bool, len(nodes))
-			for _, n := range slices.Backward(nodes) {
-				if n.Status == statusRunning || keep[n.ID] {
-					keep[n.ID], keep[n.Parent] = true, true
-				}
-			}
-			sub.Dispatches = slices.DeleteFunc(slices.Clone(sub.Dispatches), func(d Dispatch) bool { return !keep[d.ID] })
-		}
+		sub.Dispatches = activeDispatches(sub.Dispatches)
 		out = append(out, sub)
 	}
 	return out
+}
+
+// activeDispatches retains active (running or lost) dispatches and the parent ancestors needed to place them.
+func activeDispatches(ds []Dispatch) []Dispatch {
+	if len(ds) == 0 {
+		return ds
+	}
+	nodes := nestDispatches(ds)
+	keep := make(map[string]bool, len(nodes))
+	for _, n := range slices.Backward(nodes) {
+		if n.active() || keep[n.ID] {
+			keep[n.ID], keep[n.Parent] = true, true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(ds), func(d Dispatch) bool { return !keep[d.ID] })
 }
 
 // cacheSessionTotals freezes full-subtree usage before either visibility filter runs.
@@ -721,6 +748,9 @@ func attachHoldings(t *Tree, top string, now time.Time) {
 					attachSubagent(&ph.Agents[j], s.ID, h)
 				}
 			}
+		}
+		for j := range s.Dispatches {
+			attachDispatch(&s.Dispatches[j], h)
 		}
 		s.Notes = subagentNotes(s.ID)
 	}

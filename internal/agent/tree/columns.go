@@ -318,20 +318,24 @@ func (r row) line(ws []int, width int, paint string) string {
 		pos += size + len(gap)
 		b.WriteString(gap)
 	}
-	text := r.cells[len(r.cells)-1]
-	if avail := width - prefixWidth(ws, r.indent); width > 0 {
-		if avail <= 0 {
-			text = ""
-		} else {
-			text = textutil.TruncateCells(text, avail, "…")
-		}
-	}
-	b.WriteString(text)
+	b.WriteString(r.tailText(width-prefixWidth(ws, r.indent), width))
 	line := strings.TrimRight(b.String(), " ")
 	if width > 0 && prefixWidth(ws, r.indent) > width {
 		line = textutil.TruncateCells(line, width, "…")
 	}
 	return line
+}
+
+// tailText clips r's trailing text cell to avail on a terminal; fixed-column dispatch rows drop stubs under minFitText.
+func (r row) tailText(avail, width int) string {
+	text := r.cells[len(r.cells)-1]
+	if width <= 0 {
+		return text
+	}
+	if avail <= 0 || (noText[r.level] && avail < minFitText) {
+		return ""
+	}
+	return textutil.TruncateCells(text, avail, "…")
 }
 
 // cellText is cell c; a column name is clipped to the data's width.
