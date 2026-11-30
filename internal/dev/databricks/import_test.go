@@ -628,9 +628,9 @@ func TestPairingReplacePreservesDecisionAndIdentity(t *testing.T) {
 		name, raw, want string
 		changeHost      bool
 	}{
-		{name: "existing pairing", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":"original"},"identity":"user"}`, want: "original"},
-		{name: "explicit unpair", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":""},"identity":"user"}`},
-		{name: "host move", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":"dev-client"},"identity":"user"}`, want: "dev-client", changeHost: true},
+		{name: "existing pairing", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":"original"}}`, want: "original"},
+		{name: "explicit unpair", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":""}}`},
+		{name: "host move", raw: `{"preset":"databricks","host":"https://dev.example.cloud.databricks.com","auth":{"type":"oauth","spClientId":"dev-client"}}`, want: "dev-client", changeHost: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := pairingCfg

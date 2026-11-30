@@ -1,4 +1,4 @@
-// Package databricks runs Claude on Databricks, plus check|login|token|import|export|config|rescue|identity|open-url.
+// Package databricks runs Claude on Databricks, plus check|login|token|import|export|config|rescue|open-url.
 package databricks
 
 import (
@@ -164,7 +164,7 @@ func cutFlag(args []string, flag string) ([]string, bool) {
 
 // subverbs are the `databricks <verb>` commands; anything else is a launch (or check) of Claude Code.
 var subverbs = map[string]func([]string) int{
-	"api": apiVerb, "config": config, "rescue": rescue, "identity": identity, "login": login, "open-url": openURLVerb, "token": mint, "import": importCfg, "export": export,
+	"api": apiVerb, "config": config, "rescue": rescue, "login": login, "open-url": openURLVerb, "token": mint, "import": importCfg, "export": export,
 }
 
 // plan parses args: optional leading check, optional MODEL, --profile; everything else passes through.
@@ -404,7 +404,6 @@ var page = helptext.Page{
 	Commands: [][2]string{
 		{"api", "GET a workspace /api/ path with the profile's credential"},
 		{"check", "--all: one tiny call per profile (serving wire)"},
-		{"identity", "pin a profile's identity: auto, user or sp"},
 		{"login", "sign in: browser for oauth, a mint for an sp row"},
 		{"open-url", "open an https sign-in URL here (login --remote runs it)"},
 		{"token", "fresh token, never printed; --copy, --auth kind"},
@@ -649,17 +648,14 @@ func clip(s string, n int) string {
 func Spec() *helptext.Node {
 	flag, boolFlag, valuedFlag := helptext.Plain, helptext.BoolFlag, helptext.ValuedFlag
 	profileNames := providers.ProfileNames
-	identities := func() []string { return []string{"user", "sp"} }
 	return &helptext.Node{Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("desktop")}, Sub: map[string]*helptext.Node{
-		"api":   {Flags: []helptext.Flag{valuedFlag("profile", profileNames), valuedFlag("as", identities)}},
+		"api":   {Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("user")}},
 		"check": {Flags: []helptext.Flag{boolFlag("all"), valuedFlag("profile", profileNames), flag("model")}},
-		"identity": {Args: []func() []string{func() []string { return []string{"auto", "user", "sp"} }},
-			Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("dry-run")}},
-		"login": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), flag("auth-type"), boolFlag("dry-run"), boolFlag("force"), valuedFlag("as", identities),
+		"login": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), flag("auth-type"), boolFlag("dry-run"), boolFlag("force"), boolFlag("user"),
 			flag("port"), boolFlag("no-browser"), boolFlag("paste")}},
 		"open-url": {},
 		"token": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("dry-run"), boolFlag("copy"), flag("clear-after"),
-			valuedFlag("as", identities), valuedFlag("auth", func() []string { return []string{"oauth", "m2m", "pat"} })}},
+			valuedFlag("auth", func() []string { return []string{"oauth", "m2m", "pat"} })}},
 		"import": {Flags: []helptext.Flag{flag("dbxcfg"), boolFlag("pick"), flag("rename"), boolFlag("replace"),
 			boolFlag("seal-secrets"), boolFlag("apply"), boolFlag("dry-run"), boolFlag("fold-legacy")}},
 		"export": {Flags: []helptext.Flag{boolFlag("pick"), flag("rename"), flag("out"), boolFlag("merge"), boolFlag("force")}},

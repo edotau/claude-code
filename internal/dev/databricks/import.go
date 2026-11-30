@@ -364,7 +364,6 @@ type importRow struct {
 	SPClientID   string // paired identifier, never the secret
 	SPProfile    string // source section supplying the paired credential
 	PairingSet   bool   // retain an explicit unpair as an empty spClientId
-	identity     string
 	previousHost string
 	existed      bool
 }
@@ -411,7 +410,7 @@ func baseImportRow(c cfgCandidate, existing map[string]json.RawMessage, o import
 		if !row.Readable {
 			return r, "" // a malformed row reads as unreadable, so the import skips it
 		}
-		r.SPClientID, r.PairingSet, r.identity = row.SPClientID, row.PairingSet, row.Identity
+		r.SPClientID, r.PairingSet = row.SPClientID, row.PairingSet
 	}
 	return r, row.Kind
 }
@@ -495,21 +494,19 @@ func collides(names map[string]string, r importRow) bool {
 type existingRow struct {
 	Kind       string // sealed auth.type (oauth, m2m, pat); "" for any other row
 	SPClientID string
-	Identity   string
 	PairingSet bool // auth.spClientId is present, even as null or empty
 	Readable   bool // every field above decoded without error
 }
 
 func readExisting(raw json.RawMessage) existingRow {
 	var p struct {
-		Identity string `json:"identity"`
-		Auth     struct {
+		Auth struct {
 			Type       string          `json:"type"`
 			SPClientID json.RawMessage `json:"spClientId"`
 		} `json:"auth"`
 	}
 	err := json.Unmarshal(raw, &p)
-	row := existingRow{Identity: p.Identity, PairingSet: len(p.Auth.SPClientID) > 0, Readable: err == nil}
+	row := existingRow{PairingSet: len(p.Auth.SPClientID) > 0, Readable: err == nil}
 	if slices.Contains([]string{providers.AuthOAuth, providers.AuthM2M, providers.AuthPAT}, p.Auth.Type) {
 		row.Kind = p.Auth.Type
 	}
@@ -564,9 +561,6 @@ func rowFields(r importRow) (fields, top map[string]any) {
 		fields["spClientId"] = r.SPClientID
 	}
 	top = map[string]any{"preset": "databricks", "host": r.Host}
-	if r.identity != "" {
-		top["identity"] = r.identity
-	}
 	return fields, top
 }
 
