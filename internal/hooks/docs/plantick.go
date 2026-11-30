@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +29,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/routing/inflight"
-	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 const harnessCommitPattern = `(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+commit\b`
@@ -41,9 +41,9 @@ var planDone = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?m)(?:^|[;&|(])\s*(?:rtk\s+)?(?:\S*/)?(?:claude-code|\.hookd)\s+plan\s+task\b[^;&|\n]*\s--done\b`)
 })
 
-// freeSlots and readyClaims are seams: the in-flight cap less the live agents, and every other party's claims.
+// freeSlots (machine cap 4 x CPUs as in inflight.ComputeLimits, less live agents; D28) and readyClaims are seams.
 var (
-	freeSlots   = func() int { return max(router.CurrentLimits().Total-inflight.Count().Total, 0) }
+	freeSlots   = func() int { return max(4*runtime.NumCPU()-inflight.Count().Total, 0) }
 	readyClaims = func(in *core.Input) map[string][]string {
 		hits, _ := worktree.LiveClaims(worktree.ClaimSource{Alive: proc.Alive, Self: worktree.SessionSlug(in.SessionID),
 			Owner: inflight.SessionOwner, Leaf: func(c worktree.Claim) string {
@@ -578,7 +578,7 @@ func ClearStoppedClaim(in *core.Input, dirs []string, id string) error {
 }
 
 func tickFastForward(in *core.Input, cmd string) core.Result {
-	if !strings.Contains(cmd, "merge") && !strings.Contains(cmd, "pull") {
+	if !strings.Contains(cmd, "merge") && !strings.Contains(cmd, "pull") && !worktreeLand().MatchString(cmd) {
 		return core.Result{}
 	}
 	ctx, cancel := core.HookContext("docs-plan")
@@ -611,34 +611,65 @@ var landingRun = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(strings.Replace(commitRun().String(), `\s+commit\b`, `\s+(?:merge|pull)\b`, 1))
 })
 
-// landingEntry matches a HEAD reflog subject (and its unix time) that a merge or pull wrote when it moved HEAD.
+// landingEntry matches a HEAD reflog subject (and unix time) a merge, pull or `worktree land` wrote.
 var landingEntry = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?m)^(?:merge|pull)[^:\x00]*: (?:Fast-forward|Merge made by)[^\x00]*\x00HEAD@\{(\d+)\}$`)
+	return regexp.MustCompile(`(?m)^(?:(?:merge|pull)[^:\x00]*: (?:Fast-forward|Merge made by)|worktree land: fast-forward)[^\x00]*\x00HEAD@\{(\d+)\}$`)
 })
 
-// landedRange is the HEAD move a fresh merge or pull left in the reflog, whatever it printed or a later command did.
+// worktreeLand matches `claude-code worktree land|collapse` (--drain included), which fast-forward the main checkout.
+var worktreeLand = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+(?:land|collapse)\b`)
+})
+
+// landedRange is the HEAD move a fresh merge, pull or worktree land left in the reflog, whatever a later command did.
 func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir string) {
-	if !landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd) {
+	land := worktreeLand().MatchString(cmd)
+	if !land && (!landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd)) {
 		return "", "", ""
 	}
 	for _, d := range commitTargets(cwd, cmd) {
-		raw, err := proc.RunGit(ctx, d, "reflog", "-2", "--date=unix", "--format=%H%x00%gs%x00%gd", "HEAD")
-		if d == "" || err != nil {
-			continue
+		if _, main := paths.CheckoutOf(d); land && d != "" && main != "" {
+			d = main // a land moves the main checkout's HEAD, not the lane's
 		}
-		rows := strings.Split(strings.TrimSpace(raw), "\n")
-		if len(rows) != 2 {
-			continue
-		}
-		after, rest, _ := strings.Cut(rows[0], "\x00")
-		before, _, _ := strings.Cut(rows[1], "\x00")
-		if m := landingEntry().FindStringSubmatch(rest); m != nil {
-			if sec, perr := strconv.ParseInt(m[1], 10, 64); perr == nil && time.Since(time.Unix(sec, 0)) < recentWindow {
-				return before, after, d
-			}
+		if before, after = reflogLanding(ctx, d, land); before != "" {
+			return before, after, d
 		}
 	}
 	return "", "", ""
+}
+
+// reflogLanding is the fresh landing entries at HEAD's reflog top: one, or every consecutive one for a land (a drain).
+func reflogLanding(ctx context.Context, d string, many bool) (before, after string) {
+	depth := "-2"
+	if many {
+		depth = "-64"
+	}
+	raw, err := proc.RunGit(ctx, d, "reflog", depth, "--date=unix", "--format=%H%x00%gs%x00%gd", "HEAD")
+	if d == "" || err != nil {
+		return "", ""
+	}
+	rows := strings.Split(strings.TrimSpace(raw), "\n")
+	k := 0
+	for k < len(rows)-1 && (k == 0 || many) && freshLanding(rows[k]) {
+		k++
+	}
+	if k == 0 {
+		return "", ""
+	}
+	after, _, _ = strings.Cut(rows[0], "\x00")
+	before, _, _ = strings.Cut(rows[k], "\x00")
+	return before, after
+}
+
+// freshLanding reports whether a reflog row is a landing entry written within recentWindow.
+func freshLanding(row string) bool {
+	_, rest, _ := strings.Cut(row, "\x00")
+	m := landingEntry().FindStringSubmatch(rest)
+	if m == nil {
+		return false
+	}
+	sec, err := strconv.ParseInt(m[1], 10, 64)
+	return err == nil && time.Since(time.Unix(sec, 0)) < recentWindow
 }
 
 // hasGitMergeOrPull verifies with shell tokenization that cmd invokes git merge or pull, not a quoted string.
