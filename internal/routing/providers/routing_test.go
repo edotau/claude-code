@@ -241,6 +241,17 @@ func TestValidateModelRoutes(t *testing.T) {
 	if errs := validateModelRoutes(map[string][]string{"opus": {"databricks", "nowhere:x", "anthropic:a", "anthropic:a"}}); len(errs) != 3 {
 		t.Fatalf("want 3 errors, got %v", errs)
 	}
+	if errs := validateModelRoutes(map[string][]string{"nomodel": {"databricks:auto"}}); len(errs) != 1 {
+		t.Fatalf("unknown model key: want 1 error, got %v", errs)
+	}
+	in := Routing{ModelRoutes: map[string][]string{"opus": {"databricks:auto"}}}
+	cp := in.clone()
+	cp.ModelRoutes["opus"][0] = "anthropic:x"
+	base := Routing{ModelRoutes: map[string][]string{"sonnet": {"anthropic:a"}}}
+	applyRoutingOverlay(&base, &in)
+	if in.ModelRoutes["opus"][0] != "databricks:auto" || len(base.ModelRoutes) != 1 || base.ModelRoutes["opus"] == nil {
+		t.Fatalf("clone or overlay replace broken: in=%v base=%v", in.ModelRoutes, base.ModelRoutes)
+	}
 }
 
 // An explicit empty classifier list (keywords only) must survive a save and reload, apart from unset.

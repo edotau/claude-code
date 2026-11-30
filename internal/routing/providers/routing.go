@@ -43,6 +43,7 @@ type Routing struct {
 }
 
 // RouteAuto is a ModelRoutes profile that matches any profile of the provider.
+// The profile part of an entry is not checked: profiles are user-defined per provider and the vault overlay adds them.
 const RouteAuto = "auto"
 
 // SplitModelRoute splits a ModelRoutes entry "provider:profile"; ok is false unless both parts are set.
@@ -52,6 +53,7 @@ func SplitModelRoute(entry string) (provider, profile string, ok bool) {
 }
 
 // validateModelRoutes flags an unknown model key, a malformed or unknown-provider entry, or a repeated entry.
+// It does not check the profile part (a typo matches no rows); see RouteAuto.
 func validateModelRoutes(routes map[string][]string) []string {
 	var errs []string
 	for _, model := range slices.Sorted(maps.Keys(routes)) {

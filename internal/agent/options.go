@@ -145,13 +145,16 @@ func FilterOptions(rows []Option, c Constraints) []Option {
 // ModelRows is the ready rows serving model, in the order of its routing.modelRoutes entries ("provider:profile").
 func ModelRows(rows []Option, model string, routes []string) []Option {
 	var out []Option
+	type key struct{ prov, prof string }
+	seen := map[key]bool{}
 	for _, e := range routes {
 		prov, prof, ok := providers.SplitModelRoute(e)
 		if !ok {
 			continue
 		}
 		for _, o := range rows {
-			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && optionServesModel(o, model) {
+			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && optionServesModel(o, model) && !seen[key{o.Provider, o.Profile}] {
+				seen[key{o.Provider, o.Profile}] = true
 				out = append(out, o)
 			}
 		}
@@ -163,7 +166,7 @@ func ModelRows(rows []Option, model string, routes []string) []Option {
 func optionServesModel(o Option, model string) bool {
 	same := func(id string) bool { return models.SameModel(id, model) || models.FamilyOf(id) == model }
 	if o.Models != nil {
-		return slices.ContainsFunc(o.Models, same)
+		return slices.ContainsFunc(o.Models, func(id string) bool { return same(id) && !slices.Contains(o.Held, id) })
 	}
 	return !slices.ContainsFunc(o.Held, same)
 }

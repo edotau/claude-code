@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/routing/route"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // A fresh listing with nothing ready must stay distinguishable from an own-catalog row in JSON.
@@ -37,5 +40,32 @@ func TestFilterOptionsAndModelRows(t *testing.T) {
 	rows[0].Held = []string{"opus"}
 	if got := ModelRows(rows, "opus", routes); len(got) != 1 {
 		t.Fatalf("held ModelRows = %+v", got)
+	}
+	if got := ModelRows(rows, "opus", []string{"databricks:auto", "databricks:dev"}); len(got) != 1 {
+		t.Fatalf("auto plus concrete ModelRows = %+v", got)
+	}
+	held := []Option{{Provider: "databricks", Profile: "dev", Ready: true, Models: []string{"databricks-claude-opus-4-8"}, Held: []string{"databricks-claude-opus-4-8"}}}
+	if got := ModelRows(held, "opus", []string{"databricks:auto"}); len(got) != 0 {
+		t.Fatalf("held listed row = %+v", got)
+	}
+}
+
+func TestFilterOptionsBranches(t *testing.T) {
+	rows := []Option{
+		{Provider: "anthropic", Profile: "ultra", Billing: router.BillCredits, Ready: true},
+		{Provider: "anthropic", Profile: "pro", Billing: "subscription", Ready: true},
+		{Provider: "databricks", Profile: "dev", Ready: false},
+	}
+	if got := FilterOptions(rows, Constraints{Profile: "pro"}); len(got) != 1 || got[0].Profile != "pro" {
+		t.Fatalf("profile = %+v", got)
+	}
+	if got := FilterOptions(rows, Constraints{NoMetered: true}); len(got) != 2 {
+		t.Fatalf("no metered = %+v", got)
+	}
+	if got := FilterOptions(rows, Constraints{Fence: &route.Fence{Profiles: []string{"pro"}}}); len(got) != 1 || got[0].Profile != "pro" {
+		t.Fatalf("fence = %+v", got)
+	}
+	if got := ModelRows(rows, "opus", []string{"databricks:auto"}); len(got) != 0 {
+		t.Fatalf("not-ready row = %+v", got)
 	}
 }
