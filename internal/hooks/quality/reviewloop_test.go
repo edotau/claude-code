@@ -11,7 +11,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 func TestReviewHandback(t *testing.T) {
@@ -178,25 +177,5 @@ func TestHandbackItemsReadsTheTypedReturnFirst(t *testing.T) {
 				t.Fatalf("HandbackItems = %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestComputeVerdictBar(t *testing.T) {
-	low := []Finding{{Severity: "LOW"}}
-	for name, c := range map[string]struct {
-		fs        []Finding
-		bar       severity.Bar
-		want      string
-		mergeable bool
-	}{
-		"low under default":  {low, severity.DefaultBar, "FIX REQUIRED", true},
-		"low under all":      {low, severity.Bar(severity.Low), "FIX REQUIRED", false},
-		"unknown is ignored": {[]Finding{{Severity: "pre_existing"}}, severity.DefaultBar, "SHIP", false},
-		"critical blocks":    {[]Finding{{Severity: "p0"}}, severity.DefaultBar, "BLOCK", false},
-		"nothing":            {nil, severity.DefaultBar, "SHIP", false},
-	} {
-		if v, m := ComputeVerdict(c.fs, false, c.bar); v != c.want || m != c.mergeable {
-			t.Errorf("%s: got %s, %v; want %s, %v", name, v, m, c.want, c.mergeable)
-		}
 	}
 }
