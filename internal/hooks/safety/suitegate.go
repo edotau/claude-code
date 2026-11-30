@@ -416,7 +416,17 @@ func helpAsked(args []string) bool {
 func notHelp(args []string) bool { return !helpAsked(args) }
 
 // goTestRuns is `go test` in any form but a help request (`go help test` is another verb).
-func goTestRuns(args []string) bool { return len(args) > 0 && args[0] == "test" && notHelp(args[1:]) }
+func goTestRuns(args []string) bool {
+	return len(args) > 0 && args[0] == "test" && notHelp(args[1:]) && !goListOnly(args[1:])
+}
+
+// goListOnly is a `go test -list` run: it prints test names and runs no test body.
+func goListOnly(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		name, _, _ := strings.Cut(strings.Replace(a, "--", "-", 1), "=")
+		return name == "-list" || name == "-test.list"
+	})
+}
 
 // cargoRuns is `cargo [+toolchain] test|nextest`.
 func cargoRuns(args []string) bool {
@@ -629,6 +639,9 @@ func runnerSuite(name string, args []string, dir string, agent bool) (form, kind
 	if agent && name == "go" && goAgentBuildVet(args) {
 		return goBuildForm, args[0], dir // goAgentBuildVet matched args[0] as build or vet
 	}
+	if !agent && name == "go" && goScopedTrees(args) {
+		return "", "", dir // the main session may run the tests of named subtrees; only a root-wide tree is a suite
+	}
 	rule, ok := suiteRules[name]
 	if !ok || !rule.suite(args) {
 		return "", "", dir
@@ -813,6 +826,18 @@ func goTreeArg(a string) bool {
 	a = strings.TrimSuffix(a, "`") // a backtick list splits into words: its last one closes it
 	subst := strings.HasPrefix(a, "$(") || strings.HasPrefix(a, "`")
 	return a == "..." || a == "all" || strings.HasSuffix(a, "/...") || subst && strings.Contains(a, "...")
+}
+
+// goScopedTrees is a `go test` whose tree patterns are all `<dir>/...` subtrees, none the root or a list.
+func goScopedTrees(args []string) bool {
+	rest := make([]string, 0, len(args))
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && strings.HasSuffix(a, "/...") && a != "./..." && !strings.HasPrefix(a, "$(") {
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return len(rest) < len(args) && goSuite(args) && !goSuite(rest)
 }
 
 // makeValueFlags take the next word as their value, so that word is no target.

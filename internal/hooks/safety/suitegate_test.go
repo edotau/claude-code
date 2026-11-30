@@ -16,7 +16,7 @@ import (
 
 // suiteRuns are whole-suite test runs in every language and wrapper the gate reads (point 2 of the plan).
 var suiteRuns = []string{
-	"go test ./...", "go test ./internal/...", "go test ...", "go test all", "go test $(go list ./...)",
+	"go test ./...", "go test ...", "go test all", "go test $(go list ./...)",
 	"go test `go list ./...`", "go test -count=1 -race ./...", "go test -v -timeout 5m ./...",
 	"rtk go test ./...", "rtk bypass go test ./...", "FOO=1 go test ./...", "env FOO=1 go test ./...",
 	"time go test ./...", "ls && go test ./...", "go build ./... ; go test ./...", "go test ./... 2>&1 | tail -5",
@@ -242,6 +242,24 @@ func checkLeafTestRuns(t *testing.T, name, cwd, agent string) {
 		if r := suiteVerdict(suitePayload(cmd, cwd, agent)); r.Decision != core.Allow || r.UpdatedInput != nil {
 			t.Errorf("%s: %q: got %v %v, want an untouched allow", name, cmd, r.Decision, r.UpdatedInput)
 		}
+	}
+}
+
+// TestSuiteScopedSubtree: FP-1 main subtree run and FP-7 leaf `go test -list` pass; a leaf's subtree run stays refused.
+func TestSuiteScopedSubtree(t *testing.T) {
+	t.Setenv(proc.DispatchIDEnv, "")
+	_, linked := suiteCheckouts(t)
+	if r := suiteVerdict(suitePayload("go test ./internal/hooks/...", linked, "")); r.Decision != core.Allow {
+		t.Errorf("main session subtree: got %v %q, want allow", r.Decision, r.Reason)
+	}
+	if r := suiteVerdict(suitePayload("go test ./internal/... ./...", linked, "")); r.Decision != core.Block {
+		t.Errorf("main session subtree plus root: got %v, want block", r.Decision)
+	}
+	if r := suiteVerdict(suitePayload("go test -list . ./internal/x", linked, "a1")); r.Decision != core.Allow || r.UpdatedInput != nil {
+		t.Errorf("leaf -list: got %v %v, want untouched allow", r.Decision, r.UpdatedInput)
+	}
+	if r := suiteVerdict(suitePayload("go test ./internal/...", linked, "a1")); !leafStopped(r) {
+		t.Errorf("leaf subtree: got %v, want stopped", r.Decision)
 	}
 }
 
