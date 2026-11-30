@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
 	"go/token"
 	"io"
 	"maps"
@@ -17,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"golang.org/x/tools/go/analysis"
@@ -318,7 +321,21 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 		return err
 	}
 	as, tools := fixAnalyzers(table)
-	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true}, patterns...)
+	loaded, mu := map[string][]byte{}, sync.Mutex{}
+	parse := func(fset *token.FileSet, name string, src []byte) (*ast.File, error) {
+		if src == nil {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return nil, err
+			}
+			src = data
+		}
+		mu.Lock()
+		loaded[name] = src
+		mu.Unlock()
+		return parser.ParseFile(fset, name, src, parser.AllErrors|parser.ParseComments)
+	}
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true, ParseFile: parse}, patterns...)
 	if err != nil {
 		return err
 	}
@@ -335,17 +352,67 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	byFile, snaps := collectEdits(graph, tools, cwd, stderr)
-	for _, p := range slices.Sorted(maps.Keys(byFile)) {
-		if err := writeEdited(p, byFile[p], snaps[p], cwd, stderr); err != nil {
-			return err
+	groups, snaps := collectEdits(graph, tools, loaded, cwd, stderr)
+	return writeGroups(groups, snaps, cwd, stderr)
+}
+
+// mergeGroups is the union of the groups' edits per file, each edit once.
+func mergeGroups(groups []map[string][]edit) map[string][]edit {
+	byFile := map[string][]edit{}
+	for _, g := range groups {
+		for p, es := range g {
+			for _, e := range es {
+				if !slices.Contains(byFile[p], e) {
+					byFile[p] = append(byFile[p], e)
+				}
+			}
 		}
 	}
-	return nil
+	return byFile
+}
+
+// renderAll renders every file; the second result names files that failed validation, after reporting each.
+func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) (map[string][]byte, map[string]bool, error) {
+	results, bad := map[string][]byte{}, map[string]bool{}
+	for _, p := range slices.Sorted(maps.Keys(byFile)) {
+		res, reason, err := renderEdited(p, byFile[p], snaps[p])
+		if err != nil {
+			return nil, nil, err
+		}
+		if reason != "" {
+			fmt.Fprintf(stderr, "goanalyze: skipped fixes touching %s: %s\n", relPath(p, cwd), reason)
+			bad[p] = true
+			continue
+		}
+		results[p] = res
+	}
+	return results, bad, nil
+}
+
+// writeGroups writes the fixes; a group touching a failing file is dropped whole and the rest re-rendered.
+func writeGroups(groups []map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) error {
+	for {
+		results, bad, err := renderAll(mergeGroups(groups), snaps, cwd, stderr)
+		if err != nil {
+			return err
+		}
+		if len(bad) == 0 {
+			for _, p := range slices.Sorted(maps.Keys(results)) {
+				if err := writeAtomic(p, results[p]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		groups = slices.DeleteFunc(groups, func(g map[string][]edit) bool {
+			return slices.ContainsFunc(slices.Collect(maps.Keys(g)), func(p string) bool { return bad[p] })
+		})
+	}
 }
 
 // collectEdits gathers non-conflicting fix edits per file, skipping generated, excluded and nolint-covered findings.
-func collectEdits(graph *checker.Graph, tools map[string]suite, cwd string, stderr io.Writer) (map[string][]edit, map[string][]byte) {
+func collectEdits(graph *checker.Graph, tools map[string]suite, loaded map[string][]byte, cwd string, stderr io.Writer) ([]map[string][]edit, map[string][]byte) {
+	var groups []map[string][]edit
 	byFile, snaps, src, gen := map[string][]edit{}, map[string][]byte{}, sources{}, generated{}
 	for _, act := range graph.Roots {
 		if act.Err != nil {
@@ -361,7 +428,7 @@ func collectEdits(graph *checker.Graph, tools map[string]suite, cwd string, stde
 			if f.file == "" || gen.is(f.file) || !src.keep(f) {
 				continue
 			}
-			planned, ok := planFix(act.Package.Fset, d.SuggestedFixes[0], byFile, fixEnv{tool: tools[act.Analyzer.Name], cwd: cwd, src: src, gen: gen, snaps: snaps})
+			planned, full, ok := planGroup(act.Package.Fset, d.SuggestedFixes[0], byFile, fixEnv{tool: tools[act.Analyzer.Name], cwd: cwd, src: src, gen: gen, snaps: snaps, loaded: loaded})
 			if !ok {
 				fmt.Fprintf(stderr, "goanalyze: skipped conflicting fix at %s\n", pos)
 				continue
@@ -369,9 +436,10 @@ func collectEdits(graph *checker.Graph, tools map[string]suite, cwd string, stde
 			for p, es := range planned {
 				byFile[p] = append(byFile[p], es...)
 			}
+			groups = append(groups, full)
 		}
 	}
-	return byFile, snaps
+	return groups, snaps
 }
 
 // fixEnv is what planFix needs to judge each edit target: eligibility filters and the source snapshots it fills.
@@ -381,6 +449,8 @@ type fixEnv struct {
 	src   sources
 	gen   generated
 	snaps map[string][]byte
+	// loaded holds the bytes each file was parsed from at load time.
+	loaded map[string][]byte
 }
 
 // target resolves an edit's file to its checkout path; false when generated, excluded or outside the checkout.
@@ -392,72 +462,88 @@ func (v fixEnv) target(file string, line int) (string, bool) {
 	return p, v.src.keep(Finding{Line: line, Tool: v.tool.tool, file: p, Path: filepath.ToSlash(p)})
 }
 
-// planFix returns the fix's new edits per file; false when a target is ineligible or an edit overlaps another.
-func planFix(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, bool) {
-	planned := map[string][]edit{}
+// snapshot records p's load-time bytes in snaps unless known or snaps already hold it; false when p was not loaded.
+func snapshot(p string, known, snaps, loaded map[string][]byte) bool {
+	if _, ok := known[p]; ok {
+		return true
+	}
+	if _, ok := snaps[p]; ok {
+		return true
+	}
+	data, ok := loaded[p]
+	if !ok {
+		return false
+	}
+	snaps[p] = data
+	return true
+}
+
+// classify reports whether e duplicates one of existing, or else whether it overlaps one.
+func classify(existing []edit, e edit) (dup, overlap bool) {
+	for _, o := range existing {
+		if o == e {
+			return true, false
+		}
+		if o.overlaps(e) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// planGroup returns a fix's new and all edits per file; false when a target is ineligible or an edit overlaps.
+func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, map[string][]edit, bool) {
+	planned, full := map[string][]edit{}, map[string][]edit{}
 	snaps := map[string][]byte{}
 	for _, te := range fix.TextEdits {
 		end := cmp.Or(te.End, te.Pos)
 		start, stop := fset.PositionFor(te.Pos, false), fset.PositionFor(end, false)
 		if start.Filename != stop.Filename {
-			return nil, false
+			return nil, nil, false
 		}
 		p, ok := env.target(start.Filename, start.Line)
 		if !ok {
-			return nil, false
+			return nil, nil, false
 		}
-		if _, seen := env.snaps[p]; !seen {
-			if _, seen = snaps[p]; !seen {
-				data, err := os.ReadFile(p)
-				if err != nil {
-					return nil, false
-				}
-				snaps[p] = data
-			}
+		if !snapshot(p, env.snaps, snaps, env.loaded) {
+			return nil, nil, false
 		}
 		start.Filename = p
 		e := edit{start: start.Offset, end: stop.Offset, text: string(te.NewText)}
-		dup := false
-		for _, o := range append(slices.Clone(have[start.Filename]), planned[start.Filename]...) {
-			if o == e {
-				dup = true
-				break
-			}
-			if o.overlaps(e) {
-				return nil, false
-			}
+		dup, overlap := classify(append(slices.Clone(have[start.Filename]), planned[start.Filename]...), e)
+		if overlap {
+			return nil, nil, false
 		}
+		full[start.Filename] = append(full[start.Filename], e)
 		if !dup {
 			planned[start.Filename] = append(planned[start.Filename], e)
 		}
 	}
 	maps.Copy(env.snaps, snaps)
-	return planned, true
+	return planned, full, true
 }
 
-// writeEdited applies a file's edits back to front and writes the formatted result; unparsable output is not written.
-func writeEdited(p string, es []edit, snap []byte, cwd string, stderr io.Writer) error {
+// renderEdited applies a file's edits back to front and formats it; a non-empty reason means do not write.
+func renderEdited(p string, es []edit, snap []byte) (res []byte, reason string, err error) {
 	src, err := os.ReadFile(p)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	if !bytes.Equal(src, snap) {
-		fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: file changed since load\n", relPath(p, cwd))
-		return nil
+		return nil, "file changed since load", nil
 	}
+	es = slices.Clone(es)
 	slices.SortFunc(es, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
 	out := string(src)
 	for _, e := range es {
 		if e.start < 0 || e.end < e.start || e.end > len(out) {
-			fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: edit out of range\n", relPath(p, cwd))
-			return nil
+			return nil, "edit out of range", nil
 		}
 		out = out[:e.start] + e.text + out[e.end:]
 	}
-	res, err := formatted(p, []byte(out))
+	res, err = formatted(p, []byte(out))
 	if err != nil {
-		fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: result does not parse: %v\n", relPath(p, cwd), err)
-		return nil
+		return nil, "result does not parse: " + err.Error(), nil
 	}
-	return writeAtomic(p, res)
+	return res, "", nil
 }

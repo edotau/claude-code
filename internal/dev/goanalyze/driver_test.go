@@ -27,20 +27,20 @@ func TestFixPlanningAppliesAndSkipsOverlap(t *testing.T) {
 	env := fixEnv{cwd: dir, src: sources{}, gen: generated{}, snaps: map[string][]byte{}, loaded: map[string][]byte{p: []byte(body)}}
 	have := map[string][]edit{}
 	i1, i2 := 19, 29 // offsets of "1" and "2"
-	first, ok := planFix(fset, fix(i1, i1+1, "10"), have, env)
+	first, _, ok := planGroup(fset, fix(i1, i1+1, "10"), have, env)
 	if !ok {
 		t.Fatal("first fix rejected")
 	}
 	have[p] = append(have[p], first[p]...)
-	if _, ok := planFix(fset, fix(i1, i1+1, "11"), have, env); ok {
+	if _, _, ok := planGroup(fset, fix(i1, i1+1, "11"), have, env); ok {
 		t.Fatal("overlapping fix was planned")
 	}
-	second, ok := planFix(fset, fix(i2, i2+1, "20"), have, env)
+	second, _, ok := planGroup(fset, fix(i2, i2+1, "20"), have, env)
 	if !ok {
 		t.Fatal("non-overlapping fix rejected")
 	}
 	have[p] = append(have[p], second[p]...)
-	if err := writeEdited(p, have[p], env.snaps[p], dir, io.Discard); err != nil {
+	if err := writeGroups([]map[string][]edit{have}, env.snaps, dir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(p)
