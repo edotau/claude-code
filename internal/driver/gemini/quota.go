@@ -169,12 +169,11 @@ type UsageReply struct {
 	} `json:"command"`
 }
 
-// ParseUsageReply is the SUCCESS "usage" command reply in agy's stdout: the whole output as one (possibly
-// multiline) JSON document first, else the first such JSON object line, skipping banner and log lines.
+// ParseUsageReply is agy's SUCCESS usage reply: the whole output as JSON, else its first matching JSON line.
 func ParseUsageReply(out []byte) (UsageReply, bool) {
 	ok := func(b []byte) (UsageReply, bool) {
 		var res UsageReply
-		if json.Unmarshal(b, &res) == nil && res.Status == "SUCCESS" && res.Command.Name == "usage" {
+		if json.Unmarshal(b, &res) == nil && res.usage() {
 			return res, true
 		}
 		return UsageReply{}, false
@@ -192,6 +191,11 @@ func ParseUsageReply(out []byte) (UsageReply, bool) {
 		}
 	}
 	return UsageReply{}, false
+}
+
+// usage is a SUCCESS usage reply; one without the command block still carries the text grid in "response".
+func (r UsageReply) usage() bool {
+	return r.Status == "SUCCESS" && (r.Command.Name == "usage" || r.Command.Name == "" && r.Response != "")
 }
 
 // usageText is the tab-separated text of agy's JSON reply (its "response" field); other output passes through.
