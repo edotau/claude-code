@@ -157,49 +157,62 @@ func Watch(owner int, now time.Time, lim WatchLimits) (WatchReport, error) {
 		_, err := recordNames(paths.DispatchDir()) // no jobs to classify; ReadRecent's only error is this listing's
 		return WatchReport{}, err
 	}
-	jobs, err := ownerJobs(owner, now)
+	jobs, err := ownerRecords(owner)
 	return classifyJobs(jobs, now, lim, scanRelays), err
 }
 
-// ownerJobs is ownedJobs over a scan that rereads only owner's jobs, running records and names past the last mark.
-func ownerJobs(owner int, now time.Time) ([]Record, error) {
-	dir := paths.DispatchDir()
+// ownerRecords is ownedJobs over a scan that skips records the last scan saw unless owned, running or rewritten.
+func ownerRecords(owner int) ([]Record, error) {
+	dir, started := paths.DispatchDir(), time.Now()
 	names, err := recordNames(dir)
 	token, terr := proc.StartTime(owner)
 	marker := filepath.Join(WatchDir(), "owner-"+strconv.Itoa(owner)+".scan")
-	mark, keep := readOwnerScan(marker, token, terr)
-	names = slices.DeleteFunc(names, func(n string) bool { return n < mark && !keep[n] })
+	since, keep := readOwnerScan(marker, token, terr)
+	names = slices.DeleteFunc(names, func(n string) bool { return !keep[n] && writtenBefore(dir, n, since) })
 	recs := readNames(dir, names, "")
 	for i, r := range recs {
 		recs[i] = reapLost(r)
 	}
 	jobs := ownedJobs(recs, owner)
-	if terr == nil && os.MkdirAll(WatchDir(), 0o700) == nil {
-		_ = os.WriteFile(marker, ownerScan(token, jobs, recs, now), 0o600) // a lost write rescans everything next time
+	if terr == nil && os.MkdirAll(WatchDir(), 0o700) == nil { // a lost write rescans everything next time
+		_ = paths.AtomicWriteNoSync(marker, ownerScan(token, started.Add(-time.Minute), jobs, recs), 0o600)
 	}
 	return jobs, err
 }
 
-// readOwnerScan is the last scan's mark and its reread names; a missing file or a new owner process reads all.
-func readOwnerScan(marker, token string, terr error) (string, map[string]bool) {
+// writtenBefore reports that dir/n was last written before since; a zero since or a failed stat reads it.
+func writtenBefore(dir, n string, since time.Time) bool {
+	if since.IsZero() {
+		return false
+	}
+	fi, err := os.Lstat(filepath.Join(dir, n))
+	return err == nil && fi.ModTime().Before(since)
+}
+
+// readOwnerScan is the last scan's cutoff and its reread names; a missing file or a new owner process reads all.
+func readOwnerScan(marker, token string, terr error) (time.Time, map[string]bool) {
 	b, err := os.ReadFile(marker)
 	if terr != nil || err != nil {
-		return "", nil
+		return time.Time{}, nil
 	}
 	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	if len(lines) < 2 || lines[0] != token {
-		return "", nil
+		return time.Time{}, nil
+	}
+	since, err := time.Parse(time.RFC3339Nano, lines[1])
+	if err != nil {
+		return time.Time{}, nil
 	}
 	keep := make(map[string]bool, len(lines)-2)
 	for _, n := range lines[2:] {
 		keep[n] = true
 	}
-	return lines[1], keep
+	return since, keep
 }
 
-// ownerScan is token, a mark a minute back (a late-landing record), then the names of the jobs and running records.
-func ownerScan(token string, jobs, recs []Record, now time.Time) []byte {
-	lines := []string{token, recordID(now.Add(-time.Minute), "")}
+// ownerScan is token, the cutoff (a minute before the listing, for a late link), then the jobs' and running names.
+func ownerScan(token string, since time.Time, jobs, recs []Record) []byte {
+	lines := []string{token, since.UTC().Format(time.RFC3339Nano)}
 	for _, r := range jobs {
 		lines = append(lines, r.ID+".json")
 	}
