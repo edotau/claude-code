@@ -67,8 +67,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   `lane-land` and `worktree land` (lane gate, then the queued head test) and by the launcher, which starts an
   interactive session from a main checkout in its own lane (`--worktree quick-<id>`; `WORKTREE_MODE=off` and the lane
   flags skip it).
-- **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`
-  (exclude Codex on Databricks); judgment stays standard/deep (R5). Enforced by `fastTask`.
+- **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`;
+  judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or
   parked findings. Nonblocking out-of-scope finds go in one short list; report only owner judgments with
   recommendations (`quality.md` → Completion).
