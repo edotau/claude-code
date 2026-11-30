@@ -1,6 +1,10 @@
 package severity
 
-import "testing"
+import (
+	"testing"
+
+	_ "github.com/edotau/claude-code/internal/platform/nonet"
+)
 
 func TestOfAliases(t *testing.T) {
 	for in, want := range map[string]Level{"p1": High, "important": High, "warn": Medium, "nit": Low, "P0": Critical, "bogus": Unknown} {
