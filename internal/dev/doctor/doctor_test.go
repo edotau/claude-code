@@ -327,6 +327,21 @@ func TestDoctorRejectsUnknownVerbAndBarePositional(t *testing.T) {
 	}
 }
 
+// Guards C1: a mode is a sub-verb; the old --<mode> flags are refused and a verb takes no stray positional.
+func TestDoctorModeIsSubVerb(t *testing.T) {
+	vaulttest.UseFreshKey(t)
+	for _, args := range [][]string{{"--hooks"}, {"--probe"}, {"mcp", "extra"}, {"bogus"}} {
+		if code, _, _ := hosttest.CaptureOutput(t, func() int { return Run(args) }); code != 2 {
+			t.Errorf("doctor %v exit %d, want 2", args, code)
+		}
+	}
+	for _, verb := range []string{"agent", "probe", "prompts", "hooks", "mcp", "proxy", "audit", "scan", "git", "secrets"} {
+		if _, ok := doctorVerbs[verb]; !ok {
+			t.Errorf("doctor verb %q missing from the table", verb)
+		}
+	}
+}
+
 func TestDoctorProxyFlag(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	orig := proxyCheck

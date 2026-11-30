@@ -21,6 +21,21 @@ func TestNamesAreRTKWords(t *testing.T) {
 	}
 }
 
+// Guards H1: the rewrite words derive from the Go rule table; rtk's own subcommands are not rewritable heads.
+func TestRuleWordsDeriveFromRules(t *testing.T) {
+	words := ruleWords()
+	for _, w := range []string{"git", "cat", "env"} {
+		if !words[w] {
+			t.Errorf("ruleWords lacks %q", w)
+		}
+	}
+	for _, w := range []string{"gain", "definitelynotacommand"} {
+		if words[w] {
+			t.Errorf("ruleWords holds %q", w)
+		}
+	}
+}
+
 func TestEnsureConcurrentLeavesValidDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shims are unix-only")
