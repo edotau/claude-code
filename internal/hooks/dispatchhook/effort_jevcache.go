@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,21 +95,21 @@ func claimJevFill(key, brief string) bool {
 	return takeOverStaleMarker(own, marker)
 }
 
-// takeOverStaleMarker replaces a dead fill's marker with own; a per-key lock plus a re-stat keeps a live marker.
+// takeOverStaleMarker replaces a dead fill's marker with own; only the hook whose rename succeeds proceeds.
 func takeOverStaleMarker(own, marker string) bool {
-	won := false
-	_, _ = paths.TryFileLock(marker+".lock", 0, func() error {
-		fi, err := os.Stat(marker)
-		if err != nil || time.Since(fi.ModTime()) <= jevFillStale {
-			return nil
-		}
-		if os.Remove(marker) != nil {
-			return nil
-		}
-		won = os.Link(own, marker) == nil
-		return nil
-	})
-	return won
+	if fi, err := os.Stat(marker); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+		return false
+	}
+	taken := fmt.Sprintf("%s.%d.%x", marker, os.Getpid(), rand.Uint64())
+	if os.Rename(marker, taken) != nil { // ENOENT: another hook took the marker
+		return false
+	}
+	defer func() { _ = os.Remove(taken) }()
+	if fi, err := os.Stat(taken); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+		_ = os.Link(taken, marker) // took a live marker a peer just wrote: put it back
+		return false
+	}
+	return os.Link(own, marker) == nil
 }
 
 // pruneJevCache deletes expired .json entries and stale .brief markers, reading at most jevPruneMax dir entries.
