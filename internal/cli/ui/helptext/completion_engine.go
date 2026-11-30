@@ -269,7 +269,7 @@ func FlagsOf(fs *flag.FlagSet, values map[string]func() []string) []Flag {
 		v, named := values[f.Name]
 		switch {
 		case internalFlag(f):
-			out = append(out, Flag{Name: f.Name, Hidden: true})
+			out = append(out, Flag{Name: f.Name, IsBool: isBool && b.IsBoolFlag(), Hidden: true})
 		case isBool && b.IsBoolFlag():
 			out = append(out, BoolFlag(f.Name))
 		case f.Name == "format" && !named:

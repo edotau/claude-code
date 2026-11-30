@@ -681,7 +681,7 @@ func planSpec() *helptext.Node {
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},
-			{Name: "verify", IsBool: true}, {Name: "sha"}, {Name: "task"}, {Name: "session"}, helptext.CompletionFormatFlag()}},
+			{Name: "verify", IsBool: true, Hidden: true}, {Name: "sha", Hidden: true}, {Name: "task"}, {Name: "session", Hidden: true}, helptext.CompletionFormatFlag()}},
 		"task": {Flags: []helptext.Flag{helptext.BoolFlag("done"), {Name: "lane"}, helptext.BoolFlag("reopen"), {Name: "strike"}, {Name: "sha"}, {Name: "plan"}, {Name: "reason"}, {Name: "evidence"},
 			helptext.BoolFlag("add"), {Name: "title"}, {Name: "leaf"}, {Name: "agent"}, {Name: "profile"}, {Name: "verify"}, {Name: "blocked-by"}, {Name: "owns"}}},
 	}}
