@@ -141,14 +141,15 @@ func TestTaskTierUsesConfidentJev(t *testing.T) {
 	t.Setenv("HARNESS_JEV_URL", srv.URL)
 
 	hi := `{"answers":{"tier":{"choice":"deep","probabilities":{"fast":0.02,"standard":0.08,"deep":0.90}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
-	lo := `{"answers":{"tier":{"choice":"deep","probabilities":{"fast":0.10,"standard":0.20,"deep":0.70}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
+	// lo: min expected cost picks standard (fast .45, standard .50, deep .05 -> costs .60 .55 1.85).
+	lo := `{"answers":{"tier":{"choice":"standard","probabilities":{"fast":0.45,"standard":0.50,"deep":0.05}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
 	for _, tc := range []struct {
 		jev, brief, wantAlias, wantSig string
 	}{
 		{hi, "update the config loader", models.Opus, "jev:deep"},
 		{hi, "Tier: fast\nupdate the config loader", models.Haiku, "Tier: fast"},
-		{lo, "update the config loader", models.Sonnet, "standard"},
-		{lo, "design the multi-file architecture for auth", models.Opus, "deep:auth"},
+		{lo, "update the config loader", models.Sonnet, "jev:standard"},
+		{lo, "design the multi-file architecture for auth", models.Sonnet, "jev:standard"}, // D2: Jev's pick beats keyword deep
 	} {
 		body = tc.jev
 		jevMemo.Clear()
