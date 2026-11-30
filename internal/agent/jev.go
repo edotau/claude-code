@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -349,9 +350,18 @@ var (
 	tierCost  = [3][3]float64{{0, 1, 2}, {2, 0, 1}, {6, 3, 0}}
 )
 
-// riskTier is the tier with the least expected cost over probs; "" when probs is empty.
+// riskTier is the tier with the least expected cost over probs; "" when probs has no valid distribution
+// (a recognized tier NaN, infinite or negative, or no positive mass over the recognized tiers).
 func riskTier(probs map[string]float64) string {
-	if len(probs) == 0 {
+	total := 0.0
+	for _, name := range tierNames {
+		p := probs[name]
+		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 {
+			return ""
+		}
+		total += p
+	}
+	if total <= 0 {
 		return ""
 	}
 	best, bestCost := "", 0.0
