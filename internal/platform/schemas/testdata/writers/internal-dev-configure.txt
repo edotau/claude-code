@@ -1,2 +1,3 @@
 internal/dev/configure/history.go:stageFile	unversioned: text: session history snapshot of a transcript
 internal/dev/configure/home.go:registerCodexMCPLocked	unversioned: foreign: codex config.toml in the vendor home
+internal/dev/configure/vendors.go:attachAgyLog	unversioned: text: temporary agy sign-in output log

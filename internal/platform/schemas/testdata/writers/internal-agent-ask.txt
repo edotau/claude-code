@@ -1,6 +1,7 @@
 internal/agent/ask/action.go:finishAction	unversioned: text: a no-model action's captured output at its record's log path
 internal/agent/ask/launch.go:vsCodeDetach	unversioned: text: gemini vscode helper's log, VS Code's output, in the state dir
 internal/agent/ask/loop_state.go:save	ask-loop
+internal/agent/ask/partition.go:emitPartitionBundle	unversioned: json: plan.json plus task briefs for one partition dispatch bundle
 internal/agent/ask/report.go:saveAnswer	unversioned: text: ask --save answer file, the run's final answer
 internal/agent/ask/resultsave.go:SaveResult	unversioned: export: a dispatch's answer text at the caller's --save path
 internal/agent/ask/reviewdiff.go:reviewArgs	unversioned: foreign: temp diff handed to a vendor CLI
