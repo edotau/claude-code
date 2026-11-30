@@ -257,8 +257,7 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	return rc
 }
 
-// syncBaseIntoLane merges base into the lane so the final round reviews the tree that lands; a conflict aborts the
-// merge (lane unchanged) and names its files, since neither side may be dropped.
+// syncBaseIntoLane merges base into the lane so the final round reviews what lands; a conflict aborts and names files.
 func syncBaseIntoLane(ctx context.Context, base string) error {
 	out, err := exec.CommandContext(ctx, "git", "merge", "--no-edit", base).CombinedOutput()
 	if err == nil {

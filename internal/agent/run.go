@@ -418,8 +418,7 @@ func runEngine(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, no
 	return state.finish(r.Name(), start, e, *recoverErr)
 }
 
-// recoveryRefresh is the credential refresh for the provider r bills, nil when it has no command or sealed auth;
-// the returned pointer holds the last refresh error.
+// recoveryRefresh refreshes r's provider credential (nil without command or sealed auth); *error is the last failure.
 func recoveryRefresh(r Engine, req RunOptions) (func(context.Context) error, *error) {
 	var recoverErr error
 	t, ok := recoveryTarget(r, req)

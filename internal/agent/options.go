@@ -151,8 +151,7 @@ func ModelRows(rows []Option, model string, routes []string) []Option {
 	return routeOrder(rows, routes, func(o Option) bool { return optionServesModel(o, model) })
 }
 
-// routeOrder is the ready rows in routes order, each provider·profile once; keep (nil: all) filters before the
-// once-mark, so a refused row never shadows a later row of the same provider·profile.
+// routeOrder: ready rows in routes order, each provider·profile once; keep filters first so a refused row shadows none.
 func routeOrder(rows []Option, routes []string, keep func(Option) bool) []Option {
 	var out []Option
 	type key struct{ prov, prof string }

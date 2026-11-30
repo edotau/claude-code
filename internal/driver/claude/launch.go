@@ -145,7 +145,7 @@ var claudeValueFlags = []string{"--system-prompt", "--append-system-prompt", "--
 	"--permission-prompt-tool", "--output-format", "--input-format", "--session-id", "--plugin-dir", "--max-turns",
 	"--effort", "--betas", "--name", "-n", "--debug-file", "--append-user-prompt"}
 
-// typesLaneFlag: a lane flag, or a native subcommand name as the first positional, before any "--"; option operands are skipped.
+// typesLaneFlag: a lane flag, or a native subcommand as the first positional before "--" (option operands skipped).
 func typesLaneFlag(args []string) bool {
 	positional := false
 	for i := 0; i < len(args); i++ {

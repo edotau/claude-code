@@ -135,8 +135,7 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	return v, why, nil
 }
 
-// finalRound runs the other-family round the lander owns after a covering self round, or again when the head moved past
-// a final one (the loop re-syncs the head into the lane first); why is set when the round did not complete.
+// finalRound runs the lander's other-family round after a self round or a moved head; why: the round did not complete.
 func finalRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
 	if !v.Found || (v.Phase != "self" && v.Phase != "final") || v.covers(ctx, tree, target) != (v.Phase == "self") {
 		return v, "", nil
