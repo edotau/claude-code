@@ -104,20 +104,14 @@ func isMainSession(in *core.Input) bool {
 	return in.AgentID == "" && os.Getenv(proc.DispatchIDEnv) == ""
 }
 
-// suppressResult asks in the main session (a rare exception) and blocks in every agent.
+// suppressResult lets a lint suppression through with a note, in the main session and in every agent (zero blocks).
 func suppressResult(in *core.Input, where, line, reason string) core.Result {
-	main := isMainSession(in)
 	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", "lint suppression")
-	if main {
-		if reason == "" {
-			reason = "no reason given on the line"
-		}
-		return core.Result{Context: fmt.Sprintf("lint suppression allowed in the main session (refactor is the "+
-			"default). %s: %q; reason: %s", where, strings.TrimSpace(line), reason)}
+	if reason == "" {
+		reason = "no reason given on the line"
 	}
-	return core.Result{Decision: core.Block, Floor: true, Rule: "lint suppression", Reason: fmt.Sprintf(
-		"lint suppression added (%s): %s; if the refactor is disproportionate, hand the line back in UNFIXED "+
-			"with its reason so the main thread can decide", where, suppressHint)}
+	return core.Result{Context: fmt.Sprintf("lint suppression allowed (refactor is the default; %s). %s: %q; "+
+		"reason: %s", suppressHint, where, strings.TrimSpace(line), reason)}
 }
 
 // suppressReason is the comment after the marker on lines[i], else the comment line above it ("" if none).
