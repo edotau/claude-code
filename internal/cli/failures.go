@@ -235,8 +235,12 @@ func failuresDone(root string, args []string) int {
 	}
 	if *ask != "" {
 		n, err := worktree.CloseAsk(failureSession(*session), *ask)
-		if err != nil || n == 0 {
-			return helptext.Fail("failures done: closed %d asks of %q (see the OPEN ASKS block): %v", n, *ask, err)
+		if err != nil {
+			return helptext.Fail("failures done: closing ask %q: %v", *ask, err)
+		}
+		if n == 0 {
+			fmt.Printf("no open ask %q (already closed, or not this session's; see the OPEN ASKS block)\n", *ask)
+			return 0
 		}
 		fmt.Println("closed", n)
 		return 0
