@@ -165,9 +165,13 @@ func RenderPrompts() ([]SkillFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	shape, err := handbackShape()
+	if err != nil {
+		return nil, err
+	}
 	const relaySrc = "internal/assets/agent/relays.json and relay.tmpl"
 	out := []SkillFile{{Path: "agents/claude.md",
-		Body: withMarker(renderAgent("claude.tmpl", tmplFields{"HandbackTool": false, "HandbackBlock": true}), "internal/assets/agent/claude.tmpl")}}
+		Body: withMarker(renderAgent("claude.tmpl", tmplFields{"HandbackTool": false, "HandbackBlock": true, "HandbackShape": shape}), "internal/assets/agent/claude.tmpl")}}
 	for _, r := range rows {
 		f, err := relayFields(r)
 		if err != nil {

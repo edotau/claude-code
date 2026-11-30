@@ -43,7 +43,7 @@ func cmdInstructionIndex(args []string) int {
 
 func init() { instruction.VerbRows = commandIndexRows }
 
-// indexFile writes the stale generated files (docs/INDEX.md and prompts), or with write false reports them.
+// indexFile writes the stale generated files (docs/INDEX.md, handback schema, prompts), or without write lists them.
 func indexFile(write bool) int {
 	root := paths.ConfigDir()
 	stale, err := instruction.Stale(root)
@@ -63,6 +63,9 @@ func indexFile(write bool) int {
 			return helptext.Fail("index: %v", err)
 		}
 		fmt.Println("wrote", path)
+		if f.Path == instruction.HandbackSchemaFile {
+			fmt.Println("index: the prompts embed this schema at build: rebuild claude-code, then run index --write again")
+		}
 	}
 	return 0
 }

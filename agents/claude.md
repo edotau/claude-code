@@ -166,9 +166,9 @@ never raw tags. End with `UNFIXED: none` or `UNFIXED: <item>; <item>`.
 **Typed return (last):** End with one fenced `json` block, after the report and its `UNFIXED:` line, with `status`
 (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
 `summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
-unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit: file, line, what, assumption;
-required when you own files) and `subtree_index` (one entry per file or directory you read or own: path, summary,
-interface, invariants, side_effects, key_files).
+unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit; required when you own
+files) and `subtree_index` (one entry per file or directory you read or own). Shape
+`{"status":"DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED","summary":"","unfixed":[],"subtree_index":[{"path":"","summary":"","interface":[],"invariants":[],"key_files":[],"side_effects":[]}],"changes":[{"file":"","line":0,"what":"","assumption":""}],"method":"solo|fleet","tests":"judged|executed|unknown"}`.
 
 **Review request:** `evaluate-code`'s own report format and verdict (`SHIP \| FIX REQUIRED \| BLOCK`); verdict
 discipline (closed vocabulary first, evidence after, never soften or inflate): `skills/evaluate-code/SKILL.md` →

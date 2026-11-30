@@ -405,10 +405,10 @@ func planHookRenderCases() []renderCase {
 func briefRenderCases() []renderCase {
 	return []renderCase{
 		{"BriefBody", "pi", func() string {
-			return BriefBody(BriefFrame{Agent: "pi", OwnedLine: "own", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r", Rtk: true})
+			return mustRender(BriefBody(BriefFrame{Agent: "pi", OwnedLine: "own", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r", Rtk: true}))
 		}},
 		{"BriefBody", "claude", func() string {
-			return BriefBody(BriefFrame{Agent: "claude", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r"})
+			return mustRender(BriefBody(BriefFrame{Agent: "claude", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r"}))
 		}},
 		{"LoopPlanner", "", func() string { return LoopPlanner("goal", 2, 5, 3, 9, digestLimit, two) }},
 		{"LensPrompt", "extra", func() string { return LensPrompt("T", "obj", []string{"q1", "q2"}, "catalogue") }},

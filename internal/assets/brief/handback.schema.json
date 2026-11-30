@@ -1,0 +1,116 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "changes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "assumption": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "line",
+          "what",
+          "assumption"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "method": {
+      "enum": [
+        "solo",
+        "fleet"
+      ],
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "DONE",
+        "DONE_WITH_CONCERNS",
+        "NEEDS_CONTEXT",
+        "BLOCKED"
+      ],
+      "type": "string"
+    },
+    "subtree_index": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "interface": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "invariants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "side_effects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "tests": {
+      "enum": [
+        "judged",
+        "executed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "unfixed": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "status",
+    "summary",
+    "unfixed",
+    "subtree_index",
+    "changes"
+  ],
+  "type": "object"
+}

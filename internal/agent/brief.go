@@ -149,8 +149,11 @@ func RenderBrief(input BriefInput) (string, error) {
 			return "", err
 		}
 	}
-	body := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
+	body, err := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
 		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode, Handback: input.Handback})
+	if err != nil {
+		return "", err
+	}
 	return WithFix(WithTier(WithMode(body, input.Mode), input.Tier), input.Fix), nil
 }
 
