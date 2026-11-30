@@ -308,7 +308,7 @@ func checkHeadless(h headless, as string) (code int, bad bool) {
 	if !h.set() {
 		return 0, false
 	}
-	if as == providers.IdentitySP {
+	if as == providers.IdentitySP && os.Getenv(oauth.ViaHostEnv) == "" { // a --host login injects them before the row is known
 		return failCode(2, "login: --port, --no-browser and --paste apply to the browser login only; "+
 			"a service principal mints with no callback (pass --user for the browser login)"), true
 	}

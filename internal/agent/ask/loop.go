@@ -573,19 +573,28 @@ func (r *askRun) loopDry(cfg loopCfg, goal string) int {
 	return 0
 }
 
-// identityArgs is the typed argv carrying the run's identity to a nested ask: --user, else its unit's overlay.
-func (r *askRun) identityArgs() []string {
-	u := r.ov.Route()
-	switch as := r.f.as; {
-	case as == "":
-		return nil
-	case as == providers.IdentityUser:
-		return []string{"--user"}
-	case u.Provider == "" || u.Profile == "":
-		return nil // no unit to carry it: the nested ask inherits the run's overlay
+// identityArgs is the typed argv carrying the run's identity to a nested ask: --user, else a route-unit overlay.
+func (r *askRun) identityArgs() ([]string, error) {
+	switch as := r.f.as; as {
+	case "":
+		return nil, nil
+	case providers.IdentityUser:
+		return []string{"--user"}, nil
 	default:
+		u := r.ov.Route()
+		if u.Provider == "" || u.Profile == "" { // a recorded identity with no typed unit: the session profile's
+			reg, err := providers.Load()
+			if err != nil {
+				return nil, err
+			}
+			sel, err := providers.Select(reg, "")
+			if err != nil {
+				return nil, fmt.Errorf("identity %s needs a profile to travel into the planner: %w", as, err)
+			}
+			u = route.Route{Provider: sel.Provider.Provider, Profile: sel.Provider.Name}
+		}
 		u.Identity = as
-		return []string{"--overlay", agentconfig.OverlayOf(u, "").Doc()}
+		return []string{"--overlay", agentconfig.OverlayOf(u, "").Doc()}, nil
 	}
 }
 
@@ -596,7 +605,11 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 		if f.workdir != "" {
 			args = append(args, "--workdir", f.workdir)
 		}
-		args = append(args, r.identityArgs()...)
+		idArgs, err := r.identityArgs()
+		if err != nil {
+			return loopPlan{}, wire.Usage{}, err
+		}
+		args = append(args, idArgs...)
 		if r.typed("fallback") {
 			args = append(args, "--fallback", c.fallback)
 		}
