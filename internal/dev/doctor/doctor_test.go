@@ -391,8 +391,9 @@ func TestDoctorAgentRows(t *testing.T) {
 	}
 }
 
-func TestDoctorAgentHealthy(t *testing.T) {
-	doctorScratch(t)
+// healthyCodexFixture installs a logged-in codex stub and one projected agent.
+func healthyCodexFixture(t *testing.T) {
+	t.Helper()
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho Logged in using ChatGPT\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -402,6 +403,11 @@ func TestDoctorAgentHealthy(t *testing.T) {
 	if err := os.MkdirAll(proj, 0o755); err != nil || os.WriteFile(filepath.Join(proj, "a.md"), nil, 0o644) != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestDoctorAgentHealthy(t *testing.T) {
+	doctorScratch(t)
+	healthyCodexFixture(t)
 	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"agent", "codex", "--format", "json"}) })
 	if code != 0 {
 		t.Fatalf("healthy codex exit %d, want 0: %s %s", code, stdout, stderr)
