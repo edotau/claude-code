@@ -36,6 +36,7 @@ type ReviewVerdict struct {
 	Stop     string         // clean, churn, high-repeat or open
 	Found    bool           // a ledger exists for the lane
 	Open     map[string]int // unresolved findings of the last round by severity
+	Phase    string         // review loop --phase of the last round: other ("" too), self or final
 }
 
 // LaneReviewReader reads the lane's newest review ledger; internal/agent/ask sets it (it imports this package).
@@ -48,6 +49,8 @@ func (v ReviewVerdict) Problem() string {
 		return "not reviewed: no review ledger for this lane"
 	case v.Stop != "clean":
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
+	case v.Phase == "self": // the fixer's own family reviewed last: an other-family round must follow
+		return fmt.Sprintf("review %s ends on a self round, not other-family: run `review loop --phase final`", v.ID)
 	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
 		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
 	}

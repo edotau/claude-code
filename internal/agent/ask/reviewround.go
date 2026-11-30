@@ -949,7 +949,15 @@ func LaneReview(tree string) (worktree.ReviewVerdict, error) {
 	if !done {
 		stop = "open"
 	}
-	return worktree.ReviewVerdict{ID: best.ID, Reviewed: best.Reviewed, Repo: best.Repo, Stop: stop, Found: true, Open: best.openBySeverity()}, nil
+	return worktree.ReviewVerdict{ID: best.ID, Reviewed: best.Reviewed, Repo: best.Repo, Stop: stop, Found: true, Open: best.openBySeverity(), Phase: best.lastPhase()}, nil
+}
+
+// lastPhase is the phase of the newest round, "" when none ran.
+func (st *reviewFile) lastPhase() string {
+	if n := len(st.Rounds); n > 0 {
+		return st.Rounds[n-1].Phase
+	}
+	return ""
 }
 
 // openBySeverity counts the last round's findings nobody has resolved.
