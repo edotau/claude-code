@@ -58,15 +58,15 @@ A claim about existing or tested behaviour says only what its evidence shows. Ev
 1. **Every leaf edit: parse/compile, static lint and IDE diagnostics.** Use `ruff`, `go vet <pkg>`,
    `claude-code agents lint <files>` and `mcp__ide__getDiagnostics`.
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
-3. **Main session, every change:** verify changed behavior with a targeted assertion and negative control; a leaf
-   runs no test of any shape.
-4. **Simplify & Review loop (each lane):** after build, vet and lint, run `Skill(simplify)` (apply-gate:
-   `skills/simplify/SKILL.md`) and the review loop (R28) on the lane's diff and fix what it finds before the lane
-   lands, so review fixes never re-trigger test runs.
-5. **Scoped test run, once at the branch head:** after lanes land as commits, run one scoped test run over all
-   landed work (`claude-code worktree land` runs it; `--drain` once per batch) and fix failures there in new commits
-   (R23; `testing-guidelines.md` → Several worktrees). The full build and `make audit` run before a push. Cut test
-   runtime without parallel tests or changed assertions; aim <20s per package solo.
+3. **Test rule:** the main session verifies changed behavior with a targeted assertion and negative control. A leaf runs
+   no test of any shape and writes none, except a narrowed run (named targets or files) in the collector about to land
+   (D26); a whole-suite run stays the main session's, once (`safety-scan` blocks it for agents).
+4. **Simplify and review (each lane):** after build, vet and lint, the review loop (R28, below) runs on the lane's diff;
+   its round 1 includes the simplify stage, so there is no separate `Skill(simplify)` pass. Fix what it finds before the
+   lane lands, so review fixes never re-trigger test runs.
+5. **Head test, once:** after lanes land as commits, one queued run covers everything landed; the full build and
+   `make audit` run before a push. Land, test and push rules: `testing-guidelines.md` → Head test. Cut test runtime
+   without parallel tests or changed assertions; aim <20s per package solo.
 
 `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one static call (`--gates
 lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged `agents diff --check` runs
@@ -99,21 +99,39 @@ diagnostics and dead code at once (R25); only owner judgments (R25, R27) wait.
 
 **Fix bar** (`review loop --fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no
 open MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never
-escalated or filed as techdebt); MEDIUM is fixed, contested or escalated; LOW cleanup is optional: a left LOW stays open
-below the bar (`--fix all` puts LOW at the bar), never blocks there, is listed in the report, and main may file
-it as techdebt (owner, 2026-11-29). Aliases
-parse only (`p1`, `important`, `warn`, `nit`); output is upper-case.
+escalated or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW cleanup is optional: a left LOW stays
+open below the bar (`--fix all` puts LOW at the bar), never blocks there, is listed in the report, and main may file
+it as techdebt (owner, 2026-11-29). When a round leaves LOWs, the fixing session may ask the owner once, in one line
+listing them, only if the owner typed a prompt in the last 10 minutes; the loop never waits, and an idle owner means
+the LOWs stay open. Aliases parse only (`p1`, `important`, `warn`, `nit`); output is upper-case.
 
 **Review loop (R28):** each lane runs `claude-code review loop` (`--mode review`) on its own diff in its lane gate,
-before landing: one fix round, one final review, then land once the ledger stops clean (`worktree land` refuses
-otherwise); an open in-diff finding is fixed in the lane or contested with a cite. The reviewer is another model
-family and sees only the diff, the context files and the settled list. A leftover finding after the final review is
-fixed, contested with a cite, or filed by main with `review resolve <ledger> <id> techdebt`; the loop never files
-techdebt itself. A finding that returns after a fix means the mechanism is wrong: rewrite it, do not patch again;
-reviews do not fix a design by themselves. Every finding at or above the bar is fixed, contested with a
-`file:line` cite or filed as above; never park findings. Rounds, retry-once-then-`not run`,
-settle/contest-needs-`file:line`, churn and the stop decision are kept by the round ledger in Go (`claude-code review
-round <ledger>`, `review resolve`), not by this rule (owner, 2026-11-29).
+before landing.
+
+- **Rounds:** 1 to 3 (`--rounds`, default and cap 3), stopping at the first clean round. After each round that is not
+  clean the fixer re-reads every open finding and fixes or contests it (cite) before the next round. Each round has 2
+  reviewers of other model families than the fixer, run at once, 3 when the diff spans 4+ Go packages or touches the
+  safety hooks or settings; Go merges their findings. Round 1 runs the simplify stage to completion first
+  (`skills/simplify/SKILL.md`), then the reviewers read the simplified tree. A reviewer sees only the diff, the context
+  files and the settled list.
+- **Stops:** `clean`; `redesign` (MEDIUM+ still open after round 3); `churn` or `high-repeat` (the ledger's repeat
+  checks). A finding that returns after a fix means the mechanism is wrong: rewrite it, do not patch again. At
+  `redesign` the loop prints one `Plan` leaf command; the owning session decides from its recommendation and logs
+  `DECISION:` (owner, 2026-11-29).
+- **Self loop, then final round:** after a redesign, `--phase self` reviews with the fixer's own family (one reviewer,
+  lower trust), up to 3 rounds; open MEDIUM+ after round 3 is a `handover`: main resolves each with `review resolve
+  <ledger> <id> fix|contest|techdebt`. The last review is one other-family round, `--phase final`, on the current tree
+  with no fix pass; a finding there (stop `final`) re-enters the self loop. `worktree land` reads the ledger's phase:
+  open MEDIUM+ after a self phase holds the land, otherwise it runs the final round itself.
+- **Land bar:** `worktree land` refuses unless the ledger stopped clean on the lane's current change with no open
+  MEDIUM+ (`--no-verify` skips it). Lanes merged into a collector (`worktree collapse`, `land --drain`) get one review,
+  on the collector's combined patch, not one per child lane.
+- **Leftovers:** a finding left after the loop is fixed, contested with a `file:line` cite, or filed by main with
+  `review resolve <ledger> <id> techdebt`; the loop never files techdebt itself. Every finding at or above the bar is
+  resolved this way; never park findings. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`, churn
+  and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review resolve`), not
+  by this rule (owner, 2026-11-29).
+
 A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>` (`agents ask` adds this to writable code briefs;
 review-only tasks report findings); main fixes or decides immediately without asking (its recommendation is the
 decision) and reports only the outcome.
