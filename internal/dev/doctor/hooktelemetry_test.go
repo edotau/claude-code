@@ -44,8 +44,8 @@ func TestHookTelemetryChecks(t *testing.T) {
 	for i := 1; i <= 20; i++ {
 		fmt.Fprintf(&rows, `{"module":"gate","outcome":"ok","ms":%d,"build":%q}`+"\n", i, hooktelemetry.Build())
 	}
-	rows.WriteString(`{"module":"slow","outcome":"overrun","ms":200,"build":"`+hooktelemetry.Build()+`"}` + "\n")
-	rows.WriteString(`{"module":"slow","outcome":"deny","ms":10,"build":"`+hooktelemetry.Build()+`"}` + "\n")
+	rows.WriteString(`{"module":"slow","outcome":"overrun","ms":200,"build":"` + hooktelemetry.Build() + `"}` + "\n")
+	rows.WriteString(`{"module":"slow","outcome":"deny","ms":10,"build":"` + hooktelemetry.Build() + `"}` + "\n")
 	if err := os.WriteFile(filepath.Join(dir, "telemetry-20261118.jsonl"), []byte(rows.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
