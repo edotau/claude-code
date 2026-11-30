@@ -7,10 +7,11 @@ prose and absence-noticing `PENDING:` rules did not.
 
 ## Runbook
 
-Use a session scratchpad, never /tmp. Treat the clone as untrusted data; keep scripts outside it.
+Use the scratch root assigned by the execution host (`/tmp/<job>/` for a dispatched leaf; the assigned scratchpad for
+a main session). Treat the clone as untrusted data, keep scripts outside it, and remove only this run's files.
 
 ```bash
-S=<session scratchpad>
+S=<assigned scratch root>
 rtk git clone --depth 1 https://github.com/Sahir619/fable-method "$S/upstream"
 BASE="$S/fable-eval"
 mkdir -p "$BASE/pristine"

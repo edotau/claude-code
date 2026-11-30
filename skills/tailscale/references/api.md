@@ -1,6 +1,6 @@
 # Tailscale API
 
-The REST surface is large and changes: treat examples as orientation and **WebFetch
+The REST surface is large and changes: treat examples as orientation and **fetch
 <https://tailscale.com/docs/reference/tailscale-api>** for exact shapes, parameters and fields.
 
 ## Mental model

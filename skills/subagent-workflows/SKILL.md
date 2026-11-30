@@ -48,7 +48,11 @@ For `Carry` agents (codex, copilot, gemini, opencode) or plain Pi, run the ask i
 [dispatch-policy-details.md](references/dispatch-policy-details.md)):
 
 ```bash
+# codex, copilot, gemini, opencode:
 claude-code agents ask --carry --background --overlay '{"agent":"<agent>"}' [ask flags] - < BRIEF
+# plain Pi:
+claude-code agents ask --background --overlay '{"agent":"pi"}' [ask flags] - < BRIEF
+# either route:
 claude-code agents result -f <id>
 ```
 
@@ -85,16 +89,11 @@ silently substitute an agent or manufacture a receipt. Hook gates: [hook-details
 Split until files would overlap or one leaf must wait on another's result. Full field rules, templates and report
 format: [prompts.md](references/prompts.md) → Handoff contract details.
 
-- **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
-  `Tier: fast|standard|deep|frontier`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep
-  the session history in main; fresh-context reviewers receive only their target files and the context files
-  (`--context`) (never author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with
-  `claude-code
-  agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
-- **Report (out):** ≤8-line verdict with the `Ran on:` receipt (`self` only for in-context), the full report at
-  `$(claude-code memory path reports YYYY-MM-DD-<name>.md)` and the typed return:
-  [prompts.md](references/prompts.md) → Handoff contract details. Scratch only under `/tmp/<job>/`, removed before
-  hand-back.
+- **Brief (in) and Report (out):** render the cold-start brief with `claude-code agents brief --task F --own P…`
+  (`agents diff --verify <id>` checks `Owned:`); route-specific fields, reviewer context restrictions (`--context`;
+  keep session history in main and never attach author self-reports) and report/scratch rules are in
+  [prompts.md](references/prompts.md) → Handoff contract details. Put `model` in `--overlay`, not `Model:`
+  (`rules/harness/agent.md`). Use the renderer's reporting footer unchanged; typed returns follow its emitted schema.
 - **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
   Worktrees.
 

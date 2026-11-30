@@ -2,16 +2,16 @@
 
 For agents operating `tailscale` on the user's machine (Linux, macOS, Windows; no CLI on iOS/Android). Fallbacks:
 
-1. **`tailscale help <subcommand>`** — always current; use it for any unlisted flag or an unknown-flag failure, and
+1. **`tailscale <subcommand> --help`** — always current; use it for any unlisted flag or an unknown-flag failure, and
    verify unfamiliar flags before suggesting them.
-2. **<https://tailscale.com/docs/reference/tailscale-cli>** — when `tailscale help` isn't available.
+2. **<https://tailscale.com/docs/reference/tailscale-cli>** — when `tailscale <subcommand> --help` isn't available.
 
 ## Operating rules
 
 - **Decision logic**: `tailscale status --json | jq ...` (stable shape; the table format isn't).
 - **Resolve, don't hard-code**: `tailscale ip <hostname>`; IPs can change on re-auth.
 - **Confirm before destructive actions**: `logout` unregisters the device (`down` only disconnects); `lock disable`
-  needs the recovery secret and weakens security; `set --reset`/`up --reset` revert unspecified flags to defaults.
+  needs the recovery secret and weakens security; `up --reset` reverts unspecified flags to defaults.
 - **Privilege**: most `set`/`up` need root on Linux, or `tailscale set --operator=$USER`. On macOS/Windows the GUI
   client typically owns the daemon; CLI changes may need elevation.
 - **Not installed**: don't fabricate output; say so and see [installation.md](installation.md).
@@ -57,7 +57,7 @@ DERP-relayed ping usually means UDP is blocked or a side is behind a strict NAT;
 
 ## Configuration (`tailscale set`)
 
-Changes config without reconnecting; accepts most `up` flags (`tailscale help set`).
+Changes config without reconnecting; accepts most `up` flags (`tailscale set --help`).
 
 ```bash
 tailscale set --ssh                          # Tailscale SSH server
@@ -96,8 +96,8 @@ Serve provisions a TLS cert for the device FQDN. Funnel limits: [sharing-and-pub
 ## Files
 
 ```bash
-tailscale file cp photo.jpg my-laptop:   # Taildrop send — trailing colon
-tailscale file get /path/to/download/dir # Receive (waits for transfers)
+tailscale file cp photo.jpg my-laptop:          # Taildrop send — trailing colon
+tailscale file get --wait /path/to/download/dir # Wait for a transfer, then receive
 
 tailscale drive share docs /home/user/Documents  # Taildrive share
 tailscale drive list
@@ -110,7 +110,8 @@ Taildrive shares appear at `\\machine\tailscale\share-name` (Windows) or via Web
 ## Security & administration
 
 - `tailscale lock ...` — Tailnet Lock; see [connectivity.md](connectivity.md).
-- `tailscale cert machine.tailnet-name.ts.net` — writes `.crt`/`.key`; auto-renewed.
+- `tailscale cert <machine>.<tailnet>.ts.net` — writes `.crt`/`.key` files; the operator must arrange renewal and
+  service reload for file-based installs (automatic renewal applies only to integrations that manage it).
 - `tailscale update [--check | --yes | --track=stable|unstable]`.
 - `tailscale bugreport` — prints a bug report ID.
 - `tailscale configure kubeconfig <hostname>` / `tailscale configure synology`.

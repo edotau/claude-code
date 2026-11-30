@@ -14,7 +14,8 @@ references were dropped — fetch the matching page under `https://tailscale.com
 
 ## How references work
 
-`aperture.md`, `api.md`, `tsnet.md` give a stable mental model plus docs URLs to **WebFetch for current detail**.
+`aperture.md`, `api.md`, `tsnet.md` give a stable mental model plus docs URLs to fetch for current detail through
+`skills/web-explorer/SKILL.md` (MCP extraction when available, else `claude-code network websearch --extract <url>`).
 
 ## Find your task
 
@@ -36,8 +37,9 @@ references were dropped — fetch the matching page under `https://tailscale.com
 
 ## Gotchas
 
-- Without WebFetch, answer inline and name the docs page, because the references hold URLs, not current detail.
-- `cli.md` is a summary, so verify flags with `tailscale help <subcommand>` first.
+- Fetch current documentation through `skills/web-explorer/SKILL.md` (not a required `WebFetch` tool); only when no
+  authorized fetch route works, give the URL and mark current details unverified.
+- `cli.md` is a summary, so verify flags with `tailscale <subcommand> --help` first.
 - For a tailnet policy file (deny-by-default) use grants, not ACLs; grants cover network access plus application
   capabilities (Aperture, Taildrive), and ACLs are for reading existing policies only.
 - Grants are only for access rules; `"ssh"`, `"autoApprovers"`, `"nodeAttrs"` (e.g. Funnel), `"postures"` and

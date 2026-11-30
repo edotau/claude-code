@@ -251,6 +251,6 @@ log.Fatal(http.Serve(ln, httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "ht
 
 Match listener to protocol (`Listen` TCP, `ListenTLS` HTTPS, `ListenPacket` UDP, `ListenSSH` SSH, `Dial`/`HTTPClient`
 outbound); remember the SSH and workload-identity blank imports. Public → `ListenFunnel`; stable identity across
-restarts/replicas → `ListenService`. WebFetch `tsnet-server-api` for any exact field (`Server.Ephemeral`,
+restarts/replicas → `ListenService`. Fetch `tsnet-server-api` for any exact field (`Server.Ephemeral`,
 `ControlURL`, `Audience`, `UserLogf`, `RunWebClient`, …) — it is the source of truth; fetch the auth-keys/OAuth pages
 for the current admin-console flow.

@@ -5,7 +5,7 @@ Aperture is a centralized AI gateway between LLM clients (coding agents, apps, s
 spending limits, telemetry and audit.
 
 > **Beta; docs change frequently.** The snippets below are orientation only. For provider settings, env vars, config
-> keys, supported features or model names, **WebFetch the matching page** below; don't answer specifics from memory.
+> keys, supported features or model names, **fetch the matching page** below; don't answer specifics from memory.
 
 ## Mental model (stable)
 
@@ -154,5 +154,5 @@ curl -s http://ai/v1/messages -H "Content-Type: application/json" \
 
 ## Answering pattern
 
-Match the question to a row (or the Aperture index), WebFetch it, and quote config keys, env vars, model names and
+Match the question to a row (or the Aperture index), fetch it, and quote config keys, env vars, model names and
 prices verbatim. If a value isn't on the fetched page, say so rather than inventing it.

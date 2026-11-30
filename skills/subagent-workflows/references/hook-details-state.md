@@ -91,8 +91,9 @@ and, in a shared checkout diverged from its upstream, adds one line per HEAD/ups
 
 ## pi-guard
 
-Pi has no prompts and no sandbox: its only tools are the guard extension's seven (read, bash, edit, write, grep, find,
-ls), each judged by `claude-code hook PreToolUse --pi-guard` (`safety-scan` for
-bash). Only an explicit allow runs the tool, on the judged path; `HARNESS_HOOK_*` is ignored there. Mapping, path
-rules and fail-closed behavior: `rules/harness/hooks.md` → Pi · plugin. A pi ask
+Pi has no prompts and no sandbox: its tools are the guard-registered file/shell tools plus typed harness actions; the
+authoritative inventory is `internal/driver/pi/pi.go` → `guardToolsFor`. The guard registers and judges them via
+`claude-code hook PreToolUse --pi-guard` (`safety-scan` for bash), and owner-only actions depend on the contract; do
+not maintain a second tool count here. Only an explicit allow runs the tool, on the judged path; `HARNESS_HOOK_*` is
+ignored there. Mapping, path rules and fail-closed behavior: `rules/harness/hooks.md` → Pi · plugin. A pi ask
 carries no permission policy, like any agent (R30); `make` and the live check stay with the main session.

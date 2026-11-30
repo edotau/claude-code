@@ -1,7 +1,7 @@
 # PR & contract review — blast radius and breaking changes
 
 For PRs over ~200 lines or changes to shared modules, serializers, migrations or shared tables, run both passes.
-Scope with `rtk git diff "$(git merge-base HEAD main)"...HEAD --stat`; GitHub: `claude-code worktree pr diff <id>`.
+Establish scope per `../SKILL.md` → Review a diff; GitHub: `claude-code worktree pr diff <id>`.
 Examples use Django/DRF, warehouse tables and React; adapt to the stack.
 
 ## Pass 1 — Blast radius

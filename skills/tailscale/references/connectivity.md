@@ -1,6 +1,6 @@
 # Connectivity: Peer Relay, DERP, and Tailnet Lock
 
-The connection model is stable; peer-relay flags, DERP regions and Tailnet Lock subcommands evolve — **WebFetch the
+The connection model is stable; peer-relay flags, DERP regions and Tailnet Lock subcommands evolve — **fetch the
 matching page** below for current names, region IDs and Tailnet Lock setup.
 
 ## Mental model
