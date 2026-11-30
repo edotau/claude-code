@@ -145,7 +145,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	sw.abortIfBroken()
 }
 
-// withLaunchIdentity puts the launch's IdentityHeader (--as, or headless) on req's context for the credential mint.
+// withLaunchIdentity puts the launch's IdentityHeader (user, sp or headless) on req's context for the credential mint.
 func withLaunchIdentity(req *http.Request) *http.Request {
 	if id := req.Header.Get(proxy.IdentityHeader); id != "" {
 		return req.WithContext(providers.WithIdentity(req.Context(), id))

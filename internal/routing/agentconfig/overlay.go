@@ -89,7 +89,7 @@ var routeKeys = []routeKey{
 		"want " + strings.Join(identityModes, ", ")},
 }
 
-// identityModes are the Databricks identity values: the --as pair plus auto (the profile's own setting).
+// identityModes are the Databricks identity values: the user and sp logins plus auto (the profile's own setting).
 var identityModes = []string{providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP}
 
 func in(names []string) func(string) bool {

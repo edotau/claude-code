@@ -53,7 +53,7 @@ A model the fresh listing lacks prints `served: no` with the served alternatives
 
 ## Who signs in
 
-- Identity follows `--as`, then `claude-code databricks identity --profile <p> auto|user|sp`. Headless `auto` prefers
+- Identity follows `--user`, then `claude-code databricks identity --profile <p> auto|user|sp`. Headless `auto` prefers
   a paired service principal and falls back to the user login with a note; `databricks login` mints an SP or runs user
   login per that setting (`rules/harness/credentials-proxy.md` → Databricks service-principal identity).
 - Doctor's credential rows end with `source=vault`, `source=env <NAME>` or `source=command`. An env var that

@@ -207,11 +207,14 @@ func TestRemoteHomePath(t *testing.T) {
 	}
 }
 
-// --as must cross to the remote: dropping it silently runs the ask under the wrong identity.
+// The identity must cross to the remote: dropping it silently runs the ask under the wrong identity.
 func TestRemoteScriptRelaysIdentity(t *testing.T) {
-	script, err := remoteScript("claude-code", "claude", "", RunOptions{Identity: "sp"})
-	if err != nil || !strings.Contains(script, " --as 'sp'") {
-		t.Fatalf("script = %s, err = %v; want --as 'sp' relayed", script, err)
+	script, err := remoteScript("claude-code", "claude", "", RunOptions{Identity: "user"})
+	if err != nil || !strings.Contains(script, " --user") {
+		t.Fatalf("script = %s, err = %v; want --user relayed", script, err)
+	}
+	if _, err := remoteScript("claude-code", "claude", "", RunOptions{Identity: "sp"}); err == nil {
+		t.Fatal("sp with no profile reached the remote with no unit to carry it")
 	}
 }
 

@@ -146,7 +146,7 @@ func TestLiveRequestStartsOnConfinedProfile(t *testing.T) {
 	}
 }
 
-// --live --as sp logs the identity on the request the holder will serve (the spawn itself is refused under go test).
+// --live with identity sp logs it on the request the holder will serve (the spawn itself is refused under go test).
 func TestStartLiveRecordsIdentity(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh script")
 	dir := t.TempDir()

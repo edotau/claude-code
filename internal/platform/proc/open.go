@@ -62,7 +62,7 @@ func OpenURL(url string, purpose OpenPurpose) error {
 	if purpose == OpenView {
 		code, sock = vscodeCLI()
 	}
-	switch openRoute(b, purpose, sock != "", sshSession()) {
+	switch openRoute(b, purpose, sock != "", SSHSession()) {
 	case "print":
 		return printURL(url)
 	case "browser":
@@ -132,7 +132,8 @@ func isOwnBrowser(b string) bool {
 // maxScript bounds the marker read, so a binary $BROWSER is never read whole.
 const maxScript = 4 << 10
 
-func sshSession() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" }
+// SSHSession reports a process running inside an ssh session: its user is on another machine.
+func SSHSession() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" }
 
 // StartDetached starts name with args and returns without waiting; the program outlives this call.
 func StartDetached(name string, args ...string) error {

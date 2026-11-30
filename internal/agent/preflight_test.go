@@ -361,11 +361,11 @@ func TestLaunchWorkspaceMintsPairedServicePrincipal(t *testing.T) {
 	for _, tc := range []mintRow{
 		{"covers", "", "", true, 0, 50 * time.Minute, time.Hour, 0, "", 0},
 		{"short, minted", "", "", true, 0, 10 * time.Minute, time.Hour, 1, "", 0},
-		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "databricks login --profile mint-row --as sp", 0},
+		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "claude-code databricks login --profile mint-row", 0},
 		{"short, minted still short", "", "", true, 2 * time.Hour, 10 * time.Minute, time.Hour, 1, "", 1},
 		{"no pairing", "", "", false, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
 		{"identity user", providers.IdentityUser, "", true, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
-		{"--as user", "", providers.IdentityUser, true, 0, 10 * time.Minute, time.Hour, 0, "token cannot cover", 0},
+		{"--user", "", providers.IdentityUser, true, 0, 10 * time.Minute, time.Hour, 0, "token cannot cover", 0},
 	} {
 		t.Run(tc.name, tc.run)
 	}

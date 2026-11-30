@@ -312,7 +312,7 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 	check(sp)
 	newer("mrow") // a login that just minted (or the SP fallback to it) is the latest
 	check(user)
-	row.Identity = providers.IdentitySP // a stored sp identity selects the SP with no --as
+	row.Identity = providers.IdentitySP // a stored sp identity selects the SP with no --user
 	if got, ok := storedExpiry(context.Background(), row); !ok || !got.Equal(sp) {
 		t.Errorf("stored sp: expiry %v ok=%v, want %v", got, ok, sp)
 	}

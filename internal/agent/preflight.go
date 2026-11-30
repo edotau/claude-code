@@ -149,7 +149,7 @@ func WithWorkspaceCache(ctx context.Context) (context.Context, func()) {
 	}
 }
 
-// SetWorkspaceCacheContext updates the active workspace cache context (e.g. once --as identity is resolved).
+// SetWorkspaceCacheContext updates the active workspace cache context (e.g. once the identity is resolved).
 func SetWorkspaceCacheContext(ctx context.Context) {
 	if c := currentWorkspaceCache(); c != nil {
 		c.mu.Lock()
@@ -249,7 +249,7 @@ func authMarkFinding(ctx context.Context, p *providers.Provider, st router.State
 	return Finding{}, false
 }
 
-// verdictFP is p's credential fingerprint bound to the caller's --as identity: one identity never answers another.
+// verdictFP is p's credential fingerprint bound to the caller's identity: one identity never answers another.
 func verdictFP(ctx context.Context, p *providers.Provider) string {
 	fp := CredentialFingerprint(p)
 	if id := providers.IdentityFrom(ctx); fp != "" && id != "" {
@@ -320,7 +320,7 @@ func mintPairedSP(ctx context.Context, p *providers.Provider, now time.Time, bud
 	return mintPaired(ctx, p) == nil
 }
 
-// pairedSPFor reports a run that may use p's paired service principal: not pinned to the user login by row or --as.
+// pairedSPFor reports a run that may use p's paired service principal: not pinned to the user login by row or --user.
 func pairedSPFor(ctx context.Context, p *providers.Provider) bool {
 	return p.Identity != providers.IdentityUser && providers.IdentityFrom(ctx) != providers.IdentityUser && providers.SPPresent(p)
 }
@@ -351,7 +351,7 @@ func tokenFinding(p *providers.Provider, now time.Time, budget time.Duration) (f
 // tokenHint is the command that renews p's token here: the headless service-principal mint when one is paired.
 func tokenHint(p *providers.Provider) string {
 	if p.Identity != providers.IdentityUser && providers.SPPresent(p) {
-		return "claude-code databricks login --profile " + p.Name + " --as sp"
+		return "claude-code databricks login --profile " + p.Name
 	}
 	return providers.LoginCommand(p.Name)
 }

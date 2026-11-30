@@ -3,10 +3,8 @@ package providers
 import (
 	"cmp"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 )
 
 // Identity modes for a paired Databricks profile: which credential a launch uses.
@@ -14,7 +12,7 @@ const (
 	IdentityAuto = "auto"
 	IdentityUser = "user"
 	IdentitySP   = "sp"
-	// IdentityHeadless marks a headless dispatch with no --as: on an auto row, the SP first, the user login as fallback.
+	// IdentityHeadless marks a headless dispatch with no --user: on an auto row, the SP first, the user login as fallback.
 	IdentityHeadless = "headless"
 )
 
@@ -26,7 +24,7 @@ func headlessAs(as string) string {
 	return as
 }
 
-// ResolveIdentity picks the mode: flagAs (--as) > the profile's stored identity > auto (user when unpaired).
+// ResolveIdentity picks the mode: flagAs (--user, overlay) > the profile's stored identity > auto (user if unpaired).
 func ResolveIdentity(profile, flagAs string) (string, error) {
 	mode := cmp.Or(flagAs, profile, IdentityAuto)
 	switch mode {
@@ -38,7 +36,7 @@ func ResolveIdentity(profile, flagAs string) (string, error) {
 
 type identityKey struct{}
 
-// WithIdentity carries a launch's --as value on the credential request's context.
+// WithIdentity carries a launch's identity on the credential request's context.
 func WithIdentity(ctx context.Context, as string) context.Context {
 	return context.WithValue(ctx, identityKey{}, as)
 }
@@ -65,30 +63,37 @@ func note(ctx context.Context, msg string) {
 	fmt.Fprintln(spNoteOut, msg)
 }
 
-// TakeAs removes --as user|sp (or --as=V) from args and validates it; it stops at a bare "--".
-func TakeAs(args []string) (string, []string, error) {
+// TakeUser removes the --user flag from args (it stops at a bare "--"); the identity is IdentityUser when it was there.
+func TakeUser(args []string) (string, []string) {
 	var as string
 	var rest []string
-	seen := false
-	for i := 0; i < len(args); i++ {
-		name, val, hasVal := strings.Cut(args[i], "=")
-		switch {
-		case args[i] == "--":
-			rest = append(rest, args[i:]...)
-			i = len(args)
-		case name != "--as":
-			rest = append(rest, args[i])
-		case hasVal:
-			as, seen = val, true
-		case i+1 < len(args):
-			i++
-			as, seen = args[i], true
-		default:
-			return "", nil, errors.New("--as needs user or sp")
+	for i, a := range args {
+		if a == "--" {
+			return as, append(rest, args[i:]...)
 		}
+		if a == "--user" {
+			as = IdentityUser
+			continue
+		}
+		rest = append(rest, a)
 	}
-	if seen && !slices.Contains([]string{IdentityUser, IdentitySP}, as) {
-		return "", nil, fmt.Errorf("--as %q must be user or sp", as)
+	return as, rest
+}
+
+// IdentityArgs is the typed argv that carries id to `resolve`: --user, --headless, else a route-unit --overlay.
+func IdentityArgs(p *Provider, id string) []string {
+	switch id {
+	case "":
+		return nil
+	case IdentityUser:
+		return []string{"--user"}
+	case IdentityHeadless:
+		return []string{"--headless"}
 	}
-	return as, rest, nil
+	doc, _ := json.Marshal(struct {
+		Provider string `json:"provider"`
+		Profile  string `json:"profile"`
+		Identity string `json:"identity"`
+	}{p.Provider, p.Name, id}) // only string fields
+	return []string{"--overlay", string(doc)}
 }

@@ -45,7 +45,7 @@ func hostBatchProxy(ctx context.Context, id string, tasks []batchTask) func() {
 // defaultJobs is the default pool size: min(4, GOMAXPROCS).
 func defaultJobs() int { return min(4, runtime.GOMAXPROCS(0)) }
 
-// batchOpts are the ask flags that apply to a whole --batch run; Identity is the --as value, empty when unset.
+// batchOpts are the ask flags that apply to a whole --batch run; Identity is the --user value, empty when unset.
 type batchOpts struct {
 	Jobs            int
 	FailFast        bool

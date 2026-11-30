@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/proxy"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -188,7 +189,9 @@ func cmdResolve(args []string) int {
 	fs := helptext.NewFlagSet("resolve", resolvePage)
 	profile := fs.String("profile", "", "profile name")
 	viaRouter := fs.Bool("proxy", false, "select a scoped proxy session token")
-	as := fs.String("as", "", "Databricks identity the launch carries: auto|user|sp|headless")
+	user := fs.Bool("user", false, "use your own Databricks login, no service-principal fallback")
+	headless := fs.Bool("headless", false, "a dispatch's order: the paired service principal first (launch helpers)")
+	overlay := fs.String("overlay", "", "route unit carrying an identity: file or JSON (launch helpers)")
 	refresh := fs.Bool("refresh", false, "with --proxy: mint a new session token, drop the cached")
 	secret := helptext.SecretFlag(fs)
 	if code, done := helptext.Parse(fs, args); done {
@@ -197,11 +200,29 @@ func cmdResolve(args []string) int {
 	if *refresh && !*viaRouter {
 		return helptext.FailUsage("resolve --refresh needs --proxy: a direct credential has no session token to renew")
 	}
-	tok, err := resolveToken(*viaRouter, *profile, *as, *refresh)
+	as, err := resolveIdentity(*user, *headless, *overlay)
+	if err != nil {
+		return helptext.FailUsage("resolve: %v", err)
+	}
+	tok, err := resolveToken(*viaRouter, *profile, as, *refresh)
 	if err != nil {
 		return helptext.Fail("%v", err)
 	}
 	return helptext.PrintSecrets("resolve", *secret, helptext.Secret{Value: tok})
+}
+
+// resolveIdentity is the identity resolve's typed flags carry: --user, --headless, else the --overlay unit's identity.
+func resolveIdentity(user, headless bool, overlay string) (string, error) {
+	switch {
+	case user:
+		return providers.IdentityUser, nil
+	case headless:
+		return providers.IdentityHeadless, nil
+	case overlay == "":
+		return "", nil
+	}
+	ov, err := agentconfig.LoadOverlayFrom(context.Background(), overlay, nil, true)
+	return ov.Identity, err
 }
 
 // resolveToken is the armed or scoped proxy token with proxy, else the profile's credential.
@@ -617,7 +638,6 @@ func modelsSpec() *helptext.Node {
 
 // resolveSpec is the completion node for the resolve verb.
 func resolveSpec() *helptext.Node {
-	identities := func() []string { return []string{"auto", "user", "sp", "headless"} }
 	return &helptext.Node{Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames), helptext.BoolFlag("proxy"),
-		helptext.ValuedFlag("as", identities), helptext.BoolFlag("refresh"), helptext.BoolFlag("secret")}}
+		helptext.BoolFlag("user"), helptext.BoolFlag("headless"), helptext.Plain("overlay"), helptext.BoolFlag("refresh"), helptext.BoolFlag("secret")}}
 }

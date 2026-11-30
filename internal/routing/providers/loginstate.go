@@ -51,7 +51,7 @@ func LoginCommand(profile string) string {
 
 // SignInHint names both user sign-in routes: here (over ssh with --no-browser), or through another host.
 func SignInHint(profile string) string {
-	return "claude-code databricks login --as user --profile " + profile + " (over ssh add --no-browser --port 8020), or " +
+	return "claude-code databricks login --user --profile " + profile + " (over ssh add --no-browser --port 8020), or " +
 		LoginCommand(profile)
 }
 

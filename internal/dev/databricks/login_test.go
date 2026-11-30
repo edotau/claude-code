@@ -258,14 +258,14 @@ func TestNoDatabricksProfileNamesImport(t *testing.T) {
 	}
 }
 
-// Every bad flag value from checkLoginFlags is a usage error (2), --as ones included.
-func TestCheckLoginFlagsAsIsUsageError(t *testing.T) {
-	for _, as := range []string{"auto", "bogus"} {
+// Every bad --auth-type value from checkLoginFlags is a usage error (2).
+func TestCheckLoginFlagsAuthTypeIsUsageError(t *testing.T) {
+	for _, authType := range []string{"m2m", "pat", "bogus"} {
 		var code int
 		var bad bool
-		hosttest.CaptureOutput(t, func() int { code, bad = checkLoginFlags(as, ""); return 0 })
+		hosttest.CaptureOutput(t, func() int { code, bad = checkLoginFlags(authType); return 0 })
 		if !bad || code != 2 {
-			t.Errorf("--as %s = (%d, %v), want (2, true)", as, code, bad)
+			t.Errorf("--auth-type %s = (%d, %v), want (2, true)", authType, code, bad)
 		}
 	}
 }
@@ -296,7 +296,7 @@ func spLoginRow(t *testing.T, identity string, paired, secret bool) *atomic.Int3
 	return &mints
 }
 
-// login mints as the SP with no browser on identity sp, --as sp, or auto with a paired SP; else the browser login.
+// login mints as the SP with no browser on identity sp or auto with a paired SP; else the browser login.
 func TestLoginIdentitySPMintsWithoutBrowser(t *testing.T) {
 	for _, c := range []struct {
 		name, identity, as   string
@@ -305,11 +305,11 @@ func TestLoginIdentitySPMintsWithoutBrowser(t *testing.T) {
 		out                  string
 	}{
 		{"identity sp", "sp", "", true, true, 0, 1, 0, "dbx-sp · service principal sp-client · token minted"},
-		{"--as user on an sp row", "sp", "user", true, true, 0, 0, 1, "logged in"},
+		{"--user on an sp row", "sp", "user", true, true, 0, 0, 1, "logged in"},
 		{"auto with a paired sp mints", "auto", "", true, true, 0, 1, 0, "dbx-sp · service principal sp-client · token minted"},
 		{"auto without the sp secret keeps the browser", "auto", "", true, false, 0, 0, 1, "logged in"},
-		{"--as sp, unpaired", "user", "sp", false, false, 1, 0, 0, "`claude-code configure databricks` → Identity"},
-		{"--as sp, no secret", "auto", "sp", true, false, 1, 0, 0, "`claude-code vault set secrets DATABRICKS_DBX_SP_M2M`"},
+		{"identity sp, unpaired", "sp", "", false, false, 1, 0, 0, "`claude-code configure databricks` → Identity"},
+		{"identity sp, no secret", "sp", "", true, false, 1, 0, 0, "`claude-code vault set secrets DATABRICKS_DBX_SP_M2M`"},
 	} {
 		mints := spLoginRow(t, c.identity, c.paired, c.secret)
 		stubValid(t, false)
@@ -317,7 +317,7 @@ func TestLoginIdentitySPMintsWithoutBrowser(t *testing.T) {
 		fakeLogin(t, func(*providers.Provider) (time.Duration, error) { browser++; return 30 * time.Minute, nil })
 		args := []string{"-p", "dbx-sp"}
 		if c.as != "" {
-			args = append(args, "--as", c.as)
+			args = append(args, "--"+c.as)
 		}
 		code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return login(args) })
 		out := stdout + stderr
@@ -394,11 +394,11 @@ func TestLoginHeadlessFlagsReachOptions(t *testing.T) {
 	}
 }
 
-// The three flags are U2M-only: --as sp and an identity-sp row refuse them (exit 2) and mint nothing.
+// The three flags are U2M-only: an identity-sp row refuses them (exit 2) and mint nothing.
 func TestLoginHeadlessFlagsRejectedForSP(t *testing.T) {
 	mints := spLoginRow(t, "sp", true, true)
 	for _, args := range [][]string{
-		{"-p", "dbx-sp", "--as", "sp", "--port", "8020"},
+		{"-p", "dbx-sp", "--port", "8020"},
 		{"-p", "dbx-sp", "--no-browser"},
 	} {
 		code, _, stderr := hosttest.CaptureOutput(t, func() int { return login(args) })
@@ -645,15 +645,6 @@ func TestRemoteForwardFailureWithPasteContinuesWithoutOpening(t *testing.T) {
 	}
 }
 
-func TestRemoteLoginAsSPMintsWithNoForward(t *testing.T) {
-	w := newRemoteWorld(t)
-	code, stdout, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem", "--as", "sp"}) })
-	if code != 0 || w.mints.Load() != 1 || len(w.forwards) != 0 || len(w.opened) != 0 || w.opensLocal.Load() != 0 ||
-		!strings.Contains(stdout, "service principal sp-client · token minted") {
-		t.Errorf("exit %d mints %d forwards %v opened %q stdout %q", code, w.mints.Load(), w.forwards, w.opened, stdout)
-	}
-}
-
 // Without --remote a profile with a paired service principal still mints and opens no browser.
 func TestBareLoginWithPairedSPIsUnchanged(t *testing.T) {
 	w := newRemoteWorld(t)
@@ -706,16 +697,30 @@ func TestOpenURLVerbOpensOneHTTPSURL(t *testing.T) {
 	}
 }
 
-func TestBrowserLoginDefaultsToFirstRemoteHostButSPMintStaysLocal(t *testing.T) {
+func TestBrowserLoginDefaultsToFirstRemoteHostOverSSHButSPMintStaysLocal(t *testing.T) {
 	w := newRemoteWorld(t)
 	t.Setenv(remote.LoginRemoteEnv, "")
 	t.Setenv(providers.RemoteHostEnv, "box-a.example, box-b.example")
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem", "--as", "sp"}) }); code != 0 ||
+	t.Setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")
+	if code, _, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem"}) }); code != 0 ||
 		w.mints.Load() != 1 || len(w.forwards) != 0 || w.opensLocal.Load() != 0 {
 		t.Fatalf("sp mint: code %d mints %d forwards %v local opens %d", code, w.mints.Load(), w.forwards, w.opensLocal.Load())
 	}
-	code, _, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem", "--as", "user", "--force"}) })
+	code, _, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem", "--user", "--force"}) })
 	if code != 0 || len(w.forwards) != 1 || w.forwards[0][0] != "box-a.example" || len(w.opened) != 1 || w.opensLocal.Load() != 0 {
 		t.Errorf("user login: code %d forwards %v opened %q local opens %d", code, w.forwards, w.opened, w.opensLocal.Load())
+	}
+}
+
+// A local session (no ssh) with CLAUDE_REMOTE_HOST set opens the browser here: no forward, no host open.
+func TestBrowserLoginLocalSessionTakesNoRemoteHop(t *testing.T) {
+	w := newRemoteWorld(t)
+	t.Setenv(remote.LoginRemoteEnv, "")
+	t.Setenv(providers.RemoteHostEnv, "box-a.example")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem", "--user", "--force"}) })
+	if len(w.forwards) != 0 || len(w.opened) != 0 || w.opensLocal.Load() == 0 {
+		t.Errorf("local session: forwards %v opened %q local opens %d, want no remote hop and a local open", w.forwards, w.opened, w.opensLocal.Load())
 	}
 }

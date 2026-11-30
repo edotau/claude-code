@@ -75,7 +75,7 @@ func askFlagSet() (*flag.FlagSet, *askFlags) {
 	fs := helptext.NewFlagSet("ask", askPage)
 	f := &askFlags{}
 	registerConfFlags(fs, &f.conf)
-	fs.StringVar(&f.as, "as", "", "claude only: auto|user|sp (default: the profile's)")
+	fs.Var(userFlag{&f.as}, "user", "claude only: your own Databricks login, no service-principal fallback")
 	fs.StringVar(&f.planTask, "plan-task", "", "plan task id this one ask implements: the record's plan_task and a brief's Task: line")
 	fs.StringVar(&f.workdir, "workdir", "", "working directory for the agent")
 	fs.StringVar(&f.session, "session", "", "resume this session id")
@@ -648,7 +648,7 @@ func unitConflict(conf *runConf, as string, fr route.Route, ov agentconfig.Overl
 	for _, c := range []struct{ flag, val, key, flagKey, ov string }{
 		{name, val, "provider", fr.Provider, or.Provider},
 		{name, val, "profile", fr.Profile, or.Profile},
-		{"--as", as, "identity", as, or.Identity},
+		{"--user", as, "identity", as, or.Identity},
 	} {
 		if c.flagKey != "" && c.ov != "" && c.flagKey != c.ov {
 			return fmt.Errorf("%s %s conflicts with overlay %s %s", c.flag, c.val, c.key, c.ov)

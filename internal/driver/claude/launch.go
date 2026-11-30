@@ -707,7 +707,7 @@ func configureRouting(ctx context.Context, sel providers.Selection, p *providers
 	helper = textutil.QuoteSH(helperBin(self)) + " resolve --secret --profile " + textutil.QuoteSH(p.Name)
 	name := "overlay-" + p.Name
 	if id := providers.IdentityFrom(ctx); id != "" {
-		helper += " --as " + textutil.QuoteSH(id)
+		helper += identityHelperArgs(p, id)
 		if slices.Contains(overlayIdentities, id) { // one file per identity: a concurrent launch must not swap helpers
 			name += "-as-" + id
 		}
@@ -732,7 +732,16 @@ func configureRouting(ctx context.Context, sel providers.Selection, p *providers
 	return helper, filepath.Join(paths.StateDir(), name+".json"), nil
 }
 
-// overlayIdentities are the --as values safe to put in an overlay file name; any other value fails at resolve.
+// identityHelperArgs is the quoted typed argv that carries id to the resolve helper.
+func identityHelperArgs(p *providers.Provider, id string) string {
+	var out strings.Builder
+	for _, a := range providers.IdentityArgs(p, id) {
+		out.WriteString(" " + textutil.QuoteSH(a))
+	}
+	return out.String()
+}
+
+// overlayIdentities are the identity values safe to put in an overlay file name; any other value fails at resolve.
 var overlayIdentities = []string{
 	providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP, providers.IdentityHeadless,
 }
@@ -935,10 +944,7 @@ func helperBin(self string) string {
 
 // Launch launches Claude Code with alias as the main-loop model ("" = opus) and returns the exit code.
 func Launch(alias string, args []string) int {
-	as, args, err := providers.TakeAs(args)
-	if err != nil {
-		return helptext.Fail("%v", err)
-	}
+	as, args := providers.TakeUser(args)
 	opts, rest, err := agent.ParseLaunchArgs(args, true)
 	if err != nil {
 		return helptext.FailUsage("%v", err)

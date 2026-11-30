@@ -966,20 +966,20 @@ func TestAskPersonaLoadsAndRetryKeepsIt(t *testing.T) {
 	}
 }
 
-// --as is checked against the resolved agent: a claude persona passes, any other agent exits 2.
+// --user is checked against the resolved agent: a claude persona passes, any other agent exits 2.
 func TestAskAsChecksResolvedAgent(t *testing.T) {
 	personaFixture(t)
-	base := []string{"--fallback", "none", "--format", "json", "--as", "sp"}
+	base := []string{"--fallback", "none", "--format", "json", "--user"}
 	run := func(sel string) (int, string) {
 		code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd(append(append([]string{}, base...), "--agent", sel, "go")) })
 		return code, stderr
 	}
 	if code, stderr := run("claude:tester"); code != 1 || strings.Contains(stderr, "applies to claude only") {
-		t.Errorf("claude persona: exit %d stderr %q, want 1 (agent unavailable) with --as accepted", code, stderr)
+		t.Errorf("claude persona: exit %d stderr %q, want 1 (agent unavailable) with --user accepted", code, stderr)
 	}
 	for _, sel := range []string{"codex", "codex:tester"} {
 		if code, stderr := run(sel); code != 2 || !strings.Contains(stderr, "applies to claude only") {
-			t.Errorf("--agent %s --as sp: exit %d stderr %q, want 2 with \"applies to claude only\"", sel, code, stderr)
+			t.Errorf("--agent %s --user: exit %d stderr %q, want 2 with \"applies to claude only\"", sel, code, stderr)
 		}
 	}
 }

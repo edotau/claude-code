@@ -649,17 +649,16 @@ func clip(s string, n int) string {
 func Spec() *helptext.Node {
 	flag, boolFlag, valuedFlag := helptext.Plain, helptext.BoolFlag, helptext.ValuedFlag
 	profileNames := providers.ProfileNames
-	identities := func() []string { return []string{"user", "sp"} }
 	return &helptext.Node{Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("desktop")}, Sub: map[string]*helptext.Node{
-		"api":   {Flags: []helptext.Flag{valuedFlag("profile", profileNames), valuedFlag("as", identities)}},
+		"api":   {Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("user")}},
 		"check": {Flags: []helptext.Flag{boolFlag("all"), valuedFlag("profile", profileNames), flag("model")}},
 		"identity": {Args: []func() []string{func() []string { return []string{"auto", "user", "sp"} }},
 			Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("dry-run")}},
-		"login": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), flag("auth-type"), boolFlag("dry-run"), boolFlag("force"), valuedFlag("as", identities),
+		"login": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), flag("auth-type"), boolFlag("dry-run"), boolFlag("force"), boolFlag("user"),
 			flag("port"), boolFlag("no-browser"), boolFlag("paste")}},
 		"open-url": {},
 		"token": {Flags: []helptext.Flag{valuedFlag("profile", profileNames), boolFlag("dry-run"), boolFlag("copy"), flag("clear-after"),
-			valuedFlag("as", identities), valuedFlag("auth", func() []string { return []string{"oauth", "m2m", "pat"} })}},
+			boolFlag("user"), valuedFlag("auth", func() []string { return []string{"oauth", "m2m", "pat"} })}},
 		"import": {Flags: []helptext.Flag{flag("dbxcfg"), boolFlag("pick"), flag("rename"), boolFlag("replace"),
 			boolFlag("seal-secrets"), boolFlag("apply"), boolFlag("dry-run"), boolFlag("fold-legacy")}},
 		"export": {Flags: []helptext.Flag{boolFlag("pick"), flag("rename"), flag("out"), boolFlag("merge"), boolFlag("force")}},

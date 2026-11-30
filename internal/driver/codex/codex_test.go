@@ -496,7 +496,7 @@ func TestCodexCommandAuthOmitsLaunchToken(t *testing.T) {
 			strings.Contains(joined, "env_key") || strings.Contains(strings.Join(env, " "), codexKeyEnv+"=") {
 			t.Fatal("command auth retained a launch credential")
 		}
-		for _, want := range []string{`auth = {`, `"resolve", "--profile", "refreshable", "--as", "headless"`,
+		for _, want := range []string{`auth = {`, `"resolve", "--profile", "refreshable", "--headless"`,
 			`refresh_interval_ms = 300000`, `timeout_ms = 15000`, `"--proxy"`, `base_url = "https://example.test/v1"`} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("command auth missing %s", want)

@@ -91,7 +91,9 @@ func remoteScript(bin, agentName, fallback string, req RunOptions) (string, erro
 	if unit.IsZero() { // a profile the local registry cannot place has no provider to travel with
 		w = appendOpt(w, "--profile", req.Provider)
 	}
-	w = appendOpt(w, "--as", req.Identity)
+	if req.Identity == providers.IdentityUser {
+		w = append(w, "--user")
+	}
 	w = appendOpt(w, "--overlay", doc) // carries confinement and per-run config across ssh
 	w = appendOpt(w, "--session", req.SessionID)
 	if req.WorkDir != "" {
@@ -129,6 +131,9 @@ func remoteDoc(agentName, fallback string, req RunOptions, unit route.Route) (do
 		OutputSchema:       req.OutputSchema,
 	}
 	add.Provider, add.Profile = unit.Provider, unit.Profile
+	if add.Identity, err = remoteIdentity(req.Identity, unit, o); err != nil {
+		return "", false, "", err
+	}
 	add.Tools, add.NoTools = remoteTools(req)
 	setOptBool(&add.Autonomous, req.Autonomous)
 	setOptBool(&add.Fleet, req.Fleet)
@@ -153,6 +158,17 @@ func remoteDoc(agentName, fallback string, req RunOptions, unit route.Route) (do
 		return "", false, "", fmt.Errorf("remote ask: overlay: %w", err)
 	}
 	return childDoc(o), directFlag, timeoutFlag, nil
+}
+
+// remoteIdentity is the identity that rides the overlay's route unit: user travels as --user, others need a unit.
+func remoteIdentity(id string, unit route.Route, o agentconfig.Overlay) (string, error) {
+	if id == "" || id == providers.IdentityUser {
+		return "", nil
+	}
+	if cmp.Or(unit.Provider, o.Provider) == "" || cmp.Or(unit.Profile, o.Profile) == "" {
+		return "", fmt.Errorf("remote ask: identity %s needs a --profile to travel in the overlay", id)
+	}
+	return id, nil
 }
 
 // remoteUnit is the provider and profile a --profile word names, together; zero when the registry cannot place it.

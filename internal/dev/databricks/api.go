@@ -23,7 +23,7 @@ import (
 )
 
 var apiPage = helptext.Page{
-	Usage: "claude-code databricks api /api/<path> [--profile <name>] [--as user|sp]",
+	Usage: "claude-code databricks api /api/<path> [--profile <name>] [--user]",
 	About: "GET an allow-listed workspace metadata path with a Databricks profile's credential and print the\n" +
 		"JSON body. Read-only: GET only, no redirect is followed, the token is never printed. Allowed:\n" +
 		"serving-endpoints, sql/warehouses, sql/statements, scim Me, unity-catalog metastore, catalogs,\n" +
@@ -113,9 +113,9 @@ func apiGet(ctx context.Context, p *providers.Provider, host, path string) (int,
 // apiVerb is `databricks api <path>`: an authenticated GET, so no one reaches for curl with a token.
 func apiVerb(args []string) int {
 	fs := helptext.NewFlagSet("databricks api", apiPage)
-	var profile, as string
+	var profile string
 	profileFlagVar(fs, &profile, profileUsage)
-	fs.StringVar(&as, "as", "", "identity to call as: user|sp (default: the profile's identity setting)")
+	user := fs.Bool("user", false, "call as your own login (default: the profile's identity setting)")
 	rest, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)
@@ -128,11 +128,12 @@ func apiVerb(args []string) int {
 	if err != nil {
 		return failCode(2, "api: %v", err)
 	}
-	if _, err := providers.ResolveIdentity("", as); err != nil || as == providers.IdentityAuto {
-		return failCode(2, "api: --as must be user or sp")
-	}
 	if err := checkProfileFlag(fs, profile); err != nil {
 		return failCode(2, "api: %v", err)
+	}
+	as := ""
+	if *user {
+		as = providers.IdentityUser
 	}
 	return apiRun(profile, as, target)
 }

@@ -444,7 +444,7 @@ func (p Provider) CredentialCommand(ctx context.Context, proxy bool) ([]string, 
 		"{self}": {bin}, "{profile}": {p.Name}, "{identity}": nil, "{proxy}": nil,
 	}
 	if as := IdentityFrom(ctx); as != "" {
-		replacements["{identity}"] = []string{"--as", as}
+		replacements["{identity}"] = IdentityArgs(&p, as)
 	}
 	if proxy {
 		replacements["{proxy}"] = []string{"--proxy"}

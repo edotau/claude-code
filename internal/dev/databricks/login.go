@@ -88,9 +88,10 @@ var loginPage = helptext.Page{
 	Usage: "claude-code databricks login [--profile <name>] [flags]",
 	About: "Sign in through the browser for a profile with auth type oauth;\n" +
 		"the refresh token is sealed in the vault.\n" +
-		"A profile with a paired service principal mints as it, no browser; --as user forces the browser login.\n" +
+		"A profile with a paired service principal mints as it, no browser; --user forces the browser login.\n" +
 		"Under --remote <host> the browser opens on <host>; the token is sealed here.\n" +
-		"With no --remote, --no-browser or --paste, the first CLAUDE_REMOTE_HOST entry is <host>.",
+		"Run over ssh with no --remote, --no-browser or --paste, the first CLAUDE_REMOTE_HOST entry is <host>;\n" +
+		"a local session opens the browser on this machine.",
 }
 
 // loginFlags is login's parsed command line; fs is kept so loginProfile can tell an explicit --auth-type.
@@ -111,13 +112,16 @@ func parseLogin(args []string) (f loginFlags, code int, done bool) {
 	fs.StringVar(&f.authType, "auth-type", "", "auth type to switch the profile to: only oauth is accepted (needed to change a non-oauth profile)")
 	fs.StringVar(&f.authType, "t", "", "shorthand for --auth-type")
 	profileFlagVar(fs, &f.profile, profileUsage)
-	fs.StringVar(&f.as, "as", "", "identity: user (browser login, no SP fallback) or sp (service-principal mint, no browser)")
+	user := fs.Bool("user", false, "browser login as yourself, no service-principal fallback")
 	fs.IntVar(&f.h.port, "port", 0, "exact localhost callback port to listen on, error if busy (default: 8030, next free up to 8050)")
 	fs.BoolVar(&f.h.noBrowser, "no-browser", false, "do not open a browser; print the URL and the ssh -L forward hint")
 	fs.BoolVar(&f.h.paste, "paste", false, "also accept the redirected URL pasted on stdin when the callback cannot be forwarded")
 	names, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return f, helptext.ExitCode(err), true
+	}
+	if *user {
+		f.as = providers.IdentityUser
 	}
 	if len(names) > 0 {
 		return f, usageProfile("login", names[0]), true
@@ -134,7 +138,7 @@ func login(args []string) int {
 	if done {
 		return code
 	}
-	if code, bad := checkLoginFlags(f.as, f.authType); bad {
+	if code, bad := checkLoginFlags(f.authType); bad {
 		return code
 	}
 	f.h.via = os.Getenv(remote.LoginRemoteEnv)
@@ -219,7 +223,7 @@ func loginSP(p *providers.Provider, dryRun bool) int {
 	secret := providers.SecretName(p.Provider, p.Name, providers.AuthM2M)
 	if p.Auth.SPClientID == "" {
 		return fail("login: %s has no paired service principal (auth.spClientId); pair one in `claude-code configure databricks` → Identity, "+
-			"or pass --as user for a browser login", p.Name)
+			"or pass --user for a browser login", p.Name)
 	}
 	if providers.HasSecret(secret) == "" {
 		return fail("login: %s: no service-principal secret; run `claude-code vault set secrets %s`", p.Name, secret)
@@ -283,13 +287,8 @@ func loginProfile(ctx context.Context, fs *flag.FlagSet, profileName string) (*p
 	return p, nil
 }
 
-// checkLoginFlags rejects an --as or --auth-type value login cannot honor; bad reports the exit code to return.
-func checkLoginFlags(as, authType string) (code int, bad bool) {
-	switch as {
-	case "", providers.IdentityUser, providers.IdentitySP:
-	default:
-		return failCode(2, "login: --as must be user or sp"), true
-	}
+// checkLoginFlags rejects an --auth-type value login cannot honor; bad reports the exit code to return.
+func checkLoginFlags(authType string) (code int, bad bool) {
 	switch authType {
 	case "", providers.AuthOAuth:
 	case providers.AuthM2M, providers.AuthPAT:
@@ -311,7 +310,7 @@ func checkHeadless(h headless, as string) (code int, bad bool) {
 	}
 	if as == providers.IdentitySP {
 		return failCode(2, "login: --port, --no-browser and --paste apply to the browser login only; "+
-			"a service principal mints with no callback (pass --as user for the browser login)"), true
+			"a service principal mints with no callback (pass --user for the browser login)"), true
 	}
 	return 0, false
 }
@@ -625,9 +624,9 @@ func remoteForwardError(host string, err error) error {
 	return fmt.Errorf("cannot reach %s over ssh (%w); pass --paste to sign in without the forward", host, err)
 }
 
-// defaultRemote routes a browser login through the first CLAUDE_REMOTE_HOST entry unless a flag opts out.
+// defaultRemote routes a browser login run over ssh through the first CLAUDE_REMOTE_HOST entry unless a flag opts out.
 func defaultRemote(h headless) headless {
-	if h.via != "" || h.noBrowser || h.paste {
+	if h.via != "" || h.noBrowser || h.paste || !proc.SSHSession() {
 		return h
 	}
 	hosts := providers.RemoteHosts()

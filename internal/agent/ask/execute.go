@@ -189,7 +189,7 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 	}
 	cl := newClient()
 	ctx = providers.WithIdentity(ctx, cmp.Or(f.as, providers.IdentityHeadless)) // headless: a paired row tries its SP first
-	req.Identity = cmp.Or(f.as, req.Identity)                                   // recorded: replay/reboot keeps a typed --as
+	req.Identity = cmp.Or(f.as, req.Identity)                                   // recorded: replay/reboot keeps a typed --user
 	if dry, ok := ctx.Value(dryKey{}).(dryDoc); ok {
 		return dryRun(ctx, req, dry, f.format, r.out)
 	}
@@ -339,8 +339,8 @@ func backgroundExtraFlags(typed []*flag.Flag, fallback string, native bool) []st
 	var extra []string
 	for _, f := range typed {
 		switch f.Name {
-		case "as":
-			extra = append(extra, "--as", f.Value.String())
+		case "user":
+			extra = append(extra, "--user")
 		case "fallback":
 			extra = append(extra, "--fallback", fallback)
 		case "native":

@@ -219,7 +219,7 @@ func rollbackPAT(secret, old string, had bool, undo func() error) error {
 // authKinds maps --auth to the identity it mints as; pat has none, the profile itself must be a PAT row.
 var authKinds = map[string]string{providers.AuthOAuth: providers.IdentityUser, providers.AuthM2M: providers.IdentitySP, providers.AuthPAT: ""}
 
-// authIdentity resolves --auth against p and --as: the identity to mint as, or why p cannot serve that kind.
+// authIdentity resolves --auth against p and --user: the identity to mint as, or why p cannot serve that kind.
 func authIdentity(p *providers.Provider, auth, as string) (string, error) {
 	if auth == "" {
 		return as, nil
@@ -229,7 +229,7 @@ func authIdentity(p *providers.Provider, auth, as string) (string, error) {
 		return "", fmt.Errorf("--auth must be oauth, m2m or pat (got %q)", auth)
 	}
 	if as != "" {
-		return "", errors.New("--auth and --as both pick the credential; pass one")
+		return "", errors.New("--auth and --user both pick the credential; pass one")
 	}
 	if err := kindServed(p, auth); err != nil {
 		return "", err
@@ -268,20 +268,20 @@ func parseMint(args []string) (f mintFlags, code int, done bool) {
 	fs.BoolVar(&f.doCopy, "copy", false, "put the token on the clipboard, then clear it")
 	fs.DurationVar(&f.clearAfter, "clear-after", clipboard.DefaultClearAfter, "with --copy: clear the clipboard after this long")
 	profileFlagVar(fs, &f.profile, profileUsage)
-	fs.StringVar(&f.as, "as", "", "identity to mint as: user|sp (default: the profile's identity setting)")
+	user := fs.Bool("user", false, "mint as your own login (default: the profile's identity setting)")
 	fs.StringVar(&f.auth, "auth", "", "credential kind to fetch: oauth|m2m|pat (default: the profile's own)")
 	names, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return f, helptext.ExitCode(err), true
+	}
+	if *user {
+		f.as = providers.IdentityUser
 	}
 	if len(names) > 0 {
 		return f, usageProfile("token", names[0]), true
 	}
 	if err := checkProfileFlag(fs, f.profile); err != nil {
 		return f, failCode(2, "token: %v", err), true
-	}
-	if _, err := providers.ResolveIdentity("", f.as); err != nil || f.as == providers.IdentityAuto {
-		return f, fail("token: --as must be user or sp"), true
 	}
 	return f, 0, false
 }

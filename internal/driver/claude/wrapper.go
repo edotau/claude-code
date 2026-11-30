@@ -79,11 +79,8 @@ func launchUsage(err error) bool {
 
 // planLaunch parses args and builds the session-profile plan for native.
 func planLaunch(native string, args []string) (agent.LaunchOptions, agent.Plan, error) {
-	as, rest, err := providers.TakeAs(args)
-	var opts agent.LaunchOptions
-	if err == nil {
-		opts, rest, err = agent.ParseLaunchArgs(rest, true)
-	}
+	as, rest := providers.TakeUser(args)
+	opts, rest, err := agent.ParseLaunchArgs(rest, true)
 	if err != nil {
 		return opts, agent.Plan{}, err
 	}

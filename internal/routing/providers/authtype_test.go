@@ -578,10 +578,10 @@ func TestIdentityFlagBeatsProfile(t *testing.T) {
 	}
 	p, m2m, refresh, _ := spHarness(t, IdentityUser)
 	if got, err := Credential(WithIdentity(context.Background(), IdentitySP), p); err != nil || got != "sp-token" || *m2m != 1 || *refresh != 0 {
-		t.Fatalf("--as sp on a user row = %q, %v (m2m %d)", got, err, *m2m)
+		t.Fatalf("identity sp on a user row = %q, %v (m2m %d)", got, err, *m2m)
 	}
 	if _, err := ResolveIdentity("", "bogus"); err == nil {
-		t.Error("bogus --as accepted")
+		t.Error("bogus identity accepted")
 	}
 	if got, _ := ResolveIdentity("", ""); got != IdentityAuto {
 		t.Errorf("default = %q", got)

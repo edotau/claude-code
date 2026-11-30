@@ -340,7 +340,7 @@ func untypedClaude(ctx context.Context, o RunOptions) (bool, error) {
 	return agentModelPinContext(ctx, o.Agent) == "", nil // claude's record profile is its default lead, not a typed route
 }
 
-// fenced reports a run held to one route: an inherited arm or provider fence, a typed --fallback none or --as.
+// fenced reports a run held to one route: an inherited arm or provider fence, a typed --fallback none or --user.
 func fenced(ctx context.Context, o RunOptions) (bool, error) {
 	plan, err := decidedFence(ctx, o)
 	if err != nil {

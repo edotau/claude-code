@@ -121,7 +121,7 @@ func requestBar(o RunOptions, row string) string {
 	case o.Host != "":
 		return "--host"
 	case o.Identity != "":
-		return "--as"
+		return "an identity"
 	case o.SessionID != "":
 		return "a vendor session"
 	case cmp.Or(typedProfile(o), o.Lead) == row:

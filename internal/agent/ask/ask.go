@@ -420,6 +420,9 @@ func (r *askRun) selectAgent() (int, bool) {
 // checkArm applies the overlay's confinement for the agent and refuses flags leaving it (exit 2; preflight: 1).
 func (r *askRun) checkArm() (int, bool) {
 	f, c := r.f, &r.conf
+	if c.name == "claude" {
+		f.as = cmp.Or(f.as, r.ov.Identity) // the overlay's route unit carries the identity when --user is not typed
+	}
 	r.ctx = providers.WithIdentity(r.ctx, cmp.Or(f.as, providers.IdentityHeadless))
 	agent.SetWorkspaceCacheContext(r.ctx)
 	value, err := confinementValue(r)

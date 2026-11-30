@@ -3,9 +3,11 @@ package ask
 import (
 	"flag"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // runConf is a run's settings: the overlay keys typed onto it, a replayed record's, and what the phases resolve.
@@ -76,3 +78,23 @@ func (r *askRun) typed(name string) bool {
 	}
 	return r.fs != nil && helptext.Explicit(r.fs, name)
 }
+
+// userFlag is the boolean --user: it stores the user identity string on *as, which a record or overlay may also set.
+type userFlag struct{ as *string }
+
+func (u userFlag) String() string {
+	if u.as == nil || *u.as != providers.IdentityUser {
+		return ""
+	}
+	return "true"
+}
+
+func (u userFlag) Set(v string) error {
+	on, err := strconv.ParseBool(v)
+	if err == nil && on {
+		*u.as = providers.IdentityUser
+	}
+	return err
+}
+
+func (userFlag) IsBoolFlag() bool { return true }
