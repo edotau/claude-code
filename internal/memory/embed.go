@@ -42,7 +42,7 @@ const (
 // embedRecallWait is the per-prompt embedding budget; past it recall is lexical only (D12). Tests shorten it.
 var embedRecallWait = 150 * time.Millisecond
 
-// evalMode is set only by RecallEval: no backoff marker or query-vector writes, backoff ignored, optionally no query cache.
+// evalMode (RecallEval only): no backoff or query-vector writes, backoff ignored; evalFreshQuery skips the query cache.
 var evalMode, evalFreshQuery bool
 
 var safeProfile = sync.OnceValue(func() *regexp.Regexp {
