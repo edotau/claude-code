@@ -1,2 +1,2 @@
-internal/cli/vscode/extension.go:writeStaged	unversioned: foreign: VS Code extension package.json staged per profile
+internal/cli/vscode/extension.go:fillStaged	unversioned: foreign: VS Code extension package.json staged per profile
 internal/cli/vscode/vscode.go:writeGuarded	unversioned: foreign: VS Code settings.json, keybindings.json and backup

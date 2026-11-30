@@ -259,7 +259,7 @@ func saveMerged(profile string, results []serving.CheckResult, now time.Time) er
 		return err
 	}
 	return paths.WithFileLock(CheckCachePath(), func() error {
-		return SaveCheckCache(CheckCache{CheckedAt: now, Provider: profile, Results: merged(profile, results)})
+		return saveCheckEntry(CheckCache{CheckedAt: now, Provider: profile, Results: merged(profile, results)})
 	})
 }
 
@@ -408,8 +408,16 @@ func loadCheckFile() checkCacheFile {
 	return f
 }
 
-// SaveCheckCache replaces c.Provider's entry and keeps the other profiles' (no secrets, mode 0600).
+// SaveCheckCache replaces c.Provider's entry, keeping other profiles' (no secrets, mode 0600), under the file lock.
 func SaveCheckCache(c CheckCache) error {
+	if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil {
+		return err
+	}
+	return paths.WithFileLock(CheckCachePath(), func() error { return saveCheckEntry(c) })
+}
+
+// saveCheckEntry is SaveCheckCache's read-modify-write; the caller holds the cache's file lock.
+func saveCheckEntry(c CheckCache) error {
 	c.Schema = checkCacheSchema
 	f := loadCheckFile()
 	f.Schema = checkCacheSchema

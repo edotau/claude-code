@@ -2,8 +2,6 @@ package vscode
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,35 +171,39 @@ func profileManifest(raw []byte, profiles []string) ([]byte, error) {
 	return append(out, '\n'), err
 }
 
-// vendorSlug is p when already [a-z0-9-], else its mapped form plus a hash of p, so profiles never collide.
+// vendorSlug keeps [a-z0-9] and writes every other byte as '-' plus two hex digits: injective, so ids never collide.
 func vendorSlug(p string) string {
-	slug := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
-			return r
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "-%02x", c)
 		}
-		return '-'
-	}, strings.ToLower(p))
-	if slug == p {
-		return slug
 	}
-	sum := sha256.Sum256([]byte(p))
-	return slug + "-" + hex.EncodeToString(sum[:4])
+	return b.String()
 }
 
-// writeStaged builds the manifest plus links to source's other entries in a sibling, then swaps it in for dir.
+// writeStaged builds the new copy in a sibling, then swaps it in; a failed swap restores the previous copy.
 func writeStaged(source, dir string, manifest []byte) error {
-	next := dir + ".next"
-	if err := os.RemoveAll(next); err != nil { // links only: RemoveAll never follows them into source
-		return err
+	next, prev := dir+".next", dir+".prev"
+	for _, d := range []string{next, prev} {
+		if err := os.RemoveAll(d); err != nil { // links only: RemoveAll never follows them into source
+			return err
+		}
 	}
 	if err := fillStaged(source, next, manifest); err != nil {
 		_ = os.RemoveAll(next)
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := os.Rename(dir, prev); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Rename(next, dir)
+	if err := os.Rename(next, dir); err != nil {
+		_ = os.Rename(prev, dir)
+		return err
+	}
+	return os.RemoveAll(prev)
 }
 
 // fillStaged writes manifest into a new dir and links every other top-level entry of source beside it.

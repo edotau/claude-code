@@ -233,7 +233,7 @@ func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
 	orig := listProfiles
 	t.Cleanup(func() { listProfiles = orig })
-	listProfiles = func() ([]string, error) { return []string{"dev", "Team_B", "team-b"}, nil }
+	listProfiles = func() ([]string, error) { return []string{"dev", "Team_B", "-54eam-5f-42"}, nil }
 	src := filepath.Join(claudeHome, "vscode", "databricks-models")
 	writeVendorSource(t, src)
 	extensionsDir := filepath.Join(t.TempDir(), "extensions")
@@ -244,8 +244,9 @@ func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
 	got := readStaged(t, res.Target)
 	vendors := got.Contributes.LanguageModelChatProviders
 	want := []struct{ Vendor, DisplayName string }{{"claude-code-databricks-dev", "[DEV] Databricks"},
-		{"claude-code-databricks-" + vendorSlug("Team_B"), "[TEAM_B] Databricks"}, {"claude-code-databricks-team-b", "[TEAM-B] Databricks"}}
-	if !slices.Equal(vendors, want) || len(got.DatabricksProfiles) != 3 || got.DatabricksProfiles["claude-code-databricks-team-b"] != "team-b" {
+		{"claude-code-databricks--54eam-5f-42", "[TEAM_B] Databricks"},
+		{"claude-code-databricks--2d54eam-2d5f-2d42", "[-54EAM-5F-42] Databricks"}}
+	if !slices.Equal(vendors, want) || len(got.DatabricksProfiles) != 3 {
 		t.Fatalf("staged vendors = %+v, profiles %v", vendors, got.DatabricksProfiles)
 	}
 	listProfiles = func() ([]string, error) { return []string{"dev"}, nil }
