@@ -28,7 +28,7 @@ Terms used below:
   The relay types are the five Agent types that
   forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
 - A lane is the linked git worktree one writer (a subagent, or the main session for its own edits) works in. The
-  head is the tip of the working branch, where lanes land as commits and the one test run happens. LAST-MILE is this
+  head is the tip of the working branch, where lanes land as commits and the head test runs. LAST-MILE is this
   file's section on the steps before a commit.
 
 ### Scope tiers (Phase 0: classify)
@@ -69,9 +69,12 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
 | 7. Lane gate | In each lane: build, vet, lint, then the review loop on the lane's diff, simplify in its round 1 (`rules/standards/quality.md` → Completion) | Review-clean lane | Ledger clean (`quality.md` → Completion); lanes merged into a collector get one review on the collector |
-| 8. Land | `claude-code worktree land <lane>` | Lane commits on the working-branch head | Lane gate and ledger clean; no leaf still running in the lane |
+| 8. Land | `claude-code worktree land <lane>` | Lane commits on the head | Scoped gate and clean review ledger |
 | 9. Head test | One queued run over everything landed (`rules/standards/testing-guidelines.md` → Head test) | Tested head | Green; a failure is fixed in new commits, never reverted |
 | 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | The newest head that passed; full build + `make audit` green before a push |
+
+Leaves run no tests. Land runs build, vet, lint and changed-package tests on the rebased tree after review is clean.
+Stop any leaf still running in the lane before landing.
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. On a finished diff the review is
@@ -94,8 +97,9 @@ decides it from `WORKTREE_MODE` (lanes by default).
   (`Phase W.k`, Terms above) run in waves with `claude-code agents ask --waves <plan>` (the verb makes no commit of its
   own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
 - **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`, rounds and bar `quality.md` →
-  Completion; leaves run static checks only, so review fixes do not re-trigger test runs. A leaf at its turn limit
-  reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
+  Completion; leaves run static checks only. Land runs changed-package tests; head test covers changed and importing
+  packages after landing (`testing-guidelines.md` → Head test). A leaf at its turn limit reports partial work without
+  committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
   migration (a file that changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`,
   the run `testing-guidelines.md` → Head test. Stop any leaf still running in a lane before landing it.
@@ -119,13 +123,14 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
   `opencode`, `coworker`) hand back uncommitted for the main session to commit in-lane. An owner's in-session "no
   commits" overrides both: nothing commits and lanes stay unlanded in their worktrees.
-- **Lane gate, land, then test once at the head (R23):** a lane lands only after its gate: build, `go vet` and lint on
-  its touched packages, then the review loop (`rules/standards/quality.md` → Completion), every finding fixed in the
-  lane. `claude-code worktree land <lane>` rebases onto the working-branch head, runs the rebased lane's build, vet,
-  lint and changed-package tests (rechecking the gate and review ledger if the head moved), fast-forwards the branch,
-  and queues the head test (`rules/standards/testing-guidelines.md` → Lane gate and Head test); `worktree land --drain`
-  lands every ready lane. A landed path someone has uncommitted edits in keeps them, merged on top, and the land names
-  the path and its holder. Once a lane has landed, run `worktree clean <name>`; no finished worktree outlives its task.
+- **Lane gate, land, then head test (R23):** static checks and the review loop finish first
+  (`rules/standards/quality.md` → Completion); collector lanes get one review on their combined diff.
+  `claude-code worktree land <lane>` rebases onto the working-branch head when it moved, runs the scoped gate
+  (build, `go vet`, lint and changed-package tests; `--full-verify` selects the full gate), checks the review ledger
+  and fast-forwards. `worktree land --drain` lands ready lanes. A landed path with uncommitted live-checkout edits
+  keeps them, merged on top; land names the path and holder. Test scope: `testing-guidelines.md` → Head test.
+- **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it), but keeps its branch.
+  Once the landed diff is verified on `HEAD`, `worktree clean <name>` deletes the kept branch.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
   live holder is coordinated with over `agents msg` (R33), an inactive holder's work is inherited, finished, reviewed
   and committed by the session that met it.
@@ -134,8 +139,8 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
 Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 4).
 For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
-follow Worktrees above; the one test run belongs at the head after landing (`rules/standards/testing-guidelines.md` →
-Several worktrees), not in a second gate chain.
+follow Worktrees above. Leaves run no tests; land and head checks follow `rules/standards/testing-guidelines.md` →
+Several worktrees, without an extra ad hoc test chain.
 
 Before committing, separate your changes from pre-existing dirt and inspect the selected and staged diffs for
 secrets. Leave unrelated index entries untouched and report them under `excluded`. Use the owner's commit message;

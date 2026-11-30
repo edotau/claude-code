@@ -17,7 +17,7 @@ optional extra after Tavily, never instead of it. On a harness Claude launch the
 | Surface | Use when | Command | Returns | Cost and limits |
 | --- | --- | --- | --- | --- |
 | Tavily search (default) | Sources for a question | `claude-code network websearch --query "<q>" [--max-results N]` (default 5) | Per hit: title, URL, content | One Tavily search; needs `TAVILY_API_KEY` in the vault; no fallback engine |
-| Tavily read | Named pages (up to 20) | `claude-code network websearch --extract <url>` | Markdown, `# <url>` header per page | robots.txt checked; output cut at 12000 chars, so save to a file or narrow the URL |
+| Tavily read | Named pages (up to 20) | `claude-code network websearch --extract <url>` | Markdown, `# <url>` header per page | robots.txt checked; truncates at 12000 chars before stdout (redirecting does not recover omitted text; narrow the URL, use `tvly extract` or Chrome fallback) |
 | MCP `web_search` / `web_extract` | Same as the two rows above, when the agent has them | `mcp__web_search__web_search`, `mcp__web_search__web_extract` | Same | Runs outside the shell sandbox |
 | `tvly` CLI | Filters (`--time-range`, `--include-domains`, `--depth`), `map`, `crawl` | `tvly search '<q>'`, `tvly extract <url>` | Text or `-o` file | Needs `TAVILY_API_KEY` in the environment |
 | Claude's built-in WebSearch on a routed provider | A Claude Code session on Databricks or another non-Anthropic route | Nothing: the proxy swaps the `web_search` server tool for a `web_search` function and answers it with Tavily (`internal/proxy/server/websearch.go`, `internal/proxy/translate/websearch.go`) | Titles, URLs, snippets | One Tavily search per call |
@@ -84,8 +84,9 @@ About 3 searches without an answering source: say "not found" and list what you 
 ## Keep output small
 
 - A snippet answers most facts; extract only pages worth reading, and never paste a whole page in the reply.
-- Long page: save to the scratchpad (`> file` or `-o file`) and read the range, or use `--query` with
-  `--chunks-per-source` (if chunks stop short, re-extract without `--query`).
+- Long page: save full `tvly` output to the scratchpad (`> file` or `-o file`) and read the range, or use `--query`
+  with `--chunks-per-source` (if chunks stop short, re-extract without `--query`). Saving `network websearch --extract`
+  output does not recover text already truncated at 12,000 chars.
 - Direct data links (CSV, JSON, PDF): `rtk curl -sSL -o <file> <url>`.
 
 ## Gotchas

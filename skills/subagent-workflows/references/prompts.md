@@ -18,7 +18,7 @@ rebuild the plan. `Agent: in-context` = the leaf does it itself.
   model (`agent.TaskTier`); without it the wording decides. A gate-run leaf that only reports carries `Tier: fast`.
 - `Owns:` absolute paths and forbidden files; the report lists the files actually changed. `Method:` the skill.
   `Context:` evidence, decisions, plan path. `Constraints:` applicable rules and the shared-tree rule.
-  `Verify:` a scoped command; `Acceptance:` its observable outcome.
+  `Verify:` a scoped static command; `Acceptance:` its observable outcome. Waves: `agents ask --waves <plan.md>`.
 - A type with no agent file (`general-purpose`, `Explore`) gets no leaf rules: paste the `## Leaf rules` lines of
   `internal/assets/brief/brief.tmpl` (no foreground `sleep`, no git or `sudo` probes in `~/.claude`) into its brief.
 - State what to report on a missing credential, a red gate, an unowned file or a dependency.
@@ -39,23 +39,22 @@ typed result without edit/shell filesystem writes (or via a host-provided harnes
 Scratch files only under `/tmp/<job>/`, removed before reporting.
 
 **Typed return** — every fan-out leaf (task-key brief, batch line, wave leaf, partition leaf) returns `wire.Handback`
-(`internal/agent/wire/envelope.go`), checked by `wire.HandbackSchema(writes)`; `changes` is required when the brief
-owns files. The text lives once, in the `handback` define of `internal/assets/brief/brief.tmpl`. An explicit or stored
-overlay `outputSchema` replaces the default; a schema miss gets one repair rerun, then status `partial`. Pi answers
-through its `handback` tool; Agent-tool subagents end with the report, the `UNFIXED:` line and a fenced `json` block
-(`agents/claude.md`). A wave merges its leaves' `subtree_index` (`wire.SubtreeIndex.Merge`) into its `state.json`, and
-the next wave's briefs get an `## Index` block filtered to their owned paths. `wire.SubtreeIndexSchema` stays the
-standalone index schema.
-
+(`internal/agent/wire/envelope.go`: status, summary, unfixed, tests, method, changes, `subtree_index`), checked by
+`wire.HandbackSchema(writes)`; `changes` is required when the brief owns files. The text lives once, in the `handback`
+define of `internal/assets/brief/brief.tmpl`. An explicit or stored overlay `outputSchema` replaces the default; a
+schema miss gets one repair rerun, then status `partial`. Pi answers through its `handback` tool; Agent-tool subagents
+end with the report, the `UNFIXED:` line and a fenced `json` block (`agents/claude.md`). A wave merges its leaves'
+`subtree_index` (`wire.SubtreeIndex.Merge`) into its `state.json`, and the next wave's briefs get an `## Index` block
+filtered to their owned paths. `wire.SubtreeIndexSchema` stays the standalone index schema.
+Implementation leaves run no tests; report `tests: judged` for static checks, never `executed` without a test run.
 **Ownership** — one writer per file, split by file not topic; one package parallelizes when each leaf creates its own
 new file and reports its API surface; the manager makes the integration edit and owns decisions. Leaves remain
 terminal (an external `ask` is allowed). Commit authority: `rules/harness/workflow-tree.md` → Worktrees.
 
 ## Every brief adds
 
-`claude-code agents brief --task F --own P…` renders the leaf rules, reporting contract and typed return
-(`internal/assets/brief/brief.tmpl`); add only the `Agent:` line (`in-context`, `pi`, or the selected type's work
-agent).
+Add only the `Agent:` line (`in-context`, `pi`, or the selected type's work agent); `agents brief` emits the footer and
+typed-return contract (`internal/assets/brief/brief.tmpl`).
 
 Templates list only their own lines. Reviewers inspect the artifact, never the report about it.
 Use Spec Reviewer and Code Quality Reviewer as lenses of the lane's review, after simplify.
@@ -100,11 +99,10 @@ with file:line findings.
 ## Simplifier
 
 ```markdown
-Simplify, behavior-preserving: `Skill(simplify)` (round 1 of the review loop runs it, `quality.md` → Completion; a
-terminal leaf runs its four angles itself). Scope: base <rev>, head <rev>. May edit: <changed files>; an out-of-diff edit only with
-its blast radius in the report. Cheap check, before and after: `<command allowed by testing-guidelines.md>`
-Return also: the simplify report (Applied file:line + assumption · Flagged · Bugs found · Skipped; Δ lines and
-Δ complexity per touched function); gate output before/after; DONE (applied N, flagged M) | BLOCKED (gate red first).
+Simplify, report-only: run `claude-code review simplify --base <rev>` (detect-only; no edit flag).
+Scope: base <rev>, head <rev>. May edit: none.
+Return findings with file:line, what to simplify, the concrete change and its assumption; flag bugs separately.
+In-place simplify belongs to round 1 of `claude-code review loop` (`quality.md` → Completion), not this leaf.
 ```
 
 ## Code Quality Reviewer

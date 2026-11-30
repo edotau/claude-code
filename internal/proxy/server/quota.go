@@ -203,7 +203,7 @@ func (r *Router) hopBlocked(state router.State, t providers.Target) bool {
 	return r.modelCooling(t) || r.isDead(t) || !r.credentialPresent(t.Provider)
 }
 
-// TPM hops honor the same token scope as ordinary fallbacks, including an auto-failover group.
+// TPM hops honor the token scope and fence; a token with no closed fence may take one sibling outside its scope.
 func (r *Router) tpmHop(in *http.Request, cur providers.Target, ok func(providers.Target) bool) (providers.Target, bool) {
 	reg, err := r.registry()
 	if err != nil || cur.Provider.Preset != providers.PresetDatabricks || cur.Model == "" {
@@ -215,7 +215,7 @@ func (r *Router) tpmHop(in *http.Request, cur providers.Target, ok func(provider
 	for k := range names {
 		p := reg.Providers[names[(start+1+k)%len(names)]]
 		t := providers.Target{Provider: p, Model: cur.Model, ContextTokens: cur.ContextTokens}
-		if p != cur.Provider && !r.hopBlocked(state, t) && len(confineLadder(in, []providers.Target{t})) > 0 && ok(t) {
+		if p != cur.Provider && !r.hopBlocked(state, t) && (len(confineLadder(in, []providers.Target{t})) > 0 || !fenced(in)) && ok(t) {
 			return t, true
 		}
 	}

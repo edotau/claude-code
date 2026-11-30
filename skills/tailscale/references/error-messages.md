@@ -2,7 +2,7 @@
 
 Tailscale publishes a page per message: **client messages** (app, `tailscale`, `tailscaled`) and **console messages**
 (admin console). Match the quoted message or health warning to a row (on paraphrase, match the symptom — "something
-about a relay server" → DERP rows), WebFetch it, and give that page's cause and fix. No match: fetch the hub
+about a relay server" → DERP rows), fetch it, and give that page's cause and fix. No match: fetch the hub
 <https://tailscale.com/docs/reference/messages> (pages are added over time). Broader problems:
 [connectivity.md](connectivity.md).
 

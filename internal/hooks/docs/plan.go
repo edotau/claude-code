@@ -520,15 +520,48 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 			made = append(made, newDir)
 		}
 	}
-	for _, m := range moves {
-		out = rewriteMkdir(out, spelling(cmd, filepath.Dir(m[0])), filepath.Dir(m[1]))
-	}
+	out = rewriteMkdirs(out, cmd, moves)
 	for _, d := range made {
 		out = "mkdir -p " + textutil.QuoteSH(d) + " && " + out
 	}
 	updated["command"] = out
 	msg := strings.Join(msgs, "\n")
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
+}
+
+// rewriteMkdirs redirects each old folder's mkdir, unless a cd/ls/path still names it (that command would fail).
+func rewriteMkdirs(out, cmd string, moves [][2]string) string {
+	for _, m := range moves {
+		old := spelling(cmd, filepath.Dir(m[0]))
+		newDir := filepath.Dir(m[1])
+		next := rewriteMkdir(out, old, newDir)
+		if old != "" && !namesDir(strings.ReplaceAll(next, textutil.QuoteSH(newDir), " "), old) {
+			out = next
+		}
+	}
+	return out
+}
+
+// namesDir is true when s still has dir as a whole path word or the head of a longer path (`dir/x`), not `dirs`.
+func namesDir(s, dir string) bool {
+	unquote := strings.NewReplacer("\\", "", "'", "", "\"", "")
+	s, dir = unquote.Replace(s), unquote.Replace(dir)
+	if dir == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(s[from:], dir)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(dir)
+		startOK := i == 0 || strings.ContainsRune(" \t\n;|&<>(='\"", rune(s[i-1]))
+		if startOK && (pathWordAt(s, i, end) || (end < len(s) && s[end] == '/')) {
+			return true
+		}
+		from = i + 1
+	}
 }
 
 // rewriteMkdir points a mkdir of the old stray folder at newDir so it is not recreated; ls/rm/cd of it stay as typed.

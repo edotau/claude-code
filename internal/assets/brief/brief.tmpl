@@ -10,9 +10,9 @@ Task:
 ## Leaf rules
 
 - Never revert a change you did not make; outside a lane, no `git commit`.
-- Working in a lane (`~/worktrees/<repo>/<name>`): when commits are authorized, Claude-type leaves commit named owned
-  files there with `claude-code worktree commit --task <id> -m <msg> <files>`; relay leaves hand back uncommitted, and
-  an owner's no-commits instruction forbids commits everywhere; `lane-land` queues the finished lane for main to land.
+- In a lane, only Claude-type leaves commit owned files, after verify and only when commits are authorized:
+  `claude-code worktree commit --task <id> -m <msg> <files>`. Relay leaves hand back uncommitted for main to commit.
+  An owner's "no commits" overrides both; leave the lane unlanded. The main session owns landing.
 {{template "simplest"}}{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
   it; never a new `HARNESS_*` name; say in the hand-back what you reused or why nothing fit.
 {{template "heredoc"}}{{template "env-wipe"}}- CLAUDE.md: main session only (`safety-scan` blocks a leaf's write). Hand the change back to the main session (or

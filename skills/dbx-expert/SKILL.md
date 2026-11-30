@@ -43,21 +43,18 @@ agent (claude|codex|copilot|gemini|opencode|pi)
 
 ## Which profile runs
 
-First match wins; the full ladder is in `rules/harness/providers.md` (Routing precedence).
-
-1. `--profile <p>` or an overlay `profile` (a model name never carries a profile).
-2. `--provider databricks --profile <p>`: the pool rotates over the workspaces (vault order dev, prod, qa).
-   `--model auto`
-   rotates models only, on the workspace the route names.
-3. The session profile, then the agent's pin (`claude-code --profile <profile>` sets the session one).
+A concrete `--profile <p>` or overlay `profile` selects that profile; `--model auto` rotates models only, not the
+route. To request the Databricks workspace pool for an ask, pass `--overlay '{"provider":"databricks","profile":"auto"}'`.
+Full precedence and fallback behavior: `rules/harness/providers.md` → Routing precedence.
 
 Print the decision without running anything: `claude-code gateway resolve <agent> --model <m> [--profile <p>]`.
 A model the fresh listing lacks prints `served: no` with the served alternatives.
 
 ## Who signs in
 
-- Headless work (`agents ask`, dispatches, batch) runs as the profile's service principal (m2m, a minted token).
-- Interactive login is the user (u2m, browser). `claude-code databricks identity --profile <p> auto|user|sp` pins it.
+- Identity follows `--as`, then `claude-code databricks identity --profile <p> auto|user|sp`. Headless `auto` prefers
+  a paired service principal and falls back to the user login with a note; `databricks login` mints an SP or runs user
+  login per that setting (`rules/harness/credentials-proxy.md` → Databricks service-principal identity).
 - Doctor's credential rows end with `source=vault`, `source=env <NAME>` or `source=command`. An env var that
   shadows the vault entry is flagged `(shadows the vault entry)`: unset it or accept it.
 - Sign in: `claude-code databricks login --profile <p>`. Smoke test: `claude-code databricks check --all`.
@@ -127,8 +124,9 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 - Never print, paste or store a token, nor put a secret in a file, brief, commit or log; the rule:
   `rules/harness/credentials-proxy.md` → Credentials.
 - Credential verbs print `<redacted: N bytes>` unless `--secret`; only the main session may run it.
-- Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`) or `settings.json`;
-  a restore overwrites them, so change the source, then `claude-code configure restore --agent all` (`--agent <a>`).
+- Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`); change their source,
+  then run `claude-code configure restore --agent <a>` (or `all`). `settings.json` is owner-maintained, not generated
+  (`rules/harness/settings-management.md`); unscoped `configure restore` resets settings to the template.
 - Codex and Pi rebuild their menus at launch from the cached listing; refresh a stale one with `claude-code doctor
   --refresh` or `claude-code models preflight --live`.
 - A process killed mid-token-refresh can lose a user login, so renew it with `databricks login --profile <p>`.

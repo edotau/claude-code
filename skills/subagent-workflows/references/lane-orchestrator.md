@@ -39,9 +39,8 @@ Main plans waves, dispatches, decides and integrates:
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
-3. Gate each finished lane (build, vet, lint, review loop), land it as commits on the working-branch head (`--drain`
-   for every ready lane; lanes merged into a collector get one review), then the head test runs once:
-   `rules/harness/workflow-tree.md` → Worktrees, `testing-guidelines.md` → Head test.
+3. Gate, collect, land and test per `rules/harness/workflow-tree.md` → Worktrees and
+   `rules/standards/testing-guidelines.md` → Head test; collectors get one review on their combined diff.
 4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
 5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.

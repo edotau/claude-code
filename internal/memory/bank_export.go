@@ -40,6 +40,11 @@ type exportStore interface {
 	Archive(ops []Op, now time.Time) error    // applies Go's archive ops (archiveText) in one transaction
 }
 
+// exportStamper is an export db that keeps each file's last-seen "size:mtime_ns"; diskChanged skips a matching file.
+type exportStamper interface {
+	Stamp(rel string) (string, error)
+}
+
 // ErrExportStale is Import's refusal: the db changed since the guard rendered it.
 var ErrExportStale = errors.New("memory: export import: db changed since the check")
 

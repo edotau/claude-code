@@ -61,7 +61,7 @@ func memoryCommandRows() [][2]string {
 
 // memoryPlumbing is the off-menu sub-verbs' {args, blurb} for their own -h pages.
 var memoryPlumbing = map[string][2]string{
-	"path":    {"[SUB] [NAME]", "print the store root or a SUB path: handoffs|reports|knowledge|worktrees"},
+	"path":    {"[SUB] [NAME]", "print the store root or a SUB path: handoffs|reports|knowledge|worktrees|techdebt"},
 	"report":  {"--label L [--file F | --stdin]", "write a report to a new reports/<date>-<label>[-N].md and append its decisions"},
 	"fmt":     {"", "wrap the bank files"},
 	"sandbox": {"", "create a disposable memory config"},

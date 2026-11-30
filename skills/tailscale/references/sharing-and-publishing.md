@@ -45,8 +45,10 @@ devices shared across tailnets.
 `tailscale serve 3000` publishes `https://<machine-name>.<tailnet>.ts.net` to tailnet members with automatic TLS;
 HTTPS must be enabled in the tailnet (the CLI prompts).
 
-- **Identity headers**: `Tailscale-User-Login`, `Tailscale-User-Name`, `Tailscale-User-Profile-Pic` — authenticate on
-  them in the backend.
+- **Identity headers**: trust `Tailscale-User-Login`, `Tailscale-User-Name`, `Tailscale-User-Profile-Pic` only on
+  requests arriving through Serve. Bind the backend to loopback and block alternate ingress; authorize the identity
+  separately. Local processes share this boundary. Never trust these headers on a directly reachable backend; Funnel
+  sends none.
 - Respects tailnet access rules; the same port can't serve both Serve and Funnel.
 - macOS file/directory serving needs the open-source CLI variant.
 

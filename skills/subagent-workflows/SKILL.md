@@ -43,15 +43,9 @@ overwrite another machine's pins.
 
 ### Carried dispatch
 
-For `Carry` agents (codex, copilot, gemini, opencode) or plain Pi, run the ask in the background and wait with one
-`agents result -f <id>` (a relay agent's wait rule: `internal/assets/agent/relay.tmpl` → Procedure step 3;
-[agent-verbs.md](references/agent-verbs.md) → Carried dispatch details; policy:
-[dispatch-policy-details.md](references/dispatch-policy-details.md)):
-
-```bash
-claude-code agents ask --carry --background --overlay '{"agent":"<agent>"}' [ask flags] - < BRIEF
-claude-code agents result -f <id>
-```
+Policy and carried command: `rules/harness/pi-carried.md` → Carried asks; Pi uses plain asks, never `--carry`.
+Relays wait with `claude-code agents wait <id>` per `internal/assets/agent/relay.tmpl` → Procedure step 3;
+slash commands use `agents result -f <id>`. Role selection: [agent-verbs.md](references/agent-verbs.md).
 
 **Default leaf route:** a `claude` code leaf with no `Agent:` line tries Pi first and falls back in-context on Pi
 refusal (reporting both on `Ran on:`); review, docs and gate leaves stay in-context. `Agent: pi` (or type `pi`)
@@ -83,13 +77,16 @@ silently substitute an agent or manufacture a receipt. Hook gates: [hook-details
 
 ### Phase 1: prepare — Handoff contract
 
-Split until files would overlap or one leaf must wait on another's result. Render the self-contained brief, leaf rules
-and return instructions with `claude-code agents brief --task F --own P…` (`agents diff --verify <id>` checks
-`Owned:`). Keep session history in main; fresh-context reviewers receive only target and `--context` files. Put `model`
-in `--overlay`, not `Model:` (`rules/harness/agent.md`). Field placement, read-only `Mode:` handling, report persistence
-and templates: [prompts.md](references/prompts.md) → Handoff contract details; typed return shape:
-`wire.Handback`/`HandbackSchema`. One writer per file; leaves stay terminal; commit authority:
-`rules/harness/workflow-tree.md` → Worktrees.
+Split until files would overlap or one leaf must wait on another's result. Full field rules, templates and report
+format: [prompts.md](references/prompts.md) → Handoff contract details.
+
+- **Brief (in) and Report (out):** render the cold-start brief with `claude-code agents brief --task F --own P…`
+  (`agents diff --verify <id>` checks `Owned:`); route-specific fields, reviewer context restrictions (`--context`;
+  keep session history in main and never attach author self-reports) and report/scratch rules are in
+  [prompts.md](references/prompts.md) → Handoff contract details. Put `model` in `--overlay`, not `Model:`
+  (`rules/harness/agent.md`). Use the renderer's reporting footer unchanged; typed returns follow its emitted schema.
+- **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
+  Worktrees.
 
 ### Phase 2: dispatch — Concurrency, Dispatch workflow (R32) and Owner layer
 

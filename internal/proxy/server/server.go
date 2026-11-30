@@ -257,6 +257,25 @@ type fallbackError struct {
 
 func (e *fallbackError) Unwrap() error { return e.error }
 
+// prevStatus is the upstream status a hop moved on from, kept so a refused later hop does not replace it.
+type prevStatus struct {
+	name, text string
+	code       int
+	retryAfter string
+}
+
+// relayOnRefusal answers the kept status and Retry-After when err is a gateway refusal of a later hop.
+func (p prevStatus) relayOnRefusal(w http.ResponseWriter, err error) bool {
+	if _, ok := errors.AsType[*gatewayRefusal](err); !ok || p.code == 0 {
+		return false
+	}
+	if p.retryAfter != "" {
+		w.Header().Set("Retry-After", p.retryAfter)
+	}
+	writeError(w, p.code, "proxy: "+p.name+": "+p.text)
+	return true
+}
+
 // route resolves the target and walks the attempt ladder; it returns what the log line names.
 func (r *Router) route(w *statusWriter, in *http.Request, session string, count bool) (string, string, int) {
 	body, ok := readBody(w, in)

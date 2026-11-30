@@ -143,6 +143,19 @@ func (e *exportDB) Rendered(rel string) (string, error) {
 	return val, nil
 }
 
+// Stamp is the "size:mtime_ns" fingerprint recorded when rel was last imported or exported; "" if none.
+func (e *exportDB) Stamp(rel string) (string, error) {
+	var val string
+	err := e.db.QueryRowContext(context.Background(), `SELECT value FROM meta WHERE key = ?`, "stat:"+rel).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("memory: export stamp %s: %w", rel, err)
+	}
+	return val, nil
+}
+
 func (e *exportDB) MarkRendered(rel, sum string) error {
 	ctx := context.Background()
 	_, err := e.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, ?)

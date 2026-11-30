@@ -234,19 +234,40 @@ func diskChanged(db ExportDB, root string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		disk, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			if last != "" {
-				return true, nil
-			}
-		case err != nil:
-			return false, err
-		case textutil.SHA256Hex(disk) != last:
-			return true, nil
+		if changed, err := fileChanged(db, root, rel, last); err != nil || changed {
+			return changed, err
 		}
 	}
 	return false, nil
+}
+
+// fileChanged compares rel on disk with last, hashing it only when its stat stamp differs from the db's.
+func fileChanged(db ExportDB, root, rel, last string) (bool, error) {
+	if last != "" && statMatches(db, root, rel) {
+		return false, nil
+	}
+	disk, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return last != "", nil
+	case err != nil:
+		return false, err
+	}
+	return textutil.SHA256Hex(disk) != last, nil
+}
+
+// statMatches reports whether rel's size and mtime equal the db's stamp from its last render or import.
+func statMatches(db ExportDB, root, rel string) bool {
+	st, ok := db.(exportStamper)
+	if !ok {
+		return false
+	}
+	want, err := st.Stamp(rel)
+	if err != nil || want == "" {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil && fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano()) == want
 }
 
 // exportAfterApply runs the guard under the held bank lock, before and after a db commit; clean means no conflict.

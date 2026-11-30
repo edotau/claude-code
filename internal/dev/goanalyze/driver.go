@@ -235,13 +235,35 @@ func finding(name string, d vetDiag, s suite, cwd string) Finding {
 	}
 	line, _ := strconv.Atoi(m[2])
 	col, _ := strconv.Atoi(m[3])
-	f := Finding{Line: line, Tool: cmp.Or(s.tool, name), Message: d.Message, col: col, file: m[1]}
+	file, ok := inCheckout(m[1], cwd)
+	if !ok {
+		return Finding{}
+	}
+	f := Finding{Line: line, Tool: cmp.Or(s.tool, name), Message: d.Message, col: col, file: file}
 	if s.ruleIsID {
 		f.Rule = name
 	}
-	f.Path = filepath.ToSlash(m[1])
-	if rel, err := filepath.Rel(cwd, m[1]); err == nil && !strings.HasPrefix(rel, "..") {
+	f.Path = filepath.ToSlash(file)
+	if rel, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(rel, "..") {
 		f.Path = filepath.ToSlash(rel)
 	}
 	return f
+}
+
+// inCheckout rebases a cached diagnostic's foreign path onto cwd by its longest existing suffix; false if none exists.
+func inCheckout(file, cwd string) (string, bool) {
+	if rel, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(rel, "..") {
+		return file, true
+	}
+	if !filepath.IsAbs(file) {
+		return file, true
+	}
+	parts := strings.Split(filepath.ToSlash(file), "/")
+	for i := 1; i < len(parts); i++ {
+		p := filepath.Join(cwd, filepath.FromSlash(strings.Join(parts[i:], "/")))
+		if _, err := os.Stat(p); err == nil {
+			return p, true
+		}
+	}
+	return "", false
 }

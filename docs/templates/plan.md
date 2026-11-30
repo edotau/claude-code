@@ -57,9 +57,12 @@ target with before/after state and a negative control (or marks it unverified).
 
 **Files:** `path/to/file.go:120-145` (modify), `path/to/new.go` (create)
 **Change:** the exact edit, with the code — functions, signatures, data flow.
-**Verify:** live check `<command>` → expected output; then `claude-code agents lint path/to/file.go path/to/new.go`.
+**Verify:** leaf: `claude-code agents lint <owned-files>` (no tests).
+**Head verify (main only):** after landing, live check `<command>` → expected output; head test per
+`rules/standards/testing-guidelines.md` → Head test.
 **Agent / parallel:** `leaf: <claude|codex|copilot|gemini|opencode|…>`,
-`Agent: <requested agent or in-context>`; parallel-safe with Phase N, or depends on Phase M.
+`Agent: <requested agent or in-context>`
+Parallel-safe with Phase N, or depends on Phase M.
 
 ### Phase 2 — <verb> <object>
 
@@ -97,7 +100,8 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 General reminders that apply to every task, kept up top so they are seen before the work starts:
 
 - [ ] Handoff — `claude-code memory update`
-- [ ] Main session: authorized commit/land/release steps only (`rules/harness/workflow-tree.md` → LAST-MILE)
+- [ ] Land verified lanes (each land queues the head test); full build, `rtk make audit`, an authorized push of the
+  newest passed head, then `rtk make install`, once at the end, never per task.
 
 `NOTE:` lines go here too, one per line; a note longer than 120 characters stays as one line, not wrapped.
 
@@ -129,9 +133,9 @@ directory, `<dir>/<file>` drops the shared leading part (`internal/configure/a.g
 `claude-code agents ask --waves <plan>` reads the same lines: `Phase W.k` is wave W, package k;
 `W.V` is the wave's manual verifier (never launched). Optional attributes go **before** `owns:`, which takes
 everything after the last `owns:`:
-`... Agent: codex — verify: go vet ./internal/claude — findings: reports/x.md#key — owns: internal/claude/gate.go`.
-Leaf `verify:` defaults to `claude-code agents diff --check --gates build,lint,complexity` on owned files; commit/tick
-verification defaults to `claude-code agents diff --check` on owned files.
+`... Agent: codex — verify: claude-code agents lint internal/claude/gate.go — owns: internal/claude/gate.go`.
+Optional `findings: reports/x.md#key` also goes before `owns:`.
+`verify:` defaults to `claude-code agents diff --check` on the owned files.
 `Blocked by: 1.1, Phase 1.2` (also before `owns:`) starts a task once those tasks are ticked or finished ok: a
 same-wave blocker runs in an earlier round of the wave, an earlier wave's must be ticked or verified, a later wave's
 open task, an unknown id or a cycle is refused before anything runs; a failed blocker skips the task, naming it.
