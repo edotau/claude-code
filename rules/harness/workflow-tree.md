@@ -71,7 +71,7 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 7. Lane gate | In each lane: build, vet, lint, then the review loop on the lane's diff, simplify in its round 1 (`rules/standards/quality.md` → Completion) | Review-clean lane | Ledger clean (`quality.md` → Completion); lanes merged into a collector get one review on the collector |
 | 8. Land | `claude-code worktree land <lane>` | Lane commits on the head | Scoped gate and clean review ledger |
 | 9. Head test | One queued run over everything landed (`rules/standards/testing-guidelines.md` → Head test) | Tested head | Green; a failure is fixed in new commits, never reverted |
-| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | The newest head that passed; full build + `make audit` green before a push |
+| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 5 | Clean worktrees; origin updated when authorized | The newest head that passed; full build + `make audit` green before a push |
 
 Leaves run no tests. Land runs build, vet, lint and changed-package tests on the rebased tree after review is clean.
 Stop any leaf still running in the lane before landing.
@@ -103,7 +103,7 @@ Stop any leaf still running in the lane before landing.
   migration (a file that changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
 - **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`,
   the run `testing-guidelines.md` → Head test. Stop any leaf still running in a lane before landing it.
-- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 4).
+- **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 5).
 
 Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
 
@@ -137,7 +137,7 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
 ## LAST-MILE
 
-Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 4).
+Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 5).
 For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
 follow Worktrees above. Leaves run no tests; land and head checks follow `rules/standards/testing-guidelines.md` →
 Several worktrees, without an extra ad hoc test chain.

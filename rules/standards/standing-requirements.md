@@ -108,6 +108,9 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   removing stale tests and folding duplicates, not adding coverage (owner, 2026-11-30).
 - **R40 No new restrictions:** a change that adds a restriction, block, refusal, hold, permission tightening or deny
   rule is denied by default, whether a session, a leaf, a review finding or a plan proposes it; such proposals are
-  dropped, never filed or asked about. Safety-scan denies such an edit for every session, the main session included.
+  dropped, never filed or asked about. It covers ask prompts, gates, waits, thresholds and restored guards too, and an
+  approval of an item by number never lifts it: the restricting part is dropped and named "dropped: adds a
+  restriction". External agents get the internal agents' permissions, no extra rule. Safety-scan denies such an edit
+  for every session, the main session included.
   Removing a restriction or adding an allow is auto-approved: no ask, no prompt (R27). Existing guards stay
   (safety-scan deny matches, the pre-push build plus `make audit`) (owner, 2026-11-30).
