@@ -7,13 +7,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -314,4 +319,158 @@ func laneReviewProblem(ctx context.Context, tree, target string) string {
 		return "review ledger unreadable: " + err.Error()
 	}
 	return why
+}
+
+// newTestLimit is R21's runtime budget: only tests added by the landed diff must finish within five seconds.
+const newTestLimit = 5 * time.Second
+
+// headTestName identifies a top-level test within a repo-relative package directory (then an import path).
+type headTestName struct{ pkg, name string }
+
+// HeadTestCommand runs Go tests once, preserving their JSON report and failing added tests whose elapsed exceeds R21.
+func HeadTestCommand(ctx context.Context, dir string, items []AuditItem, patterns []string) string {
+	args := mapStrings(patterns, textutil.QuoteSH)
+	command := "go test -json " + strings.Join(args, " ")
+	added, err := addedHeadTests(ctx, dir, items)
+	if err != nil {
+		note := "head test: not timed (cannot identify added tests: " + err.Error() + ")"
+		return "printf '%s\\n' " + textutil.QuoteSH(note) + "; " + command
+	}
+	// pipefail keeps build/test failures even when timing passes.
+	return "set -o pipefail; " + command + " | awk " + textutil.QuoteSH(headTimingFilter(added))
+}
+
+// addedHeadTests unions each landing's new declarations, not base..HEAD (which could charge unrelated landings).
+func addedHeadTests(ctx context.Context, dir string, items []AuditItem) (map[headTestName]string, error) {
+	added := map[headTestName]string{}
+	for _, it := range items {
+		before, after, err := changedHeadTests(ctx, it)
+		if err != nil {
+			return nil, err
+		}
+		for id, file := range after {
+			if _, existed := before[id]; !existed {
+				added[id] = file
+			}
+		}
+	}
+	if len(added) == 0 {
+		return added, nil
+	}
+	return resolveHeadTests(ctx, dir, added)
+}
+
+// resolveHeadTests uses runner import paths, not suffix matching: packages can have identically named tests.
+func resolveHeadTests(ctx context.Context, dir string, added map[headTestName]string) (map[headTestName]string, error) {
+	pkgs, err := listPackages(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(dir)
+	if err == nil {
+		root, err = filepath.EvalSymlinks(root)
+	}
+	if err != nil {
+		return nil, err
+	}
+	imports := map[string]string{}
+	for _, p := range pkgs {
+		rel, err := filepath.Rel(root, p.Dir)
+		if err != nil {
+			return nil, err
+		}
+		imports[filepath.ToSlash(rel)] = p.ImportPath
+	}
+	resolved := map[headTestName]string{}
+	for id, file := range added {
+		pkg := imports[id.pkg]
+		if pkg == "" {
+			pkg = "(unresolved package " + id.pkg + ")" // keep it for the not-timed note
+		}
+		resolved[headTestName{pkg, id.name}] = file
+	}
+	return resolved, nil
+}
+
+// changedHeadTests compares declarations: signature edits and moves within a package do not add tests.
+func changedHeadTests(ctx context.Context, it AuditItem) (before, after map[headTestName]string, err error) {
+	before, after = map[headTestName]string{}, map[headTestName]string{}
+	raw, err := runGit(ctx, it.Repo, nil, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
+		"--no-textconv", it.Base, it.SHA, "--", "*_test.go")
+	if err != nil {
+		return nil, nil, err
+	}
+	fields := textutil.SplitNUL(string(raw))
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, file := fields[i], fields[i+1]
+		if status != "A" {
+			if err = readHeadTests(ctx, it, it.Base, file, before); err != nil {
+				return nil, nil, err
+			}
+		}
+		if status != "D" {
+			if err = readHeadTests(ctx, it, it.SHA, file, after); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return before, after, nil
+}
+
+// readHeadTests reads committed source only; dirty files at the live head never define which tests are new.
+func readHeadTests(ctx context.Context, it AuditItem, rev, file string, into map[headTestName]string) error {
+	src, err := runGit(ctx, it.Repo, nil, "show", rev+":"+file)
+	if err != nil {
+		return err
+	}
+	// Parsing avoids mistaking +func in a comment or raw-string fixture for a new test.
+	f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.SkipObjectResolution)
+	if err != nil {
+		return err
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && fn.Name.Name != "TestMain" {
+			into[headTestName{filepath.ToSlash(filepath.Dir(file)), fn.Name.Name}] = file
+		}
+	}
+	return nil
+}
+
+// headTimingFilter selects native go test -json fields; package totals and subtests never match a top-level key.
+func headTimingFilter(added map[headTestName]string) string {
+	var setup []string
+	// Exact JSON tokens are keys (JSON then awk quoting); escaped Output cannot impersonate field delimiters.
+	jsonField := func(field, value string) string {
+		b, _ := json.Marshal(value) // strings always encode
+		return strconv.Quote(`"` + field + `":` + string(b))
+	}
+	for id, file := range added {
+		setup = append(setup, "labels["+jsonField("Package", id.pkg)+" SUBSEP "+jsonField("Test", id.name)+"] = "+strconv.Quote(id.name+" ("+file+")"))
+	}
+	slices.Sort(setup)
+	return "BEGIN { limit = " + strconv.FormatFloat(newTestLimit.Seconds(), 'f', -1, 64) + "; " + strings.Join(setup, "; ") + " }\n" + `
+{
+    print
+    if (!match($0, /"Action":"(pass|fail|skip)"/)) next
+    if (!match($0, /"Package":"([^"\\]|\\.)*"/)) next
+    pkg = substr($0, RSTART, RLENGTH)
+    if (!match($0, /"Test":"([^"\\]|\\.)*"/)) next
+    test = substr($0, RSTART, RLENGTH)
+    key = pkg SUBSEP test
+    if (!(key in labels)) next
+    if (!match($0, /"Elapsed":[0-9.eE+-]+/)) next
+    seconds = substr($0, RSTART + 10, RLENGTH - 10) + 0
+    timed[key] = 1
+    if (seconds > limit) {
+        printf "head test: FAILED %s: %.3f s exceeds %.0f s (R21)\n", labels[key], seconds, limit
+        failed = 1
+    }
+}
+END {
+    for (key in labels)
+        if (!(key in timed)) printf "head test: %s: not timed (no per-test elapsed)\n", labels[key]
+    print "head test: non-Go toolchains not timed (no per-test timing reader)"
+    exit failed
+}`
 }

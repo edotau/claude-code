@@ -22,7 +22,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/sqlite"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // auditTimeout bounds one slot wait and one audit run, so a stuck command cannot hold the worker lock forever.
@@ -579,13 +578,13 @@ func runCommand(ctx context.Context, dir string, items []worktree.AuditItem) str
 	set := map[string]bool{}
 	for _, it := range items {
 		if it.Pkgs == "" { // no scope recorded: everything
-			return "go test ./..."
+			return worktree.HeadTestCommand(ctx, dir, items, []string{"./..."})
 		}
 		for p := range strings.FieldsSeq(it.Pkgs) {
-			set[textutil.QuoteSH(p)] = true
+			set[p] = true
 		}
 	}
-	return "go test " + strings.Join(slices.Sorted(maps.Keys(set)), " ")
+	return worktree.HeadTestCommand(ctx, dir, items, slices.Sorted(maps.Keys(set)))
 }
 
 // linkVenvs symlinks the repo's untracked .venv/venv into dir so Python audits find their interpreter.
