@@ -471,19 +471,18 @@ func releaseUnsent(j autofillJob, id, batch string) string {
 	return ""
 }
 
-// overlay is the line's overlay: its model, and the auto profile pick for an even spread unless the brief pins a route.
-func (j autofillJob) overlay() map[string]string {
-	o := map[string]string{"model": j.model}
+// route is the batch --overlay for the auto Databricks pick (R20); a line overlay cannot resolve profile auto.
+func (j autofillJob) route() string {
 	switch j.agent {
-	case "claude", "codex", "opencode", "coworker": // only agents on databricks rows; copilot and a pinned gemini keep their route
+	case "claude", "pi", "codex", "opencode", "coworker": // agents on databricks rows; copilot and a pinned gemini keep their route
 	default:
-		return o
+		return ""
 	}
 	head, _, _ := strings.Cut(j.prompt, "\n\n") // header lines lead the brief; body text never pins a route
-	if !briefRoute().MatchString(head) {
-		o["provider"], o["profile"] = "databricks", "auto"
+	if briefRoute().MatchString(head) {
+		return ""
 	}
-	return o
+	return `{"provider":"databricks","profile":"auto"}`
 }
 
 // write saves the one batch line and returns its path.
@@ -497,7 +496,7 @@ func (j autofillJob) write(id string) (string, error) {
 		Workdir  string            `json:"workdir"`
 		Tools    *bool             `json:"tools"`
 		PlanTask string            `json:"plan_task"`
-	}{id, j.agent, j.overlay(), j.prompt, j.root, &tools, j.key})
+	}{id, j.agent, map[string]string{"model": j.model}, j.prompt, j.root, &tools, j.key})
 	if err != nil {
 		return "", err
 	}
@@ -532,6 +531,9 @@ func (j autofillJob) start(ctx context.Context, id, batch string) error {
 	}
 	defer out.Close()
 	args := []string{"agents", "ask", "--batch", batch, "--format", "json"}
+	if r := j.route(); r != "" {
+		args = append(args, "--overlay", r)
+	}
 	if ctx.Err() != nil { // the log open outlasted the deadline
 		_ = os.Remove(filepath.Join(dir, id+".log"))
 		return errPastDeadline

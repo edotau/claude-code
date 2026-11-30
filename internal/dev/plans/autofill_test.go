@@ -65,11 +65,9 @@ func (s autofillSpawned) matches(leaf, model string) bool {
 	id, _ := s.line["id"].(string)
 	ov, _ := s.line["overlay"].(map[string]any)
 	want := map[string]any{"model": model}
-	if slices.Contains([]string{"claude", "codex", "opencode", "coworker"}, leaf) { // overlay() adds the auto route for these
-		want["provider"], want["profile"] = "databricks", "auto"
-	}
+	route := slices.Contains([]string{"claude", "pi", "codex", "opencode", "coworker"}, leaf) // route() adds the auto route for these
 	ok := s.claimed && strings.HasPrefix(id, AutofillOrigin+"-") && maps.Equal(ov, want) &&
-		!slices.Contains(s.args, "--overlay") && !slices.Contains(s.args, "--model")
+		slices.Contains(s.args, "--overlay") == route && !slices.Contains(s.args, "--model")
 	for k, v := range map[string]any{"plan_task": fillKey, "prompt": "do the thing\n", "agent": leaf} {
 		ok = ok && s.line[k] == v
 	}
