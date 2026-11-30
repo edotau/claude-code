@@ -27,6 +27,8 @@ internal/dev/worktree/lanegate.go:PatchID	unversioned: scratch: the lane diff wr
 internal/dev/worktree/ledger.go:CloseLedger	unversioned: memory-bank: worktree ledger close
 internal/dev/worktree/ledger.go:editLedger	unversioned: memory-bank: worktree ledger log line and task fill
 internal/dev/worktree/ledger.go:openLedger	unversioned: memory-bank: worktree ledger open
+internal/dev/worktree/msg.go:HistoryMsgs	unversioned: cursor: per-reader chat read position (last seen seq); a lost one only re-shows messages
+internal/dev/worktree/msg.go:MarkPanelActive	unversioned: marker: empty .panel-active stamp, its mtime says a chat panel is open
 internal/dev/worktree/msg.go:ReadMsgs	unversioned: text: a reader's chat cursor, the last Seq it saw
 internal/dev/worktree/msg.go:appendPost	msg-log
 internal/dev/worktree/msg.go:joinChat	unversioned: text: a new chat member's cursor, Seq 0
