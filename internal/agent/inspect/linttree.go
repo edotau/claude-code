@@ -113,14 +113,14 @@ func (g *checkGroup) loadState(ctx context.Context, pkgs []string, export bool) 
 func failures(graph diff.GoGraph, dirOf map[string]string, failed map[string]*diff.GoPackageError) map[string]*diff.GoPackageError {
 	prod := map[string]*diff.GoPackageError{}
 	for _, p := range graph.Packages {
-		at := errorHolder(dirOf, p)
+		at, id := errorHolder(dirOf, p)
 		if at == "" {
 			continue
 		}
 		if failed[at] == nil {
 			failed[at] = p.Error
 		}
-		if prod[at] == nil && !strings.Contains(p.ImportPath, " [") {
+		if prod[at] == nil && !strings.Contains(id, " [") {
 			prod[at] = p.Error
 		}
 	}
@@ -158,20 +158,20 @@ func blocker(graph diff.GoGraph, dirOf map[string]string, failed, prodFailed map
 	return dir, ""
 }
 
-// errorHolder is the dir holding p's own error: p's, else that of the nearest in-module importer on its ImportStack.
-func errorHolder(dirOf map[string]string, p diff.GoPackage) string {
+// errorHolder is the dir and record id holding p's own error: p's, else the nearest in-module importer on its stack.
+func errorHolder(dirOf map[string]string, p diff.GoPackage) (dir, id string) {
 	if p.Error == nil {
-		return ""
+		return "", ""
 	}
 	if at := dirOf[p.ImportPath]; at != "" {
-		return at
+		return at, p.ImportPath
 	}
 	for _, id := range slices.Backward(p.Error.ImportStack) { // an outside chain (p -> x -> y) stops at p
 		if at := dirOf[id]; at != "" {
-			return at
+			return at, id
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // loaded keeps the pkgs that neither failed nor were blocked.
