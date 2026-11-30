@@ -533,11 +533,35 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 func rewriteMkdirs(out, cmd string, moves [][2]string) string {
 	for _, m := range moves {
 		old := spelling(cmd, filepath.Dir(m[0]))
-		if next := rewriteMkdir(out, old, filepath.Dir(m[1])); old != "" && !strings.Contains(next, old) {
+		newDir := filepath.Dir(m[1])
+		next := rewriteMkdir(out, old, newDir)
+		if old != "" && !namesDir(strings.ReplaceAll(next, textutil.QuoteSH(newDir), " "), old) {
 			out = next
 		}
 	}
 	return out
+}
+
+// namesDir is true when s still has dir as a whole path word or the head of a longer path (`dir/x`), not `dirs`.
+func namesDir(s, dir string) bool {
+	unquote := strings.NewReplacer("\\", "", "'", "", "\"", "")
+	s, dir = unquote.Replace(s), unquote.Replace(dir)
+	if dir == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(s[from:], dir)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(dir)
+		startOK := i == 0 || strings.ContainsRune(" \t\n;|&<>(='\"", rune(s[i-1]))
+		if startOK && (pathWordAt(s, i, end) || (end < len(s) && s[end] == '/')) {
+			return true
+		}
+		from = i + 1
+	}
 }
 
 // rewriteMkdir points a mkdir of the old stray folder at newDir so it is not recreated; ls/rm/cd of it stay as typed.
