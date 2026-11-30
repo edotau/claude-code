@@ -58,6 +58,9 @@ func validateModelRoutes(routes map[string][]string) []string {
 		if !validRouteRow(model) {
 			errs = append(errs, fmt.Sprintf("routing.modelRoutes names unknown alias or Claude id %q", model))
 		}
+		if len(routes[model]) == 0 {
+			errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s lists no route", model))
+		}
 		for i, e := range routes[model] {
 			prov, _, ok := SplitModelRoute(e)
 			switch {

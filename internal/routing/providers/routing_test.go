@@ -244,6 +244,9 @@ func TestValidateModelRoutes(t *testing.T) {
 	if errs := validateModelRoutes(map[string][]string{"nomodel": {"databricks:auto"}}); len(errs) != 1 {
 		t.Fatalf("unknown model key: want 1 error, got %v", errs)
 	}
+	if errs := validateModelRoutes(map[string][]string{"opus": {}}); len(errs) != 1 {
+		t.Fatalf("empty route list: want 1 error, got %v", errs)
+	}
 	in := Routing{ModelRoutes: map[string][]string{"opus": {"databricks:auto"}}}
 	cp := in.clone()
 	cp.ModelRoutes["opus"][0] = "anthropic:x"

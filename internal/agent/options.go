@@ -131,7 +131,7 @@ func heldModels(p *providers.Provider, st router.State, now time.Time) []string 
 type Constraints struct {
 	Provider, Profile string
 	Fence             *route.Fence
-	NoMetered         bool
+	NoMetered         bool // drops credit-billed rows only; pay-per-token rows carry no Billing and pass
 }
 
 // FilterOptions keeps the rows c allows, in order, ready or not.
@@ -167,7 +167,7 @@ func optionServesModel(o Option, model string) bool {
 	same := func(id string) bool { return models.SameModel(id, model) || models.FamilyOf(id) == model }
 	if o.Models != nil {
 		return slices.ContainsFunc(o.Models, func(id string) bool {
-			return same(id) && !slices.ContainsFunc(o.Held, func(h string) bool { return models.SameModel(h, id) })
+			return same(id) && !slices.ContainsFunc(o.Held, func(h string) bool { return models.SameModel(h, id) || models.FamilyOf(id) == h })
 		})
 	}
 	return !slices.ContainsFunc(o.Held, same)
