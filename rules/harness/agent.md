@@ -142,7 +142,7 @@ is launch-config only.
 order and fallback values: `providers.md` → Routing precedence.
 
 - **Order:** typed `model` (including `auto`) > agent record (`model` or `<AGENT>_MODEL`) > task tier. A brief's
-  `Tier: fast|standard|deep` wins, else wording picks deep for audit/security/parser/design and fast for
+  `Tier: fast|standard|deep|frontier` wins, else wording picks deep for audit/security/parser/design and fast for
   typo/rename/move; high effort never takes fast. An unserved tier uses the untiered pick with a note. Ranks are
   estimates in `internal/assets/catalog/ranks.json`; `auto` ranks the served models for the brief's tier with them
   and, typed or in the record, replaces a concrete ladder cell. `fallback:none` refuses only a concrete typed

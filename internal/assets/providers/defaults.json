@@ -72,7 +72,8 @@
         "models": {
           "opus": "auto",
           "sonnet": "auto",
-          "haiku": "auto"
+          "haiku": "auto",
+          "fable": "gpt-6.2-astra"
         },
         "opencode_fallback": "claude-opus-5.5",
         "opencodeID": "github-copilot"
@@ -89,7 +90,8 @@
         "models": {
           "opus": "gpt-6.1-sol",
           "sonnet": "gpt-6.1-sol",
-          "haiku": "gpt-6-luna"
+          "haiku": "gpt-6-luna",
+          "fable": "gpt-6.2-astra"
         },
         "opencodeID": "openai"
       },
@@ -106,7 +108,8 @@
         "models": {
           "opus": "gpt-5",
           "sonnet": "gpt-5-mini",
-          "haiku": "gpt-5-nano"
+          "haiku": "gpt-5-nano",
+          "fable": "gpt-6-2-astra"
         }
       }
     },
@@ -121,7 +124,8 @@
         "models": {
           "opus": "gemini-4-argon",
           "sonnet": "gemini-4-hydrogen",
-          "haiku": "gemini-4-hydrogen-low"
+          "haiku": "gemini-4-hydrogen-low",
+          "fable": "gemini-4-argon"
         }
       }
     },

@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	endpoints "github.com/edotau/claude-code/internal/routing/served"
@@ -123,6 +124,7 @@ func TestTaskTier(t *testing.T) {
 		{"Tier: fast\nAudit the safety-scan rules.", "haiku"},
 		{"Tier: fast\nCheck x.go.\nCover the security audit, the auth flow and the credentials design.", "haiku"},
 		{"Fix the typo.\nTier: deep", "opus"},
+		{"Fix the typo.\nTier: frontier", "fable"},
 		{"Run: claude-code agents ask --agent opencode --profile dev\nRename one variable in x.go.", "haiku"},
 		{"Rename one variable.\nVerify: `claude-code review simplify --fail` and an audit of nothing", "haiku"},
 		{"Rename the helper across the codebase.", "sonnet"},
@@ -670,5 +672,19 @@ func TestPinnedTargetSpellsOnlyServedPin(t *testing.T) {
 	saveListing(t, "qa", []string{"databricks-gemini-3-8-flash", "databricks-gemini-4-neon"})
 	if got := PinnedTarget(context.Background(), "copilot", tgt).Model; got != "databricks-gemini-4-neon" {
 		t.Errorf("served pin = %q; want databricks-gemini-4-neon", got)
+	}
+}
+
+// A row with no fable model runs its opus model for the frontier tier, and says so.
+func TestSpellAliasFableFallsBackToOpus(t *testing.T) {
+	p := &providers.Provider{Name: "row", Provider: "openai", Models: map[string]string{"opus": "opus-id"}}
+	r := &ModelRoute{}
+	if got, err := spellAlias(r, p, "claude", "fable", models.Fable); err != nil || got != "opus-id" || r.Alias != models.Opus ||
+		!strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("spellAlias = %q, %v, alias %q, note %q", got, err, r.Alias, r.Note)
+	}
+	p.Models["fable"] = "fable-id"
+	if got, _ := spellAlias(&ModelRoute{}, p, "claude", "fable", models.Fable); got != "fable-id" {
+		t.Fatalf("spellAlias with a fable model = %q", got)
 	}
 }

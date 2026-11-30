@@ -239,10 +239,10 @@ func tierServed(reg *providers.Registry, r ModelRoute, now time.Time) bool {
 }
 
 // tierAliases maps a brief's `Tier:` word to the alias each row spells as its model of that tier.
-var tierAliases = map[string]string{"fast": models.Haiku, "standard": models.Sonnet, "deep": models.Opus}
+var tierAliases = map[string]string{"fast": models.Haiku, "standard": models.Sonnet, "deep": models.Opus, "frontier": models.Fable}
 
 // TierNames is the task tiers a brief or --tier may name, cheapest first.
-func TierNames() []string { return []string{"fast", "standard", "deep"} }
+func TierNames() []string { return []string{"fast", "standard", "deep", "frontier"} }
 
 // WithTier is brief headed by a `Tier:` line; a line the brief already has is replaced, so the flag wins.
 func WithTier(brief, tier string) string {
@@ -256,7 +256,9 @@ func WithTier(brief, tier string) string {
 }
 
 var (
-	tierLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep)\b`) })
+	tierLineRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep|frontier)\b`)
+	})
 	// deepTaskRe: costly-mistake or large-judgment work; deep when in the task's head or 3+ distinct words.
 	deepTaskRe = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)\b(audit(?:s|ed|ing|ors?)?|security|safety|threats?|parsers?|parsing|grammar|judg(?:e)?ment|` +
@@ -539,7 +541,7 @@ func tierOf(alias string) string {
 // TierEffort is the reasoning effort a task-tier alias runs at; "" for no tier.
 func TierEffort(alias string) string { return tierEfforts[alias] }
 
-var tierEfforts = map[string]string{models.Haiku: models.EffortLow, models.Sonnet: models.EffortMedium, models.Opus: models.EffortHigh}
+var tierEfforts = map[string]string{models.Haiku: models.EffortLow, models.Sonnet: models.EffortMedium, models.Opus: models.EffortHigh, models.Fable: models.EffortHigh}
 
 // AutoChoice is why auto ran its model: the tier, the deciding criterion and signal, and the ranked candidates.
 type AutoChoice struct {
