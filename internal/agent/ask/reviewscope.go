@@ -208,15 +208,10 @@ func fileInScope(patch string, ranges []hunk) (kept string, whole bool) {
 		shift += added - h.removed
 		n++
 	}
-	if n == 0 || halfDeletion(parts[0], n == len(parts)-1) {
+	if n == 0 { // a deletion is one hunk, so it is kept whole or not at all
 		return "", false
 	}
 	return parts[0] + "\n" + b.String(), n == len(parts)-1
-}
-
-// halfDeletion: a file deletion with hunks left out, which would leave a broken file.
-func halfDeletion(header string, whole bool) bool {
-	return !whole && strings.Contains(header, "\ndeleted file mode ")
 }
 
 // hasMeta: a file header that changes more than lines (mode, type, binary content, creation).

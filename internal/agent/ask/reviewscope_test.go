@@ -104,3 +104,16 @@ func TestScopedPatchDeletionAndNoFinalNewline(t *testing.T) {
 		t.Errorf("out of scope: patch=%q applied=%q dropped=%v", patch, got, dropped)
 	}
 }
+
+// TestFileInScopeDeletion: git writes a file deletion as one hunk; in scope it is kept with its header, else dropped.
+func TestFileInScopeDeletion(t *testing.T) {
+	patch := "diff --git a/a.txt b/a.txt\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/a.txt\n+++ /dev/null" +
+		"\n@@ -1,3 +0,0 @@\n-a\n-b\n-c\n"
+	if kept, whole := fileInScope(patch, []hunk{{start: 1, added: 3}}); !whole || !strings.Contains(kept, "deleted file mode") ||
+		!strings.Contains(kept, "@@ -1,3 +0,0 @@") {
+		t.Errorf("in scope: kept=%q whole=%v, want the deletion intact", kept, whole)
+	}
+	if kept, _ := fileInScope(patch, []hunk{{start: 10, added: 2}}); kept != "" { // negative control
+		t.Errorf("out of scope: kept=%q, want dropped", kept)
+	}
+}
