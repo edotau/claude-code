@@ -125,7 +125,14 @@ func partitionKeep(root string) func(string) bool {
 	for _, name := range listed {
 		set[name] = true
 	}
-	return func(name string) bool { return set[name] }
+	return func(name string) bool { // a submodule is one gitlink entry; its files are not listed
+		for n := name; n != "."; n = path.Dir(n) {
+			if set[n] {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func partitionFiles(root string, inputs []string) (all, bases, dirs []string, err error) {

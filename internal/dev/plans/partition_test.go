@@ -3,6 +3,7 @@ package plans
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -138,5 +139,35 @@ func TestPartitionLargeSplitsIntoChunksOfAtMostFifteenPackages(t *testing.T) {
 func TestPartitionWithWavesRoundsUp(t *testing.T) {
 	if w := (PartitionResult{Mode: "swarm", Chunks: 9}).WithWaves(4).Waves; w != 3 {
 		t.Errorf("waves = %d for 9 chunks at size 4, want 3", w)
+	}
+}
+
+func TestPartitionIncludesSubmoduleFiles(t *testing.T) {
+	root := partitionTree(t, "a/x.go")
+	inner := filepath.Join(root, "sub")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inner, "m.go"), []byte("package m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		full := append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)
+		if out, err := exec.Command("git", append([]string{"-C", dir}, full...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(inner, "init", "-q")
+	git(inner, "add", ".")
+	git(inner, "commit", "-q", "-m", "m")
+	git(root, "init", "-q")
+	git(root, "add", ".")
+	res, err := Partition(root, []string{"a", "sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Counts.Files != 2 {
+		t.Errorf("files = %d, want 2 (a/x.go and the submodule's m.go)", res.Counts.Files)
 	}
 }

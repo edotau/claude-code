@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -360,5 +362,43 @@ func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
 	large, task := strings.Index(out, "large: 16 packages"), strings.Index(out, "- [ ] Phase 1.1")
 	if large < 0 || task < 0 || large > task || !strings.Contains(out, "queued as 2 chunks in 1 waves\n\n- [ ]") {
 		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)
+	}
+}
+
+func TestPartitionWavesBatchesContinuesAndAttributesByID(t *testing.T) {
+	specs := make([]waves.Spec, 5)
+	for i := range specs {
+		specs[i] = waves.Spec{ID: fmt.Sprintf("1.%d", i+1)}
+	}
+	var sizes []int
+	old := partitionLaunch
+	t.Cleanup(func() { partitionLaunch = old })
+	partitionLaunch = func(_ context.Context, _ string, batch []waves.Spec, o waves.LaunchOptions) ([]waves.Envelope, error) {
+		sizes = append(sizes, len(batch))
+		if len(o.Wave) != len(batch) {
+			t.Errorf("wave option has %d specs for a batch of %d", len(o.Wave), len(batch))
+		}
+		if batch[0].ID == "1.3" { // the second wave fails whole
+			return nil, errors.New("boom")
+		}
+		out := make([]waves.Envelope, 0, len(batch))
+		for _, s := range slices.Backward(batch) { // reversed: results are matched by id, not position
+			out = append(out, waves.Envelope{TaskID: s.ID, Status: "ok"})
+		}
+		return out, nil
+	}
+	envs, err := partitionWaves(specs, waves.LaunchOptions{}, 2)
+	if err == nil || !slices.Equal(sizes, []int{2, 2, 1}) {
+		t.Fatalf("batches %v, err %v; want 2,2,1 and the failed wave's error", sizes, err)
+	}
+	res := plans.PartitionResult{Partitions: make([]plans.WorkPartition, 5)}
+	leaves, code := collectPartitionLeaves(res, specs, envs, false)
+	var got []string
+	for _, l := range leaves {
+		got = append(got, l.ID+"="+l.Status)
+	}
+	want := []string{"1.1=ok", "1.2=ok", "1.3=not run", "1.4=not run", "1.5=ok"}
+	if code != 1 || !slices.Equal(got, want) {
+		t.Errorf("leaves %v exit %d, want %v exit 1", got, code, want)
 	}
 }
