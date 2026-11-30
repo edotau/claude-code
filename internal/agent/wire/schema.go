@@ -690,21 +690,7 @@ func repairShape(path string, v, sch any, notes *[]string) any {
 	m, _ := sch.(map[string]any)
 	switch x := v.(type) {
 	case map[string]any:
-		props, _ := m["properties"].(map[string]any)
-		out := maps.Clone(x)
-		req, _ := m["required"].([]any)
-		for _, r := range req {
-			if k, _ := r.(string); out[k] == nil && schemaType(props[k]) == "array" {
-				out[k] = []any{}
-				*notes = append(*notes, path+"."+k+" set to []")
-			}
-		}
-		for _, k := range slices.Sorted(maps.Keys(out)) {
-			if ps, ok := props[k]; ok {
-				out[k] = repairShape(path+"."+k, out[k], ps, notes)
-			}
-		}
-		return out
+		return repairObject(path, x, m, notes)
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
@@ -715,6 +701,32 @@ func repairShape(path string, v, sch any, notes *[]string) any {
 		return repairString(path, x, m, notes)
 	}
 	return v
+}
+
+// repairObject mends x's required lists and optional nulls, then each declared property.
+func repairObject(path string, x, m map[string]any, notes *[]string) any {
+	props, _ := m["properties"].(map[string]any)
+	out := maps.Clone(x)
+	req, _ := m["required"].([]any)
+	for _, r := range req {
+		if k, _ := r.(string); out[k] == nil && schemaType(props[k]) == "array" {
+			out[k] = []any{}
+			*notes = append(*notes, path+"."+k+" set to []")
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(out)) {
+		ps, ok := props[k]
+		if !ok {
+			continue
+		}
+		if out[k] == nil && !slices.Contains(req, any(k)) { // an optional null counts as absent, as in pruneExtras
+			delete(out, k)
+			*notes = append(*notes, path+"."+k+" null dropped")
+			continue
+		}
+		out[k] = repairShape(path+"."+k, out[k], ps, notes)
+	}
+	return out
 }
 
 // repairString wraps a string the schema wants as a list of strings, and parses one it wants as a number.
