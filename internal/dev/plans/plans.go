@@ -928,10 +928,8 @@ func archivable(p Plan) (Summary, bool) {
 	return s, s.Ticked == s.Total && s.Total+s.Dropped > 0 && !slices.ContainsFunc(p.Tasks, func(t Task) bool { return t.Claim != "" })
 }
 
-func archiveDir(root string) string { return archiveDirNamed(Name(root)) }
-
-func archiveDirNamed(name string) string {
-	return filepath.Join(paths.MemoryStoreDir(), "archive", "plans", name)
+func archiveDir(root string) string {
+	return filepath.Join(paths.MemoryStoreDir(), "archive", "plans", Name(root))
 }
 
 // movePlan renames c.Plan to to and logs c; a failed log moves the plan back, so every move has its Reopen line.

@@ -33,7 +33,7 @@ func SweepRoot() (note string) {
 		return ""
 	}
 	note = "plans root holds drafts nobody is editing, left in place: " + strings.Join(left, ", ") +
-		"; move each to its repo's plans folder or run `claude-code plan rehome`"
+		"; move each to its repo's plans folder"
 	fmt.Fprintln(os.Stderr, "plan-sweep: "+note)
 	return note
 }

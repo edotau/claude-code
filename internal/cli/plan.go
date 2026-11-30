@@ -36,7 +36,6 @@ var planPage = helptext.Page{
 		{"tick", "tick tasks in --range <a>..<b>; --audit closes and archives plans"},
 		{"task", "tick, mark in a lane, reopen or strike one task by id or #index"},
 		{"ready", "open tasks a leaf can take now, with the free dispatch slots"},
-		{"rehome", "move a wrong plans folder into this repo's and repoint references"},
 		{"partition", "split paths into disjoint leaf owns; direct or swarm"},
 		{"assumptions", "vague or hopeful steps in a plan"},
 		{"goals", "plan steps with no verifiable goal"},
@@ -58,8 +57,6 @@ func cmdPlan(args []string) int {
 		return cmdPlanTask(args[1:])
 	case "ready":
 		return cmdPlanReady(args[1:])
-	case "rehome":
-		return cmdPlanRehome(args[1:])
 	case "partition":
 		return cmdPlanPartition(args[1:])
 	case "assumptions":
@@ -90,34 +87,6 @@ func cmdPlanStatus(args []string) int {
 		return helptext.WriteJSONOrFail("plan status", summaries)
 	}
 	printPlanSummaries(summaries)
-	return 0
-}
-
-// cmdPlanRehome is `plan rehome`: plans/<from>/ into this repo's plans folder.
-func cmdPlanRehome(args []string) int {
-	fs := helptext.NewFlagSet("plan rehome", helptext.Page{Usage: "claude-code plan rehome --from <folder> [--to <folder>] [--dry-run]",
-		About: "Move every file of plans/<from>/ into this repo's plans folder; the older of two same-name files is archived."})
-	from := fs.String("from", "", "plans folder to empty (required)")
-	to := fs.String("to", "", "target folder (default: this repo's plans folder)")
-	dry := fs.Bool("dry-run", false, "list the moves without making them")
-	if code, done := helptext.Parse(fs, args); done {
-		return code
-	}
-	if *to == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return helptext.Fail("plan rehome: %v", err)
-		}
-		_, main := paths.CheckoutOf(cwd)
-		*to = plans.Name(cmp.Or(main, cwd))
-	}
-	changes, err := plans.Rehome(*from, *to, *dry)
-	for _, c := range changes {
-		fmt.Printf("%s  %s\n", c.Action, c.Plan)
-	}
-	if err != nil {
-		return helptext.Fail("plan rehome: %v", err)
-	}
 	return 0
 }
 
