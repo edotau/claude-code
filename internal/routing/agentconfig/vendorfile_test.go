@@ -143,7 +143,7 @@ func TestLostLinesEmptyWhenTheirsMatchesBaseline(t *testing.T) {
 	base := []byte("a\nb\nc\n")
 	theirs := base // no hand edit since the last render
 	next := []byte("a\nb\nc\nd\n")
-	if got := lostLines(theirs, base, next); got != nil {
+	if got := lostLines(theirs, base, next, false); got != nil {
 		t.Errorf("lostLines(theirs==base) = %v, want nil", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestLostLinesDetectsHandAddedLine(t *testing.T) {
 	base := []byte("a\nb\n")
 	theirs := []byte("a\nb\nuser-added\n")
 	next := []byte("a\nb\n")
-	got := lostLines(theirs, base, next)
+	got := lostLines(theirs, base, next, false)
 	if len(got) != 1 || got[0] != "user-added" {
 		t.Errorf("lostLines = %v, want [\"user-added\"]", got)
 	}
@@ -344,5 +344,21 @@ func TestProjectedRulesRetractOnlyRecorded(t *testing.T) {
 	// Negative control: "mine" was never projected, so dropping every source rule leaves it.
 	if got := sync(); !strings.HasPrefix(got, "mine|") {
 		t.Fatalf("hand-added rule did not survive: %q", got)
+	}
+}
+
+func TestLostLinesTrailingCommaMoveIsNotAHandEdit(t *testing.T) {
+	base := []byte("{\n  \"a\": 1,\n  \"b\": 2\n}\n")
+	next := base
+	moved := []byte("{\n  \"b\": 2,\n  \"a\": 1\n}\n")
+	if got := lostLines(moved, base, next, true); len(got) != 0 {
+		t.Fatalf("moved comma reported as lost: %v", got)
+	}
+	edited := []byte("{\n  \"a\": 1,\n  \"b\": 2,\n  \"mine\": 3\n}\n")
+	if got := lostLines(edited, base, next, true); len(got) != 1 || got[0] != `  "mine": 3` {
+		t.Fatalf("lost = %v, want the user's line", got)
+	}
+	if got := lostLines([]byte("text,\n"), []byte("text\n"), []byte("text\n"), false); len(got) != 1 {
+		t.Fatalf("non-JSON comma edit = %v, want it reported", got)
 	}
 }

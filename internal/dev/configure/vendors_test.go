@@ -305,3 +305,22 @@ func TestHasAdminCredential(t *testing.T) {
 		t.Error("hasAdminCredential() = false with TAILSCALE_API_KEY set, want true")
 	}
 }
+
+func TestAgyMarkerSnapsChangedOnlyOnNewWrite(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "stale")
+	fresh := filepath.Join(dir, "fresh")
+	if err := os.WriteFile(stale, []byte("old-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snaps := agyMarkerSnapsOf([]string{stale, fresh})
+	if snaps.changed() {
+		t.Fatal("a stale legacy token must not report sign-in complete")
+	}
+	if err := os.WriteFile(fresh, []byte("new-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !snaps.changed() {
+		t.Fatal("a newly written marker must report sign-in complete")
+	}
+}
