@@ -32,11 +32,15 @@ func dropTestGap(kind, claim string) string {
 	return kind
 }
 
-// repoRel is f as a slash path relative to root, as the diff names it.
+// repoRel is f as a slash path relative to root, as the diff names it; an absolute f in root's main checkout maps too.
 func repoRel(root, f string) string {
 	if filepath.IsAbs(f) {
-		if r, err := filepath.Rel(root, f); err == nil {
-			f = r
+		_, main := paths.CheckoutOf(root)
+		for _, base := range []string{root, main} {
+			if r, err := filepath.Rel(base, f); base != "" && err == nil && filepath.IsLocal(r) {
+				f = r
+				break
+			}
 		}
 	}
 	return filepath.ToSlash(filepath.Clean(f))

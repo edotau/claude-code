@@ -341,10 +341,11 @@ func checkCite(root, cite string) error {
 	if err != nil || line < 1 {
 		return bad("has no positive line")
 	}
-	if !filepath.IsLocal(cite[:i]) {
+	rel := repoRel(root, cite[:i])
+	if !filepath.IsLocal(rel) {
 		return bad("names a path outside the repo")
 	}
-	b, why := citedFile(root, cite[:i])
+	b, why := citedFile(root, rel)
 	if why != "" {
 		return bad(why)
 	}
