@@ -94,8 +94,8 @@ func TestCollapseLanes(t *testing.T) {
 	}
 }
 
-// A collector with a tracked edit is refused before any pick, so a rollback never resets the edit away.
-func TestCollapseRefusesDirtyCollector(t *testing.T) {
+// A collector with a tracked edit has it committed before any pick, so a rollback never resets the edit away.
+func TestCollapseCommitsDirtyCollector(t *testing.T) {
 	repo := testRepo(t)
 	collapseLaneFixture(t, repo, "one", "a.txt", "a")
 	collapseLaneFixture(t, repo, "two", "a.txt", "conflict")
@@ -109,7 +109,7 @@ func TestCollapseRefusesDirtyCollector(t *testing.T) {
 	}
 	err := Collapse(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"two"}, Out: io.Discard})
 	got, _ := os.ReadFile(filepath.Join(col, "a.txt"))
-	if !errors.Is(err, ErrCollapseStopped) || !strings.Contains(err.Error(), "uncommitted") || string(got) != "mine" || headOf(col) != head {
+	if err != nil || string(got) != "mine" || headOf(col) == head {
 		t.Fatalf("dirty collector: err %v, a.txt %q, head moved %v", err, got, headOf(col) != head)
 	}
 }

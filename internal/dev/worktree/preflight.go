@@ -18,7 +18,6 @@ import (
 const (
 	issueDetachedTarget     = "detached-target"
 	issueTargetMismatch     = "target-mismatch"
-	issueDirtyWorktree      = "dirty-worktree"
 	issueInProgress         = "operation-in-progress"
 	issueUnrelatedHistories = "unrelated-histories"
 	issueCapability         = "merge-tree-capability"
@@ -311,26 +310,12 @@ func inProgressIssue(ctx context.Context, path, gitDir string) (*Issue, error) {
 	return &Issue{Code: issueInProgress, Paths: []string{path}, Detail: op + " in progress"}, nil
 }
 
-// checkCheckoutState folds the dirty and in-progress checks for one checkout into one blocking Issue (dirty wins).
-func checkCheckoutState(ctx context.Context, path, gitDir string, dirtyProbe func(context.Context, string) (bool, error)) (*Issue, error) {
-	dirty, err := dirtyProbe(ctx, path)
-	if err != nil {
-		return nil, err
+// settleWorktree reports an operation in progress as an Issue, else commits the worktree's dirt; dirt never blocks.
+func settleWorktree(ctx context.Context, path, gitDir, name string) (*Issue, error) {
+	if issue, err := inProgressIssue(ctx, path, gitDir); err != nil || issue != nil {
+		return issue, err
 	}
-	if dirty {
-		return &Issue{Code: issueDirtyWorktree, Paths: []string{path}}, nil
-	}
-	return inProgressIssue(ctx, path, gitDir)
-}
-
-func trackedDirty(ctx context.Context, path string) (bool, error) {
-	tracked, err := changedPaths(ctx, path)
-	return len(tracked) > 0, err
-}
-
-// checkWorktreeState is checkCheckoutState for the source worktree; untracked residue is ignored.
-func checkWorktreeState(ctx context.Context, path, gitDir string) (*Issue, error) {
-	return checkCheckoutState(ctx, path, gitDir, trackedDirty)
+	return nil, commitDirtIn(ctx, path, name)
 }
 
 // isDirty reports uncommitted changes; --untracked-files=all overrides a repo-local showUntrackedFiles=no.
