@@ -308,7 +308,7 @@ func attributionVerdict(in *core.Input) (core.Decision, string, string) {
 // settingsVerdict denies a command a settings.json deny rule covers; a fuzzy interpreter write asks.
 func settingsVerdict(in *core.Input, cmd string, asked, plain func() string) (core.Decision, string, string) {
 	p, cwd := livePolicy(), in.CWD
-	switch rule, f := fedRuleHit(cmd, cwd, p.bashDeny), protectedWriteGlobs(cmd, cwd, func() []string { return p.edit.at(cwd) }); {
+	switch rule, f := fedRuleHit(cmd, cwd, p.bashDeny), protectedWriteGlobs(cmd, cwd, func() []string { return p.full().edit.at(cwd) }); {
 	case rule != "":
 		return core.Block, core.SafetyMessage(in, core.Block, assets.SafetyDenyWhat(), rule,
 			assets.SafetyDenyHint()+ownerRoute), "settings deny"

@@ -21,7 +21,7 @@ func protectedEdit(in *core.Input) core.Result {
 	if !editTools[strings.ToLower(in.CanonicalTool())] {
 		return protectedTool(in)
 	}
-	p := livePolicy()
+	p := livePolicy().full()
 	allowed := func(f string) bool { return tempWriteAllowed("", f) }
 	if f, _ := pathHit(editPaths(in), p.edit.at(in.CWD), allowed); f != "" {
 		return core.Result{Decision: core.Block, Floor: true, Reason: core.SafetyMessage(in, core.Block,
@@ -36,7 +36,7 @@ var pathTools = map[string]bool{"Read": true, "Grep": true, "Glob": true}
 // protectedTool enforces the settings deny rows of a non-edit tool (Read, Grep, Glob, WebFetch…) on its own arguments.
 func protectedTool(in *core.Input) core.Result {
 	tool := permission.CanonicalTool(in.CanonicalTool())
-	p := livePolicy()
+	p := livePolicy().full()
 	if pathTools[tool] {
 		return protectedRead(in, tool, p)
 	}

@@ -33,7 +33,7 @@ func TestPolicySizedReadTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := baselineParsePolicy(lists); !reflect.DeepEqual(got, want) {
+	if want := baselineParsePolicy(lists); !reflect.DeepEqual(got.full(), want) {
 		t.Fatalf("policy differs from template: got %#v; want %#v", got, want)
 	}
 }
@@ -64,8 +64,8 @@ func TestPolicyReadValidationEquivalent(t *testing.T) {
 				errors.Is(beforeErr, settings.ErrTooLarge) != errors.Is(afterErr, settings.ErrTooLarge) {
 				t.Errorf("baseline %v; sized %v", beforeErr, afterErr)
 			}
-		} else if want := baselineParsePolicy(lists); !reflect.DeepEqual(got, want) {
-			t.Errorf("length %d: got %#v; want %#v", len(body), got, want)
+		} else if want := baselineParsePolicy(lists); !reflect.DeepEqual(got.full(), want) {
+			t.Errorf("length %d: got %#v; want %#v", len(body), got.full(), want)
 		}
 	}
 }
@@ -140,7 +140,13 @@ func BenchmarkPolicyRead(b *testing.B) {
 			lists, err := settings.LivePermissions()
 			return parsePolicy(lists.Deny), err
 		}},
-		{"sized", readPolicy},
+		{"sized", func() (policy, error) {
+			p, err := readPolicy()
+			if err != nil {
+				return policy{}, err
+			}
+			return p.full(), nil
+		}},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -208,7 +214,7 @@ func TestSudoDeniedOnlyForWholeSudoRows(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		policyCache = paths.NewStampCache[policy]("safety.policy")
+		policyCache = paths.NewStampCache[livePol]("safety.policy")
 		if got := sudoDenied(); got != want {
 			t.Errorf("%s: sudoDenied = %v, want %v", deny, got, want)
 		}

@@ -43,7 +43,7 @@ func rowGlob(row string, r permission.Rule) string {
 }
 
 var (
-	policyCache  = paths.NewStampCache[policy]("safety.policy")
+	policyCache  = paths.NewStampCache[livePol]("safety.policy")
 	templateDeny = sync.OnceValue(func() []string {
 		var doc struct {
 			Permissions settings.PermissionLists `json:"permissions"`
@@ -72,18 +72,31 @@ func templatePolicy() policy {
 	return templateCache.value
 }
 
+// livePol is the cached settings policy: rows at once, symlink twins and globs on first use of full.
+type livePol struct {
+	bashDeny []permission.Rule
+	editDeny []string
+	full     func() policy
+}
+
+func lazyPolicy(rows policy) livePol {
+	return livePol{bashDeny: rows.bashDeny, editDeny: rows.editDeny,
+		full: sync.OnceValue(func() policy { return compiled(rows) })}
+}
+
 // livePolicy is the user settings policy; a missing or broken settings.json falls back to the template's.
-func livePolicy() policy {
+func livePolicy() livePol {
 	p, err := policyCache.Get(settings.SettingsFile(), readPolicy)
 	if err != nil {
 		noteFallback(err)
-		return templatePolicy()
+		t := templatePolicy()
+		return livePol{bashDeny: t.bashDeny, editDeny: t.editDeny, full: func() policy { return t }}
 	}
 	return p
 }
 
 // readPolicy is settings.LivePermissions with a stat-sized buffer: on a 5 KB file 38 to 31 allocs, 13.7 to 8.4 KB.
-func readPolicy() (p policy, err error) {
+func readPolicy() (p livePol, err error) {
 	const maxBytes = 4 << 20
 	f, err := os.Open(settings.SettingsFile())
 	if err != nil {
@@ -117,7 +130,7 @@ func readPolicy() (p policy, err error) {
 	if doc.Permissions == nil || doc.Permissions.Deny == nil {
 		return p, errNoDeny
 	}
-	return parsePolicy(*doc.Permissions.Deny), nil
+	return lazyPolicy(parseRows(*doc.Permissions.Deny)), nil
 }
 
 var fallbackOnce sync.Once
@@ -140,7 +153,16 @@ func noteFallback(err error) {
 }
 
 // parsePolicy keeps Bash rules, Edit/Write path args and other tools' rules; an unparseable rule is skipped.
-func parsePolicy(deny []string) policy {
+func parsePolicy(deny []string) policy { return compiled(parseRows(deny)) }
+
+// compiled adds the symlink twins and compiled globs a Bash call rarely needs.
+func compiled(p policy) policy {
+	p.twin = canonTwins(p)
+	p.compileGlobs()
+	return p
+}
+
+func parseRows(deny []string) policy {
 	var p policy
 	for _, s := range deny {
 		r, err := permission.ParseRule(s)
@@ -155,8 +177,6 @@ func parsePolicy(deny []string) policy {
 			p.toolDeny = append(p.toolDeny, r)
 		}
 	}
-	p.twin = canonTwins(p)
-	p.compileGlobs()
 	return p
 }
 

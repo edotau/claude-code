@@ -1072,7 +1072,7 @@ func BenchmarkScan(b *testing.B) {
 		saved := policyCache
 		b.Cleanup(func() { policyCache = saved })
 		for b.Loop() {
-			policyCache = paths.NewStampCache[policy]("safety.policy")
+			policyCache = paths.NewStampCache[livePol]("safety.policy")
 			benchSink = Scan(in)
 		}
 	})
