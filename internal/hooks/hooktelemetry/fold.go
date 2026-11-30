@@ -54,9 +54,6 @@ func saveFold(file string, st foldState) {
 
 // add counts the row into st.
 func (st *foldState) add(r Row) {
-	if b := Build(); st.Build != b {
-		st.Build = b // a pending fold from another build keeps its label only until counters are flushed below
-	}
 	ms := float64(r.Dur) / float64(time.Millisecond)
 	for i, e := range st.Rows {
 		if e.Event == r.Event && e.Module == r.Module {
@@ -109,11 +106,12 @@ func (st foldState) flushLines() [][]byte {
 	return out
 }
 
-// rollFold loads the pending counters and, when their minute is over, flushes them to the day file.
+// rollFold loads the pending counters and, when their minute or build is over, flushes them to the day file.
 func rollFold(day *telemetryFile, file string, now time.Time) foldState {
 	st := loadFold(file)
 	minute := now.Truncate(time.Minute).Format(time.RFC3339)
-	if st.Minute == minute {
+	build := Build()
+	if st.Minute == minute && st.Build == build {
 		return st
 	}
 	for _, l := range st.flushLines() {
@@ -121,5 +119,5 @@ func rollFold(day *telemetryFile, file string, now time.Time) foldState {
 			break
 		}
 	}
-	return foldState{Minute: minute}
+	return foldState{Minute: minute, Build: build}
 }

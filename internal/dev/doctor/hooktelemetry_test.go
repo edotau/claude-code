@@ -19,10 +19,11 @@ func TestHookTelemetryChecksSkipsProbeRows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rows := `{"module":"guard","outcome":"deny","ms":1,"sid":"s1","verdict":"block"}` + "\n" +
-		`{"module":"guard","outcome":"ok","ms":1,"sid":"probe-le"}` + "\n" +
-		`{"module":"guard","outcome":"ok","ms":2,"sid":"a1b2c3d4"}` + "\n" +
-		`{"module":"guard","outcome":"ok","ms":3,"sid":"ses_1a2b"}` + "\n"
+	b := `,"build":"` + hooktelemetry.Build() + `"}`
+	rows := `{"module":"guard","outcome":"deny","ms":1,"sid":"s1","verdict":"block"` + b + "\n" +
+		`{"module":"guard","outcome":"ok","ms":1,"sid":"probe-le"` + b + "\n" +
+		`{"module":"guard","outcome":"ok","ms":2,"sid":"a1b2c3d4"` + b + "\n" +
+		`{"module":"guard","outcome":"ok","ms":3,"sid":"ses_1a2b"` + b + "\n"
 	if err := os.WriteFile(filepath.Join(dir, dayFile), []byte(rows), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -41,10 +42,10 @@ func TestHookTelemetryChecks(t *testing.T) {
 	}
 	var rows strings.Builder
 	for i := 1; i <= 20; i++ {
-		fmt.Fprintf(&rows, `{"module":"gate","outcome":"ok","ms":%d}`+"\n", i)
+		fmt.Fprintf(&rows, `{"module":"gate","outcome":"ok","ms":%d,"build":%q}`+"\n", i, hooktelemetry.Build())
 	}
-	rows.WriteString(`{"module":"slow","outcome":"overrun","ms":200}` + "\n")
-	rows.WriteString(`{"module":"slow","outcome":"deny","ms":10}` + "\n")
+	rows.WriteString(`{"module":"slow","outcome":"overrun","ms":200,"build":"`+hooktelemetry.Build()+`"}` + "\n")
+	rows.WriteString(`{"module":"slow","outcome":"deny","ms":10,"build":"`+hooktelemetry.Build()+`"}` + "\n")
 	if err := os.WriteFile(filepath.Join(dir, "telemetry-20261118.jsonl"), []byte(rows.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
