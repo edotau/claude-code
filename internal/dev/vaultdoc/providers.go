@@ -114,7 +114,10 @@ func OverlayFromList(doc []byte) (out []byte, stored []string, err error) {
 	}
 	_, out, err = providers.UpdateOverlayDoc(false, func(top map[string]json.RawMessage, _ *vault.Tx) error {
 		return providers.EditProviderRows(top, "", func(rows map[string]map[string]json.RawMessage) error {
-			for _, e := range list.List {
+			for _, e := range list.List { // rows the list omits are kept: a partial list never deletes stored rows
+				if e.Name == "" {
+					continue // a nameless list item names no row
+				}
 				row, err := listRowEdit(e, reg.Providers[e.Name], rows[e.Name])
 				if err != nil {
 					return err
@@ -195,7 +198,7 @@ func mergeModels(raw json.RawMessage, cur, want map[string]string) map[string]st
 		}
 	}
 	for a, id := range want {
-		if cur[a] != id {
+		if was, ok := cur[a]; !ok || was != id {
 			out[a] = id
 		}
 	}
