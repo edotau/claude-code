@@ -113,10 +113,9 @@ func lintStep(ctx context.Context, o PackageLintOptions) (st step, in gateInput,
 	base := cmp.Or(o.Base, "main")
 	st, in = stepFor(gateGoanalyze), gateInput{root: o.Dir, pkgs: o.Pkgs, strict: true}
 	switch {
-	case hasGolangciConfig(o.Dir): // a missing golangci-lint is a skip row, never a fall back to goanalyze
+	case hasGolangciConfig(o.Dir): // strict: a missing golangci-lint fails, never a fall back to goanalyze
 		st = stepFor(gateGolangci)
 		st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+base)
-		in.strict = false
 	case isHarnessRepo(o.Dir):
 		if changed, err = changedLines(ctx, o.Dir, base); err != nil {
 			err = fmt.Errorf("new issues since %s: %w", base, err)
