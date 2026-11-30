@@ -16,7 +16,9 @@ import (
 
 const (
 	qwenEnv   = "HARNESS_JEV_QWEN_URL"
-	Confident = 0.85 // Open-Jev's own pick stands at or above this; below it the helper is asked
+	Confident = 0.85 // Open-Jev's own agent or pair pick stands at or above this
+	// TierConfident is the tier pick's bar; below it the helper is asked (owner, 2026-11-30: calib fit 0.50-0.65).
+	TierConfident = 0.75
 )
 
 // Helper asks the local model (thinking off) at OpenAI base URL base for a tier on a brief Open-Jev was unsure of.

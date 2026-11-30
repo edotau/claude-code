@@ -173,7 +173,7 @@ func (c *jevClassification) wantHelper() {
 			switch {
 			case errors.Is(c.tierErr, jev.ErrTraining): // Jev was not asked, so a hosted model decides
 				c.helper, c.helperBy = askHaiku(c.ctx, c.text), providers.ClassifierHaiku
-			case c.tierErr == nil && c.shadow.Confidence < jev.Confident:
+			case c.tierErr == nil && c.shadow.Confidence < jev.TierConfident:
 				c.helper, c.helperBy = askHelper(c.ctx, c.text), providers.ClassifierLocal
 			}
 		}()
@@ -182,7 +182,7 @@ func (c *jevClassification) wantHelper() {
 
 // askListed walks the configured helpers in order until one names a tier; a confident Jev needs none.
 func (c *jevClassification) askListed(order []string) (tier, by string) {
-	if c.tierErr == nil && c.shadow.Confidence >= jev.Confident {
+	if c.tierErr == nil && c.shadow.Confidence >= jev.TierConfident {
 		return "", ""
 	}
 	for _, n := range order {
@@ -481,7 +481,7 @@ func jevBrief(prompt string) string {
 // routed is the tier a confident Open-Jev or a helper decides, and which did; a helper never turns deep to fast.
 func (j JevShadow) routed() (tier, source string) {
 	switch {
-	case j.Warning == "" && j.Confidence >= jev.Confident:
+	case j.Warning == "" && j.Confidence >= jev.TierConfident:
 		return j.Pick, "jev"
 	case j.Helper == "" || j.Helper == "fast" && j.Keyword == "deep":
 		return "", ""
