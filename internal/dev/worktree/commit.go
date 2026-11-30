@@ -1,4 +1,4 @@
-// The commit verb: one pathspec commit of named or claimed files, refused when a peer holds one.
+// The commit verb: one pathspec commit of named or claimed files; other dirt and staged entries stay out.
 
 package worktree
 
@@ -539,7 +539,7 @@ func runCommit(ctx context.Context, top, msg string, set, untracked []string) (s
 	return res, err
 }
 
-// indexSnapshot is the index file's path, bytes (nil when absent) and permission bits; a held index.lock refuses.
+// indexSnapshot is the index file's path, bytes (nil when absent) and permission bits.
 func indexSnapshot(ctx context.Context, top string) (string, []byte, os.FileMode, error) {
 	idx, err := proc.RunGit(ctx, top, "rev-parse", "--git-path", "index")
 	if err != nil {
@@ -547,9 +547,6 @@ func indexSnapshot(ctx context.Context, top string) (string, []byte, os.FileMode
 	}
 	if idx = strings.TrimSpace(idx); !filepath.IsAbs(idx) {
 		idx = filepath.Join(top, idx)
-	}
-	if _, err := os.Lstat(idx + ".lock"); err == nil {
-		return "", nil, 0, refuse("%s.lock exists: another git process is writing the index", idx)
 	}
 	before, err := os.ReadFile(idx)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

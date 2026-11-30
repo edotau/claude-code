@@ -472,8 +472,9 @@ func TestCommitRefusesWhenIndexIsLocked(t *testing.T) {
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := commitRun(commitReq(dir, "feat: new", "new.txt"))
-	wantCode(t, err, 1)
+	if _, err := commitRun(commitReq(dir, "feat: new", "new.txt")); err == nil {
+		t.Fatal("commit under a held index.lock succeeded, want git's own failure")
+	}
 	if _, statErr := os.Stat(lock); statErr != nil {
 		t.Fatal("the verb removed a lock it does not own")
 	}
