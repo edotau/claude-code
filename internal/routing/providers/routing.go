@@ -120,7 +120,7 @@ func validateSpendCap(c SpendCap) []string {
 		v    *float64
 	}{{"dayUSD", c.DayUSD}, {"sessionUSD", c.SessionUSD}} {
 		if f.v != nil && !(*f.v > 0 && *f.v <= maxSpendCapUSD) {
-			errs = append(errs, "spendCap."+f.name+": must be a finite USD amount in (0, 1000000]")
+			errs = append(errs, fmt.Sprintf("spendCap.%s: must be a finite USD amount in (0, %d]", f.name, maxSpendCapUSD))
 		}
 	}
 	return errs
