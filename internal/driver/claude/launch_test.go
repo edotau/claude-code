@@ -1319,6 +1319,7 @@ func TestLaneModeEnvPrecedence(t *testing.T) {
 		{"", "", true}, {"lanes", "", true}, {"off", "", false}, {"FALSE", "", false}, {"0", "", false},
 		{"", "off", false}, {"lanes", "off", true}, {"off", "lanes", false},
 	} {
+		vaulttest.Put(t, vault.Env, worktreeModeEnv, "") // no previous case's vault value can leak in
 		if c.vault != "" {
 			vaulttest.Put(t, vault.Env, worktreeModeEnv, c.vault)
 		}
@@ -1362,6 +1363,8 @@ func TestLaneArgs(t *testing.T) {
 		{"headless", agent.LaunchOptions{}, []string{"-p", "hi"}, false},
 		{"print long", agent.LaunchOptions{}, []string{"--print"}, false},
 		{"subcommand", agent.LaunchOptions{}, []string{"doctor"}, false},
+		{"variadic add-dir operand named subcommand", agent.LaunchOptions{}, []string{"--add-dir", "a", "doctor"}, true},
+		{"variadic tools operand named subcommand", agent.LaunchOptions{}, []string{"--tools", "Bash", "doctor"}, true},
 		{"session-id then subcommand", agent.LaunchOptions{}, []string{"--session-id", "x", "mcp"}, false},
 		{"worktree", agent.LaunchOptions{}, []string{"-w", "x"}, false},
 		{"worktree long", agent.LaunchOptions{}, []string{"--worktree", "x"}, false},
@@ -1384,6 +1387,12 @@ func TestLaneArgs(t *testing.T) {
 			t.Errorf("%s: laneArgs = %v, want none", c.name, got)
 		}
 	}
+}
+
+func TestLaneArgsDisabledModeAndLinkedCheckout(t *testing.T) {
+	hermetic(t, "")
+	t.Setenv(worktreeModeEnv, "")
+	laneCheckout(t, false)
 	off := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "off"})
 	if got := laneArgs(off, agent.LaunchOptions{}, nil); got != nil {
 		t.Errorf("WORKTREE_MODE=off: laneArgs = %v", got)
