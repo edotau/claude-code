@@ -51,22 +51,7 @@ func CollapsePick(ctx context.Context, repo *Repo, req CollapseRequest) (PickOut
 	if err != nil {
 		return PickOutcome{}, err
 	}
-	var o PickOutcome
-	pick := func() (err error) {
-		o, err = collapsePicks(ctx, repo, dir, lanes, req)
-		return err
-	}
-	if req.DryRun {
-		err = pick()
-	} else {
-		// the lease keeps a land, resolve or clean of the collector out while picks and rollbacks run
-		err = withWorktreeLease(repo, req.Collector, func() error {
-			if err := collapseReady(ctx, dir); err != nil {
-				return fmt.Errorf("%w: collector %s: %v", ErrCollapseStopped, req.Collector, err)
-			}
-			return pick()
-		})
-	}
+	o, err := pickBatch(ctx, repo, dir, req, lanes)
 	if err != nil {
 		return o, err
 	}
@@ -198,7 +183,11 @@ type pickPoint struct {
 
 // notConverged is why the collector does not hold all of the lane: differing content, or commits not picked this run.
 func notConverged(ctx context.Context, dir string, p pickPoint) string {
-	switch path := contentDiffers(ctx, dir, p); {
+	path := "(no merge base)"
+	if p.base != "" {
+		path, _ = laneContentIn(ctx, dir, p.head, "HEAD", p.base)
+	}
+	switch {
 	case path != "":
 		return "content differs from the collector (" + path + ")"
 	case p.m < 0:
@@ -217,32 +206,6 @@ func laneCommits(ctx context.Context, dir string, p pickPoint) int {
 		return -1
 	}
 	return m
-}
-
-// contentDiffers returns the first path the lane changed whose tree entry in the collector's HEAD is not the lane's.
-func contentDiffers(ctx context.Context, dir string, p pickPoint) string {
-	if p.base == "" {
-		return "(no merge base)"
-	}
-	changed, err := gitNames(ctx, dir, "diff", "--no-renames", "--name-only", "-z", p.base, p.head)
-	if err != nil {
-		return "(diff unreadable)"
-	}
-	if len(changed) == 0 {
-		return ""
-	}
-	// one diff of the two trees replaces two ls-tree calls per path: a path differs iff it is listed
-	differ, err := gitNames(ctx, dir, "diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", "HEAD", p.head)
-	if err != nil {
-		return "(diff unreadable)"
-	}
-	set := nameSet(differ)
-	for _, path := range changed {
-		if set[path] {
-			return path
-		}
-	}
-	return ""
 }
 
 // afterCollapsePick is a test seam between a lane's pick and its removal.

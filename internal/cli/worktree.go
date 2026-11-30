@@ -316,6 +316,13 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 	return 0
 }
 
+// worktreeLandFlags registers options shared by collapse and land.
+func worktreeLandFlags(fs *flag.FlagSet) (dryRun, noClean *bool, resolveAgent *string) {
+	return fs.Bool("dry-run", false, "preview the plan and change nothing"),
+		fs.Bool("no-clean", false, "keep worktrees on disk after landing"),
+		fs.String("resolve-agent", "", "resolve lane conflicts with a tools-capable agent")
+}
+
 // cmdWorktreeLand previews (--dry-run) or applies Preflight's two-phase land under one worktree lease.
 func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --resume [flags] <name>",
@@ -323,13 +330,11 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 			"Otherwise rebase, gate and land the lane or collector as commits,\n" +
 			"then queue the head test. Review each collector's combined patch once.\n" +
 			"A land that meets a held land lock is staged; the drainer lands it.\n", Hint: worktreeVerifyNote})
-	dryRun := fs.Bool("dry-run", false, "preview the plan and conflicts; do not land")
+	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	target := fs.String("target", "", "require this main branch (default: current branch)")
-	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful land")
 	verify := fs.String("verify", "", "set the lane gate; failure blocks landing")
 	noVerify := fs.Bool("no-verify", false, "skip the gate, review ledger and head-test queue")
 	fullVerify := fs.Bool("full-verify", false, "run the full Makefile gate instead of the scoped one")
-	resolveAgent := fs.String("resolve-agent", "", "resolve lane conflicts with a tools-capable agent")
 	resume := fs.Bool("resume", false, "resume <name>'s existing conflict resolver")
 	drain := fs.Bool("drain", false, "land ready queued lanes as a batch; omit <name>")
 	if code, done := helptext.Parse(fs, args); done {
@@ -454,11 +459,9 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree collapse", helptext.Page{Usage: "claude-code worktree collapse [flags] <collector> [<lane>...]",
 		About: "Cherry-pick each lane's own commits into <collector> (created from the working branch); builds and vets the batch once, per lane only when that fails. With --review or --land, reviews and optionally lands the collector once."})
-	dryRun := fs.Bool("dry-run", false, "print the pick plan and change nothing")
+	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	review := fs.Bool("review", false, "run one review loop on the collector after picking")
 	land := fs.Bool("land", false, "review and land the collector once (one head test)")
-	noClean := fs.Bool("no-clean", false, "keep source lanes and collector after --land")
-	resolveAgent := fs.String("resolve-agent", "", "agent to resolve conflicts during --land")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -476,7 +479,11 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 	var err error
 	if *review || *land {
 		lreq := worktree.LandRequest{Name: rest[0], NoClean: *noClean, ResolveAgent: *resolveAgent, Out: os.Stdout, Err: os.Stderr}
-		_, err = worktree.CollapseLand(ctx, repo, creq, lreq)
+		var results []worktree.DrainResult
+		results, err = worktree.CollapseLand(ctx, repo, creq, lreq)
+		for _, r := range results {
+			fmt.Println(r.Line())
+		}
 	} else {
 		err = worktree.Collapse(ctx, repo, creq)
 	}

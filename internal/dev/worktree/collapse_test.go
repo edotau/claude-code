@@ -230,3 +230,30 @@ func TestCollapseLandDryRunAndNamedGuard(t *testing.T) {
 		t.Fatalf("dry run err=%v out=%s", err, out.String())
 	}
 }
+
+func TestCollapsePickKeptLaneRecordsCollector(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.txt")
+	lane := laneDir(t, repo, "a")
+	o, err := CollapsePick(t.Context(), repo, CollapseRequest{
+		Collector: "col", Lanes: []string{"a"}, Keep: true, Out: req.Out,
+	})
+	if err != nil || len(o.Picked) != 1 {
+		t.Fatalf("pick = %+v, %v", o, err)
+	}
+	if !ledgerRecordsHead(repo.Main, "a", headOf(lane)) {
+		t.Fatal("kept lane's ledger must record the collapsed head for clean")
+	}
+}
+
+func TestCollapseContentUsesPrePickBase(t *testing.T) {
+	repo := testRepo(t)
+	base := headOf(repo.Main)
+	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
+	head := headOf(lane)
+	commitIn(t, repo.Main, "merge", "--ff-only", "worktree-one")
+	commitIn(t, repo.Main, "revert", "--no-edit", "HEAD")
+	p := pickPoint{head: head, base: base, n: 1, m: 1}
+	if why := notConverged(t.Context(), repo.Main, p); why != "content differs from the collector (a.txt)" {
+		t.Fatalf("convergence = %q, want reverted path even when lane is an ancestor", why)
+	}
+}

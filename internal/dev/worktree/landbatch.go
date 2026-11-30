@@ -256,6 +256,16 @@ type batchRun struct {
 	res                    []DrainResult
 }
 
+// newBatchRun initializes tracking for a temporary batch or an existing named collector.
+func newBatchRun(collector, dir string) *batchRun {
+	b := &batchRun{collector: collector, dir: dir, named: collector != "",
+		heads: map[string]string{}, tried: map[string]bool{}}
+	if dir != "" {
+		b.branch, _ = currentWorktreeBranch(dir)
+	}
+	return b
+}
+
 // CollapseLand picks optional lanes into a named collector, reviews it once, and optionally lands it.
 func CollapseLand(ctx context.Context, repo *Repo, creq CollapseRequest, lreq LandRequest) ([]DrainResult, error) {
 	if lreq.Out == nil {
@@ -271,9 +281,7 @@ func CollapseLand(ctx context.Context, repo *Repo, creq CollapseRequest, lreq La
 	if err != nil {
 		return nil, err
 	}
-	branch, _ := currentWorktreeBranch(dir)
-	b := &batchRun{collector: creq.Collector, dir: dir, branch: branch, named: true,
-		heads: map[string]string{}, tried: map[string]bool{}}
+	b := newBatchRun(creq.Collector, dir)
 	if len(creq.Lanes) > 0 {
 		holdLanes(repo, creq.Lanes, nil, &b.res, func(held []string) {
 			if len(held) > 0 {
@@ -315,9 +323,8 @@ func (b *batchRun) landNamed(ctx context.Context, repo *Repo, req LandRequest) {
 	breq.Name, breq.ReviewChecked, breq.AfterLand = b.collector, false, func(h string) { head = h }
 	out, err := batchLand(ctx, repo, breq)
 	if head != "" || (err == nil && !out.Blocked) {
-		if !req.NoClean {
-			b.closeLanes(ctx, repo, req, head, err)
-		}
+		b.closeLanes(ctx, repo, req, head, err)
+		b.resolveConflicted(ctx, repo, req)
 		if len(b.lanes) == 0 {
 			b.res = append(b.res, DrainResult{Lane: b.collector, Landed: true})
 		}
@@ -362,7 +369,7 @@ func (b *batchRun) review(ctx context.Context, repo *Repo, req LandRequest) {
 }
 
 func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []string) []DrainResult {
-	b := &batchRun{heads: map[string]string{}, tried: map[string]bool{}}
+	b := newBatchRun("", "")
 	b.add(ctx, repo, req, names)
 	if len(b.picked) == 0 {
 		b.leaveConflicted()
@@ -485,14 +492,18 @@ func (b *batchRun) closeLanes(ctx context.Context, repo *Repo, req LandRequest, 
 	b.deleteBranch(repo, req.Err)
 }
 
-// resolveConflicted lands each conflicted lane alone through the resolve agent; Land, not landLeased (leases held).
+// resolveConflicted lands each conflicted lane alone; only drain still holds its source leases.
 func (b *batchRun) resolveConflicted(ctx context.Context, repo *Repo, req LandRequest) {
 	rreq := req
 	rreq.ResolveAgent = cmp.Or(req.ResolveAgent, DefaultResolveAgent)
+	run := Land
+	if b.named {
+		run = landLeased
+	}
 	for _, n := range b.conflicted {
 		fmt.Fprintf(req.Out, "drain %s: conflicted with batch %s; landing it alone (--resolve-agent %s)\n",
 			n, b.collector, rreq.ResolveAgent)
-		b.res = append(b.res, landOne(ctx, repo, rreq, n, Land))
+		b.res = append(b.res, landOne(ctx, repo, rreq, n, run))
 	}
 }
 
@@ -646,9 +657,12 @@ func errText(err error, fallback string) string {
 
 // pickBatch cherry-picks lanes into the collector dir under its lease; a conflicting lane is dropped.
 func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (o PickOutcome, err error) {
+	if creq.DryRun {
+		return collapsePicks(ctx, repo, dir, lanes, creq)
+	}
 	err = withWorktreeLease(repo, creq.Collector, func() error {
 		if err := collapseReady(ctx, dir); err != nil {
-			return err
+			return fmt.Errorf("%w: collector %s: %v", ErrCollapseStopped, creq.Collector, err)
 		}
 		var perr error
 		o, perr = collapsePicks(ctx, repo, dir, lanes, creq)
@@ -673,7 +687,7 @@ func closeBatchLane(ctx context.Context, repo *Repo, req LandRequest, l collapse
 		return DrainResult{Lane: l.name, Left: "lane moved after the batch was built; left queued"}
 	}
 	ctx = context.WithoutCancel(ctx) // the batch is applied: a cancel must not leave its lanes queued
-	if path, err := laneContentIn(ctx, repo.Main, b.heads[l.name], cmp.Or(b.pickHead, head)); path != "" {
+	if path, err := laneContentIn(ctx, repo.Main, b.heads[l.name], cmp.Or(b.pickHead, head), ""); path != "" {
 		why := ""
 		if err != nil {
 			why = ": " + err.Error()
@@ -710,16 +724,19 @@ func errMsg(err error) string {
 	return err.Error()
 }
 
-// laneContentIn is "" when each path the lane changed has its tree entry at collectorHead, else the first that differs.
-func laneContentIn(ctx context.Context, main, laneHead, collectorHead string) (string, error) {
+// laneContentIn checks lane-changed paths against collectorHead; an empty base uses HEAD's merge-base.
+func laneContentIn(ctx context.Context, main, laneHead, collectorHead, base string) (string, error) {
 	if laneHead == "" || collectorHead == "" {
 		return "(no head)", errors.New("lane or batch head unknown")
 	}
-	mb, err := runGit(ctx, main, nil, "merge-base", "HEAD", laneHead)
-	if err != nil {
-		return "(merge-base)", err
+	if base == "" {
+		mb, err := runGit(ctx, main, nil, "merge-base", "HEAD", laneHead)
+		if err != nil {
+			return "(merge-base)", err
+		}
+		base = strings.TrimSpace(string(mb))
 	}
-	files, err := laneFiles(ctx, main, strings.TrimSpace(string(mb)), laneHead)
+	files, err := laneFiles(ctx, main, base, laneHead)
 	if err != nil {
 		return "(diff)", err
 	}
