@@ -462,7 +462,10 @@ func checkAnswer(res *wire.Result, schema, name string) *retry.Error {
 		if typed {
 			structureHandback(res)
 		}
-		if e = checkStructured(res, schema, name); e == nil && typed {
+		if e = checkStructured(res, schema, name); e != nil && typed && name == "pi" {
+			e = piProseReturn(res, schema, name, e)
+		}
+		if e == nil && typed {
 			adoptHandback(res)
 		}
 	}
@@ -472,6 +475,15 @@ func checkAnswer(res *wire.Result, schema, name string) *retry.Error {
 		res.Status = StatusOf(e)
 	}
 	return e
+}
+
+// piProseReturn rechecks a Pi run that ended on prose after failed handback calls, with a return built from it.
+func piProseReturn(res *wire.Result, schema, name string, failed *retry.Error) *retry.Error {
+	if !proseHandback(res) {
+		return failed
+	}
+	res.Status = wire.StatusOK
+	return checkStructured(res, schema, name)
 }
 
 // emptyAnswer: transport success with no answer is not a finished task.

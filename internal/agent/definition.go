@@ -353,6 +353,35 @@ func structureHandback(res *wire.Result) {
 	}
 }
 
+// proseHandback sets a DONE_WITH_CONCERNS return from a prose answer with no typed return; false when none applies.
+func proseHandback(res *wire.Result) bool {
+	if res.Handback != nil || len(res.Structured) > 0 || strings.TrimSpace(res.Answer) == "" {
+		return false
+	}
+	var prose []string
+	unfixed := []string{"no typed return: summary taken from the prose answer"}
+	for l := range strings.SplitSeq(strings.TrimSpace(res.Answer), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(l), "UNFIXED:")
+		if !ok {
+			prose = append(prose, l)
+			continue
+		}
+		for it := range strings.SplitSeq(rest, ";") {
+			if it = strings.TrimSpace(it); it != "" && !strings.EqualFold(it, "none") {
+				unfixed = append(unfixed, it)
+			}
+		}
+	}
+	h := wire.Handback{Status: "DONE_WITH_CONCERNS", Summary: strings.TrimSpace(strings.Join(prose, "\n")), Unfixed: unfixed, Changes: []wire.Change{},
+		SubtreeIndex: wire.SubtreeIndex{SubtreeIndex: []wire.SubtreeContract{}}}
+	if h.Summary == "" {
+		return false
+	}
+	b, err := json.Marshal(h)
+	res.Structured = b
+	return err == nil
+}
+
 // repairOptions is the one-shot rerun of a rejected typed return: the answer is data, tools only for Pi's handback.
 func repairOptions(req RunOptions, engine string, err error, answer string) RunOptions {
 	req.Prompt, req.Tools = assets.AgentSchemaRepair(err.Error(), answer), engine == "pi"

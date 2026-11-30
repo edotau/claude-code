@@ -1072,6 +1072,25 @@ func TestAdoptHandbackKeepsReportProse(t *testing.T) {
 	}
 }
 
+// A Pi run that ends on prose gets a DONE_WITH_CONCERNS return built from it, keeping its UNFIXED items.
+func TestProseHandbackPi(t *testing.T) {
+	for _, tc := range []struct{ name, answer, want string }{
+		{"prose with items", "Did it.\nUNFIXED: a; b", "a"},
+		{"prose only", "Did it.", "no typed return"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := wire.Result{Answer: tc.answer}
+			if e := checkAnswer(&res, wire.HandbackSchema(false), "pi"); e != nil || res.Handback == nil ||
+				res.Handback.Status != "DONE_WITH_CONCERNS" || !strings.Contains(strings.Join(res.Handback.Unfixed, ";"), tc.want) {
+				t.Fatalf("err=%v handback=%+v", e, res.Handback)
+			}
+		})
+	}
+	if e := checkAnswer(&wire.Result{Answer: "prose"}, wire.HandbackSchema(false), "claude"); e == nil {
+		t.Fatal("non-Pi prose must still fail the schema")
+	}
+}
+
 // A handback field holding backticks must not move the opening fence; UNFIXED: lines are dropped.
 func TestReportProseKeepsBackticksInsideBlock(t *testing.T) {
 	in := "done\nUNFIXED: none\n```json\n{\"summary\":\"use ``` here\"}\n```"
