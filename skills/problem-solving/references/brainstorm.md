@@ -1,7 +1,8 @@
 # Brainstorm: lens review of an idea
 
-Use it for an idea with no plan yet ("brainstorm", "half-baked idea", "stress-test this idea"). Go runs six lenses as
-parallel asks and files the findings in the review ledger; the model only writes findings.
+Use it for an idea with no plan yet ("brainstorm", "half-baked idea", "stress-test this idea"). Go runs the default
+concept lenses (`--lens all`) as parallel asks and files the findings in the review ledger; the model only writes
+findings.
 
 ## Ask the owner first
 
@@ -15,8 +16,8 @@ parallel asks and files the findings in the review ledger; the model only writes
 ## The concept file
 
 Write the answers to a file under `~/.claude/plans/<repo>/` with these six headings (any level, any case):
-Problem, Consumer, Constraints, Out of scope, Today, Success. Go refuses a file missing one before any model call
-(exit 2, naming them).
+Problem, Consumer, Constraints, Out of scope, Today, Success. For default concept lenses, Go refuses a file missing
+one before any model call (exit 2, naming them).
 
 ## Run
 
@@ -24,8 +25,9 @@ Problem, Consumer, Constraints, Out of scope, Today, Success. Go refuses a file 
 claude-code gemini review --concept <file> --lens all --round new --format plan
 ```
 
-`--lens` takes `contrarian`, `cost`, `ergonomics`, `migration`, `maintenance`, `inventive`, a comma list or `all`
-(those six). `drift` runs only by name, on any Markdown file, without the heading check.
+`--lens` takes ids from `internal/assets/brief/lenses.json` a comma list
+or `all` (the default concept lenses). Lenses marked `any_file` run only by name, on any Markdown file, without
+the heading check.
 A lens that fails twice is recorded `not run`; the round is not clean. Finding ids read `gemini/contrarian-1-2`.
 The read-only review tool gate refuses a lens a write.
 

@@ -10,10 +10,10 @@ allowed-tools: Bash(claude-code * review --concept *), Bash(claude-code review r
 ```text
 /brainstorm <concept-file> [--agent <a>] [--lens <ids|all>] [--round new|<id>] [--format text|json|plan]
 
-  <concept-file>   needs the headings Problem, Consumer, Constraints, Out of scope, Today, Success (drift: any .md)
+  <concept-file>   needs the headings Problem, Consumer, Constraints, Out of scope, Today, Success (any-file lenses: any .md)
   --agent <a>      who reviews: pi (default, code mode), gemini, codex, copilot, opencode or claude
-  --lens <ids>     comma list of contrarian,cost,ergonomics,migration,maintenance,inventive (default all), or drift
-                   (by name only; not in all)
+  --lens <ids>     comma list of ids from internal/assets/brief/lenses.json (default all;
+                   any-file lenses run by name, not in all)
   --round <id>     new (default) starts a ledger; an id runs another round against it
   --format plan    print the plan template's Context, Approaches and Decisions skeleton
 ```
