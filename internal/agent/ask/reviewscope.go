@@ -261,39 +261,54 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 }
 
 // dirtyContents snapshots every dirty file of root's checkout, so a fix pass's own edits can be told from earlier ones.
-func dirtyContents(ctx context.Context, root string) map[string]string {
+func dirtyContents(ctx context.Context, root string) (map[string]string, error) {
 	lines, err := worktree.Candidates(ctx, root)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("snapshot dirty files: %w", err)
 	}
 	files := make([]string, 0, len(lines))
 	for _, l := range lines {
 		_, p, _ := strings.Cut(l, " ")
 		files = append(files, p)
 	}
-	return contentSnapshot(root, files)
+	return contentSnapshot(root, files), nil
 }
 
-// commitFixes commits the files a fix pass changed in a linked lane, so the land commit never sweeps them in.
-func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]string) {
+// commitFixes commits the files a fix pass newly dirtied in a linked lane, so the land commit never sweeps them in.
+// A file already dirty before the pass stays uncommitted (it holds the owner's edits too). beforeErr is the baseline's
+// snapshot error: without a baseline nothing is committed.
+func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]string, beforeErr error) error {
 	top, main := paths.CheckoutOf(d.root)
 	if d.conceptDir != "" || top == "" || top == main { // a concept file or the primary checkout stays uncommitted
-		return
+		return nil
 	}
-	var files []string
-	for f, now := range dirtyContents(ctx, d.root) {
-		if old, ok := before[f]; !ok || old != now {
+	if beforeErr != nil {
+		return fmt.Errorf("fixes left uncommitted, no baseline: %w", beforeErr)
+	}
+	after, err := dirtyContents(ctx, d.root)
+	if err != nil {
+		return fmt.Errorf("fixes left uncommitted: %w", err)
+	}
+	var files, kept []string
+	for f := range after {
+		if _, was := before[f]; was {
+			kept = append(kept, f)
+		} else {
 			files = append(files, f)
 		}
 	}
+	if len(kept) > 0 {
+		slices.Sort(kept)
+		loopLogf("left uncommitted, dirty before the pass: %s", strings.Join(kept, ", "))
+	}
 	if len(files) == 0 {
-		return
+		return nil
 	}
 	slices.Sort(files)
 	msg := fmt.Sprintf("fix(review): round %d fixes (%s)", len(d.st.Rounds), d.st.ID)
 	if err := worktree.Commit(ctx, worktree.CommitRequest{Dir: d.root, Message: msg, Paths: files, Out: io.Discard}); err != nil {
-		loopLogf("commit fixes: %v", err)
-		return
+		return fmt.Errorf("commit fixes (%s): %w", strings.Join(files, ", "), err)
 	}
 	loopLogf("committed %d fixed file(s)", len(files))
+	return nil
 }

@@ -130,12 +130,17 @@ func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
 	for _, dir := range []string{lane, repo} {
 		hosttest.WriteRel(t, dir, "b.txt", "owner edit\n") // dirty before the fix pass
-		before := dirtyContents(ctx, dir)
+		before, berr := dirtyContents(ctx, dir)
+		if berr != nil {
+			t.Fatal(berr)
+		}
 		hosttest.WriteRel(t, dir, "a.txt", "fixed\n")
 		hosttest.WriteRel(t, dir, "c.txt", "new\n")
 		head := hosttest.In(t, dir, "rev-parse", "HEAD")
 		d := &reviewLoop{root: dir, st: reviewFile{ID: "r1", Rounds: []reviewRound{{N: 1}}}}
-		d.commitFixes(ctx, before)
+		if err := d.commitFixes(ctx, before, nil); err != nil {
+			t.Fatal(err)
+		}
 		status := hosttest.In(t, dir, "status", "--porcelain")
 		if dir == repo { // negative control: the primary checkout is never committed
 			if hosttest.In(t, dir, "rev-parse", "HEAD") != head {
