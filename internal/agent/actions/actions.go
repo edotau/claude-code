@@ -37,7 +37,7 @@ var scopeEntry = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompil
 // Table is every typed action, in tool-list order.
 var Table = sync.OnceValue(func() []Spec {
 	return []Spec{
-		{Name: "gate", Description: "Run the scoped quality gate (worktree gate --run).",
+		{Name: "gate", Description: "Run the static lint gate on scope dirs (agents lint); runs no tests.",
 			Schema: schemaOf[gateArgs](), Argv: gateArgv},
 		{Name: "diff", Description: "List changed files as JSON, scoped by paths; check adds the Go and docs gates.",
 			Schema: schemaOf[diffArgs](), Argv: diffArgv},
@@ -94,11 +94,7 @@ func gateArgv(raw json.RawMessage) ([]string, error) {
 			return nil, fmt.Errorf("gate: scope entry %q is not a clean relative directory", s)
 		}
 	}
-	argv := []string{"worktree", "gate", "--run"}
-	if len(a.Scope) > 0 {
-		argv = append(argv, "--scope", strings.Join(a.Scope, ","))
-	}
-	return argv, nil
+	return append([]string{"agents", "lint", "--format", "json"}, a.Scope...), nil
 }
 
 func diffArgv(raw json.RawMessage) ([]string, error) {

@@ -30,15 +30,22 @@ const localAgent = "local"
 // actionArgv is the action's verb argv, built from typed fields; gate and diff come from the actions table.
 func actionArgv(action string, own []string, agentName, model, workdir string) []string {
 	switch action {
-	case "gate", "diff":
+	case "diff":
 		argv, _, _ := acts.Argv(action, ownArgs(action, own, workdir))
 		return argv
-	case "scope":
+	case "gate", "scope": // the table's gate is agents lint; these two keep the worktree gate, scope validated by it
 		argv, _, err := acts.Argv("gate", ownArgs("gate", own, workdir))
 		if err != nil {
 			return nil
 		}
-		return append([]string{"worktree", "gate", "--format", "json"}, argv[3:]...)
+		out := []string{"worktree", "gate", "--format", "json"}
+		if action == "gate" {
+			out = append(out, "--run")
+		}
+		if scope := argv[4:]; len(scope) > 0 { // after agents lint --format json
+			out = append(out, "--scope", strings.Join(scope, ","))
+		}
+		return out
 	case "gateway":
 		argv := []string{"gateway", "--format", "json", "--fallback", "none"}
 		if agentName != "" {
