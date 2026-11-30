@@ -2,15 +2,20 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/scm"
+	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 var page = helptext.Page{
@@ -19,7 +24,7 @@ var page = helptext.Page{
 		"Bitbucket Data Center via REST (BITBUCKET_URL in vault env, default https://<remote host>; BITBUCKET_TOKEN in vault).",
 	Commands: [][2]string{
 		{"pr", "list (--state, --author, --limit) | view|diff <id> | create --title"},
-		{"checks", "CI results of a PR <id>, or of --sha"},
+		{"checks", "CI for <id>|--sha; --passed shows the audited push head"},
 		{"comment", "comment on a PR <id> (--body-file, --reply-to)"},
 	},
 }
@@ -65,7 +70,7 @@ var scmPRVerbs = map[string]bool{"list": true, "view": true, "diff": true, "crea
 type opts struct {
 	format, state, author, title, bodyFile, base, sha, replyTo *string
 	limit                                                      *int
-	draft                                                      *bool
+	draft, passed                                              *bool
 }
 
 // scmVerb is one worktree PR operation's -h page and the flags it reads; dispatch parses the full set.
@@ -79,7 +84,7 @@ var scmVerbs = map[string]scmVerb{
 	"view":    {"pr view", " <id>", "Show one pull request.", []string{"format"}},
 	"diff":    {"pr diff", " <id>", "Print a pull request's diff.", nil},
 	"create":  {"pr create", " --title <title>", "Open a pull request on the origin remote.", []string{"format", "title", "body-file", "base", "draft"}},
-	"checks":  {"checks", " (<id> | --sha <sha>)", "Show CI check results for a PR or a commit.", []string{"format", "sha"}},
+	"checks":  {"checks", " (<id> | --sha <sha> | --passed)", "Show CI results, or the newest locally audited head and its push command.", []string{"format", "sha", "passed"}},
 	"comment": {"comment", " <id> --body-file <file>", "Post the file's text as a comment on a PR, or a reply (--reply-to).", []string{"body-file", "reply-to"}},
 }
 
@@ -109,6 +114,7 @@ func newFlags(name string) (*flag.FlagSet, *opts) {
 	o.base = fs.String("base", "", "create: target branch (default: repo default)")
 	o.draft = fs.Bool("draft", false, "create: open as a draft")
 	o.sha = fs.String("sha", "", "checks: commit instead of a PR")
+	o.passed = fs.Bool("passed", false, "checks: show the newest passed audit head, waiting commits and CI")
 	o.replyTo = fs.String("reply-to", "", "comment: parent comment id")
 	verbUsage(fs, name)
 	return fs, o
@@ -129,6 +135,12 @@ func dispatch(name string, args []string) int {
 		return helptext.FailUsage("worktree %s: %s", name, msg)
 	}
 	label := "worktree " + scmVerbs[name].path
+	if name == "checks" && *o.passed {
+		if err := runPassedChecks(ctx, *o.format == helptext.JSON); err != nil {
+			return helptext.Fail("%s: %v", label, err)
+		}
+		return 0
+	}
 	h, err := scm.Open(ctx)
 	if err != nil {
 		return helptext.Fail("%s: %v", label, err)
@@ -153,9 +165,19 @@ func checkArgs(name string, pos []string, o *opts) string {
 			return "--title is required"
 		}
 	case "checks":
-		return checkChecksArgs(pos, *o.sha)
+		return o.checkChecksArgs(pos)
 	default:
 		return "unknown command"
+	}
+	return ""
+}
+
+func (o *opts) checkChecksArgs(pos []string) string {
+	if o.passed == nil || !*o.passed {
+		return checkChecksArgs(pos, *o.sha)
+	}
+	if len(pos) != 0 || *o.sha != "" {
+		return "--passed cannot be combined with a PR id or --sha"
 	}
 	return ""
 }
@@ -236,6 +258,164 @@ func runChecks(ctx context.Context, h scm.Host, json bool, pos []string, sha str
 	})
 }
 
+// passedChecks keeps the local audit and CI as independent, advisory sources.
+type passedChecks struct {
+	Repo    string      `json:"repo,omitempty"`
+	SHA     string      `json:"sha,omitempty"`
+	Log     string      `json:"log,omitempty"`
+	Branch  string      `json:"branch,omitempty"`
+	Push    string      `json:"push,omitempty"`
+	Waiting []string    `json:"waiting"`
+	Notes   []string    `json:"notes"`
+	Run     string      `json:"run,omitempty"`
+	CISHA   string      `json:"ci_sha,omitempty"`
+	CI      []scm.Check `json:"ci"`
+	CINote  string      `json:"ci_note,omitempty"`
+}
+
+func runPassedChecks(ctx context.Context, asJSON bool) error {
+	r := passedChecks{Waiting: []string{}, Notes: []string{}, CI: []scm.Check{}}
+	r.readPassedAudit()
+	if r.SHA == "" {
+		r.Notes = append(r.Notes, "no passed audit head recorded for this repo")
+		r.Run = "claude-code " + worktree.AuditArg
+	} else {
+		r.readPassedGit(ctx)
+	}
+	r.readPassedCI(ctx)
+	return emit(asJSON, r, nil, r.print)
+}
+
+// Read the worker's atomic snapshot only: no database, spool import or queue mutation.
+func (r *passedChecks) readPassedAudit() {
+	repo, err := worktree.ResolveRepo(".")
+	if err != nil {
+		r.Notes = append(r.Notes, "local audit unavailable: "+err.Error())
+		return
+	}
+	r.Repo = repo.Main
+	data, err := os.ReadFile(filepath.Join(worktree.AuditDir(), "verdicts.json"))
+	if os.IsNotExist(err) {
+		return
+	}
+	var rows []worktree.AuditRow
+	if err == nil {
+		err = json.Unmarshal(data, &rows)
+	}
+	if err != nil {
+		r.Notes = append(r.Notes, "local audit unavailable: "+err.Error())
+		return
+	}
+	r.SHA = worktree.PassedHead(rows, repo.Main)
+	r.Log = passedAuditLog(rows, repo.Main, r.SHA)
+}
+
+func passedAuditLog(rows []worktree.AuditRow, repo, head string) string {
+	var log string
+	var ended int64
+	for _, row := range rows {
+		if row.Repo == repo && row.RunHead == head && row.Kind == "" &&
+			row.State == worktree.AuditDone && row.Code == 0 && row.Ended >= ended {
+			log, ended = row.Log, row.Ended
+		}
+	}
+	return log
+}
+
+func (r *passedChecks) readPassedGit(ctx context.Context) {
+	waiting, err := proc.RunGit(ctx, "", "rev-list", r.SHA+"..HEAD")
+	if err != nil {
+		r.Notes = append(r.Notes, "waiting commits unavailable: "+err.Error())
+	} else {
+		r.Waiting = strings.Fields(waiting)
+	}
+	branch, err := proc.RunGit(ctx, "", "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		r.Notes = append(r.Notes, "push command unavailable: HEAD has no branch: "+err.Error())
+		return
+	}
+	r.Branch = branch
+	r.Push = textutil.ShellJoin([]string{"git", "push", "origin", r.SHA + ":" + branch})
+	r.checkPassedOrigin(ctx)
+}
+
+// Compare the local origin tracking ref without fetching or updating any refs.
+func (r *passedChecks) checkPassedOrigin(ctx context.Context) {
+	ref := "refs/remotes/origin/" + r.Branch
+	origin, err := proc.RunGit(ctx, "", "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		r.Notes = append(r.Notes, "origin head unavailable locally: "+ref+" (no fetch performed)")
+		return
+	}
+	if origin == r.SHA {
+		return
+	}
+	base, err := proc.RunGit(ctx, "", "merge-base", r.SHA, origin)
+	if err != nil {
+		r.Notes = append(r.Notes, "origin comparison unavailable: "+err.Error())
+		return
+	}
+	switch base {
+	case r.SHA:
+		r.Notes = append(r.Notes, "passed head is older than origin/"+r.Branch+" (local tracking head "+origin+")")
+	case origin:
+		return
+	default:
+		r.Notes = append(r.Notes, "passed head and origin/"+r.Branch+" have diverged (local tracking head "+origin+")")
+	}
+	r.Run = "claude-code " + worktree.AuditArg
+}
+
+func (r *passedChecks) readPassedCI(ctx context.Context) {
+	r.CISHA = r.SHA
+	if r.CISHA == "" {
+		sha, err := proc.RunGit(ctx, "", "rev-parse", "HEAD")
+		if err != nil {
+			r.CINote = "CI unavailable: " + err.Error()
+			return
+		}
+		r.CISHA = sha
+	}
+	h, err := scm.Open(ctx)
+	if err == nil {
+		r.CI, err = h.Checks(ctx, "", r.CISHA)
+	}
+	if err != nil {
+		r.CINote = "CI unavailable: " + err.Error()
+	} else if len(r.CI) == 0 {
+		r.CINote = "no CI results recorded"
+	}
+}
+
+func (r passedChecks) print() {
+	if r.SHA != "" {
+		fmt.Printf("passed head: %s\naudit log: %s\n", r.SHA, r.Log)
+	}
+	if r.Push != "" {
+		fmt.Println(r.Push)
+	}
+	for _, note := range r.Notes {
+		fmt.Println(note)
+	}
+	if len(r.Waiting) != 0 {
+		fmt.Println("waiting for the next run:")
+		for _, sha := range r.Waiting {
+			fmt.Println("  " + sha)
+		}
+	}
+	if r.Run != "" {
+		fmt.Println("start queued run: " + r.Run)
+		fmt.Println("worktree land enqueues new runs; the worker command drains pending runs only")
+	}
+	fmt.Printf("CI (%s):\n", r.CISHA)
+	if r.CINote != "" {
+		fmt.Println(r.CINote)
+	}
+	for _, c := range r.CI {
+		fmt.Printf("%s\t%s\t%s\n", c.State, c.Name, c.URL)
+	}
+}
+
 func runComment(ctx context.Context, h scm.Host, id string, o *opts) error {
 	body, err := readBody(*o.bodyFile)
 	if err != nil {
@@ -271,7 +451,7 @@ func scmSpec() *helptext.Node {
 			"diff":   {},
 			"create": leaf(helptext.Plain("title"), helptext.Plain("body-file"), helptext.Plain("base"), helptext.BoolFlag("draft")),
 		}},
-		"checks":  leaf(helptext.Plain("sha")),
+		"checks":  leaf(helptext.Plain("sha"), helptext.BoolFlag("passed")),
 		"comment": {Flags: []helptext.Flag{helptext.Plain("body-file"), helptext.Plain("reply-to")}},
 	}}
 }
