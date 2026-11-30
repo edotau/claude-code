@@ -317,9 +317,10 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 	if scoped && len(dirs) == 0 {
 		return docsGateOrNone(docs)
 	}
-	dirs = validGoScope(dir, dirs)
+	dirs, dropped := validGoScope(dir, dirs)
 	if scoped && len(dirs) == 0 {
-		return docsGateOrNone(docs)
+		gate, source = docsGateOrNone(docs)
+		return notVerified(gate, dropped), source
 	}
 	gate, source = toolchainGate(dir, dirs)
 	if source == "" { // code targets the toolchain cannot scope: docs checks alone would pass them unverified
@@ -332,7 +333,15 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 	if len(docs) > 0 {
 		gate += " && " + docsScopeGate(docs)
 	}
-	return gate, source
+	return notVerified(gate, dropped), source
+}
+
+// notVerified prefixes gate with a stderr notice naming code targets no gate covers; "" gate stays "".
+func notVerified(gate string, dropped []string) string {
+	if len(dropped) == 0 || gate == "" {
+		return gate
+	}
+	return "echo " + textutil.ShellQuote("verify: not verified (no gate for): "+strings.Join(dropped, ", ")) + " >&2; " + gate
 }
 
 // scopeTargets normalizes scope, splits docs; a deleted .go file stays a target, other deleted files map to their dir.
@@ -368,19 +377,20 @@ func nearestExisting(dir, d string) string {
 	return d
 }
 
-// validGoScope maps targets to Go packages (goPackage); a dir with no .go file climbs to an ancestor with one.
-func validGoScope(dir string, dirs []string) []string {
+// validGoScope maps targets to Go packages (goPackage), climbing a no-.go dir; dropped are targets with none.
+func validGoScope(dir string, dirs []string) (out, dropped []string) {
 	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
-		return dirs
+		return dirs, nil
 	}
-	var out []string
-	for _, d := range dirs {
-		d, ok := goWithFiles(dir, goPackage(dir, d))
-		if ok && !slices.Contains(out, d) {
+	for _, t := range dirs {
+		d, ok := goWithFiles(dir, goPackage(dir, t))
+		if !ok {
+			dropped = append(dropped, t)
+		} else if !slices.Contains(out, d) {
 			out = append(out, d)
 		}
 	}
-	return out
+	return out, dropped
 }
 
 // goWithFiles widens a .go target to its dir when ./dir would fail, and climbs a no-.go dir to one with Go files.
@@ -987,7 +997,7 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 	switch {
 	case paths.FileExists(filepath.Join(dir, "go.mod")):
 		scoped := len(dirs) > 0
-		if dirs = validGoScope(dir, dirs); scoped && len(dirs) == 0 {
+		if dirs, _ = validGoScope(dir, dirs); scoped && len(dirs) == 0 {
 			return "", ""
 		}
 		p := "./..."
