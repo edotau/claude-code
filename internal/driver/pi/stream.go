@@ -283,15 +283,23 @@ func (t *piTurn) toolEnd(ev piEvent) error {
 		Status: status, Text: ev.resultLine(), DurationMs: ev.durationMs()})
 }
 
-// noteBad counts an invalid handback that ran; the call after the retries is recorded as the guard said.
+// noteBad counts an invalid handback result, an error one too; the call after the retries is recorded.
 func (t *piTurn) noteBad(ev piEvent) {
 	b, ok := t.bad[ev.ToolCallID]
-	if !ok || ev.IsError {
+	if !ok {
 		return
 	}
 	delete(t.bad, ev.ToolCallID)
+	problem := b.problem
+	if ev.IsError { // Pi's own validation error counts as an attempt; the guard's running-tools throw is not a shape problem
+		line := ev.resultLine()
+		if strings.HasPrefix(line, "handback: other tool calls are still running") {
+			return
+		}
+		problem = cmp.Or(line, problem)
+	}
 	if t.invalid++; t.invalid > wire.HandbackRetries {
-		h := wire.ExhaustedHandback(b.raw, []string{b.problem})
+		h := wire.ExhaustedHandback(b.raw, []string{problem})
 		t.res.Handback, t.invalid = &h, 0 // the guard starts its count over too
 	}
 }

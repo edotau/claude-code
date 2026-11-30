@@ -460,23 +460,25 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 }
 
 func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
-	start := func(id, a string) string {
+	start := func(id, a, res, isErr string) string {
 		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"handback","args":` + a + `}` + "\n" +
-			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"x","isError":false}` + "\n"
+			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"` + res + `","isError":` + isErr + `}` + "\n"
 	}
-	bad := start("h1", `{"status":"MAYBE","summary":"s","unfixed":["x"]}`)
-	two := bad + strings.ReplaceAll(bad, "h1", "h2")
-	if res, _, _, _ := parseFixture(t, two+msgEnd("stop", "")+settled); res.Handback != nil {
-		t.Errorf("two invalid calls are still retries: %+v", res.Handback)
+	recorded := func(data string) *wire.Handback {
+		res, _, _, _ := parseFixture(t, data+msgEnd("stop", "")+settled)
+		return res.Handback
 	}
-	good := start("g", `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`)
-	if res, _, _, _ := parseFixture(t, two+good+two+msgEnd("stop", "")+settled); res.Handback != nil {
-		t.Errorf("a valid call resets the count, and an invalid one after it voids it: %+v", res.Handback)
+	args := `{"status":"MAYBE","summary":"s","unfixed":["x"]}`
+	bad, fail := start("b", args, "x", "false"), start("f", args, "Validation failed for tool handback", "true")
+	good := start("g", `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`, "x", "false")
+	if recorded(bad+bad) != nil || recorded(bad+bad+good+bad+bad) != nil {
+		t.Error("two invalid calls are retries, a valid call resets the count and an invalid one after it voids the verdict")
 	}
-	third := two + strings.ReplaceAll(bad, "h1", "h3")
-	res, _, _, _ := parseFixture(t, third+msgEnd("stop", "")+settled)
-	if h := res.Handback; h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
-		t.Errorf("the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", h)
+	for name, data := range map[string]string{"results": bad + bad + bad, "pi errors": fail + fail + fail, "mixed": bad + fail + bad} {
+		h := recorded(data)
+		if h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
+			t.Errorf("%s: the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", name, h)
+		}
 	}
 }
 
