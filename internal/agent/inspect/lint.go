@@ -10,10 +10,12 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,7 +70,7 @@ type PackageLintOptions struct {
 // pkgPattern is `.`, `./...` or ./path[/...]; anything else is refused before the lint runs.
 var pkgPattern = regexp.MustCompile(`^\.(?:/\.\.\.|/[A-Za-z0-9_][A-Za-z0-9_./-]*)?$`)
 
-// LintPackages runs goanalyze on o.Pkgs, or golangci-lint new since Base in a repo with its config; exit 0, 1, 2.
+// LintPackages runs golangci-lint (own config) or goanalyze (harness repo) on o.Pkgs, new since Base; exit 0, 1, 2.
 func LintPackages(o PackageLintOptions) int {
 	if err := helptext.CheckFormat(cmp.Or(o.Format, helptext.Text)); err != nil {
 		fmt.Fprintf(o.Err, "review lint: %v\n", err)
@@ -90,18 +92,83 @@ func LintPackages(o PackageLintOptions) int {
 		fmt.Fprintf(o.Err, "review lint: go list: %s\n", strings.TrimSpace(out+errText(out, err)))
 		return CheckExitUsage
 	}
-	st := stepFor(gateGoanalyze)
-	if _, err := gateLookPath("golangci-lint"); err == nil && hasGolangciConfig(o.Dir) {
-		st = stepFor(gateGolangci)
-		st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+cmp.Or(o.Base, "main"))
+	st, in, changed, err := lintStep(ctx, o)
+	if err != nil {
+		fmt.Fprintf(o.Err, "review lint: %v\n", err)
+		return CheckExitUsage
 	}
-	in := gateInput{root: o.Dir, pkgs: o.Pkgs, strict: true}
 	res, took := runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
+	if changed != nil {
+		res.Findings = slices.DeleteFunc(res.Findings, func(f Finding) bool { return !onChangedLine(changed, f) })
+	}
 	g := checkGroup{tc: toolchain{kind: kindGo}, root: o.Dir}
 	found := g.findings(res.Findings, o.Dir)
 	return printCheck(LintOptions{Out: o.Out, Err: o.Err, JSON: o.Format == helptext.JSON}, CheckReport{
 		Checks: g.rows(st.gate, g.units(st, in, o.Dir), res, found, took), Findings: found,
 	})
+}
+
+// lintStep picks the tool: the repo's own golangci config, else goanalyze in the harness repo (new lines only).
+func lintStep(ctx context.Context, o PackageLintOptions) (st step, in gateInput, changed map[string][][2]int, err error) {
+	base := cmp.Or(o.Base, "main")
+	st, in = stepFor(gateGoanalyze), gateInput{root: o.Dir, pkgs: o.Pkgs, strict: true}
+	switch {
+	case hasGolangciConfig(o.Dir): // a missing golangci-lint is a skip row, never a fall back to goanalyze
+		st = stepFor(gateGolangci)
+		st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+base)
+		in.strict = false
+	case isHarnessRepo(o.Dir):
+		if changed, err = changedLines(ctx, o.Dir, base); err != nil {
+			err = fmt.Errorf("new issues since %s: %w", base, err)
+		}
+	}
+	return st, in, changed, err
+}
+
+// changedLines maps each Go file changed since base to its added line ranges; untracked files count whole.
+func changedLines(ctx context.Context, dir, base string) (map[string][][2]int, error) {
+	out, err := proc.RunGitRaw(ctx, dir, "diff", "--relative", "-U0", "--no-color", base, "--", "*.go")
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string][][2]int{}
+	file := ""
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		if rest, ok := strings.CutPrefix(line, "+++ "); ok {
+			file = ""
+			if name, ok := strings.CutPrefix(rest, "b/"); ok {
+				file = name
+				changed[file] = nil
+			}
+		} else if m := hunkHeader.FindStringSubmatch(line); m != nil && file != "" {
+			start, _ := strconv.Atoi(m[1])
+			n := 1
+			if m[2] != "" {
+				n, _ = strconv.Atoi(m[2])
+			}
+			if n > 0 {
+				changed[file] = append(changed[file], [2]int{start, start + n - 1})
+			}
+		}
+	}
+	untracked, err := proc.GitNUL(ctx, dir, "ls-files", "-z", "--others", "--exclude-standard", "--", "*.go")
+	for _, f := range untracked {
+		changed[f] = [][2]int{{1, math.MaxInt}}
+	}
+	return changed, err
+}
+
+// hunkHeader reads the new-file side of a unified diff hunk header: start and optional count.
+var hunkHeader = regexp.MustCompile(`^@@ -\S+ \+(\d+)(?:,(\d+))? @@`)
+
+// onChangedLine keeps a finding on an added line; a goimports row names the file, so any change to it counts.
+func onChangedLine(changed map[string][][2]int, f Finding) bool {
+	ranges, ok := changed[f.Path]
+	if !ok {
+		return false
+	}
+	return f.Tool == "goimports" || slices.ContainsFunc(ranges, func(r [2]int) bool { return f.Line >= r[0] && f.Line <= r[1] })
 }
 
 // CheckRow is one (file, package or project; check) result.

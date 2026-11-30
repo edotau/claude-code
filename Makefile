@@ -295,7 +295,6 @@ FMT_KINDS  := $(filter go yaml docs settings,$(LINT_KINDS))
 format:  ## Auto-fix go, yaml, md, settings, memory; checks nothing
 	@$(CHECK_WHAT)
 	$(GO) fmt $(PKGS) >/dev/null
-	$(GO) run ./cmd/goanalyze -fix $(PKGS)
 	@$(if $(FMT_KINDS),$(MAKE) --no-print-directory -k $(addprefix lint-,$(FMT_KINDS)) CHECK= || :)
 	@echo -e "$(C_OK)format applied; make lint shows what is left"
 
@@ -310,7 +309,7 @@ lint-%: compile mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 repo
 	@case "$*" in \
 	go) if [ "$(CHECK)" = 1 ]; then g=gofmt,vet,goanalyze; \
 			$(BIN) agents diff --check --all --gates $$g; \
-		else $(GO) run ./cmd/goanalyze -fix $(PKGS); fi ;; \
+		else $(GOANALYZE_BIN) -fix $(PKGS); fi ;; \
 	quality) $(BIN) review simplify --fail ;; \
 	shell) $(BIN) agents diff --check --all --gates shell ;; \
 	yaml) if [ "$(CHECK)" = 1 ]; then $(BIN) agents diff --check --all --gates yaml; \

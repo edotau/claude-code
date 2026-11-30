@@ -152,10 +152,10 @@ func TestMissingToolFailsOnlyWithGates(t *testing.T) {
 	writeRepoFile(t, dir, ".golangci.yml", "version: \"2\"\n")
 	gateLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	code, out, _ := runDiff(t, DiffOptions{Dir: dir, Check: true, Gates: []string{"golangci-lint"}})
-	if want := "golangci-lint: golangci-lint not installed (make install DEV_TOOLS=1)"; code != DiffExitGate || !strings.Contains(out, want) {
+	if want := "golangci-lint: golangci-lint not installed (go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest)"; code != DiffExitGate || !strings.Contains(out, want) {
 		t.Errorf("--gates: exit %d, out %q; want exit 1 and the row %q", code, out, want)
 	}
-	if code, out, _ := runDiff(t, DiffOptions{Dir: dir, Check: true}); code != 0 || !strings.Contains(out, "skip golangci-lint (golangci-lint not installed (make install DEV_TOOLS=1))") {
+	if code, out, _ := runDiff(t, DiffOptions{Dir: dir, Check: true}); code != 0 || !strings.Contains(out, "skip golangci-lint (golangci-lint not installed (go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest))") {
 		t.Errorf("default: exit %d, out %q; want the skip as before", code, out)
 	}
 }

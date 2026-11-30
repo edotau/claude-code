@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/unitchecker"
 )
@@ -50,15 +51,20 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	fix, patterns := splitFix(args)
 	if len(patterns) == 0 || slices.ContainsFunc(patterns, func(a string) bool { return strings.HasPrefix(a, "-") }) {
-		fmt.Fprintln(stderr, "usage: goanalyze [-fix] <package pattern>...")
+		fmt.Fprintln(stderr, "usage: goanalyze [-fix] <package pattern>... | <file.go>... (files: formatting only)")
+		return ExitError
+	}
+	_ = proc.Setenv("GOPROXY", "off") // goimports resolves imports offline, like go vet below
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(stderr, "goanalyze:", err)
 		return ExitError
 	}
 	var found []Finding
-	var err error
 	if fix {
-		err = fixFiles(patterns)
+		err = fixFiles(patterns, cwd, stderr)
 	} else {
-		found, err = run(patterns)
+		found, err = run(patterns, cwd, stderr)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "goanalyze:", err)
@@ -105,16 +111,18 @@ func vetTool(stderr io.Writer) int {
 	return 0
 }
 
-func run(patterns []string) ([]Finding, error) {
+func run(patterns []string, cwd string, stderr io.Writer) ([]Finding, error) {
+	if named, err := fileArgs(patterns); err != nil || named {
+		if err != nil {
+			return nil, err
+		}
+		return importFindings(patterns, cwd, stderr) // go vet needs one package per run; named files get the format check
+	}
 	table, err := suites()
 	if err != nil {
 		return nil, err
 	}
 	out, err := goVet(patterns)
-	if err != nil {
-		return nil, err
-	}
-	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +136,7 @@ func run(patterns []string) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmts, err := importFindings(patterns, cwd)
+	fmts, err := importFindings(patterns, cwd, stderr)
 	if err != nil {
 		return nil, err
 	}

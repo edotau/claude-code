@@ -63,10 +63,11 @@ type step struct {
 }
 
 const (
-	installDev = "make install DEV_TOOLS=1"
-	goGlob     = "**/*.go"
-	mdGlob     = "**/*.md"
-	pyGlob     = "**/*.py"
+	installDev      = "make install DEV_TOOLS=1"
+	installGolangci = "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"
+	goGlob          = "**/*.go"
+	mdGlob          = "**/*.md"
+	pyGlob          = "**/*.py"
 )
 
 // Step kinds: one per toolchain `agents lint` picks by extension.
@@ -112,17 +113,17 @@ var steps = staticSteps([]step{
 	{kind: kindGo, gate: gateVet, globs: []string{goGlob}, cmd: []string{"go", "vet", "{pkgs}"}, parse: parseGoOutput("vet")},
 	{kind: kindGo, gate: gateGofmt, globs: []string{goGlob}, cmd: []string{"gofmt", "-l", "{files}"}, listsFiles: true,
 		parse: parseGofmt, fix: []string{"gofmt", "-w", "{files}"}},
-	{kind: kindGo, gate: gateGolangci, globs: []string{goGlob}, install: installDev, parse: parseGolangci,
+	{kind: kindGo, gate: gateGolangci, globs: []string{goGlob}, install: installGolangci, parse: parseGolangci,
 		ready: configured(gateGolangci, hasGolangciConfig),
 		fix:   []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
 		dryParse: parseFmtDiff,
 		cmd:      []string{"golangci-lint", "run", "--allow-parallel-runners", "--max-issues-per-linter=0", "--max-same-issues=0", "{pkgs}"}},
 	{kind: kindGo, gate: gateGoanalyze, globs: []string{goGlob}, install: "make compile", optional: true, parse: parseGoanalyze,
-		ready: func(dir string) string { // a repo with its own golangci config keeps golangci-lint
-			if hasGolangciConfig(dir) {
-				return "the project configures golangci-lint"
+		ready: func(dir string) string { // its rules are this repo's: forbidigo proc paths, memory/ and state/ exclusions
+			if isHarnessRepo(dir) {
+				return ""
 			}
-			return ""
+			return "goanalyze runs only in the harness repo"
 		},
 		fix: []string{".goanalyze", "-fix", "{files}"}, dry: []string{".goanalyze", "{files}"}, dryParse: parseGoanalyzeFmt,
 		cmd: []string{".goanalyze", "{pkgs}"}},
@@ -319,6 +320,23 @@ func parseGolangci(out string) []Finding {
 		}
 	}
 	return sortRows(rows)
+}
+
+// harnessModule is the go.mod module path of this repo, the one goanalyze's rules are written for.
+const harnessModule = "github.com/edotau/claude-code"
+
+// isHarnessRepo reports whether dir is the root of the harness module.
+func isHarnessRepo(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(data)) {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"`) == harnessModule
+		}
+	}
+	return false
 }
 
 // hasGolangciConfig reports whether dir ships its own golangci-lint config.

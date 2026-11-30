@@ -95,7 +95,7 @@ func TestGatesKeepOwnResultAfterBuildFailure(t *testing.T) {
 	f := &fakeGates{lint: true, fail: map[string]string{"go build": dir + "/pkg/p.go:3:1: undefined: x\n"}}
 	f.install(t)
 	rs := runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files))
-	want := "ok gofmt, FAIL build, ok vet, ok goanalyze, skip golangci-lint, ok complexity, ok test, ok quality"
+	want := "ok gofmt, FAIL build, ok vet, skip goanalyze, skip golangci-lint, ok complexity, ok test, ok quality"
 	if got := gateStatuses(rs); got != want {
 		t.Fatalf("gates = %s, want %s", got, want)
 	}
