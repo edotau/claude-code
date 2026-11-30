@@ -137,13 +137,16 @@ func quickEnsure(ctx context.Context, in *core.Input) string {
 		quickIdleSync(ctx, live, lane)
 		return "worktree-busy: quick lane " + lane + ": edits of tracked files go there"
 	}
-	stamp := filepath.Join(worktree.AuditDir(), "quick-"+name+".spawn")
-	if !worktree.SpawnOnce(filepath.Join(worktree.AuditDir(), "quick-"+name+".lock"), stamp, 15*time.Second) {
+	_ = os.MkdirAll(worktree.AuditDir(), 0o700)
+	stamp := filepath.Join(worktree.AuditDir(), name+".spawn")
+	if !worktree.SpawnOnce(filepath.Join(worktree.AuditDir(), name+".lock"), stamp, 15*time.Second) {
 		return ""
 	}
-	if self, err := paths.SelfBinary(); err == nil {
-		proc.SpawnDetached(self, []string{"worktree", "create", name}, live, nil)
+	self, err := paths.SelfBinary()
+	if err != nil {
+		return ""
 	}
+	proc.SpawnDetached(self, []string{"worktree", "create", name}, live, nil)
 	return "worktree-busy: quick lane " + lane + " is being made; edits of tracked files go there once it exists"
 }
 
@@ -765,6 +768,9 @@ func CleanEnd(in *core.Input) core.Result {
 	if quickOn(in) { // Clean refuses a dirty (lifecycle.go:515) or unmerged (lifecycle.go:517) lane, so edits survive
 		if r, err := worktree.Clean(repo, quickName(in), false); err == nil && r.Removed {
 			lines = append(lines, "worktree-clean-end: removed "+r.Path)
+			for _, ext := range []string{".spawn", ".lock", ".ff.lock"} {
+				_ = os.Remove(filepath.Join(worktree.AuditDir(), quickName(in)+ext))
+			}
 		}
 	}
 	for _, r := range results {

@@ -310,7 +310,7 @@ func quickOn(in *core.Input) bool {
 
 // quickFile is the call's file when it sits in the live checkout itself (not a linked worktree); ok false otherwise.
 func quickFile(in *core.Input) (quickTarget, bool) {
-	if !quickOn(in) { // first, so other agents' Read calls (the spec cannot split matchers per agent) return before any I/O
+	if !quickOn(in) { // first: a call that is not the main session's returns before any I/O
 		return quickTarget{}, false
 	}
 	raw := in.Nested("tool_input", "file_path")
@@ -363,8 +363,11 @@ func (t quickTarget) rewrite(in *core.Input, file, note string) core.Result {
 
 // quickEdit moves a main-session tracked live-checkout edit to lane quick-<session>; else unchanged, a failure noted.
 func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool) {
+	if !quickEditTools[strings.ToLower(in.CanonicalTool())] { // before quickFile's checkout I/O
+		return core.Result{}, false
+	}
 	t, ok := quickFile(in)
-	if !ok || !quickEditTools[strings.ToLower(in.CanonicalTool())] {
+	if !ok {
 		return core.Result{}, false
 	}
 	if err := t.movable(ctx); err != nil {
@@ -423,22 +426,51 @@ func laneFresh(ctx context.Context, t quickTarget) error {
 	if _, err := proc.RunGit(ctx, t.lane, "diff", "--quiet", "HEAD", "--", ":(literal)"+t.rel); err != nil {
 		return nil // uncommitted edits (or an unreadable diff, which the edit then meets itself)
 	}
-	laneBlob, err := proc.RunGit(ctx, t.lane, "rev-parse", "--verify", "-q", "HEAD:"+t.rel)
-	if err != nil {
-		return err
-	}
-	if liveBlob, err := proc.RunGit(ctx, t.live, "rev-parse", "--verify", "-q", "HEAD:"+t.rel); err == nil && liveBlob == laneBlob {
-		return nil
-	}
+	laneBlob, laneErr := proc.RunGit(ctx, t.lane, "rev-parse", "--verify", "-q", "HEAD:"+t.rel)
+	if laneErr == nil {
+		if liveBlob, err := proc.RunGit(ctx, t.live, "rev-parse", "--verify", "-q", "HEAD:"+t.rel); err == nil && liveBlob == laneBlob {
+			return nil
+		}
+	} // a file the lane lacks (added on live since) counts as an unchanged base: fast-forward brings it
 	base, err := proc.RunGit(ctx, t.lane, "merge-base", "HEAD", head)
 	if err != nil {
 		return fmt.Errorf("lane %s has no common base with live HEAD", t.name)
 	}
-	if baseBlob, err := proc.RunGit(ctx, t.lane, "rev-parse", "--verify", "-q", strings.TrimSpace(base)+":"+t.rel); err != nil || baseBlob != laneBlob {
-		return nil // committed edits of this file in the lane
+	if laneErr == nil {
+		if baseBlob, err := proc.RunGit(ctx, t.lane, "rev-parse", "--verify", "-q", strings.TrimSpace(base)+":"+t.rel); err != nil || baseBlob != laneBlob {
+			return nil // committed edits of this file in the lane
+		}
+	}
+	return laneFastForward(ctx, t, head)
+}
+
+// laneFFWait bounds how long a call waits for another call's fast-forward of the same lane.
+const laneFFWait = 2 * time.Second
+
+// laneFastForward merges live HEAD into the lane under a per-lane file lock, so parallel edits of one turn do not
+// meet git's index.lock; a call that waited re-checks and finds the winner's fast-forward done.
+func laneFastForward(ctx context.Context, t quickTarget, head string) error {
+	fail := fmt.Errorf("lane %s is behind live HEAD and cannot fast-forward", t.name)
+	if err := os.MkdirAll(worktree.AuditDir(), 0o700); err != nil {
+		return fail
+	}
+	f, err := os.OpenFile(filepath.Join(worktree.AuditDir(), t.name+".ff.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fail
+	}
+	defer f.Close()
+	deadline := time.Now().Add(laneFFWait)
+	for !paths.TryLock(f) {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fail
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := proc.RunGit(ctx, t.lane, "merge-base", "--is-ancestor", head, "HEAD"); err == nil {
+		return nil // another call already fast-forwarded the lane
 	}
 	if _, err := proc.RunGit(ctx, t.lane, "merge", "--ff-only", head); err != nil {
-		return fmt.Errorf("lane %s is behind live HEAD and cannot fast-forward", t.name)
+		return fail
 	}
 	return nil
 }
