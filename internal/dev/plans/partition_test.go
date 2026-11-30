@@ -131,7 +131,7 @@ func TestPartitionLargeSplitsIntoChunksOfAtMostFifteenPackages(t *testing.T) {
 			t.Errorf("chunk %s covers %d packages, want at most %d", p.Root, n, partitionLargeLimit)
 		}
 	}
-	if !res.Large || res.Chunks != len(res.Partitions) || total != 60 || res.Chunks < 4 {
+	if !res.Large || res.Chunks != len(res.Partitions) || total != 60 || res.Chunks > 4+3 { // at most ceil(60/15) plus one per parent
 		t.Errorf("large=%v chunks=%d files=%d, want a large result split into disjoint chunks of all 60 files", res.Large, res.Chunks, total)
 	}
 }

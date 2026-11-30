@@ -106,12 +106,33 @@ func partitionSplit(p WorkPartition) []WorkPartition {
 		return []WorkPartition{p}
 	}
 	var out []WorkPartition
+	var pack WorkPartition // sibling subtrees packed greedily in path order; labelled by its first member
+	packed := 0
+	flush := func() {
+		if pack.FileCount > 0 {
+			out = append(out, pack)
+		}
+		pack, packed = WorkPartition{}, 0
+	}
 	for _, g := range partitionAtDepth(p.Root, p.Owns, 1) {
 		if g.Root == p.Root && g.FileCount == p.FileCount {
 			return []WorkPartition{p} // cannot descend further
 		}
-		out = append(out, partitionSplit(g)...)
+		n := partitionCounts(g.Owns).Packages
+		if n > partitionLargeLimit { // too big alone: it keeps descending
+			flush()
+			out = append(out, partitionSplit(g)...)
+			continue
+		}
+		if packed+n > partitionLargeLimit {
+			flush()
+		}
+		if pack.FileCount == 0 {
+			pack.Root = g.Root
+		}
+		pack.Owns, pack.FileCount, packed = append(pack.Owns, g.Owns...), pack.FileCount+g.FileCount, packed+n
 	}
+	flush()
 	return out
 }
 
