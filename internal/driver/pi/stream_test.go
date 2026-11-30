@@ -457,6 +457,16 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 			t.Errorf("%s: handback became the answer: %q", name, res.Answer)
 		}
 	}
+	bad := start("h1", "handback", `{"status":"MAYBE","summary":"s","unfixed":["x"]}`) + end("h1", "handback")
+	two := bad + strings.ReplaceAll(bad, "h1", "h2")
+	if res, _, _, _ := parseFixture(t, two+msgEnd("stop", "")+settled); res.Handback != nil {
+		t.Errorf("two invalid calls are still retries: %+v", res.Handback)
+	}
+	third := two + strings.ReplaceAll(bad, "h1", "h3")
+	res, _, _, _ := parseFixture(t, third+msgEnd("stop", "")+settled)
+	if h := res.Handback; h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
+		t.Errorf("the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", h)
+	}
 }
 
 func TestParseEventsBlockedHandbackNeverReadsClean(t *testing.T) {
@@ -482,27 +492,27 @@ func TestParseEventsLaterToolVoidsHandbackAndErrorKeepsFieldWithoutFooter(t *tes
 }
 
 func TestHandbackTestsAndMethodAreTypedAndOptional(t *testing.T) {
-	h, ok := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":"executed","method":"fleet"}`))
-	if !ok || h.Tests != contract.TestsExecuted || h.Method != contract.MethodFleet {
-		t.Fatalf("typed fields: %+v ok %v", h, ok)
+	h, err := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":"executed","method":"fleet"}`))
+	if err != nil || h.Tests != contract.TestsExecuted || h.Method != contract.MethodFleet {
+		t.Fatalf("typed fields: %+v err %v", h, err)
 	}
-	if h, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`)); !ok || h.Tests != "" || h.Method != "" {
-		t.Fatalf("a hand-back without them: %+v ok %v", h, ok)
+	if h, err = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`)); err != nil || h.Tests != "" || h.Method != "" {
+		t.Fatalf("a hand-back without them: %+v err %v", h, err)
 	}
-	if h, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":null}`)); !ok || h.Tests != "" {
-		t.Fatalf("a null optional enum counts as absent (wire.optionalNull): %+v ok %v", h, ok)
+	if h, err = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],"tests":null}`)); err != nil || h.Tests != "" {
+		t.Fatalf("a null optional enum counts as absent (wire.optionalNull): %+v err %v", h, err)
 	}
 	for _, bad := range []string{`"tests":"passed"`, `"method":"duo"`, `"method":5`} {
-		if _, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],` + bad + `}`)); ok {
+		if _, err = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],` + bad + `}`)); err == nil {
 			t.Errorf("%s accepted", bad)
 		}
 	}
 }
 
 func TestParseHandbackReadsASlippedCallAfterRepair(t *testing.T) {
-	h, ok := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","subtree_index":[{"path":"a","summary":"s","interface":"F()"}]}`))
-	if !ok || len(h.Unfixed) != 0 || len(h.SubtreeIndex.SubtreeIndex[0].Interface) != 1 {
-		t.Fatalf("a slipped call is read after repair: %+v ok %v", h, ok)
+	h, err := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","subtree_index":[{"path":"a","summary":"s","interface":"F()"}]}`))
+	if err != nil || len(h.Unfixed) != 0 || len(h.SubtreeIndex.SubtreeIndex[0].Interface) != 1 {
+		t.Fatalf("a slipped call is read after repair: %+v err %v", h, err)
 	}
 }
 

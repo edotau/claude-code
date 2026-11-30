@@ -28,10 +28,10 @@ const strArray = (a: any): boolean => Array.isArray(a) && a.every((s: any) => ty
 
 // judge sends the raw call to the harness, which normalizes the path and runs every hook; only {allow:true} allows.
 type Verdict = { block?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
-function judge(tool: string, input: any, cwd: string, sid: string): Verdict {
+function judge(tool: string, input: any, cwd: string, sid: string, exhausted = false): Verdict {
   const stuck = (why: string) => ({ block: "pi guard: " + why + "; blocked" })
   try {
-    const out = execFileSync(BIN, ["hook", "PreToolUse", "--pi-guard"], { input: JSON.stringify({ tool, input, cwd, session_id: sid }),
+    const out = execFileSync(BIN, ["hook", "PreToolUse", "--pi-guard"], { input: JSON.stringify({ tool, input, cwd, session_id: sid, exhausted }),
       env: hookEnv(), timeout: BUDGET_MS, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"] })
     const v = JSON.parse(out)
     if (typeof v.block === "string" && v.block) return { block: v.block }
@@ -55,7 +55,7 @@ const running = new Set<string>()
 
 // The handback tool's JSON Schema, written by Go (wire.HandbackSchema); Go repairs and checks the call (judge).
 const HANDBACK_SCHEMA: any = __HANDBACK_SCHEMA__
-const HANDBACK_RETRIES = 2
+const HANDBACK_RETRIES = __HANDBACK_RETRIES__ // wire.HandbackRetries
 let handbackRetries = 0
 
 async function tracked<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -122,13 +122,12 @@ const ACTIONS: Record<string, any> = {
     parameters: HANDBACK_SCHEMA },
 }
 
-// handbackResult never refuses: an incomplete call is told to retry, then taken as given after HANDBACK_RETRIES.
+// handbackResult never refuses: an incomplete call is told to retry; after HANDBACK_RETRIES Go records it (judge's exhausted).
 function handbackResult(v: Verdict): any {
   if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
   if (!v.usage) { handbackRetries = 0; return undefined }
-  const late = ++handbackRetries > HANDBACK_RETRIES
-  return { content: [{ type: "text", text: late ? "handback accepted as given after " + HANDBACK_RETRIES + " incomplete calls; its schema check is the run's (" + v.usage + ")"
-    : v.usage + "; call handback again with every field" }], details: {} }
+  handbackRetries++
+  return { content: [{ type: "text", text: v.usage + "; call handback again with every field" }], details: {} }
 }
 
 // stopTree ends the action's process tree: taskkill /T on Windows, SIGTERM (the gate reaps its tree) elsewhere.
@@ -142,7 +141,7 @@ function stopTree(child: any) {
 function action(name: string) {
   return { name, ...ACTIONS[name], async execute(id: string, params: any, signal: any, _onUpdate: any, ctx: any) {
     const cwd = String(ctx?.cwd || process.cwd())
-    const v = judge(name, params, cwd, String(ctx?.sessionManager?.getSessionId?.() ?? ""))
+    const v = judge(name, params, cwd, String(ctx?.sessionManager?.getSessionId?.() ?? ""), name === "handback" && handbackRetries >= HANDBACK_RETRIES)
     if (v.block) throw new Error(v.block)
     if (name === "handback") {
       const res = handbackResult(v)

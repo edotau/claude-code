@@ -32,6 +32,7 @@ const GuardName = "pi-guard"
 type piCall struct {
 	Tool      string         `json:"tool"`
 	Input     map[string]any `json:"input"`
+	Exhausted bool           `json:"exhausted,omitempty"` // a handback call after its retries: record it, never refuse
 	CWD       string         `json:"cwd"`
 	SessionID string         `json:"session_id"`
 
@@ -440,7 +441,7 @@ func piMsgFiles(list any) ([]string, error) {
 func judgePiAction(c piCall) piVerdict {
 	argv, err := piActionArgv(c.Tool, c.Input, c.CWD)
 	if c.Tool == "handback" {
-		return judgeHandback(c.Input, err)
+		return judgeHandback(c, err)
 	}
 	if err != nil {
 		return piVerdict{Usage: err.Error()}
@@ -459,14 +460,17 @@ func judgePiAction(c piCall) piVerdict {
 }
 
 // judgeHandback allows a repaired call with a notice; a still-invalid one is an "incomplete" usage (a retry).
-func judgeHandback(input map[string]any, keysErr error) piVerdict {
-	raw, err := json.Marshal(input)
+func judgeHandback(c piCall, keysErr error) piVerdict {
+	raw, err := json.Marshal(c.Input)
 	if err != nil {
 		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
 	_, notes, err := wire.DecodeHandback(string(raw))
-	if err != nil || keysErr != nil {
-		return piVerdict{Usage: "handback incomplete: " + cmp.Or(keysErr, err).Error()}
+	if err = cmp.Or(keysErr, err); err != nil && c.Exhausted {
+		return piVerdict{Allow: true, Notice: "handback recorded as " + string(contract.StatusDoneWithConcerns) + ": " + err.Error()}
+	}
+	if err != nil {
+		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
 	v := piVerdict{Allow: true}
 	if len(notes) > 0 {
