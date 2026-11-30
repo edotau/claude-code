@@ -731,7 +731,7 @@ func TestAutoFrontierEmptyPoolStepsToOpus(t *testing.T) {
 	saveListing(t, "dev", append([]string{"databricks-claude-fable-5-2"}, devListing...))
 	vaulttest.Put(t, vault.Overlay, "discovery-models", `["databricks-claude-opus-5-5","databricks-claude-sonnet-5-5"]`)
 	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
-	if err != nil || got.Model != "databricks-claude-opus-5-5" || !strings.Contains(got.Note, "serves no fable model") {
+	if err != nil || got.Model != "databricks-claude-opus-5-5" || !strings.Contains(got.Note, "no fable model in its rotation pool") {
 		t.Fatalf("empty frontier pool: model %q, note %q, err %v; want the opus-bucket pick with the note", got.Model, got.Note, err)
 	}
 }
