@@ -726,12 +726,34 @@ func hasRuffTable(toml string) bool {
 func runVerify(ctx context.Context, workDir, cmdStr, base string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, "bash", "-c", "set -o pipefail; "+cmdStr)
 	cmd.Dir, cmd.Env = workDir, append(gateEnv(), landBaseEnv+"="+base)
+	if bin, ok := laneBinary(ctx, workDir, cmdStr); ok {
+		defer func() { _ = os.RemoveAll(bin) }()
+		cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	proc.TreeCancel(cmd, gateCancelGrace) // cancel stops the whole tree, including children in their own groups
 	// orphans holding the output pipes must not block Wait after cancel
 	cmd.WaitDelay = gateWaitDelay
 	return cmd.Run()
+}
+
+// laneBinary builds the lane's claude-code for a gate step that calls it; a failure leaves the installed one on PATH.
+func laneBinary(ctx context.Context, workDir, cmdStr string) (string, bool) {
+	if !strings.Contains(cmdStr, "claude-code ") || !paths.FileExists(filepath.Join(workDir, "cmd", "claude-code", "main.go")) {
+		return "", false
+	}
+	bin, err := os.MkdirTemp("", "lane-bin-")
+	if err != nil {
+		return "", false
+	}
+	b := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(bin, "claude-code"), "./cmd/claude-code")
+	b.Dir, b.Env = workDir, gateEnv()
+	if b.Run() != nil {
+		_ = os.RemoveAll(bin)
+		return "", false
+	}
+	return bin, true
 }
 
 var gateWaitDelay = 5 * time.Second
