@@ -458,9 +458,9 @@ func TestChatPathPromptTooLong(t *testing.T) {
 
 func TestLaunchIdentityReachesMintNotUpstream(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/p/prod/v1/messages", nil)
-	req.Header.Set(proxy.IdentityHeader, providers.IdentitySP)
-	if got := providers.IdentityFrom(withLaunchIdentity(req).Context()); got != providers.IdentitySP {
-		t.Fatalf("identity on ctx = %q; want sp", got)
+	req.Header.Set(proxy.IdentityHeader, providers.IdentityUser)
+	if got := providers.IdentityFrom(withLaunchIdentity(req).Context()); got != providers.IdentityUser {
+		t.Fatalf("identity on ctx = %q; want user", got)
 	}
 	if got := providers.IdentityFrom(withLaunchIdentity(httptest.NewRequest(http.MethodPost, "/", nil)).Context()); got != "" {
 		t.Errorf("no header set identity %q", got)
