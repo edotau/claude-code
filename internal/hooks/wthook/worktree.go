@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,6 +81,10 @@ func Remove(in *core.Input, stderr io.Writer) int {
 	if path == "" {
 		fmt.Fprintln(stderr, "worktree-remove: payload has no worktree_path")
 		return 1
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "worktree-remove: %s is already gone\n", path)
+		return core.ExitProceed
 	}
 	if reason, err := worktree.InUseBy(path); err != nil {
 		fmt.Fprintf(stderr, "worktree-remove: in-use check failed: %v\n", err)
