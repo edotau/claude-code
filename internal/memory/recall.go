@@ -167,10 +167,38 @@ func recallBodyLine(e memoryEntry) string {
 }
 
 func recallPointerLine(e memoryEntry) string {
+	if len(recallTune.snippetTerms) > 0 {
+		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+bestSentence(e.body, recallTune.snippetTerms), recallTune.pointerRunes), false)
+	}
 	if recallTune.sentence {
 		return assets.MemoryRecallLine("", firstSentence(e.pointer()), false)
 	}
 	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallTune.pointerRunes), false)
+}
+
+// bestSentence is the sentence of body (split at line ends and ". ", "! ", "? ") with the most distinct query terms.
+func bestSentence(body string, terms []string) string {
+	want := map[string]bool{}
+	for _, t := range terms {
+		want[t] = true
+	}
+	best, bestN := "", -1
+	for line := range strings.SplitSeq(body, "\n") {
+		for line = strings.TrimLeft(line, "#- "); line != ""; {
+			sent := firstSentence(line)
+			line = strings.TrimSpace(line[len(sent):])
+			seen, n := map[string]bool{}, 0
+			for _, t := range contentTerms(sent) {
+				if want[t] && !seen[t] {
+					seen[t], n = true, n+1
+				}
+			}
+			if n > bestN {
+				best, bestN = strings.TrimSpace(sent), n
+			}
+		}
+	}
+	return strings.Join(strings.Fields(best), " ")
 }
 
 // firstSentence is s up to and including its first sentence end (". ", "! ", "? " or the end of s).
@@ -457,6 +485,7 @@ type recallParams struct {
 	sentence     bool // pointers end at their first full sentence instead of a rune cap
 	capChars     int
 	floor        float64
+	snippetTerms []string // pointers show the body sentence matching most of these terms; nil = the entry's title
 }
 
 var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, floor: recallScoreFloor}
