@@ -394,10 +394,7 @@ func (t *RouteTable) gateBase(
 		group = t.gateAgent(ctx, alias, agent, st, o, now, configured, res)
 		// native agy login: the GEMINI_MODEL pin beats the table cell, spelled bare (model ids are provider-neutral)
 		if agent == "gemini" && spec.Model != "" {
-			pin := spec.Model
-			if canonical, _, ok := models.Resolve(pin); ok && strings.HasPrefix(pin, models.DatabricksPrefix) {
-				pin = canonical
-			}
+			pin := strings.TrimPrefix(spec.Model, models.DatabricksPrefix) // keeps an effort suffix such as -high
 			for i := range group {
 				group[i].Model = pin
 			}

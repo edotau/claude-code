@@ -265,13 +265,14 @@ func accountRow(reg *providers.Registry, name string) *providers.Provider {
 	return nil
 }
 
-// implicitRow tries the session profile, the record profile, the record account, the default, then the agent's login.
+// implicitRow order: own sign-in pin, session, record pin, default, record fallback, then the agent's login.
 func implicitRow(reg *providers.Registry, q ModelQuery) (*providers.Provider, string, error) {
 	cands := []*struct {
 		p   *providers.Provider
 		src string
 	}{{ownPinRow(reg, q), "pin"}, {sessionRow(reg, q), "session"}, {reg.Row(q.PinProfile), "pin"}, {accountRow(reg, q.PinAccount), "pin"},
-		{reg.Row(reg.Default), "default"}, {reg.Row(strings.TrimSpace(q.FallbackRoute.Profile)), "fallback"}}
+		{reg.Row(reg.Default), "default"}, {reg.Row(strings.TrimSpace(q.FallbackRoute.Profile)), "fallback"},
+		{accountRow(reg, strings.TrimSpace(q.FallbackRoute.Account)), "fallback"}}
 	for _, c := range cands {
 		if c.p == nil {
 			continue
