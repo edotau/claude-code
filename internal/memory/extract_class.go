@@ -25,6 +25,8 @@ type extractClassTotal struct {
 	Class  extractClass `json:"class"`
 	Effect string       `json:"effect"` // "purge" removes the file; "rewrite" folds it into one note per week
 	Why    string       `json:"why"`
+	// Proposed marks an effect the dry run only reports; nothing was removed or rewritten.
+	Proposed bool `json:"proposed,omitempty"`
 	extractTotal
 	Paths []string `json:"paths"`
 }
@@ -55,10 +57,10 @@ func extractClassOf(r extractRow) extractClass {
 	if r.Action == extractKeep {
 		return ""
 	}
-	if c, ok := extractReasonClass[r.Reason]; ok {
-		return c
-	}
 	if r.Action == extractPurge {
+		if c, ok := extractReasonClass[r.Reason]; ok {
+			return c
+		}
 		return classPurgeOther
 	}
 	day := 24 * time.Hour
@@ -96,7 +98,7 @@ func extractClassTotals(rows []extractRow) []extractClassTotal {
 		i := slices.IndexFunc(out, func(t extractClassTotal) bool { return t.Class == r.Class })
 		if i < 0 {
 			info := extractClassInfo[r.Class]
-			out = append(out, extractClassTotal{Class: r.Class, Effect: info[0], Why: info[1]})
+			out = append(out, extractClassTotal{Class: r.Class, Effect: info[0], Why: info[1], Proposed: true})
 			i = len(out) - 1
 		}
 		out[i].Files++

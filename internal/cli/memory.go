@@ -888,7 +888,7 @@ func printMemorySandbox(res memory.SandboxResult, format string) int {
 
 func cmdMemoryExtract(args []string) int {
 	fs := memoryFlagSet("extract")
-	dry := fs.Bool("dry-run", false, "classify and list purge candidates; write nothing in the store")
+	dry := fs.Bool("dry-run", false, "classify and list purge candidates; write nothing in the store (the default without --purge)")
 	purge := fs.Bool("purge", false, "purge only proven-dead files in one local commit; no model")
 	byClass := fs.Bool("by-class", false, "dry run: list what each per-class rule would remove or rewrite, and why")
 	format := fs.String("format", "text", "output format: text|json")

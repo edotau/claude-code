@@ -71,9 +71,6 @@ func RunExtract(o ExtractRunOptions, w io.Writer) error {
 }
 
 func validateExtractRun(o ExtractRunOptions) error {
-	if !o.DryRun && !o.Purge {
-		return errors.New("specify --dry-run or --purge")
-	}
 	if o.ByClass && !o.DryRun {
 		return errors.New("--by-class requires --dry-run")
 	}
@@ -140,10 +137,10 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 	if o.Format == "json" {
 		return json.NewEncoder(w).Encode(rep)
 	}
-	if o.ByClass {
-		return printExtractClasses(w, rep)
+	if err := printExtract(w, rep); err != nil || !o.ByClass {
+		return err
 	}
-	return printExtract(w, rep)
+	return printExtractClasses(w, rep)
 }
 
 func printExtractClasses(w io.Writer, rep extractRunReport) error {

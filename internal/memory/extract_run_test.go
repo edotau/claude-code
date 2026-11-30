@@ -309,3 +309,45 @@ func TestExtractClassOf(t *testing.T) {
 		extractRunEqual(t, extractClassOf(c.r), c.want)
 	}
 }
+
+func TestExtractRunByClass(t *testing.T) {
+	root, _ := extractRunFixture(t)
+	leaf := "reports/x-bench-results/leaf.md"
+	body := "leaf run output\n"
+	extractFixtureFile(t, root, leaf, body, time.Now().Add(-40*24*time.Hour))
+	extractTestGit(t, root, "add", "--all")
+	extractTestGit(t, root, "commit", "-m", "plant leaf report")
+	before := extractFixtureSnapshot(t, root)
+	extractRunOK(t, RunExtract(ExtractRunOptions{}, &bytes.Buffer{})) // no flag: the dry run
+	extractRunEqual(t, extractFixtureSnapshot(t, root), before)
+	rep := extractRunJSON(t, ExtractRunOptions{DryRun: true, ByClass: true})
+	var got *extractClassTotal
+	classified := 0
+	for i, c := range rep.Classes {
+		classified += c.Files
+		extractRunEqual(t, c.Proposed, true)
+		if c.Class == classLeafReport {
+			got = &rep.Classes[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("no leaf class in %+v", rep.Classes)
+	}
+	extractRunEqual(t, got.Files, 1)
+	extractRunEqual(t, got.Bytes, int64(len(body)))
+	candidates := 0
+	for _, r := range rep.Rows {
+		if r.Action != extractKeep {
+			candidates++
+		}
+	}
+	var out bytes.Buffer
+	extractRunOK(t, RunExtract(ExtractRunOptions{DryRun: true, ByClass: true}, &out))
+	for _, want := range []string{fmt.Sprintf("bytes=%d", len(body)), fmt.Sprintf("%d candidates unclassified", candidates-classified), "remaining_sha256="} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("want %q in %s", want, out.String())
+		}
+	}
+	extractRunFails(t, RunExtract(ExtractRunOptions{Purge: true, ByClass: true}, &bytes.Buffer{}), "--by-class requires --dry-run")
+	extractRunEqual(t, extractFixtureSnapshot(t, root), before)
+}
