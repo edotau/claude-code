@@ -414,11 +414,12 @@ func init() {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 			return true // no lane on disk holds nothing
 		}
-		if dryRun { // only unlanded commits hold a task; dirty files never do
+		if dryRun { // a lane holding a leaf's work (unlanded commits or uncommitted edits) keeps its task claimed
 			ctx := context.Background()
 			main, err := proc.RunGit(ctx, repo.Main, "rev-parse", "HEAD")
 			n, cerr := proc.RunGit(ctx, dir, "rev-list", "--count", "HEAD", "--not", strings.TrimSpace(main))
-			return err == nil && cerr == nil && strings.TrimSpace(n) == "0"
+			dirty, derr := proc.RunGit(ctx, dir, "status", "--porcelain")
+			return err == nil && cerr == nil && derr == nil && strings.TrimSpace(n) == "0" && strings.TrimSpace(dirty) == ""
 		}
 		r, err := worktree.Clean(repo, name, false) // refuses a dirty lane, so its files are kept
 		return err == nil && r.Removed
