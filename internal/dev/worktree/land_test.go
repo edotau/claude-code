@@ -970,7 +970,10 @@ func TestCheckoutChangedKeepsUntrackedFilesUnderReplacedDirectory(t *testing.T) 
 	if err := os.WriteFile(mine, []byte("keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	idx := filepath.Join(main, ".git", "index")
+	idx := filepath.Join(t.TempDir(), "index")
+	if out, err := runGit(t.Context(), main, []string{"GIT_INDEX_FILE=" + idx}, "read-tree", headOf(wt)); err != nil {
+		t.Fatalf("read-tree: %v: %s", err, out)
+	}
 	undo := &landUndo{}
 	if err := checkoutChanged(t.Context(), main, headOf(main), headOf(wt), []string{"d", "d/tracked"}, nil, idx, undo); err != nil {
 		t.Fatalf("checkoutChanged = %v, want the obstructing directory moved aside", err)
