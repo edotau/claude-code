@@ -621,7 +621,9 @@ type ClaudeOptions struct {
 	Provider, Model string
 	KeepEnv         []string
 	Dispatch        bool
-	ProfileAsked    bool // the dispatch named Provider; false when it is the session default
+	ProfileAsked    bool   // the dispatch named Provider; false when it is the session default
+	WorkDir         string // the run's folder for the plan home; empty is the process cwd
+	Codemode        string // the resolved code mode; the launch's settings carry the vendor var when on
 }
 
 // Launcher resolves a Claude launch; the claude package registers the default and tests fake it.
@@ -647,9 +649,11 @@ type LaunchOptions struct {
 	Asked       bool   // Provider was named by the dispatch, not filled from the session profile
 	Binary      string // launcher only: the native claude to exec (VS Code wrapper's bundled path)
 	Route       route.Route
-	ProfileFlag bool // --profile was typed on this command line
-	ModelFlag   bool // --model was typed on this command line
-	Resumed     bool // launched with -r/--resume from a saved session overlay
+	ProfileFlag bool   // --profile was typed on this command line
+	ModelFlag   bool   // --model was typed on this command line
+	Resumed     bool   // launched with -r/--resume from a saved session overlay
+	WorkDir     string // claude dispatch: the run's folder for the plan home
+	Codemode    string // claude dispatch: the resolved code mode
 }
 
 func (o *LaunchOptions) launchFlagSetter(name string, claude bool) func(string) {

@@ -807,7 +807,7 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 			plan.Set[k] = v
 		}
 	}
-	doc, err := settings.LaunchSettings(p.Preset == providers.PresetDatabricks)
+	doc, err := settings.LaunchSettings(p.Preset == providers.PresetDatabricks, adv.o.WorkDir)
 	if err != nil {
 		return err
 	}
@@ -816,6 +816,9 @@ func applyOverlay(ctx context.Context, plan *agent.Plan, passthrough bool, args 
 	} else {
 		plan.Set[helperTTLEnv] = "300000"
 		doc["apiKeyHelper"] = helper
+	}
+	if agent.CodemodeEnv(agentid.Claude, adv.o.Codemode) != nil { // the vendor var rides settings env only
+		doc = mergeDoc(doc, map[string]any{"env": map[string]any{agentid.Routing(agentid.Claude).CodeMode.Var: "on"}})
 	}
 	doc["modelPicker"] = modelPicker(sel)
 	if ms := launchModelSettings(sel); len(ms) > 0 {
@@ -974,16 +977,6 @@ func LaunchAnthropic(args []string, vaultSet func(name string) int) int {
 	}
 	plan, err := anthropicPlan(context.Background(), o, rest, secret)
 	return runClaude(plan, o.LaunchOptions, err)
-}
-
-// codemodeSettings is the --settings arg that turns the row's vendor code mode on; the var rides settings env only.
-func codemodeSettings(mode string) ([]string, error) {
-	row := agentid.Routing(agentid.Claude).CodeMode
-	if agent.CodemodeEnv(agentid.Claude, mode) == nil {
-		return nil, nil
-	}
-	doc, err := json.Marshal(map[string]any{"env": map[string]string{row.Var: "on"}})
-	return []string{"--settings", string(doc)}, err
 }
 
 // checkCodemodeRoute refuses code mode off the Anthropic API: profile p (nil if unresolved) and the launch base URL.

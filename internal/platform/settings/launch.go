@@ -13,8 +13,8 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// LaunchSettings is the harness's --settings layer for every Claude launch; databricks adds its route's limits.
-func LaunchSettings(databricks bool) (map[string]any, error) {
+// LaunchSettings is the --settings layer of every Claude launch; workDir (empty: the process cwd) picks the plan home.
+func LaunchSettings(databricks bool, workDir string) (map[string]any, error) {
 	var auto map[string]any
 	if err := json.Unmarshal(assets.SettingsAutoMode(), &auto); err != nil {
 		return nil, fmt.Errorf("embedded automode.json: %w", err)
@@ -26,8 +26,10 @@ func LaunchSettings(databricks bool) (map[string]any, error) {
 		doc["disableRemoteControl"] = true
 	}
 	doc["hooks"] = launchHooks()
-	cwd, _ := os.Getwd()                    // an unreadable cwd names the @home folder
-	doc["plansDirectory"] = plans.Home(cwd) // native plan mode drafts in the repo's plan folder
+	if workDir == "" {
+		workDir, _ = os.Getwd() // an unreadable cwd names the @home folder
+	}
+	doc["plansDirectory"] = plans.Home(workDir) // native plan mode drafts in the repo's plan folder
 	return doc, nil
 }
 

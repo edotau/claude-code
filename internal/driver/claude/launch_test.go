@@ -1148,13 +1148,6 @@ func TestLaunchVaultKeyReachesClaudeNotAgentCLI(t *testing.T) {
 }
 
 func TestCodemodeSettingsAndRouteCheck(t *testing.T) {
-	args, err := codemodeSettings("on")
-	if err != nil || len(args) != 2 || args[0] != "--settings" || !strings.Contains(args[1], `"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"on"`) {
-		t.Fatalf("args %v err %v", args, err)
-	}
-	if args, _ := codemodeSettings("off"); args != nil {
-		t.Fatalf("off gave %v", args)
-	}
 	direct := &providers.Provider{Protocol: providers.ProtocolAnthropic, BaseURL: "https://api.anthropic.com"}
 	if err := checkCodemodeRoute(direct, ""); err != nil {
 		t.Fatalf("direct refused: %v", err)

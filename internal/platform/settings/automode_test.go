@@ -9,7 +9,7 @@ func TestLaunchSettingsOverlay(t *testing.T) {
 		wantRC     bool
 	}{{"anthropic", false, false}, {"databricks", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, err := LaunchSettings(tc.databricks)
+			doc, err := LaunchSettings(tc.databricks, "")
 			if err != nil {
 				t.Fatal(err)
 			}

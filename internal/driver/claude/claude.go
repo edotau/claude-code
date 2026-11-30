@@ -206,13 +206,12 @@ func claudeCmd(ctx context.Context, req agent.RunOptions, args []string, prompt 
 		return nil, nil, agent.ClaudeLaunch{}, retry.Fatal("claude", err)
 	}
 	args = append(p.Argv, toolArgs(req)...)
-	cmArgs, req, err := codemodeArgs(ctx, req)
+	cmOn, req, err := codemodeOn(ctx, req)
 	if err != nil {
 		return nil, nil, agent.ClaudeLaunch{}, retry.Fatal("claude", err)
 	}
-	args = append(args, cmArgs...)
 	o := agent.ClaudeOptions{Provider: launchProvider(ctx, req), Model: req.MarkedModel(), KeepEnv: req.KeepEnv, Dispatch: true,
-		ProfileAsked: cmp.Or(req.CellRoute.Profile, req.Provider) != ""}
+		ProfileAsked: cmp.Or(req.CellRoute.Profile, req.Provider) != "", WorkDir: req.WorkDir, Codemode: req.Codemode}
 	cl, err := req.Launcher.Claude(ctx, o, args)
 	if err != nil {
 		return nil, nil, cl, err
@@ -221,7 +220,7 @@ func claudeCmd(ctx context.Context, req agent.RunOptions, args []string, prompt 
 		return nil, nil, cl, err
 	}
 	cmd, tail, err := claudeChild(ctx, req, cl, p.Env, prompt)
-	if err == nil && len(cmArgs) > 0 { // the child's own env: a shell-kept endpoint counts
+	if err == nil && cmOn { // the child's own env: a shell-kept endpoint counts
 		if err = checkCodemodeRoute(launchTarget(ctx, req).Provider, childBase(cl.Argv, cmd.Env)); err != nil {
 			return claudeCmd(ctx, agent.CodemodeOff(ctx, agentid.Claude, err.Error(), req), origArgs, prompt)
 		}
@@ -229,19 +228,15 @@ func claudeCmd(ctx context.Context, req agent.RunOptions, args []string, prompt 
 	return cmd, tail, cl, err
 }
 
-// codemodeArgs is the --settings arg for a code-mode request (tools only); a route off the Anthropic API runs it off.
-func codemodeArgs(ctx context.Context, req agent.RunOptions) ([]string, agent.RunOptions, error) {
-	if !req.Tools {
-		return nil, req, nil
-	}
-	args, err := codemodeSettings(req.Codemode)
-	if err != nil || len(args) == 0 {
-		return nil, req, err
+// codemodeOn reports a code-mode request (tools only) that runs on; a route off the Anthropic API runs it off.
+func codemodeOn(ctx context.Context, req agent.RunOptions) (bool, agent.RunOptions, error) {
+	if !req.Tools || agent.CodemodeEnv(agentid.Claude, req.Codemode) == nil {
+		return false, req, nil
 	}
 	if why := checkCodemodeRoute(launchTarget(ctx, req).Provider, ""); why != nil {
-		return nil, agent.CodemodeOff(ctx, agentid.Claude, why.Error(), req), nil
+		return false, agent.CodemodeOff(ctx, agentid.Claude, why.Error(), req), nil
 	}
-	return args, req, nil
+	return true, req, nil
 }
 
 // childBase is the endpoint the child uses: the --settings env block's ANTHROPIC_BASE_URL over the process env's.
@@ -764,7 +759,8 @@ var row = agent.Schema{Name: "claude", CLI: agent.CLI{
 type claudeLauncher struct{}
 
 func (claudeLauncher) Claude(ctx context.Context, o agent.ClaudeOptions, args []string) (agent.ClaudeLaunch, error) {
-	plan, err := claudePlan(ctx, agent.LaunchOptions{Provider: o.Provider, Model: o.Model, KeepEnv: o.KeepEnv, Dispatch: o.Dispatch, Asked: o.ProfileAsked}, args)
+	plan, err := claudePlan(ctx, agent.LaunchOptions{Provider: o.Provider, Model: o.Model, KeepEnv: o.KeepEnv, Dispatch: o.Dispatch, Asked: o.ProfileAsked,
+		WorkDir: o.WorkDir, Codemode: o.Codemode}, args)
 	if err != nil {
 		return agent.ClaudeLaunch{}, err
 	}
