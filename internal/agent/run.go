@@ -368,7 +368,7 @@ func Run(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, notify f
 	if err == nil || !wire.IsSchemaError(err) || !wire.IsHandbackSchema(req.OutputSchema) || ctx.Err() != nil {
 		return res, err
 	}
-	again, err2 := runEngine(ctx, r, repairOptions(req, r.Name(), err, res.Answer), sink, notify)
+	again, err2 := runEngine(ctx, r, repairOptions(req, r.Name(), err, cmp.Or(string(res.Structured), res.Answer)), sink, notify)
 	total := wire.Usage{ // both runs count toward budgets and the token ledger
 		InputTokens: res.Usage.InputTokens + again.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens + again.Usage.OutputTokens,
 		CacheCreationTokens: res.Usage.CacheCreationTokens + again.Usage.CacheCreationTokens,

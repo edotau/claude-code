@@ -131,7 +131,7 @@ generate: compile  ## Regenerate committed files: README menu image, overlay sch
 	$(BIN) help-svg --out docs/images/cli-menu.svg
 	UPDATE_OVERLAY_SCHEMA=1 $(GO) test ./internal/routing/agentconfig -run '^TestOverlaySchemaGolden$$' >/dev/null
 	$(GO) test ./internal/cli -run '^TestContractRegistryGolden$$' -update >/dev/null
-	$(BIN) index --write
+	CLAUDE_CONFIG_DIR="$(CURDIR)" $(BIN) index --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
 build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit
