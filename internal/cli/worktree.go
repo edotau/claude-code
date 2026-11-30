@@ -379,10 +379,12 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 	if dryRun {
 		return landDryRun(ctx, repo, req)
 	}
-	if q, ok := worktree.StagedFor(ctx, repo, req.Name); ok {
-		fmt.Printf("land %s: already staged (%s)\n", req.Name, q.Detail)
-		printDrainer(worktree.EnsureDrainer(repo))
-		return 0
+	if !req.Resume {
+		if q, ok := worktree.StagedFor(ctx, repo, req.Name); ok {
+			fmt.Printf("land %s: already staged (%s)\n", req.Name, q.Detail)
+			printDrainer(worktree.EnsureDrainer(repo))
+			return 0
+		}
 	}
 	var landed string
 	var staged bool
@@ -478,6 +480,13 @@ func landUnderLease(ctx context.Context, repo *worktree.Repo, req worktree.LandR
 		if waitedOn != "" && worktree.LaneLanded(repo, req.Name) {
 			fmt.Printf("land %s: already landed by %s\n", req.Name, waitedOn)
 			return nil
+		}
+		if waitedOn != "" && !req.Resume {
+			if q, ok := worktree.StagedFor(ctx, repo, req.Name); ok {
+				fmt.Printf("land %s: already staged (%s)\n", req.Name, q.Detail)
+				*staged = true
+				return nil
+			}
 		}
 		code = landLocked(ctx, repo, req, staged)
 		return nil
