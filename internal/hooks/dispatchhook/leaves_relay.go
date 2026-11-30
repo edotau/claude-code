@@ -55,12 +55,20 @@ func askVerb(words []string) string {
 	if words[0] == "agents" && slices.Contains([]string{"ask", "result"}, words[1]) {
 		return words[1]
 	}
-	if words[0] == "plan" && words[1] == "partition" && slices.ContainsFunc(words[2:], func(w string) bool {
+	if words[0] == "plan" && words[1] == "partition" && slices.ContainsFunc(beforeTerminator(words[2:]), func(w string) bool {
 		return w == "--run" || strings.HasPrefix(w, "--run=")
 	}) { // `plan partition --run "<task>"` dispatches the swarm: its leaves are asks
 		return "ask"
 	}
 	return ""
+}
+
+// beforeTerminator returns the words before a bare `--`; later words are literal arguments, not flags.
+func beforeTerminator(words []string) []string {
+	if i := slices.Index(words, "--"); i >= 0 {
+		return words[:i]
+	}
+	return words
 }
 
 // reviewVerb is `claude-code <external agent> review`: a vendor run that is no ask, so no job id is waited on.
