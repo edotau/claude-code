@@ -135,18 +135,19 @@ func Busy(in *core.Input) core.Result {
 // openAskLines caps the OPEN ASKS block, header included.
 const openAskLines = 8
 
-// openAsks ledgers a main session's typed prompt, then lists the session's open asks; stderr is the warning, if any.
+// openAsks ledgers a main session's typed prompt, then lists its earlier open asks; warn is the warning, if any.
 func openAsks(ctx context.Context, in *core.Input) (block, warn string) {
 	if !mainSession(ctx, in) {
 		return "", ""
 	}
-	p := strings.TrimSpace(in.Prompt)
+	p, id := strings.TrimSpace(in.Prompt), ""
 	if p != "" && !core.AutomatedDelivery(p) && !strings.HasPrefix(p, "[SYSTEM NOTIFICATION") && !strings.HasPrefix(p, "<task-notification") {
-		if _, err := worktree.NoteAsk(in.SessionID, p); err != nil {
+		var err error
+		if id, err = worktree.NoteAsk(in.SessionID, p); err != nil {
 			warn = fmt.Sprintf("worktree-busy: WARNING — ask ledger: %v", err)
 		}
 	}
-	block, err := worktree.AsksContext(in.SessionID, openAskLines)
+	block, err := worktree.AsksContext(in.SessionID, id, openAskLines)
 	if err != nil {
 		warn = core.JoinContext(warn, fmt.Sprintf("worktree-busy: WARNING — ask ledger: %v", err))
 	}
