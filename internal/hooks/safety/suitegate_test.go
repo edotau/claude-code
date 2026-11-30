@@ -123,7 +123,7 @@ func piPayload(cmd, cwd string) *core.Input {
 	return core.ParseInput(bytes.NewReader(doc))
 }
 
-// The suite is denied to any agent and in any linked worktree; the main session in the main checkout runs it.
+// The suite is denied to any agent; the main session runs it, with a note in a linked worktree.
 func TestSuiteVerdict(t *testing.T) {
 	t.Setenv(proc.DispatchIDEnv, "")
 	mainDir, linked := suiteCheckouts(t)
@@ -157,8 +157,8 @@ func suiteDenyNamesNext(t *testing.T, mainDir, linked string) {
 		!strings.Contains(r.Reason, "Leaves run no test") || !strings.Contains(r.Reason, lintVerb) || strings.Contains(r.Reason, goForm) {
 		t.Errorf("make test, subagent: got %v %q, want a block saying leaves run no test, naming %q", r.Decision, r.Reason, lintVerb)
 	}
-	if r := suiteVerdict(suitePayload("go test ./...", linked, "")); r.Decision != core.Block || !strings.Contains(r.Reason, goForm) {
-		t.Errorf("main session, linked worktree: got %v %q, want a block naming %q", r.Decision, r.Reason, goForm)
+	if r := suiteVerdict(suitePayload("go test ./...", linked, "")); r.Decision != core.Allow || !strings.Contains(r.Context, goForm) {
+		t.Errorf("main session, linked worktree: got %v %q, want an allow with a note naming %q", r.Decision, r.Context, goForm)
 	}
 }
 
@@ -189,8 +189,8 @@ func TestSuiteVerdictRTKJudge(t *testing.T) {
 		agent, cwd, cmd string
 		want            core.Decision
 	}{
-		{"codex", linked, "go test ./...", core.Block}, {"opencode", linked, "go test ./...", core.Block},
-		{"codex", linked, "rtk go test ./...", core.Block}, {"", mainDir, "go test ./...", core.Allow},
+		{"codex", linked, "go test ./...", core.Allow}, {"opencode", linked, "go test ./...", core.Allow},
+		{"codex", linked, "rtk go test ./...", core.Allow}, {"", mainDir, "go test ./...", core.Allow},
 		{"codex", mainDir, "go test ./...", core.Allow}, {"codex", linked, "go test -run '^TestX$' ./internal/x", core.Allow},
 	} {
 		doc := map[string]any{"tool_name": "Bash", "cwd": c.cwd, "tool_input": map[string]any{"command": c.cmd}}
@@ -252,8 +252,8 @@ func TestSuiteScopedSubtree(t *testing.T) {
 	if r := suiteVerdict(suitePayload("go test ./internal/hooks/...", linked, "")); r.Decision != core.Allow {
 		t.Errorf("main session subtree: got %v %q, want allow", r.Decision, r.Reason)
 	}
-	if r := suiteVerdict(suitePayload("go test ./internal/... ./...", linked, "")); r.Decision != core.Block {
-		t.Errorf("main session subtree plus root: got %v, want block", r.Decision)
+	if r := suiteVerdict(suitePayload("go test ./internal/... ./...", linked, "")); r.Decision != core.Allow || r.Context == "" {
+		t.Errorf("main session subtree plus root: got %v %q, want an allow with a note", r.Decision, r.Context)
 	}
 	if r := suiteVerdict(suitePayload("go test -list . ./internal/x", linked, "a1")); r.Decision != core.Allow || r.UpdatedInput != nil {
 		t.Errorf("leaf -list: got %v %v, want untouched allow", r.Decision, r.UpdatedInput)
@@ -268,8 +268,8 @@ func checkMainSuiteRuns(t *testing.T, name, cwd string, denied bool) {
 	t.Helper()
 	for _, cmd := range suiteRuns {
 		r := suiteVerdict(suitePayload(cmd, cwd, ""))
-		if denied != (r.Decision == core.Block) || denied && !strings.Contains(r.Reason, "main session") {
-			t.Errorf("%s: %q: got %v %q, want denied=%v", name, cmd, r.Decision, r.Reason, denied)
+		if r.Decision != core.Allow || r.UpdatedInput != nil || denied != strings.Contains(r.Context, "main session") {
+			t.Errorf("%s: %q: got %v %q, want an allow, noted=%v", name, cmd, r.Decision, r.Context, denied)
 		}
 	}
 	for _, cmd := range narrowRuns {
@@ -331,8 +331,8 @@ func suiteMainSessionMoves(t *testing.T, mainDir, linked string) {
 		{linked, "make -C " + linked + " -C " + mainDir + " test", false},
 		{linked, `cd "$DEST" && bash -c 'go test ./...'`, false}, {linked, "env -C " + mainDir + " go test ./...", false},
 	} {
-		if r := suiteVerdict(suitePayload(c.cmd, c.cwd, "")); (r.Decision == core.Block) != c.deny {
-			t.Errorf("main session in %s: %.70q: got %v, want denied=%v", filepath.Base(c.cwd), c.cmd, r.Decision, c.deny)
+		if r := suiteVerdict(suitePayload(c.cmd, c.cwd, "")); r.Decision != core.Allow || (r.Context != "") != c.deny {
+			t.Errorf("main session in %s: %.70q: got %v %q, want an allow, noted=%v", filepath.Base(c.cwd), c.cmd, r.Decision, r.Context, c.deny)
 		}
 	}
 }

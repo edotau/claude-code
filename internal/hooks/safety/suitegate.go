@@ -55,7 +55,7 @@ var suiteRules = map[string]suiteRule{
 	"gradle": {gradleSuite, gradForm}, "gradlew": {gradleSuite, gradForm},
 }
 
-// suiteVerdict blocks a whole-suite run by an agent, or by anyone in a linked worktree; any doubt allows.
+// suiteVerdict blocks an agent's whole-suite run and notes the main session's in a linked worktree; doubt allows.
 func suiteVerdict(in *core.Input) (res core.Result) {
 	defer func() {
 		if recover() != nil {
@@ -85,8 +85,12 @@ func suiteVerdict(in *core.Input) (res core.Result) {
 	return suiteDenyOrRewrite(in, cmd, form, kind, agent)
 }
 
-// suiteDenyOrRewrite is the deny, or for an agent's gate-less diff check the gates rewrite when it can be made.
+// suiteDenyOrRewrite is an agent's deny or gates rewrite; the main session is never denied, only noted.
 func suiteDenyOrRewrite(in *core.Input, cmd, form, kind string, agent bool) core.Result {
+	if !agent {
+		return core.Result{Context: "whole-suite " + kind + " run from a linked worktree ran as typed: " + suiteWhy +
+			". Narrowed form: " + form}
+	}
 	if form == diffForm && agent {
 		if res, ok := suiteRewrite(in, cmd); ok {
 			return res
