@@ -414,10 +414,13 @@ func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, st
 func commitAll(results, snaps map[string][]byte) error {
 	var done []string
 	for _, p := range slices.Sorted(maps.Keys(results)) {
-		if err := writeAtomic(p, results[p]); err != nil {
+		err := writeIfUnchanged(p, snaps[p], results[p])
+		if err != nil {
 			err = fmt.Errorf("%s: %w", p, err)
 			for _, d := range done {
-				if rerr := writeAtomic(d, snaps[d]); rerr != nil {
+				if cur, rd := os.ReadFile(d); rd != nil || !bytes.Equal(cur, results[d]) {
+					err = errors.Join(err, fmt.Errorf("not restoring %s: changed since written", d))
+				} else if rerr := writeAtomic(d, snaps[d]); rerr != nil {
 					err = errors.Join(err, fmt.Errorf("rollback %s: %w", d, rerr))
 				} else {
 					err = errors.Join(err, fmt.Errorf("restored %s", d))
@@ -428,6 +431,18 @@ func commitAll(results, snaps map[string][]byte) error {
 		done = append(done, p)
 	}
 	return nil
+}
+
+// writeIfUnchanged replaces p with data only while p still holds the bytes the fix was rendered from.
+func writeIfUnchanged(p string, want, data []byte) error {
+	cur, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(cur, want) {
+		return errors.New("changed since it was loaded; not overwriting")
+	}
+	return writeAtomic(p, data)
 }
 
 // writeGroups writes the fixes; a group touching a failing file is dropped whole and the rest re-rendered.
@@ -522,7 +537,8 @@ func classify(existing []edit, e edit) (dup, overlap bool) {
 	return dup, false
 }
 
-// planGroup returns a fix's new and all edits per file; a non-empty reason means the fix is skipped (ineligible target, not loaded, cross-file edit or overlap).
+// planGroup returns a fix's new and all edits per file; a non-empty reason means
+// the fix is skipped (ineligible target, not loaded, cross-file edit or overlap).
 func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, map[string][]edit, string) {
 	planned, full := map[string][]edit{}, map[string][]edit{}
 	snaps := map[string][]byte{}
