@@ -277,11 +277,11 @@ func TestTPMHopsHonorTokenScope(t *testing.T) {
 			fence          []string
 			want           int
 		}{
-			{"pinned", "", nil, 429},
+			{"pinned", "", nil, 200}, // a scope-only token takes one sibling hop on a TPM 429 (owner, 2026-11-30)
 			{"fenced", "databricks", []string{"first"}, 429},
 			{"auto failover", "databricks", nil, 200},
 			{"router secret", "", nil, 200},
-			{"team pinned", "", nil, 429},
+			{"team pinned", "", nil, 200},
 			{"team fenced", "databricks", []string{"first"}, 429},
 			{"team auto failover", "databricks", nil, 200},
 		} {
