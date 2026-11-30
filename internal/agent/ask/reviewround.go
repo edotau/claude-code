@@ -225,7 +225,7 @@ func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
 	return &st.Rounds[len(st.Rounds)-1]
 }
 
-// inheritSettled seeds a new (round-less) ledger's settled list from the other ledgers of its checkout, so a repeat is suppressed.
+// inheritSettled seeds a new ledger's settled list from its checkout's other ledgers.
 func (st *reviewFile) inheritSettled() {
 	if len(st.Rounds) > 0 {
 		return
