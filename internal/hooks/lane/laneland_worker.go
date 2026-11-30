@@ -229,7 +229,7 @@ func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
 	gitCtx, stop := context.WithTimeout(context.Background(), time.Minute)
 	base, _, _ := proc.Git(gitCtx, repo.Main, "symbolic-ref", "--short", "HEAD")
 	stop()
-	if j.verdict != "none" {
+	if j.verdict != "none" && !reviewedThisHead(j.lane, strings.Join(base, "")) {
 		startReview(j, strings.Join(base, ""), *q)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout) // after the loop, which can run long
@@ -242,6 +242,21 @@ func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
 	q.Reason, q.Detail = "build, vet or review not clean", capText(detail)
 	q.Next = "cd " + j.lane + " && claude-code review loop --base " + strings.Join(base, "") + " (fix build or vet first), then " + laneLandCmd(j.lane)
 	return true
+}
+
+// reviewedThisHead reports whether a review ledger already covers the lane's current patch.
+func reviewedThisHead(lane, base string) bool {
+	if worktree.LaneReviewReader == nil {
+		return false
+	}
+	v, err := worktree.LaneReviewReader(lane)
+	if err != nil || !v.Found || v.Reviewed == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	id, err := worktree.PatchID(ctx, lane, base)
+	return err == nil && id == v.Reviewed
 }
 
 // startReview runs the lane's review loop for a leaf that ended with UNFIXED items; the queue shows it "in review".
