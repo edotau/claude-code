@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -205,7 +206,7 @@ func applyHunks(path string, hunks [][2][]string) []change {
 // addedRestriction names the first restriction c adds ("" when none); JSON that does not parse is not judged.
 func addedRestriction(c change) string {
 	if kindOf(c.path) == policyGo {
-		return goAdded(c.before, c.after)
+		return goAdded(c.path, c.before, c.after)
 	}
 	var o, n any
 	if c.before != "" && json.Unmarshal([]byte(c.before), &o) != nil {
@@ -293,8 +294,9 @@ var blockMarkers = sync.OnceValue(func() []*regexp.Regexp {
 	var out []*regexp.Regexp
 	for _, p := range []string{
 		`\bcore\.Block\b`, `\bDecision:\s*Block\b`, `"(?:permissionDecision|decision)"\s*:\s*"deny"`,
-		`\bExit\(2\)|\bexit 2\b`, `(?i)\brefus(?:e|ed|es|al|als|ing)\b`,
-		"(?i)\\b(?:errors\\.New|Errorf)\\(\\s*[\"`][^\"`\\n]*\\b(?:blocked|denied|not allowed)", `\bBlocks:\s*true\b`,
+		`\bExit\(2\)|\bexit 2\b`,
+		"(?im)^\\s*return\\b[^\\n]*(?:errors\\.New|Errorf)\\(\\s*[\"`][^\"`\\n]*\\brefus(?:e|ed|es|al|als|ing)\\b",
+		"(?im)^\\s*return\\b[^\\n]*(?:errors\\.New|Errorf)\\(\\s*[\"`][^\"`\\n]*\\b(?:blocked|denied|not allowed)", `\bBlocks:\s*true\b`,
 	} {
 		out = append(out, regexp.MustCompile(p))
 	}
@@ -302,8 +304,8 @@ var blockMarkers = sync.OnceValue(func() []*regexp.Regexp {
 })
 
 // goAdded names the first block marker the Go code (comments blanked) gains; a move keeps every count.
-func goAdded(before, after string) string {
-	ob, nb := goCode(before), goCode(after)
+func goAdded(path, before, after string) string {
+	ob, nb := goCode(before+"\n"+branchRemoved(path)), goCode(after)
 	for _, re := range blockMarkers() {
 		if len(re.FindAllStringIndex(nb, -1)) > len(re.FindAllStringIndex(ob, -1)) {
 			return "adds a blocking path (" + re.String() + ")"
@@ -333,4 +335,24 @@ func goCode(src string) string {
 		}
 	}
 	return string(b)
+}
+
+// branchRemoved is the text of lines the lane branch removed from path since the merge-base, so restoring them adds nothing.
+func branchRemoved(path string) string {
+	dir := filepath.Dir(path)
+	base, err := exec.Command("git", "-C", dir, "merge-base", "HEAD", "main").Output()
+	if err != nil {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", dir, "diff", "-U0", strings.TrimSpace(string(base))+"..HEAD", "--", filepath.Base(path)).Output()
+	if err != nil {
+		return ""
+	}
+	var rm []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") {
+			rm = append(rm, l[1:])
+		}
+	}
+	return strings.Join(rm, "\n")
 }
