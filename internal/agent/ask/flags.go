@@ -35,14 +35,10 @@ type userFlag string
 func (u *userFlag) String() string   { return string(*u) }
 func (u *userFlag) IsBoolFlag() bool { return true }
 func (u *userFlag) Set(v string) error {
-	switch strings.ToLower(v) { // "user" is the overlay identity folded onto the flag
-	case providers.IdentityUser, "true", "t", "1":
-		*u = providers.IdentityUser
-	case "false", "f", "0":
-		*u = ""
-	default:
-		return errors.New("want true or false")
+	if v != "true" { // the flag package passes "true" for a bare --user; any typed value is refused
+		return errors.New("--user takes no value")
 	}
+	*u = providers.IdentityUser
 	return nil
 }
 

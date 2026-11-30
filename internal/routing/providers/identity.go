@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -78,11 +77,7 @@ func TakeUser(args []string) (bool, []string, error) {
 		case !hasVal:
 			user = true
 		default:
-			b, err := strconv.ParseBool(val)
-			if err != nil {
-				return false, nil, fmt.Errorf("--user=%q: want true or false", val)
-			}
-			user = b
+			return false, nil, fmt.Errorf("--user takes no value (got --user=%s)", val)
 		}
 	}
 	return user, rest, nil
