@@ -350,7 +350,12 @@ func routeModel(r *ModelRoute, p *providers.Provider, q ModelQuery, now time.Tim
 	if typed == "" {
 		typed, pinned = q.PinModel, q.PinModel != ""
 	}
-	wire, err := spellTyped(r, p, q, cmp.Or(typed, q.Default, models.Opus), now)
+	def := cmp.Or(q.Default, models.Opus)
+	if typed == "" && def == models.Fable && router.DatabricksModel(q.Agent, def, p) == "" && p.Models[def] == "" &&
+		p.Models[models.Opus] != "" { // a frontier tier on a row with no fable model runs its opus; a typed fable never swaps (R8)
+		def, r.Note = models.Opus, joinNotes(r.Note, fmt.Sprintf("profile %s has no fable model, so running its opus model", p.Name))
+	}
+	wire, err := spellTyped(r, p, q, cmp.Or(typed, def), now)
 	if err != nil && pinned {
 		wire, err = pinFallback(r, p, q, err, now)
 	}
@@ -440,13 +445,7 @@ func codexTierPin(r *ModelRoute, p *providers.Provider, q ModelQuery, typed stri
 func spellAlias(r *ModelRoute, p *providers.Provider, agent, typed, name string) (string, error) {
 	r.Alias = name
 	canonical, _ := models.Alias(name)
-	m := cmp.Or(router.DatabricksModel(agent, name, p), p.Models[name])
-	if m == "" && name == models.Fable && p.Models[models.Opus] != "" {
-		// frontier on a row with no fable model runs the row's opus model, and says so
-		r.Note = joinNotes(r.Note, fmt.Sprintf("profile %s has no fable model, so running its opus model", p.Name))
-		return spellAlias(r, p, agent, typed, models.Opus)
-	}
-	m = cmp.Or(m, canonical)
+	m := cmp.Or(router.DatabricksModel(agent, name, p), p.Models[name], canonical)
 	if m == "" {
 		return "", fmt.Errorf("%w: profile %s has no %s model", ErrModelRoute, p.Name, name)
 	}

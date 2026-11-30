@@ -675,16 +675,16 @@ func TestPinnedTargetSpellsOnlyServedPin(t *testing.T) {
 	}
 }
 
-// A row with no fable model runs its opus model for the frontier tier, and says so.
-func TestSpellAliasFableFallsBackToOpus(t *testing.T) {
+// A frontier tier on a row with no fable model runs its opus, and says so; a typed fable never swaps (R8).
+func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 	p := &providers.Provider{Name: "row", Provider: "openai", Models: map[string]string{"opus": "opus-id"}}
 	r := &ModelRoute{}
-	if got, err := spellAlias(r, p, "claude", "fable", models.Fable); err != nil || got != "opus-id" || r.Alias != models.Opus ||
-		!strings.Contains(r.Note, "no fable model") {
-		t.Fatalf("spellAlias = %q, %v, alias %q, note %q", got, err, r.Alias, r.Note)
+	if err := routeModel(r, p, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		r.Model != "opus-id" || !strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("tier fable: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
-	p.Models["fable"] = "fable-id"
-	if got, _ := spellAlias(&ModelRoute{}, p, "claude", "fable", models.Fable); got != "fable-id" {
-		t.Fatalf("spellAlias with a fable model = %q", got)
+	r = &ModelRoute{}
+	if err := routeModel(r, p, ModelQuery{Agent: "claude", Model: models.Fable}, time.Now()); err != nil || r.Model == "opus-id" {
+		t.Fatalf("typed fable swapped to %q (err %v)", r.Model, err)
 	}
 }
