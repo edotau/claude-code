@@ -258,6 +258,29 @@ func TestUsageOutputSharesTheQuotasRead(t *testing.T) {
 	}
 }
 
+func TestParseUsageReply(t *testing.T) {
+	usage := `{"status":"SUCCESS","response":"U","command":{"name":"usage","data":{"groups":[{"name":"G"}]}}}`
+	bare := `{"status":"SUCCESS","response":"B"}`
+	other := `{"status":"SUCCESS","response":"O","command":{"name":"model"}}`
+	cases := []struct {
+		name, out, response string
+		ok                  bool
+	}{
+		{"whole multiline JSON", "{\n \"status\": \"SUCCESS\",\n \"response\": \"W\"\n}", "W", true},
+		{"banner then JSON line", "agy v1 starting\n" + usage + "\n", "U", true},
+		{"response only", bare, "B", true},
+		{"bare line before usage line", bare + "\n" + usage, "U", true},
+		{"unrelated command only", other, "", false},
+		{"plain text", "Gemini Models\tWeekly\t9%\n", "", false},
+	}
+	for _, c := range cases {
+		res, ok := ParseUsageReply([]byte(c.out))
+		if ok != c.ok || res.Response != c.response {
+			t.Errorf("%s: got %q, %v; want %q, %v", c.name, res.Response, ok, c.response, c.ok)
+		}
+	}
+}
+
 func TestUsageTextReadsAgyJSON(t *testing.T) {
 	stubUsage(t, fixedUsage(`{"status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t96%\t2026-11-21T00:05:28Z\n"}`))
 	if rows, err := Quotas(context.Background()); err != nil || len(rows) != 1 || rows[0].Remaining != 96 {

@@ -169,33 +169,26 @@ type UsageReply struct {
 	} `json:"command"`
 }
 
-// ParseUsageReply is agy's SUCCESS usage reply: the whole output as JSON, else its first matching JSON line.
+// ParseUsageReply is agy's SUCCESS usage reply, the whole output or a JSON line; a "usage" command beats a bare one.
 func ParseUsageReply(out []byte) (UsageReply, bool) {
-	ok := func(b []byte) (UsageReply, bool) {
+	var bare UsageReply
+	found := false
+	candidates := append([][]byte{out}, bytes.Split(out, []byte("\n"))...)
+	for _, b := range candidates {
+		b = bytes.TrimSpace(b)
 		var res UsageReply
-		if json.Unmarshal(b, &res) == nil && res.usage() {
-			return res, true
-		}
-		return UsageReply{}, false
-	}
-	if res, found := ok(bytes.TrimSpace(out)); found {
-		return res, true
-	}
-	for line := range bytes.SplitSeq(out, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || line[0] != '{' {
+		if len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &res) != nil || res.Status != "SUCCESS" {
 			continue
 		}
-		if res, found := ok(line); found {
+		if res.Command.Name == "usage" {
 			return res, true
 		}
+		// a reply without the command block still carries the text grid in "response"
+		if !found && res.Command.Name == "" && res.Response != "" {
+			bare, found = res, true
+		}
 	}
-	return UsageReply{}, false
-}
-
-// usage is a SUCCESS usage reply; one without the command block still carries the text grid in "response".
-func (r UsageReply) usage() bool {
-	return r.Status == "SUCCESS" && (r.Command.Name == "usage" || r.Command.Name == "" && r.Response != "")
+	return bare, found
 }
 
 // usageText is the tab-separated text of agy's JSON reply (its "response" field); other output passes through.
