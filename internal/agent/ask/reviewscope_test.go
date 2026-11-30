@@ -64,6 +64,29 @@ func TestScopedPatchMixedHunksRenumber(t *testing.T) {
 	}
 }
 
+func TestScopedPatchOutOfScopeLengthChangeRenumbers(t *testing.T) {
+	before := "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n"
+	cases := []struct{ name, after, want string }{
+		{"insertion", "l1\nl2\nx\ny\nl3\nl4\nl5\nl6\nl7\nL8\nl9\n", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nL8\nl9\n"},
+		{"deletion", "l1\nl3\nl4\nl5\nl6\nl7\nL8\nl9\n", "l1\nl2\nl3\nl4\nl5\nl6\nl7\nL8\nl9\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// only the l8 rewrite is in scope; the earlier length-changing hunk is dropped, so no shift applies
+			patch, dropped, got := scopedApply(t, before, c.after, []hunk{{start: 8, added: 1}})
+			if got != c.want {
+				t.Errorf("applied = %q, want %q\n%s", got, c.want, patch)
+			}
+			if !strings.Contains(patch, "@@ -8,1 +8,1 @@") {
+				t.Errorf("patch lacks renumbered header:\n%s", patch)
+			}
+			if len(dropped) != 1 || dropped[0] != "a.txt" {
+				t.Errorf("dropped = %v, want [a.txt]", dropped)
+			}
+		})
+	}
+}
+
 func TestScopedPatchDeletionAndNoFinalNewline(t *testing.T) {
 	// a pure deletion in scope: l2 goes, the rewrite of l4 is out of scope
 	patch, _, got := scopedApply(t, "l1\nl2\nl3\nl4\n", "l1\nl3\nL4\n", []hunk{{start: 2, added: 1}})

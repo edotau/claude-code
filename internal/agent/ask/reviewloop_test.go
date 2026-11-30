@@ -78,7 +78,7 @@ func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
 		st := newReviewFile("head", "head", nil)
 		for i, file := range []string{"a/x.go", "b/y.go", "c/z.go"} { // far apart: neither churn nor high-repeat applies
 			st.addRound([]reviewReport{report("codex", finding(c.sev, file, 10*(i+1), "distinct defect number "+file))})
-			if reason, done := st.stop(); i < 2 && c.sev == "MEDIUM" && done {
+			if reason, done := st.stop(); i < 2 && done != (c.want == "clean") {
 				t.Fatalf("round %d stopped as %q before round 3", i+1, reason)
 			}
 		}
