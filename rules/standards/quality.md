@@ -84,9 +84,10 @@ Live-first and test contracts: `testing-guidelines.md`.
 
 ## Completion
 
-Require review (`claude-code review loop` on the diff; `/code-review` only as the in-session fresh-context pass), green scoped checks, manual checks for user-facing changes, current docs/links and
-R28's bar (severity: `skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code
-at once (R25); only owner judgments (R25, R27) wait.
+Require review (`claude-code review loop` on the diff; `/code-review` only as the in-session fresh-context pass), green
+scoped checks, manual checks for user-facing changes, current docs/links and R28's bar (severity:
+`skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code at once (R25); only owner
+judgments (R25, R27) wait.
 
 **Review loop (R28):** each lane runs `claude-code review loop` (`--mode review`) on its own diff in its lane gate,
 before landing: one fix round, one final review, then land once the ledger stops clean (`worktree land` refuses
