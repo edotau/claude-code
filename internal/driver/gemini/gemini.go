@@ -394,8 +394,16 @@ func agyArgv(r agyRequest) []string {
 	if r.PrintTimeout > 0 {
 		argv = append(argv, "--print-timeout", fmt.Sprintf("%ds", int(r.PrintTimeout.Seconds())))
 	}
-	settingsArgv, _ := agySettingsArgv(r.SettingsArgv, nil)
+	settingsArgv, _ := agySettingsArgv(r.SettingsArgv, nil) // callers run checkAgySettings first, so this cannot fail
 	return append(append(argv, settingsArgv...), "-p=")
+}
+
+// checkAgySettings fails when r.SettingsArgv holds a --settings value agyArgv could not merge.
+func checkAgySettings(r agyRequest) error {
+	if _, err := agySettingsArgv(r.SettingsArgv, nil); err != nil {
+		return fmt.Errorf("agy: settings: %w", err)
+	}
+	return nil
 }
 
 // ensureAgyPackDir creates the pack dir for a tools run: agy fails every command when an --add-dir is missing.
@@ -461,6 +469,9 @@ func runAgy(ctx context.Context, r agyRequest, sink wire.Sink) (wire.Result, err
 		return wire.Result{}, err
 	}
 	r = headlessAgy(ctx, agent.DispatchIDOf(ctx), r)
+	if err := checkAgySettings(r); err != nil {
+		return wire.Result{}, err
+	}
 	if err := ensureAgyPackDir(r); err != nil {
 		return wire.Result{}, err
 	}
@@ -1015,6 +1026,9 @@ func (b *agyLive) Build(ctx context.Context, req agent.RunOptions) (*exec.Cmd, *
 	}
 	if req.AppendSystemPrompt != "" {
 		b.intro += agent.Preamble(req.AppendSystemPrompt)
+	}
+	if err := checkAgySettings(areq); err != nil {
+		return nil, nil, "", err
 	}
 	if err := ensureAgyPackDir(areq); err != nil {
 		return nil, nil, "", err

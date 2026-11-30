@@ -56,6 +56,35 @@ func TestContestNeedsReadableCite(t *testing.T) {
 			t.Errorf("contest with cite %q was accepted", cite)
 		}
 	}
+	body := []byte(strings.Repeat("line\n", 12))
+	sibling := root + "-extra" // shares the root's name as a prefix
+	main := t.TempDir()
+	for _, d := range []string{sibling, filepath.Join(main, ".git", "worktrees", "w")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { os.RemoveAll(sibling) })
+	ptr := "gitdir: " + filepath.Join(main, ".git", "worktrees", "w") + "\n"
+	for f, data := range map[string][]byte{
+		filepath.Join(sibling, "a.go"): body,
+		filepath.Join(main, "a.go"):    body,
+		filepath.Join(root, ".git"):    []byte(ptr),
+	} {
+		if err := os.WriteFile(f, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cite := range []string{sibling + "/a.go:1", "/etc/hosts:1", filepath.Join(root, "..", "a.go") + ":1"} {
+		if err := checkCite(root, cite); err == nil {
+			t.Errorf("cite %q outside the repo was accepted", cite)
+		}
+	}
+	for _, cite := range []string{filepath.Join(root, "a.go") + ":5", filepath.Join(main, "a.go") + ":5"} {
+		if err := checkCite(root, cite); err != nil {
+			t.Errorf("cite %q inside the repo or its main checkout: %v", cite, err)
+		}
+	}
 	if err := st.resolve(root, "codex-1-1", "contest", "a.go:5"); err != nil {
 		t.Fatalf("contest with a readable cite: %v", err)
 	}
