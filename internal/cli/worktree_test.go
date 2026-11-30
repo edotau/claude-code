@@ -119,8 +119,11 @@ func TestCmdWorktreeGateWriteFailure(t *testing.T) {
 	}
 }
 
-// create prints the new worktree's path on its branch (default worktree-<name>) and list then shows it.
+// create prints the new worktree's path and branch, then list shows it; cases share one repo and clean up after.
 func TestCmdWorktreeCreateThenListShowsIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := gitRepoCLI(t)
+	t.Chdir(repo)
 	for _, tc := range []struct {
 		args   []string
 		branch string
@@ -130,13 +133,16 @@ func TestCmdWorktreeCreateThenListShowsIt(t *testing.T) {
 		{[]string{"create", "dots.and-dashes_123"}, "worktree-dots.and-dashes_123"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			t.Chdir(gitRepoCLI(t))
 			code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
 			if code != 0 {
 				t.Fatalf("create: code=%d stderr=%q", code, errb)
 			}
-			branch, err := exec.Command("git", "-C", strings.TrimSpace(out), "branch", "--show-current").Output()
+			dest := strings.TrimSpace(out)
+			t.Cleanup(func() {
+				hosttest.In(t, repo, "worktree", "remove", "--force", dest)
+				hosttest.In(t, repo, "branch", "-D", tc.branch)
+			})
+			branch, err := exec.Command("git", "-C", dest, "branch", "--show-current").Output()
 			if err != nil || strings.TrimSpace(string(branch)) != tc.branch {
 				t.Fatalf("branch = %q, err %v, want %s", branch, err, tc.branch)
 			}
@@ -151,28 +157,21 @@ func TestCmdWorktreeCreateThenListShowsIt(t *testing.T) {
 
 // Only a plain clean of an eligible worktree removes it; --dry-run and clean-all without --yes only preview.
 func TestCmdWorktreeCleanEligible(t *testing.T) {
-	create := func(t *testing.T) string {
-		t.Setenv("HOME", t.TempDir())
-		t.Chdir(gitRepoCLI(t))
-		_, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"create", "mergeable"}) })
-		return strings.TrimSpace(out)
-	}
-	shared := create(t) // previews never remove it, so they share one fixture; the removing case builds its own
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(gitRepoCLI(t))
+	_, created, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"create", "mergeable"}) })
+	dest := strings.TrimSpace(created) // previews never remove it, so the removing case runs last on the same fixture
 	for _, tc := range []struct {
 		args    []string
 		want    string
 		removed bool
 	}{
 		{[]string{"clean", "--dry-run", "mergeable"}, "eligible:", false},
-		{[]string{"clean", "mergeable"}, "removed:", true},
 		{[]string{"clean-all"}, "preview only", false},
 		{[]string{"clean-all", "--dry-run", "--yes"}, "preview only", false}, // the safer flag wins
+		{[]string{"clean", "mergeable"}, "removed:", true},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			dest := shared
-			if tc.removed {
-				dest = create(t)
-			}
 			code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
 			if code != 0 || !strings.Contains(out, tc.want) {
 				t.Fatalf("code=%d out=%q, want 0 and %q", code, out, tc.want)
@@ -248,20 +247,37 @@ func forceBranchList(t *testing.T, repo, branch string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// A plain clean refuses a dirty (even merged) worktree and keeps it and its branch.
-func TestCmdWorktreeCleanForceRefusedWithoutFlag(t *testing.T) {
+// Neither case removes the worktree or its branch, so both share one dirty fixture.
+func TestCmdWorktreeCleanForceKeepsWorktreeAndMain(t *testing.T) {
 	repo, wt := forceFixtureDirty(t)
-	landFixtureCLIRun(t, repo, "merge", "-q", "--ff-only", "worktree-feature")
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "feature"}) })
-	if code == 0 || !strings.Contains(out, "refused:") {
-		t.Fatalf("plain clean of a dirty worktree: code=%d out=%q, want a refused: line", code, out)
-	}
-	if _, err := os.Stat(wt); err != nil {
-		t.Fatalf("worktree must survive a refused clean: %v", err)
-	}
-	if forceBranchList(t, repo, "worktree-feature") == "" {
-		t.Fatal("branch must survive a refused clean")
-	}
+	// A plain clean refuses a dirty (even merged) worktree and keeps it and its branch.
+	t.Run("RefusedWithoutFlag", func(t *testing.T) {
+		landFixtureCLIRun(t, repo, "merge", "-q", "--ff-only", "worktree-feature")
+		code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "feature"}) })
+		if code == 0 || !strings.Contains(out, "refused:") {
+			t.Fatalf("plain clean of a dirty worktree: code=%d out=%q, want a refused: line", code, out)
+		}
+		if _, err := os.Stat(wt); err != nil {
+			t.Fatalf("worktree must survive a refused clean: %v", err)
+		}
+		if forceBranchList(t, repo, "worktree-feature") == "" {
+			t.Fatal("branch must survive a refused clean")
+		}
+	})
+	t.Run("NeverTouchesMainCheckout", func(t *testing.T) {
+		for _, name := range []string{"..", "../" + filepath.Base(repo), repo, "."} {
+			code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "--force", name}) })
+			if code == 0 {
+				t.Errorf("clean --force %q must fail", name)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+			t.Fatalf("main checkout damaged: %v", err)
+		}
+		if forceBranchList(t, repo, "worktree-feature") == "" {
+			t.Fatal("unrelated branch lost")
+		}
+	})
 }
 
 func TestCmdWorktreeCleanForceDiscardsDirtyUnmerged(t *testing.T) {
@@ -281,22 +297,6 @@ func TestCmdWorktreeCleanForceDiscardsDirtyUnmerged(t *testing.T) {
 		if !strings.Contains(out+errb, want) {
 			t.Errorf("summary %q lacks %q", out+errb, want)
 		}
-	}
-}
-
-func TestCmdWorktreeCleanForceNeverTouchesMainCheckout(t *testing.T) {
-	repo := landFixtureCLISetup(t)
-	for _, name := range []string{"..", "../" + filepath.Base(repo), repo, "."} {
-		code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "--force", name}) })
-		if code == 0 {
-			t.Errorf("clean --force %q must fail", name)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
-		t.Fatalf("main checkout damaged: %v", err)
-	}
-	if forceBranchList(t, repo, "worktree-feature") == "" {
-		t.Fatal("unrelated branch lost")
 	}
 }
 
@@ -521,8 +521,8 @@ func TestWorktreeListJSONWriteError(t *testing.T) {
 	}
 }
 
-// An operation saved for another repo must not resume against this checkout.
-func TestCmdWorktreeLandResumeWrongRepoOperationFails(t *testing.T) {
+// Both resume refusals leave main untouched and use distinct worktree names, so they share one fixture.
+func TestCmdWorktreeLandResumeRefusals(t *testing.T) {
 	repo := landFixtureCLISetup(t)
 	mainBefore := cliHeadOf(t, repo)
 	r, err := worktree.ResolveRepo(repo)
@@ -531,29 +531,26 @@ func TestCmdWorktreeLandResumeWrongRepoOperationFails(t *testing.T) {
 	}
 	// operationPath hashes the full path, so the same basename under another parent cannot match.
 	otherRepoWithSameBasename := filepath.Join(r.Main, "..", "other-"+filepath.Base(r.Main), filepath.Base(r.Main))
-	op := &worktree.Operation{
-		Repo:      otherRepoWithSameBasename,
-		Worktree:  "feature",
-		Phase:     "resolving",
-		Agent:     "claude",
-		StartedAt: time.Now(),
-		Deadline:  time.Now().Add(10 * time.Minute),
-	}
-	if err := worktree.SaveOperation(op); err != nil {
-		t.Fatal(err)
-	}
-
-	code, _, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"land", "--resume", "feature"})
-	})
-	if code == 0 {
-		t.Fatalf("want non-zero exit for a wrong-repo operation, stderr=%q", errb)
-	}
-	if !strings.Contains(errb, "no in-progress") {
-		t.Fatalf("stderr = %q, want no operation found for this repo", errb)
-	}
-	if cliHeadOf(t, repo) != mainBefore {
-		t.Fatal("main HEAD changed despite a wrong-repo operation")
+	for _, tc := range []struct{ name, opRepo, wt, want string }{
+		{"WrongRepoOperationFails", otherRepoWithSameBasename, "feature", "no in-progress"}, // saved for another repo
+		{"MissingWorktreeFails", r.Main, "ghost", "not found"},                              // fails before polling or changing main
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := &worktree.Operation{Repo: tc.opRepo, Worktree: tc.wt, Phase: "resolving", Agent: "claude",
+				StartedAt: time.Now(), Deadline: time.Now().Add(10 * time.Minute)}
+			if err := worktree.SaveOperation(op); err != nil {
+				t.Fatal(err)
+			}
+			code, _, errb := hosttest.CaptureOutput(t, func() int {
+				return cmdWorktree([]string{"land", "--resume", tc.wt})
+			})
+			if code == 0 || !strings.Contains(errb, tc.want) {
+				t.Fatalf("resume %s: code=%d stderr=%q, want non-zero naming %q", tc.wt, code, errb, tc.want)
+			}
+			if cliHeadOf(t, repo) != mainBefore {
+				t.Fatal("main HEAD changed despite the refusal")
+			}
+		})
 	}
 }
 
@@ -648,40 +645,6 @@ func resolvedLandOperationFixture(t *testing.T, repo, id string) *worktree.LandP
 		t.Fatal(err)
 	}
 	return plan
-}
-
-// A missing worktree must fail clearly before polling it or changing main.
-func TestCmdWorktreeLandResumeMissingWorktreeFails(t *testing.T) {
-	repo := landFixtureCLISetup(t)
-	mainBefore := cliHeadOf(t, repo)
-	r, err := worktree.ResolveRepo(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	op := &worktree.Operation{
-		Repo:      r.Main,
-		Worktree:  "ghost",
-		Phase:     "resolving",
-		Agent:     "claude",
-		StartedAt: time.Now(),
-		Deadline:  time.Now().Add(10 * time.Minute),
-	}
-	if err := worktree.SaveOperation(op); err != nil {
-		t.Fatal(err)
-	}
-
-	code, _, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"land", "--resume", "ghost"})
-	})
-	if code == 0 {
-		t.Fatalf("want non-zero exit for a missing worktree, stderr=%q", errb)
-	}
-	if !strings.Contains(errb, "not found") {
-		t.Fatalf("stderr = %q, want a not-found message", errb)
-	}
-	if cliHeadOf(t, repo) != mainBefore {
-		t.Fatal("main HEAD changed despite a missing worktree")
-	}
 }
 
 func TestCmdWorktreeCleanForceBranchDeletionFailure(t *testing.T) {
