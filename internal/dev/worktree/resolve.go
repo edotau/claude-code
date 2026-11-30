@@ -198,6 +198,10 @@ const (
 // resolveWithAgent drives one agent resolution, taking no lock (the caller holds the lease); op == nil runs fresh.
 func resolveWithAgent(ctx context.Context, repo *Repo, plan *LandPlan, agentName string, op *Operation) (*Operation, *LandResult, error) {
 	if op != nil {
+		if !op.AgentExitOK {
+			return nil, nil, fmt.Errorf(
+				"resolve: operation %s has no persisted successful agent-exit receipt (phase %q) — the agent may still be running or never completed; refusing to resume", op.ID, op.Phase)
+		}
 		return pollUntilResolved(ctx, op, plan.WorktreePath)
 	}
 	materialized, err := materializeConflict(ctx, plan)
