@@ -93,8 +93,7 @@ func claimJevFill(key, brief string) bool {
 	return takeOverStaleMarker(own, marker)
 }
 
-// takeOverStaleMarker replaces a dead fill's marker with own. Takeovers serialize on a per-key lock and re-stat
-// inside it, so a live marker is never removed; an unlocked first-try Link racing in leaves one winner, as Link fails on an existing marker.
+// takeOverStaleMarker replaces a dead fill's marker with own; a per-key lock plus a re-stat keeps a live marker.
 func takeOverStaleMarker(own, marker string) bool {
 	won := false
 	_, _ = paths.TryFileLock(marker+".lock", 0, func() error {
