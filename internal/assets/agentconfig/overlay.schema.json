@@ -148,9 +148,7 @@
     },
     "identity": {
       "enum": [
-        "auto",
-        "user",
-        "sp"
+        "user"
       ]
     },
     "keep": {
