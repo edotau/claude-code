@@ -120,6 +120,7 @@ func TestQuotaClassification(t *testing.T) {
 		{"Out of usage credits", true, false},
 		{"You've hit your channel's monthly spend limit.", true, false},
 		{"You've hit your fast limit", false, false},
+		{"claude success: You've hit your Fable limit · resets 11am (America/New_York)", true, false},
 		{"429 Too Many Requests, retry in 2s", false, false},
 		{"rate limit exceeded", false, false},
 		{"premium request quota exhausted", true, false},
