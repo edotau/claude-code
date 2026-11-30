@@ -102,24 +102,15 @@ func treeOf(ctx context.Context, dir, from string, args ...string) (string, erro
 	return strings.TrimSpace(out), err
 }
 
-// linksStayInside skips simplify when a tracked symlink is absolute or leaves the repo: no write can reach the lane.
+// linksStayInside skips simplify on a tree with any symlink: a link (chained or not) could carry a write to the lane.
 func linksStayInside(ctx context.Context, root, tree string) error {
 	out, err := gitIn(ctx, root, "", "", "ls-tree", "-r", "-z", tree)
 	if err != nil {
 		return err
 	}
 	for e := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
-		meta, path, ok := strings.Cut(e, "\t")
-		f := strings.Fields(meta)
-		if !ok || len(f) < 3 || f[0] != "120000" {
-			continue
-		}
-		target, err := gitIn(ctx, root, "", "", "cat-file", "blob", f[2])
-		if err != nil {
-			return err
-		}
-		if filepath.IsAbs(target) || !filepath.IsLocal(filepath.Join(filepath.Dir(path), target)) {
-			return fmt.Errorf("simplify skipped: %s links outside the repo (%s)", path, target)
+		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "120000 ") {
+			return fmt.Errorf("simplify skipped: the tree has a symlink (%s)", path)
 		}
 	}
 	return nil
@@ -169,7 +160,7 @@ func scopedPatch(ctx context.Context, dir, tree string, scope map[string][]hunk)
 		if name == "" {
 			continue
 		}
-		patch, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--binary",
+		patch, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--binary",
 			"--unified=0", tree, "--", name)
 		if err != nil {
 			return "", dropped, err
