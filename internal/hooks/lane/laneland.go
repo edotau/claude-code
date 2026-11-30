@@ -209,8 +209,7 @@ func collectMoves(done <-chan tipMove, pending int, drop []bool) int {
 	return 0
 }
 
-// liveQueued is this repo's queued lanes minus those whose branch tip moved after the entry was written;
-// it also returns how many lanes were still undecided when the tip reads timed out.
+// liveQueued is the queued lanes whose tip has not moved since queueing, plus the count left undecided at timeout.
 func liveQueued(main string) ([]worktree.QueuedLane, int) {
 	queued := worktree.Queued(main)
 	if len(queued) == 0 {

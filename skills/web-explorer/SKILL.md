@@ -72,7 +72,8 @@ tvly search 'Go 1.26 release date' --depth advanced --time-range year --include-
   official page.
 - Test a lead at once (search its name plus details, or extract its page); a contradicting source rules it out, an
   unconfirmed detail does not.
-- Reformulate at most twice (synonym, official name, drop a noisy term): about 3 searches per question; keep going when results are improving.
+- Reformulate (synonym, official name, drop a noisy term): about 3 searches per question;
+  keep going when results are improving.
 
 ## Read and cite
 
@@ -87,7 +88,7 @@ tvly search 'Go 1.26 release date' --depth advanced --time-range year --include-
 
 ## Know when to stop
 
-After about 3 searches without an answering source, say "not found" and list what you tried; keep going while results are improving.
+After about 3 searches without an answering source and no improving results, say "not found" and list what you tried.
 
 ## Keep output small
 
