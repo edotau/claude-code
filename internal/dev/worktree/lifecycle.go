@@ -599,11 +599,11 @@ var removeMu sync.Mutex
 
 // removeMerged removes a worktree that passed every recheck, deletes its merged branch and closes the ledger once.
 func removeMerged(repo *Repo, name, dest string, entry Entry, result CleanResult, log io.Writer, closing LedgerClose) CleanResult {
-	ctx, cancel := gitTimeoutCtx()
-	defer cancel()
 	// keyed by the canonical path, so computed while dest still exists
 	laneInbox := inbox(LaneInbox(dest))
 	removeMu.Lock()
+	ctx, cancel := gitTimeoutCtx() // after the lock, so queued removals keep their full budget
+	defer cancel()
 	out, err := gitCmd(ctx, "-C", repo.Main, "worktree", "remove", dest).CombinedOutput()
 	if err != nil {
 		removeMu.Unlock()

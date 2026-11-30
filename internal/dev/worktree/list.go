@@ -582,10 +582,20 @@ func activity(gitDir, worktreePath string) (time.Time, string) {
 // probeTimeout bounds each read-only git/lsof/ps probe so a hung filesystem cannot block List, inspect or Clean.
 var probeTimeout = 30 * time.Second
 
+// tagShares reports whether a tag may share the branch name (--short would disambiguate); unknown counts as yes.
+func tagShares(main, branch string) bool {
+	gitDir, err := gitDirFromPath(main)
+	if err != nil {
+		return true
+	}
+	exists, known := refExists(commonDirOf(gitDir), "refs/tags/"+branch)
+	return exists || !known
+}
+
 // currentBranch is main's checked-out branch (the merge target); detached HEAD uses the OID.
 func currentBranch(main string) (string, error) {
 	if ref, sha, ok := readHEAD(main); ok {
-		if branch, isBranch := strings.CutPrefix(ref, "refs/heads/"); isBranch {
+		if branch, isBranch := strings.CutPrefix(ref, "refs/heads/"); isBranch && !tagShares(main, branch) {
 			return branch, nil
 		} else if sha != "" {
 			return sha, nil
