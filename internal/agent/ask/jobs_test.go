@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -632,5 +634,192 @@ func TestMsgSendCallParentNote(t *testing.T) {
 	}
 	if _, err := msgSendCall("claude", json.RawMessage(`{"to":"@parent","text":"x","files":["f"]}`)); err == nil {
 		t.Fatal("parent note swallowed an attachment")
+	}
+}
+
+func TestChatRosterJSONAndVendorFamilies(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := worktree.PostMsg("#discover", "alpha", "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := hosttest.CaptureOutput(t, func() int { return RosterMsg("codex", "json") })
+	var roster ChatRoster
+	if code != 0 || json.Unmarshal([]byte(out), &roster) != nil || roster.Self != "codex" {
+		t.Fatalf("roster: exit %d: %s %s", code, out, stderr)
+	}
+	if len(roster.Chats) != 2 || roster.Chats[0].Unread != 1 || len(roster.Peers) != 6 {
+		t.Fatalf("roster = %+v", roster)
+	}
+	assertChatJSONKeys(t, out, "chats", []string{"chat", "kind", "unread", "total", "members", "last_seq", "last_ts", "last_from", "last_text"})
+	assertChatJSONKeys(t, out, "peers", []string{"name", "kind", "online", "status", "model", "cwd", "pid", "dispatch_id"})
+	assertOfflineVendors(t, roster.Peers)
+}
+
+func assertOfflineVendors(t *testing.T, peers []worktree.PeerInfo) {
+	t.Helper()
+	for _, peer := range peers {
+		if peer.Online || peer.Kind != "vendor" || peer.Status != "offline" {
+			t.Fatalf("offline vendor = %+v", peer)
+		}
+	}
+}
+
+func assertChatJSONKeys(t *testing.T, raw, field string, want []string) {
+	t.Helper()
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(envelope[field], &entries); err != nil || len(entries) == 0 {
+		t.Fatalf("%s entries: %s, %v", field, raw, err)
+	}
+	got := []string{}
+	for key := range entries[0] {
+		got = append(got, key)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s keys = %v, want %v", field, got, want)
+	}
+}
+
+func TestVendorPeersIncludesRunningDispatchMetadata(t *testing.T) {
+	recs := []agent.Record{
+		{ID: "live-one", Agent: "codex", Status: "running", PID: 123,
+			Request: agent.RunOptions{Model: "model", WorkDir: "/repo"}},
+		{ID: "live-two", Agent: "codex", Status: "running"},
+		{ID: "finished", Agent: "gemini", Status: "ok"},
+		{ID: "session", Agent: "claude", Status: "running"},
+	}
+	peers := vendorPeers(recs)
+	if len(peers) != 7 || peers[0].DispatchID != "live-one" || peers[0].Model != "model" || peers[0].Cwd != "/repo" {
+		t.Fatalf("vendor peers = %+v", peers)
+	}
+	if !peers[0].Online || peers[0].PID != 123 || peers[1].Name != "codex" {
+		t.Fatalf("running vendors = %+v", peers[:2])
+	}
+}
+
+func TestHistoryMsgJSONPeekAndJoin(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := worktree.PostMsg("#thread", "alpha", "own", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worktree.PostMsg("#thread", "beta", "reply", nil); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := hosttest.CaptureOutput(t, func() int { return HistoryMsg("#thread", "alpha", "json", 10, true) })
+	var history worktree.ChatHistory
+	if code != 0 || json.Unmarshal([]byte(out), &history) != nil || len(history.Messages) != 2 {
+		t.Fatalf("history: exit %d: %s %s", code, out, stderr)
+	}
+	assertChatJSONKeys(t, out, "messages", []string{"schema", "seq", "ts", "from", "text", "files", "read_by", "unread"})
+	unread, err := worktree.ReadMsgs("#thread", "alpha")
+	if err != nil || len(unread) != 1 || unread[0].Text != "reply" {
+		t.Fatalf("peek consumed inbox = %v, %v", unread, err)
+	}
+}
+
+func TestJoinMsgEnrollsReader(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	code, _, _ := hosttest.CaptureOutput(t, func() int { return JoinMsg("#thread", "pi") })
+	rooms, err := worktree.ChatsFor("pi")
+	if code != 0 || err != nil || !slices.Contains(rooms, "#thread") {
+		t.Fatalf("join = %d, %v, %v", code, rooms, err)
+	}
+}
+
+func TestMsgMCPHistoryAndRoster(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := worktree.PostMsg("#context", "alpha", "own", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range msgTools("alpha") {
+		if tool.Name == "msg_roster" {
+			out, err := tool.Call(t.Context(), json.RawMessage(`{}`))
+			var roster ChatRoster
+			if err != nil || json.Unmarshal([]byte(out), &roster) != nil || roster.Self != "alpha" {
+				t.Fatalf("MCP roster = %s, %v", out, err)
+			}
+		}
+	}
+}
+
+func TestMsgMCPHistory(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := worktree.PostMsg("#context", "alpha", "own", nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := msgReadCall("alpha", json.RawMessage(`{"chat":"#context","history":1,"peek":true}`))
+	var history worktree.ChatHistory
+	if err != nil || json.Unmarshal([]byte(out), &history) != nil || len(history.Messages) != 1 {
+		t.Fatalf("MCP history = %s, %v", out, err)
+	}
+	if _, err := msgReadCall("alpha", json.RawMessage(`{"history":1}`)); !errors.Is(err, worktree.ErrMsgInput) {
+		t.Fatalf("history without chat = %v", err)
+	}
+}
+
+func TestMsgViewModes(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	cases := []struct {
+		args    []string
+		pos     []string
+		code    int
+		handled bool
+	}{
+		{nil, nil, 0, false},
+		{[]string{"--join"}, []string{"#new"}, 0, true},
+		{[]string{"--history", "0", "--peek"}, []string{"#new"}, 0, true},
+		{[]string{"--roster"}, nil, 0, true},
+		{[]string{"--peek"}, nil, 2, true},
+		{[]string{"--join", "--roster"}, nil, 2, true},
+		{[]string{"--chat", "#new"}, nil, 2, true},
+	}
+	for _, tc := range cases {
+		fs := flag.NewFlagSet("msg", flag.ContinueOnError)
+		view := MsgViewFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		handled := false
+		code, _, _ := hosttest.CaptureOutput(t, func() int {
+			var code int
+			code, handled = view.Run(tc.pos, "pi", "json", nil)
+			return code
+		})
+		if code != tc.code || handled != tc.handled {
+			t.Fatalf("%v: code %d, handled %v", tc.args, code, handled)
+		}
+	}
+}
+
+func TestMsgTUICommandUsesBundleOrTSX(t *testing.T) {
+	hosttest.SkipOnWindows(t, "fake executable")
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "node"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "mods", "agents-chat", "tui")
+	for _, entry := range []string{"index.tsx", "dist/index.mjs"} {
+		if err := paths.AtomicWrite(filepath.Join(root, entry), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := msgTUICommand("#room", "codex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{filepath.Join(dir, "node")}
+		if entry == "index.tsx" {
+			want = append(want, "--import", "tsx")
+		}
+		want = append(want, filepath.Join(root, entry), "--chat", "#room", "--from", "codex", "--config-dir", dir)
+		if !slices.Equal(cmd.Args, want) || cmd.Dir != root {
+			t.Fatalf("TUI command = %v (cwd %s), want %v", cmd.Args, cmd.Dir, want)
+		}
 	}
 }

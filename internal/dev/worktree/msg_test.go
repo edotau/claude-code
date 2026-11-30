@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -133,5 +134,196 @@ func TestCallerNameWithinSkipsOuterSession(t *testing.T) {
 	}
 	if got := CallerNameWithin(os.Getpid()); got != "" {
 		t.Fatalf("inherited outer session = %q", got)
+	}
+}
+
+func registerChatPeer(t *testing.T, name string, pid int) {
+	t.Helper()
+	raw, err := json.Marshal(SessionEntry{PID: pid, SessionID: name + "-session", Name: name, Status: "idle", Cwd: "/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := paths.AtomicWrite(filepath.Join(paths.ConfigDir(), "sessions", name+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoomMentionsEnrollAndNotify(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	registerChatPeer(t, "alpha", os.Getpid())
+	registerChatPeer(t, "beta", os.Getpid())
+	msgPost(t, "alpha", "@beta @beta @codex @alpha hello")
+	if got := chatMembers("#duo"); !slices.Equal(got, []string{"alpha", "beta", "codex"}) {
+		t.Fatalf("members = %v", got)
+	}
+	notices, err := DrainErr("beta-session")
+	if err != nil || len(notices) != 1 || notices[0].Kind != msgKind {
+		t.Fatalf("mention notices = %v, %v", notices, err)
+	}
+	notices, err = DrainErr("alpha-session")
+	if err != nil || len(notices) != 0 {
+		t.Fatalf("sender notices = %v, %v", notices, err)
+	}
+}
+
+func TestBroadcastEnrollsLiveAndReachesFutureVendors(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	registerChatPeer(t, "alpha", os.Getpid())
+	registerChatPeer(t, "beta", os.Getpid())
+	registerChatPeer(t, "dead", 0)
+	for _, chat := range []string{"@all", "#all"} {
+		if _, err := PostMsg(chat, "alpha", "broadcast", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(chatLog("@all")); !os.IsNotExist(err) {
+		t.Fatalf("alias stored separately: %v", err)
+	}
+	if got := chatMembers("#all"); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Fatalf("broadcast members = %v", got)
+	}
+	notices, err := DrainErr("beta-session")
+	if err != nil || len(notices) != 2 {
+		t.Fatalf("broadcast notices = %v, %v", notices, err)
+	}
+	assertFutureBroadcastReader(t)
+}
+
+func assertFutureBroadcastReader(t *testing.T) {
+	t.Helper()
+	chats, err := ChatsFor("gemini")
+	if err != nil || !slices.Equal(chats, []string{"#all"}) {
+		t.Fatalf("future vendor chats = %v, %v", chats, err)
+	}
+	items, err := CollectInbox([]string{"@all"}, "gemini")
+	if err != nil || len(items) != 2 || items[0].Chat != "#all" {
+		t.Fatalf("alias read = %v, %v", items, err)
+	}
+}
+
+func TestHistoryPeekAndReadReceipts(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	msgPost(t, "alpha", "one")
+	msgPost(t, "beta", "two")
+	msgPost(t, "alpha", "three")
+	peek, err := HistoryMsgs("#duo", "beta", 2, true)
+	if err != nil || len(peek.Messages) != 2 || peek.Messages[0].Text != "two" || peek.Messages[0].Unread {
+		t.Fatalf("peek includes own post = %+v, %v", peek, err)
+	}
+	if !peek.Messages[1].Unread || readInt(chatCursor("#duo", "beta")) != 0 {
+		t.Fatalf("peek moved cursor or lost unread state: %+v", peek)
+	}
+	assertHistoryReceipts(t)
+}
+
+func assertHistoryReceipts(t *testing.T) {
+	t.Helper()
+	history, err := HistoryMsgs("#duo", "beta", 1, false)
+	if err != nil || len(history.Messages) != 1 || readInt(chatCursor("#duo", "beta")) != 3 {
+		t.Fatalf("history consume = %+v, %v", history, err)
+	}
+	peek, err := HistoryMsgs("#duo", "alpha", 0, true)
+	if err != nil || len(peek.Messages) != 3 || !slices.Equal(peek.Messages[2].ReadBy, []string{"beta"}) {
+		t.Fatalf("receipts = %+v, %v", peek, err)
+	}
+	if err := JoinChat("#duo", "beta"); err != nil || readInt(chatCursor("#duo", "beta")) != 3 {
+		t.Fatalf("join reset cursor: %v", err)
+	}
+}
+
+func TestHistoryJoinsOnlyOnConsumeAndDefaultsLimit(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	for range 52 {
+		msgPost(t, "alpha", "message")
+	}
+	peek, err := HistoryMsgs("#duo", "pi", -2, true)
+	if err != nil || len(peek.Messages) != 50 || peek.Messages[0].Seq != 3 {
+		t.Fatalf("default window = %+v, %v", peek, err)
+	}
+	if _, err := os.Stat(chatCursor("#duo", "pi")); !os.IsNotExist(err) {
+		t.Fatalf("peek enrolled reader: %v", err)
+	}
+	got, err := HistoryMsgs("#duo", "pi", 1, false)
+	if err != nil || !slices.Contains(got.Members, "pi") || readInt(chatCursor("#duo", "pi")) != 52 {
+		t.Fatalf("consume did not join: %+v, %v", got, err)
+	}
+}
+
+func TestChatHistoryAndJoinValidateInput(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := HistoryMsgs("../bad", "pi", 1, true); !errors.Is(err, ErrMsgInput) {
+		t.Fatalf("invalid history chat: %v", err)
+	}
+	if err := JoinChat("@alpha", "pi"); !errors.Is(err, ErrMsgInput) {
+		t.Fatalf("joined inbox: %v", err)
+	}
+}
+
+func TestListChatsDiscoversRoomsAndSentInboxes(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	seedDiscoverableChats(t)
+	got, err := ListChats("alpha")
+	if err != nil || len(got) != 4 {
+		t.Fatalf("summaries = %+v, %v", got, err)
+	}
+	names := []string{}
+	for _, chat := range got {
+		names = append(names, chat.Chat)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"#empty", "#public", "@alpha", "@beta"}) {
+		t.Fatalf("summary sort/discovery = %v", names)
+	}
+}
+
+func TestListChatsDoesNotEnrollStranger(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	seedDiscoverableChats(t)
+	got, err := ListChats("stranger")
+	if err != nil || got[0].Chat != "#public" || got[0].Unread != 1 || got[0].Total != 1 {
+		t.Fatalf("stranger summary = %+v, %v", got, err)
+	}
+	if _, err := os.Stat(chatCursor("#public", "stranger")); !os.IsNotExist(err) {
+		t.Fatalf("summary enrolled reader: %v", err)
+	}
+}
+
+func TestPanelHeartbeatAndLiveRoster(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if PanelActive() {
+		t.Fatal("missing heartbeat is active")
+	}
+	MarkPanelActive()
+	msg := Message{From: "alpha", Text: strings.Repeat("long ", 100)}
+	if got := msgNotice("#duo", msg); got != "[chat] alpha in #duo (open in chat panel)" {
+		t.Fatalf("panel notice = %q", got)
+	}
+	old := time.Now().Add(-16 * time.Second)
+	if err := os.Chtimes(filepath.Join(msgsDir(), ".panel-active"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if PanelActive() || !strings.Contains(msgNotice("#duo", msg), "read: claude-code") {
+		t.Fatal("expired heartbeat suppressed normal notice")
+	}
+	registerChatPeer(t, "alpha", os.Getpid())
+	registerChatPeer(t, "dead", 0)
+	peers := LiveClaudePeers()
+	if len(peers) != 1 || peers[0].Name != "alpha" || !peers[0].Online || peers[0].Kind != "claude" {
+		t.Fatalf("live peers = %+v", peers)
+	}
+}
+
+func seedDiscoverableChats(t *testing.T) {
+	t.Helper()
+	for _, chat := range []string{"#public", "@beta"} {
+		if _, err := PostMsg(chat, "alpha", "hello", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := PostMsg("@private", "other", "private", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := JoinChat("#empty", "other"); err != nil {
+		t.Fatal(err)
 	}
 }

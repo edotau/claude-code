@@ -50,7 +50,8 @@ func agentsSpec() *helptext.Node {
 		"list":   {Flags: []helptext.Flag{flag("host"), formatFlag()}},
 		"ask":    {Flags: ask.CompletionFlags()},
 		"send":   {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
-		"msg":    {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format")}},
+		"msg": {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format"), boolFlag("tui"), boolFlag("roster"),
+			flag("history"), boolFlag("peek"), boolFlag("join"), flag("chat")}},
 		"mcp":    {Flags: []helptext.Flag{flag("from")}},
 		"status": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("all"), formatFlag()}},
 		"result": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("f"), boolFlag("events"), flag("after"), flag("save"),
@@ -754,6 +755,7 @@ func printBriefPath(fs *flag.FlagSet, pos []string) int {
 // cmdAgentsMsg is `agents msg [@name|#name] [text|-]`: with text or a file it sends, without it reads what is new.
 func cmdAgentsMsg(args []string) int {
 	fs := agentsFlags("msg")
+	view := ask.MsgViewFlags(fs)
 	from := fs.String("from", "", "who you are; default the asked agent, else the session name")
 	format := fs.String("format", helptext.Text, "how reads print: text or json")
 	var files []string
@@ -761,6 +763,9 @@ func cmdAgentsMsg(args []string) int {
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)
+	}
+	if code, handled := view.Run(pos, *from, *format, files); handled {
+		return code
 	}
 	return runMsg(pos, *from, *format, files)
 }

@@ -4,6 +4,7 @@ package worktree
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +50,7 @@ type Message struct {
 	TS     int64     `json:"ts"`
 	From   string    `json:"from"`
 	Text   string    `json:"text"`
-	Files  []MsgFile `json:"files,omitempty"`
+	Files  []MsgFile `json:"files"`
 }
 
 var _ = schemas.Register(schemas.Format{
@@ -84,6 +85,7 @@ func checkChat(chat string) error {
 
 // PostMsg stores a post and its files, then notifies live Claude members; a notify error still returns the Message.
 func PostMsg(chat, from, text string, files []string) (Message, error) {
+	chat = broadcastChat(chat)
 	if err := errors.Join(checkChat(chat), checkName("sender", from)); err != nil {
 		return Message{}, err
 	}
@@ -106,11 +108,7 @@ func PostMsg(chat, from, text string, files []string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	member := from
-	if chat[0] == '@' { // @name is name's inbox: only its owner is a member, so a sender never reads others' posts to it
-		member = chat[1:]
-	}
-	if err := joinChat(chat, member); err != nil {
+	if err := enrollPost(chat, from, text); err != nil {
 		return msg, err
 	}
 	return msg, notifyChat(chat, msg)
@@ -219,6 +217,7 @@ func joinChat(chat, name string) error {
 
 // ReadMsgs returns the posts in chat newer than reader's cursor that reader did not send, then advances the cursor.
 func ReadMsgs(chat, reader string) ([]Message, error) {
+	chat = broadcastChat(chat)
 	if err := errors.Join(checkChat(chat), checkName("reader", reader)); err != nil {
 		return nil, err
 	}
@@ -263,6 +262,10 @@ func ChatsFor(reader string) ([]string, error) {
 		}
 		chats = append(chats, chat)
 	}
+	if _, err := os.Stat(chatLog("#all")); err == nil && !slices.Contains(chats, "#all") {
+		chats = append(chats, "#all")
+	}
+	slices.Sort(chats)
 	return chats, nil
 }
 
@@ -288,6 +291,9 @@ func notifyChat(chat string, msg Message) error {
 }
 
 func msgNotice(chat string, msg Message) string {
+	if PanelActive() {
+		return fmt.Sprintf("[chat] %s in %s (open in chat panel)", msg.From, chat)
+	}
 	runes := []rune(strings.Join(strings.Fields(msg.Text), " "))
 	text := string(runes[:min(len(runes), msgNoticeCut)])
 	if len(runes) > msgNoticeCut || len(msg.Files) > 0 {
@@ -387,6 +393,7 @@ func CollectInbox(rooms []string, reader string) ([]InboxItem, error) {
 	items := []InboxItem{}
 	errs := []error{}
 	for _, room := range rooms {
+		room = broadcastChat(room)
 		if strings.HasPrefix(room, "@") && room != "@"+reader { // someone else's inbox: the reader's own posts and their state
 			sent, serr := sentItems(room, reader)
 			items, errs = append(items, sent...), append(errs, serr)
@@ -443,4 +450,238 @@ func InboxText(items []InboxItem) string {
 		}
 	}
 	return b.String()
+}
+
+func broadcastChat(chat string) string {
+	if chat == "@all" {
+		return "#all"
+	}
+	return chat
+}
+
+var mentionRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`@([a-z0-9][a-z0-9._-]{0,63})`)
+})
+
+func enrollPost(chat, from, text string) error {
+	if chat[0] == '@' {
+		return joinChat(chat, chat[1:])
+	}
+	members := []string{from}
+	for _, match := range mentionRe().FindAllStringSubmatch(text, -1) {
+		if match[1] != from {
+			members = append(members, match[1])
+		}
+	}
+	if chat == "#all" {
+		for name := range liveSessionIDs() {
+			members = append(members, name)
+		}
+	}
+	var errs []error
+	for _, name := range members {
+		errs = append(errs, joinChat(chat, name))
+	}
+	return errors.Join(errs...)
+}
+
+// JoinChat enrolls a member in a room without posting or changing an existing cursor.
+func JoinChat(chat, member string) error {
+	chat = broadcastChat(chat)
+	if err := errors.Join(checkChat(chat), checkName("member", member)); err != nil {
+		return err
+	}
+	if chat[0] != '#' {
+		return fmt.Errorf("%w: join needs a #room", ErrMsgInput)
+	}
+	return joinChat(chat, member)
+}
+
+// HistoryMessage adds per-reader state to a stored post; Unread describes the cursor before this read.
+type HistoryMessage struct {
+	Message
+	ReadBy []string `json:"read_by"`
+	Unread bool     `json:"unread"`
+}
+
+// ChatHistory is a chronological thread window, including the reader's own posts.
+type ChatHistory struct {
+	Chat     string           `json:"chat"`
+	Self     string           `json:"self"`
+	Members  []string         `json:"members"`
+	Messages []HistoryMessage `json:"messages"`
+}
+
+func chatMembers(chat string) []string {
+	hits, _ := filepath.Glob(chatCursor(chat, "*"))
+	members := make([]string, 0, len(hits))
+	for _, h := range hits {
+		members = append(members, strings.TrimSuffix(filepath.Base(h), ".seq"))
+	}
+	return members
+}
+
+// HistoryMsgs reads the last limit posts; peek neither enrolls the reader nor changes any cursor.
+func HistoryMsgs(chat, reader string, limit int, peek bool) (ChatHistory, error) {
+	chat = broadcastChat(chat)
+	out := ChatHistory{Chat: chat, Self: reader, Members: []string{}, Messages: []HistoryMessage{}}
+	if err := errors.Join(checkChat(chat), checkName("reader", reader)); err != nil {
+		return out, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	read := func() error {
+		log, err := readChatLog(chatLog(chat))
+		if err != nil {
+			return err
+		}
+		out.Members = chatMembers(chat)
+		out.Messages = historyWindow(chat, reader, log, out.Members, limit)
+		if peek {
+			return nil
+		}
+		if err := paths.AtomicWrite(chatCursor(chat, reader), []byte(strconv.FormatInt(lastSeq(log), 10)), 0o600); err != nil {
+			return err
+		}
+		out.Members = chatMembers(chat)
+		return nil
+	}
+	if peek {
+		err := read()
+		return out, err
+	}
+	err := paths.WithFileLock(chatLog(chat), read)
+	return out, err
+}
+
+func historyWindow(chat, reader string, log []Message, members []string, limit int) []HistoryMessage {
+	seen := readInt(chatCursor(chat, reader))
+	cursors := make(map[string]int64, len(members))
+	for _, name := range members {
+		cursors[name] = readInt(chatCursor(chat, name))
+	}
+	out := make([]HistoryMessage, 0, min(len(log), limit))
+	for _, msg := range log[max(0, len(log)-limit):] {
+		item := HistoryMessage{Message: msg, ReadBy: []string{}, Unread: msg.From != reader && msg.Seq > seen}
+		for _, name := range members {
+			if cursors[name] >= msg.Seq {
+				item.ReadBy = append(item.ReadBy, name)
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// ChatSummary describes a discoverable room or an inbox relevant to the reader.
+type ChatSummary struct {
+	Chat     string   `json:"chat"`
+	Kind     string   `json:"kind"`
+	Unread   int      `json:"unread"`
+	Total    int      `json:"total"`
+	Members  []string `json:"members"`
+	LastSeq  int64    `json:"last_seq"`
+	LastTS   int64    `json:"last_ts"`
+	LastFrom string   `json:"last_from"`
+	LastText string   `json:"last_text"`
+}
+
+// ListChats discovers every room, the reader's inbox, and inboxes the reader has posted to; no cursors move.
+func ListChats(reader string) ([]ChatSummary, error) {
+	if err := checkName("reader", reader); err != nil {
+		return nil, err
+	}
+	names, err := discoverChats(reader)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ChatSummary, 0, len(names))
+	for _, chat := range names {
+		summary, relevant, err := summarizeChat(chat, reader)
+		if err != nil {
+			return nil, err
+		}
+		if relevant {
+			out = append(out, summary)
+		}
+	}
+	slices.SortFunc(out, func(a, b ChatSummary) int {
+		return cmp.Or(cmp.Compare(b.LastTS, a.LastTS), strings.Compare(a.Chat, b.Chat))
+	})
+	return out, nil
+}
+
+func discoverChats(reader string) ([]string, error) {
+	entries, err := os.ReadDir(msgsDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	names := []string{"@" + reader}
+	for _, e := range entries {
+		if e.IsDir() && checkChat(e.Name()) == nil && e.Name() != "@"+reader {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+func summarizeChat(chat, reader string) (ChatSummary, bool, error) {
+	out := ChatSummary{Chat: chat, Kind: "dm", Members: chatMembers(chat)}
+	if chat[0] == '#' {
+		out.Kind = "room"
+	}
+	log, err := readChatLog(chatLog(chat))
+	if err != nil {
+		return out, false, err
+	}
+	relevant := out.Kind == "room" || chat == "@"+reader
+	seen := readInt(chatCursor(chat, reader))
+	for _, m := range log {
+		relevant = relevant || m.From == reader
+		if m.Seq > seen && m.From != reader {
+			out.Unread++
+		}
+	}
+	out.Total = len(log)
+	if len(log) > 0 {
+		last := log[len(log)-1]
+		out.LastSeq, out.LastTS, out.LastFrom, out.LastText = last.Seq, last.TS, last.From, last.Text
+	}
+	return out, relevant, nil
+}
+
+// PeerInfo describes a Claude session or an external vendor endpoint.
+type PeerInfo struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	Online     bool   `json:"online"`
+	Status     string `json:"status"`
+	Model      string `json:"model"`
+	Cwd        string `json:"cwd"`
+	PID        int    `json:"pid"`
+	DispatchID string `json:"dispatch_id"`
+}
+
+// LiveClaudePeers returns the currently live registered Claude sessions, ordered by name.
+func LiveClaudePeers() []PeerInfo {
+	out := []PeerInfo{}
+	for _, e := range ReadSessions(paths.ConfigDir()) {
+		if name := e.memberName(); name != "" && e.Live(proc.Alive) {
+			out = append(out, PeerInfo{Name: name, Kind: "claude", Online: true, Status: e.Status, Cwd: e.Cwd, PID: e.PID})
+		}
+	}
+	slices.SortFunc(out, func(a, b PeerInfo) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// MarkPanelActive refreshes the best-effort heartbeat used to keep terminal notices short.
+func MarkPanelActive() {
+	_ = paths.AtomicWrite(filepath.Join(msgsDir(), ".panel-active"), nil, 0o600)
+}
+
+// PanelActive reports whether a panel refreshed its heartbeat within the last 15 seconds.
+func PanelActive() bool {
+	info, err := os.Stat(filepath.Join(msgsDir(), ".panel-active"))
+	return err == nil && time.Since(info.ModTime()) < 15*time.Second
 }
