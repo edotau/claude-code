@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -288,6 +289,32 @@ func TestUsageTextReadsAgyJSON(t *testing.T) {
 	stubUsage(t, fixedUsage(`{"status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t96%\t2026-11-21T00:05:28Z\n"}`))
 	if rows, err := Quotas(context.Background()); err != nil || len(rows) != 1 || rows[0].Remaining != 96 {
 		t.Errorf("rows from the JSON reply = %+v, %v", rows, err)
+	}
+}
+
+func TestUsageTextLenientUnwrap(t *testing.T) {
+	grid := "Gemini Models\tWeekly Limit Remaining\t96%\t2026-11-21T00:05:28Z\n"
+	enc := func(status, cmd string) string {
+		b, _ := json.Marshal(grid)
+		return `{"status":"` + status + `","response":` + string(b) + cmd + `}`
+	}
+	cases := []struct{ name, out, want string }{
+		{"ERROR status", enc("ERROR", ""), grid},
+		{"unrelated command", enc("SUCCESS", `,"command":{"name":"model"}`), grid},
+		{"empty response", `{"status":"SUCCESS","response":""}`, `{"status":"SUCCESS","response":""}`},
+	}
+	for _, c := range cases {
+		if got := string(usageText([]byte(c.out))); got != c.want {
+			t.Errorf("%s: usageText = %q, want %q", c.name, got, c.want)
+		}
+		stubUsage(t, fixedUsage(c.out))
+		rows, err := Quotas(context.Background())
+		if c.want == grid && (err != nil || len(rows) != 1) {
+			t.Errorf("%s: Quotas = %+v, %v; want one row", c.name, rows, err)
+		}
+		if c.want != grid && err == nil {
+			t.Errorf("%s: Quotas succeeded with %+v, want an error", c.name, rows)
+		}
 	}
 }
 

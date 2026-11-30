@@ -474,6 +474,17 @@ func TestAntigravityQuotasEmptyGroups(t *testing.T) {
 	}
 }
 
+// TestAntigravityQuotasBareSuccessReply: a SUCCESS reply without a command block carries no buckets, so it is a note.
+func TestAntigravityQuotasBareSuccessReply(t *testing.T) {
+	stubAgy(t, func(context.Context) ([]byte, error) {
+		return []byte(`{"status":"SUCCESS","response":"Gemini Models\tWeekly\t9%\t2026-11-21T00:05:28Z"}`), nil
+	})
+	got := antigravityQuotas(context.Background())
+	if len(got) != 1 || !strings.Contains(got[0].Note, "no successful usage result") {
+		t.Errorf("bare SUCCESS reply = %+v, want the no-successful-usage-result note", got)
+	}
+}
+
 // TestAntigravityQuotasGarbageOutput: output with no JSON object at all (and no error) is a parse failure, not a crash.
 func TestAntigravityQuotasGarbageOutput(t *testing.T) {
 	stubAgy(t, func(context.Context) ([]byte, error) { return []byte("Antigravity: nothing to see here\n"), nil })

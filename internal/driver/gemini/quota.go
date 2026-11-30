@@ -169,32 +169,40 @@ type UsageReply struct {
 	} `json:"command"`
 }
 
+// parseUsageLine decodes one JSON object; ok is false unless it is a SUCCESS reply.
+func parseUsageLine(b []byte) (res UsageReply, ok bool) {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &res) != nil || res.Status != "SUCCESS" {
+		return UsageReply{}, false
+	}
+	return res, true
+}
+
 // ParseUsageReply is agy's SUCCESS usage reply, the whole output or a JSON line; a "usage" command beats a bare one.
 func ParseUsageReply(out []byte) (UsageReply, bool) {
 	var bare UsageReply
 	found := false
-	// try reports a usage-command reply (done); a bare reply is only remembered.
-	try := func(b []byte) (UsageReply, bool) {
-		b = bytes.TrimSpace(b)
-		var res UsageReply
-		if len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &res) != nil || res.Status != "SUCCESS" {
-			return res, false
+	// consider reports a usage-command reply; a bare reply (no command block, text grid in "response") is remembered.
+	consider := func(res UsageReply, ok bool) bool {
+		if !ok {
+			return false
 		}
 		if res.Command.Name == "usage" {
-			return res, true
+			return true
 		}
-		// a reply without the command block still carries the text grid in "response"
 		if !found && res.Command.Name == "" && res.Response != "" {
 			bare, found = res, true
 		}
-		return res, false
+		return false
 	}
-	if res, ok := try(out); ok {
+	res, ok := parseUsageLine(out)
+	if consider(res, ok) {
 		return res, true
 	}
 	if bytes.IndexByte(out, '\n') >= 0 {
 		for line := range bytes.SplitSeq(out, []byte("\n")) {
-			if res, ok := try(line); ok {
+			res, ok := parseUsageLine(line)
+			if consider(res, ok) {
 				return res, true
 			}
 		}
@@ -203,9 +211,16 @@ func ParseUsageReply(out []byte) (UsageReply, bool) {
 }
 
 // usageText is the tab-separated text of agy's JSON reply (its "response" field); other output passes through.
+// Without a SUCCESS reply, any JSON object with a non-empty response is still unwrapped.
 func usageText(out []byte) []byte {
 	if res, ok := ParseUsageReply(out); ok {
 		return []byte(res.Response)
+	}
+	var lenient struct {
+		Response string `json:"response"`
+	}
+	if t := bytes.TrimSpace(out); len(t) > 0 && t[0] == '{' && json.Unmarshal(t, &lenient) == nil && lenient.Response != "" {
+		return []byte(lenient.Response)
 	}
 	return out
 }
