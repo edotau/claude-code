@@ -33,26 +33,36 @@ func unservedMarked(e Entry, p *providers.Provider, model string, now time.Time)
 	return ok && now.Sub(at) < unservedTTL
 }
 
-// servedView reads p's listing and unserved marks once into a READY test; fresh is false when no fresh listing exists.
-func servedView(p *providers.Provider, now time.Time) (ready func(model string) bool, fresh bool) {
+// servedSnap is p's listing and unserved marks read once; a value, so a READY test allocates nothing.
+type servedSnap struct {
+	s   served.Served
+	e   Entry
+	p   *providers.Provider
+	now time.Time
+}
+
+// servedView reads p's listing and unserved marks once; fresh is false when no fresh listing exists.
+func servedView(p *providers.Provider, now time.Time) (v servedSnap, fresh bool) {
 	s, ok := servedListing(p.Name, now)
 	if !ok {
-		return nil, false
+		return servedSnap{}, false
 	}
-	e := sharedState()[ProviderAccount(p.Name)]
-	return func(model string) bool {
-		_, ready := s.Has(p, model)
-		return ready && !unservedMarked(e, p, model, now)
-	}, true
+	return servedSnap{s: s, e: sharedState()[ProviderAccount(p.Name)], p: p, now: now}, true
+}
+
+// ready reports whether the listing marks model READY and no live unserved mark covers it.
+func (v servedSnap) ready(model string) bool {
+	_, ready := v.s.Has(v.p, model)
+	return ready && !unservedMarked(v.e, v.p, model, v.now)
 }
 
 // ServedReady reports whether p's fresh listing marks model READY; fresh=false means keep static behavior.
 func ServedReady(p *providers.Provider, model string, now time.Time) (ready, fresh bool) {
-	isReady, fresh := servedView(p, now)
+	v, fresh := servedView(p, now)
 	if !fresh {
 		return false, false
 	}
-	return isReady(model), true
+	return v.ready(model), true
 }
 
 // ServedListed reads p's cached listing whatever the servedAware switch says; fresh is false when absent or past TTL.
@@ -108,13 +118,13 @@ func PinMisfit(p *providers.Provider, wire string, now time.Time) bool {
 
 // ServedFirst is the first READY menu entry respelled for p, Responses-only for codex; "" with fresh=true is none.
 func ServedFirst(p *providers.Provider, responsesOnly bool, now time.Time) (model string, fresh bool) {
-	isReady, fresh := servedView(p, now)
+	v, fresh := servedView(p, now)
 	if !fresh {
 		return "", false
 	}
 	for _, m := range providers.OpencodeMenu() {
 		wire := p.WireModel(m.ID)
-		if wire != "" && (!responsesOnly || m.Responses) && isReady(m.ID) {
+		if wire != "" && (!responsesOnly || m.Responses) && v.ready(m.ID) {
 			return wire, true
 		}
 	}

@@ -287,12 +287,12 @@ func RotationOrder(e, history Entry, agent string, pool []string, now time.Time)
 
 // ServedPool drops entries a fresh listing marks not READY; unchanged when the switch is off or the cache cold.
 func ServedPool(p *providers.Provider, pool []string, now time.Time) []string {
-	ready, fresh := servedView(p, now)
+	v, fresh := servedView(p, now)
 	if !fresh {
 		return pool
 	}
 	return slices.DeleteFunc(slices.Clone(pool), func(entry string) bool {
-		return !ready(entry) && providers.SpellPin(p, entry) != ""
+		return !v.ready(entry) && providers.SpellPin(p, entry) != ""
 	})
 }
 
