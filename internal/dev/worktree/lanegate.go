@@ -52,7 +52,7 @@ func (v ReviewVerdict) Problem() string {
 	switch {
 	case !v.Found:
 		return "not reviewed: no review ledger for this lane"
-	case v.Stop != "clean" && !v.finalAccepted():
+	case v.Stop != "clean" && !v.finalRound():
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
 	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
 		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
@@ -112,7 +112,12 @@ func PatchID(ctx context.Context, dir, base string) (string, error) {
 
 // finalAccepted: the final round already ran on this ledger and left nothing at MEDIUM+, so land need not rerun it.
 func (v ReviewVerdict) finalAccepted() bool {
-	return v.Found && v.Phase == "final" && v.Stop == "final" && !v.owesMain()
+	return v.finalRound() && !v.owesMain()
+}
+
+// finalRound: the ledger's last round was the final phase and stopped final, whatever it left open.
+func (v ReviewVerdict) finalRound() bool {
+	return v.Found && v.Phase == "final" && v.Stop == "final"
 }
 
 // owesMain reports an unresolved finding at MEDIUM or above, which main resolves before the final round.
