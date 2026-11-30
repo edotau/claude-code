@@ -15,11 +15,17 @@ Find the symptom, run the command, read the cause. All `claude-code` verbs: `cla
 | 429 | Rate limit or quota on the workspace | The proxy cools that provider for `Retry-After` (30 s default, 5 min cap) and moves on; `claude-code gateway proxy --status` |
 | 503 or 502 | Endpoint scaling or workspace outage | Token mint and listing try 3 times: backoff from 500 ms with full jitter, capped at 4 s, `Retry-After` honoured up to 8 s; model traffic fails over through the proxy |
 | 400 "context length", "maximum context length", `context_length_exceeded` | Prompt over the model's window | The proxy rewrites it into the form agents compact on; if the agent cannot compact, pick a larger window (see wires.md) |
-| 400 on an `anthropic-beta` value | Databricks rejects some beta flags | Send none for the 1-hour cache (`ttl` only); the proxy strips `advanced-tool-use-2025-11-20` |
-| 400 on `store` | A GPT model on the chat wire rejects `store` | Use the model's Responses wire, or Pi's `supportsStore: false` compat (set by the harness) |
-| "stream disconnected" | The endpoint failed mid-stream; the streamed probe now catches it as verdict `broken` | `claude-code databricks check --profile <p> --model <id>`, or `models discover --profile <p> --verify`; if `broken`, drop the id (below) |
+| 400 on `anthropic-beta` | Rejected beta flag | See [wires.md](wires.md#known-gotchas) |
+| 400 on `store` | GPT chat-wire incompatibility | See [wires.md](wires.md#known-gotchas) |
+| "stream disconnected" | Endpoint failed mid-stream (`broken`) | Run the streamed probe below |
 | Model prints raw tool-call markup as text | Known for one open-weights model on the chat wire | `claude-code models discover --drop <id> --apply` so no pool picks it; `--undrop` later |
 | Slow first token | Cold or scaled-to-zero endpoint, long prompt, or a busy pool | Retry once; `claude-code gateway resolve all --model auto --all-profiles` shows the pool and held rows |
 | "model not served" at launch | Fresh listing lacks the name | `claude-code gateway resolve <agent> --model <m> --profile <p>`; `--fallback pin\|agents\|all` to fall back |
+
+## Streamed probe
+
+Run `claude-code databricks check <id> --profile <p>`, or
+`claude-code models discover --profile <p> --apply --verify`; if `broken`, drop the id with
+`claude-code models discover --drop <id> --apply`.
 
 After any fix, confirm with a streamed `claude-code agents ask`, not `curl`.

@@ -13,34 +13,27 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 
 ## Gate Sequence
 
-Order and owner: `rules/standards/quality.md` → Verification Order: lint every iteration, live check, the review loop
-(simplify is its round 1), then the head test once after landing; the full build + suite + security scan
-only before a push (main session only). Leaf check: `claude-code agents lint <files>`; fix yours with `claude-code
-agents format --path <files>`. Gate names for the report:
+Order and owners: `rules/standards/quality.md` → Verification Order. These report labels follow that order.
 
-```text
-Gate 1: FORMAT/LINT   — formatters + linters clean                         — every iteration
-Gate 2: SCOPED TESTS  — the tests for the packages/modules touched, named  — main session, once at the head after landing
-Gate 3: FINAL PASS    — full build + full test suite + security scan      — before a push, main session
-Gate 4: AUTH/SEC      — auth verification (auth changes only); no hardcoded secrets — part of the final pass
-Gate 5: REVIEW LOOP   — `review loop` on the diff, simplify in its round 1 — every lane, before Gate 2
-Gate 6: DIFF REVIEW   — diff matches intent, no unrelated changes?        — part of the final pass
-```
+1. **FORMAT/LINT:** `claude-code agents lint <files>`; fix yours with `claude-code agents format --path <files>`.
+2. **LIVE CHECK:** exercise the changed runnable flow on real input; say when not applicable.
+3. **REVIEW LOOP:** the lane or collector review, including simplify in round 1.
+4. **HEAD / SCOPED TESTS:** main's queued run after landing; leaves run no tests.
+5. **FINAL PASS:** main's pre-push build, suite, security/auth checks and diff review.
 
-## Gate Loop (max 5 iterations per change set)
+## Gate Loop
 
-Each iteration runs Gate 1 only, fixing failures minimally. Once clean, run Gate 5, then Gate 2 once at the head; Gates
-3, 4 and 6 run once before a push. Only a failing final pass returns to Gate 1; after 5 iterations, escalate with the
-remaining failures. Gates 2, 3, 4 and 6 belong to the main session at the branch head after landing; a subagent stops
-after Gate 1 (`claude-code agents lint <files>`); its test rule is `quality.md` → Verification Order step 3.
+Iterate Gate 1 and the relevant live check while fixing failures minimally. Gate 3 precedes landing and Gate 4;
+Gate 5 belongs before a push. Retry bounds and redesign: `../SKILL.md` → Step 5; review stops belong to
+`quality.md` → Completion. A leaf reports its checks and hands off the remaining gates, never claims them passed.
 
 Per-gate fixes:
 
-- **Format** — auto-fix and re-run.
-- **Lint** — fix only the flagged lines.
-- **Scoped tests** — a failing test is guilty until traced: `rules/standards/testing-guidelines.md` → TEST.
-- **Final pass** — trace the failure to its package, fix minimally, re-run from Gate 1; no second full run until the
-  next iteration is clean.
+- **Format/lint:** fix the flagged lines and re-run.
+- **Live check:** trace the observed failure before changing code.
+- **Review:** resolve findings under the caller's fix bar.
+- **Scoped tests:** trace failures under `rules/standards/testing-guidelines.md` → TEST.
+- **Final pass:** trace the failure to its package, fix minimally, then repeat the relevant gates.
 
 ## Report Format
 

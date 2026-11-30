@@ -1,7 +1,7 @@
 # Access Control
 
 The tailnet policy file (HuJSON, admin console → **Access Controls**) is deny-by-default. Write new rules as grants
-(SKILL.md → Authoring defaults); ACLs appear here only to read and migrate existing policies.
+(SKILL.md → Gotchas); ACLs appear here only to read and migrate existing policies.
 
 Fetch <https://tailscale.com/docs/reference/grants-vs-acls> for the full conversion table or an unfamiliar
 capability schema; for a misbehaving grant, <https://tailscale.com/docs/reference/troubleshooting/grants>.

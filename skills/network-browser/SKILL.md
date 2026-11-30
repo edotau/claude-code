@@ -53,14 +53,20 @@ open it on their machine with `claude-code --host <mac-host> network browser --o
 tailnet host over ssh; `--host auto` uses `CLAUDE_REMOTE_HOST`). Sign-in links are the exception: they stay on the
 machine that asked, so a login run on a remote box opens on that box's desktop or prints. To sign in from your own
 screen, start it from your own machine: `claude-code --host <box> databricks login` runs it on the box and forwards
-the callback port back, and `--host-browser` opens the box's browser instead (`dbx-expert` skill).
+the callback port back; `--host-browser` opens the box's browser instead. In contrast,
+`claude-code --remote <box> databricks login` opens on `<box>` and seals the token locally.
+See `rules/harness/network.md` and `rules/harness/credentials-proxy.md` → Databricks service-principal identity.
 
 ## 3. Drive a browser
 
 | Browser | Tools | Read first |
 | --- | --- | --- |
-| The person's own Chrome, with their sign-ins | `mcp__claude-in-chrome__*` | the `chrome-browser` skill |
-| The Claude desktop app's browser pane | `mcp__Claude_Browser__*` (or `mcp__remote-devices__Claude_Browser__*`) | the `built-in-browser` skill |
+| The person's Chrome | `mcp__claude-in-chrome__*` | synced `chrome-browser` skill |
+| Claude desktop browser pane | `mcp__Claude_Browser__*` or remote equivalent | synced `built-in-browser` skill |
+
+Synced skills live at `skills/synced/<bucket>/<name>/SKILL.md` in the account's config, not necessarily in a lane.
+If absent, report that rather than assume `skills/<name>/` exists.
+The remote pane uses `mcp__remote-devices__Claude_Browser__*`.
 
 If the tools do not answer, run `claude-code network browser` on the extension's machine and fix the row whose
 `extension` or `host` is not `ready` with `--setup`. Load every browser tool you need in one ToolSearch call, look at

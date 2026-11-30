@@ -3,7 +3,10 @@ name: web-explorer
 description: >-
   Search, read and extract public web pages with Tavily. Use for "search online", "latest X", pasted URLs,
   "read this page", "docs on this site", "research or compare X". Not for repo code, `gh` or login-gated pages.
-allowed-tools: Bash, mcp__web_search__web_search, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__tabs_close_mcp
+allowed-tools: >-
+  Bash, mcp__web_search__web_search, mcp__web_search__web_extract,
+  mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp,
+  mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__tabs_close_mcp
 ---
 
 # Web Explore
@@ -22,7 +25,12 @@ optional extra after Tavily, never instead of it. On a harness Claude launch the
 | `tvly` CLI | Filters (`--time-range`, `--include-domains`, `--depth`), `map`, `crawl` | `tvly search '<q>'`, `tvly extract <url>` | Text or `-o` file | Needs `TAVILY_API_KEY` in the environment |
 | Claude's built-in WebSearch on a routed provider | A Claude Code session on Databricks or another non-Anthropic route | Nothing: the proxy swaps the `web_search` server tool for a `web_search` function and answers it with Tavily (`internal/proxy/server/websearch.go`, `internal/proxy/translate/websearch.go`) | Titles, URLs, snippets | One Tavily search per call |
 | Pi and Gemini on Databricks | A tools run on a Databricks row (no native web tool; Pi runs `--no-mcp`) | Automatic: the launcher appends `agent.WebViaCLI`, pointing the agent at the Tavily search row | Same as Tavily search | Nothing to pass |
-| Gemini Google built-ins | A Gemini dispatch needs grounded search, page reads or code runs | `claude-code agents ask --overlay '{"agent":"gemini","googleTools":"<tool>"}' "<prompt>"` (`<tool>`: `search`, `url` or `code`) | Probe only (2026-11-24): `url` adds `urlContextMetadata`, `code` adds `executableCode` and `codeExecutionResult`; live runs refused | Gemini only; agy's own Google login refuses every tool (no settings key); a Databricks row serves only the tools in its `options.google_tools` (`claude-code configure provider <p> options.google_tools=...`); `search` returned 400 on dev; `computer` and `file` are held (`internal/routing/googletools/googletools.go`, proxy side in `internal/proxy/server/rewrite.go`) |
+| Gemini Google built-ins | Gemini dispatch | See below | Tool-dependent | Probe/refusal rules below |
+
+For Gemini built-ins: `claude-code agents ask --agent gemini --google-tools <tool> "<prompt>"`
+(`<tool>`: `search`, `url` or `code`). Probe, unprobed-row and refusal behavior:
+`rules/harness/credentials-proxy.md` → Databricks read-only API and cost → Gemini built-in tools.
+Public web search still follows Tavily first.
 
 ## Ladder
 
@@ -64,7 +72,7 @@ tvly search 'Go 1.26 release date' --depth advanced --time-range year --include-
   official page.
 - Test a lead at once (search its name plus details, or extract its page); a contradicting source rules it out, an
   unconfirmed detail does not.
-- Reformulate at most 2-3 times (synonym, official name, drop a noisy term).
+- Reformulate at most twice (synonym, official name, drop a noisy term): three searches total per question.
 
 ## Read and cite
 
@@ -79,7 +87,7 @@ tvly search 'Go 1.26 release date' --depth advanced --time-range year --include-
 
 ## Know when to stop
 
-About 3 searches without an answering source: say "not found" and list what you tried.
+After three searches without an answering source, say "not found" and list what you tried.
 
 ## Keep output small
 

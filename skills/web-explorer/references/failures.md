@@ -2,9 +2,9 @@
 
 | Symptom | Cause | Next step |
 | --- | --- | --- |
-| "key not set" / auth error / `Unauthorized` | Missing or wrong `TAVILY_API_KEY` | Stop; `claude-code vault set secrets TAVILY_API_KEY`, check with `claude-code doctor` (never print the key); never answer from memory |
+| Key/auth error | Missing or wrong `TAVILY_API_KEY` | Stop; follow `SKILL.md` → Ladder key setup |
 | Network error or timeout | Transient | Retry once; if it fails again, report it |
-| Empty or irrelevant search results | Weak query | Reformulate once (synonym, official name, drop a noisy term); still empty means "not found" |
+| Empty/irrelevant results | Weak query | Follow `SKILL.md` → Write the query and Know when to stop |
 | `403`, bot-protection page | Site blocks automated clients | Retry once with `tvly extract --extract-depth advanced`; then Chrome `get_page_text` (Claude); then report |
 | `429` or rate-limit text | Too many calls to the site or to Tavily | Wait, cut the URL list, never loop-retry; keyless `tvly` is capped, so use the vault key |
 | Empty extract or only a nav shell | JavaScript-only page | `--extract-depth advanced`, then Chrome (Claude) |

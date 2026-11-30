@@ -10,15 +10,15 @@ Routing: `skills/subagent-workflows/references/agents-and-models.md` → Codex t
 2. Check YAML between `---`, required `name`/`description`, substantial body.
 3. Assess trigger coverage, content quality, progressive disclosure and supporting files' quality/relevance/correctness.
 4. Flag vague/missing triggers, second-person description, excess body content, missing useful examples/references.
-5. Classify critical/major/minor = CRITICAL/HIGH/MEDIUM+LOW (`rules/standards/quality.md` → Completion).
+5. Classify CRITICAL/HIGH/MEDIUM/LOW (`rules/standards/quality.md` → Completion).
 6. Recommend concrete fixes by impact; show before/after when helpful.
 
 ### SKILL Output Format
 
 **Skill Review: [name]**, with summary/word counts, description analysis (current, issues, improved wording),
 content quality (style/organization), progressive disclosure (body words, reference/example/script counts),
-issues by critical/major/minor (counts, file/location, fix), positive aspects and priority recommendations.
-Overall rating: **Pass / Needs Improvement / Needs Major Revision**.
+issues by CRITICAL/HIGH/MEDIUM/LOW (counts, file/location, fix), positive aspects and priority recommendations.
+Lead with **SHIP / FIX REQUIRED / BLOCK** per `../SKILL.md` → Verdicts.
 
 Clean description: focus on content. Over 5,000 words: recommend references. Missing referenced files: report paths.
 
@@ -28,7 +28,7 @@ Clean description: focus on content. Over 5,000 words: recommend references. Mis
 2. Glob `commands/`, `agents/`, `skills/`, `hooks/`; check layout against auto-discovery.
 3. Commands (`commands/**/*.md`): frontmatter, `description`, `argument-hint` format, optional `allowed-tools` array,
    body and naming conflicts.
-4. Agents (`agents/*.md`, flat): `name`/`description`/`model`; lowercase-hyphen name, 3–50 chars, matching file stem;
+4. Agents (`agents/*.md`, flat): `name`/`description`/`model`; name matches file stem (e.g. `Plan.md` → `Plan`);
    plain model alias (`inherit`/`sonnet`/`opus`/`haiku`); substantial prompt.
 5. Skills (`skills/*/SKILL.md`): file exists, `name`/`description`, concise description, valid referenced files.
 6. Hooks: valid JSON/config, events and scripts. Security: no hardcoded credentials, unsafe hooks or example secrets.
@@ -36,9 +36,9 @@ Clean description: focus on content. Over 5,000 words: recommend references. Mis
 
 ### PLUGIN Output Format
 
-**Plugin Validation Report**: name/location, summary (pass/fail, stats), critical issues and warnings
-(counts, path, issue, fix), component counts/validity (commands, agents, skills, hooks), positive findings,
-recommendations and overall **PASS/FAIL** with reasoning.
+Lead with **SHIP / FIX REQUIRED / BLOCK** per `../SKILL.md` → Verdicts, then **Plugin Validation Report**:
+name/location, summary, issues by CRITICAL/HIGH/MEDIUM/LOW (counts, path, issue, fix), component counts/validity
+(commands, agents, skills, hooks), positive findings and recommendations with reasoning.
 
 A correct manifest-only plugin is valid. Empty directories/unknown fields warn, never fail.
 Group errors by file; report corrupted files, skip them and continue.

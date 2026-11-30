@@ -105,6 +105,8 @@ Point the client at the target's MagicDNS name or 100.x IP; no port forwarding. 
 
 ## Where to find current information
 
+Client message URLs and fixes: [error-messages.md](error-messages.md).
+
 | Topic | Fetch |
 | --- | --- |
 | Connection types taxonomy | <https://tailscale.com/docs/reference/connection-types> |
@@ -116,10 +118,7 @@ Point the client at the target's MagicDNS name or 100.x IP; no port forwarding. 
 | WireGuard with dynamic IPs | <https://tailscale.com/docs/reference/wireguard-dynamic-ip> |
 | DERP servers, regions, custom DERP | <https://tailscale.com/docs/reference/derp-servers> |
 | DERP routing troubleshooting | <https://tailscale.com/docs/reference/troubleshooting/network-configuration/derp-routing> |
-| Message: no DERP connection | <https://tailscale.com/docs/reference/messages/client/no-derp-connection> |
-| Message: no DERP home | <https://tailscale.com/docs/reference/messages/client/no-derp-home> |
 | Coordination server down | <https://tailscale.com/docs/reference/coordination-server-down> |
-| Message: coordination-server issue | <https://tailscale.com/docs/reference/messages/client/coordination-server-issue> |
 | Peer relay (setup, platforms) | <https://tailscale.com/docs/features/peer-relay> |
 | Tailnet Lock (setup, concepts) | <https://tailscale.com/docs/features/tailnet-lock> |
 | Tailnet Lock whitepaper | <https://tailscale.com/docs/concepts/tailnet-lock-whitepaper> |

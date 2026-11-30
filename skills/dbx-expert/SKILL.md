@@ -94,10 +94,7 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 
 ## Prompt caching
 
-- The 1-hour cache is requested with `"cache_control": {"type": "ephemeral", "ttl": "1h"}` and no beta header.
-  Databricks answers 400 to the beta header; the proxy already strips `advanced-tool-use-2025-11-20` on Databricks.
-- Cache read and write counts are recorded per response (`cache_read_input_tokens`,
-  `cache_creation_input_tokens`, and the 1-hour part). See them with `claude-code usage --days 7`.
+Wire requirements: `references/wires.md` → Known gotchas. Cache read/write counts: `claude-code usage --days 7`.
 
 ## Cost
 
@@ -109,11 +106,8 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
     'options.prices={"<model-id>":{"input":0,"output":0,"cache_read":0,"cache_write":0}}'
   ```
 
-- `vault ls providers dev` shows them; an empty `warehouse_id=` or `options.prices={}` clears.
-- The figure is labelled `est.`: local ledger tokens times your price table, not an invoice. With no prices set,
-  `usage --cost` prints one hint line.
-- A billed report from `system.billing` is not available yet: it needs `USE SCHEMA` and `SELECT` on `system.billing`
-  and `system.serving` for the identity that runs the query. The three workspaces share one metastore.
+Pricing keys, clearing values, estimate semantics and billing limitations:
+`rules/harness/credentials-proxy.md` → Databricks read-only API and cost.
 
 ## Gotchas
 
@@ -130,5 +124,6 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
   (`rules/harness/settings-management.md`); unscoped `configure restore` resets settings to the template.
 - Codex and Pi rebuild their menus at launch from the cached listing; refresh a stale one with `claude-code doctor
   --refresh` or `claude-code models preflight --live`.
-- A process killed mid-token-refresh can lose a user login, so renew it with `databricks login --profile <p>`.
+- A process killed mid-token-refresh can lose a user login, so renew it with
+  `claude-code databricks login --profile <p>`.
 - Production is read-only from a session; deploys go through its pipeline.

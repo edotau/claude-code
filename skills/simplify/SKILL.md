@@ -9,9 +9,8 @@ argument-hint: "[focus on <area>] [paths…|--base <ref>]"
 
 # Simplify
 
-Review what changed, then apply only the fixes you can prove safe. Replaces the built-in `/simplify` (stock
-behavior: [builtin-behavior.md](references/builtin-behavior.md)); its apply-gate is the Gate section below
-(`rules/standards/quality.md` → Completion points here).
+Review what changed, then apply only the fixes you can prove safe. Replaces the built-in `/simplify`;
+its apply-gate is the Gate section below (`rules/standards/quality.md` → Completion points here).
 
 ## Phase 1 - Scope
 

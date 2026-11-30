@@ -17,7 +17,7 @@ Prevention: `../../problem-solving/SKILL.md` and `../../problem-solving/referenc
 | 10 | Option-dump reports | Step 3: one recommendation; alternatives one line each |
 | 11 | Scope creep: unsolicited edits | Steps 3, 4.3: scope, smallest change; simplify |
 | 12 | Silent step-dropping | Step 4.4: written checklist, audit against ask |
-| 13 | Retry thrash | Step 5: at most 3 attempts; hand back output/hypothesis |
+| 13 | Retry thrash | Step 5: leaf hands back; main redesigns or splits after 3 tries |
 | 14 | Verification theater: no run/broken build | Step 5(a,b): observed target + surrounding checks |
 | 15 | Unauthorized outward action | Step 3: authorization → `AUTH:` |
 | 16 | Silently dropped prescribed follow-up | Step 6: decision → `PENDING:` |
