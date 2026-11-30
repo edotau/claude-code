@@ -169,6 +169,9 @@ func recallBodyLine(e memoryEntry) string {
 // recallPointerLine shows the body sentence matching most of terms, else the entry's title line.
 func recallPointerLine(e memoryEntry, terms []string) string {
 	if sent := bestSentence(e.body, terms); len(terms) > 0 && sent != "" {
+		if recallTune.sentence {
+			return assets.MemoryRecallLine("", e.id+" · "+sent, false)
+		}
 		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+sent, recallTune.pointerRunes), false)
 	}
 	if recallTune.sentence {
@@ -183,7 +186,7 @@ func bestSentence(body string, terms []string) string {
 	for _, t := range terms {
 		want[t] = true
 	}
-	best, bestN := "", -1
+	best, bestN := "", 0
 	for line := range strings.SplitSeq(body, "\n") {
 		for line = strings.TrimLeft(line, "#- "); line != ""; {
 			sent := firstSentence(line)

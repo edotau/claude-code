@@ -1011,7 +1011,7 @@ func BenchmarkPromptRecallSemantic(b *testing.B) {
 		benchSemanticCorpus(b)
 		queryVec := queryVecFile(benchEmbedModel, prompt)
 		call := func(i int) {
-			if PromptRecall(context.Background(), fmt.Sprintf("bench-sem-%d", i), prompt) == "" {
+			if semanticRecall(fmt.Sprintf("bench-sem-%d", i), prompt) == "" {
 				b.Fatal("prompt recall returned nothing")
 			}
 		}

@@ -11,7 +11,7 @@ type EvalParams struct {
 	PointerRunes int             // pointer rune cap; 0 = default 100
 	Sentence     bool            // pointers end at their first full sentence
 	NoSnippet    bool            // pointers show the entry title instead of its best-matching sentence
-	BlockCap     int             // total block cap in chars; 0 = default 900
+	BlockCap     int             // total block cap in chars; 0 = default 600
 	Floor        float64         // relative score floor; 0 = default 0.5
 	Embed        bool            // run the embedding stage; eval never writes backoff markers or the query-vector cache
 	EmbedWait    time.Duration   // query-embedding budget; 0 = production 150ms
