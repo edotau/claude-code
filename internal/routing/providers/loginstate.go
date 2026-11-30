@@ -51,7 +51,7 @@ func LoginCommand(profile string) string {
 
 // SignInHint names both user sign-in routes: here (over ssh with --no-browser), or through another host.
 func SignInHint(profile string) string {
-	return "claude-code databricks login --as user --profile " + profile + " (over ssh add --no-browser --port 8020), or " +
+	return "claude-code databricks login --user --profile " + profile + " (over ssh add --no-browser --port 8020), or " +
 		LoginCommand(profile)
 }
 
@@ -104,7 +104,7 @@ func readLoginMark(name string) (loginRecord, bool) {
 
 // LoginStatus is p's remembered dead login until a login or refresh clears it; one cache file read, no network.
 func LoginStatus(p *Provider) (LoginState, bool) {
-	if p.Auth.Type != AuthOAuth || p.Identity == IdentitySP {
+	if p.Auth.Type != AuthOAuth {
 		return LoginState{}, false
 	}
 	rec, ok := readLoginMark(p.Name)
@@ -173,18 +173,6 @@ func loginRenewalError(p *Provider, rec loginRecord) error {
 	s := LoginState{Profile: p.Name, State: rec.State, Since: rec.Since}
 	return &loginRequiredError{err: fmt.Errorf("%s: your login needs renewal (%s since %s): run `%s`",
 		p.Name, s.State, s.Since.Local().Format("15:04"), LoginCommand(p.Name))}
-}
-
-// fallbackToSP serves the paired SP for a dead user login, reporting the fallback once per mark.
-func fallbackToSP(ctx context.Context, p *Provider, force bool) (string, error) {
-	v, err := spCredential(ctx, p, force)
-	if rec, dead := readLoginMark(p.Name); err == nil && dead {
-		if prev, seen := loginNoted.Swap(p.Name, rec.Since); !seen || !prev.(time.Time).Equal(rec.Since) {
-			note(ctx, fmt.Sprintf("%s: on the service principal; your own login is not signed in (to sign in: %s)", p.Name,
-				SignInHint(p.Name)))
-		}
-	}
-	return v, err
 }
 
 // ProbeUserLogin makes one user refresh under p's refresh lock, marking or clearing the dead login.

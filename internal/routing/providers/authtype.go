@@ -165,9 +165,6 @@ func validateAuthType(n string, p *Provider) []string {
 		}
 	}
 	errs = append(errs, validateClientID(n, p)...)
-	if _, err := ResolveIdentity(p.Identity, ""); err != nil {
-		errs = append(errs, n+": "+err.Error())
-	}
 	return append(errs, validateSPClientID(n, p)...)
 }
 
@@ -264,55 +261,13 @@ func authCredential(ctx context.Context, p *Provider, force bool) (string, error
 			return v, err
 		})
 	}
-	as := IdentityFrom(ctx)
-	mode, err := ResolveIdentity(p.Identity, headlessAs(as))
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", p.Name, err)
-	}
-	switch {
-	case mode == IdentityAuto && as == IdentityHeadless:
-		return dispatchCredential(ctx, p, force)
-	case mode == IdentityAuto:
-		return autoCredential(ctx, p, force)
-	case mode == IdentitySP:
+	switch IdentityFrom(ctx) {
+	case IdentityUser: // --user: the user login only, never the SP
+		return userCredential(ctx, p, force)
+	case IdentitySP: // internal: `databricks login` and `token --auth m2m` mint the SP only
 		return spCredential(ctx, p, force)
 	}
-	return userCredential(ctx, p, force)
-}
-
-// autoCredential is auto outside a dispatch: the user login, the paired SP while none is stored or when it is refused.
-func autoCredential(ctx context.Context, p *Provider, force bool) (string, error) {
-	if p.Auth.SPClientID != "" {
-		if v, handled, err := autoSPFirst(ctx, p, force); handled {
-			return v, err
-		}
-	}
-	v, err := userCredential(ctx, p, force)
-	if err != nil && p.Auth.SPClientID != "" && isLoginFailure(err) {
-		if sp, spErr := fallbackToSP(ctx, p, force); spErr == nil {
-			return sp, nil
-		}
-		return "", err
-	}
-	return spOnVaultError(ctx, p, force, v, err)
-}
-
-// autoSPFirst serves the paired SP before any user attempt when no login is stored or one is recorded dead.
-func autoSPFirst(ctx context.Context, p *Provider, force bool) (string, bool, error) {
-	if !hasUserLogin(p) {
-		v, err := spCredential(ctx, p, force)
-		return v, true, err
-	}
-	if _, dead := liveLoginMark(p); dead && SPPresent(p) {
-		v, err := fallbackToSP(ctx, p, force)
-		return v, true, err
-	}
-	return "", false, nil
-}
-
-// isLoginFailure reports a user-login failure the paired SP may cover: no login, or one the IdP refused.
-func isLoginFailure(err error) bool {
-	return errors.Is(err, ErrNeedsLogin) || oauth.IsRejected(err) || oauth.IsLoginRequired(err)
+	return dispatchCredential(ctx, p, force) // the default: a paired SP first, then the user login with one note
 }
 
 // isVaultError reports a failure reading the vault (a lock timeout, no key), as opposed to a login the IdP refused.
@@ -348,7 +303,7 @@ const spSkipWait = 10 * time.Minute
 // profile name -> time.Time until which dispatches skip its unavailable service principal
 var spSkip sync.Map
 
-// dispatchCredential is auto for a headless dispatch: the paired SP first, then the user login with one note.
+// dispatchCredential is the default for every launch: the paired SP first, then the user login with one note.
 func dispatchCredential(ctx context.Context, p *Provider, force bool) (string, error) {
 	if until, ok := spSkip.Load(p.Name); p.Auth.SPClientID == "" || (ok && !force && time.Now().Before(until.(time.Time))) {
 		v, err := userCredential(ctx, p, force)
