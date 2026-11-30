@@ -758,13 +758,13 @@ func TestHoldGate(t *testing.T) {
 	gateSlotWait, gateSlotPoll = 0, time.Millisecond
 	var held []*HeldGate
 	for range slotCount {
-		h := HoldGate(ctx, top, sha, "lane", &bytes.Buffer{})
+		h := HoldGate(ctx, top, sha, "lane", &bytes.Buffer{}, nil)
 		if h == nil || h.Where("lane-dir") == "lane-dir" {
 			t.Fatalf("slot %d not held: %v", len(held), h)
 		}
 		held = append(held, h)
 	}
-	if h := HoldGate(ctx, top, sha, "lane", &bytes.Buffer{}); h != nil || h.Where("lane-dir") != "lane-dir" {
+	if h := HoldGate(ctx, top, sha, "lane", &bytes.Buffer{}, nil); h != nil || h.Where("lane-dir") != "lane-dir" {
 		t.Fatalf("all slots busy: got %v, want nil (lane)", h)
 	}
 	if err := held[0].Reset(ctx, sha); err != nil {

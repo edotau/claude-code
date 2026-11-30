@@ -297,7 +297,7 @@ func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditI
 		return nil // not the dirty live tree, or the audit command is swapped off
 	}
 	// a pinned checkout of the landed head: the live tree holds uncommitted edits and merge markers the head must not see
-	held := HoldGate(ctx, repo.Main, to, req.Name, req.Out)
+	held := HoldGate(ctx, repo.Main, to, req.Name, req.Out, nil)
 	defer held.Release()
 	if held == nil {
 		err := errors.New("no isolated checkout of the landed head for the test run")

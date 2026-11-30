@@ -277,12 +277,12 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	rec.pin(plan, &rec.a.Seconds.Rebase)
 	printRebase(req.Out, plan, integrated)
 
-	var h *HeldGate
-	if gate != "" && (usesGateSlot(gate, gateSource) || wantsScope(plan.WorktreePath, req, gateSource)) {
-		h = HoldGate(ctx, repo.Main, plan.IntegratedOID, req.Name, req.Out)
-		rec.stage(&rec.a.Seconds.Wait)
-	}
+	h, early := holdLandGate(ctx, repo, plan, req, gate, gateSource)
+	rec.stage(&rec.a.Seconds.Wait)
 	defer func() { h.Release() }()
+	if early != nil {
+		return nil, early
+	}
 	gate, gateSource, first, err := scopeGate(ctx, req, h.At(plan), gate, gateSource)
 	if err != nil {
 		return nil, err
@@ -306,6 +306,15 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 		return nil, err
 	}
 	return afterLand(ctx, repo, plan, req, landed)
+}
+
+// holdLandGate takes a gate slot if the gate wants one, reviewing the lane while it waits (early = that error).
+func holdLandGate(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest, gate, gateSource string) (h *HeldGate, early error) {
+	if gate == "" || (!usesGateSlot(gate, gateSource) && !wantsScope(plan.WorktreePath, req, gateSource)) {
+		return nil, nil
+	}
+	h = HoldGate(ctx, repo.Main, plan.IntegratedOID, req.Name, req.Out, func() { early = reviewGate(ctx, req, plan) })
+	return h, early
 }
 
 // printRebase prints the rebase line of one integration.
@@ -1036,8 +1045,8 @@ func usesGateSlot(gate, source string) bool {
 	return gate == fullGoGate || strings.HasPrefix(source, scopedGateSource)
 }
 
-// HoldGate acquires a slot at oid, waiting up to 10 min while all are busy; nil on any failure (gate in the lane).
-func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer) *HeldGate {
+// HoldGate acquires a slot at oid, waiting up to 10 min (whileBusy runs once, uncounted); nil on failure.
+func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer, whileBusy func()) *HeldGate {
 	deadline := time.Now().Add(gateSlotWait)
 	for warned := false; ; warned = true {
 		s, err := TryAcquireSlot(ctx, top, oid)
@@ -1053,6 +1062,10 @@ func HoldGate(ctx context.Context, top, oid, lane string, out io.Writer) *HeldGa
 		}
 		if !warned {
 			fmt.Fprintf(out, "land %s: waiting for a gate slot (%d busy)\n", lane, slotCount)
+			if whileBusy != nil {
+				whileBusy()
+				deadline = time.Now().Add(gateSlotWait)
+			}
 		}
 		select {
 		case <-ctx.Done():
