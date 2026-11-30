@@ -203,10 +203,11 @@ func TestGoImportersRootPaths(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, err := GoImportGraph(context.Background(), tc.root(t, tc.pkgDir), false, false, nil)
+			graph, err := GoImportGraph(context.Background(), tc.root(t, tc.pkgDir), GoList{})
 			if err != nil {
 				t.Fatal(err)
 			}
+			got := graph.Importers
 			want := map[string][]string{tc.pkgDir + "a": {tc.pkgDir + "b"}}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("importers = %#v, want %#v", got, want)

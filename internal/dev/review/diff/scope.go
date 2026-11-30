@@ -3,6 +3,7 @@ package diff
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -343,39 +344,79 @@ func scopePackages(root string, files []scopeFile) ([]scopePackage, error) {
 	if len(goDirs) == 0 {
 		return pkgs, nil
 	}
-	_, importers, err := GoImportGraph(context.Background(), root, false, false, nil)
+	graph, err := GoImportGraph(context.Background(), root, GoList{})
 	if err != nil {
 		return nil, err
 	}
 	for _, dir := range slices.Sorted(maps.Keys(goDirs)) {
-		pkgs = append(pkgs, scopePackage{Dir: dir, Files: byDir[dir], Importers: source.NonNil(importers[dir])})
+		pkgs = append(pkgs, scopePackage{Dir: dir, Files: byDir[dir], Importers: source.NonNil(graph.Importers[dir])})
 	}
 	return pkgs, nil
 }
 
-// GoImportGraph maps dirs to imports and importers; tests adds _test imports, lenient is go list -e, env extends it.
-func GoImportGraph(ctx context.Context, root string, tests, lenient bool, env []string) (
-	imports, importers map[string][]string, err error) {
+// GoList picks a GoImportGraph run: Patterns default to ./...; Deps adds -deps (and -test with Tests).
+type GoList struct {
+	Patterns []string
+	Tests    bool // test imports count as edges
+	Lenient  bool // go list -e: errors land in the records instead of failing the run
+	Deps     bool
+	Export   bool // go list -export: build errors land in Error too
+	Env      []string
+}
+
+// GoPackageError is a go list error; a non-empty ImportStack ends at the package holding the failing import.
+type GoPackageError struct {
+	ImportStack []string
+	Pos         string
+	Err         string
+}
+
+// GoPackage is one `go list -json` record; Dir is repo-relative, "" when the package has none inside the repo.
+type GoPackage struct {
+	ImportPath, Dir, ForTest                     string
+	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles []string
+	Imports, TestImports, XTestImports, Deps     []string
+	Error                                        *GoPackageError
+	DepsErrors                                   []*GoPackageError
+	Incomplete                                   bool
+}
+
+// HasFiles reports a package with Go files, tests included, under the active build configuration.
+func (p GoPackage) HasFiles() bool {
+	return len(p.GoFiles)+len(p.CgoFiles)+len(p.TestGoFiles)+len(p.XTestGoFiles) > 0
+}
+
+// GoGraph is one go list run: in-repo dir imports and importers, and every record it listed.
+type GoGraph struct {
+	Imports, Importers map[string][]string
+	Dirs               map[string]string // in-module import path to dir, for each record that is its dir's own package
+	Packages           []GoPackage
+}
+
+// goListFields are the record fields GoImportGraph decodes; DepsErrors is computed only when asked for.
+const goListFields = "ImportPath,Dir,ForTest,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles," +
+	"Imports,TestImports,XTestImports,Deps,Error,DepsErrors,Incomplete"
+
+// GoImportGraph lists o's packages in root and maps each in-repo dir to its in-repo imports and importers.
+func GoImportGraph(ctx context.Context, root string, o GoList) (GoGraph, error) {
 	mod, err := modulePath(root)
 	if err != nil {
-		return nil, nil, err
+		return GoGraph{}, err
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, nil, err
+		return GoGraph{}, err
 	}
-	out, err := goListPackages(ctx, root, realRoot, tests, lenient, env)
+	pkgs, err := goListPackages(ctx, root, realRoot, o)
 	if err != nil {
-		return nil, nil, err
+		return GoGraph{}, err
 	}
-	froms, err := scopeImportEdges(out, realRoot, mod)
-	if err != nil {
-		return nil, nil, err
-	}
+	dirs := ownDirs(pkgs, mod)
+	froms := scopeImportEdges(pkgs, dirs, mod, o.Tests)
 	tos := map[string]map[string]bool{}
-	importers = make(map[string][]string, len(froms))
+	g := GoGraph{Importers: make(map[string][]string, len(froms)), Dirs: dirs, Packages: pkgs}
 	for to, set := range froms {
-		importers[to] = slices.Sorted(maps.Keys(set))
+		g.Importers[to] = slices.Sorted(maps.Keys(set))
 		for from := range set {
 			if tos[from] == nil {
 				tos[from] = map[string]bool{}
@@ -383,38 +424,48 @@ func GoImportGraph(ctx context.Context, root string, tests, lenient bool, env []
 			tos[from][to] = true
 		}
 	}
-	imports = make(map[string][]string, len(tos))
+	g.Imports = make(map[string][]string, len(tos))
 	for from, set := range tos {
-		imports[from] = slices.Sorted(maps.Keys(set))
+		g.Imports[from] = slices.Sorted(maps.Keys(set))
 	}
-	return imports, importers, nil
+	return g, nil
 }
 
-// scopeImportEdges reads `go list` lines ("dir<TAB>imports...") into importee dir -> set of importer dirs.
-func scopeImportEdges(out, realRoot, mod string) (map[string]map[string]bool, error) {
+// ownDirs maps the import path of each record that is its dir's own in-module package to that dir.
+func ownDirs(pkgs []GoPackage, mod string) map[string]string {
+	dirs := map[string]string{}
+	for _, p := range pkgs {
+		// test variants ("p [p.test]") and test mains ("p.test") share p's dir but not its import path
+		if d, ok := inRepoDir(mod, p.ImportPath); ok && p.Dir != "" && d == p.Dir {
+			dirs[p.ImportPath] = d
+		}
+	}
+	return dirs
+}
+
+// scopeImportEdges maps importee dir to the set of importer dirs, from each record in dirs.
+func scopeImportEdges(pkgs []GoPackage, dirs map[string]string, mod string, tests bool) map[string]map[string]bool {
 	froms := map[string]map[string]bool{}
-	for line := range strings.SplitSeq(out, "\n") {
-		dir, imports, ok := strings.Cut(line, "\t")
-		if !ok || dir == "" {
+	for _, p := range pkgs {
+		if _, ok := dirs[p.ImportPath]; !ok {
 			continue
 		}
-		from, err := filepath.Rel(realRoot, dir)
-		if err != nil {
-			return nil, err
+		imports := p.Imports
+		if tests {
+			imports = slices.Concat(p.Imports, p.TestImports, p.XTestImports)
 		}
-		from = filepath.ToSlash(from)
-		for imp := range strings.FieldsSeq(imports) {
+		for _, imp := range imports {
 			to, ok := inRepoDir(mod, imp)
-			if !ok || to == from {
+			if !ok || to == p.Dir {
 				continue
 			}
 			if froms[to] == nil {
 				froms[to] = map[string]bool{}
 			}
-			froms[to][from] = true
+			froms[to][p.Dir] = true
 		}
 	}
-	return froms, nil
+	return froms
 }
 
 // inRepoDir maps an import path inside module mod to its repo-relative dir.
@@ -443,29 +494,61 @@ func modulePath(root string) (string, error) {
 	return "", fmt.Errorf("no module line in %s", gomod)
 }
 
-// goListPackages runs `go list ./...` in root (realRoot is its symlink-free path): one "dir<TAB>imports..." line each.
-func goListPackages(ctx context.Context, root, realRoot string, tests, lenient bool, env []string) (string, error) {
+// goListPackages runs `go list -json` in root (realRoot is its symlink-free path) and decodes its records.
+func goListPackages(ctx context.Context, root, realRoot string, o GoList) ([]GoPackage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	format := "{{.Dir}}\t{{join .Imports \" \"}}"
-	if tests {
-		format += " {{join .TestImports \" \"}} {{join .XTestImports \" \"}}"
-	}
-	args := []string{"list", "-f", format, "./..."}
-	if lenient {
-		args = slices.Insert(args, 1, "-e")
-	}
-	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd := exec.CommandContext(ctx, "go", o.args()...)
 	cmd.Dir = root
-	// exec sets PWD=root, and go list trusts it: pin it to the real path so {{.Dir}} matches realRoot.
-	cmd.Env = append(append(os.Environ(), env...), "PWD="+realRoot)
+	// exec sets PWD=root, and go list trusts it: pin it to the real path so .Dir sits under realRoot.
+	cmd.Env = append(append(os.Environ(), o.Env...), "PWD="+realRoot)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return string(out), nil
+	var pkgs []GoPackage
+	for dec := json.NewDecoder(bytes.NewReader(out)); dec.More(); {
+		var p GoPackage
+		if err := dec.Decode(&p); err != nil {
+			return nil, fmt.Errorf("go list: %w", err)
+		}
+		p.Dir = repoDir(p.Dir, realRoot, root)
+		pkgs = append(pkgs, p)
+	}
+	return pkgs, nil
+}
+
+// args is the go list command line for o.
+func (o GoList) args() []string {
+	args := []string{"list", "-json=" + goListFields}
+	if o.Lenient {
+		args = append(args, "-e")
+	}
+	if o.Deps {
+		args = append(args, "-deps")
+		if o.Tests {
+			args = append(args, "-test")
+		}
+	}
+	if o.Export {
+		args = append(args, "-export")
+	}
+	if len(o.Patterns) == 0 {
+		return append(args, "./...")
+	}
+	return append(args, o.Patterns...)
+}
+
+// repoDir is dir relative to the repo, "" outside it; go list keeps root as typed for a dir that does not exist.
+func repoDir(dir string, roots ...string) string {
+	for _, r := range roots {
+		if rel, err := filepath.Rel(r, dir); dir != "" && err == nil && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return ""
 }
 
 // splitPaths splits a comma-separated --paths value, dropping empty entries.
