@@ -299,7 +299,7 @@ func TestMarkedFallbackKeepsPrimaryError(t *testing.T) {
 	resp := ptDo(t, http.MethodPost, srv.URL+"/p/first/v1/messages",
 		`{"model":"databricks-test-model","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}`, nil)
 	got := refusalBody(t, resp)
-	if resp.StatusCode == http.StatusForbidden || strings.Contains(got, "Unity AI Gateway") || !strings.Contains(got, "Bad Gateway") {
+	if resp.StatusCode != http.StatusBadGateway || strings.Contains(got, "Unity AI Gateway") || !strings.Contains(got, "Bad Gateway") {
 		t.Fatalf("answer %d %q, want the primary's 502 error, not the sibling's gateway refusal", resp.StatusCode, got)
 	}
 	if n := len(primary.got()); n == 0 {
