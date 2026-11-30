@@ -241,8 +241,8 @@ func releaseConcluded(in ReadyInput) []string {
 // CleanLane: dryRun says lane name is absent or has no unlanded commit; else it removes a clean lane. nil links none.
 var CleanLane func(root, name string, dryRun bool) bool
 
-// handbackStatus is the status batch id's leaf handed back ("DONE", "BLOCKED", ...), "" when its log has none.
-func handbackStatus(id string) string {
+// handbackStatus is the last status batch id's leaf handed back ("DONE", "BLOCKED", ...), "" when its log has none.
+func handbackStatus(id string) (last string) {
 	b, _ := os.ReadFile(filepath.Join(autofillDir(), id+".log"))
 	for line := range strings.SplitSeq(string(b), "\n") {
 		var env struct {
@@ -252,10 +252,10 @@ func handbackStatus(id string) string {
 			} `json:"handback"`
 		}
 		if json.Unmarshal([]byte(line), &env) == nil && env.TaskID == id && env.Handback.Status != "" {
-			return env.Handback.Status
+			last = env.Handback.Status // a retried run appends; the latest hand-back decides
 		}
 	}
-	return ""
+	return last
 }
 
 // ownsOutside reports whether t names owns and every one is "none" or an absolute path outside root.
@@ -265,10 +265,13 @@ func ownsOutside(root string, t Task) bool {
 		return false // no repo to be outside of
 	}
 	for _, o := range owns {
-		o, _, _ = strings.Cut(o, " — ") // a later attribute (brief:) can trail the last owns entry
+		o, trail, _ := strings.Cut(o, " — ") // a later attribute (brief:) can trail the last owns entry
 		o = paths.ExpandHome(strings.TrimSpace(o))
 		if !strings.EqualFold(o, "none") && (!filepath.IsAbs(o) || paths.Within(o, root)) {
 			return false
+		}
+		if trail != "" {
+			break // entries after the attribute belong to it, not to owns
 		}
 	}
 	return len(owns) > 0
