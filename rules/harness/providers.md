@@ -90,7 +90,8 @@ Inspect the first hop and model: `claude-code gateway resolve <agent> [--model m
 
 Name the alias (`opus`/`sonnet`/`haiku`/`fable`), never a concrete id: `defaults.json` plus the vault overlay map
 each alias per provider.
-`Tier: frontier` is `fable`; a row with no `fable` model runs its `opus` model (`routeModel`, noted). Local rows have none.
+`Tier: frontier` is `fable`; a row with no `fable` model runs its `opus` model (`routeModel`, noted). Local rows
+have none.
 
 | Topic | Rule |
 | --- | --- |

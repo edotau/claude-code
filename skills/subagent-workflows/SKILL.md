@@ -86,8 +86,8 @@ Split until files would overlap or one leaf must wait on another's result. Full 
 format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 - **Brief (in):** cold-start self-contained (`Objective:`, `Agent:` before first blank line, `Task: Phase W.k`,
-  `Tier: fast|standard|deep|frontier`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`). Keep the
-  session history in main; fresh-context reviewers receive only their target files and the context files (`--context`)
+  `Tier: fast|standard|deep|frontier`, `Owns:`, `Method:`, `Context:`, `Constraints:`, `Verify:`, `Acceptance:`).
+  Keep the session history in main; fresh-context reviewers receive only their target files and the context files (`--context`)
   (never author self-reports in review briefs). Put `model` in `--overlay`, not `Model:`. Render with `claude-code
   agents brief --task F --own P…`; `agents diff --verify <id>` checks `Owned:`. Overlay keys: `rules/harness/agent.md`.
 - **Report (out):** ≤8-line verdict with the `Ran on:` receipt (`self` only for in-context), the full report at
