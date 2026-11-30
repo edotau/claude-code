@@ -72,8 +72,7 @@
         "models": {
           "opus": "auto",
           "sonnet": "auto",
-          "haiku": "auto",
-          "fable": "gpt-6.2-astra"
+          "haiku": "auto"
         },
         "opencode_fallback": "claude-opus-5.5",
         "opencodeID": "github-copilot"
@@ -108,8 +107,7 @@
         "models": {
           "opus": "gpt-5",
           "sonnet": "gpt-5-mini",
-          "haiku": "gpt-5-nano",
-          "fable": "gpt-6.2-astra"
+          "haiku": "gpt-5-nano"
         }
       }
     },

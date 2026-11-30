@@ -349,6 +349,14 @@ func aliasServed(agent, alias string, p *providers.Provider) bool {
 	return p.Models[alias] != "" || router.DatabricksModel(agent, alias, p) != ""
 }
 
+// fableFallback is the one swap of the frontier tier's fable alias for opus on a row with no fable model, and its note.
+func fableFallback(agent, alias string, p *providers.Provider) (string, string) {
+	if alias == models.Fable && !aliasServed(agent, models.Fable, p) && aliasServed(agent, models.Opus, p) {
+		return models.Opus, fmt.Sprintf("profile %s has no fable model, so running its opus model", p.Name)
+	}
+	return alias, ""
+}
+
 // routeModel picks the typed model, else the record's, else the default alias, then cuts a gemini effort and spells it.
 func routeModel(r *ModelRoute, p *providers.Provider, q ModelQuery, now time.Time) error {
 	typed, pinned := q.Model, false
@@ -356,9 +364,10 @@ func routeModel(r *ModelRoute, p *providers.Provider, q ModelQuery, now time.Tim
 		typed, pinned = q.PinModel, q.PinModel != ""
 	}
 	def := cmp.Or(q.Default, models.Opus)
-	if typed == "" && def == models.Fable && !aliasServed(q.Agent, models.Fable, p) && aliasServed(q.Agent, models.Opus, p) {
-		// a frontier tier on a row with no fable model runs its opus; a typed fable never swaps (R8)
-		def, r.Note = models.Opus, joinNotes(r.Note, fmt.Sprintf("profile %s has no fable model, so running its opus model", p.Name))
+	if typed == "" { // a typed or pinned fable never swaps (R8)
+		var note string
+		def, note = fableFallback(q.Agent, def, p)
+		r.Note = joinNotes(r.Note, note)
 	}
 	wire, err := spellTyped(r, p, q, cmp.Or(typed, def), now)
 	if err != nil && pinned {

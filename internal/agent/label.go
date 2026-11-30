@@ -225,8 +225,15 @@ func autoBase(reg *providers.Registry, q ModelQuery, need autoNeed, now time.Tim
 	return base, err
 }
 
+// joinNotes joins the non-empty notes, dropping one an earlier note already says.
 func joinNotes(notes ...string) string {
-	return strings.Join(slices.DeleteFunc(notes, func(s string) bool { return s == "" }), "; ")
+	var kept []string
+	for _, n := range notes {
+		if n != "" && !strings.Contains(strings.Join(kept, "; "), n) {
+			kept = append(kept, n)
+		}
+	}
+	return strings.Join(kept, "; ")
 }
 
 // tierServed is false only when r's Databricks row has a fresh listing without r's model READY.

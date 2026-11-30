@@ -721,6 +721,7 @@ func rotationPick(reg *providers.Registry, q ModelQuery, base ModelRoute, need a
 	if planned, ok := plannedStepUp(q.ctx, q.Task); ok {
 		want = planned.Asked // the plan already stepped: the pick is measured against the asked tier
 	}
+	want, _ = fableFallback(q.Agent, want, p) // the fable→opus swap is no step
 	if alias != want { // stepped: the tier alias note would mislead
 		step := poolEmptyNote(want, q.Agent, p, alias, r.Model)
 		r.Note = joinNotes(routeNote(stripAliasNote(base.Note, q.Agent)), step, note, refused)
@@ -776,12 +777,13 @@ func stripAliasNote(note, agentName string) string {
 func tierRotation(q ModelQuery, alias string, p *providers.Provider, now time.Time) (string, string, string, error) {
 	ctx := cmp.Or(q.ctx, context.Background())
 	stamp := !Peeking(ctx)
+	alias, fableNote := fableFallback(q.Agent, alias, p)
 	m, note, err := rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
 	if err == nil && m == "" && alias != models.Sonnet && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
 		alias = models.Sonnet // the row serves nothing in this tier: step to standard, as the tier ladder does
 		m, note, err = rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
 	}
-	return m, note, alias, err
+	return m, joinNotes(fableNote, note), alias, err
 }
 
 func exhaustedPool(agentName, alias string, p *providers.Provider, tools bool, now time.Time) error {

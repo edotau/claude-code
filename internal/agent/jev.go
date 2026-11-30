@@ -82,6 +82,9 @@ func stopJev(id string) {
 // tierName is the keyword classifier's pick for brief as a tier name ("" for none).
 func tierName(brief string) string {
 	alias, _ := KeywordTier(brief)
+	if alias == models.Fable {
+		alias = models.Opus // Jev stays 3-tier: a frontier brief is labelled deep
+	}
 	for name, a := range models.TierAliases {
 		if a == alias {
 			return name
