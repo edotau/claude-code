@@ -299,13 +299,31 @@ func ClaimFree(planPath, taskID, text string) error {
 
 // ClearClaimOwned removes a task's claim only when a non-empty owner appears in its text as whole words, under lock.
 func ClearClaimOwned(planPath, taskID, owner string) error {
-	words := strings.Join(strings.Fields(owner), " ")
 	return editTask(planPath, taskID, func(t Task, lines []string) []string {
-		if words == "" || !strings.Contains(" "+strings.Join(strings.Fields(t.Claim), " ")+" ", " "+words+" ") {
+		if !claimedBy(t, owner) {
 			return lines
 		}
 		return removeClaims(lines, t)
 	})
+}
+
+// CloseClaimOwned ticks an open task and drops its claim in one locked edit, only while owner holds the claim.
+func CloseClaimOwned(planPath, taskID, owner string) (wrote bool, err error) {
+	err = editTask(planPath, taskID, func(t Task, lines []string) []string {
+		if t.Done || t.Dropped || !claimedBy(t, owner) {
+			return lines
+		}
+		wrote = true
+		forget(planPath, t.ID)
+		return removeClaims(markDone(lines, t, ""), t)
+	})
+	return wrote && err == nil, err
+}
+
+// claimedBy reports whether a non-empty owner appears in t's claim as whole words.
+func claimedBy(t Task, owner string) bool {
+	words := strings.Join(strings.Fields(owner), " ")
+	return words != "" && strings.Contains(" "+strings.Join(strings.Fields(t.Claim), " ")+" ", " "+words+" ")
 }
 
 // TickRange ticks plan (default: every plan the range's files match) for each commit in rng; drafts are never ticked.
