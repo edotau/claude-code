@@ -225,6 +225,25 @@ func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
 	return &st.Rounds[len(st.Rounds)-1]
 }
 
+// inheritSettled seeds a new (round-less) ledger's settled list from the other ledgers of its checkout, so a repeat is suppressed.
+func (st *reviewFile) inheritSettled() {
+	if len(st.Rounds) > 0 {
+		return
+	}
+	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
+	for _, f := range files {
+		var prev reviewFile
+		if b, err := os.ReadFile(f); err != nil || decodeTree(b, &prev) != st.Tree || prev.Repo != st.Repo || prev.ID == st.ID {
+			continue
+		}
+		for _, s := range prev.Settled {
+			if !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) }) {
+				st.Settled = append(st.Settled, s)
+			}
+		}
+	}
+}
+
 func (st *reviewFile) reopens(f roundFinding) bool {
 	for _, r := range st.Rounds {
 		if slices.ContainsFunc(r.Findings, func(p roundFinding) bool { return wasFixedAt(p, f) }) {

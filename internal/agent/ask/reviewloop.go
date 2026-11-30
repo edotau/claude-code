@@ -652,6 +652,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return err
 	}
 	st.Bar = d.o.Fix // set before the round is saved, so a reload sees the loop's bar
+	st.inheritSettled()
 	st, usage, err := recordDiffRound(rs, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
