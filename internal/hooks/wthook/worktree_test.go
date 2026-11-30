@@ -45,6 +45,7 @@ func TestMain(m *testing.M) {
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	worktree.PeerScan = func(string, []string) ([]worktree.Proc, error) { return nil, nil }
+	busySpawn = func(string, string) bool { return true } // no test starts a real detached binary
 	core.HookMargin = -testHookBudget // every hook runs under a budget no busy machine exhausts
 	code := m.Run()
 	hosttest.Cleanup()

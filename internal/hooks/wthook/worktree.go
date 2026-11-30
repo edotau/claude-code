@@ -324,7 +324,12 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 	}
 	line := ""
 	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
-		line = strings.TrimSpace(rest) // a line published for another checkout is dropped
+		// A line published for another checkout is dropped unseen; the pair is marked seen only on delivery.
+		if key, text, ok := strings.Cut(rest, "\n"); ok {
+			if line = strings.TrimSpace(text); line != "" {
+				firstSighting(in.SessionID, key)
+			}
+		}
 	}
 	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
 		return line, errors.New("divergence scan did not start")
@@ -385,11 +390,10 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	if err := paths.AtomicWriteNoSync(file, []byte(run.checkout().top+"\n"+line), 0o600); err != nil {
+	if err := paths.AtomicWriteNoSync(file, []byte(run.checkout().top+"\n"+key+"\n"+line), 0o600); err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	firstSighting(session, key) // published: suppress this pair from now on
 }
 
 // divergedCheckDue rate-limits the divergence git call to once per busyScanTTL per session, via an empty stamp file.
