@@ -137,7 +137,7 @@ func assertKeepalive(t *testing.T, r *loginRig, label string, wantRefreshed bool
 }
 
 func TestKeepaliveSPRefreshesAt14MinutesAndRewritesItsRecord(t *testing.T) {
-	p, m2m, _, _ := spHarness(t, IdentityAuto)
+	p, m2m, _, _ := spHarness(t, "")
 	mints := countingM2M(t, jwtExpIn(time.Hour, ""))
 	sealSPAccess(t, p, 16*time.Minute)
 	if got, err := Keepalive(context.Background(), p); err != nil || got || *mints != 0 {
