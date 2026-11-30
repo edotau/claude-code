@@ -224,14 +224,19 @@ func (a *anthropicWire) round(w *statusWriter, in *http.Request, body []byte) (*
 		return nil, false, err
 	}
 	a.reply = content
+	a.stop, a.stopSeq = anthropicStop(b)
+	reply, err := translate.ParseReply(chat)
+	return reply, false, err
+}
+
+// anthropicStop is a Messages reply's stop_reason and stop_sequence; "" when absent or unparsable.
+func anthropicStop(b []byte) (stop, seq string) {
 	var head struct {
 		Stop    string `json:"stop_reason"`
 		StopSeq string `json:"stop_sequence"`
 	}
 	_ = json.Unmarshal(b, &head)
-	a.stop, a.stopSeq = head.Stop, head.StopSeq
-	reply, err := translate.ParseReply(chat)
-	return reply, false, err
+	return head.Stop, head.StopSeq
 }
 
 func (a *anthropicWire) next(body []byte, _ *translate.Reply, results []translate.ToolResult) ([]byte, error) {
