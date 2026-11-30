@@ -456,7 +456,7 @@ func TestDispatchRequestAutoCell(t *testing.T) {
 	}
 }
 
-// The run's routedModel picks inside the tier band under a typed auto even with a pin, and a pinned auto does too; a concrete pin runs.
+// routedModel picks inside the tier band under a typed auto, with or without a pin; a concrete pin runs.
 func TestRoutedModelAuto(t *testing.T) {
 	reg, _, _ := autoFixture(t)
 	deep := band(devListing, "deep", false, nil)
@@ -539,7 +539,7 @@ func TestAutoLabelIsRunModel(t *testing.T) {
 	}
 }
 
-// Asked auto on a fresh listing with nothing runnable is ErrPoolExhausted; claude has no pool and steps off its unserved tier.
+// Auto on a fresh listing with nothing runnable is ErrPoolExhausted; claude has no pool, steps off its unserved tier.
 func TestAutoNoCandidateIsRefused(t *testing.T) {
 	reg, _, _ := autoFixture(t)
 	saveListing(t, "dev", []string{"databricks-gpt-6-1-sol"}) // Responses-only: neither gemini nor claude ranks it
