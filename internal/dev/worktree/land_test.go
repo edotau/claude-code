@@ -818,6 +818,40 @@ func TestHoldGate(t *testing.T) {
 	}
 }
 
+// With every slot busy the review callback runs once; a review error stops acquisition; a free slot never calls it.
+func TestHoldGateRunsWhileBusyOnce(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	top, sha := auditFixtureRepo(t)
+	ctx := context.Background()
+	oldWait, oldPoll := gateSlotWait, gateSlotPoll
+	t.Cleanup(func() { gateSlotWait, gateSlotPoll = oldWait, oldPoll })
+	calls := 0
+	review := func() error { calls++; return nil }
+	gateSlotWait, gateSlotPoll = time.Second, time.Millisecond
+	free := HoldGate(ctx, top, sha, "lane", io.Discard, review)
+	if free == nil || calls != 0 {
+		t.Fatalf("free slot: held=%v calls=%d, want held and 0 calls", free, calls)
+	}
+	held := []*HeldGate{free}
+	t.Cleanup(func() {
+		for _, h := range held {
+			h.Release()
+		}
+	})
+	for len(held) < slotCount {
+		held = append(held, HoldGate(ctx, top, sha, "lane", io.Discard, nil))
+	}
+	gateSlotWait = 30 * time.Millisecond
+	if h := HoldGate(ctx, top, sha, "lane", io.Discard, review); h != nil || calls != 1 {
+		t.Fatalf("busy: held=%v calls=%d, want nil and 1 call", h, calls)
+	}
+	fail := func() error { calls++; return errors.New("review failed") }
+	gateSlotWait = time.Second
+	if h := HoldGate(ctx, top, sha, "lane", io.Discard, fail); h != nil || calls != 2 {
+		t.Fatalf("review error: held=%v calls=%d, want nil after 1 more call", h, calls)
+	}
+}
+
 // A land is a fast-forward: HEAD is the lane head and the live checkout is clean, with no diff applied.
 func TestLaneLandFastForwardsToLaneHead(t *testing.T) {
 	repo, main, wt := laneLandFixture(t)
