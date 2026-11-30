@@ -956,6 +956,22 @@ func SessionModel(session string) (profile, model string) {
 	return profile, model
 }
 
+// PiSession reports whether the newest dispatch that returned session ran on the pi runner, so only Pi can resume it.
+func PiSession(session string) bool {
+	if session == "" {
+		return false
+	}
+	pi := false
+	_ = eachRecent(paths.DispatchDir(), jsonToken(session), func(r Record) bool {
+		if r.SessionID != session {
+			return true
+		}
+		pi = r.Runner == "pi"
+		return false
+	})
+	return pi
+}
+
 // RunRecordedOpts tunes runRecorded for the caller's stdout contract.
 type RunRecordedOpts struct {
 	Job      bool         // a --job child: stdout is the log, so out is dropped and the log keeps events + stderr only

@@ -424,7 +424,7 @@ func piBar(ctx context.Context, o RunOptions, agentName string, own bool) string
 	switch {
 	case own || o.Runner == route.RunnerCLI:
 		return "--runner cli runs " + agentName + "'s own CLI"
-	case o.SessionID != "":
+	case o.SessionID != "" && !PiSession(o.SessionID): // a pi-run session only Pi can resume
 		return "a resumed session stays on its own CLI"
 	case o.Native:
 		return "--native runs the agent's own config"
@@ -434,6 +434,9 @@ func piBar(ctx context.Context, o RunOptions, agentName string, own bool) string
 	engine, err := Lookup(agentid.Pi)
 	if err != nil { // a build without the driver: install state, like Available, is the launch's check
 		return ""
+	}
+	if PiSession(o.SessionID) {
+		o.SessionID = "" // Pi resumes its own session
 	}
 	return runnerLoses(engine.Caps(), o)
 }
