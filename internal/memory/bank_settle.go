@@ -250,7 +250,7 @@ func expiredHeld(ps []string, now time.Time) []string {
 // heldFold archives the entries of expiring held copies that are live nowhere, then removes those copies.
 type heldFold struct {
 	now     time.Time
-	store   BankStore // nil: no db store, so expired copies are removed unfolded
+	store   BankStore // nil: no db store, so a copy expires only when its entries are in the bank file or archive/
 	docs    map[string]Doc
 	base    Versions
 	loadErr error
@@ -282,7 +282,7 @@ func (f *heldFold) prune(rel string, ps []string) error {
 	return err
 }
 
-// unique is a copy's entries that are live nowhere; with no db to fold into the copy expires unfolded.
+// unique is a copy's entries that are live nowhere; ok is false when it cannot be folded, so the copy stays.
 func (f *heldFold) unique(rel string, data []byte) ([]string, bool) {
 	cur, _ := os.ReadFile(Path(rel))
 	if !slices.Contains(bankFiles, rel) {
@@ -292,7 +292,8 @@ func (f *heldFold) unique(rel string, data []byte) ([]string, bool) {
 		return nil, true
 	}
 	if !f.load() {
-		return nil, f.store == nil // no db: expire the copy so held/ stays bounded; a failed load keeps it
+		// no db: expire the copy only when the bank file and archive/ already hold every entry; a failed load keeps it
+		return nil, f.store == nil && len(f.missing(rel, data)) == 0
 	}
 	return f.missing(rel, data), true
 }
@@ -314,6 +315,10 @@ func (f *heldFold) missing(rel string, data []byte) []string {
 	d := ParseDoc(rel, data)
 	var out []string
 	heading := ""
+	if pre := parseSide(d).pre; len(d.Entries) == 0 && pre != "" && !strings.Contains(live, "\n"+unmarked(pre)+"\n") {
+		live += unmarked(pre) + "\n" // a preamble-only copy (a lost preamble) is archived, not expired with its text
+		out = append(out, pre)
+	}
 	for _, e := range d.Entries {
 		block := strings.TrimRight(e.block(), "\n")
 		if e.Kind == KindHeading && d.Grammar != GrammarDated {
@@ -346,7 +351,11 @@ func (f *heldFold) liveText(rel string) string {
 	if t, ok := f.live[rel]; ok {
 		return t
 	}
-	parts := []string{"", unmarked(string(f.docs[rel].Render()))}
+	base := f.docs[rel].Render()
+	if f.store == nil {
+		base, _ = os.ReadFile(Path(rel))
+	}
+	parts := []string{"", unmarked(string(base))}
 	stem := strings.TrimSuffix(rel, ".md") + "-"
 	for _, p := range ownedFiles("archive") {
 		if data, err := os.ReadFile(p); err == nil && strings.HasPrefix(filepath.Base(p), stem) {

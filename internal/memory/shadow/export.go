@@ -38,14 +38,30 @@ func exportBeforeRebuild() error {
 		}
 	}
 	var open []string
-	if sdb, ok := edb.(*exportDB); ok && err == nil { // an injected export db keeps no conflict table
-		open, err = openDocs(context.Background(), sdb.db, "")
+	if sdb, ok := edb.(*exportDB); ok && err == nil && len(rep.Conflicts) > 0 { // an injected db keeps no conflict table
+		open, err = stillOpen(sdb.db, rep.Conflicts)
 	}
 	err = errors.Join(err, closeDB())
 	if err == nil && len(open) > 0 {
 		return fmt.Errorf("memory: export conflicts %v: resolve them with `memory shadow --conflicts --resolve`, then rebuild again", open)
 	}
 	return err
+}
+
+// stillOpen is the docs of a pass's conflicts that keep an unresolved row; a row the pass resolved again is gone.
+func stillOpen(db *sql.DB, docs []string) ([]string, error) {
+	var out []string
+	for _, d := range docs {
+		var n int
+		if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM conflicts
+			WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?`, d).Scan(&n); err != nil {
+			return nil, fmt.Errorf("memory: export conflicts %s: %w", d, err)
+		}
+		if n > 0 && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 type exportDB struct {

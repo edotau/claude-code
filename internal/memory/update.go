@@ -817,7 +817,7 @@ func applyTyped(o updateOptions, b Batch, base Versions) error {
 // dropInvalidOps drops each op that fails on its own (ops are independent); keeps b if all fail, so the caller reports.
 func dropInvalidOps(docs map[string]Doc, b Batch, now time.Time) (Batch, string) {
 	ops := readAsLoaded(docs, slices.Clone(b.Ops))
-	results := runBatchOps(maps.Clone(docs), Batch{Ops: ops}, now)
+	results := runBatchOps(maps.Clone(docs), Batch{Ops: ops, goOps: b.goOps}, now)
 	var kept []Op
 	var why []string
 	for i, r := range results {
@@ -830,7 +830,7 @@ func dropInvalidOps(docs map[string]Doc, b Batch, now time.Time) (Batch, string)
 	if len(kept) == len(b.Ops) || len(kept) == 0 {
 		return b, ""
 	}
-	return Batch{Ops: kept}, fmt.Sprintf("dropped %d of %d invalid ops, wrote the rest: %s",
+	return Batch{Ops: kept, goOps: b.goOps}, fmt.Sprintf("dropped %d of %d invalid ops, wrote the rest: %s",
 		len(b.Ops)-len(kept), len(b.Ops), strings.Join(why, "; "))
 }
 
