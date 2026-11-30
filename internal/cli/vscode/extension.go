@@ -2,6 +2,8 @@ package vscode
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,21 +173,39 @@ func profileManifest(raw []byte, profiles []string) ([]byte, error) {
 	return append(out, '\n'), err
 }
 
-// vendorSlug lower-cases p and replaces every byte outside [a-z0-9-] with '-', so any profile name is a valid id.
+// vendorSlug is p when already [a-z0-9-], else its mapped form plus a hash of p, so profiles never collide.
 func vendorSlug(p string) string {
-	return strings.Map(func(r rune) rune {
+	slug := strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
 			return r
 		}
 		return '-'
 	}, strings.ToLower(p))
+	if slug == p {
+		return slug
+	}
+	sum := sha256.Sum256([]byte(p))
+	return slug + "-" + hex.EncodeToString(sum[:4])
 }
 
-// writeStaged rebuilds dir: the generated manifest plus a symlink to every other top-level entry of source.
+// writeStaged builds the manifest plus links to source's other entries in a sibling, then swaps it in for dir.
 func writeStaged(source, dir string, manifest []byte) error {
-	if err := os.RemoveAll(dir); err != nil { // links only: RemoveAll never follows them into source
+	next := dir + ".next"
+	if err := os.RemoveAll(next); err != nil { // links only: RemoveAll never follows them into source
 		return err
 	}
+	if err := fillStaged(source, next, manifest); err != nil {
+		_ = os.RemoveAll(next)
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Rename(next, dir)
+}
+
+// fillStaged writes manifest into a new dir and links every other top-level entry of source beside it.
+func fillStaged(source, dir string, manifest []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
