@@ -2,6 +2,7 @@ package bench
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -367,5 +368,45 @@ func TestRecordRowScorecardFailureLeavesNoPending(t *testing.T) {
 	}
 	if _, err := os.Stat(pendingFile()); !os.IsNotExist(err) {
 		t.Fatalf("failed scorecard write left pending state: %v", err)
+	}
+}
+
+func TestThresholdsAndNoiseDecisions(t *testing.T) {
+	d := func(c string) Delta { return decideDelta(t, c) }
+	score := func(cv float64, samples int) []Score {
+		return []Score{{Name: "BenchmarkA-8", Samples: samples, Metrics: map[string]Spread{"ns/op": {CV: cv}}}}
+	}
+	deltas := map[string]map[string]Delta{"A-8": {"sec/op": d("+1%")}}
+	want := 1.645 * math.Sqrt(100.0/5+100.0/5)
+	for _, c := range []struct {
+		name          string
+		before, after []Score
+		thr           float64
+	}{
+		{"missing cv", []Score{{Name: "BenchmarkA-8", Samples: 5}}, score(10, 5), minRegressionPct},
+		{"zero cv", score(0, 5), score(10, 5), minRegressionPct},
+		{"one sample", score(10, 1), score(10, 5), minRegressionPct},
+		{"formula", score(10, 5), score(10, 5), want},
+	} {
+		if got := thresholds(deltas, c.before, c.after)["A-8"]; math.Abs(got-c.thr) > 1e-9 {
+			t.Errorf("%s: thr = %v, want %v", c.name, got, c.thr)
+		}
+	}
+	hi := score(10, 5)
+	for _, c := range []struct {
+		name  string
+		units map[string]Delta
+		keep  bool
+		rule  string
+	}{
+		{"timing under threshold is minor", map[string]Delta{"sec/op": d("+5%"), "B/op": d("-10%")}, true, "minor"},
+		{"timing at threshold counts", map[string]Delta{"sec/op": d("+10.5%"), "B/op": d("-10%")}, false, "reverts"},
+		{"noisy regression beside a win", map[string]Delta{"sec/op": d("-20%"), "allocs/op": d("+5%")}, true, "time-weighted"},
+		{"B/op regression counts despite high timing CV", map[string]Delta{"sec/op": d("-1%"), "B/op": d("+3%")}, false, "reverts"},
+	} {
+		got := decide(map[string]map[string]Delta{"A-8": c.units}, hi, hi)
+		if got.Keep != c.keep || !strings.Contains(got.Rule, c.rule) {
+			t.Errorf("%s: keep=%v rule=%q", c.name, got.Keep, got.Rule)
+		}
 	}
 }

@@ -577,8 +577,12 @@ func sortRows(deltas map[string]map[string]Delta, quiet map[string]bool, thr map
 		for _, u := range []string{"sec/op", "B/op", "allocs/op"} {
 			d := units[u]
 			pct, ok := changePct(d)
+			limit := minRegressionPct // B/op and allocs/op are deterministic: timing CV must not move their floor
+			if u == "sec/op" {
+				limit = thr[name]
+			}
 			r := benchRow{u, fmt.Sprintf("%s %s %s -> %s %s (%s)", name, u, d.Old, d.New, d.Change, d.P), name,
-				math.Abs(pct), thr[name], pct > 0}
+				math.Abs(pct), limit, pct > 0}
 			switch {
 			case !d.Significant || !ok || pct == 0:
 			case u == "sec/op" && !quiet[name]:
