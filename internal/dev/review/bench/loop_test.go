@@ -401,7 +401,7 @@ func TestThresholdsAndNoiseDecisions(t *testing.T) {
 	}{
 		{"timing under threshold is minor", map[string]Delta{"sec/op": d("+5%"), "B/op": d("-10%")}, true, "minor"},
 		{"timing at threshold counts", map[string]Delta{"sec/op": d("+10.5%"), "B/op": d("-10%")}, false, "reverts"},
-		{"noisy regression beside a win", map[string]Delta{"sec/op": d("-20%"), "allocs/op": d("+5%")}, true, "time-weighted"},
+		{"allocs regression beside a quiet timing win", map[string]Delta{"sec/op": d("-20%"), "allocs/op": d("+5%")}, true, "time-weighted"},
 		{"B/op regression counts despite high timing CV", map[string]Delta{"sec/op": d("-1%"), "B/op": d("+3%")}, false, "reverts"},
 	} {
 		got := decide(map[string]map[string]Delta{"A-8": c.units}, hi, hi)
