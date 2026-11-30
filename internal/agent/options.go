@@ -162,13 +162,17 @@ func ModelRows(rows []Option, model string, routes []string) []Option {
 	return out
 }
 
-// optionServesModel: a listed row needs the model among its ready ids, an own-catalog row only no hold on it.
+// optionServesModel: a listed row needs the model among its unheld ids, an own-catalog row only no hold on it.
 func optionServesModel(o Option, model string) bool {
-	same := func(id string) bool { return models.SameModel(id, model) || models.FamilyOf(id) == model }
 	if o.Models != nil {
 		return slices.ContainsFunc(o.Models, func(id string) bool {
-			return same(id) && !slices.ContainsFunc(o.Held, func(h string) bool { return models.SameModel(h, id) || models.FamilyOf(id) == h })
+			return (models.SameModel(id, model) || models.FamilyOf(id) == model) && !heldBy(o.Held, id)
 		})
 	}
-	return !slices.ContainsFunc(o.Held, same)
+	return !heldBy(o.Held, model)
+}
+
+// heldBy: a hold names one version (that id only) or a family alias (every id of the family).
+func heldBy(held []string, id string) bool {
+	return slices.ContainsFunc(held, func(h string) bool { return models.SameModel(h, id) || models.FamilyOf(id) == h })
 }

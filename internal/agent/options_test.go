@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,16 +38,27 @@ func TestFilterOptionsAndModelRows(t *testing.T) {
 	if got := ModelRows(rows, "opus", routes); len(got) != 2 || got[0].Profile != "dev" || got[1].Profile != "ultra" {
 		t.Fatalf("ModelRows = %+v", got)
 	}
-	rows[0].Held = []string{"opus"}
-	if got := ModelRows(rows, "opus", routes); len(got) != 1 {
-		t.Fatalf("held ModelRows = %+v", got)
+	heldRows := slices.Clone(rows)
+	heldRows[0].Held = []string{"opus"}
+	listed := func(hold string) []Option {
+		return []Option{{Provider: "databricks", Profile: "dev", Ready: true, Models: []string{"databricks-claude-opus-4-8"}, Held: []string{hold}}}
 	}
-	if got := ModelRows(rows, "opus", []string{"databricks:auto", "databricks:dev"}); len(got) != 1 {
-		t.Fatalf("auto plus concrete ModelRows = %+v", got)
-	}
-	held := []Option{{Provider: "databricks", Profile: "dev", Ready: true, Models: []string{"databricks-claude-opus-4-8"}, Held: []string{"databricks-claude-opus-4-8"}}}
-	if got := ModelRows(held, "opus", []string{"databricks:auto"}); len(got) != 0 {
-		t.Fatalf("held listed row = %+v", got)
+	own := []Option{{Provider: "anthropic", Profile: "ultra", Ready: true, Held: []string{"claude-opus-4-8"}}}
+	for _, c := range []struct {
+		name   string
+		rows   []Option
+		routes []string
+		want   int
+	}{
+		{"alias hold drops the row", heldRows, routes, 1},
+		{"auto plus concrete dedupes", heldRows, []string{"databricks:auto", "databricks:dev"}, 1},
+		{"version hold on listed row", listed("databricks-claude-opus-4-8"), []string{"databricks:auto"}, 0},
+		{"alias hold on listed row", listed("opus"), []string{"databricks:auto"}, 0},
+		{"version hold keeps own-catalog family", own, []string{"anthropic:ultra"}, 1},
+	} {
+		if got := ModelRows(c.rows, "opus", c.routes); len(got) != c.want {
+			t.Errorf("%s: ModelRows = %+v, want %d", c.name, got, c.want)
+		}
 	}
 }
 
