@@ -51,6 +51,23 @@ func TestFailuresVerb(t *testing.T) {
 	}
 }
 
+// TestFailuresDoneAsk: closing an unknown ask exits 0 with a note; closing an open ask exits 0 and reports it.
+func TestFailuresDoneAsk(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	id, err := worktree.NoteAsk("s1", "do the thing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, so, se := runCLI(t, "failures", "done", "--ask", "nope", "--session", "s1")
+	if code != 0 || !strings.Contains(so, "no open ask") || se != "" {
+		t.Errorf("zero match: got %d %q %q, want 0 with the no-open-ask note", code, so, se)
+	}
+	code, so, se = runCLI(t, "failures", "done", "--ask", id, "--session", "s1")
+	if code != 0 || !strings.Contains(so, "closed 1") || se != "" {
+		t.Errorf("close: got %d %q %q, want 0 closed 1", code, so, se)
+	}
+}
+
 // TestFailureFixBriefFile: an audit failure's fix reads a generated brief file that names the log.
 func TestFailureFixBriefFile(t *testing.T) {
 	cmd, _, err := failureFix(worktree.Failure{Kind: worktree.FailAudit, Subject: "x", Log: "/tmp/l.log"})
