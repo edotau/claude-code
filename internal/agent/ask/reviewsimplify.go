@@ -63,8 +63,7 @@ type simplifyStage struct {
 	root, cwd, base, fixer string
 }
 
-// run captures the detector's findings, hands them to one leaf and gates the result (gateErr, not the error); nothing
-// is ever reverted.
+// run hands the detector's findings to one leaf and gates the result (in gateErr, not err); never reverts.
 func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 	findings, err := simplifyFindings(s.base, s.cwd)
 	if err != nil {
