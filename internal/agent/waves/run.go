@@ -296,7 +296,10 @@ func (r *runner) specs(w plans.Wave) ([]Spec, []string) {
 type lane struct{ dir, base string }
 
 // laneSet maps leaf ids to their lanes; a path or leaf with none belongs to the live checkout.
-type laneSet struct{ byID map[string]lane }
+type laneSet struct {
+	byID   map[string]lane
+	failed map[string]string // leaf id -> why its lane could not stack on its blockers
+}
 
 // dirFor is the checkout holding path: the lane it sits in, else live.
 func (ls laneSet) dirFor(path, live string) string {
@@ -316,19 +319,34 @@ func (ls laneSet) leafDir(id, live string) string {
 	return live
 }
 
-// open creates (or resumes) lane name for leaf id and records its fork point from the live head.
-func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, log io.Writer) (lane, error) {
+// open creates (or resumes) lane name for leaf id; blockers that ran in lanes give it their tips as its fork point.
+func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, blockers []string, log io.Writer) (lane, error) {
 	if l, ok := ls.byID[id]; ok {
 		return l, nil
 	}
 	if ls.byID == nil {
 		ls.byID = map[string]lane{}
 	}
-	dir, err := worktree.Create(repo, name, worktree.CreateOptions{Session: "waves", Log: log})
+	tips, err := ls.tips(blockers)
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
-	base, err := proc.RunGit(context.Background(), dir, "merge-base", "HEAD", head) // the fork point, also on a resumed lane
+	opt := worktree.CreateOptions{Session: "waves", Log: log}
+	if len(tips) > 0 {
+		opt.Base = tips[0]
+	}
+	dir, err := worktree.Create(repo, name, opt)
+	if err != nil {
+		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+	}
+	args := []string{"merge-base", "HEAD", head} // the fork point, also on a resumed lane
+	if len(tips) > 0 {
+		if err = mergeTips(dir, tips); err != nil { // a conflict fails this task only
+			ls.fail(id, err)
+		}
+		args = []string{"rev-parse", "HEAD"}
+	}
+	base, err := proc.RunGit(context.Background(), dir, args...)
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
@@ -336,8 +354,43 @@ func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, log io.Write
 	return ls.byID[id], nil
 }
 
-// place gives each spec its own lane named <slug>-<id> and moves its workdir and owned paths into it.
-func (ls *laneSet) place(specs []Spec, live, slug string, log io.Writer) error {
+func (ls *laneSet) fail(id string, err error) {
+	if ls.failed == nil {
+		ls.failed = map[string]string{}
+	}
+	ls.failed[id] = "lane stack failed: " + err.Error()
+}
+
+// tips is the HEAD of each blocker's lane; a blocker with no lane in this run has none.
+func (ls laneSet) tips(blockers []string) ([]string, error) {
+	var out []string
+	for _, b := range blockers {
+		l, ok := ls.byID[b]
+		if !ok {
+			continue
+		}
+		tip, err := proc.RunGit(context.Background(), l.dir, "rev-parse", "HEAD")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, strings.TrimSpace(tip))
+	}
+	return out, nil
+}
+
+// mergeTips merges each tip into the lane at dir; a conflict is aborted so the lane stays clean.
+func mergeTips(dir string, tips []string) error {
+	for _, tip := range tips {
+		if _, err := proc.RunGit(context.Background(), dir, "merge", "--no-edit", tip); err != nil {
+			_, _ = proc.RunGit(context.Background(), dir, "merge", "--abort")
+			return fmt.Errorf("merge %s: %w", tip, err)
+		}
+	}
+	return nil
+}
+
+// place gives each spec its own lane <slug>-<id> (on stack[id]'s blocker lanes) and moves its workdir and owns in.
+func (ls *laneSet) place(specs []Spec, live, slug string, stack map[string][]string, log io.Writer) error {
 	repo, err := worktree.ResolveRepo(live)
 	if err != nil {
 		return err
@@ -347,7 +400,7 @@ func (ls *laneSet) place(specs []Spec, live, slug string, log io.Writer) error {
 		return err
 	}
 	for i, s := range specs {
-		l, err := ls.open(repo, slug+"-"+s.ID, s.ID, head, log)
+		l, err := ls.open(repo, slug+"-"+s.ID, s.ID, head, stack[s.ID], log)
 		if err != nil {
 			return err
 		}
@@ -471,7 +524,11 @@ func earlierIndex(s State, n int) wire.SubtreeIndex {
 func decideWave(r *runner, w plans.Wave) ([]Spec, []string, DecideResult, error) {
 	specs, manual := r.specs(w)
 	if r.o.Lanes && !r.o.DryRun && !r.o.Status && len(specs) > 0 {
-		if err := r.lanes.place(specs, r.o.Dir, r.slug, r.o.Err); err != nil {
+		stack := map[string][]string{}
+		for id, wt := range r.waits(w) {
+			stack[id] = wt.earlier // ticked entries carry a suffix and match no lane
+		}
+		if err := r.lanes.place(specs, r.o.Dir, r.slug, stack, r.o.Err); err != nil {
 			return nil, nil, DecideResult{}, err
 		}
 	}

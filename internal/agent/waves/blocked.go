@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/dev/plans"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // wait is what one leaf waits on: siblings of its own wave, done earlier tasks, or a hold only main can lift.
@@ -36,6 +37,9 @@ func (r *runner) waits(w plans.Wave) map[string]wait {
 		if !t.Manual && (len(t.BlockedBy) > 0 || t.BlockedText != "") {
 			out[specID(t.ID)] = r.taskWait(t, tasks, done)
 		}
+	}
+	for id, why := range r.lanes.failed { // a lane that could not stack on its blockers never launches
+		out[id] = wait{hold: why}
 	}
 	return out
 }
@@ -143,14 +147,54 @@ func (r *runner) released(ctx context.Context, ready []Spec, e Envelope, id stri
 	if i < 0 {
 		return false, nil
 	}
-	passed, result, err := r.taskCheck(ctx, ready[i])
+	return r.releaseCheck(ctx, ready[i], waits)
+}
+
+// releaseCheck verifies s, keeps the result for its verify step and stacks a passing blocker into its dependents.
+func (r *runner) releaseCheck(ctx context.Context, s Spec, waits map[string]wait) (bool, error) {
+	passed, result, err := r.taskCheck(ctx, s)
 	if err == nil {
 		if r.checked == nil {
 			r.checked = map[string]checkResult{}
 		}
-		r.checked[id] = checkResult{passed, result}
+		r.checked[s.ID] = checkResult{passed, result}
+	}
+	if passed && err == nil {
+		err = r.stack(ctx, s, waits)
 	}
 	return passed && err == nil, err
+}
+
+// stack commits released blocker s and merges its tip into each waiting sibling's lane; a conflict holds only that one.
+func (r *runner) stack(ctx context.Context, s Spec, waits map[string]wait) error {
+	if _, ok := r.lanes.byID[s.ID]; !ok {
+		return nil
+	}
+	if err := r.lanes.commit(ctx, LeafState{ID: s.ID, Owns: s.Owns}, r.o.Plan, r.o.Err); err != nil {
+		return err
+	}
+	tips, err := r.lanes.tips([]string{s.ID})
+	if err != nil {
+		return err
+	}
+	for id, w := range waits {
+		dep, ok := r.lanes.byID[id]
+		if !ok || !slices.Contains(w.after, s.ID) {
+			continue
+		}
+		if err = mergeTips(dep.dir, tips); err != nil {
+			r.lanes.fail(id, err)
+			waits[id] = wait{hold: r.lanes.failed[id]}
+			continue
+		}
+		head, err := proc.RunGit(ctx, dep.dir, "rev-parse", "HEAD") // the stacked work is not the leaf's to answer for
+		if err != nil {
+			return err
+		}
+		dep.base = strings.TrimSpace(head)
+		r.lanes.byID[id] = dep
+	}
+	return nil
 }
 
 // settle records each ready leaf's round status: ok only when its dispatch ended ok and it is released.

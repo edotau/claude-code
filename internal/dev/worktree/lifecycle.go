@@ -22,6 +22,7 @@ import (
 // CreateOptions controls branch selection and diagnostics; nil Log discards them, zero Deadline leaves the add timeout.
 type CreateOptions struct {
 	Branch, Session string
+	Base            string // start ref for a new branch, in place of the default base
 	Log             io.Writer
 	Deadline        time.Time
 	Mark            func(leg string, start time.Time) // nil means no timing
@@ -96,7 +97,7 @@ func createLocked(repo *Repo, name, dest, branch string, opt CreateOptions, log 
 	if err := os.MkdirAll(repo.Root, 0o755); err != nil {
 		return "", err
 	}
-	args, baseRef, baseSha, newBranch := worktreeAddArgs(repo.Main, dest, branch, log)
+	args, baseRef, baseSha, newBranch := worktreeAddArgs(repo.Main, dest, branch, opt.Base, log)
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	base, baseErr := baseSha, error(nil)
@@ -278,8 +279,11 @@ func createBranchName(name, want string) (string, error) {
 }
 
 // worktreeAddArgs builds the `git worktree add` arguments, the start ref and whether it makes a branch.
-func worktreeAddArgs(main, dest, branch string, log io.Writer) (args []string, baseRef string, baseSha []byte, newBranch bool) {
+func worktreeAddArgs(main, dest, branch, base string, log io.Writer) (args []string, baseRef string, baseSha []byte, newBranch bool) {
 	args = []string{"-C", main, "worktree", "add", dest}
+	if base != "" && !branchExists(main, branch) {
+		return append(args, "--no-track", "-b", branch, base), base, nil, true
+	}
 	// the head probe only reads, so it overlaps the branch lookup; an existing branch drops it
 	head := make(chan string, 1)
 	go func() { head <- invokingHead(main) }()
