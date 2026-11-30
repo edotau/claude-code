@@ -172,6 +172,37 @@ func TestSelectAgentGroups(t *testing.T) {
 	}
 }
 
+func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
+	vaulttest.Use(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	reg := &providers.Registry{Providers: map[string]*providers.Provider{
+		"sub-row": {Name: "sub-row", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
+			BaseURL: "https://sub.example.invalid", Models: map[string]string{models.Opus: "claude-opus-5-5"}},
+		"api-row": {Name: "api-row", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
+			BaseURL: "https://api.example.invalid", Auth: providers.Auth{Type: providers.AuthKey},
+			Models: map[string]string{models.Opus: "claude-opus-5-5"}},
+	}}
+	table := &router.RouteTable{Rows: map[string]map[string]router.Cell{
+		agentid.Claude: {models.Opus: {Model: "claude-opus-5-5"}},
+	}}
+	rows := []Option{
+		{Agent: agentid.Claude, Provider: "anthropic", Profile: "api-row", Billing: router.BillCredits, Ready: true},
+		{Agent: agentid.Claude, Provider: "anthropic", Profile: "sub-row", Billing: router.BillSubscription, Ready: true},
+	}
+	now := time.Now()
+	for range 4 {
+		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
+		if err != nil || slot.Profile != "sub-row" {
+			t.Fatalf("with subscription ready: got (%+v, %v), want sub-row", slot, err)
+		}
+	}
+	rows[1].Ready = false
+	slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
+	if err != nil || slot.Profile != "api-row" {
+		t.Fatalf("after subscription off: got (%+v, %v), want api-row spillover", slot, err)
+	}
+}
+
 func BenchmarkTierPool(b *testing.B) {
 	vaulttest.Use(b)
 	reg, table, rows := tierPoolTestFixture(b)

@@ -355,15 +355,16 @@ func PickTierSlot(ctx context.Context, reg *providers.Registry, t *router.RouteT
 }
 
 func pickFromPool(ctx context.Context, reg *providers.Registry, tier string, pool []TierSlot, now time.Time) (TierSlot, []TierSlot, error) {
-	keys := make([]string, len(pool))
-	profiles := make([]string, len(pool))
-	byKey := make(map[string]TierSlot, len(pool))
-	for i, s := range pool {
+	band := subscriptionBand(pool)
+	keys := make([]string, len(band))
+	profiles := make([]string, len(band))
+	byKey := make(map[string]TierSlot, len(band))
+	for i, s := range band {
 		keys[i], profiles[i], byKey[s.Key()] = s.Key(), s.Profile, s
 	}
 	profLoad := router.TierLiveLoad(reg, profiles)
-	live := make(map[string]int, len(pool))
-	for _, s := range pool {
+	live := make(map[string]int, len(band))
+	for _, s := range band {
 		live[s.Key()] = profLoad[s.Profile]
 	}
 	picked, err := router.PickTierKey(tier, keys, live, !Peeking(ctx), now)
@@ -371,6 +372,20 @@ func pickFromPool(ctx context.Context, reg *providers.Registry, tier string, poo
 		return TierSlot{}, pool, err
 	}
 	return byKey[picked], pool, err
+}
+
+// subscriptionBand rotates subscription/flat slots before metered API keys, spilling over when none are ready.
+func subscriptionBand(pool []TierSlot) []TierSlot {
+	var subs []TierSlot
+	for _, s := range pool {
+		if s.Billing != router.BillCredits {
+			subs = append(subs, s)
+		}
+	}
+	if len(subs) > 0 {
+		return subs
+	}
+	return pool
 }
 
 // rotateTierPool spreads untyped auto-agent (and non-claude explicit-agent) dispatches across ready tier slots.

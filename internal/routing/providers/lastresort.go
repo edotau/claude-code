@@ -22,10 +22,14 @@ func LastResort(reg *Registry) *Provider {
 }
 
 func lastResortLines(p *Provider) []string {
-	if !p.Options.LastResort {
-		return nil
+	var out []string
+	if p.Options.LastResort {
+		out = append(out, "options.last_resort  true")
 	}
-	return []string{"options.last_resort  true"}
+	if p.Options.Disabled {
+		out = append(out, "options.disabled  true")
+	}
+	return out
 }
 
 // CheckLastResort reports why p could not carry options.last_resort, or nil; another holder in reg refuses it.

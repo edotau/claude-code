@@ -322,6 +322,8 @@ type Options struct {
 	GoogleTools []string `json:"google_tools,omitempty"`
 	// LastResort marks the local row dispatch may fall to when every hosted route failed.
 	LastResort bool `json:"last_resort,omitempty"`
+	// Disabled keeps a profile's credentials in the vault while excluding it from automatic routing.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // SpellingRule is the models.Wire rule p's model ids use; "" means ids pass through as written.

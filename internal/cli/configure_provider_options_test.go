@@ -91,3 +91,30 @@ func TestConfigureLastResortRemote(t *testing.T) {
 		t.Fatalf("no pairs on a non-preset row: exit %d stderr %q", code, stderr)
 	}
 }
+
+func TestConfigureProviderDisabledToggle(t *testing.T) {
+	vaulttest.UseFreshKey(t)
+	run := func(pair string) (int, string) {
+		code, _, stderr := hosttest.CaptureOutput(t, func() int {
+			return configureProviderOptions(&configureOpts{}, []string{"anthropic", pair})
+		})
+		return code, stderr
+	}
+	if code, stderr := run("disabled=true"); code != 0 {
+		t.Fatalf("disabled=true: exit %d stderr %q", code, stderr)
+	}
+	reg, err := providers.Load()
+	if err != nil || !reg.Providers["anthropic"].Options.Disabled {
+		t.Fatalf("after disabled=true: err=%v disabled=%v", err, reg.Providers["anthropic"].Options.Disabled)
+	}
+	if code, stderr := run("options.disabled=false"); code != 0 {
+		t.Fatalf("options.disabled=false: exit %d stderr %q", code, stderr)
+	}
+	reg, err = providers.Load()
+	if err != nil || reg.Providers["anthropic"].Options.Disabled {
+		t.Fatalf("after disabled=false: err=%v disabled=%v", err, reg.Providers["anthropic"].Options.Disabled)
+	}
+	if code, _ := run("disabled=yes"); code == 0 {
+		t.Fatal("disabled=yes must fail validation")
+	}
+}

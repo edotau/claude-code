@@ -415,3 +415,19 @@ func TestPickTierKeyLoadAndLRU(t *testing.T) {
 		}
 	}
 }
+
+func TestRowNotReadyDisabled(t *testing.T) {
+	p := &providers.Provider{
+		Name:     "api-row",
+		Protocol: providers.ProtocolAnthropic,
+		Auth:     providers.Auth{Type: providers.AuthNone},
+		Options:  providers.Options{Disabled: true},
+	}
+	if got := RowNotReady(p); got != "is disabled" {
+		t.Fatalf("RowNotReady(disabled) = %q, want %q", got, "is disabled")
+	}
+	p.Options.Disabled = false
+	if got := RowNotReady(p); got != "" {
+		t.Fatalf("RowNotReady(enabled) = %q, want empty", got)
+	}
+}

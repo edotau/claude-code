@@ -245,6 +245,8 @@ func RowNotReady(p *providers.Provider) string {
 	switch {
 	case p == nil:
 		return "is no registry row"
+	case p.Options.Disabled:
+		return "is disabled"
 	case !providers.CredentialPresent(p):
 		return "has no credential"
 	case LoginDead(p):

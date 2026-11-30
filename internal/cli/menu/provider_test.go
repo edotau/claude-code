@@ -469,3 +469,39 @@ func TestAllLoginPinsWhatItVerified(t *testing.T) {
 		})
 	}
 }
+
+func TestProfilesMenuToggleDisabled(t *testing.T) {
+	menuTestEnv(t)
+	reg, err := providers.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &dialog{reg: reg, out: &bytes.Buffer{}}
+	oldPick := pickProfile
+	t.Cleanup(func() { pickProfile = oldPick })
+	step := 0
+	pickProfile = func(_ string, rows [][2]string, _ int) (int, error) {
+		step++
+		if step == 1 {
+			for i, r := range rows {
+				if r[0] == "anthropic" {
+					return i, nil
+				}
+			}
+			t.Fatal("anthropic row missing from profiles menu")
+		}
+		return -1, nil
+	}
+	runProfilesMenu(d)
+	if !d.changed || !d.reg.Providers["anthropic"].Options.Disabled {
+		t.Fatalf("after toggle off: changed=%v disabled=%v", d.changed, d.reg.Providers["anthropic"].Options.Disabled)
+	}
+	if got := profilesRow(d).State; !strings.Contains(got, "1 off") {
+		t.Fatalf("profilesRow state = %q, want '1 off'", got)
+	}
+	step = 0
+	runProfilesMenu(d)
+	if d.reg.Providers["anthropic"].Options.Disabled {
+		t.Fatal("second toggle should re-enable anthropic")
+	}
+}

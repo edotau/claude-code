@@ -2,6 +2,7 @@
 package menu
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,11 +13,13 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/cli/ui/tui"
 	"github.com/edotau/claude-code/internal/dev/configure"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // Seams for --all; tests replace the sign-in factory, its cap and the TTY gates.
@@ -226,4 +229,89 @@ func pinVerified(d *dialog, name, profile string) {
 	if _, err := writeAgentField(d, name, "PROFILE", profile); err != nil {
 		d.printf("%s: %v\n", name, err)
 	}
+}
+
+// pickProfile is the profiles toggle picker seam; tests replace it.
+var pickProfile = tui.PickBack
+
+// profilesRow is the main-menu settings row for enabling/disabling provider profiles while keeping vault keys.
+func profilesRow(d *dialog) homeRow {
+	active, off := 0, 0
+	if d.reg != nil {
+		for _, p := range d.reg.Providers {
+			if p == nil {
+				continue
+			}
+			if p.Options.Disabled {
+				off++
+			} else {
+				active++
+			}
+		}
+	}
+	state := fmt.Sprintf("%d active", active)
+	if off > 0 {
+		state = fmt.Sprintf("%d active, %d off", active, off)
+	}
+	return homeRow{Name: "profiles", State: state, Check: "toggle on/off (vault keys stay stored)", Run: runProfilesMenu}
+}
+
+// runProfilesMenu toggles options.disabled on any registry profile without touching stored vault secrets.
+func runProfilesMenu(d *dialog) {
+	start := 0
+	for {
+		names, rows := profileToggleRows(d.reg)
+		if len(names) == 0 {
+			d.println("profiles: no providers configured")
+			return
+		}
+		idx, err := pickProfile("profiles — enter toggles on/off (vault keys stay stored)", rows, start)
+		if err != nil || idx < 0 || idx >= len(names) {
+			return
+		}
+		start = idx
+		toggleProfileDisabled(d, names[idx])
+	}
+}
+
+func profileToggleRows(reg *providers.Registry) ([]string, [][2]string) {
+	names := allRows(reg, "")
+	slices.SortFunc(names, func(a, b string) int {
+		pa, pb := reg.Providers[a], reg.Providers[b]
+		if c := cmp.Compare(pa.Provider, pb.Provider); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	rows := make([][2]string, len(names))
+	for i, n := range names {
+		p := namedProvider(n, reg.Providers[n])
+		state, billing, cred := "on", "subscription", "no cred"
+		if p.Options.Disabled {
+			state = "off"
+		}
+		if router.DefaultBilling(p) == router.BillCredits {
+			billing = modeAPIKey
+		}
+		if providers.CredentialPresent(p) {
+			cred = "cred ok"
+		}
+		rows[i] = [2]string{n, fmt.Sprintf("%s · %s · %s (%s)", cmp.Or(p.Provider, "custom"), billing, state, cred)}
+	}
+	return names, rows
+}
+
+func toggleProfileDisabled(d *dialog, name string) {
+	p := d.reg.Providers[name]
+	if p == nil {
+		return
+	}
+	opts := p.Options
+	opts.Disabled = !opts.Disabled
+	if err := providers.SetProviderFields(name, map[string]any{"options": opts}); err != nil {
+		d.printf("profiles: %s: %v\n", name, err)
+		return
+	}
+	d.changed = true
+	d.reload()
 }
