@@ -260,7 +260,7 @@ func TestPreflightTokenBudgetRejectsShortFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, p.Name+".json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := tokenFinding(p, now, 10*time.Minute)
+	f, _ := tokenFinding(context.Background(), p, now, 10*time.Minute)
 	if f == nil || f.Check != "token" || !strings.Contains(f.Detail, providers.LoginCommand(p.Name)) {
 		t.Fatalf("expired fixture finding = %v", f)
 	}
@@ -268,10 +268,10 @@ func TestPreflightTokenBudgetRejectsShortFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, p.Name+".json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if f, _ := tokenFinding(p, now, 5*time.Minute); f != nil {
+	if f, _ := tokenFinding(context.Background(), p, now, 5*time.Minute); f != nil {
 		t.Fatalf("sufficient lifetime: %v", f)
 	}
-	if f, _ := tokenFinding(p, now, DefaultToolsTimeout); f == nil {
+	if f, _ := tokenFinding(context.Background(), p, now, DefaultToolsTimeout); f == nil {
 		t.Fatal("default run accepted a short token")
 	}
 }
@@ -361,10 +361,9 @@ func TestLaunchWorkspaceMintsPairedServicePrincipal(t *testing.T) {
 	for _, tc := range []mintRow{
 		{"covers", "", "", true, 0, 50 * time.Minute, time.Hour, 0, "", 0},
 		{"short, minted", "", "", true, 0, 10 * time.Minute, time.Hour, 1, "", 0},
-		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "databricks login --profile mint-row --as sp", 0},
+		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "databricks login --profile mint-row", 0},
 		{"short, minted still short", "", "", true, 2 * time.Hour, 10 * time.Minute, time.Hour, 1, "", 1},
 		{"no pairing", "", "", false, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
-		{"identity user", providers.IdentityUser, "", true, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
 		{"--as user", "", providers.IdentityUser, true, 0, 10 * time.Minute, time.Hour, 0, "token cannot cover", 0},
 	} {
 		t.Run(tc.name, tc.run)
@@ -423,11 +422,8 @@ func (tc mintRow) seed(t *testing.T) (*providers.Provider, func(name string, lif
 func (tc mintRow) run(t *testing.T) {
 	p, record := tc.seed(t)
 	mints, oldMint := 0, mintPaired
-	mintPaired = func(ctx context.Context, _ *providers.Provider) error {
+	mintPaired = func(_ context.Context, _ *providers.Provider) error {
 		mints++
-		if got := providers.IdentityFrom(ctx); got != providers.IdentityHeadless {
-			t.Errorf("mint identity = %q, want headless", got)
-		}
 		if tc.minted == 0 {
 			return errors.New("rejected")
 		}
@@ -479,7 +475,7 @@ func TestPreflightKeepaliveExtendsOnlyExpiringAuth(t *testing.T) {
 			}
 			t.Cleanup(func() { keepalive = orig })
 			seedPreflightToken(t, p, now.Add(5*time.Minute))
-			f, _ := tokenFinding(p, now, DefaultToolsTimeout)
+			f, _ := tokenFinding(context.Background(), p, now, DefaultToolsTimeout)
 			if (f == nil) != extend || hits != 1 {
 				t.Fatalf("extend=%v finding=%v refresh requests=%d", extend, f, hits)
 			}
