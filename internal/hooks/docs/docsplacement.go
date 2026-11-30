@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +49,11 @@ func withStray(stray, res core.Result) core.Result {
 
 // Placement is docs-placement: a placement block wins, else the plan path rewrite and template gate decide.
 func Placement(in *core.Input) core.Result {
-	if res := planAgentBlock(in); res.Decision == core.Block || res.UpdatedInput != nil {
+	if res := planAgentBlock(in); res.Decision == core.Block {
+		return res
+	} else if dest, ok := res.UpdatedInput["file_path"].(string); ok && res.UpdatedInput != nil {
+		return withStray(res, placement(in.WithToolField("file_path", dest))) // the redirected write still meets the plan template gate
+	} else if res.UpdatedInput != nil {
 		return res
 	}
 	if res, ok := noteRedirect(in); ok {
@@ -110,7 +116,9 @@ func planAgentEdits(in *core.Input, tool string) []textutil.FileEdit {
 			edits = append(edits, textutil.FileEdit{Path: path})
 		}
 	} else if p := core.ToolPath(in.ToolInput()); p != "" || len(edits) == 0 {
-		edits = append(edits, textutil.FileEdit{Path: p})
+		if !slices.ContainsFunc(edits, func(e textutil.FileEdit) bool { return e.Path == p }) {
+			edits = append(edits, textutil.FileEdit{Path: p})
+		}
 	}
 	return edits
 }
@@ -134,9 +142,9 @@ func redirectWrite(in *core.Input, fallbackDir string) (core.Result, bool) {
 	if tool := strings.ToLower(in.CanonicalTool()); (tool != "write" && tool != "create") || in.Agent() != core.AgentClaude {
 		return core.Result{}, false
 	}
-	from := in.Nested("tool_input", "file_path")
+	from := core.ToolPath(in.ToolInput())
 	abs := paths.AnchorPath(from, in.CWD)
-	if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
+	if _, err := os.Stat(abs); !errors.Is(err, fs.ErrNotExist) || !isMarkdownPath(abs) {
 		return core.Result{}, false
 	}
 	base := filepath.Base(abs)
@@ -149,6 +157,7 @@ func redirectWrite(in *core.Input, fallbackDir string) (core.Result, bool) {
 	if dest == "" || updated == nil {
 		return core.Result{}, false
 	}
+	delete(updated, "filePath")
 	updated["file_path"] = dest
 	msg := fmt.Sprintf("docs-placement: %s is not a home for this file; written to %s instead.", from, dest)
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}, true
