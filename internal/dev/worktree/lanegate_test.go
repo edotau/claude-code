@@ -143,7 +143,8 @@ func requireQueuedTest(t *testing.T, ht *HeadTestResult, out, pkgs string, n int
 // A drain lands both lanes, then queues exactly one test row over the union of their packages.
 func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
-	queueFixture(t)
+	t.Cleanup(SwapAuditCommand("echo ok"))  // not queueFixture: it would move the config dir away from the queued lanes
+	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
 	landFixtureWrite(t, repo.Main, "go.mod", headTestGoMod, "mod")
 	landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa.go", "package pa\n", "feat: pa")
 	landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb.go", "package pb\n", "feat: pb")

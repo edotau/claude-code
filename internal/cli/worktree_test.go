@@ -899,7 +899,7 @@ func TestCmdWorktreeLandDrainDryRunChangesNothing(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errb)
 	}
-	requireStdout(t, out, []string{"dry run", "feature", "would land feature", "head test: one go test"}, []string{"landed feature"})
+	requireStdout(t, out, []string{"dry run", "feature", "would land feature", "head test: one queued go test"}, []string{"landed feature"})
 	if _, err := os.Stat(filepath.Join(repo, "g.txt")); err == nil {
 		t.Error("dry-run drain landed the lane into the live tree")
 	}
@@ -916,10 +916,9 @@ func TestCmdWorktreeLandQueuesHeadTest(t *testing.T) {
 	reader := worktree.LaneReviewReader
 	worktree.LaneReviewReader = nil // the review ledger is not under test
 	t.Cleanup(func() { worktree.LaneReviewReader = reader })
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := landFixtureCLISetup(t) // it isolates the audit store and swaps the command off, so queue after it
 	t.Cleanup(worktree.SwapAuditCommand("echo ok"))
 	t.Cleanup(worktree.SwapAuditSpawn(func() bool { return true }))
-	repo := landFixtureCLISetup(t)
 	wt := landFixtureCLIWorktreePath(t, repo)
 	landFixtureCLIWrite(t, repo, "go.mod", "module example.com/m\n\ngo 1.22\n", "mod")
 	// the gate is detected in the lane before the rebase, so the lane needs go.mod and no rebase to do
