@@ -225,12 +225,14 @@ func autoBase(reg *providers.Registry, q ModelQuery, need autoNeed, now time.Tim
 	return base, err
 }
 
-// joinNotes joins the non-empty notes, dropping one an earlier note already says.
+// joinNotes joins the non-empty notes, dropping a whole note an earlier one already says.
 func joinNotes(notes ...string) string {
 	var kept []string
 	for _, n := range notes {
-		if n != "" && !strings.Contains(strings.Join(kept, "; "), n) {
-			kept = append(kept, n)
+		for part := range strings.SplitSeq(n, "; ") {
+			if part != "" && !slices.Contains(kept, part) {
+				kept = append(kept, part)
+			}
 		}
 	}
 	return strings.Join(kept, "; ")

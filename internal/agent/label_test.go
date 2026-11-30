@@ -712,3 +712,30 @@ func TestAutoFrontierFallsBackToOpus(t *testing.T) {
 		t.Fatalf("auto frontier tier: model %q, note %q, err %v; want one of %v with the note", got.Model, got.Note, err, deep)
 	}
 }
+
+// RotationMembers lists the pool the run uses: a frontier tier on a row without fable shows the opus pool.
+func TestRotationMembersFrontierUsesOpusPool(t *testing.T) {
+	autoFixture(t)
+	poolOf := func(tier string) []string {
+		var out []string
+		for _, m := range RotationMembers("claude", "dev", tier, time.Now()) {
+			out = append(out, m.Model)
+		}
+		slices.Sort(out)
+		return out
+	}
+	front, deep := poolOf("frontier"), poolOf("deep")
+	if len(front) == 0 || !slices.Equal(front, deep) {
+		t.Fatalf("frontier members %v, want the deep pool %v", front, deep)
+	}
+}
+
+// joinNotes drops a repeated whole note but keeps a note that is only a substring of another.
+func TestJoinNotesExactDedupe(t *testing.T) {
+	if got := joinNotes("a note", "other", "a note"); got != "a note; other" {
+		t.Errorf("repeated note: %q", got)
+	}
+	if got := joinNotes("long a note here", "a note"); got != "long a note here; a note" {
+		t.Errorf("substring note: %q", got)
+	}
+}

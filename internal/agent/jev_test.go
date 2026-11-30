@@ -372,3 +372,10 @@ func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
 	<-c.helperReady
 	return c.withHelper(), c.agent
 }
+
+// Jev stays 3-tier: a frontier brief is labelled deep.
+func TestTierNameFrontierIsDeep(t *testing.T) {
+	if got, want := tierName("Tier: frontier\nfix it"), tierName("Tier: deep\nfix it"); got != want || got == "" {
+		t.Errorf("tierName(frontier) = %q, want deep's %q", got, want)
+	}
+}

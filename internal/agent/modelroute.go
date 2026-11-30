@@ -364,10 +364,9 @@ func routeModel(r *ModelRoute, p *providers.Provider, q ModelQuery, now time.Tim
 		typed, pinned = q.PinModel, q.PinModel != ""
 	}
 	def := cmp.Or(q.Default, models.Opus)
+	var fableNote string
 	if typed == "" { // a typed or pinned fable never swaps (R8)
-		var note string
-		def, note = fableFallback(q.Agent, def, p)
-		r.Note = joinNotes(r.Note, note)
+		def, fableNote = fableFallback(q.Agent, def, p)
 	}
 	wire, err := spellTyped(r, p, q, cmp.Or(typed, def), now)
 	if err != nil && pinned {
@@ -376,6 +375,7 @@ func routeModel(r *ModelRoute, p *providers.Provider, q ModelQuery, now time.Tim
 	if err != nil {
 		return err
 	}
+	r.Note = joinNotes(r.Note, fableNote)
 	if pinned {
 		if swapped := swapUnservedRecord(r, p, q, wire); swapped != wire {
 			wire, r.ContextTokens = swapped, 0
