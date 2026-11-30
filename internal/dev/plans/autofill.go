@@ -263,7 +263,7 @@ func ownsOutside(root string, t Task) bool {
 	owns := auditOwns(t)
 	for _, o := range owns {
 		o, _, _ = strings.Cut(o, " — ") // a later attribute (brief:) can trail the last owns entry
-		o = strings.TrimSpace(o)
+		o = paths.ExpandHome(strings.TrimSpace(o))
 		if !strings.EqualFold(o, "none") && (!filepath.IsAbs(o) || paths.Within(o, root)) {
 			return false
 		}
@@ -281,7 +281,7 @@ func releaseOne(root, f string, t Task) string {
 	if !done {
 		return ""
 	}
-	if empty := CleanLane != nil && CleanLane(root, m[1], true); status == "ok" && !empty {
+	if empty := CleanLane == nil || CleanLane(root, m[1], true); status == "ok" && !empty {
 		return "" // a lane with commits stays until its landing ticks the task
 	}
 	line := settleClaim(root, f, t, m[1], status)
@@ -295,10 +295,10 @@ func releaseOne(root, f string, t Task) string {
 func settleClaim(root, f string, t Task, id, status string) string {
 	key := strings.TrimSuffix(filepath.Base(f), ".md") + " " + taskKey(t)
 	if hs := handbackStatus(id); status == "ok" && strings.HasPrefix(hs, "DONE") && ownsOutside(root, t) {
-		if err := ClearClaimOwned(f, t.ID, id); err != nil { // only this run's claim is closed
+		if _, err := MarkDone(f, t.ID, ""); err != nil { // first, so a failure keeps the claim and retries
 			return "plans: autofill could not tick " + key + ": " + err.Error()
 		}
-		if _, err := MarkDone(f, t.ID, ""); err != nil {
+		if err := ClearClaimOwned(f, t.ID, id); err != nil { // only this run's claim is closed
 			return "plans: autofill could not tick " + key + ": " + err.Error()
 		}
 		return "plans: autofill ticked " + key + ": run " + id + " ended " + hs + ", owns outside the repo"
