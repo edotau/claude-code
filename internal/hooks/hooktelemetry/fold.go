@@ -96,7 +96,7 @@ func (st foldState) flushLines() [][]byte {
 	var out [][]byte
 	cache := st.cacheSummary()
 	for _, e := range st.Rows {
-		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Cache: cache})
+		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Cache: cache, Build: Build()})
 		if err == nil {
 			cache = "" // the minute's cache sums ride the first row only
 			out = append(out, append(line, '\n'))

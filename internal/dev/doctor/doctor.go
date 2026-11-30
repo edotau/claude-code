@@ -40,6 +40,7 @@ type doctorOpts struct {
 	format             *string
 	verb               string
 	refresh, fix, list bool
+	allBuilds          bool
 	days, since        int
 	rev, agent         string
 }
@@ -56,6 +57,10 @@ var daysFlag = func(usage string) func(fs *flag.FlagSet, o *doctorOpts) {
 	return func(fs *flag.FlagSet, o *doctorOpts) { fs.IntVar(&o.days, "days", 7, usage) }
 }
 
+func allBuildsFlag(fs *flag.FlagSet, o *doctorOpts) {
+	fs.BoolVar(&o.allBuilds, "all-builds", false, "hook rows from every build, not only the current one")
+}
+
 func formatOnly(fs *flag.FlagSet, o *doctorOpts) { o.format = helptext.FormatFlag(fs) }
 
 func historyFlags(fs *flag.FlagSet, o *doctorOpts) {
@@ -68,7 +73,9 @@ var doctorVerbs = map[string]doctorVerb{
 	"": {maxArgs: 0, flags: func(fs *flag.FlagSet, o *doctorOpts) {
 		formatOnly(fs, o)
 		fs.BoolVar(&o.refresh, "refresh", false, "re-list pinned Databricks models into the cache first")
+		allBuildsFlag(fs, o)
 	}, run: func(ctx context.Context, o *doctorOpts, _ []string) int {
+		hookAllBuilds = o.allBuilds
 		if o.refresh {
 			refreshServed(ctx)
 		}
@@ -91,6 +98,7 @@ var doctorVerbs = map[string]doctorVerb{
 		flags: func(fs *flag.FlagSet, o *doctorOpts) {
 			formatOnly(fs, o)
 			daysFlag("last N days")(fs, o)
+			allBuildsFlag(fs, o)
 		}, run: func(_ context.Context, o *doctorOpts, _ []string) int { return runHooks(o) }},
 	"mcp": {about: "MCP server health, scope drift and inline secrets",
 		maxArgs: 0, flags: formatOnly,

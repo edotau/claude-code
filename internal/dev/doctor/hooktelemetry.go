@@ -21,8 +21,26 @@ import (
 	"github.com/edotau/claude-code/internal/platform/settings"
 )
 
+// hookAllBuilds is set by `doctor --all-builds`; the default table counts only the current build's rows.
+var hookAllBuilds bool
+
+// currentBuild is the build whose rows a hook table counts; "" counts all.
+func currentBuild(all bool) string {
+	if all {
+		return ""
+	}
+	return hooktelemetry.Build()
+}
+
+func olderNote(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (+%d older-build rows hidden; --all-builds shows them)", n)
+}
+
 func hookTelemetryChecks(now time.Time) []check {
-	report := hooktelemetry.Read(now, hooktelemetry.Activity, int(hooktelemetry.Activity))
+	report := hooktelemetry.ReadBuild(now, hooktelemetry.Activity, int(hooktelemetry.Activity), currentBuild(hookAllBuilds))
 	modules := report.Modules()
 	detail := "module | fires | denies | overruns | p50 ms | p95 ms"
 	if len(modules) == 0 {
@@ -31,6 +49,7 @@ func hookTelemetryChecks(now time.Time) []check {
 	if report.Probes > 0 {
 		detail += fmt.Sprintf(" (+%d probe rows skipped)", report.Probes)
 	}
+	detail += olderNote(report.Older)
 	if report.Dropped > 0 {
 		detail += fmt.Sprintf("; incomplete (%d cap markers)", report.Dropped)
 	}
@@ -90,7 +109,7 @@ func runHooks(o *doctorOpts) int {
 		return helptext.FailUsage("doctor: --days must be at least 1 (try --days 7)")
 	}
 	now := time.Now()
-	rep := hooktelemetry.Read(now, hooktelemetry.Activity, o.days)
+	rep := hooktelemetry.ReadBuild(now, hooktelemetry.Activity, o.days, currentBuild(o.allBuilds))
 	ctxDir := filepath.Join(paths.ConfigDir(), "projects")
 	win := time.Duration(o.days) * 24 * time.Hour
 	ca := scanHookContext(ctxDir, now, win, usageBudget)
@@ -117,7 +136,7 @@ func buildHookAuditChecks(days int, rep hooktelemetry.Report, ca hookCtxAudit) [
 		Name: "hook effectiveness",
 		OK:   overruns == 0,
 		Detail: fmt.Sprintf("since %s: fires=%d blocks=%d (%.2f%%) overruns=%d",
-			rep.Start, fires, denies, pct(denies, fires), overruns),
+			rep.Start, fires, denies, pct(denies, fires), overruns) + olderNote(rep.Older),
 	}}
 	for _, m := range mods[:min(len(mods), 10)] {
 		out = append(out, check{

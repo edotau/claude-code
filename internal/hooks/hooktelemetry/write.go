@@ -1,6 +1,7 @@
 package hooktelemetry
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,7 +52,11 @@ type telemetryLine struct {
 	N       int                `json:"n,omitempty"`     // set on a folded counter row: passes in the minute, Ms is their max
 	Cache   string             `json:"cache,omitempty"` // paths.CacheSummary at record time
 	Legs    map[string]float64 `json:"legs,omitempty"`  // Row.Legs in ms
+	Build   string             `json:"build,omitempty"` // Build() of the writing binary; absent on older rows
 }
+
+// Build is the id `make install` stamps into the binary; "dev" for an unstamped build.
+func Build() string { return cmp.Or(paths.BuildStamp, "dev") }
 
 const legResolution = 100 * time.Microsecond
 
@@ -161,7 +166,7 @@ func appendRows(dir, file string, rows []Row, now, deadline time.Time) {
 			continue
 		}
 		line, err := json.Marshal(telemetryLine{now.Format(time.RFC3339), r.Event, r.Module, float64(r.Dur) / float64(time.Millisecond), r.Outcome,
-			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache, legsMs(r.Legs)})
+			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache, legsMs(r.Legs), Build()})
 		if err != nil {
 			return
 		}
@@ -236,7 +241,7 @@ func telemetryDropMarker(file string) []byte {
 		return nil
 	}
 	_ = mk.Close()
-	line, err := json.Marshal(telemetryLine{T: time.Now().Format(time.RFC3339), Event: "telemetry", Module: "telemetry", Outcome: OutcomeDropped})
+	line, err := json.Marshal(telemetryLine{T: time.Now().Format(time.RFC3339), Event: "telemetry", Module: "telemetry", Outcome: OutcomeDropped, Build: Build()})
 	if err != nil {
 		return nil
 	}

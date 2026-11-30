@@ -39,6 +39,7 @@ type signalRow struct {
 	Tool    string         `json:"tool"`
 	MS      jsontext.Value `json:"ms"`
 	N       int            `json:"n"`
+	Build   string         `json:"build"`
 }
 
 type signalRule struct{ rule, module string }
@@ -48,14 +49,20 @@ type Report struct {
 	Dropped   int
 	Probes    int // Activity rows from synthetic probe session ids, skipped and counted
 	Truncated bool
+	Older     int    // rows hidden because their build differs from build
+	build     string // when set, only rows stamped with it count; unstamped rows are an older build
 	modules   map[string]*moduleStats
 	rules     map[string]map[signalRule]int
 	totals    map[string]int
 }
 
 // Read scans the last days of telemetry for view; both views share one bounded scan and projections.
-func Read(now time.Time, view View, days int) Report {
+func Read(now time.Time, view View, days int) Report { return ReadBuild(now, view, days, "") }
+
+// ReadBuild is Read counting only rows stamped build; "" counts every build.
+func ReadBuild(now time.Time, view View, days int, build string) Report {
 	s := Report{
+		build:   build,
 		Start:   now.AddDate(0, 0, 1-days).Format(time.DateOnly),
 		modules: map[string]*moduleStats{},
 		rules:   map[string]map[signalRule]int{"block": {}, "ask": {}, "refused": {}},
@@ -108,7 +115,7 @@ func (s *Report) scan(data []byte, view View) {
 		}
 		chunk := data[:size+i+1]
 		data = data[len(chunk):]
-		p := &Report{modules: map[string]*moduleStats{}}
+		p := &Report{modules: map[string]*moduleStats{}, build: s.build}
 		partials = append(partials, p)
 		wg.Go(func() { p.scanLines(chunk, view) })
 	}
@@ -135,6 +142,7 @@ func (s *Report) scanLines(data []byte, view View) {
 func (s *Report) mergeActivity(p *Report) {
 	s.Dropped += p.Dropped
 	s.Probes += p.Probes
+	s.Older += p.Older
 	for name, next := range p.modules {
 		m := s.modules[name]
 		if m == nil {
@@ -178,6 +186,10 @@ func (s *Report) add(line []byte, view View) {
 	// A real session's sid is 8 chars: 8 hex, or OpenCode's ses_ plus 4 hex; any other non-empty sid is a probe.
 	if view == Activity && row.Sid != "" && !realSid().MatchString(row.Sid) {
 		s.Probes++
+		return
+	}
+	if s.build != "" && row.Build != s.build {
+		s.Older++
 		return
 	}
 	s.addRow(row, view)
