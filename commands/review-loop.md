@@ -40,7 +40,7 @@ command substitutions. The full flag list is `claude-code review loop -h`.
 When the command prints a job id instead of a result, follow it with `claude-code agents result -f <id>`.
 
 Report what the CLI printed and nothing it did not: the stop reason (`clean`, `redesign`, `handover`, `final`, `churn`,
-`high-repeat`, `rounds`, `fixer-failed` or `simplify-failed`), rounds run, open findings by severity, tokens per round, the
-simplify lines, and the test or `next:` command it names for the main session. A
+`high-repeat`, `rounds`, `fixer-failed` or `simplify-failed`), rounds run, open findings by severity, tokens per
+round, the simplify lines, and the test or `next:` command it names for the main session. A
 nonzero exit means findings remain or the loop stopped early; say which. Do not run that test command, edit files,
 resolve findings or start another loop yourself; `claude-code review round <ledger>` shows the ledger again.

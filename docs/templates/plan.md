@@ -151,4 +151,5 @@ point if a session, agent or worktree is lost. Mark an item **you** when only th
 - [ ] Live check on the real surface
 - [ ] Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar
 - [ ] Full suite once
-- [ ] Basic tests that the feature works (under 5 s each, a follow-up commit after suite, build and audit; more: proposals)
+- [ ] Basic tests that the feature works (under 5 s each, a follow-up commit after suite, build and audit; more:
+  proposals)
