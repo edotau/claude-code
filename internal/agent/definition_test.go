@@ -294,6 +294,19 @@ func TestApplyCapsNoneDropsSystemPrompt(t *testing.T) {
 	}
 }
 
+func TestResolveSchema(t *testing.T) {
+	x := `{"type":"object"}`
+	for _, tc := range []struct {
+		explicit       string
+		writes, optOut bool
+		want           string
+	}{{"", false, false, wire.HandbackSchema(false)}, {"", true, false, wire.HandbackSchema(true)}, {x, true, false, x}, {"", true, true, ""}, {x, false, true, x}} {
+		if got := ResolveSchema(tc.explicit, tc.writes, tc.optOut); got != tc.want {
+			t.Errorf("ResolveSchema(%q,%v,%v) = %q; want %q", tc.explicit, tc.writes, tc.optOut, got, tc.want)
+		}
+	}
+}
+
 func TestApplyCapsPiHandbackInstruction(t *testing.T) {
 	hb := wire.HandbackSchema(true)
 	for _, tc := range []struct {

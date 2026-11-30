@@ -290,6 +290,14 @@ func applyCaps(c Caps, req RunOptions) (out RunOptions, dropped, emulated []stri
 	return req, dropped, emulated
 }
 
+// ResolveSchema is the one default for a dispatch's typed return: explicit stands, optOut keeps none, else handback.
+func ResolveSchema(explicit string, writes, optOut bool) string {
+	if explicit != "" || optOut {
+		return explicit
+	}
+	return wire.HandbackSchema(writes)
+}
+
 // applySchema routes the output schema to the handback tool, a prompt instruction, or nothing when native.
 func applySchema(c Caps, req RunOptions, emulated []string) (RunOptions, []string) {
 	switch {

@@ -561,8 +561,8 @@ func withPrompt(f *askFlags, out, args, pos []string, prompt string, task Task) 
 		return nil, err
 	}
 	f.verify = task.Verify
-	if task.Set() && !explicitSchema(target) { // prepended: a flag after a "--" would be positional
-		out = append([]string{"--output-schema", task.ReturnSchema()}, out...)
+	if schema := task.ReturnSchema(""); schema != "" && !explicitSchema(target) { // prepended: a flag after "--" is positional
+		out = append([]string{"--output-schema", schema}, out...)
 	}
 	if prompt != "" && len(pos) == 0 {
 		if _, term := walkArgs(args, []string{briefFlagName}); term < 0 {

@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -240,7 +239,7 @@ func lineRequest(l parsedLine, agentName string, base agent.RunOptions) (agent.R
 	if req.Prompt, err = lineBrief(tl, name, req); err != nil { // before the task default fills OutputSchema
 		return req, name, fmt.Errorf("line %d: %w", l.N, err)
 	}
-	req.OutputSchema = cmp.Or(req.OutputSchema, lineTask(tl).ReturnSchema()) // an overlay or batch schema wins
+	req.OutputSchema = lineTask(tl).ReturnSchema(req.OutputSchema) // an overlay or batch schema wins
 	return req, name, nil
 }
 
@@ -276,12 +275,9 @@ func lineBrief(tl batchLine, agentName string, base agent.RunOptions) (string, e
 	return brief, err
 }
 
-// ReturnSchema is the typed return a task brief answers with: changes required when it owns files; "" for no task.
-func (t Task) ReturnSchema() string {
-	if !t.Set() {
-		return ""
-	}
-	return wire.HandbackSchema(len(t.Own) > 0)
+// ReturnSchema is the typed return a task brief answers with, explicit winning; none for no task.
+func (t Task) ReturnSchema(explicit string) string {
+	return agent.ResolveSchema(explicit, len(t.Own) > 0, !t.Set())
 }
 
 // lineTask is the task keys a batch line sets.

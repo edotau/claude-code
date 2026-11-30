@@ -363,13 +363,8 @@ func launchSchema(spec Spec, options LaunchOptions) (string, error) {
 			return "", err
 		}
 	}
-	if overlay.OutputSchema != "" {
-		return overlay.OutputSchema, nil
-	}
-	if storedSchemaInherited(options) {
-		return "", nil // the child ask inherits the stored schema; a per-line default would replace it
-	}
-	return wire.HandbackSchema(len(spec.Owns) > 0), nil
+	// a stored schema is inherited by the child ask; a per-line default would replace it
+	return agent.ResolveSchema(overlay.OutputSchema, len(spec.Owns) > 0, overlay.OutputSchema == "" && storedSchemaInherited(options)), nil
 }
 
 // storedSchemaInherited reports a stored overlay outputSchema the child loads: only when askArgs passes no --overlay.
