@@ -155,12 +155,12 @@ func TestClaudeRoutedLaunchPlan(t *testing.T) {
 func TestClaudeRoutedLaunchCarriesIdentity(t *testing.T) {
 	hermetic(t, `{"providers": {"openai": {"ollama": {"protocol": "openai", "base_url": "http://127.0.0.1:11434/v1",
 		"auth": {"type": "none"}, "models": {"opus": "qwen3-coder", "sonnet": "qwen3-coder", "haiku": "qwen3-coder"}}}}}`)
-	ctx := providers.WithIdentity(context.Background(), providers.IdentityHeadless)
+	ctx := providers.WithIdentity(context.Background(), providers.IdentityUser)
 	p, err := claudePlan(ctx, agent.LaunchOptions{Provider: "ollama"}, []string{"-p", "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := p.Set["ANTHROPIC_CUSTOM_HEADERS"], "X-Claude-Code-Agent: claude\nX-Claude-Code-Identity: headless"; got != want {
+	if got, want := p.Set["ANTHROPIC_CUSTOM_HEADERS"], "X-Claude-Code-Agent: claude\nX-Claude-Code-Identity: user"; got != want {
 		t.Errorf("headers = %q, want %q", got, want)
 	}
 }

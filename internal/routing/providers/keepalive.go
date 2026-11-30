@@ -18,6 +18,9 @@ func Keepalive(ctx context.Context, p *Provider) (refreshed bool, err error) {
 		return keepaliveM2M(ctx, p)
 	case AuthOAuth:
 		user, userErr := keepaliveUser(ctx, p)
+		if IdentityFrom(ctx) == IdentityUser {
+			return user, userErr
+		}
 		sp, spErr := keepaliveSP(ctx, p)
 		return user || sp, errors.Join(userErr, spErr)
 	}
@@ -40,7 +43,7 @@ func keepaliveFresh(record string) bool {
 
 // keepaliveUser refreshes a stored user login that is due; a dead mark waits out its window, or lasts under an SP.
 func keepaliveUser(ctx context.Context, p *Provider) (bool, error) {
-	if p.Auth.SPClientID != "" {
+	if p.Auth.SPClientID != "" && IdentityFrom(ctx) != IdentityUser {
 		return false, nil
 	}
 	if keepaliveFresh(p.Name) {

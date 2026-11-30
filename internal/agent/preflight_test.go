@@ -130,10 +130,6 @@ func TestCheckWorkspaceFailsADeadLoginOnlyWithoutAServicePrincipal(t *testing.T)
 	if fs := CheckWorkspace(paired, router.State{}, now); len(fs) != 0 {
 		t.Errorf("dead login with a paired SP: findings %+v, want none", fs)
 	}
-	paired.Identity = providers.IdentityUser
-	if fs := CheckWorkspace(paired, router.State{}, now); len(fs) != 1 || fs[0].Check != "login" {
-		t.Errorf("dead login, identity user: findings %+v, want the login finding (the SP is not used)", fs)
-	}
 	if fs := CheckWorkspace(live, router.State{}, now); len(fs) != 0 {
 		t.Errorf("healthy login: findings %+v, want none", fs)
 	}
@@ -387,7 +383,7 @@ func (tc mintRow) seed(t *testing.T) (*providers.Provider, func(name string, lif
 		sp = "sp-client"
 	}
 	p := &providers.Provider{Name: "mint-row", Provider: "databricks", Preset: providers.PresetDatabricks,
-		Host: "https://mint.example.com", Identity: tc.identity, Auth: providers.Auth{Type: providers.AuthPAT, SPClientID: sp}}
+		Host: "https://mint.example.com", Auth: providers.Auth{Type: providers.AuthPAT, SPClientID: sp}}
 	if err := vault.Store(providers.AuthSecretName(p), "fixture"); err != nil {
 		t.Fatal(err)
 	}

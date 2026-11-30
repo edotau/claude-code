@@ -647,7 +647,7 @@ func TestPairingReplacePreservesDecisionAndIdentity(t *testing.T) {
 			}
 			var dev providers.Provider
 			_ = json.Unmarshal(existingRows(top)["dev"], &dev)
-			if dev.Auth.SPClientID != tc.want || dev.Identity != "user" {
+			if dev.Auth.SPClientID != tc.want {
 				t.Fatalf("decision changed: %+v", dev)
 			}
 		})

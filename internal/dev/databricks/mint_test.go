@@ -302,7 +302,7 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 	check := func(wantAuto time.Time) {
 		t.Helper()
 		for as, want := range map[string]time.Time{providers.IdentityUser: user, providers.IdentitySP: sp,
-			providers.IdentityHeadless: wantAuto, "": wantAuto} {
+			"": wantAuto} {
 			if got, ok := storedExpiry(providers.WithIdentity(context.Background(), as), row); !ok || !got.Equal(want) {
 				t.Errorf("as %q: expiry %v ok=%v, want %v", as, got, ok, want)
 			}

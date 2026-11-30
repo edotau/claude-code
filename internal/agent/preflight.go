@@ -169,7 +169,7 @@ func checkWorkspaceCached(ctx context.Context, p *providers.Provider, st router.
 	if c == nil || p == nil {
 		return checkWorkspace(ctx, p, st, now, budget, pf, cmdRoute)
 	}
-	key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%t", p.Name, p.Host, p.BaseURL, p.Identity, p.Auth.Type,
+	key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%t", p.Name, p.Host, p.BaseURL, p.Auth.SPClientID, p.Auth.Type,
 		p.Auth.Command, verdictFP(ctx, p), st[router.AccountOf(p)].AuthAt.UnixNano(), cmdRoute) + fmt.Sprintf("|peek=%t", Peeking(ctx))
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok {
@@ -280,7 +280,7 @@ func CredentialFingerprint(p *providers.Provider) string {
 		return ""
 	}
 	stamp := strings.Join([]string{at.UTC().Format(time.RFC3339Nano), spAt.UTC().Format(time.RFC3339Nano),
-		p.Identity, p.Auth.Type, p.Host, p.BaseURL}, "|")
+		p.Auth.SPClientID, p.Auth.Type, p.Host, p.BaseURL}, "|")
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(stamp)))
 }
 

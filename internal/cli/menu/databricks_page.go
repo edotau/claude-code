@@ -61,7 +61,7 @@ func dbxState(reg *providers.Registry, env string) (authType, text string, ok bo
 	}
 	st := allSigninFor(p).Status()
 	exp := st.Expires
-	if e, method, ok := providers.TokenExpiryMethodFor(p.Name, p.Identity); ok {
+	if e, method, ok := providers.TokenExpiryMethodFor(p.Name, ""); ok {
 		exp = e
 		if method == providers.AuthM2M && authType == providers.AuthOAuth {
 			authType = providers.AuthM2M

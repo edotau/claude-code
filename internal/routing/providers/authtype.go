@@ -303,9 +303,15 @@ const spSkipWait = 10 * time.Minute
 // profile name -> time.Time until which dispatches skip its unavailable service principal
 var spSkip sync.Map
 
+// spSkipped reports whether p's unavailable SP is inside its skip window.
+func spSkipped(p *Provider) bool {
+	until, ok := spSkip.Load(p.Name)
+	return ok && time.Now().Before(until.(time.Time))
+}
+
 // dispatchCredential is the default for every launch: the paired SP first, then the user login with one note.
 func dispatchCredential(ctx context.Context, p *Provider, force bool) (string, error) {
-	if until, ok := spSkip.Load(p.Name); p.Auth.SPClientID == "" || (ok && !force && time.Now().Before(until.(time.Time))) {
+	if p.Auth.SPClientID == "" || (!force && spSkipped(p)) {
 		v, err := userCredential(ctx, p, force)
 		return spOnVaultError(ctx, p, force, v, err)
 	}
