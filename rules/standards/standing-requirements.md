@@ -14,9 +14,9 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R5 Verify returns:** rerun one claim of each return before committing (CLAUDE.md guideline 3); fully read Haiku,
   Kimi and fallback-relay work and get a higher-tier, other-family review. Test scope: R16.
 - **R6 Model mix:** Sonnet authors (fast work: R24); waves of 3+ put a third on other families (count resolved model,
-  not CLI). Reviewer is another family with a ready account, else Claude one tier above the author, labelled
-  same-family (`ask.ReviewerFor`; R5 applies). Rotate external agents by strength; GPT defaults to sol by alias.
-  Job mapping: `skills/subagent-workflows/SKILL.md` → Leaf types.
+  not CLI), spread evenly (R20). Reviewers are 2 to 3 other families with a ready account (`quality.md` → Completion),
+  else Claude one tier above the author, labelled same-family (`ask.ReviewerFor`; R5 applies). Rotate external agents by
+  strength; GPT defaults to sol by alias. Job mapping: `skills/subagent-workflows/SKILL.md` → Leaf types.
 - **R7 Databricks:** see R20.
 - **R8 Typed model:** no silent swaps; unserved models fail with nearest ids; reports name the model. Enforced by
   `errUnserved`; retry policy remains prose.
@@ -32,21 +32,24 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only. Enforced by credential
   redaction and `secrets-out`/`secrets-end`.
-- **R15 Plan tests:** default to one basic test per feature (seconds), written without asking; defer long tests to
-  dream. Enforced in templates and dream Phase 5c.
-- **R16 Test time:** leaves run no test; `worktree land` tests a lane's changed packages, then everything landed
-  once at the branch head (R23; `quality.md` → Verification Order).
+- **R15 Plan tests:** one basic test per feature, written without asking; the test-size rule is R21. Long tests defer
+  to dream. Enforced in templates and dream Phase 5c.
+- **R16 Test time:** leaves run no test, except a narrowed run in the collector about to land; the suite runs once at
+  the head (`quality.md` → Verification Order step 3, `testing-guidelines.md` → Head test; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfiltration reviews go to Gemini first. GPT briefs ask about
   robustness and data loss, not attacks, to avoid vendor-filter refusals.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
 - **R19 Mac first:** build and live-check harness changes on Mac. WSL sync is periodic (session end or
   Linux/WSL-specific changes), never a push blocker.
 - **R20 Databricks arm:** per-dispatch, never stored. Prefer overlay provider databricks with the configured
-  Databricks profiles in rotation: most leaves run Pi first (Claude in-context if refused) or carried Databricks asks;
-  unflagged agents keep their pins unless `COWORKER_OVERLAY` overrides. Enforced by `agents ask` overlay `provider`.
-- **R21 Live before tests:** after coding, live-check main, another repo, /tmp, a subagent and each external agent;
-  a test beyond the feature's one basic test (R15; under 5 s, guarding a real break) waits for the owner's yes (the
-  head test run needs none).
+  Databricks profiles in rotation, spread evenly (D28; the auto profile picks the fewest-used one): most leaves run Pi
+  first (Claude in-context if refused) or carried Databricks asks; unflagged agents keep their pins unless
+  `COWORKER_OVERLAY` overrides. Fan-out is bounded only by the machine (4 × CPUs, memory), never by a count.
+  Enforced by `agents ask` overlay `provider`.
+- **R21 Live before tests, and test size:** after coding, live-check main, another repo, /tmp, a subagent and each
+  external agent. A new test (R15's one basic test per feature, guarding a real break) runs under 5 s; it is written
+  in a follow-up commit after the suite, build and audit are green, and one beyond the basic test waits for the
+  owner's yes (the head test run needs none). Enforced by the head test, which fails an added test over 5 s.
 - **R22 Performance:** make the same work faster, removing no checks; profile and measure before/after for every
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
   loaded benchmarks. Enforced in part by post-commit bench and doctor; hook changes affect cost only (R27).
@@ -55,11 +58,15 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   the review loop (R28) and fixes what it finds; `worktree land` then tests its changed packages and lands it as commits
   on the head of the local working branch, without asking and without a full build or audit. Tests run once, at the head
   (owner, 2026-11-28): everything landed is tested together once at that head (changed + importing packages) and fixed
-  there in new commits; a larger failure goes back into a worktree for its own review, fix and land loop. When a landing
-  breaks something, the sessions involved say so over `agents msg`, agree who takes the fix and keep moving (R38). An
-  owner's in-session "no commits" overrides: lanes stay unlanded in their worktrees. A push to origin needs a green full
-  build and `make audit` first, then Mac install/live check; WSL follows R19. Added restrictions wait for approval (R13)
-  (owner, 2026-11-28, 2026-11-29). Enforced by `lane-land` and `worktree land` (lane gate, then the head test).
+  there in new commits; a larger failure goes back into a worktree for its own review, fix and land loop. Landings
+  during a run queue one rerun on the newest head, a red run names the lane that broke it, and a push sends the newest
+  head that passed (`worktree checks --passed`). When a landing breaks something, the sessions involved say so over
+  `agents msg`, agree who takes the fix and keep moving (R38). An owner's in-session "no commits" overrides: lanes stay
+  unlanded in their worktrees. A push to origin needs a green full build and `make audit` first, then Mac install/live
+  check; WSL follows R19. Added restrictions wait for approval (R13) (owner, 2026-11-28, 2026-11-29). Enforced by
+  `lane-land` and `worktree land` (lane gate, then the queued head test) and by the launcher, which starts an
+  interactive session from a main checkout in its own lane (`--worktree quick-<id>`; `WORKTREE_MODE=off` and the lane
+  flags skip it).
 - **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`
   (exclude Codex on Databricks); judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or
@@ -69,10 +76,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
   Seek what more can safely be allowed; tightening needs the owner's explicit request (R13).
-- **R28 Review loop:** `claude-code review loop` (one fix round, one final review, other model family; techdebt only
-  by main's `review resolve … techdebt`) on each lane's diff after vet/lint, before it lands (R23); land bar in
-  `quality.md` → Completion.
-  Enforced by the round ledger.
+- **R28 Review loop:** every lane runs `claude-code review loop` before it lands (R23); rounds, fix bar, stops and
+  land bar: `quality.md` → Completion. Enforced by the round ledger.
 - **R29 Broken tests:** `quality.md` → Completion.
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies
   (`agent.md` → Dispatch behavior). It blocks deny matches and AI attribution (`hooks.md`), keeps CLAUDE.md writes
