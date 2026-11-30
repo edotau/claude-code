@@ -33,12 +33,20 @@ func hasRootSuffix(dir string, suffixes ...string) bool {
 	return false
 }
 
+// dirOf is the directory of file t; a leading - keeps its ./ so the runner never reads it as an option.
+func dirOf(t string) string {
+	if d := path.Dir(t); strings.HasPrefix(d, "-") {
+		return "./" + d
+	}
+	return path.Dir(t)
+}
+
 // pythonTargetGate runs test files directly; any other file runs the pytest gate for its directory.
 func pythonTargetGate(dir string, targets []string) string {
 	var out []string
 	for _, t := range targets {
 		if base := filepath.Base(t); isFile(filepath.Join(dir, t)) && !strings.HasPrefix(base, "test_") && !strings.HasSuffix(base, "_test.py") {
-			t = path.Dir(t)
+			t = dirOf(t)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
@@ -52,7 +60,7 @@ func npmTargetGate(dir string, targets []string) string {
 	var out []string
 	for _, t := range targets {
 		if isFile(filepath.Join(dir, t)) {
-			t = path.Dir(t)
+			t = dirOf(t)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
