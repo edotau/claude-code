@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -163,6 +164,7 @@ func TestResolveTierStepping(t *testing.T) {
 	table := &router.RouteTable{Rows: map[string]map[string]router.Cell{"codex": {
 		"fable": {Model: "fable"}, "opus": {Model: "opus"}, "sonnet": {Model: "sonnet"}, "haiku": {Model: "haiku"},
 	}}}
+	fullID := map[string]string{"fable": "claude-fable-5.2"} // the catalog expands only the fable alias
 	for _, tc := range []struct {
 		name, tier, want, effort string
 		available                []string
@@ -178,7 +180,7 @@ func TestResolveTierStepping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := []Option{{Agent: "codex", Provider: "openai", Profile: "chatgpt", Ready: true, Models: tc.available}}
 			got, err := ResolveTier(reg, table, rows, TierQuery{Agent: "codex", Tier: tc.tier}, time.Now())
-			if err != nil || got.Profile != "chatgpt" || got.Alias != tc.want || got.Model != tc.want || got.Effort != tc.effort || got.Note != tc.note {
+			if err != nil || got.Profile != "chatgpt" || got.Alias != tc.want || got.Model != cmp.Or(fullID[tc.want], tc.want) || got.Effort != tc.effort || got.Note != tc.note {
 				t.Fatalf("ResolveTier = %+v, %v; want %s/%s, note %q", got, err, tc.want, tc.effort, tc.note)
 			}
 		})
