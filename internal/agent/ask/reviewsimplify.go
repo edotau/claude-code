@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -31,6 +30,7 @@ type simplifyOut struct {
 	Tokens  int        `json:"tokens"`
 	Ms      int64      `json:"duration_ms"`
 	usage   wire.Usage // the stage's own tokens, added to the job record once the stage is joined
+	gateErr error      // the static gate's failure after the stage; the loop rechecks it once the fix rounds ran
 }
 
 // writeSimplify prints the simplify stage: nothing to cut, or its delta, the leaf's change lines and its cost.
@@ -63,7 +63,8 @@ type simplifyStage struct {
 	root, cwd, base, fixer string
 }
 
-// run captures the detector's findings, hands them to one leaf and gates the result; nothing is ever reverted.
+// run captures the detector's findings, hands them to one leaf and gates the result (gateErr, not the error); nothing
+// is ever reverted.
 func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 	findings, err := simplifyFindings(s.base, s.cwd)
 	if err != nil {
@@ -84,7 +85,8 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 	usage := derefUsage(env.Usage)
 	out := &simplifyOut{Changes: simplifyLines(env), Tokens: usageTokens(usage), usage: usage}
 	s.delta(ctx, before, out)
-	return out, errors.Join(leafErr, s.gate(ctx))
+	out.gateErr = s.gate(ctx)
+	return out, leafErr
 }
 
 // delta counts what the stage changed: the diff's files before it, plus any file the leaf newly touched.

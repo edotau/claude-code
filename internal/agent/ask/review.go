@@ -226,7 +226,8 @@ func rosterReviewer(ctx context.Context, author, authorModel string, fallback Re
 	return pickRoster(author, authorModel, rosterCands(ctx), fallback)
 }
 
-// rosterCands is every roster agent's own first hop; available means its own route resolves, through a runner or natively.
+// rosterCands is every roster agent's own first hop; available means its own route resolves, through a runner or
+// natively.
 func rosterCands(ctx context.Context) []rosterHop {
 	var cands []rosterHop
 	for _, n := range agent.RosterNames() {

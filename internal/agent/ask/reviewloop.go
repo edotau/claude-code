@@ -233,6 +233,7 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		closeLoopJob(job, err)
 		return helptext.Fail("review loop: %v", err)
 	}
+	d.recheckGate(ctx)
 	if d.simpFailed {
 		loopLogf("simplify failed; its edits to the tree, if any, stay")
 		if stop == "clean" {
@@ -353,7 +354,8 @@ func reviewerCount(ctx context.Context, d *reviewLoop) int {
 	return 2
 }
 
-// baseRef is the commit the loop's diff scope starts from, the ledger's base before it exists; an error when unreadable.
+// baseRef is the commit the loop's diff scope starts from, the ledger's base before it exists; an error when
+// unreadable.
 func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 	if d.base == "" {
 		d.base = cmp.Or(d.st.Base, d.st.Head)
@@ -511,12 +513,27 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 		loopLogf("simplify: %v", err)
 		d.simpFailed = true
 	}
+	if out != nil && out.gateErr != nil {
+		loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
+	}
 	files := 0
 	if out != nil {
 		files = out.Files
 	}
 	if simplifyWrote(before, patchOf(d.root, base), files) {
 		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
+	}
+}
+
+// recheckGate reruns the simplify gate on the final tree, after any fix rounds; it fails the stage only when failing.
+func (d *reviewLoop) recheckGate(ctx context.Context) {
+	if d.simp == nil || d.o.DryRun {
+		return
+	}
+	s := simplifyStage{root: d.root, cwd: d.cwd, base: d.base, fixer: d.fixer}
+	if d.simp.gateErr = s.gate(ctx); d.simp.gateErr != nil {
+		loopLogf("simplify: gate still failing: %v", d.simp.gateErr)
+		d.simpFailed = true
 	}
 }
 
@@ -553,7 +570,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		rs[i].Model = ro.Model
 	}
 	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
-	st, diff, snap, err := openReview(dctx, d.root, d.cwd, o)
+	st, diff, snap, err := d.openRound(dctx, o)
 	cancel()
 	if err != nil {
 		return err
@@ -566,6 +583,16 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	}
 	d.st = st
 	return nil
+}
+
+// openRound opens the round's ledger and diff. A --commit scope's first round diffs the working tree from the
+// commit's base instead once simplify edited it: that diff is the commit's own and would miss the edits.
+func (d *reviewLoop) openRound(ctx context.Context, o ReviewOptions) (reviewFile, []byte, string, error) {
+	st, diff, snap, err := openReview(ctx, d.root, d.cwd, o)
+	if err != nil || o.Commit == "" || o.Round != "new" || d.simp == nil || d.simp.Files == 0 {
+		return st, diff, snap, err
+	}
+	return openReview(ctx, d.root, d.cwd, ReviewOptions{Round: st.ID})
 }
 
 // addTokens counts a reviewer's usage into the round's stat and the detached job's record.
