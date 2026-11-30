@@ -115,7 +115,7 @@ func TestRungKeepsOpusTierGPT(t *testing.T) {
 	for _, c := range got.Candidates {
 		models = append(models, c.Agent+"/"+c.Model)
 	}
-	want := []string{"copilot/sol", "copilot/astra"} // a rung family resolves once its candidate is a dispatch
+	want := []string{"copilot/sol"} // a rung family resolves once its candidate is a dispatch; astra is frontier, not opus
 	if !slices.Equal(models, want) {
 		t.Errorf("opus candidates under github = %v, want %v (skips %+v)", models, want, got.Skipped)
 	}
