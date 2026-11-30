@@ -335,13 +335,22 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 	return gate, source
 }
 
-// scopeTargets normalizes scope, drops deleted files (extension, missing on disk) and splits docs.
+// scopeTargets normalizes scope and splits docs; a deleted file maps to its directory, dropped when that is gone too.
 func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string) {
 	targets := normalizeScope(dir, scope)
-	kept := slices.DeleteFunc(slices.Clone(targets), func(t string) bool {
-		return filepath.Ext(t) != "" && !strings.HasSuffix(t, "...") && !paths.FileExists(filepath.Join(dir, t))
-	})
-	code, docs = splitDocs(kept)
+	for _, t := range targets {
+		missing := filepath.Ext(t) != "" && !strings.HasSuffix(t, "...") && !paths.FileExists(filepath.Join(dir, t))
+		switch {
+		case strings.HasSuffix(t, ".md"):
+			if !missing {
+				docs = append(docs, t)
+			}
+		case !missing:
+			code = append(code, t)
+		case path.Dir(t) == "." || paths.FileExists(filepath.Join(dir, path.Dir(t))):
+			code = append(code, path.Dir(t))
+		}
+	}
 	return len(targets) > 0, code, docs
 }
 
@@ -349,22 +358,19 @@ func validGoScope(dir string, dirs []string) []string {
 	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
 		return dirs
 	}
-	return slices.DeleteFunc(dirs, func(d string) bool { return !strings.HasSuffix(d, ".go") && noGo(filepath.Join(dir, d)) })
+	return slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, goDir(d))) })
+}
+
+// goDir is the directory holding target t: t itself, or its parent for a .go file.
+func goDir(t string) string {
+	if strings.HasSuffix(t, ".go") {
+		return path.Dir(t)
+	}
+	return t
 }
 
 func scopedLintAvailable(dir string) bool {
 	return paths.FileExists(filepath.Join(dir, "go.mod")) && hasMakeTarget(filepath.Join(dir, "Makefile"), "lint")
-}
-
-func splitDocs(scope []string) (code, docs []string) {
-	for _, target := range scope {
-		if strings.HasSuffix(target, ".md") {
-			docs = append(docs, target)
-		} else {
-			code = append(code, target)
-		}
-	}
-	return code, docs
 }
 
 func docsGateOrNone(docs []string) (gate, source string) {
@@ -401,15 +407,8 @@ func lintVerb(dirs []string) []string {
 	}
 	// a merged lane is committed, so HEAD alone shows no change
 	argv = append(argv, "--base", lintBase)
-	var seen []string
 	for _, d := range dirs {
-		if strings.HasSuffix(d, ".go") { // a file scope lints its package directory
-			d = path.Dir(d)
-		}
-		if !slices.Contains(seen, d) {
-			seen = append(seen, d)
-			argv = append(argv, "--path", d)
-		}
+		argv = append(argv, "--path", d)
 	}
 	return argv
 }
@@ -482,7 +481,8 @@ var scopedToolchains = []struct {
 	gate       func(string, []string) string
 	scopedOnly bool
 }{
-	{"go.mod", func(d string) bool { return paths.FileExists(filepath.Join(d, "go.mod")) }, goTargetGate, false},
+	{"go.mod", func(d string) bool { return paths.FileExists(filepath.Join(d, "go.mod")) },
+		func(_ string, t []string) string { return goScopeGate(t) }, false},
 	{"pyproject", func(d string) bool {
 		return paths.FileExists(filepath.Join(d, "pyproject.toml")) || paths.FileExists(filepath.Join(d, "setup.cfg"))
 	}, pythonTargetGate, false},
@@ -508,8 +508,11 @@ var scopedToolchains = []struct {
 // toolchainGate returns the first matching ecosystem's scoped gate; Makefile-only stays unchanged.
 func toolchainGate(dir string, dirs []string) (gate, source string) {
 	for _, row := range scopedToolchains {
-		if row.found(dir) && (len(dirs) > 0 || !row.scopedOnly) {
-			return row.gate(dir, dirs), row.manifest
+		if !row.found(dir) || (len(dirs) == 0 && row.scopedOnly) {
+			continue
+		}
+		if g := row.gate(dir, dirs); g != "" {
+			return g, row.manifest
 		}
 	}
 	return "", ""
@@ -523,12 +526,26 @@ func npmScopeGate(dirs []string) string {
 	return "npm test -- " + shellQuoteAll(dirs)
 }
 
+// goPattern is a dir target as ./dir/..., a .go file as its package ./dir; "." is the whole module.
+func goPattern(t string) string {
+	switch {
+	case t == ".":
+		return "./..."
+	case strings.HasSuffix(t, ".go"):
+		if d := path.Dir(t); d != "." {
+			return "./" + d
+		}
+		return "."
+	}
+	return "./" + t + "/..."
+}
+
 // goScopeGate builds, vets and tests the module-relative dirs; no dirs means the whole suite.
 func goScopeGate(dirs []string) string {
 	if len(dirs) == 0 {
 		return fullGoGate
 	}
-	p := shellQuoteAll(mapStrings(dirs, func(d string) string { return "./" + d + "/..." }))
+	p := shellQuoteAll(mapStrings(dirs, goPattern))
 	return "go build ./... && go vet " + p + " && go test " + p
 }
 
@@ -875,7 +892,10 @@ func RunScopedGate(ctx context.Context, dir string, scope []string, lintCheck bo
 
 // RunStaticGate is RunScopedGate without tests; a scope with no static check returns an empty Gate and no error.
 func RunStaticGate(ctx context.Context, dir string, scope []string) (GateRun, error) {
-	_, code, _ := scopeTargets(dir, scope)
+	scoped, code, _ := scopeTargets(dir, scope)
+	if scoped && len(code) == 0 {
+		return GateRun{}, nil
+	}
 	gate, source := staticScopeGate(dir, code)
 	if gate == "" {
 		return GateRun{}, nil
@@ -894,7 +914,7 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 		}
 		p := "./..."
 		if scoped {
-			p = shellQuoteAll(mapStrings(dirs, func(d string) string { return "./" + d + "/..." }))
+			p = shellQuoteAll(mapStrings(dirs, goPattern))
 		}
 		return "go build " + p + " && go vet " + p, "go.mod"
 	case paths.FileExists(filepath.Join(dir, "Cargo.toml")): // cargo has no per-directory build: any scope builds the crate
@@ -907,10 +927,7 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 func goPackageDirs(targets []string) []string {
 	var out []string
 	for _, t := range targets {
-		if strings.HasSuffix(t, ".go") {
-			t = path.Dir(t)
-		}
-		if !slices.Contains(out, t) {
+		if t = goDir(t); !slices.Contains(out, t) {
 			out = append(out, t)
 		}
 	}

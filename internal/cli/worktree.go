@@ -19,7 +19,6 @@ import (
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/rtkwrap"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/inflight"
 )
@@ -209,7 +208,6 @@ func cmdWorktreeGate(args []string) int {
 	if gate == "" {
 		return helptext.Fail("no verification gate found in %s", *dir)
 	}
-	gate = rtkwrap.ForModel(context.Background(), gate, *dir)
 	if *format == helptext.JSON {
 		return helptext.WriteJSONOrFail("worktree gate", map[string]string{"gate": gate, "source": source})
 	}
@@ -383,7 +381,7 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 
 // landIntoCollector picks a child without a review; landing the collector reviews their combined patch once.
 func landIntoCollector(ctx context.Context, repo *worktree.Repo, fs *flag.FlagSet, name, collector string, dryRun bool) int {
-	if set := landFlagsSet(fs, "target", "verify", "no-verify", "full-verify", "no-clean", "resolve-agent"); set != "" {
+	if set := landFlagsSet(fs, "target", "verify", "no-verify", "full-verify", "resolve-agent"); set != "" {
 		fmt.Fprintf(os.Stderr, "worktree land: %s joins collector %s; %s apply when you land the collector\n", name, collector, set)
 	}
 	err := worktree.Collapse(ctx, repo, worktree.CollapseRequest{

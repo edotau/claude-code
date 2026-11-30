@@ -251,7 +251,7 @@ func TestScopedLintDiffsAgainstMergeBase(t *testing.T) {
 func TestScopedVerifyGateQuotesScope(t *testing.T) {
 	scope := []string{"tests/my pkg", "dir[1]", "x; echo injected", "$(printf substituted)"}
 	goTargets := " <./tests/my pkg/...> <./dir[1]/...> <./x; echo injected/...> <./$(printf substituted)/...>\n"
-	pyTargets := " <$(printf substituted)> <dir[1]> <tests/my pkg> <x; echo injected>\n" // scope targets are sorted
+	pyTargets := " <tests/my pkg> <dir[1]> <x; echo injected> <$(printf substituted)>\n"
 	stub := "go() { printf go; printf ' <%s>' \"$@\"; printf '\\n'; }; " +
 		"pytest() { printf pytest; printf ' <%s>' \"$@\"; printf '\\n'; }; " +
 		"ruff() { printf ruff; printf ' <%s>' \"$@\"; printf '\\n'; }; "
@@ -599,7 +599,7 @@ func TestScopedVerifyGateNpmAndCargoScope(t *testing.T) {
 		{"npm scoped", "package.json", `{"scripts":{"test":"vitest"}}`, []string{"./tests/my pkg/", "other"},
 			"npm test -- 'tests/my pkg' 'other'", "package.json"},
 		{"cargo whole suite", "Cargo.toml", "[package]\nname = 'example'\n", nil, "cargo build && cargo test", "Cargo.toml"},
-		{"cargo scoped crate", "Cargo.toml", "[package]\nname = 'example'\n", []string{"src"}, "cargo test -p 'example'", "Cargo.toml"},
+		{"cargo scoped refuses", "Cargo.toml", "[package]\nname = 'example'\n", []string{"src"}, "", "none"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()

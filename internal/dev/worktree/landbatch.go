@@ -113,27 +113,32 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 		gateLine = fmt.Sprintf("verify: %s (%s)", gate, source)
 	}
 	lines := []string{fmt.Sprintf("drain: dry run, %d ready lanes: %s", len(names), strings.Join(names, ", "))}
-	var usable []string
+	var own []string
 	for _, n := range names {
 		if collector := CollectorForLane(repo, n); collector != "" {
 			lines = append(lines, fmt.Sprintf("drain %s: would pick into %s; review and land the collector", n, collector))
-			continue
+		} else {
+			own = append(own, n)
 		}
-		creq := CollapseRequest{Lanes: []string{n}, Keep: true}
-		if _, err := collapseLanes(ctx, repo, creq); err != nil {
+	}
+	if len(own) == 1 { // the real drain lands a single lane without the collapse check
+		return append(lines, fmt.Sprintf("drain: would land %s alone", own[0]), gateLine, headTestLine)
+	}
+	var usable []string
+	for _, n := range own {
+		if _, err := collapseLanes(ctx, repo, CollapseRequest{Lanes: []string{n}, Keep: true}); err != nil {
 			lines = append(lines, fmt.Sprintf("drain %s: would be left queued: %v", n, err))
 		} else {
 			usable = append(usable, n)
 		}
 	}
-	switch {
-	case len(usable) == 1:
-		lines = append(lines, fmt.Sprintf("drain: would land %s alone", usable[0]))
-	case len(usable) > 1:
+	if len(usable) > 0 {
 		lines = append(lines, fmt.Sprintf("drain: would batch %s under one gate", strings.Join(usable, ", ")))
 	}
-	return append(lines, gateLine, "head test: one go test over the changed + importing packages of every landed lane, after the commits")
+	return append(lines, gateLine, headTestLine)
 }
+
+const headTestLine = "head test: one go test over the changed + importing packages of every landed lane, after the commits"
 
 func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
 	names := readyLanes(repo, false)
