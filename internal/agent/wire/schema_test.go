@@ -330,14 +330,19 @@ func TestHandbackShapeInPromptsValidates(t *testing.T) {
 		t.Fatalf("shape does not decode as one change and one subtree entry with an interface array (err=%v): %q", err, rest)
 	}
 	var m map[string]any
-	_ = json.Unmarshal([]byte(line), &m) // decoded above
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
 	files, err := assets.RenderPrompts()
 	i := slices.IndexFunc(files, func(f assets.SkillFile) bool { return f.Path == "agents/claude.md" })
 	if err != nil || i < 0 || !strings.Contains(files[i].Body, "Shape `"+line+"`.") {
 		t.Fatalf("agents/claude.md render lacks the shape line (err=%v)", err)
 	}
 	m["status"], m["tests"], m["method"] = "DONE", "judged", "solo" // the enum fields show "a|b"
-	b, _ := json.Marshal(m)
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := Structured(string(b), HandbackSchema(true)); err != nil {
 		t.Fatalf("shape does not satisfy HandbackSchema: %v\n%s", err, line)
 	}
