@@ -65,7 +65,8 @@ func TestTokenFeedPollFollowsOwnDispatch(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	ctx, feed := withTokenFeed(context.Background())
 	tripped := make(chan struct{}, 1)
-	w := NewIdleTimeout("x", 80*time.Millisecond, func() { tripped <- struct{}{} })
+	// 400ms idle against 30ms pulses: a loaded suite run stretched the old 80ms window past the gap between pulses
+	w := NewIdleTimeout("x", 400*time.Millisecond, func() { tripped <- struct{}{} })
 	w.Follow(ctx)
 	feed.poll("d-1", time.Now()) // creates the follower at the ledger's end
 	tokenledger.Append(tokenledger.Entry{Dispatch: "d-2", Input: 5})
@@ -81,7 +82,7 @@ func TestTokenFeedPollFollowsOwnDispatch(t *testing.T) {
 	default:
 	}
 	for range 4 {
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		feed.next = time.Time{}
 		feed.poll("d-1", time.Now())
 	}

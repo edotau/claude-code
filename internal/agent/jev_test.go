@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -340,9 +341,10 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	jevMemo.Clear()
 	t.Cleanup(jevMemo.Clear)
 	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once // the client may ask more than once; a second close(started) panicked under the suite
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		close(started)
+		once.Do(func() { close(started) })
 		<-release
 		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
 	}))
