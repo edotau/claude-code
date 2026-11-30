@@ -346,12 +346,8 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	free := func() { relOnce.Do(func() { close(release) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		select {
-		case <-release: // the owner's agent question, asked after its tier answer
-		default:
-			if reqs.Add(1) == 1 {
-				close(started)
-			}
+		if reqs.Add(1) == 1 {
+			close(started)
 		}
 		<-release
 		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
@@ -368,8 +364,8 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	got := JevAgentCtx(ctx, "shared waiter deadline")
 	free()
 	<-owner
-	if n := reqs.Load(); n != 1 {
-		t.Fatalf("shared waiter must not send its own request: server saw %d before release, want 1", n)
+	if n := reqs.Load(); n != 2 { // the owner's tier and agent questions; a waiter's own request makes 3
+		t.Fatalf("shared waiter must not send its own request: server saw %d requests, want 2", n)
 	}
 	if got != "" || time.Since(start) > 250*time.Millisecond {
 		t.Fatalf("waiter ignored deadline: %q, %s", got, time.Since(start))
