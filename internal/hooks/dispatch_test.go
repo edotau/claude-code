@@ -178,7 +178,7 @@ func guardBindingProbes() map[string]bindingProbe {
 			return hosttest.RTKBashIn("rm -rf /"), func(r core.Result) bool { return r.Decision == core.Block }
 		},
 		"rtk-rewrite": func(t *testing.T, _ string) (string, func(core.Result) bool) {
-			bin := hosttest.FakeRTK(t)
+			bin := hosttest.FakeRTK(t, hosttest.RTKConfigured)
 			return hosttest.RTKBashIn("git status"), func(r core.Result) bool { return r.UpdatedInput["command"] == bin+" git status" }
 		},
 		"bash-timeout": func(*testing.T, string) (string, func(core.Result) bool) {
@@ -591,7 +591,7 @@ func TestRtkGroupIsOwnNonGateGroup(t *testing.T) {
 // The bare PreToolUse dispatcher merges the rtk rewrite and carries no permissionDecision (the gate is own-process).
 func TestRtkDispatcherBareRunsRtk(t *testing.T) {
 	rtkHermetic(t)
-	bin := hosttest.FakeRTK(t)
+	bin := hosttest.FakeRTK(t, hosttest.RTKConfigured)
 
 	run := func(cmd string) map[string]json.RawMessage {
 		t.Helper()
