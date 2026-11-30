@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
+	"github.com/edotau/claude-code/internal/routing/router"
 	endpoints "github.com/edotau/claude-code/internal/routing/served"
 )
 
@@ -688,10 +689,11 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 	if want := models.Strip1M(p.WireModel(canonical)); routeModel(r, p, ModelQuery{Agent: "claude", Model: models.Fable}, time.Now()) != nil || r.Model != want {
 		t.Fatalf("typed fable ran %q, want its own wire id %q", r.Model, want)
 	}
-	reg, _, _ := autoFixture(t) // a databricks row serves fable through the route table, so no swap
+	reg, _, _ := autoFixture(t) // this workspace's listing has no fable, so its opus bucket runs, with the note
+	dev := reg.Row("dev")
 	r = &ModelRoute{}
-	if err := routeModel(r, reg.Row("dev"), ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
-		strings.Contains(r.Note, "no fable model") {
-		t.Fatalf("databricks row swapped its frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
+	if err := routeModel(r, dev, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		r.Model != router.DatabricksModel("claude", models.Opus, dev) || !strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("databricks frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
 }
