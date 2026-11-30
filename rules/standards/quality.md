@@ -109,7 +109,8 @@ the LOWs stay open. Aliases parse only (`p1`, `important`, `warn`, `nit`); outpu
 before landing.
 
 - **Rounds:** 1 to 3 (`--rounds`, default and cap 3), stopping at the first clean round. After each round that is not
-  clean the fixer re-reads every open finding and fixes or contests it (cite) before the next round. Each round has 2
+  clean the fixer re-reads every open finding and fixes or contests it (cite) before the next round; in a linked lane
+  the loop commits that pass's own edits (`fix(review): round N fixes`), never earlier dirt. Each round has 2
   reviewers of other model families than the fixer, run at once, 3 when the diff spans 4+ Go packages or touches the
   safety hooks or settings; Go merges their findings. Round 1 runs the simplify stage to completion first
   (`skills/simplify/SKILL.md`), then the reviewers read the simplified tree. A reviewer sees only the diff, the context

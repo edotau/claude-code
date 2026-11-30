@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -256,4 +258,42 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 			"(worktree land --resolve-agent <agent>) and re-run", base, strings.Join(strings.Fields(string(files)), ", "))
 	}
 	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
+}
+
+// dirtyContents snapshots every dirty file of root's checkout, so a fix pass's own edits can be told from earlier ones.
+func dirtyContents(ctx context.Context, root string) map[string]string {
+	lines, err := worktree.Candidates(ctx, root)
+	if err != nil {
+		return nil
+	}
+	files := make([]string, 0, len(lines))
+	for _, l := range lines {
+		_, p, _ := strings.Cut(l, " ")
+		files = append(files, p)
+	}
+	return contentSnapshot(root, files)
+}
+
+// commitFixes commits the files a fix pass changed in a linked lane, so the land commit never sweeps them in.
+func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]string) {
+	top, main := paths.CheckoutOf(d.root)
+	if d.conceptDir != "" || top == "" || top == main { // a concept file or the primary checkout stays uncommitted
+		return
+	}
+	var files []string
+	for f, now := range dirtyContents(ctx, d.root) {
+		if old, ok := before[f]; !ok || old != now {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return
+	}
+	slices.Sort(files)
+	msg := fmt.Sprintf("fix(review): round %d fixes (%s)", len(d.st.Rounds), d.st.ID)
+	if err := worktree.Commit(ctx, worktree.CommitRequest{Dir: d.root, Message: msg, Paths: files, Out: io.Discard}); err != nil {
+		loopLogf("commit fixes: %v", err)
+		return
+	}
+	loopLogf("committed %d fixed file(s)", len(files))
 }

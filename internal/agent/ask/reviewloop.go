@@ -710,6 +710,7 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		return "", false
 	}
 	fixRoot := cmp.Or(d.conceptDir, d.root)
+	dirty := dirtyContents(ctx, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
 	outs, err := d.triage(ctx, stat, open, fixRoot, before)
 	if err == nil {
@@ -723,6 +724,7 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		loopLogf("ledger: %v", err)
 		return stopFixerFailed, true
 	}
+	d.commitFixes(ctx, dirty)
 	return "", false
 }
 

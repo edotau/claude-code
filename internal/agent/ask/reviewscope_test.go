@@ -117,3 +117,39 @@ func TestFileInScopeDeletion(t *testing.T) {
 		t.Errorf("out of scope: kept=%q, want dropped", kept)
 	}
 }
+
+// commitFixes commits only the fix pass's own edits in a linked lane; earlier dirt stays, the primary commits nothing.
+func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
+	ctx := context.Background()
+	repo := hosttest.Repo(t)
+	hosttest.WriteRel(t, repo, "a.txt", "a\n")
+	hosttest.WriteRel(t, repo, "b.txt", "b\n")
+	hosttest.In(t, repo, "add", "a.txt", "b.txt")
+	hosttest.In(t, repo, "commit", "-qm", "base")
+	lane := filepath.Join(t.TempDir(), "lane")
+	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
+	for _, dir := range []string{lane, repo} {
+		hosttest.WriteRel(t, dir, "b.txt", "owner edit\n") // dirty before the fix pass
+		before := dirtyContents(ctx, dir)
+		hosttest.WriteRel(t, dir, "a.txt", "fixed\n")
+		hosttest.WriteRel(t, dir, "c.txt", "new\n")
+		head := hosttest.In(t, dir, "rev-parse", "HEAD")
+		d := &reviewLoop{root: dir, st: reviewFile{ID: "r1", Rounds: []reviewRound{{N: 1}}}}
+		d.commitFixes(ctx, before)
+		status := hosttest.In(t, dir, "status", "--porcelain")
+		if dir == repo { // negative control: the primary checkout is never committed
+			if hosttest.In(t, dir, "rev-parse", "HEAD") != head {
+				t.Errorf("primary checkout got a commit")
+			}
+			continue
+		}
+		files := hosttest.In(t, dir, "show", "--name-only", "--format=%s", "HEAD")
+		if !strings.Contains(files, "fix(review): round 1 fixes (r1)") || !strings.Contains(files, "a.txt") ||
+			!strings.Contains(files, "c.txt") || strings.Contains(files, "b.txt") {
+			t.Errorf("fix commit = %q, want a.txt and c.txt only", files)
+		}
+		if !strings.Contains(status, "b.txt") || strings.Contains(status, "a.txt") {
+			t.Errorf("status after = %q, want only b.txt dirty", status)
+		}
+	}
+}
