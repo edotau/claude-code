@@ -296,8 +296,7 @@ func CountFiles(dir, prefix, want string) int {
 	return n
 }
 
-// FakeRTK installs a stub rtk (HARNESS_RTK_BIN) whose `rewrite -- <cmd>` prints FAKE_RTK_OUT or "rtk <cmd>".
-// Pass RTKConfigured so the Go rule table decides rewrites: it stays undecided without a config it knows.
+// FakeRTK installs a stub rtk (HARNESS_RTK_BIN) printing FAKE_RTK_OUT or "rtk <cmd>"; RTKConfigured lets Go decide.
 func FakeRTK(t *testing.T, opts ...func(*testing.T)) string {
 	t.Helper()
 	SkipOnWindows(t, "#!/bin/sh stub")
@@ -314,7 +313,7 @@ func FakeRTK(t *testing.T, opts ...func(*testing.T)) string {
 // RTKConfigured is a FakeRTK option: it writes the harness's rtk config under HOME for the test's length.
 func RTKConfigured(t *testing.T) { WriteRTKConfig(t) }
 
-// WriteRTKConfig writes the harness's rtk config.toml (paths.RTKConfig's location) under HOME and removes it at cleanup.
+// WriteRTKConfig writes the harness's rtk config.toml under HOME, removed at cleanup; it never overwrites a file.
 func WriteRTKConfig(t *testing.T) {
 	t.Helper()
 	home, err := os.UserHomeDir()
@@ -329,6 +328,9 @@ func WriteRTKConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := filepath.Join(dir, "config.toml")
+	if _, err := os.Stat(cfg); err == nil {
+		t.Fatalf("WriteRTKConfig: %s exists; point HOME at a throwaway dir first", cfg)
+	}
 	body := "[hooks]\nexclude_commands = [\"go vet\", \"go test -v\", \"go test -list\"]\n\n[telemetry]\nenabled = false\n"
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
