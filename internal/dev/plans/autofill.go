@@ -230,7 +230,7 @@ func releaseConcluded(in ReadyInput) []string {
 			continue
 		}
 		for _, t := range p.Tasks {
-			if l := releaseOne(f, t); l != "" {
+			if l := releaseOne(in.Root, f, t); l != "" {
 				lines = append(lines, l)
 			}
 		}
@@ -238,18 +238,63 @@ func releaseConcluded(in ReadyInput) []string {
 	return lines
 }
 
-// releaseOne frees t's autofill claim in plan f when its run concluded not ok; the notice line, else "".
-func releaseOne(f string, t Task) string {
+// CleanLane removes lane name when it has no commits and a clean tree, and says whether it did; nil links none.
+var CleanLane func(root, name string) bool
+
+// handbackStatus is the status batch id's leaf handed back ("DONE", "BLOCKED", ...), "" when its log has none.
+func handbackStatus(id string) string {
+	b, _ := os.ReadFile(filepath.Join(autofillDir(), id+".log"))
+	for line := range strings.SplitSeq(string(b), "\n") {
+		var env struct {
+			TaskID   string `json:"task_id"`
+			Handback struct {
+				Status string `json:"status"`
+			} `json:"handback"`
+		}
+		if json.Unmarshal([]byte(line), &env) == nil && env.TaskID == id && env.Handback.Status != "" {
+			return env.Handback.Status
+		}
+	}
+	return ""
+}
+
+// ownsOutside reports whether t names owns and every one is "none" or an absolute path outside root.
+func ownsOutside(root string, t Task) bool {
+	owns := auditOwns(t)
+	for _, o := range owns {
+		if !strings.EqualFold(o, "none") && (!filepath.IsAbs(o) || paths.Within(o, root)) {
+			return false
+		}
+	}
+	return len(owns) > 0
+}
+
+// releaseOne closes or frees t's autofill claim in plan f once its run concluded, and drops its empty lane.
+func releaseOne(root, f string, t Task) string {
 	m := autofillClaim().FindStringSubmatch(t.Claim)
 	if m == nil || !open(t) || t.ID == "" {
 		return ""
 	}
 	status, done := batchOutcome(m[1])
-	if !done || status == "ok" { // an ok run's claim stays until its tick closes the task
+	if !done {
 		return ""
 	}
+	if empty := CleanLane != nil && CleanLane(root, m[1]); status == "ok" && !empty {
+		return "" // a lane with commits stays until its landing ticks the task
+	}
+	return settleClaim(root, f, t, m[1], status)
+}
+
+// settleClaim ticks t when its ok run handed back DONE with owns outside root, else frees the claim; the notice.
+func settleClaim(root, f string, t Task, id, status string) string {
 	key := strings.TrimSuffix(filepath.Base(f), ".md") + " " + taskKey(t)
-	if err := ClearClaimOwned(f, t.ID, m[1]); err != nil {
+	if hs := handbackStatus(id); status == "ok" && strings.HasPrefix(hs, "DONE") && ownsOutside(root, t) {
+		if _, err := MarkDone(f, t.ID, ""); err != nil {
+			return "plans: autofill could not tick " + key + ": " + err.Error()
+		}
+		return "plans: autofill ticked " + key + ": run " + id + " ended " + hs + ", owns outside the repo"
+	}
+	if err := ClearClaimOwned(f, t.ID, id); err != nil {
 		return "plans: autofill could not release " + key + ": " + err.Error()
 	}
 	return "plans: autofill released " + key + ": its run ended " + status

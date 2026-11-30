@@ -405,6 +405,14 @@ func init() {
 		l, err := (&laneSet{}).open(repo, name, name, strings.TrimSpace(head), nil, io.Discard) // open blockers hold a task, so none to stack on
 		return l.dir, err
 	}
+	plans.CleanLane = func(root, name string) bool {
+		repo, err := worktree.ResolveRepo(root)
+		if err != nil {
+			return false
+		}
+		r, err := worktree.Clean(repo, name, false)
+		return err == nil && r.Removed
+	}
 }
 
 // place gives each spec its own lane <slug>-<id> (on stack[id]'s blocker lanes) and moves its workdir and owns in.
