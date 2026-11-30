@@ -57,7 +57,7 @@ written once in an embedded template and rendered into each file; rules, skills 
   one prompt uses stays in that prompt; a define needs two callers.
 - **Template syntax:** the embedded subset (`internal/assets/assets.go` → `execTemplate`): text, `{{.Field}}`,
   if/else, range over `[]string`, `{{template "<stem>/<block>"}}`; each file and define opens with a fields comment.
-- **Gates:** `claude-code index --check` and `claude-code doctor prompts` (H1 generated files) report drift;
+- **Gates:** `claude-code index --check` and `claude-code doctor prompts` (H1 generated files) report a stale render;
   `make audit` runs doctor prompts; `TestTemplatesRender` needs a render case for every new block.
 
 | Adding or changing | Edit | Then run | Caught by |

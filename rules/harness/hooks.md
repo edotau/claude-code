@@ -11,7 +11,7 @@ Safety treats both binaries alike.
 
 Declare hooks only in `internal/platform/settings/hookspec.go` (one Spec per invocation); handlers live in
 internal/hooks. Change both, install projections, hand-edit existing Claude settings (`settings-management.md`).
-`claude-code agents sync` renders native hooks/configs; `agents sync --check` detects drift.
+`claude-code agents sync` renders native hooks/configs; `agents sync --check` detects a stale render.
 
 ## Groups and the dispatcher
 
