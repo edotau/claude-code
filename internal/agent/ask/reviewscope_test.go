@@ -1,0 +1,83 @@
+package ask
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/platform/hosttest"
+)
+
+// scopedApply is scopedPatch's patch and dropped files for a leaf rewriting a.txt, and a.txt with the patch applied.
+func scopedApply(t *testing.T, before, after string, scope []hunk) (patch string, dropped []string, applied string) {
+	t.Helper()
+	ctx := context.Background()
+	dir := hosttest.Repo(t)
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := treeOf(ctx, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(after), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patch, dropped, err = scopedPatch(ctx, dir, tree, map[string][]hunk{"a.txt": scope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if patch != "" {
+		if _, err := gitIn(ctx, dir, "", patch, "apply", "--unidiff-zero"); err != nil {
+			t.Fatalf("patch does not apply: %v\n%s", err, patch)
+		}
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return patch, dropped, string(b)
+}
+
+func TestScopedPatchMixedHunksRenumber(t *testing.T) {
+	before := "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n"
+	// insert two lines after l2 (in scope), rewrite l5 (out of scope), rewrite l8 (in scope)
+	after := "l1\nl2\nx\ny\nl3\nl4\nL5\nl6\nl7\nL8\nl9\n"
+	scope := []hunk{{start: 3, added: 2}, {start: 8, added: 1}}
+	patch, dropped, got := scopedApply(t, before, after, scope)
+	if want := "l1\nl2\nx\ny\nl3\nl4\nl5\nl6\nl7\nL8\nl9\n"; got != want {
+		t.Errorf("applied = %q, want only the in-scope hunks: %q", got, want)
+	}
+	for _, h := range []string{"@@ -2,0 +3,2 @@", "@@ -8,1 +10,1 @@"} { // the second hunk's new side shifts by the first's +2
+		if !strings.Contains(patch, h) {
+			t.Errorf("patch lacks header %q:\n%s", h, patch)
+		}
+	}
+	if strings.Contains(patch, "L5") || len(dropped) != 1 || dropped[0] != "a.txt" {
+		t.Errorf("out-of-scope hunk kept (dropped=%v):\n%s", dropped, patch)
+	}
+}
+
+func TestScopedPatchDeletionAndNoFinalNewline(t *testing.T) {
+	// a pure deletion in scope: l2 goes, the rewrite of l4 is out of scope
+	patch, _, got := scopedApply(t, "l1\nl2\nl3\nl4\n", "l1\nl3\nL4\n", []hunk{{start: 2, added: 1}})
+	if want := "l1\nl3\nl4\n"; got != want {
+		t.Errorf("deletion: applied = %q, want %q\n%s", got, want, patch)
+	}
+	// no newline at the end of file on either side survives the round trip
+	patch, dropped, got := scopedApply(t, "a\nb\nc", "a\nb\nC", []hunk{{start: 3, added: 1}})
+	if got != "a\nb\nC" || len(dropped) != 0 {
+		t.Errorf("no final newline: applied = %q dropped=%v\n%s", got, dropped, patch)
+	}
+	// negative control: the same edit outside its scope is dropped whole
+	patch, dropped, got = scopedApply(t, "a\nb\nc", "a\nb\nC", []hunk{{start: 1, added: 1}})
+	if patch != "" || got != "a\nb\nc" || len(dropped) != 1 {
+		t.Errorf("out of scope: patch=%q applied=%q dropped=%v", patch, got, dropped)
+	}
+}

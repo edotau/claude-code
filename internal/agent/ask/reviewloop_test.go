@@ -1,6 +1,12 @@
 package ask
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/platform/hosttest"
+)
 
 func TestParseFixLines(t *testing.T) {
 	got := parseFixLines("pi/contrarian-1-2 fix\ncodex-1-1 contest a.go:5\nsome prose the fixer added\ncodex-1-3 escalate\n")
@@ -78,6 +84,48 @@ func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
 		}
 		if reason, done := st.stop(); !done || reason != c.want {
 			t.Errorf("%s open after round 3: stop = %q %v, want %q", c.sev, reason, done, c.want)
+		}
+	}
+}
+
+func TestPickReviewersFamilies(t *testing.T) {
+	author := "databricks-claude-sonnet-5-5" // a full id, as fixerModel returns: its alias is sonnet
+	two := []Reviewer{{Agent: "codex", Model: "gpt-5"}, {Agent: "gemini", Model: "gemini-2.5-pro"}}
+	got := pickReviewers(author, two, 2)
+	if len(got) != 2 || got[0].Agent != "codex" || got[1].Agent != "gemini" || got[0].SameFamily || got[1].SameFamily {
+		t.Errorf("two families: %+v, want codex then gemini, both other-family", got)
+	}
+	if one := pickReviewers(author, two, 1); len(one) != 1 {
+		t.Errorf("n=1 picked %+v", one) // negative control: n bounds the count
+	}
+	got = pickReviewers(author, nil, 2) // no other family: the author's own, at two other tiers
+	want := []Reviewer{{Agent: "claude", Model: "opus", SameFamily: true}, {Agent: "claude", Model: "haiku", SameFamily: true}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("one family: %+v, want %+v (never the author's sonnet)", got, want)
+	}
+}
+
+func TestReviewerCount(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files []string
+		want  int
+	}{
+		{"four Go packages", []string{"a/x.go", "b/x.go", "c/x.go", "d/x.go"}, 3},
+		{"three Go packages", []string{"a/x.go", "b/x.go", "c/x.go"}, 2},
+		{"four files in one package", []string{"a/1.go", "a/2.go", "a/3.go", "a/4.go"}, 2},
+		{"four non-Go dirs", []string{"a/x.md", "b/x.md", "c/x.md", "d/x.md"}, 2},
+		{"safety hook", []string{"internal/hooks/safety/x.go"}, 3},
+		{"settings", []string{"internal/platform/settings/x.go"}, 3},
+	} {
+		dir := hosttest.Repo(t)
+		base := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
+		for _, f := range c.files {
+			hosttest.WriteRel(t, dir, f, "package x\n")
+		}
+		d := &reviewLoop{root: dir, cwd: dir, base: base}
+		if got := reviewerCount(context.Background(), d); got != c.want {
+			t.Errorf("%s: reviewerCount = %d, want %d", c.name, got, c.want)
 		}
 	}
 }
