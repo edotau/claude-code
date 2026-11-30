@@ -114,7 +114,7 @@ func TestBashWriteToWrongPlansFolderIsRewritten(t *testing.T) {
 	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")
 	cmd, _ := res.UpdatedInput["command"].(string)
 	if !ok || !strings.HasPrefix(cmd, "mkdir -p "+filepath.Dir(want)+" && ") || !strings.Contains(cmd, "cat > "+want+" ") ||
-		strings.Contains(cmd, "elsewhere/2026") || !strings.Contains(res.Context, want) { // the mkdir of the old folder stays
+		strings.Contains(cmd, "elsewhere") || !strings.Contains(res.Context, want) { // the mkdir of the old folder is rewritten to the new one
 		t.Fatalf("strayBash = %+v, ok=%v, want the command rewritten to %s", res, ok, want)
 	}
 }

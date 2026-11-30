@@ -28,8 +28,9 @@ How harness Markdown is written and where it lands. Placement is enforced by `do
 
 Harness Markdown goes to the homes below, never a repo root or gitignored `docs/`.
 
-- **Plan:** `$CLAUDE_DIR/plans/<repo name, or the directory's basename outside a repo>/YYYY-MM-DD-<slug>.md`
-  (gitignored), the only home; `@home` only for an empty root. The repo name is the origin remote's, else the main
+- **Plan:** `$CLAUDE_CONFIG_DIR/plans/<repo name, or the directory's basename outside a repo>/YYYY-MM-DD-<slug>.md`
+  (gitignored), the only home; `@home` only for an empty root, a basename a repo claimed, or `archive`; non-git
+  folders with one basename share one home. The repo name is the origin remote's, else the main
   checkout folder (`<owner>-<repo>` on a remote-name collision). `docs-plan` dates the first write and files
   approval; a plans-root draft moves to the dated home and the hook deletes it (a Stop sweep reports leftovers); a
   new plan file under another `plans/<x>/` is redirected there, except `archive/`, `@home`, registered repo folders and

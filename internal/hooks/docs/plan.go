@@ -506,7 +506,7 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 		if next == "" || next == out { // not rewritable (other agent, or the path sits in a heredoc body or no whole word)
 			var notes []string
 			for _, n := range moves {
-				notes = append(notes, assets.HookPlanPathRedirect(n[0], strconv.Quote(n[1])))
+				notes = append(notes, assets.HookPlanPathRedirect(n[0], textutil.QuoteSH(n[1])))
 			}
 			note := strings.Join(notes, "\n")
 			return core.Result{SystemMessage: note, Context: note}
@@ -517,12 +517,29 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 			made = append(made, newDir)
 		}
 	}
+	for _, m := range moves {
+		out = rewriteMkdir(out, spelling(cmd, filepath.Dir(m[0])), filepath.Dir(m[1]))
+	}
 	for _, d := range made {
 		out = "mkdir -p " + textutil.QuoteSH(d) + " && " + out
 	}
 	updated["command"] = out
 	msg := strings.Join(msgs, "\n")
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
+}
+
+// rewriteMkdir points a mkdir of the old stray folder at newDir so it is not recreated; ls/rm/cd of it stay as typed.
+func rewriteMkdir(cmd, old, newDir string) string {
+	q := textutil.QuoteSH(newDir)
+	for _, pre := range []string{"mkdir -p ", "mkdir "} {
+		for _, sep := range []string{" ", "\n"} {
+			cmd = strings.ReplaceAll(cmd, pre+old+sep, pre+q+sep)
+		}
+		if strings.HasSuffix(cmd, pre+old) {
+			cmd = strings.TrimSuffix(cmd, old) + q
+		}
+	}
+	return cmd
 }
 
 // heredoc is one pending here-document: its delimiter, and whether <<- lets tabs precede the closing line.

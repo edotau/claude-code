@@ -344,7 +344,7 @@ func keylessName(root, name string) string {
 	if name == paths.HomeRepo && root != "" {
 		name = cmp.Or(paths.FolderName(root), paths.HomeRepo)
 	}
-	if reg, err := cachedNames(); err == nil && reg[name] != "" {
+	if reg, err := cachedNames(); name == "archive" || err == nil && reg[name] != "" { // archive/ is the archive folder
 		return paths.HomeRepo
 	}
 	return name

@@ -37,7 +37,7 @@ func SweepRoot() (note string) {
 	if len(left) == 0 {
 		return ""
 	}
-	note = "plans root holds drafts nobody is editing, left in place: " + strings.Join(left, ", ") +
+	note = "plans root holds drafts not filed, left in place: " + strings.Join(left, ", ") +
 		"; file each under its repo's folder in the plans home, or delete it"
 	return note
 }
@@ -122,7 +122,6 @@ func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 	if dest == "" {
 		note = path + " was already filed in its dated plan home and removed"
 	}
-	fmt.Fprintf(stderr, "plan-mirror: %s\n", note)
 	return note, nil
 }
 
@@ -141,14 +140,23 @@ func fileTarget(in *core.Input, path string, content []byte, template bool, titl
 		}
 		return dest, nil
 	}
-	dest, _ = planDestination(in, title, content, false) // never errors: it reuses the last name when all are taken
+	dest, _ = planDestination(in, title, content, false) // it reuses the last name when all are taken
 	if dest == "" {
 		return "", fmt.Errorf("no dated plan name for %q under %s", title, planHome(in, in.CWD))
+	}
+	if holdsOther(dest, content) {
+		return "", fmt.Errorf("every dated name for %q is taken; %s holds another plan", title, dest)
 	}
 	if !writeVerifiedPlan(dest, content, stderr) {
 		return "", fmt.Errorf("could not file %s", path)
 	}
 	return dest, nil
+}
+
+// holdsOther is true when dest has content that is not content (a claim is empty).
+func holdsOther(dest string, content []byte) bool {
+	cur, err := os.ReadFile(dest)
+	return err == nil && len(cur) > 0 && !bytes.Equal(cur, content)
 }
 
 // fileHolds is true when dest holds content (a filed plan may carry the added task list).

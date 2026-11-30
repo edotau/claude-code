@@ -53,7 +53,7 @@ const HomeRepo = "@home"
 // Repo is a checkout's name, the owner a clash qualifies it with, and the key (origin URL, else path) owning it.
 type Repo struct{ Name, Owner, Key string }
 
-// RepoName names root's git repo: origin's last path element, else the main checkout's folder, else root's folder.
+// RepoName names root's git repo: origin's last path element, else the main checkout's folder; HomeRepo outside git.
 func RepoName(root string) Repo {
 	if root == "" {
 		return Repo{Name: HomeRepo}
