@@ -33,7 +33,8 @@ Date: YYYY-MM-DD. Snapshot: `<sha>` (line numbers are as of that commit and drif
 
 ## Phases
 
-Every wave / collector commit runs this static gate (`worktree land` runs changed-package tests and queues the head test):
+Every wave / collector commit runs this static gate (`worktree land` runs changed-package tests and queues the head
+test):
 
 ```bash
 set -o pipefail

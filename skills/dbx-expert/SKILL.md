@@ -44,7 +44,8 @@ agent (claude|codex|copilot|gemini|opencode|pi)
 ## Which profile runs
 
 A concrete `--profile <p>` or overlay `profile` selects that profile; `--model auto` rotates models only, not the
-route. To request the Databricks workspace pool for an ask, pass `--overlay '{"provider":"databricks","profile":"auto"}'`.
+route. To request the Databricks workspace pool for an ask, pass
+`--overlay '{"provider":"databricks","profile":"auto"}'`.
 Full precedence and fallback behavior: `rules/harness/providers.md` → Routing precedence.
 
 Print the decision without running anything: `claude-code gateway resolve <agent> --model <m> [--profile <p>]`.

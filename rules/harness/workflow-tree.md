@@ -115,9 +115,9 @@ rm env WORKTREE_MODE` to unset; not a shell or `settings.json` variable), case-i
 value uses lanes without asking; `off`, `false` or `0` keeps edits on the current branch in the live checkout.
 Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
-- **Topology:** one lane per task (R32): `claude-code worktree create <name>` from the working branch (`worktree.baseRef:
-  head` from a primary checkout, or a collector's HEAD), never from `main`, for each writer, the main session's own edits
-  included; each lane lands on its own.
+- **Topology:** one lane per task (R32): `claude-code worktree create <name>` from the working branch
+  (`worktree.baseRef: head` from a primary checkout, or a collector's HEAD), never from `main`, for each writer, the
+  main session's own edits included; each lane lands on its own.
 - **Lane hand-back:** each subagent edits only its owned files and runs only static checks; leaves run no test
   (`rules/standards/quality.md` → Verification Order). When commits are authorized, Claude-type leaves commit their
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
