@@ -71,7 +71,7 @@ func agentNode(name string) *helptext.Node {
 	n := &helptext.Node{Sub: map[string]*helptext.Node{
 		"review": {Flags: []helptext.Flag{boolFlag("uncommitted"), flag("base"), flag("commit"), boolFlag("pr"),
 			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("model"), flag("overlay"),
-			flag("round"), flag("context"), flag("concept"), flag("lens"),
+			flag("round"), flag("context"), flag("concept"), flag("lens"), boolFlag("dry-run"),
 			helptext.ValuedFlag("format", reviewFormats)}},
 		"transfer": {Flags: []helptext.Flag{flag("source"), boolFlag("wait")}},
 		"profile":  {Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{boolFlag("clear"), boolFlag("off")}},
