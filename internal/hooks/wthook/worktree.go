@@ -83,12 +83,7 @@ func Remove(in *core.Input, stderr io.Writer) int {
 		return 1
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(stderr, "worktree-remove: %s is already gone\n", path)
-		ctx, cancel := core.HookContext("worktree-remove")
-		defer cancel()
-		if _, err := proc.RunGit(ctx, paths.MainCheckout(in.Nested("cwd")), "worktree", "prune"); err != nil {
-			fmt.Fprintf(stderr, "worktree-remove: warning: worktree prune failed: %v\n", err)
-		}
+		fmt.Fprintf(stderr, "worktree-remove: %s is already gone\n", path) // a stale registration is left to worktree clean
 		return core.ExitProceed
 	}
 	if reason, err := worktree.InUseBy(path); err != nil {
