@@ -1029,6 +1029,13 @@ func (d *reviewLoop) testCommand(ctx context.Context) string {
 	return rtkwrap.ForModel(ctx, "go test "+strings.Join(pkgs, " "), d.root)
 }
 
+// redesignNext is the one command that dispatches a Plan leaf on the ledger and the diff; the session names the plan.
+func redesignNext(root string, st *reviewFile) string {
+	task := fmt.Sprintf("Round 3 left MEDIUM+ findings open. Read the attached ledger and the diff (git -C %s diff %s), "+
+		"read the plan this change belongs to, and recommend one redesign. Edit no plan.", root, cmp.Or(st.Base, st.Head))
+	return "claude-code agents ask --agent Plan --attach " + filepath.Join(reviewDir(), st.ID+".json") + " " + strconv.Quote(task)
+}
+
 // finish prints the outcome and returns 0 only on a clean stop.
 func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	rc := providers.ExitFindings
@@ -1042,6 +1049,9 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 			" --round " + d.st.ID + " --format plan"
 	} else {
 		out.Test = d.testCommand(ctx)
+	}
+	if stop == "redesign" {
+		out.Next = redesignNext(d.root, &d.st)
 	}
 	var err error
 	if d.o.Format == helptext.JSON {
@@ -1075,6 +1085,9 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 		fmt.Fprintf(&b, "concept: %s\nnext: %s\n", out.Concept, out.Next)
 	} else {
 		fmt.Fprintf(&b, "test (main session, once): %s\n", out.Test)
+		if out.Next != "" {
+			fmt.Fprintf(&b, "next: %s\n", out.Next)
+		}
 	}
 	return b.String()
 }

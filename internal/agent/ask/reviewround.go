@@ -351,9 +351,12 @@ func (r reviewRound) notRun() int {
 }
 
 func (r reviewRound) clean(bar fixBar) bool {
-	return r.notRun() == 0 && !slices.ContainsFunc(r.Findings, func(f roundFinding) bool {
-		return f.serious(bar) && !settledRes(f)
-	})
+	return r.notRun() == 0 && !r.owes(bar)
+}
+
+// owes is true when a finding at the bar is still open.
+func (r reviewRound) owes(bar fixBar) bool {
+	return slices.ContainsFunc(r.Findings, func(f roundFinding) bool { return f.serious(bar) && !settledRes(f) })
 }
 
 // seriousDirs is the package directories of the round's findings the bar owes fixed.
@@ -381,7 +384,7 @@ func (st *reviewFile) highRepeat() bool {
 	return len(common) > 0
 }
 
-// stop says whether the review is over: clean, churn or high-repeat; MEDIUM/LOW never block and no round cap exists.
+// stop says whether the review is over: clean, redesign (MEDIUM+ open after round 3), churn or high-repeat.
 func (st *reviewFile) stop() (reason string, done bool) {
 	if len(st.Rounds) == 0 {
 		return "", false
@@ -390,6 +393,8 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	switch {
 	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
 		return "clean", true
+	case len(st.Rounds) >= DefaultReviewLoopRounds && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
+		return "redesign", true
 	case churned:
 		return "churn", true
 	case st.highRepeat():
