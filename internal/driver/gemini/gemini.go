@@ -232,6 +232,7 @@ func agyGatewayBase(id string) (base, effort string, ok bool) {
 
 // geminiAPIKey runs agy directly on its native Gemini API path via GEMINI_API_KEY and modelProvider gemini.
 func geminiAPIKey(ctx context.Context, p *providers.Provider, model string, h *agent.Headless) ([]string, []string, error) {
+	model = models.Strip1M(model) // agy takes no [1m] suffix, as on the login and gateway paths
 	if h != nil {
 		if err := agyLoginGoogleTools(p, model, h.GoogleTools); err != nil {
 			return nil, nil, err

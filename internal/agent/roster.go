@@ -320,7 +320,7 @@ func GeminiWiredRow(p *providers.Provider) bool {
 
 // CanServe reports whether p is usable by agent name (Serves without the reason).
 func CanServe(name string, p *providers.Provider) bool {
-	if agentid.Routing(name).GoogleOrDatabricks && GeminiGatewayRow(p) {
+	if agentid.Routing(name).GoogleOrDatabricks && GeminiWiredRow(p) {
 		return true
 	}
 	ok, _ := Serves(name, p, "")
