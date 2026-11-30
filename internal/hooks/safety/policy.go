@@ -13,11 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/permission"
 	"github.com/edotau/claude-code/internal/platform/settings"
-	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
 // policy is the settings.json permissions.deny safety-scan reads: Bash rules, Edit/Write globs, other tools' rules.
@@ -290,11 +288,8 @@ func settingsRuleHit(cmd, cwd string, rules []permission.Rule) string {
 	judge := func(rs []permission.Rule) bool {
 		return permission.Permissions{Mode: permission.PermAllow, Deny: rs}.DecideAt(cwd, "Bash", cmd) == permission.Deny
 	}
-	if len(rules) == 0 {
+	if len(rules) == 0 || !judge(rules) {
 		return ""
-	}
-	if !judge(rules) {
-		return rmRootHit(cmd, rules)
 	}
 	for _, r := range rules {
 		if judge([]permission.Rule{r}) {
@@ -302,85 +297,6 @@ func settingsRuleHit(cmd, cwd string, rules []permission.Rule) string {
 		}
 	}
 	return "command nests too deep to check" // decideBash fails closed past depth 8
-}
-
-// rmRootHit is the first `rm -rf /` or `rm -rf ~` row a forced recursive rm in cmd matches, in any flag spelling.
-func rmRootHit(cmd string, rules []permission.Rule) string {
-	if !strings.Contains(cmd, "rm") {
-		return ""
-	}
-	for _, r := range rules {
-		forced, ops := rmArgs(shell.Tokens(r.Arg))
-		if len(ops) != 1 || !forced || rootClass(ops[0]) == "" {
-			continue
-		}
-		if rmRootIn(cmd, rootClass(ops[0]), 0) {
-			return r.String()
-		}
-	}
-	return ""
-}
-
-// rmRootIn reports a forced recursive rm of root class in cmd's segments, substitutions and `sh -c` bodies.
-func rmRootIn(cmd, class string, depth int) bool {
-	outer, subs := shell.ExtractSubstitutions(cmd)
-	for _, s := range subs {
-		if depth < 8 && rmRootIn(s, class, depth+1) {
-			return true
-		}
-	}
-	hit := false
-	core.SegmentTargets(outer, "", func(rest []string) []string {
-		forced, ops := rmArgs(permission.UnwrapXargs(unwrapAll(rest)))
-		hit = hit || forced && slices.ContainsFunc(ops, func(o string) bool { return rootClass(o) == class })
-		return nil
-	})
-	return hit
-}
-
-// rmArgs reads an rm call: forced is -r/-R and -f in any cluster or long form (GNU abbreviations too).
-func rmArgs(toks []string) (forced bool, ops []string) {
-	if len(toks) == 0 || filepath.Base(toks[0]) != "rm" {
-		return false, nil
-	}
-	var rec, force, end bool
-	for _, a := range toks[1:] {
-		switch {
-		case end || !strings.HasPrefix(a, "-"):
-			ops = append(ops, a)
-		case a == "--":
-			end = true
-		default:
-			r, f := rmFlag(a)
-			rec, force = rec || r, force || f
-		}
-	}
-	return rec && force, ops
-}
-
-// rmFlag is what one rm option sets: a short cluster by letter, a long one by unambiguous prefix.
-func rmFlag(a string) (rec, force bool) {
-	if long, ok := strings.CutPrefix(a, "--"); ok {
-		return long != "" && strings.HasPrefix("recursive", long), long != "" && strings.HasPrefix("force", long)
-	}
-	return strings.ContainsAny(a, "rR"), strings.Contains(a, "f")
-}
-
-// rootClass is "/" for `/` and `/*`, "~" for `~`, `~/`, $HOME, ${HOME} or the home path (unquoted words), else "".
-func rootClass(t string) string {
-	home, _ := os.UserHomeDir()
-	for _, h := range []string{"${HOME}", "$HOME", home} {
-		if h != "" && (t == h || t == h+"/") {
-			return "~"
-		}
-	}
-	switch t {
-	case "/", "/*":
-		return "/"
-	case "~", "~/":
-		return "~"
-	}
-	return ""
 }
 
 // sudoDenied reports a settings deny row aimed at sudo; read raw, since DecideAt unwraps sudo as a wrapper.
