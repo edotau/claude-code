@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -605,5 +606,8 @@ func commonGitDir(top string) (string, bool) {
 	}
 	cfg, _ := os.ReadFile(filepath.Join(common, "config"))
 	// core.worktree or core.bare move the toplevel away from the .git parent: leave those to git itself
-	return common, !strings.Contains(string(cfg), "worktree") && !strings.Contains(string(cfg), "bare = true")
+	return common, !coreLayoutKey.Match(cfg)
 }
+
+// coreLayoutKey matches a config line setting worktree or bare = true (the keys that move the toplevel).
+var coreLayoutKey = regexp.MustCompile(`(?mi)^\s*(worktree\s*=|bare\s*=\s*true\b)`)
