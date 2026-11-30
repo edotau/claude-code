@@ -178,6 +178,12 @@ func TestJevShadowFinalHelperSafety(t *testing.T) {
 	if got := (JevShadow{Pick: "standard", Confidence: 0.60, Helper: "fast", Keyword: "deep"}).final(); got != "deep" {
 		t.Fatalf("helper fast on deep keyword = %q, want deep", got)
 	}
+	if got := (JevShadow{Pick: "standard", Confidence: 0.80, Keyword: "deep"}).final(); got != "standard" {
+		t.Errorf("a tier pick at 0.80 is past the 0.75 bar and should stand, got %q", got)
+	}
+	if got := (JevShadow{Pick: "standard", Confidence: 0.70, Keyword: "deep"}).final(); got == "standard" {
+		t.Errorf("a tier pick at 0.70 is below the 0.75 bar and should not stand")
+	}
 }
 
 func TestJevAgentPicksConfidentKnownVendor(t *testing.T) {
