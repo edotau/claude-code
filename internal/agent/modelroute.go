@@ -71,7 +71,7 @@ type ModelQuery struct {
 	Identity, Fallback             string // overlay keys echoed into the route
 	Session, PinProfile, PinModel  string
 	FallbackProfile                string // the record's fallback route profile: implicitRow's last row before own-login
-	Held                           bool // live, detached, resumed, hosted, job or batch: the pool pin never picks
+	Held                           bool   // live, detached, resumed, hosted, job or batch: the pool pin never picks
 	PinAccount                     string
 	Task                           string                     // the brief: ResolveRun sizes its tier when auto picks the model
 	Tools                          bool                       // the run calls tools: auto skips a model whose probe refused them
@@ -325,7 +325,7 @@ func resolveOn(p *providers.Provider, source string, q ModelQuery, now time.Time
 	switch source {
 	case "pin":
 		selected = q.PinRoute
-	case "session", "default", "own-login":
+	case "session", "default", "fallback", "own-login":
 		selected = route.Route{}
 	}
 	r := ModelRoute{Agent: q.Agent, Provider: p.Provider, Profile: p.Name, Account: p.Account(), Source: source,
