@@ -271,7 +271,9 @@ func tpmScopeRig(t *testing.T, scoped bool) (*httptest.Server, *Router, *rawUp) 
 }
 
 func TestTPMHopsHonorTokenScope(t *testing.T) {
-	for _, path := range []string{"v1/messages", "openai/chat/completions", "gemini/v1beta/models/databricks-test-model:generateContent"} {
+	// the last path is agy's own call: a profile-scoped token on the streaming gemini route
+	for _, path := range []string{"v1/messages", "openai/chat/completions", "gemini/v1beta/models/databricks-test-model:generateContent",
+		"gemini/v1beta/models/databricks-test-model:streamGenerateContent?alt=sse"} {
 		for _, tc := range []struct {
 			name, failover string
 			fence          []string
