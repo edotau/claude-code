@@ -194,8 +194,8 @@ type tipMove struct {
 	moved bool
 }
 
-// collectMoves records up to pending results into drop, giving up at laneQueueWait.
-func collectMoves(done <-chan tipMove, pending int, drop []bool) {
+// collectMoves records up to pending results into drop, giving up at laneQueueWait; returns the undecided count.
+func collectMoves(done <-chan tipMove, pending int, drop []bool) int {
 	timer := time.NewTimer(laneQueueWait)
 	defer timer.Stop()
 	for ; pending > 0; pending-- {
@@ -203,16 +203,18 @@ func collectMoves(done <-chan tipMove, pending int, drop []bool) {
 		case r := <-done:
 			drop[r.i] = r.moved
 		case <-timer.C:
-			return
+			return pending
 		}
 	}
+	return 0
 }
 
-// liveQueued is this repo's queued lanes minus those whose branch tip moved after the entry was written.
-func liveQueued(main string) []worktree.QueuedLane {
+// liveQueued is this repo's queued lanes minus those whose branch tip moved after the entry was written;
+// it also returns how many lanes were still undecided when the tip reads timed out.
+func liveQueued(main string) ([]worktree.QueuedLane, int) {
 	queued := worktree.Queued(main)
 	if len(queued) == 0 {
-		return nil
+		return nil, 0
 	}
 	drop := make([]bool, len(queued))
 	done := make(chan tipMove, len(queued))
@@ -228,14 +230,14 @@ func liveQueued(main string) []worktree.QueuedLane {
 		pending++
 		go func() { done <- tipMove{i, laneTipTime(q.Lane) > q.QueuedAt} }()
 	}
-	collectMoves(done, pending, drop)
+	undecided := collectMoves(done, pending, drop)
 	live := queued[:0]
 	for i, q := range queued {
 		if !drop[i] {
 			live = append(live, q)
 		}
 	}
-	return live
+	return live, undecided
 }
 
 func laneQueueKey(q worktree.QueuedLane) string {
@@ -272,7 +274,7 @@ func laneQueueContext(cwd, session string) string {
 	if top == "" {
 		return ""
 	}
-	lanes := liveQueued(paths.Canon(main))
+	lanes, undecided := liveQueued(paths.Canon(main))
 	seenFile := filepath.Join(paths.StateDir(), "lane-queue-seen", worktree.SessionSlug(session))
 	var prev, seen []string
 	if session != "" {
@@ -294,6 +296,9 @@ func laneQueueContext(cwd, session string) string {
 	}
 	if fresh > laneQueueMax {
 		lines = append(lines, assets.HookLaneQueueMore(fresh-laneQueueMax))
+	}
+	if undecided > 0 {
+		lines = append(lines, fmt.Sprintf("lane-land-queue: %d lanes undecided after %v; rechecked next prompt", undecided, laneQueueWait))
 	}
 	return strings.Join(lines, "\n")
 }

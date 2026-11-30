@@ -388,11 +388,14 @@ func runBusyRefresh(session, dir string) {
 	in := &core.Input{SessionID: session, CWD: dir}
 	run := newRun(ctx, in)
 	line, key, err := scanDiverged(ctx, in, run)
+	file := divergedLineFile(session)
+	if ctx.Err() != nil {
+		line, key, err = "worktree-busy: divergence scan timed out after 10s; retried next prompt", "busy-timeout\t"+time.Now().Format(time.RFC3339Nano), nil
+	}
 	if err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	file := divergedLineFile(session)
 	if line == "" {
 		_ = os.Remove(file) // divergence cleared or already seen: drop any undelivered result
 		return
