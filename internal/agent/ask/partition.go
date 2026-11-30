@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,70 +13,74 @@ import (
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
+
+// defaultPartitionTask is the worker prompt when no task text is given.
+const defaultPartitionTask = "Scout assigned partition chunks bottom-up and return a verified SubtreeIndex handback."
 
 // partitionMode handles `agents ask --partition-plan`: deterministic zero-LLM subtree planning & manifest emission.
 func (r *askRun) partitionMode() (int, bool) {
 	if !r.f.partitionPlan {
 		return 0, false
 	}
-	root, err := partitionRoot(r.f.workdir)
-	if err != nil {
-		return r.fail(err, 1)
-	}
-	plan, err := pack.BuildPartitionPlan(r.ctx, root, splitCommaTrim(r.f.dirs), pack.PartitionOptions{})
-	if err != nil {
-		return r.fail(err, 1)
-	}
-	task := cmp.Or(strings.TrimSpace(strings.Join(r.pos, " ")),
-		"Scout assigned partition chunks bottom-up and return a verified SubtreeIndex handback.")
-	if r.f.emitDir != "" {
-		if err := emitPartitionBundle(r.f.emitDir, plan, r.conf.name, task); err != nil {
+	root := r.f.workdir
+	if root == "" {
+		var err error
+		if root, err = os.Getwd(); err != nil {
 			return r.fail(err, 1)
 		}
 	}
-	return r.writePartitionOutput(plan), true
-}
-
-func partitionRoot(workdir string) (string, error) {
-	if workdir != "" {
-		return workdir, nil
+	dirs := textutil.SplitCSV(r.f.dirs)
+	if len(dirs) == 0 {
+		dirs = []string{"."}
 	}
-	return os.Getwd()
-}
-
-func splitCommaTrim(raw string) []string {
-	var out []string
-	for d := range strings.SplitSeq(raw, ",") {
-		if d = strings.TrimSpace(d); d != "" {
-			out = append(out, d)
-		}
+	res, err := plans.Partition(root, dirs)
+	if err != nil {
+		return r.fail(err, 1)
 	}
-	return out
-}
-
-func (r *askRun) writePartitionOutput(plan pack.PartitionPlan) int {
 	w := r.out
 	if w == nil {
 		w = os.Stdout
 	}
-	if r.f.format == helptext.JSON {
-		if err := helptext.WriteJSON(w, plan); err != nil {
-			code, _ := r.fail(err, 1)
-			return code
+	o := PartitionChunkOpts{EmitDir: r.f.emitDir, Agent: r.conf.name, Task: strings.Join(r.pos, " "), JSON: r.f.format == helptext.JSON}
+	if err := PartitionChunks(w, root, res, o); err != nil {
+		return r.fail(err, 1)
+	}
+	return 0, true
+}
+
+// PartitionChunkOpts is the output of PartitionChunks: the bundle directory, its rows' agent and task, and the format.
+type PartitionChunkOpts struct {
+	EmitDir, Agent, Task string
+	JSON                 bool
+}
+
+// PartitionChunks chunks res under root (pack.ChunkPlan), writes the bundle to o.EmitDir if set and prints the plan.
+func PartitionChunks(w io.Writer, root string, res plans.PartitionResult, o PartitionChunkOpts) error {
+	plan, err := pack.ChunkPlan(root, res, 0)
+	if err != nil {
+		return err
+	}
+	if o.EmitDir != "" {
+		task := cmp.Or(strings.TrimSpace(o.Task), defaultPartitionTask)
+		if err := emitPartitionBundle(o.EmitDir, plan, o.Agent, task); err != nil {
+			return err
 		}
-		return 0
 	}
-	fmt.Fprintf(w, "partition plan %s: strategy=%s pruned_dirs=%d depth=%d workers=%d\n",
-		plan.ID, plan.Strategy, plan.PrunedDirs, plan.Depth, plan.Workers)
+	if o.JSON {
+		return helptext.WriteJSON(w, plan)
+	}
+	fmt.Fprintf(w, "partition plan %s: strategy=%s files=%d dirs=%d packages=%d workers=%d\n",
+		plan.ID, plan.Strategy, plan.Counts.Files, plan.Counts.Directories, plan.Counts.Packages, plan.Workers)
 	for _, p := range plan.Partitions {
-		fmt.Fprintf(w, "  %s roots=%s files=%d lines=%d chunks=%d\n",
-			p.ID, strings.Join(p.Roots, ","), len(p.Files), p.SourceLines, len(p.Chunks))
+		fmt.Fprintf(w, "  %s root=%s owns=%d files=%d lines=%d chunks=%d\n",
+			p.ID, p.Root, len(p.Owns), len(p.Files), p.SourceLines, len(p.Chunks))
 	}
-	if r.f.emitDir != "" {
-		fmt.Fprintf(w, "emitted: %s/{plan.json,ask.jsonl,waves.jsonl}\n", r.f.emitDir)
+	if o.EmitDir != "" {
+		fmt.Fprintf(w, "emitted: %s/{plan.json,chunks-p*.json,ask.jsonl,waves.jsonl}\n", o.EmitDir)
 	}
-	return 0
+	return nil
 }
 
 // emitPartitionBundle writes plan.json, per-partition chunk sidecars, ask.jsonl (--batch), and waves.jsonl (--waves).
@@ -115,9 +120,9 @@ func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task st
 }
 
 func partitionWorkerPrompt(task string, p pack.Partition, chunkPath string) string {
-	return fmt.Sprintf("%s\n\nPartition: %s (roots: %s; %d files, %d chunks).\nRead chunk manifest: %s\n"+
+	return fmt.Sprintf("%s\n\nPartition: %s (root: %s; %d files, %d chunks).\nRead chunk manifest: %s\n"+
 		"Traverse directories post-order (deepest leaves first) and cite every entry as [file:symbol].",
-		task, p.ID, strings.Join(p.Roots, ", "), len(p.Files), len(p.Chunks), chunkPath)
+		task, p.ID, p.Root, len(p.Files), len(p.Chunks), chunkPath)
 }
 
 func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, agentName, root, prompt string) error {
@@ -127,7 +132,7 @@ func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, agentName, root, prompt
 		Prompt  string   `json:"prompt"`
 		Workdir string   `json:"workdir"`
 		Own     []string `json:"own,omitempty"`
-	}{ID: p.ID, Agent: agentName, Prompt: prompt, Workdir: root, Own: p.Roots}
+	}{ID: p.ID, Agent: agentName, Prompt: prompt, Workdir: root, Own: p.Owns}
 	b, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -142,7 +147,7 @@ func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, agentName, root, prompt
 
 func encodeWaveRow(buf *bytes.Buffer, idx int, p pack.Partition, agentName, prompt string) error {
 	row := plans.WaveTask{
-		Wave: 1, ID: fmt.Sprintf("1.%d", idx), Agent: agentName, Task: prompt, Owns: p.Roots,
+		Wave: 1, ID: fmt.Sprintf("1.%d", idx), Agent: agentName, Task: prompt, Owns: p.Owns,
 	}
 	b, err := json.Marshal(row)
 	if err != nil {
