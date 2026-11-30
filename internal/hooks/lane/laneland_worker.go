@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/scanner"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,7 +216,7 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 		why := cmp.Or(e.Busy, strings.Join(e.Problems, "; "), "divergence unknown")
 		q.Reason, q.Detail, q.Next = "lane busy or unreadable", capText(why), land+" once it is free"
 	default:
-		hit := restrictionFiles(laneChanged(repo, j.lane))
+		hit := dropCommentOnly(repo, j.lane, restrictionFiles(laneChanged(repo, j.lane)))
 		if len(hit) == 0 {
 			return gateHold(j, repo, q)
 		}
@@ -331,6 +333,58 @@ func restrictionFiles(files []string) []string {
 		return !strings.HasPrefix(f, "internal/hooks/safety/") && f != "internal/platform/settings/hookspec.go" &&
 			(!strings.HasPrefix(base, "settings") || !strings.HasSuffix(base, ".json")) && !strings.HasPrefix(f, "(")
 	})
+}
+
+// dropCommentOnly drops Go files whose tokens match the merge base's once comments are ignored; directives count.
+func dropCommentOnly(repo *worktree.Repo, lane string, files []string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	target, ok, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
+	if !ok {
+		return files
+	}
+	mb, ok, _ := proc.Git(ctx, lane, "merge-base", target[0], "HEAD")
+	if !ok || len(mb) == 0 {
+		return files
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f string) bool {
+		if !strings.HasSuffix(f, ".go") {
+			return false
+		}
+		oldSrc, ok1, _ := proc.Git(ctx, lane, "show", mb[0]+":"+f)
+		newSrc, ok2, _ := proc.Git(ctx, lane, "show", "HEAD:"+f)
+		return ok1 && ok2 && sameGoTokens(strings.Join(oldSrc, "\n"), strings.Join(newSrc, "\n"))
+	})
+}
+
+// sameGoTokens reports whether a and b scan to the same tokens, ignoring ordinary comments and whitespace.
+func sameGoTokens(a, b string) bool {
+	ta, tb := goTokens(a), goTokens(b)
+	return ta != nil && tb != nil && slices.Equal(ta, tb)
+}
+
+// goTokens lists "tok lit" pairs; non-nil empty slice for empty source, nil when the source does not scan cleanly.
+func goTokens(src string) []string {
+	var sc scanner.Scanner
+	fset := token.NewFileSet()
+	failed := false
+	sc.Init(fset.AddFile("", fset.Base(), len(src)), []byte(src), func(token.Position, string) { failed = true }, scanner.ScanComments)
+	out := []string{}
+	for {
+		_, tok, lit := sc.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok == token.COMMENT && !strings.HasPrefix(lit, "//go:") && !strings.HasPrefix(lit, "//line ") &&
+			!strings.HasPrefix(lit, "// +build") {
+			continue
+		}
+		out = append(out, tok.String()+" "+lit)
+	}
+	if failed {
+		return nil
+	}
+	return out
 }
 
 // lateVerdict tells the session a run finished unclean after its lane already landed, so it is fixed on main.

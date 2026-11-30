@@ -86,6 +86,24 @@ func TestLaneLandRestrictionFiles(t *testing.T) {
 	}
 }
 
+func TestLaneLandSameGoTokens(t *testing.T) {
+	base := "package a\n\n// one\n// two\nvar X = deny(\"a\")\n"
+	cases := []struct {
+		name, b string
+		want    bool
+	}{
+		{"comment lines folded", "package a\n\n// one two\nvar X = deny(\"a\")\n", true},
+		{"matcher added", "package a\n\n// one\nvar X = deny(\"a\", \"b\")\n", false},
+		{"directive added", "//go:build linux\n" + base, false},
+		{"unscannable", "package a\nvar X = \"unterminated\n", false},
+	}
+	for _, c := range cases {
+		if got := sameGoTokens(base, c.b); got != c.want {
+			t.Errorf("%s: sameGoTokens = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 const firstQueued, laterQueued = 100, 200
 
 func mustQueue(t *testing.T, q worktree.QueuedLane) {
