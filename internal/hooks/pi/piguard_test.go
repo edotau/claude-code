@@ -165,6 +165,9 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 			t.Errorf("gate %v: want a usage error", in)
 		}
 	}
+}
+
+func TestPiHandbackKeys(t *testing.T) {
 	for _, in := range []map[string]any{{"status": "DONE"}, {"status": "DONE", "summary": "s", "unfixed": []any{}, "tests": "judged",
 		"method": "solo", "changes": []any{}, "subtree_index": map[string]any{}}} {
 		if v := piGuard(t, "handback", in); !v.Allow || v.Run != nil { // required fields are the guard.ts check
