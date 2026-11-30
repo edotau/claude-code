@@ -207,7 +207,7 @@ var (
 
 const decideReason = "Decide and act: the owner's standing rule is that decisions are made now, not asked (R28)"
 
-// ReviewDecide (Stop, main session) adds a reminder (never blocks) when the last turn asks the owner whether to fix something.
+// ReviewDecide (Stop, main session) notes, never blocks, when the last turn asks the owner whether to fix.
 func ReviewDecide(in *core.Input) core.Result {
 	if in.StopHookActive || in.AgentID != "" || proc.InDispatch(context.Background()) {
 		return core.Result{}
