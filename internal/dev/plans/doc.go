@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"regexp"
@@ -121,15 +122,18 @@ func findTask(p Plan, taskID string) (Task, bool) {
 	return Task{}, false
 }
 
-// laneRe is the in-lane mark a verified lane commit leaves: an HTML comment, so no reader takes it as text or a sha.
+// laneRe matches "— in lane <name> (<sha>)" (groups 3-4) or the older comment form (groups 1-2); see laneParts.
 var laneRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)<!--\s*lane\s+([^\s:]+):\s*([0-9a-f]{7,40})\s*-->`)
+	return regexp.MustCompile(`(?i)<!--\s*lane\s+([^\s:]+):\s*([0-9a-f]{7,40})\s*-->|\s*—\s*in lane\s+([^\s:]+)\s+\(([0-9a-f]{7,40})\)`)
 })
+
+// laneParts is the lane name and sha of a laneRe submatch.
+func laneParts(m []string) (lane, sha string) { return cmp.Or(m[1], m[3]), cmp.Or(m[2], m[4]) }
 
 // markLane replaces any lane mark across t's span with one naming lane and sha, on t's last line; no line is added.
 func markLane(lines []string, t Task, lane, sha string) []string {
 	lines = dropComments(lines, t, laneRe())
-	lines[t.End] = appendSuffix(lines[t.End], " <!-- lane "+lane+": "+sha[:min(7, len(sha))]+" -->")
+	lines[t.End] = appendSuffix(lines[t.End], " — in lane "+lane+" ("+sha[:min(7, len(sha))]+")")
 	return lines
 }
 

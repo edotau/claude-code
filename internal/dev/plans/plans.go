@@ -74,7 +74,9 @@ var (
 	datedName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-.*\.md$`) })
 	claimRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*(?:working|finished):.*?-->`) })
 	partialRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*partly landed:\s*(.*?)\s*-->`) })
-	reopenRe   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*reopened\s+([0-9a-f]{7,40})\s*-->`) })
+	reopenRe   = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)<!--\s*reopened\s+([0-9a-f]{7,40})\s*-->|\s*—\s*reopened\s+([0-9a-f]{7,40})`)
+	})
 	claimWord  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^(?:working|finished):`) })
 	partialKey = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^partly landed:\s*(.*)$`) })
 	ownsKey    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)owns:`) })
@@ -119,12 +121,12 @@ func parseBytes(path string, b []byte) Plan {
 			text = strings.ReplaceAll(text, "~~", "")
 		}
 		t.ID, t.Title, t.Owns, t.Sha, t.Claim, t.Partial = parseTaskText(text)
-		if strings.Contains(text, "<!--") {
+		if hasMark(text) {
 			if m := reopenRe().FindStringSubmatch(text); m != nil {
-				t.Reopened = m[1]
+				t.Reopened = cmp.Or(m[1], m[2])
 			}
 			if m := laneRe().FindStringSubmatch(text); m != nil {
-				t.Lane, t.LaneSha = m[1], m[2]
+				t.Lane, t.LaneSha = laneParts(m)
 			}
 		}
 		p.Tasks = append(p.Tasks, t)
@@ -216,11 +218,19 @@ func isFence(line string) bool {
 	return n > 0
 }
 
+// hasMark is a cheap pre-check for a lane or reopened mark in either form.
+func hasMark(text string) bool {
+	return strings.Contains(text, "<!--") || strings.Contains(text, "— in lane ") || strings.Contains(text, "— reopened ")
+}
+
 // parseTaskText splits a joined item into id, title and the owns/sha/claim/partial metadata.
 func parseTaskText(text string) (id, title string, owns []string, sha, claim string, partial []string) {
 	raw := text
 	if strings.Contains(text, "<!--") {
 		raw, claim, partial = stripTaskComments(text)
+	}
+	if hasMark(raw) { // the visible lane and reopened marks are neither title nor a landing sha
+		raw = reopenRe().ReplaceAllString(laneRe().ReplaceAllString(raw, ""), "")
 	}
 	cleaned := collapseSpaces(raw)
 	cleaned, sha = stripTrailingSha(cleaned)

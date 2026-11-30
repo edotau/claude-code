@@ -509,7 +509,7 @@ func reopenAt(planPath, taskID, at string, seen []string) error {
 		lines = stripTaskSha(lines, &t)
 		if at != "" {
 			lines = dropComments(lines, t, reopenRe())
-			lines[t.End] = appendSuffix(lines[t.End], " <!-- reopened "+at+" -->")
+			lines[t.End] = appendSuffix(lines[t.End], " — reopened "+at)
 		}
 		return lines
 	})

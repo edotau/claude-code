@@ -40,7 +40,7 @@ func TestMarkLaneReplacesAndTickDrops(t *testing.T) {
 			t.Fatalf("mark %s wrote nothing", sha)
 		}
 	}
-	wantBytes(t, plan, "lane mark", "- [ ] 1.1 One\n  owns: a.go <!-- lane lane-a: def5678 -->\n- [ ] 1.2 Two\n")
+	wantBytes(t, plan, "lane mark", "- [ ] 1.1 One\n  owns: a.go — in lane lane-a (def5678)\n- [ ] 1.2 Two\n")
 	if wrote, _ := MarkLane(plan, "1.1", "lane-a", "def5678abc"); wrote {
 		t.Fatal("the same mark wrote again")
 	}
@@ -83,7 +83,7 @@ func TestLaneCommitMarksThenMainTicks(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(strings.Join(got[0].Lines(sha), "\n"), "1.1 marked in lane lane-x ("+sha[:7]+")") {
 		t.Fatalf("lane tick %+v", got)
 	}
-	wantBytes(t, plan, "lane mark", "- [ ] 1.1 Lane task owns: a.go <!-- lane lane-x: "+sha[:7]+" -->\n- [ ] 1.2 Other owns: b.go\n")
+	wantBytes(t, plan, "lane mark", "- [ ] 1.1 Lane task owns: a.go — in lane lane-x ("+sha[:7]+")\n- [ ] 1.2 Other owns: b.go\n")
 	hosttest.In(t, repo, "merge", "-q", "--ff-only", "lane-x")
 	_, _, err = TickCommit(repo, sha, nil, nil)
 	noErr(t, err)
