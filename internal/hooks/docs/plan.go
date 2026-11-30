@@ -520,15 +520,24 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 			made = append(made, newDir)
 		}
 	}
-	for _, m := range moves {
-		out = rewriteMkdir(out, spelling(cmd, filepath.Dir(m[0])), filepath.Dir(m[1]))
-	}
+	out = rewriteMkdirs(out, cmd, moves)
 	for _, d := range made {
 		out = "mkdir -p " + textutil.QuoteSH(d) + " && " + out
 	}
 	updated["command"] = out
 	msg := strings.Join(msgs, "\n")
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
+}
+
+// rewriteMkdirs redirects each old folder's mkdir, unless a cd/ls/path still names it (that command would fail).
+func rewriteMkdirs(out, cmd string, moves [][2]string) string {
+	for _, m := range moves {
+		old := spelling(cmd, filepath.Dir(m[0]))
+		if next := rewriteMkdir(out, old, filepath.Dir(m[1])); old != "" && !strings.Contains(next, old) {
+			out = next
+		}
+	}
+	return out
 }
 
 // rewriteMkdir points a mkdir of the old stray folder at newDir so it is not recreated; ls/rm/cd of it stay as typed.
