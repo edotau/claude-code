@@ -157,44 +157,58 @@ func Watch(owner int, now time.Time, lim WatchLimits) (WatchReport, error) {
 		_, err := recordNames(paths.DispatchDir()) // no jobs to classify; ReadRecent's only error is this listing's
 		return WatchReport{}, err
 	}
-	recs, err := ownerRecords(owner, now)
-	return classifyJobs(ownedJobs(recs, owner), now, lim, scanRelays), err
+	jobs, err := ownerJobs(owner, now)
+	return classifyJobs(jobs, now, lim, scanRelays), err
 }
 
-// ownerRecords is ReadRecent(AllRecords) from owner's first record on, a bound cached per owner process start.
-func ownerRecords(owner int, now time.Time) ([]Record, error) {
+// ownerJobs is ownedJobs over a scan that rereads only owner's jobs, running records and names past the last mark.
+func ownerJobs(owner int, now time.Time) ([]Record, error) {
 	dir := paths.DispatchDir()
 	names, err := recordNames(dir)
 	token, terr := proc.StartTime(owner)
-	marker := filepath.Join(WatchDir(), "owner-"+strconv.Itoa(owner))
-	first, cached := "", false
-	if b, rerr := os.ReadFile(marker); terr == nil && rerr == nil {
-		var tok string
-		tok, first, cached = strings.Cut(string(b), "\n")
-		cached = cached && tok == token
-	}
-	if !cached {
-		first = ""
-	}
-	i, _ := slices.BinarySearch(names, first) // ids sort by time and a later record has a later id
-	recs := readNames(dir, names[i:], "")
+	marker := filepath.Join(WatchDir(), "owner-"+strconv.Itoa(owner)+".scan")
+	mark, keep := readOwnerScan(marker, token, terr)
+	names = slices.DeleteFunc(names, func(n string) bool { return n < mark && !keep[n] })
+	recs := readNames(dir, names, "")
 	for i, r := range recs {
 		recs[i] = reapLost(r)
 	}
-	if terr == nil && !cached && os.MkdirAll(WatchDir(), 0o700) == nil {
-		_ = os.WriteFile(marker, []byte(token+"\n"+firstOwned(recs, owner, now)), 0o600) // a lost write rescans next time
+	jobs := ownedJobs(recs, owner)
+	if terr == nil && os.MkdirAll(WatchDir(), 0o700) == nil {
+		_ = os.WriteFile(marker, ownerScan(token, jobs, recs, now), 0o600) // a lost write rescans everything next time
 	}
-	return recs, err
+	return jobs, err
 }
 
-// firstOwned is the oldest id owner launched in recs (newest first), else an id a minute before now.
-func firstOwned(recs []Record, owner int, now time.Time) string {
-	for _, r := range slices.Backward(recs) {
-		if r.Owner == owner {
-			return r.ID
+// readOwnerScan is the last scan's mark and its reread names; a missing file or a new owner process reads all.
+func readOwnerScan(marker, token string, terr error) (string, map[string]bool) {
+	b, err := os.ReadFile(marker)
+	if terr != nil || err != nil {
+		return "", nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) < 2 || lines[0] != token {
+		return "", nil
+	}
+	keep := make(map[string]bool, len(lines)-2)
+	for _, n := range lines[2:] {
+		keep[n] = true
+	}
+	return lines[1], keep
+}
+
+// ownerScan is token, a mark a minute back (a late-landing record), then the names of the jobs and running records.
+func ownerScan(token string, jobs, recs []Record, now time.Time) []byte {
+	lines := []string{token, recordID(now.Add(-time.Minute), "")}
+	for _, r := range jobs {
+		lines = append(lines, r.ID+".json")
+	}
+	for _, r := range recs {
+		if r.Status == "running" {
+			lines = append(lines, r.ID+".json") // a job's name twice is harmless: the reader keeps a set
 		}
 	}
-	return recordID(now.Add(-time.Minute), "") // a record stamped just before the listing may land after it
+	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
 // ownedJobs is the records owner launched plus every job the watchdog resumed from one of them.

@@ -27,12 +27,13 @@ import (
 )
 
 const (
-	watchEvery     = time.Minute        // at most one check per session per this
-	watchBeatMax   = 4                  // healthy jobs named in the heartbeat line
-	watchBeatLen   = 200                // the heartbeat line's length cap
-	watchLinesMax  = 5                  // context lines per check; the rest wait for the next one
-	watchKeep      = 7 * 24 * time.Hour // markers older than this are swept on a check
-	resumeLaunchIn = 3 * time.Second    // the launcher prints its job id well inside the hook budget
+	watchEvery      = time.Minute        // at most one check per session per this
+	watchBeatMax    = 4                  // healthy jobs named in the heartbeat line
+	watchBeatLen    = 200                // the heartbeat line's length cap
+	watchLinesMax   = 5                  // context lines per check; the rest wait for the next one
+	watchKeep       = 7 * 24 * time.Hour // markers older than this are swept on a check
+	watchPruneEvery = time.Hour          // the sweep's dir walk (thousands of markers) runs at most this often
+	resumeLaunchIn  = 3 * time.Second    // the launcher prints its job id well inside the hook budget
 )
 
 // Seams: the clock, the session owner, the classifier and the resume launch; tests replace them.
@@ -269,8 +270,23 @@ func stampTick(key string, now time.Time) error {
 	return pruneWatch(now)
 }
 
-// pruneWatch removes markers untouched for watchKeep.
+// pruneDue stamps and reports a due sweep: the stamp is missing, from the future or watchPruneEvery old.
+func pruneDue(now time.Time) (bool, error) {
+	stamp := filepath.Join(agent.WatchDir(), ".pruned")
+	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < watchPruneEvery && !fi.ModTime().After(now) {
+		return false, nil
+	}
+	if err := writeWatch(stamp, nil, os.O_TRUNC); err != nil {
+		return false, err
+	}
+	return true, os.Chtimes(stamp, now, now)
+}
+
+// pruneWatch removes markers untouched for watchKeep, walking the dir at most once per watchPruneEvery.
 func pruneWatch(now time.Time) error {
+	if due, err := pruneDue(now); !due || err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(agent.WatchDir())
 	if err != nil {
 		return err
