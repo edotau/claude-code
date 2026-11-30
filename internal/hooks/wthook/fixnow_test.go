@@ -45,7 +45,8 @@ func TestFixNowModesOnce(t *testing.T) {
 	if again := FixNow(&core.Input{SessionID: "sB", CWD: cwd}); again.Decision != core.Allow {
 		t.Fatalf("second stop = %+v, want nothing (once per session)", again)
 	}
-	if next := Busy(&core.Input{SessionID: "sB", CWD: cwd, Prompt: "ok"}); strings.Contains(next.Context, "audit x") {
+	if next := Busy(&core.Input{SessionID: "sB", CWD: cwd, Prompt: "ok"}); strings.Contains(next.Context, "audit x") &&
+		!strings.Contains(next.Context, "[claimed by") { // a dispatched failure may show as claimed, never as a new directive
 		t.Fatalf("prompt after the stop = %q, want no plain repeat of x", next.Context)
 	}
 	reportFail(t, worktree.FailLaneGate, "y")
