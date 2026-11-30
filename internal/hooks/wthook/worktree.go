@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -323,12 +324,11 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 		_ = os.Remove(taken)
 	}
 	line := ""
-	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
+	var rec struct{ Top, Key, Text string }
+	if json.Unmarshal(raw, &rec) == nil && rec.Top == run.checkout().top {
 		// Stale-while-revalidate: a result waits for the next prompt; the worker deletes it once divergence clears.
-		if key, text, ok := strings.Cut(rest, "\n"); ok {
-			if line = strings.TrimSpace(text); line != "" && !firstSighting(in.SessionID, key) {
-				line = "" // an overlapping worker republished a pair already delivered
-			}
+		if line = strings.TrimSpace(rec.Text); line != "" && !firstSighting(in.SessionID, rec.Key) {
+			line = "" // an overlapping worker republished a pair already delivered
 		}
 	}
 	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
@@ -391,7 +391,12 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	if err := paths.AtomicWriteNoSync(file, []byte(run.checkout().top+"\n"+key+"\n"+line), 0o600); err != nil {
+	payload, err := json.Marshal(struct{ Top, Key, Text string }{run.checkout().top, key, line})
+	if err != nil {
+		fmt.Println("worktree-busy: " + err.Error())
+		return
+	}
+	if err := paths.AtomicWriteNoSync(file, payload, 0o600); err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
