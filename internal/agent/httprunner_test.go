@@ -14,10 +14,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 func TestCanOneShotHTTP(t *testing.T) {
@@ -175,5 +179,45 @@ func TestOneShotRedirectRefusesOnlyGateway(t *testing.T) {
 		if err := oneShotRedirect(next, []*http.Request{first}); (err != nil) != c.refused {
 			t.Errorf("%s -> %s: err = %v, want refused=%v", c.from, c.to, err, c.refused)
 		}
+	}
+}
+
+func TestOneShotHTTPGatewayOnlyMark(t *testing.T) {
+	vaulttest.Use(t)
+	const model = "databricks-gpt-6-2-sol"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method+" "+r.URL.Path != "POST /serving-endpoints/chat/completions" {
+			t.Errorf("upstream request = %s %s, want POST serving chat", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprintf(w, `{"message":"Foundation model endpoint '%s' is a newly launched model available only via Unity Gateway"}`, model)
+	}))
+	defer srv.Close()
+	oldClient := oneShotClient
+	oneShotClient = srv.Client()
+	t.Cleanup(func() { oneShotClient = oldClient })
+	p := &providers.Provider{Name: "gateway-test", Provider: "databricks", Preset: providers.PresetDatabricks,
+		Protocol: providers.ProtocolOpenAI, BaseURL: srv.URL + "/serving-endpoints", Auth: providers.Auth{Type: providers.AuthNone}}
+	if marks := catalog.GatewayIDs(p); len(marks) != 0 {
+		t.Fatalf("fresh provider has gateway marks: %v", marks)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for _, name := range []string{"first 403 is fatal and recorded", "next request refused without upstream"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := OneShotHTTP(ctx, providers.Target{Provider: p, Model: model}, RunOptions{Prompt: "ping"}, wire.Discard)
+			var fatal *retry.Error
+			if !errors.As(err, &fatal) || fatal.Kind != retry.KindFatal || !strings.Contains(err.Error(), served.GatewayRefusal(model)) {
+				t.Fatalf("OneShotHTTP error = %v, want fatal gateway refusal", err)
+			}
+			if n := calls.Load(); n != 1 {
+				t.Fatalf("upstream calls = %d, want exactly one across both requests", n)
+			}
+			if marks := catalog.GatewayIDs(p); len(marks) != 1 || !marks[providers.MenuID(model)] {
+				t.Fatalf("gateway marks = %v, want only %s retained", marks, model)
+			}
+		})
 	}
 }
