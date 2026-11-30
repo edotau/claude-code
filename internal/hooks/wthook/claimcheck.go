@@ -32,6 +32,9 @@ import (
 // claimAlive probes a claims file's owner pid; a var seam so tests decide which owners are live.
 var claimAlive = proc.Alive
 
+// claimComm names a claim owner's process; a var seam so tests never read a real process for a fake pid.
+var claimComm = proc.Comm
+
 // claimShown caps how many claimed paths one ask names.
 const claimShown = 5
 
@@ -48,7 +51,7 @@ func stageText(cmd string) bool { return gitStageCmd.MatchString(cmd) || verbTex
 func liveClaims(in *core.Input) (map[string][]worktree.ClaimHit, error) {
 	return worktree.LiveClaims(worktree.ClaimSource{Alive: claimAlive, Self: worktree.SessionSlug(in.SessionID), Owner: claimOwner,
 		Leaf: siblingLeaf(in), Dispatch: hookDispatch(in), Label: func(pid int) string {
-			return worktree.SessionLabel(worktree.Proc{PID: pid, Comm: cmp.Or(proc.Comm(pid), "claude")})
+			return worktree.SessionLabel(worktree.Proc{PID: pid, Comm: cmp.Or(claimComm(pid), "claude")})
 		}})
 }
 
