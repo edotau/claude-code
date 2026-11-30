@@ -39,7 +39,7 @@ func TestFixNowModesOnce(t *testing.T) {
 	fixNowSpawn = func(string, []string) bool { spawned++; return true }
 	t.Cleanup(func() { fixNowSpawn = old })
 	idle := FixNow(&core.Input{SessionID: "sB", CWD: cwd})
-	if want := "fix-now: dispatched " + id + " to claude in lane fixnow-" + id[:7] + "; retry queued"; idle.Decision != core.Allow || idle.Context != want || spawned != 1 {
+	if want := "fix-now: dispatched " + id + " to claude in lane fixnow-" + id[:7] + "; retry queued after a DONE hand-back"; idle.Decision != core.Allow || idle.Context != want || spawned != 1 {
 		t.Fatalf("idle stop = %+v (spawned %d), want allow with %q", idle, spawned, want)
 	}
 	if again := FixNow(&core.Input{SessionID: "sB", CWD: cwd}); again.Decision != core.Allow {

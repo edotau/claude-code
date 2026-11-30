@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/core"
@@ -156,7 +157,37 @@ const fixNowAuditArg = "--internal-fixnow-audit"
 // fixNowReleaseArg is the worker's cleanup entry: drop the session's claim on a failure (args: id, session slug).
 const fixNowReleaseArg = "--internal-fixnow-release"
 
+// fixNowVerifyArg is the worker's gate: exit 0 only for an ok leaf in the dir (arg) with a DONE hand-back.
+const fixNowVerifyArg = "--internal-fixnow-verify"
+
+// leafDone reports whether the newest dispatch record that started in dir is ok and its typed hand-back says DONE.
+func leafDone(dir string) bool {
+	want := realPath(dir)
+	recs, _ := agent.ReadRecent(agent.AllRecords)
+	for _, r := range recs { // newest first
+		if realPath(r.Cwd) != want {
+			continue
+		}
+		env, ok := r.SavedEnvelope()
+		return r.Status == "ok" && ok && env.Handback != nil && env.Handback.Status == "DONE"
+	}
+	return false
+}
+
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
 func init() {
+	if len(os.Args) == 3 && os.Args[1] == fixNowVerifyArg {
+		if leafDone(os.Args[2]) {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
 	if len(os.Args) == 4 && os.Args[1] == fixNowReleaseArg {
 		_ = worktree.ReleaseFailure(worktree.FailuresDir(), os.Args[2], os.Args[3])
 		os.Exit(0)
@@ -197,6 +228,7 @@ func fixNowDispatch(r worktree.Failure, session, mainRepo string) (lane string, 
 		`dir=$("$0" worktree create "$lane") || { rel; exit 0; }; ` +
 		`fix=$("$0" failures claim "$id" --session "$s") || exit 0; ` +
 		`(cd "$dir" && sh -c "$fix") || { rel; exit 0; }; ` +
+		`"$0" ` + fixNowVerifyArg + ` "$dir" || { rel; exit 0; }; ` +
 		`if [ $# -gt 0 ]; then "$0" "$@" || exit 0; fi; [ "$d" = 1 ] && "$0" failures done "$id"`
 	argv, markDone := fixNowRetry(r)
 	done := "0"
