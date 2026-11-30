@@ -399,7 +399,9 @@ var worktreeLandCases = []worktreeLandCase{
 	{name: "no detectable gate refuses", commit: featureEdit, notOut: []string{"integrated", "landed"},
 		stderr: "no verification gate found", kept: true, readOnly: true},
 	{name: "unknown resolve-agent value", args: []string{"--resolve-agent", "gpt5"}, stderr: "unknown", kept: true, readOnly: true},
-	{name: "target mismatch", args: []string{"--target", "some-other-branch"}, out: []string{"target-mismatch"}, kept: true, readOnly: true},
+	{name: "target mismatch plans against the checked-out branch", commit: featureEdit, args: []string{"--dry-run", "--target", "some-other-branch"},
+		ok: true, out: []string{"target: main", "clean"}, notOut: []string{"target-mismatch"},
+		stderr: `requested target was "some-other-branch"; using "main"`, kept: true, readOnly: true},
 	{name: "dry-run resume needs an operation", args: []string{"--dry-run", "--resume"}, exit: 1,
 		notOut: []string{"clean"}, stderr: "no in-progress --resolve-agent operation", kept: true, readOnly: true},
 }
