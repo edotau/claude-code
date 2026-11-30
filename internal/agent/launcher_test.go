@@ -508,9 +508,9 @@ func TestApplyLaunchOverlayUnitIdentityAccount(t *testing.T) {
 	if _, err := ApplyLaunchOverlay(t.Context(), reg, &o, false); err == nil || !strings.Contains(err.Error(), "openai") || !strings.Contains(err.Error(), "dev") {
 		t.Fatalf("mismatched unit = %v, want refusal naming both", err)
 	}
-	o = LaunchOptions{Overlay: `{"provider":"databricks","profile":"dev","identity":"sp"}`}
+	o = LaunchOptions{Overlay: `{"provider":"databricks","profile":"dev","identity":"user"}`}
 	ctx, err := ApplyLaunchOverlay(t.Context(), reg, &o, true)
-	if err != nil || o.Provider != "dev" || providers.IdentityFrom(ctx) != "sp" {
+	if err != nil || o.Provider != "dev" || providers.IdentityFrom(ctx) != providers.IdentityUser {
 		t.Fatalf("identity overlay = %+v id=%q err=%v", o, providers.IdentityFrom(ctx), err)
 	}
 	o = LaunchOptions{Overlay: `{"provider":"github","profile":"auto","account":"octocat"}`}

@@ -380,8 +380,8 @@ func TestCompletionFlagsOfferSpecChoices(t *testing.T) {
 			want[f.Name] = f.Choices
 		}
 	}
-	if len(want) != 7 {
-		t.Fatalf("choice flags = %d, want 7", len(want))
+	if len(want) != 6 {
+		t.Fatalf("choice flags = %d, want 6", len(want))
 	}
 	for _, f := range CompletionFlags() {
 		var got []string

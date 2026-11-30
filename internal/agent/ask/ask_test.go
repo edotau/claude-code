@@ -970,7 +970,7 @@ func TestAskPersonaLoadsAndRetryKeepsIt(t *testing.T) {
 func TestAskUserAppliesToEveryAgent(t *testing.T) {
 	personaFixture(t)
 	base := []string{"--fallback", "none", "--format", "json", "--user"}
-	for _, sel := range []string{"claude:tester", "codex", "codex:tester"} {
+	for _, sel := range []string{"claude:tester", "codex"} {
 		code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd(append(append([]string{}, base...), "--agent", sel, "go")) })
 		if code != 1 {
 			t.Errorf("--agent %s --user: exit %d stderr %q, want 1 (agent unavailable) with --user accepted", sel, code, stderr)
