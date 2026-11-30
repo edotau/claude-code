@@ -9,9 +9,9 @@ order and fallback values: `rules/harness/providers.md` → Routing precedence.
 
 - **Order:** typed `model` (including `auto`) > agent record (`model` or `<AGENT>_MODEL`) > task tier. A brief's
   `Tier: fast|standard|deep|frontier` wins, else `TierClassifier` (`routing.classifier`, default `["jev","fast"]`,
-  keywords last; `rules/harness/providers.md` → Tier classifier order); high effort never takes fast. Untyped pool-group
-  (`all`/`auto`, `first-party`, `native`, `hybrids`) or non-claude single-agent dispatches rotate ready `(profile, model)`
-  tier slots via hybrid `pi`/native runners (`route-auto.json` live load + LRU). An unserved tier steps down then up;
+  keywords last; `rules/harness/providers.md` → Tier classifier order); high effort never takes fast. Untyped
+  pool-group (`all`/`auto`, `first-party`, `native`, `hybrids`) or non-claude single-agent dispatches rotate ready
+  `(profile, model)` tier slots via hybrid `pi`/native runners (`route-auto.json` live load + LRU). An unserved tier steps down then up;
   an unserved frontier runs opus (`rules/harness/providers.md` → Tier: frontier). Ranks are estimates in
   `internal/assets/catalog/ranks.json`; `auto` ranks the served models for the brief's tier with them and, typed or
   in the record, replaces a concrete ladder cell. `fallback:none` refuses only a concrete typed model.
