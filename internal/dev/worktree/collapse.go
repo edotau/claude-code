@@ -274,45 +274,26 @@ func dirtyHolders(ctx context.Context, dir string) string {
 	return "; " + withHolders(shown, held)
 }
 
-// collapseReady refuses an operation in progress, else commits the collector's edits so a rollback keeps them.
+// collapseReady commits the collector's edits (finishing a pending merge or pick with them) so a rollback keeps them.
 func collapseReady(ctx context.Context, dir string) error {
-	markers := []string{"CHERRY_PICK_HEAD", "MERGE_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"}
-	args := []string{"-C", dir, "rev-parse", "--path-format=absolute"}
-	for _, p := range markers {
-		args = append(args, "--git-path", p)
-	}
-	out, err := gitCmd(ctx, args...).Output() // one git process answers all five paths, one per line
-	paths := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if err != nil || len(paths) != len(markers) {
-		return fmt.Errorf("git rev-parse --git-path: %w", cmp.Or(err, errors.New("unexpected output")))
-	}
-	for i, gp := range paths {
-		if _, err := os.Stat(gp); err == nil {
-			return fmt.Errorf("has an operation in progress (%s)", markers[i])
-		}
-	}
 	return commitDirtIn(ctx, dir, filepath.Base(dir))
 }
 
-// collapseLanes resolves every lane and refuses, by name and before any pick, one that is missing or has no branch.
+// collapseLanes resolves every lane; one that is missing or has no branch is reported on stderr and skipped.
 func collapseLanes(ctx context.Context, repo *Repo, req CollapseRequest) ([]collapseLane, error) {
 	var lanes []collapseLane
-	var bad []string
 	for _, name := range req.Lanes {
 		dest, err := resolveWorktree(ctx, repo, name)
 		if err != nil || name == req.Collector {
-			bad = append(bad, name+" (not a usable source lane)")
+			fmt.Fprintf(os.Stderr, "worktree collapse: skipping %s (not a usable source lane)\n", name)
 			continue
 		}
 		branch, err := currentWorktreeBranch(dest)
 		if err != nil || branch == "" {
-			bad = append(bad, name+" (no branch)")
+			fmt.Fprintf(os.Stderr, "worktree collapse: skipping %s (no branch)\n", name)
 			continue
 		}
 		lanes = append(lanes, collapseLane{name: name, dir: dest, branch: branch})
-	}
-	if len(bad) > 0 {
-		return nil, fmt.Errorf("%w: refused before picking anything: %s", ErrCollapseStopped, strings.Join(bad, ", "))
 	}
 	return lanes, nil
 }
