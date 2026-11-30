@@ -424,3 +424,27 @@ func TestPartitionWavesBatchesContinuesAndAttributesByID(t *testing.T) {
 		t.Errorf("leaves %v exit %d, want %v exit 1", got, code, want)
 	}
 }
+
+// An interrupt before a wave leaves it and the later ones unlaunched; paths keep their inner spaces.
+func TestPartitionWavesStopsOnCancelAndKeepsPathSpaces(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	launches := 0
+	old := partitionLaunch
+	t.Cleanup(func() { partitionLaunch = old })
+	partitionLaunch = func(context.Context, string, []waves.Spec, waves.LaunchOptions) ([]waves.Envelope, error) {
+		launches++
+		cancel()
+		return nil, nil
+	}
+	specs := []waves.Spec{{ID: "1.1"}, {ID: "1.2"}, {ID: "1.3"}}
+	if _, err := partitionWaves(ctx, specs, waves.LaunchOptions{}, 1); !errors.Is(err, context.Canceled) || launches != 1 {
+		t.Fatalf("launches %d err %v; want 1 launch and context.Canceled", launches, err)
+	}
+	_, out, _ := hosttest.CaptureOutput(t, func() int {
+		printLeafLines([]partitionLeaf{{ID: "1.1", Root: "a  b", Status: "ok", Report: "r  s"}})
+		return 0
+	})
+	if !strings.Contains(out, "1.1 a  b: ok report r  s") {
+		t.Fatalf("output %q", out)
+	}
+}

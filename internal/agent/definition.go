@@ -324,17 +324,21 @@ func adoptHandback(res *wire.Result) {
 
 // reportProse is the prose ahead of a closing json fence minus UNFIXED: lines (other footer keys stay), else "".
 func reportProse(answer string) string {
-	s := strings.TrimSpace(answer)
-	end := strings.LastIndex(s, "```")
-	if end <= 0 || strings.TrimSpace(s[end+3:]) != "" {
+	lines := strings.Split(strings.TrimSpace(answer), "\n")
+	isFence := func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "```") }
+	end := len(lines) - 1
+	if end < 1 || strings.TrimSpace(lines[end]) != "```" { // the closing fence is the last line
 		return ""
 	}
-	start := strings.LastIndex(s[:end], "```")
+	start := end - 1
+	for start >= 0 && !isFence(lines[start]) {
+		start--
+	}
 	if start < 0 {
 		return ""
 	}
 	var keep []string
-	for l := range strings.SplitSeq(s[:start], "\n") {
+	for _, l := range lines[:start] {
 		if !strings.HasPrefix(strings.TrimSpace(l), "UNFIXED:") {
 			keep = append(keep, l)
 		}

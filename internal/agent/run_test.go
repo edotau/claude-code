@@ -998,7 +998,9 @@ const (
 )
 
 func newScript(onRun func(), results ...wire.Result) *scriptRunner {
-	return &scriptRunner{stubEngine: stubEngine{caps: Caps{OutputSchema: Native}}, results: results, onRun: onRun}
+	s := &scriptRunner{results: results, onRun: onRun}
+	s.caps = Caps{OutputSchema: Native}
+	return s
 }
 
 func repairRequest() RunOptions {
@@ -1067,5 +1069,13 @@ func TestAdoptHandbackKeepsReportProse(t *testing.T) {
 				t.Fatalf("Answer = %q", res.Answer)
 			}
 		})
+	}
+}
+
+// A handback field holding backticks must not move the opening fence; UNFIXED: lines are dropped.
+func TestReportProseKeepsBackticksInsideBlock(t *testing.T) {
+	in := "done\nUNFIXED: none\n```json\n{\"summary\":\"use ``` here\"}\n```"
+	if got := reportProse(in); got != "done" {
+		t.Fatalf("reportProse = %q, want %q", got, "done")
 	}
 }

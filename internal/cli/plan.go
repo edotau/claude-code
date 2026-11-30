@@ -329,6 +329,9 @@ func partitionWaves(ctx context.Context, specs []waves.Spec, lOpts waves.LaunchO
 	n := (len(specs) + size - 1) / size
 	for i := 0; i < len(specs); i += size {
 		batch := specs[i:min(i+size, len(specs))]
+		if err := ctx.Err(); err != nil { // an interrupt leaves the later waves unrun
+			return envs, errors.Join(runErr, err)
+		}
 		fmt.Fprintf(os.Stderr, "wave %d/%d: %d chunks\n", i/size+1, n, len(batch))
 		o := lOpts
 		o.Wave = batch
@@ -341,7 +344,11 @@ func partitionWaves(ctx context.Context, specs []waves.Spec, lOpts waves.LaunchO
 // printLeafLines prints one line per leaf, with the reason when it is not ok; an empty dispatch id leaves no gap.
 func printLeafLines(leaves []partitionLeaf) {
 	for _, l := range leaves {
-		line := strings.Join(strings.Fields(fmt.Sprintf("%s %s: %s %s report %s", l.ID, l.Root, l.Status, l.Dispatch, l.Report)), " ")
+		line := fmt.Sprintf("%s %s: %s", l.ID, l.Root, l.Status)
+		if l.Dispatch != "" {
+			line += " " + l.Dispatch
+		}
+		line += " report " + l.Report
 		if l.Status != "ok" && l.Blocked != "" {
 			line += " blocked: " + l.Blocked
 		}
