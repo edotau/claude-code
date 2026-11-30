@@ -262,8 +262,7 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 	return b.res
 }
 
-// reviewWhileHeld reviews the batch; while the land lock stays held it picks newly staged lanes (leases held)
-// and reviews again; once the lock is free, fn lands the batch.
+// reviewWhileHeld reviews the batch, picks newly staged lanes while the land lock is held, then runs fn once free.
 func (b *batchRun) reviewWhileHeld(ctx context.Context, repo *Repo, req LandRequest, fn func()) {
 	b.review(ctx, repo, req)
 	for {
@@ -293,16 +292,10 @@ func (b *batchRun) land(ctx context.Context, repo *Repo, req LandRequest) {
 	breq.Name, breq.NoClean, breq.ReviewChecked, breq.AfterLand = b.collector, false, false, func(h string) { head = h }
 	fmt.Fprintf(req.Out, "drain: %d lanes in batch %s, one gate\n", len(b.picked), b.collector)
 	out, err := batchLand(ctx, repo, breq)
-	// head is set once the apply succeeded; a later cleanup error then leaves the work landed in the live tree
+	// head is set once the apply succeeded, so a later cleanup error leaves the work landed
 	if head != "" || (err == nil && !out.Blocked) {
-		for _, l := range b.lanes {
-			r := closeBatchLane(ctx, repo, req, l, b, head)
-			if r.Landed && err != nil && r.Warning == "" {
-				r.Warning = fmt.Sprintf("batch %s cleanup: %v", b.collector, err)
-			}
-			b.res = append(b.res, r)
-		}
-		b.deleteBranch(repo, req.Err)
+		b.closeLanes(ctx, repo, req, head, err)
+		b.resolveConflicted(ctx, repo, req)
 		return
 	}
 	b.discard(repo, req.Err)
@@ -318,7 +311,30 @@ func (b *batchRun) land(ctx context.Context, repo *Repo, req LandRequest) {
 	}
 }
 
-// add picks the usable lanes into the collector, creating it on the first pick; unpicked lanes get a left-queued result.
+// closeLanes closes each picked lane after the batch landed at head; err is a cleanup error after the apply.
+func (b *batchRun) closeLanes(ctx context.Context, repo *Repo, req LandRequest, head string, err error) {
+	for _, l := range b.lanes {
+		r := closeBatchLane(ctx, repo, req, l, b, head)
+		if r.Landed && err != nil && r.Warning == "" {
+			r.Warning = fmt.Sprintf("batch %s cleanup: %v", b.collector, err)
+		}
+		b.res = append(b.res, r)
+	}
+	b.deleteBranch(repo, req.Err)
+}
+
+// resolveConflicted lands each conflicted lane alone through the resolve agent; Land, not landLeased (leases held).
+func (b *batchRun) resolveConflicted(ctx context.Context, repo *Repo, req LandRequest) {
+	rreq := req
+	rreq.ResolveAgent = cmp.Or(req.ResolveAgent, DefaultResolveAgent)
+	for _, n := range b.conflicted {
+		fmt.Fprintf(req.Out, "drain %s: conflicted with batch %s; landing it alone (--resolve-agent %s)\n",
+			n, b.collector, rreq.ResolveAgent)
+		b.res = append(b.res, landOne(ctx, repo, rreq, n, Land))
+	}
+}
+
+// add picks the usable lanes into the collector (created on the first pick); the rest get a left-queued result.
 func (b *batchRun) add(ctx context.Context, repo *Repo, req LandRequest, names []string) {
 	creq := CollapseRequest{Out: req.Out, Keep: true}
 	var lanes []collapseLane
@@ -334,21 +350,14 @@ func (b *batchRun) add(ctx context.Context, repo *Repo, req LandRequest, names [
 	if len(lanes) == 0 {
 		return
 	}
-	var o pickOutcome
-	err := error(nil)
-	if b.collector == "" {
-		err = b.create(repo)
-	}
-	if err == nil {
-		creq.Collector = b.collector
-		o, err = pickBatch(ctx, repo, b.dir, creq, lanes)
-		if err == nil {
-			b.pickHead = headOf(b.dir)
-		}
-	}
+	o, err := b.pick(ctx, repo, creq, lanes)
 	for _, l := range lanes {
 		if slices.Contains(o.Picked, l.name) {
 			b.lanes, b.picked = append(b.lanes, l), append(b.picked, l.name)
+			continue
+		}
+		if slices.Contains(o.Conflicted, l.name) {
+			b.conflicted = append(b.conflicted, l.name)
 			continue
 		}
 		b.res = append(b.res, DrainResult{Lane: l.name, Left: cmp.Or(droppedWhy(o.Dropped, l.name), errText(err, "not picked"))})
@@ -357,6 +366,20 @@ func (b *batchRun) add(ctx context.Context, repo *Repo, req LandRequest, names [
 		b.discard(repo, req.Err)
 		b.collector, b.dir, b.branch = "", "", ""
 	}
+}
+
+// pick copies lanes into the collector, creating it when this run has none yet.
+func (b *batchRun) pick(ctx context.Context, repo *Repo, creq CollapseRequest, lanes []collapseLane) (o pickOutcome, err error) {
+	if b.collector == "" {
+		if err = b.create(repo); err != nil {
+			return o, err
+		}
+	}
+	creq.Collector = b.collector
+	if o, err = pickBatch(ctx, repo, b.dir, creq, lanes); err == nil {
+		b.pickHead = headOf(b.dir)
+	}
+	return o, err
 }
 
 // pinLane resolves lane n for the batch with its head pinned; left is why it stays queued.
