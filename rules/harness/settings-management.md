@@ -79,7 +79,8 @@ Source: <https://code.claude.com/docs/en/fullscreen> → Keep native text select
 
 - No set gives wheel scrolling and the terminal's highlight on a plain drag: the wheel needs mouse capture, and
   capture hands a plain drag to Claude Code.
-- Option-drag needs `macOptionClickForcesSelection: true`. `mouseWheelScrollSensitivity` has no effect in fullscreen;
+- Option-drag needs `macOptionClickForcesSelection: true`. `mouseWheelScrollSensitivity` scales the wheel before
+  Claude Code sees it, so `0` stops fullscreen wheel scrolling (owner, 2026-11-30; template `2`);
   `CLAUDE_CODE_SCROLL_SPEED` sets the wheel distance and only applies while the mouse is captured.
 - A new session reads the set at launch; a running one keeps its own.
 
