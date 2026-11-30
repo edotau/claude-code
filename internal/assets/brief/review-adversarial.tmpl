@@ -3,5 +3,5 @@ priority order — CRITICAL data loss, security hole, crash or corruption on a n
 normal path, broken error handling, API misuse; MEDIUM wrong only on an edge case, a missing guard test for risky
 logic, a quality-cap breach; LOW style, naming, comments.
 Skepticism ON: name the hidden assumption each change depends on. No praise, no summary — findings only, one
-per line: <severity> <file:line> <issue> <fix>. If the diff is clean, say exactly: {{.Clean}}.
+per line: {{template "lens/finding-line"}}. If the diff is clean, say exactly: {{.Clean}}.
 {{template "lens/settled"}}
