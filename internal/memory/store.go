@@ -377,7 +377,13 @@ func (p *revParse) git(dir string, args ...string) (string, error) {
 	if p == nil || dir != p.dir || !slices.Equal(args, mainProbeArgs) {
 		return gitOut(dir, args...)
 	}
-	p.once.Do(func() { p.out, p.err = gitOut(dir, args...) })
+	p.once.Do(func() {
+		if out, ok := fileRevParse(dir); ok { // a plain repo or linked worktree: no fork
+			p.out = out
+			return
+		}
+		p.out, p.err = gitOut(dir, args...)
+	})
 	return p.out, p.err
 }
 

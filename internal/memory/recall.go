@@ -712,26 +712,37 @@ func resetSeen(sessionID, surface string) {
 		return
 	}
 	flat := appendFields(nil, surface)
-	var norm []byte
+	keys, err := parallel.Map(context.Background(), loadSegments(corpusOf(), true, nil), corpusReadWorkers,
+		func(_ context.Context, seg segView) (string, error) { return seenKeys(seg, flat), nil })
+	parallel.Rethrow(err)
 	var b strings.Builder
-	for _, seg := range loadSegments(corpusOf(), true, nil) {
-		if seg == nil { // missing or unreadable: the surface could not carry its blocks either
-			continue
-		}
-		for i := range seg.docs() {
-			block, _ := seg.doc(i)
-			head, _, _ := strings.Cut(block, "\n") // a block is in flat only if its first line is: skip the full normalise
-			if norm = appendFields(norm[:0], head); !bytes.Contains(flat, norm) {
-				continue
-			}
-			if norm = appendFields(norm[:0], block); bytes.Contains(flat, norm) {
-				b.WriteString(blockKey(block))
-				b.WriteString("\n")
-			}
-		}
+	for _, k := range keys {
+		b.WriteString(k)
 	}
 	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	_ = paths.AtomicWriteNoSync(p, []byte(b.String()), 0o600)
+}
+
+// seenKeys is the key line of each of seg's blocks that flat (the normalized surface) carries in full; nil seg is none.
+func seenKeys(seg segView, flat []byte) string {
+	if seg == nil { // missing or unreadable: the surface could not carry its blocks either
+		return ""
+	}
+	var norm []byte
+	var b strings.Builder
+	for i := range seg.docs() {
+		block, _ := seg.docView(i)
+		head, _, _ := strings.Cut(block, "\n") // a block is in flat only if its first line is: skip the full normalise
+		if norm = appendFields(norm[:0], head); !bytes.Contains(flat, norm) {
+			continue
+		}
+		if norm = appendFields(norm[:0], block); bytes.Contains(flat, norm) {
+			sum, _ := seg.docRef(i)
+			b.WriteString(strconv.FormatUint(sum, 16))
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }
 
 // seenBlocks returns sessionID's seen set: blocks already in the conversation's context.

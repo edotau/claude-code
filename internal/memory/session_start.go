@@ -557,3 +557,48 @@ func capChars(s string, max int) string {
 	}
 	return cut + truncatedNotice
 }
+
+// fileRevParse answers mainProbeArgs from .git files, no fork; ok is false but for a plain repo or linked worktree.
+func fileRevParse(dir string) (string, bool) {
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"} {
+		if os.Getenv(k) != "" {
+			return "", false
+		}
+	}
+	top, _ := paths.CheckoutOf(dir)
+	common, ok := commonGitDir(top)
+	if !ok {
+		return "", false
+	}
+	top, err1 := filepath.EvalSymlinks(top)
+	common, err2 := filepath.EvalSymlinks(common)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	return top + "\n" + common + "\n", true
+}
+
+// commonGitDir is the repo's common git dir for the checkout at top: its .git dir, or a worktree's commondir.
+func commonGitDir(top string) (string, bool) {
+	if top == "" {
+		return "", false
+	}
+	common := filepath.Join(top, ".git")
+	fi, err := os.Lstat(common)
+	if err != nil {
+		return "", false
+	}
+	if !fi.IsDir() {
+		data, err := os.ReadFile(common)
+		ptr, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+		if ptr = strings.TrimSpace(ptr); err != nil || !found || !filepath.IsAbs(ptr) {
+			return "", false
+		}
+		common = filepath.Clean(ptr)
+		if rel, err := os.ReadFile(filepath.Join(common, "commondir")); err == nil {
+			common = filepath.Join(common, strings.TrimSpace(string(rel)))
+		}
+	}
+	_, err = os.Stat(filepath.Join(common, "HEAD"))
+	return common, err == nil
+}
