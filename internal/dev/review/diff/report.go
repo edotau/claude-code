@@ -74,7 +74,7 @@ func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 		})
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
-		return sevRank(findings[i].Severity) > sevRank(findings[j].Severity)
+		return sortWeight(findings[i].Severity) > sortWeight(findings[j].Severity)
 	})
 	return findings
 }
@@ -144,6 +144,14 @@ func sevRank(sev string) severity.Level {
 		return level
 	}
 	return severity.Unknown
+}
+
+// sortWeight orders findings by level, with info above other unranked tags as before.
+func sortWeight(sev string) int {
+	if sev == "info" {
+		return 1
+	}
+	return 2 * int(sevRank(sev))
 }
 
 // loadPRAnalysis returns the override when given, else runs the PR analysis.

@@ -271,7 +271,7 @@ var (
 	// fixLineRe: a one-word Fix: line inside the brief's leading header block, not a task line that starts with Fix.
 	fixLineRe = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)\A(?:[ \t]*#*[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier|Task):[^\n]*\n)*` +
-			`[ \t]*Fix:[ \t]*([A-Za-z+]+)[ \t]*(?:\n|\z)`)
+			`[ \t]*Fix:[ \t]*((?:CRITICAL|HIGH|MEDIUM|LOW)\+?|all)[ \t]*(?:\n|\z)`)
 	})
 	tierLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep)\b`) })
 	// deepTaskRe: costly-mistake or large-judgment work; deep when in the task's head or 3+ distinct words.

@@ -67,13 +67,12 @@ func ParseBar(s string) (Bar, error) {
 		return DefaultBar, nil
 	case "all", "low+":
 		return Bar(Low), nil
-	case "critical":
+	case "critical", "critical+":
 		return Bar(Critical), nil
 	}
-	if base, ok := strings.CutSuffix(t, "+"); ok {
-		if l, known := Parse(base); known && l != Critical {
-			return Bar(l), nil
-		}
+	base, _ := strings.CutSuffix(t, "+") // HIGH and HIGH+ both mean HIGH and worse
+	if l, known := Parse(base); known {
+		return Bar(l), nil
 	}
 	return DefaultBar, fmt.Errorf("unknown fix bar %q (want CRITICAL, HIGH+, MEDIUM+ or all)", s)
 }
@@ -104,8 +103,9 @@ func (b Bar) MarshalText() ([]byte, error) { return []byte(b.String()), nil }
 // UnmarshalJSON reads a ParseBar spelling.
 func (b *Bar) UnmarshalJSON(data []byte) error {
 	var t string
-	if err := json.Unmarshal(data, &t); err != nil {
-		return err
+	if json.Unmarshal(data, &t) != nil { // a non-string reads as the default bar, like a bad spelling
+		*b = 0
+		return nil
 	}
 	v, err := ParseBar(t)
 	if err != nil { // a bad spelling reads as the default bar so one entry never blocks loading the ledger
