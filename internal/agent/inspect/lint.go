@@ -127,7 +127,7 @@ func lintStep(ctx context.Context, o PackageLintOptions) (st step, in gateInput,
 
 // changedLines maps each Go file changed since base to its added line ranges; untracked files count whole.
 func changedLines(ctx context.Context, dir, base string) (map[string][][2]int, error) {
-	out, err := proc.RunGitRaw(ctx, dir, "diff", "--relative", "-U0", "--no-color", base, "--", "*.go")
+	out, err := proc.RunGitRaw(ctx, dir, "-c", "core.quotepath=off", "diff", "--relative", "-U0", "--no-color", base, "--", "*.go")
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +137,11 @@ func changedLines(ctx context.Context, dir, base string) (map[string][][2]int, e
 		line = strings.TrimRight(line, "\r\n")
 		if rest, ok := strings.CutPrefix(line, "+++ "); ok {
 			file = ""
+			if strings.HasPrefix(rest, `"`) {
+				if u, err := strconv.Unquote(rest); err == nil {
+					rest = u
+				}
+			}
 			if name, ok := strings.CutPrefix(rest, "b/"); ok {
 				file = name
 				changed[file] = nil
@@ -164,6 +169,9 @@ var hunkHeader = regexp.MustCompile(`^@@ -\S+ \+(\d+)(?:,(\d+))? @@`)
 
 // onChangedLine keeps a finding on an added line; a goimports row names the file, so any change to it counts.
 func onChangedLine(changed map[string][][2]int, f Finding) bool {
+	if f.Path == "" { // a tool error names no file; changed lines cannot judge it
+		return true
+	}
 	ranges, ok := changed[f.Path]
 	if !ok {
 		return false
