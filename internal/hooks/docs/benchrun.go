@@ -1175,7 +1175,7 @@ func (t *benchTally) add(base string) {
 			t.retries++
 		}
 		if t.regression == "" {
-			t.regression = benchRegression(base + ".json")
+			t.regression = benchRegression(base+".json", m)
 		}
 	case paths.FileExists(base + ".job.json"):
 		t.queued++
@@ -1184,10 +1184,10 @@ func (t *benchTally) add(base string) {
 	}
 }
 
-// benchRegression is the result's first judged increase, the same line its notice carried.
-func benchRegression(result string) string {
+// benchRegression is the result's first judged increase; a run made under load is non-current and yields none.
+func benchRegression(result string, m benchMarker) string {
 	raw, err := os.ReadFile(result)
-	if err != nil {
+	if err != nil || m.UnderLoad || m.Retry == "wanted" {
 		return ""
 	}
 	lines, _ := benchComparisons(raw)
