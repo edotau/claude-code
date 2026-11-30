@@ -101,8 +101,7 @@ func parseEvents(br *bufio.Reader, sink wire.Sink, onMeaningful func(), onEvent 
 
 // parseHandback decodes a call's args; ok is false for a call that fails the handback schema after repair.
 func parseHandback(args json.RawMessage) (wire.Handback, bool) {
-	fixed, _ := wire.RepairHandback(string(args)) // the guard accepted the repaired call, so the run reads it the same way
-	h, _, err := wire.Decode[wire.Handback](fixed)
+	h, _, err := wire.DecodeHandback(string(args)) // the same check the guard applies
 	return h, err == nil
 }
 

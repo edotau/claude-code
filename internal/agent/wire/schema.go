@@ -629,6 +629,16 @@ func RepairHandback(raw string) (string, []string) {
 	return out, notes
 }
 
+// DecodeHandback repairs then decodes a handback call; an empty summary is invalid. The guard and the stream both use it.
+func DecodeHandback(raw string) (Handback, []string, error) {
+	fixed, notes := RepairHandback(raw)
+	h, _, err := Decode[Handback](fixed)
+	if err == nil && strings.TrimSpace(h.Summary) == "" {
+		err = errors.New("summary must be a non-empty string")
+	}
+	return h, notes, err
+}
+
 // schemaType is sch's "type" keyword when it is a single name, else "".
 func schemaType(sch any) string {
 	m, _ := sch.(map[string]any)

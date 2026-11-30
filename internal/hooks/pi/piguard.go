@@ -464,8 +464,8 @@ func judgeHandback(input map[string]any, keysErr error) piVerdict {
 	if err != nil {
 		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
-	fixed, notes := wire.RepairHandback(string(raw))
-	if _, _, err = wire.Decode[wire.Handback](fixed); err != nil || keysErr != nil {
+	_, notes, err := wire.DecodeHandback(string(raw))
+	if err != nil || keysErr != nil {
 		return piVerdict{Usage: "handback incomplete: " + cmp.Or(keysErr, err).Error()}
 	}
 	v := piVerdict{Allow: true}
