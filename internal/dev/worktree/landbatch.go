@@ -305,6 +305,11 @@ func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, nam
 
 // pinLane resolves lane n for the batch with its head pinned at its review check; left is why it stays queued.
 func (b *batchRun) pinLane(ctx context.Context, repo *Repo, req LandRequest, n string, creq CollapseRequest) (l []collapseLane, left string) {
+	lreq := req
+	lreq.Name = n
+	if err := commitLaneDirt(ctx, repo, lreq, false); err != nil { // as a single land; the dry run never reaches here
+		return nil, "uncommitted lane files not committed: " + err.Error()
+	}
 	dir := laneDirOf(ctx, repo, n)
 	head := ""
 	if dir != "" {
