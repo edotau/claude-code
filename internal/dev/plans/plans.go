@@ -450,6 +450,9 @@ func pickName(reg map[string]string, repo paths.Repo) (string, bool) {
 		return repo.Name, !ok
 	}
 	q := paths.Slug(cmp.Or(repo.Owner, "repo")+"-"+repo.Name, "._-", 0, repo.Name) // home is the non-repo folder
+	if owner := reg[q]; owner != "" && owner != repo.Key {                         // taken by another repo: a short stable hash keeps it distinct
+		q += "-" + textutil.SHA256Hex([]byte(repo.Key))[:8]
+	}
 	return q, reg[q] == ""
 }
 
