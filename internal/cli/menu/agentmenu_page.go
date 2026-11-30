@@ -719,6 +719,9 @@ func geminiMenu(d *dialog) agentMenu {
 	}
 	return agentMenu{st, []billingRow{
 		{"Subscription", "Google login via agy · plan limits " + bracket(loginSel, "logged in", "not logged in"), modeSubscription, func() bool {
+			if !geminiKeyUnpin(d, pinned) {
+				return false
+			}
 			if loginSel {
 				d.printf("%-10s on its Google login (kept)\n", "agy")
 				return true
@@ -727,12 +730,25 @@ func geminiMenu(d *dialog) agentMenu {
 		}},
 		geminiKeyRow(d),
 		{"Login", "browser sign-in (agy)", "", func() bool {
-			return runAgy(d)
+			return geminiKeyUnpin(d, pinned) && runAgy(d)
 		}},
 		{"VS Code profile", "open VS Code with Antigravity on a profile", "", func() bool {
 			return geminiVSCodeWindow(d)
 		}},
 	}}
+}
+
+// geminiKeyUnpin clears gemini's pin when it names the key profile, so the Google login routes again.
+func geminiKeyUnpin(d *dialog, pinned string) bool {
+	p := d.reg.ProfileBy("google", providers.AuthKey)
+	if p == nil || pinned != p.Name {
+		return true
+	}
+	if _, err := writeAgentField(d, "gemini", "PROFILE", ""); err != nil {
+		d.printf("gemini: %v\n", err)
+		return false
+	}
+	return true
 }
 
 // geminiKeyRow ensures the Google Gemini API key in the vault and pins gemini to that profile.
