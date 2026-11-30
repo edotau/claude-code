@@ -58,6 +58,8 @@ func TestClassifyAndMergeGroups(t *testing.T) {
 	}{
 		"duplicate": {a, true, false},
 		"overlap":   {edit{start: 2, end: 4, text: "y"}, false, true},
+		"insert in": {edit{start: 2, end: 2, text: "i"}, false, true},
+		"insert at": {edit{start: 3, end: 3, text: "i"}, false, false},
 		"disjoint":  {edit{start: 5, end: 6, text: "z"}, false, false},
 	} {
 		dup, overlap := classify([]edit{a}, tc.e)
@@ -172,8 +174,7 @@ func TestWithin(t *testing.T) {
 	}
 }
 
-// A fix touching one protected target (generated, excluded or nolint-covered) is skipped whole:
-// nothing is planned or snapshotted for its other files, and every file stays byte-identical.
+// A fix touching a generated, excluded or nolint target is skipped whole; every file stays byte-identical.
 func TestPlanGroupProtectedTargetSkipsWholeFix(t *testing.T) {
 	const plain = "package a\n\nvar x = 1\n"
 	cases := map[string]struct{ rel, body string }{

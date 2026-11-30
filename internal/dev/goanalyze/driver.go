@@ -288,9 +288,10 @@ type edit struct {
 	text       string
 }
 
-// overlaps reports edits that cannot both apply: crossing ranges or inserts at one offset.
+// overlaps reports edits that cannot both apply: crossing ranges, inserts at one offset, or an insert inside a range.
 func (e edit) overlaps(o edit) bool {
-	return e.start == o.start || (e.start < o.end && o.start < e.end)
+	inside := func(ins, r edit) bool { return ins.start == ins.end && ins.start > r.start && ins.start < r.end }
+	return e.start == o.start || (e.start < o.end && o.start < e.end) || inside(e, o) || inside(o, e)
 }
 
 // fixAll applies analyzer fixes to package patterns (named files get none), then formats.
@@ -537,8 +538,7 @@ func classify(existing []edit, e edit) (dup, overlap bool) {
 	return dup, false
 }
 
-// planGroup returns a fix's new and all edits per file; a non-empty reason means
-// the fix is skipped (ineligible target, not loaded, cross-file edit or overlap).
+// planGroup returns a fix's new and all edits per file; a non-empty reason skips the fix.
 func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, map[string][]edit, string) {
 	planned, full := map[string][]edit{}, map[string][]edit{}
 	snaps := map[string][]byte{}
