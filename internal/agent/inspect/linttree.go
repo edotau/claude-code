@@ -3,6 +3,7 @@
 package inspect
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -31,13 +32,22 @@ func (g *checkGroup) treeReport(ctx context.Context, cwd string) CheckReport {
 		return CheckReport{}
 	}
 	st := stepFor(gateVet)
-	ls := g.loadState(ctx, all.pkgs, false)
+	ls, err := g.loadState(ctx, all.pkgs, false)
+	if err != nil {
+		return CheckReport{Checks: []CheckRow{{Path: displayPath(cwd, g.root), Toolchain: g.tc.kind, Check: checkTree,
+			Status: CheckSkipped, Reason: err.Error()}}}
+	}
 	res, took := GateResult{Name: st.gate}, time.Duration(0)
 	if in := (gateInput{root: g.root, pkgs: ls.loaded(all.pkgs)}); len(in.pkgs) > 0 { // a load failure aborts go vet
 		res, took = runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
 		res.Findings = append(res.Findings, g.unvetted(ctx, in.pkgs, res)...)
 	}
-	res.Findings = append(res.Findings, ls.findings(all.pkgs, st.gate, true)...)
+	if pre := ls.findings(all.pkgs, st.gate, true); len(pre) > 0 { // every pkg left out of vet has one
+		res.Findings = append(res.Findings, pre...)
+		if res.Status != "skip" {
+			res.Status = "FAIL"
+		}
+	}
 	found := g.findings(res.Findings, cwd)
 	return CheckReport{Checks: g.rows(checkTree, g.units(st, all, cwd), res, found, took), Findings: found}
 }
@@ -68,7 +78,11 @@ func (g *checkGroup) unvetted(ctx context.Context, pkgs []string, res GateResult
 	if res.Status == "skip" || len(res.Findings) == 0 {
 		return nil
 	}
-	return g.loadState(ctx, pkgs, true).findings(pkgs, res.Name, false)
+	ls, err := g.loadState(ctx, pkgs, true)
+	if err != nil { // vet already ran; the export load adds only extra "not run" notes
+		return nil
+	}
+	return ls.findings(pkgs, res.Name, false)
 }
 
 // loadState is a `go list -e -deps -test` view of some packages, by dir: who failed, and whom a failure blocked.
@@ -78,56 +92,65 @@ type loadState struct {
 }
 
 // loadState lists pkgs with their dependencies and tests; export adds build errors to the load errors.
-func (g *checkGroup) loadState(ctx context.Context, pkgs []string, export bool) loadState {
+func (g *checkGroup) loadState(ctx context.Context, pkgs []string, export bool) (loadState, error) {
 	ls := loadState{failed: map[string]*diff.GoPackageError{}, blockedBy: map[string]string{}}
+	ctx, cancel := context.WithTimeout(ctx, checkStepTimeout) // an export run builds, so it gets a gate's deadline
+	defer cancel()
 	graph, err := diff.GoImportGraph(ctx, g.root, diff.GoList{Patterns: pkgs, Tests: true, Lenient: true, Deps: true,
 		Export: export, Env: checkEnv()})
 	if err != nil {
-		return ls
+		return ls, err
 	}
+	dirOf := recordDirs(graph)
 	for _, p := range graph.Packages {
-		if at := errorHolder(graph, p); at != "" && ls.failed[at] == nil {
+		if at := errorHolder(dirOf, p); at != "" && ls.failed[at] == nil {
 			ls.failed[at] = p.Error
 		}
 	}
 	for _, p := range graph.Packages {
-		if dir, dep := blocker(graph, ls.failed, p); dep != "" && (ls.blockedBy[dir] == "" || dep < ls.blockedBy[dir]) {
+		if dir, dep := blocker(graph, dirOf, ls.failed, p); dep != "" && (ls.blockedBy[dir] == "" || dep < ls.blockedBy[dir]) {
 			ls.blockedBy[dir] = dep
 		}
 	}
-	return ls
+	return ls, nil
+}
+
+// recordDirs maps each record id, and its bare path, to its in-module dir: "p [q.test]" is p's, an xtest its ForTest's.
+func recordDirs(graph diff.GoGraph) map[string]string {
+	dirOf := make(map[string]string, len(graph.Packages))
+	for _, p := range graph.Packages {
+		base, _, _ := strings.Cut(p.ImportPath, " ") // an ImportStack names an xtest by its bare path
+		if d := cmp.Or(graph.Dirs[base], graph.Dirs[p.ForTest]); d != "" {
+			dirOf[p.ImportPath], dirOf[base] = d, cmp.Or(dirOf[base], d)
+		}
+	}
+	return dirOf
 }
 
 // blocker is p's dir and its first failed dependency dir, when p itself is fine and go list marked it incomplete.
-func blocker(graph diff.GoGraph, failed map[string]*diff.GoPackageError, p diff.GoPackage) (dir, dep string) {
-	dir = variantDir(graph, p.ImportPath)
+func blocker(graph diff.GoGraph, dirOf map[string]string, failed map[string]*diff.GoPackageError, p diff.GoPackage) (dir, dep string) {
+	dir = dirOf[p.ImportPath]
 	if dir == "" || failed[dir] != nil || len(p.DepsErrors) == 0 && !p.Incomplete ||
 		p.ForTest != "" && graph.Dirs[p.ForTest] != dir { // a dependency rebuilt for another package's test
 		return dir, ""
 	}
 	for _, d := range p.Deps { // sorted, so the first failed one is the smallest
-		if dd := variantDir(graph, d); dd != dir && failed[dd] != nil {
+		if dd := dirOf[d]; dd != dir && failed[dd] != nil {
 			return dir, dd
 		}
 	}
 	return dir, ""
 }
 
-// errorHolder is the dir of the in-module package p's own error sits in: p itself, else the last importer naming p.
-func errorHolder(graph diff.GoGraph, p diff.GoPackage) string {
+// errorHolder is the dir holding p's own error: p's, else that of the last importer naming p (p outside the module).
+func errorHolder(dirOf map[string]string, p diff.GoPackage) string {
 	if p.Error == nil {
 		return ""
 	}
-	if at := graph.Dirs[p.ImportPath]; at != "" || len(p.Error.ImportStack) == 0 {
+	if at := dirOf[p.ImportPath]; at != "" || len(p.Error.ImportStack) == 0 {
 		return at
 	}
-	return variantDir(graph, p.Error.ImportStack[len(p.Error.ImportStack)-1])
-}
-
-// variantDir is the dir of a package id; a test variant "p [q.test]" is p's.
-func variantDir(graph diff.GoGraph, id string) string {
-	p, _, _ := strings.Cut(id, " ")
-	return graph.Dirs[p]
+	return dirOf[p.Error.ImportStack[len(p.Error.ImportStack)-1]]
 }
 
 // loaded keeps the pkgs that neither failed nor were blocked.

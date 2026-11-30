@@ -496,8 +496,11 @@ func modulePath(root string) (string, error) {
 
 // goListPackages runs `go list -json` in root (realRoot is its symlink-free path) and decodes its records.
 func goListPackages(ctx context.Context, root, realRoot string, o GoList) ([]GoPackage, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
+	if !o.Export { // an export run compiles everything: the caller's deadline governs
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, "go", o.args()...)
 	cmd.Dir = root
 	// exec sets PWD=root, and go list trusts it: pin it to the real path so .Dir sits under realRoot.
