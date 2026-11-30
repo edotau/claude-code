@@ -162,8 +162,9 @@ func routeOrder(rows []Option, routes []string, keep func(Option) bool) []Option
 			continue
 		}
 		for _, o := range rows {
-			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && (keep == nil || keep(o)) && !seen[key{o.Provider, o.Profile}] {
-				seen[key{o.Provider, o.Profile}] = true
+			k := key{o.Provider, o.Profile}
+			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && (keep == nil || keep(o)) && !seen[k] {
+				seen[k] = true
 				out = append(out, o)
 			}
 		}
