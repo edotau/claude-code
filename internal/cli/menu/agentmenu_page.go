@@ -737,7 +737,7 @@ func geminiMenu(d *dialog) agentMenu {
 
 // geminiKeyRow ensures the Google Gemini API key in the vault and pins gemini to that profile.
 func geminiKeyRow(d *dialog) billingRow {
-	key := keyRow(d, "gemini", "google", "Gemini API key, pay per token (profile gemini-api)")
+	key := keyRow(d, "gemini", "google", "Gemini key, pay per token (gemini-api)")
 	ensure := key.run
 	key.run = func() bool {
 		if !ensure() {
