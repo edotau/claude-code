@@ -223,10 +223,7 @@ func (m *dispatchMerge) add(b Bound, event string, r core.Result) {
 	m.addWorktree(b, r)
 }
 
-// composeInput layers a rewrite over earlier ones: each rewrite is a full map, diffed against the original input.
-// Changed or added keys are set, original keys it omits are deletions, and unchanged keys carried through neither
-// restore a deletion nor undo an earlier change. A conflicting key goes to the later handler.
-// Limit: a later deliberate revert to the original value is indistinguishable from a carry-through and is ignored.
+// composeInput layers a rewrite (diffed against the original input) over earlier ones; the later handler wins.
 func (m *dispatchMerge) composeInput(name string, up map[string]any) {
 	out := maps.Clone(m.merged.UpdatedInput)
 	if out == nil {
