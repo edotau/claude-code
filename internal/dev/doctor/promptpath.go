@@ -463,9 +463,11 @@ var (
 	topDirPath = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile("`((?:rules|skills|agents|commands|internal|cmd|docs)/[A-Za-z0-9_./-]*[A-Za-z0-9_])/?`")
 	})
-	mdLink   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\]\(([^)\s]+)\)`) })
-	mdArrow  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`([A-Za-z0-9_./-]+\\.md)` → ") })
-	mdLabel  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*(?:[-*] )?\*\*([^*]+?)[:.]?\*\*`) })
+	mdLink  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\]\(([^)\s]+)\)`) })
+	mdArrow = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`([A-Za-z0-9_./-]+\\.md)` → ") })
+	mdLabel = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s*(?:[-*] )?\*\*([^*]+?)[:.]?\*\*|^\|\s*([A-Za-z][^|]*?)\s*\|`)
+	})
 	mdHead   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,6}\s+(.+?)\s*#*\s*$`) })
 	bannedRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)\b(flawless|fully eliminates|leverage|synergy|essentially|simply|it is important to note|quick and rapid)\b`)
@@ -566,7 +568,7 @@ func headingCache(root string) func(rel string) []string {
 			if m := mdHead().FindStringSubmatch(l); m != nil {
 				h = append(h, m[1])
 			} else if m := mdLabel().FindStringSubmatch(l); m != nil {
-				h = append(h, m[1])
+				h = append(h, m[1]+m[2])
 			}
 		}
 		heads[rel] = h

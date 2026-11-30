@@ -641,7 +641,11 @@ type redItem struct {
 
 // blame names the landing that broke a red run; with 2+ items each reruns alone on the failing target. No revert (D14).
 func (w *worker) blame(ctx context.Context, repo string, res runResult) error {
-	if res.code == 0 || len(res.items) == 0 {
+	if len(res.items) == 0 {
+		return nil
+	}
+	if res.code == 0 {
+		worktree.CloseAuditFailures(repo, res.items[0].Kind)
 		return nil
 	}
 	target := failingTarget(res.log, res.items[0].Kind)
@@ -653,8 +657,8 @@ func (w *worker) blame(ctx context.Context, repo string, res runResult) error {
 	if len(reds) == 0 { // red together, green alone (an interaction or a flake): every landing is listed, none blamed
 		unknown = res.items
 	}
-	for _, it := range unknown {
-		worktree.ReportAuditFailure(it, res.code, res.log, label, false)
+	if len(unknown) > 0 { // one record per batch log: the newest landing stands for the rest
+		worktree.ReportAuditFailure(unknown[len(unknown)-1], res.code, res.log, label, false)
 	}
 	var errs []error
 	for _, r := range reds {

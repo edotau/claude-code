@@ -427,6 +427,19 @@ func ReportAuditFailure(it AuditItem, code int, log, target string, culprit bool
 	}
 }
 
+// CloseAuditFailures marks done every open audit (or head test) failure of repo: a newer head just passed.
+func CloseAuditFailures(repo, kind string) {
+	recs, _ := ListFailures(FailuresDir())
+	for _, r := range recs {
+		if r.Kind != FailAudit || r.Repo != repo || strings.HasPrefix(r.Subject, "head test ") != (kind == AuditKindTest) {
+			continue
+		}
+		if _, done := FailureHolder(FailuresDir(), r.ID); !done {
+			_ = DoneFailure(FailuresDir(), r.ID)
+		}
+	}
+}
+
 // msgMember is the chat member name of a ledger session (its id or name), else the id slugged.
 func msgMember(session string) string {
 	for _, e := range ReadSessions(paths.ConfigDir()) {

@@ -145,7 +145,7 @@ func TestAuditImportsLegacyRecord(t *testing.T) {
 
 // A failing audit ends every covered sha FAILED with its exit code.
 func TestAuditReportsFailedRun(t *testing.T) {
-	_, a, b := startBoth(t, "exit 2")
+	dir, a, b := startBoth(t, "exit 2")
 	Run()
 	got := worktree.AuditReports()
 	if len(got) != 2 || !strings.Contains(got[0], "FAILED (exit 2)") || !strings.Contains(got[1], "FAILED (exit 2)") {
@@ -159,6 +159,30 @@ func TestAuditReportsFailedRun(t *testing.T) {
 	if got, _ := worktree.ListFailures(worktree.FailuresDir()); len(got) != 2 {
 		t.Fatalf("a second pass re-reported: %+v", got)
 	}
+	restore := worktree.SwapAuditCommand("true") // a newer head passing closes the open failures
+	defer restore()
+	root := git(t, dir, "rev-parse", "HEAD")
+	line, err := json.Marshal(worktree.AuditItem{Repo: dir, Base: root, SHA: laneCommit(t, dir, root, "c.txt"), Queued: time.Now().UnixNano()})
+	if err == nil {
+		err = paths.AppendLine(worktree.AuditSpool(), line)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	Run()
+	if open := openFailures(); len(open) != 0 {
+		t.Fatalf("failures stayed open after a passing audit: %v", open)
+	}
+}
+
+func openFailures() (open []string) {
+	recs, _ := worktree.ListFailures(worktree.FailuresDir())
+	for _, r := range recs {
+		if _, done := worktree.FailureHolder(worktree.FailuresDir(), r.ID); !done {
+			open = append(open, r.ID)
+		}
+	}
+	return open
 }
 
 // A dead worker's running row stays running while a process is in its slot, then reruns once the slot is free.
