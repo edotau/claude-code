@@ -222,15 +222,27 @@ func ShortOID(oid string) string {
 	return oid
 }
 
-// Land runs the lifecycle under the caller's lease: plan or resume, gate, rebase, verify, land, clean.
+// Land runs the lifecycle under the caller's lease; req.Stage stages the lane instead of waiting on a held lock.
 func Land(ctx context.Context, repo *Repo, req LandRequest) (out *landOutcome, err error) {
-	err = withLandRun(ctx, repo, req.Name, req.Out, func(waited time.Duration) error {
+	var holder string
+	var onBusy func(string) bool
+	if req.Stage {
+		onBusy = func(h string) bool { holder = h; return true }
+	}
+	err = withLandRun(ctx, repo, req.Name, req.Out, onBusy, func(waited time.Duration) error {
 		req.waited = waited
 		out, err = land(ctx, repo, req)
 		return err
 	})
+	if req.Stage && (errors.Is(err, errStaged) || errors.Is(err, errLandBusy)) {
+		line, serr := StageLane(ctx, repo, req.Name, cmp.Or(holder, "the promote lock of another land"))
+		return &landOutcome{Staged: line}, serr
+	}
 	return out, err
 }
+
+// errStaged ends withLandRun when onBusy staged the lane instead of waiting for the land lock.
+var errStaged = errors.New("worktree land: staged for the drainer")
 
 func land(ctx context.Context, repo *Repo, req LandRequest) (*landOutcome, error) {
 	defer beginScanMemo()()
@@ -963,11 +975,18 @@ func readQueue(file string) (landQueue, error) {
 	return q, err
 }
 
+// drainAfter starts the batch staged during a land that ran; a drainer's own land finds the lease held.
+func drainAfter(repo *Repo, ran bool) {
+	if ran {
+		EnsureDrainer(repo)
+	}
+}
+
 // landRunName keys the one lease a land holds per checkout; every session's land queues on it.
 const landRunName = "(land-run)"
 
-// withLandRun runs fn as the only land of repo, waiting in line behind another; fn gets how long it waited.
-func withLandRun(ctx context.Context, repo *Repo, lane string, out io.Writer, fn func(waited time.Duration) error) error {
+// withLandRun runs fn as the only land of repo, waiting in line unless onBusy stages the lane; fn gets the wait.
+func withLandRun(ctx context.Context, repo *Repo, lane string, out io.Writer, onBusy func(holder string) bool, fn func(waited time.Duration) error) error {
 	lease := operationLeasePath(repo.Main, landRunName)
 	if err := os.MkdirAll(filepath.Dir(lease), 0o755); err != nil {
 		return err
@@ -979,10 +998,14 @@ func withLandRun(ctx context.Context, repo *Repo, lane string, out io.Writer, fn
 			_ = paths.AtomicWrite(lease+".who", []byte(strconv.Itoa(os.Getpid())+"\n"+who+"\n"), 0o600)
 			return fn(nowFn().Sub(start))
 		})
+		drainAfter(repo, ran)
 		if err != nil || ran {
 			return err
 		}
 		pid, by := leaseHolder(lease + ".who")
+		if onBusy != nil && onBusy("pid "+pid+", "+by) {
+			return errStaged
+		}
 		if !announced {
 			fmt.Fprintf(out, "land %s: another land is running (pid %s, %s); waiting in line\n", lane, pid, by)
 			announced = true

@@ -666,7 +666,7 @@ func TestWithLandRunWaitsInLine(t *testing.T) {
 	var out bytes.Buffer
 	var waitErr error
 	ran, err := paths.TryFileLock(operationLeasePath(repo.Main, landRunName), 0, func() error {
-		waitErr = withLandRun(t.Context(), repo, "b", &out, func(time.Duration) error { return nil })
+		waitErr = withLandRun(t.Context(), repo, "b", &out, nil, func(time.Duration) error { return nil })
 		return nil
 	})
 	if err != nil || !ran {
@@ -679,7 +679,7 @@ func TestWithLandRunWaitsInLine(t *testing.T) {
 		t.Fatalf("want the waiting line, got %q", out.String())
 	}
 	got := false
-	if err := withLandRun(t.Context(), repo, "b", &out, func(time.Duration) error { got = true; return nil }); err != nil || !got {
+	if err := withLandRun(t.Context(), repo, "b", &out, nil, func(time.Duration) error { got = true; return nil }); err != nil || !got {
 		t.Fatalf("free lease: ran=%v err=%v", got, err)
 	}
 }
