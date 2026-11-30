@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
 // defaultPartitionTask is the worker prompt when no task text is given.
@@ -64,7 +65,8 @@ func PartitionChunks(w io.Writer, root string, res plans.PartitionResult, o Part
 	}
 	if o.EmitDir != "" {
 		task := cmp.Or(strings.TrimSpace(o.Task), defaultPartitionTask)
-		if err := emitPartitionBundle(o.EmitDir, plan, o.Agent, task); err != nil {
+		// The printed task lines name claude too (plans.PartitionResult.Render); a waves row needs an agent.
+		if err := emitPartitionBundle(o.EmitDir, plan, cmp.Or(o.Agent, agentid.Claude), task); err != nil {
 			return err
 		}
 	}
