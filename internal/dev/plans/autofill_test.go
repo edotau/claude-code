@@ -90,28 +90,29 @@ func TestAutofillSendsOnceClaimedFirst(t *testing.T) {
 	}
 }
 
-// every hold sends nothing: no brief, an over-tier ask, the spend cap and the off key.
+// every hold sends nothing: an over-tier ask and the off key; a task with leaf and owns but no brief file is sent.
 func TestAutofillHolds(t *testing.T) {
 	for _, tc := range []struct {
 		name, leaf, brief, off, want string
+		sent                         bool
 	}{
-		{"needs brief", "claude", "", "", "needs a brief"},
-		{"over tier leaf", "claude opus", "x\n", "", "asks for opus"},
-		{"over tier family", "gemini gemini-4-pro", "x\n", "", "asks for gemini-4-pro"},
-		{"over tier brief", "claude", "Tier: claude opus\nx\n", "", "asks for opus"},
-		{"off", "claude", "x\n", "off", ""},
+		{"rendered brief", "claude", "", "", "sent " + fillKey, true},
+		{"over tier leaf", "claude opus", "x\n", "", "asks for opus", false},
+		{"over tier family", "gemini gemini-4-pro", "x\n", "", "asks for gemini-4-pro", false},
+		{"over tier brief", "claude", "Tier: claude opus\nx\n", "", "asks for opus", false},
+		{"off", "claude", "x\n", "off", "", false},
 	} {
 		in, spawned := autofillFixture(t, tc.leaf, tc.brief)
+		old := RenderTaskBrief
+		RenderTaskBrief = func(string, string, string, string, []string) (string, error) { return "do the thing\n", nil }
+		t.Cleanup(func() { RenderTaskBrief = old })
 		t.Setenv(AutofillEnv, tc.off)
 		res := Autofill(in)
-		if len(res.Sent) != 0 || len(*spawned) != 0 {
-			t.Errorf("%s: sent %v", tc.name, res.Sent)
+		if sent := len(res.Sent) == 1 && len(*spawned) == 1; sent != tc.sent || !tc.sent && (len(res.Sent) != 0 || len(*spawned) != 0) {
+			t.Errorf("%s: sent %v, want sent=%v", tc.name, res.Sent, tc.sent)
 		}
 		if got := strings.Join(res.Lines, "\n"); tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: lines %q, want %q", tc.name, got, tc.want)
-		}
-		if tc.name == "needs brief" && len(res.Held) != 1 {
-			t.Errorf("needs brief: held %v, want it announced only", res.Held)
 		}
 	}
 }
