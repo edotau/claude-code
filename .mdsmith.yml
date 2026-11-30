@@ -3,6 +3,7 @@ front-matter: true
 files:
   - "**/*.md"
 ignore:
+  - ".git/**" # restore backups and other git-internal copies are not docs
   - "internal/**/testdata/**"
 overrides:
   - glob: [".github/**/*.md"] # GitHub forms: the title is front matter, sections hold only an HTML-comment prompt
