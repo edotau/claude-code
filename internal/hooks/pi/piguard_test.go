@@ -165,7 +165,7 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 			t.Errorf("gate %v: want a usage error", in)
 		}
 	}
-	if v := piGuard(t, "handback", map[string]any{"status": "DONE"}); !v.Allow || v.Run != nil {
+	if v := piGuard(t, "handback", map[string]any{"status": "DONE", "changes": []any{}, "subtree_index": map[string]any{}}); !v.Allow || v.Run != nil {
 		t.Errorf("handback = %+v", v)
 	}
 	if v := piGuard(t, "handback", map[string]any{"nope": 1}); v.Allow || v.Block != "" || v.Usage == "" {

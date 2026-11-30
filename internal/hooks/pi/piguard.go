@@ -306,11 +306,27 @@ func resolvePiPath(raw, cwd string) (path, why string) {
 
 // piHandbackKeys, piGateKeys and piReportKeys are the typed arguments of the runner actions.
 var (
-	piHandbackKeys = []string{"status", "summary", "unfixed", "tests", "method"}
+	piHandbackKeys = schemaKeys(wire.HandbackSchema(true)) // the guard's tool schema, so the two never drift
 	piGateKeys     = []string{"scope"}
 	piReportKeys   = []string{"kind", "body"}
 	piMsgKeys      = []string{"to", "text", "files"}
 )
+
+// schemaKeys lists the property names of a JSON object schema, sorted.
+func schemaKeys(schema string) []string {
+	var s struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(schema), &s); err != nil {
+		panic("pi guard: handback schema: " + err.Error()) // an embedded constant: a parse failure is a build defect
+	}
+	keys := make([]string, 0, len(s.Properties))
+	for k := range s.Properties {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
 
 // isPiAction reports whether tool is a runner action: it names no path and runs at most one harness argv.
 func isPiAction(tool string) bool {
