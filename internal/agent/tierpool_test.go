@@ -203,6 +203,21 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	}
 }
 
+func TestExclusivePoolScopeIsolation(t *testing.T) {
+	reg, _, _ := tierPoolTestFixture(t)
+	modes := map[string]string{"databricks-ws-a": string(router.ModeExclusive)}
+	// Starting on an exclusive workspace stays strictly on its rows; other providers are excluded.
+	stay, drop := exclusivePoolScope(reg, modes, "ws-a")
+	if !slices.Equal(stay, []string{"ws-a"}) || len(drop) != 0 {
+		t.Fatalf("on exclusive start: stay=%v drop=%v, want [ws-a] []", stay, drop)
+	}
+	// Starting on a non-exclusive profile drops the exclusive workspace so nothing leaks into it.
+	stay, drop = exclusivePoolScope(reg, modes, "anth")
+	if len(stay) != 0 || !slices.Equal(drop, []string{"ws-a"}) {
+		t.Fatalf("off exclusive start: stay=%v drop=%v, want [] [ws-a]", stay, drop)
+	}
+}
+
 func BenchmarkTierPool(b *testing.B) {
 	vaulttest.Use(b)
 	reg, table, rows := tierPoolTestFixture(b)

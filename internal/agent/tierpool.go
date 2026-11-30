@@ -409,8 +409,8 @@ func rotateTierPool(ctx context.Context, o RunOptions) (context.Context, RunOpti
 	alias := cmp.Or(tierAlias(ctx, o.Prompt), models.Sonnet)
 	tier := cmp.Or(models.AliasTier(alias), "standard")
 	agentFilter := tierRotationFilter(o)
-	drop := exclusiveDropRows(reg, ov.ProviderMode, cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default))
-	pool := filterRegisteredPool(TierPool(reg, t, AvailableOptions(reg, now), tier, agentFilter, now), drop)
+	stay, drop := exclusivePoolScope(reg, ov.ProviderMode, cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default))
+	pool := filterRegisteredPool(TierPool(reg, t, AvailableOptions(reg, now), tier, agentFilter, now), stay, drop)
 	if len(pool) == 0 {
 		return ctx, o, roleNote{}, false, nil
 	}
@@ -418,9 +418,14 @@ func rotateTierPool(ctx context.Context, o RunOptions) (context.Context, RunOpti
 	if slot.Profile == "" {
 		return ctx, o, roleNote{}, false, nil
 	}
-	o.Agent, o.Model, o.Lead, o.Rotated = slot.Agent, slot.Model, slot.Profile, true
+	o.Agent, o.Model, o.Rotated = slot.Agent, slot.Model, true
 	o.Effort = cmp.Or(o.Effort, slot.Effort)
-	ctx = router.WithRotatedLead(ctx, router.RotatedLead{Row: slot.Profile, Drop: drop})
+	if len(stay) > 0 {
+		o.Provider, o.Lead = slot.Profile, "" // stay on the exclusive provider; no ladder hop may leave it
+	} else {
+		o.Lead = slot.Profile
+		ctx = router.WithRotatedLead(ctx, router.RotatedLead{Row: slot.Profile, Drop: drop})
+	}
 	note := fmt.Sprintf("rotation: tier %s -> %s %s on %s (%d slots ready)", tier, slot.Agent, slot.Model, slot.Profile, len(pool))
 	if perr != nil {
 		note += " (pick unstamped: " + perr.Error() + ")"
@@ -456,24 +461,27 @@ func tierRotationFilter(o RunOptions) string {
 	return o.Agent
 }
 
-func exclusiveDropRows(reg *providers.Registry, modes map[string]string, session string) []string {
+// exclusivePoolScope bounds pool under providerMode: starting on an exclusive provider stays on its rows only.
+func exclusivePoolScope(reg *providers.Registry, modes map[string]string, session string) (stay, drop []string) {
 	if len(modes) == 0 {
-		return nil
+		return nil, nil
 	}
 	start := router.RoleProviderOf(reg, session)
-	var drop []string
+	if m, _ := router.ParseProviderMode(modes[start]); start != "" && m == router.ModeExclusive {
+		return router.RoleRows(reg, start), nil
+	}
 	for prov, mode := range modes {
-		if m, _ := router.ParseProviderMode(mode); m == router.ModeExclusive && prov != start {
+		if m, _ := router.ParseProviderMode(mode); m == router.ModeExclusive {
 			drop = append(drop, router.RoleRows(reg, prov)...)
 		}
 	}
-	return drop
+	return nil, drop
 }
 
-func filterRegisteredPool(pool []TierSlot, drop []string) []TierSlot {
+func filterRegisteredPool(pool []TierSlot, stay, drop []string) []TierSlot {
 	avail := map[string]bool{}
 	return slices.DeleteFunc(slices.Clone(pool), func(s TierSlot) bool {
-		if slices.Contains(drop, s.Profile) {
+		if len(stay) > 0 && !slices.Contains(stay, s.Profile) || slices.Contains(drop, s.Profile) {
 			return true
 		}
 		ok, checked := avail[s.Agent]
