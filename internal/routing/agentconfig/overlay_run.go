@@ -38,7 +38,7 @@ type runKeys struct {
 }
 
 // tierNames mirrors agent.TierNames (agent imports this package).
-var tierNames = []string{"fast", "standard", "deep"}
+var tierNames = []string{"fast", "standard", "deep", "frontier"}
 
 // durationPattern is the Go duration syntax the schema and checkTimeout both enforce (no sign, a unit on every part).
 const durationPattern = `^(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:ns|us|µs|μs|ms|s|m|h))+$`

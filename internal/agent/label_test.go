@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/models"
@@ -655,6 +656,15 @@ func TestWithTier(t *testing.T) {
 	}
 	if names := TierNames(); names[len(names)-1] != "frontier" || TierEffort(models.Fable) != models.EffortHigh {
 		t.Errorf("TierNames = %v, TierEffort(fable) = %q; want frontier last, high", names, TierEffort(models.Fable))
+	}
+}
+
+// The overlay keeps its own copy of the tier list (it cannot import agent): every tier name must pass it.
+func TestOverlayAcceptsEveryTier(t *testing.T) {
+	for _, tier := range TierNames() {
+		if _, err := agentconfig.LoadOverlayContext(context.Background(), `{"tier":"`+tier+`"}`, nil); err != nil {
+			t.Errorf("overlay tier %q refused: %v", tier, err)
+		}
 	}
 }
 
