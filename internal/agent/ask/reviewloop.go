@@ -943,11 +943,12 @@ func writeSimplify(b *strings.Builder, s *simplifyOut) {
 	fmt.Fprintf(b, "simplify stage: fix %d tokens, %s\n", s.Tokens, (time.Duration(s.Ms) * time.Millisecond).Round(time.Second))
 }
 
-// finalStage is simplify once, then one report-only review if it changed files; a failure is simplify-failed.
+// finalStage is simplify once, then one report-only review if the checkout changed; a failure is simplify-failed.
 func (d *reviewLoop) finalStage(ctx context.Context) string {
 	setReviewProgress(d.job, "simplify")
 	start := time.Now()
 	s := simplifyStage{root: d.root, cwd: d.cwd, base: cmp.Or(d.st.Base, d.st.Head), fixer: d.fixer, job: d.job}
+	before := patchOf(d.root, s.base)
 	out, err := s.run(ctx)
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
@@ -955,14 +956,26 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	d.simp = out
 	if err != nil {
 		loopLogf("simplify: %v", err)
-		return stopSimplifyFailed
 	}
-	if out.Files == 0 {
+	// land's covers check reads this patch id: whatever the stage wrote, even on failure, gets reviewed before it ends
+	if patchOf(d.root, s.base) == before {
+		if err != nil {
+			return stopSimplifyFailed
+		}
 		return "clean"
 	}
+	stop := confirmSimplify(ctx, d)
+	if err != nil {
+		return stopSimplifyFailed
+	}
+	return stop
+}
+
+// confirmSimplify is the report-only review of what simplify wrote; findings still open end the loop, not "continue".
+func confirmSimplify(ctx context.Context, d *reviewLoop) string {
 	stat := loopRoundStat{N: len(d.stats) + 1}
-	start = time.Now()
-	err = d.review(ctx, &stat)
+	start := time.Now()
+	err := d.review(ctx, &stat)
 	stat.Ms = time.Since(start).Milliseconds()
 	d.stats = append(d.stats, stat)
 	if err != nil {
@@ -973,7 +986,7 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	if stop == "clean" && d.owesFixes() {
 		return stopRounds
 	}
-	return cmp.Or(stop, stopRounds) // findings still open: the loop is over, not "continue"
+	return cmp.Or(stop, stopRounds)
 }
 
 // simplifyStage is the diff loop's last step: the simplify detector, one cleanup leaf, then build and vet.
