@@ -81,8 +81,8 @@ const autofillLockWait = 2 * time.Second
 
 func autofillDir() string { return filepath.Join(paths.StateDir(), AutofillOrigin) }
 
-// autofillDeadline bounds a whole run inside the hook; past it the run is left behind (spawns are detached anyway).
-var autofillDeadline = 500 * time.Millisecond
+// autofillDeadline keeps a run inside the 10 s docs-plan hook budget; a busy machine still fills (ticks are rare).
+var autofillDeadline = 6 * time.Second
 
 // Autofill dispatches each ready task with a brief while a slot is free, claiming it first; no model decides.
 func Autofill(in AutofillInput) AutofillResult {
