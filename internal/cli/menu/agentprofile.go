@@ -485,6 +485,7 @@ func claudeMenu(d *dialog) agentMenu {
 	cur := configure.CurrentProvider(d.reg)
 	loggedIn := fp.login()
 	keyOK := fp.key()
+	hasOAuth := providers.HeadlessOAuthToken() != ""
 	tier := agentpkg.AuthPlan(context.Background(), "claude", fp.st)
 	return agentMenu{claudeState(d, fp, cur, tier), []billingRow{
 		{"Subscription", "OAuth · plan limits · Remote Control " + bracket(loggedIn, withTier("logged in", tier.Name), "not logged in"), modeSubscription, func() bool {
@@ -500,22 +501,52 @@ func claudeMenu(d *dialog) agentMenu {
 			return keepOrPin(d, cur, providers.ProfileName(d.reg.ProfileBy(anthropicProvider, providers.AuthCLI)))
 		}},
 		{"API key", "pay per token · no Remote Control " + bracket(keyOK, "key set", "no key"), modeAPIKey, func() bool {
-			kt := configure.KeyTarget{Label: anthropicRow, EnvVar: anthropicKeyEnv, FixCmd: "claude-code vault set secrets " + anthropicKeyEnv,
-				Provider: fp.reg.ProfileBy(anthropicProvider, providers.AuthKey)}
-			if !ensureKey(d, kt, keyOK) {
-				d.printf("anthropic: no usable API key; left on %s\n", billingLabel(d.reg, cur))
-				return false
-			}
-			return keepOrPin(d, cur, providers.ProfileName(d.reg.ProfileBy(anthropicProvider, providers.AuthKey)))
+			return claudeAPIKey(d, fp.reg, cur, keyOK)
+		}},
+		{"OAuth token", "headless token (" + providers.OAuthTokenEnv + ") " + bracket(hasOAuth, "token set", "no token"), "", func() bool {
+			return claudeOAuthToken(d)
 		}},
 		{"Login", "browser sign-in (claude auth login)", "", func() bool {
 			return regenerate(d, configure.KeyTarget{Label: anthropicRow}, []string{"claude", "auth", "login"}, false)
 		}},
-		{"OAuth token", "headless token (" + providers.OAuthTokenEnv + ")", "", func() bool {
-			kt := configure.KeyTarget{Label: anthropicRow, EnvVar: providers.OAuthTokenEnv}
-			return regenerate(d, kt, []string{"claude", "setup-token"}, true)
-		}},
 	}}
+}
+
+// claudeAPIKey lets the API key row run browser login or paste/keep ANTHROPIC_API_KEY, pinning the matching profile.
+func claudeAPIKey(d *dialog, reg *providers.Registry, cur string, keyOK bool) bool {
+	kt := configure.KeyTarget{
+		Label: anthropicRow, EnvVar: anthropicKeyEnv,
+		FixCmd:   "claude-code vault set secrets " + anthropicKeyEnv,
+		Provider: reg.ProfileBy(anthropicProvider, providers.AuthKey),
+	}
+	res := pickKeyOrLogin(d, kt, keyOK, "claude auth login", func() bool {
+		return signIn(d, "claude", []string{"claude", "auth", "login"})
+	})
+	switch res {
+	case keyLoggedIn:
+		return keepOrPin(d, cur, providers.ProfileName(d.reg.ProfileBy(anthropicProvider, providers.AuthCLI)))
+	case keyStored:
+		return keepOrPin(d, cur, providers.ProfileName(d.reg.ProfileBy(anthropicProvider, providers.AuthKey)))
+	default:
+		d.printf("anthropic: no usable API key; left on %s\n", billingLabel(d.reg, cur))
+		return false
+	}
+}
+
+// claudeOAuthToken offers browser mint (`claude setup-token`) or pasting CLAUDE_CODE_OAUTH_TOKEN into the vault.
+func claudeOAuthToken(d *dialog) bool {
+	kt := configure.KeyTarget{Label: anthropicRow, EnvVar: providers.OAuthTokenEnv}
+	idx, err := d.shell().Pick("claude — OAuth token", [][2]string{
+		{"Browser login", "claude setup-token (mints headless token)"},
+		{"Paste secret", "paste " + providers.OAuthTokenEnv + " into vault"},
+	})
+	if err != nil || idx < 0 {
+		return false
+	}
+	if idx == 0 {
+		return regenerate(d, kt, []string{"claude", "setup-token"}, true)
+	}
+	return pasteAuthValue(d, configure.AuthOption{Action: "Paste secret", Env: providers.OAuthTokenEnv})
 }
 
 // claudeState is the pinned backend's mode and check; a non-anthropic pin shows by name.

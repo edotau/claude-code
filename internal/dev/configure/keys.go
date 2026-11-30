@@ -103,6 +103,20 @@ var ConsoleURLs = map[string]string{
 	"GEMINI_API_KEY":    "https://aistudio.google.com/apikey",
 }
 
+// secretLoginArgvs maps known agent secret names to the browser sign-in CLI for that agent.
+var secretLoginArgvs = map[string][]string{
+	"ANTHROPIC_API_KEY":       {"claude", "auth", "login"},
+	"OPENAI_API_KEY":          {"codex", "login"},
+	providers.CopilotTokenEnv: {"copilot", "login"},
+	"GEMINI_API_KEY":          {"agy"},
+	"OPENCODE_API_KEY":        {"opencode", "auth", "login"},
+}
+
+// SecretLoginArgv returns a copy of the browser login command for envVar, or nil when none applies.
+func SecretLoginArgv(envVar string) []string {
+	return slices.Clone(secretLoginArgvs[envVar])
+}
+
 // AuthOption is one way to satisfy an absent credential: an agent's browser/device login, or a pasted key.
 type AuthOption struct {
 	Action string   // one or two words, the picker's first column (Paste API key)

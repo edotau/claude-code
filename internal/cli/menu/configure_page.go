@@ -453,6 +453,9 @@ func pickAuthOption(d *dialog, kt configure.KeyTarget, opts []configure.AuthOpti
 // runAuthOption performs one option: the login CLI on the real terminal, or console page + hidden paste + the store.
 func runAuthOption(d *dialog, kt configure.KeyTarget, o configure.AuthOption) bool {
 	if len(o.Argv) > 0 {
+		if len(o.Argv) == 1 && o.Argv[0] == "agy" {
+			return runAgy(d)
+		}
 		if err := configure.RunLogin(o.Argv); err != nil {
 			d.printf("%s: %v\n", kt.Label, err)
 			return false

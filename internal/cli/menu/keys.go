@@ -262,6 +262,46 @@ func chooseRotateOption(d *dialog, kt configure.KeyTarget, opts []configure.Auth
 	return idx, true
 }
 
+// keyOutcome reports how pickKeyOrLogin resolved: cancelled, key stored/kept, or browser login completed.
+type keyOutcome int
+
+const (
+	keyCancelled keyOutcome = iota
+	keyStored
+	keyLoggedIn
+)
+
+// pickKeyOrLogin lets a key row run browser login or paste (or keep/rotate) kt's secret in the vault.
+func pickKeyOrLogin(d *dialog, kt configure.KeyTarget, present bool, loginDesc string, login func() bool) keyOutcome {
+	pasteDesc := "paste " + kt.EnvVar + " into vault"
+	if present {
+		pasteDesc = kt.EnvVar + " · keep or paste new value"
+	}
+	idx, err := d.shell().Pick(kt.Label+" — API key or browser login", [][2]string{
+		{"Browser login", loginDesc},
+		{"Paste key", pasteDesc},
+	})
+	if err != nil || idx < 0 {
+		return keyCancelled
+	}
+	if idx == 0 {
+		if login() {
+			return keyLoggedIn
+		}
+		return keyCancelled
+	}
+	if present {
+		if ensureKey(d, kt, true) {
+			return keyStored
+		}
+		return keyCancelled
+	}
+	if pasteAuthValue(d, configure.AuthOption{Action: "Paste API key", Env: kt.EnvVar}) {
+		return keyStored
+	}
+	return keyCancelled
+}
+
 // ensureKey makes sure kt's keyed credential is usable before a sub-picker pins it.
 func ensureKey(d *dialog, kt configure.KeyTarget, present bool) bool {
 	if !present {
@@ -336,6 +376,8 @@ func editSecret(d *dialog, s configure.TrackedSecret) {
 	kt := configure.KeyTarget{Label: s.Name, EnvVar: s.Name, FixCmd: "claude-code vault set secrets " + s.Name}
 	if s.Name == providers.OAuthTokenEnv {
 		kt.MintArgv = []string{"claude", "setup-token"}
+	} else if argv := configure.SecretLoginArgv(s.Name); len(argv) > 0 {
+		kt.LoginArgv = argv
 	}
 	for _, o := range configure.AuthOptions(kt) {
 		acts = append(acts, shellRow{Name: o.Action, Detail: o.Desc, Run: func() bool { return runAuthOption(d, kt, o) }})

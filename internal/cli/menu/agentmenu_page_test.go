@@ -48,7 +48,7 @@ func TestCopilotKeyRowLabelShowsTokenState(t *testing.T) {
 func TestCopilotKeyRowAbsentPasteRefusesShortToken(t *testing.T) {
 	menuTestEnv(t)
 	var out bytes.Buffer
-	in := strings.NewReader("ok\n")
+	in := strings.NewReader("2\nok\n")
 	d := &dialog{o: Options{In: in}, br: bufio.NewReader(in), out: &out}
 	if copilotKeyRow(d).run() {
 		t.Fatalf("copilotKeyRow(d).run() = true for a short paste, want refused:\n%s", out.String())
@@ -191,15 +191,19 @@ func TestRunAgentMenuBackRunsNothingAndPickRunsThatRow(t *testing.T) {
 	}
 }
 
-// Every agent page but opencode's offers one subscription row, at most one API-key row, distinct runnable rows.
+// Every agent page offers an API-key row, an OAuth row, and distinct runnable rows; non-opencode adds Subscription.
 func TestSubmenuRowLabels(t *testing.T) {
 	reg := menuTestEnv(t)
 	d := &dialog{reg: reg, out: discardWriter{}}
 	for name, build := range agentMenus {
 		rows := build(d).rows
 		if name == "opencode" {
-			if len(rows) != 2 || rows[0].label != "Login" || rows[1].label != "Accounts" {
-				t.Errorf("opencode rows = %v, want Login and Accounts", rows)
+			var got []string
+			for _, r := range rows {
+				got = append(got, r.label)
+			}
+			if want := "API key,OAuth,Login,Accounts"; strings.Join(got, ",") != want {
+				t.Errorf("opencode rows = %v, want %s", got, want)
 			}
 			continue
 		}
@@ -546,7 +550,7 @@ func TestGeminiMenuRowLabels(t *testing.T) {
 	for _, r := range m.rows {
 		got = append(got, r.label)
 	}
-	if want := "Subscription,API key,Login,VS Code profile"; strings.Join(got, ",") != want {
+	if want := "Subscription,API key,OAuth,Login,VS Code profile"; strings.Join(got, ",") != want {
 		t.Errorf("gemini rows = %v, want %s", got, want)
 	}
 	if m.state.mode != modeNone {
@@ -673,4 +677,95 @@ func TestRunAgyStopsDescendants(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Errorf("child pid %d still alive after runAgy returned", pid)
+}
+
+func TestClaudeOAuthTokenPasteStoresVaultSecret(t *testing.T) {
+	menuTestEnv(t)
+	const tok = "sk-ant-oat01-test-pasted-oauth-secret"
+	d, out := newDialog("2\n" + tok + "\n")
+	if !claudeOAuthToken(d) {
+		t.Fatalf("claudeOAuthToken(paste) = false:\n%s", out.String())
+	}
+	if v, src, ok := vault.Get(providers.OAuthTokenEnv); !ok || src != "vault" || v != tok {
+		t.Errorf("vault.Get = (%q, %q, %v), want sealed pasted token", v, src, ok)
+	}
+	if strings.Contains(out.String(), tok) {
+		t.Fatalf("transcript leaked raw OAuth token:\n%s", out.String())
+	}
+	dCancel, _ := newDialog("\n")
+	if claudeOAuthToken(dCancel) {
+		t.Error("claudeOAuthToken(cancel) = true, want false")
+	}
+}
+
+func TestCodexOAuthPicksBrowserOrDeviceCode(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	for _, tc := range []struct{ in, want string }{
+		{"1\n", "login\nlogin status\n"},
+		{"2\n", "login --device-auth\nlogin status\n"},
+		{"\n", ""},
+	} {
+		cfg := t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+		log := filepath.Join(cfg, "argv")
+		pathstest.FakeVendor(t, "codex", "#!/bin/sh\necho \"$*\" >> "+log+"\n")
+		d := &dialog{out: discardWriter{}, br: bufio.NewReader(strings.NewReader(tc.in))}
+		codexOAuth(d)
+		got, _ := os.ReadFile(log)
+		if string(got) != tc.want {
+			t.Errorf("pick %q ran %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestGeminiKeyRowBrowserLoginAndPasteSecret(t *testing.T) {
+	reg := menuTestEnv(t)
+	home := os.Getenv("HOME")
+	marker := gemini.AgyLoginMarker(home)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeAgyCommand(t, "echo tok > '"+marker+"'")
+	origPoll := configure.AgySignInPoll
+	t.Cleanup(func() { configure.AgySignInPoll = origPoll })
+	configure.AgySignInPoll = 10 * time.Millisecond
+
+	dLogin, out := newDialog("1\n")
+	dLogin.reg = reg
+	if !geminiKeyRow(dLogin, "").run() {
+		t.Fatalf("geminiKeyRow(browser login) = false:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "signed in") {
+		t.Errorf("browser login output = %q", out.String())
+	}
+
+	// Pick 2 (Paste key), decline browser console open (n), paste GEMINI_API_KEY.
+	const key = "AIzaSyTestPastedGeminiKey0001"
+	dPaste, outPaste := newDialog("2\nn\n" + key + "\n")
+	dPaste.reg = reg
+	if !geminiKeyRow(dPaste, "").run() {
+		t.Fatalf("geminiKeyRow(paste) = false:\n%s", outPaste.String())
+	}
+	if v, src, ok := vault.Get("GEMINI_API_KEY"); !ok || src != "vault" || v != key {
+		t.Errorf("GEMINI_API_KEY = (%q, %q, %v)", v, src, ok)
+	}
+	if !strings.Contains(geminiKeyRow(dPaste, "").desc, "[key set]") {
+		t.Errorf("desc after store = %q, want [key set]", geminiKeyRow(dPaste, "").desc)
+	}
+}
+
+func TestOpencodeKeyRowPasteSecret(t *testing.T) {
+	reg := menuTestEnv(t)
+	const key = "oc-test-pasted-secret-0001"
+	d, out := newDialog("2\n" + key + "\n")
+	d.reg = reg
+	if !opencodeKeyRow(d).run() {
+		t.Fatalf("opencodeKeyRow(paste) = false:\n%s", out.String())
+	}
+	if v, src, ok := vault.Get("OPENCODE_API_KEY"); !ok || src != "vault" || v != key {
+		t.Errorf("OPENCODE_API_KEY = (%q, %q, %v)", v, src, ok)
+	}
+	if !strings.Contains(opencodeKeyRow(d).desc, "[key set]") {
+		t.Errorf("desc after store = %q, want [key set]", opencodeKeyRow(d).desc)
+	}
 }

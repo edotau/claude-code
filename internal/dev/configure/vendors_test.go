@@ -142,6 +142,46 @@ func TestAgyCommandMissingVendorStartFails(t *testing.T) {
 	}
 }
 
+func TestAgySignInDetectsLogAuthAndStopsAgy(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh")
+	t.Setenv("HOME", t.TempDir())
+	bin := filepath.Join(t.TempDir(), "fake-agy")
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"--log-file\" ] && [ -n \"$2\" ]; then\n" +
+		"  printf 'I1130 13:57:58 server_oauth.go:226] OAuth: authenticated successfully as user@example.com\\n' > \"$2\"\n" +
+		"fi\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origCmd, origPoll, origGrace := AgyCommand, AgySignInPoll, AgyStopGrace
+	t.Cleanup(func() { AgyCommand, AgySignInPoll, AgyStopGrace = origCmd, origPoll, origGrace })
+	AgySignInPoll, AgyStopGrace = 20*time.Millisecond, 50*time.Millisecond
+	AgyCommand = func() *exec.Cmd { return exec.Command(bin) }
+
+	ok, msg := AgySignIn()
+	if !ok || !strings.Contains(msg, "signed in (user@example.com)") {
+		t.Fatalf("AgySignIn = (%v, %q), want signed in (user@example.com)", ok, msg)
+	}
+}
+
+func TestAgySignInLogMissingAuthExitsNotSignedIn(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh")
+	t.Setenv("HOME", t.TempDir())
+	bin := filepath.Join(t.TempDir(), "fake-agy")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origCmd, origPoll := AgyCommand, AgySignInPoll
+	t.Cleanup(func() { AgyCommand, AgySignInPoll = origCmd, origPoll })
+	AgySignInPoll = 20 * time.Millisecond
+	AgyCommand = func() *exec.Cmd { return exec.Command(bin) }
+
+	if ok, msg := AgySignIn(); ok || !strings.Contains(msg, "not signed in") {
+		t.Fatalf("AgySignIn = (%v, %q), want false / not signed in", ok, msg)
+	}
+}
+
 // flatOverlayRows flattens the stored nested overlay {provider:{profile:row}} to {profile:row}.
 func flatOverlayRows(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 	t.Helper()

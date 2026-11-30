@@ -781,3 +781,26 @@ func hasLabel(ts []KeyTarget, label string) bool {
 	}
 	return false
 }
+
+func TestSecretLoginArgv(t *testing.T) {
+	cases := map[string]string{
+		"ANTHROPIC_API_KEY":       "claude auth login",
+		"OPENAI_API_KEY":          "codex login",
+		providers.CopilotTokenEnv: "copilot login",
+		"GEMINI_API_KEY":          "agy",
+		"OPENCODE_API_KEY":        "opencode auth login",
+		"UNKNOWN_CUSTOM_SECRET":   "",
+	}
+	for env, want := range cases {
+		got := SecretLoginArgv(env)
+		if strings.Join(got, " ") != want {
+			t.Errorf("SecretLoginArgv(%q) = %v, want %q", env, got, want)
+		}
+	}
+	// Mutating the returned slice must not alter the underlying mapping.
+	first := SecretLoginArgv("OPENAI_API_KEY")
+	first[0] = "mutated"
+	if got := strings.Join(SecretLoginArgv("OPENAI_API_KEY"), " "); got != "codex login" {
+		t.Errorf("SecretLoginArgv was mutated: got %q", got)
+	}
+}

@@ -37,7 +37,7 @@ func menuTestEnv(t *testing.T) *providers.Registry {
 	vaulttest.SetRecord(t, "claude", "profile", "ultra")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	// Copilot/codex/gemini pin env beats the vault pin.
-	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GEMINI_API_KEY", "ANTHROPIC_API_KEY",
+	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENCODE_API_KEY",
 		"COPILOT_MODEL", "COPILOT_EFFORT", "COPILOT_CONTEXT", "CODEX_MODEL", "CODEX_EFFORT", "GEMINI_MODEL"} {
 		t.Setenv(k, "")
 	}

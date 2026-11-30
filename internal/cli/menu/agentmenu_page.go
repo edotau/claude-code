@@ -96,7 +96,10 @@ var pickAgent = func(d *dialog, title string, rows [][2]string, start int) (int,
 }
 
 // signInRows are the agent page rows that start or hold a credential.
-var signInRows = map[string]bool{"Set up": true, "Subscription": true, "API key": true, "Login": true, "OAuth token": true, "GitHub user": true}
+var signInRows = map[string]bool{
+	"Set up": true, "Subscription": true, "API key": true,
+	"OAuth": true, "OAuth token": true, "Login": true, "GitHub user": true,
+}
 
 // profileRows are the rows that choose what the agent runs on; every other row is an action.
 var profileRows = map[string]bool{"Pin / default": true, "Databricks": true, "Model": true, "Fallback": true}
@@ -170,7 +173,7 @@ func internalAgentName(name string) string {
 // activateOnSignIn pins an own login after sign-in; API keys retain their existing activation behavior.
 func activateOnSignIn(d *dialog, internal string, rows []billingRow) {
 	for i, r := range rows {
-		if run := r.run; r.key != "" || r.label == "Login" {
+		if run := r.run; r.key != "" || r.label == "Login" || r.label == "OAuth" {
 			rows[i].run = func() bool {
 				if !run() {
 					return false
@@ -248,19 +251,6 @@ func runLoginChecked(d *dialog, argv []string, label string, check func() (bool,
 	return true
 }
 
-// keyRow is the API key row shared by every agent: ensure (paste, probe, store) the provider's key.
-func keyRow(d *dialog, label, provider, desc string) billingRow {
-	p, ok := d.reg.KeyPresent(provider)
-	return billingRow{modeAPIKey, desc + " " + bracket(ok, "key set", "no key"), modeAPIKey, func() bool {
-		if p == nil {
-			d.printf("%s: no %s provider registered\n", label, provider)
-			return false
-		}
-		kt := configure.KeyTarget{Label: label, EnvVar: p.Auth.Env, FixCmd: "claude-code vault set secrets " + p.Auth.Env, Provider: p}
-		return ensureKey(d, kt, ok)
-	}}
-}
-
 // ownLoginState is the home-row state of an agent whose own sign-in is its subscription; plan only when present.
 func ownLoginState(name string) (agentState, providers.AuthState) {
 	st := agent.AuthStatus(name)
@@ -297,25 +287,53 @@ func codexMenu(d *dialog) agentMenu {
 			return signIn(d, "codex", []string{"codex", "login"})
 		}},
 		key,
+		{"OAuth", "ChatGPT OAuth · browser or device code " + bracket(loggedIn, "logged in", "not logged in"), "", func() bool { return codexOAuth(d) }},
 		{"Login", "browser, headless or API key sign-in", "", func() bool { return codexLogin(d, ensure) }},
 		{"Settings", "reasoning effort, verbosity", "", func() bool { return runCodexSettings(d) }},
 		{"Discover models", "discover what " + cmp.Or(pinned, "the pinned profile") + " serves", "", func() bool { return codexModels(d, pinned) }},
 	}}
 }
 
-// codexKeyRow is the OPENAI_API_KEY row, switching a ChatGPT login to the key once confirmed; ensure is the bare setup.
+// codexOAuth picks codex's OAuth sign-in flow: browser or headless device code.
+func codexOAuth(d *dialog) bool {
+	idx, err := d.shell().Pick("codex — OAuth sign-in", [][2]string{
+		{"Browser login", "codex login"},
+		{"Device code (headless)", "codex login --device-auth"},
+	})
+	switch {
+	case err != nil || idx < 0:
+		return false
+	case idx == 0:
+		return signIn(d, "codex", []string{"codex", "login"})
+	default:
+		return signIn(d, "codex", []string{"codex", "login", "--device-auth"})
+	}
+}
+
+// codexKeyRow offers browser login or OPENAI_API_KEY paste/rotate; ensure is the bare key setup used by codexLogin.
 func codexKeyRow(d *dialog, loggedIn bool) (key billingRow, ensure func() bool) {
-	key = keyRow(d, "codex", "openai", "OpenAI key, pay per token (profile openai)")
-	ensure = key.run
-	key.run = func() bool {
-		if !ensure() {
+	p, ok := d.reg.KeyPresent("openai")
+	env := "OPENAI_API_KEY"
+	if p != nil && p.Auth.Env != "" {
+		env = p.Auth.Env
+	} else if !ok {
+		_, _, ok = vault.Get(env)
+	}
+	kt := configure.KeyTarget{Label: "codex", EnvVar: env, FixCmd: "claude-code vault set secrets " + env, Provider: p}
+	ensure = func() bool { return ensureKey(d, kt, ok) }
+	key = billingRow{modeAPIKey, "OpenAI key, pay per token (profile openai) " + bracket(ok, "key set", "no key"), modeAPIKey, func() bool {
+		switch pickKeyOrLogin(d, kt, ok, "codex login", func() bool { return signIn(d, "codex", []string{"codex", "login"}) }) {
+		case keyLoggedIn:
+			return pinOwnLogin(d, "codex")
+		case keyStored:
+			if loggedIn && confirmTerminal("Switch codex from its ChatGPT login to OPENAI_API_KEY (`codex login --with-api-key`)", false) {
+				return codexUseKey(d)
+			}
+			return true
+		default:
 			return false
 		}
-		if loggedIn && confirmTerminal("Switch codex from its ChatGPT login to OPENAI_API_KEY (`codex login --with-api-key`)", false) {
-			return codexUseKey(d)
-		}
-		return true
-	}
+	}}
 	return key, ensure
 }
 
@@ -464,6 +482,9 @@ func copilotMenu(d *dialog) agentMenu {
 			return signIn(d, "copilot", []string{"copilot", "login"})
 		}},
 		copilotKeyRow(d),
+		{"OAuth", "GitHub OAuth (copilot / gh) " + bracket(loggedIn, "logged in", "not logged in"), "", func() bool {
+			return copilotOAuth(d)
+		}},
 		{"Login", "browser sign-in (copilot login)", "", func() bool {
 			return signIn(d, "copilot", []string{"copilot", "login"})
 		}},
@@ -472,6 +493,22 @@ func copilotMenu(d *dialog) agentMenu {
 		}},
 	}
 	return agentMenu{st, rows}
+}
+
+// copilotOAuth picks between Copilot's browser OAuth flow and GitHub CLI OAuth.
+func copilotOAuth(d *dialog) bool {
+	idx, err := d.shell().Pick("copilot — OAuth sign-in", [][2]string{
+		{"Copilot OAuth (browser)", "copilot login"},
+		{"GitHub CLI OAuth (browser)", "gh auth login"},
+	})
+	switch {
+	case err != nil || idx < 0:
+		return false
+	case idx == 0:
+		return signIn(d, "copilot", []string{"copilot", "login"})
+	default:
+		return signIn(d, "gh", []string{"gh", "auth", "login"})
+	}
 }
 
 // copilotFallback names the first usable fallback and its condition after the intended pin or GitHub login.
@@ -602,17 +639,21 @@ func pickCopilotPin(d *dialog, title, key string, choices [][2]string, cur strin
 	return true
 }
 
-// copilotKeyRow pastes (or rotates) a GitHub token into COPILOT_GITHUB_TOKEN; it outranks gh's active account.
+// copilotKeyRow offers browser login or pasting/rotating a GitHub token into COPILOT_GITHUB_TOKEN.
 func copilotKeyRow(d *dialog) billingRow {
 	env := providers.CopilotTokenEnv
 	_, src, ok := vault.Get(env)
 	stored := ok && src != "env"
 	return billingRow{modeAPIKey, "GitHub token (" + env + ") " + bracket(stored, "token set", "no token"), modeAPIKey, func() bool {
 		kt := configure.KeyTarget{Label: "copilot", EnvVar: env, FixCmd: "claude-code vault set secrets " + env}
-		if stored {
-			return ensureKey(d, kt, true)
+		switch pickKeyOrLogin(d, kt, stored, "copilot login", func() bool { return signIn(d, "copilot", []string{"copilot", "login"}) }) {
+		case keyLoggedIn:
+			return pinOwnLogin(d, "copilot")
+		case keyStored:
+			return true
+		default:
+			return false
 		}
-		return runAuthOption(d, kt, configure.AuthOption{Action: "Paste API key", Env: env})
 	}}
 }
 
@@ -682,6 +723,33 @@ func pinCopilotProfile(d *dialog, user string) bool {
 	return true
 }
 
+// runOpencodeSignIn runs `opencode auth login`, reports failures on d, and refreshes discovery on success.
+func runOpencodeSignIn(d *dialog) bool {
+	if err := opencodeSignIn(); err != nil {
+		d.printf("opencode: %v\n", err)
+		return false
+	}
+	configure.DiscoverAfterSignin()
+	return true
+}
+
+// opencodeKeyRow offers browser login (`opencode auth login`) or pasting/rotating OPENCODE_API_KEY in the vault.
+func opencodeKeyRow(d *dialog) billingRow {
+	const env = "OPENCODE_API_KEY"
+	_, _, hasKey := vault.Get(env)
+	return billingRow{modeAPIKey, "OpenCode key (" + env + ") " + bracket(hasKey, "key set", "no key"), modeAPIKey, func() bool {
+		kt := configure.KeyTarget{Label: "opencode", EnvVar: env, FixCmd: "claude-code vault set secrets " + env}
+		switch pickKeyOrLogin(d, kt, hasKey, "opencode auth login", func() bool { return runOpencodeSignIn(d) }) {
+		case keyLoggedIn:
+			return pinOwnLogin(d, "opencode")
+		case keyStored:
+			return true
+		default:
+			return false
+		}
+	}}
+}
+
 // opencodeMenu keeps account management behind the shared agent layout.
 func opencodeMenu(d *dialog) agentMenu {
 	st := agentState{mode: modeNone}
@@ -691,14 +759,9 @@ func opencodeMenu(d *dialog) agentMenu {
 		st = agentState{modeSubscription, providers.Subscription{}, true}
 	}
 	return agentMenu{st, []billingRow{
-		{"Login", "opencode auth login", "", func() bool {
-			if err := opencodeSignIn(); err != nil {
-				d.printf("opencode: %v\n", err)
-				return false
-			}
-			configure.DiscoverAfterSignin()
-			return true
-		}},
+		opencodeKeyRow(d),
+		{"OAuth", "browser OAuth (opencode auth login)", "", func() bool { return runOpencodeSignIn(d) }},
+		{"Login", "opencode auth login", "", func() bool { return runOpencodeSignIn(d) }},
 		{"Accounts", "manage connected accounts", "", func() bool { runOpencodePage(d); return d.changed }},
 	}}
 }
@@ -710,11 +773,39 @@ func runAgy(d *dialog) bool {
 	return ok
 }
 
+// geminiKeyRow offers browser login (`agy`) or GEMINI_API_KEY paste, pinning the google key profile when present.
+func geminiKeyRow(d *dialog, pinned string) billingRow {
+	p, hasKey := d.reg.KeyPresent("google")
+	env := "GEMINI_API_KEY"
+	if p != nil && p.Auth.Env != "" {
+		env = p.Auth.Env
+	} else if !hasKey {
+		_, _, hasKey = vault.Get(env)
+	}
+	return billingRow{modeAPIKey, "Gemini key (" + env + ") " + bracket(hasKey, "key set", "no key"), modeAPIKey, func() bool {
+		kt := configure.KeyTarget{Label: "antigravity", EnvVar: env, FixCmd: "claude-code vault set secrets " + env, Provider: p}
+		switch pickKeyOrLogin(d, kt, hasKey, "agy acp --login", func() bool { return geminiKeyUnpin(d, pinned) && runAgy(d) }) {
+		case keyLoggedIn:
+			return pinOwnLogin(d, "gemini")
+		case keyStored:
+			if kp := d.reg.ProfileBy("google", providers.AuthKey); kp != nil {
+				if _, err := writeAgentField(d, "gemini", "PROFILE", kp.Name); err != nil {
+					d.printf("gemini: %v\n", err)
+					return false
+				}
+			}
+			return true
+		default:
+			return false
+		}
+	}}
+}
+
 func geminiMenu(d *dialog) agentMenu {
 	st, auth := ownLoginState("gemini")
 	loginSel := auth.Present
 	pinned := configure.AgentField(vault.GetAgentRecord("gemini"), "PROFILE")
-	if p, ok := d.reg.KeyPresent("google"); ok && (!loginSel || p != nil && pinned == p.Name) {
+	if p, ok := d.reg.KeyPresent("google"); ok && (!loginSel || (p != nil && pinned == p.Name)) {
 		st = agentState{mode: modeAPIKey, verified: p == nil || configure.KeyVerified(p)}
 	}
 	return agentMenu{st, []billingRow{
@@ -728,7 +819,10 @@ func geminiMenu(d *dialog) agentMenu {
 			}
 			return runAgy(d)
 		}},
-		geminiKeyRow(d),
+		geminiKeyRow(d, pinned),
+		{"OAuth", "Google OAuth via agy " + bracket(loginSel, "logged in", "not logged in"), "", func() bool {
+			return geminiKeyUnpin(d, pinned) && runAgy(d)
+		}},
 		{"Login", "sign-in link, paste the code (agy acp --login)", "", func() bool {
 			return geminiKeyUnpin(d, pinned) && runAgy(d)
 		}},
@@ -748,28 +842,6 @@ func geminiKeyUnpin(d *dialog, pinned string) bool {
 		return false
 	}
 	return true
-}
-
-// geminiKeyRow ensures the Google Gemini API key in the vault and pins gemini to that profile.
-func geminiKeyRow(d *dialog) billingRow {
-	key := keyRow(d, "gemini", "google", "Gemini key, pay per token (gemini-api)")
-	ensure := key.run
-	key.run = func() bool {
-		if !ensure() {
-			return false
-		}
-		p := d.reg.ProfileBy("google", providers.AuthKey)
-		if p == nil {
-			return false
-		}
-		_, err := writeAgentField(d, "gemini", "PROFILE", p.Name)
-		if err != nil {
-			d.printf("gemini: %v\n", err)
-			return false
-		}
-		return true
-	}
-	return key
 }
 
 // geminiVSCodeWindow picks a profile (blank is the Google login) and opens `gemini vscode` on it; it pins nothing.

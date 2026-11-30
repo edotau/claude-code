@@ -659,3 +659,43 @@ func TestAgentRouteRowsWidthFitsEightyColumns(t *testing.T) {
 		keysMenu(d)
 	}
 }
+
+func TestPickKeyOrLoginBranches(t *testing.T) {
+	vaulttest.UseKeyring(t)
+	t.Setenv("PATH", t.TempDir())
+	kt := configure.KeyTarget{Label: "x", EnvVar: "PICK_KEY_OR_LOGIN_SECRET"}
+
+	loggedIn := false
+	d, _ := newDialog("1\n")
+	if got := pickKeyOrLogin(d, kt, false, "x login", func() bool { loggedIn = true; return true }); got != keyLoggedIn || !loggedIn {
+		t.Fatalf("pick 1: got=%v loggedIn=%v, want keyLoggedIn/true", got, loggedIn)
+	}
+
+	d, out := newDialog("2\nsecret-pasted-value-001\n")
+	if got := pickKeyOrLogin(d, kt, false, "x login", func() bool { t.Error("login must not run"); return false }); got != keyStored {
+		t.Fatalf("pick 2: got=%v, want keyStored\n%s", got, out.String())
+	}
+	if v, src, ok := vault.Get(kt.EnvVar); !ok || src != "vault" || v != "secret-pasted-value-001" {
+		t.Errorf("vault.Get = (%q, %q, %v)", v, src, ok)
+	}
+	if strings.Contains(out.String(), "secret-pasted-value-001") {
+		t.Fatalf("transcript leaked raw secret:\n%s", out.String())
+	}
+
+	d, _ = newDialog("\n")
+	if got := pickKeyOrLogin(d, kt, true, "x login", func() bool { t.Error("login must not run"); return false }); got != keyCancelled {
+		t.Errorf("cancel: got=%v, want keyCancelled", got)
+	}
+}
+
+func TestEditSecretOffersBrowserLoginForAgentKeys(t *testing.T) {
+	vaulttest.UseKeyring(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	d, out := newDialog("\n")
+	editSecret(d, configure.TrackedSecret{Name: "ANTHROPIC_API_KEY"})
+	for _, want := range []string{"Browser login", "claude auth login", "Paste API key"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("editSecret(ANTHROPIC_API_KEY) missing %q:\n%s", want, out.String())
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
@@ -42,35 +43,106 @@ var AgySignInTimeout = 10 * time.Minute
 // AgyStopGrace is how long SIGINT gets to land before AgySignIn escalates to SIGTERM, then to SIGKILL.
 var AgyStopGrace = 3 * time.Second
 
-// AgySignIn runs agy on the real terminal and stops it once its login marker appears, on timeout, or when it exits.
+// agyOAuthSuccessMarker is the line agy writes to --log-file once Google OAuth succeeds.
+const agyOAuthSuccessMarker = "OAuth: authenticated successfully as "
+
+// AgySignIn runs agy on the terminal and stops it once OAuth succeeds (log line or marker), or on cancel/timeout.
 func AgySignIn() (ok bool, msg string) {
 	defer proc.Preserve()()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return false, fmt.Sprintf("agy: %v", err)
 	}
-	snaps := agyMarkerSnapsOf(gemini.AgyLoginMarkers(home)) // agy has written its token to either path across versions
+	snaps := agyMarkerSnapsOf(gemini.AgyLoginMarkers(home))
 	cmd := AgyCommand()
+	logPath := attachAgyLog(cmd)
+	if logPath != "" {
+		defer func() { _ = os.Remove(logPath) }()
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return false, fmt.Sprintf("agy: %v", err)
 	}
-	done := make(chan struct{}) // closed on exit; the login marker, not agy's exit status, decides sign-in
+	ok, msg = waitAgySignIn(cmd, snaps, logPath)
+	if proc.IsTerminal(os.Stdout) {
+		_, _ = os.Stdout.WriteString("\x1b[?1049l\x1b[?2004l")
+	}
+	return ok, msg
+}
+
+// attachAgyLog appends --log-file <tmp> for an agy command (bare or acp --login); sh test scripts stay untouched.
+func attachAgyLog(cmd *exec.Cmd) string {
+	if cmd == nil || cmd.Err != nil || len(cmd.Args) == 0 {
+		return ""
+	}
+	isAgy := len(cmd.Args) == 1 || (len(cmd.Args) == 3 && cmd.Args[1] == "acp" && cmd.Args[2] == "--login")
+	if !isAgy {
+		return ""
+	}
+	f, err := os.CreateTemp("", "agy-signin-*.log")
+	if err != nil {
+		return ""
+	}
+	path := f.Name()
+	_ = f.Close()
+	cmd.Args = append(cmd.Args, "--log-file", path)
+	return path
+}
+
+// agySignedInFromLog reads agy's --log-file for the OAuth success line and returns the authenticated email.
+func agySignedInFromLog(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	_, after, found := strings.Cut(string(b), agyOAuthSuccessMarker)
+	if !found {
+		return "", false
+	}
+	email, _, _ := strings.Cut(after, "\n")
+	return strings.TrimSpace(email), true
+}
+
+// agySignedInMsg formats the sign-in message, including email when agy logged one.
+func agySignedInMsg(email string) string {
+	if email != "" {
+		return fmt.Sprintf("%-10s signed in (%s)", "agy", email)
+	}
+	return fmt.Sprintf("%-10s signed in", "agy")
+}
+
+// waitAgySignIn polls snaps and logPath until agy authenticates, exits, is interrupted, or times out.
+func waitAgySignIn(cmd *exec.Cmd, snaps agyMarkerSnaps, logPath string) (ok bool, msg string) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	deadline := time.Now().Add(AgySignInTimeout)
 	ticker := time.NewTicker(AgySignInPoll)
 	defer ticker.Stop()
+	check := func() (string, bool) {
+		if email, ok := agySignedInFromLog(logPath); ok {
+			return email, true
+		}
+		return "", snaps.changed()
+	}
 	for {
-		if snaps.changed() {
+		if email, signedIn := check(); signedIn {
 			stopAgy(cmd, done)
-			return true, fmt.Sprintf("%-10s signed in", "agy")
+			return true, agySignedInMsg(email)
 		}
 		select {
 		case <-done:
-			if snaps.changed() { // agy may have written the marker right before exiting
-				return true, fmt.Sprintf("%-10s signed in", "agy")
+			if email, signedIn := check(); signedIn {
+				return true, agySignedInMsg(email)
 			}
 			return false, "agy: not signed in"
+		case <-ctx.Done():
+			stopAgy(cmd, done)
+			return false, "agy: sign-in cancelled"
 		case now := <-ticker.C:
 			if now.After(deadline) {
 				stopAgy(cmd, done)
@@ -115,10 +187,10 @@ func agySignedInSince(marker string, before []byte, beforeInfo os.FileInfo) bool
 	return err == nil && (beforeInfo == nil || !afterInfo.ModTime().Equal(beforeInfo.ModTime()))
 }
 
-// stopAgy stops a still-running agy and its descendants: SIGINT, then SIGTERM, then SIGKILL, each after AgyStopGrace.
+// stopAgy stops a still-running agy and its descendants: SIGTERM, then SIGINT, then SIGKILL, each after AgyStopGrace.
 func stopAgy(cmd *exec.Cmd, done <-chan struct{}) {
 	desc := proc.Descendants(cmd.Process.Pid)
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		_ = cmd.Process.Signal(sig)
 		signalAliveDescendants(desc, sig)
 		if waitAgy(done, desc) {
