@@ -3,6 +3,7 @@
 package safety
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"go/scanner"
@@ -337,19 +338,20 @@ func goCode(src string) string {
 	return string(b)
 }
 
-// branchRemoved is the text of lines the lane branch removed from path since the merge-base, so restoring them adds nothing.
+// branchRemoved is the lines the branch removed from path since the merge-base; restoring them adds nothing.
 func branchRemoved(path string) string {
+	ctx := context.Background()
 	dir := filepath.Dir(path)
-	base, err := exec.Command("git", "-C", dir, "merge-base", "HEAD", "main").Output()
+	base, err := exec.CommandContext(ctx, "git", "-C", dir, "merge-base", "HEAD", "main").Output()
 	if err != nil {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", dir, "diff", "-U0", strings.TrimSpace(string(base))+"..HEAD", "--", filepath.Base(path)).Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "-U0", strings.TrimSpace(string(base))+"..HEAD", "--", filepath.Base(path)).Output()
 	if err != nil {
 		return ""
 	}
 	var rm []string
-	for _, l := range strings.Split(string(out), "\n") {
+	for _, l := range strings.SplitSeq(string(out), "\n") {
 		if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") {
 			rm = append(rm, l[1:])
 		}
