@@ -654,6 +654,16 @@ func writePayloads(agent, cwd string, files []string) []string {
 	return out
 }
 
+// runWrites runs each PreToolUse payload under flag and reports whether any was denied or rewritten.
+func runWrites(payloads []string, flag string) (deny, redirected bool) {
+	for _, p := range payloads {
+		code, stdout, _ := runFlags(settings.EventPreToolUse, strings.NewReader(p), flag)
+		deny = deny || denied(code, stdout)
+		redirected = redirected || strings.Contains(stdout, `"updatedInput"`)
+	}
+	return deny, redirected
+}
+
 // A Codex file write reaches the docs gates through its rendered matcher and the event form, decided as Claude's Write.
 func TestCodexFileWriteRunsDocGates(t *testing.T) {
 	cfg := t.TempDir()
@@ -675,12 +685,7 @@ func TestCodexFileWriteRunsDocGates(t *testing.T) {
 		for _, agent := range []string{core.AgentClaude, core.AgentCodex} {
 			t.Setenv(settings.AgentEnv, agent)
 			for _, flag := range []string{"--" + c.gate, settings.AllFlag} {
-				redirected, deny := false, false
-				for _, p := range writePayloads(agent, repo, c.files) {
-					code, stdout, _ := runFlags(settings.EventPreToolUse, strings.NewReader(p), flag)
-					deny = deny || denied(code, stdout)
-					redirected = redirected || strings.Contains(stdout, `"updatedInput"`)
-				}
+				deny, redirected := runWrites(writePayloads(agent, repo, c.files), flag)
 				if deny {
 					t.Errorf("%s %s %s %v: denied, want a redirect or note", agent, flag, c.gate, c.files)
 				}
