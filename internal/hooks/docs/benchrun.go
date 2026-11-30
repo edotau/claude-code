@@ -1184,7 +1184,7 @@ func (t *benchTally) add(base string) {
 	}
 }
 
-// benchRegression is the result's first judged increase; a run made under load is non-current and yields none.
+// benchRegression is the first judged increase, or "" under load.
 func benchRegression(result string, m benchMarker) string {
 	if m.UnderLoad || m.Retry == "wanted" {
 		return ""
