@@ -103,3 +103,6 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   and the pre-push build + `make audit` stay. Within one session's dispatch, the hand-back hook may refuse a relay
   leaf's own (`status=self`) answer up to 2 times so the asked agent runs, then delivers it as BLOCKED/unverified;
   this never applies between sessions (owner, 2026-11-29).
+- **R39 No tests as techdebt:** a missing, wanted or proposed test is never filed as techdebt, by a session, a review
+  loop or a memory job; a test gap is either written now (R15's one basic test) or dropped. Preferred test work is
+  removing stale tests and folding duplicates, not adding coverage (owner, 2026-11-30).
