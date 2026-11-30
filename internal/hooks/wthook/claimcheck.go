@@ -276,7 +276,10 @@ func ClaimCheck(in *core.Input) core.Result {
 // checkEdit moves a live-checkout edit into the quick lane, else runs the lanes verdict and the claim check.
 func checkEdit(ctx context.Context, in *core.Input, cmd string, edits []string, git bool) core.Result {
 	quick, moved := quickEdit(ctx, in)
-	if moved {
+	if moved { // the peer-claim notes for the live file still apply; the rewrite stays
+		rest := checkRest(ctx, in, cmd, edits, git)
+		quick.Context = core.JoinContext(quick.Context, rest.Context)
+		quick.Stderr = strings.TrimSpace(quick.Stderr + "\n" + rest.Stderr)
 		return quick
 	}
 	lane := laneVerdict(ctx, in, cmd, edits)
