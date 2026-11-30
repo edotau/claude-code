@@ -141,14 +141,14 @@ func reviewResolve(args []string, stdout io.Writer) int {
 }
 
 var reviewRoundPage = helptext.Page{
-	Usage: "claude-code review round <ledger> [--format text|json]",
+	Usage: "claude-code review round <ledger> [--format text|json|md]",
 	About: "Rounds, open and settled counts, not-run reviewers and the stop reason.",
 }
 
 // reviewRound is `review round <ledger>`: the ledger's status, or the whole ledger as JSON.
 func reviewRound(args []string, stdout io.Writer) int {
 	fs := helptext.NewFlagSet("review round", reviewRoundPage)
-	format := helptext.FormatFlag(fs)
+	format := fs.String("format", helptext.Text, "output format: text|json|md (md writes the report file and prints its path)")
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -182,7 +182,7 @@ func claimOverlap(a, b string) float64 {
 func claimWords(s string) map[string]bool {
 	words := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
-		if utf8.RuneCountInString(w) >= 4 {
+		if len([]rune(w)) >= 4 {
 			words[w] = true
 		}
 	}
@@ -895,10 +895,20 @@ func parseSpan(s string) (fixSpan, error) {
 	return fixSpan{File: filepath.ToSlash(s[:i]), Start: start, End: end}, nil
 }
 
-// ReviewRoundStatus is `review round`: the ledger's status text, or the whole ledger as JSON.
+// ReviewRoundStatus is `review round`: the ledger's status text, the whole ledger as JSON, or "md": the report file.
 func ReviewRoundStatus(id, format string, w io.Writer) error {
 	st, err := loadReview(id)
 	if err != nil {
+		return err
+	}
+	if format == "md" {
+		path, err := writeReviewReport(&st)
+		if err == nil {
+			_, err = fmt.Fprintln(w, path)
+		}
+		return err
+	}
+	if err := helptext.CheckFormat(format); err != nil {
 		return err
 	}
 	if format == helptext.JSON {
@@ -975,4 +985,102 @@ func (st *reviewFile) openBySeverity() map[string]int {
 		}
 	}
 	return open
+}
+
+// reviewReportPath is where `review round --format md` writes the report: reports/ in the store, one per ledger.
+func reviewReportPath(id string) string {
+	return paths.MemorySub("reports", memory.DatedName("review-"+id, time.Now())+".md")
+}
+
+// findingReviewer is the reviewer part of a finding id "<reviewer>-<round>-<n>".
+func findingReviewer(id string) string {
+	for range 2 {
+		if i := strings.LastIndex(id, "-"); i > 0 {
+			id = id[:i]
+		}
+	}
+	return id
+}
+
+// reportFindings is every finding once (its newest state), escalations first, then by severity, most severe first.
+func (st *reviewFile) reportFindings() []roundFinding {
+	var all []roundFinding
+	for _, r := range st.Rounds {
+		for _, f := range r.Findings {
+			if i := slices.IndexFunc(all, func(p roundFinding) bool { return p.ID == f.ID }); i >= 0 {
+				all[i] = f
+			} else {
+				all = append(all, f)
+			}
+		}
+	}
+	rank := func(f roundFinding) int {
+		if f.Resolution == "escalate" {
+			return -int(severity.Critical) - 1
+		}
+		return -int(severity.Of(f.Severity))
+	}
+	slices.SortStableFunc(all, func(a, b roundFinding) int { return cmp.Compare(rank(a), rank(b)) })
+	return all
+}
+
+func reportFinding(b *strings.Builder, f roundFinding) {
+	fmt.Fprintf(b, "- **%s** `%s` reviewer %s, `%s:%d`: %s\n", f.Severity, f.ID, findingReviewer(f.ID), f.File, f.Line, oneLine(f.Claim))
+	how := cmp.Or(f.Resolution, "open")
+	if f.Cite != "" {
+		how += ", cite `" + f.Cite + "`"
+	}
+	if s := f.FixSpan; s != nil {
+		how += fmt.Sprintf(", edit `%s:%d-%d`", s.File, s.Start, s.End)
+	}
+	fmt.Fprintf(b, "  - resolution: %s\n", how)
+}
+
+// markdown is the ledger's report: target, findings, rounds, settled and suppressed rows, stop reason and counts.
+func (st *reviewFile) markdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Review %s\n\nTarget: `%s`\nDiff range: `%s..%s`\n", st.ID, cmp.Or(st.Tree, st.Repo, "unknown"), cmp.Or(st.Base, st.Head), st.Head)
+	counts := map[string]int{}
+	findings := st.reportFindings()
+	for _, f := range findings {
+		counts[cmp.Or(f.Resolution, "open")]++
+	}
+	reason, done := st.stop()
+	state := "open"
+	if counts["open"] == 0 {
+		state = "resolved"
+	}
+	fmt.Fprintf(&b, "\nStatus: %s\nStop: %s\nCounts: fixed %d, contested %d, escalated %d, techdebt %d, open %d\n",
+		state, cmp.Or(map[bool]string{true: reason}[done], "none, continue"), counts["fix"], counts["contest"], counts["escalate"], counts[resTechdebt], counts["open"])
+	b.WriteString("\n## Findings\n\n")
+	for _, f := range findings {
+		reportFinding(&b, f)
+	}
+	b.WriteString("\n## Rounds\n\n")
+	for _, r := range st.Rounds {
+		fmt.Fprintf(&b, "- round %d, phase %s, family %s\n", r.N, cmp.Or(r.Phase, "other"), cmp.Or(r.Family, "unknown"))
+		for _, v := range r.Reviewers {
+			fmt.Fprintf(&b, "  - %s %s: %s\n", v.Agent, v.Model, v.Status)
+		}
+	}
+	b.WriteString("\n## Settled\n\n")
+	for _, f := range st.Settled {
+		fmt.Fprintf(&b, "- `%s` `%s:%d` %s (%s)\n", f.ID, f.File, f.Line, oneLine(f.Claim), cmp.Or(f.Resolution, "settled"))
+	}
+	b.WriteString("\n## Suppressed\n\n")
+	for _, r := range st.Rounds {
+		for _, s := range r.Suppressed {
+			fmt.Fprintf(&b, "- round %d %s `%s:%d` (settled %s) %s\n", r.N, s.Severity, s.File, s.Line, s.SettledID, oneLine(s.Claim))
+		}
+	}
+	return b.String()
+}
+
+// writeReviewReport writes the Markdown report and returns its path.
+func writeReviewReport(st *reviewFile) (string, error) {
+	path := reviewReportPath(st.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	return path, paths.AtomicWrite(path, []byte(st.markdown()), 0o644)
 }

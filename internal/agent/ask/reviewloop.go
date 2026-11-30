@@ -1142,6 +1142,9 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	if err != nil {
 		return helptext.Fail("review loop: %v", err)
 	}
+	if path, err := writeReviewReport(&d.st); err == nil {
+		fmt.Fprintf(os.Stderr, "report: %s\n", path)
+	}
 	return rc
 }
 
