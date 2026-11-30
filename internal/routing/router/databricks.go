@@ -392,7 +392,6 @@ func (t *RouteTable) gateBase(
 		group = append(group, t.gateVendor(ctx, pg, alias, agent, group, st, o, now, configured, res)...)
 	} else {
 		group = t.gateAgent(ctx, alias, agent, st, o, now, configured, res)
-		group = append(group, t.gateRecordFallback(ctx, pg, alias, agent, spec, group, st, o, now, configured, res)...)
 		// native agy login: the GEMINI_MODEL pin beats the table cell, spelled bare (model ids are provider-neutral)
 		if agent == "gemini" && spec.Model != "" {
 			pin := spec.Model
@@ -403,6 +402,7 @@ func (t *RouteTable) gateBase(
 				group[i].Model = pin
 			}
 		}
+		group = append(group, t.gateRecordFallback(ctx, pg, alias, agent, spec, group, st, o, now, configured, res)...)
 	}
 	return group
 }
