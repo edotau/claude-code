@@ -395,16 +395,18 @@ func lostLinesFor(label, path string, theirs, next []byte) ([]string, error) {
 	if base == nil {
 		return nil, nil
 	}
-	return lostLines(theirs, base, next), nil
+	return lostLines(theirs, base, next, strings.HasSuffix(path, ".json")), nil
 }
 
-// lostLines returns theirs-only lines (trimmed, comma-insensitive, de-duplicated) in neither base nor next.
-func lostLines(theirs, base, next []byte) []string {
+// lostLines returns theirs-only lines (trimmed, de-duplicated; comma-insensitive for JSON) in neither base nor next.
+func lostLines(theirs, base, next []byte, json bool) []string {
 	in := func(b []byte) map[string]bool {
 		m := map[string]bool{}
 		for l := range strings.SplitSeq(string(b), "\n") {
-			// a trailing comma moves when sorted JSON keys reorder; it is not a hand edit
-			if l = strings.TrimSuffix(strings.TrimRight(l, " \t\r"), ","); l != "" {
+			if l = strings.TrimRight(l, " \t\r"); json { // a JSON trailing comma moves when keys reorder: no hand edit
+				l = strings.TrimSuffix(l, ",")
+			}
+			if l != "" {
 				m[l] = true
 			}
 		}
