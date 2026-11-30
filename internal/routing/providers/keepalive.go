@@ -40,7 +40,7 @@ func keepaliveFresh(record string) bool {
 
 // keepaliveUser refreshes a stored user login that is due; a dead mark waits out its window, or lasts under an SP.
 func keepaliveUser(ctx context.Context, p *Provider) (bool, error) {
-	if p.Identity == IdentitySP {
+	if p.Auth.SPClientID != "" {
 		return false, nil
 	}
 	if keepaliveFresh(p.Name) {
