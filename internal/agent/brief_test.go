@@ -96,7 +96,7 @@ func assertBriefContract(t *testing.T, first string, input BriefInput) {
 		"- A `python3` heredoc that rewrites a file is a splice script; write a helper script with Write, not heredoc + chmod.\n" +
 			"- Every `rm` names a literal path: no `$(...)`, unquoted variable or glob; never `rm` in `bash -c`/`sh -c`.\n" +
 			"- Never read/export live vault or provider config (`vault ls`, `vault get`) unless the brief names it; use fixtures.",
-		"test cases are proposals in the hand-back", "Order: format → lint → live check; run no test of any shape"} {
+		"propose no test and file none as techdebt (R39)", "Order: format → lint → live check; run no test of any shape"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("brief missing restored rule %q", want)
 		}
