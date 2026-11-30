@@ -49,15 +49,12 @@ var oneShotClient = httpx.NewClient(0, func() http.RoundTripper {
 
 // oneShotRedirect is SameOriginRedirect that also refuses a gateway destination or one leaving Databricks serving.
 func oneShotRedirect(req *http.Request, via []*http.Request) error {
-	if err := httpx.SameOriginRedirect(req, via); err != nil {
-		return err
-	}
 	serving := strings.Trim(served.ServingRoot, "/")
 	leaves := firstSegment(via[0].URL.Path) == serving && firstSegment(req.URL.Path) != serving
-	if served.IsGatewayPath(req.URL.Path) || leaves {
+	if served.IsGatewayPath(req.URL.Path) || leaves { // checked first: a gateway hop is fatal, never retried
 		return gatewayRefused("refused redirect: it leaves the serving endpoint, and the harness never routes to Unity AI Gateway")
 	}
-	return nil
+	return httpx.SameOriginRedirect(req, via)
 }
 
 func firstSegment(path string) string {
