@@ -284,3 +284,28 @@ func TestExtractRefusalsExpireAndLedgerPrunes(t *testing.T) {
 		t.Fatalf("old ledger record was not pruned: %q, %v", data, err)
 	}
 }
+
+func TestExtractClassOf(t *testing.T) {
+	const day = 24 * time.Hour
+	row := func(folder, name string, a extractAction, why extractReason, age time.Duration) extractRow {
+		return extractRow{Path: folder + "/" + name, Folder: folder, Action: a, Reason: why, Age: age}
+	}
+	for _, c := range []struct {
+		r    extractRow
+		want extractClass
+	}{
+		{row("reports", "implementation-x.md", extractKeep, extractLinked, 40*day), ""},
+		{row("reports", "x.md", extractPurge, extractEmpty, day), classEmpty},
+		{row("notes", "x.md", extractPurge, extractDuplicate, day), classDuplicate},
+		{row("worktrees", "x.md", extractPurge, extractMissingBranch, 8*day), classWorktreeGone},
+		{row("reports", "x.md", extractPurge, extractResultInGit, 8*day), classReportInGit},
+		{row("notes", "x.md", extractPurge, extractReason("other"), day), classPurgeOther},
+		{row("reports", "wave-1.md", extractRewrite, extractLowValue, 14*day), classLeafReport},
+		{row("reports", "wave-1.md", extractRewrite, extractLowValue, 13*day), ""},
+		{row("reports", "audit.md", extractRewrite, extractLowValue, 14*day), classReportWeekly},
+		{row("handoffs", "h.md", extractRewrite, extractLowValue, 7*day), classHandoffWeek},
+		{row("handoffs", "h.md", extractRewrite, extractLowValue, 6*day), ""},
+	} {
+		extractRunEqual(t, extractClassOf(c.r), c.want)
+	}
+}

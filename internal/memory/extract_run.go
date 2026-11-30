@@ -75,7 +75,7 @@ func validateExtractRun(o ExtractRunOptions) error {
 		return errors.New("specify --dry-run or --purge")
 	}
 	if o.ByClass && !o.DryRun {
-		return errors.New("--by-class runs only with --dry-run; the per-class purge waits for the owner's yes")
+		return errors.New("--by-class requires --dry-run")
 	}
 	if o.Format != "" && o.Format != "text" && o.Format != "json" {
 		return errors.New("--format must be text or json")
@@ -96,6 +96,9 @@ func extractRun(root string, o ExtractRunOptions) (rep extractRunReport, err err
 	rep.ExtractResult = result
 	if err != nil {
 		return rep, err
+	}
+	if o.ByClass && o.DryRun {
+		extractClassify(&rep.ExtractResult)
 	}
 	rep.RemainingSHA256, err = extractRemainingHash(root)
 	if err != nil {
@@ -145,7 +148,7 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 
 func printExtractClasses(w io.Writer, rep extractRunReport) error {
 	for _, c := range rep.Classes {
-		if _, err := fmt.Fprintf(w, "class %s effect=%s files=%d bytes=%d why=%q\n", c.Class, c.Effect, c.Files, c.Bytes, c.Why); err != nil {
+		if _, err := fmt.Fprintf(w, "class %s effect=%s(proposed) files=%d bytes=%d why=%q\n", c.Class, c.Effect, c.Files, c.Bytes, c.Why); err != nil {
 			return err
 		}
 		for _, p := range c.Paths {
@@ -154,7 +157,18 @@ func printExtractClasses(w io.Writer, rep extractRunReport) error {
 			}
 		}
 	}
-	_, err := fmt.Fprintf(w, "dry run: nothing deleted; %d classes\n", len(rep.Classes))
+	classified := 0
+	for _, c := range rep.Classes {
+		classified += c.Files
+	}
+	candidates := 0
+	for _, r := range rep.Rows {
+		if r.Action != extractKeep {
+			candidates++
+		}
+	}
+	_, err := fmt.Fprintf(w, "dry run: nothing deleted; %d classes, %d files; %d candidates unclassified\n",
+		len(rep.Classes), classified, candidates-classified)
 	return err
 }
 

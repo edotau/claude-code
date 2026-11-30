@@ -827,7 +827,6 @@ func classifyExtract(storeRoot string, opts extractOptions) (ExtractResult, erro
 		}
 	}
 	extractDuplicates(files)
-	extractClassify(files)
 	return extractResult(files), nil
 }
 
@@ -1170,7 +1169,6 @@ func extractResult(files []extractFile) ExtractResult {
 		result.Folders = append(result.Folders, *total)
 	}
 	slices.SortFunc(result.Folders, func(a, b extractFolderTotal) int { return strings.Compare(a.Folder, b.Folder) })
-	result.Classes = extractClassTotals(result.Rows)
 	return result
 }
 
