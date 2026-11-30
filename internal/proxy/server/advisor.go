@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/proxy/translate"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -35,6 +38,47 @@ const (
 	advisorAsk        = "Give the executor concise strategic advice for its next step: the approach, the risks, " +
 		"and what to check before it finishes. Do not call tools."
 )
+
+// settingsAdvisorID is settings.json's advisorModel as a canonical id, read once per proxy; "" when unset or unknown.
+func (r *Router) settingsAdvisorID() string {
+	r.advisorOnce.Do(func() {
+		raw, err := os.ReadFile(settings.SettingsFile())
+		var s struct {
+			AdvisorModel string `json:"advisorModel"`
+		}
+		if err != nil || json.Unmarshal(raw, &s) != nil || s.AdvisorModel == "" {
+			return
+		}
+		r.advisorID, _, _ = models.Resolve(s.AdvisorModel)
+	})
+	return r.advisorID
+}
+
+// withAdvisorTool adds the advisor tool to a Databricks Anthropic request that has tools and none, if settings name one.
+func (r *Router) withAdvisorTool(t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
+	id := ""
+	if !count && anthropic && t.Provider.Preset == providers.PresetDatabricks {
+		id = r.settingsAdvisorID()
+	}
+	var tools []json.RawMessage
+	if id == "" || json.Unmarshal(body.top["tools"], &tools) != nil || len(tools) == 0 {
+		return body
+	}
+	var names []struct{ Name string }
+	if json.Unmarshal(body.top["tools"], &names) != nil || slices.ContainsFunc(names, func(n struct{ Name string }) bool {
+		return n.Name == translate.AdvisorName
+	}) {
+		return body
+	}
+	tool, _ := json.Marshal(map[string]string{"type": "advisor_20260301", "name": translate.AdvisorName, "model": id})
+	top := maps.Clone(body.top)
+	top["tools"], _ = json.Marshal(append(tools, tool))
+	raw, err := json.Marshal(top)
+	if err != nil {
+		return body
+	}
+	return decodeProxyBody(raw)
+}
 
 // advisorLimit is the tool's max_uses (default 3), held to searchRoundCap; 0 when the request has no advisor.
 func advisorLimit(adv *translate.Advisor) int {

@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -290,5 +292,56 @@ func TestReadAdviceOversizedKeepsUsage(t *testing.T) {
 	b, billed, err := readAdvice(resp, "up")
 	if err == nil || !billed || scrapeAnthropicUsage(b).input != 9 {
 		t.Errorf("an oversized 200 was paid for: billed=%v err=%v usage=%+v", billed, err, scrapeAnthropicUsage(b))
+	}
+}
+
+func TestWithAdvisorTool(t *testing.T) {
+	const withTools = `{"model":"m","tools":[{"name":"Bash","input_schema":{}}],"messages":[]}`
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	other := providers.Target{Provider: &providers.Provider{Name: "o", Preset: "openai"}, Model: "m"}
+	cases := []struct {
+		name, id, body string
+		tgt            providers.Target
+		count, want    bool
+	}{
+		{"injected", "claude-fable-5-2", withTools, dbx, false, true},
+		{"no tools", "claude-fable-5-2", `{"model":"m","messages":[]}`, dbx, false, false},
+		{"empty tools", "claude-fable-5-2", `{"tools":[],"messages":[]}`, dbx, false, false},
+		{"count_tokens", "claude-fable-5-2", withTools, dbx, true, false},
+		{"advisor present", "claude-fable-5-2", `{"tools":[{"type":"advisor_20260301","name":"advisor","model":"x"}]}`, dbx, false, false},
+		{"advisor unset", "", withTools, dbx, false, false},
+		{"not databricks", "claude-fable-5-2", withTools, other, false, false},
+	}
+	for _, c := range cases {
+		r := &Router{advisorID: c.id}
+		r.advisorOnce.Do(func() {})
+		got := r.withAdvisorTool(c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
+		adv := translate.AdvisorOf(got.raw)
+		if (adv != nil) != c.want || c.want && (adv.Model != c.id || !strings.Contains(string(got.raw), `"Bash"`)) {
+			t.Errorf("%s: advisor = %+v, body %s", c.name, adv, got.raw)
+		}
+		if !c.want && string(got.raw) != c.body {
+			t.Errorf("%s: body changed: %s", c.name, got.raw)
+		}
+	}
+}
+
+func TestSettingsAdvisorIDResolvesAlias(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"advisorModel":"fable"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Router{}).settingsAdvisorID(); got != "claude-fable-5-2" {
+		t.Errorf("settingsAdvisorID = %q", got)
+	}
+	if got := (&Router{}).settingsAdvisorID(); got == "" {
+		t.Error("second router lost the setting")
+	}
+	if err := os.Remove(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Router{}).settingsAdvisorID(); got != "" {
+		t.Errorf("no settings file: %q", got)
 	}
 }
