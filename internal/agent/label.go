@@ -268,10 +268,10 @@ func WithFix(brief string, bar severity.Bar) string {
 }
 
 var (
-	// fixLineRe: a valid bar on a Fix: line inside the brief's leading header block, not a task line that starts with Fix.
+	// fixLineRe: a one-word Fix: line inside the brief's leading header block, not a task line that starts with Fix.
 	fixLineRe = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)\A(?:[ \t]*#*[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier|Task):[^\n]*\n)*` +
-			`[ \t]*Fix:[ \t]*(critical|(?:high|medium|low)\+|all)[ \t]*(?:\n|\z)`)
+			`[ \t]*Fix:[ \t]*([A-Za-z+]+)[ \t]*(?:\n|\z)`)
 	})
 	tierLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep)\b`) })
 	// deepTaskRe: costly-mistake or large-judgment work; deep when in the task's head or 3+ distinct words.
@@ -315,7 +315,7 @@ var (
 	})
 	// boilerRe: a brief's header lines and code spans name commands and paths, not the work.
 	boilerRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?m)^[ \t]*(?:(?:Run|Owned|Mode|Verify|Report|Tier):.*|Fix:[ \t]*(?i:critical|(?:high|medium|low)\\+|all)[ \t]*)$|`[^`\n]*`")
+		return regexp.MustCompile("(?m)^[ \t]*(?:(?:Run|Owned|Mode|Verify|Report|Tier):.*|(?i:Fix:[ \t]*(?:critical|(?:high|medium|low)\\+?|all)[ \t]*))$|`[^`\n]*`")
 	})
 )
 

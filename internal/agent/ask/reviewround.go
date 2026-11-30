@@ -366,6 +366,7 @@ func (r reviewRound) seriousDirs(bar fixBar) []string {
 	return dirs
 }
 
+// highRepeat is true when the same package keeps owing fixes at the loop bar (MEDIUM+ by default) across rounds.
 func (st *reviewFile) highRepeat() bool {
 	if len(st.Rounds) < highRepeatRounds {
 		return false

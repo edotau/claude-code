@@ -138,7 +138,7 @@ func priorityFor(sev string) string {
 	return "P" + strconv.Itoa(min(int(severity.Critical-sevRank(sev)), 2))
 }
 
-// sevRank is the level of an exact lower-case severity key; info, warning and other tags rank Unknown, as before.
+// sevRank is the level of an exact lower-case severity key; info, warning and other tags rank Unknown (tie).
 func sevRank(sev string) severity.Level {
 	if level, ok := severity.Parse(sev); ok && sev == strings.ToLower(level.String()) {
 		return level

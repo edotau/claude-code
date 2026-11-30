@@ -77,6 +77,8 @@ func reduceFindings(fs []quality.Finding, unjudged bool) reviewVerdict {
 // fixBar is the --fix bar of a review loop.
 type fixBar = severity.Bar
 
+const defaultFixBar = severity.DefaultBar
+
 // serious reports whether the finding must be fixed under bar (zero = the default bar).
 func (f roundFinding) serious(bar severity.Bar) bool { return bar.Serious(severity.Of(f.Severity)) }
 

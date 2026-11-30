@@ -108,8 +108,11 @@ func (b *Bar) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	v, err := ParseBar(t)
+	if err != nil { // a bad spelling reads as the default bar so one entry never blocks loading the ledger
+		v = 0
+	}
 	*b = v
-	return err
+	return nil
 }
 
 // Owes reports whether counts hold any open finding the bar requires fixed.

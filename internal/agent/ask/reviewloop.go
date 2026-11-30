@@ -576,7 +576,7 @@ func (d *reviewLoop) runFixer(prompt string, typed bool) ([]fixOutcome, wire.Usa
 	if typed && nativeSchema(d.fixer) {
 		schema = fixOutcomesSchema
 	}
-	env, err := askLeaf(d.fixer, d.root, prompt, schema)
+	env, err := askLeaf(d.fixer, d.root, agent.WithFix(prompt, cmp.Or(d.o.Fix, defaultFixBar)), schema)
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}

@@ -18,7 +18,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-var gateVerdictLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s+\[MEDIUM\]|^Verdict:|^  \S.*\(score \d+/100\)$`) })
+var gateVerdictLineRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s+\[(?:CRITICAL|HIGH|MEDIUM)\]|^Verdict:|^  \S.*\(score \d+/100\)$`)
+})
 var gateNoiseLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`Noise ratio:|Verdict:|^  \S.*:$`) })
 
 // stagedFiles lists the staged paths; a git failure is an error, never an empty index.
