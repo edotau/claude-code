@@ -17,7 +17,6 @@ import (
 // Issue codes Preflight (or promote) can add to a LandPlan; IssueConflict is what a resolve agent acts on.
 const (
 	issueDetachedTarget     = "detached-target"
-	issueInProgress         = "operation-in-progress"
 	issueUnrelatedHistories = "unrelated-histories"
 	issueCapability         = "merge-tree-capability"
 	IssueConflict           = "conflict"

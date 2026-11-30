@@ -240,7 +240,7 @@ func landFixtureAssertMainUntouched(t *testing.T, main, wantHEAD string) {
 	}
 }
 
-func TestScreenCheckoutsStopsOnTargetMismatch(t *testing.T) {
+func TestScreenCheckoutsContinuesOnTargetMismatch(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
 	plan := &LandPlan{WorktreePath: filepath.Join(t.TempDir(), "missing-worktree")}
@@ -482,7 +482,7 @@ func TestPreflightInProgressOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preflight: %v", err)
 	}
-	if slices.ContainsFunc(plan.Issues, func(iss Issue) bool { return iss.Code == issueInProgress }) {
+	if slices.ContainsFunc(plan.Issues, func(iss Issue) bool { return iss.Code == "operation-in-progress" }) {
 		t.Fatalf("Issues = %v, an operation in progress is noted, not an issue", plan.Issues)
 	}
 }
@@ -618,10 +618,13 @@ func conflictedOwnedWorktree(t *testing.T, session string) *Repo {
 	return repo
 }
 
+// otherPIDOffset puts a second pid well away from the test process's own.
+const otherPIDOffset = 100000
+
 // A live process other than the caller inside the lane is noted on stderr, never an issue.
-func TestPreflightRefusesLaneInUseByAnotherProcess(t *testing.T) {
+func TestPreflightNotesLaneInUseByAnotherProcess(t *testing.T) {
 	repo := conflictedOwnedWorktree(t, "owner-S")
-	for _, tc := range []struct{ pid int }{{os.Getpid()}, {os.Getpid() + 100000}} {
+	for _, tc := range []struct{ pid int }{{os.Getpid()}, {os.Getpid() + otherPIDOffset}} {
 		stubProcesses(t, func(string) ([]Proc, error) { return []Proc{{PID: tc.pid, Comm: "vim"}}, nil })
 		plan, err := Preflight(t.Context(), repo, "feat", "")
 		if err != nil {
