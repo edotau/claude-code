@@ -130,7 +130,7 @@ func TestDbxIdentityRejectsClientWithoutSecret(t *testing.T) {
 		answers = answers[1:]
 		return s, nil
 	}
-	dbxIdentityPrompt(d, "dev", providers.IdentitySP, d.reg.Providers["dev"], "")
+	dbxIdentityPrompt(d, "dev", d.reg.Providers["dev"], "")
 	if d.changed || len(f.calls) != 0 {
 		t.Fatalf("incomplete SP pair performed work: changed=%v calls=%v", d.changed, f.calls)
 	}

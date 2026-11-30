@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -103,12 +102,10 @@ func dbxIdentityBadge(reg *providers.Registry, env string) string {
 	if p == nil {
 		return ""
 	}
-	mode, _ := providers.ResolveIdentity(p.Identity, "")
-	authType, text, ok := dbxState(reg, env)
-	who := map[string]string{providers.AuthM2M: "sp", providers.AuthOAuth: "user", providers.AuthPAT: "pat"}[authType]
-	label := mode
-	if who != "" && who != mode {
-		label += " → " + who
+	_, text, ok := dbxState(reg, env)
+	label := "user"
+	if p.Auth.SPClientID != "" {
+		label = "sp"
 	}
 	return checked(ok && text != dbxExpired, label)
 }
@@ -194,7 +191,7 @@ func runDatabricksEnv(d *dialog, env string) {
 			act("Token", "fresh token, never shown (PAT profile: stored PAT)", func() { dbxMintNow(d, env, false) }),
 			act("Copy token", "clipboard copy, clears in 30s; PAT copies the stored PAT", func() { dbxMintNow(d, env, true) }),
 			act("Apply to agents", "repoint "+strings.Join(dbxAgents, ", ")+": all or one", func() { dbxApply(d, env) }),
-			act("Identity", "auto, user or sp; paired service principal "+dbxIdentityBadge(d.reg, env),
+			act("Identity", "paired service principal "+dbxIdentityBadge(d.reg, env),
 				func() { dbxIdentity(d, env) }),
 		}
 	})
@@ -336,7 +333,7 @@ func dbxApplyPins(d *dialog, env string) (cancelled bool, err error) {
 	return false, nil
 }
 
-// dbxIdentity picks env's identity mode.
+// dbxIdentity pairs env with a service principal: a kept pair offers one row to change it, no pair prompts at once.
 func dbxIdentity(d *dialog, env string) {
 	p := d.reg.Providers[env]
 	if p == nil {
@@ -348,70 +345,35 @@ func dbxIdentity(d *dialog, env string) {
 		d.printf("%s: identity: %v\n", env, err)
 		return
 	}
-	kept := p.Auth.SPClientID != "" && hasSecret
-	mode, change, ok := dbxIdentityMode(d, env, p, kept)
-	if !ok {
-		return
+	if p.Auth.SPClientID != "" && hasSecret {
+		idx, err := dbxShell(d).Pick("identity · "+env, [][2]string{{"change service principal", "new client id and secret"}}, 0)
+		if err != nil {
+			d.printf("%s: identity: %v\n", env, err)
+			return
+		}
+		if idx < 0 {
+			d.printf("SP %s · secret stored — kept\n", dbxShort(p.Auth.SPClientID))
+			return
+		}
 	}
-	dbxIdentityApply(d, env, mode, change, kept, p, stored)
-}
-
-// dbxIdentityMode shows the mode picker.
-func dbxIdentityMode(d *dialog, env string, p *providers.Provider, kept bool) (mode string, change, ok bool) {
-	modes := []string{providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP}
-	cur, _ := providers.ResolveIdentity(p.Identity, "")
-	rows := make([][2]string, len(modes), len(modes)+1)
-	for i, m := range modes {
-		rows[i] = [2]string{m, mark(m == cur)}
-	}
-	if kept {
-		rows = append(rows, [2]string{"change service principal", "new client id and secret"})
-	}
-	idx, err := dbxShell(d).Pick("identity · "+env, rows, max(slices.Index(modes, cur), 0))
-	if err != nil {
-		d.printf("%s: identity: %v\n", env, err)
-		return "", false, false
-	}
-	if idx < 0 {
-		return "", false, false
-	}
-	if idx == len(modes) {
-		return cur, true, true
-	}
-	return modes[idx], false, true
-}
-
-// dbxIdentityApply saves a picked mode: user keeps the stored pair, a kept pair is confirmed, anything else prompts.
-func dbxIdentityApply(d *dialog, env, mode string, change, kept bool, p *providers.Provider, stored string) {
-	spID := p.Auth.SPClientID
-	// user mode never reads the SP: keep the stored id and secret
-	if mode == providers.IdentityUser && !change {
-		saveDbxIdentity(d, env, mode, spID, "", "")
-		return
-	}
-	if kept && !change {
-		d.printf("SP %s · secret stored — kept\n", dbxShort(spID))
-		saveDbxIdentity(d, env, mode, spID, "", dbxNoteSPKept)
-		return
-	}
-	dbxIdentityPrompt(d, env, mode, p, stored)
+	dbxIdentityPrompt(d, env, p, stored)
 }
 
 // dbxIdentityPrompt asks for the SP id and secret (empty keeps the stored ones), checks the pair, then saves it.
-func dbxIdentityPrompt(d *dialog, env, mode string, p *providers.Provider, storedSecret string) {
+func dbxIdentityPrompt(d *dialog, env string, p *providers.Provider, storedSecret string) {
 	id, spID, secret, ok := dbxPromptSP(p, storedSecret)
 	if !ok {
 		return
 	}
 	if spID != "" && cmp.Or(secret, storedSecret) == "" {
-		d.printf("SP %s has no secret; enter one, or keep identity user\n", dbxShort(spID))
+		d.printf("SP %s has no secret; enter one, or keep the current pair\n", dbxShort(spID))
 		return
 	}
 	if err := dbxCheckPair(p, spID, cmp.Or(secret, storedSecret)); err != nil {
 		d.printf("SP check failed: %v\n", err)
 		return
 	}
-	saveDbxIdentity(d, env, mode, spID, secret, dbxIdentityNote(env, id, secret, storedSecret))
+	savePairing(d, env, spID, secret, dbxIdentityNote(env, id, secret, storedSecret))
 }
 
 // dbxPromptSP asks for the SP client id and, once one is set, its secret; ok is false when a prompt is cancelled.
@@ -450,7 +412,7 @@ func dbxCheckPair(p *providers.Provider, spID, pair string) error {
 	return dbxCheckSP(ctx, providers.AuthHost(p), spID, pair)
 }
 
-// dbxNoteSPKept is the note when the save changed neither the SP nor the secret; saveDbxIdentity omits the SP then.
+// dbxNoteSPKept is the note when the save changed neither the SP nor the secret; savePairing omits the SP then.
 const dbxNoteSPKept = "SP and secret kept"
 
 // dbxIdentityNote words what the save did with the secret; "" when none is stored or entered.
@@ -474,15 +436,15 @@ func dbxShort(id string) string {
 	return id
 }
 
-func saveDbxIdentity(d *dialog, env, mode, spID, secret, note string) {
-	if err := databricks.SaveIdentity(d.reg, env, mode, spID, secret); err != nil {
+func savePairing(d *dialog, env, spID, secret, note string) {
+	if err := databricks.SavePairing(d.reg, env, spID, secret); err != nil {
 		d.printf("%s: identity: %v\n", env, err)
 		return
 	}
 	d.changed = true
-	line := env + ": identity " + mode
+	line := env + ":"
 	if spID != "" && note != "" && note != dbxNoteSPKept {
-		line += " · SP " + dbxShort(spID)
+		line += " service principal " + dbxShort(spID)
 	}
 	if note != "" {
 		line += " · " + note

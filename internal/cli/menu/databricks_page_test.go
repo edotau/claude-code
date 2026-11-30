@@ -556,11 +556,11 @@ func TestDbxIdentitySavesRowAndSealedSecret(t *testing.T) {
 		}
 		return f.secret, nil
 	}
-	f.picks = []int{6, 2, -1}
+	f.picks = []int{6, -1}
 	runDatabricksEnv(d, "dev")
 	p := d.reg.Providers["dev"]
-	if p.Identity != providers.IdentitySP || p.Auth.SPClientID != "sp-client-1" {
-		t.Errorf("row identity=%q spClientId=%q out=%q", p.Identity, p.Auth.SPClientID, dbxOut(d))
+	if p.Auth.SPClientID != "sp-client-1" {
+		t.Errorf("row spClientId=%q out=%q", p.Auth.SPClientID, dbxOut(d))
 	}
 	got, ok, _ := vault.ReadSecret(providers.SecretName(providers.GroupDatabricks, "dev", providers.AuthM2M))
 	if !ok || got == "" {
@@ -568,9 +568,6 @@ func TestDbxIdentitySavesRowAndSealedSecret(t *testing.T) {
 	}
 	if strings.Contains(dbxOut(d), "sp-secret-VALUE") {
 		t.Errorf("secret printed: %q", dbxOut(d))
-	}
-	if err := databricks.SaveIdentity(d.reg, "dev", providers.IdentitySP, "", ""); err == nil {
-		t.Error("sp without a client id was accepted")
 	}
 }
 
@@ -591,7 +588,7 @@ func TestDbxSaveIdentityRollsBackSecretOnRowFailure(t *testing.T) {
 			databricks.SetRow = func(string, map[string]any) error { return errors.New("overlay write failed") }
 			t.Cleanup(func() { databricks.SetRow = orig })
 
-			err := databricks.SaveIdentity(d.reg, "dev", providers.IdentitySP, "sp-client-2", "sp-secret-NEW")
+			err := databricks.SavePairing(d.reg, "dev", "sp-client-2", "sp-secret-NEW")
 			if err == nil || !strings.Contains(err.Error(), "overlay write failed") {
 				t.Fatalf("err = %v, want the row-write error", err)
 			}
@@ -647,13 +644,13 @@ func dbxIdentityRun(t *testing.T, f *dbxFake, pick int, seed bool) (*dialog, str
 	return d, dbxOut(d)
 }
 
-func dbxSavedIdentity(t *testing.T) string {
+func dbxSavedClient(t *testing.T) string {
 	t.Helper()
 	reg, err := providers.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return reg.Providers["dev"].Identity
+	return reg.Providers["dev"].Auth.SPClientID
 }
 
 func dbxVaultSecret(t *testing.T) string {
@@ -665,12 +662,11 @@ func dbxVaultSecret(t *testing.T) string {
 	return v
 }
 
-// Given a stored SP id and secret, picking sp neither prompts nor checks; the kept line shows the short id.
+// Given a stored SP id and secret, Esc on the change row neither prompts nor checks; the kept line shows the short id.
 func TestDbxIdentityKeepsStoredPair(t *testing.T) {
 	f := &dbxFake{checkErr: errors.New("must not run")}
-	_, out := dbxIdentityRun(t, f, 2, true)
-	if strings.Join(f.calls, ",") != "" || !strings.Contains(out, "SP 2c8d…3e6b · secret stored — kept") ||
-		!strings.Contains(out, "dev: identity sp · SP and secret kept") || dbxSavedIdentity(t) != "sp" {
+	_, out := dbxIdentityRun(t, f, -1, true)
+	if strings.Join(f.calls, ",") != "" || !strings.Contains(out, "SP 2c8d…3e6b · secret stored — kept") || dbxSavedClient(t) != "2c8d8d24-0000-3e6b" {
 		t.Errorf("calls=%v out=%q", f.calls, out)
 	}
 	if strings.Contains(out, "stored-VALUE") || dbxVaultSecret(t) != "stored-VALUE" {
@@ -681,11 +677,11 @@ func TestDbxIdentityKeepsStoredPair(t *testing.T) {
 // Given a failing check, a new pair writes nothing to the vault and the failure line carries no secret.
 func TestDbxIdentityChecksBeforeSaving(t *testing.T) {
 	f := &dbxFake{checkErr: errors.New("invalid_client")}
-	d, out := dbxIdentityRun(t, f, 2, false)
+	d, out := dbxIdentityRun(t, f, 0, false)
 	if !strings.Contains(out, "SP check failed: invalid_client") || strings.Contains(out, "new-secret-VALUE") {
 		t.Errorf("out=%q", out)
 	}
-	if dbxVaultSecret(t) != "" || dbxSavedIdentity(t) == "sp" || d.changed {
+	if dbxVaultSecret(t) != "" || dbxSavedClient(t) != "" || d.changed {
 		t.Error("something was saved after a failed check")
 	}
 }
@@ -693,8 +689,8 @@ func TestDbxIdentityChecksBeforeSaving(t *testing.T) {
 // Given a passing check, the pair is saved and the confirmation fits 80 columns.
 func TestDbxIdentitySavesCheckedPair(t *testing.T) {
 	f := &dbxFake{}
-	_, out := dbxIdentityRun(t, f, 2, false)
-	want := "dev: identity sp · SP new-…5678 · secret saved (DATABRICKS_DEV_M2M)"
+	_, out := dbxIdentityRun(t, f, 0, false)
+	want := "dev: service principal new-…5678 · secret saved (DATABRICKS_DEV_M2M)"
 	if !strings.Contains(out, want) || dbxVaultSecret(t) != "new-secret-VALUE" {
 		t.Errorf("out=%q", out)
 	}
@@ -711,7 +707,7 @@ func TestDbxIdentitySavesCheckedPair(t *testing.T) {
 // Given a stored pair, the extra row re-prompts, hinting the short id and the stored secret.
 func TestDbxIdentityChangeRowPrompts(t *testing.T) {
 	f := &dbxFake{}
-	_, out := dbxIdentityRun(t, f, 3, true)
+	_, out := dbxIdentityRun(t, f, 0, true)
 	if c := strings.Join(f.calls, ","); !strings.Contains(c, "prompt:empty keeps 2c8d…3e6b|") ||
 		!strings.Contains(c, "prompt:empty keeps the stored secret|") || !strings.Contains(out, "secret saved") {
 		t.Errorf("calls=%v out=%q", f.calls, out)
@@ -773,7 +769,7 @@ func TestDbxIdentityPromptCancellationKeepsStoredPair(t *testing.T) {
 	for _, cancelAt := range []int{1, 2} {
 		t.Run(fmt.Sprintf("prompt-%d", cancelAt), func(t *testing.T) {
 			d := dbxEnv(t)
-			if err := databricks.SaveIdentity(d.reg, "dev", providers.IdentityAuto, "old-client", "stored-VALUE"); err != nil {
+			if err := databricks.SavePairing(d.reg, "dev", "old-client", "stored-VALUE"); err != nil {
 				t.Fatal(err)
 			}
 			d.reload()
@@ -787,13 +783,13 @@ func TestDbxIdentityPromptCancellationKeepsStoredPair(t *testing.T) {
 				}
 				return "replacement-client", nil
 			}
-			dbxIdentityPrompt(d, "dev", providers.IdentitySP, d.reg.Providers["dev"], "stored-VALUE")
+			dbxIdentityPrompt(d, "dev", d.reg.Providers["dev"], "stored-VALUE")
 			if prompts != cancelAt || len(f.calls) != 0 || d.changed {
 				t.Fatalf("cancel performed work: prompts=%d calls=%v changed=%v", prompts, f.calls, d.changed)
 			}
 			d.reload()
-			if got := d.reg.Providers["dev"]; got.Identity != providers.IdentityAuto || got.Auth.SPClientID != "old-client" {
-				t.Errorf("identity=%q client=%q after cancellation", got.Identity, got.Auth.SPClientID)
+			if got := d.reg.Providers["dev"]; got.Auth.SPClientID != "old-client" {
+				t.Errorf("client=%q after cancellation", got.Auth.SPClientID)
 			}
 			assertStoredSecret(t, providers.SecretName(providers.GroupDatabricks, "dev", providers.AuthM2M), "stored-VALUE")
 		})
