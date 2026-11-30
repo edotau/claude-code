@@ -326,8 +326,8 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
 		// A line published for another checkout is dropped unseen; the pair is marked seen only on delivery.
 		if key, text, ok := strings.Cut(rest, "\n"); ok {
-			if line = strings.TrimSpace(text); line != "" {
-				firstSighting(in.SessionID, key)
+			if line = strings.TrimSpace(text); line != "" && !firstSighting(in.SessionID, key) {
+				line = "" // an overlapping worker republished a pair already delivered
 			}
 		}
 	}
