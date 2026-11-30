@@ -943,12 +943,12 @@ func writeSimplify(b *strings.Builder, s *simplifyOut) {
 	fmt.Fprintf(b, "simplify stage: fix %d tokens, %s\n", s.Tokens, (time.Duration(s.Ms) * time.Millisecond).Round(time.Second))
 }
 
-// finalStage is simplify once, then one report-only review if the checkout changed; a failure is simplify-failed.
+// finalStage is simplify once, then one report-only review if the patch id changed, also after a failed stage.
 func (d *reviewLoop) finalStage(ctx context.Context) string {
 	setReviewProgress(d.job, "simplify")
-	start := time.Now()
 	s := simplifyStage{root: d.root, cwd: d.cwd, base: cmp.Or(d.st.Base, d.st.Head), fixer: d.fixer, job: d.job}
 	before := patchOf(d.root, s.base)
+	start := time.Now()
 	out, err := s.run(ctx)
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
@@ -957,8 +957,9 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	if err != nil {
 		loopLogf("simplify: %v", err)
 	}
-	// land's covers check reads this patch id: whatever the stage wrote, even on failure, gets reviewed before it ends
-	if patchOf(d.root, s.base) == before {
+	// the patch id land's covers check reads, untracked files included; both "" falls back to the stage's file count
+	after := patchOf(d.root, s.base)
+	if after == before && (after != "" || out == nil || out.Files == 0) {
 		if err != nil {
 			return stopSimplifyFailed
 		}
