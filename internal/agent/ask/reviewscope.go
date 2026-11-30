@@ -1,0 +1,209 @@
+package ask
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// laneHunks maps each file of the diff since base to the line ranges (current numbering) the lane added or rewrote.
+func laneHunks(ctx context.Context, root, cwd, base string) (map[string][]hunk, error) {
+	files, err := diffFiles(ctx, cwd, base)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]hunk{}
+	for _, f := range files {
+		if !filepath.IsLocal(f) {
+			continue
+		}
+		cur, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			continue // deleted by the lane: no line to clean up
+		}
+		old := ""
+		if _, err := proc.RunGitRaw(ctx, root, "cat-file", "-e", base+":"+f); err == nil { // absent from base: new file
+			if old, err = proc.RunGitRaw(ctx, root, "show", base+":"+f); err != nil {
+				return nil, err
+			}
+		}
+		out[f] = slices.DeleteFunc(diffHunks(ctx, old, string(cur)), func(h hunk) bool { return h.added == 0 })
+	}
+	return out, nil
+}
+
+// inRanges reports whether lines lo..hi all sit inside one of the added ranges.
+func inRanges(ranges []hunk, lo, hi int) bool {
+	return slices.ContainsFunc(ranges, func(r hunk) bool { return lo >= r.start && hi <= r.start+r.added-1 })
+}
+
+// scopeLines is the brief's "file: lines a-b, c-d" lines for scope, sorted by file.
+func scopeLines(scope map[string][]hunk) []string {
+	var out []string
+	for _, f := range slices.Sorted(maps.Keys(scope)) {
+		var rs []string
+		for _, h := range scope[f] {
+			rs = append(rs, fmt.Sprintf("%d-%d", h.start, h.start+h.added-1))
+		}
+		out = append(out, f+": lines "+strings.Join(rs, ", "))
+	}
+	return out
+}
+
+// gitIn runs git in dir with a private index (when idx is set) and stdin, returning stdout; git does every restore.
+func gitIn(ctx context.Context, dir, idx, stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewDiffTimeout) // a cancelled stage still rolls back
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
+	cmd.Env = proc.GitEnv()
+	if idx != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+idx)
+	}
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+// treeOf stages everything in dir into a temp index off from (else HEAD), then runs args on it or writes its tree.
+func treeOf(ctx context.Context, dir, from string, args ...string) (string, error) {
+	f, err := os.CreateTemp("", "scope-index-")
+	if err != nil {
+		return "", err
+	}
+	idx := f.Name()
+	_ = f.Close()
+	_ = os.Remove(idx) // git writes a fresh index there
+	defer func() { _ = os.Remove(idx) }()
+	for _, a := range [][]string{{"read-tree", cmp.Or(from, "HEAD")}, {"add", "-A"}} {
+		if _, err := gitIn(ctx, dir, idx, "", a...); err != nil {
+			return "", err
+		}
+	}
+	if len(args) > 0 {
+		return gitIn(ctx, dir, idx, "", args...)
+	}
+	out, err := gitIn(ctx, dir, idx, "", "write-tree")
+	return strings.TrimSpace(out), err
+}
+
+// isolated runs leaf in a throwaway copy of the lane and applies only its in-scope hunks; dropped names files left out.
+func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, leaf func(dir string) error) (dropped []string, err error) {
+	tree, err := treeOf(ctx, s.root, "")
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "simplify-")
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Remove(dir) // git worktree add creates it
+	if _, err := gitIn(ctx, s.root, "", "", "worktree", "add", "--detach", "-q", dir, "HEAD"); err != nil {
+		return nil, err
+	}
+	defer func() { _, _ = gitIn(ctx, s.root, "", "", "worktree", "remove", "--force", dir) }()
+	if _, err := gitIn(ctx, dir, "", "", "read-tree", "-u", "--reset", tree); err != nil {
+		return nil, err
+	}
+	leafErr := leaf(dir)
+	if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree { // a write through a link reached the lane
+		return nil, errors.Join(leafErr, err, errors.New("simplify: the leaf changed the lane itself; the review reruns"))
+	}
+	keep, dropped, err := scopedPatch(ctx, dir, tree, scope)
+	if err == nil && keep != "" {
+		_, err = gitIn(ctx, s.root, "", keep, "apply", "--unidiff-zero")
+	}
+	return dropped, errors.Join(leafErr, err)
+}
+
+// scopedPatch is the copy's changes against tree cut to scope, one file at a time, and the files left out.
+func scopedPatch(ctx context.Context, dir, tree string, scope map[string][]hunk) (string, []string, error) {
+	names, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--name-only", "-z", tree)
+	if err != nil {
+		return "", nil, err
+	}
+	var keep strings.Builder
+	var dropped []string
+	for name := range strings.SplitSeq(strings.TrimRight(names, "\x00"), "\x00") {
+		if name == "" {
+			continue
+		}
+		patch, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--no-ext-diff", "--binary",
+			"--unified=0", tree, "--", name)
+		if err != nil {
+			return "", dropped, err
+		}
+		kept, whole := fileInScope(patch, scope[name])
+		if !whole {
+			dropped = append(dropped, name)
+		}
+		keep.WriteString(kept)
+	}
+	return keep.String(), dropped, nil
+}
+
+// fileInScope is one file's patch cut to its in-range hunks, renumbered as if only they apply; whole: nothing left out.
+func fileInScope(patch string, ranges []hunk) (kept string, whole bool) {
+	parts := strings.Split(patch, "\n@@ ")
+	if len(ranges) == 0 || len(parts) < 2 || hasMeta(parts[0]) {
+		return "", false
+	}
+	var b strings.Builder
+	shift, n := 0, 0 // shift: the new-side offset the kept hunks before this one add
+	for _, blk := range parts[1:] {
+		first, body, _ := strings.Cut(blk, "\n")
+		var h hunk
+		h.old, h.removed = hunkSide("@@ "+first, "-")
+		_, added := hunkSide("@@ "+first, "+")
+		if !editInRanges(h, ranges) {
+			continue
+		}
+		start := h.old + shift
+		switch {
+		case h.removed == 0:
+			start++ // a pure insertion's old side names the line before it
+		case added == 0:
+			start-- // a pure deletion's new side names the line before it
+		}
+		fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@\n%s", h.old, h.removed, start, added, strings.TrimSuffix(body, "\n")+"\n")
+		shift += added - h.removed
+		n++
+	}
+	if n == 0 {
+		return "", false
+	}
+	return parts[0] + "\n" + b.String(), n == len(parts)-1
+}
+
+// hasMeta: a file header that changes more than lines (mode, type, binary content, creation, deletion).
+func hasMeta(header string) bool {
+	for _, k := range []string{"\nold mode ", "\nnew file mode ", "\ndeleted file mode ", "\nGIT binary patch", "\nBinary files "} {
+		if strings.Contains("\n"+header, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// editInRanges: does the leaf hunk h (old side, pre-stage numbering) lie inside one added range?
+func editInRanges(h hunk, ranges []hunk) bool {
+	if h.removed > 0 {
+		return inRanges(ranges, h.old, h.old+h.removed-1)
+	}
+	return slices.ContainsFunc(ranges, func(r hunk) bool { return r.start <= h.old+1 && h.old <= r.start+r.added-1 })
+}

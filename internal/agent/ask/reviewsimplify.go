@@ -63,9 +63,13 @@ type simplifyStage struct {
 	root, cwd, base, fixer string
 }
 
-// run hands the detector's findings to one leaf and gates the result (in gateErr, not err); never reverts.
+// run hands the lane's findings to one leaf working in a copy; only its in-scope hunks reach the lane, then the gate.
 func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
-	findings, err := simplifyFindings(s.base, s.cwd)
+	lane, err := laneHunks(ctx, s.root, s.cwd, s.base)
+	if err != nil {
+		return nil, err
+	}
+	findings, scope, err := simplifyFindings(s.base, s.cwd, lane)
 	if err != nil {
 		return nil, err
 	}
@@ -77,12 +81,21 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 		return nil, err
 	}
 	before := contentSnapshot(s.root, files)
-	env, leafErr := askLeaf(s.fixer, s.root, simplifyPrompt(s.root, findings), wire.HandbackSchema(true))
-	if leafErr == nil && env.Error != nil {
-		leafErr = fmt.Errorf("leaf %s: %s: %s", s.fixer, env.Error.Kind, env.Error.Message)
+	out := &simplifyOut{}
+	dropped, leafErr := s.isolated(ctx, scope, func(dir string) error {
+		env, err := askLeaf(s.fixer, dir, simplifyPrompt(dir, findings, scopeLines(scope)), wire.HandbackSchema(true))
+		if err == nil && env.Error != nil {
+			err = fmt.Errorf("leaf %s: %s: %s", s.fixer, env.Error.Kind, env.Error.Message)
+		}
+		out.usage = derefUsage(env.Usage)
+		out.Changes, out.Tokens = simplifyLines(env), usageTokens(out.usage)
+		return err
+	})
+	for _, f := range dropped {
+		line := "simplify: reverted out-of-scope edit " + f
+		loopLogf("%s", line)
+		out.Changes = append(out.Changes, line)
 	}
-	usage := derefUsage(env.Usage)
-	out := &simplifyOut{Changes: simplifyLines(env), Tokens: usageTokens(usage), usage: usage}
 	s.delta(ctx, before, out)
 	out.gateErr = s.gate(ctx)
 	return out, leafErr
@@ -137,36 +150,43 @@ type simplifyScan struct {
 	} `json:"files"`
 }
 
-// simplifyFindings runs the `review simplify` detector in process over the files changed since base, one line each.
-func simplifyFindings(base, cwd string) ([]string, error) {
+// simplifyFindings is the detector's findings inside the lane's hunks, plus those hunks for each file that kept one.
+func simplifyFindings(base, cwd string, lane map[string][]hunk) ([]string, map[string][]hunk, error) {
 	var out, errb bytes.Buffer
 	// exit 1 = a file not analyzed; with no --fail there is no findings-present code, so non-zero is never clean
 	if rc := source.RunSimplify([]string{"--base", base, "--json"}, &out, &errb); rc != 0 {
-		return nil, fmt.Errorf("detector exit %d: %s", rc, cmp.Or(strings.TrimSpace(errb.String()), "a file was not analyzed"))
+		return nil, nil, fmt.Errorf("detector exit %d: %s", rc, cmp.Or(strings.TrimSpace(errb.String()), "a file was not analyzed"))
 	}
 	var scan simplifyScan
 	if err := json.Unmarshal(out.Bytes(), &scan); err != nil {
-		return nil, fmt.Errorf("detector output: %w", err)
+		return nil, nil, fmt.Errorf("detector output: %w", err)
 	}
 	var lines []string
+	kept := map[string][]hunk{}
 	for _, f := range scan.Files {
-		p := f.File
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(cwd, p)
+		rel := f.File // repo-relative in the brief: the leaf works in a copy, never on the lane's own paths
+		if filepath.IsAbs(rel) {
+			rel, _ = filepath.Rel(cwd, rel)
+		}
+		add := func(line int, text string) {
+			if line > 0 && inRanges(lane[rel], line, line) {
+				lines, kept[rel] = append(lines, text), lane[rel]
+			}
 		}
 		for _, c := range f.Complexity {
-			lines = append(lines, fmt.Sprintf("%s:%d [%s] %s: %s", p, c.Line, strings.ToUpper(c.Severity), c.Rule, oneLine(c.Message)))
+			add(c.Line, fmt.Sprintf("%s:%d [%s] %s: %s", rel, c.Line, strings.ToUpper(c.Severity), c.Rule, oneLine(c.Message)))
 		}
 		for _, sm := range f.Quality.Smells {
-			lines = append(lines, fmt.Sprintf("%s (%s) [%s] %s: %s", p, sm.Location, strings.ToUpper(sm.Severity), sm.Type,
-				oneLine(sm.Message)))
+			var n int
+			_, _ = fmt.Sscanf(sm.Location, "line %d", &n)
+			add(n, fmt.Sprintf("%s (%s) [%s] %s: %s", rel, sm.Location, strings.ToUpper(sm.Severity), sm.Type, oneLine(sm.Message)))
 		}
 	}
-	return lines, nil
+	return lines, kept, nil
 }
 
-// simplifyPrompt is the cleanup leaf's fixed instruction plus the detector findings.
-func simplifyPrompt(root string, findings []string) string {
+// simplifyPrompt is the cleanup leaf's fixed instruction, the detector findings and the lines it may edit.
+func simplifyPrompt(root string, findings, scope []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Simplify the change in the working tree at %s, using the detector findings below.\n"+
 		"Apply only cuts you can prove safe; before each, state the assumption that makes it safe. "+
@@ -176,6 +196,11 @@ func simplifyPrompt(root string, findings []string) string {
 		fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n\nFindings:\n", root)
 	for _, f := range findings {
 		b.WriteString(f)
+		b.WriteByte('\n')
+	}
+	b.WriteString("\nEdit only these files and lines (repo-relative, as the files are now); any other edit is dropped:\n")
+	for _, l := range scope {
+		b.WriteString(l)
 		b.WriteByte('\n')
 	}
 	return b.String()

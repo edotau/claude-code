@@ -965,7 +965,7 @@ func contentSnapshot(root string, files []string) map[string]string {
 }
 
 // hunk is one range of a zero-context diff: its first new-side line and the lines it adds and removes.
-type hunk struct{ start, added, removed int }
+type hunk struct{ start, added, removed, old int }
 
 // changedFiles maps each snapshotted file whose content now differs to the hunks between its old and new content.
 func changedFiles(ctx context.Context, root string, before map[string]string) map[string][]hunk {
@@ -999,8 +999,8 @@ func diffHunks(ctx context.Context, before, after string) []hunk {
 	for l := range strings.Lines(string(out)) {
 		if strings.HasPrefix(l, "@@ ") {
 			start, added := hunkSide(l, "+")
-			_, removed := hunkSide(l, "-")
-			hunks = append(hunks, hunk{start, added, removed})
+			old, removed := hunkSide(l, "-")
+			hunks = append(hunks, hunk{start, added, removed, old})
 		}
 	}
 	return hunks
@@ -1016,10 +1016,13 @@ func hunkSide(head, sign string) (start, n int) {
 		a, b, has := strings.Cut(rest, ",")
 		start, n = 1, 1
 		if v, err := strconv.Atoi(a); err == nil {
-			start = max(v, 1)
+			start = v
 		}
 		if v, err := strconv.Atoi(b); has && err == nil {
 			n = v
+		}
+		if n > 0 { // a zero-length side names the line before the change, which may be 0
+			start = max(start, 1)
 		}
 		return start, n
 	}
