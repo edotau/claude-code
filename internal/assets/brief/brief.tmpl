@@ -22,7 +22,7 @@ Task:
 - Edit only the owned files; a package owns the `_test.go` of each owned source file. A compile error in a file you do
   not own is reported, not fixed.
 - Write no tests and run no benchmarks (`rules/standards/quality.md` → Verification Order step 3); test cases are proposals in the hand-back, as a ```proposed_tests fence in the full report (JSON lines, Go reads it there), e.g. {"pkg":"internal/x","case":"empty input → error","reason":"guards the nil path","runtime":"<5ms"}; a bug fix shows its live
-  before/after run. End the report with `UNFIXED: none` or `UNFIXED: <item>; <item>`. Name packages, never
+  before/after run. Return via the selected transport (`UNFIXED: none` or `UNFIXED: <item>; <item>` ends text-only returns or precedes a JSON fence; tool/JSON-only returns build it from `unfixed`). Name packages, never
   `go build ./...`, `go vet ./...` or tree patterns.
 - Write `TASK:` before a behavior change, `ISSUE:` (other sites found) after a defect fix.
 {{if .Rtk}}{{template "rtk"}}{{end}}{{template "verify-order"}}- A relay waiting on this job: the moment `claude-code agents result -f <id>` returns with the job ended, hand back
@@ -51,8 +51,8 @@ and deleted, anything blocked, and the full report path.
   `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or `git log`.
 {{end}}{{define "rtk"}}{{/* fields: - */}}- Shell output you read goes through rtk: `rtk git|go|grep|rg|ls|find|diff|wc …`, `rtk grep -n`, `rtk git diff`, `rtk go test`; one file
   is the Read tool, never cat/head; exact bytes: `rtk bypass <cmd>`.
-{{end}}{{define "verify-order"}}{{/* fields: - */}}- Order: format → lint → live check; run no test of any shape and write none (`rules/standards/quality.md` → Verification Order step 3), never `./...`; the main session tests once at the head. `claude-code agents lint <files>` is the one check: it compiles, type-checks, lints and applies the size and complexity caps in any language; a test command you type runs it instead.
-{{end}}{{define "handback"}}{{/* fields: HandbackBlock HandbackShape HandbackTool */}}{{if .HandbackTool}}Finish by calling the `handback` tool once, last, with{{else}}{{if .HandbackBlock}}End with one fenced `json` block, after the report and its `UNFIXED:` line, with{{else}}Answer with only the JSON return, with{{end}}{{end}} `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
+{{end}}{{define "verify-order"}}{{/* fields: - */}}- Order: format → lint → live check; run no test of any shape and write none (`rules/standards/quality.md` → Verification Order step 3), never `./...`; the main session owns lane/collector and head tests. `claude-code agents lint <files>` is the one check: it compiles, type-checks, lints and applies size/complexity caps in any language (`safety-scan` rewrites Claude leaf test commands to it and denies other leaf test commands; neither runs tests).
+{{end}}{{define "handback"}}{{/* fields: HandbackBlock HandbackShape HandbackTool */}}{{if .HandbackTool}}Finish by calling the `handback` tool once, last (no prose after), with{{else}}{{if .HandbackBlock}}End with one fenced `json` block, after the report and its `UNFIXED:` line (no prose after), with{{else}}Answer with only the JSON return (no prose), with{{end}}{{end}} `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
 `summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
 unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit; required when you own
 files) and `subtree_index` (one entry per file or directory you read or own){{if .HandbackBlock}}.{{else}}: the harness builds the verdict and the `UNFIXED:` line.{{end}} Shape `{{.HandbackShape}}`.

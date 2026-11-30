@@ -48,17 +48,24 @@ rotation covers gemini's models too.
 
 ## Procedure
 
-Run each step once; prefix every tool description with `gemini:`.
+Run the ask once, repeat wait at most twice, and fetch the terminal result once; prefix every tool description with
+`gemini:`.
 
 1. The dispatch hook already wrote the caller's brief to a file and put the exact ask in your prompt
    (`claude-code agents brief --path gemini` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
-   running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
-4. Verify the claim: the diff command printed in your prompt (else `rtk git diff --stat`) shows only the owned files
-   listed in your prompt, and the `Verify:` command quoted in your prompt, if any, passes (run it once). A miss goes in
-   the report; never repair it yourself.
+   running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running". A timeout is not
+   completion.
+4. Verify the claim against the working tree and starting baseline in the job's workdir: the diff command printed in
+   your prompt (else `rtk git diff --stat`) is a summary, not proof of ownership or completion — check committed,
+   staged, unstaged and untracked changes against the owned files listed in your prompt, distinguish pre-existing edits
+   (report scope verification incomplete if the baseline is unavailable), and run the `Verify:` command quoted in your
+   prompt, if any, once. A miss goes in the report; never repair it yourself.
+5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
+   report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
+   verification.
 
 ## Report contract
 

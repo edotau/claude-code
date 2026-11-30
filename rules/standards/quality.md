@@ -56,17 +56,19 @@ A claim about existing or tested behaviour says only what its evidence shows. Ev
 ## Verification Order — lint first, tests once at the branch head
 
 1. **Every leaf edit: parse/compile, static lint and IDE diagnostics.** Use `ruff`, `go vet <pkg>`,
-   `claude-code agents lint <files>` and `mcp__ide__getDiagnostics`.
+   `claude-code agents lint <files>`, and `mcp__ide__getDiagnostics` when the host exposes it (else report IDE
+   diagnostics unavailable; static lint is separate evidence).
 2. **Live check:** run every changed runnable verb, endpoint or flow on real input, before any new test.
-3. **Test rule:** the main session verifies changed behavior with a targeted assertion and negative control. A leaf runs
-   no test of any shape and writes none, except a narrowed run (named targets or files) in the collector about to land
-   (D26); a whole-suite run stays the main session's, once (`safety-scan` blocks it for agents).
+3. **Test rule:** the main session verifies changed behavior with a targeted assertion and negative control, and may
+   run narrowed tests (named targets or files) in a collector about to land (D26). A dispatched leaf runs no test of
+   any shape and writes none (`safety-scan` rewrites supported Claude leaf test commands to static lint and denies
+   other leaf test commands; neither is a test execution); whole-suite runs stay the main session's.
 4. **Simplify and review (each lane):** after build, vet and lint, the review loop (R28, below) runs on the lane's diff;
    its round 1 includes the simplify stage, so there is no separate `Skill(simplify)` pass. Fix what it finds before the
    lane lands, so review fixes never re-trigger test runs.
-5. **Head test, once:** after lanes land as commits, one queued run covers everything landed; the full build and
-   `make audit` run before a push. Land, test and push rules: `testing-guidelines.md` → Head test. Cut test runtime
-   without parallel tests or changed assertions; aim <20s per package solo.
+5. **Lane gate, then head test:** `worktree land` runs its changed-package gate, then queues one head run over the
+   combined changes and direct importers (`testing-guidelines.md` → Head test); the full build and `make audit` run
+   before a push. Cut test runtime without parallel tests or changed assertions; aim <20s per package solo.
 
 `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one static call (`--gates
 lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged `agents diff --check` runs
@@ -76,9 +78,10 @@ diff, and at session end on main.
 
 Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass (`safety-scan` asks in
 main and denies agents). Only main may ask the owner for a rare, disproportionate-fix exception; agents never do. Lint
-gates later steps; keep development checks to touched packages. IDE diagnostics are independent: never claim clean
-from CLI lint alone; identify pre-existing findings. Steps 1, 2 and 4 are prose-enforced; `safety-scan` blocks only
-an agent's whole-suite run; other hooks format at Stop and advise on review.
+gates later steps; keep development checks to touched packages. IDE diagnostics are independent when exposed: never
+claim an IDE check from CLI lint alone; identify pre-existing findings. Steps 1, 2 and 4 are prose-enforced;
+`safety-scan` rewrites or denies leaf test runs and blocks whole-suite runs; other hooks format at Stop and advise on
+review.
 Report steps run and skipped. Judge the command's own exit code (`set -o pipefail`), never `| tail`.
 Live-first and test contracts: `testing-guidelines.md`.
 
@@ -133,9 +136,9 @@ before landing.
   and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review resolve`), not
   by this rule (owner, 2026-11-29).
 
-A leaf ends with `UNFIXED: none` or `UNFIXED: <item>; <item>` (`agents ask` adds this to writable code briefs;
-review-only tasks report findings); main fixes or decides immediately without asking (its recommendation is the
-decision) and reports only the outcome.
+A leaf returns using the host's selected transport (`internal/assets/brief/brief.tmpl`, which carries or renders the
+`UNFIXED:` summary; review-only tasks report findings); main fixes or decides immediately without asking (its
+recommendation is the decision) and reports only the outcome.
 
 **Broken tests (R29):** repair a wrong test immediately if small, else use a test-repair leaf
 (`skills/subagent-workflows/SKILL.md`); send real regressions to the implementer/code-fix leaf.

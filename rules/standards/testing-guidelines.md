@@ -31,8 +31,8 @@ Tree selection, commits, the lane gate, landing and cleanup: `rules/harness/work
 subagent, test-repair leaves included, validates its owned work with static checks only: `rtk go build <pkgs>`, `go vet
 <pkgs>`, `claude-code agents lint <files>` (compile, type-check, lint, caps, `vet (tree)` rows one hop out). It runs no
 test and writes none (`quality.md` → Verification Order step 3), never repo-wide `./...` or `agents diff --check`
-without `--gates` (that runs `go build ./...` and package tests); `safety-scan` denies whole-suite runs to agents and in
-linked worktrees.
+without `--gates` (that runs `go build ./...` and package tests); `safety-scan` rewrites or denies leaf test runs and
+denies whole-suite runs to agents and in linked worktrees.
 
 Heavy runs (capacity benchmark, long soak, timing gate) run on their own machine: a podman pod, Databricks cluster or
 another host over ssh, never where sessions work.
@@ -41,8 +41,8 @@ another host over ssh, never where sessions work.
 
 Static checks, then the review loop (`quality.md` → Completion). `worktree land` runs build, vet, lint and the lane's
 changed-package tests on the rebased tree, then checks the review ledger. Review fixes never re-trigger a test run.
-In a collector about to land, narrowed tests (named targets or files) are allowed: `worktree gate --scope <list>
---run` runs the scoped gate once and prints its result as JSON.
+In a collector about to land, the main session may run narrowed tests (named targets or files): `worktree gate --scope
+<list> --run` runs the scoped gate once and prints its result as JSON.
 
 ### Head test
 
@@ -115,8 +115,9 @@ which. A repair leaf owns only the named test files; the brief gives the failure
 2. Classify each failure with evidence: **test wrong** (the contract changed on purpose: update the expectation, keep
    the intent), **code wrong** (report the regression, leave the test) or **vacuous** (it no longer exercises its
    subject: report the lost guard).
-3. Repair only test-wrong failures, re-run, and report before and after counts from real output; after 3 attempts on
-   one test, report it instead.
+3. Repair only test-wrong failures and run static checks; return the patch and captured before-counts. Main reruns the
+   named tests and records the after-counts; after 3 unsuccessful repair attempts on one test, report the unresolved
+   cause instead.
 
 Never change product code to green a repair, weaken an assertion, edit a
 migration to go green, or invent a framework.

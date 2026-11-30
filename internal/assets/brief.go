@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 type BriefFrame struct {
@@ -56,13 +58,15 @@ func LensTable() []byte { return read("brief/lenses.json") }
 
 // LensPrompt is the prompt of one concept-review lens.
 func LensPrompt(title, objective string, questions []string, extra string) string {
-	return renderBriefText("lens.tmpl", tmplFields{"Title": title, "Objective": objective, "Questions": questions, "Extra": extra})
+	return renderBriefText("lens.tmpl", tmplFields{
+		"Title": title, "Objective": objective, "Questions": questions, "Extra": extra, "Scale": severity.Summary,
+	})
 }
 
 func ReviewNeutral() string { return string(read("brief/review-neutral.txt")) }
 
 func ReviewAdversarial(clean string) string {
-	return renderBriefText("review-adversarial.tmpl", tmplFields{"Clean": clean})
+	return renderBriefText("review-adversarial.tmpl", tmplFields{"Clean": clean, "Scale": severity.Summary})
 }
 
 func TakeoverBrief(agentName, cut, task string, partialBytes int, partial string) string {

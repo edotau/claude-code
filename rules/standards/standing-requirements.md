@@ -34,8 +34,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   redaction and `secrets-out`/`secrets-end`.
 - **R15 Plan tests:** one basic test per feature, written without asking; the test-size rule is R21. Long tests defer
   to dream. Enforced in templates and dream Phase 5c.
-- **R16 Test time:** leaves run no test, except a narrowed run in the collector about to land; the suite runs once at
-  the head (`quality.md` → Verification Order step 3, `testing-guidelines.md` → Head test; R23).
+- **R16 Test time:** dispatched leaves run no test; main may run a narrowed run in the collector about to land; the
+  suite runs once at the head (`quality.md` → Verification Order step 3, `testing-guidelines.md` → Head test; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfiltration reviews go to Gemini first. GPT briefs ask about
   robustness and data loss, not attacks, to avoid vendor-filter refusals.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
