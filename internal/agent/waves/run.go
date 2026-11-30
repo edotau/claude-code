@@ -405,12 +405,22 @@ func init() {
 		l, err := (&laneSet{}).open(repo, name, name, strings.TrimSpace(head), nil, io.Discard) // open blockers hold a task, so none to stack on
 		return l.dir, err
 	}
-	plans.CleanLane = func(root, name string) bool {
+	plans.CleanLane = func(root, name string, dryRun bool) bool {
 		repo, err := worktree.ResolveRepo(root)
 		if err != nil {
 			return false
 		}
-		r, err := worktree.Clean(repo, name, false)
+		dir := filepath.Join(repo.Root, name)
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			return true // no lane on disk holds nothing
+		}
+		if dryRun { // only unlanded commits hold a task; dirty files never do
+			ctx := context.Background()
+			main, err := proc.RunGit(ctx, repo.Main, "rev-parse", "HEAD")
+			n, cerr := proc.RunGit(ctx, dir, "rev-list", "--count", "HEAD", "--not", strings.TrimSpace(main))
+			return err == nil && cerr == nil && strings.TrimSpace(n) == "0"
+		}
+		r, err := worktree.Clean(repo, name, false) // refuses a dirty lane, so its files are kept
 		return err == nil && r.Removed
 	}
 }

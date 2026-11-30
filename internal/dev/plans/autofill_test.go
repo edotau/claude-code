@@ -312,7 +312,7 @@ func TestAutofillCancelledContextDoesNothing(t *testing.T) {
 	}
 }
 
-// an ok run settles by its lane and handback: DONE with owns outside the repo ticks, an empty in-repo lane is held for a person, a lane with commits keeps its claim.
+// an ok DONE run ticks when owns are outside the repo, releases an empty in-repo lane, keeps a lane with commits.
 func TestAutofillSettlesOkRun(t *testing.T) {
 	old := CleanLane
 	t.Cleanup(func() { CleanLane = old })
@@ -322,7 +322,7 @@ func TestAutofillSettlesOkRun(t *testing.T) {
 		want       string // text of the task line afterwards
 	}{
 		{"outside owns", "none", true, "[x]"},
-		{"in-repo owns", "a/a.go", true, "working: person"},
+		{"in-repo owns", "a/a.go", true, "autofill released"},
 		{"lane with commits", "none", false, "working: autofill"},
 	} {
 		in, spawned := autofillFixture(t, "claude", "do the thing\n")
@@ -333,10 +333,10 @@ func TestAutofillSettlesOkRun(t *testing.T) {
 		id, _ := (*spawned)[0].line["id"].(string)
 		writeFile(t, filepath.Join(autofillDir(), id+".log"),
 			`{"task_id":"`+id+`","status":"ok","handback":{"status":"DONE"}}`+"\n")
-		CleanLane = func(string, string) bool { return tc.empty }
-		Autofill(in)
+		CleanLane = func(string, string, bool) bool { return tc.empty }
+		lines := strings.Join(Autofill(in).Lines, "\n")
 		got, _ := os.ReadFile(in.Plans[0])
-		if !strings.Contains(string(got), tc.want) {
+		if !strings.Contains(string(got)+lines, tc.want) {
 			t.Errorf("%s: plan %q, want %q", tc.name, got, tc.want)
 		}
 	}

@@ -238,8 +238,8 @@ func releaseConcluded(in ReadyInput) []string {
 	return lines
 }
 
-// CleanLane removes lane name when it has no commits and a clean tree, and says whether it did; nil links none.
-var CleanLane func(root, name string) bool
+// CleanLane: dryRun says lane name is absent or has no unlanded commit; else it removes a clean lane. nil links none.
+var CleanLane func(root, name string, dryRun bool) bool
 
 // handbackStatus is the status batch id's leaf handed back ("DONE", "BLOCKED", ...), "" when its log has none.
 func handbackStatus(id string) string {
@@ -262,6 +262,8 @@ func handbackStatus(id string) string {
 func ownsOutside(root string, t Task) bool {
 	owns := auditOwns(t)
 	for _, o := range owns {
+		o, _, _ = strings.Cut(o, " — ") // a later attribute (brief:) can trail the last owns entry
+		o = strings.TrimSpace(o)
 		if !strings.EqualFold(o, "none") && (!filepath.IsAbs(o) || paths.Within(o, root)) {
 			return false
 		}
@@ -279,16 +281,23 @@ func releaseOne(root, f string, t Task) string {
 	if !done {
 		return ""
 	}
-	if empty := CleanLane != nil && CleanLane(root, m[1]); status == "ok" && !empty {
+	if empty := CleanLane != nil && CleanLane(root, m[1], true); status == "ok" && !empty {
 		return "" // a lane with commits stays until its landing ticks the task
 	}
-	return settleClaim(root, f, t, m[1], status)
+	line := settleClaim(root, f, t, m[1], status)
+	if CleanLane != nil && !strings.Contains(line, "could not") {
+		CleanLane(root, m[1], false) // after the plan update, so a failed update retries on the next pass
+	}
+	return line
 }
 
 // settleClaim ticks t when its ok run handed back DONE with owns outside root, else frees the claim; the notice.
 func settleClaim(root, f string, t Task, id, status string) string {
 	key := strings.TrimSuffix(filepath.Base(f), ".md") + " " + taskKey(t)
 	if hs := handbackStatus(id); status == "ok" && strings.HasPrefix(hs, "DONE") && ownsOutside(root, t) {
+		if err := ClearClaimOwned(f, t.ID, id); err != nil { // only this run's claim is closed
+			return "plans: autofill could not tick " + key + ": " + err.Error()
+		}
 		if _, err := MarkDone(f, t.ID, ""); err != nil {
 			return "plans: autofill could not tick " + key + ": " + err.Error()
 		}
