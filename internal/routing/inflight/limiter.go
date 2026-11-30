@@ -473,11 +473,14 @@ func (l Limits) For(account string) int {
 	return Base
 }
 
-// ComputeLimits: Total = min(Base × max(len(available), 1), 4 × cpus); pure.
+// MachineCap is the most dispatches the machine runs at once: 4 per CPU.
+func MachineCap(cpus int) int { return 4 * cpus }
+
+// ComputeLimits: Total = min(Base × max(len(available), 1), MachineCap(cpus)); pure.
 func ComputeLimits(available []string, override map[string]int, cpus int) Limits {
 	total := Base * max(len(available), 1)
 	if cpus > 0 {
-		total = min(total, 4*cpus)
+		total = min(total, MachineCap(cpus))
 	}
 	return Limits{Total: total, Override: override}
 }

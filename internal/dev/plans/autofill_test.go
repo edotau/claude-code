@@ -59,11 +59,12 @@ func autofillFixture(t *testing.T, leaf, brief string) (AutofillInput, *[]autofi
 	return AutofillInput{Root: root, Plans: []string{plan}, Slots: 2}, &spawned
 }
 
-// matches is a spawn claimed first whose line is leaf's autofill line for fillKey and whose only setting is model.
+// matches is a spawn claimed first whose line is leaf's autofill line for fillKey, at model on the auto profile (D28).
 func (s autofillSpawned) matches(leaf, model string) bool {
 	id, _ := s.line["id"].(string)
 	ov, _ := s.line["overlay"].(map[string]any)
-	ok := s.claimed && strings.HasPrefix(id, AutofillOrigin+"-") && len(ov) == 1 && ov["model"] == model &&
+	ok := s.claimed && strings.HasPrefix(id, AutofillOrigin+"-") && len(ov) == 3 && ov["model"] == model &&
+		ov["provider"] == "databricks" && ov["profile"] == "auto" &&
 		!slices.Contains(s.args, "--overlay") && !slices.Contains(s.args, "--model")
 	for k, v := range map[string]any{"plan_task": fillKey, "prompt": "do the thing\n", "agent": leaf} {
 		ok = ok && s.line[k] == v

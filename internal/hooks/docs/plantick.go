@@ -43,7 +43,7 @@ var planDone = sync.OnceValue(func() *regexp.Regexp {
 
 // freeSlots (machine cap 4 x CPUs as in inflight.ComputeLimits, less live agents; D28) and readyClaims are seams.
 var (
-	freeSlots   = func() int { return max(4*runtime.NumCPU()-inflight.Count().Total, 0) }
+	freeSlots   = func() int { return max(inflight.MachineCap(runtime.NumCPU())-inflight.Count().Total, 0) }
 	readyClaims = func(in *core.Input) map[string][]string {
 		hits, _ := worktree.LiveClaims(worktree.ClaimSource{Alive: proc.Alive, Self: worktree.SessionSlug(in.SessionID),
 			Owner: inflight.SessionOwner, Leaf: func(c worktree.Claim) string {
