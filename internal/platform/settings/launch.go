@@ -25,7 +25,9 @@ func LaunchSettings(databricks bool, plansDir string) (map[string]any, error) {
 		doc["disableRemoteControl"] = true
 	}
 	doc["hooks"] = launchHooks()
-	doc["plansDirectory"] = plansDir // native plan mode drafts in the repo's plan folder
+	if plansDir != "" { // native plan mode drafts in the repo's plan folder; empty keeps Claude Code's default
+		doc["plansDirectory"] = plansDir
+	}
 	return doc, nil
 }
 
