@@ -164,7 +164,8 @@ Safety policy follows; mechanism details for named hooks are in
 - **lane-land / lane-land-queue — leaf stop / background job end (carried too) / prompt:** a detached worker
   judges the lane once the leaf or job finishes and queues it: ready (finished, `UNFIXED: none`, no
   safety/hookspec/settings path) or held with its reason (a cut-off job names
-  `agents ask --retry <id> --recover --runner pi|cli`). It never touches the live checkout; every prompt lists
+  `agents ask --retry <id> --recover --runner pi|cli`); a lane that finishes while the land lock is held is queued
+  `staged` and the drainer starts. It never touches the live checkout; every prompt lists
   queued lanes with their `worktree land --resolve-agent pi <lane>` command, and the main session lands them. See
   `workflow-tree.md` → Worktrees.
 

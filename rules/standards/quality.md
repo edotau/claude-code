@@ -129,8 +129,8 @@ before landing.
   with no fix pass; a finding there (stop `final`) re-enters the self loop. `worktree land` reads the ledger's phase:
   open MEDIUM+ after a self phase holds the land, otherwise it runs the final round itself.
 - **Land bar:** `worktree land` refuses unless the ledger stopped clean on the lane's current change with no open
-  MEDIUM+ (`--no-verify` skips it). Lanes merged into a collector (`worktree collapse`, `land --drain`) get one review,
-  on the collector's combined patch, not one per child lane.
+  MEDIUM+ (`--no-verify` skips it). Lanes merged into a collector (`worktree collapse`, `land --drain`, a staged
+  batch) get one review, on the collector's combined patch, not one per child lane.
 - **Leftovers:** a finding left after the loop is fixed, contested with a `file:line` cite, or filed by main with
   `review resolve <ledger> <id> techdebt`; the loop never files techdebt itself, and a test gap is dropped (R39).
   Every finding at or above the bar is resolved this way; never park findings.
