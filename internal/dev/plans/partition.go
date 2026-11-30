@@ -189,7 +189,8 @@ func partitionFiles(root string, inputs []string) (all, bases, dirs []string, er
 			base = path.Dir(rel)
 		}
 		bases = append(bases, base)
-		if err := partitionWalk(os.DirFS(root), rel, files, keep); err != nil {
+		named := func(n string) bool { return n == rel || keep(n) } // a file named as an input is always kept
+		if err := partitionWalk(os.DirFS(root), rel, files, named); err != nil {
 			return nil, nil, nil, fmt.Errorf("partition %q: %w", input, err)
 		}
 	}

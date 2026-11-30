@@ -182,3 +182,22 @@ func TestPartitionIncludesSubmoduleFiles(t *testing.T) {
 		t.Errorf("files = %d, want 3 without the submodule's ignored files", res.Counts.Files)
 	}
 }
+
+func TestPartitionKeepsExplicitIgnoredFile(t *testing.T) {
+	root := partitionTree(t, "a/x.go", "a/gen.go", "b/y.go")
+	for name, body := range map[string]string{".gitignore": "a/gen.go\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	res, err := Partition(root, []string{"a/gen.go", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Counts.Files != 2 {
+		t.Errorf("files = %d, want 2: the named ignored file and b/y.go", res.Counts.Files)
+	}
+}
