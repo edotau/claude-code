@@ -216,6 +216,10 @@ func TestRemoteScriptRelaysIdentity(t *testing.T) {
 	if _, err := remoteScript("claude-code", "claude", "", RunOptions{Identity: "sp"}); err == nil {
 		t.Fatal("sp with no profile reached the remote with no unit to carry it")
 	}
+	script, err = remoteScript("claude-code", "claude", "", RunOptions{Identity: "sp", Provider: "databricks"})
+	if err != nil || !strings.Contains(script, `"identity":"sp"`) || strings.Contains(script, " --user") {
+		t.Fatalf("script = %s, err = %v; want identity sp in the overlay unit and no --user", script, err)
+	}
 }
 
 // The confinement must cross to the remote: ApplyRouteOverlay exports it as env, which ssh drops, so it ran unconfined.
