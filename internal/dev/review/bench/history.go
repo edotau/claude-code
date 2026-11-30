@@ -44,6 +44,8 @@ type observation struct {
 	ProductionPath string    `json:"production_path,omitempty"`
 	Subject        string    `json:"subject,omitempty"`
 	Repo           string    `json:"repo,omitempty"`
+	// NonCurrent marks a loaded run that later comparisons must skip.
+	NonCurrent bool `json:"non_current,omitempty"`
 }
 
 // repoIdentity is the repository top-level path, symlink-resolved and cleaned; unresolvable stays as given, cleaned.
@@ -652,7 +654,7 @@ func crossRunCV(history []observation, latest observation) float64 {
 	medians := make([]float64, 0, quietWindow)
 	for i := len(history) - 1; i >= 0 && len(medians) < quietWindow; i-- {
 		row := history[i]
-		if row.Score != nil && isQuiet(*row.Score) && sameHost(row.Env, latest.Env) {
+		if row.Score != nil && !row.NonCurrent && isQuiet(*row.Score) && sameHost(row.Env, latest.Env) {
 			if metric, ok := row.Score.Metrics["ns/op"]; ok {
 				medians = append(medians, metric.Median)
 			}
