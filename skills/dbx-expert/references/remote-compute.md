@@ -14,8 +14,8 @@ databricks clusters start <id> --profile <p> --no-wait    # TERMINATED -> PENDIN
 
 - Starting costs money until the cluster's own `autotermination_minutes` stops it: say so, and start it only on the
   owner's ask. Never create, edit, resize or restart a cluster for this; never terminate one you did not start.
-- An auth error means the profile's login has expired: the owner logs in (the repo's `make dbx-login` where one
-  exists); do not run a login from a session.
+- An auth error may need a renewed login. Headless leaves cannot complete a browser login: hand back to main or
+  the owner to run `claude-code databricks login --profile <p>` interactively.
 
 ## 2. Connect: the CLI's SSH tunnel, no key on the cluster
 

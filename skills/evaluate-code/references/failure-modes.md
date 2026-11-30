@@ -12,18 +12,18 @@ Prevention: `../../problem-solving/SKILL.md` and `../../problem-solving/referenc
 | 5 | Invented APIs/signatures | Steps 2.2, 4.2: primary sources and recall at first use |
 | 6 | Sequential crawling | Step 2.3: batch independent lookups; subagent-workflows |
 | 7 | Context flooding: whole files/logs | Step 2.2: read narrowly |
-| 8 | Analysis paralysis | Step 2.4: two rounds, then reason or stop |
-| 9 | Plowing through contradictory evidence | Step 2.6: state surprise, reroute |
+| 8 | Analysis paralysis | Gotchas → Time-box research |
+| 9 | Plowing through contradictory evidence | Step 2 → Surprises re-route the loop |
 | 10 | Option-dump reports | Step 3: one recommendation; alternatives one line each |
 | 11 | Scope creep: unsolicited edits | Steps 3, 4.3: scope, smallest change; simplify |
 | 12 | Silent step-dropping | Step 4.4: written checklist, audit against ask |
-| 13 | Retry thrash | Step 5: at most 3 attempts; hand back output/hypothesis |
+| 13 | Retry thrash | Step 5: leaf hands back; main redesigns or splits after 3 tries |
 | 14 | Verification theater: no run/broken build | Step 5(a,b): observed target + surrounding checks |
 | 15 | Unauthorized outward action | Step 3: authorization → `AUTH:` |
 | 16 | Silently dropped prescribed follow-up | Step 6: decision → `PENDING:` |
 | 17 | Missed twins: one fix, copies remain | Step 5(c): pattern + search → `ISSUE:` |
-| 18 | Costume rigor: thoroughness without evidence | Steps 5(c), 2.7: rerun searches, validate hits, label guesses |
-| 19 | Scanner laundering: raw hits called defects | Step 2.7: open each hit; exclude placeholders/vendor/examples |
+| 18 | Costume rigor: thoroughness without evidence | Step 5(c), Gotchas → Aggregate output; Step 4 → Recall gate |
+| 19 | Scanner laundering: raw hits called defects | Gotchas → Aggregate output: open each hit before calling it a defect |
 
 ## Reading an audit
 

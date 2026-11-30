@@ -26,7 +26,8 @@ one before any model call (exit 2, naming them).
 claude-code gemini review --concept <file> --lens all --round new --format plan
 ```
 
-`--lens` takes ids from `internal/assets/brief/lenses.json` a comma list
+`claude-code review loop --concept <file>` manages the multi-round concept loop (reviewer: Pi).
+`--lens` takes ids from `internal/assets/brief/lenses.json` as a comma list
 or `all` (the default concept lenses). Lenses marked `any_file` run only by name, on any Markdown file, without
 the heading check.
 A lens that fails twice is recorded `not run`; the round is not clean. Finding ids read `gemini/contrarian-1-2`.

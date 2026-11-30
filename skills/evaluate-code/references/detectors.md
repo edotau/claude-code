@@ -2,9 +2,10 @@
 
 Run `rules/standards/quality.md` → Verification Order first. Detectors are advisory;
 `simplify --fail` gates new comment/size violations, while `gate` never blocks.
-Help: `claude-code review <tool> -h`. JSON: `--json`, except `scope --format json`, `report -f json`; none for `gate`.
+Help: `claude-code review <tool> -h`. JSON: `--json` on diff, pr and simplify; `--format json` on bench, scope,
+round, loop and lint; either on report; none on gate or resolve.
 
-## Detector index
+## Review command index
 
 Verbs below follow `claude-code review`, except the two `plan` commands:
 
@@ -17,9 +18,21 @@ Verbs below follow `claude-code review`, except the two `plan` commands:
 - **report:** `[repo] [-f text|markdown|json] [--pr-analysis F] [--quality-analysis F] [-o FILE]`.
 - **simplify:** `[paths...] [--base REF] [--threshold …] [--fail]`; `--fail` rejects `--threshold`, `--json` and
   `--complexity`.
-- **bench:** `[--bench RE] [--base] [--before F --after F]`; changed packages' benchmarks (R22).
+- **bench:** `[--bench RE] [--base] [--before F --after F] [--path P] [--pkg P] [--format text|json]` (R22).
+  Queue/control modes: `--queue`, `--loop`, `--status`, `--decide` (before/after) or `--ab OLD,NEW`.
+- **lint:** `<pkg>... [--base REF] [--format text|json]`; Go static analysis.
+- **loop:** `[--mode review|bench] [--concept F] [--format text|json]`; manages review/fix rounds.
+- **round:** `<ledger> [--format text|json|md]`; rounds and stop reason.
+- **resolve:** `<ledger> <finding> fix|contest|escalate|techdebt [--cite path:line] [--span path:start-end]`.
 - **gate:** `[--repo DIR]`; staged-change summary.
 - **scope:** `(--range R | --paths p1,p2) [--caps] [--importers] [--format text|json] [--repo DIR]`.
+
+## Static gate names
+
+`claude-code agents lint` compiles/type-checks and lints without tests. For `agents diff --check --gates`,
+individual names are `gofmt`, `build`, `vet`, `goanalyze`, `golangci-lint`, `complexity`, `test`, `quality`,
+`docs`, `yaml`, `shell` (`internal/agent/inspect/gates.go`). The `lint` group does not include `build`;
+`build,lint,complexity` is an explicit static selection. Never select `test` in a leaf.
 
 ## What each reports
 

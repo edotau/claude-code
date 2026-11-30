@@ -1,6 +1,9 @@
 ---
 description: "Run the review loop for N rounds: classic review-and-fix, or the benchmark fix loop"
-argument-hint: "[--mode review|bench] [--concept <file>] [--lens <ids|all>] [--rounds N] [--phase self|final] [--agent <a>] [--fixer <a>] [--base <ref>|--commit <sha>] [--pkg <dir>] [--simplify=false] [--background] [--dry-run]"
+argument-hint: >-
+  [--mode review|bench] [--concept <file>] [--lens <ids|all>] [--rounds N] [--phase self|final]
+  [--agent <a>] [--fixer <a>] [--fix CRITICAL|HIGH+|MEDIUM+|all] [--base <ref>|--commit <sha>]
+  [--pkg <dir>] [--simplify=false] [--background] [--dry-run]
 disable-model-invocation: true
 allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *), Bash(claude-code agents result -f *)
 ---
@@ -18,6 +21,7 @@ allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *)
                     (one other-family round, no fix pass)
   --agent <a>      review mode: the reviewers, comma list (default: 2-3 other model families than the fixer)
   --fixer <a>      review mode: the fix leaf (default claude)
+  --fix <bar>      review mode: CRITICAL|HIGH+|MEDIUM+ (default)|all
   --concept <file> review a concept file through lenses instead of a diff (reviewer default: pi)
   --lens <ids|all> concept: which lenses run each round (default all)
   --simplify=false review mode: skip the simplify stage of round 1

@@ -33,11 +33,12 @@ Date: YYYY-MM-DD. Snapshot: `<sha>` (line numbers are as of that commit and drif
 
 ## Phases
 
-Every wave / collector commit runs this static gate (tests run once at the final landing step after the review loop):
+Every wave / collector commit runs this static gate (`worktree land` runs changed-package tests and queues the head
+test):
 
 ```bash
 set -o pipefail
-rtk go build ./internal/<pkg>/... && rtk go vet ./internal/<pkg>/...
+rtk go build ./internal/<pkg>/... && go vet ./internal/<pkg>/...
 ```
 
 ### Phase 0 — Capture the baseline (no commit)
@@ -48,18 +49,21 @@ state-reporting command the plan touches (status, counts, test results; stdin fr
 `/tmp/<slug>/base/`. For each state-changing command, record what it would do (command, target, expected effect)
 without running it.
 **Verify:** every later commit reruns the state-reporting commands on a fresh binary and `diff -r`s against `base/`;
-name each expected difference, and re-capture when a peer's commit changes the output. State-changing commands are
-checked by their recorded effect, not run.
+name each expected difference, and re-capture when a peer's commit changes the output. Do not execute state-changing
+commands during baseline capture; the main session later verifies each changed mutating flow on an authorized disposable
+target with before/after state and a negative control (or marks it unverified).
 **Agent / parallel:** `leaf: claude, Agent: in-context`; before everything.
 
 ### Phase 1 — <verb> <object>
 
 **Files:** `path/to/file.go:120-145` (modify), `path/to/new.go` (create)
 **Change:** the exact edit, with the code — functions, signatures, data flow.
-**Verify:** live check `<command>` → expected output; then `rtk go test ./internal/<pkg> -run '<Name>'`.
+**Verify:** leaf: `claude-code agents lint <owned-files>` (no tests).
+**Head verify (main only):** after landing, live check `<command>` → expected output; head test per
+`rules/standards/testing-guidelines.md` → Head test.
 **Agent / parallel:** `leaf: <claude|codex|copilot|gemini|opencode|…>`,
 `Agent: <requested agent or in-context>`
-(or `Workflow <name>`); parallel-safe with Phase N, or depends on Phase M.
+Parallel-safe with Phase N, or depends on Phase M.
 
 ### Phase 2 — <verb> <object>
 
@@ -71,7 +75,7 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 
 | Wave | Packages | Owned files | Depends on | Width bound / what widens it | Verify (command → proof) |
 | --- | --- | --- | --- | --- | --- |
-| 1 foundation (adds only) | 1.1, 1.2 | `path/a.go`, `path/b.go` | none | <file overlap or dependency> / <split or hoist> | `rtk go vet ./internal/<pkg>/...` → exit 0 |
+| 1 foundation (adds only) | 1.1, 1.2 | `path/a.go`, `path/b.go` | none | <file overlap or dependency> / <split or hoist> | `go vet ./internal/<pkg>/...` → exit 0 |
 
 ## Leaf rules
 
@@ -97,7 +101,8 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 General reminders that apply to every task, kept up top so they are seen before the work starts:
 
 - [ ] Handoff — `claude-code memory update`
-- [ ] Commit, `rtk make audit`, `rtk make install`, push per task (named files only)
+- [ ] Land verified lanes (each land queues the head test); full build, `rtk make audit`, an authorized push of the
+  newest passed head, then `rtk make install`, once at the end, never per task.
 
 `NOTE:` lines go here too, one per line; a note longer than 120 characters stays as one line, not wrapped.
 
@@ -129,7 +134,8 @@ directory, `<dir>/<file>` drops the shared leading part (`internal/configure/a.g
 `claude-code agents ask --waves <plan>` reads the same lines: `Phase W.k` is wave W, package k;
 `W.V` is the wave's manual verifier (never launched). Optional attributes go **before** `owns:`, which takes
 everything after the last `owns:`:
-`... Agent: codex — verify: go test ./internal/claude — findings: reports/x.md#key — owns: internal/claude/gate.go`.
+`... Agent: codex — verify: claude-code agents lint internal/claude/gate.go — owns: internal/claude/gate.go`.
+Optional `findings: reports/x.md#key` also goes before `owns:`.
 `verify:` defaults to `claude-code agents diff --check` on the owned files.
 `Blocked by: 1.1, Phase 1.2` (also before `owns:`) starts a task once those tasks are ticked or finished ok: a
 same-wave blocker runs in an earlier round of the wave, an earlier wave's must be ticked or verified, a later wave's

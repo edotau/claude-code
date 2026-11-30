@@ -10,8 +10,9 @@ Task:
 ## Leaf rules
 
 - Never revert a change you did not make; outside a lane, no `git commit`.
-- Working in a lane (`~/worktrees/<repo>/<name>`): once verify passes, commit your owned files there with
-  `claude-code worktree commit --task <id> -m <msg> <files>` before handing back; `lane-land` then lands it.
+- In a lane, only Claude-type leaves commit owned files, after verify and only when commits are authorized:
+  `claude-code worktree commit --task <id> -m <msg> <files>`. Relay leaves hand back uncommitted for main to commit.
+  An owner's "no commits" overrides both; leave the lane unlanded. The main session owns landing.
 {{template "simplest"}}{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for an existing or similar one and extend
   it; never a new `HARNESS_*` name; say in the hand-back what you reused or why nothing fit.
 {{template "heredoc"}}{{template "env-wipe"}}- CLAUDE.md: main session only (`safety-scan` blocks a leaf's write). Hand the change back to the main session (or
@@ -32,9 +33,9 @@ Task:
 
 ## Reporting contract
 
-{{if .Report}}Write the full report to the Report path above.
+{{if .Report}}Write the full report to the Report path above (for `Mode: read-only review`, return it inline or via `report`).
 {{else}}Write the full report with `claude-code memory report --job $HARNESS_DISPATCH_ID --kind review|implementation|audit|research --stdin`
-(body on stdin; it prints the path); with no dispatch id, to {{.ReportsDir}}/YYYY-MM-DD-<name>.md.
+(body on stdin; it prints the path; for `Mode: read-only review`, return it inline or via `report`); with no dispatch id, to {{.ReportsDir}}/YYYY-MM-DD-<name>.md.
 {{end}}Wrap lines at 118 columns. Include outcome, commands and exit codes, observable proof,
 gross production lines added and deleted, what net growth clarified, and anything blocked.
 Final answer: at most 8 lines: done or not, verify result, observable proof, gross production lines added

@@ -372,6 +372,7 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 		cur, _ = r.tpmPassthroughHop(&tc, cur, "TPM cooling")
 	}
 	var prevErr error
+	var prev prevStatus
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop
 		hopIn := withFastHeader(in, len(tried) == 1 && sessionFailoverProvider(in) != "", cur.model)
 		resp, body, retried, err := r.sendHopServing(hopIn, cur, dialect)
@@ -381,8 +382,11 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 		}
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
-				cur, prevErr = next, err
+				cur, prevErr = next, err // prev keeps an earlier upstream status across send-error hops
 				continue
+			}
+			if prev.relayOnRefusal(sw, err) {
+				return cur.model, "", prev.name
 			}
 			r.finishPassthroughSendErr(sw, in, cur.p, err)
 			return cur.model, "", cur.p.Name
@@ -390,6 +394,7 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 		cur.body = body
 		hint := retry.ParseShouldRetry(resp.Header.Get("X-Should-Retry"))
 		if next, ok := r.retryPassthroughResp(&tc, cur, resp, hint); ok {
+			prev = prevStatus{cur.p.Name, resp.Status, resp.StatusCode, resp.Header.Get("Retry-After")}
 			_ = resp.Body.Close()
 			cur = next
 			continue

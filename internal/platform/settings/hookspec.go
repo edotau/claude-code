@@ -154,7 +154,7 @@ var Registry = []Group{
 		{Name: "dispatch-workflow", Event: EventPostToolUse, Matcher: "Workflow|Bash", Budget: 5 * sec},
 		// Retires the stopping subagent's slot by agent id.
 		{Name: "dispatch-stop", Event: EventSubagentStop, Budget: 15 * sec},
-		// On SubagentHandback (ends a background leaf first): attaches finished receipts, notes a running job; never blocks.
+		// Attaches receipts; a relay whose asked agent never ran is blocked twice, then delivers BLOCKED.
 		{Name: "dispatch-handback", Event: EventPreToolUse, Matcher: "SubagentHandback", Budget: 15 * sec},
 		// A foreground `agents ask|wait|result -f` gets the Bash timeout it needs (Claude only; never blocks).
 		{Name: "bash-timeout", Event: EventPreToolUse, Matcher: "Bash", Budget: 2 * sec},

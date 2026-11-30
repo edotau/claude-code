@@ -84,9 +84,9 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   main-session-only (leaves hand back the edit) and denies lint/type suppressions to agents (main is asked).
 - **R31 Land on completion:** see R23.
 - **R32 Dispatch workflow:** one lane per task; `skills/subagent-workflows/SKILL.md` → Dispatch workflow.
-- **R33 Peer coordination:** message holders of needed files/plans/areas immediately (`ListAgents`, `SendMessage`),
-  record holdings/landing times in the plan, work free areas, and re-check after their estimate. Never idle on peers
-  or edit files they hold.
+- **R33 Peer coordination:** find holders with `claude-code agents tree`; message them with `claude-code agents msg`
+  immediately. Record holdings/landing times in the plan, work free areas, and re-check after their estimate. Never
+  idle on peers or edit files they hold.
 - **R34 Failures are reported, never a stop:** a failed or budget-ended dispatch (time/tokens/output/context) is
   reported with its record id, lane, files and stop point. No stored state refuses a dispatch or sends work to the
   main session; the session dispatches a new, narrower task to another agent or route, splitting tasks rather than

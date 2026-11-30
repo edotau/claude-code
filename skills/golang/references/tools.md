@@ -5,8 +5,8 @@ Harness CLI, dependency APIs and lint: [go.md](../../../rules/harness/go.md). Ga
 
 ## CLI shape: a testable `run`
 
-`main` owns process exit; `run` takes args and streams. `os.Exit` skips defers. Reuse the project's command table
-and renderer. Cobra/viper are not used in the harness; do not introduce a parallel CLI/config stack.
+`main` owns process exit; `run` takes args and streams. `os.Exit` skips defers.
+Harness command-table and CLI-stack rules: [go.md](../../../rules/harness/go.md).
 
 ### `flag` gotchas
 

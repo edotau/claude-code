@@ -1,7 +1,5 @@
 # Dispatch policy details
 
-Verbatim bullets moved from `rules/harness/agent.md` → Dispatch behavior.
-
 ## Overlay
 
 - For the single overlay key catalogue (Go types, launch acceptance, child inheritance and tightening), the two-step

@@ -1,7 +1,7 @@
 # PR & contract review — blast radius and breaking changes
 
 For PRs over ~200 lines or changes to shared modules, serializers, migrations or shared tables, run both passes.
-Scope with `rtk git diff "$(git merge-base HEAD main)"...HEAD --stat`; GitHub: `claude-code worktree pr diff <id>`.
+Establish scope per `../SKILL.md` → Review a diff; GitHub: `claude-code worktree pr diff <id>`.
 Examples use Django/DRF, warehouse tables and React; adapt to the stack.
 
 ## Pass 1 — Blast radius
@@ -9,12 +9,12 @@ Examples use Django/DRF, warehouse tables and React; adapt to the stack.
 These labels rate exposure, not finding severity (`rules/standards/quality.md` → Completion).
 
 For each changed file, use `git grep -n` to find importers, serializer/view consumers, hooks, table/dataset readers.
-The most exposed surface sets the review bar:
+The most exposed surface sets scrutiny depth:
 
-- **CRITICAL:** public API, DB model/migration, auth/token plumbing, externally read table, shared pipeline stage.
-- **HIGH:** module with 3+ importers, shared settings/env, job other jobs depend on.
-- **MEDIUM:** single-module internal change or single-use utility.
-- **LOW:** leaf React component, tests, docs.
+- **Tier 1:** public API, DB model/migration, auth/token plumbing, externally read table, shared pipeline stage.
+- **Tier 2:** module with 3+ importers, shared settings/env, job other jobs depend on.
+- **Tier 3:** single-module internal change or single-use utility.
+- **Tier 4:** leaf React component, tests, docs.
 
 ## Pass 2 — Breaking-change detection
 
@@ -43,5 +43,6 @@ New NOT NULL columns need a default or data migration. Confirm reversibility or 
 
 ## Output
 
-Lead with blast radius, breaking changes and migrations, then must-fix/should-fix items with concrete fixes.
-The most exposed surface sets the verdict; the linter owns style. If too large to review, ask for a split first.
+Lead with the verdict (`../SKILL.md` → Verdicts), then exposure tier, breaking changes and migrations.
+List findings by CRITICAL/HIGH/MEDIUM/LOW with concrete fixes; open findings at the fix bar set the verdict,
+not exposure. Exposure sets scrutiny depth; the linter owns style. If too large to review, ask for a split first.

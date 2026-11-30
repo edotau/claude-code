@@ -137,10 +137,7 @@
     },
     "commandOverlay": {
       "agent": "pi",
-      "provider": "databricks",
-      "profile": "auto",
       "autonomous": true,
-      "codemode": "on",
       "tools": true
     },
     "command": "Send a task to the coworker (pi in code mode) on the Databricks arm, here or on --host <host>"

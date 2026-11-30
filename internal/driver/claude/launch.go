@@ -145,6 +145,20 @@ var claudeValueFlags = []string{"--system-prompt", "--append-system-prompt", "--
 	"--permission-prompt-tool", "--output-format", "--input-format", "--session-id", "--plugin-dir", "--max-turns",
 	"--effort", "--betas", "--name", "-n", "--debug-file", "--append-user-prompt"}
 
+// claudeVariadicFlags take operands until the next option, so `--add-dir a doctor` has no subcommand.
+var claudeVariadicFlags = []string{"--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
+	"--tools", "--mcp-config", "--betas", "--plugin-dir"}
+
+// skipOperands returns the index of the last operand of the value flag at args[i].
+func skipOperands(args []string, i int) int {
+	variadic := slices.Contains(claudeVariadicFlags, args[i])
+	i++
+	for variadic && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		i++
+	}
+	return i
+}
+
 // typesLaneFlag: a lane flag, or a native subcommand as the first positional before "--" (option operands skipped).
 func typesLaneFlag(args []string) bool {
 	positional := false
@@ -157,7 +171,7 @@ func typesLaneFlag(args []string) bool {
 			return true
 		}
 		if slices.Contains(claudeValueFlags, a) {
-			i++ // the operand is data
+			i = skipOperands(args, i) // the operands are data
 			continue
 		}
 		if strings.HasPrefix(a, "-") {

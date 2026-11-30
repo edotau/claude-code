@@ -527,6 +527,35 @@ func (r *askRun) poolValue(value route.Route) route.Route {
 	return value
 }
 
+// defaultSpreads reports an untyped ask whose first hop is a Databricks row: it takes the auto pick.
+func defaultSpreads(r *askRun) bool {
+	if r.pinnedNone() || r.heldAsk() {
+		return false
+	}
+	reg, err := providers.Load()
+	if err != nil {
+		return false
+	}
+	q, _, err := agent.RunQuery(r.ctx, reg, agent.ModelQuery{Agent: r.ag, Model: r.conf.model}, "")
+	profile := q.Profile
+	if profile == "" && err == nil { // a typed model names no row: the session's lead for the agent runs it
+		profile, _, err = agent.LeadFor(agent.RouteReq{Agent: r.ag, Model: r.conf.model})
+	}
+	row := reg.Row(profile)
+	return err == nil && row != nil && row.Preset == providers.PresetDatabricks && !agent.OwnLogin(reg, r.ag, profile)
+}
+
+// heldAsk reports a live, background, resumed, retried or job launch: it keeps its route.
+func (r *askRun) heldAsk() bool {
+	f := r.f
+	return f.live || f.background || f.session != "" || f.retry != "" || f.job != ""
+}
+
+// pinnedNone reports a typed model under a typed fallback none: the run stays on its route.
+func (r *askRun) pinnedNone() bool {
+	return r.typed("fallback") && r.conf.fallback == route.FallbackNone && typedModel(r.conf.model)
+}
+
 // poolPinned reports an unled, unbatched run on a stored pool pin, including held runs.
 func poolPinned(r *askRun) bool {
 	c := &r.conf
@@ -546,13 +575,13 @@ func storedWorkspace(r *askRun, pool route.Route) route.Route {
 	return route.Route{Provider: router.RouteDatabricks, Profile: q.Profile}
 }
 
-// pinMoves reports an unled, unbatched run off its pin: a typed model the pin lacks.
+// pinMoves reports an unled, unbatched run off its pin: a typed model the pin lacks, or a Databricks default.
 func pinMoves(r *askRun) bool {
 	c := &r.conf
 	if c.provider != "" || r.f.batchSrc != "" {
 		return false
 	}
-	return !r.swap && typedModel(c.model) && r.pinLacks(c.model)
+	return !r.swap && typedModel(c.model) && r.pinLacks(c.model) || defaultSpreads(r)
 }
 
 // confineAgent is the agent the confinement is applied for ("" when each batch line confines its own), and that flag.

@@ -2,15 +2,16 @@
 
 Each model rides one wire. The harness picks it from the cached workspace listing, not from a call.
 Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoint it keeps `id`, `task`, `ready`,
-`api_types`, `model_class`, `context` and `output` (`~/.claude/internal/routing/router/served.go`).
+`api_types`, `model_class`, `context` and `output` (`~/.claude/internal/routing/served/cache.go`).
 
 | Wire | Proxy path under `http://127.0.0.1:18765/p/<profile>/` | Upstream under `<workspace-host>/serving-endpoints` | Models | Decided by |
 | --- | --- | --- | --- | --- |
 | anthropic | `v1/messages` (the root) | `/anthropic/v1/messages` | Claude | Claude family and an anthropic route |
-| responses | `responses/...` | `/responses` | GPT and others the listing marks Responses | `api_types` has `openai/v1/responses` |
+| responses | `responses/...` | `/responses` | Listed Responses models | Both API types below |
 | openai (chat) | `openai/...` | `/chat/completions` | open-weights, Grok, GPT with no Responses | the fallback when neither above applies |
 | gemini | `gemini/...` | `/gemini` | Gemini | agy only, native Gemini ids |
 
+- Listed Responses requires both `openai/v1/responses` and `codex/v1/responses` in `api_types` (`ListedResponses`).
 - Without `api_types` the rule falls back to the family: GPT that is not chat-only counts as Responses
   (`ResponsesServable`, `~/.claude/internal/routing/providers/resolve.go`). Codex also refuses Grok.
 - Pi sends Grok to chat: Databricks does not stream it on Responses.
@@ -26,11 +27,13 @@ Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoin
 
 ## Limits
 
-- Context and output come from the tracked catalog per field, else the listing's `context` and `output`
-  (`LimitsFor`). The listing's numbers are parsed from the endpoint description.
+- `LimitsFor` prefers catalog context, else listed context; fresh listed output beats catalog output.
+  The listing's numbers are parsed from the endpoint description (`internal/routing/providers/resolve.go`).
+- Pi always writes `contextWindow` via `ContextTokens` (listed context, catalog, family/row caps; unknown non-Claude:
+  128,000). It writes known output as `maxTokens`; unknown chat output gets 8192, other unknown output is omitted
+  (`internal/driver/pi/config.go`).
 - Nothing known: Codex assumes 128,000 (`models.ContextWindowUnknown`) and warns; OpenCode writes no `limit`
-  block (it needs both numbers); Pi omits `contextWindow` and `maxTokens`; Copilot does not read the listing and
-  uses the catalog window with its own output cap.
+  block (it needs both numbers); Copilot uses the catalog window with its own output cap, not the listing.
 - No verb prints them. `claude-code models --live --profile <p>` lists what a profile serves; read the numbers in
   `~/.claude/state/harness/preflight/served-<profile>.json` (refresh: `claude-code doctor --refresh`).
 
@@ -38,6 +41,7 @@ Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoin
 
 - GPT models on the chat wire reject `store` (HTTP 400); Pi sets `supportsStore: false` on `dbx-chat`.
 - The 1-hour prompt cache is `ttl: "1h"` in `cache_control`, with no beta header.
+  The proxy strips `advanced-tool-use-2025-11-20`; Databricks rejects some beta flags.
 
 ## Print one wire decision
 

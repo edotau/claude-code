@@ -79,8 +79,9 @@ diff, and at session end on main.
 Never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass (`safety-scan` asks in
 main and denies agents). Only main may ask the owner for a rare, disproportionate-fix exception; agents never do. Lint
 gates later steps; keep development checks to touched packages. IDE diagnostics are independent when exposed: never
-claim an IDE check from CLI lint alone; identify pre-existing findings. Steps 1, 2 and 4 are prose-enforced;
-`safety-scan` rewrites or denies leaf test runs and blocks whole-suite runs; other hooks format at Stop and advise on
+claim an IDE check from CLI lint alone; identify pre-existing findings. Steps 1, 2 and 4 are prose-enforced.
+`safety-scan` blocks or rewrites agent test runs to `claude-code agents lint`, adds static gates to gate-less
+`agents diff --check` or blocks it, and blocks `agents lint --recursive`; other hooks format at Stop and advise on
 review.
 Report steps run and skipped. Judge the command's own exit code (`set -o pipefail`), never `| tail`.
 Live-first and test contracts: `testing-guidelines.md`.

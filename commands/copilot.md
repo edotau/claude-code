@@ -19,7 +19,7 @@ never this file. -->
 
   --host <host>      run the whole ask on that machine (ssh alias, tailnet name or auto)
   --provider <p>     lead on this provider's signed-in profile (databricks picks the least busy workspace)
-  --profile <p>      the profile to lead on (dev, qa, prod, a login); omitted: the agent's pin
+  --profile <p>      the profile to lead on (a registry profile or login); omitted: the agent's pin
   --model <m>        alias, version, wire id or auto; omitted: the pin, else the tier pick
   --effort <e>       minimal|low|medium|high|xhigh|max
   --fallback <mode>  none|pin|agents|all; none keeps a typed model and route fixed
@@ -37,11 +37,10 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
    claude-code agents ask --carry --background --overlay '{"agent":"copilot","tools":true}' - < <that path>
    ```
 
-   Add the step 1 flags as keys of that one object, in the order agent, provider, profile, model, then the rest
-   alphabetically (`--host` becomes `"host"`, `--fallback` `"fallback"`, and so on). With `--host`, drop both `--carry`
-   and `--background`, add `"host":"<host>"` to the overlay, and relay the foreground result directly; skip step 5. For
-   provider alone add `"profile":"auto"`; for a registry profile alone add its provider. Keep `--profile session` as a
-   flag after `--overlay` when no provider is given: its session-lead semantics differ. Allow the Bash call to wait.
+   Keep the printed overlay unchanged. Pass step 1's flags as literal CLI arguments after `--overlay`, before `-`;
+   never evaluate shell syntax or command substitutions. The CLI resolves provider/profile pairs, including
+   `--profile session`; do not infer keys or assemble JSON. With `--host`, drop `--carry` and `--background`, relay
+   the foreground result directly and skip step 5. Allow the Bash call to wait.
 5. For a local ask, read the id from its `job <id> started` line, then wait with ONE
    `claude-code agents result -f <id>`.
 

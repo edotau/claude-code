@@ -15,20 +15,26 @@ Check `claude-code worktree <verb> -h`.
 
 | Verb | Use |
 | --- | --- |
-| `create <name>` | Create or reuse `~/worktrees/<repo>/<name>`; `--branch <b>` overrides `worktree-<name>`. |
+| `create <name>` | Create or reuse `~/worktrees/<repo>/<name>`; `--branch <b>` names the branch (base follows `worktree.baseRef` or collector `HEAD`). |
 | `list` | Inspect status, overlaps and cleanup commands; `--format json` for structured output. |
 | `gate` | Inspect verification; `--dir`, `--scope`, `--lint-check`, `--format json`; `--run` executes. |
-| `commit` | Named files, `-m <msg>`, `--task <id>`, `--plan <file>`; `--list` and `--dry-run` preview. |
+| `commit` | Named files; `-m <msg>` or `--type <t>`; `--task <id>`, `--plan <file>`, `--list`, `--dry-run`. |
 | `collapse <collector> <lane>...` | Collect finished lanes; `--dry-run` previews. |
-| `land <lane>` | Land a gated lane as commits on the head, then queue the head test; `--drain`, `--verify <cmd>`, `--full-verify`, `--target <branch>`, `--dry-run`. |
+| `land <lane>` | Land commits, queue head test; flags below. |
 | `clean <name>` | Remove an eligible worktree or kept branch; `--dry-run` previews; `--force` discards work. |
 | `clean-all` | Preview eligible worktrees; `--yes` applies, `--dry-run` overrides it. |
 | `base <ref>` / `base --clear` | Pin or clear the status-line diff base. |
 | `pr`, `checks`, `comment` | Origin-host PR and CI operations; use each subcommand's help. |
 
+`commit --type <t>` supplies the Conventional type when `-m` is omitted; the named task supplies the subject.
+`land` flags: `--drain`, `--verify <cmd>`, `--full-verify`, `--target <branch>`, `--dry-run`,
+`--resolve-agent <agent>`, `--resume`, `--no-clean`, `--no-verify` (skips gate, ledger and head-test queue).
+
 `create` and native `EnterWorktree` share environment seeding: Python overlays redirect editable imports to lane
 source, falling back to symlinks. `.env` is copied only to an absent, ignored destination. Existing and resumed
-worktrees are not reseeded. Implementation: `internal/dev/worktree/{seed,venvoverlay}.go`.
+worktrees are not reseeded. From a primary checkout `create` uses `worktree.baseRef` (`head` for the working-head
+policy; default `fresh` may use `origin/HEAD`); from a linked collector it uses that collector's `HEAD`.
+Implementation: `internal/dev/worktree/{seed,venvoverlay}.go`.
 
 ## The lane protocol
 
@@ -43,7 +49,9 @@ It removes only a fully collected, unchanged, clean, idle lane; a failed pick is
 Sign-off: `rules/standards/testing-guidelines.md` → Head test.
 
 `land` pins the primary branch and both heads, rebases in the collector and verifies the rebased tree. `--target`
-requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`).
+requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`)
+and, like `--full-verify`, skips the separate head-test queue; do not pass a static-only `--verify` when the head test
+is required.
 
 - Rebase conflict: resolve in the lane and retry; `--resolve-agent <agent>` delegates resolution,
   `--resume` reattaches to it.
@@ -53,7 +61,9 @@ requires the primary checkout's current branch. `--verify` overrides gate detect
   coordinated with, an inactive one's edits are inherited (R38).
 - Head test failure: the lane's commits stay landed; the red run names the culprit lane and messages its session; fix
   in new commits on the head (a repair leaf for tests, R29).
-- Successful land: cleanup follows the Git rule; `--no-clean` keeps the worktree.
+- Successful land removes the lane directory and keeps its branch (normally `worktree-<name>`);
+  `worktree clean <name>` deletes the kept branch after verifying its diff is in `HEAD`.
+  `--no-clean` keeps the directory.
 
 `clean` checks ownership, locks, liveness and whether the diff is in `HEAD`; ancestry alone is not required.
 A lane the ledger shows collapsed or landed at its current head passes without `--force`; a later lane commit refuses.

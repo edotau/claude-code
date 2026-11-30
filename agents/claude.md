@@ -85,7 +85,7 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 ### Leaf conventions
 
 - Prefix every tool call's `description` with who runs the work: the brief's `Agent:`, else your model
-  (`sonnet: running go test`).
+  (`sonnet: running agents lint`).
 - Write the forced notes at the action point: `TASK:` before a behavior-changing edit, `ISSUE:` after a defect fix
   (`skills/problem-solving/references/notes.md`).
 - Named `Agent:` other than claude: see `Work here or dispatch` below.
@@ -144,9 +144,8 @@ Follow the chosen approach with the minimal code that satisfies the requirement.
 test and write none (`rules/standards/quality.md` → Verification Order step 3): the main session owns lane and head
 tests, after `claude-code review loop`.
 
-**Verifiable-goal loop** (`rules/standards/principles.md` → Goal-driven execution): state the goal and its exact
-verification command (plan's Verification section) before coding, iterate while red, report done only on green
-with the command and output quoted; if you cannot verify, say so.
+**Verifiable-goal loop:** before coding, state the goal and `claude-code agents lint <files>` plus any non-test live
+check in the brief. Iterate while red; report green with the command and output quoted, or say what is unverified.
 
 ### Simplify — report-only in a leaf
 
