@@ -471,7 +471,10 @@ func codexTierPin(r *ModelRoute, p *providers.Provider, q ModelQuery, typed stri
 func spellAlias(r *ModelRoute, p *providers.Provider, agent, typed, name string) (string, error) {
 	r.Alias = name
 	canonical, _ := models.Alias(name)
-	m := cmp.Or(router.DatabricksModel(agent, name, p), p.Models[name], canonical)
+	m := cmp.Or(router.DatabricksModel(agent, name, p), p.Models[name])
+	if m == "" && (name != models.Fable || p.Preset != providers.PresetDatabricks) { // an unmapped fable 404s there
+		m = canonical
+	}
 	if m == "" {
 		return "", fmt.Errorf("%w: profile %s has no %s model", ErrModelRoute, p.Name, name)
 	}

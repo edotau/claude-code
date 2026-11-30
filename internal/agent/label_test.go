@@ -712,6 +712,10 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 		r.Model != router.DatabricksModel("claude", models.Opus, dev) || !strings.Contains(r.Note, "no fable model") {
 		t.Fatalf("databricks frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
+	// a typed fable on a workspace that maps none is refused, not sent as its canonical id to 404
+	if err := routeModel(&ModelRoute{}, dev, ModelQuery{Agent: "claude", Model: models.Fable}, time.Now()); err == nil {
+		t.Fatal("typed fable on an unmapped databricks row ran; want a refusal")
+	}
 }
 
 // A row serving neither fable nor opus has nothing to swap to.
