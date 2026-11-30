@@ -244,7 +244,7 @@ func TestWorktreeDispatchFailureExitsNonzero(t *testing.T) {
 	}
 }
 
-// A declared module on the wrong event exits by its Blocks flag, and a blocking one names the event it runs on.
+// A declared module on a non-PreToolUse wrong event never blocks; a blocking one exits 0 and names its event.
 func TestDeclaredModuleOnWrongEventDecidesByBlocks(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, s := range settings.Specs() {
@@ -255,7 +255,7 @@ func TestDeclaredModuleOnWrongEventDecidesByBlocks(t *testing.T) {
 		if declaredOn(s.Name, event) { // a module spanning events (docs-plan) serves the other one
 			continue
 		}
-		want := map[bool]int{false: 1, true: core.ExitBlock}[s.Blocks]
+		want := map[bool]int{false: 1, true: 0}[s.Blocks] // exit 1 is Claude Code's non-blocking error; nothing exits 2 here
 		var out, errb bytes.Buffer
 		code := RunArgs(event, []string{"--" + s.Name}, strings.NewReader(`{}`), &out, &errb)
 		if code != want || s.Blocks != strings.Contains(errb.String(), "runs on "+s.Event) {
