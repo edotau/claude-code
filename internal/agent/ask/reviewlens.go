@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
@@ -24,6 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // lens is one row of the embedded lens table (internal/assets/brief/lenses.json).
@@ -495,3 +498,80 @@ func planDecisions(r *reviewRound, bar severity.Bar) string {
 	}
 	return cmp.Or(b.String(), fmt.Sprintf("- (no findings at %s)\n", bar))
 }
+
+// checkPhase refuses an unknown --phase, and self or final with a concept, bench mode or a reviewer list.
+func (o ReviewLoopOptions) checkPhase() error {
+	switch {
+	case o.Phase == "" || o.Phase == phaseOther:
+		return nil
+	case o.Phase != phaseSelf && o.Phase != phaseFinal:
+		return fmt.Errorf("--phase %q: want other, self or final", o.Phase)
+	case o.Concept != "" || o.Mode == loopModeBench:
+		return errors.New("--phase self and final review a diff in --mode review: drop --concept and --mode bench")
+	case o.Phase == phaseSelf && strings.Contains(o.Agent, ","):
+		return errors.New("--phase self reviews through one agent: drop the comma list from --agent")
+	}
+	return nil
+}
+
+// roundsLine is the dry run's round plan for the phase.
+func roundsLine(o ReviewLoopOptions) string {
+	switch o.Phase {
+	case phaseSelf:
+		return "phase self, no cap, the fixer's family reviews, stop only on a clean round"
+	case phaseFinal:
+		return "phase final, 1 round on the current tree, another family than the fixer's, no fix pass"
+	}
+	return fmt.Sprintf("1..%d, stop at first clean round", o.Rounds)
+}
+
+// finalRound is the one other-family review of the current tree: no simplify, no fix pass; findings stop it.
+func (d *reviewLoop) finalRound(ctx context.Context, n int) (string, bool, error) {
+	start := time.Now()
+	stat := loopRoundStat{N: n}
+	if err := d.review(ctx, &stat); err != nil {
+		return "", false, err
+	}
+	stat.Ms = time.Since(start).Milliseconds()
+	d.stats = append(d.stats, stat)
+	if d.st.Rounds[len(d.st.Rounds)-1].clean(d.st.Bar) && !d.owesFixes() {
+		return "clean", true, nil
+	}
+	return stopFinal, true, nil
+}
+
+// selfRerun is the `review loop --phase self` line for o's scope, printed when the final round finds something.
+func selfRerun(o ReviewLoopOptions) string {
+	cmd := "claude-code review loop --phase self"
+	switch {
+	case o.Commit != "":
+		cmd += " --commit " + strconv.Quote(o.Commit)
+	case o.Base != "":
+		cmd += " --base " + strconv.Quote(o.Base)
+	default:
+		cmd += " --uncommitted"
+	}
+	if o.Fixer != "" {
+		cmd += " --fixer " + o.Fixer
+	}
+	return cmd
+}
+
+// roundFamilies is the distinct model families of a round's reviewers, comma-joined in order.
+func roundFamilies(rs []reviewerRun) string {
+	var fams []string
+	for _, r := range rs {
+		if f := router.ReviewFamily(r.Agent, r.Model); f != "" && !slices.Contains(fams, f) {
+			fams = append(fams, f)
+		}
+	}
+	return strings.Join(fams, ",")
+}
+
+// simplifiesIn is whether round n runs the simplify stage: round 1 of a diff loop, never a self phase.
+func simplifiesIn(o ReviewLoopOptions, n int) bool {
+	return n == 1 && o.Simplify && o.Concept == "" && o.Phase != phaseSelf
+}
+
+// capped is whether round n is the last the cap allows; a self phase has no cap.
+func capped(o ReviewLoopOptions, n int) bool { return n == o.Rounds && o.Phase != phaseSelf }

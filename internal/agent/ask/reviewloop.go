@@ -38,11 +38,16 @@ const (
 	stopRounds         = "rounds"
 	stopFixerFailed    = "fixer-failed"
 	stopSimplifyFailed = "simplify-failed"
+	stopFinal          = "final"
+	phaseOther         = "other"
+	phaseSelf          = "self"
+	phaseFinal         = "final"
 )
 
 // ReviewLoopOptions are `review loop`'s flags; Args is the command line a --background child replays.
 type ReviewLoopOptions struct {
 	Mode, Agent, Fixer        string
+	Phase                     string // other (default), self (fixer's family, no cap) or final (one other-family round)
 	Rounds                    int
 	Uncommitted               bool
 	Base, Commit, Format, Pkg string
@@ -144,7 +149,7 @@ func loopExitErr(rc int, format string, a ...any) error {
 
 // check refuses a mode, round count or flag mix the loop cannot run.
 func (o ReviewLoopOptions) check() error {
-	if err := o.checkConcept(); err != nil {
+	if err := cmp.Or(o.checkPhase(), o.checkConcept()); err != nil {
 		return err
 	}
 	switch {
@@ -152,7 +157,7 @@ func (o ReviewLoopOptions) check() error {
 		return errors.New("--rounds needs at least 1")
 	case o.Mode == loopModeBench:
 		return o.checkBench()
-	case o.Rounds > DefaultReviewLoopRounds:
+	case o.Rounds > DefaultReviewLoopRounds && o.Phase != phaseSelf:
 		return fmt.Errorf("--rounds is at most %d in review mode: a diff still not clean after %d rounds needs a redesign, "+
 			"not another round", DefaultReviewLoopRounds, DefaultReviewLoopRounds)
 	case o.Mode != loopModeReview:
@@ -304,6 +309,11 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 		return nil
 	}
 	author := fixerModel(ctx, d.fixer)
+	if d.o.Phase == phaseSelf { // the fixer's own family reviews: one reviewer, flagged as lower trust
+		d.reviewer = Reviewer{Agent: d.fixer, Model: author, SameFamily: true}
+		d.reviewers = []Reviewer{d.reviewer}
+		return nil
+	}
 	hops, err := ReviewHops(ctx, d.fixer, route.FallbackAgents)
 	if err != nil {
 		return err
@@ -425,11 +435,11 @@ func (d *reviewLoop) dryRun() int {
 	}
 	rs := reviewerList(d)
 	simp := ""
-	if d.o.Simplify && d.o.Concept == "" {
+	if d.o.Simplify && d.o.Concept == "" && d.o.Phase != phaseFinal && d.o.Phase != phaseSelf {
 		simp = " + simplify before round 1's review"
 	}
-	fmt.Printf("review loop dry-run: %s\nrounds: 1..%d, %d reviewer(s)%s, stop at first clean round\nfix: %s\nreviewers: %s\n",
-		what, d.o.Rounds, len(rs), simp, d.o.Fix, reviewerLabels(rs))
+	fmt.Printf("review loop dry-run: %s\nrounds: %s, %d reviewer(s)%s\nfix: %s\nreviewers: %s\n",
+		what, roundsLine(d.o), len(rs), simp, d.o.Fix, reviewerLabels(rs))
 	fmt.Printf("fixer: %s, step 1 triage (read-only ask, outcomes by %s), step 2 edit (writable ask, only if a finding is fix)\n"+
 		"%s\nledger: %s\n", d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
@@ -463,8 +473,12 @@ func loopLogf(format string, a ...any) {
 
 // run drives rounds: review, stop check, then a fix pass for every round short of the bar, until one is clean.
 func (d *reviewLoop) run(ctx context.Context) (string, error) {
-	for n := 1; n <= d.o.Rounds; n++ {
-		stop, done, err := d.round(ctx, n)
+	for n := 1; d.o.Phase == phaseSelf || n <= d.o.Rounds; n++ {
+		step := d.round
+		if d.o.Phase == phaseFinal {
+			step = d.finalRound
+		}
+		stop, done, err := step(ctx, n)
 		if err != nil || done {
 			return stop, err
 		}
@@ -477,7 +491,7 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	setReviewProgress(d.job, fmt.Sprintf("round %d/%d", n, d.o.Rounds))
 	start := time.Now()
 	stat := loopRoundStat{N: n}
-	if n == 1 && d.o.Simplify && d.o.Concept == "" {
+	if simplifiesIn(d.o, n) {
 		if err := d.simplifyFirst(ctx); err != nil {
 			return "", false, err
 		}
@@ -487,7 +501,7 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	}
 	stop, done := d.st.stop()
 	if !done || stop == "clean" && d.owesFixes() {
-		if n == d.o.Rounds {
+		if capped(d.o, n) {
 			stop, done = stopRounds, true
 		} else {
 			stop, done = d.fix(ctx, &stat) // re-read every open finding: fix it or contest it with a cite
@@ -590,8 +604,13 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	if err != nil {
 		return err
 	}
-	d.st = st
-	return nil
+	d.st, err = updateReview(st.ID, func(s *reviewFile) error {
+		r := &s.Rounds[len(s.Rounds)-1]
+		r.Phase = cmp.Or(d.o.Phase, phaseOther)
+		r.Family = roundFamilies(r.Reviewers)
+		return nil
+	})
+	return err
 }
 
 // addTokens counts a reviewer's usage into the round's stat and the detached job's record.
@@ -1050,8 +1069,11 @@ func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	} else {
 		out.Test = d.testCommand(ctx)
 	}
-	if stop == "redesign" {
+	switch stop {
+	case "redesign":
 		out.Next = redesignNext(d.root, &d.st)
+	case stopFinal:
+		out.Next = selfRerun(d.o)
 	}
 	var err error
 	if d.o.Format == helptext.JSON {

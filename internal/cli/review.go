@@ -75,6 +75,7 @@ func reviewLoop(args []string) int {
 	o := ask.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
 	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds (1..3, stops at the first clean one; default 3), or bench candidates (default 2)")
+	fs.StringVar(&o.Phase, "phase", "other", "review: other (rounds, other families), self (fixer's family, no cap, until clean) or final (one other-family round)")
 	fs.StringVar(&o.Agent, "agent", "", "reviewers, comma list; default: 2-3 of other model families than the fixer")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")

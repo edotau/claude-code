@@ -76,6 +76,8 @@ type suppressedFinding struct {
 
 type reviewRound struct {
 	N          int                 `json:"n"`
+	Phase      string              `json:"phase,omitempty"`  // review loop --phase: other (empty), self or final
+	Family     string              `json:"family,omitempty"` // the reviewers' model families, comma list
 	Reviewers  []reviewerRun       `json:"reviewers"`
 	Findings   []roundFinding      `json:"findings"`
 	Suppressed []suppressedFinding `json:"suppressed,omitempty"`
@@ -388,6 +390,9 @@ func (st *reviewFile) highRepeat() bool {
 func (st *reviewFile) stop() (reason string, done bool) {
 	if len(st.Rounds) == 0 {
 		return "", false
+	}
+	if last := st.Rounds[len(st.Rounds)-1]; last.Phase == phaseSelf { // a self phase ends only on a clean round
+		return "clean", last.clean(st.Bar)
 	}
 	_, _, churned := st.churn(len(st.Rounds))
 	switch {
