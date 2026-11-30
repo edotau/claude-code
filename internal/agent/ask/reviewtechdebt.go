@@ -17,7 +17,9 @@ const resTechdebt = "techdebt"
 // resDropped is a techdebt resolution rewritten for a test-gap finding: R39 files no test as techdebt.
 const resDropped = "dropped"
 
-var testGapRE = regexp.MustCompile(`(?i)\b(no|missing|lacks?|lacking|without|add(?:ing)?|needs?|not covered by)\b[^.;]{0,40}\b(tests?|test cases?|test coverage)\b|\buntested\b`)
+// testGapRE matches a claim that asks for a test, never one that only mentions testing ("needs to test for nil").
+var testGapRE = regexp.MustCompile(`(?i)\b(no|missing|lacks?|lacking|without|add(?:ing)?|needs?)( an?| any| the)?` +
+	`( unit| regression| integration| table| guard| direct)? (tests?|test cases?|test coverage)\b|\b(untested|no test covers|not covered by (a |any )?tests?)\b`)
 
 // isTestGap reports whether a finding's claim asks for a test (no test covers, add a test, missing regression test).
 func isTestGap(claim string) bool { return testGapRE.MatchString(claim) }
