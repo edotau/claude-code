@@ -46,7 +46,7 @@ var _ = schemas.Register(schemas.Format{
 })
 
 // AsksDir holds the per-session owner-ask ledgers.
-func AsksDir() string { return filepath.Join(paths.StateDir(), "hooks", "asks") }
+func AsksDir() string { return filepath.Join(paths.StateDir(), "worktree", "asks") }
 
 func asksFile(session string) string { return filepath.Join(AsksDir(), SessionSlug(session)+".jsonl") }
 

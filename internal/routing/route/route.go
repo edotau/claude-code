@@ -169,7 +169,7 @@ func ReadDoc(raw string) (Route, Fence, error) {
 // checkScoped refuses identity off Databricks and account off GitHub.
 func (r Route) checkScoped() error {
 	switch {
-	case r.Identity != "" && r.Provider != "databricks":
+	case r.Identity != "" && r.Provider != "" && r.Provider != "databricks": // no provider: the run's own route
 		return errors.New("identity: databricks only")
 	case r.Account != "" && r.Provider != "github":
 		return errors.New("account: github only")

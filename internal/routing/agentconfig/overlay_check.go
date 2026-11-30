@@ -169,7 +169,7 @@ func (o Overlay) checkRouteUnit() error {
 // checkRouteScope refuses identity off Databricks and account off GitHub.
 func (o Overlay) checkRouteScope() error {
 	switch {
-	case o.Identity != "" && o.Provider != "databricks":
+	case o.Identity != "" && o.Provider != "" && o.Provider != "databricks": // no provider: the run's own route
 		return errors.New("identity: databricks only")
 	case o.Account != "" && o.Provider != "github":
 		return errors.New("account: github only")
