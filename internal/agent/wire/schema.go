@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/big"
 	"path"
 	"path/filepath"
@@ -677,11 +678,13 @@ func repairString(path, s string, m map[string]any, notes *[]string) any {
 		}
 	case "integer", "number":
 		n := strings.TrimSpace(s)
-		_, ierr := strconv.ParseInt(n, 10, 64)
-		_, ferr := strconv.ParseFloat(n, 64)
-		if ierr == nil || ferr == nil && schemaType(m) == "number" {
+		if i, err := strconv.ParseInt(n, 10, 64); err == nil {
 			*notes = append(*notes, path+" read as a number")
-			return json.Number(n)
+			return json.Number(strconv.FormatInt(i, 10)) // normalized: "+1" and "01" are not JSON numerals
+		}
+		if f, err := strconv.ParseFloat(n, 64); err == nil && schemaType(m) == "number" && !math.IsInf(f, 0) && !math.IsNaN(f) {
+			*notes = append(*notes, path+" read as a number")
+			return json.Number(strconv.FormatFloat(f, 'g', -1, 64))
 		}
 	}
 	return s

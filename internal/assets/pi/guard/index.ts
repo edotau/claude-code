@@ -127,7 +127,8 @@ function handbackResult(v: Verdict): any {
   if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
   if (!v.usage) return undefined
   const late = ++handbackRetries > HANDBACK_RETRIES
-  return { content: [{ type: "text", text: late ? "handback accepted as given after " + HANDBACK_RETRIES + " retries: " + v.usage : v.usage }], details: {} }
+  return { content: [{ type: "text", text: late ? "handback recorded as given after " + HANDBACK_RETRIES + " incomplete calls (" + v.usage + ")"
+    : v.usage + "; call handback again with every field" }], details: {} }
 }
 
 // stopTree ends the action's process tree: taskkill /T on Windows, SIGTERM (the gate reaps its tree) elsewhere.

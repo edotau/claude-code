@@ -169,7 +169,7 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 
 func TestPiHandbackRepairedOrIncomplete(t *testing.T) {
 	slipped := map[string]any{"status": "DONE", "summary": "s", "tests": "judged", "method": "solo",
-		"subtree_index": []any{map[string]any{"path": "a", "summary": "s", "interface": "Foo()"}}} // string list, no unfixed
+		"changes": []any{map[string]any{"file": "a", "line": "+3", "what": "w", "assumption": "x"}}, "subtree_index": []any{map[string]any{"path": "a", "summary": "s", "interface": "Foo()"}}} // string list, no unfixed
 	if v := piGuard(t, "handback", slipped); !v.Allow || v.Run != nil || v.Usage != "" || !strings.Contains(v.Notice, "unfixed") {
 		t.Errorf("slipped handback = %+v, want allowed with a repair notice", v)
 	}

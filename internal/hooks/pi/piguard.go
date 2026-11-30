@@ -462,11 +462,11 @@ func judgePiAction(c piCall) piVerdict {
 func judgeHandback(input map[string]any, keysErr error) piVerdict {
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return piVerdict{Usage: "handback incomplete: " + err.Error() + "; call handback again with every field"}
+		return piVerdict{Usage: "handback incomplete: " + err.Error()}
 	}
 	fixed, notes := wire.RepairHandback(string(raw))
 	if _, _, err = wire.Decode[wire.Handback](fixed); err != nil || keysErr != nil {
-		return piVerdict{Usage: "handback incomplete: " + cmp.Or(keysErr, err).Error() + "; call handback again with every field"}
+		return piVerdict{Usage: "handback incomplete: " + cmp.Or(keysErr, err).Error()}
 	}
 	v := piVerdict{Allow: true}
 	if len(notes) > 0 {
