@@ -351,7 +351,7 @@ func branchRemoved(path string) string {
 		return ""
 	}
 	var rm []string
-	for _, l := range strings.SplitSeq(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		if strings.HasPrefix(l, "-") && !strings.HasPrefix(l, "---") {
 			rm = append(rm, l[1:])
 		}
