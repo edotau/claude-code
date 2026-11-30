@@ -45,7 +45,7 @@ func stageLaneDirt(ctx context.Context, lane string, dryRun bool) ([]string, err
 	if err != nil || len(added) == 0 || dryRun {
 		return append(dirty, added...), err
 	}
-	if out, err := runGit(ctx, lane, nil, append([]string{"add", "--"}, added...)...); err != nil {
+	if out, err := runGit(ctx, lane, nil, append([]string{"--literal-pathspecs", "add", "--"}, added...)...); err != nil {
 		return nil, fmt.Errorf("stage the lane's new files: %w (%s)", err, firstNonEmpty(gitErrorDetail(err), string(out)))
 	}
 	return append(dirty, added...), nil
