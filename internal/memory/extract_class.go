@@ -54,9 +54,6 @@ func extractLeafReport(rel string) bool {
 
 // extractClassOf maps a classified row to its per-class rule; kept rows and young files have none.
 func extractClassOf(r extractRow) extractClass {
-	if r.Action == extractKeep {
-		return ""
-	}
 	if r.Action == extractPurge {
 		if c, ok := extractReasonClass[r.Reason]; ok {
 			return c

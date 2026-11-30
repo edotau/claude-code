@@ -72,8 +72,8 @@ func RunExtract(o ExtractRunOptions, w io.Writer) error {
 }
 
 func validateExtractRun(o ExtractRunOptions) error {
-	if o.ByClass && !o.DryRun {
-		return errors.New("--by-class is a dry run: drop --purge or add --dry-run")
+	if o.ByClass && o.Purge {
+		return errors.New("--by-class is a dry run: drop --purge")
 	}
 	if o.Format != "" && o.Format != "text" && o.Format != "json" {
 		return errors.New("--format must be text or json")
@@ -95,7 +95,7 @@ func extractRun(root string, o ExtractRunOptions) (rep extractRunReport, err err
 	if err != nil {
 		return rep, err
 	}
-	if o.ByClass && o.DryRun {
+	if o.ByClass {
 		extractClassify(&rep.ExtractResult)
 	}
 	rep.RemainingSHA256, err = extractRemainingHash(root)
