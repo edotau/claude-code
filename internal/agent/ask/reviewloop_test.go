@@ -65,3 +65,19 @@ func TestSimplifyWrote(t *testing.T) {
 		}
 	}
 }
+
+// An open MEDIUM+ after round 3 stops the loop as a redesign; with only a LOW open the round is clean and stops clean.
+func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
+	for _, c := range []struct{ sev, want string }{{"MEDIUM", "redesign"}, {"LOW", "clean"}} {
+		st := newReviewFile("head", "head", nil)
+		for i, file := range []string{"a/x.go", "b/y.go", "c/z.go"} { // far apart: neither churn nor high-repeat applies
+			st.addRound([]reviewReport{report("codex", finding(c.sev, file, 10*(i+1), "distinct defect number "+file))})
+			if reason, done := st.stop(); i < 2 && c.sev == "MEDIUM" && done {
+				t.Fatalf("round %d stopped as %q before round 3", i+1, reason)
+			}
+		}
+		if reason, done := st.stop(); !done || reason != c.want {
+			t.Errorf("%s open after round 3: stop = %q %v, want %q", c.sev, reason, done, c.want)
+		}
+	}
+}

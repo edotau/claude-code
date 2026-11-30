@@ -244,3 +244,78 @@ func TestAuditBusySlotsRequeue(t *testing.T) {
 		}
 	}
 }
+
+func spoolItems(t *testing.T, dir, root string, shas ...string) {
+	t.Helper()
+	for _, sha := range shas {
+		line, err := json.Marshal(worktree.AuditItem{Repo: dir, Base: root, SHA: sha, Queued: time.Now().UnixNano()})
+		if err == nil {
+			err = paths.AppendLine(worktree.AuditSpool(), line)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func auditRowStates(t *testing.T) map[string]string {
+	t.Helper()
+	db, err := open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	q, err := db.Query(`SELECT sha, target FROM audits`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	got := map[string]string{}
+	for q.Next() {
+		var sha, target string
+		if err := q.Scan(&sha, &target); err != nil {
+			t.Fatal(err)
+		}
+		got[sha] = target
+	}
+	return got
+}
+
+// Two landings spooled while a run is running are claimed together: one rerun covers both, not one per landing.
+func TestAuditTwoLandingsDuringRunMakeOneRerun(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir, a, _ := auditRepo(t)
+	root := git(t, dir, "rev-parse", "HEAD")
+	runs, late, first := filepath.Join(t.TempDir(), "runs"), filepath.Join(t.TempDir(), "late"), filepath.Join(t.TempDir(), "first")
+	t.Cleanup(worktree.SwapAuditCommand("echo run >> '" + runs + "'; [ -e '" + first + "' ] || { : > '" + first + "'; cat '" + late + "' >> '" + worktree.AuditSpool() + "'; }"))
+	spoolItems(t, dir, root, a)
+	lines := []string{}
+	for _, sha := range []string{laneCommit(t, dir, root, "c.txt"), laneCommit(t, dir, root, "d.txt")} {
+		line, _ := json.Marshal(worktree.AuditItem{Repo: dir, Base: root, SHA: sha, Queued: time.Now().UnixNano()})
+		lines = append(lines, string(line))
+	}
+	if err := os.WriteFile(late, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Run()
+	got, _ := os.ReadFile(runs)
+	if n := strings.Count(string(got), "run"); n != 2 || len(auditRowStates(t)) != 3 {
+		t.Fatalf("runs = %d (log %q), rows %v; want the first run plus one rerun over both late landings", n, got, auditRowStates(t))
+	}
+}
+
+// A red run of two landings names only the one that still fails alone; the other is marked as passing alone.
+func TestAuditBlamesOnlyTheFailingLanding(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Cleanup(worktree.SwapAuditCommand("test ! -f b.txt"))
+	dir, a, b := auditRepo(t)
+	spoolItems(t, dir, git(t, dir, "rev-parse", "HEAD"), a, b)
+	Run()
+	rows := auditRowStates(t)
+	if rows[a] != worktree.AuditCleared || rows[b] != "audit" {
+		t.Fatalf("targets = %v, want %s cleared and %s the culprit", rows, a, b)
+	}
+	if got, _ := worktree.ListFailures(worktree.FailuresDir()); len(got) != 1 || !strings.Contains(got[0].Subject, b[:7]) {
+		t.Fatalf("failures = %+v, want only %s", got, b)
+	}
+}

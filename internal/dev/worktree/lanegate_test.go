@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -157,4 +158,59 @@ func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
 	}
 	requireQueuedTest(t, ht, out.String(), "./internal/pa ./internal/pb", 2)
 	requireFileContent(t, filepath.Join(repo.Main, "b.md"), "B\n")
+}
+
+// A self round with open MEDIUM+ is held for main and starts no final round; with none open it starts one.
+func TestReviewOfSelfRoundRouting(t *testing.T) {
+	_, main, wt := laneLandFixture(t)
+	landFixtureWrite(t, wt, "f.txt", "lane\n", "lane change")
+	target := headOf(main)
+	id, err := PatchID(t.Context(), wt, target)
+	if err != nil || id == "" {
+		t.Fatalf("patch id of the lane: %q %v", id, err)
+	}
+	bin, called := t.TempDir(), filepath.Join(t.TempDir(), "called")
+	script := "#!/bin/sh\necho \"$@\" >> '" + called + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude-code"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	orig := LaneReviewReader
+	t.Cleanup(func() { LaneReviewReader = orig })
+	for _, tc := range []struct {
+		name  string
+		open  map[string]int
+		why   string
+		final bool
+	}{
+		{"self with an open MEDIUM", map[string]int{"MEDIUM": 1}, "resolve the self round's open findings first", false},
+		{"self with only a LOW open", map[string]int{"LOW": 2}, "the final review round did not complete", true},
+	} {
+		_ = os.Remove(called)
+		v := ReviewVerdict{ID: "r", Stop: "clean", Found: true, Reviewed: id, Phase: "self", Open: tc.open}
+		LaneReviewReader = func(string) (ReviewVerdict, error) { return v, nil }
+		_, why, err := reviewOf(t.Context(), wt, target)
+		got, _ := os.ReadFile(called)
+		if err != nil || !strings.Contains(why, tc.why) || strings.Contains(string(got), "--phase final") != tc.final {
+			t.Errorf("%s: reviewOf = %q, %v; final round args %q; want %q, final %v", tc.name, why, err, got, tc.why, tc.final)
+		}
+	}
+}
+
+// The head-test timing filter fails an added test over 5 s and passes one under it.
+func TestHeadTimingFilterFiveSecondGate(t *testing.T) {
+	filter := headTimingFilter(map[headTestName]string{{"m/p", "TestNew"}: "p/p_test.go"})
+	for _, tc := range []struct {
+		elapsed string
+		fails   bool
+	}{{"6", true}, {"1", false}} {
+		stream := `{"Action":"pass","Package":"m/p","Test":"TestNew","Elapsed":` + tc.elapsed + `}` + "\n" +
+			`{"Action":"pass","Package":"m/p","Elapsed":9}` + "\n"
+		cmd := exec.CommandContext(t.Context(), "awk", filter)
+		cmd.Stdin = strings.NewReader(stream)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != tc.fails || strings.Contains(string(out), "FAILED") != tc.fails {
+			t.Errorf("elapsed %s s: err %v, output %q; want fails=%v", tc.elapsed, err, out, tc.fails)
+		}
+	}
 }

@@ -1,7 +1,15 @@
 package cli
 
 import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 func scmOpts(state, title, bodyFile, sha string) *opts {
@@ -59,5 +67,50 @@ func TestCmdScmUnknownVerb(t *testing.T) {
 		if got := cmdScm(args); got != 2 {
 			t.Errorf("cmdScm(%v) = %d, want 2", args, got)
 		}
+	}
+}
+
+// checks --passed prints the newest passed audit head, not HEAD, and lists the later commit as waiting.
+func TestChecksPassedPrintsGreenHeadNotHead(t *testing.T) {
+	cfgDir(t)
+	repo := t.TempDir()
+	run := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	run("commit", "-q", "--allow-empty", "-m", "green")
+	green := run("rev-parse", "HEAD")
+	run("commit", "-q", "--allow-empty", "-m", "later")
+	later := run("rev-parse", "HEAD")
+	t.Chdir(repo)
+	main, err := worktree.ResolveRepo(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := worktree.AuditRow{State: worktree.AuditDone, Ended: 1, RunHead: green}
+	row.Repo, row.SHA = main.Main, green
+	rows, _ := json.Marshal([]worktree.AuditRow{row})
+	if err := os.MkdirAll(worktree.AuditDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree.AuditDir(), "verdicts.json"), rows, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := hosttest.CaptureOutput(t, func() int { return cmdScm([]string{"checks", "--passed"}) })
+	if code != 0 || !strings.Contains(out, "passed head: "+green) || strings.Contains(out, "passed head: "+later) ||
+		!strings.Contains(out, "waiting for the next run:\n  "+later) {
+		t.Fatalf("exit %d, stderr %q, output %q; want passed head %s with %s waiting", code, errOut, out, green, later)
+	}
+}
+
+// `plan rehome` is gone: the plan command rejects it as an unknown subcommand.
+func TestPlanRehomeIsUnknown(t *testing.T) {
+	code, _, errOut := hosttest.CaptureOutput(t, func() int { return cmdPlan([]string{"rehome"}) })
+	if code != 2 || !strings.Contains(errOut, `unknown subcommand "rehome"`) {
+		t.Errorf("plan rehome: exit %d, stderr %q; want 2 and an unknown subcommand", code, errOut)
 	}
 }
