@@ -136,8 +136,8 @@ type answer struct {
 	Probabilities map[string]float64 `json:"probabilities"`
 }
 
-// Agents is the fixed list the agent question picks from.
-var Agents = []string{"claude", "codex", "copilot", "gemini", "opencode", "pi", "local"}
+// Agents is the fixed list the agent question picks from: the agent ids `agents ask --agent` accepts.
+var Agents = []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}
 
 const agentQuestion = `{"type":"choice","instructions":"Pick the agent type best suited to this coding-agent task by vendor strength.","criteria":{` +
 	`"claude":"Careful multi-file engineering, review, planning and judgment.",` +
@@ -145,8 +145,7 @@ const agentQuestion = `{"type":"choice","instructions":"Pick the agent type best
 	`"copilot":"Small routine edits, tests and docs in a known repo.",` +
 	`"gemini":"Wide codebase sweeps, long-context reading and security-sensitive review.",` +
 	`"opencode":"Routine scoped edits that a cheaper model can do.",` +
-	`"pi":"Predetermined mechanical edits, renames, gate runs and lane work.",` +
-	`"local":"Short, low-risk tasks that need no hosted model."}}`
+	`"pi":"Predetermined mechanical edits, renames, gate runs and lane work."}}`
 
 const needsQuestion = `{"type":"choice","instructions":"Does task B need the result of task A before it can start?","criteria":{` +
 	`"yes":"B reads, builds on or edits what A produces, or must run after A finishes.",` +
@@ -157,7 +156,7 @@ func Tier(ctx context.Context, brief string) (Result, error) {
 	return one(ctx, Clip(brief), "tier", assets.JevTier(), "fast", "standard", "deep")
 }
 
-// Agent classifies only the agent type of brief (7 candidates); Pick is one of Agents.
+// Agent classifies only the agent type of brief (6 candidates); Pick is one of Agents.
 func Agent(ctx context.Context, brief string) (Result, error) {
 	return one(ctx, Clip(brief), "agent", json.RawMessage(agentQuestion), Agents...)
 }
