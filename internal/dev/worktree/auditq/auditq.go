@@ -2,6 +2,7 @@
 package auditq
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -104,8 +105,8 @@ func (w *worker) publish(ctx context.Context, fn func(*sql.Tx, int64) error, the
 		err = sqlite.Tx(ctx, w.db, func(tx *sql.Tx) error {
 			now := time.Now().Unix()
 			for _, it := range items { // the token is the key: a replayed line is ignored
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audits(sha, queued, repo, base, state, kind, pkgs)
-					VALUES(?, ?, ?, ?, 'queued', ?, ?)`, it.SHA, it.Queued, it.Repo, it.Base, it.Kind, it.Pkgs); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audits(sha, queued, repo, base, state, kind, pkgs, lane, session)
+					VALUES(?, ?, ?, ?, 'queued', ?, ?, ?, ?)`, it.SHA, it.Queued, it.Repo, it.Base, it.Kind, it.Pkgs, it.Lane, it.Session); err != nil {
 					return err
 				}
 			}
@@ -133,7 +134,7 @@ func (w *worker) publish(ctx context.Context, fn func(*sql.Tx, int64) error, the
 }
 
 func allRows(ctx context.Context, tx *sql.Tx) ([]worktree.AuditRow, error) {
-	q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, state, started, ended, log, with_shas, code, secs, run_head, kind, pkgs
+	q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, state, started, ended, log, with_shas, code, secs, run_head, kind, pkgs, lane, session, target
 		FROM audits ORDER BY queued`)
 	if err != nil {
 		return nil, err
@@ -143,7 +144,7 @@ func allRows(ctx context.Context, tx *sql.Tx) ([]worktree.AuditRow, error) {
 	for q.Next() {
 		var r worktree.AuditRow
 		var with string
-		if err := q.Scan(&r.Repo, &r.Base, &r.SHA, &r.Queued, &r.State, &r.Started, &r.Ended, &r.Log, &with, &r.Code, &r.Secs, &r.RunHead, &r.Kind, &r.Pkgs); err != nil {
+		if err := q.Scan(&r.Repo, &r.Base, &r.SHA, &r.Queued, &r.State, &r.Started, &r.Ended, &r.Log, &with, &r.Code, &r.Secs, &r.RunHead, &r.Kind, &r.Pkgs, &r.Lane, &r.Session, &r.Target); err != nil {
 			return nil, err
 		}
 		r.With = strings.Fields(with)
@@ -171,13 +172,13 @@ func (w *worker) claim(ctx context.Context) (jobs []worktree.AuditItem, err erro
 				return err
 			}
 		}
-		q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, kind, pkgs FROM audits WHERE state = 'queued' ORDER BY queued`)
+		q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, kind, pkgs, lane, session FROM audits WHERE state = 'queued' ORDER BY queued`)
 		if err != nil {
 			return err
 		}
 		for q.Next() {
 			var it worktree.AuditItem
-			if err := q.Scan(&it.Repo, &it.Base, &it.SHA, &it.Queued, &it.Kind, &it.Pkgs); err != nil {
+			if err := q.Scan(&it.Repo, &it.Base, &it.SHA, &it.Queued, &it.Kind, &it.Pkgs, &it.Lane, &it.Session); err != nil {
 				_ = q.Close()
 				return err
 			}
@@ -255,14 +256,8 @@ func (w *worker) markRun(ctx context.Context, items []worktree.AuditItem, dir, t
 
 // finish ends each item's row with the run's result.
 func (w *worker) finish(ctx context.Context, items []worktree.AuditItem, logOf func(worktree.AuditItem) string, code, secs int) error {
-	err := w.update(ctx, items, `UPDATE audits SET state = 'done', code = ?, secs = ?, log = ?, ended = ?`,
+	return w.update(ctx, items, `UPDATE audits SET state = 'done', code = ?, secs = ?, log = ?, ended = ?`,
 		func(it worktree.AuditItem) []any { return []any{code, secs, logOf(it), time.Now().Unix()} })
-	if code != 0 { // a lost publication still broadcasts; the failure id dedupes a rerun
-		for _, it := range items {
-			worktree.ReportAuditFailure(it, code, logOf(it))
-		}
-	}
-	return err
 }
 
 // requeue puts items back in the queue, never failed: every slot is busy, so a later worker runs them.
@@ -279,7 +274,11 @@ func (w *worker) fail(ctx context.Context, items []worktree.AuditItem, cause err
 		logs[it] = filepath.Join(worktree.AuditDir(), fmt.Sprintf("fail-%d-%d-%s.log", time.Now().UnixNano(), i, worktree.ShortOID(it.SHA)))
 		errs = append(errs, os.WriteFile(logs[it], []byte("audit: not run: "+cause.Error()+"\n"), 0o600))
 	}
-	return errors.Join(append(errs, w.finish(ctx, items, func(it worktree.AuditItem) string { return logs[it] }, 1, 0))...)
+	err := w.finish(ctx, items, func(it worktree.AuditItem) string { return logs[it] }, 1, 0)
+	for _, it := range items { // a lost publication still broadcasts; the failure id dedupes a rerun
+		worktree.ReportAuditFailure(it, 1, logs[it], "audit", false)
+	}
+	return errors.Join(append(errs, err)...)
 }
 
 // prune imports legacy records and drops rows done before AuditKeep, then unreferenced files past it.
@@ -413,12 +412,15 @@ func (w *worker) runJobs(ctx context.Context, jobs []worktree.AuditItem) error {
 	return errors.Join(errs...)
 }
 
+// slotOwner tags this worker process on the slots it takes.
+func slotOwner() string { return "audit-" + strconv.Itoa(os.Getpid()) }
+
 // auditRepo runs the items in one slot checked out at HEAD as read now (the run's fixed snapshot, never the live tree);
 // a landing during the run queues a row the next claim reruns once on the newest head. Misfits run alone after.
 func (w *worker) auditRepo(parent context.Context, repo string, items []worktree.AuditItem) error {
 	ctx, cancel := context.WithTimeout(parent, auditTimeout)
 	defer cancel()
-	own := "audit-" + strconv.Itoa(os.Getpid())
+	own := slotOwner()
 	head, err := proc.RunGit(ctx, repo, "rev-parse", "HEAD")
 	if err != nil {
 		return w.fail(parent, items, err)
@@ -440,16 +442,16 @@ func (w *worker) auditRepo(parent context.Context, repo string, items []worktree
 		}
 		included, applied = append(included, it), applied || staged
 	}
-	swept := true
+	var res runResult
 	if err = commitAuditTree(ctx, slot.Dir, applied); err != nil {
 		err = w.fail(parent, included, err)
 	} else if len(included) > 0 {
-		swept, err = w.runIn(parent, slot.Dir, repo, strings.TrimSpace(head), included)
+		res, err = w.runIn(parent, slot.Dir, repo, strings.TrimSpace(head), included)
 	}
-	if swept {
+	if !res.dirty {
 		slot.Release()
 	}
-	errs := []error{err}
+	errs := []error{err, w.blame(parent, repo, res)}
 	for _, it := range alone {
 		errs = append(errs, w.auditAlone(parent, repo, it, own))
 	}
@@ -467,11 +469,11 @@ func (w *worker) auditAlone(parent context.Context, repo string, it worktree.Aud
 	if err != nil {
 		return w.fail(parent, []worktree.AuditItem{it}, err)
 	}
-	swept, err := w.runIn(parent, slot.Dir, repo, it.SHA, []worktree.AuditItem{it})
-	if swept {
+	res, err := w.runIn(parent, slot.Dir, repo, it.SHA, []worktree.AuditItem{it})
+	if !res.dirty {
 		slot.Release()
 	}
-	return err
+	return errors.Join(err, w.blame(parent, repo, res))
 }
 
 // applyAudit reports whether it's change is in dir's tree (ok) and whether it staged it now (staged).
@@ -510,28 +512,51 @@ func commitAuditTree(ctx context.Context, dir string, applied bool) error {
 	return err
 }
 
-// runIn runs the items' command once in dir (a checkout of head), one shared log; swept: dir is empty after.
-func (w *worker) runIn(parent context.Context, dir, repo, head string, items []worktree.AuditItem) (swept bool, err error) {
+// runResult is one run's outcome: its items, shared log and exit code; dirty means the tree sweep left dir in use.
+type runResult struct {
+	items []worktree.AuditItem
+	log   string
+	code  int
+	dirty bool
+}
+
+// runIn runs the items' command once in dir (a checkout of head), one shared log.
+func (w *worker) runIn(parent context.Context, dir, repo, head string, items []worktree.AuditItem) (res runResult, err error) {
 	start := time.Now()
-	logPath := filepath.Join(worktree.AuditDir(), fmt.Sprintf("run-%d-%s.log", start.UnixNano(), worktree.ShortOID(items[0].SHA)))
-	logFile, err := os.Create(logPath)
+	res = runResult{items: items, log: filepath.Join(worktree.AuditDir(), fmt.Sprintf("run-%d-%s.log", start.UnixNano(), worktree.ShortOID(items[0].SHA)))}
+	logFile, err := os.Create(res.log)
 	if err != nil {
-		return true, w.fail(parent, items, err)
+		return res, w.fail(parent, items, err)
 	}
 	defer logFile.Close()
+	var sweep error
+	res.code, sweep, err = execLogged(parent, dir, runCommand(parent, dir, items), logFile, func(cmd *exec.Cmd) error {
+		if err := w.markRun(parent, items, dir, proc.TreeTag(cmd), res.log, head, start); err != nil {
+			return err
+		}
+		linkVenvs(repo, dir)
+		return nil
+	})
+	if err != nil {
+		return res, err
+	}
+	res.dirty = sweep != nil
+	return res, errors.Join(sweep, w.finish(parent, items, func(worktree.AuditItem) string { return res.log }, res.code, int(time.Since(start).Seconds())))
+}
+
+// execLogged runs command in dir into logFile, calling started once its tree tag exists; a startup error: never ran.
+func execLogged(parent context.Context, dir, command string, logFile *os.File, started func(*exec.Cmd) error) (code int, sweep, err error) {
 	ctx, cancel := context.WithTimeout(parent, auditTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", runCommand(ctx, dir, items))
+	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, logFile, logFile
 	cmd.WaitDelay = auditGrace + proc.ExecWaitDelay // the tree sweep finishes before Run returns
 	// -trimpath, one inherited GOCACHE: a fresh tree per run still hits the test cache (fast-land 6.1)
 	cmd.Env = append(os.Environ(), proc.GoFlagsEntry(os.Environ(), "-trimpath"))
 	proc.TreeCancel(cmd, auditGrace) // a timeout kills every descendant, make's own `set -m` groups included
-	if err := w.markRun(parent, items, dir, proc.TreeTag(cmd), logPath, head, start); err != nil {
-		return true, err
+	if err = started(cmd); err != nil {
+		return 0, nil, err
 	}
-	linkVenvs(repo, dir)
-	code := 0
 	if err := cmd.Run(); err != nil {
 		code = 1
 		var ee *exec.ExitError
@@ -539,11 +564,11 @@ func (w *worker) runIn(parent context.Context, dir, repo, head string, items []w
 			code = ee.ExitCode()
 		}
 	}
-	sweep := proc.TreeSweep(cmd) // every exit: a background child the audit left must not outlive the slot
+	sweep = proc.TreeSweep(cmd) // every exit: a background child the audit left must not outlive the slot
 	if sweep != nil {
 		_, _ = fmt.Fprintln(logFile, "audit:", sweep)
 	}
-	return sweep == nil, errors.Join(sweep, w.finish(parent, items, func(worktree.AuditItem) string { return logPath }, code, int(time.Since(start).Seconds())))
+	return code, sweep, nil
 }
 
 // runCommand is the audit command for audit rows, or one go test over the union of the test rows' patterns.
@@ -573,4 +598,171 @@ func linkVenvs(repo, dir string) {
 			}
 		}
 	}
+}
+
+var (
+	makeFail = regexp.MustCompile(`(?m)^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*: )?([^\]\s:]+)\]`)
+	goFail   = regexp.MustCompile(`(?m)^FAIL[ \t]+(\S+)`)
+)
+
+// failingTarget is the log's first `make[n]: *** [target]` target, or a test run's failing packages; "" when none.
+func failingTarget(log, kind string) string {
+	data, err := os.ReadFile(log)
+	if err != nil {
+		return ""
+	}
+	if kind != worktree.AuditKindTest {
+		if m := makeFail.FindSubmatch(data); m != nil {
+			return string(m[1])
+		}
+		return ""
+	}
+	var pkgs []string
+	for _, m := range goFail.FindAllSubmatch(data, -1) {
+		pkgs = append(pkgs, string(m[1]))
+	}
+	return strings.Join(slices.Compact(pkgs), " ")
+}
+
+// redItem is a landing that still fails alone: its own exit code and log.
+type redItem struct {
+	it   worktree.AuditItem
+	code int
+	log  string
+}
+
+// blame names the landing that broke a red run; with 2+ items each reruns alone on the failing target. No revert (D14).
+func (w *worker) blame(ctx context.Context, repo string, res runResult) error {
+	if res.code == 0 || len(res.items) == 0 {
+		return nil
+	}
+	target := failingTarget(res.log, res.items[0].Kind)
+	label := cmp.Or(target, map[bool]string{true: "go test", false: "audit"}[res.items[0].Kind == worktree.AuditKindTest])
+	if len(res.items) == 1 {
+		return w.culprit(ctx, res.items[0], res.code, res.log, label)
+	}
+	reds, cleared, unknown := w.rerunEach(ctx, repo, res.items, target)
+	if len(reds) == 0 { // red together, green alone (an interaction or a flake): every landing is listed, none blamed
+		unknown = res.items
+	}
+	for _, it := range unknown {
+		worktree.ReportAuditFailure(it, res.code, res.log, label, false)
+	}
+	var errs []error
+	for _, r := range reds {
+		errs = append(errs, w.culprit(ctx, r.it, r.code, r.log, label))
+	}
+	if len(reds) > 0 {
+		errs = append(errs, w.setTarget(ctx, cleared, worktree.AuditCleared))
+	}
+	return errors.Join(errs...)
+}
+
+// rerunEach splits items by a rerun alone onto the newest passed head: still red, green, or not run (error).
+func (w *worker) rerunEach(ctx context.Context, repo string, items []worktree.AuditItem, target string) (reds []redItem, cleared, unknown []worktree.AuditItem) {
+	passed := passedHead(ctx, w.db, repo)
+	for _, it := range items {
+		code, log, err := rerunAlone(ctx, repo, it, passed, target)
+		switch {
+		case err != nil:
+			fmt.Fprintln(os.Stderr, "audit: rerun alone", worktree.ShortOID(it.SHA)+":", err)
+			unknown = append(unknown, it)
+		case code == 0:
+			cleared = append(cleared, it)
+		default:
+			reds = append(reds, redItem{it, code, log})
+		}
+	}
+	return reds, cleared, unknown
+}
+
+// culprit stores label on the item's row, files its failure and messages its session.
+func (w *worker) culprit(ctx context.Context, it worktree.AuditItem, code int, log, label string) error {
+	err := w.setTarget(ctx, []worktree.AuditItem{it}, label)
+	worktree.ReportAuditFailure(it, code, log, label, true)
+	return err
+}
+
+// setTarget stores target on each item's finished row.
+func (w *worker) setTarget(ctx context.Context, items []worktree.AuditItem, target string) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return w.publish(ctx, func(tx *sql.Tx, _ int64) error {
+		for _, it := range items {
+			if _, err := tx.ExecContext(ctx, `UPDATE audits SET target = ? WHERE sha = ? AND queued = ?`, target, it.SHA, it.Queued); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, nil)
+}
+
+// passedHead is the newest head of repo whose audit run passed, "" when none.
+func passedHead(ctx context.Context, db *sql.DB, repo string) string {
+	var rows []worktree.AuditRow
+	err := sqlite.Tx(ctx, db, func(tx *sql.Tx) (err error) {
+		rows, err = allRows(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return ""
+	}
+	return worktree.PassedHead(rows, repo)
+}
+
+// rerunAlone runs target (the full command when "") on the item's diff alone, in its own slot and log.
+func rerunAlone(parent context.Context, repo string, it worktree.AuditItem, passed, target string) (code int, log string, err error) {
+	ctx, cancel := context.WithTimeout(parent, auditTimeout)
+	defer cancel()
+	slot, err := aloneSlot(ctx, repo, it, passed)
+	if err != nil {
+		return 0, "", err
+	}
+	log = filepath.Join(worktree.AuditDir(), fmt.Sprintf("alone-%d-%s.log", time.Now().UnixNano(), worktree.ShortOID(it.SHA)))
+	logFile, err := os.Create(log)
+	if err != nil {
+		slot.Release()
+		return 0, "", err
+	}
+	defer logFile.Close()
+	code, sweep, err := execLogged(parent, slot.Dir, aloneCommand(ctx, slot.Dir, it, target), logFile, func(*exec.Cmd) error {
+		linkVenvs(repo, slot.Dir)
+		return nil
+	})
+	if sweep == nil {
+		slot.Release()
+	}
+	return code, log, err
+}
+
+// aloneSlot checks out passed with the item's diff applied; else (none, or no clean apply) the item's own commit.
+func aloneSlot(ctx context.Context, repo string, it worktree.AuditItem, passed string) (*worktree.Slot, error) {
+	if passed != "" {
+		slot, err := worktree.AcquireSlot(ctx, repo, passed, slotOwner())
+		if err != nil {
+			return nil, err
+		}
+		ok, staged := applyAudit(ctx, slot.Dir, it)
+		if ok && commitAuditTree(ctx, slot.Dir, staged) == nil {
+			return slot, nil
+		}
+		slot.Release()
+	}
+	return worktree.AcquireSlot(ctx, repo, it.SHA, slotOwner())
+}
+
+// aloneCommand reruns target: `make <target>` or the failing packages; the run's full command when target is "".
+func aloneCommand(ctx context.Context, dir string, it worktree.AuditItem, target string) string {
+	switch {
+	case target == "":
+		return runCommand(ctx, dir, []worktree.AuditItem{it})
+	case it.Kind == worktree.AuditKindTest:
+		var pkgs []string
+		for p := range strings.FieldsSeq(target) {
+			pkgs = append(pkgs, textutil.QuoteSH(p))
+		}
+		return "go test " + strings.Join(pkgs, " ")
+	}
+	return "make " + textutil.QuoteSH(target)
 }

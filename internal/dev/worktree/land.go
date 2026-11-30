@@ -668,7 +668,7 @@ func afterLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 		fmt.Fprintf(req.Err, "worktree land: warning: land queue: %v\n", err)
 	}
 	// the lane's rebased head is exactly live HEAD plus the landed diff
-	if line := startAudit(repo.Main, landed.AfterOID); line != "" {
+	if line := startAudit(repo.Main, landed.AfterOID, req.Name, ledgerSession(plan.WorktreePath)); line != "" {
 		fmt.Fprintln(req.Out, line)
 	}
 	branch, _ := currentWorktreeBranch(plan.WorktreePath)

@@ -103,6 +103,9 @@ type AuditItem struct {
 	Queued int64  `json:"queued"`
 	Kind   string `json:"kind,omitempty"` // "": make audit; AuditKindTest: the head go test
 	Pkgs   string `json:"pkgs,omitempty"` // a test row's space-separated go test patterns
+
+	Lane    string `json:"lane,omitempty"`    // the landed lane, so a red run can name whose landing broke it
+	Session string `json:"session,omitempty"` // the session that owned the lane: the one a culprit message goes to
 }
 
 // AuditKindTest marks a head-test row; both kinds share one queue, so a run joins every queued row of its kind.
@@ -119,7 +122,11 @@ type AuditRow struct {
 	Code    int      `json:"code"`
 	Secs    int      `json:"secs"`
 	RunHead string   `json:"run_head,omitempty"` // the commit the covering run tested (its fixed snapshot)
+	Target  string   `json:"target,omitempty"`   // "": not analysed; AuditCleared: passes alone; else the culprit's failing target
 }
+
+// AuditCleared is a red run's row whose own diff, applied alone onto the newest passed head, passes.
+const AuditCleared = "-"
 
 // PassedHead is the head of the newest finished audit run of repo that exited 0 ("" when none): computed, not stored.
 func PassedHead(rows []AuditRow, repo string) string {
@@ -151,8 +158,8 @@ func AuditSpool() string { return filepath.Join(AuditDir(), "spool.jsonl") }
 
 func auditSnapshot() string { return filepath.Join(AuditDir(), "verdicts.json") }
 
-// startAudit queues the audit of sha (landed on main) for the one worker; returns the line to print.
-func startAudit(main, sha string) string {
+// startAudit queues the audit of sha (landed by lane, owned by session) for the one worker; returns the line to print.
+func startAudit(main, sha, lane, session string) string {
 	if auditCommand == "" {
 		return ""
 	}
@@ -163,7 +170,7 @@ func startAudit(main, sha string) string {
 	if err != nil {
 		return "audit: not started: merge-base: " + err.Error()
 	}
-	item := AuditItem{Repo: main, Base: strings.TrimSpace(mb), SHA: sha, Queued: time.Now().UnixNano()}
+	item := AuditItem{Repo: main, Base: strings.TrimSpace(mb), SHA: sha, Queued: time.Now().UnixNano(), Lane: lane, Session: session}
 	running, err := queueAudit(item)
 	switch {
 	case err != nil:
@@ -388,22 +395,46 @@ func reportLines(rows []AuditRow) []string {
 			line = fmt.Sprintf("%s of %s hung in %s (no log output for %s): %s", what, ShortOID(r.SHA), r.Repo, auditHungAfter, r.Log)
 		case v.Code == 0:
 			line = fmt.Sprintf("%s of %s passed (%ds)", what, ShortOID(r.SHA), v.Secs)
+		case r.Target == AuditCleared:
+			line = fmt.Sprintf("%s of %s failed with its run but passes alone: %s", what, ShortOID(r.SHA), r.Log)
 		default:
 			line = fmt.Sprintf("%s of %s FAILED (exit %d) in %s: %s — fix on main now", what, ShortOID(r.SHA), v.Code, r.Repo, r.Log)
+			if r.Target != "" {
+				line += fmt.Sprintf(" (lane %s broke %s)", r.Lane, r.Target)
+			}
 		}
 		lines = append(lines, line+runWith(r.With))
 	}
 	return lines
 }
 
-// ReportAuditFailure broadcasts a failed audit once per lane and sha (the failure id dedupes); an error is dropped.
-func ReportAuditFailure(it AuditItem, code int, log string) {
+// ReportAuditFailure files a failed audit once per sha; a culprit's row names its landing and messages its session.
+func ReportAuditFailure(it AuditItem, code int, log, target string, culprit bool) {
 	what, prefix := "audit", ""
 	if it.Kind == AuditKindTest {
 		what, prefix = "head test", "head test "
 	}
-	_, _ = ReportFailure(FailuresDir(), Failure{Kind: FailAudit, Repo: it.Repo, Log: log,
-		Subject: prefix + filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))], Summary: fmt.Sprintf("%s failed (exit %d)", what, code)})
+	subject := prefix + filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))]
+	summary := fmt.Sprintf("%s failed (exit %d)", what, code)
+	if it.Lane != "" {
+		summary += fmt.Sprintf(": lane %s, session %s, commit %s, target %s", it.Lane, it.Session, ShortOID(it.SHA), target)
+	}
+	_, _ = ReportFailure(FailuresDir(), Failure{Kind: FailAudit, Repo: it.Repo, Log: log, Subject: subject, Summary: summary})
+	if culprit && it.Session != "" {
+		text := fmt.Sprintf("your landing of lane %s (commit %s) broke %s: failure %s, log %s", it.Lane, ShortOID(it.SHA), target,
+			FailureID(FailAudit, subject), log)
+		_, _ = PostMsg("@"+msgMember(it.Session), "audit-queue", text, nil)
+	}
+}
+
+// msgMember is the chat member name of a ledger session (its id or name), else the id slugged.
+func msgMember(session string) string {
+	for _, e := range ReadSessions(paths.ConfigDir()) {
+		if e.SessionID == session || e.memberName() == session {
+			return e.memberName()
+		}
+	}
+	return paths.Slug(session, "", 64, "")
 }
 
 // AuditMarker is one enqueue's report-marker stem: a token's result never changes, so a claim needs no undo.
