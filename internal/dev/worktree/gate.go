@@ -342,7 +342,7 @@ func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string)
 	for _, t := range targets {
 		missing := filepath.Ext(t) != "" && !strings.HasSuffix(t, "...") && !paths.FileExists(filepath.Join(dir, t))
 		switch {
-		case strings.HasSuffix(t, ".md"):
+		case strings.HasSuffix(t, ".md") && outsideTestdata(t) == t: // a testdata fixture is code input, not a doc
 			if !missing {
 				docs = append(docs, t)
 			}
@@ -361,6 +361,9 @@ func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string)
 func nearestExisting(dir, d string) string {
 	for d != "." && d != "/" && !paths.FileExists(filepath.Join(dir, d)) {
 		d = path.Dir(d)
+	}
+	if strings.HasPrefix(d, "-") {
+		return "./" + d // path.Dir dropped the ./ that keeps it from being read as an option
 	}
 	return d
 }
