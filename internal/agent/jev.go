@@ -350,8 +350,7 @@ var (
 	tierCost  = [3][3]float64{{0, 1, 2}, {2, 0, 1}, {6, 3, 0}}
 )
 
-// riskTier is the tier with the least expected cost over probs; "" when probs has no valid distribution
-// (a recognized tier NaN, infinite or negative, or no positive mass over the recognized tiers).
+// riskTier is the tier with the least expected cost over probs; "" when probs holds no valid tier distribution.
 func riskTier(probs map[string]float64) string {
 	total := 0.0
 	for _, name := range tierNames {
