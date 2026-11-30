@@ -508,7 +508,7 @@ func TestCopilotRouteCapsFallbackParity(t *testing.T) {
 		reg   *providers.Registry
 		route string
 	}{{nil, agent.RouteNone}, {&providers.Registry{}, agent.RouteNone}, {reg, agent.RouteDatabricks},
-		{byok, agent.RouteByokAnthropic}} {
+		{byok, agent.RouteNone}} { // an anthropic key is never a copilot route
 		r, d := tc.reg, row.Eng()
 		want := describeCopilotRoute(t.Context(), r)
 		if want.Route != tc.route {

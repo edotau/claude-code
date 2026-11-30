@@ -115,6 +115,17 @@ func TestScrubVendorHonoursKeep(t *testing.T) {
 	}
 }
 
+// No keep name passes the Anthropic key to an external agent's child; claude's own child may keep it.
+func TestScrubAgentCredentialsNeverKeepsAnthropicKey(t *testing.T) {
+	env, keep := []string{"ANTHROPIC_API_KEY=x", "ANTHROPIC_KEY=y"}, map[string]bool{"ANTHROPIC_API_KEY": true, "ANTHROPIC_KEY": true}
+	if kept, _ := ScrubAgentCredentials(env, keep, "pi"); len(kept) != 0 {
+		t.Errorf("pi child kept %q, want none", kept)
+	}
+	if kept, _ := ScrubAgentCredentials(env, keep, "claude"); len(kept) != 2 || !keep["ANTHROPIC_KEY"] {
+		t.Errorf("claude child kept %q, want both and the caller's keep map unchanged", kept)
+	}
+}
+
 // Stale session marker and vault-only pins are dropped; vendor-read *_MODEL names pass through.
 func TestScrubPinNames(t *testing.T) {
 	drop := []string{"CLAUDE_PROFILE", "CLAUDE_MODEL", "CLAUDE_OPUS_MODEL", "CLAUDE_SONNET_MODEL", "CLAUDE_HAIKU_MODEL",

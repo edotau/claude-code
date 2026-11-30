@@ -102,19 +102,23 @@ func TestAdvisorTargetFenced(t *testing.T) {
 		fence sessionFence
 		scope []string
 		ok    bool
+		agent string
 	}{
-		{"router secret", sessionFence{}, nil, true},
-		{"open token", sessionFence{open: true}, []string{"dev"}, true},
-		{"legacy token, profiles only", sessionFence{}, []string{"dev"}, false},
-		{"fence without anthropic", sessionFence{names: []string{"dev"}}, []string{"dev"}, false},
-		{"fence names anthropic, profiles only dev", sessionFence{names: []string{"dev", "anthropic"}}, []string{"dev"}, true},
-		{"scope with anthropic", sessionFence{}, []string{"anthropic"}, true},
+		{"router secret", sessionFence{}, nil, true, ""},
+		{"external agent, open token", sessionFence{open: true}, []string{"dev"}, false, "pi"},
+		{"claude, open token", sessionFence{open: true}, []string{"dev"}, true, "claude"},
+		{"open token", sessionFence{open: true}, []string{"dev"}, true, ""},
+		{"legacy token, profiles only", sessionFence{}, []string{"dev"}, false, ""},
+		{"fence without anthropic", sessionFence{names: []string{"dev"}}, []string{"dev"}, false, ""},
+		{"fence names anthropic, profiles only dev", sessionFence{names: []string{"dev", "anthropic"}}, []string{"dev"}, true, ""},
+		{"scope with anthropic", sessionFence{}, []string{"anthropic"}, true, ""},
 	} {
 		ctx := context.Background()
 		if tc.scope != nil {
 			ctx = context.WithValue(context.WithValue(ctx, scopeKey{}, tc.scope), fenceKey{}, tc.fence)
 		}
 		in, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/p/dev/v1/messages", nil)
+		in.Header.Set(proxy.AgentHeader, tc.agent)
 		if _, _, _, err := r.advisorTarget(in, &translate.Advisor{}); (err == nil) != tc.ok {
 			t.Errorf("%s: err=%v, want ok=%v", tc.name, err, tc.ok)
 		}

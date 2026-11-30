@@ -104,6 +104,12 @@ func ScrubAgent(environ []string, keep map[string]bool) (kept, dropped []string)
 
 // ScrubAgentCredentials is ScrubAgent plus every credential-shaped name except keep and agent's OwnLoginEnv.
 func ScrubAgentCredentials(environ []string, keep map[string]bool, agent string) (kept, dropped []string) {
+	if agent != "claude" { // the Anthropic account is Claude Code's alone: no keep list or HARNESS_KEEP_ENV passes it on
+		keep = maps.Clone(keep)
+		maps.DeleteFunc(keep, func(n string, _ bool) bool {
+			return EnvNameEqual(n, EnvAnthropicAPIKey) || EnvNameEqual(n, "ANTHROPIC_KEY")
+		})
+	}
 	kept, dropped = ScrubAgent(environ, keep)
 	spared := maps.Clone(keep)
 	if spared == nil {

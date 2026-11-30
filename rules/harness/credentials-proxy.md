@@ -29,6 +29,11 @@ claude-code vault get --secret KEY... | ssh box claude-code vault import - --yes
 claude-code doctor scan|git|secrets            # leak audits; never print values
 ```
 
+- **No Anthropic account for external agents** (owner, 2026-11-30): codex, copilot, gemini, opencode and pi never
+  use the `anthropic` rows, `ANTHROPIC_API_KEY`/`ANTHROPIC_KEY` or a claude.ai login. Overlay and pins refuse them,
+  ladders skip the rows, child env drops the keys even under `HARNESS_KEEP_ENV`, the advisor refuses them
+  (`agent.Serves`, `ask.canUse`, `proc.ScrubAgentCredentials`).
+
 ### Environment overrides
 
 Read from process env (set in the shell or the vault's `env`; not pins):

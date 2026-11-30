@@ -402,11 +402,10 @@ func IsResultError(err error) bool {
 
 // Dispatch names a RouteInfo's credential path; no route offers the Claude subscription (Anthropic terms forbid it).
 const (
-	RouteCopilotLogin  = "copilot-login"
-	RouteOwnLogin      = "own-login"
-	RouteByokAnthropic = "byok-anthropic"
-	RouteDatabricks    = "databricks"
-	RouteNone          = "none"
+	RouteCopilotLogin = "copilot-login"
+	RouteOwnLogin     = "own-login"
+	RouteDatabricks   = "databricks"
+	RouteNone         = "none"
 )
 
 // RouteInfo is the dispatch `configure github`, `generate` and `doctor` report: credential path and why.

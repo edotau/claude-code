@@ -328,6 +328,9 @@ func servesIn(menu []providers.OpencodeModel, agent string, p *providers.Provide
 	if !known || !spec.External() {
 		return false, fmt.Sprintf("unknown agent %q", agent)
 	}
+	if p.Provider == "anthropic" {
+		return false, fmt.Sprintf("provider %s is the Anthropic account, reserved for Claude Code; %s cannot use it (rules/harness/agent.md)", p.Name, agent)
+	}
 	// A cli-auth provider carries a login only its own agent can forward; a dialect match is not enough.
 	if p.Auth.Login != "" {
 		if p.Auth.Login == agent {

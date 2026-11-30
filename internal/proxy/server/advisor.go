@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/translate"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -168,6 +169,9 @@ func (r *Router) runAdvice(in *http.Request, job searchJob, ans *translate.Answe
 
 // advisorTarget is the anthropic row, model and route a consultation rides, after the fence and origin checks.
 func (r *Router) advisorTarget(in *http.Request, adv *translate.Advisor) (p *providers.Provider, model, route string, err error) {
+	if ag := in.Header.Get(proxy.AgentHeader); slices.Contains(agentid.External(), ag) {
+		return nil, "", "", fmt.Errorf("%s may not use the Anthropic account; only Claude Code does", ag)
+	}
 	reg, err := r.registry()
 	if err != nil {
 		return nil, "", "", err

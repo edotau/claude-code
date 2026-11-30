@@ -135,7 +135,7 @@ func copilotGithubRow(reg *providers.Registry) (*providers.Provider, bool) {
 	return reg.LoginProfile("github", "copilot")
 }
 
-// describeCopilotRoute: GitHub login on a workable pin, else Databricks fallback, else anthropic-key BYOK, else none.
+// describeCopilotRoute: GitHub login on a workable pin, else Databricks fallback, else none (never Anthropic).
 func describeCopilotRoute(ctx context.Context, reg *providers.Registry) agent.RouteInfo {
 	if reg == nil {
 		return agent.RouteInfo{Agent: "copilot", Route: agent.RouteNone, Reason: "no route for copilot: no provider registry"}
@@ -156,10 +156,6 @@ func describeCopilotRoute(ctx context.Context, reg *providers.Registry) agent.Ro
 	}
 	if ri := copilotDatabricksFallback(ctx, reg, detail); ri.OK {
 		return ri
-	}
-	if p, ok := reg.KeyProfile("anthropic"); ok && providers.CredentialPresent(p) {
-		return agent.RouteInfo{Agent: "copilot", Route: agent.RouteByokAnthropic, Provider: p.Name, Model: p.Models[models.Opus],
-			Reason: "BYOK via ANTHROPIC_API_KEY", OK: true}
 	}
 	return agent.RouteInfo{Agent: "copilot", Route: agent.RouteNone, Reason: "no route for copilot: " + row.CLI.ConfigureHint}
 }
@@ -213,9 +209,6 @@ func RouteChain(ctx context.Context, reg *providers.Registry) []RouteStep {
 			steps = append(steps, RouteStep{Label: "databricks-" + name, When: "fallback", OK: true})
 			break
 		}
-	}
-	if p, ok := reg.KeyProfile("anthropic"); ok {
-		steps = append(steps, RouteStep{Label: proc.EnvAnthropicAPIKey, When: "BYOK", OK: providers.CredentialPresent(p)})
 	}
 	return steps
 }

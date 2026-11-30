@@ -269,14 +269,10 @@ func ownLoginState(name string) (agentState, providers.AuthState) {
 	return agentState{modeSubscription, agent.AuthPlan(context.Background(), name, st), true}, st
 }
 
-// loginOrKey is the state of an agent that bills its own login first, else a BYOK key.
+// loginOrKey is the state of an agent that bills its own login, never the Anthropic key.
 func loginOrKey(d *dialog, loggedIn bool, tier providers.Subscription) agentState {
 	if loggedIn {
 		return agentState{modeSubscription, tier, true}
-	}
-	// BYOK fallback (agent.DescribeRoute order): the anthropic key, handed over as generated config, never `auth login`.
-	if p, ok := d.reg.KeyPresent(anthropicProvider); ok {
-		return agentState{mode: modeAPIKey, verified: configure.KeyVerified(p)}
 	}
 	return agentState{mode: modeNone}
 }
