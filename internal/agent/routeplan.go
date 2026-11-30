@@ -421,10 +421,11 @@ func planRunners(ctx context.Context, reg *providers.Registry, o RunOptions, p R
 
 // piBar is why the pi runner cannot run o: --runner cli, a resumed session, --native, a carried ask, a Pi gap.
 func piBar(ctx context.Context, o RunOptions, agentName string, own bool) string {
+	piSess := o.SessionID != "" && PiSession(o.SessionID) // one dispatch-dir scan
 	switch {
 	case own || o.Runner == route.RunnerCLI:
 		return "--runner cli runs " + agentName + "'s own CLI"
-	case o.SessionID != "" && !PiSession(o.SessionID): // a pi-run session only Pi can resume
+	case o.SessionID != "" && !piSess: // a pi-run session only Pi can resume
 		return "a resumed session stays on its own CLI"
 	case o.Native:
 		return "--native runs the agent's own config"
@@ -435,7 +436,7 @@ func piBar(ctx context.Context, o RunOptions, agentName string, own bool) string
 	if err != nil { // a build without the driver: install state, like Available, is the launch's check
 		return ""
 	}
-	if PiSession(o.SessionID) {
+	if piSess {
 		o.SessionID = "" // Pi resumes its own session
 	}
 	return runnerLoses(engine.Caps(), o)

@@ -396,3 +396,42 @@ func TestPiRunnerSinglePassMetadata(t *testing.T) {
 		t.Fatalf("tail admission reordered the prefix: %+v", c)
 	}
 }
+
+// piBar lets a recorded Pi session resume on pi; CLI and unknown sessions stay on their CLI, the newest record decides,
+// and other runner capability limits still bar a Pi session.
+func TestPiBarSessionProvenance(t *testing.T) {
+	setConfigDir(t)
+	registerPiForTest(t)
+	base := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	save := func(sess, runner string, at time.Time) {
+		rec := NewRecord("claude", RunOptions{Prompt: "x"}, at)
+		rec.SessionID, rec.Runner = sess, runner
+		fixtureRecord(t, rec)
+	}
+	save("pi-sess", "pi", base)
+	save("cli-sess", "cli", base.Add(time.Second))
+	save("flip-sess", "cli", base.Add(2*time.Second))
+	save("flip-sess", "pi", base.Add(3*time.Second))
+	budget := 1.0
+	const stays = "a resumed session stays on its own CLI"
+	cases := []struct {
+		name string
+		o    RunOptions
+		want string // "" = passes; else a substring of the bar
+	}{
+		{"recorded pi session", RunOptions{SessionID: "pi-sess"}, ""},
+		{"cli session", RunOptions{SessionID: "cli-sess"}, stays},
+		{"unknown session", RunOptions{SessionID: "nope"}, stays},
+		{"newest record wins", RunOptions{SessionID: "flip-sess"}, ""},
+		{"pi session with carry", RunOptions{SessionID: "pi-sess", Carry: true}, "--carry"},
+		{"pi session with budget", RunOptions{SessionID: "pi-sess", BudgetUSD: &budget}, "a vendor budget"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := piBar(context.Background(), c.o, "claude", false)
+			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+				t.Errorf("piBar = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
