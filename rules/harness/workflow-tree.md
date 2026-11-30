@@ -47,8 +47,9 @@ the session's judgment and can raise a tier, as can the session's choice to disp
 direct or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, task lines
 with disjoint `owns:`: swarm when the paths span more than one directory with more than 5 files or more than one
 package. The first split is 3 to 5 partitions at most 3 levels below their common parent; one over 15 packages splits
-again until every chunk covers at most 15; the `large: N packages; queued as C chunks in W waves` line under `mode:` is informational, and
-JSON carries `chunks` and `waves`. `--run "<task>"` dispatches one leaf per chunk, a wave at a time sized by the
+again until every chunk covers at most 15; the `large: N packages; queued as C chunks in W waves` line under `mode:` is
+informational, and JSON carries `chunks` and `waves`. `--run "<task>"` dispatches one leaf per chunk, a wave at a time
+sized by the
 in-flight cap (`wave i/n: k chunks` on stderr; a failed chunk is reported and later waves still run)
 and waits (`--agent`, `--overlay` as on
 `agents ask`: `skills/subagent-workflows/references/agent-verbs.md`, overlay keys `rules/harness/agent.md` → Overlay).
