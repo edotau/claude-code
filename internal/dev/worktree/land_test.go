@@ -843,6 +843,19 @@ func TestReviewOfRefusesMissingForeignAndStaleLedgers(t *testing.T) {
 			t.Errorf("%s: reviewOf = %q, %v; want %q", tc.name, why, err, tc.want)
 		}
 	}
+	ran := 0 // a missing ledger runs the lander's own review, and its clean ledger clears the lane
+	runLaneRound = func(context.Context, string, []string) { ran++ }
+	t.Cleanup(func() { runLaneRound = func(context.Context, string, []string) {} })
+	reviewed := ReviewVerdict{}
+	LaneReviewReader = func(string) (ReviewVerdict, error) {
+		if ran > 0 {
+			reviewed = ReviewVerdict{ID: "r", Stop: "clean", Found: true, Reviewed: id}
+		}
+		return reviewed, nil
+	}
+	if _, why, err := reviewOf(t.Context(), wt, target); err != nil || why != "" || ran != 1 {
+		t.Errorf("missing ledger: reviewOf = %q, %v, rounds run %d; want clear after one round", why, err, ran)
+	}
 }
 
 // restore puts the index, a rewritten file, a created file and a file-turned-directory back to their pre-land state.

@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -386,6 +387,7 @@ func TestMain(m *testing.M) {
 	scan := ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	auditCommand = ""
+	runLaneRound = func(context.Context, string, []string) {} // a test never runs a real review
 	code := m.Run()
 	cleanup()
 	if fixture.dir != "" {

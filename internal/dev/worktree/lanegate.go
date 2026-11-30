@@ -126,7 +126,7 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	if v.Found && v.Phase == "self" && v.owesMain() {
 		return v, "review " + v.ID + ": resolve the self round's open findings first (claude-code review resolve " + v.ID + " <id> fix|contest|techdebt)", nil
 	}
-	if v, why, err = finalRound(ctx, tree, target, v); err != nil || why != "" {
+	if v, why, err = missingRound(ctx, tree, target, v); err != nil || why != "" {
 		return v, why, err
 	}
 	if why = v.Problem(); why == "" && !v.covers(ctx, tree, target) {
@@ -135,14 +135,33 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	return v, why, nil
 }
 
-// finalRound runs the lander's other-family round after a self round or a moved head; why: the round did not complete.
-func finalRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
-	if !v.Found || (v.Phase != "self" && v.Phase != "final") || (v.Phase == "final" && v.covers(ctx, tree, target)) {
+// roundArgs is the review the lander runs itself when the ledger lacks one; nil when none is missing.
+func roundArgs(ctx context.Context, tree, target string, v ReviewVerdict) []string {
+	switch {
+	case !v.Found:
+		return []string{"review", "loop", "--base", target}
+	case v.owesMain(): // open MEDIUM+ is resolved first, never re-reviewed over
+		return nil
+	case v.Phase == "self", v.Stop != "clean", !v.covers(ctx, tree, target):
+		return []string{"review", "loop", "--phase", "final", "--base", target}
+	}
+	return nil
+}
+
+// runLaneRound runs one lander review in tree; a non-clean round shows in the re-read ledger. Tests stub it.
+var runLaneRound = func(ctx context.Context, tree string, args []string) {
+	cmd := exec.CommandContext(ctx, "claude-code", args...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = tree, os.Stderr, os.Stderr
+	_ = cmd.Run()
+}
+
+// missingRound runs the review the ledger lacks (none, a self or redesign stop, a moved head) instead of refusing.
+func missingRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
+	args := roundArgs(ctx, tree, target, v)
+	if args == nil {
 		return v, "", nil
 	}
-	cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = tree, os.Stderr, os.Stderr
-	_ = cmd.Run() // a non-clean round shows in the re-read ledger
+	runLaneRound(ctx, tree, args)
 	v, err := LaneReviewReader(tree)
 	if err != nil || v.Phase != "self" {
 		return v, "", err

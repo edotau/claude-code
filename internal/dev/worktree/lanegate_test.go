@@ -169,14 +169,10 @@ func TestReviewOfSelfRoundRouting(t *testing.T) {
 	if err != nil || id == "" {
 		t.Fatalf("patch id of the lane: %q %v", id, err)
 	}
-	bin, called := t.TempDir(), filepath.Join(t.TempDir(), "called")
-	script := "#!/bin/sh\necho \"$@\" >> '" + called + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude-code"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var called []string
+	runLaneRound = func(_ context.Context, _ string, args []string) { called = append(called, args...) }
 	orig := LaneReviewReader
-	t.Cleanup(func() { LaneReviewReader = orig })
+	t.Cleanup(func() { LaneReviewReader, runLaneRound = orig, func(context.Context, string, []string) {} })
 	for _, tc := range []struct {
 		name  string
 		open  map[string]int
@@ -186,12 +182,12 @@ func TestReviewOfSelfRoundRouting(t *testing.T) {
 		{"self with an open MEDIUM", map[string]int{"MEDIUM": 1}, "resolve the self round's open findings first", false},
 		{"self with only a LOW open", map[string]int{"LOW": 2}, "the final review round did not complete", true},
 	} {
-		_ = os.Remove(called)
+		called = nil
 		v := ReviewVerdict{ID: "r", Stop: "clean", Found: true, Reviewed: id, Phase: "self", Open: tc.open}
 		LaneReviewReader = func(string) (ReviewVerdict, error) { return v, nil }
 		_, why, err := reviewOf(t.Context(), wt, target)
-		got, _ := os.ReadFile(called)
-		if err != nil || !strings.Contains(why, tc.why) || strings.Contains(string(got), "--phase final") != tc.final {
+		got := strings.Join(called, " ")
+		if err != nil || !strings.Contains(why, tc.why) || strings.Contains(got, "--phase final") != tc.final {
 			t.Errorf("%s: reviewOf = %q, %v; final round args %q; want %q, final %v", tc.name, why, err, got, tc.why, tc.final)
 		}
 	}
