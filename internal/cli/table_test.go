@@ -234,7 +234,7 @@ func checkSpecMatchesHelp(t *testing.T, path []string, node *helptext.Node, exem
 	}
 	var spec []string
 	for _, f := range node.Flags {
-		if len(f.Name) > 1 { // help renders one-letter flags as -n, outside helpFlagRE
+		if len(f.Name) > 1 && !f.Hidden { // help omits hidden plumbing flags and renders one-letter flags as -n
 			spec = append(spec, f.Name)
 		}
 	}
