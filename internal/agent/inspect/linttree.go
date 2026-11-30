@@ -142,15 +142,20 @@ func blocker(graph diff.GoGraph, dirOf map[string]string, failed map[string]*dif
 	return dir, ""
 }
 
-// errorHolder is the dir holding p's own error: p's, else that of the last importer naming p (p outside the module).
+// errorHolder is the dir holding p's own error: p's, else that of the nearest in-module importer on its ImportStack.
 func errorHolder(dirOf map[string]string, p diff.GoPackage) string {
 	if p.Error == nil {
 		return ""
 	}
-	if at := dirOf[p.ImportPath]; at != "" || len(p.Error.ImportStack) == 0 {
+	if at := dirOf[p.ImportPath]; at != "" {
 		return at
 	}
-	return dirOf[p.Error.ImportStack[len(p.Error.ImportStack)-1]]
+	for _, id := range slices.Backward(p.Error.ImportStack) { // an outside chain (p -> x -> y) stops at p
+		if at := dirOf[id]; at != "" {
+			return at
+		}
+	}
+	return ""
 }
 
 // loaded keeps the pkgs that neither failed nor were blocked.
