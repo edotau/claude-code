@@ -298,8 +298,10 @@ func releaseOne(root, f string, t Task) string {
 func settleClaim(root, f string, t Task, id, status string) string {
 	key := strings.TrimSuffix(filepath.Base(f), ".md") + " " + taskKey(t)
 	if hs := handbackStatus(id); status == "ok" && strings.HasPrefix(hs, "DONE") && ownsOutside(root, t) {
-		if _, err := CloseClaimOwned(f, t.ID, id); err != nil { // a failure keeps the claim, so the next pass retries
+		if wrote, err := CloseClaimOwned(f, t.ID, id); err != nil { // a failure keeps the claim, so the next pass retries
 			return "plans: autofill could not tick " + key + ": " + err.Error()
+		} else if !wrote {
+			return "plans: autofill could not tick " + key + ": the claim is no longer run " + id + "'s"
 		}
 		return "plans: autofill ticked " + key + ": run " + id + " ended " + hs + ", owns outside the repo"
 	}
