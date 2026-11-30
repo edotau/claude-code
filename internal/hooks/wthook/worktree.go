@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,14 +49,21 @@ func Create(in *core.Input) core.Result {
 	deadline, _ := ctx.Deadline()
 	var mu sync.Mutex
 	legs := map[string]time.Duration{}
-	dest, err := worktree.Create(repo, name, worktree.CreateOptions{
+	opt := worktree.CreateOptions{
 		Branch: in.Nested("branch"), Session: in.SessionID, Log: &stderr, Deadline: deadline,
 		Mark: func(leg string, start time.Time) {
 			mu.Lock()
 			defer mu.Unlock()
 			legs[leg] += time.Since(start)
 		},
-	})
+	}
+	dest, err := worktree.Create(repo, name, opt)
+	for try := 0; try < 3 && err != nil && (strings.Contains(err.Error(), "basename collision") ||
+		strings.Contains(err.Error(), "another create is still running")); try++ { // R38: an overlap takes a unique name, never an error
+		fmt.Fprintf(&stderr, "worktree-create: %v; taking a unique name\n", err)
+		name, opt.Branch = name+"-"+strings.ToLower(rand.Text()[:6]), ""
+		dest, err = worktree.Create(repo, name, opt)
+	}
 	if err != nil {
 		fmt.Fprintf(&stderr, "worktree-create: %v\n", err)
 		return core.ExitResult(1, stderr.String())
