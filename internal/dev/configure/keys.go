@@ -100,6 +100,7 @@ func maxPlanTarget(kt KeyTarget) KeyTarget {
 var ConsoleURLs = map[string]string{
 	"ANTHROPIC_API_KEY": "https://console.anthropic.com/settings/keys",
 	"OPENAI_API_KEY":    "https://platform.openai.com/api-keys",
+	"GEMINI_API_KEY":    "https://aistudio.google.com/apikey",
 }
 
 // AuthOption is one way to satisfy an absent credential: an agent's browser/device login, or a pasted key.
@@ -177,7 +178,7 @@ func AgentKeyTarget(reg *providers.Registry, name string) KeyTarget {
 		if p, ok := reg.KeyPresent("google"); ok {
 			return KeyTarget{Label: name, Present: true, Source: p.Name + " key", EnvVar: p.Auth.Env, Provider: p}
 		}
-		return KeyTarget{Label: name, Present: false, LoginArgv: s.CLI.LoginArgv, FixCmd: "run `agy` to sign in with Google"}
+		return KeyTarget{Label: name, Present: false, LoginArgv: s.CLI.LoginArgv, FixCmd: "run `agy acp --login` to sign in with Google"}
 	}
 	kt := fallbackKeyTarget(reg, name, s, known)
 	if !kt.Present {

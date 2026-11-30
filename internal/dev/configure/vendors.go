@@ -30,7 +30,7 @@ var AgyCommand = func() *exec.Cmd {
 	if err != nil {
 		return &exec.Cmd{Err: err}
 	}
-	return exec.Command(bin)
+	return exec.Command(bin, "acp", "--login") // prints a link; the oauth-callback page's code is pasted back, SSH included
 }
 
 // AgySignInPoll is how often runAgy checks for agy's own login marker once it's running.

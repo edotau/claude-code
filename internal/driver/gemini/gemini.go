@@ -1086,7 +1086,8 @@ var row = agent.Schema{Name: "gemini", CLI: agent.CLI{
 		SystemPrompt: agent.Emulated, AppendSystemPrompt: agent.Emulated, OutputSchema: agent.Native, Persona: agent.Emulated},
 	Events: []string{wire.EventStart, wire.EventText, wire.EventProgress, wire.EventToolUse, wire.EventToolResult, wire.EventResult, wire.EventError}, Cost: true,
 	ResumeFormat: "agy --conversation %s", ModelsArgv: []string{"models"}, ReadNeedsTools: true,
-	ConfigureHint: "sign in with `agy` (Google login)", DisplayName: "antigravity", LoginArgv: []string{"agy"},
+	ConfigureHint: "sign in with `agy acp --login` (Google login)", DisplayName: "antigravity",
+	LoginArgv: []string{"agy", "acp", "--login"},
 	Extras: map[string][]string{extraUseGuardRules: {"true", "false"}},
 }}
 

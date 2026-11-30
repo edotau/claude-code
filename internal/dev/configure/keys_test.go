@@ -390,8 +390,8 @@ func TestVendorKeyTargetGeminiGoogleLoginRotateWiring(t *testing.T) {
 	if !kt.Present {
 		t.Fatalf("gemini = %+v, want present via the agy login marker", kt)
 	}
-	if len(kt.LoginArgv) != 1 || kt.LoginArgv[0] != "agy" {
-		t.Errorf("gemini loginArgv = %v, want [agy]", kt.LoginArgv)
+	if strings.Join(kt.LoginArgv, " ") != "agy acp --login" {
+		t.Errorf("gemini loginArgv = %v, want [agy acp --login]", kt.LoginArgv)
 	}
 }
 

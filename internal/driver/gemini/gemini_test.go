@@ -605,7 +605,7 @@ func TestConfigureRetryPreservesAgentModelPin(t *testing.T) {
 	agent.OfferConfigure = func(name string, reason error) bool {
 		offers++
 		if name != "gemini" || !strings.Contains(reason.Error(), "not signed in") ||
-			strings.Count(reason.Error(), "sign in with `agy` (Google login)") != 1 {
+			strings.Count(reason.Error(), "sign in with `agy acp --login` (Google login)") != 1 {
 			t.Errorf("configure offer = %q, %v; want missing Gemini login", name, reason)
 		}
 		marker := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "antigravity-oauth-token")

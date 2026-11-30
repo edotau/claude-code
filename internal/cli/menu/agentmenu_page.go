@@ -729,7 +729,7 @@ func geminiMenu(d *dialog) agentMenu {
 			return runAgy(d)
 		}},
 		geminiKeyRow(d),
-		{"Login", "browser sign-in (agy)", "", func() bool {
+		{"Login", "sign-in link, paste the code (agy acp --login)", "", func() bool {
 			return geminiKeyUnpin(d, pinned) && runAgy(d)
 		}},
 		{"VS Code profile", "open VS Code with Antigravity on a profile", "", func() bool {
