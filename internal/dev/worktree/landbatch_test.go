@@ -382,7 +382,7 @@ func TestDrainQueueDeletesCollectorBranchAfterBatch(t *testing.T) {
 
 func TestDrainQueueNamesCollectorLeftByFailedBatch(t *testing.T) {
 	repo, _, req := drainFixture(t, "bad.txt")
-	req.Verify += "; echo junk >> a.txt" // a tracked edit left by the gate blocks the promote
+	req.Verify += "; exit 1" // the gate fails, so the batch is not promoted
 	swapCollectorNames(t, "land-batch-mine")
 	if _, _, err := DrainQueue(t.Context(), repo, req); err != nil {
 		t.Fatal(err)

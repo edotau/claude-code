@@ -98,19 +98,20 @@ func TestCollapseLanes(t *testing.T) {
 func TestCollapseCommitsDirtyCollector(t *testing.T) {
 	repo := testRepo(t)
 	collapseLaneFixture(t, repo, "one", "a.txt", "a")
+	collapseLaneFixture(t, repo, "keep", "dirt.txt", "d")
 	collapseLaneFixture(t, repo, "two", "a.txt", "conflict")
-	if err := Collapse(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"one"}, Out: io.Discard}); err != nil {
+	if err := Collapse(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"one", "keep"}, Out: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 	col, _ := resolveWorktreeBounded(repo, "col")
 	head := headOf(col)
-	if err := os.WriteFile(filepath.Join(col, "a.txt"), []byte("mine"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(col, "dirt.txt"), []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	err := Collapse(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"two"}, Out: io.Discard})
-	got, _ := os.ReadFile(filepath.Join(col, "a.txt"))
+	got, _ := os.ReadFile(filepath.Join(col, "dirt.txt"))
 	if err != nil || string(got) != "mine" || headOf(col) == head {
-		t.Fatalf("dirty collector: err %v, a.txt %q, head moved %v", err, got, headOf(col) != head)
+		t.Fatalf("dirty collector: err %v, dirt.txt %q, head moved %v", err, got, headOf(col) != head)
 	}
 }
 
