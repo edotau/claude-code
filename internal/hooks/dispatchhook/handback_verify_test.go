@@ -195,6 +195,12 @@ func TestReturnNoteScopedToClaude(t *testing.T) {
 	if got := note("Explore"); got != "" {
 		t.Errorf("Explore: got note %q, want none", got)
 	}
+	if got := note("codex"); got != "" {
+		t.Errorf("codex relay: got note %q, want none", got)
+	}
+	if got := note(""); got != "" {
+		t.Errorf("empty agent_type: got note %q, want none", got)
+	}
 	if got := note("claude"); !strings.HasPrefix(got, "typed return missing or invalid") {
 		t.Errorf("claude: got %q, want the note", got)
 	}
