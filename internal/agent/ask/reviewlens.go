@@ -251,6 +251,11 @@ func prepareLens(ctx context.Context, o ReviewOptions) (lensInput, error) {
 
 // lensReview is `review --concept --lens`: one ledger round holding one report per lens, printed as text, json or plan.
 func lensReview(name string, o ReviewOptions) int {
+	if cwd, err := os.Getwd(); err == nil {
+		if dir := conceptDirPath(cwd, o.Concept); dir != "" {
+			return driftDirReview(name, o, dir)
+		}
+	}
 	o.Lens, o.Round = cmp.Or(o.Lens, "all"), cmp.Or(o.Round, "new")
 	ctx, cancel := context.WithTimeout(context.Background(), reviewDiffTimeout)
 	defer cancel()

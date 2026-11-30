@@ -35,6 +35,7 @@ var reviewDiffTimeout = 2 * time.Minute
 // ReviewOptions are `<agent> review`'s flags; Focus is the trailing words.
 type ReviewOptions struct {
 	Uncommitted, PR, Adversarial, Background   bool
+	DryRun                                     bool // --concept <dir>: list the drift rounds and the report path
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
 	Round, Context                             string // --round new|<ledger id>; --context comma list

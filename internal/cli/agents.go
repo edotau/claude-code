@@ -1035,6 +1035,7 @@ func agentReview(name string, args []string) int {
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file instead of a diff")
 	fs.StringVar(&o.Lens, "lens", "", "with --concept: lens ids (comma list) or all")
 	fs.StringVar(&o.Format, "format", helptext.Text, "text|json; plan with --concept")
+	fs.BoolVar(&o.DryRun, "dry-run", false, "with --concept <dir>: list the drift rounds and the report path")
 	repeated := guardScopeFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args) // flags may follow `--pr 12`
 	if err != nil {
