@@ -116,13 +116,38 @@ func checkoutNested(top, gitDir string) ([]string, bool) {
 		others = append(others, filepath.Dir(path))
 	}
 	sort.Strings(others)
+	parents := map[string]string{} // real parent per dir: sibling worktrees share one walk
 	var nested []string
 	for _, path := range others {
-		if real, err := filepath.EvalSymlinks(path); err == nil {
+		if real, ok := evalWithParent(path, parents); ok {
 			nested = append(nested, real)
 		}
 	}
 	return nestedIn(top, nested), true
+}
+
+// evalWithParent is EvalSymlinks(path) resolving each parent once; only the last element is lstat'd per path.
+func evalWithParent(path string, parents map[string]string) (string, bool) {
+	dir, base := filepath.Split(path)
+	dir = filepath.Clean(dir)
+	if base == "" || base == "." || base == ".." {
+		real, err := filepath.EvalSymlinks(path)
+		return real, err == nil
+	}
+	rp, ok := parents[dir]
+	if !ok {
+		rp, _ = filepath.EvalSymlinks(dir)
+		parents[dir] = rp
+	}
+	full := filepath.Join(rp, base)
+	if rp == "" {
+		full = path
+	}
+	if fi, err := os.Lstat(full); err != nil || fi.Mode()&os.ModeSymlink == 0 && rp != "" {
+		return full, err == nil
+	}
+	real, err := filepath.EvalSymlinks(full)
+	return real, err == nil
 }
 
 // nestedIn keeps the worktree paths inside top: the peer scan skips those, never the tree that holds top.
