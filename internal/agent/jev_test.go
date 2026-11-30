@@ -362,13 +362,14 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	got := JevAgentCtx(ctx, "shared waiter deadline")
+	elapsed := time.Since(start)
 	free()
 	<-owner
 	if n := reqs.Load(); n != 2 { // the owner's tier and agent questions; a waiter's own request makes 3
 		t.Fatalf("shared waiter must not send its own request: server saw %d requests, want 2", n)
 	}
-	if got != "" || time.Since(start) > 250*time.Millisecond {
-		t.Fatalf("waiter ignored deadline: %q, %s", got, time.Since(start))
+	if got != "" || elapsed > 250*time.Millisecond {
+		t.Fatalf("waiter ignored deadline: %q, %s", got, elapsed)
 	}
 }
 
