@@ -420,7 +420,7 @@ func TestNamedTaskTicksWhenItsCommitLands(t *testing.T) {
 	if len(res) != 1 || res[0].Lane != "lane" {
 		t.Fatalf("a lane commit marks its task in the lane: %+v", res)
 	}
-	wantText(t, "a lane commit ticks nothing", readFile(t, plan), []string{"1.3 Three owns: c.go <!-- lane lane: " + laneHead[:7] + " -->"}, []string{"[x]"})
+	wantText(t, "a lane commit ticks nothing", readFile(t, plan), []string{"1.3 Three owns: c.go — in lane lane (" + laneHead[:7] + ")"}, []string{"[x]"})
 	hosttest.In(t, repo, "cherry-pick", "lane~2")
 	hosttest.In(t, repo, "merge", "--squash", "lane~1")
 	hosttest.In(t, repo, "commit", "-q", "-m", "feat: squash\n\nTask: 2026-10-05-p 1.2")
