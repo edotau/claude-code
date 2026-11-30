@@ -130,7 +130,7 @@ func rotationPool(agentName, alias string, p *providers.Provider, tools bool, no
 	if err != nil || !router.RotationRow(p) {
 		return nil
 	}
-	cands := withoutDeprecated(p, memoCandidates(reg, agentName, p, tools, now))
+	cands := withoutDeprecated(reg, p, memoCandidates(reg, agentName, p, tools, now))
 	tiers := []string{"fast", "standard", "deep"}
 	if t := rotationTiers[alias]; t != "" {
 		tiers = []string{t}
@@ -151,9 +151,13 @@ func rotationPool(agentName, alias string, p *providers.Provider, tools bool, no
 	return out
 }
 
-// withoutDeprecated drops candidates on p's dropped list (discovery's, or the proxy's deprecated-400 record).
-func withoutDeprecated(p *providers.Provider, cands []catalog.Candidate) []catalog.Candidate {
+// withoutDeprecated drops dropped and gateway-only ids of p and its registry row (a routed copy has its own scope).
+func withoutDeprecated(reg *providers.Registry, p *providers.Provider, cands []catalog.Candidate) []catalog.Candidate {
 	dropped, _ := catalog.DroppedIDs(p)
+	if row := reg.Providers[p.Name]; row != nil && row != p {
+		more, _ := catalog.DroppedIDs(row)
+		maps.Copy(dropped, more)
+	}
 	if len(dropped) == 0 {
 		return cands
 	}

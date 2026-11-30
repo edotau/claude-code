@@ -15,7 +15,7 @@
     {"match": "claude-sonnet-4-6*", "capability": 3, "speed": 3, "cost": 3},
     {"match": "claude-sonnet-4*", "capability": 2, "speed": 3, "cost": 3},
     {"match": "claude-haiku-4*", "capability": 1, "speed": 5, "cost": 1},
-    {"match": "gpt-6-2-sol*", "capability": 5, "speed": 2, "cost": 4},
+    {"match": "gpt-6-2-sol*", "capability": 5, "speed": 2, "cost": 4, "rotate": false},
     {"match": "gpt-6-2-astra*", "capability": 5, "speed": 2, "cost": 4},
     {"match": "gpt-6-1-sol*", "capability": 5, "speed": 2, "cost": 4},
     {"match": "gpt-6-astra*", "capability": 5, "speed": 2, "cost": 4, "rotate": false},
