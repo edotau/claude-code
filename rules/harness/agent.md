@@ -166,13 +166,17 @@ order and fallback values: `providers.md` → Routing precedence.
   Own-login `<login>/auto` is refused before launch.
 - **Auto profile** (overlay profile `auto`) picks a locally eligible Databricks row (credential, no auth mark, model
   served) with no token probe, so a revoked login fails on request; it skips rows in a 429 cooldown and orders by
-  fewest dispatches, least recently picked, then name. Never name a profile `auto`. A batch picks per line, counting
+  fewest dispatches, least recently picked, then name. An `ask` with no typed provider or profile whose first hop is a
+  Databricks row (not an own login) takes this pick by default, except under `fallback:none` with a typed model and
+  in session, live, background, retry and job launches. Never name a profile `auto`. A batch picks per line, counting
   prior picks as load. An unserved typed model fails with up to five served ids unless an explicit fallback
   `pin`/`agents`/`all` permits a swap.
 - **Refusal recovery:** auto refusals share at most 3 re-picks (429 moves are free), never after text or tools.
   Under fallback none an exhausted pool may move within the provider, never past the inherited fence. A 429 before
   any answer cools the row and tries other workspaces before fallback; with none left it fails naming the tried
-  workspaces. An auto-picked workspace may move on a 429 unless fallback none; named profiles, explicit batch-line
+  workspaces. A per-minute-token 429 also lets the proxy make one hop to a sibling workspace serving the model for a
+  token with no closed fence, even when its scope names one profile (`tpmHop`).
+  An auto-picked workspace may move on a 429 unless fallback none; named profiles, explicit batch-line
   profiles, session/live/background launches and host asks stay pinned; unpinned batch lines and background job
   children may move.
 - **Peeking:** labels, `gateway resolve`, `dispatch-effort` and `ask --dry-run` agree with execution and move no
