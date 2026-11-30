@@ -333,8 +333,7 @@ func divergedLineFile(session string) string {
 	return filepath.Join(paths.StateDir(), "worktree-diverged", worktree.SessionSlug(session)+".line")
 }
 
-// scanDiverged names a shared checkout's local/upstream divergence once per (HEAD, upstream) pair; "" otherwise.
-// It returns the pair's seen key, which the caller records only once the line is published.
+// scanDiverged names a shared checkout's divergence once per (HEAD, upstream) pair, returning the seen key the caller records once published.
 func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, string, error) {
 	d, err := divergedAt(ctx, run.dir)
 	if d == nil || err != nil {
