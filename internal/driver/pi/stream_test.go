@@ -457,14 +457,21 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 			t.Errorf("%s: handback became the answer: %q", name, res.Answer)
 		}
 	}
-	bad := start("h1", "handback", `{"status":"MAYBE","summary":"s","unfixed":["x"]}`) + end("h1", "handback")
+}
+
+func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
+	start := func(id, a string) string {
+		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"handback","args":` + a + `}` + "\n" +
+			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"x","isError":false}` + "\n"
+	}
+	bad := start("h1", `{"status":"MAYBE","summary":"s","unfixed":["x"]}`)
 	two := bad + strings.ReplaceAll(bad, "h1", "h2")
 	if res, _, _, _ := parseFixture(t, two+msgEnd("stop", "")+settled); res.Handback != nil {
 		t.Errorf("two invalid calls are still retries: %+v", res.Handback)
 	}
-	good := start("g", "handback", args) + end("g", "handback")
-	if res, _, _, _ := parseFixture(t, two+good+bad+msgEnd("stop", "")+settled); res.Handback == nil || res.Handback.Status != "DONE" {
-		t.Errorf("a valid call resets the count: %+v", res.Handback)
+	good := start("g", `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`)
+	if res, _, _, _ := parseFixture(t, two+good+two+msgEnd("stop", "")+settled); res.Handback != nil {
+		t.Errorf("a valid call resets the count, and an invalid one after it voids it: %+v", res.Handback)
 	}
 	third := two + strings.ReplaceAll(bad, "h1", "h3")
 	res, _, _, _ := parseFixture(t, third+msgEnd("stop", "")+settled)

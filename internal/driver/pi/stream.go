@@ -248,6 +248,7 @@ func (t *piTurn) noteHandback(ev piEvent) {
 	}
 	h, err := parseHandback(ev.Args)
 	if err != nil {
+		t.res.Handback = nil // an invalid attempt after a valid one leaves no verdict until it is retried
 		if t.bad == nil {
 			t.bad = map[string]badCall{}
 		}
