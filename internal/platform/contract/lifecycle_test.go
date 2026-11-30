@@ -189,3 +189,11 @@ func TestVerifyRequiresEveryPreCloseTerm(t *testing.T) {
 		t.Fatalf("verified leaves could regress: %v", err)
 	}
 }
+
+func TestStartEmptyDispatchID(t *testing.T) {
+	c := inState(t, StateOpened)
+	got, err := c.Start("")
+	if !errors.Is(err, ErrInput) || got.State() != StateOpened {
+		t.Errorf("Start(\"\"): state %s err %v, want opened and ErrInput", got.State(), err)
+	}
+}
