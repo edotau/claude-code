@@ -69,15 +69,15 @@ func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
 	o := ask.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds, or bench candidates")
-	fs.StringVar(&o.Agent, "agent", "", "reviewer; default: another model family than the fixer")
+	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds (1..3, stops at the first clean one), or bench candidates")
+	fs.StringVar(&o.Agent, "agent", "", "reviewers, comma list; default: 2-3 of other model families than the fixer")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
 	fs.StringVar(&o.Base, "base", "", "review: scope the branch since this ref")
 	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
 	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
-	fs.BoolVar(&o.Simplify, "simplify", true, "review: simplify once after a clean stop, then confirm")
+	fs.BoolVar(&o.Simplify, "simplify", true, "review: run the simplify stage in round 1, beside the reviewers")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
 		o.Paths = append(o.Paths, s)
 		return nil

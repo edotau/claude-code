@@ -168,7 +168,7 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 		_ = json.NewEncoder(out).Encode(env)
 		return 0
 	}
-	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: DefaultReviewLoopRounds, Uncommitted: true, Format: helptext.JSON},
+	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: 2, Uncommitted: true, Format: helptext.JSON},
 		root: root, cwd: root, fixer: "claude", reviewer: Reviewer{Agent: "codex"}}
 	stop, err := d.run(context.Background())
 	if err != nil {
@@ -194,9 +194,9 @@ func TestReservedForwardsOnlyInBenchMode(t *testing.T) {
 }
 
 func TestRoundsCap(t *testing.T) {
-	o := ReviewLoopOptions{Mode: loopModeReview, Rounds: 3}
+	o := ReviewLoopOptions{Mode: loopModeReview, Rounds: DefaultReviewLoopRounds + 1}
 	if err := o.check(); err == nil {
-		t.Error("--rounds 3 in review mode must be refused")
+		t.Error("--rounds above the cap in review mode must be refused")
 	}
 	if o.Rounds = DefaultReviewLoopRounds; o.check() != nil {
 		t.Error("the default rounds must pass")

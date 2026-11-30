@@ -328,6 +328,21 @@ func runLenses(name string, ls []lens, concept string, o ReviewOptions, in round
 	return reports
 }
 
+// runReviewers runs every reviewer on the diff at once; reports keep the reviewer order.
+func runReviewers(rs []Reviewer, diff []byte, o ReviewOptions, in roundInput) []reviewReport {
+	reports := make([]reviewReport, len(rs))
+	var wg sync.WaitGroup
+	for i, r := range rs {
+		wg.Go(func() {
+			ro := o
+			ro.Model = r.Model
+			reports[i] = runReviewer(r.Agent, diff, ro, in)
+		})
+	}
+	wg.Wait()
+	return reports
+}
+
 // lensDup is one finding's place in the reports: report (lens) index and finding index.
 type lensDup struct{ r, f int }
 
@@ -371,7 +386,7 @@ func mergeGroup(reports []reviewReport, group []lensDup, dropped map[lensDup]boo
 	for _, g := range group {
 		if g != keep {
 			dropped[g] = true
-			also = append(also, lensOfRun(reports[g.r].Run.Agent))
+			also = append(also, cmp.Or(lensOfRun(reports[g.r].Run.Agent), reports[g.r].Run.Agent))
 		}
 	}
 	reports[keep.r].Findings[keep.f].Text += " (also: " + strings.Join(also, ", ") + ")"

@@ -471,21 +471,34 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 		}
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	st, _, err = recordDiffRound(name, st, diff, snap, files, o)
+	st, _, err = recordDiffRound([]Reviewer{{Agent: name, Model: o.Model}}, st, diff, snap, files, o)
 	if err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
 	return printRound(&st, &st.Rounds[len(st.Rounds)-1], o.Format)
 }
 
-// recordDiffRound reviews diff and records the result as st's next round; the usage is the reviewer's tokens.
-func recordDiffRound(name string, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
+// recordDiffRound reviews diff with every reviewer at once and records the merged result as st's next round.
+func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
 	reviewed := snap // the patch id of the checkout the diff was built from (openReview), "" when it moved meanwhile
-	rep := reviewReport{Run: reviewerRun{Agent: name, Status: "not run"}}
+	reports := make([]reviewReport, len(rs))
 	if len(bytes.TrimSpace(diff)) == 0 { // an unreviewed change must never read as clean
 		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
+		for i, r := range rs {
+			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run"}}
+		}
 	} else {
-		rep = runReviewer(name, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
+		reports = runReviewers(rs, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
+	}
+	var usage wire.Usage
+	for i, rep := range reports {
+		usage = sumReviewUsage(usage, rep.Usage)
+		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
+			reports[i].Run.Agent += "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
+		}
+	}
+	if n := mergeLensDuplicates(reports); n > 0 {
+		fmt.Fprintf(os.Stderr, "review: merged %d duplicate findings across reviewers\n", n)
 	}
 	if reviewed != "" && reviewedPatch(st) != reviewed {
 		reviewed = "" // the checkout changed while the reviewer ran: that review covers no known change
@@ -493,11 +506,11 @@ func recordDiffRound(name string, st reviewFile, diff []byte, snap string, files
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
 	tree := st.Tree
 	st, err := updateReview(st.ID, func(s *reviewFile) error {
-		s.addRound([]reviewReport{rep})
+		s.addRound(reports)
 		s.Reviewed, s.Tree = reviewed, cmp.Or(s.Tree, tree)
 		return nil
 	})
-	return st, rep.Usage, err
+	return st, usage, err
 }
 
 // reviewedPatch is the patch id of what the checkout holds now against the ledger's base, "" when it cannot be read.
