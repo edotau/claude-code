@@ -459,34 +459,6 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 	}
 }
 
-func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
-	start := func(id, a, res, isErr string) string {
-		return `{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"handback","args":` + a + `}` + "\n" +
-			`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"handback","result":"` + res + `","isError":` + isErr + `}` + "\n"
-	}
-	var answer string
-	recorded := func(data string) *wire.Handback {
-		res, _, _, _ := parseFixture(t, data+msgEnd("stop", "")+settled)
-		answer = res.Answer
-		return res.Handback
-	}
-	args := `{"status":"MAYBE","summary":"s","unfixed":["x"]}`
-	bad, fail := start("b", args, "x", "false"), start("f", args, "Validation failed for tool handback", "true")
-	good := start("g", `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`, "x", "false")
-	blocked := start("k", args, "pi guard: timed out; blocked", "true")
-	if recorded(bad+bad) != nil || recorded(blocked+blocked+blocked) != nil || recorded(bad+bad+good+bad+bad) != nil {
-		t.Error("two invalid calls are retries, a block is no attempt, a valid call resets the count and an invalid one after it voids the verdict")
-	}
-	for name, data := range map[string]string{"results": bad + bad + bad, "four": bad + bad + bad + bad, "pi errors": fail + fail + fail, "mixed": bad + fail + bad} {
-		h := recorded(data)
-		if h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
-			t.Errorf("%s: the call after the retries is recorded as DONE_WITH_CONCERNS: %+v", name, h)
-		} else if !strings.Contains(answer, "DONE_WITH_CONCERNS: s") {
-			t.Errorf("%s: the run's answer does not end on the record: %q", name, answer)
-		}
-	}
-}
-
 func TestParseEventsBlockedHandbackNeverReadsClean(t *testing.T) {
 	call := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":{"status":"BLOCKED","summary":"s","unfixed":["none"],"subtree_index":[]}}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h","toolName":"handback","result":"x","isError":false}` + "\n"

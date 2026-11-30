@@ -105,9 +105,6 @@ func parseHandback(args json.RawMessage) (wire.Handback, error) {
 	return h, err
 }
 
-// badCall is a handback call that failed its check: its raw args and the problem.
-type badCall struct{ raw, problem string }
-
 // piTurn is parseEvents' state across one run's events.
 type piTurn struct {
 	sink         wire.Sink
@@ -122,9 +119,6 @@ type piTurn struct {
 	assistant    bool
 	open         map[string]string        // running tool calls, id to write path
 	calls        map[string]wire.Handback // handback calls awaiting their result, by tool call id
-	bad          map[string]badCall       // invalid handback calls awaiting their result, by tool call id
-	exhausted    bool                     // the retries ran out: the record stands, later invalid calls neither clear nor count
-	invalid      int                      // invalid handback results so far; past wire.HandbackRetries the next is recorded
 	inflight     piUsage                  // the last non-zero usage of the message still streaming; zero mid-turn means unknown
 	usageAt      time.Time
 	progressed   bool
@@ -244,19 +238,12 @@ func phaseEvent(ev piEvent) wire.Event {
 // noteHandback keeps a well-formed handback call until its result says it ran.
 func (t *piTurn) noteHandback(ev piEvent) {
 	if ev.ToolName != "handback" {
-		t.res.Handback, t.calls, t.bad, t.exhausted = nil, nil, nil, false // a handback is the verdict only when it is the last tool activity
+		t.res.Handback, t.calls = nil, nil // a handback is the verdict only when it is the last tool activity
 		return
 	}
 	h, err := parseHandback(ev.Args)
 	if err != nil {
-		if !t.exhausted {
-			t.res.Handback = nil // an invalid attempt after a valid one leaves no verdict until it is retried
-		}
-		if t.bad == nil {
-			t.bad = map[string]badCall{}
-		}
-		t.bad[ev.ToolCallID] = badCall{string(ev.Args), err.Error()}
-		return
+		return // an invalid call is no verdict: the answer text goes through the schema repair
 	}
 	if t.calls == nil {
 		t.calls = map[string]wire.Handback{}
@@ -277,37 +264,12 @@ func (t *piTurn) toolEnd(ev piEvent) error {
 	if h, ok := t.calls[ev.ToolCallID]; ok {
 		delete(t.calls, ev.ToolCallID)
 		if !ev.IsError {
-			t.res.Handback, t.invalid, t.exhausted = &h, 0, false // the last successful call wins and resets the count
+			t.res.Handback = &h // the last successful call wins; the guard makes it final
 		}
 	}
-	t.noteBad(ev)
 	t.lg.Emit("tool", ev.ToolName+": "+status)
 	return t.sink.Emit(wire.Event{Type: wire.EventToolResult, Tool: &wire.ToolRef{Name: ev.ToolName, ID: ev.ToolCallID},
 		Status: status, Text: ev.resultLine(), DurationMs: ev.durationMs()})
-}
-
-// noteBad counts an invalid handback result, an error one too; the call after the retries is recorded.
-func (t *piTurn) noteBad(ev piEvent) {
-	b, ok := t.bad[ev.ToolCallID]
-	if !ok {
-		return
-	}
-	delete(t.bad, ev.ToolCallID)
-	if t.exhausted {
-		return
-	}
-	problem := b.problem
-	if ev.IsError { // only Pi's own argument-validation error is an attempt; a block, cancel or timeout is not a shape problem
-		line := ev.resultLine()
-		if !strings.HasPrefix(line, "Validation failed") {
-			return
-		}
-		problem = line
-	}
-	if t.invalid++; t.invalid > wire.HandbackRetries {
-		h := wire.ExhaustedHandback(b.raw, []string{problem})
-		t.res.Handback, t.invalid, t.exhausted = &h, 0, true // the run ends on it as on a valid handback: the model stops, the answer carries it
-	}
 }
 
 func (t *piTurn) update(ev piEvent) error {

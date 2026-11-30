@@ -128,7 +128,7 @@ const ACTIONS: Record<string, any> = {
     parameters: HANDBACK_SCHEMA },
 }
 
-// handbackResult never refuses: an incomplete call is told to retry; the stream records the call after wire.HandbackRetries.
+// handbackResult never refuses: an incomplete call gets a normal retry result, never an error.
 function handbackResult(v: Verdict): any {
   if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
   if (!v.usage) { v.notice ??= repairNotice; repairNotice = undefined; return undefined }

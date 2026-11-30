@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/platform/contract"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
 )
@@ -638,44 +637,6 @@ func DecodeHandback(raw string) (Handback, []string, error) {
 		err = errors.New("summary must be a non-empty string")
 	}
 	return h, notes, err
-}
-
-// HandbackRetries is how many incomplete handback calls a run may retry; the next is recorded (ExhaustedHandback).
-const HandbackRetries = 2
-
-// ExhaustedHandback records a call still invalid after the retries as DONE_WITH_CONCERNS, keeping what decodes.
-func ExhaustedHandback(raw string, problems []string) Handback {
-	fixed, _ := RepairHandback(raw)
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal([]byte(jsonSpan(fixed)), &m)
-	h := Handback{Status: string(contract.StatusDoneWithConcerns), Summary: strings.TrimSpace(lenient[string](m, "summary"))}
-	if h.Summary == "" {
-		h.Summary = "handback incomplete after retries"
-	}
-	h.Unfixed = append(lenient[[]string](m, "unfixed"), problems...)
-	h.Changes, h.SubtreeIndex.SubtreeIndex = lenient[[]Change](m, "changes"), lenient[[]SubtreeContract](m, "subtree_index")
-	if h.Changes == nil {
-		h.Changes = []Change{}
-	}
-	if h.SubtreeIndex.SubtreeIndex == nil {
-		h.SubtreeIndex.SubtreeIndex = []SubtreeContract{}
-	}
-	if t := lenient[contract.Tests](m, "tests"); slices.Contains(contract.TestsValues(), t) {
-		h.Tests = t
-	}
-	if me := lenient[contract.Method](m, "method"); slices.Contains(contract.Methods(), me) {
-		h.Method = me
-	}
-	return h
-}
-
-// lenient is m[k] decoded as T, or T's zero value when k is absent or does not decode.
-func lenient[T any](m map[string]json.RawMessage, k string) T {
-	var v, zero T
-	if json.Unmarshal(m[k], &v) != nil {
-		return zero
-	}
-	return v
 }
 
 // schemaType is sch's "type" keyword when it is a single name, else "".
