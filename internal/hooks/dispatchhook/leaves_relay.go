@@ -55,6 +55,11 @@ func askVerb(words []string) string {
 	if words[0] == "agents" && slices.Contains([]string{"ask", "result"}, words[1]) {
 		return words[1]
 	}
+	if words[0] == "plan" && words[1] == "partition" && slices.ContainsFunc(words[2:], func(w string) bool {
+		return w == "--run" || strings.HasPrefix(w, "--run=")
+	}) { // `plan partition --run "<task>"` dispatches the swarm: its leaves are asks
+		return "ask"
+	}
 	return ""
 }
 
