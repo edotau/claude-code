@@ -492,7 +492,11 @@ func pickerScope(p *providers.Provider) string {
 		routes = maps.Clone(routes)
 		delete(routes, providers.ProtocolGemini) // preset-derived default: omitting it preserves existing sealed drop hashes
 	}
-	data, _ := json.Marshal([]any{p.Name, p.Provider, p.Login, p.Identity,
+	identity := "" // the removed row identity: "sp" on every paired row, so saved drop hashes still match
+	if p.Auth.SPClientID != "" {
+		identity = providers.IdentitySP
+	}
+	data, _ := json.Marshal([]any{p.Name, p.Provider, p.Login, identity,
 		p.Protocol, p.BaseURL, routes, p.Host, p.CLIProfile, p.SpellingRule(), opts,
 		p.Auth, p.Headers})
 	return textutil.SHA256Hex(data)

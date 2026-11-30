@@ -1145,7 +1145,6 @@ func TestVaultErrorOnUserPathServesPairedSP(t *testing.T) {
 			corruptVault(t)
 			ctx := context.Background()
 			if headless {
-				ctx = WithIdentity(ctx, IdentityHeadless)
 				spSkip.Store(p.Name, time.Now().Add(time.Hour))
 				t.Cleanup(func() { spSkip.Delete(p.Name) })
 			}

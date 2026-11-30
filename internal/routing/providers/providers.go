@@ -48,8 +48,6 @@ type Provider struct {
 	Provider string `json:"provider,omitempty"`
 	// Login is the account login on the provider (a GitHub user for a github profile); not a secret.
 	Login string `json:"login,omitempty"`
-	// Identity selects auto, user, or sp credentials for this profile.
-	Identity string `json:"identity,omitempty"`
 	// Protocol is the wire protocol BaseURL itself speaks; Routes add further dialects (gateway paths).
 	Protocol     string            `json:"protocol"`
 	BaseURL      string            `json:"base_url"`

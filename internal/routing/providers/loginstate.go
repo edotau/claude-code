@@ -59,7 +59,7 @@ func SignInHint(profile string) string {
 const loginSuppress = 10 * time.Minute
 
 // spCovers reports a paired service principal that serves p while its user login is dead.
-func spCovers(p *Provider) bool { return p.Identity != IdentityUser && SPPresent(p) }
+func spCovers(p *Provider) bool { return SPPresent(p) }
 
 // loginRecord is the on-disk dead-login mark: the failure state and the retry window, never a token.
 type loginRecord struct {
