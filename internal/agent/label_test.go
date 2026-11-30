@@ -696,15 +696,19 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 		r.Model != router.DatabricksModel("claude", models.Opus, dev) || !strings.Contains(r.Note, "no fable model") {
 		t.Fatalf("databricks frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
-	// under auto the rotation pool runs the swap too: the row's deep band, with the note
-	deep := band(devListing, "deep", false, nil)
-	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
-	if err != nil || !slices.Contains(deep, got.Model) || !strings.Contains(got.Note, "no fable model") {
-		t.Fatalf("auto frontier tier: model %q, note %q, err %v; want one of %v with the note", got.Model, got.Note, err, deep)
-	}
 	// a row serving neither fable nor opus has nothing to swap to: no note
 	bare := &providers.Provider{Name: "bare", Provider: "openai", Models: map[string]string{"sonnet": "sonnet-id"}}
 	if alias, note := fableFallback("claude", models.Fable, bare); alias != models.Fable || note != "" {
 		t.Fatalf("row without fable or opus swapped to %q (%q); want fable kept", alias, note)
+	}
+}
+
+// Under auto the rotation pool runs the frontier swap too: the row's deep band, with the note.
+func TestAutoFrontierFallsBackToOpus(t *testing.T) {
+	reg, _, _ := autoFixture(t)
+	deep := band(devListing, "deep", false, nil)
+	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
+	if err != nil || !slices.Contains(deep, got.Model) || !strings.Contains(got.Note, "no fable model") {
+		t.Fatalf("auto frontier tier: model %q, note %q, err %v; want one of %v with the note", got.Model, got.Note, err, deep)
 	}
 }
