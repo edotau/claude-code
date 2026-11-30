@@ -444,7 +444,7 @@ func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, 
 	return dest, err == nil, err
 }
 
-// strayBash rewrites a command creating plans under other plans/<x>/ folders to dated paths, else blocks with them.
+// strayBash rewrites a command creating plans under other plans/<x>/ folders to dated paths, else notes it.
 func strayBash(in *core.Input) (core.Result, bool) {
 	if in.CanonicalTool() != "Bash" {
 		return core.Result{}, false
@@ -469,7 +469,7 @@ func strayBash(in *core.Input) (core.Result, bool) {
 	return rewriteBashPaths(in, cmd, moves), true
 }
 
-// rewriteBashPaths moves every misplaced target (and a mkdir of its folder) to the dated path, or blocks if one cannot.
+// rewriteBashPaths moves each misplaced target (and a mkdir of its folder) to the dated path, else notes it.
 func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result {
 	updated := in.CloneToolInput()
 	out, msgs, made := cmd, []string{}, []string{}
@@ -477,7 +477,8 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 		abs, dest := m[0], m[1]
 		spelled := spelling(cmd, abs)
 		if in.Agent() != core.AgentClaude || !strings.Contains(out, spelled) || updated == nil {
-			return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(abs, strconv.Quote(dest))}
+			note := assets.HookPlanPathRedirect(abs, strconv.Quote(dest))
+			return core.Result{SystemMessage: note, Context: note}
 		}
 		oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
 		out = strings.ReplaceAll(out, spelled, textutil.QuoteSH(dest))
