@@ -60,35 +60,32 @@ func TestIdleTimeoutTokenFlowKeepsRunAlive(t *testing.T) {
 	}
 }
 
-// The ledger poll pulses a watch only for its own dispatch's entries.
+// The ledger poll pulses a watch only for its own dispatch's entries (read off the window's end, so no timing).
 func TestTokenFeedPollFollowsOwnDispatch(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	ctx, feed := withTokenFeed(context.Background())
-	tripped := make(chan struct{}, 1)
-	// 400ms idle against 30ms pulses: a loaded suite run stretched the old 80ms window past the gap between pulses
-	w := NewIdleTimeout("x", 400*time.Millisecond, func() { tripped <- struct{}{} })
+	w := NewIdleTimeout("x", time.Hour, func() {})
+	defer w.Stop()
 	w.Follow(ctx)
+	due := func() time.Time {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.due
+	}
+	poll := func() time.Time {
+		before := due()
+		time.Sleep(2 * time.Millisecond) // the clock must advance past the window's last end
+		feed.next = time.Time{}
+		feed.poll("d-1", time.Now())
+		return before
+	}
 	feed.poll("d-1", time.Now()) // creates the follower at the ledger's end
 	tokenledger.Append(tokenledger.Entry{Dispatch: "d-2", Input: 5})
-	for range 4 {
-		time.Sleep(30 * time.Millisecond)
-		tokenledger.Append(tokenledger.Entry{Dispatch: "d-1", Output: 7})
-		feed.next = time.Time{}
-		feed.poll("d-1", time.Now())
+	if before := poll(); !due().Equal(before) {
+		t.Fatal("another dispatch's ledger entry restarted the window")
 	}
-	select {
-	case <-tripped:
-		t.Fatal("stopped while its dispatch's ledger entries flowed")
-	default:
-	}
-	for range 4 {
-		time.Sleep(150 * time.Millisecond)
-		feed.next = time.Time{}
-		feed.poll("d-1", time.Now())
-	}
-	select {
-	case <-tripped:
-	default:
-		t.Fatal("no idle stop once only another dispatch's entries arrived")
+	tokenledger.Append(tokenledger.Entry{Dispatch: "d-1", Output: 7})
+	if before := poll(); !due().After(before) {
+		t.Fatal("its own dispatch's ledger entry did not restart the window")
 	}
 }

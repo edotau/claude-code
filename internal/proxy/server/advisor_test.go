@@ -188,7 +188,8 @@ func consultWith(t *testing.T, token string, statuses ...int) ([]*http.Request, 
 	r := newRouter("s")
 	r.log = io.Discard
 	r.oauth = func() string { return token }
-	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+	t.Cleanup(r.bg.Wait) // a late hold write must not race TempDir removal
+	r.client =&http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		seen = append(seen, req)
