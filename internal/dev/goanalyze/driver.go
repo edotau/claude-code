@@ -296,12 +296,8 @@ func fixAll(patterns []string, cwd string, stderr io.Writer) error {
 	return fixFiles(patterns, cwd, stderr)
 }
 
-// applyFixes applies each modernize and perfsprint diagnostic's first fix; an overlapping fix is skipped whole.
-func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
-	table, err := suites()
-	if err != nil {
-		return err
-	}
+// fixAnalyzers selects the fixTools analyzers and maps each name to its suite.
+func fixAnalyzers(table []suite) ([]*analysis.Analyzer, map[string]suite) {
 	tools := map[string]suite{}
 	var as []*analysis.Analyzer
 	for _, s := range table {
@@ -312,6 +308,16 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 			}
 		}
 	}
+	return as, tools
+}
+
+// applyFixes applies each modernize and perfsprint diagnostic's first fix; an overlapping fix is skipped whole.
+func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
+	table, err := suites()
+	if err != nil {
+		return err
+	}
+	as, tools := fixAnalyzers(table)
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true}, patterns...)
 	if err != nil {
 		return err
@@ -322,6 +328,9 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 		}
 		return len(p.Errors) > 0
 	})
+	if len(pkgs) == 0 {
+		return nil
+	}
 	graph, err := checker.Analyze(as, pkgs, nil)
 	if err != nil {
 		return err
@@ -365,7 +374,7 @@ func collectEdits(graph *checker.Graph, tools map[string]suite, cwd string, stde
 	return byFile, snaps
 }
 
-// fixEnv is what planFix needs to judge each edit target: eligibility filters and the per-file source snapshots it fills.
+// fixEnv is what planFix needs to judge each edit target: eligibility filters and the source snapshots it fills.
 type fixEnv struct {
 	tool  suite
 	cwd   string
@@ -383,7 +392,7 @@ func (v fixEnv) target(file string, line int) (string, bool) {
 	return p, v.src.keep(Finding{Line: line, Tool: v.tool.tool, file: p, Path: filepath.ToSlash(p)})
 }
 
-// planFix returns the fix's new edits per file, or false when any target is ineligible or one edit overlaps a different accepted edit.
+// planFix returns the fix's new edits per file; false when a target is ineligible or an edit overlaps another.
 func planFix(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, bool) {
 	planned := map[string][]edit{}
 	snaps := map[string][]byte{}
@@ -439,6 +448,10 @@ func writeEdited(p string, es []edit, snap []byte, cwd string, stderr io.Writer)
 	slices.SortFunc(es, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
 	out := string(src)
 	for _, e := range es {
+		if e.start < 0 || e.end < e.start || e.end > len(out) {
+			fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: edit out of range\n", relPath(p, cwd))
+			return nil
+		}
 		out = out[:e.start] + e.text + out[e.end:]
 	}
 	res, err := formatted(p, []byte(out))
