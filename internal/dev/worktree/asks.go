@@ -128,7 +128,7 @@ func OpenAsks(session string) ([]Ask, error) {
 	return open, nil
 }
 
-// AsksContext renders session's open asks but skip (the one just noted) in at most maxLines lines, or "" if none.
+// AsksContext renders open asks except skip in at most maxLines lines.
 func AsksContext(session, skip string, maxLines int) (string, error) {
 	open, err := OpenAsks(session)
 	open = slices.DeleteFunc(open, func(a Ask) bool { return skip != "" && a.ID == skip })
