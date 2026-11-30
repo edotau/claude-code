@@ -298,6 +298,15 @@ func (b *batchRun) land(ctx context.Context, repo *Repo, req LandRequest) {
 		b.resolveConflicted(ctx, repo, req)
 		return
 	}
+	b.notLanded(ctx, repo, req, err)
+}
+
+// notLanded settles a batch that did not land: an unclean review stays queued, a failed gate lands lane by lane.
+func (b *batchRun) notLanded(ctx context.Context, repo *Repo, req LandRequest, err error) {
+	if errors.Is(err, errReviewNotClean) {
+		b.keepQueued(ctx, repo, req, err)
+		return
+	}
 	b.discard(repo, req.Err)
 	if err != nil && outcomeOf(err) == OutcomeGateFailed {
 		fmt.Fprintf(req.Out, "drain: batch gate failed; landing the %d lanes one by one\n", len(b.picked))
@@ -308,6 +317,22 @@ func (b *batchRun) land(ctx context.Context, repo *Repo, req LandRequest) {
 	}
 	for _, n := range b.picked {
 		b.res = append(b.res, DrainResult{Lane: n, Err: cmp.Or(err, errors.New("batch blocked by its plan (shown above)"))})
+	}
+}
+
+// keepQueued leaves a batch whose review is not clean queued as a collector; its lanes stay kept inside it.
+func (b *batchRun) keepQueued(ctx context.Context, repo *Repo, req LandRequest, err error) {
+	base, _ := currentWorktreeBranch(repo.Main)
+	q := QueuedLane{Lane: b.dir, Repo: repo.Main, Branch: b.branch, Reason: "batch review not clean",
+		Detail: errMsg(err), Next: reviewCmd(b.dir, base) + "; then claude-code worktree land " + b.collector}
+	if qerr := EnqueueWithin(queueEditWait, q); qerr != nil {
+		fmt.Fprintf(req.Err, "drain: warning: land queue: %v\n", qerr)
+	}
+	for _, n := range b.picked {
+		in := QueuedLane{Lane: laneDirOf(ctx, repo, n), Repo: repo.Main, Reason: "in batch " + b.collector +
+			" (review open)", Next: "lands with " + b.collector + "; then claude-code worktree clean " + n}
+		_ = EnqueueWithin(queueEditWait, in)
+		b.res = append(b.res, DrainResult{Lane: n, Left: "in batch " + b.collector + ", whose review is not clean"})
 	}
 }
 
