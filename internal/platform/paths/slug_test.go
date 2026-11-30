@@ -47,8 +47,8 @@ func TestRepoName(t *testing.T) {
 		}
 	}
 	if !ancestorHasGit(lone) {
-		if got := RepoName(lone); got != (Repo{Name: repoPart(filepath.Base(lone))}) {
-			t.Errorf("rule 4: RepoName(no repo) = %+v, want the directory's own name", got)
+		if got := RepoName(lone); got != (Repo{Name: HomeRepo}) {
+			t.Errorf("rule 4: RepoName(no repo) = %+v, want only @home", got)
 		}
 	}
 }

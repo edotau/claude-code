@@ -11,7 +11,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/hooks/core"
-	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 // rootEnv points the config at a temp dir and returns it with an empty plans root.
@@ -72,7 +71,6 @@ func TestNonPlanRootFileMovesToDatedName(t *testing.T) {
 
 func TestSweepLeavesUnownedDraftsAndReportsOnce(t *testing.T) {
 	cfg := rootEnv(t)
-	repoB := hosttest.Repo(t)
 	draft := writeMirrorDraft(t, filepath.Join(cfg, "plans"), "old-words.md", planTemplate)
 	past := time.Now().Add(-48 * time.Hour)
 	if err := os.Chtimes(draft, past, past); err != nil {
@@ -87,8 +85,8 @@ func TestSweepLeavesUnownedDraftsAndReportsOnce(t *testing.T) {
 	if _, err := os.Stat(draft); err != nil {
 		t.Fatalf("an unowned draft must stay at the root: %v", err)
 	}
-	if n := countPlanFiles(t, plans.Home(repoB)); n != 0 {
-		t.Fatalf("the stopping session's repo received %d file(s)", n)
+	if n := countPlanFiles(t, plans.Home(cfg)); n != 0 {
+		t.Fatalf("the sweep filed %d file(s) into the session's plans home", n)
 	}
 }
 
@@ -116,7 +114,7 @@ func TestBashWriteToWrongPlansFolderIsRewritten(t *testing.T) {
 	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")
 	cmd, _ := res.UpdatedInput["command"].(string)
 	if !ok || !strings.HasPrefix(cmd, "mkdir -p "+filepath.Dir(want)+" && ") || !strings.Contains(cmd, "cat > "+want+" ") ||
-		strings.Contains(cmd, "elsewhere") || !strings.Contains(res.Context, want) {
+		strings.Contains(cmd, "elsewhere/2026") || !strings.Contains(res.Context, want) { // the mkdir of the old folder stays
 		t.Fatalf("strayBash = %+v, ok=%v, want the command rewritten to %s", res, ok, want)
 	}
 }
@@ -188,7 +186,7 @@ func TestBashRewriteQuotesADestinationWithASpace(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
 	wrong := filepath.Join(cfg, "plans", "elsewhere", "2026-11-29-new-thing.md")
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": cfg,
-		"tool_input": map[string]string{"command": "echo 1 > " + wrong}})
+		"tool_input": map[string]string{"command": "echo 1 > '" + wrong + "'"}})
 	res, ok := strayBash(core.ParseInput(bytes.NewReader(payload)))
 	cmd, _ := res.UpdatedInput["command"].(string)
 	want := filepath.Join(plans.Home(cfg), "2026-11-29-new-thing.md")

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -327,7 +328,7 @@ var nameCache sync.Map
 func Name(repoRoot string) string {
 	repo := paths.RepoName(repoRoot)
 	if repo.Key == "" {
-		return keylessName(repo.Name)
+		return keylessName(repoRoot, repo.Name)
 	}
 	ck := paths.ConfigDir() + "\x00" + repo.Key
 	if v, ok := nameCache.Load(ck); ok {
@@ -338,31 +339,61 @@ func Name(repoRoot string) string {
 	return name
 }
 
-// keylessName is a folder name outside git; a name a real repo already claimed falls back to @home.
-func keylessName(name string) string {
-	if reg, err := readNames(); err == nil && reg[name] != "" {
+// keylessName is a folder name outside git: root's directory name, or @home when a repo already claimed it.
+func keylessName(root, name string) string {
+	if name == paths.HomeRepo && root != "" {
+		name = cmp.Or(paths.FolderName(root), paths.HomeRepo)
+	}
+	if reg, err := cachedNames(); err == nil && reg[name] != "" {
 		return paths.HomeRepo
 	}
 	return name
 }
 
+// namesSnap is the registry as last read, valid while the file's mtime and size match.
+type namesSnap struct {
+	path string
+	mod  time.Time
+	size int64
+	reg  map[string]string
+}
+
+var namesCache atomic.Pointer[namesSnap]
+
+// cachedNames is readNames served from memory while the registry file is unchanged; callers must not modify it.
+func cachedNames() (map[string]string, error) {
+	path := NamesFile()
+	fi, err := os.Stat(path)
+	if err != nil {
+		return readNames()
+	}
+	if c := namesCache.Load(); c != nil && c.path == path && c.mod.Equal(fi.ModTime()) && c.size == fi.Size() {
+		return c.reg, nil
+	}
+	reg, err := readNames()
+	if err == nil {
+		namesCache.Store(&namesSnap{path: path, mod: fi.ModTime(), size: fi.Size(), reg: reg})
+	}
+	return reg, err
+}
+
 // IsRepoFolder reports whether name is a plans folder some repo claimed in the names registry.
 func IsRepoFolder(name string) bool {
-	reg, err := readNames()
+	reg, err := cachedNames()
 	return err == nil && reg[name] != ""
 }
 
 // peekName is Name without claiming, for a lookup that must not register repos it only inspects.
 func peekName(repoRoot string) string {
 	repo := paths.RepoName(repoRoot)
-	reg, err := readNames()
+	reg, err := cachedNames()
 	if repo.Key == "" {
-		return keylessName(repo.Name)
+		return keylessName(repoRoot, repo.Name)
 	}
 	if err != nil {
 		return repo.Name
 	}
-	name, _ := pickName(reg, repo)
+	name, _ := pickName(maps.Clone(reg), repo)
 	return name
 }
 

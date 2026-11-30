@@ -31,17 +31,17 @@ var rootAnchors = map[string]bool{
 
 var placementTools = map[string]bool{"write": true, "edit": true, "multiedit": true, "create": true, "apply_patch": true, "bash": true}
 
-// placedAfterRewrite runs the placement checks on the command a stray-folder rewrite produced.
-func placedAfterRewrite(in *core.Input, res core.Result) core.Result {
-	if cmd, ok := res.UpdatedInput["command"].(string); ok {
-		in = in.WithToolField("command", cmd)
+// withStray folds a stray-folder rewrite's command and notes into the result of the checks run on that command.
+func withStray(stray, res core.Result) core.Result {
+	if res.Decision == core.Block || (stray.UpdatedInput == nil && stray.SystemMessage == "") {
+		return res
 	}
-	var b bytes.Buffer
-	placed := core.ExitResult(placeFiles(in, &b), b.String())
-	if placed.Decision == core.Block {
-		return placed
+	if res.UpdatedInput == nil {
+		res.UpdatedInput = stray.UpdatedInput
 	}
-	res.Stderr = core.JoinNonEmpty("\n", res.Stderr, placed.Stderr)
+	res.SystemMessage = core.JoinNonEmpty("\n", stray.SystemMessage, res.SystemMessage)
+	res.Context = core.JoinNonEmpty("\n", stray.Context, res.Context)
+	res.Stderr = core.JoinNonEmpty("\n", stray.Stderr, res.Stderr)
 	return res
 }
 
@@ -56,9 +56,15 @@ func Placement(in *core.Input) core.Result {
 	if res, ok := storeNameRedirect(in); ok {
 		return res
 	}
-	if res, ok := strayBash(in); ok {
-		return placedAfterRewrite(in, res)
+	stray, ok := strayBash(in)
+	if cmd, rewritten := stray.UpdatedInput["command"].(string); ok && rewritten {
+		in = in.WithToolField("command", cmd) // the rest of Placement judges the rewritten command
 	}
+	return withStray(stray, placement(in))
+}
+
+// placement is the placement check, plan path rewrite and template gate on one input.
+func placement(in *core.Input) core.Result {
 	dest, err := planDest(in)
 	var placed core.Result
 	if dest == "" { // a dated plan dest is rewritten (or blocked) below, never placement-denied

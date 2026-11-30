@@ -24,6 +24,11 @@ func SweepRoot() (note string) {
 		return ""
 	}
 	var left []string
+	live := map[string]bool{}
+	for _, e := range entries {
+		live[seenMarker(e.Name())] = true
+	}
+	defer pruneSeen(live)
 	for _, e := range entries {
 		if p := filepath.Join(plansRoot(), e.Name()); e.Type().IsRegular() && isUndatedDraft(p) && reportable(e) && firstSighting(e.Name()) {
 			left = append(left, p)
@@ -33,7 +38,7 @@ func SweepRoot() (note string) {
 		return ""
 	}
 	note = "plans root holds drafts nobody is editing, left in place: " + strings.Join(left, ", ") +
-		"; move each to its repo's plans folder"
+		"; file each under its repo's folder in the plans home, or delete it"
 	return note
 }
 
@@ -48,17 +53,37 @@ func reportable(e os.DirEntry) bool {
 
 // firstSighting records name as reported and says whether this is the first time.
 func firstSighting(name string) bool {
-	if fi, err := os.Stat(filepath.Join(plansRoot(), name)); err == nil {
-		name = fmt.Sprintf("%s-%d", name, fi.ModTime().UnixNano())
-	}
-	marker := filepath.Join(paths.StateDir(), "plan-sweep-seen", name)
-	if _, err := os.Stat(marker); err == nil {
-		return false
-	}
+	marker := filepath.Join(paths.StateDir(), "plan-sweep-seen", seenMarker(name))
 	if os.MkdirAll(filepath.Dir(marker), 0o700) != nil {
 		return false
 	}
-	return os.WriteFile(marker, nil, 0o600) == nil
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // only the creator reports
+	if err != nil {
+		return false
+	}
+	return f.Close() == nil
+}
+
+// seenMarker is the marker name for the root file name as it is now: "<name>-<mtime>".
+func seenMarker(name string) string {
+	if fi, err := os.Stat(filepath.Join(plansRoot(), name)); err == nil {
+		return fmt.Sprintf("%s-%d", name, fi.ModTime().UnixNano())
+	}
+	return name
+}
+
+// pruneSeen drops every marker that is not a live file's current marker, so an edited draft keeps one.
+func pruneSeen(live map[string]bool) {
+	dir := filepath.Join(paths.StateDir(), "plan-sweep-seen")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !live[e.Name()] {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // fileRootDraft moves a root draft to its dated home and deletes it; the note tells the model where the plan lives.
@@ -111,17 +136,25 @@ func fileTarget(in *core.Input, path string, content []byte, template bool, titl
 		if err := writeMirroredDraft(in, path, content); err != nil {
 			return "", err
 		}
-		got, rerr := os.ReadFile(dest)
-		if holds := rerr == nil && (bytes.Equal(got, content) || template && bytes.Equal(got, withTasks(content))); !holds {
+		if !fileHolds(dest, content, template) {
 			return "", fmt.Errorf("could not verify %s holds %s", dest, path)
 		}
 		return dest, nil
 	}
-	dest, _ = planDestination(in, title, content, false)
+	dest, _ = planDestination(in, title, content, false) // never errors: it reuses the last name when all are taken
+	if dest == "" {
+		return "", fmt.Errorf("no dated plan name for %q under %s", title, planHome(in, in.CWD))
+	}
 	if !writeVerifiedPlan(dest, content, stderr) {
 		return "", fmt.Errorf("could not file %s", path)
 	}
 	return dest, nil
+}
+
+// fileHolds is true when dest holds content (a filed plan may carry the added task list).
+func fileHolds(dest string, content []byte, template bool) bool {
+	got, err := os.ReadFile(dest)
+	return err == nil && (bytes.Equal(got, content) || template && bytes.Equal(got, withTasks(content)))
 }
 
 // draftTitle is the plan title when the draft has headings or a slug line, else its file name slug.

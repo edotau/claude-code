@@ -29,14 +29,17 @@ func Save(in *core.Input, stderr io.Writer) int {
 	responsePath := in.Nested("tool_response", "filePath")
 	inputPath := in.Nested("tool_input", "planFilePath")
 	plan := approvedPlanBytes(in, responsePath, inputPath, stderr)
+	draftPath := paths.AnchorPath(cmp.Or(responsePath, inputPath), in.CWD)
 	if len(bytes.TrimSpace(plan)) == 0 {
+		if _, err := os.Stat(draftPath); draftPath != "" && os.IsNotExist(err) && isUndatedDraft(draftPath) {
+			dropRecord(plans.DestRecordPath(filepath.Base(draftPath)), stderr) // a gone draft's record must not hide its plan
+		}
 		return core.ExitProceed
 	}
 	title := planTitle(plan) // from the approved text, before the checklist adds its own heading
 	approvedText := plan     // snapshot before withTasks, to compare against the draft's current bytes below
 	plan = withTasks(plan)
 
-	draftPath := paths.AnchorPath(cmp.Or(responsePath, inputPath), in.CWD)
 	dest, ok := "", false
 	if draftPath != "" {
 		dest, ok = plans.ReadRecordedDest(filepath.Base(draftPath))
@@ -432,8 +435,11 @@ func rootPlanDest(in *core.Input, abs string) (string, error) {
 // strayFolderDest is the dated plans-home path for a file written to another plans/<x>/ folder, skipping taken.
 func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, ok bool, err error) {
 	dir := filepath.Dir(abs)
+	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || strayExempt(dir) {
+		return "", false, nil
+	}
 	home := planHome(in, in.CWD)
-	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || paths.SamePath(dir, home) || strayExempt(dir) {
+	if paths.SamePath(dir, home) {
 		return "", false, nil
 	}
 	stem := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
@@ -448,10 +454,16 @@ func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, 
 	return dest, err == nil, err
 }
 
-// strayExempt is a plans/<x>/ folder a write must not leave: archive/ or a repo's own home in the names registry.
+// strayExempt is a plans/<x>/ folder a write may stay in: archive/, @home, a repo home, or one holding a dated plan.
 func strayExempt(dir string) bool {
 	name := filepath.Base(dir)
-	return name == "archive" || plans.IsRepoFolder(name)
+	if name == "archive" || name == paths.HomeRepo || plans.IsRepoFolder(name) {
+		return true
+	}
+	ents, _ := os.ReadDir(dir) // an unreadable or absent folder holds nothing
+	return slices.ContainsFunc(ents, func(e os.DirEntry) bool {
+		return e.Type().IsRegular() && undatedNameRe().MatchString(e.Name())
+	})
 }
 
 // strayBash rewrites a command creating plans under other plans/<x>/ folders to dated paths, else notes it.
@@ -482,12 +494,16 @@ func strayBash(in *core.Input) (core.Result, bool) {
 	return rewriteBashPaths(in, cmd, moves), true
 }
 
-// rewriteBashPaths moves each misplaced target (and a mkdir of its folder) to the dated path, else notes it.
+// rewriteBashPaths moves each misplaced target to the dated path behind a mkdir of its folder, else notes it.
 func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result {
 	updated := in.CloneToolInput()
 	out, msgs, made := cmd, []string{}, []string{}
 	for _, m := range moves {
-		if in.Agent() != core.AgentClaude || !strings.Contains(out, spelling(cmd, m[0])) || updated == nil {
+		next := ""
+		if in.Agent() == core.AgentClaude && updated != nil {
+			next = replacePath(out, spelling(cmd, m[0]), m[1])
+		}
+		if next == "" || next == out { // not rewritable (other agent, or the path sits in a heredoc body or no whole word)
 			var notes []string
 			for _, n := range moves {
 				notes = append(notes, assets.HookPlanPathRedirect(n[0], strconv.Quote(n[1])))
@@ -495,13 +511,9 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 			note := strings.Join(notes, "\n")
 			return core.Result{SystemMessage: note, Context: note}
 		}
-		abs, dest := m[0], m[1]
-		spelled := spelling(cmd, abs)
-		oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
-		out = replacePath(out, spelled, dest, true)
-		out = replacePath(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+textutil.QuoteSH(newDir), false)
-		msgs = append(msgs, assets.HookPlanPathMoved(abs, dest))
-		if !slices.Contains(made, newDir) {
+		out = next
+		msgs = append(msgs, assets.HookPlanPathMoved(m[0], m[1]))
+		if newDir := filepath.Dir(m[1]); !slices.Contains(made, newDir) {
 			made = append(made, newDir)
 		}
 	}
@@ -513,33 +525,138 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
 }
 
-// replacePath swaps each shell-word-bounded spelled in cmd for dest, quoted per its context when quote is set.
-func replacePath(cmd, spelled, dest string, quote bool) string {
-	var b strings.Builder
-	for {
-		i := strings.Index(cmd, spelled)
-		if i < 0 {
-			return b.String() + cmd
-		}
-		end := i + len(spelled)
-		if end < len(cmd) && !strings.ContainsRune(" \t\n;|&<>)'\"", rune(cmd[end])) {
-			b.WriteString(cmd[:end]) // a longer path sharing this prefix
-		} else {
-			b.WriteString(cmd[:i] + quotedFor(cmd, i, end, dest, quote))
-		}
-		cmd = cmd[end:]
-	}
+// heredoc is one pending here-document: its delimiter, and whether <<- lets tabs precede the closing line.
+type heredoc struct {
+	delim string
+	tabs  bool
 }
 
-// quotedFor is dest spelled for cmd[i:end]: inside the quotes already around it, else shell-quoted (raw when !quote).
-func quotedFor(cmd string, i, end int, dest string, quote bool) string {
-	inside := func(q byte) bool { return i > 0 && end < len(cmd) && cmd[i-1] == q && cmd[end] == q }
+// replacePath swaps each shell-word-bounded spelled in cmd for dest, quoted for its context; heredoc bodies stay.
+func replacePath(cmd, spelled, dest string) string {
+	var (
+		b       strings.Builder
+		pending []heredoc
+		q       byte // 0, '\'' or '"'
+	)
+	for i := 0; i < len(cmd); {
+		n, nq, plain := plainStep(cmd, i, q)
+		switch {
+		case q == 0 && cmd[i] == '\n' && len(pending) > 0:
+			end := skipHeredocBodies(cmd, i+1, pending)
+			b.WriteString(cmd[i:end])
+			i, pending = end, nil
+		case plain:
+			b.WriteString(cmd[i : i+n])
+			i, q = i+n, nq
+		case q == 0 && heredocOp(cmd, i):
+			h, j := heredocAt(cmd, i)
+			pending = append(pending, h)
+			b.WriteString(cmd[i:j])
+			i = j
+		case strings.HasPrefix(cmd[i:], spelled) && pathWordAt(cmd, i, i+len(spelled)):
+			b.WriteString(spellFor(dest, q))
+			i += len(spelled)
+		default:
+			b.WriteByte(cmd[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+// plainStep is the n bytes at cmd[i:] that pass through (an escape or quote mark) and the quote state after.
+func plainStep(cmd string, i int, q byte) (n int, nq byte, ok bool) {
+	c := cmd[i]
 	switch {
-	case !quote:
-		return dest
-	case inside('\''):
+	case c == '\\' && q != '\'' && i+1 < len(cmd):
+		return 2, q, true
+	case q != 0 && c == q:
+		return 1, 0, true
+	case q == 0 && (c == '\'' || c == '"'):
+		return 1, c, true
+	}
+	return 0, q, false
+}
+
+// skipHeredocBodies is the index after the bodies of pending, which start at i, each ending at its delimiter line.
+func skipHeredocBodies(cmd string, i int, pending []heredoc) int {
+	for _, h := range pending {
+		for i < len(cmd) {
+			line, next := cmd[i:], len(cmd)
+			if end := strings.IndexByte(cmd[i:], '\n'); end >= 0 {
+				line, next = cmd[i:i+end], i+end+1
+			}
+			i = next
+			if h.tabs {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if line == h.delim {
+				break
+			}
+		}
+	}
+	return i
+}
+
+// heredocAt parses the << operator at cmd[i:], returning the here-document and the index after its delimiter word.
+func heredocAt(cmd string, i int) (h heredoc, end int) {
+	j := i + 2
+	if j < len(cmd) && cmd[j] == '-' {
+		h.tabs = true
+		j++
+	}
+	for j < len(cmd) && (cmd[j] == ' ' || cmd[j] == '\t') {
+		j++
+	}
+	h.delim, end = delimWord(cmd, j)
+	return h, end
+}
+
+// delimWord is the here-document delimiter starting at cmd[j:] with its quotes and escapes removed, and where it ends.
+func delimWord(cmd string, j int) (string, int) {
+	var word strings.Builder
+	var wq byte
+	for ; j < len(cmd); j++ {
+		if wq == 0 && strings.ContainsRune(" \t\n;|&<>()", rune(cmd[j])) {
+			break
+		}
+		n, nq, plain := plainStep(cmd, j, wq)
+		if !plain {
+			word.WriteByte(cmd[j])
+			continue
+		}
+		if n == 2 { // an escaped character is kept without its backslash
+			word.WriteByte(cmd[j+1])
+		}
+		j, wq = j+n-1, nq
+	}
+	return word.String(), j
+}
+
+// heredocOp is true when cmd[i:] opens a here-document, not a here-string or an arithmetic shift.
+func heredocOp(cmd string, i int) bool {
+	return strings.HasPrefix(cmd[i:], "<<") && !strings.HasPrefix(cmd[i:], "<<<") && !inArith(cmd[:i])
+}
+
+// inArith is true when an unclosed $(( opens in before, so a << after it is a shift, not a heredoc.
+func inArith(before string) bool {
+	return strings.LastIndex(before, "$((") > strings.LastIndex(before, "))")
+}
+
+// pathWordAt is true when cmd[i:end] is a whole path word, not a piece of a longer path.
+func pathWordAt(cmd string, i, end int) bool {
+	if i > 0 && !strings.ContainsRune(" \t\n;|&<>(='\"", rune(cmd[i-1])) {
+		return false
+	}
+	return end >= len(cmd) || strings.ContainsRune(" \t\n;|&<>)}`'\"", rune(cmd[end]))
+}
+
+// spellFor is dest as written inside quote q (0 = unquoted, shell-quoted as needed).
+func spellFor(dest string, q byte) string {
+	switch q {
+	case '\'':
 		return strings.ReplaceAll(dest, "'", `'\''`)
-	case inside('"'):
+	case '"':
 		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(dest)
 	}
 	return textutil.QuoteSH(dest)

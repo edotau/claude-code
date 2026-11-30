@@ -2,7 +2,6 @@ package paths
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -61,7 +60,7 @@ func RepoName(root string) Repo {
 	}
 	top, main := CheckoutOf(root)
 	if top == "" {
-		return Repo{Name: cmp.Or(repoPart(filepath.Base(root)), HomeRepo)}
+		return Repo{Name: HomeRepo}
 	}
 	url, ok := originURLFile(main)
 	if !ok {
@@ -73,6 +72,9 @@ func RepoName(root string) Repo {
 	main = Canon(main) // one key per checkout, whichever symlinked spelling reached it
 	return Repo{Name: repoPart(filepath.Base(main)), Owner: repoPart(filepath.Base(filepath.Dir(main))), Key: main}
 }
+
+// FolderName is root's directory name as a plans folder name, "" when nothing usable remains.
+func FolderName(root string) string { return repoPart(filepath.Base(root)) }
 
 // originURLFile reads origin's url from main's plain .git/config; ok=false (ask git) for any layout it cannot decide.
 func originURLFile(main string) (url string, ok bool) {
