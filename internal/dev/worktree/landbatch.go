@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // QueueReady is the queue reason of a lane the hook judged finished and clean; only such lanes are drained.
@@ -91,7 +92,7 @@ func readyLanes(repo *Repo, readOnly bool) (names []string) {
 		queued = QueuedReadOnly
 	}
 	for _, q := range queued(repo.Main) {
-		if q.Reason == QueueReady {
+		if q.Reason == QueueReady || q.Reason == QueueStaged {
 			names = append(names, filepath.Base(q.Lane))
 		}
 	}
@@ -541,4 +542,74 @@ func (b *batchRun) discard(repo *Repo, log io.Writer) {
 	if res, err := CleanForce(repo, b.collector, false, nil); err != nil || res.Reason != "" {
 		left(fmt.Sprintf("%v %s", err, res.Reason))
 	}
+}
+
+// QueueStaged is the queue reason of a lane a land staged while the land lock was held; the drainer lands it.
+const QueueStaged = "staged: the land lock was held; the drainer lands it"
+
+// StagedNext is a staged entry's next step: nothing to type, the drainer is already on it.
+const StagedNext = "none: the drainer lands it; claude-code worktree land --drain restarts it"
+
+// DefaultResolveAgent settles a conflict the drainer or the lane-land worker meets when the caller named none.
+const DefaultResolveAgent = "pi"
+
+// LandRunHolder probes repo's land lock: busy names its holder; a free lock is taken and released at once.
+func LandRunHolder(repo *Repo) (holder string, busy bool) {
+	lease := operationLeasePath(repo.Main, landRunName)
+	if os.MkdirAll(filepath.Dir(lease), 0o755) != nil {
+		return "", false
+	}
+	if ran, err := paths.TryFileLock(lease, 0, func() error { return nil }); err != nil || ran {
+		return "", false
+	}
+	pid, by := leaseHolder(lease + ".who")
+	return "pid " + pid + ", " + by, true
+}
+
+// StagedFor is name's queue entry when that lane is staged for the drainer.
+func StagedFor(ctx context.Context, repo *Repo, name string) (QueuedLane, bool) {
+	dir, err := resolveWorktree(ctx, repo, name)
+	if err != nil {
+		return QueuedLane{}, false
+	}
+	q, ok := QueuedFor(repo.Main, dir)
+	return q, ok && q.Reason == QueueStaged
+}
+
+// StageLane queues name for the drainer instead of waiting on holder; the caller starts it with EnsureDrainer.
+func StageLane(ctx context.Context, repo *Repo, name, holder string) (string, error) {
+	dir, err := resolveWorktree(ctx, repo, name)
+	if err != nil {
+		return "", err
+	}
+	branch, _ := currentWorktreeBranch(dir)
+	q := QueuedLane{Lane: dir, Repo: repo.Main, Branch: branch, Reason: QueueStaged,
+		Detail: "land lock held by " + holder, Next: StagedNext, QueuedAt: time.Now().Unix()}
+	if err := EnqueueWithin(queueEditWait, q); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("land %s: staged; the land lock is held (%s)", name, holder), nil
+}
+
+// drainSpawn starts a detached drainer in main; tests swap it so nothing spawns.
+var drainSpawn = func(main string) bool {
+	self, err := paths.SelfBinary()
+	args := []string{"worktree", "land", "--drain", "--resolve-agent", DefaultResolveAgent}
+	return err == nil && proc.SpawnDetached(self, args, main, nil)
+}
+
+// EnsureDrainer starts the drainer when a staged lane waits and no drainer holds the drain lease.
+func EnsureDrainer(repo *Repo) bool {
+	staged := func(q QueuedLane) bool { return q.Reason == QueueStaged }
+	if !slices.ContainsFunc(QueuedReadOnly(repo.Main), staged) {
+		return false
+	}
+	lease := operationLeasePath(repo.Main, drainRunName)
+	if os.MkdirAll(filepath.Dir(lease), 0o755) != nil {
+		return false
+	}
+	if ran, err := paths.TryFileLock(lease, 0, func() error { return nil }); err != nil || !ran {
+		return false // the running drainer re-reads the queue before it exits (Phase 3.4)
+	}
+	return drainSpawn(repo.Main)
 }

@@ -199,6 +199,7 @@ type LandRequest struct {
 	Resume, NoClean, FullVerify, NoVerify bool
 	NoHeadTest                            bool // a drain runs the head test once over every lane it landed
 	ReviewChecked                         bool // a drain checked each lane's ledger before batching them
+	Stage                                 bool // a held land lock stages the lane for the drainer instead of waiting in line (CLI lands)
 	Out, Err                              io.Writer
 	ShowPlan                              func(*LandPlan)
 	ShowResolved                          func(*LandResult)
@@ -210,6 +211,7 @@ type landOutcome struct {
 	Blocked  bool
 	Clean    *CleanResult
 	HeadTest *HeadTestResult // the go test queued for the head after the land; nil when none was
+	Staged   string          // the staged line: the lock was held, nothing was rebased or landed
 }
 
 // ShortOID is the 8-char form of an object id used in progress lines.
