@@ -340,18 +340,25 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 		return err
 	}
 	hops = append(hops, rosterHops(d.fixer, rosterCands(ctx))...) // other families after the author's own ladder
-	d.reviewers = pickReviewers(author, hops, reviewerCount(ctx, d))
+	want := reviewerCount(ctx, d)
+	d.reviewers = pickReviewers(author, hops, want)
+	if n := len(d.reviewers); n < want && !d.reviewers[0].SameFamily {
+		fmt.Fprintf(os.Stderr, "review loop: %d other-family reviewer ready (wanted %d)\n", n, want)
+	}
 	d.reviewer = d.reviewers[0]
 	return nil
 }
 
-// pickReviewers is up to n reviewers, each from a different model family, by pickReviewer's order and fallback.
+// pickReviewers is up to n reviewers of different families; after an other-family pick no same-family one fills a slot.
 func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
 	var out []Reviewer
 	authorAlias := modelAlias(authorModel)
 	for len(out) < n {
 		r := pickReviewer(authorModel, hops)
 		if slices.Contains(out, r) { // only the same-family fallback repeats: take another tier of it for a second sample
+			if !out[0].SameFamily {
+				break
+			}
 			i := slices.IndexFunc(router.Aliases, func(m string) bool {
 				return m != authorAlias && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
 			})

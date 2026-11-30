@@ -2,6 +2,7 @@ package ask
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,18 +91,22 @@ func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
 
 func TestPickReviewersFamilies(t *testing.T) {
 	author := "databricks-claude-sonnet-5-5" // a full id, as fixerModel returns: its alias is sonnet
-	two := []Reviewer{{Agent: "codex", Model: "gpt-5"}, {Agent: "gemini", Model: "gemini-2.5-pro"}}
-	got := pickReviewers(author, two, 2)
-	if len(got) != 2 || got[0].Agent != "codex" || got[1].Agent != "gemini" || got[0].SameFamily || got[1].SameFamily {
-		t.Errorf("two families: %+v, want codex then gemini, both other-family", got)
-	}
-	if one := pickReviewers(author, two, 1); len(one) != 1 {
-		t.Errorf("n=1 picked %+v", one) // negative control: n bounds the count
-	}
-	got = pickReviewers(author, nil, 2) // no other family: the author's own, at two other tiers
-	want := []Reviewer{{Agent: "claude", Model: "opus", SameFamily: true}, {Agent: "claude", Model: "haiku", SameFamily: true}}
-	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Errorf("one family: %+v, want %+v (never the author's sonnet)", got, want)
+	codex, gemini := Reviewer{Agent: "codex", Model: "gpt-5"}, Reviewer{Agent: "gemini", Model: "gemini-2.5-pro"}
+	opus, haiku := Reviewer{Agent: "claude", Model: "opus", SameFamily: true}, Reviewer{Agent: "claude", Model: "haiku", SameFamily: true}
+	for _, c := range []struct {
+		name string
+		hops []Reviewer
+		n    int
+		want []Reviewer
+	}{
+		{"two families", []Reviewer{codex, gemini}, 2, []Reviewer{codex, gemini}},
+		{"n bounds the count", []Reviewer{codex, gemini}, 1, []Reviewer{codex}},
+		{"one other family ready: no same-family added", []Reviewer{codex}, 2, []Reviewer{codex}},
+		{"none ready: the author's own at two other tiers, never sonnet", nil, 2, []Reviewer{opus, haiku}},
+	} {
+		if got := pickReviewers(author, c.hops, c.n); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -44,6 +44,8 @@ type reviewerRun struct {
 	Model   string `json:"model,omitempty"`
 	Status  string `json:"status"`
 	Retried bool   `json:"retried,omitempty"`
+	// SameFamily marks a review by the author's own model family (lower trust).
+	SameFamily bool `json:"sameFamily,omitempty"`
 }
 
 type fixSpan struct {
@@ -507,6 +509,7 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 	}
 	var usage wire.Usage
 	for i, rep := range reports {
+		reports[i].Run.SameFamily = rs[i].SameFamily
 		usage = sumReviewUsage(usage, rep.Usage)
 		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
 			reports[i].Run.ID = rep.Run.Agent + "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
