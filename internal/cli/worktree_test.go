@@ -554,7 +554,7 @@ func TestCmdWorktreeLandResumeRefusals(t *testing.T) {
 	}
 }
 
-// Compare the pinned target OID, not only branch names, when resuming an in-flight resolution.
+// A target that moved during resolution no longer stops resume; it replans and reaches the verify gate.
 func TestCmdWorktreeLandResumeStopsOnTargetMovedSinceResolutionStarted(t *testing.T) {
 	repo := landFixtureCLISetup(t)
 	plan := resolvedLandOperationFixture(t, repo, "op-target-moved")
@@ -571,17 +571,17 @@ func TestCmdWorktreeLandResumeStopsOnTargetMovedSinceResolutionStarted(t *testin
 		return cmdWorktree([]string{"land", "--resume", "feature"})
 	})
 	if code == 0 {
-		t.Fatalf("want non-zero exit when the target moved during resolution, stderr=%q", errb)
+		t.Fatalf("want non-zero exit at the verify gate (no --verify given), stderr=%q", errb)
 	}
-	if !strings.Contains(errb, "moved") {
-		t.Fatalf("stderr = %q, want it to report the target movement", errb)
+	if strings.Contains(errb, "moved") || !strings.Contains(errb, "no verification gate") {
+		t.Fatalf("stderr = %q, want resume past the moved target, stopped at the verify gate", errb)
 	}
 	if cliHeadOf(t, repo) != movedMain {
-		t.Fatal("main HEAD changed despite target movement, which must stop before integrate/promote")
+		t.Fatal("main HEAD changed before the verify gate passed")
 	}
 }
 
-// Compare TargetRef too: another branch at the same pinned OID is still target movement.
+// A target branch renamed at the same OID no longer stops resume; it replans and reaches the verify gate.
 func TestCmdWorktreeLandResumeStopsOnTargetBranchChangedAtSameOID(t *testing.T) {
 	repo := landFixtureCLISetup(t)
 	plan := resolvedLandOperationFixture(t, repo, "op-branch-changed")
@@ -597,13 +597,13 @@ func TestCmdWorktreeLandResumeStopsOnTargetBranchChangedAtSameOID(t *testing.T) 
 		return cmdWorktree([]string{"land", "--resume", "feature"})
 	})
 	if code == 0 {
-		t.Fatalf("want non-zero exit when the target branch changed at the same OID, stderr=%q", errb)
+		t.Fatalf("want non-zero exit at the verify gate (no --verify given), stderr=%q", errb)
 	}
-	if !strings.Contains(errb, "moved") {
-		t.Fatalf("stderr = %q, want it to report the target movement", errb)
+	if strings.Contains(errb, "moved") || !strings.Contains(errb, "no verification gate") {
+		t.Fatalf("stderr = %q, want resume past the renamed target, stopped at the verify gate", errb)
 	}
 	if cliHeadOf(t, repo) != sameOID {
-		t.Fatal("main HEAD changed despite the branch-change refusal")
+		t.Fatal("main HEAD changed before the verify gate passed")
 	}
 }
 
