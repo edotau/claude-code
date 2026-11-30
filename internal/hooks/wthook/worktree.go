@@ -45,8 +45,15 @@ func Create(in *core.Input) core.Result {
 	ctx, cancel := core.HookContext("worktree-create")
 	defer cancel()
 	deadline, _ := ctx.Deadline()
+	var mu sync.Mutex
+	legs := map[string]time.Duration{}
 	dest, err := worktree.Create(repo, name, worktree.CreateOptions{
 		Branch: in.Nested("branch"), Session: in.SessionID, Log: &stderr, Deadline: deadline,
+		Mark: func(leg string, start time.Time) {
+			mu.Lock()
+			defer mu.Unlock()
+			legs[leg] += time.Since(start)
+		},
 	})
 	if err != nil {
 		fmt.Fprintf(&stderr, "worktree-create: %v\n", err)
@@ -54,6 +61,7 @@ func Create(in *core.Input) core.Result {
 	}
 	res := core.ExitResult(core.ExitProceed, stderr.String())
 	res.Stdout = strings.TrimSpace(dest)
+	res.Legs = legs
 	return res
 }
 

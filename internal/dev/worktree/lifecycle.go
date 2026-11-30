@@ -24,6 +24,13 @@ type CreateOptions struct {
 	Branch, Session string
 	Log             io.Writer
 	Deadline        time.Time
+	Mark            func(leg string, start time.Time) // nil means no timing
+}
+
+func (o CreateOptions) mark(leg string, start time.Time) {
+	if o.Mark != nil {
+		o.Mark(leg, start)
+	}
 }
 
 // Create makes or resumes name under repo.Root, reusing an existing branch when available.
@@ -40,7 +47,9 @@ func Create(repo *Repo, name string, opt CreateOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lockStart := time.Now()
 	err = withCreateLock(repo, name, opt.Deadline, func() error {
+		opt.mark("lock", lockStart)
 		dest, err = createLocked(repo, name, dest, branch, opt, log)
 		return err
 	})
@@ -91,16 +100,25 @@ func createLocked(repo *Repo, name, dest, branch string, opt CreateOptions, log 
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	base, baseErr := baseSha, error(nil)
+	var wg sync.WaitGroup
 	if base == nil {
-		base, baseErr = gitCmd(ctx, "-C", repo.Main, "rev-parse", "--verify", baseRef+"^{commit}").Output()
+		wg.Go(func() {
+			defer opt.mark("revparse", time.Now())
+			base, baseErr = gitCmd(ctx, "-C", repo.Main, "rev-parse", "--verify", baseRef+"^{commit}").Output()
+		})
 	}
-	if err := addWorktree(repo.Main, dest, branch, args, newBranch, opt.Deadline); err != nil {
-		return "", err
+	addStart := time.Now()
+	addErr := addWorktree(repo.Main, dest, branch, args, newBranch, opt.Deadline)
+	opt.mark("add", addStart)
+	wg.Wait()
+	if addErr != nil {
+		return "", addErr
 	}
 	if _, err := os.Stat(dest); err != nil {
 		rollbackAdd(repo.Main, dest, branch, newBranch)
 		return "", fmt.Errorf("git worktree add reported success but %s is missing: %w", dest, err)
 	}
+	defer opt.mark("finish", time.Now())
 	finishCreate(createdLane{repo, name, dest, branch, baseRef, base, baseErr, newBranch}, opt.Session, log)
 	return dest, nil
 }
