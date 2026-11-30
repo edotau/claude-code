@@ -54,7 +54,7 @@ func TestHookTelemetryChecks(t *testing.T) {
 	}
 	got := hookTelemetryChecks(now, false)
 	if len(got) != 3 || got[1].Name != "hook gate" || got[1].Detail != "20 | 0 | 0 | 11.00 | 19.00" ||
-		got[2].Name != "hook slow" || got[2].Detail != "2 | 1 | 1 | 200.00 | 200.00" {
+		got[2].Name != "hook slow" || got[2].Detail != "2 | 1 | 1 | 10.00 | 10.00" {
 		t.Fatalf("unexpected telemetry rows: %+v", got)
 	}
 }
