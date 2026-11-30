@@ -722,8 +722,10 @@ func rotationPick(reg *providers.Registry, q ModelQuery, base ModelRoute, need a
 	if planned, ok := plannedStepUp(q.ctx, q.Task); ok {
 		want = planned.Asked // the plan already stepped: the pick is measured against the asked tier
 	}
-	want, _ = frontierAlias(q.Agent, want, p, q.Tools, now) // the fable→opus swaps are no step
-	if alias != want {                                      // stepped: the tier alias note would mislead
+	if want == models.Fable { // only fable swaps; other aliases need no pool scan
+		want, _ = frontierAlias(q.Agent, want, p, q.Tools, now) // the fable→opus swaps are no step
+	}
+	if alias != want { // stepped: the tier alias note would mislead
 		step := poolEmptyNote(want, q.Agent, p, alias, r.Model)
 		r.Note = joinNotes(routeNote(stripAliasNote(base.Note, q.Agent)), step, note, refused)
 		return r, true, nil
@@ -778,7 +780,7 @@ func stripAliasNote(note, agentName string) string {
 func frontierAlias(agentName, alias string, p *providers.Provider, tools bool, now time.Time) (string, string) {
 	alias, note := fableFallback(agentName, alias, p)
 	if alias == models.Fable && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
-		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s serves no fable model, so running its opus model", p.Name))
+		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s has no fable model in its rotation pool, so running its opus model", p.Name))
 	}
 	return alias, note
 }

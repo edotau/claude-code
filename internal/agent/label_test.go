@@ -717,6 +717,12 @@ func TestRouteModelFrontierServedFableRuns(t *testing.T) {
 		r.Model != "fable-id" || strings.Contains(r.Note, "no fable model") {
 		t.Fatalf("served fable: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
+	anth := &providers.Provider{Name: "first-party", Provider: "anthropic", Models: map[string]string{"opus": "claude-opus-5-5"}}
+	r = &ModelRoute{} // an anthropic row spells fable natively without a fable entry: no swap to opus
+	if err := routeModel(r, anth, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		!strings.Contains(r.Model, "fable") || strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("anthropic row frontier: model %q, note %q, err %v", r.Model, r.Note, err)
+	}
 }
 
 // A served fable with an empty rotation pool (off the allowlist) steps to opus, with the note, before sonnet.

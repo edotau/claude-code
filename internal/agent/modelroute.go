@@ -344,9 +344,17 @@ func aliasNote(r *ModelRoute) {
 	}
 }
 
-// aliasServed reports whether p maps alias to a model, directly or through the databricks route table.
+// aliasServed: p maps alias (Models, databricks table) or, for fable, an anthropic row spells it natively.
 func aliasServed(agent, alias string, p *providers.Provider) bool {
-	return p.Models[alias] != "" || router.DatabricksModel(agent, alias, p) != ""
+	if p.Models[alias] != "" || router.DatabricksModel(agent, alias, p) != "" {
+		return true
+	}
+	if alias != models.Fable || p.SpellingRule() != "anthropic" {
+		return false
+	}
+	canonical, _ := models.Alias(alias)
+	_, _, ok := models.Resolve(p.WireModel(canonical))
+	return ok
 }
 
 // fableFallback is the one swap of the frontier tier's fable alias for opus on a row with no fable model, and its note.
