@@ -313,13 +313,12 @@ func hasNPMTestScript(pkgJSON string) bool {
 
 // ScopedVerifyGate renders the gate for dir's toolchain, limited to scope targets; source "none" when nothing fits.
 func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source string) {
-	targets := normalizeScope(dir, scope)
-	dirs, docs := splitDocs(targets)
-	if len(targets) > 0 && len(dirs) == 0 {
+	scoped, dirs, docs := scopeTargets(dir, scope)
+	if scoped && len(dirs) == 0 {
 		return docsGateOrNone(docs)
 	}
 	dirs = validGoScope(dir, dirs)
-	if len(targets) > 0 && len(dirs) == 0 {
+	if scoped && len(dirs) == 0 {
 		return docsGateOrNone(docs)
 	}
 	gate, source = toolchainGate(dir, dirs)
@@ -334,6 +333,16 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 		gate += " && " + docsScopeGate(docs)
 	}
 	return gate, source
+}
+
+// scopeTargets normalizes scope, drops deleted files (extension, missing on disk) and splits docs.
+func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string) {
+	targets := normalizeScope(dir, scope)
+	kept := slices.DeleteFunc(slices.Clone(targets), func(t string) bool {
+		return filepath.Ext(t) != "" && !strings.HasSuffix(t, "...") && !paths.FileExists(filepath.Join(dir, t))
+	})
+	code, docs = splitDocs(kept)
+	return len(targets) > 0, code, docs
 }
 
 func validGoScope(dir string, dirs []string) []string {
@@ -392,8 +401,15 @@ func lintVerb(dirs []string) []string {
 	}
 	// a merged lane is committed, so HEAD alone shows no change
 	argv = append(argv, "--base", lintBase)
+	var seen []string
 	for _, d := range dirs {
-		argv = append(argv, "--path", d)
+		if strings.HasSuffix(d, ".go") { // a file scope lints its package directory
+			d = path.Dir(d)
+		}
+		if !slices.Contains(seen, d) {
+			seen = append(seen, d)
+			argv = append(argv, "--path", d)
+		}
 	}
 	return argv
 }
@@ -459,39 +475,40 @@ func scopeInRoot(dir string, scope []string) ([]string, error) {
 	return out, nil
 }
 
-// scopedToolchains are ordered by manifest precedence, with one narrowed form per ecosystem.
+// scopedToolchains: manifest precedence; scopedOnly rows answer only a scoped call, as an unscoped one never had them.
 var scopedToolchains = []struct {
-	manifest string
-	found    func(string) bool
-	gate     func(string, []string) string
+	manifest   string
+	found      func(string) bool
+	gate       func(string, []string) string
+	scopedOnly bool
 }{
-	{"go.mod", func(d string) bool { return paths.FileExists(filepath.Join(d, "go.mod")) }, goTargetGate},
+	{"go.mod", func(d string) bool { return paths.FileExists(filepath.Join(d, "go.mod")) }, goTargetGate, false},
 	{"pyproject", func(d string) bool {
-		return paths.FileExists(filepath.Join(d, "pyproject.toml")) || paths.FileExists(filepath.Join(d, "setup.cfg")) || paths.FileExists(filepath.Join(d, "pytest.ini"))
-	}, pythonTargetGate},
-	{"package.json", func(d string) bool { return hasNPMTestScript(filepath.Join(d, "package.json")) }, npmTargetGate},
-	{"Cargo.toml", func(d string) bool { return paths.FileExists(filepath.Join(d, "Cargo.toml")) }, cargoTargetGate},
-	{"dotnet", func(d string) bool { return hasRootSuffix(d, ".sln", ".csproj") }, dotnetTargetGate},
-	{"pom.xml", func(d string) bool { return paths.FileExists(filepath.Join(d, "pom.xml")) }, javaTargetGate},
+		return paths.FileExists(filepath.Join(d, "pyproject.toml")) || paths.FileExists(filepath.Join(d, "setup.cfg"))
+	}, pythonTargetGate, false},
+	{"package.json", func(d string) bool { return hasNPMTestScript(filepath.Join(d, "package.json")) }, npmTargetGate, false},
+	{"Cargo.toml", func(d string) bool { return paths.FileExists(filepath.Join(d, "Cargo.toml")) }, cargoTargetGate, false},
+	{"dotnet", func(d string) bool { return hasRootSuffix(d, ".sln", ".csproj") }, fixedFullGate("dotnet", "dotnet test"), true},
+	{"pom.xml", func(d string) bool { return paths.FileExists(filepath.Join(d, "pom.xml")) }, fixedFullGate("maven", "mvn test"), true},
 	{"build.gradle", func(d string) bool {
 		return paths.FileExists(filepath.Join(d, "build.gradle")) || paths.FileExists(filepath.Join(d, "build.gradle.kts"))
-	}, gradleTargetGate},
+	}, gradleTargetGate, true},
 	{"Gemfile", func(d string) bool {
 		b, e := os.ReadFile(filepath.Join(d, "Gemfile"))
 		return e == nil && strings.Contains(string(b), "rspec")
-	}, rspecTargetGate},
+	}, fixedFullGate("rspec", "rspec"), true},
 	{"phpunit.xml", func(d string) bool {
 		return paths.FileExists(filepath.Join(d, "phpunit.xml")) || paths.FileExists(filepath.Join(d, "phpunit.xml.dist"))
-	}, phpunitTargetGate},
+	}, fixedFullGate("phpunit", "phpunit"), true},
 	{"CMakeLists.txt", func(d string) bool {
 		return paths.FileExists(filepath.Join(d, "CMakeLists.txt")) && (paths.FileExists(filepath.Join(d, "CTestTestfile.cmake")) || paths.FileExists(filepath.Join(d, "build", "CTestTestfile.cmake")))
-	}, ctestTargetGate},
+	}, ctestTargetGate, true},
 }
 
 // toolchainGate returns the first matching ecosystem's scoped gate; Makefile-only stays unchanged.
 func toolchainGate(dir string, dirs []string) (gate, source string) {
 	for _, row := range scopedToolchains {
-		if row.found(dir) {
+		if row.found(dir) && (len(dirs) > 0 || !row.scopedOnly) {
 			return row.gate(dir, dirs), row.manifest
 		}
 	}
@@ -858,7 +875,8 @@ func RunScopedGate(ctx context.Context, dir string, scope []string, lintCheck bo
 
 // RunStaticGate is RunScopedGate without tests; a scope with no static check returns an empty Gate and no error.
 func RunStaticGate(ctx context.Context, dir string, scope []string) (GateRun, error) {
-	gate, source := staticScopeGate(dir, normalizeScope(dir, scope))
+	_, code, _ := scopeTargets(dir, scope)
+	gate, source := staticScopeGate(dir, code)
 	if gate == "" {
 		return GateRun{}, nil
 	}
@@ -870,6 +888,7 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 	switch {
 	case paths.FileExists(filepath.Join(dir, "go.mod")):
 		scoped := len(dirs) > 0
+		dirs = goPackageDirs(dirs)
 		if dirs = slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, d)) }); scoped && len(dirs) == 0 {
 			return "", ""
 		}
@@ -882,6 +901,20 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 		return "cargo build", "Cargo.toml"
 	}
 	return "", ""
+}
+
+// goPackageDirs maps .go file targets to their package directory, dropping duplicates.
+func goPackageDirs(targets []string) []string {
+	var out []string
+	for _, t := range targets {
+		if strings.HasSuffix(t, ".go") {
+			t = path.Dir(t)
+		}
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // observeGate runs gate once under ctx, recording exit, changed paths and failures; Exit stays nil if it never ended.

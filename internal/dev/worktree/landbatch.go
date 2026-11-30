@@ -6,21 +6,15 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // QueueReady is the queue reason of a lane the hook judged finished and clean; only such lanes are drained.
@@ -121,6 +115,10 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 	lines := []string{fmt.Sprintf("drain: dry run, %d ready lanes: %s", len(names), strings.Join(names, ", "))}
 	var usable []string
 	for _, n := range names {
+		if collector := CollectorForLane(repo, n); collector != "" {
+			lines = append(lines, fmt.Sprintf("drain %s: would pick into %s; review and land the collector", n, collector))
+			continue
+		}
 		creq := CollapseRequest{Lanes: []string{n}, Keep: true}
 		if _, err := collapseLanes(ctx, repo, creq); err != nil {
 			lines = append(lines, fmt.Sprintf("drain %s: would be left queued: %v", n, err))
@@ -129,9 +127,9 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 		}
 	}
 	switch {
-	case len(names) == 1:
-		lines = append(lines, fmt.Sprintf("drain: would land %s alone", names[0]))
-	case len(usable) > 0:
+	case len(usable) == 1:
+		lines = append(lines, fmt.Sprintf("drain: would land %s alone", usable[0]))
+	case len(usable) > 1:
 		lines = append(lines, fmt.Sprintf("drain: would batch %s under one gate", strings.Join(usable, ", ")))
 	}
 	return append(lines, gateLine, "head test: one go test over the changed + importing packages of every landed lane, after the commits")
@@ -530,348 +528,4 @@ func (b *batchRun) discard(repo *Repo, log io.Writer) {
 	if res, err := CleanForce(repo, b.collector, false, nil); err != nil || res.Reason != "" {
 		left(fmt.Sprintf("%v %s", err, res.Reason))
 	}
-}
-
-// goTargetGate preserves the directory gate, but file scopes select packages and test declarations.
-func goTargetGate(dir string, targets []string) string {
-	if len(targets) == 0 {
-		return goScopeGate(nil)
-	}
-	var pkgs, names []string
-	onlyTests := true
-	for _, t := range targets {
-		p, tests, isTest := goTarget(dir, t)
-		if p == "" {
-			continue
-		}
-		names = append(names, tests...)
-		onlyTests = onlyTests && isTest
-		if !slices.Contains(pkgs, p) {
-			pkgs = append(pkgs, p)
-		}
-	}
-	if len(pkgs) == 0 {
-		return ""
-	}
-	quoted := shellQuoteAll(pkgs)
-	gate := "go build ./... && go vet " + quoted + " && go test " + quoted
-	if onlyTests && len(names) > 0 {
-		gate += " -run " + textutil.ShellQuote("^("+strings.Join(names, "|")+")$")
-	}
-	return gate
-}
-
-func goTarget(dir, target string) (pkg string, tests []string, isTest bool) {
-	if strings.HasSuffix(target, ".md") {
-		return "", nil, false
-	}
-	pkg = target
-	if strings.HasSuffix(target, ".go") {
-		pkg = filepath.ToSlash(filepath.Dir(target))
-		isTest = strings.HasSuffix(target, "_test.go")
-		if isTest {
-			tests = goTestNames(filepath.Join(dir, target))
-		}
-	} else if pkg == "..." {
-		pkg = "./..."
-	} else if !strings.HasSuffix(pkg, "/...") && !strings.HasPrefix(pkg, "github.com/") {
-		entries, _ := os.ReadDir(filepath.Join(dir, pkg))
-		if !slices.ContainsFunc(entries, isGoFile) {
-			pkg += "/..."
-		}
-	}
-	if !strings.HasPrefix(pkg, "github.com/") {
-		pkg = "./" + strings.TrimPrefix(pkg, "./")
-	}
-	return pkg, tests, isTest
-}
-
-func goTestNames(file string) []string {
-	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && len(fn.Name.Name) > 4 {
-			names = append(names, regexp.QuoteMeta(fn.Name.Name))
-		}
-	}
-	return names
-}
-
-func docsScopeGate(files []string) string {
-	var gate strings.Builder
-	gate.WriteString("claude-code agents diff --check --gates docs")
-	for _, f := range files {
-		gate.WriteString(" --path ")
-		gate.WriteString(textutil.ShellQuote(f))
-	}
-	return gate.String()
-}
-
-func hasRootSuffix(dir string, suffixes ...string) bool {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		for _, s := range suffixes {
-			if strings.HasSuffix(e.Name(), s) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Python source scopes select test modules importing the changed module, not the entire suite.
-func pythonTargetGate(dir string, targets []string) string {
-	if len(targets) == 0 {
-		return pythonScopeGate(dir, nil)
-	}
-	var files []string
-	for _, t := range targets {
-		if !strings.HasSuffix(t, ".py") {
-			files = append(files, t)
-			continue
-		}
-		base := filepath.Base(t)
-		if strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") {
-			files = append(files, t)
-			continue
-		}
-		files = append(files, importingPyTests(dir, t)...)
-	}
-	files = slices.Compact(files)
-	if len(files) == 0 {
-		return pythonScopeGate(dir, targets)
-	} // emptyPytest reports missing collection
-	return pythonScopeGate(dir, files)
-}
-
-func importingPyTests(dir, source string) (files []string) {
-	mod := strings.TrimSuffix(strings.ReplaceAll(source, "/", "."), ".py")
-	leaf := strings.TrimSuffix(filepath.Base(source), ".py")
-	_ = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() || !strings.HasSuffix(p, ".py") {
-			return nil
-		}
-		b := filepath.Base(p)
-		if !strings.HasPrefix(b, "test_") && !strings.HasSuffix(b, "_test.py") {
-			return nil
-		}
-		data, readErr := os.ReadFile(p)
-		if readErr != nil {
-			return nil
-		}
-		if pySourceImported(string(data), mod, leaf) {
-			r, _ := filepath.Rel(dir, p)
-			files = append(files, filepath.ToSlash(r))
-		}
-		return nil
-	})
-	return files
-}
-
-func pySourceImported(test, module, leaf string) bool {
-	parent := strings.TrimSuffix(module, "."+leaf)
-	return pythonImports(test, module) || pythonImports(test, leaf) || strings.Contains(test, "from "+parent+" import "+leaf)
-}
-
-func pythonImports(test, module string) bool {
-	return strings.Contains(test, "import "+module) || strings.Contains(test, "from "+module+" import")
-}
-
-func npmTargetGate(dir string, files []string) string {
-	if len(files) == 0 {
-		return npmScopeGate(nil)
-	}
-	targets, _ := splitDocs(files)
-	if len(targets) == 0 {
-		return ""
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, "package.json"))
-	manifest := string(data)
-	var direct, related []string
-	for _, f := range targets {
-		if strings.Contains(f, ".test.") || strings.Contains(f, ".spec.") || strings.Contains(f, "__tests__/") {
-			direct = append(direct, f)
-		} else {
-			related = append(related, f)
-		}
-	}
-	first, second := npmRunners(manifest)
-	if first == "" {
-		return npmScopeGate(targets)
-	}
-	var steps []string
-	if len(direct) > 0 {
-		steps = append(steps, first+shellQuoteAll(direct))
-	}
-	if len(related) > 0 {
-		steps = append(steps, npmRelatedStep(second, related))
-	}
-	return strings.Join(steps, " && ")
-}
-
-func npmRelatedStep(runner string, files []string) string {
-	step := runner + shellQuoteAll(files)
-	if strings.HasPrefix(runner, "vitest") {
-		step += " --run"
-	}
-	return step
-}
-
-func npmRunners(manifest string) (first, second string) {
-	switch {
-	case strings.Contains(manifest, "vitest"):
-		return "vitest run ", "vitest related "
-	case strings.Contains(manifest, "jest"):
-		return "jest --runInBand --runTestsByPath ", "jest --runInBand --findRelatedTests "
-	default:
-		return "", ""
-	}
-}
-
-// nearestManifest walks from a scoped file toward root, for nested crates and projects.
-func nearestManifest(dir, target, suffix string) string {
-	p := filepath.Join(dir, target)
-	if !paths.FileExists(p) || !strings.HasSuffix(p, suffix) {
-		p = filepath.Dir(p)
-	}
-	for {
-		if paths.FileExists(filepath.Join(p, suffix)) {
-			return filepath.Join(p, suffix)
-		}
-		if p == dir || p == filepath.Dir(p) {
-			break
-		}
-		p = filepath.Dir(p)
-	}
-	return filepath.Join(dir, suffix)
-}
-
-func cargoTargetGate(dir string, targets []string) string {
-	if len(targets) == 0 {
-		return "cargo build && cargo test"
-	}
-	var steps []string
-	for _, t := range targets {
-		manifest := nearestManifest(dir, t, "Cargo.toml")
-		data, err := os.ReadFile(manifest)
-		if err != nil {
-			continue
-		}
-		m := regexp.MustCompile(`(?m)^name\s*=\s*"([^"]+)"`).FindSubmatch(data)
-		if len(m) < 2 {
-			continue
-		}
-		step := "cargo test -p " + textutil.ShellQuote(string(m[1]))
-		if strings.HasSuffix(t, ".rs") {
-			b, _ := os.ReadFile(filepath.Join(dir, t))
-			if match := regexp.MustCompile(`(?s)#\s*\[\s*(?:\w+::)?test\s*\]\s*(?:pub\s+)?fn\s+(\w+)\s*\(`).FindSubmatch(b); len(match) > 1 {
-				step += " " + textutil.ShellQuote(string(match[1]))
-			}
-		}
-		if !slices.Contains(steps, step) {
-			steps = append(steps, step)
-		}
-	}
-	if len(steps) == 0 {
-		return "cargo build && cargo test"
-	}
-	return strings.Join(steps, " && ")
-}
-
-func dotnetTargetGate(dir string, targets []string) string {
-	if len(targets) == 0 {
-		return "dotnet test"
-	}
-	var steps []string
-	for _, t := range targets {
-		project := t
-		if !strings.HasSuffix(project, ".csproj") && !strings.HasSuffix(project, ".sln") {
-			project = nearestProject(dir, t, ".csproj")
-		}
-		step := "dotnet test " + textutil.ShellQuote(project)
-		if strings.HasSuffix(t, ".cs") {
-			step += " --filter " + textutil.ShellQuote("FullyQualifiedName~"+strings.TrimSuffix(filepath.Base(t), ".cs"))
-		}
-		if !slices.Contains(steps, step) {
-			steps = append(steps, step)
-		}
-	}
-	return strings.Join(steps, " && ")
-}
-
-func nearestProject(dir, t, suffix string) string {
-	p := filepath.Dir(filepath.Join(dir, t))
-	for {
-		ents, _ := os.ReadDir(p)
-		for _, e := range ents {
-			if strings.HasSuffix(e.Name(), suffix) {
-				r, _ := filepath.Rel(dir, filepath.Join(p, e.Name()))
-				return filepath.ToSlash(r)
-			}
-		}
-		if p == dir || p == filepath.Dir(p) {
-			break
-		}
-		p = filepath.Dir(p)
-	}
-	return "."
-}
-
-func javaTargetGate(_ string, targets []string) string {
-	if len(targets) == 0 {
-		return "mvn test"
-	}
-	var classes []string
-	for _, t := range targets {
-		if strings.HasSuffix(t, ".java") {
-			classes = append(classes, strings.TrimSuffix(filepath.Base(t), ".java"))
-		}
-	}
-	if len(classes) == 0 {
-		return "mvn test"
-	}
-	return "mvn test -Dtest=" + textutil.ShellQuote(strings.Join(classes, ","))
-}
-
-func gradleTargetGate(dir string, targets []string) string {
-	tool := "gradle"
-	if paths.FileExists(filepath.Join(dir, "gradlew")) {
-		tool = "./gradlew"
-	}
-	var gate strings.Builder
-	gate.WriteString(tool + " test")
-	for _, t := range targets {
-		if strings.HasSuffix(t, ".java") || strings.HasSuffix(t, ".kt") {
-			gate.WriteString(" --tests ")
-			gate.WriteString(textutil.ShellQuote(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(t), ".java"), ".kt")))
-		}
-	}
-	return gate.String()
-}
-
-func rspecTargetGate(_ string, targets []string) string {
-	if len(targets) == 0 {
-		return "rspec"
-	}
-	return "rspec " + shellQuoteAll(targets)
-}
-func phpunitTargetGate(_ string, targets []string) string {
-	if len(targets) == 0 {
-		return "phpunit"
-	}
-	return "phpunit " + shellQuoteAll(targets)
-}
-func ctestTargetGate(_ string, targets []string) string {
-	if len(targets) == 0 {
-		return "ctest"
-	}
-	var names []string
-	for _, t := range targets {
-		names = append(names, regexp.QuoteMeta(strings.TrimSuffix(filepath.Base(t), filepath.Ext(t))))
-	}
-	return "ctest -R " + textutil.ShellQuote(strings.Join(names, "|"))
 }

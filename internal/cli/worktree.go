@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
@@ -226,7 +227,6 @@ func runWorktreeGate(dir string, scope []string, lintCheck bool) int {
 	if err != nil {
 		return helptext.Fail("worktree gate: %v", err)
 	}
-	r.Gate = rtkwrap.ForModel(ctx, r.Gate, dir)
 	return helptext.WriteJSONOrFail("worktree gate", r)
 }
 
@@ -345,7 +345,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	}
 	name := rest[0]
 	if collector := worktree.CollectorForLane(repo, name); collector != "" && !*resume {
-		return landIntoCollector(ctx, repo, name, collector, *dryRun)
+		return landIntoCollector(ctx, repo, fs, name, collector, *dryRun)
 	}
 
 	req := worktree.LandRequest{
@@ -354,6 +354,17 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printLandPlan, ShowResolved: printResolved,
 	}
 	return landNamed(ctx, repo, req, *dryRun)
+}
+
+// landFlagsSet lists the named flags the caller set, as "--a --b"; "" when none.
+func landFlagsSet(fs *flag.FlagSet, names ...string) string {
+	var set []string
+	fs.Visit(func(f *flag.Flag) {
+		if slices.Contains(names, f.Name) {
+			set = append(set, "--"+f.Name)
+		}
+	})
+	return strings.Join(set, " ")
 }
 
 // landNamed reviews, gates and lands one independent lane, then records its terms.
@@ -371,7 +382,10 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 }
 
 // landIntoCollector picks a child without a review; landing the collector reviews their combined patch once.
-func landIntoCollector(ctx context.Context, repo *worktree.Repo, name, collector string, dryRun bool) int {
+func landIntoCollector(ctx context.Context, repo *worktree.Repo, fs *flag.FlagSet, name, collector string, dryRun bool) int {
+	if set := landFlagsSet(fs, "target", "verify", "no-verify", "full-verify", "no-clean", "resolve-agent"); set != "" {
+		fmt.Fprintf(os.Stderr, "worktree land: %s joins collector %s; %s apply when you land the collector\n", name, collector, set)
+	}
 	err := worktree.Collapse(ctx, repo, worktree.CollapseRequest{
 		Collector: collector, Lanes: []string{name}, DryRun: dryRun, Out: os.Stdout,
 	})

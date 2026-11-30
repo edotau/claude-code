@@ -65,10 +65,12 @@ func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 	fmt.Fprintf(req.Out, "collector %s: %d lanes picked (%s), %d dropped\n",
 		req.Collector, len(picked), strings.Join(picked, " "), len(dropped))
 	if len(picked) > 0 {
-		branch, branchErr := currentWorktreeBranch(repo.Main)
-		if branchErr == nil {
-			fmt.Fprintf(req.Out, "claude-code review loop --base %s\n", textutil.QuoteSH(branch))
+		base := ""
+		if branch, branchErr := currentWorktreeBranch(repo.Main); branchErr == nil {
+			base = " --base " + textutil.QuoteSH(branch)
 		}
+		fmt.Fprintf(req.Out, "next: cd %s && claude-code review loop%s, then claude-code worktree land %s\n",
+			textutil.QuoteSH(dir), base, req.Collector)
 	}
 	if len(dropped) > 0 {
 		return fmt.Errorf("%w: dropped %d of %d lanes: %s", ErrCollapseStopped, len(dropped), len(lanes), strings.Join(dropped, "; "))
