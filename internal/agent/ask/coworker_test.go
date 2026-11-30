@@ -201,7 +201,7 @@ func TestArmFlagRefusals(t *testing.T) {
 		{"databricks:dev", "cannot leave databricks·dev", []string{"--overlay", `{"provider":"openai","profile":"chatgpt"}`}},
 		{"openai:chatgpt", "cannot leave openai", []string{"--overlay", `{"provider":"databricks","profile":"dev"}`}},
 		{"openai:chatgpt", "--profile dev: outside overlay openai", []string{"--profile", "dev"}},
-		{"anthropic:ultra", "codex has no anthropic account", nil},
+		{"anthropic:ultra", "codex may not use the Anthropic account", nil},
 		{"", "overlay profile: not a profile of openai", []string{"--overlay", `{"provider":"openai","profile":"dev"}`}},
 		{"", "provider: unknown (anthropic|databricks|github|google|magnitude|openai)", []string{"--overlay", `{"provider":"first-party"}`}},
 		{"databricks:dev", "--profile chatgpt: outside", []string{"--profile", "chatgpt"}},

@@ -312,12 +312,12 @@ const testRouterBase = "http://127.0.0.1:9999"
 
 func TestRoutedStrips1MSuffix(t *testing.T) {
 	agenttest.StubProxy(t, testRouterBase, "rtr-secret-xyz")
-	env, _, err := agent.SchemaFor("copilot").Configure(context.Background(), agenttest.LoadTarget(t, "anthropic", "claude-opus-5[1m]"))
+	env, _, err := agent.SchemaFor("copilot").Configure(context.Background(), agenttest.LoadTarget(t, "openai", "gpt-5[1m]"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(env, "COPILOT_MODEL=claude-opus-5") {
-		t.Errorf("COPILOT_MODEL not claude-opus-5 in %d", len(env))
+	if !slices.Contains(env, "COPILOT_MODEL=gpt-5") {
+		t.Errorf("COPILOT_MODEL not gpt-5 in %d", len(env))
 	}
 }
 
@@ -614,7 +614,7 @@ func TestScratchConfigDirSkipsVendorWritesWithoutFlag(t *testing.T) {
 
 const parityRows = `{"providers":{"databricks":{"dev":{"preset":"databricks","host":"https://dev.cloud.databricks.com",` +
 	`"auth":{"type":"none"},"models":{"opus":"databricks-claude-opus-5-5"}}},` +
-	`"anthropic":{"alt":{"base_url":"https://alt.example.com","protocol":"anthropic","auth":{"type":"none"},"models":{"opus":"claude-opus-5-5"}}}}}`
+	`"openai":{"alt":{"base_url":"https://alt.example.com","protocol":"openai","auth":{"type":"none"},"models":{"opus":"claude-opus-5-5"}}}}}`
 
 var codexModelArg = regexp.MustCompile(`^model="(.*)"$`)
 
@@ -879,7 +879,7 @@ func TestRunStampsProxyBeforeSDK(t *testing.T) {
 			if tc.provider == "alt" || tc.provider == "dev" {
 				vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{"dev":{"preset":"databricks",`+
 					`"host":"https://dev.cloud.databricks.com","auth":{"type":"key","env":"COPILOT_TEST_KEY"},`+
-					`"models":{"opus":"databricks-claude-opus-5-5"}}},"anthropic":{"alt":{"protocol":"anthropic",`+
+					`"models":{"opus":"databricks-claude-opus-5-5"}}},"openai":{"alt":{"protocol":"openai",`+
 					`"base_url":"https://alt.example.com","auth":{"type":"key","env":"COPILOT_TEST_KEY"},`+
 					`"models":{"opus":"claude-opus-5-5"}}}}}`)
 				t.Setenv("COPILOT_TEST_KEY", "test-key")

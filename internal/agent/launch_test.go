@@ -177,8 +177,7 @@ func TestConfigureRouteUsesServesReason(t *testing.T) {
 	}{
 		{"gemini", ant},
 		{"codex", ant},
-		// the first-party anthropic key row, which pi and copilot's dialects would otherwise accept
-		{"pi", &providers.Provider{Name: "key", Provider: "anthropic", Protocol: providers.ProtocolAnthropic, BaseURL: "https://a", Auth: providers.Auth{Type: providers.AuthKey}}},
+		// the first-party anthropic key row, which copilot's dialects would otherwise accept (pi has no row here)
 		{"copilot", &providers.Provider{Name: "key", Provider: "anthropic", Protocol: providers.ProtocolAnthropic, BaseURL: "https://a", Auth: providers.Auth{Type: providers.AuthKey}}},
 		{"copilot", &providers.Provider{Name: "sub", Protocol: providers.ProtocolAnthropic, BaseURL: "https://s", Auth: providers.Auth{Type: providers.AuthCLI}}},
 	}

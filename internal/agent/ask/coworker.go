@@ -167,7 +167,7 @@ func autoProviderProfile(ctx context.Context, reg *providers.Registry, provider,
 // canUse refuses a table agent with no account on provider; another agent name (a batch's "") passes.
 func canUse(reg *providers.Registry, agentName, provider string) error {
 	if provider == "anthropic" && agentName != agentid.Claude {
-		return fmt.Errorf("overlay provider anthropic: %s may not use the Anthropic account; only Claude Code does (rules/harness/agent.md)", agentName)
+		return fmt.Errorf("%s may not use the Anthropic account (Claude Code only)", agentName)
 	}
 	if slices.Contains(router.TableAgents, agentName) && !router.CanUse(reg, agentName, provider) {
 		return fmt.Errorf("overlay provider %s: %s has no %s account", provider, agentName, provider)
