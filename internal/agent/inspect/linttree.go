@@ -100,17 +100,31 @@ func (g *checkGroup) loadState(ctx context.Context, pkgs []string, export bool) 
 		return ls, err
 	}
 	dirOf := recordDirs(graph)
+	prodFailed := failures(graph, dirOf, ls.failed)
 	for _, p := range graph.Packages {
-		if at := errorHolder(dirOf, p); at != "" && ls.failed[at] == nil {
-			ls.failed[at] = p.Error
-		}
-	}
-	for _, p := range graph.Packages {
-		if dir, dep := blocker(graph, dirOf, ls.failed, p); dep != "" && (ls.blockedBy[dir] == "" || dep < ls.blockedBy[dir]) {
+		if dir, dep := blocker(graph, dirOf, ls.failed, prodFailed, p); dep != "" && (ls.blockedBy[dir] == "" || dep < ls.blockedBy[dir]) {
 			ls.blockedBy[dir] = dep
 		}
 	}
 	return ls, nil
+}
+
+// failures fills failed by dir and returns the non-test subset; a test-only failure blocks no importer.
+func failures(graph diff.GoGraph, dirOf map[string]string, failed map[string]*diff.GoPackageError) map[string]*diff.GoPackageError {
+	prod := map[string]*diff.GoPackageError{}
+	for _, p := range graph.Packages {
+		at := errorHolder(dirOf, p)
+		if at == "" {
+			continue
+		}
+		if failed[at] == nil {
+			failed[at] = p.Error
+		}
+		if prod[at] == nil && !strings.Contains(p.ImportPath, " [") {
+			prod[at] = p.Error
+		}
+	}
+	return prod
 }
 
 // recordDirs maps each record id, and its bare path, to its in-module dir: "p [q.test]" is p's, an xtest its ForTest's.
@@ -130,14 +144,14 @@ func recordDirs(graph diff.GoGraph) map[string]string {
 }
 
 // blocker is p's dir and its first failed dependency dir, when p itself is fine and go list marked it incomplete.
-func blocker(graph diff.GoGraph, dirOf map[string]string, failed map[string]*diff.GoPackageError, p diff.GoPackage) (dir, dep string) {
+func blocker(graph diff.GoGraph, dirOf map[string]string, failed, prodFailed map[string]*diff.GoPackageError, p diff.GoPackage) (dir, dep string) {
 	dir = dirOf[p.ImportPath]
 	if dir == "" || failed[dir] != nil || len(p.DepsErrors) == 0 && !p.Incomplete ||
 		p.ForTest != "" && graph.Dirs[p.ForTest] != dir { // a dependency rebuilt for another package's test
 		return dir, ""
 	}
 	for _, d := range p.Deps { // sorted, so the first failed one is the smallest
-		if dd := dirOf[d]; dd != dir && failed[dd] != nil {
+		if dd := dirOf[d]; dd != dir && prodFailed[dd] != nil {
 			return dir, dd
 		}
 	}
