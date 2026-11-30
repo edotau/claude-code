@@ -321,7 +321,8 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --resume [flags] <name>",
 		About: "Pick a task lane into its collector without per-lane review.\n" +
 			"Otherwise rebase, gate and land the lane or collector as commits,\n" +
-			"then queue the head test. Review each collector's combined patch once.", Hint: worktreeVerifyNote})
+			"then queue the head test. Review each collector's combined patch once.\n" +
+			"A land that meets a held land lock is staged; the drainer lands it.\n", Hint: worktreeVerifyNote})
 	dryRun := fs.Bool("dry-run", false, "preview the plan and conflicts; do not land")
 	target := fs.String("target", "", "require this main branch (default: current branch)")
 	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful land")
@@ -356,7 +357,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 
 	req := worktree.LandRequest{
 		Name: name, Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
-		Resume: *resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify,
+		Resume: *resume, Stage: !*resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify,
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printLandPlan, ShowResolved: printResolved,
 	}
 	return landNamed(ctx, repo, req, *dryRun)
@@ -378,13 +379,31 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 	if dryRun {
 		return landDryRun(ctx, repo, req)
 	}
+	if q, ok := worktree.StagedFor(ctx, repo, req.Name); ok {
+		fmt.Printf("land %s: already staged (%s)\n", req.Name, q.Detail)
+		printDrainer(worktree.EnsureDrainer(repo))
+		return 0
+	}
 	var landed string
+	var staged bool
 	req.AfterLand = func(head string) { landed = head }
-	code := landUnderLease(ctx, repo, req)
+	code := landUnderLease(ctx, repo, req, &staged)
+	if staged { // the lane lease is released, so the drainer can take it
+		printDrainer(worktree.EnsureDrainer(repo))
+	}
 	if landed != "" { // landed even when the clean failed
 		recordCloseTerms(onLane(req.Name, plans.Home(repo.Main)), landed, os.Stderr)
 	}
 	return code
+}
+
+// printDrainer says whether this land started the drainer or one already runs.
+func printDrainer(started bool) {
+	if started {
+		fmt.Println("drain: started; the batch lands once the land lock is free")
+		return
+	}
+	fmt.Println("drain: already running; it takes the staged lane")
 }
 
 // landIntoCollector picks a child without a review; landing the collector reviews their combined patch once.
@@ -453,14 +472,14 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 }
 
 // landUnderLease runs mergeLocked holding the lane's lease, waiting for an active land; a lease failure is exit 1.
-func landUnderLease(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest) int {
+func landUnderLease(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest, staged *bool) int {
 	var code int
 	if err := worktree.WithLandLease(ctx, repo, req.Name, os.Stdout, func(waitedOn string) error {
 		if waitedOn != "" && worktree.LaneLanded(repo, req.Name) {
 			fmt.Printf("land %s: already landed by %s\n", req.Name, waitedOn)
 			return nil
 		}
-		code = landLocked(ctx, repo, req)
+		code = landLocked(ctx, repo, req, staged)
 		return nil
 	}); err != nil {
 		return helptext.Fail("worktree land: %v", err)
@@ -473,6 +492,11 @@ func landDryRun(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 	if req.Resume {
 		if err := worktree.CheckResumable(repo, req.Name); err != nil {
 			return helptext.Fail("worktree land: %v", err)
+		}
+	}
+	if !req.Resume {
+		if holder, busy := worktree.LandRunHolder(repo); busy {
+			fmt.Printf("would stage: the land lock is held (%s)\n", holder)
 		}
 	}
 	plan, err := worktree.PlanOrResolve(ctx, repo, req, true)
@@ -490,7 +514,7 @@ func landDryRun(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 }
 
 // landLocked runs worktree.Merge under the lease cmdWorktreeLand holds and prints the outcome.
-func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest) int {
+func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest, staged *bool) int {
 	out, err := worktree.Land(ctx, repo, req)
 	if err != nil {
 		helptext.Fail("worktree land: %v", err)
@@ -498,6 +522,11 @@ func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 			return 3 // rebase aborted, or the live tree left untouched; fix it and re-run
 		}
 		return 1
+	}
+	if out.Staged != "" {
+		fmt.Println(out.Staged)
+		*staged = true
+		return 0
 	}
 	switch {
 	case out.Blocked:
