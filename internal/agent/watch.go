@@ -243,14 +243,14 @@ func classifyJobs(recs []Record, now time.Time, lim WatchLimits, relays func([]R
 	return rep
 }
 
-// relayCandidates keeps running jobs and ended jobs not yet settled by age or collection.
+// relayCandidates keeps running jobs, lost jobs and ended jobs not yet settled by age or collection.
 func relayCandidates(recs []Record, now time.Time) []Record {
 	return slices.DeleteFunc(slices.Clone(recs), func(r Record) bool {
 		if r.Status == "running" {
 			return false
 		}
 		end := r.Time.Add(time.Duration(r.DurationMs) * time.Millisecond)
-		return !r.Background || r.Failed() && end.Sub(r.Time) < quickFailure || now.Sub(end) > collectHorizon || collected(r.ID)
+		return !r.Background || (r.Status != "lost" && r.Failed() && end.Sub(r.Time) < quickFailure) || now.Sub(end) > collectHorizon || collected(r.ID)
 	})
 }
 
@@ -262,10 +262,19 @@ func classifyJob(r Record, now time.Time, lim WatchLimits, rel relayState) (Stal
 	return classifyEnded(r, now, rel)
 }
 
-// classifyEnded checks a finished record: a background job whose result nobody collected.
+// classifyEnded checks a finished record: a reaped dead job, or a background job whose result nobody collected.
 func classifyEnded(r Record, now time.Time, rel relayState) (StaleJob, bool) {
 	end := r.Time.Add(time.Duration(r.DurationMs) * time.Millisecond)
-	if !r.Background || r.Failed() && end.Sub(r.Time) < quickFailure {
+	if !r.Background {
+		return StaleJob{}, false
+	}
+	if r.Status == "lost" {
+		if settled(r.ID, now, end, rel) {
+			return StaleJob{}, false
+		}
+		return deadStaleJob(r, now)
+	}
+	if r.Failed() && end.Sub(r.Time) < quickFailure {
 		return StaleJob{}, false
 	}
 	if settled(r.ID, now, end, rel) {
@@ -282,6 +291,23 @@ func classifyEnded(r Record, now time.Time, rel relayState) (StaleJob, bool) {
 	return s, false
 }
 
+// deadStaleJob builds a WatchDead alert for a dead or reaped-lost dispatch unless a resume already replaced it.
+func deadStaleJob(r Record, now time.Time) (StaleJob, bool) {
+	if _, done := ResumedAs(r.ID); done {
+		return StaleJob{}, false // the resumed job carries the work on
+	}
+	s := staleFrom(r, now, WatchDead)
+	s.SessionID = jobSession(r)
+	s.Next = []string{"claude-code", "agents", "result", r.ID}
+	switch {
+	case s.SessionID != "":
+		s.Next = ResumeArgs(r, s.SessionID)
+	case recoverable(r):
+		s.Next = recoverArgs(r)
+	}
+	return s, false
+}
+
 // settled reports whether an ended job is past the horizon, collected, or relayed after it ended.
 func settled(id string, now, end time.Time, rel relayState) bool {
 	return now.Sub(end) > collectHorizon || collected(id) || rel.finished && !rel.at.Before(end)
@@ -290,19 +316,7 @@ func settled(id string, now, end time.Time, rel relayState) bool {
 // classifyRunning checks a running record: a dead process at once, else a gone relay, else age and silence.
 func classifyRunning(r Record, now time.Time, lim WatchLimits, rel relayState) (StaleJob, bool) {
 	if !watchAlive(r) {
-		if _, done := ResumedAs(r.ID); done {
-			return StaleJob{}, false // the resumed job carries the work on
-		}
-		s := staleFrom(r, now, WatchDead)
-		s.SessionID = jobSession(r)
-		s.Next = []string{"claude-code", "agents", "result", r.ID}
-		switch {
-		case s.SessionID != "":
-			s.Next = ResumeArgs(r, s.SessionID)
-		case recoverable(r):
-			s.Next = recoverArgs(r)
-		}
-		return s, false
+		return deadStaleJob(r, now)
 	}
 	follow := []string{"claude-code", "agents", "result", "-f", r.ID}
 	if rel.finished {
@@ -425,18 +439,27 @@ const logTailBytes = 4096
 // holdsCredential is lastLogLine's shape check; a seam so tests never hold a credential-shaped value.
 var holdsCredential = func(s string) bool { return textutil.CredentialRE().MatchString(s) }
 
-// lastLogLine is the log's last non-empty line, dropped when it holds a credential shape.
+// lastLogLine is the log's last non-empty non-heartbeat line, dropped when it holds a credential shape.
 func lastLogLine(path string) string {
 	b, err := tailBytes(path)
 	if err != nil {
 		return ""
+	}
+	raw := ""
+	for _, l := range slices.Backward(strings.Split(strings.TrimRight(string(b), "\r\n"), "\n")) {
+		trimmed := strings.TrimSpace(l)
+		if trimmed == "" || strings.HasPrefix(trimmed, "▸ heartbeat:") {
+			continue
+		}
+		raw = trimmed
+		break
 	}
 	line := strings.Map(func(r rune) rune {
 		if r < ' ' && r != '\t' {
 			return -1
 		}
 		return r
-	}, textutil.LastLine(string(b)))
+	}, raw)
 	if holdsCredential(line) {
 		return ""
 	}

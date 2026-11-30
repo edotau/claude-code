@@ -89,6 +89,7 @@ func reviewLoop(args []string) int {
 	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review: 1-3 (default 3); bench: count (default 2)")
 	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
+	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
 	fs.StringVar(&o.Base, "base", "", "review: scope the branch since this ref")

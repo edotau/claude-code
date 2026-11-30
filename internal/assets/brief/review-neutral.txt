@@ -1,7 +1,6 @@
-Review the attached diff for correctness, regressions, missing tests, and scope creep.
+Review the attached diff for correctness, regressions, edge cases, and scope creep.
 Findings as one per line: [SEVERITY] file:line — issue — fix, ordered CRITICAL, HIGH, MEDIUM, LOW.
 Levels: CRITICAL data loss, security hole, crash or corruption on a normal path; HIGH wrong behaviour on a normal path,
-broken error handling, API misuse; MEDIUM wrong only on an edge case, a missing guard test for risky logic, a
-quality-cap breach; LOW style, naming, comments.
+broken error handling, API misuse; MEDIUM wrong only on an edge case or a quality-cap breach; LOW style, naming, comments.
 The first line of your answer is the verdict alone: SHIP, FIX REQUIRED or BLOCK.
 A "Settled, do not raise again:" list, when present, holds decided findings: do not report them again.

@@ -30,6 +30,7 @@ type Options struct {
 	From, To                    int
 	DryRun, Status, Fresh, JSON bool
 	Gate                        string
+	Collapse                    string // collector lane name: pick passing wave lanes into it instead of per-leaf tests
 	Route                       []string
 	Provider                    string
 	Profiles                    []string
@@ -157,18 +158,59 @@ func (r *runner) execute(ctx context.Context, p plans.WavePlan) (int, error) {
 	if len(p.Manual) > 0 && r.selected(0) {
 		fmt.Fprintln(r.o.Err, "wave 0: main-session steps only; skipped")
 	}
+	initWaveCollapse(r)
 	for _, w := range p.Waves {
 		if !r.selected(w.Number) {
 			continue
 		}
 		w.Tasks = append(append([]plans.WaveTask(nil), w.Tasks...), p.Manual...)
-		code, err := r.wave(ctx, w)
-		if code != 0 || err != nil {
+		if code, err := r.wave(ctx, w); code != 0 || err != nil {
 			return code, err
 		}
 	}
-	r.state.Next = ""
+	r.state.Next = nextAfterWaves(r.o)
 	return 0, r.state.Save(r.path)
+}
+
+func initWaveCollapse(r *runner) {
+	if r.o.Collapse == "" {
+		return
+	}
+	r.state.Collector = r.o.Collapse
+	if !r.o.Lanes {
+		fmt.Fprintln(r.o.Err, "waves: --collapse has no lanes to pick (lanes mode is off)")
+		return
+	}
+	seedCollapsedLanes(r)
+}
+
+func nextAfterWaves(o Options) string {
+	if o.Collapse != "" && o.Lanes {
+		return "claude-code worktree collapse --land " + o.Collapse
+	}
+	return ""
+}
+
+// seedCollapsedLanes maps leaves already collapsed in prior runs to the collector dir so resumed waves fork from it.
+func seedCollapsedLanes(r *runner) {
+	repo, err := worktree.ResolveRepo(r.o.Dir)
+	if err != nil {
+		return
+	}
+	colDir := filepath.Join(repo.Root, r.o.Collapse)
+	if !paths.IsDir(colDir) {
+		return
+	}
+	if r.lanes.byID == nil {
+		r.lanes.byID = map[string]lane{}
+	}
+	for _, w := range r.state.Waves {
+		for _, l := range w.Leaves {
+			if l.Collapsed != "" {
+				r.lanes.byID[l.ID] = lane{dir: colDir, base: r.state.Base}
+			}
+		}
+	}
 }
 
 func (r *runner) prepare() error {

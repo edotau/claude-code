@@ -26,7 +26,6 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
-	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // DefaultReviewLoopRounds is `review loop --rounds` unset and its cap; the loop stops at the first clean round.
@@ -49,7 +48,7 @@ const (
 type ReviewLoopOptions struct {
 	Mode, Agent, Fixer        string
 	Phase                     string // other (default), self (fixer's family, capped like the rest) or final (one other-family round)
-	Rounds                    int
+	Rounds, Reviewers         int    // Reviewers: 1-5 override (0 = auto 2-3 by diff; >=4 shards large diffs)
 	Uncommitted               bool
 	Base, Commit, Format, Pkg string
 	Concept, Lens             string // --concept file reviewed through --lens ids|all
@@ -318,16 +317,7 @@ func conceptPlace(root, concept string) (dir, rel string) {
 // pickReviewers is --agent's comma list, else the pi runner for a concept loop, else other families than the fixer's.
 func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	if d.o.Agent != "" || d.o.Concept != "" {
-		for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Pi), ",") {
-			if name = strings.TrimSpace(name); name != "" {
-				d.reviewers = append(d.reviewers, Reviewer{Agent: name})
-			}
-		}
-		if len(d.reviewers) == 0 {
-			return errors.New("--agent names no reviewer")
-		}
-		d.reviewer = d.reviewers[0]
-		return nil
+		return pickExplicitReviewers(d)
 	}
 	author := fixerModel(ctx, d.fixer)
 	if d.o.Phase == phaseSelf { // the fixer's own family reviews: one reviewer, flagged as lower trust
@@ -342,6 +332,9 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	hops = append(hops, rosterHops(d.fixer, rosterCands(ctx))...) // other families after the author's own ladder
 	want := reviewerCount(ctx, d)
 	d.reviewers = pickReviewers(author, hops, want)
+	if d.o.Reviewers > 0 {
+		d.reviewers = fillReviewerTiers(d.reviewers, want)
+	}
 	if n := len(d.reviewers); n < want && !d.reviewers[0].SameFamily {
 		fmt.Fprintf(os.Stderr, "review loop: %d other-family reviewer ready (wanted %d)\n", n, want)
 	}
@@ -349,54 +342,17 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	return nil
 }
 
-// pickReviewers is up to n reviewers of different families; after an other-family pick no same-family one fills a slot.
-func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
-	var out []Reviewer
-	authorAlias := modelAlias(authorModel)
-	for len(out) < n {
-		r := pickReviewer(authorModel, hops)
-		if len(out) > 0 && r.SameFamily != out[0].SameFamily { // other families ran out: never top up with the author's own
-			break
-		}
-		if slices.Contains(out, r) { // only the same-family fallback repeats: take another tier of it for a second sample
-			i := slices.IndexFunc(router.Aliases, func(m string) bool {
-				return m != authorAlias && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
-			})
-			if i < 0 {
-				break
-			}
-			r.Model = router.Aliases[i]
-		}
-		out = append(out, r)
-		fam := router.ReviewFamily(r.Agent, r.Model)
-		hops = slices.DeleteFunc(slices.Clone(hops), func(h Reviewer) bool { return router.ReviewFamily(h.Agent, h.Model) == fam })
-	}
-	return out
-}
-
-// reviewerCount is 2 reviewers, 3 when the diff spans 4+ Go packages or touches the safety hooks or settings.
-func reviewerCount(ctx context.Context, d *reviewLoop) int {
-	base, err := d.baseRef(ctx)
-	if err != nil {
-		return 2
-	}
-	files, err := diffFiles(ctx, d.cwd, base)
-	if err != nil {
-		return 2
-	}
-	pkgs := map[string]bool{}
-	for _, f := range files {
-		if strings.HasSuffix(f, ".go") {
-			pkgs[filepath.Dir(f)] = true
-		}
-		if strings.HasPrefix(f, "internal/hooks/safety") || strings.HasPrefix(f, "internal/platform/settings") {
-			return 3
+func pickExplicitReviewers(d *reviewLoop) error {
+	for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Pi), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			d.reviewers = append(d.reviewers, Reviewer{Agent: name})
 		}
 	}
-	if len(pkgs) >= 4 {
-		return 3
+	if len(d.reviewers) == 0 {
+		return errors.New("--agent names no reviewer")
 	}
-	return 2
+	d.reviewer = d.reviewers[0]
+	return nil
 }
 
 // baseRef is the commit the loop's diff scope starts from (the ledger's base before it exists); errors when unreadable.
@@ -419,39 +375,6 @@ func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 		return "", errors.New("the diff base is empty")
 	}
 	return d.base, nil
-}
-
-// reviewerList is every reviewer of a round; a loop built with only reviewer set has that one.
-func reviewerList(d *reviewLoop) []Reviewer {
-	if len(d.reviewers) == 0 {
-		return []Reviewer{d.reviewer}
-	}
-	return d.reviewers
-}
-
-// fixerModel is the model the fixer's first hop runs, the author of every later change; else this run's author.
-func fixerModel(ctx context.Context, fixer string) string {
-	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: fixer, Preview: true})
-	if err == nil && len(ch.Dispatches) > 0 && ch.Dispatches[0].Model != "" {
-		return ch.Dispatches[0].Model
-	}
-	return reviewAuthorModel()
-}
-
-func reviewerLabels(rs []Reviewer) string {
-	labels := make([]string, len(rs))
-	for i, r := range rs {
-		labels[i] = reviewerLabel(r)
-	}
-	return strings.Join(labels, "; ")
-}
-
-func reviewerLabel(r Reviewer) string {
-	s := r.Agent + " (" + cmp.Or(r.Model, "its default model") + ")"
-	if r.SameFamily {
-		s += ", same family as the author: lower trust"
-	}
-	return s
 }
 
 func (d *reviewLoop) dryRun() int {
@@ -632,7 +555,7 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 // reviewDiff runs one diff round: a new ledger from the scope flags first, then resumed by id.
 func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error {
 	o := ReviewOptions{Uncommitted: d.o.Uncommitted, Base: d.o.Base, Commit: d.o.Commit, Round: cmp.Or(d.st.ID, "new"),
-		Format: helptext.JSON}
+		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal}
 	rs := slices.Clone(reviewerList(d))
 	for i, r := range rs {
 		ro, err := reviewModelOptions(r.Agent, ReviewOptions{Model: r.Model})

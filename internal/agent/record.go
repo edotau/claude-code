@@ -127,8 +127,13 @@ type Record struct {
 	Changed    []string        `json:"changed,omitempty"`     // a budget end: files changed in the lane at settle
 }
 
-// Alive reports whether this dispatch is still running, by the shared inflight.DispatchAlive rule.
-func (r Record) Alive() bool { return inflight.DispatchAlive(r.Status, r.PID, r.Time) }
+// Alive reports whether this dispatch is still running, checking PID start time when recorded to detect PID reuse.
+func (r Record) Alive() bool {
+	if !inflight.DispatchAlive(r.Status, r.PID, r.Time) {
+		return false
+	}
+	return r.PID <= 0 || identityLive(r.PID, r.PIDStart)
+}
 
 // Failed reports a finished dispatch that did not succeed: error, or a cut-off partial, stalled or quota run.
 func (r Record) Failed() bool {

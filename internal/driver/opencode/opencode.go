@@ -110,8 +110,12 @@ func opencodeHarnessWith(h *agent.Headless, url string) func(map[string]any) {
 			cfg["small_model"] = m
 		}
 		opencodeRulesOn(cfg)
-		opencodeSkillsOn(cfg, h)
-		opencodeCommandsOn(cfg)
+		if h == nil || h.Tools {
+			opencodeSkillsOn(cfg, h)
+		}
+		if h == nil { // headless runs never invoke interactive slash commands
+			opencodeCommandsOn(cfg)
+		}
 		if h != nil && !h.Tools {
 			opencodeToolsOff(cfg)
 		}
@@ -179,8 +183,9 @@ func opencodeMCPOff() map[string]any {
 // opencodeRun is `opencode run --format json` for h; a non-empty model adds -m (opencode's provider/model form).
 func opencodeRun(model string, h agent.Headless) (env, argv []string) {
 	env, _ = mutateOpencodeConfigEnv(nil, true, func(cfg map[string]any) {
-		opencodeSkillsOn(cfg, &h)
-		if !h.Tools {
+		if h.Tools {
+			opencodeSkillsOn(cfg, &h)
+		} else {
 			opencodeToolsOff(cfg)
 		}
 	})

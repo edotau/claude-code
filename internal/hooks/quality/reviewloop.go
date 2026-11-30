@@ -29,7 +29,7 @@ var (
 		return regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SHIP|FIX REQUIRED|BLOCK)[*_.]*[ \t]*$`)
 	})
 	findingLine = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?im)^[\s*_-]*(?:\d+[.)][ \t]*)?[*_]*\[?(` + strings.Join(severity.Names(), "|") + `)\]?[*_]*[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
+		return regexp.MustCompile(`(?im)^[\s*_#•-]*(?:\d+[.)][ \t]*)?[*_]*\[?(` + strings.Join(severity.Names(), "|") + `)\]?[*_]*:?[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
 	})
 	quotedBlock = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|(?m:^[ \\t]*>[^\\n]*$)")
@@ -47,7 +47,8 @@ func ParseFindings(report string) []Finding {
 	var out []Finding
 	for _, m := range findingLine().FindAllStringSubmatch(unquoted(report), -1) {
 		n, _ := strconv.Atoi(m[3])
-		out = append(out, Finding{strings.ToUpper(m[1]), m[2], strings.TrimSpace(m[4]), n})
+		file := strings.Trim(m[2], "`\"'()*_")
+		out = append(out, Finding{strings.ToUpper(m[1]), file, strings.TrimSpace(m[4]), n})
 	}
 	return out
 }

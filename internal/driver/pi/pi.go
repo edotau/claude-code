@@ -508,6 +508,10 @@ func (t *toolIdle) beat(ev piEvent) {
 		t.hold("retry", min(time.Duration(ev.DelayMs)*time.Millisecond, t.maxHold))
 	case "auto_retry_end", "summarization_retry_attempt_start", "summarization_retry_finished":
 		t.release("retry", ev.Type)
+	case "agent_settled":
+		if !ev.Aborted {
+			t.idle.Delivered()
+		}
 	}
 }
 

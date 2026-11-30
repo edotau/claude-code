@@ -375,8 +375,10 @@ func Run(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, notify f
 		CacheReadTokens:     res.Usage.CacheReadTokens + again.Usage.CacheReadTokens, CostUSD: res.Usage.CostUSD + again.Usage.CostUSD,
 	}
 	if err2 == nil {
-		again.Usage = total
-		return again, nil
+		res.Status, res.Usage, res.Turns = again.Status, total, res.Turns+again.Turns
+		res.Structured, res.Handback, res.SchemaUnchecked = again.Structured, again.Handback, again.SchemaUnchecked
+		res.Answer = again.Answer
+		return res, nil
 	}
 	res.Usage, res.Status, res.Handback = total, wire.StatusPartial, nil // the answer is kept; the handback is reported missing
 	return res, err
@@ -549,14 +551,22 @@ func (s *runState) attempt(ctx, actx context.Context, r Engine, sink wire.Sink, 
 	s.started = s.started || !out.NotStarted
 	e := retry.Classify(r.Name(), err, cw.Progressed)
 	markProxyRefusal(ctx, e, err)
-	if e != nil && e.Progressed && errors.Is(e, context.DeadlineExceeded) && strings.TrimSpace(s.res.Answer) == "" {
-		s.res.Answer = cw.Streamed() // a deadline cut keeps the text streamed so far
-	}
+	salvageStreamed(e, cw, &s.res)
 	fallToNextAlias(r, &s.req, e, notify)
 	if e != nil {
 		_ = s.note(e)
 	}
 	return e
+}
+
+// salvageStreamed preserves text already streamed when a deadline, idle or cancel cut clears Answer.
+func salvageStreamed(e *retry.Error, cw *wire.RunSink, res *wire.Result) {
+	if e == nil || !e.Progressed || strings.TrimSpace(res.Answer) != "" {
+		return
+	}
+	if errors.Is(e, context.DeadlineExceeded) || errors.Is(e, ErrStalled) || errors.Is(e, ErrSilent) || errors.Is(e, context.Canceled) {
+		res.Answer = cw.Streamed()
+	}
 }
 
 func (s *runState) finish(name string, start time.Time, e *retry.Error, recoverErr error) (wire.Result, error) {
@@ -746,8 +756,12 @@ func StatusOf(e *retry.Error) string {
 
 // checkStructured fills res's structured answer; a schema failure also sets res.Status.
 func checkStructured(res *wire.Result, schema, agentName string) *retry.Error {
+	raw := cmp.Or(string(res.Structured), res.Answer)
+	if wire.IsHandbackSchema(schema) {
+		raw, _ = wire.RepairHandbackFor(raw, schema)
+	}
 	var verr error
-	if res.Structured, res.SchemaUnchecked, verr = wire.Structured(cmp.Or(string(res.Structured), res.Answer), schema); verr != nil {
+	if res.Structured, res.SchemaUnchecked, verr = wire.Structured(raw, schema); verr != nil {
 		e := &retry.Error{Kind: retry.KindFatal, Agent: agentName, Err: verr}
 		res.Status = StatusOf(e)
 		return e

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -97,5 +98,27 @@ func TestWaitLineClipsLiveToRowWidth(t *testing.T) {
 	w := WaitResult{ID: "20261120T010203.000-codex", State: WaitTimeout, Elapsed: "5m0s", Live: strings.Repeat("l", 80)}
 	if got := textutil.DisplayWidth(w.Line()); got > waitRowWidth {
 		t.Fatalf("row is %d columns, want <= %d", got, waitRowWidth)
+	}
+}
+
+func TestWaitSurfacesCutoffLostAndTimeoutClassification(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	stalled := waitRecord(t, "w-stall", "stalled")
+	stalled.BudgetKind = "idle"
+	_ = stalled.Save()
+	waitRecord(t, "w-lost", "lost")
+	got, err := Wait(context.Background(), []string{"w-stall", "w-lost"}, time.Second, 10*time.Millisecond)
+	if err != nil || got[0].Status != "stalled" || got[0].Cutoff != "idle" || !strings.Contains(got[0].Line(), "stalled/idle") || got[1].State != WaitLost {
+		t.Fatalf("Wait = %+v err=%v", got, err)
+	}
+	if failKind(ErrStalled) != FailAvailability || failKind(ErrSilent) != FailAvailability {
+		t.Fatalf("idle errors misclassified: stalled=%q silent=%q", failKind(ErrStalled), failKind(ErrSilent))
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	var tail retry.TailBuffer
+	_, _ = tail.Write([]byte("429 rate limited"))
+	if cerr := ChildErr(ctx, "gemini", context.DeadlineExceeded, &tail); !strings.Contains(cerr.Error(), "429 rate limited") {
+		t.Fatalf("ChildErr dropped stderr on deadline: %v", cerr)
 	}
 }

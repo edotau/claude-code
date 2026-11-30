@@ -81,7 +81,7 @@ func buildSessionConfig(o Options) *copilot.SessionConfig {
 	}
 	cfg.SystemMessage = systemMessage(o)
 	cfg.HookDirectories = hookDirectories(o)
-	cfg.Hooks = &copilot.SessionHooks{OnPreToolUse: rtkPreToolUse}
+	cfg.Hooks = &copilot.SessionHooks{OnPreToolUse: rtkPreToolUseFor(slices.Concat(o.Env, o.ChildEnv))}
 	cfg.InstructionDirectories, cfg.SkillDirectories, cfg.AgentDirectories = o.InstructionDirs, o.SkillDirs, o.AgentDirs
 	// sent once through the system prompt instead of being discovered twice
 	if o.InlineInstructions != "" {
@@ -162,7 +162,7 @@ func buildResumeSessionConfig(o Options) *copilot.ResumeSessionConfig {
 		SessionLimits: c.SessionLimits, Memory: c.Memory, SystemMessage: c.SystemMessage, InstructionDirectories: c.InstructionDirectories,
 		SkillDirectories: c.SkillDirectories, AgentDirectories: c.AgentDirectories, Providers: c.Providers, Models: c.Models,
 		AvailableTools: c.AvailableTools, ExcludedTools: c.ExcludedTools, SkipCustomInstructions: c.SkipCustomInstructions,
-		OrganizationCustomInstructions: c.OrganizationCustomInstructions, Hooks: c.Hooks, MCPServers: c.MCPServers,
+		OrganizationCustomInstructions: c.OrganizationCustomInstructions, HookDirectories: c.HookDirectories, Hooks: c.Hooks, MCPServers: c.MCPServers,
 	}
 }
 
@@ -420,7 +420,7 @@ func Ask(ctx context.Context, o Options, prompt string, images []string) (result
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	idle := agent.NewIdleTimeout("copilot", agent.IdleLimitFor("copilot"), stop)
+	idle := agent.NewIdleTimeout("copilot", agent.IdleLimitFor("copilot"), func() { stop(); client.ForceStop() })
 	idle.Follow(ctx)
 	defer idle.Stop()
 	col := assistantCollector{onUsage: o.OnUsage, transport: wire.TransportTracker{Start: started}, idle: idle, log: wire.EventLogFor(ctx), onLimit: func(id string) { // cancel, or the headless turn waits on a user who is not there
@@ -549,7 +549,9 @@ func (c *assistantCollector) addUsage(d *copilot.AssistantUsageData, root bool) 
 	if d.FinishReason != nil && root { // a sub-agent's cut-off call does not cut off the root's answer
 		c.finishR = *d.FinishReason
 	}
-	c.filter = c.filter || (d.ContentFilterTriggered != nil && *d.ContentFilterTriggered)
+	if root && d.ContentFilterTriggered != nil && *d.ContentFilterTriggered {
+		c.filter = true
+	}
 	if c.onUsage != nil {
 		c.onUsage(c.usage)
 	}

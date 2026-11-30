@@ -158,7 +158,7 @@ func reviewNoteLine(answer string) string {
 func envJudged(env reviewEnvelope) judged {
 	if len(env.Findings) == 0 {
 		j := judgeReport(env.Answer)
-		if env.Computed == "unjudged" { // set when the findings failed their schema
+		if env.Computed == "unjudged" && len(j.Findings) == 0 { // keep prose findings when structured JSON degraded
 			j.Unjudged = true
 			j.reviewVerdict = reduceFindings(j.Findings, true)
 		}

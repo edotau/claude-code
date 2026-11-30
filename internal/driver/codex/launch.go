@@ -213,8 +213,13 @@ func codexCacheArgv(argv, env []string) []string {
 		at = i
 	}
 	values := proc.ValuesFromEnv(env)
+	seen := map[string]bool{}
 	var add []string
 	for _, c := range slices.Concat(codexCaches, codexReadOnlyCaches) {
+		if seen[c[0]] {
+			continue
+		}
+		seen[c[0]] = true
 		if v := values[c[0]]; v != "" {
 			add = append(add, "-c", "shell_environment_policy.set."+c[0]+"="+agentconfig.TOMLQuote(v))
 		}

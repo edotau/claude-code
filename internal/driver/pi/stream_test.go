@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/contract"
@@ -553,5 +555,30 @@ func TestParseEventsLengthStopIsOutputBudget(t *testing.T) {
 	}
 	if _, _, _, err = parseFixture(t, text+msgEnd("stop", "")); retry.IsBudget(err) {
 		t.Fatalf("a stream cut without a cutoff stays an error: %v", err)
+	}
+}
+
+func TestParseEventsTextEndMessageEndAndParallelHandback(t *testing.T) {
+	textEnd := `{"type":"message_update","assistantMessageEvent":{"type":"text_end","content":"[HIGH] a.go:9 — bug"}}` + "\n"
+	if res, _, _, err := parseFixture(t, textEnd+msgEnd("stop", "")+settled); err != nil || res.Answer != "[HIGH] a.go:9 — bug" {
+		t.Fatalf("text_end fallback: answer=%q err=%v", res.Answer, err)
+	}
+	msgContent := `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"from message_end"}]}}` + "\n"
+	if res, _, _, err := parseFixture(t, msgContent+settled); err != nil || res.Answer != "from message_end" {
+		t.Fatalf("message_end fallback: answer=%q err=%v", res.Answer, err)
+	}
+	parallel := `{"type":"tool_execution_start","toolCallId":"h1","toolName":"handback","args":{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}}` + "\n" +
+		`{"type":"tool_execution_start","toolCallId":"r1","toolName":"read","args":{"path":"a.go"}}` + "\n" +
+		`{"type":"tool_execution_end","toolCallId":"r1","toolName":"read","result":"ok","isError":false}` + "\n" +
+		`{"type":"tool_execution_end","toolCallId":"h1","toolName":"handback","result":"ok","isError":false}` + "\n"
+	if res, _, _, err := parseFixture(t, parallel+msgEnd("stop", "")+settled); err != nil || res.Handback == nil {
+		t.Fatalf("parallel tool dropped in-flight handback: hb=%+v err=%v", res.Handback, err)
+	}
+	idle := agent.NewIdleTimeout("pi", time.Minute, nil)
+	defer idle.Stop()
+	ti := newToolIdle(idle)
+	ti.beat(piEvent{Type: "agent_settled"})
+	if !idle.HasDelivered() {
+		t.Fatal("agent_settled did not mark IdleTimeout delivered")
 	}
 }

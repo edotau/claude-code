@@ -179,3 +179,11 @@ func TestHandbackItemsReadsTheTypedReturnFirst(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFindingsMarkdownAndBackticks(t *testing.T) {
+	report := "### [HIGH]: `internal/a.go`:42 — lost error\n• [MEDIUM] (b.go):7 — edge\n"
+	fs := ParseFindings(report)
+	if len(fs) != 2 || fs[0].File != "internal/a.go" || fs[0].Line != 42 || fs[1].File != "b.go" || fs[1].Line != 7 {
+		t.Fatalf("ParseFindings = %+v", fs)
+	}
+}

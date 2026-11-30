@@ -126,3 +126,22 @@ func TestMergeReportsPartialAnswersNumberAgainstFullPartCount(t *testing.T) {
 		t.Errorf("partial report numbers against answer count:\n%s", got)
 	}
 }
+
+func TestShardDiffAndFillReviewerTiers(t *testing.T) {
+	var diff strings.Builder
+	for i := range 6 {
+		p := fmt.Sprintf("pkg%d/a.go", i)
+		fmt.Fprintf(&diff, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n", p, p, p, p)
+	}
+	if s := shardDiff([]byte(diff.String()), 3); len(s) != 0 {
+		t.Fatalf("readers=3 should not shard, got %d", len(s))
+	}
+	shards := shardDiff([]byte(diff.String()), 4)
+	if len(shards) != 2 || len(shards[0].Files)+len(shards[1].Files) != 6 {
+		t.Fatalf("readers=4 on 6 pkgs: got %d shards (%+v)", len(shards), shards)
+	}
+	filled := fillReviewerTiers([]Reviewer{{Agent: "codex", Model: "codex-a"}, {Agent: "gemini", Model: "gemini-a"}}, 4)
+	if len(filled) != 4 {
+		t.Fatalf("fillReviewerTiers = %d, want 4: %+v", len(filled), filled)
+	}
+}

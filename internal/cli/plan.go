@@ -329,23 +329,67 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 	return code
 }
 
-// partitionWaves launches specs size at a time, each wave after the last finishes; a failed wave never stops the rest.
+// partitionWaves launches specs bottom-up (deepest first) size at a time, propagating merged SubtreeIndex upward.
 func partitionWaves(ctx context.Context, specs []waves.Spec, lOpts waves.LaunchOptions, size int) ([]waves.Envelope, error) {
 	var envs []waves.Envelope
 	var runErr error
-	n := (len(specs) + size - 1) / size
-	for i := 0; i < len(specs); i += size {
-		batch := specs[i:min(i+size, len(specs))]
-		if err := ctx.Err(); err != nil { // an interrupt leaves the later waves unrun
-			return envs, errors.Join(runErr, err)
+	tiers := waves.PostOrderSpecs(specs)
+	idx := lOpts.SubtreeIndex
+	waveNum := 0
+	for _, tier := range tiers {
+		for i := 0; i < len(tier); i += size {
+			batch := tier[i:min(i+size, len(tier))]
+			if err := ctx.Err(); err != nil { // an interrupt leaves the later waves unrun
+				return envs, errors.Join(runErr, err)
+			}
+			waveNum++
+			fmt.Fprintf(os.Stderr, "wave %d: %d chunks\n", waveNum, len(batch))
+			o := lOpts
+			o.Wave, o.SubtreeIndex = batch, idx
+			out, err := partitionLaunch(ctx, "", batch, o)
+			envs, runErr = append(envs, out...), errors.Join(runErr, err)
+			idx = idx.Merge(waveSubtreeIndex(batch, lOpts.Slug, out))
 		}
-		fmt.Fprintf(os.Stderr, "wave %d/%d: %d chunks\n", i/size+1, n, len(batch))
-		o := lOpts
-		o.Wave = batch
-		out, err := partitionLaunch(ctx, "", batch, o)
-		envs, runErr = append(envs, out...), errors.Join(runErr, err)
 	}
 	return envs, runErr
+}
+
+func waveSubtreeIndex(batch []waves.Spec, slug string, envs []waves.Envelope) wire.SubtreeIndex {
+	byID := make(map[string]waves.Envelope, len(envs))
+	for _, e := range envs {
+		byID[e.TaskID] = e
+	}
+	var out wire.SubtreeIndex
+	for _, sp := range batch {
+		root := "."
+		if len(sp.Owns) > 0 {
+			root = sp.Owns[0]
+		}
+		e, ok := byID[waves.LeafID(slug, sp.ID)]
+		if !ok {
+			e = waves.Envelope{Status: "not run"}
+		}
+		cs := decodeLeafContracts(root, e, sp.Mode == "read-only review")
+		out = out.Merge(wire.SubtreeIndex{SubtreeIndex: cs})
+	}
+	return out
+}
+
+func decodeLeafContracts(root string, e waves.Envelope, scout bool) []wire.SubtreeContract {
+	if e.Handback != nil && len(e.Handback.SubtreeIndex.SubtreeIndex) > 0 {
+		return e.Handback.SubtreeIndex.SubtreeIndex
+	}
+	if e.Result != "" {
+		if raw, err := os.ReadFile(e.Result); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			if cs, _, decErr := wire.DecodeSubtreeIndex(string(raw)); decErr == nil && len(cs) > 0 {
+				return cs
+			}
+		}
+	}
+	if e.Status != "ok" {
+		return []wire.SubtreeContract{wire.PlaceholderContract(root, scout)}
+	}
+	return nil
 }
 
 // printLeafLines prints one line per leaf, with the reason when it is not ok; an empty dispatch id leaves no gap.
@@ -405,12 +449,10 @@ func collectPartitionLeaves(res plans.PartitionResult, specs []waves.Spec, slug 
 		}
 		leaf := partitionLeaf{ID: sp.ID, Root: res.Partitions[i].Root, Owns: sp.Owns,
 			Status: e.Status, Dispatch: e.DispatchID, Report: e.Report, Result: e.Result, Blocked: e.Blocked}
-		if readOnly && e.Result != "" {
-			if raw, err := os.ReadFile(e.Result); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-				if contracts, _, decErr := wire.DecodeSubtreeIndex(string(raw)); decErr == nil {
-					leaf.Contracts = contracts
-				}
-			}
+		if readOnly {
+			leaf.Contracts = decodeLeafContracts(res.Partitions[i].Root, e, true)
+		} else if e.Status != "ok" {
+			leaf.Contracts = []wire.SubtreeContract{wire.PlaceholderContract(res.Partitions[i].Root, false)}
 		}
 		leaves = append(leaves, leaf)
 		if e.Status != "ok" {

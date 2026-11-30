@@ -585,8 +585,14 @@ func IdleLimitFor(name string) time.Duration {
 	return IdleLimit
 }
 
+// timeoutError marks sentinel idle/stall errors so wire.ErrorKind classifies them as "timeout" (availability).
+type timeoutError string
+
+func (e timeoutError) Error() string { return string(e) }
+func (timeoutError) Timeout() bool   { return true }
+
 // ErrStalled is a dispatch silent past its stall deadline: fatal, so Do never retries but the chain falls through.
-var ErrStalled = errors.New("dispatch stalled: no output within the stall deadline")
+var ErrStalled error = timeoutError("dispatch stalled: no output within the stall deadline")
 
 // watchFreeDispatch sets the idle timeout on r when billing is free; any other agent (or billing) passes through.
 func watchFreeDispatch(r Engine, billing string) Engine {

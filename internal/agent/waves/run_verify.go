@@ -1,6 +1,7 @@
 package waves
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,12 +14,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/wire"
-
 	"github.com/edotau/claude-code/internal/agent/inspect"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 type stepResult struct {
@@ -84,8 +85,12 @@ func (r *runner) record(w WaveState, envelopes []Envelope) (WaveState, error) {
 		l := w.Leaves[i]
 		l.Status, l.DispatchID, l.Saved, l.Verdict, l.Scoped = e.Status, e.DispatchID, e.Report, "pending", e.Scoped
 		l.Wrote, l.Blocked, l.SubtreeIndex = relFiles(r.lanes.leafDir(id, r.o.Dir), e.Foreign), e.Blocked, wire.SubtreeIndex{}
-		if e.Handback != nil {
+		if e.Handback != nil && len(e.Handback.SubtreeIndex.SubtreeIndex) > 0 {
 			l.SubtreeIndex = e.Handback.SubtreeIndex
+		} else if e.Status != LeafStateOK && len(l.Owns) > 0 {
+			l.SubtreeIndex = wire.SubtreeIndex{SubtreeIndex: []wire.SubtreeContract{
+				wire.PlaceholderContract(leafPlaceholderRoot(l.Owns[0], r.o.Dir), false),
+			}}
 		}
 		fingerprints, err := FingerprintAll(r.fingerprint, l.Owns)
 		if err != nil {
@@ -98,6 +103,14 @@ func (r *runner) record(w WaveState, envelopes []Envelope) (WaveState, error) {
 		}
 	}
 	return w, nil
+}
+
+func leafPlaceholderRoot(own, dir string) string {
+	rel, err := filepath.Rel(dir, own)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(own)
+	}
+	return filepath.ToSlash(rel)
 }
 
 // relFiles is vs with each absolute file made relative to dir.
@@ -146,21 +159,90 @@ func (r *runner) verify(ctx context.Context, wave plans.Wave, w WaveState, specs
 }
 
 func (r *runner) complete(ctx context.Context, wave plans.Wave, w WaveState, code int) (int, error) {
+	w, gateDir, colCode := collapseWave(ctx, r, w)
+	if colCode != 0 && code == 0 {
+		code = colCode
+	}
 	if cmd := r.gate(wave); cmd != "" {
-		result, err := r.step(ctx, r.o.Dir, cmd, fmt.Sprintf("wave-%d", w.N), nil)
+		result, err := r.step(ctx, gateDir, cmd, fmt.Sprintf("wave-%d", w.N), nil)
 		w.Verifier = &result
 		if err != nil || result.Exit != 0 {
 			code, w.Reason = 1, "wave gate failed"
 		}
 	}
-	if ctx.Err() != nil {
-		code, w.Status, w.Reason = 4, "stopped", "stopped, same command resumes"
-	} else if code == 0 {
-		w.Status = WaveStatePassed
-	} else {
-		w.Status = WaveStateFailed
-	}
+	code, w.Status, w.Reason = waveFinalStatus(ctx, code, w.Reason)
 	return code, r.finish(w)
+}
+
+func waveFinalStatus(ctx context.Context, code int, reason string) (int, string, string) {
+	if ctx.Err() != nil {
+		return 4, "stopped", "stopped, same command resumes"
+	}
+	if code == 0 {
+		return 0, WaveStatePassed, reason
+	}
+	return code, WaveStateFailed, reason
+}
+
+// collapseWave picks passing un-collapsed lanes from w into r.o.Collapse and repoints their laneSet entries.
+func collapseWave(ctx context.Context, r *runner, w WaveState) (WaveState, string, int) {
+	if r.o.Collapse == "" || !r.o.Lanes {
+		return w, r.o.Dir, 0
+	}
+	repo, err := worktree.ResolveRepo(r.o.Dir)
+	if err != nil {
+		return w, r.o.Dir, 0
+	}
+	names, byLane := collapsibleLanes(r.slug, w.Leaves)
+	colDir := filepath.Join(repo.Root, r.o.Collapse)
+	if len(names) == 0 {
+		return w, colDir, 0
+	}
+	o, err := worktree.CollapsePick(ctx, repo, worktree.CollapseRequest{Collector: r.o.Collapse, Lanes: names, Out: r.o.Err})
+	colHead := gitHeadTrim(ctx, colDir)
+	applyCollapsedPick(r, &w, byLane, colDir, colHead, o)
+	if err != nil {
+		return w, colDir, 1
+	}
+	return w, colDir, 0
+}
+
+func collapsibleLanes(slug string, leaves []LeafState) ([]string, map[string]int) {
+	var names []string
+	byLane := map[string]int{}
+	for i, l := range leaves {
+		if l.Verdict == LeafStateOK && l.Collapsed == "" {
+			name := slug + "-" + l.ID
+			names, byLane[name] = append(names, name), i
+		}
+	}
+	return names, byLane
+}
+
+func gitHeadTrim(ctx context.Context, dir string) string {
+	out, err := proc.RunGit(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+func applyCollapsedPick(r *runner, w *WaveState, byLane map[string]int, colDir, colHead string, o worktree.PickOutcome) {
+	if r.lanes.byID == nil {
+		r.lanes.byID = map[string]lane{}
+	}
+	for _, picked := range o.Picked {
+		if idx, ok := byLane[picked]; ok {
+			w.Leaves[idx].Collapsed = cmp.Or(colHead, "picked")
+			r.lanes.byID[w.Leaves[idx].ID] = lane{dir: colDir, base: r.state.Base}
+		}
+	}
+	for _, dropped := range o.Dropped {
+		laneName, _, _ := strings.Cut(dropped, " ")
+		if idx, ok := byLane[laneName]; ok {
+			w.Leaves[idx].Verdict = "failed"
+		}
+	}
 }
 
 func (r *runner) verifyLeaf(ctx context.Context, w WaveState, s Spec) (WaveState, error) {
@@ -226,7 +308,11 @@ func (r *runner) checkedLeaf(ctx context.Context, w WaveState, s Spec) (bool, *s
 func (r *runner) taskCheck(ctx context.Context, s Spec) (bool, *stepResult, error) {
 	cmd := s.Verify
 	if defaultTaskCheck(s) {
-		cmd = DefaultVerify(s.Owns)
+		if r.o.Collapse != "" {
+			cmd = StaticVerify(s.Owns) // collector/head runs tests once instead of per-leaf
+		} else {
+			cmd = DefaultVerify(s.Owns)
+		}
 	}
 	result, err := r.step(ctx, r.lanes.leafDir(s.ID, r.o.Dir), cmd, "verify-"+s.ID, s.Owns)
 	return result.Exit == 0, &result, err

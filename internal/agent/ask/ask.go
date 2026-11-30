@@ -167,7 +167,7 @@ func defaultTools(keys *flag.FlagSet, c *runConf) {
 }
 
 func (r *askRun) fail(err error, code int) (int, bool) {
-	return failAskCode(r.f.format, r.conf.name, err, code), true
+	return failAskTo(r.out, r.f.format, r.conf.name, err, code), true
 }
 
 // config loads the overlay once: a typed one's per-run keys type their flags, a stored one folds under them.

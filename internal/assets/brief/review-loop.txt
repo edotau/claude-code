@@ -9,4 +9,4 @@ read). CRITICAL and HIGH are fixed, or contested only when factually wrong; neve
 not evidence; add context only when a human reader needs it, else escalate. Never contest a comprehension gap: a fresh
 reader could not follow it, so the text or code is missing something. Never change a finding's severity: contest it
 and say why. A wish to contest is not evidence the reviewer is wrong.
-End every hand-back with exactly one line: "UNFIXED: none" or "UNFIXED: <item>; <item>".
+End text-only hand-backs with exactly one line: "UNFIXED: none" or "UNFIXED: <item>; <item>" (structured JSON or handback-tool returns build it from `unfixed`).

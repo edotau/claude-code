@@ -40,6 +40,9 @@ type Dispatch struct {
 	fixedModel                   bool                       // a validated model no typed or pinned auto replaces
 }
 
+// AskedAgent is the agent d stands for: the asked agent on a pi runner hop, else its engine.
+func (d Dispatch) AskedAgent() string { return d.agentName() }
+
 // agentName is the agent d stands for: the asked agent on a pi runner hop, else its engine.
 func (d Dispatch) agentName() string { return cmp.Or(d.runFor, d.Agent.Name()) }
 

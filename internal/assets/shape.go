@@ -576,3 +576,201 @@ func contractSectionBody(heading, pkg, description string) string {
 	}
 	return contractBodies[heading]
 }
+
+// ContractKind classifies a node in a SubtreeIndex hierarchy (Peanut, Intermediate, or Root Blueprint).
+type ContractKind int
+
+const (
+	ContractPeanut ContractKind = iota
+	ContractIntermediate
+	ContractRoot
+)
+
+// SubtreeEntry is assets' minimal view of wire.SubtreeContract so assets stays independent of internal/agent/wire.
+type SubtreeEntry struct {
+	Path, Summary                                string
+	Interface, Invariants, SideEffects, KeyFiles []string
+	Placeholder                                  bool
+}
+
+// ClassifyContract returns the node tier and its direct child entries in all.
+func ClassifyContract(c SubtreeEntry, all []SubtreeEntry, rootPath string) (ContractKind, []SubtreeEntry) {
+	p := cleanContractPath(c.Path)
+	r := cleanContractPath(rootPath)
+	var direct []SubtreeEntry
+	for _, cand := range all {
+		q := cleanContractPath(cand.Path)
+		if q == p || !isUnder(q, p) || hasIntermediate(p, q, all) {
+			continue
+		}
+		direct = append(direct, cand)
+	}
+	if (p == "." || p == r) && len(direct) > 0 {
+		return ContractRoot, direct
+	}
+	if len(direct) > 0 {
+		return ContractIntermediate, direct
+	}
+	return ContractPeanut, nil
+}
+
+func cleanContractPath(p string) string {
+	c := path.Clean(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(p), "./")))
+	if c == "" {
+		return "."
+	}
+	return c
+}
+
+func isUnder(child, parent string) bool {
+	if parent == "." {
+		return child != "."
+	}
+	return strings.HasPrefix(child, parent+"/")
+}
+
+func hasIntermediate(parent, child string, all []SubtreeEntry) bool {
+	for _, mid := range all {
+		m := cleanContractPath(mid.Path)
+		if m != parent && m != child && isUnder(m, parent) && isUnder(child, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// RenderSubtreeContract renders Peanut, Intermediate, or Root Markdown with Correction Policy over existingBytes.
+func RenderSubtreeContract(c SubtreeEntry, children []SubtreeEntry, kind ContractKind, targetFile string, existingBytes []byte) string {
+	if targetFile == "" {
+		targetFile = "README.md"
+	}
+	if c.Placeholder && len(existingBytes) > 0 {
+		return string(existingBytes) // never clobber valid human docs with a timeout placeholder
+	}
+	p := cleanContractPath(c.Path)
+	sections := map[string]string{
+		"Overview":     cmp.Or(strings.TrimSpace(c.Summary), contractBodies["Overview"]),
+		"Interface":    bulletLines(c.Interface),
+		"Invariants":   bulletLines(c.Invariants),
+		"Side Effects": bulletLines(c.SideEffects),
+		"Key Files":    codeBulletLines(c.KeyFiles),
+		"Verification": verifyBullet(p),
+	}
+	order := []string{"Overview", "Interface", "Invariants", "Side Effects", "Key Files", "Verification"}
+	if kind != ContractPeanut && len(children) > 0 {
+		sections["Child Contracts"] = childContractBullets(p, children, targetFile)
+		order = []string{"Overview", "Child Contracts", "Interface", "Invariants", "Side Effects", "Key Files", "Verification"}
+	}
+	if len(existingBytes) > 0 {
+		return mergeExistingContract(string(existingBytes), sections, order)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# `%s`\n", p)
+	for _, h := range order {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", h, sections[h])
+	}
+	return b.String()
+}
+
+func bulletLines(items []string) string {
+	if len(items) == 0 {
+		return "- None."
+	}
+	var b strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString("- " + strings.TrimPrefix(strings.TrimSpace(it), "- "))
+	}
+	return b.String()
+}
+
+func codeBulletLines(items []string) string {
+	if len(items) == 0 {
+		return "- None."
+	}
+	var b strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "- `%s`", strings.TrimSpace(it))
+	}
+	return b.String()
+}
+
+func verifyBullet(p string) string {
+	if p == "." {
+		return "- `rtk go test ./...`"
+	}
+	return "- `rtk go test ./" + p + "/...`"
+}
+
+func childContractBullets(parent string, children []SubtreeEntry, targetFile string) string {
+	var b strings.Builder
+	for i, ch := range children {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		cp := cleanContractPath(ch.Path)
+		rel := strings.TrimPrefix(cp, parent+"/")
+		if parent == "." {
+			rel = cp
+		}
+		fmt.Fprintf(&b, "- [`%s`](./%s/%s) — %s", rel, rel, targetFile, strings.TrimSpace(ch.Summary))
+	}
+	return b.String()
+}
+
+// mergeExistingContract preserves human Overview and custom sections while refreshing generated contract sections.
+func mergeExistingContract(existing string, generated map[string]string, order []string) string {
+	preamble, oldOrder, oldSecs := splitH2Sections(existing)
+	if ov := strings.TrimSpace(oldSecs["Overview"]); ov != "" && ov != contractBodies["Overview"] {
+		generated["Overview"] = ov
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(preamble, "\n"))
+	b.WriteByte('\n')
+	written := map[string]bool{}
+	for _, h := range order {
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", h, generated[h])
+		written[h] = true
+	}
+	for _, h := range oldOrder {
+		if !written[h] {
+			fmt.Fprintf(&b, "\n## %s\n\n%s\n", h, strings.TrimSpace(oldSecs[h]))
+		}
+	}
+	return b.String()
+}
+
+func splitH2Sections(doc string) (preamble string, order []string, secs map[string]string) {
+	secs = map[string]string{}
+	var pre, curBuf strings.Builder
+	cur, fenced := "", false
+	flush := func() {
+		if cur != "" {
+			secs[cur] = strings.TrimSpace(curBuf.String())
+			curBuf.Reset()
+		}
+	}
+	for line := range strings.SplitSeq(doc, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		}
+		if !fenced && strings.HasPrefix(line, "## ") {
+			flush()
+			cur = strings.TrimSpace(strings.TrimPrefix(line, "## "))
+			order = append(order, cur)
+			continue
+		}
+		if cur == "" {
+			pre.WriteString(line + "\n")
+		} else {
+			curBuf.WriteString(line + "\n")
+		}
+	}
+	flush()
+	return pre.String(), order, secs
+}

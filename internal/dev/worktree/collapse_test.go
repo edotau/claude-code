@@ -220,3 +220,13 @@ func TestCollapseDryRunRemovesNothing(t *testing.T) {
 		t.Fatal("a dry run must remove nothing")
 	}
 }
+
+func TestCollapseLandDryRunAndNamedGuard(t *testing.T) {
+	repo := testRepo(t)
+	collapseLaneFixture(t, repo, "one", "a.txt", "a")
+	var out bytes.Buffer
+	_, err := CollapseLand(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"one"}, DryRun: true, Review: true, Land: true, Out: &out}, LandRequest{Out: &out})
+	if err != nil || !strings.Contains(out.String(), "would review collector col") || !strings.Contains(out.String(), "would land collector col") {
+		t.Fatalf("dry run err=%v out=%s", err, out.String())
+	}
+}

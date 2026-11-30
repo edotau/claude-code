@@ -325,3 +325,30 @@ func TestApplyCapsPiHandbackInstruction(t *testing.T) {
 		})
 	}
 }
+
+func TestAdoptHandbackPreservesPiProseAndToollessPiUsesSchema(t *testing.T) {
+	hb := wire.Handback{Status: "DONE", Summary: "reviewed", Unfixed: []string{}}
+	res := wire.Result{
+		Answer:     "[HIGH] a.go:10 — nil check\n\n" + hb.Footer(),
+		Handback:   &hb,
+		Structured: []byte(`{"status":"DONE","summary":"reviewed","unfixed":[],"subtree_index":[]}`),
+	}
+	adoptHandback(&res)
+	if !strings.Contains(res.Answer, "[HIGH] a.go:10 — nil check") {
+		t.Fatalf("adoptHandback erased Pi prose: %q", res.Answer)
+	}
+	if got := reportProse(`{"status":"DONE"}`); got != "" {
+		t.Fatalf("reportProse(bare json) = %q, want empty", got)
+	}
+	if got := reportProse("Findings:\n[HIGH] a.go:1\nUNFIXED: none"); got != "Findings:\n[HIGH] a.go:1" {
+		t.Fatalf("reportProse(unfenced) = %q", got)
+	}
+	out, _, emu := applyCaps(Caps{Tools: Native, OutputSchema: None}, RunOptions{Prompt: "Review.", OutputSchema: wire.HandbackSchema(false)})
+	if strings.Contains(out.Prompt, "`handback` tool") || len(emu) == 0 {
+		t.Fatalf("tool-less pi should emulate JSON schema, not handback tool: emu=%v prompt=%q", emu, out.Prompt)
+	}
+	rep := repairOptions(RunOptions{Tools: true, Attach: []string{"a.go"}, SessionID: "s1", OutputSchema: wire.HandbackSchema(false)}, "pi", ErrStalled, "bad")
+	if rep.NoTools || len(rep.Attach) != 0 || rep.SessionID != "" {
+		t.Fatalf("repairOptions leaked conflicting flags: %+v", rep)
+	}
+}

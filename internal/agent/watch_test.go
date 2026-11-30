@@ -338,4 +338,16 @@ func TestLastSignalIgnoresHeartbeatLines(t *testing.T) {
 	if want := mt.Add(-4 * heartbeatEvery); !at.Equal(want) || source != "log" {
 		t.Errorf("LastSignal = %v %q, want %v log (four heartbeats discounted)", at, source, want)
 	}
+	if got := lastLogLine(r.Log); got != "working on it" {
+		t.Errorf("lastLogLine = %q, want last real line", got)
+	}
+}
+
+func TestClassifyEndedFlagsLostAsWatchDead(t *testing.T) {
+	r := watchRec(t, "lost", "p", 5*time.Minute, 0)
+	r.DurationMs = 0
+	s, pending := classifyJob(r, watchT0, WatchLimits{}, relayState{})
+	if s.Reason != WatchDead || pending {
+		t.Fatalf("reaped lost job: reason=%q pending=%v, want %q", s.Reason, pending, WatchDead)
+	}
 }

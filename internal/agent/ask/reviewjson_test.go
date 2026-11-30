@@ -195,3 +195,14 @@ func TestDecodeOldReviewEnvelope(t *testing.T) {
 		t.Fatalf("env = %+v err=%v", env, err)
 	}
 }
+
+func TestEnvJudgedRecoversProseFindingsOnDegradedSchema(t *testing.T) {
+	env := reviewEnvelope{Answer: "[HIGH] a.go:7 — race condition\n", Computed: "unjudged"}
+	if j := envJudged(env); j.Unjudged || j.Computed != "FIX REQUIRED" || len(j.Findings) != 1 {
+		t.Fatalf("expected prose finding recovery: %+v", j)
+	}
+	clean := reviewEnvelope{Answer: "SHIP\n", Computed: "unjudged"}
+	if j := envJudged(clean); !j.Unjudged || j.Computed != "unjudged" {
+		t.Fatalf("degraded SHIP without findings must stay unjudged: %+v", j)
+	}
+}

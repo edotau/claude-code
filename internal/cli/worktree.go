@@ -452,17 +452,34 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 }
 
 func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
-	fs := helptext.NewFlagSet("worktree collapse", helptext.Page{Usage: "claude-code worktree collapse [--dry-run] <collector> <lane>...",
-		About: "Cherry-pick each lane's own commits into <collector> (created from the working branch); builds and vets the batch once, per lane only when that fails."})
+	fs := helptext.NewFlagSet("worktree collapse", helptext.Page{Usage: "claude-code worktree collapse [flags] <collector> [<lane>...]",
+		About: "Cherry-pick each lane's own commits into <collector> (created from the working branch); builds and vets the batch once, per lane only when that fails. With --review or --land, reviews and optionally lands the collector once."})
 	dryRun := fs.Bool("dry-run", false, "print the pick plan and change nothing")
+	review := fs.Bool("review", false, "run one review loop on the collector after picking")
+	land := fs.Bool("land", false, "review and land the collector once (one head test)")
+	noClean := fs.Bool("no-clean", false, "keep source lanes and collector after --land")
+	resolveAgent := fs.String("resolve-agent", "", "agent to resolve conflicts during --land")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
 	rest := fs.Args()
-	if len(rest) < 2 {
-		return helptext.Fail("worktree collapse: give a collector and at least one lane")
+	minArgs := 2
+	if *review || *land {
+		minArgs = 1
 	}
-	err := worktree.Collapse(context.Background(), repo, worktree.CollapseRequest{Collector: rest[0], Lanes: rest[1:], DryRun: *dryRun, Out: os.Stdout})
+	if len(rest) < minArgs {
+		return helptext.Fail("worktree collapse: give a collector and at least one lane (or --review/--land with a collector)")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	creq := worktree.CollapseRequest{Collector: rest[0], Lanes: rest[1:], DryRun: *dryRun, Review: *review, Land: *land, Out: os.Stdout}
+	var err error
+	if *review || *land {
+		lreq := worktree.LandRequest{Name: rest[0], NoClean: *noClean, ResolveAgent: *resolveAgent, Out: os.Stdout, Err: os.Stderr}
+		_, err = worktree.CollapseLand(ctx, repo, creq, lreq)
+	} else {
+		err = worktree.Collapse(ctx, repo, creq)
+	}
 	if err == nil {
 		return 0
 	}

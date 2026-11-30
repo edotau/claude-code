@@ -384,3 +384,14 @@ func TestIsHandbackSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONSpanBalancedTailAndRepairFor(t *testing.T) {
+	raw := "Checked map[string]any{a:1} earlier.\n{\"status\":\"DONE\",\"summary\":\"ok\"}"
+	if got := jsonSpan(raw); got != `{"status":"DONE","summary":"ok"}` {
+		t.Fatalf("jsonSpan = %q", got)
+	}
+	repaired, notes := RepairHandbackFor(`{"status":"DONE","summary":"ok"}`, HandbackSchema(false))
+	if _, _, err := Structured(repaired, HandbackSchema(false)); err != nil || len(notes) == 0 {
+		t.Fatalf("RepairHandbackFor(false): err=%v notes=%v raw=%s", err, notes, repaired)
+	}
+}

@@ -20,6 +20,8 @@ const (
 type WaitResult struct {
 	ID      string `json:"id"`
 	State   string `json:"state"`
+	Status  string `json:"status,omitempty"` // terminal record status when finer than State (stalled, partial, quota)
+	Cutoff  string `json:"cutoff,omitempty"` // budget/cutoff kind when a limit ended the run
 	Elapsed string `json:"elapsed"`
 	Parent  string `json:"-"`              // text rows only; the JSON shape is unchanged
 	Live    string `json:"live,omitempty"` // a timeout row's progress line
@@ -30,18 +32,36 @@ type WaitResult struct {
 // waitRowWidth is the column budget of one `agents wait` row.
 const waitRowWidth = 80
 
-// Line is the `agents wait` row: id, state, elapsed, then `<- parent` for a nested dispatch.
+// Line is the `agents wait` row: id, state, elapsed, optional detail/live, then `<- parent` for a nested dispatch.
 func (w WaitResult) Line() string {
 	row := fmt.Sprintf("%s %s %s", w.ID, w.State, w.Elapsed)
-	if w.Live != "" {
+	detail := w.Live
+	if detail == "" && w.State == WaitError {
+		detail = waitErrorDetail(w.Status, w.Cutoff)
+	}
+	if detail != "" {
 		const sep = " · "
-		row += sep + textutil.TruncateCells(w.Live, max(waitRowWidth-textutil.DisplayWidth(row+sep), 1), "…")
+		row += sep + textutil.TruncateCells(detail, max(waitRowWidth-textutil.DisplayWidth(row+sep), 1), "…")
 	}
 	if w.Parent == "" {
 		return row
 	}
 	const arrow = " <- "
 	return row + arrow + textutil.TruncateCells(w.Parent, max(waitRowWidth-textutil.DisplayWidth(row+arrow), 1), "…")
+}
+
+// waitErrorDetail names the finer status or cutoff for a failed WaitResult, "" for a plain error.
+func waitErrorDetail(status, cutoff string) string {
+	if status != "" && status != "error" && cutoff != "" && status != cutoff {
+		return status + "/" + cutoff
+	}
+	if cutoff != "" {
+		return cutoff
+	}
+	if status != "" && status != "error" {
+		return status
+	}
+	return ""
 }
 
 // Wait blocks until every dispatch in ids settles or timeout passes; a bad id fails first, ctx cancel errors.
@@ -86,7 +106,11 @@ func waitPass(recs []Record, out []WaitResult) bool {
 			recs[i] = rec // an unreadable re-read keeps the last good record
 		}
 		if state := waitState(recs[i]); state != "" {
-			out[i] = WaitResult{ID: recs[i].ID, Parent: recs[i].Parent, State: state, Elapsed: waitElapsed(recs[i], state), Observed: ObservedOf(recs[i])}
+			status := ""
+			if state == WaitError && recs[i].Status != "error" {
+				status = recs[i].Status
+			}
+			out[i] = WaitResult{ID: recs[i].ID, Parent: recs[i].Parent, State: state, Status: status, Cutoff: recs[i].BudgetKind, Elapsed: waitElapsed(recs[i], state), Observed: ObservedOf(recs[i])}
 		} else {
 			pending = true
 		}
@@ -99,6 +123,8 @@ func waitState(rec Record) string {
 	switch {
 	case rec.Status == "ok":
 		return WaitDone
+	case rec.Status == "lost":
+		return WaitLost
 	case rec.Status != "running":
 		return WaitError
 	case !rec.Alive():

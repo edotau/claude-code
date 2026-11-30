@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +36,7 @@ var reviewDiffTimeout = 2 * time.Minute
 // ReviewOptions are `<agent> review`'s flags; Focus is the trailing words.
 type ReviewOptions struct {
 	Uncommitted, PR, Adversarial, Background   bool
-	DryRun                                     bool // --concept <dir>: list the drift rounds and the report path
+	DryRun, NoShard                            bool // DryRun: list drift rounds; NoShard: keep diff whole (--phase final)
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
 	Round, Context                             string // --round new|<ledger id>; --context comma list
@@ -210,7 +211,7 @@ func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, er
 	}
 	hops := make([]Reviewer, 0, len(ch.Dispatches))
 	for _, d := range ch.Dispatches {
-		hops = append(hops, Reviewer{Agent: d.Agent.Name(), Model: d.Model})
+		hops = append(hops, Reviewer{Agent: d.AskedAgent(), Model: d.Model})
 	}
 	return hops, nil
 }
@@ -458,4 +459,118 @@ func modelAlias(model string) string {
 		return cmp.Or(models.AliasOf(canonical), model)
 	}
 	return model
+}
+
+const maxLoopReviewers = 5
+
+// pickReviewers picks up to n distinct-family reviewers without topping up with the author's family.
+func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
+	var out []Reviewer
+	authorAlias := modelAlias(authorModel)
+	pool := slices.Clone(hops)
+	for len(out) < n {
+		r := pickReviewer(authorModel, pool)
+		if len(out) > 0 && r.SameFamily != out[0].SameFamily { // other families ran out: never top up with the author's own
+			break
+		}
+		if slices.Contains(out, r) {
+			i := slices.IndexFunc(router.Aliases, func(m string) bool {
+				return m != authorAlias && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
+			})
+			if i < 0 {
+				break
+			}
+			r.Model = router.Aliases[i]
+		}
+		out = append(out, r)
+		fam := router.ReviewFamily(r.Agent, r.Model)
+		pool = slices.DeleteFunc(slices.Clone(pool), func(h Reviewer) bool { return router.ReviewFamily(h.Agent, h.Model) == fam })
+	}
+	return out
+}
+
+// fillReviewerTiers tops up out toward want with alternate model tiers of already-picked other-family reviewers.
+func fillReviewerTiers(out []Reviewer, want int) []Reviewer {
+	if len(out) == 0 || len(out) >= want || out[0].SameFamily {
+		return out
+	}
+	base := slices.Clone(out)
+	for _, alias := range router.Aliases {
+		for _, r := range base {
+			if len(out) >= want {
+				return out
+			}
+			cand := Reviewer{Agent: r.Agent, Model: alias}
+			if modelAlias(r.Model) == alias || slices.Contains(out, cand) {
+				continue
+			}
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+// reviewerCount is --reviewers when typed (clamped to 1..5), else 2, or 3 for 4+ Go packages or safety/settings diffs.
+func reviewerCount(ctx context.Context, d *reviewLoop) int {
+	if d.o.Reviewers > 0 {
+		if d.o.Reviewers > maxLoopReviewers {
+			fmt.Fprintf(os.Stderr, "review loop: clamping --reviewers %d to %d\n", d.o.Reviewers, maxLoopReviewers)
+			return maxLoopReviewers
+		}
+		return d.o.Reviewers
+	}
+	base, err := d.baseRef(ctx)
+	if err != nil {
+		return 2
+	}
+	files, err := diffFiles(ctx, d.cwd, base)
+	if err != nil {
+		return 2
+	}
+	pkgs := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, ".go") {
+			pkgs[filepath.Dir(f)] = true
+		}
+		if strings.HasPrefix(f, "internal/hooks/safety") || strings.HasPrefix(f, "internal/platform/settings") {
+			return 3
+		}
+	}
+	if len(pkgs) >= 4 {
+		return 3
+	}
+	return 2
+}
+
+// reviewerList is every reviewer of a round; a loop built with only reviewer set has that one.
+func reviewerList(d *reviewLoop) []Reviewer {
+	if len(d.reviewers) == 0 {
+		return []Reviewer{d.reviewer}
+	}
+	return d.reviewers
+}
+
+// fixerModel is the model the fixer's first hop runs, the author of every later change; else this run's author.
+func fixerModel(ctx context.Context, fixer string) string {
+	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: fixer, Preview: true})
+	if err == nil && len(ch.Dispatches) > 0 && ch.Dispatches[0].Model != "" {
+		return ch.Dispatches[0].Model
+	}
+	return reviewAuthorModel()
+}
+
+func reviewerLabels(rs []Reviewer) string {
+	labels := make([]string, len(rs))
+	for i, r := range rs {
+		labels[i] = reviewerLabel(r)
+	}
+	return strings.Join(labels, "; ")
+}
+
+func reviewerLabel(r Reviewer) string {
+	s := r.Agent + " (" + cmp.Or(r.Model, "its default model") + ")"
+	if r.SameFamily {
+		s += ", same family as the author: lower trust"
+	}
+	return s
 }

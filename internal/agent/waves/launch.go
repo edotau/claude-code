@@ -381,6 +381,43 @@ func storedSchemaInherited(options LaunchOptions) bool {
 	return err == nil && stored.OutputSchema != ""
 }
 
+// PostOrderSpecs stratifies specs by directory depth (deepest first) so child contracts finish before parents launch.
+func PostOrderSpecs(specs []Spec) [][]Spec {
+	if len(specs) == 0 {
+		return nil
+	}
+	byDepth := map[int][]Spec{}
+	var depths []int
+	for _, s := range specs {
+		d := specDepth(s)
+		if _, ok := byDepth[d]; !ok {
+			depths = append(depths, d)
+		}
+		byDepth[d] = append(byDepth[d], s)
+	}
+	slices.SortFunc(depths, func(a, b int) int { return b - a })
+	out := make([][]Spec, 0, len(depths))
+	for _, d := range depths {
+		out = append(out, byDepth[d])
+	}
+	return out
+}
+
+func specDepth(s Spec) int {
+	if len(s.Owns) == 0 {
+		return 0
+	}
+	p := filepath.ToSlash(filepath.Clean(s.Owns[0]))
+	if strings.HasSuffix(p, ".md") {
+		p = filepath.ToSlash(filepath.Dir(p))
+	}
+	p = strings.TrimPrefix(p, "./")
+	if p == "" || p == "." {
+		return 0
+	}
+	return strings.Count(p, "/") + 1
+}
+
 // indexFor compares paths in the leaf's workdir because briefs own absolute paths but returns may use relative ones.
 func indexFor(idx wire.SubtreeIndex, owns []string, workdir string) string {
 	var block strings.Builder
@@ -388,6 +425,9 @@ func indexFor(idx wire.SubtreeIndex, owns []string, workdir string) string {
 		p := indexPath(entry.Path, workdir)
 		for _, own := range owns {
 			o := indexPath(own, workdir)
+			if strings.HasSuffix(o, ".md") {
+				o = filepath.Dir(o) // parent contract target (<dir>/README.md) receives child contracts under <dir>/*
+			}
 			if !paths.Within(p, o) && !paths.Within(o, p) {
 				continue
 			}

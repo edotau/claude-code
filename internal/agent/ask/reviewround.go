@@ -43,6 +43,7 @@ type reviewerRun struct {
 	ID      string `json:"id,omitempty"` // the instance id when one agent runs twice in a round; finding ids use it
 	Model   string `json:"model,omitempty"`
 	Status  string `json:"status"`
+	Shard   string `json:"shard,omitempty"` // "k/K" when the round sharded a large diff across reviewers
 	Retried bool   `json:"retried,omitempty"`
 	// SameFamily marks a review by the author's own model family (lower trust).
 	SameFamily bool `json:"sameFamily,omitempty"`
@@ -528,7 +529,11 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run"}}
 		}
 	} else {
-		reports = runReviewers(rs, diff, o, roundInput{files: files, settled: settledBlock(st.Settled)})
+		var shards []part
+		if !o.NoShard {
+			shards = shardDiff(diff, len(rs))
+		}
+		reports = runReviewersSharded(rs, diff, shards, o, roundInput{files: files, settled: settledBlock(st.Settled)})
 	}
 	var usage wire.Usage
 	for i, rep := range reports {

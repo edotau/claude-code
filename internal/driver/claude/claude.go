@@ -136,11 +136,8 @@ func claudeArgs(args []string, req agent.RunOptions) []string {
 
 // toolArgs is the tool-set tail, last after the rendered settings as it was after the permission flags.
 func toolArgs(req agent.RunOptions) []string {
-	if req.NoTools {
-		return []string{"--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`}
-	}
-	if !req.Tools {
-		return []string{"--tools", "", "--setting-sources", ""}
+	if req.NoTools || !req.Tools {
+		return []string{"--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--exclude-dynamic-system-prompt-sections"}
 	}
 	return []string{"--exclude-dynamic-system-prompt-sections"} // per-session sections defeat the prompt cache
 }

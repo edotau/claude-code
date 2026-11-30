@@ -359,3 +359,61 @@ func appendFindings(body *strings.Builder, lines []string, seen map[string]bool)
 	}
 	return n
 }
+
+// shardDiff splits diff into K contiguous package-group shards when readers >= 4 and groups >= 5.
+func shardDiff(diff []byte, readers int) []part {
+	if readers < 4 {
+		return nil
+	}
+	groups, byGroup := groupedUnits(diff)
+	k := min(readers/2, (len(groups)+3)/4)
+	if k <= 1 {
+		return nil
+	}
+	total := 0
+	sizes := make([]int, len(groups))
+	for i, g := range groups {
+		sizes[i] = unitsSize(byGroup[g])
+		total += sizes[i]
+	}
+	out := make([]part, 0, k)
+	start, acc := 0, 0
+	for i := range groups {
+		acc += sizes[i]
+		remShards := k - len(out) - 1
+		remGroups := len(groups) - i - 1
+		if remShards > 0 && (acc >= total/k || remGroups == remShards) {
+			out = append(out, buildShard(groups[start:i+1], byGroup))
+			start, acc = i+1, 0
+		}
+	}
+	if start < len(groups) {
+		out = append(out, buildShard(groups[start:], byGroup))
+	}
+	return out
+}
+
+func buildShard(groups []string, byGroup map[string][]unit) part {
+	var us []unit
+	for _, g := range groups {
+		us = append(us, byGroup[g]...)
+	}
+	return part{Diff: []byte(joinUnits(us)), Files: fileList(us)}
+}
+
+// shardFocusNote tells a shard reviewer which files sibling reviewers cover so it focuses on its assigned subtree.
+func shardFocusNote(shards []part, idx int) string {
+	var other []string
+	for i, p := range shards {
+		if i != idx {
+			other = append(other, p.Files...)
+		}
+	}
+	if len(other) == 0 {
+		return ""
+	}
+	if len(other) > maxHeaderFiles {
+		other = append(other[:maxHeaderFiles], fmt.Sprintf("… +%d more", len(other)-maxHeaderFiles))
+	}
+	return fmt.Sprintf("Shard %d/%d of a multi-package batch; sibling reviewers cover: %s.", idx+1, len(shards), strings.Join(other, ", "))
+}

@@ -112,6 +112,7 @@ type piTurn struct {
 	res          *wire.Result
 	answer       []string // one entry per assistant message that spoke
 	cur          strings.Builder
+	blockDelta   bool // text_delta arrived in the current text block; suppresses duplicate text_end
 	logLine      strings.Builder
 	think        strings.Builder // thinking deltas since the last thinking_end
 	stop         string          // the last assistant message's stop reason; only the last one decides the run
@@ -238,7 +239,7 @@ func phaseEvent(ev piEvent) wire.Event {
 // noteHandback keeps a well-formed handback call until its result says it ran.
 func (t *piTurn) noteHandback(ev piEvent) {
 	if ev.ToolName != "handback" {
-		t.res.Handback, t.calls = nil, nil // a handback is the verdict only when it is the last tool activity
+		t.res.Handback = nil // a later tool voids an earlier finished handback, leaving parallel in-flight calls intact
 		return
 	}
 	h, err := parseHandback(ev.Args)
@@ -376,16 +377,51 @@ func deltaText(raw json.RawMessage) (string, error) {
 
 // delta streams assistant text; a later message's first chunk starts a new turn.
 func (t *piTurn) delta(ev piEvent) error {
-	if ev.Update != nil && strings.HasPrefix(ev.Update.Type, "thinking_") {
-		return t.thinking(ev.Update.Type, ev.Update.Delta, ev.Update.Content)
-	}
-	if ev.Update == nil || ev.Update.Type != "text_delta" || len(ev.Update.Delta) == 0 {
+	u := ev.Update
+	if u == nil {
 		return nil
 	}
-	d, err := deltaText(ev.Update.Delta)
+	if strings.HasPrefix(u.Type, "thinking_") {
+		return t.thinking(u.Type, u.Delta, u.Content)
+	}
+	switch u.Type {
+	case "text_start":
+		t.blockDelta = false
+	case "text_delta":
+		return emitPiDelta(t, u.Delta)
+	case "text_end":
+		return emitPiTextEnd(t, u.Content)
+	}
+	return nil
+}
+
+func emitPiDelta(t *piTurn, raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	d, err := deltaText(raw)
 	if err != nil {
 		return fmt.Errorf("decode pi text_delta: %w", err)
 	}
+	t.blockDelta = t.blockDelta || d != ""
+	return emitPiText(t, d)
+}
+
+func emitPiTextEnd(t *piTurn, raw json.RawMessage) error {
+	had := t.blockDelta
+	t.blockDelta = false
+	if had || len(raw) == 0 {
+		return nil
+	}
+	d, err := deltaText(raw)
+	if err != nil {
+		return nil
+	}
+	return emitPiText(t, d)
+}
+
+// emitPiText appends assistant text to the active turn, logs it and forwards a wire text event.
+func emitPiText(t *piTurn, d string) error {
 	if d == "" {
 		return nil
 	}
@@ -394,6 +430,25 @@ func (t *piTurn) delta(ev piEvent) error {
 	t.progressed = true
 	t.logDelta(d)
 	return t.sink.Emit(wire.Event{Type: wire.EventText, Text: d, Sep: sep})
+}
+
+// assistantContentText extracts text blocks from a message_end content payload when no deltas streamed.
+func assistantContentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct{ Type, Text string }
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if (p.Type == "" || p.Type == "text") && p.Text != "" {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
 }
 
 // thinking gathers a reasoning block's deltas and emits it as one summary line at thinking_end.
@@ -444,12 +499,18 @@ func (t *piTurn) messageEnd(ev piEvent) error {
 	if m == nil || m.Role != "assistant" {
 		return nil
 	}
+	if t.cur.Len() == 0 && len(m.Content) > 0 {
+		if err := emitPiText(t, assistantContentText(m.Content)); err != nil {
+			return err
+		}
+	}
 	t.res.Turns++
 	t.flushLog()
 	if text := strings.TrimSpace(t.cur.String()); text != "" {
 		t.answer = append(t.answer, text)
 	}
 	t.cur.Reset()
+	t.blockDelta = false
 	t.res.Reported = cmp.Or(m.Model, t.res.Reported)
 	t.res.Usage = addUsage(t.res.Usage, m.Usage) // message_end's usage is the message's total: replaces inflight
 	t.inflight = piUsage{}

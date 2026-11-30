@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -14,7 +13,7 @@ import (
 )
 
 // ErrSilent is a stall after the child's first model output: a slow turn, so the account is not benched for it.
-var ErrSilent = errors.New("dispatch went silent mid-stream past the idle limit")
+var ErrSilent error = timeoutError("dispatch went silent mid-stream past the idle limit")
 
 // IdleTimeout kills a child whose stream stays quiet for d: armed at creation, re-armed by Beat, held off by Pause.
 type IdleTimeout struct {

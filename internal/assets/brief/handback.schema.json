@@ -2,19 +2,24 @@
   "additionalProperties": false,
   "properties": {
     "changes": {
+      "description": "file edits made; required when owning files",
       "items": {
         "additionalProperties": false,
         "properties": {
           "assumption": {
+            "description": "key invariant or assumption relied on",
             "type": "string"
           },
           "file": {
+            "description": "repo-relative file path",
             "type": "string"
           },
           "line": {
+            "description": "1-based starting line of edit",
             "type": "integer"
           },
           "what": {
+            "description": "short description of the edit",
             "type": "string"
           }
         },
@@ -29,6 +34,7 @@
       "type": "array"
     },
     "method": {
+      "description": "solo or fleet sub-contract",
       "enum": [
         "solo",
         "fleet"
@@ -36,6 +42,7 @@
       "type": "string"
     },
     "status": {
+      "description": "final task verdict",
       "enum": [
         "DONE",
         "DONE_WITH_CONCERNS",
@@ -49,33 +56,39 @@
         "additionalProperties": false,
         "properties": {
           "interface": {
+            "description": "verified [file:symbol] exported API entries",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "invariants": {
+            "description": "verified [file:symbol] invariants",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "key_files": {
+            "description": "primary source files in this subtree",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "path": {
+            "description": "repo-relative directory or file path",
             "type": "string"
           },
           "side_effects": {
+            "description": "verified [file:symbol] external side effects",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "summary": {
+            "description": "one-line role of the package or file",
             "type": "string"
           }
         },
@@ -88,9 +101,11 @@
       "type": "array"
     },
     "summary": {
+      "description": "concise outcome and observable proof",
       "type": "string"
     },
     "tests": {
+      "description": "whether tests ran",
       "enum": [
         "judged",
         "executed",
@@ -99,6 +114,7 @@
       "type": "string"
     },
     "unfixed": {
+      "description": "items not fixed; empty list when none",
       "items": {
         "type": "string"
       },

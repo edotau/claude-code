@@ -406,22 +406,39 @@ func spanPairs(s string) [][2]string {
 	return [][2]string{{"{", "}"}, {"[", "]"}}
 }
 
-// lastFenceJSON is the last fenced block of s when it is valid JSON; the return block goes last, after any other fence.
+// lastFenceJSON is the closing fenced block's body and whether it is valid JSON; none when no fence closes s.
 func lastFenceJSON(s string) (string, bool) {
-	i := strings.LastIndex(s, "```")
-	if i <= 0 {
+	end := strings.LastIndex(s, "```")
+	if end <= 0 {
 		return "", false
 	}
-	j := strings.LastIndex(s[:i], "```")
-	if j < 0 {
+	start := strings.LastIndex(s[:end], "```")
+	if start < 0 {
 		return "", false
 	}
-	body := s[j+3 : i]
-	t := strings.TrimSpace(body[strings.IndexByte(body, '\n')+1:])
+	body := s[start+3 : end]
+	if nl := strings.IndexByte(body, '\n'); nl >= 0 {
+		body = body[nl+1:]
+	}
+	t := strings.TrimSpace(body)
 	return t, json.Valid([]byte(t))
 }
 
-// jsonSpan is the JSON in an answer: the text itself, a fenced block, or the outermost {...} / [...] span.
+// balancedTailJSON scans from the last closing delimiter back to find a valid trailing JSON object or array.
+func balancedTailJSON(s string, open, closeByte byte) (string, bool) {
+	end := strings.LastIndexByte(s, closeByte)
+	if end < 0 {
+		return "", false
+	}
+	for i := end; i >= 0; i-- {
+		if s[i] == open && json.Valid([]byte(s[i:end+1])) {
+			return s[i : end+1], true
+		}
+	}
+	return "", false
+}
+
+// jsonSpan is the JSON in an answer: the text itself, a fenced block, or the outermost/trailing {...} / [...] span.
 func jsonSpan(answer string) string {
 	s := strings.TrimSpace(answer)
 	if json.Valid([]byte(s)) {
@@ -430,16 +447,12 @@ func jsonSpan(answer string) string {
 	if t, ok := lastFenceJSON(s); ok {
 		return t
 	}
-	if _, after, ok := strings.Cut(s, "```"); ok {
-		body := after
-		body = body[strings.IndexByte(body, '\n')+1:]
-		if j := strings.Index(body, "```"); j >= 0 && json.Valid([]byte(strings.TrimSpace(body[:j]))) {
-			return strings.TrimSpace(body[:j])
-		}
-	}
 	for _, p := range spanPairs(s) {
 		if i, j := strings.Index(s, p[0]), strings.LastIndex(s, p[1]); i >= 0 && j > i && json.Valid([]byte(s[i:j+1])) {
 			return s[i : j+1]
+		}
+		if t, ok := balancedTailJSON(s, p[0][0], p[1][0]); ok {
+			return t
 		}
 	}
 	return s
@@ -567,12 +580,12 @@ func fieldSchema(f reflect.StructField, path map[reflect.Type]bool) map[string]a
 
 // SubtreeContract is one component or grouping entry returned by a read-only or contract partition leaf.
 type SubtreeContract struct {
-	Path        string   `json:"path"`
-	Summary     string   `json:"summary"`
-	Interface   []string `json:"interface,omitempty"`
-	Invariants  []string `json:"invariants,omitempty"`
-	SideEffects []string `json:"side_effects,omitempty"`
-	KeyFiles    []string `json:"key_files,omitempty"`
+	Path        string   `json:"path" jsonschema:"description=repo-relative directory or file path"`
+	Summary     string   `json:"summary" jsonschema:"description=one-line role of the package or file"`
+	Interface   []string `json:"interface,omitempty" jsonschema:"description=verified [file:symbol] exported API entries"`
+	Invariants  []string `json:"invariants,omitempty" jsonschema:"description=verified [file:symbol] invariants"`
+	SideEffects []string `json:"side_effects,omitempty" jsonschema:"description=verified [file:symbol] external side effects"`
+	KeyFiles    []string `json:"key_files,omitempty" jsonschema:"description=primary source files in this subtree"`
 }
 
 // SubtreeIndex is the structured return envelope for a subtree partition leaf (`subtree_index`).
@@ -616,8 +629,13 @@ func HandbackSchema(writes bool) string {
 
 // RepairHandback mends string-for-list, missing required list and numeric-string slips (write schema); notes name each.
 func RepairHandback(raw string) (string, []string) {
+	return RepairHandbackFor(raw, HandbackSchema(true))
+}
+
+// RepairHandbackFor repairs raw against the given handback schema (read or write); notes name each change.
+func RepairHandbackFor(raw, schema string) (string, []string) {
 	v, err := decodeExact(jsonSpan(raw))
-	sch, serr := decodeExact(HandbackSchema(true))
+	sch, serr := decodeExact(schema)
 	if _, isObj := v.(map[string]any); err != nil || serr != nil || !isObj {
 		return raw, nil
 	}
@@ -722,7 +740,33 @@ func IsHandbackSchema(schema string) bool {
 	return c == compactJSON(handbackSchemas()[0]) || c == compactJSON(handbackSchemas()[1])
 }
 
-// Merge is x plus more, one entry per cleaned path sorted by path; same-path lists are unioned, summaries joined.
+// Subtree failure placeholders preserved across fan-in merges when a worker or scout times out or fails.
+const (
+	SubtreeFailedSummary = "(Documentation failed / Subagent execution timeout)"
+	SubtreeScoutPending  = "(Details pending/documentation failed)"
+)
+
+// PlaceholderContract builds a typed fallback entry for a timed-out or failed partition worker or scout.
+func PlaceholderContract(root string, scout bool) SubtreeContract {
+	p := path.Clean(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(root), "./")))
+	if p == "" {
+		p = "."
+	}
+	if scout {
+		return SubtreeContract{
+			Path: p, Summary: SubtreeFailedSummary,
+			Interface: []string{SubtreeScoutPending}, Invariants: []string{SubtreeScoutPending},
+			SideEffects: []string{SubtreeScoutPending},
+		}
+	}
+	return SubtreeContract{Path: p, Summary: SubtreeFailedSummary}
+}
+
+func isSubtreePlaceholder(s string) bool {
+	return s == "" || s == SubtreeFailedSummary || s == SubtreeScoutPending
+}
+
+// Merge is x plus more, one entry per cleaned path sorted by path; real data overwrites failure placeholders.
 func (x SubtreeIndex) Merge(more ...SubtreeIndex) SubtreeIndex {
 	by := map[string]*SubtreeContract{}
 	for _, ix := range append([]SubtreeIndex{x}, more...) {
@@ -733,11 +777,9 @@ func (x SubtreeIndex) Merge(more ...SubtreeIndex) SubtreeIndex {
 				cur = &SubtreeContract{Path: p}
 				by[p] = cur
 			}
-			if e.Summary != "" && !strings.Contains(cur.Summary, e.Summary) {
-				cur.Summary = strings.TrimPrefix(cur.Summary+"; "+e.Summary, "; ")
-			}
-			cur.Interface, cur.Invariants = union(cur.Interface, e.Interface), union(cur.Invariants, e.Invariants)
-			cur.SideEffects, cur.KeyFiles = union(cur.SideEffects, e.SideEffects), union(cur.KeyFiles, e.KeyFiles)
+			cur.Summary = mergeSummary(cur.Summary, e.Summary)
+			cur.Interface, cur.Invariants = unionContracts(cur.Interface, e.Interface), unionContracts(cur.Invariants, e.Invariants)
+			cur.SideEffects, cur.KeyFiles = unionContracts(cur.SideEffects, e.SideEffects), unionContracts(cur.KeyFiles, e.KeyFiles)
 		}
 	}
 	out := SubtreeIndex{SubtreeIndex: make([]SubtreeContract, 0, len(by))}
@@ -747,13 +789,35 @@ func (x SubtreeIndex) Merge(more ...SubtreeIndex) SubtreeIndex {
 	return out
 }
 
-// union is a plus the items of b it lacks, in order.
-func union(a, b []string) []string {
-	out := slices.Clone(a)
-	for _, s := range b {
-		if !slices.Contains(out, s) {
-			out = append(out, s)
+func mergeSummary(cur, next string) string {
+	if next == "" || strings.Contains(cur, next) {
+		return cur
+	}
+	if isSubtreePlaceholder(cur) {
+		return next
+	}
+	if isSubtreePlaceholder(next) {
+		return cur
+	}
+	return cur + "; " + next
+}
+
+// unionContracts merges a and b in order, dropping failure placeholders once any real entry is present.
+func unionContracts(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	hasReal := false
+	for _, list := range [][]string{a, b} {
+		for _, s := range list {
+			if !isSubtreePlaceholder(s) {
+				hasReal = true
+			}
+			if s != "" && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
 		}
+	}
+	if hasReal {
+		out = slices.DeleteFunc(out, isSubtreePlaceholder)
 	}
 	return out
 }

@@ -699,7 +699,7 @@ func TestCancelRejectsReusedSplitReviewPID(t *testing.T) {
 
 func assertReviewUnaffected(t *testing.T, rec Record) {
 	t.Helper()
-	if !rec.Alive() {
+	if !proc.Alive(rec.PID) {
 		t.Error("Cancel signalled an unrelated split review with matching command arguments")
 	}
 	saved, err := LoadRecord(rec.ID)

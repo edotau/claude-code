@@ -21,9 +21,12 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// dispatchMode handles --batch, which ends the run before a single task is built.
+// dispatchMode handles --partition-plan, --loop, and --batch, ending before a single task is built.
 func (r *askRun) dispatchMode() (int, bool) {
 	f := r.f
+	if code, done := r.partitionMode(); done {
+		return code, true
+	}
 	if code, done := r.loopMode(); done {
 		return code, true
 	}
@@ -120,11 +123,11 @@ func (r *askRun) execute() int {
 	}
 	framed, prompt, err := r.readPrompt()
 	if err != nil {
-		return failAsk(f.format, c.name, err)
+		return failAskTo(r.out, f.format, c.name, err, 1)
 	}
 	if strings.TrimSpace(prompt) == "" {
 		r.fs.Usage()
-		printAskFailure(f.format, c.name, errors.New("no task: give a prompt, or \"-\" to read stdin"))
+		printAskFailureTo(r.out, f.format, c.name, errors.New("no task: give a prompt, or \"-\" to read stdin"))
 		return 2
 	}
 	join := r.joinRecall(framed != nil, prompt)
@@ -138,7 +141,7 @@ func (r *askRun) execute() int {
 	c.debugFile = absDebugFile(c.debugFile)
 	req, err := r.request(join())
 	if err != nil {
-		return failAsk(f.format, c.name, err)
+		return failAskTo(r.out, f.format, c.name, err, 1)
 	}
 	return r.prepareAndRun(ctx, req)
 }
@@ -185,7 +188,7 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 	f, c := r.f, &r.conf
 	req, err := r.overlayedReq(ctx, req)
 	if err != nil {
-		return failAskCode(f.format, c.name, err, 2)
+		return failAskTo(r.out, f.format, c.name, err, 2)
 	}
 	cl := newClient()
 	ctx = providers.WithIdentity(ctx, f.identity)                           // unset: a paired row tries its SP first
@@ -194,21 +197,21 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 		return dryRun(ctx, req, dry, f.format, r.out)
 	}
 	if err := claimRecover(ctx); err != nil {
-		return failAsk(f.format, c.name, err)
+		return failAskTo(r.out, f.format, c.name, err, 1)
 	}
 	prepared, err := prepareRun(ctx, cl, req, r.jobRec, run)
 	if err != nil {
-		return failAskCode(f.format, c.name, err, prepareExitCode(err))
+		return failAskTo(r.out, f.format, c.name, err, prepareExitCode(err))
 	}
 	if err := takeClaim(r.jobRec, prepared.Record.ID); err != nil {
 		if r.jobRec != nil {
 			agent.RecordRefusal(r.jobRec.Agent, req, r.jobRec, err)
 		}
-		return failAsk(f.format, c.name, err)
+		return failAskTo(r.out, f.format, c.name, err, 1)
 	}
 	finishRecover(ctx, prepared.Record.ID)
 	if err := startAsk(ctx, r.jobRec, &prepared.Record); err != nil {
-		return failAsk(f.format, c.name, err)
+		return failAskTo(r.out, f.format, c.name, err, 1)
 	}
 	markRetryOf(ctx, &prepared.Record, f.background)
 	saveErr := startPrepared(cl, prepared, f.background)
@@ -367,23 +370,33 @@ func reportBackgroundStart(format string, rec agent.Record) error {
 }
 
 // failAsk reports a pre-run failure; with --format json it prints the same envelope a run would.
-func failAsk(format, agentName string, err error) int { return failAskCode(format, agentName, err, 1) }
+func failAsk(format, agentName string, err error) int {
+	return failAskTo(os.Stdout, format, agentName, err, 1)
+}
 
 // failAskCode is failAsk exiting with code (2 for a usage error).
 func failAskCode(format, agentName string, err error, code int) int {
-	printAskFailure(format, agentName, err)
+	return failAskTo(os.Stdout, format, agentName, err, code)
+}
+
+// failAskTo writes the failure envelope to w (default os.Stdout) and returns code.
+func failAskTo(w io.Writer, format, agentName string, err error, code int) int {
+	printAskFailureTo(w, format, agentName, err)
 	helptext.Fail("ask: %v", err)
 	return code
 }
 
-// printAskFailure prints the typed failure envelope on stdout when format is json; a lost write is noted on stderr.
-func printAskFailure(format, agentName string, err error) {
+// printAskFailureTo prints the typed failure envelope on w (default os.Stdout) when format is json.
+func printAskFailureTo(w io.Writer, format, agentName string, err error) {
+	if w == nil {
+		w = os.Stdout
+	}
 	var werr error
 	switch format {
 	case helptext.JSON:
-		werr = writeEnvelope(os.Stdout, wire.FailureEnvelope(agentName, err))
+		werr = writeEnvelope(w, wire.FailureEnvelope(agentName, err))
 	case agent.FormatStreamJSON:
-		werr = stdoutSink(format, "").Emit(wire.ResultEvent(wire.FailureEnvelope(agentName, err)))
+		werr = sinkTo(w, format, "").Emit(wire.ResultEvent(wire.FailureEnvelope(agentName, err)))
 	}
 	if werr != nil {
 		fmt.Fprintf(os.Stderr, "ask: failure envelope not written to stdout: %v\n", werr)

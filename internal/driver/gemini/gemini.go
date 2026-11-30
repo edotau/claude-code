@@ -511,8 +511,16 @@ type idleSink struct {
 
 func (s *idleSink) Emit(ev wire.Event) error {
 	s.idle.Spoke()
-	if ev.Type == wire.EventProgress {
+	switch ev.Type {
+	case wire.EventProgress:
 		s.idle.Pause()
+	case wire.EventToolUse:
+		s.idle.ToolCall()
+		s.idle.Pause()
+	case wire.EventResult:
+		s.idle.Delivered()
+	default:
+		s.idle.Beat(ev.Type)
 	}
 	return s.Sink.Emit(ev)
 }
@@ -563,7 +571,9 @@ func agyPrintTimeoutErr(err error, r agyRequest, stderr string, took time.Durati
 		return err
 	}
 	missing, msg := errors.Is(err, errAgyMissingResult), err.Error()
-	if !missing && !strings.Contains(msg, "partial result") && !strings.Contains(msg, "empty answer") {
+	low := strings.ToLower(msg)
+	if !missing && !strings.Contains(msg, "partial result") && !strings.Contains(msg, "empty answer") &&
+		!strings.Contains(low, "print timeout") && !strings.Contains(low, "print_timeout") {
 		return err
 	}
 	if !agyPrintTimedOut(stderr, r.DebugFile, took, r.PrintTimeout) {
@@ -991,6 +1001,8 @@ func newAgyRequest(p agent.CLIPrep, req agent.RunOptions) agyRequest {
 
 // agyLive holds `agy --input-format stream-json`: one conversation, one NDJSON line per turn.
 type agyLive struct {
+	cmd     *exec.Cmd
+	ctx     context.Context
 	tools   bool
 	cwd     string // every turn's shell dir
 	intro   string // emulated system prompts, owed to the first turn only
@@ -1036,6 +1048,7 @@ func (b *agyLive) Build(ctx context.Context, req agent.RunOptions) (*exec.Cmd, *
 	if err := bindAgyChild(cmd); err != nil {
 		return nil, nil, "", err
 	}
+	b.cmd, b.ctx = cmd, ctx
 	return cmd, tail, p.Result.Provider, nil
 }
 
@@ -1049,9 +1062,21 @@ func (b *agyLive) WriteTurn(w io.Writer, prompt string) error {
 	return err
 }
 
-// Parse subtracts the usage already reported: agy's result usage is cumulative over the conversation.
+// Parse subtracts the usage already reported and kills a live child whose turn goes silent past IdleLimit.
 func (b *agyLive) Parse(dec *bufio.Reader, sink wire.Sink, lg func(kind, text string)) (wire.Result, error) {
+	var wd *agent.IdleTimeout
+	if b.cmd != nil {
+		wd = agent.NewIdleTimeout("gemini", agent.IdleLimitFor("gemini"), func() { _ = b.cmd.Cancel() })
+		if b.ctx != nil {
+			wd.Follow(b.ctx)
+		}
+		defer wd.Stop()
+		sink = &idleSink{Sink: sink, idle: wd}
+	}
 	res, err := parseAgyEvents(dec, sink, true, lg)
+	if serr := wd.Err(); serr != nil {
+		err = serr
+	}
 	if err != nil && !agent.IsResultError(err) {
 		return res, err
 	}

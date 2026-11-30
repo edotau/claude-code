@@ -244,15 +244,98 @@ func holdLanes(repo *Repo, names, held []string, res *[]DrainResult, fn func(hel
 	}
 }
 
-// batchRun is one batch: the collector this run created and each picked lane's head when it was copied.
+// batchRun is one batch: the collector this run created (or a named collector) and each picked lane's head.
 type batchRun struct {
 	collector, dir, branch string
+	named                  bool // user-named collector: never discarded or bypassed by lane-by-lane fallback
 	heads                  map[string]string
 	pickHead               string // the collector head after the picks
 	lanes                  []collapseLane
 	picked, conflicted     []string
 	tried                  map[string]bool
 	res                    []DrainResult
+}
+
+// CollapseLand picks optional lanes into a named collector, reviews it once, and optionally lands it.
+func CollapseLand(ctx context.Context, repo *Repo, creq CollapseRequest, lreq LandRequest) ([]DrainResult, error) {
+	if lreq.Out == nil {
+		lreq.Out = cmp.Or(creq.Out, io.Writer(os.Stdout))
+	}
+	if lreq.Err == nil {
+		lreq.Err = os.Stderr
+	}
+	if creq.DryRun {
+		return collapseLandDryRun(ctx, repo, creq)
+	}
+	dir, err := collapseCollector(repo, creq)
+	if err != nil {
+		return nil, err
+	}
+	branch, _ := currentWorktreeBranch(dir)
+	b := &batchRun{collector: creq.Collector, dir: dir, branch: branch, named: true,
+		heads: map[string]string{}, tried: map[string]bool{}}
+	if len(creq.Lanes) > 0 {
+		holdLanes(repo, creq.Lanes, nil, &b.res, func(held []string) {
+			if len(held) > 0 {
+				b.add(ctx, repo, lreq, held)
+			}
+		})
+	}
+	if len(creq.Lanes) > 0 && len(b.picked) == 0 {
+		b.leaveConflicted()
+		return b.res, fmt.Errorf("%w: no lanes picked into %s", ErrCollapseStopped, creq.Collector)
+	}
+	b.review(ctx, repo, lreq)
+	if creq.Land {
+		lreq.Stage = false
+		b.landNamed(ctx, repo, lreq)
+	}
+	return b.res, collapseLandErr(b)
+}
+
+func collapseLandDryRun(ctx context.Context, repo *Repo, creq CollapseRequest) ([]DrainResult, error) {
+	if len(creq.Lanes) > 0 {
+		if _, err := CollapsePick(ctx, repo, creq); err != nil {
+			return nil, err
+		}
+	}
+	if creq.Review || creq.Land {
+		fmt.Fprintf(creq.Out, "would review collector %s\n", creq.Collector)
+	}
+	if creq.Land {
+		fmt.Fprintf(creq.Out, "would land collector %s\n", creq.Collector)
+	}
+	return nil, nil
+}
+
+// landNamed lands a user-named collector once without falling back to lane-by-lane lands.
+func (b *batchRun) landNamed(ctx context.Context, repo *Repo, req LandRequest) {
+	var head string
+	breq := req
+	breq.Name, breq.ReviewChecked, breq.AfterLand = b.collector, false, func(h string) { head = h }
+	out, err := batchLand(ctx, repo, breq)
+	if head != "" || (err == nil && !out.Blocked) {
+		if !req.NoClean {
+			b.closeLanes(ctx, repo, req, head, err)
+		}
+		if len(b.lanes) == 0 {
+			b.res = append(b.res, DrainResult{Lane: b.collector, Landed: true})
+		}
+		return
+	}
+	b.notLanded(ctx, repo, req, err)
+}
+
+func collapseLandErr(b *batchRun) error {
+	for _, r := range b.res {
+		if r.Err != nil {
+			return r.Err
+		}
+		if r.Left != "" && strings.Contains(r.Left, "review is not clean") {
+			return fmt.Errorf("%w: %s", errReviewNotClean, r.Left)
+		}
+	}
+	return nil
 }
 
 // landBatch holds every source lane's lease, picks the lanes into one collector, gates and lands it once.
@@ -345,6 +428,15 @@ func (b *batchRun) notLanded(ctx context.Context, repo *Repo, req LandRequest, e
 		b.keepQueued(ctx, repo, req, err)
 		return
 	}
+	if b.named {
+		for _, n := range b.picked {
+			b.res = append(b.res, DrainResult{Lane: n, Err: cmp.Or(err, errors.New("collector blocked by its plan"))})
+		}
+		if len(b.picked) == 0 {
+			b.res = append(b.res, DrainResult{Lane: b.collector, Err: cmp.Or(err, errors.New("collector blocked by its plan"))})
+		}
+		return
+	}
 	b.discard(repo, req.Err)
 	if err != nil && outcomeOf(err) == OutcomeGateFailed {
 		fmt.Fprintf(req.Out, "drain: batch gate failed; landing the %d lanes one by one\n", len(b.picked))
@@ -432,14 +524,14 @@ func (b *batchRun) add(ctx context.Context, repo *Repo, req LandRequest, names [
 		}
 		b.res = append(b.res, DrainResult{Lane: l.name, Left: cmp.Or(droppedWhy(o.Dropped, l.name), errText(err, "not picked"))})
 	}
-	if len(b.picked) == 0 {
+	if len(b.picked) == 0 && !b.named {
 		b.discard(repo, req.Err)
 		b.collector, b.dir, b.branch = "", "", ""
 	}
 }
 
 // pick copies lanes into the collector, creating it when this run has none yet.
-func (b *batchRun) pick(ctx context.Context, repo *Repo, creq CollapseRequest, lanes []collapseLane) (o pickOutcome, err error) {
+func (b *batchRun) pick(ctx context.Context, repo *Repo, creq CollapseRequest, lanes []collapseLane) (o PickOutcome, err error) {
 	if b.collector == "" {
 		if err = b.create(repo); err != nil {
 			return o, err
@@ -553,7 +645,7 @@ func errText(err error, fallback string) string {
 }
 
 // pickBatch cherry-picks lanes into the collector dir under its lease; a conflicting lane is dropped.
-func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (o pickOutcome, err error) {
+func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (o PickOutcome, err error) {
 	err = withWorktreeLease(repo, creq.Collector, func() error {
 		if err := collapseReady(ctx, dir); err != nil {
 			return err
@@ -650,7 +742,7 @@ func laneContentIn(ctx context.Context, main, laneHead, collectorHead string) (s
 
 // deleteBranch removes the collector branch this run created once its batch landed; a failure only warns.
 func (b *batchRun) deleteBranch(repo *Repo, log io.Writer) {
-	if b.branch == "" {
+	if b.branch == "" || b.named {
 		return
 	}
 	ctx, cancel := gitTimeoutCtx()
@@ -662,7 +754,7 @@ func (b *batchRun) deleteBranch(repo *Repo, log io.Writer) {
 
 // discard deletes the collector this run created, never by force when something other than its picks dirtied it.
 func (b *batchRun) discard(repo *Repo, log io.Writer) {
-	if b.collector == "" {
+	if b.collector == "" || b.named {
 		return
 	}
 	left := func(why string) {

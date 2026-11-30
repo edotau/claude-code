@@ -47,12 +47,15 @@ func ChildCmd(ctx context.Context, bin string, argv, env []string, dir, stdin st
 	return cmd, tail
 }
 
-// ChildErr names a failed child by its stderr tail; a deadline surfaces as ctx.Err for classification.
+// ChildErr names a failed child by its stderr tail; a deadline surfaces as ctx.Err with stderr context when present.
 func ChildErr(ctx context.Context, name string, err error, tail *retry.TailBuffer) error {
 	if err == nil {
 		return nil
 	}
 	if ctx.Err() != nil {
+		if t := stderrTail(tail.String()); t != "" {
+			return fmt.Errorf("%s: %w: %s", name, ctx.Err(), t)
+		}
 		return fmt.Errorf("%s: %w", name, ctx.Err())
 	}
 	if t := stderrTail(tail.String()); t != "" {

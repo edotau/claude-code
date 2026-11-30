@@ -351,7 +351,11 @@ func lastMessage(eventsPath string) string {
 			return
 		}
 		if ev.Sep {
-			msg.Reset()
+			if msg.Len() > 0 && strings.Contains(ev.Text, "\nUNFIXED:") {
+				msg.WriteString("\n\n") // Pi's handback footer appends to the turn's prose instead of wiping it
+			} else {
+				msg.Reset()
+			}
 		}
 		msg.WriteString(ev.Text)
 	})
@@ -422,7 +426,7 @@ type AskWords struct {
 
 // askBoolFlags are ask's boolean flags; every other registered flag takes a value (a test pins both lists to ask's).
 var askBoolFlags = strings.Fields("native tools read-only no-tools no-persist direct autonomous fleet " +
-	"enable-memory user stdin-framed live background fail-fast diff index dry-run loop status fresh recover carry")
+	"enable-memory user stdin-framed live background fail-fast diff index dry-run partition-plan loop status fresh recover carry")
 
 // ParseAskWords parses words as ask does (flags anywhere, none after "--"); ok is false where ask would exit 2.
 func ParseAskWords(words []string) (AskWords, bool) {
@@ -504,7 +508,7 @@ func (a AskWords) Prompt() string {
 var askValueFlags = strings.Fields("agent agents fallback profile provider model effort workdir session debug-file " +
 	"attach keep-env env overlay system-prompt append-system-prompt output-schema timeout host " +
 	"format dirs files max-files max-file-bytes rubric retry job batch jobs save spec brief " +
-	"loop-rounds loop-planner loop-budget-tokens loop-resume waves wave gate profiles codemode runner tier plan-task google-tools")
+	"loop-rounds loop-planner loop-budget-tokens loop-resume waves wave gate collapse profiles emit-dir codemode runner tier plan-task google-tools")
 
 // MaxBashTimeout is the host's Bash tool ceiling; waitMargin lets `agents wait` exit 4 before the tool kills it.
 const (

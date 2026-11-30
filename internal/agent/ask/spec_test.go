@@ -424,7 +424,7 @@ func TestSpecOverlayAndFlagLinesEqual(t *testing.T) {
 func TestFlagIsKey(t *testing.T) {
 	stay := []string{"workdir", "session", "attach", "format", "retry", "recover", "live", "background", "carry", "save",
 		"job", "batch", "jobs", "fail-fast", "loop", "loop-rounds", "loop-planner", "loop-budget-tokens", "loop-resume",
-		"overlay", "dry-run", "stdin-framed", "waves", "wave", "status", "fresh", "gate", "profiles"}
+		"overlay", "dry-run", "partition-plan", "emit-dir", "stdin-framed", "waves", "wave", "status", "fresh", "gate", "collapse", "profiles"}
 	task := []string{"plan-task", "dirs", "files", "diff", "index", "max-files", "max-file-bytes", "rubric"}
 	keys := map[string]bool{}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[agentconfig.Overlay]()) {
@@ -447,8 +447,8 @@ func TestFlagIsKey(t *testing.T) {
 			t.Errorf("listed flag --%s is not an ask flag", n)
 		}
 	}
-	if len(stay) != 28 || len(askKeys) != 28 {
-		t.Errorf("stay flags %d, config keys %d; want 28 and 28", len(stay), len(askKeys))
+	if len(stay) != 31 || len(askKeys) != 28 {
+		t.Errorf("stay flags %d, config keys %d; want 31 and 28", len(stay), len(askKeys))
 	}
 }
 

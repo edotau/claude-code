@@ -34,11 +34,12 @@ type FingerprintFunc func(path string) (string, error)
 
 // State is the resume record of one plan run, stored as state.json.
 type State struct {
-	Plan  string            `json:"plan"`
-	Next  string            `json:"next"`
-	Base  string            `json:"base"`  // git rev-parse HEAD at launch
-	Dirty map[string]string `json:"dirty"` // path -> fingerprint of every file already dirty at launch
-	Waves []WaveState       `json:"waves"`
+	Plan      string            `json:"plan"`
+	Next      string            `json:"next"`
+	Base      string            `json:"base"`                // git rev-parse HEAD at launch
+	Collector string            `json:"collector,omitempty"` // collector lane when --collapse is set
+	Dirty     map[string]string `json:"dirty"`               // path -> fingerprint of every file already dirty at launch
+	Waves     []WaveState       `json:"waves"`
 }
 
 // WaveState is one wave's record; Status is a WaveState* constant.
@@ -76,6 +77,7 @@ type LeafState struct {
 	Scoped       bool              `json:"scoped"`                 // launched with writes to other packages' files denied
 	ElapsedMs    int64             `json:"elapsed_ms,omitempty"`   // the dispatch's run time, from its routing proof
 	Blocked      string            `json:"blocked,omitempty"`      // why a skipped leaf never launched
+	Collapsed    string            `json:"collapsed,omitempty"`    // collector HEAD after the lane was picked
 	SubtreeIndex wire.SubtreeIndex `json:"subtree_index,omitzero"` // its latest return only, so a rerun replaces it
 }
 

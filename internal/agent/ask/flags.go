@@ -49,7 +49,8 @@ type askFlags struct {
 	recover, stdinFramed, live, background, failFast, carry                   bool
 	jobs, maxFiles, maxFileBytes                                              int
 	dirs, files, save                                                         string
-	diff, index                                                               bool
+	diff, index, partitionPlan                                                bool
+	emitDir                                                                   string
 	pack                                                                      *pack.Spec
 	attach                                                                    attachFlag
 	brief, verify, action                                                     string
@@ -124,7 +125,7 @@ func registerConfFlags(fs *flag.FlagSet, c *runConf) {
 	fs.StringVar(&c.codemode, "codemode", "", strings.Join(agentid.CodeModeAgents(), "|")+": "+strings.Join(route.Codemodes, "|")+"; off overrides CODEMODE; on/only need --tools; only is pi's")
 	fs.StringVar(&c.runner, "runner", "", strings.Join(route.Runners, "|")+": pi runner (default on Databricks) or the agent's own CLI")
 	fs.StringVar(&c.googleTools, "google-tools", "", "gemini: Google built-ins, comma list (search,url,code)")
-	fs.DurationVar(&c.timeout, "timeout", agent.DefaultToolsTimeout, "wall time, no maximum; idle 15m w/o tokens stops it; past 10m Bash cap use --background")
+	fs.DurationVar(&c.timeout, "timeout", 0, "wall time (default 45m with --tools, 10m without); idle 15m w/o tokens stops it; past 10m Bash cap use --background")
 	fs.StringVar(&c.host, "host", "", "ssh host (alias, tailnet, auto); confinement rides")
 }
 
@@ -165,6 +166,8 @@ func askRunFlags(fs *flag.FlagSet, f *askFlags) {
 	registerOverlayFlag(fs, &f.overlay)
 	fs.StringVar(&f.brief, "brief", "", "the task as JSON (prompt, own, report, verify, contract, action): file, inline {...} or -")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print route and argv; no model call")
+	fs.BoolVar(&f.partitionPlan, "partition-plan", false, "build deterministic Adaptive Depth Partitioning plan; no model call")
+	fs.StringVar(&f.emitDir, "emit-dir", "", "with --partition-plan: write plan.json, chunk manifests, ask.jsonl and waves.jsonl")
 	registerWavesFlags(fs, f)
 }
 
@@ -175,6 +178,7 @@ func registerWavesFlags(fs *flag.FlagSet, f *askFlags) {
 	fs.Bool("status", false, "with --waves, print saved state without launching")
 	fs.Bool("fresh", false, "with --waves, discard saved state and use current HEAD")
 	fs.String("gate", "", "with --waves, override the wave gate command")
+	fs.String("collapse", "", "with --waves, pick passing lanes into this collector")
 	fs.String("profiles", "", "with --waves, leaf profiles (comma-separated)")
 }
 

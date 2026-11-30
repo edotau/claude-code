@@ -43,6 +43,7 @@ func registerDispatchWaves(fs *flag.FlagSet) *waves.Options {
 	fs.BoolVar(&o.Status, "status", false, "with --waves, print saved state without launching")
 	fs.BoolVar(&o.Fresh, "fresh", false, "with --waves, discard saved state and use current HEAD")
 	fs.StringVar(&o.Gate, "gate", "", "with --waves, override the wave gate command")
+	fs.StringVar(&o.Collapse, "collapse", "", "with --waves, pick passing lanes into this collector")
 	fs.StringVar(&o.Provider, "provider", "", "with --waves, provider for every leaf")
 	for _, name := range []string{"profile", "profiles"} {
 		helptext.ListVar(fs, &o.Profiles, name, "PROFILE", "with --waves, leaf profiles (repeatable or comma-separated)", true)

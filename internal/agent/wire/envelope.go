@@ -132,22 +132,22 @@ type StoppedAt struct {
 
 // Handback is the typed outcome a run reports; the answer's footer is only its rendering (Footer).
 type Handback struct {
-	Status  string   `json:"status" jsonschema:"enum=DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED"`
-	Summary string   `json:"summary"`
-	Unfixed []string `json:"unfixed"`
+	Status  string   `json:"status" jsonschema:"enum=DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED,description=final task verdict"`
+	Summary string   `json:"summary" jsonschema:"description=concise outcome and observable proof"`
+	Unfixed []string `json:"unfixed" jsonschema:"description=items not fixed; empty list when none"`
 	// Tests and Method are empty when the worker did not state them (unmet for a contract).
-	Tests        contract.Tests  `json:"tests,omitempty" jsonschema:"enum=judged|executed|unknown"`
-	Method       contract.Method `json:"method,omitempty" jsonschema:"enum=solo|fleet"`
-	Changes      []Change        `json:"changes"` // no omitempty: an empty list must survive a re-marshal for HandbackSchema(true)
+	Tests        contract.Tests  `json:"tests,omitempty" jsonschema:"enum=judged|executed|unknown,description=whether tests ran"`
+	Method       contract.Method `json:"method,omitempty" jsonschema:"enum=solo|fleet,description=solo or fleet sub-contract"`
+	Changes      []Change        `json:"changes" jsonschema:"description=file edits made; required when owning files"` // no omitempty: empty list survives re-marshal
 	SubtreeIndex                 // subtree_index: the paths the leaf read or owns, bottom-up
 }
 
 // Change is one edit a writing leaf reports; String is the review loop's `file:line — what — assumption` line.
 type Change struct {
-	File       string `json:"file"`
-	Line       int    `json:"line"`
-	What       string `json:"what"`
-	Assumption string `json:"assumption"`
+	File       string `json:"file" jsonschema:"description=repo-relative file path"`
+	Line       int    `json:"line" jsonschema:"description=1-based starting line of edit"`
+	What       string `json:"what" jsonschema:"description=short description of the edit"`
+	Assumption string `json:"assumption" jsonschema:"description=key invariant or assumption relied on"`
 }
 
 func (c Change) String() string {
@@ -367,6 +367,17 @@ var envelopeKindTokens = map[retry.Kind]string{
 	retry.KindAuth: "auth", retry.KindRateLimit: "rate_limit", retry.KindTransient: "transient", retry.KindQuota: "quota",
 }
 
+// isTimeoutErr reports whether err wraps an error declaring Timeout() == true (e.g. idle/stall sentinels).
+func isTimeoutErr(err error) bool {
+	if te, ok := errors.AsType[interface {
+		error
+		Timeout() bool
+	}](err); ok {
+		return te.Timeout()
+	}
+	return false
+}
+
 // KindOf is the failure class of an envelope error token, the inverse of ErrorKind's table; unknown is fatal.
 func KindOf(token string) retry.Kind {
 	for k, t := range envelopeKindTokens {
@@ -385,7 +396,7 @@ func ErrorKind(err error) string {
 	switch {
 	case errors.Is(err, errSchema):
 		return "schema"
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded) || isTimeoutErr(err):
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"

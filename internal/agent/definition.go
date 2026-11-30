@@ -302,7 +302,7 @@ func ResolveSchema(explicit string, writes, optOut bool) string {
 func applySchema(c Caps, req RunOptions, emulated []string) (RunOptions, []string) {
 	switch {
 	case req.OutputSchema == "" || c.OutputSchema == Native:
-	case c.OutputSchema == None && wire.IsHandbackSchema(req.OutputSchema): // pi answers through its handback tool
+	case c.OutputSchema == None && !req.NoTools && !req.HTTPDirect && (c.Tools != Native || req.Tools) && wire.IsHandbackSchema(req.OutputSchema): // pi answers through its handback tool
 		req.Prompt += "\n\n" + assets.PiHandback() // unconditional: quoted review material must not suppress it
 	default: // the answer is validated either way; only the instruction differs
 		req.Prompt += wire.SchemaInstruction(req.OutputSchema)
@@ -317,28 +317,43 @@ func checkPersonaModel(p *Schema) error { return providers.CheckModelShared(p.Mo
 // adoptHandback sets the typed return from the checked JSON and renders the answer from it.
 func adoptHandback(res *wire.Result) {
 	if h, _, err := wire.Decode[wire.Handback](string(res.Structured)); err == nil {
+		footer := h.Footer()
+		alreadyRendered := res.Handback != nil && strings.HasSuffix(strings.TrimSpace(res.Answer), footer)
 		res.Handback = &h
-		res.Answer = strings.TrimSpace(reportProse(res.Answer) + "\n\n" + h.Footer())
+		if !alreadyRendered {
+			res.Answer = strings.TrimSpace(reportProse(res.Answer) + "\n\n" + footer)
+		}
 	}
 }
 
-// reportProse is the prose ahead of a closing json fence minus UNFIXED: lines (other footer keys stay), else "".
+// reportProse is the prose ahead of a closing json fence (or unfenced non-JSON prose) minus UNFIXED: lines.
 func reportProse(answer string) string {
-	lines := strings.Split(strings.TrimSpace(answer), "\n")
+	trimmed := strings.TrimSpace(answer)
+	if trimmed == "" || json.Valid([]byte(trimmed)) {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
 	isFence := func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "```") }
 	end := len(lines) - 1
-	if end < 1 || strings.TrimSpace(lines[end]) != "```" { // the closing fence is the last line
-		return ""
+	for end >= 1 && strings.TrimSpace(lines[end]) != "```" {
+		end--
 	}
-	start := end - 1
-	for start >= 0 && !isFence(lines[start]) {
-		start--
+	if end >= 1 && strings.TrimSpace(lines[end]) == "```" {
+		start := end - 1
+		for start >= 0 && !isFence(lines[start]) {
+			start--
+		}
+		if start >= 0 {
+			return dropUnfixedLines(lines[:start])
+		}
 	}
-	if start < 0 {
-		return ""
-	}
+	return dropUnfixedLines(lines)
+}
+
+// dropUnfixedLines strips UNFIXED: footer lines from prose lines before appending the canonical footer.
+func dropUnfixedLines(lines []string) string {
 	var keep []string
-	for _, l := range lines[:start] {
+	for _, l := range lines {
 		if !strings.HasPrefix(strings.TrimSpace(l), "UNFIXED:") {
 			keep = append(keep, l)
 		}
@@ -385,5 +400,9 @@ func proseHandback(res *wire.Result) bool {
 // repairOptions is the one-shot rerun of a rejected typed return: the answer is data, tools only for Pi's handback.
 func repairOptions(req RunOptions, engine string, err error, answer string) RunOptions {
 	req.Prompt, req.Tools = assets.AgentSchemaRepair(err.Error(), answer), engine == "pi"
+	req.Attach, req.SessionID = nil, ""
+	if req.Tools {
+		req.NoTools = false
+	}
 	return req
 }

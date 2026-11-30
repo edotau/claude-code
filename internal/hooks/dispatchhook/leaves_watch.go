@@ -146,12 +146,13 @@ func watchTickGated(in *core.Input, g *tickGate) tickResult {
 }
 
 func watchTickLocked(key string, owner int, now time.Time, mode string, g *tickGate) tickResult {
-	if due, err := claimTick(key, now); !due {
-		return stderrTick(errText("watch", err))
+	if !tickDue(key, now) {
+		return tickResult{}
 	}
 	rep, err := watchJobs(owner, now, agent.WatchLimitsFromEnv())
+	tickErr := stampTick(key, now)
 	lines, commit, werr := freshLines(key, rep.Stale, mode, g)
-	res := stderrTick(core.JoinNonEmpty("\n", errText("watch", err), errText("watch", werr)))
+	res := stderrTick(core.JoinNonEmpty("\n", errText("watch", err), errText("watch", tickErr), errText("watch", werr)))
 	res.commit = commit
 	if len(lines) > 0 {
 		res.Context = strings.Join(lines, "\n")
@@ -249,19 +250,23 @@ func watchKey(session string, owner int) string {
 	return "pid-" + strconv.Itoa(owner)
 }
 
-// claimTick stamps the session's tick when the last one is at least watchEvery old; a fresh stamp is not due.
-func claimTick(key string, now time.Time) (bool, error) {
+// tickDue reports whether the session's tick is missing or at least watchEvery old.
+func tickDue(key string, now time.Time) bool {
 	p := filepath.Join(agent.WatchDir(), key+".tick")
-	if info, err := os.Stat(p); err == nil && now.Sub(info.ModTime()) < watchEvery && !info.ModTime().After(now) {
-		return false, nil
-	}
+	info, err := os.Stat(p)
+	return err != nil || now.Sub(info.ModTime()) >= watchEvery || info.ModTime().After(now)
+}
+
+// stampTick writes the session's tick after watchJobs finishes and prunes old markers.
+func stampTick(key string, now time.Time) error {
+	p := filepath.Join(agent.WatchDir(), key+".tick")
 	if err := writeWatch(p, []byte(now.UTC().Format(time.RFC3339)+"\n"), os.O_TRUNC); err != nil {
-		return false, err
+		return err
 	}
 	if err := os.Chtimes(p, now, now); err != nil {
-		return false, err
+		return err
 	}
-	return true, pruneWatch(now)
+	return pruneWatch(now)
 }
 
 // pruneWatch removes markers untouched for watchKeep.
@@ -291,7 +296,7 @@ func freshLines(key string, stale []agent.StaleJob, mode string, g *tickGate) ([
 	var lines, add []string
 	more := 0
 	for _, s := range stale {
-		k := s.ID + " " + s.Reason
+		k := seenKey(s)
 		switch {
 		case seen[k]:
 		case len(lines) == watchLinesMax:
@@ -307,6 +312,14 @@ func freshLines(key string, stale []agent.StaleJob, mode string, g *tickGate) ([
 		return lines, nil, seenErr
 	}
 	return lines, func() error { return writeWatch(seenPath, []byte(strings.Join(add, "\n")+"\n"), os.O_APPEND) }, seenErr
+}
+
+// seenKey deduplicates alerts per job and reason, re-notifying WatchSilent every 10m of growing silence.
+func seenKey(s agent.StaleJob) string {
+	if s.Reason == agent.WatchSilent {
+		return fmt.Sprintf("%s %s %d", s.ID, s.Reason, int(s.Silence/(10*time.Minute)))
+	}
+	return s.ID + " " + s.Reason
 }
 
 // readSeen is the keys already reported; a missing file is none, a read error comes back with what was read.

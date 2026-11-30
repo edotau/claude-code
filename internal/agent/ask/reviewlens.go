@@ -362,15 +362,24 @@ func runLenses(name string, ls []lens, concept string, o ReviewOptions, in round
 	return reports
 }
 
-// runReviewers runs every reviewer on the diff at once; reports keep the reviewer order.
-func runReviewers(rs []Reviewer, diff []byte, o ReviewOptions, in roundInput) []reviewReport {
+// runReviewersSharded runs every reviewer concurrently, assigning shards[i%len(shards)] when sharded.
+func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOptions, in roundInput) []reviewReport {
 	reports := make([]reviewReport, len(rs))
 	var wg sync.WaitGroup
 	for i, r := range rs {
 		wg.Go(func() {
-			ro := o
+			ro, d := o, diff
 			ro.Model = r.Model
-			reports[i] = runReviewer(r.Agent, diff, ro, in)
+			shardLabel := ""
+			if len(shards) > 1 {
+				idx := i % len(shards)
+				d = shards[idx].Diff
+				shardLabel = fmt.Sprintf("%d/%d", idx+1, len(shards))
+				ro.Focus = strings.TrimSpace(ro.Focus + "\n" + shardFocusNote(shards, idx))
+			}
+			rep := runReviewer(r.Agent, d, ro, in)
+			rep.Run.Shard = shardLabel
+			reports[i] = rep
 		})
 	}
 	wg.Wait()
@@ -454,10 +463,20 @@ func runLens(name string, l lens, concept string, o ReviewOptions, in roundInput
 	})
 }
 
+// lensInlinePrompt keeps review findings in the final response instead of Pi's report/handback tools.
+const lensInlinePrompt = "You are a code and design reviewer. Write all findings directly in your final response as " +
+	"[CRITICAL|HIGH|MEDIUM|LOW] file:line — claim lines (or the JSON schema when requested); do not write findings to " +
+	"the report tool or collapse them into a handback tool summary."
+
 // lensAttempt runs one lens ask with the concept and context files attached; tools stay on to search the repo.
 func lensAttempt(name, prompt, concept string, o ReviewOptions, files []string) askTry {
 	// a lens is read-heavy: ask for code mode; an agent that cannot give it runs without and says so
 	args := []string{"--agent", name, "--fallback", route.FallbackAgents, "--codemode", "on"}
+	if name == "pi" {
+		args = append(args, "--system-prompt", lensInlinePrompt)
+	} else {
+		args = append(args, "--append-system-prompt", lensInlinePrompt)
+	}
 	for _, f := range append([]string{concept}, files...) {
 		args = append(args, "--attach", f)
 	}

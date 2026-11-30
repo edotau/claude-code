@@ -27,6 +27,8 @@ type CollapseRequest struct {
 	Lanes     []string
 	DryRun    bool
 	Keep      bool // leave picked lanes in place: the land drainer removes them itself once the batch has landed
+	Review    bool // run one review loop on the collector after picking
+	Land      bool // review and land the collector once (one head test)
 	Out       io.Writer
 }
 
@@ -35,15 +37,21 @@ type collapseLane struct{ name, dir, branch, pin string }
 
 // Collapse picks each lane into the collector and verifies the batch once (per lane on failure); failed lanes drop.
 func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
+	_, err := CollapsePick(ctx, repo, req)
+	return err
+}
+
+// CollapsePick is Collapse returning the picked, dropped and conflicted lane lists.
+func CollapsePick(ctx context.Context, repo *Repo, req CollapseRequest) (PickOutcome, error) {
 	lanes, err := collapseLanes(ctx, repo, req)
 	if err != nil {
-		return err
+		return PickOutcome{}, err
 	}
 	dir, err := collapseCollector(repo, req)
 	if err != nil {
-		return err
+		return PickOutcome{}, err
 	}
-	var o pickOutcome
+	var o PickOutcome
 	pick := func() (err error) {
 		o, err = collapsePicks(ctx, repo, dir, lanes, req)
 		return err
@@ -60,12 +68,15 @@ func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 		})
 	}
 	if err != nil {
-		return err
+		return o, err
 	}
-	picked, dropped := o.Picked, o.Dropped
+	return o, collapseReport(repo, dir, req, o, len(lanes))
+}
+
+func collapseReport(repo *Repo, dir string, req CollapseRequest, o PickOutcome, total int) error {
 	fmt.Fprintf(req.Out, "collector %s: %d lanes picked (%s), %d dropped\n",
-		req.Collector, len(picked), strings.Join(picked, " "), len(dropped))
-	if len(picked) > 0 {
+		req.Collector, len(o.Picked), strings.Join(o.Picked, " "), len(o.Dropped))
+	if len(o.Picked) > 0 && !req.Review && !req.Land {
 		base := ""
 		if branch, branchErr := currentWorktreeBranch(repo.Main); branchErr == nil {
 			base = " --base " + textutil.QuoteSH(branch)
@@ -73,8 +84,8 @@ func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 		fmt.Fprintf(req.Out, "next: cd %s && claude-code review loop%s, then claude-code worktree land %s\n",
 			textutil.QuoteSH(dir), base, req.Collector)
 	}
-	if len(dropped) > 0 {
-		return fmt.Errorf("%w: dropped %d of %d lanes: %s", ErrCollapseStopped, len(dropped), len(lanes), strings.Join(dropped, "; "))
+	if len(o.Dropped) > 0 {
+		return fmt.Errorf("%w: dropped %d of %d lanes: %s", ErrCollapseStopped, len(o.Dropped), total, strings.Join(o.Dropped, "; "))
 	}
 	return nil
 }
@@ -92,23 +103,23 @@ type pickedLane struct {
 // errPickConflict marks a lane whose cherry-pick conflicted with the collector; the drainer resolves it later.
 var errPickConflict = errors.New("conflict")
 
-// pickOutcome is one pick run: lanes picked, lanes dropped ("name (reason)") and, of those, the conflicted names.
-type pickOutcome struct{ Picked, Dropped, Conflicted []string }
+// PickOutcome is one pick run: lanes picked, lanes dropped ("name (reason)") and, of those, the conflicted names.
+type PickOutcome struct{ Picked, Dropped, Conflicted []string }
 
 // collapsePicks picks (or previews) each lane in order, verifying once across the batch (or per lane if that fails).
-func collapsePicks(ctx context.Context, repo *Repo, dir string, lanes []collapseLane, req CollapseRequest) (pickOutcome, error) {
+func collapsePicks(ctx context.Context, repo *Repo, dir string, lanes []collapseLane, req CollapseRequest) (PickOutcome, error) {
 	start := headOf(dir)
 	steps, files, err := collapseTryPicks(ctx, dir, lanes, req.DryRun, false)
 	if err != nil {
-		return pickOutcome{}, err
+		return PickOutcome{}, err
 	}
 	if !req.DryRun {
 		if verr := collapseVerify(ctx, dir, files); verr != nil {
 			if rerr := collapseRestore(dir, start, verr); errors.Is(rerr, errCollapseRestore) {
-				return pickOutcome{}, fmt.Errorf("%w: %v", ErrCollapseStopped, rerr)
+				return PickOutcome{}, fmt.Errorf("%w: %v", ErrCollapseStopped, rerr)
 			}
 			if steps, _, err = collapseTryPicks(ctx, dir, lanes, false, true); err != nil {
-				return pickOutcome{}, err
+				return PickOutcome{}, err
 			}
 		}
 	}
@@ -140,7 +151,7 @@ func collapseTryPicks(ctx context.Context, dir string, lanes []collapseLane, dry
 	return steps, allFiles, nil
 }
 
-func finishCollapsed(ctx context.Context, repo *Repo, dir string, steps []pickedLane, req CollapseRequest) (o pickOutcome, err error) {
+func finishCollapsed(ctx context.Context, repo *Repo, dir string, steps []pickedLane, req CollapseRequest) (o PickOutcome, err error) {
 	for _, s := range steps {
 		if s.drop != "" {
 			o.Dropped = append(o.Dropped, fmt.Sprintf("%s (%s)", s.lane.name, s.drop))
