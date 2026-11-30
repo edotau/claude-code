@@ -163,7 +163,7 @@ func readyTasks(root string, plan Plan, lines []string) []ReadyTask {
 		if _, err := os.Stat(brief); brief != "" && err == nil {
 			r.Brief = brief
 		}
-		r.Reason = cmp.Or(blockReason(t, attrs["blocked by"], byID), launchReason(r, t.Claim))
+		r.Reason = cmp.Or(blockReason(t, attrs["blocked by"], byID), launchReason(r, t))
 		out = append(out, r)
 	}
 	return out
@@ -183,11 +183,13 @@ func ownLine(lines []string, t Task) string {
 	return title
 }
 
-// launchReason is why no new leaf can take r: a plan claim, no leaf: on its line, or a main-session step.
-func launchReason(r ReadyTask, claim string) string {
+// launchReason is why no new leaf can take r: a plan claim, a lane mark, no leaf: on its line, or a main-session step.
+func launchReason(r ReadyTask, t Task) string {
 	switch {
-	case claim != "":
-		return "claimed: " + claim
+	case t.Claim != "":
+		return "claimed: " + t.Claim
+	case t.Lane != "":
+		return "pending landing: in lane " + t.Lane + " (" + t.LaneSha + ")"
 	case r.Leaf == "":
 		return "no leaf: on the line"
 	case r.Leaf == "in-context" || strings.HasSuffix(r.ID, ".V"):

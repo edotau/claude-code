@@ -389,6 +389,21 @@ func mergeTips(dir string, tips []string) error {
 	return nil
 }
 
+func init() {
+	plans.PlaceLane = func(root, name string) (string, error) {
+		repo, err := worktree.ResolveRepo(root)
+		if err != nil {
+			return "", err
+		}
+		head, err := proc.RunGit(context.Background(), root, "rev-parse", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		l, err := (&laneSet{}).open(repo, name, name, strings.TrimSpace(head), nil, io.Discard) // open blockers hold a task, so none to stack on
+		return l.dir, err
+	}
+}
+
 // place gives each spec its own lane <slug>-<id> (on stack[id]'s blocker lanes) and moves its workdir and owns in.
 func (ls *laneSet) place(specs []Spec, live, slug string, stack map[string][]string, log io.Writer) error {
 	repo, err := worktree.ResolveRepo(live)

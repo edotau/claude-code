@@ -146,7 +146,7 @@ func pruneAutofill(root string) {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-		if wd := batchRoot(id); wd == "" || wd == root {
+		if wd := batchRoot(id); wd == "" || wd == root || filepath.Base(filepath.Dir(wd)) == strings.TrimPrefix(filepath.Base(root), ".") {
 			_ = os.Remove(filepath.Join(autofillDir(), e.Name()))
 		}
 	}
@@ -326,6 +326,7 @@ type autofillJob struct {
 	root, planID              string // planID is the plan's own id for the task, the one ClaimFree finds
 	task                      ReadyTask
 	key, agent, model, prompt string
+	dir                       string // the task's own lane, where its leaf works; "" until launch opens it
 }
 
 // autofillJobFor builds r's job, or why it is held; stop means nothing more may go out (spend cap).
@@ -513,6 +514,22 @@ func (j autofillJob) launch(ctx context.Context) string {
 	return ""
 }
 
+// PlaceLane opens (or resumes) lane name of the repo at root and returns its directory; nil links no lane creator.
+var PlaceLane func(root, name string) (string, error)
+
+// openLane puts j's leaf in its own lane named id and points the brief's live-checkout paths into it (R23).
+func (j *autofillJob) openLane(id string) error {
+	if PlaceLane == nil {
+		return errors.New("no lane creator linked")
+	}
+	dir, err := PlaceLane(j.root, id)
+	if err != nil {
+		return err
+	}
+	j.dir, j.prompt = dir, strings.ReplaceAll(j.prompt, j.root, dir)
+	return nil
+}
+
 // releaseUnsent frees j's claim and batch of a dispatch that never started; "" or the failure to release.
 func releaseUnsent(j autofillJob, id, batch string) string {
 	if err := ClearClaimOwned(j.task.Plan, j.planID, id); err != nil {
@@ -539,7 +556,10 @@ func (j autofillJob) route() string {
 }
 
 // write saves the one batch line and returns its path.
-func (j autofillJob) write(id string) (string, error) {
+func (j *autofillJob) write(id string) (string, error) {
+	if err := j.openLane(id); err != nil {
+		return "", err
+	}
 	tools := true
 	line, err := json.Marshal(struct { // the line's overlay is its only setting; a line overlay model is typed (overlay-p1b)
 		ID       string            `json:"id"`
@@ -549,7 +569,7 @@ func (j autofillJob) write(id string) (string, error) {
 		Workdir  string            `json:"workdir"`
 		Tools    *bool             `json:"tools"`
 		PlanTask string            `json:"plan_task"`
-	}{id, j.agent, map[string]string{"model": j.model}, j.prompt, j.root, &tools, j.key})
+	}{id, j.agent, map[string]string{"model": j.model}, j.prompt, cmp.Or(j.dir, j.root), &tools, j.key})
 	if err != nil {
 		return "", err
 	}
