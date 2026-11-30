@@ -29,9 +29,9 @@ func TestParseLegacy(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	for r, ok := range map[Route]bool{
-		{}: true, {Provider: "databricks", Profile: "qa", Identity: "sp"}: true, {Provider: "github", Account: "a"}: true,
-		{Profile: "qa"}: false, {Identity: "sp"}: false, {Account: "a"}: false,
-		{Provider: "github", Identity: "sp"}: false, {Provider: "databricks", Account: "a"}: false,
+		{}: true, {Provider: "databricks", Profile: "qa", Identity: "user"}: true, {Provider: "github", Account: "a"}: true,
+		{Profile: "qa"}: false, {Identity: "user"}: false, {Account: "a"}: false,
+		{Provider: "github", Identity: "user"}: false, {Provider: "databricks", Account: "a"}: false,
 		{Provider: "databricks", Host: "h", Remote: "r"}: false, {Host: "h"}: true,
 		{Provider: "databricks", Profile: "a:b"}: false, {Provider: "databricks", Profile: "a b"}: false,
 	} {

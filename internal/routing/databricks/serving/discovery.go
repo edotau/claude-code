@@ -154,21 +154,9 @@ func servingDiscoveryKey(scope Scope) string {
 // SubjectKeyPrefix starts every remembered-subject cache record name.
 const SubjectKeyPrefix = "model-discovery-subject/v1/"
 
-// identityTag is the credential identity a ctx selects for p (user, sp, auto, or auto's headless SP-first order).
+// identityTag labels the credential selected for p's discovery cache.
 func identityTag(ctx context.Context, p *providers.Provider) string {
-	as := providers.IdentityFrom(ctx)
-	flag := as
-	if as == providers.IdentityHeadless {
-		flag = ""
-	}
-	mode, err := providers.ResolveIdentity(p.Identity, flag)
-	switch {
-	case err != nil:
-		return as
-	case as == providers.IdentityHeadless && mode == providers.IdentityAuto:
-		return providers.IdentityHeadless
-	}
-	return mode
+	return providers.CredentialKind(ctx, p)
 }
 
 // subjectKey names p's remembered subject: a hash of its scope minus the subject plus its non-secret auth identity.
