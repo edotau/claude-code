@@ -347,7 +347,16 @@ func keylessName(root, name string) string {
 	if reg, err := cachedNames(); name == "archive" || err == nil && reg[name] != "" { // archive/ is the archive folder
 		return paths.HomeRepo
 	}
+	if name != paths.HomeRepo && !hasEntries(name) && hasEntries(paths.HomeRepo) {
+		return paths.HomeRepo // legacy plans stay readable until the new folder holds its own
+	}
 	return name
+}
+
+// hasEntries reports whether the plans folder name holds any file.
+func hasEntries(name string) bool {
+	entries, err := os.ReadDir(filepath.Join(paths.ConfigDir(), "plans", name))
+	return err == nil && len(entries) > 0
 }
 
 // namesSnap is the registry as last read, valid while the file's mtime and size match.
