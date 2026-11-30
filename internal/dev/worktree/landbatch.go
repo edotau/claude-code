@@ -273,6 +273,7 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 	b := &batchRun{heads: map[string]string{}, tried: map[string]bool{}}
 	b.add(ctx, repo, req, names)
 	if len(b.picked) == 0 {
+		b.leaveConflicted()
 		return b.res
 	}
 	b.reviewWhileHeld(ctx, repo, req, func() { b.land(ctx, repo, req) })
@@ -282,6 +283,11 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 // reviewWhileHeld reviews the batch, picks newly staged lanes while the land lock is held, then runs fn once free.
 func (b *batchRun) reviewWhileHeld(ctx context.Context, repo *Repo, req LandRequest, fn func()) {
 	b.review(ctx, repo, req)
+	b.holdLoop(ctx, repo, req, fn)
+}
+
+// holdLoop waits for the land lock, picking newly staged lanes meanwhile; it re-reviews only when the batch grew.
+func (b *batchRun) holdLoop(ctx context.Context, repo *Repo, req LandRequest, fn func()) {
 	for {
 		if _, busy := LandRunHolder(repo); !busy || ctx.Err() != nil {
 			fn()
@@ -293,8 +299,13 @@ func (b *batchRun) reviewWhileHeld(ctx context.Context, repo *Repo, req LandRequ
 				b.tried[n] = true // a busy lane is not retried every poll
 			}
 			holdLanes(repo, more, nil, &b.res, func(held []string) {
+				before := len(b.picked)
 				b.add(ctx, repo, req, held)
-				b.reviewWhileHeld(ctx, repo, req, fn)
+				if len(b.picked) > before {
+					b.reviewWhileHeld(ctx, repo, req, fn)
+					return
+				}
+				b.holdLoop(ctx, repo, req, fn)
 			})
 			return
 		}
@@ -320,6 +331,7 @@ func (b *batchRun) land(ctx context.Context, repo *Repo, req LandRequest) {
 
 // notLanded settles a batch that did not land: an unclean review stays queued, a failed gate lands lane by lane.
 func (b *batchRun) notLanded(ctx context.Context, repo *Repo, req LandRequest, err error) {
+	b.leaveConflicted()
 	if errors.Is(err, errReviewNotClean) {
 		b.keepQueued(ctx, repo, req, err)
 		return
@@ -334,6 +346,13 @@ func (b *batchRun) notLanded(ctx context.Context, repo *Repo, req LandRequest, e
 	}
 	for _, n := range b.picked {
 		b.res = append(b.res, DrainResult{Lane: n, Err: cmp.Or(err, errors.New("batch blocked by its plan (shown above)"))})
+	}
+}
+
+// leaveConflicted keeps each conflicted lane queued with a result when the batch did not land.
+func (b *batchRun) leaveConflicted() {
+	for _, n := range b.conflicted {
+		b.res = append(b.res, DrainResult{Lane: n, Left: "conflicted with the batch, which did not land; stays queued"})
 	}
 }
 
