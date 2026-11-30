@@ -405,7 +405,7 @@ func (s StoredOverlay) check() error {
 	named := map[string]bool{
 		"provider": s.Provider == "" || slices.Contains(providers.ProviderKeys(), s.Provider),
 		"profile":  s.Profile == "" || s.Profile == route.AutoArm && s.Provider == "databricks" || row != nil && row.Provider == s.Provider,
-		"identity": s.Identity == "" || s.Provider == "databricks" && s.Identity == providers.IdentityUser,
+		"identity": slices.Contains([]string{"", providers.IdentityUser, providers.IdentitySP, "auto", "headless"}, s.Identity), // old sp/auto/headless read as unset
 		"account":  s.Account == "" || s.Provider == "github" && row != nil && row.Login == s.Account,
 		"endpoint": s.endpointOK(row),
 		"model":    s.modelOK(reg),
