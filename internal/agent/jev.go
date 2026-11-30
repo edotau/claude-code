@@ -19,14 +19,15 @@ import (
 
 // JevShadow is Open-Jev's answer for a dispatch's brief beside the keyword pick; Final is the tier TaskTier acts on.
 type JevShadow struct {
-	Pick       string  `json:"pick,omitempty"`
-	Confidence float64 `json:"confidence,omitempty"`
-	Ms         int64   `json:"ms,omitempty"`
-	Agent      string  `json:"agent,omitempty"` // Open-Jev's agent type pick
-	AgentConf  float64 `json:"agent_conf,omitempty"`
-	Final      string  `json:"final,omitempty"`   // Open-Jev if confident, else keyword
-	Keyword    string  `json:"keyword,omitempty"` // TaskTier's pick for the same brief: fast | standard | deep
-	Warning    string  `json:"warning,omitempty"` // down | timeout | bad-response | off: keywords decided
+	Pick       string             `json:"pick,omitempty"`
+	Confidence float64            `json:"confidence,omitempty"`
+	Ms         int64              `json:"ms,omitempty"`
+	Probs      map[string]float64 `json:"probs,omitempty"` // tier probabilities the risk rule weighs
+	Agent      string             `json:"agent,omitempty"` // Open-Jev's agent type pick
+	AgentConf  float64            `json:"agent_conf,omitempty"`
+	Final      string             `json:"final,omitempty"`   // Open-Jev if confident, else keyword
+	Keyword    string             `json:"keyword,omitempty"` // TaskTier's pick for the same brief: fast | standard | deep
+	Warning    string             `json:"warning,omitempty"` // down | timeout | bad-response | off: keywords decided
 }
 
 type jevCall struct {
@@ -135,7 +136,7 @@ func (c *jevClassification) run(brief string) {
 		return
 	}
 	res, err := jev.Tier(c.ctx, c.text)
-	c.shadow = JevShadow{Pick: res.Pick, Confidence: res.Confidence, Ms: res.Ms, Keyword: tierName(brief), Warning: jev.Class(err)}
+	c.shadow = JevShadow{Pick: res.Pick, Confidence: res.Confidence, Ms: res.Ms, Probs: res.Probs, Keyword: tierName(brief), Warning: jev.Class(err)}
 	c.tierErr = err
 }
 
@@ -342,9 +343,39 @@ func jevBrief(prompt string) string {
 	return strings.TrimSpace(jevBlankRe().ReplaceAllString(text, "\n\n"))
 }
 
-// routed is the tier a confident Open-Jev decides, and its source; "" leaves it to the keywords.
+// tierNames and tierCost[true][pred] are the eval's asymmetric cost (scripts/jev/jev_eval.py COST).
+var (
+	tierNames = [3]string{"fast", "standard", "deep"}
+	tierCost  = [3][3]float64{{0, 1, 2}, {2, 0, 1}, {6, 3, 0}}
+)
+
+// riskTier is the tier with the least expected cost over probs; "" when probs is empty.
+func riskTier(probs map[string]float64) string {
+	if len(probs) == 0 {
+		return ""
+	}
+	best, bestCost := "", 0.0
+	for j, name := range tierNames {
+		cost := 0.0
+		for i, from := range tierNames {
+			cost += probs[from] * tierCost[i][j]
+		}
+		if best == "" || cost < bestCost {
+			best, bestCost = name, cost
+		}
+	}
+	return best
+}
+
+// routed is the tier an answering Open-Jev decides (no probabilities: its pick at TierConfident); "" means keywords.
 func (j JevShadow) routed() (tier, source string) {
-	if j.Warning == "" && j.Confidence >= jev.TierConfident {
+	if j.Warning != "" {
+		return "", ""
+	}
+	if tier = riskTier(j.Probs); tier != "" {
+		return tier, "jev"
+	}
+	if j.Confidence >= jev.TierConfident {
 		return j.Pick, "jev"
 	}
 	return "", ""

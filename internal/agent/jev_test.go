@@ -168,6 +168,10 @@ func TestJevShadowFinal(t *testing.T) {
 	if got := (JevShadow{Pick: "standard", Confidence: 0.80, Keyword: "deep"}).final(); got != "standard" {
 		t.Errorf("a tier pick at 0.80 is past the 0.75 bar and should stand, got %q", got)
 	}
+	risky := map[string]float64{"fast": 0.05, "standard": 0.62, "deep": 0.33}
+	if got := (JevShadow{Pick: "standard", Confidence: 0.62, Probs: risky, Keyword: "fast"}).final(); got != "deep" {
+		t.Errorf("expected-cost rule should lift standard 0.62 / deep 0.33 to deep, got %q", got)
+	}
 	if got := (JevShadow{Pick: "standard", Confidence: 0.70, Keyword: "deep"}).final(); got == "standard" {
 		t.Errorf("a tier pick at 0.70 is below the 0.75 bar and should not stand")
 	}

@@ -111,6 +111,7 @@ type Result struct {
 	Pick       string
 	Confidence float64
 	Ms         int64
+	Probs      map[string]float64 // the answer's per-choice probabilities
 }
 
 // Class is the short error class of err, "" for nil.
@@ -171,7 +172,7 @@ func Classify(ctx context.Context, brief string) (tier Result, agent Result, err
 	}
 	t, terr := parse(body, "tier", "fast", "standard", "deep")
 	a, aerr := parse(body, "agent", Agents...)
-	tier = Result{Pick: t.Choice, Confidence: topProb(t), Ms: res.Ms}
+	tier = Result{Pick: t.Choice, Confidence: topProb(t), Ms: res.Ms, Probs: t.Probabilities}
 	agent = Result{Pick: a.Choice, Confidence: topProb(a), Ms: res.Ms}
 	return tier, agent, errors.Join(terr, aerr)
 }
@@ -192,7 +193,7 @@ func one(ctx context.Context, state, name string, q json.RawMessage, choices ...
 	if err != nil {
 		return res, err
 	}
-	res.Pick, res.Confidence = a.Choice, topProb(a)
+	res.Pick, res.Confidence, res.Probs = a.Choice, topProb(a), a.Probabilities
 	return res, nil
 }
 
