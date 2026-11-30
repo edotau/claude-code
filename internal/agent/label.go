@@ -238,9 +238,6 @@ func tierServed(reg *providers.Registry, r ModelRoute, now time.Time) bool {
 	return !router.ListedNotReady(p, r.Model, now)
 }
 
-// tierAliases maps a brief's `Tier:` word to the alias each row spells as its model of that tier.
-var tierAliases = map[string]string{"fast": models.Haiku, "standard": models.Sonnet, "deep": models.Opus, "frontier": models.Fable}
-
 // TierNames is the task tiers a brief or --tier may name, cheapest first.
 func TierNames() []string { return []string{"fast", "standard", "deep", "frontier"} }
 
@@ -308,7 +305,7 @@ var (
 func TaskTier(brief string) (alias, signal string) {
 	brief = WithoutReviewLoop(brief)
 	if m := tierLineRe().FindStringSubmatch(brief); m != nil {
-		return tierAliases[strings.ToLower(m[1])], "Tier: " + strings.ToLower(m[1])
+		return models.TierAliases[strings.ToLower(m[1])], "Tier: " + strings.ToLower(m[1])
 	}
 	if alias, signal := jevTier(brief); alias != "" {
 		return alias, signal
@@ -320,7 +317,7 @@ func TaskTier(brief string) (alias, signal string) {
 func KeywordTier(brief string) (alias, signal string) {
 	brief = WithoutReviewLoop(brief)
 	if m := tierLineRe().FindStringSubmatch(brief); m != nil {
-		return tierAliases[strings.ToLower(m[1])], "Tier: " + strings.ToLower(m[1])
+		return models.TierAliases[strings.ToLower(m[1])], "Tier: " + strings.ToLower(m[1])
 	}
 	text, _, _ := strings.Cut(brief, "\n## Leaf rules") // agents brief's footer is the same on every leaf
 	text = strings.TrimSpace(boilerRe().ReplaceAllString(text, ""))
@@ -530,7 +527,7 @@ func briefTier(q ModelQuery) (string, string) {
 
 // tierOf is the tier word whose alias is alias; "" for none.
 func tierOf(alias string) string {
-	for tier, a := range tierAliases {
+	for tier, a := range models.TierAliases {
 		if a == alias {
 			return tier
 		}
@@ -648,7 +645,7 @@ func routeNote(note string) string {
 // autoFallback keeps base, the tier alias's model or rowDefault, when nothing ranked; a model named auto never runs.
 func autoFallback(reg *providers.Registry, q ModelQuery, base ModelRoute, need autoNeed, c *AutoChoice, why string,
 	now time.Time) ModelRoute {
-	alias := cmp.Or(base.Alias, tierAliases[need.tier])
+	alias := cmp.Or(base.Alias, models.TierAliases[need.tier])
 	c.Fallback = fmt.Sprintf("%s, ran %s", why, coldRanModel(reg.Row(base.Profile), base.Model, alias))
 	if need.noTier {
 		c.Fallback = fmt.Sprintf("%s, ran %s's default model on %s", why, q.Agent, base.Profile)
@@ -706,7 +703,7 @@ func autoEffort(cur, agentName string, need autoNeed) string {
 	if cur != "" || need.mode != autoAsked || vault.GetAgentRecord(agentName).Effort != "" {
 		return cur
 	}
-	return TierEffort(tierAliases[need.tier])
+	return TierEffort(models.TierAliases[need.tier])
 }
 
 // autoCandidates is every READY chat model on p's fresh listing the agent can run there, with its tool probe.

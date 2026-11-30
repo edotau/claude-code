@@ -684,7 +684,14 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 		t.Fatalf("tier fable: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
 	r = &ModelRoute{}
-	if err := routeModel(r, p, ModelQuery{Agent: "claude", Model: models.Fable}, time.Now()); err != nil || r.Model == "opus-id" {
-		t.Fatalf("typed fable swapped to %q (err %v)", r.Model, err)
+	canonical, _ := models.Alias(models.Fable)
+	if want := models.Strip1M(p.WireModel(canonical)); routeModel(r, p, ModelQuery{Agent: "claude", Model: models.Fable}, time.Now()) != nil || r.Model != want {
+		t.Fatalf("typed fable ran %q, want its own wire id %q", r.Model, want)
+	}
+	reg, _, _ := autoFixture(t) // a databricks row serves fable through the route table, so no swap
+	r = &ModelRoute{}
+	if err := routeModel(r, reg.Row("dev"), ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("databricks row swapped its frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
 }

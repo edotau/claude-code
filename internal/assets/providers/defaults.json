@@ -109,7 +109,7 @@
           "opus": "gpt-5",
           "sonnet": "gpt-5-mini",
           "haiku": "gpt-5-nano",
-          "fable": "gpt-6-2-astra"
+          "fable": "gpt-6.2-astra"
         }
       }
     },

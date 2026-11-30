@@ -82,7 +82,7 @@ func stopJev(id string) {
 // tierName is the keyword classifier's pick for brief as a tier name ("" for none).
 func tierName(brief string) string {
 	alias, _ := KeywordTier(brief)
-	for name, a := range tierAliases {
+	for name, a := range models.TierAliases {
 		if a == alias {
 			return name
 		}
@@ -367,7 +367,7 @@ func jevTierCtx(ctx context.Context, brief string) (alias, signal string) {
 		return "", ""
 	}
 	tier, source := jevTierAnswer(ctx, brief).routed()
-	if a := tierAliases[tier]; a != "" {
+	if a := models.TierAliases[tier]; a != "" {
 		return a, source + ":" + tier
 	}
 	return "", ""

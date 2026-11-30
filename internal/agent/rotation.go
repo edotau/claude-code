@@ -657,7 +657,7 @@ func RotationMembers(agentName, profile, tier string, now time.Time) []PoolMembe
 	if !router.RotationRow(p) {
 		return nil
 	}
-	entries := router.ServedPool(p, rotationPool(agentName, cmp.Or(tierAliases[tier], models.Sonnet), p, false, now), now)
+	entries := router.ServedPool(p, rotationPool(agentName, cmp.Or(models.TierAliases[tier], models.Sonnet), p, false, now), now)
 	st := router.LoadState()
 	account, hist := router.AccountOf(p), router.AccountOf(p)
 	if p.Preset == providers.PresetDatabricks {
@@ -712,12 +712,12 @@ func rotationPick(reg *providers.Registry, q ModelQuery, base ModelRoute, need a
 	if !rotatesUnderAuto(q.Agent) {
 		return autoFallback(reg, q, base, need, c, q.Agent+" keeps its tier model under auto", now), true, nil
 	}
-	r, note, alias, refused, err := servedRotation(reg, q, cmp.Or(tierAliases[need.tier], models.Sonnet), p, now)
+	r, note, alias, refused, err := servedRotation(reg, q, cmp.Or(models.TierAliases[need.tier], models.Sonnet), p, now)
 	if err != nil {
 		return base, true, err
 	}
 	r.Source, c.Model, c.Criterion = base.Source, r.Model, "rotation"
-	want := cmp.Or(tierAliases[need.tier], models.Sonnet)
+	want := cmp.Or(models.TierAliases[need.tier], models.Sonnet)
 	if planned, ok := plannedStepUp(q.ctx, q.Task); ok {
 		want = planned.Asked // the plan already stepped: the pick is measured against the asked tier
 	}
