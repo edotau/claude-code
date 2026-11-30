@@ -657,6 +657,7 @@ func RotationMembers(agentName, profile, tier string, now time.Time) []PoolMembe
 	if !router.RotationRow(p) {
 		return nil
 	}
+	// the untooled pool: a tools run can narrow it, and RotationMembers has no tools input
 	alias, _ := frontierAlias(agentName, cmp.Or(models.TierAliases[tier], models.Sonnet), p, false, now)
 	entries := router.ServedPool(p, rotationPool(agentName, alias, p, false, now), now)
 	st := router.LoadState()
@@ -713,17 +714,17 @@ func rotationPick(reg *providers.Registry, q ModelQuery, base ModelRoute, need a
 	if !rotatesUnderAuto(q.Agent) {
 		return autoFallback(reg, q, base, need, c, q.Agent+" keeps its tier model under auto", now), true, nil
 	}
-	r, note, alias, refused, err := servedRotation(reg, q, cmp.Or(models.TierAliases[need.tier], models.Sonnet), p, now)
+	r, note, alias, asked, refused, err := servedRotation(reg, q, cmp.Or(models.TierAliases[need.tier], models.Sonnet), p, now)
 	if err != nil {
 		return base, true, err
 	}
 	r.Source, c.Model, c.Criterion = base.Source, r.Model, "rotation"
-	want := cmp.Or(models.TierAliases[need.tier], models.Sonnet)
+	want := asked // the tier alias after the fable swaps, which are no step
 	if planned, ok := plannedStepUp(q.ctx, q.Task); ok {
-		want = planned.Asked // the plan already stepped: the pick is measured against the asked tier
-	}
-	if want == models.Fable { // only fable swaps; other aliases need no pool scan
-		want, _ = frontierAlias(q.Agent, want, p, q.Tools, now) // the fable→opus swaps are no step
+		want = planned.Asked      // the plan already stepped: the pick is measured against the asked tier
+		if want == models.Fable { // only fable swaps; other aliases need no pool scan
+			want, _ = frontierAlias(q.Agent, want, p, q.Tools, now)
+		}
 	}
 	if alias != want { // stepped: the tier alias note would mislead
 		step := poolEmptyNote(want, q.Agent, p, alias, r.Model)
@@ -740,30 +741,30 @@ const maxServedRepicks = 8
 
 // servedRotation is tierRotation's pick judged by servedVerdict; a refused pick is re-picked and named in refused (R8).
 func servedRotation(reg *providers.Registry, q ModelQuery, alias string, p *providers.Provider,
-	now time.Time) (r ModelRoute, note, ranAlias, refused string, err error) {
+	now time.Time) (r ModelRoute, note, ranAlias, asked, refused string, err error) {
 	var skips []string
 	for range maxServedRepicks {
-		m, note, ranAlias, err := tierRotation(q, alias, p, now)
+		m, note, ranAlias, asked, err := tierRotationAsked(q, alias, p, now)
 		if err != nil {
-			return r, "", "", "", autoStopError{fmt.Errorf("auto pick state: %w", err)}
+			return r, "", "", "", "", autoStopError{fmt.Errorf("auto pick state: %w", err)}
 		}
 		if m == "" {
-			return r, "", "", "", exhaustedPool(q.Agent, ranAlias, p, q.Tools, now)
+			return r, "", "", "", "", exhaustedPool(q.Agent, ranAlias, p, q.Tools, now)
 		}
 		pq := q
 		pq.Profile, pq.Default = "", ""
 		r, err := ResolveModel(reg, rowRoute(reg, p.Name), m, pq, now)
 		if err != nil {
-			return r, "", "", "", err
+			return r, "", "", "", "", err
 		}
 		_, failed, _ := servedVerdict(q.Agent, p, r.Model, now)
 		if failed == nil {
-			return r, note, ranAlias, joinNotes(skips...), nil
+			return r, note, ranAlias, asked, joinNotes(skips...), nil
 		}
 		skips = append(skips, "rotation skipped "+m+": "+failed.Detail)
 		q.ctx = withTriedPicks(cmp.Or(q.ctx, context.Background()), append(askTriedPicks(q.ctx), m, r.Model))
 	}
-	return r, "", "", "", fmt.Errorf("%w: %s", ErrPoolExhausted, joinNotes(skips...))
+	return r, "", "", "", "", fmt.Errorf("%w: %s", ErrPoolExhausted, joinNotes(skips...))
 }
 
 // servedVerdict is the served check a rotation pick must pass; a var so a test can refuse a pick the listing allows.
@@ -779,23 +780,31 @@ func stripAliasNote(note, agentName string) string {
 // frontierAlias is alias with the fable swaps applied: opus replaces an unserved fable or one with an empty pool.
 func frontierAlias(agentName, alias string, p *providers.Provider, tools bool, now time.Time) (string, string) {
 	alias, note := fableFallback(agentName, alias, p)
-	if alias == models.Fable && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
-		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s has no fable model in its rotation pool, so running its opus model", p.Name))
+	opusServed := aliasServed(agentName, models.Opus, p) || len(rotationPool(agentName, models.Opus, p, tools, now)) > 0
+	if alias == models.Fable && opusServed && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
+		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s has no fable model in its rotation pool, so the tier steps down", p.Name))
 	}
 	return alias, note
 }
 
 // tierRotation is the pick at alias on p, stepping to standard when the row serves nothing in alias's tier.
 func tierRotation(q ModelQuery, alias string, p *providers.Provider, now time.Time) (string, string, string, error) {
+	m, note, ran, _, err := tierRotationAsked(q, alias, p, now)
+	return m, note, ran, err
+}
+
+// tierRotationAsked is tierRotation that also returns the asked alias after the fable swaps.
+func tierRotationAsked(q ModelQuery, alias string, p *providers.Provider, now time.Time) (string, string, string, string, error) {
 	ctx := cmp.Or(q.ctx, context.Background())
 	stamp := !Peeking(ctx)
 	alias, fableNote := frontierAlias(q.Agent, alias, p, q.Tools, now)
+	asked := alias
 	m, note, err := rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
 	if err == nil && m == "" && alias != models.Sonnet && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
 		alias = models.Sonnet // the row serves nothing in this tier: step to standard, as the tier ladder does
 		m, note, err = rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
 	}
-	return m, joinNotes(fableNote, note), alias, err
+	return m, joinNotes(fableNote, note), alias, asked, err
 }
 
 func exhaustedPool(agentName, alias string, p *providers.Provider, tools bool, now time.Time) error {

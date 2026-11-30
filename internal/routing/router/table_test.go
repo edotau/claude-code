@@ -327,6 +327,22 @@ func TestDatabricksModelPicksFirstRunnableBucketMember(t *testing.T) {
 	}
 }
 
+// A workspace listing only astra (no claude fable) resolves the fable bucket to astra for a Responses agent.
+func TestDatabricksModelFableBucketAstraOnly(t *testing.T) {
+	vaulttest.Use(t)
+	p := dbxProv("dev")
+	astra := models.DatabricksPrefix + canonicalID(cmp.Or(providers.FamilyDefaults["astra"], "astra"))
+	if err := served.Save(listing("dev", map[string]string{astra: "READY"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := DatabricksModel("codex", "fable", p); got != astra {
+		t.Errorf("DatabricksModel(codex, fable) = %q, want %q", got, astra)
+	}
+	if got := DatabricksModel("claude", "fable", p); got != "" {
+		t.Errorf("DatabricksModel(claude, fable) = %q, want none: astra is no claude model", got)
+	}
+}
+
 func TestModelRow(t *testing.T) {
 	cases := []struct{ in, alias, row, exact string }{
 		// off-catalog is still an exact request, never a silent default

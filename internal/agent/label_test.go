@@ -702,10 +702,20 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 		r.Model != router.DatabricksModel("claude", models.Opus, dev) || !strings.Contains(r.Note, "no fable model") {
 		t.Fatalf("databricks frontier tier: model %q, note %q, err %v", r.Model, r.Note, err)
 	}
-	// a row serving neither fable nor opus has nothing to swap to: no note
+}
+
+// A row serving neither fable nor opus has nothing to swap to.
+func TestRouteModelFrontierBareRowKeepsFable(t *testing.T) {
 	bare := &providers.Provider{Name: "bare", Provider: "openai", Models: map[string]string{"sonnet": "sonnet-id"}}
 	if alias, note := fableFallback("claude", models.Fable, bare); alias != models.Fable || note != "" {
 		t.Fatalf("row without fable or opus swapped to %q (%q); want fable kept", alias, note)
+	}
+	// spellAlias falls back to the alias's canonical wire id, so the bare row runs fable's own id with no note
+	canon, _ := models.Alias(models.Fable)
+	br, fableWire := &ModelRoute{}, models.Strip1M(bare.WireModel(canon))
+	if err := routeModel(br, bare, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		br.Model != fableWire || strings.Contains(br.Note, "no fable model") {
+		t.Fatalf("bare row: model %q, note %q, err %v; want %q and no swap note", br.Model, br.Note, err, fableWire)
 	}
 }
 
