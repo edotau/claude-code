@@ -410,6 +410,23 @@ func TestAdvisorHoldRetryAfter(t *testing.T) {
 	}
 }
 
+// A hold only extends, and a new router reads the persisted hold.
+func TestAdvisorHoldExtendsAndSurvivesRestart(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	r := advisorRouter(t, "tok", &now)
+	r.holdAdvisor(srcSubscription, resp429("120"))
+	r.holdAdvisor(srcSubscription, resp429("10"))
+	if want := now.Add(120 * time.Second); r.advisorHold[srcSubscription] != want {
+		t.Errorf("a shorter 429 shortened the hold: %v, want %v", r.advisorHold[srcSubscription], want)
+	}
+	r.bg.Wait()
+	r2 := newRouter("s")
+	r2.now = func() time.Time { return now }
+	if !r2.advisorHeld(srcSubscription) || r2.advisorHeld(srcAPIKey) {
+		t.Error("a restarted proxy must read the persisted subscription hold only")
+	}
+}
+
 func TestAdvisorHoldLogsOnce(t *testing.T) {
 	now := time.Now()
 	r := advisorRouter(t, "tok", &now)
@@ -487,6 +504,7 @@ func TestAdvisorBothHeldAddsNothing(t *testing.T) {
 
 // try on a Databricks Anthropic row: the upstream gets the advisor as a client tool, and the bridge answers its call.
 func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
+	vaulttest.Use(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
 	t.Setenv("DBX_KEY", "k")

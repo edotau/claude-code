@@ -1,5 +1,3 @@
-internal/platform/settings/settings.go:DropKeyFile	unversioned: foreign: launch-time removal of the model line Claude Code adds to settings.json
-internal/platform/settings/settings.go:DropKeyFileBackup	unversioned: foreign: launch-time removal of an unavailable advisorModel line, backup kept (owner, 2026-11-29)
 internal/platform/settings/settings.go:FormatFile	unversioned: foreign: owner-run configure fmt rewrite of settings.json
 internal/platform/settings/settings.go:ResetSettings	unversioned: foreign: owner-run settings.json reset and its .bak copy
 internal/platform/settings/settings.go:SeedSettings	unversioned: foreign: first-setup settings.json seed, only when missing

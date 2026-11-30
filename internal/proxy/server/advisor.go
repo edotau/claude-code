@@ -63,29 +63,51 @@ const (
 	srcAPIKey       = router.AdvisorAPIKey
 )
 
+// advisorHoldsLocked is the hold map, first filled from the persisted holds so a proxy restart keeps them.
+func (r *Router) advisorHoldsLocked() map[string]time.Time {
+	if r.advisorHold == nil {
+		st := router.LoadState()
+		r.advisorHold = map[string]time.Time{}
+		for _, src := range []string{srcSubscription, srcAPIKey} {
+			r.advisorHold[src] = st.CoolingUntil(router.AdvisorAccount(src))
+		}
+	}
+	return r.advisorHold
+}
+
 // advisorHeld reports whether src is inside a 429 hold.
 func (r *Router) advisorHeld(src string) bool {
 	r.advisorMu.Lock()
 	defer r.advisorMu.Unlock()
-	return r.now().Before(r.advisorHold[src])
+	return r.now().Before(r.advisorHoldsLocked()[src])
 }
 
-// holdAdvisor holds src for resp's Retry-After (retryAfter: defaultCooldown, capped at maxCooldown) and logs once.
+// holdAdvisor holds src for resp's Retry-After (retryAfter: defaultCooldown, capped at maxCooldown); a hold only
+// extends, and the log line names a source that was not held.
 func (r *Router) holdAdvisor(src string, resp *http.Response) {
 	now := r.now()
 	until := now.Add(retryAfter(resp.Header, now))
 	r.advisorMu.Lock()
-	was := now.Before(r.advisorHold[src])
-	if r.advisorHold == nil {
-		r.advisorHold = map[string]time.Time{}
-	}
-	r.advisorHold[src] = until
+	holds := r.advisorHoldsLocked()
+	prev := holds[src]
+	was := now.Before(prev)
+	until = laterOf(until, prev)
+	holds[src] = until
 	r.advisorMu.Unlock()
-	if was {
+	if !until.After(prev) {
 		return
 	}
-	fmt.Fprintf(r.log, "proxy: advisor source=%s held until %s (429)\n", src, until.Format(time.RFC3339))
+	if !was {
+		fmt.Fprintf(r.log, "proxy: advisor source=%s held until %s (429)\n", src, until.Format(time.RFC3339))
+	}
 	goStateWrite(r, func() { _, _ = router.MarkCooling(router.AdvisorAccount(src), until, now) }) // the launcher reads it
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // advisorAvailable is true when a configured source is not held; it reads cached lookups and never mints a token.
