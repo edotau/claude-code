@@ -288,6 +288,28 @@ func TestResolveModelGeminiNoProfile(t *testing.T) {
 	}
 }
 
+// With no gateway row a databricks- Gemini model falls to implicitRow and is re-spelled for the serving row.
+func TestResolveModelGeminiDatabricksNoGateway(t *testing.T) {
+	reg := routeRegistry(t)
+	reg.Default = "antigravity"
+	q := ModelQuery{Agent: "gemini", Model: "databricks-claude-sonnet-5-5"}
+	r, err := resolveQ(reg, q, time.Now())
+	if err != nil || r.Profile != "antigravity" || strings.HasPrefix(r.Model, models.DatabricksPrefix) {
+		t.Errorf("got %+v, %v; want antigravity row with the databricks- prefix re-spelled", r, err)
+	}
+}
+
+// A serving fallback profile wins ahead of own-login and does not inherit the pin's route.
+func TestResolveModelFallbackProfile(t *testing.T) {
+	reg := routeRegistry(t)
+	reg.Default = ""
+	q := ModelQuery{Agent: "gemini", FallbackProfile: "dev", PinRoute: route.Route{Host: "pin.example.com"}}
+	r, err := resolveQ(reg, q, time.Now())
+	if err != nil || r.Profile != "dev" || r.Source != "fallback" || r.Host != "" {
+		t.Errorf("got %+v, %v; want dev from fallback with no pin host", r, err)
+	}
+}
+
 func TestCommandTokenPoolHonorsDispatchOverride(t *testing.T) {
 	vaulttest.Use(t)
 	reg := routeRegistry(t)
