@@ -189,7 +189,7 @@ test('every profile is enabled by default and listed at once, with unique profil
   const { provider } = setup([], { listing: THREE, state: fakeState() });
   const infos = await infosOf(provider);
   assert.deepEqual(infos.map((i) => i.id), ['dev/m-dev', 'qa/m-qa', 'prod/m-prod']);
-  assert.ok(infos.every((i) => i.name.endsWith(`(${i.id.split('/')[0]})`) && i.detail.includes(i.id.split('/')[0])));
+  assert.ok(infos.every((i) => i.name === i.id.split('/')[1] && i.detail.includes(i.id.split('/')[0])));
 });
 
 test('the same model id in two profiles stays distinct and each request goes to its own base', async () => {
