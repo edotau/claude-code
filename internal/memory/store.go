@@ -193,8 +193,12 @@ func linkNativeFor(cwd string, probe *revParse) (linkResult, bool) {
 	if fi, err := os.Stat(target); err != nil || !fi.IsDir() {
 		return linkResult{}, false // no store yet: never mint an origin-less dir that would squat the repo's key
 	}
+	link := projectsMemory(paths.ProjectSlug(root))
+	if cur, err := os.Readlink(link); err == nil && cur == target {
+		return linkResult{link: link, target: target, action: "ok"}, true // fast path: skips the projects walk
+	}
 	repairNativeLinks(cwd)
-	return ensureLink(projectsMemory(paths.ProjectSlug(root)), target), true
+	return ensureLink(link, target), true
 }
 
 // ensureLink makes link a symlink to target: absent or empty dir → linked, wrong link → relinked, content → blocked.
