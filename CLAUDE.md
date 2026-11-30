@@ -108,4 +108,4 @@ auto-loads while you work in that code). Anything unlisted: `claude-code -h`.
 | Memory | `claude-code memory search <terms>` | `rules/harness/persistent-memory.md` |
 | Git and worktrees | `claude-code worktree create\|land <name>` | `rules/harness/workflow-tree.md` |
 | Network, web, MCP, cleanup | `claude-code doctor mcp` · `claude-code network websearch --query "<q>"` | `rules/harness/network.md` |
-| Test, lint, review | `go test ./internal/<pkg>` · `claude-code agents diff --check` · `/code-review` | `rules/standards/quality.md` |
+| Test, lint, review | `rtk go test ./internal/<pkg>` · `claude-code agents diff --check` · `/code-review` | `rules/standards/quality.md` |
