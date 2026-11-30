@@ -117,9 +117,50 @@ func Busy(in *core.Input) core.Result {
 		busyWarn = fmt.Sprintf("worktree-busy: WARNING — %v", err)
 	}
 	notes, warn := noticeContext(ctx, in, run)
-	audits := strings.Join(worktree.AuditReports(), "\n")
+	audits := core.JoinContext(strings.Join(worktree.AuditReports(), "\n"), quickEnsure(ctx, in))
 	// notes lead with fix-now directives, already recorded as delivered, so unbounded peer and audit text goes after
 	return core.Result{Context: core.JoinContext(notes, audits), Stderr: core.JoinContext(busyWarn, warn)}
+}
+
+// quickEnsure makes this session's quick lane once, off the edit path, and fast-forwards an idle one to live HEAD.
+func quickEnsure(ctx context.Context, in *core.Input) string {
+	if !quickOn(in) {
+		return ""
+	}
+	live := paths.Real(paths.ConfigDir())
+	if top, _ := paths.CheckoutOf(in.CWD); top == "" || paths.Real(top) != live {
+		return ""
+	}
+	name := quickName(in)
+	lane := filepath.Join(worktree.Root(live), name)
+	if fi, err := os.Stat(filepath.Join(lane, ".git")); err == nil && !fi.IsDir() && laneComplete(ctx, lane) {
+		quickIdleSync(ctx, live, lane)
+		return "worktree-busy: quick lane " + lane + ": edits of tracked files go there"
+	}
+	stamp := filepath.Join(worktree.AuditDir(), "quick-"+name+".spawn")
+	if !worktree.SpawnOnce(filepath.Join(worktree.AuditDir(), "quick-"+name+".lock"), stamp, 15*time.Second) {
+		return ""
+	}
+	if self, err := paths.SelfBinary(); err == nil {
+		proc.SpawnDetached(self, []string{"worktree", "create", name}, live, nil)
+	}
+	return "worktree-busy: quick lane " + lane + " is being made; edits of tracked files go there once it exists"
+}
+
+// quickIdleSync fast-forwards a clean lane with no commits of its own to live HEAD; any failure leaves it.
+func quickIdleSync(ctx context.Context, live, lane string) {
+	head, err := proc.RunGit(ctx, live, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return
+	}
+	head = strings.TrimSpace(head)
+	if dirty, err := proc.RunGit(ctx, lane, "status", "--porcelain"); err != nil || strings.TrimSpace(dirty) != "" {
+		return
+	}
+	if _, err := proc.RunGit(ctx, lane, "merge-base", "--is-ancestor", "HEAD", head); err != nil {
+		return // commits of its own, or already ahead
+	}
+	_, _ = proc.RunGit(ctx, lane, "merge", "--ff-only", head)
 }
 
 // checkoutInfo is CheckoutPeersInfo's result.
@@ -721,6 +762,11 @@ func CleanEnd(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	var lines []string
+	if quickOn(in) { // Clean refuses a dirty (lifecycle.go:515) or unmerged (lifecycle.go:517) lane, so edits survive
+		if r, err := worktree.Clean(repo, quickName(in), false); err == nil && r.Removed {
+			lines = append(lines, "worktree-clean-end: removed "+r.Path)
+		}
+	}
 	for _, r := range results {
 		if r.Removed {
 			lines = append(lines, "worktree-clean-end: removed "+r.Path)

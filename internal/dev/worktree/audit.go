@@ -330,23 +330,24 @@ var spawnCooldown = 15 * time.Second
 
 // ensureWorker spawns the worker when none holds its flock and none was restarted within spawnCooldown.
 func ensureWorker() {
-	f, err := os.OpenFile(AuditWorkerLock(), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return
-	}
-	stamp := filepath.Join(AuditDir(), "worker.spawn")
-	spawn := paths.TryLock(f) // held for an instant: the stamp check and touch are one step across sessions
-	if fi, err := os.Stat(stamp); spawn && err == nil {
-		age := time.Since(fi.ModTime())
-		spawn = age < 0 || age >= spawnCooldown // a stamp from the future (clock step) never blocks
-	}
-	if spawn {
-		spawn = os.WriteFile(stamp, nil, 0o600) == nil
-	}
-	_ = f.Close()
-	if spawn {
+	if SpawnOnce(AuditWorkerLock(), filepath.Join(AuditDir(), "worker.spawn"), spawnCooldown) {
 		auditSpawn()
 	}
+}
+
+// SpawnOnce is true for one caller per cooldown across sessions; the flock at lock covers the stamp check and touch.
+func SpawnOnce(lock, stamp string, cooldown time.Duration) bool {
+	f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	spawn := paths.TryLock(f)
+	if fi, err := os.Stat(stamp); spawn && err == nil {
+		age := time.Since(fi.ModTime())
+		spawn = age < 0 || age >= cooldown // a stamp from the future (clock step) never blocks
+	}
+	return spawn && os.WriteFile(stamp, nil, 0o600) == nil
 }
 
 // reportLockWait bounds how long a prompt hook waits for the worker's publication.

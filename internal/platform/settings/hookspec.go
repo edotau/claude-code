@@ -205,7 +205,7 @@ var Registry = []Group{
 		// Each Write/Edit path (and each `git add`-staged path) appends to this session's claims ledger; never blocks.
 		{Name: "worktree-claim", Event: EventPostToolUse, Matcher: "Write|Edit|MultiEdit|Bash", Async: "Bash", Budget: 5 * sec, Agents: []string{"codex", "copilot", "gemini"}, Plugin: []string{"opencode"}},
 		// Notes peer-claimed dirty files before an edit or git add/commit; moves live-checkout edits to a lane; never blocks.
-		{Name: "worktree-claim-check", Event: EventPreToolUse, Matcher: "Read|Write|Edit|MultiEdit|Bash", Budget: 5 * sec, Agents: []string{"codex", "copilot", "gemini"}, Plugin: []string{"opencode"}},
+		{Name: "worktree-claim-check", Event: EventPreToolUse, Matcher: "Write|Edit|MultiEdit|Bash", Budget: 5 * sec, Agents: []string{"codex", "copilot", "gemini"}, Plugin: []string{"opencode"}},
 		// A session end removes this repo's merged, clean lanes that did work (not fresh ones), one line each; never blocks.
 		{Name: "worktree-clean-end", Event: EventSessionEnd, Budget: 10 * sec},
 	}},
