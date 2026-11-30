@@ -312,11 +312,24 @@ type divergence struct {
 	rewritten                bool // some commit's patch sits on both sides
 }
 
-// divergedLine names a shared checkout's local/upstream divergence once per (HEAD, upstream) pair; "" otherwise.
-func divergedLine(ctx context.Context, in *core.Input, run *hookRun) (string, error) {
-	if !divergedCheckDue(in.SessionID) {
-		return "", nil
+// divergedLine returns the line the last background scan left for this session, and starts the next scan when due.
+func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, error) {
+	file := divergedLineFile(in.SessionID)
+	raw, _ := os.ReadFile(file)
+	_ = os.Remove(file)
+	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
+		return strings.TrimSpace(string(raw)), errors.New("divergence scan did not start")
 	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+// divergedLineFile is where the worker leaves the session's line (empty when none).
+func divergedLineFile(session string) string {
+	return filepath.Join(paths.StateDir(), "worktree-diverged", worktree.SessionSlug(session)+".line")
+}
+
+// scanDiverged names a shared checkout's local/upstream divergence once per (HEAD, upstream) pair; "" otherwise.
+func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, error) {
 	d, err := divergedAt(ctx, run.dir)
 	if d == nil || err != nil {
 		return "", err
@@ -335,6 +348,30 @@ func divergedLine(ctx context.Context, in *core.Input, run *hookRun) (string, er
 		return "", nil
 	}
 	return assets.HookDiverged(d.branch, d.upName, d.ahead, d.behind, d.rewritten), nil
+}
+
+// busyRefreshArg starts the detached divergence scan: `<session> <cwd>`.
+const busyRefreshArg = "--internal-worktree-busy"
+
+// busySpawn is the detached-start seam, logging to state/harness/worktree/busy.log.
+var busySpawn = func(session, dir string) bool { return spawnLogged("busy.log", busyRefreshArg, session, dir) }
+
+// runBusyRefresh scans for divergence (10 s) and stores the line for the session's next prompt.
+func runBusyRefresh(session, dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	in := &core.Input{SessionID: session, CWD: dir}
+	line, err := scanDiverged(ctx, in, newRun(ctx, in))
+	if err != nil {
+		fmt.Println("worktree-busy: " + err.Error())
+		return
+	}
+	file := divergedLineFile(session)
+	if os.MkdirAll(filepath.Dir(file), 0o700) == nil {
+		if err := paths.AtomicWriteNoSync(file, []byte(line), 0o600); err != nil {
+			fmt.Println("worktree-busy: " + err.Error())
+		}
+	}
 }
 
 // divergedCheckDue rate-limits the divergence git call to once per busyScanTTL per session, via an empty stamp file.
@@ -750,10 +787,17 @@ func init() {
 		runCleanEnd(os.Args[2])
 		os.Exit(0)
 	}
+	if len(os.Args) == 4 && os.Args[1] == busyRefreshArg {
+		runBusyRefresh(os.Args[2], os.Args[3])
+		os.Exit(0)
+	}
 }
 
 // cleanSpawn is the detached-start seam, logging to state/harness/worktree/clean-end.log.
-var cleanSpawn = func(cwd string) bool {
+var cleanSpawn = func(cwd string) bool { return spawnLogged("clean-end.log", cleanEndArg, cwd) }
+
+// spawnLogged starts this binary detached with args, its output appended to state/harness/worktree/<logName>.
+func spawnLogged(logName string, args ...string) bool {
 	self, err := paths.SelfBinary()
 	if err != nil {
 		return false
@@ -762,12 +806,12 @@ var cleanSpawn = func(cwd string) bool {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return false
 	}
-	log, err := os.OpenFile(filepath.Join(dir, "clean-end.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	log, err := os.OpenFile(filepath.Join(dir, logName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return false
 	}
 	defer log.Close()
-	return proc.SpawnDetached(self, []string{cleanEndArg, cwd}, paths.StateDir(), log)
+	return proc.SpawnDetached(self, args, paths.StateDir(), log)
 }
 
 // CleanEnd (SessionEnd) starts the detached cleaner for the repo's finished lanes; it never blocks.
