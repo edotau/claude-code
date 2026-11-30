@@ -357,10 +357,13 @@ func cutSettingsFlag(argv []string, i int) (raw string, step int, ok bool) {
 	if raw, ok := strings.CutPrefix(argv[i], "--settings="); ok {
 		return raw, 0, true
 	}
-	if argv[i] == "--settings" && i+1 < len(argv) {
+	if argv[i] != "--settings" {
+		return "", 0, false
+	}
+	if i+1 < len(argv) {
 		return argv[i+1], 1, true
 	}
-	return "", 0, false
+	return "", 0, true // a bare trailing --settings: the empty JSON fails in agySettingsArgv, not at agy's launch
 }
 
 // agyEffortArgv sets --effort to s.Effort; beside an effort-suffixed --model (agy refuses both) it is emulated.

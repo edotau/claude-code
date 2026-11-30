@@ -391,6 +391,20 @@ func IsGateway(base string) bool {
 	return err == nil && u.Host != googleHost
 }
 
+// GeminiBaseURL is a key row's GOOGLE_GEMINI_BASE_URL: its env, a gateway gemini route, else a custom base_url origin.
+func GeminiBaseURL(p *providers.Provider) string {
+	if u := p.Env["GOOGLE_GEMINI_BASE_URL"]; u != "" {
+		return u
+	}
+	if u, ok := p.Route(providers.ProtocolGemini); ok && IsGateway(u) {
+		return u
+	}
+	if b, err := url.Parse(p.BaseURL); p.BaseURL != "" && err == nil && IsGateway(p.BaseURL) {
+		return b.Scheme + "://" + b.Host // never Google's default host for a profile that names another
+	}
+	return ""
+}
+
 // Names lists the third-party agents in roster order.
 func Names() []string {
 	var out []string

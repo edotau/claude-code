@@ -242,9 +242,7 @@ func geminiAPIKey(ctx context.Context, p *providers.Provider, model string, h *a
 		return nil, nil, err
 	}
 	env := proc.Values{"GEMINI_API_KEY": cred}
-	if u := p.Env["GOOGLE_GEMINI_BASE_URL"]; u != "" {
-		env["GOOGLE_GEMINI_BASE_URL"] = u
-	} else if u, ok := p.Route(providers.ProtocolGemini); ok && agent.IsGateway(u) {
+	if u := agent.GeminiBaseURL(p); u != "" {
 		env["GOOGLE_GEMINI_BASE_URL"] = u
 	}
 	argv, err := agySettingsArgv(nil, map[string]any{"modelProvider": "gemini"})
