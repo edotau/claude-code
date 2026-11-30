@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/sqlite"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // auditTimeout bounds one slot wait and one audit run, so a stuck command cannot hold the worker lock forever.
@@ -101,8 +104,8 @@ func (w *worker) publish(ctx context.Context, fn func(*sql.Tx, int64) error, the
 		err = sqlite.Tx(ctx, w.db, func(tx *sql.Tx) error {
 			now := time.Now().Unix()
 			for _, it := range items { // the token is the key: a replayed line is ignored
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audits(sha, queued, repo, base, state)
-					VALUES(?, ?, ?, ?, 'queued')`, it.SHA, it.Queued, it.Repo, it.Base); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audits(sha, queued, repo, base, state, kind, pkgs)
+					VALUES(?, ?, ?, ?, 'queued', ?, ?)`, it.SHA, it.Queued, it.Repo, it.Base, it.Kind, it.Pkgs); err != nil {
 					return err
 				}
 			}
@@ -130,7 +133,7 @@ func (w *worker) publish(ctx context.Context, fn func(*sql.Tx, int64) error, the
 }
 
 func allRows(ctx context.Context, tx *sql.Tx) ([]worktree.AuditRow, error) {
-	q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, state, started, ended, log, with_shas, code, secs
+	q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, state, started, ended, log, with_shas, code, secs, run_head, kind, pkgs
 		FROM audits ORDER BY queued`)
 	if err != nil {
 		return nil, err
@@ -140,7 +143,7 @@ func allRows(ctx context.Context, tx *sql.Tx) ([]worktree.AuditRow, error) {
 	for q.Next() {
 		var r worktree.AuditRow
 		var with string
-		if err := q.Scan(&r.Repo, &r.Base, &r.SHA, &r.Queued, &r.State, &r.Started, &r.Ended, &r.Log, &with, &r.Code, &r.Secs); err != nil {
+		if err := q.Scan(&r.Repo, &r.Base, &r.SHA, &r.Queued, &r.State, &r.Started, &r.Ended, &r.Log, &with, &r.Code, &r.Secs, &r.RunHead, &r.Kind, &r.Pkgs); err != nil {
 			return nil, err
 		}
 		r.With = strings.Fields(with)
@@ -168,13 +171,13 @@ func (w *worker) claim(ctx context.Context) (jobs []worktree.AuditItem, err erro
 				return err
 			}
 		}
-		q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued FROM audits WHERE state = 'queued' ORDER BY queued`)
+		q, err := tx.QueryContext(ctx, `SELECT repo, base, sha, queued, kind, pkgs FROM audits WHERE state = 'queued' ORDER BY queued`)
 		if err != nil {
 			return err
 		}
 		for q.Next() {
 			var it worktree.AuditItem
-			if err := q.Scan(&it.Repo, &it.Base, &it.SHA, &it.Queued); err != nil {
+			if err := q.Scan(&it.Repo, &it.Base, &it.SHA, &it.Queued, &it.Kind, &it.Pkgs); err != nil {
 				_ = q.Close()
 				return err
 			}
@@ -237,16 +240,16 @@ func (w *worker) update(ctx context.Context, items []worktree.AuditItem, stmt st
 	}, nil)
 }
 
-// markRun points each item's row at the run now covering it, its slot and its tree tag.
-func (w *worker) markRun(ctx context.Context, items []worktree.AuditItem, dir, tag, logPath string, start time.Time) error {
-	return w.update(ctx, items, `UPDATE audits SET slot = ?, run = ?, started = ?, log = ?, with_shas = ?`, func(it worktree.AuditItem) []any {
+// markRun points each item's row at the run now covering it: its slot, tree tag and the head snapshot it tests.
+func (w *worker) markRun(ctx context.Context, items []worktree.AuditItem, dir, tag, logPath, head string, start time.Time) error {
+	return w.update(ctx, items, `UPDATE audits SET slot = ?, run = ?, started = ?, log = ?, with_shas = ?, run_head = ?`, func(it worktree.AuditItem) []any {
 		var with []string
 		for _, o := range items {
 			if o.SHA != it.SHA {
 				with = append(with, o.SHA)
 			}
 		}
-		return []any{dir, tag, start.Unix(), logPath, strings.Join(with, " ")}
+		return []any{dir, tag, start.Unix(), logPath, strings.Join(with, " "), head}
 	})
 }
 
@@ -391,24 +394,27 @@ func legacyExit(base string, r *worktree.AuditRow) bool {
 	return err == nil
 }
 
-// runJobs audits the claimed rows grouped by repo, in queue order.
+// runJobs runs the claimed rows grouped by repo and kind, in queue order: one run per group covers every row in it.
 func (w *worker) runJobs(ctx context.Context, jobs []worktree.AuditItem) error {
-	var repos []string
-	groups := map[string][]worktree.AuditItem{}
+	type group struct{ repo, kind string }
+	var repos []group
+	groups := map[group][]worktree.AuditItem{}
 	for _, it := range jobs {
-		if _, ok := groups[it.Repo]; !ok {
-			repos = append(repos, it.Repo)
+		g := group{it.Repo, it.Kind}
+		if _, ok := groups[g]; !ok {
+			repos = append(repos, g)
 		}
-		groups[it.Repo] = append(groups[it.Repo], it)
+		groups[g] = append(groups[g], it)
 	}
 	var errs []error
-	for _, repo := range repos {
-		errs = append(errs, w.auditRepo(ctx, repo, groups[repo]))
+	for _, g := range repos {
+		errs = append(errs, w.auditRepo(ctx, g.repo, groups[g]))
 	}
 	return errors.Join(errs...)
 }
 
-// auditRepo applies each item's diff onto HEAD in one slot and audits them together; misfits run alone after.
+// auditRepo runs the items in one slot checked out at HEAD as read now (the run's fixed snapshot, never the live tree);
+// a landing during the run queues a row the next claim reruns once on the newest head. Misfits run alone after.
 func (w *worker) auditRepo(parent context.Context, repo string, items []worktree.AuditItem) error {
 	ctx, cancel := context.WithTimeout(parent, auditTimeout)
 	defer cancel()
@@ -438,7 +444,7 @@ func (w *worker) auditRepo(parent context.Context, repo string, items []worktree
 	if err = commitAuditTree(ctx, slot.Dir, applied); err != nil {
 		err = w.fail(parent, included, err)
 	} else if len(included) > 0 {
-		swept, err = w.runIn(parent, slot.Dir, repo, included)
+		swept, err = w.runIn(parent, slot.Dir, repo, strings.TrimSpace(head), included)
 	}
 	if swept {
 		slot.Release()
@@ -461,7 +467,7 @@ func (w *worker) auditAlone(parent context.Context, repo string, it worktree.Aud
 	if err != nil {
 		return w.fail(parent, []worktree.AuditItem{it}, err)
 	}
-	swept, err := w.runIn(parent, slot.Dir, repo, []worktree.AuditItem{it})
+	swept, err := w.runIn(parent, slot.Dir, repo, it.SHA, []worktree.AuditItem{it})
 	if swept {
 		slot.Release()
 	}
@@ -504,8 +510,8 @@ func commitAuditTree(ctx context.Context, dir string, applied bool) error {
 	return err
 }
 
-// runIn runs the audit once in dir for items, sharing one log, and ends each item's row; swept: nothing is left in dir.
-func (w *worker) runIn(parent context.Context, dir, repo string, items []worktree.AuditItem) (swept bool, err error) {
+// runIn runs the items' command once in dir (a checkout of head), one shared log; swept: dir is empty after.
+func (w *worker) runIn(parent context.Context, dir, repo, head string, items []worktree.AuditItem) (swept bool, err error) {
 	start := time.Now()
 	logPath := filepath.Join(worktree.AuditDir(), fmt.Sprintf("run-%d-%s.log", start.UnixNano(), worktree.ShortOID(items[0].SHA)))
 	logFile, err := os.Create(logPath)
@@ -515,13 +521,13 @@ func (w *worker) runIn(parent context.Context, dir, repo string, items []worktre
 	defer logFile.Close()
 	ctx, cancel := context.WithTimeout(parent, auditTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", worktree.AuditCommandIn(ctx, dir))
+	cmd := exec.CommandContext(ctx, "bash", "-c", runCommand(ctx, dir, items))
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, logFile, logFile
 	cmd.WaitDelay = auditGrace + proc.ExecWaitDelay // the tree sweep finishes before Run returns
 	// -trimpath, one inherited GOCACHE: a fresh tree per run still hits the test cache (fast-land 6.1)
 	cmd.Env = append(os.Environ(), proc.GoFlagsEntry(os.Environ(), "-trimpath"))
 	proc.TreeCancel(cmd, auditGrace) // a timeout kills every descendant, make's own `set -m` groups included
-	if err := w.markRun(parent, items, dir, proc.TreeTag(cmd), logPath, start); err != nil {
+	if err := w.markRun(parent, items, dir, proc.TreeTag(cmd), logPath, head, start); err != nil {
 		return true, err
 	}
 	linkVenvs(repo, dir)
@@ -538,6 +544,23 @@ func (w *worker) runIn(parent context.Context, dir, repo string, items []worktre
 		_, _ = fmt.Fprintln(logFile, "audit:", sweep)
 	}
 	return sweep == nil, errors.Join(sweep, w.finish(parent, items, func(worktree.AuditItem) string { return logPath }, code, int(time.Since(start).Seconds())))
+}
+
+// runCommand is the audit command for audit rows, or one go test over the union of the test rows' patterns.
+func runCommand(ctx context.Context, dir string, items []worktree.AuditItem) string {
+	if items[0].Kind != worktree.AuditKindTest {
+		return worktree.AuditCommandIn(ctx, dir)
+	}
+	set := map[string]bool{}
+	for _, it := range items {
+		if it.Pkgs == "" { // no scope recorded: everything
+			return "go test ./..."
+		}
+		for p := range strings.FieldsSeq(it.Pkgs) {
+			set[textutil.QuoteSH(p)] = true
+		}
+	}
+	return "go test " + strings.Join(slices.Sorted(maps.Keys(set)), " ")
 }
 
 // linkVenvs symlinks the repo's untracked .venv/venv into dir so Python audits find their interpreter.

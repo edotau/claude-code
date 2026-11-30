@@ -10,7 +10,7 @@ import (
 )
 
 // steps is the audit store's migration list; step n sets user_version n.
-var steps = []sqlite.Step{{Name: "audits", Up: auditsV1}}
+var steps = []sqlite.Step{{Name: "audits", Up: auditsV1}, {Name: "run head and kind", Up: auditsV2}}
 
 // auditsV1 is IF NOT EXISTS because Migrate reads the version outside its transaction: two workers may both apply it.
 const auditsV1SQL = `CREATE TABLE IF NOT EXISTS audits(
@@ -28,6 +28,16 @@ const auditsV1SQL = `CREATE TABLE IF NOT EXISTS audits(
 func auditsV1(tx *sql.Tx) (string, error) {
 	_, err := tx.ExecContext(context.Background(), auditsV1SQL)
 	return "audits table", err
+}
+
+// auditsV2 adds the run's fixed head snapshot, the row kind (” audit, 'test' head test) and a test row's patterns.
+func auditsV2(tx *sql.Tx) (string, error) {
+	for _, col := range []string{"run_head", "kind", "pkgs"} {
+		if _, err := tx.ExecContext(context.Background(), "ALTER TABLE audits ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''"); err != nil {
+			return "", err
+		}
+	}
+	return "audits.run_head, kind, pkgs", nil
 }
 
 const (

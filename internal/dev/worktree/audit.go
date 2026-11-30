@@ -101,7 +101,12 @@ type AuditItem struct {
 	Base   string `json:"base"`
 	SHA    string `json:"sha"`
 	Queued int64  `json:"queued"`
+	Kind   string `json:"kind,omitempty"` // "": make audit; AuditKindTest: the head go test
+	Pkgs   string `json:"pkgs,omitempty"` // a test row's space-separated go test patterns
 }
+
+// AuditKindTest marks a head-test row; both kinds share one queue, so a run joins every queued row of its kind.
+const AuditKindTest = "test"
 
 // AuditRow is one enqueue's table row as the worker publishes it; times are unix seconds.
 type AuditRow struct {
@@ -113,6 +118,20 @@ type AuditRow struct {
 	With    []string `json:"with,omitempty"`
 	Code    int      `json:"code"`
 	Secs    int      `json:"secs"`
+	RunHead string   `json:"run_head,omitempty"` // the commit the covering run tested (its fixed snapshot)
+}
+
+// PassedHead is the head of the newest finished audit run of repo that exited 0 ("" when none): computed, not stored.
+func PassedHead(rows []AuditRow, repo string) string {
+	var head string
+	var ended int64
+	for _, r := range rows {
+		v, ok := auditVerdict(r)
+		if ok && !v.Hung && v.Code == 0 && r.Repo == repo && r.Kind == "" && r.RunHead != "" && r.Ended >= ended {
+			head, ended = r.RunHead, r.Ended
+		}
+	}
+	return head
 }
 
 // auditTarget matches an `audit:` rule line, not an `audit :=` variable assignment.
@@ -170,7 +189,7 @@ func queueAudit(item AuditItem) (running bool, err error) {
 		if err != nil {
 			return err
 		}
-		if running = auditInFlight(item.SHA, rows); running {
+		if running = auditInFlight(item.SHA, item.Kind, rows); running {
 			return nil
 		}
 		if err = paths.AppendLineRepair(spool, line); err != nil {
@@ -217,9 +236,9 @@ func auditRows() ([]AuditRow, error) {
 }
 
 // auditInFlight reports whether sha has a queued or running row touched within AuditStale.
-func auditInFlight(sha string, rows []AuditRow) bool {
+func auditInFlight(sha, kind string, rows []AuditRow) bool {
 	for _, r := range rows {
-		if r.SHA == sha && r.State != AuditDone && time.Since(rowTouched(r)) < AuditStale {
+		if r.SHA == sha && r.Kind == kind && r.State != AuditDone && time.Since(rowTouched(r)) < AuditStale {
 			return true
 		}
 	}
@@ -360,13 +379,17 @@ func reportLines(rows []AuditRow) []string {
 			continue
 		}
 		var line string
+		what := "audit"
+		if r.Kind == AuditKindTest {
+			what = "head test"
+		}
 		switch {
 		case v.Hung:
-			line = fmt.Sprintf("audit of %s hung in %s (no log output for %s): %s", ShortOID(r.SHA), r.Repo, auditHungAfter, r.Log)
+			line = fmt.Sprintf("%s of %s hung in %s (no log output for %s): %s", what, ShortOID(r.SHA), r.Repo, auditHungAfter, r.Log)
 		case v.Code == 0:
-			line = fmt.Sprintf("audit of %s passed (%ds)", ShortOID(r.SHA), v.Secs)
+			line = fmt.Sprintf("%s of %s passed (%ds)", what, ShortOID(r.SHA), v.Secs)
 		default:
-			line = fmt.Sprintf("audit of %s FAILED (exit %d) in %s: %s — fix on main now", ShortOID(r.SHA), v.Code, r.Repo, r.Log)
+			line = fmt.Sprintf("%s of %s FAILED (exit %d) in %s: %s — fix on main now", what, ShortOID(r.SHA), v.Code, r.Repo, r.Log)
 		}
 		lines = append(lines, line+runWith(r.With))
 	}
@@ -375,8 +398,12 @@ func reportLines(rows []AuditRow) []string {
 
 // ReportAuditFailure broadcasts a failed audit once per lane and sha (the failure id dedupes); an error is dropped.
 func ReportAuditFailure(it AuditItem, code int, log string) {
+	what, prefix := "audit", ""
+	if it.Kind == AuditKindTest {
+		what, prefix = "head test", "head test "
+	}
 	_, _ = ReportFailure(FailuresDir(), Failure{Kind: FailAudit, Repo: it.Repo, Log: log,
-		Subject: filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))], Summary: fmt.Sprintf("audit failed (exit %d)", code)})
+		Subject: prefix + filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))], Summary: fmt.Sprintf("%s failed (exit %d)", what, code)})
 }
 
 // AuditMarker is one enqueue's report-marker stem: a token's result never changes, so a claim needs no undo.
