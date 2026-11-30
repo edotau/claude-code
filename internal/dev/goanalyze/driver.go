@@ -62,7 +62,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	var found []Finding
 	if fix {
-		err = applyFixes(patterns, cwd, stderr)
+		err = fixFiles(patterns, cwd, stderr)
 	} else {
 		found, err = run(patterns, cwd, stderr)
 	}
@@ -141,19 +141,6 @@ func run(patterns []string, cwd string, stderr io.Writer) ([]Finding, error) {
 		return nil, err
 	}
 	return append(found, fmts...), nil
-}
-
-// applyFixes applies each analyzer's suggested fixes through go vet -fix (package patterns only), then formats.
-func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
-	if named, err := fileArgs(patterns); err != nil || !named {
-		if err != nil {
-			return err
-		}
-		if _, err := goVet(patterns, "-fix"); err != nil {
-			return err
-		}
-	}
-	return fixFiles(patterns, cwd, stderr)
 }
 
 // goVet runs this binary as the vet tool, so the go command schedules one process per package and caches results.
