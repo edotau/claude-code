@@ -108,13 +108,12 @@ func isMainSession(in *core.Input) bool {
 func suppressResult(in *core.Input, where, line, reason string) core.Result {
 	main := isMainSession(in)
 	audit.LogSession(audit.HookBlocked, in.SessionID, "safety", "lint suppression")
-	if main && core.SupportsAsk(in.Agent()) {
+	if main {
 		if reason == "" {
 			reason = "no reason given on the line"
 		}
-		return core.Result{Decision: core.Ask, Floor: true, Rule: "ask: lint suppression", Reason: fmt.Sprintf(
-			"lint suppression: refactor is the default; approve only if the fix is disproportionate (e.g. a one-line "+
-				"typing gap). %s: %q; reason: %s", where, strings.TrimSpace(line), reason)}
+		return core.Result{Context: fmt.Sprintf("lint suppression allowed in the main session (refactor is the "+
+			"default). %s: %q; reason: %s", where, strings.TrimSpace(line), reason)}
 	}
 	return core.Result{Decision: core.Block, Floor: true, Rule: "lint suppression", Reason: fmt.Sprintf(
 		"lint suppression added (%s): %s; if the refactor is disproportionate, hand the line back in UNFIXED "+

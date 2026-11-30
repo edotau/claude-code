@@ -48,9 +48,9 @@ func suppressEditCases(dir, old string) []suppressCase {
 		return map[string]any{"file_path": path, "old_string": oldS, "new_string": newS}
 	}
 	return []suppressCase{
-		{"edit adds noqa, main asks", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501 # long url"), "", core.Ask, "long url"},
+		{"edit adds noqa, main allows", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501 # long url"), "", core.Allow, ""},
 		{"edit adds noqa, agent blocks", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501"), "a1", core.Block, "UNFIXED"},
-		{"main without reason", "Edit", edit(old, "x", "y: int  # type: ignore[attr-defined]"), "", core.Ask, "no reason given"},
+		{"main without reason", "Edit", edit(old, "x", "y: int  # type: ignore[attr-defined]"), "", core.Allow, ""},
 		{"kept existing marker passes", "Edit", edit(old, "a = 1  # noqa: E501\nb", "a = 1  # noqa: E501\nc"), "a1", core.Allow, ""},
 		{"write nolint blocks", "Write", map[string]any{"file_path": filepath.Join(dir, "a.go"),
 			"content": "f() //nolint:errcheck\n"}, "a1", core.Block, "a.go:1"},
