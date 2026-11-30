@@ -291,12 +291,11 @@ func (e edit) overlaps(o edit) bool {
 
 // fixAll applies analyzer fixes to package patterns (named files get none), then formats.
 func fixAll(patterns []string, cwd string, stderr io.Writer) error {
+	var fixErr error
 	if named, _ := fileArgs(patterns); !named {
-		if err := applyFixes(patterns, cwd, stderr); err != nil {
-			return err
-		}
+		fixErr = applyFixes(patterns, cwd, stderr)
 	}
-	return fixFiles(patterns, cwd, stderr)
+	return errors.Join(fixErr, fixFiles(patterns, cwd, stderr))
 }
 
 // fixAnalyzers selects the fixTools analyzers and maps each name to its suite.
@@ -330,9 +329,11 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 			}
 			src = data
 		}
-		mu.Lock()
-		loaded[name] = src
-		mu.Unlock()
+		if rel, err := filepath.Rel(cwd, name); !filepath.IsAbs(name) || (err == nil && !strings.HasPrefix(rel, "..")) {
+			mu.Lock()
+			loaded[name] = src
+			mu.Unlock()
+		}
 		return parser.ParseFile(fset, name, src, parser.AllErrors|parser.ParseComments)
 	}
 	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true, ParseFile: parse}, patterns...)
@@ -400,8 +401,13 @@ func commitAll(results, snaps map[string][]byte) error {
 	var done []string
 	for _, p := range slices.Sorted(maps.Keys(results)) {
 		if err := writeAtomic(p, results[p]); err != nil {
+			err = fmt.Errorf("%s: %w", p, err)
 			for _, d := range done {
-				err = errors.Join(err, writeAtomic(d, snaps[d]))
+				if rerr := writeAtomic(d, snaps[d]); rerr != nil {
+					err = errors.Join(err, fmt.Errorf("rollback %s: %w", d, rerr))
+				} else {
+					err = errors.Join(err, fmt.Errorf("restored %s", d))
+				}
 			}
 			return err
 		}
@@ -443,9 +449,9 @@ func collectEdits(graph *checker.Graph, tools map[string]suite, loaded map[strin
 			if f.file == "" || gen.is(f.file) || !src.keep(f) {
 				continue
 			}
-			planned, full, ok := planGroup(act.Package.Fset, d.SuggestedFixes[0], byFile, fixEnv{tool: tools[act.Analyzer.Name], cwd: cwd, src: src, gen: gen, snaps: snaps, loaded: loaded})
-			if !ok {
-				fmt.Fprintf(stderr, "goanalyze: skipped conflicting fix at %s\n", pos)
+			planned, full, reason := planGroup(act.Package.Fset, d.SuggestedFixes[0], byFile, fixEnv{tool: tools[act.Analyzer.Name], cwd: cwd, src: src, gen: gen, snaps: snaps, loaded: loaded})
+			if reason != "" {
+				fmt.Fprintf(stderr, "goanalyze: skipped fix at %s: %s\n", pos, reason)
 				continue
 			}
 			for p, es := range planned {
@@ -474,7 +480,7 @@ func (v fixEnv) target(file string, line int) (string, bool) {
 	if !ok || v.gen.is(p) {
 		return "", false
 	}
-	return p, v.src.keep(Finding{Line: line, Tool: v.tool.tool, file: p, Path: filepath.ToSlash(p)})
+	return p, v.src.keep(Finding{Line: line, Tool: v.tool.tool, file: p, Path: relPath(p, v.cwd)})
 }
 
 // snapshot records p's load-time bytes in snaps unless known or snaps already hold it; false when p was not loaded.
@@ -505,28 +511,28 @@ func classify(existing []edit, e edit) (dup, overlap bool) {
 	return dup, false
 }
 
-// planGroup returns a fix's new and all edits per file; false when a target is ineligible or an edit overlaps.
-func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, map[string][]edit, bool) {
+// planGroup returns a fix's new and all edits per file; a non-empty reason means the fix is skipped (ineligible target, not loaded, cross-file edit or overlap).
+func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit, env fixEnv) (map[string][]edit, map[string][]edit, string) {
 	planned, full := map[string][]edit{}, map[string][]edit{}
 	snaps := map[string][]byte{}
 	for _, te := range fix.TextEdits {
 		end := cmp.Or(te.End, te.Pos)
 		start, stop := fset.PositionFor(te.Pos, false), fset.PositionFor(end, false)
 		if start.Filename != stop.Filename {
-			return nil, nil, false
+			return nil, nil, "edit spans files"
 		}
 		p, ok := env.target(start.Filename, start.Line)
 		if !ok {
-			return nil, nil, false
+			return nil, nil, "ineligible target (generated, excluded or outside the checkout)"
 		}
 		if !snapshot(p, env.snaps, snaps, env.loaded) {
-			return nil, nil, false
+			return nil, nil, "target file not loaded"
 		}
 		start.Filename = p
 		e := edit{start: start.Offset, end: stop.Offset, text: string(te.NewText)}
 		dup, overlap := classify(append(slices.Clone(have[start.Filename]), planned[start.Filename]...), e)
 		if overlap {
-			return nil, nil, false
+			return nil, nil, "overlaps another fix"
 		}
 		full[start.Filename] = append(full[start.Filename], e)
 		if !dup {
@@ -534,7 +540,7 @@ func planGroup(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][
 		}
 	}
 	maps.Copy(env.snaps, snaps)
-	return planned, full, true
+	return planned, full, ""
 }
 
 // renderEdited applies a file's edits back to front and formats it; a non-empty reason means do not write.
