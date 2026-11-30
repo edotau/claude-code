@@ -10,10 +10,10 @@ SCORE: 74/100
 RATIONALE: Critical issues must be resolved before merge
 
 --- ISSUE SUMMARY ---
-  Critical: 1
-  High: 1
-  Medium: 0
-  Low: 3
+  CRITICAL: 1
+  HIGH: 1
+  MEDIUM: 0
+  LOW: 3
 
 --- ACTION ITEMS ---
   1. [P0] Remove hardcoded credentials and use environment variables or a secrets manager

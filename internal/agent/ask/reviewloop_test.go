@@ -33,7 +33,7 @@ func TestOwesFixes(t *testing.T) {
 	}{
 		{"one open MEDIUM", loopWith("", "MEDIUM"), true},
 		{"four open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW"), false},
-		{"five open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW", "LOW"), true},
+		{"five open LOW", loopWith("", "LOW", "LOW", "LOW", "LOW", "LOW"), false}, // LOW is optional (D10)
 		{"a MEDIUM already resolved", loopWith("fix", "MEDIUM"), false},
 		{"no round yet", &reviewLoop{}, false},
 	} {

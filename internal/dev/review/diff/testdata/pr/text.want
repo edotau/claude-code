@@ -8,10 +8,10 @@ Lines: +7 / -0
 Commits: 2
 
 --- RISK SUMMARY ---
-Critical: 1
-High: 1
-Medium: 1
-Low: 1
+CRITICAL: 1
+HIGH: 1
+MEDIUM: 1
+LOW: 1
 
 --- CRITICAL RISKS ---
   [src/auth.js] Potential hardcoded secret detected (x1)

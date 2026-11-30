@@ -276,8 +276,8 @@ func TestGatesComplexityFindings(t *testing.T) {
 		rows = append(rows, f.String())
 	}
 	head := strings.Join(rows, "\n")
-	if rs[4].Status != "FAIL" || !strings.Contains(head, "pkg/p.go:3: complexity/cyclomatic-complexity: warn too branchy") ||
-		!strings.Contains(head, "long_function") || strings.Contains(head, "magic_number") || strings.Contains(head, dir) {
+	if rs[4].Status != "FAIL" || !strings.Contains(head, "pkg/p.go:3: complexity/cyclomatic-complexity: MEDIUM too branchy") ||
+		!strings.Contains(head, "complexity/long_function: f MEDIUM long") || strings.Contains(head, "magic_number") || strings.Contains(head, dir) {
 		t.Errorf("complexity gate = %s %q; want the warn and medium findings only, relative paths", rs[4].Status, head)
 	}
 }
