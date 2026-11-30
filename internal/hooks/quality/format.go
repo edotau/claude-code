@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/dev/mdlint"
+	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -60,8 +61,14 @@ func formatPrettier(path string) (ok bool, missing string) {
 	return false, ""
 }
 
-// formatMarkdown is prettier where its config governs path, else mdsmith under the nearest .mdsmith.yml.
+// formatMarkdown formats with fixMarkdown, then wraps a memory bank file the way `memory fmt` does.
 func formatMarkdown(path string) (ok bool, missing string) {
+	ok, missing = fixMarkdown(path)
+	return wrapBankMarkdown(path) || ok, missing
+}
+
+// fixMarkdown is prettier where its config governs path, else mdsmith under the nearest .mdsmith.yml.
+func fixMarkdown(path string) (ok bool, missing string) {
 	if prettierRoot(path) != "" {
 		return formatPrettier(path)
 	}
@@ -79,6 +86,26 @@ func formatMarkdown(path string) (ok bool, missing string) {
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
 	defer cancel()
 	return mdlint.FixFile(ctx, root, rel) == nil, ""
+}
+
+// wrapBankMarkdown wraps a memory report, handoff or archive as `memory fmt` does, so `make audit` finds it clean.
+func wrapBankMarkdown(path string) bool {
+	if strings.ToLower(filepath.Ext(path)) != ".md" {
+		return false
+	}
+	store := paths.MemoryStoreDir()
+	for _, sub := range []string{"archive", "handoffs", "reports"} {
+		if !paths.InsideDir(path, filepath.Join(store, sub)) {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		next := memory.FormatMarkdown(string(data))
+		return next == string(data) || os.WriteFile(path, []byte(next), 0o600) == nil
+	}
+	return false
 }
 
 // gofmtMatchesRuntime reports whether the gofmt on PATH was built by this binary's Go version, checked once.

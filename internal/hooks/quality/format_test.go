@@ -12,6 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
+	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/memory/memtest"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -359,6 +360,13 @@ func TestFormatFileMarkdown(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(md); string(got) != "# T\n\n- one\n" {
 		t.Fatalf("not fixed: %q", got)
+	}
+	rep := filepath.Join(config, "memory", "reports", "r.md")
+	long := "# T\n\n" + strings.Repeat("word ", 40) + "\n"
+	hosttest.WriteRel(t, config, "memory/reports/r.md", long)
+	formatFile(rep)
+	if got, _ := os.ReadFile(rep); string(got) != memory.FormatMarkdown(long) || string(got) == long {
+		t.Fatalf("memory report not wrapped as memory fmt does: %q", got)
 	}
 	if err := os.Remove(filepath.Join(config, "bin", "mdsmith")); err != nil {
 		t.Fatal(err)
