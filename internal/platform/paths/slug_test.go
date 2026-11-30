@@ -13,7 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
-// Rules 1-4: origin's repo name in any URL form, else the main checkout's folder; a worktree is its main; else @home.
+// Rules 1-4: origin's repo name in any URL form, else the main checkout's folder (a worktree's main); else plans/home.
 func TestRepoName(t *testing.T) {
 	base := t.TempDir()
 	origin := func(name, url string) string {

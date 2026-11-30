@@ -48,7 +48,7 @@ type advisorLaunch struct {
 func (a advisorLaunch) plansDir() string {
 	workDir := a.o.WorkDir
 	if workDir == "" {
-		workDir, _ = os.Getwd() // an unreadable cwd names the @home folder
+		workDir, _ = os.Getwd() // an unreadable cwd names the plans/home folder
 	}
 	return plans.Home(workDir)
 }
