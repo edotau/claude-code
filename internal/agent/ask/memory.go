@@ -292,20 +292,15 @@ func memoryLocalFirst(ctx context.Context, run hopRun, reg *providers.Registry, 
 	res, err := func() (wire.Result, error) { defer release(); return run(ctx, hopOptions(opts, hop)) }()
 	who = memoryWho(res, true)
 	if rej := schemaRejected(opts, err); err == nil || rej != nil {
-		by, err := answerJob(ctx, opts, res, rej)
-		if err != nil {
-			reportFailure(ctx, reg, attempt{res: res, profile: hop.Profile, local: true, err: err})
-			return who, true, err
+		by, aerr := answerJob(ctx, opts, res, rej)
+		if aerr == nil {
+			memory.ReportJob(ctx, answeredBy(by, memory.JobResult{Agent: res.Agent, Profile: hop.Profile, Model: res.Model, Local: true}))
+			return who, true, nil
 		}
-		memory.ReportJob(ctx, answeredBy(by, memory.JobResult{Agent: res.Agent, Profile: hop.Profile, Model: res.Model, Local: true}))
-		return who, true, nil
+		err = aerr
 	}
-	if agent.HopFailed(res, err) {
-		fmt.Fprintf(memory.JobOutput(ctx, os.Stderr), "memory job: local model failed (%v); trying hosted\n", err)
-		return "", false, nil
-	}
-	reportFailure(ctx, reg, attempt{res: res, profile: hop.Profile, local: true, err: err})
-	return who, true, err
+	fmt.Fprintf(memory.JobOutput(ctx, os.Stderr), "memory job: local model failed (%v); trying hosted\n", err)
+	return "", false, nil
 }
 
 // RegisterCodeMode sets memory's code-mode seam; only CLI paths call it, so the hook never links the dispatch.
