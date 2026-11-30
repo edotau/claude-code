@@ -134,11 +134,11 @@ func partitionListed(dir string) (map[string]bool, error) {
 	for _, name := range listed {
 		if info, statErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); statErr == nil && info.IsDir() {
 			inner, innerErr := partitionListed(filepath.Join(dir, filepath.FromSlash(name)))
+			if innerErr != nil {
+				return nil, innerErr // the caller falls back to the plain walk for the whole tree
+			}
 			for n := range inner {
 				set[path.Join(name, n)] = true
-			}
-			if innerErr != nil {
-				set[name] = true
 			}
 			continue
 		}
