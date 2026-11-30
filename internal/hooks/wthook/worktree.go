@@ -315,8 +315,13 @@ type divergence struct {
 // divergedLine returns the line the last background scan left for this session, and starts the next scan when due.
 func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, error) {
 	file := divergedLineFile(in.SessionID)
-	raw, _ := os.ReadFile(file)
-	_ = os.Remove(file)
+	// Rename first so a result published meanwhile lands in a fresh file instead of being deleted unread.
+	taken := fmt.Sprintf("%s.%d.%d", file, os.Getpid(), time.Now().UnixNano())
+	var raw []byte
+	if os.Rename(file, taken) == nil {
+		raw, _ = os.ReadFile(taken)
+		_ = os.Remove(taken)
+	}
 	if divergedCheckDue(in.SessionID) && !busySpawn(in.SessionID, run.dir) {
 		return strings.TrimSpace(string(raw)), errors.New("divergence scan did not start")
 	}
@@ -366,11 +371,16 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
+	if line == "" {
+		return
+	}
 	file := divergedLineFile(session)
-	if os.MkdirAll(filepath.Dir(file), 0o700) == nil {
-		if err := paths.AtomicWriteNoSync(file, []byte(line), 0o600); err != nil {
-			fmt.Println("worktree-busy: " + err.Error())
-		}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		fmt.Println("worktree-busy: " + err.Error())
+		return
+	}
+	if err := paths.AtomicWriteNoSync(file, []byte(line), 0o600); err != nil {
+		fmt.Println("worktree-busy: " + err.Error())
 	}
 }
 
