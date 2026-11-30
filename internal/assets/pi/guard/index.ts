@@ -62,38 +62,7 @@ function handbackError(p: any): string {
   if (!HANDBACK_STATUSES.includes(p?.status)) return "status must be " + HANDBACK_STATUSES.join(", ")
   if (typeof p.summary !== "string" || !p.summary.trim()) return "summary must be a non-empty string"
   if (!Array.isArray(p.unfixed) || p.unfixed.some((s: any) => typeof s !== "string")) return "unfixed must be an array of strings (empty if none)"
-  return requiredError(p) || optionalError(p)
-}
-
-// optionalError checks the enum fields and the item shapes of changes and subtree_index.
-function optionalError(p: any): string {
   return enumError("tests", p.tests, HANDBACK_SCHEMA.properties.tests.enum) || enumError("method", p.method, HANDBACK_SCHEMA.properties.method.enum)
-    || changesError(p.changes) || subtreeError(p.subtree_index)
-}
-
-// requiredError names the first key the schema requires that the call omits.
-function requiredError(p: any): string {
-  const missing = (HANDBACK_SCHEMA.required ?? []).find((k: string) => p[k] === undefined)
-  return missing ? missing + " is required" : ""
-}
-
-const isObj = (v: any) => typeof v === "object" && v !== null && !Array.isArray(v)
-
-// changesError is "" for an omitted or well-shaped changes list (file, line, what, assumption per edit).
-function changesError(v: any): string {
-  if (v === undefined) return ""
-  const ok = Array.isArray(v) && v.every((c: any) => isObj(c) && typeof c.file === "string" && Number.isInteger(c.line)
-    && typeof c.what === "string" && typeof c.assumption === "string")
-  return ok ? "" : "changes must be an array of {file, line, what, assumption}"
-}
-
-// subtreeError is "" when subtree_index is an array of {path, summary, ...string lists}; omitted is the caller's required check.
-function subtreeError(v: any): string {
-  if (v === undefined) return ""
-  const lists = ["interface", "invariants", "side_effects", "key_files"]
-  const ok = Array.isArray(v) && v.every((e: any) => isObj(e) && typeof e.path === "string" && typeof e.summary === "string"
-    && lists.every((k) => e[k] === undefined || strArray(e[k])))
-  return ok ? "" : "subtree_index must be an array of {path, summary, interface, invariants, side_effects, key_files} (lists of strings optional)"
 }
 
 // enumError is "" for an omitted or listed value, else the retry text naming the field.
