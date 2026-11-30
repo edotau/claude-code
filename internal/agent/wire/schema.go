@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -610,6 +611,80 @@ func HandbackSchema(writes bool) string {
 		return handbackSchemas()[1]
 	}
 	return handbackSchemas()[0]
+}
+
+// RepairHandback mends string-for-list, missing required list and numeric-string slips (write schema); notes name each.
+func RepairHandback(raw string) (string, []string) {
+	v, err := decodeExact(jsonSpan(raw))
+	sch, serr := decodeExact(HandbackSchema(true))
+	if _, isObj := v.(map[string]any); err != nil || serr != nil || !isObj {
+		return raw, nil
+	}
+	var notes []string
+	out, err := encodeExact(repairShape("handback", v, sch, &notes))
+	if err != nil || len(notes) == 0 {
+		return raw, nil
+	}
+	return out, notes
+}
+
+// schemaType is sch's "type" keyword when it is a single name, else "".
+func schemaType(sch any) string {
+	m, _ := sch.(map[string]any)
+	t, _ := m["type"].(string)
+	return t
+}
+
+// repairShape returns v with the slips RepairHandback names mended against sch; each repair adds a note.
+func repairShape(path string, v, sch any, notes *[]string) any {
+	m, _ := sch.(map[string]any)
+	switch x := v.(type) {
+	case map[string]any:
+		props, _ := m["properties"].(map[string]any)
+		out := maps.Clone(x)
+		req, _ := m["required"].([]any)
+		for _, r := range req {
+			if k, _ := r.(string); out[k] == nil && schemaType(props[k]) == "array" {
+				out[k] = []any{}
+				*notes = append(*notes, path+"."+k+" set to []")
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(out)) {
+			if ps, ok := props[k]; ok {
+				out[k] = repairShape(path+"."+k, out[k], ps, notes)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = repairShape(path+"[]", e, m["items"], notes)
+		}
+		return out
+	case string:
+		return repairString(path, x, m, notes)
+	}
+	return v
+}
+
+// repairString wraps a string the schema wants as a list of strings, and parses one it wants as a number.
+func repairString(path, s string, m map[string]any, notes *[]string) any {
+	switch schemaType(m) {
+	case "array":
+		if schemaType(m["items"]) == "string" {
+			*notes = append(*notes, path+" wrapped in a list")
+			return []any{s}
+		}
+	case "integer", "number":
+		n := strings.TrimSpace(s)
+		_, ierr := strconv.ParseInt(n, 10, 64)
+		_, ferr := strconv.ParseFloat(n, 64)
+		if ierr == nil || ferr == nil && schemaType(m) == "number" {
+			*notes = append(*notes, path+" read as a number")
+			return json.Number(n)
+		}
+	}
+	return s
 }
 
 // IsHandbackSchema reports whether schema is a HandbackSchema; Pi answers it with its handback tool.

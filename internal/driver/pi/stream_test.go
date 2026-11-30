@@ -448,9 +448,9 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 	failed := `{"type":"tool_execution_start","toolCallId":"h","toolName":"handback","args":` + args + `}` + "\n" +
 		`{"type":"tool_execution_end","toolCallId":"h","toolName":"handback","result":"no","isError":true}` + "\n"
 	cases := map[string]string{
-		"missing unfixed":       start("h", "handback", `{"status":"DONE","summary":"s"}`) + end("h", "handback") + msgEnd("stop", "") + settled,
-		"missing subtree_index": start("h", "handback", `{"status":"DONE","summary":"s","unfixed":[]}`) + end("h", "handback") + msgEnd("stop", "") + settled,
-		"tool error":            failed + msgEnd("stop", "") + settled,
+		"bad status":    start("h", "handback", `{"status":"MAYBE","summary":"s"}`) + end("h", "handback") + msgEnd("stop", "") + settled,
+		"empty summary": start("h", "handback", `{"status":"DONE","summary":"","unfixed":[]}`) + end("h", "handback") + msgEnd("stop", "") + settled,
+		"tool error":    failed + msgEnd("stop", "") + settled,
 	}
 	for name, data := range cases {
 		if res, _, _, _ := parseFixture(t, data); res.Handback != nil || strings.Contains(res.Answer, "UNFIXED") {
@@ -496,6 +496,13 @@ func TestHandbackTestsAndMethodAreTypedAndOptional(t *testing.T) {
 		if _, ok = parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[],` + bad + `}`)); ok {
 			t.Errorf("%s accepted", bad)
 		}
+	}
+}
+
+func TestParseHandbackReadsASlippedCallAfterRepair(t *testing.T) {
+	h, ok := parseHandback(json.RawMessage(`{"status":"DONE","summary":"s","subtree_index":[{"path":"a","summary":"s","interface":"F()"}]}`))
+	if !ok || len(h.Unfixed) != 0 || len(h.SubtreeIndex.SubtreeIndex[0].Interface) != 1 {
+		t.Fatalf("a slipped call is read after repair: %+v ok %v", h, ok)
 	}
 }
 

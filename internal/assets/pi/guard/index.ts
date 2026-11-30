@@ -53,22 +53,10 @@ function allowVerdict(v: any): Verdict {
 // running holds the tool calls in flight; handback checks it, so a handback is the last thing the run does.
 const running = new Set<string>()
 
-// The handback tool's JSON Schema, written by Go (wire.HandbackSchema); its enums are the validation below.
+// The handback tool's JSON Schema, written by Go (wire.HandbackSchema); Go repairs and checks the call (judge).
 const HANDBACK_SCHEMA: any = __HANDBACK_SCHEMA__
-const HANDBACK_STATUSES: string[] = HANDBACK_SCHEMA.properties.status.enum
-
-// handbackError names the first missing or wrong handback field, or "" when the call is complete.
-function handbackError(p: any): string {
-  if (!HANDBACK_STATUSES.includes(p?.status)) return "status must be " + HANDBACK_STATUSES.join(", ")
-  if (typeof p.summary !== "string" || !p.summary.trim()) return "summary must be a non-empty string"
-  if (!Array.isArray(p.unfixed) || p.unfixed.some((s: any) => typeof s !== "string")) return "unfixed must be an array of strings (empty if none)"
-  return enumError("tests", p.tests, HANDBACK_SCHEMA.properties.tests.enum) || enumError("method", p.method, HANDBACK_SCHEMA.properties.method.enum)
-}
-
-// enumError is "" for an omitted or listed value, else the retry text naming the field.
-function enumError(field: string, v: any, allowed: string[]): string {
-  return v === undefined || allowed.includes(v) ? "" : field + " must be one of " + allowed.join(", ") + " (or omitted)"
-}
+const HANDBACK_RETRIES = 2
+let handbackRetries = 0
 
 async function tracked<T>(id: string, fn: () => Promise<T>): Promise<T> {
   running.add(id)
@@ -134,6 +122,14 @@ const ACTIONS: Record<string, any> = {
     parameters: HANDBACK_SCHEMA },
 }
 
+// handbackResult never refuses: an incomplete call is told to retry, then taken as given after HANDBACK_RETRIES.
+function handbackResult(v: Verdict): any {
+  if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
+  if (!v.usage) return undefined
+  const late = ++handbackRetries > HANDBACK_RETRIES
+  return { content: [{ type: "text", text: late ? "handback accepted as given after " + HANDBACK_RETRIES + " retries: " + v.usage : v.usage }], details: {} }
+}
+
 // stopTree ends the action's process tree: taskkill /T on Windows, SIGTERM (the gate reaps its tree) elsewhere.
 function stopTree(child: any) {
   if (!child?.pid) return
@@ -147,13 +143,12 @@ function action(name: string) {
     const cwd = String(ctx?.cwd || process.cwd())
     const v = judge(name, params, cwd, String(ctx?.sessionManager?.getSessionId?.() ?? ""))
     if (v.block) throw new Error(v.block)
+    if (name === "handback") {
+      const res = handbackResult(v)
+      if (res) return res
+    }
     if (v.usage) throw new Error(name + ": " + v.usage)
     if (signal?.aborted) throw new Error(name + ": cancelled")
-    if (name === "handback") { // a usage error of this tool, not a guard block: the model retries it last
-      const bad = handbackError(params)
-      if (bad) throw new Error("handback: " + bad + "; call it again with every field")
-      if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
-    }
     if (!v.run) return { content: [{ type: "text", text: v.notice ?? "recorded" }], details: {} }
     const text = await tracked(id, () => runAction(name, v.run!, cwd, signal, v.stdin))
     return withNotice({ content: [{ type: "text", text }], details: {} }, v.notice)

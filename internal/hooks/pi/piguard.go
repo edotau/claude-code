@@ -2,6 +2,7 @@
 package pi
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -438,6 +439,9 @@ func piMsgFiles(list any) ([]string, error) {
 // judgePiAction judges a runner action: a gate is judged as the bash line it will run, a handback runs nothing.
 func judgePiAction(c piCall) piVerdict {
 	argv, err := piActionArgv(c.Tool, c.Input, c.CWD)
+	if c.Tool == "handback" {
+		return judgeHandback(c.Input, err)
+	}
 	if err != nil {
 		return piVerdict{Usage: err.Error()}
 	}
@@ -450,6 +454,23 @@ func judgePiAction(c piCall) piVerdict {
 	v := piVerdict{Allow: true, Run: argv}
 	if c.Tool == "report" {
 		v.Stdin = strOf(c.Input["body"])
+	}
+	return v
+}
+
+// judgeHandback allows a repaired call with a notice; a still-invalid one is an "incomplete" usage (a retry).
+func judgeHandback(input map[string]any, keysErr error) piVerdict {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return piVerdict{Usage: "handback incomplete: " + err.Error() + "; call handback again with every field"}
+	}
+	fixed, notes := wire.RepairHandback(string(raw))
+	if _, _, err = wire.Decode[wire.Handback](fixed); err != nil || keysErr != nil {
+		return piVerdict{Usage: "handback incomplete: " + cmp.Or(keysErr, err).Error() + "; call handback again with every field"}
+	}
+	v := piVerdict{Allow: true}
+	if len(notes) > 0 {
+		v.Notice = "handback repaired: " + strings.Join(notes, "; ")
 	}
 	return v
 }

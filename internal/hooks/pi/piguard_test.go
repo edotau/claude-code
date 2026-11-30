@@ -167,15 +167,16 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 	}
 }
 
-func TestPiHandbackKeys(t *testing.T) {
-	for _, in := range []map[string]any{{"status": "DONE"}, {"status": "DONE", "summary": "s", "unfixed": []any{}, "tests": "judged",
-		"method": "solo", "changes": []any{}, "subtree_index": map[string]any{}}} {
-		if v := piGuard(t, "handback", in); !v.Allow || v.Run != nil { // required fields are the guard.ts check
-			t.Errorf("handback %v = %+v", in, v)
-		}
+func TestPiHandbackRepairedOrIncomplete(t *testing.T) {
+	slipped := map[string]any{"status": "DONE", "summary": "s", "tests": "judged", "method": "solo",
+		"subtree_index": []any{map[string]any{"path": "a", "summary": "s", "interface": "Foo()"}}} // string list, no unfixed
+	if v := piGuard(t, "handback", slipped); !v.Allow || v.Run != nil || v.Usage != "" || !strings.Contains(v.Notice, "unfixed") {
+		t.Errorf("slipped handback = %+v, want allowed with a repair notice", v)
 	}
-	if v := piGuard(t, "handback", map[string]any{"nope": 1}); v.Allow || v.Block != "" || v.Usage == "" {
-		t.Errorf("unknown handback key = %+v", v)
+	for _, in := range []map[string]any{{"status": "MAYBE", "summary": "s"}, {"status": "DONE", "summary": ""}, {"nope": 1}} {
+		if v := piGuard(t, "handback", in); v.Allow || v.Block != "" || !strings.HasPrefix(v.Usage, "handback incomplete: ") {
+			t.Errorf("handback %v = %+v, want an incomplete usage", in, v)
+		}
 	}
 }
 
