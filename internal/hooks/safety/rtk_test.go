@@ -13,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
-	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -69,10 +68,6 @@ func TestRTKAutoModeRewrites(t *testing.T) {
 			t.Errorf("auto %q = %+v, want a pass", cmd, res)
 		}
 	}
-	t.Setenv("FAKE_RTK_EXIT", "7") // rtk fails: fail open
-	if res := auto("git log --oneline -20"); res.UpdatedInput != nil || res.Decision != core.Allow {
-		t.Errorf("failed rtk = %+v, want a pass", res)
-	}
 }
 
 func TestCodexSafetyScanStillBlocks(t *testing.T) {
@@ -97,7 +92,7 @@ func TestRTKMachineReadableFlagsMatchTokens(t *testing.T) {
 			t.Errorf("%q: got %q (emitted=%v), want rewrite", cmd, got, ok)
 		}
 	}
-	for _, flag := range shell.GuardWords("rtk_machine_readable_flags") {
+	for _, flag := range rtkwrap.MachineReadableFlags() {
 		variants := []string{flag, strings.ToUpper(flag), flag + "=value"}
 		for _, suffix := range variants {
 			if got, ok := rtkOut(t, hosttest.RTKBashIn("git log "+suffix)); ok {
@@ -223,45 +218,11 @@ func TestRTKSkipsAlreadyWrappedAndEmpty(t *testing.T) {
 	}
 }
 
-// Anything but exit 0/3 with changed stdout leaves the command alone.
-func TestRTKRewriteExitCodesAndFailures(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+// A command the Go port cannot decide runs as typed: the stand-in rtk would rewrite it, but the hook never forks it.
+func TestRTKUndecidedRunsAsTyped(t *testing.T) {
 	hosttest.FakeRTK(t)
-	for _, tc := range []struct{ name, exit, out string }{
-		{"exit 1", "1", "rtk ls"}, {"exit 2", "2", "rtk ls"}, {"exit 9", "9", "rtk ls"},
-		{"unchanged", "0", "ls"}, {"empty", "0", " "},
-	} {
-		t.Setenv("FAKE_RTK_EXIT", tc.exit)
-		t.Setenv("FAKE_RTK_OUT", tc.out)
-		if got, ok := rtkOut(t, hosttest.RTKBashIn("ls")); ok {
-			t.Errorf("%s: rewritten to %q, want unchanged", tc.name, got)
-		}
-	}
-	t.Setenv("FAKE_RTK_EXIT", "3")
-	t.Setenv("FAKE_RTK_OUT", "rtk ls")
-	if got, ok := rtkOut(t, hosttest.RTKBashIn("ls")); !ok || !strings.HasSuffix(got, " ls") {
-		t.Errorf("exit 3 = %q (emitted=%v), want a rewrite", got, ok)
-	}
-	dir := t.TempDir()
-	hold := filepath.Join(dir, "rtk") // a grandchild holding stdout must not stall the hook
-	release, expired := filepath.Join(dir, "release"), filepath.Join(dir, "expired")
-	script := "#!/bin/sh\nprintf 'rtk ls'\n(i=0; while [ ! -e " + release + " ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done;" +
-		" [ -e " + release + " ] || touch " + expired + ") 2>/dev/null &\nexit 3\n"
-	hosttest.WriteExec(t, hold, script)
-	got := rtkRewritten(hold, "ls")
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(expired); got != "rtk ls" || err == nil {
-		t.Errorf("held stdout: rewrite = %q, grandchild expired unreleased = %v; want the output while it still held the pipe", got, err == nil)
-	}
-	bad := filepath.Join(t.TempDir(), "rtk") // present but not executable: a failure, not a rewrite
-	if err := os.WriteFile(bad, []byte("#!/bin/sh\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(paths.RTKBinaryEnv, bad)
 	if got, ok := rtkOut(t, hosttest.RTKBashIn("ls")); ok {
-		t.Errorf("unrunnable rtk rewrote to %q", got)
+		t.Errorf("undecided command rewritten to %q, want as typed", got)
 	}
 }
 

@@ -13,7 +13,9 @@ Write the prefix yourself; vetoed commands and code-mode runs stay bare.
 - **Truncated or failed output:** follow `[full output: rtk recall <hash>]`, never rerun the original.
   Batch related commands. Use `rtk bypass <cmd>` only for exact output or unusable results (unexpectedly empty,
   garbled or contradicting the exit code).
-- **As typed:** `claude-code`, `git grep`, `gofmt -l`, `go vet`, `go test -v|-list`, and empty `rtk rewrite` results.
+- **As typed:** `claude-code`, `git grep`, `gofmt -l`, and empty `rtk rewrite` results; the hook's own list (`go vet`,
+  `go test -v|-list`, machine-readable flags, value-printing git subcommands) is the table in
+  `internal/platform/rtkwrap/veto.go`.
 - **Exact output:** file lists for later use, counts and compared bytes use `git grep` or `rtk bypass <cmd>`;
   `rtk grep` groups and truncates.
 - **Code search:** tracked files first with `git grep -n` or `rtk rg -n`; symbols with `claude-code agents find`.

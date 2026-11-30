@@ -98,25 +98,10 @@
     "purpose": "runners the sudo guard sees through besides wrapper_names and shell_keywords",
     "words": ["builtin", "xargs", "watch", "flock", "caffeinate"]
   },
-  "rtk_machine_readable_flags": {
-    "purpose": "flags asking for exact, parseable output: such a command bypasses rtk",
-    "words": ["--porcelain", "--json", "-json", "--format", "--pretty", "--name-only", "--name-status", "--numstat", "--shortstat",
-      "--raw", "-z", "--null", "--format-version", "--parseable", "--parse", "--show-current"]
-  },
-  "rtk_value_subcommands": {
-    "purpose": "git subcommands whose stdout is a value parsed verbatim, so rtk must not wrap them",
-    "words": ["rev-parse", "rev-list", "config", "describe", "symbolic-ref", "hash-object", "cat-file", "ls-files",
-      "ls-tree", "ls-remote", "show-ref", "for-each-ref", "merge-base", "name-rev", "var", "check-ignore", "check-attr",
-      "count-objects"]
-  },
   "git_valueless_global_flags": {
     "purpose": "git global options that take no value; any other option is unknown and fails closed",
     "words": ["--no-pager", "--paginate", "-p", "--bare", "--literal-pathspecs", "--no-replace-objects",
       "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--no-lazy-fetch"]
-  },
-  "rtk_go_test_raw_flags": {
-    "purpose": "go test flags whose output rtk's summary drops, named without their dashes",
-    "words": ["v", "list", "test.v", "test.list"]
   },
   "python_import_modules": {
     "purpose": "stdlib modules a plain edit script imports; none runs a command or loads code",

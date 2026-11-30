@@ -358,17 +358,14 @@ type rtkForm struct {
 	onPath           bool
 }
 
-// rtkPinnedForm is `rtk rewrite`'s form of cmd with every rtk pinned to bin; empty on a veto, no change or any error.
+// rtkPinnedForm is the Go port's rtk form of cmd with every rtk pinned to bin; empty on a veto, no change or undecided.
 func rtkPinnedForm(bin, cwd, cmd string) rtkForm {
 	gated := rtkwrap.Exception(rtkwrap.ClaudeHook, rtkwrap.Call{Cmd: cmd, CWD: cwd, Bin: bin}) != ""
 	if gated || !rtkMayRewrite(cmd) || core.GitCommitCmd().MatchString(cmd) {
 		return rtkForm{}
 	}
-	rewritten, decided := rtkwrap.FastPath(cmd) // zero forks for a skip or a plain command rtk wraps whole
-	if !decided {
-		rewritten = rtkRewritten(bin, cmd)
-	}
-	if rewritten == "" || rewritten == cmd {
+	rewritten, decided := rtkwrap.FastPath(cmd) // no fork: a command the Go port cannot decide runs as typed
+	if !decided || rewritten == "" || rewritten == cmd {
 		return rtkForm{}
 	}
 	found, onPath := paths.RTKOnPath(bin)
@@ -417,25 +414,6 @@ func rtkShadowNotice(found, bin string) string {
 		return assets.RtkShadowNone(bin)
 	}
 	return assets.RtkShadowFound(found)
-}
-
-// rtkRewritten is `rtk rewrite`'s changed output for cmd (exit 0 or 3), else "".
-func rtkRewritten(bin, cmd string) string {
-	ctx, cancel := core.HookContext("rtk-rewrite")
-	defer cancel()
-	c := exec.CommandContext(ctx, bin, "rewrite", "--", cmd)
-	c.Env = append(os.Environ(), paths.RTKQuietEnv+"=1", paths.RTKTelemetryEnv+"=1")
-	c.WaitDelay = 200 * time.Millisecond // a grandchild holding stdout must not outlive the hook budget
-	out, err := c.Output()
-	var ee *exec.ExitError
-	if err != nil && (!errors.As(err, &ee) || ee.ExitCode() != 3) {
-		return ""
-	}
-	got := strings.TrimSpace(string(out))
-	if got == cmd {
-		return ""
-	}
-	return got
 }
 
 // rtkWord spells bin so allow rules stay machine-independent: bare rtk on PATH, else `"$HOME/<rest>"`, else quoted.

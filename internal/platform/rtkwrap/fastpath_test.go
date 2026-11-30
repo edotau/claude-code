@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
 // buildFastPathCases synthesizes the FastPath grammar test matrix from rtkRules and guards.json.
@@ -31,7 +30,7 @@ func buildFastPathCases() []string {
 	for _, head := range slices.Sorted(maps.Keys(heads)) {
 		out = append(out, head, head+" status", head+" run x", head+" -a", head+` "dir with spaces"`)
 	}
-	for _, flag := range shell.GuardWords("rtk_go_test_raw_flags") {
+	for _, flag := range rtkGoTestRawFlags {
 		out = append(out, "go test -"+flag+" ./x")
 	}
 	for _, w := range []string{"env", "sudo", "nice", "time", "noglob", "xargs"} {
