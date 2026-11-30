@@ -475,7 +475,7 @@ func repairHandbackArgs(input map[string]any) piVerdict {
 	if len(notes) == 0 || json.Unmarshal([]byte(fixed), &args) != nil {
 		return piVerdict{Allow: true}
 	}
-	return piVerdict{Allow: true, Args: args}
+	return piVerdict{Allow: true, Args: args, Notice: "handback repaired: " + strings.Join(notes, "; ")}
 }
 
 // judgeHandback allows a repaired call with a notice; a still-invalid one is an "incomplete" usage (a retry).

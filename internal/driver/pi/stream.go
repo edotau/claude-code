@@ -291,12 +291,12 @@ func (t *piTurn) noteBad(ev piEvent) {
 	}
 	delete(t.bad, ev.ToolCallID)
 	problem := b.problem
-	if ev.IsError { // Pi's own validation error counts as an attempt; the guard's running-tools throw is not a shape problem
+	if ev.IsError { // only Pi's own argument-validation error is an attempt; a block, cancel or timeout is not a shape problem
 		line := ev.resultLine()
-		if strings.HasPrefix(line, "handback: other tool calls are still running") {
+		if !strings.HasPrefix(line, "Validation failed") {
 			return
 		}
-		problem = cmp.Or(line, problem)
+		problem = line
 	}
 	if t.invalid++; t.invalid > wire.HandbackRetries {
 		h := wire.ExhaustedHandback(b.raw, []string{problem})

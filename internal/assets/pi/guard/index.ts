@@ -58,6 +58,7 @@ const running = new Set<string>()
 const HANDBACK_SCHEMA: any = __HANDBACK_SCHEMA__
 const HANDBACK_RETRIES = __HANDBACK_RETRIES__ // wire.HandbackRetries
 let handbackRetries = 0
+let repairNotice: string | undefined // what prepareArguments mended, shown on the call's result
 
 async function tracked<T>(id: string, fn: () => Promise<T>): Promise<T> {
   running.add(id)
@@ -120,7 +121,11 @@ const ACTIONS: Record<string, any> = {
   handback: { label: "Hand back", executionMode: "sequential", promptSnippet: "handback: report the task's outcome; call it once, last",
     constrainedSampling: { type: "json_schema", strict: "prefer" },
     // Pi validates arguments before execute: Go mends the known slips first (wire.RepairHandback); any failure keeps them
-    prepareArguments: (args: any) => (isObject(args) ? judge("handback", args, process.cwd(), "", false, true).args ?? args : args),
+    prepareArguments: (args: any) => {
+      const v: Verdict = isObject(args) ? judge("handback", args, process.cwd(), "", false, true) : {}
+      repairNotice = v.args ? v.notice : undefined
+      return v.args ?? args
+    },
     description: "Finish: report the outcome of the task. Call once, last.",
     parameters: HANDBACK_SCHEMA },
 }
@@ -128,7 +133,7 @@ const ACTIONS: Record<string, any> = {
 // handbackResult never refuses: an incomplete call is told to retry; after HANDBACK_RETRIES Go records it (judge's exhausted).
 function handbackResult(v: Verdict): any {
   if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
-  if (!v.usage) { handbackRetries = 0; return undefined }
+  if (!v.usage) { handbackRetries = 0; v.notice ??= repairNotice; repairNotice = undefined; return undefined }
   handbackRetries++
   return { content: [{ type: "text", text: v.usage + "; call handback again with every field" }], details: {} }
 }

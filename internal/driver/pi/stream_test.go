@@ -471,8 +471,9 @@ func TestParseEventsHandbackRecordedAfterRetries(t *testing.T) {
 	args := `{"status":"MAYBE","summary":"s","unfixed":["x"]}`
 	bad, fail := start("b", args, "x", "false"), start("f", args, "Validation failed for tool handback", "true")
 	good := start("g", `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`, "x", "false")
-	if recorded(bad+bad) != nil || recorded(bad+bad+good+bad+bad) != nil {
-		t.Error("two invalid calls are retries, a valid call resets the count and an invalid one after it voids the verdict")
+	blocked := start("k", args, "pi guard: timed out; blocked", "true")
+	if recorded(bad+bad) != nil || recorded(blocked+blocked+blocked) != nil || recorded(bad+bad+good+bad+bad) != nil {
+		t.Error("two invalid calls are retries, a block is no attempt, a valid call resets the count and an invalid one after it voids the verdict")
 	}
 	for name, data := range map[string]string{"results": bad + bad + bad, "pi errors": fail + fail + fail, "mixed": bad + fail + bad} {
 		h := recorded(data)
