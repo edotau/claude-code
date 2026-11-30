@@ -28,10 +28,24 @@ func isAskLessEdit(in *core.Input) bool {
 
 const reviewRule = "read-only review"
 
-// dispatchPrompt is a dispatch record's prompt; a seam so tests need no stored record.
-var dispatchPrompt = func(id string) (string, error) {
+// dispatchPrompt is a dispatch record's prompt and session id; a seam so tests need no stored record.
+var dispatchPrompt = func(id string) (string, string, error) {
 	rec, err := agent.LoadRecord(id)
-	return rec.Request.Prompt, err
+	return rec.Request.Prompt, rec.SessionID, err
+}
+
+// onlyReport is true when every path the edit tool writes is the brief's assigned Report file.
+func onlyReport(in *core.Input, prompt string) bool {
+	report, edits := agent.BriefReport(prompt), in.EditedPaths()
+	if report == "" || len(edits) == 0 {
+		return false
+	}
+	for _, e := range edits {
+		if filepath.Clean(e.Path) != filepath.Clean(report) {
+			return false
+		}
+	}
+	return true
 }
 
 // reviewVerdict denies a `Mode: read-only review` dispatch every write; an unreadable record allows.
@@ -44,7 +58,14 @@ func reviewVerdict(in *core.Input) core.Result {
 	if !writes { // the record is read only for a call that writes: one file per hook process, which judges one call
 		return core.Result{}
 	}
-	if prompt, err := dispatchPrompt(id); err != nil || !agent.IsReadOnlyReviewBrief(prompt) {
+	prompt, session, err := dispatchPrompt(id)
+	if err != nil || !agent.IsReadOnlyReviewBrief(prompt) {
+		return core.Result{}
+	}
+	if session != "" && in.SessionID != "" && session != in.SessionID { // an inherited ancestor id, not this run's record
+		return core.Result{}
+	}
+	if onlyReport(in, prompt) {
 		return core.Result{}
 	}
 	return core.Result{Decision: core.Block, Floor: true, Rule: reviewRule, Reason: reviewRule +

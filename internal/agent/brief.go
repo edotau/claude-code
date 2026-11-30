@@ -216,6 +216,16 @@ func IsReadOnlyBrief(brief string) bool {
 	return false
 }
 
+// BriefReport is the header's `Report:` path, "" when none.
+func BriefReport(brief string) string {
+	for l := range strings.SplitSeq(briefHeader(brief), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "Report:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // IsReviewBrief is a header Mode whose words include review (`Mode: review`, `Mode: read-only review`).
 func IsReviewBrief(brief string) bool {
 	for l := range strings.SplitSeq(briefHeader(brief), "\n") {

@@ -454,14 +454,20 @@ func TestSafetyPiAgent(t *testing.T) {
 // reviewPatch is a shell apply_patch call updating x.go: a write the read-only review gate must see.
 const reviewPatch = "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: x.go\n@@\n-a\n+b\n*** End Patch\nEOF"
 
+// stubDispatch serves each dispatch id's brief and record session id.
+func stubDispatch(t *testing.T, briefs, sessions map[string]string) {
+	orig := dispatchPrompt
+	dispatchPrompt = func(id string) (string, string, error) { return briefs[id], sessions[id], nil }
+	t.Cleanup(func() { dispatchPrompt = orig })
+}
+
 // TestSafetyReadOnlyReview: who runs what → verdict; only a `Mode: read-only review` dispatch loses its writes.
 func TestSafetyReadOnlyReview(t *testing.T) {
 	tempConfig(t)
+	report := filepath.Join(t.TempDir(), "report.md")
 	briefs := map[string]string{"rr": "Mode: read-only review\n\nreview x", "rv": "Mode: review\n\nreview x",
-		"ro": "Mode: read-only\n\nread x"}
-	orig := dispatchPrompt
-	dispatchPrompt = func(id string) (string, error) { return briefs[id], nil }
-	t.Cleanup(func() { dispatchPrompt = orig })
+		"ro": "Mode: read-only\n\nread x", "inh": "Mode: read-only review\n\nreview x", "rp": "Mode: read-only review\nReport: " + report + "\n\nreview x"}
+	stubDispatch(t, briefs, map[string]string{"rr": "s-own", "rp": "s-own", "inh": "s-ancestor"})
 	dir := t.TempDir()
 	edit := map[string]any{"file_path": filepath.Join(dir, "a.go"), "old_string": "a", "new_string": "b"}
 	bash := func(cmd string) map[string]any { return map[string]any{"command": cmd} }
@@ -470,6 +476,10 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 		input                       map[string]any
 		want                        core.Decision
 	}{
+		{"FP-5 assigned Report write", "rp", "", "Write", map[string]any{"file_path": report, "content": "x"}, core.Allow},
+		{"FP-5 other file still blocked", "rp", "", "Write", map[string]any{"file_path": filepath.Join(dir, "b"), "content": "x"}, core.Block},
+		{"FP-8 inherited id, other session", "inh", "", "Edit", edit, core.Allow},
+		{"FP-8 same session stays blocked", "rr", "", "Edit", edit, core.Block},
 		{"read-only review + Edit", "rr", "", "Edit", edit, core.Block},
 		{"read-only review + rtk git log", "rr", "", "Bash", bash("rtk git log --oneline -3"), core.Allow},
 		{"read-only review + go build ./x (writes no file the detectors see)", "rr", "", "Bash", bash("go build ./x"), core.Allow},
@@ -487,7 +497,7 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv(proc.DispatchIDEnv, c.dispatch)
-			doc := map[string]any{"tool_name": c.tool, "cwd": dir, "tool_input": c.input}
+			doc := map[string]any{"tool_name": c.tool, "cwd": dir, "tool_input": c.input, "session_id": "s-own"}
 			if c.agent != "" {
 				doc["harness_agent"] = c.agent
 			}
@@ -507,7 +517,7 @@ func TestSafetyReadOnlyReview(t *testing.T) {
 func TestSafetyReadOnlyReviewPatchCommands(t *testing.T) {
 	tempConfig(t)
 	orig := dispatchPrompt
-	dispatchPrompt = func(id string) (string, error) { return "Mode: " + id + "\n\nreview x", nil }
+	dispatchPrompt = func(id string) (string, string, error) { return "Mode: " + id + "\n\nreview x", "", nil }
 	t.Cleanup(func() { dispatchPrompt = orig })
 	dir := t.TempDir()
 	block := []string{"git apply x.patch", "cat x.patch | git apply", "git am x.mbox", "bash -c 'git apply x.patch'",
