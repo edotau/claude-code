@@ -93,3 +93,21 @@ func TestPartitionRefusesPathsOutsideTheRepo(t *testing.T) {
 		}
 	}
 }
+
+func TestPartitionSkipsDotfiles(t *testing.T) {
+	root := partitionTree(t, "a/x.go", "a/.DS_Store", "b/y.go")
+	res, err := Partition(root, []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Counts.Files != 2 {
+		t.Errorf("files = %d, want 2", res.Counts.Files)
+	}
+	for _, owns := range res.LeafOwns() {
+		for _, o := range owns {
+			if strings.Contains(o, "/.") {
+				t.Errorf("dotfile in owns: %q", o)
+			}
+		}
+	}
+}

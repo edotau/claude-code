@@ -254,11 +254,15 @@ func printPartition(res plans.PartitionResult) int {
 	}
 	c := res.Counts
 	fmt.Printf("mode: %s (%d files, %d dirs, %d packages)\n", res.Mode, c.Files, c.Directories, c.Packages)
-	fmt.Print(text)
 	if res.Large {
-		fmt.Printf("large: %d packages; ask the owner before fanning out\n", c.Packages)
+		fmt.Printf("%s\n\n", partitionLargeLine(c))
 	}
+	fmt.Print(text)
 	return 0
+}
+
+func partitionLargeLine(c plans.PartitionCounts) string {
+	return fmt.Sprintf("large: %d packages; ask the owner before fanning out", c.Packages)
 }
 
 // partitionLeaf is one dispatched partition's outcome.
@@ -288,7 +292,7 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 		return helptext.FailUsage("plan partition: %v", err)
 	}
 	if res.Large {
-		fmt.Fprintf(os.Stderr, "plan partition: large scope, %d packages in %d leaves\n", res.Counts.Packages, len(specs))
+		fmt.Fprintln(os.Stderr, partitionLargeLine(res.Counts))
 	}
 	envs, runErr := partitionLaunch(context.Background(), "", specs, lOpts)
 	leaves, code := collectPartitionLeaves(res, specs, envs, o.readOnly)

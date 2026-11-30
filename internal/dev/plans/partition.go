@@ -142,7 +142,7 @@ func partitionWalk(tree fs.FS, root string, files map[string]bool) error {
 			}
 			return nil
 		}
-		if entry.Type().IsRegular() {
+		if entry.Type().IsRegular() && !strings.HasPrefix(entry.Name(), ".") {
 			files[name] = true
 		}
 		return nil
