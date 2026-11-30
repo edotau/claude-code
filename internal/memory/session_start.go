@@ -560,7 +560,8 @@ func capChars(s string, max int) string {
 
 // fileRevParse answers mainProbeArgs from .git files, no fork; ok is false but for a plain repo or linked worktree.
 func fileRevParse(dir string) (string, bool) {
-	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES"} {
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES",
+		"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"} {
 		if os.Getenv(k) != "" {
 			return "", false
 		}
@@ -599,6 +600,10 @@ func commonGitDir(top string) (string, bool) {
 			common = filepath.Join(common, strings.TrimSpace(string(rel)))
 		}
 	}
-	_, err = os.Stat(filepath.Join(common, "HEAD"))
-	return common, err == nil
+	if _, err = os.Stat(filepath.Join(common, "HEAD")); err != nil {
+		return "", false
+	}
+	cfg, _ := os.ReadFile(filepath.Join(common, "config"))
+	// core.worktree or core.bare move the toplevel away from the .git parent: leave those to git itself
+	return common, !strings.Contains(string(cfg), "worktree") && !strings.Contains(string(cfg), "bare = true")
 }
