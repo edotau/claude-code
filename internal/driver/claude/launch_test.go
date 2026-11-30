@@ -1306,20 +1306,11 @@ func TestClaudeBaseFollowsUnitEndpoint(t *testing.T) {
 // laneCheckout chdirs into a temp checkout: a main one (.git dir) or a linked worktree (.git pointer file).
 func laneCheckout(t *testing.T, linked bool) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := hosttest.Repo(t)
 	if linked {
-		main := filepath.Join(dir, "main")
-		wt := filepath.Join(dir, "wt")
-		if err := os.MkdirAll(wt, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		ptr := "gitdir: " + filepath.Join(main, ".git", "worktrees", "wt") + "\n"
-		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(ptr), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		wt := filepath.Join(t.TempDir(), "wt")
+		hosttest.In(t, dir, "worktree", "add", "-q", "-b", "lane", wt)
 		dir = wt
-	} else if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
-		t.Fatal(err)
 	}
 	t.Chdir(dir)
 }
@@ -1360,6 +1351,7 @@ func TestInMainCheckout(t *testing.T) {
 
 func TestLaneArgs(t *testing.T) {
 	hermetic(t, "")
+	t.Setenv(worktreeModeEnv, "")
 	laneCheckout(t, false)
 	re := regexp.MustCompile(`^quick-[0-9a-f]{6}$`)
 	for _, c := range []struct {
@@ -1384,6 +1376,9 @@ func TestLaneArgs(t *testing.T) {
 		{"worktree attached", agent.LaunchOptions{}, []string{"-wfoo"}, false},
 		{"continue", agent.LaunchOptions{}, []string{"--continue"}, false},
 		{"continue short", agent.LaunchOptions{}, []string{"-c"}, false},
+		{"global flag then subcommand", agent.LaunchOptions{}, []string{"--verbose", "mcp", "list"}, false},
+		{"resume attached id", agent.LaunchOptions{}, []string{"--verbose", "-rid"}, false},
+		{"print attached", agent.LaunchOptions{}, []string{"-phi"}, false},
 		{"after --", agent.LaunchOptions{}, []string{"--", "-r", "-w"}, true},
 	} {
 		got := laneArgs(t.Context(), c.o, c.args)

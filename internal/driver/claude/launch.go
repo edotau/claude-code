@@ -138,20 +138,13 @@ func laneMode(ctx context.Context) bool {
 	return true
 }
 
-// typesLaneFlag reports a native subcommand, or a laneFlags entry (or its --long=value form) before any "--".
+// typesLaneFlag: a lane flag or native subcommand name (it may follow global flags) before any "--".
 func typesLaneFlag(args []string) bool {
-	lead := args
-	if len(lead) > 1 && lead[0] == "--session-id" { // prepareSession's own pair comes before the user's args
-		lead = lead[2:]
-	}
-	if len(lead) > 0 && slices.Contains(nativeSubcommands, lead[0]) {
-		return true
-	}
 	for _, a := range args {
 		if a == "--" {
 			return false
 		}
-		if isLaneFlag(a) {
+		if isLaneFlag(a) || slices.Contains(nativeSubcommands, a) {
 			return true
 		}
 	}
