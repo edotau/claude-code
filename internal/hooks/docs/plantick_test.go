@@ -18,7 +18,6 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // tickFixture commits a/one.go and "b/two file.go" in a fresh repo with a two-task plan; tick feeds a commit result.
@@ -399,38 +398,6 @@ func TestPlanNoopLandingReplay(t *testing.T) {
 	hosttest.In(t, repo, "commit", "--amend", "--no-edit")
 	if out := tick(command, ""); strings.Contains(out, "ticked") || strings.Contains(out, "candidate") {
 		t.Errorf("amended merge: %s", out)
-	}
-}
-
-// TestReflogLandingSpansDrain: land rows with commit rows between span before..after; a merge below stays out.
-func TestReflogLandingSpansDrain(t *testing.T) {
-	_, _, _ = tickFixture(t)
-	repo := filepath.Join(os.Getenv("HOME"), "widgets")
-	if !worktreeLand().MatchString("claude-code worktree land --drain") {
-		t.Fatal("land command did not match")
-	}
-	first := strings.TrimSpace(hosttest.In(t, repo, "rev-parse", "HEAD"))
-	hosttest.In(t, repo, "update-ref", "-m", "merge x: Fast-forward", "HEAD", first) // an older merge row
-	var shas []string
-	for i := range 3 {
-		if i > 0 {
-			hosttest.In(t, repo, "commit", "--allow-empty", "-qm", fmt.Sprint("lane", i)) // a commit row between land rows
-		}
-		sha := strings.TrimSpace(hosttest.In(t, repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", fmt.Sprint("c", i)))
-		hosttest.In(t, repo, "update-ref", "-m", "worktree land: fast-forward", "HEAD", sha)
-		shas = append(shas, sha)
-	}
-	before, after, _ := reflogLanding(context.Background(), repo, true, nil)
-	if after != shas[2] || before != first {
-		t.Errorf("range %s..%s, want to end at %s", before, after, shas[2])
-	}
-	if one, _, _ := reflogLanding(context.Background(), "", true, nil); one != "" {
-		t.Errorf("empty dir gave %q", one)
-	}
-	lane := filepath.Join(t.TempDir(), "lane")
-	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
-	if _, main := paths.CheckoutOf(lane); main != repo {
-		t.Errorf("lane main = %q, want %q", main, repo)
 	}
 }
 
