@@ -260,24 +260,25 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
 }
 
-// dirtyContents snapshots every dirty file of root's checkout, so a fix pass's own edits can be told from earlier ones.
-func dirtyContents(ctx context.Context, root string) (map[string]string, error) {
+// dirtyPaths is the set of dirty files (deleted ones included) of root's checkout, so a fix pass's edits stand apart.
+func dirtyPaths(ctx context.Context, root string) (map[string]struct{}, error) {
 	lines, err := worktree.Candidates(ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot dirty files: %w", err)
 	}
-	files := make([]string, 0, len(lines))
+	set := make(map[string]struct{}, len(lines))
 	for _, l := range lines {
-		_, p, _ := strings.Cut(l, " ")
-		files = append(files, p)
+		if _, p, _ := strings.Cut(l, " "); filepath.IsLocal(p) {
+			set[p] = struct{}{}
+		}
 	}
-	return contentSnapshot(root, files), nil
+	return set, nil
 }
 
 // commitFixes commits the files a fix pass newly dirtied in a linked lane, so the land commit never sweeps them in.
 // A file already dirty before the pass stays uncommitted (it holds the owner's edits too). beforeErr is the baseline's
 // snapshot error: without a baseline nothing is committed.
-func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]string, beforeErr error) error {
+func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]struct{}, beforeErr error) error {
 	top, main := paths.CheckoutOf(d.root)
 	if d.conceptDir != "" || top == "" || top == main { // a concept file or the primary checkout stays uncommitted
 		return nil
@@ -285,7 +286,7 @@ func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]string, 
 	if beforeErr != nil {
 		return fmt.Errorf("fixes left uncommitted, no baseline: %w", beforeErr)
 	}
-	after, err := dirtyContents(ctx, d.root)
+	after, err := dirtyPaths(ctx, d.root)
 	if err != nil {
 		return fmt.Errorf("fixes left uncommitted: %w", err)
 	}

@@ -2,6 +2,7 @@ package ask
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,20 +123,25 @@ func TestFileInScopeDeletion(t *testing.T) {
 func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 	ctx := context.Background()
 	repo := hosttest.Repo(t)
-	hosttest.WriteRel(t, repo, "a.txt", "a\n")
-	hosttest.WriteRel(t, repo, "b.txt", "b\n")
-	hosttest.In(t, repo, "add", "a.txt", "b.txt")
+	for _, f := range []string{"a.txt", "b.txt", "d.txt"} {
+		hosttest.WriteRel(t, repo, f, f+"\n")
+	}
+	hosttest.In(t, repo, "add", "a.txt", "b.txt", "d.txt")
 	hosttest.In(t, repo, "commit", "-qm", "base")
 	lane := filepath.Join(t.TempDir(), "lane")
 	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
 	for _, dir := range []string{lane, repo} {
 		hosttest.WriteRel(t, dir, "b.txt", "owner edit\n") // dirty before the fix pass
-		before, berr := dirtyContents(ctx, dir)
+		before, berr := dirtyPaths(ctx, dir)
 		if berr != nil {
 			t.Fatal(berr)
 		}
 		hosttest.WriteRel(t, dir, "a.txt", "fixed\n")
+		hosttest.WriteRel(t, dir, "b.txt", "owner edit\nfixer edit\n") // an already-dirty file the pass edits again
 		hosttest.WriteRel(t, dir, "c.txt", "new\n")
+		if err := os.Remove(filepath.Join(dir, "d.txt")); err != nil { // a deletion by the pass
+			t.Fatal(err)
+		}
 		head := hosttest.In(t, dir, "rev-parse", "HEAD")
 		d := &reviewLoop{root: dir, st: reviewFile{ID: "r1", Rounds: []reviewRound{{N: 1}}}}
 		if err := d.commitFixes(ctx, before, nil); err != nil {
@@ -148,13 +154,24 @@ func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 			}
 			continue
 		}
-		files := hosttest.In(t, dir, "show", "--name-only", "--format=%s", "HEAD")
-		if !strings.Contains(files, "fix(review): round 1 fixes (r1)") || !strings.Contains(files, "a.txt") ||
-			!strings.Contains(files, "c.txt") || strings.Contains(files, "b.txt") {
-			t.Errorf("fix commit = %q, want a.txt and c.txt only", files)
+		files := strings.Fields(hosttest.In(t, dir, "show", "--name-only", "--format=", "HEAD"))
+		if got := strings.Join(files, " "); got != "a.txt c.txt d.txt" {
+			t.Errorf("fix commit paths = %q, want a.txt c.txt d.txt", got)
 		}
-		if !strings.Contains(status, "b.txt") || strings.Contains(status, "a.txt") {
+		if subj := hosttest.In(t, dir, "log", "-1", "--format=%s"); !strings.Contains(subj, "fix(review): round 1 fixes (r1)") {
+			t.Errorf("fix commit subject = %q", subj)
+		}
+		if lines := strings.Fields(status); len(lines) != 2 || lines[1] != "b.txt" {
 			t.Errorf("status after = %q, want only b.txt dirty", status)
+		}
+		// a baseline error leaves HEAD unchanged and the new edit uncommitted
+		hosttest.WriteRel(t, dir, "a.txt", "again\n")
+		head = hosttest.In(t, dir, "rev-parse", "HEAD")
+		if err := d.commitFixes(ctx, nil, errors.New("no baseline")); err == nil {
+			t.Errorf("baseline error: commitFixes returned nil")
+		}
+		if hosttest.In(t, dir, "rev-parse", "HEAD") != head || !strings.Contains(hosttest.In(t, dir, "status", "--porcelain"), "a.txt") {
+			t.Errorf("baseline error moved HEAD or committed a.txt")
 		}
 	}
 }

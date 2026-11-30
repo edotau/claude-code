@@ -710,7 +710,7 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		return "", false
 	}
 	fixRoot := cmp.Or(d.conceptDir, d.root)
-	dirty, dirtyErr := dirtyContents(ctx, d.root)
+	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
 	outs, err := d.triage(ctx, stat, open, fixRoot, before)
 	if err == nil {
