@@ -740,8 +740,7 @@ func geminiMenu(d *dialog) agentMenu {
 
 // geminiKeyUnpin clears gemini's pin when it names the key profile, so the Google login routes again.
 func geminiKeyUnpin(d *dialog, pinned string) bool {
-	p := d.reg.ProfileBy("google", providers.AuthKey)
-	if p == nil || pinned != p.Name {
+	if !agent.GeminiKeyRow(d.reg.Providers[pinned]) {
 		return true
 	}
 	if _, err := writeAgentField(d, "gemini", "PROFILE", ""); err != nil {
