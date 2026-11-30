@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
@@ -85,6 +86,9 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 				if got[pkg] != status {
 					t.Errorf("tree row %s = %q, want %q (all %v)", pkg, got[pkg], status, got)
 				}
+			}
+			if slices.ContainsFunc(rep.Findings, func(f Finding) bool { return strings.HasPrefix(f.Message, "not checked (dependency build") }) {
+				t.Fatalf("the export load failed, so rows came from the blanket fallback: %v", rep.Findings)
 			}
 			hit := slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Path == "a" && f.Message == notRun })
 			if hit != tc.msg {
