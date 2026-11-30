@@ -320,21 +320,21 @@ func TestRetryLeadFollowsAnsweringRoute(t *testing.T) {
 	}
 }
 
-// A retried run keeps the recorded --as into its own record; a typed --as replaces it.
+// A retried run keeps the recorded user identity into its own record; a typed --user sets it.
 func TestRetryKeepsRecordedIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"recorded --as", nil, "sp"},
-		{"typed --as", []string{"--as", "user"}, "user"},
+		{"recorded --user", nil, "user"},
+		{"typed --user", []string{"--user"}, "user"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cliEnv(t)
 			cliFakes(t)
 			rec := agent.NewRecord("claude", agent.RunOptions{Fallback: route.FallbackNone, Prompt: "reply ok",
-				Identity: "sp", WorkDir: t.TempDir()}, time.Now())
+				Identity: "user", WorkDir: t.TempDir()}, time.Now())
 			rec.FallbackPolicy, rec.Status = route.FallbackNone, "error"
 			if err := rec.Save(); err != nil {
 				t.Fatal(err)
@@ -350,7 +350,7 @@ func TestRetryKeepsRecordedIdentity(t *testing.T) {
 	}
 }
 
-// The record's identity replays as --as, the flag that reaches the credentials; typed keys keep their precedence.
+// The record's identity replays as --user, the flag that reaches the credentials; typed keys keep their precedence.
 func TestRecordOverlayReplaysIdentity(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	vaulttest.Use(t)
@@ -363,10 +363,10 @@ func TestRecordOverlayReplaysIdentity(t *testing.T) {
 		flagRoute   bool
 		want        string
 	}{
-		{"unit identity", "", nil, agentconfig.Overlay{}, false, "sp"},
-		{"recorded --as", "user", nil, agentconfig.Overlay{}, false, "user"},
-		{"typed --as", "user", []string{"--as", "auto"}, agentconfig.Overlay{}, false, "auto"},
-		{"typed overlay identity", "user", nil, agentconfig.Overlay{Provider: "databricks", Profile: "qa", Identity: "auto"}, false, "auto"},
+		{"unit identity", "", nil, agentconfig.Overlay{}, false, ""},
+		{"recorded --user", "user", nil, agentconfig.Overlay{}, false, "user"},
+		{"typed --user", "", []string{"--user"}, agentconfig.Overlay{}, false, "user"},
+		{"typed overlay identity", "", nil, agentconfig.Overlay{Provider: "databricks", Profile: "qa", Identity: "user"}, false, "user"},
 		{"typed route drops the unit's", "", nil, agentconfig.Overlay{}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -380,8 +380,8 @@ func TestRecordOverlayReplaysIdentity(t *testing.T) {
 			if err := r.mergeRecordOverlay(rec); err != nil {
 				t.Fatal(err)
 			}
-			if f.as != tc.want {
-				t.Fatalf("replayed --as %q, want %q", f.as, tc.want)
+			if f.identity != tc.want {
+				t.Fatalf("replayed --user %q, want %q", f.identity, tc.want)
 			}
 		})
 	}
@@ -722,11 +722,11 @@ func TestFlagRouteTakenWhole(t *testing.T) {
 	}
 	ov := agentconfig.Overlay{Provider: "databricks", Profile: "dev"}
 	fs, f = parse("--profile", "dev")
-	if err := flagConflict(fs, &f.conf, f.as, flagRoute(&f.conf), ov); err != nil {
+	if err := flagConflict(fs, &f.conf, f.identity, flagRoute(&f.conf), ov); err != nil {
 		t.Errorf("equal --profile dev and overlay dev: %v, want none", err)
 	}
 	fs, f = parse("--model", "opus")
-	if err := flagConflict(fs, &f.conf, f.as, flagRoute(&f.conf), agentconfig.Overlay{Model: "sonnet"}); err == nil {
+	if err := flagConflict(fs, &f.conf, f.identity, flagRoute(&f.conf), agentconfig.Overlay{Model: "sonnet"}); err == nil {
 		t.Error("--model opus against overlay sonnet: want a conflict")
 	}
 }

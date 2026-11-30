@@ -32,7 +32,7 @@ import (
 // askKeys is each config flag and the overlay key it is a typed spelling of (D8); the other flags are not config.
 var askKeys = map[string]string{
 	"agent": "agent", "agents": "agents", "fallback": "fallback", "native": "native", "profile": "profile",
-	"provider": "provider", "as": "identity", "model": "model", "tier": "tier", "effort": "effort", "tools": "tools",
+	"provider": "provider", "user": "identity", "model": "model", "tier": "tier", "effort": "effort", "tools": "tools",
 	"no-tools": "noTools", "no-persist": "noPersist", "debug-file": "debugFile", "keep-env": "keep", "env": "set",
 	"system-prompt": "systemPrompt", "append-system-prompt": "appendSystemPrompt", "output-schema": "outputSchema",
 	"direct": "endpoint", "autonomous": "autonomous", "fleet": "fleet", "enable-memory": "enableMemory",
@@ -45,7 +45,7 @@ const endpointDirect = "direct"
 // askChoices are the value sets the validators own; a flag outside them takes any value.
 func askChoices() map[string][]string {
 	return map[string][]string{"fallback": route.FallbackModes, "format": agent.Formats, "effort": agentid.EffortNames(),
-		"as": {"auto", "user", "sp"}, "codemode": route.Codemodes, "runner": route.Runners, "tier": agent.TierNames()}
+		"codemode": route.Codemodes, "runner": route.Runners, "tier": agent.TierNames()}
 }
 
 // keyKinds are the overlay keys whose wire type is not their flag's: endpoint is a name, set an object.

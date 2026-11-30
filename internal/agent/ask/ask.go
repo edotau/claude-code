@@ -222,7 +222,7 @@ func takeConfig(r *askRun, ov, typed agentconfig.Overlay) error {
 	cmdTyped := f.overlay != ""
 	r.typedOv = typed
 	if cmdTyped {
-		if err := flagConflict(r.keys, c, f.as, fr, typed); err != nil {
+		if err := flagConflict(r.keys, c, f.identity, fr, typed); err != nil {
 			return err
 		}
 		r.ovTyped = true
@@ -396,9 +396,6 @@ func (r *askRun) selectAgent() (int, bool) {
 	}
 	c.name = r.ag
 	codeModeType(r.keys, r.ref, c)
-	if err := agent.ValidateAs(f.as, c.name); err != nil { // against the resolved agent: a claude persona passes
-		return r.fail(err, 2)
-	}
 	if err := resolveCodemode(c, r.codemodeRoute()); err != nil {
 		return r.fail(err, 2)
 	}
@@ -420,7 +417,7 @@ func (r *askRun) selectAgent() (int, bool) {
 // checkArm applies the overlay's confinement for the agent and refuses flags leaving it (exit 2; preflight: 1).
 func (r *askRun) checkArm() (int, bool) {
 	f, c := r.f, &r.conf
-	r.ctx = providers.WithIdentity(r.ctx, cmp.Or(f.as, providers.IdentityHeadless))
+	r.ctx = providers.WithIdentity(r.ctx, f.identity)
 	agent.SetWorkspaceCacheContext(r.ctx)
 	value, err := confinementValue(r)
 	if err != nil {

@@ -29,26 +29,43 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
+// userFlag is --user: a bool flag whose value is the overlay identity it spells, "user" or "".
+type userFlag string
+
+func (u *userFlag) String() string   { return string(*u) }
+func (u *userFlag) IsBoolFlag() bool { return true }
+func (u *userFlag) Set(v string) error {
+	switch strings.ToLower(v) { // "user" is the overlay identity folded onto the flag
+	case providers.IdentityUser, "true", "t", "1":
+		*u = providers.IdentityUser
+	case "false", "f", "0":
+		*u = ""
+	default:
+		return errors.New("want true or false")
+	}
+	return nil
+}
+
 // askFlags are the values of ask's flags; conf holds the config flags, read once into the run's settings (D8).
 type askFlags struct {
-	conf                                                                runConf
-	as, workdir, session, format, rubric, retry, job, batchSrc, overlay string
-	recover, stdinFramed, live, background, failFast, carry             bool
-	jobs, maxFiles, maxFileBytes                                        int
-	dirs, files, save                                                   string
-	diff, index                                                         bool
-	pack                                                                *pack.Spec
-	attach                                                              attachFlag
-	brief, verify, action                                               string
-	actionOwn                                                           []string
-	contract                                                            *contractOpen
-	planTask                                                            string
-	dryRun                                                              bool
-	loop                                                                bool
-	waves                                                               string
-	loopPlanner, loopResume                                             string
-	loopRounds, loopBudget                                              int
-	cli                                                                 []string
+	conf                                                                      runConf
+	identity, workdir, session, format, rubric, retry, job, batchSrc, overlay string
+	recover, stdinFramed, live, background, failFast, carry                   bool
+	jobs, maxFiles, maxFileBytes                                              int
+	dirs, files, save                                                         string
+	diff, index                                                               bool
+	pack                                                                      *pack.Spec
+	attach                                                                    attachFlag
+	brief, verify, action                                                     string
+	actionOwn                                                                 []string
+	contract                                                                  *contractOpen
+	planTask                                                                  string
+	dryRun                                                                    bool
+	loop                                                                      bool
+	waves                                                                     string
+	loopPlanner, loopResume                                                   string
+	loopRounds, loopBudget                                                    int
+	cli                                                                       []string
 }
 
 // CompletionFlags lists ask's flags for tab completion; choice flags offer the schema's Choices lists.
@@ -75,7 +92,7 @@ func askFlagSet() (*flag.FlagSet, *askFlags) {
 	fs := helptext.NewFlagSet("ask", askPage)
 	f := &askFlags{}
 	registerConfFlags(fs, &f.conf)
-	fs.StringVar(&f.as, "as", "", "claude only: auto|user|sp (default: the profile's)")
+	fs.Var((*userFlag)(&f.identity), "user", "Databricks: your own login, not the paired service principal")
 	fs.StringVar(&f.planTask, "plan-task", "", "plan task id this one ask implements: the record's plan_task and a brief's Task: line")
 	fs.StringVar(&f.workdir, "workdir", "", "working directory for the agent")
 	fs.StringVar(&f.session, "session", "", "resume this session id")
@@ -648,7 +665,7 @@ func unitConflict(conf *runConf, as string, fr route.Route, ov agentconfig.Overl
 	for _, c := range []struct{ flag, val, key, flagKey, ov string }{
 		{name, val, "provider", fr.Provider, or.Provider},
 		{name, val, "profile", fr.Profile, or.Profile},
-		{"--as", as, "identity", as, or.Identity},
+		{"--user", as, "identity", as, or.Identity},
 	} {
 		if c.flagKey != "" && c.ov != "" && c.flagKey != c.ov {
 			return fmt.Errorf("%s %s conflicts with overlay %s %s", c.flag, c.val, c.key, c.ov)
