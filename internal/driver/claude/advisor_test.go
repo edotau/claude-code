@@ -10,7 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// stubAdvisor fixes the sources: configured says one exists, avail that one is also not held; it counts availability lookups.
+// stubAdvisor fixes configured (a source exists) and avail (also not held); the result counts availability lookups.
 func stubAdvisor(t *testing.T, configured, avail bool) *int {
 	t.Helper()
 	calls, origA, origC := 0, advisorAvailable, advisorConfigured

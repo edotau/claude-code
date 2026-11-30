@@ -82,8 +82,7 @@ func (r *Router) advisorHeld(src string) bool {
 	return r.now().Before(r.advisorHoldsLocked()[src])
 }
 
-// holdAdvisor holds src for resp's Retry-After (retryAfter: defaultCooldown, capped at maxCooldown); a hold only
-// extends, and the log line names a source that was not held.
+// holdAdvisor holds src until resp's Retry-After (retryAfter's default and cap); it only extends; logs a new hold once.
 func (r *Router) holdAdvisor(src string, resp *http.Response) {
 	now := r.now()
 	until := now.Add(retryAfter(resp.Header, now))

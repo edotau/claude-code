@@ -420,17 +420,14 @@ func TestDropKeyFileBackup(t *testing.T) {
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if bak, dropped, err := DropKeyFileBackup(file, "nope"); err != nil || dropped || bak != "" {
+	bak, dropped, err := DropKeyFileBackup(file, "nope")
+	if err != nil || dropped || bak != "" {
 		t.Errorf("absent key: backup=%q dropped=%v err=%v", bak, dropped, err)
 	}
-	bak, dropped, err := DropKeyFileBackup(file, "advisorModel")
-	if err != nil || !dropped || bak == "" {
-		t.Fatalf("backup=%q dropped=%v err=%v", bak, dropped, err)
-	}
-	if got, _ := os.ReadFile(file); string(got) != "{\n  \"a\": 1\n}\n" {
-		t.Errorf("file = %q", got)
-	}
-	if old, _ := os.ReadFile(bak); string(old) != body {
-		t.Errorf("backup = %q", old)
+	bak, dropped, err = DropKeyFileBackup(file, "advisorModel")
+	got, _ := os.ReadFile(file)
+	old, _ := os.ReadFile(bak)
+	if err != nil || !dropped || string(got) != "{\n  \"a\": 1\n}\n" || string(old) != body {
+		t.Errorf("backup=%q dropped=%v err=%v file=%q backup body=%q", bak, dropped, err, got, old)
 	}
 }

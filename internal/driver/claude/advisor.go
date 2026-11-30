@@ -65,8 +65,7 @@ func applyAdvisor(plan *agent.Plan, a advisorLaunch) error {
 	return putLaunchDoc(plan, path, doc)
 }
 
-// dropUnavailableAdvisor removes a Fable advisorModel line from user settings.json on a proxied launch when no source
-// is configured; a 429 hold never deletes it.
+// dropUnavailableAdvisor drops a Fable advisorModel line on a proxied launch with no source configured; a hold never does.
 func dropUnavailableAdvisor(plan agent.Plan) {
 	if plan.Set[ProxyKeyEnv] == "" {
 		return
