@@ -21,8 +21,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R8 Typed model:** no silent swaps; unserved models fail with nearest ids; reports name the model. Enforced by
   `errUnserved`; retry policy remains prose.
 - **R9 Memory recall:** every brief carries recall. Enforced by `dispatch-effort` and ask's `startRecall`.
-- **R10 File-blocked:** when 2+ tasks wait on one file, split it or open a lane
-  (`skills/subagent-workflows/references/lane-orchestrator.md` → Dispatch table, Hot file).
+- **R10 File-blocked:** when 2+ tasks wait on one file, split it or propose a lane
+  (`skills/subagent-workflows/references/lane-orchestrator.md` → Hot file).
 - **R11 make:** which checks and make targets a leaf runs and which are the main session's: `quality.md` →
   Verification Order; leaf fixes include `lint-<kind>` findings in the harness tree.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
