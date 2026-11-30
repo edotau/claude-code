@@ -502,7 +502,9 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 	for _, m := range moves {
 		next := ""
 		if in.Agent() == core.AgentClaude && updated != nil {
-			next = replacePath(out, spelling(cmd, m[0]), m[1])
+			if sp := spelling(cmd, m[0]); strings.Count(cmd, sp) == 1 { // a later read of the old path would break
+				next = replacePath(out, sp, m[1])
+			}
 		}
 		if next == "" || next == out { // not rewritable (other agent, or the path sits in a heredoc body or no whole word)
 			var notes []string
