@@ -346,3 +346,16 @@ func TestProjectedRulesRetractOnlyRecorded(t *testing.T) {
 		t.Fatalf("hand-added rule did not survive: %q", got)
 	}
 }
+
+func TestLostLinesTrailingCommaMoveIsNotAHandEdit(t *testing.T) {
+	base := []byte("{\n  \"a\": 1,\n  \"b\": 2\n}\n")
+	next := base
+	moved := []byte("{\n  \"b\": 2,\n  \"a\": 1\n}\n")
+	if got := lostLines(moved, base, next); len(got) != 0 {
+		t.Fatalf("moved comma reported as lost: %v", got)
+	}
+	edited := []byte("{\n  \"a\": 1,\n  \"b\": 2,\n  \"mine\": 3\n}\n")
+	if got := lostLines(edited, base, next); len(got) != 1 || got[0] != `"mine": 3` {
+		t.Fatalf("lost = %v, want the user's line", got)
+	}
+}
