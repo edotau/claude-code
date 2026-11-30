@@ -29,9 +29,16 @@ type Rank struct {
 type rotationRule struct {
 	Min     int `json:"min"`      // least capability a rotation member needs
 	MaxCost int `json:"max_cost"` // dearest cost a rotation member may have
+	// Only, when set, admits just these families (Rank.Match values); Skip drops these: the deep and frontier pools
+	Only []string `json:"only,omitempty"`
+	Skip []string `json:"skip,omitempty"`
 	// a model at cost >= DeferCost takes one of every DeferTurns of its turns; both 0 = no deferral
 	DeferCost  int `json:"defer_cost,omitempty"`
 	DeferTurns int `json:"defer_turns,omitempty"`
+}
+
+func (r rotationRule) admits(match string) bool {
+	return (len(r.Only) == 0 || slices.Contains(r.Only, match)) && !slices.Contains(r.Skip, match)
 }
 
 // localRule is the staged rollout of the local last-resort model: stage off|shadow|last, the tiers it may serve.
@@ -182,7 +189,7 @@ func RotationPool(cands []Candidate, tier string, tools bool) []string {
 	for _, c := range cands {
 		r := RankOf(c.Model)
 		if !eligible(r, c, tier, tools) || r.Rotate != nil && !*r.Rotate ||
-			r.Known && (r.Capability < rule.Min || r.Cost > rule.MaxCost) {
+			r.Known && (r.Capability < rule.Min || r.Cost > rule.MaxCost || !rule.admits(r.Match)) {
 			continue
 		}
 		out = append(out, c.Model)

@@ -703,6 +703,27 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 	}
 }
 
+// A frontier tier on a row that serves fable runs the fable model with no fallback note.
+func TestRouteModelFrontierServedFableRuns(t *testing.T) {
+	p := &providers.Provider{Name: "row", Provider: "openai", Models: map[string]string{"opus": "opus-id", "fable": "fable-id"}}
+	r := &ModelRoute{}
+	if err := routeModel(r, p, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
+		r.Model != "fable-id" || strings.Contains(r.Note, "no fable model") {
+		t.Fatalf("served fable: model %q, note %q, err %v", r.Model, r.Note, err)
+	}
+}
+
+// A served fable with an empty rotation pool (off the allowlist) steps to opus, with the note, before sonnet.
+func TestAutoFrontierEmptyPoolStepsToOpus(t *testing.T) {
+	reg, _, _ := autoFixture(t)
+	saveListing(t, "dev", append([]string{"databricks-claude-fable-5-2"}, devListing...))
+	vaulttest.Put(t, vault.Overlay, "discovery-models", `["databricks-claude-opus-5-5","databricks-claude-sonnet-5-5"]`)
+	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
+	if err != nil || got.Model != "databricks-claude-opus-5-5" || !strings.Contains(got.Note, "serves no fable model") {
+		t.Fatalf("empty frontier pool: model %q, note %q, err %v; want the opus-bucket pick with the note", got.Model, got.Note, err)
+	}
+}
+
 // Under auto the rotation pool runs the frontier swap too: the row's deep band, with the note.
 func TestAutoFrontierFallsBackToOpus(t *testing.T) {
 	reg, _, _ := autoFixture(t)
@@ -737,5 +758,8 @@ func TestJoinNotesExactDedupe(t *testing.T) {
 	}
 	if got := joinNotes("long a note here", "a note"); got != "long a note here; a note" {
 		t.Errorf("substring note: %q", got)
+	}
+	if got := joinNotes("a; b", "b; c"); got != "a; b; c" {
+		t.Errorf("compound note: %q", got)
 	}
 }

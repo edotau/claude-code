@@ -151,6 +151,17 @@ func TestRotationPool(t *testing.T) {
 	}
 }
 
+// Per the equivalence map, fable and astra run only the frontier pool, opus and sol only deep, and argon both.
+func TestRotationPoolDeepFrontierSplit(t *testing.T) {
+	in := cands("claude-opus-5-5", "gpt-6-2-sol", "claude-fable-5-2", "gpt-6-2-astra", "gemini-4-argon")
+	if got, want := RotationPool(in, "deep", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
+		t.Errorf("deep pool = %v, want %v", got, want)
+	}
+	if got, want := RotationPool(in, "frontier", false), []string{"claude-fable-5-2", "gpt-6-2-astra", "gemini-4-argon"}; !slices.Equal(got, want) {
+		t.Errorf("frontier pool = %v, want %v", got, want)
+	}
+}
+
 // A row marked rotate false leaves every rotation pool in both spellings yet stays ranked and pickable when typed.
 func TestRotationPoolOutOfRotation(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

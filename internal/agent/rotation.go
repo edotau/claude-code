@@ -657,7 +657,7 @@ func RotationMembers(agentName, profile, tier string, now time.Time) []PoolMembe
 	if !router.RotationRow(p) {
 		return nil
 	}
-	alias, _ := fableFallback(agentName, cmp.Or(models.TierAliases[tier], models.Sonnet), p)
+	alias, _ := frontierAlias(agentName, cmp.Or(models.TierAliases[tier], models.Sonnet), p, false, now)
 	entries := router.ServedPool(p, rotationPool(agentName, alias, p, false, now), now)
 	st := router.LoadState()
 	account, hist := router.AccountOf(p), router.AccountOf(p)
@@ -774,17 +774,21 @@ func stripAliasNote(note, agentName string) string {
 	})...)
 }
 
+// frontierAlias is alias with the fable swaps applied: opus replaces an unserved fable or one with an empty pool.
+func frontierAlias(agentName, alias string, p *providers.Provider, tools bool, now time.Time) (string, string) {
+	alias, note := fableFallback(agentName, alias, p)
+	if alias == models.Fable && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
+		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s serves no fable model, so running its opus model", p.Name))
+	}
+	return alias, note
+}
+
 // tierRotation is the pick at alias on p, stepping to standard when the row serves nothing in alias's tier.
 func tierRotation(q ModelQuery, alias string, p *providers.Provider, now time.Time) (string, string, string, error) {
 	ctx := cmp.Or(q.ctx, context.Background())
 	stamp := !Peeking(ctx)
-	alias, fableNote := fableFallback(q.Agent, alias, p)
+	alias, fableNote := frontierAlias(q.Agent, alias, p, q.Tools, now)
 	m, note, err := rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
-	if err == nil && m == "" && alias == models.Fable && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
-		alias = models.Opus // an empty frontier pool steps to deep before standard
-		fableNote = joinNotes(fableNote, fmt.Sprintf("profile %s serves no fable model, so running its opus model", p.Name))
-		m, note, err = rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
-	}
 	if err == nil && m == "" && alias != models.Sonnet && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
 		alias = models.Sonnet // the row serves nothing in this tier: step to standard, as the tier ladder does
 		m, note, err = rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
