@@ -169,15 +169,25 @@ type UsageReply struct {
 	} `json:"command"`
 }
 
-// ParseUsageReply is the first SUCCESS JSON object line of agy's stdout; banner and log lines are skipped.
+// ParseUsageReply is the SUCCESS "usage" command reply in agy's stdout: the whole output as one (possibly
+// multiline) JSON document first, else the first such JSON object line, skipping banner and log lines.
 func ParseUsageReply(out []byte) (UsageReply, bool) {
+	ok := func(b []byte) (UsageReply, bool) {
+		var res UsageReply
+		if json.Unmarshal(b, &res) == nil && res.Status == "SUCCESS" && res.Command.Name == "usage" {
+			return res, true
+		}
+		return UsageReply{}, false
+	}
+	if res, found := ok(bytes.TrimSpace(out)); found {
+		return res, true
+	}
 	for line := range bytes.SplitSeq(out, []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 || line[0] != '{' {
 			continue
 		}
-		var res UsageReply
-		if json.Unmarshal(line, &res) == nil && res.Status == "SUCCESS" {
+		if res, found := ok(line); found {
 			return res, true
 		}
 	}
