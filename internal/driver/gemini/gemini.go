@@ -1088,7 +1088,7 @@ var row = agent.Schema{Name: "gemini", CLI: agent.CLI{
 	ResumeFormat: "agy --conversation %s", ModelsArgv: []string{"models"}, ReadNeedsTools: true,
 	ConfigureHint: "sign in with `agy acp --login` (Google login)", DisplayName: "antigravity",
 	LoginArgv: []string{"agy", "acp", "--login"},
-	Extras: map[string][]string{extraUseGuardRules: {"true", "false"}},
+	Extras:    map[string][]string{extraUseGuardRules: {"true", "false"}},
 }}
 
 // extraUseGuardRules gates the guard denies in agy's settings and --settings; only "false" turns them off.
