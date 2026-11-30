@@ -209,13 +209,17 @@ func writeStaged(source, dir string, manifest []byte) error {
 	return os.RemoveAll(prev)
 }
 
-// linksInto reports whether dir links every non-manifest entry of source back to source.
+// linksInto reports whether dir holds exactly a link back to source for each of source's non-manifest entries.
 func linksInto(source, dir string) bool {
-	entries, err := os.ReadDir(source)
+	want, err := os.ReadDir(source)
 	if err != nil {
 		return false
 	}
-	for _, e := range entries {
+	have, err := os.ReadDir(dir)
+	if err != nil || len(have) != len(want) { // both hold package.json, which is not a link
+		return false
+	}
+	for _, e := range want {
 		if e.Name() == "package.json" {
 			continue
 		}

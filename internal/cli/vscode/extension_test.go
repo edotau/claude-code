@@ -258,4 +258,13 @@ func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
 	if res, err := linkExtension(src, extensionsDir, true); err != nil || !res.Changed {
 		t.Fatalf("check after a new source entry = %+v, %v; want Changed", res, err)
 	}
+	if _, err := linkExtension(src, extensionsDir, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(src, "lib.js")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := linkExtension(src, extensionsDir, true); err != nil || !res.Changed {
+		t.Fatalf("check after a removed source entry = %+v, %v; want Changed", res, err)
+	}
 }
