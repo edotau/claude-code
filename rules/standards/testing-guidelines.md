@@ -27,11 +27,11 @@ writing any NEW test.** A test written first pins your guess, not the behavior.
 
 ## Several worktrees: land, then test once at the head
 
-Tree selection, commits, the lane gate, landing and cleanup: `rules/harness/workflow-tree.md` → Worktrees. Before
-hand-back a subagent, test-repair leaves included, validates only its owned work with static checks: `rtk go build
-<pkgs>`, `go vet <pkgs>`, `claude-code agents lint <files>` (compile, type-check, lint, caps, `vet (tree)` rows one
-hop out). It runs no test of any shape and writes none, never repo-wide `./...` or `agents diff --check` without
-`--gates` (that runs `go build ./...` and package tests); `safety-scan` denies whole-suite runs to agents and in
+Tree selection, commits, the lane gate, landing and cleanup: `rules/harness/workflow-tree.md` → Worktrees. A
+subagent, test-repair leaves included, validates its owned work with static checks only: `rtk go build <pkgs>`, `go vet
+<pkgs>`, `claude-code agents lint <files>` (compile, type-check, lint, caps, `vet (tree)` rows one hop out). It runs no
+test and writes none (`quality.md` → Verification Order step 3), never repo-wide `./...` or `agents diff --check`
+without `--gates` (that runs `go build ./...` and package tests); `safety-scan` denies whole-suite runs to agents and in
 linked worktrees.
 
 Heavy runs (capacity benchmark, long soak, timing gate) run on their own machine: a podman pod, Databricks cluster or
@@ -39,22 +39,31 @@ another host over ssh, never where sessions work.
 
 ### Lane gate
 
-After its static checks, each lane runs `Skill(simplify)` and the other-family review loop (R28) on its own diff and
-fixes every finding in the lane before it lands. Leaves run no tests; `worktree land` tests the lane's changed
-packages after review, so review fixes never re-trigger a test run.
+Static checks, then the review loop (`quality.md` → Completion). `worktree land` runs build, vet, lint and the lane's
+changed-package tests on the rebased tree, then checks the review ledger. Review fixes never re-trigger a test run.
+In a collector about to land, narrowed tests (named targets or files) are allowed: `worktree gate --scope <list>
+--run` runs the scoped gate once and prints its result as JSON.
 
 ### Head test
 
-Lanes land as commits on the working-branch head (`claude-code worktree land <lane>`; `--drain` lands every ready lane).
-Everything landed is then tested together once: one scoped `go test` over the changed and directly importing packages of
-the landed lanes, once per batch, never per review round. This is separate from the lane gate's changed-package tests,
-which run before a lane lands. Failures are triaged there (TEST below) and fixed in new commits on the head.
-`--full-verify` runs the full suite on demand; the full build and `make audit` run before a push.
+The home for land, test and push (R23). `claude-code worktree land <lane>` lands a lane's commits on the working-branch
+head; `--drain` lands every ready lane, lanes created from a collector are collapsed into it first.
+
+- **One queued run:** after the commits land, one `go test` over the changed and directly importing packages of
+  everything landed is queued (`head test: queued (N packages)`), never per review round, and the lane gate's
+  changed-package tests are separate from it. A landing while a run is going is absorbed: one rerun follows on the
+  newest head covering everything landed meanwhile.
+- **Red run:** the run names the landing that broke it (with 2+ landings, each reruns alone on the failing target) and
+  messages that lane's session. Nothing is reverted; fixes land as new commits on the head (TEST below triages).
+- **New tests:** a test the landed diff adds must finish within 5 s (R21), or the head test fails on it.
+- **Push:** the newest head that passed. `claude-code worktree checks --passed` prints it with its push command and the
+  commits still waiting; later commits wait for the next green run. The full build and `make audit` run before a push.
+- `--full-verify` runs the full suite in the lane on demand.
 
 ## What gets a test, and what never does
 
 - **Gets one:** behaviour whose break would do damage: a parser, a merge that could lose data, a security boundary,
-  a routing decision. One basic test per feature, seconds at most, calling the real code (never a copy of its logic)
+  a routing decision. One basic test per feature, under 5 s (R21), calling the real code (never a copy of its logic)
   and failing when that behaviour is removed; a test that still passes then is deleted. Corner cases and per-bug
   regressions are proposed in the hand-back (the case, what it guards, its runtime), not written.
 - **Never gets one** (owner, 2026-11-26); check it live instead:

@@ -34,8 +34,9 @@ Harness Markdown goes to the homes below, never a repo root or gitignored `docs/
   checkout folder (`<owner>-<repo>` on a remote-name collision). `docs-plan` dates the first write and files
   approval; a plans-root draft moves to the dated home and the hook deletes it (a Stop sweep reports leftovers); a
   new plan file under another `plans/<x>/` is redirected there, except `archive/`, `home`, registered repo folders and
-  folders already holding a dated plan. The `Plan` subagent's writes pass only under
-  `~/.claude/plans/`; the leaf allow-and-note exception never lifts this.
+  folders already holding a dated plan. The launcher sets `plansDirectory` to the
+  same folder for the launch's work dir. The `Plan` subagent's writes pass only under `~/.claude/plans/`; the leaf
+  allow-and-note exception never lifts this.
 - **Session handoff:** `~/.claude/memory/handoffs/YYYY-MM-DD-<topic>.md`, only when activeContext cannot hold it;
   link it from there.
 - **Report:** `~/.claude/memory/reports/YYYY-MM-DD-<name>.md` (review, audit, research or debt scan).

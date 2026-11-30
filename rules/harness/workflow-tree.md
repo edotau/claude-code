@@ -35,8 +35,8 @@ Terms used below:
 
 | Scope | Signal | Usual mode (`plan partition` computes it) and phases |
 | --- | --- | --- |
-| TRIVIAL | Single-line fix, typo, rename | direct (inline in the current thread, in its lane); `go vet` + `claude-code agents lint <files>` only, then phases 8 and 9 when a commit is authorized |
-| LOW | Anything smaller than MEDIUM: one directory, or `<= 5` files in one package | direct (inline in the current thread, in its lane); phases 2 and 7 on the lane diff, then 8 and 9 when a commit is authorized |
+| TRIVIAL | Single-line fix, typo, rename | direct (inline in the current thread, always in a lane); `go vet` + `claude-code agents lint <files>` only, then phases 8 and 9 when a commit is authorized |
+| LOW | Anything smaller than MEDIUM: one directory, or `<= 5` files in one package | direct (inline in the current thread, always in a lane); phases 2 and 7 on the lane diff, then 8 and 9 when a commit is authorized |
 | MEDIUM | 2+ directories that together hold `> 5` files, or that span 2–3 packages | swarm; phases 1, 2, 4 and 6–10, plus 3 and 5 when their rows apply |
 | HIGH | Cross-module, `4+` packages | swarm; as MEDIUM |
 | EPIC | Multi-session, architectural | swarm; HIGH's phases, one plan wave per session |
@@ -68,16 +68,16 @@ decides it from `WORKTREE_MODE` (lanes by default).
 | 4. Plan (MEDIUM+) | `Plan` | Plan with task breakdown | User approval |
 | 5. Refine (the session adds it when a brief would not stand alone) | `general-purpose` | Self-contained brief per sub-task | Cold-start test: a reader holding only the brief could do the task |
 | 6. Dispatch | `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees below allows lanes | Completed sub-tasks | Each leaf has handed back |
-| 7. Lane gate | In each lane: build, vet, lint, `Skill(simplify)` + ledgered review loop (`rules/standards/quality.md` → Completion) on the lane's diff | Simplified, review-clean lane | One fix round and a final ledger review; every in-diff finding fixed in the lane or contested with a cite, techdebt only by main's `review resolve … techdebt` (`quality.md` → Completion) |
+| 7. Lane gate | In each lane: build, vet, lint, then the review loop on the lane's diff, simplify in its round 1 (`rules/standards/quality.md` → Completion) | Review-clean lane | Ledger clean (`quality.md` → Completion); lanes merged into a collector get one review on the collector |
 | 8. Land | `claude-code worktree land <lane>` | Lane commits on the working-branch head | Lane gate and ledger clean; no leaf still running in the lane |
-| 9. Head test | Main session: tests run once over everything landed (changed + importing packages) at the head | Tested head | Green; a failure is fixed in new commits, never reverted |
-| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | Full build + `make audit` green before a push |
+| 9. Head test | One queued run over everything landed (`rules/standards/testing-guidelines.md` → Head test) | Tested head | Green; a failure is fixed in new commits, never reverted |
+| 10. Clean + push | Main session: `worktree clean`; a push only per `CLAUDE.md` hard rule 4 | Clean worktrees; origin updated when authorized | The newest head that passed; full build + `make audit` green before a push |
 
 - **1 Review** vets the request before code: checklist and verdicts `skills/evaluate-code/references/task-review.md`,
   agent choice `skills/subagent-workflows/references/cost-routing.md`. On a finished diff the review is
   `claude-code review loop --base <branch>` (Phase 7).
 - **2 Intel:** a `direct` mode (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` mode gets one
-  `Explore` leaf per partition, at most 5. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
+  `Explore` leaf per partition. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
   Each leaf's bottom-up contract is the typed return's `subtree_index`
   (`skills/subagent-workflows/references/prompts.md` → Handoff contract details), so parent planning never re-reads
   raw leaf files.
@@ -93,13 +93,12 @@ decides it from `WORKTREE_MODE` (lanes by default).
 - **6 Dispatch** (Databricks arm, R20): shapes `skills/subagent-workflows/references/patterns.md`; a plan's task ids
   (`Phase W.k`, Terms above) run in waves with `claude-code agents ask --waves <plan>` (the verb makes no commit of its
   own; lane commits follow Worktrees below; `skills/subagent-workflows/references/agent-verbs.md`).
-- **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`. Each lane runs `Skill(simplify)` and the
-  other-family review loop (`rules/standards/quality.md` → Completion) on its own diff after build, vet and lint; no
-  test runs before `worktree land`'s changed-package tests, so review fixes do not re-trigger test runs. A leaf at its
-  turn limit reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
+- **7 Lane gate**: loop and caps `skills/problem-solving/references/verify.md`, rounds and bar `quality.md` →
+  Completion; no test runs before the head test, so review fixes do not re-trigger test runs. A leaf at its turn limit
+  reports partial work without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a
   migration (a file that changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
-- **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`.
-  Stop any leaf still running in a lane before landing it.
+- **8 Land and 9 Head test**: worktree choice per Worktrees below, commands `skills/using-git-worktrees/SKILL.md`,
+  the run `testing-guidelines.md` → Head test. Stop any leaf still running in a lane before landing it.
 - **10 Clean + push**: the main session owns release checks and push (`CLAUDE.md` hard rule 4).
 
 Tech debt: `skills/evaluate-code/SKILL.md` → Tech debt.
@@ -119,14 +118,13 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
   `opencode`, `coworker`) hand back uncommitted for the main session to commit in-lane. An owner's in-session "no
   commits" overrides both: nothing commits and lanes stay unlanded in their worktrees.
-- **Lane gate, land, then test once at the head:** a lane lands only after its gate: build, `go vet` and lint on its
-  touched packages, then `Skill(simplify)` and the review loop (`rules/standards/quality.md` → Completion) on the lane
-  diff, every finding fixed in the lane. `claude-code worktree land <lane>` rebases the lane onto the working-branch
-  head when the head moved (re-running build and vet only) and fast-forwards the branch, so the lane's commits land
-  as commits and the live checkout's tracked tree stays `HEAD` plus the owner's own edits; `worktree land --drain`
-  lands every ready lane. A landed path someone has uncommitted edits in keeps them, merged on top, and the land
-  names the path and its holder. Everything landed is then tested together once at the head and failures are fixed
-  there in new commits (`rules/standards/testing-guidelines.md` → Several worktrees). Once a lane has landed, run
+- **Lane gate, land, then test once at the head (R23):** a lane lands only after its gate: build, `go vet` and lint on
+  its touched packages, then the review loop (`rules/standards/quality.md` → Completion), every finding fixed in the
+  lane. `claude-code worktree land <lane>` rebases the lane onto the working-branch head when the head moved
+  (re-running build and vet only) and fast-forwards the branch, so the lane's commits land as commits and the live
+  checkout's tracked tree stays `HEAD` plus the owner's own edits; `worktree land --drain` lands every ready lane. A
+  landed path someone has uncommitted edits in keeps them, merged on top, and the land names the path and its holder.
+  The head test and its fixes: `rules/standards/testing-guidelines.md` → Head test. Once a lane has landed, run
   `worktree clean <name>`; no finished worktree outlives its task.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
   live holder is coordinated with over `agents msg` (R33), an inactive holder's work is inherited, finished, reviewed

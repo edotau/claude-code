@@ -128,8 +128,8 @@ safety-scan.
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.
-- **dispatch cap / slots:** 24 per available account (a profile's `concurrency` overrides), machine-wide, capped at
-  4 × CPUs.
+- **dispatch cap / slots:** only the machine bounds fan-out (4 × CPUs, memory); the per-account 24 (a profile's
+  `concurrency` overrides) spreads leaves evenly across providers and profiles (D28).
   Excess spawns are unrecorded, never blocked. Description is resolved `<model>: <task>`;
   `agents label <type>` computes it; auto labels peek.
 - **dispatch-failure / dispatch-workflow / dispatch-stop — failure/post/stop:** retire slots, attach finished receipts
@@ -138,7 +138,8 @@ safety-scan.
   never impose Bash poll limits; refuses (twice, then delivers `BLOCKED:`) a relay hand-back whose asked agent never
   ran. Named plan tasks get their allowlisted verify/scoped owned-file gate within the budget, with results attached.
 - **docs-plan — one module on PostToolUse `Write|Edit|ExitPlanMode|Bash` (Bash async) and Stop**, by the tool it gets:
-  Write/Edit mirrors to a dated repo-tagged file from first write (slug from Suggested slug or H1, shared lock);
+  Write/Edit mirrors to a dated file in the plan home (`documentation.md` → Placement) from first write (slug from
+  Suggested slug or H1, shared lock);
   ExitPlanMode files the approved text, adds a missing checklist, verifies and removes the draft; outside plan mode a
   plans-root draft is moved to the dated home and deleted, and Stop only names leftover drafts once, never writing a
   plan; Bash ticks commits per `workflow-tree.md` rule 3. Verify in scratch; red stays open; coverage never ticks.
