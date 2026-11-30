@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/driver/copilotauth"
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -723,7 +724,26 @@ func geminiMenu(d *dialog) agentMenu {
 		{"Login", "browser sign-in (agy)", "", func() bool {
 			return runAgy(d)
 		}},
+		{"VS Code profile", "open VS Code with Antigravity on a profile", "", func() bool {
+			return geminiVSCodeWindow(d)
+		}},
 	}}
+}
+
+// geminiVSCodeWindow picks a profile (blank is the Google login) and opens `gemini vscode` on it; it pins nothing.
+func geminiVSCodeWindow(d *dialog) bool {
+	name, ok := pickProfileName(d, "gemini", agentProfileChoices(d, "gemini"), "")
+	if !ok {
+		return false
+	}
+	args := []string{"gemini", "vscode"}
+	if name != "" {
+		args = append(args, "--profile", name)
+	}
+	if exe, err := os.Executable(); err != nil || !proc.SpawnDetached(exe, args, "", nil) {
+		d.printf("gemini: could not open VS Code (run: claude-code %s)\n", strings.Join(args, " "))
+	}
+	return false
 }
 
 // setupLogins is each agent's existing sign-in path; an agent absent here has no Set up row.
