@@ -1,4 +1,4 @@
-// `docs-placement` blocks a markdown write to a repo ROOT or an untracked <repo>/docs page, naming the docs/ path.
+// `docs-placement` redirects or notes a markdown write to a repo ROOT or an untracked <repo>/docs page; it never blocks.
 package docs
 
 import (
@@ -49,7 +49,7 @@ func withStray(stray, res core.Result) core.Result {
 
 // Placement is docs-placement: the Plan agent's note or redirect, then the plan path rewrite and template gate.
 func Placement(in *core.Input) core.Result {
-	if res := planAgentBlock(in); res.UpdatedInput == nil {
+	if res := planAgentWrite(in); res.UpdatedInput == nil {
 		return withStray(res, placementRest(in)) // res is empty or a note-only result
 	} else if dest, ok := res.UpdatedInput["file_path"].(string); ok {
 		return withStray(res, placement(in.WithToolField("file_path", dest))) // the redirected write still meets the plan template gate
@@ -91,8 +91,8 @@ func placement(in *core.Input) core.Result {
 	return gated
 }
 
-// planAgentBlock redirects the Plan subagent's single Write to the plans home, else notes a write outside it.
-func planAgentBlock(in *core.Input) core.Result {
+// planAgentWrite redirects the Plan subagent's single Write to the plans home, else notes a write outside it.
+func planAgentWrite(in *core.Input) core.Result {
 	tool := strings.ToLower(in.CanonicalTool())
 	if in.Nested("agent_type") != "Plan" || !placementTools[tool] {
 		return core.Result{}

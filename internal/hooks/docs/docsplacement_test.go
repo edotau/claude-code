@@ -773,7 +773,7 @@ func TestPlanAgentBlockMemoryStore(t *testing.T) {
 			}
 			b, _ := json.Marshal(map[string]any{"tool_name": "Edit", "agent_type": "Plan", "cwd": cfg,
 				"tool_input": map[string]string{"file_path": c.path}})
-			r := planAgentBlock(core.ParseInput(bytes.NewReader(b)))
+			r := planAgentWrite(core.ParseInput(bytes.NewReader(b)))
 			if r.Decision == core.Block || planAgentNoted(r) != c.deny {
 				t.Fatalf("decision %v msg %q, want note %v", r.Decision, r.SystemMessage, c.deny)
 			}
