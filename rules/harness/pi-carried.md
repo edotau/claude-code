@@ -31,13 +31,13 @@ live checks stay with the main session.
   interactive launch.
 - **Runner:** a roster agent's first hop on its own Databricks route is Pi with that agent's resolved model, then
   its own CLI (`internal/agent/pirunner.go`, `piRunnerHops`). `runner: cli`, model auto, resumed sessions and
-  `native: true` keep the own CLI; `--carry`, `host`, `--as`, a vendor session or budget, or `endpoint: direct`
+  `native: true` keep the own CLI; `--carry`, `host`, `--user`, a vendor session or budget, or `endpoint: direct`
   remove Pi hops. Plain `agent: pi` tries Pi on the workspace, sibling workspaces with the same model, then Claude;
   leaving Databricks needs typed `fallback: all`. Own-login routes (Anthropic, Copilot, Google) are unchanged.
   Rows and docs name the asked agent; Pi is "the pi runner".
 - **Local last hop:** after hosted hops fail before answering, one local Qwen hop may run (`magnitude`/`local`,
   `ranks.json` `local.stage: last`, `internal/agent/localhop.go`), one slot, tiers fast and standard only. Fallback
-  none, a typed model, native/host/`--as`, a fence, security briefs or a prompt over `local.max_prompt` bar it.
+  none, a typed model, native/host/`--user`, a fence, security briefs or a prompt over `local.max_prompt` bar it.
   Fable on Databricks is refused, never replaced by Opus.
 - **rtk wrapping:** on for every Pi launch except code mode: stand-ins under `state/harness/rtkwrap/bin` run `rtk
   <cmd>` only when stdout is a pipe and Pi's own tool shell ran the command; any failure runs the real binary.
