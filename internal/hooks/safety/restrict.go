@@ -38,14 +38,14 @@ const (
 
 // policyJSONFiles are the repo-relative policy files besides any settings.json; gate-rules.json carries decisions.
 var policyJSONFiles = []string{"internal/assets/settings/template.json", "internal/assets/shell/guards.json",
-	"internal/assets/shell/gate-rules.json"}
+	"internal/assets/shell/gate-rules.json", "internal/assets/settings/automode.json"}
 
 // blockingGoDirs hold hook and gate code whose new block paths count as restrictions (non-test .go files).
 var blockingGoDirs = []string{"/internal/hooks/", "/internal/dev/worktree/", "/internal/agent/",
-	"/internal/platform/settings/"}
+	"/internal/platform/settings/", "/internal/platform/permission/"}
 
 // restrictLists are the JSON keys whose list members, and the decision values, that restrict.
-var restrictLists = map[string]bool{"deny": true, "ask": true, "block": true}
+var restrictLists = map[string]bool{"deny": true, "ask": true, "block": true, "soft_deny": true, "hard_deny": true}
 
 func kindOf(p string) policyKind {
 	p = filepath.ToSlash(p)
@@ -64,6 +64,10 @@ func kindOf(p string) policyKind {
 
 // restrictionVerdict denies a call that adds a restriction, in the main session and in every agent alike.
 func restrictionVerdict(in *core.Input) core.Result {
+	if p := splicedPolicyPath(in); p != "" {
+		return core.Result{Decision: core.Block, Floor: true, Rule: "restriction added",
+			Reason: "R40: edit hook/permission code with the Edit tool so the restriction check can read it (" + p + ")"}
+	}
 	for _, c := range policyChanges(in) {
 		if what := addedRestriction(c); what != "" {
 			return core.Result{Decision: core.Block, Floor: true, Rule: "restriction added",
@@ -71,6 +75,19 @@ func restrictionVerdict(in *core.Input) core.Result {
 		}
 	}
 	return core.Result{}
+}
+
+// splicedPolicyPath is a hook, permission or deny-list file a Bash command writes (its text cannot be read pre-run).
+func splicedPolicyPath(in *core.Input) string {
+	if !strings.EqualFold(in.CanonicalTool(), "Bash") || strings.Contains(in.ToolCommand(), patchBegin) {
+		return ""
+	}
+	for _, p := range core.WrittenPathsPrecise(in.ToolCommand(), in.CWD) {
+		if b := filepath.Base(p); kindOf(p) != notPolicy && b != "settings.json" && b != "settings.local.json" {
+			return p
+		}
+	}
+	return ""
 }
 
 // policyChanges are the policy-file changes a call makes: an apply_patch body (Bash or tool) or a Write/Edit call.
