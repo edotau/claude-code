@@ -341,14 +341,23 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	jevMemo.Clear()
 	t.Cleanup(jevMemo.Clear)
 	started, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once // the client may ask more than once; a second close(started) panicked under the suite
+	var reqs atomic.Int32
+	var relOnce sync.Once
+	free := func() { relOnce.Do(func() { close(release) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		once.Do(func() { close(started) })
+		select {
+		case <-release: // the owner's agent question, asked after its tier answer
+		default:
+			if reqs.Add(1) == 1 {
+				close(started)
+			}
+		}
 		<-release
 		_, _ = io.WriteString(w, `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`)
 	}))
 	defer srv.Close()
+	defer free() // runs before srv.Close so a blocked handler cannot hang cleanup
 	t.Setenv("HARNESS_JEV_URL", srv.URL)
 	owner := make(chan struct{})
 	go func() { defer close(owner); JevAgent("shared waiter deadline") }()
@@ -357,8 +366,11 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	got := JevAgentCtx(ctx, "shared waiter deadline")
-	close(release)
+	free()
 	<-owner
+	if n := reqs.Load(); n != 1 {
+		t.Fatalf("shared waiter must not send its own request: server saw %d before release, want 1", n)
+	}
 	if got != "" || time.Since(start) > 250*time.Millisecond {
 		t.Fatalf("waiter ignored deadline: %q, %s", got, time.Since(start))
 	}
