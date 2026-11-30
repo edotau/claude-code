@@ -143,12 +143,12 @@ function action(name: string) {
     const cwd = String(ctx?.cwd || process.cwd())
     const v = judge(name, params, cwd, String(ctx?.sessionManager?.getSessionId?.() ?? ""), name === "handback" && handbackRetries >= HANDBACK_RETRIES)
     if (v.block) throw new Error(v.block)
+    if (signal?.aborted) throw new Error(name + ": cancelled") // before handback's retry count changes
     if (name === "handback") {
       const res = handbackResult(v)
       if (res) return res
     }
     if (v.usage) throw new Error(name + ": " + v.usage)
-    if (signal?.aborted) throw new Error(name + ": cancelled")
     if (!v.run) return { content: [{ type: "text", text: v.notice ?? "recorded" }], details: {} }
     const text = await tracked(id, () => runAction(name, v.run!, cwd, signal, v.stdin))
     return withNotice({ content: [{ type: "text", text }], details: {} }, v.notice)
