@@ -674,8 +674,8 @@ func TestPlacementPlanAgentWritesOnlyPlans(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"tool_name": c.tool, "agent_type": c.agent, "cwd": c.cwd,
 				"tool_input": planAgentInput(c.tool, c.path)})
 			in := core.ParseInputFor(bytes.NewReader(b), c.host)
-			if r := Placement(in); r.Decision == core.Block != c.block || c.block && r.Rule != "plan-agent-write" {
-				t.Fatalf("decision = %v rule = %q, block want %v", r.Decision, r.Rule, c.block)
+			if r := Placement(in); r.Decision == core.Block || planAgentNoted(r) != c.block {
+				t.Fatalf("decision = %v msg = %q, note want %v", r.Decision, r.SystemMessage, c.block)
 			}
 		})
 	}
@@ -697,14 +697,19 @@ func TestPlacementPlanAgentToolPathAndFloor(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "agent_type": "Plan", "agent_id": "sub-1", "cwd": cfg,
 			"tool_input": c.input})
 		r := Placement(core.ParseInput(bytes.NewReader(b)))
-		if (r.Decision == core.Block) != c.block || c.block && !r.Floor {
-			t.Errorf("%v: decision %v floor %v, want block %v (floor)", c.input, r.Decision, r.Floor, c.block)
+		if r.Decision == core.Block || planAgentNoted(r) != c.block {
+			t.Errorf("%v: decision %v msg %q, want note %v", c.input, r.Decision, r.SystemMessage, c.block)
 		}
 		if got, _ := r.UpdatedInput["file_path"].(string); strings.HasSuffix(c.input["file_path"], "notes.md") &&
 			!strings.Contains(got, string(filepath.Separator)+"plans"+string(filepath.Separator)) {
 			t.Errorf("%v: redirected to %q, want a path under plans/", c.input, got)
 		}
 	}
+}
+
+// planAgentNoted reports the note a Plan-agent write outside the plans home carries.
+func planAgentNoted(r core.Result) bool {
+	return strings.Contains(r.SystemMessage, "this write proceeded outside it")
 }
 
 func TestPlacementPlanSymlinkParent(t *testing.T) {
@@ -728,8 +733,8 @@ func TestPlacementPlanSymlinkParent(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"tool_name": c.tool, "agent_type": "Plan", "cwd": cfg, "tool_input": input})
 		for _, host := range []string{"opencode", "codex"} {
 			in := core.ParseInputFor(bytes.NewReader(b), host)
-			if r := Placement(in); (r.Decision == core.Block) != c.block || c.block && r.Rule != "plan-agent-write" {
-				t.Errorf("%s %s %s: decision %v rule %q, want block %v", host, c.tool, c.path, r.Decision, r.Rule, c.block)
+			if r := Placement(in); r.Decision == core.Block || planAgentNoted(r) != c.block {
+				t.Errorf("%s %s %s: decision %v msg %q, want note %v", host, c.tool, c.path, r.Decision, r.SystemMessage, c.block)
 			}
 		}
 	}
@@ -769,8 +774,8 @@ func TestPlanAgentBlockMemoryStore(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"tool_name": "Edit", "agent_type": "Plan", "cwd": cfg,
 				"tool_input": map[string]string{"file_path": c.path}})
 			r := planAgentBlock(core.ParseInput(bytes.NewReader(b)))
-			if (r.Decision == core.Block) != c.deny || c.deny && r.Rule != "plan-agent-write" {
-				t.Fatalf("decision %v rule %q, want deny %v", r.Decision, r.Rule, c.deny)
+			if r.Decision == core.Block || planAgentNoted(r) != c.deny {
+				t.Fatalf("decision %v msg %q, want note %v", r.Decision, r.SystemMessage, c.deny)
 			}
 		})
 	}

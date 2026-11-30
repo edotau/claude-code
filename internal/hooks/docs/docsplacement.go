@@ -47,15 +47,19 @@ func withStray(stray, res core.Result) core.Result {
 	return res
 }
 
-// Placement is docs-placement: a placement block wins, else the plan path rewrite and template gate decide.
+// Placement is docs-placement: the Plan agent's note or redirect, then the plan path rewrite and template gate.
 func Placement(in *core.Input) core.Result {
-	if res := planAgentBlock(in); res.Decision == core.Block {
-		return res
-	} else if dest, ok := res.UpdatedInput["file_path"].(string); ok && res.UpdatedInput != nil {
+	if res := planAgentBlock(in); res.UpdatedInput == nil {
+		return withStray(res, placementRest(in)) // res is empty or a note-only result
+	} else if dest, ok := res.UpdatedInput["file_path"].(string); ok {
 		return withStray(res, placement(in.WithToolField("file_path", dest))) // the redirected write still meets the plan template gate
-	} else if res.UpdatedInput != nil {
+	} else {
 		return res
 	}
+}
+
+// placementRest runs the redirects, stray-folder rewrite and placement check of a write the Plan agent check passed.
+func placementRest(in *core.Input) core.Result {
 	if res, ok := noteRedirect(in); ok {
 		return res
 	}
@@ -87,7 +91,7 @@ func placement(in *core.Input) core.Result {
 	return gated
 }
 
-// planAgentBlock confines the Plan subagent's file writes to the plans home.
+// planAgentBlock redirects the Plan subagent's single Write to the plans home, else notes a write outside it.
 func planAgentBlock(in *core.Input) core.Result {
 	tool := strings.ToLower(in.CanonicalTool())
 	if in.Nested("agent_type") != "Plan" || !placementTools[tool] {
@@ -103,7 +107,7 @@ func planAgentBlock(in *core.Input) core.Result {
 		if res, ok := redirectWrite(in, planHome(in, in.CWD)); ok && len(edits) == 1 {
 			return res
 		}
-		return core.Result{Decision: core.Block, Floor: true, Rule: "plan-agent-write", Reason: assets.HookPlanAgentWrite(home)}
+		return core.Result{SystemMessage: assets.HookPlanAgentWrite(home)}
 	}
 	return core.Result{}
 }
