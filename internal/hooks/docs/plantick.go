@@ -583,7 +583,7 @@ func tickFastForward(in *core.Input, cmd string) core.Result {
 	}
 	ctx, cancel := core.HookContext("docs-plan")
 	defer cancel()
-	before, after, dir := landedRange(ctx, in.CWD, cmd)
+	before, after, dir, capped := landedRange(ctx, in.CWD, cmd)
 	if dir == "" {
 		return core.Result{}
 	}
@@ -604,6 +604,9 @@ func tickFastForward(in *core.Input, cmd string) core.Result {
 	if err != nil && !errors.Is(err, plans.ErrNotOnTrunk) { // a lane or a feature branch ticks nothing, by design
 		res.Stderr = fmt.Sprintf("plan-tick: %v\n", err)
 	}
+	if capped {
+		res.Stderr += fmt.Sprintf("plan-tick: land scan hit the %d-row reflog cap; older landed commits were not ticked\n", landingRowCap)
+	}
 	return res
 }
 
@@ -616,54 +619,81 @@ var landingEntry = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?m)^(?:(?:merge|pull)[^:\x00]*: (?:Fast-forward|Merge made by)|worktree land: fast-forward)[^\x00]*\x00HEAD@\{(\d+)\}$`)
 })
 
-// worktreeLand matches `claude-code worktree land|collapse` (--drain included), which fast-forward the main checkout.
+// worktreeLand matches `worktree land` (--drain too); collapse picks into a collector lane (collapse.go:363).
 var worktreeLand = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+(?:land|collapse)\b`)
+	return regexp.MustCompile(`(?:^|[^\w.-])(?:claude-code|\.hookd)\s+worktree\s+land\b`)
 })
 
 // landedRange is the HEAD move a fresh merge, pull or worktree land left in the reflog, whatever a later command did.
-func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir string) {
+func landedRange(ctx context.Context, cwd, cmd string) (before, after, dir string, capped bool) {
 	land := worktreeLand().MatchString(cmd)
 	if !land && (!landingRun().MatchString(cmd) || !hasGitMergeOrPull(cmd)) {
-		return "", "", ""
+		return "", "", "", false
 	}
 	for _, d := range commitTargets(cwd, cmd) {
 		if _, main := paths.CheckoutOf(d); land && d != "" && main != "" {
 			d = main // a land moves the main checkout's HEAD, not the lane's
 		}
-		if before, after = reflogLanding(ctx, d, land); before != "" {
-			return before, after, d
+		claimed := func(sha string) bool { return plans.LandingClaimed(toplevel(d), sha) }
+		if before, after, capped = reflogLanding(ctx, d, land, claimed); before != "" {
+			return before, after, d, capped
 		}
 	}
-	return "", "", ""
+	return "", "", "", false
 }
 
-// reflogLanding is the fresh landing entries at HEAD's reflog top: one, or every consecutive one for a land (a drain).
-func reflogLanding(ctx context.Context, d string, many bool) (before, after string) {
+// landingRowCap is how many reflog rows a land's scan reads; one more is read to tell a cut-off scan.
+const landingRowCap = 256
+
+// reflogLanding is the fresh landing at HEAD's reflog top; a drain spans its land rows and the commit rows between.
+func reflogLanding(ctx context.Context, d string, many bool, claimed func(sha string) bool) (before, after string, capped bool) {
+	if d == "" {
+		return "", "", false
+	}
 	depth := "-2"
 	if many {
-		depth = "-64"
+		depth = fmt.Sprintf("-%d", landingRowCap+1)
 	}
 	raw, err := proc.RunGit(ctx, d, "reflog", depth, "--date=unix", "--format=%H%x00%gs%x00%gd", "HEAD")
-	if d == "" || err != nil {
-		return "", ""
+	if err != nil {
+		return "", "", false
 	}
 	rows := strings.Split(strings.TrimSpace(raw), "\n")
-	k := 0
-	for k < len(rows)-1 && (k == 0 || many) && freshLanding(rows[k]) {
-		k++
+	if len(rows) < 2 || !freshLanding(rows[0], false) {
+		return "", "", false
 	}
-	if k == 0 {
-		return "", ""
+	last := 0
+	if many {
+		last = lastLandRow(rows, claimed)
 	}
 	after, _, _ = strings.Cut(rows[0], "\x00")
-	before, _, _ = strings.Cut(rows[k], "\x00")
-	return before, after
+	before, _, _ = strings.Cut(rows[last+1], "\x00")
+	return before, after, many && len(rows) > landingRowCap
 }
 
-// freshLanding reports whether a reflog row is a landing entry written within recentWindow.
-func freshLanding(row string) bool {
+// lastLandRow is the oldest row of the land starting at rows[0], skipping commit rows; a claimed sha ends it.
+func lastLandRow(rows []string, claimed func(sha string) bool) int {
+	last := 0
+	for k := 1; k < len(rows)-1; k++ {
+		sha, rest, _ := strings.Cut(rows[k], "\x00")
+		switch {
+		case claimed != nil && claimed(sha):
+			return last
+		case freshLanding(rows[k], true):
+			last = k
+		case !strings.HasPrefix(rest, "commit"):
+			return last
+		}
+	}
+	return last
+}
+
+// freshLanding reports a landing row within recentWindow; landOnly takes only `worktree land:` rows.
+func freshLanding(row string, landOnly bool) bool {
 	_, rest, _ := strings.Cut(row, "\x00")
+	if landOnly && !strings.HasPrefix(rest, "worktree land:") {
+		return false
+	}
 	m := landingEntry().FindStringSubmatch(rest)
 	if m == nil {
 		return false

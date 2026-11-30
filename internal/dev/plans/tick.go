@@ -854,6 +854,16 @@ func announce(plan, id string, dryRun bool) bool {
 	return true
 }
 
+// LandingClaimed reports whether a landing of root already ended at sha.
+func LandingClaimed(root, sha string) bool {
+	for _, k := range readMemo() {
+		if strings.HasPrefix(k, "landing\t"+root+"\t") && strings.HasSuffix(k, "\t"+sha) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClaimLanding records a reflog move in the bounded memo before processing it.
 func ClaimLanding(root, before, after string) (fresh bool, err error) {
 	err = paths.WithFileLock(plansLock(), func() error {

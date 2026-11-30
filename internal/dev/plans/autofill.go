@@ -474,7 +474,13 @@ func releaseUnsent(j autofillJob, id, batch string) string {
 // overlay is the line's overlay: its model, and the auto profile pick for an even spread unless the brief pins a route.
 func (j autofillJob) overlay() map[string]string {
 	o := map[string]string{"model": j.model}
-	if j.agent != "copilot" && !briefRoute().MatchString(j.prompt) { // copilot runs on its github pin, never a databricks row
+	switch j.agent {
+	case "claude", "codex", "opencode", "coworker": // only agents on databricks rows; copilot and a pinned gemini keep their route
+	default:
+		return o
+	}
+	head, _, _ := strings.Cut(j.prompt, "\n\n") // header lines lead the brief; body text never pins a route
+	if !briefRoute().MatchString(head) {
 		o["provider"], o["profile"] = "databricks", "auto"
 	}
 	return o
