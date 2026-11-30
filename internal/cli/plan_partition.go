@@ -83,11 +83,15 @@ func partitionPreviewContext(args []string) (context.Context, error) {
 	if len(args) == 0 {
 		return ctx, nil
 	}
+	opts, _, err := agent.ParseLaunchArgs(args, false)
+	if err != nil {
+		return ctx, err
+	}
 	reg, err := providers.Load()
 	if err != nil {
 		return ctx, err
 	}
-	return agent.ApplyLaunchOverlay(ctx, reg, &agent.LaunchOptions{Overlay: args[1]}, false)
+	return agent.ApplyLaunchOverlay(ctx, reg, &opts, false)
 }
 
 func partitionPlanRoutes(ctx context.Context, p plans.PlanPartition) ([]planRoutePreview, error) {
@@ -148,7 +152,11 @@ func partitionRouteCandidates(ctx context.Context, t plans.WaveTask, options []a
 func partitionPickRoute(reg *providers.Registry, candidates map[string]planRoutePreview, pending map[string]int, now time.Time) planRoutePreview {
 	ranking := &providers.Registry{Providers: map[string]*providers.Provider{}}
 	for name := range candidates {
-		p := *reg.Providers[name]
+		row := reg.Row(name)
+		if row == nil {
+			continue
+		}
+		p := *row
 		p.Preset = providers.PresetDatabricks
 		ranking.Providers[name] = &p
 	}

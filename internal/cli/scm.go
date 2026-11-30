@@ -334,8 +334,8 @@ func (r *passedChecks) readPassedGit(ctx context.Context) {
 		r.Notes = append(r.Notes, "push command unavailable: HEAD has no branch: "+err.Error())
 		return
 	}
-	r.Branch = branch
-	r.Push = textutil.ShellJoin([]string{"git", "push", "origin", r.SHA + ":" + branch})
+	r.Branch = strings.TrimSpace(branch)
+	r.Push = textutil.ShellJoin([]string{"git", "push", "origin", r.SHA + ":" + r.Branch})
 	r.checkPassedOrigin(ctx)
 }
 
@@ -347,6 +347,7 @@ func (r *passedChecks) checkPassedOrigin(ctx context.Context) {
 		r.Notes = append(r.Notes, "origin head unavailable locally: "+ref+" (no fetch performed)")
 		return
 	}
+	origin = strings.TrimSpace(origin)
 	if origin == r.SHA {
 		return
 	}
@@ -355,7 +356,7 @@ func (r *passedChecks) checkPassedOrigin(ctx context.Context) {
 		r.Notes = append(r.Notes, "origin comparison unavailable: "+err.Error())
 		return
 	}
-	switch base {
+	switch strings.TrimSpace(base) {
 	case r.SHA:
 		r.Notes = append(r.Notes, "passed head is older than origin/"+r.Branch+" (local tracking head "+origin+")")
 	case origin:
@@ -374,7 +375,7 @@ func (r *passedChecks) readPassedCI(ctx context.Context) {
 			r.CINote = "CI unavailable: " + err.Error()
 			return
 		}
-		r.CISHA = sha
+		r.CISHA = strings.TrimSpace(sha)
 	}
 	h, err := scm.Open(ctx)
 	if err == nil {

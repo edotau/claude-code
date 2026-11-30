@@ -120,6 +120,8 @@ func lintStep(ctx context.Context, o PackageLintOptions) (st step, in gateInput,
 	case hasGolangciConfig(o.Dir): // strict: a missing golangci-lint fails, never a fall back to goanalyze
 		st = stepFor(gateGolangci)
 		st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+base)
+	default:
+		st.ready = func(string) string { return "no Go linter configured" }
 	}
 	return st, in, changed, err
 }
