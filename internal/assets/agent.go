@@ -472,7 +472,7 @@ func PlanTasksHead() string { return string(read("agent/plan-tasks-head.txt")) +
 
 func PlanTasksEmpty() string { return string(read("agent/plan-tasks-empty.txt")) }
 
-// PlanCloseout is the checklist tail every plan ends with, one item per line in the file.
+// PlanCloseout is the closing lines of every plan: `- ` lines are Notes bullets, the rest checklist tasks.
 func PlanCloseout() []string {
 	return strings.Split(strings.TrimRight(string(read("agent/plan-closeout.txt")), "\n"), "\n")
 }

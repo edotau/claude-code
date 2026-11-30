@@ -277,10 +277,38 @@ func withTasks(plan []byte) []byte {
 	if items == 0 {
 		b.WriteString(assets.PlanTasksEmpty())
 	}
+	var notes []string
 	for _, c := range assets.PlanCloseout() {
+		if strings.HasPrefix(c, "- ") {
+			notes = append(notes, c)
+			continue
+		}
 		fmt.Fprintf(&b, "- [ ] %s\n", c)
 	}
-	return b.Bytes()
+	return withNotes(b.Bytes(), headings, notes)
+}
+
+// withNotes adds the process-step bullets to the plan's `## Notes` section, creating it before `## Tasks` when absent.
+func withNotes(plan []byte, headings []textutil.Heading, notes []string) []byte {
+	at := bytes.Index(plan, []byte(assets.PlanTasksHead()))
+	if at < 0 {
+		at = len(plan)
+	}
+	end, lead := at, "\n\n## Notes\n\n"
+	for i, h := range headings {
+		if h.Level != 2 || !strings.HasPrefix(h.Text, "Notes") {
+			continue
+		}
+		lead = "\n"
+		if i+1 < len(headings) && headings[i+1].Level <= 2 {
+			if next := bytes.Index(plan, []byte("\n"+strings.Repeat("#", headings[i+1].Level)+" "+headings[i+1].Text)); next >= 0 && next < at {
+				end = next
+			}
+		}
+		break
+	}
+	out := append(bytes.TrimRight(plan[:end], "\n"), (lead + strings.Join(notes, "\n") + "\n\n")...)
+	return append(out, bytes.TrimLeft(plan[end:], "\n")...)
 }
 
 var checkboxLine = sync.OnceValue(func() *regexp.Regexp {

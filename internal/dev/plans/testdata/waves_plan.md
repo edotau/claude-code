@@ -105,8 +105,3 @@ wiring + diff verify into 2.17 (`cli/agents.go`, wave 2); permissions P12's `rul
   providers.md
 - [ ] Phase 4.V — Verify wave 4, commit — leaf: claude, Agent: in-context — owns: /tmp/pst/w4
 - [ ] Live check on the real surface (one denial → replay run per agent)
-- [ ] Scoped tests for the touched packages
-- [ ] Review (`claude-code codex review --adversarial --base <wave-1 base>`)
-- [ ] Full suite once
-- [ ] Commit, `make install`, push per wave (named files only)
-- [ ] Handoff / `claude-code memory update`

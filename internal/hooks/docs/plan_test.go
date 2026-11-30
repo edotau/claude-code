@@ -191,11 +191,10 @@ func TestSavePlanFilesTaggedOnceAndVersionsEdits(t *testing.T) {
 	}
 }
 
-// TestWithTasks: phase/step headings become items plus the closeout tail; an existing checklist is left as approved.
+// TestWithTasks: phase/step headings become tasks, closeout steps Notes bullets; an own checklist is left as approved.
 func TestWithTasks(t *testing.T) {
 	got := string(withTasks([]byte("# Plan: X\n\n### Phase 1 — parse\n\n## Step 2: render\n\n## Context\n")))
-	for _, want := range []string{"- [ ] Phase 1 — parse\n", "- [ ] Step 2: render\n", "- [ ] Full suite once\n",
-		"- [ ] Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar\n"} {
+	for _, want := range []string{"- [ ] Phase 1 — parse\n", "- [ ] Step 2: render\n", "\n## Notes\n\n- Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar\n- Full suite once\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}

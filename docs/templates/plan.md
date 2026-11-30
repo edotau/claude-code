@@ -98,10 +98,13 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 
 ## Notes
 
-General reminders that apply to every task, kept up top so they are seen before the work starts:
+General reminders and process steps (plain bullets, never checkbox tasks), kept up top so they are seen before the work
+starts:
 
-- [ ] Handoff — `claude-code memory update`
-- [ ] Land verified lanes (each land queues the head test); full build, `rtk make audit`, an authorized push of the
+- Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar.
+- Full suite once, at the head.
+- Handoff — `claude-code memory update`
+- Land verified lanes (each land queues the head test); full build, `rtk make audit`, an authorized push of the
   newest passed head, then `rtk make install`, once at the end, never per task.
 
 `NOTE:` lines go here too, one per line; a note longer than 120 characters stays as one line, not wrapped.
@@ -155,7 +158,4 @@ point if a session, agent or worktree is lost. Mark an item **you** when only th
 - [ ] Phase 1.1 — <name> — leaf: <subagent_type>, Agent: <agent> — owns: <files>
 - [ ] Phase 2.1 — <name> — leaf: <subagent_type>, Agent: <agent> — owns: <files>
 - [ ] Live check on the real surface
-- [ ] Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar
-- [ ] Full suite once
-- [ ] Basic tests that the feature works (under 5 s each, a follow-up commit after suite, build and audit; more:
-  proposals)
+- [ ] Basic tests that the feature works (under 5 s each, a follow-up commit after suite, build and audit)
