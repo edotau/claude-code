@@ -523,8 +523,34 @@ func quietBoth(before, after []Score) map[string]bool {
 	return quiet
 }
 
-// minRegressionPct is the smallest significant regression, in percent, that counts toward REVERT.
+// minRegressionPct is the flat regression floor, in percent, used when a benchmark has no CV of its own.
 const minRegressionPct = 2.0
+
+// familyAlpha is the one-sided error rate shared by all benchmarks of a run (Bonferroni-split by benchmark count).
+const familyAlpha = 0.05
+
+// thresholds is each benchmark's smallest counting change in percent: z times its ns/op CV error, Bonferroni-corrected.
+func thresholds(deltas map[string]map[string]Delta, before, after []Score) map[string]float64 {
+	z := math.Sqrt2 * math.Erfinv(1-2*familyAlpha/float64(max(len(deltas), 1)))
+	cv := func(scores []Score) map[string][2]float64 {
+		m := map[string][2]float64{}
+		for _, s := range scores {
+			m[strings.TrimPrefix(s.Name, "Benchmark")] = [2]float64{s.Metrics["ns/op"].CV, float64(s.Samples)}
+		}
+		return m
+	}
+	b, a := cv(before), cv(after)
+	out := map[string]float64{}
+	for name := range deltas {
+		cb, ca := b[strings.TrimPrefix(name, "Benchmark")], a[strings.TrimPrefix(name, "Benchmark")]
+		if cb[0] <= 0 || ca[0] <= 0 || cb[1] < 2 || ca[1] < 2 {
+			out[name] = minRegressionPct
+			continue
+		}
+		out[name] = z * math.Sqrt(cb[0]*cb[0]/cb[1]+ca[0]*ca[0]/ca[1])
+	}
+	return out
+}
 
 func changePct(d Delta) (float64, bool) {
 	old, oldErr := strconv.ParseFloat(d.Old, 64)
@@ -544,18 +570,18 @@ func changePct(d Delta) (float64, bool) {
 
 type benchRow struct {
 	unit, text, name string
-	pct              float64
+	pct, thr         float64
 	worse            bool
 }
 
 // sortRows splits significant deltas into wins, regressions and sec/op moves on noisy runs, which prove nothing.
-func sortRows(deltas map[string]map[string]Delta, quiet map[string]bool) (win, loss, noisy []benchRow) {
+func sortRows(deltas map[string]map[string]Delta, quiet map[string]bool, thr map[string]float64) (win, loss, noisy []benchRow) {
 	for name, units := range deltas {
 		for _, u := range []string{"sec/op", "B/op", "allocs/op"} {
 			d := units[u]
 			pct, ok := changePct(d)
 			r := benchRow{u, fmt.Sprintf("%s %s %s -> %s %s (%s)", name, u, d.Old, d.New, d.Change, d.P), name,
-				math.Abs(pct), pct > 0}
+				math.Abs(pct), thr[name], pct > 0}
 			switch {
 			case !d.Significant || !ok || pct == 0:
 			case u == "sec/op" && !quiet[name]:
@@ -575,13 +601,13 @@ func inconclusive(win, noisy []benchRow, allQuiet bool) bool {
 	if len(win) == 0 {
 		return len(noisy) > 0 || !allQuiet
 	}
-	return slices.ContainsFunc(noisy, func(r benchRow) bool { return r.worse && r.pct >= minRegressionPct })
+	return slices.ContainsFunc(noisy, func(r benchRow) bool { return r.worse && r.pct >= r.thr })
 }
 
-// bestSpeedup is the largest sec/op win, or 0 when a sec/op row regresses by minRegressionPct or more.
+// bestSpeedup is the largest sec/op win, or 0 when a sec/op row regresses by its threshold or more.
 func bestSpeedup(win, loss []benchRow) float64 {
 	for _, r := range loss {
-		if r.unit == "sec/op" && r.pct >= minRegressionPct {
+		if r.unit == "sec/op" && r.pct >= r.thr {
 			return 0
 		}
 	}
@@ -594,9 +620,9 @@ func bestSpeedup(win, loss []benchRow) float64 {
 	return best
 }
 
-// decide keeps on a significant win with no regression that counts: under 2% is minor, a speedup outweighs less memory.
+// decide keeps on a significant win with no counting regression; under-threshold ones are minor.
 func decide(deltas map[string]map[string]Delta, before, after []Score) decision {
-	win, loss, noisy := sortRows(deltas, quietBoth(before, after))
+	win, loss, noisy := sortRows(deltas, quietBoth(before, after), thresholds(deltas, before, after))
 	speed := bestSpeedup(win, loss)
 	counted, outweighed, minor := classifyLoss(loss, speed)
 	var wins, noisyRows, faster []string
@@ -625,7 +651,7 @@ func decide(deltas map[string]map[string]Delta, before, after []Score) decision 
 func classifyLoss(loss []benchRow, speed float64) (counted, outweighed, minor []string) {
 	for _, r := range loss {
 		switch {
-		case r.pct < minRegressionPct:
+		case r.pct < r.thr:
 			minor = append(minor, "minor: "+r.text)
 		case r.unit != "sec/op" && r.pct <= speed:
 			outweighed = append(outweighed, "outweighed: "+r.text)
@@ -640,13 +666,13 @@ func classifyLoss(loss []benchRow, speed float64) (counted, outweighed, minor []
 func decideRule(wins int, counted, outweighed, minor []string, speed float64) string {
 	switch {
 	case len(counted) > 0:
-		return fmt.Sprintf("a significant regression of %.0f%% or more reverts", minRegressionPct)
+		return "a significant regression above its benchmark's noise threshold reverts"
 	case wins == 0:
 		return "no significant improvement"
 	case len(outweighed) > 0:
 		return fmt.Sprintf("time-weighted: the -%.2f%% sec/op win outweighs smaller B/op and allocs/op regressions", speed)
 	case len(minor) > 0:
-		return fmt.Sprintf("regressions under %.0f%% are minor and do not count", minRegressionPct)
+		return "regressions under their noise threshold are minor and do not count"
 	}
 	return "significant improvement, no regression"
 }

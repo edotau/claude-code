@@ -344,7 +344,7 @@ func (d *driver) openLane(ctx context.Context, it Item) (candidate, error) {
 	c.before = filepath.Join(c.work, "before-run.txt")
 	if c.parent, err = proc.GitInheritTimeout(c.lane, "rev-parse", "--short", "HEAD"); err == nil {
 		err = measured(func() error {
-			_, _, err := d.run(ctx, c.lane, "", d.exe, "review", "bench", "--path", it.Pkg, "--count", "8", "--out", c.before)
+			_, _, err := d.run(ctx, c.lane, "", d.exe, "review", "bench", "--path", it.Pkg, "--count", "9", "--out", c.before)
 			return err
 		})
 	}
@@ -379,7 +379,7 @@ func (d *driver) fixLeaf(ctx context.Context, c *candidate) error {
 	brief, err := renderFixBrief(assets.BenchFixInput{
 		OwnedLine: owned, Verify: rtkwrap.ForModel(ctx, "go test "+pkg, c.lane), Benchmark: "the benchmarks",
 		Package: pkg, Workdir: c.lane, Cause: c.What, Numbers: numbers, BeforeFile: c.before,
-		BenchCommand:    rtkwrap.ForModel(ctx, "go test -run '^$' -bench . -benchmem -count 8 "+pkg, c.lane),
+		BenchCommand:    rtkwrap.ForModel(ctx, "go test -run '^$' -bench . -benchmem -count 9 "+pkg, c.lane),
 		IdentityCommand: rtkwrap.ForModel(ctx, "go test -count=1 "+pkg, c.lane), CodeMode: rtkwrap.CodeMode(),
 	})
 	if err != nil {

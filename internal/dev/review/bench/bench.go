@@ -162,7 +162,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (options, int, bool) {
 		o.paths = append(o.paths, s)
 		return nil
 	})
-	fs.IntVar(&o.count, "count", 10, "samples per benchmark")
+	fs.IntVar(&o.count, "count", 9, "samples per benchmark")
 	fs.StringVar(&o.re, "bench", ".", "benchmark name regexp")
 	fs.BoolVar(&o.base, "base", false, "store the run as a base and as rolling.txt")
 	fs.StringVar(&o.out, "out", "", "also write the run text to this file (one package)")
