@@ -131,7 +131,7 @@ func (s Schema) configureRoute(ctx context.Context, t providers.Target, h *Headl
 	if p.Auth.Login != "" {
 		return login(ctx, e, p, models.Strip1M(t.Model), h)
 	}
-	if len(s.CLI.Dialects) == 0 && GeminiGatewayRow(p) { // a CLI with no dialect reaches a gateway row only here
+	if len(s.CLI.Dialects) == 0 && GeminiWiredRow(p) { // a CLI with no dialect reaches a gateway or key row only here
 		return e.Wire(ctx, WireRoute{Target: t, Provider: p}, h)
 	}
 	if ok, why := Serves(name, p, ""); !ok {

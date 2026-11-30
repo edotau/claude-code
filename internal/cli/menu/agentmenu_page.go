@@ -713,6 +713,10 @@ func runAgy(d *dialog) bool {
 func geminiMenu(d *dialog) agentMenu {
 	st, auth := ownLoginState("gemini")
 	loginSel := auth.Present
+	pinned := configure.AgentField(vault.GetAgentRecord("gemini"), "PROFILE")
+	if p, ok := d.reg.KeyPresent("google"); ok && (!loginSel || p != nil && pinned == p.Name) {
+		st = agentState{mode: modeAPIKey, verified: p == nil || configure.KeyVerified(p)}
+	}
 	return agentMenu{st, []billingRow{
 		{"Subscription", "Google login via agy · plan limits " + bracket(loginSel, "logged in", "not logged in"), modeSubscription, func() bool {
 			if loginSel {
@@ -721,6 +725,7 @@ func geminiMenu(d *dialog) agentMenu {
 			}
 			return runAgy(d)
 		}},
+		geminiKeyRow(d),
 		{"Login", "browser sign-in (agy)", "", func() bool {
 			return runAgy(d)
 		}},
@@ -728,6 +733,28 @@ func geminiMenu(d *dialog) agentMenu {
 			return geminiVSCodeWindow(d)
 		}},
 	}}
+}
+
+// geminiKeyRow ensures the Google Gemini API key in the vault and pins gemini to that profile.
+func geminiKeyRow(d *dialog) billingRow {
+	key := keyRow(d, "gemini", "google", "Gemini API key, pay per token (profile gemini-api)")
+	ensure := key.run
+	key.run = func() bool {
+		if !ensure() {
+			return false
+		}
+		p := d.reg.ProfileBy("google", providers.AuthKey)
+		if p == nil {
+			return false
+		}
+		_, err := writeAgentField(d, "gemini", "PROFILE", p.Name)
+		if err != nil {
+			d.printf("gemini: %v\n", err)
+			return false
+		}
+		return true
+	}
+	return key
 }
 
 // geminiVSCodeWindow picks a profile (blank is the Google login) and opens `gemini vscode` on it; it pins nothing.

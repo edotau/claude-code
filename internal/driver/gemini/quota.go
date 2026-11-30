@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -135,12 +136,26 @@ func fetchUsage(ctx context.Context) (quotaRead, error) {
 	switch {
 	case len(rows) > 0:
 		err = nil
+	case NoAccountQuota(out, runErr):
+		return quotaRead{out: out, runErr: runErr}, nil
 	case err != nil:
 		err = fmt.Errorf("agy usage unavailable: %s", textutil.FirstLine(err.Error()))
 	default:
 		err = errors.New("agy usage unavailable: " + textutil.TruncateRunes(textutil.FirstLine(strings.TrimSpace(string(usageText(out)))), 60))
 	}
 	return quotaRead{rows: rows, out: out, runErr: runErr}, err
+}
+
+// NoAccountQuota reports agy's exit-2 /usage or /quota response on an API key (no account quota, not a failure).
+func NoAccountQuota(out []byte, err error) bool {
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 2 {
+		return true
+	}
+	if err != nil && strings.Contains(err.Error(), "exit status 2") {
+		return true
+	}
+	low := strings.ToLower(string(usageText(out)))
+	return strings.Contains(low, "no account quota")
 }
 
 // UsageBucket is one rate-limit bucket inside an agy usage group; disabled buckets carry no numbers.

@@ -173,7 +173,10 @@ func AgentKeyTarget(reg *providers.Registry, name string) KeyTarget {
 		}
 		return kt
 	}
-	if name == "gemini" { // agy has no key route, so nothing to fall back to
+	if name == "gemini" {
+		if p, ok := reg.KeyPresent("google"); ok {
+			return KeyTarget{Label: name, Present: true, Source: p.Name + " key", EnvVar: p.Auth.Env, Provider: p}
+		}
 		return KeyTarget{Label: name, Present: false, LoginArgv: s.CLI.LoginArgv, FixCmd: "run `agy` to sign in with Google"}
 	}
 	kt := fallbackKeyTarget(reg, name, s, known)

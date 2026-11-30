@@ -81,8 +81,11 @@ func (geminiEngine) Login(_ context.Context, p *providers.Provider, model string
 	return geminiLogin(model, h)
 }
 
-// Wire serves only a Databricks row: Serves refuses agy every other non-login row.
+// Wire serves a Google API key row directly or a Databricks row via the loopback router.
 func (geminiEngine) Wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) ([]string, []string, error) {
+	if agent.GeminiKeyRow(r.Provider) {
+		return geminiAPIKey(ctx, r.Provider, r.Target.Model, h)
+	}
 	if agent.IsDirect(ctx) { // direct skips the router that swaps the Databricks token
 		return nil, nil, fmt.Errorf("gemini: --direct has no Databricks route for agy (profile %s needs the router's token swap)", r.Provider.Name)
 	}
@@ -227,6 +230,30 @@ func agyGatewayBase(id string) (base, effort string, ok bool) {
 	return models.Wire("databricks-serving", canonical), "", true // agy lists it as written: the name shows Databricks
 }
 
+// geminiAPIKey runs agy directly on its native Gemini API path via GEMINI_API_KEY and modelProvider gemini.
+func geminiAPIKey(ctx context.Context, p *providers.Provider, model string, h *agent.Headless) ([]string, []string, error) {
+	if h != nil {
+		if err := agyLoginGoogleTools(p, model, h.GoogleTools); err != nil {
+			return nil, nil, err
+		}
+	}
+	cred, err := providers.Credential(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	env := proc.Values{"GEMINI_API_KEY": cred}
+	if u := p.Env["GOOGLE_GEMINI_BASE_URL"]; u != "" {
+		env["GOOGLE_GEMINI_BASE_URL"] = u
+	} else if u, ok := p.Route(providers.ProtocolGemini); ok && agent.IsGateway(u) {
+		env["GOOGLE_GEMINI_BASE_URL"] = u
+	}
+	argv, err := agySettingsArgv(nil, map[string]any{"modelProvider": "gemini"})
+	if err != nil || h != nil {
+		return env.Env(), argv, err
+	}
+	return env.Env(), append([]string{"--model", model}, argv...), nil
+}
+
 // geminiGateway runs agy on the router's /p/<profile>/gemini route; agy holds only a profile-scoped session token.
 func geminiGateway(ctx context.Context, p *providers.Provider, model string, h *agent.Headless) ([]string, []string, error) {
 	base, arg, err := agyGatewayArg(model)
@@ -367,7 +394,8 @@ func agyArgv(r agyRequest) []string {
 	if r.PrintTimeout > 0 {
 		argv = append(argv, "--print-timeout", fmt.Sprintf("%ds", int(r.PrintTimeout.Seconds())))
 	}
-	return append(append(argv, r.SettingsArgv...), "-p=")
+	settingsArgv, _ := agySettingsArgv(r.SettingsArgv, nil)
+	return append(append(argv, settingsArgv...), "-p=")
 }
 
 // ensureAgyPackDir creates the pack dir for a tools run: agy fails every command when an --add-dir is missing.

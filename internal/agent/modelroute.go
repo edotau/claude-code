@@ -203,7 +203,7 @@ func geminiModelRow(reg *providers.Registry, q ModelQuery) (*providers.Provider,
 		}
 		return nil, "", nil
 	}
-	if models.FamilyKind(name) != models.FamilyGemini || GeminiGatewayRow(reg.Row(q.PinProfile)) {
+	if models.FamilyKind(name) != models.FamilyGemini || GeminiWiredRow(reg.Row(q.PinProfile)) {
 		return nil, "", nil
 	}
 	for _, n := range reg.Names() {
@@ -292,7 +292,7 @@ func implicitRow(reg *providers.Registry, q ModelQuery) (*providers.Provider, st
 // ownPinRow is the agent's pinned row when it is the agent's own sign-in; that pin decides, never the session.
 func ownPinRow(reg *providers.Registry, q ModelQuery) *providers.Provider {
 	for _, p := range []*providers.Provider{reg.Row(q.PinProfile), accountRow(reg, q.PinAccount)} {
-		if p != nil && p.Auth.Login == q.Agent {
+		if p != nil && (p.Auth.Login == q.Agent || agentid.Routing(q.Agent).GoogleOrDatabricks && GeminiKeyRow(p)) {
 			return p
 		}
 	}
@@ -570,6 +570,11 @@ func menuServes(r *ModelRoute, p *providers.Provider, menu []providers.OpencodeM
 			return fmt.Errorf("%w: %s", ErrModelRoute, why)
 		}
 	}
+	if agentid.Routing(r.Agent).GoogleOrDatabricks && GeminiKeyRow(p) {
+		if err := agyEffort(r); err != nil {
+			return err
+		}
+	}
 	return agentFamily(r, p)
 }
 
@@ -611,7 +616,7 @@ func geminiFamilyBad(r *ModelRoute, p *providers.Provider, fam models.Family) bo
 	if fam == models.FamilyGemini {
 		return false
 	}
-	return r.Alias != "" || !GeminiGatewayRow(p) && len(models.AcceptedEfforts(r.Agent, r.Model)) == 0
+	return r.Alias != "" || GeminiKeyRow(p) || !GeminiGatewayRow(p) && len(models.AcceptedEfforts(r.Agent, r.Model)) == 0
 }
 
 // agentFamily refuses a model the agent's binary cannot run; gemini runs a named non-Gemini id on Databricks.

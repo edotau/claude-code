@@ -329,7 +329,7 @@ func (p Provider) SpellingRule() string {
 	switch {
 	case p.Preset == PresetDatabricks || p.ModelPrefix == models.DatabricksPrefix:
 		return "databricks-serving"
-	case p.Provider == "google" && p.Auth.Login != "":
+	case p.Provider == "google":
 		return "agy"
 	case p.Provider == "github" || p.Auth.Login != "" && p.Provider == "openai":
 		return "dotted"

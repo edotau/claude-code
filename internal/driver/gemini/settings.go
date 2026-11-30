@@ -302,11 +302,65 @@ func (e geminiEngine) RenderSettings(ctx context.Context, s agent.Settings, env,
 	if err != nil {
 		return env, argv, emulated, cleanup, err
 	}
-	argv, emulated, err = agyEffortArgv(s, argv, emulated)
+	var patch map[string]any
+	if agent.GeminiKeyRow(s.Target.Provider) {
+		patch = map[string]any{"modelProvider": "gemini"}
+	}
+	argv, err = agySettingsArgv(argv, patch)
+	if err == nil {
+		argv, emulated, err = agyEffortArgv(s, argv, emulated)
+	}
 	if err == nil && !agent.GeminiGatewayRow(s.Target.Provider) {
 		err = agyLoginGoogleTools(s.Target.Provider, s.Target.Model, s.GoogleTools)
 	}
 	return env, argv, emulated, cleanup, err
+}
+
+// agySettingsArgv merges every --settings JSON object in argv with patch into a single --settings flag.
+func agySettingsArgv(argv []string, patch map[string]any) ([]string, error) {
+	merged := map[string]any{}
+	var out []string
+	pos := -1
+	for i := 0; i < len(argv); i++ {
+		raw, step, ok := cutSettingsFlag(argv, i)
+		if !ok {
+			out = append(out, argv[i])
+			continue
+		}
+		i += step
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			return argv, fmt.Errorf("gemini: --settings: %w", err)
+		}
+		maps.Copy(merged, doc)
+		if pos < 0 {
+			pos = len(out)
+			out = append(out, "--settings", "")
+		}
+	}
+	maps.Copy(merged, patch)
+	if len(merged) == 0 && pos < 0 {
+		return argv, nil
+	}
+	b, err := json.Marshal(merged)
+	if err != nil {
+		return argv, fmt.Errorf("gemini: --settings: %w", err)
+	}
+	if pos < 0 {
+		return append(out, "--settings", string(b)), nil
+	}
+	out[pos+1] = string(b)
+	return out, nil
+}
+
+func cutSettingsFlag(argv []string, i int) (raw string, step int, ok bool) {
+	if raw, ok := strings.CutPrefix(argv[i], "--settings="); ok {
+		return raw, 0, true
+	}
+	if argv[i] == "--settings" && i+1 < len(argv) {
+		return argv[i+1], 1, true
+	}
+	return "", 0, false
 }
 
 // agyEffortArgv sets --effort to s.Effort; beside an effort-suffixed --model (agy refuses both) it is emulated.

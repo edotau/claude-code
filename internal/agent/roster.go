@@ -308,6 +308,16 @@ func GeminiGatewayRow(p *providers.Provider) bool {
 		p.Auth.Method() != providers.AuthNone && p.Auth.Method() != providers.AuthCLI
 }
 
+// GeminiKeyRow is a keyed Google row agy runs on directly via GEMINI_API_KEY and modelProvider gemini.
+func GeminiKeyRow(p *providers.Provider) bool {
+	return p != nil && p.Provider == "google" && p.Auth.Login == "" && p.Auth.Method() == providers.AuthKey
+}
+
+// GeminiWiredRow is a non-login row agy runs on through Wire: a Databricks gateway row or a keyed Google row.
+func GeminiWiredRow(p *providers.Provider) bool {
+	return GeminiGatewayRow(p) || GeminiKeyRow(p)
+}
+
 // CanServe reports whether p is usable by agent name (Serves without the reason).
 func CanServe(name string, p *providers.Provider) bool {
 	if agentid.Routing(name).GoogleOrDatabricks && GeminiGatewayRow(p) {
@@ -339,7 +349,7 @@ func servesIn(menu []providers.OpencodeModel, agent string, p *providers.Provide
 		return false, fmt.Sprintf("provider %s carries a %s login, which %s cannot use", p.Name, p.Auth.Login, agent)
 	}
 	if len(spec.CLI.Dialects) == 0 {
-		return false, fmt.Sprintf("%s has no custom base URL; it runs only on its Google sign-in, not provider %s", spec.CLI.Binary, p.Name)
+		return geminiKeyServes(menu, spec, agent, p, model)
 	}
 	if !slices.ContainsFunc(spec.CLI.Dialects, func(d string) bool { _, ok := p.Route(d); return ok }) {
 		return false, fmt.Sprintf("provider %s serves no %s route (it has %s)", p.Name,
@@ -349,6 +359,13 @@ func servesIn(menu []providers.OpencodeModel, agent string, p *providers.Provide
 		return false, fmt.Sprintf("provider %s uses cli (subscription) auth, which %s cannot use; pick a keyed provider", p.Name, agent)
 	}
 	return servesModel(menu, spec, agent, p, model)
+}
+
+func geminiKeyServes(menu []providers.OpencodeModel, spec Schema, agent string, p *providers.Provider, model string) (bool, string) {
+	if GeminiKeyRow(p) {
+		return servesModel(menu, spec, agent, p, model)
+	}
+	return false, fmt.Sprintf("%s has no custom base URL; it runs only on its Google sign-in, not provider %s", spec.CLI.Binary, p.Name)
 }
 
 func servesModel(menu []providers.OpencodeModel, spec Schema, agent string, p *providers.Provider, model string) (bool, string) {

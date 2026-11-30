@@ -125,6 +125,20 @@
           "haiku": "gemini-4-hydrogen-low",
           "fable": "gemini-4-argon"
         }
+      },
+      "gemini-api": {
+        "protocol": "openai",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "auth": {
+          "type": "key",
+          "env": "GEMINI_API_KEY"
+        },
+        "models": {
+          "opus": "gemini-4-argon",
+          "sonnet": "gemini-4-hydrogen",
+          "haiku": "gemini-4-hydrogen-low",
+          "fable": "gemini-4-argon"
+        }
       }
     },
     "magnitude": {

@@ -339,6 +339,9 @@ func dash(s string) string { return cmp.Or(s, "-") }
 // antigravityQuotas reads agy's `/usage` output: one quota row per enabled bucket, "google"/"Antigravity".
 func antigravityQuotas(ctx context.Context) []quota {
 	out, err := agyUsageCmd(ctx)
+	if gemini.NoAccountQuota(out, err) {
+		return agyNote("no account quota (API key)")
+	}
 	if err != nil && len(out) == 0 {
 		if _, lookErr := paths.AgentBin("agy"); lookErr != nil {
 			return agyNote("agy not installed")
