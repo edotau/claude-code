@@ -427,12 +427,18 @@ func divergedClone(t *testing.T) string {
 func TestNoticesAndDivergenceReachContextOnce(t *testing.T) {
 	work := divergedClone(t)
 	in := &core.Input{SessionID: "sB", CWD: work}
+	origSpawn := busySpawn
+	busySpawn = func(session, dir string) bool { runBusyRefresh(session, dir); return true }
+	t.Cleanup(func() { busySpawn = origSpawn })
+	if first := Busy(in); strings.Contains(first.Context, "diverged") || first.Stderr != "" {
+		t.Fatalf("first prompt = %+v, want no line yet (the scan runs detached)", first)
+	}
 	got := Busy(in)
 	if !strings.Contains(got.Context, "local main diverged from origin/main (ahead 1, behind 1)") || got.Stderr != "" {
-		t.Fatalf("first prompt = %+v, want the divergence line", got)
+		t.Fatalf("next prompt = %+v, want the divergence line", got)
 	}
 	if again := Busy(in); again.Context != "" {
-		t.Fatalf("second prompt = %q, want the divergence line only once", again.Context)
+		t.Fatalf("third prompt = %q, want the divergence line only once", again.Context)
 	}
 	if err := worktree.Append("sB", worktree.Notice{Kind: "conflict", From: "worktree land", Text: "x.go"}); err != nil {
 		t.Fatal(err)
