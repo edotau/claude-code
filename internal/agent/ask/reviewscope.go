@@ -138,14 +138,32 @@ func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, le
 		return nil, err
 	}
 	leafErr := leaf(dir)
-	if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree { // a write through a link reached the lane
-		return nil, errors.Join(leafErr, err, errors.New("simplify: the leaf changed the lane itself; the review reruns"))
+	if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree { // the leaf wrote the lane by its absolute path
+		return nil, errors.Join(leafErr, err, s.undoLaneWrites(ctx, tree))
 	}
 	keep, dropped, err := scopedPatch(ctx, dir, tree, scope)
 	if err == nil && keep != "" {
 		_, err = gitIn(ctx, s.root, "", keep, "apply", "--unidiff-zero")
 	}
 	return dropped, errors.Join(leafErr, err)
+}
+
+// undoLaneWrites has git put every lane path the leaf changed back to tree (worktree only) and says it did.
+func (s simplifyStage) undoLaneWrites(ctx context.Context, tree string) error {
+	names, err := treeOf(ctx, s.root, tree, "diff", "--cached", "--no-renames", "--name-only", "-z", tree)
+	if err != nil {
+		return err
+	}
+	errs := []error{errors.New("simplify: the leaf wrote the lane directly; git restored it")}
+	for name := range strings.SplitSeq(strings.TrimRight(names, "\x00"), "\x00") {
+		if _, err := gitIn(ctx, s.root, "", "", "cat-file", "-e", tree+":"+name); err != nil {
+			errs = append(errs, os.Remove(filepath.Join(s.root, name))) // new in the lane: not in the snapshot
+			continue
+		}
+		_, err := gitIn(ctx, s.root, "", "", "restore", "--source="+tree, "--worktree", "--", name)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // scopedPatch is the copy's changes against tree cut to scope, one file at a time, and the files left out.
