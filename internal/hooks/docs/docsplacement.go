@@ -31,6 +31,20 @@ var rootAnchors = map[string]bool{
 
 var placementTools = map[string]bool{"write": true, "edit": true, "multiedit": true, "create": true, "apply_patch": true, "bash": true}
 
+// placedAfterRewrite runs the placement checks on the command a stray-folder rewrite produced.
+func placedAfterRewrite(in *core.Input, res core.Result) core.Result {
+	if cmd, ok := res.UpdatedInput["command"].(string); ok {
+		in = in.WithToolField("command", cmd)
+	}
+	var b bytes.Buffer
+	placed := core.ExitResult(placeFiles(in, &b), b.String())
+	if placed.Decision == core.Block {
+		return placed
+	}
+	res.Stderr = core.JoinNonEmpty("\n", res.Stderr, placed.Stderr)
+	return res
+}
+
 // Placement is docs-placement: a placement block wins, else the plan path rewrite and template gate decide.
 func Placement(in *core.Input) core.Result {
 	if res := planAgentBlock(in); res.Decision == core.Block {
@@ -43,7 +57,7 @@ func Placement(in *core.Input) core.Result {
 		return res
 	}
 	if res, ok := strayBash(in); ok {
-		return res
+		return placedAfterRewrite(in, res)
 	}
 	dest, err := planDest(in)
 	var placed core.Result

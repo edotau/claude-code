@@ -433,15 +433,25 @@ func rootPlanDest(in *core.Input, abs string) (string, error) {
 func strayFolderDest(in *core.Input, abs string, taken ...string) (dest string, ok bool, err error) {
 	dir := filepath.Dir(abs)
 	home := planHome(in, in.CWD)
-	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || paths.SamePath(dir, home) {
+	if !paths.SamePath(filepath.Dir(dir), plansRoot()) || paths.SamePath(dir, home) || strayExempt(dir) {
 		return "", false, nil
 	}
 	stem := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
-	if !undatedNameRe().MatchString(stem + "-") {
+	dated := undatedNameRe().MatchString(stem + "-")
+	if !dated && !hasNameToken(filepath.Base(abs), "plan", "plans") {
+		return "", false, nil // only plan-shaped files are redirected
+	}
+	if !dated {
 		stem = time.Now().Format("2006-01-02") + "-" + paths.Slug(stem, "-", 60, "plan")
 	}
 	dest, err = freeDated(filepath.Join(home, stem), taken...)
 	return dest, err == nil, err
+}
+
+// strayExempt is a plans/<x>/ folder a write must not leave: archive/ or a repo's own home in the names registry.
+func strayExempt(dir string) bool {
+	name := filepath.Base(dir)
+	return name == "archive" || plans.IsRepoFolder(name)
 }
 
 // strayBash rewrites a command creating plans under other plans/<x>/ folders to dated paths, else notes it.
@@ -459,6 +469,9 @@ func strayBash(in *core.Input) (core.Result, bool) {
 		for i, m := range moves {
 			taken[i] = m[1]
 		}
+		if slices.ContainsFunc(moves, func(m [2]string) bool { return m[0] == abs }) {
+			continue // the same target written twice is moved once
+		}
 		if dest, ok, err := strayFolderDest(in, abs, taken...); ok && err == nil {
 			moves = append(moves, [2]string{abs, dest})
 		}
@@ -474,15 +487,19 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 	updated := in.CloneToolInput()
 	out, msgs, made := cmd, []string{}, []string{}
 	for _, m := range moves {
-		abs, dest := m[0], m[1]
-		spelled := spelling(cmd, abs)
-		if in.Agent() != core.AgentClaude || !strings.Contains(out, spelled) || updated == nil {
-			note := assets.HookPlanPathRedirect(abs, strconv.Quote(dest))
+		if in.Agent() != core.AgentClaude || !strings.Contains(out, spelling(cmd, m[0])) || updated == nil {
+			var notes []string
+			for _, n := range moves {
+				notes = append(notes, assets.HookPlanPathRedirect(n[0], strconv.Quote(n[1])))
+			}
+			note := strings.Join(notes, "\n")
 			return core.Result{SystemMessage: note, Context: note}
 		}
+		abs, dest := m[0], m[1]
+		spelled := spelling(cmd, abs)
 		oldDir, newDir := filepath.Dir(abs), filepath.Dir(dest)
-		out = strings.ReplaceAll(out, spelled, textutil.QuoteSH(dest))
-		out = strings.ReplaceAll(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+textutil.QuoteSH(newDir))
+		out = replacePath(out, spelled, dest, true)
+		out = replacePath(out, "mkdir -p "+spelling(cmd, oldDir), "mkdir -p "+textutil.QuoteSH(newDir), false)
 		msgs = append(msgs, assets.HookPlanPathMoved(abs, dest))
 		if !slices.Contains(made, newDir) {
 			made = append(made, newDir)
@@ -494,6 +511,38 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 	updated["command"] = out
 	msg := strings.Join(msgs, "\n")
 	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}
+}
+
+// replacePath swaps each shell-word-bounded spelled in cmd for dest, quoted per its context when quote is set.
+func replacePath(cmd, spelled, dest string, quote bool) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(cmd, spelled)
+		if i < 0 {
+			return b.String() + cmd
+		}
+		end := i + len(spelled)
+		if end < len(cmd) && !strings.ContainsRune(" \t\n;|&<>)'\"", rune(cmd[end])) {
+			b.WriteString(cmd[:end]) // a longer path sharing this prefix
+		} else {
+			b.WriteString(cmd[:i] + quotedFor(cmd, i, end, dest, quote))
+		}
+		cmd = cmd[end:]
+	}
+}
+
+// quotedFor is dest spelled for cmd[i:end]: inside the quotes already around it, else shell-quoted (raw when !quote).
+func quotedFor(cmd string, i, end int, dest string, quote bool) string {
+	inside := func(q byte) bool { return i > 0 && end < len(cmd) && cmd[i-1] == q && cmd[end] == q }
+	switch {
+	case !quote:
+		return dest
+	case inside('\''):
+		return strings.ReplaceAll(dest, "'", `'\''`)
+	case inside('"'):
+		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(dest)
+	}
+	return textutil.QuoteSH(dest)
 }
 
 // spelling is p as cmd writes it: absolute, else the ~/ form when only that appears.

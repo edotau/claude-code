@@ -327,7 +327,7 @@ var nameCache sync.Map
 func Name(repoRoot string) string {
 	repo := paths.RepoName(repoRoot)
 	if repo.Key == "" {
-		return repo.Name
+		return keylessName(repo.Name)
 	}
 	ck := paths.ConfigDir() + "\x00" + repo.Key
 	if v, ok := nameCache.Load(ck); ok {
@@ -338,11 +338,28 @@ func Name(repoRoot string) string {
 	return name
 }
 
+// keylessName is a folder name outside git; a name a real repo already claimed falls back to @home.
+func keylessName(name string) string {
+	if reg, err := readNames(); err == nil && reg[name] != "" {
+		return paths.HomeRepo
+	}
+	return name
+}
+
+// IsRepoFolder reports whether name is a plans folder some repo claimed in the names registry.
+func IsRepoFolder(name string) bool {
+	reg, err := readNames()
+	return err == nil && reg[name] != ""
+}
+
 // peekName is Name without claiming, for a lookup that must not register repos it only inspects.
 func peekName(repoRoot string) string {
 	repo := paths.RepoName(repoRoot)
 	reg, err := readNames()
-	if repo.Key == "" || err != nil {
+	if repo.Key == "" {
+		return keylessName(repo.Name)
+	}
+	if err != nil {
 		return repo.Name
 	}
 	name, _ := pickName(reg, repo)

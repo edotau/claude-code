@@ -34,7 +34,6 @@ func SweepRoot() (note string) {
 	}
 	note = "plans root holds drafts nobody is editing, left in place: " + strings.Join(left, ", ") +
 		"; move each to its repo's plans folder"
-	fmt.Fprintln(os.Stderr, "plan-sweep: "+note)
 	return note
 }
 
@@ -49,6 +48,9 @@ func reportable(e os.DirEntry) bool {
 
 // firstSighting records name as reported and says whether this is the first time.
 func firstSighting(name string) bool {
+	if fi, err := os.Stat(filepath.Join(plansRoot(), name)); err == nil {
+		name = fmt.Sprintf("%s-%d", name, fi.ModTime().UnixNano())
+	}
 	marker := filepath.Join(paths.StateDir(), "plan-sweep-seen", name)
 	if _, err := os.Stat(marker); err == nil {
 		return false
@@ -70,6 +72,9 @@ func fileRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 }
 
 func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer) (string, error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		return "", nil // nothing to file: keep the draft and claim nothing
+	}
 	base := filepath.Base(path)
 	template := len(missingTemplate(string(content))) == 0
 	title := draftTitle(base, content)
@@ -78,6 +83,9 @@ func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 		return "", err
 	}
 	if cur, err := os.ReadFile(path); err == nil && !bytes.Equal(cur, content) {
+		if dest != "" {
+			_ = plans.RecordDest(base, dest)
+		}
 		fmt.Fprintf(stderr, "plan-mirror: %s changed while filing; keeping it\n", path)
 		return "", nil
 	}
@@ -97,10 +105,17 @@ func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 func fileTarget(in *core.Input, path string, content []byte, template bool, title string, stderr io.Writer) (string, error) {
 	dest, recorded := plans.ReadRecordedDest(filepath.Base(path))
 	switch {
-	case len(bytes.TrimSpace(content)) == 0, !recorded && alreadyFiled(planHome(in, in.CWD), content, template):
+	case !recorded && alreadyFiled(planHome(in, in.CWD), content, template):
 		return "", nil
 	case recorded:
-		return dest, writeMirroredDraft(in, path, content)
+		if err := writeMirroredDraft(in, path, content); err != nil {
+			return "", err
+		}
+		got, rerr := os.ReadFile(dest)
+		if holds := rerr == nil && (bytes.Equal(got, content) || template && bytes.Equal(got, withTasks(content))); !holds {
+			return "", fmt.Errorf("could not verify %s holds %s", dest, path)
+		}
+		return dest, nil
 	}
 	dest, _ = planDestination(in, title, content, false)
 	if !writeVerifiedPlan(dest, content, stderr) {
