@@ -193,10 +193,18 @@ func init() {
 		os.Exit(0)
 	}
 	if len(os.Args) == 2 && os.Args[1] == fixNowAuditArg {
-		if cwd, err := os.Getwd(); err == nil {
-			if repo, err := worktree.ResolveRepo(cwd); err == nil {
-				fmt.Println(worktree.StartAudit(repo.Main))
-			}
+		cwd, err := os.Getwd()
+		if err != nil {
+			os.Exit(1)
+		}
+		repo, err := worktree.ResolveRepo(cwd)
+		if err != nil {
+			os.Exit(1)
+		}
+		line := worktree.StartAudit(repo.Main)
+		fmt.Println(line)
+		if strings.HasPrefix(line, "audit: not started") {
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}
@@ -226,10 +234,10 @@ func fixNowDispatch(r worktree.Failure, session, mainRepo string) (lane string, 
 	lane = "fixnow-" + r.ID[:min(7, len(r.ID))]
 	const script = `id=$1; s=$2; lane=$3; d=$4; shift 4; rel() { "$0" ` + fixNowReleaseArg + ` "$id" "$s"; }; ` +
 		`dir=$("$0" worktree create "$lane") || { rel; exit 0; }; ` +
-		`fix=$("$0" failures claim "$id" --session "$s") || exit 0; ` +
+		`fix=$("$0" failures claim "$id" --session "$s") || { rel; exit 0; }; ` +
 		`(cd "$dir" && sh -c "$fix") || { rel; exit 0; }; ` +
 		`"$0" ` + fixNowVerifyArg + ` "$dir" || { rel; exit 0; }; ` +
-		`if [ $# -gt 0 ]; then "$0" "$@" || exit 0; fi; [ "$d" = 1 ] && "$0" failures done "$id"`
+		`if [ $# -gt 0 ]; then "$0" "$@" || { rel; exit 0; }; fi; [ "$d" = 1 ] && "$0" failures done "$id"`
 	argv, markDone := fixNowRetry(r)
 	done := "0"
 	if markDone {
@@ -263,7 +271,7 @@ func FixNow(in *core.Input) core.Result {
 		}
 		sent[r.ID] = false
 		if lane, ok := fixNowDispatch(r, in.SessionID, mainRepo); ok {
-			out = append(out, "fix-now: dispatched "+r.ID+" to claude in lane "+lane+"; retry queued")
+			out = append(out, "fix-now: dispatched "+r.ID+" to claude in lane "+lane+"; retry queued after a DONE hand-back")
 		} else {
 			failed = append(failed, "fix-now: spawn failed for "+r.ID)
 		}
