@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // fileFinding is one finding with what identifies it across versions of a file: kind, function name and value.
@@ -50,12 +51,13 @@ func (rep simplifyReport) findings(dir string) []fileFinding {
 	for _, f := range rep.Files {
 		rel := strings.TrimPrefix(f.File, dir+"/")
 		for _, c := range f.Complexity {
-			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, c.Severity, c.Rule, c.Message)
+			level, _ := severity.Parse(c.Severity)
+			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, level, c.Rule, c.Message)
 			out = append(out, newFinding(rel, c.Rule, "", c.Message, line))
 		}
 		for _, s := range f.Quality.Smells {
-			if s.Severity == "medium" || s.Severity == "high" || s.Severity == "critical" {
-				line := fmt.Sprintf("%s %s [%s] %s: %s", f.File, s.Location, s.Severity, s.Type, s.Message)
+			if level, _ := severity.Parse(s.Severity); level >= severity.Medium {
+				line := fmt.Sprintf("%s %s [%s] %s: %s", f.File, s.Location, level, s.Type, s.Message)
 				out = append(out, newFinding(rel, s.Type, s.Location, s.Message, line))
 			}
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 type simplifyArgs struct {
@@ -59,7 +60,7 @@ func parseSimplifyArgs(args []string, stdout, stderr io.Writer) (simplifyArgs, i
 			"checks the files changed since the base.",
 	})
 	base := fs.String("base", "", "diff base ref, used only when no paths are given (default: merge-base with upstream, else HEAD~1)")
-	threshold := fs.String("threshold", "medium", "strict|medium|relaxed")
+	threshold := fs.String("threshold", severity.Medium.String(), "strict|MEDIUM|relaxed")
 	jsonOut := fs.Bool("json", false, "Output in JSON format")
 	fail := fs.Bool("fail", false, "exit 1 on NEW comment/size violations in changed Go lines (quality.md)")
 	complexOnly := fs.Bool("complexity", false, "report only the complexity check (function length, nesting, branches)")
@@ -74,6 +75,7 @@ func parseSimplifyArgs(args []string, stdout, stderr io.Writer) (simplifyArgs, i
 	if err != nil {
 		return simplifyArgs{}, helptext.ExitCode(err), true
 	}
+	*threshold = strings.ToLower(*threshold)
 	if _, ok := complexityThresholds[*threshold]; !ok {
 		fmt.Fprintf(stderr, "review simplify: argument --threshold: invalid choice: %q\n", *threshold)
 		return simplifyArgs{}, 2, true
@@ -225,8 +227,8 @@ func analyzeSimplifyFile(path string, th thresholds) (simplifyFile, error) {
 	if r != nil {
 		findings = r.Findings
 	}
-	return simplifyFile{File: path, Complexity: NonNil(findings),
-		Quality: simplifyQuality{Score: q.QualityScore, Grade: q.Grade, Smells: NonNil(q.Smells)}}, nil
+	return simplifyFile{File: path, Complexity: NonNil(displayFindings(findings)),
+		Quality: simplifyQuality{Score: q.QualityScore, Grade: q.Grade, Smells: NonNil(displaySmells(q.Smells))}}, nil
 }
 
 // analyzeSimplifyTargets runs both checks on each file; a file that cannot be analyzed lands in Failed.
@@ -248,7 +250,7 @@ func analyzeSimplifyTargets(files []string, th thresholds, stderr io.Writer) sim
 }
 
 func printSimplifyReport(w io.Writer, r simplifyReport, threshold string) {
-	fmt.Fprintf(w, "Simplify Check — %d files, threshold %s\n", r.Summary.Files, threshold)
+	fmt.Fprintf(w, "Simplify Check — %d files, threshold %s\n", r.Summary.Files, displaySeverity(threshold))
 	for _, f := range r.Files {
 		if len(f.Complexity) == 0 && len(f.Quality.Smells) == 0 {
 			continue
@@ -259,10 +261,10 @@ func printSimplifyReport(w io.Writer, r simplifyReport, threshold string) {
 			if c.Line > 0 {
 				loc = fmt.Sprintf(" line %d", c.Line)
 			}
-			fmt.Fprintf(w, "    [%s] %s%s: %s\n", strings.ToUpper(c.Severity), c.Rule, loc, c.Message)
+			fmt.Fprintf(w, "    [%s] %s%s: %s\n", displaySeverity(c.Severity), c.Rule, loc, c.Message)
 		}
 		for _, s := range f.Quality.Smells {
-			fmt.Fprintf(w, "    [%s] %s (%s): %s\n", strings.ToUpper(s.Severity), s.Type, s.Location, s.Message)
+			fmt.Fprintf(w, "    [%s] %s (%s): %s\n", displaySeverity(s.Severity), s.Type, s.Location, s.Message)
 		}
 	}
 	for _, f := range r.Failed {
@@ -328,6 +330,9 @@ func runSimplifyReport(files, unreadable []string, parsed simplifyArgs, stdout, 
 // runComplexityOnly prints the complexity check alone; an unreadable or unparsable file exits 1.
 func runComplexityOnly(files, unreadable []string, parsed simplifyArgs, stdout, stderr io.Writer) int {
 	results, failed := analyzeComplexityFiles(files, complexityThresholds[parsed.threshold], stderr)
+	for i := range results {
+		results[i].Findings = displayFindings(results[i].Findings)
+	}
 	summary := buildComplexitySummary(results, parsed.threshold)
 	if len(results) == 0 && failed+len(unreadable) > 0 {
 		summary.Status, summary.Verdict = "error", "FAIL"

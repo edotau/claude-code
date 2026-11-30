@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -802,6 +803,23 @@ type Smell struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 	Location string `json:"location"`
+}
+
+// displaySeverity canonicalizes a detector's level without rewriting non-level tags.
+func displaySeverity(s string) string {
+	if level, ok := severity.Parse(s); ok {
+		return level.String()
+	}
+	return s
+}
+
+// displaySmells keeps detector inputs unchanged while normalizing report output.
+func displaySmells(smells []Smell) []Smell {
+	out := slices.Clone(smells)
+	for i := range out {
+		out[i].Severity = displaySeverity(out[i].Severity)
+	}
+	return out
 }
 
 // SolidViolation is one entry from quality_core.check_solid_violations.

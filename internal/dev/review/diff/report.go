@@ -13,16 +13,17 @@ import (
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/source"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 func calculateReviewScore(pr *prInput, quality *qualityInput) int {
-	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
-	for _, sev := range severityOrder {
-		counts[sev] += len(pr.Risks[sev])
+	counts := map[severity.Level]int{}
+	for _, level := range severity.Levels() {
+		counts[level] += len(pr.Risks[strings.ToLower(level.String())])
 	}
 	for _, issue := range extractQualityIssues(quality) {
-		if _, ok := counts[issue.Severity]; ok {
-			counts[issue.Severity]++
+		if level, ok := severity.Parse(issue.Severity); ok {
+			counts[level]++
 		}
 	}
 
@@ -58,10 +59,10 @@ func determineVerdict(score, criticalCount, highCount int) (string, string) {
 
 func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 	findings := []Finding{}
-	for _, sev := range severityOrder {
-		for _, k := range pr.Risks[sev] {
+	for _, level := range severity.Levels() {
+		for _, k := range pr.Risks[strings.ToLower(level.String())] {
 			findings = append(findings, Finding{
-				Source: "pr_analysis", Severity: sev, Category: cmp.Or(k.Name, "unknown"),
+				Source: "pr_analysis", Severity: level.String(), Category: cmp.Or(k.Name, "unknown"),
 				Message: k.Message, File: k.File, Count: new(k.Count),
 			})
 		}
@@ -73,7 +74,7 @@ func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 		})
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
-		return severityWeights[findings[i].Severity] > severityWeights[findings[j].Severity]
+		return sevRank(findings[i].Severity) > sevRank(findings[j].Severity)
 	})
 	return findings
 }
@@ -123,7 +124,7 @@ func generateActionItems(findings []Finding) []ActionItem {
 		}
 		it := &items[i]
 		if sevRank(f.Severity) > sevRank(it.Severity) || it.Severity == "" {
-			it.Severity, it.Priority = f.Severity, priorityFor(f.Severity)
+			it.Severity, it.Priority = reportSeverity(f.Severity), priorityFor(f.Severity)
 		}
 		if f.File != "" && !slices.Contains(it.FilesAffected, f.File) {
 			it.FilesAffected = append(it.FilesAffected, f.File)
@@ -134,16 +135,13 @@ func generateActionItems(findings []Finding) []ActionItem {
 
 // priorityFor maps a severity to P0 (critical), P1 (high) or P2.
 func priorityFor(sev string) string {
-	return "P" + strconv.Itoa(2-sevRank(sev))
+	return "P" + strconv.Itoa(min(int(severity.Critical-sevRank(sev)), 2))
 }
 
-// sevRank orders severities critical > high > anything else (medium and low tie at 0).
-func sevRank(sev string) int {
-	i := slices.Index(severityOrder, sev)
-	if i < 0 {
-		return 0
-	}
-	return max(2-i, 0)
+// sevRank uses the shared level ordering, with unknown values below known levels.
+func sevRank(sev string) severity.Level {
+	level, _ := severity.Parse(sev)
+	return level
 }
 
 // loadPRAnalysis returns the override when given, else runs the PR analysis.

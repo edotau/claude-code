@@ -18,7 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-var gateVerdictLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s+\[WARN\]|^Verdict:|^  \S.*\(score \d+/100\)$`) })
+var gateVerdictLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s+\[MEDIUM\]|^Verdict:|^  \S.*\(score \d+/100\)$`) })
 var gateNoiseLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`Noise ratio:|Verdict:|^  \S.*:$`) })
 
 // stagedFiles lists the staged paths; a git failure is an error, never an empty index.
@@ -139,7 +139,7 @@ func RunGate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "[simplicity] skipped: cannot list the staged source files: %v\n", err)
 	}
 	if len(changed) > 0 {
-		fmt.Fprintln(stdout, "[simplicity] complexity_checker (medium):")
+		fmt.Fprintln(stdout, "[simplicity] complexity_checker (MEDIUM):")
 		var buf bytes.Buffer
 		printDetector(stdout, runStagedComplexity(repo, changed, &buf), buf.String(), gateVerdictLineRe())
 	}
