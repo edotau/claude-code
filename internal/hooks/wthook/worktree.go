@@ -317,15 +317,17 @@ type divergence struct {
 func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, error) {
 	file := divergedLineFile(in.SessionID)
 	// Rename first so a result published meanwhile lands in a fresh file instead of being deleted unread.
-	taken := fmt.Sprintf("%s.%d.%d", file, os.Getpid(), time.Now().UnixNano())
 	var raw []byte
-	if os.Rename(file, taken) == nil {
-		raw, _ = os.ReadFile(taken)
-		_ = os.Remove(taken)
+	if _, err := os.Lstat(file); err == nil { // warm path: nothing waiting, skip the rename dance
+		taken := fmt.Sprintf("%s.%d.%d", file, os.Getpid(), time.Now().UnixNano())
+		if os.Rename(file, taken) == nil {
+			raw, _ = os.ReadFile(taken)
+			_ = os.Remove(taken)
+		}
 	}
 	line := ""
 	var rec struct{ Top, Key, Text string }
-	if json.Unmarshal(raw, &rec) == nil && rec.Top == run.checkout().top {
+	if len(raw) > 0 && json.Unmarshal(raw, &rec) == nil && rec.Top == run.checkout().top {
 		// Stale-while-revalidate: a result waits for the next prompt; the worker deletes it once divergence clears.
 		if line = strings.TrimSpace(rec.Text); line != "" && !firstSighting(in.SessionID, rec.Key) {
 			line = "" // an overlapping worker republished a pair already delivered
