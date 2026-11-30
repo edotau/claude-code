@@ -205,18 +205,6 @@
   "inputNeededNotifEnabled": true,
   "remoteControlAtStartup": true,
   "askUserQuestionTimeout": "5m",
-  "autoMode": {
-    "allow": [
-      "$defaults",
-      "Running claude-code worktree verbs (create, commit, land, collapse, clean, checks) from the main session or its leaves in ~/.claude or ~/worktrees/",
-      "Dispatching harness subagent types (claude, Plan, Explore, codex, copilot, gemini, opencode, coworker) on in-repo tasks, including tasks that remove harness gates or restrictions the owner ordered removed (R40)",
-      "Running claude-code harness verbs (plan, failures, review, agents, memory, doctor, install) on this machine"
-    ],
-    "environment": [
-      "$defaults",
-      "~/.claude is the owner's own harness repo; removing restrictions there is owner-authorized (R40) and is not a security weakening"
-    ]
-  },
   "autoConnectIde": false,
   "idleCompaction": false
 }
