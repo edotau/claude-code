@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -91,4 +92,50 @@ func TakeAs(args []string) (string, []string, error) {
 		return "", nil, fmt.Errorf("--as %q must be user or sp", as)
 	}
 	return as, rest, nil
+}
+
+// UserIdentity is IdentityUser when v forces the user login, else "": stored auto, sp and headless read as the default.
+func UserIdentity(v string) string {
+	if v == IdentityUser {
+		return IdentityUser
+	}
+	return ""
+}
+
+// CredentialKind is the credential a request on p uses: the paired SP unless ctx forces the user login.
+func CredentialKind(ctx context.Context, p *Provider) string {
+	switch IdentityFrom(ctx) {
+	case IdentityUser:
+		return IdentityUser
+	case IdentitySP:
+		return IdentitySP
+	}
+	if p.Auth.Type == AuthOAuth && SPPresent(p) {
+		return IdentitySP
+	}
+	return IdentityUser
+}
+
+// TakeUser removes --user (or --user=true|false) from args; it stops at a bare "--".
+func TakeUser(args []string) (bool, []string, error) {
+	user := false
+	var rest []string
+	for i := range args {
+		name, val, hasVal := strings.Cut(args[i], "=")
+		switch {
+		case args[i] == "--":
+			return user, append(rest, args[i:]...), nil
+		case name != "--user":
+			rest = append(rest, args[i])
+		case !hasVal:
+			user = true
+		default:
+			b, err := strconv.ParseBool(val)
+			if err != nil {
+				return false, nil, fmt.Errorf("--user=%q: want true or false", val)
+			}
+			user = b
+		}
+	}
+	return user, rest, nil
 }
