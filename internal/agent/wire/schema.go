@@ -678,6 +678,10 @@ func repairObject(path string, x, m map[string]any, notes *[]string) any {
 	for _, k := range slices.Sorted(maps.Keys(out)) {
 		ps, ok := props[k]
 		if !ok {
+			if m["additionalProperties"] == false { // Pi's strict validation refuses the key; Go's decode drops it anyway
+				delete(out, k)
+				*notes = append(*notes, path+"."+k+" unknown key dropped")
+			}
 			continue
 		}
 		if out[k] == nil && !slices.Contains(req, any(k)) { // an optional null counts as absent, as in pruneExtras

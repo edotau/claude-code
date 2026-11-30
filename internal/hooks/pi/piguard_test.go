@@ -168,8 +168,8 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 }
 
 func TestPiHandbackRepairModeReturnsMendedArgs(t *testing.T) {
-	call := piCall{Tool: "handback", Repair: true, Input: map[string]any{"status": "DONE", "summary": "s", "unfixed": "x", "tests": nil}, modules: noModules}
-	if v := judgePi(call); !v.Allow || v.Args["unfixed"] == nil || len(v.Args["unfixed"].([]any)) != 1 || v.Args["subtree_index"] == nil || !strings.Contains(v.Notice, "repaired") || v.Args["tests"] != nil {
+	call := piCall{Tool: "handback", Repair: true, Input: map[string]any{"status": "DONE", "summary": "s", "unfixed": "x", "tests": nil, "nope": 1}, modules: noModules}
+	if v := judgePi(call); !v.Allow || v.Args["unfixed"] == nil || len(v.Args["unfixed"].([]any)) != 1 || v.Args["subtree_index"] == nil || !strings.Contains(v.Notice, "repaired") || v.Args["tests"] != nil || v.Args["nope"] != nil {
 		t.Errorf("repair mode = %+v, want the mended arguments", v)
 	}
 }
