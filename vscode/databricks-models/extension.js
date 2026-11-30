@@ -29,10 +29,7 @@ function harnessBinary() {
   return set === 'claude-code' && fs.existsSync(own) ? own : set;
 }
 
-/**
- * One chat vendor per profile when `configure vscode` staged a manifest with `databricksProfiles` (vendor -> profile),
- * else the one vendor listing every profile.
- */
+/** One vendor per profile from the manifest's `databricksProfiles` (vendor -> profile), else one vendor listing every profile. */
 function registerVendors(manifest, provider) {
   const byVendor = (manifest && manifest.databricksProfiles) || {};
   const vendors = Object.entries(byVendor);
