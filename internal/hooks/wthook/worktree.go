@@ -318,18 +318,13 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 	// Rename first so a result published meanwhile lands in a fresh file instead of being deleted unread.
 	taken := fmt.Sprintf("%s.%d.%d", file, os.Getpid(), time.Now().UnixNano())
 	var raw []byte
-	fresh := false
 	if os.Rename(file, taken) == nil {
 		raw, _ = os.ReadFile(taken)
-		// Rename keeps the publication mtime; an expired result may describe a divergence already resolved.
-		if st, err := os.Stat(taken); err == nil {
-			fresh = time.Since(st.ModTime()) < busyScanTTL
-		}
 		_ = os.Remove(taken)
 	}
 	line := ""
-	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && fresh && top == run.checkout().top {
-		// Stale-while-revalidate: no foreground git re-check; a line is at most one busyScanTTL old, once per pair.
+	if top, rest, ok := strings.Cut(string(raw), "\n"); ok && top == run.checkout().top {
+		// Stale-while-revalidate: a result waits for the next prompt; the worker deletes it once divergence clears.
 		if key, text, ok := strings.Cut(rest, "\n"); ok {
 			if line = strings.TrimSpace(text); line != "" && !firstSighting(in.SessionID, key) {
 				line = "" // an overlapping worker republished a pair already delivered
@@ -387,10 +382,11 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
+	file := divergedLineFile(session)
 	if line == "" {
+		_ = os.Remove(file) // divergence cleared or already seen: drop any undelivered result
 		return
 	}
-	file := divergedLineFile(session)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
