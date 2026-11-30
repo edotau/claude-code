@@ -409,9 +409,18 @@ func agentModelPinContext(ctx context.Context, agent string) string {
 	return vault.GetAgentRecord(agent).Model
 }
 
+// recordPinElsewhere is true when the pin is the vault record's and the record's route provider is not t's.
+func recordPinElsewhere(ctx context.Context, agent string, t providers.Target) bool {
+	if v, _ := providers.EnvModel(ctx, agent); v != "" || t.Provider == nil {
+		return false
+	}
+	rp := vault.GetAgentRecord(agent).Route.Provider
+	return rp != "" && t.Provider.Provider != "" && rp != t.Provider.Provider
+}
+
 // PinnedTarget is t with the agent's pin as its model, spelled for t's provider, when it has one and the row serves it.
 func PinnedTarget(ctx context.Context, agent string, t providers.Target) providers.Target {
-	if pin := agentModelPinContext(ctx, agent); pin != "" {
+	if pin := agentModelPinContext(ctx, agent); pin != "" && !recordPinElsewhere(ctx, agent, t) {
 		now := time.Now()
 		switch m := router.SpellServed(t.Provider, pin, now); {
 		case m != "" && !router.PinMisfit(t.Provider, m, now):

@@ -182,6 +182,16 @@ func TestAgentModelTargetPin(t *testing.T) {
 	if got := PinnedTarget(t.Context(), "codex", off); got.Model != "base" {
 		t.Errorf("chatgpt = %q, want the databricks id skipped", got.Model)
 	}
+	if err := vault.SetAgentRecord("codex", vault.AgentRecord{Model: m, Route: route.Route{Provider: "databricks", Profile: "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	openai := providers.Target{Provider: &providers.Provider{Name: "chatgpt2", Provider: "openai"}, Model: "base"}
+	if got := PinnedTarget(t.Context(), "codex", openai); got.Model != "base" {
+		t.Errorf("openai = %q, want the databricks-routed pin skipped", got.Model)
+	}
+	if _, noted := pinMisfitNoted.Load("codex\x00chatgpt2"); noted {
+		t.Error("a pin routed to another provider printed the misfit note")
+	}
 }
 
 func TestPlainPlanRefusesWorkspaceModel(t *testing.T) {
