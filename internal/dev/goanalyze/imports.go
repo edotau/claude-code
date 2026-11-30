@@ -19,15 +19,16 @@ import (
 
 // pkgFiles lists the Go files go list reports for patterns: build, test and external-test files.
 type pkgFiles struct {
-	Dir                                          string
-	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles []string
-	ImportPath                                   string
-	Error                                        *struct{ Err string }
+	Dir                                                          string
+	GoFiles, CgoFiles, IgnoredGoFiles, TestGoFiles, XTestGoFiles []string
+	ImportPath                                                   string
+	Error                                                        *struct{ Err string }
 }
 
 // goFiles lists the Go files of patterns, minus excluded paths; a package that fails to load goes to broken.
 func goFiles(patterns []string, cwd string) (files, broken []string, err error) {
-	args := append([]string{"list", "-e", "-json=Dir,ImportPath,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,Error"}, patterns...)
+	const fields = "-json=Dir,ImportPath,GoFiles,CgoFiles,IgnoredGoFiles,TestGoFiles,XTestGoFiles,Error"
+	args := append([]string{"list", "-e", fields}, patterns...)
 	cmd := exec.CommandContext(context.Background(), "go", args...)
 	cmd.Env = append(os.Environ(), "GOPROXY=off")
 	var stderr bytes.Buffer
@@ -56,10 +57,10 @@ func (p pkgFiles) files(cwd string) (files, broken []string) {
 	if excludedPath(relPath(p.Dir, cwd)) {
 		return nil, nil
 	}
-	if p.Error != nil && len(p.GoFiles)+len(p.TestGoFiles)+len(p.XTestGoFiles) == 0 {
+	if p.Error != nil && len(p.GoFiles)+len(p.IgnoredGoFiles)+len(p.TestGoFiles)+len(p.XTestGoFiles) == 0 {
 		return nil, []string{p.ImportPath + ": " + strings.TrimSpace(p.Error.Err)}
 	}
-	for _, names := range [][]string{p.GoFiles, p.CgoFiles, p.TestGoFiles, p.XTestGoFiles} {
+	for _, names := range [][]string{p.GoFiles, p.CgoFiles, p.IgnoredGoFiles, p.TestGoFiles, p.XTestGoFiles} {
 		for _, n := range names {
 			files = append(files, filepath.Join(p.Dir, n))
 		}
@@ -143,6 +144,7 @@ func fixFiles(patterns []string, cwd string, stderr io.Writer) error {
 		return err
 	}
 	gen := generated{}
+	var skipped []string
 	for _, p := range files {
 		if gen.is(p) {
 			continue
@@ -152,8 +154,9 @@ func fixFiles(patterns []string, cwd string, stderr io.Writer) error {
 			return err
 		}
 		out, err := formatted(p, src)
-		if err != nil { // a file that does not parse is reported and skipped, never an abort
+		if err != nil { // a file that does not parse is reported, skipped and fails the run at the end
 			fmt.Fprintf(stderr, "goanalyze: skipped %s: %v\n", relPath(p, cwd), err)
+			skipped = append(skipped, relPath(p, cwd))
 			continue
 		}
 		if bytes.Equal(src, out) {
@@ -162,6 +165,9 @@ func fixFiles(patterns []string, cwd string, stderr io.Writer) error {
 		if err := writeAtomic(p, out); err != nil {
 			return err
 		}
+	}
+	if len(skipped) > 0 {
+		return fmt.Errorf("skipped unparsable files: %s", strings.Join(skipped, ", "))
 	}
 	return nil
 }
