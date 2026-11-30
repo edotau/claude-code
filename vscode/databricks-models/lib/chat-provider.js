@@ -403,6 +403,18 @@ class ChatProvider {
       }));
   }
 
+  /** This provider limited to one profile's models: VS Code shows each registered vendor as its own tab. */
+  forProfile(profile) {
+    const prefix = modelKey(profile, '');
+    return {
+      onDidChangeLanguageModelChatInformation: this.onDidChangeLanguageModelChatInformation,
+      provideLanguageModelChatInformation: async () =>
+        (await this.provideLanguageModelChatInformation()).filter((m) => m.id.startsWith(prefix)),
+      provideTokenCount: (...a) => this.provideTokenCount(...a),
+      provideLanguageModelChatResponse: (...a) => this.provideLanguageModelChatResponse(...a),
+    };
+  }
+
   async provideTokenCount(_model, input) {
     if (typeof input === 'string') return Math.ceil(input.length / 4);
     return Math.ceil(partsLength(input.content) / 4);

@@ -9,6 +9,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -47,6 +48,7 @@ func seedDatabricks(t *testing.T) {
 	if err := serving.Save(p, snap); err != nil {
 		t.Fatal(err)
 	}
+	seedPassed(t, "dev", "databricks-claude-opus-5-5", "databricks-gpt-6-1-sol", "databricks-qwen3-next-80b")
 	orig := routerBase
 	routerBase = func(context.Context) string { return testBase }
 	t.Cleanup(func() { routerBase = orig })
@@ -74,13 +76,28 @@ func TestPrintModelsListsDevEndpoints(t *testing.T) {
 	}
 }
 
-// An endpoint the profile has no route for is left out; the Responses one carries statefulResponses=false.
+// seedPassed saves an ok probe on profile for each id.
+func seedPassed(t *testing.T, profile string, ids ...string) {
+	t.Helper()
+	results := make([]serving.CheckResult, len(ids))
+	for i, id := range ids {
+		results[i] = serving.CheckResult{ID: catalog.ID(id), Status: serving.StatusOK}
+	}
+	if err := catalog.SaveCheckCache(catalog.CheckCache{Provider: profile, Results: results}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An endpoint with no route or no passing probe is left out; the Responses one carries statefulResponses=false.
 func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
 	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks,
 		Routes: map[string]string{providers.ProtocolResponses: "https://dev.cloud.databricks.com/serving-endpoints"}}
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	seedPassed(t, "dev", "databricks-gpt-6-1-sol", "databricks-qwen3-next-80b")
 	got := profileModels(p, []providers.ModelInfo{
 		{ID: "databricks-gpt-6-1-sol", Task: "llm/v1/chat", Ready: "READY"},
 		{ID: "databricks-qwen3-next-80b", Task: "llm/v1/chat", Ready: "READY"},
+		{ID: "databricks-gpt-6-luna", Task: "llm/v1/chat", Ready: "READY"},
 	})
 	if len(got) != 1 || got[0].ID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
 		got[0].StatefulResponses == nil || *got[0].StatefulResponses {

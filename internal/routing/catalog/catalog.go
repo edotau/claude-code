@@ -259,7 +259,7 @@ func saveMerged(profile string, results []serving.CheckResult, now time.Time) er
 		return err
 	}
 	return paths.WithFileLock(CheckCachePath(), func() error {
-		return SaveCheckCache(CheckCache{CheckedAt: now, Provider: profile, Results: merged(profile, results)})
+		return saveCheckEntry(CheckCache{CheckedAt: now, Provider: profile, Results: merged(profile, results)})
 	})
 }
 
@@ -382,7 +382,7 @@ func CheckUsable(p *providers.Provider, infos []providers.ModelInfo, dialects, i
 		serving.CheckOptions{ClientRoutes: true, Concurrency: 4, Timeout: timeout})
 }
 
-// CheckCache is the last check run's results, scoped to one profile and shared by every agent's catalog.
+// CheckCache is one profile's last check results, shared by every agent's catalog.
 type CheckCache struct {
 	Schema    int                   `json:"schema"`
 	CheckedAt time.Time             `json:"checked_at"`
@@ -390,23 +390,45 @@ type CheckCache struct {
 	Results   []serving.CheckResult `json:"results"`
 }
 
+// checkCacheFile holds every profile's CheckCache by profile name, so one profile's run never hides another's.
+type checkCacheFile struct {
+	Schema   int                   `json:"schema"`
+	Profiles map[string]CheckCache `json:"profiles"`
+}
+
 // CheckCachePath is state/harness/opencode-models-check.json (the name predates its sharing by every agent).
 func CheckCachePath() string { return filepath.Join(paths.StateDir(), "opencode-models-check.json") }
 
-// SaveCheckCache writes c (no secrets) with mode 0600.
-func SaveCheckCache(c CheckCache) error {
-	c.Schema = checkCacheSchema
-	return paths.WriteJSONNoSync(CheckCachePath(), c)
+// loadCheckFile reads the cache file; a missing or other-schema file is empty.
+func loadCheckFile() checkCacheFile {
+	var f checkCacheFile
+	if b, err := os.ReadFile(CheckCachePath()); err != nil || !schemas.DecodeOK(checkCacheFormat, b, &f) || f.Profiles == nil {
+		return checkCacheFile{Profiles: map[string]CheckCache{}}
+	}
+	return f
 }
 
-// LoadCheckCache returns the cached results by id when the cache exists and belongs to provider.
-func LoadCheckCache(provider string) (map[string]serving.CheckResult, bool) {
-	b, err := os.ReadFile(CheckCachePath())
-	if err != nil {
-		return nil, false
+// SaveCheckCache replaces c.Provider's entry, keeping other profiles' (no secrets, mode 0600), under the file lock.
+func SaveCheckCache(c CheckCache) error {
+	if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil {
+		return err
 	}
-	var c CheckCache
-	if !schemas.DecodeOK(checkCacheFormat, b, &c) || c.Provider != provider {
+	return paths.WithFileLock(CheckCachePath(), func() error { return saveCheckEntry(c) })
+}
+
+// saveCheckEntry is SaveCheckCache's read-modify-write; the caller holds the cache's file lock.
+func saveCheckEntry(c CheckCache) error {
+	c.Schema = checkCacheSchema
+	f := loadCheckFile()
+	f.Schema = checkCacheSchema
+	f.Profiles[c.Provider] = c
+	return paths.WriteJSONNoSync(CheckCachePath(), f)
+}
+
+// LoadCheckCache returns provider's cached results by id when the cache holds that profile.
+func LoadCheckCache(provider string) (map[string]serving.CheckResult, bool) {
+	c, ok := loadCheckFile().Profiles[provider]
+	if !ok {
 		return nil, false
 	}
 	m := make(map[string]serving.CheckResult, len(c.Results))
@@ -417,11 +439,11 @@ func LoadCheckCache(provider string) (map[string]serving.CheckResult, bool) {
 }
 
 // checkCacheSchema is the cache's current schema version; a mismatch is a cache miss, never migrated.
-const checkCacheSchema = 2
+const checkCacheSchema = 3
 
 var checkCacheFormat = schemas.Register(schemas.Format{
 	Name: "opencode-models-check", Owner: "internal/routing/catalog", Kind: schemas.Cache,
 	Glob:    func() string { return CheckCachePath() },
-	New:     func() any { return &CheckCache{} },
+	New:     func() any { return &checkCacheFile{} },
 	Version: checkCacheSchema, Keep: "rebuildable cache; a version mismatch is a miss",
 })

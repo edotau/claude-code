@@ -29,6 +29,14 @@ function harnessBinary() {
   return set === 'claude-code' && fs.existsSync(own) ? own : set;
 }
 
+/** One vendor per profile from the manifest's `databricksProfiles` (vendor -> profile), else one vendor listing every profile. */
+function registerVendors(manifest, provider) {
+  const byVendor = (manifest && manifest.databricksProfiles) || {};
+  const vendors = Object.entries(byVendor);
+  if (!vendors.length) return [vscode.lm.registerLanguageModelChatProvider(VENDOR, provider)];
+  return vendors.map(([vendor, profile]) => vscode.lm.registerLanguageModelChatProvider(vendor, provider.forProfile(profile)));
+}
+
 function activate(context) {
   if (!vscode.lm || !vscode.lm.registerLanguageModelChatProvider) return;
   const out = vscode.window.createOutputChannel('Databricks Models');
@@ -48,7 +56,7 @@ function activate(context) {
   context.subscriptions.push(
     out,
     item,
-    vscode.lm.registerLanguageModelChatProvider(VENDOR, provider),
+    ...registerVendors(context.extension && context.extension.packageJSON, provider),
     vscode.commands.registerCommand('databricksModels.refresh', () => provider.refresh()),
     vscode.commands.registerCommand('databricksModels.showModels', () => showModelsPanel(provider, (line) => out.appendLine(line))),
   );
@@ -56,4 +64,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate, runBinary, harnessBinary };
+module.exports = { activate, deactivate, runBinary, harnessBinary, registerVendors };

@@ -546,7 +546,7 @@ func TestGeminiMenuRowLabels(t *testing.T) {
 	for _, r := range m.rows {
 		got = append(got, r.label)
 	}
-	if want := "Subscription,Login"; strings.Join(got, ",") != want {
+	if want := "Subscription,Login,VS Code profile"; strings.Join(got, ",") != want {
 		t.Errorf("gemini rows = %v, want %s", got, want)
 	}
 	if m.state.mode != modeNone {

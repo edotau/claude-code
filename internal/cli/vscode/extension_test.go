@@ -1,9 +1,11 @@
 package vscode
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -188,5 +190,81 @@ func TestLinkExtensionPropagatesChtimesError(t *testing.T) {
 	}
 	if touched != source {
 		t.Fatalf("chtimes(%q), want the extension source %q", touched, source)
+	}
+}
+
+// stagedManifest is the staged package.json's vendors and vendor -> profile map.
+type stagedManifest struct {
+	Contributes struct {
+		LanguageModelChatProviders []struct{ Vendor, DisplayName string }
+	}
+	DatabricksProfiles map[string]string
+}
+
+// writeVendorSource writes a manifest contributing the Databricks vendor plus an extension.js under src.
+func writeVendorSource(t *testing.T, src string) {
+	t.Helper()
+	manifest := `{"publisher":"claude-code","name":"databricks-models","version":"0.1.0",` +
+		`"contributes":{"languageModelChatProviders":[{"vendor":"claude-code-databricks","displayName":"x"}]}}`
+	for name, body := range map[string]string{"package.json": manifest, "extension.js": ""} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// readStaged decodes target's package.json and fails when extension.js was not linked beside it.
+func readStaged(t *testing.T, target string) stagedManifest {
+	t.Helper()
+	var got stagedManifest
+	raw, err := os.ReadFile(filepath.Join(target, "package.json"))
+	if err != nil || json.Unmarshal(raw, &got) != nil {
+		t.Fatalf("staged manifest: %s %v", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "extension.js")); err != nil {
+		t.Fatalf("staged dir misses extension.js: %v", err)
+	}
+	return got
+}
+
+// The Databricks vendor stages one "[PROFILE] Databricks" vendor per profile; check mode sees a profile change.
+func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
+	claudeHome := extensionHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	orig := listProfiles
+	t.Cleanup(func() { listProfiles = orig })
+	listProfiles = func() ([]string, error) { return []string{"dev", "Team_B", "-54eam-5f-42"}, nil }
+	src := filepath.Join(claudeHome, "vscode", "databricks-models")
+	writeVendorSource(t, src)
+	extensionsDir := filepath.Join(t.TempDir(), "extensions")
+	res, err := linkExtension(src, extensionsDir, false)
+	if err != nil || !res.Changed {
+		t.Fatalf("link = %+v, %v", res, err)
+	}
+	got := readStaged(t, res.Target)
+	vendors := got.Contributes.LanguageModelChatProviders
+	want := []struct{ Vendor, DisplayName string }{{"claude-code-databricks-dev", "[DEV] Databricks"},
+		{"claude-code-databricks--54eam-5f-42", "[TEAM_B] Databricks"},
+		{"claude-code-databricks--2d54eam-2d5f-2d42", "[-54EAM-5F-42] Databricks"}}
+	if !slices.Equal(vendors, want) || len(got.DatabricksProfiles) != 3 {
+		t.Fatalf("staged vendors = %+v, profiles %v", vendors, got.DatabricksProfiles)
+	}
+	if res, err := linkExtension(src, extensionsDir, true); err != nil || res.Changed {
+		t.Fatalf("check right after staging = %+v, %v; want in sync", res, err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "lib.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := linkExtension(src, extensionsDir, true); err != nil || !res.Changed {
+		t.Fatalf("check after a new source entry = %+v, %v; want Changed", res, err)
+	}
+	if _, err := linkExtension(src, extensionsDir, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(src, "lib.js")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := linkExtension(src, extensionsDir, true); err != nil || !res.Changed {
+		t.Fatalf("check after a removed source entry = %+v, %v; want Changed", res, err)
 	}
 }
