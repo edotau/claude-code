@@ -109,9 +109,19 @@ func (r *askRun) batchBase() (agent.RunOptions, error) {
 		Timeout: c.timeout, TimeoutTyped: c.timeoutTyped, KeepEnv: c.keepEnv, Autonomous: c.autonomous, Fleet: c.fleet, Codemode: c.codemode, CodemodeReason: c.codemodeReason, Runner: cmp.Or(c.runner, r.ov.Runner), GoogleTools: googleTools, EnableMemory: c.enableMemory, Direct: c.direct,
 		NoPersist: c.noPersist, SystemPrompt: c.systemPrompt, AppendSystemPrompt: c.appendSystemPrompt,
 		Env: c.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated,
-		AgentAuto:         (f.retry == "" && f.job == "" && r.persona == nil) && (!r.typed("agent") || r.ref == agent.AutoModel),
+		AgentGroup:        r.askAgentGroup(),
 		FallbackDefaulted: r.fallbackDefaulted(),
 		FenceTyped:        r.fenceTyped(), TypedFlags: r.f.cli, InheritedOverlay: r.inherited.Doc()}, nil
+}
+
+func (r *askRun) askAgentGroup() string {
+	if r.f.retry != "" || r.f.job != "" || r.persona != nil {
+		return ""
+	}
+	if !r.typed("agent") {
+		return agent.GroupAll
+	}
+	return agent.NormalizeTierGroup(r.ref)
 }
 
 // execute starts a live session or runs the one task.

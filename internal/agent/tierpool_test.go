@@ -13,20 +13,20 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-func withTestPiRow(t *testing.T) {
-	t.Helper()
+func withTestPiRow(tb testing.TB) {
+	tb.Helper()
 	addRow(Schema{Name: agentid.Pi, CLI: CLI{
 		Binary:   agentid.Pi,
 		Dialects: []string{providers.ProtocolAnthropic, providers.ProtocolResponses, providers.ProtocolOpenAI},
 	}})
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		rosterRows = slices.DeleteFunc(rosterRows, func(r Schema) bool { return r.Name == agentid.Pi })
 	})
 }
 
-func tierPoolTestFixture(t *testing.T) (*providers.Registry, *router.RouteTable, []Option) {
-	t.Helper()
-	withTestPiRow(t)
+func tierPoolTestFixture(tb testing.TB) (*providers.Registry, *router.RouteTable, []Option) {
+	tb.Helper()
+	withTestPiRow(tb)
 	reg := &providers.Registry{Providers: map[string]*providers.Provider{
 		"anth": {Name: "anth", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
 			BaseURL: "https://api.example.invalid", Models: map[string]string{models.Opus: "claude-opus-5-5"}},
@@ -43,19 +43,22 @@ func tierPoolTestFixture(t *testing.T) (*providers.Registry, *router.RouteTable,
 				providers.ProtocolOpenAI:    "https://b.example.invalid/openai",
 			}},
 		"gh-login": {Name: "gh-login", Provider: "github", Auth: providers.Auth{Login: agentid.Copilot}},
+		"oc-hub":   {Name: "oc-hub", Provider: "opencode", Auth: providers.Auth{Login: agentid.OpenCode}},
 		"goog-key": {Name: "goog-key", Provider: "google", Auth: providers.Auth{Login: agentid.Gemini}},
 	}}
 	table := &router.RouteTable{Rows: map[string]map[string]router.Cell{
-		agentid.Claude:  {models.Opus: {Model: "claude-opus-5-5"}},
-		agentid.Copilot: {models.Opus: {Model: "claude-opus-5.5"}},
-		agentid.Gemini:  {models.Opus: {Model: "gemini-4-argon"}},
+		agentid.Claude:   {models.Opus: {Model: "claude-opus-5-5"}},
+		agentid.Copilot:  {models.Opus: {Model: "claude-opus-5.5"}},
+		agentid.OpenCode: {models.Opus: {Model: "opencode-go/kimi-k3.1-pro"}},
+		agentid.Gemini:   {models.Opus: {Model: "gemini-4-argon"}},
 	}}
-	wsModels := []string{"databricks-claude-opus-5-5", "databricks-gpt-6-1-sol"}
+	wsModels := []string{"databricks-claude-opus-5-5", "databricks-gpt-6-1-sol", "databricks-kimi-k3"}
 	rows := []Option{
 		{Agent: agentid.Claude, Provider: "anthropic", Profile: "anth", Ready: true},
 		{Agent: agentid.Pi, Provider: "databricks", Profile: "ws-a", Ready: true, Models: wsModels},
 		{Agent: agentid.Pi, Provider: "databricks", Profile: "ws-b", Ready: true, Models: wsModels},
 		{Agent: agentid.Copilot, Provider: "github", Profile: "gh-login", Ready: true},
+		{Agent: agentid.OpenCode, Provider: "opencode", Profile: "oc-hub", Ready: true},
 		{Agent: agentid.Gemini, Provider: "google", Profile: "goog-key", Ready: true},
 	}
 	return reg, table, rows
@@ -66,14 +69,14 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	reg, table, rows := tierPoolTestFixture(t)
 	now := time.Now()
-	pool := TierPool(reg, table, rows, "deep", "", now)
-	if len(pool) != 7 {
-		t.Fatalf("deep hybrid pool = %d slots (%+v), want 7", len(pool), pool)
+	pool := TierPool(reg, table, rows, "deep", GroupAll, now)
+	if len(pool) != 10 {
+		t.Fatalf("deep all pool = %d slots (%+v), want 10", len(pool), pool)
 	}
 	assertHybridRunners(t, pool)
 	seen := map[string]int{}
 	for range len(pool) {
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", "", now)
+		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupAll, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,9 +86,9 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 		t.Fatalf("rotated unique slots = %d (%v), want %d", len(seen), seen, len(pool))
 	}
 	rows[2].Ready = false
-	shrunk := TierPool(reg, table, rows, "deep", "", now)
-	if len(shrunk) != 5 || slices.ContainsFunc(shrunk, func(s TierSlot) bool { return s.Profile == "ws-b" }) {
-		t.Fatalf("after dropping ws-b: pool = %+v, want 5 slots without ws-b", shrunk)
+	shrunk := TierPool(reg, table, rows, "deep", GroupAll, now)
+	if len(shrunk) != 7 || slices.ContainsFunc(shrunk, func(s TierSlot) bool { return s.Profile == "ws-b" }) {
+		t.Fatalf("after dropping ws-b: pool = %d slots (%+v), want 7 without ws-b", len(shrunk), shrunk)
 	}
 }
 
@@ -96,15 +99,41 @@ func assertHybridRunners(t *testing.T, pool []TierSlot) {
 		runners[s.Key()] = s.Agent
 	}
 	want := map[string]string{
-		"anth/claude-opus-5-5":            agentid.Claude,
-		"gh-login/claude-opus-5.5":        agentid.Copilot,
-		"ws-a/databricks-claude-opus-5-5": agentid.Pi,
-		"ws-b/databricks-gpt-6-1-sol":     agentid.Pi,
+		"anth/claude-opus-5-5":             agentid.Claude,
+		"gh-login/claude-opus-5.5":         agentid.Copilot,
+		"oc-hub/opencode-go/kimi-k3.1-pro": agentid.OpenCode,
+		"ws-a/databricks-claude-opus-5-5":  agentid.Pi,
+		"ws-b/databricks-gpt-6-1-sol":      agentid.Pi,
 	}
 	for k, w := range want {
 		if runners[k] != w {
 			t.Fatalf("runner[%s] = %q, want %q (all=%v)", k, runners[k], w, runners)
 		}
+	}
+}
+
+func TestTierPoolGroups(t *testing.T) {
+	vaulttest.Use(t)
+	reg, table, rows := tierPoolTestFixture(t)
+	now := time.Now()
+	cases := []struct {
+		group string
+		want  int
+		check func(TierSlot) bool
+	}{
+		{GroupNative, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
+		{GroupFirstParty, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
+		{GroupHybrids, 2, isHubSlot},
+		{GroupAll, 10, func(TierSlot) bool { return true }},
+	}
+	for _, tc := range cases {
+		pool := TierPool(reg, table, rows, "deep", tc.group, now)
+		if len(pool) != tc.want || slices.ContainsFunc(pool, func(s TierSlot) bool { return !tc.check(s) }) {
+			t.Errorf("group %q: got %d slots (%+v), want %d matching predicate", tc.group, len(pool), pool, tc.want)
+		}
+	}
+	if isFirstPartyModel("gpt-oss-120b") || !isFirstPartyModel("databricks-gpt-6-1-sol") {
+		t.Fatal("first-party filter must exclude gpt-oss and include gpt-sol")
 	}
 }
 
@@ -117,9 +146,9 @@ func TestTierPoolManualAgentFilter(t *testing.T) {
 		t.Fatalf("manual --agent gemini pool = %+v, want only goog-key on gemini", gem)
 	}
 	piOnly := TierPool(reg, table, rows, "deep", agentid.Pi, now)
-	badPi := func(s TierSlot) bool { return s.Agent != agentid.Pi || s.Profile == "anth" || s.Profile == "gh-login" }
-	if len(piOnly) < 4 || slices.ContainsFunc(piOnly, badPi) {
-		t.Fatalf("manual --agent pi pool = %+v, want >=4 proxy-routed pi slots", piOnly)
+	badPi := func(s TierSlot) bool { return s.Agent != agentid.Pi || s.Profile == "anth" || isHubSlot(s) }
+	if len(piOnly) != 6 || slices.ContainsFunc(piOnly, badPi) {
+		t.Fatalf("manual --agent pi pool = %d slots (%+v), want 6 proxy-routed pi slots", len(piOnly), piOnly)
 	}
 }
 
@@ -127,16 +156,48 @@ func TestTierPoolModelRoutesAuto(t *testing.T) {
 	vaulttest.Use(t)
 	reg, table, rows := tierPoolTestFixture(t)
 	reg.Routing.ModelRoutes = map[string][]string{models.Opus: {"databricks:auto", "anthropic:auto"}}
-	scoped := TierPool(reg, table, rows, "deep", "", time.Now())
+	scoped := TierPool(reg, table, rows, "deep", GroupAll, time.Now())
 	other := func(s TierSlot) bool { return s.Provider != "databricks" && s.Provider != "anthropic" }
-	if len(scoped) != 5 || slices.ContainsFunc(scoped, other) {
-		t.Fatalf("modelRoutes databricks:auto+anthropic:auto pool = %+v, want 5 slots", scoped)
+	if len(scoped) != 7 || slices.ContainsFunc(scoped, other) {
+		t.Fatalf("modelRoutes databricks:auto+anthropic:auto pool = %d slots (%+v), want 7", len(scoped), scoped)
 	}
 }
 
-func TestSelectAgentAuto(t *testing.T) {
-	ag, def, err := SelectAgent(AutoModel, nil)
-	if err != nil || ag != agentid.Claude || def != nil {
-		t.Fatalf("SelectAgent(auto) = (%q, %v, %v), want (claude, nil, nil)", ag, def, err)
+func TestSelectAgentGroups(t *testing.T) {
+	for _, name := range append([]string{AutoModel}, TierGroups...) {
+		ag, def, err := SelectAgent(name, nil)
+		if err != nil || ag != agentid.Claude || def != nil {
+			t.Fatalf("SelectAgent(%q) = (%q, %v, %v), want (claude, nil, nil)", name, ag, def, err)
+		}
+	}
+}
+
+func BenchmarkTierPool(b *testing.B) {
+	vaulttest.Use(b)
+	reg, table, rows := tierPoolTestFixture(b)
+	now := time.Now()
+	for _, sel := range []string{GroupAll, GroupFirstParty, GroupNative, GroupHybrids, agentid.Pi} {
+		b.Run(sel, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if len(TierPool(reg, table, rows, "deep", sel, now)) == 0 {
+					b.Fatal("empty pool")
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkPickTierSlotPeek(b *testing.B) {
+	vaulttest.Use(b)
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	reg, table, rows := tierPoolTestFixture(b)
+	now := time.Now()
+	ctx := PeekContext(context.Background())
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := PickTierSlot(ctx, reg, table, rows, "deep", GroupAll, now); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

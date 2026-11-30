@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,31 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
+
+// Tier pool group selectors accepted by --agent and TierPool.
+const (
+	GroupAll        = "all"         // every ready slot in the tier (same as "auto" or omitted --agent)
+	GroupFirstParty = "first-party" // Claude, OpenAI GPT (excluding gpt-oss), and Gemini across non-hub rows
+	GroupNative     = "native"      // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks rows
+	GroupHybrids    = "hybrids"     // hub/aggregator agents: opencode and copilot
+)
+
+// TierGroups lists the pool-group selectors accepted by --agent.
+var TierGroups = []string{GroupAll, GroupFirstParty, GroupNative, GroupHybrids}
+
+// NormalizeTierGroup maps a tier-pool group name (including "auto") to its canonical group, or "" for non-groups.
+func NormalizeTierGroup(name string) string {
+	switch name {
+	case AutoModel, GroupAll:
+		return GroupAll
+	case GroupFirstParty, GroupNative, GroupHybrids:
+		return name
+	}
+	return ""
+}
+
+// IsTierGroup reports whether name is a tier-pool group selector (including "auto").
+func IsTierGroup(name string) bool { return NormalizeTierGroup(name) != "" }
 
 // TierSlot is one runnable (runner, profile, model) entry in a tier's cross-vendor spread pool.
 type TierSlot struct {
@@ -31,8 +57,8 @@ type TierSlot struct {
 // Key uniquely identifies a slot in route-auto.json's per-tier rotation history.
 func (s TierSlot) Key() string { return s.Profile + "/" + s.Model }
 
-// TierPool builds all ready (runner, profile, model) slots for tier, stepping down then up if empty.
-func TierPool(reg *providers.Registry, t *router.RouteTable, rows []Option, tier, agentFilter string, now time.Time) []TierSlot {
+// TierPool builds all ready (runner, profile, model) slots for tier matching selector (a TierGroup or agent name).
+func TierPool(reg *providers.Registry, t *router.RouteTable, rows []Option, tier, selector string, now time.Time) []TierSlot {
 	if reg == nil || t == nil {
 		return nil
 	}
@@ -44,23 +70,43 @@ func TierPool(reg *providers.Registry, t *router.RouteTable, rows []Option, tier
 	up := slices.Clone(tierLadder[:i])
 	slices.Reverse(up)
 	for _, alias := range append(slices.Clone(tierLadder[i:]), up...) {
-		if pool := tierAliasPool(reg, t, rows, alias, agentFilter, now); len(pool) > 0 {
+		if pool := tierAliasPool(reg, t, rows, alias, selector, now); len(pool) > 0 {
 			return pool
 		}
 	}
 	return nil
 }
 
-func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option, alias, agentFilter string, now time.Time) []TierSlot {
+func parsePoolSelector(selector string) (group, agentFilter string) {
+	if selector == "" {
+		return GroupAll, ""
+	}
+	if g := NormalizeTierGroup(selector); g != "" {
+		return g, ""
+	}
+	return "", selector
+}
+
+func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option, alias, selector string, now time.Time) []TierSlot {
+	group, agentFilter := parsePoolSelector(selector)
 	ordered := tierPoolRows(reg, rows, alias)
 	var out []TierSlot
 	seen := map[string]bool{}
+	piCache := map[string]bool{}
 	for _, o := range ordered {
+		if !optionMatchesGroup(o, group) {
+			continue
+		}
 		p := reg.Row(o.Profile)
 		if p == nil {
 			continue
 		}
-		for _, slot := range optionTierSlots(p, o, t, alias, agentFilter, now) {
+		piOK, cached := piCache[o.Profile]
+		if !cached {
+			piOK = CanServe(agentid.Pi, p)
+			piCache[o.Profile] = piOK
+		}
+		for _, slot := range optionTierSlots(p, piOK, o, t, alias, group, agentFilter, now) {
 			k := slotDedupeKey(slot)
 			if seen[k] {
 				continue
@@ -70,6 +116,41 @@ func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option,
 		}
 	}
 	return out
+}
+
+func optionMatchesGroup(o Option, group string) bool {
+	hub := o.Agent == agentid.Copilot || o.Agent == agentid.OpenCode || o.Provider == "github" || o.Provider == "opencode"
+	switch group {
+	case GroupHybrids:
+		return hub
+	case GroupNative, GroupFirstParty:
+		return !hub
+	}
+	return true
+}
+
+func modelMatchesGroup(model, group string) bool {
+	switch group {
+	case GroupNative:
+		return models.FamilyKind(model) == models.FamilyClaude
+	case GroupFirstParty:
+		return isFirstPartyModel(model)
+	}
+	return true
+}
+
+func isHubSlot(s TierSlot) bool {
+	return s.Source == agentid.Copilot || s.Source == agentid.OpenCode || s.Provider == "github" || s.Provider == "opencode"
+}
+
+func isFirstPartyModel(model string) bool {
+	switch models.FamilyKind(model) {
+	case models.FamilyClaude, models.FamilyGemini:
+		return true
+	case models.FamilyGPT:
+		return !strings.Contains(strings.ToLower(model), "gpt-oss")
+	}
+	return false
 }
 
 func slotDedupeKey(s TierSlot) string {
@@ -116,38 +197,35 @@ func explicitAliasRoutes(reg *providers.Registry, alias string) []string {
 	if r := reg.Routing.ModelRoutes[alias]; len(r) > 0 {
 		return r
 	}
-	for k, r := range reg.Routing.ModelRoutes {
-		if id, _, ok := models.Resolve(k); ok && models.AliasOf(id) == alias && len(r) > 0 {
-			return r
+	for _, k := range slices.Sorted(maps.Keys(reg.Routing.ModelRoutes)) {
+		if r := reg.Routing.ModelRoutes[k]; len(r) > 0 {
+			if id, _, ok := models.Resolve(k); ok && models.AliasOf(id) == alias {
+				return r
+			}
 		}
 	}
 	return nil
 }
 
-func optionTierSlots(p *providers.Provider, o Option, t *router.RouteTable, alias, agentFilter string, now time.Time) []TierSlot {
+func optionTierSlots(p *providers.Provider, piOK bool, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) []TierSlot {
 	if p.Preset == providers.PresetDatabricks {
-		return databricksTierSlots(p, o, alias, agentFilter, now)
+		return databricksTierSlots(p, piOK, o, alias, group, agentFilter, now)
 	}
-	if slot, ok := directTierSlot(p, o, t, alias, agentFilter, now); ok {
+	if slot, ok := directTierSlot(p, piOK, o, t, alias, group, agentFilter, now); ok {
 		return []TierSlot{slot}
 	}
 	return nil
 }
 
-func databricksTierSlots(p *providers.Provider, o Option, alias, agentFilter string, now time.Time) []TierSlot {
+func databricksTierSlots(p *providers.Provider, piOK bool, o Option, alias, group, agentFilter string, now time.Time) []TierSlot {
 	var out []TierSlot
 	for _, id := range router.DatabricksBucket(alias) {
 		wire := databricksBucketWire(o, p, id, now)
-		if wire == "" || !optionServesModel(o, wire) {
+		if wire == "" || !modelMatchesGroup(wire, group) || !optionServesModel(o, wire) {
 			continue
 		}
-		runner, ok := slotRunner(p, o.Agent, wire, agentFilter)
-		if !ok {
-			continue
-		}
-		if resolved, failed, _ := checkServed(runner, p, wire, now); failed == nil {
-			wire = cmp.Or(resolved, wire)
-			out = append(out, newTierSlot(runner, o, p, alias, wire, ""))
+		if runner, resolved, ok := resolveSlotRunner(p, piOK, o.Agent, wire, agentFilter, now); ok {
+			out = append(out, newTierSlot(runner, o, p, alias, resolved, ""))
 		}
 	}
 	return out
@@ -162,6 +240,9 @@ func databricksBucketWire(o Option, p *providers.Provider, id string, now time.T
 			return m
 		}
 	}
+	if o.Models != nil {
+		return "" // fresh listing already loaded: unlisted bucket member cannot match
+	}
 	wire := router.SpellServed(p, id, now)
 	if _, _, known := models.Resolve(id); !known && wire == id {
 		return ""
@@ -169,25 +250,21 @@ func databricksBucketWire(o Option, p *providers.Provider, id string, now time.T
 	return wire
 }
 
-func directTierSlot(p *providers.Provider, o Option, t *router.RouteTable, alias, agentFilter string, now time.Time) (TierSlot, bool) {
+func directTierSlot(p *providers.Provider, piOK bool, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) (TierSlot, bool) {
 	cell, _ := t.Cell(o.Agent, alias)
 	model := directAliasModel(p, o.Agent, alias, cell.Model)
-	if model == "" || !optionServesModel(o, model) {
+	if model == "" || !modelMatchesGroup(model, group) || !optionServesModel(o, model) {
 		return TierSlot{}, false
 	}
-	runner, ok := slotRunner(p, o.Agent, model, agentFilter)
+	runner, resolved, ok := resolveSlotRunner(p, piOK, o.Agent, model, agentFilter, now)
 	if !ok {
-		return TierSlot{}, false
-	}
-	resolved, failed, _ := checkServed(runner, p, model, now)
-	if failed != nil {
 		return TierSlot{}, false
 	}
 	effort := ""
 	if model == cell.Model {
 		effort = cell.Effort
 	}
-	return newTierSlot(runner, o, p, alias, cmp.Or(resolved, model), effort), true
+	return newTierSlot(runner, o, p, alias, resolved, effort), true
 }
 
 func directAliasModel(p *providers.Provider, agentName, alias, cellModel string) string {
@@ -211,29 +288,47 @@ func newTierSlot(runner string, o Option, p *providers.Provider, alias, model, e
 	}
 }
 
-// slotRunner picks the runner for (p, wire): explicit agentFilter, else hybrid (pi for proxy-routed rows, native CLI).
-func slotRunner(p *providers.Provider, nativeAgent, wire, agentFilter string) (string, bool) {
+// resolveSlotRunner picks and validates the runner once (eliminating duplicate ProfileServes calls).
+func resolveSlotRunner(p *providers.Provider, piOK bool, nativeAgent, wire, agentFilter string, now time.Time) (string, string, bool) {
 	if agentFilter == agentid.Pi {
-		return agentid.Pi, piCanRunSlot(p, wire)
+		return validatePiSlot(p, piOK, wire, now)
 	}
 	if agentFilter != "" {
-		return agentFilter, nativeAgent == agentFilter && nativeCanRunSlot(agentFilter, p, wire)
+		if nativeAgent != agentFilter {
+			return "", "", false
+		}
+		return validateNativeSlot(agentFilter, p, wire, now)
 	}
-	if piCanRunSlot(p, wire) {
-		return agentid.Pi, true
+	if runner, resolved, ok := validatePiSlot(p, piOK, wire, now); ok {
+		return runner, resolved, true
 	}
-	if nativeCanRunSlot(nativeAgent, p, wire) {
-		return nativeAgent, true
-	}
-	return "", false
+	return validateNativeSlot(nativeAgent, p, wire, now)
 }
 
-func piCanRunSlot(p *providers.Provider, wire string) bool {
-	if !CanServe(agentid.Pi, p) {
-		return false
+func validatePiSlot(p *providers.Provider, piOK bool, wire string, now time.Time) (string, string, bool) {
+	if !piOK {
+		return "", "", false
 	}
-	resolved, why := ProfileServes(agentid.Pi, p, wire)
-	return why == "" && piMenuHas(p, resolved)
+	resolved, failed, _ := checkServed(agentid.Pi, p, wire, now)
+	if failed != nil {
+		return "", "", false
+	}
+	resolved = cmp.Or(resolved, wire)
+	if !piMenuHas(p, resolved) {
+		return "", "", false
+	}
+	return agentid.Pi, resolved, true
+}
+
+func validateNativeSlot(agentName string, p *providers.Provider, wire string, now time.Time) (string, string, bool) {
+	if !nativeCanRunSlot(agentName, p, wire) {
+		return "", "", false
+	}
+	resolved, failed, _ := checkServed(agentName, p, wire, now)
+	if failed != nil {
+		return "", "", false
+	}
+	return agentName, cmp.Or(resolved, wire), true
 }
 
 func nativeCanRunSlot(agentName string, p *providers.Provider, wire string) bool {
@@ -319,7 +414,7 @@ func rotateTierPool(ctx context.Context, o RunOptions) (context.Context, RunOpti
 }
 
 func tierRotationEligible(ctx context.Context, o RunOptions) bool {
-	if !o.AgentAuto && (o.Agent == "" || VaultAgentIsClaude(o.Agent)) {
+	if o.AgentGroup == "" && (o.Agent == "" || VaultAgentIsClaude(o.Agent)) {
 		return false
 	}
 	if hasTypedTarget(o) {
@@ -328,7 +423,7 @@ func tierRotationEligible(ctx context.Context, o RunOptions) bool {
 	if f, err := fenced(ctx, o); f || err != nil {
 		return false
 	}
-	return o.AgentAuto || agentModelPinContext(ctx, o.Agent) == ""
+	return o.AgentGroup != "" || agentModelPinContext(ctx, o.Agent) == ""
 }
 
 func hasTypedTarget(o RunOptions) bool {
@@ -340,8 +435,8 @@ func tierRotationFilter(o RunOptions) string {
 	if len(o.GoogleTools) > 0 {
 		return agentid.Gemini
 	}
-	if o.AgentAuto {
-		return ""
+	if o.AgentGroup != "" {
+		return o.AgentGroup
 	}
 	return o.Agent
 }
@@ -361,11 +456,17 @@ func exclusiveDropRows(reg *providers.Registry, modes map[string]string, session
 }
 
 func filterRegisteredPool(pool []TierSlot, drop []string) []TierSlot {
+	avail := map[string]bool{}
 	return slices.DeleteFunc(slices.Clone(pool), func(s TierSlot) bool {
 		if slices.Contains(drop, s.Profile) {
 			return true
 		}
-		eng, err := Lookup(s.Agent)
-		return err != nil || eng.Available() != nil
+		ok, checked := avail[s.Agent]
+		if !checked {
+			eng, err := Lookup(s.Agent)
+			ok = err == nil && eng.Available() == nil
+			avail[s.Agent] = ok
+		}
+		return !ok
 	})
 }

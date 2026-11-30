@@ -164,9 +164,9 @@ func buildAgents(wire map[string]agentsDef) (map[string]*Schema, error) {
 	return agents, nil
 }
 
-// SelectAgent resolves --agent: auto, a roster name, an agents key, vendor:name, or agents/<name>.md or a file.
+// SelectAgent resolves --agent: a pool group, roster name, agents key, vendor:name, or agents/<name>.md or a file.
 func SelectAgent(ref string, agents map[string]*Schema) (agent string, def *Schema, err error) {
-	if ref == AutoModel {
+	if IsTierGroup(ref) {
 		return agentid.Claude, nil, nil
 	}
 	if _, ok := LookupSchema(ref); ok {
