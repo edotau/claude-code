@@ -151,11 +151,17 @@ func NoAccountQuota(out []byte, err error) bool {
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 2 {
 		return true
 	}
-	if err != nil && strings.Contains(err.Error(), "exit status 2") {
+	if err != nil && strings.HasSuffix(strings.TrimSpace(err.Error()), "exit status 2") && exitTwoBoundary(strings.TrimSpace(err.Error())) {
 		return true
 	}
 	low := strings.ToLower(string(usageText(out)))
 	return strings.Contains(low, "no account quota")
+}
+
+// exitTwoBoundary reports whether s, already ending in "exit status 2", has no text glued before it.
+func exitTwoBoundary(s string) bool {
+	p := strings.TrimSuffix(s, "exit status 2")
+	return p == "" || strings.HasSuffix(p, " ") || strings.HasSuffix(p, ":")
 }
 
 // UsageBucket is one rate-limit bucket inside an agy usage group; disabled buckets carry no numbers.
