@@ -27,7 +27,7 @@ import (
 // localAgent is the agent name of a no-model action's record and envelope.
 const localAgent = "local"
 
-// actionArgv is the action's verb argv, built from typed fields; gate and diff come from the actions table.
+// actionArgv is the action's verb argv, built from typed fields; diff comes from the actions table.
 func actionArgv(action string, own []string, agentName, model, workdir string) []string {
 	switch action {
 	case "diff":
@@ -38,11 +38,15 @@ func actionArgv(action string, own []string, agentName, model, workdir string) [
 		if err != nil {
 			return nil
 		}
-		out := []string{"worktree", "gate", "--format", "json"}
-		if action == "gate" {
-			out = append(out, "--run")
+		out := []string{"worktree", "gate", "--run"}
+		if action == "scope" {
+			out = []string{"worktree", "gate", "--format", "json"}
 		}
-		if scope := argv[4:]; len(scope) > 0 { // after agents lint --format json
+		i := slices.Index(argv, "json") // scope follows the format value
+		if i < 0 {
+			return nil
+		}
+		if scope := argv[i+1:]; len(scope) > 0 {
 			out = append(out, "--scope", strings.Join(scope, ","))
 		}
 		return out
