@@ -398,12 +398,13 @@ func lostLinesFor(label, path string, theirs, next []byte) ([]string, error) {
 	return lostLines(theirs, base, next), nil
 }
 
-// lostLines returns theirs-only lines (trimmed, trailing comma ignored, non-blank, de-duplicated) that are in neither base nor next.
+// lostLines returns theirs-only lines (trimmed, comma-insensitive, de-duplicated) in neither base nor next.
 func lostLines(theirs, base, next []byte) []string {
 	in := func(b []byte) map[string]bool {
 		m := map[string]bool{}
 		for l := range strings.SplitSeq(string(b), "\n") {
-			if l = strings.TrimRight(l, " \t\r"); l != "" {
+			// a trailing comma moves when sorted JSON keys reorder; it is not a hand edit
+			if l = strings.TrimSuffix(strings.TrimRight(l, " \t\r"), ","); l != "" {
 				m[l] = true
 			}
 		}
