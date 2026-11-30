@@ -998,7 +998,7 @@ const (
 )
 
 func newScript(onRun func(), results ...wire.Result) *scriptRunner {
-	return &scriptRunner{caps: Caps{OutputSchema: Native}, results: results, onRun: onRun}
+	return &scriptRunner{stubEngine: stubEngine{caps: Caps{OutputSchema: Native}}, results: results, onRun: onRun}
 }
 
 func repairRequest() RunOptions {
