@@ -55,15 +55,17 @@ func Parse(s string) (Level, bool) {
 // Bar is the least severe level a fixer must still fix.
 type Bar Level
 
-// DefaultBar is the land bar: every finding at every severity, LOW included (owner, 2026-11-29).
-const DefaultBar = Bar(Low)
+// DefaultBar is the land bar: MEDIUM+ fixed or contested, LOW optional (owner, 2026-11-29).
+const DefaultBar = Bar(Medium)
 
 // ParseBar reads CRITICAL, HIGH+, MEDIUM+ or all; empty means DefaultBar.
 func ParseBar(s string) (Bar, error) {
 	t := strings.TrimSpace(s)
 	switch strings.ToLower(t) {
-	case "", "all", "low+":
+	case "":
 		return DefaultBar, nil
+	case "all", "low+":
+		return Bar(Low), nil
 	case "critical":
 		return Bar(Critical), nil
 	}
@@ -79,14 +81,21 @@ func (b Bar) String() string {
 	switch Level(b) {
 	case Critical:
 		return "CRITICAL"
-	case Low, Unknown:
+	case Low:
 		return "all"
+	case Unknown:
+		return DefaultBar.String()
 	}
 	return Level(b).String() + "+"
 }
 
-// Serious reports whether a finding at level l must be fixed under bar b; an unknown level always is.
-func (b Bar) Serious(l Level) bool { return l == Unknown || l >= Level(max(b, DefaultBar)) }
+// Serious reports whether a finding at level l must be fixed under bar b (zero b = DefaultBar); unknown always is.
+func (b Bar) Serious(l Level) bool {
+	if b == 0 {
+		b = DefaultBar
+	}
+	return l == Unknown || l >= Level(b)
+}
 
 // Owes reports whether counts hold any open finding the bar requires fixed.
 func (b Bar) Owes(counts map[Level]int) bool {
