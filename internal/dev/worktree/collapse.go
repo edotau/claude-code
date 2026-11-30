@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // ErrCollapseStopped marks a collapse that refused up front or dropped a lane; the collector keeps its last good head.
@@ -60,8 +62,14 @@ func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(req.Out, "collector %s: %d lanes picked (%s), %d dropped; next: simplify + review loop, then claude-code worktree land %s\n",
-		req.Collector, len(picked), strings.Join(picked, " "), len(dropped), req.Collector)
+	fmt.Fprintf(req.Out, "collector %s: %d lanes picked (%s), %d dropped\n",
+		req.Collector, len(picked), strings.Join(picked, " "), len(dropped))
+	if len(picked) > 0 {
+		branch, branchErr := currentWorktreeBranch(repo.Main)
+		if branchErr == nil {
+			fmt.Fprintf(req.Out, "claude-code review loop --base %s\n", textutil.QuoteSH(branch))
+		}
+	}
 	if len(dropped) > 0 {
 		return fmt.Errorf("%w: dropped %d of %d lanes: %s", ErrCollapseStopped, len(dropped), len(lanes), strings.Join(dropped, "; "))
 	}
@@ -419,6 +427,15 @@ func collapseVerify(ctx context.Context, dir string, files []string) error {
 		}
 	}
 	return nil
+}
+
+// CollectorForLane resolves a named lane to the collector it branched from, if one is still open.
+func CollectorForLane(repo *Repo, name string) string {
+	lane, err := resolveWorktreeBounded(repo, name)
+	if err != nil {
+		return ""
+	}
+	return CollectorOf(repo, lane)
 }
 
 // CollectorOf is the open worktree lane was created inside: lane's first commit is on it and not on main; "" if none.

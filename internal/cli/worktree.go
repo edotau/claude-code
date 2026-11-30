@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/rtkwrap"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/inflight"
 )
@@ -193,7 +194,7 @@ func cmdWorktreeGate(args []string) int {
 	fs := helptext.NewFlagSet("worktree gate", helptext.Page{Usage: "claude-code worktree gate [flags]",
 		About: "Print the scoped verify command for --dir's toolchain; exit 1 if none."})
 	dir := fs.String("dir", ".", "repo directory to read the toolchain from")
-	scope := fs.String("scope", "", "comma-separated dirs to limit the gate to (default: whole repo)")
+	scope := fs.String("scope", "", "comma-separated dirs, targets or files (default: whole repo)")
 	lintCheck := fs.Bool("lint-check", false, "prefix the agents diff lint check when the Makefile has a lint target")
 	run := fs.Bool("run", false, "run the gate once and print {gate,source,exit,changed,failures} as JSON")
 	format := helptext.FormatFlag(fs)
@@ -207,6 +208,7 @@ func cmdWorktreeGate(args []string) int {
 	if gate == "" {
 		return helptext.Fail("no verification gate found in %s", *dir)
 	}
+	gate = rtkwrap.ForModel(context.Background(), gate, *dir)
 	if *format == helptext.JSON {
 		return helptext.WriteJSONOrFail("worktree gate", map[string]string{"gate": gate, "source": source})
 	}
@@ -224,6 +226,7 @@ func runWorktreeGate(dir string, scope []string, lintCheck bool) int {
 	if err != nil {
 		return helptext.Fail("worktree gate: %v", err)
 	}
+	r.Gate = rtkwrap.ForModel(ctx, r.Gate, dir)
 	return helptext.WriteJSONOrFail("worktree gate", r)
 }
 
@@ -341,23 +344,41 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 			ShowPlan: printLandPlan, ShowResolved: printResolved}, *dryRun)
 	}
 	name := rest[0]
+	if collector := worktree.CollectorForLane(repo, name); collector != "" && !*resume {
+		return landIntoCollector(ctx, repo, name, collector, *dryRun)
+	}
 
-	var landed string
 	req := worktree.LandRequest{
 		Name: name, Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
 		Resume: *resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify,
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printLandPlan, ShowResolved: printResolved,
-		AfterLand: func(head string) { landed = head },
 	}
-	if *dryRun {
+	return landNamed(ctx, repo, req, *dryRun)
+}
+
+// landNamed reviews, gates and lands one independent lane, then records its terms.
+func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest, dryRun bool) int {
+	if dryRun {
 		return landDryRun(ctx, repo, req)
 	}
-
+	var landed string
+	req.AfterLand = func(head string) { landed = head }
 	code := landUnderLease(ctx, repo, req)
 	if landed != "" { // landed even when the clean failed
-		recordCloseTerms(onLane(name, plans.Home(repo.Main)), landed, os.Stderr)
+		recordCloseTerms(onLane(req.Name, plans.Home(repo.Main)), landed, os.Stderr)
 	}
 	return code
+}
+
+// landIntoCollector picks a child without a review; landing the collector reviews their combined patch once.
+func landIntoCollector(ctx context.Context, repo *worktree.Repo, name, collector string, dryRun bool) int {
+	err := worktree.Collapse(ctx, repo, worktree.CollapseRequest{
+		Collector: collector, Lanes: []string{name}, DryRun: dryRun, Out: os.Stdout,
+	})
+	if err != nil {
+		return helptext.Fail("worktree collapse: %v", err)
+	}
+	return 0
 }
 
 // landDrain lands the ready queued lanes as one batch, a line per lane (dryRun: the plan only); busy exits 0.

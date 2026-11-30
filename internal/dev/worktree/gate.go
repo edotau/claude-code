@@ -311,23 +311,58 @@ func hasNPMTestScript(pkgJSON string) bool {
 	return ok
 }
 
-// ScopedVerifyGate renders the gate for dir's toolchain, limited to scope dirs; source "none" when nothing fits.
+// ScopedVerifyGate renders the gate for dir's toolchain, limited to scope targets; source "none" when nothing fits.
 func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source string) {
-	dirs := normalizeScope(dir, scope)
-	if len(dirs) > 0 && paths.FileExists(filepath.Join(dir, "go.mod")) {
-		if dirs = slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, d)) }); len(dirs) == 0 {
-			return "", "none"
-		}
+	targets := normalizeScope(dir, scope)
+	dirs, docs := splitDocs(targets)
+	if len(targets) > 0 && len(dirs) == 0 {
+		return docsGateOrNone(docs)
+	}
+	dirs = validGoScope(dir, dirs)
+	if len(targets) > 0 && len(dirs) == 0 {
+		return docsGateOrNone(docs)
 	}
 	gate, source = toolchainGate(dir, dirs)
 	if source == "" {
-		return "", "none"
+		return docsGateOrNone(docs)
 	}
-	// the verb needs a Go module and a Makefile lint target (today's probe); other repos get no lint part
-	if lintCheck && paths.FileExists(filepath.Join(dir, "go.mod")) && hasMakeTarget(filepath.Join(dir, "Makefile"), "lint") {
+	// Only a Go module with an explicit lint target has a scoped lint check.
+	if lintCheck && scopedLintAvailable(dir) {
 		gate = lintLine(lintVerb(dirs)) + " && " + gate
 	}
+	if len(docs) > 0 {
+		gate += " && " + docsScopeGate(docs)
+	}
 	return gate, source
+}
+
+func validGoScope(dir string, dirs []string) []string {
+	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
+		return dirs
+	}
+	return slices.DeleteFunc(dirs, func(d string) bool { return !strings.HasSuffix(d, ".go") && noGo(filepath.Join(dir, d)) })
+}
+
+func scopedLintAvailable(dir string) bool {
+	return paths.FileExists(filepath.Join(dir, "go.mod")) && hasMakeTarget(filepath.Join(dir, "Makefile"), "lint")
+}
+
+func splitDocs(scope []string) (code, docs []string) {
+	for _, target := range scope {
+		if strings.HasSuffix(target, ".md") {
+			docs = append(docs, target)
+		} else {
+			code = append(code, target)
+		}
+	}
+	return code, docs
+}
+
+func docsGateOrNone(docs []string) (gate, source string) {
+	if len(docs) == 0 {
+		return "", "none"
+	}
+	return docsScopeGate(docs), "docs"
 }
 
 // noGo reports whether d exists with no .go file at or under it; go vet and test fail on such a pattern.
@@ -377,7 +412,7 @@ func lintLine(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-// normalizeScope slash-cleans scope dirs ("."/"" = whole repo); a leading - keeps its ./ so it is never an option.
+// normalizeScope slash-cleans scope targets ("."/"" = whole repo); a leading - stays a path, not an option.
 func normalizeScope(dir string, scope []string) []string {
 	var out []string
 	for _, d := range scope {
@@ -424,18 +459,41 @@ func scopeInRoot(dir string, scope []string) ([]string, error) {
 	return out, nil
 }
 
-// toolchainGate returns the scoped gate of the first toolchain file in dir; "" and "" when none or it cannot scope.
+// scopedToolchains are ordered by manifest precedence, with one narrowed form per ecosystem.
+var scopedToolchains = []struct {
+	manifest string
+	found    func(string) bool
+	gate     func(string, []string) string
+}{
+	{"go.mod", func(d string) bool { return paths.FileExists(filepath.Join(d, "go.mod")) }, goTargetGate},
+	{"pyproject", func(d string) bool {
+		return paths.FileExists(filepath.Join(d, "pyproject.toml")) || paths.FileExists(filepath.Join(d, "setup.cfg")) || paths.FileExists(filepath.Join(d, "pytest.ini"))
+	}, pythonTargetGate},
+	{"package.json", func(d string) bool { return hasNPMTestScript(filepath.Join(d, "package.json")) }, npmTargetGate},
+	{"Cargo.toml", func(d string) bool { return paths.FileExists(filepath.Join(d, "Cargo.toml")) }, cargoTargetGate},
+	{"dotnet", func(d string) bool { return hasRootSuffix(d, ".sln", ".csproj") }, dotnetTargetGate},
+	{"pom.xml", func(d string) bool { return paths.FileExists(filepath.Join(d, "pom.xml")) }, javaTargetGate},
+	{"build.gradle", func(d string) bool {
+		return paths.FileExists(filepath.Join(d, "build.gradle")) || paths.FileExists(filepath.Join(d, "build.gradle.kts"))
+	}, gradleTargetGate},
+	{"Gemfile", func(d string) bool {
+		b, e := os.ReadFile(filepath.Join(d, "Gemfile"))
+		return e == nil && strings.Contains(string(b), "rspec")
+	}, rspecTargetGate},
+	{"phpunit.xml", func(d string) bool {
+		return paths.FileExists(filepath.Join(d, "phpunit.xml")) || paths.FileExists(filepath.Join(d, "phpunit.xml.dist"))
+	}, phpunitTargetGate},
+	{"CMakeLists.txt", func(d string) bool {
+		return paths.FileExists(filepath.Join(d, "CMakeLists.txt")) && (paths.FileExists(filepath.Join(d, "CTestTestfile.cmake")) || paths.FileExists(filepath.Join(d, "build", "CTestTestfile.cmake")))
+	}, ctestTargetGate},
+}
+
+// toolchainGate returns the first matching ecosystem's scoped gate; Makefile-only stays unchanged.
 func toolchainGate(dir string, dirs []string) (gate, source string) {
-	switch {
-	case paths.FileExists(filepath.Join(dir, "go.mod")):
-		return goScopeGate(dirs), "go.mod"
-	case paths.FileExists(filepath.Join(dir, "pyproject.toml")) || paths.FileExists(filepath.Join(dir, "setup.cfg")):
-		return pythonScopeGate(dir, dirs), "pyproject"
-	case hasNPMTestScript(filepath.Join(dir, "package.json")):
-		return npmScopeGate(dirs), "package.json"
-	case paths.FileExists(filepath.Join(dir, "Cargo.toml")) && len(dirs) == 0:
-		// cargo test filters by test name, not directory, so a scoped run would be unscoped: refuse it
-		return "cargo build && cargo test", "Cargo.toml"
+	for _, row := range scopedToolchains {
+		if row.found(dir) {
+			return row.gate(dir, dirs), row.manifest
+		}
 	}
 	return "", ""
 }
