@@ -69,7 +69,7 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 	if err != nil {
 		return nil, err
 	}
-	findings, scope, err := simplifyFindings(s.base, s.cwd, lane)
+	findings, scope, err := simplifyFindings(s.base, s.root, s.cwd, lane)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ type simplifyScan struct {
 }
 
 // simplifyFindings is the detector's findings inside the lane's hunks, plus those hunks for each file that kept one.
-func simplifyFindings(base, cwd string, lane map[string][]hunk) ([]string, map[string][]hunk, error) {
+func simplifyFindings(base, root, cwd string, lane map[string][]hunk) ([]string, map[string][]hunk, error) {
 	var out, errb bytes.Buffer
 	// exit 1 = a file not analyzed; with no --fail there is no findings-present code, so non-zero is never clean
 	if rc := source.RunSimplify([]string{"--base", base, "--json"}, &out, &errb); rc != 0 {
@@ -164,10 +164,11 @@ func simplifyFindings(base, cwd string, lane map[string][]hunk) ([]string, map[s
 	var lines []string
 	kept := map[string][]hunk{}
 	for _, f := range scan.Files {
-		rel := f.File // repo-relative in the brief: the leaf works in a copy, never on the lane's own paths
-		if filepath.IsAbs(rel) {
-			rel, _ = filepath.Rel(cwd, rel)
+		abs := f.File // repo-relative in the brief, as the lane's scope keys are: the leaf works in a copy
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(cwd, abs)
 		}
+		rel, _ := filepath.Rel(root, abs)
 		add := func(line int, text string) {
 			if line > 0 && inRanges(lane[rel], line, line) {
 				lines, kept[rel] = append(lines, text), lane[rel]
