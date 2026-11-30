@@ -304,6 +304,12 @@ func TestBindRoutesEachHookToItsHandler(t *testing.T) {
 			t.Errorf("%s has no binding probe or runner pin", name)
 		}
 	}
+	requireBound(t, bound)
+}
+
+// requireBound fails for every hookspec entry or native runner that Bind left out.
+func requireBound(t *testing.T, bound map[string]bool) {
+	t.Helper()
 	for _, s := range settings.Specs() {
 		if !bound[s.Name] {
 			t.Errorf("%s is declared in hookspec but Bind omits it", s.Name)
