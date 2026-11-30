@@ -420,12 +420,12 @@ func recordPinElsewhere(ctx context.Context, agent string, t providers.Target) b
 
 // PinnedTarget is t with the agent's pin as its model, spelled for t's provider, when it has one and the row serves it.
 func PinnedTarget(ctx context.Context, agent string, t providers.Target) providers.Target {
-	if pin := agentModelPinContext(ctx, agent); pin != "" && !recordPinElsewhere(ctx, agent, t) {
+	if pin := agentModelPinContext(ctx, agent); pin != "" {
 		now := time.Now()
 		switch m := router.SpellServed(t.Provider, pin, now); {
 		case m != "" && !router.PinMisfit(t.Provider, m, now):
 			t.Model = m
-		case t.Provider != nil:
+		case t.Provider != nil && !recordPinElsewhere(ctx, agent, t): // a pin routed to another provider never meant this row
 			if _, seen := pinMisfitNoted.LoadOrStore(agent+"\x00"+t.Provider.Name, true); !seen {
 				fmt.Fprintf(os.Stderr, "%s: record model %s does not fit %s; used %s\n", agent, pin, t.Provider.Name, t.Model)
 			}
