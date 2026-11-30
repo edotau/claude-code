@@ -37,7 +37,9 @@ Apply `agents/Plan.md` → Plan rules and Phase rules, then check:
    not a straw man.
 3. **Baseline:** Phase 0 covers the commands later phases change.
 4. **Tasks:** `owns:` names real edited paths for `docs-plan`; external-agent tasks name a `claude` fallback.
-5. **Cold start:** spec covered, no scope creep/placeholders, each code change carries its code.
+5. **Depth:** every task has `file:line` Today evidence, the exact change and a command with expected output, and
+   fits the leaf size (`agents/Plan.md` → Depth bar); flag a vague or oversized task.
+6. **Cold start:** spec covered, no scope creep/placeholders, each code change carries its code.
 
 Flag implementation blockers only, not wording, nice-to-haves or extra sections.
 Output verdict, then `[Phase X.Y]: issue — why it matters`.

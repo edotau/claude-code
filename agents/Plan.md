@@ -124,6 +124,23 @@ Every phase is:
   `findings: <path>#<key>` go before `owns:`; the first `bash` fence under `## Phases` is the wave gate, free of git
   write verbs; `claude-code agents ask --waves <plan>` runs it (template `## Tasks`).
 
+### Depth bar
+
+Owner, 2026-11-30: plans are detailed with a deep task breakdown. Match
+`~/.claude/memory/archive/plans/claude-code/2026-11-29-lane-lifecycle.md` (92 tasks). Every plan has:
+
+- **Today, per task** — the current behaviour with `file:line` evidence you read, then the exact change (code or
+  signature), then `Done when:` a command with its expected output. "Update X" with no Today and no output is a
+  placeholder.
+- **Leaf-sized breakdown** — sizing in `docs/templates/plan.md` → Tasks (one package or ≤3 files, ≤10 edits, one
+  45-minute leaf); a task over it splits. Each carries `leaf:`, `Agent:`, `Blocked by:` and `owns:`; the graph is
+  explicit so every unblocked task dispatches at once.
+- **Tables for cases** — a table per set of cases, options or assumptions (Target shape, Interface, Reuse map,
+  Lanes, Dispatch) instead of prose; each row cites its evidence.
+- **Decisions with numbers** — each `D<n>` has lettered options with effect, cost and a measured or counted figure.
+- **Risks with a catcher, and a negative check** — each risk names the check that catches it; each changed behaviour
+  has a control that must fail on the old behaviour.
+
 ### Delegation rules
 
 Build every plan for the widest parallel delegation, so the main session never restates strategy in prompts:
@@ -155,6 +172,7 @@ kimi, grok and qwen only.
 - [ ] Names and signatures are consistent across phases
 - [ ] No placeholders; every phase has a live check + scoped test command (main runs it at the head, never a leaf)
 - [ ] Dependencies and parallel-safe markers are explicit
+- [ ] Depth bar met: every task has Today (`file:line`), the change, a command with expected output
 - [ ] Verification commands use the repo's own tooling (`go test`, `make`, `.venv/bin/pytest` — never bare
       `python`/`pytest`)
 
