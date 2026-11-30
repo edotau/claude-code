@@ -54,14 +54,14 @@ func (r *Router) condemned(ctx context.Context, p *providers.Provider, v provide
 
 // loginText is an oauth row's client and log text for a condemned login, "" for other rows and the sp identity.
 func loginText(ctx context.Context, p *providers.Provider, v providers.AuthVerdict) string {
-	mode, _ := providers.ResolveIdentity(p.Identity, providers.IdentityFrom(ctx)) // headless is not valid here: auto
-	if p.Auth.Type != providers.AuthOAuth || mode == providers.IdentitySP {
+	kind := providers.CredentialKind(ctx, p)
+	if p.Auth.Type != providers.AuthOAuth || kind == providers.IdentitySP {
 		return ""
 	}
 	login := providers.LoginCommand(p.Name)
 	fallback := "no service principal is paired, so there was no fallback"
 	switch {
-	case mode == providers.IdentityUser:
+	case providers.IdentityFrom(ctx) == providers.IdentityUser:
 		fallback = "the service principal fallback was not used: this request required the user identity"
 	case providers.SPPresent(p):
 		fallback = "the paired service principal fallback was tried and failed"
