@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -758,7 +759,7 @@ func refExists(common, ref string) (exists, known bool) {
 	if err == nil {
 		return true, isHexSHA(strings.TrimSpace(string(data)))
 	}
-	if !os.IsNotExist(err) {
+	if !noLooseRef(err) {
 		return false, false
 	}
 	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
@@ -774,6 +775,11 @@ func refExists(common, ref string) (exists, known bool) {
 	}), true
 }
 
+// noLooseRef is a loose-ref read error meaning "look in packed-refs": missing, or a directory left at the path.
+func noLooseRef(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.EISDIR)
+}
+
 // refSHA reads ref from a loose file, else packed-refs; "" when the files cannot answer.
 func refSHA(common, ref string) string {
 	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
@@ -786,7 +792,7 @@ func refSHA(common, ref string) string {
 		}
 		return ""
 	}
-	if !os.IsNotExist(err) {
+	if !noLooseRef(err) {
 		return ""
 	}
 	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
