@@ -127,7 +127,7 @@ function handbackResult(v: Verdict): any {
   if (running.size > 0) throw new Error("handback: other tool calls are still running; call handback last, alone")
   if (!v.usage) { handbackRetries = 0; return undefined }
   const late = ++handbackRetries > HANDBACK_RETRIES
-  return { content: [{ type: "text", text: late ? "handback not retried again after " + HANDBACK_RETRIES + " incomplete calls; the run ends on its text answer (" + v.usage + ")"
+  return { content: [{ type: "text", text: late ? "handback accepted as given after " + HANDBACK_RETRIES + " incomplete calls; its schema check is the run's (" + v.usage + ")"
     : v.usage + "; call handback again with every field" }], details: {} }
 }
 
