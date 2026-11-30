@@ -100,7 +100,8 @@ diagnostics and dead code at once (R25); only owner judgments (R25, R27) wait.
 **Fix bar** (`review loop --fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no
 open MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never
 escalated or filed as techdebt); MEDIUM is fixed, contested or escalated; LOW cleanup is optional: a left LOW stays open
-below the bar, never blocks, is listed in the report, and main may file it as techdebt (owner, 2026-11-29). Aliases
+below the bar (`--fix all` puts LOW at the bar), never blocks there, is listed in the report, and main may file
+it as techdebt (owner, 2026-11-29). Aliases
 parse only (`p1`, `important`, `warn`, `nit`); output is upper-case.
 
 **Review loop (R28):** each lane runs `claude-code review loop` (`--mode review`) on its own diff in its lane gate,

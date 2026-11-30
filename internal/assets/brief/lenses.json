@@ -88,7 +88,7 @@
     "title": "Comprehension",
     "objective": "Read the attached file as someone who has just joined, with no history: first paraphrase its purpose, then examine its terms and report what such a reader cannot follow or would act on wrongly.",
     "questions": [
-      "First, paraphrase the purpose of the attached file in your own words: what is it for, and who is it for? If you cannot, say what prevents you before examining terms.",
+      "Before examining terms, paraphrase the attached file's purpose to yourself: what is it for, and who is it for? Do not print the paraphrase; if you cannot form one, report that as a HIGH finding naming what prevents it.",
       "Which term, acronym, id or name is used before it is defined, or never defined in the file or the file it points to?",
       "Which instruction can be read two ways, and what would each reading make the reader do?",
       "Which pointer (a path, a section name, a command) does not resolve? Open each one you cite.",
