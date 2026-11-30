@@ -95,11 +95,17 @@ func claimJevFill(key, brief string) bool {
 	return takeOverStaleMarker(own, marker)
 }
 
-// takeOverStaleMarker replaces a dead fill's marker with own; only the hook whose rename succeeds proceeds.
+// takeOverStaleMarker replaces a dead fill's marker with own; an O_EXCL lock per stale version admits one claimant.
 func takeOverStaleMarker(own, marker string) bool {
-	if fi, err := os.Stat(marker); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+	fi, err := os.Stat(marker)
+	if err != nil || time.Since(fi.ModTime()) <= jevFillStale {
 		return false
 	}
+	lock, err := os.OpenFile(fmt.Sprintf("%s.%d.take", marker, fi.ModTime().UnixNano()), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	_ = lock.Close()
 	taken := fmt.Sprintf("%s.%d.%x", marker, os.Getpid(), rand.Uint64())
 	if os.Rename(marker, taken) != nil { // ENOENT: another hook took the marker
 		return false
