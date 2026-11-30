@@ -77,8 +77,12 @@ func (g *checkGroup) unvetted(ctx context.Context, pkgs []string, res GateResult
 		return nil
 	}
 	ls, err := g.loadState(ctx, pkgs, true)
-	if err != nil { // vet already ran; the export load adds only extra "not run" notes
-		return nil
+	if err != nil { // vet skipped some pkgs; none of them may read as clean
+		out := make([]Finding, len(pkgs))
+		for i, p := range pkgs {
+			out[i] = Finding{Path: strings.TrimPrefix(p, "./"), Tool: res.Name, Message: "not checked (dependency build check failed: " + err.Error() + ")"}
+		}
+		return out
 	}
 	return ls.findings(pkgs, res.Name, false)
 }
@@ -120,7 +124,7 @@ func failures(graph diff.GoGraph, dirOf map[string]string, failed map[string]*di
 		if failed[at] == nil {
 			failed[at] = p.Error
 		}
-		if prod[at] == nil && !strings.Contains(id, " [") {
+		if prod[at] == nil && graph.Dirs[id] == at {
 			prod[at] = p.Error
 		}
 	}
