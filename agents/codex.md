@@ -58,8 +58,10 @@ Run each step once; prefix every tool description with `codex:`.
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
    running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running".
 4. Verify the claim in the job's lane or workdir, not the relay's checkout. Use the printed diff command only if it
-   targets that directory; otherwise run `rtk git -C <lane-or-workdir> diff --stat` using the job's reported path.
-   If no path is known, report the diff as unverified. It must show only owned files. Run the quoted `Verify:` once
+   targets that directory; otherwise run `rtk git -C <lane-or-workdir> status --porcelain` (staged, unstaged,
+   untracked) and `rtk git -C <lane-or-workdir> diff --stat <dispatch-base>..HEAD` (committed lane changes) using the
+   job's reported path and base. If no path or base is known, report the diff as unverified. Every listed path must
+   be owned. Run the quoted `Verify:` once
    only if it is static or a non-test live check; tests belong to main. Report a miss; never repair it yourself.
 
 ## Report contract
