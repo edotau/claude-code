@@ -158,16 +158,27 @@ func TestPartitionIncludesSubmoduleFiles(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(inner, ".gitignore"), []byte("gen/\n.DS_Store\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	git(inner, "init", "-q")
 	git(inner, "add", ".")
 	git(inner, "commit", "-q", "-m", "m")
 	git(root, "init", "-q")
 	git(root, "add", ".")
+	for _, junk := range []string{"gen/g.go", ".DS_Store"} { // ignored by the submodule's own .gitignore
+		if err := os.MkdirAll(filepath.Join(inner, filepath.Dir(junk)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(inner, junk), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err := Partition(root, []string{"a", "sub"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Counts.Files != 2 {
-		t.Errorf("files = %d, want 2 (a/x.go and the submodule's m.go)", res.Counts.Files)
+	if res.Counts.Files != 3 { // x.go, m.go and the submodule's .gitignore
+		t.Errorf("files = %d, want 3 without the submodule's ignored files", res.Counts.Files)
 	}
 }

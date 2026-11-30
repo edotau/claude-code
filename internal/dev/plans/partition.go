@@ -117,22 +117,34 @@ func partitionSplit(p WorkPartition) []WorkPartition {
 
 // partitionKeep drops what git ignores (.DS_Store) inside a repo, else only OS junk names; real dotfiles stay.
 func partitionKeep(root string) func(string) bool {
-	listed, err := proc.GitNUL(context.Background(), root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	set, err := partitionListed(root)
 	if err != nil {
 		return func(name string) bool { return !slices.Contains([]string{".DS_Store", "Thumbs.db"}, path.Base(name)) }
 	}
+	return func(name string) bool { return set[name] }
+}
+
+// partitionListed is git's non-ignored files under dir; a submodule is one gitlink entry, so its listing is joined in.
+func partitionListed(dir string) (map[string]bool, error) {
+	listed, err := proc.GitNUL(context.Background(), dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
 	set := make(map[string]bool, len(listed))
 	for _, name := range listed {
+		if info, statErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); statErr == nil && info.IsDir() {
+			inner, innerErr := partitionListed(filepath.Join(dir, filepath.FromSlash(name)))
+			for n := range inner {
+				set[path.Join(name, n)] = true
+			}
+			if innerErr != nil {
+				set[name] = true
+			}
+			continue
+		}
 		set[name] = true
 	}
-	return func(name string) bool { // a submodule is one gitlink entry; its files are not listed
-		for n := name; n != "."; n = path.Dir(n) {
-			if set[n] {
-				return true
-			}
-		}
-		return false
-	}
+	return set, nil
 }
 
 func partitionFiles(root string, inputs []string) (all, bases, dirs []string, err error) {
