@@ -249,8 +249,13 @@ func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
 	if !slices.Equal(vendors, want) || len(got.DatabricksProfiles) != 3 {
 		t.Fatalf("staged vendors = %+v, profiles %v", vendors, got.DatabricksProfiles)
 	}
-	listProfiles = func() ([]string, error) { return []string{"dev"}, nil }
+	if res, err := linkExtension(src, extensionsDir, true); err != nil || res.Changed {
+		t.Fatalf("check right after staging = %+v, %v; want in sync", res, err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "lib.js"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if res, err := linkExtension(src, extensionsDir, true); err != nil || !res.Changed {
-		t.Fatalf("check after a profile change = %+v, %v; want Changed", res, err)
+		t.Fatalf("check after a new source entry = %+v, %v; want Changed", res, err)
 	}
 }

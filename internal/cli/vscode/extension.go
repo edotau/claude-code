@@ -141,7 +141,7 @@ func stageExtension(source string, check bool) (dir string, stale bool, err erro
 	}
 	dir = filepath.Join(paths.StateDir(), "vscode", filepath.Base(source))
 	current, readErr := os.ReadFile(filepath.Join(dir, "package.json"))
-	stale = readErr != nil || !bytes.Equal(current, manifest)
+	stale = readErr != nil || !bytes.Equal(current, manifest) || !linksInto(source, dir)
 	if check {
 		return dir, stale, nil
 	}
@@ -204,10 +204,26 @@ func writeStaged(source, dir string, manifest []byte) error {
 		return err
 	}
 	if err := os.Rename(next, dir); err != nil {
-		_ = os.Rename(prev, dir)
-		return err
+		return errors.Join(err, os.Rename(prev, dir))
 	}
 	return os.RemoveAll(prev)
+}
+
+// linksInto reports whether dir links every non-manifest entry of source back to source.
+func linksInto(source, dir string) bool {
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() == "package.json" {
+			continue
+		}
+		if got, err := os.Readlink(filepath.Join(dir, e.Name())); err != nil || got != filepath.Join(source, e.Name()) {
+			return false
+		}
+	}
+	return true
 }
 
 // fillStaged writes manifest into a new dir and links every other top-level entry of source beside it.
