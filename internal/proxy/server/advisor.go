@@ -66,7 +66,7 @@ func (r *Router) settingsAdvisorID() string {
 	return r.advisorID
 }
 
-// withAdvisorTool adds the advisor tool to a Databricks request with tools and none, if settings name one and it can run.
+// withAdvisorTool adds the advisor tool to a Databricks request with tools and none, if settings name one.
 func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
 	if count || !anthropic || t.Provider.Preset != providers.PresetDatabricks {
 		return body
