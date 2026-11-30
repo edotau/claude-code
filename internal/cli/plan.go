@@ -411,14 +411,8 @@ func cmdPlanTick(args []string) int {
 	if fs.NArg() != 0 {
 		return helptext.FailUsage("plan tick: takes no positional arguments")
 	}
-	if (*all || *archive) && !*audit {
-		return helptext.FailUsage("plan tick: --all and --archive require --audit")
-	}
-	if *audit && (*rng != "" || *plan != "" || *verify) {
-		return helptext.FailUsage("plan tick: --audit takes neither --range, --plan nor --verify")
-	}
-	if *verify && (*rng != "" || *dryRun) {
-		return helptext.FailUsage("plan tick: --verify takes neither --range nor --dry-run")
+	if msg := tickFlagConflict(*rng != "", *plan != "", *dryRun, *audit, *all || *archive, *verify); msg != "" {
+		return helptext.FailUsage("plan tick: %s", msg)
 	}
 	if *verify {
 		return runTickVerify(*plan, *sha, tasks, *session)
@@ -438,6 +432,19 @@ func cmdPlanTick(args []string) int {
 		return cmdPlanAudit(top, plans.AuditOpts{DryRun: *dryRun, All: *all}, *archive, *format)
 	}
 	return tickRange(top, *rng, *plan, *dryRun)
+}
+
+// tickFlagConflict names the first incompatible flag combination of plan tick, or "".
+func tickFlagConflict(hasRange, hasPlan, dryRun, audit, auditOnly, verify bool) string {
+	switch {
+	case auditOnly && !audit:
+		return "--all and --archive require --audit"
+	case audit && (hasRange || hasPlan || verify):
+		return "--audit takes neither --range, --plan nor --verify"
+	case verify && (hasRange || dryRun):
+		return "--verify takes neither --range nor --dry-run"
+	}
+	return ""
 }
 
 func tickRange(top, rng, plan string, dryRun bool) int {
