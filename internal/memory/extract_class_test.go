@@ -49,9 +49,10 @@ func TestExtractClassOfTable(t *testing.T) {
 }
 
 func TestExtractClassTotalsGroupsAndSorts(t *testing.T) {
+	const unclassedSize = 100 // a row with no class must be left out of every total, bytes included
 	rows := []extractRow{
 		{Path: "z.md", Size: 5, Class: classHandoffWeek},
-		{Path: "skip.md", Size: 100},
+		{Path: "skip.md", Size: unclassedSize},
 		{Path: "b.md", Size: 3, Class: classEmpty},
 		{Path: "a.md", Size: 4, Class: classEmpty},
 	}
