@@ -284,6 +284,7 @@ func checkEdit(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	}
 	lane := laneVerdict(ctx, in, cmd, edits)
 	if lane.Decision != core.Allow {
+		lane.Context = core.JoinContext(quick.Context, lane.Context)
 		return lane
 	}
 	res := checkRest(ctx, in, cmd, edits, git)
@@ -292,11 +293,11 @@ func checkEdit(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	return res
 }
 
-// quickKind is the seen store of the quick lanes this session's edits already went to.
-const quickKind = "worktree-quick"
+// quickFileKind is the seen store of the files (keyed by rel) this session's edits went to in its quick lane.
+const quickFileKind = "worktree-quick-file"
 
-// quickEditTools are the edit tools a quick lane takes; each names its one file in file_path.
-var quickEditTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true}
+// quickEditTools are the lower-cased edit tools a quick lane takes, each naming one file_path.
+var quickEditTools = map[string]bool{"edit": true, "write": true, "multiedit": true}
 
 // quickTarget is a call's tracked live-checkout file and its copy in this session's quick lane.
 type quickTarget struct {
@@ -312,28 +313,41 @@ func quickOn(in *core.Input) bool {
 
 // quickFile is the call's file when it sits in the live checkout itself (not a linked worktree); ok false otherwise.
 func quickFile(in *core.Input) (quickTarget, bool) {
-	raw := in.Nested("tool_input", "file_path")
-	if raw == "" || !quickOn(in) {
+	if !quickOn(in) { // first, so other agents' Read calls (the spec cannot split matchers per agent) return before any I/O
 		return quickTarget{}, false
 	}
+	raw := in.Nested("tool_input", "file_path")
 	p := paths.Real(paths.AnchorPath(raw, in.CWD))
 	live := paths.Real(paths.ConfigDir())
 	if top, _ := paths.CheckoutOf(filepath.Dir(p)); top == "" || paths.Real(top) != live {
 		return quickTarget{}, false
 	}
 	rel, ok := paths.RelWithin(live, p)
-	if !ok || rel == "" || rel == "." {
+	if raw == "" || !ok || rel == "" || rel == "." {
 		return quickTarget{}, false
 	}
-	sid := in.SessionID[:min(8, len(in.SessionID))]
-	name := "quick-" + paths.Slug(sid, "", 8, "session")
+	sid := in.SessionID[:min(16, len(in.SessionID))]
+	name := "quick-" + paths.Slug(sid, "", 16, "session")
 	return quickTarget{live: live, rel: rel, name: name, lane: filepath.Join(worktree.Root(live), name)}, true
 }
 
-// tracked reports whether t's file is in the live checkout's index: untracked and ignored files stay where they are.
-func (t quickTarget) tracked(ctx context.Context) (bool, error) {
-	hits, err := gitPaths(ctx, t.live, t.live, "ls-files", "-z", "--", ":(literal)"+t.rel)
-	return len(hits) > 0, err
+// errUntracked keeps an untracked or ignored file where it is, without a note.
+var errUntracked = errors.New("untracked")
+
+// movable is nil when t's file is tracked in the live checkout and clean there.
+func (t quickTarget) movable(ctx context.Context) error {
+	hits, err := gitPaths(ctx, t.live, t.live, "ls-files", "-z", "--", ":(literal)"+t.rel) // untracked/ignored stay put
+	if err != nil {
+		return err
+	} else if len(hits) == 0 {
+		return errUntracked
+	}
+	if dirty, err := gitPaths(ctx, t.live, t.live, "diff", "--name-only", "-z", "HEAD", "--", ":(literal)"+t.rel); err != nil {
+		return err
+	} else if len(dirty) > 0 {
+		return errors.New("live file has uncommitted changes")
+	}
+	return nil
 }
 
 // rewrite points the call's file_path at file, with note as the model's context.
@@ -349,10 +363,10 @@ func (t quickTarget) rewrite(in *core.Input, file, note string) core.Result {
 // quickEdit moves a main-session tracked live-checkout edit to lane quick-<session>; else unchanged, a failure noted.
 func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool) {
 	t, ok := quickFile(in)
-	if !ok || !quickEditTools[in.CanonicalTool()] {
+	if !ok || !quickEditTools[strings.ToLower(in.CanonicalTool())] {
 		return core.Result{}, false
 	}
-	if ok, err := t.tracked(ctx); err != nil || !ok {
+	if err := t.movable(ctx); err != nil {
 		return quickSkip(t, err), false
 	}
 	dir, err := quickLane(ctx, in, t)
@@ -360,72 +374,100 @@ func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool
 		return quickSkip(t, err), false
 	}
 	file := filepath.Join(dir, t.rel)
-	if _, err := os.Stat(file); err != nil && in.CanonicalTool() != "Write" {
-		return quickSkip(t, fmt.Errorf("lane %s has no %s (not on its base)", t.name, t.rel)), false
+	if _, err := os.Stat(file); err != nil && !strings.EqualFold(in.CanonicalTool(), "Write") {
+		return quickSkip(t, fmt.Errorf("lane %s has no %s", t.name, t.rel)), false
 	}
 	note := fmt.Sprintf("worktree-claim-check: quick lane: this edit of %s goes to lane %s (%s), not the live checkout; "+
-		"if Claude Code says the file was not read, Read %s and retry; commit in the lane, then claude-code worktree land %s",
+		"if Claude Code says the file was not read, Read %s and retry; Grep and Glob still see the live copy; "+
+		"commit in the lane, then claude-code worktree land %s",
 		t.rel, t.name, file, file, t.name)
 	res = t.rewrite(in, file, note)
-	return res, res.UpdatedInput != nil
+	moved = res.UpdatedInput != nil
+	if moved {
+		_, _ = core.SeenAdd(quickFileKind, in.SessionID, t.rel) // only files edited in the lane are read from it
+	}
+	return res, moved
 }
 
-// quickSkip is the fail-open note for an edit that stays in the live checkout; nil err (untracked) notes nothing.
+// quickSkip is the fail-open note for an edit that stays in the live checkout; errUntracked notes nothing.
 func quickSkip(t quickTarget, err error) core.Result {
-	if err == nil {
+	if err == nil || errors.Is(err, errUntracked) {
 		return core.Result{}
 	}
 	return core.Result{Context: fmt.Sprintf("worktree-claim-check: quick lane %s not used (%s); this edit of %s goes to the live checkout unchanged",
 		t.name, textutil.FirstLine(err.Error()), t.rel)}
 }
 
-// quickCreateReserve is the rollback time worktree.Create keeps off Deadline; adding it leaves git the hook's budget.
-const quickCreateReserve = 10 * time.Second
+// quickCreateArg is the private detached entry that makes a quick lane outside the hook's budget (like laneland's).
+const quickCreateArg = "quick-lane-create"
 
-// quickLane is the session's quick lane directory, made on first use by worktree.Create (as `worktree create` is).
-func quickLane(ctx context.Context, in *core.Input, t quickTarget) (string, error) {
-	if _, err := os.Stat(filepath.Join(t.lane, ".git")); err == nil {
-		if seen, err := core.SeenHas(quickKind, in.SessionID, t.lane); err == nil && seen {
-			return t.lane, nil
+func init() {
+	if len(os.Args) == 5 && os.Args[1] == quickCreateArg {
+		repo, err := worktree.ResolveRepo(os.Args[2])
+		if err == nil {
+			_, _ = worktree.Create(repo, os.Args[3], worktree.CreateOptions{Session: os.Args[4]}) // resumes a half-made one
 		}
+		os.Exit(0)
 	}
-	repo, err := worktree.ResolveRepo(t.live)
-	if err != nil {
-		return "", err
-	}
-	opt := worktree.CreateOptions{Session: in.SessionID}
-	if deadline, ok := ctx.Deadline(); ok {
-		opt.Deadline = deadline.Add(quickCreateReserve)
-	}
-	dest, err := worktree.Create(repo, t.name, opt)
-	if err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err // the hook's budget is spent: the dispatcher drops a late rewrite anyway
-	}
-	if paths.Real(dest) == paths.Real(t.lane) {
-		_, _ = core.SeenAdd(quickKind, in.SessionID, t.lane) // a store error only costs the next edit a Create
-	}
-	return dest, nil
 }
 
-// quickRead points a main-session Read of a tracked live-checkout file at its quick-lane copy once that lane holds it.
+// laneComplete: dir has a .git file and its HEAD resolves, so a create that was killed halfway does not count.
+func laneComplete(ctx context.Context, dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, ".git"))
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	_, err = proc.RunGit(ctx, dir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	return err == nil
+}
+
+// quickLane is the complete quick lane dir; a missing or half-made one is made detached and this edit passes through.
+func quickLane(ctx context.Context, in *core.Input, t quickTarget) (string, error) {
+	if !laneComplete(ctx, t.lane) {
+		if self, err := paths.SelfBinary(); err == nil { // a no-op under test
+			proc.SpawnDetached(self, []string{quickCreateArg, t.live, t.name, in.SessionID}, paths.ConfigDir(), nil)
+		}
+		return "", errors.New("lane is being created in the background; edits go to it from the next one")
+	}
+	return t.lane, laneFresh(ctx, in, t)
+}
+
+// laneFresh: t's file in the lane is live HEAD's blob or was edited there; else fast-forward a clean lane, or error.
+func laneFresh(ctx context.Context, in *core.Input, t quickTarget) error {
+	if seen, err := core.SeenHas(quickFileKind, in.SessionID, t.rel); err == nil && seen {
+		return nil
+	}
+	liveBlob, err := proc.RunGit(ctx, t.live, "rev-parse", "--verify", "-q", "HEAD:"+t.rel)
+	if err != nil {
+		return err
+	}
+	if laneBlob, err := proc.RunGit(ctx, t.lane, "rev-parse", "--verify", "-q", "HEAD:"+t.rel); err == nil && laneBlob == liveBlob {
+		return nil
+	}
+	if dirty, err := proc.RunGit(ctx, t.lane, "status", "--porcelain"); err != nil || strings.TrimSpace(dirty) != "" {
+		return fmt.Errorf("lane %s is behind live HEAD and not clean", t.name)
+	}
+	head, err := proc.RunGit(ctx, t.live, "rev-parse", "--verify", "HEAD")
+	if err == nil {
+		_, err = proc.RunGit(ctx, t.lane, "merge", "--ff-only", strings.TrimSpace(head))
+	}
+	if err != nil {
+		return fmt.Errorf("lane %s is behind live HEAD and cannot fast-forward", t.name)
+	}
+	return nil
+}
+
+// quickRead points a main-session Read of a file this session edited in its quick lane at the lane's copy.
 func quickRead(in *core.Input) core.Result {
-	t, ok := quickFile(in)
+	t, ok := quickFile(in) // quickOn is checked first: other agents and subagents return before any I/O
 	if !ok {
 		return core.Result{}
 	}
+	if seen, err := core.SeenHas(quickFileKind, in.SessionID, t.rel); err != nil || !seen {
+		return core.Result{}
+	}
 	file := filepath.Join(t.lane, t.rel)
-	if _, err := os.Stat(filepath.Join(t.lane, ".git")); err != nil {
-		return core.Result{}
-	}
 	if _, err := os.Stat(file); err != nil {
-		return core.Result{}
-	}
-	ctx, cancel := core.HookContext("worktree-claim-check")
-	defer cancel()
-	if ok, err := t.tracked(ctx); err != nil || !ok {
 		return core.Result{}
 	}
 	return t.rewrite(in, file, fmt.Sprintf("worktree-claim-check: quick lane: this Read opens lane %s's copy of %s (%s), where this session's edits of it go",
