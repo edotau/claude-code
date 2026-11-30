@@ -32,7 +32,7 @@ func cmdClaude(args []string) int {
 	}
 	code := claude.Launch("", args)
 	if code == 0 && len(args) == 1 && helptext.WantsHelp(args) { // claude's own help is relayed; say what the harness takes first
-		fmt.Println("\nclaude-code claude takes --profile P --model M --as user|sp --overlay F\n" +
+		fmt.Println("\nclaude-code claude takes --profile P --model M --user --overlay F\n" +
 			"--keep-env NAMES --print-env; everything else goes to claude.\n" +
 			"claude-code claude catalog [list|check|sync] = Databricks endpoints claude can use.\n" +
 			"claude-code claude review [scope] --overlay '{\"cloud\":true}' = cloud ultrareview.")

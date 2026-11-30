@@ -134,9 +134,9 @@ func TestLaunchOverlayIdentityAndRemote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := agent.LaunchOptions{Overlay: `{"provider":"databricks","profile":"qa","identity":"sp","remote":"relay"}`}
+	o := agent.LaunchOptions{Overlay: `{"provider":"databricks","profile":"qa","identity":"user","remote":"relay"}`}
 	ctx, err := agent.ApplyLaunchOverlay(t.Context(), reg, &o, true)
-	if err != nil || providers.IdentityFrom(ctx) != "sp" || proc.Value(ctx, egress.EnvHost) != "relay" || o.Provider != "qa" {
+	if err != nil || providers.IdentityFrom(ctx) != "user" || proc.Value(ctx, egress.EnvHost) != "relay" || o.Provider != "qa" {
 		t.Fatalf("identity %q, remote %q, profile %q, error %v", providers.IdentityFrom(ctx), proc.Value(ctx, egress.EnvHost), o.Provider, err)
 	}
 }
@@ -253,7 +253,7 @@ func TestResolveAllUnverifiedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := resolve.All(context.Background(), reg, agent.ModelQuery{Agent: "opencode", Model: "opus", Identity: "sp", Account: "parent"}, false)
+	rows := resolve.All(context.Background(), reg, agent.ModelQuery{Agent: "opencode", Model: "opus", Identity: "user", Account: "parent"}, false)
 	for _, row := range rows {
 		if row.Route != nil && row.Route.Identity != "" {
 			t.Error("all-profiles inherited the input route's identity")
