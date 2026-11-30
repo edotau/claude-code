@@ -57,14 +57,24 @@ func deviceLogin(host, path string) bool {
 
 // Snapshot optional routing hints once; opening a URL must not invoke kubectl or az.
 var localDeviceHosts = sync.OnceValue(func() map[string]bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
+	home, _ := os.UserHomeDir()
+	kube := os.Getenv("KUBECONFIG")
+	if kube == "" && home != "" {
+		kube = filepath.Join(home, ".kube", "config")
 	}
-	return loadDeviceHosts(filepath.Join(home, ".kube", "config"), filepath.Join(home, ".azure", "azureProfile.json"))
+	azureDir := os.Getenv("AZURE_CONFIG_DIR")
+	if azureDir == "" && home != "" {
+		azureDir = filepath.Join(home, ".azure")
+	}
+	azure := ""
+	if azureDir != "" {
+		azure = filepath.Join(azureDir, "azureProfile.json")
+	}
+	return loadDeviceHosts(kube, azure)
 })
 
 // Unreadable or malformed optional profiles contribute no hints, without blocking the other source or the opener.
+// kubePath may be a path list (os.PathListSeparator), as in KUBECONFIG; every readable file is merged.
 func loadDeviceHosts(kubePath, azurePath string) map[string]bool {
 	hosts := make(map[string]bool)
 	var kube struct {
@@ -74,7 +84,12 @@ func loadDeviceHosts(kubePath, azurePath string) map[string]bool {
 			} `yaml:"cluster"`
 		} `yaml:"clusters"`
 	}
-	if data, err := os.ReadFile(kubePath); err == nil && yaml.Unmarshal(data, &kube) == nil {
+	for _, kp := range filepath.SplitList(kubePath) {
+		kube.Clusters = nil
+		data, err := os.ReadFile(kp)
+		if err != nil || yaml.Unmarshal(data, &kube) != nil {
+			continue
+		}
 		for _, c := range kube.Clusters {
 			h := deviceConfigHost(c.Cluster.Server)
 			if h == "" {
@@ -92,7 +107,7 @@ func loadDeviceHosts(kubePath, azurePath string) map[string]bool {
 			}
 		}
 	}
-	if data, err := os.ReadFile(azurePath); err == nil {
+	if data, err := os.ReadFile(azurePath); azurePath != "" && err == nil {
 		var profile any
 		// Azure CLI profiles may be written as UTF-8 with a BOM.
 		if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &profile) == nil {
