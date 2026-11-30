@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/token"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +20,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/checker"
 	"golang.org/x/tools/go/analysis/unitchecker"
+	"golang.org/x/tools/go/packages"
 )
 
 // Exit codes: findings and load or usage errors, as `agents lint` reads them.
@@ -62,7 +66,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	var found []Finding
 	if fix {
-		err = fixFiles(patterns, cwd, stderr)
+		err = fixAll(patterns, cwd, stderr)
 	} else {
 		found, err = run(patterns, cwd, stderr)
 	}
@@ -266,4 +270,144 @@ func inCheckout(file, cwd string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// fixTools are the suites whose suggested fixes -fix applies.
+var fixTools = []string{"modernize", "perfsprint"}
+
+// edit is one byte-range replacement in a file.
+type edit struct {
+	start, end int
+	text       string
+}
+
+// overlaps reports edits that cannot both apply: crossing ranges or inserts at one offset.
+func (e edit) overlaps(o edit) bool {
+	return e.start == o.start || (e.start < o.end && o.start < e.end)
+}
+
+// fixAll applies analyzer fixes to package patterns (named files get none), then formats.
+func fixAll(patterns []string, cwd string, stderr io.Writer) error {
+	if named, _ := fileArgs(patterns); !named {
+		if err := applyFixes(patterns, cwd, stderr); err != nil {
+			return err
+		}
+	}
+	return fixFiles(patterns, cwd, stderr)
+}
+
+// applyFixes applies each modernize and perfsprint diagnostic's first fix; an overlapping fix is skipped whole.
+func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
+	table, err := suites()
+	if err != nil {
+		return err
+	}
+	tools := map[string]suite{}
+	var as []*analysis.Analyzer
+	for _, s := range table {
+		if slices.Contains(fixTools, s.tool) {
+			as = append(as, s.analyzers...)
+			for _, a := range s.analyzers {
+				tools[a.Name] = s
+			}
+		}
+	}
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true}, patterns...)
+	if err != nil {
+		return err
+	}
+	pkgs = slices.DeleteFunc(pkgs, func(p *packages.Package) bool {
+		if len(p.Errors) > 0 {
+			fmt.Fprintf(stderr, "goanalyze: no analyzer fixes for %s: %v\n", p.ID, p.Errors[0])
+		}
+		return len(p.Errors) > 0
+	})
+	graph, err := checker.Analyze(as, pkgs, nil)
+	if err != nil {
+		return err
+	}
+	byFile := collectEdits(graph, tools, cwd, stderr)
+	for _, p := range slices.Sorted(maps.Keys(byFile)) {
+		if err := writeEdited(p, byFile[p], cwd, stderr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// collectEdits gathers non-conflicting fix edits per file, skipping generated, excluded and nolint-covered findings.
+func collectEdits(graph *checker.Graph, tools map[string]suite, cwd string, stderr io.Writer) map[string][]edit {
+	byFile, src, gen := map[string][]edit{}, sources{}, generated{}
+	for _, act := range graph.Roots {
+		if act.Err != nil {
+			fmt.Fprintf(stderr, "goanalyze: no fixes from %s: %v\n", act, act.Err)
+			continue
+		}
+		for _, d := range act.Diagnostics {
+			if len(d.SuggestedFixes) == 0 {
+				continue
+			}
+			pos := act.Package.Fset.PositionFor(d.Pos, false)
+			f := finding(act.Analyzer.Name, vetDiag{Posn: pos.String(), Message: d.Message}, tools[act.Analyzer.Name], cwd)
+			if f.file == "" || gen.is(f.file) || !src.keep(f) {
+				continue
+			}
+			planned, ok := planFix(act.Package.Fset, d.SuggestedFixes[0], byFile)
+			if !ok {
+				fmt.Fprintf(stderr, "goanalyze: skipped conflicting fix at %s\n", pos)
+				continue
+			}
+			for p, es := range planned {
+				byFile[p] = append(byFile[p], es...)
+			}
+		}
+	}
+	return byFile
+}
+
+// planFix returns the fix's new edits per file, or false when one overlaps a different accepted edit.
+func planFix(fset *token.FileSet, fix analysis.SuggestedFix, have map[string][]edit) (map[string][]edit, bool) {
+	planned := map[string][]edit{}
+	for _, te := range fix.TextEdits {
+		end := cmp.Or(te.End, te.Pos)
+		start, stop := fset.PositionFor(te.Pos, false), fset.PositionFor(end, false)
+		e := edit{start: start.Offset, end: stop.Offset, text: string(te.NewText)}
+		dup := false
+		for _, o := range append(slices.Clone(have[start.Filename]), planned[start.Filename]...) {
+			if o == e {
+				dup = true
+				break
+			}
+			if o.overlaps(e) {
+				return nil, false
+			}
+		}
+		if !dup {
+			planned[start.Filename] = append(planned[start.Filename], e)
+		}
+	}
+	return planned, true
+}
+
+// writeEdited applies a file's edits back to front and writes the formatted result; unparsable output is not written.
+func writeEdited(p string, es []edit, cwd string, stderr io.Writer) error {
+	src, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(es, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
+	out := string(src)
+	for _, e := range es {
+		if e.end > len(out) {
+			fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: file changed since load\n", relPath(p, cwd))
+			return nil
+		}
+		out = out[:e.start] + e.text + out[e.end:]
+	}
+	res, err := formatted(p, []byte(out))
+	if err != nil {
+		fmt.Fprintf(stderr, "goanalyze: skipped fixes in %s: result does not parse: %v\n", relPath(p, cwd), err)
+		return nil
+	}
+	return writeAtomic(p, res)
 }
