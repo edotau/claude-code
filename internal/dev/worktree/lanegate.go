@@ -137,7 +137,7 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 
 // finalRound runs the lander's other-family round after a self round or a moved head; why: the round did not complete.
 func finalRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
-	if !v.Found || (v.Phase != "self" && v.Phase != "final") || v.covers(ctx, tree, target) != (v.Phase == "self") {
+	if !v.Found || (v.Phase != "self" && v.Phase != "final") || (v.Phase == "final" && v.covers(ctx, tree, target)) {
 		return v, "", nil
 	}
 	cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)
@@ -258,8 +258,9 @@ type HeadTestResult struct {
 	Err    error
 }
 
-// queueHeadTest queues one go test row over from..to's changed packages and importers; a failure never reverts.
-func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to string) *HeadTestResult {
+// queueHeadTest queues one go test row over span.Base..span.SHA (Session: the lander); a failure never reverts.
+func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditItem) *HeadTestResult {
+	from, to, session := span.Base, span.SHA, span.Session
 	if _, err := runGit(ctx, repo.Main, nil, "cat-file", "-e", to+":go.mod"); from == to || err != nil || auditCommand == "" {
 		return nil // not the dirty live tree, or the audit command is swapped off
 	}
@@ -283,7 +284,7 @@ func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to st
 		}
 		patterns, n = strings.Join(mapStrings(pkgs, func(p string) string { return "./" + p }), " "), len(pkgs)
 	}
-	return spoolHeadTest(req, AuditItem{Repo: repo.Main, Base: from, SHA: to, Queued: time.Now().UnixNano(), Kind: AuditKindTest, Pkgs: patterns}, n)
+	return spoolHeadTest(req, AuditItem{Repo: repo.Main, Base: from, SHA: to, Queued: time.Now().UnixNano(), Kind: AuditKindTest, Pkgs: patterns, Lane: req.Name, Session: session}, n)
 }
 
 // spoolHeadTest queues the test row (n packages, 0 = all) and prints the one line the land shows.

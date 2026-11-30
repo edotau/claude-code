@@ -82,7 +82,7 @@ func drainAndTest(ctx context.Context, repo *Repo, req LandRequest) ([]DrainResu
 	if req.NoVerify || req.FullVerify || req.Verify != "" || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
 		return res, nil
 	}
-	return res, queueHeadTest(ctx, repo, req, before, headOf(repo.Main))
+	return res, queueHeadTest(ctx, repo, req, AuditItem{Base: before, SHA: headOf(repo.Main)})
 }
 
 func readyLanes(repo *Repo, readOnly bool) (names []string) {
