@@ -298,7 +298,14 @@ func (m *moduleStats) record(row signalRow) {
 		m.Denies++
 	case "overrun":
 		m.Overruns++
-		return // counted apart, never a p95 sample
+		// counted apart, never a p95 sample, but the time still counts toward Wait
+		if ms, err := strconv.ParseFloat(string(row.MS), 64); err == nil && ms >= 0 && len(row.MS) > 0 && row.MS[0] <= '9' {
+			if m.Wait == nil {
+				m.Wait = map[string]float64{}
+			}
+			m.Wait[row.Tool] += ms * float64(max(1, row.N))
+		}
+		return
 	}
 	if len(row.Hist) > 0 {
 		for i, calls := range row.Hist[:min(len(row.Hist), len(foldHistEdges))] {

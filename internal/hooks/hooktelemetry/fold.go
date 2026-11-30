@@ -74,6 +74,9 @@ func (st *foldState) add(r Row) {
 	b := foldBucket(ms)
 	for i, e := range st.Rows {
 		if e.Event == r.Event && e.Module == r.Module {
+			if e.N > 0 && e.Hist == ([4]int{}) {
+				st.Rows[i].Hist[foldBucket(e.Max)] = e.N // legacy entry: approximate its calls at its max
+			}
 			st.Rows[i].N, st.Rows[i].Max = e.N+1, max(e.Max, ms)
 			st.Rows[i].Hist[b]++
 			return
