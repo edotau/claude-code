@@ -698,13 +698,14 @@ func TestPlanGateRewritesStrandedPlan(t *testing.T) {
 	}
 	b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": repo,
 		"tool_input": map[string]string{"file_path": filepath.Join(repo, "my-plan.md"), "content": "x"}})
-	codex := Placement(core.ParseInputFor(bytes.NewReader(b), core.AgentCodex)) // codex cannot rewrite: deny names both ways out
-	if codex.Decision != core.Block || !strings.Contains(codex.Reason, want) || !strings.Contains(codex.Reason, "touch "+filepath.Join(repo, "my-plan.md")) {
-		t.Errorf("codex deny = %q, want the dated path and the create-it-empty escape", codex.Reason)
+	codex := Placement(core.ParseInputFor(bytes.NewReader(b), core.AgentCodex)) // codex cannot rewrite: the write proceeds with a note
+	if codex.Decision == core.Block || codex.UpdatedInput != nil || !strings.Contains(codex.SystemMessage, want) ||
+		!strings.Contains(codex.SystemMessage, "touch "+filepath.Join(repo, "my-plan.md")) {
+		t.Errorf("codex = %+v, want an allow noting the dated path and the create-it-empty escape", codex)
 	}
 	for _, p := range []string{filepath.Join(repo, "notes.md"), filepath.Join(repo, "src", "plan.md"), filepath.Join(cfg, "plans", "2026-01-01-x.md")} {
-		if r := run("default", p); r.UpdatedInput != nil || strings.Contains(r.Reason, "plan-path") {
-			t.Errorf("%s = %+v, want no plan-path rewrite", p, r)
+		if got, _ := run("default", p).UpdatedInput["file_path"].(string); strings.HasPrefix(got, plans.Home(repo)) {
+			t.Errorf("%s moved to %s, want no plan-path rewrite", p, got)
 		}
 	}
 	bare := t.TempDir() // a cwd in no git repo passes, as docs-placement says
@@ -715,7 +716,7 @@ func TestPlanGateRewritesStrandedPlan(t *testing.T) {
 	}
 }
 
-// A blocked plans home denies at once naming the path; a name merely containing "plan" is not a plan.
+// A blocked plans home redirects the stray plan to reports; a name merely containing "plan" is not a plan.
 func TestPlanGateFailsFastAndIgnoresPlanSubstrings(t *testing.T) {
 	cfg, _ := planGroupEnv(t, true)
 	repo := t.TempDir()
@@ -728,23 +729,23 @@ func TestPlanGateFailsFastAndIgnoresPlanSubstrings(t *testing.T) {
 		return Placement(core.ParseInput(bytes.NewReader(b)))
 	}
 	for _, name := range []string{"explanation.md", "planet.md"} {
-		if r := run(name); r.UpdatedInput != nil || strings.Contains(r.Reason, "plan-path") {
-			t.Errorf("%s = %+v, want no plan-path rewrite", name, r)
+		if got, _ := run(name).UpdatedInput["file_path"].(string); strings.HasPrefix(got, plans.Home(repo)) {
+			t.Errorf("%s moved to %s, want no plan-path rewrite", name, got)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(cfg, "plans"), []byte("not a dir"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r := run("my-plan.md")
-	if r.Decision != core.Block || !strings.Contains(r.Reason, filepath.Join(cfg, "plans")) {
-		t.Errorf("blocked plans home = %+v, want a deny naming %s", r, filepath.Join(cfg, "plans"))
+	r := run("my-plan.md") // no plans home to rewrite into: the stray write is redirected to reports, never denied
+	if got, _ := r.UpdatedInput["file_path"].(string); r.Decision == core.Block || !strings.Contains(got, "reports") {
+		t.Errorf("blocked plans home = %+v, want a redirect to reports", r)
 	}
 }
 
 func checkPlanDenied(t *testing.T, res core.Result, missing string) {
 	t.Helper()
-	if res.Decision != core.Block || res.UpdatedInput != nil || !strings.Contains(res.Reason, "missing "+missing) {
-		t.Errorf("want a deny listing %s, got %+v", missing, res)
+	if res.Decision == core.Block || res.UpdatedInput != nil || !strings.Contains(res.SystemMessage, "missing "+missing) {
+		t.Errorf("want an allow noting %s, got %+v", missing, res)
 	}
 }
 
@@ -757,7 +758,7 @@ func checkPlanFixed(t *testing.T, res core.Result, draft, wantPrefix string) {
 	}
 }
 
-// A Claude first draft missing only the "# Plan:" prefix or ## Tasks is rewritten in one updatedInput; else denied.
+// A Claude first draft missing only the "# Plan:" prefix or ## Tasks is rewritten in one updatedInput; else noted.
 func TestPlanGateFixesTitleAndTasks(t *testing.T) {
 	const body = "## Context\n\nwhy\n\n## Phases\n\n### Phase 1: go\n"
 	for _, c := range []struct {
@@ -773,8 +774,8 @@ func TestPlanGateFixesTitleAndTasks(t *testing.T) {
 		{"no phases", core.AgentClaude, "# X\n\n## Context\n", `"# Plan:", "## Phases", "## Tasks" from`, false},
 		{"no title", core.AgentClaude, body, `"# Plan:", "## Tasks" from`, false},
 		{"checkbox, no Tasks heading", core.AgentClaude, "# Plan: X\n\n" + body + "\n- [ ] a\n", `"## Tasks" from`, false},
-		{"codex keeps the deny", core.AgentCodex, "# X\n\n" + body, `"# Plan:", "## Tasks" from`, false},
-		{"opencode keeps the deny", core.AgentOpencode, "# X\n\n" + body, `"# Plan:", "## Tasks" from`, false},
+		{"codex keeps the note", core.AgentCodex, "# X\n\n" + body, `"# Plan:", "## Tasks" from`, false},
+		{"opencode keeps the note", core.AgentOpencode, "# X\n\n" + body, `"# Plan:", "## Tasks" from`, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cfg, _ := planGroupEnv(t, false)

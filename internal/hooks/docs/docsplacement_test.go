@@ -454,15 +454,17 @@ func TestDocsPlacementBlocksShellWrites(t *testing.T) {
 	}
 }
 
-// A first plan-named root write is rewritten, not placement-denied; a non-plan root markdown stays denied.
+// A first plan-named root write is rewritten to the plans home; a non-plan root markdown is redirected to reports.
 func TestDocsPlacementYieldsToPlanRewrite(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := placementRepo(t)
 	for name, rewrite := range map[string]bool{"my-plan.md": true, "notes.md": false} {
 		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "cwd": repo,
 			"tool_input": map[string]string{"file_path": filepath.Join(repo, name), "content": "x"}})
-		if r := Placement(core.ParseInput(bytes.NewReader(b))); (r.UpdatedInput != nil) != rewrite || (r.Decision == core.Block) == rewrite {
-			t.Errorf("%s: result = %+v, want rewrite=%v", name, r, rewrite)
+		r := Placement(core.ParseInput(bytes.NewReader(b)))
+		if got, _ := r.UpdatedInput["file_path"].(string); r.Decision == core.Block || strings.HasPrefix(got, plans.Home(planRepoRoot(repo))) != rewrite ||
+			got == "" {
+			t.Errorf("%s: result = %+v, want a redirect, into the plans home = %v", name, r, rewrite)
 		}
 	}
 }
@@ -690,12 +692,17 @@ func TestPlacementPlanAgentToolPathAndFloor(t *testing.T) {
 		{map[string]string{"filePath": cfg + "/x.go", "patch": "*** Add File: plans/ok.md"}, true},
 		{map[string]string{"file_path": cfg + "/plans/x.txt", "input": "*** Add File: plans/ok.txt"}, false},
 		{map[string]string{"file_path": cfg + "/x.go"}, true},
+		{map[string]string{"file_path": cfg + "/notes.md"}, false}, // a lone new markdown is redirected into plans/
 	} {
 		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "agent_type": "Plan", "agent_id": "sub-1", "cwd": cfg,
 			"tool_input": c.input})
 		r := Placement(core.ParseInput(bytes.NewReader(b)))
 		if (r.Decision == core.Block) != c.block || c.block && !r.Floor {
 			t.Errorf("%v: decision %v floor %v, want block %v (floor)", c.input, r.Decision, r.Floor, c.block)
+		}
+		if got, _ := r.UpdatedInput["file_path"].(string); strings.HasSuffix(c.input["file_path"], "notes.md") &&
+			!strings.Contains(got, string(filepath.Separator)+"plans"+string(filepath.Separator)) {
+			t.Errorf("%v: redirected to %q, want a path under plans/", c.input, got)
 		}
 	}
 }
