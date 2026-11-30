@@ -207,7 +207,7 @@ var (
 
 const decideReason = "Decide and act: the owner's standing rule is that decisions are made now, not asked (R28)"
 
-// ReviewDecide (Stop, main session) blocks once when the last turn asks the owner whether to fix something.
+// ReviewDecide (Stop, main session) adds a reminder (never blocks) when the last turn asks the owner whether to fix something.
 func ReviewDecide(in *core.Input) core.Result {
 	if in.StopHookActive || in.AgentID != "" || proc.InDispatch(context.Background()) {
 		return core.Result{}
@@ -217,7 +217,7 @@ func ReviewDecide(in *core.Input) core.Result {
 		text = in.Nested("last_assistant_message") // the record was cut by the tail cap or the transcript is unreadable
 	}
 	if askFix().MatchString(quoted().ReplaceAllString(text, " ")) || askTopic().MatchString(asks) {
-		return core.Result{Decision: core.Block, Reason: decideReason}
+		return core.Result{Context: decideReason}
 	}
 	return core.Result{}
 }

@@ -129,8 +129,8 @@ func TestReviewDecide(t *testing.T) {
 		{"unrelated result", []string{user, askID, otherUse, otherResult}, false, true},
 		{"option description", []string{user, transcriptAsk("Which editor should I open?", "Quick fixes")}, false, false},
 	} {
-		if r := stopResult(t, c.lines, c.stop); (r.Decision == core.Block) != c.want || (c.want && !strings.Contains(r.Reason, "Decide and act")) {
-			t.Errorf("%s: got %+v, want block=%v", c.name, r, c.want)
+		if r := stopResult(t, c.lines, c.stop); r.Decision == core.Block || strings.Contains(r.Context, "Decide and act") != c.want {
+			t.Errorf("%s: got %+v, want note=%v", c.name, r, c.want)
 		}
 	}
 }
