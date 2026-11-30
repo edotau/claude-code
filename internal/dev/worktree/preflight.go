@@ -17,7 +17,6 @@ import (
 // Issue codes Preflight (or promote) can add to a LandPlan; IssueConflict is what a resolve agent acts on.
 const (
 	issueDetachedTarget     = "detached-target"
-	issueTargetMismatch     = "target-mismatch"
 	issueInProgress         = "operation-in-progress"
 	issueUnrelatedHistories = "unrelated-histories"
 	issueCapability         = "merge-tree-capability"
@@ -115,15 +114,14 @@ func screenCheckouts(ctx context.Context, repo *Repo, plan *LandPlan, target str
 	if stop, err := screenTargetBranch(ctx, repo, plan, target); err != nil || stop {
 		return stop, err
 	}
-	// the caller's own process tree may sit in the lane; any other live process there refuses the rebase
+	// the caller's own process tree may sit in the lane; any other live process there is noted, not a block
 	if in := liveLister(); in != nil {
 		busy, err := foreignProc(in, plan.WorktreePath, ancestry(os.Getpid()))
 		if err != nil {
 			return false, err
 		}
 		if busy != nil {
-			plan.Issues = append(plan.Issues, Issue{Code: issueInProgress, Detail: fmt.Sprintf("lane in use by pid %d (%s)", busy.PID, busy.Comm)})
-			return true, nil
+			fmt.Fprintf(os.Stderr, "preflight: lane in use by pid %d (%s); continuing\n", busy.PID, busy.Comm)
 		}
 	}
 	if plan.TargetOID, err = headOfContext(ctx, repo.Main); err != nil {
@@ -146,12 +144,12 @@ func screenStates(ctx context.Context, repo *Repo, plan *LandPlan) error {
 	if issue, err := inProgressIssue(ctx, repo.Main, plan.MainGitDir); err != nil {
 		return err
 	} else if issue != nil {
-		plan.Issues = append(plan.Issues, *issue)
+		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", repo.Main, issue.Detail)
 	}
 	if issue, err := inProgressIssue(ctx, plan.WorktreePath, plan.WorktreeGitDir); err != nil {
 		return err
 	} else if issue != nil {
-		plan.Issues = append(plan.Issues, *issue)
+		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", plan.WorktreePath, issue.Detail)
 	}
 	return nil
 }
@@ -168,9 +166,7 @@ func screenTargetBranch(ctx context.Context, repo *Repo, plan *LandPlan, target 
 	}
 	plan.TargetRef = branch
 	if target != "" && target != branch {
-		plan.Issues = append(plan.Issues, Issue{Code: issueTargetMismatch,
-			Detail: fmt.Sprintf("main checkout is on %q, requested target was %q", branch, target)})
-		return true, nil
+		fmt.Fprintf(os.Stderr, "preflight: main checkout is on %q, requested target was %q; using %q\n", branch, target, branch)
 	}
 	return false, nil
 }

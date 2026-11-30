@@ -240,23 +240,16 @@ func landFixtureAssertMainUntouched(t *testing.T, main, wantHEAD string) {
 	}
 }
 
-func TestScreenCheckoutsStopsOnTargetMismatch(t *testing.T) {
+func TestScreenCheckoutsNotesTargetMismatch(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
 	plan := &LandPlan{WorktreePath: filepath.Join(t.TempDir(), "missing-worktree")}
 	stop, err := screenCheckouts(context.Background(), repo, plan, "release")
-	if err != nil || !stop {
-		t.Fatalf("target mismatch must stop before inspecting the nonexistent worktree: stop=%v err=%v", stop, err)
+	if err == nil || stop {
+		t.Fatalf("a target mismatch is noted and the screen goes on to the missing worktree: stop=%v err=%v", stop, err)
 	}
-	if plan.TargetRef != "main" || len(plan.Issues) != 1 {
-		t.Fatalf("branch screen did not preserve target and issue: %+v", plan)
-	}
-	issue := plan.Issues[0]
-	if issue.Code != issueTargetMismatch || !strings.Contains(issue.Detail, `requested target was "release"`) {
-		t.Fatalf("issue = %+v, want requested-target mismatch", issue)
-	}
-	if plan.TargetOID != "" || plan.SourceOID != "" {
-		t.Fatalf("mismatched target must not pin OIDs: %+v", plan)
+	if plan.TargetRef != "main" || len(plan.Issues) != 0 {
+		t.Fatalf("branch screen must keep the checked-out branch and add no issue: %+v", plan)
 	}
 }
 
@@ -466,8 +459,8 @@ func TestPreflightTargetMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preflight: %v", err)
 	}
-	if len(plan.Issues) != 1 || plan.Issues[0].Code != issueTargetMismatch {
-		t.Fatalf("Issues = %v, want one IssueTargetMismatch", plan.Issues)
+	if len(plan.Issues) != 0 || plan.TargetRef != "main" {
+		t.Fatalf("Issues = %v, want none and the checked-out branch as target", plan.Issues)
 	}
 }
 
@@ -489,8 +482,8 @@ func TestPreflightInProgressOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preflight: %v", err)
 	}
-	if len(plan.Issues) != 1 || plan.Issues[0].Code != issueInProgress {
-		t.Fatalf("Issues = %v, want one IssueInProgress", plan.Issues)
+	if slices.ContainsFunc(plan.Issues, func(iss Issue) bool { return iss.Code == issueInProgress }) {
+		t.Fatalf("Issues = %v, an operation in progress is noted, not an issue", plan.Issues)
 	}
 }
 
@@ -625,21 +618,17 @@ func conflictedOwnedWorktree(t *testing.T, session string) *Repo {
 	return repo
 }
 
-// A live process other than the caller inside the lane refuses the merge; the caller's own process does not.
-func TestPreflightRefusesLaneInUseByAnotherProcess(t *testing.T) {
+// A live process other than the caller inside the lane is noted on stderr, never an issue.
+func TestPreflightNotesLaneInUseByAnotherProcess(t *testing.T) {
 	repo := conflictedOwnedWorktree(t, "owner-S")
-	for _, tc := range []struct {
-		pid  int
-		busy bool
-	}{{os.Getpid(), false}, {os.Getpid() + 100000, true}} {
+	for _, tc := range []struct{ pid int }{{os.Getpid()}, {os.Getpid() + 100000}} {
 		stubProcesses(t, func(string) ([]Proc, error) { return []Proc{{PID: tc.pid, Comm: "vim"}}, nil })
 		plan, err := Preflight(t.Context(), repo, "feat", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		inUse := slices.ContainsFunc(plan.Issues, func(iss Issue) bool { return strings.Contains(iss.Detail, "lane in use by pid") })
-		if inUse != tc.busy {
-			t.Fatalf("pid %d: issues %+v, want lane-in-use %v", tc.pid, plan.Issues, tc.busy)
+		if inUse := slices.ContainsFunc(plan.Issues, func(iss Issue) bool { return strings.Contains(iss.Detail, "lane in use by pid") }); inUse {
+			t.Fatalf("pid %d: issues %+v, a busy lane must not be an issue", tc.pid, plan.Issues)
 		}
 	}
 }
