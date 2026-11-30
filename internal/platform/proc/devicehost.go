@@ -1,8 +1,15 @@
 package proc
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // DeviceHosts lists extra device-identity hosts (Databricks profiles); the caller sets it, as proc stays low-level.
@@ -29,7 +36,7 @@ func deviceHostURL(raw string) bool {
 			return true
 		}
 	}
-	return profileHost(h)
+	return localDeviceHosts()[h] || profileHost(h)
 }
 
 func profileHost(h string) bool {
@@ -46,4 +53,90 @@ func profileHost(h string) bool {
 
 func deviceLogin(host, path string) bool {
 	return (host == "aka.ms" || host == "microsoft.com") && strings.HasPrefix(path, "/devicelogin")
+}
+
+// Snapshot optional routing hints once; opening a URL must not invoke kubectl or az.
+var localDeviceHosts = sync.OnceValue(func() map[string]bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	return loadDeviceHosts(filepath.Join(home, ".kube", "config"), filepath.Join(home, ".azure", "azureProfile.json"))
+})
+
+// Unreadable or malformed optional profiles contribute no hints, without blocking the other source or the opener.
+func loadDeviceHosts(kubePath, azurePath string) map[string]bool {
+	hosts := make(map[string]bool)
+	var kube struct {
+		Clusters []struct {
+			Cluster struct {
+				Server string `yaml:"server"`
+			} `yaml:"cluster"`
+		} `yaml:"clusters"`
+	}
+	if data, err := os.ReadFile(kubePath); err == nil && yaml.Unmarshal(data, &kube) == nil {
+		for _, c := range kube.Clusters {
+			h := deviceConfigHost(c.Cluster.Server)
+			if h == "" {
+				continue
+			}
+			hosts[h] = true
+			base, ok := strings.CutPrefix(h, "api.")
+			if !ok {
+				base, ok = strings.CutPrefix(h, "api-int.")
+			}
+			// OpenShift's default routes share the API's cluster domain, not the parent's entire DNS zone.
+			if ok && base != "" {
+				hosts["console-openshift-console.apps."+base] = true
+				hosts["oauth-openshift.apps."+base] = true
+			}
+		}
+	}
+	if data, err := os.ReadFile(azurePath); err == nil {
+		var profile any
+		// Azure CLI profiles may be written as UTF-8 with a BOM.
+		if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &profile) == nil {
+			azureDeviceHosts(profile, hosts)
+		}
+	}
+	return hosts
+}
+
+func azureDeviceHosts(value any, hosts map[string]bool) {
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			azureDeviceHosts(item, hosts)
+		}
+	case map[string]any:
+		for key, item := range v {
+			switch key {
+			case "tenantDefaultDomain", "tenantDomain", "loginHost", "loginUrl", "authority", "activeDirectoryEndpointUrl":
+				raw, ok := item.(string)
+				if !ok {
+					continue
+				}
+				if h := deviceConfigHost(raw); h != "" {
+					hosts[h] = true
+				}
+			default:
+				azureDeviceHosts(item, hosts)
+			}
+		}
+	}
+}
+
+func deviceConfigHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
