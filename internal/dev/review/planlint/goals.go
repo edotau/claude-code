@@ -116,6 +116,39 @@ func countPackageMentions(line string) int {
 	return len(pkgs)
 }
 
+var (
+	migrationRe   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bmigrations?\b|\bschemas?\b|\.sql\b`) })
+	concurrencyRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\bgoroutines?\b|\bmutex\b|\block(?:s|ing)?\b|\basync\b|\bchannels?\b|\bsync\.`)
+	})
+	apiRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\bpublic api\b|\bcli surface\b|\bnew (?:flag|verb|subcommand|endpoint)\b|(?:^|/)internal/cli/|(?:^|/)cmd/`)
+	})
+)
+
+// RiskSignal names the first plan-review risk signal (migration, concurrency, api, files) or ""; advice only (D14).
+func RiskSignal(owns []string, text string) string {
+	all := strings.Join(owns, " ") + " " + text
+	for _, s := range []struct {
+		name string
+		re   *regexp.Regexp
+	}{{"migration", migrationRe()}, {"concurrency", concurrencyRe()}, {"api", apiRe()}} {
+		if s.re.MatchString(all) {
+			return s.name
+		}
+	}
+	prod := map[string]bool{}
+	for _, o := range owns {
+		if strings.HasSuffix(o, ".go") && !strings.HasSuffix(o, "_test.go") {
+			prod[o] = true
+		}
+	}
+	if len(prod) >= 2 {
+		return "files"
+	}
+	return ""
+}
+
 // maxFindingsCount returns the largest "<N> findings/items/fixes/functions/files" count on the line, if any.
 func maxFindingsCount(line string) (int, bool) {
 	best, found := 0, false

@@ -36,7 +36,7 @@ var planPage = helptext.Page{
 		{"tick", "tick tasks in --range <a>..<b>; --audit closes and archives plans"},
 		{"task", "tick, mark in a lane, reopen or strike one task by id or #index"},
 		{"ready", "open tasks a leaf can take now, with the free dispatch slots"},
-		{"partition", "split paths into disjoint leaf owns; direct or swarm"},
+		{"partition", "split paths, or --plan: lanes, waves and routes"},
 		{"assumptions", "vague or hopeful steps in a plan"},
 		{"goals", "plan steps with no verifiable goal"},
 	},
@@ -179,9 +179,10 @@ func planSlug(plan string) string { return strings.TrimSuffix(filepath.Base(plan
 
 // cmdPlanPartition is `plan partition`: the direct or swarm split of repo paths into disjoint leaf owns.
 func cmdPlanPartition(args []string) int {
-	fs := helptext.NewFlagSet("plan partition", helptext.Page{Usage: "claude-code plan partition <path>... [flags]",
+	fs := helptext.NewFlagSet("plan partition", helptext.Page{Usage: "claude-code plan partition <path>... | --plan <file> [flags]",
 		About: "Split repo-relative paths into disjoint leaf owns: direct for a small scope, swarm for a wide one."})
 	format := helptext.FormatFlag(fs)
+	planFile := fs.String("plan", "", "preview a plan: lanes, collectors, dependency waves and wave-1 dispatch (no writes)")
 	run := fs.String("run", "", "dispatch this task: one leaf per swarm partition; direct runs nothing")
 	agentName := fs.String("agent", "", "with --run: the leaves' agent (default: the brief's own route)")
 	readOnly := fs.Bool("read-only", false, "with --run: read-only review mode with typed handback output")
@@ -192,8 +193,14 @@ func cmdPlanPartition(args []string) int {
 	if err != nil {
 		return helptext.ExitCode(err)
 	}
+	if *planFile != "" {
+		if partitionPathFlags(pos, *run, *agentName, *targetFile, *readOnly, *contract) {
+			return helptext.FailUsage("plan partition: --plan cannot be combined with paths or path-dispatch flags")
+		}
+		return partitionPlanPreview(*planFile, routeFlags, *format == helptext.JSON)
+	}
 	if len(pos) == 0 {
-		return helptext.FailUsage("plan partition: give at least one repo-relative path")
+		return helptext.FailUsage("plan partition: give paths or --plan <file>")
 	}
 	if *readOnly && *contract {
 		return helptext.FailUsage("plan partition: --read-only and --contract are mutually exclusive")
@@ -844,7 +851,7 @@ func planSpec() *helptext.Node {
 		"status": {Flags: []helptext.Flag{{Name: "all", IsBool: true},
 			helptext.CompletionFormatFlag()}},
 		"ready":       {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
-		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, {Name: "overlay"}, {Name: "fallback"}}},
+		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "plan"}, {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, {Name: "overlay"}, {Name: "fallback"}}},
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},
