@@ -334,25 +334,27 @@ func divergedLineFile(session string) string {
 }
 
 // scanDiverged names a shared checkout's local/upstream divergence once per (HEAD, upstream) pair; "" otherwise.
-func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, error) {
+// It returns the pair's seen key, which the caller records only once the line is published.
+func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, string, error) {
 	d, err := divergedAt(ctx, run.dir)
 	if d == nil || err != nil {
-		return "", err
+		return "", "", err
 	}
 	top := run.checkout().top
 	if top == "" {
-		return "", nil
+		return "", "", nil
 	}
 	if top != paths.Real(paths.ConfigDir()) {
 		peers, err := run.peers()
 		if len(peers) == 0 || err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	if !firstSighting(in.SessionID, "diverged\t"+d.head+"\t"+d.up) {
-		return "", nil
+	key := "diverged\t" + d.head + "\t" + d.up
+	if seen, err := core.SeenHas(seenKind, in.SessionID, key); err == nil && seen {
+		return "", "", nil
 	}
-	return assets.HookDiverged(d.branch, d.upName, d.ahead, d.behind, d.rewritten), nil
+	return assets.HookDiverged(d.branch, d.upName, d.ahead, d.behind, d.rewritten), key, nil
 }
 
 // busyRefreshArg starts the detached divergence scan: `<session> <cwd>`.
@@ -366,7 +368,7 @@ func runBusyRefresh(session, dir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	in := &core.Input{SessionID: session, CWD: dir}
-	line, err := scanDiverged(ctx, in, newRun(ctx, in))
+	line, key, err := scanDiverged(ctx, in, newRun(ctx, in))
 	if err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
@@ -381,7 +383,9 @@ func runBusyRefresh(session, dir string) {
 	}
 	if err := paths.AtomicWriteNoSync(file, []byte(line), 0o600); err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
+		return
 	}
+	firstSighting(session, key) // published: suppress this pair from now on
 }
 
 // divergedCheckDue rate-limits the divergence git call to once per busyScanTTL per session, via an empty stamp file.
