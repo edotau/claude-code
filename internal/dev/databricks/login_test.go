@@ -631,15 +631,6 @@ func TestRemoteForwardFailureWithPasteContinuesWithoutOpening(t *testing.T) {
 	}
 }
 
-func TestRemoteLoginAsSPMintsWithNoForward(t *testing.T) {
-	w := newRemoteWorld(t)
-	code, stdout, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem"}) })
-	if code != 0 || w.mints.Load() != 1 || len(w.forwards) != 0 || len(w.opened) != 0 || w.opensLocal.Load() != 0 ||
-		!strings.Contains(stdout, "service principal sp-client · token minted") {
-		t.Errorf("exit %d mints %d forwards %v opened %q stdout %q", code, w.mints.Load(), w.forwards, w.opened, stdout)
-	}
-}
-
 // Without --remote a profile with a paired service principal still mints and opens no browser.
 func TestBareLoginWithPairedSPIsUnchanged(t *testing.T) {
 	w := newRemoteWorld(t)
