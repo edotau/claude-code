@@ -462,6 +462,10 @@ func TestParseEventsHandbackRejectedCases(t *testing.T) {
 	if res, _, _, _ := parseFixture(t, two+msgEnd("stop", "")+settled); res.Handback != nil {
 		t.Errorf("two invalid calls are still retries: %+v", res.Handback)
 	}
+	good := start("g", "handback", args) + end("g", "handback")
+	if res, _, _, _ := parseFixture(t, two+good+bad+msgEnd("stop", "")+settled); res.Handback == nil || res.Handback.Status != "DONE" {
+		t.Errorf("a valid call resets the count: %+v", res.Handback)
+	}
 	third := two + strings.ReplaceAll(bad, "h1", "h3")
 	res, _, _, _ := parseFixture(t, third+msgEnd("stop", "")+settled)
 	if h := res.Handback; h == nil || h.Status != "DONE_WITH_CONCERNS" || h.Summary != "s" || len(h.Unfixed) != 2 || h.Unfixed[0] != "x" {
