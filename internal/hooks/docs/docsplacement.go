@@ -311,12 +311,9 @@ func stranded(ctx context.Context, root, rel, abs string, inDocs bool) bool {
 		ignored, _ := isIgnored(ctx, root, rel) // true only when git answered cleanly
 		return ignored && ctx.Err() == nil
 	}
-	// A git error (e.g. a `.git` git itself rejects) fails open: only clean git answers block a new file.
-	ignored := make(chan error, 1)
-	go func() { _, err := isIgnored(ctx, root, rel); ignored <- err }()
+	// A git error (e.g. a `.git` git itself rejects) fails open: only a clean ls-files answer blocks a new file.
 	tracked, err := isTracked(ctx, root, rel)
-	ignoreErr := <-ignored
-	return !tracked && err == nil && ignoreErr == nil && ctx.Err() == nil
+	return !tracked && err == nil && ctx.Err() == nil
 }
 
 // blockPlacement prints where a stranded markdown write belongs: the one exact path when its name picks a kind.
