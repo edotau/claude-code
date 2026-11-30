@@ -287,12 +287,13 @@ func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, nam
 	if len(lanes) == 0 {
 		return res, nil, nil
 	}
-	var dropped []string
+	var o pickOutcome
 	err := b.create(repo)
 	if err == nil {
 		creq.Collector = b.collector
-		picked, dropped, err = pickBatch(ctx, repo, b.dir, creq, lanes)
+		o, err = pickBatch(ctx, repo, b.dir, creq, lanes)
 	}
+	picked, dropped := o.Picked, o.Dropped
 	for _, l := range lanes {
 		if !slices.Contains(picked, l.name) {
 			res = append(res, DrainResult{Lane: l.name, Left: cmp.Or(droppedWhy(dropped, l.name), errText(err, "not picked"))})
@@ -423,16 +424,16 @@ func errText(err error, fallback string) string {
 }
 
 // pickBatch cherry-picks lanes into the collector dir under its lease; a conflicting lane is dropped.
-func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (picked, dropped []string, err error) {
+func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (o pickOutcome, err error) {
 	err = withWorktreeLease(repo, creq.Collector, func() error {
 		if err := collapseReady(ctx, dir); err != nil {
 			return err
 		}
 		var perr error
-		picked, dropped, perr = collapsePicks(ctx, repo, dir, lanes, creq)
+		o, perr = collapsePicks(ctx, repo, dir, lanes, creq)
 		return perr
 	})
-	return picked, dropped, err
+	return o, err
 }
 
 // droppedWhy is the reason in lane's "name (reason)" entry of dropped.
