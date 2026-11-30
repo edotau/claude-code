@@ -456,13 +456,23 @@ func TestNoticesAndDivergenceReachContextOnce(t *testing.T) {
 	}
 }
 
-// TestDivergenceInfraErrorWarnsAndAllows: git missing from PATH allows with a warning.
+// TestDivergenceInfraErrorWarnsAndAllows: a scan that cannot start warns; a scan without git allows silently.
 func TestDivergenceInfraErrorWarnsAndAllows(t *testing.T) {
 	work := divergedClone(t)
+	origSpawn := busySpawn
+	t.Cleanup(func() { busySpawn = origSpawn })
+	busySpawn = func(string, string) bool { return false }
+	got := Busy(&core.Input{SessionID: "sA", CWD: work})
+	if got.Decision != core.Allow || !strings.Contains(got.Stderr, "could not check branch divergence") {
+		t.Fatalf("spawn failed = %+v, want allow + warning", got)
+	}
 	t.Setenv("PATH", "/nonexistent")
-	got := Busy(&core.Input{SessionID: "sB", CWD: work})
-	if got.Context != "" || got.Decision != core.Allow || !strings.Contains(got.Stderr, "could not check branch divergence") {
-		t.Fatalf("no git = %+v, want allow + warning", got)
+	busySpawn = func(session, dir string) bool { runBusyRefresh(session, dir); return true }
+	in := &core.Input{SessionID: "sB", CWD: work}
+	for i := range 2 {
+		if got := Busy(in); got.Context != "" || got.Decision != core.Allow {
+			t.Fatalf("no git, prompt %d = %+v, want silent allow", i+1, got)
+		}
 	}
 }
 
