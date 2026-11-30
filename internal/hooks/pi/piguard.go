@@ -259,7 +259,8 @@ func rawPath(c piCall) (string, bool) {
 // piUnicodeSpaces are the runes Pi's normalizePath turns into ASCII spaces (UNICODE_SPACES in Pi's utils/paths.js).
 const piUnicodeSpaces = "              　"
 
-// normalizePiPath mirrors Pi 1.6.0's normalizePath: Unicode spaces to " ", one leading "@" dropped, "~" and "~/" expanded.
+// normalizePiPath mirrors Pi 1.6.0's normalizePath: Unicode spaces to " ", one leading "@" dropped,
+// "~" and "~/" expanded.
 func normalizePiPath(raw string) (string, string) {
 	p := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(piUnicodeSpaces, r) {
