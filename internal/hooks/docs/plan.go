@@ -404,7 +404,7 @@ func Gate(in *core.Input, stderr io.Writer) int {
 // planGate rewrites a new plan-named markdown at a repo root or docs/ to dest, else runs Gate.
 func planGate(in *core.Input, dest string, err error) core.Result {
 	if err != nil {
-		return core.Result{Decision: core.Block, Reason: assets.HookPlanPathChoose(err.Error())}
+		return core.Result{SystemMessage: assets.HookPlanPathChoose(err.Error())}
 	}
 	if dest != "" { // a dated dest is never a draft, so this and fixPlanDraft never both rewrite one call
 		return rewritePlanPath(in, dest)
@@ -413,14 +413,16 @@ func planGate(in *core.Input, dest string, err error) core.Result {
 		return res
 	}
 	var b bytes.Buffer
-	code := Gate(in, &b)
-	return core.ExitResult(code, b.String())
+	if Gate(in, &b) == core.ExitBlock { // a free-form draft is written as is, with the template as a note
+		return core.Result{SystemMessage: strings.TrimSpace(b.String())}
+	}
+	return core.ExitResult(core.ExitProceed, b.String())
 }
 
 func rewritePlanPath(in *core.Input, dest string) core.Result {
 	from := in.Nested("tool_input", "file_path")
 	if in.Agent() != core.AgentClaude {
-		return core.Result{Decision: core.Block, Reason: assets.HookPlanPathRedirect(from, strconv.Quote(dest))}
+		return core.Result{SystemMessage: assets.HookPlanPathRedirect(from, strconv.Quote(dest))}
 	}
 	updated := in.CloneToolInput()
 	if updated == nil {

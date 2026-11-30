@@ -47,7 +47,7 @@ func withStray(stray, res core.Result) core.Result {
 
 // Placement is docs-placement: a placement block wins, else the plan path rewrite and template gate decide.
 func Placement(in *core.Input) core.Result {
-	if res := planAgentBlock(in); res.Decision == core.Block {
+	if res := planAgentBlock(in); res.Decision == core.Block || res.UpdatedInput != nil {
 		return res
 	}
 	if res, ok := noteRedirect(in); ok {
@@ -70,7 +70,7 @@ func placement(in *core.Input) core.Result {
 	if dest == "" { // a dated plan dest is rewritten (or blocked) below, never placement-denied
 		var b bytes.Buffer
 		if placed = core.ExitResult(placeFiles(in, &b), b.String()); placed.Decision == core.Block {
-			return placed
+			return strandedRedirect(in, placed)
 		}
 	}
 	if tool := strings.ToLower(in.CanonicalTool()); tool != "write" && tool != "edit" {
@@ -87,23 +87,71 @@ func planAgentBlock(in *core.Input) core.Result {
 	if in.Nested("agent_type") != "Plan" || !placementTools[tool] {
 		return core.Result{}
 	}
+	edits := planAgentEdits(in, tool)
+	home := plansRoot()
+	for _, edit := range edits {
+		path := planWritePath(edit.Path, in.CWD)
+		if planWriteAllowed(path, home) {
+			continue
+		}
+		if res, ok := redirectWrite(in, planHome(in, in.CWD)); ok && len(edits) == 1 {
+			return res
+		}
+		return core.Result{Decision: core.Block, Floor: true, Rule: "plan-agent-write", Reason: assets.HookPlanAgentWrite(home)}
+	}
+	return core.Result{}
+}
+
+// planAgentEdits lists every path the call writes; EditedPaths drops file_path beside a patch key.
+func planAgentEdits(in *core.Input, tool string) []textutil.FileEdit {
 	edits := in.EditedPaths()
 	if tool == "bash" {
 		for _, path := range core.WrittenPathsPrecise(core.ExpandLiteralAssignments(in.ToolCommand()), in.CWD) {
 			edits = append(edits, textutil.FileEdit{Path: path})
 		}
-	} else if p := core.ToolPath(in.ToolInput()); p != "" || len(edits) == 0 { // EditedPaths drops file_path beside a patch key
+	} else if p := core.ToolPath(in.ToolInput()); p != "" || len(edits) == 0 {
 		edits = append(edits, textutil.FileEdit{Path: p})
 	}
-	home := plansRoot()
-	for _, edit := range edits {
-		path := planWritePath(edit.Path, in.CWD)
-		if !filepath.IsAbs(path) || !paths.InsideDir(path, home) {
-			return core.Result{Decision: core.Block, Floor: true, Rule: "plan-agent-write",
-				Reason: assets.HookPlanAgentWrite(home)}
-		}
+	return edits
+}
+
+// planWriteAllowed: inside the plans home, or a markdown file in the memory store.
+func planWriteAllowed(path, home string) bool {
+	return filepath.IsAbs(path) && (paths.InsideDir(path, home) ||
+		isMarkdownPath(path) && paths.InsideDir(path, paths.Real(paths.MemoryStoreDir())))
+}
+
+// strandedRedirect turns a placement block into the write's home: a native Write is rewritten, else it proceeds noted.
+func strandedRedirect(in *core.Input, placed core.Result) core.Result {
+	if res, ok := redirectWrite(in, paths.MemorySubDir("reports")); ok {
+		return res
 	}
-	return core.Result{}
+	return core.Result{SystemMessage: placed.Reason, Stderr: placed.Stderr}
+}
+
+// redirectWrite sends a Claude Write of a new markdown file to its dated home (fallbackDir if the name picks none).
+func redirectWrite(in *core.Input, fallbackDir string) (core.Result, bool) {
+	if tool := strings.ToLower(in.CanonicalTool()); (tool != "write" && tool != "create") || in.Agent() != core.AgentClaude {
+		return core.Result{}, false
+	}
+	from := in.Nested("tool_input", "file_path")
+	abs := paths.AnchorPath(from, in.CWD)
+	if _, err := os.Stat(abs); err == nil || !isMarkdownPath(abs) {
+		return core.Result{}, false
+	}
+	base := filepath.Base(abs)
+	dest := exactDest(base, planHome(in, in.CWD))
+	if dest == "" {
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		dest, _ = freeDated(filepath.Join(fallbackDir, time.Now().Format("2006-01-02")+"-"+paths.Slug(stem, "-", 60, "doc")))
+	}
+	updated := in.CloneToolInput()
+	if dest == "" || updated == nil {
+		return core.Result{}, false
+	}
+	updated["file_path"] = dest
+	msg := fmt.Sprintf("docs-placement: %s is not a home for this file; written to %s instead.", from, dest)
+	return core.Result{UpdatedInput: updated, SystemMessage: msg, Context: msg}, true
 }
 
 // Resolve existing prefixes before joining the next component, so a symlink's following .. uses its real parent.
