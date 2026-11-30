@@ -132,3 +132,22 @@ func TestCheckFamily(t *testing.T) {
 		}
 	}
 }
+
+// Saving one profile's checks replaces only that profile; another profile's results stay readable.
+func TestSaveCheckCacheKeepsOtherProfiles(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	save := func(profile, id string) {
+		t.Helper()
+		if err := SaveCheckCache(CheckCache{Provider: profile, Results: []serving.CheckResult{{ID: id, Status: serving.StatusOK}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("one", "a")
+	save("two", "b")
+	save("one", "c")
+	one, _ := LoadCheckCache("one")
+	two, ok := LoadCheckCache("two")
+	if !ok || two["b"].Status != serving.StatusOK || len(one) != 1 || one["c"].Status != serving.StatusOK {
+		t.Fatalf("one = %v, two = %v (%v); want one replaced, two kept", one, two, ok)
+	}
+}

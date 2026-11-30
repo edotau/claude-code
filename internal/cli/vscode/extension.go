@@ -145,7 +145,11 @@ func stageExtension(source string, check bool) (dir string, stale bool, err erro
 	if check {
 		return dir, stale, nil
 	}
-	return dir, stale, writeStaged(source, dir, manifest)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return "", false, err
+	}
+	// one swap at a time: concurrent runs share the .next and .prev siblings
+	return dir, stale, paths.WithFileLock(dir, func() error { return writeStaged(source, dir, manifest) })
 }
 
 // profileManifest gives each profile a "[PROFILE] Databricks" vendor and maps vendor -> profile in databricksProfiles.
