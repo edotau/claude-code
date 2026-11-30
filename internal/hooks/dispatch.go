@@ -363,12 +363,37 @@ func unreadable(name, problem string) string {
 
 // runEvent is `hook <Event> [--all|--async]`: every group once, own-process modules only with --all.
 func runEvent(event, flag string, stdin io.Reader, stdout, stderr io.Writer) int {
+	start := time.Now()
 	in := core.ParseInput(stdin)
+	parse := time.Since(start)
 	res, rows, _ := dispatch(chain(Bind(), in.Agent(), flag), event, in, stderr)
+	emitAt := time.Now()
 	code := core.Emit(in.Agent(), event, res, stdout, stderr)
-	hooktelemetry.Record(rows)
+	hooktelemetry.Record(withProcessLegs(rows, parse, time.Since(emitAt), time.Since(start)))
 	return code
 }
+
+// withProcessLegs copies rows with the process-wide parse, emit and total (entry to just before the write) legs.
+func withProcessLegs(rows []hooktelemetry.Row, parse, emit, total time.Duration) []hooktelemetry.Row {
+	out := make([]hooktelemetry.Row, len(rows))
+	for i, r := range rows {
+		legs := maps.Clone(r.Legs)
+		if legs == nil {
+			legs = make(map[string]time.Duration, 3)
+		}
+		legs[legParse], legs[legEmit], legs[legTotal] = parse, emit, total
+		r.Legs = legs
+		out[i] = r
+	}
+	return out
+}
+
+// Leg names shared by both dispatch paths so parse, emit and total span the same work.
+const (
+	legParse = "hook_parse"
+	legEmit  = "hook_emit"
+	legTotal = "hook_total"
+)
 
 // chain is the bound modules one `hook <Event> [flag]` call runs for agent.
 func chain(all []Bound, agent, flag string) []Bound {
@@ -489,9 +514,10 @@ func runDirect(event, name string, stdin io.Reader, stdout, stderr io.Writer) in
 }
 
 type directOutcome struct {
-	in  *core.Input
-	res core.Result
-	err error
+	in    *core.Input
+	res   core.Result
+	err   error
+	parse time.Duration
 }
 
 func invokeDirect(name string, run core.Runner, stdin io.Reader, spec settings.EventSpec) directOutcome {
@@ -499,12 +525,14 @@ func invokeDirect(name string, run core.Runner, stdin io.Reader, spec settings.E
 	budget := gateDeadline(spec)
 	var wg sync.WaitGroup
 	o, _, err := runBudgeted(func() directOutcome {
+		t0 := time.Now()
 		in := core.ParseInput(stdin)
+		parse := time.Since(t0)
 		parsed.Store(in)
 		if problem := payloadProblem(in); problem != "" && spec.Blocks {
-			return directOutcome{in, core.Result{Decision: core.Block, Reason: unreadable(name, problem), Floor: true}, nil}
+			return directOutcome{in, core.Result{Decision: core.Block, Reason: unreadable(name, problem), Floor: true}, nil, parse}
 		}
-		return directOutcome{in, run(in), nil}
+		return directOutcome{in, run(in), nil, parse}
 	}, budget, &wg)()
 	var re *runError
 	switch {
@@ -513,9 +541,9 @@ func invokeDirect(name string, run core.Runner, stdin io.Reader, spec settings.E
 	case spec.Blocks && re.outcome == hooktelemetry.OutcomeOverrun:
 		return directOutcome{res: core.Result{Decision: core.Block, Reason: name + " timed out; blocked, retry the command", Floor: true}, err: err}
 	case spec.Blocks:
-		return directOutcome{parsed.Load(), core.Result{Decision: core.Block, Reason: fmt.Sprintf("%s did not complete (%v); blocked", name, err), Floor: true}, err}
+		return directOutcome{parsed.Load(), core.Result{Decision: core.Block, Reason: fmt.Sprintf("%s did not complete (%v); blocked", name, err), Floor: true}, err, 0}
 	}
-	return directOutcome{parsed.Load(), core.Result{Stderr: fmt.Sprintf("hook %s: %v (skipped)", name, err)}, err}
+	return directOutcome{parsed.Load(), core.Result{Stderr: fmt.Sprintf("hook %s: %v (skipped)", name, err)}, err, 0}
 }
 
 const directWriteBudget = 50 * time.Millisecond
@@ -563,13 +591,15 @@ func runModuleDirect(event, name string, run core.Runner, stdin io.Reader, stdou
 	start := time.Now()
 	o := invokeDirect(name, run, stdin, spec)
 	dur := time.Since(start)
+	emitAt := time.Now()
 	code := emitDirect(event, name, o, stdout, &boundedHookWriter{w: stderr})
+	emit := time.Since(emitAt)
 	rule, verdict := tagOf(name, o.res, o.err)
 	row := hooktelemetry.Row{Event: spec.Event, Module: name, Outcome: outcomeOf(Bound{Spec: spec}, o.res, o.err), Dur: dur, Rule: rule, Verdict: verdict, Legs: o.res.Legs}
 	if o.in != nil {
 		row.Sid, row.Tool = o.in.SessionID, o.in.ToolName
 	}
-	hooktelemetry.Record([]hooktelemetry.Row{row})
+	hooktelemetry.Record(withProcessLegs([]hooktelemetry.Row{row}, o.parse, emit, time.Since(start)))
 	return code
 }
 
