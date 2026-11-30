@@ -65,6 +65,21 @@ func (t *Tally) add(log []hit) {
 	}
 }
 
+// Merge adds o's counts into t.
+func (t *Tally) Merge(o *Tally) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, n := range o.Kinds {
+		t.Kinds[k] += n
+	}
+	for k, n := range o.Needles {
+		t.Needles[k] += n
+	}
+	for k, n := range o.Masks {
+		t.Masks[k] += n
+	}
+}
+
 // note logs the step at span: a value hit by the needle that starts it, or an existing mask (the only multi-byte miss).
 func (m *Matcher) note(log *[]hit, span []byte, matched bool) {
 	switch {

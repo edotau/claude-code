@@ -3,6 +3,7 @@ package doctor
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -358,6 +359,25 @@ func TestTranscriptFixLeavesHardLinkedFile(t *testing.T) {
 		return
 	}
 	t.Fatal("claude projects store missing from the document")
+}
+
+// A hard-linked file refused under --fix adds nothing to the tally.
+func TestTranscriptFileRefusedAddsNoTally(t *testing.T) {
+	cfg := transcriptIsolate(t)
+	m := secretredact.FromValues([]string{transcriptFake})
+	a := filepath.Join(cfg, "projects", "p", "a.jsonl")
+	transcriptWrite(t, a, []byte(`{"raw":"`+transcriptFake+`"}`+"\n"), 20*time.Minute)
+	if err := os.Link(a, filepath.Join(t.TempDir(), "b.jsonl")); err != nil {
+		t.Skipf("hard links unsupported: %v", err)
+	}
+	c := secretredact.NewCounter(m)
+	c.Tally = secretredact.NewTally()
+	if _, err := transcriptFile(filepath.Dir(a), a, c, true); !errors.Is(err, secretredact.ErrHardLink) {
+		t.Fatalf("err %v, want ErrHardLink", err)
+	}
+	if len(c.Tally.Kinds)+len(c.Tally.Needles)+len(c.Tally.Masks) != 0 {
+		t.Fatalf("tally not empty: %+v", c.Tally)
+	}
 }
 
 // Guards C3: `secrets --format json` on a clean store prints exactly one JSON document on stdout, with the audits map.

@@ -47,7 +47,8 @@ The owner decides that exception; a reviewer must not silently approve it. Name 
 - Read-only: never edit files or delete files.
 {{template "bench-rules"}}- D1 allows only driver commits in lanes; never commit on main, merge a lane, or advance rolling.txt before merge.
 - Never print credentials.
-{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}{{end}}- Run only scoped checks.
+{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}- `go vet` stays bare.
+{{end}}- Run only scoped checks.
 - Report unowned compile failures and missing evidence; do not repair them or launch a lower-tier judgment.
 
 ## Reporting contract

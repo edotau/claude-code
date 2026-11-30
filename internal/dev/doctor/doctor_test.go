@@ -451,3 +451,21 @@ func stubLocalServer(t *testing.T) {
 			`"options":{"last_resort":true},"auth":{"type":"key","command":"echo local"},`+
 			`"models":{"sonnet":"qwen3.8-27b:gguf:q6"}}}}}`)
 }
+
+func TestRetiredModeFlag(t *testing.T) {
+	for _, c := range []struct {
+		verb string
+		args []string
+		want string
+	}{
+		{"", []string{"--secrets"}, "secrets"},
+		{"", []string{"--secrets=x"}, "secrets"},
+		{"", []string{"--foo"}, ""},
+		{"secrets", []string{"--secrets"}, ""},
+		{"", nil, ""},
+	} {
+		if got := retiredModeFlag(c.verb, c.args); got != c.want {
+			t.Errorf("retiredModeFlag(%q, %v) = %q, want %q", c.verb, c.args, got, c.want)
+		}
+	}
+}

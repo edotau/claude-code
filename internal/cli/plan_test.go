@@ -297,7 +297,7 @@ func TestPlanPartitionRun(t *testing.T) {
 		got, route = specs, o.Route
 		out := make([]waves.Envelope, len(specs))
 		for i, s := range specs {
-			out[i] = waves.Envelope{TaskID: s.ID, Status: status, DispatchID: "d" + s.ID}
+			out[i] = waves.Envelope{TaskID: waves.LeafID(o.Slug, s.ID), Status: status, DispatchID: "d" + s.ID}
 		}
 		return out, nil
 	}
@@ -320,6 +320,28 @@ func TestPlanPartitionRun(t *testing.T) {
 	}
 }
 
+// A spec whose envelope Launch dropped is reported as a failed leaf, not shifted onto its neighbour.
+func TestCollectPartitionLeavesMissing(t *testing.T) {
+	specs := []waves.Spec{{ID: "1.1"}, {ID: "1.2"}}
+	res := plans.PartitionResult{Partitions: []plans.WorkPartition{{Root: "a"}, {Root: "b"}}}
+	leaves, code := collectPartitionLeaves(res, specs, "s", []waves.Envelope{{TaskID: "s-1.2", Status: "ok"}}, false)
+	if code != 1 || leaves[0].Status != "not run" || leaves[1].Status != "ok" || leaves[1].Root != "b" {
+		t.Fatalf("code %d leaves %+v", code, leaves)
+	}
+}
+
+// A failed leaf prints its reason; an empty dispatch id leaves no double space.
+func TestPrintLeafLines(t *testing.T) {
+	_, out, _ := hosttest.CaptureOutput(t, func() int {
+		printLeafLines([]partitionLeaf{{ID: "1.1", Root: "a", Status: "ok", Report: "r"},
+			{ID: "1.2", Root: "b", Status: "not run", Blocked: "no result returned"}})
+		return 0
+	})
+	if strings.Contains(out, "  ") || !strings.Contains(out, "1.2 b: not run report blocked: no result returned") {
+		t.Fatalf("output %q", out)
+	}
+}
+
 func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 	repo := paths.Real(hosttest.Repo(t))
 	for _, f := range []string{"a/x.go", "a/y.go", "b/z.go", "c/w.go"} {
@@ -334,8 +356,8 @@ func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 	t.Cleanup(func() { partitionLaunch = old })
 	partitionLaunch = func(_ context.Context, _ string, specs []waves.Spec, o waves.LaunchOptions) ([]waves.Envelope, error) {
 		gotSpecs, gotOpts = specs, o
-		return []waves.Envelope{{TaskID: "1.1", Status: "ok", DispatchID: "d1.1", Result: resFile},
-			{TaskID: "1.2", Status: "ok", DispatchID: "d1.2"}, {TaskID: "1.3", Status: "ok", DispatchID: "d1.3"}}, nil
+		return []waves.Envelope{{TaskID: o.Slug + "-1.1", Status: "ok", DispatchID: "d1.1", Result: resFile},
+			{TaskID: o.Slug + "-1.2", Status: "ok", DispatchID: "d1.2"}, {TaskID: o.Slug + "-1.3", Status: "ok", DispatchID: "d1.3"}}, nil
 	}
 	code, stdout, _ := hosttest.CaptureOutput(t, func() int {
 		return cmdPlanPartition([]string{"a", "b", "c", "--contract", "--target-filename", "CONTRACT.md", "--run", "doc"})
@@ -383,16 +405,16 @@ func TestPartitionWavesBatchesContinuesAndAttributesByID(t *testing.T) {
 		}
 		out := make([]waves.Envelope, 0, len(batch))
 		for _, s := range slices.Backward(batch) { // reversed: results are matched by id, not position
-			out = append(out, waves.Envelope{TaskID: s.ID, Status: "ok"})
+			out = append(out, waves.Envelope{TaskID: waves.LeafID(o.Slug, s.ID), Status: "ok"})
 		}
 		return out, nil
 	}
-	envs, err := partitionWaves(specs, waves.LaunchOptions{}, 2)
+	envs, err := partitionWaves(context.Background(), specs, waves.LaunchOptions{Slug: "s"}, 2)
 	if err == nil || !slices.Equal(sizes, []int{2, 2, 1}) {
 		t.Fatalf("batches %v, err %v; want 2,2,1 and the failed wave's error", sizes, err)
 	}
 	res := plans.PartitionResult{Partitions: make([]plans.WorkPartition, 5)}
-	leaves, code := collectPartitionLeaves(res, specs, envs, false)
+	leaves, code := collectPartitionLeaves(res, specs, "s", envs, false)
 	var got []string
 	for _, l := range leaves {
 		got = append(got, l.ID+"="+l.Status)

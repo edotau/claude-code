@@ -31,6 +31,15 @@ func TestWrapItem(t *testing.T) {
 	}
 }
 
+// An indented paragraph line keeps its indent on every wrapped line, so it stays inside its list item.
+func TestWrapItemKeepsIndent(t *testing.T) {
+	for i, l := range WrapItem("   " + strings.Repeat("word ", 30) + "last") {
+		if !strings.HasPrefix(l, "   w") && !strings.HasPrefix(l, "   l") {
+			t.Errorf("line %d lost the indent: %q", i, l)
+		}
+	}
+}
+
 func TestStoreRules(t *testing.T) {
 	if got := string(StoreRules("memory")); !strings.Contains(got, `"extends": "../.markdownlint.json"`) ||
 		!strings.Contains(got, `"MD046": false`) {

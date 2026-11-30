@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -299,8 +300,10 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 	if res.Large {
 		fmt.Fprintln(os.Stderr, partitionLargeLine(res))
 	}
-	envs, runErr := partitionWaves(specs, lOpts, partitionWaveSize())
-	leaves, code := collectPartitionLeaves(res, specs, envs, o.readOnly)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	envs, runErr := partitionWaves(ctx, specs, lOpts, partitionWaveSize())
+	leaves, code := collectPartitionLeaves(res, specs, lOpts.Slug, envs, o.readOnly)
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "plan partition: %v\n", runErr)
 		code = 1
@@ -308,9 +311,7 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 	if asJSON {
 		return max(code, helptext.WriteJSONOrFail("plan partition", leaves))
 	}
-	for _, l := range leaves {
-		fmt.Printf("%s %s: %s %s report %s\n", l.ID, l.Root, l.Status, l.Dispatch, l.Report)
-	}
+	printLeafLines(leaves)
 	var idx []wire.SubtreeIndex
 	for _, l := range leaves {
 		idx = append(idx, wire.SubtreeIndex{SubtreeIndex: l.Contracts})
@@ -322,7 +323,7 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 }
 
 // partitionWaves launches specs size at a time, each wave after the last finishes; a failed wave never stops the rest.
-func partitionWaves(specs []waves.Spec, lOpts waves.LaunchOptions, size int) ([]waves.Envelope, error) {
+func partitionWaves(ctx context.Context, specs []waves.Spec, lOpts waves.LaunchOptions, size int) ([]waves.Envelope, error) {
 	var envs []waves.Envelope
 	var runErr error
 	n := (len(specs) + size - 1) / size
@@ -331,10 +332,21 @@ func partitionWaves(specs []waves.Spec, lOpts waves.LaunchOptions, size int) ([]
 		fmt.Fprintf(os.Stderr, "wave %d/%d: %d chunks\n", i/size+1, n, len(batch))
 		o := lOpts
 		o.Wave = batch
-		out, err := partitionLaunch(context.Background(), "", batch, o)
+		out, err := partitionLaunch(ctx, "", batch, o)
 		envs, runErr = append(envs, out...), errors.Join(runErr, err)
 	}
 	return envs, runErr
+}
+
+// printLeafLines prints one line per leaf, with the reason when it is not ok; an empty dispatch id leaves no gap.
+func printLeafLines(leaves []partitionLeaf) {
+	for _, l := range leaves {
+		line := strings.Join(strings.Fields(fmt.Sprintf("%s %s: %s %s report %s", l.ID, l.Root, l.Status, l.Dispatch, l.Report)), " ")
+		if l.Status != "ok" && l.Blocked != "" {
+			line += " blocked: " + l.Blocked
+		}
+		fmt.Println(line)
+	}
 }
 
 func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunOpts, routeArgs []string) ([]waves.Spec, waves.LaunchOptions, error) {
@@ -362,14 +374,15 @@ func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunO
 	return specs, lOpts, nil
 }
 
-func collectPartitionLeaves(res plans.PartitionResult, specs []waves.Spec, envs []waves.Envelope, readOnly bool) ([]partitionLeaf, int) {
+// collectPartitionLeaves pairs each spec with its envelope by slugged task id; a spec with none is a failed leaf.
+func collectPartitionLeaves(res plans.PartitionResult, specs []waves.Spec, slug string, envs []waves.Envelope, readOnly bool) ([]partitionLeaf, int) {
 	leaves, code := make([]partitionLeaf, 0, len(specs)), 0
 	byID := make(map[string]waves.Envelope, len(envs))
 	for _, e := range envs {
 		byID[e.TaskID] = e
 	}
 	for i, sp := range specs {
-		e, ok := byID[sp.ID]
+		e, ok := byID[waves.LeafID(slug, sp.ID)]
 		if !ok {
 			e = waves.Envelope{Status: "not run", Blocked: "no result returned"}
 		}

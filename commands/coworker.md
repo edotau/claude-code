@@ -42,10 +42,10 @@ reads `coworker`. Empty `$ARGUMENTS` or `help`: print the block above and stop. 
    claude-code agents ask --background --overlay '{"agent":"pi","provider":"databricks","profile":"auto","autonomous":true,"codemode":"on","tools":true}' - < <that path>
    ```
 
-Replace the example's route and code mode with the selections from step 1; add the remaining flags as keys of that one
-   object, in the order agent, provider, profile, model, then the rest alphabetically (`--host` becomes `"host"`). With
-   `--host`, drop `--background`, add `"host":"<host>"` to the overlay, and relay the foreground result directly; skip
-   step 5. For provider alone add `"profile":"auto"`; for a registry profile alone add its provider. For
+   Replace the example's route and code mode with the selections from step 1; add the remaining flags as keys of that
+   one object, in the order agent, provider, profile, model, then the rest alphabetically (`--host` becomes `"host"`).
+   With `--host`, drop `--background`, add `"host":"<host>"` to the overlay, and relay the foreground result directly;
+   skip step 5. For provider alone add `"profile":"auto"`; for a registry profile alone add its provider. For
    `--profile session` without a provider, remove both example route keys and pass `--profile session` as a flag after
    `--overlay`. Allow the Bash call to wait for completion.
 5. For a local ask, read the id from its `job <id> started` line, then wait with ONE

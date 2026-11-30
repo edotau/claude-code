@@ -317,8 +317,29 @@ func checkPersonaModel(p *Schema) error { return providers.CheckModelShared(p.Mo
 // adoptHandback sets the typed return from the checked JSON and renders the answer from it.
 func adoptHandback(res *wire.Result) {
 	if h, _, err := wire.Decode[wire.Handback](string(res.Structured)); err == nil {
-		res.Handback, res.Answer = &h, h.Footer()
+		res.Handback = &h
+		res.Answer = strings.TrimSpace(reportProse(res.Answer) + "\n\n" + h.Footer())
 	}
+}
+
+// reportProse is the prose ahead of a closing json fence minus UNFIXED: lines (other footer keys stay), else "".
+func reportProse(answer string) string {
+	s := strings.TrimSpace(answer)
+	end := strings.LastIndex(s, "```")
+	if end <= 0 || strings.TrimSpace(s[end+3:]) != "" {
+		return ""
+	}
+	start := strings.LastIndex(s[:end], "```")
+	if start < 0 {
+		return ""
+	}
+	var keep []string
+	for l := range strings.SplitSeq(s[:start], "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "UNFIXED:") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
 
 // structureHandback fills Structured from Pi's handback tool answer, which arrives typed instead of as text.

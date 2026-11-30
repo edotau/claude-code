@@ -189,7 +189,7 @@ func (r *runner) launchRounds(ctx context.Context, launch, wave []Spec, waits ma
 	for pending := launch; len(pending) > 0; {
 		ready, rest, skipped := nextRound(pending, waits, status)
 		for i := range skipped {
-			skipped[i].TaskID = r.slug + "-" + skipped[i].TaskID
+			skipped[i].TaskID = LeafID(r.slug, skipped[i].TaskID)
 		}
 		out = append(out, skipped...)
 		if err := checkpoint(skipped); err != nil {

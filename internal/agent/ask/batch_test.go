@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -302,5 +303,28 @@ func TestLineBriefOwn(t *testing.T) {
 	}
 	if plain, _ := lineBrief(batchLine{Prompt: "do it"}, "claude", agent.RunOptions{}); plain != "do it" {
 		t.Fatalf("no contract keys must leave the prompt: %q", plain)
+	}
+}
+
+// An explicit (overlay or batch) schema wins; else own files give the writing handback, none the read one.
+func TestReturnSchemaPrecedence(t *testing.T) {
+	const explicit = `{"type":"object"}`
+	for _, tc := range []struct {
+		name     string
+		task     Task
+		explicit string
+		want     string
+	}{
+		{"explicit over writing task", Task{Own: []string{"a.go"}}, explicit, explicit},
+		{"explicit over no task", Task{}, explicit, explicit},
+		{"writing task", Task{Own: []string{"a.go"}}, "", wire.HandbackSchema(true)},
+		{"read-only task", Task{Report: "r.md"}, "", wire.HandbackSchema(false)},
+		{"no task", Task{}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.task.ReturnSchema(tc.explicit); got != tc.want {
+				t.Errorf("ReturnSchema(%q) = %q, want %q", tc.explicit, got, tc.want)
+			}
+		})
 	}
 }

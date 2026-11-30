@@ -972,3 +972,100 @@ func TestRecordReadsColonRequestProvider(t *testing.T) {
 		t.Errorf("request route %+v provider %q, want %+v and qa", got, rec.Request.Provider, want)
 	}
 }
+
+// scriptRunner answers each run from results in order and records the request it saw.
+type scriptRunner struct {
+	stubEngine
+	results []wire.Result
+	seen    []RunOptions
+	onRun   func()
+}
+
+func (s *scriptRunner) Run(_ context.Context, req RunOptions, _ wire.Sink) (wire.Result, error) {
+	s.seen = append(s.seen, req)
+	if s.onRun != nil {
+		s.onRun()
+	}
+	if len(s.seen) > len(s.results) {
+		return wire.Result{}, errors.New("scriptRunner: run past the scripted results")
+	}
+	return s.results[len(s.seen)-1], nil
+}
+
+const (
+	badReturn  = "not json at all"
+	goodReturn = `{"status":"DONE","summary":"s","unfixed":[],"subtree_index":[]}`
+)
+
+func newScript(onRun func(), results ...wire.Result) *scriptRunner {
+	return &scriptRunner{caps: Caps{OutputSchema: Native}, results: results, onRun: onRun}
+}
+
+func repairRequest() RunOptions {
+	return RunOptions{Prompt: "p", OutputSchema: wire.HandbackSchema(false)}
+}
+
+func badFirst() wire.Result {
+	return wire.Result{Answer: badReturn, Usage: wire.Usage{InputTokens: 3, OutputTokens: 1}}
+}
+
+// A repaired return carries both runs' usage and a toolless rerun that quotes the rejected answer.
+func TestRunRepairRerunRepaired(t *testing.T) {
+	setConfigDir(t)
+	r := newScript(nil, badFirst(), wire.Result{Answer: goodReturn, Usage: wire.Usage{InputTokens: 4, OutputTokens: 2}})
+	res, err := Run(context.Background(), r, repairRequest(), wire.Discard, nil)
+	if err != nil || len(r.seen) != 2 || res.Usage.InputTokens != 7 || res.Usage.OutputTokens != 3 || res.Handback == nil {
+		t.Fatalf("res=%+v err=%v runs=%d; want one repair run, summed usage, a handback", res, err, len(r.seen))
+	}
+	if r.seen[1].Tools || !strings.Contains(r.seen[1].Prompt, badReturn) {
+		t.Errorf("repair run Tools=%v prompt=%q; want toolless and carrying the rejected answer", r.seen[1].Tools, r.seen[1].Prompt)
+	}
+}
+
+// A second miss is partial: the schema error, the first answer kept, no handback, both runs' usage.
+func TestRunRepairRerunStillWrong(t *testing.T) {
+	setConfigDir(t)
+	r := newScript(nil, badFirst(), wire.Result{Answer: "still bad", Usage: wire.Usage{InputTokens: 4}})
+	res, err := Run(context.Background(), r, repairRequest(), wire.Discard, nil)
+	if !wire.IsSchemaError(err) || res.Status != wire.StatusPartial || res.Usage.InputTokens != 7 || res.Handback != nil || res.Answer != badReturn {
+		t.Fatalf("res=%+v err=%v; want the schema error, StatusPartial, summed usage, the first answer", res, err)
+	}
+}
+
+// A cancelled ctx skips the rerun.
+func TestRunRepairRerunSkippedOnCancel(t *testing.T) {
+	setConfigDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newScript(cancel, badFirst())
+	if _, err := Run(ctx, r, repairRequest(), wire.Discard, nil); err == nil || len(r.seen) != 1 {
+		t.Fatalf("err=%v runs=%d; want an error after exactly one run", err, len(r.seen))
+	}
+}
+
+// The repair run is toolless except for Pi, whose handback is a tool.
+func TestRepairOptionsTools(t *testing.T) {
+	err := errors.New("schema: x")
+	for engine, want := range map[string]bool{"pi": true, "claude": false, "codex": false} {
+		if got := repairOptions(RunOptions{Tools: !want}, engine, err, "a").Tools; got != want {
+			t.Errorf("repairOptions(%s).Tools = %v, want %v", engine, got, want)
+		}
+	}
+}
+
+// The footer follows the report prose; a closing json block and a repeated UNFIXED line fall away.
+func TestAdoptHandbackKeepsReportProse(t *testing.T) {
+	for _, tc := range []struct{ name, answer, prose string }{
+		{"report then block", "Did the work.\nUNFIXED: none\n```json\n" + goodReturn + "\n```", "Did the work."},
+		{"bare return", goodReturn, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := wire.Result{Answer: tc.answer, Structured: []byte(goodReturn)}
+			adoptHandback(&res)
+			if res.Handback == nil || !strings.HasSuffix(res.Answer, res.Handback.Footer()) || strings.Contains(res.Answer, "```") ||
+				!strings.HasPrefix(res.Answer, tc.prose) || strings.Count(res.Answer, "UNFIXED:") != 1 {
+				t.Fatalf("Answer = %q", res.Answer)
+			}
+		})
+	}
+}

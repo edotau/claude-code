@@ -66,7 +66,7 @@ func (f *runFixture) launch(_ context.Context, _ string, specs []Spec, o LaunchO
 				status = "error"
 			}
 		}
-		out = append(out, Envelope{TaskID: o.Slug + "-" + s.ID, DispatchID: s.ID, Status: status, Report: "report-" + s.ID,
+		out = append(out, Envelope{TaskID: LeafID(o.Slug, s.ID), DispatchID: s.ID, Status: status, Report: "report-" + s.ID,
 			Scoped: f.scoped, Foreign: f.foreign[s.ID]})
 	}
 	if f.cancel != nil {

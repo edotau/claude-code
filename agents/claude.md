@@ -92,7 +92,8 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Call tools by their exact names (`Bash`, `Read`, `Write`, `Edit`); Read a file before you Write or Edit it.
 - Pick the simplest working solution for every task.
 - Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
-`claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or `git log`.
+  `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or
+  `git log`.
 - Always end with SubagentHandback when the host offers it, on every brief, audits included.
 - Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
 - Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
@@ -105,7 +106,7 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 
 - Default route: a code task with no `Agent:` line runs as a Pi ask first (below; `Agent: pi` handling:
   `rules/harness/hooks.md` → dispatch-effort); review, docs and gate tasks stay in-context. On a Pi refusal or failed
-start (not on the menu, no Databricks route, guard did not load) do it in-context and say so (`Ran on:`). A brief
+  start (not on the menu, no Databricks route, guard did not load) do it in-context and say so (`Ran on:`). A brief
   needing the Agent tool, skills or MCP names
   `Agent: in-context`.
 - A typed `claude` ask on a Databricks route runs through the pi runner first, its own CLI the later hop

@@ -139,7 +139,8 @@ func printTranscriptTally(w io.Writer, t *secretredact.Tally) {
 	if n := t.Kinds["vault"]; n > 0 {
 		fmt.Fprintf(w, "    vault value: %d from %d needles\n", n, len(t.Needles))
 		origins := slices.SortedFunc(maps.Keys(t.Needles), func(a, b secretredact.Origin) int {
-			return cmp.Or(t.Needles[b]-t.Needles[a], cmp.Compare(a.Record+a.Field+a.Form, b.Record+b.Field+b.Form))
+			return cmp.Or(t.Needles[b]-t.Needles[a], cmp.Compare(a.Record, b.Record), cmp.Compare(a.Field, b.Field),
+				cmp.Compare(a.Form, b.Form), cmp.Compare(a.Len, b.Len))
 		})
 		for _, o := range origins[:min(tallyTop, len(origins))] {
 			fmt.Fprintf(w, "      %s %q %s %d B: %d\n", o.Record, o.Field, o.Form, o.Len, t.Needles[o])
@@ -294,28 +295,43 @@ func transcriptFailure(c *transcriptCounts, err error, where ...string) {
 
 var errTranscriptInvalid = errors.New("transcript would not stay valid")
 
+// transcriptStaysValid refuses a .json file whose masked bytes would no longer parse.
+func transcriptStaysValid(path string, m *secretredact.Matcher) error {
+	if filepath.Ext(path) != ".json" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if m.Mask(b) > 0 && !json.Valid(b) {
+		return errTranscriptInvalid
+	}
+	return nil
+}
+
 // transcriptFile counts path's hits; with fix it tallies first, then masks under root (a one-file store: its dir).
 func transcriptFile(root, path string, counter *secretredact.Counter, fix bool) (int, error) {
 	if !fix {
 		return counter.File(path)
 	}
 	m := counter.Matcher()
-	if filepath.Ext(path) == ".json" {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return 0, err
-		}
-		if m.Mask(b) > 0 && !json.Valid(b) {
-			return 0, errTranscriptInvalid
-		}
+	if err := transcriptStaysValid(path, m); err != nil {
+		return 0, err
 	}
-	if _, err := counter.File(path); err != nil {
+	per := secretredact.NewCounter(m) // tallied per file, merged only when the write is not refused
+	per.Tally = secretredact.NewTally()
+	if _, err := per.File(path); err != nil {
 		return 0, err
 	}
 	if path == root {
 		root = filepath.Dir(root)
 	}
-	return secretredact.File(root, path, m, transcriptIdle)
+	hits, err := secretredact.File(root, path, m, transcriptIdle)
+	if err == nil && counter.Tally != nil {
+		counter.Tally.Merge(per.Tally)
+	}
+	return hits, err
 }
 
 type transcriptResult struct {
@@ -424,7 +440,8 @@ func newStoreJSON(r transcriptResult) storeJSON {
 		MaskedMatches: c.maskedMatches, Failed: c.failed, Bytes: c.bytes, Skipped: c.skipped,
 		Kinds: maps.Clone(t.Kinds), Masks: maps.Clone(t.Masks), HardLinked: c.hardLinked, Needles: []needleJSON{}}
 	for _, o := range slices.SortedFunc(maps.Keys(t.Needles), func(a, b secretredact.Origin) int {
-		return cmp.Or(t.Needles[b]-t.Needles[a], cmp.Compare(a.Record+a.Field+a.Form, b.Record+b.Field+b.Form))
+		return cmp.Or(t.Needles[b]-t.Needles[a], cmp.Compare(a.Record, b.Record), cmp.Compare(a.Field, b.Field),
+			cmp.Compare(a.Form, b.Form), cmp.Compare(a.Len, b.Len))
 	}) {
 		out.Needles = append(out.Needles, needleJSON{o.Record, o.Field, o.Form, o.Len, t.Needles[o]})
 	}

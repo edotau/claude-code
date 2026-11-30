@@ -82,7 +82,7 @@ func TestMutateOpencodeConfigEnvPolicies(t *testing.T) {
 
 // With a login only for openai, an opencode-go cell falls to the OPENCODE_API_KEY vault key, else errors.
 func TestOpencodeCredentialFallsThroughWhenOnlyAnotherLoginExists(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	t.Setenv(opencodeAPIKeyEnv, "")
 	writeAuthJSON(t, data, `{"openai":{"type":"oauth"}}`)
 	if l := listOpencodeLogins(); len(l) != 1 || l[0] != "openai" {
@@ -99,7 +99,7 @@ func TestOpencodeCredentialFallsThroughWhenOnlyAnotherLoginExists(t *testing.T) 
 
 // The same opencode-go cell resolves once the OPENCODE_API_KEY vault key exists, still with no "opencode" login stored.
 func TestOpencodeCredentialVaultKeyOutranksMissingOwnLogin(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"openai":{"type":"oauth"}}`)
 	t.Setenv(opencodeAPIKeyEnv, "test-key")
 	env, err := opencodeCredential("opencode-go")
@@ -223,7 +223,7 @@ func TestParseOpenCodeEventsDecodeErrorKeepsText(t *testing.T) {
 
 // TestOpencodeLaunchEnvIncludesVaultCredential pins the interactive own-login route's vault-only credential.
 func TestOpencodeLaunchEnvIncludesVaultCredential(t *testing.T) {
-	fakeOpencode(t, "1.19.3", "", nil)
+	fakeOpencode(t)
 	vaulttest.Use(t)
 	vaulttest.Secret(t, opencodeAPIKeyEnv, "test-vault-only")
 	t.Setenv(opencodeAPIKeyEnv, "")
@@ -243,7 +243,7 @@ func TestOpencodeLaunchEnvReportsErrors(t *testing.T) {
 		{"unreadable login store is reported", "{bad", []string{"could not be read", "opencode.json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, _ := fakeOpencode(t, "1.19.3", "", nil)
+			data := fakeOpencode(t)
 			if tc.auth != "" {
 				writeAuthJSON(t, data, tc.auth)
 			}
@@ -272,7 +272,7 @@ func TestOpencodeLaunchEnvReportsErrors(t *testing.T) {
 
 // A vault key added behind the memo stays unseen until InvalidateOpencodeAuth forces a fresh probe.
 func TestOpencodeOwnLoginMemoKeepsUntilInvalidate(t *testing.T) {
-	fakeOpencode(t, "1.19.3", "", nil)
+	fakeOpencode(t)
 	vaulttest.Use(t)
 	t.Setenv(opencodeAPIKeyEnv, "")
 	InvalidateOpencodeAuth()
@@ -506,7 +506,7 @@ func TestAliasModelIDIgnoresPrefixedPin(t *testing.T) {
 
 // TestOpencodeRouteDetailHonorsPin: with an own login present, a Databricks pin names the pin, not own-login.
 func TestOpencodeRouteDetailHonorsPin(t *testing.T) {
-	fakeOpencode(t, "1.19.3", "", nil)
+	fakeOpencode(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(opencodeAPIKeyEnv, "")
 	regressionDatabricksProfile(t, "databricks-test", []providers.OpencodeModel{{ID: "glm-5-2", Label: "GLM 5.2"}})

@@ -50,7 +50,8 @@ Inspect the entire lane diff for ownership and unchanged benchmarks. Run Skill(s
 {{template "bench-rules"}}- Edit only the named production files with Edit or Write, never a splice script, sed -i, perl -pi, or shell heredoc.
 - Report compile errors in unowned files; do not fix them. Do not add tests or modify existing tests in this fix lane.
 - Never print credentials or delete outside scratch directories.
-{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}{{end}}- Run scoped checks only, never the full suite. Fix leaves use Databricks with the harness's R6 model mix.
+{{template "env-wipe"}}{{template "no-sleep"}}{{if not .CodeMode}}{{template "rtk"}}- `go vet` stays bare.
+{{end}}- Run scoped checks only, never the full suite. Fix leaves use Databricks with the harness's R6 model mix.
 - Hand back uncommitted. D1 reserves commits for the driver in lanes only; never commit on main or merge a lane.
 - Do not record a KEEP or advance rolling.txt; the driver owns decisions and baseline promotion after merge.
 

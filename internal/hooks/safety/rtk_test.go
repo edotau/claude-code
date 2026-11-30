@@ -598,8 +598,27 @@ const rtkSample = "git status; cat x; head x; tail -n 5 f; ls; grep x f; rg x; f
 // installedRTK is read at package init, before TestMain's hermetic host hides the real PATH.
 var installedRTK = paths.RTKBinary()
 
+// recordedRewritesAllowed fails for a recorded rtk rewrite that MayRewrite would skip, with no rtk binary needed.
+func recordedRewritesAllowed(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "platform", "rtkwrap", "testdata", "rtk-rewrite.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded map[string]string
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	for in, rewrite := range recorded {
+		if rewrite != "" && !rtkwrap.MayRewrite(in) {
+			t.Errorf("rtk rewrites %q to %q, but MayRewrite is false", in, rewrite)
+		}
+	}
+}
+
 // TestRTKRewriteWordsMatchRTK fails when the installed rtk rewrites a command rtkMayRewrite would skip.
 func TestRTKRewriteWordsMatchRTK(t *testing.T) {
+	recordedRewritesAllowed(t)
 	bin := installedRTK
 	if bin == "" {
 		t.Skip("rtk is not installed")

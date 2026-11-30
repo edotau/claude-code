@@ -10,8 +10,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 )
 
-// fakeOpencode isolates PATH/XDG_DATA_HOME and returns the data home; version, list and listErr are ignored.
-func fakeOpencode(t *testing.T, _, _ string, _ error) (dataHome string, _ *int) {
+// fakeOpencode isolates PATH/XDG_DATA_HOME and returns the data home.
+func fakeOpencode(t *testing.T) (dataHome string) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	dataHome = t.TempDir()
@@ -20,7 +20,7 @@ func fakeOpencode(t *testing.T, _, _ string, _ error) (dataHome string, _ *int) 
 	t.Setenv("OPENCODE_DB", "")
 	opencodeAuthMemo.Drop()
 	t.Cleanup(opencodeAuthMemo.Drop)
-	return dataHome, nil
+	return dataHome
 }
 
 func writeAuthJSON(t *testing.T, dataHome, body string) {
@@ -34,7 +34,7 @@ func writeAuthJSON(t *testing.T, dataHome, body string) {
 }
 
 func TestOpencodeAuthV1(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"openai/":{"type":"oauth","access":"SECRET"},"nvidia":{"type":"api","key":"SECRET"},"wk":{"type":"wellknown"}}`)
 	got, err := OpencodeAuth()
 	if err != nil {
@@ -54,7 +54,7 @@ func TestOpencodeAuthV1(t *testing.T) {
 }
 
 func TestOpencodeAuthAbsent(t *testing.T) {
-	fakeOpencode(t, "", "", nil)
+	fakeOpencode(t)
 	got, err := OpencodeAuth()
 	if got != nil || err != nil {
 		t.Fatalf("no binary, no auth.json: got %v, %v; want nil, nil", got, err)
@@ -65,7 +65,7 @@ func TestOpencodeAuthAbsent(t *testing.T) {
 }
 
 func TestOpencodeLogoutArgv(t *testing.T) {
-	fakeOpencode(t, "1.19.3", "", nil)
+	fakeOpencode(t)
 	bin := pathstest.FakeVendor(t, "opencode", "exit 0")
 	if got, err := OpencodeLogoutArgv("openai"); err != nil || !reflect.DeepEqual(got, []string{bin, "auth", "logout", "openai"}) {
 		t.Errorf("logout = %v, err = %v", got, err)
@@ -75,7 +75,7 @@ func TestOpencodeLogoutArgv(t *testing.T) {
 // A missing bin/opencode must surface AgentBin's "not installed" error, never fall back to the bare "opencode" string.
 func TestOpencodeArgvErrorsWithoutFallingBackToBarePATHLookup(t *testing.T) {
 	// CLAUDE_CONFIG_DIR is fresh here: bin/opencode was never written
-	fakeOpencode(t, "1.19.3", "", nil)
+	fakeOpencode(t)
 	if got, err := OpencodeLogoutArgv("openai"); err == nil || got != nil {
 		t.Errorf("logout = %v, err = %v, want (nil, AgentBin error)", got, err)
 	} else if strings.Contains(err.Error(), `"opencode"`) || err.Error() == "opencode" {
@@ -85,7 +85,7 @@ func TestOpencodeArgvErrorsWithoutFallingBackToBarePATHLookup(t *testing.T) {
 
 // A 1.x auth.json rewrite (e.g. by `opencode auth login` in another terminal) misses the cache without Invalidate.
 func TestOpencodeAuthV1SeesFileChange(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	if listOpencodeLogins() != nil {
 		t.Fatal("want no logins yet")
 	}

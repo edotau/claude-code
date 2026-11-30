@@ -347,3 +347,40 @@ func TestHandbackShapeInPromptsValidates(t *testing.T) {
 		t.Fatalf("shape does not satisfy HandbackSchema: %v\n%s", err, line)
 	}
 }
+
+// The closing fenced block is the return: a later valid block beats an earlier one; a non-JSON closing block is none.
+func TestLastFenceJSONPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, want string
+		ok             bool
+	}{
+		{"last of two", "```json\n{\"a\":1}\n```\nnote\n```json\n{\"b\":2}\n```", `{"b":2}`, true},
+		{"closing fence not json", "```json\n{\"a\":1}\n```\n```sh\nls\n```", "ls", false},
+		{"no fence", `{"a":1}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := lastFenceJSON(tc.in)
+			if ok != tc.ok || (ok && got != tc.want) {
+				t.Fatalf("lastFenceJSON = %q, %v; want %q, %v", got, ok, tc.want, tc.ok)
+			}
+			if tc.ok && jsonSpan(tc.in) != tc.want {
+				t.Errorf("jsonSpan = %q, want %q", jsonSpan(tc.in), tc.want)
+			}
+		})
+	}
+}
+
+// Both handback variants are recognised, whatever their whitespace; any other schema is not.
+func TestIsHandbackSchema(t *testing.T) {
+	for _, writes := range []bool{false, true} {
+		s := HandbackSchema(writes)
+		if !IsHandbackSchema(s) || !IsHandbackSchema(strings.ReplaceAll(s, ",", ", ")) {
+			t.Errorf("HandbackSchema(%v) not recognised", writes)
+		}
+	}
+	for _, s := range []string{"", `{"type":"object"}`, strings.Replace(HandbackSchema(false), `"summary"`, `"sum"`, 1)} {
+		if IsHandbackSchema(s) {
+			t.Errorf("IsHandbackSchema(%q) = true, want false", s)
+		}
+	}
+}

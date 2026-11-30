@@ -153,6 +153,9 @@ func WrapItem(line string) []string {
 	words := atoms(strings.TrimPrefix(line, prefix))
 	var lines []string
 	cur := prefix
+	if prefix == "" {
+		cur = indent // atoms drops leading spaces; the first line keeps them like the rest
+	}
 	empty := true
 	for _, w := range words {
 		if !empty && len([]rune(cur))+1+len([]rune(w)) > Width {

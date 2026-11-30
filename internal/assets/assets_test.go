@@ -138,10 +138,10 @@ func eachReaderRenders(kind, reader string) bool {
 	return true
 }
 
-// readerBytesErr requires the exact embedded bytes; only a rendered workflow skeleton may lose its header.
+// readerBytesErr requires the embedded bytes; a skeleton may lose its header, a shared-define row renders per reader.
 func readerBytesErr(path, kind, reader string, read func() []byte) error {
 	want, err := files.ReadFile(path)
-	if err == nil && (inventoryBytesMatch(read, kind, reader, want) || read == nil && eachReaderRenders(kind, reader) ||
+	if err == nil && (inventoryBytesMatch(read, kind, reader, want) || read == nil && strings.Contains(reader, ",") && eachReaderRenders(kind, reader) ||
 		strings.HasSuffix(path, ".js.tmpl") && inventoryBytesMatch(read, kind, reader, withoutFieldsHeader(want))) {
 		return nil
 	}

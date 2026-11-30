@@ -101,7 +101,7 @@ var doctorVerbs = map[string]doctorVerb{
 	"audit": {about: "the typed action log (switches, pins, keys, blocks)",
 		maxArgs: 0, flags: func(fs *flag.FlagSet, o *doctorOpts) {
 			formatOnly(fs, o)
-			daysFlag("last N days (0 = all)")(fs, o)
+			daysFlag("last N days (at least 1)")(fs, o)
 		}, run: func(_ context.Context, o *doctorOpts, _ []string) int { return audit.Report(o.days, *o.format) }},
 	"scan": {about: "inline secrets in paths, else configs and vault",
 		usage: "[path...]", maxArgs: -1, run: runAuditVerb},
@@ -167,6 +167,9 @@ func Run(args []string) int {
 	fs, o := doctorFlags(verb)
 	rest, err := helptext.ParseArgs(fs, args)
 	if err != nil {
+		if name := retiredModeFlag(verb, args); name != "" {
+			return helptext.FailUsage("doctor: --%s is now the verb `doctor %s`", name, name)
+		}
 		return helptext.ExitCode(err)
 	}
 	v := doctorVerbs[verb]
@@ -174,6 +177,18 @@ func Run(args []string) int {
 		return helptext.FailUsage("doctor %s: unexpected arguments %v", verb, rest[v.maxArgs:])
 	}
 	return v.run(context.Background(), o, rest)
+}
+
+// retiredModeFlag is the verb name when the bare check was given a retired mode flag such as --secrets, else "".
+func retiredModeFlag(verb string, args []string) string {
+	if verb != "" || len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimLeft(args[0], "-"), "=")
+	if _, ok := doctorVerbs[name]; !ok || name == "" {
+		return ""
+	}
+	return name
 }
 
 func runProxy(ctx context.Context, o *doctorOpts, _ []string) int {
@@ -291,11 +306,14 @@ func runAuditSet(w io.Writer, a auditOpts, asJSON bool, codes map[string]int) in
 		return runAudits(w, a)
 	}
 	rc := 0
-	for name, one := range map[string]auditOpts{"scan": {Scan: a.Scan, Targets: a.Targets}, "git": {Git: a.Git, Rev: a.Rev, Since: a.Since},
-		"vault": {Vault: a.Vault}} {
-		if one.Scan || one.Git || one.Vault {
-			codes[name] = runAudits(w, one)
-			rc = max(rc, codes[name])
+	for _, one := range []struct {
+		name string
+		opts auditOpts
+	}{{"scan", auditOpts{Scan: a.Scan, Targets: a.Targets}}, {"git", auditOpts{Git: a.Git, Rev: a.Rev, Since: a.Since}},
+		{"vault", auditOpts{Vault: a.Vault}}} {
+		if one.opts.Scan || one.opts.Git || one.opts.Vault {
+			codes[one.name] = runAudits(w, one.opts)
+			rc = max(rc, codes[one.name])
 		}
 	}
 	return rc

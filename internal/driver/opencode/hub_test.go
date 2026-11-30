@@ -208,7 +208,7 @@ func TestFirstOutputIdleTimeoutStepStart(t *testing.T) {
 
 // A Block from a before-phase hook aborts with a fatal agent.Error carrying its reason, launching nothing.
 func TestHubRunHookBlockStartsNoProcess(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	marker := filepath.Join(t.TempDir(), "started")
 	pathstest.FakeVendor(t, "opencode", ": > "+marker)
@@ -243,7 +243,7 @@ func TestHubRunHookBlockStartsNoProcess(t *testing.T) {
 // A hub dispatch launches opencode with the hooks plugin.
 func TestHubRunCarriesPlugin(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	seen := filepath.Join(t.TempDir(), "env")
 	pathstest.FakeVendor(t, "opencode", `{ echo "PERM=$OPENCODE_PERMISSION"; echo "CFG=$OPENCODE_CONFIG_CONTENT"; } > `+seen)
@@ -262,7 +262,7 @@ func TestHubRunCarriesPlugin(t *testing.T) {
 
 // A hub dispatch armed through WithFirstOutput that streams nothing ends as ErrStalled; unarmed it would block.
 func TestHubRunSilentChildStalls(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	pathstest.FakeVendor(t, "opencode", "exec /bin/sleep 30")
 	p := &providers.Provider{Name: "p", OpencodeID: "opencode", Models: map[string]string{models.Opus: "m"}}
@@ -280,7 +280,7 @@ func TestHubRunSilentChildStalls(t *testing.T) {
 
 // A paid hub dispatch has no first-output bound, but once it has spoken a quiet stream is cut as ErrSilent; a steady one is not.
 func TestHubRunIdleAfterFirstOutput(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	old := agent.IdleLimit
 	t.Cleanup(func() { agent.IdleLimit = old })
@@ -305,7 +305,7 @@ func TestHubRunIdleAfterFirstOutput(t *testing.T) {
 }
 
 func TestHubRunIdleSteps(t *testing.T) {
-	data, _ := fakeOpencode(t, "1.19.3", "", nil)
+	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	old := agent.IdleLimit
 	agent.IdleLimit = 100 * time.Millisecond
@@ -413,7 +413,7 @@ func TestHubPrepareLaunchStoredRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			vaulttest.Use(t)
 			t.Setenv("HOME", t.TempDir())
-			data, _ := fakeOpencode(t, "1.19.3", "", nil)
+			data := fakeOpencode(t)
 			writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 			pathstest.FakeVendor(t, "opencode", "exit 0")
 			if tc.rec != nil {

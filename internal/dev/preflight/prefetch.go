@@ -26,7 +26,7 @@ func prefetchFacts(ctx context.Context, reg *providers.Registry, ps []Pin, now t
 			wg.Go(func() { RefreshQuota(ctx, key) })
 		}
 	}
-	_, stop := agent.WithWorkspaceCache(ctx) // CheckWorkspace's I/O takes this scope's ctx, so the preflight deadline ends it
+	_, stop := agent.WithWorkspaceCache(ctx) // scopes the workspace probe cache to this run; budget below bounds the probes
 	defer stop()
 	budget := time.Duration(0)
 	if d, ok := ctx.Deadline(); ok {

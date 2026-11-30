@@ -36,6 +36,9 @@ type Spec struct {
 	Waits                                           string // dry-run only: the siblings it waits on, or its hold
 }
 
+// LeafID is the task id a leaf spec gets in its envelope.
+func LeafID(slug, id string) string { return slug + "-" + id }
+
 // PartitionSpecs is one leaf per partition of a swarm result, each owning only that partition's paths.
 func PartitionSpecs(res plans.PartitionResult, task, agentName, workdir string) ([]Spec, error) {
 	if _, err := res.Render(); err != nil { // the check the printed task lines get: every own must parse back
@@ -291,7 +294,7 @@ func launchLines(specs []Spec, options LaunchOptions) ([]byte, error) {
 	var lines bytes.Buffer
 	seen := make(map[string]bool, len(specs))
 	for i, spec := range specs {
-		id := options.Slug + "-" + spec.ID
+		id := LeafID(options.Slug, spec.ID)
 		if !launchID().MatchString(id) || !launchPhase().MatchString(spec.ID) || seen[id] {
 			return nil, fmt.Errorf("invalid or duplicate batch id %q", id)
 		}
@@ -441,7 +444,7 @@ func launchEnvelopes(data []byte, specs []Spec, options LaunchOptions) ([]Envelo
 	wanted := make(map[string]int, len(specs))
 	out := make([]Envelope, len(specs))
 	for i, spec := range specs {
-		id := options.Slug + "-" + spec.ID
+		id := LeafID(options.Slug, spec.ID)
 		wanted[id] = i
 		out[i] = Envelope{TaskID: id, Status: "error",
 			Report: filepath.Join(options.ReportsDir, dateFirst(id, options.Day)+".md"),
@@ -471,7 +474,7 @@ func launchEnvelopes(data []byte, specs []Spec, options LaunchOptions) ([]Envelo
 		out[i] = envelope
 	}
 	for _, spec := range specs {
-		if _, missing := wanted[options.Slug+"-"+spec.ID]; missing {
+		if _, missing := wanted[LeafID(options.Slug, spec.ID)]; missing {
 			parseErr = errors.Join(parseErr, fmt.Errorf("batch omitted task envelope %s", spec.ID))
 		}
 	}

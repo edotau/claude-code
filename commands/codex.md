@@ -37,7 +37,7 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
    claude-code agents ask --carry --background --overlay '{"agent":"codex","tools":true}' - < <that path>
    ```
 
-Add the step 1 flags as keys of that one object, in the order agent, provider, profile, model, then the rest
+   Add the step 1 flags as keys of that one object, in the order agent, provider, profile, model, then the rest
    alphabetically (`--host` becomes `"host"`, `--fallback` `"fallback"`, and so on). With `--host`, drop both `--carry`
    and `--background`, add `"host":"<host>"` to the overlay, and relay the foreground result directly; skip step 5. For
    provider alone add `"profile":"auto"`; for a registry profile alone add its provider. Keep `--profile session` as a
