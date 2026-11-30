@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/sqlite"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // auditTimeout bounds one slot wait and one audit run, so a stuck command cannot hold the worker lock forever.
