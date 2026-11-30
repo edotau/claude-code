@@ -577,6 +577,7 @@ func TestClaudeInteractiveRendersRecord(t *testing.T) {
 	const dbx = `{"providers":{"databricks":{"qa":{"preset":"databricks","host":"https://qa.cloud.databricks.com","auth":{"type":"pat"}}}}}`
 	rec := vault.AgentRecord{Effort: "high", Launch: &vault.AgentLaunch{Env: []string{"FOO_LAUNCH=1",
 		"ANTHROPIC_SMALL_FAST_MODEL=elsewhere"}, Args: []string{"--launch-arg"}}}
+	t.Setenv("WORKTREE_MODE", "off") // the record, not the quick lane, is under test
 	for _, prof := range []string{"ultra", "qa"} {
 		hermetic(t, dbx)
 		plan := func(args ...string) agent.Plan {
@@ -1087,6 +1088,7 @@ func TestClaudeLaunchModelPickerIsTheProfilesLineup(t *testing.T) {
 }
 
 func TestClaudeArgvFlagsAreDeclared(t *testing.T) {
+	t.Setenv("WORKTREE_MODE", "off") // the quick lane's --worktree is not under test
 	hermetic(t, gwProviders)
 	t.Setenv("TEST_GW_KEY", fakeToken)
 	budget := 1.0
