@@ -65,8 +65,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   unlanded in their worktrees. A push to origin needs a green full build and `make audit` first, then Mac install/live
   check; WSL follows R19. Added restrictions are denied (R40) (owner, 2026-11-28, 2026-11-29). Enforced by
   `lane-land` and `worktree land` (lane gate, then the queued head test) and by the launcher, which starts an
-  interactive session from a main checkout in its own lane (`--worktree quick-<id>`; `WORKTREE_MODE=off` and the lane
-  flags skip it).
+  interactive session from a main checkout in its own lane (`quick-<id>`, created and entered by the launcher,
+  never `--worktree`; `WORKTREE_MODE=off` and the lane flags skip it).
 - **R24 Fast tier:** builds/gates, predetermined edits and renames/moves use `Tier: fast` and overlay `model:auto`;
   judgment stays standard/deep (R5). Enforced by `fastTask`.
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now within the owner's priority; no asks or

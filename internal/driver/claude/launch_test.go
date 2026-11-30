@@ -1341,7 +1341,7 @@ func TestInMainCheckout(t *testing.T) {
 	}
 }
 
-func TestLaneArgs(t *testing.T) {
+func TestLaneName(t *testing.T) {
 	hermetic(t, "")
 	t.Setenv(worktreeModeEnv, "")
 	laneCheckout(t, false)
@@ -1375,26 +1375,26 @@ func TestLaneArgs(t *testing.T) {
 		{"print attached", agent.LaunchOptions{}, []string{"-phi"}, false},
 		{"after --", agent.LaunchOptions{}, []string{"--", "-r", "-w"}, true},
 	} {
-		got := laneArgs(t.Context(), c.o, c.args)
-		if c.want && (len(got) != 2 || got[0] != "--worktree" || !re.MatchString(got[1])) {
-			t.Errorf("%s: laneArgs = %v, want --worktree quick-<6 hex>", c.name, got)
+		got := laneName(t.Context(), c.o, c.args)
+		if c.want && !re.MatchString(got) {
+			t.Errorf("%s: laneName = %q, want quick-<6 hex>", c.name, got)
 		}
-		if !c.want && got != nil {
-			t.Errorf("%s: laneArgs = %v, want none", c.name, got)
+		if !c.want && got != "" {
+			t.Errorf("%s: laneName = %q, want none", c.name, got)
 		}
 	}
 }
 
-func TestLaneArgsDisabledModeAndLinkedCheckout(t *testing.T) {
+func TestLaneNameDisabledModeAndLinkedCheckout(t *testing.T) {
 	hermetic(t, "")
 	t.Setenv(worktreeModeEnv, "")
 	laneCheckout(t, false)
 	off := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "off"})
-	if got := laneArgs(off, agent.LaunchOptions{}, nil); got != nil {
-		t.Errorf("WORKTREE_MODE=off: laneArgs = %v", got)
+	if got := laneName(off, agent.LaunchOptions{}, nil); got != "" {
+		t.Errorf("WORKTREE_MODE=off: laneName = %q", got)
 	}
 	laneCheckout(t, true)
-	if got := laneArgs(t.Context(), agent.LaunchOptions{}, nil); got != nil {
-		t.Errorf("linked worktree: laneArgs = %v", got)
+	if got := laneName(t.Context(), agent.LaunchOptions{}, nil); got != "" {
+		t.Errorf("linked worktree: laneName = %q", got)
 	}
 }

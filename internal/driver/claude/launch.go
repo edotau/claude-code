@@ -89,7 +89,8 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 	if err := renderIfInteractive(ctx, &plan, providers.Target{Provider: p, Model: o.Model}, args); err != nil {
 		return agent.Plan{}, err
 	}
-	plan.Argv = append(append(plan.Argv, laneArgs(ctx, o, args)...), args...)
+	plan.Argv = append(plan.Argv, args...)
+	setLane(&plan, laneName(ctx, o, args))
 	plan.Keep = o.KeepEnv
 	dropHeadlessEntrypoint(&plan, args)
 	keepShellEndpoint(ctx, &plan, o)
@@ -103,16 +104,16 @@ const worktreeModeEnv = "WORKTREE_MODE"
 // laneFlags are the args that pick their own worktree, run headless or reopen a saved session: no quick lane then.
 var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", "-c", "--continue", "--from-pr"}
 
-// laneArgs starts an interactive session from a main checkout in its own lane (`--worktree quick-<6 hex>`).
-func laneArgs(ctx context.Context, o agent.LaunchOptions, args []string) []string {
+// laneName names the quick lane an interactive main-checkout session enters; no `--worktree` (needs workspace trust).
+func laneName(ctx context.Context, o agent.LaunchOptions, args []string) string {
 	if o.Dispatch || o.Resumed || !laneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
-		return nil
+		return ""
 	}
 	id, err := newSessionID() // its first 6 hex digits are random
 	if err != nil {
-		return nil
+		return ""
 	}
-	return []string{"--worktree", "quick-" + id[:6]}
+	return quickLanePrefix + id[:6]
 }
 
 // inMainCheckout: cwd is inside a git checkout that is not a linked worktree.
