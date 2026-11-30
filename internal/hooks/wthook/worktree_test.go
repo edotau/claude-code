@@ -38,10 +38,10 @@ func hookBudget(t *testing.T, name string, d time.Duration) {
 
 // TestMain stubs the live-process scans so no wthook test reads the machine's agents or worktree users.
 func TestMain(m *testing.M) {
-	cleanup := hosttest.Setup()
 	if err := os.Setenv("WORKTREE_MODE", "off"); err != nil { // the machine's mode (lanes by default) must not reach tests that expect no note
 		panic(err)
 	}
+	cleanup := hosttest.Setup()
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	worktree.PeerScan = func(string, []string) ([]worktree.Proc, error) { return nil, nil }
@@ -416,9 +416,8 @@ func divergedClone(t *testing.T) string {
 	hosttest.In(t, work, "commit", "-qm", "local")
 	hosttest.In(t, work, "fetch", "-q")
 	orig := worktree.PeerScan
-	const peerPID = 4242
 	worktree.PeerScan = func(string, []string) ([]worktree.Proc, error) {
-		return []worktree.Proc{{PID: peerPID, Comm: "claude"}}, nil
+		return []worktree.Proc{{PID: 4242, Comm: "claude"}}, nil
 	}
 	t.Cleanup(func() { worktree.PeerScan = orig })
 	return work
@@ -504,8 +503,7 @@ func BenchmarkDivergedAtUnchangedUpstream(b *testing.B) {
 	b.Setenv("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
 	b.Setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
 	repo := b.TempDir()
-	const fixtureLines = 512
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte(strings.Repeat("fixture\n", fixtureLines)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte(strings.Repeat("fixture\n", 512)), 0o600); err != nil {
 		b.Fatal(err)
 	}
 	for _, args := range [][]string{
@@ -644,8 +642,7 @@ func TestDivergedAtMemoSkipsAllGit(t *testing.T) {
 		t.Fatalf("initial divergence = %+v, %v", first, err)
 	}
 	want := *first
-	const sentinelAhead = 999
-	first.ahead = sentinelAhead
+	first.ahead = 999
 	t.Setenv("PATH", t.TempDir())
 	again, err := divergedAt(t.Context(), repo)
 	if err != nil || again == nil || *again != want {
