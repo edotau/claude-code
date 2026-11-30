@@ -40,9 +40,6 @@ var (
 	laneSerialWait   = time.Hour // another lane's judgement or promotion runs first, never concurrently
 )
 
-// laneResolveWith settles a rebase conflict in the lane (workflow-tree.md → Land on completion).
-const laneResolveWith = "pi"
-
 // laneUnfinished is the verdict of a run that never showed it finished: queue it, never land it.
 const laneUnfinished = "unfinished"
 
@@ -168,6 +165,9 @@ func judgeLane(j laneJob, base string) {
 		laneDone(j, base)
 	case hold:
 		queueLane(j, q)
+		if q.Reason == worktree.QueueStaged {
+			worktree.EnsureDrainer(repo)
+		}
 	default:
 		q.Reason, q.QueuedAt = worktree.QueueReady, time.Now().Unix() // fresh: an older stamp hides it
 		queueLane(j, q)                                               // the main session lands it; the worker never touches the live checkout
@@ -216,12 +216,17 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 		why := cmp.Or(e.Busy, strings.Join(e.Problems, "; "), "divergence unknown")
 		q.Reason, q.Detail, q.Next = "lane busy or unreadable", capText(why), land+" once it is free"
 	default:
-		hit := dropCommentOnly(repo, j.lane, restrictionFiles(laneChanged(repo, j.lane)))
-		if len(hit) == 0 {
-			return gateHold(j, repo, q)
+		if hit := dropCommentOnly(repo, j.lane, restrictionFiles(laneChanged(repo, j.lane))); len(hit) > 0 {
+			q.Reason, q.Detail = "adds a restriction, waits for the owner's yes", capText(strings.Join(hit, ", "))
+			q.Next = "after the owner's yes: " + land
+			return true
 		}
-		q.Reason, q.Detail = "adds a restriction, waits for the owner's yes", capText(strings.Join(hit, ", "))
-		q.Next = "after the owner's yes: " + land
+		if holder, busy := worktree.LandRunHolder(repo); busy { // staged lanes skip the per-lane review
+			q.Reason, q.Detail, q.Next = worktree.QueueStaged, "land lock held by "+holder, worktree.StagedNext
+			q.QueuedAt = time.Now().Unix()
+			return true
+		}
+		return gateHold(j, repo, q)
 	}
 	return true
 }
@@ -301,7 +306,7 @@ func verdictHold(j laneJob, q *worktree.QueuedLane) bool {
 
 // laneLandCmd is the land command for lane; flags go before the name.
 func laneLandCmd(lane string) string {
-	return "claude-code worktree land --resolve-agent " + laneResolveWith + " " + filepath.Base(lane)
+	return "claude-code worktree land --resolve-agent " + worktree.DefaultResolveAgent + " " + filepath.Base(lane)
 }
 
 // laneTextCap bounds a queue detail, so one lane's line stays one line.
