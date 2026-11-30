@@ -102,9 +102,35 @@ func treeOf(ctx context.Context, dir, from string, args ...string) (string, erro
 	return strings.TrimSpace(out), err
 }
 
+// linksStayInside skips simplify when a tracked symlink is absolute or leaves the repo: no write can reach the lane.
+func linksStayInside(ctx context.Context, root, tree string) error {
+	out, err := gitIn(ctx, root, "", "", "ls-tree", "-r", "-z", tree)
+	if err != nil {
+		return err
+	}
+	for e := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
+		meta, path, ok := strings.Cut(e, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) < 3 || f[0] != "120000" {
+			continue
+		}
+		target, err := gitIn(ctx, root, "", "", "cat-file", "blob", f[2])
+		if err != nil {
+			return err
+		}
+		if filepath.IsAbs(target) || !filepath.IsLocal(filepath.Join(filepath.Dir(path), target)) {
+			return fmt.Errorf("simplify skipped: %s links outside the repo (%s)", path, target)
+		}
+	}
+	return nil
+}
+
 // isolated runs leaf in a throwaway copy of the lane and applies only its in-scope hunks; dropped names files left out.
 func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, leaf func(dir string) error) (dropped []string, err error) {
 	tree, err := treeOf(ctx, s.root, "")
+	if err == nil {
+		err = linksStayInside(ctx, s.root, tree)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +169,7 @@ func scopedPatch(ctx context.Context, dir, tree string, scope map[string][]hunk)
 		if name == "" {
 			continue
 		}
-		patch, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--no-ext-diff", "--binary",
+		patch, err := treeOf(ctx, dir, tree, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--binary",
 			"--unified=0", tree, "--", name)
 		if err != nil {
 			return "", dropped, err
