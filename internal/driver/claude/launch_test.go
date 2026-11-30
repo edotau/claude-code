@@ -959,8 +959,8 @@ func TestTakeUser(t *testing.T) {
 	if len(rest) != 4 || rest[2] != "--" || rest[3] != "--user" {
 		t.Fatalf("rest=%v", rest)
 	}
-	if user, _, err := providers.TakeUser([]string{"--user=false"}); err != nil || user {
-		t.Fatalf("--user=false: user=%v err=%v", user, err)
+	if _, _, err := providers.TakeUser([]string{"--user=false"}); err == nil {
+		t.Fatal("--user=false accepted")
 	}
 	if _, _, err := providers.TakeUser([]string{"--user=bogus"}); err == nil {
 		t.Fatal("bogus accepted")

@@ -569,3 +569,56 @@ func TestPreflightWorkspaceCacheKeepsPeekApart(t *testing.T) {
 		t.Fatalf("live probes after a peek = %d, want 1", calls)
 	}
 }
+
+// pairedOAuth is a paired OAuth row with a stored user record of userLife and SP record of spLife.
+func pairedOAuth(t *testing.T, userLife, spLife time.Duration) *providers.Provider {
+	t.Helper()
+	vaulttest.Use(t)
+	p := &providers.Provider{Name: "paired-oauth", Provider: "databricks", Preset: providers.PresetDatabricks,
+		Host: "https://mint.example.com", Auth: providers.Auth{Type: providers.AuthOAuth, SPClientID: "sp-client"}}
+	if err := vault.Store(providers.SecretName("databricks", p.Name, providers.AuthM2M), "secret"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(paths.StateDir(), "cache", "token-expiry")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, life := range map[string]time.Duration{p.Name: userLife, p.Name + ".sp": spLife} {
+		raw := fmt.Appendf(nil, `{"schema":2,"exp":%d}`, time.Now().Add(life).Unix())
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+// --user on a paired profile renews the user login: the keepalive context carries the identity and the user record is judged.
+func TestTokenFindingUserRenewsUserOnPairedProfile(t *testing.T) {
+	p := pairedOAuth(t, 5*time.Minute, 5*time.Hour)
+	var got string
+	orig := keepalive
+	keepalive = func(ctx context.Context, p *providers.Provider) (bool, error) {
+		got = providers.IdentityFrom(ctx)
+		dir := filepath.Join(paths.StateDir(), "cache", "token-expiry")
+		raw := fmt.Appendf(nil, `{"schema":2,"exp":%d}`, time.Now().Add(time.Hour).Unix())
+		return true, os.WriteFile(filepath.Join(dir, p.Name+".json"), raw, 0o600)
+	}
+	t.Cleanup(func() { keepalive = orig })
+	ctx := providers.WithIdentity(context.Background(), providers.IdentityUser)
+	if f, _ := tokenFinding(ctx, p, time.Now(), DefaultToolsTimeout); f != nil || got != providers.IdentityUser {
+		t.Fatalf("finding %v, keepalive identity %q; want none, %q", f, got, providers.IdentityUser)
+	}
+}
+
+// A rejected SP (inside its skip window) falls back to the user token: the short SP record does not refuse the launch.
+func TestTokenFindingRejectedSPJudgesUserToken(t *testing.T) {
+	p := pairedOAuth(t, 5*time.Hour, 5*time.Minute)
+	orig := keepalive
+	keepalive = func(context.Context, *providers.Provider) (bool, error) { return false, nil }
+	t.Cleanup(func() { keepalive = orig })
+	providers.SkipSPFor(p, time.Hour)
+	t.Cleanup(func() { providers.SkipSPFor(p, -time.Hour) })
+	if f, _ := tokenFinding(context.Background(), p, time.Now(), DefaultToolsTimeout); f != nil {
+		t.Fatalf("finding %v, want none: the user token covers the run", f)
+	}
+}

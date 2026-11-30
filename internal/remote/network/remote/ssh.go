@@ -288,8 +288,8 @@ func loginForward(args []string) ([]string, int) {
 		return slices.Delete(slices.Clone(args), i, i+1), 0
 	}
 	flags := flagValues(args[2:])
-	if boolFlagOn(args[2:], "dry-run", "h", "help") {
-		return args, 0
+	if boolFlagOn(args[2:], "dry-run", "h", "help") || !boolFlagOn(args[2:], "user") {
+		return args, 0 // a default service-principal mint is headless: no callback to forward, no browser-only flags
 	}
 	port, out := oauth.DefaultPort, slices.Clone(args)
 	if v, ok := flags["port"]; ok {

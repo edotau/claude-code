@@ -330,14 +330,14 @@ var keepalive = providers.Keepalive
 // tokenFinding is the finding for a token too short for the run after a keepalive; refreshed says it was just renewed.
 func tokenFinding(ctx context.Context, p *providers.Provider, now time.Time, budget time.Duration) (f *Finding, refreshed bool) {
 	kind := providers.CredentialKind(ctx, p)
-	if pairedSPFor(ctx, p) {
-		kind = providers.IdentitySP // the record mintPairedSP just wrote, whatever the row's auth type
+	if p.Auth.Type != providers.AuthOAuth && pairedSPFor(ctx, p) {
+		kind = providers.IdentitySP // the record mintPairedSP just wrote; an OAuth row's kind already honours --user and the SP skip window
 	}
 	exp, _, ok := providers.TokenExpiryMethodFor(p.Name, kind)
 	if !ok || exp.Sub(now) >= budget+2*time.Minute {
 		return nil, false
 	}
-	kctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	kctx, cancel := context.WithTimeout(providers.WithIdentity(context.Background(), providers.IdentityFrom(ctx)), 3*time.Second)
 	defer cancel()
 	refreshed, err := keepalive(kctx, p)
 	exp, _, ok = providers.TokenExpiryMethodFor(p.Name, kind)
