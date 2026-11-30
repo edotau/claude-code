@@ -1,12 +1,21 @@
 package ask
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/memory"
 )
 
 // report is one completed reviewer's findings, the input addRound takes.
@@ -138,5 +147,161 @@ func TestClaimOverlap(t *testing.T) {
 		if got := claimOverlap(c.a, c.b) >= claimOverlapMin; got != c.same {
 			t.Errorf("claimOverlap(%q, %q) same = %v, want %v", c.a, c.b, got, c.same)
 		}
+	}
+}
+
+// reply is one stubbed reviewer ask: its exit code, findings answer and reported tokens.
+type reply struct {
+	rc      int
+	answer  string
+	in, out int
+}
+
+func findingRow(file string, line int, sev, claim string) string {
+	return fmt.Sprintf(`{"file":%q,"line":%d,"severity":%q,"claim":%q}`, file, line, sev, claim)
+}
+
+func findingsAnswer(rows ...string) string { return `{"findings":[` + strings.Join(rows, ",") + `]}` }
+
+// stubReviewers answers every review ask through fn(agent); fn runs in the reviewers' goroutines.
+func stubReviewers(t *testing.T, fn func(agent string) reply) {
+	t.Helper()
+	orig := reviewAskCmd
+	t.Cleanup(func() { reviewAskCmd = orig })
+	reviewAskCmd = func(args []string, w io.Writer) int {
+		r := fn(args[slices.Index(args, "--agent")+1])
+		if r.rc != 0 {
+			return r.rc
+		}
+		data, _ := json.Marshal(map[string]any{"schema": 1, "status": "ok", "agent": "codex", "answer": r.answer,
+			"usage": map[string]int{"input_tokens": r.in, "output_tokens": r.out}})
+		_, _ = w.Write(data)
+		return 0
+	}
+}
+
+// recordRound runs recordDiffRound for the named reviewers on a fresh saved ledger and a non-empty diff.
+func recordRound(t *testing.T, agents ...string) (reviewFile, wire.Usage) {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	st := newReviewFile("head", "head", nil)
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	rs := make([]Reviewer, len(agents))
+	for i, a := range agents {
+		rs[i] = Reviewer{Agent: a}
+	}
+	diff := []byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
+	got, usage, err := recordDiffRound(rs, st, diff, "", nil, ReviewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rounds) != 1 {
+		t.Fatalf("rounds = %d, want 1", len(got.Rounds))
+	}
+	return got, usage
+}
+
+// One agent run twice keeps distinct finding ids (+N), reviewers keep their order and the usage is summed.
+func TestRecordDiffRoundIDsOrderAndUsage(t *testing.T) {
+	var codexCalls atomic.Int32
+	stubReviewers(t, func(agent string) reply {
+		if agent == "gemini" {
+			return reply{answer: findingsAnswer(findingRow("g.go", 5, "MEDIUM", "gemini sees a leaked goroutine in the pool")), in: 20, out: 3}
+		}
+		n := codexCalls.Add(1)
+		return reply{answer: findingsAnswer(findingRow(fmt.Sprintf("c%d.go", n), 10, "HIGH",
+			fmt.Sprintf("codex defect number %d is a distinct unrelated problem", n))), in: 10, out: 2}
+	})
+	st, usage := recordRound(t, "codex", "gemini", "codex")
+	r := st.Rounds[0]
+	var agents, runIDs, ids []string
+	for _, v := range r.Reviewers {
+		agents, runIDs = append(agents, v.Agent), append(runIDs, v.ID)
+	}
+	for _, f := range r.Findings {
+		ids = append(ids, f.ID)
+	}
+	if !slices.Equal(agents, []string{"codex", "gemini", "codex"}) || !slices.Equal(runIDs, []string{"", "", "codex+3"}) {
+		t.Errorf("reviewers = %v ids %v, want codex gemini codex with the second codex as codex+3", agents, runIDs)
+	}
+	if slices.Sort(ids); !slices.Equal(ids, []string{"codex+3-1-1", "codex-1-1", "gemini-1-1"}) {
+		t.Errorf("finding ids = %v, want one per reviewer instance", ids)
+	}
+	if usage.InputTokens != 40 || usage.OutputTokens != 7 {
+		t.Errorf("usage = %+v, want 40 in and 7 out summed over the three asks", usage)
+	}
+}
+
+// The same issue raised by two reviewers is recorded once, on the first reviewer, naming the other.
+func TestRecordDiffRoundCrossReviewerDedup(t *testing.T) {
+	stubReviewers(t, func(string) reply {
+		return reply{answer: findingsAnswer(findingRow("a.go", 10, "HIGH", "nil deref when the list is empty and cold"))}
+	})
+	st, _ := recordRound(t, "codex", "gemini")
+	r := st.Rounds[0]
+	if len(r.Findings) != 1 || r.Findings[0].ID != "codex-1-1" || !strings.Contains(r.Findings[0].Claim, "also: gemini") {
+		t.Fatalf("findings = %+v, want the one codex finding naming gemini", r.Findings)
+	}
+	if len(r.Reviewers) != 2 {
+		t.Errorf("reviewers = %+v, want both recorded", r.Reviewers)
+	}
+}
+
+// A reviewer that fails both tries is "not run": beside a clean reviewer the round is not clean.
+func TestRecordDiffRoundFailedReviewerIsNotClean(t *testing.T) {
+	stubReviewers(t, func(agent string) reply {
+		if agent == "gemini" {
+			return reply{rc: 1}
+		}
+		return reply{answer: findingsAnswer()}
+	})
+	st, _ := recordRound(t, "codex", "gemini")
+	r := st.Rounds[0]
+	if r.Reviewers[0].Status != "completed" || r.Reviewers[1].Status != "not run" || !r.Reviewers[1].Retried {
+		t.Fatalf("reviewers = %+v, want codex completed and gemini not run after a retry", r.Reviewers)
+	}
+	if r.clean(st.Bar) {
+		t.Error("round with a not-run reviewer reads clean")
+	}
+	if reason, done := st.stop(); done {
+		t.Errorf("stop = %q, want the review to continue", reason)
+	}
+}
+
+// The report is wrapped to the width, keeps inline code spans whole, and FormatMarkdown leaves it unchanged.
+func TestWriteReviewReportWrapsAndIsIdempotent(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	const span = "`call foo(a, b)`"
+	claim := strings.Repeat("lorem "+span+" ipsum ", 12)
+	st := newReviewFile("head", "head", nil)
+	st.addRound([]reviewReport{report("codex", finding("HIGH", "a.go", 3, claim))})
+	path, err := writeReviewReport(&st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if strings.Count(got, "\n") <= strings.Count(st.markdown(), "\n") {
+		t.Error("the long finding line was not wrapped")
+	}
+	for _, line := range strings.SplitSeq(got, "\n") {
+		if n := utf8.RuneCountInString(line); n > mdlint.Width {
+			t.Errorf("line of %d runes exceeds %d: %q", n, mdlint.Width, line)
+		}
+	}
+	if n := strings.Count(got, span); n != 12 {
+		t.Errorf("code span kept whole %d times, want 12", n)
+	}
+	if again := memory.FormatMarkdown(got); again != got {
+		t.Errorf("FormatMarkdown changed the written report:\n%s", again)
+	}
+	fenced := got + "```\n" + strings.Repeat("x  ", 80) + "\n```\n" // a fence's bytes pass untouched
+	if memory.FormatMarkdown(fenced) != fenced {
+		t.Error("FormatMarkdown rewrote fenced bytes")
 	}
 }
