@@ -119,17 +119,23 @@ func TestFileInScopeDeletion(t *testing.T) {
 	}
 }
 
-// commitFixes commits only the fix pass's own edits in a linked lane; earlier dirt stays, the primary commits nothing.
-func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
-	ctx := context.Background()
-	repo := hosttest.Repo(t)
+// laneFixture is a repo with a.txt, b.txt and d.txt committed, plus a linked lane checkout of it.
+func laneFixture(t *testing.T) (repo, lane string) {
+	repo = hosttest.Repo(t)
 	for _, f := range []string{"a.txt", "b.txt", "d.txt"} {
 		hosttest.WriteRel(t, repo, f, f+"\n")
 	}
 	hosttest.In(t, repo, "add", "a.txt", "b.txt", "d.txt")
 	hosttest.In(t, repo, "commit", "-qm", "base")
-	lane := filepath.Join(t.TempDir(), "lane")
+	lane = filepath.Join(t.TempDir(), "lane")
 	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
+	return repo, lane
+}
+
+// commitFixes commits only the fix pass's own edits in a linked lane; earlier dirt stays, the primary commits nothing.
+func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
+	ctx := context.Background()
+	repo, lane := laneFixture(t)
 	for _, dir := range []string{lane, repo} {
 		hosttest.WriteRel(t, dir, "b.txt", "owner edit\n") // dirty before the fix pass
 		before, berr := dirtyPaths(ctx, dir)
