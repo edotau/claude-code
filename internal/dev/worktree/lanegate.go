@@ -105,6 +105,11 @@ func PatchID(ctx context.Context, dir, base string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// owesMain reports an unresolved finding at MEDIUM or above, which main resolves before the final round.
+func (v ReviewVerdict) owesMain() bool {
+	return v.Open["CRITICAL"]+v.Open["HIGH"]+v.Open["MEDIUM"] > 0
+}
+
 // reviewOf reads the lane's ledger and says why it does not clear the lane ("" = clear, or no reader is set).
 func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why string, err error) {
 	if LaneReviewReader == nil {
@@ -112,6 +117,9 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	}
 	if v, err = LaneReviewReader(tree); err != nil {
 		return v, "", err
+	}
+	if v.Found && v.Phase == "self" && v.owesMain() {
+		return v, "review " + v.ID + ": resolve the self round's open findings first (claude-code review resolve " + v.ID + " <id> fix|contest|techdebt)", nil
 	}
 	if v.Found && v.Phase == "self" && v.covers(ctx, tree, target) { // the other-family round is the lander's to run
 		cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)

@@ -121,8 +121,8 @@ func TestHighInOnePackageThreeRoundsStops(t *testing.T) {
 			t.Fatalf("round %d: stop = %q %v, want done=%v", i+1, reason, done, want)
 		}
 	}
-	if reason, _ := st.stop(); reason != "high-repeat" {
-		t.Errorf("stop = %q, want high-repeat", reason)
+	if reason, _ := st.stop(); reason != "redesign" { // at round 3 an open HIGH is the redesign stop (D4), ahead of high-repeat
+		t.Errorf("stop = %q, want redesign", reason)
 	}
 }
 

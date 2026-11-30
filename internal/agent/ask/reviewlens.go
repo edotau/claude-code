@@ -568,6 +568,9 @@ func handoverNext(o ReviewLoopOptions, ledger string) string {
 	default:
 		final += " --uncommitted"
 	}
+	if o.Fixer != "" { // the final round's reviewers are picked against this fixer's family
+		final += " --fixer " + strconv.Quote(o.Fixer)
+	}
 	return "resolve the open findings yourself: claude-code review resolve " + ledger + " <id> fix|contest|techdebt; then run " + final
 }
 
