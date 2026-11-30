@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/catalog"
@@ -670,5 +671,18 @@ func TestPinnedTargetSpellsOnlyServedPin(t *testing.T) {
 	saveListing(t, "qa", []string{"databricks-gemini-3-8-flash", "databricks-gemini-4-neon"})
 	if got := PinnedTarget(context.Background(), "copilot", tgt).Model; got != "databricks-gemini-4-neon" {
 		t.Errorf("served pin = %q; want databricks-gemini-4-neon", got)
+	}
+}
+
+func TestFixHeaderOnlyInLeadingBlock(t *testing.T) {
+	brief := WithFix("Tier: fast\nTask: Fix: handle x\n", severity.Bar(severity.High))
+	if bar, ok := FixBar(brief); !ok || bar != severity.Bar(severity.High) || strings.Count(brief, "Fix:") != 2 {
+		t.Fatalf("header not added ahead of a task that starts with Fix: %q", brief)
+	}
+	if _, ok := FixBar("Task: do it\nprose\nFix: all\n"); ok {
+		t.Error("a Fix: line after the task body is not a header")
+	}
+	if got := WithFix("Fix: all\nTask: x", severity.Bar(severity.Critical)); got != "Fix: CRITICAL\nTask: x" {
+		t.Errorf("replace = %q", got)
 	}
 }

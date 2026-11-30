@@ -16,7 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/shell"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 type fileCategory struct {
@@ -454,10 +453,10 @@ func printPRReport(w io.Writer, r PRReport) {
 	fmt.Fprintf(w, "Lines: +%d / -%d\n", s.TotalAdditions, s.TotalDeletions)
 	fmt.Fprintf(w, "Commits: %d\n", s.Commits)
 
-	fmt.Fprintln(w, "\n--- RISK SUMMARY (blast radius) ---")
+	fmt.Fprintln(w, "\n--- RISK SUMMARY ---")
 	for _, level := range severity.Levels() {
 		sev := strings.ToLower(level.String())
-		fmt.Fprintf(w, "%s: %d\n", textutil.Title(sev), len(*r.Risks.bucket(sev)))
+		fmt.Fprintf(w, "%s: %d\n", level, len(*r.Risks.bucket(sev)))
 	}
 
 	printRiskList(w, "CRITICAL", r.Risks.Critical)
@@ -471,7 +470,7 @@ func printRiskList(w io.Writer, label string, risks []PRRisk) {
 	if len(risks) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\n--- %s RISKS (blast radius) ---\n", label)
+	fmt.Fprintf(w, "\n--- %s RISKS ---\n", label)
 	for _, risk := range risks {
 		fmt.Fprintf(w, "  [%s] %s (x%d)\n", risk.File, risk.Message, risk.Count)
 	}

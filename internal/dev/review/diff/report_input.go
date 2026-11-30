@@ -308,10 +308,10 @@ func extractQualityIssues(q *qualityInput) []qualityIssue {
 	return issues
 }
 
-// reportSeverity canonicalizes known levels while leaving non-level tags intact.
+// reportSeverity lower-cases a level name to the JSON spelling, leaving aliases and other tags intact.
 func reportSeverity(s string) string {
-	if level, ok := severity.Parse(s); ok {
-		return level.String()
+	if level, ok := severity.Parse(s); ok && strings.EqualFold(level.String(), s) {
+		return strings.ToLower(s)
 	}
 	return s
 }

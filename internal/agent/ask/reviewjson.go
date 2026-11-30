@@ -77,8 +77,8 @@ func reduceFindings(fs []quality.Finding, unjudged bool) reviewVerdict {
 // fixBar is the --fix bar of a review loop.
 type fixBar = severity.Bar
 
-// serious reports whether the finding must be fixed at the default bar.
-func (f roundFinding) serious() bool { return severity.DefaultBar.Serious(severity.Of(f.Severity)) }
+// serious reports whether the finding must be fixed under bar (zero = the default bar).
+func (f roundFinding) serious(bar severity.Bar) bool { return bar.Serious(severity.Of(f.Severity)) }
 
 // countsLine is the round's finding counts per level, most severe first, as the status line prints them.
 func (r reviewRound) countsLine() string {
@@ -89,6 +89,9 @@ func (r reviewRound) countsLine() string {
 	var parts []string
 	for _, l := range severity.Levels() {
 		parts = append(parts, fmt.Sprintf("%s %d", l, n[l]))
+	}
+	if n[severity.Unknown] > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", severity.Unknown, n[severity.Unknown]))
 	}
 	return strings.Join(parts, " ")
 }

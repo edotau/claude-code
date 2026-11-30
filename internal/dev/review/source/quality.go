@@ -813,15 +813,6 @@ func displaySeverity(s string) string {
 	return s
 }
 
-// displaySmells keeps detector inputs unchanged while normalizing report output.
-func displaySmells(smells []Smell) []Smell {
-	out := slices.Clone(smells)
-	for i := range out {
-		out[i].Severity = displaySeverity(out[i].Severity)
-	}
-	return out
-}
-
 // SolidViolation is one entry from quality_core.check_solid_violations.
 type SolidViolation struct {
 	Principle string `json:"principle"`

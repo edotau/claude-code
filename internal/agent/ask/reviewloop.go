@@ -420,6 +420,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	if err != nil {
 		return err
 	}
+	st.Bar = d.o.Fix // set before the round is saved, so a reload sees the loop's bar
 	st, usage, err := recordDiffRound(name, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -447,6 +448,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 			return err
 		}
 	}
+	d.st.Bar = d.o.Fix
 	st, usage, err := lensRound(name, d.lens, d.st, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -695,6 +697,7 @@ func (d *reviewLoop) apply(outs []fixOutcome, open []roundFinding, changed map[s
 		byID[x.ID] = x
 	}
 	st, err := updateReview(d.st.ID, func(s *reviewFile) error {
+		s.Bar = d.o.Fix
 		for _, f := range open {
 			if x, ok := byID[f.ID]; ok {
 				d.applyOne(s, f, x, changed)

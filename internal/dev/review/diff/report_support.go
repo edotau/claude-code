@@ -59,10 +59,10 @@ type ActionItem struct {
 
 // ReportIssueCounts buckets finding counts by severity for the summary block.
 type ReportIssueCounts struct {
-	Critical int `json:"CRITICAL"`
-	High     int `json:"HIGH"`
-	Medium   int `json:"MEDIUM"`
-	Low      int `json:"LOW"`
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
 }
 
 // ReportSummary is the review_report_generator.py "summary" block.

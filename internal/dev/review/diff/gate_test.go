@@ -154,7 +154,7 @@ func TestRunGateUsesIndexContents(t *testing.T) {
 	hosttest.WriteRel(t, repo, "app.py", "def run(x):\n"+strings.Repeat("    x += 1\n", 150))
 	hosttest.In(t, repo, "add", "--", "app.py")
 	var want, stderr bytes.Buffer
-	if code := RunGate([]string{"--repo", repo}, &want, &stderr); code != 0 || !strings.Contains(want.String(), "[WARN]") {
+	if code := RunGate([]string{"--repo", repo}, &want, &stderr); code != 0 || !strings.Contains(want.String(), "[MEDIUM]") {
 		t.Fatalf("staged complexity warning missing: exit %d, %s, %s", code, &want, &stderr)
 	}
 	hosttest.WriteRel(t, repo, "app.py", "def run(x):\n    return x\n")
@@ -180,7 +180,7 @@ func TestRunGateHonorsAlternateIndexBlob(t *testing.T) {
 	hosttest.In(t, repo, "add", "--", "app.py")
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(repo, ".git", "index"))
 	var stdout, stderr bytes.Buffer
-	if code := RunGate([]string{"--repo", repo}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "[WARN]") {
+	if code := RunGate([]string{"--repo", repo}, &stdout, &stderr); code != 0 || strings.Contains(stdout.String(), "[MEDIUM]") {
 		t.Fatalf("simple default index: exit %d, stdout %s, stderr %s", code, &stdout, &stderr)
 	}
 	content := "\ndef run(x):\n" + strings.Repeat("    x += 1\n", 150) + "\n\t \n"
@@ -193,7 +193,7 @@ func TestRunGateHonorsAlternateIndexBlob(t *testing.T) {
 	if code := RunGate([]string{"--repo", repo}, &stdout, &stderr); code != 0 {
 		t.Fatalf("alternate index gate: exit %d, stderr %s", code, &stderr)
 	}
-	if out := stdout.String(); !strings.Contains(out, "[WARN]") || strings.Contains(out, "detector failed") {
+	if out := stdout.String(); !strings.Contains(out, "[MEDIUM]") || strings.Contains(out, "detector failed") {
 		t.Fatalf("missing complexity warning for alternate-index blob:\n%s", out)
 	}
 	got, err := stagedBlob(repo)(filepath.Join(repo, "app.py"))
@@ -214,7 +214,7 @@ func TestRunGateReviewsLocallyRemovedStagedFile(t *testing.T) {
 		t.Fatalf("gate exit = %d, stderr = %q; want advisory exit 0", code, &stderr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "[simplicity] complexity_checker (medium):") || !strings.Contains(out, "[WARN]") {
+	if !strings.Contains(out, "[simplicity] complexity_checker (medium):") || !strings.Contains(out, "[MEDIUM]") {
 		t.Fatalf("missing staged complexity warning after local removal:\n%s", out)
 	}
 	if strings.Contains(out, "detector failed") {

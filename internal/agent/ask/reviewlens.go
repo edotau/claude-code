@@ -442,7 +442,7 @@ func printLensPlan(w io.Writer, st *reviewFile, r *reviewRound, secs map[string]
 		fmt.Fprintf(&b, "## Context\n\n**Goal.** %s Success: %s\n**Out of scope.** %s\n\n**Approaches.**\n\n%s\n",
 			secs["problem"], secs["success"], secs["out of scope"], planApproaches(r))
 	}
-	fmt.Fprintf(&b, "## Decisions\n\n%s", planDecisions(r))
+	fmt.Fprintf(&b, "## Decisions\n\n%s", planDecisions(r, st.Bar))
 	for _, v := range r.Reviewers {
 		if v.Status == "not run" {
 			fmt.Fprintf(&b, "\nNot run: %s\n", v.Agent)
@@ -468,15 +468,15 @@ func planApproaches(r *reviewRound) string {
 	return cmp.Or(b.String(), "- (no contrarian or inventive findings)\n")
 }
 
-// planDecisions is one open item per finding at the default fix bar.
-func planDecisions(r *reviewRound) string {
+// planDecisions is one open item per finding the fix bar owes.
+func planDecisions(r *reviewRound, bar severity.Bar) string {
 	var b strings.Builder
 	n := 0
 	for _, f := range r.Findings {
-		if f.serious() {
+		if f.serious(bar) {
 			n++
 			fmt.Fprintf(&b, "- [ ] D%d — %s (%s %s, %s:%d)\n", n, oneLine(f.Claim), f.ID, f.Severity, f.File, f.Line)
 		}
 	}
-	return cmp.Or(b.String(), "- (no MEDIUM or worse findings)\n")
+	return cmp.Or(b.String(), fmt.Sprintf("- (no findings at %s)\n", bar))
 }

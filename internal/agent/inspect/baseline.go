@@ -51,8 +51,7 @@ func (rep simplifyReport) findings(dir string) []fileFinding {
 	for _, f := range rep.Files {
 		rel := strings.TrimPrefix(f.File, dir+"/")
 		for _, c := range f.Complexity {
-			level, _ := severity.Parse(c.Severity)
-			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, level, c.Rule, c.Message)
+			line := fmt.Sprintf("%s line %d [%s] %s: %s", f.File, c.Line, tagOf(c.Severity), c.Rule, c.Message)
 			out = append(out, newFinding(rel, c.Rule, "", c.Message, line))
 		}
 		for _, s := range f.Quality.Smells {
@@ -63,6 +62,14 @@ func (rep simplifyReport) findings(dir string) []fileFinding {
 		}
 	}
 	return out
+}
+
+// tagOf is the upper-case level name of a detector tag, or the tag itself when it is not a level.
+func tagOf(tag string) string {
+	if level, ok := severity.Parse(tag); ok {
+		return level.String()
+	}
+	return tag
 }
 
 // introduced drops findings the base already had (same file, kind, function, value); note says why a base read failed.

@@ -22,7 +22,7 @@ func calculateReviewScore(pr *prInput, quality *qualityInput) int {
 		counts[level] += len(pr.Risks[strings.ToLower(level.String())])
 	}
 	for _, issue := range extractQualityIssues(quality) {
-		if level, ok := severity.Parse(issue.Severity); ok {
+		if level := sevRank(issue.Severity); level != severity.Unknown {
 			counts[level]++
 		}
 	}
@@ -62,7 +62,7 @@ func generateFindingsList(pr *prInput, quality *qualityInput) []Finding {
 	for _, level := range severity.Levels() {
 		for _, k := range pr.Risks[strings.ToLower(level.String())] {
 			findings = append(findings, Finding{
-				Source: "pr_analysis", Severity: level.String(), Category: cmp.Or(k.Name, "unknown"),
+				Source: "pr_analysis", Severity: strings.ToLower(level.String()), Category: cmp.Or(k.Name, "unknown"),
 				Message: k.Message, File: k.File, Count: new(k.Count),
 			})
 		}
@@ -124,7 +124,7 @@ func generateActionItems(findings []Finding) []ActionItem {
 		}
 		it := &items[i]
 		if sevRank(f.Severity) > sevRank(it.Severity) || it.Severity == "" {
-			it.Severity, it.Priority = reportSeverity(f.Severity), priorityFor(f.Severity)
+			it.Severity, it.Priority = f.Severity, priorityFor(f.Severity)
 		}
 		if f.File != "" && !slices.Contains(it.FilesAffected, f.File) {
 			it.FilesAffected = append(it.FilesAffected, f.File)
@@ -138,10 +138,12 @@ func priorityFor(sev string) string {
 	return "P" + strconv.Itoa(min(int(severity.Critical-sevRank(sev)), 2))
 }
 
-// sevRank uses the shared level ordering, with unknown values below known levels.
+// sevRank is the level of an exact lower-case severity key; info, warning and other tags rank Unknown, as before.
 func sevRank(sev string) severity.Level {
-	level, _ := severity.Parse(sev)
-	return level
+	if level, ok := severity.Parse(sev); ok && sev == strings.ToLower(level.String()) {
+		return level
+	}
+	return severity.Unknown
 }
 
 // loadPRAnalysis returns the override when given, else runs the PR analysis.

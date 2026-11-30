@@ -2,7 +2,9 @@
 package severity
 
 import (
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -89,12 +91,30 @@ func (b Bar) String() string {
 	return Level(b).String() + "+"
 }
 
-// Serious reports whether a finding at level l must be fixed under bar b (zero b = DefaultBar); unknown always is.
+// Serious reports whether a finding at level l must be fixed under bar b (zero b = DefaultBar); unknown never is.
 func (b Bar) Serious(l Level) bool {
 	if b == 0 {
 		b = DefaultBar
 	}
-	return l == Unknown || l >= Level(b)
+	return l != Unknown && l >= Level(b)
+}
+
+// MarshalText writes the bar as its ParseBar spelling.
+func (b Bar) MarshalText() ([]byte, error) { return []byte(b.String()), nil }
+
+// UnmarshalJSON reads a ParseBar spelling or a legacy level number (1 = LOW .. 4 = CRITICAL).
+func (b *Bar) UnmarshalJSON(data []byte) error {
+	if n, err := strconv.Atoi(string(data)); err == nil {
+		*b = Bar(Level(n))
+		return nil
+	}
+	var t string
+	if err := json.Unmarshal(data, &t); err != nil {
+		return err
+	}
+	v, err := ParseBar(t)
+	*b = v
+	return err
 }
 
 // Owes reports whether counts hold any open finding the bar requires fixed.

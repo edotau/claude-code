@@ -49,9 +49,20 @@ func (v ReviewVerdict) Problem() string {
 	case v.Stop != "clean":
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
 	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
-		return fmt.Sprintf("review %s has open findings at %s: %v", v.ID, severity.DefaultBar, v.Open)
+		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
 	}
 	return ""
+}
+
+// owedLine lists the open counts the bar requires fixed, most severe first.
+func owedLine(bar severity.Bar, counts map[severity.Level]int) string {
+	var parts []string
+	for _, l := range severity.Levels() {
+		if counts[l] > 0 && bar.Serious(l) {
+			parts = append(parts, fmt.Sprintf("%s %d", l, counts[l]))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // covers reports that the ledger was opened in this lane's repository and reviewed the very change the lane has now.

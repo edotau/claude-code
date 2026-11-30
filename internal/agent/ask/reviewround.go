@@ -90,6 +90,7 @@ type reviewFile struct {
 	Reviewed string         `json:"reviewed,omitempty"` // patch id of the change the newest diff round saw
 	Tree     string         `json:"tree,omitempty"`     // checkout the review was opened in: the lane gate finds a lane's ledger by it
 	Dirty    []string       `json:"dirty,omitempty"`
+	Bar      fixBar         `json:"bar,omitempty"` // the loop's --fix bar; zero = the default bar
 	Rounds   []reviewRound  `json:"rounds"`
 	Settled  []roundFinding `json:"settled,omitempty"`
 	Updated  time.Time      `json:"updated"`
@@ -348,17 +349,17 @@ func (r reviewRound) notRun() int {
 	return len(slices.DeleteFunc(slices.Clone(r.Reviewers), func(v reviewerRun) bool { return v.Status != "not run" }))
 }
 
-func (r reviewRound) clean() bool {
+func (r reviewRound) clean(bar fixBar) bool {
 	return r.notRun() == 0 && !slices.ContainsFunc(r.Findings, func(f roundFinding) bool {
-		return f.serious() && !settledRes(f)
+		return f.serious(bar) && !settledRes(f)
 	})
 }
 
-// seriousDirs is the package directories of the round's MEDIUM+ findings.
-func (r reviewRound) seriousDirs() []string {
+// seriousDirs is the package directories of the round's findings the bar owes fixed.
+func (r reviewRound) seriousDirs(bar fixBar) []string {
 	var dirs []string
 	for _, f := range r.Findings {
-		if f.serious() && !slices.Contains(dirs, filepath.Dir(f.File)) {
+		if f.serious(bar) && !slices.Contains(dirs, filepath.Dir(f.File)) {
 			dirs = append(dirs, filepath.Dir(f.File))
 		}
 	}
@@ -370,9 +371,9 @@ func (st *reviewFile) highRepeat() bool {
 		return false
 	}
 	last := st.Rounds[len(st.Rounds)-highRepeatRounds:]
-	common := last[0].seriousDirs()
+	common := last[0].seriousDirs(st.Bar)
 	for _, r := range last[1:] {
-		d := r.seriousDirs()
+		d := r.seriousDirs(st.Bar)
 		common = slices.DeleteFunc(common, func(x string) bool { return !slices.Contains(d, x) })
 	}
 	return len(common) > 0
@@ -385,7 +386,7 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	}
 	_, _, churned := st.churn(len(st.Rounds))
 	switch {
-	case st.Rounds[len(st.Rounds)-1].clean():
+	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
 		return "clean", true
 	case churned:
 		return "churn", true

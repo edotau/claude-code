@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -46,15 +45,6 @@ type Finding struct {
 	Severity string `json:"severity"`
 	Line     int    `json:"line,omitempty"`
 	Message  string `json:"message"`
-}
-
-// displayFindings keeps detector inputs unchanged while normalizing report output.
-func displayFindings(findings []Finding) []Finding {
-	out := slices.Clone(findings)
-	for i := range out {
-		out[i].Severity = displaySeverity(out[i].Severity)
-	}
-	return out
 }
 
 // fileResult is complexity_checker.analyze_file's dict shape.
@@ -277,13 +267,13 @@ func buildComplexitySummary(results []fileResult, threshold string) complexitySu
 			verdict = "FAIL"
 		}
 	}
-	return complexitySummary{Status: "ok", Threshold: displaySeverity(threshold), FilesAnalyzed: len(results),
+	return complexitySummary{Status: "ok", Threshold: threshold, FilesAnalyzed: len(results),
 		TotalFindings: total, AverageScore: PyFloat(avg), Verdict: verdict, Results: NonNil(results)}
 }
 
 func printComplexityReport(out io.Writer, s complexitySummary) error {
 	var w strings.Builder
-	fmt.Fprintf(&w, "Complexity Check — %d files, threshold %s\n", s.FilesAnalyzed, displaySeverity(s.Threshold))
+	fmt.Fprintf(&w, "Complexity Check — %d files, threshold %s\n", s.FilesAnalyzed, s.Threshold)
 	fmt.Fprintf(&w, "Average score: %.0f/100   Findings: %d\n\n", float64(s.AverageScore), s.TotalFindings)
 	for _, r := range s.Results {
 		if len(r.Findings) == 0 {

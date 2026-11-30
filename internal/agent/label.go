@@ -261,8 +261,8 @@ func WithFix(brief string, bar severity.Bar) string {
 	if bar == 0 || strings.TrimSpace(brief) == "" {
 		return brief
 	}
-	if loc := fixLineRe().FindStringIndex(brief); loc != nil {
-		return brief[:loc[0]] + "Fix: " + bar.String() + brief[loc[1]:]
+	if loc := fixLineRe().FindStringSubmatchIndex(brief); loc != nil {
+		return brief[:loc[2]] + bar.String() + brief[loc[3]:]
 	}
 	return "Fix: " + bar.String() + "\n" + brief
 }
@@ -278,7 +278,11 @@ func FixBar(brief string) (bar severity.Bar, ok bool) {
 }
 
 var (
-	fixLineRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Fix:[ \t]*(\S+)[ \t]*$`) })
+	// fixLineRe: a valid bar on a Fix: line inside the brief's leading header block, not a task line that starts with Fix.
+	fixLineRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\A(?:[ \t]*#*[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier|Task):[^\n]*\n)*` +
+			`[ \t]*Fix:[ \t]*(critical|(?:high|medium|low)\+|all)[ \t]*(?:\n|\z)`)
+	})
 	tierLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep)\b`) })
 	// deepTaskRe: costly-mistake or large-judgment work; deep when in the task's head or 3+ distinct words.
 	deepTaskRe = sync.OnceValue(func() *regexp.Regexp {
@@ -321,7 +325,7 @@ var (
 	})
 	// boilerRe: a brief's header lines and code spans name commands and paths, not the work.
 	boilerRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?m)^[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier|Fix):.*$|`[^`\n]*`")
+		return regexp.MustCompile("(?m)^[ \t]*(?:(?:Run|Owned|Mode|Verify|Report|Tier):.*|Fix:[ \t]*(?i:critical|(?:high|medium|low)\\+|all)[ \t]*)$|`[^`\n]*`")
 	})
 )
 

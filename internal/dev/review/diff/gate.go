@@ -139,7 +139,7 @@ func RunGate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "[simplicity] skipped: cannot list the staged source files: %v\n", err)
 	}
 	if len(changed) > 0 {
-		fmt.Fprintln(stdout, "[simplicity] complexity_checker (MEDIUM):")
+		fmt.Fprintln(stdout, "[simplicity] complexity_checker (medium):")
 		var buf bytes.Buffer
 		printDetector(stdout, runStagedComplexity(repo, changed, &buf), buf.String(), gateVerdictLineRe())
 	}
