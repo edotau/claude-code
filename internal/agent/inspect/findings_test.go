@@ -149,6 +149,7 @@ func TestGatesFlagPicksGatesAndRejectsUnknown(t *testing.T) {
 // A missing tool fails with one row when --gates was given, and keeps skipping on the default gate set.
 func TestMissingToolFailsOnlyWithGates(t *testing.T) {
 	dir, _ := scopeRepo(t)
+	writeRepoFile(t, dir, ".golangci.yml", "version: \"2\"\n")
 	gateLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	code, out, _ := runDiff(t, DiffOptions{Dir: dir, Check: true, Gates: []string{"golangci-lint"}})
 	if want := "golangci-lint: golangci-lint not installed (make install DEV_TOOLS=1)"; code != DiffExitGate || !strings.Contains(out, want) {

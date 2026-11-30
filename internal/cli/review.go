@@ -34,7 +34,7 @@ var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr
 
 var reviewLintPage = helptext.Page{
 	Usage: "claude-code review lint [--base <rev>] [--format text|json] <pkg>...",
-	About: "Run golangci-lint on Go packages, reporting only new issues since the base revision.",
+	About: "Run goanalyze on Go packages (golangci-lint, new issues since the base revision, when the repo has its own config).",
 }
 
 func reviewLint(args []string, stdout, stderr io.Writer) int {
@@ -177,7 +177,7 @@ var reviewPage = helptext.Page{
 	Usage: "claude-code review <tool> [args...]",
 	About: "Review detectors and the review-round ledger; each tool has its own flags.",
 	Commands: [][2]string{
-		{"lint", "golangci-lint on packages, new issues since --base"},
+		{"lint", "goanalyze on packages (golangci-lint since --base in a repo with its own config)"},
 		{"simplify", "complexity + quality pass (--complexity, --comments)"},
 		{"diff", "diff lines that don't trace to the task"},
 		{"pr", "a branch's changes by category, risk and review order"},

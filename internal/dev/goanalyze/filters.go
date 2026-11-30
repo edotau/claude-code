@@ -16,7 +16,7 @@ type exclusion struct {
 	linters            []string
 }
 
-// exclusions mirrors .golangci.yml linters.exclusions: paths first, then rules in file order.
+// exclusions are the retired .golangci.yml linters.exclusions: paths first, then rules in file order.
 var exclusions = []exclusion{
 	{path: regexp.MustCompile(`^memory/`)}, // exclusions.paths[0]
 	{path: regexp.MustCompile(`^state/`)},  // exclusions.paths[1]

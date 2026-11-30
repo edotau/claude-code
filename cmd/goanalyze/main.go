@@ -1,4 +1,4 @@
-// Command goanalyze builds bin/.goanalyze, the harness's Go analyzer runner; it mirrors .golangci.yml.
+// Command goanalyze builds bin/.goanalyze, the harness's Go analyzer runner; it is this repo's lint and formatter.
 package main
 
 import (

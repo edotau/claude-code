@@ -113,10 +113,18 @@ var steps = staticSteps([]step{
 	{kind: kindGo, gate: gateGofmt, globs: []string{goGlob}, cmd: []string{"gofmt", "-l", "{files}"}, listsFiles: true,
 		parse: parseGofmt, fix: []string{"gofmt", "-w", "{files}"}},
 	{kind: kindGo, gate: gateGolangci, globs: []string{goGlob}, install: installDev, parse: parseGolangci,
-		fix: []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
+		ready: configured(gateGolangci, hasGolangciConfig),
+		fix:   []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
 		dryParse: parseFmtDiff,
 		cmd:      []string{"golangci-lint", "run", "--allow-parallel-runners", "--max-issues-per-linter=0", "--max-same-issues=0", "{pkgs}"}},
 	{kind: kindGo, gate: gateGoanalyze, globs: []string{goGlob}, install: "make compile", optional: true, parse: parseGoanalyze,
+		ready: func(dir string) string { // a repo with its own golangci config keeps golangci-lint
+			if hasGolangciConfig(dir) {
+				return "the project configures golangci-lint"
+			}
+			return ""
+		},
+		fix: []string{".goanalyze", "-fix", "{files}"}, dry: []string{".goanalyze", "{files}"}, dryParse: parseGoanalyzeFmt,
 		cmd: []string{".goanalyze", "{pkgs}"}},
 	{kind: kindPython, gate: gatePyCompile, globs: []string{pyGlob}, install: "install python3", parse: parsePyCompile,
 		cmd: []string{"python3", "-m", "py_compile", "{files}"}},
@@ -311,6 +319,14 @@ func parseGolangci(out string) []Finding {
 		}
 	}
 	return sortRows(rows)
+}
+
+// hasGolangciConfig reports whether dir ships its own golangci-lint config.
+var hasGolangciConfig = anyFile(".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
+
+// parseGoanalyzeFmt keeps the goimports rows of goanalyze's output: the files its -fix would rewrite.
+func parseGoanalyzeFmt(out string) []Finding {
+	return slices.DeleteFunc(parseGoanalyze(out), func(f Finding) bool { return f.Tool != "goimports" })
 }
 
 // parseGoanalyze reads bin/.goanalyze's JSON lines, already in Finding's shape; any other line is kept as a row.

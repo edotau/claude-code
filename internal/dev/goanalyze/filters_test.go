@@ -3,8 +3,6 @@ package goanalyze
 import (
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 
 	_ "github.com/edotau/claude-code/internal/platform/nonet"
@@ -64,38 +62,5 @@ func TestDirectiveScope(t *testing.T) {
 		if got := s.keep(Finding{Path: "x/b.go", Line: c.line, Tool: c.tool, file: src}); got != c.keep {
 			t.Errorf("line %d %s: keep = %v, want %v", c.line, c.tool, got, c.keep)
 		}
-	}
-}
-
-// written reports whether cfg holds re's pattern, quoted or bare; an unset pattern is trivially written.
-func written(cfg string, re *regexp.Regexp) bool {
-	return re == nil || strings.Contains(cfg, "'"+re.String()+"'") || strings.Contains(cfg, ": "+re.String()+"\n")
-}
-
-// The editor keeps .golangci.yml, so every exclusion and setting here must still be written there, and none extra.
-func TestFiltersAndSettingsMatchRepoConfig(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".golangci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := string(raw)
-	for i, e := range exclusions {
-		if !written(cfg, e.path) || !written(cfg, e.text) || !written(cfg, e.source) {
-			t.Errorf("exclusion %d (%v %v %v) is not in .golangci.yml", i, e.path, e.text, e.source)
-		}
-	}
-	rules := strings.Count(cfg, "\n      - path: ") + strings.Count(cfg, "\n      - linters: ")
-	paths := strings.Count(cfg, "\n      - '^")
-	if rules+paths != len(exclusions) {
-		t.Errorf(".golangci.yml has %d exclusion rules and %d path exclusions; the table has %d rows", rules, paths, len(exclusions))
-	}
-	const forbid = `^os\.(Setenv|Unsetenv|Clearenv|Chdir)$`
-	for _, want := range []string{"min-complexity: " + gocognitOver + "\n", "pattern: '" + forbid + "'"} {
-		if !strings.Contains(cfg, want) {
-			t.Errorf(".golangci.yml lacks the setting %q that the analyzer table uses", want)
-		}
-	}
-	if !strings.Contains(forbidPattern, forbid) {
-		t.Error("forbidPattern no longer holds the pattern .golangci.yml has")
 	}
 }

@@ -28,9 +28,8 @@ HOOK_BIN         = $(dir $(BIN)).hookd
 HOOK_BIN_MAX     = 28311552# 27 MiB: SQLite in the hook; linux/amd64 builds it at 26.1 MB, darwin/arm64 at 24.6 MB
 STAMP_FILE       = $(dir $(BIN)).build-stamp
 RTKWRAP_BIN      = $(dir $(BIN)).rtkwrap
-GOANALYZE_BIN    = $(dir $(BIN)).goanalyze# the .golangci.yml analyzers, linked apart so claude-code does not grow
+GOANALYZE_BIN    = $(dir $(BIN)).goanalyze# this repo's lint and formatter, linked apart so claude-code does not grow
 PKGS            := ./...
-GO_FMT_DIRS     := cmd internal
 GO_TEST_TIMEOUT ?= 300s
 YAML_FILES      := $(shell git ls-files '*.yml' '*.yaml' 2>/dev/null)
 
@@ -38,7 +37,6 @@ YAML_FILES      := $(shell git ls-files '*.yml' '*.yaml' 2>/dev/null)
 DEV_TOOLS       ?= 1
 DEV_TOOLS_ON    := $(findstring $(DEV_TOOLS),1)
 GOVULN_VERSION  ?= v1.8.0
-GOLANGCI_VERSION ?= v2.15.0
 YAMLFMT_VERSION ?= v0.21.0
 BENCHSTAT_VERSION ?= v0.0.0-20261117185222-4febdb082b2c
 MDSMITH_VERSION ?= v0.57.0
@@ -51,7 +49,6 @@ TS_LOCAL_PREFIX ?= $(HOME)/.local
 
 # Shell snippets shared by recipes.
 SHA256       = sha256() { if command -v sha256sum >/dev/null; then sha256sum "$$1"; else shasum -a 256 "$$1"; fi | cut -d' ' -f1; };
-NO_GOLANGCI  = echo -e "$(C_NOTE)golangci-lint skipped: not installed (make install DEV_TOOLS=1)"
 CHECK_WHAT   = case "$(WHAT)" in go|md|settings|all) ;; *) echo "WHAT must be go|md|settings|all"; exit 1 ;; esac
 
 # =============================================================================
@@ -148,7 +145,6 @@ install:  ## Build, install, add missing CLIs (TOOLS=1 updates all)
 	@$(if $(TOOLS),$(BIN) install --tools$(if $(filter-out 1,$(TOOLS)),=$(TOOLS)) && $(BIN) doctor,\
 		$(BIN) install --tools --missing || echo -e "$(C_NOTE)a missing CLI failed to install (install itself succeeded)")
 	@$(if $(DEV_TOOLS_ON),$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULN_VERSION) && \
-		$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION) && \
 		$(GO) install github.com/google/yamlfmt/cmd/yamlfmt@$(YAMLFMT_VERSION) && \
 		$(GO) install golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION) || \
 		echo -e "$(C_NOTE)a dev tool failed to install (install itself succeeded)")
@@ -183,7 +179,7 @@ sweep:  ## Remove stale state; DRY_RUN=1 previews (AGE=7d, ONLY=x)
 tools-sync:  ## Refresh stale PATH copies of the pinned tools from GOBIN
 	@gobin="$$($(GO) env GOBIN)"; [ -n "$$gobin" ] || gobin="$$($(GO) env GOPATH)/bin"; \
 	login="$$PATH"; while [ "$${login%:$(HOME)/go/bin}" != "$$login" ]; do login="$${login%:$(HOME)/go/bin}"; done; \
-	for t in govulncheck golangci-lint yamlfmt benchstat; do \
+	for t in govulncheck yamlfmt benchstat; do \
 		found="$$(PATH="$$login" command -v "$$t" 2>/dev/null)" || { \
 			[ -x "$$gobin/$$t" ] && [ -d "$(HOME)/.local/bin" ] && cp -f "$$gobin/$$t" "$(HOME)/.local/bin/$$t" && \
 			echo -e "$(C_OK)tools-sync: $$t was off the login PATH; copied to ~/.local/bin"; continue; }; \
@@ -299,7 +295,7 @@ FMT_KINDS  := $(filter go yaml docs settings,$(LINT_KINDS))
 format:  ## Auto-fix go, yaml, md, settings, memory; checks nothing
 	@$(CHECK_WHAT)
 	$(GO) fmt $(PKGS) >/dev/null
-	@if command -v golangci-lint >/dev/null; then golangci-lint fmt $(GO_FMT_DIRS); fi
+	$(GO) run ./cmd/goanalyze -fix $(PKGS)
 	@$(if $(FMT_KINDS),$(MAKE) --no-print-directory -k $(addprefix lint-,$(FMT_KINDS)) CHECK= || :)
 	@echo -e "$(C_OK)format applied; make lint shows what is left"
 
@@ -312,13 +308,9 @@ lint:  ## Check only, never writes: go, shell, yaml, md, js, memory
 lint-%: BIN := $(LINT_BIN)
 lint-%: compile mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports, else fixes
 	@case "$*" in \
-	go) if [ "$(CHECK)" = 1 ]; then g=gofmt,vet; \
-			if command -v golangci-lint >/dev/null; then g=$$g,golangci-lint; else $(NO_GOLANGCI); fi; \
+	go) if [ "$(CHECK)" = 1 ]; then g=gofmt,vet,goanalyze; \
 			$(BIN) agents diff --check --all --gates $$g; \
-		else gofmt -w $(GO_FMT_DIRS); \
-			if command -v golangci-lint >/dev/null; then \
-				golangci-lint run --fix --disable gocognit --max-issues-per-linter=0 --max-same-issues=0 ./... || :; \
-			else $(NO_GOLANGCI); fi; fi ;; \
+		else $(GO) run ./cmd/goanalyze -fix $(PKGS); fi ;; \
 	quality) $(BIN) review simplify --fail ;; \
 	shell) $(BIN) agents diff --check --all --gates shell ;; \
 	yaml) if [ "$(CHECK)" = 1 ]; then $(BIN) agents diff --check --all --gates yaml; \

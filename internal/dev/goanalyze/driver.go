@@ -48,11 +48,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if vetToolCall(args) {
 		return vetTool(stderr)
 	}
-	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }) {
-		fmt.Fprintln(stderr, "usage: goanalyze <package pattern>...")
+	fix, patterns := splitFix(args)
+	if len(patterns) == 0 || slices.ContainsFunc(patterns, func(a string) bool { return strings.HasPrefix(a, "-") }) {
+		fmt.Fprintln(stderr, "usage: goanalyze [-fix] <package pattern>...")
 		return ExitError
 	}
-	found, err := run(args)
+	var found []Finding
+	var err error
+	if fix {
+		err = fixFiles(patterns)
+	} else {
+		found, err = run(patterns)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "goanalyze:", err)
 		return ExitError
@@ -68,6 +75,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return ExitFindings
 	}
 	return 0
+}
+
+// splitFix separates a leading -fix from the package patterns.
+func splitFix(args []string) (bool, []string) {
+	if len(args) > 0 && args[0] == "-fix" {
+		return true, args[1:]
+	}
+	return false, args
 }
 
 // vetToolCall is the go command's vet tool protocol: -V=full, -flags, or flags then one unit .cfg file.
@@ -109,7 +124,15 @@ func run(patterns []string) ([]Finding, error) {
 			tools[a.Name] = s
 		}
 	}
-	return filter(out, tools, cwd)
+	found, err := filter(out, tools, cwd)
+	if err != nil {
+		return nil, err
+	}
+	fmts, err := importFindings(patterns, cwd)
+	if err != nil {
+		return nil, err
+	}
+	return append(found, fmts...), nil
 }
 
 // goVet runs this binary as the vet tool, so the go command schedules one process per package and caches results.

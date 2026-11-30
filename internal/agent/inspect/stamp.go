@@ -27,7 +27,7 @@ import (
 )
 
 const GoStampGates = "build,test,vet"
-const DefaultStampGates = "build,complexity,gofmt,golangci-lint,quality,test,vet"
+const DefaultStampGates = "build,complexity,goanalyze,gofmt,golangci-lint,quality,test,vet"
 const StampTTL = 30 * time.Minute
 
 // StampMeta describes a successful check, never a promise to check later.

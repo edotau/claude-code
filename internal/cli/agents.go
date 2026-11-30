@@ -145,9 +145,9 @@ var agentsSubPages = map[string][3]string{
 	"diff": {"diff [flags]", "List the files changed since --base (default HEAD: uncommitted), with line counts, " +
 		"the ones outside every --path, each new Go test or helper with its caller count (advisory), and with --check the Go and docs gates (on the --path files; complexity only for " +
 		"findings the change introduced), findings as `path:line: tool/rule: message` rows. --gates picks gates (lint: " +
-		"gofmt, vet, golangci-lint, docs, yaml, shell, quality; a missing golangci-lint or mdsmith then fails); --all checks the whole " +
+		"gofmt, vet, goanalyze, golangci-lint, docs, yaml, shell, quality; golangci-lint runs only in a repo with its own config; a missing mdsmith then fails); --all checks the whole " +
 		"tree. --batch merges this session's queued handbacks and clears them after a full pass. --verify <id> adds a dispatch's routing proof and flags pre-existing dirty files it touched outside --path. Exit 1 gate failed or MISMATCH, 3 outside --path, 2 usage."},
-	"format": {"format --path <p> [flags]", "Run the fixers make format runs (gofmt, golangci-lint fmt, mdsmith fix, yamlfmt) on " +
+	"format": {"format --path <p> [flags]", "Run the fixers make format runs (gofmt, goanalyze -fix, golangci-lint fmt in a repo with its own config, mdsmith fix, yamlfmt) on " +
 		"the tracked files under each --path, and nothing else. Refuses no --path, an untracked or symlinked file, and a " +
 		"file a live session or leaf holds. --dry-run lists what would change.",
 		"Exit 0 fixed or clean, 1 skipped file, missing tool or failed fixer, 2 usage."},

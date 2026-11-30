@@ -164,12 +164,9 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 	return nil
 }
 
-// laneGoGate is build, vet and (when golangci-lint and claude-code are installed) lint of pkgs new since base.
+// laneGoGate is build, vet and (when claude-code is installed) `review lint` of pkgs, goanalyze or golangci-lint.
 func laneGoGate(base string, pkgs []string) string {
 	gate := "go build ./... && go vet ./..."
-	if _, err := exec.LookPath("golangci-lint"); err != nil {
-		return gate
-	}
 	if _, err := exec.LookPath("claude-code"); err != nil {
 		return gate
 	}

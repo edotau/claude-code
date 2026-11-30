@@ -58,7 +58,8 @@ Use the module's `go` directive, not the installed toolchain, to choose APIs. `m
 matching line in a package; use a mechanical sweep only when requested and inspect its whole diff. JSON v2 rejects
 duplicate keys and invalid UTF-8: check real payloads before switching. `omitzero`, unlike `omitempty`, handles structs.
 
-## golangci-lint v2
+## goanalyze and golangci-lint
 
-Harness configuration is owned by [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy by
+This repo lints with goanalyze; a repo with its own `.golangci.yml` keeps golangci-lint v2. Harness configuration
+is owned by [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy by
 [quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).

@@ -137,7 +137,7 @@ func appendDocs(ctx context.Context, res []GateResult, in gateInput) []GateResul
 	return append(res, runGate(ctx, docsDef, in), runGate(ctx, spellDef, in))
 }
 
-const complexityIdx = 4
+const complexityIdx = 5
 
 // gateDefs lists the default gates in report order; they run concurrently.
 func gateDefs() []gateDef {
@@ -152,6 +152,7 @@ func gateDefs() []gateDef {
 			return out, "", err
 		}, parseGoOutput("build")},
 		stepDef("vet", true),
+		stepDef("goanalyze", true),
 		stepDef("golangci-lint", true),
 		{"complexity", false, complexityGate, parseComplexity},
 		{"test", true, testGate, parseTest},
@@ -178,7 +179,7 @@ func GateNames() []string {
 
 // gateGroups are the names --gates expands: lint is the set `make lint` runs.
 var gateGroups = map[string][]string{
-	"lint": {"gofmt", "vet", "golangci-lint", "docs", "yaml", "shell", "quality"},
+	"lint": {"gofmt", "vet", "goanalyze", "golangci-lint", "docs", "yaml", "shell", "quality"},
 }
 
 // parseGates expands --gates values (group or gate names, comma lists allowed) into a set; unknown names are an error.

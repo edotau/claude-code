@@ -95,7 +95,7 @@ func TestGatesKeepOwnResultAfterBuildFailure(t *testing.T) {
 	f := &fakeGates{lint: true, fail: map[string]string{"go build": dir + "/pkg/p.go:3:1: undefined: x\n"}}
 	f.install(t)
 	rs := runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files))
-	want := "ok gofmt, FAIL build, ok vet, ok golangci-lint, ok complexity, ok test, ok quality"
+	want := "ok gofmt, FAIL build, ok vet, ok goanalyze, skip golangci-lint, ok complexity, ok test, ok quality"
 	if got := gateStatuses(rs); got != want {
 		t.Fatalf("gates = %s, want %s", got, want)
 	}
@@ -116,15 +116,15 @@ func TestGatesCutLongFailureAndRunTheRest(t *testing.T) {
 	f := &fakeGates{fail: map[string]string{"go vet": strings.Join(long, "\n") + "\n"}}
 	f.install(t)
 	rs := runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files))
-	if got, want := gateStatuses(rs), "ok gofmt, ok build, FAIL vet, skip golangci-lint, ok complexity, ok test, ok quality"; got != want {
+	if got, want := gateStatuses(rs), "ok gofmt, ok build, FAIL vet, skip goanalyze, skip golangci-lint, ok complexity, ok test, ok quality"; got != want {
 		t.Fatalf("gates = %s, want %s", got, want)
 	}
 	rows := rs[2].Findings
 	if len(rows) != diffHeadLines+1 || rows[len(rows)-1].String() != "vet: +15 more lines cut" {
 		t.Errorf("vet kept %d rows, last %v; want 30 unparsed lines then one +15 row", len(rows), rows[len(rows)-1])
 	}
-	if rs[3].Reason != "golangci-lint not installed (make install DEV_TOOLS=1)" || diffExit(DiffReport{Gates: rs}) != DiffExitGate {
-		t.Errorf("lint reason %q, exit %d", rs[3].Reason, diffExit(DiffReport{Gates: rs}))
+	if rs[4].Reason != "golangci-lint not configured for the project" || diffExit(DiffReport{Gates: rs}) != DiffExitGate {
+		t.Errorf("lint reason %q, exit %d", rs[4].Reason, diffExit(DiffReport{Gates: rs}))
 	}
 }
 
@@ -272,13 +272,13 @@ func TestGatesComplexityFindings(t *testing.T) {
 	(&fakeGates{simpOut: finding}).install(t)
 	rs := runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files))
 	var rows []string
-	for _, f := range rs[4].Findings {
+	for _, f := range rs[5].Findings {
 		rows = append(rows, f.String())
 	}
 	head := strings.Join(rows, "\n")
-	if rs[4].Status != "FAIL" || !strings.Contains(head, "pkg/p.go:3: complexity/cyclomatic-complexity: MEDIUM too branchy") ||
+	if rs[5].Status != "FAIL" || !strings.Contains(head, "pkg/p.go:3: complexity/cyclomatic-complexity: MEDIUM too branchy") ||
 		!strings.Contains(head, "complexity/long_function: f MEDIUM long") || strings.Contains(head, "magic_number") || strings.Contains(head, dir) {
-		t.Errorf("complexity gate = %s %q; want the warn and medium findings only, relative paths", rs[4].Status, head)
+		t.Errorf("complexity gate = %s %q; want the warn and medium findings only, relative paths", rs[5].Status, head)
 	}
 }
 
@@ -333,11 +333,11 @@ func TestGatesComplexityRecommendedAdvisory(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Env, "COMPLEXITY_GATE", "recommended")
 	rs := runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files))
-	if rs[4].Status != "ok" || rs[4].Reason != "advisory" || len(rs[4].Findings) != 1 {
-		t.Errorf("recommended = %s %q %v; want ok advisory with one finding", rs[4].Status, rs[4].Reason, rs[4].Findings)
+	if rs[5].Status != "ok" || rs[5].Reason != "advisory" || len(rs[5].Findings) != 1 {
+		t.Errorf("recommended = %s %q %v; want ok advisory with one finding", rs[5].Status, rs[5].Reason, rs[5].Findings)
 	}
 	vaulttest.Put(t, vault.Env, "COMPLEXITY_GATE", "strict")
-	if rs = runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files)); rs[4].Status != "FAIL" {
-		t.Errorf("strict = %s; want FAIL", rs[4].Status)
+	if rs = runDefaultGates(context.Background(), newGateInput(dir, "HEAD", files)); rs[5].Status != "FAIL" {
+		t.Errorf("strict = %s; want FAIL", rs[5].Status)
 	}
 }

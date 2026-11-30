@@ -113,7 +113,7 @@ var classRules = []struct {
 	class Class
 	match func(r row) bool
 }{
-	{ClassGofmt, func(r row) bool { return r.gate == "gofmt" || r.lint("gofmt") }},
+	{ClassGofmt, func(r row) bool { return r.gate == "gofmt" || r.lint("gofmt") || r.tool == "goimports" }},
 	{ClassMarkdownLong, func(r row) bool { return r.tool == "mdsmith" && r.rule == "MDS001" }},
 	{ClassWriterRows, func(r row) bool { return strings.Contains(r.msg, "is duplicate or unsorted") }},
 	{ClassComplexity, func(r row) bool { return r.gate == "complexity" }},
@@ -121,7 +121,10 @@ var classRules = []struct {
 	{ClassFailingTest, func(r row) bool { return r.gate == "test" && strings.HasPrefix(r.msg, "--- FAIL: ") }},
 }
 
-func (r row) lint(rule string) bool { return r.tool == "golangci-lint" && r.rule == rule }
+// lint matches a golangci-lint row by rule, or a goanalyze row by tool name.
+func (r row) lint(rule string) bool {
+	return r.tool == rule || r.tool == "golangci-lint" && r.rule == rule
+}
 
 func pickClass(gate, tool, rule, msg string) Class {
 	r := row{gate, tool, rule, msg}

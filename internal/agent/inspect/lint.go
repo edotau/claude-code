@@ -65,10 +65,10 @@ type PackageLintOptions struct {
 	Out, Err          io.Writer
 }
 
-// pkgPattern is `.`, `./...` or ./path[/...]; anything else is refused before golangci runs.
+// pkgPattern is `.`, `./...` or ./path[/...]; anything else is refused before the lint runs.
 var pkgPattern = regexp.MustCompile(`^\.(?:/\.\.\.|/[A-Za-z0-9_][A-Za-z0-9_./-]*)?$`)
 
-// LintPackages runs the golangci-lint gate step on o.Pkgs; exit 0 clean, 1 findings, 2 usage.
+// LintPackages runs goanalyze on o.Pkgs, or golangci-lint new since Base in a repo with its config; exit 0, 1, 2.
 func LintPackages(o PackageLintOptions) int {
 	if err := helptext.CheckFormat(cmp.Or(o.Format, helptext.Text)); err != nil {
 		fmt.Fprintf(o.Err, "review lint: %v\n", err)
@@ -90,8 +90,11 @@ func LintPackages(o PackageLintOptions) int {
 		fmt.Fprintf(o.Err, "review lint: go list: %s\n", strings.TrimSpace(out+errText(out, err)))
 		return CheckExitUsage
 	}
-	st := stepFor(gateGolangci)
-	st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+cmp.Or(o.Base, "main"))
+	st := stepFor(gateGoanalyze)
+	if _, err := gateLookPath("golangci-lint"); err == nil && hasGolangciConfig(o.Dir) {
+		st = stepFor(gateGolangci)
+		st.cmd = slices.Insert(slices.Clone(st.cmd), 2, "--new-from-rev="+cmp.Or(o.Base, "main"))
+	}
 	in := gateInput{root: o.Dir, pkgs: o.Pkgs, strict: true}
 	res, took := runDef(ctx, gateDef{st.gate, false, stepGate(st), st.parse}, in)
 	g := checkGroup{tc: toolchain{kind: kindGo}, root: o.Dir}

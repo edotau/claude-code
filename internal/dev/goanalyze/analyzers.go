@@ -1,15 +1,12 @@
-// Package goanalyze runs the Go analyzers the harness .golangci.yml enables, without golangci-lint.
+// Package goanalyze is this repo's Go lint (staticcheck, errcheck, gocognit, modernize...) and gofmt/goimports fixer.
 package goanalyze
 
 import (
-	"bufio"
 	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
-	"os"
 	"slices"
-	"strings"
 
 	"github.com/ashanbrown/forbidigo/v2/forbidigo"
 	"github.com/catenacyber/perfsprint/analyzer"
@@ -28,17 +25,13 @@ import (
 	"honnef.co/go/tools/unused"
 )
 
-// Linters are the .golangci.yml `linters.enable` names this package runs; ConfigDrift compares the two.
-var Linters = []string{"staticcheck", "unused", "errcheck", "ineffassign", "bodyclose", "noctx", "gocognit",
-	"perfsprint", "modernize", "forbidigo"}
-
 // staticcheckOff mirrors golangci-lint v2's staticcheck `checks` default: all, minus these six.
 var staticcheckOff = []string{"ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"}
 
-// forbidPattern mirrors .golangci.yml linters.settings.forbidigo.forbid[0].
+// forbidPattern is the forbidigo rule (analyze-types on); the retired .golangci.yml held the same text.
 const forbidPattern = `{p: '^os\.(Setenv|Unsetenv|Clearenv|Chdir)$', pkg: '^os$', msg: 'use internal/proc: process-wide state has one home'}`
 
-// gocognitOver is golangci's min-complexity 30; both report complexity > 30 (checked live on 29, 30 and 31).
+// gocognitOver is the retired .golangci.yml min-complexity 30; both report complexity > 30.
 const gocognitOver = "30"
 
 var forbid = &analysis.Analyzer{Name: "forbidigo", Doc: "forbids identifiers", Run: runForbid}
@@ -140,50 +133,4 @@ func posOf(pass *analysis.Pass, p token.Position) token.Pos {
 		}
 	}
 	return token.NoPos
-}
-
-// ConfigDrift reads the config's `linters.enable` list and returns names it has that Linters lacks, and the reverse.
-func ConfigDrift(config string) (missing, extra []string, err error) {
-	f, err := os.Open(config)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
-	enabled, err := enableList(bufio.NewScanner(f))
-	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", config, err)
-	}
-	for _, n := range enabled {
-		if !slices.Contains(Linters, n) {
-			missing = append(missing, n)
-		}
-	}
-	for _, n := range Linters {
-		if !slices.Contains(enabled, n) {
-			extra = append(extra, n)
-		}
-	}
-	return missing, extra, nil
-}
-
-// enableList scans `linters:` then its `enable:` block of `- name` items, stopping at the first other key.
-func enableList(sc *bufio.Scanner) ([]string, error) {
-	var out []string
-	section := ""
-	for sc.Scan() {
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case trimmed == "" || strings.HasPrefix(trimmed, "#"):
-		case !strings.HasPrefix(line, " "):
-			section = strings.TrimSuffix(trimmed, ":")
-		case section == "linters" && trimmed == "enable:":
-			section = "linters.enable"
-		case section == "linters.enable" && strings.HasPrefix(trimmed, "- "):
-			out = append(out, strings.Trim(strings.TrimSpace(trimmed[2:]), `'"`))
-		case section == "linters.enable":
-			section = "linters.other"
-		}
-	}
-	return out, sc.Err()
 }

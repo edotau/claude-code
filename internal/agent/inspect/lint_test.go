@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -58,10 +60,20 @@ func stubLint(t *testing.T, goErr error, out string, err error) *[]lintCall {
 	return &calls
 }
 
+// golangciDir is a project dir that ships its own golangci config, so the lint runs golangci-lint.
+func golangciDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".golangci.yml"), []byte("version: \"2\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func runLint(t *testing.T, format string) (int, string, string) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
-	code := LintPackages(PackageLintOptions{Dir: t.TempDir(), Base: "origin/main", Format: format,
+	code := LintPackages(PackageLintOptions{Dir: golangciDir(t), Base: "origin/main", Format: format,
 		Pkgs: []string{"./internal/a", "./internal/b/..."}, Out: &out, Err: &errBuf})
 	return code, out.String(), errBuf.String()
 }
@@ -121,7 +133,7 @@ func TestLintPackagesModuleRootPatterns(t *testing.T) {
 	calls := stubLint(t, nil, "", nil)
 	var out, errBuf bytes.Buffer
 	pkgs := []string{".", "./..."}
-	if code := LintPackages(PackageLintOptions{Dir: t.TempDir(), Base: "main", Pkgs: pkgs, Out: &out, Err: &errBuf}); code != 0 {
+	if code := LintPackages(PackageLintOptions{Dir: golangciDir(t), Base: "main", Pkgs: pkgs, Out: &out, Err: &errBuf}); code != 0 {
 		t.Fatalf("exit %d, err %q; want 0", code, errBuf.String())
 	}
 	if len(*calls) != 2 || !slices.Equal((*calls)[0].args, []string{"list", ".", "./..."}) ||
