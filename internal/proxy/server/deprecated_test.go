@@ -266,3 +266,105 @@ func TestAttemptsMarkedPrimaryHasNoSibling(t *testing.T) {
 		t.Fatalf("ladder rows = %+v, want only the marked primary", rows)
 	}
 }
+
+// markedSiblingRig is a Databricks primary answering first plus a marked-gateway fallback whose upstream counts calls.
+func markedSiblingRig(t *testing.T, first func(http.ResponseWriter, *http.Request, int)) (*httptest.Server, *rawUp, *rawUp) {
+	t.Helper()
+	primary, sibling := newRawUp(t, first), newRawUp(t, okMsg)
+	t.Setenv("MARKED_KEY", "workspace-credential")
+	const model = "databricks-test-model"
+	row := func(up *rawUp, host string) string {
+		return `{"preset":"databricks","host":"https://` + host + `.example.test","base_url":"` + up.URL +
+			`/serving-endpoints/anthropic","routes":{"openai":"` + up.URL + `/serving-endpoints"},` +
+			`"auth":{"type":"key","env":"MARKED_KEY"},"models":{"opus":"` + model + `"}}`
+	}
+	var routed *Router
+	srv := setupRouter(t, `{"default":"first","fallback":["second"],"providers":{"databricks":{"first":`+
+		row(primary, "first")+`,"second":`+row(sibling, "second")+`}}}`, func(r *Router) { routed = r })
+	reg, err := routed.registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	routed.markGateway(reg.Providers["second"], model, model)
+	routed.bg.Wait()
+	return srv, primary, sibling
+}
+
+// A retryable primary failure followed by a marked fallback answers the primary's error; the fallback is never called.
+func TestMarkedFallbackKeepsPrimaryError(t *testing.T) {
+	srv, primary, sibling := markedSiblingRig(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":"boom"}`)
+	})
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/first/v1/messages",
+		`{"model":"databricks-test-model","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}`, nil)
+	got := refusalBody(t, resp)
+	if resp.StatusCode == http.StatusForbidden || strings.Contains(got, "Unity AI Gateway") || !strings.Contains(got, "Bad Gateway") {
+		t.Fatalf("answer %d %q, want the primary's 502 error, not the sibling's gateway refusal", resp.StatusCode, got)
+	}
+	if n := len(primary.got()); n == 0 {
+		t.Error("primary got no call")
+	}
+	if n := len(sibling.got()); n != 0 {
+		t.Errorf("marked fallback got %d upstream calls, want 0", n)
+	}
+}
+
+// A passthrough 429 that hops to a marked sibling answers the 429 and its Retry-After, not the sibling's 403.
+func TestPassthroughMarkedSiblingRelays429(t *testing.T) {
+	srv, _, sibling := markedSiblingRig(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":"slow down"}`)
+	})
+	resp := ptDo(t, http.MethodPost, srv.URL+"/p/first/openai/chat/completions",
+		`{"model":"databricks-test-model","messages":[]}`, nil)
+	got := refusalBody(t, resp)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "7" || strings.Contains(got, "Unity AI Gateway") {
+		t.Fatalf("answer %d retry-after %q %q, want 429 with Retry-After 7", resp.StatusCode, resp.Header.Get("Retry-After"), got)
+	}
+	if n := len(sibling.got()); n != 0 {
+		t.Errorf("marked sibling got %d upstream calls, want 0", n)
+	}
+}
+
+// refusedHop returns a later refusal and a send error to its caller, answering only a first hop's final 403.
+func TestRefusedHopKeepsOtherPaths(t *testing.T) {
+	refusal, plain := error(&gatewayRefusal{"gw"}), errors.New("dial failed")
+	for name, c := range map[string]struct {
+		err, prev error
+		first     bool
+		wantErr   error
+		wantDone  bool
+	}{
+		"later refusal, no earlier error": {refusal, nil, false, refusal, false},
+		"send error":                      {plain, refusal, false, plain, false},
+		"later refusal, earlier error":    {refusal, plain, false, plain, false},
+		"first refusal":                   {refusal, nil, true, nil, true},
+	} {
+		rec := httptest.NewRecorder()
+		err, done := refusedHop(&statusWriter{ResponseWriter: rec}, "hop", c.err, c.prev, c.first)
+		if err != c.wantErr || done != c.wantDone || (rec.Body.Len() > 0) != c.wantDone {
+			t.Errorf("%s: = %v, %v, body %q; want %v, %v", name, err, done, rec.Body, c.wantErr, c.wantDone)
+		}
+	}
+}
+
+// relayOnRefusal answers only a refusal that follows a saved upstream status.
+func TestRelayOnRefusalNeedsSavedStatus(t *testing.T) {
+	refusal, plain := error(&gatewayRefusal{"gw"}), errors.New("dial failed")
+	for name, c := range map[string]struct {
+		prev prevStatus
+		err  error
+	}{"no saved response": {prevStatus{}, refusal}, "send error": {prevStatus{name: "a", code: http.StatusTooManyRequests}, plain}} {
+		out := httptest.NewRecorder()
+		if c.prev.relayOnRefusal(out, c.err) || out.Body.Len() != 0 {
+			t.Errorf("%s: relayed %q, want no relay", name, out.Body)
+		}
+	}
+	out := httptest.NewRecorder()
+	prev := prevStatus{"first", "429 Too Many Requests", http.StatusTooManyRequests, "7"}
+	if !prev.relayOnRefusal(out, refusal) || out.Code != http.StatusTooManyRequests || out.Header().Get("Retry-After") != "7" {
+		t.Errorf("saved 429 relay = %d retry-after %q, want 429 and 7", out.Code, out.Header().Get("Retry-After"))
+	}
+}
