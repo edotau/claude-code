@@ -73,7 +73,7 @@ func RunExtract(o ExtractRunOptions, w io.Writer) error {
 
 func validateExtractRun(o ExtractRunOptions) error {
 	if o.ByClass && !o.DryRun {
-		return errors.New("--by-class requires --dry-run")
+		return errors.New("--by-class is a dry run: drop --purge or add --dry-run")
 	}
 	if o.Format != "" && o.Format != "text" && o.Format != "json" {
 		return errors.New("--format must be text or json")
@@ -145,8 +145,14 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 }
 
 func printExtractClasses(w io.Writer, rep extractRunReport) error {
+	classified := 0
 	for _, c := range rep.Classes {
-		if _, err := fmt.Fprintf(w, "class %s effect=%s(proposed) files=%d bytes=%d why=%q\n", c.Class, c.Effect, c.Files, c.Bytes, c.Why); err != nil {
+		classified += c.Files
+		effect := c.Effect
+		if c.Proposed {
+			effect += "(proposed)"
+		}
+		if _, err := fmt.Fprintf(w, "class %s effect=%s files=%d bytes=%d why=%q\n", c.Class, effect, c.Files, c.Bytes, c.Why); err != nil {
 			return err
 		}
 		for _, p := range c.Paths {
@@ -154,10 +160,6 @@ func printExtractClasses(w io.Writer, rep extractRunReport) error {
 				return err
 			}
 		}
-	}
-	classified := 0
-	for _, c := range rep.Classes {
-		classified += c.Files
 	}
 	candidates := 0
 	for _, r := range rep.Rows {

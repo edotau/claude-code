@@ -343,11 +343,11 @@ func TestExtractRunByClass(t *testing.T) {
 	}
 	var out bytes.Buffer
 	extractRunOK(t, RunExtract(ExtractRunOptions{DryRun: true, ByClass: true}, &out))
-	for _, want := range []string{fmt.Sprintf("bytes=%d", len(body)), fmt.Sprintf("%d candidates unclassified", candidates-classified), "remaining_sha256="} {
+	for _, want := range []string{fmt.Sprintf("class %s effect=purge(proposed) files=1 bytes=%d", classLeafReport, len(body)), fmt.Sprintf("%d candidates unclassified", candidates-classified), "remaining_sha256="} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("want %q in %s", want, out.String())
 		}
 	}
-	extractRunFails(t, RunExtract(ExtractRunOptions{Purge: true, ByClass: true}, &bytes.Buffer{}), "--by-class requires --dry-run")
+	extractRunFails(t, RunExtract(ExtractRunOptions{Purge: true, ByClass: true}, &bytes.Buffer{}), "--by-class is a dry run")
 	extractRunEqual(t, extractFixtureSnapshot(t, root), before)
 }
