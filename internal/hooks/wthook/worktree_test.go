@@ -48,6 +48,9 @@ func TestMain(m *testing.M) {
 	busySpawn = func(string, string) bool { return true } // no test starts a real detached binary
 	core.HookMargin = -testHookBudget                     // every hook runs under a budget no busy machine exhausts
 	code := m.Run()
+	if claimTmpl.dir != "" {
+		_ = os.RemoveAll(claimTmpl.dir)
+	}
 	hosttest.Cleanup()
 	cleanup()
 	os.Exit(code)

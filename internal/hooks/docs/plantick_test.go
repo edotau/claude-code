@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,24 +21,40 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
+var tickTmpl struct {
+	once sync.Once
+	dir  string
+	sha  string
+	day  string
+}
+
 // tickFixture commits a/one.go and "b/two file.go" in a fresh repo with a two-task plan; tick feeds a commit result.
 func tickFixture(t *testing.T) (planPath, sha string, tick func(command, out string) string) {
 	t.Helper()
 	_, home := planGroupEnv(t, false)
 	repo := filepath.Join(home, "widgets")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
+	today := time.Now().Format(time.DateOnly)
+	tickTmpl.once.Do(func() {
+		dir, err := os.MkdirTemp("", "tick-tmpl-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tickTmpl.dir, tickTmpl.day = dir, today
+		hosttest.RepoAt(t, dir)
+		hosttest.In(t, dir, "config", "commit.gpgsign", "false")
+		hosttest.WriteRel(t, dir, "a/one.go", "package a\n")
+		hosttest.WriteRel(t, dir, "b/two file.go", "package b\n")
+		hosttest.In(t, dir, "add", "a/one.go", "b/two file.go")
+		hosttest.In(t, dir, "commit", "-q", "-m", "x\n\nTask: "+today+"-widgets 1.1\nTask: "+today+"-widgets 1.2\nTask: "+today+"-gadgets 1.1\nTask: "+today+"-gadgets 1.2", "--no-gpg-sign")
+		tickTmpl.sha = strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "--short=7", "HEAD"))
+	})
+	if err := os.CopyFS(repo, os.DirFS(tickTmpl.dir)); err != nil {
 		t.Fatal(err)
 	}
-	hosttest.In(t, repo, "init", "-q", "-b", "main")
-	hosttest.In(t, repo, "config", "commit.gpgsign", "false")
-	hosttest.WriteRel(t, repo, "a/one.go", "package a\n")
-	hosttest.WriteRel(t, repo, "b/two file.go", "package b\n")
-	hosttest.In(t, repo, "add", "a/one.go", "b/two file.go")
-	hosttest.In(t, repo, "commit", "-q", "-m", "x\n\nTask: "+time.Now().Format(time.DateOnly)+"-widgets 1.1\nTask: "+time.Now().Format(time.DateOnly)+"-widgets 1.2\nTask: "+time.Now().Format(time.DateOnly)+"-gadgets 1.1\nTask: "+time.Now().Format(time.DateOnly)+"-gadgets 1.2", "--no-gpg-sign")
-	sha = strings.TrimSpace(hosttest.In(t, repo, "rev-parse", "--short=7", "HEAD"))
+	sha = tickTmpl.sha
 
 	dir := plans.Home(repo)
-	name := time.Now().Format(time.DateOnly) + "-widgets.md" // recent, so commits may tick it
+	name := tickTmpl.day + "-widgets.md" // recent, so commits may tick it
 	planPath = filepath.Join(dir, name)
 	hosttest.WriteRel(t, dir, name, "# Plan: w\n\n## Tasks\n\n"+
 		"- [ ] 1.1 Full task owns: a/one.go, b/two file.go\n"+

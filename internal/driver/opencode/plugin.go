@@ -108,11 +108,11 @@ export const ClaudeCodeHarness = async ({ directory }) => ({
       const text = await new Promise((done) => {
         let timer
         const p = execFile(BIN, ["agents", "msg", "--from", "opencode", "--format", "text"],
-          { cwd: directory, timeout: 5000, encoding: "utf8" }, (err, stdout) => {
+          { cwd: directory, timeout: __INBOX_TIMEOUT__, encoding: "utf8" }, (err, stdout) => {
             clearTimeout(timer)
             done(err ? "" : stdout.trim())
           })
-        timer = setTimeout(() => { try { p.kill() } catch {} ; done("") }, 5000)
+        timer = setTimeout(() => { try { p.kill() } catch {} ; done("") }, __INBOX_TIMEOUT__)
       })
       if (text) output.parts.push({ id: "prt_" + randomUUID(), sessionID: input.sessionID,
         messageID: output.message.id, type: "text", synthetic: true,
@@ -212,6 +212,9 @@ func pluginModules() []pluginModule {
 	return out
 }
 
+// pluginInboxTimeoutMs bounds the interactive chat.message inbox poll; tests shorten it.
+var pluginInboxTimeoutMs = 5000
+
 // renderPlugin is the plugin's JS: its before and after handlers run `<bin> hook <Event> --<module>` per module.
 func renderPlugin(bin string, mods []pluginModule, inbox bool) ([]byte, error) {
 	binJSON, err := json.Marshal(bin)
@@ -223,7 +226,8 @@ func renderPlugin(bin string, mods []pluginModule, inbox bool) ([]byte, error) {
 		return nil, err
 	}
 	r := strings.NewReplacer("__BIN__", string(binJSON), "__MODULES__", string(modsJSON),
-		"__HOSTEDENV__", hostedEnv, "__INBOX__", strconv.FormatBool(inbox))
+		"__HOSTEDENV__", hostedEnv, "__INBOX__", strconv.FormatBool(inbox),
+		"__INBOX_TIMEOUT__", strconv.Itoa(pluginInboxTimeoutMs))
 	return []byte(r.Replace(pluginJS)), nil
 }
 

@@ -37,8 +37,11 @@ func TestCopilotEventsFromUsesFileEdits(t *testing.T) {
 
 func TestOpencodeExportRejectsOutputOverCap(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	old := exportMaxBytes
+	exportMaxBytes = 64 << 10
+	t.Cleanup(func() { exportMaxBytes = old })
 	dir := t.TempDir()
-	script := "#!/bin/sh\nhead -c " + strconv.Itoa(exportMaxBytes+1<<20) + " /dev/zero\n"
+	script := "#!/bin/sh\nhead -c " + strconv.FormatInt(exportMaxBytes+4096, 10) + " /dev/zero\n"
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -269,8 +269,9 @@ func SaveRouting(staged map[string]string, resetKeys map[string]bool) error {
 
 // SaveCodexSettings writes the changed codex preferences to its record; saved reports whether the vault write worked.
 func SaveCodexSettings(home string, old, next map[string]string) (saved bool, err error) {
+	fields := codex.CodexFields() // read before vault.Update: CodexFields calls providers.LoadShared (read lock)
 	err = codex.UpdateCodexPreferences(func(current map[string]string) map[string]string {
-		for _, f := range codex.CodexFields() {
+		for _, f := range fields {
 			before, hadBefore := old[f.Key]
 			after, hasAfter := next[f.Key]
 			if hadBefore == hasAfter && before == after {

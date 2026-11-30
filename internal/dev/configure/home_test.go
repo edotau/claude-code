@@ -135,7 +135,11 @@ func TestRegisterClaudeMCPRestoresAfterReaddFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			pathstest.FakeNativeClaude(t, mcpReaddFailureScript)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			timeout := 2 * time.Second
+			if mode == "deadline" {
+				timeout = 250 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			err := registerClaudeMCPContext(ctx, "/bin/claude-code")
 			assertMCPReaddError(t, mode, err)

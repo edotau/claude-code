@@ -189,7 +189,7 @@ func e2eCachedBinary(root string) (string, error) {
 		bin += ".exe"
 	}
 	var stderr bytes.Buffer
-	build := exec.Command("go", "build", "-ldflags=-s -w", "-o", bin, "./cmd/claude-code")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/claude-code")
 	build.Dir, build.Stderr = root, &stderr
 	if err := build.Run(); err != nil {
 		_ = os.RemoveAll(dir)

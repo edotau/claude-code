@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
@@ -398,6 +399,11 @@ func isAncestor(ctx context.Context, repoPath, ancestor, descendant string) (boo
 }
 
 func gitDirsOf(ctx context.Context, path string) (gitDir, commonDir string, err error) {
+	if ctx.Err() == nil && !hasGitOverrideEnv() {
+		if gd, common, ok := gitDirsFromFiles(path); ok {
+			return gd, common, nil
+		}
+	}
 	out, err := runGit(ctx, path, nil, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return "", "", fmt.Errorf("git dirs in %s: %w", path, err)
@@ -407,6 +413,22 @@ func gitDirsOf(ctx context.Context, path string) (gitDir, commonDir string, err 
 		return "", "", fmt.Errorf("git dirs in %s: unexpected rev-parse output %q", path, out)
 	}
 	return gitDir, commonDir, nil
+}
+
+// gitDirsFromFiles resolves git-dir and common-dir directly at a checkout root without spawning git.
+func gitDirsFromFiles(path string) (string, string, bool) {
+	gd, err := gitDirFromPath(path)
+	if err != nil {
+		return "", "", false
+	}
+	if _, err := os.Stat(filepath.Join(gd, "HEAD")); err != nil {
+		return "", "", false
+	}
+	common := commonDirOf(gd)
+	if _, err := os.Stat(filepath.Join(common, "objects")); err != nil {
+		return "", "", false
+	}
+	return paths.Canon(gd), paths.Canon(common), true
 }
 
 // gitErrorDetail recovers a failed command's stderr from an *exec.ExitError, so a block reports git's reason.

@@ -116,6 +116,9 @@ func TestListFiltersByAgentAndRepo(t *testing.T) {
 
 func TestSpawnSetsPIDAndLogThenCancelStops(t *testing.T) {
 	setConfigDir(t)
+	oldGrace, oldKill, oldPoll := cancelGrace, killWait, pollStep
+	cancelGrace, killWait, pollStep = 100*time.Millisecond, 500*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { cancelGrace, killWait, pollStep = oldGrace, oldKill, oldPoll })
 	script := sleeperScript(t)
 	old := executable
 	executable = func() (string, error) { return script, nil }

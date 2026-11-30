@@ -213,6 +213,8 @@ func buildRepoTmpl(t *testing.T) {
 	hosttest.In(t, repoTmpl.dir, "init", "-q", "-b", "main")
 	hosttest.In(t, repoTmpl.dir, "config", "user.name", "t")
 	hosttest.In(t, repoTmpl.dir, "config", "user.email", "t@t.com")
+	hosttest.In(t, repoTmpl.dir, "config", "core.fsync", "none")
+	hosttest.In(t, repoTmpl.dir, "config", "gc.auto", "0")
 	hosttest.In(t, repoTmpl.dir, "commit", "--allow-empty", "-q", "-m", "init")
 	samples, _ := filepath.Glob(filepath.Join(repoTmpl.dir, ".git", "hooks", "*.sample"))
 	for _, s := range samples {
@@ -225,10 +227,11 @@ func TestMain(m *testing.M) {
 	for k, v := range map[string]string{
 		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t.com",
 		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t.com",
-		"GIT_CONFIG_COUNT": "5",
+		"GIT_CONFIG_COUNT": "6",
 		"GIT_CONFIG_KEY_2": "core.filesRefLockTimeout", "GIT_CONFIG_VALUE_2": "0",
 		"GIT_CONFIG_KEY_3": "commit.gpgsign", "GIT_CONFIG_VALUE_3": "false",
 		"GIT_CONFIG_KEY_4": "protocol.file.allow", "GIT_CONFIG_VALUE_4": "always",
+		"GIT_CONFIG_KEY_5": "core.fsync", "GIT_CONFIG_VALUE_5": "none",
 	} {
 		_ = os.Setenv(k, v)
 	}
@@ -241,6 +244,10 @@ func TestMain(m *testing.M) {
 		samples, _ := filepath.Glob(filepath.Join(storeTmpl.dir, ".git", "hooks", "*.sample"))
 		for _, s := range samples {
 			storeTmpl.err = errors.Join(storeTmpl.err, os.Remove(s))
+		}
+		if f, err := os.OpenFile(filepath.Join(storeTmpl.dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString("[core]\n\tfsync = none\n[gc]\n\tauto = 0\n")
+			_ = f.Close()
 		}
 	}
 	gitInit = copyInit(gitInit)

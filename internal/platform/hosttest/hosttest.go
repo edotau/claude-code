@@ -95,10 +95,11 @@ func setHostEnv(path, home string) {
 	} {
 		_ = os.Setenv(k, v)
 	}
-	for k, v := range map[string]string{ // git skips system/global config, prompts, optional locks and auto maintenance
+	for k, v := range map[string]string{ // git skips system/global config, prompts, optional locks, fsync and auto maintenance
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
-		"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+		"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
 		"GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
+		"GIT_CONFIG_KEY_2": "core.fsync", "GIT_CONFIG_VALUE_2": "none",
 	} {
 		_ = os.Setenv(k, v)
 	}

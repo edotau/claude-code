@@ -428,6 +428,9 @@ func TestMain(m *testing.M) {
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	code := m.Run()
+	if tickTmpl.dir != "" {
+		_ = os.RemoveAll(tickTmpl.dir)
+	}
 	hosttest.Cleanup()
 	cleanup()
 	os.Exit(code)

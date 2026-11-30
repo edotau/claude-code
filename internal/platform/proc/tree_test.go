@@ -29,7 +29,7 @@ func TestTreeHelper(t *testing.T) {
 	}
 	switch os.Getenv(treeModeEnv) {
 	case "child":
-		time.Sleep(1500 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		_ = os.WriteFile(filepath.Join(dir, "late-"+strconv.Itoa(os.Getpid())), nil, 0o644)
 	case "middle":
 		start("child") // exits at once: the child reparents away from the tree, as a setsid daemon does
@@ -121,7 +121,7 @@ func TestTreeCancelKillsDetachedDescendants(t *testing.T) {
 	}
 	cancel()
 	_ = cmd.Wait()
-	time.Sleep(2 * time.Second)
+	time.Sleep(450 * time.Millisecond)
 	if late, _ := filepath.Glob(filepath.Join(dir, "late-*")); len(late) > 0 {
 		t.Fatalf("%d detached or reparented descendant(s) outlived the cancelled run: %v", len(late), late)
 	}

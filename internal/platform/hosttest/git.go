@@ -45,7 +45,6 @@ func Repo(t *testing.T) string {
 // RepoAt makes dir (and parents) a repo like Repo's, for callers that need a chosen directory name.
 func RepoAt(t *testing.T, dir string) string {
 	t.Helper()
-	SkipOnWindows(t, "cp -a template copy")
 	once.Do(buildTemplate)
 	if tmplErr != nil {
 		t.Fatal(tmplErr)
@@ -53,10 +52,8 @@ func RepoAt(t *testing.T, dir string) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "cp", "-a", tmpl+"/.", dir).CombinedOutput(); err != nil {
-		t.Fatalf("copy template repo %s to %s: %v %s", tmpl, dir, err, out)
+	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
+		t.Fatalf("copy template repo %s to %s: %v", tmpl, dir, err)
 	}
 	return dir
 }
@@ -81,8 +78,12 @@ func buildTemplate() {
 		return
 	}
 	env := cleanEnv("t@t.com")
-	steps := [][]string{{"init", "-q", "-b", "main"}, {"config", "user.name", "t"}, {"config", "user.email", "t@t.com"},
-		{"commit", "--allow-empty", "-q", "-m", "init"}}
+	steps := [][]string{
+		{"init", "-q", "-b", "main"},
+		{"config", "user.name", "t"},
+		{"config", "user.email", "t@t.com"},
+		{"commit", "--allow-empty", "-q", "-m", "init"},
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
 	for _, args := range steps {
@@ -92,6 +93,11 @@ func buildTemplate() {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			tmplErr = fmt.Errorf("git %v: %v: %s", args, err, out)
 			return
+		}
+	}
+	if samples, _ := filepath.Glob(filepath.Join(tmpl, ".git", "hooks", "*.sample")); len(samples) > 0 {
+		for _, s := range samples {
+			_ = os.Remove(s)
 		}
 	}
 }

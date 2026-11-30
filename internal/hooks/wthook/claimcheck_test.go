@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,15 +24,40 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
+var claimTmpl struct {
+	once sync.Once
+	dir  string
+}
+
 // claimFixture is a repo with a.txt and b.txt committed, a config dir, and liveOwner as the only live pid.
 func claimFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := paths.Real(hosttest.Repo(t))
-	hosttest.WriteRel(t, repo, "a.txt", "a\n")
-	hosttest.WriteRel(t, repo, "b.txt", "b\n")
-	hosttest.In(t, repo, "add", ".")
-	hosttest.In(t, repo, "commit", "-qm", "files")
+	var repo string
+	if os.Getenv("GIT_COMMITTER_DATE") != "" {
+		repo = paths.Real(hosttest.Repo(t))
+		hosttest.WriteRel(t, repo, "a.txt", "a\n")
+		hosttest.WriteRel(t, repo, "b.txt", "b\n")
+		hosttest.In(t, repo, "add", ".")
+		hosttest.In(t, repo, "commit", "-qm", "files")
+	} else {
+		claimTmpl.once.Do(func() {
+			dir, err := os.MkdirTemp("", "claim-tmpl-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimTmpl.dir = dir
+			hosttest.RepoAt(t, dir)
+			hosttest.WriteRel(t, dir, "a.txt", "a\n")
+			hosttest.WriteRel(t, dir, "b.txt", "b\n")
+			hosttest.In(t, dir, "add", ".")
+			hosttest.In(t, dir, "commit", "-qm", "files")
+		})
+		repo = filepath.Join(paths.Real(t.TempDir()), "repo")
+		if err := os.CopyFS(repo, os.DirFS(claimTmpl.dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	orig := claimAlive
 	claimAlive = func(pid int) bool { return pid == liveOwner }
 	t.Cleanup(func() { claimAlive = orig })

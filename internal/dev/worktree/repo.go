@@ -183,18 +183,49 @@ func ownsWorktree(ctx context.Context, repo *Repo, dest string) (bool, error) {
 	if paths.Within(destCanon, mainCanon) {
 		return false, fmt.Errorf("%s is the live main checkout %s (or inside it), not a worktree", dest, repo.Main)
 	}
+	wantCommon := paths.Canon(filepath.Join(repo.Main, ".git"))
+	if ownsWorktreeFromFiles(ctx, dest, destCanon, wantCommon) {
+		return true, nil
+	}
 	// Both identity paths belong to this ownership probe; failures retain the individual probe's diagnostics.
 	out, probeErr := gitCmd(ctx, "-C", dest, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").Output()
 	if top, common, ok := strings.Cut(strings.TrimSpace(string(out)), "\n"); probeErr == nil && ok && !strings.Contains(common, "\n") {
-		return paths.Canon(top) == destCanon && paths.Canon(common) == paths.Canon(filepath.Join(repo.Main, ".git")), nil
+		return paths.Canon(top) == destCanon && paths.Canon(common) == wantCommon, nil
 	}
+	return ownsWorktreeSplit(ctx, dest, destCanon, wantCommon)
+}
+
+func ownsWorktreeSplit(ctx context.Context, dest, destCanon, wantCommon string) (bool, error) {
 	top, ok, err := revParseCanon(ctx, dest, "--show-toplevel")
 	if err != nil || !ok || top != destCanon {
 		// not a git repo is a collision, and a subdirectory of some checkout is not a worktree root
 		return false, err
 	}
 	common, ok, err := revParseCanon(ctx, dest, "--git-common-dir")
-	return ok && common == paths.Canon(filepath.Join(repo.Main, ".git")), err
+	return ok && common == wantCommon, err
+}
+
+// ownsWorktreeFromFiles proves linked-worktree ownership from .git and admin files without spawning git.
+func ownsWorktreeFromFiles(ctx context.Context, dest, destCanon, wantCommon string) bool {
+	if ctx.Err() != nil || hasGitOverrideEnv() {
+		return false
+	}
+	fi, err := os.Lstat(filepath.Join(dest, ".git"))
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	gd, err := gitDirFromPath(dest)
+	if err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(gd, "HEAD")); err != nil {
+		return false
+	}
+	if paths.Canon(commonDirOf(gd)) != wantCommon || !paths.Within(paths.Canon(gd), filepath.Join(wantCommon, "worktrees")) {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(gd, "gitdir"))
+	return err == nil && paths.Canon(strings.TrimSpace(string(raw))) == filepath.Join(destCanon, ".git")
 }
 
 // revParseCanon runs `git rev-parse --path-format=absolute flag` in dir; ok is false when there is no repository.

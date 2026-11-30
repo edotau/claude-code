@@ -27,10 +27,10 @@ const (
 	SourceCodex    = "codex"
 )
 
-const (
-	exportTimeout  = 15 * time.Second
-	exportMaxBytes = 64 << 20
-)
+const exportTimeout = 15 * time.Second
+
+// exportMaxBytes caps `opencode export` output; a var so tests shrink it without writing 65 MiB.
+var exportMaxBytes int64 = 64 << 20
 
 // opencodeExport runs `opencode export <id>` in cwd; a seam so tests feed recorded bytes.
 var opencodeExport = func(sessionID, cwd string) ([]byte, error) {

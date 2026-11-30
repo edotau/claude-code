@@ -360,19 +360,47 @@ func createBaseAt(main string, log io.Writer, head string) (string, []byte) {
 		return head, nil // run inside a collector: a lane starts at the collector's head, never at the default branch
 	}
 	if baseRef == "fresh" {
-		ctx, cancel := gitTimeoutCtx()
-		defer cancel()
-		out, err := gitCmd(ctx, "-C", main, "symbolic-ref", "refs/remotes/origin/HEAD").Output()
-		ref := strings.TrimSpace(string(out))
-		if err != nil {
-			return head, nil
-		}
-		sha, err := gitCmd(ctx, "-C", main, "rev-parse", "--verify", ref+"^{commit}").Output()
-		if err == nil {
-			return ref, sha // the query createLocked would repeat
-		}
+		return resolveOriginHead(main, head)
 	}
 	return head, nil
+}
+
+// resolveOriginHead resolves refs/remotes/origin/HEAD when main's ref files may hold it, else keeps head.
+func resolveOriginHead(main, head string) (string, []byte) {
+	if !mayHaveOriginHead(main) {
+		return head, nil
+	}
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	out, err := gitCmd(ctx, "-C", main, "symbolic-ref", "refs/remotes/origin/HEAD").Output()
+	if err != nil {
+		return head, nil
+	}
+	ref := strings.TrimSpace(string(out))
+	if sha, err := gitCmd(ctx, "-C", main, "rev-parse", "--verify", ref+"^{commit}").Output(); err == nil {
+		return ref, sha // the query createLocked would repeat
+	}
+	return head, nil
+}
+
+// mayHaveOriginHead reports whether main's ref files might contain refs/remotes/origin/HEAD (true when unsure).
+func mayHaveOriginHead(main string) bool {
+	if hasGitOverrideEnv() {
+		return true
+	}
+	gd, err := gitDirFromPath(main)
+	if err != nil {
+		return true
+	}
+	common := commonDirOf(gd)
+	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(common, "refs", "remotes", "origin", "HEAD")); !os.IsNotExist(err) {
+		return true
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	return (err != nil && !os.IsNotExist(err)) || strings.Contains(string(packed), "refs/remotes/origin/HEAD")
 }
 
 // invokingHead is the HEAD commit of the linked worktree the process runs in, else "HEAD" (the primary's).
@@ -808,6 +836,11 @@ func refSHA(common, ref string) string {
 }
 
 func headOfContext(ctx context.Context, dest string) (string, error) {
+	if ctx.Err() == nil && !hasGitOverrideEnv() {
+		if sha := headSHAFromFiles(dest); sha != "" {
+			return sha, nil
+		}
+	}
 	out, err := gitCmd(ctx, "-C", dest, "rev-parse", "HEAD").Output()
 	if err != nil {
 		if ctx.Err() != nil {
