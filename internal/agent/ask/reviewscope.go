@@ -208,15 +208,20 @@ func fileInScope(patch string, ranges []hunk) (kept string, whole bool) {
 		shift += added - h.removed
 		n++
 	}
-	if n == 0 {
+	if n == 0 || halfDeletion(parts[0], n == len(parts)-1) {
 		return "", false
 	}
 	return parts[0] + "\n" + b.String(), n == len(parts)-1
 }
 
-// hasMeta: a file header that changes more than lines (mode, type, binary content, creation, deletion).
+// halfDeletion: a file deletion with hunks left out, which would leave a broken file.
+func halfDeletion(header string, whole bool) bool {
+	return !whole && strings.Contains(header, "\ndeleted file mode ")
+}
+
+// hasMeta: a file header that changes more than lines (mode, type, binary content, creation).
 func hasMeta(header string) bool {
-	for _, k := range []string{"\nold mode ", "\nnew file mode ", "\ndeleted file mode ", "\nGIT binary patch", "\nBinary files "} {
+	for _, k := range []string{"\nold mode ", "\nnew file mode ", "\nGIT binary patch", "\nBinary files "} {
 		if strings.Contains("\n"+header, k) {
 			return true
 		}
