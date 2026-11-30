@@ -296,7 +296,7 @@ func failuresSpec() *helptext.Node {
 	return &helptext.Node{Sub: map[string]*helptext.Node{
 		"ls":     {Flags: []helptext.Flag{helptext.BoolFlag("all"), helptext.BoolFlag("json")}},
 		"claim":  {Flags: []helptext.Flag{{Name: "session"}}},
-		"done":   {},
+		"done":   {Flags: []helptext.Flag{{Name: "ask"}, {Name: "session"}}},
 		"report": {Flags: []helptext.Flag{helptext.ValuedFlag("kind", func() []string { return strings.Split(failureKindList(), "|") }), {Name: "subject"}, {Name: "summary"}, {Name: "log"}}},
 	}}
 }
