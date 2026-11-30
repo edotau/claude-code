@@ -339,21 +339,27 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var failed []error // best effort on the rest, but the run reports what could not be analysed
 	pkgs = slices.DeleteFunc(pkgs, func(p *packages.Package) bool {
 		if len(p.Errors) > 0 {
-			fmt.Fprintf(stderr, "goanalyze: no analyzer fixes for %s: %v\n", p.ID, p.Errors[0])
+			failed = append(failed, fmt.Errorf("no analyzer fixes for %s: %v", p.ID, p.Errors[0]))
 		}
 		return len(p.Errors) > 0
 	})
 	if len(pkgs) == 0 {
-		return nil
+		return errors.Join(failed...)
 	}
 	graph, err := checker.Analyze(as, pkgs, nil)
 	if err != nil {
 		return err
 	}
+	for _, act := range graph.Roots {
+		if act.Err != nil {
+			failed = append(failed, fmt.Errorf("no fixes from %s: %w", act, act.Err))
+		}
+	}
 	groups, snaps := collectEdits(graph, tools, loaded, cwd, stderr)
-	return writeGroups(groups, snaps, cwd, stderr)
+	return errors.Join(append(failed, writeGroups(groups, snaps, cwd, stderr))...)
 }
 
 // mergeGroups is the union of the groups' edits per file, each edit once.
@@ -389,6 +395,21 @@ func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, st
 	return results, bad, nil
 }
 
+// commitAll writes every result; if one write fails, the files already written go back to their loaded bytes.
+func commitAll(results, snaps map[string][]byte) error {
+	var done []string
+	for _, p := range slices.Sorted(maps.Keys(results)) {
+		if err := writeAtomic(p, results[p]); err != nil {
+			for _, d := range done {
+				err = errors.Join(err, writeAtomic(d, snaps[d]))
+			}
+			return err
+		}
+		done = append(done, p)
+	}
+	return nil
+}
+
 // writeGroups writes the fixes; a group touching a failing file is dropped whole and the rest re-rendered.
 func writeGroups(groups []map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) error {
 	for {
@@ -397,12 +418,7 @@ func writeGroups(groups []map[string][]edit, snaps map[string][]byte, cwd string
 			return err
 		}
 		if len(bad) == 0 {
-			for _, p := range slices.Sorted(maps.Keys(results)) {
-				if err := writeAtomic(p, results[p]); err != nil {
-					return err
-				}
-			}
-			return nil
+			return commitAll(results, snaps)
 		}
 		groups = slices.DeleteFunc(groups, func(g map[string][]edit) bool {
 			return slices.ContainsFunc(slices.Collect(maps.Keys(g)), func(p string) bool { return bad[p] })
@@ -416,7 +432,6 @@ func collectEdits(graph *checker.Graph, tools map[string]suite, loaded map[strin
 	byFile, snaps, src, gen := map[string][]edit{}, map[string][]byte{}, sources{}, generated{}
 	for _, act := range graph.Roots {
 		if act.Err != nil {
-			fmt.Fprintf(stderr, "goanalyze: no fixes from %s: %v\n", act, act.Err)
 			continue
 		}
 		for _, d := range act.Diagnostics {
@@ -482,13 +497,12 @@ func snapshot(p string, known, snaps, loaded map[string][]byte) bool {
 func classify(existing []edit, e edit) (dup, overlap bool) {
 	for _, o := range existing {
 		if o == e {
-			return true, false
-		}
-		if o.overlaps(e) {
+			dup = true
+		} else if o.overlaps(e) {
 			return false, true
 		}
 	}
-	return false, false
+	return dup, false
 }
 
 // planGroup returns a fix's new and all edits per file; false when a target is ineligible or an edit overlaps.
