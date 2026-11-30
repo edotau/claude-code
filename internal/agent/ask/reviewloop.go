@@ -1054,10 +1054,7 @@ func hunkSide(head, sign string) (start, n int) {
 		if v, err := strconv.Atoi(b); has && err == nil {
 			n = v
 		}
-		if n > 0 { // a zero-length side names the line before the change, which may be 0
-			start = max(start, 1)
-		}
-		return start, n
+		return max(start, min(n, 1)), n // a zero-length side names the line before the change, which may be 0
 	}
 	return 1, 1
 }
