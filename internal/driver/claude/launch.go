@@ -138,15 +138,38 @@ func laneMode(ctx context.Context) bool {
 	return true
 }
 
-// typesLaneFlag: a lane flag or native subcommand name (it may follow global flags) before any "--".
+// claudeValueFlags are claude options that take a separate operand, which is never a lane flag or subcommand.
+var claudeValueFlags = []string{"--system-prompt", "--append-system-prompt", "--system-prompt-file", "--append-system-prompt-file",
+	"--model", "--fallback-model", "--settings", "--setting-sources", "--add-dir", "--mcp-config", "--agent", "--agents",
+	"--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--permission-mode",
+	"--permission-prompt-tool", "--output-format", "--input-format", "--session-id", "--plugin-dir", "--max-turns",
+	"--effort", "--betas", "--name", "-n", "--debug-file", "--append-user-prompt"}
+
+// typesLaneFlag: a lane flag, or a native subcommand name as the first positional, before any "--"; option operands are skipped.
 func typesLaneFlag(args []string) bool {
-	for _, a := range args {
+	positional := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
 			return false
 		}
-		if isLaneFlag(a) || slices.Contains(nativeSubcommands, a) {
+		if isLaneFlag(a) {
 			return true
 		}
+		if slices.Contains(claudeValueFlags, a) {
+			i++ // the operand is data
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if slices.Contains(nativeSubcommands, a) {
+				return true
+			}
+			continue
+		}
+		if !positional && slices.Contains(nativeSubcommands, a) {
+			return true
+		}
+		positional = true
 	}
 	return false
 }
