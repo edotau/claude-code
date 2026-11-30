@@ -80,7 +80,7 @@ func RunScope(args []string, stdout, stderr io.Writer) int {
 	diffRange := fs.String("range", "", "Git revision range whose changed files are listed (e.g. HEAD~1..HEAD)")
 	paths := fs.String("paths", "", "Comma-separated paths: the pathspec for --range, or the source tree to list")
 	importers := fs.Bool("importers", false, "Add each Go package among the files with its in-repo importers")
-	caps := fs.Bool("caps", false, "Instead of the listing, report listed files over the line (1200, tests 1500) or import (25) cap")
+	caps := fs.Bool("caps", false, fmt.Sprintf("Instead of the listing, report listed files over the line (%d, tests %d) or import (%d) cap", capLines, capTestLines, capImports))
 	format := helptext.FormatFlag(fs)
 	if code, done := helptext.Parse(fs, args); done {
 		return code
