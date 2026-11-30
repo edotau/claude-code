@@ -346,7 +346,11 @@ func aliasNote(r *ModelRoute) {
 
 // aliasServed: p maps alias (Models, databricks table) or, for fable, an anthropic row spells it natively.
 func aliasServed(agent, alias string, p *providers.Provider) bool {
-	if p.Models[alias] != "" || router.DatabricksModel(agent, alias, p) != "" {
+	now := time.Now()
+	if m := p.Models[alias]; m != "" && !router.ListedNotReady(p, router.SpellServed(p, m, now), now) {
+		return true
+	}
+	if router.DatabricksModel(agent, alias, p) != "" {
 		return true
 	}
 	if alias != models.Fable || p.SpellingRule() != "anthropic" {
