@@ -93,21 +93,22 @@ func claimJevFill(key, brief string) bool {
 	return takeOverStaleMarker(own, marker)
 }
 
-// takeOverStaleMarker replaces a dead fill's marker with own; only the hook whose rename succeeds wins.
+// takeOverStaleMarker replaces a dead fill's marker with own. Takeovers serialize on a per-key lock and re-stat
+// inside it, so a live marker is never removed; an unlocked first-try Link racing in leaves one winner, as Link fails on an existing marker.
 func takeOverStaleMarker(own, marker string) bool {
-	if fi, err := os.Stat(marker); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
-		return false
-	}
-	taken := own + ".stale"
-	if os.Rename(marker, taken) != nil {
-		return false
-	}
-	defer func() { _ = os.Remove(taken) }()
-	if fi, err := os.Stat(taken); err != nil || time.Since(fi.ModTime()) <= jevFillStale {
-		_ = os.Link(taken, marker) // a rival replaced it first: put the live marker back
-		return false
-	}
-	return os.Link(own, marker) == nil
+	won := false
+	_, _ = paths.TryFileLock(marker+".lock", 0, func() error {
+		fi, err := os.Stat(marker)
+		if err != nil || time.Since(fi.ModTime()) <= jevFillStale {
+			return nil
+		}
+		if os.Remove(marker) != nil {
+			return nil
+		}
+		won = os.Link(own, marker) == nil
+		return nil
+	})
+	return won
 }
 
 // pruneJevCache deletes expired .json entries and stale .brief markers, reading at most jevPruneMax dir entries.
