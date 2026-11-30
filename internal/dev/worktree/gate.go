@@ -393,6 +393,9 @@ func goWithFiles(dir, d string) (string, bool) {
 	for up != "." && noGo(filepath.Join(dir, up)) {
 		up = path.Dir(up)
 	}
+	if up == "." && up != goDir(d) {
+		return d, false // never climb to the module root: that is a whole-suite run
+	}
 	if up != goDir(d) {
 		d = up
 	}
