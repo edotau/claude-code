@@ -368,7 +368,7 @@ func MaskAgent(pick string) string {
 
 func maskAgent(rows []Option, pick string) string {
 	order := append([]string{agentid.Claude}, DefaultAgents...)
-	if !slices.Contains(order, pick) { // pi and local have no options rows
+	if len(rows) == 0 || !slices.Contains(order, pick) { // no rows to judge by; pi and local have no options rows
 		return pick
 	}
 	ready := func(a string) bool {
