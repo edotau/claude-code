@@ -303,10 +303,10 @@ func TestResolveModelGeminiDatabricksNoGateway(t *testing.T) {
 func TestResolveModelFallbackProfile(t *testing.T) {
 	reg := routeRegistry(t)
 	reg.Default = ""
-	q := ModelQuery{Agent: "gemini", FallbackProfile: "dev", PinRoute: route.Route{Host: "pin.example.com"}}
+	q := ModelQuery{Agent: "gemini", FallbackRoute: route.Route{Profile: "dev", Host: "fb.example.com"}, PinRoute: route.Route{Host: "pin.example.com"}}
 	r, err := resolveQ(reg, q, time.Now())
-	if err != nil || r.Profile != "dev" || r.Source != "fallback" || r.Host != "" {
-		t.Errorf("got %+v, %v; want dev from fallback with no pin host", r, err)
+	if err != nil || r.Profile != "dev" || r.Source != "fallback" || r.Host != "fb.example.com" {
+		t.Errorf("got %+v, %v; want dev from fallback with its own host, not the pin's", r, err)
 	}
 }
 

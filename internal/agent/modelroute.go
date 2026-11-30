@@ -70,8 +70,8 @@ type ModelQuery struct {
 	Provider, Account, Effort      string // overlay keys: a provider type, a GitHub account, an effort
 	Identity, Fallback             string // overlay keys echoed into the route
 	Session, PinProfile, PinModel  string
-	FallbackProfile                string // the record's fallback route profile: implicitRow's last row before own-login
-	Held                           bool   // live, detached, resumed, hosted, job or batch: the pool pin never picks
+	FallbackRoute                  route.Route // the record's fallback route: implicitRow's last row before own-login
+	Held                           bool        // live, detached, resumed, hosted, job or batch: the pool pin never picks
 	PinAccount                     string
 	Task                           string                     // the brief: ResolveRun sizes its tier when auto picks the model
 	Tools                          bool                       // the run calls tools: auto skips a model whose probe refused them
@@ -105,7 +105,7 @@ func QueryFor(ctx context.Context, q ModelQuery) ModelQuery {
 	rec := vault.GetAgentRecord(q.Agent)
 	q.PinRoute = rec.EffectiveRoute()
 	q.PinProfile, q.PinAccount = strings.TrimSpace(q.PinRoute.Profile), strings.TrimSpace(q.PinRoute.Account)
-	q.FallbackProfile = strings.TrimSpace(rec.EffectiveFallbackRoute().Profile)
+	q.FallbackRoute = rec.EffectiveFallbackRoute()
 	q.PinModel = agentModelPinContext(ctx, q.Agent)
 	q.Session = providers.SessionProfileContext(ctx)
 	if q.Model == "" { // an old `<profile>:<id>` record or <AGENT>_MODEL is refused, never read as a route (D6)
@@ -270,8 +270,8 @@ func implicitRow(reg *providers.Registry, q ModelQuery) (*providers.Provider, st
 	cands := []*struct {
 		p   *providers.Provider
 		src string
-	}{{sessionRow(reg, q), "session"}, {reg.Row(q.PinProfile), "pin"}, {accountRow(reg, q.PinAccount), "pin"},
-		{reg.Row(reg.Default), "default"}, {reg.Row(q.FallbackProfile), "fallback"}}
+	}{{ownPinRow(reg, q), "pin"}, {sessionRow(reg, q), "session"}, {reg.Row(q.PinProfile), "pin"}, {accountRow(reg, q.PinAccount), "pin"},
+		{reg.Row(reg.Default), "default"}, {reg.Row(strings.TrimSpace(q.FallbackRoute.Profile)), "fallback"}}
 	for _, c := range cands {
 		if c.p == nil {
 			continue
@@ -325,7 +325,9 @@ func resolveOn(p *providers.Provider, source string, q ModelQuery, now time.Time
 	switch source {
 	case "pin":
 		selected = q.PinRoute
-	case "session", "default", "fallback", "own-login":
+	case "fallback":
+		selected = q.FallbackRoute
+	case "session", "default", "own-login":
 		selected = route.Route{}
 	}
 	r := ModelRoute{Agent: q.Agent, Provider: p.Provider, Profile: p.Name, Account: p.Account(), Source: source,
@@ -499,6 +501,9 @@ func spellModel(r *ModelRoute, p *providers.Provider, agent, typed string, now t
 		return spellAlias(r, p, agent, typed, name)
 	}
 	if p.Preset != providers.PresetDatabricks && strings.HasPrefix(name, models.DatabricksPrefix) {
+		if canonical, _, ok := models.Resolve(name); ok { // a catalog model: judge and spell it for this row
+			return spellModel(r, p, agent, canonical, now)
+		}
 		return "", fmt.Errorf("%w: %s is a Databricks endpoint; profile %s is not Databricks", ErrModelRoute, typed, p.Name)
 	}
 	if _, err := AcceptModel(agent, p, typed, now); err != nil {
