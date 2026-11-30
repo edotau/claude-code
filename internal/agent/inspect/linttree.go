@@ -44,9 +44,7 @@ func (g *checkGroup) treeReport(ctx context.Context, cwd string) CheckReport {
 	}
 	if pre := ls.findings(all.pkgs, st.gate, true); len(pre) > 0 { // every pkg left out of vet has one
 		res.Findings = append(res.Findings, pre...)
-		if res.Status != "skip" {
-			res.Status = "FAIL"
-		}
+		res.Status = "FAIL"
 	}
 	found := g.findings(res.Findings, cwd)
 	return CheckReport{Checks: g.rows(checkTree, g.units(st, all, cwd), res, found, took), Findings: found}
@@ -120,7 +118,11 @@ func recordDirs(graph diff.GoGraph) map[string]string {
 	dirOf := make(map[string]string, len(graph.Packages))
 	for _, p := range graph.Packages {
 		base, _, _ := strings.Cut(p.ImportPath, " ") // an ImportStack names an xtest by its bare path
-		if d := cmp.Or(graph.Dirs[base], graph.Dirs[p.ForTest]); d != "" {
+		d := graph.Dirs[base]
+		if d == "" && strings.HasSuffix(base, "_test") { // an xtest has no dir of its own
+			d = graph.Dirs[p.ForTest]
+		}
+		if d != "" {
 			dirOf[p.ImportPath], dirOf[base] = d, cmp.Or(dirOf[base], d)
 		}
 	}

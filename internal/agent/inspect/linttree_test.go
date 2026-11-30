@@ -71,6 +71,8 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 		{"load failure in a production package named like a test variant blocks its importer",
 			map[string]string{"b/h.go": "package b\n\nimport _ \"fx/h_test\"\n", "h_test/h.go": "package h\n\nimport _ \"example.com/nope\"\n"},
 			map[string]CheckStatus{"a": CheckFindings, "c": CheckOK, "t": CheckFindings, "h_test": CheckFindings}, false}, // a names root h_test
+		{"type error in c (parses) reaches a and t through b", map[string]string{"c/u.go": "package c\n\nvar X int = \"s\"\n"},
+			map[string]CheckStatus{"a": CheckFindings, "c": CheckFindings, "t": CheckFindings}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
