@@ -385,7 +385,7 @@ func resp429(retryAfter string) *http.Response {
 	if retryAfter != "" {
 		h.Set("Retry-After", retryAfter)
 	}
-	return &http.Response{StatusCode: 429, Header: h}
+	return &http.Response{StatusCode: http.StatusTooManyRequests, Header: h}
 }
 
 func TestAdvisorHoldRetryAfter(t *testing.T) {
@@ -529,7 +529,7 @@ func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
 		} else {
 			consulted++
 		}
-		return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})}
 	p := &providers.Provider{Name: "d", Preset: providers.PresetDatabricks, Protocol: providers.ProtocolAnthropic,
