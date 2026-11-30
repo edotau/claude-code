@@ -88,8 +88,9 @@ type Router struct {
 	gateway   map[string]time.Time // gateway-only marks, keyed scope:MenuID; the value is when it was learned here
 	gatewayAt map[string]time.Time
 
-	advisorOnce sync.Once
-	advisorID   string // the canonical id of settings.json's advisorModel, read once; "" = none
+	advisorMu    sync.Mutex
+	advisorStamp time.Time // settings.json mtime advisorID was read at
+	advisorID    string    // the canonical id of settings.json's advisorModel; "" = none
 }
 
 // quotaDeadFor is how long a hard-quota model is skipped before the router tries it again.
@@ -586,7 +587,7 @@ func (r *Router) try(w *statusWriter, in *http.Request, body proxyBody, t provid
 	count, last bool) (bool, error) {
 	// Databricks serving endpoints have no count_tokens path (400 BAD_REQUEST), so the estimate is answered here.
 	route, ok := providers.AnthropicRoute(t.Provider, t.Model)
-	body = r.withAdvisorTool(t, body, count, ok)
+	body = r.withAdvisorTool(in, t, body, count, ok)
 	if job, yes := r.anthropicSearchJob(t, body.raw, route, clientModel, last); yes && !count {
 		return r.tryAnthropicSearch(w, in, body.raw, job)
 	}

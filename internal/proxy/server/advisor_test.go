@@ -295,29 +295,43 @@ func TestReadAdviceOversizedKeepsUsage(t *testing.T) {
 	}
 }
 
+// useSettings points the config dir at a temp settings.json holding body ("" writes none).
+func useSettings(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	if body != "" {
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, "settings.json")
+}
+
 func TestWithAdvisorTool(t *testing.T) {
-	const withTools = `{"model":"m","tools":[{"name":"Bash","input_schema":{}}],"messages":[]}`
+	const withTools = `{"model":"m","tools":[{"name":"Bash","input_schema":{}}],"messages":[{"role":"user","content":"<a & b>"}]}`
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
 	other := providers.Target{Provider: &providers.Provider{Name: "o", Preset: "openai"}, Model: "m"}
+	const set, unset = `{"advisorModel":"claude-fable-5-2"}`, `{}`
 	cases := []struct {
-		name, id, body string
-		tgt            providers.Target
-		count, want    bool
+		name, settings, body string
+		tgt                  providers.Target
+		count, want          bool
 	}{
-		{"injected", "claude-fable-5-2", withTools, dbx, false, true},
-		{"no tools", "claude-fable-5-2", `{"model":"m","messages":[]}`, dbx, false, false},
-		{"empty tools", "claude-fable-5-2", `{"tools":[],"messages":[]}`, dbx, false, false},
-		{"count_tokens", "claude-fable-5-2", withTools, dbx, true, false},
-		{"advisor present", "claude-fable-5-2", `{"tools":[{"type":"advisor_20260301","name":"advisor","model":"x"}]}`, dbx, false, false},
-		{"advisor unset", "", withTools, dbx, false, false},
-		{"not databricks", "claude-fable-5-2", withTools, other, false, false},
+		{"injected", set, withTools, dbx, false, true},
+		{"no tools", set, `{"model":"m","messages":[]}`, dbx, false, false},
+		{"empty tools", set, `{"tools":[],"messages":[]}`, dbx, false, false},
+		{"count_tokens", set, withTools, dbx, true, false},
+		{"advisor present", set, `{"tools":[{"type":"advisor_20260301","name":"advisor","model":"x"}]}`, dbx, false, false},
+		{"advisor unset", unset, withTools, dbx, false, false},
+		{"not databricks", set, withTools, other, false, false},
 	}
 	for _, c := range cases {
-		r := &Router{advisorID: c.id}
-		r.advisorOnce.Do(func() {})
-		got := r.withAdvisorTool(c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
-		adv := translate.AdvisorOf(got.raw)
-		if (adv != nil) != c.want || c.want && (adv.Model != c.id || !strings.Contains(string(got.raw), `"Bash"`)) {
+		useSettings(t, c.settings)
+		in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+		got := newRouter("s").withAdvisorTool(in, c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
+		adv, sent := translate.AdvisorOf(got.raw), translate.AdvisorOf([]byte(c.body)) != nil // a client-sent advisor stays
+		if (adv != nil) != (c.want || sent) || c.want && (adv.Model != "claude-fable-5-2" || !strings.Contains(string(got.raw), `"Bash"`)) {
 			t.Errorf("%s: advisor = %+v, body %s", c.name, adv, got.raw)
 		}
 		if !c.want && string(got.raw) != c.body {
@@ -326,22 +340,117 @@ func TestWithAdvisorTool(t *testing.T) {
 	}
 }
 
-func TestSettingsAdvisorIDResolvesAlias(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"advisorModel":"fable"}`), 0o600); err != nil {
+func TestWithAdvisorToolKeepsBodyBytes(t *testing.T) {
+	useSettings(t, `{"advisorModel":"fable"}`)
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	body := `{"model":"m","tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"<a & b>"}]}`
+	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	got := string(newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true).raw)
+	want := strings.Replace(body, `{"name":"Bash"}]`, `{"name":"Bash"},{"model":"claude-fable-5-2","name":"advisor","type":"advisor_20260301"}]`, 1)
+	if got != want {
+		t.Errorf("only the tool may be added:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestWithAdvisorToolSkipsFencedAway(t *testing.T) {
+	useSettings(t, `{"advisorModel":"fable"}`)
+	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
+	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	in = in.WithContext(context.WithValue(context.WithValue(in.Context(), scopeKey{}, []string{"dev"}), fenceKey{}, sessionFence{}))
+	body := `{"tools":[{"name":"Bash"}]}`
+	if got := newRouter("s").withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
+		t.Errorf("the consultation cannot run, so no tool is added: %s", got.raw)
+	}
+}
+
+func writeSettingsAt(t *testing.T, file, body string, mod time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := (&Router{}).settingsAdvisorID(); got != "claude-fable-5-2" {
-		t.Errorf("settingsAdvisorID = %q", got)
-	}
-	if got := (&Router{}).settingsAdvisorID(); got == "" {
-		t.Error("second router lost the setting")
-	}
-	if err := os.Remove(filepath.Join(dir, "settings.json")); err != nil {
+	at := time.Now().Add(mod)
+	if err := os.Chtimes(file, at, at); err != nil {
 		t.Fatal(err)
 	}
-	if got := (&Router{}).settingsAdvisorID(); got != "" {
+}
+
+func TestSettingsAdvisorIDFollowsFile(t *testing.T) {
+	file := useSettings(t, `{"advisorModel":"fable"}`)
+	r := newRouter("s")
+	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
+		t.Fatalf("alias: %q", got)
+	}
+	if got := newRouter("s").settingsAdvisorID(); got != "claude-fable-5-2" {
+		t.Errorf("second router: %q", got)
+	}
+	write := func(body string, mod time.Duration) { writeSettingsAt(t, file, body, mod) }
+	write(`{"advisorModel":"nosuchmodel-zz"}`, time.Minute)
+	if got := r.settingsAdvisorID(); got != "" {
+		t.Errorf("unknown alias: %q", got)
+	}
+	write(`{"advisorModel":"fable"}`, 2*time.Minute)
+	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
+		t.Errorf("a changed mtime must reload: %q", got)
+	}
+	write(`{bad`, 3*time.Minute)
+	if got := r.settingsAdvisorID(); got != "" {
+		t.Errorf("unparsable: %q", got)
+	}
+	write(`{"advisorModel":"fable"}`, 3*time.Minute) // same mtime as the failed parse: it was not cached
+	if got := r.settingsAdvisorID(); got != "claude-fable-5-2" {
+		t.Errorf("a failed parse was cached: %q", got)
+	}
+}
+
+func TestSettingsAdvisorIDMissingFile(t *testing.T) {
+	useSettings(t, "")
+	if got := newRouter("s").settingsAdvisorID(); got != "" {
 		t.Errorf("no settings file: %q", got)
+	}
+}
+
+// try on a Databricks Anthropic row: the upstream gets the advisor as a client tool, and the bridge answers its call.
+func TestTryInjectsAdvisorAndBridgeHandlesIt(t *testing.T) {
+	useSettings(t, `{"advisorModel":"fable"}`)
+	t.Setenv("DBX_KEY", "k")
+	var mu sync.Mutex
+	var upstream []string
+	consulted := 0
+	r := newRouter("s")
+	r.log = io.Discard
+	r.oauth = func() string { return "tok" }
+	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reply := `{"stop_reason":"end_turn","content":[{"type":"text","text":"advice"}]}`
+		if req.URL.Host == "dbx.test" {
+			b, _ := io.ReadAll(req.Body)
+			upstream = append(upstream, string(b))
+			reply = `{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}`
+			if len(upstream) == 1 {
+				reply = `{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"a1","name":"advisor","input":{}}]}`
+			}
+		} else {
+			consulted++
+		}
+		return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})}
+	p := &providers.Provider{Name: "d", Preset: providers.PresetDatabricks, Protocol: providers.ProtocolAnthropic,
+		BaseURL: "http://dbx.test", Auth: providers.Auth{Type: providers.AuthKey, Header: "x-api-key", Env: "DBX_KEY"}}
+	body := decodeProxyBody([]byte(`{"model":"databricks-claude-opus-5-5","max_tokens":9,"tools":[{"name":"Bash","input_schema":{}}],` +
+		`"messages":[{"role":"user","content":"hi"}]}`))
+	rec := httptest.NewRecorder()
+	in := httptest.NewRequest(http.MethodPost, "/p/dev/v1/messages", nil)
+	done, err := r.try(&statusWriter{ResponseWriter: rec}, in, body, providers.Target{Provider: p, Model: "databricks-claude-opus-5-5"},
+		"claude-opus-5-5", false, true)
+	if !done || err != nil || len(upstream) == 0 {
+		t.Fatalf("try: done=%v err=%v upstream=%d", done, err, len(upstream))
+	}
+	if first := upstream[0]; !strings.Contains(first, `"name":"advisor"`) || strings.Contains(first, "advisor_20260301") {
+		t.Errorf("upstream must get the advisor as a client tool: %s", first)
+	}
+	if consulted != 1 || !strings.Contains(rec.Body.String(), "advisor_tool_result") {
+		t.Errorf("bridge did not handle the call: consulted=%d reply=%s", consulted, rec.Body.String())
 	}
 }

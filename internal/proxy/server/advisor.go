@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -39,45 +38,61 @@ const (
 		"and what to check before it finishes. Do not call tools."
 )
 
-// settingsAdvisorID is settings.json's advisorModel as a canonical id, read once per proxy; "" when unset or unknown.
+// settingsAdvisorID is the user settings.json advisorModel as a canonical id, cached by mtime; "" if unset or unknown.
 func (r *Router) settingsAdvisorID() string {
-	r.advisorOnce.Do(func() {
-		raw, err := os.ReadFile(settings.SettingsFile())
-		var s struct {
-			AdvisorModel string `json:"advisorModel"`
-		}
-		if err != nil || json.Unmarshal(raw, &s) != nil || s.AdvisorModel == "" {
-			return
-		}
+	file := settings.SettingsFile()
+	fi, err := os.Stat(file)
+	r.advisorMu.Lock()
+	defer r.advisorMu.Unlock()
+	if err != nil {
+		r.advisorStamp, r.advisorID = time.Time{}, ""
+		return ""
+	}
+	if fi.ModTime().Equal(r.advisorStamp) {
+		return r.advisorID
+	}
+	raw, err := os.ReadFile(file)
+	var s struct {
+		AdvisorModel string `json:"advisorModel"`
+	}
+	if err != nil || json.Unmarshal(raw, &s) != nil {
+		return "" // a failed read or parse is not cached: the next request retries
+	}
+	r.advisorID = ""
+	if s.AdvisorModel != "" {
 		r.advisorID, _, _ = models.Resolve(s.AdvisorModel)
-	})
+	}
+	r.advisorStamp = fi.ModTime()
 	return r.advisorID
 }
 
-// withAdvisorTool adds the advisor tool to a Databricks Anthropic request with tools and none, if settings name one.
-func (r *Router) withAdvisorTool(t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
-	id := ""
-	if !count && anthropic && t.Provider.Preset == providers.PresetDatabricks {
-		id = r.settingsAdvisorID()
-	}
-	var tools []json.RawMessage
-	if id == "" || json.Unmarshal(body.top["tools"], &tools) != nil || len(tools) == 0 {
+// withAdvisorTool adds the advisor tool to a Databricks request with tools and none, if settings name one and it can run.
+func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
+	if count || !anthropic || t.Provider.Preset != providers.PresetDatabricks {
 		return body
 	}
+	id := r.settingsAdvisorID()
+	tools := bytes.TrimSpace(body.top["tools"])
 	var names []struct{ Name string }
-	if json.Unmarshal(body.top["tools"], &names) != nil || slices.ContainsFunc(names, func(n struct{ Name string }) bool {
-		return n.Name == translate.AdvisorName
-	}) {
+	if id == "" || json.Unmarshal(tools, &names) != nil || len(names) == 0 || slices.ContainsFunc(names,
+		func(n struct{ Name string }) bool { return n.Name == translate.AdvisorName }) {
+		return body
+	}
+	if _, _, _, err := r.advisorTarget(in, &translate.Advisor{Model: id}); err != nil {
+		return body
+	}
+	return spliceAdvisorTool(body, tools, id)
+}
+
+// spliceAdvisorTool inserts the tool before the closing "]" of tools, leaving every other byte of the body as sent.
+func spliceAdvisorTool(body proxyBody, tools []byte, id string) proxyBody {
+	// tools is a subslice of raw (decodeProxyBody), so its offset is the capacity difference
+	end := cap(body.raw) - cap(tools) + len(tools) - 1
+	if end < 0 || end >= len(body.raw) || body.raw[end] != ']' {
 		return body
 	}
 	tool, _ := json.Marshal(map[string]string{"type": "advisor_20260301", "name": translate.AdvisorName, "model": id})
-	top := maps.Clone(body.top)
-	top["tools"], _ = json.Marshal(append(tools, tool))
-	raw, err := json.Marshal(top)
-	if err != nil {
-		return body
-	}
-	return decodeProxyBody(raw)
+	return decodeProxyBody(slices.Concat(body.raw[:end], []byte(","), tool, body.raw[end:]))
 }
 
 // advisorLimit is the tool's max_uses (default 3), held to searchRoundCap; 0 when the request has no advisor.
