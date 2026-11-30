@@ -256,7 +256,7 @@ func reviewedThisHead(lane, base string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	id, err := worktree.PatchID(ctx, lane, base)
-	return err == nil && id == v.Reviewed
+	return err == nil && id != "" && id == v.Reviewed
 }
 
 // startReview runs the lane's review loop for a leaf that ended with UNFIXED items; the queue shows it "in review".
