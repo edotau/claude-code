@@ -477,10 +477,15 @@ func (d *reviewLoop) dryRun() int {
 	if d.o.Simplify && d.o.Concept == "" && d.o.Phase != phaseFinal && d.o.Phase != phaseSelf {
 		simp = " + simplify before round 1's review"
 	}
-	fmt.Printf("review loop dry-run: %s\nrounds: %s, %d reviewer(s)%s\nfix: %s\nreviewers: %s\n",
+	fmt.Printf("review loop dry-run: %s\nrounds: %s\nreviewer count: %d%s\nfix: %s\nreviewers: %s\n",
 		what, roundsLine(d.o), len(rs), simp, d.o.Fix, reviewerLabels(rs))
-	fmt.Printf("fixer: %s, step 1 triage (read-only ask, outcomes by %s), step 2 edit (writable ask, only if a finding is fix)\n"+
-		"%s\nledger: %s\n", d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
+	if d.o.Phase == phaseFinal {
+		fmt.Println("fix pass: none; a non-clean final round returns to self")
+	} else {
+		fmt.Printf("fixer: %s\nstep 1: read-only triage, outcomes by %s\n"+
+			"step 2: edit only findings marked fix\n", d.fixer, how)
+	}
+	fmt.Printf("%s\nledger: %s\n", d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
 }
 
@@ -496,7 +501,12 @@ func (d *reviewLoop) dryScope() string {
 	}
 	scope, _ := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false) // check already passed
 	out := "scope: " + strings.TrimSpace(scope.Kind+" "+scope.Ref)
-	if !d.o.Simplify {
+	if d.o.Phase == phaseFinal && d.o.Base != "" {
+		out += "\nbefore review: merge --base " + d.o.Base + " into the lane"
+	}
+	if d.o.Phase == phaseFinal || d.o.Phase == phaseSelf {
+		out += "\nsimplify: skipped in self and final phases"
+	} else if !d.o.Simplify {
 		out += "\nsimplify: skipped (--simplify=false)"
 	}
 	return out

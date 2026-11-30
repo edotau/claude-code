@@ -65,8 +65,20 @@ const benchLoopCandidates = 2
 
 var reviewLoopPage = helptext.Page{
 	Usage: "claude-code review loop [--mode review|bench] [--concept f] [flags]",
-	About: "Review, fix and re-review in rounds (at most 3, stopping at the first clean one); exit 0 only on a clean stop.\n" +
-		"Round 1 runs the simplify stage to completion first, then the 2-3 reviewers read the simplified tree at once.",
+	About: "Review and fix for 1-3 rounds (default 3); stop at the first clean round.\n" +
+		"Exit 0 only when clean.\n" +
+		"Other/final default: 2 other-family reviewers in parallel; 3 for 4+ Go packages\n" +
+		"or paths under internal/hooks/safety or internal/platform/settings.\n" +
+		"Other diff: simplify before round 1's review, then review and fix.\n" +
+		"Self: the fixer's family reviews, up to 3 rounds, then main resolves.\n" +
+		"Final: merge --base into the lane first, if set; one other-family round,\n" +
+		"with no simplify or fix pass. Self and concept loops also skip simplify.\n" +
+		"Stops: clean, churn, high-repeat, redesign, rounds, handover or final;\n" +
+		"fixer or simplify failure also stops the loop.\n" +
+		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
+		"MEDIUM: fix, contest or escalate. LOW is optional unless --fix all.\n" +
+		"Landing checks MEDIUM+ even if --fix sets a higher bar.\n" +
+		"Bench mode tries 2 candidates by default; --rounds sets that count.",
 }
 
 // reviewLoop is `review loop`: parses flags, ask.ReviewLoop runs the rounds or the bench fix loop.
@@ -74,29 +86,29 @@ func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
 	o := ask.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review rounds (1..3, stops at the first clean one; default 3), or bench candidates (default 2)")
-	fs.StringVar(&o.Phase, "phase", "other", "review: other (rounds, other families), self (fixer's family, 3 rounds, then main resolves) or final (one other-family round)")
-	fs.StringVar(&o.Agent, "agent", "", "reviewers, comma list; default: 2-3 of other model families than the fixer")
+	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review: 1-3 (default 3); bench: count (default 2)")
+	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
+	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
 	fs.StringVar(&o.Base, "base", "", "review: scope the branch since this ref")
 	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
 	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
 	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
-	fs.BoolVar(&o.Simplify, "simplify", true, "review: run the simplify stage before round 1's review")
+	fs.BoolVar(&o.Simplify, "simplify", true, "other diff: before round 1 (default true)")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
 		o.Paths = append(o.Paths, s)
 		return nil
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
 	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
-	fs.Func("fix", "review: least severe level still fixed: CRITICAL, HIGH+, MEDIUM+ (default) or all; lane landing checks MEDIUM+ regardless", func(s string) (err error) {
+	fs.Func("fix", "CRITICAL|HIGH+|MEDIUM+ (default)|all", func(s string) (err error) {
 		o.Fix, err = severity.ParseBar(s)
 		return err
 	})
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan; no model call")
 	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
-	fs.StringVar(&o.Reserved, "reserved", "", "internal, bench: the commit whose loop slot the post-commit worker reserved")
+	fs.StringVar(&o.Reserved, "reserved", "", "internal: bench commit with a reserved slot")
 	format := helptext.FormatFlag(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -116,7 +128,10 @@ func reviewLoop(args []string) int {
 
 var reviewResolvePage = helptext.Page{
 	Usage: "claude-code review resolve <ledger> <finding> <how> [flags]",
-	About: "Record a finding as fix, contest, escalate or techdebt (filed to memory/techdebt); exit 1 on a bad id, cite or ledger.",
+	About: "Record fix, contest, escalate or techdebt; exit 1 on a bad id, cite or ledger.\n" +
+		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
+		"MEDIUM: fix, contest or escalate. LOW cleanup is optional.\n" +
+		"MEDIUM/LOW may also use techdebt, filed to memory/techdebt.",
 }
 
 // reviewResolve is `review resolve <ledger> <finding> fix|contest|escalate|techdebt [--cite p:l] [--span p:a-b]`.
@@ -185,7 +200,7 @@ var reviewPage = helptext.Page{
 		{"gate", "advisory pre-commit summary of the staged change"},
 		{"scope", "files a change or path set touches, sized in bytes"},
 		{"bench", "run changed packages' benchmarks, compare with the baseline"},
-		{"resolve", "mark a round finding fix, contest (--cite) or escalate"},
+		{"resolve", "record fix, cited contest, escalate or techdebt; see -h"},
 		{"round", "a review ledger's rounds and stop reason"},
 		{"loop", "review → fix → review rounds, or the bench fix loop"},
 	},

@@ -25,20 +25,20 @@ import (
 
 var worktreePage = helptext.Page{
 	Usage: "claude-code worktree <command> [flags] [<name>]",
-	About: "Linked worktrees of the current repo under ~/worktrees/<repo>/: create one\n" +
-		"per lane, then rebase it onto main, verify it and land it on your checkout.",
+	About: "Create linked worktrees under ~/worktrees/<repo>/, one per lane.\n" +
+		"Join task lanes into a collector; review and land the combined change once.",
 	Commands: [][2]string{
 		{"list", "every worktree with status, reopen and cleanup commands"},
 		{"create", "new worktree on branch worktree-<name> (--branch)"},
-		{"land", "gated fast-forward to the lane, one head test; --dry-run, --resume"},
-		{"collapse", "merge finished lanes into one collector, removing each (--dry-run)"},
+		{"land", "join a collector, or gate and land it; queue the head test"},
+		{"collapse", "pick lanes into one collector; remove each (--dry-run)"},
 		{"clean", "remove a landed worktree or its kept branch (--force, --dry-run)"},
 		{"clean-all", "remove every eligible worktree (--dry-run|--yes)"},
 		{"base", "pin the status line's diff base to <ref>, or --clear"},
 		{"gate", "print (or --run) the verify gate for --dir (--scope, --lint-check)"},
 		{"commit", "commit named files; main session may omit them (-m, --dry-run)"},
 		{"pr", "list (--state, --author, --limit) | view|diff <id> | create --title"},
-		{"checks", "CI results of a PR <id>, or of --sha"},
+		{"checks", "CI for <id>|--sha; --passed shows the audited push head"},
 		{"comment", "comment on a PR <id> (--body-file, --reply-to)"},
 	},
 	Hint: worktreeVerifyNote + "\n\nclaude-code worktree <command> -h lists that command's flags.",
@@ -49,13 +49,18 @@ const worktreeVerifyNote = `Land on local: the lane's commits fast-forward your 
 A landed path you have uncommitted edits in keeps them, three-way merged; where
 both sides changed the same lines, conflict markers are left in it.
 Rebase in the lane; a conflict aborts it, keeps the lane as it was, exits 3.
-Lane gate, on the rebased tree: build, vet, lint, changed-package tests, then
-the lane's review ledger (review loop --base <base>) must stop clean.
-Then go test runs once over the changed + importing packages at the head; a
-failure never reverts the land, fixes land as new commits.
+Task lanes join their collector without per-lane review. Review the combined
+patch once; land checks the collector's clean ledger against its current tree.
+Independent lanes need their own clean ledger (review loop --base <base>).
+Go lane gate: build, vet, lint and changed-package tests on the rebased tree.
+Then queue go test over changed + importing packages at the head. Join a queued
+run; if one has started, queue one rerun on the newest head.
+A failure never reverts the land; fixes land as new commits.
+worktree checks --passed shows the newest passed audit head and push command.
 --verify sets the gate, else one is detected (Makefile test, go.mod, pyproject,
-package.json, Cargo.toml); --full-verify runs the full gate in the lane;
-only --no-verify skips the gate and the ledger check.`
+package.json, Cargo.toml); --full-verify runs the full gate in the lane.
+--verify, --full-verify and --no-verify skip the separate head-test queue.
+Only --no-verify skips both the gate and the ledger check.`
 
 // cmdWorktree dispatches the worktree verb tree.
 func cmdWorktree(args []string) int {
@@ -314,16 +319,18 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 // cmdWorktreeLand previews (--dry-run) or applies Preflight's two-phase land under one worktree lease.
 func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --resume [flags] <name>",
-		About: "Rebase <name> onto main, gate it (build, vet, lint, clean review), fast-forward your branch to it as commits, then run go test once over its packages.", Hint: worktreeVerifyNote})
-	dryRun := fs.Bool("dry-run", false, "preview the plan and predicted conflicts without landing")
+		About: "Pick a task lane into its collector without per-lane review.\n" +
+			"Otherwise rebase, gate and land the lane or collector as commits,\n" +
+			"then queue the head test. Review each collector's combined patch once.", Hint: worktreeVerifyNote})
+	dryRun := fs.Bool("dry-run", false, "preview the plan and conflicts; do not land")
 	target := fs.String("target", "", "require this main branch (default: current branch)")
 	noClean := fs.Bool("no-clean", false, "leave the worktree on disk after a successful land")
-	verify := fs.String("verify", "", "run this worktree gate after integration; failure blocks landing")
-	noVerify := fs.Bool("no-verify", false, "land without any verification gate — the only way to skip one")
+	verify := fs.String("verify", "", "set the lane gate; failure blocks landing")
+	noVerify := fs.Bool("no-verify", false, "skip the gate, review ledger and head-test queue")
 	fullVerify := fs.Bool("full-verify", false, "run the full Makefile gate instead of the scoped one")
-	resolveAgent := fs.String("resolve-agent", "", "resolve a conflict in the lane with a tools-capable agent")
-	resume := fs.Bool("resume", false, "resume --resolve-agent for <name> without restarting the agent")
-	drain := fs.Bool("drain", false, "land every ready queued lane: one batch gate, a result per lane (no <name>)")
+	resolveAgent := fs.String("resolve-agent", "", "resolve lane conflicts with a tools-capable agent")
+	resume := fs.Bool("resume", false, "resume <name>'s existing conflict resolver")
+	drain := fs.Bool("drain", false, "land ready queued lanes as a batch; omit <name>")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
