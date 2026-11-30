@@ -267,6 +267,9 @@ func ownsOutside(root string, t Task) bool {
 	for _, o := range owns {
 		o, trail, _ := strings.Cut(o, " — ") // a later attribute (brief:) can trail the last owns entry
 		o = paths.ExpandHome(strings.TrimSpace(o))
+		if word, _, _ := strings.Cut(o, " "); strings.EqualFold(word, "none") {
+			o = "none" // "none (report only)" names no file either
+		}
 		if !strings.EqualFold(o, "none") && (!filepath.IsAbs(o) || paths.Within(o, root)) {
 			return false
 		}

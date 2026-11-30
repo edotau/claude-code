@@ -322,6 +322,7 @@ func TestAutofillSettlesOkRun(t *testing.T) {
 		want       string // text of the task line afterwards
 	}{
 		{"outside owns", "none", true, "[x]"},
+		{"none with a note", "none (report only)", true, "[x]"},
 		{"in-repo owns", "a/a.go", true, "autofill released"},
 		{"lane with commits", "none", false, "working: autofill"},
 	} {
