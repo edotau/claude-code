@@ -36,7 +36,7 @@ type Routing struct {
 	Opencode OpencodeRouting   `json:"opencode,omitzero"`
 	// SpendCap stops the proxy's metered calls at a USD spend; nil fields are off (the default).
 	SpendCap SpendCap `json:"spendCap,omitzero"`
-	// Classifier orders the tier classifier backends (ClassifierBackends); nil = jev; [] = keywords only.
+	// Classifier orders tier classifier backends (ClassifierBackends); nil = DefaultClassifierOrder, [] = keywords only.
 	Classifier []string `json:"classifier,omitzero"`
 	// ModelRoutes orders each model's route rows as "provider:profile" ("auto" = any profile), keyed by alias or id.
 	ModelRoutes map[string][]string `json:"modelRoutes,omitzero"`
@@ -76,24 +76,27 @@ func validateModelRoutes(routes map[string][]string) []string {
 
 // Tier classifier backend names for Routing.Classifier; the keyword rules are always the last resort and take no entry.
 const (
-	ClassifierJev = "jev"
+	ClassifierJev   = "jev"
+	ClassifierFast  = "fast"
+	ClassifierLocal = "local"
 )
 
-// ClassifierBackends are the names Routing.Classifier accepts.
-var ClassifierBackends = []string{ClassifierJev}
+// ClassifierBackends are the names Routing.Classifier accepts; DefaultClassifierOrder applies when unset (nil).
+var (
+	ClassifierBackends     = []string{ClassifierJev, ClassifierFast, ClassifierLocal}
+	DefaultClassifierOrder = []string{ClassifierJev, ClassifierFast}
+)
 
-// validateClassifier flags an unknown or repeated backend, and jev anywhere but first (it also answers the agent pick).
+// validateClassifier flags an unknown or repeated backend; retired "haiku" is tolerated so older configs still load.
 func validateClassifier(order []string) []string {
 	var errs []string
 	for i, n := range order {
 		switch {
-		case n == "haiku" || n == "local": // retired backends: tolerated so older configs still load
+		case n == "haiku":
 		case !slices.Contains(ClassifierBackends, n):
 			errs = append(errs, fmt.Sprintf("routing.classifier names unknown backend %q (%s)", n, strings.Join(ClassifierBackends, ", ")))
 		case slices.Index(order, n) != i:
 			errs = append(errs, fmt.Sprintf("routing.classifier lists %q twice", n))
-		case n == ClassifierJev && i != 0:
-			errs = append(errs, "routing.classifier: jev must be first when listed")
 		}
 	}
 	return errs

@@ -249,18 +249,15 @@ func maskAgent(rows []Option, pick string) string {
 	return ""
 }
 
-// jevTier is the shared tier pick; "" falls back to keywords.
+// jevTier is the shared tier pick from the configured classifier chain; "" falls back to keywords.
 func jevTier(brief string) (alias, signal string) {
 	return jevTierCtx(context.Background(), brief)
 }
 
 func jevTierCtx(ctx context.Context, brief string) (alias, signal string) {
-	if jevBrief(brief) == "" {
-		return "", ""
-	}
-	tier, source := jevTierAnswer(ctx, brief).routed()
-	if a := models.TierAliases[tier]; a != "" {
-		return a, source + ":" + tier
+	d := classifyTier(ctx, brief)
+	if a := models.TierAliases[d.Tier]; a != "" {
+		return a, d.Source + ":" + d.Tier
 	}
 	return "", ""
 }

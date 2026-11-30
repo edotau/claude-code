@@ -101,10 +101,11 @@ none.
 
 ## Tier classifier order
 
-`routing.classifier` (vault overlay `providers` → `routing`, e.g. `["jev","haiku","local"]`) orders the tier backends:
-`jev` (first when listed, 3 s), `haiku` (hosted direct call, 8 s), `local` (Magnitude helper, 4 s). Unset = Jev, Haiku
-only while Jev trains, local when Jev is unsure. A listed order asks the helpers in turn whenever Jev is not confident;
-omitting `jev` skips it. Keywords always decide last. Unknown, repeated or misplaced names fail validation.
+`routing.classifier` (vault overlay `providers` → `routing`, e.g. `["jev","fast"]`) orders the `TierClassifier`
+backends: `jev` (local fine-tuned `/v1/systemone`, 3 s), `fast` (first ready `fast`-tier direct-HTTP model via
+`OneShotHTTP`, 2 s), `local` (local `options.last_resort` open-weight helper, 4 s). Unset (`nil`) defaults to
+`["jev","fast"]`; `[]` disables classifiers (keywords only). Backends run in listed order until one returns a valid
+tier; keywords always decide last. Unknown or repeated names fail validation (retired `"haiku"` is tolerated).
 
 ## Served-aware Databricks routing
 

@@ -270,3 +270,16 @@ func TestRoutingClassifierEmptyRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateClassifierOrders(t *testing.T) {
+	for _, ok := range [][]string{nil, {}, {ClassifierJev, ClassifierFast}, {ClassifierFast, ClassifierJev}, {ClassifierFast, ClassifierLocal}, {"haiku"}} {
+		if errs := validateClassifier(ok); len(errs) != 0 {
+			t.Errorf("validateClassifier(%v) = %v, want valid", ok, errs)
+		}
+	}
+	for _, bad := range [][]string{{"unknown"}, {ClassifierFast, ClassifierFast}} {
+		if errs := validateClassifier(bad); len(errs) == 0 {
+			t.Errorf("validateClassifier(%v) = nil, want error", bad)
+		}
+	}
+}
