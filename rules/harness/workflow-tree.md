@@ -127,7 +127,10 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   (`rules/standards/quality.md` → Completion); collector lanes get one review on their combined diff.
   `claude-code worktree land <lane>` rebases onto the working-branch head when it moved, runs the scoped gate
   (build, `go vet`, lint and changed-package tests; `--full-verify` selects the full gate), checks the review ledger
-  and fast-forwards. `worktree land --drain` lands ready lanes. A landed path with uncommitted live-checkout edits
+  and fast-forwards. A land that finds the land lock held is staged, never left
+  waiting: the drainer (`worktree land --drain`, started on its own) picks staged and ready lanes into one batch,
+  reviews it while the lock is held and lands it once the lock frees; a lane whose pick conflicts lands alone after
+  the batch through `--resolve-agent pi`. A landed path with uncommitted live-checkout edits
   keeps them, merged on top; land names the path and holder. Test scope: `testing-guidelines.md` → Head test.
 - **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it), but keeps its branch.
   Once the landed diff is verified on `HEAD`, `worktree clean <name>` deletes the kept branch.

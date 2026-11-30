@@ -47,7 +47,8 @@ In a collector about to land, the main session may run narrowed tests (named tar
 ### Head test
 
 The home for land, test and push (R23). `claude-code worktree land <lane>` lands a lane's commits on the working-branch
-head; `--drain` lands every ready lane, lanes created from a collector are collapsed into it first.
+head; `--drain` lands every ready or staged lane as one reviewed batch; lanes created from a
+collector are collapsed into it first.
 
 - **One queued run:** after the commits land, one `go test` over the changed and directly importing packages of
   everything landed is queued (`head test: queued (N packages)`), never per review round, and the lane gate's
