@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/cli/ui/ansi"
 	"github.com/edotau/claude-code/internal/cli/ui/tui"
 	"github.com/edotau/claude-code/internal/dev/configure"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -249,9 +250,9 @@ func profilesRow(d *dialog) homeRow {
 			}
 		}
 	}
-	state := fmt.Sprintf("%d active", active)
+	state := ansi.SpanOK + fmt.Sprintf("%d active", active) + ansi.SpanEnd
 	if off > 0 {
-		state = fmt.Sprintf("%d active, %d off", active, off)
+		state += ", " + ansi.SpanOff + fmt.Sprintf("%d off", off) + ansi.SpanEnd
 	}
 	return homeRow{Name: "profiles", State: state, Check: "toggle on/off (vault keys stay stored)", Run: runProfilesMenu}
 }
@@ -286,9 +287,9 @@ func profileToggleRows(reg *providers.Registry) ([]string, [][2]string) {
 	rows := make([][2]string, len(names))
 	for i, n := range names {
 		p := namedProvider(n, reg.Providers[n])
-		state, billing, cred := "on", "subscription", "no cred"
+		state, billing, cred := ansi.SpanOK+"on"+ansi.SpanEnd, "subscription", "no cred"
 		if p.Options.Disabled {
-			state = "off"
+			state = ansi.SpanOff + "off" + ansi.SpanEnd
 		}
 		if router.DefaultBilling(p) == router.BillCredits {
 			billing = modeAPIKey

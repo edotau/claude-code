@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/cli/ui/ansi"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -496,12 +498,22 @@ func TestProfilesMenuToggleDisabled(t *testing.T) {
 	if !d.changed || !d.reg.Providers["anthropic"].Options.Disabled {
 		t.Fatalf("after toggle off: changed=%v disabled=%v", d.changed, d.reg.Providers["anthropic"].Options.Disabled)
 	}
-	if got := profilesRow(d).State; !strings.Contains(got, "1 off") {
-		t.Fatalf("profilesRow state = %q, want '1 off'", got)
+	if got := profilesRow(d).State; !strings.Contains(got, ansi.SpanOK) || !strings.Contains(got, ansi.SpanOff+"1 off"+ansi.SpanEnd) {
+		t.Fatalf("profilesRow state = %q, want green active span and off span for 1 off", got)
 	}
+	assertProfileRowSpan(t, d.reg, "anthropic", ansi.SpanOff+"off"+ansi.SpanEnd)
 	step = 0
 	runProfilesMenu(d)
 	if d.reg.Providers["anthropic"].Options.Disabled {
 		t.Fatal("second toggle should re-enable anthropic")
+	}
+	assertProfileRowSpan(t, d.reg, "anthropic", ansi.SpanOK+"on"+ansi.SpanEnd)
+}
+
+func assertProfileRowSpan(t *testing.T, reg *providers.Registry, name, wantSpan string) {
+	t.Helper()
+	_, rows := profileToggleRows(reg)
+	if !slices.ContainsFunc(rows, func(r [2]string) bool { return r[0] == name && strings.Contains(r[1], wantSpan) }) {
+		t.Fatalf("profile %s row missing %q in %v", name, wantSpan, rows)
 	}
 }
