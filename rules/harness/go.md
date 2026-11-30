@@ -56,9 +56,9 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
 - Godoc follows `rules/standards/quality.md` → Comments; `Deprecated:` paragraphs are exempt.
   Package narrative belongs in README/docs, not `doc.go`.
 - `goanalyze` (`internal/dev/goanalyze`, `bin/.goanalyze`) is this repo's lint and formatter: the analyzers and
-  exclusions in `analyzers.go` and `filters.go` (including `modernize`, `gocognit` over 30) plus a gofmt/goimports check;
-  `make format` runs `goanalyze -fix`. This repo has no `.golangci.yml`; a repo that ships one keeps golangci-lint.
-  `claude-code review simplify --fail` enforces quality caps and test-file layout.
+  exclusions in `analyzers.go` and `filters.go` (including `modernize`, `gocognit` over 30) plus a gofmt/goimports
+  check; `make format` runs `goanalyze -fix`. This repo has no `.golangci.yml`; a repo that ships one keeps
+  golangci-lint. `claude-code review simplify --fail` enforces quality caps and test-file layout.
 - Process-global env/cwd changes go through `internal/platform/proc`; direct calls are allowed only there, in
   `internal/platform/hosttest` and tests. Per-run values use `proc.WithValues`/`agent.RunValues`.
 - **Program code:** program-parsed output stays bare in Go `exec`, Makefiles, hooks, CI and scripts.
