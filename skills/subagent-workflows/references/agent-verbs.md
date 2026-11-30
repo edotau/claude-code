@@ -50,16 +50,11 @@ Fallback: [cost-routing.md](cost-routing.md) → Fallback.
 
 ## Carried dispatch details
 
-For an agent whose row sets `Carry` (codex, copilot, gemini, opencode), run the ask yourself as a background Bash
-task, then follow it with one wait call; `--carry` refuses pi and claude and takes no `--dry-run` or `--env` (preview
-by dropping it). Pi runs the same way without `--carry`, on any Databricks model for review, audits and self-tested
-edits. As an Agent leaf instead, pick the type (`agents/<type>.md`); its own CLI on its own login stays reachable here
+Command, waits, refusals and takeover: `rules/harness/pi-carried.md` → Carried asks.
+As an Agent leaf instead, pick the type (`agents/<type>.md`); its own CLI on its own login stays reachable here
 (`claude-code <agent> …`, overlay `{"runner":"cli"}`). Codex handles cross-family review, plan vetting and delegated
 edits (`claude-code codex review` for a diff), gemini research and codebase sweeps, opencode code and docs work,
-copilot test repair and mechanical edits (command: `../SKILL.md` → Carried dispatch).
-
-The carrier runs the inner ask as a plain child (no model tokens); a cut-off child is finished by Pi, and the receipt
-ends `ask: finished by pi (<model>)`. Rules: `rules/harness/pi-carried.md` → Carried asks.
+copilot test repair and mechanical edits.
 `agents wait --progress` shows a Pi leaf's `compacting` or `retrying` phase instead of `quiet`; the idle limit applies.
 Default leaf route: `../SKILL.md` → Carried dispatch. `Agent: claude` in a wave plan runs a headless claude ask.
 Copilot repair briefs name `rules/standards/testing-guidelines.md` → TEST and use overlay `"tools":true`.

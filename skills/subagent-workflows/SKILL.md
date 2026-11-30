@@ -42,15 +42,9 @@ overwrite another machine's pins.
 
 ### Carried dispatch
 
-For `Carry` agents (codex, copilot, gemini, opencode) or plain Pi, run the ask in the background and wait with one
-`agents result -f <id>` (a relay agent's wait rule: `internal/assets/agent/relay.tmpl` → Procedure step 3;
-[agent-verbs.md](references/agent-verbs.md) → Carried dispatch details; policy:
-[dispatch-policy-details.md](references/dispatch-policy-details.md)):
-
-```bash
-claude-code agents ask --carry --background --overlay '{"agent":"<agent>"}' [ask flags] - < BRIEF
-claude-code agents result -f <id>
-```
+Policy and carried command: `rules/harness/pi-carried.md` → Carried asks; Pi uses plain asks, never `--carry`.
+Relays wait with `claude-code agents wait <id>` per `internal/assets/agent/relay.tmpl` → Procedure step 3;
+slash commands use `agents result -f <id>`. Role selection: [agent-verbs.md](references/agent-verbs.md).
 
 **Default leaf route:** a `claude` code leaf with no `Agent:` line tries Pi first and falls back in-context on Pi
 refusal (reporting both on `Ran on:`); review, docs and gate leaves stay in-context. `Agent: pi` (or type `pi`)

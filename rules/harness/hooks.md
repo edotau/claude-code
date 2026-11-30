@@ -83,44 +83,22 @@ Judge typed and on-disk spellings. Details: `rules/harness/pi-carried.md` → Pi
 Safety policy follows; mechanism details for named hooks are in
 `skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`.
 
-`safety-scan` has six rules and applies them to every agent, leaves included. Rules 1 to 3, 5 and 6 check
-each Bash call:
+`safety-scan` applies to every agent, leaves included. Full rules, matching and exceptions:
+`skills/subagent-workflows/references/hook-details.md` → safety-scan.
 
-1. Attribution: an AI-attribution footer in a commit, merge or tag message, or a PR title or body, blocks (`CLAUDE.md`
-   hard rule 3).
-2. Deny rules: a command matching a `permissions.deny` rule in `~/.claude/settings.json` (template fallback) blocks,
-   `sudo` per `Bash(sudo:*)`; so does a write to a path an `Edit(...)` deny glob covers; an interpreter script that
-   only may write one asks. Forms and glob semantics: `hook-details.md` → safety-scan.
-3. CLAUDE.md: main session only (owner, 2026-11-24; R13). A subagent (payload `agent_id` or a dispatch id) that
-   writes, moves, links or removes any `CLAUDE.md` is blocked and told to hand back the exact path and edit; a
-   user-started Pi is the main session. Claude's edit tools reach it through the `safety-claude-edit` launch layer;
-   shapes: `hook-details.md` → safety-scan.
-4. Lint suppression (owner, 2026-11-24; `internal/hooks/safety/suppress.go`): an edit that ADDS a lint or type-check
-   suppression marker asks in the main session (refactor is the default; approve only a disproportionate fix) and
-   denies an agent, which hands the line back in `UNFIXED` with its reason. Existing lines, Bash and `.md`/`.mdx` never
-   count. The main session's ask needs the owner's `safety-scan` matcher to name
-   `Bash|Write|Edit|MultiEdit|NotebookEdit`. Markers and ask layout: `hook-details.md` → safety-scan.
-5. Whole-suite test run (owner, 2026-11-26; `internal/hooks/safety/suitegate.go`): blocks in any agent and any linked
-   worktree; the main session in the main checkout and every narrowed run (one package, `-run`, a test file, `-k`)
-   pass. Patterns: `hook-details.md` → safety-scan.
-6. Read-only review (`internal/hooks/safety/safety.go`): a dispatch whose brief header is `Mode: read-only review`
-   is blocked from every write, by edit tools or Bash, including `git apply`, `git am` and `patch` (inspect-only
-   forms such as `--check` pass). `claude-code doctor probe [--agent <name>]` checks this gate.
-
-A leaf gets no exception from any rule; invocation matching, block wording and audit logging: `hook-details.md` →
-safety-scan.
+1. Attribution: blocks AI-attribution footers (`CLAUDE.md` hard rule 3).
+2. Deny rules: blocks denied commands and protected-path writes; uncertain interpreter writes ask.
+3. CLAUDE.md: main session only; leaves return an exact proposed edit (owner, 2026-11-24; R13).
+4. New lint suppression: asks main, denies agents; prefer refactoring (owner, 2026-11-24; `safety/suppress.go`).
+5. Whole-suite tests: blocked in agents and linked worktrees; leaf test policy is stricter (owner, 2026-11-26; R16;
+   `safety/suitegate.go`).
+6. Read-only review: blocks writes by edit tools or Bash; inspect-only forms pass.
 
 - **safety-scan — PreToolUse:** enforces the six rules above.
 - **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
-  - **Config:** `rtk make install` renders `config.toml` with telemetry off and `exclude_commands` for
-    `go vet`, `go test -v`, `go test -list`.
-  - **Per agent:** claude/codex/opencode use the `rtk-rewrite` hook; copilot its SDK shell tool; pi PATH shims.
-    agy (gemini) gets awareness text only. `claude-code doctor` shows one rtk row per agent.
-  - **Awareness (agy, in GEMINI.md):** prefix external programs, leave builtins bare; use `rtk bypass <cmd>` for
-    exact output, `rtk recall <hash>` for elided output; skip rtk in code mode.
-  - **No `No hook installed` banner:** launches and harness rtk calls set `RTK_SUPPRESS_HOOK_WARNING=1` and
-    `RTK_TELEMETRY_DISABLED=1`.
+  Claude rewrites in every permission mode, including auto, without `permissionDecision`.
+  Configuration and per-agent mechanics: `hook-details.md` → rtk-rewrite.
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
 - **docs-placement — write/edit/Bash PreToolUse:** `documentation.md` → Placement; ordinary leaf Bash blocks become
@@ -208,22 +186,6 @@ tally allow/ask/block. Permission rules live in settings; ask beats allow.
 
 ## Hook performance and contract
 
-Measure before and after: `claude-code doctor hooks --days N` ranks hooks by the seconds a day the user waits
-(`wait=`; `async=` ran after the tool returned), and `claude-code review bench --ab OLD,NEW --stdin <payload> --count 30
--- hook <Event> --<module>` times two binaries interleaved on one payload and exits 1 when their output differs.
-Automated hook work changes cost only (R27).
-
-1. Loosen only; new Blocks hooks need owner approval (R13). Flag blocked leaves first; loosen for recurring false
-   positives only (`skills/subagent-workflows/SKILL.md` → Gotchas).
-2. Auto-fix deterministic problems; deny only when code cannot decide.
-3. Use narrow matchers and rare events; wildcard/per-edit/per-prompt processes cost every call.
-4. Set Spec Budget (default 5s); use `core.HookContext(name)` and shorter I/O waits, degrading on expiry.
-5. Prompt modules run concurrently; detach slow work and deliver notes later.
-6. Cache content-derived results by file/commit/prompt hash under state; never cache decisions across sessions.
-7. Independent handlers merge in declaration order; keep dependencies inside one module.
-8. Only core.Result writes stdout; logs go to stderr. Follow host block encoding.
-9. Be idempotent on retry/resume/concurrency; key appends by session.
-10. Read credentials via vault verbs, never inherited env; log no command/path/brief/secret.
-11. Failure policy: Authoring a gate, item 4.
-
-Debug with doctor, telemetry and a saved-payload single-module replay; read status/output separately.
+Automated hook work changes cost only (R27); new Blocks hooks need owner approval (R13).
+Measurement commands and implementation checklist:
+`skills/subagent-workflows/references/hook-details-state.md` → Hook performance and contract.

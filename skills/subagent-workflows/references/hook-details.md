@@ -7,8 +7,8 @@ The worktree, docs-plan, memory, secrets, watchdog and pi-guard cells: `hook-det
 
 ## safety-scan
 
-Order: `rules/harness/hooks.md`. Rules 1–2 detail (attribution, deny); 3–6 live with their enforcers (3–5 detail
-below). A leaf's edit-tool write to a protected file is refused on codex, gemini, opencode, pi and copilot.
+Order and synopsis: `rules/harness/hooks.md`. Rules 1–3, 5 and 6 check Bash; rule 4 checks edits.
+A leaf gets no exception. Its edit-tool write to a protected file is refused on codex, gemini, opencode, pi and copilot.
 
 **Attribution footer.** `Co-Authored-By:` naming Claude, Anthropic, Codex, Copilot, Gemini, OpenCode or agy, or
 `Generated with|by` one of them, blocks on every agent when it opens a line of a message: a commit, merge or tag
@@ -39,6 +39,7 @@ named `CLAUDE.md` in any directory, or a symlink to one, case-folded where the f
 tools, `apply_patch` (tool or shell), redirect (a `$NAME` target the command assigns the file), `tee`, `sed -i`,
 `perl -i`, `cp`/`mv`/`install` (`-t DIR`), `ln` (source or link), `rm` and `git checkout|restore|rm|mv|clean`.
 Claude's edit tools reach the rule through every harness launch's `--settings` layer (group `safety-claude-edit`).
+A user-started Pi is main. A blocked leaf hands back the exact path and proposed edit; it does not apply it.
 
 **Lint suppression (rule 4) markers and ask layout.** An Edit, Write, MultiEdit, NotebookEdit or `apply_patch` that
 ADDS a line with a lint or type-check suppression marker (`noqa`, `type: ignore`, `pylint: disable`, `pyright: ignore`,
@@ -46,7 +47,8 @@ ADDS a line with a lint or type-check suppression marker (`noqa`, `type: ignore`
 already in the old text or file never count. The main session's ask leads "refactor is the default; approve only if
 the fix is disproportionate", then marker, file:line, the line and its reason (the comment after the marker or the
 comment line above, else "no reason given"). Leaves reach it through `safety-claude-edit`; the main session needs the
-owner's `settings.json` `safety-scan` matcher to name the edit tools.
+owner's `settings.json` `safety-scan` matcher to name `Bash|Write|Edit|MultiEdit|NotebookEdit`.
+Existing lines, Bash and `.md`/`.mdx` do not count. A denied agent returns the line and reason in `UNFIXED`.
 
 **Whole-suite test run (rule 5) patterns.** Blocked: `go test ./...`, `<dir>/...`, `all` or a `$(…)` list;
 `make test|audit|verify`; `pytest`/`tox` over nothing, directories or globs; `npm|pnpm|yarn|bun test`,
@@ -54,7 +56,14 @@ owner's `settings.json` `safety-scan` matcher to name the edit tools.
 `worktree gate --run` without `--scope`, `worktree land --full-verify`. Narrowed runs pass: `go test -run '^TestName$'
 ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`.
 
-Both rules match a real invocation, never words in data: a `claude-code agents|memory|plan` brief, an agent CLI prompt,
+Whole-suite runs block in agents and linked worktrees; main in the main checkout passes. Leaves still follow R16.
+
+**Read-only review (rule 6).** `Mode: read-only review` in a dispatch brief blocks writes through edit tools or Bash,
+including `git apply`, `git am` and `patch`; inspect-only forms such as `--check` pass.
+`claude-code doctor probe [--agent <name>]` checks the gate (`internal/hooks/safety/safety.go`).
+
+Invocation rules match a real invocation, never words in data: a `claude-code agents|memory|plan` brief,
+an agent CLI prompt,
 a heredoc fed to `cat > f`, `tee f` or a data command when no file runs in the same line, `grep`/`rg`/`sed` patterns
 without `e`, `echo`/`printf` text not fed to a runner, `which`/`man`. A `printf`/`echo` piped into a shell, or whose
 output runs (`eval "$(…)"`, `bash <(…)`, `xargs`, a file a later segment runs), is a command, judged on its decoded
@@ -85,8 +94,8 @@ slices strings; a one-word or f-string literal still does.
 ## rtk-rewrite
 
 Rewrites a command via `rtk rewrite` (chains included; exit 0/3 with changed output) and runs the pinned `bin/rtk`
-(else PATH); for Claude in place with no permission decision, or in auto mode a block naming the form when that form
-passes the hook itself. codex and opencode (plugin, after the guards allow) run `rtk hook
+(else PATH); Claude rewrites in place in every permission mode, auto included, with no `permissionDecision`.
+Codex and opencode (plugin, after the guards allow) run `rtk hook
 <agent>` instead, never with `CODEMODE` on or only; the rewrite
 is offered only when every Bash PreToolUse gate the agent runs (`safety-scan`, `docs-placement`,
 `worktree-claim-check`; an unknown one stops it) allows both the raw and the rewritten command, any error runs the
@@ -100,8 +109,16 @@ only the config files. Vetoes: already wrapped, any `git` in a linked worktree, 
 (`--porcelain`, `--json`), value subcommands (`rev-parse`), `go vet` and `go test` with `-v`/`-list` (rtk 1.1.0 reports
 a failed vet as "No issues found" and drops `-v`/`-list` test output). Exact bytes: `rtk bypass <cmd>` (or the pinned
 path when PATH resolves another rtk); `HARNESS_RTK_BIN` overrides. A bare `rtk hook claude` entry in settings is stale
-and removed by hand or explicit `configure restore`. Auto permission mode skips the rewrite: its classifier gives no
-verdict on a hook-changed input, so the call would bounce for a verbatim resend
+and removed by hand or explicit `configure restore`.
+
+- **Config:** `rtk make install` renders `config.toml` with telemetry off and `exclude_commands` for
+  `go vet`, `go test -v`, `go test -list`.
+- **Per agent:** claude/codex/opencode use the `rtk-rewrite` hook; copilot its SDK shell tool; pi PATH shims.
+  agy (gemini) gets awareness text only. `claude-code doctor` shows one rtk row per agent.
+- **Awareness (agy, in GEMINI.md):** prefix external programs, leave builtins bare; use `rtk bypass <cmd>` for
+  exact output, `rtk recall <hash>` for elided output; skip rtk in code mode.
+- **No `No hook installed` banner:** launches and harness rtk calls set `RTK_SUPPRESS_HOOK_WARNING=1` and
+  `RTK_TELEMETRY_DISABLED=1`.
 
 ## docs-placement
 
@@ -142,10 +159,11 @@ within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls 
 still running then passes with a note naming `agents result <id>`, never a hold. Ended jobs pass with a
 top-line note quoting the record's `ran on` line (fallback included), every finished job attached in dispatch order,
 and, on a hand-back, the job's result appended to `message`: one summary line and its last message in full; an answer
-the report already quotes is replaced by `(final answer already in the report above)`. (2) No job: it passes with a
-top-line note that the work was done on the relay model, not on the agent. A stop has no input to rewrite, so it gets
-the note as a system message only. Unreadable transcripts fail open. A stop kills the leaf's leftover background shells
-(own task ids).
+the report already quotes is replaced by `(final answer already in the report above)`.
+(2) No job: `SubagentStop` passes with `RELAY: status=self asked=<agent> ran=none` as context.
+`SubagentHandback` refuses twice (`RELAY-BLOCK:`), asking the relay to run its baked `claude-code agents ask` line;
+the third attempt delivers `RELAY: status=self` and `BLOCKED: asked agent <x> did not run`.
+Unreadable transcripts fail open. A stop kills the leaf's leftover background shells (own task ids).
 
 On Bash, `dispatch-workflow` (the synchronous entry, so the line reaches the model) gives a subagent of an external
 type (`relayLeaf`; never a `claude` leaf or the main session) whose own `agents result` poll returned on an

@@ -7,11 +7,10 @@ paths:
   - "commands/**"
   - "rules/**"
   - "skills/**"
-  - "workflows/**"
 ---
 # Harness Change Protocol
 
-Act on every applicable item when changing hooks, settings, agent configs, agents, commands, rules, skills or workflows.
+Act on every applicable item when changing hooks, settings, agent configs, agents, commands, rules or skills.
 
 ## Impact Checklist
 
