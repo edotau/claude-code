@@ -166,7 +166,9 @@ func ModelRows(rows []Option, model string, routes []string) []Option {
 func optionServesModel(o Option, model string) bool {
 	same := func(id string) bool { return models.SameModel(id, model) || models.FamilyOf(id) == model }
 	if o.Models != nil {
-		return slices.ContainsFunc(o.Models, func(id string) bool { return same(id) && !slices.Contains(o.Held, id) })
+		return slices.ContainsFunc(o.Models, func(id string) bool {
+			return same(id) && !slices.ContainsFunc(o.Held, func(h string) bool { return models.SameModel(h, id) })
+		})
 	}
 	return !slices.ContainsFunc(o.Held, same)
 }

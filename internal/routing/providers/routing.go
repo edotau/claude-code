@@ -42,8 +42,7 @@ type Routing struct {
 	ModelRoutes map[string][]string `json:"modelRoutes,omitzero"`
 }
 
-// RouteAuto is a ModelRoutes profile that matches any profile of the provider.
-// The profile part of an entry is not checked: profiles are user-defined per provider and the vault overlay adds them.
+// RouteAuto is a ModelRoutes profile matching any profile of the provider; other profiles are not validated.
 const RouteAuto = "auto"
 
 // SplitModelRoute splits a ModelRoutes entry "provider:profile"; ok is false unless both parts are set.
@@ -53,7 +52,6 @@ func SplitModelRoute(entry string) (provider, profile string, ok bool) {
 }
 
 // validateModelRoutes flags an unknown model key, a malformed or unknown-provider entry, or a repeated entry.
-// It does not check the profile part (a typo matches no rows); see RouteAuto.
 func validateModelRoutes(routes map[string][]string) []string {
 	var errs []string
 	for _, model := range slices.Sorted(maps.Keys(routes)) {
@@ -63,10 +61,10 @@ func validateModelRoutes(routes map[string][]string) []string {
 		for i, e := range routes[model] {
 			prov, _, ok := SplitModelRoute(e)
 			switch {
-			case !ok || !slices.Contains(providerKeys, prov):
-				errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s entry %q must be provider:profile of a known provider", model, e))
 			case slices.Index(routes[model], e) != i:
 				errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s lists %q twice", model, e))
+			case !ok || !slices.Contains(providerKeys, prov):
+				errs = append(errs, fmt.Sprintf("routing.modelRoutes.%s entry %q must be provider:profile of a known provider", model, e))
 			}
 		}
 	}
