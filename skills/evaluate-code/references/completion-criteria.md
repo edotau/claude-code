@@ -4,7 +4,9 @@ Checklist and review loop: `rules/standards/quality.md` → Completion.
 
 ## Severity
 
-- **CRITICAL:** security vulnerability/data-loss risk → **BLOCK**, must-fix.
-- **HIGH:** bug/significant quality issue → **FIX REQUIRED**, should-fix; security uses built-in `/security-review`.
-- **MEDIUM:** maintainability concern → **FIX NOW**, should-fix, same round without asking.
-- **LOW:** style/minor → **FIX NOW**, nit, same round without asking (R28).
+Levels and the fix bar: `rules/standards/quality.md` → Completion. Verdict mapping:
+
+- **CRITICAL** → **BLOCK**, must-fix.
+- **HIGH** → **FIX REQUIRED**; security uses built-in `/security-review`.
+- **MEDIUM** → **FIX NOW**, same round without asking.
+- **LOW** → optional cleanup (R28); a left LOW never blocks.

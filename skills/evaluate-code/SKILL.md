@@ -87,7 +87,7 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 
 Put the verdict alone on the first line, evidence after.
 
-- **Review:** **SHIP** = no CRITICAL/HIGH, MEDIUM fixed first; **FIX REQUIRED** = HIGH without CRITICAL;
+- **Review:** **SHIP** = no CRITICAL/HIGH and no open MEDIUM; **FIX REQUIRED** = HIGH without CRITICAL;
   **BLOCK** = any CRITICAL (`claude-code <agent> review` uses these too).
 - **Judge:** `VERIFIED | VERIFIED WITH CAVEATS | REFUTED` (`references/judge.md`).
 - **Task brief / plan:** `READY | NEEDS CLARIFICATION` (`references/task-review.md`).

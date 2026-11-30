@@ -85,9 +85,23 @@ Live-first and test contracts: `testing-guidelines.md`.
 ## Completion
 
 Require review (`claude-code review loop` on the diff; `/code-review` only as the in-session fresh-context pass), green
-scoped checks, manual checks for user-facing changes, current docs/links and R28's bar (severity:
-`skills/evaluate-code/references/completion-criteria.md`). Fix bugs, diagnostics and dead code at once (R25); only owner
-judgments (R25, R27) wait.
+scoped checks, manual checks for user-facing changes, current docs/links and R28's bar (levels and bar below). Fix bugs,
+diagnostics and dead code at once (R25); only owner judgments (R25, R27) wait.
+
+**Severity levels (the one home; code: `internal/platform/severity`):**
+
+| Level | Meaning |
+| --- | --- |
+| CRITICAL | Data loss, security hole, crash or corruption on a normal path. |
+| HIGH | Wrong behaviour on a normal path, broken error handling, API misuse. |
+| MEDIUM | Wrong only on an edge case, a missing guard test for risky logic, a quality-cap breach. |
+| LOW | Style, naming, comments, nits. |
+
+**Fix bar** (`review loop --fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no
+open MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never
+escalated or filed as techdebt); MEDIUM is fixed, contested or escalated; LOW cleanup is optional: a left LOW stays open
+below the bar, never blocks, is listed in the report, and main may file it as techdebt (owner, 2026-11-29). Aliases
+parse only (`p1`, `important`, `warn`, `nit`); output is upper-case.
 
 **Review loop (R28):** each lane runs `claude-code review loop` (`--mode review`) on its own diff in its lane gate,
 before landing: one fix round, one final review, then land once the ledger stops clean (`worktree land` refuses
@@ -95,7 +109,7 @@ otherwise); an open in-diff finding is fixed in the lane or contested with a cit
 family and sees only the diff, the context files and the settled list. A leftover finding after the final review is
 fixed, contested with a cite, or filed by main with `review resolve <ledger> <id> techdebt`; the loop never files
 techdebt itself. A finding that returns after a fix means the mechanism is wrong: rewrite it, do not patch again;
-reviews do not fix a design by themselves. Every finding at every severity (LOW included) is fixed, contested with a
+reviews do not fix a design by themselves. Every finding at or above the bar is fixed, contested with a
 `file:line` cite or filed as above; never park findings. Rounds, retry-once-then-`not run`,
 settle/contest-needs-`file:line`, churn and the stop decision are kept by the round ledger in Go (`claude-code review
 round <ledger>`, `review resolve`), not by this rule (owner, 2026-11-29).
