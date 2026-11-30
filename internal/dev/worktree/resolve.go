@@ -274,10 +274,10 @@ func abortMaterialized(worktreePath string, saveErr error) error {
 
 // materializeConflict makes the predicted conflict real in the worktree; a clean merge returns Phase "integrate".
 func materializeConflict(ctx context.Context, plan *LandPlan) (*LandResult, error) {
-	if issue, err := settleWorktree(ctx, plan.WorktreePath, plan.WorktreeGitDir, filepath.Base(plan.WorktreePath)); err != nil {
+	if detail, err := settleWorktree(ctx, plan.WorktreePath, plan.WorktreeGitDir, filepath.Base(plan.WorktreePath)); err != nil {
 		return nil, err
-	} else if issue != nil {
-		return nil, fmt.Errorf("resolve: %s: %v", issue.Code, issue.Detail)
+	} else if detail != "" {
+		return nil, fmt.Errorf("resolve: %s: %v", issueInProgress, detail)
 	}
 	before, err := headOfContext(ctx, plan.WorktreePath)
 	if err != nil {

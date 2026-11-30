@@ -16,7 +16,7 @@ func commitLaneDirt(ctx context.Context, repo *Repo, req LandRequest, dryRun boo
 	if err != nil {
 		return nil
 	}
-	if issue, err := inProgressIssue(ctx, lane, gitDir); err != nil || issue != nil {
+	if detail, err := inProgressDetail(ctx, lane, gitDir); err != nil || detail != "" {
 		return err // a lane mid-operation is left to the plan's in-progress issue
 	}
 	dirty, err := stageLaneDirt(ctx, lane, dryRun)

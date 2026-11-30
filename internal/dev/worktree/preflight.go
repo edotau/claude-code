@@ -141,15 +141,15 @@ func screenCheckouts(ctx context.Context, repo *Repo, plan *LandPlan, target str
 }
 
 func screenStates(ctx context.Context, repo *Repo, plan *LandPlan) error {
-	if issue, err := inProgressIssue(ctx, repo.Main, plan.MainGitDir); err != nil {
+	if detail, err := inProgressDetail(ctx, repo.Main, plan.MainGitDir); err != nil {
 		return err
-	} else if issue != nil {
-		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", repo.Main, issue.Detail)
+	} else if detail != "" {
+		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", repo.Main, detail)
 	}
-	if issue, err := inProgressIssue(ctx, plan.WorktreePath, plan.WorktreeGitDir); err != nil {
+	if detail, err := inProgressDetail(ctx, plan.WorktreePath, plan.WorktreeGitDir); err != nil {
 		return err
-	} else if issue != nil {
-		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", plan.WorktreePath, issue.Detail)
+	} else if detail != "" {
+		fmt.Fprintf(os.Stderr, "preflight: %s: %s; continuing\n", plan.WorktreePath, detail)
 	}
 	return nil
 }
@@ -297,21 +297,21 @@ func targetTouchedPaths(ctx context.Context, path, commitRange string) ([]string
 	return textutil.SplitNUL(string(out)), nil
 }
 
-// inProgressIssue is the issueInProgress for a merge/rebase/cherry-pick underway in path, or nil.
-func inProgressIssue(ctx context.Context, path, gitDir string) (*Issue, error) {
+// inProgressDetail describes a merge/rebase/cherry-pick underway in path, or "" when none.
+func inProgressDetail(ctx context.Context, path, gitDir string) (string, error) {
 	op, found, err := inProgressOp(ctx, path, gitDir)
 	if err != nil || !found {
-		return nil, err
+		return "", err
 	}
-	return &Issue{Code: issueInProgress, Paths: []string{path}, Detail: op + " in progress"}, nil
+	return op + " in progress", nil
 }
 
-// settleWorktree reports an operation in progress as an Issue, else commits the worktree's dirt; dirt never blocks.
-func settleWorktree(ctx context.Context, path, gitDir, name string) (*Issue, error) {
-	if issue, err := inProgressIssue(ctx, path, gitDir); err != nil || issue != nil {
-		return issue, err
+// settleWorktree returns the detail of an operation in progress, else commits the worktree's dirt; dirt never blocks.
+func settleWorktree(ctx context.Context, path, gitDir, name string) (string, error) {
+	if detail, err := inProgressDetail(ctx, path, gitDir); err != nil || detail != "" {
+		return detail, err
 	}
-	return nil, commitDirtIn(ctx, path, name)
+	return "", commitDirtIn(ctx, path, name)
 }
 
 // isDirty reports uncommitted changes; --untracked-files=all overrides a repo-local showUntrackedFiles=no.

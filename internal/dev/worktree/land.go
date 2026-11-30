@@ -44,10 +44,10 @@ type LandResult struct {
 
 // integrateTarget rebases the lane onto the pinned target inside the lane (never repo.Main); a lane on it is kept.
 func integrateTarget(ctx context.Context, plan *LandPlan) (*LandResult, error) {
-	if issue, err := settleWorktree(ctx, plan.WorktreePath, plan.WorktreeGitDir, filepath.Base(plan.WorktreePath)); err != nil {
+	if detail, err := settleWorktree(ctx, plan.WorktreePath, plan.WorktreeGitDir, filepath.Base(plan.WorktreePath)); err != nil {
 		return nil, err
-	} else if issue != nil {
-		return nil, fmt.Errorf("integrate: %s: %v", issue.Code, issue.Detail)
+	} else if detail != "" {
+		return nil, fmt.Errorf("integrate: %s: %v", issueInProgress, detail)
 	}
 	before, err := headOfContext(ctx, plan.WorktreePath)
 	if err != nil {
@@ -127,15 +127,15 @@ func promoteStateChecks(ctx context.Context, repo *Repo, plan *LandPlan) error {
 	if branch != plan.TargetRef {
 		return fmt.Errorf("promote: main checkout moved to %q, pinned target was %q — retry from a fresh plan", branch, plan.TargetRef)
 	}
-	if issue, err := inProgressIssue(ctx, repo.Main, plan.MainGitDir); err != nil {
+	if detail, err := inProgressDetail(ctx, repo.Main, plan.MainGitDir); err != nil {
 		return err
-	} else if issue != nil {
-		return fmt.Errorf("promote: %s: %v", issue.Code, issue.Detail)
+	} else if detail != "" {
+		return fmt.Errorf("promote: %s: %v", issueInProgress, detail)
 	}
-	if issue, err := inProgressIssue(ctx, plan.WorktreePath, plan.WorktreeGitDir); err != nil {
+	if detail, err := inProgressDetail(ctx, plan.WorktreePath, plan.WorktreeGitDir); err != nil {
 		return err
-	} else if issue != nil {
-		return fmt.Errorf("promote: %s: %v", issue.Code, issue.Detail)
+	} else if detail != "" {
+		return fmt.Errorf("promote: %s: %v", issueInProgress, detail)
 	}
 	return laneLiveCheck(plan.WorktreePath, os.Stderr)
 }
