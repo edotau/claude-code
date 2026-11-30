@@ -387,7 +387,7 @@ func TestDrainQueueNamesCollectorLeftByFailedBatch(t *testing.T) {
 	if _, _, err := DrainQueue(t.Context(), repo, req); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(req.Err.(*bytes.Buffer).String(), "collector land-batch-mine left on disk") {
+	if !strings.Contains(req.Err.(*bytes.Buffer).String(), "land-batch-mine for inspection") {
 		t.Fatalf("the output does not name the collector left behind: %q", req.Err.(*bytes.Buffer).String())
 	}
 }
