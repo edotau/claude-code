@@ -974,7 +974,7 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	return stop
 }
 
-// simplifyWrote reports whether the stage changed the lane by the patch id land checks; an unread id uses the file count.
+// simplifyWrote: did the stage change land's patch id? An unread id falls back to the file count.
 func simplifyWrote(before, after string, files int) bool {
 	if before == "" || after == "" {
 		return files > 0
