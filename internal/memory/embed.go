@@ -42,6 +42,9 @@ const (
 // embedRecallWait is the per-prompt embedding budget; past it recall is lexical only (D12). Tests shorten it.
 var embedRecallWait = 150 * time.Millisecond
 
+// evalMode is set only by RecallEval: no backoff marker or query-vector writes, backoff ignored, optionally no query cache.
+var evalMode, evalFreshQuery bool
+
 var safeProfile = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 })
@@ -327,7 +330,7 @@ func embedQuery(parent context.Context, query string) (*semanticQuery, error) {
 	}
 	ctx, cancel := context.WithTimeout(parent, embedRecallWait)
 	defer cancel()
-	if sem, ok := cachedQuery(ctx, query); ok {
+	if sem, ok := cachedQuery(ctx, query); ok && !evalFreshQuery {
 		return sem, nil
 	}
 	return embedQueryLive(ctx, parent, query)
@@ -407,6 +410,9 @@ func (rec backoffRec) save(path string) {
 
 // backoffPause is an error naming when semantic resumes while a backoff marker is still fresh.
 func backoffPause(backoff string) error {
+	if evalMode {
+		return nil
+	}
 	rec := readBackoff(backoff)
 	if rec.fails == 0 {
 		return nil
@@ -423,6 +429,9 @@ const embedBackoffDoublings = 4
 
 // backoffGiveUpShare is the profile's recent share of queries it gave up on; 0 with no history.
 func backoffGiveUpShare(profile string) float64 {
+	if evalMode {
+		return 0
+	}
 	if !safeProfile().MatchString(profile) {
 		return 0
 	}
@@ -432,6 +441,9 @@ func backoffGiveUpShare(profile string) float64 {
 
 // noteGiveUp counts a failed query against the marker, lengthening the pause.
 func noteGiveUp(backoff string) {
+	if evalMode {
+		return
+	}
 	rec := readBackoff(backoff)
 	rec.fails, rec.attempts, rec.giveUps = min(rec.fails+1, embedBackoffDoublings+1), rec.attempts+1, rec.giveUps+1
 	rec.save(backoff)
@@ -439,6 +451,9 @@ func noteGiveUp(backoff string) {
 
 // noteAnswered ends the pause for an endpoint that just answered, unless a failure landed after attempt began.
 func noteAnswered(backoff string, attempt time.Time) {
+	if evalMode {
+		return
+	}
 	rec := readBackoff(backoff)
 	if !rec.at.Before(attempt) || rec.giveUps == 0 && rec.fails == 0 {
 		return
