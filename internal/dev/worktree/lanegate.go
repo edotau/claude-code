@@ -52,7 +52,7 @@ func (v ReviewVerdict) Problem() string {
 	switch {
 	case !v.Found:
 		return "not reviewed: no review ledger for this lane"
-	case v.Stop != "clean":
+	case v.Stop != "clean" && !v.finalAccepted():
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
 	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
 		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
@@ -110,6 +110,11 @@ func PatchID(ctx context.Context, dir, base string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// finalAccepted: the final round already ran on this ledger and left nothing at MEDIUM+, so land need not rerun it.
+func (v ReviewVerdict) finalAccepted() bool {
+	return v.Found && v.Phase == "final" && v.Stop == "final" && !v.owesMain()
+}
+
 // owesMain reports an unresolved finding at MEDIUM or above, which main resolves before the final round.
 func (v ReviewVerdict) owesMain() bool {
 	return v.Open["CRITICAL"]+v.Open["HIGH"]+v.Open["MEDIUM"] > 0
@@ -142,7 +147,7 @@ func roundArgs(ctx context.Context, tree, target string, v ReviewVerdict) []stri
 		return []string{"review", "loop", "--base", target}
 	case v.owesMain(): // open MEDIUM+ is resolved first, never re-reviewed over
 		return nil
-	case v.Phase == "self", v.Stop != "clean", !v.covers(ctx, tree, target):
+	case v.Phase == "self", v.Stop != "clean" && !v.finalAccepted(), !v.covers(ctx, tree, target):
 		return []string{"review", "loop", "--phase", "final", "--base", target}
 	}
 	return nil
