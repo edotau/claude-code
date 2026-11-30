@@ -126,7 +126,8 @@ diff" request runs Simplify detect-only (report the findings) → Review.
   [flags] - < BRIEF`; tools are on by default, overlay `"tools":false` to run without them. Its brief stands alone (no
   CLAUDE.md, skills or MCP load); like every agent it carries no permission policy (R30).
 - Verify the result as a claim in its workdir: no `fallback`, the diff command printed in the dispatch prompt touches
-  only your owned files (a diff stat is only a summary; files dirty before the run may appear, so note them), and the
+  only your owned files (a diff stat is only a summary; record `git status --short` before the run, and pre-existing
+  dirt never exempts a file from the owned-files check), and the
   verify command passes; a refusal or failure is reported with its command, output and exit code, never redone yourself
   (except the default route's Pi refusal). Report the real `ask: ran on` line, `agent`, `model`, first-try pass and your
   fixes. Facts and flags: `rules/harness/agent.md`.
