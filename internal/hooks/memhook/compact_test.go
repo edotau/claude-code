@@ -49,11 +49,9 @@ func cancellable(t *testing.T) context.CancelFunc {
 	return cancel
 }
 
-// blocked returns a func that waits until the test ends: a half that overruns its budget.
-func blocked(t *testing.T) func() {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	return func() { <-release }
+// blocked never returns: a released half wrote under TempDir while cleanup removed it (audit 1efcbc8).
+func blocked(*testing.T) func() {
+	return func() { select {} }
 }
 
 func generated(t *testing.T, dir string) []string {
