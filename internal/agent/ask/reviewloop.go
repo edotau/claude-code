@@ -239,13 +239,7 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		closeLoopJob(job, err)
 		return helptext.Fail("review loop: %v", err)
 	}
-	if d.simp != nil && (d.simp.gateErr != nil || len(d.stats) > 1) { // gate reruns on the tree fix rounds changed or it failed
-		s := simplifyStage{root: d.root, cwd: d.cwd, base: d.base, fixer: d.fixer}
-		if d.simp.gateErr = s.gate(ctx); d.simp.gateErr != nil {
-			loopLogf("simplify: gate still failing: %v", d.simp.gateErr)
-			d.simpFailed = true
-		}
-	}
+	stop = recheckSimplify(ctx, d, stop)
 	if d.simpFailed {
 		loopLogf("simplify failed; its edits to the tree, if any, stay")
 		if stop == "clean" {
@@ -255,6 +249,26 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	rc = d.finish(ctx, stop)
 	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
 	return rc
+}
+
+// recheckSimplify reruns the gate if simplify failed or wrote after fix rounds; a new break is the fixer's.
+func recheckSimplify(ctx context.Context, d *reviewLoop, stop string) string {
+	if d.simp == nil || (d.simp.gateErr == nil && (d.simp.Files == 0 || len(d.stats) <= 1)) {
+		return stop
+	}
+	s := simplifyStage{root: d.root, cwd: d.cwd, base: d.base, fixer: d.fixer}
+	own := d.simp.gateErr != nil
+	if d.simp.gateErr = s.gate(ctx); d.simp.gateErr == nil {
+		return stop
+	}
+	loopLogf("simplify: gate still failing: %v", d.simp.gateErr)
+	switch {
+	case own || len(d.stats) <= 1:
+		d.simpFailed = true
+	case stop == "clean":
+		return stopFixerFailed
+	}
+	return stop
 }
 
 // newReviewLoop resolves the repo, a concept loop's readiness gate and the reviewer; nil and the exit code on failure.
