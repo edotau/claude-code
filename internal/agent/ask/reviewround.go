@@ -400,6 +400,9 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	if last := st.Rounds[len(st.Rounds)-1]; last.Phase == phaseSelf { // a self phase stops early only when clean; the round cap hands over
 		return "clean", last.clean(st.Bar)
 	}
+	if last := st.Rounds[len(st.Rounds)-1]; last.Phase == phaseFinal && !last.clean(st.Bar) { // the final round runs once
+		return stopFinal, true
+	}
 	_, _, churned := st.churn(len(st.Rounds))
 	switch {
 	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
