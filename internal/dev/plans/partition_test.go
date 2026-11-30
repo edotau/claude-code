@@ -1,8 +1,10 @@
 package plans
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -94,20 +96,47 @@ func TestPartitionRefusesPathsOutsideTheRepo(t *testing.T) {
 	}
 }
 
-func TestPartitionSkipsDotfiles(t *testing.T) {
-	root := partitionTree(t, "a/x.go", "a/.DS_Store", "b/y.go")
+func TestPartitionKeepsDotfilesButNotOSJunk(t *testing.T) {
+	root := partitionTree(t, "a/x.go", "a/.DS_Store", "a/.env.example", "b/y.go")
 	res, err := Partition(root, []string{"a", "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Counts.Files != 2 {
-		t.Errorf("files = %d, want 2", res.Counts.Files)
+	if res.Counts.Files != 3 {
+		t.Errorf("files = %d, want 3 (x.go, .env.example, y.go)", res.Counts.Files)
 	}
-	for _, owns := range res.LeafOwns() {
-		for _, o := range owns {
-			if strings.Contains(o, "/.") {
-				t.Errorf("dotfile in owns: %q", o)
-			}
+	for _, p := range res.Partitions {
+		if slices.Contains(p.Owns, "a/.DS_Store") {
+			t.Errorf("OS junk in owns: %v", p.Owns)
 		}
+	}
+}
+
+func TestPartitionLargeSplitsIntoChunksOfAtMostFifteenPackages(t *testing.T) {
+	var files []string
+	for _, d := range []string{"a", "b", "c"} {
+		for i := range 20 {
+			files = append(files, fmt.Sprintf("%s/p%02d/x.go", d, i))
+		}
+	}
+	res, err := Partition(partitionTree(t, files...), []string{"a", "b", "c"}) // errors when owns overlap
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, p := range res.Partitions {
+		total += len(p.Owns)
+		if n := partitionCounts(p.Owns).Packages; n > partitionLargeLimit {
+			t.Errorf("chunk %s covers %d packages, want at most %d", p.Root, n, partitionLargeLimit)
+		}
+	}
+	if !res.Large || res.Chunks != len(res.Partitions) || total != 60 || res.Chunks < 4 {
+		t.Errorf("large=%v chunks=%d files=%d, want a large result split into disjoint chunks of all 60 files", res.Large, res.Chunks, total)
+	}
+}
+
+func TestPartitionWithWavesRoundsUp(t *testing.T) {
+	if w := (PartitionResult{Mode: "swarm", Chunks: 9}).WithWaves(4).Waves; w != 3 {
+		t.Errorf("waves = %d for 9 chunks at size 4, want 3", w)
 	}
 }

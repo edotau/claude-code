@@ -46,8 +46,11 @@ directories, packages) are the ones `plan partition` reports; the words (cross-m
 the session's judgment and can raise a tier, as can the session's choice to dispatch a partition on its own. The mode,
 direct or swarm, is computed: `claude-code plan partition <path>...` prints it and, for a swarm, 3 to 5 task lines
 with disjoint `owns:`: swarm when the paths span more than one directory with more than 5 files or more than one
-package, partitions at most 3 levels below their common parent, and a `large` line under the `mode:` line above 15 packages (ask the owner
-before `--run` there; `--run` also prints it to stderr and still dispatches). `--run "<task>"` dispatches one leaf per partition and waits (`--agent`, `--overlay` as on
+package, partitions at most 3 levels below their common parent. A partition over 15 packages splits again until every
+chunk covers at most 15; the `large: N packages; queued as C chunks in W waves` line under `mode:` is informational, and
+JSON carries `chunks` and `waves`. `--run "<task>"` dispatches one leaf per chunk, a wave at a time sized by the
+in-flight cap (`wave i/n: k chunks` on stderr; a failed chunk is reported and later waves still run)
+and waits (`--agent`, `--overlay` as on
 `agents ask`: `skills/subagent-workflows/references/agent-verbs.md`, overlay keys `rules/harness/agent.md` → Overlay).
 When the
 computed mode is `direct`, `--run` dispatches nothing. This is the one statement of the rule; other files point here.

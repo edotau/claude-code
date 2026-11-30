@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -218,6 +219,7 @@ type partitionRunOpts struct {
 }
 
 func finishPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf *ask.RouteFlags, asJSON bool) int {
+	res = res.WithWaves(partitionWaveSize())
 	if strings.TrimSpace(o.task) != "" && res.Mode == "swarm" {
 		return runPartition(top, res, o, rf, asJSON)
 	}
@@ -255,15 +257,18 @@ func printPartition(res plans.PartitionResult) int {
 	c := res.Counts
 	fmt.Printf("mode: %s (%d files, %d dirs, %d packages)\n", res.Mode, c.Files, c.Directories, c.Packages)
 	if res.Large {
-		fmt.Printf("%s\n\n", partitionLargeLine(c))
+		fmt.Printf("%s\n\n", partitionLargeLine(res))
 	}
 	fmt.Print(text)
 	return 0
 }
 
-func partitionLargeLine(c plans.PartitionCounts) string {
-	return fmt.Sprintf("large: %d packages; ask the owner before fanning out", c.Packages)
+func partitionLargeLine(res plans.PartitionResult) string {
+	return fmt.Sprintf("large: %d packages; queued as %d chunks in %d waves", res.Counts.Packages, res.Chunks, res.Waves)
 }
+
+// partitionWaveSize is the in-flight dispatch cap, the same one `plan ready` counts slots against.
+func partitionWaveSize() int { return max(router.CurrentLimits().Total, 1) }
 
 // partitionLeaf is one dispatched partition's outcome.
 type partitionLeaf struct {
@@ -292,9 +297,9 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 		return helptext.FailUsage("plan partition: %v", err)
 	}
 	if res.Large {
-		fmt.Fprintln(os.Stderr, partitionLargeLine(res.Counts))
+		fmt.Fprintln(os.Stderr, partitionLargeLine(res))
 	}
-	envs, runErr := partitionLaunch(context.Background(), "", specs, lOpts)
+	envs, runErr := partitionWaves(specs, lOpts, partitionWaveSize())
 	leaves, code := collectPartitionLeaves(res, specs, envs, o.readOnly)
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "plan partition: %v\n", runErr)
@@ -314,6 +319,22 @@ func runPartition(top string, res plans.PartitionResult, o partitionRunOpts, rf 
 		fmt.Printf("%s — %s\n", c.Path, c.Summary)
 	}
 	return code
+}
+
+// partitionWaves launches specs size at a time, each wave after the last finishes; a failed wave never stops the rest.
+func partitionWaves(specs []waves.Spec, lOpts waves.LaunchOptions, size int) ([]waves.Envelope, error) {
+	var envs []waves.Envelope
+	var runErr error
+	n := (len(specs) + size - 1) / size
+	for i := 0; i < len(specs); i += size {
+		batch := specs[i:min(i+size, len(specs))]
+		fmt.Fprintf(os.Stderr, "wave %d/%d: %d chunks\n", i/size+1, n, len(batch))
+		o := lOpts
+		o.Wave = batch
+		out, err := partitionLaunch(context.Background(), "", batch, o)
+		envs, runErr = append(envs, out...), errors.Join(runErr, err)
+	}
+	return envs, runErr
 }
 
 func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunOpts, routeArgs []string) ([]waves.Spec, waves.LaunchOptions, error) {
@@ -342,9 +363,17 @@ func buildPartitionLaunch(top string, res plans.PartitionResult, o partitionRunO
 }
 
 func collectPartitionLeaves(res plans.PartitionResult, specs []waves.Spec, envs []waves.Envelope, readOnly bool) ([]partitionLeaf, int) {
-	leaves, code := make([]partitionLeaf, 0, len(envs)), 0
-	for i, e := range envs {
-		leaf := partitionLeaf{ID: specs[i].ID, Root: res.Partitions[i].Root, Owns: specs[i].Owns,
+	leaves, code := make([]partitionLeaf, 0, len(specs)), 0
+	byID := make(map[string]waves.Envelope, len(envs))
+	for _, e := range envs {
+		byID[e.TaskID] = e
+	}
+	for i, sp := range specs {
+		e, ok := byID[sp.ID]
+		if !ok {
+			e = waves.Envelope{Status: "not run", Blocked: "no result returned"}
+		}
+		leaf := partitionLeaf{ID: sp.ID, Root: res.Partitions[i].Root, Owns: sp.Owns,
 			Status: e.Status, Dispatch: e.DispatchID, Report: e.Report, Result: e.Result, Blocked: e.Blocked}
 		if readOnly && e.Result != "" {
 			if raw, err := os.ReadFile(e.Result); err == nil && len(strings.TrimSpace(string(raw))) > 0 {

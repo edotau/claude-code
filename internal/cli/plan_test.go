@@ -354,11 +354,11 @@ func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 }
 
 func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
-	res := plans.PartitionResult{Mode: "swarm", Large: true, Counts: plans.PartitionCounts{Files: 2, Directories: 2, Packages: 16},
+	res := plans.PartitionResult{Mode: "swarm", Large: true, Chunks: 2, Waves: 1, Counts: plans.PartitionCounts{Files: 2, Directories: 2, Packages: 16},
 		Partitions: []plans.WorkPartition{{Root: "a", FileCount: 1, Owns: []string{"a/x.go"}}, {Root: "b", FileCount: 1, Owns: []string{"b/y.go"}}}}
 	_, out, _ := hosttest.CaptureOutput(t, func() int { return printPartition(res) })
 	large, task := strings.Index(out, "large: 16 packages"), strings.Index(out, "- [ ] Phase 1.1")
-	if large < 0 || task < 0 || large > task || !strings.Contains(out, "fanning out\n\n- [ ]") {
+	if large < 0 || task < 0 || large > task || !strings.Contains(out, "queued as 2 chunks in 1 waves\n\n- [ ]") {
 		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)
 	}
 }

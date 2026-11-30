@@ -2,6 +2,7 @@ package plans
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const (
@@ -42,6 +44,8 @@ type PartitionResult struct {
 	Mode       string          `json:"mode"`
 	Counts     PartitionCounts `json:"counts"`
 	Large      bool            `json:"large"`
+	Chunks     int             `json:"chunks"` // partitions of a swarm: each covers at most partitionLargeLimit packages
+	Waves      int             `json:"waves"`  // dispatch rounds of Chunks at the caller's slot size, set by WithWaves
 	Partitions []WorkPartition `json:"partitions"`
 	dirs       []string        // directories named as inputs: only these may render as a whole-directory own
 }
@@ -74,12 +78,58 @@ func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
 	if result.Counts.Directories > 1 && (result.Counts.Files > partitionDirectLimit || result.Counts.Packages > 1) {
 		result.Mode = "swarm"
 		result.Partitions = partitionRoots(base, files)
+		result.Partitions = partitionChunks(result.Partitions)
+		result.Chunks = len(result.Partitions)
 	}
 	return result, partitionDisjoint(result.Partitions)
 }
 
+// WithWaves returns r with Waves set to the rounds its chunks take when size run at once.
+func (r PartitionResult) WithWaves(size int) PartitionResult {
+	if r.Mode == "swarm" {
+		r.Waves = (r.Chunks + max(size, 1) - 1) / max(size, 1)
+	}
+	return r
+}
+
+// partitionChunks splits each partition over the package limit again at deeper levels, keeping owns disjoint.
+func partitionChunks(parts []WorkPartition) []WorkPartition {
+	var out []WorkPartition
+	for _, p := range parts {
+		out = append(out, partitionSplit(p)...)
+	}
+	return out
+}
+
+func partitionSplit(p WorkPartition) []WorkPartition {
+	if partitionCounts(p.Owns).Packages <= partitionLargeLimit {
+		return []WorkPartition{p}
+	}
+	var out []WorkPartition
+	for _, g := range partitionAtDepth(p.Root, p.Owns, 1) {
+		if g.Root == p.Root && g.FileCount == p.FileCount {
+			return []WorkPartition{p} // cannot descend further
+		}
+		out = append(out, partitionSplit(g)...)
+	}
+	return out
+}
+
+// partitionKeep drops what git ignores (.DS_Store) inside a repo, else only OS junk names; real dotfiles stay.
+func partitionKeep(root string) func(string) bool {
+	listed, err := proc.GitNUL(context.Background(), root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return func(name string) bool { return !slices.Contains([]string{".DS_Store", "Thumbs.db"}, path.Base(name)) }
+	}
+	set := make(map[string]bool, len(listed))
+	for _, name := range listed {
+		set[name] = true
+	}
+	return func(name string) bool { return set[name] }
+}
+
 func partitionFiles(root string, inputs []string) (all, bases, dirs []string, err error) {
-	files := map[string]bool{}
+	files, keep := map[string]bool{}, partitionKeep(root)
 	for _, input := range slices.Sorted(slices.Values(inputs)) {
 		if !repoRelative(input) {
 			return nil, nil, nil, fmt.Errorf("partition: %q is not a repo-relative path", input)
@@ -99,7 +149,7 @@ func partitionFiles(root string, inputs []string) (all, bases, dirs []string, er
 			base = path.Dir(rel)
 		}
 		bases = append(bases, base)
-		if err := partitionWalk(os.DirFS(root), rel, files); err != nil {
+		if err := partitionWalk(os.DirFS(root), rel, files, keep); err != nil {
 			return nil, nil, nil, fmt.Errorf("partition %q: %w", input, err)
 		}
 	}
@@ -131,7 +181,7 @@ func partitionSkipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || slices.Contains([]string{"vendor", "node_modules", "testdata"}, name)
 }
 
-func partitionWalk(tree fs.FS, root string, files map[string]bool) error {
+func partitionWalk(tree fs.FS, root string, files map[string]bool, keep func(string) bool) error {
 	return fs.WalkDir(tree, root, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -142,7 +192,7 @@ func partitionWalk(tree fs.FS, root string, files map[string]bool) error {
 			}
 			return nil
 		}
-		if entry.Type().IsRegular() && !strings.HasPrefix(entry.Name(), ".") {
+		if entry.Type().IsRegular() && keep(name) {
 			files[name] = true
 		}
 		return nil
