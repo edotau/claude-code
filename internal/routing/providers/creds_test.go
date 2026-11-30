@@ -1115,7 +1115,7 @@ func TestForcedRefreshServesNewerSealedToken(t *testing.T) {
 }
 
 func TestForcedSPRefreshServesNewerSealedToken(t *testing.T) {
-	p, _, _, _ := spHarness(t, IdentitySP)
+	p, _, _, _ := spHarness(t, "")
 	mints := countingM2M(t, jwtExpIn(time.Hour, ""))
 	ctx := context.Background()
 	first, err := Credential(ctx, p)
@@ -1140,7 +1140,7 @@ func TestVaultErrorOnUserPathServesPairedSP(t *testing.T) {
 	for _, headless := range []bool{false, true} {
 		name := map[bool]string{false: "auto", true: "dispatch"}[headless]
 		t.Run(name, func(t *testing.T) {
-			p, m2m, _, note := spHarness(t, IdentityAuto)
+			p, m2m, _, note := spHarness(t, "")
 			t.Setenv(SecretName(GroupDatabricks, p.Name, AuthM2M), "sp-secret")
 			corruptVault(t)
 			ctx := context.Background()
@@ -1166,7 +1166,7 @@ func TestVaultErrorOnUserPathServesPairedSP(t *testing.T) {
 
 // Without a paired SP a vault error is returned, not hidden.
 func TestVaultErrorWithoutPairedSPIsReturned(t *testing.T) {
-	p, m2m, _, _ := spHarness(t, IdentityAuto)
+	p, m2m, _, _ := spHarness(t, "")
 	p.Auth.SPClientID = ""
 	corruptVault(t)
 	if got, err := Credential(context.Background(), p); err == nil || !strings.Contains(err.Error(), "vault:") || *m2m != 0 {

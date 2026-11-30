@@ -128,18 +128,16 @@ func credentialFreeStatus(p *Provider) (ProviderStatus, bool) {
 // profileSecretSource is the source of the profile's own sealed or key secret ("" when none).
 func profileSecretSource(p *Provider, st *ProviderStatus) string {
 	name := cmp.Or(AuthSecretName(p), keySecretName(p))
-	mode, _ := ResolveIdentity(p.Identity, "")
-	oauth := p.Auth.Type == AuthOAuth && p.Auth.SPClientID != ""
-	spName := SecretName(p.Provider, p.Name, AuthM2M)
-	if oauth && mode == IdentitySP {
-		name = spName
+	paired := p.Auth.Type == AuthOAuth && p.Auth.SPClientID != ""
+	if paired { // a paired row serves its SP first, then the user login
+		name = SecretName(p.Provider, p.Name, AuthM2M)
 	}
 	if name == "" {
 		return ""
 	}
 	source, err := vault.HasSecretErr(name)
-	if source == "" && err == nil && oauth && mode == IdentityAuto {
-		source, err = vault.HasSecretErr(spName)
+	if source == "" && err == nil && paired {
+		source, err = vault.HasSecretErr(AuthSecretName(p))
 	}
 	if err != nil && st.Note == "" {
 		st.Note = "vault unreadable: " + err.Error()

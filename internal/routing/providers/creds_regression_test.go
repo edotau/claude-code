@@ -76,7 +76,7 @@ func panicFlightCall(t *testing.T, kind string, mint func(context.Context) (stri
 		p := &Provider{Name: "forced-panic-command"}
 		return func(ctx context.Context) (string, error) { return mintOnce(ctx, p, true, mint) }
 	}
-	p, _, _, _ := spHarness(t, IdentitySP)
+	p, _, _, _ := spHarness(t, "")
 	orig := mintM2M
 	mintM2M = func(ctx context.Context, _, _, _ string) (oauth.Token, error) {
 		_, err := mint(ctx)
@@ -121,7 +121,7 @@ func checkPanicFollower(t *testing.T, kind string) {
 
 func TestCredentialPresentOAuthSPWithOnlyM2MSecret(t *testing.T) {
 	vaulttest.Use(t)
-	p := &Provider{Name: "paired-presence", Provider: GroupDatabricks, Identity: IdentitySP,
+	p := &Provider{Name: "paired-presence", Provider: GroupDatabricks,
 		Auth: Auth{Type: AuthOAuth, SPClientID: "paired-client"}}
 	t.Setenv(AuthSecretName(p), "")
 	m2mName := SecretName(p.Provider, p.Name, AuthM2M)
