@@ -184,6 +184,15 @@ func startAudit(main, sha, lane, session string) string {
 	return "audit: started on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 }
 
+// StartAudit queues a fresh audit of main's current head and returns the line to print.
+func StartAudit(main string) string {
+	sha, err := proc.RunGit(context.Background(), main, "rev-parse", "HEAD")
+	if err != nil {
+		return "audit: not started: rev-parse: " + err.Error()
+	}
+	return startAudit(main, strings.TrimSpace(sha), "", "")
+}
+
 // queueAudit appends item to the spool unless its sha is already in flight; the worker's import re-checks.
 func queueAudit(item AuditItem) (running bool, err error) {
 	line, err := json.Marshal(item)

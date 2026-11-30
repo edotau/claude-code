@@ -398,6 +398,23 @@ func claimFailure(root, id, slug string) (string, error) {
 	return slug, nil
 }
 
+// ReleaseFailure drops slug's claim on id (no-op when another session holds it or it is done).
+func ReleaseFailure(root, id, slug string) error {
+	claim, err := failureIDPath(root, id, "")
+	if err != nil {
+		return err
+	}
+	return paths.WithFileLock(failuresLog(root), func() error {
+		if _, done := FailureHolder(root, id); done {
+			return nil
+		}
+		if raw, rerr := os.ReadFile(claim); rerr != nil || strings.TrimSpace(string(raw)) != SessionSlug(slug) {
+			return nil
+		}
+		return os.Remove(claim)
+	})
+}
+
 // FailureHolder returns who holds id ("" when open) and whether it is done.
 func FailureHolder(root, id string) (holder string, done bool) {
 	claim, err := failureIDPath(root, id, "")

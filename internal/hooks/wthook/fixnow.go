@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,16 +65,24 @@ type fixNowOffer struct {
 
 // fixNowLines offers each open directive-kind failure of the checkout, newest first; fallback allows plain notices.
 func fixNowLines(ctx context.Context, in *core.Input, mainRepo string, fallback bool) (lines []string, sent map[string]bool, err error) {
+	lines, sent, _, err = fixNowOffers(ctx, in, mainRepo, fallback)
+	return lines, sent, err
+}
+
+// fixNowOffers is fixNowLines plus the checkout's failures it listed, so callers need not re-list.
+func fixNowOffers(ctx context.Context, in *core.Input, mainRepo string, fallback bool) (lines []string, sent map[string]bool, matched []worktree.Failure, err error) {
 	if !mainSession(ctx, in) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	root := worktree.FailuresDir()
 	recs, err := worktree.ListFailures(root)
 	if err != nil || !slices.ContainsFunc(recs, directiveDue) {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	o := newFixNowOffer(ctx, in, root, fallback)
-	return o.collect(ctx, repoFailures(recs, mainRepo))
+	matched = repoFailures(recs, mainRepo)
+	lines, sent, err = o.collect(ctx, matched)
+	return lines, sent, matched, err
 }
 
 func newFixNowOffer(ctx context.Context, in *core.Input, root string, fallback bool) fixNowOffer {
@@ -141,28 +150,52 @@ var fixNowSpawn = func(dir string, args []string) bool {
 	return proc.SpawnDetached("sh", args, dir, log)
 }
 
-// fixNowRetry is the command that re-runs the check a failure of kind recorded.
-func fixNowRetry(k worktree.FailureKind) []string {
-	if k == worktree.FailProxyDown || k == worktree.FailProxy5xx {
-		return []string{"doctor", "proxy"}
+// fixNowAuditArg is the worker's retry entry: queue a fresh audit on the checkout's head (cwd).
+const fixNowAuditArg = "--internal-fixnow-audit"
+
+func init() {
+	if len(os.Args) == 2 && os.Args[1] == fixNowAuditArg {
+		if cwd, err := os.Getwd(); err == nil {
+			if repo, err := worktree.ResolveRepo(cwd); err == nil {
+				fmt.Println(worktree.StartAudit(repo.Main))
+			}
+		}
+		os.Exit(0)
 	}
-	return []string{"agents", "diff", "--check"}
 }
 
-// fixNowDispatch claims r for the session and starts one detached worker: the fix leaf, the retry, then failures done.
-func fixNowDispatch(r worktree.Failure, session, mainRepo string) bool {
+// fixNowRetry is the typed retry argv per kind and whether the worker marks it done (an audit closes itself).
+func fixNowRetry(r worktree.Failure) (argv []string, markDone bool) {
+	switch {
+	case r.Kind == worktree.FailProxyDown || r.Kind == worktree.FailProxy5xx:
+		return []string{"doctor", "proxy"}, true
+	case r.Kind == worktree.FailAudit && !strings.HasPrefix(r.Subject, "head test "):
+		return []string{fixNowAuditArg}, false
+	}
+	return nil, true
+}
+
+// fixNowDispatch claims r and starts one detached worker: the fix leaf in its own lane, then the retry.
+func fixNowDispatch(r worktree.Failure, session, mainRepo string) (lane string, ok bool) {
 	self, err := paths.SelfBinary()
 	if err != nil {
-		return false
+		return "", false
 	}
 	me := worktree.SessionSlug(session)
 	if holder, err := worktree.ClaimFailure(worktree.FailuresDir(), r.ID, me); err != nil || holder != me {
-		return false
+		return "", false
 	}
-	const script = `id=$1; fix=$("$0" failures claim "$id" --session "$2") || exit 0; sh -c "$fix"; shift 2; ` +
-		`"$0" "$@" && "$0" failures done "$id"`
-	args := append([]string{"-c", script, self, r.ID, me}, fixNowRetry(r.Kind)...)
-	return fixNowSpawn(cmp.Or(r.Repo, mainRepo), args)
+	lane = "fixnow-" + r.ID[:min(7, len(r.ID))]
+	const script = `id=$1; s=$2; lane=$3; d=$4; shift 4; dir=$("$0" worktree create "$lane") || exit 0; ` +
+		`fix=$("$0" failures claim "$id" --session "$s") || exit 0; (cd "$dir" && sh -c "$fix"); ` +
+		`if [ $# -gt 0 ]; then "$0" "$@" || exit 0; fi; [ "$d" = 1 ] && "$0" failures done "$id"`
+	argv, markDone := fixNowRetry(r)
+	done := "0"
+	if markDone {
+		done = "1"
+	}
+	args := append([]string{"-c", script, self, r.ID, me, lane, done}, argv...)
+	return lane, fixNowSpawn(cmp.Or(r.Repo, mainRepo), args)
 }
 
 // FixNow (Stop, main session) dispatches a fix leaf and a retry per failure this session is due; never blocks.
@@ -173,19 +206,26 @@ func FixNow(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	_, mainRepo := paths.CheckoutOf(newRun(ctx, in).dir)
-	_, sent, err := fixNowLines(ctx, in, mainRepo, false)
+	_, sent, recs, err := fixNowOffers(ctx, in, mainRepo, false)
 	res := core.Result{}
 	if err != nil {
 		res.Stderr = assets.HookFailuresWarn(err.Error())
 	}
-	recs, _ := worktree.ListFailures(worktree.FailuresDir())
-	var out []string
+	var out, failed []string
 	for _, r := range recs {
-		if sent[r.ID] && fixNowDispatch(r, in.SessionID, mainRepo) {
+		if !sent[r.ID] {
+			continue
+		}
+		sent[r.ID] = false
+		if fixNowDispatch(r, in.SessionID, mainRepo) {
 			out = append(out, "fix-now: dispatched "+r.ID+" to claude; retry queued")
-			sent[r.ID] = false
+		} else {
+			failed = append(failed, "fix-now: spawn failed for "+r.ID)
 		}
 	}
 	res.Context = strings.Join(out, "\n")
+	if len(failed) > 0 {
+		res.Stderr = strings.TrimSpace(res.Stderr + "\n" + strings.Join(failed, "\n"))
+	}
 	return res
 }
