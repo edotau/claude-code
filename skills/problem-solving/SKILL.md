@@ -66,8 +66,8 @@ whose report also answers the question. An explicit plan request ends with the p
 **Initial ambiguity:** two materially different deliverables imaginable? Let Step 2 settle it if it can; else ask
 one pointed question with your recommendation and wait. Never ask what evidence answers.
 **Mid-task decisions:** state the recommendation and act under `rules/standards/principles.md` → Approval and stops;
-its permission, restriction, component-change and data-deletion exceptions still apply. Outward actions need Step 3's
-authorization. Never re-litigate stated constraints or settled decisions.
+its permission, restriction (denied, R40), component-change and data-deletion exceptions still apply.
+Outward actions need Step 3's authorization. Never re-litigate stated constraints or settled decisions.
 
 ## Step 1 — Define done
 

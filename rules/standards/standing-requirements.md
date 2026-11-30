@@ -28,8 +28,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
   flow for 15m is stopped as idle. Past Bash's 10m cap use `--background` and `agents wait`. Enforced by
   `DefaultToolsTimeout`, `IdleLimit`; an end on either limit follows R34.
-- **R13 New walls:** a new restriction, block or permission tightening needs the owner's explicit yes; show
-  permission additions as a table first.
+- **R13 New walls:** a new restriction, block or permission tightening is denied unless the owner asked for it (R40);
+  show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only. Enforced by credential
   redaction and `secrets-out`/`secrets-end`.
 - **R15 Plan tests:** one basic test per feature, written without asking; the test-size rule is R21. A test gap is
@@ -63,7 +63,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   head that passed (`worktree checks --passed`). When a landing breaks something, the sessions involved say so over
   `agents msg`, agree who takes the fix and keep moving (R38). An owner's in-session "no commits" overrides: lanes stay
   unlanded in their worktrees. A push to origin needs a green full build and `make audit` first, then Mac install/live
-  check; WSL follows R19. Added restrictions wait for approval (R13) (owner, 2026-11-28, 2026-11-29). Enforced by
+  check; WSL follows R19. Added restrictions are denied (R40) (owner, 2026-11-28, 2026-11-29). Enforced by
   `lane-land` and `worktree land` (lane gate, then the queued head test) and by the launcher, which starts an
   interactive session from a main checkout in its own lane (`--worktree quick-<id>`; `WORKTREE_MODE=off` and the lane
   flags skip it).
@@ -75,7 +75,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R26 Self-validation:** use the harness for real dispatches/reviews/audits/queries and fix what it finds (R25). No
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
-  Seek what more can safely be allowed; tightening needs the owner's explicit request (R13).
+  Seek what more can safely be allowed; tightening is denied unless the owner asked for it (R40).
 - **R28 Review loop:** every lane runs `claude-code review loop` before it lands (R23); rounds, fix bar, stops and
   land bar: `quality.md` → Completion. Enforced by the round ledger.
 - **R29 Broken tests:** `quality.md` → Completion.
@@ -106,3 +106,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R39 No tests as techdebt:** a missing, wanted or proposed test is never filed as techdebt, by a session, a review
   loop or a memory job; a test gap is either written now (R15's one basic test) or dropped. Preferred test work is
   removing stale tests and folding duplicates, not adding coverage (owner, 2026-11-30).
+- **R40 No new restrictions:** a change that adds a restriction, block, refusal, hold, permission tightening or deny
+  rule is denied by default, whether a session, a leaf, a review finding or a plan proposes it; such proposals are
+  dropped, never filed or asked about. The one exception is the owner's own explicit request, in that session, for
+  that exact restriction. Removing or loosening a restriction stays allowed (R27); existing guards stay (safety-scan
+  deny matches, the pre-push build plus `make audit`) (owner, 2026-11-30).

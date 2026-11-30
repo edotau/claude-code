@@ -26,7 +26,8 @@ Act on every applicable item when changing hooks, settings, agent configs, agent
    `testdata/writers/<pkg>.txt` and the registry golden. Refresh hook/settings goldens and examples in the same change.
 6. **Record:** the commit message names what was rebuilt and deferred.
 7. **Component added/changed (agent, skill, hook, plugin):** write a manifest of files/actions and get approval
-   first, unless the owner approved all recommendations this session; a permission or restriction always waits (R13).
+   first, unless the owner approved all recommendations this session;
+   a permission or restriction is denied unless the owner asked (R40).
 8. **Instruction path changed:** run `claude-code doctor prompts` and fix findings at their origin. This covers
    rules, skills, CLAUDE.md, plan templates, agents and session-start/recall hooks.
 9. **Standalone prompt text:** follow Prompt sources below; never hand-edit a rendered file.
