@@ -91,8 +91,31 @@ and, in a shared checkout diverged from its upstream, adds one line per HEAD/ups
 
 ## pi-guard
 
-Pi has no prompts and no sandbox: its only tools are the guard extension's seven (read, bash, edit, write, grep, find,
-ls), each judged by `claude-code hook PreToolUse --pi-guard` (`safety-scan` for
-bash). Only an explicit allow runs the tool, on the judged path; `HARNESS_HOOK_*` is ignored there. Mapping, path
-rules and fail-closed behavior: `rules/harness/hooks.md` → Pi · plugin. A pi ask
+Pi has no prompts and no sandbox: its tools are the guard-registered file/shell tools plus typed harness actions; the
+authoritative inventory is `internal/driver/pi/pi.go` → `guardToolsFor`. The guard registers and judges them via
+`claude-code hook PreToolUse --pi-guard` (`safety-scan` for bash), and owner-only actions depend on the contract; do
+not maintain a second tool count here. Only an explicit allow runs the tool, on the judged path; `HARNESS_HOOK_*` is
+ignored there. Mapping, path rules and fail-closed behavior: `rules/harness/hooks.md` → Pi · plugin. A pi ask
 carries no permission policy, like any agent (R30); `make` and the live check stay with the main session.
+
+## Hook performance and contract
+
+Measure before and after: `claude-code doctor hooks --days N` ranks hooks by the seconds a day the user waits
+(`wait=`; `async=` ran after the tool returned), and `claude-code review bench --ab OLD,NEW --stdin <payload> --count 30
+-- hook <Event> --<module>` times two binaries interleaved on one payload and exits 1 when their output differs.
+Automated hook work changes cost only (R27).
+
+1. Loosen only; new Blocks hooks need owner approval (R13). Flag blocked leaves first; loosen for recurring false
+   positives only (`skills/subagent-workflows/SKILL.md` → Gotchas).
+2. Auto-fix deterministic problems; deny only when code cannot decide.
+3. Use narrow matchers and rare events; wildcard/per-edit/per-prompt processes cost every call.
+4. Set Spec Budget (default 5s); use `core.HookContext(name)` and shorter I/O waits, degrading on expiry.
+5. Prompt modules run concurrently; detach slow work and deliver notes later.
+6. Cache content-derived results by file/commit/prompt hash under state; never cache decisions across sessions.
+7. Independent handlers merge in declaration order; keep dependencies inside one module.
+8. Only core.Result writes stdout; logs go to stderr. Follow host block encoding.
+9. Be idempotent on retry/resume/concurrency; key appends by session.
+10. Read credentials via vault verbs, never inherited env; log no command/path/brief/secret.
+11. Failure policy: `rules/harness/hooks.md` → Authoring a gate, item 4.
+
+Debug with doctor, telemetry and a saved-payload single-module replay; read status/output separately.

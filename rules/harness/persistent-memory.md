@@ -116,7 +116,8 @@ advice). Dream archives overflow; activeContext/progress split by section into m
 - **memory update --dream:** catch up first; log every run, including not-due, to dream-results.jsonl and dream logs.
   Mac launchd schedules every six hours; doctor reports status. Receipts classify auth/budget/quota/failed;
   auth/budget wait for new edits before retry.
-- Dream runs on Claude's logged-in user: baseline, audit, recent sessions, prune native notes, refresh bank,
+- Dream runs via the memory-job runner (`internal/agent/ask/memory.go`, `MemoryRunner`; see `agent.md` → Memory jobs
+  for hop order and receipt): baseline, audit, recent sessions, prune native notes, refresh bank,
   audit plans, cross-pollinate, report; archive overflow. Audit at most 10 open tasks in week-old plans via plan task.
   Go checks trunk sha/owned paths/cited store evidence, reopens failures and logs each verdict.
 - Dream never edits rules; CLAUDE.md only receives a block its own `feedback promote --to claude-md` printed.

@@ -1,4 +1,4 @@
-// The lane gate (build + vet + lint, then a clean review ledger) and the head test that follows a land.
+// The lane gate (build + vet + lint + changed-package tests, then a clean ledger) and the head test after a land.
 
 package worktree
 
@@ -27,7 +27,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-// laneGateSource prefixes the source of the gate a Go lane runs: build, vet and lint, never tests.
+// laneGateSource prefixes the source of the gate a Go lane runs: build, vet, lint and changed-package tests.
 const laneGateSource = scopedGateSource + ", lane gate"
 
 // readinessCap bounds the build or vet output quoted in a hold reason.

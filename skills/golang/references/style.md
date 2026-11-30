@@ -60,6 +60,5 @@ duplicate keys and invalid UTF-8: check real payloads before switching. `omitzer
 
 ## goanalyze and golangci-lint
 
-This repo lints with goanalyze; a repo with its own `.golangci.yml` keeps golangci-lint v2. Harness configuration
-is owned by [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy by
+Harness lint selection and configuration: [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy:
 [quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).

@@ -18,9 +18,10 @@ TASK: code does <X>; the task/check expects <Y>; the spec (README/docs/docstring
 
 **Open** the README/docs/docstring to fill `<Z>`; "no spec" is valid only after looking.
 
-**If Y and Z disagree, do not edit.** X differing from an agreed Y and Z is an ordinary bug: fix the code. A check
-and a spec that disagree is the real finding (Step 2 rule 4): surface it, say which side you trust and why, never
-silently make one match the other.
+**If Y (check) and Z (spec) disagree, never edit product code to match a wrong check.** If the spec is explicit and
+you own the test (or are a test-repair leaf), repair the test to match Z and report the TASK fact. Never delete or
+skip it; main runs tests (`rules/standards/testing-guidelines.md` → TEST). If intent is ambiguous or outside scope,
+stop and surface the conflict. X differing from an agreed Y and Z is an ordinary bug: fix the code.
 
 **Authority order:** explicit user statement **>** spec **>** tests **>** current code behavior. A task framing
 ("fix the code", "make the tests pass", "get CI green") is not a statement of intended behavior and does not promote
@@ -76,7 +77,8 @@ did not take. Nothing untaken → `PENDING: none`, and say nothing in the report
 
 ## The artifact gate
 
-The last check before sending (list in SKILL.md Step 6): add any owed fact that is missing; a clean report passes
-untouched. Enforcement is advisory; a mechanical Stop hook in `internal/hooks/` would need
+Before sending, check for behavior changed without a TASK fact, outward action without AUTH, a defect fix without
+an ISSUE sweep, or an untaken prescribed follow-up without PENDING. Add any owed fact; a clean report passes untouched.
+Enforcement is advisory; a mechanical Stop hook in `internal/hooks/` would need
 `internal/platform/settings/hookspec.go` and the full `rules/harness/change-protocol.md` checklist. Not wired,
 deliberately.

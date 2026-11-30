@@ -2,7 +2,7 @@
 
 from databricks.sdk import AccountClient, WorkspaceClient
 
-# Named profile from ~/.databrickscfg (dev, qa, prod here; `databricks auth login -p <p>` writes it).
+# Named profile from ~/.databrickscfg; sign in via `claude-code databricks login --profile <p>`.
 w = WorkspaceClient(profile="dev")
 print(f"Authenticated as: {w.current_user.me().user_name}")
 

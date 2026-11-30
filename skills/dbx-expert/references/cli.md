@@ -21,7 +21,7 @@ command, or chain: `export DATABRICKS_CONFIG_PROFILE=dev && databricks jobs list
 ```bash
 databricks clusters list --profile dev
 databricks jobs list --profile dev
-databricks jobs get --job-id <id> --profile dev
+databricks jobs get <id> --profile dev
 databricks warehouses list --profile dev
 databricks serving-endpoints list --profile dev
 databricks catalogs list --profile dev

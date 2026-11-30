@@ -43,21 +43,19 @@ agent (claude|codex|copilot|gemini|opencode|pi)
 
 ## Which profile runs
 
-First match wins; the full ladder is in `rules/harness/providers.md` (Routing precedence).
-
-1. `--profile <p>` or an overlay `profile` (a model name never carries a profile).
-2. `--provider databricks --profile <p>`: the pool rotates over the workspaces (vault order dev, prod, qa).
-   `--model auto`
-   rotates models only, on the workspace the route names.
-3. The session profile, then the agent's pin (`claude-code --profile <profile>` sets the session one).
+A concrete `--profile <p>` or overlay `profile` selects that profile; `--model auto` rotates models only, not the
+route. To request the Databricks workspace pool for an ask, pass
+`--overlay '{"provider":"databricks","profile":"auto"}'`.
+Full precedence and fallback behavior: `rules/harness/providers.md` → Routing precedence.
 
 Print the decision without running anything: `claude-code gateway resolve <agent> --model <m> [--profile <p>]`.
 A model the fresh listing lacks prints `served: no` with the served alternatives.
 
 ## Who signs in
 
-- Headless work (`agents ask`, dispatches, batch) runs as the profile's service principal (m2m, a minted token).
-- Interactive login is the user (u2m, browser). `claude-code databricks identity --profile <p> auto|user|sp` pins it.
+- Identity follows `--as`, then `claude-code databricks identity --profile <p> auto|user|sp`. Headless `auto` prefers
+  a paired service principal and falls back to the user login with a note; `databricks login` mints an SP or runs user
+  login per that setting (`rules/harness/credentials-proxy.md` → Databricks service-principal identity).
 - Doctor's credential rows end with `source=vault`, `source=env <NAME>` or `source=command`. An env var that
   shadows the vault entry is flagged `(shadows the vault entry)`: unset it or accept it.
 - Sign in: `claude-code databricks login --profile <p>`. Smoke test: `claude-code databricks check --all`.
@@ -96,10 +94,7 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 
 ## Prompt caching
 
-- The 1-hour cache is requested with `"cache_control": {"type": "ephemeral", "ttl": "1h"}` and no beta header.
-  Databricks answers 400 to the beta header; the proxy already strips `advanced-tool-use-2025-11-20` on Databricks.
-- Cache read and write counts are recorded per response (`cache_read_input_tokens`,
-  `cache_creation_input_tokens`, and the 1-hour part). See them with `claude-code usage --days 7`.
+Wire requirements: `references/wires.md` → Known gotchas. Cache read/write counts: `claude-code usage --days 7`.
 
 ## Cost
 
@@ -111,11 +106,8 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
     'options.prices={"<model-id>":{"input":0,"output":0,"cache_read":0,"cache_write":0}}'
   ```
 
-- `vault ls providers dev` shows them; an empty `warehouse_id=` or `options.prices={}` clears.
-- The figure is labelled `est.`: local ledger tokens times your price table, not an invoice. With no prices set,
-  `usage --cost` prints one hint line.
-- A billed report from `system.billing` is not available yet: it needs `USE SCHEMA` and `SELECT` on `system.billing`
-  and `system.serving` for the identity that runs the query. The three workspaces share one metastore.
+Pricing keys, clearing values, estimate semantics and billing limitations:
+`rules/harness/credentials-proxy.md` → Databricks read-only API and cost.
 
 ## Gotchas
 
@@ -127,9 +119,11 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 - Never print, paste or store a token, nor put a secret in a file, brief, commit or log; the rule:
   `rules/harness/credentials-proxy.md` → Credentials.
 - Credential verbs print `<redacted: N bytes>` unless `--secret`; only the main session may run it.
-- Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`) or `settings.json`;
-  a restore overwrites them, so change the source, then `claude-code configure restore --agent all` (`--agent <a>`).
+- Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`); change their source,
+  then run `claude-code configure restore --agent <a>` (or `all`). `settings.json` is owner-maintained, not generated
+  (`rules/harness/settings-management.md`); unscoped `configure restore` resets settings to the template.
 - Codex and Pi rebuild their menus at launch from the cached listing; refresh a stale one with `claude-code doctor
   --refresh` or `claude-code models preflight --live`.
-- A process killed mid-token-refresh can lose a user login, so renew it with `databricks login --profile <p>`.
+- A process killed mid-token-refresh can lose a user login, so renew it with
+  `claude-code databricks login --profile <p>`.
 - Production is read-only from a session; deploys go through its pipeline.

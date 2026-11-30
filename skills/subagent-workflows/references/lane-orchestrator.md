@@ -1,7 +1,8 @@
 # Lane Orchestrator
 
-Many leaf-sized tasks can be grouped into lanes of disjoint files. The main session owns the lane checklists,
-dispatch, fan-in and commits; a lane is a scheduling group, not another manager subagent.
+Many leaf-sized tasks can be grouped into queues of disjoint files. The main session owns the task checklists,
+dispatch, fan-in and commits; a lane is one task's linked git worktree (`rules/harness/workflow-tree.md` → Worktrees),
+and a collector is the integration worktree where lanes collapse before review.
 Dispatch syntax and relay behavior: `../SKILL.md` → Leaf types. Keep leaves terminal.
 
 ## Lane plan
@@ -38,9 +39,8 @@ Main plans waves, dispatches, decides and integrates:
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
-3. Gate each finished lane (build, vet, lint, review loop), land it as commits on the working-branch head (`--drain`
-   for every ready lane; lanes merged into a collector get one review), then the head test runs once:
-   `rules/harness/workflow-tree.md` → Worktrees, `testing-guidelines.md` → Head test.
+3. Gate, collect, land and test per `rules/harness/workflow-tree.md` → Worktrees and
+   `rules/standards/testing-guidelines.md` → Head test; collectors get one review on their combined diff.
 4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
 5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.
@@ -54,17 +54,18 @@ unblocked row in one message.
 | Task | Owns | Blocked by | Agent |
 | --- | --- | --- | --- |
 | A: fix flag parse | `/r/internal/cli/args.go` | none | claude |
-| B: fix flag help | `/r/internal/cli/args.go` | A (lane 2 of 2) | claude (lane of A) |
+| B: fix flag help | `/r/internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
 | C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
-| D: `claude-code review loop`, head test + fixes | landed packages | lanes A–C landed | main session (repair leaf for tests) |
+| D: `claude-code review loop` | lane / collector diff | lanes A–C finished/collected | main session |
+| E: authorized land, head test + fixes | landed packages | D review-clean | main session (repair leaf for tests) |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
   same package, behavior unchanged) so they run in parallel; if not worth it, show that file's queue and length.
-- **Lane:** `SendMessage` / `claude-code agents send <id> <task>` is for work in files that leaf already owns; show
-  the lane's length, and past 2 queued items start a second leaf on a different file instead of appending a third.
+- **File queue:** `SendMessage` / `claude-code agents send <id> <task>` is for work in files that leaf already owns;
+  show the queue's length, and past 2 queued items start a second leaf on a different file instead of appending a third.
 - **Know what leaves hold:** every brief has the leaf list the files actually changed in its report; while it runs,
-  `rtk git status --short`, the `worktree-claim` files (`rules/harness/hooks.md`) and `claude-code agents tree --files`
-  show what is dirty and who holds it, `agents status` who is live.
+  `git -C <lane> status --short`, the `worktree-claim` files (`rules/harness/hooks.md`) and `claude-code agents tree
+  --files` show what is dirty and who holds it, `agents status` who is live.
 - **Gates lock the tree, not the dispatcher:** during a timed `make audit`, an install or a live check, keep
   dispatching reads and work outside the tree (scratch dirs, a linked worktree); queue only the commits.
 - **Scouts** can run beside edit work; final review follows `../SKILL.md` → Dispatch workflow.

@@ -74,9 +74,12 @@ The lane gate for a diff is `claude-code review loop`; the steps below are the r
 The built-in `/code-review` quality reviewer loads this skill. Act as a fresh-context reviewer: read only the
 diff, the spec, the context files (`--context`) and the settled list (never the author's implementation report).
 
-1. Establish diff scope: `rtk git diff "$(git merge-base HEAD main)"...HEAD --stat`.
-2. Mechanical static gate: `claude-code agents diff --check --gates lint,complexity` (`quality.md` → Verification
-   Order; tests run once at the head, `testing-guidelines.md` → Head test).
+1. Establish one explicit scope from the caller: uncommitted changes, one commit, or base-to-head. For uncommitted
+   work, inspect `rtk git diff HEAD` and untracked files; for a committed range, use its requested base/head, not
+   hard-coded `main` (`rtk git diff <base>...<head> --stat`). To check a historical commit, use an isolated checkout.
+2. Mechanical static gate: pass the same base and changed paths, and state which tree was checked:
+   `claude-code agents diff --base <base> --path <changed-paths> --check --gates lint,complexity` (`quality.md` →
+   Verification Order; tests run once at the head, `testing-guidelines.md` → Head test).
 3. Run detectors on changed files unless the brief already carries their output.
 4. Apply lenses to diff/files, not session history. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
    severity and fix bar: `quality.md` → Completion; record each finding with `claude-code review resolve <ledger>

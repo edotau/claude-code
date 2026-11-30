@@ -9,16 +9,17 @@ metadata:
 
 Derived from [Sahir619/fable-method](https://github.com/Sahir619/fable-method) (MIT).
 
-**Forced lines — write each in your working notes at its moment, every time:**
+**Forced notes:** write each at its trigger in working notes. Read `references/notes.md` before acting or reporting;
+it owns syntax, authority order, check/spec conflicts and conversion to user-facing prose.
 
-1. Before any behavior-changing edit, open the README/spec first: `TASK: code does <X>; the failing check
-   expects <Y>; the spec says <Z>`. Y ≠ Z → do not change the code to match the check.
-2. After fixing a defect, before reporting: `ISSUE: searched <pattern> — found <N> other sites: <files|none>`.
-3. Before reporting: `PENDING: <follow-up a README/runbook/skill prescribed that you did not take, or "none">`.
+| Note | Trigger |
+| --- | --- |
+| `TASK:` | Before a behavior-changing edit |
+| `AUTH:` | Before an irreversible or outward-facing action |
+| `ISSUE:` | After fixing a defect, before reporting |
+| `PENDING:` | Before every report, including when nothing is pending |
 
-The steps structure your work, never your output: **no step numbers or names in anything the user reads.** Report
-only the facts `TASK:`, `AUTH:`, `ISSUE:`, `PENDING:` stand for, as plain prose, never the raw tag
-(`references/notes.md` — read before any report).
+The steps structure your work, never your output: **no step numbers or names in anything the user reads.**
 
 | Step needs | Load |
 | --- | --- |
@@ -39,8 +40,8 @@ only the facts `TASK:`, `AUTH:`, `ISSUE:`, `PENDING:` stand for, as plain prose,
 
 ## Gate 1 — Triviality
 
-Trivial only if **all** hold: one file, <~10 changed lines, no new behavior, exact change known. Then change it, run
-the one check, report in two sentences. Any doubt: full loop.
+Use `rules/harness/workflow-tree.md` → Scope tiers for TRIVIAL and LOW, including their required checks.
+For TRIVIAL, make the known change and report concisely. Any doubt: full loop.
 
 ## Gate 2 — Fit
 
@@ -57,15 +58,16 @@ Route by where the answer lives; name any route other than "run the loop" in the
 | --- | --- | --- |
 | **Question / assessment** | "why is…", "what do you think…", user thinks aloud | Findings + a recommendation. **Change nothing.** |
 | **Task** | "fix", "build", "change", "make" | The completed change, verified. |
-| **Plan-first** | ambiguous scope, irreversible/outward-facing action, or a plan was asked for | A plan with your recommendation (dated, R18). Stop for approval. |
+| **Plan-first** | initial ambiguity, unapproved outward action, or plan request | Dated plan (R18); see below. |
 
-Tie-breaks: (1) any plan-first signal beats task; (2) a mixed ask ("why is this failing, can you fix it?") is a task
-whose report also answers the question; (3) unsure → plan-first.
+For an initial request, plan-first signals beat task; a mixed ask ("why is this failing, can you fix it?") is a task
+whose report also answers the question. An explicit plan request ends with the plan, not implementation.
 
-**Ambiguous scope test:** two materially different deliverables imaginable? Let Step 2 settle it if it can; else ask
-one pointed question stating your recommended reading, then wait. Never ask what evidence answers, nor about a
-reversible edit the spec settles (make it under a stated assumption). Wait only before an irreversible or
-outward-facing act (Step 3). Never re-litigate stated constraints or settled decisions.
+**Initial ambiguity:** two materially different deliverables imaginable? Let Step 2 settle it if it can; else ask
+one pointed question with your recommendation and wait. Never ask what evidence answers.
+**Mid-task decisions:** state the recommendation and act under `rules/standards/principles.md` → Approval and stops;
+its permission, restriction, component-change and data-deletion exceptions still apply. Outward actions need Step 3's
+authorization. Never re-litigate stated constraints or settled decisions.
 
 ## Step 1 — Define done
 
@@ -80,7 +82,7 @@ call can. No nameable verification → ask one question first.
    path from recall: fetch current docs (`opencode` agent in DOC-LOOKUP mode, Context7 MCP, `web-explorer`, installed
    source) or say none is reachable.
 3. **Parallelize the independent and expensive** (fetches, lookups, explorations) in **one** batch; chain local reads
-   only when each shapes the next (subagent-workflows → Concurrency).
+   only when each shapes the next (`skills/subagent-workflows/SKILL.md` → Phase 2: dispatch).
 4. **Establish intent before changing behavior.** The culprit is the code or the check: find the intended behavior
    (README, spec, docstring, type); any two of code, check, spec disagreeing is a surprise → rule 5.
 5. **Surprises re-route the loop.** State any contradiction of your expectation: it changes what done means → Step 1;
@@ -90,16 +92,13 @@ call can. No nameable verification → ask one question first.
 
 Synthesize **one** recommendation; alternatives you seriously weighed get one line each on why they lost.
 
-**Outward-facing actions** (another person or system can observe them before you could undo: push, publish, send,
-deploy, delete shared data, payment, permission change; local edits are reversible) need the user's own words as an
-`AUTH:` quote (`references/notes.md`); no quote in this conversation, no action: propose it as a next step.
+Before any irreversible or outward-facing action, apply `references/notes.md` → AUTH; local edits need no quote.
 
 Declare the scope (files or surfaces touched); needing more mid-work is a surprise (Step 2 rule 5).
 
 ## Step 4 — Act surgically
 
-1. Write the forced `TASK:` line (spec and authority order: `references/notes.md`). Y and Z disagree → fix the side
-   the spec contradicts or stop and report; never edit code to match the check.
+1. Apply `references/notes.md` → TASK before editing; it owns spec/check conflict handling and test-repair scope.
 2. **Recall gate**, before first use of anything not opened this session (signature, endpoint, config key, price,
    figure, regulation): open its source, or label it *memory, unverified*.
 3. **Smallest correct change** (`rules/standards/principles.md`). Rewrite a whole file only if you authored it this
@@ -119,9 +118,10 @@ Iron law and gate chain: `references/verify.md`. Three parts:
 
 Code: live first (on the Mac, R19), then tests with teeth (`rules/standards/testing-guidelines.md`).
 
-On failure: a mechanical mistake → Step 4; a surprise → Step 2. **Hard bound:** after 3 failed fix-verify cycles on
-one issue, or when blocked outside your control (credentials, environment, permissions), stop and hand back with what
-was tried, the actual output and your hypothesis. Say exactly what cannot be verified.
+On failure: a mechanical mistake → Step 4; a surprise → Step 2. After 3 failed fix-verify cycles on one issue,
+a leaf hands back attempts, actual output and hypothesis. Main triggers a redesign (`Plan` leaf per
+`rules/standards/quality.md` → Completion) or splits the task (R34), rather than stopping at the retry limit.
+Stop only for external credentials, environment or owner permissions; state exactly what cannot be verified.
 
 ## Step 6 — Report outcome-first
 
@@ -129,11 +129,8 @@ No method scaffolding; each forced note becomes its plain sentence (`references/
 
 - Outcome-first, caveats mandatory, failures with their output: `rules/standards/principles.md`.
 - Delete scratch files and test artifacts you created; note the cleanup.
-- Write the forced `PENDING:` line every time, even for "none"; a named follow-up goes in the report as a next step
-  awaiting the user's go, naming who prescribed it. Other follow-ups only if they emerged from this task.
-- **Hostile-reviewer reread**, then the **artifact gate** (last check before sending): behavior changed with no
-  `TASK:` fact, outward action with no `AUTH:` fact, defect fixed with no `ISSUE:` sweep, prescribed follow-up
-  untaken with no `PENDING:` fact. Add what is owed (`references/notes.md`).
+- Apply `references/notes.md` → PENDING; other follow-ups only if they emerged from this task.
+- **Hostile-reviewer reread**, then `references/notes.md` → The artifact gate as the last check before sending.
 
 ## Gotchas
 

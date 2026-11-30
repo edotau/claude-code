@@ -52,10 +52,11 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
   profile only while credits are verified < 95%, an exhausted account (100% window or a remembered `402`/quota
   error). A gated step is skipped; the order does not change.
 - **Overlay `fallback: none|pin|agents|all`** (default from `AGENT_ERROR_FALLBACK` in the shell or vault env, else
-  `none`):
-  `none` runs the requested target only and exits non-zero with the reason, `pin` stops after the agent's pin,
-  `agents` also walks other agents, `all` is the full order ending on Claude;
-  review never falls back to Claude. A non-empty `fallback` goes on the `Ran on:` line.
+  `agents` for a bare top-level unconfined ask and `none` for a dispatched child or overlay-confined ask;
+  `rules/harness/providers.md` → Fallback): `none` runs the requested target only and exits non-zero with the reason,
+  `pin` stops after the agent's pin, `agents` also walks other agents, `all` is the full order ending on Claude; review
+  never falls back to Claude. Set `fallback: none` explicitly when a call must not change routes. A non-empty
+  `fallback` goes on the `Ran on:` line.
 - **Announced**: a target the preflight refuses prints `preflight: <requested> failed <check> (<detail>); chose
   <chosen>` (`preflight: note: <text>` for a skipped check) and lands in the dispatch record's `preflight` object.
   A run that ended on another step reads `ask: ran on <agent> · <account> · <model> · fallback from <requested>

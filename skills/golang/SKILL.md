@@ -23,10 +23,3 @@ Verification order: `rules/standards/quality.md` → Verification Order.
 
 For questions local source and `go doc` cannot answer, use the [web-explorer skill](../web-explorer/SKILL.md);
 its search and extraction instructions own the commands.
-
-## Gotchas
-
-- Check the module's `go` directive before using a newer API; an unsupported call breaks the build on older toolchains.
-- Every goroutine needs an exit and a waiter, so expose a blocking `Run(ctx)`:
-  [performance.md](references/performance.md).
-- Log or return an error, not both; `%w` makes a cause API: [errors-testing.md](references/errors-testing.md).
