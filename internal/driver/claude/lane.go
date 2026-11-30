@@ -22,7 +22,9 @@ func enterLane(name string) {
 			var dest string
 			if dest, err = worktree.Create(repo, name, worktree.CreateOptions{Session: "launch", Log: os.Stderr}); err == nil {
 				if err = proc.Chdir(dest); err == nil {
-					err = proc.Setenv("PWD", dest)
+					if envErr := proc.Setenv("PWD", dest); envErr != nil {
+						fmt.Fprintf(os.Stderr, "claude-code: entered quick lane %s but PWD not updated (%v)\n", name, envErr)
+					}
 				}
 			}
 		}
