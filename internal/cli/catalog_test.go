@@ -642,7 +642,15 @@ func TestOpencodeListLiveCheckColumn(t *testing.T) {
 			t.Errorf("%s check = %q (present %v), want %q", id, v, ok, c)
 		}
 	}
-	// a cache for another provider must not show
+	assertForeignCacheHidden(t)
+}
+
+// assertForeignCacheHidden replaces the cache with another provider's rows and expects none of them shown.
+func assertForeignCacheHidden(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(catalog.CheckCachePath()); err != nil {
+		t.Fatal(err)
+	}
 	if err := catalog.SaveCheckCache(catalog.CheckCache{Provider: "other",
 		Results: []serving.CheckResult{{ID: "glm-5-2", Status: "ok", Tools: "yes"}}}); err != nil {
 		t.Fatal(err)

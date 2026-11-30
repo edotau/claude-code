@@ -69,11 +69,8 @@ func buildProfiles(ctx context.Context) ([]profileEntry, error) {
 	}
 	out := []profileEntry{}
 	base := ""
-	for _, name := range reg.ProfilesOf(providers.GroupDatabricks) {
+	for _, name := range servingProfiles(reg) {
 		p := reg.Providers[name]
-		if reg.ServingRow(name) != nil || p.Auth.Login != "" || !providers.CredentialPresent(p) {
-			continue
-		}
 		snap, ok := serving.RecallCtx(ctx, p)
 		if !ok {
 			fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no cached listing, profile skipped "+
@@ -88,30 +85,47 @@ func buildProfiles(ctx context.Context) ([]profileEntry, error) {
 	return out, nil
 }
 
-// failedIDs is the MenuID set saved probes reject (picker drops, failed checks); no verdict stays listed.
-func failedIDs(p *providers.Provider) map[string]bool {
-	dropped, _ := catalog.PickerDropped(p)
-	out := providers.MenuIDSet(dropped)
-	checks, _ := catalog.LoadCheckCache(p.Name)
-	for id, r := range checks {
-		if r.Status == serving.StatusFail || r.Status == serving.StatusBroken {
-			out[providers.MenuID(id)] = true
+// servingProfiles is every signed-in Databricks serving profile in registry order; it reads no listing.
+func servingProfiles(reg *providers.Registry) []string {
+	var out []string
+	for _, name := range reg.ProfilesOf(providers.GroupDatabricks) {
+		p := reg.Providers[name]
+		if reg.ServingRow(name) == nil && p.Auth.Login == "" && providers.CredentialPresent(p) {
+			out = append(out, name)
 		}
 	}
 	return out
 }
 
-// profileModels maps p's READY chat endpoints to entries, leaving out unroutable ones and ids a saved probe rejected.
+// validIDs is the MenuID set whose last saved probe on p passed, minus picker drops; unprobed ids are not valid.
+func validIDs(p *providers.Provider) map[string]bool {
+	dropped, _ := catalog.PickerDropped(p)
+	hidden := providers.MenuIDSet(dropped)
+	checks, _ := catalog.LoadCheckCache(p.Name)
+	out := map[string]bool{}
+	for id, r := range checks {
+		if m := providers.MenuID(id); r.Status == serving.StatusOK && !hidden[m] {
+			out[m] = true
+		}
+	}
+	return out
+}
+
+// profileModels maps p's READY chat endpoints to entries, keeping only routable ids whose saved probe passed.
 func profileModels(p *providers.Provider, infos []providers.ModelInfo) []modelEntry {
 	out := []modelEntry{}
-	hidden := failedIDs(p)
+	valid := validIDs(p)
 	for _, info := range infos {
-		if !info.ReadyChat() || hidden[providers.MenuID(info.ID)] {
+		if !info.ReadyChat() || !valid[providers.MenuID(info.ID)] {
 			continue
 		}
 		if wire, ok, _ := providers.WireFor(p, info.ID); ok {
 			out = append(out, modelFor(p, info, wire))
 		}
+	}
+	if len(out) == 0 && len(infos) > 0 {
+		fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no passing probe yet "+
+			"(claude-code opencode catalog check --all --profile %s)\n", p.Name, p.Name)
 	}
 	return out
 }

@@ -261,3 +261,9 @@ test('models tab data groups every profile, sorted, with no base URL or path', a
   assert.equal(d.byProfile.dev[1].vision, true);
   assert.ok(!JSON.stringify(d).includes(BASE));
 });
+
+test('forProfile lists only its own profile, so each per-profile vendor tab holds one profile', async () => {
+  const { provider } = setup([], { listing: THREE, state: fakeState() });
+  assert.deepEqual((await provider.forProfile('qa').provideLanguageModelChatInformation()).map((i) => i.id), ['qa/m-qa']);
+  assert.deepEqual(await provider.forProfile('missing').provideLanguageModelChatInformation(), []);
+});

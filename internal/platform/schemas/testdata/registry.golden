@@ -64,7 +64,7 @@ model-prices | cache | 1 | state/harness/router/prices.json | internal/routing/c
 msg-log | log | 1 | state/harness/msgs/*/log.jsonl | internal/dev/worktree | keep
 notices | log | 1 | state/harness/notices/*.jsonl | internal/dev/worktree | keep
 oauth-usage-cache | cache | 1 | state/harness/cache/claude-oauth-usage.json | internal/dev/usage | keep
-opencode-models-check | cache | 2 | state/harness/opencode-models-check.json | internal/routing/catalog | keep
+opencode-models-check | cache | 3 | state/harness/opencode-models-check.json | internal/routing/catalog | keep
 opencode-overlay | derived | 1 | state/harness/opencode/*.json | internal/routing/agentconfig | keep
 pi-config | derived | 1 | state/harness/pi/*/runs/*/*.json | internal/driver/pi | clean:pi-runs
 pi-guard | derived | 1 | state/harness/pi/*/runs/*/guard.ts | internal/driver/pi | clean:pi-runs
