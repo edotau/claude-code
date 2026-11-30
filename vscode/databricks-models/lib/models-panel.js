@@ -29,6 +29,9 @@ th{color:var(--vscode-descriptionForeground);font-weight:normal}
 td.n{text-align:right;font-variant-numeric:tabular-nums}
 .badge{display:inline-block;padding:0 6px;border-radius:8px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);margin-right:4px}
 .muted{color:var(--vscode-descriptionForeground)}
+#profiles{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+details.menu{position:relative;margin:0}
+details.menu .list{position:absolute;z-index:1;display:flex;flex-direction:column;gap:6px;padding:8px;max-height:60vh;overflow:auto;background:var(--vscode-dropdown-background);border:1px solid var(--vscode-dropdown-border,var(--vscode-panel-border))}
 `;
 
 const SCRIPT = `
@@ -64,8 +67,30 @@ function section(p, q) {
   d.append(s, table);
   return [d, rows.length];
 }
+function allToggle() {
+  const label = el('label', undefined, 'sw'), box = el('input'), n = data.enabled.length;
+  box.type = 'checkbox';
+  box.checked = n > 0 && n === data.profiles.length;
+  box.indeterminate = n > 0 && n < data.profiles.length;
+  box.onchange = () => api.postMessage({ type: 'toggle', all: true, on: box.checked });
+  label.append(box, document.createTextNode('All profiles (' + n + '/' + data.profiles.length + ')'));
+  return label;
+}
+// More than MENU_AT profiles fold into a dropdown under the All switch; fewer stay inline.
+const MENU_AT = 3;
+let menuOpen = false;
+function profileControls() {
+  if (data.profiles.length <= MENU_AT) return [allToggle(), ...data.profiles.map(toggle)];
+  const menu = el('details', undefined, 'menu'), sum = el('summary', 'Profiles ▾');
+  menu.open = menuOpen;
+  menu.ontoggle = () => { menuOpen = menu.open; };
+  const list = el('div', undefined, 'list');
+  list.append(...data.profiles.map(toggle));
+  menu.append(sum, list);
+  return [allToggle(), menu];
+}
 function render() {
-  $('profiles').replaceChildren(...data.profiles.map(toggle));
+  $('profiles').replaceChildren(...profileControls());
   const q = $('q').value.trim().toLowerCase();
   const built = data.profiles.filter((p) => data.enabled.includes(p)).map((p) => section(p, q));
   $('sections').replaceChildren(...built.map(([d]) => d));
@@ -106,7 +131,7 @@ function showModelsPanel(provider, log) {
     panel.webview.onDidReceiveMessage((msg) => {
       if (msg.type === 'ready') return post();
       if (msg.type === 'refresh') return provider.refresh();
-      if (msg.type === 'toggle') return provider.setEnabled(msg.profile, msg.on === true);
+      if (msg.type === 'toggle') return provider.setEnabled(msg.all === true ? null : msg.profile, msg.on === true);
     }),
   ];
   panel.onDidDispose(() => {

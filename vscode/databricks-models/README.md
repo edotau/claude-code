@@ -5,9 +5,10 @@ Agents window. Requests go through the harness's loopback proxy; the model list 
 `claude-code configure vscode --models`, and each model uses its own wire (OpenAI chat/completions, Anthropic
 Messages or the OpenAI Responses API).
 
-`Databricks Models: Show Databricks Models` opens one editor tab: a checkbox per profile on top (built from the
-profiles the harness lists), then one collapsible section per enabled profile with its models (name, wire, context
-window, tool calling and vision badges). The status-bar item reads "Databricks: N profiles" and opens that tab.
+`Databricks Models: Show Databricks Models` opens one editor tab: an "All profiles" switch and a checkbox per profile
+on top (built from the profiles the harness lists; more than three fold into a "Profiles" dropdown), then one
+collapsible section per enabled profile with its models (name, wire, context window, tool calling and vision badges).
+The status-bar item reads "Databricks: N profiles" and opens that tab.
 
 The chat picker lists the models of every enabled profile at once. Each entry is named `<model> (<profile>)`, has the
 id `<profile>/<model id>` and sends its requests to its own profile's proxy base. The enabled profiles are kept in

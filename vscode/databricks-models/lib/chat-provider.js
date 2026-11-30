@@ -365,13 +365,16 @@ class ChatProvider {
     return { enabled: this.enabledOf(profiles), profiles };
   }
 
-  /** Turns one profile on or off; unknown profiles are ignored. Persists and asks VS Code to list again. */
+  /** Turns one profile (null: all) on or off; unknown ones are ignored. Persists and asks VS Code to list again. */
   async setEnabled(profile, on) {
     const { profiles } = await this.ensure();
-    if (!profiles.includes(profile)) return;
+    const names = profile === null ? profiles : [profile];
+    if (!names.every((p) => profiles.includes(p))) return;
     const next = new Set(this.enabledOf(profiles));
-    if (on) next.add(profile);
-    else next.delete(profile);
+    for (const p of names) {
+      if (on) next.add(p);
+      else next.delete(p);
+    }
     if (this.state) await this.state.update(ENABLED_KEY, profiles.filter((p) => next.has(p)));
     this.changed.fire();
   }

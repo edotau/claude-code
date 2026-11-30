@@ -216,6 +216,10 @@ test('only enabled profiles are listed; the choice persists, survives a restart 
   assert.deepEqual((await infosOf(setup([], { listing: THREE, state }).provider)).map((i) => i.id), ['prod/m-prod']);
   await first.setEnabled('qa', true);
   assert.deepEqual(state.store.get('databricksModels.enabledProfiles'), ['qa', 'prod'], 'listing order, from the stored choice');
+  await first.setEnabled(null, false);
+  assert.deepEqual(state.store.get('databricksModels.enabledProfiles'), [], 'the All switch turns every profile off');
+  await first.setEnabled(null, true);
+  assert.equal(state.store.get('databricksModels.enabledProfiles').length, 3, 'and every profile back on');
 });
 
 test('Refresh refetches the list and keeps the enabled profiles', async () => {
