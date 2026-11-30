@@ -117,9 +117,32 @@ func Busy(in *core.Input) core.Result {
 		busyWarn = fmt.Sprintf("worktree-busy: WARNING — %v", err)
 	}
 	notes, warn := noticeContext(ctx, in, run)
+	asks, askErr := openAsks(ctx, in)
+	busyWarn = core.JoinContext(busyWarn, askErr)
 	audits := strings.Join(worktree.AuditReports(), "\n")
 	// notes lead with fix-now directives, already recorded as delivered, so unbounded peer and audit text goes after
-	return core.Result{Context: core.JoinContext(notes, audits), Stderr: core.JoinContext(busyWarn, warn)}
+	return core.Result{Context: core.JoinContext(notes, audits, asks), Stderr: core.JoinContext(busyWarn, warn)}
+}
+
+// openAskLines caps the OPEN ASKS block, header included.
+const openAskLines = 8
+
+// openAsks ledgers a main session's typed prompt, then lists the session's open asks; stderr is the warning, if any.
+func openAsks(ctx context.Context, in *core.Input) (block, warn string) {
+	if !mainSession(ctx, in) {
+		return "", ""
+	}
+	p := strings.TrimSpace(in.Prompt)
+	if p != "" && !core.AutomatedDelivery(p) && !strings.HasPrefix(p, "[SYSTEM NOTIFICATION") && !strings.HasPrefix(p, "<task-notification") {
+		if _, err := worktree.NoteAsk(in.SessionID, p); err != nil {
+			warn = fmt.Sprintf("worktree-busy: WARNING — ask ledger: %v", err)
+		}
+	}
+	block, err := worktree.AsksContext(in.SessionID, openAskLines)
+	if err != nil {
+		warn = core.JoinContext(warn, fmt.Sprintf("worktree-busy: WARNING — ask ledger: %v", err))
+	}
+	return block, warn
 }
 
 // checkoutInfo is CheckoutPeersInfo's result.
