@@ -887,6 +887,7 @@ type dreamBenchEntry struct {
 	At       time.Time              `json:"at"`
 	Source   string                 `json:"source"`
 	Module   string                 `json:"module"`
+	Tool     string                 `json:"tool,omitempty"`
 	Pkg      string                 `json:"pkg"`
 	BeforeMS float64                `json:"before_ms"`
 	AfterMS  float64                `json:"after_ms"`
@@ -896,6 +897,7 @@ type dreamBenchEntry struct {
 type dreamHookRow struct {
 	T      time.Time `json:"t"`
 	Module string    `json:"module"`
+	Tool   string    `json:"tool"`
 	MS     *float64  `json:"ms"`
 	Sid    string    `json:"sid"`
 	N      int       `json:"n"`
@@ -903,8 +905,11 @@ type dreamHookRow struct {
 
 type dreamHookWindows struct{ before, after, recent []float64 }
 
+// dreamHookKey splits a module by tool, so a cheap path a hook stops matching does not read as a slowdown.
+type dreamHookKey struct{ module, tool string }
+
 func readDreamP95(dir string, now time.Time) ([]dreamBenchEntry, error) {
-	windows := map[string]*dreamHookWindows{}
+	windows := map[dreamHookKey]*dreamHookWindows{}
 	start := now.Add(-2 * dreamP95Window)
 	var errs []error
 	day := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, now.Location())
@@ -924,10 +929,16 @@ func readDreamP95(dir string, now time.Time) ([]dreamBenchEntry, error) {
 		errs = append(errs, f.Close()) // errors.Join drops a nil
 	}
 	var flags []dreamBenchEntry
-	for _, module := range slices.Sorted(maps.Keys(windows)) {
-		if before, after, ok := windows[module].regressed(); ok {
-			flags = append(flags, dreamBenchEntry{At: now, Source: "dream-p95", Module: module,
-				Pkg: dreamHookPackage(module), BeforeMS: before, AfterMS: after})
+	keys := slices.SortedFunc(maps.Keys(windows), func(a, b dreamHookKey) int {
+		if c := strings.Compare(a.module, b.module); c != 0 {
+			return c
+		}
+		return strings.Compare(a.tool, b.tool)
+	})
+	for _, key := range keys {
+		if before, after, ok := windows[key].regressed(); ok {
+			flags = append(flags, dreamBenchEntry{At: now, Source: "dream-p95", Module: key.module, Tool: key.tool,
+				Pkg: dreamHookPackage(key.module), BeforeMS: before, AfterMS: after})
 		}
 	}
 	return flags, errors.Join(errs...)
@@ -941,7 +952,7 @@ func (w *dreamHookWindows) regressed() (before, after float64, ok bool) {
 	return before, after, after > before*dreamP95Growth && dreamP95(w.recent) > before*dreamP95Growth
 }
 
-func scanDreamP95(r io.Reader, now time.Time, windows map[string]*dreamHookWindows) error {
+func scanDreamP95(r io.Reader, now time.Time, windows map[dreamHookKey]*dreamHookWindows) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(nil, 1<<20)
 	invalid, folded := 0, 0
@@ -962,10 +973,11 @@ func scanDreamP95(r io.Reader, now time.Time, windows map[string]*dreamHookWindo
 			invalid++
 			continue
 		}
-		w := windows[row.Module]
+		key := dreamHookKey{row.Module, row.Tool}
+		w := windows[key]
 		if w == nil {
 			w = &dreamHookWindows{}
-			windows[row.Module] = w
+			windows[key] = w
 		}
 		if row.T.Before(now.Add(-dreamP95Window)) {
 			w.before = append(w.before, *row.MS)
@@ -1018,7 +1030,11 @@ func dreamHookPackage(module string) string {
 }
 
 func dreamP95Line(flag dreamBenchEntry) string {
-	return fmt.Sprintf("hook p95 %s: %.3f -> %.3f ms (>20%%; >=%d runs/window)", flag.Module, flag.BeforeMS, flag.AfterMS, dreamP95MinRuns)
+	name := flag.Module
+	if flag.Tool != "" {
+		name += " (" + flag.Tool + ")"
+	}
+	return fmt.Sprintf("hook p95 %s: %.3f -> %.3f ms (>20%%; >=%d runs/window)", name, flag.BeforeMS, flag.AfterMS, dreamP95MinRuns)
 }
 
 func writeDreamP95(out io.Writer, flags []dreamBenchEntry, err error) {
