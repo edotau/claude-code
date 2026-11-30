@@ -220,9 +220,17 @@ func TestRTKSkipsAlreadyWrappedAndEmpty(t *testing.T) {
 
 // A command the Go port cannot decide runs as typed: the stand-in rtk would rewrite it, but the hook never forks it.
 func TestRTKUndecidedRunsAsTyped(t *testing.T) {
-	hosttest.FakeRTK(t)
+	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "forked")
+	bin := filepath.Join(dir, "rtk")
+	hosttest.WriteExec(t, bin, "#!/bin/sh\ntouch "+marker+"\nprintf 'rtk ls'\nexit 3\n")
+	t.Setenv(paths.RTKBinaryEnv, bin)
 	if got, ok := rtkOut(t, hosttest.RTKBashIn("ls")); ok {
 		t.Errorf("undecided command rewritten to %q, want as typed", got)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the hook forked rtk for an undecided command")
 	}
 }
 
