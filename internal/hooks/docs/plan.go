@@ -307,8 +307,11 @@ func withNotes(plan []byte, headings []textutil.Heading, notes []string) []byte 
 		}
 		break
 	}
-	out := append(bytes.TrimRight(plan[:end], "\n"), (lead + strings.Join(notes, "\n") + "\n\n")...)
-	return append(out, bytes.TrimLeft(plan[end:], "\n")...)
+	var out bytes.Buffer // a fresh buffer: appending to the trimmed prefix would overwrite plan's own tail
+	out.Write(bytes.TrimRight(plan[:end], "\r\n"))
+	out.WriteString(lead + strings.Join(notes, "\n") + "\n\n")
+	out.Write(bytes.TrimLeft(plan[end:], "\r\n"))
+	return out.Bytes()
 }
 
 var checkboxLine = sync.OnceValue(func() *regexp.Regexp {
