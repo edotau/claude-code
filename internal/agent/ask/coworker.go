@@ -590,7 +590,8 @@ func (r *askRun) pinLacks(model string) bool {
 	pin, err := agent.PinnedProfile(r.ctx, r.ag)
 	reg, rerr := providers.Load()
 	if err != nil || rerr != nil || pin == "" || reg.Providers[pin].Preset != providers.PresetDatabricks {
-		// no resolved Databricks pin (gemini's is Google or its own login): a databricks-* id takes the pool
+		// a PinnedProfile or providers.Load error, no pin, or a non-Databricks pin (gemini's is Google or its own login)
+		// all route a databricks-* id to the pool on purpose
 		return agentid.Routing(r.ag).GoogleOrDatabricks && strings.HasPrefix(strings.ToLower(model), models.DatabricksPrefix)
 	}
 	p := reg.Providers[pin]
