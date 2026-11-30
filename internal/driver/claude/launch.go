@@ -151,12 +151,20 @@ func typesLaneFlag(args []string) bool {
 		if a == "--" {
 			return false
 		}
-		name, _, _ := strings.Cut(a, "=")
-		if slices.Contains(laneFlags, name) {
+		if isLaneFlag(a) {
 			return true
 		}
 	}
 	return false
+}
+
+// isLaneFlag matches a laneFlags entry, its --long=value form or an attached short value (-r<id>, -w<name>).
+func isLaneFlag(a string) bool {
+	name, _, _ := strings.Cut(a, "=")
+	if slices.Contains(laneFlags, name) {
+		return true
+	}
+	return len(a) > 2 && a[0] == '-' && a[1] != '-' && strings.IndexByte("wprc", a[1]) >= 0
 }
 
 // dropHeadlessEntrypoint: an inherited IDE entrypoint would make claude record a headless run as interactive.

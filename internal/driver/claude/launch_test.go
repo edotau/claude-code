@@ -1302,3 +1302,104 @@ func TestClaudeBaseFollowsUnitEndpoint(t *testing.T) {
 		})
 	}
 }
+
+// laneCheckout chdirs into a temp checkout: a main one (.git dir) or a linked worktree (.git pointer file).
+func laneCheckout(t *testing.T, linked bool) {
+	t.Helper()
+	dir := t.TempDir()
+	if linked {
+		main := filepath.Join(dir, "main")
+		wt := filepath.Join(dir, "wt")
+		if err := os.MkdirAll(wt, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ptr := "gitdir: " + filepath.Join(main, ".git", "worktrees", "wt") + "\n"
+		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(ptr), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir = wt
+	} else if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+}
+
+func TestLaneModeEnvPrecedence(t *testing.T) {
+	hermetic(t, "")
+	for _, c := range []struct {
+		env, vault string
+		want       bool
+	}{
+		{"", "", true}, {"lanes", "", true}, {"off", "", false}, {"FALSE", "", false}, {"0", "", false},
+		{"", "off", false}, {"lanes", "off", true}, {"off", "lanes", false},
+	} {
+		if c.vault != "" {
+			vaulttest.Put(t, vault.Env, worktreeModeEnv, c.vault)
+		}
+		ctx := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: c.env})
+		if got := laneMode(ctx); got != c.want {
+			t.Errorf("env %q vault %q: laneMode = %v, want %v", c.env, c.vault, got, c.want)
+		}
+	}
+}
+
+func TestInMainCheckout(t *testing.T) {
+	laneCheckout(t, false)
+	if !inMainCheckout() {
+		t.Error("main checkout: inMainCheckout = false")
+	}
+	laneCheckout(t, true)
+	if inMainCheckout() {
+		t.Error("linked worktree: inMainCheckout = true")
+	}
+	t.Chdir(t.TempDir())
+	if inMainCheckout() {
+		t.Error("no checkout: inMainCheckout = true")
+	}
+}
+
+func TestLaneArgs(t *testing.T) {
+	hermetic(t, "")
+	laneCheckout(t, false)
+	re := regexp.MustCompile(`^quick-[0-9a-f]{6}$`)
+	for _, c := range []struct {
+		name string
+		o    agent.LaunchOptions
+		args []string
+		want bool
+	}{
+		{"interactive", agent.LaunchOptions{}, nil, true},
+		{"prompt arg", agent.LaunchOptions{}, []string{"fix it"}, true},
+		{"dispatch", agent.LaunchOptions{Dispatch: true}, nil, false},
+		{"resumed", agent.LaunchOptions{Resumed: true}, nil, false},
+		{"headless", agent.LaunchOptions{}, []string{"-p", "hi"}, false},
+		{"print long", agent.LaunchOptions{}, []string{"--print"}, false},
+		{"subcommand", agent.LaunchOptions{}, []string{"doctor"}, false},
+		{"session-id then subcommand", agent.LaunchOptions{}, []string{"--session-id", "x", "mcp"}, false},
+		{"worktree", agent.LaunchOptions{}, []string{"-w", "x"}, false},
+		{"worktree long", agent.LaunchOptions{}, []string{"--worktree", "x"}, false},
+		{"worktree =", agent.LaunchOptions{}, []string{"--worktree=x"}, false},
+		{"resume", agent.LaunchOptions{}, []string{"-r", "id"}, false},
+		{"resume attached", agent.LaunchOptions{}, []string{"-rabc123"}, false},
+		{"worktree attached", agent.LaunchOptions{}, []string{"-wfoo"}, false},
+		{"continue", agent.LaunchOptions{}, []string{"--continue"}, false},
+		{"continue short", agent.LaunchOptions{}, []string{"-c"}, false},
+		{"after --", agent.LaunchOptions{}, []string{"--", "-r", "-w"}, true},
+	} {
+		got := laneArgs(t.Context(), c.o, c.args)
+		if c.want && (len(got) != 2 || got[0] != "--worktree" || !re.MatchString(got[1])) {
+			t.Errorf("%s: laneArgs = %v, want --worktree quick-<6 hex>", c.name, got)
+		}
+		if !c.want && got != nil {
+			t.Errorf("%s: laneArgs = %v, want none", c.name, got)
+		}
+	}
+	off := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "off"})
+	if got := laneArgs(off, agent.LaunchOptions{}, nil); got != nil {
+		t.Errorf("WORKTREE_MODE=off: laneArgs = %v", got)
+	}
+	laneCheckout(t, true)
+	if got := laneArgs(t.Context(), agent.LaunchOptions{}, nil); got != nil {
+		t.Errorf("linked worktree: laneArgs = %v", got)
+	}
+}
