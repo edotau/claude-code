@@ -787,7 +787,7 @@ func stampIDs(name, prefix, text string, now time.Time) (string, int) {
 		}
 		n += stamped
 		if !slices.Equal(block, lines[i:end]) { // only a block settle changed is wrapped; the rest keeps its bytes
-			block = strings.Split(formatBankMarkdown(strings.Join(block, "\n")), "\n")
+			block = strings.Split(FormatMarkdown(strings.Join(block, "\n")), "\n")
 		}
 		out = append(out, block...)
 	}

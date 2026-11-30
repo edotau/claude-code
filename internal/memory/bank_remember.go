@@ -322,7 +322,7 @@ func stampedBlock(file, entry, text string, now time.Time) string {
 	for salt := 1; stamped == 1 && strings.Contains(text, "<!-- id:"+blockID(block[0])+" -->"); salt++ {
 		block, _ = settleBlockID(file, salt, lines, now) // an id text already carries: redraw
 	}
-	return formatBankMarkdown(strings.Join(block, "\n")) // the wrap keeps the marker on the first line
+	return FormatMarkdown(strings.Join(block, "\n")) // the wrap keeps the marker on the first line
 }
 
 // fenceOpenAtEnd reports whether text ends inside an unclosed code fence.
@@ -433,7 +433,7 @@ func appendReportLocked(label string, in ReportInput) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	report := formatBankMarkdown(cleanNewBlock(strings.TrimRight(in.Report, "\n"))) + "\n"
+	report := FormatMarkdown(cleanNewBlock(strings.TrimRight(in.Report, "\n"))) + "\n"
 	reportPath, err := createUnique(day+"-"+label, []byte(report))
 	if err != nil {
 		return nil, err
@@ -444,7 +444,7 @@ func appendReportLocked(label string, in ReportInput) ([]string, error) {
 	}
 	out := []string{reportPath, decisionsPath}
 	if text := decisionLines(day, label, in.Decisions); text != "" {
-		if err := appendText(decisionsPath, "# Decisions\n\n", formatBankMarkdown(text)); err != nil {
+		if err := appendText(decisionsPath, "# Decisions\n\n", FormatMarkdown(text)); err != nil {
 			return rollback(err)
 		}
 	} else if _, err := os.Stat(decisionsPath); err != nil {

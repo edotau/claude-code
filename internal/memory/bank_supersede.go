@@ -63,7 +63,7 @@ type bankDoc struct {
 
 // setBlock splices block i, wrapped, into the file text over its old bytes; every other byte stays as loaded.
 func (d *bankDoc) setBlock(i int, block string) {
-	block = formatBankMarkdown(block)
+	block = FormatMarkdown(block)
 	start, old := d.starts[i], d.blocks[i]
 	d.text = d.text[:start] + block + d.text[start+len(old):]
 	for j := i + 1; j < len(d.starts); j++ {

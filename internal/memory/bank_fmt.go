@@ -90,7 +90,7 @@ func formatFiles(files []string, check bool) (changed []string, err error) {
 		if rerr != nil {
 			return changed, rerr
 		}
-		next := formatBankMarkdown(string(data))
+		next := FormatMarkdown(string(data))
 		if next == string(data) {
 			continue
 		}
@@ -108,8 +108,8 @@ func formatFiles(files []string, check bool) (changed []string, err error) {
 	return changed, nil
 }
 
-// formatBankMarkdown wraps over-width list/paragraph lines idempotently (space runs collapse); fences, tables pass.
-func formatBankMarkdown(text string) string {
+// FormatMarkdown wraps over-width list/paragraph lines idempotently (space runs collapse); fences, tables pass.
+func FormatMarkdown(text string) string {
 	lines := strings.Split(text, "\n")
 	out := make([]string, 0, len(lines))
 	var scan bankScan
@@ -162,7 +162,7 @@ func passThroughLine(trimmed string) bool {
 		bankFmtComment().MatchString(trimmed)
 }
 
-// groupLogicalLines groups physical lines into logical lines, mirroring formatBankMarkdown's state machine exactly.
+// groupLogicalLines groups physical lines into logical lines, mirroring FormatMarkdown's state machine exactly.
 func groupLogicalLines(text string) [][]string {
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
@@ -186,7 +186,7 @@ type lineGrouper struct {
 
 func (g *lineGrouper) open(line string) { g.groups = append(g.groups, []string{line}) }
 
-// special opens a group for a line formatBankMarkdown passes through untouched; false means a content line.
+// special opens a group for a line FormatMarkdown passes through untouched; false means a content line.
 func (g *lineGrouper) special(i int, line string) bool {
 	if !g.scan.special(i, line) {
 		return false

@@ -38,7 +38,7 @@ func BenchmarkFormatBankMarkdown(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(text)))
 	for b.Loop() {
-		_ = formatBankMarkdown(text)
+		_ = FormatMarkdown(text)
 	}
 }
 
@@ -113,7 +113,7 @@ func markerRunCases() []wrapCase {
 	}
 }
 
-// untouchedCases are the over-width surfaces formatBankMarkdown must leave byte-identical.
+// untouchedCases are the over-width surfaces FormatMarkdown must leave byte-identical.
 func untouchedCases() []wrapCase {
 	return []wrapCase{
 		{
@@ -151,16 +151,16 @@ func untouchedCases() []wrapCase {
 	}
 }
 
-// runWrapCases checks formatBankMarkdown(input) == want for every case.
+// runWrapCases checks FormatMarkdown(input) == want for every case.
 func runWrapCases(t *testing.T, cases []wrapCase) {
 	t.Helper()
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := formatBankMarkdown(c.input)
+			got := FormatMarkdown(c.input)
 			if got != c.want {
-				t.Errorf("formatBankMarkdown(%q)\n got: %q\nwant: %q", c.input, got, c.want)
+				t.Errorf("FormatMarkdown(%q)\n got: %q\nwant: %q", c.input, got, c.want)
 			}
-			if again := formatBankMarkdown(got); again != got {
+			if again := FormatMarkdown(got); again != got {
 				t.Errorf("not idempotent\nonce:  %q\ntwice: %q", got, again)
 			}
 		})
@@ -176,7 +176,7 @@ func TestFormatBankMarkdownWrapTable(t *testing.T) {
 func TestFormatBankMarkdownInlineRulesMarkersCloseOnTheirLine(t *testing.T) {
 	t.Parallel()
 	long := "- " + strings.TrimSpace(strings.Repeat("word ", 40))
-	got := formatBankMarkdown("- quotes <!-- RULES:BEGIN -->x<!-- RULES:END --> inline\n" + long + "\n")
+	got := FormatMarkdown("- quotes <!-- RULES:BEGIN -->x<!-- RULES:END --> inline\n" + long + "\n")
 	if got == "- quotes <!-- RULES:BEGIN -->x<!-- RULES:END --> inline\n"+long+"\n" {
 		t.Fatalf("the bullet after an inline RULES pair was left unwrapped:\n%s", got)
 	}
@@ -207,7 +207,7 @@ func TestFormatBankMarkdownMatchesFenceRun(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fenced := c.open + "\n" + c.inner + "\n- " + longLine + "\n  continuation\n" + c.close + "\n"
 			input, want := fenced+longLine, fenced+wrapped
-			if got := formatBankMarkdown(input); got != want {
+			if got := FormatMarkdown(input); got != want {
 				t.Fatalf("fenced code or following prose changed incorrectly:\n got: %q\nwant: %q", got, want)
 			}
 			if got := logicalLineCount(want); got != 6 {
@@ -230,14 +230,14 @@ func TestFormatBankMarkdownNeverSplitsProtectedSpans(t *testing.T) {
 
 	link := "[" + strings.Join(repeatWords(6), " ") + "](http://example.com/a/b/c/with/a/long/path/here)"
 	line := "read " + link + " " + strings.Join(repeatWords(10), " ")
-	out := formatBankMarkdown(line)
+	out := FormatMarkdown(line)
 	if !strings.Contains(out, link) {
 		t.Fatalf("link split or altered:\n%s", out)
 	}
 
 	marker := "<!-- id:abcdef0123456789 -->"
 	line = "- " + strings.Join(repeatWords(12), " ") + " " + marker + " " + strings.Join(repeatWords(3), " ")
-	out = formatBankMarkdown(line)
+	out = FormatMarkdown(line)
 	if !strings.Contains(out, marker) {
 		t.Fatalf("HTML comment marker split or altered:\n%s", out)
 	}
@@ -247,7 +247,7 @@ func assertProtectedCodeSpan(t *testing.T) {
 	t.Helper()
 	longCode := "`" + strings.Join(repeatWords(13), " ") + "`" // spaces inside: 13*10+12 = 142 runes, >120
 	line := "see " + longCode + " for details"
-	out := formatBankMarkdown(line)
+	out := FormatMarkdown(line)
 	if !strings.Contains(out, longCode) {
 		t.Fatalf("code span split or altered:\n%s", out)
 	}
@@ -263,7 +263,7 @@ func utf8RuneCount(s string) int { return len([]rune(s)) }
 func TestFormatBankMarkdownUnsplittableTokenStaysOverWidth(t *testing.T) {
 	t.Parallel()
 	token := strings.Repeat("y", 150)
-	out := formatBankMarkdown("- " + token)
+	out := FormatMarkdown("- " + token)
 	assertUnsplittableTokenLine(t, out, token)
 }
 
@@ -306,7 +306,7 @@ run ` + "`claude-code memory fmt --check`" + ` before committing. <!-- id:deadbe
 // Asserts word-equality, not byte-equality: whitespace runs collapse.
 func TestFormatBankMarkdownLosslessWordEquality(t *testing.T) {
 	t.Parallel()
-	out := formatBankMarkdown(bankFmtFixture)
+	out := FormatMarkdown(bankFmtFixture)
 	before := strings.Fields(bankFmtFixture)
 	after := strings.Fields(out)
 	if len(before) != len(after) {
@@ -321,15 +321,15 @@ func TestFormatBankMarkdownLosslessWordEquality(t *testing.T) {
 
 func TestFormatBankMarkdownIdempotent(t *testing.T) {
 	t.Parallel()
-	once := formatBankMarkdown(bankFmtFixture)
-	twice := formatBankMarkdown(once)
+	once := FormatMarkdown(bankFmtFixture)
+	twice := FormatMarkdown(once)
 	if once != twice {
 		t.Fatalf("not idempotent on the fixture:\nonce:\n%s\ntwice:\n%s", once, twice)
 	}
 
 	indented := "   " + strings.Join(repeatWords(15), " ")
-	once = formatBankMarkdown(indented)
-	twice = formatBankMarkdown(once)
+	once = FormatMarkdown(indented)
+	twice = FormatMarkdown(once)
 	if once != twice {
 		t.Fatalf("not idempotent on an indented paragraph:\nonce:\n%s\ntwice:\n%s", once, twice)
 	}
@@ -564,7 +564,7 @@ func TestWrapKeepsIDOnFirstLine(t *testing.T) {
 	for n := 16; n < 26; n++ { // slide "##" and "~~~" across the break column
 		in := "- " + strings.Repeat("word ", n) + "## not a heading ~~~ not a fence " + strings.Repeat("tail ", 14) +
 			"<!-- id:0a1b2c3d -->"
-		out := formatBankMarkdown(in)
+		out := FormatMarkdown(in)
 		lines := strings.Split(out, "\n")
 		if len(lines) < 2 || entryID(lines) != "0a1b2c3d" || !strings.HasSuffix(lines[0], " <!-- id:0a1b2c3d -->") {
 			t.Fatalf("marker left line 0:\n%s", out)
@@ -590,7 +590,7 @@ func assertLintClean(t *testing.T, block string) {
 // assertWrapped fails unless the wrap leaves block as it is and every line fits mdlint.Width.
 func assertWrapped(t *testing.T, block string) {
 	t.Helper()
-	if formatBankMarkdown(block) != block {
+	if FormatMarkdown(block) != block {
 		t.Errorf("block is not wrapped:\n%s", block)
 	}
 	for ln := range strings.SplitSeq(block, "\n") {
@@ -606,12 +606,12 @@ func TestWrapIDBoundaryAndLineEndings(t *testing.T) {
 			prefix, suffix := "- word ", " <!-- id:12345678 -->"
 			width := n - len(prefix+suffix)
 			in := prefix + strings.Repeat("x ", width/2) + strings.Repeat("x", width%2) + suffix + ending
-			out := formatBankMarkdown(in)
+			out := FormatMarkdown(in)
 			lines := strings.Split(out, "\n")
 			if entryID(lines) != "12345678" || !strings.HasSuffix(out, ending) {
 				t.Errorf("lost id or line ending: %q => %q", in, out)
 			}
-			if formatBankMarkdown(out) != out {
+			if FormatMarkdown(out) != out {
 				t.Errorf("not idempotent: %q", out)
 			}
 			for _, line := range lines {
@@ -632,8 +632,8 @@ func TestWrapWideTokenAndNestedList(t *testing.T) {
 		"    - " + strings.Repeat("nested words ", 25) + "<!-- id:12345678 -->",
 		"- " + strings.Repeat("before ", 20) + "``literal ` <!-- id:11111111 --> code`` after <!-- id:12345678 -->",
 	} {
-		out := formatBankMarkdown(line)
-		if entryID(strings.Split(out, "\n")) != "12345678" || formatBankMarkdown(out) != out {
+		out := FormatMarkdown(line)
+		if entryID(strings.Split(out, "\n")) != "12345678" || FormatMarkdown(out) != out {
 			t.Errorf("lost identity or not idempotent: %q", out)
 		}
 		if !strings.Contains(out, strings.Repeat("x", mdlint.Width+1)) && strings.Contains(line, "xxxxx") {
@@ -652,7 +652,7 @@ func TestWrapWideTokenAndNestedList(t *testing.T) {
 
 func TestWrapKeepsInlineIDOnFirstLine(t *testing.T) {
 	in := "- " + strings.Repeat("before ", 25) + "<!-- id:12345678 --> trailing words"
-	out := formatBankMarkdown(in)
+	out := FormatMarkdown(in)
 	if entryID(strings.Split(out, "\n")) != "12345678" || !strings.Contains(out, "trailing words") {
 		t.Fatalf("non-final marker left line 0 or lost text: %q", out)
 	}

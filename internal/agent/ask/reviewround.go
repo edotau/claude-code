@@ -1082,5 +1082,5 @@ func writeReviewReport(st *reviewFile) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
-	return path, paths.AtomicWrite(path, []byte(st.markdown()), 0o644)
+	return path, paths.AtomicWrite(path, []byte(memory.FormatMarkdown(st.markdown())), 0o644) // as memory fmt would
 }

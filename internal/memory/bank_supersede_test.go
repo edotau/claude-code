@@ -204,7 +204,7 @@ func TestPartlyStruckTitleStaysLive(t *testing.T) {
 }
 
 func TestReviseDeclarationGrammar(t *testing.T) {
-	bullet := formatBankMarkdown(markReplaced("- "+strings.Repeat("Convention ", 20)+"<!-- id:bbbbbbbb -->\nBody.", "deadbeef", "2026-11-13"))
+	bullet := FormatMarkdown(markReplaced("- "+strings.Repeat("Convention ", 20)+"<!-- id:bbbbbbbb -->\nBody.", "deadbeef", "2026-11-13"))
 	if got := replacedBy(bullet); got != "deadbeef" {
 		t.Errorf("formatted bullet pointer = %q in %q", got, bullet)
 	}

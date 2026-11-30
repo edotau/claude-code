@@ -629,7 +629,7 @@ func headingSlot(ents []DocEntry, order []string, section string) int {
 
 // formatNewLines wraps the lines one op wrote; entries it did not write keep their bytes.
 func formatNewLines(lines []string) []string {
-	return strings.Split(formatBankMarkdown(strings.Join(lines, "\n")), "\n")
+	return strings.Split(FormatMarkdown(strings.Join(lines, "\n")), "\n")
 }
 
 func opAdd(d Doc, o Op, env env) (Doc, OpResult) {
