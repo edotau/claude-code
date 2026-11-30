@@ -40,6 +40,7 @@ func TestInstructionFileMainOnly(t *testing.T) {
 		{"dispatched redirect via symlink", "D", bashIn(dir, "echo x >> link.txt"), core.Block},
 		{"dispatched bash apply_patch", "D", bashIn("/tmp/r", "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: CLAUDE.md\n@@\n-a\n+b\n*** End Patch\nEOF"), core.Block},
 		{"dispatched /bin/ln", "D", bashIn("/tmp/r", "/bin/ln -sf x CLAUDE.md"), core.Block},
+		{"dispatched generated agent definition", "D", bashIn("/tmp/r", "git checkout -- agents/claude.md"), core.Allow},
 		{"dispatched other file", "D", bashIn("/tmp/r", "echo x > README.md"), core.Allow},
 	} {
 		t.Run(c.name, func(t *testing.T) {

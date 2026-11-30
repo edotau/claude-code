@@ -539,8 +539,11 @@ func substitutes(s string) bool { return strings.Contains(s, "$(") || strings.Co
 func dropInertHeredocs(cmd string) string {
 	return core.DropHeredocBodies(cmd, true, func(lines []string, i int) int {
 		delim, quoted, dash, ok := core.InertHeredocStart(lines[i])
-		if !ok {
-			return -1
+		if !ok { // `cd d && cat > f <<'EOF'`: the owning segment writes a file, the rest of the line is judged as usual
+			if delim, ok = core.CompoundDataHeredoc(lines[i]); !ok {
+				return -1
+			}
+			quoted = true
 		}
 		end := core.HeredocEnd(lines, i+1, delim, dash)
 		// An unquoted delimiter expands substitutions in the body, so a body holding one is not inert.

@@ -79,7 +79,11 @@ func firstInstruction(targets []string) string {
 	return ""
 }
 
+// instructionFile is a guarded basename, except the generated agents/claude.md (a symlink to CLAUDE.md still hits).
 func instructionFile(p string) bool {
+	if filepath.Base(p) == "claude.md" && filepath.Base(filepath.Dir(p)) == "agents" {
+		return false
+	}
 	base := paths.FoldCase(filepath.Base(p))
 	return slices.ContainsFunc(instructionNames, func(n string) bool { return base == paths.FoldCase(n) })
 }

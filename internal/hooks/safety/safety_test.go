@@ -34,6 +34,7 @@ var inertMentions = []string{
 	"cat <<EOF > notes.md\nsudo ls\nEOF",
 	"cat <<'EOF' > n.md\nsudo ls\n$(sudo id)\nEOF",
 	"tee n.md <<EOF\nsudo ls\nEOF",
+	"cd /tmp && cat > n.go <<'EOF'\nvar c = `bash -c \"sudo ls\"`\nEOF\ngo vet ./...",
 }
 
 // stillCaught run, or feed an interpreter, a denied shape that inert contexts must not hide.
@@ -54,6 +55,7 @@ var stillCaught = []struct {
 	{"cat <<EOF > f\n$(sudo ls)\nEOF", core.Block},
 	{"cat <<EOF | sh\nsudo ls\nEOF", core.Block},
 	{"cat <<EOF > >(sh)\nsudo ls\nEOF", core.Block},
+	{"cd /tmp && tee n <<'EOF' | sh\nsudo ls\nEOF", core.Block},
 	{"rm -rf ./build", core.Allow},
 }
 

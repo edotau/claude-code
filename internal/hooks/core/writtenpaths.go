@@ -503,6 +503,21 @@ func heredocTail(lines []string) bool {
 	return false
 }
 
+// CompoundDataHeredoc is dataHeredocStart for a line whose heredoc segment is not piped on, so no shell reads the body.
+func CompoundDataHeredoc(line string) (string, bool) {
+	delim, ok := dataHeredocStart(line)
+	if !ok {
+		return "", false
+	}
+	segs, seps := shell.SegmentsSep(line)
+	for k, seg := range segs {
+		if HeredocOp().MatchString(seg) {
+			return delim, seps[k] != "|" && seps[k] != "|&"
+		}
+	}
+	return "", false
+}
+
 // dataHeredocStart finds one quoted `<<'DELIM'` on a `cat > f` or `tee f` segment; other segments are checked as usual.
 func dataHeredocStart(line string) (string, bool) {
 	ms := HeredocOp().FindAllStringSubmatch(line, -1)
