@@ -145,9 +145,7 @@ func finishExtract(o ExtractRunOptions, rep extractRunReport, w io.Writer) error
 }
 
 func printExtractClasses(w io.Writer, rep extractRunReport) error {
-	classified := 0
 	for _, c := range rep.Classes {
-		classified += c.Files
 		effect := c.Effect
 		if c.Proposed {
 			effect += "(proposed)"
@@ -161,14 +159,16 @@ func printExtractClasses(w io.Writer, rep extractRunReport) error {
 			}
 		}
 	}
-	candidates := 0
+	classified, unclassified := 0, 0
 	for _, r := range rep.Rows {
-		if r.Action != extractKeep {
-			candidates++
+		if r.Class != "" {
+			classified++
+		} else if r.Action != extractKeep {
+			unclassified++
 		}
 	}
 	_, err := fmt.Fprintf(w, "dry run: nothing deleted; %d classes, %d files; %d candidates unclassified\n",
-		len(rep.Classes), classified, candidates-classified)
+		len(rep.Classes), classified, unclassified)
 	return err
 }
 
