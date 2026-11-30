@@ -13,8 +13,8 @@ rebuild the plan. `Agent: in-context` = the leaf does it itself.
   (`agents ask --carry --overlay '{"agent":"<a>","model":"m"}'`).
 - `Mode:`, `Owns:`, `Method:`, `Verify:`, `Acceptance:` are conventions, not routing hooks. `Task:` identifies a plan
   task for the hook's slot claim (`Task: Phase W.k`): the hand-back then carries its `verify:` result. `Tier:
-  fast|standard|deep|frontier` (own line) sets the task tier that picks an unpinned run's model (`agent.TaskTier`); without it
-  the wording decides. A gate-run leaf that only reports carries `Tier: fast`.
+  fast|standard|deep|frontier` (own line) sets the task tier that picks an unpinned run's model (`agent.TaskTier`);
+  without it the wording decides. A gate-run leaf that only reports carries `Tier: fast`.
 - `Owns:` absolute paths and forbidden files; the report lists the files actually changed. `Method:` the skill.
   `Context:` evidence, decisions, plan path. `Constraints:` applicable rules and the shared-tree rule.
   `Verify:` a scoped command; `Acceptance:` its observable outcome. `Workflow:` a saved Workflow, only when requested.
