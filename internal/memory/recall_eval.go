@@ -10,7 +10,7 @@ import (
 type EvalParams struct {
 	PointerRunes int             // pointer rune cap; 0 = default 100
 	Sentence     bool            // pointers end at their first full sentence
-	Snippet      bool            // pointers show the body sentence with the most query terms
+	NoSnippet    bool            // pointers show the entry title instead of its best-matching sentence
 	BlockCap     int             // total block cap in chars; 0 = default 900
 	Floor        float64         // relative score floor; 0 = default 0.5
 	Embed        bool            // run the embedding stage; eval never writes backoff markers or the query-vector cache
@@ -20,15 +20,12 @@ type EvalParams struct {
 }
 
 // tune is the live recall settings for p's prompt.
-func (p EvalParams) tune(prompt string) recallParams {
+func (p EvalParams) tune() recallParams {
 	t := recallTune
 	if p.PointerRunes > 0 {
 		t.pointerRunes = p.PointerRunes
 	}
 	t.sentence = p.Sentence
-	if p.Snippet {
-		t.snippetTerms = contentTerms(prompt)
-	}
 	if p.BlockCap > 0 {
 		t.capChars = p.BlockCap
 	}
@@ -46,7 +43,7 @@ func RecallEval(ctx context.Context, prompt string, p EvalParams) (text string, 
 	defer evalMu.Unlock()
 	saved := recallTune
 	defer func() { recallTune = saved }()
-	recallTune = p.tune(prompt)
+	recallTune = p.tune()
 	savedWait := embedRecallWait
 	if p.EmbedWait > 0 {
 		embedRecallWait = p.EmbedWait
@@ -57,8 +54,12 @@ func RecallEval(ctx context.Context, prompt string, p EvalParams) (text string, 
 	if seen == nil {
 		seen = map[string]bool{}
 	}
-	picks, _ := recallPicksSeen(ctx, seen, prompt, p.Embed, false)
-	text, hits := recallContextFor(picks, !seen[expandKey], seen["turn:3"])
+	picks, trace := recallPicksSeen(ctx, seen, prompt, p.Embed, false)
+	terms := trace.terms
+	if p.NoSnippet {
+		terms = nil
+	}
+	text, hits := recallContextFor(picks, !seen[expandKey], seen["turn:3"], terms)
 	bodies, _, _, _ := recallBudget(seen["turn:3"])
 	for i, h := range hits {
 		ids = append(ids, h.ID)

@@ -38,13 +38,13 @@ func recallPicksSeen(ctx context.Context, seen map[string]bool, query string, se
 	q := textutil.TruncateRunes(strings.TrimSpace(query), recallQueryCapRunes)
 	tokens := textutil.Tokenize(q)
 	terms := contentQueryTerms(tokens)
+	trace.terms = terms
 	var tr *recallTrace
 	if explain {
 		tr = &trace
-		trace.terms = terms
 		recallCacheInfo(tr)
 	}
-	if skipRecallQuery(q, tokens, semantic) {
+	if skipRecallQuery(q, tokens) {
 		trace.embeddings = "skipped: empty, command, update child or fewer than four distinct terms"
 		return nil, trace
 	}
@@ -99,8 +99,8 @@ func lexicalSufficient(seen map[string]bool, terms []string, ranked []SearchHit,
 	return true
 }
 
-func skipRecallQuery(query string, tokens []string, semantic bool) bool {
-	return query == "" || (semantic && (strings.HasPrefix(query, "/") || IsUpdateChild())) || distinctCount(tokens, 3) < recallMinTerms
+func skipRecallQuery(query string, tokens []string) bool {
+	return query == "" || strings.HasPrefix(query, "/") || IsUpdateChild() || distinctCount(tokens, 3) < recallMinTerms
 }
 
 type semanticReady struct {
@@ -166,9 +166,10 @@ func recallBodyLine(e memoryEntry) string {
 	return assets.MemoryRecallLine(e.file, flat, true)
 }
 
-func recallPointerLine(e memoryEntry) string {
-	if len(recallTune.snippetTerms) > 0 {
-		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+bestSentence(e.body, recallTune.snippetTerms), recallTune.pointerRunes), false)
+// recallPointerLine shows the body sentence matching most of terms, else the entry's title line.
+func recallPointerLine(e memoryEntry, terms []string) string {
+	if sent := bestSentence(e.body, terms); len(terms) > 0 && sent != "" {
+		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+sent, recallTune.pointerRunes), false)
 	}
 	if recallTune.sentence {
 		return assets.MemoryRecallLine("", firstSentence(e.pointer()), false)
@@ -224,11 +225,11 @@ func capRecallPreview(s string, limit int) string {
 }
 
 // recallContext renders the prompt recall and returns only the hits whose line survived the char cap.
-func recallContext(picks []recallPick, expand bool) (string, []SearchHit) {
-	return recallContextFor(picks, expand, false)
+func recallContext(picks []recallPick, expand bool, terms []string) (string, []SearchHit) {
+	return recallContextFor(picks, expand, false, terms)
 }
 
-func recallContextFor(picks []recallPick, expand, warm bool) (string, []SearchHit) {
+func recallContextFor(picks []recallPick, expand, warm bool, terms []string) (string, []SearchHit) {
 	if len(picks) == 0 {
 		return "", nil
 	}
@@ -241,7 +242,7 @@ func recallContextFor(picks []recallPick, expand, warm bool) (string, []SearchHi
 		if i < bodies {
 			lines[i] = "\n" + recallBodyLine(p.entry)
 		} else {
-			lines[i] = "\n" + recallPointerLine(p.entry)
+			lines[i] = "\n" + recallPointerLine(p.entry, terms)
 		}
 		b.WriteString(lines[i])
 	}
@@ -262,20 +263,17 @@ func recallContextFor(picks []recallPick, expand, warm bool) (string, []SearchHi
 func recallBudget(warm bool) (bodies, pointers, capChars int, floor float64) {
 	t := recallTune
 	if warm {
-		return 1, 2, t.capChars / 2, 0.6
+		return 1, 2, recallWarmCapChars, 0.6
 	}
 	return recallBodies, recallPointers, t.capChars, t.floor
 }
 
-// PromptRecall is the UserPromptSubmit recall block for prompt, "" when nothing clears the floor.
-func PromptRecall(ctx context.Context, sessionID, prompt string, warn io.Writer) string {
+// PromptRecall is the keyword-only UserPromptSubmit recall block (embedding cost ~250ms and precision), "" on no match.
+func PromptRecall(ctx context.Context, sessionID, prompt string) string {
 	defer FlushRecallTiming()
-	picks, trace := recallPicks(ctx, sessionID, prompt, true, false)
-	if trace.degraded != nil && os.Getenv("CLAUDE_RECALL_SEMANTIC") != "0" { // the deliberate opt-out is not a degradation
-		fmt.Fprintf(warn, "memory-recall: keyword-only (%s)\n", textutil.CapRunes(trace.degraded.Error(), 120, "…"))
-	}
+	picks, trace := recallPicks(ctx, sessionID, prompt, false, false)
 	expand := !trace.seen[expandKey]
-	context, hits := recallContextFor(picks, expand, trace.seen["turn:3"])
+	context, hits := recallContextFor(picks, expand, trace.seen["turn:3"], trace.terms)
 	if context == "" {
 		return ""
 	}
@@ -485,7 +483,6 @@ type recallParams struct {
 	sentence     bool // pointers end at their first full sentence instead of a rune cap
 	capChars     int
 	floor        float64
-	snippetTerms []string // pointers show the body sentence matching most of these terms; nil = the entry's title
 }
 
 var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, floor: recallScoreFloor}
@@ -499,7 +496,8 @@ const (
 	recallK               = 3 // AgentRecall's pointer count
 	recallBodyCapRunes    = 160
 	recallPointerCapRunes = 100
-	recallTotalCapChars   = 900
+	recallTotalCapChars   = 600 // the 2026-11-30 sweep: same recall as 900 with 18% less text
+	recallWarmCapChars    = 450
 	recallScoreFloor      = 0.5 // keep hits within half of the top score: BM25 is unnormalised
 	// Require several content terms to exclude coincidental overlap.
 	recallMinMatched = 2
@@ -974,10 +972,10 @@ func (t *recallTrace) selected(picks []recallPick, expand bool) {
 	if t == nil {
 		return
 	}
-	context, _ := recallContext(picks, expand)
+	context, _ := recallContext(picks, expand, t.terms)
 	for i, p := range picks {
 		outcome := "over cap"
-		line := recallPointerLine(p.entry)
+		line := recallPointerLine(p.entry, t.terms)
 		if i < recallBodies {
 			line = recallBodyLine(p.entry)
 		}

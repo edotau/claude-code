@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -565,7 +564,7 @@ func (e *parityEnv) shot() parityShot {
 	s := parityShot{files: bankMarkdown(e.t)}
 	s.ids = entryIDs(s.files)
 	for _, q := range parityQueries {
-		s.recall = append(s.recall, q+"\n"+norm(memory.PromptRecall(context.Background(), "", q, io.Discard)))
+		s.recall = append(s.recall, q+"\n"+norm(memory.PromptRecall(context.Background(), "", q)))
 		var hits []string
 		for _, h := range memory.SearchBank(q, 5) {
 			hits = append(hits, fmt.Sprintf("%s|%s|%s|%d|%.6f|%s", h.Bank, norm(h.File), h.ID, h.Matched, h.Score, h.Block))

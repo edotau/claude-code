@@ -100,11 +100,11 @@ func wantRecallBodies(t *testing.T, got string, lines []string) {
 // wantRecallPointers requires expandable pointers with one date, newest decision first.
 func wantRecallPointers(t *testing.T, got string, pointers []string) {
 	t.Helper()
-	pointer := regexp.MustCompile(`^- (\S+) · \d{4}-\d{2}-\d{2} — Zebra`)
+	pointer := regexp.MustCompile(`^- (\S+) · \S`) // id, then the body sentence matching the prompt
 	for _, l := range pointers {
 		m := pointer.FindStringSubmatch(l)
 		if m == nil {
-			t.Fatalf("not a pointer with one date: %q", l)
+			t.Fatalf("not an id pointer: %q", l)
 		}
 		if _, _, err := ShowBlock(m[1]); err != nil {
 			t.Errorf("pointer id %s does not expand: %v", m[1], err)
@@ -126,7 +126,7 @@ func TestRecallEntriesFilterOrderAndExpand(t *testing.T) {
 	writeBank(t, "conventions.md", "# C\n\n- Zebra quota limiter fallback convention rule <!-- id:aaaa0005 -->\n")
 	writeBank(t, "archive/decisionLog-2026-09.md", "# D\n\n## 2026-09-01 — Zebra quota limiter archived choice <!-- id:aaaa0006 -->\n\nzebra quota limiter fallback archived\n\n"+
 		"## 2026-09-02 — Quokka burrow tunnel survey archived <!-- id:aaaa0007 -->\n\nquokka burrow tunnel survey results\n")
-	got := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback", io.Discard)
+	got := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback")
 	if !strings.HasPrefix(got, "<!-- memory-recall;") {
 		t.Fatalf("header missing: %q", got)
 	}
@@ -141,11 +141,11 @@ func TestRecallEntriesFilterOrderAndExpand(t *testing.T) {
 	}
 	wantRecallBodies(t, got, lines)
 	wantRecallPointers(t, got, lines[2:])
-	if again := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback", io.Discard); strings.Contains(again, "aaaa0005") || strings.Contains(again, "aaaa0004") {
+	if again := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback"); strings.Contains(again, "aaaa0005") || strings.Contains(again, "aaaa0004") {
 		t.Errorf("bodies already in context must not repeat:\n%s", again)
 	}
 
-	if arch := PromptRecall(context.Background(), "s2", "quokka burrow tunnel survey", io.Discard); !strings.Contains(arch, "aaaa0007") && !strings.Contains(arch, "Quokka burrow") {
+	if arch := PromptRecall(context.Background(), "s2", "quokka burrow tunnel survey"); !strings.Contains(arch, "aaaa0007") && !strings.Contains(arch, "Quokka burrow") {
 		t.Errorf("archive must answer when nothing current matches: %q", arch)
 	}
 }
@@ -206,7 +206,7 @@ func TestRecallBlendsCosineWithKeyword(t *testing.T) {
 	cwd := t.TempDir()
 	const prompt = "walrus harbour tide ledger zeta"
 
-	base := PromptRecall(context.Background(), "a", prompt, io.Discard)
+	base := semanticRecall("a", prompt)
 	if strings.Contains(base, "bbbb0006") || strings.Contains(base, "bbbb0007") {
 		t.Fatalf("fixture invalid: keyword-only already surfaces the gamma entries:\n%s", base)
 	}
@@ -214,7 +214,7 @@ func TestRecallBlendsCosineWithKeyword(t *testing.T) {
 	if _, _, err := embedChanged(context.Background(), cwd, c); err != nil {
 		t.Fatal(err)
 	}
-	blended := PromptRecall(context.Background(), "b", prompt, io.Discard)
+	blended := semanticRecall("b", prompt)
 	if !strings.Contains(blended, "bbbb0006") || !strings.Contains(blended, "bbbb0007") {
 		t.Errorf("cosine must lift the gamma entries into the five slots:\n%s", blended)
 	}
@@ -252,9 +252,9 @@ func TestRecallFallsBackToKeywordOnTimeout(t *testing.T) {
 	if _, _, err := embedChanged(context.Background(), cwd, useEmbedServer(t, slowVecServer(t, 0))); err != nil {
 		t.Fatal(err)
 	}
-	want := PromptRecall(context.Background(), "kw", prompt, io.Discard) // semantic on, fast endpoint
+	want := semanticRecall("kw", prompt) // semantic on, fast endpoint
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "0")
-	keyword := PromptRecall(context.Background(), "kw0", prompt, io.Discard)
+	keyword := semanticRecall("kw0", prompt)
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
 	if want == keyword {
 		t.Fatalf("fixture invalid: blend and keyword results are identical:\n%s", keyword)
@@ -266,7 +266,7 @@ func TestRecallFallsBackToKeywordOnTimeout(t *testing.T) {
 	useEmbedServer(t, slowVecServer(t, 10*time.Second))
 	_ = os.RemoveAll(filepath.Join(paths.MemoryStateDir(), "queryvec")) // the fast run cached this prompt's vector
 	start := time.Now()
-	got := PromptRecall(context.Background(), "slow", prompt, io.Discard)
+	got := semanticRecall("slow", prompt)
 	if el := time.Since(start); el > 600*time.Millisecond {
 		t.Errorf("recall took %s with a stalled endpoint, budget is ~100ms", el)
 	}
@@ -280,10 +280,10 @@ func TestRecallNoArchiveFallbackWhenCurrentIsSeen(t *testing.T) {
 	recallEnv(t)
 	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Zebra quota limiter current <!-- id:aaaa0002 -->\n\nzebra quota limiter fallback current\n")
 	writeBank(t, "archive/decisionLog-2026-09.md", "# D\n\n## 2026-09-01 — Zebra quota limiter outdated <!-- id:aaaa0006 -->\n\nzebra quota limiter fallback outdated\n")
-	if first := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback", io.Discard); !strings.Contains(first, "aaaa0002") {
+	if first := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback"); !strings.Contains(first, "aaaa0002") {
 		t.Fatalf("setup: %q", first)
 	}
-	if again := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback", io.Discard); again != "" {
+	if again := PromptRecall(context.Background(), "s1", "zebra quota limiter fallback"); again != "" {
 		t.Errorf("seen current entry must not be replaced by the archive:\n%s", again)
 	}
 }
@@ -295,14 +295,14 @@ func TestRecallSemanticReachesZeroOverlapEntry(t *testing.T) {
 		"## 2026-10-19 — Walrus harbour plain choice <!-- id:cccc0002 -->\n\nwalrus harbour plain\n")
 	cwd := t.TempDir()
 	const prompt = "hello world foo bar zeta"
-	if got := PromptRecall(context.Background(), "k", prompt, io.Discard); got != "" {
+	if got := PromptRecall(context.Background(), "k", prompt); got != "" {
 		t.Fatalf("fixture invalid: keyword-only already answers: %q", got)
 	}
 	c := useEmbedServer(t, slowVecServer(t, 0))
 	if _, _, err := embedChanged(context.Background(), cwd, c); err != nil {
 		t.Fatal(err)
 	}
-	got := PromptRecall(context.Background(), "s", prompt, io.Discard)
+	got := semanticRecall("s", prompt)
 	if !strings.Contains(got, "cccc0001") || strings.Contains(got, "cccc0002") {
 		t.Errorf("want only the semantically close entry:\n%s", got)
 	}
@@ -329,7 +329,7 @@ func TestRecallSemanticSkipsSeenBeforeTopK(t *testing.T) {
 		}
 	}
 	markSeen("sess", seen, false) // the five closest are already in context
-	got := PromptRecall(context.Background(), "sess", "hello world foo bar zeta", io.Discard)
+	got := semanticRecall("sess", "hello world foo bar zeta")
 	if !strings.Contains(got, "dddd0006") {
 		t.Errorf("the sixth entry never surfaced:\n%s", got)
 	}
@@ -346,10 +346,10 @@ func TestRecallNoArchiveFallbackWhenSemanticMatchSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 	const prompt = "hello world foo bar zeta"
-	if first := PromptRecall(context.Background(), "sm", prompt, io.Discard); !strings.Contains(first, "eeee0001") {
+	if first := semanticRecall("sm", prompt); !strings.Contains(first, "eeee0001") {
 		t.Fatalf("setup: semantic match not recalled: %q", first)
 	}
-	if again := PromptRecall(context.Background(), "sm", prompt, io.Discard); again != "" {
+	if again := semanticRecall("sm", prompt); again != "" {
 		t.Errorf("seen semantic match must not let the archive answer:\n%s", again)
 	}
 }
@@ -368,7 +368,7 @@ func TestRecallUncachedEntryKeepsFullKeywordScore(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBank(t, "decisionLog.md", plain("edited after the index")) // ffff0001 now has no valid vector
-	got := PromptRecall(context.Background(), "u", "walrus harbour tide ledger zeta", io.Discard)
+	got := PromptRecall(context.Background(), "u", "walrus harbour tide ledger zeta")
 	if !strings.Contains(got, "ffff0001") || strings.Contains(got, "ffff0002") {
 		t.Errorf("the uncached keyword match must retain its full score and floor out the weaker semantic match:\n%s", got)
 	}
@@ -612,8 +612,8 @@ func TestRecallExpandHeaderOncePerSessionAndNativeLabel(t *testing.T) {
 	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "zebra-topic.md"),
 		"---\nname: zebra-topic\ndescription: zebra quota limiter fallback guidance\n---\nbody\n")
 	const sid = "51111111-2222-4333-8444-555555555555"
-	first := PromptRecall(context.Background(), sid, "zebra quota limiter fallback", io.Discard)
-	second := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey", io.Discard)
+	first := PromptRecall(context.Background(), sid, "zebra quota limiter fallback")
+	second := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey")
 	if !strings.HasPrefix(first, "<!-- memory-recall; expand:") || !strings.HasPrefix(second, "<!-- memory-recall -->") {
 		t.Fatalf("expand header must lead the first block only:\n%s\n---\n%s", first, second)
 	}
@@ -624,14 +624,14 @@ func TestRecallExpandHeaderOncePerSessionAndNativeLabel(t *testing.T) {
 		t.Errorf("typed-bank hit must keep its label:\n%s", first)
 	}
 	resetSeen(sid, "")
-	if got := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey", io.Discard); !strings.HasPrefix(got, "<!-- memory-recall; expand:") {
+	if got := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey"); !strings.HasPrefix(got, "<!-- memory-recall; expand:") {
 		t.Errorf("a restarted seen set must show the expand header again: %q", got)
 	}
 }
 
 func TestRecallTraceSelectedUsesTheRealHeader(t *testing.T) {
 	mk := func(id uint64, title string) recallPick {
-		return recallPick{entry: memoryEntry{id: fmt.Sprintf("id%d", id), file: strings.Repeat("f", 216) + ".md",
+		return recallPick{entry: memoryEntry{id: fmt.Sprintf("id%d", id), file: strings.Repeat("f", 66) + ".md",
 			typ: "convention", body: strings.Repeat("alpha ", 60), title: title}, hit: SearchHit{sum: id}}
 	}
 	picks := []recallPick{mk(1, "t"), mk(2, "t"), mk(3, strings.Repeat("p", 80))}
@@ -652,7 +652,7 @@ func TestRecallPreviewCapsAtWordBoundaries(t *testing.T) {
 	body := strings.Repeat("éclair ", 21)
 	title := strings.Repeat("éclair ", 12)
 	pick := recallPick{entry: memoryEntry{id: id, file: "f.md", body: body + "boundary tail", title: title + "boundary tail"}}
-	got, hits := recallContext([]recallPick{pick, pick, pick}, true)
+	got, hits := recallContext([]recallPick{pick, pick, pick}, true, nil)
 	lines := strings.Split(got, "\n")
 	if len(hits) != 3 || len(lines) != 4 {
 		t.Fatalf("want two bodies and a pointer: %q", got)
@@ -789,7 +789,7 @@ func benchRecallColdWarm(b *testing.B, run func()) {
 
 func BenchmarkPromptRecall(b *testing.B) {
 	benchRecallColdWarm(b, func() {
-		if PromptRecall(context.Background(), "", benchRecallPrompt, io.Discard) == "" {
+		if PromptRecall(context.Background(), "", benchRecallPrompt) == "" {
 			b.Fatal("prompt recall returned nothing")
 		}
 	})
@@ -842,7 +842,7 @@ func TestRecallTimingStages(t *testing.T) {
 	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Zebrafish pipeline timing choice <!-- id:bbbb0001 -->\n\nzebrafish pipeline timing notes rationale\n")
 	prompt := "zebrafish pipeline timing notes"
 	paths := map[string]func() string{
-		"prompt": func() string { return PromptRecall(context.Background(), "", prompt, io.Discard) },
+		"prompt": func() string { return PromptRecall(context.Background(), "", prompt) },
 		"agent": func() string {
 			b, _ := AgentRecall(context.Background(), "", prompt)
 			return b
@@ -876,7 +876,7 @@ func TestRecallTimingOffIsSilent(t *testing.T) {
 	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Zebrafish pipeline timing choice <!-- id:bbbb0001 -->\n\nzebrafish pipeline timing notes rationale\n")
 	t.Setenv("CLAUDE_RECALL_TIMING", "")
 	stdout, stderr := redirectStd(t, func() {
-		PromptRecall(context.Background(), "", "zebrafish pipeline timing notes", io.Discard)
+		PromptRecall(context.Background(), "", "zebrafish pipeline timing notes")
 		AgentRecall(context.Background(), "", "zebrafish pipeline timing notes")
 		Search(SearchOptions{Query: "zebrafish pipeline", K: 5})
 		FlushRecallTiming()
@@ -914,18 +914,18 @@ func TestRecallLexicalShortCircuit(t *testing.T) {
 	calls = 0
 
 	// (a) strong unseen lexical hits skip embedQuery (0 calls).
-	got := PromptRecall(context.Background(), "s-lex", "zebra quota limiter fallback", io.Discard)
+	got := semanticRecall("s-lex", "zebra quota limiter fallback")
 	if !strings.Contains(got, "aaaa0001") || !strings.Contains(got, "aaaa0002") || calls != 0 {
 		t.Fatalf("strong unseen hits: calls=%d, got:\n%s", calls, got)
 	}
 	// (c) already-seen lexical hits still invoke embedQuery.
-	_ = PromptRecall(context.Background(), "s-lex", "zebra quota limiter fallback", io.Discard)
+	_ = semanticRecall("s-lex", "zebra quota limiter fallback")
 	if calls != 1 {
 		t.Fatalf("seen lexical hits must fall through to embedQuery: calls=%d, want 1", calls)
 	}
 	// (b) weak/no lexical hits still invoke embedQuery.
 	calls = 0
-	semGot := PromptRecall(context.Background(), "s-weak", "hello world foo bar gamma", io.Discard)
+	semGot := semanticRecall("s-weak", "hello world foo bar gamma")
 	if calls != 1 || !strings.Contains(semGot, "aaaa0003") {
 		t.Fatalf("weak lexical hits must invoke embedQuery: calls=%d, got:\n%s", calls, semGot)
 	}
@@ -1011,7 +1011,7 @@ func BenchmarkPromptRecallSemantic(b *testing.B) {
 		benchSemanticCorpus(b)
 		queryVec := queryVecFile(benchEmbedModel, prompt)
 		call := func(i int) {
-			if PromptRecall(context.Background(), fmt.Sprintf("bench-sem-%d", i), prompt, io.Discard) == "" {
+			if PromptRecall(context.Background(), fmt.Sprintf("bench-sem-%d", i), prompt) == "" {
 				b.Fatal("prompt recall returned nothing")
 			}
 		}
@@ -1038,7 +1038,7 @@ func BenchmarkPromptRecallSemantic(b *testing.B) {
 func BenchmarkRecallWrites(b *testing.B) {
 	benchRecallCorpus(b)
 	picks, _ := recallPicks(context.Background(), "", benchRecallPrompt, false, false)
-	_, hits := recallContextFor(picks, true, false)
+	_, hits := recallContextFor(picks, true, false, nil)
 	if len(hits) == 0 {
 		b.Fatal("recall injected no hits")
 	}
@@ -1050,4 +1050,15 @@ func BenchmarkRecallWrites(b *testing.B) {
 		markSeen(sid, hits, true)
 		i++
 	}
+}
+
+// semanticRecall is PromptRecall with the keyword+cosine blend it no longer runs, seen set included.
+func semanticRecall(session, prompt string) string {
+	picks, tr := recallPicks(context.Background(), session, prompt, true, false)
+	expand := !tr.seen[expandKey]
+	out, hits := recallContextFor(picks, expand, tr.seen["turn:3"], tr.terms)
+	if out != "" {
+		markSeen(session, hits, expand)
+	}
+	return out
 }
