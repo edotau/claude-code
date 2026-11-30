@@ -53,6 +53,7 @@ type telemetryLine struct {
 	Cache   string             `json:"cache,omitempty"` // paths.CacheSummary at record time
 	Legs    map[string]float64 `json:"legs,omitempty"`  // Row.Legs in ms
 	Build   string             `json:"build,omitempty"` // Build() of the writing binary; absent on older rows
+	Hist    []int              `json:"hist,omitempty"`  // folded rows: calls per foldHistEdges bucket
 }
 
 // Build is the id `make install` stamps into the binary; "dev" for an unstamped build.
@@ -166,7 +167,7 @@ func appendRows(dir, file string, rows []Row, now, deadline time.Time) {
 			continue
 		}
 		line, err := json.Marshal(telemetryLine{now.Format(time.RFC3339), r.Event, r.Module, float64(r.Dur) / float64(time.Millisecond), r.Outcome,
-			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache, legsMs(r.Legs), Build()})
+			r.Sid[:min(len(r.Sid), telemetrySidLen)], r.Tool, r.Rule, r.Verdict, 0, cache, legsMs(r.Legs), Build(), nil})
 		if err != nil {
 			return
 		}

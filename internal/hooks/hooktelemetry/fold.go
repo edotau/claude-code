@@ -11,12 +11,28 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
+// foldHistEdges are the bucket upper bounds in ms; the last bucket also takes anything above.
+var foldHistEdges = [4]float64{0.1, 0.25, 0.5, 1}
+
 // foldEntry counts one hook's sub-millisecond passes inside the pending minute.
 type foldEntry struct {
 	Event  string  `json:"event"`
 	Module string  `json:"module"`
 	N      int     `json:"n"`
 	Max    float64 `json:"max"`
+	Hist   [4]int  `json:"hist"` // passes per foldHistEdges bucket
+}
+
+func foldBucket(ms float64) int {
+	return min(sort.SearchFloat64s(foldHistEdges[:], ms), len(foldHistEdges)-1)
+}
+
+// histSlice is Hist as a slice, nil for a pending entry written before histograms (all zero).
+func (e foldEntry) histSlice() []int {
+	if e.Hist == ([4]int{}) {
+		return nil
+	}
+	return e.Hist[:]
 }
 
 // foldState is the pending minute of counters, kept beside the day file until the minute rolls over.
@@ -55,13 +71,17 @@ func saveFold(file string, st foldState) {
 // add counts the row into st.
 func (st *foldState) add(r Row) {
 	ms := float64(r.Dur) / float64(time.Millisecond)
+	b := foldBucket(ms)
 	for i, e := range st.Rows {
 		if e.Event == r.Event && e.Module == r.Module {
 			st.Rows[i].N, st.Rows[i].Max = e.N+1, max(e.Max, ms)
+			st.Rows[i].Hist[b]++
 			return
 		}
 	}
-	st.Rows = append(st.Rows, foldEntry{r.Event, r.Module, 1, ms})
+	var hist [len(foldHistEdges)]int
+	hist[b] = 1
+	st.Rows = append(st.Rows, foldEntry{r.Event, r.Module, 1, ms, hist})
 }
 
 // addCache returns st with stats summed into its per-name cache counters.
@@ -97,7 +117,7 @@ func (st foldState) flushLines() [][]byte {
 	var out [][]byte
 	cache := st.cacheSummary()
 	for _, e := range st.Rows {
-		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Cache: cache, Build: st.Build})
+		line, err := json.Marshal(telemetryLine{T: st.Minute, Event: e.Event, Module: e.Module, Ms: e.Max, Outcome: OutcomeOK, N: e.N, Hist: e.histSlice(), Cache: cache, Build: st.Build})
 		if err == nil {
 			cache = "" // the minute's cache sums ride the first row only
 			out = append(out, append(line, '\n'))

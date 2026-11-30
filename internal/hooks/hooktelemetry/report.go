@@ -40,6 +40,7 @@ type signalRow struct {
 	MS      jsontext.Value `json:"ms"`
 	N       int            `json:"n"`
 	Build   string         `json:"build"`
+	Hist    []int          `json:"hist"`
 }
 
 type signalRule struct{ rule, module string }
@@ -198,7 +199,7 @@ func (s *Report) add(line []byte, view View) {
 // addPending counts the minute of folded passes not yet flushed to the day file.
 func (s *Report) addPending(file string, view View) {
 	for _, e := range loadFold(file).Rows {
-		s.addRow(signalRow{Module: e.Module, Outcome: OutcomeOK, MS: strconv.AppendFloat(nil, e.Max, 'f', -1, 64), N: e.N}, view)
+		s.addRow(signalRow{Module: e.Module, Outcome: OutcomeOK, MS: strconv.AppendFloat(nil, e.Max, 'f', -1, 64), N: e.N, Hist: e.histSlice()}, view)
 	}
 }
 
@@ -282,7 +283,7 @@ type Module struct {
 	Fires, Denies, Overruns int
 	P50, P95                float64
 	HasDuration             bool
-	Wait                    map[string]float64 // summed ms per tool ("" when the event has none); a folded row counts max x n
+	Wait                    map[string]float64 // summed ms per tool ("" when the event has none); folded rows: see record
 }
 
 type moduleStats struct {
@@ -290,20 +291,35 @@ type moduleStats struct {
 	durations []float64
 }
 
+// record adds one row; a folded histogram row adds one sample per call at its bucket edge, else its max once.
 func (m *moduleStats) record(row signalRow) {
 	switch row.Outcome {
 	case "deny", "block":
 		m.Denies++
 	case "overrun":
 		m.Overruns++
+		return // counted apart, never a p95 sample
+	}
+	if len(row.Hist) > 0 {
+		for i, calls := range row.Hist[:min(len(row.Hist), len(foldHistEdges))] {
+			for range calls {
+				m.sample(foldHistEdges[i], row.Tool, 1)
+			}
+		}
+		return
 	}
 	if ms, err := strconv.ParseFloat(string(row.MS), 64); err == nil && ms >= 0 && len(row.MS) > 0 && row.MS[0] <= '9' {
-		m.durations = append(m.durations, ms)
-		if m.Wait == nil {
-			m.Wait = map[string]float64{}
-		}
-		m.Wait[row.Tool] += ms * float64(max(1, row.N))
+		m.sample(ms, row.Tool, max(1, row.N))
 	}
+}
+
+// sample adds one duration; weight is how many passes it stands for in Wait.
+func (m *moduleStats) sample(ms float64, tool string, weight int) {
+	m.durations = append(m.durations, ms)
+	if m.Wait == nil {
+		m.Wait = map[string]float64{}
+	}
+	m.Wait[tool] += ms * float64(weight)
 }
 
 func (s Report) Modules() []Module {
