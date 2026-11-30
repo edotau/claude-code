@@ -684,6 +684,46 @@ func TestWithLandRunWaitsInLine(t *testing.T) {
 	}
 }
 
+// A land that meets a held land lock is staged and returns; the drainer starts once the lock is free.
+func TestLandStagesWhenLandLockHeld(t *testing.T) {
+	repo, _, wt := laneLandFixture(t)
+	landFixtureWrite(t, wt, "f.txt", "A\n", "feat: a")
+	oldWait, oldPoll, oldSpawn := maxLandWait, pollInterval, drainSpawn
+	t.Cleanup(func() { maxLandWait, pollInterval, drainSpawn = oldWait, oldPoll, oldSpawn })
+	maxLandWait, pollInterval = 30*time.Millisecond, 5*time.Millisecond
+	spawns := 0
+	drainSpawn = func(string) bool { spawns++; return true }
+
+	var out bytes.Buffer
+	req := laneRequest("a", &out)
+	var staged *landOutcome
+	var stageErr, busyErr error
+	ran, err := paths.TryFileLock(operationLeasePath(repo.Main, landRunName), 0, func() error {
+		req.Stage = true
+		staged, stageErr = Land(t.Context(), repo, req)
+		req.Stage = false
+		_, busyErr = Land(t.Context(), repo, req)
+		return nil
+	})
+	if err != nil || !ran {
+		t.Fatalf("hold the lease: ran=%v err=%v", ran, err)
+	}
+	if stageErr != nil {
+		t.Fatalf("Stage land: %v", stageErr)
+	}
+	requireContains(t, "staged line", staged.Staged, "staged")
+	if _, ok := StagedFor(t.Context(), repo, "a"); !ok {
+		t.Fatal("StagedFor: lane not queued as staged")
+	}
+	if busyErr == nil {
+		t.Fatal("no-stage land returned nil, want the another-land-is-running error")
+	}
+	requireContains(t, "no-stage error", busyErr.Error(), "another land is running")
+	if !EnsureDrainer(repo) || spawns != 1 {
+		t.Fatalf("EnsureDrainer spawned %d drainers, want 1", spawns)
+	}
+}
+
 // A commit on main during the gate re-checks instead of failing, and both attempts are recorded.
 func TestPromoteRevalidates(t *testing.T) {
 	repo, main, wt := laneLandFixture(t)
