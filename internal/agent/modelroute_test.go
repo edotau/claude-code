@@ -167,13 +167,20 @@ func TestResolveModelRefuses(t *testing.T) {
 	reg := routeRegistry(t)
 	for _, c := range [][3]string{
 		{"claude", "", "gemini-4-argon-high"}, {"codex", "", "claude-opus-5-5"}, {"codex", "ultra", "claude-opus-5-5"},
-		{"claude", "ultra", "databricks-claude-opus-5-5"}, {"gemini", "dev", "gpt-6-1-sol"},
+		{"gemini", "dev", "gpt-6-1-sol"},
 		{"gemini", "antigravity", "gpt-oss-120b-high"}, {"gemini", "antigravity", "claude-sonnet-5-5-xhigh"},
 		{"gemini", "antigravity", "gemini-3-8-flash-xhigh"}, {"gemini", "antigravity", "gemini-4-argon-xhigh"},
-		{"gemini", "antigravity", "databricks-claude-sonnet-5-5"}, {"gemini", "antigravity", "claude-haiku-5-5"},
+		{"gemini", "antigravity", "claude-haiku-5-5"}, {"gemini", "antigravity", "databricks-claude-haiku-5-5"},
 	} {
 		if _, err := resolveQ(reg, ModelQuery{Agent: c[0], Profile: c[1], Model: c[2], Session: "prod"}, time.Now()); !errors.Is(err, ErrModelRoute) {
 			t.Errorf("%s --profile %s %s: err = %v; want ErrModelRoute", c[0], c[1], c[2], err)
+		}
+	}
+	// a databricks- id on another row is judged and spelled as that row's own id, never refused for its prefix
+	for _, c := range [][4]string{{"claude", "ultra", "databricks-claude-opus-5-5", "claude-opus-5-5"},
+		{"gemini", "antigravity", "databricks-claude-sonnet-5-5", "claude-sonnet-5-5"}} {
+		if r, err := resolveQ(reg, ModelQuery{Agent: c[0], Profile: c[1], Model: c[2], Session: "prod"}, time.Now()); err != nil || r.Model != c[3] {
+			t.Errorf("%s --profile %s %s = %+v, %v; want %s", c[0], c[1], c[2], r, err, c[3])
 		}
 	}
 	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "dev", Model: "opus", Session: "prod"}, time.Now()); err != nil || r.Model != "databricks-gemini-4-argon" {
