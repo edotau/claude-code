@@ -399,11 +399,11 @@ func TestHookFlagWrongEventErrors(t *testing.T) {
 	if code != 1 || !strings.Contains(errb, `no module on Stop named "rtk-rewrite"`) {
 		t.Errorf("hook Stop --rtk-rewrite = %d %q, want exit 1 naming the event", code, errb)
 	}
-	if code, _, _ := runFlags("Stop", strings.NewReader(`{}`), "--safety-scan"); code != core.ExitBlock {
-		t.Errorf("hook Stop --safety-scan = %d, want ExitBlock (guard-like names fail closed)", code)
+	if code, _, _ := runFlags("Stop", strings.NewReader(`{}`), "--safety-scan"); code != 0 {
+		t.Errorf("hook Stop --safety-scan = %d, want 0 (non-PreToolUse events never block)", code)
 	}
-	if code, _, _ := runFlags("docs-placement", strings.NewReader(`{}`)); code != core.ExitBlock {
-		t.Errorf("stale bare `hook docs-placement` = %d, want ExitBlock", code)
+	if code, _, _ := runFlags("docs-placement", strings.NewReader(`{}`)); code != 0 {
+		t.Errorf("stale bare `hook docs-placement` = %d, want 0", code)
 	}
 	if code, _, errb := runFlags("PreToolUse", strings.NewReader(`{}`), "--docs-plan-gate"); code != core.ExitBlock ||
 		!strings.Contains(errb, "claude-code agents sync") {

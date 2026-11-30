@@ -148,11 +148,15 @@ func TestRunEventGateBlocksUnparseablePayload(t *testing.T) {
 // A retired name is a loud no-op, never a silent exit 1; an unknown guard name fails closed.
 func TestRetiredAndUnknownGuardHookNames(t *testing.T) {
 	var out, errw bytes.Buffer
-	if code := RunArgs("old-bash-guard", nil, strings.NewReader(`{}`), &out, &errw); code != core.ExitBlock || errw.Len() == 0 {
-		t.Errorf("unknown guard: code %d stderr %q", code, errw.String())
+	if code := RunArgs("PreToolUse", []string{"--old-bash-guard"}, strings.NewReader(`{}`), &out, &errw); code != core.ExitBlock || errw.Len() == 0 {
+		t.Errorf("unknown guard on PreToolUse: code %d stderr %q", code, errw.String())
 	}
 	errw.Reset()
-	if code := RunArgs("access-trace", nil, strings.NewReader(`{}`), &out, &errw); code != 1 {
+	if code := RunArgs("Stop", []string{"--old-bash-guard"}, strings.NewReader(`{}`), &out, &errw); code != 0 || errw.Len() == 0 {
+		t.Errorf("unknown guard on Stop proceeds with a note: code %d stderr %q", code, errw.String())
+	}
+	errw.Reset()
+	if code := RunArgs("PreToolUse", []string{"--access-trace"}, strings.NewReader(`{}`), &out, &errw); code != 1 {
 		t.Errorf("a removed non-guard name exits 1, got %d", code)
 	}
 }

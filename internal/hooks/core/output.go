@@ -141,7 +141,7 @@ func DialectOf(name string) Dialect {
 	return Dialect{Build: func(event string, r Result) string { return claudeDoc(event, r, claudeStyle{}) }}
 }
 
-// Emit writes a merged Result and returns the exit code; a block with no JSON channel or a failed write is exit 2.
+// Emit writes a merged Result and returns the exit code; a block with no JSON channel or a PreToolUse write failure is exit 2.
 func Emit(name, event string, r Result, stdout, stderr io.Writer) int {
 	build := DialectOf(name).Build
 	if r.Stderr != "" {
@@ -157,6 +157,9 @@ func Emit(name, event string, r Result, stdout, stderr io.Writer) int {
 	if out := build(event, r); out != "" {
 		if _, err := fmt.Fprintln(stdout, out); err != nil {
 			fmt.Fprintf(stderr, "hook: write output: %v\n", err)
+			if event != "PreToolUse" {
+				return ExitProceed
+			}
 			return ExitBlock
 		}
 	}

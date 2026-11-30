@@ -39,8 +39,12 @@ func TestEmitStdoutFailureBlocks(t *testing.T) {
 			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
 				var stderr bytes.Buffer
 				code := Emit(tc.agent, tc.event, tc.result, failingOutputWriter{partial: mode.partial}, &stderr)
-				if code != ExitBlock {
-					t.Errorf("Emit exit = %d, want %d after stdout failure", code, ExitBlock)
+				want := ExitProceed
+				if tc.event == "PreToolUse" {
+					want = ExitBlock
+				}
+				if code != want {
+					t.Errorf("Emit exit = %d, want %d after stdout failure", code, want)
 				}
 				if want := "hook: write output: " + io.ErrClosedPipe.Error() + "\n"; stderr.String() != want {
 					t.Errorf("stderr = %q, want %q", stderr.String(), want)

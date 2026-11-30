@@ -657,7 +657,7 @@ func declaredOn(name, event string) bool {
 // RunArgs is `hook <Event> [--<module>|--all|--async]`; an unknown event or module fails closed if it reads as a guard.
 func RunArgs(event string, flags []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !slices.Contains(settings.HookEvents(), event) {
-		return unknownHook(event, "unknown hook event", stderr)
+		return unknownHook(event, event, "unknown hook event", stderr)
 	}
 	switch {
 	case len(flags) > 0 && flags[0] == secrets.JobFlag:
@@ -689,11 +689,15 @@ func unknownModule(event, name string, stderr io.Writer) int {
 	what := "no module on " + event + " named"
 	spec, declared := core.SpecOf(name)
 	if !declared {
-		return unknownHook(name, what, stderr)
+		return unknownHook(event, name, what, stderr)
 	}
 	if !slices.ContainsFunc(settings.Specs(), func(s settings.EventSpec) bool { return s.Name == name && s.Blocks }) {
 		fmt.Fprintf(stderr, "claude-code hook: %s %q\n", what, name)
 		return 1
+	}
+	if event != settings.EventPreToolUse {
+		fmt.Fprintf(stderr, "claude-code hook: %s %q; it runs on %s; proceeding\n", what, name, spec.Event)
+		return 0
 	}
 	fmt.Fprintf(stderr, "claude-code hook: %s %q; it runs on %s%s\n", what, name, spec.Event, staleHookHint)
 	return core.ExitBlock
@@ -703,8 +707,12 @@ func unknownModule(event, name string, stderr io.Writer) int {
 const staleHookHint = "; blocked: re-render stale hook files with `claude-code agents sync` " +
 	"(Claude Code's settings.json: `claude-code configure restore` or a hand edit)"
 
-// unknownHook fails closed when the unknown name reads as a guard; a stale agent hook file must not drop its gate.
-func unknownHook(name, what string, stderr io.Writer) int {
+// unknownHook fails closed on PreToolUse when the name reads as a guard; other events warn and exit 0.
+func unknownHook(event, name, what string, stderr io.Writer) int {
+	if event != settings.EventPreToolUse {
+		fmt.Fprintf(stderr, "claude-code hook: %s %q; proceeding\n", what, name)
+		return 0
+	}
 	hint, code := "", 1
 	for _, w := range []string{"guard", "gate", "safety", "scan", "placement"} {
 		if strings.Contains(name, w) {
