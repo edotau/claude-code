@@ -2,7 +2,8 @@
 
 Use the SDK (`pip install databricks-sdk`) when code, not a person, drives the workspace: a script, a job, a test
 fixture. For a one-off look, the CLI (`cli.md`) is quicker. Model calls from agents still go through the harness
-proxy, not `serving_endpoints.query`.
+proxy (`claude-code agents ask --overlay '{"agent":"<a>","provider":"databricks","profile":"<p>","model":"<id>"}' --
+"prompt"`), not `serving_endpoints.query` or `get_open_ai_client()`.
 
 - Client: `WorkspaceClient(profile="dev")` reads `~/.databrickscfg`; with no arguments it uses `DATABRICKS_HOST` and
   `DATABRICKS_TOKEN`, `DATABRICKS_CONFIG_PROFILE`, or a notebook's own credentials. Never put a token in code.

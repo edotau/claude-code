@@ -10,8 +10,10 @@ transcript audit: `../SKILL.md`; pre-code review: `task-review.md`.
 1. **List claims:** changes, checks (“tests/build/render pass”) and untouched scope; one row per claim.
 2. **Establish changes:** `rtk git diff` and `rtk git status`, or compare a pristine copy without git.
    Compare touched files to requested/declared scope. The diff, not the report, is ground truth.
-3. **Rerun every claimed verification:** tests, build, command, page; capture output. Missing environment,
-   credentials or human-only checks mean **UNVERIFIABLE**, never assumed true.
+3. **Reproduce every claimed verification that this execution role is allowed to run:** a leaf runs only permitted
+   static checks (`rules/standards/quality.md` → Verification Order), marks runtime/test claims **UNVERIFIABLE** by
+   this leaf and requests main's reproduction on the named tree; main reruns authorized runtime checks. Never describe
+   a static substitute as a test run. Missing environment, credentials or human-only checks mean **UNVERIFIABLE**.
 4. **Check frauds** (`failure-modes.md`):
    - Weakened assertions, edited expectations, skips, widened tolerances or real calls replaced with mocks:
      require justification from the spec.

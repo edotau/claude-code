@@ -44,19 +44,9 @@ Per-gate fixes:
 
 ## Report Format
 
-```text
-VERIFICATION REPORT (iteration N/5)
-
-| Gate         | Status             | Details                                   |
-|--------------|--------------------|--------------------------------------------|
-| Format/Lint  | PASS/FAIL          | <output summary>                          |
-| Scoped Tests | PASS/FAIL          | <packages>: N passed, N failed            |
-| Final Pass   | PASS/FAIL/PENDING  | full build + full test suite + security scan |
-| Auth/Sec     | PASS/SKIP          | <findings>                                |
-| Diff         | PASS/FAIL          | <scope check>                             |
-
-Verdict: PASS / FAIL (Gate N)
-```
+Report the outcome, commands/checks actually run, their exit status, and concrete limitations in plain prose or a
+concise check/result table (`notes.md`). Omit gate numbers and iteration counters from the user-facing
+report.
 
 ## Escalation
 

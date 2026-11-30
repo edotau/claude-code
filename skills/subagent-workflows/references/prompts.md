@@ -51,9 +51,8 @@ terminal (an external `ask` is allowed). Commit authority: `rules/harness/workfl
 
 ## Every brief adds
 
-`claude-code agents brief --task F --own P…` renders the leaf rules, reporting contract and typed return
-(`internal/assets/brief/brief.tmpl`); add only the `Agent:` line (`in-context`, `pi`, or the selected type's work
-agent).
+Add only the `Agent:` line (`in-context`, `pi`, or the selected type's work agent); `agents brief` emits the footer and
+typed-return contract (`internal/assets/brief/brief.tmpl`).
 
 Templates list only their own lines. Reviewers inspect the artifact, never the report about it.
 Use Spec Reviewer and Code Quality Reviewer as lenses of the lane's review, after simplify.

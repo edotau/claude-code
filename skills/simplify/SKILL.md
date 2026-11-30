@@ -52,7 +52,9 @@ State which gate steps ran (lint, scoped tests, live check) and which did not.
 ## Gate
 
 1. **Name the assumption before each cut** ("unreachable because ___"); can't finish the sentence → flag, don't cut.
-2. **No covering test → flag, don't cut.** The scoped tests and live check pass before AND after.
+2. **No covering test → flag, don't cut.** In a leaf, run the permitted static check before and after and record the
+   assumption; do not claim scoped tests passed. Main/collector owns test execution (`rules/standards/quality.md` →
+   Verification Order); if a cut requires fresh runtime proof before applying, flag it for main.
 3. **Reuse first**: grep the call sequence, sibling files and `git log -S`; compare a near-duplicate with its original
    for behavior the copy lost (isolation, error handling), then consolidate at the source (say so).
 4. **Thresholds**: `rules/standards/quality.md` → Code Quality Checklist and `claude-code review simplify` findings.
