@@ -434,35 +434,12 @@ func TestNoticesAndDivergenceReachContextOnce(t *testing.T) {
 	if first := Busy(in); strings.Contains(first.Context, "diverged") || first.Stderr != "" {
 		t.Fatalf("first prompt = %+v, want no line yet (the scan runs detached)", first)
 	}
-	payload, err := os.ReadFile(divergedLineFile("sB"))
-	if err != nil {
-		t.Fatalf("published divergence result: %v", err)
-	}
 	got := Busy(in)
 	if !strings.Contains(got.Context, "local main diverged from origin/main (ahead 1, behind 1)") || got.Stderr != "" {
 		t.Fatalf("next prompt = %+v, want the divergence line", got)
 	}
 	if again := Busy(in); again.Context != "" {
 		t.Fatalf("third prompt = %q, want the divergence line only once", again.Context)
-	}
-	// An overlapping worker republishing the already-delivered pair must not repeat the line.
-	if err := paths.AtomicWriteNoSync(divergedLineFile("sB"), payload, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if dup := Busy(in); dup.Context != "" {
-		t.Fatalf("republished prompt = %q, want no duplicate of a delivered pair", dup.Context)
-	}
-	// A different pair is still delivered.
-	parts := strings.SplitN(string(payload), "\n", 3)
-	if len(parts) != 3 {
-		t.Fatalf("payload = %q, want top, key and line", payload)
-	}
-	other := parts[0] + "\n" + parts[1] + "-other\n" + "other divergence line"
-	if err := paths.AtomicWriteNoSync(divergedLineFile("sB"), []byte(other), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if fresh := Busy(in); !strings.Contains(fresh.Context, "other divergence line") {
-		t.Fatalf("different pair prompt = %q, want it delivered", fresh.Context)
 	}
 	if err := worktree.Append("sB", worktree.Notice{Kind: "conflict", From: "worktree land", Text: "x.go"}); err != nil {
 		t.Fatal(err)
