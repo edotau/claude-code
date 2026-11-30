@@ -234,6 +234,15 @@ func TestFormatUSD(t *testing.T) {
 	}
 }
 
+func TestValidateModelRoutes(t *testing.T) {
+	if errs := validateModelRoutes(map[string][]string{"opus": {"databricks:auto", "anthropic:ultra"}}); len(errs) != 0 {
+		t.Fatalf("valid routes flagged: %v", errs)
+	}
+	if errs := validateModelRoutes(map[string][]string{"opus": {"databricks", "nowhere:x", "anthropic:a", "anthropic:a"}}); len(errs) != 3 {
+		t.Fatalf("want 3 errors, got %v", errs)
+	}
+}
+
 // An explicit empty classifier list (keywords only) must survive a save and reload, apart from unset.
 func TestRoutingClassifierEmptyRoundTrip(t *testing.T) {
 	for _, in := range []Routing{{}, {Classifier: []string{}}} {

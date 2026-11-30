@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 	"github.com/edotau/claude-code/internal/routing/served"
 )
@@ -123,4 +125,45 @@ func heldModels(p *providers.Provider, st router.State, now time.Time) []string 
 	}
 	slices.Sort(out)
 	return out
+}
+
+// Constraints narrow the options for one dispatch; zero fields add no limit.
+type Constraints struct {
+	Provider, Profile string
+	Fence             *route.Fence
+	NoMetered         bool
+}
+
+// FilterOptions keeps the rows c allows, in order, ready or not.
+func FilterOptions(rows []Option, c Constraints) []Option {
+	return slices.DeleteFunc(slices.Clone(rows), func(o Option) bool {
+		return c.Provider != "" && o.Provider != c.Provider || c.Profile != "" && o.Profile != c.Profile ||
+			c.Fence != nil && !c.Fence.Allows(o.Profile) || c.NoMetered && o.Billing == router.BillCredits
+	})
+}
+
+// ModelRows is the ready rows serving model, in the order of its routing.modelRoutes entries ("provider:profile").
+func ModelRows(rows []Option, model string, routes []string) []Option {
+	var out []Option
+	for _, e := range routes {
+		prov, prof, ok := providers.SplitModelRoute(e)
+		if !ok {
+			continue
+		}
+		for _, o := range rows {
+			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && optionServesModel(o, model) {
+				out = append(out, o)
+			}
+		}
+	}
+	return out
+}
+
+// optionServesModel: a listed row needs the model among its ready ids, an own-catalog row only no hold on it.
+func optionServesModel(o Option, model string) bool {
+	same := func(id string) bool { return models.SameModel(id, model) || models.FamilyOf(id) == model }
+	if o.Models != nil {
+		return slices.ContainsFunc(o.Models, same)
+	}
+	return !slices.ContainsFunc(o.Held, same)
 }

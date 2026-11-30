@@ -179,6 +179,7 @@ func (o Routing) clone() Routing {
 	out.Ladders = cloneMap(o.Ladders, cloneRungs)
 	out.Opencode = o.Opencode.clone()
 	out.Classifier = slices.Clone(o.Classifier)
+	out.ModelRoutes = cloneMap(o.ModelRoutes, slices.Clone[[]string])
 	out.SpendCap = SpendCap{clonePtr(o.SpendCap.SessionUSD), clonePtr(o.SpendCap.DayUSD)}
 	return out
 }
@@ -397,6 +398,7 @@ func applyRoutingOverlay(base, o *Routing) {
 	setIf(&base.ServedAware, o.ServedAware, o.ServedAware != nil)
 	setIf(&base.ClaudeAnywhere, o.ClaudeAnywhere, o.ClaudeAnywhere != nil)
 	setIf(&base.Classifier, o.Classifier, o.Classifier != nil)
+	setIf(&base.ModelRoutes, o.ModelRoutes, o.ModelRoutes != nil)
 	setIf(&base.SpendCap.SessionUSD, o.SpendCap.SessionUSD, o.SpendCap.SessionUSD != nil)
 	setIf(&base.SpendCap.DayUSD, o.SpendCap.DayUSD, o.SpendCap.DayUSD != nil)
 	for name, ladder := range o.Ladders {

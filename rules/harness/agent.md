@@ -86,6 +86,11 @@ which use defaults. File ownership, env-name refusals, relaunch and `--env`:
 - **Route unit:** an explicit route names provider and profile together and endpoint travels with it; a partial
   unit is refused (a provider without profiles may be selected alone by flag). The pool pick is overlay profile
   `auto`; `ask --profile auto` and `label` refuse it. A batch-wide flag must agree with a line's overlay.
+- **Model routes:** vault overlay `providers` → `routing.modelRoutes` (`providers.Routing`, not a dispatch key; an
+  overlay's set map replaces the whole) maps a model alias or Claude id to ordered `provider:profile` rows (`auto` =
+  any profile), e.g. `opus: ["databricks:auto","anthropic:ultra"]`. `agent.FilterOptions` applies a dispatch's
+  constraints (provider, profile, fence, no metered) to the options cache; `agent.ModelRows` then lists the ready rows
+  serving the model in that order, skipping held models.
 - **Children:** a dispatch derives a copy of the parent's overlay plus the call's input (`Overlay.Derive`) and never
   writes back. Children take only the table's inherited keys, then their own; shell model variables and kept
   credentials do not cross. A dispatch child is fenced to the leaf's concrete profile within the inherited fence
