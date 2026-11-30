@@ -779,7 +779,10 @@ func stripAliasNote(note, agentName string) string {
 
 // frontierAlias is alias with the fable swaps applied: opus replaces an unserved fable or one with an empty pool.
 func frontierAlias(agentName, alias string, p *providers.Provider, tools bool, now time.Time) (string, string) {
-	alias, note := fableFallback(agentName, alias, p)
+	var note string
+	if alias != models.Fable || len(rotationPool(agentName, alias, p, tools, now)) == 0 {
+		alias, note = fableFallback(agentName, alias, p)
+	}
 	opusServed := aliasServed(agentName, models.Opus, p) || len(rotationPool(agentName, models.Opus, p, tools, now)) > 0
 	if alias == models.Fable && opusServed && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
 		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s has no fable model in its rotation pool, so the tier steps down", p.Name))
