@@ -313,7 +313,7 @@ func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
 		r := pickReviewer(authorModel, hops)
 		if slices.Contains(out, r) { // only the same-family fallback repeats: take another tier of it for a second sample
 			i := slices.IndexFunc(router.Aliases, func(m string) bool {
-				return !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
+				return m != authorModel && !slices.Contains(out, Reviewer{Agent: r.Agent, Model: m, SameFamily: true})
 			})
 			if i < 0 {
 				break
