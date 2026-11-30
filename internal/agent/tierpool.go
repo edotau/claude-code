@@ -221,7 +221,10 @@ func databricksTierSlots(p *providers.Provider, piOK bool, o Option, alias, grou
 	var out []TierSlot
 	for _, id := range router.DatabricksBucket(alias) {
 		wire := databricksBucketWire(o, p, id, now)
-		if wire == "" || !modelMatchesGroup(wire, group) || !optionServesModel(o, wire) {
+		if wire == "" || (alias == models.Fable && models.FamilyKind(wire) == models.FamilyClaude) {
+			continue // Databricks workspaces never serve Claude Fable (role.go, pick.go)
+		}
+		if !modelMatchesGroup(wire, group) || !optionServesModel(o, wire) {
 			continue
 		}
 		if runner, resolved, ok := resolveSlotRunner(p, piOK, o.Agent, wire, agentFilter, now); ok {
@@ -269,11 +272,13 @@ func directTierSlot(p *providers.Provider, piOK bool, o Option, t *router.RouteT
 
 func directAliasModel(p *providers.Provider, agentName, alias, cellModel string) string {
 	if alias == models.Fable {
-		if agentid.Routing(agentName).AnthropicRoute && p.Preset == "" {
+		switch {
+		case agentid.Routing(agentName).AnthropicRoute && p.Preset == "":
 			return models.Fable
-		}
-		if agentid.Routing(agentName).ResponsesRoute && p.Provider == "openai" {
+		case agentid.Routing(agentName).ResponsesRoute && p.Provider == "openai":
 			return providers.ConcreteModel(agentName, p, "astra")
+		case agentid.Routing(agentName).ModelFamily == string(models.FamilyGemini) && p.Provider == "google":
+			return cmp.Or(p.Models[models.Fable], p.Models[models.Opus], "gemini-4-argon")
 		}
 		return ""
 	}

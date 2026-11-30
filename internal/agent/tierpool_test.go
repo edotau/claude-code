@@ -218,6 +218,37 @@ func TestExclusivePoolScopeIsolation(t *testing.T) {
 	}
 }
 
+func TestTierPoolFrontierFableAvailability(t *testing.T) {
+	vaulttest.Use(t)
+	reg, table, rows := tierPoolTestFixture(t)
+	rows[1].Models = nil // cold Databricks listing must still never emit Claude Fable
+	rows[2].Models = []string{"databricks-gpt-6-2-astra", "databricks-claude-opus-5-5"}
+	now := time.Now()
+	nat := TierPool(reg, table, rows, "frontier", GroupNative, now)
+	if len(nat) != 1 || nat[0].Profile != "anth" || nat[0].Alias != models.Fable {
+		t.Fatalf("native frontier = %+v, want single Anthropic fable slot", nat)
+	}
+	fp := TierPool(reg, table, rows, "frontier", GroupFirstParty, now)
+	assertFrontierFirstParty(t, fp)
+	rows[0].Ready = false // Anthropic disabled/unavailable: native frontier steps down to opus on Databricks
+	stepped := TierPool(reg, table, rows, "frontier", GroupNative, now)
+	if len(stepped) == 0 || stepped[0].Alias != models.Opus {
+		t.Fatalf("native frontier without Anthropic = %+v, want step-down to opus", stepped)
+	}
+}
+
+func assertFrontierFirstParty(t *testing.T, fp []TierSlot) {
+	t.Helper()
+	if slices.ContainsFunc(fp, func(s TierSlot) bool {
+		return s.Provider == "databricks" && models.FamilyKind(s.Model) == models.FamilyClaude
+	}) {
+		t.Fatalf("first-party frontier must never emit Databricks Claude Fable: %+v", fp)
+	}
+	if !slices.ContainsFunc(fp, func(s TierSlot) bool { return s.Profile == "anth" && s.Alias == models.Fable }) {
+		t.Fatalf("first-party frontier missing Anthropic fable: %+v", fp)
+	}
+}
+
 func BenchmarkTierPool(b *testing.B) {
 	vaulttest.Use(b)
 	reg, table, rows := tierPoolTestFixture(b)
