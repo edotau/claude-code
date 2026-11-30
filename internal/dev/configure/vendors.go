@@ -49,9 +49,7 @@ func AgySignIn() (ok bool, msg string) {
 	if err != nil {
 		return false, fmt.Sprintf("agy: %v", err)
 	}
-	marker := gemini.AgyLoginMarker(home)
-	before, _ := os.ReadFile(marker)
-	beforeInfo, _ := os.Stat(marker)
+	snaps := agyMarkerSnapsOf(gemini.AgyLoginMarkers(home)) // agy has written its token to either path across versions
 	cmd := AgyCommand()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -63,13 +61,13 @@ func AgySignIn() (ok bool, msg string) {
 	ticker := time.NewTicker(AgySignInPoll)
 	defer ticker.Stop()
 	for {
-		if agySignedInSince(marker, before, beforeInfo) {
+		if snaps.changed() {
 			stopAgy(cmd, done)
 			return true, fmt.Sprintf("%-10s signed in", "agy")
 		}
 		select {
 		case <-done:
-			if agySignedInSince(marker, before, beforeInfo) { // agy may have written the marker right before exiting
+			if snaps.changed() { // agy may have written the marker right before exiting
 				return true, fmt.Sprintf("%-10s signed in", "agy")
 			}
 			return false, "agy: not signed in"
@@ -80,6 +78,29 @@ func AgySignIn() (ok bool, msg string) {
 			}
 		}
 	}
+}
+
+type agyMarkerSnap struct {
+	path   string
+	before []byte
+	info   os.FileInfo
+}
+
+type agyMarkerSnaps []agyMarkerSnap
+
+func agyMarkerSnapsOf(markers []string) agyMarkerSnaps {
+	var s agyMarkerSnaps
+	for _, p := range markers {
+		b, _ := os.ReadFile(p)
+		fi, _ := os.Stat(p)
+		s = append(s, agyMarkerSnap{p, b, fi})
+	}
+	return s
+}
+
+// changed reports whether any marker was written or rewritten since the snapshot.
+func (s agyMarkerSnaps) changed() bool {
+	return slices.ContainsFunc(s, func(m agyMarkerSnap) bool { return agySignedInSince(m.path, m.before, m.info) })
 }
 
 func agySignedInSince(marker string, before []byte, beforeInfo os.FileInfo) bool {

@@ -398,7 +398,7 @@ func lostLinesFor(label, path string, theirs, next []byte) ([]string, error) {
 	return lostLines(theirs, base, next), nil
 }
 
-// lostLines returns theirs-only lines (trimmed, non-blank, de-duplicated) that are in neither base nor next.
+// lostLines returns theirs-only lines (trimmed, trailing comma ignored, non-blank, de-duplicated) that are in neither base nor next.
 func lostLines(theirs, base, next []byte) []string {
 	in := func(b []byte) map[string]bool {
 		m := map[string]bool{}

@@ -145,7 +145,7 @@ func geminiLoginProbe() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, p := range agyLoginMarkers(home) {
+	for _, p := range AgyLoginMarkers(home) {
 		fi, serr := os.Stat(p)
 		if serr == nil && fi.Size() > 0 {
 			return true, nil
@@ -159,11 +159,11 @@ func geminiLoginProbe() (bool, error) {
 
 // AgyLoginMarker is agy's cached Google OAuth token path under home, the marker a login run leaves behind.
 func AgyLoginMarker(home string) string {
-	return agyLoginMarkers(home)[0]
+	return AgyLoginMarkers(home)[0]
 }
 
-// agyLoginMarkers lists every path agy has used for its cached Google OAuth token, newest first.
-func agyLoginMarkers(home string) []string {
+// AgyLoginMarkers lists every path agy has used for its cached Google OAuth token, newest first.
+func AgyLoginMarkers(home string) []string {
 	return []string{
 		filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
 		filepath.Join(home, ".gemini", "jetski-standalone-oauth-token"),
