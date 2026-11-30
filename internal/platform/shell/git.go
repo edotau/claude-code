@@ -143,9 +143,9 @@ var footerPatterns = sync.OnceValue(func() []*regexp.Regexp {
 	}
 })
 
-// footerMention is a looser test used when a message is built by a substitution whose output cannot be seen.
+// footerMention is the looser test for a message built by an unseen substitution: a footer word, then an agent name.
 var footerMention = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)co-authored-by|generated (with|by)`)
+	return regexp.MustCompile(`(?is)(co-authored-by|generated (with|by)).*\b(claude|anthropic|codex|copilot|gemini|opencode|agy)\b`)
 })
 
 // AttributionTrailer reports a line opening with an attribution footer, the shape safety-scan blocks.

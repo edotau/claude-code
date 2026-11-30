@@ -261,12 +261,14 @@ func sudoLeads(toks []string, depth int) bool {
 		case name == "sudo" || name == "doas":
 			return true
 		case sudoPrefixes()[name]:
-			if slices.ContainsFunc(toks[1:], func(t string) bool {
-				return t == "sudo" || t == "doas" || strings.Contains(t, " ") && sudoRuns(t, depth+1)
+			i := prefixEnd(name, toks)
+			// Only option values and the command word run code: env -S 'sudo x', flock f -c 'sudo x', watch 'sudo x'.
+			if slices.ContainsFunc(toks[1:min(i+1, len(toks))], func(t string) bool {
+				return strings.Contains(t, " ") && sudoRuns(t, depth+1)
 			}) {
-				return true // `nice -n 5 sudo x`, env -S 'sudo x', flock f -c 'sudo x', watch 'sudo x'
+				return true
 			}
-			toks = skipPrefixOpts(name, toks)
+			toks = toks[i:]
 		case name == "ssh":
 			return slices.ContainsFunc(toks[1:], func(t string) bool { return sudoRuns(t, depth+1) })
 		case name == "find":
@@ -285,16 +287,46 @@ func sudoLeads(toks []string, depth int) bool {
 	return false
 }
 
-// skipPrefixOpts drops a prefix command's options, and timeout's duration; a value option's value is checked next round.
-func skipPrefixOpts(name string, toks []string) []string {
+// prefixValueFlags are each wrapper's options that take the next word as their value.
+var prefixValueFlags = sync.OnceValue(func() map[string]map[string]bool { return shell.GuardToolSets("wrapper_value_flags") })
+
+// prefixOperands take one positional operand before their command: timeout's duration, flock's lock file.
+var prefixOperands = sync.OnceValue(func() map[string]bool {
+	out := shell.GuardSet("wrapper_operand_commands")
+	out["flock"] = true
+	return out
+})
+
+// prefixEnd is the index of the command a prefix runs, past its options, their values and an operand.
+func prefixEnd(name string, toks []string) int {
 	if name == "xargs" {
-		return permission.SkipXargs(toks)
+		return len(toks) - len(permission.SkipXargs(toks))
 	}
-	toks = toks[1:]
-	for len(toks) > 0 && (strings.HasPrefix(toks[0], "-") || len(toks) > 1 && name == "timeout") {
-		toks = toks[1:]
+	i := skipOpts(name, toks, 1)
+	if prefixOperands()[name] && i < len(toks)-1 {
+		i = skipOpts(name, toks, i+1) // options may follow the operand: flock f -c 'cmd'
 	}
-	return toks
+	return i
+}
+
+// skipOpts is the index past the options, and their values, that start at toks[i].
+func skipOpts(name string, toks []string, i int) int {
+	for i < len(toks) && strings.HasPrefix(toks[i], "-") && toks[i] != "-" && toks[i-1] != "--" {
+		i += 1 + optValue(name, toks[i:])
+	}
+	return min(i, len(toks))
+}
+
+// optValue is 1 when rest's option takes the next word: a listed value flag or a count (`watch -n 2`, `flock -w 5`).
+func optValue(name string, rest []string) int {
+	if len(rest) < 2 || rest[0] == "--" || strings.Contains(rest[0], "=") {
+		return 0
+	}
+	num := strings.TrimRight(rest[1], "smhd")
+	if prefixValueFlags()[name][rest[0]] || num != "" && strings.Trim(num, "0123456789.") == "" {
+		return 1
+	}
+	return 0
 }
 
 // interpreterBodySudo reports sudo/doas as a word in a heredoc body fed to python, node, perl or ruby.

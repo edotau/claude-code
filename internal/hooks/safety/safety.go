@@ -636,7 +636,6 @@ func interpreterWrite(cmd string, raw []string) (needle, glob string) {
 	heredoc := strings.Contains(cmd, "<<")   // a script body sits on lines after its interpreter's segment
 	whole := paths.FoldCase(pyUsedText(cmd)) // a Python comment or prose string only mentions a path
 	segs := shell.Segments(cmd)
-	assigns := assignSegments(segs)
 	for _, seg := range segs {
 		rest := runnerUnwrap(shell.Tokens(seg))
 		if len(rest) == 0 {
@@ -644,7 +643,7 @@ func interpreterWrite(cmd string, raw []string) (needle, glob string) {
 		}
 		text, used := cmd, whole
 		if !heredoc { // judge this segment: a path another segment merely names is no write
-			text = strings.Join(append([]string{seg}, assigns...), "\n")
+			text = strings.Join(append([]string{seg}, assignSegments(segs, seg)...), "\n")
 			used = paths.FoldCase(text)
 		}
 		lang := interpreterLang(filepath.Base(rest[0]))
@@ -669,11 +668,18 @@ func mentionedGlob(raw []string, used string) (needle, glob string) {
 	return "", ""
 }
 
-// assignSegments are the segments made only of NAME=value words: `f=~/.ssh/k; python3 -c ...` carries the path.
-func assignSegments(segs []string) []string {
+// assignSegments are the NAME=value-only segments whose NAME use names: `f=~/.ssh/k; python3 -c "open(f, 'w')"`.
+func assignSegments(segs []string, use string) []string {
 	var out []string
 	for _, seg := range segs {
-		if toks := shell.Tokens(seg); len(toks) > 0 && !slices.ContainsFunc(toks, func(t string) bool { return !isAssignment(t) }) {
+		toks := shell.Tokens(seg)
+		if len(toks) == 0 || slices.ContainsFunc(toks, func(t string) bool { return !isAssignment(t) }) {
+			continue
+		}
+		if slices.ContainsFunc(toks, func(t string) bool {
+			name, _, _ := strings.Cut(t, "=")
+			return regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(use)
+		}) {
 			out = append(out, seg)
 		}
 	}
@@ -682,8 +688,7 @@ func assignSegments(segs []string) []string {
 
 // pyIndirectModule spots os/shutil reached by another name (`as`, `fs = os`, `(os)`, `modules['os']`) or dynamically.
 var pyIndirectModule = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`\bimport\s[^;\n]*\b(os|shutil|posix|nt)\s+as\b|` +
-		`\bfrom\s+(os|shutil|posix|nt)\s+import\b|__import__|import_module|getattr|` +
+	return regexp.MustCompile(`\bimport\s[^;\n]*\b(os|shutil|posix|nt)\s+as\b|__import__|import_module|getattr|` +
 		`[=(\[]\s*(os|shutil|posix|nt)\s*(?:[;\n,)\]]|$)|['"](os|shutil|posix|nt)['"]`)
 })
 
