@@ -50,7 +50,7 @@ func TestLoadOverlayRefusesWritableOrTrickedFiles(t *testing.T) {
 		`{"files":[]}`:              "files: not supported yet",
 		`{"provider":"databricks"}`: "profile: required with provider",
 		`{"fallback_mode":"pin"}`:   `unknown key "fallback_mode" (nearest valid key: fallback)`,
-		`{"identity":"x"}`:          "identity: want auto, user, sp",
+		`{"identity":"x"}`:          "identity: want user",
 		`{"fallback":"x"}`:          "fallback_mode: ",
 		`{"provider":"databricks","profile":"d\u0007ev"}`: "profile: blank or holds a control character",
 	}

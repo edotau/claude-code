@@ -253,43 +253,6 @@ func TestFreshLoginClearsTheMark(t *testing.T) {
 	}
 }
 
-// An auto row goes straight to its paired SP while the dead login's window is open, and says so once.
-func TestAutoGoesStraightToSPWhileWindowOpenAndReportsIt(t *testing.T) {
-	p, m2m, refresh, note := spHarness(t, "")
-	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got != "sp-token" || *refresh != 1 {
-		t.Fatalf("first Credential = %q, %v (refresh %d)", got, err, *refresh)
-	}
-	spCache.Delete(p.Name)
-	assertSPServedWithoutUserAttempt(t, p, m2m, refresh)
-	assertFallbackNotedOnce(t, p, note.String())
-}
-
-// assertSPServedWithoutUserAttempt requires Credential and a forced Refresh to serve the SP with no new user refresh.
-func assertSPServedWithoutUserAttempt(t *testing.T, p *Provider, m2m, refresh *int) {
-	t.Helper()
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got != "sp-token" || *refresh != 1 || *m2m != 2 {
-		t.Fatalf("second Credential = %q, %v (refresh %d, mints %d); want the SP with no user attempt", got, err, *refresh, *m2m)
-	}
-	if got, err := Refresh(ctx, p); err != nil || got != "sp-token" || *refresh != 1 {
-		t.Fatalf("forced Refresh = %q, %v (refresh %d); want the proxy's 401 replay to skip the dead login too", got, err, *refresh)
-	}
-}
-
-// assertFallbackNotedOnce requires the SP-fallback note exactly once and no secret in the notes.
-func assertFallbackNotedOnce(t *testing.T, p *Provider, notes string) {
-	t.Helper()
-	fallback := p.Name + ": on the service principal; your own login is not signed in (to sign in: " + SignInHint(p.Name) + ")"
-	if n := strings.Count(notes, fallback); n != 1 {
-		t.Errorf("fallback reported %d times in %q; want once per window", n, notes)
-	}
-	if strings.Contains(notes, "sp-secret") {
-		t.Errorf("note leaked the secret: %q", notes)
-	}
-}
-
 // With the SP gone, a dead login's window still ends the request with the command named.
 func TestAutoWithoutSPSecretNamesTheLoginCommand(t *testing.T) {
 	p, _, refresh, _ := spHarness(t, "")
@@ -345,35 +308,5 @@ func TestSPIdentityNeverTouchesTheUserLogin(t *testing.T) {
 	}
 	if strings.Contains(note.String(), "sign in") {
 		t.Errorf("notes %q; want no hint on an SP-only mint", note.String())
-	}
-}
-
-// With a paired SP covering, a dead login is not re-probed when its window passes: only a login clears the mark.
-func TestDeadLoginIsNotRetriedOnATimerWhileSPCovers(t *testing.T) {
-	p, _, refresh, note := spHarness(t, "")
-	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
-	sealSPAccess(t, p, time.Hour)
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got == "" || *refresh != 1 {
-		t.Fatalf("first Credential = %q, %v (user refreshes %d); want one failed refresh then the SP", got, err, *refresh)
-	}
-	for range 3 {
-		reopenWindow(t, p)
-		cmdCache.Delete(p.Name)
-		if _, err := Credential(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Keepalive(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if *refresh != 1 || strings.Count(note.String(), "to sign in") != 1 {
-		t.Fatalf("user refreshes %d, notes %q; want no retry and the hint once", *refresh, note.String())
-	}
-	if _, err := sealLogin(p, oauth.Token{Refresh: "refresh-2", Access: jwtExpIn(time.Hour, "")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, dead := LoginStatus(p); dead {
-		t.Error("a login that sealed a new refresh token left the mark")
 	}
 }

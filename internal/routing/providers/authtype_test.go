@@ -346,19 +346,6 @@ func spHarness(t *testing.T, _ string) (p *Provider, m2mCalls, refreshCalls *int
 	return p, m2mCalls, refreshCalls, note
 }
 
-func TestIdentityAutoFallsBackToSPOnRejection(t *testing.T) {
-	p, m2m, _, note := spHarness(t, "")
-	got, err := Credential(context.Background(), p)
-	if err != nil || got != "sp-token" || *m2m != 1 {
-		t.Fatalf("Credential = %q, %v (m2m %d)", got, err, *m2m)
-	}
-	n := note.String()
-	if !strings.Contains(n, p.Name+": on the service principal; your own login is not signed in (to sign in: "+SignInHint(p.Name)+")") ||
-		strings.Contains(n, "sp-secret") || strings.Count(n, "\n") != 2 {
-		t.Errorf("note = %q", n)
-	}
-}
-
 func TestSPMintRecordsExpiryAsM2M(t *testing.T) {
 	p, _, _, _ := spHarness(t, "")
 	stubMintM2M(t, jwtExpIn(time.Hour, ""))

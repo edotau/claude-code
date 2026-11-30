@@ -1135,31 +1135,23 @@ func TestForcedSPRefreshServesNewerSealedToken(t *testing.T) {
 	}
 }
 
-// A vault error on the user path serves the paired SP, for an interactive auto request and for a dispatch.
+// A vault error on the user path (reached inside the SP skip window) serves the paired SP.
 func TestVaultErrorOnUserPathServesPairedSP(t *testing.T) {
-	for _, headless := range []bool{false, true} {
-		name := map[bool]string{false: "auto", true: "dispatch"}[headless]
-		t.Run(name, func(t *testing.T) {
-			p, m2m, _, note := spHarness(t, "")
-			t.Setenv(SecretName(GroupDatabricks, p.Name, AuthM2M), "sp-secret")
-			corruptVault(t)
-			ctx := context.Background()
-			if headless {
-				spSkip.Store(p.Name, time.Now().Add(time.Hour))
-				t.Cleanup(func() { spSkip.Delete(p.Name) })
-			}
-			got, err := Credential(ctx, p)
-			if err != nil || got != "sp-token" || *m2m != 1 {
-				t.Fatalf("Credential = %q, %v (mints %d); want the SP token after the vault error", got, err, *m2m)
-			}
-			if !strings.Contains(note.String(), "vault") {
-				t.Errorf("note = %q; want it to name the vault failure", note.String())
-			}
-			evs := sealFailures(t)
-			if len(evs) != 1 || evs[0].Detail != "sp-access" || !strings.HasSuffix(evs[0].Resource, "_M2M_ACCESS") {
-				t.Errorf("seal_failed events = %+v; want one sp-access for the unwritable slot", evs)
-			}
-		})
+	p, m2m, _, note := spHarness(t, "")
+	t.Setenv(SecretName(GroupDatabricks, p.Name, AuthM2M), "sp-secret")
+	corruptVault(t)
+	spSkip.Store(p.Name, time.Now().Add(time.Hour))
+	t.Cleanup(func() { spSkip.Delete(p.Name) })
+	got, err := Credential(context.Background(), p)
+	if err != nil || got != "sp-token" || *m2m != 1 {
+		t.Fatalf("Credential = %q, %v (mints %d); want the SP token after the vault error", got, err, *m2m)
+	}
+	if !strings.Contains(note.String(), "vault") {
+		t.Errorf("note = %q; want it to name the vault failure", note.String())
+	}
+	evs := sealFailures(t)
+	if len(evs) != 1 || evs[0].Detail != "sp-access" || !strings.HasSuffix(evs[0].Resource, "_M2M_ACCESS") {
+		t.Errorf("seal_failed events = %+v; want one sp-access for the unwritable slot", evs)
 	}
 }
 

@@ -677,7 +677,7 @@ func TestReplayOverlayKeepsExpiredScopeAndNativeLogin(t *testing.T) {
 			route.Route{Provider: "databricks"}},
 		"partial observation": {Record{RanRoute: route.Route{Profile: "dev"},
 			Overlay: &StoredOverlay{Provider: "databricks", Profile: "dev", Endpoint: "proxy", Identity: "sp"}},
-			route.Route{Provider: "databricks", Profile: "dev", Endpoint: "proxy", Identity: "sp"}},
+			route.Route{Provider: "databricks", Profile: "dev", Endpoint: "proxy"}},
 		"legacy endpoint path": {Record{Provider: "dev", Request: RunOptions{
 			Route: route.Route{Provider: "databricks", Profile: "dev", Endpoint: registeredURL}}},
 			route.Route{Provider: "databricks", Profile: "dev", Endpoint: registeredURL}},
@@ -720,7 +720,7 @@ func TestReplayOverlayCarriesUnitAfterAutoPick(t *testing.T) {
 		"legacy":    {RanRoute: picked, Request: RunOptions{Route: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "proxy", Identity: "sp"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := route.Route{Provider: "databricks", Profile: "qa", Endpoint: "proxy", Identity: "sp"}
+			want := route.Route{Provider: "databricks", Profile: "qa", Endpoint: "proxy"}
 			if got, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{}); err != nil || got.Route() != want {
 				t.Fatalf("replay = %+v, %v; want %+v", got.Route(), err, want)
 			}
