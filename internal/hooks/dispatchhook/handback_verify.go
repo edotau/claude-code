@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
 // handbackVerify only queues work; the main agent owns the single batched validation pass.
@@ -220,9 +221,9 @@ func withVerify(in *core.Input, res core.Result, lines []string) core.Result {
 	return res
 }
 
-// returnNote is the advisory line for a hand-back with no valid typed return; relay types carry theirs in the record.
+// returnNote is the advisory line for a claude leaf's hand-back with no valid typed return; other types carry none.
 func returnNote(in *core.Input, msg string) string {
-	if isRelay(in) {
+	if leafAgentType(in) != agentid.Claude {
 		return ""
 	}
 	if _, _, err := wire.Decode[wire.Handback](msg); err != nil {

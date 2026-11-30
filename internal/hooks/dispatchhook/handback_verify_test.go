@@ -186,3 +186,16 @@ func TestLeafCheckoutFromMeta(t *testing.T) {
 		t.Errorf("another repo's top: got %q, want no lane", got)
 	}
 }
+
+func TestReturnNoteScopedToClaude(t *testing.T) {
+	note := func(typ string) string {
+		in := core.ParseInput(strings.NewReader(`{"tool_name":"SubagentHandback","agent_type":"` + typ + `"}`))
+		return returnNote(in, "no json here")
+	}
+	if got := note("Explore"); got != "" {
+		t.Errorf("Explore: got note %q, want none", got)
+	}
+	if got := note("claude"); !strings.HasPrefix(got, "typed return missing or invalid") {
+		t.Errorf("claude: got %q, want the note", got)
+	}
+}
