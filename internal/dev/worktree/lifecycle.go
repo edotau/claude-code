@@ -785,6 +785,19 @@ func CleanFinished(repo *Repo) ([]CleanResult, error) {
 	return append(results, cleanKeptBranches(repo)...), nil
 }
 
+// CleanIdle removes the repo's eligible lanes named prefix*, best effort; Clean refuses any lane in use or unmerged.
+func CleanIdle(repo *Repo, prefix string) {
+	entries, err := List(repo)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if name := filepath.Base(e.Path); strings.HasPrefix(name, prefix) && e.EligibleForClean() && repo.holds(filepath.Dir(e.Path)) {
+			_, _ = Clean(repo, name, false)
+		}
+	}
+}
+
 // cleanKeptBranches deletes dirless worktree-* branches the ledger closed at that head once their diff is in HEAD.
 func cleanKeptBranches(repo *Repo) []CleanResult {
 	if noLaneBranchRefs(repo.Main) {

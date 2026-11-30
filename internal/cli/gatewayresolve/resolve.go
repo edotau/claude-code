@@ -164,7 +164,7 @@ func allRows(reg *providers.Registry) []*providers.Provider {
 
 // liveCheck is "" when p's credential mints headless, its listing is fresh and holds the model READY.
 func liveCheck(ctx context.Context, p *providers.Provider, r agent.ModelRoute) string {
-	ctx, cancel := context.WithTimeout(providers.WithIdentity(ctx, providers.IdentityHeadless), 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	if _, err := providers.Credential(ctx, p); err != nil && !errors.Is(err, providers.ErrPassthrough) {
 		return "credential: " + textutil.FirstLine(err.Error())

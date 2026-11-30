@@ -10,7 +10,7 @@ on top (built from the profiles the harness lists; more than three fold into a "
 collapsible section per enabled profile with its models (name, wire, context window, tool calling and vision badges).
 The status-bar item reads "Databricks: N profiles" and opens that tab.
 
-The chat picker lists the models of every enabled profile. Each entry is named `<model> (<profile>)`, has the id
+The chat picker lists the models of every enabled profile. Each entry is named `<model>`, has the id
 `<profile>/<model id>` and sends its requests to its own profile's proxy base. Only models whose last saved probe
 passed are listed (`claude-code opencode catalog check --all --profile <name>` probes a profile), minus picker drops and
 "(AI Gateway)" entries. The enabled profiles are kept in VS Code's global state under

@@ -495,6 +495,13 @@ func launchCheckEnvelope(envelope Envelope) error {
 func DefaultVerify(owns []string) string { return diffCheck("claude-code agents diff --check", owns) }
 
 // StaticVerify is the per-leaf check: build, lint and complexity of the owned paths, no tests (they run once at land).
+func init() {
+	plans.RenderTaskBrief = func(agentName, task, planTask, verify string, owns []string) (string, error) {
+		return agent.RenderBrief(agent.BriefInput{Task: task, Agent: agentName, Owned: owns, PlanTask: planTask,
+			Verify: cmp.Or(verify, StaticVerify(owns))})
+	}
+}
+
 func StaticVerify(owns []string) string {
 	return diffCheck("claude-code agents diff --check --gates build,lint,complexity", owns)
 }

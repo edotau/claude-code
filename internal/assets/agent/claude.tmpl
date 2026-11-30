@@ -40,7 +40,7 @@ provider and profile travel together), and relay its envelope.
 | --- | --- |
 | Answer only | overlay `"noTools":true` (profile answers directly; not with `tools`) |
 | Live session | `--live` (overlay `timeout` = idle limit) → `agents send <id> "<task>"`; one turn at a time, ≤4 sessions |
-| Paired Databricks identity | `--as user\|sp` |
+| Paired Databricks identity | `--user` forces your own login; default the paired SP |
 | Isolation | overlay `"noPersist":true` keeps no session · `"debugFile":"<path>"` |
 | Inline agents | overlay `"agents":<object>` (inline definitions; `agent` takes their keys) |
 | Code mode | overlay `"provider":"anthropic","profile":"<p>","codemode":"on"` (only when the brief says so); rtk is off inside the run |

@@ -337,7 +337,7 @@ func autofillJobFor(in AutofillInput, r ReadyTask) (autofillJob, string, bool) {
 	}
 	var why string
 	j.planID = t.ID
-	if j.agent, j.model, j.prompt, why = autofillPick(r, leaf); why != "" {
+	if j.agent, j.model, j.prompt, why = autofillPick(r, t, leaf); why != "" {
 		return j, why, false
 	}
 	if FailedAttempts != nil { // a task that keeps failing waits for a person; re-sending it each tick only spends
@@ -349,11 +349,11 @@ func autofillJobFor(in AutofillInput, r ReadyTask) (autofillJob, string, bool) {
 }
 
 // autofillPick is r's agent, its sonnet-tier model and the brief text, or why r is only announced.
-func autofillPick(r ReadyTask, leaf string) (agent, model, prompt, why string) {
-	if r.Brief == NeedsBrief {
+func autofillPick(r ReadyTask, t Task, leaf string) (agent, model, prompt, why string) {
+	switch {
+	case r.Brief == NeedsBrief && (r.Leaf == "" || len(r.Owns) == 0):
 		return "", "", "", NeedsBrief
-	}
-	if r.Leaf == "" || r.Verify == "" || len(r.Owns) == 0 {
+	case r.Brief != NeedsBrief && (r.Leaf == "" || r.Verify == "" || len(r.Owns) == 0):
 		return "", "", "", "its line lacks leaf, owns or verify"
 	}
 	agent = strings.ToLower(r.Leaf)
@@ -361,17 +361,70 @@ func autofillPick(r ReadyTask, leaf string) (agent, model, prompt, why string) {
 	if !ok {
 		return "", "", "", "no sonnet-tier model known for " + agent
 	}
-	b, err := os.ReadFile(r.Brief)
-	if err != nil {
-		return "", "", "", "brief unreadable: " + err.Error()
-	}
-	prompt = string(b)
-	asks := leaf
-	if m := briefTier().FindStringSubmatch(prompt); m != nil {
-		asks += " " + m[1]
+	prompt, asks, why := autofillBrief(r, t, agent, leaf)
+	if why != "" {
+		return "", "", "", why
 	}
 	model, why = tierModel(tiers, asks)
 	return agent, model, prompt, why
+}
+
+// autofillBrief is r's brief text and the words its tier is read from: a named file, else one rendered from the plan.
+func autofillBrief(r ReadyTask, t Task, agent, leaf string) (prompt, asks, why string) {
+	if r.Brief == NeedsBrief {
+		prompt, why = renderTaskBrief(r, t, agent)
+		return prompt, leaf, why
+	}
+	b, err := os.ReadFile(r.Brief)
+	if err != nil {
+		return "", "", "brief unreadable: " + err.Error()
+	}
+	if m := briefTier().FindStringSubmatch(string(b)); m != nil {
+		leaf += " " + m[1]
+	}
+	return string(b), leaf, ""
+}
+
+// RenderTaskBrief renders the brief of a plan task that names none; nil links no renderer.
+var RenderTaskBrief func(agent, task, planTask, verify string, owns []string) (string, error)
+
+// renderTaskBrief is r's brief from its task line and plan section; why when it cannot be rendered.
+func renderTaskBrief(r ReadyTask, t Task, agent string) (string, string) {
+	if RenderTaskBrief == nil {
+		return "", "no brief renderer linked"
+	}
+	b, err := os.ReadFile(r.Plan)
+	if err != nil {
+		return "", "plan unreadable: " + err.Error()
+	}
+	lines := strings.Split(string(b), "\n")
+	task := ownLine(lines, t) + "\n\n" + planSection(lines, t)
+	out, err := RenderTaskBrief(agent, task, r.ID, r.Verify, r.Owns)
+	if err != nil {
+		return "", "brief not rendered: " + err.Error()
+	}
+	return out, ""
+}
+
+// planSection is the markdown section holding t: its nearest heading up to the next one of the same or a higher level.
+func planSection(lines []string, t Task) string {
+	level := func(l string) int { return len(l) - len(strings.TrimLeft(l, "#")) }
+	start, end := 0, len(lines)
+	for i := t.Start; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "#") {
+			start = i
+			break
+		}
+	}
+	if n := level(lines[start]); n > 0 {
+		for i := t.End + 1; i < len(lines); i++ {
+			if l := level(lines[i]); l > 0 && l <= n && strings.HasPrefix(strings.TrimLeft(lines[i], "#"), " ") {
+				end = i
+				break
+			}
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines[start:end], "\n"))
 }
 
 // tierModel is the family's sonnet-tier model, or a lower one asks names; why when asks wants more (R35).

@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/remote/egress"
 	"github.com/edotau/claude-code/internal/routing/databricks/oauth"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // BinEnv names the remote claude-code binary; else "claude-code" on the remote PATH.
@@ -279,6 +280,24 @@ var freeLocalPort = func(first, last int) int {
 // HostBrowser, on a --host `databricks login`, opens the browser on the host instead of forwarding; never sent on.
 const HostBrowser = "--host-browser"
 
+// loginMintsSP reports whether a default login of profile (empty: the first databricks profile) mints an SP token;
+// an unpaired profile or one without its SP secret still signs in through the browser. Tests swap it.
+var loginMintsSP = func(profile string) bool {
+	reg, err := providers.LoadShared()
+	if err != nil {
+		return false
+	}
+	if profile == "" {
+		profs := providers.DatabricksProfiles(reg)
+		if len(profs) == 0 {
+			return false
+		}
+		profile = profs[0]
+	}
+	p, err := reg.Get(profile)
+	return err == nil && providers.CredentialKind(context.Background(), p) == providers.IdentitySP
+}
+
 // loginForward pins a remote `databricks login` to an exact --port with --no-browser; port 0 means no forward.
 func loginForward(args []string) ([]string, int) {
 	if !isLogin(args) {
@@ -288,8 +307,11 @@ func loginForward(args []string) ([]string, int) {
 		return slices.Delete(slices.Clone(args), i, i+1), 0
 	}
 	flags := flagValues(args[2:])
-	if flags["as"] == "sp" || boolFlagOn(args[2:], "dry-run", "h", "help") {
+	if boolFlagOn(args[2:], "dry-run", "h", "help") {
 		return args, 0
+	}
+	if !boolFlagOn(args[2:], "user") && loginMintsSP(cmp.Or(flags["profile"], flags["p"])) {
+		return args, 0 // a paired SP with its secret mints headless: no callback to forward, no browser-only flags
 	}
 	port, out := oauth.DefaultPort, slices.Clone(args)
 	if v, ok := flags["port"]; ok {

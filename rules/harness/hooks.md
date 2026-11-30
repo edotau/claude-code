@@ -152,7 +152,7 @@ Safety policy follows; mechanism details for named hooks are in
 - **worktree-fixnow — Stop/prompt/git notice:** main interactive only; unclaimed current-checkout failures are
   directives. Owner present within `HARNESS_FIXNOW_IDLE` (default 10m, typed prompts only): investigate,
   recommend and wait. Idle: fix, log found/done/rejected in memory reports, raise at next owner message.
-  Deleting owner data or adding restrictions always waits. Never blocks tools; Stop combines block reasons.
+  Deleting owner data or adding restrictions is denied (R40). Never blocks tools; Stop combines block reasons.
 - **stuck-leaf watchdog — busy/reminder:** main-only, at most once/minute; detect dead, overdue/silent,
   post-relay running or uncollected jobs. `HARNESS_WATCH_AGE` defaults 10m scaled by tier;
   `HARNESS_WATCH_SILENCE` defaults 5m. Resume a dead job with session id once, never restart/cancel it.

@@ -149,7 +149,7 @@ func WithWorkspaceCache(ctx context.Context) (context.Context, func()) {
 	}
 }
 
-// SetWorkspaceCacheContext updates the active workspace cache context (e.g. once --as identity is resolved).
+// SetWorkspaceCacheContext updates the active workspace cache context (e.g. once --user identity is resolved).
 func SetWorkspaceCacheContext(ctx context.Context) {
 	if c := currentWorkspaceCache(); c != nil {
 		c.mu.Lock()
@@ -169,7 +169,7 @@ func checkWorkspaceCached(ctx context.Context, p *providers.Provider, st router.
 	if c == nil || p == nil {
 		return checkWorkspace(ctx, p, st, now, budget, pf, cmdRoute)
 	}
-	key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%t", p.Name, p.Host, p.BaseURL, p.Identity, p.Auth.Type,
+	key := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%d|%t", p.Name, p.Host, p.BaseURL, p.Auth.SPClientID, p.Auth.Type,
 		p.Auth.Command, verdictFP(ctx, p), st[router.AccountOf(p)].AuthAt.UnixNano(), cmdRoute) + fmt.Sprintf("|peek=%t", Peeking(ctx))
 	c.mu.Lock()
 	if e, ok := c.entries[key]; ok {
@@ -208,7 +208,7 @@ func checkWorkspace(ctx context.Context, p *providers.Provider, st router.State,
 	}
 	if !cmdRoute {
 		minted := mintPairedSP(ctx, p, now, budget)
-		f, refreshed := tokenFinding(p, now, budget)
+		f, refreshed := tokenFinding(ctx, p, now, budget)
 		switch {
 		case f == nil:
 		case minted:
@@ -249,7 +249,7 @@ func authMarkFinding(ctx context.Context, p *providers.Provider, st router.State
 	return Finding{}, false
 }
 
-// verdictFP is p's credential fingerprint bound to the caller's --as identity: one identity never answers another.
+// verdictFP is p's credential fingerprint bound to the caller's --user identity: one identity never answers another.
 func verdictFP(ctx context.Context, p *providers.Provider) string {
 	fp := CredentialFingerprint(p)
 	if id := providers.IdentityFrom(ctx); fp != "" && id != "" {
@@ -280,7 +280,7 @@ func CredentialFingerprint(p *providers.Provider) string {
 		return ""
 	}
 	stamp := strings.Join([]string{at.UTC().Format(time.RFC3339Nano), spAt.UTC().Format(time.RFC3339Nano),
-		p.Identity, p.Auth.Type, p.Host, p.BaseURL}, "|")
+		p.Auth.SPClientID, p.Auth.Type, p.Host, p.BaseURL}, "|")
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(stamp)))
 }
 
@@ -311,33 +311,36 @@ func mintPairedSP(ctx context.Context, p *providers.Provider, now time.Time, bud
 	if !pairedSPFor(ctx, p) {
 		return false
 	}
-	if exp, _, ok := providers.TokenExpiryMethodFor(p.Name, p.Identity); ok && exp.Sub(now) >= budget+2*time.Minute {
+	if exp, _, ok := providers.TokenExpiryMethodFor(p.Name, providers.IdentitySP); ok && exp.Sub(now) >= budget+2*time.Minute {
 		return false
 	}
-	ctx = providers.WithIdentity(ctx, cmp.Or(providers.IdentityFrom(ctx), providers.IdentityHeadless))
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return mintPaired(ctx, p) == nil
 }
 
-// pairedSPFor reports a run that may use p's paired service principal: not pinned to the user login by row or --as.
+// pairedSPFor reports a run that may use p's paired service principal: not pinned to the user login by --user.
 func pairedSPFor(ctx context.Context, p *providers.Provider) bool {
-	return p.Identity != providers.IdentityUser && providers.IdentityFrom(ctx) != providers.IdentityUser && providers.SPPresent(p)
+	return providers.IdentityFrom(ctx) != providers.IdentityUser && providers.SPPresent(p)
 }
 
 // keepalive is tokenFinding's refresh; a seam so tests renew a record instead of minting a JWT.
 var keepalive = providers.Keepalive
 
 // tokenFinding is the finding for a token too short for the run after a keepalive; refreshed says it was just renewed.
-func tokenFinding(p *providers.Provider, now time.Time, budget time.Duration) (f *Finding, refreshed bool) {
-	exp, _, ok := providers.TokenExpiryMethodFor(p.Name, p.Identity)
+func tokenFinding(ctx context.Context, p *providers.Provider, now time.Time, budget time.Duration) (f *Finding, refreshed bool) {
+	kind := providers.CredentialKind(ctx, p)
+	if p.Auth.Type != providers.AuthOAuth && pairedSPFor(ctx, p) {
+		kind = providers.IdentitySP // the record mintPairedSP just wrote; an OAuth row's kind already honours --user and the SP skip window
+	}
+	exp, _, ok := providers.TokenExpiryMethodFor(p.Name, kind)
 	if !ok || exp.Sub(now) >= budget+2*time.Minute {
 		return nil, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	kctx, cancel := context.WithTimeout(providers.WithIdentity(context.Background(), providers.IdentityFrom(ctx)), 3*time.Second)
 	defer cancel()
-	refreshed, err := keepalive(ctx, p)
-	exp, _, ok = providers.TokenExpiryMethodFor(p.Name, p.Identity)
+	refreshed, err := keepalive(kctx, p)
+	exp, _, ok = providers.TokenExpiryMethodFor(p.Name, kind)
 	if ok && time.Until(exp) >= budget+2*time.Minute {
 		return nil, false
 	}
@@ -350,8 +353,8 @@ func tokenFinding(p *providers.Provider, now time.Time, budget time.Duration) (f
 
 // tokenHint is the command that renews p's token here: the headless service-principal mint when one is paired.
 func tokenHint(p *providers.Provider) string {
-	if p.Identity != providers.IdentityUser && providers.SPPresent(p) {
-		return "claude-code databricks login --profile " + p.Name + " --as sp"
+	if providers.SPPresent(p) {
+		return "claude-code databricks login --profile " + p.Name
 	}
 	return providers.LoginCommand(p.Name)
 }
@@ -399,7 +402,7 @@ func probeWorkspace(ctx context.Context, p *providers.Provider) string {
 // deadLoginFinding is the failure for a remembered dead user login that no paired service principal covers.
 func deadLoginFinding(p *providers.Provider) (Finding, bool) {
 	login, dead := providers.LoginStatus(p)
-	if !dead || p.Identity == providers.IdentitySP || (p.Identity != providers.IdentityUser && providers.SPPresent(p)) {
+	if !dead || providers.SPPresent(p) {
 		return Finding{}, false
 	}
 	return Finding{Check: "login", Profile: p.Name, Detail: fmt.Sprintf("%s login needs renewal (%s since %s): run `%s`",

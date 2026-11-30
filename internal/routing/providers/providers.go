@@ -48,8 +48,6 @@ type Provider struct {
 	Provider string `json:"provider,omitempty"`
 	// Login is the account login on the provider (a GitHub user for a github profile); not a secret.
 	Login string `json:"login,omitempty"`
-	// Identity selects auto, user, or sp credentials for this profile.
-	Identity string `json:"identity,omitempty"`
 	// Protocol is the wire protocol BaseURL itself speaks; Routes add further dialects (gateway paths).
 	Protocol     string            `json:"protocol"`
 	BaseURL      string            `json:"base_url"`
@@ -348,7 +346,7 @@ func ProfileName(p *Provider) string {
 	return p.Name
 }
 
-// IdentityNote is " · identity <mode>" for a profile paired with a service principal, else "".
+// IdentityNote is " · identity sp" for a profile paired with a service principal, else "".
 func IdentityNote(profile string) string {
 	reg, err := LoadShared()
 	if err != nil {
@@ -358,11 +356,7 @@ func IdentityNote(profile string) string {
 	if !ok || p == nil || p.Auth.SPClientID == "" {
 		return ""
 	}
-	mode, err := ResolveIdentity(p.Identity, "")
-	if err != nil {
-		return ""
-	}
-	return " · identity " + mode
+	return " · identity sp"
 }
 
 // LoginProfile is the first profile under provider whose Auth.Login is login.

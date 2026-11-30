@@ -662,7 +662,7 @@ type RunOptions struct {
 	OverlaySet                                          []string   `json:"-"`                   // names an overlay file sets; refused where the route sets them
 	OverlayUnset                                        []string   `json:"-"`                   // names an overlay file unsets; refused like OverlaySet
 	OutputSchema                                        string     // JSON Schema text the answer must satisfy
-	Identity                                            string     `json:"identity,omitempty"` // --as user|sp, claude only: the identity a live holder applies
+	Identity                                            string     `json:"identity,omitempty"` // --user ("user"): the identity a live holder applies
 	Persona                                             *Schema    `json:"persona,omitempty"`  // claude: native agent definition; others: emulated
 	Pack                                                *pack.Spec `json:"pack,omitempty"`     // inline workspace files into Prompt at Prepare; the record keeps the spec, not the bytes
 	Timeout                                             time.Duration
@@ -861,20 +861,6 @@ const FormatStreamJSON = "stream-json"
 
 // Formats is every allowed --format value.
 var Formats = []string{helptext.Text, helptext.JSON, FormatStreamJSON}
-
-// ValidateAs validates --as; it applies to claude only, other agents follow the profile's identity setting.
-func ValidateAs(as, ag string) error {
-	if as == "" {
-		return nil
-	}
-	if as != providers.IdentityAuto && as != providers.IdentityUser && as != providers.IdentitySP {
-		return fmt.Errorf("--as %q must be auto, user or sp", as)
-	}
-	if ag != "claude" {
-		return fmt.Errorf("--as applies to claude only; %s follows the profile's identity setting", ag)
-	}
-	return nil
-}
 
 func runBudgets(ctx context.Context, o RunOptions) (RunOptions, error) {
 	overlay, err := agentconfig.LoadOverlayContext(ctx, "", nil)

@@ -274,21 +274,14 @@ func dirtyHolders(ctx context.Context, dir string) string {
 	return "; " + withHolders(shown, held)
 }
 
-// collapseReady refuses a collector with tracked edits or a cherry-pick, merge, revert or rebase in progress.
+// collapseReady refuses an operation in progress, else commits the collector's edits so a rollback keeps them.
 func collapseReady(ctx context.Context, dir string) error {
-	out, err := gitCmd(ctx, "-C", dir, "status", "--porcelain", "--untracked-files=no").Output()
-	if err != nil {
-		return fmt.Errorf("git status: %w", err)
-	}
-	if len(out) > 0 {
-		return fmt.Errorf("has uncommitted changes: %s", strings.Join(strings.Fields(string(out)), " "))
-	}
 	markers := []string{"CHERRY_PICK_HEAD", "MERGE_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"}
 	args := []string{"-C", dir, "rev-parse", "--path-format=absolute"}
 	for _, p := range markers {
 		args = append(args, "--git-path", p)
 	}
-	out, err = gitCmd(ctx, args...).Output() // one git process answers all five paths, one per line
+	out, err := gitCmd(ctx, args...).Output() // one git process answers all five paths, one per line
 	paths := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if err != nil || len(paths) != len(markers) {
 		return fmt.Errorf("git rev-parse --git-path: %w", cmp.Or(err, errors.New("unexpected output")))
@@ -298,7 +291,7 @@ func collapseReady(ctx context.Context, dir string) error {
 			return fmt.Errorf("has an operation in progress (%s)", markers[i])
 		}
 	}
-	return nil
+	return commitDirtIn(ctx, dir, filepath.Base(dir))
 }
 
 // collapseLanes resolves every lane and refuses, by name and before any pick, one that is missing or has no branch.

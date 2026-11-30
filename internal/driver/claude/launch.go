@@ -89,7 +89,8 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 	if err := renderIfInteractive(ctx, &plan, providers.Target{Provider: p, Model: o.Model}, args); err != nil {
 		return agent.Plan{}, err
 	}
-	plan.Argv = append(append(plan.Argv, laneArgs(ctx, o, args)...), args...)
+	plan.Argv = append(plan.Argv, args...)
+	setLane(&plan, laneName(ctx, o, args))
 	plan.Keep = o.KeepEnv
 	dropHeadlessEntrypoint(&plan, args)
 	keepShellEndpoint(ctx, &plan, o)
@@ -103,16 +104,16 @@ const worktreeModeEnv = "WORKTREE_MODE"
 // laneFlags are the args that pick their own worktree, run headless or reopen a saved session: no quick lane then.
 var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", "-c", "--continue", "--from-pr"}
 
-// laneArgs starts an interactive session from a main checkout in its own lane (`--worktree quick-<6 hex>`).
-func laneArgs(ctx context.Context, o agent.LaunchOptions, args []string) []string {
+// laneName names the quick lane an interactive main-checkout session enters; no `--worktree` (needs workspace trust).
+func laneName(ctx context.Context, o agent.LaunchOptions, args []string) string {
 	if o.Dispatch || o.Resumed || !LaneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
-		return nil
+		return ""
 	}
 	id, err := newSessionID() // its first 6 hex digits are random
 	if err != nil {
-		return nil
+		return ""
 	}
-	return []string{"--worktree", "quick-" + id[:6]}
+	return quickLanePrefix + id[:6]
 }
 
 // inMainCheckout: cwd is inside a git checkout that is not a linked worktree.
@@ -706,11 +707,9 @@ func configureRouting(ctx context.Context, sel providers.Selection, p *providers
 	}
 	helper = textutil.QuoteSH(helperBin(self)) + " resolve --secret --profile " + textutil.QuoteSH(p.Name)
 	name := "overlay-" + p.Name
-	if id := providers.IdentityFrom(ctx); id != "" {
-		helper += " --as " + textutil.QuoteSH(id)
-		if slices.Contains(overlayIdentities, id) { // one file per identity: a concurrent launch must not swap helpers
-			name += "-as-" + id
-		}
+	if providers.IdentityFrom(ctx) == providers.IdentityUser {
+		helper += " --user"
+		name += "-user" // one file per identity: a concurrent launch must not swap helpers
 	}
 	if unit, uerr := agent.RunUnit(ctx); uerr == nil && unit.Endpoint != "" {
 		ep, eerr := agent.EndpointURL(ctx, p, unit, providers.ProtocolAnthropic)
@@ -730,11 +729,6 @@ func configureRouting(ctx context.Context, sel providers.Selection, p *providers
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%s: no credential found yet (%s); the apiKeyHelper will fail until one is set", p.Name, p.Auth.Env))
 	}
 	return helper, filepath.Join(paths.StateDir(), name+".json"), nil
-}
-
-// overlayIdentities are the --as values safe to put in an overlay file name; any other value fails at resolve.
-var overlayIdentities = []string{
-	providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP, providers.IdentityHeadless,
 }
 
 func configureClaudeProxy(ctx context.Context, sel providers.Selection, p *providers.Provider, passthrough bool, self string, plan *agent.Plan) (string, string, error) {
@@ -935,10 +929,11 @@ func helperBin(self string) string {
 
 // Launch launches Claude Code with alias as the main-loop model ("" = opus) and returns the exit code.
 func Launch(alias string, args []string) int {
-	as, args, err := providers.TakeAs(args)
+	user, args, err := providers.TakeUser(args)
 	if err != nil {
 		return helptext.Fail("%v", err)
 	}
+	as := map[bool]string{true: providers.IdentityUser}[user]
 	opts, rest, err := agent.ParseLaunchArgs(args, true)
 	if err != nil {
 		return helptext.FailUsage("%v", err)

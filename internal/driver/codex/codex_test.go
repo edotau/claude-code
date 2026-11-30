@@ -486,8 +486,7 @@ func TestCodexCommandAuthOmitsLaunchToken(t *testing.T) {
 		{Type: providers.AuthOAuth}, {Type: providers.AuthM2M}, {Command: "mint-token"},
 	} {
 		p := &providers.Provider{Name: "refreshable", Headers: map[string]string{proxy.AgentHeader: "codex"}, Auth: auth, TokenCommand: []string{"{self}", "resolve", "--profile", "{profile}", "{identity}", "{proxy}"}}
-		ctx := providers.WithIdentity(context.Background(), providers.IdentityHeadless)
-		env, argv, err := codex(ctx, p, "https://example.test/v1", "gpt-x", "launch-token-fixture", nil)
+		env, argv, err := codex(context.Background(), p, "https://example.test/v1", "gpt-x", "launch-token-fixture", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -496,7 +495,7 @@ func TestCodexCommandAuthOmitsLaunchToken(t *testing.T) {
 			strings.Contains(joined, "env_key") || strings.Contains(strings.Join(env, " "), codexKeyEnv+"=") {
 			t.Fatal("command auth retained a launch credential")
 		}
-		for _, want := range []string{`auth = {`, `"resolve", "--profile", "refreshable", "--as", "headless"`,
+		for _, want := range []string{`auth = {`, `"resolve", "--profile", "refreshable"`,
 			`refresh_interval_ms = 300000`, `timeout_ms = 15000`, `"--proxy"`, `base_url = "https://example.test/v1"`} {
 			if !strings.Contains(joined, want) {
 				t.Errorf("command auth missing %s", want)

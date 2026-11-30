@@ -146,7 +146,7 @@ func TestLiveRequestStartsOnConfinedProfile(t *testing.T) {
 	}
 }
 
-// --live --as sp logs the identity on the request the holder will serve (the spawn itself is refused under go test).
+// --live --user logs the identity on the request the holder will serve (the spawn itself is refused under go test).
 func TestStartLiveRecordsIdentity(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh script")
 	dir := t.TempDir()
@@ -161,12 +161,12 @@ func TestStartLiveRecordsIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := askFlags{}
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return startLive(t.Context(), &askRun{f: &f}, "claude", "sp", "json") }); code != 1 {
+	if code, _, _ := hosttest.CaptureOutput(t, func() int { return startLive(t.Context(), &askRun{f: &f}, "claude", "user", "json") }); code != 1 {
 		t.Fatalf("startLive = %d, want 1 (test binary is not relaunched)", code)
 	}
 	recs := agent.RecentRecords(1)
-	if len(recs) != 1 || recs[0].Request.Identity != "sp" || !recs[0].Live {
-		t.Fatalf("records = %+v, want one live record with Identity sp", recs)
+	if len(recs) != 1 || recs[0].Request.Identity != "user" || !recs[0].Live {
+		t.Fatalf("records = %+v, want one live record with Identity user", recs)
 	}
 }
 

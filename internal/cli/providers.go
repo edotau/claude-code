@@ -188,7 +188,7 @@ func cmdResolve(args []string) int {
 	fs := helptext.NewFlagSet("resolve", resolvePage)
 	profile := fs.String("profile", "", "profile name")
 	viaRouter := fs.Bool("proxy", false, "select a scoped proxy session token")
-	as := fs.String("as", "", "Databricks identity the launch carries: auto|user|sp|headless")
+	user := fs.Bool("user", false, "Databricks: your own login, not the paired service principal")
 	refresh := fs.Bool("refresh", false, "with --proxy: mint a new session token, drop the cached")
 	secret := helptext.SecretFlag(fs)
 	if code, done := helptext.Parse(fs, args); done {
@@ -197,7 +197,7 @@ func cmdResolve(args []string) int {
 	if *refresh && !*viaRouter {
 		return helptext.FailUsage("resolve --refresh needs --proxy: a direct credential has no session token to renew")
 	}
-	tok, err := resolveToken(*viaRouter, *profile, *as, *refresh)
+	tok, err := resolveToken(*viaRouter, *profile, *user, *refresh)
 	if err != nil {
 		return helptext.Fail("%v", err)
 	}
@@ -205,7 +205,7 @@ func cmdResolve(args []string) int {
 }
 
 // resolveToken is the armed or scoped proxy token with proxy, else the profile's credential.
-func resolveToken(proxy bool, profile, as string, refresh bool) (string, error) {
+func resolveToken(proxy bool, profile string, user, refresh bool) (string, error) {
 	if proxy {
 		pid := os.Getppid()
 		if err := guardProxyBase(profile); err != nil {
@@ -234,7 +234,7 @@ func resolveToken(proxy bool, profile, as string, refresh bool) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return providers.Credential(providers.WithIdentity(context.Background(), as), sel.Provider)
+	return providers.Credential(providers.WithIdentity(context.Background(), map[bool]string{true: providers.IdentityUser}[user]), sel.Provider)
 }
 
 // guardProxyBase refuses a session token when the caller's base is set but not a loopback /p/<profile> proxy base.
@@ -617,7 +617,6 @@ func modelsSpec() *helptext.Node {
 
 // resolveSpec is the completion node for the resolve verb.
 func resolveSpec() *helptext.Node {
-	identities := func() []string { return []string{"auto", "user", "sp", "headless"} }
 	return &helptext.Node{Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames), helptext.BoolFlag("proxy"),
-		helptext.ValuedFlag("as", identities), helptext.BoolFlag("refresh"), helptext.BoolFlag("secret")}}
+		helptext.BoolFlag("user"), helptext.BoolFlag("refresh"), helptext.BoolFlag("secret")}}
 }

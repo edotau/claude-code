@@ -480,8 +480,8 @@ func TestParentTeamFirst(t *testing.T) {
 
 // UnitOf keeps an endpoint, as and account on the same provider only.
 func TestUnitOfKeepsEndpointOnSameProvider(t *testing.T) {
-	own := agentconfig.Overlay{Endpoint: "e", Provider: "p", Profile: "x", Identity: "sp", Account: "a"}
-	if got := UnitOf(own, "p", "y"); got.Endpoint != "e" || got.Identity != "sp" || got.Account != "a" || got.Profile != "y" {
+	own := agentconfig.Overlay{Endpoint: "e", Provider: "p", Profile: "x", Identity: "user", Account: "a"}
+	if got := UnitOf(own, "p", "y"); got.Endpoint != "e" || got.Identity != "user" || got.Account != "a" || got.Profile != "y" {
 		t.Errorf("same provider: %+v", got)
 	}
 	if got := UnitOf(own, "q", "y"); got.Endpoint != "" || got.Identity != "" || got.Account != "" {

@@ -27,12 +27,29 @@ func commitLaneDirt(ctx context.Context, repo *Repo, req LandRequest, dryRun boo
 		fmt.Fprintf(req.Out, "would commit %d uncommitted lane files before landing\n", len(dirty))
 		return nil
 	}
-	msg := "chore: uncommitted work in lane " + req.Name + " at land"
-	if out, err := runGit(ctx, lane, nil, "commit", "-a", "-q", "--no-verify", "-m", msg); err != nil {
-		return fmt.Errorf("commit the lane's uncommitted files: %w (%s)", err, firstNonEmpty(gitErrorDetail(err), string(out)))
+	if err := commitStaged(ctx, lane, req.Name); err != nil {
+		return err
 	}
 	fmt.Fprintf(req.Out, "committed:  %d uncommitted lane files in %s before landing\n", len(dirty), lane)
 	return nil
+}
+
+// commitStaged commits dir's changes (new files already staged) as the lane's at-land work commit.
+func commitStaged(ctx context.Context, dir, name string) error {
+	msg := "chore: uncommitted work in lane " + name + " at land"
+	if out, err := runGit(ctx, dir, nil, "commit", "-a", "-q", "--no-verify", "-m", msg); err != nil {
+		return fmt.Errorf("commit the lane's uncommitted files: %w (%s)", err, firstNonEmpty(gitErrorDetail(err), string(out)))
+	}
+	return nil
+}
+
+// commitDirtIn commits whatever dir holds uncommitted (R38: the session that meets it finishes it); no-op when clean.
+func commitDirtIn(ctx context.Context, dir, name string) error {
+	dirty, err := stageLaneDirt(ctx, dir, false)
+	if err != nil || len(dirty) == 0 {
+		return err
+	}
+	return commitStaged(ctx, dir, name)
 }
 
 // stageLaneDirt lists the lane's changed and new unignored files; it stages new ones (commit -a skips them).

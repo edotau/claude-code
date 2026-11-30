@@ -1074,3 +1074,44 @@ func countRemoved(res []CleanResult) int {
 	}
 	return n
 }
+
+// TestCleanIdleRemovesOnlyEligiblePrefixLanes: only an idle, clean, merged lane under the repo root named prefix* goes.
+func TestCleanIdleRemovesOnlyEligiblePrefixLanes(t *testing.T) {
+	repo := testRepo(t)
+	mk := func(name string) string {
+		t.Helper()
+		dest, err := Create(repo, name, CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dest
+	}
+	idle := mk("quick-idle")
+	active := mk("quick-active")
+	dirty := mk("quick-dirty")
+	unmerged := mk("quick-unmerged")
+	other := mk("other")
+	if err := os.WriteFile(filepath.Join(dirty, "scratch.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitIn(t, unmerged, "commit", "--allow-empty", "-q", "-m", "unmerged")
+	outside := filepath.Join(paths.Canon(t.TempDir()), "quick-outside")
+	commitIn(t, repo.Main, "worktree", "add", "-q", "-b", "outside", outside)
+	stubProcesses(t, func(dir string) ([]Proc, error) {
+		if filepath.Base(dir) == "quick-active" {
+			return []Proc{{PID: 999999, Comm: "fakeproc"}}, nil
+		}
+		return nil, nil
+	})
+
+	CleanIdle(repo, "quick-")
+
+	if _, err := os.Stat(idle); !os.IsNotExist(err) {
+		t.Errorf("idle merged quick lane should be removed, stat err %v", err)
+	}
+	for name, dir := range map[string]string{"active": active, "dirty": dirty, "unmerged": unmerged, "nonmatching": other, "outside": outside} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s lane must survive CleanIdle: %v", name, err)
+		}
+	}
+}

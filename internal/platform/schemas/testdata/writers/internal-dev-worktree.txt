@@ -1,3 +1,4 @@
+internal/dev/worktree/asks.go:appendAsk	asks
 internal/dev/worktree/audit.go:WriteAuditSnapshot	unversioned: json: post-land audit rows the auditq worker publishes from its table for hooks to read
 internal/dev/worktree/audit.go:claimAuditReport	unversioned: empty marker: exclusive create says the audit result was reported
 internal/dev/worktree/audit.go:ensureWorker	unversioned: empty flock file probed for a draining worker, and an empty restart stamp whose mtime spaces respawns

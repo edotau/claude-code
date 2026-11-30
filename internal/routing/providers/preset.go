@@ -443,8 +443,8 @@ func (p Provider) CredentialCommand(ctx context.Context, proxy bool) ([]string, 
 	replacements := map[string][]string{
 		"{self}": {bin}, "{profile}": {p.Name}, "{identity}": nil, "{proxy}": nil,
 	}
-	if as := IdentityFrom(ctx); as != "" {
-		replacements["{identity}"] = []string{"--as", as}
+	if IdentityFrom(ctx) == IdentityUser {
+		replacements["{identity}"] = []string{"--user"}
 	}
 	if proxy {
 		replacements["{proxy}"] = []string{"--proxy"}

@@ -153,11 +153,11 @@ func (o Overlay) checkUnset(src overlaySrc, keep map[string]bool) error {
 	return nil
 }
 
-// checkRouteUnit refuses a partial route: a profile, identity or account needs its provider, a provider its profile.
+// checkRouteUnit refuses a partial route: a profile, endpoint or account needs its provider, a provider its profile.
 func (o Overlay) checkRouteUnit() error {
 	switch {
-	case o.Provider == "" && (o.Endpoint != "" || o.Profile != "" || o.Identity != "" || o.Account != ""):
-		return errors.New("provider: required with profile, endpoint, identity or account")
+	case o.Provider == "" && (o.Endpoint != "" || o.Profile != "" || o.Account != ""):
+		return errors.New("provider: required with profile, endpoint or account")
 	case o.Provider != "" && o.Profile == "":
 		return errors.New("profile: required with provider (a registry row, or auto)")
 	case o.Endpoint != "":

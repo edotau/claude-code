@@ -287,7 +287,10 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	row := &providers.Provider{Name: "mrow", Identity: providers.IdentityAuto, Auth: providers.Auth{Type: providers.AuthOAuth}}
+	row := &providers.Provider{Name: "mrow", Provider: "databricks", Auth: providers.Auth{Type: providers.AuthOAuth, SPClientID: "sp-client"}}
+	if err := vault.Store(providers.SecretName("databricks", row.Name, providers.AuthM2M), "secret"); err != nil {
+		t.Fatal(err)
+	}
 	newer := func(name string) { // the record minted last carries the later mtime
 		past := time.Now().Add(-time.Hour)
 		for _, n := range []string{"mrow", "mrow.sp"} {
@@ -302,7 +305,7 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 	check := func(wantAuto time.Time) {
 		t.Helper()
 		for as, want := range map[string]time.Time{providers.IdentityUser: user, providers.IdentitySP: sp,
-			providers.IdentityHeadless: wantAuto, "": wantAuto} {
+			"": wantAuto} {
 			if got, ok := storedExpiry(providers.WithIdentity(context.Background(), as), row); !ok || !got.Equal(want) {
 				t.Errorf("as %q: expiry %v ok=%v, want %v", as, got, ok, want)
 			}
@@ -310,12 +313,8 @@ func TestStoredExpiryFollowsIdentity(t *testing.T) {
 	}
 	newer("mrow.sp") // auto and headless mint the SP first, so its record is the one just written
 	check(sp)
-	newer("mrow") // a login that just minted (or the SP fallback to it) is the latest
-	check(user)
-	row.Identity = providers.IdentitySP // a stored sp identity selects the SP with no --as
-	if got, ok := storedExpiry(context.Background(), row); !ok || !got.Equal(sp) {
-		t.Errorf("stored sp: expiry %v ok=%v, want %v", got, ok, sp)
-	}
+	newer("mrow") // a paired OAuth row defaults to the SP whichever record is newer
+	check(sp)
 }
 
 // The minted kind comes from the token: an SP token (sub == client_id) is m2m even on an oauth row.

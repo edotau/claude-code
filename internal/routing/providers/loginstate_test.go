@@ -41,7 +41,6 @@ func newLoginRig(t *testing.T, name string) *loginRig {
 		return http.StatusBadRequest, map[string]any{"error": "invalid_grant", "error_description": "refresh token expired"}
 	})
 	r.p = mintRow(t, name, AuthOAuth, "", srv.URL)
-	r.p.Identity = IdentityUser
 	putOAuth(t, r.p, oauthValue{Refresh: "refresh-1"})
 	t.Cleanup(func() { loginMarks.Delete(name); loginNoted.Delete(name); cmdCache.Delete(name) })
 	return r
@@ -254,46 +253,9 @@ func TestFreshLoginClearsTheMark(t *testing.T) {
 	}
 }
 
-// An auto row goes straight to its paired SP while the dead login's window is open, and says so once.
-func TestAutoGoesStraightToSPWhileWindowOpenAndReportsIt(t *testing.T) {
-	p, m2m, refresh, note := spHarness(t, IdentityAuto)
-	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got != "sp-token" || *refresh != 1 {
-		t.Fatalf("first Credential = %q, %v (refresh %d)", got, err, *refresh)
-	}
-	spCache.Delete(p.Name)
-	assertSPServedWithoutUserAttempt(t, p, m2m, refresh)
-	assertFallbackNotedOnce(t, p, note.String())
-}
-
-// assertSPServedWithoutUserAttempt requires Credential and a forced Refresh to serve the SP with no new user refresh.
-func assertSPServedWithoutUserAttempt(t *testing.T, p *Provider, m2m, refresh *int) {
-	t.Helper()
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got != "sp-token" || *refresh != 1 || *m2m != 2 {
-		t.Fatalf("second Credential = %q, %v (refresh %d, mints %d); want the SP with no user attempt", got, err, *refresh, *m2m)
-	}
-	if got, err := Refresh(ctx, p); err != nil || got != "sp-token" || *refresh != 1 {
-		t.Fatalf("forced Refresh = %q, %v (refresh %d); want the proxy's 401 replay to skip the dead login too", got, err, *refresh)
-	}
-}
-
-// assertFallbackNotedOnce requires the SP-fallback note exactly once and no secret in the notes.
-func assertFallbackNotedOnce(t *testing.T, p *Provider, notes string) {
-	t.Helper()
-	fallback := p.Name + ": on the service principal; your own login is not signed in (to sign in: " + SignInHint(p.Name) + ")"
-	if n := strings.Count(notes, fallback); n != 1 {
-		t.Errorf("fallback reported %d times in %q; want once per window", n, notes)
-	}
-	if strings.Contains(notes, "sp-secret") {
-		t.Errorf("note leaked the secret: %q", notes)
-	}
-}
-
 // With the SP gone, a dead login's window still ends the request with the command named.
 func TestAutoWithoutSPSecretNamesTheLoginCommand(t *testing.T) {
-	p, _, refresh, _ := spHarness(t, IdentityAuto)
+	p, _, refresh, _ := spHarness(t, "")
 	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
 	if err := vault.Delete(SecretName(GroupDatabricks, p.Name, AuthM2M)); err != nil {
 		t.Fatal(err)
@@ -309,25 +271,25 @@ func TestAutoWithoutSPSecretNamesTheLoginCommand(t *testing.T) {
 
 // A vault read error is unknown, not absent: the dispatch tries the SP and does not skip it for spSkipWait.
 func TestDispatchTreatsSPPresenceReadErrorAsUnknown(t *testing.T) {
-	p, m2m, _, _ := spHarness(t, IdentityAuto)
+	p, m2m, _, _ := spHarness(t, "")
 	t.Cleanup(func() { spSkip.Delete(p.Name) })
 	corruptVault(t)
 	if present, err := spPresence(p); present || err == nil {
 		t.Fatalf("spPresence = %v, %v; want a read error", present, err)
 	}
-	_, err := Credential(WithIdentity(context.Background(), IdentityHeadless), p)
+	_, err := Credential(context.Background(), p)
 	if _, skipped := spSkip.Load(p.Name); skipped || err == nil || *m2m != 0 {
 		t.Fatalf("skipped=%v err=%v mints=%d; want an error from the SP try and no spSkip", skipped, err, *m2m)
 	}
 }
 
-// An sp-pinned row never reads, refreshes or probes its user login, and no mark or hint comes of it, whatever the age.
+// An SP-only mint never reads, refreshes or probes the user login, and no mark or hint comes of it, whatever the age.
 func TestSPIdentityNeverTouchesTheUserLogin(t *testing.T) {
-	p, _, refresh, note := spHarness(t, IdentitySP)
+	p, _, refresh, note := spHarness(t, "")
 	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
 	sealSPAccess(t, p, time.Hour)
 	putAccess(t, p, jwtExpIn(5*time.Minute, "https://x"))
-	ctx := context.Background()
+	ctx := WithIdentity(context.Background(), IdentitySP)
 	for range 3 {
 		if _, err := Credential(ctx, p); err != nil {
 			t.Fatal(err)
@@ -344,37 +306,7 @@ func TestSPIdentityNeverTouchesTheUserLogin(t *testing.T) {
 	if _, err := Keepalive(ctx, p); err != nil || *refresh != 0 {
 		t.Fatalf("Keepalive past the window = %v (user refreshes %d); want no probe", err, *refresh)
 	}
-	if _, dead := LoginStatus(p); dead || strings.Contains(note.String(), "sign in") {
-		t.Errorf("LoginStatus dead=%v notes %q; want no hint on an sp row", dead, note.String())
-	}
-}
-
-// With a paired SP covering, a dead login is not re-probed when its window passes: only a login clears the mark.
-func TestDeadLoginIsNotRetriedOnATimerWhileSPCovers(t *testing.T) {
-	p, _, refresh, note := spHarness(t, IdentityAuto)
-	t.Cleanup(func() { loginMarks.Delete(p.Name); loginNoted.Delete(p.Name) })
-	sealSPAccess(t, p, time.Hour)
-	ctx := context.Background()
-	if got, err := Credential(ctx, p); err != nil || got == "" || *refresh != 1 {
-		t.Fatalf("first Credential = %q, %v (user refreshes %d); want one failed refresh then the SP", got, err, *refresh)
-	}
-	for range 3 {
-		reopenWindow(t, p)
-		cmdCache.Delete(p.Name)
-		if _, err := Credential(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Keepalive(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if *refresh != 1 || strings.Count(note.String(), "to sign in") != 1 {
-		t.Fatalf("user refreshes %d, notes %q; want no retry and the hint once", *refresh, note.String())
-	}
-	if _, err := sealLogin(p, oauth.Token{Refresh: "refresh-2", Access: jwtExpIn(time.Hour, "")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, dead := LoginStatus(p); dead {
-		t.Error("a login that sealed a new refresh token left the mark")
+	if strings.Contains(note.String(), "sign in") {
+		t.Errorf("notes %q; want no hint on an SP-only mint", note.String())
 	}
 }

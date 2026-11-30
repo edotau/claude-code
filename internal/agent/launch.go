@@ -696,6 +696,8 @@ type Plan struct {
 	Warnings    []string
 	ForeignBase bool        // the shell's ANTHROPIC_BASE_URL differs from the profile's: no harness credential may go there
 	Profile     string      // the profile an agent CLI launch resolved
+	Lane        string      // quick lane Before creates and enters (interactive claude from a main checkout)
+	Before      func()      `json:"-"` // runs just before the exec
 	Unit        route.Route // the launch's own unit; the child's overlay carries it whole, so /clear and a fork keep it
 }
 
@@ -846,6 +848,9 @@ func (p Plan) Exec() error {
 	}
 	for _, w := range p.Warnings {
 		fmt.Fprintln(os.Stderr, "claude-code: warning:", w)
+	}
+	if p.Before != nil {
+		p.Before()
 	}
 	// exec ends this process: a refresh token already sent must reach the vault first
 	providers.FinishExchanges()

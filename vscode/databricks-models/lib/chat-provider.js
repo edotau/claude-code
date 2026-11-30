@@ -392,7 +392,7 @@ class ChatProvider {
       .filter(([, m]) => enabled.has(m.profile))
       .map(([id, m]) => ({
         id,
-        name: `${m.name || m.id} (${m.profile})`,
+        name: m.name || m.id,
         family: id,
         version: '1.0.0',
         detail: `Databricks ${m.profile}`,

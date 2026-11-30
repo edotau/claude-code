@@ -284,7 +284,7 @@ func TestDeadLogin401NamesProfileCommandAndFallback(t *testing.T) {
 		hdr  map[string]string
 		want string
 	}{
-		"auto":          {nil, "no service principal is paired, so there was no fallback"},
+		"default":       {nil, "no service principal is paired, so there was no fallback"},
 		"explicit user": {map[string]string{proxy.IdentityHeader: providers.IdentityUser}, "required the user identity"},
 	}
 	for name, c := range cases {

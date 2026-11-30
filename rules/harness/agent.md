@@ -118,7 +118,8 @@ inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen, `fence
 | --- | --- | --- | --- | --- |
 | `schema` | `int` | both | reset | no |
 | `provider`, `profile` | `string` | both | yes | fenced |
-| `identity`, `account`, `endpoint` | `string` | both | yes | no |
+| `identity` | `string` (`user`) | both | yes | no |
+| `account`, `endpoint` | `string` | both | yes | no |
 | `model`, `effort` | `string` | both | no | no |
 | `fallback` | `string` | dispatch | yes | no |
 | `runner` | `string` | both | yes | no |

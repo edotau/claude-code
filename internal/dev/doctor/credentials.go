@@ -158,7 +158,7 @@ func probeCredentialLabel(ctx context.Context, p *providers.Provider, label stri
 
 // userLoginLabel reports an oauth row's user login from what is already recorded, with no network call
 func userLoginLabel(p *providers.Provider) (label string, dead bool) {
-	if p.Identity == providers.IdentitySP || !providers.CredentialPresent(p) {
+	if !providers.CredentialPresent(p) {
 		return "", false
 	}
 	st, dead := providers.LoginStatus(p)
@@ -169,7 +169,7 @@ func userLoginLabel(p *providers.Provider) (label string, dead bool) {
 		return " · user login unknown", false
 	}
 	cmd := providers.LoginCommand(p.Name)
-	if p.Identity != providers.IdentityUser && providers.SPPresent(p) {
+	if providers.SPPresent(p) {
 		return fmt.Sprintf(" · warn on the service principal; your own login is not signed in (%s; to sign in: %s)", st.State,
 			providers.SignInHint(p.Name)), true
 	}

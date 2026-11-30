@@ -428,7 +428,7 @@ func pinWorkspace(d *dialog, agent, ws string) (changed bool) {
 
 // dbxTokenCheck mints ws's token the way a headless ask does and prints one line; the token is never shown.
 func dbxTokenCheck(d *dialog, ws string) {
-	ctx := providers.WithNotes(providers.WithIdentity(context.Background(), providers.IdentityHeadless), func(string) {})
+	ctx := providers.WithNotes(context.Background(), func(string) {})
 	auth, err := parallel.Within(ctx, dbxCheckTimeout, func(ctx context.Context) (string, error) {
 		res, _, err := dbxMint(ctx, ws)
 		return res.AuthType, err

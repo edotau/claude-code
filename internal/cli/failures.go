@@ -18,7 +18,7 @@ var failuresPage = helptext.Page{
 	Commands: [][2]string{
 		{"ls", "list failures, open first; --all adds done, --json"},
 		{"claim", "claim <id>; prints the fix command, or exits 3 naming the holder"},
-		{"done", "mark <id> fixed"},
+		{"done", "mark <id> fixed; --ask <id|all> closes an open owner ask"},
 		{"report", "record a failure for every live session"},
 	},
 	Hint: "claude-code failures <command> -h lists that command's flags.",
@@ -226,10 +226,20 @@ func findFailure(root, id string) (worktree.Failure, bool, error) {
 
 func failuresDone(root string, args []string) int {
 	fs := helptext.NewFlagSet("failures done", helptext.Page{Usage: "claude-code failures done <id>",
-		About: "Mark a failure fixed; it leaves the default list."})
+		About: "Mark a failure fixed; it leaves the default list. --ask closes an open owner ask (or all) of a session instead."})
+	ask := fs.String("ask", "", "close the open owner ask with this id, or all, instead of a failure")
+	session := fs.String("session", "", "with --ask: the session slug (default: $CLAUDE_SESSION_ID, else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
 		return code
+	}
+	if *ask != "" {
+		n, err := worktree.CloseAsk(failureSession(*session), *ask)
+		if err != nil || n == 0 {
+			return helptext.Fail("failures done: closed %d asks of %q (see the OPEN ASKS block): %v", n, *ask, err)
+		}
+		fmt.Println("closed", n)
+		return 0
 	}
 	id, ok := oneID(id, fs.Args())
 	if !ok {

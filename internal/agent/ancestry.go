@@ -405,7 +405,7 @@ func (s StoredOverlay) check() error {
 	named := map[string]bool{
 		"provider": s.Provider == "" || slices.Contains(providers.ProviderKeys(), s.Provider),
 		"profile":  s.Profile == "" || s.Profile == route.AutoArm && s.Provider == "databricks" || row != nil && row.Provider == s.Provider,
-		"identity": s.Identity == "" || s.Provider == "databricks" && slices.Contains([]string{providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP}, s.Identity),
+		"identity": slices.Contains([]string{"", providers.IdentityUser, providers.IdentitySP, "auto", "headless"}, s.Identity), // old sp/auto/headless read as unset
 		"account":  s.Account == "" || s.Provider == "github" && row != nil && row.Login == s.Account,
 		"endpoint": s.endpointOK(row),
 		"model":    s.modelOK(reg),
@@ -472,12 +472,15 @@ func (r Record) ReplayOverlay(flags []string, typed agentconfig.Overlay) (agentc
 	s := r.fields()
 	if r.Overlay != nil {
 		s = *r.Overlay
+	}
+	s.Identity = providers.UserIdentity(cmp.Or(s.Identity, r.Request.Identity)) // a served identity is no request
+	if r.Overlay != nil {
 		if err := s.check(); err != nil {
 			return agentconfig.Overlay{}, nil, fmt.Errorf("stored overlay refused: %w", err)
 		}
 	}
-	u := r.replayUnit(route.Route{Endpoint: s.Endpoint, Provider: s.Provider, Profile: s.Profile, Identity: s.Identity, Account: s.Account})
-	s.Endpoint, s.Provider, s.Profile, s.Identity, s.Account = u.Endpoint, u.Provider, u.Profile, u.Identity, u.Account
+	u := r.replayUnit(route.Route{Endpoint: s.Endpoint, Provider: s.Provider, Profile: s.Profile, Account: s.Account})
+	s.Endpoint, s.Provider, s.Profile, s.Account = u.Endpoint, u.Provider, u.Profile, u.Account
 	if err := s.check(); err != nil {
 		return agentconfig.Overlay{}, nil, fmt.Errorf("stored overlay refused: %w", err)
 	}

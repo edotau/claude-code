@@ -155,12 +155,12 @@ func TestClaudeRoutedLaunchPlan(t *testing.T) {
 func TestClaudeRoutedLaunchCarriesIdentity(t *testing.T) {
 	hermetic(t, `{"providers": {"openai": {"ollama": {"protocol": "openai", "base_url": "http://127.0.0.1:11434/v1",
 		"auth": {"type": "none"}, "models": {"opus": "qwen3-coder", "sonnet": "qwen3-coder", "haiku": "qwen3-coder"}}}}}`)
-	ctx := providers.WithIdentity(context.Background(), providers.IdentityHeadless)
+	ctx := providers.WithIdentity(context.Background(), providers.IdentityUser)
 	p, err := claudePlan(ctx, agent.LaunchOptions{Provider: "ollama"}, []string{"-p", "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := p.Set["ANTHROPIC_CUSTOM_HEADERS"], "X-Claude-Code-Agent: claude\nX-Claude-Code-Identity: headless"; got != want {
+	if got, want := p.Set["ANTHROPIC_CUSTOM_HEADERS"], "X-Claude-Code-Agent: claude\nX-Claude-Code-Identity: user"; got != want {
 		t.Errorf("headers = %q, want %q", got, want)
 	}
 }
@@ -951,23 +951,19 @@ func TestClaudeBinaryBinDirOverrideSkipsInstalledVersions(t *testing.T) {
 	}
 }
 
-func TestTakeAsBeatsProfileIdentity(t *testing.T) {
-	as, rest, err := providers.TakeAs([]string{"--model", "x", "--as", "sp", "--", "--as", "user"})
-	if err != nil || as != providers.IdentitySP {
-		t.Fatalf("as=%q err=%v", as, err)
+func TestTakeUser(t *testing.T) {
+	user, rest, err := providers.TakeUser([]string{"--model", "x", "--user", "--", "--user"})
+	if err != nil || !user {
+		t.Fatalf("user=%v err=%v", user, err)
 	}
-	if len(rest) != 5 || rest[3] != "--as" {
+	if len(rest) != 4 || rest[2] != "--" || rest[3] != "--user" {
 		t.Fatalf("rest=%v", rest)
 	}
-	// the flag wins over a profile set to user
-	if got, _ := providers.ResolveIdentity(providers.IdentityUser, as); got != providers.IdentitySP {
-		t.Fatalf("resolved %q", got)
+	if _, _, err := providers.TakeUser([]string{"--user=false"}); err == nil {
+		t.Fatal("--user=false accepted")
 	}
-	if _, _, err := providers.TakeAs([]string{"--as=bogus"}); err == nil {
+	if _, _, err := providers.TakeUser([]string{"--user=bogus"}); err == nil {
 		t.Fatal("bogus accepted")
-	}
-	if err := agent.ValidateAs("sp", "codex"); err == nil {
-		t.Fatal("--as accepted for codex")
 	}
 }
 
@@ -1345,7 +1341,7 @@ func TestInMainCheckout(t *testing.T) {
 	}
 }
 
-func TestLaneArgs(t *testing.T) {
+func TestLaneName(t *testing.T) {
 	hermetic(t, "")
 	t.Setenv(worktreeModeEnv, "")
 	laneCheckout(t, false)
@@ -1379,26 +1375,26 @@ func TestLaneArgs(t *testing.T) {
 		{"print attached", agent.LaunchOptions{}, []string{"-phi"}, false},
 		{"after --", agent.LaunchOptions{}, []string{"--", "-r", "-w"}, true},
 	} {
-		got := laneArgs(t.Context(), c.o, c.args)
-		if c.want && (len(got) != 2 || got[0] != "--worktree" || !re.MatchString(got[1])) {
-			t.Errorf("%s: laneArgs = %v, want --worktree quick-<6 hex>", c.name, got)
+		got := laneName(t.Context(), c.o, c.args)
+		if c.want && !re.MatchString(got) {
+			t.Errorf("%s: laneName = %q, want quick-<6 hex>", c.name, got)
 		}
-		if !c.want && got != nil {
-			t.Errorf("%s: laneArgs = %v, want none", c.name, got)
+		if !c.want && got != "" {
+			t.Errorf("%s: laneName = %q, want none", c.name, got)
 		}
 	}
 }
 
-func TestLaneArgsDisabledModeAndLinkedCheckout(t *testing.T) {
+func TestLaneNameDisabledModeAndLinkedCheckout(t *testing.T) {
 	hermetic(t, "")
 	t.Setenv(worktreeModeEnv, "")
 	laneCheckout(t, false)
 	off := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "off"})
-	if got := laneArgs(off, agent.LaunchOptions{}, nil); got != nil {
-		t.Errorf("WORKTREE_MODE=off: laneArgs = %v", got)
+	if got := laneName(off, agent.LaunchOptions{}, nil); got != "" {
+		t.Errorf("WORKTREE_MODE=off: laneName = %q", got)
 	}
 	laneCheckout(t, true)
-	if got := laneArgs(t.Context(), agent.LaunchOptions{}, nil); got != nil {
-		t.Errorf("linked worktree: laneArgs = %v", got)
+	if got := laneName(t.Context(), agent.LaunchOptions{}, nil); got != "" {
+		t.Errorf("linked worktree: laneName = %q", got)
 	}
 }

@@ -50,7 +50,7 @@ func TestLoadOverlayRefusesWritableOrTrickedFiles(t *testing.T) {
 		`{"files":[]}`:              "files: not supported yet",
 		`{"provider":"databricks"}`: "profile: required with provider",
 		`{"fallback_mode":"pin"}`:   `unknown key "fallback_mode" (nearest valid key: fallback)`,
-		`{"identity":"x"}`:          "identity: want auto, user, sp",
+		`{"identity":"x"}`:          "identity: want user",
 		`{"fallback":"x"}`:          "fallback_mode: ",
 		`{"provider":"databricks","profile":"d\u0007ev"}`: "profile: blank or holds a control character",
 	}
@@ -70,8 +70,8 @@ func TestLoadOverlayRefusesWritableOrTrickedFiles(t *testing.T) {
 			t.Errorf("LoadOverlayContext(t.Context(), %.40q): err %q echoes a value", doc, err)
 		}
 	}
-	if o, err := LoadOverlayContext(t.Context(), `{"fallback":"pin","provider":"databricks","profile":"dev","identity":"sp"}`, nil); err != nil ||
-		o.Fallback != "pin" || o.Route().Identity != "sp" || !o.Routed() {
+	if o, err := LoadOverlayContext(t.Context(), `{"fallback":"pin","provider":"databricks","profile":"dev","identity":"user"}`, nil); err != nil ||
+		o.Fallback != "pin" || o.Route().Identity != "user" || !o.Routed() {
 		t.Errorf("account/identity/pin overlay = %+v, %v", o, err)
 	}
 	if o, err := LoadOverlayContext(t.Context(), own, nil); err != nil || o.Confinement() != (route.Route{Provider: "databricks", Profile: "dev"}) {
@@ -348,12 +348,12 @@ func TestDerive(t *testing.T) {
 		Model: "opus", Fallback: "none", Codemode: "on", Keep: []string{"TOKEN"}, Set: map[string]string{"A": "b"},
 		MaxChildren: &two, MaxDepth: &nine, BudgetUSD: new(float64),
 	}
-	parent.Provider, parent.Profile, parent.Identity = "databricks", "qa", "sp"
+	parent.Provider, parent.Profile, parent.Identity = "databricks", "qa", "user"
 	child, err := parent.Derive(Overlay{Model: "haiku"}, HopDispatchChild)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.Model != "haiku" || child.Profile != "qa" || child.Identity != "sp" || child.Fallback != "none" ||
+	if child.Model != "haiku" || child.Profile != "qa" || child.Identity != "user" || child.Fallback != "none" ||
 		child.Codemode != "on" || *child.MaxChildren != 2 || *child.MaxDepth != 9 ||
 		child.Fence == nil || !child.Fence.Allows("qa") || child.Fence.Allows("prod") {
 		t.Errorf("child lost a carried key or kept a refused one: %+v", child)
@@ -387,9 +387,9 @@ func TestDeriveResumeAndFallback(t *testing.T) {
 	two := 2
 	one := 1.0
 	saved := Overlay{Model: "opus", Fallback: "none", MaxChildren: &two, Set: map[string]string{"A": "b"}, BudgetUSD: &one}
-	saved.Provider, saved.Profile, saved.Identity = "databricks", "dev", "sp"
+	saved.Provider, saved.Profile, saved.Identity = "databricks", "dev", "user"
 	got, err := saved.Derive(Overlay{}, HopResume)
-	if err != nil || got.Provider != "databricks" || got.Profile != "dev" || got.Identity != "sp" || got.Model != "opus" ||
+	if err != nil || got.Provider != "databricks" || got.Profile != "dev" || got.Identity != "user" || got.Model != "opus" ||
 		got.Fallback != "none" || *got.MaxChildren != 2 || got.Set["A"] != "b" || got.BudgetUSD == nil {
 		t.Fatalf("resume must replay the launch overlay whole: %+v, %v", got, err)
 	}
@@ -633,8 +633,8 @@ func TestOverlayRunKeysEmptyAnyCase(t *testing.T) {
 }
 
 func TestOverlayOfDoc(t *testing.T) {
-	want := `{"provider":"databricks","profile":"qa","identity":"sp","host":"h","model":"a/b[1m]\"x\""}`
-	if got := OverlayOf(route.Route{Provider: "databricks", Profile: "qa", Identity: "sp", Host: "h"}, `a/b[1m]"x"`).Doc(); got != want {
+	want := `{"provider":"databricks","profile":"qa","identity":"user","host":"h","model":"a/b[1m]\"x\""}`
+	if got := OverlayOf(route.Route{Provider: "databricks", Profile: "qa", Identity: "user", Host: "h"}, `a/b[1m]"x"`).Doc(); got != want {
 		t.Fatalf("got %s", got)
 	}
 	if got := OverlayOf(route.Route{}, "").Doc(); got != "" {

@@ -2,7 +2,6 @@ package providers
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -316,11 +315,11 @@ func TestIsInvalidTokenResponse(t *testing.T) {
 	}
 }
 
-func spHarness(t *testing.T, identity string) (p *Provider, m2mCalls, refreshCalls *int, note *bytes.Buffer) {
+func spHarness(t *testing.T, _ string) (p *Provider, m2mCalls, refreshCalls *int, note *bytes.Buffer) {
 	t.Helper()
 	srv := oidcServer(t, func(*http.Request, url.Values) (int, map[string]any) { return 401, map[string]any{} })
 	p = mintRow(t, "sp-"+strings.ReplaceAll(t.Name(), "/", "-"), AuthOAuth, "", srv.URL)
-	p.Identity, p.Auth.SPClientID = identity, "sp-client"
+	p.Auth.SPClientID = "sp-client"
 	spCache.Delete(p.Name)
 	t.Cleanup(func() { spCache.Delete(p.Name) })
 	if err := writeOAuth(p, oauthValue{Refresh: "user-refresh"}); err != nil {
@@ -347,26 +346,13 @@ func spHarness(t *testing.T, identity string) (p *Provider, m2mCalls, refreshCal
 	return p, m2mCalls, refreshCalls, note
 }
 
-func TestIdentityAutoFallsBackToSPOnRejection(t *testing.T) {
-	p, m2m, _, note := spHarness(t, "")
-	got, err := Credential(context.Background(), p)
-	if err != nil || got != "sp-token" || *m2m != 1 {
-		t.Fatalf("Credential = %q, %v (m2m %d)", got, err, *m2m)
-	}
-	n := note.String()
-	if !strings.Contains(n, p.Name+": on the service principal; your own login is not signed in (to sign in: "+SignInHint(p.Name)+")") ||
-		strings.Contains(n, "sp-secret") || strings.Count(n, "\n") != 2 {
-		t.Errorf("note = %q", n)
-	}
-}
-
 func TestSPMintRecordsExpiryAsM2M(t *testing.T) {
-	p, _, _, _ := spHarness(t, IdentitySP)
+	p, _, _, _ := spHarness(t, "")
 	stubMintM2M(t, jwtExpIn(time.Hour, ""))
 	if _, err := Credential(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	exp, method, ok := TokenExpiryMethodFor(p.Name, IdentityAuto)
+	exp, method, ok := TokenExpiryMethodFor(p.Name, "")
 	if !ok || method != AuthM2M || time.Until(exp) < 50*time.Minute {
 		t.Fatalf("record = %v, %q, %v; want ~1h, m2m", exp, method, ok)
 	}
@@ -522,7 +508,7 @@ func TestTransientSPMintFallsBackToSealedAccess(t *testing.T) {
 		force bool
 		want  bool
 	}{{"stale-ok", 5 * time.Minute, false, true}, {"force", 5 * time.Minute, true, false}, {"short", 30 * time.Second, false, false}} {
-		p, _, _, _ := spHarness(t, IdentitySP)
+		p, _, _, _ := spHarness(t, "")
 		old := jwtExpIn(c.left, "")
 		bind := clientBind(AuthHost(p), "sp-client", "sp-secret")
 		b, _ := json.Marshal(clientAccess{Access: old, Bind: bind})
@@ -547,44 +533,13 @@ func TestIdentityExplicitModes(t *testing.T) {
 		wantM2M                    int
 	}{{IdentityUser, "", "databricks login", 0}, {IdentitySP, "sp-token", "", 1}} {
 		t.Run(c.identity, func(t *testing.T) {
-			p, m2m, refresh, _ := spHarness(t, c.identity)
-			got, err := Credential(context.Background(), p)
+			p, m2m, refresh, _ := spHarness(t, "")
+			got, err := Credential(WithIdentity(context.Background(), c.identity), p)
 			if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) ||
 				got != c.wantTok || *m2m != c.wantM2M || c.wantErr == "" && *refresh != 0 {
 				t.Fatalf("got %q, %v (m2m %d, refresh %d)", got, err, *m2m, *refresh)
 			}
 		})
-	}
-}
-
-func TestIdentityHeadlessUsesSPOnAutoRowOnly(t *testing.T) {
-	headless := WithIdentity(context.Background(), IdentityHeadless)
-	p, m2m, refresh, _ := spHarness(t, IdentityAuto)
-	if got, err := Credential(headless, p); err != nil || got != "sp-token" || *m2m != 1 || *refresh != 0 {
-		t.Fatalf("headless on an auto row = %q, %v (m2m %d, refresh %d); want the SP, no user refresh", got, err, *m2m, *refresh)
-	}
-	u, m2m, _, _ := spHarness(t, IdentityUser)
-	if _, err := Credential(headless, u); err == nil || *m2m != 0 {
-		t.Fatalf("headless on a user row minted the SP: %v (m2m %d)", err, *m2m)
-	}
-	if got := headlessAs(IdentityHeadless); got != "" {
-		t.Errorf("unpaired row headless = %q; want no override", got)
-	}
-}
-
-func TestIdentityFlagBeatsProfile(t *testing.T) {
-	if got, err := ResolveIdentity(IdentityUser, IdentitySP); err != nil || got != IdentitySP {
-		t.Fatalf("flag sp over profile user = %q, %v", got, err)
-	}
-	p, m2m, refresh, _ := spHarness(t, IdentityUser)
-	if got, err := Credential(WithIdentity(context.Background(), IdentitySP), p); err != nil || got != "sp-token" || *m2m != 1 || *refresh != 0 {
-		t.Fatalf("--as sp on a user row = %q, %v (m2m %d)", got, err, *m2m)
-	}
-	if _, err := ResolveIdentity("", "bogus"); err == nil {
-		t.Error("bogus --as accepted")
-	}
-	if got, _ := ResolveIdentity("", ""); got != IdentityAuto {
-		t.Errorf("default = %q", got)
 	}
 }
 
@@ -596,7 +551,7 @@ func TestUnpairedRowJSONOmitsIdentity(t *testing.T) {
 }
 
 func TestIdentitySPCacheCannotAuthenticateUser(t *testing.T) {
-	p, m2m, refresh, _ := spHarness(t, IdentitySP)
+	p, m2m, refresh, _ := spHarness(t, "")
 	if _, err := Credential(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -614,7 +569,7 @@ func TestIdentitySPCacheCannotAuthenticateUser(t *testing.T) {
 }
 
 func TestIdentityUserCannotJoinAutoSPFlight(t *testing.T) {
-	p, _, _, _ := spHarness(t, IdentityAuto)
+	p, _, _, _ := spHarness(t, "")
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	finish := func() { once.Do(func() { close(release) }) }
@@ -652,7 +607,7 @@ func TestIdentityAutoWithoutUserLoginSkipsRefresh(t *testing.T) {
 }
 
 func TestSPNoteOnlyOnMint(t *testing.T) {
-	p, m2m, _, out := spHarness(t, IdentitySP)
+	p, m2m, _, out := spHarness(t, "")
 	tok := jwtExpIn(time.Hour, "")
 	mintM2M = func(context.Context, string, string, string) (oauth.Token, error) {
 		*m2m++
@@ -677,13 +632,13 @@ func TestSPNoteOnlyOnMint(t *testing.T) {
 
 type idCreds struct{ sp, user, rejected bool }
 
-func identityRow(t *testing.T, name, identity string, c idCreds) *Provider {
+func identityRow(t *testing.T, name string, c idCreds) *Provider {
 	t.Helper()
 	srv := oidcServer(t, func(*http.Request, url.Values) (int, map[string]any) {
 		return http.StatusUnauthorized, map[string]any{"error": "invalid_client"}
 	})
 	p := mintRow(t, name, AuthOAuth, "", srv.URL)
-	p.Identity, p.Auth.SPClientID = identity, "sp-client"
+	p.Auth.SPClientID = "sp-client"
 	t.Cleanup(func() { spCache.Delete(p.Name); spSkip.Delete(p.Name) })
 	if c.user {
 		if err := writeOAuth(p, oauthValue{Refresh: "user-refresh"}); err != nil {
@@ -707,9 +662,9 @@ func identityRow(t *testing.T, name, identity string, c idCreds) *Provider {
 	return p
 }
 
-func resolveCell(t *testing.T, ctx context.Context, name, identity string, c idCreds) string {
+func resolveCell(t *testing.T, ctx context.Context, name string, c idCreds) string {
 	t.Helper()
-	p := identityRow(t, name, identity, c)
+	p := identityRow(t, name, c)
 	var notes strings.Builder
 	got, err := Credential(WithNotes(ctx, func(s string) {
 		notes.WriteString(s)
@@ -728,33 +683,18 @@ func resolveCell(t *testing.T, ctx context.Context, name, identity string, c idC
 }
 
 func TestIdentityResolutionTable(t *testing.T) {
-	modes := []struct{ name, identity, as string }{
-		{"auto", IdentityAuto, ""}, {"sp", IdentitySP, ""}, {"user", IdentityUser, ""},
-		{"as-sp", IdentityUser, IdentitySP}, {"as-user", IdentitySP, IdentityUser},
-	}
+	modes := []struct{ name, as string }{{"default", ""}, {"sp", IdentitySP}, {"user", IdentityUser}}
 	creds := map[string]idCreds{"sp-only": {sp: true}, "user-only": {user: true}, "both": {sp: true, user: true},
 		"neither": {}, "both-rejected": {sp: true, user: true, rejected: true}}
-	want := map[string]map[string][5]string{
-		"dispatch": {"sp-only": {"sp", "sp", "", "sp", ""}, "user-only": {"user fb", "", "user", "", "user"},
-			"both": {"sp", "sp", "user", "sp", "user"}, "neither": {" fb", "", "", "", ""},
-			"both-rejected": {"user fb", "", "user", "", "user"}},
-		"interactive": {"sp-only": {"sp", "sp", "", "sp", ""}, "user-only": {"user", "", "user", "", "user"},
-			"both": {"user", "sp", "user", "sp", "user"}, "neither": {"", "", "", "", ""},
-			"both-rejected": {"user", "", "user", "", "user"}},
-	}
+	want := map[string][3]string{"sp-only": {"sp", "sp", ""}, "user-only": {"user fb", "", "user"},
+		"both": {"sp", "sp", "user"}, "neither": {" fb", "", ""}, "both-rejected": {"user fb", "", "user"}}
 	n := 0
-	for path, rows := range want {
-		for cname, cells := range rows {
-			for i, m := range modes {
-				n++
-				as := m.as
-				if path == "dispatch" {
-					as = cmp.Or(as, IdentityHeadless)
-				}
-				got := resolveCell(t, WithIdentity(context.Background(), as), fmt.Sprintf("idrow-%d", n), m.identity, creds[cname])
-				if got != cells[i] {
-					t.Errorf("%s %s × %s = %q, want %q", path, cname, m.name, got, cells[i])
-				}
+	for cname, cells := range want {
+		for i, m := range modes {
+			n++
+			got := resolveCell(t, WithIdentity(context.Background(), m.as), fmt.Sprintf("idrow-%d", n), creds[cname])
+			if got != cells[i] {
+				t.Errorf("%s × %s = %q, want %q", cname, m.name, got, cells[i])
 			}
 		}
 	}
@@ -823,7 +763,7 @@ func TestHTTPSealedRowMint(t *testing.T) {
 
 func clientRow(t *testing.T, sp bool) (*Provider, string) {
 	if sp {
-		p, _, _, _ := spHarness(t, IdentitySP)
+		p, _, _, _ := spHarness(t, "")
 		return p, SecretName(GroupDatabricks, p.Name, AuthM2M)
 	}
 	p := mintRow(t, "m2m-share", AuthM2M, "client", "https://h.example.com")
@@ -1234,7 +1174,7 @@ func holdRefreshLock(t *testing.T, p *Provider) (release func()) {
 
 // An SP mint that waited on the lock serves the token the winner sealed instead of minting again.
 func TestSPMintFollowerServesWinnersToken(t *testing.T) {
-	p, _, _, _ := spHarness(t, IdentitySP)
+	p, _, _, _ := spHarness(t, "")
 	synctest.Test(t, func(t *testing.T) { checkSPMintFollower(t, p) })
 }
 
@@ -1271,7 +1211,7 @@ func checkSPMintFollower(t *testing.T, p *Provider) {
 
 // A lock timeout never fails an SP mint: it proceeds unlocked.
 func TestSPMintLockTimeoutMintsUnlocked(t *testing.T) {
-	p, _, _, _ := spHarness(t, IdentitySP)
+	p, _, _, _ := spHarness(t, "")
 	synctest.Test(t, func(t *testing.T) { checkSPMintLockTimeout(t, p) })
 }
 

@@ -460,13 +460,12 @@ func TestRecallSubjectFollowsSaveAndAuthIdentity(t *testing.T) {
 	}
 }
 
-// One profile used as the user and headlessly as its SP keeps a remembered subject per identity.
+// User and internal SP requests on one profile keep remembered subjects separate.
 func TestRecallSubjectIsScopedByIdentity(t *testing.T) {
 	p, f := discoveryEnv(t)
-	p.Identity = providers.IdentityAuto
 	userCtx := providers.WithIdentity(context.Background(), providers.IdentityUser)
-	headless := providers.WithIdentity(context.Background(), providers.IdentityHeadless)
-	for ctx, subject := range map[context.Context]string{userCtx: "subject-user", headless: "subject-sp"} {
+	spCtx := providers.WithIdentity(context.Background(), providers.IdentitySP)
+	for ctx, subject := range map[context.Context]string{userCtx: "subject-user", spCtx: "subject-sp"} {
 		f.identity.Store(`{"id":"` + subject + `","active":true}`)
 		s, err := Discover(ctx, p, true)
 		if err != nil {
@@ -476,7 +475,7 @@ func TestRecallSubjectIsScopedByIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for ctx, want := range map[context.Context]string{userCtx: "subject-user", headless: "subject-sp"} {
+	for ctx, want := range map[context.Context]string{userCtx: "subject-user", spCtx: "subject-sp"} {
 		if got, found, err := RecallSubjectCtx(ctx, p); err != nil || !found || got != want {
 			t.Errorf("%s: subject %q found=%v err=%v, want %q", providers.IdentityFrom(ctx), got, found, err, want)
 		}

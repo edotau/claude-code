@@ -345,9 +345,9 @@ func TestCommandTokenPoolHonorsDispatchOverride(t *testing.T) {
 func TestResolveModelKeepsRouteWhole(t *testing.T) {
 	vaulttest.Use(t)
 	reg := routeRegistry(t)
-	pinned := route.Route{Provider: "databricks", Profile: "dev", Identity: "sp", Host: "worker"}
+	pinned := route.Route{Provider: "databricks", Profile: "dev", Identity: "user", Host: "worker"}
 	vaulttest.Put(t, vault.Overlay, vault.AgentRecordsKey,
-		`{"claude":{"route":{"provider":"databricks","profile":"dev","identity":"sp","host":"worker"},"profile":"ultra"}}`)
+		`{"claude":{"route":{"provider":"databricks","profile":"dev","identity":"user","host":"worker"},"profile":"ultra"}}`)
 	q := QueryFor(t.Context(), ModelQuery{Agent: "claude", Model: "claude-opus-5-5"})
 	if q.PinRoute != pinned || q.PinProfile != pinned.Profile {
 		t.Fatalf("pin = %+v, %q; want %+v", q.PinRoute, q.PinProfile, pinned)

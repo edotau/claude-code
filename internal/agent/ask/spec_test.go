@@ -380,8 +380,8 @@ func TestCompletionFlagsOfferSpecChoices(t *testing.T) {
 			want[f.Name] = f.Choices
 		}
 	}
-	if len(want) != 7 {
-		t.Fatalf("choice flags = %d, want 7", len(want))
+	if len(want) != 6 {
+		t.Fatalf("choice flags = %d, want 6", len(want))
 	}
 	for _, f := range CompletionFlags() {
 		var got []string
@@ -594,7 +594,7 @@ func TestBriefUsesTypedOverlayTier(t *testing.T) {
 	}
 }
 
-// --provider/--profile become the run overlay's unit (owner, 2026-11-26) and the flags clear; --as stays a flag.
+// --provider/--profile become the run overlay's unit (owner, 2026-11-26) and the flags clear; --user stays a flag.
 func TestFlagRouteIsTheOverlayUnit(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(route.OverlayVar, "")

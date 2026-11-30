@@ -130,10 +130,6 @@ func TestCheckWorkspaceFailsADeadLoginOnlyWithoutAServicePrincipal(t *testing.T)
 	if fs := CheckWorkspace(paired, router.State{}, now); len(fs) != 0 {
 		t.Errorf("dead login with a paired SP: findings %+v, want none", fs)
 	}
-	paired.Identity = providers.IdentityUser
-	if fs := CheckWorkspace(paired, router.State{}, now); len(fs) != 1 || fs[0].Check != "login" {
-		t.Errorf("dead login, identity user: findings %+v, want the login finding (the SP is not used)", fs)
-	}
 	if fs := CheckWorkspace(live, router.State{}, now); len(fs) != 0 {
 		t.Errorf("healthy login: findings %+v, want none", fs)
 	}
@@ -260,7 +256,7 @@ func TestPreflightTokenBudgetRejectsShortFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, p.Name+".json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := tokenFinding(p, now, 10*time.Minute)
+	f, _ := tokenFinding(context.Background(), p, now, 10*time.Minute)
 	if f == nil || f.Check != "token" || !strings.Contains(f.Detail, providers.LoginCommand(p.Name)) {
 		t.Fatalf("expired fixture finding = %v", f)
 	}
@@ -268,10 +264,10 @@ func TestPreflightTokenBudgetRejectsShortFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, p.Name+".json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if f, _ := tokenFinding(p, now, 5*time.Minute); f != nil {
+	if f, _ := tokenFinding(context.Background(), p, now, 5*time.Minute); f != nil {
 		t.Fatalf("sufficient lifetime: %v", f)
 	}
-	if f, _ := tokenFinding(p, now, DefaultToolsTimeout); f == nil {
+	if f, _ := tokenFinding(context.Background(), p, now, DefaultToolsTimeout); f == nil {
 		t.Fatal("default run accepted a short token")
 	}
 }
@@ -361,10 +357,9 @@ func TestLaunchWorkspaceMintsPairedServicePrincipal(t *testing.T) {
 	for _, tc := range []mintRow{
 		{"covers", "", "", true, 0, 50 * time.Minute, time.Hour, 0, "", 0},
 		{"short, minted", "", "", true, 0, 10 * time.Minute, time.Hour, 1, "", 0},
-		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "databricks login --profile mint-row --as sp", 0},
+		{"short, mint fails", "", "", true, 0, 10 * time.Minute, 0, 1, "databricks login --profile mint-row", 0},
 		{"short, minted still short", "", "", true, 2 * time.Hour, 10 * time.Minute, time.Hour, 1, "", 1},
 		{"no pairing", "", "", false, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
-		{"identity user", providers.IdentityUser, "", true, 0, 10 * time.Minute, time.Hour, 0, providers.LoginCommand("mint-row"), 0},
 		{"--as user", "", providers.IdentityUser, true, 0, 10 * time.Minute, time.Hour, 0, "token cannot cover", 0},
 	} {
 		t.Run(tc.name, tc.run)
@@ -388,7 +383,7 @@ func (tc mintRow) seed(t *testing.T) (*providers.Provider, func(name string, lif
 		sp = "sp-client"
 	}
 	p := &providers.Provider{Name: "mint-row", Provider: "databricks", Preset: providers.PresetDatabricks,
-		Host: "https://mint.example.com", Identity: tc.identity, Auth: providers.Auth{Type: providers.AuthPAT, SPClientID: sp}}
+		Host: "https://mint.example.com", Auth: providers.Auth{Type: providers.AuthPAT, SPClientID: sp}}
 	if err := vault.Store(providers.AuthSecretName(p), "fixture"); err != nil {
 		t.Fatal(err)
 	}
@@ -423,11 +418,8 @@ func (tc mintRow) seed(t *testing.T) (*providers.Provider, func(name string, lif
 func (tc mintRow) run(t *testing.T) {
 	p, record := tc.seed(t)
 	mints, oldMint := 0, mintPaired
-	mintPaired = func(ctx context.Context, _ *providers.Provider) error {
+	mintPaired = func(_ context.Context, _ *providers.Provider) error {
 		mints++
-		if got := providers.IdentityFrom(ctx); got != providers.IdentityHeadless {
-			t.Errorf("mint identity = %q, want headless", got)
-		}
 		if tc.minted == 0 {
 			return errors.New("rejected")
 		}
@@ -479,7 +471,7 @@ func TestPreflightKeepaliveExtendsOnlyExpiringAuth(t *testing.T) {
 			}
 			t.Cleanup(func() { keepalive = orig })
 			seedPreflightToken(t, p, now.Add(5*time.Minute))
-			f, _ := tokenFinding(p, now, DefaultToolsTimeout)
+			f, _ := tokenFinding(context.Background(), p, now, DefaultToolsTimeout)
 			if (f == nil) != extend || hits != 1 {
 				t.Fatalf("extend=%v finding=%v refresh requests=%d", extend, f, hits)
 			}
@@ -540,7 +532,7 @@ func TestPreflightWorkspaceCacheDeduplicatesCheck(t *testing.T) {
 		return nil, errors.New("network unreachable")
 	})
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
-	ctx, stop := WithWorkspaceCache(providers.WithIdentity(context.Background(), providers.IdentityHeadless))
+	ctx, stop := WithWorkspaceCache(context.Background())
 	defer stop()
 	now := time.Now()
 	_ = CheckWorkspace(p, router.State{}, now)
@@ -565,7 +557,7 @@ func TestPreflightWorkspaceCacheKeepsPeekApart(t *testing.T) {
 		return nil, errors.New("network unreachable")
 	})
 	t.Cleanup(func() { http.DefaultClient.Transport = old })
-	ctx, stop := WithWorkspaceCache(providers.WithIdentity(context.Background(), providers.IdentityHeadless))
+	ctx, stop := WithWorkspaceCache(context.Background())
 	defer stop()
 	now := time.Now()
 	_ = launchWorkspaceFindings(PeekContext(ctx), "claude", p, router.State{}, now, &Preflight{})
@@ -575,5 +567,59 @@ func TestPreflightWorkspaceCacheKeepsPeekApart(t *testing.T) {
 	_ = launchWorkspaceFindings(ctx, "claude", p, router.State{}, now, &Preflight{})
 	if calls != 1 {
 		t.Fatalf("live probes after a peek = %d, want 1", calls)
+	}
+}
+
+// pairedOAuth is a paired OAuth row with a stored user record of userLife and SP record of spLife.
+func pairedOAuth(t *testing.T, userLife, spLife time.Duration) *providers.Provider {
+	t.Helper()
+	vaulttest.Use(t)
+	p := &providers.Provider{Name: "paired-oauth", Provider: "databricks", Preset: providers.PresetDatabricks,
+		Host: "https://mint.example.com", Auth: providers.Auth{Type: providers.AuthOAuth, SPClientID: "sp-client"}}
+	if err := vault.Store(providers.SecretName("databricks", p.Name, providers.AuthM2M), "secret"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(paths.StateDir(), "cache", "token-expiry")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, life := range map[string]time.Duration{p.Name: userLife, p.Name + ".sp": spLife} {
+		raw := fmt.Appendf(nil, `{"schema":2,"exp":%d}`, time.Now().Add(life).Unix())
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+// --user on a paired profile renews the user login: the keepalive context carries the identity and the user record
+// is judged.
+func TestTokenFindingUserRenewsUserOnPairedProfile(t *testing.T) {
+	p := pairedOAuth(t, 5*time.Minute, 5*time.Hour)
+	var got string
+	orig := keepalive
+	keepalive = func(ctx context.Context, p *providers.Provider) (bool, error) {
+		got = providers.IdentityFrom(ctx)
+		dir := filepath.Join(paths.StateDir(), "cache", "token-expiry")
+		raw := fmt.Appendf(nil, `{"schema":2,"exp":%d}`, time.Now().Add(time.Hour).Unix())
+		return true, os.WriteFile(filepath.Join(dir, p.Name+".json"), raw, 0o600)
+	}
+	t.Cleanup(func() { keepalive = orig })
+	ctx := providers.WithIdentity(context.Background(), providers.IdentityUser)
+	if f, _ := tokenFinding(ctx, p, time.Now(), DefaultToolsTimeout); f != nil || got != providers.IdentityUser {
+		t.Fatalf("finding %v, keepalive identity %q; want none, %q", f, got, providers.IdentityUser)
+	}
+}
+
+// A rejected SP (inside its skip window) falls back to the user token: the short SP record does not refuse the launch.
+func TestTokenFindingRejectedSPJudgesUserToken(t *testing.T) {
+	p := pairedOAuth(t, 5*time.Hour, 5*time.Minute)
+	orig := keepalive
+	keepalive = func(context.Context, *providers.Provider) (bool, error) { return false, nil }
+	t.Cleanup(func() { keepalive = orig })
+	providers.SkipSPFor(p, time.Hour)
+	t.Cleanup(func() { providers.SkipSPFor(p, -time.Hour) })
+	if f, _ := tokenFinding(context.Background(), p, time.Now(), DefaultToolsTimeout); f != nil {
+		t.Fatalf("finding %v, want none: the user token covers the run", f)
 	}
 }

@@ -422,7 +422,7 @@ type AskWords struct {
 
 // askBoolFlags are ask's boolean flags; every other registered flag takes a value (a test pins both lists to ask's).
 var askBoolFlags = strings.Fields("native tools read-only no-tools no-persist direct autonomous fleet " +
-	"enable-memory stdin-framed live background fail-fast diff index dry-run loop status fresh recover carry")
+	"enable-memory user stdin-framed live background fail-fast diff index dry-run loop status fresh recover carry")
 
 // ParseAskWords parses words as ask does (flags anywhere, none after "--"); ok is false where ask would exit 2.
 func ParseAskWords(words []string) (AskWords, bool) {
@@ -501,7 +501,7 @@ func (a AskWords) Prompt() string {
 	return strings.Join(a.Pos, " ")
 }
 
-var askValueFlags = strings.Fields("agent agents fallback profile provider as model effort workdir session debug-file " +
+var askValueFlags = strings.Fields("agent agents fallback profile provider model effort workdir session debug-file " +
 	"attach keep-env env overlay system-prompt append-system-prompt output-schema timeout host " +
 	"format dirs files max-files max-file-bytes rubric retry job batch jobs save spec brief " +
 	"loop-rounds loop-planner loop-budget-tokens loop-resume waves wave gate profiles codemode runner tier plan-task google-tools")

@@ -45,7 +45,7 @@ func hostBatchProxy(ctx context.Context, id string, tasks []batchTask) func() {
 // defaultJobs is the default pool size: min(4, GOMAXPROCS).
 func defaultJobs() int { return min(4, runtime.GOMAXPROCS(0)) }
 
-// batchOpts are the ask flags that apply to a whole --batch run; Identity is the --as value, empty when unset.
+// batchOpts are the ask flags that apply to a whole --batch run; Identity is the --user value, empty when unset.
 type batchOpts struct {
 	Jobs            int
 	FailFast        bool
@@ -114,7 +114,7 @@ func linePick(agentName, model string, o batchOpts) (string, error) {
 // runBatch runs a task per line on the pool (a bad line fails alone); 0 all ok, 2 every line model-refused, else 1.
 func runBatch(ctx context.Context, lines []parsedLine, o batchOpts, base agent.RunOptions,
 	newClient func() *agent.Client, out io.Writer) (id string, code int) {
-	ctx = providers.WithIdentity(ctx, cmp.Or(o.Identity, providers.IdentityHeadless))
+	ctx = providers.WithIdentity(ctx, o.Identity)
 	cwd, err := os.Getwd() // resolved once here: a pool goroutine must never fall back to the process cwd
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "claude-code: ask: %v\n", err)

@@ -740,16 +740,9 @@ func CredentialPresent(p *Provider) bool {
 	return v != ""
 }
 
-// sealedPresent reports a stored credential authCredential would mint from (user secret, or the SP's per identity).
+// sealedPresent reports a stored credential authCredential would mint from (the paired SP's, or the user secret).
 func sealedPresent(p *Provider) bool {
-	mode, _ := ResolveIdentity(p.Identity, "")
-	if p.Auth.Type == AuthOAuth && mode == IdentitySP {
-		return SPPresent(p)
-	}
-	if HasSecret(AuthSecretName(p)) != "" {
-		return true
-	}
-	return p.Auth.Type == AuthOAuth && mode == IdentityAuto && SPPresent(p)
+	return p.Auth.Type == AuthOAuth && SPPresent(p) || HasSecret(AuthSecretName(p)) != ""
 }
 
 // SPPresent reports a paired service principal: its spClientId and a stored M2M secret.

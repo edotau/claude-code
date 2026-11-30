@@ -133,7 +133,9 @@ before landing.
   on the collector's combined patch, not one per child lane.
 - **Leftovers:** a finding left after the loop is fixed, contested with a `file:line` cite, or filed by main with
   `review resolve <ledger> <id> techdebt`; the loop never files techdebt itself, and a test gap is dropped (R39).
-  Every finding at or above the bar is resolved this way; never park findings. Rounds,
+  Every finding at or above the bar is resolved this way; never park findings.
+  A finding that proposes a new restriction is dropped (R40).
+  Rounds,
   retry-once-then-`not run`, settle/contest-needs-`file:line`, churn and the stop decision are kept by the round
   ledger in Go (`claude-code review round <ledger>`, `review resolve`), not by this rule (owner, 2026-11-29).
 

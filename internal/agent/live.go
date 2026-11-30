@@ -84,7 +84,7 @@ func ServeLive(ctx context.Context, rec *Record) (err error) {
 	defer cancel(nil)
 	logSink := wire.NewLogSink(rec.LogPath())
 	defer logSink.Close()
-	ctx = providers.WithIdentity(ctx, cmp.Or(req.Identity, providers.IdentityHeadless))
+	ctx = providers.WithIdentity(ctx, providers.UserIdentity(req.Identity))
 	ctx = wire.WithLogEvents(wire.WithLog(ctx, logSink), logSink)
 	cmd, tail, profile, err := be.Build(ctx, req)
 	if err != nil {

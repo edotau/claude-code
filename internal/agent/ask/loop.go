@@ -575,10 +575,11 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 	f, c := r.f, &r.conf
 	return func(ctx context.Context, planner, prompt string) (loopPlan, wire.Usage, error) {
 		args := []string{"--agent", planner, "--format", "json", "--output-schema", loopPlanSchema}
-		for _, kv := range [][2]string{{"workdir", f.workdir}, {"as", f.as}} {
-			if kv[1] != "" {
-				args = append(args, "--"+kv[0], kv[1])
-			}
+		if f.workdir != "" {
+			args = append(args, "--workdir", f.workdir)
+		}
+		if f.identity != "" {
+			args = append(args, "--user")
 		}
 		if r.typed("fallback") {
 			args = append(args, "--fallback", c.fallback)

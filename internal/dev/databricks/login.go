@@ -88,7 +88,7 @@ var loginPage = helptext.Page{
 	Usage: "claude-code databricks login [--profile <name>] [flags]",
 	About: "Sign in through the browser for a profile with auth type oauth;\n" +
 		"the refresh token is sealed in the vault.\n" +
-		"A profile with a paired service principal mints as it, no browser; --as user forces the browser login.\n" +
+		"A profile with a paired service principal mints as it, no browser; --user forces the browser login.\n" +
 		"Under --remote <host> the browser opens on <host>; the token is sealed here.\n" +
 		"With no --remote, --no-browser or --paste, the first CLAUDE_REMOTE_HOST entry is <host>.",
 }
@@ -98,7 +98,7 @@ type loginFlags struct {
 	fs                *flag.FlagSet
 	dryRun, force     bool
 	authType, profile string
-	as                string
+	user              bool
 	h                 headless
 }
 
@@ -111,7 +111,7 @@ func parseLogin(args []string) (f loginFlags, code int, done bool) {
 	fs.StringVar(&f.authType, "auth-type", "", "auth type to switch the profile to: only oauth is accepted (needed to change a non-oauth profile)")
 	fs.StringVar(&f.authType, "t", "", "shorthand for --auth-type")
 	profileFlagVar(fs, &f.profile, profileUsage)
-	fs.StringVar(&f.as, "as", "", "identity: user (browser login, no SP fallback) or sp (service-principal mint, no browser)")
+	fs.BoolVar(&f.user, "user", false, "browser login as yourself, even with a paired service principal")
 	fs.IntVar(&f.h.port, "port", 0, "exact localhost callback port to listen on, error if busy (default: 8030, next free up to 8050)")
 	fs.BoolVar(&f.h.noBrowser, "no-browser", false, "do not open a browser; print the URL and the ssh -L forward hint")
 	fs.BoolVar(&f.h.paste, "paste", false, "also accept the redirected URL pasted on stdin when the callback cannot be forwarded")
@@ -134,14 +134,14 @@ func login(args []string) int {
 	if done {
 		return code
 	}
-	if code, bad := checkLoginFlags(f.as, f.authType); bad {
+	if code, bad := checkLoginFlags(f.authType); bad {
 		return code
 	}
 	f.h.via = os.Getenv(remote.LoginRemoteEnv)
 	if code, bad := checkRemote(f.h); bad {
 		return code
 	}
-	if code, bad := checkHeadless(f.h, f.as); bad {
+	if code, bad := checkHeadless(f.h, false); bad {
 		return code
 	}
 	return loginRowAs(context.Background(), f)
@@ -153,35 +153,23 @@ func loginRowAs(ctx context.Context, f loginFlags) int {
 	if err != nil {
 		return fail("login: %v", err)
 	}
-	as := f.as
-	if f.h.via != "" && as == "" { // --remote renews the user's login, whatever service principal is paired
-		as = providers.IdentityUser
-	}
-	mode, err := providers.ResolveIdentity(p.Identity, as)
-	if err != nil {
-		return fail("login: %s: %v", p.Name, err)
-	}
-	// A paired service principal mints with no browser, so the browser-only flags would be dropped: refuse them.
-	if mode == providers.IdentitySP || mode == providers.IdentityAuto && as == "" && providers.SPPresent(p) {
-		if code, bad := checkHeadless(f.h, providers.IdentitySP); bad {
+	// --remote renews the user's login, whatever service principal is paired.
+	user := f.user || f.h.via != ""
+	// A paired SP mints with no browser: the browser-only flags would be dropped.
+	if !user && providers.SPPresent(p) {
+		if code, bad := checkHeadless(f.h, true); bad {
 			return code
 		}
 		return loginSP(p, f.dryRun)
 	}
-	return loginUser(p, mode, f.h, f.dryRun, !f.force && p.Auth.Method() == providers.AuthOAuth)
+	return loginUser(p, user, f.h, f.dryRun, !f.force && p.Auth.Method() == providers.AuthOAuth)
 }
 
-// identityNote says what a browser login means for each identity login opens it for.
-var identityNote = map[string]string{
-	providers.IdentityUser: "browser login",
-	providers.IdentityAuto: "browser login (no service principal is paired); launches use it once stored",
-}
-
-// loginUser is the u2m browser login for identity user or auto; reuse keeps a still-valid cached login.
-func loginUser(p *providers.Provider, mode string, h headless, dryRun, reuse bool) int {
+// loginUser is the u2m browser login, forced by --user or unpaired; reuse keeps a still-valid cached login.
+func loginUser(p *providers.Provider, forced bool, h headless, dryRun, reuse bool) int {
 	h = defaultRemote(h)
 	if dryRun {
-		fmt.Printf("identity %s: %s\n", mode, identityNote[mode])
+		fmt.Println(loginNote(forced))
 		how := "open a browser login"
 		switch {
 		case h.via != "":
@@ -214,12 +202,20 @@ func loginUser(p *providers.Provider, mode string, h headless, dryRun, reuse boo
 	return 0
 }
 
+// loginNote is the dry-run line naming the identity a browser login runs as.
+func loginNote(forced bool) string {
+	if forced {
+		return "identity user: browser login"
+	}
+	return "identity auto: browser login (no service principal is paired); launches use it once stored"
+}
+
 // loginSP mints p's paired service-principal token through the router's forced mint; no browser, never the token.
 func loginSP(p *providers.Provider, dryRun bool) int {
 	secret := providers.SecretName(p.Provider, p.Name, providers.AuthM2M)
 	if p.Auth.SPClientID == "" {
 		return fail("login: %s has no paired service principal (auth.spClientId); pair one in `claude-code configure databricks` → Identity, "+
-			"or pass --as user for a browser login", p.Name)
+			"or pass --user for a browser login", p.Name)
 	}
 	if providers.HasSecret(secret) == "" {
 		return fail("login: %s: no service-principal secret; run `claude-code vault set secrets %s`", p.Name, secret)
@@ -283,13 +279,8 @@ func loginProfile(ctx context.Context, fs *flag.FlagSet, profileName string) (*p
 	return p, nil
 }
 
-// checkLoginFlags rejects an --as or --auth-type value login cannot honor; bad reports the exit code to return.
-func checkLoginFlags(as, authType string) (code int, bad bool) {
-	switch as {
-	case "", providers.IdentityUser, providers.IdentitySP:
-	default:
-		return failCode(2, "login: --as must be user or sp"), true
-	}
+// checkLoginFlags rejects an --auth-type value login cannot honor; bad reports the exit code to return.
+func checkLoginFlags(authType string) (code int, bad bool) {
 	switch authType {
 	case "", providers.AuthOAuth:
 	case providers.AuthM2M, providers.AuthPAT:
@@ -301,17 +292,17 @@ func checkLoginFlags(as, authType string) (code int, bad bool) {
 	return 0, false
 }
 
-// checkHeadless rejects --port, --no-browser and --paste with identity sp; a non-oauth auth type is refused earlier.
-func checkHeadless(h headless, as string) (code int, bad bool) {
+// checkHeadless rejects --port, --no-browser and --paste for a service-principal mint.
+func checkHeadless(h headless, sp bool) (code int, bad bool) {
 	if h.port < 0 || h.port > 65535 {
 		return failCode(2, "login: --port must be between 1 and 65535 (got %d)", h.port), true
 	}
 	if !h.set() {
 		return 0, false
 	}
-	if as == providers.IdentitySP {
+	if sp {
 		return failCode(2, "login: --port, --no-browser and --paste apply to the browser login only; "+
-			"a service principal mints with no callback (pass --as user for the browser login)"), true
+			"a service principal mints with no callback (pass --user for the browser login)"), true
 	}
 	return 0, false
 }
@@ -510,17 +501,14 @@ func usageProfile(verb, arg string) int {
 
 var SetRow = providers.SetProviderFields
 
-// SaveIdentity writes env's identity mode and client id to its row, then seals secret as _M2M (restored on failure).
-func SaveIdentity(reg *providers.Registry, env, mode, spID, secret string) error {
+// SavePairing writes env's service principal client id to its row, then seals secret as _M2M (restored on failure).
+func SavePairing(reg *providers.Registry, env, spID, secret string) error {
 	p := reg.Providers[env]
 	if p == nil {
 		return fmt.Errorf("%s: no such profile", env)
 	}
-	if _, err := providers.ResolveIdentity(mode, ""); err != nil {
-		return err
-	}
-	if mode == providers.IdentitySP && spID == "" {
-		return fmt.Errorf("%s: identity sp needs a service principal client id", env)
+	if spID == "" {
+		return fmt.Errorf("%s: pairing needs a service principal client id", env)
 	}
 	name := providers.SecretName(providers.GroupDatabricks, env, providers.AuthM2M)
 	var prev string
@@ -536,7 +524,7 @@ func SaveIdentity(reg *providers.Registry, env, mode, spID, secret string) error
 	}
 	auth := p.Auth
 	auth.SPClientID = spID
-	if err := SetRow(env, map[string]any{"identity": mode, "auth": auth}); err != nil {
+	if err := SetRow(env, map[string]any{"auth": auth}); err != nil {
 		if secret == "" {
 			return err
 		}

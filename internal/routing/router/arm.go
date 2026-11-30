@@ -232,7 +232,7 @@ func hostTie(host, name string) uint64 {
 // LoginDead reports a recorded dead user login with no service principal to cover it: a pick of p would use that login.
 func LoginDead(p *providers.Provider) bool {
 	_, dead := providers.LoginStatus(p)
-	return dead && (p.Identity == providers.IdentityUser || !providers.SPPresent(p))
+	return dead && !providers.SPPresent(p)
 }
 
 // OwnLoginState is the agent CLI's own sign-in from local state; the agent package sets it (it imports router).
