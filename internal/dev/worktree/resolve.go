@@ -277,7 +277,7 @@ func materializeConflict(ctx context.Context, plan *LandPlan) (*LandResult, erro
 	if detail, err := settleWorktree(ctx, plan.WorktreePath, plan.WorktreeGitDir, filepath.Base(plan.WorktreePath)); err != nil {
 		return nil, err
 	} else if detail != "" {
-		return nil, fmt.Errorf("resolve: %s: %v", issueInProgress, detail)
+		fmt.Fprintf(os.Stderr, "resolve: %s; continuing\n", detail)
 	}
 	before, err := headOfContext(ctx, plan.WorktreePath)
 	if err != nil {
