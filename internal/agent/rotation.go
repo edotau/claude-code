@@ -346,7 +346,7 @@ func fenced(ctx context.Context, o RunOptions) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	identity := o.Identity != "" && o.Identity != providers.IdentityAuto
+	identity := o.Identity == providers.IdentityUser
 	none := plan.Fallback.Kind == router.PolicyNone && plan.Fallback.Typed() // an env-default none is no request
 	return confinedRoute(ctx) || !plan.Fence.Open || none || identity, nil
 }
@@ -359,7 +359,7 @@ func confinedRoute(ctx context.Context) bool {
 
 // overlayRoutes reports an overlay that names where the dispatch runs; providerMode, effort and runner do not.
 func overlayRoutes(ov agentconfig.Overlay) bool {
-	identity := ov.Identity != "" && ov.Identity != providers.IdentityAuto
+	identity := ov.Identity == providers.IdentityUser
 	return ov.Provider != "" || ov.Profile != "" || ov.Model != "" || ov.Account != "" || ov.Host != "" ||
 		ov.Remote != "" || identity || ov.Fallback == route.FallbackNone
 }
