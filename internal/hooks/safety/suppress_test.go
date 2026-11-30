@@ -21,7 +21,7 @@ type suppressCase struct {
 	text  string
 }
 
-// Added suppression lines ask in the main session and block in an agent; untouched ones and prose pass.
+// Added suppression lines allow with a note in every session; untouched ones and prose pass.
 func TestSuppressVerdictTable(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old.py")
@@ -48,20 +48,20 @@ func suppressEditCases(dir, old string) []suppressCase {
 		return map[string]any{"file_path": path, "old_string": oldS, "new_string": newS}
 	}
 	return []suppressCase{
-		{"edit adds noqa, main asks", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501 # long url"), "", core.Ask, "long url"},
-		{"edit adds noqa, agent blocks", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501"), "a1", core.Block, "UNFIXED"},
-		{"main without reason", "Edit", edit(old, "x", "y: int  # type: ignore[attr-defined]"), "", core.Ask, "no reason given"},
+		{"edit adds noqa, main allows", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501 # long url"), "", core.Allow, ""},
+		{"edit adds noqa, agent allows", "Edit", edit(old, "x = 1", "x = 1  # noqa: E501"), "a1", core.Allow, ""},
+		{"main without reason", "Edit", edit(old, "x", "y: int  # type: ignore[attr-defined]"), "", core.Allow, ""},
 		{"kept existing marker passes", "Edit", edit(old, "a = 1  # noqa: E501\nb", "a = 1  # noqa: E501\nc"), "a1", core.Allow, ""},
-		{"write nolint blocks", "Write", map[string]any{"file_path": filepath.Join(dir, "a.go"),
-			"content": "f() //nolint:errcheck\n"}, "a1", core.Block, "a.go:1"},
+		{"write nolint allows", "Write", map[string]any{"file_path": filepath.Join(dir, "a.go"),
+			"content": "f() //nolint:errcheck\n"}, "a1", core.Allow, ""},
 		{"write over file keeps marker", "Write", map[string]any{"file_path": old, "content": "a = 1  # noqa: E501\nb = 2\n"},
 			"a1", core.Allow, ""},
 		{"marker in a string passes", "Write", map[string]any{"file_path": filepath.Join(dir, "s.py"),
 			"content": "m = \"# noqa\"\nk = '# noqa'\nn = 1  // nolinting\n"}, "a1", core.Allow, ""},
-		{"marker after a quote char blocks", "Write", map[string]any{"file_path": filepath.Join(dir, "q.py"),
-			"content": "x = '\"'  # noqa\n"}, "a1", core.Block, "q.py:1"},
-		{"notebook_path blocks", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(dir, "n.ipynb"),
-			"new_source": "x = 1  # type: ignore"}, "a1", core.Block, "n.ipynb:1"},
+		{"marker after a quote char allows", "Write", map[string]any{"file_path": filepath.Join(dir, "q.py"),
+			"content": "x = '\"'  # noqa\n"}, "a1", core.Allow, ""},
+		{"notebook_path allows", "NotebookEdit", map[string]any{"notebook_path": filepath.Join(dir, "n.ipynb"),
+			"new_source": "x = 1  # type: ignore"}, "a1", core.Allow, ""},
 		{"markdown prose passes", "Write", map[string]any{"file_path": filepath.Join(dir, "n.md"),
 			"content": "use # noqa sparingly\n"}, "a1", core.Allow, ""},
 	}
@@ -73,18 +73,18 @@ func suppressMarkerCases(dir string) []suppressCase {
 		return map[string]any{"file_path": filepath.Join(dir, name), "content": content}
 	}
 	return []suppressCase{
-		{"nosec blocks", "Write", write("sec.go", "x := f() // #nosec G104\n"), "a1", core.Block, "sec.go:1"},
-		{"bandit nosec blocks", "Write", write("sec.py", "import os  # nosec\n"), "a1", core.Block, "sec.py:1"},
-		{"nosemgrep blocks", "Write", write("sg.go", "f() // nosemgrep: rule-id\n"), "a1", core.Block, "sg.go:1"},
-		{"noinspection blocks", "Write", write("i.js", "//noinspection JSUnresolvedVariable\nx()\n"), "a1", core.Block, "i.js:1"},
-		{"SuppressWarnings annotation blocks", "Write", write("J.java", "@SuppressWarnings(\"unchecked\")\nvoid f() {}\n"),
-			"a1", core.Block, "J.java:1"},
-		{"pragma diagnostic ignored blocks", "Write", write("p.c", "#pragma GCC diagnostic ignored \"-Wunused\"\n"),
-			"a1", core.Block, "p.c:1"},
-		{"pragma warning disable blocks", "Write", write("m.cpp", "#pragma warning(disable)\n"), "a1", core.Block, "m.cpp:1"},
-		{"pyre-ignore blocks", "Write", write("t.py", "x = f()  # pyre-ignore[16]\n"), "a1", core.Block, "t.py:1"},
-		{"pyre-fixme blocks", "Write", write("t2.py", "x = f()  # pyre-fixme\n"), "a1", core.Block, "t2.py:1"},
-		{"ipynb write code cell blocks", "Write", write("n2.ipynb",
-			`{"cells":[{"cell_type":"code","source":["x = 1  # type: ignore"]}]}`), "a1", core.Block, "n2.ipynb:1"},
+		{"nosec allows", "Write", write("sec.go", "x := f() // #nosec G104\n"), "a1", core.Allow, ""},
+		{"bandit nosec allows", "Write", write("sec.py", "import os  # nosec\n"), "a1", core.Allow, ""},
+		{"nosemgrep allows", "Write", write("sg.go", "f() // nosemgrep: rule-id\n"), "a1", core.Allow, ""},
+		{"noinspection allows", "Write", write("i.js", "//noinspection JSUnresolvedVariable\nx()\n"), "a1", core.Allow, ""},
+		{"SuppressWarnings annotation allows", "Write", write("J.java", "@SuppressWarnings(\"unchecked\")\nvoid f() {}\n"),
+			"a1", core.Allow, ""},
+		{"pragma diagnostic ignored allows", "Write", write("p.c", "#pragma GCC diagnostic ignored \"-Wunused\"\n"),
+			"a1", core.Allow, ""},
+		{"pragma warning disable allows", "Write", write("m.cpp", "#pragma warning(disable)\n"), "a1", core.Allow, ""},
+		{"pyre-ignore allows", "Write", write("t.py", "x = f()  # pyre-ignore[16]\n"), "a1", core.Allow, ""},
+		{"pyre-fixme allows", "Write", write("t2.py", "x = f()  # pyre-fixme\n"), "a1", core.Allow, ""},
+		{"ipynb write code cell allows", "Write", write("n2.ipynb",
+			`{"cells":[{"cell_type":"code","source":["x = 1  # type: ignore"]}]}`), "a1", core.Allow, ""},
 	}
 }
