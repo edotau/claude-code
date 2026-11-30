@@ -734,3 +734,44 @@ func TestPlacementPlanSymlinkParent(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanAgentBlockMemoryStore(t *testing.T) {
+	cfg, linkErr := planAgentTestHome(t)
+	mem := filepath.Join(cfg, "memory")
+	outside := t.TempDir()
+	for _, d := range []string{mem, mem + "-x"} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if linkErr == nil {
+		if err := os.Symlink(outside, filepath.Join(mem, "escape")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(cfg, "plans", "escape2")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, path string
+		link, deny bool
+	}{
+		{"memory markdown", mem + "/feedback/a.md", false, false},
+		{"memory non-markdown", mem + "/a.txt", false, true},
+		{"sibling prefix", mem + "-x/a.md", false, true},
+		{"symlink out of memory store", mem + "/escape/a.md", true, true},
+		{"symlink out of plans home", cfg + "/plans/escape2/a.md", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.link && linkErr != nil {
+				t.Skipf("symlinks unavailable: %v", linkErr)
+			}
+			b, _ := json.Marshal(map[string]any{"tool_name": "Edit", "agent_type": "Plan", "cwd": cfg,
+				"tool_input": map[string]string{"file_path": c.path}})
+			r := planAgentBlock(core.ParseInput(bytes.NewReader(b)))
+			if (r.Decision == core.Block) != c.deny || c.deny && r.Rule != "plan-agent-write" {
+				t.Fatalf("decision %v rule %q, want deny %v", r.Decision, r.Rule, c.deny)
+			}
+		})
+	}
+}
