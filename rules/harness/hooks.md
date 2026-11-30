@@ -90,8 +90,8 @@ Safety policy follows; mechanism details for named hooks are in
 2. Deny rules: blocks denied commands and protected-path writes; uncertain interpreter writes ask.
 3. CLAUDE.md: main session only; leaves return an exact proposed edit (owner, 2026-11-24; R13).
 4. New lint suppression: asks main, denies agents; prefer refactoring (owner, 2026-11-24; `safety/suppress.go`).
-5. Whole-suite tests: blocked in agents and linked worktrees; leaf test policy is stricter (owner, 2026-11-26; R16;
-   `safety/suitegate.go`).
+5. Whole-suite tests: blocked in agents; the main session's run from a linked worktree runs as typed with a note
+   (owner, 2026-11-30: zero blocks); leaf test policy is stricter (owner, 2026-11-26; R16; `safety/suitegate.go`).
 6. Read-only review: blocks writes by edit tools or Bash; inspect-only forms pass.
 
 - **safety-scan — PreToolUse:** enforces the six rules above.
