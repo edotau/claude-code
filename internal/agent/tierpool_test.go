@@ -75,8 +75,9 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 	}
 	assertHybridRunners(t, pool)
 	seen := map[string]int{}
-	for range len(pool) {
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupAll, now)
+	for i := range len(pool) {
+		// Sequential dispatches outside the burst window rotate through every unique slot by LRU.
+		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupAll, now.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +124,7 @@ func TestTierPoolGroups(t *testing.T) {
 	}{
 		{GroupNative, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
 		{GroupFirstParty, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
-		{GroupHybrids, 2, isHubSlot},
+		{GroupHybrids, 2, func(s TierSlot) bool { return isHubSlot(s) && s.Agent != agentid.Pi }},
 		{GroupAll, 10, func(TierSlot) bool { return true }},
 	}
 	for _, tc := range cases {
@@ -178,6 +179,9 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	reg := &providers.Registry{Providers: map[string]*providers.Provider{
 		"sub-row": {Name: "sub-row", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
 			BaseURL: "https://sub.example.invalid", Models: map[string]string{models.Opus: "claude-opus-5-5"}},
+		"dbx-row": {Name: "dbx-row", Provider: "databricks", Preset: providers.PresetDatabricks,
+			Protocol: providers.ProtocolAnthropic, BaseURL: "https://dbx.example.invalid",
+			Models: map[string]string{models.Opus: "databricks-claude-opus-5-5"}},
 		"api-row": {Name: "api-row", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
 			BaseURL: "https://api.example.invalid", Auth: providers.Auth{Type: providers.AuthKey},
 			Models: map[string]string{models.Opus: "claude-opus-5-5"}},
@@ -188,33 +192,48 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	rows := []Option{
 		{Agent: agentid.Claude, Provider: "anthropic", Profile: "api-row", Billing: router.BillCredits, Ready: true},
 		{Agent: agentid.Claude, Provider: "anthropic", Profile: "sub-row", Billing: router.BillSubscription, Ready: true},
+		{Agent: agentid.Claude, Provider: "databricks", Profile: "dbx-row", Billing: router.BillCredits, Ready: true,
+			Models: []string{"databricks-claude-opus-5-5"}},
 	}
 	now := time.Now()
+	seen := map[string]int{}
 	for range 4 {
 		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
-		if err != nil || slot.Profile != "sub-row" {
-			t.Fatalf("with subscription ready: got (%+v, %v), want sub-row", slot, err)
+		if err != nil || slot.Profile == "api-row" {
+			t.Fatalf("with primary band ready: got (%+v, %v), must stay off api-row", slot, err)
 		}
+		seen[slot.Profile]++
 	}
-	rows[1].Ready = false
+	if seen["sub-row"] != 2 || seen["dbx-row"] != 2 {
+		t.Fatalf("primary band picks = %v, want sub-row=2 and dbx-row=2", seen)
+	}
+	rows[1].Ready, rows[2].Ready = false, false
 	slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
 	if err != nil || slot.Profile != "api-row" {
-		t.Fatalf("after subscription off: got (%+v, %v), want api-row spillover", slot, err)
+		t.Fatalf("after primary band off: got (%+v, %v), want api-row spillover", slot, err)
 	}
 }
 
 func TestExclusivePoolScopeIsolation(t *testing.T) {
-	reg, _, _ := tierPoolTestFixture(t)
+	vaulttest.Use(t)
+	reg, table, rows := tierPoolTestFixture(t)
 	modes := map[string]string{"databricks-ws-a": string(router.ModeExclusive)}
 	// Starting on an exclusive workspace stays strictly on its rows; other providers are excluded.
-	stay, drop := exclusivePoolScope(reg, modes, "ws-a")
-	if !slices.Equal(stay, []string{"ws-a"}) || len(drop) != 0 {
-		t.Fatalf("on exclusive start: stay=%v drop=%v, want [ws-a] []", stay, drop)
+	scope := providerScope(reg, modes, "ws-a")
+	if !scope.stay || !slices.Equal(scope.rows(reg), []string{"ws-a"}) {
+		t.Fatalf("on exclusive start: scope=%+v rows=%v, want stay [ws-a]", scope, scope.rows(reg))
 	}
 	// Starting on a non-exclusive profile drops the exclusive workspace so nothing leaks into it.
-	stay, drop = exclusivePoolScope(reg, modes, "anth")
-	if len(stay) != 0 || !slices.Equal(drop, []string{"ws-a"}) {
-		t.Fatalf("off exclusive start: stay=%v drop=%v, want [] [ws-a]", stay, drop)
+	scope = providerScope(reg, modes, "anth")
+	if scope.stay || !slices.Equal(scope.rows(reg), []string{"ws-a"}) {
+		t.Fatalf("off exclusive start: scope=%+v rows=%v, want drop [ws-a]", scope, scope.rows(reg))
+	}
+	// Pre-filtering options before TierPool allows clean tier step-down when an excluded profile owns the requested tier.
+	anthExcl := providerScope(reg, map[string]string{"anthropic": string(router.ModeExclusive)}, "ws-a")
+	scoped := filterScopeOptions(rows, reg, anthExcl)
+	stepped := TierPool(reg, table, scoped, "frontier", GroupNative, time.Now())
+	if len(stepped) == 0 || stepped[0].Alias != models.Opus || slices.ContainsFunc(stepped, func(s TierSlot) bool { return s.Profile == "anth" }) {
+		t.Fatalf("exclusive anthropic excluded before TierPool = %+v, want step-down to opus without anth", stepped)
 	}
 }
 

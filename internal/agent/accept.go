@@ -184,7 +184,7 @@ func ownsModel(p *providers.Provider, id string) bool {
 
 // AcceptedIDs returns runnable READY chat ids, falling back to profile and agent catalog ids when cold.
 func AcceptedIDs(agentName string, p *providers.Provider, now time.Time) (ids []string, fresh bool) {
-	key, err := routingListKey(agentName, p, false, now)
+	key, err := routingListKey(nil, agentName, p, false, now)
 	if err != nil {
 		return acceptedIDs(agentName, p, now)
 	}

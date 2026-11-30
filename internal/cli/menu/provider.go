@@ -276,7 +276,10 @@ func runProfilesMenu(d *dialog) {
 }
 
 func profileToggleRows(reg *providers.Registry) ([]string, [][2]string) {
-	names := allRows(reg, "")
+	names := make([]string, 0, len(reg.Providers))
+	for n := range reg.Providers {
+		names = append(names, n)
+	}
 	slices.SortFunc(names, func(a, b string) int {
 		pa, pb := reg.Providers[a], reg.Providers[b]
 		if c := cmp.Compare(pa.Provider, pb.Provider); c != 0 {
@@ -287,19 +290,29 @@ func profileToggleRows(reg *providers.Registry) ([]string, [][2]string) {
 	rows := make([][2]string, len(names))
 	for i, n := range names {
 		p := namedProvider(n, reg.Providers[n])
-		state, billing, cred := ansi.SpanOK+"on"+ansi.SpanEnd, "subscription", "no cred"
+		state, cred := ansi.SpanOK+"on"+ansi.SpanEnd, "no cred"
 		if p.Options.Disabled {
 			state = ansi.SpanOff + "off" + ansi.SpanEnd
-		}
-		if router.DefaultBilling(p) == router.BillCredits {
-			billing = modeAPIKey
 		}
 		if providers.CredentialPresent(p) {
 			cred = "cred ok"
 		}
-		rows[i] = [2]string{n, fmt.Sprintf("%s · %s · %s (%s)", cmp.Or(p.Provider, "custom"), billing, state, cred)}
+		rows[i] = [2]string{n, fmt.Sprintf("%s · %s · %s (%s)", cmp.Or(p.Provider, "custom"), profileBillingLabel(p), state, cred)}
 	}
 	return names, rows
+}
+
+func profileBillingLabel(p *providers.Provider) string {
+	switch {
+	case p.Preset == providers.PresetDatabricks:
+		return "credits"
+	case p.Auth.Type == providers.AuthKey:
+		return modeAPIKey
+	case router.DefaultBilling(p) == router.BillSubscription:
+		return "subscription"
+	default:
+		return "credits"
+	}
 }
 
 func toggleProfileDisabled(d *dialog, name string) {

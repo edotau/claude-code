@@ -95,6 +95,23 @@ func jevOnce[T any](kind, brief string, ask func() T) T {
 	return f.(func() T)()
 }
 
+// jevOnceCtx memoizes ask per (kind, brief), evicting the entry when ctx is cancelled so caller cancels never stick.
+func jevOnceCtx[T any](ctx context.Context, kind, brief string, ask func() T) T {
+	if ctx.Err() != nil {
+		var zero T
+		return zero
+	}
+	key := sha256.Sum256([]byte(kind + "\x00" + brief))
+	f, _ := jevMemo.LoadOrStore(key, sync.OnceValue(func() T {
+		out := ask()
+		if ctx.Err() != nil {
+			jevMemo.Delete(key)
+		}
+		return out
+	}))
+	return f.(func() T)()
+}
+
 type jevClassification struct {
 	ctx        context.Context
 	text       string

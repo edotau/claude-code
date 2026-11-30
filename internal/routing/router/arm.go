@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -290,8 +291,11 @@ func rank(b bool) int {
 // readArmPicks is the stored stamps; a missing, unreadable or other-version file is an empty table.
 func readArmPicks() armPicks {
 	picks := armPicks{}
-	if raw, err := os.ReadFile(armPicksFile()); err != nil || !schemas.DecodeOK(armPicksFormat, raw, &picks) || picks.Picked == nil {
-		picks = armPicks{Picked: map[string]time.Time{}}
+	if raw, err := os.ReadFile(armPicksFile()); err != nil || !schemas.DecodeOK(armPicksFormat, raw, &picks) {
+		picks = armPicks{}
+	}
+	if picks.Picked == nil {
+		picks.Picked = map[string]time.Time{}
 	}
 	picks.Schema = armPicksSchema
 	return picks
@@ -303,80 +307,84 @@ func (c RoleCell) Key() string { return c.Provider + "/" + c.Model }
 // roleLockWait bounds a dispatch's wait for the pick lock; past it the pick ranks read-only and goes unstamped.
 const roleLockWait = 5 * time.Second
 
+// withPickLock runs rank on picks under the pick lock (or read-only when !stamp), then records and writes if stamped.
+func withPickLock(stamp bool, rank, record func(*armPicks)) error {
+	if !stamp {
+		picks := readArmPicks()
+		rank(&picks)
+		return nil
+	}
+	ranked := false
+	err := paths.WithFileLockWithin(armPicksFile(), roleLockWait, func() error {
+		picks := readArmPicks()
+		rank(&picks)
+		ranked = true
+		record(&picks)
+		return writeArmPicks(picks)
+	})
+	if err != nil && !ranked { // no lock: rank read-only, unstamped
+		picks := readArmPicks()
+		rank(&picks)
+	}
+	return err
+}
+
+func stampBucket(buckets map[string]map[string]time.Time, bucket, key string, now time.Time) (map[string]map[string]time.Time, time.Time) {
+	out := maps.Clone(buckets)
+	if out == nil {
+		out = map[string]map[string]time.Time{}
+	}
+	hist := maps.Clone(out[bucket])
+	if hist == nil {
+		hist = map[string]time.Time{}
+	}
+	stamp := newestStamp(armPicks{Picked: out[bucket]}, now) // a later pick always ranks after
+	hist[key] = stamp
+	out[bucket] = hist
+	return out, stamp
+}
+
 // PickRoleCell is role's least-recently-picked cell of cells (ties in cells order); stamp records it under the lock.
 func PickRoleCell(role Role, cells []RoleCell, stamp bool, now time.Time) (RoleCell, error) {
 	if len(cells) == 0 {
 		return RoleCell{}, errors.New("no role cell to pick")
 	}
 	var pick RoleCell
-	rank := func(picks armPicks) {
+	err := withPickLock(stamp, func(picks *armPicks) {
 		hist := picks.Roles[string(role)]
 		pick = slices.MinFunc(cells, func(a, b RoleCell) int { return hist[a.Key()].Compare(hist[b.Key()]) })
-	}
-	if !stamp {
-		rank(readArmPicks())
-		return pick, nil
-	}
-	err := paths.WithFileLockWithin(armPicksFile(), roleLockWait, func() error {
-		picks := readArmPicks()
-		rank(picks)
-		roles := maps.Clone(picks.Roles)
-		if roles == nil {
-			roles = map[string]map[string]time.Time{}
-		}
-		hist := maps.Clone(roles[string(role)])
-		if hist == nil {
-			hist = map[string]time.Time{}
-		}
-		hist[pick.Key()] = newestStamp(armPicks{Picked: roles[string(role)]}, now) // a later pick always ranks after
-		roles[string(role)] = hist
-		picks.Roles = roles
-		return writeArmPicks(picks)
+	}, func(picks *armPicks) {
+		picks.Roles, _ = stampBucket(picks.Roles, string(role), pick.Key(), now)
 	})
-	if err != nil && pick == (RoleCell{}) { // no lock: rank read-only, unstamped
-		rank(readArmPicks())
-	}
 	return pick, err
 }
 
-// PickTierKey picks the lowest-load, least-recently-picked key of keys (ties in keys order); stamp records it locked.
-func PickTierKey(tier string, keys []string, live map[string]int, stamp bool, now time.Time) (string, error) {
+func tierKeyProfile(key string) string {
+	prof, _, _ := strings.Cut(key, "/")
+	return prof
+}
+
+// PickTierKey picks the lowest-load (live + pending burst), least-recently-picked key; profLoad is keyed by profile.
+func PickTierKey(tier string, keys []string, profLoad map[string]int, stamp bool, now time.Time) (string, error) {
 	if len(keys) == 0 {
 		return "", errors.New("no tier slot to pick")
 	}
 	var pick string
-	rank := func(picks armPicks) {
+	err := withPickLock(stamp, func(picks *armPicks) {
+		counts := pendingLoad(profLoad, picks, now)
 		hist := picks.Tiers[tier]
 		pick = slices.MinFunc(keys, func(a, b string) int {
-			if c := cmp.Compare(live[a], live[b]); c != 0 {
+			if c := cmp.Compare(counts[tierKeyProfile(a)], counts[tierKeyProfile(b)]); c != 0 {
 				return c
 			}
 			return hist[a].Compare(hist[b])
 		})
-	}
-	if !stamp {
-		rank(readArmPicks())
-		return pick, nil
-	}
-	err := paths.WithFileLockWithin(armPicksFile(), roleLockWait, func() error {
-		picks := readArmPicks()
-		rank(picks)
-		tiers := maps.Clone(picks.Tiers)
-		if tiers == nil {
-			tiers = map[string]map[string]time.Time{}
-		}
-		hist := maps.Clone(tiers[tier])
-		if hist == nil {
-			hist = map[string]time.Time{}
-		}
-		hist[pick] = newestStamp(armPicks{Picked: tiers[tier]}, now)
-		tiers[tier] = hist
-		picks.Tiers = tiers
-		return writeArmPicks(picks)
+	}, func(picks *armPicks) {
+		var ts time.Time
+		picks.Tiers, ts = stampBucket(picks.Tiers, tier, pick, now)
+		prof := tierKeyProfile(pick)
+		picks.Recent[prof] = append(picks.Recent[prof], ts) // reserve load inside armPendingWindow for burst dispatches
 	})
-	if err != nil && pick == "" {
-		rank(readArmPicks())
-	}
 	return pick, err
 }
 
@@ -398,16 +406,14 @@ func TierLiveLoad(reg *providers.Registry, profiles []string) map[string]int {
 
 // RoleProviderOf is the ClaudeProviders name of registry row: its group, or <group>-<row> for a workspace; "" for none.
 func RoleProviderOf(reg *providers.Registry, row string) string {
-	for _, group := range providers.ProviderKeys() {
-		if reg == nil || !slices.Contains(reg.ProfilesOf(group), row) {
-			continue
-		}
-		if reg.Row(row).Preset != "" {
-			return group + "-" + row
-		}
-		return group
+	p := reg.Row(row)
+	if p == nil || !slices.Contains(providers.ProviderKeys(), p.Provider) {
+		return ""
 	}
-	return ""
+	if p.Preset != "" {
+		return p.Provider + "-" + row
+	}
+	return p.Provider
 }
 
 // RoleRows is the registry rows behind ClaudeProviders name provider, in registry order.

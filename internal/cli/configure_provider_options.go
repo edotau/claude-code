@@ -193,7 +193,7 @@ func applyProviderOption(opts *providers.Options, key, value string) error {
 		opts.Disabled = b
 	default:
 		return fmt.Errorf("unknown key %q; use options.warehouse_id, options.prices, options.google_tools, "+
-			"options.last_resort or disabled", key)
+			"options.last_resort, options.disabled or disabled", key)
 	}
 	return nil
 }

@@ -43,10 +43,13 @@ type acceptedList struct {
 }
 
 // routingListKey binds reuse to the row, registry, menu, listing, probes and live endpoint marks.
-func routingListKey(agentName string, p *providers.Provider, tools bool, now time.Time) (routingKey, error) {
-	reg, err := providers.LoadShared()
-	if err != nil {
-		return routingKey{}, err
+func routingListKey(reg *providers.Registry, agentName string, p *providers.Provider, tools bool, now time.Time) (routingKey, error) {
+	if reg == nil {
+		var err error
+		reg, err = providers.LoadShared()
+		if err != nil {
+			return routingKey{}, err
+		}
 	}
 	listing, listed := served.Shared(p.Name)
 	gh, ghFresh := githubSnapshot(p, now)
@@ -80,8 +83,7 @@ func routingListKey(agentName string, p *providers.Provider, tools bool, now tim
 }
 
 func memoCandidates(reg *providers.Registry, agentName string, p *providers.Provider, tools bool, now time.Time) []catalog.Candidate {
-	key, err := routingListKey(agentName, p, tools, now)
-	key.registry = reg
+	key, err := routingListKey(reg, agentName, p, tools, now)
 	if err != nil {
 		return rotationCandidates(reg, agentName, p, tools, now)
 	}
@@ -264,10 +266,12 @@ func rotateRole(ctx context.Context, o RunOptions) (context.Context, RunOptions,
 	if err != nil || overlayRoutes(ov) {
 		return ctx, o, roleNote{}, nil
 	}
-	now, role := time.Now(), dispatchRole(ctx, o.Prompt)
+	now := time.Now()
+	alias := tierAlias(ctx, o.Prompt)
+	role := roleForAlias(alias)
 	// where today's untyped route starts (session, record profile, default): no ready cell keeps it, never an excluded one
 	session := cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default)
-	cells, scope := dispatchCells(ctx, reg, ov.ProviderMode, o.Prompt, session)
+	cells, scope := dispatchCellsForAlias(reg, ov.ProviderMode, role, alias, session)
 	eng, _ := Lookup(o.Agent) // a missing engine fails at Plan's own Lookup right after
 	scan := cellScan{ctx: ctx, reg: reg, agent: o.Agent, engine: eng, session: session, now: now, st: router.LoadState(), preflt: map[string]string{}}
 	ready, rows, skipped := scan.ready(cells)
@@ -327,11 +331,7 @@ func noReadyCell(reg *providers.Registry, o RunOptions, session string, scope mo
 
 // untypedClaude reports a Claude dispatch nothing routes: no model, profile, lead, model pin, host or session.
 func untypedClaude(ctx context.Context, o RunOptions) (bool, error) {
-	named := []string{o.Model, o.Provider, o.Lead, o.Account, o.Host, o.SessionID}
-	if !VaultAgentIsClaude(o.Agent) || slices.ContainsFunc(named, func(s string) bool { return s != "" }) {
-		return false, nil
-	}
-	if o.AutoModel || o.Direct || !o.Route.IsZero() {
+	if !VaultAgentIsClaude(o.Agent) || hasTypedTarget(o) {
 		return false, nil
 	}
 	if f, err := fenced(ctx, o); f || err != nil {
@@ -364,19 +364,28 @@ func overlayRoutes(ov agentconfig.Overlay) bool {
 		ov.Remote != "" || identity || ov.Fallback == route.FallbackNone
 }
 
-// dispatchRole uses the brief's tier: deep is an owner, fast and standard are fleet.
-func dispatchRole(ctx context.Context, prompt string) router.Role {
-	if tierAlias(ctx, prompt) == models.Opus {
+func roleForAlias(alias string) router.Role {
+	if alias == models.Opus {
 		return router.RoleOwner
 	}
 	return router.RoleFleet
 }
 
+// dispatchRole uses the brief's tier: deep is an owner, fast and standard are fleet.
+func dispatchRole(ctx context.Context, prompt string) router.Role {
+	return roleForAlias(tierAlias(ctx, prompt))
+}
+
 // dispatchCells keeps only the brief's tier model; an empty brief defaults to sonnet.
 func dispatchCells(ctx context.Context, reg *providers.Registry, modes map[string]string, prompt, session string) ([]router.RoleCell, modeScope) {
-	cells, scope := modeCells(reg, modes, dispatchRole(ctx, prompt), session)
-	alias := cmp.Or(tierAlias(ctx, prompt), models.Sonnet)
-	return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return c.Model != alias }), scope
+	alias := tierAlias(ctx, prompt)
+	return dispatchCellsForAlias(reg, modes, roleForAlias(alias), alias, session)
+}
+
+func dispatchCellsForAlias(reg *providers.Registry, modes map[string]string, role router.Role, alias, session string) ([]router.RoleCell, modeScope) {
+	cells, scope := modeCells(reg, modes, role, session)
+	target := cmp.Or(alias, models.Sonnet)
+	return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return c.Model != target }), scope
 }
 
 // modeScope is how providerMode bounded a rotation: staying on an exclusive start, or exclusive providers kept out.
@@ -395,24 +404,38 @@ func (s modeScope) String() string {
 	return ""
 }
 
-// modeCells is role's cells under providerMode: a start on an exclusive provider stays there, others never get it.
-func modeCells(reg *providers.Registry, modes map[string]string, role router.Role, session string) ([]router.RoleCell, modeScope) {
-	provs := router.ClaudeProviders(reg)
-	cells := router.RoleCells(role, provs)
+// providerScope bounds rotation under providerMode: stay on an exclusive start, else keep exclusive providers out.
+func providerScope(reg *providers.Registry, modes map[string]string, session string) modeScope {
+	if len(modes) == 0 {
+		return modeScope{}
+	}
 	exclusive := func(name string) bool {
 		m, _ := router.ParseProviderMode(modes[name]) // validated when the overlay loaded
 		return m == router.ModeExclusive
 	}
 	if start := router.RoleProviderOf(reg, session); start != "" && exclusive(start) {
-		return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return c.Provider != start }), modeScope{stay: true, off: []string{start}}
+		return modeScope{stay: true, off: []string{start}}
 	}
 	var scope modeScope
-	for _, p := range provs {
-		if exclusive(p.Name) {
-			scope.off = append(scope.off, p.Name)
+	for _, prov := range slices.Sorted(maps.Keys(modes)) {
+		if exclusive(prov) && len(router.RoleRows(reg, prov)) > 0 {
+			scope.off = append(scope.off, prov)
 		}
 	}
-	return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return exclusive(c.Provider) }), scope
+	return scope
+}
+
+// modeCells is role's cells under providerMode: a start on an exclusive provider stays there, others never get it.
+func modeCells(reg *providers.Registry, modes map[string]string, role router.Role, session string) ([]router.RoleCell, modeScope) {
+	cells := router.RoleCells(role, router.ClaudeProviders(reg))
+	scope := providerScope(reg, modes, session)
+	if scope.stay {
+		return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return c.Provider != scope.off[0] }), scope
+	}
+	if len(scope.off) > 0 {
+		return slices.DeleteFunc(cells, func(c router.RoleCell) bool { return slices.Contains(scope.off, c.Provider) }), scope
+	}
+	return cells, scope
 }
 
 // placeRotation leads o with row as a rotated lead minus kept-out rows, which the pi runner's sibling hops skip too.
@@ -458,8 +481,7 @@ func replayRotation(ctx context.Context, o RunOptions) (context.Context, RunOpti
 	if err != nil || oerr != nil || overlayRoutes(ov) {
 		return ctx, dropRotation(o)
 	}
-	_, scope := modeCells(reg, ov.ProviderMode, router.RoleFleet, o.Lead)
-	return placeRotation(ctx, reg, o, o.Lead, scope)
+	return placeRotation(ctx, reg, o, o.Lead, providerScope(reg, ov.ProviderMode, o.Lead))
 }
 
 // cellScan judges role cells for one dispatch: each cell's serving row (the session's first) or why none serves.
@@ -779,12 +801,14 @@ func stripAliasNote(note, agentName string) string {
 
 // frontierAlias is alias with the fable swaps applied: opus replaces an unserved fable or one with an empty pool.
 func frontierAlias(agentName, alias string, p *providers.Provider, tools bool, now time.Time) (string, string) {
-	var note string
-	if alias != models.Fable || len(rotationPool(agentName, alias, p, tools, now)) == 0 {
-		alias, note = fableFallback(agentName, alias, p)
+	if alias != models.Fable {
+		return alias, ""
 	}
-	opusServed := aliasServed(agentName, models.Opus, p) || len(rotationPool(agentName, models.Opus, p, tools, now)) > 0
-	if alias == models.Fable && opusServed && len(rotationPool(agentName, alias, p, tools, now)) == 0 {
+	if len(rotationPool(agentName, alias, p, tools, now)) > 0 {
+		return alias, ""
+	}
+	alias, note := fableFallback(agentName, alias, p)
+	if alias == models.Fable && (aliasServed(agentName, models.Opus, p) || len(rotationPool(agentName, models.Opus, p, tools, now)) > 0) {
 		return models.Opus, joinNotes(note, fmt.Sprintf("profile %s has no fable model in its rotation pool, so the tier steps down", p.Name))
 	}
 	return alias, note

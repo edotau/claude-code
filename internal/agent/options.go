@@ -78,7 +78,7 @@ func optionServes(agent string, p *providers.Provider) bool {
 	return p.Auth.Login == agentid.Claude || p.Auth.Login == "" && anthropic
 }
 
-// optionNotReady is RowNotReady plus the stored auth mark and quota exhaustion; "" when the row can run now.
+// optionNotReady is RowNotReady plus the stored auth mark, quota exhaustion and account cooling; "" when ready now.
 func optionNotReady(p *providers.Provider, st router.State, now time.Time) string {
 	if why := router.RowNotReady(p); why != "" {
 		return why
@@ -89,6 +89,9 @@ func optionNotReady(p *providers.Provider, st router.State, now time.Time) strin
 	}
 	if e := st[account]; e.Status(now) == router.StateExhausted {
 		return "quota exhausted until " + e.Until(now).Format(time.RFC3339)
+	}
+	if until := st.CoolingUntil(account); until.After(now) {
+		return "is cooling until " + until.Format(time.RFC3339)
 	}
 	return ""
 }
@@ -148,13 +151,13 @@ func FilterOptions(rows []Option, c Constraints) []Option {
 
 // ModelRows is the ready rows serving model, in the order of its routing.modelRoutes entries ("provider:profile").
 func ModelRows(rows []Option, model string, routes []string) []Option {
-	return routeOrder(rows, routes, func(o Option) bool { return optionServesModel(o, model) })
+	return routeOrder(rows, routes, false, func(o Option) bool { return optionServesModel(o, model) })
 }
 
-// routeOrder: ready rows in routes order, each provider·profile once; keep filters first so a refused row shadows none.
-func routeOrder(rows []Option, routes []string, keep func(Option) bool) []Option {
+// routeOrder: ready rows in routes order, deduped per provider·profile (or agent·provider·profile when byAgent).
+func routeOrder(rows []Option, routes []string, byAgent bool, keep func(Option) bool) []Option {
 	var out []Option
-	type key struct{ prov, prof string }
+	type key struct{ agent, prov, prof string }
 	seen := map[key]bool{}
 	for _, e := range routes {
 		prov, prof, ok := providers.SplitModelRoute(e)
@@ -162,14 +165,27 @@ func routeOrder(rows []Option, routes []string, keep func(Option) bool) []Option
 			continue
 		}
 		for _, o := range rows {
-			k := key{o.Provider, o.Profile}
-			if o.Ready && o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) && (keep == nil || keep(o)) && !seen[k] {
+			if !routeMatches(o, prov, prof, keep) {
+				continue
+			}
+			k := key{prov: o.Provider, prof: o.Profile}
+			if byAgent {
+				k.agent = o.Agent
+			}
+			if !seen[k] {
 				seen[k] = true
 				out = append(out, o)
 			}
 		}
 	}
 	return out
+}
+
+func routeMatches(o Option, prov, prof string, keep func(Option) bool) bool {
+	if !o.Ready || o.Provider != prov || (prof != providers.RouteAuto && o.Profile != prof) {
+		return false
+	}
+	return keep == nil || keep(o)
 }
 
 // Resolution is a resolved dispatch: the ready row, the model and native effort agent runs there, and any step note.
@@ -184,14 +200,25 @@ type Resolution struct {
 // tierLadder is the aliases strongest first; a tier with no servable row steps down, then up, each step noted.
 var tierLadder = []string{models.Fable, models.Opus, models.Sonnet, models.Haiku}
 
+// tierStepOrder returns tier's alias followed by lower then higher aliases on tierLadder; nil for unknown tiers.
+func tierStepOrder(tier string) ([]string, string) {
+	asked := models.TierAliases[tier]
+	i := slices.Index(tierLadder, asked)
+	if i < 0 {
+		return nil, ""
+	}
+	up := slices.Clone(tierLadder[:i])
+	slices.Reverse(up)
+	return append(slices.Clone(tierLadder[i:]), up...), asked
+}
+
 // TierQuery is one classified dispatch: the agent, its anchor tier word and effort ("" or auto: the tier's own).
 type TierQuery struct{ Agent, Tier, Effort string }
 
 // ResolveTier maps q through the route table to the agent's model and effort on the first ready row serving it (R8).
 func ResolveTier(reg *providers.Registry, t *router.RouteTable, rows []Option, q TierQuery, now time.Time) (Resolution, error) {
-	asked := models.TierAliases[q.Tier]
-	i := slices.Index(tierLadder, asked)
-	if i < 0 {
+	order, asked := tierStepOrder(q.Tier)
+	if len(order) == 0 {
 		return Resolution{}, fmt.Errorf("%w: unknown tier %q", ErrModelRoute, q.Tier)
 	}
 	own := slices.DeleteFunc(slices.Clone(rows), func(o Option) bool { return o.Agent != q.Agent || !o.Ready })
@@ -199,9 +226,7 @@ func ResolveTier(reg *providers.Registry, t *router.RouteTable, rows []Option, q
 		return Resolution{}, fmt.Errorf("%w: %s has no ready row", ErrModelRoute, q.Agent)
 	}
 	tr := tierResolver{reg: reg, t: t, own: own, agent: q.Agent, now: now}
-	up := slices.Clone(tierLadder[:i])
-	slices.Reverse(up)
-	for _, alias := range append(slices.Clone(tierLadder[i:]), up...) {
+	for _, alias := range order {
 		r := tr.on(alias)
 		if r.Model == "" {
 			continue
@@ -233,20 +258,17 @@ type tierResolver struct {
 // on is the first row in alias's route order whose model passes the served check; zero when none does.
 func (tr *tierResolver) on(alias string) Resolution {
 	cell, _ := tr.t.Cell(tr.agent, alias)
-	pick := func(o Option) (*providers.Provider, string) {
-		p := tr.reg.Row(o.Profile)
-		m := cmp.Or(router.DatabricksModel(tr.agent, alias, p), cell.Model)
-		if m == "" && alias == models.Fable && agentid.Routing(tr.agent).AnthropicRoute {
-			m = alias // Claude Code runs its own fable alias; the table has no fable row
+	picked := map[string]string{}
+	eligible := func(o Option) bool {
+		m := tr.pickModel(o, alias, cell.Model)
+		if m == "" {
+			return false
 		}
-		if m == "" || p == nil || !optionServesModel(o, m) {
-			return nil, ""
-		}
-		return p, m
+		picked[o.Profile] = m
+		return true
 	}
-	eligible := func(o Option) bool { p, _ := pick(o); return p != nil }
-	for _, o := range routeOrder(tr.own, aliasRoutes(tr.reg, alias, tr.own), eligible) {
-		p, m := pick(o)
+	for _, o := range routeOrder(tr.own, aliasRoutes(tr.reg, alias, tr.own), false, eligible) {
+		p, m := tr.reg.Row(o.Profile), picked[o.Profile]
 		wire, failed, _ := checkServed(tr.agent, p, m, tr.now)
 		if failed != nil {
 			tr.misses = append(tr.misses, failed.Served...)
@@ -261,15 +283,40 @@ func (tr *tierResolver) on(alias string) Resolution {
 	return Resolution{}
 }
 
-// aliasRoutes is alias's routing.modelRoutes entry, else every own row but the local last resort, flat billing first.
-func aliasRoutes(reg *providers.Registry, alias string, own []Option) []string {
+func (tr *tierResolver) pickModel(o Option, alias, cellModel string) string {
+	p := tr.reg.Row(o.Profile)
+	if p == nil {
+		return ""
+	}
+	m := cmp.Or(router.DatabricksModel(tr.agent, alias, p), cellModel)
+	if m == "" && alias == models.Fable && agentid.Routing(tr.agent).AnthropicRoute && p.Preset == "" {
+		m = alias // Claude Code runs its own fable alias on non-preset rows; the table has no fable row
+	}
+	if m == "" || !optionServesModel(o, m) {
+		return ""
+	}
+	return m
+}
+
+// explicitAliasRoutes returns routing.modelRoutes for alias or its canonical Claude id backing key.
+func explicitAliasRoutes(reg *providers.Registry, alias string) []string {
 	if r := reg.Routing.ModelRoutes[alias]; len(r) > 0 {
 		return r
 	}
 	for _, k := range slices.Sorted(maps.Keys(reg.Routing.ModelRoutes)) { // a Claude id key backs its alias
-		if id, _, ok := models.Resolve(k); ok && models.AliasOf(id) == alias {
-			return reg.Routing.ModelRoutes[k]
+		if r := reg.Routing.ModelRoutes[k]; len(r) > 0 {
+			if id, _, ok := models.Resolve(k); ok && models.AliasOf(id) == alias {
+				return r
+			}
 		}
+	}
+	return nil
+}
+
+// aliasRoutes is alias's routing.modelRoutes entry, else every own row but the local last resort, flat billing first.
+func aliasRoutes(reg *providers.Registry, alias string, own []Option) []string {
+	if r := explicitAliasRoutes(reg, alias); len(r) > 0 {
+		return r
 	}
 	last := providers.LastResort(reg)
 	var flat, rest []string

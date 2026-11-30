@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -62,14 +61,8 @@ func TierPool(reg *providers.Registry, t *router.RouteTable, rows []Option, tier
 	if reg == nil || t == nil {
 		return nil
 	}
-	asked := models.TierAliases[tier]
-	i := slices.Index(tierLadder, asked)
-	if i < 0 {
-		return nil
-	}
-	up := slices.Clone(tierLadder[:i])
-	slices.Reverse(up)
-	for _, alias := range append(slices.Clone(tierLadder[i:]), up...) {
+	order, _ := tierStepOrder(tier)
+	for _, alias := range order {
 		if pool := tierAliasPool(reg, t, rows, alias, selector, now); len(pool) > 0 {
 			return pool
 		}
@@ -87,12 +80,57 @@ func parsePoolSelector(selector string) (group, agentFilter string) {
 	return "", selector
 }
 
+type piKey struct{ profile, wire string }
+
+type piVerdict struct {
+	resolved string
+	ok       bool
+}
+
+// poolCache memoizes per-profile pi capability and per-(profile, wire) served checks within one tierAliasPool call.
+type poolCache struct {
+	piOK   map[string]bool
+	piSlot map[piKey]piVerdict
+}
+
+func (c *poolCache) validatePi(p *providers.Provider, wire string, now time.Time) (string, string, bool) {
+	if c.piOK == nil {
+		c.piOK = map[string]bool{}
+	}
+	piOK, cached := c.piOK[p.Name]
+	if !cached {
+		piOK = CanServe(agentid.Pi, p)
+		c.piOK[p.Name] = piOK
+	}
+	if !piOK {
+		return "", "", false
+	}
+	k := piKey{p.Name, wire}
+	if v, ok := c.piSlot[k]; ok {
+		if !v.ok {
+			return "", "", false
+		}
+		return agentid.Pi, v.resolved, true
+	}
+	if c.piSlot == nil {
+		c.piSlot = map[piKey]piVerdict{}
+	}
+	resolved, failed, _ := checkServed(agentid.Pi, p, wire, now)
+	resolved = cmp.Or(resolved, wire)
+	ok := failed == nil && piMenuHas(p, resolved)
+	c.piSlot[k] = piVerdict{resolved: resolved, ok: ok}
+	if !ok {
+		return "", "", false
+	}
+	return agentid.Pi, resolved, true
+}
+
 func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option, alias, selector string, now time.Time) []TierSlot {
 	group, agentFilter := parsePoolSelector(selector)
 	ordered := tierPoolRows(reg, rows, alias)
 	var out []TierSlot
 	seen := map[string]bool{}
-	piCache := map[string]bool{}
+	var cache poolCache
 	for _, o := range ordered {
 		if !optionMatchesGroup(o, group) {
 			continue
@@ -101,12 +139,7 @@ func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option,
 		if p == nil {
 			continue
 		}
-		piOK, cached := piCache[o.Profile]
-		if !cached {
-			piOK = CanServe(agentid.Pi, p)
-			piCache[o.Profile] = piOK
-		}
-		for _, slot := range optionTierSlots(p, piOK, o, t, alias, group, agentFilter, now) {
+		for _, slot := range optionTierSlots(&cache, p, o, t, alias, group, agentFilter, now) {
 			k := slotDedupeKey(slot)
 			if seen[k] {
 				continue
@@ -118,8 +151,12 @@ func tierAliasPool(reg *providers.Registry, t *router.RouteTable, rows []Option,
 	return out
 }
 
+func isHub(agentName, provider string) bool {
+	return agentName == agentid.Copilot || agentName == agentid.OpenCode || provider == "github" || provider == "opencode"
+}
+
 func optionMatchesGroup(o Option, group string) bool {
-	hub := o.Agent == agentid.Copilot || o.Agent == agentid.OpenCode || o.Provider == "github" || o.Provider == "opencode"
+	hub := isHub(o.Agent, o.Provider)
 	switch group {
 	case GroupHybrids:
 		return hub
@@ -139,9 +176,7 @@ func modelMatchesGroup(model, group string) bool {
 	return true
 }
 
-func isHubSlot(s TierSlot) bool {
-	return s.Source == agentid.Copilot || s.Source == agentid.OpenCode || s.Provider == "github" || s.Provider == "opencode"
-}
+func isHubSlot(s TierSlot) bool { return isHub(s.Source, s.Provider) }
 
 func isFirstPartyModel(model string) bool {
 	switch models.FamilyKind(model) {
@@ -174,50 +209,20 @@ func tierPoolRows(reg *providers.Registry, rows []Option, alias string) []Option
 	if len(routes) == 0 {
 		return ready
 	}
-	return matchRouteRows(ready, routes)
+	return routeOrder(ready, routes, true, nil)
 }
 
-func matchRouteRows(ready []Option, routes []string) []Option {
-	var out []Option
-	for _, e := range routes {
-		prov, prof, ok := providers.SplitModelRoute(e)
-		if !ok {
-			continue
-		}
-		for _, o := range ready {
-			if o.Provider == prov && (prof == providers.RouteAuto || o.Profile == prof) {
-				out = append(out, o)
-			}
-		}
-	}
-	return out
-}
-
-func explicitAliasRoutes(reg *providers.Registry, alias string) []string {
-	if r := reg.Routing.ModelRoutes[alias]; len(r) > 0 {
-		return r
-	}
-	for _, k := range slices.Sorted(maps.Keys(reg.Routing.ModelRoutes)) {
-		if r := reg.Routing.ModelRoutes[k]; len(r) > 0 {
-			if id, _, ok := models.Resolve(k); ok && models.AliasOf(id) == alias {
-				return r
-			}
-		}
-	}
-	return nil
-}
-
-func optionTierSlots(p *providers.Provider, piOK bool, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) []TierSlot {
+func optionTierSlots(cache *poolCache, p *providers.Provider, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) []TierSlot {
 	if p.Preset == providers.PresetDatabricks {
-		return databricksTierSlots(p, piOK, o, alias, group, agentFilter, now)
+		return databricksTierSlots(cache, p, o, alias, group, agentFilter, now)
 	}
-	if slot, ok := directTierSlot(p, piOK, o, t, alias, group, agentFilter, now); ok {
+	if slot, ok := directTierSlot(cache, p, o, t, alias, group, agentFilter, now); ok {
 		return []TierSlot{slot}
 	}
 	return nil
 }
 
-func databricksTierSlots(p *providers.Provider, piOK bool, o Option, alias, group, agentFilter string, now time.Time) []TierSlot {
+func databricksTierSlots(cache *poolCache, p *providers.Provider, o Option, alias, group, agentFilter string, now time.Time) []TierSlot {
 	var out []TierSlot
 	for _, id := range router.DatabricksBucket(alias) {
 		wire := databricksBucketWire(o, p, id, now)
@@ -227,7 +232,7 @@ func databricksTierSlots(p *providers.Provider, piOK bool, o Option, alias, grou
 		if !modelMatchesGroup(wire, group) || !optionServesModel(o, wire) {
 			continue
 		}
-		if runner, resolved, ok := resolveSlotRunner(p, piOK, o.Agent, wire, agentFilter, now); ok {
+		if runner, resolved, ok := resolveSlotRunner(cache, p, o.Agent, wire, group, agentFilter, now); ok {
 			out = append(out, newTierSlot(runner, o, p, alias, resolved, ""))
 		}
 	}
@@ -253,13 +258,13 @@ func databricksBucketWire(o Option, p *providers.Provider, id string, now time.T
 	return wire
 }
 
-func directTierSlot(p *providers.Provider, piOK bool, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) (TierSlot, bool) {
+func directTierSlot(cache *poolCache, p *providers.Provider, o Option, t *router.RouteTable, alias, group, agentFilter string, now time.Time) (TierSlot, bool) {
 	cell, _ := t.Cell(o.Agent, alias)
 	model := directAliasModel(p, o.Agent, alias, cell.Model)
 	if model == "" || !modelMatchesGroup(model, group) || !optionServesModel(o, model) {
 		return TierSlot{}, false
 	}
-	runner, resolved, ok := resolveSlotRunner(p, piOK, o.Agent, model, agentFilter, now)
+	runner, resolved, ok := resolveSlotRunner(cache, p, o.Agent, model, group, agentFilter, now)
 	if !ok {
 		return TierSlot{}, false
 	}
@@ -293,10 +298,10 @@ func newTierSlot(runner string, o Option, p *providers.Provider, alias, model, e
 	}
 }
 
-// resolveSlotRunner picks and validates the runner once (eliminating duplicate ProfileServes calls).
-func resolveSlotRunner(p *providers.Provider, piOK bool, nativeAgent, wire, agentFilter string, now time.Time) (string, string, bool) {
+// resolveSlotRunner picks and validates the runner once (hybrids keeps native opencode/copilot over pi).
+func resolveSlotRunner(cache *poolCache, p *providers.Provider, nativeAgent, wire, group, agentFilter string, now time.Time) (string, string, bool) {
 	if agentFilter == agentid.Pi {
-		return validatePiSlot(p, piOK, wire, now)
+		return cache.validatePi(p, wire, now)
 	}
 	if agentFilter != "" {
 		if nativeAgent != agentFilter {
@@ -304,25 +309,12 @@ func resolveSlotRunner(p *providers.Provider, piOK bool, nativeAgent, wire, agen
 		}
 		return validateNativeSlot(agentFilter, p, wire, now)
 	}
-	if runner, resolved, ok := validatePiSlot(p, piOK, wire, now); ok {
-		return runner, resolved, true
+	if group != GroupHybrids {
+		if runner, resolved, ok := cache.validatePi(p, wire, now); ok {
+			return runner, resolved, true
+		}
 	}
 	return validateNativeSlot(nativeAgent, p, wire, now)
-}
-
-func validatePiSlot(p *providers.Provider, piOK bool, wire string, now time.Time) (string, string, bool) {
-	if !piOK {
-		return "", "", false
-	}
-	resolved, failed, _ := checkServed(agentid.Pi, p, wire, now)
-	if failed != nil {
-		return "", "", false
-	}
-	resolved = cmp.Or(resolved, wire)
-	if !piMenuHas(p, resolved) {
-		return "", "", false
-	}
-	return agentid.Pi, resolved, true
 }
 
 func validateNativeSlot(agentName string, p *providers.Provider, wire string, now time.Time) (string, string, bool) {
@@ -367,28 +359,32 @@ func pickFromPool(ctx context.Context, reg *providers.Registry, tier string, poo
 	for i, s := range band {
 		keys[i], profiles[i], byKey[s.Key()] = s.Key(), s.Profile, s
 	}
-	profLoad := router.TierLiveLoad(reg, profiles)
-	live := make(map[string]int, len(band))
-	for _, s := range band {
-		live[s.Key()] = profLoad[s.Profile]
+	var profLoad map[string]int
+	if len(band) > 1 {
+		profLoad = router.TierLiveLoad(reg, profiles)
 	}
-	picked, err := router.PickTierKey(tier, keys, live, !Peeking(ctx), now)
+	picked, err := router.PickTierKey(tier, keys, profLoad, !Peeking(ctx), now)
 	if picked == "" {
 		return TierSlot{}, pool, err
 	}
 	return byKey[picked], pool, err
 }
 
-// subscriptionBand rotates subscription/flat slots before metered API keys, spilling over when none are ready.
+// isPrimaryBand reports non-API-key slots (subscriptions, Databricks workspaces, and unbilled/flat rows).
+func isPrimaryBand(provider, billing string) bool {
+	return billing != router.BillCredits || provider == providers.GroupDatabricks
+}
+
+// subscriptionBand rotates subscription and Databricks slots before pay-per-token API keys, spilling over when empty.
 func subscriptionBand(pool []TierSlot) []TierSlot {
-	var subs []TierSlot
+	var primary []TierSlot
 	for _, s := range pool {
-		if s.Billing != router.BillCredits {
-			subs = append(subs, s)
+		if isPrimaryBand(s.Provider, s.Billing) {
+			primary = append(primary, s)
 		}
 	}
-	if len(subs) > 0 {
-		return subs
+	if len(primary) > 0 {
+		return primary
 	}
 	return pool
 }
@@ -398,44 +394,57 @@ func rotateTierPool(ctx context.Context, o RunOptions) (context.Context, RunOpti
 	if !tierRotationEligible(ctx, o) {
 		return ctx, o, roleNote{}, false, nil
 	}
-	reg, err := providers.LoadShared()
-	if err != nil {
-		return ctx, o, roleNote{}, false, nil
-	}
-	ov, err := agentconfig.LoadOverlayContext(ctx, "", nil)
-	if err != nil || overlayRoutes(ov) {
-		return ctx, o, roleNote{}, false, nil
-	}
-	t, err := router.Load()
-	if err != nil {
+	reg, ov, t, ok := loadTierRotationDeps(ctx)
+	if !ok {
 		return ctx, o, roleNote{}, false, nil
 	}
 	now := time.Now()
 	alias := cmp.Or(tierAlias(ctx, o.Prompt), models.Sonnet)
 	tier := cmp.Or(models.AliasTier(alias), "standard")
-	agentFilter := tierRotationFilter(o)
-	stay, drop := exclusivePoolScope(reg, ov.ProviderMode, cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default))
-	pool := filterRegisteredPool(TierPool(reg, t, AvailableOptions(reg, now), tier, agentFilter, now), stay, drop)
+	session := cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default)
+	scope := providerScope(reg, ov.ProviderMode, session)
+	rows := filterScopeOptions(AvailableOptions(reg, now), reg, scope)
+	pool := filterRegisteredPool(TierPool(reg, t, rows, tier, tierRotationFilter(o), now))
 	if len(pool) == 0 {
-		return ctx, o, roleNote{}, false, nil
+		return emptyTierPool(ctx, reg, o, tier, session, scope)
 	}
 	slot, _, perr := pickFromPool(ctx, reg, tier, pool, now)
 	if slot.Profile == "" {
-		return ctx, o, roleNote{}, false, nil
+		return emptyTierPool(ctx, reg, o, tier, session, scope)
 	}
-	o.Agent, o.Model, o.Rotated = slot.Agent, slot.Model, true
-	o.Effort = cmp.Or(o.Effort, slot.Effort)
-	if len(stay) > 0 {
-		o.Provider, o.Lead = slot.Profile, "" // stay on the exclusive provider; no ladder hop may leave it
-	} else {
-		o.Lead = slot.Profile
-		ctx = router.WithRotatedLead(ctx, router.RotatedLead{Row: slot.Profile, Drop: drop})
-	}
+	o.Agent, o.Model, o.Effort = slot.Agent, slot.Model, cmp.Or(o.Effort, slot.Effort)
+	ctx, o = placeRotation(ctx, reg, o, slot.Profile, scope)
 	note := fmt.Sprintf("rotation: tier %s -> %s %s on %s (%d slots ready)", tier, slot.Agent, slot.Model, slot.Profile, len(pool))
 	if perr != nil {
 		note += " (pick unstamped: " + perr.Error() + ")"
 	}
 	return ctx, o, roleNote{text: note, account: slot.Account}, true, nil
+}
+
+func loadTierRotationDeps(ctx context.Context) (*providers.Registry, agentconfig.Overlay, *router.RouteTable, bool) {
+	reg, err := providers.LoadShared()
+	if err != nil {
+		return nil, agentconfig.Overlay{}, nil, false
+	}
+	ov, err := agentconfig.LoadOverlayContext(ctx, "", nil)
+	if err != nil || overlayRoutes(ov) {
+		return nil, agentconfig.Overlay{}, nil, false
+	}
+	t, err := router.Load()
+	if err != nil {
+		return nil, agentconfig.Overlay{}, nil, false
+	}
+	return reg, ov, t, true
+}
+
+func emptyTierPool(ctx context.Context, reg *providers.Registry, o RunOptions, tier, session string, scope modeScope) (
+	context.Context, RunOptions, roleNote, bool, error) {
+	if len(scope.off) == 0 {
+		return ctx, o, roleNote{}, false, nil
+	}
+	o, err := noReadyCell(reg, o, session, scope)
+	note := fmt.Sprintf("rotation: tier %s, %s: no ready slot, the session route runs", tier, scope)
+	return ctx, o, roleNote{text: note}, true, err
 }
 
 func tierRotationEligible(ctx context.Context, o RunOptions) bool {
@@ -466,29 +475,23 @@ func tierRotationFilter(o RunOptions) string {
 	return o.Agent
 }
 
-// exclusivePoolScope bounds pool under providerMode: starting on an exclusive provider stays on its rows only.
-func exclusivePoolScope(reg *providers.Registry, modes map[string]string, session string) (stay, drop []string) {
-	if len(modes) == 0 {
-		return nil, nil
+func filterScopeOptions(rows []Option, reg *providers.Registry, scope modeScope) []Option {
+	if len(scope.off) == 0 {
+		return rows
 	}
-	start := router.RoleProviderOf(reg, session)
-	if m, _ := router.ParseProviderMode(modes[start]); start != "" && m == router.ModeExclusive {
-		return router.RoleRows(reg, start), nil
-	}
-	for prov, mode := range modes {
-		if m, _ := router.ParseProviderMode(mode); m == router.ModeExclusive {
-			drop = append(drop, router.RoleRows(reg, prov)...)
+	scoped := scope.rows(reg)
+	return slices.DeleteFunc(slices.Clone(rows), func(o Option) bool {
+		in := slices.Contains(scoped, o.Profile)
+		if scope.stay {
+			return !in
 		}
-	}
-	return nil, drop
+		return in
+	})
 }
 
-func filterRegisteredPool(pool []TierSlot, stay, drop []string) []TierSlot {
+func filterRegisteredPool(pool []TierSlot) []TierSlot {
 	avail := map[string]bool{}
 	return slices.DeleteFunc(slices.Clone(pool), func(s TierSlot) bool {
-		if len(stay) > 0 && !slices.Contains(stay, s.Profile) || slices.Contains(drop, s.Profile) {
-			return true
-		}
 		ok, checked := avail[s.Agent]
 		if !checked {
 			eng, err := Lookup(s.Agent)

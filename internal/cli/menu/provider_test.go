@@ -508,6 +508,12 @@ func TestProfilesMenuToggleDisabled(t *testing.T) {
 		t.Fatal("second toggle should re-enable anthropic")
 	}
 	assertProfileRowSpan(t, d.reg, "anthropic", ansi.SpanOK+"on"+ansi.SpanEnd)
+	assertProfileRowSpan(t, d.reg, "anthropic", modeAPIKey)
+	assertProfileRowSpan(t, d.reg, "ultra", "subscription")
+	dbxReg := &providers.Registry{Providers: map[string]*providers.Provider{
+		"ws": {Name: "ws", Provider: "databricks", Preset: providers.PresetDatabricks},
+	}}
+	assertProfileRowSpan(t, dbxReg, "ws", "credits")
 }
 
 func assertProfileRowSpan(t *testing.T, reg *providers.Registry, name, wantSpan string) {

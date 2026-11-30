@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +61,10 @@ func DefaultTierClassifiers(order []string) []TierClassifier {
 
 // ClassifyTierChain walks chain in order on brief and returns the first valid tier decision, else the last miss.
 func ClassifyTierChain(ctx context.Context, brief string, chain []TierClassifier) TierDecision {
-	cleaned := jevBrief(WithoutReviewLoop(brief))
+	return classifyTierCleaned(ctx, jevBrief(WithoutReviewLoop(brief)), chain)
+}
+
+func classifyTierCleaned(ctx context.Context, cleaned string, chain []TierClassifier) TierDecision {
 	if cleaned == "" || len(chain) == 0 {
 		return TierDecision{}
 	}
@@ -83,9 +85,9 @@ func ClassifyTierChain(ctx context.Context, brief string, chain []TierClassifier
 	return last
 }
 
-// classifyTier resolves brief through the configured Routing.Classifier chain, memoized once per brief per process.
+// classifyTier resolves brief through the configured Routing.Classifier chain, memoized once per clipped brief.
 func classifyTier(ctx context.Context, brief string) TierDecision {
-	cleaned := jevBrief(WithoutReviewLoop(brief))
+	cleaned := jev.Clip(jevBrief(WithoutReviewLoop(brief)))
 	if cleaned == "" {
 		return TierDecision{}
 	}
@@ -93,8 +95,8 @@ func classifyTier(ctx context.Context, brief string) TierDecision {
 	if len(chain) == 0 {
 		return TierDecision{}
 	}
-	return jevOnce("tier-chain:"+chainKey(chain), cleaned, func() TierDecision {
-		return ClassifyTierChain(ctx, cleaned, chain)
+	return jevOnceCtx(ctx, "tier-chain:"+chainKey(chain), cleaned, func() TierDecision {
+		return classifyTierCleaned(ctx, cleaned, chain)
 	})
 }
 
@@ -178,9 +180,10 @@ func defaultFastClassifierTarget(now time.Time) (providers.Target, bool) {
 	return pickFastTarget(reg, AvailableOptions(reg, now))
 }
 
-// pickFastTarget finds the first ready, unheld fast-tier direct-HTTP target without hardcoding any profile name.
+// pickFastTarget finds the first ready, unheld fast-tier HTTP target, preferring primary-band rows over API keys.
 func pickFastTarget(reg *providers.Registry, rows []Option) (providers.Target, bool) {
 	seen := map[string]bool{}
+	var spillover providers.Target
 	for _, row := range rows {
 		if !row.Ready || seen[row.Profile] {
 			continue
@@ -190,19 +193,24 @@ func pickFastTarget(reg *providers.Registry, rows []Option) (providers.Target, b
 		if p == nil || p.Options.LastResort {
 			continue
 		}
-		if model := fastRowModel(p, row); model != "" && CanOneShotHTTP(p, model, RunOptions{}) {
-			return providers.Target{Provider: p, Model: model}, true
+		model := fastRowModel(p, row)
+		if model == "" || !CanOneShotHTTP(p, model, RunOptions{}) {
+			continue
+		}
+		target := providers.Target{Provider: p, Model: model}
+		if isPrimaryBand(row.Provider, row.Billing) {
+			return target, true
+		}
+		if spillover.Provider == nil {
+			spillover = target
 		}
 	}
-	return providers.Target{}, false
+	return spillover, spillover.Provider != nil
 }
 
 func fastRowModel(p *providers.Provider, row Option) string {
 	model := p.Models[models.Haiku]
-	if model == "" || slices.Contains(row.Held, model) {
-		return ""
-	}
-	if row.Models != nil && !slices.Contains(row.Models, model) {
+	if model == "" || !optionServesModel(row, model) {
 		return ""
 	}
 	return model

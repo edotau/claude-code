@@ -393,12 +393,12 @@ func TestPickRoleCellEven(t *testing.T) {
 	}
 }
 
-// PickTierKey prefers the lowest live load first, then cycles least-recently-picked evenly; peeks stamp nothing.
+// PickTierKey prefers lowest live+pending load, then cycles LRU evenly; peeks stamp nothing.
 func TestPickTierKeyLoadAndLRU(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	keys := []string{"anth/opus", "ws-a/opus", "ws-b/opus", "gh/opus"}
 	now := time.Now()
-	if got, err := PickTierKey("deep", keys, map[string]int{"anth/opus": 2, "ws-a/opus": 1}, false, now); err != nil || got != "ws-b/opus" {
+	if got, err := PickTierKey("deep", keys, map[string]int{"anth": 2, "ws-a": 1}, false, now); err != nil || got != "ws-b/opus" {
 		t.Fatalf("live load peek = (%q, %v), want ws-b/opus", got, err)
 	}
 	counts := map[string]int{}
@@ -413,6 +413,29 @@ func TestPickTierKeyLoadAndLRU(t *testing.T) {
 		if counts[k] != 3 {
 			t.Fatalf("LRU counts = %v, want 3 for every slot", counts)
 		}
+	}
+}
+
+func TestPickTierKeyBurstReservationAndReadWithoutPicked(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	now := time.Now()
+	// Two slots on ws-a and one on ws-b: burst reservation must spread the second pick to ws-b before inflight registers.
+	keys := []string{"ws-a/model-1", "ws-a/model-2", "ws-b/model-1"}
+	first, err := PickTierKey("deep", keys, nil, true, now)
+	if err != nil || first != "ws-a/model-1" {
+		t.Fatalf("first burst pick = (%q, %v), want ws-a/model-1", first, err)
+	}
+	second, err := PickTierKey("deep", keys, nil, true, now)
+	if err != nil || second != "ws-b/model-1" {
+		t.Fatalf("second burst pick = (%q, %v), want ws-b/model-1 via Recent pending load", second, err)
+	}
+	// Omitted "picked" in route-auto.json must not discard stored Tiers stamps.
+	if err := os.WriteFile(armPicksFile(), []byte(`{"schema":1,"tiers":{"deep":{"ws-a/model-1":"2026-11-30T12:00:00Z"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	picks := readArmPicks()
+	if picks.Picked == nil || picks.Tiers["deep"]["ws-a/model-1"].IsZero() {
+		t.Fatalf("readArmPicks dropped Tiers when picked omitted: %+v", picks)
 	}
 }
 
