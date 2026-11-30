@@ -828,7 +828,7 @@ func (c *Client) packPrompt(ctx context.Context, p *Prepared) error {
 	lead := p.Chain.Dispatches[0]
 	viaFile := SchemaFor(lead.Agent.Name()).CLI.PackVia == PackFile
 	budget, note := packBudget(lead, o, viaFile)
-	packed, err := pack.Build(ctx, *o.Pack, o.Prompt, cwd, budget)
+	packed, err := batchPackBuild(ctx, *o.Pack, o.Prompt, cwd, budget)
 	if err != nil {
 		return clientUsageError{err}
 	}

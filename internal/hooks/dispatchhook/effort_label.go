@@ -541,15 +541,16 @@ func labelRoute(ctx context.Context, run *dispatchRun, updated map[string]any, s
 	if err != nil {
 		return agentpkg.ModelRoute{Agent: q.Agent}, false, false, err
 	}
-	hint, _ := hookTier(task)
+	hint, sig := hookTier(task)
 	if hint == "" {
-		hint = router.RuleClassifier{}.Alias(agentpkg.WithoutReviewLoop(task))
+		hint, sig = router.RuleClassifier{}.Alias(agentpkg.WithoutReviewLoop(task)), "rules"
 	}
 	hop, note, err := run.runHop(ctx, reg, q, hint)
 	if err != nil { // %v: an offline ladder miss is no ErrModelRoute, so preflight never denies on it
 		return agentpkg.ModelRoute{Agent: q.Agent}, false, false, fmt.Errorf("%v", err)
 	}
-	r, choice, err := resolveModel(reg, agentpkg.QueryFor(agentpkg.PeekContext(ctx), hop), time.Now())
+	peekCtx := agentpkg.WithTierHint(agentpkg.PeekContext(ctx), hint, sig)
+	r, choice, err := resolveModel(reg, agentpkg.QueryFor(peekCtx, hop), time.Now())
 	if err != nil {
 		return agentpkg.ModelRoute{Agent: hop.Agent}, false, false, err
 	}

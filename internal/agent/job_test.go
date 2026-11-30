@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -1095,5 +1098,39 @@ func TestStatusLineRunningShowsProgress(t *testing.T) {
 	}
 	if strings.Contains(got, "claude · ") {
 		t.Errorf("StatusLine = %q, repeats the agent", got)
+	}
+}
+
+func TestBatchPrepCachesTreeAndPackAcrossSiblings(t *testing.T) {
+	var treeCalls, packCalls atomic.Int32
+	oldTree, oldPack := lookupTreeAndRepo, collectPackSpec
+	t.Cleanup(func() { lookupTreeAndRepo, collectPackSpec = oldTree, oldPack })
+	lookupTreeAndRepo = func(_ context.Context, cwd string) (string, string) {
+		treeCalls.Add(1)
+		return cwd + "/tree", cwd + "/repo"
+	}
+	collectPackSpec = func(_ context.Context, _ pack.Spec, cwd string, _ int) (pack.Context, error) {
+		packCalls.Add(1)
+		return pack.Context{Included: []pack.IncludedFile{{Path: "a.go", MediaType: "text/plain", Bytes: 4, Content: "code"}}}, nil
+	}
+	ctx := WithBatchPrep(context.Background())
+	spec := pack.Spec{Files: []string{"a.go"}}
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			tree, repo := startTreeAndRepo(ctx, "/w/same")()
+			if tree != "/w/same/tree" || repo != "/w/same/repo" {
+				t.Errorf("tree/repo = %q/%q", tree, repo)
+			}
+			task := "task-" + string(rune('a'+i))
+			p, err := batchPackBuild(ctx, spec, task, "/w/same", 64<<10)
+			if err != nil || !strings.Contains(p.Prompt, task) {
+				t.Errorf("pack %s: err=%v", task, err)
+			}
+		})
+	}
+	wg.Wait()
+	if treeCalls.Load() != 1 || packCalls.Load() != 1 {
+		t.Fatalf("treeCalls=%d packCalls=%d, want 1 and 1", treeCalls.Load(), packCalls.Load())
 	}
 }

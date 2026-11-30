@@ -221,7 +221,7 @@ func prewarmTunnel(ctx context.Context, host string, n int) {
 // runTasks streams one envelope per task to o.Out as each finishes; true only if every task was ok.
 func runTasks(ctx context.Context, tasks []batchTask, o poolOptions) bool {
 	jobs := max(cmp.Or(o.Jobs, defaultJobs()), 1)
-	bctx, cancel := context.WithCancel(ctx)
+	bctx, cancel := context.WithCancel(agent.WithBatchPrep(ctx))
 	defer cancel()
 	prewarmTunnel(bctx, egress.HostContext(bctx), len(tasks))
 	finished := make([]chan struct{}, len(tasks))

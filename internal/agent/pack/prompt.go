@@ -43,16 +43,17 @@ func maxFiles(s Spec) int {
 	return s.MaxFiles
 }
 
-// Build inlines s's files from cwd around task, the whole rendered prompt fitted under budget bytes.
-func Build(ctx context.Context, s Spec, task, cwd string, budget int) (Packed, error) {
+// CollectSpec gathers the task-independent workspace Context for s in cwd under budget bytes.
+func CollectSpec(ctx context.Context, s Spec, cwd string, budget int) (Context, error) {
 	files, err := changedOrListed(ctx, s, cwd)
 	if err != nil {
-		return Packed{}, err
+		return Context{}, err
 	}
-	collected, err := Collect(ctx, cwd, s.Dirs, files, maxFiles(s), s.MaxFileBytes, budget)
-	if err != nil {
-		return Packed{}, err
-	}
+	return Collect(ctx, cwd, s.Dirs, files, maxFiles(s), s.MaxFileBytes, budget)
+}
+
+// BuildFrom fits task around an immutable collected Context without mutating it.
+func BuildFrom(s Spec, task string, collected Context, budget int) (Packed, error) {
 	prompt, collected, dropped, err := fit(func(c Context) string {
 		if s.Index {
 			return task + "\n\n" + indexPrompt(c)
@@ -63,9 +64,9 @@ func Build(ctx context.Context, s Spec, task, cwd string, budget int) (Packed, e
 		return Packed{}, err
 	}
 	p := Packed{Prompt: prompt}
-	for _, s := range collected.Skipped {
-		if s.Reason == "budget-exceeded" || s.Reason == "prompt-cap" {
-			p.Left = append(p.Left, s.Path)
+	for _, sk := range collected.Skipped {
+		if sk.Reason == "budget-exceeded" || sk.Reason == "prompt-cap" {
+			p.Left = append(p.Left, sk.Path)
 		}
 	}
 	p.Notes = append(p.Notes, coverageNotes(collected, budget)...)
@@ -73,6 +74,15 @@ func Build(ctx context.Context, s Spec, task, cwd string, budget int) (Packed, e
 		p.Notes = append(p.Notes, fmt.Sprintf("pack: prompt over %d KB; left out whole files: %s", budget/1024, strings.Join(dropped, ", ")))
 	}
 	return p, nil
+}
+
+// Build inlines s's files from cwd around task, the whole rendered prompt fitted under budget bytes.
+func Build(ctx context.Context, s Spec, task, cwd string, budget int) (Packed, error) {
+	collected, err := CollectSpec(ctx, s, cwd, budget)
+	if err != nil {
+		return Packed{}, err
+	}
+	return BuildFrom(s, task, collected, budget)
 }
 
 // changedOrListed returns s.Files plus files changed vs HEAD when s.Diff is set; a git failure is a usage error.

@@ -369,8 +369,11 @@ func plannedStepUp(ctx context.Context, task string) (Tier, bool) {
 		return Tier{}, false
 	}
 	plan, ok := PlanOf(ctx)
+	if !ok || plan.Tier.Note == "" {
+		return Tier{}, false
+	}
 	asked, _ := TaskTier(task)
-	return plan.Tier, ok && plan.Tier.Note != "" && plan.Tier.Asked == asked
+	return plan.Tier, plan.Tier.Asked == asked
 }
 
 // decidedFence is the plan's fence and policy, else the pre-pass's: Client.Plan rotates before PlanRoute runs.

@@ -540,6 +540,26 @@ func autoQuery(q ModelQuery) (ModelQuery, autoNeed) {
 	return q, need
 }
 
+type tierHintKey struct{}
+
+type tierHint struct{ alias, signal string }
+
+// WithTierHint attaches a precomputed tier alias and signal so hook peek paths never block on synchronous Jev calls.
+func WithTierHint(ctx context.Context, alias, signal string) context.Context {
+	if alias == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, tierHintKey{}, tierHint{alias: alias, signal: signal})
+}
+
+func tierHintOf(ctx context.Context) (tierHint, bool) {
+	if ctx == nil {
+		return tierHint{}, false
+	}
+	h, ok := ctx.Value(tierHintKey{}).(tierHint)
+	return h, ok && h.alias != ""
+}
+
 // briefTier is the task's tier alias and signal, else q's default tier.
 func briefTier(q ModelQuery) (string, string) {
 	if q.Task == "" {
@@ -547,6 +567,9 @@ func briefTier(q ModelQuery) (string, string) {
 	}
 	if t, ok := plannedStepUp(q.ctx, q.Task); ok {
 		return t.Alias, t.Signal
+	}
+	if h, ok := tierHintOf(q.ctx); ok {
+		return h.alias, h.signal
 	}
 	return TaskTier(q.Task)
 }

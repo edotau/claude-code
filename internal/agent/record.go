@@ -1151,5 +1151,8 @@ func recordTree(ctx context.Context, workdir, reqWorkdir string) (tree, repo str
 	if workdir == "" {
 		workdir, _ = os.Getwd()
 	}
-	return treeAndRepo(ctx, workdir)
+	if bp := batchPrepOf(ctx); bp != nil {
+		return bp.tree(ctx, workdir)
+	}
+	return lookupTreeAndRepo(ctx, workdir)
 }

@@ -531,3 +531,14 @@ func TestRoutePlanFilesZeroExecImports(t *testing.T) {
 		t.Fatal("no route-planning files parsed")
 	}
 }
+
+func TestBriefTierUsesWithTierHintAndSkipsStepUpWithoutPlan(t *testing.T) {
+	ctx := WithTierHint(context.Background(), "haiku", "cached-jev:fast")
+	alias, sig := briefTier(ModelQuery{Task: "Refactor auth across packages", Default: "sonnet", ctx: ctx})
+	if alias != "haiku" || sig != "cached-jev:fast" {
+		t.Fatalf("briefTier = (%q, %q), want (haiku, cached-jev:fast)", alias, sig)
+	}
+	if _, ok := plannedStepUp(context.Background(), "anything"); ok {
+		t.Fatal("plannedStepUp returned true without a plan")
+	}
+}

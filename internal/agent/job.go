@@ -5,6 +5,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/contract"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -57,6 +59,102 @@ func treeAndRepo(ctx context.Context, cwd string) (tree, repo string) {
 
 type treeKey struct{}
 
+// lookupTreeAndRepo and collectPackSpec are package seams so tests can count batch prep cache hits.
+var (
+	lookupTreeAndRepo = treeAndRepo
+	collectPackSpec   = pack.CollectSpec
+)
+
+type batchPrepKey struct{}
+
+type treeSlot struct {
+	once sync.Once
+	tree string
+	repo string
+}
+
+type packSlot struct {
+	once sync.Once
+	ctx  pack.Context
+	err  error
+}
+
+type batchPrep struct {
+	mu    sync.Mutex
+	trees map[string]*treeSlot
+	packs map[string]*packSlot
+}
+
+// WithBatchPrep attaches a concurrency-safe cache for immutable batch preparation (git root and pack collection).
+func WithBatchPrep(ctx context.Context) context.Context {
+	if ctx != nil {
+		if _, ok := ctx.Value(batchPrepKey{}).(*batchPrep); ok {
+			return ctx
+		}
+	}
+	return context.WithValue(ctx, batchPrepKey{}, &batchPrep{
+		trees: map[string]*treeSlot{},
+		packs: map[string]*packSlot{},
+	})
+}
+
+func batchPrepOf(ctx context.Context) *batchPrep {
+	if ctx == nil {
+		return nil
+	}
+	bp, _ := ctx.Value(batchPrepKey{}).(*batchPrep)
+	return bp
+}
+
+func (b *batchPrep) tree(ctx context.Context, cwd string) (string, string) {
+	b.mu.Lock()
+	slot := b.trees[cwd]
+	if slot == nil {
+		slot = &treeSlot{}
+		b.trees[cwd] = slot
+	}
+	b.mu.Unlock()
+	slot.once.Do(func() {
+		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		slot.tree, slot.repo = lookupTreeAndRepo(tctx, cwd)
+	})
+	return slot.tree, slot.repo
+}
+
+func (b *batchPrep) collect(ctx context.Context, s pack.Spec, cwd string, budget int) (pack.Context, error) {
+	raw, _ := json.Marshal(struct {
+		CWD    string    `json:"cwd"`
+		Budget int       `json:"budget"`
+		Spec   pack.Spec `json:"spec"`
+	}{CWD: cwd, Budget: budget, Spec: s})
+	key := string(raw)
+	b.mu.Lock()
+	slot := b.packs[key]
+	if slot == nil {
+		slot = &packSlot{}
+		b.packs[key] = slot
+	}
+	b.mu.Unlock()
+	slot.once.Do(func() {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		slot.ctx, slot.err = collectPackSpec(pctx, s, cwd, budget)
+	})
+	return slot.ctx, slot.err
+}
+
+func batchPackBuild(ctx context.Context, s pack.Spec, task, cwd string, budget int) (pack.Packed, error) {
+	if bp := batchPrepOf(ctx); bp != nil {
+		collected, err := bp.collect(ctx, s, cwd, budget)
+		if err != nil {
+			return pack.Packed{}, err
+		}
+		return pack.BuildFrom(s, task, collected, budget)
+	}
+	return pack.Build(ctx, s, task, cwd, budget)
+}
+
 // startTreeAndRepo runs treeAndRepo for workdir ("" is the process cwd) in the background; the func joins it.
 func startTreeAndRepo(ctx context.Context, workdir string) func() (string, string) {
 	done := make(chan [2]string, 1)
@@ -65,7 +163,12 @@ func startTreeAndRepo(ctx context.Context, workdir string) func() (string, strin
 		if cwd == "" {
 			cwd, _ = os.Getwd()
 		}
-		t, r := treeAndRepo(ctx, cwd)
+		var t, r string
+		if bp := batchPrepOf(ctx); bp != nil {
+			t, r = bp.tree(ctx, cwd)
+		} else {
+			t, r = lookupTreeAndRepo(ctx, cwd)
+		}
 		done <- [2]string{t, r}
 	}()
 	return sync.OnceValues(func() (string, string) { p := <-done; return p[0], p[1] })
