@@ -486,7 +486,7 @@ func resolveConflict(ctx context.Context, repo *Repo, plan *LandPlan, req LandRe
 		return nil, fmt.Errorf("resolve: %w", err)
 	}
 	req.ShowResolved(result)
-	return replanPinned(ctx, repo, req, "agent resolution")
+	return replanResolved(ctx, repo, req, "agent resolution")
 }
 
 // resumeLand reattaches to the saved --resolve-agent operation without re-invoking the agent and re-plans.
@@ -501,11 +501,11 @@ func resumeLand(ctx context.Context, repo *Repo, req LandRequest) (*LandPlan, er
 		return nil, err
 	}
 	req.ShowResolved(result)
-	return replanPinned(ctx, repo, req, "resuming resolution")
+	return replanResolved(ctx, repo, req, "resuming resolution")
 }
 
-// replanPinned re-plans a committed resolution, requiring it unblocked; a moved target is integrated again.
-func replanPinned(ctx context.Context, repo *Repo, req LandRequest, blockedAfter string) (*LandPlan, error) {
+// replanResolved re-plans a committed resolution, requiring it unblocked; a moved target is integrated again.
+func replanResolved(ctx context.Context, repo *Repo, req LandRequest, blockedAfter string) (*LandPlan, error) {
 	fresh, err := Preflight(ctx, repo, req.Name, req.Target)
 	if err != nil {
 		return nil, err

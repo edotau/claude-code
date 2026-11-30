@@ -606,7 +606,7 @@ func TestLaneLandResolveAgentResolvesInLane(t *testing.T) {
 	}
 }
 
-func TestLaneLiveCheckRefusesLiveProcess(t *testing.T) {
+func TestLaneLiveCheckNotesLiveProcess(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	old := processesIn
 	t.Cleanup(func() { processesIn = old })
