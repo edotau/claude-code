@@ -225,13 +225,9 @@ type rosterHop struct {
 func rosterReviewer(ctx context.Context, author, authorModel string, fallback Reviewer) Reviewer {
 	var cands []rosterHop
 	for _, n := range agent.RosterNames() {
-		c := rosterHop{Name: n}
-		if a, err := agent.Lookup(n); err == nil && a.Available() == nil {
-			hops, herr := ReviewHops(ctx, n, route.FallbackNone)
-			c.OK = herr == nil && len(hops) > 0
-			if c.OK {
-				c.Hop = hops[0]
-			}
+		c := rosterHop{Name: n} // available means its own route resolves, through a runner (pi) or natively
+		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
+			c.Hop, c.OK = hops[0], true
 		}
 		cands = append(cands, c)
 	}
