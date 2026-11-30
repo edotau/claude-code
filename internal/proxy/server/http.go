@@ -71,20 +71,27 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 	}
 }
 
-// refusedRedirect answers a 3xx to a gateway path with the refusal and strips a Location leaving the serving path.
+// refusedRedirect answers a 3xx to a gateway path with the 403 refusal and one leaving the serving path with a 502.
 func refusedRedirect(w http.ResponseWriter, resp *http.Response) bool {
 	if resp.StatusCode/100 != 3 || relayableLocation(resp) {
 		return false
 	}
-	if served.IsGatewayPath(resp.Header.Get("Location")) {
+	loc := resp.Header.Get("Location")
+	gateway := served.IsGatewayPath(loc)
+	if !gateway && resp.Request != nil && resp.Request.URL != nil {
+		if u, err := resp.Request.URL.Parse(loc); err == nil {
+			gateway = served.IsGatewayPath(u.Path)
+		}
+	}
+	if gateway {
 		writeError(w, http.StatusForbidden, "proxy: "+served.GatewayRefusal("the redirect target"))
 		return true
 	}
-	resp.Header.Del("Location")
-	return false
+	writeError(w, http.StatusBadGateway, "proxy: upstream redirect refused: it leaves the serving endpoint")
+	return true
 }
 
-// relayableLocation is a 3xx Location that stays on the upstream host and its serving path, never a gateway path.
+// relayableLocation is a 3xx Location that stays on the upstream scheme, host and serving path, never a gateway path.
 func relayableLocation(resp *http.Response) bool {
 	loc := resp.Header.Get("Location")
 	if loc == "" {
@@ -94,7 +101,8 @@ func relayableLocation(resp *http.Response) bool {
 		return false
 	}
 	u, err := resp.Request.URL.Parse(loc)
-	if err != nil || served.IsGatewayPath(loc) || served.IsGatewayPath(u.Path) || u.Host != resp.Request.URL.Host {
+	if err != nil || served.IsGatewayPath(loc) || served.IsGatewayPath(u.Path) || u.Host != resp.Request.URL.Host ||
+		u.Scheme != resp.Request.URL.Scheme {
 		return false
 	}
 	first := func(p string) string { s, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/"); return s }

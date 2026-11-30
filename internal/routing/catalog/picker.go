@@ -473,7 +473,7 @@ type pickerCatalog struct {
 	Dropped []string `json:"dropped,omitempty"`
 	// DroppedWhy maps a dropped id to "deprecated <date>"; absent for a hand drop.
 	DroppedWhy map[string]string `json:"dropped_why,omitempty"`
-	// Gateway holds MenuIDs only the AI Gateway serves; hidden from menus, used by the VS Code extension.
+	// Gateway holds MenuIDs marked gateway-only; hidden from every menu, VS Code included.
 	Gateway []string `json:"gateway,omitempty"`
 }
 
@@ -514,7 +514,17 @@ func decodePicker(raw, scope string) (pickerCatalog, error) {
 }
 
 // hidden is every id kept out of general menus: the dropped and the gateway-only ones.
-func (c pickerCatalog) hidden() []string { return slices.Concat(c.Dropped, c.Gateway) }
+func (c pickerCatalog) hidden() []string {
+	seen := make(map[string]bool, len(c.Dropped)+len(c.Gateway))
+	var out []string
+	for _, id := range slices.Concat(c.Dropped, c.Gateway) {
+		if m := string(providers.MenuID(id)); !seen[m] {
+			seen[m] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 // gatewaySet is the MenuIDs marked gateway-only, a legacy "gateway-only" drop counting as a mark.
 func (c pickerCatalog) gatewaySet() map[string]bool {
@@ -551,7 +561,7 @@ func PickerModels(p *providers.Provider) ([]providers.ModelInfo, error) {
 	return c.withoutHidden(c.Models), err
 }
 
-// PickerDropped reads the ids dropped from this profile's picker.
+// PickerDropped reads the ids this profile's picker hides: dropped or gateway-marked (both callers only filter).
 func PickerDropped(p *providers.Provider) ([]string, error) {
 	c, err := pickerRecord(p)
 	return c.hidden(), err
@@ -774,7 +784,7 @@ func RecordGateway(p *providers.Provider, id string, at time.Time) error {
 	})
 }
 
-// GatewayIDs is the MenuID set of ids p's picker marks as served through the AI Gateway; empty when none.
+// GatewayIDs is the MenuID set p's picker marks gateway-only; empty when none.
 func GatewayIDs(p *providers.Provider) map[string]bool {
 	c, _ := pickerRecord(p)
 	return c.gatewaySet()
@@ -789,10 +799,10 @@ func DroppedReasons(p *providers.Provider) (map[string]string, error) {
 // droppedLive is the dropped ids of p that the live listing still serves, for discovery to report as skipped.
 func droppedLive(p *providers.Provider, live []providers.ModelInfo) ([]string, error) {
 	c, err := pickerRecord(p)
-	if err != nil || len(c.hidden()) == 0 {
+	if err != nil || len(c.Dropped) == 0 {
 		return nil, err
 	}
-	drop := providers.MenuIDSet(c.hidden())
+	drop := providers.MenuIDSet(c.Dropped)
 	var out []string
 	for _, m := range live {
 		if drop[providers.MenuID(m.ID)] {

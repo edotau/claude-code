@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // ListModels lists the GitHub Copilot catalog through the SDK on the launch account's token (never BYOK).
@@ -327,7 +328,9 @@ func copilotEndpointRows(infos []providers.ModelInfo, snapshot bool, err error) 
 // withoutGateway drops the endpoints p's picker marks gateway-only; Unity AI Gateway is never routed to.
 func withoutGateway(p *providers.Provider, rows []CopilotEndpoint) []CopilotEndpoint {
 	marked := catalog.GatewayIDs(p)
-	return slices.DeleteFunc(rows, func(r CopilotEndpoint) bool { return marked[providers.MenuID(r.ID)] })
+	return slices.DeleteFunc(slices.Clone(rows), func(r CopilotEndpoint) bool { // a system.ai id from an older snapshot too
+		return marked[providers.MenuID(r.ID)] || served.IsGatewayModel(r.ID)
+	})
 }
 
 // copilotServingChatRows keeps READY llm/v1/chat endpoints in order, marking menu ones (with or without "databricks-").

@@ -47,7 +47,7 @@ var oneShotClient = httpx.NewClient(0, func() http.RoundTripper {
 	return t
 }(), oneShotRedirect)
 
-// oneShotRedirect is SameOriginRedirect that also refuses a gateway destination or one leaving Databricks serving.
+// oneShotRedirect refuses, for every provider, a gateway destination or one leaving serving, then SameOriginRedirect.
 func oneShotRedirect(req *http.Request, via []*http.Request) error {
 	serving := strings.Trim(served.ServingRoot, "/")
 	leaves := firstSegment(via[0].URL.Path) == serving && firstSegment(req.URL.Path) != serving

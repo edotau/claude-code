@@ -45,14 +45,14 @@ func IsGatewayPath(raw string) bool {
 		path, _, _ = strings.Cut(path, "?")
 		path, _, _ = strings.Cut(path, "#")
 	}
-	for range 3 { // percent-escapes (even doubled) must not hide a segment
+	for range 4 { // percent-escapes (even tripled) must not hide a segment
 		for seg := range strings.SplitSeq(strings.ToLower(path), "/") {
-			if seg == "ai-gateway" || strings.HasPrefix(seg, "system.ai.") {
+			if seg == "ai-gateway" || (seg != "system.ai" && IsGatewayModel(seg)) {
 				return true
 			}
 		}
-		dec, err := url.PathUnescape(path)
-		if err != nil || dec == path {
+		dec := unescapeLax(path)
+		if dec == path {
 			return false
 		}
 		path = dec
@@ -60,9 +60,21 @@ func IsGatewayPath(raw string) bool {
 	return false
 }
 
-// IsGatewayModel is a Unity Catalog system.ai model id, only AI Gateway serves under that name.
+// unescapeLax decodes each segment on its own, keeping a malformed one as is so it cannot hide its neighbours.
+func unescapeLax(path string) string {
+	segs := strings.Split(path, "/")
+	for i, seg := range segs {
+		if dec, err := url.PathUnescape(seg); err == nil {
+			segs[i] = dec
+		}
+	}
+	return strings.Join(segs, "/")
+}
+
+// IsGatewayModel is a Unity Catalog system.ai model id (`system.ai.` or `system.ai-`); only AI Gateway serves it.
 func IsGatewayModel(id string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(id)), "system.ai")
+	id = strings.ToLower(strings.TrimSpace(id))
+	return id == "system.ai" || strings.HasPrefix(id, "system.ai.") || strings.HasPrefix(id, "system.ai-")
 }
 
 // GatewayRefusal is the one message every refused gateway-only model, path or id carries.

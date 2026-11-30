@@ -347,6 +347,21 @@ func (r *Router) nextHop(tc *passthroughTPM, cur passthroughHop, status int, cau
 	return hop, true
 }
 
+// refusedHop answers a first hop's gateway refusal (403, final); a later marked sibling hops on with prevErr.
+func refusedHop(w *statusWriter, name string, err, prevErr error, first bool) (error, bool) {
+	refusal, ok := errors.AsType[*gatewayRefusal](err)
+	switch {
+	case !ok:
+		return err, false
+	case first:
+		writeError(w, http.StatusForbidden, "proxy: "+name+": "+refusal.Error())
+		return nil, true
+	case prevErr != nil:
+		return prevErr, false
+	}
+	return err, false
+}
+
 func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur passthroughHop, dialect string,
 	original []byte) (string, string, string) {
 	p, path := cur.p, cur.path
@@ -356,16 +371,17 @@ func (r *Router) passthroughResponse(sw *statusWriter, in *http.Request, cur pas
 	if gw == nil && r.modelCooling(providers.Target{Provider: p, Model: cur.model}) { // a marked model never hops
 		cur, _ = r.tpmPassthroughHop(&tc, cur, "TPM cooling")
 	}
+	var prevErr error
 	for { // each hop marks a new sibling tried, so passthroughFallback ends the loop
 		hopIn := withFastHeader(in, len(tried) == 1 && sessionFailoverProvider(in) != "", cur.model)
 		resp, body, retried, err := r.sendHopServing(hopIn, cur, dialect)
-		if refusal, ok := errors.AsType[*gatewayRefusal](err); ok { // final: no sibling, failover or replay
-			writeError(sw, http.StatusForbidden, "proxy: "+cur.p.Name+": "+refusal.Error())
+		var refused bool
+		if err, refused = refusedHop(sw, cur.p.Name, err, prevErr, len(tried) == 1); refused {
 			return cur.model, "", cur.p.Name
 		}
 		if err != nil {
 			if next, ok := r.nextHop(&tc, cur, 0, err); ok {
-				cur = next
+				cur, prevErr = next, err
 				continue
 			}
 			r.finishPassthroughSendErr(sw, in, cur.p, err)

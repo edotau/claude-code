@@ -396,7 +396,7 @@ func BenchmarkRelaySSE(b *testing.B) {
 	}
 }
 
-// A relayed 3xx never carries a gateway Location (it is answered with the refusal) nor one leaving the serving path.
+// A 3xx to the gateway is the refusal (403); one leaving the host or serving path is a 502; a serving hop relays.
 func TestRelayRedirectLocation(t *testing.T) {
 	for _, c := range []struct {
 		loc        string
@@ -405,8 +405,8 @@ func TestRelayRedirectLocation(t *testing.T) {
 	}{
 		{"https://w.example.com/ai-gateway/mlflow/v1/x", http.StatusForbidden, ""},
 		{"/serving-endpoints/system.ai.model/invocations", http.StatusForbidden, ""},
-		{"https://other.example.com/serving-endpoints/m", http.StatusFound, ""},
-		{"/login", http.StatusFound, ""},
+		{"https://other.example.com/serving-endpoints/m", http.StatusBadGateway, ""},
+		{"/login", http.StatusBadGateway, ""},
 		{"/serving-endpoints/m2", http.StatusFound, "/serving-endpoints/m2"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "https://w.example.com/serving-endpoints/m", nil)

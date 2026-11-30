@@ -304,6 +304,15 @@ type attemptLadder struct {
 	spendCap    providers.SpendCap
 }
 
+// spareFor arms a TPM spare slot on the ladder's last row (when want), so a 429 there can hop once more.
+func spareFor(r *Router, in *http.Request, t providers.Target, ladder attemptLadder, want bool) (*http.Request, *tpmSpareSlot) {
+	if !want {
+		return in, nil
+	}
+	spare := &tpmSpareSlot{find: func() (providers.Target, bool) { return r.tpmHop(in, t, ladder.lacks(r.now())) }}
+	return in.WithContext(context.WithValue(in.Context(), tpmSpareKey{}, spare)), spare
+}
+
 func (r *Router) walkAttempts(w *statusWriter, in *http.Request, body proxyBody, ladder attemptLadder,
 	clientModel string, count bool) (string, string, int) {
 	var lastErr error
@@ -314,19 +323,18 @@ func (r *Router) walkAttempts(w *statusWriter, in *http.Request, body proxyBody,
 			return t.Provider.Name, t.Model, i + 1
 		}
 		last := i == len(ladder.rows)-1
-		tin, spare := in, (*tpmSpareSlot)(nil)
-		if last && !tpmHopped {
-			spare = &tpmSpareSlot{find: func() (providers.Target, bool) { return r.tpmHop(in, t, ladder.lacks(r.now())) }}
-			tin = in.WithContext(context.WithValue(in.Context(), tpmSpareKey{}, spare))
-		}
+		tin, spare := spareFor(r, in, t, ladder, last && !tpmHopped)
 		done, err := r.try(w, tin, body, t, clientModel, count, last)
 		if done {
 			r.clearOnSuccess(t.Provider, w.status)
 			return t.Provider.Name, t.Model, i + 1
 		}
-		if refusal, ok := errors.AsType[*gatewayRefusal](err); ok { // final: no sibling, failover or replay
-			writeError(w, http.StatusForbidden, "proxy: "+t.Provider.Name+": "+refusal.Error())
-			return t.Provider.Name, t.Model, i + 1
+		if refusal, ok := errors.AsType[*gatewayRefusal](err); ok {
+			if i == 0 { // the primary's refusal is final: no sibling, failover or replay
+				writeError(w, http.StatusForbidden, "proxy: "+t.Provider.Name+": "+refusal.Error())
+				return t.Provider.Name, t.Model, i + 1
+			}
+			continue // a marked sibling is unusable; keep the earlier error and try the next row
 		}
 		lastErr = err
 		if r.noRetry(w, in, t, err) {
@@ -634,6 +642,9 @@ func (r *Router) tryAnthropic(w http.ResponseWriter, in *http.Request, body prox
 	}
 	if in.URL.RawQuery != "" {
 		url += "?" + in.URL.RawQuery
+	}
+	if err := r.refuseGateway(p, t.Model, url); err != nil {
+		return false, err
 	}
 	out, err := anthropicBody(t, body, r.rewriteFiles(in, p, route, body, count))
 	if err != nil {

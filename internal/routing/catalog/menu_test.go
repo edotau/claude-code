@@ -188,7 +188,7 @@ func TestMenuAddServedRequiresReadyChat(t *testing.T) {
 	}
 }
 
-// `catalog sync --verify` without Apply learns a gateway-only 403 but writes no picker state; with Apply it persists.
+// Sync --verify persists a gateway-only 403 only with Apply; swaps http.DefaultClient.Transport, so no t.Parallel.
 func TestMenuSyncVerifyPersistsGatewayMarkOnlyOnApply(t *testing.T) {
 	vaulttest.Use(t)
 	t.Setenv("SYNC_GW_TOKEN", "synthetic-token")
