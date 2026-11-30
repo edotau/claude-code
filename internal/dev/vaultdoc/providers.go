@@ -180,7 +180,9 @@ func changedFields(e ProviderEntry, cur *providers.Provider) map[string]any {
 // mergeModels applies the aliases the list changed or dropped, relative to cur, onto the stored raw models.
 func mergeModels(raw json.RawMessage, cur, want map[string]string) map[string]string {
 	out := map[string]string{}
-	_ = json.Unmarshal(raw, &out)
+	if _ = json.Unmarshal(raw, &out); out == nil {
+		out = map[string]string{} // a stored null models value unmarshals to a nil map
+	}
 	for a := range cur {
 		if _, ok := want[a]; !ok {
 			delete(out, a)
