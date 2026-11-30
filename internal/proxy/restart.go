@@ -105,7 +105,7 @@ func SpawnStart() bool { return spawnClaimed("--start") }
 // SpawnReplace replaces a stale daemon detached (`--restart --if-changed`: skipped while requests are in flight).
 func SpawnReplace() bool { return spawnClaimed("--restart", "--if-changed") }
 
-// SpawnReload restarts a running proxy detached to reread the providers; in-flight streams drain on the old one.
+// SpawnReload restarts the proxy detached to reread providers.
 func SpawnReload() bool { return spawnProxy("--restart", "--force") }
 
 // spawnClaimed runs `gateway proxy <args>` detached under the watchdog's one claim per restartRetry.

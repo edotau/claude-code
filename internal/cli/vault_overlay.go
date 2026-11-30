@@ -165,7 +165,7 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	return 0
 }
 
-// reloadProxy restarts a running proxy after a providers set: it reads the registry once, at start.
+// reloadProxy restarts a running proxy after a providers set.
 func reloadProxy(key string) {
 	switch {
 	case key != "providers":
