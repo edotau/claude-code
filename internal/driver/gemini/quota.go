@@ -210,8 +210,7 @@ func ParseUsageReply(out []byte) (UsageReply, bool) {
 	return bare, found
 }
 
-// usageText is the tab-separated text of agy's JSON reply (its "response" field); other output passes through.
-// Without a SUCCESS reply, any JSON object with a non-empty response is still unwrapped.
+// usageText is the "response" text of agy's reply, any JSON object's as fallback; other output passes through.
 func usageText(out []byte) []byte {
 	if res, ok := ParseUsageReply(out); ok {
 		return []byte(res.Response)
