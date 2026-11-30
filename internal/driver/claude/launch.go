@@ -89,12 +89,74 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 	if err := renderIfInteractive(ctx, &plan, providers.Target{Provider: p, Model: o.Model}, args); err != nil {
 		return agent.Plan{}, err
 	}
-	plan.Argv = append(plan.Argv, args...)
+	plan.Argv = append(append(plan.Argv, laneArgs(ctx, o, args)...), args...)
 	plan.Keep = o.KeepEnv
 	dropHeadlessEntrypoint(&plan, args)
 	keepShellEndpoint(ctx, &plan, o)
 	injectVaultKey(ctx, &plan)
 	return plan, mergeUserSettings(&plan)
+}
+
+// worktreeModeEnv is the vault's worktree mode (rules/harness/workflow-tree.md → Worktrees).
+const worktreeModeEnv = "WORKTREE_MODE"
+
+// laneFlags are the args that pick their own worktree, run headless or reopen a saved session: no quick lane then.
+var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", "-c", "--continue"}
+
+// laneArgs starts an interactive session from a main checkout in its own lane (`--worktree quick-<6 hex>`).
+func laneArgs(ctx context.Context, o agent.LaunchOptions, args []string) []string {
+	if o.Dispatch || o.Resumed || !laneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
+		return nil
+	}
+	id, err := newSessionID() // its first 6 hex digits are random
+	if err != nil {
+		return nil
+	}
+	return []string{"--worktree", "quick-" + id[:6]}
+}
+
+// inMainCheckout: cwd is inside a git checkout that is not a linked worktree.
+func inMainCheckout() bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	top, main := paths.CheckoutOf(cwd)
+	return top != "" && top == main
+}
+
+// laneMode is WORKTREE_MODE (process env, else vault env) not off, false or 0.
+func laneMode(ctx context.Context) bool {
+	v := strings.TrimSpace(proc.Value(ctx, worktreeModeEnv))
+	if v == "" {
+		v = strings.TrimSpace(providers.CustomEnv()[worktreeModeEnv])
+	}
+	switch strings.ToLower(v) {
+	case "off", "false", "0":
+		return false
+	}
+	return true
+}
+
+// typesLaneFlag reports a native subcommand, or a laneFlags entry (or its --long=value form) before any "--".
+func typesLaneFlag(args []string) bool {
+	lead := args
+	if len(lead) > 1 && lead[0] == "--session-id" { // prepareSession's own pair comes before the user's args
+		lead = lead[2:]
+	}
+	if len(lead) > 0 && slices.Contains(nativeSubcommands, lead[0]) {
+		return true
+	}
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, _, _ := strings.Cut(a, "=")
+		if slices.Contains(laneFlags, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // dropHeadlessEntrypoint: an inherited IDE entrypoint would make claude record a headless run as interactive.
