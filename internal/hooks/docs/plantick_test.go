@@ -338,7 +338,7 @@ func testLaneLanding(t *testing.T, quiet, failed, mergeCommit bool) {
 	sha := strings.TrimSpace(hosttest.In(t, lane, "rev-parse", "--short=7", "HEAD"))
 	tick("git -C "+fmt.Sprintf("%q", lane)+" commit -m trailer", summary)
 	before, err := os.ReadFile(plan) // a lane commit marks the task in its lane at once; the box stays open
-	if err != nil || !strings.HasPrefix(string(before), strings.TrimSuffix(body, "\n")+" <!-- lane ") {
+	if err != nil || !strings.HasPrefix(string(before), strings.TrimSuffix(body, "\n")+" — in lane ") {
 		t.Fatalf("lane commit must mark, not tick: %s, %v", before, err)
 	}
 	if _, _, err := plans.TickCommit(repo, sha, []string{"a/one.go"}, nil); err != nil {

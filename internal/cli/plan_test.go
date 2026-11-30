@@ -68,7 +68,7 @@ func TestPlanTaskDoneReopenStrikeAndAmbiguousId(t *testing.T) {
 		want string
 	}{
 		{[]string{"plan", "task", "1.1", "--done", "--sha", "abc1234", "--plan", a}, "- [x] 1.1 Manual step (abc1234)\n"},
-		{[]string{"plan", "task", "1.1", "--reopen", "--plan", a}, "- [ ] 1.1 Manual step <!-- reopened "},
+		{[]string{"plan", "task", "1.1", "--reopen", "--plan", a}, "- [ ] 1.1 Manual step — reopened "},
 		{[]string{"plan", "task", "1.2", "--strike", "folded in", "--plan", a},
 			"- [ ] ~~1.2 Two lines first part and the second part~~ — superseded: folded in\n"},
 	}
@@ -106,7 +106,7 @@ func TestPlanTaskLaneMarkAndIndex(t *testing.T) {
 		}
 	}
 	got := readPlan(t, repo, name)
-	for _, want := range []string{"- [ ] 1.1 First <!-- lane lane-a: abc1234 -->\n- [x] 1.2 Second (def5678)\n", "Phase 7.9 — New"} {
+	for _, want := range []string{"- [ ] 1.1 First — in lane lane-a (abc1234)\n- [x] 1.2 Second (def5678)\n", "Phase 7.9 — New"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("plan lacks %q:\n%s", want, got)
 		}
