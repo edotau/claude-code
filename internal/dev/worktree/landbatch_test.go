@@ -435,13 +435,14 @@ func TestDrainPlanDryRunLeavesQueueFileUntouched(t *testing.T) {
 func TestDrainQueueCollectsOnlyTheReviewedCommit(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
 	a := laneDir(t, repo, "a")
-	orig, origSeam := LaneReviewReader, afterReviewCheck
-	t.Cleanup(func() { LaneReviewReader, afterReviewCheck = orig, origSeam })
+	orig, origSeam, origRound := LaneReviewReader, afterPin, runLaneRound
+	t.Cleanup(func() { LaneReviewReader, afterPin, runLaneRound = orig, origSeam, origRound })
+	runLaneRound = func(context.Context, string, []string) {}
 	LaneReviewReader = func(tree string) (ReviewVerdict, error) {
 		id, err := PatchID(t.Context(), tree, headOf(repo.Main))
 		return ReviewVerdict{ID: "review-x", Stop: "clean", Found: true, Reviewed: id}, err
 	}
-	afterReviewCheck = func(dir string) {
+	afterPin = func(dir string) {
 		if dir == a {
 			landFixtureWrite(t, a, "late.txt", "late\n", "feat: late")
 		}

@@ -184,6 +184,9 @@ func reviewCmd(lane, base string) string {
 	return "cd " + textutil.ShellQuote(lane) + " && claude-code review loop --base " + textutil.ShellQuote(base)
 }
 
+// errReviewNotClean marks a refusal because the review ledger is missing or not clean.
+var errReviewNotClean = errors.New("review not clean")
+
 // reviewGate refuses to promote a lane whose review ledger is missing or not clean; --no-verify skips it.
 func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 	if req.NoVerify || req.ReviewChecked || LaneReviewReader == nil {
@@ -194,7 +197,7 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 		return fmt.Errorf("read the review ledger: %w", err)
 	}
 	if why != "" {
-		return fmt.Errorf("lane not ready, not promoting: %s; review it first: %s: %w", why, reviewCmd(plan.WorktreePath, plan.TargetOID), ErrLandRefused)
+		return fmt.Errorf("lane not ready, not promoting: %s; review it first: %s: %w: %w", why, reviewCmd(plan.WorktreePath, plan.TargetOID), errReviewNotClean, ErrLandRefused)
 	}
 	fmt.Fprintf(req.Out, "review: clean (ledger %s)\n", v.ID)
 	return nil
@@ -335,15 +338,6 @@ func spoolHeadTest(req LandRequest, item AuditItem, n int) *HeadTestResult {
 		fmt.Fprintf(req.Out, "head test: queued (%d packages)\n", n)
 	}
 	return &HeadTestResult{Queued: n}
-}
-
-// laneReviewProblem is why the review ledger of the lane at tree does not clear it ("" = clear or no reader).
-func laneReviewProblem(ctx context.Context, tree, target string) string {
-	_, why, err := reviewOf(ctx, tree, target)
-	if err != nil {
-		return "review ledger unreadable: " + err.Error()
-	}
-	return why
 }
 
 // newTestLimit is R21's runtime budget: only tests added by the landed diff must finish within five seconds.

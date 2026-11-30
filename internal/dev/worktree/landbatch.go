@@ -139,7 +139,7 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 	if len(usable) > 0 {
 		lines = append(lines, fmt.Sprintf("drain: would batch %s under one gate", strings.Join(usable, ", ")))
 	}
-	return append(lines, gateLine, headTestLine)
+	return append(lines, "drain: would review the batch once, then land it", gateLine, headTestLine)
 }
 
 const headTestLine = "head test: one queued go test over the changed + importing packages of every landed lane, after the commits"
@@ -222,6 +222,7 @@ func holdLanes(repo *Repo, names, held []string, res *[]DrainResult, fn func(hel
 type batchRun struct {
 	collector, dir, branch string
 	heads                  map[string]string
+	pickHead               string // the collector head after the picks
 }
 
 // landBatch holds every source lane's lease, picks the lanes into one collector, gates and lands it once.
@@ -234,6 +235,19 @@ func landBatch(ctx context.Context, repo *Repo, req LandRequest, names []string)
 	return res
 }
 
+// review runs the batch's review loop before the land lock is taken, so it overlaps the holder's gate and tests.
+func (b *batchRun) review(ctx context.Context, repo *Repo, req LandRequest) {
+	if req.NoVerify || LaneReviewReader == nil {
+		return
+	}
+	base, err := currentWorktreeBranch(repo.Main)
+	if err != nil {
+		return // the land's reviewGate runs the missing round instead
+	}
+	fmt.Fprintf(req.Out, "drain: reviewing batch %s against %s\n", b.collector, base)
+	runLaneRound(ctx, b.dir, []string{"review", "loop", "--base", base})
+}
+
 func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []string) []DrainResult {
 	b := &batchRun{heads: map[string]string{}}
 	res, lanes, picked := b.collect(ctx, repo, req, names)
@@ -242,8 +256,9 @@ func landHeldBatch(ctx context.Context, repo *Repo, req LandRequest, names []str
 	}
 	var head string
 	breq := req
-	breq.Name, breq.NoClean, breq.ReviewChecked, breq.AfterLand = b.collector, false, true, func(h string) { head = h }
+	breq.Name, breq.NoClean, breq.ReviewChecked, breq.AfterLand = b.collector, false, false, func(h string) { head = h }
 	fmt.Fprintf(req.Out, "drain: %d lanes in batch %s, one gate\n", len(picked), b.collector)
+	b.review(ctx, repo, req)
 	out, err := batchLand(ctx, repo, breq)
 	// head is set once the apply succeeded; a later cleanup error then leaves the work landed in the live tree
 	if head != "" || (err == nil && !out.Blocked) {
@@ -292,6 +307,9 @@ func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, nam
 	if err == nil {
 		creq.Collector = b.collector
 		o, err = pickBatch(ctx, repo, b.dir, creq, lanes)
+		if err == nil {
+			b.pickHead = headOf(b.dir)
+		}
 	}
 	picked, dropped := o.Picked, o.Dropped
 	for _, l := range lanes {
@@ -305,7 +323,7 @@ func (b *batchRun) collect(ctx context.Context, repo *Repo, req LandRequest, nam
 	return res, lanes, picked
 }
 
-// pinLane resolves lane n for the batch with its head pinned at its review check; left is why it stays queued.
+// pinLane resolves lane n for the batch with its head pinned; left is why it stays queued.
 func (b *batchRun) pinLane(ctx context.Context, repo *Repo, req LandRequest, n string, creq CollapseRequest) (l []collapseLane, left string) {
 	lreq := req
 	lreq.Name = n
@@ -318,38 +336,20 @@ func (b *batchRun) pinLane(ctx context.Context, repo *Repo, req LandRequest, n s
 		head = headOf(dir)
 	}
 	creq.Lanes = []string{n}
-	if why := reviewHold(ctx, repo, req, dir); why != "" {
-		return nil, why
-	}
-	if dir != "" && headOf(dir) != head {
-		return nil, "lane moved after its review check; left queued for the next drain"
-	}
-	afterReviewCheck(dir)
+	afterPin(dir)
 	l, err := collapseLanes(ctx, repo, creq)
 	if err != nil {
 		return nil, err.Error()
 	}
 	for i := range l {
-		l[i].pin = head // exactly the commit the review check covered, never a later tip
+		l[i].pin = head // exactly the commit read above, never a later tip
 	}
 	b.heads[n] = head
 	return l, ""
 }
 
-// afterReviewCheck is a test seam between a lane's review check and its pick.
-var afterReviewCheck = func(string) {}
-
-// reviewHold is why a drain leaves the lane at dir queued for its review ("" = reviewed, or --no-verify).
-func reviewHold(ctx context.Context, repo *Repo, req LandRequest, dir string) string {
-	if req.NoVerify {
-		return ""
-	}
-	target := headOf(repo.Main)
-	if why := laneReviewProblem(ctx, dir, target); why != "" {
-		return why + "; review it first: " + reviewCmd(dir, target)
-	}
-	return ""
-}
+// afterPin is a test seam between reading a lane's head and its pick.
+var afterPin = func(string) {}
 
 // laneDirOf is the lane's worktree path, "" when it does not resolve.
 func laneDirOf(ctx context.Context, repo *Repo, name string) string {
@@ -452,7 +452,7 @@ func closeBatchLane(ctx context.Context, repo *Repo, req LandRequest, l collapse
 		return DrainResult{Lane: l.name, Left: "lane moved after the batch was built; left queued"}
 	}
 	ctx = context.WithoutCancel(ctx) // the batch is applied: a cancel must not leave its lanes queued
-	if path, err := laneContentIn(ctx, repo.Main, b.heads[l.name], head); path != "" {
+	if path, err := laneContentIn(ctx, repo.Main, b.heads[l.name], cmp.Or(b.pickHead, head)); path != "" {
 		why := ""
 		if err != nil {
 			why = ": " + err.Error()
@@ -467,9 +467,16 @@ func closeBatchLane(ctx context.Context, repo *Repo, req LandRequest, l collapse
 	if req.NoClean {
 		return r
 	}
+	session := ledgerSession(l.dir)
 	res, err := removeLanded(repo, l.name, l.dir, req.Err, LedgerClose{Via: "land", LandSHA: head, Head: head})
 	if why := cmp.Or(errMsg(err), res.Reason); why != "" {
 		r.Warning = strings.TrimPrefix(r.Warning+"; ", "; ") + fmt.Sprintf("landed in batch %s but lane kept: %s", b.collector, why)
+	}
+	if session != "" {
+		text := fmt.Sprintf("lane %s landed in batch %s at %s", l.name, b.collector, ShortOID(head))
+		if err := Append(session, Notice{TS: time.Now().Unix(), Kind: "lane-land", From: "drain", Text: text}); err != nil {
+			fmt.Fprintf(req.Err, "worktree land: warning: notice: %v\n", err)
+		}
 	}
 	return r
 }
