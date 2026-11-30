@@ -53,3 +53,15 @@ func TestNearestSpan(t *testing.T) {
 		t.Errorf("nearestSpan with no hunk = %+v, want the finding's own line", got)
 	}
 }
+
+func TestSimplifyWrote(t *testing.T) {
+	for _, c := range []struct {
+		before, after string
+		files         int
+		want          bool
+	}{{"a", "a", 3, false}, {"a", "b", 0, true}, {"", "", 0, false}, {"", "", 2, true}, {"a", "", 0, false}, {"", "b", 1, true}} {
+		if got := simplifyWrote(c.before, c.after, c.files); got != c.want {
+			t.Errorf("simplifyWrote(%q, %q, %d) = %v, want %v", c.before, c.after, c.files, got, c.want)
+		}
+	}
+}

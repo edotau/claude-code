@@ -957,10 +957,12 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 	if err != nil {
 		loopLogf("simplify: %v", err)
 	}
-	// the patch id land's covers check reads, untracked files included; both "" falls back to the stage's file count
-	after := patchOf(d.root, s.base)
-	if after == before && (after != "" || out == nil || out.Files == 0) {
-		if err != nil {
+	files := 0
+	if out != nil {
+		files = out.Files
+	}
+	if !simplifyWrote(before, patchOf(d.root, s.base), files) || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil {
 			return stopSimplifyFailed
 		}
 		return "clean"
@@ -970,6 +972,14 @@ func (d *reviewLoop) finalStage(ctx context.Context) string {
 		return stopSimplifyFailed
 	}
 	return stop
+}
+
+// simplifyWrote reports whether the stage changed the lane by the patch id land checks; an unread id uses the file count.
+func simplifyWrote(before, after string, files int) bool {
+	if before == "" || after == "" {
+		return files > 0
+	}
+	return before != after
 }
 
 // confirmSimplify is the report-only review of what simplify wrote; findings still open end the loop, not "continue".
