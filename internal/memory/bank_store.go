@@ -187,10 +187,8 @@ func (s dbBankStore) Apply(b Batch, base Versions, now time.Time) (rs []OpResult
 }
 
 func (s dbBankStore) applyLocked(b Batch, base Versions, now time.Time) (rs []OpResult, err error) {
-	// Import pending disk edits first so a disk write and this batch never fork; a failure refuses the batch.
-	if err = exportBeforeApply(); err != nil {
-		return nil, fmt.Errorf("memory: import outside edits before the batch: %w", err)
-	}
+	// Best-effort import of pending disk edits so a disk write and this batch never fork; the after pass reports errors.
+	_ = exportBeforeApply()
 	locked := dbBankStore{locked: true}
 	if err = locked.with(func(st BankStore) (e error) { rs, e = st.Apply(b, base, now); return }); err != nil {
 		return

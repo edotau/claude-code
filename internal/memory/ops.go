@@ -959,7 +959,7 @@ func withBase[V ~string](b Batch, base map[string]V) (Batch, error) {
 			return b, fmt.Errorf("op %d: read %s disagrees with base %s", i, o.Read, want)
 		}
 	}
-	return Batch{Ops: ops}, nil // Clone keeps a nil Ops nil, so Validate still reports it missing
+	return Batch{Ops: ops, goOps: b.goOps}, nil // Clone keeps a nil Ops nil, so Validate still reports it missing
 }
 
 // contentRefs maps each unique entry ref in docs to its content ref; an ambiguous ref maps to "".
