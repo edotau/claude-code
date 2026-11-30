@@ -18,7 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -53,10 +53,76 @@ type Prepared struct {
 	pack   *packFile // the staged context pack; written by Exec, removed after the run
 }
 
+type dispatchPrepKey struct {
+	workdir string
+	config  string
+	route   route.Route
+}
+
+// dispatchPrep holds only immutable inputs, never a routed plan, credentials, claims or task text.
+type dispatchPrep struct {
+	tree   func() func() (string, string)
+	rubric func() (string, error)
+}
+
+type dispatchPrepCache struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	entries map[dispatchPrepKey]*dispatchPrep
+}
+
+type dispatchPrepContextKey struct{}
+
+// WithDispatchPreparation snapshots git roots and rubric files for one request; a new scope observes changed files.
+func WithDispatchPreparation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dispatchPrepContextKey{}, &dispatchPrepCache{
+		ctx: ctx, entries: make(map[dispatchPrepKey]*dispatchPrep),
+	})
+}
+
+func sharedDispatchPrep(ctx context.Context, o RunOptions) *dispatchPrep {
+	cache, _ := ctx.Value(dispatchPrepContextKey{}).(*dispatchPrepCache)
+	if cache == nil {
+		return nil
+	}
+	workdir, err := filepath.Abs(o.WorkDir)
+	if err != nil {
+		return nil // normal preparation reports path errors
+	}
+	rubric, err := filepath.Abs(o.Rubric)
+	if err != nil {
+		return nil
+	}
+	overlay := proc.Value(valuesContext(ctx, o.Values), route.OverlayVar)
+	config := fmt.Sprintf("%q", []string{overlay, rubric, o.Agent, o.Model, o.Lead, o.Host, o.Runner})
+	key := dispatchPrepKey{workdir, textutil.SHA256Hex([]byte(config)), o.EffectiveRoute()}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if p := cache.entries[key]; p != nil {
+		return p
+	}
+	p := &dispatchPrep{
+		tree: sync.OnceValue(func() func() (string, string) { return startTreeAndRepo(cache.ctx, workdir) }),
+		rubric: sync.OnceValues(func() (string, error) {
+			body, err := os.ReadFile(rubric)
+			return string(body), err
+		}),
+	}
+	cache.entries[key] = p
+	return p
+}
+
 // Prepare routes the raw task before applying its rubric and claiming a dispatch record.
 func (c *Client) Prepare(ctx context.Context, o RunOptions, claim *Record) (*Prepared, error) {
-	if claim == nil && o.Host == "" { // the record's git lookup overlaps Plan's routing
-		ctx = context.WithValue(ctx, treeKey{}, startTreeAndRepo(ctx, o.WorkDir))
+	prep := sharedDispatchPrep(ctx, o)
+	if claim == nil && o.Host == "" { // the record's git lookup overlaps Plan's routing, even on a cache miss
+		var join func() (string, string)
+		if prep != nil {
+			join = prep.tree()
+		} else {
+			join = startTreeAndRepo(ctx, o.WorkDir)
+		}
+		ctx = context.WithValue(ctx, treeKey{}, join)
 	}
 	o, r, ch, err := c.Plan(ctx, o)
 	if err != nil {
@@ -71,7 +137,7 @@ func (c *Client) Prepare(ctx context.Context, o RunOptions, claim *Record) (*Pre
 	if o.Host != "" {
 		p.remote = r
 	}
-	if o, err = withRubric(o); err != nil {
+	if o, err = withRubric(o, prep); err != nil {
 		return nil, keepPlan(ch.Plan, err)
 	}
 	if err := c.finishPrepare(ctx, p, o, claim); err != nil {
@@ -175,13 +241,25 @@ func hostEngine(o RunOptions) (Engine, error) {
 }
 
 // withRubric is o with its prompt wrapped in o.Rubric, when one is set.
-func withRubric(o RunOptions) (RunOptions, error) {
+func withRubric(o RunOptions, prep *dispatchPrep) (RunOptions, error) {
 	if o.Rubric == "" {
 		return o, nil
 	}
-	var err error
-	o.Prompt, err = rubricPrompt(o.Rubric, o.Prompt)
-	return o, err
+	if prep == nil {
+		var err error
+		o.Prompt, err = rubricPrompt(o.Rubric, o.Prompt)
+		return o, err
+	}
+	standard, err := prep.rubric()
+	if err != nil {
+		return o, fmt.Errorf("rubric: %w", err)
+	}
+	prompt := rubricLead + assets.AgentRubricBody(standard, o.Prompt)
+	if len(prompt) > MaxPromptBytes {
+		return o, fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxPromptBytes)
+	}
+	o.Prompt = prompt
+	return o, nil
 }
 
 // withDefaults fills the agent, fallback and launcher defaults and resolves o.Agent to its agent.
@@ -897,7 +975,7 @@ func fitChain(c Chain, n int, o RunOptions, viaFile bool) Chain {
 const FormatStreamJSON = "stream-json"
 
 // Formats is every allowed --format value.
-var Formats = []string{helptext.Text, helptext.JSON, FormatStreamJSON}
+var Formats = []string{"text", "json", FormatStreamJSON}
 
 func runBudgets(ctx context.Context, o RunOptions) (RunOptions, error) {
 	overlay, err := agentconfig.LoadOverlayContext(ctx, "", nil)

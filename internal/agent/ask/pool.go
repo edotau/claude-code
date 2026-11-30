@@ -229,6 +229,7 @@ func runTasks(ctx context.Context, tasks []batchTask, o poolOptions) bool {
 	jobs := max(cmp.Or(o.Jobs, defaultJobs()), 1)
 	bctx, cancel := context.WithCancel(agent.WithBatchPrep(ctx))
 	defer cancel()
+	bctx = agent.WithDispatchPreparation(bctx)
 	prewarmTunnel(bctx, egress.HostContext(bctx), len(tasks))
 	finished := make([]chan struct{}, len(tasks))
 	for i := range finished {

@@ -139,6 +139,7 @@ func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
 	var stopCache func()
 	ctx, stopCache = agent.WithWorkspaceCache(ctx)
 	defer stopCache()
+	ctx = agent.WithDispatchPreparation(ctx)
 	r.ctx, r.out = withContract(withPlanTask(ctx, f.planTask), f.contract), out
 	for _, phase := range []func() (int, bool){r.config, r.prelude, r.mergeFlags, r.selectAgent, r.carryMode, r.dispatchMode, r.resolveRecord, r.checkArm, r.resolveLead, r.export} {
 		if code, done := phase(); done {
