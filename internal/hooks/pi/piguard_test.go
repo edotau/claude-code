@@ -167,15 +167,18 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 	}
 }
 
+func TestPiHandbackRepairModeReturnsMendedArgs(t *testing.T) {
+	call := piCall{Tool: "handback", Repair: true, Input: map[string]any{"status": "DONE", "summary": "s", "unfixed": "x"}, modules: noModules}
+	if v := judgePi(call); !v.Allow || v.Args["unfixed"] == nil || len(v.Args["unfixed"].([]any)) != 1 || v.Args["subtree_index"] == nil {
+		t.Errorf("repair mode = %+v, want the mended arguments", v)
+	}
+}
+
 func TestPiHandbackRepairedOrIncomplete(t *testing.T) {
 	slipped := map[string]any{"status": "DONE", "summary": "s", "tests": "judged", "method": "solo",
 		"changes": []any{map[string]any{"file": "a", "line": "+3", "what": "w", "assumption": "x"}}, "subtree_index": []any{map[string]any{"path": "a", "summary": "s", "interface": "Foo()"}}} // string list, no unfixed
 	if v := piGuard(t, "handback", slipped); !v.Allow || v.Run != nil || v.Usage != "" || !strings.Contains(v.Notice, "unfixed") {
 		t.Errorf("slipped handback = %+v, want allowed with a repair notice", v)
-	}
-	call := piCall{Tool: "handback", Repair: true, Input: map[string]any{"status": "DONE", "summary": "s", "unfixed": "x"}, modules: noModules}
-	if v := judgePi(call); !v.Allow || v.Args["unfixed"] == nil || len(v.Args["unfixed"].([]any)) != 1 || v.Args["subtree_index"] == nil {
-		t.Errorf("repair mode = %+v, want the mended arguments", v)
 	}
 	for _, in := range []map[string]any{{"status": "MAYBE", "summary": "s"}, {"status": "DONE", "summary": ""}, {"nope": 1}} {
 		if v := piGuard(t, "handback", in); v.Allow || v.Block != "" || !strings.HasPrefix(v.Usage, "handback incomplete: ") {
