@@ -70,6 +70,7 @@ type ModelQuery struct {
 	Provider, Account, Effort      string // overlay keys: a provider type, a GitHub account, an effort
 	Identity, Fallback             string // overlay keys echoed into the route
 	Session, PinProfile, PinModel  string
+	FallbackProfile                string // the record's fallback route profile: implicitRow's last row before own-login
 	Held                           bool // live, detached, resumed, hosted, job or batch: the pool pin never picks
 	PinAccount                     string
 	Task                           string                     // the brief: ResolveRun sizes its tier when auto picks the model
@@ -104,6 +105,7 @@ func QueryFor(ctx context.Context, q ModelQuery) ModelQuery {
 	rec := vault.GetAgentRecord(q.Agent)
 	q.PinRoute = rec.EffectiveRoute()
 	q.PinProfile, q.PinAccount = strings.TrimSpace(q.PinRoute.Profile), strings.TrimSpace(q.PinRoute.Account)
+	q.FallbackProfile = strings.TrimSpace(rec.EffectiveFallbackRoute().Profile)
 	q.PinModel = agentModelPinContext(ctx, q.Agent)
 	q.Session = providers.SessionProfileContext(ctx)
 	if q.Model == "" { // an old `<profile>:<id>` record or <AGENT>_MODEL is refused, never read as a route (D6)
@@ -195,8 +197,11 @@ func geminiModelRow(reg *providers.Registry, q ModelQuery) (*providers.Provider,
 	if !agentid.Routing(q.Agent).GoogleOrDatabricks || q.Profile != "" || name == "" {
 		return nil, "", nil
 	}
-	if strings.HasPrefix(name, models.DatabricksPrefix) {
-		return geminiGatewayPick(reg, q)
+	if strings.HasPrefix(name, models.DatabricksPrefix) { // no gateway row: implicitRow picks and spellModel re-spells per row
+		if p, src := geminiGatewayPick(reg, q); p != nil {
+			return p, src, nil
+		}
+		return nil, "", nil
 	}
 	if models.FamilyKind(name) != models.FamilyGemini || GeminiGatewayRow(reg.Row(q.PinProfile)) {
 		return nil, "", nil
@@ -209,17 +214,17 @@ func geminiModelRow(reg *providers.Registry, q ModelQuery) (*providers.Provider,
 	return nil, "", nil
 }
 
-// geminiGatewayPick is the first of session, pin and default that is a Databricks gateway row.
-func geminiGatewayPick(reg *providers.Registry, q ModelQuery) (*providers.Provider, string, error) {
+// geminiGatewayPick is the first of session, pin and default that is a Databricks gateway row, else nil.
+func geminiGatewayPick(reg *providers.Registry, q ModelQuery) (*providers.Provider, string) {
 	for _, c := range []struct {
 		p   *providers.Provider
 		src string
 	}{{reg.Row(q.Session), "session"}, {reg.Row(q.PinProfile), "pin"}, {reg.Row(reg.Default), "default"}} {
 		if GeminiGatewayRow(c.p) {
-			return c.p, c.src, nil
+			return c.p, c.src
 		}
 	}
-	return nil, "", fmt.Errorf("%w: %s needs a Databricks row and no session, pin or default is one; pass --profile", ErrModelRoute, q.Model)
+	return nil, ""
 }
 
 type namedSource struct{ name, src string }
@@ -266,7 +271,7 @@ func implicitRow(reg *providers.Registry, q ModelQuery) (*providers.Provider, st
 		p   *providers.Provider
 		src string
 	}{{sessionRow(reg, q), "session"}, {reg.Row(q.PinProfile), "pin"}, {accountRow(reg, q.PinAccount), "pin"},
-		{reg.Row(reg.Default), "default"}}
+		{reg.Row(reg.Default), "default"}, {reg.Row(q.FallbackProfile), "fallback"}}
 	for _, c := range cands {
 		if c.p == nil {
 			continue
