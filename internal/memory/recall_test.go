@@ -962,3 +962,92 @@ func TestQueryVecKeyVersionedAndCanonical(t *testing.T) {
 		t.Fatal("v2 key aliases the old unversioned key")
 	}
 }
+
+// benchEmbedLatency is the fake endpoint's fixed answer time, near the live hook p50 on an embedding call.
+const benchEmbedLatency = 300 * time.Millisecond
+
+const (
+	benchEmbedModel = "bench-embed"
+	benchEmbedDim   = 64
+)
+
+// benchSlowEmbedder answers every text with one unit vector after latency, honoring ctx; no network.
+func benchSlowEmbedder(latency time.Duration) *EmbedClient {
+	return &EmbedClient{model: benchEmbedModel, embedFunc: func(ctx context.Context, texts []string) ([][]float32, error) {
+		select {
+		case <-time.After(latency):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		out := make([][]float32, len(texts))
+		for i := range out {
+			out[i] = make([]float32, benchEmbedDim)
+			out[i][0] = 1
+		}
+		return out, nil
+	}}
+}
+
+// benchSemanticCorpus embeds every corpus entry and wires the fake endpoint in at benchEmbedLatency.
+func benchSemanticCorpus(b *testing.B) {
+	b.Helper()
+	benchRecallCorpus(b)
+	b.Setenv("CLAUDE_RECALL_SEMANTIC", "")
+	b.Setenv("CLAUDE_PROFILE", "fake")
+	if _, _, err := embedChanged(context.Background(), b.TempDir(), benchSlowEmbedder(0)); err != nil {
+		b.Fatal(err)
+	}
+	prev := openEmbedClient
+	b.Cleanup(func() { openEmbedClient = prev })
+	openEmbedClient = func(context.Context, string, string) (*EmbedClient, error) {
+		return benchSlowEmbedder(benchEmbedLatency), nil
+	}
+}
+
+// BenchmarkPromptRecallSemantic forces lexical-insufficient prompts through the semantic leg and the log writes.
+func BenchmarkPromptRecallSemantic(b *testing.B) {
+	prompt := benchRecallPrompt + " zzunmatchedterm"
+	run := func(b *testing.B, miss bool) {
+		benchSemanticCorpus(b)
+		queryVec := queryVecFile(benchEmbedModel, prompt)
+		call := func(i int) {
+			if PromptRecall(context.Background(), fmt.Sprintf("bench-sem-%d", i), prompt, io.Discard) == "" {
+				b.Fatal("prompt recall returned nothing")
+			}
+		}
+		call(-1) // warms the query-vector cache and the recall index
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			if miss {
+				b.StopTimer()
+				if err := os.Remove(queryVec); err != nil && !os.IsNotExist(err) {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+			}
+			call(i)
+			i++
+		}
+	}
+	b.Run("miss", func(b *testing.B) { run(b, true) })
+	b.Run("hit", func(b *testing.B) { run(b, false) })
+}
+
+// BenchmarkRecallWrites times logHits plus markSeen on the hits a prompt injects, one fresh session per iteration.
+func BenchmarkRecallWrites(b *testing.B) {
+	benchRecallCorpus(b)
+	picks, _ := recallPicks(context.Background(), "", benchRecallPrompt, false, false)
+	_, hits := recallContextFor(picks, true, false)
+	if len(hits) == 0 {
+		b.Fatal("recall injected no hits")
+	}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		sid := fmt.Sprintf("bench-write-%d", i)
+		logHits(hits, accessRecall, time.Now(), sid)
+		markSeen(sid, hits, true)
+		i++
+	}
+}

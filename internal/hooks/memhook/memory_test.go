@@ -390,3 +390,77 @@ func TestOpenPlansLineNamesOnlyOpenPlans(t *testing.T) {
 		t.Fatalf("openPlansLine = %q, want %q", got, want)
 	}
 }
+
+// benchCheckout is a hermetic vault and spawn stub plus a git checkout with one open plan; returns its cwd.
+func benchCheckout(b *testing.B) string {
+	b.Helper()
+	vaulttest.Use(b)
+	memtest.StubSpawn(b, true)
+	b.Setenv(memory.UpdateChildEnv, "")
+	cwd := b.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, ".git"), 0o755); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.MkdirAll(plans.Home(cwd), 0o755); err != nil {
+		b.Fatal(err)
+	}
+	day := time.Now().Format(time.DateOnly)
+	plan := filepath.Join(plans.Home(cwd), day+"-open.md")
+	if err := os.WriteFile(plan, []byte("- [x] Phase 1.1 one\n- [ ] Phase 1.2 two\n"), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	return cwd
+}
+
+// BenchmarkStart times the memory-start handler on a startup payload and each leg alone, so the slowest is named.
+func BenchmarkStart(b *testing.B) {
+	cwd := benchCheckout(b)
+	b.Run("whole", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			Start(startInput(cwd, "startup"))
+		}
+	})
+	b.Run("session", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			memory.StartSession("s1", cwd, time.Now(), func(string, time.Time) {})
+		}
+	})
+	b.Run("registry", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			loadRegistry()
+		}
+	})
+	b.Run("pins", func(b *testing.B) {
+		ctx, cancel := core.HookContext("memory-start")
+		defer cancel()
+		reg := loadRegistry()
+		b.ReportAllocs()
+		for range b.N {
+			pinsOf(ctx, reg, time.Now())
+		}
+	})
+	b.Run("served_notice", func(b *testing.B) {
+		ctx, cancel := core.HookContext("memory-start")
+		defer cancel()
+		reg := loadRegistry()
+		b.ReportAllocs()
+		for range b.N {
+			now := time.Now()
+			pins := pinsOf(ctx, reg, now)
+			refreshServed(reg, pins, cwd, now)
+			preflightNotice(reg, pins)
+		}
+	})
+	b.Run("plans", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			openPlansLine(cwd)
+		}
+	})
+}
