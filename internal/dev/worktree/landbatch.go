@@ -59,9 +59,10 @@ func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainRe
 	if err := os.MkdirAll(filepath.Dir(lease), 0o755); err != nil {
 		return nil, nil, err
 	}
+	var read int64
 	ran, err := paths.TryFileLock(lease, 0, func() error {
 		_ = paths.AtomicWrite(lease+".who", []byte(strconv.Itoa(os.Getpid())+"\n"+cmp.Or(os.Getenv(LandWaitEnv), "manual drain")+"\n"), 0o600)
-		res, ht = drainAndTest(ctx, repo, req)
+		res, ht, read = drainPasses(ctx, repo, req)
 		return nil
 	})
 	if err != nil {
@@ -71,7 +72,23 @@ func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainRe
 		pid, by := leaseHolder(lease + ".who")
 		return nil, nil, fmt.Errorf("%w (pid %s, %s)", ErrDrainerBusy, pid, by)
 	}
+	staged := func(q QueuedLane) bool { return q.Reason == QueueStaged && q.QueuedAt >= read }
+	if slices.ContainsFunc(QueuedReadOnly(repo.Main), staged) {
+		EnsureDrainer(repo) // staged after the last pass read the queue; the lease is free now
+	}
 	return res, ht, nil
+}
+
+// drainPasses drains until a pass lands nothing; lanes staged during a pass are taken by the next one.
+func drainPasses(ctx context.Context, repo *Repo, req LandRequest) (all []DrainResult, ht *HeadTestResult, read int64) {
+	for {
+		read = time.Now().Unix()
+		res, h := drainAndTest(ctx, repo, req)
+		all, ht = append(all, res...), cmp.Or(h, ht)
+		if ctx.Err() != nil || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
+			return all, ht, read
+		}
+	}
 }
 
 // drainAndTest lands every ready lane as commits (no per-lane test), then runs the one head test over their union.
