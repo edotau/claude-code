@@ -556,8 +556,8 @@ func TestAddAdvisorToolKeepsHTMLLiteral(t *testing.T) {
 	raw := `{"model":"m","system":"a<b>&c","tools":[{"name":"t","description":"x<y>&z"}]}`
 	body := decodeProxyBody([]byte(raw))
 	got := string(addAdvisorTool(body, body.top["tools"], "advisor-model").raw)
-	if !strings.Contains(got, "x<y>&z") || !strings.Contains(got, "a<b>&c") || strings.Contains(got, `<`) ||
-		strings.Contains(got, `&`) || !strings.Contains(got, "advisor_20260301") {
+	if !strings.Contains(got, "x<y>&z") || !strings.Contains(got, "a<b>&c") || strings.Contains(got, `\u003c`) ||
+		strings.Contains(got, `\u003e`) || strings.Contains(got, `\u0026`) || !strings.Contains(got, "advisor_20260301") {
 		t.Fatalf("body %s, want the advisor tool added and <, >, & literal", got)
 	}
 }
