@@ -49,8 +49,6 @@ func (v ReviewVerdict) Problem() string {
 		return "not reviewed: no review ledger for this lane"
 	case v.Stop != "clean":
 		return fmt.Sprintf("review %s did not stop clean (stop: %s)", v.ID, v.Stop)
-	case v.Phase == "self": // the fixer's own family reviewed last: an other-family round must follow
-		return fmt.Sprintf("review %s ends on a self round, not other-family: run `review loop --phase final`", v.ID)
 	case severity.DefaultBar.Owes(severity.Counts(v.Open)):
 		return fmt.Sprintf("review %s has open findings at %s: %s", v.ID, severity.DefaultBar, owedLine(severity.DefaultBar, severity.Counts(v.Open)))
 	}
@@ -114,6 +112,17 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	}
 	if v, err = LaneReviewReader(tree); err != nil {
 		return v, "", err
+	}
+	if v.Found && v.Phase == "self" && v.covers(ctx, tree, target) { // the other-family round is the lander's to run
+		cmd := exec.CommandContext(ctx, "claude-code", "review", "loop", "--phase", "final", "--base", target)
+		cmd.Dir, cmd.Stdout, cmd.Stderr = tree, os.Stderr, os.Stderr
+		_ = cmd.Run() // a non-clean round shows in the re-read ledger
+		if v, err = LaneReviewReader(tree); err != nil {
+			return v, "", err
+		}
+		if v.Phase == "self" {
+			return v, "review " + v.ID + ": the final review round did not complete", nil
+		}
 	}
 	if why = v.Problem(); why == "" && !v.covers(ctx, tree, target) {
 		why = "review " + v.ID + " did not review this lane's current change (commits changed after it, or another lane)"
