@@ -359,8 +359,8 @@ func JevAgentCtx(ctx context.Context, brief string) string {
 
 // MaskAgent is pick when it has a ready available-options row, else the next ready agent; pick when unjudgeable.
 func MaskAgent(pick string) string {
-	reg := loadRegistryWarn()
-	if reg == nil {
+	reg, err := providers.Load() // quiet: a hook caller must not print to stderr
+	if err != nil || reg == nil {
 		return pick
 	}
 	return maskAgent(AvailableOptions(reg, time.Now()), pick)

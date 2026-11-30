@@ -387,6 +387,16 @@ func TestMaskAgentSkipsAgentWithNoReadyRow(t *testing.T) {
 	if got := maskAgent(rows, "pi"); got != "pi" {
 		t.Fatalf("maskAgent(pi) = %q, want pi passed through", got)
 	}
+	if got := maskAgent(rows, "opencode"); got != "claude" {
+		t.Fatalf("maskAgent(opencode no row) = %q, want claude", got)
+	}
+	if got := maskAgent(rows, ""); got != "" {
+		t.Fatalf("maskAgent(empty pick) = %q, want empty", got)
+	}
+	unready := []Option{{Agent: "claude", Ready: false}, {Agent: DefaultAgents[0], Ready: true}}
+	if got := maskAgent(unready, "claude"); got != DefaultAgents[0] {
+		t.Fatalf("maskAgent(claude unready) = %q, want %q", got, DefaultAgents[0])
+	}
 	if got := maskAgent(nil, "codex"); got != "codex" {
 		t.Fatalf("maskAgent with no rows = %q, want the pick", got)
 	}
