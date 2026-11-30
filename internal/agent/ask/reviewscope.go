@@ -275,9 +275,7 @@ func dirtyPaths(ctx context.Context, root string) (map[string]struct{}, error) {
 	return set, nil
 }
 
-// commitFixes commits the files a fix pass newly dirtied in a linked lane, so the land commit never sweeps them in.
-// A file already dirty before the pass stays uncommitted (it holds the owner's edits too). beforeErr is the baseline's
-// snapshot error: without a baseline nothing is committed.
+// commitFixes commits files a fix pass newly dirtied in a linked lane; earlier dirt stays, no baseline commits nothing.
 func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]struct{}, beforeErr error) error {
 	top, main := paths.CheckoutOf(d.root)
 	if d.conceptDir != "" || top == "" || top == main { // a concept file or the primary checkout stays uncommitted
