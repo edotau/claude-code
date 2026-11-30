@@ -65,7 +65,7 @@ func applyAdvisor(plan *agent.Plan, a advisorLaunch) error {
 	return putLaunchDoc(plan, path, doc)
 }
 
-// dropUnavailableAdvisor drops a Fable advisorModel line on a proxied launch with no source configured, never on a hold.
+// dropUnavailableAdvisor drops a Fable advisorModel on a proxied launch with no source configured (not a hold).
 func dropUnavailableAdvisor(plan agent.Plan) {
 	if plan.Set[ProxyKeyEnv] == "" {
 		return
