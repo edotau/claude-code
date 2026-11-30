@@ -23,9 +23,9 @@ pick up a new build.
 VS Code 1.148 has no per-profile group or toggle for one chat-provider vendor, so the profile switches live only in the
 `Show Databricks Models` tab. In the native Language Models view a vendor has one tab. Nested groups exist only as
 user-created provider groups: a `configuration` schema on the `languageModelChatProviders` contribution makes the "+"
-button add a named group, and VS Code then asks the provider for that group's models, passing `group` and `configuration`
-(typed only in the proposed `chatProvider` API, which this extension does not enable). A contribution is static JSON, so
-it cannot list the registry's profiles, and a group's menu holds only settings, rename, API key, add model and delete: no
-on/off switch. `LanguageModelChatInformation` has no group or category field. The per-model `(profile)` suffix and the
-`Databricks <profile>` detail line are therefore the native grouping; the enabled-profile state stays the one the panel
-edits.
+button add a named group, and VS Code then asks the provider for that group's models, passing `group` and
+`configuration` (typed only in the proposed `chatProvider` API, which this extension does not enable). A contribution is
+static JSON, so it cannot list the registry's profiles, and a group's menu holds only settings, rename, API key, add
+model and delete: no on/off switch. `LanguageModelChatInformation` has no group or category field. The per-model
+`(profile)` suffix and the `Databricks <profile>` detail line are therefore the native grouping; the enabled-profile
+state stays the one the panel edits.
