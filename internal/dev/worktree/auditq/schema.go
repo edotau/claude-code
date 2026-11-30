@@ -31,24 +31,31 @@ func auditsV1(tx *sql.Tx) (string, error) {
 	return "audits table", err
 }
 
-// auditsV2 adds the run's fixed head snapshot, the row kind (” audit, 'test' head test) and a test row's patterns.
-func auditsV2(tx *sql.Tx) (string, error) {
-	for _, col := range []string{"run_head", "kind", "pkgs"} {
+// addColumns adds each TEXT column the table lacks, so two workers applying one step cannot collide.
+func addColumns(tx *sql.Tx, cols ...string) error {
+	for _, col := range cols {
+		var n int
+		if err := tx.QueryRowContext(context.Background(), "SELECT count(*) FROM pragma_table_info('audits') WHERE name = ?", col).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
 		if _, err := tx.ExecContext(context.Background(), "ALTER TABLE audits ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''"); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return "audits.run_head, kind, pkgs", nil
+	return nil
+}
+
+// auditsV2 adds the run's fixed head snapshot, the row kind (” audit, 'test' head test) and a test row's patterns.
+func auditsV2(tx *sql.Tx) (string, error) {
+	return "audits.run_head, kind, pkgs", addColumns(tx, "run_head", "kind", "pkgs")
 }
 
 // auditsV3 adds the landing's lane and session and a red run's blame: target ” unanalysed, '-' cleared, else culprit.
 func auditsV3(tx *sql.Tx) (string, error) {
-	for _, col := range []string{"lane", "session", "target"} {
-		if _, err := tx.ExecContext(context.Background(), "ALTER TABLE audits ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''"); err != nil {
-			return "", err
-		}
-	}
-	return "audits.lane, session, target", nil
+	return "audits.lane, session, target", addColumns(tx, "lane", "session", "target")
 }
 
 const (
