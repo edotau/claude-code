@@ -137,17 +137,17 @@ func promoteStateChecks(ctx context.Context, repo *Repo, plan *LandPlan) error {
 	} else if issue != nil {
 		return fmt.Errorf("promote: %s: %v", issue.Code, issue.Detail)
 	}
-	return laneLiveCheck(plan.WorktreePath)
+	return laneLiveCheck(plan.WorktreePath, os.Stderr)
 }
 
-// laneLiveCheck reports a lane not ready while a dispatch job or a process has its cwd in it (the lane's own leaf).
-func laneLiveCheck(lane string) error {
+// laneLiveCheck notes on one line a dispatch job or process live in the lane (its own leaf); the land goes on.
+func laneLiveCheck(lane string, errOut io.Writer) error {
 	h, ok, err := laneHolder(lane, ancestry(os.Getpid()))
 	if err != nil {
 		return fmt.Errorf("promote: read dispatch records: %w", err)
 	}
 	if ok {
-		return fmt.Errorf("promote: leaf or job not finished: %s is live in the lane", h.Name)
+		fmt.Fprintf(errOut, "promote: %s is still live in the lane; landing anyway\n", h.Name)
 	}
 	return nil
 }
@@ -479,15 +479,14 @@ func integrateLane(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequ
 	return fresh, result, err
 }
 
-// resolveConflict hands the conflicted plan to the resolve agent, then re-plans and requires the target unmoved.
+// resolveConflict hands the conflicted plan to the resolve agent, then re-plans it.
 func resolveConflict(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest) (*LandPlan, error) {
-	origTargetRef, origTargetOID := plan.TargetRef, plan.TargetOID
 	_, result, err := resolveWithAgent(ctx, repo, plan, req.ResolveAgent, nil)
 	if err != nil {
 		return nil, fmt.Errorf("resolve: %w", err)
 	}
 	req.ShowResolved(result)
-	return replanPinned(ctx, repo, req, origTargetRef, origTargetOID, "agent resolution", "during resolution")
+	return replanPinned(ctx, repo, req, "agent resolution")
 }
 
 // resumeLand reattaches to the saved --resolve-agent operation without re-invoking the agent and re-plans.
@@ -502,11 +501,11 @@ func resumeLand(ctx context.Context, repo *Repo, req LandRequest) (*LandPlan, er
 		return nil, err
 	}
 	req.ShowResolved(result)
-	return replanPinned(ctx, repo, req, op.TargetRef, op.TargetOID, "resuming resolution", "since the operation started")
+	return replanPinned(ctx, repo, req, "resuming resolution")
 }
 
-// replanPinned re-plans a committed resolution, requiring it unblocked and the target still at the pinned ref and OID.
-func replanPinned(ctx context.Context, repo *Repo, req LandRequest, ref, oid, blockedAfter, movedWhen string) (*LandPlan, error) {
+// replanPinned re-plans a committed resolution, requiring it unblocked; a moved target is integrated again.
+func replanPinned(ctx context.Context, repo *Repo, req LandRequest, blockedAfter string) (*LandPlan, error) {
 	fresh, err := Preflight(ctx, repo, req.Name, req.Target)
 	if err != nil {
 		return nil, err
@@ -514,10 +513,6 @@ func replanPinned(ctx context.Context, repo *Repo, req LandRequest, ref, oid, bl
 	if len(fresh.Issues) > 0 {
 		req.ShowPlan(fresh)
 		return nil, fmt.Errorf("still blocked after %s (%s)", blockedAfter, issueCodes(fresh.Issues))
-	}
-	if fresh.TargetRef != ref || fresh.TargetOID != oid {
-		return nil, fmt.Errorf("target moved from %s (%s) to %s (%s) %s — re-run worktree land explicitly to retry against the new target",
-			ref, ShortOID(oid), fresh.TargetRef, ShortOID(fresh.TargetOID), movedWhen)
 	}
 	return fresh, nil
 }

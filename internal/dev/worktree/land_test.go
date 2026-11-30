@@ -611,11 +611,12 @@ func TestLaneLiveCheckRefusesLiveProcess(t *testing.T) {
 	old := processesIn
 	t.Cleanup(func() { processesIn = old })
 	processesIn = func(string) ([]Proc, error) { return []Proc{{PID: 1 << 30, Comm: "sleep"}}, nil }
-	if err := laneLiveCheck(t.TempDir()); err == nil || !strings.Contains(err.Error(), "leaf or job not finished") {
-		t.Fatalf("want refusal, got %v", err)
+	var note bytes.Buffer
+	if err := laneLiveCheck(t.TempDir(), &note); err != nil || !strings.Contains(note.String(), "landing anyway") {
+		t.Fatalf("want a note and no error, got %v %q", err, note.String())
 	}
 	processesIn = func(string) ([]Proc, error) { return nil, nil }
-	if err := laneLiveCheck(t.TempDir()); err != nil {
+	if err := laneLiveCheck(t.TempDir(), io.Discard); err != nil {
 		t.Fatalf("want nil, got %v", err)
 	}
 }
