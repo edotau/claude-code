@@ -189,14 +189,14 @@ func targetFiles(patterns []string, cwd string, stderr io.Writer) ([]string, err
 }
 
 // importFinding is the finding for p when gofmt or goimports would change it.
-func importFinding(p, cwd string) (Finding, bool) {
+func importFinding(p, cwd string) (Finding, bool, error) {
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return Finding{}, false
+		return Finding{}, false, err
 	}
 	out, ferr := formatted(p, data)
 	if ferr == nil && bytes.Equal(data, out) {
-		return Finding{}, false
+		return Finding{}, false, nil
 	}
 	msg := "file is not gofmt/goimports-formatted"
 	if ferr != nil {
@@ -206,7 +206,7 @@ func importFinding(p, cwd string) (Finding, bool) {
 	if rel, err := filepath.Rel(cwd, p); err == nil && !strings.HasPrefix(rel, "..") {
 		f.Path = filepath.ToSlash(rel)
 	}
-	return f, true
+	return f, true, nil
 }
 
 // importFindings reports each file gofmt or goimports would change, under the same exclusions as the analyzers.
@@ -218,7 +218,11 @@ func importFindings(patterns []string, cwd string, stderr io.Writer) ([]Finding,
 	src, gen := sources{}, generated{}
 	var found []Finding
 	for _, p := range files {
-		if f, ok := importFinding(p, cwd); ok && !gen.is(p) && src.keep(f) {
+		f, ok, err := importFinding(p, cwd)
+		if err != nil {
+			return nil, err
+		}
+		if ok && !gen.is(p) && src.keep(f) {
 			found = append(found, f)
 		}
 	}

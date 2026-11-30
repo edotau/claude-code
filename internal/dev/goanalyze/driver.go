@@ -62,7 +62,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	var found []Finding
 	if fix {
-		err = fixFiles(patterns, cwd, stderr)
+		err = applyFixes(patterns, cwd, stderr)
 	} else {
 		found, err = run(patterns, cwd, stderr)
 	}
@@ -122,7 +122,7 @@ func run(patterns []string, cwd string, stderr io.Writer) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := goVet(patterns)
+	out, err := goVet(patterns, "-json")
 	if err != nil {
 		return nil, err
 	}
@@ -143,13 +143,27 @@ func run(patterns []string, cwd string, stderr io.Writer) ([]Finding, error) {
 	return append(found, fmts...), nil
 }
 
+// applyFixes applies each analyzer's suggested fixes through go vet -fix (package patterns only), then formats.
+func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
+	if named, err := fileArgs(patterns); err != nil || !named {
+		if err != nil {
+			return err
+		}
+		if _, err := goVet(patterns, "-fix"); err != nil {
+			return err
+		}
+	}
+	return fixFiles(patterns, cwd, stderr)
+}
+
 // goVet runs this binary as the vet tool, so the go command schedules one process per package and caches results.
-func goVet(patterns []string) ([]byte, error) {
+func goVet(patterns []string, flags ...string) ([]byte, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(context.Background(), "go", append([]string{"vet", "-json", "-vettool=" + self}, patterns...)...)
+	args := append([]string{"vet"}, flags...)
+	cmd := exec.CommandContext(context.Background(), "go", append(args, append([]string{"-vettool=" + self}, patterns...)...)...)
 	cmd.Env = append(os.Environ(), "GOPROXY=off")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

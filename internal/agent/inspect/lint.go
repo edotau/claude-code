@@ -127,7 +127,7 @@ func lintStep(ctx context.Context, o PackageLintOptions) (st step, in gateInput,
 
 // changedLines maps each Go file changed since base to its added line ranges; untracked files count whole.
 func changedLines(ctx context.Context, dir, base string) (map[string][][2]int, error) {
-	out, err := proc.RunGitRaw(ctx, dir, "-c", "core.quotepath=off", "diff", "--relative", "-U0", "--no-color", base, "--", "*.go")
+	out, err := proc.RunGitRaw(ctx, dir, "-c", "core.quotepath=off", "diff", "--src-prefix=a/", "--dst-prefix=b/", "--relative", "-U0", "--no-color", base, "--", "*.go")
 	if err != nil {
 		return nil, err
 	}
