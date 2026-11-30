@@ -89,8 +89,8 @@ var routeKeys = []routeKey{
 		"want " + strings.Join(identityModes, ", ")},
 }
 
-// identityModes are the Databricks identity values: the --as pair plus auto (the profile's own setting).
-var identityModes = []string{providers.IdentityAuto, providers.IdentityUser, providers.IdentitySP}
+// identityModes is the --user value.
+var identityModes = []string{providers.IdentityUser}
 
 func in(names []string) func(string) bool {
 	return func(v string) bool { return slices.Contains(names, v) }
@@ -259,7 +259,7 @@ func checkOverlayInfo(info os.FileInfo, err error) error {
 func parseOverlayFrom(raw []byte, origin string, stored bool) (Overlay, error) {
 	raw = forgivingLimits(raw)
 	if stored {
-		raw = dropStoredUnknown(raw, origin)
+		raw = dropStoredIdentity(dropStoredUnknown(raw, origin))
 	}
 	var o Overlay
 	if err := cmp.Or(checkOverlaySchema(raw), checkEmptyRun(raw)); err != nil {
@@ -283,6 +283,23 @@ func parseOverlayFrom(raw []byte, origin string, stored bool) (Overlay, error) {
 		return Overlay{}, err
 	}
 	return o, nil
+}
+
+// dropStoredIdentity deletes a stored top-level identity other than user (old auto/sp), silently (D3).
+func dropStoredIdentity(raw []byte) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return raw
+	}
+	var id string
+	if v, ok := m["identity"]; !ok || (json.Unmarshal(v, &id) == nil && id == providers.IdentityUser) {
+		return raw
+	}
+	delete(m, "identity")
+	if out, err := json.Marshal(m); err == nil {
+		return out
+	}
+	return raw
 }
 
 // loneProfile reports a unit of a profile alone: Derive may complete its provider from the inherited overlay.
