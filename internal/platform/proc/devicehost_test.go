@@ -53,3 +53,45 @@ func TestDeviceHostsFromFiles(t *testing.T) {
 		t.Errorf("malformed profiles: %v", got)
 	}
 }
+
+func TestLoadDeviceHostsIsolatesBadSources(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sep := string(os.PathListSeparator)
+	goodKube := write("good1", "clusters:\n- cluster: {server: 'https://one.example.test:443'}\n")
+	goodKube2 := write("good2", "clusters:\n- cluster: {server: 'https://two.example.test:443'}\n")
+	badKube := write("badkube", "{broken")
+	goodAzure := write("goodazure", `{"tenants":[{"tenantDomain":"tenant.azure.test"}]}`)
+	badAzure := write("badazure", "{broken")
+	tests := []struct {
+		name        string
+		kube, azure string
+		want, deny  []string
+	}{
+		{"bad then good kube", badKube + sep + goodKube, "", []string{"one.example.test"}, nil},
+		{"two good kube", goodKube + sep + goodKube2, "", []string{"one.example.test", "two.example.test"}, nil},
+		{"bad kube with good azure", badKube, goodAzure, []string{"tenant.azure.test"}, nil},
+		{"bad azure with good kube", goodKube, badAzure, []string{"one.example.test"}, []string{"tenant.azure.test"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := loadDeviceHosts(tc.kube, tc.azure)
+			for _, h := range tc.want {
+				if !got[h] {
+					t.Errorf("missing %q in %v", h, got)
+				}
+			}
+			for _, h := range tc.deny {
+				if got[h] {
+					t.Errorf("unexpected %q in %v", h, got)
+				}
+			}
+		})
+	}
+}
