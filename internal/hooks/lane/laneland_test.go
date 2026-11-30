@@ -185,7 +185,7 @@ func TestLaneQueueOncePerSession(t *testing.T) {
 	if err := os.Remove(b); err != nil {
 		t.Fatal(err)
 	}
-	if got := laneQueueContext(main, "s1"); !strings.Contains(got, "1 lanes waiting") || strings.Contains(got, filepath.Base(b)) {
+	if got := laneQueueContext(main, "s1"); !strings.Contains(got, "1 lanes queued") || strings.Contains(got, filepath.Base(b)) {
 		t.Fatalf("missing lane = %q", got)
 	}
 	tip = firstQueued + 1
