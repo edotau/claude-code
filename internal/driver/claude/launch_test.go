@@ -951,23 +951,19 @@ func TestClaudeBinaryBinDirOverrideSkipsInstalledVersions(t *testing.T) {
 	}
 }
 
-func TestTakeAsBeatsProfileIdentity(t *testing.T) {
-	as, rest, err := providers.TakeAs([]string{"--model", "x", "--as", "sp", "--", "--as", "user"})
-	if err != nil || as != providers.IdentitySP {
-		t.Fatalf("as=%q err=%v", as, err)
+func TestTakeUser(t *testing.T) {
+	user, rest, err := providers.TakeUser([]string{"--model", "x", "--user", "--", "--user"})
+	if err != nil || !user {
+		t.Fatalf("user=%v err=%v", user, err)
 	}
-	if len(rest) != 5 || rest[3] != "--as" {
+	if len(rest) != 4 || rest[2] != "--" || rest[3] != "--user" {
 		t.Fatalf("rest=%v", rest)
 	}
-	// the flag wins over a profile set to user
-	if got, _ := providers.ResolveIdentity(providers.IdentityUser, as); got != providers.IdentitySP {
-		t.Fatalf("resolved %q", got)
+	if user, _, err := providers.TakeUser([]string{"--user=false"}); err != nil || user {
+		t.Fatalf("--user=false: user=%v err=%v", user, err)
 	}
-	if _, _, err := providers.TakeAs([]string{"--as=bogus"}); err == nil {
+	if _, _, err := providers.TakeUser([]string{"--user=bogus"}); err == nil {
 		t.Fatal("bogus accepted")
-	}
-	if err := agent.ValidateAs("sp", "codex"); err == nil {
-		t.Fatal("--as accepted for codex")
 	}
 }
 

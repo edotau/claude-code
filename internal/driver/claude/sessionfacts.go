@@ -202,8 +202,10 @@ func sessionPlan(as string, opts *agent.LaunchOptions, args []string) (agent.Pla
 		if opts.Route.Endpoint != "" {
 			ctx = agent.WithEndpoint(ctx, opts.Route.Endpoint)
 		}
-		if as == "" && opts.Route.Identity != "" {
-			ctx = providers.WithIdentity(ctx, opts.Route.Identity)
+		if as == "" {
+			if id := providers.UserIdentity(opts.Route.Identity); id != "" {
+				ctx = providers.WithIdentity(ctx, id)
+			}
 		}
 	}
 	if pin != nil {
