@@ -101,26 +101,37 @@ sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>
 	codesign -f -s "$(CODESIGN_ID)" -i $(BINARY) "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
 .PHONY: compile generate build install codesign-cert clean sweep tools-sync mdsmith markdownlint rtk typos
-# Builds to temp names and moves into place; signing precedes the stamp, which records the final size.
+# Content-stable stamps keep unchanged builds cacheable, including staged and untracked file contents.
+# Build all four temps concurrently; publish only after every build succeeds. Signing precedes the size stamp.
 compile:  ## Build the bin/ binaries; no install
 	@mkdir -p $(dir $(BIN))
-	@stamp="$$(git rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-$$(date +%s)-$$$$"; tmp=".new.$$$$"; \
-	ldflags="-s -w -X github.com/edotau/claude-code/internal/platform/paths.BuildStamp=$$stamp"; \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(BIN)$$tmp" ./cmd/claude-code && \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/harness-hook && \
-	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' ') && \
-	{ [ "$$size" -le $(HOOK_BIN_MAX) ] || { rm -f "$(BIN)$$tmp" "$(HOOK_BIN)$$tmp"; \
-	  echo "compile: $(HOOK_BIN) is $$size bytes, over HOOK_BIN_MAX=$(HOOK_BIN_MAX): an import pulled heavy code into it" >&2; exit 1; }; } && \
-	$(call sign,$(BIN)$$tmp) && \
-	rm -f "$(STAMP_FILE)" && \
-	mv -f "$(HOOK_BIN)$$tmp" "$(HOOK_BIN)" && \
-	mv -f "$(BIN)$$tmp" "$(BIN)" && \
-	printf '%s %s %s\n' "$$stamp" "$$(wc -c < "$(BIN)" | tr -d ' ')" "$$(date -r "$(BIN)" +%s)" > "$(STAMP_FILE)$$tmp" && \
-	mv -f "$(STAMP_FILE)$$tmp" "$(STAMP_FILE)" && \
-	$(GO) build -trimpath -ldflags="-s -w" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap && \
-	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)" && \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(GOANALYZE_BIN)$$tmp" ./cmd/goanalyze && \
-	mv -f "$(GOANALYZE_BIN)$$tmp" "$(GOANALYZE_BIN)"
+	@$(SHA256) stamp="$$(git rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-$$({ \
+		git diff --no-ext-diff --no-textconv --binary; \
+		git diff --cached --no-ext-diff --no-textconv --binary; \
+		git status --porcelain=v1 -z --untracked-files=all; \
+		git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do \
+			printf '%s\0' "$$f"; \
+			if [ -L "$$f" ]; then readlink "./$$f"; else sha256 "./$$f"; fi; \
+		done; \
+	} | sha256 -)"; tmp=".new.$$$$"; \
+	trap 'rm -f "$(BIN)$$tmp" "$(HOOK_BIN)$$tmp" "$(RTKWRAP_BIN)$$tmp" "$(GOANALYZE_BIN)$$tmp" "$(STAMP_FILE)$$tmp"' EXIT; \
+	ldflags="-s -w -X github.com/edotau/claude-code/internal/platform/paths.BuildStamp=$$stamp"; pids=(); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(BIN)$$tmp" ./cmd/claude-code & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/harness-hook & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="-s -w" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(GOANALYZE_BIN)$$tmp" ./cmd/goanalyze & pids+=($$!); \
+	rc=0; for pid in "$${pids[@]}"; do wait "$$pid" || rc=$$?; done; [ "$$rc" = 0 ] || exit "$$rc"; \
+	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' '); \
+	[ "$$size" -le $(HOOK_BIN_MAX) ] || { \
+	  echo "compile: $(HOOK_BIN) is $$size bytes, over HOOK_BIN_MAX=$(HOOK_BIN_MAX): an import pulled heavy code into it" >&2; exit 1; }; \
+	$(call sign,$(BIN)$$tmp); \
+	rm -f "$(STAMP_FILE)"; \
+	mv -f "$(HOOK_BIN)$$tmp" "$(HOOK_BIN)"; \
+	mv -f "$(BIN)$$tmp" "$(BIN)"; \
+	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)"; \
+	mv -f "$(GOANALYZE_BIN)$$tmp" "$(GOANALYZE_BIN)"; \
+	printf '%s %s %s\n' "$$stamp" "$$(wc -c < "$(BIN)" | tr -d ' ')" "$$(date -r "$(BIN)" +%s)" > "$(STAMP_FILE)$$tmp"; \
+	mv -f "$(STAMP_FILE)$$tmp" "$(STAMP_FILE)"
 
 # Committed files that tests compare against a render; those tests fail until this runs after a change.
 generate: BIN := $(LINT_BIN)
@@ -144,9 +155,16 @@ install:  ## Build, install, add missing CLIs (TOOLS=1 updates all)
 		if [ -f bin/typos ] && ! [ bin/typos -ef "$$dest/typos" ]; then install -m 0755 bin/typos "$$dest/typos"; fi
 	@$(if $(TOOLS),$(BIN) install --tools$(if $(filter-out 1,$(TOOLS)),=$(TOOLS)) && $(BIN) doctor,\
 		$(BIN) install --tools --missing || echo -e "$(C_NOTE)a missing CLI failed to install (install itself succeeded)")
-	@$(if $(DEV_TOOLS_ON),$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULN_VERSION) && \
-		$(GO) install github.com/google/yamlfmt/cmd/yamlfmt@$(YAMLFMT_VERSION) && \
-		$(GO) install golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION) || \
+	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
+		local tool="$$1" pkg="$$2" version="$$3" installed; \
+		if installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \
+			awk -v module="$${pkg%/cmd/*}" -v version="$$version" \
+			'$$1 == "mod" && $$2 == module && $$3 == version { found=1 } END { exit !found }'; then return 0; fi; \
+		$(GO) install "$$pkg@$$version"; \
+	}; \
+		install_dev_tool govulncheck golang.org/x/vuln/cmd/govulncheck $(GOVULN_VERSION) && \
+		install_dev_tool yamlfmt github.com/google/yamlfmt/cmd/yamlfmt $(YAMLFMT_VERSION) && \
+		install_dev_tool benchstat golang.org/x/perf/cmd/benchstat $(BENCHSTAT_VERSION) || \
 		echo -e "$(C_NOTE)a dev tool failed to install (install itself succeeded)")
 	@$(if $(DEV_TOOLS_ON),$(MAKE) --no-print-directory tools-sync)
 	@$(BIN) configure theme apply --only opencode-themes >/dev/null || echo -e "$(C_NOTE)opencode theme not applied (install itself succeeded)"
@@ -290,6 +308,7 @@ SKIP       ?=
 C_COMMA    := ,
 LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$(WHAT)),go quality),$(if $(filter md,$(WHAT)),docs),$(filter $(WHAT),settings),$(LINT_WHAT)))
 FMT_KINDS  := $(filter go yaml docs settings,$(LINT_KINDS))
+LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
 .PHONY: format lint test
 format:  ## Auto-fix go, yaml, md, settings, memory; checks nothing
@@ -305,7 +324,7 @@ lint:  ## Check only, never writes: go, shell, yaml, md, js, memory
 	@echo -e "$(C_OK)lint passed"
 
 lint-%: BIN := $(LINT_BIN)
-lint-%: compile mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports, else fixes
+lint-%: $(LINT_PRE) mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports, else fixes
 	@case "$*" in \
 	go) if [ "$(CHECK)" = 1 ]; then g=gofmt,vet,goanalyze; \
 			$(BIN) agents diff --check --all --gates $$g; \
@@ -344,7 +363,7 @@ test:  ## Go tests, -short by default; FULL=1 runs all, COVER=1 lists coverage
 # =============================================================================
 # Stages run in parallel on LINT_BIN, one log each, each in its own process group (set -m) so a cancel reaches
 # grandchildren; agents sync, the one writer, runs alone after. AUDIT_INNER=1 skips the sub-targets' own compile.
-AUDIT_LINT   ?= $(MAKE) lint SKIP=docs
+AUDIT_LINT   ?= $(MAKE) lint SKIP=docs AUDIT_INNER=1
 AUDIT_TEST   ?= if [ "$(SKIP_TESTS)" = 1 ]; then echo -e "$(C_NOTE)tests skipped (SKIP_TESTS=1)"; else $(MAKE) test FULL=1; fi
 # One check per kind (`make audit-<kind>`); sync writes, so audit runs it alone after the parallel ones.
 AUDIT_WHAT   := git vuln prompts sync
@@ -370,7 +389,7 @@ audit: compile  ## Local gate: lint, git secrets, test, build, vuln, docs
 		[ $$s = ok ] || rc=1; echo "== $$n: $$s =="; cat "$$d/$$n" || rc=1; done; \
 	[ $$c = 0 ] || { echo "audit cancelled" >&2; exit $$c; }; \
 	[ $$rc = 0 ] || { echo "audit failed: see the FAILED stages above" >&2; exit 1; }
-	@$(MAKE) lint-docs CHECK=1
+	@$(MAKE) lint-docs CHECK=1 AUDIT_INNER=1
 	@$(MAKE) audit-sync BIN=$(BIN) AUDIT_INNER=1
 	@echo -e "$(C_OK)audit passed (lint/test/build + sync smoke + generated docs; vuln when installed and online)"
 
@@ -387,7 +406,7 @@ audit-%: $(AUDIT_PRE)  # (audit) one check of $(AUDIT_WHAT)
 		if [ "$$n" = 0 ]; then echo -e "$(C_NOTE)doctor git skipped (no unpushed commits)"; exit 0; fi; \
 		$(BIN) doctor git --range '@{u}..HEAD' ;; \
 	vuln) if ! command -v govulncheck >/dev/null 2>&1; then echo -e "$(C_NOTE)govulncheck not installed — skipped (make install)"; \
-		elif ! curl -fsS -m 5 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \
+		elif ! curl -fsS --connect-timeout 1 -m 3 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \
 			echo -e "$(C_NOTE)govulncheck skipped (vuln.go.dev unreachable)"; \
 		else govulncheck $(PKGS); fi ;; \
 	prompts) $(BIN) doctor prompts ;; \
