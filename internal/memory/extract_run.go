@@ -43,6 +43,7 @@ type extractRunReport struct {
 
 // RunExtract classifies or purges the store without calling a model.
 func RunExtract(o ExtractRunOptions, w io.Writer) error {
+	o.DryRun = o.DryRun || !o.Purge // the default is the dry run
 	if err := validateExtractRun(o); err != nil {
 		return err
 	}

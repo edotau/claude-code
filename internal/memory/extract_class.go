@@ -36,7 +36,7 @@ var extractClassInfo = map[extractClass][2]string{
 	classDuplicate:    {"purge", "byte-identical to a kept file"},
 	classWorktreeGone: {"purge", "its branch no longer exists"},
 	classReportInGit:  {"purge", "its result commit is on the trunk"},
-	classLeafReport:   {"purge", "leaf-run output; the result is in commits"},
+	classLeafReport:   {"purge", "leaf-run output, now a rewrite candidate; the result is in commits"},
 	classReportWeekly: {"rewrite", "report older than 14 days that is not leaf-run output; one note per topic per week"},
 	classPurgeOther:   {"purge", "purge for a reason with no named class"},
 	classHandoffWeek:  {"rewrite", "handoff; at most one note per week"},

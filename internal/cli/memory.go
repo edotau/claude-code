@@ -896,7 +896,6 @@ func cmdMemoryExtract(args []string) int {
 	if code, done := memoryParseNoArgs(fs, "extract", args); done {
 		return code
 	}
-	*dry = *dry || !*purge // the default is the dry run
 	if *format != "text" && *format != "json" {
 		return helptext.FailUsage("memory extract: --format must be text or json")
 	}
