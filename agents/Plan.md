@@ -148,7 +148,8 @@ kimi, grok and qwen only.
 ### Self-review before returning
 
 - [ ] Every requirement maps to a phase; every phase maps to a `## Tasks` line, starting at Phase 0.1
-- [ ] Every Target-shape row has evidence you ran or read; every approach has a `DECISION:` or `Rejected:` line
+- [ ] Every Target-shape row has evidence you ran or read; approaches vetted per
+      `skills/evaluate-code/references/task-review.md` → Plan review
 - [ ] File paths and line ranges are real (you read them)
 - [ ] Names and signatures are consistent across phases
 - [ ] No placeholders; every phase has a live check + scoped test command (main runs it at the head, never a leaf)
