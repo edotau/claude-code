@@ -642,3 +642,80 @@ func TestRunStages(t *testing.T) {
 		t.Fatalf("err=%v out=%q, want the first stage named and no later stage run", err, out.String())
 	}
 }
+
+func scopeFixture(t *testing.T, goMod bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	if goMod {
+		hosttest.WriteRel(t, dir, "go.mod", "module x\n")
+	}
+	for rel, body := range map[string]string{
+		"a/a.go": "package a\n", "a/testdata/x.txt": "x", "a/testdata/fx.md": "# fx",
+		"a/inner/n.txt": "n", "docs/readme.md": "# r", "b/b.go": "package b\n",
+	} {
+		hosttest.WriteRel(t, dir, rel, body)
+	}
+	return dir
+}
+
+func TestScopeTargets(t *testing.T) {
+	cases := []struct {
+		name       string
+		goMod      bool
+		scope      []string
+		scoped     bool
+		code, docs []string
+	}{
+		{"none", true, nil, false, nil, nil},
+		{"module root", true, []string{"."}, false, nil, nil},
+		{"docs only", true, []string{"docs/readme.md"}, true, nil, []string{"docs/readme.md"}},
+		{"deleted go file", true, []string{"a/gone.go"}, true, []string{"a/gone.go"}, nil},
+		{"deleted go file without go.mod", false, []string{"a/gone.go"}, true, []string{"a"}, nil},
+		{"deleted file in gone dir", true, []string{"gone/x.txt"}, true, []string{"."}, nil},
+		{"testdata md is code", true, []string{"a/testdata/fx.md"}, true, []string{"a/testdata/fx.md"}, nil},
+		{"testdata file", true, []string{"a/testdata/x.txt"}, true, []string{"a/testdata/x.txt"}, nil},
+		{"mixed", true, []string{"a/a.go", "docs/readme.md"}, true, []string{"a/a.go"}, []string{"docs/readme.md"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scoped, code, docs := scopeTargets(scopeFixture(t, tc.goMod), tc.scope)
+			if scoped != tc.scoped || !slices.Equal(code, tc.code) || !slices.Equal(docs, tc.docs) {
+				t.Fatalf("got %v %v %v, want %v %v %v", scoped, code, docs, tc.scoped, tc.code, tc.docs)
+			}
+		})
+	}
+}
+
+func TestValidGoScope(t *testing.T) {
+	cases := []struct {
+		name          string
+		goMod         bool
+		in, out, drop []string
+	}{
+		{"no go.mod passes through", false, []string{"docs", "x"}, []string{"docs", "x"}, nil},
+		{"go file stays", true, []string{"a/a.go"}, []string{"a/a.go"}, nil},
+		{"deleted go file in live dir", true, []string{"a/gone.go"}, []string{"a/gone.go"}, nil},
+		{"deleted go file in gone dir climbs to root", true, []string{"gone/x.go"}, []string{"."}, nil},
+		{"testdata maps to its package", true, []string{"a/testdata/x.txt"}, []string{"a"}, nil},
+		{"no-go dir climbs", true, []string{"a/inner"}, []string{"a"}, nil},
+		{"climb duplicates collapse", true, []string{"a/inner/n.txt", "a/inner"}, []string{"a"}, nil},
+		{"docs-only dir is dropped, never the root", true, []string{"docs", "b/b.go"}, []string{"b/b.go"}, []string{"docs"}},
+		{"go.mod is the module", true, []string{"go.mod"}, []string{"."}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, drop := validGoScope(scopeFixture(t, tc.goMod), tc.in)
+			if !slices.Equal(out, tc.out) || !slices.Equal(drop, tc.drop) {
+				t.Fatalf("got %v dropped %v, want %v dropped %v", out, drop, tc.out, tc.drop)
+			}
+		})
+	}
+}
+
+func TestGoPattern(t *testing.T) {
+	for in, want := range map[string]string{".": "./...", "a/a.go": "./a", "x.go": ".", "a": "./a/..."} {
+		if got := goPattern(in); got != want {
+			t.Fatalf("goPattern(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
