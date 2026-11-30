@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -255,7 +256,29 @@ func WithTier(brief, tier string) string {
 	return "Tier: " + tier + "\n" + brief
 }
 
+// WithFix is brief headed by a `Fix:` line naming the fix bar; a line the brief already has is replaced.
+func WithFix(brief string, bar severity.Bar) string {
+	if bar == 0 || strings.TrimSpace(brief) == "" {
+		return brief
+	}
+	if loc := fixLineRe().FindStringIndex(brief); loc != nil {
+		return brief[:loc[0]] + "Fix: " + bar.String() + brief[loc[1]:]
+	}
+	return "Fix: " + bar.String() + "\n" + brief
+}
+
+// FixBar is the bar a brief Fix: line names; ok is false with no line or an unknown bar.
+func FixBar(brief string) (bar severity.Bar, ok bool) {
+	m := fixLineRe().FindStringSubmatch(brief)
+	if m == nil {
+		return 0, false
+	}
+	bar, err := severity.ParseBar(m[1])
+	return bar, err == nil
+}
+
 var (
+	fixLineRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Fix:[ \t]*(\S+)[ \t]*$`) })
 	tierLineRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?mi)^[ \t]*Tier:[ \t]*(fast|standard|deep)\b`) })
 	// deepTaskRe: costly-mistake or large-judgment work; deep when in the task's head or 3+ distinct words.
 	deepTaskRe = sync.OnceValue(func() *regexp.Regexp {
@@ -298,7 +321,7 @@ var (
 	})
 	// boilerRe: a brief's header lines and code spans name commands and paths, not the work.
 	boilerRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?m)^[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier):.*$|`[^`\n]*`")
+		return regexp.MustCompile("(?m)^[ \t]*(?:Run|Owned|Mode|Verify|Report|Tier|Fix):.*$|`[^`\n]*`")
 	})
 )
 

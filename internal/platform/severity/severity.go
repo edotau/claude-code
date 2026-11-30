@@ -106,3 +106,18 @@ func (b Bar) Owes(counts map[Level]int) bool {
 	}
 	return false
 }
+
+// Of is the level a name or alias spells; Unknown when it is not one.
+func Of(s string) Level {
+	l, _ := Parse(s)
+	return l
+}
+
+// Counts keys per-name finding counts by level, folding aliases onto one level.
+func Counts(byName map[string]int) map[Level]int {
+	out := make(map[Level]int, len(byName))
+	for name, n := range byName {
+		out[Of(name)] += n
+	}
+	return out
+}

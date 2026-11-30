@@ -344,21 +344,21 @@ func settledRes(f roundFinding) bool {
 	return f.Resolution == "contest" || f.Resolution == "escalate" || f.Resolution == resTechdebt
 }
 
-func serious(f roundFinding) bool { return f.Severity == "CRITICAL" || f.Severity == "HIGH" }
-
 func (r reviewRound) notRun() int {
 	return len(slices.DeleteFunc(slices.Clone(r.Reviewers), func(v reviewerRun) bool { return v.Status != "not run" }))
 }
 
 func (r reviewRound) clean() bool {
-	return r.notRun() == 0 && !slices.ContainsFunc(r.Findings, func(f roundFinding) bool { return serious(f) && !settledRes(f) })
+	return r.notRun() == 0 && !slices.ContainsFunc(r.Findings, func(f roundFinding) bool {
+		return f.serious() && !settledRes(f)
+	})
 }
 
-// seriousDirs is the package directories of the round's CRITICAL/HIGH findings.
+// seriousDirs is the package directories of the round's MEDIUM+ findings.
 func (r reviewRound) seriousDirs() []string {
 	var dirs []string
 	for _, f := range r.Findings {
-		if serious(f) && !slices.Contains(dirs, filepath.Dir(f.File)) {
+		if f.serious() && !slices.Contains(dirs, filepath.Dir(f.File)) {
 			dirs = append(dirs, filepath.Dir(f.File))
 		}
 	}
@@ -399,18 +399,16 @@ func (st *reviewFile) stop() (reason string, done bool) {
 func (st *reviewFile) status() string {
 	var b strings.Builder
 	for _, r := range st.Rounds {
-		n := map[string]int{}
 		open, settled := 0, 0
 		for _, f := range r.Findings {
-			n[f.Severity]++
 			if settledRes(f) {
 				settled++
 			} else {
 				open++
 			}
 		}
-		fmt.Fprintf(&b, "round %d: CRITICAL %d HIGH %d MEDIUM %d LOW %d, open %d, settled %d, not run %d, suppressed %d\n",
-			r.N, n["CRITICAL"], n["HIGH"], n["MEDIUM"], n["LOW"], open, settled, r.notRun(), len(r.Suppressed))
+		fmt.Fprintf(&b, "round %d: %s, open %d, settled %d, not run %d, suppressed %d\n",
+			r.N, r.countsLine(), open, settled, r.notRun(), len(r.Suppressed))
 	}
 	if reason, done := st.stop(); done {
 		fmt.Fprintf(&b, "stop: %s\n", reason)

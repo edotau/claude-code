@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // BriefInput supplies the authored task and the leaf's execution contract.
@@ -33,6 +34,8 @@ type BriefInput struct {
 	Mode   string
 	// PlanTask is the plan task id the header's `Task:` line carries; Tier is one of TierNames.
 	PlanTask, Tier string
+	// Fix is the review fix bar the Fix: header line carries; zero omits the line.
+	Fix severity.Bar
 	// CodeMode is the target run's code mode; nil reads the rendering session's CODEMODE.
 	CodeMode *bool
 	// Handback is how the return contract is asked: "tool", "json" or "" (the tool for pi, none otherwise).
@@ -148,7 +151,7 @@ func RenderBrief(input BriefInput) (string, error) {
 	}
 	body := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
 		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode, Handback: input.Handback})
-	return WithTier(WithMode(body, input.Mode), input.Tier), nil
+	return WithFix(WithTier(WithMode(body, input.Mode), input.Tier), input.Fix), nil
 }
 
 // WithMode replaces the brief header's default Mode: line when mode is non-empty.

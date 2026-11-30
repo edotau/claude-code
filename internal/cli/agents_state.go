@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -170,6 +171,9 @@ func collectReviews(r *stateReport) error {
 	return nil
 }
 
+// noFindings is the zero counts a round status line prints for a round with no findings.
+var noFindings = strings.Join(severity.Names(), " 0 ") + " 0,"
+
 // latestRound is the stop line, then the last round line of a ledger's status text.
 func latestRound(status string) string {
 	lines := strings.Split(strings.TrimSpace(status), "\n")
@@ -178,7 +182,7 @@ func latestRound(status string) string {
 		return stop
 	}
 	round := lines[len(lines)-2]
-	if len(lines) == 2 && strings.Contains(round, "CRITICAL 0 HIGH 0 MEDIUM 0 LOW 0,") && !strings.Contains(round, "not run 0,") {
+	if len(lines) == 2 && strings.Contains(round, noFindings) && !strings.Contains(round, "not run 0,") {
 		return stop + "; round 1 has no findings and at least one reviewer did not run"
 	}
 	return stop + "; " + round

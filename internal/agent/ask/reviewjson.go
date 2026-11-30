@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/platform/severity"
 )
 
 // reviewFinding is one structured finding row; its schema is generated from it.
@@ -60,14 +61,52 @@ type reviewVerdict struct {
 	VerdictNote string         `json:"verdict_note,omitempty"` // set when the stated verdict was overruled
 }
 
-// reduceFindings: CRITICAL is BLOCK, HIGH FIX REQUIRED, only MEDIUM/LOW FIX REQUIRED but mergeable, none SHIP.
+// reduceFindings: CRITICAL is BLOCK, HIGH FIX REQUIRED, MEDIUM/LOW FIX REQUIRED (mergeable below the bar), none SHIP.
 func reduceFindings(fs []quality.Finding, unjudged bool) reviewVerdict {
-	v := reviewVerdict{Computed: "SHIP", Counts: map[string]int{"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}}
-	for _, f := range fs {
-		v.Counts[f.Severity]++
+	v := reviewVerdict{Computed: "SHIP", Counts: map[string]int{}}
+	for _, name := range severity.Names() {
+		v.Counts[name] = 0
 	}
-	v.Computed, v.Mergeable = quality.ComputeVerdict(fs, unjudged)
+	for _, f := range fs {
+		v.Counts[severity.Of(f.Severity).String()]++
+	}
+	v.Computed, v.Mergeable = quality.ComputeVerdict(fs, unjudged, severity.DefaultBar)
 	return v
+}
+
+// fixBar is the --fix bar of a review loop.
+type fixBar = severity.Bar
+
+// serious reports whether the finding must be fixed at the default bar.
+func (f roundFinding) serious() bool { return severity.DefaultBar.Serious(severity.Of(f.Severity)) }
+
+// countsLine is the round's finding counts per level, most severe first, as the status line prints them.
+func (r reviewRound) countsLine() string {
+	n := map[severity.Level]int{}
+	for _, f := range r.Findings {
+		n[severity.Of(f.Severity)]++
+	}
+	var parts []string
+	for _, l := range severity.Levels() {
+		parts = append(parts, fmt.Sprintf("%s %d", l, n[l]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// bySeverity is a copy of fs, most severe first, ties in ledger order.
+func bySeverity(fs []roundFinding) []roundFinding {
+	out := slices.Clone(fs)
+	slices.SortStableFunc(out, func(a, b roundFinding) int { return cmp.Compare(severity.Of(b.Severity), severity.Of(a.Severity)) })
+	return out
+}
+
+// owesFixes reports open findings a clean round still has to fix under the --fix bar.
+func (d *reviewLoop) owesFixes() bool {
+	open := map[string]int{}
+	for _, f := range d.openFindings() {
+		open[f.Severity]++
+	}
+	return d.o.Fix.Owes(severity.Counts(open))
 }
 
 // judged is one report's findings, the verdict they compute and the verdict word the model stated.
@@ -126,7 +165,7 @@ func envJudged(env reviewEnvelope) judged {
 		j.Unjudged = true
 	}
 	for _, r := range rows {
-		j.Findings = append(j.Findings, quality.Finding{Severity: r.Severity, File: r.File, Line: r.Line, Text: r.Claim})
+		j.Findings = append(j.Findings, quality.Finding{Severity: severity.Of(r.Severity).String(), File: r.File, Line: r.Line, Text: r.Claim})
 	}
 	j.reviewVerdict = reduceFindings(j.Findings, j.Unjudged)
 	return j

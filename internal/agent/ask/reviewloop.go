@@ -51,6 +51,7 @@ type ReviewLoopOptions struct {
 	Concept, Lens             string // --concept file reviewed through --lens ids|all
 	Paths, Args               []string
 	DryRun, Background        bool
+	Fix                       fixBar // --fix: the least severe level still fixed; zero is the default bar
 	Simplify                  bool   // the final simplify stage after a clean diff loop
 	Job                       string // internal: the job record a detached loop closes
 	Reserved                  string // internal, bench: the commit sha whose loop slot the post-commit worker reserved
@@ -320,7 +321,7 @@ func (d *reviewLoop) dryRun() int {
 	if d.o.Concept != "" {
 		what = "concept loop"
 	}
-	fmt.Printf("review loop dry-run: %s, %d round(s)\nreviewer: %s\n", what, d.o.Rounds, reviewerLabel(d.reviewer))
+	fmt.Printf("review loop dry-run: %s, %d round(s)\nfix: %s\nreviewer: %s\n", what, d.o.Rounds, d.o.Fix, reviewerLabel(d.reviewer))
 	fmt.Printf("fixer: %s, step 1 triage (read-only ask, outcomes by %s), step 2 edit (writable ask, only if a finding is fix)\n"+
 		"%s\nledger: %s\n", d.fixer, how, d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
@@ -470,21 +471,6 @@ func (d *reviewLoop) openFindings() []roundFinding {
 
 // lastOpen is the last round's findings not settled: what the main session still owns.
 func (d *reviewLoop) lastOpen() []roundFinding { return d.latest(settledRes) }
-
-// maxOpenLow is how many LOW findings may stay open; every MEDIUM is fixed (the owner's bar beyond the land gate).
-const maxOpenLow = 4
-
-// owesFixes reports open findings a clean round still has to fix: any MEDIUM, or more LOW than maxOpenLow.
-func (d *reviewLoop) owesFixes() bool {
-	low := 0
-	for _, f := range d.openFindings() {
-		if f.Severity != "LOW" {
-			return true
-		}
-		low++
-	}
-	return low > maxOpenLow
-}
 
 // fix triages the open findings read-only, then edits for the ones triaged fix; done is true when a step failed.
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
@@ -906,12 +892,8 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 	var b strings.Builder
 	writeSimplify(&b, out.Simplify)
 	b.WriteString(st.status())
-	for _, sev := range lensSeverities {
-		for _, f := range out.Open {
-			if f.Severity == sev {
-				fmt.Fprintf(&b, "open %s %s %s:%d %s\n", sev, f.ID, f.File, f.Line, oneLine(f.Claim))
-			}
-		}
+	for _, f := range bySeverity(out.Open) {
+		fmt.Fprintf(&b, "open %s %s %s:%d %s\n", f.Severity, f.ID, f.File, f.Line, oneLine(f.Claim))
 	}
 	for _, s := range out.Rounds {
 		fmt.Fprintf(&b, "round %d: review %d tokens, fix %d tokens, %s\n", s.N, s.ReviewTokens, s.FixTokens,

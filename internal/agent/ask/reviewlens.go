@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -327,8 +328,6 @@ func runLenses(name string, ls []lens, concept string, o ReviewOptions, in round
 	return reports
 }
 
-var lensSeverities = []string{"CRITICAL", "HIGH", "MEDIUM", "LOW"}
-
 // lensDup is one finding's place in the reports: report (lens) index and finding index.
 type lensDup struct{ r, f int }
 
@@ -364,7 +363,7 @@ func mergeLensDuplicates(reports []reviewReport) int {
 func mergeGroup(reports []reviewReport, group []lensDup, dropped map[lensDup]bool) {
 	keep := group[0]
 	for _, g := range group[1:] {
-		if lensRank(reports[g.r].Findings[g.f].Severity) < lensRank(reports[keep.r].Findings[keep.f].Severity) {
+		if severity.Of(reports[g.r].Findings[g.f].Severity) > severity.Of(reports[keep.r].Findings[keep.f].Severity) {
 			keep = g
 		}
 	}
@@ -390,14 +389,6 @@ func lensGroup(reports []reviewReport, a lensDup, later []lensDup, dropped map[l
 		}
 	}
 	return group
-}
-
-// lensRank orders severities most serious first; an unknown one sorts last.
-func lensRank(sev string) int {
-	if i := slices.Index(lensSeverities, sev); i >= 0 {
-		return i
-	}
-	return len(lensSeverities)
 }
 
 // lensOfRun is the lens id of a reviewer label "<agent>/<lens>".
@@ -477,15 +468,15 @@ func planApproaches(r *reviewRound) string {
 	return cmp.Or(b.String(), "- (no contrarian or inventive findings)\n")
 }
 
-// planDecisions is one open item per HIGH or CRITICAL finding.
+// planDecisions is one open item per finding at the default fix bar.
 func planDecisions(r *reviewRound) string {
 	var b strings.Builder
 	n := 0
 	for _, f := range r.Findings {
-		if serious(f) {
+		if f.serious() {
 			n++
 			fmt.Fprintf(&b, "- [ ] D%d — %s (%s %s, %s:%d)\n", n, oneLine(f.Claim), f.ID, f.Severity, f.File, f.Line)
 		}
 	}
-	return cmp.Or(b.String(), "- (no HIGH or CRITICAL findings)\n")
+	return cmp.Or(b.String(), "- (no MEDIUM or worse findings)\n")
 }
