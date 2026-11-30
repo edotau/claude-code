@@ -1,8 +1,9 @@
 // Full-screen chat over `claude-code agents msg`: rooms and peers on the left, the transcript and composer on the right.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline'
 import { parseArgs } from 'node:util'
 
 import { Box, Text, render, useApp, useInput, usePaste, useWindowSize } from 'ink'
@@ -126,9 +127,49 @@ function useChat() {
     void refresh()
   }, [live, refresh])
 
-  useEffect(() => watchStore(refresh), [refresh])
+  const activeChat = picked || allChat(roster)
+  useEffect(() => streamStore(activeChat, {
+    roster: r => setRoster(prev => (same(prev, r) ? prev : r)),
+    history: h => setHistory(prev => (same(prev, h) ? prev : h)),
+    note: setNote,
+  }, refresh), [activeChat, refresh])
 
-  return { roster, history, chat: picked || allChat(roster), note, setNote, open, refresh }
+  return { roster, history, chat: activeChat, note, setNote, open, refresh }
+}
+
+type WatchSnapshot = { type?: string; roster?: Roster; history?: History }
+
+// streamStore keeps one persistent `agents msg --watch --format json` Go stream open; falls back to watchStore if unsupported.
+function streamStore(chat: string, apply: Apply, refresh: () => Promise<void>): () => void {
+  const args = ['agents', 'msg', chat, '--watch', '--history', '50', '--format', 'json', ...(FROM ? ['--from', FROM] : [])]
+  let fallbackStop: (() => void) | undefined
+  let stopped = false
+  const child = spawn(BIN, args, { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] })
+  const rl = readline.createInterface({ input: child.stdout })
+  rl.on('line', line => {
+    const trimmed = line.trim()
+    if (!trimmed) return
+    try {
+      const ev = JSON.parse(trimmed) as WatchSnapshot
+      if (ev.roster) apply.roster(ev.roster)
+      if (ev.history) apply.history(ev.history)
+    } catch {
+      // ignore partial or malformed line
+    }
+  })
+  const fallback = (): void => {
+    if (!stopped && !fallbackStop) fallbackStop = watchStore(refresh)
+  }
+  child.on('exit', code => {
+    if (code !== 0) fallback()
+  })
+  child.on('error', fallback)
+  return () => {
+    stopped = true
+    rl.close()
+    child.kill('SIGTERM')
+    fallbackStop?.()
+  }
 }
 
 // watchStore starts the poll and the file watch and returns their stop; cursor and marker writes are not news.

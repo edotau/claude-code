@@ -51,7 +51,7 @@ func agentsSpec() *helptext.Node {
 		"ask":    {Flags: ask.CompletionFlags()},
 		"send":   {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
 		"msg": {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format"), boolFlag("tui"), boolFlag("roster"),
-			flag("history"), boolFlag("peek"), boolFlag("join"), flag("chat")}},
+			boolFlag("watch"), flag("history"), boolFlag("peek"), boolFlag("join"), flag("chat")}},
 		"mcp":    {Flags: []helptext.Flag{flag("from")}},
 		"status": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("all"), formatFlag()}},
 		"result": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("f"), boolFlag("events"), flag("after"), flag("save"),

@@ -949,10 +949,7 @@ func JoinMsg(chat, from string) int {
 
 // RunMsgTUI runs the installed Ink panel with the caller's terminal streams.
 func RunMsgTUI(chat, from string) int {
-	reader, code := msgSender(from)
-	if code != 0 {
-		return code
-	}
+	reader := msgPanelSender(from)
 	cmd, err := msgTUICommand(chat, reader)
 	if err != nil {
 		return msgFail(err)
@@ -962,6 +959,19 @@ func RunMsgTUI(chat, from string) int {
 		return msgFail(err)
 	}
 	return 0
+}
+
+// msgPanelSender resolves the chat caller for interactive panel/watch commands, defaulting to "owner".
+func msgPanelSender(from string) string {
+	if from != "" {
+		return from
+	}
+	if rec, ok := msgDispatch(); ok {
+		if name := cmp.Or(worktree.CallerNameWithin(rec.PID), rec.Agent); name != "" {
+			return name
+		}
+	}
+	return cmp.Or(worktree.CallerName(), "owner")
 }
 
 func msgTUICommand(chat, reader string) (*exec.Cmd, error) {
@@ -979,17 +989,21 @@ func msgTUICommand(chat, reader string) (*exec.Cmd, error) {
 	if _, err := os.Stat(entry); err != nil {
 		return nil, fmt.Errorf("chat panel not installed: %w", err)
 	}
-	args = append(args, entry, "--chat", chat, "--from", reader, "--config-dir", paths.ConfigDir())
+	args = append(args, entry)
+	if chat != "" {
+		args = append(args, "--chat", chat)
+	}
+	args = append(args, "--from", reader, "--config-dir", paths.ConfigDir())
 	cmd := exec.CommandContext(context.Background(), node, args...)
 	cmd.Dir = root
 	return cmd, nil
 }
 
-// MsgView holds the optional panel, discovery and history modes of agents msg.
+// MsgView holds the optional panel, discovery, watch and history modes of agents msg.
 type MsgView struct {
-	tui, roster, peek, join, hasHistory bool
-	chat                                string
-	history                             int
+	tui, roster, watch, peek, join, hasHistory bool
+	chat                                       string
+	history                                    int
 }
 
 // MsgFlags is the flag registration surface used by the chat view modes.
@@ -1004,21 +1018,22 @@ func MsgViewFlags(fs MsgFlags) *MsgView {
 	v := &MsgView{history: 50}
 	fs.BoolVar(&v.tui, "tui", false, "open the interactive TypeScript Ink chat panel")
 	fs.BoolVar(&v.roster, "roster", false, "list rooms with unread counts and live Claude/vendor peers")
+	fs.BoolVar(&v.watch, "watch", false, "stream live NDJSON roster/history snapshots as chats change")
 	fs.Func("history", "show last N messages in the chat, including your own", func(value string) error {
 		var err error
 		v.hasHistory = true
 		v.history, err = strconv.Atoi(value)
 		return err
 	})
-	fs.BoolVar(&v.peek, "peek", false, "with --history, do not advance the read cursor")
+	fs.BoolVar(&v.peek, "peek", false, "with --history or --watch, do not advance the read cursor")
 	fs.BoolVar(&v.join, "join", false, "join a #room without posting")
-	fs.StringVar(&v.chat, "chat", "", "with --tui, initial room or @peer to open")
+	fs.StringVar(&v.chat, "chat", "", "with --tui or --watch, initial room or @peer to open")
 	return v
 }
 
 func (v *MsgView) modeCount() int {
 	count := 0
-	for _, enabled := range []bool{v.tui, v.roster, v.join, v.hasHistory} {
+	for _, enabled := range []bool{v.tui, v.roster, v.watch, v.join, v.hasHistory && !v.watch} {
 		if enabled {
 			count++
 		}
@@ -1027,7 +1042,13 @@ func (v *MsgView) modeCount() int {
 }
 
 func (v *MsgView) invalid(pos, files []string) bool {
-	return v.modeCount() != 1 || len(pos) > 1 || len(files) > 0 || v.peek && !v.hasHistory || v.chat != "" && !v.tui
+	if v.modeCount() != 1 || len(pos) > 1 || len(files) > 0 {
+		return true
+	}
+	if v.peek && !v.hasHistory && !v.watch {
+		return true
+	}
+	return v.chat != "" && !v.tui && !v.watch
 }
 
 // Run handles an explicit view mode; handled=false leaves normal posting and inbox reads to the caller.
@@ -1036,7 +1057,7 @@ func (v *MsgView) Run(pos []string, from, format string, files []string) (code i
 		return 0, false
 	}
 	if v.invalid(pos, files) {
-		return helptext.FailUsage("agents msg: choose one of --tui, --roster, --join, --history; --peek needs --history"), true
+		return helptext.FailUsage("agents msg: choose one of --tui, --roster, --watch, --join, --history"), true
 	}
 	chat := v.chat
 	if len(pos) == 1 {
@@ -1047,6 +1068,8 @@ func (v *MsgView) Run(pos []string, from, format string, files []string) (code i
 		return RunMsgTUI(chat, from), true
 	case v.roster:
 		return RosterMsg(from, format), true
+	case v.watch:
+		return WatchMsg(chat, from, format, v.history, v.peek), true
 	case v.join:
 		return JoinMsg(chat, from), true
 	default:
