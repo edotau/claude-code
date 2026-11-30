@@ -722,8 +722,8 @@ func rotationPick(reg *providers.Registry, q ModelQuery, base ModelRoute, need a
 	if planned, ok := plannedStepUp(q.ctx, q.Task); ok {
 		want = planned.Asked // the plan already stepped: the pick is measured against the asked tier
 	}
-	want, _ = fableFallback(q.Agent, want, p) // the fable→opus swap is no step
-	if alias != want {                        // stepped: the tier alias note would mislead
+	want, _ = frontierAlias(q.Agent, want, p, q.Tools, now) // the fable→opus swaps are no step
+	if alias != want {                                      // stepped: the tier alias note would mislead
 		step := poolEmptyNote(want, q.Agent, p, alias, r.Model)
 		r.Note = joinNotes(routeNote(stripAliasNote(base.Note, q.Agent)), step, note, refused)
 		return r, true, nil

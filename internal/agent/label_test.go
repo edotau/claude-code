@@ -650,6 +650,12 @@ func TestWithTier(t *testing.T) {
 	if got := WithTier("do it", ""); got != "do it" {
 		t.Errorf("empty tier changed the brief: %q", got)
 	}
+	if got := WithTier("do it", "frontier"); got != "Tier: frontier\ndo it" || !tierLineRe().MatchString(got) {
+		t.Errorf("frontier WithTier = %q, want a matching Tier: frontier line", got)
+	}
+	if names := TierNames(); names[len(names)-1] != "frontier" || TierEffort(models.Fable) != models.EffortHigh {
+		t.Errorf("TierNames = %v, TierEffort(fable) = %q; want frontier last, high", names, TierEffort(models.Fable))
+	}
 }
 
 func TestHopAliasTierLineBeatsClassifier(t *testing.T) {

@@ -264,3 +264,11 @@ func TestClassifierModelSkipsIgnoredAndAbove(t *testing.T) {
 		}
 	}
 }
+
+func TestAliasTier(t *testing.T) {
+	for alias, want := range map[string]string{Haiku: "fast", Sonnet: "standard", Opus: "deep", Fable: "frontier", "x": ""} {
+		if got := AliasTier(alias); got != want {
+			t.Errorf("AliasTier(%q) = %q, want %q", alias, got, want)
+		}
+	}
+}

@@ -189,7 +189,7 @@ func RotationPool(cands []Candidate, tier string, tools bool) []string {
 	for _, c := range cands {
 		r := RankOf(c.Model)
 		if !eligible(r, c, tier, tools) || r.Rotate != nil && !*r.Rotate ||
-			r.Known && (r.Capability < rule.Min || r.Cost > rule.MaxCost || !rule.admits(r.Match)) {
+			!rule.admits(r.Match) || r.Known && (r.Capability < rule.Min || r.Cost > rule.MaxCost) {
 			continue
 		}
 		out = append(out, c.Model)

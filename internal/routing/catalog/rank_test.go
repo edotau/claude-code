@@ -160,6 +160,9 @@ func TestRotationPoolDeepFrontierSplit(t *testing.T) {
 	if got, want := RotationPool(in, "frontier", false), []string{"claude-fable-5-2", "gpt-6-2-astra", "gemini-4-argon"}; !slices.Equal(got, want) {
 		t.Errorf("frontier pool = %v, want %v", got, want)
 	}
+	if got := RotationPool(cands("no-such-model"), "frontier", false); len(got) != 0 {
+		t.Errorf("unknown id in the frontier pool = %v, want none", got)
+	}
 }
 
 // A row marked rotate false leaves every rotation pool in both spellings yet stays ranked and pickable when typed.

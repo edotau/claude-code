@@ -502,7 +502,7 @@ type autoNeed struct {
 func autoQuery(q ModelQuery) (ModelQuery, autoNeed) {
 	alias, signal := briefTier(q)
 	q.Default = alias
-	need := autoNeed{tier: tierOf(alias), signal: signal}
+	need := autoNeed{tier: models.AliasTier(alias), signal: signal}
 	typed, pinned := IsAuto(q.Model), IsAuto(q.PinModel)
 	if !pinned {
 		need.pin = q.PinModel
@@ -517,7 +517,7 @@ func autoQuery(q ModelQuery) (ModelQuery, autoNeed) {
 	}
 	if need.tier == "" {
 		q.Default = untieredAuto(q.Agent)
-		need.tier, need.signal = tierOf(q.Default), "no brief"
+		need.tier, need.signal = models.AliasTier(q.Default), "no brief"
 	}
 	q.Model, q.PinModel = "", ""
 	return q, need
@@ -532,16 +532,6 @@ func briefTier(q ModelQuery) (string, string) {
 		return t.Alias, t.Signal
 	}
 	return TaskTier(q.Task)
-}
-
-// tierOf is the tier word whose alias is alias; "" for none.
-func tierOf(alias string) string {
-	for tier, a := range models.TierAliases {
-		if a == alias {
-			return tier
-		}
-	}
-	return ""
 }
 
 // TierEffort is the reasoning effort a task-tier alias runs at; "" for no tier.

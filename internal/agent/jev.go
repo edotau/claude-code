@@ -85,12 +85,7 @@ func tierName(brief string) string {
 	if alias == models.Fable {
 		alias = models.Opus // Jev stays 3-tier: a frontier brief is labelled deep
 	}
-	for name, a := range models.TierAliases {
-		if a == alias {
-			return name
-		}
-	}
-	return ""
+	return models.AliasTier(alias)
 }
 
 var jevMemo sync.Map // sha256(kind, brief) -> func() T: concurrent askers share one call
