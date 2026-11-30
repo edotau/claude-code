@@ -622,7 +622,7 @@ func failingTarget(log, kind string) string {
 	for _, m := range goFail.FindAllSubmatch(data, -1) {
 		pkgs = append(pkgs, string(m[1]))
 	}
-	for _, line := range bytes.SplitSeq(data, []byte("\n")) { // `go test -json` rows: a package-level fail has no Test
+	for line := range bytes.SplitSeq(data, []byte("\n")) { // `go test -json` rows: a package-level fail has no Test
 		var ev struct{ Action, Package, Test string }
 		if json.Unmarshal(line, &ev) == nil && ev.Action == "fail" && ev.Test == "" && ev.Package != "" {
 			pkgs = append(pkgs, ev.Package)
