@@ -167,6 +167,9 @@ func (s simplifyStage) laneGuard(ctx context.Context, tree string) (func() error
 		if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree {
 			return errors.Join(err, s.undoLaneWrites(ctx, tree), os.WriteFile(path, idx, 0o600))
 		}
+		if cur, err := os.ReadFile(path); err != nil || !bytes.Equal(cur, idx) { // staged or unstaged only
+			return errors.Join(err, os.WriteFile(path, idx, 0o600), errors.New("simplify: the leaf changed the lane's index; put back"))
+		}
 		return nil
 	}, nil
 }
