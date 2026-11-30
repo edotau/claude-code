@@ -270,6 +270,9 @@ func TestParseUsageReply(t *testing.T) {
 		{"banner then JSON line", "agy v1 starting\n" + usage + "\n", "U", true},
 		{"response only", bare, "B", true},
 		{"bare line before usage line", bare + "\n" + usage, "U", true},
+		{"non-SUCCESS status", `{"status":"ERROR","response":"E","command":{"name":"usage"}}`, "", false},
+		{"usage with empty response beats bare text", bare + "\n" + `{"status":"SUCCESS","response":"","command":{"name":"usage"}}`, "", true},
+		{"malformed JSON", `{"status":"SUCCESS","response":`, "", false},
 		{"unrelated command only", other, "", false},
 		{"plain text", "Gemini Models\tWeekly\t9%\n", "", false},
 	}

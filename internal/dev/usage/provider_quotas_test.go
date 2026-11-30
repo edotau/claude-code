@@ -437,6 +437,17 @@ func TestAntigravityQuotasParsesFixture(t *testing.T) {
 	}
 }
 
+// TestAntigravityQuotasPrettyPrintedJSON: multiline JSON carrying a usage command parses through ParseUsageReply.
+func TestAntigravityQuotasPrettyPrintedJSON(t *testing.T) {
+	stubAgy(t, func(context.Context) ([]byte, error) {
+		return []byte("{\n  \"status\": \"SUCCESS\",\n  \"command\": {\n    \"name\": \"usage\",\n    \"data\": {\n      \"groups\": [\n        {\"name\": \"G\", \"buckets\": [{\"window\": \"weekly\", \"remaining_fraction\": 0.75}]}\n      ]\n    }\n  }\n}\n"), nil
+	})
+	got := antigravityQuotas(context.Background())
+	if len(got) != 1 || got[0].Group != "G" || got[0].Window != "weekly" || got[0].UsedPct != 25 || got[0].Note != "" {
+		t.Errorf("rows = %+v, want one G/weekly row at 25%%", got)
+	}
+}
+
 // TestAntigravityQuotasDisabledBucketOmitted: the fixture's disabled "Legacy Limit" bucket produces no row.
 func TestAntigravityQuotasDisabledBucketOmitted(t *testing.T) {
 	stubAgy(t, func(context.Context) ([]byte, error) { return readAgyFixture(t), nil })

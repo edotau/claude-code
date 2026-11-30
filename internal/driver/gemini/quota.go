@@ -173,12 +173,12 @@ type UsageReply struct {
 func ParseUsageReply(out []byte) (UsageReply, bool) {
 	var bare UsageReply
 	found := false
-	candidates := append([][]byte{out}, bytes.Split(out, []byte("\n"))...)
-	for _, b := range candidates {
+	// try reports a usage-command reply (done); a bare reply is only remembered.
+	try := func(b []byte) (UsageReply, bool) {
 		b = bytes.TrimSpace(b)
 		var res UsageReply
 		if len(b) == 0 || b[0] != '{' || json.Unmarshal(b, &res) != nil || res.Status != "SUCCESS" {
-			continue
+			return res, false
 		}
 		if res.Command.Name == "usage" {
 			return res, true
@@ -186,6 +186,17 @@ func ParseUsageReply(out []byte) (UsageReply, bool) {
 		// a reply without the command block still carries the text grid in "response"
 		if !found && res.Command.Name == "" && res.Response != "" {
 			bare, found = res, true
+		}
+		return res, false
+	}
+	if res, ok := try(out); ok {
+		return res, true
+	}
+	if bytes.IndexByte(out, '\n') >= 0 {
+		for line := range bytes.SplitSeq(out, []byte("\n")) {
+			if res, ok := try(line); ok {
+				return res, true
+			}
 		}
 	}
 	return bare, found
