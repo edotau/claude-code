@@ -633,7 +633,7 @@ func TestDreamIgnoresOlderLayoutStamp(t *testing.T) {
 	}
 }
 
-func TestDreamApplySideProposesCandidatesAndTests(t *testing.T) {
+func TestDreamApplySideProposesCandidates(t *testing.T) {
 	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "feedback", "feedback-a.md"), "x\n")
 	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "note-c.md"), "x\n")
@@ -645,26 +645,19 @@ func TestDreamApplySideProposesCandidatesAndTests(t *testing.T) {
 	bad.ID, bad.Kind = "fc-b", "nonsense"
 	var out strings.Builder
 	var r dreamRan
-	err := r.applySide(Batch{Candidates: []candidate{bad, good}, TestProposals: []testProposal{
-		{Pkg: "internal/x", Case: "empty input", Reason: "nil path"}, {Pkg: "internal/x", Case: "no reason"}}}, &out)
-	if err == nil || !strings.Contains(err.Error(), "not written: [candidate fc-b, test proposal no reason]") {
+	err := r.applySide(Batch{Candidates: []candidate{bad, good}}, &out)
+	if err == nil || !strings.Contains(err.Error(), "not written: [candidate fc-b]") {
 		t.Errorf("partial side result: %v", err)
 	}
 	data := mustRead(t, filepath.Join(paths.MemoryStoreDir(), filepath.FromSlash(candidatesRel)))
 	if !strings.Contains(data, `"fc-a"`) || strings.Contains(data, "fc-b") {
 		t.Errorf("candidates file: %s", data)
 	}
-	tests := mustRead(t, testProposalsFile())
-	if !strings.Contains(tests, "empty input") || strings.Contains(tests, "no reason") || !strings.Contains(tests, `"source":"dream"`) {
-		t.Errorf("test proposals: %s", tests)
+	if !slices.Equal(r.changed, []string{candidatesRel}) {
+		t.Errorf("changed = %v, want the candidates file", r.changed)
 	}
-	if !slices.Equal(r.changed, []string{candidatesRel, "techdebt/tests.jsonl"}) {
-		t.Errorf("changed = %v, want the candidates and test-proposal files", r.changed)
-	}
-	for _, want := range []string{"candidate fc-b: rejected", "test proposal no reason: rejected"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("log lacks %q: %s", want, out.String())
-		}
+	if want := "candidate fc-b: rejected"; !strings.Contains(out.String(), want) {
+		t.Errorf("log lacks %q: %s", want, out.String())
 	}
 }
 
@@ -752,7 +745,7 @@ func TestDreamBatchSchemaCarriesSideArrays(t *testing.T) {
 		t.Error("only the dream schema carries the side arrays")
 	}
 	typed := dreamProcedure()
-	for _, phase := range []string{"## Phase 5b", "## Phase 5c", "## Phase 5d"} {
+	for _, phase := range []string{"## Phase 5b", "## Phase 5d"} {
 		if strings.Count(typed, phase) != 1 {
 			t.Errorf("typed procedure lacks %q exactly once", phase)
 		}
@@ -807,17 +800,15 @@ func sideRollbackFixture(t *testing.T) (dreamRan, Batch, []string) {
 	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "note-c.md"), "x\n")
 	candidateFile := filepath.Join(paths.MemoryStoreDir(), filepath.FromSlash(candidatesRel))
 	write(t, candidateFile, "# Feedback candidates\n\n```jsonl\n```\n")
-	write(t, testProposalsFile(), "{\"pkg\":\"old\",\"case\":\"old\",\"reason\":\"old\"}\n")
 	write(t, Path("conventions.md"), "# Conventions\n\n- Old rule <!-- id:1234abcd -->\n")
 	_, base, files, docs, err := dreamListing()
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := Batch{Ops: []Op{{Op: "update", ID: "1234abcd", Read: contentRefs(docs)["1234abcd"], Text: "New rule"}},
-		Candidates:    []candidate{{ID: "fc-a", Evidence: []string{"feedback/feedback-a.md", "notes/note-c.md"}, Repeats: 1, Change: "Add a hook.", Target: "unknown", Kind: "hook", Size: "small"}},
-		TestProposals: []testProposal{{Pkg: "internal/x", Case: "empty input", Reason: "nil path"}},
-		PlanTasks:     []PlanTaskOp{{Plan: plan, ID: "Phase 1.1", Action: "done", Sha: "abc1234"}}}
-	return dreamRan{base: base, files: files, docs: docs, plan: startPlanPhase(work)}, b, []string{candidateFile, testProposalsFile(), plan}
+		Candidates: []candidate{{ID: "fc-a", Evidence: []string{"feedback/feedback-a.md", "notes/note-c.md"}, Repeats: 1, Change: "Add a hook.", Target: "unknown", Kind: "hook", Size: "small"}},
+		PlanTasks:  []PlanTaskOp{{Plan: plan, ID: "Phase 1.1", Action: "done", Sha: "abc1234"}}}
+	return dreamRan{base: base, files: files, docs: docs, plan: startPlanPhase(work)}, b, []string{candidateFile, plan}
 }
 
 func TestDreamSideEntriesWaitForBank(t *testing.T) {
@@ -839,7 +830,7 @@ func TestDreamSideEntriesWaitForBank(t *testing.T) {
 	if len(r.changed) != 0 || len(r.plan.wrote) != 0 {
 		t.Errorf("refused batch recorded writes: %v %v", r.changed, r.plan.wrote)
 	}
-	b.TestProposals[0].Reason = "two\nlines" // one bad side entry fails the whole batch before the bank is written
+	b.Candidates[0].Change = "two\nlines" // one bad side entry fails the whole batch before the bank is written
 	answer, _ = json.Marshal(b)
 	if err := r.applyAnswer(string(answer), io.Discard); err == nil || !strings.Contains(err.Error(), "rejected") {
 		t.Errorf("a bad side entry did not stop the batch: %v", err)
@@ -879,7 +870,6 @@ func TestDreamValidateSideRejectsBadStrikeAndDuplicates(t *testing.T) {
 		"reason":    strike("bogus", "note:feedback/x.md"),
 		"evidence":  strike("obsolete", "see notes"),
 		"duplicate": {PlanTasks: []PlanTaskOp{task, task}},
-		"dup-test":  {TestProposals: []testProposal{b.TestProposals[0], b.TestProposals[0]}},
 	} {
 		if err := r.validateSide(bad); err == nil {
 			t.Errorf("%s: validateSide accepted the batch", name)
@@ -887,34 +877,6 @@ func TestDreamValidateSideRejectsBadStrikeAndDuplicates(t *testing.T) {
 	}
 	if err := r.validateSide(strike("obsolete", "note:feedback/x.md")); err != nil {
 		t.Errorf("valid strike rejected: %v", err)
-	}
-}
-
-func TestDreamPreflightRefusesMalformedSideFile(t *testing.T) {
-	r, b, _ := sideRollbackFixture(t)
-	write(t, testProposalsFile(), "not json\n")
-	answer, _ := json.Marshal(b)
-	err := r.applyAnswer(string(answer), io.Discard)
-	if err == nil || !refused(err) || !strings.Contains(err.Error(), "test proposals file") {
-		t.Fatalf("want a preflight refusal naming the tests file: %v", err)
-	}
-	if !strings.Contains(mustRead(t, Path("conventions.md")), "Old rule") {
-		t.Error("bank was written despite the refusal")
-	}
-}
-
-func TestDreamSideFailureNamesAppliedAndNot(t *testing.T) {
-	r, b, _ := sideRollbackFixture(t)
-	if err := os.Remove(testProposalsFile()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(testProposalsFile(), 0o700); err != nil { // an unwritable destination: a real I/O failure
-		t.Fatal(err)
-	}
-	err := r.applySide(b, io.Discard)
-	want := "written: [candidate fc-a, plan task " + filepath.Base(b.PlanTasks[0].Plan) + ":Phase 1.1]; not written: [test proposal internal/x/empty input]"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("accounting missing: %v", err)
 	}
 }
 

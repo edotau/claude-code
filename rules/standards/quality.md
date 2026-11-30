@@ -132,10 +132,10 @@ before landing.
   MEDIUM+ (`--no-verify` skips it). Lanes merged into a collector (`worktree collapse`, `land --drain`) get one review,
   on the collector's combined patch, not one per child lane.
 - **Leftovers:** a finding left after the loop is fixed, contested with a `file:line` cite, or filed by main with
-  `review resolve <ledger> <id> techdebt`; the loop never files techdebt itself. Every finding at or above the bar is
-  resolved this way; never park findings. Rounds, retry-once-then-`not run`, settle/contest-needs-`file:line`, churn
-  and the stop decision are kept by the round ledger in Go (`claude-code review round <ledger>`, `review resolve`), not
-  by this rule (owner, 2026-11-29).
+  `review resolve <ledger> <id> techdebt`; the loop never files techdebt itself, and a test gap is dropped (R39).
+  Every finding at or above the bar is resolved this way; never park findings. Rounds,
+  retry-once-then-`not run`, settle/contest-needs-`file:line`, churn and the stop decision are kept by the round
+  ledger in Go (`claude-code review round <ledger>`, `review resolve`), not by this rule (owner, 2026-11-29).
 
 A leaf returns using the host's selected transport (`internal/assets/brief/brief.tmpl`, which carries or renders the
 `UNFIXED:` summary; review-only tasks report findings); main fixes or decides immediately without asking (its

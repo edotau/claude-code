@@ -32,7 +32,8 @@ Scope a module or repo. Inspect files changed in the last ten commits (fallback:
 `TODO|FIXME|HACK|XXX|NOQA` with `git grep -n -E`; read files with the most markers.
 Score each item 1–5 on Impact, Risk, Effort: `Priority = (Impact + Risk) × (6 − Effort)` (max 50).
 Give the top three fixes, highest first: `| Score | Category | File(s) | Description | Impact | Risk | Effort |`.
-When asked to fix, apply the top item, rerun the search, continue; stop at a design decision.
+A missing test is no item (R39). When asked to fix, apply the top item, rerun the search, continue;
+stop at a design decision.
 Adapted from anthropics/knowledge-work-plugins (engineering), Apache-2.0.
 
 ## Lenses

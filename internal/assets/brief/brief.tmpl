@@ -22,7 +22,7 @@ Task:
 - Never read/export live vault or provider config (`vault ls`, `vault get`) unless the brief names it; use fixtures.
 - Edit only the owned files; a package owns the `_test.go` of each owned source file. A compile error in a file you do
   not own is reported, not fixed.
-- Write no tests and run no benchmarks (`rules/standards/quality.md` → Verification Order step 3); test cases are proposals in the hand-back, as a ```proposed_tests fence in the full report (JSON lines, Go reads it there), e.g. {"pkg":"internal/x","case":"empty input → error","reason":"guards the nil path","runtime":"<5ms"}; a bug fix shows its live
+- Write no tests and run no benchmarks (`rules/standards/quality.md` → Verification Order step 3); propose no test and file none as techdebt (R39); a bug fix shows its live
   before/after run. Return via the selected transport (`UNFIXED: none` or `UNFIXED: <item>; <item>` ends text-only returns or precedes a JSON fence; tool/JSON-only returns build it from `unfixed`). Name packages, never
   `go build ./...`, `go vet ./...` or tree patterns.
 - Write `TASK:` before a behavior change, `ISSUE:` (other sites found) after a defect fix.

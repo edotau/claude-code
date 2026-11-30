@@ -14,6 +14,22 @@ import (
 // resTechdebt is the settled outcome main sets with `review resolve <ledger> <id> techdebt`: filed, never fixed.
 const resTechdebt = "techdebt"
 
+// resDropped is a techdebt resolution rewritten for a test-gap finding: R39 files no test as techdebt.
+const resDropped = "dropped"
+
+var testGapRE = regexp.MustCompile(`(?i)\b(no|missing|lacks?|lacking|without|add(?:ing)?|needs?|not covered by)\b[^.;]{0,40}\b(tests?|test cases?|test coverage)\b|\buntested\b`)
+
+// isTestGap reports whether a finding's claim asks for a test (no test covers, add a test, missing regression test).
+func isTestGap(claim string) bool { return testGapRE.MatchString(claim) }
+
+// dropTestGap rewrites a techdebt resolution of a test-gap claim to dropped.
+func dropTestGap(kind, claim string) string {
+	if kind == resTechdebt && isTestGap(claim) {
+		return resDropped
+	}
+	return kind
+}
+
 // repoRel is f as a slash path relative to root, as the diff names it.
 func repoRel(root, f string) string {
 	if filepath.IsAbs(f) {

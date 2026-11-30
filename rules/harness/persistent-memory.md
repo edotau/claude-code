@@ -127,8 +127,8 @@ advice). Dream archives overflow; activeContext/progress split by section into m
   Review rejects unknown fields, fewer than two evidence files, missing store evidence, outside targets,
   duplicate ids and credentials. Approved/enforced records carry status/enforced_by and are skipped.
   After owner approval main runs `feedback approve <id>`, its launch, then `feedback close <id> <sha|file:line>`;
-  closing is refused in memory jobs and commit shas must be on main. Test proposals go to `techdebt/tests.jsonl`
-  (Go-kept); `techdebt/tests.md` stays the owner's.
+  closing is refused in memory jobs and commit shas must be on main. `techdebt/tests.md` stays the owner's; no
+  test is filed there (R39).
 - **memory index:** capture model-added index entries, regenerate MEMORY/catalog, rotate history and commit the store.
   Dry-run writes nothing. Index/dream/update/review refresh the cached session-start notice;
   review adds 14 days of hook verdict/cap counts, while `--notice` omits them.

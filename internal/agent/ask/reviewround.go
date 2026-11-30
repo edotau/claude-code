@@ -61,7 +61,7 @@ type roundFinding struct {
 	File       string   `json:"file"`
 	Line       int      `json:"line"`
 	Claim      string   `json:"claim"`
-	Resolution string   `json:"resolution,omitempty"` // "", "fix", "contest" or "escalate"
+	Resolution string   `json:"resolution,omitempty"` // "", "fix", "contest", "escalate", "techdebt" or "dropped"
 	Cite       string   `json:"cite,omitempty"`
 	FixSpan    *fixSpan `json:"fix_span,omitempty"`
 	Reopened   bool     `json:"reopened,omitempty"`
@@ -268,7 +268,7 @@ func (st *reviewFile) resolve(root, id, kind, cite string) error {
 	default:
 		return fmt.Errorf("review: resolution %q is not fix, contest, escalate or techdebt", kind)
 	}
-	f.Resolution = kind
+	f.Resolution = dropTestGap(kind, f.Claim)
 	if kind != "fix" {
 		st.Settled = append(st.Settled, *f)
 	}
@@ -351,7 +351,7 @@ func (st *reviewFile) churn(n int) (findingID, fixID string, ok bool) {
 }
 
 func settledRes(f roundFinding) bool {
-	return f.Resolution == "contest" || f.Resolution == "escalate" || f.Resolution == resTechdebt
+	return f.Resolution == "contest" || f.Resolution == "escalate" || f.Resolution == resTechdebt || f.Resolution == resDropped
 }
 
 func (r reviewRound) notRun() int {
@@ -451,7 +451,7 @@ func settledBlock(settled []roundFinding) string {
 	var b strings.Builder
 	b.WriteString("\n\n" + settledHead + "\n")
 	for _, f := range settled {
-		how := cmp.Or(map[string]string{"escalate": "escalated", resTechdebt: "filed as techdebt"}[f.Resolution], "contest: "+f.Cite)
+		how := cmp.Or(map[string]string{"escalate": "escalated", resTechdebt: "filed as techdebt", resDropped: "dropped under R39"}[f.Resolution], "contest: "+f.Cite)
 		fmt.Fprintf(&b, "%s:%d %s %s (%s)\n", f.File, f.Line, f.Severity, oneLine(f.Claim), how)
 	}
 	return b.String()
@@ -850,6 +850,10 @@ func ResolveFinding(ledger, finding, kind, cite, span string) error {
 		}
 		if err := st.resolve(root, finding, kind, cite); err != nil {
 			return err
+		}
+		if f := st.find(finding); f.Resolution == resDropped {
+			fmt.Printf("review: %s is a test gap: dropped under R39, not filed as techdebt\n", finding)
+			return nil
 		}
 		if kind == resTechdebt {
 			_, err := fileTechdebt(root, *st.find(finding), st.ID, time.Now())

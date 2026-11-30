@@ -879,7 +879,7 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 }
 
 // fixerNoTests is the leaf rule every fixer prompt carries.
-const fixerNoTests = "Write no tests, run no test of any shape, run no benchmark; propose a test case in your answer instead."
+const fixerNoTests = "Write no tests, run no test of any shape, run no benchmark; propose no test."
 
 // editPrompt is the writable ask's task: only the findings triaged fix, each with its plan line.
 func editPrompt(root, concept string, fixes []roundFinding, plans []string) string {

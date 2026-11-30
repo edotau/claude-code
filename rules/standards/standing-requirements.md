@@ -32,8 +32,8 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only. Enforced by credential
   redaction and `secrets-out`/`secrets-end`.
-- **R15 Plan tests:** one basic test per feature, written without asking; the test-size rule is R21. Long tests defer
-  to dream. Enforced in templates and dream Phase 5c.
+- **R15 Plan tests:** one basic test per feature, written without asking; the test-size rule is R21. A test gap is
+  never filed (R39). Enforced in templates.
 - **R16 Test time:** dispatched leaves run no test; main may run a narrowed run in the collector about to land; the
   suite runs once at the head (`quality.md` → Verification Order step 3, `testing-guidelines.md` → Head test; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfiltration reviews go to Gemini first. GPT briefs ask about

@@ -89,8 +89,7 @@ func dreamDue(now time.Time) bool {
 	if ok && fails > 0 {
 		return true
 	}
-	names, err := newReports(proposalWatermark().Add(watermarkSlack))
-	return newestMtime().After(stamp) || len(names) > 0 || err != nil
+	return newestMtime().After(stamp)
 }
 
 // dreamOptions drive one consolidation.
@@ -276,7 +275,6 @@ func dreamLocked(o dreamOptions) dreamRan {
 	}
 	since, _, _ := effectiveStamp(time.Now()) // no stamp: the zero time lists every file
 	changed := dreamChanged(since)
-	r.archiveErr = errors.Join(r.archiveErr, dreamIngest(o.out))
 	prompt := agentDreamPrompt(changed)
 	listing, base, files, docs, err := dreamListing()
 	r.prompt, r.base, r.files, r.docs, r.runErr = prompt+listing, base, files, docs, err
@@ -397,7 +395,6 @@ func (r *dreamRan) runAgent(o dreamOptions) {
 		err = r.job.named(err)
 	}
 	r.runErr = err
-	r.archiveErr = errors.Join(r.archiveErr, dreamIngest(o.out))
 }
 
 // retryAnswer gives the one code-mode fallback the failure and a fresh listing, then applies its corrected batch.
@@ -470,9 +467,6 @@ func sideLabels(b Batch) []string {
 	for _, c := range b.Candidates {
 		out = append(out, "candidate "+c.ID)
 	}
-	for _, p := range b.TestProposals {
-		out = append(out, "test proposal "+p.Pkg+"/"+p.Case)
-	}
 	for _, t := range b.PlanTasks {
 		out = append(out, "plan task "+filepath.Base(t.Plan)+":"+t.ID)
 	}
@@ -505,32 +499,11 @@ func checkSideCandidate(c candidate, seen map[string]int) (string, error) {
 	return string(line), err
 }
 
-// checkSideTest validates one test proposal and returns its parsed form.
-func checkSideTest(p testProposal) (testProposal, error) {
-	line, _ := json.Marshal(p)
-	checked, err := parseProposalLine(string(line))
-	if err != nil {
-		return checked, err
-	}
-	return checked, oneLineFields(p.Pkg, p.Case, p.Reason, p.Runtime)
-}
-
 func (r *dreamRan) validateSide(b Batch) error {
 	seen := map[string]int{}
 	for _, c := range b.Candidates {
 		if _, err := checkSideCandidate(c, seen); err != nil {
 			return fmt.Errorf("candidate %s: rejected: %w", c.ID, err)
-		}
-	}
-	keys := map[string]bool{}
-	for _, p := range b.TestProposals {
-		_, err := checkSideTest(p)
-		if keys[p.key()] {
-			err = errors.New("listed twice in one batch (same package and case)")
-		}
-		keys[p.key()] = true
-		if err != nil {
-			return fmt.Errorf("test proposal %s: rejected: %w", p.Case, err)
 		}
 	}
 	taken := map[[2]string]bool{}
@@ -552,15 +525,6 @@ func (r *dreamRan) validateSide(b Batch) error {
 func (r *dreamRan) preflightSide(b Batch) error {
 	if err := preflightCandidates(b.Candidates); err != nil {
 		return err
-	}
-	if len(b.TestProposals) > 0 {
-		old, err := os.ReadFile(testProposalsFile())
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("test proposals file: %w", err)
-		}
-		if _, err := mergeProposals(b.TestProposals, old); err != nil {
-			return fmt.Errorf("test proposals file: %w", err)
-		}
 	}
 	return checkOpenPlanTasks(b.PlanTasks)
 }
@@ -644,34 +608,10 @@ func (r *dreamRan) applySide(b Batch, out io.Writer) error {
 		}
 		l.record("candidate "+c.ID, err)
 	}
-	r.applySideTests(b.TestProposals, l)
 	for _, t := range b.PlanTasks {
 		l.record("plan task "+filepath.Base(t.Plan)+":"+t.ID, r.applyPlanTask(t))
 	}
 	return l.err()
-}
-
-func (r *dreamRan) applySideTests(proposals []testProposal, l *sideLedger) {
-	var tests []testProposal
-	for _, p := range proposals {
-		checked, err := checkSideTest(p)
-		if err != nil {
-			l.record("test proposal "+p.Case, err)
-			continue
-		}
-		checked.Source = "dream"
-		tests = append(tests, checked)
-	}
-	if len(tests) == 0 {
-		return
-	}
-	_, err := appendTestProposals(testProposalsFile(), tests)
-	if err == nil {
-		r.note("techdebt/tests.jsonl")
-	}
-	for _, p := range tests {
-		l.record("test proposal "+p.Pkg+"/"+p.Case, err)
-	}
 }
 
 // oneLineFields is the Go side of the schema's one-line, 200-character string fields.
@@ -756,16 +696,6 @@ func dreamWritePresent(before, after, actual Doc) bool {
 		}
 	}
 	return true
-}
-
-// dreamIngest keeps new reports' proposed tests and reports a failure on out as well as returning it.
-func dreamIngest(out io.Writer) error {
-	err := ingestTestProposals(out)
-	if err != nil {
-		err = fmt.Errorf("test proposals: %w", err)
-		fmt.Fprintln(out, "memory dream:", err)
-	}
-	return err
 }
 
 // dreamRunLine is the receipt: "ran on" only for a success, else the failure's first line; local runs say so.

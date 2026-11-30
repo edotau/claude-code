@@ -39,8 +39,8 @@ A stale-entries finding becomes a `close` op, not a markdown table. For example:
 
 Do not archive overflow, enforce caps, rotate sessions, remove exact duplicate bullets, merge repeated
 headings, or re-propose existing feedback-candidate ids. Go owns these mechanical steps. Do not edit
-`MEMORY.md`, index files, rules, skills or `CLAUDE.md`; candidates, test proposals and plan tasks go
-only through the batch arrays of Phases 5b-5d.
+`MEMORY.md`, index files, rules, skills or `CLAUDE.md`; candidates and plan tasks go
+only through the batch arrays of Phases 5b and 5d.
 
 ## Phase 4: Refresh state
 
@@ -63,12 +63,6 @@ snapshot, or one path plus `repeats` of at least 2), `repeats`, `change` (one se
 (`small|medium|large`). Cite only note paths named in the changed-file list; you cannot read their text, so judge a
 recurrence from the snapshot entries alone. Go appends it to the candidates file and rejects a repeated id or a
 credential-shaped string.
-
-## Phase 5c: Test proposals
-
-A test worth writing that you did not write goes in the batch's `test_proposals` array (at most 10), each
-`{"pkg":"internal/x","case":"empty input → error","reason":"guards the nil path","runtime":"<5ms"}`; `runtime` is
-optional. Go dedupes on package plus case and keeps the list; never write it yourself.
 
 ## Phase 5d: Plans audit
 

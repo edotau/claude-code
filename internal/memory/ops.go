@@ -59,10 +59,9 @@ type Op struct {
 
 // Batch is the model's whole answer.
 type Batch struct {
-	Ops           []Op           `json:"ops"`
-	Candidates    []candidate    `json:"candidates,omitempty"`     // dream 5b: feedback candidates, proposed by Go
-	TestProposals []testProposal `json:"test_proposals,omitempty"` // dream 5c: tests proposed, not written
-	PlanTasks     []PlanTaskOp   `json:"plan_tasks,omitempty"`     // dream 5d: open plan tasks to tick or strike
+	Ops        []Op         `json:"ops"`
+	Candidates []candidate  `json:"candidates,omitempty"` // dream 5b: feedback candidates, proposed by Go
+	PlanTasks  []PlanTaskOp `json:"plan_tasks,omitempty"` // dream 5d: open plan tasks to tick or strike
 
 	goOps bool // Go maintenance built this batch: opArchive ops are accepted; never decoded from a model answer
 }
@@ -80,7 +79,7 @@ type PlanTaskOp struct {
 	Evidence string `json:"evidence,omitempty"`
 }
 
-const maxSideOps = 10 // each of candidates, test_proposals and plan_tasks
+const maxSideOps = 10 // each of candidates and plan_tasks
 
 // OpResult is what Go did with one op; Outcome is DreamOK, DreamNoop or DreamFailed.
 type OpResult struct {
@@ -112,8 +111,8 @@ func (b Batch) validateOps(goOps bool) error {
 	if n > maxBatchOps {
 		return fmt.Errorf("%d ops, at most %d", n, maxBatchOps)
 	}
-	if max(len(b.Candidates), len(b.TestProposals), len(b.PlanTasks)) > maxSideOps {
-		return fmt.Errorf("candidates, test_proposals and plan_tasks take at most %d entries each", maxSideOps)
+	if max(len(b.Candidates), len(b.PlanTasks)) > maxSideOps {
+		return fmt.Errorf("candidates and plan_tasks take at most %d entries each", maxSideOps)
 	}
 	for i, o := range b.Ops {
 		err := o.check()
@@ -871,7 +870,7 @@ func opRulesSchema() []schemaObj {
 // BatchSchema is the JSON Schema of Batch's ops, built from Op's json fields and the enum lists above.
 func BatchSchema() string { return jsonString(batchSchema(nil)) }
 
-// dreamBatchSchema is BatchSchema plus the dream-only candidates, test_proposals and plan_tasks arrays.
+// dreamBatchSchema is BatchSchema plus the dream-only candidates and plan_tasks arrays.
 func dreamBatchSchema() string { return jsonString(batchSchema(dreamSideSchema())) }
 
 func strField(rules schemaObj) schemaObj {
@@ -885,7 +884,7 @@ func sideArray(required []string, props schemaObj) schemaObj {
 	return schemaObj{"type": "array", "maxItems": maxSideOps, "items": item}
 }
 
-// dreamSideSchema types the three dream-only arrays; Go writes every file from them.
+// dreamSideSchema types the two dream-only arrays; Go writes every file from them.
 func dreamSideSchema() schemaObj {
 	return schemaObj{
 		"candidates": sideArray([]string{"id", "evidence", "repeats", "change", "target", "kind", "size"}, schemaObj{
@@ -893,8 +892,6 @@ func dreamSideSchema() schemaObj {
 			"evidence": schemaObj{"type": "array", "maxItems": 8, "items": strField(nil)},
 			"change":   strField(schemaObj{"maxLength": candidateMaxText}), "target": strField(nil),
 			"kind": schemaObj{"enum": candidateKinds}, "size": schemaObj{"enum": candidateSizes}}),
-		"test_proposals": sideArray([]string{"pkg", "case", "reason"}, schemaObj{
-			"pkg": strField(nil), "case": strField(nil), "reason": strField(nil), "runtime": strField(nil)}),
 		"plan_tasks": sideArray([]string{"plan", "id", "action"}, schemaObj{
 			"plan": strField(nil), "id": strField(nil), "action": schemaObj{"enum": []string{"done", "strike"}},
 			"sha": strField(nil), "reason": schemaObj{"enum": plans.StrikeReasons}, "evidence": strField(nil)}),
