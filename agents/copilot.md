@@ -49,7 +49,7 @@ covers copilot's models too.
 
 ## Procedure
 
-Run the ask once, repeat wait at most twice, and fetch the terminal result once; prefix every tool description with
+Run the ask once, run wait at most twice, and fetch the terminal result once; prefix every tool description with
 `copilot:`.
 
 1. The dispatch hook already wrote the caller's brief to a file and put the exact ask in your prompt
@@ -59,11 +59,10 @@ Run the ask once, repeat wait at most twice, and fetch the terminal result once;
 3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
    running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running". A timeout is not
    completion.
-4. Verify the claim against the working tree and starting baseline in the job's workdir: the diff command printed in
-   your prompt (else `rtk git diff --stat`) is a summary, not proof of ownership or completion — check committed,
-   staged, unstaged and untracked changes against the owned files listed in your prompt, distinguish pre-existing edits
-   (report scope verification incomplete if the baseline is unavailable), and run the `Verify:` command quoted in your
-   prompt, if any, once. A miss goes in the report; never repair it yourself.
+4. Verify the claim in the job's workdir: run the diff command printed in your prompt (else `rtk git diff --stat`) and
+   check that it touches only the owned files listed in your prompt; files dirty before the run may appear, so note them
+   rather than count them as the job's edits. The diff is a summary, not proof of completion. Run the `Verify:` command
+   quoted in your prompt, if any, once. A miss goes in the report; never repair it yourself.
 5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
    report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
    verification.

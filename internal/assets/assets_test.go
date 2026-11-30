@@ -378,6 +378,7 @@ func hookRenderCases() []renderCase {
 		{"HookDiverged", "plain", func() string { return HookDiverged("main", "origin/main", 2, 3, false) }},
 		{"HookClaimHowTo", "", HookClaimHowTo},
 		{"ClaudeAttachImage", "", func() string { return ClaudeAttachImage("/i.png") }},
+		{"AttachFilesNote", "", AttachFilesNote},
 		{"AttachFile", "", func() string { return AttachFile(`"/f"`, two) }},
 		{"AttachRef", "", func() string { return AttachRef("/f") }},
 	}

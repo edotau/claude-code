@@ -102,7 +102,7 @@ var inventory = []struct {
 	{"hooks/notice.tmpl", "tmpl", "HookFailureClaim,HookFailureLine,HookFailuresMore,HookFailuresWarn,HookFixNow,HookNoticeDivergeWarn,HookNoticeDrainWarn,HookNoticeLine", func() []byte { return read("hooks/notice.tmpl") }},
 	{"agent/agy-toolless.txt", "txt", "AgyToolLessPreamble", func() []byte { return read("agent/agy-toolless.txt") }},
 	{"agent/stdin-task.txt", "txt", "PiStdinTask", func() []byte { return read("agent/stdin-task.txt") }},
-	{"agent/attach.tmpl", "tmpl", "AttachRef,ClaudeAttachImage", func() []byte { return read("agent/attach.tmpl") }},
+	{"agent/attach.tmpl", "tmpl", "AttachFilesNote,AttachRef,ClaudeAttachImage", func() []byte { return read("agent/attach.tmpl") }},
 	{"agent/attach-file.tmpl", "tmpl", "AttachFile", func() []byte { return read("agent/attach-file.tmpl") }},
 	{"agent/plan-tasks-head.txt", "txt", "PlanTasksHead", func() []byte { return read("agent/plan-tasks-head.txt") }},
 	{"agent/plan-tasks-empty.txt", "txt", "PlanTasksEmpty", func() []byte { return read("agent/plan-tasks-empty.txt") }},

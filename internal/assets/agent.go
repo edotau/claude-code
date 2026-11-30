@@ -457,6 +457,9 @@ func PiStdinTask() string { return string(read("agent/stdin-task.txt")) }
 
 func ClaudeAttachImage(path string) string { return renderAgent("attach/image", path) }
 
+// AttachFilesNote is the untrusted-data sentence, printed once ahead of the AttachFile blocks.
+func AttachFilesNote() string { return renderAgent("attach/files-note", nil) }
+
 // AttachFile frames one inline attachment; quotedPath is the path already Go-quoted.
 func AttachFile(quotedPath, content string) string {
 	return renderAgent("attach-file.tmpl", tmplFields{"Path": quotedPath, "Data": content})

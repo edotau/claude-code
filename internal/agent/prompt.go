@@ -63,6 +63,7 @@ func AttachInline(prompt string, paths []string) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(prompt)
+	b.WriteString(assets.AttachFilesNote())
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
