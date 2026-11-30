@@ -249,7 +249,7 @@ func TestWithTasksMixedHeadingLevels(t *testing.T) {
 	}
 }
 
-// TestWithTasksCRLF characterizes CURRENT behavior: a stray \r stays before the \n\n at the plan/checklist join.
+// TestWithTasksCRLF: CRLF items are captured, and the Notes insert trims the draft's trailing \r\n at the join.
 func TestWithTasksCRLF(t *testing.T) {
 	plan := "# Plan: X\r\n\r\n### Phase 1 \xe2\x80\x94 parse\r\n\r\n## Step 2: render\r\n"
 	got := string(withTasks([]byte(plan)))
@@ -258,8 +258,8 @@ func TestWithTasksCRLF(t *testing.T) {
 			t.Errorf("missing %q (CRLF item should still be captured without \\r) in:\n%q", want, got)
 		}
 	}
-	if !strings.Contains(got, "render\r\n\n## Tasks\n") {
-		t.Errorf("current: the join before the appended checklist keeps the draft's trailing \\r, got:\n%q", got)
+	if !strings.Contains(got, "render\n\n## Notes\n") {
+		t.Errorf("the join before the inserted Notes drops the draft's trailing \\r, got:\n%q", got)
 	}
 }
 
@@ -765,8 +765,8 @@ func TestPlanGateFixesTitleAndTasks(t *testing.T) {
 		want                 string // updatedInput content prefix, or the deny's missing list
 		fixed                bool
 	}{
-		{"prefix and tasks", core.AgentClaude, "# Migrate X\n\n" + body, "# Plan: Migrate X\n\n" + body + "\n## Tasks\n", true},
-		{"tasks only", core.AgentClaude, "# Plan: X\n\n" + body, "# Plan: X\n\n" + body + "\n## Tasks\n", true},
+		{"prefix and tasks", core.AgentClaude, "# Migrate X\n\n" + body, "# Plan: Migrate X\n\n" + body + "\n## Notes\n", true},
+		{"tasks only", core.AgentClaude, "# Plan: X\n\n" + body, "# Plan: X\n\n" + body + "\n## Notes\n", true},
 		{"prefix only", core.AgentClaude, "# X\n\n" + body + "\n## Tasks\n\n- [ ] a\n", "# Plan: X\n\n" + body + "\n## Tasks\n\n- [ ] a\n", true},
 		{"blank lines then title", core.AgentClaude, "\n\n# X\n" + body, "\n\n# Plan: X\n" + body, true},
 		{"prose before title", core.AgentClaude, "Intro.\n\n# X\n" + body, `"# Plan:", "## Tasks" from`, false},

@@ -57,10 +57,11 @@ target with before/after state and a negative control (or marks it unverified).
 ### Phase 1 — <verb> <object>
 
 **Files:** `path/to/file.go:120-145` (modify), `path/to/new.go` (create)
+**Today:** current behaviour with `file:line` evidence (what the Change replaces).
 **Change:** the exact edit, with the code — functions, signatures, data flow.
 **Verify:** leaf: `claude-code agents lint <owned-files>` (no tests).
-**Head verify (main only):** after landing, live check `<command>` → expected output; head test per
-`rules/standards/testing-guidelines.md` → Head test.
+**Head verify (main only):** after landing, live check `<command>` → expected output; a negative control that
+fails on the old behaviour; head test per `rules/standards/testing-guidelines.md` → Head test.
 **Agent / parallel:** `leaf: <claude|codex|copilot|gemini|opencode|…>`,
 `Agent: <requested agent or in-context>`
 Parallel-safe with Phase N, or depends on Phase M.
@@ -92,7 +93,7 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 
 ## Risks
 
-- **Risk: <what can go wrong>.** What catches it.
+- **Risk: <what can go wrong>.** The check that catches it.
 - NEXT: <follow-up left out of this plan>
 - **Unverified.** What no check in this plan covers.
 
