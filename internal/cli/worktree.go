@@ -342,7 +342,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 			ShowPlan: printLandPlan, ShowResolved: printResolved}, *dryRun)
 	}
 	name := rest[0]
-	if collector := worktree.CollectorForLane(repo, name); collector != "" && !*resume {
+	if collector := worktree.CollectorForLane(repo, name); collector != "" && !*resume && landFlagsSet(fs, "target") == "" {
 		return landIntoCollector(ctx, repo, fs, worktree.CollapseRequest{
 			Collector: collector, Lanes: []string{name}, DryRun: *dryRun, Keep: *noClean, Out: os.Stdout})
 	}
