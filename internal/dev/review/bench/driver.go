@@ -29,8 +29,8 @@ import (
 const (
 	minScoreMSDay = 1000 // design §5: a candidate under 1 s/day is not worth a lane
 	maxReverts    = 2
-	abRounds      = 4
-	abCount       = 2 // 4 rounds x 2 = 8 samples per side, benchstat's 6 plus margin
+	abRounds      = 3
+	abCount       = 3 // 3 rounds x 3 = 9 samples per side
 	leafWait      = "45m"
 	ownerFlag     = "OWNER REVIEW REQUIRED"
 	maxSubject    = 100

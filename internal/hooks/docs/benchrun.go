@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	benchCount     = "8" // benchstat needs at least 6 samples per side for a confidence interval
+	benchCount     = "9" // benchstat needs at least 6 samples per side for a confidence interval
 	benchField     = "harness_bench"
 	benchWorkerArg = "--internal-bench-worker"
 	benchQueueArg  = "--internal-bench-queue"

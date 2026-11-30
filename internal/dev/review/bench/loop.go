@@ -526,12 +526,9 @@ func quietBoth(before, after []Score) map[string]bool {
 // minRegressionPct is the flat regression floor, in percent, used when a benchmark has no CV of its own.
 const minRegressionPct = 2.0
 
-// familyAlpha is the one-sided error rate shared by all benchmarks of a run (Bonferroni-split by benchmark count).
-const familyAlpha = 0.05
-
-// thresholds is each benchmark's smallest counting change in percent: z times its ns/op CV error, Bonferroni-corrected.
+// thresholds is each benchmark's smallest counting change in percent: z times the ns/op CV error of the difference.
 func thresholds(deltas map[string]map[string]Delta, before, after []Score) map[string]float64 {
-	z := math.Sqrt2 * math.Erfinv(1-2*familyAlpha/float64(max(len(deltas), 1)))
+	const z = 1.645 // one-sided 95 %
 	cv := func(scores []Score) map[string][2]float64 {
 		m := map[string][2]float64{}
 		for _, s := range scores {
