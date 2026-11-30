@@ -340,7 +340,9 @@ func backgroundExtraFlags(typed []*flag.Flag, fallback string, native bool) []st
 	for _, f := range typed {
 		switch f.Name {
 		case "user":
-			extra = append(extra, "--user")
+			if f.Value.String() != "" { // --user=false is no identity
+				extra = append(extra, "--user")
+			}
 		case "fallback":
 			extra = append(extra, "--fallback", fallback)
 		case "native":

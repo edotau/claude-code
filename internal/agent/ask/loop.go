@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -572,6 +573,22 @@ func (r *askRun) loopDry(cfg loopCfg, goal string) int {
 	return 0
 }
 
+// identityArgs is the typed argv carrying the run's identity to a nested ask: --user, else its unit's overlay.
+func (r *askRun) identityArgs() []string {
+	u := r.ov.Route()
+	switch as := r.f.as; {
+	case as == "":
+		return nil
+	case as == providers.IdentityUser:
+		return []string{"--user"}
+	case u.Provider == "" || u.Profile == "":
+		return nil // no unit to carry it: the nested ask inherits the run's overlay
+	default:
+		u.Identity = as
+		return []string{"--overlay", agentconfig.OverlayOf(u, "").Doc()}
+	}
+}
+
 func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, wire.Usage, error) {
 	f, c := r.f, &r.conf
 	return func(ctx context.Context, planner, prompt string) (loopPlan, wire.Usage, error) {
@@ -579,9 +596,7 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 		if f.workdir != "" {
 			args = append(args, "--workdir", f.workdir)
 		}
-		if f.as == providers.IdentityUser {
-			args = append(args, "--user")
-		}
+		args = append(args, r.identityArgs()...)
 		if r.typed("fallback") {
 			args = append(args, "--fallback", c.fallback)
 		}
