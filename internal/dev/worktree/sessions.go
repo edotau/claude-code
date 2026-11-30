@@ -481,6 +481,30 @@ func readLooseObject(path string, wantSum []byte) []byte {
 	return raw
 }
 
+// HeadRefTime is the mtime (unix s) of dir's loose branch ref; 0 when detached, packed or unknown.
+func HeadRefTime(dir string) int64 {
+	if hasGitOverrideEnv() {
+		return 0
+	}
+	gitDir, err := gitDirFromPath(dir)
+	if err != nil {
+		return 0
+	}
+	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return 0
+	}
+	ref, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref: ")
+	if !ok || !strings.HasPrefix(ref, "refs/heads/") || !filepath.IsLocal(ref) {
+		return 0
+	}
+	info, err := os.Stat(filepath.Join(dirtyCommonDir(gitDir), ref))
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().Unix()
+}
+
 // HeadCommitTime reads dir's HEAD commit timestamp from its loose commit object, falling back to git log -1.
 func HeadCommitTime(dir string) int64 {
 	if !hasGitOverrideEnv() {

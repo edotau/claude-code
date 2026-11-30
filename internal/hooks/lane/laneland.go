@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
@@ -183,6 +183,31 @@ const laneQueueMax = 5
 // laneTipTime is the commit time of the lane's branch tip (0 when unknown); a seam so tests need no git.
 var laneTipTime = worktree.HeadCommitTime
 
+// laneRefTime is the mtime of the lane's loose branch ref (0 when unknown); a seam so tests need no git.
+var laneRefTime = worktree.HeadRefTime
+
+// laneQueueWait bounds the tip reads; lanes still undecided then stay listed.
+const laneQueueWait = 300 * time.Millisecond
+
+type tipMove struct {
+	i     int
+	moved bool
+}
+
+// collectMoves records up to pending results into drop, giving up at laneQueueWait.
+func collectMoves(done <-chan tipMove, pending int, drop []bool) {
+	timer := time.NewTimer(laneQueueWait)
+	defer timer.Stop()
+	for ; pending > 0; pending-- {
+		select {
+		case r := <-done:
+			drop[r.i] = r.moved
+		case <-timer.C:
+			return
+		}
+	}
+}
+
 // liveQueued is this repo's queued lanes minus those whose branch tip moved after the entry was written.
 func liveQueued(main string) []worktree.QueuedLane {
 	queued := worktree.Queued(main)
@@ -190,15 +215,20 @@ func liveQueued(main string) []worktree.QueuedLane {
 		return nil
 	}
 	drop := make([]bool, len(queued))
-	var wg sync.WaitGroup
+	done := make(chan tipMove, len(queued))
+	pending := 0
 	for i, q := range queued {
 		if !paths.IsDir(q.Lane) {
 			drop[i] = true
 			continue
 		}
-		wg.Go(func() { drop[i] = laneTipTime(q.Lane) > q.QueuedAt }) // one git log per lane, so they overlap
+		if t := laneRefTime(q.Lane); t > 0 && t <= q.QueuedAt {
+			continue // ref unchanged since queueing: live, no commit read
+		}
+		pending++
+		go func() { done <- tipMove{i, laneTipTime(q.Lane) > q.QueuedAt} }()
 	}
-	wg.Wait()
+	collectMoves(done, pending, drop)
 	live := queued[:0]
 	for i, q := range queued {
 		if !drop[i] {
