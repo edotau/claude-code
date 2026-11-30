@@ -952,8 +952,8 @@ func TestClaudeBinaryBinDirOverrideSkipsInstalledVersions(t *testing.T) {
 }
 
 func TestTakeUserBeatsProfileIdentity(t *testing.T) {
-	as, rest := providers.TakeUser([]string{"--model", "x", "--user", "--", "--user"})
-	if as != providers.IdentityUser {
+	as, rest, err := providers.TakeUser([]string{"--model", "x", "--user", "--", "--user"})
+	if err != nil || as != providers.IdentityUser {
 		t.Fatalf("as=%q", as)
 	}
 	if len(rest) != 4 || rest[3] != "--user" {

@@ -91,10 +91,15 @@ func (u userFlag) String() string {
 
 func (u userFlag) Set(v string) error {
 	on, err := strconv.ParseBool(v)
-	if err == nil && on {
+	switch {
+	case err != nil:
+		return err
+	case on:
 		*u.as = providers.IdentityUser
+	case *u.as == providers.IdentityUser:
+		*u.as = ""
 	}
-	return err
+	return nil
 }
 
 func (userFlag) IsBoolFlag() bool { return true }

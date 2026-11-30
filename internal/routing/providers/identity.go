@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // Identity modes for a paired Databricks profile: which credential a launch uses.
@@ -63,21 +65,32 @@ func note(ctx context.Context, msg string) {
 	fmt.Fprintln(spNoteOut, msg)
 }
 
-// TakeUser removes the --user flag from args (it stops at a bare "--"); the identity is IdentityUser when it was there.
-func TakeUser(args []string) (string, []string) {
+// TakeUser removes --user, --user=true and --user=false from args (it stops at a bare "--"); the last one wins.
+func TakeUser(args []string) (string, []string, error) {
 	var as string
 	var rest []string
 	for i, a := range args {
 		if a == "--" {
-			return as, append(rest, args[i:]...)
+			return as, append(rest, args[i:]...), nil
 		}
-		if a == "--user" {
-			as = IdentityUser
+		name, val, hasVal := strings.Cut(a, "=")
+		if name != "--user" {
+			rest = append(rest, a)
 			continue
 		}
-		rest = append(rest, a)
+		on := !hasVal
+		if hasVal {
+			var err error
+			if on, err = strconv.ParseBool(val); err != nil {
+				return "", nil, fmt.Errorf("--user: invalid value %q", val)
+			}
+		}
+		as = ""
+		if on {
+			as = IdentityUser
+		}
 	}
-	return as, rest
+	return as, rest, nil
 }
 
 // IdentityArgs is the typed argv that carries id to `resolve`: --user, --headless, else a route-unit --overlay.

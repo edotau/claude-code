@@ -944,7 +944,10 @@ func helperBin(self string) string {
 
 // Launch launches Claude Code with alias as the main-loop model ("" = opus) and returns the exit code.
 func Launch(alias string, args []string) int {
-	as, args := providers.TakeUser(args)
+	as, args, err := providers.TakeUser(args)
+	if err != nil {
+		return helptext.Fail("%v", err)
+	}
 	opts, rest, err := agent.ParseLaunchArgs(args, true)
 	if err != nil {
 		return helptext.FailUsage("%v", err)
