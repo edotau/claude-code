@@ -320,15 +320,10 @@ func fixAnalyzers(table []suite) ([]*analysis.Analyzer, map[string]suite) {
 	return as, tools
 }
 
-// applyFixes applies each modernize and perfsprint diagnostic's first fix; an overlapping fix is skipped whole.
-func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
-	table, err := suites()
-	if err != nil {
-		return err
-	}
-	as, tools := fixAnalyzers(table)
-	loaded, mu := map[string][]byte{}, sync.Mutex{}
-	parse := func(fset *token.FileSet, name string, src []byte) (*ast.File, error) {
+// recordingParse is a packages ParseFile hook that keeps the bytes of each in-checkout file in loaded.
+func recordingParse(cwd string, loaded map[string][]byte) func(*token.FileSet, string, []byte) (*ast.File, error) {
+	var mu sync.Mutex
+	return func(fset *token.FileSet, name string, src []byte) (*ast.File, error) {
 		if src == nil {
 			data, err := os.ReadFile(name)
 			if err != nil {
@@ -347,7 +342,18 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 		}
 		return parser.ParseFile(fset, name, src, parser.AllErrors|parser.ParseComments)
 	}
-	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true, ParseFile: parse}, patterns...)
+}
+
+// applyFixes applies each modernize and perfsprint diagnostic's first fix; an overlapping fix is skipped whole.
+func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
+	table, err := suites()
+	if err != nil {
+		return err
+	}
+	as, tools := fixAnalyzers(table)
+	loaded := map[string][]byte{}
+	cfg := &packages.Config{Mode: packages.LoadAllSyntax, Dir: cwd, Tests: true, ParseFile: recordingParse(cwd, loaded)}
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return err
 	}
