@@ -4,7 +4,6 @@ package severity
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -102,12 +101,8 @@ func (b Bar) Serious(l Level) bool {
 // MarshalText writes the bar as its ParseBar spelling.
 func (b Bar) MarshalText() ([]byte, error) { return []byte(b.String()), nil }
 
-// UnmarshalJSON reads a ParseBar spelling or a legacy level number (1 = LOW .. 4 = CRITICAL).
+// UnmarshalJSON reads a ParseBar spelling.
 func (b *Bar) UnmarshalJSON(data []byte) error {
-	if n, err := strconv.Atoi(string(data)); err == nil {
-		*b = Bar(Level(n))
-		return nil
-	}
 	var t string
 	if err := json.Unmarshal(data, &t); err != nil {
 		return err

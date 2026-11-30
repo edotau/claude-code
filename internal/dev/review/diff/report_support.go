@@ -80,7 +80,7 @@ type ReportMetadata struct {
 	Version     string `json:"version"`
 }
 
-// bucket returns the counter for a known severity or alias, otherwise nil.
+// bucket returns the counter for an exact lower-case level key (critical..low), otherwise nil.
 func (c *ReportIssueCounts) bucket(sev string) *int {
 	switch sevRank(sev) {
 	case severity.Critical:
@@ -185,7 +185,7 @@ func formatMarkdownReport(r Report) string {
 	fmt.Fprintln(&b, "| Severity | Count |")
 	fmt.Fprintln(&b, "|----------|-------|")
 	for _, sev := range severity.Levels() {
-		fmt.Fprintf(&b, "| %s | %d |\n", sev, *r.Summary.IssueCounts.bucket(sev.String()))
+		fmt.Fprintf(&b, "| %s | %d |\n", sev, *r.Summary.IssueCounts.bucket(strings.ToLower(sev.String())))
 	}
 	fmt.Fprintln(&b)
 
@@ -288,7 +288,7 @@ func formatTextReport(r Report) string {
 	fmt.Fprintln(&b)
 	fmt.Fprintln(&b, "--- ISSUE SUMMARY ---")
 	for _, sev := range severity.Levels() {
-		fmt.Fprintf(&b, "  %s: %d\n", sev, *r.Summary.IssueCounts.bucket(sev.String()))
+		fmt.Fprintf(&b, "  %s: %d\n", sev, *r.Summary.IssueCounts.bucket(strings.ToLower(sev.String())))
 	}
 	fmt.Fprintln(&b)
 

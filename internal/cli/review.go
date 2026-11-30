@@ -84,7 +84,7 @@ func reviewLoop(args []string) int {
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
 	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
-	fs.Func("fix", "review: least severe level still fixed: CRITICAL, HIGH+, MEDIUM+ (default) or all", func(s string) (err error) {
+	fs.Func("fix", "review: least severe level still fixed: CRITICAL, HIGH+, MEDIUM+ (default) or all; lane landing checks MEDIUM+ regardless", func(s string) (err error) {
 		o.Fix, err = severity.ParseBar(s)
 		return err
 	})

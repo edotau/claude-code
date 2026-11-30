@@ -55,7 +55,7 @@ func (rep simplifyReport) findings(dir string) []fileFinding {
 			out = append(out, newFinding(rel, c.Rule, "", c.Message, line))
 		}
 		for _, s := range f.Quality.Smells {
-			if level, _ := severity.Parse(s.Severity); level >= severity.Medium {
+			if level, _ := severity.Parse(s.Severity); level >= severity.Medium && s.Severity == strings.ToLower(level.String()) {
 				line := fmt.Sprintf("%s %s [%s] %s: %s", f.File, s.Location, level, s.Type, s.Message)
 				out = append(out, newFinding(rel, s.Type, s.Location, s.Message, line))
 			}

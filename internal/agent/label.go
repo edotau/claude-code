@@ -267,16 +267,6 @@ func WithFix(brief string, bar severity.Bar) string {
 	return "Fix: " + bar.String() + "\n" + brief
 }
 
-// FixBar is the bar a brief Fix: line names; ok is false with no line or an unknown bar.
-func FixBar(brief string) (bar severity.Bar, ok bool) {
-	m := fixLineRe().FindStringSubmatch(brief)
-	if m == nil {
-		return 0, false
-	}
-	bar, err := severity.ParseBar(m[1])
-	return bar, err == nil
-}
-
 var (
 	// fixLineRe: a valid bar on a Fix: line inside the brief's leading header block, not a task line that starts with Fix.
 	fixLineRe = sync.OnceValue(func() *regexp.Regexp {

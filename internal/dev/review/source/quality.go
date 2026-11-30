@@ -805,12 +805,12 @@ type Smell struct {
 	Location string `json:"location"`
 }
 
-// displaySeverity canonicalizes a detector's level without rewriting non-level tags.
+// displaySeverity is the canonical level name of a detector tag, else the tag upper-cased.
 func displaySeverity(s string) string {
 	if level, ok := severity.Parse(s); ok {
 		return level.String()
 	}
-	return s
+	return strings.ToUpper(s)
 }
 
 // SolidViolation is one entry from quality_core.check_solid_violations.
