@@ -168,18 +168,35 @@ func askRunFlags(fs *flag.FlagSet, f *askFlags) {
 	fs.BoolVar(&f.dryRun, "dry-run", false, "print route and argv; no model call")
 	fs.BoolVar(&f.partitionPlan, "partition-plan", false, "build deterministic Adaptive Depth Partitioning plan; no model call")
 	fs.StringVar(&f.emitDir, "emit-dir", "", "with --partition-plan: write plan.json, chunk manifests, ask.jsonl and waves.jsonl")
-	registerWavesFlags(fs, f)
+	RegisterWavesFlags(fs, &f.waves)
 }
 
-// registerWavesFlags names the --waves flags so ask parses and completes them; Waves re-parses and runs them.
-func registerWavesFlags(fs *flag.FlagSet, f *askFlags) {
-	fs.StringVar(&f.waves, "waves", "", "run the waves of this plan (--wave N[-M], --status, --fresh, --gate CMD, --profiles)")
-	fs.String("wave", "", "with --waves, wave N or inclusive range N-M")
-	fs.Bool("status", false, "with --waves, print saved state without launching")
-	fs.Bool("fresh", false, "with --waves, discard saved state and use current HEAD")
-	fs.String("gate", "", "with --waves, override the wave gate command")
-	fs.String("collapse", "", "with --waves, pick passing lanes into this collector")
-	fs.String("profiles", "", "with --waves, leaf profiles (comma-separated)")
+// RegisterWavesFlags registers the shared --waves flags; a name already on fs keeps the caller's definition.
+func RegisterWavesFlags(fs *flag.FlagSet, waves *string) {
+	addString(fs, waves, "waves", "run the waves of this plan (--wave N[-M], --status, --fresh, --gate CMD, --profiles)")
+	addString(fs, nil, "wave", "with --waves, wave N or inclusive range N-M")
+	addBool(fs, "status", "with --waves, print saved state without launching")
+	addBool(fs, "fresh", "with --waves, discard saved state and use current HEAD")
+	addString(fs, nil, "gate", "with --waves, override the wave gate command")
+	addString(fs, nil, "collapse", "with --waves, pick passing lanes into this collector")
+	addString(fs, nil, "profiles", "with --waves, leaf profiles (comma-separated)")
+}
+
+func addString(fs *flag.FlagSet, dst *string, name, usage string) {
+	if fs.Lookup(name) != nil {
+		return
+	}
+	if dst == nil {
+		fs.String(name, "", usage)
+		return
+	}
+	fs.StringVar(dst, name, "", usage)
+}
+
+func addBool(fs *flag.FlagSet, name, usage string) {
+	if fs.Lookup(name) == nil {
+		fs.Bool(name, false, usage)
+	}
 }
 
 // askCheckFlags runs the flag checks needing no resolved agent; every failure is a usage error (exit 2).
@@ -539,11 +556,8 @@ func timeoutHeld(keys *flag.FlagSet, ov agentconfig.Overlay) bool {
 	return ov.Timeout != "" || helptext.Explicit(keys, "timeout")
 }
 
-// resolveOverlay resolves the overlay's vault refs, failing closed; --background leaves that to its --job child.
-func resolveOverlay(ov agentconfig.Overlay, env, keep []string, background bool) (agentconfig.Resolved, error) {
-	if _, err := agentconfig.FlagOverlay(env, keep); err != nil {
-		return agentconfig.Resolved{}, err
-	}
+// resolveOverlay resolves vault refs; askCheckFlags already checked env and keep, so FlagOverlay is not rerun.
+func resolveOverlay(ov agentconfig.Overlay, _, _ []string, background bool) (agentconfig.Resolved, error) {
 	if background {
 		return agentconfig.Resolved{}, nil
 	}

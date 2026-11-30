@@ -230,6 +230,9 @@ func flagRows(fs *flag.FlagSet) [][2]string {
 		if long, ok := strings.CutPrefix(f.Usage, shorthandPrefix); ok && short[long] == f.Name {
 			return
 		}
+		if internalFlag(f) {
+			return
+		}
 		name, usage := flag.UnquoteUsage(f)
 		if p, ok := f.Value.(Placeholder); ok {
 			name = p.Placeholder()
@@ -238,6 +241,12 @@ func flagRows(fs *flag.FlagSet) [][2]string {
 	})
 	return rows
 }
+
+// internalPrefix marks a flag the parser keeps but -h and empty-prefix completion omit.
+const internalPrefix = "internal: "
+
+// internalFlag reports a plumbing flag: its usage starts with internalPrefix.
+func internalFlag(f *flag.Flag) bool { return strings.HasPrefix(f.Usage, internalPrefix) }
 
 // flagLabel renders "-s, --long NAME": alias is the flag's one-letter shorthand, name its value placeholder.
 func flagLabel(f *flag.Flag, name, alias string) string {

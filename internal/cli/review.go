@@ -81,6 +81,68 @@ var reviewLoopPage = helptext.Page{
 		"Bench mode tries 2 candidates by default; --rounds sets that count.",
 }
 
+// reviewScope is the scope flags review loop and <agent> review both take.
+type reviewScope struct {
+	Uncommitted, Background, DryRun *bool
+	Base, Commit, Concept, Lens     *string
+	Format                          *string
+}
+
+// reviewScopeHelp is each verb's own usage; an empty one keeps the flag unregistered for that verb.
+type reviewScopeHelp struct {
+	uncommitted, base, commit, concept, lens, background, format, dryRun string
+	checkFormat                                                          bool
+}
+
+// registerReviewScope registers the scope flags the two review verbs share, each with its own help.
+func registerReviewScope(fs *flag.FlagSet, s reviewScope, h reviewScopeHelp) {
+	scopeBool(fs, s.Uncommitted, "uncommitted", h.uncommitted)
+	scopeString(fs, s.Base, "base", h.base)
+	scopeString(fs, s.Commit, "commit", h.commit)
+	scopeString(fs, s.Concept, "concept", h.concept)
+	scopeString(fs, s.Lens, "lens", h.lens)
+	scopeBool(fs, s.Background, "background", h.background)
+	registerReviewFormat(fs, s.Format, h)
+	scopeBool(fs, s.DryRun, "dry-run", h.dryRun)
+}
+
+// registerReviewFormat binds --format: review loop checks text|json, agent review keeps its plan value.
+func registerReviewFormat(fs *flag.FlagSet, dst *string, h reviewScopeHelp) {
+	if h.format == "" {
+		return
+	}
+	*dst = helptext.Text
+	if h.checkFormat {
+		fs.Var(helptext.NewFormatValue(dst), "format", h.format+` (default "text")`)
+		return
+	}
+	fs.StringVar(dst, "format", helptext.Text, h.format)
+}
+
+func scopeBool(fs *flag.FlagSet, dst *bool, name, usage string) {
+	if usage != "" {
+		fs.BoolVar(dst, name, false, usage)
+	}
+}
+
+func scopeString(fs *flag.FlagSet, dst *string, name, usage string) {
+	if usage != "" {
+		fs.StringVar(dst, name, "", usage)
+	}
+}
+
+func reviewScopeOf(o *ask.ReviewLoopOptions) reviewScope {
+	return reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit, Concept: &o.Concept,
+		Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}
+}
+
+func loopScopeHelp() reviewScopeHelp {
+	return reviewScopeHelp{uncommitted: "review: scope the working tree (default)", base: "review: scope the branch since this ref",
+		commit: "review: scope this one commit", concept: "review this concept file through lenses (reviewer: pi)",
+		lens: "concept: lens ids, comma list, or all (default all)", background: "detach: log a job, print its id, exit",
+		format: "output format: text|json", dryRun: "print the plan; no model call", checkFormat: true}
+}
+
 // reviewLoop is `review loop`: parses flags, ask.ReviewLoop runs the rounds or the bench fix loop.
 func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
@@ -91,26 +153,19 @@ func reviewLoop(args []string) int {
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
-	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "review: scope the working tree (default)")
-	fs.StringVar(&o.Base, "base", "", "review: scope the branch since this ref")
-	fs.StringVar(&o.Commit, "commit", "", "review: scope this one commit")
-	fs.StringVar(&o.Concept, "concept", "", "review this concept file through lenses (reviewer: pi)")
-	fs.StringVar(&o.Lens, "lens", "", "concept: lens ids, comma list, or all (default all)")
+	registerReviewScope(fs, reviewScopeOf(&o), loopScopeHelp())
 	fs.BoolVar(&o.Simplify, "simplify", true, "other diff: before round 1 (default true)")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
 		o.Paths = append(o.Paths, s)
 		return nil
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
-	fs.BoolVar(&o.Background, "background", false, "detach: log a job, print its id, exit")
 	fs.Func("fix", "CRITICAL|HIGH+|MEDIUM+ (default)|all", func(s string) (err error) {
 		o.Fix, err = severity.ParseBar(s)
 		return err
 	})
-	fs.BoolVar(&o.DryRun, "dry-run", false, "print the plan; no model call")
 	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
 	fs.StringVar(&o.Reserved, "reserved", "", "internal: bench commit with a reserved slot")
-	format := helptext.FormatFlag(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)
@@ -118,7 +173,6 @@ func reviewLoop(args []string) int {
 	if len(pos) != 0 {
 		return helptext.FailUsage("review loop: takes flags only, got %q", pos[0])
 	}
-	o.Format = *format
 	roundsSet := false
 	fs.Visit(func(f *flag.Flag) { roundsSet = roundsSet || f.Name == "rounds" })
 	if !roundsSet && o.Mode == "bench" {

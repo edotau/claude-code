@@ -10,6 +10,7 @@ import (
 type Flag struct {
 	Name   string
 	IsBool bool
+	Hidden bool // registered, parsed and completable once a prefix is typed; omitted at an empty prefix
 	Values func() []string
 }
 
@@ -199,7 +200,7 @@ func (e Engine) nextCompletionCandidates(path []string, node *Node, rest []strin
 	case len(path) == 0 && len(rest) == 0:
 		return e.topLevelCandidates(cur)
 	case strings.HasPrefix(cur, "-"):
-		return remainingFlags(path, node, rest)
+		return visibleFlags(path, node, rest, cur)
 	default:
 		return positionAwareCandidates(path, node, rest, cur)
 	}
@@ -233,9 +234,22 @@ func positionAwareCandidates(path []string, node *Node, rest []string, cur strin
 		cands = append(cands, domain()...)
 	}
 	if domain == nil || (cur == "" && i > 0) {
-		cands = append(cands, remainingFlags(path, node, rest)...)
+		cands = append(cands, visibleFlags(path, node, rest, cur)...)
 	}
 	return cands
+}
+
+// visibleFlags is the untyped flags; an empty prefix omits plumbing flags, a typed one still completes them.
+func visibleFlags(path []string, node *Node, rest []string, cur string) []string {
+	flags := remainingFlags(path, node, rest)
+	if node == nil || cur != "" && cur != "-" && cur != "--" {
+		return flags
+	}
+	hidden := map[string]bool{}
+	for _, f := range node.Flags {
+		hidden["--"+f.Name] = f.Hidden
+	}
+	return slices.DeleteFunc(flags, func(name string) bool { return hidden[name] })
 }
 
 // Plain is a free-text flag.
@@ -254,6 +268,8 @@ func FlagsOf(fs *flag.FlagSet, values map[string]func() []string) []Flag {
 		b, isBool := f.Value.(interface{ IsBoolFlag() bool })
 		v, named := values[f.Name]
 		switch {
+		case internalFlag(f):
+			out = append(out, Flag{Name: f.Name, Hidden: true})
 		case isBool && b.IsBoolFlag():
 			out = append(out, BoolFlag(f.Name))
 		case f.Name == "format" && !named:

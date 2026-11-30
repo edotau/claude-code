@@ -541,7 +541,7 @@ func cmdAgentsWaves(args []string) int {
 	background := fs.Bool("background", false, "detach the run, print its id")
 	route := ask.RegisterRouteFlags(fs)
 	waveOpts := registerDispatchWaves(fs)
-	job := fs.String("job", "", "internal detached wave dispatch id")
+	job := fs.String("job", "", "internal: detached wave dispatch id")
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
 		return helptext.ExitCode(err)
@@ -1021,21 +1021,15 @@ func agentSub(name string, args []string) int {
 func agentReview(name string, args []string) int {
 	fs := newAgentFlags(name, "review")
 	var o ask.ReviewOptions
-	fs.BoolVar(&o.Uncommitted, "uncommitted", false, "working tree + index vs HEAD (default)")
-	fs.StringVar(&o.Base, "base", "", "diff against this branch (triple-dot merge base)")
-	fs.StringVar(&o.Commit, "commit", "", "diff this single commit")
+	registerReviewScope(fs, reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit,
+		Concept: &o.Concept, Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}, agentScopeHelp(name))
 	fs.BoolVar(&o.PR, "pr", false, "diff against the remote's default branch")
 	fs.BoolVar(&o.Adversarial, "adversarial", false, "adversarial findings instead of a neutral verdict")
-	fs.BoolVar(&o.Background, "background", false, "detach; claude-code agents status|result --agent "+name+" to follow up")
 	fs.StringVar(&o.Rubric, "rubric", "", "grade the review against this rubric file")
 	fs.StringVar(&o.Model, "model", "", "model for the review (default: the agent's pin)")
 	fs.StringVar(&o.Overlay, "overlay", "", `{"cloud":true} runs claude ultrareview in Anthropic's cloud`)
 	fs.StringVar(&o.Round, "round", "", "new|<ledger id>: run one recorded review round")
 	fs.StringVar(&o.Context, "context", "", "with --round: comma list of repo files to attach")
-	fs.StringVar(&o.Concept, "concept", "", "review this concept file instead of a diff")
-	fs.StringVar(&o.Lens, "lens", "", "with --concept: lens ids (comma list) or all")
-	fs.StringVar(&o.Format, "format", helptext.Text, "text|json; plan with --concept")
-	fs.BoolVar(&o.DryRun, "dry-run", false, "with --concept <dir>: list the drift rounds and the report path")
 	repeated := guardScopeFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args) // flags may follow `--pr 12`
 	if err != nil {
@@ -1049,6 +1043,13 @@ func agentReview(name string, args []string) int {
 }
 
 func reviewFormats() []string { return []string{helptext.Text, helptext.JSON, "plan"} }
+
+func agentScopeHelp(name string) reviewScopeHelp {
+	return reviewScopeHelp{uncommitted: "working tree + index vs HEAD (default)", base: "diff against this branch (triple-dot merge base)",
+		commit: "diff this single commit", concept: "review this concept file instead of a diff",
+		lens: "with --concept: lens ids (comma list) or all", background: "detach; claude-code agents status|result --agent " + name + " to follow up",
+		format: "text|json; plan with --concept", dryRun: "with --concept <dir>: list the drift rounds and the report path"}
+}
 
 // onceFlag records a scope flag set twice: the flag package keeps only the last value.
 type onceFlag struct {

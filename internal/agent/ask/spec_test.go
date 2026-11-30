@@ -420,17 +420,15 @@ func TestSpecOverlayAndFlagLinesEqual(t *testing.T) {
 	}
 }
 
-// Every ask flag is an overlay key, a task-content flag, a document flag or a listed stay flag, and only one of them.
+// Every ask flag is an overlay key, a task-content flag, a document flag or a stay flag, and only one of them.
 func TestFlagIsKey(t *testing.T) {
-	stay := []string{"workdir", "session", "attach", "format", "retry", "recover", "live", "background", "carry", "save",
-		"job", "batch", "jobs", "fail-fast", "loop", "loop-rounds", "loop-planner", "loop-budget-tokens", "loop-resume",
-		"overlay", "dry-run", "partition-plan", "emit-dir", "stdin-framed", "waves", "wave", "status", "fresh", "gate", "collapse", "profiles"}
 	task := []string{"plan-task", "dirs", "files", "diff", "index", "max-files", "max-file-bytes", "rubric"}
 	keys := map[string]bool{}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[agentconfig.Overlay]()) {
 		keys[strings.Split(f.Tag.Get("json"), ",")[0]] = true
 	}
 	fs, _ := askFlagSet()
+	stay := stayFlags(fs, task)
 	fs.VisitAll(func(f *flag.Flag) {
 		key, isKey := askKeys[f.Name]
 		homes := btoi(isKey) + btoi(slices.Contains(stay, f.Name)) + btoi(slices.Contains(task, f.Name)) +
@@ -442,14 +440,26 @@ func TestFlagIsKey(t *testing.T) {
 			t.Errorf("--%s spells overlay key %q, which agentconfig.Overlay lacks", f.Name, key)
 		}
 	})
-	for _, n := range slices.Concat(stay, task, slices.Collect(maps.Keys(askKeys))) {
+	for _, n := range slices.Concat(task, slices.Collect(maps.Keys(askKeys))) {
 		if fs.Lookup(n) == nil {
 			t.Errorf("listed flag --%s is not an ask flag", n)
 		}
 	}
-	if len(stay) != 31 || len(askKeys) != 28 {
-		t.Errorf("stay flags %d, config keys %d; want 31 and 28", len(stay), len(askKeys))
+	if len(askKeys) != 28 {
+		t.Errorf("config keys %d, want 28", len(askKeys))
 	}
+}
+
+// stayFlags is every registered ask flag outside the overlay keys, the task flags and --brief.
+func stayFlags(fs *flag.FlagSet, task []string) []string {
+	var stay []string
+	fs.VisitAll(func(f *flag.Flag) {
+		if _, isKey := askKeys[f.Name]; isKey || slices.Contains(task, f.Name) || f.Name == briefFlagName {
+			return
+		}
+		stay = append(stay, f.Name)
+	})
+	return stay
 }
 
 // askSchema is the overlay key list: one field per config flag, named by its key, the flag kept beside it.

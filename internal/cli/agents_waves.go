@@ -19,36 +19,39 @@ import (
 // registerDispatchWaves registers the plan runner's options on the waves flag set.
 func registerDispatchWaves(fs *flag.FlagSet) *waves.Options {
 	o := &waves.Options{Out: os.Stdout, Err: os.Stderr}
-	fs.StringVar(&o.Plan, "waves", "", "run the waves of this plan")
-	fs.Func("wave", "wave N or inclusive range N-M (default: all)", func(s string) error {
-		bounds := strings.Split(s, "-")
-		if len(bounds) > 2 {
-			return fmt.Errorf("invalid wave range %q", s)
-		}
-		var err error
-		o.From, err = dispatchWaveNumber(bounds[0])
-		if err != nil || o.From < 1 {
-			return fmt.Errorf("invalid wave range %q", s)
-		}
-		o.To = o.From
-		if len(bounds) == 2 {
-			o.To, err = dispatchWaveNumber(bounds[1])
-		}
-		if err != nil || o.To < o.From {
-			return fmt.Errorf("invalid wave range %q", s)
-		}
-		return nil
-	})
-	fs.BoolVar(&o.DryRun, "dry-run", false, "with --waves, list packages without launching")
+	fs.Func("wave", "with --waves, wave N or inclusive range N-M", func(s string) error { return parseWaveRange(s, o) })
 	fs.BoolVar(&o.Status, "status", false, "with --waves, print saved state without launching")
 	fs.BoolVar(&o.Fresh, "fresh", false, "with --waves, discard saved state and use current HEAD")
 	fs.StringVar(&o.Gate, "gate", "", "with --waves, override the wave gate command")
 	fs.StringVar(&o.Collapse, "collapse", "", "with --waves, pick passing lanes into this collector")
-	fs.StringVar(&o.Provider, "provider", "", "with --waves, provider for every leaf")
 	for _, name := range []string{"profile", "profiles"} {
 		helptext.ListVar(fs, &o.Profiles, name, "PROFILE", "with --waves, leaf profiles (repeatable or comma-separated)", true)
 	}
+	ask.RegisterWavesFlags(fs, &o.Plan)
+	fs.BoolVar(&o.DryRun, "dry-run", false, "with --waves, list packages without launching")
+	fs.StringVar(&o.Provider, "provider", "", "with --waves, provider for every leaf")
 	return o
+}
+
+// parseWaveRange reads N or inclusive N-M into o; ask's help names the same grammar.
+func parseWaveRange(s string, o *waves.Options) error {
+	bounds := strings.Split(s, "-")
+	if len(bounds) > 2 {
+		return fmt.Errorf("invalid wave range %q", s)
+	}
+	var err error
+	o.From, err = dispatchWaveNumber(bounds[0])
+	if err != nil || o.From < 1 {
+		return fmt.Errorf("invalid wave range %q", s)
+	}
+	o.To = o.From
+	if len(bounds) == 2 {
+		o.To, err = dispatchWaveNumber(bounds[1])
+	}
+	if err != nil || o.To < o.From {
+		return fmt.Errorf("invalid wave range %q", s)
+	}
+	return nil
 }
 
 // dispatchWaveNumber parses a decimal wave number without accepting trailing text.

@@ -28,12 +28,36 @@ import (
 // RouteFlags holds the ask flags the wave runner shares: --overlay and --fallback.
 type RouteFlags struct{ fallback, overlay string }
 
-// RegisterRouteFlags adds those flags to fs through ask's own definitions.
+// RouteFlagNames are the route flags ask, waves and gateway register with the same help text.
+var RouteFlagNames = []string{"model", "profile", "provider", "fallback", "overlay"}
+
+// RegisterRouteFlags adds the wave runner's route flags to fs through ask's own definitions.
 func RegisterRouteFlags(fs *flag.FlagSet) *RouteFlags {
 	r := &RouteFlags{}
 	registerFallbackFlag(fs, &r.fallback)
 	registerOverlayFlag(fs, &r.overlay)
 	return r
+}
+
+// sharedRouteHelp is each RouteFlagNames entry's usage; fallback and overlay keep ask's own definitions.
+var sharedRouteHelp = map[string]string{
+	"model":    "alias (opus), version (opus-5-5) or wire id",
+	"profile":  "profile, or session; leads, then the pin (--fallback none pins)",
+	"provider": "lead on this provider's signed-in profile; falls back like --fallback",
+}
+
+// RegisterSharedRouteFlags registers the RouteFlagNames subset asked for, bound to dst in that order.
+func RegisterSharedRouteFlags(fs *flag.FlagSet, names []string, dst ...*string) {
+	for i, name := range names {
+		switch name {
+		case "fallback":
+			registerFallbackFlag(fs, dst[i])
+		case "overlay":
+			registerOverlayFlag(fs, dst[i])
+		default:
+			fs.StringVar(dst[i], name, "", sharedRouteHelp[name])
+		}
+	}
 }
 
 // Args re-emits the route flags as a single --overlay document, so a child ask run routes as the caller did.

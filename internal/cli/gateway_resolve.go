@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	resolve "github.com/edotau/claude-code/internal/cli/gatewayresolve"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -39,11 +40,7 @@ type resolveOptions struct {
 func gatewayResolveFlags() (*flag.FlagSet, *resolveOptions) {
 	fs := helptext.NewFlagSet("gateway resolve", gatewayResolvePage)
 	o := &resolveOptions{format: helptext.Text}
-	fs.StringVar(&o.Model, "model", "", "typed model string, as --model takes it")
-	fs.StringVar(&o.Profile, "profile", "", "registry row, or auto with --provider")
-	fs.StringVar(&o.Provider, "provider", "", "provider (databricks selects the pool)")
-	fs.StringVar(&o.overlay, "overlay", "", "overlay document: file, inline JSON or -")
-	fs.StringVar(&o.Fallback, "fallback", "", "fallback mode ("+strings.Join(route.FallbackModes, "|")+")")
+	ask.RegisterSharedRouteFlags(fs, ask.RouteFlagNames, &o.Model, &o.Profile, &o.Provider, &o.Fallback, &o.overlay)
 	fs.BoolVar(&o.all, "all-profiles", false, "resolve on every profile")
 	fs.BoolVar(&o.live, "live", false, "with --all-profiles: check credential, listing, READY (network)")
 	fs.Var(helptext.NewFormatValue(&o.format), "format", "text or json")
