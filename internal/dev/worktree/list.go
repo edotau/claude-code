@@ -413,11 +413,20 @@ func inspect(repo *Repo, e *Entry, target string, targetErr error, now time.Time
 	e.Dirty = true
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	if dirty, err := isDirty(ctx, e.Path); err != nil {
-		e.Problems = append(e.Problems, "dirty check failed: "+err.Error())
-	} else {
-		e.Dirty = dirty
-	}
+	// the status probe and the merge checks only read, so they overlap; the dirty problem still lists first
+	var dirty bool
+	var dirtyErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { dirty, dirtyErr = isDirty(ctx, e.Path) })
+	defer func() {
+		wg.Wait()
+		if dirtyErr != nil {
+			e.Problems = append([]string{"dirty check failed: " + dirtyErr.Error()}, e.Problems...)
+		} else {
+			e.Dirty = dirty
+		}
+		e.Stale = !e.ActivityAt.IsZero() && now.Sub(e.ActivityAt) > staleAfter
+	}()
 
 	switch {
 	case targetErr != nil:
@@ -447,7 +456,6 @@ func inspect(repo *Repo, e *Entry, target string, targetErr error, now time.Time
 	} else {
 		e.ActivityAt, e.ActivitySource = activity(gitDir, e.Path)
 	}
-	e.Stale = !e.ActivityAt.IsZero() && now.Sub(e.ActivityAt) > staleAfter
 }
 
 // markLedgerMerged sets Merged when the ledger shows this very head collapsed or landed; later target commits keep it.
@@ -576,6 +584,13 @@ var probeTimeout = 30 * time.Second
 
 // currentBranch is main's checked-out branch (the merge target); detached HEAD uses the OID.
 func currentBranch(main string) (string, error) {
+	if ref, sha, ok := readHEAD(main); ok {
+		if branch, isBranch := strings.CutPrefix(ref, "refs/heads/"); isBranch {
+			return branch, nil
+		} else if sha != "" {
+			return sha, nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	if out, err := gitCmd(ctx, "-C", main, "symbolic-ref", "--short", "-q", "HEAD").Output(); err == nil {

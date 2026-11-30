@@ -40,14 +40,24 @@ func Create(repo *Repo, name string, opt CreateOptions) (string, error) {
 	if log == nil {
 		log = io.Discard
 	}
+	type named struct {
+		branch string
+		err    error
+	}
+	checked := make(chan named, 1) // the ref-format fork overlaps the resolve below
+	go func() {
+		b, err := createBranchName(name, opt.Branch)
+		checked <- named{b, err}
+	}()
 	dest, err := resolveWorktreeBounded(repo, name)
 	if err != nil {
 		return "", err
 	}
-	branch, err := createBranchName(name, opt.Branch)
-	if err != nil {
-		return "", err
+	bn := <-checked
+	if bn.err != nil {
+		return "", bn.err
 	}
+	branch := bn.branch
 	lockStart := time.Now()
 	err = withCreateLock(repo, name, opt.Deadline, func() error {
 		opt.mark("lock", lockStart)
@@ -370,6 +380,9 @@ func invokingHead(main string) string {
 	if err != nil {
 		return "HEAD"
 	}
+	if head, ok := invokingHeadFromFiles(main, cwd); ok {
+		return head
+	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	var mainDir, mainCommon string
@@ -391,7 +404,32 @@ func invokingHead(main string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// invokingHeadFromFiles is invokingHead from the .git entries when both are checkout roots; else ask git.
+func invokingHeadFromFiles(main, cwd string) (string, bool) {
+	mainDir, err := gitDirFromPath(main)
+	if err != nil {
+		return "", false
+	}
+	dir, err := gitDirFromPath(cwd)
+	if err != nil {
+		return "", false
+	}
+	if paths.Canon(dir) == paths.Canon(mainDir) || paths.Canon(commonDirOf(dir)) != paths.Canon(commonDirOf(mainDir)) {
+		return "HEAD", true
+	}
+	if sha := headSHAFromFiles(cwd); sha != "" {
+		return sha, true
+	}
+	return "", false
+}
+
+// branchExists reads the loose ref or packed-refs, asking git only when the files cannot answer (reftable, odd refs).
 func branchExists(main, branch string) bool {
+	if gitDir, err := gitDirFromPath(main); err == nil {
+		if exists, known := refExists(commonDirOf(gitDir), "refs/heads/"+branch); known {
+			return exists
+		}
+	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	return gitCmd(ctx, "-C", main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
@@ -556,13 +594,19 @@ func notMergedReason(target string, diff []string) string {
 	return reason
 }
 
+// removeMu serializes the ref-mutating git calls of lanes CleanFinished cleans concurrently (packed-refs lock).
+var removeMu sync.Mutex
+
 // removeMerged removes a worktree that passed every recheck, deletes its merged branch and closes the ledger once.
 func removeMerged(repo *Repo, name, dest string, entry Entry, result CleanResult, log io.Writer, closing LedgerClose) CleanResult {
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	// keyed by the canonical path, so computed while dest still exists
 	laneInbox := inbox(LaneInbox(dest))
-	if out, err := gitCmd(ctx, "-C", repo.Main, "worktree", "remove", dest).CombinedOutput(); err != nil {
+	removeMu.Lock()
+	out, err := gitCmd(ctx, "-C", repo.Main, "worktree", "remove", dest).CombinedOutput()
+	if err != nil {
+		removeMu.Unlock()
 		result.Reason = fmt.Sprintf("git worktree remove: %v: %s", err, strings.TrimSpace(string(out)))
 		return result
 	}
@@ -577,6 +621,7 @@ func removeMerged(repo *Repo, name, dest string, entry Entry, result CleanResult
 	if result.Branch != "" && !entry.keepBranch && gitCmd(ctx, "-C", repo.Main, "branch", del, result.Branch).Run() == nil {
 		result.BranchDeleted = true
 	}
+	removeMu.Unlock()
 	closing.BranchDeleted = result.BranchDeleted
 	if closing.Head == "" {
 		closing.Head = entry.Head
@@ -627,6 +672,11 @@ func gitTimeoutCtx() (context.Context, context.CancelFunc) {
 }
 
 func currentWorktreeBranch(dest string) (string, error) {
+	if ref, sha, ok := readHEAD(dest); ok {
+		if branch, isBranch := strings.CutPrefix(ref, "refs/heads/"); isBranch || sha != "" {
+			return branch, nil
+		}
+	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	out, err := gitCmd(ctx, "-C", dest, "branch", "--show-current").Output()
@@ -634,11 +684,121 @@ func currentWorktreeBranch(dest string) (string, error) {
 }
 
 func headOf(dest string) string {
+	if sha := headSHAFromFiles(dest); sha != "" {
+		return sha
+	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
 	// an error leaves head empty
 	head, _ := headOfContext(ctx, dest)
 	return head
+}
+
+// readHEAD reads dest's HEAD file: a symbolic ref, or a detached sha; ok is false when the files cannot answer.
+func readHEAD(dest string) (ref, sha string, ok bool) {
+	gitDir, err := gitDirFromPath(dest)
+	if err != nil {
+		return "", "", false
+	}
+	data, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return "", "", false
+	}
+	text := strings.TrimSpace(string(data))
+	if r, isRef := strings.CutPrefix(text, "ref: "); isRef {
+		return r, "", true
+	}
+	return "", text, isHexSHA(text)
+}
+
+func isHexSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// headSHAFromFiles resolves dest's HEAD from a loose or packed ref; "" means ask git (reftable, odd refs, unborn).
+func headSHAFromFiles(dest string) string {
+	ref, sha, ok := readHEAD(dest)
+	if !ok || ref == "" {
+		return sha
+	}
+	gitDir, err := gitDirFromPath(dest)
+	if err != nil {
+		return ""
+	}
+	return refSHA(commonDirOf(gitDir), ref)
+}
+
+// commonDirOf is the dir holding the shared refs of the worktree whose git-dir is gitDir.
+func commonDirOf(gitDir string) string {
+	data, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return gitDir
+	}
+	common := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	return common
+}
+
+// refExists reports whether ref exists per the loose and packed files; known is false when they cannot answer.
+func refExists(common, ref string) (exists, known bool) {
+	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
+		return false, false
+	}
+	data, err := os.ReadFile(filepath.Join(common, filepath.FromSlash(ref)))
+	if err == nil {
+		return true, isHexSHA(strings.TrimSpace(string(data)))
+	}
+	if !os.IsNotExist(err) {
+		return false, false
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	if os.IsNotExist(err) {
+		return false, true
+	}
+	if err != nil {
+		return false, false
+	}
+	return slices.ContainsFunc(strings.Split(string(packed), "\n"), func(l string) bool {
+		_, name, found := strings.Cut(l, " ")
+		return found && name == ref
+	}), true
+}
+
+// refSHA reads ref from a loose file, else packed-refs; "" when the files cannot answer.
+func refSHA(common, ref string) string {
+	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(common, filepath.FromSlash(ref)))
+	if err == nil {
+		if loose := strings.TrimSpace(string(data)); isHexSHA(loose) {
+			return loose
+		}
+		return ""
+	}
+	if !os.IsNotExist(err) {
+		return ""
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(packed)) {
+		if sha, name, found := strings.Cut(strings.TrimSpace(line), " "); found && name == ref && isHexSHA(sha) {
+			return sha
+		}
+	}
+	return ""
 }
 
 func headOfContext(ctx context.Context, dest string) (string, error) {
@@ -795,16 +955,34 @@ func CleanFinished(repo *Repo) ([]CleanResult, error) {
 		wg.Go(func() { worked[i] = e.patchMerged || committed(repo.Main, e.Branch) })
 	}
 	wg.Wait()
-	var results []CleanResult
+	return append(cleanWorked(repo, cands, worked), cleanKeptBranches(repo)...), nil
+}
+
+// cleanWorked cleans the worked candidates; each Clean rechecks under its own lease, so only removal is serialized.
+func cleanWorked(repo *Repo, cands []Entry, worked []bool) []CleanResult {
+	cleaned := make([]*CleanResult, len(cands))
+	sem := make(chan struct{}, divergenceReads)
+	var wg sync.WaitGroup
 	for i, e := range cands {
 		if !worked[i] {
 			continue
 		}
-		if r, err := Clean(repo, filepath.Base(e.Path), false); err == nil {
-			results = append(results, r)
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if r, err := Clean(repo, filepath.Base(e.Path), false); err == nil {
+				cleaned[i] = &r
+			}
+		})
+	}
+	wg.Wait()
+	var results []CleanResult
+	for _, r := range cleaned {
+		if r != nil {
+			results = append(results, *r)
 		}
 	}
-	return append(results, cleanKeptBranches(repo)...), nil
+	return results
 }
 
 // CleanIdle removes the repo's eligible lanes named prefix*, best effort; Clean refuses any lane in use or unmerged.
