@@ -536,7 +536,11 @@ func (p *WavePlan) checkRow(n int, packages, verify string) error {
 	if err != nil {
 		return err
 	}
-	for i, w := range p.Waves {
+	waves := p.Waves
+	if n == 0 { // wave 0 main-session tasks live in p.Manual, not p.Waves
+		waves = append(slices.Clone(waves), Wave{Number: 0, Tasks: p.Manual})
+	}
+	for i, w := range waves {
 		if w.Number != n {
 			continue
 		}
@@ -552,7 +556,9 @@ func (p *WavePlan) checkRow(n int, packages, verify string) error {
 		if len(expected) > 0 {
 			return &WaveError{slices.Sorted(maps.Keys(expected))[0], "Waves table package has no task"}
 		}
-		p.Waves[i].Verify = verify
+		if i < len(p.Waves) {
+			p.Waves[i].Verify = verify
+		}
 		return nil
 	}
 	return &WaveError{fmt.Sprintf("wave %d", n), "Waves table has no tasks"}

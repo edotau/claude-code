@@ -154,6 +154,9 @@ func (r *runner) lock() (func(), error) {
 }
 
 func (r *runner) execute(ctx context.Context, p plans.WavePlan) (int, error) {
+	if len(p.Manual) > 0 && r.selected(0) {
+		fmt.Fprintln(r.o.Err, "wave 0: main-session steps only; skipped")
+	}
 	for _, w := range p.Waves {
 		if !r.selected(w.Number) {
 			continue
