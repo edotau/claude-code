@@ -37,7 +37,7 @@ func hasRootSuffix(dir string, suffixes ...string) bool {
 func pythonTargetGate(dir string, targets []string) string {
 	var out []string
 	for _, t := range targets {
-		if base := filepath.Base(t); filepath.Ext(t) != "" && !strings.HasPrefix(base, "test_") && !strings.HasSuffix(base, "_test.py") {
+		if base := filepath.Base(t); isFile(filepath.Join(dir, t)) && !strings.HasPrefix(base, "test_") && !strings.HasSuffix(base, "_test.py") {
 			t = path.Dir(t)
 		}
 		if !slices.Contains(out, t) {
@@ -47,21 +47,16 @@ func pythonTargetGate(dir string, targets []string) string {
 	return pythonScopeGate(dir, out)
 }
 
-// npmTargetGate maps files to their directory; a file in scope adds --passWithNoTests for a directory with no tests.
-func npmTargetGate(_ string, targets []string) string {
+// npmTargetGate maps existing files to their directory and runs the npm test script on them.
+func npmTargetGate(dir string, targets []string) string {
 	var out []string
-	file := false
 	for _, t := range targets {
-		if filepath.Ext(t) != "" {
-			file = true
+		if isFile(filepath.Join(dir, t)) {
 			t = path.Dir(t)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
 		}
-	}
-	if file {
-		return "npm test -- --passWithNoTests " + shellQuoteAll(out)
 	}
 	return npmScopeGate(out)
 }

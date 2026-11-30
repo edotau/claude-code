@@ -335,9 +335,11 @@ func ScopedVerifyGate(dir string, scope []string, lintCheck bool) (gate, source 
 	return gate, source
 }
 
-// scopeTargets normalizes scope and splits docs; a deleted file maps to its directory, dropped when that is gone too.
+// scopeTargets normalizes scope and splits docs; a deleted .go file stays as its own target in a Go module, any other
+// deleted file maps to its directory (see goPackage for the climb past gone directories).
 func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string) {
 	targets := normalizeScope(dir, scope)
+	goMod := paths.FileExists(filepath.Join(dir, "go.mod"))
 	for _, t := range targets {
 		missing := filepath.Ext(t) != "" && !strings.HasSuffix(t, "...") && !paths.FileExists(filepath.Join(dir, t))
 		switch {
@@ -347,42 +349,77 @@ func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string)
 			}
 		case !missing:
 			code = append(code, t)
-		case path.Dir(t) == "." || paths.FileExists(filepath.Join(dir, path.Dir(t))):
-			code = append(code, path.Dir(t))
+		case goMod && strings.HasSuffix(t, ".go"):
+			code = append(code, t)
+		default:
+			code = append(code, nearestExisting(dir, path.Dir(t)))
 		}
 	}
 	return len(targets) > 0, code, docs
 }
 
-// validGoScope maps targets to Go packages (see goPackage); directories with no .go file drop out.
+// nearestExisting climbs d to the closest ancestor (or itself) that exists under dir; "." at worst.
+func nearestExisting(dir, d string) string {
+	for d != "." && d != "/" && !paths.FileExists(filepath.Join(dir, d)) {
+		d = path.Dir(d)
+	}
+	return d
+}
+
+// validGoScope maps targets to Go packages (see goPackage); a directory with no .go file climbs to the nearest
+// ancestor that has one (testdata, embed assets), dropping only when the module has none.
 func validGoScope(dir string, dirs []string) []string {
 	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
 		return dirs
 	}
 	var out []string
 	for _, d := range dirs {
-		d = goPackage(dir, d)
-		if !slices.Contains(out, d) && !noGo(filepath.Join(dir, goDir(d))) {
+		d, ok := goWithFiles(dir, goPackage(dir, d))
+		if ok && !slices.Contains(out, d) {
 			out = append(out, d)
 		}
 	}
 	return out
 }
 
-// goPackage: go.mod/go.sum is the module, another file its directory, a gone directory its nearest existing parent.
+// goWithFiles widens a .go target to its dir when ./dir would fail, and climbs a no-.go dir to one with Go files.
+func goWithFiles(dir, d string) (string, bool) {
+	if strings.HasSuffix(d, ".go") && (inTestdata(d) || !hasDirectGo(filepath.Join(dir, path.Dir(d)))) {
+		d = path.Dir(d)
+	}
+	up := goDir(d)
+	for up != "." && noGo(filepath.Join(dir, up)) {
+		up = path.Dir(up)
+	}
+	if up != goDir(d) {
+		d = up
+	}
+	return d, !noGo(filepath.Join(dir, goDir(d)))
+}
+
+// goPackage: go.mod/go.sum is the module, another file its directory, a .go file its package (a deleted one too),
+// a gone directory its nearest existing parent.
 func goPackage(dir, d string) string {
 	switch base := path.Base(d); {
 	case base == "go.mod" || base == "go.sum":
 		return "."
 	case strings.HasSuffix(d, ".go"):
+		if p := path.Dir(d); !paths.FileExists(filepath.Join(dir, d)) && !paths.FileExists(filepath.Join(dir, p)) {
+			return nearestExisting(dir, p)
+		}
 		return d
 	case isFile(filepath.Join(dir, d)):
 		return path.Dir(d)
 	}
-	for d != "." && !paths.FileExists(filepath.Join(dir, d)) {
-		d = path.Dir(d)
-	}
-	return d
+	return nearestExisting(dir, d)
+}
+
+func inTestdata(t string) bool { return slices.Contains(strings.Split(t, "/"), "testdata") }
+
+// hasDirectGo reports whether d itself (not a subdirectory) holds a .go file.
+func hasDirectGo(d string) bool {
+	entries, _ := os.ReadDir(d)
+	return slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return !e.IsDir() && strings.HasSuffix(e.Name(), ".go") })
 }
 
 func isFile(p string) bool {
@@ -543,6 +580,7 @@ func toolchainGate(dir string, dirs []string) (gate, source string) {
 		if g := row.gate(dir, dirs); g != "" {
 			return g, row.manifest
 		}
+		break // the first matching manifest answers, even with no gate
 	}
 	return "", ""
 }
@@ -937,8 +975,7 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 	switch {
 	case paths.FileExists(filepath.Join(dir, "go.mod")):
 		scoped := len(dirs) > 0
-		dirs = goPackageDirs(dirs)
-		if dirs = slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, d)) }); scoped && len(dirs) == 0 {
+		if dirs = validGoScope(dir, dirs); scoped && len(dirs) == 0 {
 			return "", ""
 		}
 		p := "./..."
@@ -950,17 +987,6 @@ func staticScopeGate(dir string, dirs []string) (gate, source string) {
 		return "cargo build", "Cargo.toml"
 	}
 	return "", ""
-}
-
-// goPackageDirs maps .go file targets to their package directory, dropping duplicates.
-func goPackageDirs(targets []string) []string {
-	var out []string
-	for _, t := range targets {
-		if t = goDir(t); !slices.Contains(out, t) {
-			out = append(out, t)
-		}
-	}
-	return out
 }
 
 // observeGate runs gate once under ctx, recording exit, changed paths and failures; Exit stays nil if it never ended.

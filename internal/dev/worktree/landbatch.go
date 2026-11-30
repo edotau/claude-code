@@ -121,6 +121,9 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 			own = append(own, n)
 		}
 	}
+	if len(own) == 0 {
+		return lines
+	}
 	if len(own) == 1 { // the real drain lands a single lane without the collapse check
 		return append(lines, fmt.Sprintf("drain: would land %s alone", own[0]), gateLine, headTestLine)
 	}
