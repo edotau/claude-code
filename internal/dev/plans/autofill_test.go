@@ -311,3 +311,33 @@ func TestAutofillCancelledContextDoesNothing(t *testing.T) {
 		t.Fatalf("launch on a done context: %q, spawns %d", why, len(*spawned))
 	}
 }
+
+// an ok run settles by its lane and handback: DONE with owns outside the repo ticks, an empty in-repo lane is held for a person, a lane with commits keeps its claim.
+func TestAutofillSettlesOkRun(t *testing.T) {
+	old := CleanLane
+	t.Cleanup(func() { CleanLane = old })
+	for _, tc := range []struct {
+		name, owns string
+		empty      bool
+		want       string // text of the task line afterwards
+	}{
+		{"outside owns", "none", true, "[x]"},
+		{"in-repo owns", "a/a.go", true, "working: person"},
+		{"lane with commits", "none", false, "working: autofill"},
+	} {
+		in, spawned := autofillFixture(t, "claude", "do the thing\n")
+		in.Slots = 9
+		Autofill(in)
+		b, _ := os.ReadFile(in.Plans[0])
+		writeFile(t, in.Plans[0], strings.Replace(string(b), "owns: a/a.go", "owns: "+tc.owns, 1))
+		id, _ := (*spawned)[0].line["id"].(string)
+		writeFile(t, filepath.Join(autofillDir(), id+".log"),
+			`{"task_id":"`+id+`","status":"ok","handback":{"status":"DONE"}}`+"\n")
+		CleanLane = func(string, string) bool { return tc.empty }
+		Autofill(in)
+		got, _ := os.ReadFile(in.Plans[0])
+		if !strings.Contains(string(got), tc.want) {
+			t.Errorf("%s: plan %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
