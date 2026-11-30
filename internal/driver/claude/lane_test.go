@@ -117,3 +117,16 @@ func TestSetLaneNamedEntersOnBefore(t *testing.T) {
 		t.Errorf("cwd = %q, want the lane", cwd)
 	}
 }
+
+func TestSetLaneAbsolutizesRelativeAddDir(t *testing.T) {
+	repo := laneRepo(t)
+	plan := &agent.Plan{Argv: []string{"--add-dir", "../shared", "--settings=s.json"}}
+	setLane(plan, "quick-rel")
+	plan.Before()
+	if want := filepath.Join(repo, "../shared"); plan.Argv[1] != filepath.Clean(want) {
+		t.Errorf("--add-dir = %q, want %q", plan.Argv[1], filepath.Clean(want))
+	}
+	if want := "--settings=" + filepath.Join(repo, "s.json"); plan.Argv[2] != want {
+		t.Errorf("settings = %q, want %q", plan.Argv[2], want)
+	}
+}
