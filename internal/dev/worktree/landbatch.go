@@ -82,7 +82,7 @@ func drainAndTest(ctx context.Context, repo *Repo, req LandRequest) ([]DrainResu
 	if req.NoVerify || req.FullVerify || req.Verify != "" || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
 		return res, nil
 	}
-	return res, runHeadTest(ctx, repo, req, before, headOf(repo.Main))
+	return res, queueHeadTest(ctx, repo, req, before, headOf(repo.Main))
 }
 
 func readyLanes(repo *Repo, readOnly bool) (names []string) {
@@ -141,7 +141,7 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 	return append(lines, gateLine, headTestLine)
 }
 
-const headTestLine = "head test: one go test over the changed + importing packages of every landed lane, after the commits"
+const headTestLine = "head test: one queued go test over the changed + importing packages of every landed lane, after the commits"
 
 func drain(ctx context.Context, repo *Repo, req LandRequest) []DrainResult {
 	names := readyLanes(repo, false)

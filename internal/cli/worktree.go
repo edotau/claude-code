@@ -418,7 +418,7 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 		}
 	}
 	if headTest != nil && headTest.Err != nil {
-		code = 1 // the lanes stay landed; the head test printed the failing packages and the repair step
+		code = 1 // the lanes stay landed; the head test could not be queued, and printed why
 	}
 	return code
 }
@@ -501,7 +501,7 @@ func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 		printCleanResult(*out.Clean, false)
 	}
 	if out.HeadTest != nil && out.HeadTest.Err != nil {
-		return 1 // landed and committed; the head test printed the failing packages and the repair step
+		return 1 // landed and committed; the head test could not be queued, and printed why
 	}
 	return 0
 }

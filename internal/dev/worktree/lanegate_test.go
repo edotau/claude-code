@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
@@ -27,52 +25,62 @@ func headTestLane(t *testing.T) (repo *Repo, main, wt string) {
 	return repo, main, wt
 }
 
-// A land runs one go test in a detached checkout of the landed head; a failure keeps the land and names the repairs.
+// A land queues one kind=test row over the changed packages and runs no go test itself; main stays landed.
 func TestLandHeadTest(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		fail bool
-	}{{"passes", false}, {"fails", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, main, wt := headTestLane(t)
-			fake := hosttest.NewFakeGo(t, main, headOf(main), tc.fail)
-			laneHead := headOf(wt)
-			var out bytes.Buffer
-			req := laneRequest("a", &out)
-			req.NoVerify = false
-			outcome, err := Land(t.Context(), repo, req)
-			if err != nil {
-				t.Fatalf("land: %v\n%s", err, out.String())
-			}
-			if got := headOf(main); got != laneHead {
-				t.Fatalf("main HEAD %s, want the lane head %s (a head test never rolls back)", got, laneHead)
-			}
-			requireOneHeadCall(t, fake, "test ./internal/foo", main, laneHead)
-			requireHeadOutcome(t, outcome.HeadTest, out.String(), tc.fail)
-		})
+	repo, main, wt := headTestLane(t)
+	queueFixture(t)
+	laneHead := headOf(wt)
+	var out bytes.Buffer
+	req := laneRequest("a", &out)
+	req.NoVerify = false
+	outcome, err := Land(t.Context(), repo, req)
+	if err != nil {
+		t.Fatalf("land: %v\n%s", err, out.String())
+	}
+	if got := headOf(main); got != laneHead {
+		t.Fatalf("main HEAD %s, want the lane head %s", got, laneHead)
+	}
+	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/foo", 1)
+}
+
+// With the audit command swapped off, nothing is queued and no result is reported.
+func TestLandHeadTestQueuesNothingWhenAuditOff(t *testing.T) {
+	repo, _, _ := headTestLane(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Cleanup(SwapAuditCommand(""))
+	var out bytes.Buffer
+	req := laneRequest("a", &out)
+	req.NoVerify = false
+	outcome, err := Land(t.Context(), repo, req)
+	if err != nil || outcome.HeadTest != nil {
+		t.Fatalf("land = %+v, %v; want no head test\n%s", outcome, err, out.String())
+	}
+	if items, _ := ReadAuditSpool(AuditSpool()); len(items) != 0 {
+		t.Fatalf("spool = %+v, want nothing queued", items)
 	}
 }
 
 // The head test follows the landed commit's go.mod: deleting go.mod only in the live tree does not skip it.
 func TestLandHeadTestIgnoresLiveGoModDeletion(t *testing.T) {
 	repo, main, _ := headTestLane(t)
-	fake := hosttest.NewFakeGo(t, main, headOf(main), false)
+	queueFixture(t)
 	if err := os.Remove(filepath.Join(main, "go.mod")); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	req := laneRequest("a", &out)
 	req.NoVerify = false
-	if _, err := Land(t.Context(), repo, req); err != nil {
+	outcome, err := Land(t.Context(), repo, req)
+	if err != nil {
 		t.Fatalf("land: %v\n%s", err, out.String())
 	}
-	requireOneHeadCall(t, fake, "test ./internal/foo", main, headOf(main))
+	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/foo", 1)
 }
 
 // A head test that cannot find its scope says why and how to run it by hand.
 func TestLandHeadTestScopeFailureIsPrinted(t *testing.T) {
-	repo, main, _ := headTestLane(t)
-	hosttest.NewFakeGo(t, main, headOf(main), false)
+	repo, _, _ := headTestLane(t)
+	queueFixture(t)
 	original, moved := runGit, false
 	t.Cleanup(func() { runGit = original })
 	runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
@@ -111,70 +119,41 @@ func TestLandGoModChangeRunsFullGate(t *testing.T) {
 	}
 }
 
-// requireOneHeadCall wants a single head test with args, run in a detached checkout of head that is not the live tree.
-func requireOneHeadCall(t *testing.T, fake *hosttest.FakeGo, args, main, head string) {
+// queueFixture isolates the audit store and keeps the worker from starting, so a queued row stays in the spool.
+func queueFixture(t *testing.T) {
 	t.Helper()
-	calls := fake.HeadCalls()
-	if len(calls) != 1 || calls[0].Args != args {
-		t.Fatalf("head test calls %+v, want one `go %s`", calls, args)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Cleanup(SwapAuditCommand("echo ok"))
+	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
+}
+
+// requireQueuedTest wants n queued packages, the printed line and exactly one kind=test spool row over pkgs.
+func requireQueuedTest(t *testing.T, ht *HeadTestResult, out, pkgs string, n int) {
+	t.Helper()
+	if ht == nil || ht.Err != nil || ht.Queued != n {
+		t.Fatalf("head test = %+v, want %d queued packages\n%s", ht, n, out)
 	}
-	cwd := canonDir(t, calls[0].Cwd)
-	if cwd == canonDir(t, main) || exec.Command("git", "-C", cwd, "symbolic-ref", "-q", "HEAD").Run() == nil || headOf(cwd) != head {
-		t.Fatalf("head test ran in %s, want a detached checkout of %s, not the live tree %s", cwd, head, main)
+	requireContains(t, "output", out, fmt.Sprintf("head test: queued (%d packages)", n))
+	items, err := ReadAuditSpool(AuditSpool())
+	if err != nil || len(items) != 1 || items[0].Kind != AuditKindTest || items[0].Pkgs != pkgs {
+		t.Fatalf("spool = %+v, %v; want one test row over %q", items, err, pkgs)
 	}
 }
 
-// requireHeadOutcome checks the head test result and the lines a pass or a failure prints.
-func requireHeadOutcome(t *testing.T, ht *HeadTestResult, out string, fail bool) {
-	t.Helper()
-	if ht == nil {
-		t.Fatalf("no head test result\n%s", out)
+// A drain lands both lanes, then queues exactly one test row over the union of their packages.
+func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
+	queueFixture(t)
+	landFixtureWrite(t, repo.Main, "go.mod", headTestGoMod, "mod")
+	landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa.go", "package pa\n", "feat: pa")
+	landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb.go", "package pb\n", "feat: pb")
+	var out bytes.Buffer
+	req.Out = &out
+	req.NoVerify, req.Verify = false, ""
+	res, ht, err := DrainQueue(t.Context(), repo, req)
+	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
+		t.Fatalf("results %+v err %v", res, err)
 	}
-	if !fail {
-		requireContains(t, "output", out, "head test: go test ./internal/foo", "head test: passed")
-		if ht.Err != nil || len(ht.Failed) != 0 {
-			t.Fatalf("head test = %+v, want a pass", ht)
-		}
-		return
-	}
-	if ht.Err == nil || strings.Join(ht.Failed, " ") != "example.com/m/internal/foo" {
-		t.Fatalf("head test = %+v, want a failure naming example.com/m/internal/foo", ht)
-	}
-	requireContains(t, "output", out, "head test: FAILED example.com/m/internal/foo", "the land stays",
-		"edit and commit at the head", "claude-code worktree create fix-a", "claude-code worktree land fix-a")
-}
-
-func canonDir(t *testing.T, dir string) string {
-	t.Helper()
-	abs, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return abs
-}
-
-// A drain lands both lanes, then runs exactly one go test over the union of their packages.
-func TestDrainRunsOneHeadTestOverBothLanes(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		fail bool
-	}{{"passes", false}, {"fails", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
-			landFixtureWrite(t, repo.Main, "go.mod", headTestGoMod, "mod")
-			landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa.go", "package pa\n", "feat: pa")
-			landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb.go", "package pb\n", "feat: pb")
-			fake := hosttest.NewFakeGo(t, repo.Main, headOf(repo.Main), tc.fail)
-			req.NoVerify, req.Verify = false, ""
-			res, ht, err := DrainQueue(t.Context(), repo, req)
-			if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
-				t.Fatalf("results %+v err %v", res, err)
-			}
-			requireOneHeadCall(t, fake, "test ./internal/pa ./internal/pb", repo.Main, headOf(repo.Main))
-			if ht == nil || ht.Cmd != "go test ./internal/pa ./internal/pb" || (ht.Err != nil) != tc.fail {
-				t.Fatalf("head test = %+v, want that command and failure=%v", ht, tc.fail)
-			}
-			requireFileContent(t, filepath.Join(repo.Main, "b.md"), "B\n") // a failed head test leaves both lanes landed
-		})
-	}
+	requireQueuedTest(t, ht, out.String(), "./internal/pa ./internal/pb", 2)
+	requireFileContent(t, filepath.Join(repo.Main, "b.md"), "B\n")
 }

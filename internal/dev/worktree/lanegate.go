@@ -248,17 +248,16 @@ func LaneReadiness(ctx context.Context, lane, target string) (detail, hold strin
 	return strings.Join(append(parts, "review clean ("+v.ID+")"), ", "), ""
 }
 
-// HeadTestResult is the one go test run over the packages a land (or a drain) changed, at the head of the checkout.
+// HeadTestResult is the head test a land (or a drain) queued; the worker runs it and the audit lines report it.
 type HeadTestResult struct {
-	Cmd    string
-	Failed []string // packages that failed to build or test
+	Queued int // packages of the queued test row; 0 when none was queued
 	Err    error
 }
 
-// runHeadTest runs go test once at the head over from..to's changed packages and importers; a failure never reverts.
-func runHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to string) *HeadTestResult {
-	if _, err := runGit(ctx, repo.Main, nil, "cat-file", "-e", to+":go.mod"); from == to || err != nil { // not the dirty live tree
-		return nil
+// queueHeadTest queues one go test row over from..to's changed packages and importers; a failure never reverts.
+func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to string) *HeadTestResult {
+	if _, err := runGit(ctx, repo.Main, nil, "cat-file", "-e", to+":go.mod"); from == to || err != nil || auditCommand == "" {
+		return nil // not the dirty live tree, or the audit command is swapped off
 	}
 	// a pinned checkout of the landed head: the live tree holds uncommitted edits and merge markers the head must not see
 	held := HoldGate(ctx, repo.Main, to, req.Name, req.Out)
@@ -268,48 +267,40 @@ func runHeadTest(ctx context.Context, repo *Repo, req LandRequest, from, to stri
 		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test` on a clean checkout of %s\n", err, ShortOID(to))
 		return &HeadTestResult{Err: err}
 	}
-	dir := held.Where(repo.Main)
-	_, pkgs, _, sc, err := scopedGoGate(ctx, dir, from)
+	_, pkgs, _, sc, err := scopedGoGate(ctx, held.Where(repo.Main), from)
 	if err != nil {
 		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test ./...` on a clean checkout of %s\n", err, ShortOID(to))
 		return &HeadTestResult{Err: err}
 	}
-	args := []string{"./..."}
+	patterns, n := "./...", 0
 	if sc.Scoped {
 		if len(pkgs) == 0 {
 			return nil
 		}
-		args = mapStrings(pkgs, func(p string) string { return "./" + p })
+		patterns, n = strings.Join(mapStrings(pkgs, func(p string) string { return "./" + p }), " "), len(pkgs)
 	}
-	res := &HeadTestResult{Cmd: "go test " + strings.Join(args, " ")}
-	fmt.Fprintf(req.Out, "head test: %s\n", res.Cmd)
-	tally, errTally := &testTally{w: req.Out}, &testTally{w: req.Err}
-	cmd := exec.CommandContext(ctx, "go", append([]string{"test"}, args...)...)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, gateEnv(), tally, errTally
-	cmd.WaitDelay = gateWaitDelay
-	start := time.Now()
-	res.Err = cmd.Run()
-	for _, t := range []*testTally{tally, errTally} {
-		t.flush()
-		t.endHeader()
-	}
-	res.Failed = slices.Concat(tally.failed, tally.built, errTally.built, errTally.failed)
-	if res.Err == nil {
-		fmt.Fprintf(req.Out, "head test: passed, %d packages ok in %s\n", tally.passed, time.Since(start).Round(time.Second))
-		return res
-	}
-	fmt.Fprintf(req.Err, "head test: FAILED %s; the land stays (it is committed): repair it as new commits — a small fix: edit and commit at the head; "+
-		"a larger one: `claude-code worktree create fix-%s`, fix and review it there, `claude-code worktree land fix-%s`\n",
-		cmpFailed(res.Failed), req.Name, req.Name)
-	return res
+	return spoolHeadTest(req, AuditItem{Repo: repo.Main, Base: from, SHA: to, Queued: time.Now().UnixNano(), Kind: AuditKindTest, Pkgs: patterns}, n)
 }
 
-// cmpFailed names the failing packages, or says none were parsed from the output.
-func cmpFailed(failed []string) string {
-	if len(failed) == 0 {
-		return "(see the output above)"
+// spoolHeadTest queues the test row (n packages, 0 = all) and prints the one line the land shows.
+func spoolHeadTest(req LandRequest, item AuditItem, n int) *HeadTestResult {
+	running, err := queueAudit(item)
+	switch {
+	case err != nil:
+		fmt.Fprintf(req.Err, "head test: not queued: %v; run `go test %s` on a clean checkout of %s\n", err, item.Pkgs, ShortOID(item.SHA))
+		return &HeadTestResult{Err: err}
+	case running:
+		ensureWorker()
+		fmt.Fprintf(req.Out, "head test: already queued on %s\n", ShortOID(item.SHA))
+		return &HeadTestResult{}
 	}
-	return strings.Join(failed, " ")
+	_ = auditSpawn() // an unspawned worker leaves the row spooled for the next land's worker
+	if n == 0 {
+		fmt.Fprintln(req.Out, "head test: queued (all packages)")
+	} else {
+		fmt.Fprintf(req.Out, "head test: queued (%d packages)\n", n)
+	}
+	return &HeadTestResult{Queued: n}
 }
 
 // laneReviewProblem is why the review ledger of the lane at tree does not clear it ("" = clear or no reader).

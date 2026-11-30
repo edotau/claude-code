@@ -208,7 +208,7 @@ type LandRequest struct {
 type landOutcome struct {
 	Blocked  bool
 	Clean    *CleanResult
-	HeadTest *HeadTestResult // the go test run at the head after the land; nil when none ran
+	HeadTest *HeadTestResult // the go test queued for the head after the land; nil when none was
 }
 
 // ShortOID is the 8-char form of an object id used in progress lines.
@@ -683,7 +683,7 @@ func afterLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	}
 	printLanded(ctx, repo, req, landed, "branch "+branch+" kept")
 	if req.wantsHeadTest() {
-		out.HeadTest = runHeadTest(ctx, repo, req, landed.BeforeOID, landed.AfterOID)
+		out.HeadTest = queueHeadTest(ctx, repo, req, landed.BeforeOID, landed.AfterOID)
 	}
 	return out, nil
 }
