@@ -194,6 +194,10 @@ var reviewPage = helptext.Page{
 
 // cmdReview dispatches `review <tool>`.
 func cmdReview(args []string) int {
+	if len(args) > 0 && args[0] == "--concept" && helptext.WantsHelp(args[1:]) {
+		ask.ReviewConceptHelp(os.Stdout)
+		return 0
+	}
 	if len(args) == 0 || isHelpVerb(args[0]) {
 		reviewPage.Fprint(os.Stdout)
 		return 0

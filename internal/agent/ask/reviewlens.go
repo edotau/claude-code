@@ -50,6 +50,27 @@ var lensTable = sync.OnceValue(func() []lens {
 // conceptHeadings are the sections a concept file must hold before any lens runs.
 var conceptHeadings = []string{"Problem", "Consumer", "Constraints", "Out of scope", "Today", "Success"}
 
+// ReviewConceptHelp prints the concept contract from the same headings and lens table used to validate reviews.
+func ReviewConceptHelp(w io.Writer) {
+	var ids, anyFile []string
+	for _, l := range lensTable() {
+		ids = append(ids, l.ID)
+		if l.AnyFile {
+			anyFile = append(anyFile, l.ID)
+		}
+	}
+	page := helptext.Page{
+		Usage: "claude-code <agent> review --concept <file> [--lens <ids|all>] [--format text|json|plan]",
+		About: "Review a Markdown concept file through lenses.\n" +
+			"Required headings: " + strings.Join(conceptHeadings, ", ") + ".\n" +
+			"Lens ids: " + strings.Join(ids, ", ") + ".\n" +
+			"--lens accepts a comma list of ids, or all (the default).\n" +
+			"Any-file lenses: " + strings.Join(anyFile, ", ") + "; select these explicitly. They are excluded from all and do not require the concept headings.",
+		Hint: "claude-code review --concept -h prints this reference without choosing an agent.",
+	}
+	page.Fprint(w)
+}
+
 // parseLenses resolves --lens: "all" or a comma list of ids from the closed table, in table order.
 func parseLenses(spec string) ([]lens, error) {
 	table := lensTable()
@@ -152,8 +173,13 @@ func reviewFormatError(o ReviewOptions) error {
 	return fmt.Errorf("--format %q: want text or json (plan with --concept)", o.Format)
 }
 
-// reviewEarly runs what needs no diff: a refused format, the cloud lane or a concept review; done says it answered.
+// reviewEarly handles help, invalid formats, cloud and concept reviews without a diff; done says it answered.
 func reviewEarly(name string, o ReviewOptions) (rc int, done bool) {
+	// The agent flag parser consumes -h after --concept as its file argument.
+	if helptext.WantsHelp([]string{o.Concept}) {
+		ReviewConceptHelp(os.Stdout)
+		return 0, true
+	}
 	if err := reviewFormatError(o); err != nil {
 		return helptext.FailUsage("%s review: %v", name, err), true
 	}
