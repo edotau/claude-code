@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/shell"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -587,8 +588,9 @@ type heredoc struct {
 	tabs  bool
 }
 
-// replacePath swaps each shell-word-bounded spelled in cmd for dest, quoted for its context; heredoc bodies stay.
+// replacePath swaps each shell-word-bounded spelled in cmd for dest when it is a redirect or mkdir/mv/cp/tee operand.
 func replacePath(cmd, spelled, dest string) string {
+	at := shell.QuoteAt(cmd)
 	var (
 		b       strings.Builder
 		pending []heredoc
@@ -609,7 +611,7 @@ func replacePath(cmd, spelled, dest string) string {
 			pending = append(pending, h)
 			b.WriteString(cmd[i:j])
 			i = j
-		case strings.HasPrefix(cmd[i:], spelled) && pathWordAt(cmd, i, i+len(spelled)):
+		case operandAt(cmd, at, i, spelled, q):
 			b.WriteString(spellFor(dest, q))
 			i += len(spelled)
 		default:
@@ -618,6 +620,36 @@ func replacePath(cmd, spelled, dest string) string {
 		}
 	}
 	return b.String()
+}
+
+// operandAt is true when spelled at cmd[i:] is a whole path word that is a redirect or mkdir/mv/cp/tee operand.
+func operandAt(cmd string, at []byte, i int, spelled string, q byte) bool {
+	if !strings.HasPrefix(cmd[i:], spelled) || !pathWordAt(cmd, i, i+len(spelled)) {
+		return false
+	}
+	seg := strings.TrimRight(cmd[segStart(cmd, at, i):i], " \t")
+	if q != 0 {
+		seg = strings.TrimRight(strings.TrimSuffix(seg, string(q)), " \t")
+	}
+	return strings.HasSuffix(seg, ">") || strings.HasSuffix(seg, ">|") || writerCmd(shell.Tokens(seg))
+}
+
+// segStart is the index after the last unquoted command separator before cmd[i]; `>|` is a redirect, not a pipe.
+func segStart(cmd string, at []byte, i int) int {
+	for j := i - 1; j >= 0; j-- {
+		if at[j] == 0 && strings.IndexByte(";|&\n", cmd[j]) >= 0 && (cmd[j] != '|' || j == 0 || cmd[j-1] != '>') {
+			return j + 1
+		}
+	}
+	return 0
+}
+
+// writerCmd is true when words, minus leading VAR=value words, run mkdir, mv, cp or tee.
+func writerCmd(words []string) bool {
+	for len(words) > 0 && strings.Contains(words[0], "=") {
+		words = words[1:]
+	}
+	return len(words) > 0 && slices.Contains([]string{"mkdir", "mv", "cp", "tee"}, filepath.Base(words[0]))
 }
 
 // plainStep is the n bytes at cmd[i:] that pass through (an escape or quote mark) and the quote state after.

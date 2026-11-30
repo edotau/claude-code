@@ -264,8 +264,8 @@ func ClaimCheck(in *core.Input) core.Result {
 	if in.SessionID == "" || bash && !git && !core.MayWrite(cmd) {
 		return core.Result{}
 	}
-	edits := editPaths(in)
-	if !bash && len(edits) == 0 {
+	edits, read := editPaths(in), strings.EqualFold(in.CanonicalTool(), "Read")
+	if !bash && len(edits) == 0 && !read { // a Read goes to the lane path the next Edit names, passing read-before-edit
 		return core.Result{}
 	}
 	ctx, cancel := core.HookContext("worktree-claim-check")
@@ -293,8 +293,8 @@ func checkEdit(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	return res
 }
 
-// quickEditTools are the lower-cased edit tools a quick lane takes, each naming one file_path.
-var quickEditTools = map[string]bool{"edit": true, "write": true, "multiedit": true}
+// quickEditTools are the lower-cased tools a quick lane takes, each naming one file_path (Read, so it matches Edit).
+var quickEditTools = map[string]bool{"edit": true, "write": true, "multiedit": true, "read": true}
 
 // quickTarget is a call's tracked live-checkout file and its copy in this session's quick lane.
 type quickTarget struct {
@@ -310,7 +310,7 @@ func quickOn(in *core.Input) bool {
 
 // quickFile is the call's file when it sits in the live checkout itself (not a linked worktree); ok false otherwise.
 func quickFile(in *core.Input) (quickTarget, bool) {
-	if !quickOn(in) { // first: a call that is not the main session's returns before any I/O
+	if !quickEditTools[strings.ToLower(in.CanonicalTool())] || !quickOn(in) { // first: no I/O for any other call
 		return quickTarget{}, false
 	}
 	raw := in.Nested("tool_input", "file_path")
@@ -364,10 +364,7 @@ func (t quickTarget) rewrite(in *core.Input, file, note string) core.Result {
 
 // quickEdit moves a main-session tracked live-checkout edit to lane quick-<session>; else unchanged, a failure noted.
 func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool) {
-	t, ok := quickTarget{}, false
-	if quickEditTools[strings.ToLower(in.CanonicalTool())] { // before quickFile's checkout I/O
-		t, ok = quickFile(in)
-	}
+	t, ok := quickFile(in)
 	if !ok {
 		return core.Result{}, false
 	}
@@ -381,7 +378,7 @@ func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool
 	if _, err := os.Stat(file); err != nil && !strings.EqualFold(in.CanonicalTool(), "Write") {
 		return quickSkip(t, fmt.Errorf("lane %s has no %s", t.name, t.rel)), false
 	}
-	note := fmt.Sprintf("worktree-claim-check: quick lane: this edit of %s goes to lane %s (%s), not the live checkout; "+
+	note := fmt.Sprintf("worktree-claim-check: quick lane: this call on %s goes to lane %s (%s), not the live checkout; "+
 		"edit and Read %s directly from now on; Grep/Glob still see the live copy; commit in the lane, then claude-code worktree land %s",
 		t.rel, t.name, file, file, t.name)
 	res = t.rewrite(in, file, note)
@@ -393,7 +390,7 @@ func quickSkip(t quickTarget, err error) core.Result {
 	if err == nil || errors.Is(err, errUntracked) {
 		return core.Result{}
 	}
-	return core.Result{Context: fmt.Sprintf("worktree-claim-check: quick lane %s not used (%s); this edit of %s goes to the live checkout unchanged",
+	return core.Result{Context: fmt.Sprintf("worktree-claim-check: quick lane %s not used (%s); this call on %s goes to the live checkout unchanged",
 		t.name, textutil.FirstLine(err.Error()), t.rel)}
 }
 
