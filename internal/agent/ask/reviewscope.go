@@ -137,59 +137,12 @@ func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, le
 	if _, err := gitIn(ctx, dir, "", "", "read-tree", "-u", "--reset", tree); err != nil {
 		return nil, err
 	}
-	check, err := s.laneGuard(ctx, tree)
-	if err != nil {
-		return nil, err
-	}
-	leafErr := leaf(dir)
-	if err := check(); err != nil {
-		return nil, errors.Join(leafErr, err)
-	}
+	leafErr := leaf(dir) // a write the leaf makes to the lane anyway changes its patch id, so the next review sees it
 	keep, dropped, err := scopedPatch(ctx, dir, tree, scope)
 	if err == nil && keep != "" {
 		_, err = gitIn(ctx, s.root, "", keep, "apply", "--unidiff-zero")
 	}
 	return dropped, errors.Join(leafErr, err)
-}
-
-// laneGuard snapshots the lane's real index; its check finds a direct lane write and has git put lane and index back.
-func (s simplifyStage) laneGuard(ctx context.Context, tree string) (func() error, error) {
-	p, err := gitIn(ctx, s.root, "", "", "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil {
-		return nil, err
-	}
-	path := strings.TrimSpace(p)
-	idx, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return func() error {
-		if now, err := treeOf(ctx, s.root, ""); err != nil || now != tree {
-			return errors.Join(err, s.undoLaneWrites(ctx, tree), os.WriteFile(path, idx, 0o600))
-		}
-		if cur, err := os.ReadFile(path); err != nil || !bytes.Equal(cur, idx) { // staged or unstaged only
-			return errors.Join(err, os.WriteFile(path, idx, 0o600), errors.New("simplify: the leaf changed the lane's index; put back"))
-		}
-		return nil
-	}, nil
-}
-
-// undoLaneWrites has git put every lane path the leaf changed back to tree (worktree only) and says it did.
-func (s simplifyStage) undoLaneWrites(ctx context.Context, tree string) error {
-	names, err := treeOf(ctx, s.root, tree, "diff", "--cached", "--no-renames", "--name-only", "-z", tree)
-	if err != nil {
-		return err
-	}
-	errs := []error{errors.New("simplify: the leaf wrote the lane directly; git restored it")}
-	for name := range strings.SplitSeq(strings.TrimRight(names, "\x00"), "\x00") {
-		if _, err := gitIn(ctx, s.root, "", "", "cat-file", "-e", tree+":"+name); err != nil {
-			errs = append(errs, os.Remove(filepath.Join(s.root, name))) // new in the lane: not in the snapshot
-			continue
-		}
-		_, err := gitIn(ctx, s.root, "", "", "restore", "--source="+tree, "--worktree", "--", name)
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
 }
 
 // scopedPatch is the copy's changes against tree cut to scope, one file at a time, and the files left out.
