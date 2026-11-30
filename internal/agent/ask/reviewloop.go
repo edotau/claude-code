@@ -257,23 +257,6 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	return rc
 }
 
-// syncBaseIntoLane merges base into the lane so the final round reviews what lands; a conflict aborts and names files.
-func syncBaseIntoLane(ctx context.Context, base string) error {
-	out, err := exec.CommandContext(ctx, "git", "merge", "--no-edit", base).CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	files, _ := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=U").Output()
-	if abort, aerr := exec.CommandContext(ctx, "git", "merge", "--abort").CombinedOutput(); aerr != nil && len(files) > 0 {
-		return fmt.Errorf("merge of %s conflicted and git merge --abort failed, abort by hand: %v (%s)", base, aerr, bytes.TrimSpace(abort))
-	}
-	if len(files) > 0 {
-		return fmt.Errorf("syncing %s into the lane conflicted in %s; lane unchanged, resolve it in the lane "+
-			"(worktree land --resolve-agent <agent>) and re-run", base, strings.Join(strings.Fields(string(files)), ", "))
-	}
-	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
-}
-
 // recheckSimplify reruns the gate if simplify failed or wrote after fix rounds; a new break is the fixer's.
 func recheckSimplify(ctx context.Context, d *reviewLoop, stop string) string {
 	if d.simp == nil || (d.simp.gateErr == nil && (d.simp.Files == 0 || len(d.stats) <= 1)) {
@@ -868,8 +851,9 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 	fmt.Fprintf(&b, "Mode: read-only review\n\nDecide how %s answers each review finding below; edit nothing. "+
 		"fix: say the intended change in one line (plan); it must not restore code the diff under review removed. "+
 		"A finding whose only fix would restore removed code is contest or escalate with a repo-relative path:line cite. "+
-		"A finding you judge wrong: contest it with a path:line that shows why. One you cannot fix safely: escalate it. "+
-		"A finding outside the changed lines may be a regression the change caused at an unchanged caller: fix or escalate it.\n"+
+		"A finding you judge wrong: contest it with a path:line that shows why. CRITICAL and HIGH are fixed, or contested "+
+		"with a path:line only when factually wrong; only a MEDIUM may be escalated, a LOW left. "+
+		"A finding outside the changed lines may be a regression the change caused at an unchanged caller: fix it.\n"+
 		"Answer every finding below: none may be left without an outcome.\n"+
 		"\nFindings (id severity file:line claim):\n", target)
 	writeFindings(&b, open, nil)

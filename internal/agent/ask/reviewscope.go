@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -102,6 +103,11 @@ func treeOf(ctx context.Context, dir, from string, args ...string) (string, erro
 	return strings.TrimSpace(out), err
 }
 
+// errSymlink is the tree's first symlink; isolated treats it as "simplify not run", not a failure.
+type errSymlink struct{ path string }
+
+func (e errSymlink) Error() string { return "the tree has a symlink (" + e.path + ")" }
+
 // linksStayInside skips simplify on a tree with any symlink: a link (chained or not) could carry a write to the lane.
 func linksStayInside(ctx context.Context, root, tree string) error {
 	out, err := gitIn(ctx, root, "", "", "ls-tree", "-r", "-z", tree)
@@ -110,7 +116,7 @@ func linksStayInside(ctx context.Context, root, tree string) error {
 	}
 	for e := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
 		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "120000 ") {
-			return fmt.Errorf("simplify skipped: the tree has a symlink (%s)", path)
+			return errSymlink{path}
 		}
 	}
 	return nil
@@ -121,6 +127,10 @@ func (s simplifyStage) isolated(ctx context.Context, scope map[string][]hunk, le
 	tree, err := treeOf(ctx, s.root, "")
 	if err == nil {
 		err = linksStayInside(ctx, s.root, tree)
+	}
+	if link, ok := err.(errSymlink); ok {
+		loopLogf("simplify skipped: %v", link)
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -220,4 +230,30 @@ func editInRanges(h hunk, ranges []hunk) bool {
 		return inRanges(ranges, h.old, h.old+h.removed-1)
 	}
 	return slices.ContainsFunc(ranges, func(r hunk) bool { return r.start <= h.old+1 && h.old <= r.start+r.added-1 })
+}
+
+// syncBaseIntoLane merges base into the lane so the final round reviews what lands; a conflict aborts and names files.
+func syncBaseIntoLane(ctx context.Context, base string) error {
+	cwd, _ := os.Getwd()
+	root := paths.GitTop(ctx, cwd)
+	if root == "" {
+		loopLogf("sync of %s skipped: not a git work tree", base)
+		return nil
+	}
+	git := func(args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	}
+	out, err := git("merge", "--no-edit", base).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	files, _ := git("diff", "--name-only", "--diff-filter=U").Output()
+	if abort, aerr := git("merge", "--abort").CombinedOutput(); aerr != nil && len(files) > 0 {
+		return fmt.Errorf("merge of %s conflicted and git merge --abort failed, abort by hand: %v (%s)", base, aerr, bytes.TrimSpace(abort))
+	}
+	if len(files) > 0 {
+		return fmt.Errorf("syncing %s into the lane conflicted in %s; lane unchanged, resolve it in the lane "+
+			"(worktree land --resolve-agent <agent>) and re-run", base, strings.Join(strings.Fields(string(files)), ", "))
+	}
+	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
 }
