@@ -251,19 +251,26 @@ func finding(name string, d vetDiag, s suite, cwd string) Finding {
 		f.Rule = name
 	}
 	f.Path = filepath.ToSlash(file)
-	if rel, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(rel, "..") {
+	if within(cwd, file) {
+		rel, _ := filepath.Rel(cwd, file)
 		f.Path = filepath.ToSlash(rel)
 	}
 	return f
 }
 
+// within reports whether file lies inside cwd (relative names are taken against cwd).
+func within(cwd, file string) bool {
+	rel, err := filepath.Rel(cwd, file)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // inCheckout rebases a cached diagnostic's foreign path onto cwd by its longest existing suffix; false if none exists.
 func inCheckout(file, cwd string) (string, bool) {
-	if rel, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(rel, "..") {
-		return file, true
+	if within(cwd, file) {
+		return filepath.Clean(file), true
 	}
 	if !filepath.IsAbs(file) {
-		return file, true
+		return filepath.Join(cwd, file), true
 	}
 	parts := strings.Split(filepath.ToSlash(file), "/")
 	for i := 1; i < len(parts); i++ {
@@ -329,9 +336,13 @@ func applyFixes(patterns []string, cwd string, stderr io.Writer) error {
 			}
 			src = data
 		}
-		if rel, err := filepath.Rel(cwd, name); !filepath.IsAbs(name) || (err == nil && !strings.HasPrefix(rel, "..")) {
+		key := name
+		if !filepath.IsAbs(key) {
+			key = filepath.Join(cwd, key)
+		}
+		if within(cwd, key) {
 			mu.Lock()
-			loaded[name] = src
+			loaded[filepath.Clean(key)] = src
 			mu.Unlock()
 		}
 		return parser.ParseFile(fset, name, src, parser.AllErrors|parser.ParseComments)
