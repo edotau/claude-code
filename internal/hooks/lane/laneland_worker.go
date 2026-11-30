@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -225,9 +226,14 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 
 // gateHold runs the lane's build + vet and reads its review ledger: not ready holds, ready names the gate result.
 func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout)
+	gitCtx, stop := context.WithTimeout(context.Background(), time.Minute)
+	base, _, _ := proc.Git(gitCtx, repo.Main, "symbolic-ref", "--short", "HEAD")
+	stop()
+	if j.verdict != "none" {
+		startReview(j, strings.Join(base, ""), *q)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout) // after the loop, which can run long
 	defer cancel()
-	base, _, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
 	detail, hold := worktree.LaneReadiness(ctx, j.lane, strings.Join(base, ""))
 	if hold == "" {
 		q.Detail = detail
@@ -238,10 +244,28 @@ func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
 	return true
 }
 
+// startReview runs the lane's review loop for a leaf that ended with UNFIXED items; the queue shows it "in review".
+func startReview(j laneJob, base string, q worktree.QueuedLane) {
+	q.Reason, q.Detail, q.Next = "in review", capText(j.verdict), "the review loop is running in "+j.lane+"; it lands when clean"
+	queueLane(j, q)
+	ctx, cancel := context.WithTimeout(context.Background(), laneReviewTimeout)
+	defer cancel()
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.CommandContext(ctx, self, "review", "loop", "--base", base)
+	cmd.Dir = j.lane
+	_ = cmd.Run() // a failed loop shows in the ledger, which LaneReadiness reads next
+}
+
+// laneReviewTimeout bounds one lane's review loop.
+const laneReviewTimeout = 45 * time.Minute
+
 // laneGateTimeout bounds the worker's build + vet of one lane.
 const laneGateTimeout = 10 * time.Minute
 
-// verdictHold holds a lane whose run is not finished or whose report is not a clean `UNFIXED: none`.
+// verdictHold holds a lane whose run is not finished or whose report has no UNFIXED line.
 func verdictHold(j laneJob, q *worktree.QueuedLane) bool {
 	land := laneLandCmd(j.lane)
 	switch {
@@ -252,9 +276,7 @@ func verdictHold(j laneJob, q *worktree.QueuedLane) bool {
 		q.Reason, q.Next = "leaf or job not finished", "once it hands back, "+land
 	case j.verdict == "missing":
 		q.Reason, q.Next = "leaf report has no UNFIXED line", "read the report, finish the work in "+j.lane+", then "+land
-	case j.verdict != "none":
-		q.Reason, q.Detail, q.Next = "unfixed items", capText(j.verdict), "fix them in "+j.lane+", then "+land
-	default:
+	default: // UNFIXED items start the review flow in gateHold; none lands as ready
 		return false
 	}
 	return true

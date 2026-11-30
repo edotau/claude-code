@@ -249,7 +249,7 @@ func laneQueueContext(cwd, session string) string {
 		body := strings.Join(keys, "\n") + "\n---\n" + strings.Join(merged, "\n") + "\n"
 		_ = paths.AtomicWriteNoSync(seenFile, []byte(body), 0o600)
 		if fresh == 0 && len(lanes) > 0 {
-			lines = append(lines, fmt.Sprintf("land queue: %d lanes waiting; claude-code worktree list shows each", len(lanes)))
+			lines = append(lines, fmt.Sprintf("land queue: %d lanes queued; claude-code worktree list shows each", len(lanes)))
 		}
 	}
 	if fresh > laneQueueMax {
