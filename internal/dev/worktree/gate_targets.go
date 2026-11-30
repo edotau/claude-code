@@ -45,7 +45,9 @@ func dirOf(t string) string {
 func pythonTargetGate(dir string, targets []string) string {
 	var out []string
 	for _, t := range targets {
-		if base := filepath.Base(t); isFile(filepath.Join(dir, t)) && !strings.HasPrefix(base, "test_") && !strings.HasSuffix(base, "_test.py") {
+		base := filepath.Base(t)
+		direct := strings.HasSuffix(base, ".py") && (strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py"))
+		if isFile(filepath.Join(dir, t)) && !direct {
 			t = dirOf(t)
 		}
 		if !slices.Contains(out, t) {

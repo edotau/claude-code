@@ -530,16 +530,55 @@ func rewriteBashPaths(in *core.Input, cmd string, moves [][2]string) core.Result
 
 // rewriteMkdir points a mkdir of the old stray folder at newDir so it is not recreated; ls/rm/cd of it stay as typed.
 func rewriteMkdir(cmd, old, newDir string) string {
-	q := textutil.QuoteSH(newDir)
-	for _, pre := range []string{"mkdir -p ", "mkdir "} {
-		for _, sep := range []string{" ", "\n"} {
-			cmd = strings.ReplaceAll(cmd, pre+old+sep, pre+q+sep)
-		}
-		if strings.HasSuffix(cmd, pre+old) {
-			cmd = strings.TrimSuffix(cmd, old) + q
+	var (
+		b       strings.Builder
+		pending []heredoc
+		q       byte // 0, '\'' or '"'
+	)
+	quoted := textutil.QuoteSH(newDir)
+	for i := 0; i < len(cmd); {
+		n, nq, plain := plainStep(cmd, i, q)
+		switch {
+		case q == 0 && cmd[i] == '\n' && len(pending) > 0:
+			end := skipHeredocBodies(cmd, i+1, pending)
+			b.WriteString(cmd[i:end])
+			i, pending = end, nil
+		case plain:
+			b.WriteString(cmd[i : i+n])
+			i, q = i+n, nq
+		case q == 0 && heredocOp(cmd, i):
+			h, j := heredocAt(cmd, i)
+			pending = append(pending, h)
+			b.WriteString(cmd[i:j])
+			i = j
+		case q == 0:
+			if pre, ok := mkdirOf(cmd, i, old); ok {
+				b.WriteString("mkdir -p " + quoted) // -p so the prepended mkdir -p of newDir cannot make this one fail
+				i += len(pre) + len(old)
+				continue
+			}
+			b.WriteByte(cmd[i])
+			i++
+		default:
+			b.WriteByte(cmd[i])
+			i++
 		}
 	}
-	return cmd
+	return b.String()
+}
+
+// mkdirOf is the "mkdir -p " or "mkdir " prefix at cmd[i:] when old follows it as a whole word.
+func mkdirOf(cmd string, i int, old string) (string, bool) {
+	for _, pre := range []string{"mkdir -p ", "mkdir "} {
+		rest := cmd[i:]
+		if !strings.HasPrefix(rest, pre+old) {
+			continue
+		}
+		if end := len(pre) + len(old); end == len(rest) || rest[end] == ' ' || rest[end] == '\n' {
+			return pre, true
+		}
+	}
+	return "", false
 }
 
 // heredoc is one pending here-document: its delimiter, and whether <<- lets tabs precede the closing line.

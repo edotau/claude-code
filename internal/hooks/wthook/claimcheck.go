@@ -323,8 +323,7 @@ func quickFile(in *core.Input) (quickTarget, bool) {
 	if raw == "" || !ok || rel == "" || rel == "." {
 		return quickTarget{}, false
 	}
-	name := quickName(in)
-	return quickTarget{live: live, rel: rel, name: name, lane: filepath.Join(worktree.Root(live), name)}, true
+	return quickTarget{live: live, rel: rel, name: quickName(in), lane: filepath.Join(worktree.Root(live), quickName(in))}, true
 }
 
 // quickName is the session's quick lane name.
@@ -335,55 +334,55 @@ func quickName(in *core.Input) string {
 // errUntracked keeps an untracked or ignored file where it is, without a note.
 var errUntracked = errors.New("untracked")
 
-// movable is nil when t's file is tracked in the live checkout and clean there.
-func (t quickTarget) movable(ctx context.Context) error {
+// movable is nil when t's file is tracked and clean in the live checkout, or (create) absent there and not ignored.
+func (t quickTarget) movable(ctx context.Context, create bool) error {
 	hits, err := gitPaths(ctx, t.live, t.live, "ls-files", "-z", "--", ":(literal)"+t.rel) // untracked/ignored stay put
 	if err != nil {
 		return err
 	} else if len(hits) == 0 {
+		_, serr := os.Lstat(filepath.Join(t.live, t.rel))
+		if _, ign := proc.RunGit(ctx, t.live, "check-ignore", "-q", "--", t.rel); create && errors.Is(serr, os.ErrNotExist) && ign != nil {
+			return nil // a new file goes to the lane like a tracked edit; check-ignore exit 1 = not ignored
+		}
 		return errUntracked
 	}
-	if dirty, err := gitPaths(ctx, t.live, t.live, "diff", "--name-only", "-z", "HEAD", "--", ":(literal)"+t.rel); err != nil {
-		return err
-	} else if len(dirty) > 0 {
-		return errors.New("live file has uncommitted changes")
+	dirty, err := gitPaths(ctx, t.live, t.live, "diff", "--name-only", "-z", "HEAD", "--", ":(literal)"+t.rel)
+	if err == nil && len(dirty) > 0 {
+		err = errors.New("live file has uncommitted changes")
 	}
-	return nil
+	return err
 }
 
 // rewrite points the call's file_path at file, with note as the model's context.
 func (t quickTarget) rewrite(in *core.Input, file, note string) core.Result {
-	updated := in.CloneToolInput()
-	if updated == nil {
-		return core.Result{}
+	if updated := in.CloneToolInput(); updated != nil {
+		updated["file_path"] = file
+		return core.Result{UpdatedInput: updated, Context: note}
 	}
-	updated["file_path"] = file
-	return core.Result{UpdatedInput: updated, Context: note}
+	return core.Result{}
 }
 
 // quickEdit moves a main-session tracked live-checkout edit to lane quick-<session>; else unchanged, a failure noted.
 func quickEdit(ctx context.Context, in *core.Input) (res core.Result, moved bool) {
-	if !quickEditTools[strings.ToLower(in.CanonicalTool())] { // before quickFile's checkout I/O
-		return core.Result{}, false
+	t, ok := quickTarget{}, false
+	if quickEditTools[strings.ToLower(in.CanonicalTool())] { // before quickFile's checkout I/O
+		t, ok = quickFile(in)
 	}
-	t, ok := quickFile(in)
 	if !ok {
 		return core.Result{}, false
 	}
-	if err := t.movable(ctx); err != nil {
+	if err := t.movable(ctx, strings.EqualFold(in.CanonicalTool(), "Write")); err != nil {
 		return quickSkip(t, err), false
 	}
-	dir, err := quickLane(ctx, t)
-	if err != nil {
+	if err := quickLane(ctx, t); err != nil {
 		return quickSkip(t, err), false
 	}
-	file := filepath.Join(dir, t.rel)
+	file := filepath.Join(t.lane, t.rel)
 	if _, err := os.Stat(file); err != nil && !strings.EqualFold(in.CanonicalTool(), "Write") {
 		return quickSkip(t, fmt.Errorf("lane %s has no %s", t.name, t.rel)), false
 	}
 	note := fmt.Sprintf("worktree-claim-check: quick lane: this edit of %s goes to lane %s (%s), not the live checkout; "+
-		"edit and Read %s directly from now on; Grep/Glob still see the live copy; "+
-		"commit in the lane, then claude-code worktree land %s",
+		"edit and Read %s directly from now on; Grep/Glob still see the live copy; commit in the lane, then claude-code worktree land %s",
 		t.rel, t.name, file, file, t.name)
 	res = t.rewrite(in, file, note)
 	return res, res.UpdatedInput != nil
@@ -408,12 +407,12 @@ func laneComplete(ctx context.Context, dir string) bool {
 	return err == nil
 }
 
-// quickLane is the complete quick lane dir, its file made fresh; a lane not ready passes this edit through.
-func quickLane(ctx context.Context, t quickTarget) (string, error) {
+// quickLane checks the quick lane is complete and its file fresh; a lane not ready passes this edit through.
+func quickLane(ctx context.Context, t quickTarget) error {
 	if !laneComplete(ctx, t.lane) {
-		return "", errors.New("lane not ready")
+		return errors.New("lane not ready")
 	}
-	return t.lane, laneFresh(ctx, t)
+	return laneFresh(ctx, t)
 }
 
 // laneFresh leaves t's file alone when the lane has edits of it; else fast-forwards the lane to live HEAD.
