@@ -157,7 +157,7 @@ func TestRotationPoolDeepFrontierSplit(t *testing.T) {
 	if got, want := RotationPool(in, "deep", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
 		t.Errorf("deep pool = %v, want %v", got, want)
 	}
-	if got, want := RotationPool(in, "standard", false), []string{"claude-opus-5-5", "gpt-6-2-sol"}; !slices.Equal(got, want) {
+	if got, want := RotationPool(in, "standard", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
 		t.Errorf("standard pool = %v, want %v", got, want)
 	}
 	if got := RotationPool(in, "fast", false); len(got) != 0 {
