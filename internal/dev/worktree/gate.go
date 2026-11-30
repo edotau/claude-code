@@ -354,11 +354,40 @@ func scopeTargets(dir string, scope []string) (scoped bool, code, docs []string)
 	return len(targets) > 0, code, docs
 }
 
+// validGoScope maps targets to Go packages (see goPackage); directories with no .go file drop out.
 func validGoScope(dir string, dirs []string) []string {
 	if len(dirs) == 0 || !paths.FileExists(filepath.Join(dir, "go.mod")) {
 		return dirs
 	}
-	return slices.DeleteFunc(dirs, func(d string) bool { return noGo(filepath.Join(dir, goDir(d))) })
+	var out []string
+	for _, d := range dirs {
+		d = goPackage(dir, d)
+		if !slices.Contains(out, d) && !noGo(filepath.Join(dir, goDir(d))) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// goPackage: go.mod/go.sum is the module, another file its directory, a gone directory its nearest existing parent.
+func goPackage(dir, d string) string {
+	switch base := path.Base(d); {
+	case base == "go.mod" || base == "go.sum":
+		return "."
+	case strings.HasSuffix(d, ".go"):
+		return d
+	case isFile(filepath.Join(dir, d)):
+		return path.Dir(d)
+	}
+	for d != "." && !paths.FileExists(filepath.Join(dir, d)) {
+		d = path.Dir(d)
+	}
+	return d
+}
+
+func isFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
 }
 
 // goDir is the directory holding target t: t itself, or its parent for a .go file.

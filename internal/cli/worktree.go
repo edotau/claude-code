@@ -343,7 +343,8 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	}
 	name := rest[0]
 	if collector := worktree.CollectorForLane(repo, name); collector != "" && !*resume {
-		return landIntoCollector(ctx, repo, fs, name, collector, *dryRun)
+		return landIntoCollector(ctx, repo, fs, worktree.CollapseRequest{
+			Collector: collector, Lanes: []string{name}, DryRun: *dryRun, Keep: *noClean, Out: os.Stdout})
 	}
 
 	req := worktree.LandRequest{
@@ -380,14 +381,11 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 }
 
 // landIntoCollector picks a child without a review; landing the collector reviews their combined patch once.
-func landIntoCollector(ctx context.Context, repo *worktree.Repo, fs *flag.FlagSet, name, collector string, dryRun bool) int {
+func landIntoCollector(ctx context.Context, repo *worktree.Repo, fs *flag.FlagSet, req worktree.CollapseRequest) int {
 	if set := landFlagsSet(fs, "target", "verify", "no-verify", "full-verify", "resolve-agent"); set != "" {
-		fmt.Fprintf(os.Stderr, "worktree land: %s joins collector %s; %s apply when you land the collector\n", name, collector, set)
+		fmt.Fprintf(os.Stderr, "worktree land: %s joins collector %s; %s apply when you land the collector\n", req.Lanes[0], req.Collector, set)
 	}
-	err := worktree.Collapse(ctx, repo, worktree.CollapseRequest{
-		Collector: collector, Lanes: []string{name}, DryRun: dryRun, Out: os.Stdout,
-	})
-	if err != nil {
+	if err := worktree.Collapse(ctx, repo, req); err != nil {
 		return helptext.Fail("worktree collapse: %v", err)
 	}
 	return 0
