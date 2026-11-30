@@ -28,7 +28,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token
   flow for 15m is stopped as idle. Past Bash's 10m cap use `--background` and `agents wait`. Enforced by
   `DefaultToolsTimeout`, `IdleLimit`; an end on either limit follows R34.
-- **R13 New walls:** a new restriction, block or permission tightening is denied unless the owner asked for it (R40);
+- **R13 New walls:** a new restriction, block or permission tightening is denied at safety-scan (R40);
   show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only. Enforced by credential
   redaction and `secrets-out`/`secrets-end`.
@@ -75,7 +75,7 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
 - **R26 Self-validation:** use the harness for real dispatches/reviews/audits/queries and fix what it finds (R25). No
   standing token-spending loops; `review bench --loop` needs owner approval per change's packages.
 - **R27 Hook policy:** automated work on hooks, guards and permissions changes cost only, never allow/block policy.
-  Seek what more can safely be allowed; tightening is denied unless the owner asked for it (R40).
+  Seek what more can safely be allowed; tightening is denied (R40); loosening is auto-approved.
 - **R28 Review loop:** every lane runs `claude-code review loop` before it lands (R23); rounds, fix bar, stops and
   land bar: `quality.md` → Completion. Enforced by the round ledger.
 - **R29 Broken tests:** `quality.md` → Completion.
@@ -108,6 +108,6 @@ naming the enforcer; remove prose only when enforcement makes it redundant.
   removing stale tests and folding duplicates, not adding coverage (owner, 2026-11-30).
 - **R40 No new restrictions:** a change that adds a restriction, block, refusal, hold, permission tightening or deny
   rule is denied by default, whether a session, a leaf, a review finding or a plan proposes it; such proposals are
-  dropped, never filed or asked about. The one exception is the owner's own explicit request, in that session, for
-  that exact restriction. Removing or loosening a restriction stays allowed (R27); existing guards stay (safety-scan
-  deny matches, the pre-push build plus `make audit`) (owner, 2026-11-30).
+  dropped, never filed or asked about. Safety-scan denies such an edit for every session, the main session included.
+  Removing a restriction or adding an allow is auto-approved: no ask, no prompt (R27). Existing guards stay
+  (safety-scan deny matches, the pre-push build plus `make audit`) (owner, 2026-11-30).
