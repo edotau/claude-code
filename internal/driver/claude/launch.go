@@ -101,7 +101,7 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 const worktreeModeEnv = "WORKTREE_MODE"
 
 // laneFlags are the args that pick their own worktree, run headless or reopen a saved session: no quick lane then.
-var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", "-c", "--continue"}
+var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", "-c", "--continue", "--from-pr"}
 
 // laneArgs starts an interactive session from a main checkout in its own lane (`--worktree quick-<6 hex>`).
 func laneArgs(ctx context.Context, o agent.LaunchOptions, args []string) []string {
