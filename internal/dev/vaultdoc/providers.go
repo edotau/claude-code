@@ -1,7 +1,13 @@
 package vaultdoc
 
 import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"reflect"
+
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -90,4 +96,100 @@ func ProviderLines(reg *providers.Registry, name string) ([]string, error) {
 	}
 	ready := func(p *providers.Provider) bool { src, _ := providers.CredSource(p); return src != "missing" }
 	return providers.ListTable(reg, ready, agents), nil
+}
+
+// OverlayFromList turns a `vault ls providers` document into overlay shape; any other document passes through.
+func OverlayFromList(doc []byte) (out []byte, stored []string, err error) {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(doc, &top) != nil || top["list"] == nil {
+		return doc, nil, nil
+	}
+	var list ProviderList
+	if err := json.Unmarshal(doc, &list); err != nil {
+		return nil, nil, errors.New("the ls providers document has a malformed list")
+	}
+	reg, err := providers.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	_, out, err = providers.UpdateOverlayDoc(false, func(top map[string]json.RawMessage, _ *vault.Tx) error {
+		return providers.EditProviderRows(top, "", func(rows map[string]map[string]json.RawMessage) error {
+			for _, e := range list.List {
+				row, err := listRowEdit(e, reg.Providers[e.Name], rows[e.Name])
+				if err != nil {
+					return err
+				}
+				if row != nil {
+					rows[e.Name] = row
+					stored = append(stored, e.Name)
+				}
+			}
+			return nil
+		})
+	})
+	return out, stored, err
+}
+
+// listRowEdit is the overlay row for entry e, or nil when e matches the loaded row cur; base is the stored row.
+func listRowEdit(e ProviderEntry, cur *providers.Provider, base map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if cur == nil {
+		cur = &providers.Provider{}
+	}
+	fields := changedFields(e, cur)
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	row := maps.Clone(base)
+	if row == nil {
+		var err error
+		if row, err = providers.BuiltinEntry(e.Name); err != nil {
+			return nil, err
+		}
+	}
+	if len(row) == 0 && e.Group != "" {
+		fields["provider"] = e.Group
+	}
+	if m, ok := fields["models"].(map[string]string); ok {
+		fields["models"] = mergeModels(row["models"], cur.Models, m)
+	}
+	for k, v := range fields {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		row[k] = b
+	}
+	return row, nil
+}
+
+// changedFields lists the stored fields of e that differ from cur; the listing shows wire ids, so compare as shown.
+func changedFields(e ProviderEntry, cur *providers.Provider) map[string]any {
+	fields := map[string]any{}
+	if e.Protocol != cur.Protocol {
+		fields["protocol"] = e.Protocol
+	}
+	if !reflect.DeepEqual(e.Options, cur.Options) {
+		fields["options"] = e.Options
+	}
+	if !maps.Equal(e.Models, cur.Models) {
+		fields["models"] = e.Models
+	}
+	return fields
+}
+
+// mergeModels applies the aliases the list changed or dropped, relative to cur, onto the stored raw models.
+func mergeModels(raw json.RawMessage, cur, want map[string]string) map[string]string {
+	out := map[string]string{}
+	_ = json.Unmarshal(raw, &out)
+	for a := range cur {
+		if _, ok := want[a]; !ok {
+			delete(out, a)
+		}
+	}
+	for a, id := range want {
+		if cur[a] != id {
+			out[a] = id
+		}
+	}
+	return out
 }

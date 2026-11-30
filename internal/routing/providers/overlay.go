@@ -219,7 +219,7 @@ func AddGithubAccount(login string) error {
 		// profiles are account logins; never rewrite another row into GitHub
 		return fmt.Errorf("a %s profile named %q already exists; rename or remove it first", cmp.Or(p.Provider, "provider"), login)
 	}
-	base, err := builtinEntry(builtinGithubRow())
+	base, err := BuiltinEntry(builtinGithubRow())
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func seedRow(provider string) (map[string]json.RawMessage, error) {
 		if builtins[n] != provider {
 			continue
 		}
-		seed, err := builtinEntry(n)
+		seed, err := BuiltinEntry(n)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +304,7 @@ func editProviderFields(apply bool, name string, update func(map[string]json.Raw
 			entry := provs[name]
 			if entry == nil {
 				var err error
-				if entry, err = builtinEntry(name); err != nil {
+				if entry, err = BuiltinEntry(name); err != nil {
 					return err
 				}
 			}
@@ -371,8 +371,8 @@ func builtinGithubRow() string {
 	return ""
 }
 
-// builtinEntry is defaults.json's raw entry for profile name (empty when there is none).
-func builtinEntry(name string) (map[string]json.RawMessage, error) {
+// BuiltinEntry is defaults.json's raw entry for profile name (empty when there is none).
+func BuiltinEntry(name string) (map[string]json.RawMessage, error) {
 	rows, err := decodeRows(providersField(providerDefaults()), nil)
 	if err != nil {
 		return nil, err
