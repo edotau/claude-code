@@ -280,8 +280,7 @@ var freeLocalPort = func(first, last int) int {
 // HostBrowser, on a --host `databricks login`, opens the browser on the host instead of forwarding; never sent on.
 const HostBrowser = "--host-browser"
 
-// loginMintsSP reports whether a default login of profile (empty: the first databricks profile) mints an SP token;
-// an unpaired profile or one without its SP secret still signs in through the browser. Tests swap it.
+// loginMintsSP: a default login of profile (empty: first databricks one) mints its paired SP; tests swap it.
 var loginMintsSP = func(profile string) bool {
 	reg, err := providers.LoadShared()
 	if err != nil {

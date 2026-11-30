@@ -41,7 +41,7 @@ func keepaliveFresh(record string) bool {
 	return ok && time.Until(exp) > keepaliveMargin
 }
 
-// keepaliveUser refreshes a stored user login that is due; a dead mark waits out its window, or lasts while an SP is the effective credential.
+// keepaliveUser refreshes a due user login; a dead mark waits its window, or lasts while an SP serves.
 func keepaliveUser(ctx context.Context, p *Provider) (bool, error) {
 	if CredentialKind(ctx, p) == IdentitySP {
 		return false, nil

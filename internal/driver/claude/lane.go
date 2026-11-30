@@ -16,24 +16,33 @@ const quickLanePrefix = "quick-"
 
 // enterLane creates the quick lane (after sweeping idle ones) and chdirs into it; on failure it starts in place.
 func enterLane(name string) {
-	cwd, err := os.Getwd()
-	if err == nil {
-		var repo *worktree.Repo
-		if repo, err = worktree.ResolveRepo(cwd); err == nil {
-			worktree.CleanIdle(repo, quickLanePrefix)
-			var dest string
-			if dest, err = worktree.Create(repo, name, worktree.CreateOptions{Session: "launch", Log: os.Stderr}); err == nil {
-				if err = proc.Chdir(dest); err == nil {
-					if envErr := proc.Setenv("PWD", dest); envErr != nil {
-						fmt.Fprintf(os.Stderr, "claude-code: entered quick lane %s but PWD not updated (%v)\n", name, envErr)
-					}
-				}
-			}
-		}
-	}
-	if err != nil {
+	if err := intoLane(name); err != nil {
 		fmt.Fprintf(os.Stderr, "claude-code: quick lane %s not started (%v); starting in place\n", name, err)
 	}
+}
+
+// intoLane does enterLane's work and returns the first step's failure.
+func intoLane(name string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	repo, err := worktree.ResolveRepo(cwd)
+	if err != nil {
+		return err
+	}
+	worktree.CleanIdle(repo, quickLanePrefix)
+	dest, err := worktree.Create(repo, name, worktree.CreateOptions{Session: "launch", Log: os.Stderr})
+	if err != nil {
+		return err
+	}
+	if err := proc.Chdir(dest); err != nil {
+		return err
+	}
+	if envErr := proc.Setenv("PWD", dest); envErr != nil {
+		fmt.Fprintf(os.Stderr, "claude-code: entered quick lane %s but PWD not updated (%v)\n", name, envErr)
+	}
+	return nil
 }
 
 // setLane makes plan start in the quick lane name; an empty name leaves it in place.
@@ -54,7 +63,7 @@ var pathFlags = map[string]bool{
 	"--system-prompt-file": true, "--append-system-prompt-file": true,
 }
 
-// absolutizePaths resolves relative path-flag values in plan.Argv against the current directory, so they survive the lane chdir.
+// absolutizePaths resolves relative path-flag values in plan.Argv so they survive the lane chdir.
 func absolutizePaths(plan *agent.Plan) {
 	cwd, err := os.Getwd()
 	if err != nil {

@@ -1186,11 +1186,8 @@ func (t *benchTally) add(base string) {
 
 // benchRegression is the first judged increase, or "" under load.
 func benchRegression(result string, m benchMarker) string {
-	if m.UnderLoad || m.Retry == "wanted" {
-		return ""
-	}
 	raw, err := os.ReadFile(result)
-	if err != nil {
+	if err != nil || m.UnderLoad || m.Retry == "wanted" {
 		return ""
 	}
 	lines, _ := benchComparisons(raw)
