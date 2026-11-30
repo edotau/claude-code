@@ -217,8 +217,8 @@ func FixNow(in *core.Input) core.Result {
 			continue
 		}
 		sent[r.ID] = false
-		if fixNowDispatch(r, in.SessionID, mainRepo) {
-			out = append(out, "fix-now: dispatched "+r.ID+" to claude; retry queued")
+		if lane, ok := fixNowDispatch(r, in.SessionID, mainRepo); ok {
+			out = append(out, "fix-now: dispatched "+r.ID+" to claude in lane "+lane+"; retry queued")
 		} else {
 			failed = append(failed, "fix-now: spawn failed for "+r.ID)
 		}
