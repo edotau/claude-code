@@ -475,8 +475,8 @@ func applyLaunchFields(ctx context.Context, reg *providers.Registry, o *LaunchOp
 			}
 			ctx, o.Direct = WithEndpoint(ctx, u.Endpoint), u.Endpoint == EndpointDirect
 		}
-		if u.Identity != "" && providers.IdentityFrom(ctx) == "" {
-			ctx = providers.WithIdentity(ctx, u.Identity)
+		if id := providers.UserIdentity(u.Identity); id != "" && providers.IdentityFrom(ctx) == "" {
+			ctx = providers.WithIdentity(ctx, id)
 		}
 	}
 	if eff.Remote != "" {

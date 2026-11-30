@@ -91,7 +91,9 @@ func remoteScript(bin, agentName, fallback string, req RunOptions) (string, erro
 	if unit.IsZero() { // a profile the local registry cannot place has no provider to travel with
 		w = appendOpt(w, "--profile", req.Provider)
 	}
-	w = appendOpt(w, "--as", req.Identity)
+	if req.Identity == providers.IdentityUser {
+		w = append(w, "--user")
+	}
 	w = appendOpt(w, "--overlay", doc) // carries confinement and per-run config across ssh
 	w = appendOpt(w, "--session", req.SessionID)
 	if req.WorkDir != "" {

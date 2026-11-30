@@ -662,18 +662,18 @@ func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
 	qa := map[string]string{providers.EnvSessionProfile: "qa"}
 	fenced := proc.Values{route.OverlayVar: `{"provider":"databricks","profile":"qa","fence":{"profiles":["qa"]}}`}
-	scoped := route.Route{Provider: "databricks", Profile: "qa", Endpoint: "proxy", Identity: "sp"}
+	scoped := route.Route{Provider: "databricks", Profile: "qa", Endpoint: "proxy", Identity: "user"}
 	for name, tc := range map[string]struct {
 		plan Plan
 		want route.Route
 	}{
 		"unconfined launch": {Plan{Set: qa, Unit: scoped}, route.Route{}},
 		"confined launch":   {Plan{Set: qa, Values: fenced, Unit: scoped}, scoped},
-		"auto pick": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "proxy", Identity: "sp"}},
+		"auto pick": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "proxy", Identity: "user"}},
 			scoped},
 		"auto pick drops a row URL": {Plan{Set: qa, Values: fenced,
-			Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "https://dev.cloud.databricks.com/x", Identity: "sp"}},
-			route.Route{Provider: "databricks", Profile: "qa", Identity: "sp"}},
+			Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "https://dev.cloud.databricks.com/x", Identity: "user"}},
+			route.Route{Provider: "databricks", Profile: "qa", Identity: "user"}},
 		"profile only": {Plan{Set: qa, Values: fenced, Unit: route.Route{Profile: "qa", Identity: "user"}},
 			route.Route{Provider: "databricks", Profile: "qa", Identity: "user"}},
 		"other provider": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "github", Account: "aueric_boehcp"}},
