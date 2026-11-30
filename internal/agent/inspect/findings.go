@@ -114,8 +114,13 @@ var steps = staticSteps([]step{
 	{kind: kindGo, gate: gateGofmt, globs: []string{goGlob}, cmd: []string{"gofmt", "-l", "{files}"}, listsFiles: true,
 		parse: parseGofmt, fix: []string{"gofmt", "-w", "{files}"}},
 	{kind: kindGo, gate: gateGolangci, globs: []string{goGlob}, install: installGolangci, parse: parseGolangci,
-		ready: configured(gateGolangci, hasGolangciConfig),
-		fix:   []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
+		ready: func(dir string) string {
+			if isHarnessRepo(dir) {
+				return "goanalyze covers the harness repo"
+			}
+			return configured(gateGolangci, hasGolangciConfig)(dir)
+		},
+		fix: []string{"golangci-lint", "fmt", "{files}"}, dry: []string{"golangci-lint", "fmt", "-d", "{files}"},
 		dryParse: parseFmtDiff,
 		cmd:      []string{"golangci-lint", "run", "--allow-parallel-runners", "--max-issues-per-linter=0", "--max-same-issues=0", "{pkgs}"}},
 	{kind: kindGo, gate: gateGoanalyze, globs: []string{goGlob}, install: "make compile", optional: true, parse: parseGoanalyze,
