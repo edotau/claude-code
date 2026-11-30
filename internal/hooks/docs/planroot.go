@@ -107,7 +107,11 @@ func moveRootDraft(in *core.Input, path string, content []byte, stderr io.Writer
 	if err != nil {
 		return "", err
 	}
-	if cur, err := os.ReadFile(path); err == nil && !bytes.Equal(cur, content) {
+	cur, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("could not re-read %s before removing it: %w", path, err)
+	}
+	if err == nil && !bytes.Equal(cur, content) {
 		if dest != "" {
 			_ = plans.RecordDest(base, dest)
 		}
