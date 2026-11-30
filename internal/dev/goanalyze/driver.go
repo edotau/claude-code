@@ -266,11 +266,8 @@ func within(cwd, file string) bool {
 
 // inCheckout rebases a cached diagnostic's foreign path onto cwd by its longest existing suffix; false if none exists.
 func inCheckout(file, cwd string) (string, bool) {
-	if within(cwd, file) {
-		return filepath.Clean(file), true
-	}
-	if !filepath.IsAbs(file) {
-		return filepath.Join(cwd, file), true
+	if within(cwd, file) || !filepath.IsAbs(file) {
+		return file, true
 	}
 	parts := strings.Split(filepath.ToSlash(file), "/")
 	for i := 1; i < len(parts); i++ {
@@ -396,12 +393,12 @@ func mergeGroups(groups []map[string][]edit) map[string][]edit {
 }
 
 // renderAll renders every file; the second result names files that failed validation, after reporting each.
-func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) (map[string][]byte, map[string]bool, error) {
+func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) (map[string][]byte, map[string]bool) {
 	results, bad := map[string][]byte{}, map[string]bool{}
 	for _, p := range slices.Sorted(maps.Keys(byFile)) {
 		res, reason, err := renderEdited(p, byFile[p], snaps[p])
 		if err != nil {
-			return nil, nil, err
+			reason = err.Error() // one unreadable file skips only its own fixes
 		}
 		if reason != "" {
 			fmt.Fprintf(stderr, "goanalyze: skipped fixes touching %s: %s\n", relPath(p, cwd), reason)
@@ -410,7 +407,7 @@ func renderAll(byFile map[string][]edit, snaps map[string][]byte, cwd string, st
 		}
 		results[p] = res
 	}
-	return results, bad, nil
+	return results, bad
 }
 
 // commitAll writes every result; if one write fails, the files already written go back to their loaded bytes.
@@ -436,10 +433,7 @@ func commitAll(results, snaps map[string][]byte) error {
 // writeGroups writes the fixes; a group touching a failing file is dropped whole and the rest re-rendered.
 func writeGroups(groups []map[string][]edit, snaps map[string][]byte, cwd string, stderr io.Writer) error {
 	for {
-		results, bad, err := renderAll(mergeGroups(groups), snaps, cwd, stderr)
-		if err != nil {
-			return err
-		}
+		results, bad := renderAll(mergeGroups(groups), snaps, cwd, stderr)
 		if len(bad) == 0 {
 			return commitAll(results, snaps)
 		}

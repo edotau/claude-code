@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -125,6 +126,27 @@ func TestCommitAllRollsBack(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(a); string(got) != "old" {
 		t.Fatalf("a = %q, want rolled back", got)
+	}
+}
+
+// End to end: -fix on a package applies the perfsprint rewrite and adds its import.
+func TestApplyFixesRewritesPackage(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.go")
+	for name, body := range map[string]string{
+		"go.mod": "module example.com/a\n\ngo 1.24\n",
+		"a.go":   "package a\n\nimport \"fmt\"\n\nfunc Num(i int) string { return fmt.Sprintf(\"%d\", i) }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applyFixes([]string{"./..."}, dir, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(src)
+	if !strings.Contains(string(got), "strconv.Itoa(i)") || strings.Contains(string(got), "fmt.Sprintf") {
+		t.Fatalf("a.go not rewritten:\n%s", got)
 	}
 }
 
