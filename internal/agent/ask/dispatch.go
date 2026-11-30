@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/remote/network/remote"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
@@ -128,7 +129,7 @@ func replayedProfile(recorded string, u route.Route) string {
 	return u.Profile
 }
 
-// piRunnerTyped: this line typed runner pi, which cannot carry a recorded --as identity.
+// piRunnerTyped: this line typed runner pi, which cannot carry a recorded --user identity.
 func (r *askRun) piRunnerTyped() bool {
 	return r.conf.runner == route.RunnerPi && (r.typed("runner") || r.typedOv.Runner != "")
 }
@@ -152,10 +153,10 @@ func (r *askRun) mergeRecordOverlay(rec agent.Record) error {
 		r.ov.Endpoint = cmp.Or(r.ov.Endpoint, ov.Endpoint)
 		r.ov.Account = cmp.Or(r.ov.Account, ov.Account)
 	}
-	if !helptext.Explicit(r.fs, "as") { // --as is what reaches the credentials: a typed overlay's beats the record's
-		r.f.as = cmp.Or(typed.Identity, rec.Request.Identity)
+	if !helptext.Explicit(r.fs, "user") { // --user is what reaches the credentials: a typed overlay's beats the record's
+		r.f.identity = cmp.Or(typed.Identity, providers.UserIdentity(rec.Request.Identity))
 		if !r.flagRoute && !r.piRunnerTyped() { // a typed route is a new unit; a typed pi runner takes no recorded identity
-			r.f.as = cmp.Or(r.f.as, ov.Identity)
+			r.f.identity = cmp.Or(r.f.identity, ov.Identity)
 		}
 	}
 	return nil

@@ -72,7 +72,7 @@ func batchInputs(r *askRun) (o batchOpts, base agent.RunOptions, code int, done 
 // batchOpts is the pool options the flags give --batch and --loop; TimeoutHeld is read from them, never re-derived.
 func (r *askRun) batchOpts() batchOpts {
 	f, c := r.f, &r.conf
-	return batchOpts{Jobs: f.jobs, FailFast: f.failFast, Agent: r.ref, Fallback: c.fallback, Native: c.native, Auto: r.auto, Identity: f.as,
+	return batchOpts{Jobs: f.jobs, FailFast: f.failFast, Agent: r.ref, Fallback: c.fallback, Native: c.native, Auto: r.auto, Identity: f.identity,
 		Swap: r.swap, Pending: map[string]int{}, TimeoutHeld: timeoutHeld(r.keys, r.ov)}
 }
 
@@ -113,7 +113,7 @@ func (r *askRun) batchBase() (agent.RunOptions, error) {
 func (r *askRun) execute() int {
 	f, c := r.f, &r.conf
 	if f.live {
-		return startLive(r.ctx, r, c.name, f.as, f.format)
+		return startLive(r.ctx, r, c.name, f.identity, f.format)
 	}
 	if r.jobRec != nil && r.jobRec.Live {
 		return agent.RunHolder(r.jobRec, newClient().Launcher)
@@ -188,8 +188,8 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 		return failAskCode(f.format, c.name, err, 2)
 	}
 	cl := newClient()
-	ctx = providers.WithIdentity(ctx, cmp.Or(f.as, providers.IdentityHeadless)) // headless: a paired row tries its SP first
-	req.Identity = cmp.Or(f.as, req.Identity)                                   // recorded: replay/reboot keeps a typed --as
+	ctx = providers.WithIdentity(ctx, f.identity)                           // unset: a paired row tries its SP first
+	req.Identity = cmp.Or(f.identity, providers.UserIdentity(req.Identity)) // recorded: replay/reboot keeps a typed --user
 	if dry, ok := ctx.Value(dryKey{}).(dryDoc); ok {
 		return dryRun(ctx, req, dry, f.format, r.out)
 	}
@@ -339,8 +339,10 @@ func backgroundExtraFlags(typed []*flag.Flag, fallback string, native bool) []st
 	var extra []string
 	for _, f := range typed {
 		switch f.Name {
-		case "as":
-			extra = append(extra, "--as", f.Value.String())
+		case "user":
+			if f.Value.String() == providers.IdentityUser {
+				extra = append(extra, "--user")
+			}
 		case "fallback":
 			extra = append(extra, "--fallback", fallback)
 		case "native":
