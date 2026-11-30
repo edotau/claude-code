@@ -306,7 +306,7 @@ func resolvePiPath(raw, cwd string) (path, why string) {
 
 // piHandbackKeys, piGateKeys and piReportKeys are the typed arguments of the runner actions.
 var (
-	piHandbackKeys = schemaKeys(wire.HandbackSchema(true)) // the guard's tool schema, so the two never drift
+	piHandbackKeys = schemaKeys(wire.HandbackSchema(true)) // the write schema: a superset of the read one
 	piGateKeys     = []string{"scope"}
 	piReportKeys   = []string{"kind", "body"}
 	piMsgKeys      = []string{"to", "text", "files"}

@@ -165,8 +165,10 @@ func TestPiActionArgvIsBuiltByGo(t *testing.T) {
 			t.Errorf("gate %v: want a usage error", in)
 		}
 	}
-	if v := piGuard(t, "handback", map[string]any{"status": "DONE", "changes": []any{}, "subtree_index": map[string]any{}}); !v.Allow || v.Run != nil {
-		t.Errorf("handback = %+v", v)
+	for _, in := range []map[string]any{{"status": "DONE"}, {"status": "DONE", "changes": []any{}, "subtree_index": map[string]any{}}} {
+		if v := piGuard(t, "handback", in); !v.Allow || v.Run != nil { // required fields are the guard.ts check
+			t.Errorf("handback %v = %+v", in, v)
+		}
 	}
 	if v := piGuard(t, "handback", map[string]any{"nope": 1}); v.Allow || v.Block != "" || v.Usage == "" {
 		t.Errorf("unknown handback key = %+v", v)
