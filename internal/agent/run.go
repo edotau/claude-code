@@ -403,14 +403,7 @@ func runEngine(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, no
 		}
 	}
 	p := runPolicy(ctx, req, notify)
-	var recoverErr error
-	var refresh func(context.Context) error
-	if t, ok := recoveryTarget(r, req); ok && (t.Provider.Auth.Command != "" || t.Provider.Auth.Sealed()) {
-		refresh = func(ctx context.Context) error {
-			_, recoverErr = providers.Refresh(ctx, t.Provider)
-			return recoverErr
-		}
-	}
+	refresh, recoverErr := recoveryRefresh(r, req)
 	p.Recover = recoverSession(refresh)
 	start := time.Now()
 	state := runState{res: res, req: req, dropped: dropped, emulated: emulated}
@@ -422,7 +415,21 @@ func runEngine(ctx context.Context, r Engine, req RunOptions, sink wire.Sink, no
 		state.attempts = attempt
 		return state.attempt(ctx, actx, r, sink, notify)
 	})
-	return state.finish(r.Name(), start, e, recoverErr)
+	return state.finish(r.Name(), start, e, *recoverErr)
+}
+
+// recoveryRefresh is the credential refresh for the provider r bills, nil when it has no command or sealed auth;
+// the returned pointer holds the last refresh error.
+func recoveryRefresh(r Engine, req RunOptions) (func(context.Context) error, *error) {
+	var recoverErr error
+	t, ok := recoveryTarget(r, req)
+	if !ok || (t.Provider.Auth.Command == "" && !t.Provider.Auth.Sealed()) {
+		return nil, &recoverErr
+	}
+	return func(ctx context.Context) error {
+		_, recoverErr = providers.Refresh(ctx, t.Provider)
+		return recoverErr
+	}, &recoverErr
 }
 
 // recoveryTarget is the provider a run bills: an external CLI's own pick (pin, session, gate), else the flags'.
