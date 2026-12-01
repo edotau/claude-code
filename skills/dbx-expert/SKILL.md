@@ -5,6 +5,7 @@ description: >-
   SDK (jobs, clusters, tables, bundles, SQL, Unity Catalog) and cluster SSH. Use for any Databricks, profile,
   workspace, job or table task.
 metadata:
+  scope: harness
   paths: "internal/routing/databricks/**, internal/dev/databricks/**, internal/proxy/**"
 ---
 

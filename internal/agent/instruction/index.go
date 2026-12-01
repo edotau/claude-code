@@ -37,6 +37,7 @@ type Row struct {
 	Need  string   `json:"need"`
 	File  string   `json:"file"`
 	Globs []string `json:"globs,omitempty"`
+	Scope string   `json:"scope,omitempty"`
 }
 
 // VerbRows lists the command-table rows; internal/cli sets it so Build, doctor and the index verb share one list.
@@ -173,7 +174,11 @@ func ruleRows(root string) ([]Row, error) {
 		if len(globs) == 0 {
 			return nil
 		}
-		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs})
+		scope := ""
+		if rel, err := filepath.Rel(root, p); err == nil && strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
+			scope = "harness"
+		}
+		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs, Scope: scope})
 		return nil
 	})
 	if os.IsNotExist(err) {
@@ -204,10 +209,17 @@ func skillRows(root string) ([]Row, error) {
 			return nil, err
 		}
 		if desc := cleanText(fm["description"]); desc != "" {
-			rows = append(rows, Row{Kind: KindSkill, Need: desc, File: p, Globs: skillGlobs(fm)})
+			rows = append(rows, Row{Kind: KindSkill, Need: desc, File: p, Globs: skillGlobs(fm), Scope: skillScope(fm)})
 		}
 	}
 	return rows, nil
+}
+
+func skillScope(fm map[string]any) string {
+	if meta, ok := fm["metadata"].(map[string]any); ok {
+		return cleanText(meta["scope"])
+	}
+	return ""
 }
 
 func skillGlobs(fm map[string]any) []string {
@@ -362,16 +374,7 @@ func filterHarnessRows(root, workdir string, rows []Row) []Row {
 		return rows
 	}
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
-		rel, err := filepath.Rel(root, r.File)
-		if err != nil {
-			return false
-		}
-		if strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
-			return true
-		}
-		return r.Kind == KindSkill && len(r.Globs) > 0 && !slices.ContainsFunc(r.Globs, func(g string) bool {
-			return strings.HasPrefix(g, "**")
-		})
+		return r.Scope == "harness"
 	})
 }
 
