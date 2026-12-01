@@ -393,7 +393,7 @@ func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOpti
 				shardLabel = fmt.Sprintf("%d/%d", idx+1, len(shards))
 				ro.Focus = strings.TrimSpace(ro.Focus + "\n" + shardFocusNote(shards, idx))
 			}
-			rep := runReviewer(r.Agent, d, ro, in)
+			rep := runReviewer(r, d, ro, in)
 			rep.Run.Shard = shardLabel
 			reports[i] = rep
 		})

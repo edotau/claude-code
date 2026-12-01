@@ -103,6 +103,7 @@ type reviewFile struct {
 	Rounds       []reviewRound  `json:"rounds"`
 	Settled      []roundFinding `json:"settled,omitempty"`
 	Updated      time.Time      `json:"updated"`
+	prior        *reviewFile    // snapshot openReview chose for a final delta; priorRound reuses it (not persisted)
 }
 
 // reviewReport is one reviewer's run, the findings it judged and the tokens its asks used.
@@ -602,6 +603,9 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 // priorRound finds the compatible prior ledger only for a new final round.
 func priorRound(st reviewFile, final bool) reviewFile {
 	if len(st.Rounds) == 0 && final {
+		if st.prior != nil {
+			return *st.prior
+		}
 		if prior, ok := st.previousReview(); ok {
 			return prior
 		}
@@ -713,7 +717,11 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	}
 	st, err := startReview(ctx, root, cwd, scope)
 	if err == nil && o.NoShard {
-		patch = finalDelta(ctx, root, st, patch)
+		prev, ok := st.previousReview()
+		if ok {
+			st.prior = &prev
+		}
+		patch = finalDelta(ctx, root, prev, ok, patch)
 	}
 	return st, patch, snap, err
 }

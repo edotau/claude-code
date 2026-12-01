@@ -23,10 +23,13 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/route"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// runReviewer tries a successor reviewer when the first review fails or is unjudged.
-func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) reviewReport {
+// runReviewer tries a successor reviewer when the first review fails or is unjudged; a failover keeps the
+// reviewer's family tier (an other-family reviewer never fails over to the author's family) and records its own SameFamily.
+func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput) reviewReport {
+	name := r.Agent
 	extra := len(in.settled) + len(in.open)
 	for _, f := range in.files {
 		if fi, err := os.Stat(f); err == nil {
@@ -35,15 +38,20 @@ func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) revie
 	}
 	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
 	a := roundAttempt(name, parts, o, in)
-	run := reviewerRun{Agent: name, Model: a.model, Status: "completed"}
+	run := reviewerRun{Agent: name, Model: a.model, Status: "completed", SameFamily: r.SameFamily}
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
 	run.Retried = true
 	hops, err := ReviewHops(context.Background(), name, route.FallbackAgents)
 	if err == nil {
+		author := router.ReviewFamily("", reviewAuthorModel())
 		for _, next := range hops {
 			if next.Agent == name {
+				continue
+			}
+			same := router.ReviewFamily(next.Agent, next.Model) == author
+			if same && !r.SameFamily {
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", name, next.Agent)
@@ -139,9 +147,9 @@ func verifiedTree(st reviewFile, reviewed, cursor string, reports []reviewReport
 	return cursor
 }
 
-// finalDelta uses a compatible earlier final review's tree when there is one.
-func finalDelta(ctx context.Context, root string, st reviewFile, full []byte) []byte {
-	if prev, ok := st.previousReview(); ok {
+// finalDelta uses the chosen prior ledger's tree when there is one.
+func finalDelta(ctx context.Context, root string, prev reviewFile, ok bool, full []byte) []byte {
+	if ok {
 		return deltaReview(ctx, root, prev.ReviewedTree, full)
 	}
 	return full
