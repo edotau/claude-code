@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "enabled": true,
+  "budgets": {
+    "main_chars": 3000,
+    "brief_chars": 4000,
+    "path_chars": 2500,
+    "max_sections": 4
+  },
+  "sources": [
+    {
+      "glob": "rules/standards/*.md",
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
+    },
+    {
+      "glob": "rules/software/**/*.md",
+      "tier": "path",
+      "scope": "global",
+      "priority": 90
+    },
+    {
+      "glob": "rules/harness/*.md",
+      "tier": "path",
+      "scope": "harness",
+      "priority": 80
+    },
+    {
+      "glob": "skills/*/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "exclude": ["skills/synced/**"]
+    },
+    {
+      "glob": "skills/*/references/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "exclude": ["skills/synced/**"]
+    }
+  ],
+  "role_topics": {
+    "implementer": ["verify", "simplify", "coding-style", "go", "quality"],
+    "researcher": ["package-contracts", "explore", "architecture", "index"],
+    "plan-reviewer": ["task-review", "evaluate-code", "plan", "verdicts"],
+    "lane-leaf": ["worktrees", "verify", "lane-orchestrator", "coding-style"],
+    "sub-orchestrator": ["package-contracts", "lane-orchestrator", "dispatch", "subagent-workflows"]
+  },
+  "overrides": {
+    "rules/standards/testing-guidelines.md": {
+      "tier": "path",
+      "tags": ["testing", "head-test", "live-check", "fixtures", "repair"]
+    },
+    "rules/harness/providers.md": {
+      "tags": ["providers", "models", "routing", "fallback", "databricks", "catalog", "aliases"]
+    },
+    "rules/harness/credentials-proxy.md": {
+      "tags": ["vault", "secrets", "proxy", "auth", "oauth", "tokens", "databricks"]
+    },
+    "rules/harness/agent.md": {
+      "tags": ["agents", "overlay", "pi", "codemode", "dispatch", "coworker", "relay", "runner"]
+    },
+    "rules/harness/workflow-tree.md": {
+      "tags": ["worktree", "lane", "land", "collapse", "partition", "swarm", "push", "audit"]
+    },
+    "rules/harness/hooks.md": {
+      "tags": ["hooks", "safety-scan", "rtk-rewrite", "dispatch-effort", "hookspec", "guidance"]
+    },
+    "rules/harness/settings-management.md": {
+      "tags": ["settings", "install", "configure", "fmt", "restore"]
+    },
+    "rules/harness/persistent-memory.md": {
+      "tags": ["memory", "recall", "bank", "dream", "extract", "shadow", "handoff"]
+    },
+    "skills/evaluate-code/SKILL.md": {
+      "tags": ["review", "review-loop", "r28", "fix-bar", "verdict", "diff", "audit", "techdebt"]
+    },
+    "skills/problem-solving/references/verify.md": {
+      "tags": ["verify", "lint", "static-checks", "gates", "ide-diagnostics", "suppression"]
+    },
+    "skills/subagent-workflows/references/dispatch-policy-details.md": {
+      "tags": ["dispatch", "overlay", "codemode", "rtk", "r20", "r23", "r34", "r38", "r40"]
+    },
+    "skills/subagent-workflows/references/lane-orchestrator.md": {
+      "tags": ["lanes", "waves", "dispatch-table", "hot-file", "unit-files", "broken-tests", "r29"]
+    }
+  },
+  "migrations": []
+}

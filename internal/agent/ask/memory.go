@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
@@ -61,6 +62,30 @@ func (r *askRun) startRecall(prompt string) func() string {
 		case <-time.After(recallWait):
 			cancel()
 			return prompt
+		}
+	}
+}
+
+// startGuidance queries guidance.db in parallel with recall and appends dense <system-guidance> at most once.
+func (r *askRun) startGuidance(prompt string) func(string) string {
+	if r.jobRec != nil || r.f.retry != "" || !r.conf.tools || strings.Contains(prompt, instruction.GuidanceOpenTag) {
+		return func(p string) string { return p }
+	}
+	if len(prompt) < recallMinPrompt && len(instruction.Owned(prompt)) == 0 {
+		return func(p string) string { return p }
+	}
+	done := make(chan string, 1)
+	workdir := r.f.workdir
+	go func() {
+		block, _ := instruction.GuidanceBlock(paths.ConfigDir(), workdir, prompt)
+		done <- block
+	}()
+	return func(p string) string {
+		select {
+		case block := <-done:
+			return p + block
+		case <-time.After(250 * time.Millisecond):
+			return p
 		}
 	}
 }

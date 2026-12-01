@@ -1004,6 +1004,7 @@ func relayBrief(text, session string) string {
 
 func withoutRecall(prompt string) string {
 	prompt = strings.TrimRight(agent.WithoutReviewLoop(prompt), "\n") // ask appends the rule after the recall block
+	prompt = docs.StripGuidance(prompt)
 	// Match AgentRecall's suffix, not a marker mentioned in the task.
 	legacy := strings.ReplaceAll(assets.MemoryRecallFooter(), "memory search --id", "memory show") // pre-2026-11-25 records
 	if strings.HasSuffix(prompt, assets.MemoryRecallFooter()) || strings.HasSuffix(prompt, legacy) {

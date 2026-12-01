@@ -89,7 +89,8 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Write the forced notes at the action point: `TASK:` before a behavior-changing edit, `ISSUE:` after a defect fix
   (`skills/problem-solving/references/notes.md`).
 - Named `Agent:` other than claude: see `Work here or dispatch` below.
-- A brief naming a skill: read `skills/<name>/SKILL.md` and its `references/` first.
+- A brief naming a skill: read `skills/<name>/SKILL.md` and its `references/` first; follow any pre-injected
+  `<system-guidance>` block and use `claude-code index search "<terms>" [--path <file>]` for deeper dense sections.
 - Call tools by their exact names (`Bash`, `Read`, `Write`, `Edit`); Read a file before you Write or Edit it.
 - Pick the simplest working solution for every task.
 - Never foreground `sleep`: use `run_in_background` or `claude-code agents result -f <id>`; no `sudo`/`git switch`; read

@@ -1,0 +1,2 @@
+internal/agent/instruction/manifest.go:migrateFile	unversioned: text: moved markdown source file declared in rules/manifest.json
+internal/agent/instruction/manifest.go:rewriteMigrationRefs	unversioned: text: updated markdown/template references for a manifest migration

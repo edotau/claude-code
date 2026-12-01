@@ -15,10 +15,12 @@ import (
 	"time"
 
 	agentpkg "github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/transcript"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/memory"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -138,7 +140,7 @@ func effortFor(ctx context.Context, in *core.Input, mode spawnMode) core.Result 
 // finish runs the recall, model pin and label steps and renders the result.
 func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, task string) core.Result {
 	st := in.Nested("tool_input", "subagent_type")
-	extraNote := core.JoinContext(e.recall(ctx, in, promptField, task, true), e.benchNote(in.CWD, task))
+	extraNote := core.JoinContext(e.recall(ctx, in, promptField, task, true), e.guidance(in, promptField, task), e.benchNote(in.CWD, task))
 	if e.mode == modeDeferred {
 		return core.Result{Context: extraNote}
 	}
@@ -277,6 +279,28 @@ func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, ta
 		e.changed = true
 	}
 	return note
+}
+
+// guidance appends dense <system-guidance> to in-context spawns (or returns a context note in deferred mode).
+func (e *effortPlan) guidance(in *core.Input, promptField, task string) string {
+	wrapped, _ := e.updated[promptField].(string)
+	if e.mode == modeQuery || strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
+		return "" // relay wrappers get <system-guidance> via agents ask startGuidance
+	}
+	block, err := instruction.GuidanceBlock(paths.ConfigDir(), in.CWD, task)
+	if err != nil || block == "" {
+		return ""
+	}
+	if e.mode == modeDeferred {
+		return "system-guidance for this dispatch:" + block
+	}
+	base := wrapped
+	if base == "" {
+		base = task
+	}
+	e.updated[promptField] = base + block
+	e.changed = true
+	return ""
 }
 
 type recallKey struct{}

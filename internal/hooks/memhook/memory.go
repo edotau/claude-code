@@ -75,6 +75,9 @@ func withResume(in *core.Input, res core.Result, cwd string, now time.Time, mark
 	if in.Source != "compact" && in.Source != "clear" {
 		return res
 	}
+	if in.SessionID != "" {
+		_ = os.Remove(core.SeenFile("guidance/seen", in.SessionID))
+	}
 	defer mark("resume", time.Now())
 	note := memory.ResumeNote(in.Source, in.SessionID, cwd, now)
 	if note == "" {

@@ -1,0 +1,305 @@
+package instruction
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/paths"
+)
+
+const (
+	// ManifestRelPath is the single user-editable entry point controlling guidance indexing and migrations.
+	ManifestRelPath = "rules/manifest.json"
+	manifestVersion = 1
+)
+
+// Manifest configures guidance indexing, budgets, role boosts, overrides and declarative migrations.
+type Manifest struct {
+	Version    int                 `json:"version"`
+	Enabled    *bool               `json:"enabled,omitempty"`
+	Budgets    Budgets             `json:"budgets"`
+	Sources    []SourceSpec        `json:"sources"`
+	RoleTopics map[string][]string `json:"role_topics,omitempty"`
+	Overrides  map[string]Override `json:"overrides,omitempty"`
+	Migrations []Migration         `json:"migrations,omitempty"`
+}
+
+// Budgets caps how many dense guidance characters and sections are injected per surface.
+type Budgets struct {
+	MainChars   int `json:"main_chars"`
+	BriefChars  int `json:"brief_chars"`
+	PathChars   int `json:"path_chars"`
+	MaxSections int `json:"max_sections"`
+}
+
+// SourceSpec selects one group of markdown files and assigns default tier, scope and priority.
+type SourceSpec struct {
+	Glob     string   `json:"glob"`
+	Tier     string   `json:"tier"`
+	Scope    string   `json:"scope,omitempty"`
+	Priority int      `json:"priority,omitempty"`
+	Exclude  []string `json:"exclude,omitempty"`
+}
+
+// Override refines indexing metadata for one repo-relative markdown file.
+type Override struct {
+	Tier     string   `json:"tier,omitempty"`
+	Scope    string   `json:"scope,omitempty"`
+	Priority int      `json:"priority,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
+	Skip     bool     `json:"skip,omitempty"`
+}
+
+// Migration declares a file move or path rewrite applied by `claude-code index --migrate`.
+type Migration struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Note string `json:"note,omitempty"`
+}
+
+// MigrationAction describes one planned or executed file move or reference rewrite.
+type MigrationAction struct {
+	Kind   string `json:"kind"` // "move" or "rewrite"
+	File   string `json:"file"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Count  int    `json:"count,omitempty"`
+	Note   string `json:"note,omitempty"`
+	DryRun bool   `json:"dry_run,omitempty"`
+}
+
+// IsEnabled reports whether dense guidance indexing and hook injection are enabled.
+func (m Manifest) IsEnabled() bool { return m.Enabled == nil || *m.Enabled }
+
+// ManifestPath returns the absolute path to rules/manifest.json under root.
+func ManifestPath(root string) string {
+	return filepath.Join(root, filepath.FromSlash(ManifestRelPath))
+}
+
+// DefaultManifest returns built-in defaults used when rules/manifest.json is absent.
+func DefaultManifest() Manifest {
+	on := true
+	return Manifest{
+		Version: manifestVersion,
+		Enabled: &on,
+		Budgets: Budgets{MainChars: 3000, BriefChars: 4000, PathChars: 2500, MaxSections: 4},
+		Sources: []SourceSpec{
+			{Glob: "rules/standards/*.md", Tier: "core", Scope: "global", Priority: 100},
+			{Glob: "rules/software/**/*.md", Tier: "path", Scope: "global", Priority: 90},
+			{Glob: "rules/harness/*.md", Tier: "path", Scope: "harness", Priority: 80},
+			{Glob: "skills/*/SKILL.md", Tier: "recall", Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
+			{Glob: "skills/*/references/*.md", Tier: "recall", Scope: "global", Priority: 60, Exclude: []string{"skills/synced/**"}},
+		},
+	}
+}
+
+// LoadManifest reads rules/manifest.json under root, falling back to defaults when missing.
+func LoadManifest(root string) (Manifest, string, error) {
+	raw, err := os.ReadFile(ManifestPath(root))
+	if errors.Is(err, os.ErrNotExist) {
+		m := DefaultManifest()
+		b, _ := json.Marshal(m)
+		return m, hashBytes(b), nil
+	}
+	if err != nil {
+		return Manifest{}, "", fmt.Errorf("read %s: %w", ManifestRelPath, err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Manifest{}, "", fmt.Errorf("parse %s: %w", ManifestRelPath, err)
+	}
+	if err := normalizeManifest(&m); err != nil {
+		return Manifest{}, "", fmt.Errorf("validate %s: %w", ManifestRelPath, err)
+	}
+	return m, hashBytes(raw), nil
+}
+
+func normalizeManifest(m *Manifest) error {
+	if m.Version == 0 {
+		m.Version = manifestVersion
+	}
+	if m.Version != manifestVersion {
+		return fmt.Errorf("unsupported version %d (want %d)", m.Version, manifestVersion)
+	}
+	def := DefaultManifest()
+	applyBudgetDefaults(&m.Budgets, def.Budgets)
+	if len(m.Sources) == 0 {
+		m.Sources = def.Sources
+	}
+	return validateManifestEntries(m)
+}
+
+func applyBudgetDefaults(b *Budgets, def Budgets) {
+	if b.MainChars <= 0 {
+		b.MainChars = def.MainChars
+	}
+	if b.BriefChars <= 0 {
+		b.BriefChars = def.BriefChars
+	}
+	if b.PathChars <= 0 {
+		b.PathChars = def.PathChars
+	}
+	if b.MaxSections <= 0 {
+		b.MaxSections = def.MaxSections
+	}
+}
+
+func validateManifestEntries(m *Manifest) error {
+	for i, s := range m.Sources {
+		if strings.TrimSpace(s.Glob) == "" {
+			return fmt.Errorf("sources[%d]: empty glob", i)
+		}
+		if s.Tier != "core" && s.Tier != "path" && s.Tier != "recall" {
+			return fmt.Errorf("sources[%d]: invalid tier %q", i, s.Tier)
+		}
+	}
+	for i, mig := range m.Migrations {
+		if strings.TrimSpace(mig.From) == "" || strings.TrimSpace(mig.To) == "" || mig.From == mig.To {
+			return fmt.Errorf("migrations[%d]: invalid from/to (%q -> %q)", i, mig.From, mig.To)
+		}
+	}
+	return nil
+}
+
+func hashBytes(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Migrate applies (or previews when dryRun is true) declared manifest migrations across root.
+func Migrate(root string, dryRun bool) ([]MigrationAction, error) {
+	m, _, err := LoadManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(m.Migrations) == 0 {
+		return nil, nil
+	}
+	var actions []MigrationAction
+	for _, mig := range m.Migrations {
+		moveAct, err := migrateFile(root, mig, dryRun)
+		if err != nil {
+			return actions, err
+		}
+		if moveAct != nil {
+			actions = append(actions, *moveAct)
+		}
+		rewrites, err := rewriteMigrationRefs(root, mig, dryRun)
+		if err != nil {
+			return actions, err
+		}
+		actions = append(actions, rewrites...)
+	}
+	return actions, nil
+}
+
+func migrateFile(root string, mig Migration, dryRun bool) (*MigrationAction, error) {
+	src := filepath.Join(root, filepath.FromSlash(mig.From))
+	dst := filepath.Join(root, filepath.FromSlash(mig.To))
+	if !paths.IsFile(src) || paths.FileExists(dst) {
+		return nil, nil
+	}
+	act := &MigrationAction{Kind: "move", File: mig.To, From: mig.From, To: mig.To, Note: mig.Note, DryRun: dryRun}
+	if dryRun {
+		return act, nil
+	}
+	body, err := os.ReadFile(src)
+	if err != nil {
+		return nil, fmt.Errorf("migrate read %s: %w", mig.From, err)
+	}
+	if err := paths.AtomicWrite(dst, body, 0o644); err != nil {
+		return nil, fmt.Errorf("migrate write %s: %w", mig.To, err)
+	}
+	if err := os.Remove(src); err != nil {
+		return nil, fmt.Errorf("migrate remove %s: %w", mig.From, err)
+	}
+	return act, nil
+}
+
+func rewriteMigrationRefs(root string, mig Migration, dryRun bool) ([]MigrationAction, error) {
+	targets, err := migrationRefTargets(root)
+	if err != nil {
+		return nil, err
+	}
+	var actions []MigrationAction
+	for _, rel := range targets {
+		if rel == ManifestRelPath {
+			continue
+		}
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		raw, err := os.ReadFile(abs)
+		if err != nil {
+			return actions, err
+		}
+		text := string(raw)
+		n := strings.Count(text, mig.From)
+		if n == 0 {
+			continue
+		}
+		actions = append(actions, MigrationAction{
+			Kind: "rewrite", File: rel, From: mig.From, To: mig.To, Count: n, Note: mig.Note, DryRun: dryRun,
+		})
+		if !dryRun {
+			updated := strings.ReplaceAll(text, mig.From, mig.To)
+			if err := paths.AtomicWrite(abs, []byte(updated), 0o644); err != nil {
+				return actions, err
+			}
+		}
+	}
+	return actions, nil
+}
+
+func migrationRefTargets(root string) ([]string, error) {
+	var out []string
+	if paths.IsFile(filepath.Join(root, "CLAUDE.md")) {
+		out = append(out, "CLAUDE.md")
+	}
+	for _, dir := range []string{"rules", "skills", "agents", "commands", "internal/assets"} {
+		more, err := walkMigrationDir(root, dir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func walkMigrationDir(root, dir string) ([]string, error) {
+	base := filepath.Join(root, filepath.FromSlash(dir))
+	if !paths.IsDir(base) {
+		return nil, nil
+	}
+	var out []string
+	err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "skills/synced" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type().IsRegular() && isMigrationTextExt(filepath.Ext(p)) {
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func isMigrationTextExt(ext string) bool {
+	return ext == ".md" || ext == ".tmpl" || ext == ".json" || ext == ".txt"
+}

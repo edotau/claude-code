@@ -1,0 +1,352 @@
+package instruction
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/sqlite"
+	"github.com/edotau/claude-code/internal/platform/textutil"
+)
+
+const (
+	guidanceReadTimeout = 150 * time.Millisecond
+	// GuidanceOpenTag wraps dense retrieved guidance blocks injected into prompts and briefs.
+	GuidanceOpenTag  = "<system-guidance>"
+	GuidanceCloseTag = "</system-guidance>"
+)
+
+// QueryOptions controls a read-only dense lookup against guidance.db.
+type QueryOptions struct {
+	Root        string
+	WorkDir     string
+	Query       string
+	Paths       []string
+	Role        string
+	SkipCore    bool
+	PathOnly    bool
+	BudgetChars int
+	MaxSections int
+	ExcludeKeys map[string]bool
+}
+
+// Hit is one ranked section returned from guidance.db.
+type Hit struct {
+	Section
+	Reason string  `json:"reason"` // "path", "lexical", or "path+lexical"
+	Score  float64 `json:"score"`
+}
+
+// Key uniquely identifies a section for per-session dedup.
+func (h Hit) Key() string { return h.File + "#" + h.Heading }
+
+// Search queries guidance.db read-only, combining deterministic path globs with weighted FTS5 BM25.
+func Search(opts QueryOptions) ([]Hit, error) {
+	root, err := filepath.Abs(opts.Root)
+	if err != nil {
+		return nil, err
+	}
+	m, _, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() {
+		return nil, err
+	}
+	dbPath := DBPath(root)
+	if !paths.IsFile(dbPath) {
+		return nil, nil
+	}
+	db, err := sqlite.Open(dbPath, sqlite.Options{ReadOnly: true, Busy: guidanceReadTimeout})
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
+	defer cancel()
+	allowHarness := isHarnessDir(root, opts.WorkDir)
+	hits := map[string]Hit{}
+	if len(opts.Paths) > 0 {
+		if err := collectPathHits(ctx, db, opts, allowHarness, hits); err != nil {
+			return nil, err
+		}
+	}
+	if !opts.PathOnly {
+		qText := augmentRoleQuery(opts.Query, opts.Role, m.RoleTopics)
+		if err := collectLexicalHits(ctx, db, qText, opts, allowHarness, hits); err != nil {
+			return nil, err
+		}
+	}
+	return rankAndPack(hits, opts, m.Budgets), nil
+}
+
+func collectPathHits(ctx context.Context, db *sql.DB, opts QueryOptions, allowHarness bool, out map[string]Hit) error {
+	rows, err := db.QueryContext(ctx, `SELECT file, heading, title, tier, scope, paths_json, tags, when_text, body, chars, priority
+		FROM sections WHERE paths_json != 'null' AND paths_json != '[]'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		sec, err := scanSection(rows)
+		if err != nil {
+			return err
+		}
+		if skipSection(sec, opts, allowHarness) {
+			continue
+		}
+		if g := matchedGlob(sec.Globs, opts.Paths, opts.WorkDir); g != "" {
+			key := sec.File + "#" + sec.Heading
+			out[key] = Hit{Section: sec, Reason: "path", Score: 1000 + float64(sec.Priority)}
+		}
+	}
+	return rows.Err()
+}
+
+func collectLexicalHits(ctx context.Context, db *sql.DB, query string, opts QueryOptions, allowHarness bool, out map[string]Hit) error {
+	match := ftsQuery(query)
+	if match == "" {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
+		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
+		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
+		WHERE sections_fts MATCH ?
+		ORDER BY score DESC LIMIT 24`, match)
+	if err != nil {
+		return nil
+	} // malformed/empty query degrades cleanly
+	defer rows.Close()
+	for rows.Next() {
+		sec, score, err := scanScoredSection(rows)
+		if err != nil {
+			return err
+		}
+		if skipSection(sec, opts, allowHarness) {
+			continue
+		}
+		key := sec.File + "#" + sec.Heading
+		if cur, exists := out[key]; exists {
+			cur.Reason = "path+lexical"
+			cur.Score += score * 10
+			if sec.Heading == "Overview" {
+				cur.Score -= 2.0
+			}
+			out[key] = cur
+			continue
+		}
+		adj := score*10 + float64(sec.Priority)*0.05
+		if sec.Heading == "Overview" {
+			adj -= 2.0
+		}
+		out[key] = Hit{Section: sec, Reason: "lexical", Score: adj}
+	}
+	return rows.Err()
+}
+
+func skipSection(sec Section, opts QueryOptions, allowHarness bool) bool {
+	if opts.SkipCore && sec.Tier == "core" {
+		return true
+	}
+	if sec.Scope == "harness" && !allowHarness {
+		return true
+	}
+	return opts.ExcludeKeys[sec.File+"#"+sec.Heading]
+}
+
+func scanSection(rows *sql.Rows) (Section, error) {
+	var sec Section
+	var pj string
+	if err := rows.Scan(&sec.File, &sec.Heading, &sec.Title, &sec.Tier, &sec.Scope, &pj,
+		&sec.Tags, &sec.WhenText, &sec.Body, &sec.Chars, &sec.Priority); err != nil {
+		return Section{}, err
+	}
+	_ = json.Unmarshal([]byte(pj), &sec.Globs)
+	return sec, nil
+}
+
+func scanScoredSection(rows *sql.Rows) (Section, float64, error) {
+	var sec Section
+	var pj string
+	var score float64
+	if err := rows.Scan(&sec.File, &sec.Heading, &sec.Title, &sec.Tier, &sec.Scope, &pj,
+		&sec.Tags, &sec.WhenText, &sec.Body, &sec.Chars, &sec.Priority, &score); err != nil {
+		return Section{}, 0, err
+	}
+	_ = json.Unmarshal([]byte(pj), &sec.Globs)
+	return sec, score, nil
+}
+
+func augmentRoleQuery(query, role string, topics map[string][]string) string {
+	extra := topics[strings.ToLower(strings.TrimSpace(role))]
+	if len(extra) == 0 {
+		return query
+	}
+	return strings.TrimSpace(query + " " + strings.Join(extra, " "))
+}
+
+func ftsQuery(raw string) string {
+	toks := textutil.Tokenize(raw)
+	seen := map[string]bool{}
+	var terms []string
+	for _, t := range toks {
+		if len(t) < 3 || seen[t] {
+			continue
+		}
+		seen[t] = true
+		terms = append(terms, `"`+strings.ReplaceAll(t, `"`, ``)+`"`)
+		if len(terms) >= 16 {
+			break
+		}
+	}
+	return strings.Join(terms, " OR ")
+}
+
+func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
+	all := make([]Hit, 0, len(hits))
+	for _, h := range hits {
+		all = append(all, h)
+	}
+	slices.SortFunc(all, func(a, b Hit) int {
+		if c := cmp.Compare(b.Score, a.Score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Key(), b.Key())
+	})
+	maxSec := cmp.Or(opts.MaxSections, def.MaxSections)
+	budget := cmp.Or(opts.BudgetChars, def.MainChars)
+	var packed []Hit
+	used := 0
+	for _, h := range all {
+		if len(packed) >= maxSec {
+			break
+		}
+		need := h.Chars + len(h.File) + len(h.Heading) + 16
+		if len(packed) > 0 && used+need > budget {
+			continue
+		}
+		if len(packed) == 0 && need > budget && budget > 200 {
+			h.Body = textutil.CapRunes(h.Body, budget-len(h.File)-len(h.Heading)-32, "\n…(run `claude-code index search` for full section)")
+			h.Chars = len(h.Body)
+		}
+		packed = append(packed, h)
+		used += h.Chars + len(h.File) + len(h.Heading) + 16
+	}
+	return packed
+}
+
+// QueryPrompt runs dense main-session prompt recall against guidance.db (skips always-loaded core).
+func QueryPrompt(root, workdir, prompt string, exclude map[string]bool) ([]Hit, error) {
+	m, _, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() {
+		return nil, err
+	}
+	if len(textutil.Tokenize(prompt)) < 2 {
+		return nil, nil
+	}
+	return Search(QueryOptions{
+		Root: root, WorkDir: workdir, Query: prompt, SkipCore: true,
+		BudgetChars: m.Budgets.MainChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
+	})
+}
+
+// QueryPath runs deterministic PreToolUse glob matching for edited paths (<2 ms, no FTS).
+func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool) ([]Hit, error) {
+	m, _, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() || len(filePaths) == 0 {
+		return nil, err
+	}
+	return Search(QueryOptions{
+		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
+		BudgetChars: m.Budgets.PathChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
+	})
+}
+
+// QueryBrief runs turn-0 Option 1 lookup for a subagent brief using its Owned:, Role:, and Task:.
+func QueryBrief(root, workdir, prompt string) ([]Hit, error) {
+	m, _, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() {
+		return nil, err
+	}
+	owned := Owned(prompt)
+	if len(owned) > 0 {
+		if expanded, err := expandOwned(owned, workdir); err == nil {
+			owned = expanded
+		}
+	}
+	role := briefHeaderValue(prompt, "Role:")
+	task := briefTaskText(prompt)
+	if len(owned) == 0 && len(textutil.Tokenize(task)) < 3 {
+		return nil, nil
+	}
+	return Search(QueryOptions{
+		Root: root, WorkDir: workdir, Query: task, Paths: owned, Role: role, SkipCore: true,
+		BudgetChars: m.Budgets.BriefChars, MaxSections: m.Budgets.MaxSections,
+	})
+}
+
+func briefHeaderValue(prompt, prefix string) string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if v, ok := strings.CutPrefix(line, prefix); ok {
+			return strings.TrimSpace(v)
+		}
+		if line == "Task:" {
+			break
+		}
+	}
+	return ""
+}
+
+func briefTaskText(prompt string) string {
+	if _, task, ok := strings.Cut(prompt, "\nTask:\n"); ok {
+		task, _, _ = strings.Cut(task, "\n## Leaf rules")
+		return strings.TrimSpace(task)
+	}
+	return strings.TrimSpace(prompt)
+}
+
+// FormatGuidance renders hits as a dense <system-guidance> block; empty when hits is empty.
+func FormatGuidance(hits []Hit) string {
+	if len(hits) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n" + GuidanceOpenTag + "\n")
+	for i, h := range hits {
+		if i > 0 {
+			b.WriteString("\n---\n")
+		}
+		fmt.Fprintf(&b, "[%s § %s] (%s)\n%s\n", h.File, h.Heading, h.Reason, h.Body)
+	}
+	b.WriteString("Deep dive: claude-code index search \"<terms>\" [--path <file>]\n")
+	b.WriteString(GuidanceCloseTag + "\n")
+	return b.String()
+}
+
+// GuidanceBlock returns a dense <system-guidance> block for a brief, or "" if already present or empty.
+func GuidanceBlock(root, workdir, prompt string) (string, error) {
+	if strings.Contains(prompt, GuidanceOpenTag) {
+		return "", nil
+	}
+	hits, err := QueryBrief(root, workdir, prompt)
+	if err != nil || len(hits) == 0 {
+		return "", err
+	}
+	return FormatGuidance(hits), nil
+}
+
+// StripGuidance removes a trailing appended <system-guidance> block from prompt for task comparison.
+func StripGuidance(prompt string) string {
+	trimmed := strings.TrimRight(prompt, "\n")
+	if !strings.HasSuffix(trimmed, GuidanceCloseTag) {
+		return prompt
+	}
+	if before, _, ok := strings.CutLast(trimmed, "\n\n"+GuidanceOpenTag+"\n"); ok {
+		return before
+	}
+	return prompt
+}

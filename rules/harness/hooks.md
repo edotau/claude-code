@@ -141,6 +141,9 @@ Safety policy follows; mechanism details for named hooks are in
 - **msg-inbox / msg-inbox-start — prompt / SessionStart (gemini):** unread `agents msg` posts as context, marked
   peer information; none is silent; never blocks.
 - **paths-resolve — prompt:** report existing paths; translate Windows/WSL.
+- **guidance-recall / guidance-path — prompt / Write|Edit (advisory):** query pre-tokenized SQLite FTS5
+  `state/harness/instruction/guidance.db` configured by `rules/manifest.json` (`claude-code index --write`);
+  deduped per session (`guidance/seen`, cleared on compact); never blocks (R40).
 - **codex-agent-route / codex-routing-result / codex-routing-start / codex-subagent-start:** Codex only.
 - **secrets-out / secrets-end — Bash post / SessionEnd:** Claude-only, never block; mask vault credentials
   at equal byte length in output and ended transcripts/subagents/tool results; ended files wait 30s unmodified.

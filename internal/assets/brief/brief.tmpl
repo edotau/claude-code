@@ -33,6 +33,7 @@ Task:
 - Write no tests and run no benchmarks (`rules/standards/quality.md` → Verification Order step 3); propose no test and file none as techdebt (R39); a bug fix shows its live
   before/after run. Return via the selected transport (text-only returns end with `UNFIXED: none` or `UNFIXED: <item>; <item>`). Name packages,
   never `./...`. Write `TASK:` before behavior edits, `ISSUE:` after defect fixes.
+- Follow pre-injected `<system-guidance>` sections; run `claude-code index search "<terms>" [--path <file>]` for deeper rules/skills.
 {{if .Rtk}}{{template "rtk"}}{{end}}{{template "verify-order"}}- A relay waiting on this job: the moment `claude-code agents result -f <id>` returns with the job ended, hand back
   the job's result as your next action; do nothing in between.
 - Nested code asks: Databricks arm (R20; `{"provider":"databricks","profile":"auto","remote":"auto"}`); docs → claude sonnet.

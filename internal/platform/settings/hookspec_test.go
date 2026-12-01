@@ -308,7 +308,7 @@ func TestSpecsFor(t *testing.T) {
 		{"opencode", "plugin", -1, "worktree-claim", "memory-end", nil},
 		{"opencode", "hosted", -1, "memory-end", "worktree-busy", []string{
 			"docs-placement", "docs-plan", "docs-plan",
-			"format-stop", "memory-end", "memory-recall", "memory-start", "memory-update", "msg-inbox",
+			"format-stop", "guidance-path", "guidance-recall", "memory-end", "memory-recall", "memory-start", "memory-update", "msg-inbox",
 			"paths-resolve", "review-simplicity", "safety-scan", "safety-scan"}},
 		{"opencode", "plugin", -1, "worktree-claim-check", "memory-end", nil},
 		{"opencode", "native", 0, "", "", nil},

@@ -4,7 +4,7 @@ internal/agent/ask/loop_state.go:save	ask-loop
 internal/agent/ask/partition.go:emitPartitionBundle	unversioned: json: plan.json plus task briefs for one partition dispatch bundle
 internal/agent/ask/report.go:saveAnswer	unversioned: text: ask --save answer file, the run's final answer
 internal/agent/ask/resultsave.go:SaveResult	unversioned: export: a dispatch's answer text at the caller's --save path
-internal/agent/ask/reviewdiff.go:reviewArgs	unversioned: foreign: temp diff handed to a vendor CLI
+internal/agent/ask/reviewdiff.go:reviewArgsWithSpec	unversioned: foreign: temp diff handed to a vendor CLI
 internal/agent/ask/reviewdrift.go:writeDriftReport	unversioned: text: a Markdown drift report over a docs directory, in the memory reports folder
 internal/agent/ask/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
 internal/agent/ask/reviewround.go:save	ask-review

@@ -35,8 +35,14 @@ Applies to every reply, brief, report, plan, rule, skill and code comment, in an
 | Quality judgments | Praise or scorn of code, a design or a person. State the defect or the property. |
 | Paired synonyms | Two adjacent words for one idea ("quick and rapid"). |
 
-Claims state only what evidence proves; every caveat is one of **drop** (non-actionable), **calibrate** (narrow to
-verified scope), **relocate** (move to decision step), or **keep** (evidence-backed).
+Claims state only what evidence proves; assign every caveat one outcome:
+
+| Outcome | When |
+| --- | --- |
+| drop | No reader could make a decision from it. |
+| calibrate | Claim is wider than verified scope; narrow to what was checked. |
+| relocate | Matters at one decision point; move to that step. |
+| keep | Evidence backs it. |
 
 ## Verification Order — lint first, tests once at the branch head
 

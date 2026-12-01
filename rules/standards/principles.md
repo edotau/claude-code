@@ -21,12 +21,13 @@
 
 - **Simplicity first** — no single-use abstractions, dead knobs or impossible-state checks; edit existing files and
   extend the closest verb, package, flag or typed overlay field; "merge" folds and dedups (`skills/simplify/SKILL.md`).
-- **Search before naming** — search code, `claude-code vault ls env` and rules before adding symbols, flags or keys,
-  and report what you reused. Never add, propose or suggest a `HARNESS_*` name (rename existing ones only if asked).
+- **Search before naming** — search code, `claude-code vault ls env` and rules before adding symbols, flags or keys;
+  extend what exists and state what you reused (or why none fit) in hand-back. Never add, propose or suggest a
+  `HARNESS_*` name (rename existing ones only if asked).
 - **No single source** — sources, mirrors, routes and profiles stay ordered lists with runtime fallback unless pinned
   or `--fallback none`.
-- **No owner-specific names** — read profile, provider, host and workspace names from registry or input so arbitrary
-  names work unchanged.
+- **No owner-specific names** — read profile, provider, host and workspace names from registry or input (never hardcode
+  `dev`, `qa`, `prod` or host names) so arbitrary profile names work unchanged.
 - **Typed over composed** — pick from typed enums/actions/arguments and let Go build commands, paths and records.
 - **One overlay key table** — two schemas only (R36): launch overlay and dispatch `--overlay {}`; endpoint/provider/
   profile travel together and children derive by copy (`rules/harness/agent.md` → Overlay).

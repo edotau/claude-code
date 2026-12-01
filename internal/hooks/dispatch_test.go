@@ -18,6 +18,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/hooks/dispatchhook"
+	"github.com/edotau/claude-code/internal/hooks/docs"
 	"github.com/edotau/claude-code/internal/hooks/hooktelemetry"
 	"github.com/edotau/claude-code/internal/hooks/lane"
 	"github.com/edotau/claude-code/internal/hooks/quality"
@@ -272,6 +273,7 @@ var pointerBound = map[string]core.Runner{
 	"secrets-out": secrets.Out, "secrets-end": secrets.End, "web-tavily": webTavily,
 	"review-handback": quality.ReviewHandback, "review-notified": quality.ReviewHandback, "review-decide": quality.ReviewDecide,
 	"msg-inbox": wthook.Inbox, "msg-inbox-start": wthook.Inbox,
+	"guidance-recall": docs.GuidanceRecall, "guidance-path": docs.GuidancePath,
 }
 
 // Bind routes every hook name to its own handler: a probe only it reacts to, else its runner's identity.

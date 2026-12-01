@@ -53,7 +53,8 @@ gemini's models too.
 Run the ask once, run wait at most twice, and fetch the terminal result once; prefix every tool description with
 `gemini:`.
 
-1. The dispatch hook already wrote the caller's brief to a file and put the exact ask in your prompt
+1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by
+   `agents ask` from `rules/manifest.json`) and put the exact ask in your prompt
    (`claude-code agents brief --path gemini` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.

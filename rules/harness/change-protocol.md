@@ -20,7 +20,9 @@ Act on every applicable item when changing hooks, settings, agent configs, agent
 2. **Agent or command moved/renamed:** follow `rules/harness/agent.md` → Authoring;
    search the old name and fix every caller in the same change.
 3. **Rule added/moved:** `harness/` rules need `paths:` (doctor prompts H2); unscoped `standards/*.md` are the
-   always-on core. Fix links, the `CLAUDE.md` index, skills and commands in the same change.
+   always-on core. Edit `rules/manifest.json` (single knob for tiers, budgets, role boosts, overrides and migrations)
+   and run `claude-code index --write [--migrate] [--dry-run] [--sync]` to rebuild `state/harness/instruction/guidance.db`,
+   rewrite migrated links, and regenerate `docs/INDEX.md` and prompts.
 4. **Skill, CLAUDE.md or roster changed:** run `claude-code agents sync`, then `claude-code agents sync --check`.
    If projection roots are unwritable, report the boundary and exact pending command.
 5. **File writer or disk format changed:** register/classify it in `internal/platform/schemas`, including

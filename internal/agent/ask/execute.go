@@ -172,7 +172,9 @@ func (r *askRun) joinRecall(framed bool, prompt string) func() string {
 	jobRec := r.jobRec
 	r.jobRec = nil
 	defer func() { r.jobRec = jobRec }()
-	return r.startRecall(prompt)
+	joinMem := r.startRecall(prompt)
+	joinGuide := r.startGuidance(prompt)
+	return func() string { return joinGuide(joinMem()) }
 }
 
 // prepareAndRun arms and probes req, layers the overlay over it, prepares the dispatch, then detaches or runs it.
