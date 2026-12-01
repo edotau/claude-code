@@ -648,14 +648,13 @@ type rtkAgentCase struct {
 	env             map[string]string
 }
 
-// runRTKAgentCases runs each row as agent through RTKRewrite with a fake `rtk hook <agent>` that prefixes rtk.
+// runRTKAgentCases runs each row as agent through pure-Go RTKRewrite without forking rtk.
 func runRTKAgentCases(t *testing.T, agent string, cases []rtkAgentCase) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	hosttest.WriteRTKConfig(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "rtk")
-	hosttest.WriteExec(t, bin, "#!/bin/sh\n[ \"$1\" = hook ] || exit 9\ncase \"$2\" in\n"+
-		"codex) printf '{\"hookSpecificOutput\":{\"updatedInput\":{\"command\":\"rtk %s\"}}}' \"$FAKE_RTK_CMD\" ;;\n"+
-		"opencode) printf '{\"command\":\"rtk %s\"}' \"$3\" ;;\n*) exit 9 ;;\nesac\n")
+	hosttest.WriteExec(t, bin, "#!/bin/sh\nexit 9\n")                                                     // never executed: FastPath decides in Go
 	hosttest.WriteExec(t, filepath.Join(dir, "codex"), "#!/bin/sh\nprintf '{\"decision\":\"prompt\"}'\n") // execpolicy
 	cwd := t.TempDir()
 	for _, tc := range cases {
@@ -664,7 +663,6 @@ func runRTKAgentCases(t *testing.T, agent string, cases []rtkAgentCase) {
 			t.Setenv(paths.RTKBinaryEnv, bin)
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH")) // PATH finds the pin: bare rtk
 			t.Setenv("CODEX_HOME", t.TempDir())
-			t.Setenv("FAKE_RTK_CMD", tc.cmd)
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -678,11 +676,12 @@ func runRTKAgentCases(t *testing.T, agent string, cases []rtkAgentCase) {
 // rtkGuardDenied passes every pre-exec veto but safety-scan's code floor blocks it for every agent.
 const rtkGuardDenied = "git log --oneline -20 && rm -rf /"
 
-// rtkAgentRows are the rows every hooked agent shares: all gates allow, a guard deny, rtk missing, Pi code mode.
+// rtkAgentRows are the rows every hooked agent shares: all gates allow, compound wrap, guard deny, missing, code mode.
 func rtkAgentRows() []rtkAgentCase {
 	const cmd = "git log --oneline -20"
 	return []rtkAgentCase{
 		{name: "gates allow", cmd: cmd, want: "rtk " + cmd},
+		{name: "compound partial", cmd: "rtk git status && git diff", want: "rtk git status && rtk git diff"},
 		{name: "guard deny", cmd: rtkGuardDenied},
 		{name: "rtk missing", cmd: cmd, env: map[string]string{paths.RTKBinaryEnv: "/nonexistent/rtk"}},
 		{name: "pi code mode", cmd: cmd, env: map[string]string{rtkwrap.CodemodeEnv: "on"}},

@@ -241,6 +241,22 @@ func TestPiReportArgv(t *testing.T) {
 	}
 }
 
+func TestPiGuardRewritesBashWithRTK(t *testing.T) {
+	cwd := t.TempDir()
+	t.Setenv("HOME", cwd)
+	bin := hosttest.FakeRTK(t, hosttest.RTKConfigured)
+	if v := piGuardIn(t, cwd, "bash", map[string]any{"command": "git status"}); !v.Allow || v.Command != bin+" git status" {
+		t.Fatalf("bash git status = %+v, want rewritten %q", v, bin+" git status")
+	}
+	if v := piGuardIn(t, cwd, "bash", map[string]any{"command": "go vet ./..."}); !v.Allow || v.Command != "" {
+		t.Errorf("vetoed go vet = %+v, want raw", v)
+	}
+	t.Setenv("CODEMODE", "on")
+	if v := piGuardIn(t, cwd, "bash", map[string]any{"command": "git status"}); !v.Allow || v.Command != "" {
+		t.Errorf("codemode bash = %+v, want raw", v)
+	}
+}
+
 func TestMain(m *testing.M) {
 	cleanup := hosttest.Setup()
 	scan := worktree.ProcessScan

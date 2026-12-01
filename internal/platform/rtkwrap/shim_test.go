@@ -323,8 +323,8 @@ func TestWrapDecisionLoginAndDirectExec(t *testing.T) {
 	cwd := t.TempDir()
 	oc, op, oa := procComm, procParent, procArgv
 	t.Cleanup(func() { procComm, procParent, procArgv = oc, op, oa })
-	comms := map[int]string{10: "codex", 11: "gemini", 12: "node", 20: "bash", 21: "bash"}
-	parents := map[int]int{20: 10, 21: 10}
+	comms := map[int]string{10: "codex", 11: "gemini", 12: "node", 13: "agy", 20: "bash", 21: "bash", 22: "bash"}
+	parents := map[int]int{20: 10, 21: 10, 22: 13}
 	procComm = func(pid int) string { return comms[pid] }
 	procParent = func(pid int) int { return parents[pid] }
 	procArgv = func(pid int) []string {
@@ -341,6 +341,8 @@ func TestWrapDecisionLoginAndDirectExec(t *testing.T) {
 		{"bash -l -c", 20, true},
 		{"no -c after flags", 21, false},
 		{"direct exec under gemini", 11, true},
+		{"direct exec under agy", 13, true},
+		{"bash -l -c under agy", 22, true},
 		{"direct exec under codex", 10, true},
 		{"direct exec under bare node", 12, false},
 	} {
