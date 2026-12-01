@@ -20,7 +20,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
-	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
@@ -185,7 +184,7 @@ func (o ReviewLoopOptions) checkConcept() error {
 	return nil
 }
 func (o ReviewLoopOptions) checkBench() error {
-	if o.Agent != "" || o.Fixer != "" || o.Uncommitted || o.Base != "" || o.Commit != "" {
+	if o.Agent != "" || o.Fixer != "" || o.Uncommitted || o.Base != "" || o.Commit != "" || o.Land || o.ResolveAgent != "" {
 		return errors.New("--mode bench takes --rounds, --path and --pkg only; the bench loop picks its own leaves")
 	}
 	if o.Format == helptext.JSON {
@@ -247,41 +246,6 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		}
 	}
 	return finishReviewLoop(ctx, d, job, stop)
-}
-
-// finishReviewLoop reports the round, then lands an eligible reviewed lane before closing the job.
-func finishReviewLoop(ctx context.Context, d *reviewLoop, job *agent.Record, stop string) int {
-	rc := d.finish(ctx, stop)
-	if rc == 0 && d.o.Land && landable(d, stop) {
-		if err := landReviewLoop(ctx, d); err != nil {
-			closeLoopJob(job, err)
-			return helptext.Fail("review loop: land: %v", err)
-		}
-	}
-	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
-	return rc
-}
-
-// landable accepts a clean stop, or a final review leaving no open MEDIUM+ findings.
-func landable(d *reviewLoop, stop string) bool {
-	return stop == "clean" || stop == stopFinal && !slices.ContainsFunc(d.lastOpen(), func(f roundFinding) bool {
-		return f.serious(defaultFixBar)
-	})
-}
-
-// landReviewLoop delegates to worktree.Land, skipping the main checkout (which has no lane).
-func landReviewLoop(ctx context.Context, d *reviewLoop) error {
-	repo, err := worktree.ResolveRepo(d.root)
-	if err != nil {
-		return err
-	}
-	if paths.CanonDeep(d.root) == paths.CanonDeep(repo.Main) {
-		loopLogf("--land skipped: %s is the main checkout, not a linked worktree", d.root)
-		return nil
-	}
-	_, err = worktree.Land(ctx, repo, worktree.LandRequest{Name: filepath.Base(d.root),
-		ResolveAgent: cmp.Or(d.o.ResolveAgent, d.fixer), Out: os.Stdout, Err: os.Stderr})
-	return err
 }
 
 func recheckSimplify(ctx context.Context, d *reviewLoop, stop string) string {
