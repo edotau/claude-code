@@ -74,11 +74,9 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 			t.Errorf("block matched unrelated %q:\n%s", deny, block)
 		}
 	}
-	// Attach replaces a stale generated block when ownership changes on retry.
-	retried := strings.Replace(prompt+block+"\nRetry note.", "internal/pkg/a.go", "scripts/run.sh", 1)
-	updated, err := Attach(root, root, retried)
-	if err != nil || !strings.Contains(updated, "rules/harness/bare.md") || strings.Contains(updated, "rules/harness/go.md") {
-		t.Errorf("Attach(retry) = %q, %v; want stale go.md replaced by bare.md", updated, err)
+	// Repeating Block on an already-indexed prompt is a no-op.
+	if again, err := Block(root, root, prompt+block); err != nil || again != "" {
+		t.Errorf("second Block = %q, %v; want empty, nil", again, err)
 	}
 }
 
@@ -136,30 +134,38 @@ func TestBlockIgnoresManualIndexHeadings(t *testing.T) {
 		"Owns: internal/pkg/a.go" + BlockHeader + "- quoted note\n\nMore prose.",
 	}
 	for _, prompt := range cases {
-		first, err := Attach(root, root, prompt)
-		if err != nil || !strings.Contains(first, "rules/harness/go.md") {
-			t.Errorf("Attach#1(%q) = %q, %v; want generated block", prompt, first, err)
-		}
-		// A second Attach must preserve all original prose (including an orphaned BlockHeader).
-		second, err := Attach(root, root, first)
-		if err != nil || second != first || !strings.HasPrefix(second, prompt) {
-			t.Errorf("Attach#2 corrupted prose:\nfirst:  %q\nsecond: %q\nerr:    %v", first, second, err)
+		block, err := Block(root, root, prompt)
+		if err != nil || !strings.Contains(block, "rules/harness/go.md") {
+			t.Errorf("Block(%q) = %q, %v; want generated block", prompt, block, err)
 		}
 	}
 }
 
-func TestBlockSkipsHarnessRulesInExternalRepos(t *testing.T) {
+func TestBlockScopesHarnessRulesByCheckoutRoot(t *testing.T) {
 	root := seedIndexFixture(t)
 	external := t.TempDir()
 	block, err := Block(root, external, "Owns: internal/pkg/a.go\n\nFix bug.")
 	if err != nil {
-		t.Fatalf("Block: %v", err)
+		t.Fatalf("Block(external): %v", err)
 	}
-	if strings.Contains(block, "rules/harness/go.md") {
-		t.Errorf("external repo matched harness rule:\n%s", block)
+	if strings.Contains(block, "rules/harness/go.md") || !strings.Contains(block, "skills/golang/SKILL.md") {
+		t.Errorf("external repo Block = %q; want golang skill without harness rule", block)
 	}
-	if !strings.Contains(block, "skills/golang/SKILL.md") {
-		t.Errorf("external repo missed global skill:\n%s", block)
+	// Separate harness worktree checked from a nested subdir still finds relays.json at checkout root.
+	wt := t.TempDir()
+	marker := filepath.Join(wt, "internal", "assets", "agent", "relays.json")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(wt, "internal", "pkg")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if wtBlock, err := Block(root, nested, "Owns: internal/pkg/a.go\n\nFix bug."); err != nil || !strings.Contains(wtBlock, "rules/harness/go.md") {
+		t.Errorf("nested worktree Block = %q, %v; want harness rule", wtBlock, err)
 	}
 }
 

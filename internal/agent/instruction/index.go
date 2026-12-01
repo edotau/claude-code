@@ -70,10 +70,7 @@ func Build(root string) ([]Row, error) {
 }
 
 // BlockHeader opens the appended instruction-index section on dispatched briefs.
-const (
-	BlockHeader = "\n\n<!-- instruction-index -->\nInstruction index:\n"
-	blockEnd    = "\n<!-- /instruction-index -->\n"
-)
+const BlockHeader = "\n\nInstruction index:\n"
 
 // HandbackSchemaFile is the generated wire.HandbackSchema(true) the prompts embed; a change needs a rebuild.
 const HandbackSchemaFile = "internal/assets/brief/handback.schema.json"
@@ -337,45 +334,27 @@ func Owned(prompt string) []string {
 	return nil
 }
 
-// Attach strips any prior generated instruction block from prompt and appends the current one.
-func Attach(root, workdir, prompt string) (string, error) {
-	cleaned := stripBlock(prompt)
-	block, err := Block(root, workdir, cleaned)
-	if err != nil {
-		return prompt, err
-	}
-	return cleaned + block, nil
-}
-
-func stripBlock(prompt string) string {
-	for pos := 0; pos < len(prompt); {
-		rel := strings.Index(prompt[pos:], blockEnd)
-		if rel < 0 {
-			return prompt
-		}
-		end := pos + rel
-		start := strings.LastIndex(prompt[pos:end], BlockHeader)
-		if start < 0 {
-			pos = end + len(blockEnd)
-			continue
-		}
-		prompt = prompt[:pos+start] + prompt[end+len(blockEnd):]
-	}
-	return prompt
-}
-
 func isHarnessDir(root, workdir string) bool {
-	if workdir == "" {
+	absWork, err := filepath.Abs(workdir)
+	if workdir == "" || err != nil {
 		return false
 	}
-	absRoot, rerr := filepath.Abs(root)
-	absWork, werr := filepath.Abs(workdir)
-	if rerr == nil && werr == nil {
-		if rel, err := filepath.Rel(absRoot, absWork); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if absRoot, err := filepath.Abs(root); err == nil && absWork == absRoot {
+		return true
+	}
+	for cur := absWork; ; {
+		if paths.FileExists(filepath.Join(cur, "internal", "assets", "agent", "relays.json")) {
 			return true
 		}
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
 	}
-	return paths.FileExists(filepath.Join(workdir, "internal", "assets", "agent", "relays.json"))
 }
 
 func filterHarnessRows(root, workdir string, rows []Row) []Row {
@@ -426,7 +405,7 @@ func Block(root, workdir, prompt string) (string, error) {
 	if len(lines) == 0 {
 		return "", nil
 	}
-	block := BlockHeader + strings.Join(lines, "\n") + blockEnd
+	block := BlockHeader + strings.Join(lines, "\n") + "\n"
 	if strings.Contains(prompt, block) {
 		return "", nil
 	}
