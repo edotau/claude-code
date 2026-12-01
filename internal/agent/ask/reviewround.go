@@ -234,6 +234,7 @@ func (st *reviewFile) inheritSettled() {
 		return
 	}
 	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
+	now := patchOf(st.Tree, cmp.Or(st.Base, st.Head)) // the snapshot this ledger will review
 	for _, f := range files {
 		var prev reviewFile
 		b, err := os.ReadFile(f)
@@ -243,6 +244,9 @@ func (st *reviewFile) inheritSettled() {
 		for _, s := range prev.Settled {
 			if s.Resolution == "fix" || (s.Cite != "" && !citeHolds(st.Tree, s)) {
 				continue // a fix is not inherited; a contest only while its cited line is still there unchanged
+			}
+			if prev.Reviewed == "" || prev.Reviewed != now {
+				continue // a contest holds only for the snapshot it was reviewed on; otherwise the reviewer revalidates
 			}
 			if !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) }) {
 				st.Settled = append(st.Settled, s)

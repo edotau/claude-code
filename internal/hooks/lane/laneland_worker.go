@@ -177,7 +177,7 @@ func readyStamp(repo *worktree.Repo, lane, head string) string {
 	ledger := ""
 	if worktree.LaneReviewReader != nil {
 		if v, err := worktree.LaneReviewReader(lane); err == nil {
-			ledger = fmt.Sprint(v.Found, v.ID, v.Stop, v.Phase, v.Open) // fmt prints maps in key order
+			ledger = fmt.Sprint(v.Found, v.ID, v.Reviewed, v.Repo, v.Stop, v.Phase, v.Open) // fmt prints maps in key order
 		}
 	}
 	return head + " " + strings.Join(out, "") + " " + ledger
