@@ -124,4 +124,7 @@ func TestPinnedFastPathEmptyWord(t *testing.T) {
 	if got := PinnedFastPath("git status", "rtk"); got != "rtk git status" {
 		t.Errorf("PinnedFastPath(rtk) = %q, want rtk git status", got)
 	}
+	if got := PinnedFastPath("rtk git status && rtk git diff", "rtk"); got != "" {
+		t.Errorf("PinnedFastPath(all wrapped compound) = %q, want empty", got)
+	}
 }

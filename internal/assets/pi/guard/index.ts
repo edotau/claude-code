@@ -47,7 +47,9 @@ function judge(tool: string, input: any, cwd: string, sid: string, repair = fals
 
 // allowVerdict keeps only the well-typed fields of an allow; a malformed run is dropped, so nothing runs.
 function allowVerdict(v: any): Verdict {
-  return { path: typeof v.path === "string" ? v.path : "", command: typeof v.command === "string" && v.command ? v.command : undefined, run: strArray(v.run) ? v.run : undefined,
+  return { path: typeof v.path === "string" ? v.path : "",
+    command: typeof v.command === "string" && v.command ? v.command : undefined,
+    run: strArray(v.run) ? v.run : undefined,
     notice: typeof v.notice === "string" && v.notice ? v.notice : undefined,
     stdin: typeof v.stdin === "string" ? v.stdin : undefined }
 }

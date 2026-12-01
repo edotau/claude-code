@@ -255,6 +255,16 @@ func TestPiGuardRewritesBashWithRTK(t *testing.T) {
 	if v := piGuardIn(t, cwd, "bash", map[string]any{"command": "git status"}); !v.Allow || v.Command != "" {
 		t.Errorf("codemode bash = %+v, want raw", v)
 	}
+	t.Setenv("CODEMODE", "")
+	blockRTK := func(_ string, payload []byte) string {
+		if strings.Contains(string(payload), "rtk") {
+			return "blocked rewritten"
+		}
+		return ""
+	}
+	if v := judgePi(piCall{Tool: "bash", CWD: cwd, Input: map[string]any{"command": "git status"}, modules: blockRTK}); !v.Allow || v.Command != "" {
+		t.Errorf("blocked rewrite = %+v, want allow raw fallback", v)
+	}
 }
 
 func TestMain(m *testing.M) {

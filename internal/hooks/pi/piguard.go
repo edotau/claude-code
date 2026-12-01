@@ -175,7 +175,8 @@ func judgePiCall(c piCall) piVerdict {
 		}
 	}
 	if c.Tool == "bash" {
-		return piVerdict{Allow: true, Command: piRTKCommand(c, tool, ti["command"].(string))}
+		cmd, _ := ti["command"].(string)
+		return piVerdict{Allow: true, Command: piRTKCommand(c, tool, cmd)}
 	}
 	return piVerdict{Allow: true, Path: path}
 }
