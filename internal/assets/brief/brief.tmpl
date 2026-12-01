@@ -24,7 +24,7 @@ Task:
 - Never revert a change you did not make; outside a lane, no `git commit`. In a lane, only Claude-type leaves commit
   owned files after verifying when authorized (`claude-code worktree commit --task <id> -m <msg> <files>`); relays hand back
   uncommitted; main owns landing.
-{{template "simplest"}}{{template "no-sleep"}}{{template "subagent-handback"}}- Extend existing functions/flags/keys before adding new ones; never add `HARNESS_*`; name what you reused.
+{{template "simplest"}}{{template "no-sleep"}}{{template "subagent-handback"}}- Before adding a function, variable, flag, env var or config key, search for and extend an existing one; never add `HARNESS_*`; hand-back says what was reused or why nothing fit.
 {{template "heredoc"}}{{template "env-wipe"}}- `CLAUDE.md` is main-only: return exact proposed edits instead of writing it.
 {{template "edit-tools"}}- A `python3` heredoc that rewrites a file is a splice script; write a helper script with Write, not heredoc + chmod.
 - Every `rm` names a literal path: no `$(...)`, unquoted variable or glob; never `rm` in `bash -c`/`sh -c`.

@@ -47,6 +47,7 @@ claude-code doctor scan|git|secrets               # leak audits; never print val
 | Topic | Rule |
 | --- | --- |
 | Pairing & identity | A u2m (`oauth`) row may pair `auth.spClientId` + sealed `DATABRICKS_<PROFILE>_M2M`. Paired rows mint the SP first and fall back to user login with a one-line note on missing/rejected secret; `--user` (overlay `identity: "user"`) forces user login only |
+| Grants | Databricks needs use paired SPs; never request grants (full cost-key detail stays in `docs/reference/proxy-and-databricks.md:91`) |
 | Browser | Opens only for interactive `databricks login` without a stored SP secret (or with `--user`/`--remote`). `--remote <host>` signs in and seals here (`--host` forwards callback); default remote uses first `CLAUDE_REMOTE_HOST` (unless `--no-browser`, `--paste`, or on that host) |
 | Dead login | Stored in `state/harness/cache/login-state/<profile>.json`; reported by doctor, `databricks check --all`, status line and proxy errors. Never re-probed on a timer; sealing a login clears it |
 | Refresh & throttling | Background refresh before expiry; callers wait only in the last minute. A single-use u2m refresh runs to its vault write (proxy stop/exit/launcher wait up to 2m15s; kill mid-exchange loses the login — renew via `databricks login --profile <p>`). SP mints/listings retry 3× with `Retry-After`; u2m refresh/code never resends after any HTTP reply; 401/403 adopts a peer-minted token |
