@@ -17,19 +17,18 @@
   },
   "permissions": {
     "allow": [
-      "Bash",
       "Bash(claude-code *)",
-      "Bash(claude-code agents diff --check --gates *)",
-      "Bash(claude-code worktree collapse *)",
-      "Bash(claude-code worktree land *)",
-      "Bash(git grep:*)",
+      "Bash(git diff *)",
+      "Bash(git grep *)",
       "Bash(go *)",
       "Bash(gofmt -l *)",
       "Bash(make *)",
       "Bash(rtk *)",
+      "Bash(scp *)",
+      "Bash(ssh *)",
       "Edit",
       "Read",
-      "WebFetch(*)",
+      "WebFetch",
       "Write"
     ],
     "deny": [
