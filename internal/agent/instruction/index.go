@@ -70,7 +70,10 @@ func Build(root string) ([]Row, error) {
 }
 
 // BlockHeader opens the appended instruction-index section on dispatched briefs.
-const BlockHeader = "\n\nInstruction index:\n"
+const (
+	BlockHeader = "\n\n<!-- instruction-index -->\nInstruction index:\n"
+	blockEnd    = "\n<!-- /instruction-index -->\n"
+)
 
 // HandbackSchemaFile is the generated wire.HandbackSchema(true) the prompts embed; a change needs a rebuild.
 const HandbackSchemaFile = "internal/assets/brief/handback.schema.json"
@@ -299,10 +302,15 @@ func Line(row Row) string {
 	if row.File == "" {
 		return prefix + textutil.TruncateCells(need, lineWidth-len(prefix), "…")
 	}
-	suffix := ", read " + row.File
+	suffix, fallback := ", read "+row.File, "Read "+row.File
+	if row.Kind == KindSkill {
+		name := filepath.Base(filepath.Dir(row.File))
+		suffix = ", use skill " + name + " (" + row.File + ")"
+		fallback = "Use skill " + name + " (" + row.File + ")"
+	}
 	room := lineWidth - len(prefix) - len(suffix)
 	if room < 1 {
-		return "Read " + row.File
+		return fallback
 	}
 	return prefix + textutil.TruncateCells(need, room, "…") + suffix
 }
@@ -327,6 +335,31 @@ func Owned(prompt string) []string {
 		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
 	}
 	return nil
+}
+
+// Attach strips any prior generated instruction block from prompt and appends the current one.
+func Attach(root, workdir, prompt string) (string, error) {
+	cleaned := stripBlock(prompt)
+	block, err := Block(root, workdir, cleaned)
+	if err != nil {
+		return prompt, err
+	}
+	return cleaned + block, nil
+}
+
+func stripBlock(prompt string) string {
+	for {
+		start := strings.Index(prompt, BlockHeader)
+		if start < 0 {
+			return prompt
+		}
+		after := start + len(BlockHeader)
+		end := strings.Index(prompt[after:], blockEnd)
+		if end < 0 {
+			return prompt
+		}
+		prompt = prompt[:start] + prompt[after+end+len(blockEnd):]
+	}
 }
 
 func Block(root, workdir, prompt string) (string, error) {
@@ -358,7 +391,7 @@ func Block(root, workdir, prompt string) (string, error) {
 	if len(lines) == 0 {
 		return "", nil
 	}
-	block := fmt.Sprintf("%s%s\n", BlockHeader, strings.Join(lines, "\n"))
+	block := BlockHeader + strings.Join(lines, "\n") + blockEnd
 	if strings.Contains(prompt, block) {
 		return "", nil
 	}

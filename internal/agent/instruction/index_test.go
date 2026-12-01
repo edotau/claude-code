@@ -64,7 +64,7 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Block: %v", err)
 	}
-	for _, want := range []string{BlockHeader, "rules/harness/go.md", "skills/golang/SKILL.md"} {
+	for _, want := range []string{BlockHeader, "rules/harness/go.md", "skill golang", "skills/golang/SKILL.md"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block missing %q:\n%s", want, block)
 		}
@@ -74,9 +74,11 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 			t.Errorf("block matched unrelated %q:\n%s", deny, block)
 		}
 	}
-	// Repeating Block on an already-indexed prompt (even with a trailing retry note) is a no-op.
-	if again, err := Block(root, root, prompt+block+"\nRetry note."); err != nil || again != "" {
-		t.Errorf("second Block = %q, %v; want empty, nil", again, err)
+	// Attach replaces a stale generated block when ownership changes on retry.
+	retried := strings.Replace(prompt+block+"\nRetry note.", "internal/pkg/a.go", "scripts/run.sh", 1)
+	updated, err := Attach(root, root, retried)
+	if err != nil || !strings.Contains(updated, "rules/harness/bare.md") || strings.Contains(updated, "rules/harness/go.md") {
+		t.Errorf("Attach(retry) = %q, %v; want stale go.md replaced by bare.md", updated, err)
 	}
 }
 
