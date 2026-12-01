@@ -79,14 +79,29 @@ func (st reviewFile) openFindings() []roundFinding {
 	})
 }
 
-// carryFindings keeps unresolved ids when a delta has no matching hunk.
+// carryFindings keeps unresolved issues when a delta omits them, remapping colliding IDs across ledgers.
 func carryFindings(r *reviewRound, open []roundFinding) {
+	used := map[string]bool{}
+	for _, f := range r.Findings {
+		used[f.ID] = true
+	}
 	for _, old := range open {
-		i := slices.IndexFunc(r.Findings, func(f roundFinding) bool { return f.ID == old.ID || sameIssue(old, f) })
-		if i < 0 {
-			r.Findings = append(r.Findings, old)
-		} else {
-			r.Findings[i].ID = old.ID
+		if slices.ContainsFunc(r.Findings, func(f roundFinding) bool { return sameIssue(old, f) }) {
+			continue
+		}
+		if used[old.ID] {
+			old.ID = uniqueCarryID(old.ID, used)
+		}
+		used[old.ID] = true
+		r.Findings = append(r.Findings, old)
+	}
+}
+
+func uniqueCarryID(base string, used map[string]bool) string {
+	for n := 1; ; n++ {
+		cand := fmt.Sprintf("carry-%s-%d", base, n)
+		if !used[cand] {
+			return cand
 		}
 	}
 }
