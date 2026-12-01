@@ -82,22 +82,31 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 
 func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
 	root := seedIndexFixture(t)
-	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	sub := filepath.Join(root, "internal", "pkg")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := Build(root)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if m := Matching(rows, []string{"a.go"}, sub); len(m) != 2 || m[0].Need != "writing or editing harness Go code" {
-		t.Errorf("Matching(subdir) = %+v; want when hint + skill", m)
+	t.Chdir(sub)
+	cases := []struct {
+		name, owned, dir, wantNeed string
+		wantLen                    int
+	}{
+		{"subdir", "a.go", sub, "writing or editing harness Go code", 2},
+		{"repo-rel from subdir", "internal/pkg/a.go", sub, "writing or editing harness Go code", 2},
+		{"relative workdir", "a.go", ".", "writing or editing harness Go code", 2},
+		{"bare matched glob", "scripts/run.sh", root, "scripts/*.sh", 1},
 	}
-	if m := Matching(rows, []string{"scripts/run.sh"}, root); len(m) != 1 || m[0].Need != "scripts/*.sh" {
-		t.Errorf("Matching(bare) = %+v; want matched glob scripts/*.sh", m)
+	for _, tc := range cases {
+		if m := Matching(rows, []string{tc.owned}, tc.dir); len(m) != tc.wantLen || m[0].Need != tc.wantNeed {
+			t.Errorf("%s: Matching = %+v; want len %d, need %q", tc.name, m, tc.wantLen, tc.wantNeed)
+		}
 	}
 }
 

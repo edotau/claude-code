@@ -250,14 +250,14 @@ func readFrontmatter(p string) (map[string]any, error) {
 }
 
 func Matching(rows []Row, owned []string, workdir string) []Row {
-	base := matchBase(workdir)
+	absWorkdir, base := resolveBases(workdir)
 	var out []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if seen[row.File] {
 			continue
 		}
-		g := matchedGlob(row.Globs, owned, workdir, base)
+		g := matchedGlob(row.Globs, owned, absWorkdir, base)
 		if g == "" {
 			continue
 		}
@@ -273,44 +273,65 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 	return out
 }
 
-func matchBase(workdir string) string {
+func resolveBases(workdir string) (absDir, repoRoot string) {
 	if workdir == "" {
-		return ""
+		return "", ""
 	}
-	cur, err := filepath.Abs(workdir)
+	absDir, err := filepath.Abs(workdir)
 	if err != nil {
-		return workdir
+		return workdir, workdir
 	}
+	cur := absDir
 	for {
 		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			return cur
+			return absDir, cur
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return workdir
+			return absDir, absDir
 		}
 		cur = parent
 	}
 }
 
-func matchedGlob(globs, owned []string, workdir, base string) string {
+func matchedGlob(globs, owned []string, absDir, base string) string {
 	for _, p := range owned {
-		if !filepath.IsAbs(p) && workdir != "" {
-			p = filepath.Join(workdir, p)
-		}
-		if filepath.IsAbs(p) && base != "" {
-			if rel, err := filepath.Rel(base, p); err == nil {
-				p = rel
-			}
-		}
-		p = filepath.ToSlash(filepath.Clean(p))
-		for _, g := range globs {
-			if paths.GlobMatch(paths.CleanGlob(g), p) {
-				return g
+		for _, cand := range ownedCandidates(p, absDir, base) {
+			for _, g := range globs {
+				if paths.GlobMatch(paths.CleanGlob(g), cand) {
+					return g
+				}
 			}
 		}
 	}
 	return ""
+}
+
+// ownedCandidates turns an owned path into repo-relative slash form(s) for workdir- or repo-relative input.
+func ownedCandidates(p, absDir, base string) []string {
+	if filepath.IsAbs(p) {
+		return []string{relSlash(base, p)}
+	}
+	if absDir == "" || absDir == base {
+		return []string{filepath.ToSlash(filepath.Clean(p))}
+	}
+	inWork := filepath.Join(absDir, p)
+	if paths.FileExists(inWork) {
+		return []string{relSlash(base, inWork)}
+	}
+	if paths.FileExists(filepath.Join(base, p)) {
+		return []string{filepath.ToSlash(filepath.Clean(p))}
+	}
+	return []string{relSlash(base, inWork), filepath.ToSlash(filepath.Clean(p))}
+}
+
+func relSlash(base, p string) string {
+	if base != "" {
+		if rel, err := filepath.Rel(base, p); err == nil {
+			return filepath.ToSlash(filepath.Clean(rel))
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(p))
 }
 
 func Line(row Row) string {
