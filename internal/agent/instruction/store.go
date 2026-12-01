@@ -68,12 +68,20 @@ func DBPath(root string) string {
 
 // RebuildDB rebuilds state/harness/guidance.db from rules/manifest.json and its markdown sources.
 func RebuildDB(root string, force bool) (BuildStats, error) {
+	return RebuildDBContext(context.Background(), root, force)
+}
+
+// RebuildDBContext is RebuildDB that stops before the next phase once ctx is done.
+func RebuildDBContext(ctx context.Context, root string, force bool) (BuildStats, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return BuildStats{}, err
 	}
 	m, mHash, err := LoadManifest(root)
 	if err != nil {
+		return BuildStats{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return BuildStats{}, err
 	}
 	sections, filesCount, fp, err := collectSections(root, m, mHash)
@@ -84,6 +92,9 @@ func RebuildDB(root string, force bool) (BuildStats, error) {
 	totalBytes := sectionBytes(sections)
 	if !force && dbMatchesFingerprint(dbPath, fp) {
 		return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Fingerprint: fp}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return BuildStats{}, err
 	}
 	if err := writeGuidanceDB(dbPath, sections, fp); err != nil {
 		return BuildStats{}, err

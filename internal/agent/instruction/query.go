@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -87,10 +88,33 @@ func refreshGuidance(root string, pathOnly bool) {
 	if pathOnly || (!paths.FileExists(DBPath(root)) && !paths.FileExists(ManifestPath(root))) {
 		return
 	}
-	_, _ = parallel.Within(context.Background(), guidanceRefreshBudget, func(context.Context) (BuildStats, error) {
-		return RebuildDB(root, false)
+	refreshMu.Lock()
+	if done, ok := refreshing[root]; ok { // coalesce: wait on the rebuild already running for this root
+		refreshMu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(guidanceRefreshBudget):
+		}
+		return
+	}
+	done := make(chan struct{})
+	refreshing[root] = done
+	refreshMu.Unlock()
+	defer func() {
+		refreshMu.Lock()
+		delete(refreshing, root)
+		refreshMu.Unlock()
+		close(done)
+	}()
+	_, _ = parallel.Within(context.Background(), guidanceRefreshBudget, func(ctx context.Context) (BuildStats, error) {
+		return RebuildDBContext(ctx, root, false)
 	})
 }
+
+var (
+	refreshMu  sync.Mutex
+	refreshing = map[string]chan struct{}{}
+)
 
 func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m Manifest) ([]Hit, error) {
 	allowHarness := isHarnessDir(root, opts.WorkDir)

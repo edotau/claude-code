@@ -764,8 +764,9 @@ func independentGoSteps(gate string) []string {
 	return steps
 }
 
+// readOnlyGoStep admits only flag-free go vet/test (the generated gates), so custom steps sharing outputs stay sequential.
 func readOnlyGoStep(f []string) bool {
-	return len(f) >= 2 && f[0] == "go" && (f[1] == "vet" || f[1] == "test") ||
+	return len(f) >= 2 && f[0] == "go" && (f[1] == "vet" || f[1] == "test") && !slices.ContainsFunc(f[2:], func(a string) bool { return strings.HasPrefix(a, "-") }) ||
 		len(f) >= 3 && slices.Equal(f[:3], []string{"claude-code", "review", "lint"})
 }
 
