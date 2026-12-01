@@ -605,7 +605,7 @@ func addFlags(fs *flag.FlagSet) (*bool, func(id string) (plans.WaveTask, error))
 				filepath.Base(t.Owns[0]) == "." || filepath.Base(t.Owns[0]) == ".." {
 				return t, errors.New("--unit needs a first --owns entry naming a file")
 			}
-			t.Owns = []string{plans.UnitFile(t.Owns[0], id)}
+			t.Owns = append([]string{plans.UnitFile(t.Owns[0], id)}, t.Owns[1:]...)
 		}
 		return t, nil
 	}

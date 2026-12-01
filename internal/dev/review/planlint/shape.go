@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -21,10 +22,25 @@ var (
 	})
 	phaseHeadRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^###\s+Phase\s+\d+`) })
 	shapeHeadingRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,3}\s`) })
-	ownsAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bowns:\s*\S`) })
-	leafAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bleaf:\s*\S`) })
+	ownsAttrRe     = sync.OnceValue(func() *regexp.Regexp { return attrRe("owns") })
+	leafAttrRe     = sync.OnceValue(func() *regexp.Regexp { return attrRe("leaf") })
 	liveCheckRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\blive[\s-]+check\b`) })
 )
+
+// attrRe matches key: and captures its value up to the next attribute key.
+func attrRe(key string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b` + key + `:\s*(.*?)(?:\s+[a-z][a-z-]*:\s|$)`)
+}
+
+// hasAttr reports whether task holds an attribute whose value has more than separators.
+func hasAttr(re *regexp.Regexp, task string) bool {
+	for _, m := range re.FindAllStringSubmatch(task, -1) {
+		if strings.Trim(m[1], " \t—–-`*,") != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // shapeFindings is the advisory plan-shape self-check; its rows never move the verdict.
 func shapeFindings(text string) []finding {
@@ -101,20 +117,26 @@ func fenceMask(lines []string) []bool {
 	return mask
 }
 
-// hasGateBlock reports whether body holds a closed fenced block with a nonblank line.
+// isShellInfo reports whether a fence info string marks a shell block (empty counts).
+func isShellInfo(line string) bool {
+	info := strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "`~"))
+	return len(info) == 0 || slices.Contains([]string{"sh", "bash", "shell", "console", "zsh", "make"}, strings.ToLower(info[0]))
+}
+
+// hasGateBlock reports whether body holds a closed shell fenced block with a command line (not blank or a comment).
 func hasGateBlock(body []string) bool {
 	var f mdFence
-	content := false
+	content, shell := false, false
 	for _, l := range body {
 		was := f.n > 0
 		if f.step(l) {
-			if was && content {
+			if was && content && shell {
 				return true
 			}
-			content = false
+			content, shell = false, !was && isShellInfo(l)
 			continue
 		}
-		if f.n > 0 && strings.TrimSpace(l) != "" {
+		if t := strings.TrimSpace(l); f.n > 0 && t != "" && !strings.HasPrefix(t, "#") {
 			content = true
 		}
 	}
@@ -146,10 +168,10 @@ func shapeTasks(lines []string, mask []bool, add func(int, string, string, strin
 			continue
 		}
 		task := taskText(l, lines[i+1:])
-		if !ownsAttrRe().MatchString(task) {
+		if !hasAttr(ownsAttrRe(), task) {
 			add(i+1, "task-no-owns", m[1], "Task has no owns: attribute.")
 		}
-		if !leafAttrRe().MatchString(task) {
+		if !hasAttr(leafAttrRe(), task) {
 			add(i+1, "task-no-leaf", m[1], "Task has no leaf: attribute.")
 		}
 	}

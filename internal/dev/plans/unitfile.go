@@ -2,6 +2,7 @@ package plans
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ func UnitFile(own, id string) string {
 	stem := strings.TrimSuffix(own, ext)
 	suffix := ""
 	if goSourceExts[ext] { // the go tool reads _GOOS/_GOARCH filename constraints on all of these
+		if i := strings.LastIndex(task, "_"); i >= 0 && (slices.Contains(goArchList, task[i+1:]) || slices.Contains(goOSList, task[i+1:])) {
+			task += "_id" // a trailing 386 or linux in the task would constrain the file
+		}
 		if s, ok := strings.CutSuffix(stem, "_test"); ok {
 			stem, suffix = s, "_test"
 		}
