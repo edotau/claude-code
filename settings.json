@@ -39,6 +39,7 @@
     ],
     "defaultMode": "auto"
   },
+  "disableClaudeAiConnectors": true,
   "hooks": {
     "PreToolUse": [
       {
@@ -188,25 +189,29 @@
       }
     ]
   },
+  "worktree": {
+    "baseRef": "head"
+  },
   "enabledPlugins": {
     "gopls-lsp@claude-plugins-official": true
   },
   "spinnerTipsEnabled": false,
-  "prefersReducedMotion": true,
-  "worktree": {
-    "baseRef": "head"
-  },
-  "skipDangerousModePermissionPrompt": false,
-  "tui": "fullscreen",
   "advisorModel": "fable",
-  "theme": "auto",
   "awaySummaryEnabled": false,
-  "autoScrollEnabled": true,
-  "agentPushNotifEnabled": true,
-  "disableClaudeAiConnectors": true,
-  "inputNeededNotifEnabled": true,
-  "remoteControlAtStartup": true,
   "askUserQuestionTimeout": "5m",
+  "tui": "fullscreen",
+  "prefersReducedMotion": true,
+  "skipDangerousModePermissionPrompt": false,
+  "theme": "auto",
+  "idleCompaction": false,
+  "autoScrollEnabled": true,
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
   "autoConnectIde": false,
-  "idleCompaction": false
+  "modelSettings": {
+    "claude-fable-5-2": {
+      "effortLevel": "high"
+    }
+  }
 }
