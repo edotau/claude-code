@@ -54,7 +54,7 @@ func buildOptions(reg *providers.Registry, st router.State, now time.Time) []Opt
 	var out []Option
 	for _, name := range reg.Names() {
 		p := reg.Providers[name]
-		why := optionNotReady(p, st, now)
+		why := OptionNotReady(p, st, now)
 		models, held := readyModels(p, st, now), []string(nil)
 		if models == nil {
 			held = heldModels(p, st, now)
@@ -78,8 +78,8 @@ func OptionServes(agent string, p *providers.Provider) bool {
 	return p.Auth.Login == agentid.Claude || p.Auth.Login == "" && anthropic
 }
 
-// optionNotReady is RowNotReady plus the stored auth mark, quota exhaustion and account cooling; "" when ready now.
-func optionNotReady(p *providers.Provider, st router.State, now time.Time) string {
+// OptionNotReady is RowNotReady plus the stored auth mark, quota exhaustion and account cooling; "" when ready now.
+func OptionNotReady(p *providers.Provider, st router.State, now time.Time) string {
 	if why := router.RowNotReady(p); why != "" {
 		return why
 	}

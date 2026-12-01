@@ -350,11 +350,13 @@ func TestModelCompactionScaling(t *testing.T) {
 	}
 }
 
-func TestModelEntryReasoningUsesCatalogThinking(t *testing.T) {
+func TestModelEntryReasoningExcludesGeminiChat(t *testing.T) {
 	p := &providers.Provider{Name: "ws", Preset: providers.PresetDatabricks}
 	for id, want := range map[string]bool{
-		"databricks-gemini-4-argon": true,
-		"databricks-gemma-3-12b":    false,
+		"databricks-claude-opus-5-5": true,
+		"databricks-gpt-6-1-sol":     true,
+		"databricks-gemini-4-argon":  false, // Databricks rejects reasoning_effort on Gemini chat (HTTP 400)
+		"databricks-gemma-3-12b":     false,
 	} {
 		e := modelEntry(p, id, id, providers.ProtocolOpenAI)
 		if got, _ := e["reasoning"].(bool); got != want {

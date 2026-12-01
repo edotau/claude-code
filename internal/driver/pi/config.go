@@ -116,9 +116,10 @@ var chatCompat = map[string]any{"supportsStore": false}
 
 func modelEntry(p *providers.Provider, wire, label, w string) map[string]any {
 	e := map[string]any{
-		"id":        wire,
-		"name":      label,
-		"reasoning": models.Thinking(wire) || models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire),
+		"id":   wire,
+		"name": label,
+		// Only Claude and OpenAI reasoning: Databricks rejects reasoning_effort on Gemini chat endpoints (HTTP 400).
+		"reasoning": models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire),
 	}
 	e["contextWindow"] = providers.ContextTokens(p, wire, false)
 	if l, ok := providers.LimitsFor(p, wire); ok && l.Output > 0 {

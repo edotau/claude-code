@@ -147,12 +147,13 @@ func checkProviderProfile(reg *providers.Registry, provider, p, agentName string
 
 // autoProviderProfile picks the least-loaded healthy profile of a non-Databricks provider.
 func autoProviderProfile(ctx context.Context, reg *providers.Registry, provider, agentName, model string) (string, error) {
+	st := router.LoadState()
 	q := router.WorkspaceQuery[agent.Finding]{
 		Provider:  provider,
 		AgentName: agentName,
 		Model:     model,
-		Findings: func(p *providers.Provider, ag, m string, _ time.Time) []agent.Finding {
-			if why := router.RowNotReady(p); why != "" {
+		Findings: func(p *providers.Provider, ag, m string, now time.Time) []agent.Finding {
+			if why := agent.OptionNotReady(p, st, now); why != "" {
 				return []agent.Finding{{Profile: p.Name, Check: "auth", Detail: p.Name + " " + why}}
 			}
 			if ag != "" && !agent.OptionServes(ag, p) {
