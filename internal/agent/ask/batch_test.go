@@ -3,6 +3,7 @@ package ask
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -368,5 +369,21 @@ func TestPartitionRowRouteRotatesProviderProfiles(t *testing.T) {
 	want := []string{"google·g1", "databricks·ws1", "databricks·ws2", "databricks·ws3"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("profiles = %v, want %v", got, want)
+	}
+}
+
+func TestBatchOutputIncludesLiteralID(t *testing.T) {
+	var buf strings.Builder
+	env := wire.NewEnvelope(wire.Result{Answer: "ok"}, nil, "codex")
+	env.TaskID = "task-42"
+	if err := json.NewEncoder(&buf).Encode(batchOutput{ID: env.TaskID, Envelope: maskEnvelope(env)}); err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(buf.String()), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["id"] != "task-42" || decoded["task_id"] != "task-42" {
+		t.Fatalf("decoded = %v, want id=task-42 and task_id=task-42", decoded)
 	}
 }

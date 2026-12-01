@@ -72,35 +72,28 @@ func TestInDiffFindingGoesToFixerOnce(t *testing.T) {
 	if stop, done := d.fix(context.Background(), &loopRoundStat{}); done {
 		t.Fatalf("fix stopped: %s", stop)
 	}
-	if len(prompts) != 2 {
-		t.Fatalf("fixer asks = %d, want triage + one edit", len(prompts))
+	if len(prompts) != 1 {
+		t.Fatalf("fixer asks = %d, want one combined pass for <=4 open findings", len(prompts))
 	}
-	for _, id := range []string{"r-1-1", "r-1-2", "r-1-3"} { // triage sees every open finding
+	for _, id := range []string{"r-1-1", "r-1-2", "r-1-3"} { // combined fixer sees every open finding
 		if !strings.Contains(prompts[0], id) {
-			t.Errorf("triage prompt lacks %s:\n%s", id, prompts[0])
+			t.Errorf("combined prompt lacks %s:\n%s", id, prompts[0])
 		}
-	}
-	if !strings.Contains(prompts[1], "r-1-1") { // the edit ask holds only what triage planned
-		t.Errorf("edit prompt lacks the planned r-1-1:\n%s", prompts[1])
 	}
 	if got := d.st.find("r-1-1").Resolution; got != "fix" {
 		t.Errorf("in-diff resolution = %q, want fix", got)
 	}
 }
 
-// stubFixer answers triage "fix" for r-1-1 and the edit ask by changing a.go; prompts collects both.
+// stubFixer edits a.go and returns the fix decision in the single combined pass; prompts collects each call.
 func stubFixer(t *testing.T, prompts *[]string, root string) {
 	t.Helper()
 	orig := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = orig })
 	reviewAskCmd = func(args []string, out io.Writer) int {
 		*prompts = append(*prompts, args[len(args)-1])
-		ans := "r-1-1 fix change it"
-		if len(*prompts) == 2 {
-			ans = "done"
-			_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("two\n"), 0o644)
-		}
-		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "fixer"))
+		_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("two\n"), 0o644)
+		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: "r-1-1 fix change it"}, nil, "fixer"))
 		return 0
 	}
 }
@@ -152,14 +145,10 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 	t.Cleanup(func() { reviewAskCmd = orig })
 	fixerAsks, reviews := 0, 0
 	reviewAskCmd = func(args []string, out io.Writer) int {
-		if slices.Contains(args, "--tools") { // the fixer: triage plans the fix, then the edit ask changes a.go
+		if slices.Contains(args, "--tools") { // combined fixer decides and edits a.go in one pass for <=4 open
 			fixerAsks++
-			ans := "codex-1-1 fix change it"
-			if fixerAsks == 2 {
-				ans = "done"
-				_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("one\ntwo\n"), 0o644)
-			}
-			_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: ans}, nil, "fixer"))
+			_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("one\ntwo\n"), 0o644)
+			_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: "codex-1-1 fix change it"}, nil, "fixer"))
 			return 0
 		}
 		reviews++
@@ -174,8 +163,8 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reviews != 2 || fixerAsks != 2 {
-		t.Errorf("reviews = %d, fixer asks = %d, want 2 reviews and one fix pass (triage + edit)", reviews, fixerAsks)
+	if reviews != 2 || fixerAsks != 1 {
+		t.Errorf("reviews = %d, fixer asks = %d, want 2 reviews and one combined fix pass", reviews, fixerAsks)
 	}
 	if stop == "clean" || len(d.lastOpen()) == 0 {
 		t.Errorf("stop = %q with %d open; an open finding after the final review is not clean", stop, len(d.lastOpen()))

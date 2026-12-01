@@ -210,3 +210,24 @@ func TestMarkdownRendersWhenAndSkillPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessRootFindsNearestCheckout(t *testing.T) {
+	wt := t.TempDir()
+	nested := filepath.Join(wt, "internal", "dev")
+	marker := filepath.Join(wt, "internal", "assets", "agent", "relays.json")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := HarnessRoot(nested); !ok || got != wt {
+		t.Fatalf("HarnessRoot(%q) = %q, %v; want %q, true", nested, got, ok, wt)
+	}
+	if got, ok := HarnessRoot(t.TempDir()); ok {
+		t.Fatalf("HarnessRoot(non-harness) = %q, true; want false", got)
+	}
+}
