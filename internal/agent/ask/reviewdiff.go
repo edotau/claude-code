@@ -183,6 +183,9 @@ func commitContext(ctx context.Context, cwd, base string) string {
 // generatedSnapshot records inputs whose edits require regenerated guidance after a writable fix pass.
 func generatedSnapshot(root string) map[string]string {
 	files := map[string]string{}
+	if _, err := os.Stat(filepath.Join(root, "rules", "manifest.json")); err != nil {
+		return files // not a repository with the generation pipeline
+	}
 	for _, dir := range []string{"rules", "docs/reference", "skills", "internal/assets"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {

@@ -206,7 +206,7 @@ func judgeLane(j laneJob, base string) {
 	case empty:
 		laneDone(j, base)
 		if q.Branch != "" && inspected != "" && laneHead(j.lane) == inspected { // a commit since the inspection keeps it
-			_ = worktree.RemoveEmptyLane(repo, j.lane, q.Branch) // no commits, nothing uncommitted; busy lanes are kept
+			_ = worktree.RemoveEmptyLane(repo, j.lane, q.Branch, inspected) // no commits, nothing uncommitted; busy lanes are kept
 		}
 	case hold:
 		queueLane(j, q)

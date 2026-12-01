@@ -222,13 +222,16 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 }
 
 // RemoveEmptyLane removes a commit-free lane under collapse's safety checks: "removed" or "kept: <why>".
-func RemoveEmptyLane(repo *Repo, dir, branch string) string {
+func RemoveEmptyLane(repo *Repo, dir, branch, inspected string) string {
 	if branch == "" || isMainCheckout(repo, dir) {
 		return "kept: not a branch lane"
 	}
+	if inspected == "" || headOf(dir) != inspected {
+		return "kept: head moved after the inspection"
+	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
-	return removeLane(ctx, repo, collapseLane{name: filepath.Base(dir), dir: dir, branch: branch}, headOf(dir), "empty lane")
+	return removeLane(ctx, repo, collapseLane{name: filepath.Base(dir), dir: dir, branch: branch}, inspected, "empty lane")
 }
 
 // removeLane removes a clean, idle lane's worktree and its branch (deleted only at head) and closes its ledger.

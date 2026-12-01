@@ -368,8 +368,7 @@ func leadingCite(s string) (path string, line int, reason string) {
 		}
 		j, n := citeLine(s, i)
 		if n > 0 {
-			start := strings.LastIndexAny(s[:i], " \t\r\n;,") + 1
-			return s[start:i], n, strings.TrimSpace(strings.TrimLeft(s[j:], " \t\r\n;,-—"))
+			return strings.TrimSpace(s[:i]), n, strings.TrimSpace(strings.TrimLeft(s[j:], " \t\r\n;,-—"))
 		}
 	}
 	return "", 0, ""

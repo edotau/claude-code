@@ -263,7 +263,9 @@ func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, m
 			lines = append(lines, assets.HookLaneQueueLine(filepath.Base(q.Lane), q.Branch, q.Reason, q.Detail, q.Next))
 		}
 	}
-	return keys, lines, merged[max(0, len(merged)-laneSeenMax):], fresh
+	hist := slices.DeleteFunc(merged, func(k string) bool { return slices.Contains(keys, k) })
+	hist = hist[max(0, len(hist)-max(0, laneSeenMax-len(keys))):]
+	return keys, lines, append(hist, keys...), fresh
 }
 
 // laneSeenMax caps the per-session seen history, newest kept.
