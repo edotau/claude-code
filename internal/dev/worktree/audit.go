@@ -179,7 +179,7 @@ func startAudit(main, sha, lane, session string, force bool) string {
 		ensureWorker() // its worker may have died with the row in flight
 		return "audit: already running or passed on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 	}
-	if ensureWorker() { // cooldown-aware; an unspawned worker leaves the line spooled for the next land's worker
+	if auditSpawn() {
 		return "audit: started on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 	}
 	return "audit: queued on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
@@ -369,8 +369,7 @@ func AuditReports() []string {
 	return lines
 }
 
-// RespawnUnimported starts a successor worker, ignoring the spawn cooldown, when the spool holds lines no worker has imported;
-// an exiting worker calls it after freeing its flock, so a row queued during its last claim is never stranded.
+// RespawnUnimported spawns a successor worker (ignoring cooldown) when unimported spool lines remain after unlock.
 func RespawnUnimported() bool {
 	pending := false
 	_ = paths.WithFileLock(AuditSpool(), func() error {

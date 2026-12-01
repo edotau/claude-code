@@ -233,7 +233,7 @@ func liveQueued(main string) ([]worktree.QueuedLane, int) {
 	live := queued[:0]
 	for i, q := range queued {
 		if drop[i] {
-			_ = worktree.DequeueIf(q.Lane, q.QueuedAt, q.Reason) // skip delete if a worker refreshed the entry meanwhile
+			_ = worktree.DequeueIf(q.Lane, q.Seq, q.QueuedAt, q.Reason) // skip delete if a worker refreshed the entry meanwhile
 			continue
 		}
 		live = append(live, q)

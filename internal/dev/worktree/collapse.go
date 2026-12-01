@@ -190,6 +190,9 @@ func notConverged(ctx context.Context, dir string, p pickPoint) string {
 	if path != "" {
 		return "content differs from the collector (" + path + ")"
 	}
+	if p.m < 0 {
+		return "could not count the lane's commits"
+	}
 	if p.m > p.n {
 		return fmt.Sprintf("%d commits were already in the collector or are merges", p.m-p.n)
 	}

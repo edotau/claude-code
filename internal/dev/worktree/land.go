@@ -874,6 +874,7 @@ type QueuedLane struct {
 	Task     string `json:"task,omitempty"`
 	Next     string `json:"next"`
 	QueuedAt int64  `json:"queued_at"`
+	Seq      int64  `json:"seq,omitempty"`
 }
 
 type landQueue struct {
@@ -903,9 +904,13 @@ func EnqueueWithin(wait time.Duration, q QueuedLane) error {
 		q.QueuedAt = time.Now().Unix()
 	}
 	return editQueueWithin(wait, func(lanes []QueuedLane) []QueuedLane {
+		q.Seq = time.Now().UnixNano()
 		if i := slices.IndexFunc(lanes, func(e QueuedLane) bool { return e.Lane == q.Lane }); i >= 0 {
 			if keep {
 				q.QueuedAt = lanes[i].QueuedAt
+			}
+			if q.Seq <= lanes[i].Seq {
+				q.Seq = lanes[i].Seq + 1
 			}
 			return slices.Concat(lanes[:i], []QueuedLane{q}, lanes[i+1:])
 		}
@@ -921,12 +926,12 @@ func Dequeue(lane string) error {
 	})
 }
 
-// DequeueIf removes lane's queue entry only when it still matches the inspected queuedAt and reason under the lock.
-func DequeueIf(lane string, queuedAt int64, reason string) error {
+// DequeueIf removes lane's queue entry only when it still matches the inspected generation and metadata under lock.
+func DequeueIf(lane string, seq, queuedAt int64, reason string) error {
 	lane = paths.Canon(lane)
 	return editQueueWithin(queueEditWait, func(lanes []QueuedLane) []QueuedLane {
 		return slices.DeleteFunc(slices.Clone(lanes), func(e QueuedLane) bool {
-			return e.Lane == lane && e.QueuedAt == queuedAt && e.Reason == reason
+			return e.Lane == lane && e.Seq == seq && e.QueuedAt == queuedAt && e.Reason == reason
 		})
 	})
 }

@@ -240,6 +240,9 @@ func (st *reviewFile) inheritSettled() {
 			continue
 		}
 		for _, s := range prev.Settled {
+			if s.Cite != "" && checkCite(st.Tree, s.Cite) != nil {
+				continue
+			}
 			if !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) }) {
 				st.Settled = append(st.Settled, s)
 			}
