@@ -175,15 +175,11 @@ func trackedOnly(root string, rows []Row) []Row {
 
 func ruleRows(root string) ([]Row, error) {
 	var rows []Row
-	tracked := trackedSet(root)
 	err := filepath.WalkDir(filepath.Join(root, "rules"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
-			return nil
-		}
-		if !isTracked(tracked, p) {
 			return nil
 		}
 		fm, err := readFrontmatter(p)
@@ -215,13 +211,9 @@ func ruleScope(root, p string, fm map[string]any) string {
 
 func refRows(root string) ([]Row, error) {
 	var rows []Row
-	tracked := trackedSet(root)
 	err := filepath.WalkDir(filepath.Join(root, "docs", "reference"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
 			return err
-		}
-		if !isTracked(tracked, p) {
-			return nil
 		}
 		fm, err := readFrontmatter(p)
 		if err != nil {
@@ -243,7 +235,6 @@ func refRows(root string) ([]Row, error) {
 
 func skillRows(root string) ([]Row, error) {
 	var rows []Row
-	tracked := trackedSet(root)
 	skills, err := os.ReadDir(filepath.Join(root, "skills"))
 	if os.IsNotExist(err) {
 		return rows, nil
@@ -256,9 +247,6 @@ func skillRows(root string) ([]Row, error) {
 			continue
 		}
 		p := filepath.Join(root, "skills", d.Name(), "SKILL.md")
-		if !isTracked(tracked, p) {
-			continue
-		}
 		fm, err := readFrontmatter(p)
 		if os.IsNotExist(err) {
 			continue
