@@ -6,6 +6,10 @@ paths:
   - "internal/routing/databricks/**"
   - "internal/dev/databricks/**"
   - "internal/platform/vault/**"
+  - "internal/agent/env*.go"
+  - "internal/agent/remote.go"
+  - "internal/platform/proc/envscrub.go"
+  - "internal/remote/egress/**"
 ---
 # Proxy and Databricks reference
 

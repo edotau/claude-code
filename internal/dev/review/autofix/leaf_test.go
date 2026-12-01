@@ -15,6 +15,7 @@ import (
 )
 
 func TestLeafFixtureParity(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	old := rand.Reader
 	t.Cleanup(func() { rand.Reader = old })
 	for _, tc := range []struct{ name, owned, hash string }{
