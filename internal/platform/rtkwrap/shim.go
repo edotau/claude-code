@@ -23,7 +23,7 @@ const piComm = "pi"
 
 // externalCLIComms are external harness-launched CLIs whose tool-shell children may be wrapped via PATH shims.
 var externalCLIComms = map[string]bool{
-	"codex": true, "opencode": true, "gemini": true, "copilot": true,
+	"codex": true, "opencode": true, "gemini": true, "copilot": true, "agy": true,
 }
 
 // runtimeComms are JS runtimes hosting an external CLI when BASH_ENV points to our shim dir.

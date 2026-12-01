@@ -67,8 +67,8 @@ var exceptions = []exception{
 	{"no-rtk", hooks | ModelOutput, func(c Call) bool { return c.Bin == "" }},
 	{"empty", hooks, byCmd(func(cmd string) bool { return len(shell.Tokens(cmd)) == 0 })},
 	{"wrapped", hooks, wrapped},
-	// a linked-worktree git stays raw: Claude Code's worktree check cannot verify an rtk-wrapped git
-	{"linked-worktree", everywhere, func(c Call) bool { return rtkGitInLinkedWorktree(c.Cmd, c.CWD) }},
+	// Claude Code's worktree check only applies on ClaudeHook, where linked-worktree git stays raw.
+	{"linked-worktree", ClaudeHook, func(c Call) bool { return rtkGitInLinkedWorktree(c.Cmd, c.CWD) }},
 	{"commit", everywhere, byCmd(rtkGitCommits)},
 	{"value-git", everywhere, byCmd(rtkGitValueVetoed)},
 	{"branch-mutate", everywhere, byCmd(rtkGitBranchMutates)},
@@ -89,8 +89,11 @@ func Exception(s Surface, c Call) string {
 	return ""
 }
 
-// wrapped reports c's first word already names rtk: bare rtk, the pinned binary, or it under $HOME.
+// wrapped reports a single command already names rtk: bare rtk, the pinned binary, or it under $HOME.
 func wrapped(c Call) bool {
+	if len(shell.Segments(c.Cmd)) > 1 {
+		return false
+	}
 	t := shell.Tokens(c.Cmd)
 	if len(t) == 0 {
 		return false
