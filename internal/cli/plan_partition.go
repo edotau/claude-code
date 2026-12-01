@@ -298,8 +298,10 @@ func printPartitionTable(r planPartitionPreview) {
 			cmp.Or(strings.Join(t.BlockedBy, ", "), "-"), agentName, profile)
 	}
 	for _, c := range r.Collectors {
+		prev := "lanes " + strings.Join(c.Lanes, ", ") // each collector step waits on the one before it
 		for _, step := range []string{"review", "land", "head test"} {
-			fmt.Printf("  %s %s | %s | - | main session | -\n", c.Phase, step, strings.Join(c.Lanes, ", "))
+			fmt.Printf("  %s %s | - | %s | main session | -\n", c.Phase, step, prev)
+			prev = c.Phase + " " + step
 		}
 	}
 }

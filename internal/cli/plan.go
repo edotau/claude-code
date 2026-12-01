@@ -601,9 +601,9 @@ func addFlags(fs *flag.FlagSet) (*bool, func(id string) (plans.WaveTask, error))
 	return add, func(id string) (plans.WaveTask, error) {
 		t.ID, t.Owns, t.BlockedBy = id, textutil.SplitCSV(*owns), textutil.SplitCSV(*blocked)
 		if *unit {
-			if len(t.Owns) == 0 || strings.EqualFold(t.Owns[0], "none") || filepath.Ext(t.Owns[0]) == "" ||
-				filepath.Base(t.Owns[0]) == "." || filepath.Base(t.Owns[0]) == ".." {
-				return t, errors.New("--unit needs a first --owns entry naming a file")
+			if len(t.Owns) == 0 || strings.EqualFold(t.Owns[0], "none") || strings.HasSuffix(t.Owns[0], "/") ||
+				strings.ContainsAny(t.Owns[0], "*?[") || filepath.Base(t.Owns[0]) == "." || filepath.Base(t.Owns[0]) == ".." {
+				return t, errors.New("--unit needs a first --owns entry naming one file (no directory or glob)")
 			}
 			t.Owns = append([]string{plans.UnitFile(t.Owns[0], id)}, t.Owns[1:]...)
 		}
