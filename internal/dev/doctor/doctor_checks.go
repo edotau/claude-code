@@ -55,12 +55,13 @@ var detectBrowsers = func() (browser.Report, error) { return browser.DetectDefau
 // settings.json must not drop a template mod, and inside a Claude session each template key must reach the env.
 func modsLoadedDetail() (bool, string) {
 	tmpl := settingsEnv(settings.Template())
-	want := filepath.SplitList(tmpl["CLAUDE_CODE_PLUGIN_DIRS"])
+	tmpl[settings.PluginDirsEnv] = settings.PluginDirs() // computed in Go, filled at launch like a template key
+	want := filepath.SplitList(tmpl[settings.PluginDirsEnv])
 	var user []byte
 	if b, err := os.ReadFile(settings.SettingsFile()); err == nil { // a missing file sets no dirs
 		user = b
 	}
-	if have := filepath.SplitList(settingsEnv(user)["CLAUDE_CODE_PLUGIN_DIRS"]); len(have) > 0 {
+	if have := filepath.SplitList(settingsEnv(user)[settings.PluginDirsEnv]); len(have) > 0 {
 		var missing []string
 		for _, d := range want {
 			if !slices.Contains(have, d) {
@@ -68,7 +69,7 @@ func modsLoadedDetail() (bool, string) {
 			}
 		}
 		if len(missing) > 0 {
-			return false, "settings.json env.CLAUDE_CODE_PLUGIN_DIRS lacks " + strings.Join(missing, ", ") +
+			return false, "settings.json env." + settings.PluginDirsEnv + " lacks " + strings.Join(missing, ", ") +
 				` (set it to "` + strings.Join(want, string(filepath.ListSeparator)) + `", then /reload-plugins)`
 		}
 	}

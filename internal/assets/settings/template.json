@@ -6,7 +6,6 @@
   "env": {
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
-    "CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/slash-usage:~/.claude/mods/dispatch-spawn:~/.claude/mods/codemode",
     "CLAUDE_CODE_SCROLL_SPEED": "2",
     "RTK_SUPPRESS_HOOK_WARNING": "1"
   },
