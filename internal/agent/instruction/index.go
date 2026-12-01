@@ -147,30 +147,43 @@ func wrapProse(body string) string {
 	return strings.Join(out, "\n")
 }
 
-// trackedOnly drops rule and skill rows git does not track (the owner's own skill dirs): the index is a tracked file.
-func trackedOnly(root string, rows []Row) []Row {
+// trackedSet is the git-tracked files under rules, skills and docs/reference, or nil when root is not a checkout.
+func trackedSet(root string) map[string]bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills", "docs/reference").Output()
 	if err != nil {
-		return rows // not a checkout: every row stays
+		return nil // not a checkout: every row stays
 	}
 	tracked := map[string]bool{}
 	for f := range strings.SplitSeq(string(out), "\x00") {
 		tracked[filepath.Join(root, filepath.FromSlash(f))] = true
 	}
+	return tracked
+}
+
+// isTracked is true for every file when tracked is nil (not a checkout).
+func isTracked(tracked map[string]bool, p string) bool { return tracked == nil || tracked[p] }
+
+// trackedOnly drops rule and skill rows git does not track (the owner's own skill dirs): the index is a tracked file.
+func trackedOnly(root string, rows []Row) []Row {
+	tracked := trackedSet(root)
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
-		return (r.Kind == KindSkill || r.Kind == KindRule || r.Kind == KindRef) && !tracked[r.File]
+		return (r.Kind == KindSkill || r.Kind == KindRule || r.Kind == KindRef) && !isTracked(tracked, r.File)
 	})
 }
 
 func ruleRows(root string) ([]Row, error) {
 	var rows []Row
+	tracked := trackedSet(root)
 	err := filepath.WalkDir(filepath.Join(root, "rules"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
+			return nil
+		}
+		if !isTracked(tracked, p) {
 			return nil
 		}
 		fm, err := readFrontmatter(p)
@@ -202,9 +215,13 @@ func ruleScope(root, p string, fm map[string]any) string {
 
 func refRows(root string) ([]Row, error) {
 	var rows []Row
+	tracked := trackedSet(root)
 	err := filepath.WalkDir(filepath.Join(root, "docs", "reference"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
 			return err
+		}
+		if !isTracked(tracked, p) {
+			return nil
 		}
 		fm, err := readFrontmatter(p)
 		if err != nil {
@@ -226,6 +243,7 @@ func refRows(root string) ([]Row, error) {
 
 func skillRows(root string) ([]Row, error) {
 	var rows []Row
+	tracked := trackedSet(root)
 	skills, err := os.ReadDir(filepath.Join(root, "skills"))
 	if os.IsNotExist(err) {
 		return rows, nil
@@ -238,6 +256,9 @@ func skillRows(root string) ([]Row, error) {
 			continue
 		}
 		p := filepath.Join(root, "skills", d.Name(), "SKILL.md")
+		if !isTracked(tracked, p) {
+			continue
+		}
 		fm, err := readFrontmatter(p)
 		if os.IsNotExist(err) {
 			continue
