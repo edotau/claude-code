@@ -1,7 +1,6 @@
 ---
 name: problem-solving
 description: 'Evidence loop for tasks, fixes and plans: act surgically behind TASK/AUTH/ISSUE/PENDING notes, verify by observation and report outcome-first. Use for "/problem-solving", "run the loop", "tests disagree with spec", "plan this first", "act on review feedback", "run the gates", "brainstorm", "half-baked idea", "stress-test this idea".'
-when: Task, fix or plan work needing the evidence loop, gates or brainstorm
 metadata:
   version: 2.0.0
 ---

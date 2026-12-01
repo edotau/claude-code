@@ -204,9 +204,9 @@ func skillRows(root string) ([]Row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if need := cmp.Or(cleanText(fm["when"]), cleanText(fm["description"])); need != "" {
+		if desc := cleanText(fm["description"]); desc != "" {
 			globs, _ := fm["paths"].([]string)
-			rows = append(rows, Row{Kind: KindSkill, Need: need, File: p, Globs: globs})
+			rows = append(rows, Row{Kind: KindSkill, Need: desc, File: p, Globs: globs})
 		}
 	}
 	return rows, nil
@@ -254,12 +254,13 @@ func matches(globs []string, p, dir string) bool {
 
 func Line(row Row) string {
 	const prefix = "If you need "
-	const maxNeed = 80
-	need := textutil.TruncateCells(row.Need, maxNeed, "…")
-	if row.File == "" {
-		return prefix + need
+	const lineWidth, minNeed = 118, 48
+	suffix := ""
+	if row.File != "" {
+		suffix = ", read " + row.File
 	}
-	return prefix + need + ", read " + row.File
+	room := max(lineWidth-len(prefix)-len(suffix), minNeed)
+	return prefix + textutil.TruncateCells(row.Need, room, "…") + suffix
 }
 
 func Owned(prompt string) []string {
