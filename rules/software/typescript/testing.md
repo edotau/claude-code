@@ -5,6 +5,9 @@ paths:
   - "**/*.test.tsx"
   - "**/*.spec.ts"
   - "**/*.spec.tsx"
+  - "**/*.test.mts"
+  - "**/*.spec.mts"
+  - "**/__tests__/**"
   - "**/vitest.config.*"
 ---
 # TypeScript Testing
