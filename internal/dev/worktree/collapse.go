@@ -35,7 +35,7 @@ type CollapseRequest struct {
 // collapseLane's pin, when set, is the one commit to pick instead of the branch tip.
 type collapseLane struct{ name, dir, branch, pin string }
 
-// Collapse picks each lane into the collector and verifies the batch once (per lane on failure); failed lanes drop.
+// Collapse picks lanes into the collector and verifies once, bisecting failed batches; failed lanes drop.
 func Collapse(ctx context.Context, repo *Repo, req CollapseRequest) error {
 	_, err := CollapsePick(ctx, repo, req)
 	return err
@@ -91,7 +91,7 @@ var errPickConflict = errors.New("conflict")
 // PickOutcome is one pick run: lanes picked, lanes dropped ("name (reason)") and, of those, the conflicted names.
 type PickOutcome struct{ Picked, Dropped, Conflicted []string }
 
-// collapsePicks picks (or previews) each lane in order, verifying once across the batch (or per lane if that fails).
+// collapsePicks picks lanes in order, verifying the batch once and bisecting on failure.
 func collapsePicks(ctx context.Context, repo *Repo, dir string, lanes []collapseLane, req CollapseRequest) (PickOutcome, error) {
 	start := headOf(dir)
 	steps, files, err := collapseTryPicks(ctx, dir, lanes, req.DryRun, false)
@@ -103,12 +103,40 @@ func collapsePicks(ctx context.Context, repo *Repo, dir string, lanes []collapse
 			if rerr := collapseRestore(dir, start, verr); errors.Is(rerr, errCollapseRestore) {
 				return PickOutcome{}, fmt.Errorf("%w: %v", ErrCollapseStopped, rerr)
 			}
-			if steps, _, err = collapseTryPicks(ctx, dir, lanes, false, true); err != nil {
+			if steps, err = collapseBisect(ctx, dir, lanes); err != nil {
 				return PickOutcome{}, err
 			}
 		}
 	}
 	return finishCollapsed(ctx, repo, dir, steps, req)
+}
+
+// collapseBisect retries a failed, restored batch in halves, keeping each verified half on the collector.
+func collapseBisect(ctx context.Context, dir string, lanes []collapseLane) ([]pickedLane, error) {
+	if len(lanes) < 3 {
+		steps, _, err := collapseTryPicks(ctx, dir, lanes, false, true)
+		return steps, err
+	}
+	var kept []pickedLane
+	mid := len(lanes) / 2
+	for _, half := range [][]collapseLane{lanes[:mid], lanes[mid:]} {
+		start := headOf(dir)
+		steps, files, err := collapseTryPicks(ctx, dir, half, false, false)
+		if err != nil {
+			return nil, err
+		}
+		if verr := collapseVerify(ctx, dir, files); verr != nil {
+			if rerr := collapseRestore(dir, start, verr); errors.Is(rerr, errCollapseRestore) {
+				return nil, fmt.Errorf("%w: %v", ErrCollapseStopped, rerr)
+			}
+			steps, err = collapseBisect(ctx, dir, half)
+			if err != nil {
+				return nil, err
+			}
+		}
+		kept = append(kept, steps...)
+	}
+	return kept, nil
 }
 
 func collapseTryPicks(ctx context.Context, dir string, lanes []collapseLane, dry, verify bool) ([]pickedLane, []string, error) {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -61,7 +62,7 @@ func integrateTarget(ctx context.Context, plan *LandPlan) (*LandResult, error) {
 		plan.IntegratedOID = before
 		return &LandResult{Phase: "integrate", BeforeOID: before, AfterOID: before}, nil
 	}
-	out, err := runGit(ctx, plan.WorktreePath, nil, "-c", "rebase.autoStash=false", "rebase", "--no-autostash",
+	out, err := runGit(ctx, plan.WorktreePath, nil, "-c", "rebase.autoStash=false", "-c", "rerere.enabled=true", "rebase", "--no-autostash",
 		"--no-update-refs", "--no-rebase-merges", "--no-fork-point", plan.TargetOID)
 	if err != nil {
 		return nil, abortRebase(ctx, plan, before, out, err)
@@ -1064,6 +1065,40 @@ var (
 type HeldGate struct {
 	dir  string
 	slot *Slot
+}
+
+// runTimed runs steps concurrently, each with its own output buffer; the first failure cancels the rest.
+func runTimed(ctx context.Context, at gateAt, steps []string, stdout, stderr io.Writer) ([]time.Duration, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	outs, errs := make([]bytes.Buffer, len(steps)), make([]bytes.Buffer, len(steps))
+	durs := make([]time.Duration, len(steps))
+	var once sync.Once
+	var first error
+	results := parallel.All(len(steps), func(i int) error {
+		s := steps[i]
+		start := time.Now()
+		err := runVerify(ctx, at.Dir, s, at.Base, &outs[i], &errs[i])
+		durs[i] = time.Since(start)
+		if err != nil && isPytestStep(s) {
+			err = emptyPytest(ctx, at.Dir, at.Base, err, &outs[i])
+		}
+		if err != nil {
+			// The first to fail is the cause; the rest die from its cancel.
+			once.Do(func() { first = fmt.Errorf("%s: %w", s, err) })
+			cancel()
+		}
+		return err
+	})
+	parallel.Rethrow(results...)
+	for i, s := range steps {
+		if len(steps) > 1 {
+			fmt.Fprintf(stdout, "--- %s\n", s)
+		}
+		_, _ = outs[i].WriteTo(stdout)
+		_, _ = errs[i].WriteTo(stderr)
+	}
+	return durs, first
 }
 
 // usesGateSlot reports whether the gate is a go build/vet/test gate that benefits from a warm slot.

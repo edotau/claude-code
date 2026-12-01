@@ -36,12 +36,14 @@ func mergeDirtyPaths(ctx context.Context, main, from, to string, files []string)
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	files = slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !dirty[f] })
+	blobs, err := batchBlobs(ctx, main, from, to, files)
+	if err != nil {
+		return nil, err
+	}
 	var out []liveMerge
-	for _, f := range files {
-		if !dirty[f] {
-			continue
-		}
-		m, err := mergeOne(ctx, main, tmp, from, to, f)
+	for i, f := range files {
+		m, err := mergeOne(ctx, main, tmp, f, blobs[2*i:2*i+2])
 		if err != nil {
 			return nil, err
 		}
@@ -50,8 +52,8 @@ func mergeDirtyPaths(ctx context.Context, main, from, to string, files []string)
 	return out, nil
 }
 
-// mergeOne is git merge-file over the live file, its bytes at from and its bytes at to; a missing side reads as empty.
-func mergeOne(ctx context.Context, main, tmp, from, to, rel string) (liveMerge, error) {
+// mergeOne runs git merge-file over the live file and its batched base and lane sides; missing sides are empty.
+func mergeOne(ctx context.Context, main, tmp, rel string, sides [][]byte) (liveMerge, error) {
 	live := filepath.Join(main, filepath.FromSlash(rel))
 	m := liveMerge{path: rel}
 	ours, original, err := readLive(live, rel)
@@ -62,7 +64,7 @@ func mergeOne(ctx context.Context, main, tmp, from, to, rel string) (liveMerge, 
 	if original.info != nil {
 		m.mode = original.info.Mode().Perm()
 	}
-	args, err := writeSides(tmp, [][]byte{ours, blobOrEmpty(ctx, main, from, rel), blobOrEmpty(ctx, main, to, rel)})
+	args, err := writeSides(tmp, [][]byte{ours, sides[0], sides[1]})
 	if err != nil {
 		return m, err
 	}
@@ -136,13 +138,49 @@ func writeSides(tmp string, sides [][]byte) ([3]string, error) {
 	return args, nil
 }
 
-// blobOrEmpty is path's bytes at rev, or none when rev has no such file.
-func blobOrEmpty(ctx context.Context, dir, rev, path string) []byte {
-	out, err := runGit(ctx, dir, nil, "cat-file", "blob", rev+":"+path)
-	if err != nil {
-		return nil
+// batchBlobs reads both revisions of every path in one cat-file pass; absent paths have empty sides.
+func batchBlobs(ctx context.Context, dir, from, to string, files []string) ([][]byte, error) {
+	var objects []string
+	for _, f := range files {
+		objects = append(objects, from+":"+f, to+":"+f)
 	}
-	return out
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	cmd := gitCmd(ctx, "-C", dir, "cat-file", "--batch", "-z")
+	cmd.Stdin = strings.NewReader(strings.Join(objects, "\x00") + "\x00")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	blobs := make([][]byte, len(objects))
+	for i, object := range objects {
+		blobs[i], out, err = nextBatchBlob(out, object)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return blobs, nil
+}
+
+// nextBatchBlob consumes one binary-safe batch response, including missing paths with embedded newlines.
+func nextBatchBlob(out []byte, object string) (blob, rest []byte, err error) {
+	if rest, missing := bytes.CutPrefix(out, []byte(object+" missing\n")); missing {
+		return nil, rest, nil
+	}
+	header, data, ok := bytes.Cut(out, []byte{'\n'})
+	fields := strings.Fields(string(header))
+	if !ok || len(fields) != 3 {
+		return nil, nil, fmt.Errorf("git cat-file --batch: malformed header %q", header)
+	}
+	n, err := strconv.Atoi(fields[2])
+	if err != nil || n < 0 || n >= len(data) || data[n] != '\n' {
+		return nil, nil, fmt.Errorf("git cat-file --batch: invalid size %q", fields[2])
+	}
+	if fields[1] == "blob" {
+		blob = data[:n]
+	}
+	return blob, data[n+1:], nil
 }
 
 // zeroOID is the object id git's index-info reads as "remove this entry".
@@ -208,7 +246,7 @@ type indexLock struct {
 }
 
 // indexLockWait is how long lockIndex retries a held index.lock (50 ms steps doubling to 500 ms); a var for tests.
-var indexLockWait = 10 * time.Second
+var indexLockWait = 20 * time.Second
 
 // lockIndex takes index.lock (O_EXCL, retried with backoff) and copies the index to a private file beside it.
 func lockIndex(ctx context.Context, main string) (*indexLock, error) {

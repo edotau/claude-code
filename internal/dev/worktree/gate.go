@@ -724,6 +724,13 @@ func hasRuffTable(toml string) bool {
 
 // runVerify runs cmdStr bare (the land tally parses it) under bash with pipefail; nonzero exit stops promotion.
 func runVerify(ctx context.Context, workDir, cmdStr, base string, stdout, stderr io.Writer) error {
+	if steps := independentGoSteps(cmdStr); len(steps) > 0 {
+		if err := runVerify(ctx, workDir, steps[0], base, stdout, stderr); err != nil {
+			return err
+		}
+		_, err := runTimed(ctx, gateAt{Dir: workDir, Base: base}, steps[1:], stdout, stderr)
+		return err
+	}
 	cmd := exec.CommandContext(ctx, "bash", "-c", "set -o pipefail; "+cmdStr)
 	cmd.Dir, cmd.Env = workDir, append(gateEnv(), landBaseEnv+"="+base)
 	if bin, ok := laneBinary(ctx, workDir, cmdStr); ok {
@@ -736,6 +743,30 @@ func runVerify(ctx context.Context, workDir, cmdStr, base string, stdout, stderr
 	// orphans holding the output pipes must not block Wait after cancel
 	cmd.WaitDelay = gateWaitDelay
 	return cmd.Run()
+}
+
+// independentGoSteps recognizes a full build followed by at least two independent read-only Go gate steps.
+func independentGoSteps(gate string) []string {
+	steps := strings.Split(gate, " && ")
+	if len(steps) < 3 || steps[0] != "go build ./..." {
+		return nil
+	}
+	parsed, err := plans.VerifyArgv(gate)
+	if err != nil || len(parsed) != len(steps) {
+		return nil
+	}
+	for _, step := range parsed[1:] {
+		f := step.Argv
+		if len(step.Env) > 0 || !readOnlyGoStep(f) {
+			return nil
+		}
+	}
+	return steps
+}
+
+func readOnlyGoStep(f []string) bool {
+	return len(f) >= 2 && f[0] == "go" && (f[1] == "vet" || f[1] == "test") ||
+		len(f) >= 3 && slices.Equal(f[:3], []string{"claude-code", "review", "lint"})
 }
 
 // laneBinary builds the lane's claude-code for a gate step that calls it; a failure leaves the installed one on PATH.
@@ -924,41 +955,6 @@ func (p gateProof) write(dir string, secs map[string]float64, stderr io.Writer) 
 	if p.err != nil {
 		fmt.Fprintf(stderr, "worktree land: warning: package stamps: %s\n", strings.Join(strings.Fields(p.err.Error()), " "))
 	}
-}
-
-// runTimed runs steps concurrently, each with its own output buffer; the first failure cancels the rest.
-func runTimed(ctx context.Context, at gateAt, steps []string, stdout, stderr io.Writer) ([]time.Duration, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	outs, errs, fails := make([]bytes.Buffer, len(steps)), make([]bytes.Buffer, len(steps)), make([]error, len(steps))
-	durs := make([]time.Duration, len(steps))
-	var wg sync.WaitGroup
-	var once sync.Once
-	var first error
-	for i, s := range steps {
-		wg.Go(func() {
-			start := time.Now()
-			fails[i] = runVerify(ctx, at.Dir, s, at.Base, &outs[i], &errs[i])
-			durs[i] = time.Since(start)
-			if fails[i] != nil && isPytestStep(s) {
-				fails[i] = emptyPytest(ctx, at.Dir, at.Base, fails[i], &outs[i])
-			}
-			if fails[i] != nil {
-				// the first to fail is the cause; the rest die from its cancel
-				once.Do(func() { first = fmt.Errorf("%s: %w", s, fails[i]) })
-				cancel()
-			}
-		})
-	}
-	wg.Wait()
-	for i, s := range steps {
-		if len(steps) > 1 {
-			fmt.Fprintf(stdout, "--- %s\n", s)
-		}
-		_, _ = outs[i].WriteTo(stdout)
-		_, _ = errs[i].WriteTo(stderr)
-	}
-	return durs, first
 }
 
 // gateFailure is one failing location parsed from gate output; file is empty when the line names none.
