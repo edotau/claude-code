@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"fmt"
 	"encoding/json"
 	"errors"
 	"go/scanner"
@@ -168,8 +169,22 @@ func laneClean(lane string) bool {
 	return ok && len(out) == 0
 }
 
-// readyAtTip reports whether the queue holds lane as ready for its exact current HEAD, with a clean tree
-// and a verdict that still lands; the stamp file base+".ready" binds the entry to the HEAD it was judged at.
+// readyStamp binds a ready entry to the lane HEAD, the landing target's HEAD and the review ledger's open findings.
+func readyStamp(repo *worktree.Repo, lane, head string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, _, _ := proc.Git(ctx, repo.Main, "rev-parse", "HEAD")
+	ledger := ""
+	if worktree.LaneReviewReader != nil {
+		if v, err := worktree.LaneReviewReader(lane); err == nil {
+			ledger = fmt.Sprint(v.Found, v.ID, v.Stop, v.Phase, v.Open) // fmt prints maps in key order
+		}
+	}
+	return head + " " + strings.Join(out, "") + " " + ledger
+}
+
+// readyAtTip reports whether the queue holds lane as ready for its exact current state, with a clean tree
+// and a verdict that still lands; the stamp file base+".ready" binds the entry to lane HEAD, target HEAD and ledger.
 func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
 	queued := slices.ContainsFunc(worktree.Queued(repo.Main), func(q worktree.QueuedLane) bool {
 		return q.Lane == j.lane && q.Reason == worktree.QueueReady
@@ -179,7 +194,7 @@ func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
 	}
 	stamp, _ := os.ReadFile(base + ".ready")
 	head := laneHead(j.lane)
-	if head == "" || strings.TrimSpace(string(stamp)) != head || !laneClean(j.lane) {
+	if head == "" || strings.TrimSpace(string(stamp)) != readyStamp(repo, j.lane, head) || !laneClean(j.lane) {
 		return false
 	}
 	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
@@ -216,7 +231,7 @@ func judgeLane(j laneJob, base string) {
 	default:
 		q.Reason, q.QueuedAt = worktree.QueueReady, time.Now().Unix() // fresh: an older stamp hides it
 		if inspected != "" {
-			_ = os.WriteFile(base+".ready", []byte(inspected), 0o600) // binds the ready entry to this exact HEAD
+			_ = os.WriteFile(base+".ready", []byte(readyStamp(repo, j.lane, inspected)), 0o600) // binds the entry to this state
 		}
 		queueLane(j, q) // the main session lands it; the worker never touches the live checkout
 	}

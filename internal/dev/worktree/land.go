@@ -699,7 +699,7 @@ func afterLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	}
 	// the lane's rebased head is exactly live HEAD plus the landed diff
 	session := ledgerSession(plan.WorktreePath) // read before the lane is cleaned
-	if line := startAudit(repo.Main, landed.AfterOID, req.Name, session); line != "" {
+	if line := startAudit(repo.Main, landed.AfterOID, req.Name, session, false); line != "" {
 		fmt.Fprintln(req.Out, line)
 	}
 	branch, _ := currentWorktreeBranch(plan.WorktreePath)

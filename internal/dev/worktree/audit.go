@@ -159,7 +159,7 @@ func AuditSpool() string { return filepath.Join(AuditDir(), "spool.jsonl") }
 func auditSnapshot() string { return filepath.Join(AuditDir(), "verdicts.json") }
 
 // startAudit queues the audit of sha (landed by lane, owned by session) for the one worker; returns the line to print.
-func startAudit(main, sha, lane, session string) string {
+func startAudit(main, sha, lane, session string, force bool) string {
 	if auditCommand == "" {
 		return ""
 	}
@@ -171,7 +171,7 @@ func startAudit(main, sha, lane, session string) string {
 		return "audit: not started: merge-base: " + err.Error()
 	}
 	item := AuditItem{Repo: main, Base: strings.TrimSpace(mb), SHA: sha, Queued: time.Now().UnixNano(), Lane: lane, Session: session}
-	running, err := queueAudit(item)
+	running, err := queueAudit(item, force)
 	switch {
 	case err != nil:
 		return "audit: not started: " + err.Error()
@@ -191,11 +191,11 @@ func StartAudit(main string) string {
 	if err != nil {
 		return "audit: not started: rev-parse: " + err.Error()
 	}
-	return startAudit(main, strings.TrimSpace(sha), "", "")
+	return startAudit(main, strings.TrimSpace(sha), "", "", true)
 }
 
-// queueAudit appends item to the spool unless its sha is in flight or already passed; running reports either skip.
-func queueAudit(item AuditItem) (running bool, err error) {
+// queueAudit appends item to the spool unless its sha is in flight or, without force, already passed; running reports either skip.
+func queueAudit(item AuditItem, force bool) (running bool, err error) {
 	line, err := json.Marshal(item)
 	if err != nil {
 		return false, err
@@ -206,7 +206,7 @@ func queueAudit(item AuditItem) (running bool, err error) {
 		if err != nil {
 			return err
 		}
-		if running = auditInFlight(item.SHA, item.Kind, rows) || (item.Kind == "" && PassedHead(rows, item.Repo) == item.SHA); running {
+		if running = auditInFlight(item.SHA, item.Kind, rows) || (!force && item.Kind == "" && PassedHead(rows, item.Repo) == item.SHA); running {
 			return nil
 		}
 		if err = paths.AppendLineRepair(spool, line); err != nil {

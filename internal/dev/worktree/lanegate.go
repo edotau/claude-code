@@ -385,7 +385,7 @@ func unstampedHeadPackages(dir string, pkgs []string, sc gateScope) []string {
 
 // spoolHeadTest queues the test row (n packages, 0 = all) and prints the one line the land shows.
 func spoolHeadTest(req LandRequest, item AuditItem, n int) *HeadTestResult {
-	running, err := queueAudit(item)
+	running, err := queueAudit(item, false)
 	switch {
 	case err != nil:
 		fmt.Fprintf(req.Err, "head test: not queued: %v; run `go test %s` on a clean checkout of %s\n", err, item.Pkgs, ShortOID(item.SHA))
