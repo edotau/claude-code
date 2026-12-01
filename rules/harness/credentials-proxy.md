@@ -38,7 +38,7 @@ claude-code doctor scan|git|secrets               # leak audits; never print val
 | Agent | Route |
 | --- | --- |
 | all | Workspace serving endpoints only (`options.wire` ≠ `serving` refused; never Unity AI Gateway): claude `/serving-endpoints/anthropic`, codex `/responses`; copilot and opencode pick per model (Claude `/anthropic`, Responses-only GPTs `/responses`, else `/chat/completions`) |
-| gemini on Databricks | agy speaks chat/completions through the proxy's `openai` passthrough; typed `--model` (or `auto`) runs any served chat model, else its Gemini pin. `responses_only` models are refused (use codex/copilot/opencode) |
+| gemini on Databricks | agy speaks chat/completions through the proxy's `openai` passthrough; typed `--model` (or `auto`) runs any served chat model, while no model or a tier alias runs its Gemini pin. `responses_only` models are refused (use codex/copilot/opencode) |
 | gemini, no `--profile` | Typed `databricks-*` → session Databricks row; Gemini model → Google login (unless `GEMINI_PROFILE` pin holds); unprefixed `claude-*` or `gpt-oss-120b` follows the active profile (profile picks backend, never model name) |
 | gemini on Google | Catalog id + effort (`internal/assets/models/catalog.json` `efforts`; unlisted fails pre-launch); `--autonomous` dropped; sign in via `agy`; usage read from `agy -p /usage` (10 min cache; <15% warns, 0% held until reset) |
 

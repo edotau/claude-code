@@ -233,15 +233,15 @@ func RenderBrief(input BriefInput) (string, error) {
 		return "", err
 	}
 	rendered := WithFix(WithTier(WithMode(body, cmp.Or(input.Mode, role.Mode)), input.Tier), input.Fix)
-	return appendInstructionIndex(rendered, input.Workdir), nil
+	return appendInstructionIndex(rendered, input.Workdir)
 }
 
-func appendInstructionIndex(brief, workdir string) string {
+func appendInstructionIndex(brief, workdir string) (string, error) {
 	block, err := instruction.Block(paths.ConfigDir(), workdir, brief)
 	if err != nil {
-		return brief + "\nInstruction index unavailable: " + err.Error() + "\n"
+		return "", fmt.Errorf("instruction index: %w", err)
 	}
-	return brief + block
+	return brief + block, nil
 }
 
 // WithMode replaces the brief header's default Mode: line when mode is non-empty.

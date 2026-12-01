@@ -147,29 +147,20 @@ func wrapProse(body string) string {
 	return strings.Join(out, "\n")
 }
 
-// trackedSet is the git-tracked files under rules, skills and docs/reference, or nil when root is not a checkout.
-func trackedSet(root string) map[string]bool {
+// trackedOnly drops rule, reference and skill rows git does not track: the generated index is a tracked file.
+func trackedOnly(root string, rows []Row) []Row {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills", "docs/reference").Output()
 	if err != nil {
-		return nil // not a checkout: every row stays
+		return rows // not a checkout: every row stays
 	}
 	tracked := map[string]bool{}
 	for f := range strings.SplitSeq(string(out), "\x00") {
 		tracked[filepath.Join(root, filepath.FromSlash(f))] = true
 	}
-	return tracked
-}
-
-// isTracked is true for every file when tracked is nil (not a checkout).
-func isTracked(tracked map[string]bool, p string) bool { return tracked == nil || tracked[p] }
-
-// trackedOnly drops rule and skill rows git does not track (the owner's own skill dirs): the index is a tracked file.
-func trackedOnly(root string, rows []Row) []Row {
-	tracked := trackedSet(root)
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
-		return (r.Kind == KindSkill || r.Kind == KindRule || r.Kind == KindRef) && !isTracked(tracked, r.File)
+		return (r.Kind == KindSkill || r.Kind == KindRule || r.Kind == KindRef) && !tracked[r.File]
 	})
 }
 
