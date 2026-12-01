@@ -203,47 +203,75 @@ func CachedStatus(ctx context.Context) (Local, error) {
 	return st, err
 }
 
-// OwnerHosts names each online peer the tailnet says this node's user owns, with the ssh aliases that resolve to it.
+// ownerHostsBudget bounds all of OwnerHosts' ssh lookups together, so a slow ssh config cannot stall a launch.
+const ownerHostsBudget = 2 * time.Second
+
+// OwnerHosts names each online peer the tailnet says this node's user owns: its addresses, then its ssh aliases.
 func OwnerHosts(ctx context.Context) []string {
 	st, err := CachedStatus(ctx)
 	if err != nil {
 		return nil // tailscale down or absent: no host is verified
 	}
+	var owned [][]string // per peer: the tailnet identities (DNS name, IPs), then the short name
+	var lookups []string
+	for _, p := range st.Peers {
+		dns := strings.ToLower(strings.TrimSuffix(p.DNSName, "."))
+		short, _, _ := strings.Cut(dns, ".")
+		if !p.SameUser || !p.Online || short == "" {
+			continue
+		}
+		ids := []string{dns}
+		for _, ip := range p.IPs {
+			ids = append(ids, strings.ToLower(ip))
+		}
+		owned = append(owned, append(ids, short))
+		lookups = append(lookups, owned[len(owned)-1]...)
+	}
+	if len(owned) == 0 {
+		return nil
+	}
 	var conf []byte
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		conf, _ = os.ReadFile(filepath.Join(home, ".ssh", "config")) // a missing config names no alias
 	}
-	candidates := sshHostLiterals(string(conf))
-	effective := map[string]string{} // ssh's destination per config Host name, resolved once per launch
-	for _, h := range candidates {
-		effective[h] = sshEffectiveHost(ctx, h)
-	}
+	aliases := sshHostLiterals(string(conf))
+	ctx, cancel := context.WithTimeout(ctx, ownerHostsBudget)
+	defer cancel()
+	dest := sshEffectiveHosts(ctx, append(lookups, aliases...))
 	var out []string
-	for _, p := range st.Peers {
-		dns := strings.ToLower(strings.TrimSuffix(p.DNSName, "."))
-		if !p.SameUser || !p.Online || dns == "" {
-			continue
+	for _, ids := range owned {
+		var names []string
+		for _, n := range ids { // a name counts only while ssh still sends it to this peer, not to a config redirect
+			if to := dest[n]; to != "" && (to == n || slices.Contains(ids[:len(ids)-1], to)) && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
 		}
-		verified := []string{dns} // what tailscale itself vouches for; "" (ssh failed) never matches
-		for _, ip := range p.IPs {
-			verified = append(verified, strings.ToLower(ip))
-		}
-		short, _, _ := strings.Cut(dns, ".")
-		if _, known := effective[short]; !known {
-			effective[short] = sshEffectiveHost(ctx, short) // patterns, Match and Include can redirect it too
-		}
-		if to := effective[short]; short != dns && (to == short || slices.Contains(verified, to)) {
-			verified = append(verified, short) // MagicDNS serves it and no ssh config points it elsewhere
-		}
-		names := slices.Clone(verified)
-		for _, h := range candidates {
-			if !slices.Contains(names, h) && slices.Contains(verified, effective[h]) {
+		for _, h := range aliases {
+			if to := dest[h]; to != "" && slices.Contains(names, to) && !slices.Contains(names, h) {
 				names = append(names, h)
 			}
 		}
-		out = append(out, strings.Join(names, ", "))
+		if len(names) > 0 {
+			out = append(out, strings.Join(names, ", "))
+		}
 	}
 	return out
+}
+
+// sshEffectiveHosts maps each distinct name to sshEffectiveHost's answer, resolved in parallel.
+func sshEffectiveHosts(ctx context.Context, names []string) map[string]string {
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	found := make([]string, len(names))
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Go(func() { found[i] = sshEffectiveHost(ctx, n) })
+	}
+	wg.Wait()
+	dest := make(map[string]string, len(names))
+	for i, n := range names {
+		dest[n] = found[i]
+	}
+	return dest
 }
 
 // sshHostLiterals lists the distinct non-pattern Host names in the top ssh config (no Include), lower-cased.
