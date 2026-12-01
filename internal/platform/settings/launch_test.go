@@ -19,3 +19,20 @@ func TestLaunchSettingsWebTavilyHookOnEveryLaunch(t *testing.T) {
 		}
 	}
 }
+
+// The template's allow list rides every launch even when the user's own permissions block replaces the template's.
+func TestLaunchSettingsCarriesTemplateAllows(t *testing.T) {
+	doc, err := LaunchSettings(false, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perms, _ := doc["permissions"].(map[string]any)
+	allow, _ := perms["allow"].([]any)
+	found := false
+	for _, a := range allow {
+		found = found || a == "Bash(claude-code *)"
+	}
+	if !found {
+		t.Fatalf("launch layer allow = %v, want the template's rules", allow)
+	}
+}
