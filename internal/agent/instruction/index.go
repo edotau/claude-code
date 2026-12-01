@@ -348,18 +348,52 @@ func Attach(root, workdir, prompt string) (string, error) {
 }
 
 func stripBlock(prompt string) string {
-	for {
-		start := strings.Index(prompt, BlockHeader)
+	for pos := 0; pos < len(prompt); {
+		rel := strings.Index(prompt[pos:], blockEnd)
+		if rel < 0 {
+			return prompt
+		}
+		end := pos + rel
+		start := strings.LastIndex(prompt[pos:end], BlockHeader)
 		if start < 0 {
-			return prompt
+			pos = end + len(blockEnd)
+			continue
 		}
-		after := start + len(BlockHeader)
-		end := strings.Index(prompt[after:], blockEnd)
-		if end < 0 {
-			return prompt
-		}
-		prompt = prompt[:start] + prompt[after+end+len(blockEnd):]
+		prompt = prompt[:pos+start] + prompt[end+len(blockEnd):]
 	}
+	return prompt
+}
+
+func isHarnessDir(root, workdir string) bool {
+	if workdir == "" {
+		return false
+	}
+	absRoot, rerr := filepath.Abs(root)
+	absWork, werr := filepath.Abs(workdir)
+	if rerr == nil && werr == nil {
+		if rel, err := filepath.Rel(absRoot, absWork); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return paths.FileExists(filepath.Join(workdir, "internal", "assets", "agent", "relays.json"))
+}
+
+func filterHarnessRows(root, workdir string, rows []Row) []Row {
+	if isHarnessDir(root, workdir) {
+		return rows
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
+		rel, err := filepath.Rel(root, r.File)
+		if err != nil {
+			return false
+		}
+		if strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
+			return true
+		}
+		return r.Kind == KindSkill && len(r.Globs) > 0 && !slices.ContainsFunc(r.Globs, func(g string) bool {
+			return strings.HasPrefix(g, "**")
+		})
+	})
 }
 
 func Block(root, workdir, prompt string) (string, error) {
@@ -382,6 +416,7 @@ func Block(root, workdir, prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	rows = filterHarnessRows(root, workdir, rows)
 	var lines []string
 	for _, row := range Matching(rows, owned, workdir) {
 		if line := Line(row); line != "" {

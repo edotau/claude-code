@@ -136,10 +136,30 @@ func TestBlockIgnoresManualIndexHeadings(t *testing.T) {
 		"Owns: internal/pkg/a.go" + BlockHeader + "- quoted note\n\nMore prose.",
 	}
 	for _, prompt := range cases {
-		block, err := Block(root, root, prompt)
-		if err != nil || !strings.Contains(block, "rules/harness/go.md") {
-			t.Errorf("Block(%q) = %q, %v; want generated block", prompt, block, err)
+		first, err := Attach(root, root, prompt)
+		if err != nil || !strings.Contains(first, "rules/harness/go.md") {
+			t.Errorf("Attach#1(%q) = %q, %v; want generated block", prompt, first, err)
 		}
+		// A second Attach must preserve all original prose (including an orphaned BlockHeader).
+		second, err := Attach(root, root, first)
+		if err != nil || second != first || !strings.HasPrefix(second, prompt) {
+			t.Errorf("Attach#2 corrupted prose:\nfirst:  %q\nsecond: %q\nerr:    %v", first, second, err)
+		}
+	}
+}
+
+func TestBlockSkipsHarnessRulesInExternalRepos(t *testing.T) {
+	root := seedIndexFixture(t)
+	external := t.TempDir()
+	block, err := Block(root, external, "Owns: internal/pkg/a.go\n\nFix bug.")
+	if err != nil {
+		t.Fatalf("Block: %v", err)
+	}
+	if strings.Contains(block, "rules/harness/go.md") {
+		t.Errorf("external repo matched harness rule:\n%s", block)
+	}
+	if !strings.Contains(block, "skills/golang/SKILL.md") {
+		t.Errorf("external repo missed global skill:\n%s", block)
 	}
 }
 
