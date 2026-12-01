@@ -35,7 +35,7 @@ work included; `make` and live checks stay with the main session).
 - **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
   --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
   `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
-  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. The guard also registers
+  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does not inherit hook overrides. The guard also registers
   typed `gate` and `handback` tools (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
   Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
 - **Success & wires:** exit code proves nothing — require `agent_settled`, last stop reason `stop` and no open tool
@@ -90,12 +90,12 @@ outermost overlay `{"cloud":true}` and the vendor login; status/list/diff/apply 
 
 `agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
 regular file ≤64 KiB, inline JSON or `-`). Source precedence (never merged): `--overlay` > run `COWORKER_OVERLAY` >
-vault default (top level only); typed flags override inherited/stored keys and conflict on differing values (exit 2).
+vault default (top level only); typed flags override inherited/stored keys; a typed flag that differs from an explicit `--overlay` value conflicts (exit 2).
 Route unit: explicit `provider` and `profile` travel together with `endpoint` (pool pick is overlay `profile: auto`;
-`ask --profile auto` and `label` refuse it). `providers` vault overlay `routing.modelRoutes` + `routing.pool` (`claude`,
+`ask --profile auto` and `label` refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes` + `routing.pool` (`claude`,
 `native`, `hybrid`, `auto`) drive `agent.TierPool` / `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier
-order). Children derive by copy (`Overlay.Derive`), inherit only `Child: yes` keys, and fence to their concrete
-profile. Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay;
+order). Children derive by copy (`Overlay.Derive`), inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's
+concrete profile (auto and session children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay;
 `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
 The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch warns
