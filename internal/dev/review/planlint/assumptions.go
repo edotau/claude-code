@@ -350,7 +350,7 @@ func parseInputJSONArgs(tool, about string, args []string, stdout, stderr io.Wri
 var (
 	placeholderRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bTBD\b|\bTODO\b|<[^<>\s/][^<>]*>`) })
 	markupRe      = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)^<(?:!--|https?:|ftp:|mailto:|[a-z][a-z0-9-]*(?:\s+[^<>]*=[^<>]*)?/?>|[^<>\s@]+@[^<>\s@]+>)`)
+		return regexp.MustCompile(`(?i)^<(?:!--|https?:|ftp:|mailto:|(?:a|b|br|code|details|div|em|hr|i|img|kbd|li|ol|p|pre|span|strong|sub|summary|sup|table|tbody|td|th|thead|tr|ul)(?:\s+[^<>]*=[^<>]*)?/?>|[^<>\s@]+@[^<>\s@]+>)`)
 	})
 	codeSpanRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`]*`") })
 	taskStartRe = sync.OnceValue(func() *regexp.Regexp {
@@ -360,7 +360,7 @@ var (
 	shapeHeadingRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,3}\s`) })
 	ownsAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bowns:\s*\S`) })
 	leafAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bleaf:\s*\S`) })
-	liveCheckRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\blive\s+check\b`) })
+	liveCheckRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\blive[\s-]+check\b`) })
 )
 
 // shapeFindings is the advisory plan-shape self-check; its rows never move the verdict.
@@ -370,13 +370,9 @@ func shapeFindings(text string) []finding {
 		out = append(out, finding{Line: line, Category: cat, Matched: matched, Message: msg, Context: textutil.TruncateRunes(matched, 120)})
 	}
 	lines := splitLines(text)
-	fenced := false
+	mask := fenceMask(lines)
 	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "```") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
+		if mask[i] {
 			continue
 		}
 		for _, m := range placeholderRe().FindAllString(codeSpanRe().ReplaceAllString(l, ""), -1) {
@@ -387,39 +383,70 @@ func shapeFindings(text string) []finding {
 			break
 		}
 	}
-	mask := fenceMask(lines)
 	shapeTasks(lines, mask, add)
 	shapePhases(lines, mask, add)
 	return out
 }
 
+// mdFence tracks an open code fence: its delimiter byte and opening length.
+type mdFence struct {
+	char byte
+	n    int
+}
+
+// step feeds one line and reports whether it is a fence delimiter. A closing
+// fence uses the same character, at least the opening length, and no info text.
+func (f *mdFence) step(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" || (t[0] != '`' && t[0] != '~') {
+		return false
+	}
+	n := 0
+	for n < len(t) && t[n] == t[0] {
+		n++
+	}
+	if n < 3 {
+		return false
+	}
+	if f.n == 0 {
+		if t[0] == '`' && strings.Contains(t[n:], "`") {
+			return false
+		}
+		f.char, f.n = t[0], n
+		return true
+	}
+	if t[0] == f.char && n >= f.n && strings.TrimSpace(t[n:]) == "" {
+		f.n = 0
+		return true
+	}
+	return false
+}
+
 // fenceMask marks every line inside a fenced block, delimiters included.
 func fenceMask(lines []string) []bool {
 	mask := make([]bool, len(lines))
-	fenced := false
+	var f mdFence
 	for i, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), "```") {
-			fenced = !fenced
-			mask[i] = true
-			continue
-		}
-		mask[i] = fenced
+		d := f.step(l)
+		mask[i] = d || f.n > 0
 	}
 	return mask
 }
 
 // hasGateBlock reports whether body holds a closed fenced block with a nonblank line.
 func hasGateBlock(body []string) bool {
-	open, content := false, false
+	var f mdFence
+	content := false
 	for _, l := range body {
-		if strings.HasPrefix(strings.TrimSpace(l), "```") {
-			if open && content {
+		was := f.n > 0
+		if f.step(l) {
+			if was && content {
 				return true
 			}
-			open, content = !open, false
+			content = false
 			continue
 		}
-		if open && strings.TrimSpace(l) != "" {
+		if f.n > 0 && strings.TrimSpace(l) != "" {
 			content = true
 		}
 	}
