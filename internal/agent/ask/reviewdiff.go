@@ -16,19 +16,20 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/agent/pack"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// runReviewer tries a successor reviewer when the first review fails or is unjudged; a failover keeps the
-// reviewer's family tier (an other-family reviewer never fails over to the author's family) and records its own SameFamily.
-func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput) reviewReport {
+// runReviewer tries successor reviewers when the first fails, skipping peers already reviewing and the author's family.
+func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, peers []string) reviewReport {
 	name := r.Agent
 	extra := len(in.settled) + len(in.open)
 	for _, f := range in.files {
@@ -42,31 +43,41 @@ func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput) review
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
-	run.Retried = true
-	hops, err := ReviewHops(context.Background(), name, route.FallbackAgents)
-	if err == nil {
-		author := router.ReviewFamily("", reviewAuthorModel())
-		for _, next := range hops {
-			if next.Agent == name {
-				continue
-			}
-			same := router.ReviewFamily(next.Agent, next.Model) == author
-			if same && !r.SameFamily {
-				continue
-			}
-			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", name, next.Agent)
-			o.Model = next.Model
-			b := roundAttempt(next.Agent, parts, o, in)
-			run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
-			run.Status = "not run"
-			if b.ok {
-				run.Status = "completed"
-			}
-			return reviewReport{Run: run, Findings: b.fs, Usage: sumReviewUsage(a.usage, b.usage)}
+	return failoverReviewer(r, run, a.usage, parts, o, in, peers)
+}
+
+// failoverReviewer tries up to two distinct other-family successors outside peers and returns the last outcome.
+func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, peers []string) reviewReport {
+	run.Retried, run.Status = true, "not run"
+	roster := rosterHops(r.Agent, rosterCands(context.Background()))
+	hops, _ := ReviewHops(context.Background(), r.Agent, route.FallbackAgents)
+	tried := map[string]bool{r.Agent: true}
+	for _, p := range peers {
+		tried[p] = true
+	}
+	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
+	attempts := 0
+	for _, next := range mergeReviewHops(roster, hops) {
+		if attempts == 2 {
+			break
+		}
+		same := router.ReviewFamily(next.Agent, next.Model) == author
+		if tried[next.Agent] || same && !r.SameFamily {
+			continue
+		}
+		tried[next.Agent] = true
+		attempts++
+		fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, next.Agent)
+		o.Model = next.Model
+		b := roundAttempt(next.Agent, parts, o, in)
+		usage = sumReviewUsage(usage, b.usage)
+		run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
+		if b.ok {
+			run.Status = "completed"
+			return reviewReport{Run: run, Findings: b.fs, Usage: usage}
 		}
 	}
-	run.Status = "not run"
-	return reviewReport{Run: run, Usage: a.usage}
+	return reviewReport{Run: run, Usage: usage}
 }
 
 // openFindings returns unresolved findings from the newest round, excluding anything already settled.

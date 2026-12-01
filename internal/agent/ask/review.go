@@ -233,11 +233,21 @@ func rosterReviewer(ctx context.Context, author, authorModel string, fallback Re
 	return pickRoster(author, authorModel, rosterCands(ctx), fallback)
 }
 
-// rosterCands is each roster agent's first hop; available means its route resolves, via a runner or natively.
+// rosterCands is each roster agent's own resolved route (ResolveRun on a configured profile, else PreviewRoute).
 func rosterCands(ctx context.Context) []rosterHop {
+	reg, regErr := providers.Load()
+	peek := agent.PeekContext(ctx)
 	var cands []rosterHop
 	for _, n := range agent.RosterNames() {
 		c := rosterHop{Name: n}
+		if regErr == nil {
+			q := agent.QueryFor(peek, agent.ModelQuery{Agent: n})
+			if r, err := agent.ResolveRun(reg, q, time.Now()); err == nil && r.Profile != "" && r.Model != "" && r.Served != agent.ServedNo {
+				c.Hop, c.OK = Reviewer{Agent: n, Model: r.Model}, true
+				cands = append(cands, c)
+				continue
+			}
+		}
 		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
 			c.Hop, c.OK = hops[0], true
 		}

@@ -381,6 +381,10 @@ func runLenses(name string, ls []lens, concept string, o ReviewOptions, in round
 // runReviewersSharded runs every reviewer concurrently, assigning shards[i%len(shards)] when sharded.
 func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOptions, in roundInput) []reviewReport {
 	reports := make([]reviewReport, len(rs))
+	peers := make([]string, len(rs))
+	for i, r := range rs {
+		peers[i] = r.Agent
+	}
 	var wg sync.WaitGroup
 	for i, r := range rs {
 		wg.Go(func() {
@@ -393,7 +397,7 @@ func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOpti
 				shardLabel = fmt.Sprintf("%d/%d", idx+1, len(shards))
 				ro.Focus = strings.TrimSpace(ro.Focus + "\n" + shardFocusNote(shards, idx))
 			}
-			rep := runReviewer(r, d, ro, in)
+			rep := runReviewer(r, d, ro, in, peers)
 			rep.Run.Shard = shardLabel
 			reports[i] = rep
 		})

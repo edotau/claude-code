@@ -145,3 +145,16 @@ func TestLandReviewLoopSkipsMainCheckout(t *testing.T) {
 		t.Fatalf("landReviewLoop in main checkout = %v, want nil skip", err)
 	}
 }
+
+func TestMergeReviewHopsPrefersRosterRoute(t *testing.T) {
+	roster := []Reviewer{{Agent: "codex", Model: "databricks-gpt-6-astra"}, {Agent: "opencode", Model: "databricks-gpt-6-1-sol"}}
+	fallback := []Reviewer{{Agent: "opencode", Model: "deepseek-v4.1-flash-free"}, {Agent: "gemini", Model: "gemini-4-neon"}}
+	want := []Reviewer{
+		{Agent: "codex", Model: "databricks-gpt-6-astra"},
+		{Agent: "opencode", Model: "databricks-gpt-6-1-sol"},
+		{Agent: "gemini", Model: "gemini-4-neon"},
+	}
+	if got := mergeReviewHops(roster, fallback); !slices.Equal(got, want) {
+		t.Errorf("mergeReviewHops = %+v, want %+v", got, want)
+	}
+}

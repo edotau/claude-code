@@ -281,7 +281,7 @@ func TestRecordDiffRoundCrossReviewerDedup(t *testing.T) {
 // A reviewer that fails both tries is "not run": beside a clean reviewer the round is not clean.
 func TestRecordDiffRoundFailedReviewerIsNotClean(t *testing.T) {
 	stubReviewers(t, func(agent string) reply {
-		if agent == "gemini" {
+		if agent != "codex" {
 			return reply{rc: 1}
 		}
 		return reply{answer: findingsAnswer()}
@@ -289,7 +289,7 @@ func TestRecordDiffRoundFailedReviewerIsNotClean(t *testing.T) {
 	st, _ := recordRound(t, "codex", "gemini")
 	r := st.Rounds[0]
 	if r.Reviewers[0].Status != "completed" || r.Reviewers[1].Status != "not run" || !r.Reviewers[1].Retried {
-		t.Fatalf("reviewers = %+v, want codex completed and gemini not run after a retry", r.Reviewers)
+		t.Fatalf("reviewers = %+v, want codex completed and second reviewer not run after retry", r.Reviewers)
 	}
 	if r.clean(st.Bar) {
 		t.Error("round with a not-run reviewer reads clean")

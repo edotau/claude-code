@@ -319,7 +319,8 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	hops = append(hops, rosterHops(d.fixer, rosterCands(ctx))...) // other families after the author's own ladder
+	roster := rosterHops(d.fixer, rosterCands(ctx))
+	hops = mergeReviewHops(roster, hops)
 	want := reviewerCount(ctx, d)
 	d.reviewers = pickReviewers(author, hops, want)
 	if d.o.Reviewers > 0 {
@@ -331,6 +332,22 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	d.reviewer = d.reviewers[0]
 	return nil
 }
+
+// mergeReviewHops preserves each roster agent's own route over a foreign ladder's fallback route.
+func mergeReviewHops(roster, fallback []Reviewer) []Reviewer {
+	seen := make(map[string]bool, len(roster))
+	for _, r := range roster {
+		seen[r.Agent] = true
+	}
+	hops := slices.Clone(roster)
+	for _, r := range fallback {
+		if !seen[r.Agent] {
+			hops = append(hops, r)
+		}
+	}
+	return hops
+}
+
 func pickExplicitReviewers(d *reviewLoop) error {
 	for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Pi), ",") {
 		if name = strings.TrimSpace(name); name != "" {
