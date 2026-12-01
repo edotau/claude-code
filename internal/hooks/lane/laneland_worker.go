@@ -216,6 +216,10 @@ func judgeLane(j laneJob, base string) {
 		return // already queued ready at this tip; judging again would only rerun the gate
 	}
 	inspected := laneHead(j.lane)
+	stamp := ""
+	if inspected != "" {
+		stamp = readyStamp(repo, j.lane, inspected) // taken before the inspection: a main that moves meanwhile voids it
+	}
 	q, hold, empty := inspectLane(j, repo, base)
 	switch {
 	case empty:
@@ -231,7 +235,7 @@ func judgeLane(j laneJob, base string) {
 	default:
 		q.Reason, q.QueuedAt = worktree.QueueReady, time.Now().Unix() // fresh: an older stamp hides it
 		if inspected != "" {
-			_ = os.WriteFile(base+".ready", []byte(readyStamp(repo, j.lane, inspected)), 0o600) // binds the entry to this state
+			_ = os.WriteFile(base+".ready", []byte(stamp), 0o600) // binds the entry to this state
 		}
 		queueLane(j, q) // the main session lands it; the worker never touches the live checkout
 	}

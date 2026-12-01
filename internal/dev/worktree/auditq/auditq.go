@@ -55,6 +55,10 @@ func Run() {
 	w := worker{db: db}
 	if err = w.holdAndDrain(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "audit:", err)
+		return
+	}
+	if w.lock != nil { // this worker drained: a line queued after its last claim needs a successor now, not after the cooldown
+		worktree.RespawnUnimported()
 	}
 }
 

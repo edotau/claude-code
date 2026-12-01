@@ -264,9 +264,8 @@ func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, m
 		}
 	}
 	hist := slices.DeleteFunc(merged, func(k string) bool { return slices.Contains(keys, k) })
-	out := append(hist, keys...)
-	out = out[max(0, len(out)-laneSeenMax):]
-	return keys, lines, out, fresh
+	hist = hist[max(0, len(hist)-max(0, laneSeenMax-len(keys))):] // cap the inactive history only: every active key stays suppressed
+	return keys, lines, append(hist, keys...), fresh
 }
 
 // laneSeenMax caps the per-session seen history, newest kept.

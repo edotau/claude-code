@@ -369,6 +369,29 @@ func AuditReports() []string {
 	return lines
 }
 
+// RespawnUnimported starts a successor worker, ignoring the spawn cooldown, when the spool holds lines no worker has imported;
+// an exiting worker calls it after freeing its flock, so a row queued during its last claim is never stranded.
+func RespawnUnimported() bool {
+	pending := false
+	_ = paths.WithFileLock(AuditSpool(), func() error {
+		items, err := ReadAuditSpool(AuditSpool())
+		if err != nil {
+			return err
+		}
+		rows, err := readAuditSnapshot()
+		if err != nil {
+			return err
+		}
+		imported := map[AuditItem]bool{}
+		for _, r := range rows {
+			imported[r.AuditItem] = true
+		}
+		pending = slices.ContainsFunc(items, func(it AuditItem) bool { return !imported[it] })
+		return nil
+	})
+	return pending && auditSpawn()
+}
+
 // AuditWorkerLock is the flock the one draining worker process holds; nothing it starts inherits it.
 func AuditWorkerLock() string { return filepath.Join(AuditDir(), "worker.lock") }
 
