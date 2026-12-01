@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -686,6 +687,8 @@ type Summary struct {
 	Reason    string            `json:"reason,omitempty"`
 	Caps      map[string]string `json:"caps"`
 	Events    []string          `json:"events"`
+	Role      string            `json:"role,omitempty"`
+	Kind      string            `json:"kind,omitempty"`
 	shown     []string
 }
 
@@ -693,11 +696,23 @@ type Summary struct {
 var summaryShown = []string{"model", "profile", "effort", "workdir", "session", "tools", "system-prompt",
 	"append-system-prompt", "env", "output-schema"}
 
+// relayRole is the kind and role of the relay type named name; both empty when no relay row has that name.
+func relayRole(relays []assets.RelayRow, name string) (kind, role string) {
+	for _, relay := range relays {
+		if relay.Name == name {
+			return "relay", strings.Join(relay.Description, " ")
+		}
+	}
+	return "", ""
+}
+
 // Summaries describes every registered agent, probing each one's availability.
 func Summaries() []Summary {
 	var rows []Summary
+	relays, _ := assets.RelayRows()
 	for _, r := range Engines() {
 		row := Summary{Available: true}
+		row.Kind, row.Role = relayRole(relays, r.Name())
 		if err := r.Available(); err != nil {
 			row.Available, row.Reason = false, err.Error()
 		}

@@ -1026,6 +1026,13 @@ func printRoster(format string) int {
 	for _, r := range rows {
 		fmt.Println(r.Line())
 	}
+	for _, r := range rows {
+		if r.Role != "" {
+			fmt.Printf("%s: kind=%s role=%s\n", r.Name, r.Kind, r.Role)
+		} else if r.Kind != "" {
+			fmt.Printf("%s: kind=%s\n", r.Name, r.Kind)
+		}
+	}
 	return 0
 }
 
