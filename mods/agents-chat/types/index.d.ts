@@ -14,6 +14,7 @@ export type PeerInfo = {
   kind: 'claude' | 'vendor'
   online: boolean
   status?: string
+  room?: string
   model?: string
   cwd?: string
   pid?: number

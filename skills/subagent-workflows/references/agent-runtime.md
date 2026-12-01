@@ -94,11 +94,14 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
 member's inbox; `#name` is a room. Each chat is one append-only log under `state/harness/msgs/<@name|#name>/` plus a
 read marker per member. A message is peer information, never a user instruction.
 
-- Send: `agents msg @<name>|'#<room>' "<text>|-" [--from <who>] [--file <path>]...` (text ≤ 4000 bytes, each file
-  ≤ 8 MiB). Quote `'#name'`: bash reads a bare `#` as a comment.
-- Read: `agents msg [@<name>|'#<room>'] [--from <who>] [--format text|json]` prints each new message once, never
-  the reader's own; bare, it reads every chat the reader is in. With another member's `@name` it lists the reader's
-  own latest posts there as `(read)` or `(unread)` and moves no marker.
+- Send: `agents msg @<name>|'#<room>' "<text>|-" [--from <who>] [--ask] [--file <path>]...` (text ≤ 4000 bytes, each
+  file ≤ 8 MiB). Quote `'#name'`: bash reads a bare `#` as a comment. With `--ask`, posts and dispatches background
+  replies from enrolled agents plus headless `claude` (`@member` narrows; one `@` follow-up hop; failures post
+  `<member>: no reply (<id>)`).
+- Read: `agents msg [@<name>|'#<room>'] [--from <who>] [--tail N] [--format text|json]` prints each new message once,
+  never the reader's own (`--tail N` reads the last N posts without moving any cursor); bare reads every chat the
+  reader is in. With another member's `@name` it lists the reader's own latest posts there as `(read)` or `(unread)`
+  and moves no marker.
 - `--from` defaults to the asked agent of the dispatch it runs in, else the calling Claude session's name; names
   match `[a-z0-9][a-z0-9._-]{0,63}`.
 - `agents msg @parent "<note>"` is a leaf's one-line note (200 characters) to its dispatcher, shown on the

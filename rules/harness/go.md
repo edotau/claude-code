@@ -26,7 +26,7 @@ These conventions for `github.com/edotau/claude-code` override the general golan
   `~/.claude/run/clip.sock`, bin, plans, memory, settings and vendor homes.
 - `docs/templates/` indexes embedded templates. Rootless Linux installs Tailscale static binaries without its daemon.
 - Mods (`CLAUDE.md` → Where things live) build with `tsc -p mods/<name>`; codemode adds `/codemode on|off|status`.
-  agents-band (leaf claims/notes, free dirty files) loads only via `CLAUDE_CODE_PLUGIN_DIRS`, then `/reload-plugins`.
+  `agents-band` (leaf claims/notes) and `agents-chat` (`/chat`, `/room`, `ctrl+x b`) load via `CLAUDE_CODE_PLUGIN_DIRS`.
 - No DI container, cobra or viper: wire explicitly in `Run`; parse config in the area's package.
 
 ## CLI and TUI text

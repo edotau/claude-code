@@ -8,7 +8,10 @@ const ROSTER = JSON.stringify({
     { chat: '#all', kind: 'room', unread: 0, total: 2, last_seq: 2, last_ts: NOW, last_from: 'codex', last_text: 'hi' },
     { chat: '#design', kind: 'room', unread: 3, total: 9, last_seq: 9, last_ts: NOW, last_from: 'gemini', last_text: 'x' },
   ],
-  peers: [{ name: 'codex', kind: 'vendor', online: true }, { name: 'copilot', kind: 'vendor', online: false }],
+  peers: [
+    { name: 'codex', kind: 'vendor', online: true, status: 'answering', room: '#design' },
+    { name: 'copilot', kind: 'vendor', online: false },
+  ],
 })
 const history = (chat: string) => JSON.stringify({ chat, self: 'claude-1', members: ['claude-1', 'codex'], messages: [
   { schema: 1, seq: 1, ts: NOW, from: 'codex', text: `hello from ${chat} \u001b[31mred`, files: [{ path: '/tmp/report.md', copy: 'c' }] },
@@ -47,6 +50,7 @@ function world(on: On, w: World = {}) {
 }
 
 const chat = ($: any, args?: string) => $.command.run({ command: 'chat', ...(args === undefined ? {} : { args }) })
+const room = ($: any, args?: string) => $.command.run({ command: 'room', ...(args === undefined ? {} : { args }) })
 const start = ($: any) => $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
 const texts = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((t: any) => t.text as string).join('\n')
 const labels = async (ui: any) => (await ui.findAll({ type: 'Button' })).map((b: any) => b.props.label as string)
@@ -83,7 +87,7 @@ describe('agents-chat', () => {
     expect((await ui.find({ type: 'Input' }))?.props.value).toBe('-draft')
     await $.ui.input({ plugin: 'agents-chat', key: 'compose', text: '-draft' })
     await clock.settle()
-    expect(w.sends().at(-1)).toEqual({ argv: ['claude-code', 'agents', 'msg', '#all', '-'], stdin: '-draft' })
+    expect(w.sends().at(-1)).toEqual({ argv: ['claude-code', 'agents', 'msg', '--ask', '#all', '-'], stdin: '-draft' })
     expect((await ui.find({ type: 'Input' }))?.props.value).toBe('')
     await $.ui.input({ plugin: 'agents-chat', key: 'compose', text: '/attach ~/a.md' })
     await $.ui.input({ plugin: 'agents-chat', key: 'compose', text: '/dm @codex see this' })
@@ -140,6 +144,20 @@ describe('agents-chat', () => {
     expect(await band.findAll({ type: 'Input' })).toHaveLength(1)
     const footer = await $.ui.mount({ plugin: 'agents-chat', surface: 'terminal', component: 'SessionMode', props: { modes: [] } })
     expect(await labels(footer)).toContain('chat (3) ▾')
+  })
+
+  test('/room opens #name, shows answering peers in header, and binds the footer pill action', async ($, on) => {
+    world(on)
+    const clock = mock.clock(on)
+    await start($)
+    await clock.settle()
+    expect((await room($, 'design')).text).toContain('open: #design')
+    await clock.settle()
+    const ui = await $.ui.mount(PANE)
+    expect(await texts(ui)).toContain('answering: codex')
+    const footer = await $.ui.mount({ plugin: 'agents-chat', surface: 'terminal', component: 'SessionMode', props: { modes: [] } })
+    const btn = await footer.find({ type: 'Button', key: 'chat' })
+    expect(btn?.props.action).toBe('app:cycleDiffBase')
   })
 
   test('a failing state write never rejects a handler', async ($, on) => {

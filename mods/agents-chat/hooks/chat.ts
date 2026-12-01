@@ -70,13 +70,14 @@ const peerOf = (v: unknown): PeerInfo | null => {
   const o = record(v)
   const name = plain(o.name, 80)
   if (name === '') return null
-  const opt = (k: 'status' | 'model' | 'cwd' | 'dispatch_id') => (plain(o[k], 200) ? { [k]: plain(o[k], 200) } : {})
+  const opt = (k: 'status' | 'room' | 'model' | 'cwd' | 'dispatch_id') => (plain(o[k], 200) ? { [k]: plain(o[k], 200) } : {})
 
   return {
     name,
     kind: o.kind === 'vendor' ? 'vendor' : 'claude',
     online: o.online === true,
     ...opt('status'),
+    ...opt('room'),
     ...opt('model'),
     ...opt('cwd'),
     ...opt('dispatch_id'),
@@ -176,6 +177,9 @@ export const totalUnread = (roster: Roster | null): number => (roster ? roster.c
 
 export const onlinePeers = (roster: Roster | null): PeerInfo[] =>
   (roster ? roster.peers.filter(p => p.online && p.name !== roster.self) : []).sort((a, b) => a.name.localeCompare(b.name))
+
+export const answeringPeers = (roster: Roster | null, chat: string): PeerInfo[] =>
+  (roster ? roster.peers.filter(p => p.status === 'answering' && p.room === chat) : []).sort((a, b) => a.name.localeCompare(b.name))
 
 export type Family = 'claude' | 'codex' | 'gemini' | 'copilot' | 'opencode' | 'pi' | 'owner' | 'other'
 
@@ -279,8 +283,8 @@ export const historyArgv = (chat: string, opts: { count?: number; peek?: boolean
   [BIN, 'agents', 'msg', '--history', String(opts.count ?? HISTORY), ...(opts.peek ? ['--peek'] : []), '--format', 'json', ...fromFlag(opts.from), chat]
 
 // sendArgv puts the text on stdin ('-'), so a message starting with '-' or '@' is never read as a flag or a file.
-export const sendArgv = (chat: string, opts: { files?: readonly string[]; from?: string; hasText: boolean }): string[] =>
-  [BIN, 'agents', 'msg', ...(opts.files ?? []).flatMap(f => ['--file', f]), ...fromFlag(opts.from), chat, ...(opts.hasText ? ['-'] : [])]
+export const sendArgv = (chat: string, opts: { files?: readonly string[]; from?: string; ask?: boolean; hasText: boolean }): string[] =>
+  [BIN, 'agents', 'msg', ...(opts.ask ? ['--ask'] : []), ...(opts.files ?? []).flatMap(f => ['--file', f]), ...fromFlag(opts.from), chat, ...(opts.hasText ? ['-'] : [])]
 
 // isUnsupported: the binary predates a flag; callers stop asking instead of reporting an error.
 export const isUnsupported = (r: RunResult): boolean => r.exitCode !== 0 && /not defined|unknown (flag|option)/i.test(r.stderr)
@@ -310,7 +314,7 @@ export const fetchHistory = async (run: Run, chat: string, opts: { count?: numbe
   fetched(await attempt(run, historyArgv(chat, opts)), parseHistory, 'history')
 
 // sendMessage posts text and files to a chat; it resolves to '' when sent, else to the reason.
-export const sendMessage = async (run: Run, chat: string, text: string, opts: { files?: readonly string[]; from?: string } = {}): Promise<string> => {
+export const sendMessage = async (run: Run, chat: string, text: string, opts: { files?: readonly string[]; from?: string; ask?: boolean } = {}): Promise<string> => {
   if (!isChat(chat)) return `not a chat: ${plain(chat, 40)}`
   if (text === '' && !(opts.files ?? []).length) return ''
   const r = await attempt(run, sendArgv(chat, { ...opts, hasText: text !== '' }), text === '' ? undefined : text)

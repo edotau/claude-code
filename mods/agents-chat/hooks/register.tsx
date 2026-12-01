@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import {
-  FAMILY_COLOR, allChat, clip, expandHome, familyOf, fetchHistory, fetchRoster, fileName, isChat, onlinePeers, parseCommand, plain, receipt, relTime,
+  FAMILY_COLOR, allChat, answeringPeers, clip, expandHome, familyOf, fetchHistory, fetchRoster, fileName, isChat, onlinePeers, parseCommand, plain, receipt, relTime,
   sendMessage, sortChats, step, totalUnread,
 } from './chat'
 import type { History, HistoryMessage, Roster, Run } from './chat'
@@ -168,7 +168,10 @@ const submit = async ($: EngineInterface, value: string): Promise<void> => {
   let said = next.note
   if (next.send) {
     const home = (await $.env.get('HOME')) ?? ''
-    said = await sendMessage(runner($), next.send.chat, next.send.text, { files: next.send.files.map(f => expandHome(f, home)) })
+    said = await sendMessage(runner($), next.send.chat, next.send.text, {
+      files: next.send.files.map(f => expandHome(f, home)),
+      ask: next.send.chat.startsWith('#'),
+    })
   }
   const kept = said !== '' && next.send ? next.send.files : next.files
   await update($, files, () => kept)
@@ -178,8 +181,10 @@ const submit = async ($: EngineInterface, value: string): Promise<void> => {
 
 const chatLabel = (v: View): string => {
   const members = v.history?.members ?? v.roster?.chats.find(c => c.chat === v.chat)?.members ?? []
+  const busy = answeringPeers(v.roster, v.chat).map(p => p.name)
+  const answering = busy.length ? ` · answering: ${busy.join(', ')}` : ''
 
-  return `${v.chat}${members.length ? ` · ${members.length} members` : ''} · ${onlinePeers(v.roster).length} online`
+  return `${v.chat}${members.length ? ` · ${members.length} members` : ''} · ${onlinePeers(v.roster).length} online${answering}`
 }
 
 function header($: EngineInterface, { Box, Button, Text }: Ui, v: View) {
@@ -285,6 +290,7 @@ const start = async ($: EngineInterface): Promise<void> => {
   isAgain = false
   try {
     await $.command.register({ name: 'chat', description: 'Open or close the agent chat pane', argumentHint: '[#room|@peer]', immediate: true })
+    await $.command.register({ name: 'room', description: 'Open the agent chat pane on a room', argumentHint: '[name]', immediate: true })
   } catch {
     // without the command the footer pill still opens the pane
   }
@@ -306,6 +312,14 @@ const command = async ($: EngineInterface, args: string): Promise<{ text: string
   }
 }
 
+// roomCommand is /room: bare toggles the pane; with a room name (with or without #) opens '#<name>'.
+const roomCommand = async ($: EngineInterface, args: string): Promise<{ text: string }> => {
+  const raw = plain(args, 80)
+  if (raw === '') return command($, '')
+
+  return command($, raw.startsWith('#') ? raw : `#${raw.replace(/^@/, '')}`)
+}
+
 // closed follows a close the person made from the pane's own mark or key.
 const closed = async ($: EngineInterface, id: string): Promise<void> => {
   try {
@@ -324,7 +338,7 @@ async function pill($: EngineInterface, { Box, Button, Text }: Ui, rest: RenderC
   const label = `chat (${unread}) ${(await read($, isOpen)) ? '▾' : '▸'}`
   const variant = unread > 0 ? 'primary' : 'secondary'
 
-  return <Box><Button key="chat" label={label} variant={variant} dimColor={unread === 0} onPress={guard(() => flip($))} /><Text> </Text>{rest}</Box>
+  return <Box><Button key="chat" action="app:cycleDiffBase" label={label} variant={variant} dimColor={unread === 0} onPress={guard(() => flip($))} /><Text> </Text>{rest}</Box>
 }
 
 export const register: Register = on => {
@@ -335,6 +349,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'chat' }, ($, e) => command($, e.args))
+  on('command.run', { command: 'room' }, ($, e) => roomCommand($, e.args))
 
   on('ui.close', async ($, e, next) => {
     await closed($, e.id)
