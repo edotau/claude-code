@@ -118,7 +118,7 @@ func modelEntry(p *providers.Provider, wire, label, w string) map[string]any {
 	e := map[string]any{
 		"id":        wire,
 		"name":      label,
-		"reasoning": models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire),
+		"reasoning": models.Thinking(wire) || models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire),
 	}
 	e["contextWindow"] = providers.ContextTokens(p, wire, false)
 	if l, ok := providers.LimitsFor(p, wire); ok && l.Output > 0 {

@@ -435,3 +435,23 @@ func TestPiBarSessionProvenance(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerWantAndOwnHopDiffersForAliasesAndAuto(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, why string
+		q               RouteReq
+		lead            Dispatch
+	}{
+		{"explicit alias over auto pin", "opus", "", RouteReq{Agent: "opencode", Model: "opus"}, Dispatch{Model: "auto"}},
+		{"auto model with concrete lead", "databricks-gpt-6-1-sol", "", RouteReq{Agent: "codex", Model: "auto"}, Dispatch{Model: "databricks-gpt-6-1-sol"}},
+		{"auto model with auto lead rotating", "auto", "", RouteReq{Agent: "opencode", Model: "auto"}, Dispatch{Model: "auto"}},
+	} {
+		got, why := runnerWant(tc.q, tc.lead)
+		if got != tc.want || why != tc.why {
+			t.Errorf("%s: runnerWant = (%q, %q), want (%q, %q)", tc.name, got, why, tc.want, tc.why)
+		}
+	}
+	if why := ownHopDiffers(t.Context(), nil, RouteReq{Agent: "copilot", Model: "opus"}, Dispatch{Account: "databricks·ws", Model: "databricks-gemini-4-neon"}, "databricks-claude-opus-5-5"); why != "" {
+		t.Errorf("ownHopDiffers rejected explicit alias opus: %q", why)
+	}
+}

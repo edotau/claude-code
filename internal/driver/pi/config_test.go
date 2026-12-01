@@ -349,3 +349,16 @@ func TestModelCompactionScaling(t *testing.T) {
 		t.Fatalf("32k/8k = %v, want reserve=8000 keep=8000", ov)
 	}
 }
+
+func TestModelEntryReasoningUsesCatalogThinking(t *testing.T) {
+	p := &providers.Provider{Name: "ws", Preset: providers.PresetDatabricks}
+	for id, want := range map[string]bool{
+		"databricks-gemini-4-argon": true,
+		"databricks-gemma-3-12b":    false,
+	} {
+		e := modelEntry(p, id, id, providers.ProtocolOpenAI)
+		if got, _ := e["reasoning"].(bool); got != want {
+			t.Errorf("modelEntry(%q) reasoning = %v, want %v", id, got, want)
+		}
+	}
+}
