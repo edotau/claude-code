@@ -51,35 +51,31 @@ models too.
 
 ## Procedure
 
-Run the ask once, run wait at most twice, and fetch the terminal result once; prefix every tool description with
-`codex:`.
+Start the ask once as a background job and hand back at once; the relay is never held open for the run. The job runs
+on its configured route (Pi first where the roster matrix allows, the vendor CLI as the later hop), and the main
+session collects it. Prefix every tool description with `codex:`.
 
 1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by
    `agents ask` from `rules/manifest.json`) and put the exact ask in your prompt
    (`claude-code agents brief --path codex` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
-3. Run `claude-code agents wait <id>` (its default 9m30s stays under the 10m Bash cap); if it exits 4 (job still
-   running) twice, hand back the id, `claude-code agents result -f <id>` and "job still running". A timeout is not
-   completion.
-4. Verify the claim in the job's lane or workdir, not the relay's checkout. Use the printed diff command only if it
-   targets that directory; otherwise run `rtk git -C <lane-or-workdir> status --porcelain` (staged, unstaged,
-   untracked) and `rtk git -C <lane-or-workdir> diff --stat <dispatch-base>..HEAD` (committed lane changes) using the
-   job's reported path and base. If no path or base is known, report the diff as unverified. Every listed path must
-   be owned. Run the quoted `Verify:` once
-   only if it is static or a non-test live check (`skills/problem-solving/references/verify.md`); tests belong to main.
-   Report a miss; never repair it yourself.
-5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
-   report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
-   verification.
+3. Hand back right after `job <id> started`: no `agents wait`, no polling. Give the id and
+   `claude-code agents result -f <id>`, with "job running in the background".
+4. Leave verification to the main session when it collects the result: it checks the job's lane or workdir (the
+   printed diff command below if it targets that directory, else `rtk git -C <lane-or-workdir> status --porcelain` and
+   `diff --stat <dispatch-base>..HEAD`), that every listed path is owned, and the quoted `Verify:` (static or a non-test
+   live check, `skills/problem-solving/references/verify.md`). Include those commands in the hand-back; never run or
+   repair them here.
 
 ## Report contract
 
-Call `SubagentHandback` when the host offers it; otherwise return the text directly. Include the `ask: ran on …`
-line exactly as printed and the job id, then the verdict under `## Result` (at most 8 lines: Status
-`DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED` or a review's verdict word, verify result, changed files),
-and a final `UNFIXED:` line. Put manager messages received during the wait under "Open items (not delivered to the
-job)"; add `Relay note:` for dispatch errors. After hand-back, answer later notifications with "already reported".
+Call `SubagentHandback` when the host offers it; otherwise return the text directly. Under `## Result` (at most 8
+lines) give Status `DONE_WITH_CONCERNS` with "job running", the job id, the `claude-code agents result -f <id>`
+command (it prints the `ask: ran on …` receipt) and the step 4 commands; a failed start is `BLOCKED` with the exact
+command, output and exit code. End with a `UNFIXED:` line. Put manager messages received under "Open items (not
+delivered to the job)"; add `Relay note:` for dispatch errors. After hand-back, answer later notifications with "already
+reported".
 
 ## Don't
 
