@@ -4,6 +4,8 @@ description: >-
   Install, configure and use Tailscale: mesh VPN (exit nodes, subnet routers, ACLs, SSH, MagicDNS), Taildrop,
   Serve, Funnel, REST API, Aperture LLM gateway and Go tsnet. Use for Tailscale networking, remote machines,
   exposing services, Aperture or tsnet.
+paths:
+  - "internal/remote/tailscale/**"
 ---
 
 # Tailscale

@@ -1,4 +1,5 @@
 ---
+when: writing, repairing, or scoping tests across any language
 paths:
   - "**/*_test.go"
   - "**/test_*.py"

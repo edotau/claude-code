@@ -1,4 +1,5 @@
 ---
+when: writing or running TypeScript vitest tests
 paths:
   - "**/*.ts"
   - "**/*.tsx"

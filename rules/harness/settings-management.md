@@ -1,4 +1,5 @@
 ---
+when: editing settings.json, install, or agentconfig projections
 paths:
   - "internal/platform/settings/**"
   - "internal/routing/agentconfig/*.go"

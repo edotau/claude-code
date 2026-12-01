@@ -1,4 +1,5 @@
 ---
+when: editing memory bank code, recall, dream, or promotion
 paths:
   - "internal/memory/**"
 ---

@@ -1,4 +1,5 @@
 ---
+when: editing hook specs, hook handlers, or safety-scan rules
 paths:
   - "internal/hooks/**"
   - "internal/platform/settings/hookspec.go"

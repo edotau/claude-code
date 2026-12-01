@@ -1,4 +1,5 @@
 ---
+when: writing or editing Go code in cmd/claude-code or internal/
 paths:
   - "internal/**/*.go"
   - "cmd/claude-code/**"

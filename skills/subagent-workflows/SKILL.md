@@ -4,6 +4,9 @@ description: >-
   Run multi-agent work end to end: shape selection (fan-out, lanes, waves, tournament), briefs, dispatch, fan-in
   and hand-back. Use for "fan this out", "dispatch agents", "write a brief", "which agent", "run the plan",
   "fix failing tests", or documenting package contracts and subtree blueprints.
+paths:
+  - "internal/agent/**"
+  - "agents/**"
 ---
 
 # Subagent Workflows

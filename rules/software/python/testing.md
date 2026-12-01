@@ -1,4 +1,5 @@
 ---
+when: writing or running Python pytest tests
 paths:
   - "**/*.py"
   - "**/*.pyi"

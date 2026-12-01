@@ -1,4 +1,5 @@
 ---
+when: writing or linting TypeScript or React code
 paths:
   - "**/*.ts"
   - "**/*.tsx"

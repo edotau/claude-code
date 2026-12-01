@@ -1,6 +1,8 @@
 package instruction
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,5 +31,72 @@ func TestWrapProseLeavesVerbatim(t *testing.T) {
 	body := "---\nname: " + long + "\n---\n```\n   " + long + "\n```\n| " + long + " |"
 	if got := wrapProse(body); got != body {
 		t.Errorf("wrapProse rewrapped verbatim lines:\n%s", got)
+	}
+}
+
+func seedIndexFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"CLAUDE.md":               "# Root\n",
+		"rules/harness/go.md":     "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
+		"rules/harness/bare.md":   "---\npaths:\n  - \"scripts/*.sh\"\n---\n# Bare\n",
+		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\npaths:\n  - \"**/*.go\"\n---\n# Go\n",
+		"skills/general/SKILL.md": "---\nname: general\ndescription: General research.\n---\n# General\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
+	root := seedIndexFixture(t)
+	prompt := "Owns: internal/pkg/a.go\n\nFix bug."
+	block, err := Block(root, root, prompt)
+	if err != nil {
+		t.Fatalf("Block: %v", err)
+	}
+	for _, want := range []string{BlockHeader, "If you need writing or editing harness Go code, read ", "rules/harness/go.md", "skills/golang/SKILL.md"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("block missing %q:\n%s", want, block)
+		}
+	}
+	for _, deny := range []string{"skills/general/SKILL.md", "rules/harness/bare.md"} {
+		if strings.Contains(block, deny) {
+			t.Errorf("block matched unrelated %q:\n%s", deny, block)
+		}
+	}
+	// Repeating Block on an already-indexed prompt is a no-op across fallback hops.
+	if again, err := Block(root, root, prompt+block); err != nil || again != "" {
+		t.Errorf("second Block = %q, %v; want empty, nil", again, err)
+	}
+}
+
+func TestMarkdownRendersWhenAndSkillPaths(t *testing.T) {
+	root := seedIndexFixture(t)
+	rows, err := Build(root)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	md := Markdown(root, rows)
+	wants := []string{
+		"| When | Paths | Read |",
+		"| writing or editing harness Go code | `internal/**/*.go`, `cmd/**` |",
+		"| `scripts/*.sh` |",
+		"| Skill | Paths | Use for |",
+		"| `**/*.go` | Go gotchas and design. |",
+		"| — | General research. |",
+	}
+	for _, want := range wants {
+		if !strings.Contains(md, want) {
+			t.Errorf("Markdown missing %q:\n%s", want, md)
+		}
 	}
 }

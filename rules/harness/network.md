@@ -1,4 +1,5 @@
 ---
+when: working on web search, browsers, clipboard, SSH, or remote setup
 paths:
   - "internal/remote/network/**"
   - "internal/platform/clipboard/**"

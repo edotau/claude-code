@@ -1,4 +1,5 @@
 ---
+when: changing provider registry, model aliases, routing, or catalogs
 paths:
   - "internal/routing/providers/**"
   - "internal/routing/models/**"

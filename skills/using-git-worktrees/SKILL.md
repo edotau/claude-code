@@ -3,6 +3,8 @@ name: using-git-worktrees
 description: >-
   Worktree commands, collection, landing, cleanup and shared-checkout coordination. Use for "git worktree",
   "parallel branches", "isolated workspace", "work on two branches" and "worktree cleanup".
+paths:
+  - "internal/dev/worktree/**"
 ---
 
 # Using Git Worktrees

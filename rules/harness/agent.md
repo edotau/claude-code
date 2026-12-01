@@ -1,4 +1,5 @@
 ---
+when: dispatching agents, editing overlay keys, or authoring agent/command files
 paths:
   - "internal/agent/**"
   - "internal/routing/agentconfig/**"

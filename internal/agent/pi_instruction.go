@@ -6,16 +6,13 @@ import (
 	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
 func runIndexed(ctx context.Context, engine Engine, req RunOptions, sink wire.Sink, notify func(string)) (wire.Result, error) {
-	if engine.Name() == agentid.Pi {
-		block, err := instruction.Block(paths.ConfigDir(), req.WorkDir, req.Prompt)
-		if err != nil && notify != nil { // a missing index never stops a dispatch
-			notify("instruction index skipped: " + err.Error())
-		}
-		req.Prompt += block
+	block, err := instruction.Block(paths.ConfigDir(), req.WorkDir, req.Prompt)
+	if err != nil && notify != nil { // a missing index never stops a dispatch
+		notify("instruction index skipped: " + err.Error())
 	}
+	req.Prompt += block
 	return Run(ctx, engine, req, sink, notify)
 }

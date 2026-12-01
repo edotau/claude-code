@@ -1,4 +1,5 @@
 ---
+when: writing or formatting Python code
 paths:
   - "**/*.py"
   - "**/*.pyi"

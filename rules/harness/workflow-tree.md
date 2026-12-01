@@ -1,4 +1,5 @@
 ---
+when: planning, dispatching waves, managing worktrees, or landing commits
 paths:
   - "**/*"
 ---

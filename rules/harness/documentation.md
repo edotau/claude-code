@@ -1,4 +1,5 @@
 ---
+when: writing or placing harness Markdown docs, plans, or README files
 paths:
   - "**/*.md"
   - "**/*.markdown"

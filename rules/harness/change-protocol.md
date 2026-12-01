@@ -1,4 +1,5 @@
 ---
+when: changing hooks, settings, agent configs, agents, commands, rules, or skills
 paths:
   - "internal/hooks/**"
   - "internal/platform/settings/**"

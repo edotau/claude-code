@@ -1,4 +1,5 @@
 ---
+when: using Python typing, optional deps, or library config patterns
 paths:
   - "**/*.py"
   - "**/*.pyi"

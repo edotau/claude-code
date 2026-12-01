@@ -1,4 +1,5 @@
 ---
+when: working on Pi runner, carried asks, or coworker code mode
 paths:
   - "internal/agent/**"
   - "internal/driver/**"
