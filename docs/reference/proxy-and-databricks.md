@@ -7,7 +7,9 @@ paths:
   - "internal/dev/databricks/**"
   - "internal/platform/vault/**"
   - "internal/agent/env*.go"
+  - "internal/agent/proxyroute.go"
   - "internal/agent/remote.go"
+  - "internal/routing/jev/**"
   - "internal/platform/proc/envscrub.go"
   - "internal/remote/egress/**"
 ---

@@ -63,7 +63,7 @@ claude-code gateway proxy --serve --scope <team>@<id>           # standing scope
 | Direct or proxy | `claude` goes **direct** when the provider speaks `anthropic`, every alias stays on it and no `fallback` is set; a subscription session stays direct even under a fallback ladder, since the proxy disables Remote Control; otherwise through loopback proxy `127.0.0.1:18765` |
 | Request path | (1) loopback `Host` + scoped token; (2) resolve model/alias, strip `[1m]`; (3) passthrough `anthropic` or translate Messages ⇄ chat-completions for `openai`; (4) refresh & replay once on 401/403; (5) failover along `fallback` on 429/5xx/connect before first byte; (6) hard-quota 429 demotes opus → sonnet → haiku and holds 30 min; (7) upstream 400 `prompt is too long` → clean `invalid_request_error`, never retried |
 | Upstream & daemon | Local-network hostname resolutions refused (literal IP/`localhost` allowed); sends `User-Agent: claude-code/<version> <agent>`. Spawns from installed `bin/claude-code` only; `make install` runs `gateway proxy --restart --if-changed`; streams drain up to 2 min |
-| Extended features | Advisor bridge & Jev, proxy teams/scopes schema, OpenCode catalog sync, read-only `databricks api`, cost/spend-cap/weights and Gemini built-in tools: `docs/reference/proxy-and-databricks.md` |
+| Extended features | Advisor bridge & Jev, proxy teams/scopes schema, OpenCode catalog sync, read-only `databricks api` (serving-endpoints output lists creator addresses — keep it on the machine), cost/spend-cap/weights and Gemini built-in tools: `docs/reference/proxy-and-databricks.md` |
 
 ### Session tokens
 
