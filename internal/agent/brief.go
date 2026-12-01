@@ -26,12 +26,17 @@ import (
 
 // BriefInput supplies the authored task and the leaf's execution contract.
 type BriefInput struct {
-	Task   string
-	Agent  string
-	Owned  []string
-	Report string
-	Verify string
-	Mode   string
+	Task       string
+	Agent      string
+	Role       string
+	Owned      []string
+	Objective  string
+	Context    string
+	Method     string
+	Acceptance string
+	Report     string
+	Verify     string
+	Mode       string
 	// PlanTask is the plan task id the header's `Task:` line carries; Tier is one of TierNames.
 	PlanTask, Tier string
 	// Fix is the review fix bar the Fix: header line carries; zero omits the line.
@@ -40,6 +45,57 @@ type BriefInput struct {
 	CodeMode *bool
 	// Handback is how the return contract is asked: "tool", "json" or "" (the tool for pi, none otherwise).
 	Handback string
+}
+
+// BriefRole is one row of the embedded role table (internal/assets/brief/roles.json).
+type BriefRole struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Mode      string   `json:"mode"`
+	Method    string   `json:"method"`
+	ReadOnly  bool     `json:"read_only"`
+	Objective string   `json:"objective"`
+	Rules     []string `json:"rules"`
+	Extra     string   `json:"extra"`
+}
+
+var roleTable = sync.OnceValue(func() []BriefRole {
+	var rs []BriefRole
+	if err := json.Unmarshal(assets.RoleTable(), &rs); err != nil {
+		panic("brief: role table: " + err.Error()) // an embedded file: a build defect, never user input
+	}
+	return rs
+})
+
+// RoleIDs lists the role ids `agents brief --role` accepts, in table order.
+func RoleIDs() []string {
+	table := roleTable()
+	ids := make([]string, len(table))
+	for i, r := range table {
+		ids[i] = r.ID
+	}
+	return ids
+}
+
+// RoleByID returns the embedded role with id, or false when unknown.
+func RoleByID(id string) (BriefRole, bool) {
+	for _, r := range roleTable() {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return BriefRole{}, false
+}
+
+// IsReadOnly reports whether input resolves to a read-only Mode: header.
+func (input BriefInput) IsReadOnly() bool {
+	mode := strings.TrimSpace(input.Mode)
+	if mode == "" && input.Role != "" {
+		if r, ok := RoleByID(input.Role); ok {
+			mode = strings.TrimSpace(r.Mode)
+		}
+	}
+	return strings.HasPrefix(mode, "read-only")
 }
 
 // ReviewLoopRule is the standing rule every code-writing dispatch carries.
@@ -100,7 +156,12 @@ func hopPrompt(req RunOptions) string {
 func writesCode(req RunOptions) bool { return req.Tools && !req.NoTools }
 
 func (input BriefInput) validate() error {
-	if len(input.Owned) == 0 {
+	if input.Role != "" {
+		if _, ok := RoleByID(input.Role); !ok {
+			return fmt.Errorf("role %q: want one of %s", input.Role, strings.Join(RoleIDs(), ", "))
+		}
+	}
+	if len(input.Owned) == 0 && !input.IsReadOnly() {
 		return errors.New("implementation brief requires at least one owned path")
 	}
 	for _, path := range input.Owned {
@@ -108,17 +169,23 @@ func (input BriefInput) validate() error {
 			return errors.New("owned path cannot be blank")
 		}
 	}
-	if strings.ContainsAny(input.Agent, "\r\n") {
-		return errors.New("agent must fit on one line")
-	}
-	if strings.ContainsAny(input.PlanTask, "\r\n") {
-		return errors.New("plan task must fit on one line")
-	}
-	if strings.ContainsAny(input.Mode, "\r\n") {
-		return errors.New("mode must fit on one line")
+	if err := validateHeaderLines(input); err != nil {
+		return err
 	}
 	if input.Tier != "" && !slices.Contains(TierNames(), input.Tier) {
 		return fmt.Errorf("tier %q: want one of %s", input.Tier, strings.Join(TierNames(), ", "))
+	}
+	return nil
+}
+
+func validateHeaderLines(input BriefInput) error {
+	for _, field := range [][2]string{
+		{"agent", input.Agent}, {"role", input.Role}, {"plan task", input.PlanTask}, {"mode", input.Mode},
+		{"objective", input.Objective}, {"context", input.Context}, {"method", input.Method}, {"acceptance", input.Acceptance},
+	} {
+		if strings.ContainsAny(field[1], "\r\n") {
+			return fmt.Errorf("%s must fit on one line", field[0])
+		}
 	}
 	return nil
 }
@@ -127,6 +194,10 @@ func (input BriefInput) validate() error {
 func RenderBrief(input BriefInput) (string, error) {
 	if err := input.validate(); err != nil {
 		return "", err
+	}
+	var role BriefRole
+	if input.Role != "" {
+		role, _ = RoleByID(input.Role)
 	}
 	if input.Owned == nil {
 		input.Owned = []string{}
@@ -149,12 +220,16 @@ func RenderBrief(input BriefInput) (string, error) {
 			return "", err
 		}
 	}
-	body, err := assets.BriefBody(assets.BriefFrame{Agent: input.Agent, OwnedLine: string(owned), Verify: input.Verify,
-		Report: input.Report, Task: task, ReportsDir: reports, Rtk: !codeMode, Handback: input.Handback})
+	body, err := assets.BriefBody(assets.BriefFrame{
+		Agent: input.Agent, Role: role.ID, OwnedLine: string(owned), Objective: input.Objective, Context: input.Context,
+		Method: cmp.Or(input.Method, role.Method), Acceptance: input.Acceptance, Verify: input.Verify,
+		Report: input.Report, Task: task, ReportsDir: reports, RoleTitle: role.Title, RoleObjective: role.Objective,
+		RoleRules: role.Rules, RoleExtra: role.Extra, Rtk: !codeMode, Handback: input.Handback,
+	})
 	if err != nil {
 		return "", err
 	}
-	return WithFix(WithTier(WithMode(body, input.Mode), input.Tier), input.Fix), nil
+	return WithFix(WithTier(WithMode(body, cmp.Or(input.Mode, role.Mode)), input.Tier), input.Fix), nil
 }
 
 // WithMode replaces the brief header's default Mode: line when mode is non-empty.

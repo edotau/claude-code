@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -204,5 +206,47 @@ func TestEnvJudgedRecoversProseFindingsOnDegradedSchema(t *testing.T) {
 	clean := reviewEnvelope{Answer: "SHIP\n", Computed: "unjudged"}
 	if j := envJudged(clean); !j.Unjudged || j.Computed != "unjudged" {
 		t.Fatalf("degraded SHIP without findings must stay unjudged: %+v", j)
+	}
+}
+
+func TestSpecReviewSchemaAndVerdict(t *testing.T) {
+	if !strings.Contains(specReviewSchema, `"SPEC_COMPLIANT"`) || !strings.Contains(specReviewSchema, `"SPEC_ISSUES"`) {
+		t.Fatalf("specReviewSchema missing verdict enum: %s", specReviewSchema)
+	}
+	for _, tc := range []struct{ name, raw, wantVerdict, wantNote string }{
+		{"clean", `{"agent":"codex","status":"ok","structured":{"verdict":"SPEC_COMPLIANT","evidence":"req 1 met","findings":[]}}`, "SPEC_COMPLIANT", ""},
+		{"overruled", `{"agent":"codex","status":"ok","structured":{"verdict":"SPEC_COMPLIANT","findings":[{"file":"a.go","line":4,"severity":"HIGH","claim":"missed req 2"}]}}`, "SPEC_ISSUES", "stated SPEC_COMPLIANT, findings compute SPEC_ISSUES"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, rc, err := parseReviewEnvelopeFor([]byte(tc.raw), 0, io.Discard, true)
+			if err != nil || rc != 0 {
+				t.Fatalf("parse = %v rc=%d", err, rc)
+			}
+			got := withVerdictFor(env, true)
+			if got.Computed != tc.wantVerdict || got.Verdict != tc.wantVerdict || got.VerdictNote != tc.wantNote {
+				t.Fatalf("verdict = %+v, want %q / %q", got, tc.wantVerdict, tc.wantNote)
+			}
+		})
+	}
+}
+
+func TestSpecReviewArgsAndConflicts(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.md")
+	if err := os.WriteFile(spec, []byte("# Spec\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args, cleanup, err := reviewArgsWithSpec("codex", []byte("diff"), false, false, "", "", "", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if !slices.Contains(args, spec) || !strings.Contains(args[len(args)-1], "SPEC_COMPLIANT") {
+		t.Fatalf("reviewArgsWithSpec = %q", args)
+	}
+	if err := specUsageError(ReviewOptions{Spec: spec, Concept: "c.md"}); err == nil {
+		t.Error("--spec with --concept should fail")
+	}
+	if err := specUsageError(ReviewOptions{Spec: spec, Adversarial: true}); err == nil {
+		t.Error("--spec with --adversarial should fail")
 	}
 }

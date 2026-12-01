@@ -24,9 +24,18 @@ var unfixedLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompi
 
 const maxHandbackItems = 12
 
+// Spec review verdicts returned by `<agent> review --spec`.
+const (
+	SpecVerdictCompliant = "SPEC_COMPLIANT"
+	SpecVerdictIssues    = "SPEC_ISSUES"
+)
+
 var (
 	verdictLine = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SHIP|FIX REQUIRED|BLOCK)[*_.]*[ \t]*$`)
+	})
+	specVerdictLine = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?im)^[\s*_#-]*(?:verdict:?[ \t]*)?[*_]*(SPEC_COMPLIANT|SPEC_ISSUES)[*_.]*[ \t]*$`)
 	})
 	findingLine = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?im)^[\s*_#•-]*(?:\d+[.)][ \t]*)?[*_]*\[?(` + strings.Join(severity.Names(), "|") + `)\]?[*_]*:?[ \t]+(\S+?):(\d+)\S*[ \t]*(.*)$`)
@@ -59,6 +68,25 @@ func StatedVerdict(report string) string {
 		return strings.ToUpper(v[1])
 	}
 	return ""
+}
+
+// StatedSpecVerdict is the SPEC_COMPLIANT or SPEC_ISSUES a spec review states outside quoted blocks, else "".
+func StatedSpecVerdict(report string) string {
+	if v := specVerdictLine().FindStringSubmatch(unquoted(report)); v != nil {
+		return strings.ToUpper(v[1])
+	}
+	return ""
+}
+
+// ComputeSpecVerdict reduces spec-review findings to SPEC_ISSUES, unjudged, or SPEC_COMPLIANT.
+func ComputeSpecVerdict(fs []Finding, unjudged bool) string {
+	if len(fs) > 0 {
+		return SpecVerdictIssues
+	}
+	if unjudged {
+		return "unjudged"
+	}
+	return SpecVerdictCompliant
 }
 
 // unquoted is report without its quoted blocks; a report with no fence or '>' skips the regex scan.

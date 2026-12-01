@@ -1,12 +1,24 @@
-{{/* fields: Agent Handback HandbackBlock HandbackShape HandbackTool OwnedLine Report ReportsDir Rtk Task Verify */}}{{if .Agent}}Agent: {{.Agent}}
+{{/* fields: Acceptance Agent Context Handback HandbackBlock HandbackShape HandbackTool Method Objective OwnedLine Report ReportsDir Role RoleExtra RoleObjective RoleRules RoleTitle Rtk Task Verify */}}{{if .Agent}}Agent: {{.Agent}}
+{{end}}{{if .Role}}Role: {{.Role}}
 {{end}}Owned: {{.OwnedLine}}
 Mode: implementation; edit only owned files
-{{if .Verify}}Verify: {{.Verify}}
+{{if .Objective}}Objective: {{.Objective}}
+{{end}}{{if .Context}}Context: {{.Context}}
+{{end}}{{if .Method}}Method: {{.Method}}
+{{end}}{{if .Acceptance}}Acceptance: {{.Acceptance}}
+{{end}}{{if .Verify}}Verify: {{.Verify}}
 {{end}}{{if .Report}}Report: {{.Report}}
 {{end}}
 Task:
 {{.Task}}
+{{if .RoleTitle}}
+## Role: {{.RoleTitle}}
 
+{{.RoleObjective}}
+{{range .RoleRules}}- {{.}}
+{{end}}{{if .RoleExtra}}
+{{.RoleExtra}}
+{{end}}{{end}}
 ## Leaf rules
 
 - Never revert a change you did not make; outside a lane, no `git commit`.

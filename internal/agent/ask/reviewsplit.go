@@ -246,7 +246,10 @@ const (
 )
 
 // verdictRank orders the stated verdicts, worst highest.
-var verdictRank = map[string]int{"SHIP": 1, "FIX REQUIRED": 2, "BLOCK": 3}
+var verdictRank = map[string]int{
+	"SHIP": 1, "FIX REQUIRED": 2, "BLOCK": 3,
+	quality.SpecVerdictCompliant: 1, quality.SpecVerdictIssues: 2,
+}
 
 // mergeReports folds per-part answers into one report: the verdict computed from all findings, then deduped findings.
 func mergeReports(adversarial bool, parts []part, answers []string) string {
@@ -288,7 +291,9 @@ func judgeAll(answers []string) []judged {
 }
 
 // mergeJudged reduces the deduped findings of all answers; a missing, blank or unreadable part leaves it unjudged.
-func mergeJudged(js []judged, short bool) judged {
+func mergeJudged(js []judged, short bool) judged { return mergeJudgedFor(js, short, false) }
+
+func mergeJudgedFor(js []judged, short, spec bool) judged {
 	m := judged{Unjudged: short}
 	seen := map[quality.Finding]bool{}
 	for _, j := range js {
@@ -303,7 +308,7 @@ func mergeJudged(js []judged, short bool) judged {
 			}
 		}
 	}
-	m.reviewVerdict = reduceFindings(m.Findings, m.Unjudged)
+	m.reviewVerdict = reduceFindingsFor(m.Findings, m.Unjudged, spec)
 	return m
 }
 

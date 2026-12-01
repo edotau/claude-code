@@ -29,11 +29,21 @@ type reviewRows struct {
 	Findings []reviewFinding `json:"findings"`
 }
 
-var reviewFindingsSchema = wire.SchemaFor[reviewRows]()
+type specReviewRows struct {
+	Verdict  string          `json:"verdict" jsonschema:"enum=SPEC_COMPLIANT|SPEC_ISSUES"`
+	Evidence string          `json:"evidence,omitempty"`
+	Findings []reviewFinding `json:"findings"`
+}
+
+var (
+	reviewFindingsSchema = wire.SchemaFor[reviewRows]()
+	specReviewSchema     = wire.SchemaFor[specReviewRows]()
+)
 
 type reviewEnvelope struct {
 	wire.Envelope
 	Findings json.RawMessage `json:"findings,omitempty"`
+	Verdict  string          `json:"verdict,omitempty"`
 	reviewVerdict
 }
 
@@ -44,12 +54,13 @@ func (e *reviewEnvelope) UnmarshalJSON(b []byte) error {
 	}
 	rest := struct {
 		Findings json.RawMessage `json:"findings"`
+		Verdict  string          `json:"verdict"`
 		*reviewVerdict
 	}{reviewVerdict: &e.reviewVerdict}
 	if err := json.Unmarshal(b, &rest); err != nil {
 		return err
 	}
-	e.Findings = rest.Findings
+	e.Findings, e.Verdict = rest.Findings, rest.Verdict
 	return nil
 }
 
@@ -63,12 +74,20 @@ type reviewVerdict struct {
 
 // reduceFindings: CRITICAL is BLOCK, HIGH FIX REQUIRED, MEDIUM/LOW FIX REQUIRED (mergeable below the bar), none SHIP.
 func reduceFindings(fs []quality.Finding, unjudged bool) reviewVerdict {
+	return reduceFindingsFor(fs, unjudged, false)
+}
+
+func reduceFindingsFor(fs []quality.Finding, unjudged, spec bool) reviewVerdict {
 	v := reviewVerdict{Computed: "SHIP", Counts: map[string]int{}}
 	for _, name := range severity.Names() {
 		v.Counts[name] = 0
 	}
 	for _, f := range fs {
 		v.Counts[severity.Of(f.Severity).String()]++
+	}
+	if spec {
+		v.Computed = quality.ComputeSpecVerdict(fs, unjudged)
+		return v
 	}
 	v.Computed, v.Mergeable = quality.ComputeVerdict(fs, unjudged, severity.DefaultBar)
 	return v
@@ -125,12 +144,26 @@ type judged struct {
 var severityWord = regexp.MustCompile(`(?i)\b(?:CRITICAL|HIGH|MEDIUM|LOW)\b`)
 
 // judgeReport reduces a prose report; findings it cannot parse leave it unjudged, never SHIP.
-func judgeReport(answer string) judged {
+func judgeReport(answer string) judged { return judgeReportFor(answer, false) }
+
+func judgeReportFor(answer string, spec bool) judged {
+	if spec {
+		return judgeSpecReport(answer)
+	}
 	j := judged{Findings: quality.ParseFindings(answer), Stated: quality.StatedVerdict(answer)}
 	if t := strings.TrimSpace(answer); len(j.Findings) == 0 && !strings.Contains(t, cleanVerdict) {
 		j.Unjudged = j.Stated != "SHIP" || severityWord.MatchString(t)
 	}
 	j.reviewVerdict = reduceFindings(j.Findings, j.Unjudged)
+	return j
+}
+
+func judgeSpecReport(answer string) judged {
+	j := judged{Findings: quality.ParseFindings(answer), Stated: quality.StatedSpecVerdict(answer)}
+	if t := strings.TrimSpace(answer); len(j.Findings) == 0 {
+		j.Unjudged = j.Stated != quality.SpecVerdictCompliant || severityWord.MatchString(t)
+	}
+	j.reviewVerdict = reduceFindingsFor(j.Findings, j.Unjudged, true)
 	return j
 }
 
@@ -143,9 +176,9 @@ func (j judged) Note() string {
 	return "stated " + stated + ", findings compute " + j.Computed
 }
 
-// reviewNoteLine is the note line closing a text review whose stated verdict the findings overrule.
-func reviewNoteLine(answer string) string {
-	if n := judgeReport(answer).Note(); n != "" {
+// reviewNoteLineFor is the note line closing a text review whose stated verdict the findings overrule.
+func reviewNoteLineFor(answer string, spec bool) string {
+	if n := judgeReportFor(answer, spec).Note(); n != "" {
 		if answer != "" && !strings.HasSuffix(answer, "\n") {
 			n = "\n" + n
 		}
@@ -155,41 +188,60 @@ func reviewNoteLine(answer string) string {
 }
 
 // envJudged judges an envelope: its structured findings when it has them, else its prose answer.
-func envJudged(env reviewEnvelope) judged {
+func envJudged(env reviewEnvelope) judged { return envJudgedFor(env, false) }
+
+func envJudgedFor(env reviewEnvelope, spec bool) judged {
 	if len(env.Findings) == 0 {
-		j := judgeReport(env.Answer)
+		j := judgeReportFor(env.Answer, spec)
 		if env.Computed == "unjudged" && len(j.Findings) == 0 { // keep prose findings when structured JSON degraded
 			j.Unjudged = true
-			j.reviewVerdict = reduceFindings(j.Findings, true)
+			j.reviewVerdict = reduceFindingsFor(j.Findings, true, spec)
 		}
 		return j
 	}
 	var rows []reviewFinding
-	j := judged{Stated: quality.StatedVerdict(env.Answer)}
+	stated := quality.StatedVerdict(env.Answer)
+	if spec {
+		stated = cmp.Or(env.Verdict, quality.StatedSpecVerdict(env.Answer))
+	}
+	j := judged{Stated: stated}
 	if err := json.Unmarshal(env.Findings, &rows); err != nil {
 		j.Unjudged = true
 	}
 	for _, r := range rows {
 		j.Findings = append(j.Findings, quality.Finding{Severity: severity.Of(r.Severity).String(), File: r.File, Line: r.Line, Text: r.Claim})
 	}
-	j.reviewVerdict = reduceFindings(j.Findings, j.Unjudged)
+	j.reviewVerdict = reduceFindingsFor(j.Findings, j.Unjudged, spec)
 	return j
 }
 
 // withVerdict sets the computed verdict on a successful envelope.
-func withVerdict(env reviewEnvelope) reviewEnvelope {
+func withVerdict(env reviewEnvelope) reviewEnvelope { return withVerdictFor(env, false) }
+
+func withVerdictFor(env reviewEnvelope, spec bool) reviewEnvelope {
 	if env.Error == nil {
-		j := envJudged(env)
+		j := envJudgedFor(env, spec)
 		env.reviewVerdict = j.reviewVerdict
 		env.VerdictNote = j.Note()
+		if spec && (j.Computed == quality.SpecVerdictCompliant || j.Computed == quality.SpecVerdictIssues) {
+			env.Verdict = j.Computed
+		}
 	}
 	return env
 }
 
 func reviewFormatArgs(name string, args []string, structured bool) []string {
+	return reviewFormatArgsFor(name, args, structured, false)
+}
+
+func reviewFormatArgsFor(name string, args []string, structured, spec bool) []string {
 	flags := []string{"--format", "json"}
 	if structured && agent.SchemaFor(name).Eng().Caps().OutputSchema == agent.Native {
-		flags = append(flags, "--output-schema", reviewFindingsSchema)
+		schema := reviewFindingsSchema
+		if spec {
+			schema = specReviewSchema
+		}
+		flags = append(flags, "--output-schema", schema)
 	}
 	return slices.Insert(slices.Clone(args), len(args)-1, flags...)
 }
@@ -198,35 +250,40 @@ func reviewFormatArgs(name string, args []string, structured bool) []string {
 var reviewAskCmd = cmdTo
 
 func runReviewAsk(name string, args []string, o ReviewOptions) int {
+	spec := o.Spec != ""
 	if o.Format != "json" {
 		if o.Adversarial || o.Background {
 			return reviewAskCmd(args, os.Stdout)
 		}
 		answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(args, out) })
-		if _, err := io.WriteString(os.Stdout, answer+reviewNoteLine(answer)); err != nil {
+		if _, err := io.WriteString(os.Stdout, answer+reviewNoteLineFor(answer, spec)); err != nil {
 			return helpReviewError(err)
 		}
 		return rc
 	}
-	args = reviewFormatArgs(name, args, true)
+	args = reviewFormatArgsFor(name, args, true, spec)
 	if o.Background {
 		return reviewAskCmd(args, os.Stdout)
 	}
 	answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(args, out) })
-	env, rc, err := parseReviewEnvelope([]byte(answer), rc, reviewNote(rc))
+	env, rc, err := parseReviewEnvelopeFor([]byte(answer), rc, reviewNote(rc), spec)
 	if err != nil {
 		if rc != 0 { // a failed ask may print no envelope; keep its own exit code
 			return rc
 		}
 		return helpReviewError(err)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(withVerdict(env)); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(withVerdictFor(env, spec)); err != nil {
 		return helpReviewError(err)
 	}
 	return rc
 }
 
 func parseReviewEnvelope(data []byte, rc int, note io.Writer) (reviewEnvelope, int, error) {
+	return parseReviewEnvelopeFor(data, rc, note, false)
+}
+
+func parseReviewEnvelopeFor(data []byte, rc int, note io.Writer, spec bool) (reviewEnvelope, int, error) {
 	var env reviewEnvelope
 	if err := json.Unmarshal(data, &env.Envelope); err != nil {
 		return env, rc, fmt.Errorf("review envelope: %w", err)
@@ -239,7 +296,7 @@ func parseReviewEnvelope(data []byte, rc int, note io.Writer) (reviewEnvelope, i
 		return env, rc, nil
 	}
 	var err error
-	env, err = reviewFindings(env, note)
+	env, err = reviewFindingsFor(env, note, spec)
 	if schemaError {
 		env.Status, env.Error, rc = "ok", nil, 0
 	}
@@ -247,11 +304,15 @@ func parseReviewEnvelope(data []byte, rc int, note io.Writer) (reviewEnvelope, i
 }
 
 func reviewFindings(env reviewEnvelope, note io.Writer) (reviewEnvelope, error) {
+	return reviewFindingsFor(env, note, false)
+}
+
+func reviewFindingsFor(env reviewEnvelope, note io.Writer, spec bool) (reviewEnvelope, error) {
 	raw := env.Structured
 	if len(raw) == 0 {
 		raw = json.RawMessage(env.Answer)
 	}
-	rows, _, err := wire.Decode[reviewRows](string(raw))
+	fs, verdict, err := decodeReviewRows(string(raw), spec)
 	if err != nil {
 		if _, err := fmt.Fprintln(note, "review: invalid findings; keeping prose answer"); err != nil {
 			return env, err
@@ -259,17 +320,27 @@ func reviewFindings(env reviewEnvelope, note io.Writer) (reviewEnvelope, error) 
 		env.Structured, env.Computed = nil, "unjudged" // schema-invalid findings never pass as SHIP
 		return env, nil
 	}
-	findings, err := json.Marshal(rows.Findings)
+	findings, err := json.Marshal(fs)
 	if err != nil {
 		return env, err
 	}
-	env.Findings, env.Structured = findings, nil // the findings ride once
+	env.Findings, env.Verdict, env.Structured = findings, verdict, nil // the findings ride once
 	return env, nil
 }
 
+func decodeReviewRows(raw string, spec bool) ([]reviewFinding, string, error) {
+	if spec {
+		rows, _, err := wire.Decode[specReviewRows](raw)
+		return rows.Findings, rows.Verdict, err
+	}
+	rows, _, err := wire.Decode[reviewRows](raw)
+	return rows.Findings, "", err
+}
+
 func reviewPartAnswer(name string, args []string, o ReviewOptions) (string, wire.Usage, int) {
+	spec := o.Spec != ""
 	var out bytes.Buffer
-	rc := reviewAskCmd(reviewFormatArgs(name, args, o.Format == "json"), &out)
+	rc := reviewAskCmd(reviewFormatArgsFor(name, args, o.Format == "json", spec), &out)
 	var env wire.Envelope
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		if rc != 0 { // a failed ask may write nothing to stdout; keep its own exit code and message
@@ -282,12 +353,12 @@ func reviewPartAnswer(name string, args []string, o ReviewOptions) (string, wire
 		usage = *env.Usage
 	}
 	if o.Format == "json" {
-		parsed, code, err := parseReviewEnvelope(out.Bytes(), rc, reviewNote(rc))
+		parsed, code, err := parseReviewEnvelopeFor(out.Bytes(), rc, reviewNote(rc), spec)
 		if err != nil {
 			return "", usage, helpReviewError(err)
 		}
 		out.Reset()
-		if err := json.NewEncoder(&out).Encode(withVerdict(parsed)); err != nil {
+		if err := json.NewEncoder(&out).Encode(withVerdictFor(parsed, spec)); err != nil {
 			return "", usage, helpReviewError(err)
 		}
 		return out.String(), usage, code
@@ -304,47 +375,61 @@ func reviewPartAnswer(name string, args []string, o ReviewOptions) (string, wire
 	return out.String(), usage, rc
 }
 
-func printReviewMerged(o ReviewOptions, parts []part, answers []string) error {
-	if o.Format != "json" {
-		return printMerged(o.Adversarial, parts, answers)
+func specVerdictOf(computed string, spec bool) string {
+	if spec && (computed == quality.SpecVerdictCompliant || computed == quality.SpecVerdictIssues) {
+		return computed
 	}
-	var merged reviewEnvelope
-	rows := []json.RawMessage{}
-	var usage wire.Usage
-	var denials *wire.Denials
-	prose := make([]string, 0, len(answers))
-	js := make([]judged, 0, len(answers))
+	return ""
+}
+
+func collectMergedParts(answers []string, spec bool) (merged reviewEnvelope, rows []json.RawMessage, usage wire.Usage, denials *wire.Denials, prose []string, js []judged, err error) {
+	rows = []json.RawMessage{}
+	prose = make([]string, 0, len(answers))
+	js = make([]judged, 0, len(answers))
 	for _, answer := range answers {
 		var env reviewEnvelope
-		if err := json.Unmarshal([]byte(answer), &env); err != nil {
-			return err
+		if err = json.Unmarshal([]byte(answer), &env); err != nil {
+			return merged, nil, usage, nil, nil, nil, err
 		}
 		if env.Usage != nil {
 			usage = sumReviewUsage(usage, *env.Usage)
 		}
 		if len(env.Findings) > 0 {
 			var findings []json.RawMessage
-			if err := json.Unmarshal(env.Findings, &findings); err != nil {
-				return err
+			if err = json.Unmarshal(env.Findings, &findings); err != nil {
+				return merged, nil, usage, nil, nil, nil, err
 			}
 			rows = append(rows, findings...)
 		}
 		denials = sumReviewDenials(denials, env.Denials)
 		prose = append(prose, partProse(env))
-		js = append(js, envJudged(env))
+		js = append(js, envJudgedFor(env, spec))
 		merged = env
 	}
+	return merged, rows, usage, denials, prose, js, nil
+}
+
+func printReviewMerged(o ReviewOptions, parts []part, answers []string) error {
+	spec := o.Spec != ""
+	if o.Format != "json" {
+		return printMerged(o.Adversarial, parts, answers)
+	}
+	merged, rows, usage, denials, prose, js, err := collectMergedParts(answers, spec)
+	if err != nil {
+		return err
+	}
 	if len(rows) > 0 || len(merged.Findings) > 0 {
-		var err error
-		merged.Findings, err = json.Marshal(rows)
-		if err != nil {
+		if merged.Findings, err = json.Marshal(rows); err != nil {
 			return err
 		}
 	}
 	merged.Structured, merged.Denials = nil, denials
 	merged.Answer = mergeReportsJudged(o.Adversarial, parts, prose, js)
-	m := mergeJudged(js, len(answers) < len(parts))
+	m := mergeJudgedFor(js, len(answers) < len(parts), spec)
 	merged.reviewVerdict, merged.VerdictNote = m.reviewVerdict, m.Note()
+	if v := specVerdictOf(m.Computed, spec); v != "" {
+		merged.Verdict = v
+	}
 	merged.Usage = &usage
 	return json.NewEncoder(os.Stdout).Encode(merged)
 }

@@ -1,0 +1,60 @@
+[
+  {
+    "id": "implementer",
+    "title": "Implementer",
+    "mode": "implementation; edit only owned files",
+    "method": "~/.claude/skills/problem-solving/SKILL.md (Steps 4-6)",
+    "read_only": false,
+    "objective": "Implement the scoped change minimally inside the owned files.",
+    "rules": [
+      "Return NEEDS_CONTEXT before editing if requirements or ownership are unclear.",
+      "Do not edit files outside Owned; other agents may be active in this package concurrently.",
+      "Return also: files changed, verification output, and concerns."
+    ],
+    "extra": ""
+  },
+  {
+    "id": "researcher",
+    "title": "Researcher",
+    "mode": "read-only research",
+    "method": "~/.claude/skills/problem-solving/SKILL.md (Steps 0-2)",
+    "read_only": true,
+    "objective": "Answer the caller's question or map the target subtree using primary sources.",
+    "rules": [
+      "Do not re-derive facts already established in Context.",
+      "Follow skills/subagent-workflows/references/package-contracts.md (rtk tree/deps/smart/read, agents find --def, >1,500-line definition-boundary chunking, schemas to entry points to source, [file:symbol] citations).",
+      "On an auth failure or denial, stop and report the tool and redacted error with no unchanged retry.",
+      "After a 404 link, search for the real link rather than guessing.",
+      "Return subtree_index entries per subtree read ([file:symbol] or [\"None\"])."
+    ],
+    "extra": ""
+  },
+  {
+    "id": "plan-reviewer",
+    "title": "Plan Reviewer",
+    "mode": "read-only review",
+    "method": "~/.claude/skills/evaluate-code/references/task-review.md (Plan review)",
+    "read_only": true,
+    "objective": "Review the plan against the specification and return its verdict first.",
+    "rules": [
+      "Inspect the plan and specification files directly; never rely on an author's summary.",
+      "Check objective, scope, owned files, acceptance criteria, and verification steps for gaps or contradictions.",
+      "Return the verdict first, then concrete findings with file:line citations."
+    ],
+    "extra": ""
+  },
+  {
+    "id": "lane-leaf",
+    "title": "Lane Leaf",
+    "mode": "implementation; edit only owned files",
+    "method": "~/.claude/skills/problem-solving/SKILL.md (Steps 4-6)",
+    "read_only": false,
+    "objective": "Execute the checklist task inside an isolated lane touching only owned files.",
+    "rules": [
+      "Edit only owned files; place scratch files only under /tmp/<job>/ and delete them before returning.",
+      "Verify both the scoped static check and a live check showing the expected observable outcome.",
+      "Return also: files changed, commands with exit code and env (cwd, CLAUDE_CONFIG_DIR), and anything outside your owned files."
+    ],
+    "extra": ""
+  }
+]

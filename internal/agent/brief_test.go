@@ -330,3 +330,40 @@ func TestReadOwnBriefRefusesFIFO(t *testing.T) {
 		t.Fatal("ReadOwnBrief blocked on a FIFO")
 	}
 }
+
+func TestBriefHeaderFieldsAndRoles(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	wantRoles := []string{"implementer", "researcher", "plan-reviewer", "lane-leaf"}
+	if got := RoleIDs(); !reflect.DeepEqual(got, wantRoles) {
+		t.Fatalf("RoleIDs = %q, want %q", got, wantRoles)
+	}
+	brief, err := RenderBrief(BriefInput{
+		Task: "Implement feature.", Owned: []string{"a.go"}, Role: "implementer",
+		Objective: "ship feature", Context: "pkg/a", Acceptance: "go vet passes", Verify: "go vet ./a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Role: implementer\n", "Objective: ship feature\n", "Context: pkg/a\n",
+		"Method: ~/.claude/skills/problem-solving/SKILL.md (Steps 4-6)\n",
+		"Acceptance: go vet passes\n", "## Role: Implementer\n",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief missing %q:\n%s", want, brief)
+		}
+	}
+	ro, err := RenderBrief(BriefInput{Task: "Map pkg.", Role: "researcher", Objective: "map pkg"})
+	if err != nil {
+		t.Fatalf("read-only role without Owned failed: %v", err)
+	}
+	if !IsReadOnlyBrief(ro) || !strings.Contains(ro, "Mode: read-only research\n") {
+		t.Fatalf("researcher brief not read-only:\n%s", ro)
+	}
+	if _, err := RenderBrief(BriefInput{Task: "t", Owned: []string{"a.go"}, Role: "unknown"}); err == nil {
+		t.Error("unknown role accepted")
+	}
+	if _, err := RenderBrief(BriefInput{Task: "t", Owned: []string{"a.go"}, Objective: "line1\nline2"}); err == nil {
+		t.Error("multi-line objective accepted")
+	}
+}

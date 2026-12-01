@@ -173,6 +173,19 @@ func reviewFormatError(o ReviewOptions) error {
 	return fmt.Errorf("--format %q: want text or json (plan with --concept)", o.Format)
 }
 
+// specUsageError refuses flag combinations that conflict with --spec.
+func specUsageError(o ReviewOptions) error {
+	switch {
+	case o.Spec == "":
+		return nil
+	case o.Concept != "" || o.Lens != "":
+		return errors.New("--spec reviews a diff against a spec file: drop --concept and --lens")
+	case o.Adversarial:
+		return errors.New("--spec uses spec compliance review: drop --adversarial")
+	}
+	return nil
+}
+
 // reviewEarly handles help, invalid formats, cloud and concept reviews without a diff; done says it answered.
 func reviewEarly(name string, o ReviewOptions) (rc int, done bool) {
 	// The agent flag parser consumes -h after --concept as its file argument.
@@ -181,6 +194,9 @@ func reviewEarly(name string, o ReviewOptions) (rc int, done bool) {
 		return 0, true
 	}
 	if err := reviewFormatError(o); err != nil {
+		return helptext.FailUsage("%s review: %v", name, err), true
+	}
+	if err := specUsageError(o); err != nil {
 		return helptext.FailUsage("%s review: %v", name, err), true
 	}
 	if o.Lens != "" || o.Concept != "" {

@@ -246,8 +246,15 @@ func readCapped(path string) ([]byte, error) {
 
 // reviewPrompt returns the base review prompt, with a "Focus: " line appended when focus is set.
 func reviewPrompt(adversarial bool, focus string) string {
+	return reviewPromptWithSpec(adversarial, "", focus)
+}
+
+func reviewPromptWithSpec(adversarial bool, spec, focus string) string {
 	p := assets.ReviewNeutral()
-	if adversarial {
+	switch {
+	case spec != "":
+		p = assets.ReviewSpec()
+	case adversarial:
 		p = assets.ReviewAdversarial(cleanVerdict)
 	}
 	if focus != "" {
@@ -256,8 +263,28 @@ func reviewPrompt(adversarial bool, focus string) string {
 	return p
 }
 
+// resolveSpecFile resolves path against cwd and checks that it is a readable regular file.
+func resolveSpecFile(cwd, path string) (string, error) {
+	abs := path
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, path)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("--spec %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("--spec %s: must be a regular file", path)
+	}
+	return abs, nil
+}
+
 // reviewArgs builds the `ask` argv for a review, attaching the diff as a temp file; cleanup removes it in foreground.
 func reviewArgs(agentName string, diff []byte, adversarial, background bool, focus, rubric, model string) ([]string, func(), error) {
+	return reviewArgsWithSpec(agentName, diff, adversarial, background, focus, rubric, model, "")
+}
+
+func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background bool, focus, rubric, model, spec string) ([]string, func(), error) {
 	dir, err := paths.EnsureDispatchDir()
 	if err != nil {
 		return nil, nil, err
@@ -276,6 +303,9 @@ func reviewArgs(agentName string, diff []byte, adversarial, background bool, foc
 		return nil, nil, err
 	}
 	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false"} // the agent sees only the attached diff
+	if spec != "" {
+		args = append(args, "--attach", spec)
+	}
 	if background {
 		args = append(args, "--background")
 	}
@@ -285,7 +315,7 @@ func reviewArgs(agentName string, diff []byte, adversarial, background bool, foc
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	args = append(args, reviewPrompt(adversarial, focus))
+	args = append(args, reviewPromptWithSpec(adversarial, spec, focus))
 	cleanup := func() {}
 	if !background {
 		cleanup = func() { _ = os.Remove(f.Name()) } // best-effort cleanup of the review diff temp file
@@ -293,10 +323,13 @@ func reviewArgs(agentName string, diff []byte, adversarial, background bool, foc
 	return args, cleanup, nil
 }
 
-// reviewParts is the parts an oversized diff splits into; extra is other input every part carries (round context).
-func reviewParts(diff []byte, adversarial bool, focus, rubric string, extra int) []part {
-	promptLen := len(reviewPrompt(adversarial, focus)) + extra
+// reviewPartsWithSpec splits an oversized diff; extra is other input every part carries (round context).
+func reviewPartsWithSpec(diff []byte, adversarial bool, focus, rubric, spec string, extra int) []part {
+	promptLen := len(reviewPromptWithSpec(adversarial, spec, focus)) + extra
 	if fi, err := os.Stat(rubric); rubric != "" && err == nil {
+		promptLen += int(fi.Size())
+	}
+	if fi, err := os.Stat(spec); spec != "" && err == nil {
 		promptLen += int(fi.Size())
 	}
 	return splitDiff(diff, promptLen, reviewBudget)

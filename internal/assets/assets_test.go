@@ -411,10 +411,18 @@ func briefRenderCases() []renderCase {
 		{"BriefBody", "claude", func() string {
 			return mustRender(BriefBody(BriefFrame{Agent: "claude", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r"}))
 		}},
+		{"BriefBody", "role", func() string {
+			return mustRender(BriefBody(BriefFrame{
+				Agent: "codex", Role: "implementer", OwnedLine: `["a.go"]`, Objective: "obj", Context: "ctx",
+				Method: "m", Acceptance: "acc", Verify: "ver", Report: "rep", Task: "task", ReportsDir: "/r",
+				RoleTitle: "Implementer", RoleObjective: "robj", RoleRules: []string{"r1"}, RoleExtra: "extra", Rtk: true,
+			}))
+		}},
 		{"LoopPlanner", "", func() string { return LoopPlanner("goal", 2, 5, 3, 9, digestLimit, two) }},
 		{"LensPrompt", "extra", func() string { return LensPrompt("T", "obj", []string{"q1", "q2"}, "catalogue") }},
 		{"LensPrompt", "plain", func() string { return LensPrompt("T", "obj", []string{"q1"}, "") }},
 		{"ReviewAdversarial", "", func() string { return ReviewAdversarial("clean") }},
+		{"ReviewSpec", "", func() string { return ReviewSpec() }},
 		{"TakeoverBrief", "", func() string { return TakeoverBrief("codex", "cut", "task", 12, two) }},
 		{"RenderSkill", "refs", func() string {
 			return skillCase(SkillInput{Name: "x", Description: "Does x. Use for y.", NotFor: "z", Refs: []string{"r"}})

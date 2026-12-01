@@ -505,6 +505,11 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 	if err != nil {
 		return helptext.FailUsage("%s review: %v", name, err)
 	}
+	if o.Spec != "" {
+		if o.Spec, err = resolveSpecFile(cwd, o.Spec); err != nil {
+			return helptext.FailUsage("%s review: %v", name, err)
+		}
+	}
 	st, diff, snap, err := openReview(ctx, root, cwd, o)
 	if err != nil {
 		if o.Round != "new" {
@@ -748,7 +753,7 @@ func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) revie
 			extra += int(fi.Size())
 		}
 	}
-	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric, extra)
+	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
 	return attemptReport(name, name, "reviewer", func() askTry { return roundAttempt(name, parts, o, in) })
 }
 
@@ -793,21 +798,21 @@ func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) ask
 		if !ok {
 			return askTry{usage: a.usage}
 		}
-		j := envJudged(env)
+		j := envJudgedFor(env, o.Spec != "")
 		if j.Unjudged {
 			return askTry{usage: a.usage}
 		}
 		js = append(js, j)
 		a.model = cmp.Or(env.Model, a.model)
 	}
-	a.fs, a.ok = mergeJudged(js, false).Findings, true
+	a.fs, a.ok = mergeJudgedFor(js, false, o.Spec != "").Findings, true
 	return a
 }
 
 // roundPart runs one part's review ask with the context files attached and the settled rows after the prompt.
 func roundPart(name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, wire.Usage, bool) {
 	var env reviewEnvelope
-	args, cleanup, err := reviewArgs(name, diff, o.Adversarial, false, focus, o.Rubric, o.Model)
+	args, cleanup, err := reviewArgsWithSpec(name, diff, o.Adversarial, false, focus, o.Rubric, o.Model, o.Spec)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s review: %v\n", name, err)
 		return env, wire.Usage{}, false

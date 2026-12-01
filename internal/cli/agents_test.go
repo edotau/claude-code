@@ -1014,9 +1014,25 @@ func TestAgentsBriefRendersOwnedAndRejectsMissingOwn(t *testing.T) {
 		{"brief", "--task", task, "--own", "a.go", "--verify", " \t"},
 		{"brief", "--task", task, "--own", "", "--verify", "go build ./..."},
 		{"brief", "--task", task, "--own", " \t", "--verify", "go build ./..."},
+		{"brief", "--task", task, "--role", "unknown", "--own", "a.go", "--verify", "go vet ./..."},
 	} {
 		if code, _, _ := runAgents(t, args...); code != 2 {
 			t.Errorf("agents %v exit %d, want 2", args, code)
+		}
+	}
+}
+
+func TestAgentsBriefRolesAndHeaders(t *testing.T) {
+	ro := okAgents(t, "brief", "--role", "researcher", "--objective", "map pkg", "--context", "internal/agent")
+	for _, want := range []string{"Role: researcher\n", "Mode: read-only research\n", "Objective: map pkg\n", "Context: internal/agent\n", "## Role: Researcher\n"} {
+		if !strings.Contains(ro, want) {
+			t.Errorf("researcher brief lacks %q:\n%s", want, ro)
+		}
+	}
+	custom := okAgents(t, "brief", "--mode", "read-only review", "--objective", "check spec", "--method", "custom", "--acceptance", "verdict printed")
+	for _, want := range []string{"Mode: read-only review\n", "Objective: check spec\n", "Method: custom\n", "Acceptance: verdict printed\n"} {
+		if !strings.Contains(custom, want) {
+			t.Errorf("mode brief lacks %q:\n%s", want, custom)
 		}
 	}
 }

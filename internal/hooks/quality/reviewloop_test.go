@@ -187,3 +187,25 @@ func TestParseFindingsMarkdownAndBackticks(t *testing.T) {
 		t.Fatalf("ParseFindings = %+v", fs)
 	}
 }
+
+func TestSpecVerdictParsingAndCompute(t *testing.T) {
+	for _, tc := range []struct{ report, want string }{
+		{"SPEC_COMPLIANT\nAll requirements met.", SpecVerdictCompliant},
+		{"**Verdict: SPEC_ISSUES**\n[HIGH] a.go:3 — missing flag", SpecVerdictIssues},
+		{"```\nSPEC_COMPLIANT\n```\n", ""},
+		{"SHIP\n", ""},
+	} {
+		if got := StatedSpecVerdict(tc.report); got != tc.want {
+			t.Errorf("StatedSpecVerdict(%q) = %q, want %q", tc.report, got, tc.want)
+		}
+	}
+	if got := ComputeSpecVerdict(nil, false); got != SpecVerdictCompliant {
+		t.Errorf("clean spec verdict = %q, want %q", got, SpecVerdictCompliant)
+	}
+	if got := ComputeSpecVerdict(nil, true); got != "unjudged" {
+		t.Errorf("unjudged spec verdict = %q, want unjudged", got)
+	}
+	if got := ComputeSpecVerdict([]Finding{{Severity: "LOW", File: "a.go", Line: 1}}, false); got != SpecVerdictIssues {
+		t.Errorf("finding spec verdict = %q, want %q", got, SpecVerdictIssues)
+	}
+}

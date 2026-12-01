@@ -40,7 +40,7 @@ type ReviewOptions struct {
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
 	Round, Context                             string // --round new|<ledger id>; --context comma list
-	Concept, Lens                              string // --concept file reviewed through --lens ids|all
+	Concept, Lens, Spec                        string // --concept/--lens file review; --spec diff-vs-spec review
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
@@ -66,7 +66,7 @@ func Review(name string, args []string, o ReviewOptions) int {
 	if err != nil {
 		return fail(err)
 	}
-	parts := reviewParts(diff, o.Adversarial, o.Focus, o.Rubric, 0)
+	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, 0)
 	if o.Background && o.Format == "json" && parent == nil {
 		return spawnSplitReview(name, args, len(parts), o.Format)
 	}
@@ -118,8 +118,8 @@ func reviewOverlay(o ReviewOptions) (agentconfig.Overlay, error) {
 // ultrareview is `claude review` with cloud set: the CLI's own cloud review of the branch, a base or a PR.
 func ultrareview(ov agentconfig.Overlay, o ReviewOptions) int {
 	ctx := context.Background()
-	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" || o.Round != "" || o.Concept != "" {
-		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric, --model, --round or --concept")
+	if o.Adversarial || o.Background || o.Rubric != "" || o.Model != "" || o.Round != "" || o.Concept != "" || o.Spec != "" {
+		return helptext.Fail("claude review: the cloud review takes no --adversarial, --background, --rubric, --model, --round, --concept or --spec")
 	}
 	u := claude.Ultrareview{Base: o.Base, Commit: o.Commit, Focus: o.Focus, Uncommitted: o.Uncommitted, PR: o.PR, JSON: o.Format == "json"}
 	argv, err := u.Argv()
@@ -141,6 +141,11 @@ func reviewInput(name string, o ReviewOptions) (string, []byte, ReviewOptions, e
 	cwd, err := os.Getwd()
 	if err != nil {
 		return "", nil, o, err
+	}
+	if o.Spec != "" {
+		if o.Spec, err = resolveSpecFile(cwd, o.Spec); err != nil {
+			return cwd, nil, o, err
+		}
 	}
 	diff, err := reviewDiff(cwd, scope)
 	if err != nil {
@@ -288,7 +293,7 @@ func reviewAuthorModel() string {
 }
 
 func runSingleReview(name string, diff []byte, o ReviewOptions, parent *agent.Record, started time.Time) int {
-	askArgs, cleanup, err := reviewArgs(name, diff, o.Adversarial, o.Background, o.Focus, o.Rubric, o.Model)
+	askArgs, cleanup, err := reviewArgsWithSpec(name, diff, o.Adversarial, o.Background, o.Focus, o.Rubric, o.Model, o.Spec)
 	if err != nil {
 		if parent != nil {
 			return finishSplitReview(parent, err)
@@ -338,8 +343,8 @@ func runSplitReview(name string, args []string, parts []part, o ReviewOptions, p
 	answers := make([]string, 0, len(parts))
 	for i, p := range parts {
 		setReviewProgress(parent, fmt.Sprintf("part %d/%d", i+1, len(parts)))
-		askArgs, cleanup, err := reviewArgs(name, p.Diff, o.Adversarial, false,
-			strings.TrimSpace(o.Focus+"\n"+p.Header(i+1, len(parts))), o.Rubric, o.Model)
+		askArgs, cleanup, err := reviewArgsWithSpec(name, p.Diff, o.Adversarial, false,
+			strings.TrimSpace(o.Focus+"\n"+p.Header(i+1, len(parts))), o.Rubric, o.Model, o.Spec)
 		if err != nil {
 			werr := printReviewMerged(o, parts, answers)
 			return finishSplitReview(parent, errors.Join(fmt.Errorf("part %d/%d: %w", i+1, len(parts), err), werr))

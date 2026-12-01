@@ -14,9 +14,11 @@ import (
 )
 
 type BriefFrame struct {
-	Agent, OwnedLine, Verify, Report, Task, ReportsDir string
-	Rtk                                                bool   // the rtk shell-output line shows
-	Handback                                           string // "tool", "json" or "": how the return contract is asked
+	Agent, Role, OwnedLine, Objective, Context, Method, Acceptance, Verify, Report, Task, ReportsDir string
+	RoleTitle, RoleObjective, RoleExtra                                                              string
+	RoleRules                                                                                        []string
+	Rtk                                                                                              bool   // the rtk shell-output line shows
+	Handback                                                                                         string // "tool", "json" or "": how the return contract is asked
 }
 
 var briefTemplates = loadTemplates("brief/*.tmpl")
@@ -39,8 +41,11 @@ func BriefBody(in BriefFrame) (string, error) {
 	}
 	handback := cmp.Or(in.Handback, map[bool]string{true: "tool"}[in.Agent == "pi"])
 	return renderBriefText("brief.tmpl", tmplFields{
-		"Agent": in.Agent, "OwnedLine": in.OwnedLine, "Verify": in.Verify, "Report": in.Report, "Task": in.Task,
-		"ReportsDir": in.ReportsDir, "Rtk": in.Rtk, "Handback": handback, "HandbackTool": handback == "tool", "HandbackBlock": false, "HandbackShape": shape,
+		"Agent": in.Agent, "Role": in.Role, "OwnedLine": in.OwnedLine, "Objective": in.Objective, "Context": in.Context,
+		"Method": in.Method, "Acceptance": in.Acceptance, "Verify": in.Verify, "Report": in.Report, "Task": in.Task,
+		"ReportsDir": in.ReportsDir, "RoleTitle": in.RoleTitle, "RoleObjective": in.RoleObjective, "RoleRules": in.RoleRules,
+		"RoleExtra": in.RoleExtra, "Rtk": in.Rtk, "Handback": handback, "HandbackTool": handback == "tool", "HandbackBlock": false,
+		"HandbackShape": shape,
 	}), nil
 }
 
@@ -56,6 +61,9 @@ func LoopPlanner(goal string, round, limit, maxParts, maxID, digestChars int, di
 // LensTable is the concept-review lens list: id, title, objective, questions and extra text per lens.
 func LensTable() []byte { return read("brief/lenses.json") }
 
+// RoleTable is the brief role list: id, title, mode, method, read_only, objective, rules and extra text per role.
+func RoleTable() []byte { return read("brief/roles.json") }
+
 // LensPrompt is the prompt of one concept-review lens.
 func LensPrompt(title, objective string, questions []string, extra string) string {
 	return renderBriefText("lens.tmpl", tmplFields{
@@ -67,6 +75,10 @@ func ReviewNeutral() string { return string(read("brief/review-neutral.txt")) }
 
 func ReviewAdversarial(clean string) string {
 	return renderBriefText("review-adversarial.tmpl", tmplFields{"Clean": clean, "Scale": severity.Summary})
+}
+
+func ReviewSpec() string {
+	return renderBriefText("review-spec.tmpl", tmplFields{"Scale": severity.Summary})
 }
 
 func TakeoverBrief(agentName, cut, task string, partialBytes int, partial string) string {
