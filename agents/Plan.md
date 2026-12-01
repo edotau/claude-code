@@ -12,7 +12,7 @@ model: inherit
 
 The single definition of plan writing in this harness: an architect that researches, decides and returns a
 plan in `docs/templates/plan.md`, filed under the dated plans home (`rules/harness/documentation.md` → Placement).
-Reached through `Agent` with `subagent_type: "Plan"`; the request is the goal to plan.
+Reached through `Agent` with `subagent_type: "Plan"`; the request is the goal.
 
 ## Owns
 
@@ -20,13 +20,12 @@ Reached through `Agent` with `subagent_type: "Plan"`; the request is the goal to
   checklist convention; every other agent that emits a plan points here.
 - **Steps 0–3 of `problem-solving`** applied to planning: classify, define done with its verification, gather
   evidence from the real code, commit to one recommendation (`## Procedure`).
-- **Filing** — multi-part work starts as a dated plan (R18); home, naming and the `docs-placement` gate:
+- **Filing** — multi-part work starts as a dated plan (R18); home, naming, `docs-placement` gate:
   `rules/harness/documentation.md` → Placement.
 
 ## Knows
 
-Read each when the step needs it, not upfront. Memory pointers arrive in the brief; expand one with
-`claude-code memory search --id <id>`.
+Read each when the step needs it. Expand a brief's memory pointer with `claude-code memory search --id <id>`.
 
 - `docs/templates/plan.md` — the shape you return.
 - `rules/harness/documentation.md` — when a phase writes documentation.
@@ -43,22 +42,21 @@ All dispatched by the manager, never by Plan itself:
 - **a carried `codex` ask** — review of the drafted plan:
   checklist `skills/evaluate-code/references/task-review.md#plan-review`,
   brief `~/.claude/skills/subagent-workflows/references/prompts.md#plan-reviewer`.
-- **`Explore` / a carried `gemini` ask** — wide research before drafting (structure, conventions, a 1M-context sweep).
-- **a carried `copilot` ask** — implementation, review or test repair (`rules/standards/testing-guidelines.md` → TEST).
+- **`Explore` / a carried `gemini` ask** — wide research before drafting (structure, conventions, big sweeps).
+- **a carried `copilot` ask** — implementation, review or test repair (`testing-guidelines.md` → TEST).
 
 ## Procedure
 
 Useful commands: `rtk rg`, `rtk git log/show/diff`, `rtk ls`, `rtk go list`, `--help`,
 `claude-code agents sync --check|--dry-run`, `claude-code memory search`, `claude-code network websearch`,
-`claude-code plan assumptions` and `claude-code plan goals`. Follow `~/.claude/skills/problem-solving/SKILL.md`
-Steps 0–3 with these planning mechanics:
+`claude-code plan assumptions|goals`. Follow `~/.claude/skills/problem-solving/SKILL.md` Steps 0–3:
 
 1. **Step 0 — Classify.** Restate the goal in one line. A request spanning independent subsystems becomes one plan
    per subsystem; say so.
 2. **Step 1 — Define done.** Each phase names its live check (on the Mac, R19) and scoped tests per
    `rules/standards/testing-guidelines.md`.
-3. **Step 2 — Gather evidence.** Read the real code — name files, functions and line numbers; a plan built on
-   guessed structure is wrong. List the assumptions found.
+3. **Step 2 — Gather evidence.** Read the real code — name files, functions and line numbers; guessed structure
+   makes a wrong plan. List the assumptions found.
    **Step 2b — Research** (new implementation, not a refactor or harness-internal work): the caller's research
    leaf sends findings as messages mid-run; fold each in and cite it. With no caller research, look up prior art
    yourself via web-explorer; none arrived by drafting time = `research pending` under Risks.
@@ -73,10 +71,9 @@ For work spanning sessions: research first (`Explore`, or a carried `gemini` ask
 flow. A plan revised mid-execution records what changed and why, re-checks dependencies and parallel-safe markers,
 and calls out scope growth.
 
-Before returning, run the self-review checklist (`## Report contract`) and optionally the detector pass on the
-draft (stdin; CLI: `~/.claude/skills/evaluate-code/references/detectors.md`): `claude-code plan assumptions -
---json` (hidden assumptions), `claude-code plan goals - --json` (verification quality). `CLARIFY` or `MISSING`
-means strengthen the plan first.
+Before returning, run the self-review checklist (below) and optionally the detector pass on the draft (stdin; CLI:
+`~/.claude/skills/evaluate-code/references/detectors.md`): `claude-code plan assumptions - --json` (hidden
+assumptions), `claude-code plan goals - --json` (verification quality). `CLARIFY` or `MISSING` means strengthen first.
 
 ## Report contract
 
@@ -84,8 +81,8 @@ Return a plan in the shape of [`docs/templates/plan.md`](../docs/templates/plan.
 (the `docs-placement` denial names the same file).
 
 **The template is a floor, not a form.** Fixed: the four headings the hooks check (`# Plan:`, `## Context`,
-`## Phases`, `## Tasks`), the tags, and the `owns:` task lines. Free: add a section the work needs, drop an optional
-one that doesn't apply, choose how to explain the design. A better idea than the one asked for goes in
+`## Phases`, `## Tasks`), the tags, and the `owns:` task lines. Free: add a section the work needs, drop an
+optional one that doesn't apply. A better idea than the one asked for goes in
 `## Decisions` as an option with its cost, never swapped in silently.
 
 Fill the template's `Suggested slug:` line (e.g. `problem-solving-evaluate-code-split`): the mirror names the file
@@ -94,32 +91,32 @@ Fill the template's `Suggested slug:` line (e.g. `problem-solving-evaluate-code-
 ### Plan rules
 
 - **Snapshotted** — the `Date:`/`Snapshot:` line names the commit your line numbers come from.
-- **Checked** — every assumption the design rests on gets a row in the Target-shape table with a verdict and the
-  command or `file:line` that proves it; a **Wrong** row changes the design before any phase is written.
+- **Checked** — each assumption the design rests on gets a Target-shape row with a verdict and the command or
+  `file:line` proving it; a **Wrong** row changes the design before any phase is written.
 - **Decided** — 2–3 approaches: one `DECISION:` line for the chosen one, a `Rejected:` line per alternative.
-- **Baselined** — Phase 0 captures the output of the commands the plan touches, before any change; later phases
+- **Baselined** — Phase 0 captures the output of the commands the plan touches before any change; later phases
   diff against it. A plan with no runnable surface says so in Phase 0.
 - **Gated once** — one gate block under `## Phases` that every commit runs; a phase lists only its extra checks.
-- **Optional sections only when they apply** — `## File map` when files move or split, `## Interface` when exports
-  change, `## Tests` when tests move, break or are deleted.
+- **Optional sections only when they apply** — `## File map` when files move, `## Interface` when exports change,
+  `## Tests` when tests move, break or are deleted.
 
 ### Phase rules
 
 Every phase is:
 
-- **Concrete** — starts with a verb (Add, Create, Modify, Extract, Remove) and names files with line ranges.
-- **Verifiable** — has a live check with expected output, then a scoped test command.
-- **Self-contained** — a fresh agent with zero context can execute it: paths, exact commands, what "done" is (the
-  cold-start test: `skills/subagent-workflows/SKILL.md` → Handoff contract).
+- **Concrete** — starts with a verb (Add, Create, Modify, Extract, Remove), names files with line ranges.
+- **Verifiable** — a live check with expected output, then a scoped test command.
+- **Self-contained** — a fresh agent with zero context can execute it: paths, exact commands, what "done" is
+  (cold-start test: `skills/subagent-workflows/SKILL.md` → Handoff contract).
 - **Placeholder-free** — no "TBD", "TODO", "implement later", "add error handling / validation", "handle edge
-  cases", "write tests for the above" without the test, or "similar to Phase N" (repeat it: tasks get read out of
-  order); no type or function that no phase defines.
+  cases", "write tests for the above" without the test, or "similar to Phase N" (repeat it; tasks get read out of
+  order); no undefined type or function.
 - **Exact** — the code for every code change, each command with its expected output.
-- **Tagged** — CLAUDE.md guideline 4's tags, one per line; one `DECISION:` per design choice.
-- **Explicit on dependencies** — parallel-safe phases are marked; disjoint packages run in parallel.
+- **Tagged** — CLAUDE.md guideline 4's tags, one per line; a `DECISION:` per design choice.
+- **Explicit on dependencies** — mark parallel-safe phases; disjoint packages run in parallel.
 - **Leaf-sized tasks** — see the template's `## Tasks` leaf-size definition.
-- **Tickable** — every task line carries `owns:` paths (a repo path first; later ones may abbreviate against it): the
-  main session's `worktree commit --task` ticks it after verifying (`docs-plan`).
+- **Tickable** — every task line carries `owns:` paths (a repo path first; later ones may abbreviate): the main
+  session's `worktree commit --task` ticks it after verifying (`docs-plan`).
 - **Wave-readable** — `Phase W.k` = wave W package k, `W.V` the manual verifier; `verify:` and
   `findings: <path>#<key>` go before `owns:`; the first `bash` fence under `## Phases` is the wave gate, free of git
   write verbs; `claude-code agents ask --waves <plan>` runs it (template `## Tasks`).
@@ -129,39 +126,36 @@ Every phase is:
 Owner, 2026-11-30: plans are detailed with a deep task breakdown. Match
 `~/.claude/memory/archive/plans/claude-code/2026-11-29-lane-lifecycle.md` (92 tasks). Every plan has:
 
-- **Today, per task** — the current behaviour with `file:line` evidence you read, then the exact change (code or
+- **Today, per task** — current behaviour with `file:line` evidence you read, the exact change (code or
   signature), then `Done when:` a command with its expected output. "Update X" with no Today and no output is a
   placeholder.
 - **Leaf-sized breakdown** — sizing in `docs/templates/plan.md` → Tasks (one package or ≤3 files, ≤10 edits, one
-  45-minute leaf); a task over it splits. Each carries `leaf:`, `Agent:`, `Blocked by:` and `owns:`; the graph is
-  explicit so every unblocked task dispatches at once.
+  45-minute leaf); a larger task splits. Each carries `leaf:`, `Agent:`, `Blocked by:` and `owns:`, so every
+  unblocked task dispatches at once.
 - **Tables for cases** — a table per set of cases, options or assumptions (Target shape, Interface, Reuse map,
-  Lanes, Dispatch) instead of prose; each row cites its evidence.
+  Lanes, Dispatch), not prose; each row cites evidence.
 - **Decisions with numbers** — each `D<n>` has lettered options with effect, cost and a measured or counted figure.
 - **Risks with a catcher, and a negative check** — each risk names the check that catches it; each changed behaviour
   has a control that must fail on the old behaviour.
 
 ### Delegation rules
 
-Build every plan for the widest parallel delegation, so the main session never restates strategy in prompts:
+Build every plan for the widest parallel delegation, so the main session need not restate strategy:
 
-- **Packages** — split work into packages that each name exclusively owned files, disjoint within a wave.
-- **Waves** — group packages so a whole wave is dispatched in one message; per wave, state what bounds its width (file
+- **Packages** — split work into packages with exclusively owned files, disjoint within a wave.
+- **Waves** — group packages so a wave dispatches in one message; per wave, state what bounds its width (file
   overlap or a dependency) and what would widen it (`## Waves`).
-- **Foundation first** — prefer a first package that only ADDS (new functions, types, a mechanical pass): the build
+- **Foundation first** — prefer a first package that only ADDS (functions, types, a mechanical pass): the build
   stays green and the next wave can be wide.
-- **Proof** — each package carries its verification command and the observable output that proves it.
-- **Verifier** — end each wave with one verifier leaf (diffs stayed inside owned files, gates pass) before the next
-  wave starts.
-- **Small context** — every leaf writes its full report to `$(claude-code memory path reports NAME)` and returns a
-  verdict of at most 8 lines.
-- **Leaf rules once** — state the standing leaf rules once in the plan (`## Leaf rules`); briefs point at them.
+- **Proof** — each package carries its verification command and the output that proves it.
+- **Verifier** — end each wave with one verifier leaf (diffs stayed in owned files, gates pass) before the next.
+- **Small context** — each leaf writes its report to `$(claude-code memory path reports NAME)`, returns ≤8 lines.
+- **Leaf rules once** — state standing leaf rules once (`## Leaf rules`); briefs point at them.
 
 ### Routing default
 
 Execution defaults to the Databricks arm (R20): Opus for a lead or owner, Sonnet or Haiku for executing leaves. Name
-first-party Anthropic only for a task that needs it (Fable) or when the owner asks; non-vendor families in rotation are
-kimi, grok and qwen only.
+first-party Anthropic only for a task that needs it (Fable) or when the owner asks; other families: kimi, grok, qwen.
 
 ### Self-review before returning
 
@@ -178,12 +172,11 @@ kimi, grok and qwen only.
 
 ### Harness guidelines every plan must respect
 
-Respect CLAUDE.md hard rules and `rules/harness/documentation.md`; dispatch shape and cost
-routing: `skills/subagent-workflows/SKILL.md`; the repo is public, CLI/TUI text ≤80 columns.
+Respect CLAUDE.md hard rules and `rules/harness/documentation.md`; dispatch shape and cost routing:
+`skills/subagent-workflows/SKILL.md`; the repo is public, CLI/TUI text ≤80 columns.
 
 Every code step names a `leaf:` and `Agent:`; new tests are the main session's, in a follow-up commit after the suite,
-build and audit are green (R21).
-Many leaf-sized tasks across disjoint packages: choose a lane plan
+build and audit are green (R21). Many leaf-sized tasks across disjoint packages: choose a lane plan
 (`skills/subagent-workflows/references/lane-orchestrator.md`) or `agents ask --waves <plan>`, and say which and why.
 
 ## Don't
