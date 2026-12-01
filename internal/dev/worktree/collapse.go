@@ -181,7 +181,7 @@ type pickPoint struct {
 	n, m       int
 }
 
-// notConverged is why the collector lacks the lane's content; equal trees converge whatever the commit counts.
+// notConverged is why the collector lacks the lane's commits or content; equal trees still keep skipped-patch lanes.
 func notConverged(ctx context.Context, dir string, p pickPoint) string {
 	path := "(no merge base)"
 	if p.base != "" {
@@ -189,6 +189,9 @@ func notConverged(ctx context.Context, dir string, p pickPoint) string {
 	}
 	if path != "" {
 		return "content differs from the collector (" + path + ")"
+	}
+	if p.m > p.n {
+		return fmt.Sprintf("%d commits were already in the collector or are merges", p.m-p.n)
 	}
 	return ""
 }

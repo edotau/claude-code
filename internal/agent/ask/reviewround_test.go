@@ -334,3 +334,30 @@ func TestWriteReviewReportWrapsAndIsIdempotent(t *testing.T) {
 		t.Error("FormatMarkdown rewrote fenced bytes")
 	}
 }
+
+func TestCheckCiteToleratesTrailingRationaleAndChurnSkipsLow(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte(strings.Repeat("line\n", 20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cite := range []string{
+		"a.go:5 — already guarded by caller",
+		"a.go:5 because b.go:12 handles it",
+	} {
+		if err := checkCite(root, cite); err != nil {
+			t.Errorf("checkCite(%q) failed: %v", cite, err)
+		}
+	}
+	st := newReviewFile("head", "head", nil)
+	st.addRound([]reviewReport{report("codex", finding("HIGH", "a.go", 10, "nil deref on empty slice"))})
+	if err := st.resolve(root, "codex-1-1", "fix", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.recordFix("codex-1-1", fixSpan{File: "a.go", Start: 8, End: 14}); err != nil {
+		t.Fatal(err)
+	}
+	st.addRound([]reviewReport{report("codex", finding("LOW", "a.go", 10, "rename local variable"))})
+	if _, _, churn := st.churn(2); churn {
+		t.Error("LOW finding inside prior fix span triggered churn")
+	}
+}

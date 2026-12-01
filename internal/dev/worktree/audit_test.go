@@ -98,3 +98,22 @@ func TestAuditReportsHung(t *testing.T) {
 		t.Fatalf("second report = %v, spawned %d, want 1", again, spawned)
 	}
 }
+
+// Once a head SHA has passed audit, startAudit skips re-enqueueing the same SHA.
+func TestAuditSkipsAlreadyPassedHead(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Cleanup(SwapAuditCommand("echo ok"))
+	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
+	main, sha := auditFixtureRepo(t)
+	passed := AuditRow{State: AuditDone, RunHead: sha, Ended: time.Now().UnixNano()}
+	passed.Repo, passed.SHA = main, sha
+	if err := WriteAuditSnapshot([]AuditRow{passed}); err != nil {
+		t.Fatal(err)
+	}
+	if line := startAudit(main, sha, "", ""); !strings.HasPrefix(line, "audit: already running or passed on "+ShortOID(sha)) {
+		t.Fatalf("start = %q", line)
+	}
+	if items, err := ReadAuditSpool(AuditSpool()); err != nil || len(items) != 0 {
+		t.Fatalf("spool = %+v, %v; want nothing queued", items, err)
+	}
+}

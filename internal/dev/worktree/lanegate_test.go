@@ -15,18 +15,20 @@ import (
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
 
-// headTestLane puts a go.mod on main and gives lane a one package of its own, rebased on that head.
+// headTestLane puts a go.mod and an importing package on main, and gives lane a a changed package rebased on head.
 func headTestLane(t *testing.T) (repo *Repo, main, wt string) {
 	t.Helper()
 	repo, main, wt = laneLandFixture(t)
 	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
+	landFixtureWrite(t, main, "internal/foo/foo.go", "package foo\n\nconst V = 1\n", "feat: foo base")
+	landFixtureWrite(t, main, "internal/bar/bar.go", "package bar\n\nimport \"example.com/m/internal/foo\"\n\nvar X = foo.V\n", "feat: bar imports foo")
 	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
 	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
-	landFixtureWrite(t, wt, "internal/foo/foo.go", "package foo\n", "feat: foo")
+	landFixtureWrite(t, wt, "internal/foo/foo.go", "package foo\n\nconst V = 2\n", "feat: foo")
 	return repo, main, wt
 }
 
-// A land queues one kind=test row over the changed packages and runs no go test itself; main stays landed.
+// A land stamps changed packages in the lane gate and queues one kind=test row over unstamped importers.
 func TestLandHeadTest(t *testing.T) {
 	repo, main, wt := headTestLane(t)
 	queueFixture(t)
@@ -41,7 +43,7 @@ func TestLandHeadTest(t *testing.T) {
 	if got := headOf(main); got != laneHead {
 		t.Fatalf("main HEAD %s, want the lane head %s", got, laneHead)
 	}
-	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/foo", 1)
+	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/bar", 1)
 }
 
 // With the audit command swapped off, nothing is queued and no result is reported.
@@ -75,7 +77,7 @@ func TestLandHeadTestIgnoresLiveGoModDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("land: %v\n%s", err, out.String())
 	}
-	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/foo", 1)
+	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/bar", 1)
 }
 
 // A head test that cannot find its scope says why and how to run it by hand.
@@ -141,14 +143,18 @@ func requireQueuedTest(t *testing.T, ht *HeadTestResult, out, pkgs string, n int
 	}
 }
 
-// A drain lands both lanes, then queues exactly one test row over the union of their packages.
+// A drain lands both lanes, skips already-stamped changed packages, and queues one test row over unstamped importers.
 func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
 	t.Cleanup(SwapAuditCommand("echo ok"))  // not queueFixture: it would move the config dir away from the queued lanes
 	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
 	landFixtureWrite(t, repo.Main, "go.mod", headTestGoMod, "mod")
-	landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa.go", "package pa\n", "feat: pa")
-	landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb.go", "package pb\n", "feat: pb")
+	landFixtureWrite(t, repo.Main, "internal/pa/pa_base.go", "package pa\n\nconst A = 1\n", "feat: pa base")
+	landFixtureWrite(t, repo.Main, "internal/pb/pb_base.go", "package pb\n\nconst B = 1\n", "feat: pb base")
+	landFixtureWrite(t, repo.Main, "internal/app/app.go",
+		"package app\n\nimport (\n\t\"example.com/m/internal/pa\"\n\t\"example.com/m/internal/pb\"\n)\n\nvar S = pa.A + pb.B\n", "feat: app")
+	landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa_extra.go", "package pa\n\nconst A2 = 2\n", "feat: pa")
+	landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb_extra.go", "package pb\n\nconst B2 = 2\n", "feat: pb")
 	var out bytes.Buffer
 	req.Out = &out
 	req.NoVerify, req.Verify = false, ""
@@ -156,7 +162,7 @@ func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
 	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
 		t.Fatalf("results %+v err %v", res, err)
 	}
-	requireQueuedTest(t, ht, out.String(), "./internal/pa ./internal/pb", 2)
+	requireQueuedTest(t, ht, out.String(), "./internal/app", 1)
 	requireFileContent(t, filepath.Join(repo.Main, "b.md"), "B\n")
 }
 
@@ -243,5 +249,47 @@ func TestHeadTimingFilterFiveSecondGate(t *testing.T) {
 		if (err != nil) != tc.fails || strings.Contains(string(out), "FAILED") != tc.fails {
 			t.Errorf("elapsed %s s: err %v, output %q; want fails=%v", tc.elapsed, err, out, tc.fails)
 		}
+	}
+}
+
+// A standalone changed package with no importers is stamped by the lane gate and skips redundant head tests.
+func TestLandHeadTestSkipsWhenAllPackagesStamped(t *testing.T) {
+	repo, main, wt := laneLandFixture(t)
+	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
+	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
+	landFixtureWrite(t, wt, "internal/solo/solo.go", "package solo\n", "feat: solo")
+	queueFixture(t)
+	var out bytes.Buffer
+	req := laneRequest("a", &out)
+	req.NoVerify = false
+	outcome, err := Land(t.Context(), repo, req)
+	if err != nil {
+		t.Fatalf("land: %v\n%s", err, out.String())
+	}
+	if outcome.HeadTest == nil || outcome.HeadTest.Queued != 0 || outcome.HeadTest.Err != nil {
+		t.Fatalf("head test = %+v, want Queued=0\n%s", outcome.HeadTest, out.String())
+	}
+	requireContains(t, "output", out.String(), "head test: skipped (all packages stamped by lane gate)")
+	if items, err := ReadAuditSpool(AuditSpool()); err != nil || len(items) != 0 {
+		t.Fatalf("spool = %+v, %v; want nothing queued", items, err)
+	}
+}
+
+// Rebase line-offset shifts keep the same verbatim PatchID when the lane's change is identical.
+func TestPatchIDIgnoresRebaseLineShift(t *testing.T) {
+	_, main, wt := laneLandFixture(t)
+	landFixtureWrite(t, main, "doc.txt", "line1\nline2\nline3\nline4\nline5\nline6\n", "base")
+	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	landFixtureWrite(t, wt, "doc.txt", "line1\nline2\nline3\nline4\nline5\nlane-edit\n", "lane")
+	before, err := PatchID(t.Context(), wt, headOf(main))
+	if err != nil || before == "" {
+		t.Fatalf("before PatchID = %q, %v", before, err)
+	}
+	landFixtureWrite(t, main, "doc.txt", "header1\nheader2\nline1\nline2\nline3\nline4\nline5\nline6\n", "main shift")
+	landFixtureRun(t, wt, "rebase", headOf(main))
+	after, err := PatchID(t.Context(), wt, headOf(main))
+	if err != nil || after != before {
+		t.Fatalf("after PatchID = %q, want %q (err=%v)", after, before, err)
 	}
 }

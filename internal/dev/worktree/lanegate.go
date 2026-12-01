@@ -356,7 +356,8 @@ func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditI
 	if sc.Scoped {
 		pkgs = unstampedHeadPackages(held.Where(repo.Main), pkgs, sc)
 		if len(pkgs) == 0 {
-			return nil
+			fmt.Fprintln(req.Out, "head test: skipped (all packages stamped by lane gate)")
+			return &HeadTestResult{Queued: 0}
 		}
 		patterns, n = strings.Join(mapStrings(pkgs, func(p string) string { return "./" + p }), " "), len(pkgs)
 	}

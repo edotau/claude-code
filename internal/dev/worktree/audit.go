@@ -179,7 +179,9 @@ func startAudit(main, sha, lane, session string) string {
 		ensureWorker() // its worker may have died with the row in flight
 		return "audit: already running or passed on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 	}
-	ensureWorker() // cooldown-aware; an unspawned worker leaves the line spooled for the next land's worker
+	if ensureWorker() { // cooldown-aware; an unspawned worker leaves the line spooled for the next land's worker
+		return "audit: started on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
+	}
 	return "audit: queued on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 }
 
@@ -374,10 +376,10 @@ func AuditWorkerLock() string { return filepath.Join(AuditDir(), "worker.lock") 
 var spawnCooldown = 15 * time.Second
 
 // ensureWorker spawns the worker when none holds its flock and none was restarted within spawnCooldown.
-func ensureWorker() {
+func ensureWorker() bool {
 	f, err := os.OpenFile(AuditWorkerLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return
+		return false
 	}
 	stamp := filepath.Join(AuditDir(), "worker.spawn")
 	spawn := paths.TryLock(f) // held for an instant: the stamp check and touch are one step across sessions
@@ -389,9 +391,7 @@ func ensureWorker() {
 		spawn = os.WriteFile(stamp, nil, 0o600) == nil
 	}
 	_ = f.Close()
-	if spawn {
-		auditSpawn()
-	}
+	return spawn && auditSpawn()
 }
 
 // reportLockWait bounds how long a prompt hook waits for the worker's publication.
