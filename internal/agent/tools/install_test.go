@@ -778,8 +778,8 @@ func TestInstallPiDryRunNamesPinnedCommandAndWritesNothing(t *testing.T) {
 	if err := installPi(context.Background(), &out, dir, true); err != nil {
 		t.Fatalf("installPi dry-run: %v", err)
 	}
-	prefix := filepath.Join(paths.StateDir(), "pi", "npm")
-	for _, want := range []string{"@earendil-works/pi-coding-agent@1.6.0", "--ignore-scripts", "--prefix " + prefix, filepath.Join(dir, "pi")} {
+	asset := piAssetName(goosOverride, goarchOverride)
+	for _, want := range []string{"/v" + PiPin + "/" + asset, "SHA256SUMS", filepath.Join(dir, "pi"), piStandaloneBin()} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry-run output %q lacks %q", out.String(), want)
 		}
@@ -791,11 +791,93 @@ func TestInstallPiDryRunNamesPinnedCommandAndWritesNothing(t *testing.T) {
 	}
 }
 
+func makePiTestTarGz(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		hdr := &tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func stubPiRelease(t *testing.T, tgz []byte, sumOverride string) {
+	t.Helper()
+	asset := piAssetName(goosOverride, goarchOverride)
+	sum := sha256.Sum256(tgz)
+	sumHex := hex.EncodeToString(sum[:])
+	if sumOverride != "" {
+		sumHex = sumOverride
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v" + PiPin + "/SHA256SUMS":
+			_, _ = fmt.Fprintf(w, "%s  %s\n", sumHex, asset)
+		case "/v" + PiPin + "/" + asset:
+			_, _ = w.Write(tgz)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	prevURL, prevClient := piReleaseBaseURL, httpClient
+	piReleaseBaseURL, httpClient = srv.URL, srv.Client()
+	t.Cleanup(func() { piReleaseBaseURL, httpClient = prevURL, prevClient })
+}
+
+func TestInstallPiStandaloneVerifiesChecksumAndLinksWithoutNode(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	stubDeps(t, goosOverride, map[string]string{}, nil) // zero node or npm present
+	oldDir := filepath.Join(piStandaloneRoot(), "v0.0.1")
+	if err := os.MkdirAll(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tgz := makePiTestTarGz(t, map[string]string{"pi/pi": "#!/bin/sh\necho 1.6.0\n", "pi/package.json": "{}"})
+	stubPiRelease(t, tgz, "")
+	var out bytes.Buffer
+	if err := installPi(context.Background(), &out, paths.BinDir(), false); err != nil {
+		t.Fatalf("installPi standalone: %v\n%s", err, out.String())
+	}
+	link, err := os.Readlink(filepath.Join(paths.BinDir(), "pi"))
+	if err != nil || link != piStandaloneBin() {
+		t.Fatalf("bin/pi link = (%q, %v), want %q", link, err, piStandaloneBin())
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Errorf("old standalone release %s was not pruned", oldDir)
+	}
+	if got := PiNodePathEnv(context.Background()); got != nil {
+		t.Errorf("PiNodePathEnv with standalone = %v, want nil", got)
+	}
+}
+
+func TestInstallPiStandaloneBadChecksumDoesNotFallback(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	tgz := makePiTestTarGz(t, map[string]string{"pi/pi": "bin"})
+	stubPiRelease(t, tgz, strings.Repeat("0", 64))
+	err := installPi(context.Background(), io.Discard, paths.BinDir(), false)
+	if !errors.Is(err, errPiChecksum) {
+		t.Fatalf("bad checksum err = %v, want errPiChecksum (no fallback)", err)
+	}
+}
+
 func TestInstallPiWithoutNpmFailsWithNodeHint(t *testing.T) {
 	stubDeps(t, "linux", map[string]string{"node": "/usr/bin/node"}, nil)
-	err := installPi(context.Background(), io.Discard, t.TempDir(), false)
+	err := installPiNpm(context.Background(), io.Discard, t.TempDir(), false)
 	if err == nil || !strings.Contains(err.Error(), "no Node 22.19+") || !strings.Contains(err.Error(), "run: ") {
-		t.Fatalf("installPi without npm = %v, want a no-usable-node error with the node hint", err)
+		t.Fatalf("installPiNpm without npm = %v, want a no-usable-node error with the node hint", err)
 	}
 }
 
@@ -805,9 +887,9 @@ func TestInstallPiRefusesOldNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubDeps(t, "linux", map[string]string{"node": fake, "npm": "/usr/bin/npm"}, nil)
-	err := installPi(context.Background(), io.Discard, t.TempDir(), false)
+	err := installPiNpm(context.Background(), io.Discard, t.TempDir(), false)
 	if err == nil || !strings.Contains(err.Error(), `PATH node "20.1.0"`) {
-		t.Fatalf("installPi with Node 20 = %v, want an older-than-22.19 refusal", err)
+		t.Fatalf("installPiNpm with Node 20 = %v, want an older-than-22.19 refusal", err)
 	}
 }
 

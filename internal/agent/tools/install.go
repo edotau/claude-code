@@ -34,6 +34,7 @@ var (
 	copilotInstallScriptURL  = "https://gh.io/copilot-install"
 	opencodeInstallScriptURL = "https://opencode.ai/install"
 	codexReleaseURL          = "https://api.github.com/repos/openai/codex/releases/latest"
+	piReleaseBaseURL         = "https://github.com/earendil-works/pi/releases/download"
 	agyInstallScriptURL      = "https://antigravity.google/cli/install.sh"
 	tailscaleInstallScript   = "https://tailscale.com/install.sh"
 	tailscaleStaticURL       = "https://pkgs.tailscale.com/stable/"
@@ -141,11 +142,23 @@ const (
 
 var errNoPiNode = errors.New("no Node " + piMinNode + "+ on PATH, under nvm or under mise")
 
-// installPi installs the pinned Pi into <state>/pi/npm without lifecycle scripts and links dir/pi to its bin.
+// installPi prefers the official standalone GitHub Release binary (SHA-256 verified) and falls back to npm.
 func installPi(ctx context.Context, w io.Writer, dir string, dryRun bool) error {
 	if !paths.SamePath(dir, paths.BinDir()) {
 		dir = redirectToBinDir(w, "pi links only from this config dir's bin/")
 	}
+	if piAssetName(goosOverride, goarchOverride) != "" {
+		err := installPiStandalone(ctx, w, dir, dryRun)
+		if err == nil || errors.Is(err, errPiChecksum) {
+			return err
+		}
+		fmt.Fprintf(w, "  fallback standalone failed (%v); trying npm\n", err)
+	}
+	return installPiNpm(ctx, w, dir, dryRun)
+}
+
+// installPiNpm installs the pinned Pi into <state>/pi/npm without lifecycle scripts and links dir/pi to its bin.
+func installPiNpm(ctx context.Context, w io.Writer, dir string, dryRun bool) error {
 	prefix := piPrefix()
 	args := []string{"install", "--prefix", prefix, "--ignore-scripts", "--no-fund", "--no-audit", piNpmPackage + "@" + PiPin}
 	target := filepath.Join(prefix, "node_modules", ".bin", "pi")
