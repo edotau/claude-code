@@ -19,7 +19,7 @@ proxy teams, catalog sync, read-only API/cost): `docs/reference/proxy-and-databr
 | Source order | First non-empty wins: canonical env (`ANTHROPIC_KEY`) → vault (AES-256-GCM) → `auth.env` (`ANTHROPIC_API_KEY`) → `auth.file` → `auth.command` (cached `auth.ttl` s, default 300, re-run on 401). Sealed `oauth`/`m2m`/`pat` live in vault only; `cli` profiles use the CLI login |
 | Helper & redaction | `claude-code resolve --secret --profile <p>` is Claude Code's `apiKeyHelper`; no key lands in `settings.json`. Credential verbs redact unless `--secret` (main only, R14). Leaves receive secrets via vault `@secret` or overlay `set` `@secret:<NAME>` |
 | Vault key | 32 random bytes from `HARNESS_VAULT_KEY` → OS keyring (`claude-code`) → `key_command` (JSON argv, no shell); no key file written. `vault.AdoptEnvKey` strips `HARNESS_VAULT_KEY` from child env except the launched Claude session; `vault rotate-secret` re-seals keeping old keys |
-| Databricks & transcripts | `oauth` seals refresh+access together, `pat` is sealed, `m2m` mints from sealed SP secret (`databricks token --copy` clears after 30 s). `doctor secrets` only scans (7 d default, `--days 0` all); `--fix` masks idle Claude and harness transcripts in place (Codex and Copilot stores are not covered); `doctor scan\|git` audit leaks |
+| Databricks & transcripts | `oauth` seals refresh+access together, `pat` is sealed, `m2m` mints from sealed SP secret (`databricks token --copy` clears after 30 s; a clipboard manager or killed clear process can retain it). `doctor secrets` only scans (7 d default, `--days 0` all); `--fix` masks idle Claude and harness transcripts in place (Codex and Copilot stores are not covered); `doctor scan\|git` audit leaks |
 
 ```bash
 claude-code vault set [secrets KEY]               # bare on a terminal = guided dialog
@@ -47,7 +47,7 @@ claude-code doctor scan|git|secrets               # leak audits; never print val
 | Topic | Rule |
 | --- | --- |
 | Pairing & identity | A u2m (`oauth`) row may pair `auth.spClientId` + sealed `DATABRICKS_<PROFILE>_M2M`. Paired rows mint the SP first and fall back to user login with a one-line note on missing/rejected secret; `--user` (overlay `identity: "user"`) forces user login only |
-| Browser | Opens only for interactive `databricks login` without a stored SP secret (or with `--user`/`--remote`). `--remote <host>` signs in and seals here (`--host` forwards callback); default remote uses first `CLAUDE_REMOTE_HOST` |
+| Browser | Opens only for interactive `databricks login` without a stored SP secret (or with `--user`/`--remote`). `--remote <host>` signs in and seals here (`--host` forwards callback); default remote uses first `CLAUDE_REMOTE_HOST` (unless `--no-browser`, `--paste`, or on that host) |
 | Dead login | Stored in `state/harness/cache/login-state/<profile>.json`; reported by doctor, `databricks check --all`, status line and proxy errors. Never re-probed on a timer; sealing a login clears it |
 | Refresh & throttling | Background refresh before expiry; callers wait only in the last minute. A single-use u2m refresh runs to its vault write (proxy stop/exit/launcher wait up to 2m15s; kill mid-exchange loses the login — renew via `databricks login --profile <p>`). SP mints/listings retry 3× with `Retry-After`; u2m refresh/code never resends after any HTTP reply; 401/403 adopts a peer-minted token |
 

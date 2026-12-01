@@ -156,8 +156,9 @@ returns or precedes a JSON fence; tool/JSON-only returns build it from `unfixed`
 
 **Typed return (last):** End with one fenced `json` block after `UNFIXED:` (no prose after), with `status`
 (`DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`), `summary`, `unfixed`, `tests` (`executed|judged|unknown`), `method`
-(`solo|fleet`), `changes` (required when owning files) and `subtree_index` (verified `[file:symbol]` or `["None"]`).
-Shape
+(`solo|fleet`), `changes` (required when owning files) and `subtree_index` (one entry per dir/file read or owned,
+verified `[file:symbol]` cited on interface/invariants/side_effects, never inferred from filenames; or `["None"]`).
+`UNFIXED:` precedes the JSON fence (text-only returns end with it). Shape
 `{"status":"DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED","summary":"","unfixed":[],"subtree_index":[{"path":"","summary":"","interface":[],"invariants":[],"key_files":[],"side_effects":[]}],"changes":[{"file":"","line":0,"what":"","assumption":""}],"method":"solo|fleet","tests":"judged|executed|unknown"}`.
 
 **Review request:** `evaluate-code`'s own report format and verdict (`SHIP \| FIX REQUIRED \| BLOCK`); verdict

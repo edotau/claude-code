@@ -386,7 +386,7 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 	writeFile("skills/golang/SKILL.md", "---\nname: golang\ndescription: Go patterns.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n")
 
 	brief, err := RenderBrief(BriefInput{
-		Task: "Update hook.", Owned: []string{"internal/hooks/safety.go"}, Role: "implementer",
+		Task: "Update hook.", Owned: []string{"internal/hooks/safety.go"}, Role: "implementer", Workdir: cfg,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -399,6 +399,21 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("brief missing %q:\n%s", want, brief)
+		}
+	}
+
+	extBrief, err := RenderBrief(BriefInput{
+		Task: "Update hook.", Owned: []string{"internal/hooks/safety.go"}, Role: "implementer", Workdir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(extBrief, "skills/golang/SKILL.md") {
+		t.Errorf("external brief missing global skill:\n%s", extBrief)
+	}
+	for _, drop := range []string{"rules/harness/hooks.md", "docs/reference/hook-details.md"} {
+		if strings.Contains(extBrief, drop) {
+			t.Errorf("external brief leaked harness doc %q:\n%s", drop, extBrief)
 		}
 	}
 }
