@@ -604,14 +604,7 @@ func cleanIndexFile(file string, entry []byte, indexTime time.Time) bool {
 }
 
 func dirtyConfigSafe(gitDir, common string) bool {
-	home, _ := os.UserHomeDir()
-	xdg := os.Getenv("XDG_CONFIG_HOME")
-	if xdg == "" {
-		xdg = filepath.Join(home, ".config")
-	}
-	files := []string{filepath.Join(common, "config"), filepath.Join(home, ".gitconfig"), filepath.Join(xdg, "git", "config")}
-	files = append(files, "/etc/gitconfig", "/usr/local/etc/gitconfig", "/opt/homebrew/etc/gitconfig")
-	for _, f := range files {
+	for _, f := range dirtyConfigFiles(common) {
 		raw, err := os.ReadFile(f)
 		if err != nil && !os.IsNotExist(err) {
 			return false
@@ -622,6 +615,30 @@ func dirtyConfigSafe(gitDir, common string) bool {
 	}
 	_, err := os.Lstat(filepath.Join(gitDir, "config.worktree"))
 	return os.IsNotExist(err)
+}
+
+// dirtyConfigFiles is every config file git reads for common, honoring GIT_CONFIG_GLOBAL/SYSTEM/NOSYSTEM as git does.
+func dirtyConfigFiles(common string) []string {
+	files := []string{filepath.Join(common, "config")}
+	if global, ok := os.LookupEnv("GIT_CONFIG_GLOBAL"); ok {
+		files = append(files, global)
+	} else {
+		home, _ := os.UserHomeDir()
+		xdg := os.Getenv("XDG_CONFIG_HOME")
+		if xdg == "" {
+			xdg = filepath.Join(home, ".config")
+		}
+		files = append(files, filepath.Join(home, ".gitconfig"), filepath.Join(xdg, "git", "config"))
+	}
+	switch strings.ToLower(os.Getenv("GIT_CONFIG_NOSYSTEM")) {
+	case "1", "true", "yes", "on":
+	default:
+		if system, ok := os.LookupEnv("GIT_CONFIG_SYSTEM"); ok {
+			return append(files, system)
+		}
+		files = append(files, "/etc/gitconfig", "/usr/local/etc/gitconfig", "/opt/homebrew/etc/gitconfig")
+	}
+	return files
 }
 
 // plainDirtyConfig accepts only simple settings whose meaning cannot alter content or checkout discovery.

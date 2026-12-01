@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -90,9 +89,6 @@ func quietEnv() bool {
 
 // configExcludes is rtk's exclude_commands as word lists; ok false when the config is absent or holds anything else.
 func configExcludes() (excludes [][]string, ok bool) {
-	if runtime.GOOS == "linux" && os.Getenv("XDG_CONFIG_HOME") != "" {
-		return nil, false // rtk may read another config than paths.RTKConfig
-	}
 	file := paths.RTKConfig()
 	if file == "" {
 		return nil, false

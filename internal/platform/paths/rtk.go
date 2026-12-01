@@ -33,7 +33,7 @@ func RTKBinary() string {
 	return ""
 }
 
-// RTKConfig is rtk's own config.toml (macOS Application Support, else ~/.config); "" on Windows or with no home.
+// RTKConfig is rtk's config.toml (macOS Application Support, else absolute XDG_CONFIG_HOME, else ~/.config).
 func RTKConfig() string {
 	home, err := os.UserHomeDir()
 	switch {
@@ -41,6 +41,9 @@ func RTKConfig() string {
 		return ""
 	case runtime.GOOS == "darwin":
 		return filepath.Join(home, "Library", "Application Support", "rtk", "config.toml")
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) { // rtk's dirs::config_dir ignores a relative value
+		return filepath.Join(xdg, "rtk", "config.toml")
 	}
 	return filepath.Join(home, ".config", "rtk", "config.toml")
 }
