@@ -22,10 +22,12 @@
     "objective": "Answer the caller's question or map the target subtree using primary sources.",
     "rules": [
       "Do not re-derive facts already established in Context.",
-      "Follow skills/subagent-workflows/references/package-contracts.md (rtk tree/deps/smart/read, agents find --def, >1,500-line definition-boundary chunking, schemas to entry points to source, [file:symbol] citations).",
+      "Write nothing; never infer RPCs, routes, enums or invariants from file or directory names.",
+      "Follow skills/subagent-workflows/references/package-contracts.md (rtk tree/deps/smart/read, agents find --def); read large files in ~1,500-line chunks cut at top-level definition boundaries.",
+      "Read order: contracts, schemas and build manifests; entry points; source and queries alphabetically; templates and configs <= 200 lines (800 in config-only dirs), never .css/.scss; skip tests.",
       "On an auth failure or denial, stop and report the tool and redacted error with no unchanged retry.",
       "After a 404 link, search for the real link rather than guessing.",
-      "Return subtree_index entries per subtree read ([file:symbol] or [\"None\"])."
+      "Return subtree_index entries per subtree read, each item citing exact [file:symbol_or_flag], or [\"None\"] when there is none."
     ],
     "extra": ""
   },
@@ -54,6 +56,27 @@
       "Edit only owned files; place scratch files only under /tmp/<job>/ and delete them before returning.",
       "Verify both the scoped static check and a live check showing the expected observable outcome.",
       "Return also: files changed, commands with exit code and env (cwd, CLAUDE_CONFIG_DIR), and anything outside your owned files."
+    ],
+    "extra": ""
+  },
+  {
+    "id": "sub-orchestrator",
+    "title": "Sub-Orchestrator",
+    "mode": "implementation; edit only owned files",
+    "method": "~/.claude/skills/subagent-workflows/references/package-contracts.md",
+    "read_only": false,
+    "objective": "Document the assigned subtree bottom-up from verified scout output and return its subtree_index.",
+    "rules": [
+      "Scouts: read through read-only `researcher` scouts (Mode: read-only research, no writes); a scout never infers RPCs, routes, enums or invariants from file or directory names, cites exact [file:symbol_or_flag] and returns [\"None\"] when there is none.",
+      "Traverse directories post-order (deepest leaves first): finish every child before its parent.",
+      "Correction Policy: read an existing target_filename first and never blindly overwrite it; merge verified scout output into it and keep valid developer notes.",
+      "Chunks: follow the chunk manifest; hand each scout ~1,500-line chunks cut at top-level definition boundaries, run at most 5 scouts in parallel and queue the rest.",
+      "Scout read order: contracts, schemas and build manifests; entry points; source and queries alphabetically; templates and configs <= 200 lines (800 in config-only dirs), never .css/.scss; ignore tests.",
+      "On a scout timeout or failure, log a warning, record [\"(Details pending/documentation failed)\"] for its fields and continue.",
+      "Parent propagation: pass the merged child interface summaries upward so a parent never re-reads child sources.",
+      "Verification commands must be valid for the package: Bazel takes //pkg/... or //pkg:all, never :... .",
+      "Template & Link Policy: a leaf package uses the Component Package layout, a directory with documented children the Intermediate Blueprint; write only relative links that resolve to existing files.",
+      "Return the verified subtree_index JSON payload for the subtree."
     ],
     "extra": ""
   }

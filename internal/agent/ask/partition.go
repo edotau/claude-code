@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/pack"
+	"github.com/edotau/claude-code/internal/agent/waves"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -44,7 +46,11 @@ func (r *askRun) partitionMode() (int, bool) {
 	if w == nil {
 		w = os.Stdout
 	}
-	o := PartitionChunkOpts{EmitDir: r.f.emitDir, Agent: r.conf.name, Task: strings.Join(r.pos, " "), JSON: r.f.format == helptext.JSON}
+	ag := ""
+	if r.typed("agent") {
+		ag = r.conf.name
+	}
+	o := PartitionChunkOpts{EmitDir: r.f.emitDir, Agent: ag, Task: strings.Join(r.pos, " "), JSON: r.f.format == helptext.JSON}
 	if err := PartitionChunks(w, root, res, o); err != nil {
 		return r.fail(err, 1)
 	}
@@ -66,7 +72,11 @@ func PartitionChunks(w io.Writer, root string, res plans.PartitionResult, o Part
 	if o.EmitDir != "" {
 		task := cmp.Or(strings.TrimSpace(o.Task), defaultPartitionTask)
 		// The printed task lines name claude too (plans.PartitionResult.Render); a waves row needs an agent.
-		if err := emitPartitionBundle(o.EmitDir, plan, cmp.Or(o.Agent, agentid.Claude), task); err != nil {
+		fallback := o.Agent
+		if waves.RosterAgent(fallback) {
+			fallback = agentid.Claude
+		}
+		if err := emitPartitionBundle(o.EmitDir, plan, fallback, task, waves.LoadRoster(o.Agent)); err != nil {
 			return err
 		}
 	}
@@ -85,8 +95,20 @@ func PartitionChunks(w io.Writer, root string, res plans.PartitionResult, o Part
 	return nil
 }
 
+// rowRoute is one bundle row's agent and route: the overlay for ask.jsonl, the provider·profile for waves.jsonl.
+type rowRoute struct{ agent, overlay, profile string }
+
+// partitionRowRoute is row i's roster worker round-robin, or the pinned agent on its own route with no workers.
+func partitionRowRoute(i int, agentName string, workers []waves.Worker) rowRoute {
+	if len(workers) == 0 {
+		return rowRoute{agent: agentName}
+	}
+	w := workers[i%len(workers)]
+	return rowRoute{agent: w.Agent, overlay: w.Overlay(), profile: w.Row(i / len(workers))}
+}
+
 // emitPartitionBundle writes plan.json, per-partition chunk sidecars, ask.jsonl (--batch), and waves.jsonl (--waves).
-func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task string) error {
+func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task string, workers []waves.Worker) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -107,11 +129,11 @@ func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task st
 		if err := os.WriteFile(chunkPath, append(cb, '\n'), 0o600); err != nil {
 			return err
 		}
-		prompt := partitionWorkerPrompt(task, p, chunkPath)
-		if err := encodeBatchRow(&askBuf, p, agentName, plan.Root, prompt); err != nil {
+		prompt, rt := partitionWorkerPrompt(task, p, chunkPath), partitionRowRoute(i, agentName, workers)
+		if err := encodeBatchRow(&askBuf, p, rt, plan.Root, prompt); err != nil {
 			return err
 		}
-		if err := encodeWaveRow(&waveBuf, i+1, p, agentName, prompt); err != nil {
+		if err := encodeWaveRow(&waveBuf, i+1, p, rt, prompt); err != nil {
 			return err
 		}
 	}
@@ -121,20 +143,28 @@ func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task st
 	return os.WriteFile(filepath.Join(dir, "waves.jsonl"), waveBuf.Bytes(), 0o600)
 }
 
+// partitionWorkerPrompt is the task, the partition's chunk manifest and the sub-orchestrator role's rules (roles.json).
 func partitionWorkerPrompt(task string, p pack.Partition, chunkPath string) string {
-	return fmt.Sprintf("%s\n\nPartition: %s (root: %s; %d files, %d chunks).\nRead chunk manifest: %s\n"+
-		"Traverse directories post-order (deepest leaves first) and cite every entry as [file:symbol].",
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nPartition: %s (root: %s; %d files, %d chunks).\nRead chunk manifest: %s\n",
 		task, p.ID, p.Root, len(p.Files), len(p.Chunks), chunkPath)
+	role, _ := agent.RoleByID(waves.SubOrchestratorRole)
+	fmt.Fprintf(&b, "\n%s flow (%s):", role.Title, role.Method)
+	for _, rule := range role.Rules {
+		b.WriteString("\n- " + rule)
+	}
+	return b.String()
 }
 
-func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, agentName, root, prompt string) error {
+func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, rt rowRoute, root, prompt string) error {
 	row := struct {
-		ID      string   `json:"id"`
-		Agent   string   `json:"agent,omitempty"`
-		Prompt  string   `json:"prompt"`
-		Workdir string   `json:"workdir"`
-		Own     []string `json:"own,omitempty"`
-	}{ID: p.ID, Agent: agentName, Prompt: prompt, Workdir: root, Own: p.Owns}
+		ID      string          `json:"id"`
+		Agent   string          `json:"agent,omitempty"`
+		Overlay json.RawMessage `json:"overlay,omitempty"`
+		Prompt  string          `json:"prompt"`
+		Workdir string          `json:"workdir"`
+		Own     []string        `json:"own,omitempty"`
+	}{ID: p.ID, Agent: rt.agent, Overlay: json.RawMessage(rt.overlay), Prompt: prompt, Workdir: root, Own: p.Owns}
 	b, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -147,9 +177,9 @@ func encodeBatchRow(buf *bytes.Buffer, p pack.Partition, agentName, root, prompt
 	return nil
 }
 
-func encodeWaveRow(buf *bytes.Buffer, idx int, p pack.Partition, agentName, prompt string) error {
+func encodeWaveRow(buf *bytes.Buffer, idx int, p pack.Partition, rt rowRoute, prompt string) error {
 	row := plans.WaveTask{
-		Wave: 1, ID: fmt.Sprintf("1.%d", idx), Agent: agentName, Task: prompt, Owns: p.Owns,
+		Wave: 1, ID: fmt.Sprintf("1.%d", idx), Agent: rt.agent, Profile: rt.profile, Task: prompt, Owns: p.Owns,
 	}
 	b, err := json.Marshal(row)
 	if err != nil {

@@ -2,6 +2,7 @@ package waves
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,13 +13,103 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
+
+// Worker is one roster agent on the one provider it runs on; Profiles are its ready registry rows there.
+type Worker struct {
+	Agent, Provider string
+	Profiles        []string
+}
+
+// Overlay is the worker's route unit as overlay JSON: its provider with the pool pick.
+func (w Worker) Overlay() string {
+	var o agentconfig.Overlay
+	o.Provider, o.Profile = w.Provider, route.AutoArm
+	return o.Doc()
+}
+
+// Row is the worker's nth ready registry row as provider·profile, for a plan row that carries no overlay.
+func (w Worker) Row(n int) string { return w.Provider + "·" + w.Profiles[n%len(w.Profiles)] }
+
+// RosterAgent reports whether name asks for the roster spread, not one pinned agent.
+func RosterAgent(name string) bool { return name == "" || name == "auto" || name == "roster" }
+
+// RosterWorkers is one worker per agent with a ready row, preferring its declared relay provider (else largest pool).
+func RosterWorkers(options []agent.Option) []Worker {
+	pref := assets.RelayOverlayProviders()
+	if pref == nil {
+		pref = map[string]string{}
+	}
+	pref[agentid.Claude] = "anthropic"
+	var out []Worker
+	for _, w := range groupReadyWorkers(options) {
+		i := slices.IndexFunc(out, func(b Worker) bool { return b.Agent == w.Agent })
+		if i < 0 {
+			out = append(out, w)
+		} else if betterWorker(w, out[i], pref[w.Agent]) {
+			out[i] = w
+		}
+	}
+	return out
+}
+
+func groupReadyWorkers(options []agent.Option) []Worker {
+	var all []Worker
+	for _, o := range options {
+		if !o.Ready || (o.Models != nil && len(o.Models) == 0) {
+			continue
+		}
+		i := slices.IndexFunc(all, func(w Worker) bool { return w.Agent == o.Agent && w.Provider == o.Provider })
+		if i < 0 {
+			all, i = append(all, Worker{Agent: o.Agent, Provider: o.Provider}), len(all)
+		}
+		all[i].Profiles = append(all[i].Profiles, o.Profile)
+	}
+	return all
+}
+
+func betterWorker(cand, cur Worker, want string) bool {
+	if want != "" && (cand.Provider == want) != (cur.Provider == want) {
+		return cand.Provider == want
+	}
+	return len(cand.Profiles) > len(cur.Profiles)
+}
+
+// LoadRoster is the ready roster from the registry; nil when name pins one agent or nothing is ready.
+func LoadRoster(name string) []Worker {
+	if !RosterAgent(name) {
+		return nil
+	}
+	reg, err := providers.Load()
+	if err != nil {
+		return nil
+	}
+	return RosterWorkers(agent.AvailableOptions(reg, time.Now()))
+}
+
+// AssignRoster spreads specs round-robin over workers, each leaf on its worker's provider; no workers changes nothing.
+func AssignRoster(specs []Spec, workers []Worker) []Spec {
+	if len(workers) == 0 {
+		return specs
+	}
+	out := slices.Clone(specs)
+	for i := range out {
+		w := workers[i%len(workers)]
+		out[i].Agent, out[i].Provider = w.Agent, w.Provider
+	}
+	return out
+}
 
 // LaunchFunc is Launch's signature; a caller's test seam passes its own.
 type LaunchFunc func(ctx context.Context, executable string, specs []Spec, options LaunchOptions) ([]Envelope, error)
@@ -81,8 +172,8 @@ func partitionLargeLine(res plans.PartitionResult) string {
 	return fmt.Sprintf("large: %d packages; queued as %d chunks in %d waves", res.Counts.Packages, res.Chunks, res.Waves)
 }
 
-// partitionWaveSize is the in-flight dispatch cap, the same one `plan ready` counts slots against.
-func partitionWaveSize() int { return max(router.CurrentLimits().Total, 1) }
+// partitionWaveSize is the in-flight dispatch cap `plan ready` counts slots against, at most MaxPartitionWorkers.
+func partitionWaveSize() int { return min(max(router.CurrentLimits().Total, 1), MaxPartitionWorkers) }
 
 // PartitionLeaf is one dispatched partition's outcome.
 type PartitionLeaf struct {
@@ -264,8 +355,9 @@ func printContractFindings(findings []ContractFinding) {
 	}
 }
 
-// PartitionWaves launches specs bottom-up (deepest first) size at a time, propagating merged SubtreeIndex upward.
+// PartitionWaves launches specs bottom-up (deepest first), min(size, MaxPartitionWorkers) at a time, index upward.
 func PartitionWaves(ctx context.Context, specs []Spec, lOpts LaunchOptions, size int, launch LaunchFunc) ([]Envelope, error) {
+	size = max(min(size, MaxPartitionWorkers), 1)
 	var envs []Envelope
 	var runErr error
 	tiers := PostOrderSpecs(specs)
@@ -346,13 +438,7 @@ func PrintLeafLines(leaves []PartitionLeaf) {
 }
 
 func buildPartitionLaunch(res plans.PartitionResult, o PartitionRun, routeArgs []string) ([]Spec, LaunchOptions, error) {
-	var specs []Spec
-	var err error
-	if o.Contract {
-		specs, err = ContractSpecs(res, o.Task, o.Agent, o.Top, o.TargetFile)
-	} else {
-		specs, err = PartitionSpecs(res, o.Task, o.Agent, o.Top)
-	}
+	specs, err := partitionLeafSpecs(res, o, routeArgs)
 	if err != nil {
 		return nil, LaunchOptions{}, err
 	}
@@ -364,10 +450,43 @@ func buildPartitionLaunch(res plans.PartitionResult, o PartitionRun, routeArgs [
 	if o.ReadOnly {
 		lOpts.OutputSchema = wire.HandbackSchema(false)
 		for i := range specs {
-			specs[i].Mode, specs[i].Verify = "read-only review", "true"
+			specs[i].Mode, specs[i].Verify, specs[i].Role = "read-only review", "true", ScoutRole
 		}
 	}
 	return specs, lOpts, nil
+}
+
+// partitionLeafSpecs builds the leaves, spread over the ready roster unless the caller pinned an agent or a route.
+func partitionLeafSpecs(res plans.PartitionResult, o PartitionRun, routeArgs []string) ([]Spec, error) {
+	pinned := o.Agent
+	if RosterAgent(pinned) {
+		pinned = "" // the spread names each row's agent; with nothing ready the batch default runs, as before
+	}
+	build := func() ([]Spec, error) { return PartitionSpecs(res, o.Task, pinned, o.Top) }
+	if o.Contract {
+		build = func() ([]Spec, error) { return ContractSpecs(res, o.Task, pinned, o.Top, o.TargetFile) }
+	}
+	specs, err := build()
+	if err != nil || pinned != "" {
+		return specs, err
+	}
+	if routed, err := routePinned(routeArgs); err != nil || routed { // a batch-wide route must agree with every line's
+		return specs, err
+	}
+	return AssignRoster(specs, LoadRoster(o.Agent)), nil
+}
+
+// routePinned reports a typed --overlay in routeArgs that names an agent or a route for every leaf.
+func routePinned(routeArgs []string) (bool, error) {
+	_, doc, err := mergeRouteOverlay(routeArgs, agentconfig.Overlay{})
+	if err != nil || doc == "" { // Doc is "" for an empty overlay
+		return false, err
+	}
+	var ov agentconfig.Overlay
+	if err := json.Unmarshal([]byte(doc), &ov); err != nil {
+		return false, err
+	}
+	return ov.Provider != "" || ov.Profile != "" || ov.Agent != "", nil
 }
 
 // CollectPartitionLeaves pairs each spec with its envelope by slugged task id; a spec with none is a failed leaf.

@@ -60,7 +60,7 @@ func buildOptions(reg *providers.Registry, st router.State, now time.Time) []Opt
 			held = heldModels(p, st, now)
 		}
 		for _, a := range agents {
-			if optionServes(a, p) {
+			if OptionServes(a, p) {
 				out = append(out, Option{Agent: a, Provider: p.Provider, Profile: p.Name, Billing: router.DefaultBilling(p),
 					Ready: why == "", Reason: why, Models: models, Held: held})
 			}
@@ -69,8 +69,8 @@ func buildOptions(reg *providers.Registry, st router.State, now time.Time) []Opt
 	return out
 }
 
-// optionServes is CanServe plus claude, which runs on its own login row or any row with an Anthropic route.
-func optionServes(agent string, p *providers.Provider) bool {
+// OptionServes is CanServe plus claude, which runs on its own login row or any row with an Anthropic route.
+func OptionServes(agent string, p *providers.Provider) bool {
 	if agent != agentid.Claude {
 		return CanServe(agent, p)
 	}

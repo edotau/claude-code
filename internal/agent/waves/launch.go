@@ -34,7 +34,18 @@ type Spec struct {
 	Owns                                            []string
 	Scope                                           string // dry-run only: scoped or detect-only
 	Waits                                           string // dry-run only: the siblings it waits on, or its hold
+	Provider                                        string // roster rows: the one provider the leaf runs on (pool pick)
+	Role                                            string // the roles.json row its brief carries, "" for none
 }
+
+// The roles.json rows partition leaves carry: the EGM Step 4 worker and its read-only scout.
+const (
+	SubOrchestratorRole = "sub-orchestrator"
+	ScoutRole           = "researcher"
+)
+
+// MaxPartitionWorkers is the EGM cap on sub-orchestrator workers in flight; the rest queue for the next wave.
+const MaxPartitionWorkers = 5
 
 // LeafID is the task id a leaf spec gets in its envelope.
 func LeafID(slug, id string) string { return slug + "-" + id }
@@ -78,9 +89,10 @@ func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFi
 		if err != nil {
 			return nil, err
 		}
-		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns,
+		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns, Role: SubOrchestratorRole,
 			Task: task + "\n\nMethod: skills/subagent-workflows/references/package-contracts.md\nContext: " +
-				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + strings.Join(owns, ", ") + "."}
+				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + strings.Join(owns, ", ") +
+				".\ntarget_filename: " + cmp.Or(strings.TrimSpace(targetFile), "README.md")}
 	}
 	return specs, nil
 }
@@ -364,9 +376,27 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 		return launchLine{}, fmt.Errorf("wave route: %w", err)
 	}
 	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Agent: spec.Agent, Handback: briefHandback(spec, schema, options),
-		Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode})
+		Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode, Role: spec.Role})
 	if err != nil {
 		return launchLine{}, err
+	}
+	prompt += indexFor(options.SubtreeIndex, spec.Owns, spec.Workdir)
+	profile, overlay := lineRoute(i, spec, options)
+	overlay.OutputSchema = schema
+	line := launchLine{ID: id, Agent: spec.Agent, Profile: profile, Prompt: prompt, Workdir: spec.Workdir, Overlay: json.RawMessage(overlay.Doc()),
+		Tools: launchTools(options), PlanTask: "Phase " + spec.ID, Group: options.Group}
+	if options.Timeout > 0 {
+		line.Timeout = options.Timeout.String()
+	}
+	return line, nil
+}
+
+// lineRoute is leaf i's line profile, or for a roster row the overlay route unit; a wave-wide route wins over it.
+func lineRoute(i int, spec Spec, options LaunchOptions) (string, agentconfig.Overlay) {
+	var overlay agentconfig.Overlay
+	if spec.Provider != "" && options.Provider == "" && len(options.Profiles) == 0 {
+		overlay.Provider, overlay.Profile = spec.Provider, cmp.Or(spec.Profile, route.AutoArm)
+		return "", overlay
 	}
 	profile := spec.Profile
 	if profile == "" && len(options.Profiles) > 0 {
@@ -375,15 +405,7 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 	if profile != "" && options.Provider != "" {
 		profile = options.Provider + "·" + profile
 	}
-	prompt += indexFor(options.SubtreeIndex, spec.Owns, spec.Workdir)
-	var overlay agentconfig.Overlay
-	overlay.OutputSchema = schema
-	line := launchLine{ID: id, Agent: spec.Agent, Profile: profile, Prompt: prompt, Workdir: spec.Workdir, Overlay: json.RawMessage(overlay.Doc()),
-		Tools: launchTools(options), PlanTask: "Phase " + spec.ID, Group: options.Group}
-	if options.Timeout > 0 {
-		line.Timeout = options.Timeout.String()
-	}
-	return line, nil
+	return profile, overlay
 }
 
 // briefHandback is the return text a leaf's brief asks for: pi with tools answers through its handback tool instead.

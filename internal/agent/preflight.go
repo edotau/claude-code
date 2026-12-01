@@ -810,6 +810,12 @@ func ProfileServes(agentName string, p *providers.Provider, model string) (wire,
 	if ready, fresh := router.ServedReady(p, wire, time.Now()); fresh && !ready {
 		return "", "serves no " + wire + " (not a READY endpoint on " + p.Name + ")"
 	}
+	if VaultAgentIsClaude(agentName) {
+		if !OptionServes(agentName, p) {
+			return "", fmt.Sprintf("provider %s serves no anthropic route for %s", p.Name, agentName)
+		}
+		return wire, ""
+	}
 	if ok, why := Serves(agentName, p, wire); !ok {
 		return "", why
 	}

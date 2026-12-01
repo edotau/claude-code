@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
 
 	"github.com/edotau/claude-code/internal/dev/plans"
@@ -439,8 +440,59 @@ func TestContractSpecs(t *testing.T) {
 	if err != nil || len(contracts) != 2 {
 		t.Fatalf("ContractSpecs = %+v, err %v", contracts, err)
 	}
-	if !slices.Equal(contracts[0].Owns, []string{"./a/README.md"}) || !strings.Contains(contracts[0].Task, "Context: ./a/x.go") {
+	if !slices.Equal(contracts[0].Owns, []string{"./a/README.md"}) || !strings.Contains(contracts[0].Task, "Context: ./a/x.go") ||
+		contracts[0].Role != SubOrchestratorRole || !strings.Contains(contracts[0].Task, "target_filename: README.md") {
 		t.Fatalf("contract spec 0 = %+v", contracts[0])
+	}
+}
+
+func TestRosterWorkersPrefersRelayProvider(t *testing.T) {
+	opts := []agent.Option{
+		{Agent: "gemini", Provider: "databricks", Profile: "ws1", Ready: true},
+		{Agent: "gemini", Provider: "databricks", Profile: "ws2", Ready: true},
+		{Agent: "gemini", Provider: "google", Profile: "g-login", Ready: true},
+		{Agent: "claude", Provider: "databricks", Profile: "ws1", Ready: true},
+		{Agent: "claude", Provider: "anthropic", Profile: "a-login", Ready: true},
+		{Agent: "codex", Provider: "databricks", Profile: "ws1", Ready: true},
+		{Agent: "pi", Provider: "databricks", Profile: "ws2", Ready: true},
+		{Agent: "opencode", Provider: "databricks", Profile: "ws3", Ready: false},
+	}
+	workers := RosterWorkers(opts)
+	byAgent := map[string]string{}
+	for _, w := range workers {
+		byAgent[w.Agent] = w.Provider
+	}
+	want := map[string]string{"gemini": "google", "claude": "anthropic", "codex": "databricks", "pi": "databricks"}
+	if !reflect.DeepEqual(byAgent, want) {
+		t.Fatalf("RosterWorkers providers = %v, want %v", byAgent, want)
+	}
+	specs := AssignRoster([]Spec{{ID: "1.1", Owns: []string{"a"}}, {ID: "1.2", Owns: []string{"b"}}}, workers)
+	lines, err := launchLines(specs, LaunchOptions{Slug: "roster-x", ReportsDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("launchLines: %v", err)
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(lines)), "\n")
+	var row launchLine
+	if err := json.Unmarshal([]byte(first), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.Agent != specs[0].Agent || !strings.Contains(string(row.Overlay), `"provider":"`+specs[0].Provider+`"`) {
+		t.Fatalf("line 0 = %+v, want agent %s overlay provider %s", row, specs[0].Agent, specs[0].Provider)
+	}
+}
+
+func TestPartitionWavesCapsAtMaxWorkers(t *testing.T) {
+	var maxBatch int
+	var seven []Spec
+	for i := range 7 {
+		seven = append(seven, Spec{ID: fmt.Sprintf("1.%d", i+1), Owns: []string{fmt.Sprintf("p%d", i+1)}})
+	}
+	_, _ = PartitionWaves(t.Context(), seven, LaunchOptions{Slug: "cap"}, 10, func(_ context.Context, _ string, batch []Spec, _ LaunchOptions) ([]Envelope, error) {
+		maxBatch = max(maxBatch, len(batch))
+		return nil, nil
+	})
+	if maxBatch != MaxPartitionWorkers {
+		t.Fatalf("maxBatch = %d, want MaxPartitionWorkers (%d)", maxBatch, MaxPartitionWorkers)
 	}
 }
 

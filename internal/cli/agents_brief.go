@@ -51,7 +51,7 @@ func briefInputFlags(fs *flag.FlagSet, input *agent.BriefInput) {
 		return nil
 	})
 	fs.StringVar(&input.Mode, "mode", "", "brief Mode: header line (default: implementation; edit only owned files)")
-	fs.StringVar(&input.Role, "role", "", "role block in the brief: "+strings.Join(agent.RoleIDs(), "|"))
+	fs.StringVar(&input.Role, "role", "", "role block in the brief: "+strings.Join(agent.RoleIDs(), ", "))
 	fs.StringVar(&input.Objective, "objective", "", "one-sentence outcome for the Objective: header")
 	fs.StringVar(&input.Context, "context", "", "evidence, files, dependencies, or prior decisions for Context:")
 	fs.StringVar(&input.Method, "method", "", "skill or workflow method for the Method: header")

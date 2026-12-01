@@ -2,7 +2,7 @@
 name: gemini
 description: |
   Codebase sweeps, targeted traces, cited research and diff review as gemini: a scoped terminal leaf whose work runs
-  as one typed `claude-code agents ask` with overlay `{"agent":"gemini"}` on agy, its own pin (Google first-party).
+  as one typed `claude-code agents ask` with overlay `{"agent":"gemini","provider":"google","profile":"auto"}` on agy (Google first-party).
 color: purple
 tools: [Bash]
 model: haiku
@@ -32,13 +32,14 @@ The one ask (PATH is the file `claude-code agents brief --path gemini` prints; a
 has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"gemini","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"gemini","provider":"google","profile":"auto","timeout":"60m","tools":true}' - < PATH
 ```
 
-No overlay `provider`, `profile` or `model`: the ask runs agy on gemini's own pin (`claude-code gateway resolve gemini`,
-Google first-party) and the model comes from the brief's `Tier:` line, else its wording. Databricks only when the owner
-names it for a dispatch (overlay `"provider":"databricks","profile":"<p>"`, R20); the receipt names what ran. Role
-rotation covers gemini's models too.
+Keep the baked `"provider":"google","profile":"auto"` and omit `model` unless the dispatch explicitly names one: the ask
+stays confined to Google first-party via agy (`claude-code gateway resolve gemini`, never leaking to Databricks or Pi)
+and the model comes from the brief's `Tier:` line, else its wording. Databricks only when the owner names it for a
+dispatch (overlay `"provider":"databricks","profile":"<p>"`, R20); the receipt names what ran. Role rotation covers
+gemini's models too.
 
 ## Owns
 

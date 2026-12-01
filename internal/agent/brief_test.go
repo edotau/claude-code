@@ -333,7 +333,7 @@ func TestReadOwnBriefRefusesFIFO(t *testing.T) {
 
 func TestBriefHeaderFieldsAndRoles(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	wantRoles := []string{"implementer", "researcher", "plan-reviewer", "lane-leaf"}
+	wantRoles := []string{"implementer", "researcher", "plan-reviewer", "lane-leaf", "sub-orchestrator"}
 	if got := RoleIDs(); !reflect.DeepEqual(got, wantRoles) {
 		t.Fatalf("RoleIDs = %q, want %q", got, wantRoles)
 	}

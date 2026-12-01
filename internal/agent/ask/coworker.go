@@ -138,7 +138,10 @@ func autoProviderProfile(ctx context.Context, reg *providers.Registry, provider,
 		AgentName: agentName,
 		Model:     model,
 		Findings: func(p *providers.Provider, ag, m string, _ time.Time) []agent.Finding {
-			if ag != "" && !agent.CanServe(ag, p) {
+			if why := router.RowNotReady(p); why != "" {
+				return []agent.Finding{{Profile: p.Name, Check: "auth", Detail: p.Name + " " + why}}
+			}
+			if ag != "" && !agent.OptionServes(ag, p) {
 				return []agent.Finding{{Profile: p.Name, Check: "agent", Detail: p.Name + " cannot serve " + ag}}
 			}
 			if ag == "" || !typedModel(m) {

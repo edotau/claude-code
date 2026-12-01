@@ -199,6 +199,24 @@ func relayRows(raw []byte) ([]RelayRow, error) {
 	return rows, nil
 }
 
+// RelayOverlayProviders maps each relay's brief agent name to its declared overlay provider ("" omitted).
+func RelayOverlayProviders() map[string]string {
+	rows, err := relayRows(read("agent/relays.json"))
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		var ov struct {
+			Provider string `json:"provider"`
+		}
+		if json.Unmarshal(r.Overlay, &ov) == nil && ov.Provider != "" {
+			out[r.BriefAgent] = ov.Provider
+		}
+	}
+	return out
+}
+
 // RelayPrompt is a relay's fixed prompt on the brief file; over sets overlay keys ("" deletes); verify, owned quoted.
 func RelayPrompt(name, briefPath, workdir string, over map[string]string, verify string, owned []string) (prompt string, ok bool) {
 	rows, err := relayRows(read("agent/relays.json"))

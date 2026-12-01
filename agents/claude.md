@@ -172,7 +172,8 @@ returns or precedes a JSON fence; tool/JSON-only returns build it from `unfixed`
 with `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
 `summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
 unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit; required when you own
-files) and `subtree_index` (one entry per file or directory you read or own). Shape
+files) and `subtree_index` (one entry per dir/file read or owned; cite verified `[file:symbol]` on `interface`,
+`invariants` and `side_effects`, or `["None"]`, never inferred from filenames). Shape
 `{"status":"DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED","summary":"","unfixed":[],"subtree_index":[{"path":"","summary":"","interface":[],"invariants":[],"key_files":[],"side_effects":[]}],"changes":[{"file":"","line":0,"what":"","assumption":""}],"method":"solo|fleet","tests":"judged|executed|unknown"}`.
 
 **Review request:** `evaluate-code`'s own report format and verdict (`SHIP \| FIX REQUIRED \| BLOCK`); verdict

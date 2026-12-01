@@ -961,3 +961,24 @@ func TestRecoverWithoutRetryKeepsUsageError(t *testing.T) {
 		t.Fatalf("exit %d message %q", code, stderr)
 	}
 }
+
+func TestAutoProviderProfileSkipsNotReadyAndServesClaude(t *testing.T) {
+	vaulttest.Use(t)
+	prev := router.OwnLoginState
+	t.Cleanup(func() { router.OwnLoginState = prev })
+	router.OwnLoginState = func(string) providers.AuthState { return providers.AuthState{Present: true} }
+	reg := &providers.Registry{Providers: map[string]*providers.Provider{
+		"a-key":     {Name: "a-key", Provider: "google", Auth: providers.Auth{Type: providers.AuthKey, Env: "MISSING_GOOGLE_KEY"}},
+		"g-login":   {Name: "g-login", Provider: "google", Auth: providers.Auth{Type: providers.AuthCLI, Login: "gemini"}},
+		"ant-login": {Name: "ant-login", Provider: "anthropic", Auth: providers.Auth{Type: providers.AuthCLI, Login: "claude"}},
+	}}
+	ctx := agent.PeekContext(t.Context())
+	gotG, err := autoProviderProfile(ctx, reg, "google", "gemini", "")
+	if err != nil || gotG != "g-login" {
+		t.Fatalf("google:auto = %q, %v; want g-login (skipping uncredentialed a-key)", gotG, err)
+	}
+	gotC, err := autoProviderProfile(ctx, reg, "anthropic", "claude", "")
+	if err != nil || gotC != "ant-login" {
+		t.Fatalf("anthropic:auto = %q, %v; want ant-login for claude", gotC, err)
+	}
+}
