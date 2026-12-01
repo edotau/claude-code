@@ -233,7 +233,7 @@ func liveQueued(main string) ([]worktree.QueuedLane, int) {
 	live := queued[:0]
 	for i, q := range queued {
 		if drop[i] {
-			_ = worktree.Dequeue(q.Lane) // a pruned entry would otherwise be re-read and re-dropped on every prompt
+			_ = worktree.DequeueIf(q.Lane, q.QueuedAt, q.Reason) // skip delete if a worker refreshed the entry meanwhile
 			continue
 		}
 		live = append(live, q)
@@ -264,8 +264,9 @@ func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, m
 		}
 	}
 	hist := slices.DeleteFunc(merged, func(k string) bool { return slices.Contains(keys, k) })
-	hist = hist[max(0, len(hist)-max(0, laneSeenMax-len(keys))):]
-	return keys, lines, append(hist, keys...), fresh
+	out := append(hist, keys...)
+	out = out[max(0, len(out)-laneSeenMax):]
+	return keys, lines, out, fresh
 }
 
 // laneSeenMax caps the per-session seen history, newest kept.

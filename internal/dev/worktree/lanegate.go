@@ -211,7 +211,7 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 		return nil
 	}
 	key := reviewKey(ctx, plan)
-	if key != "" && req.review != nil && req.review.key == key {
+	if req.review.matches(plan.WorktreePath, key) {
 		return nil
 	}
 	v, why, err := reviewOf(ctx, plan.WorktreePath, plan.TargetOID)
@@ -222,14 +222,22 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 		return fmt.Errorf("lane not ready, not promoting: %s; review it first: %s: %w: %w", why, reviewCmd(plan.WorktreePath, plan.TargetOID), errReviewNotClean, ErrLandRefused)
 	}
 	if req.review != nil {
-		req.review.key = key
+		req.review.key, req.review.id, req.review.reviewed = key, v.ID, v.Reviewed
 	}
 	fmt.Fprintf(req.Out, "review: clean (ledger %s)\n", v.ID)
 	return nil
 }
 
-// landReview memoizes a successful review only for a clean lane at the same head and target in one land attempt.
-type landReview struct{ key string }
+// landReview memoizes a verified PatchID match for a clean lane and ledger identity within one land attempt.
+type landReview struct{ key, id, reviewed string }
+
+func (r *landReview) matches(tree, key string) bool {
+	if r == nil || key == "" || r.key != key {
+		return false
+	}
+	v, err := LaneReviewReader(tree)
+	return err == nil && v.ID == r.id && v.Reviewed == r.reviewed && v.Problem() == "" && !v.owesMain()
+}
 
 func reviewKey(ctx context.Context, plan *LandPlan) string {
 	out, err := runGit(ctx, plan.WorktreePath, nil, "status", "--porcelain", "--untracked-files=normal")

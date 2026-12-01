@@ -938,21 +938,44 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
 	}
-	if x.Action == "contest" {
-		if path, line, _ := leadingCite(x.Cite); line > 0 {
-			x.Cite = fmt.Sprintf("%s:%d", path, line)
-		}
-	}
-	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
+	cite, reason := normalizeContest(x)
+	if err := s.resolve(d.root, f.ID, x.Action, cite); err != nil {
 		loopLogf("%s: stays open: %v", f.ID, err)
 		return
 	}
+	recordFindingReason(s, f.ID, reason)
 	if x.Action == "fix" {
 		if err := s.recordFix(f.ID, nearestSpan(file, f, hunks)); err != nil {
 			loopLogf("%s: %v", f.ID, err)
 		}
 	}
 	loopLogf("%s: %s", f.ID, x.Action)
+}
+
+func normalizeContest(x fixOutcome) (cite, reason string) {
+	cite, reason = x.Cite, strings.TrimSpace(x.Reason)
+	if x.Action != "contest" {
+		return cite, reason
+	}
+	if path, line, rest := leadingCite(cite); line > 0 {
+		cite = fmt.Sprintf("%s:%d", path, line)
+		if reason == "" {
+			reason = strings.TrimSpace(rest)
+		}
+	}
+	return cite, reason
+}
+
+func recordFindingReason(s *reviewFile, id, reason string) {
+	if reason == "" {
+		return
+	}
+	if rf := s.find(id); rf != nil {
+		rf.Reason = reason
+	}
+	if n := len(s.Settled); n > 0 && s.Settled[n-1].ID == id {
+		s.Settled[n-1].Reason = reason
+	}
 }
 
 // contentSnapshot is the content of each repo-relative file, "" for a missing one; a non-local path is skipped.

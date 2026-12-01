@@ -921,6 +921,16 @@ func Dequeue(lane string) error {
 	})
 }
 
+// DequeueIf removes lane's queue entry only when it still matches the inspected queuedAt and reason under the lock.
+func DequeueIf(lane string, queuedAt int64, reason string) error {
+	lane = paths.Canon(lane)
+	return editQueueWithin(queueEditWait, func(lanes []QueuedLane) []QueuedLane {
+		return slices.DeleteFunc(slices.Clone(lanes), func(e QueuedLane) bool {
+			return e.Lane == lane && e.QueuedAt == queuedAt && e.Reason == reason
+		})
+	})
+}
+
 // Queued lists main's queued lanes, dropping (and persisting the drop of) entries whose lane no longer exists.
 func Queued(main string) []QueuedLane { return queuedLanes(main, true) }
 

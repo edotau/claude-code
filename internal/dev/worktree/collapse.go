@@ -231,6 +231,10 @@ func RemoveEmptyLane(repo *Repo, dir, branch, inspected string) string {
 	}
 	ctx, cancel := gitTimeoutCtx()
 	defer cancel()
+	out, err := gitCmd(ctx, "-C", dir, "status", "--porcelain", "--ignored=matching", "--untracked-files=all").Output()
+	if err != nil || len(strings.TrimSpace(string(out))) > 0 {
+		return "kept: uncommitted, untracked or ignored files" + dirtyHolders(ctx, dir)
+	}
 	return removeLane(ctx, repo, collapseLane{name: filepath.Base(dir), dir: dir, branch: branch}, inspected, "empty lane")
 }
 

@@ -64,6 +64,7 @@ type roundFinding struct {
 	Claim      string   `json:"claim"`
 	Resolution string   `json:"resolution,omitempty"` // "", "fix", "contest", "escalate", "techdebt" or "dropped"
 	Cite       string   `json:"cite,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
 	FixSpan    *fixSpan `json:"fix_span,omitempty"`
 	Reopened   bool     `json:"reopened,omitempty"`
 }
