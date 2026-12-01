@@ -284,8 +284,22 @@ func Owned(prompt string) []string {
 	return nil
 }
 
+// endsWithBlock reports whether prompt ends with a generated index block: the last header followed only by "- " lines.
+func endsWithBlock(prompt string) bool {
+	_, tail, ok := strings.Cut(prompt[max(strings.LastIndex(prompt, BlockHeader), 0):], BlockHeader)
+	if !ok {
+		return false
+	}
+	for line := range strings.SplitSeq(tail, "\n") {
+		if line != "" && !strings.HasPrefix(line, "- ") {
+			return false
+		}
+	}
+	return true
+}
+
 func Block(root, workdir, prompt string) (string, error) {
-	if strings.Contains(prompt, BlockHeader) {
+	if endsWithBlock(prompt) {
 		return "", nil
 	}
 	owned := Owned(prompt)
