@@ -310,21 +310,17 @@ func matchedGlob(globs, owned []string, absDir, base string) string {
 	return ""
 }
 
-// ownedCandidates turns an owned path into repo- and workdir-relative slash form(s) without dropping ambiguous matches.
+// ownedCandidates turns an owned path into repo-relative slash form(s) without dropping ambiguous matches.
 func ownedCandidates(p, absDir, base string) []string {
 	if filepath.IsAbs(p) {
-		return dedupPaths(relSlash(base, p), relSlash(absDir, p))
+		return []string{relSlash(base, p)}
 	}
 	clean := filepath.ToSlash(filepath.Clean(p))
 	if absDir == "" || absDir == base {
 		return []string{clean}
 	}
 	inWork := filepath.Join(absDir, p)
-	workHit, baseHit := paths.FileExists(inWork), paths.FileExists(filepath.Join(base, p))
-	if workHit != baseHit {
-		if workHit {
-			return []string{relSlash(base, inWork)}
-		}
+	if paths.FileExists(filepath.Join(base, p)) && !paths.FileExists(inWork) {
 		return []string{clean}
 	}
 	return dedupPaths(relSlash(base, inWork), clean)

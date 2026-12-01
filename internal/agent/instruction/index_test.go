@@ -144,6 +144,11 @@ func TestMatchingKeepsBothSubdirCandidates(t *testing.T) {
 	if m := Matching(built, []string{"scripts/run.sh"}, sub); len(m) != 1 || m[0].Need != "scripts/*.sh" {
 		t.Errorf("ambiguous subdir Matching = %+v; want scripts/*.sh", m)
 	}
+	// Absolute path under a subdir matches only relative to the repo root, never workdir-relative scripts/*.sh.
+	absNested := filepath.Join(sub, "scripts", "run.sh")
+	if m := Matching(built, []string{absNested}, sub); len(m) != 0 {
+		t.Errorf("absolute subdir Matching(%q) = %+v; want empty", absNested, m)
+	}
 }
 
 func TestLineRespectsWidthAndHandlesLongPaths(t *testing.T) {
