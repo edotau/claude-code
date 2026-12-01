@@ -206,26 +206,23 @@ func CachedStatus(ctx context.Context) (Local, error) {
 // ownerHostsBudget bounds all of OwnerHosts' ssh lookups together, so a slow ssh config cannot stall a launch.
 const ownerHostsBudget = 2 * time.Second
 
-// OwnerHosts names each online peer the tailnet says this node's user owns: its addresses, then its ssh aliases.
+// OwnerHosts names each online peer the tailnet says this node's user owns: tailnet name, IPs, ssh aliases to them.
 func OwnerHosts(ctx context.Context) []string {
 	st, err := CachedStatus(ctx)
 	if err != nil {
 		return nil // tailscale down or absent: no host is verified
 	}
-	var owned [][]string // per peer: the tailnet identities (DNS name, IPs), then the short name
-	var lookups []string
+	var owned [][]string // per peer: its tailnet identities (DNS name, IPs), all that tailscale vouches for
 	for _, p := range st.Peers {
 		dns := strings.ToLower(strings.TrimSuffix(p.DNSName, "."))
-		short, _, _ := strings.Cut(dns, ".")
-		if !p.SameUser || !p.Online || short == "" {
+		if !p.SameUser || !p.Online || dns == "" {
 			continue
 		}
 		ids := []string{dns}
 		for _, ip := range p.IPs {
 			ids = append(ids, strings.ToLower(ip))
 		}
-		owned = append(owned, append(ids, short))
-		lookups = append(lookups, owned[len(owned)-1]...)
+		owned = append(owned, ids)
 	}
 	if len(owned) == 0 {
 		return nil
@@ -237,18 +234,13 @@ func OwnerHosts(ctx context.Context) []string {
 	aliases := sshHostLiterals(string(conf))
 	ctx, cancel := context.WithTimeout(ctx, ownerHostsBudget)
 	defer cancel()
-	dest := sshEffectiveHosts(ctx, append(lookups, aliases...))
+	dest := sshEffectiveHosts(ctx, slices.Concat(slices.Concat(owned...), aliases))
 	var out []string
 	for _, ids := range owned {
 		var names []string
-		for _, n := range ids { // a name counts only while ssh still sends it to this peer, not to a config redirect
-			if to := dest[n]; to != "" && (to == n || slices.Contains(ids[:len(ids)-1], to)) && !slices.Contains(names, n) {
+		for _, n := range slices.Concat(ids, aliases) { // listed only when ssh sends the name to this peer's own identity
+			if slices.Contains(ids, dest[n]) && !slices.Contains(names, n) {
 				names = append(names, n)
-			}
-		}
-		for _, h := range aliases {
-			if to := dest[h]; to != "" && slices.Contains(names, to) && !slices.Contains(names, h) {
-				names = append(names, h)
 			}
 		}
 		if len(names) > 0 {
@@ -258,13 +250,18 @@ func OwnerHosts(ctx context.Context) []string {
 	return out
 }
 
-// sshEffectiveHosts maps each distinct name to sshEffectiveHost's answer, resolved in parallel.
+// sshEffectiveHosts maps each distinct name to sshEffectiveHost's answer, at most 8 lookups at a time.
 func sshEffectiveHosts(ctx context.Context, names []string) map[string]string {
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
 	found := make([]string, len(names))
+	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, n := range names {
-		wg.Go(func() { found[i] = sshEffectiveHost(ctx, n) })
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			found[i] = sshEffectiveHost(ctx, n)
+		})
 	}
 	wg.Wait()
 	dest := make(map[string]string, len(names))
