@@ -20,7 +20,9 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/contract"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/rtkwrap"
 	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
@@ -41,15 +43,16 @@ type piCall struct {
 
 // piVerdict is the whole reply: Block blocks, only Allow runs the tool (on Path or Run); Usage is a tool error.
 type piVerdict struct {
-	Allow  bool           `json:"allow,omitempty"`
-	Block  string         `json:"block,omitempty"`
-	Path   string         `json:"path,omitempty"`
-	Run    []string       `json:"run,omitempty"`
-	Usage  string         `json:"usage,omitempty"`
-	Args   map[string]any `json:"args,omitempty"`   // the repaired handback arguments, set only when something was mended
-	Notice string         `json:"notice,omitempty"` // one line the tool result carries: the contract budget notice
-	Text   string         `json:"text,omitempty"`   // the verify result: the fixing turn's redacted text, "" when it passed
-	Stdin  string         `json:"stdin,omitempty"`  // the text the Run argv reads on stdin: a report's body
+	Allow   bool           `json:"allow,omitempty"`
+	Block   string         `json:"block,omitempty"`
+	Path    string         `json:"path,omitempty"`
+	Command string         `json:"command,omitempty"` // bash only: the rtk-rewritten command to run instead of the typed one
+	Run     []string       `json:"run,omitempty"`
+	Usage   string         `json:"usage,omitempty"`
+	Args    map[string]any `json:"args,omitempty"`   // the repaired handback arguments, set only when something was mended
+	Notice  string         `json:"notice,omitempty"` // one line the tool result carries: the contract budget notice
+	Text    string         `json:"text,omitempty"`   // the verify result: the fixing turn's redacted text, "" when it passed
+	Stdin   string         `json:"stdin,omitempty"`  // the text the Run argv reads on stdin: a report's body
 }
 
 // piTools maps Pi's tool names to the Claude names the hooks match on.
@@ -171,7 +174,40 @@ func judgePiCall(c piCall) piVerdict {
 			return piVerdict{Block: reason}
 		}
 	}
+	if c.Tool == "bash" {
+		return piVerdict{Allow: true, Command: piRTKCommand(c, tool, ti["command"].(string))}
+	}
 	return piVerdict{Allow: true, Path: path}
+}
+
+// piRTKCommand is cmd rewritten to its rtk form when every gate allows both forms, else "" (run the raw command).
+func piRTKCommand(c piCall, tool, cmd string) string {
+	bin := paths.RTKBinary()
+	call := rtkwrap.Call{Cmd: cmd, CWD: c.CWD, Bin: bin, Session: c.SessionID}
+	if rtkwrap.Exception(rtkwrap.AgentHook, call) != "" || !rtkwrap.MayRewrite(cmd) || core.GitCommitCmd().MatchString(cmd) {
+		return ""
+	}
+	rewritten, decided := rtkwrap.FastPath(cmd)
+	if !decided || rewritten == "" || rewritten == cmd {
+		return ""
+	}
+	word := piRTKWord(bin, cmd)
+	pinned := rtkwrap.PinRTK(rewritten, word)
+	if word != "rtk" && rtkwrap.BareCount(pinned) > rtkwrap.BareCount(cmd) {
+		return ""
+	}
+	if piModulesBlock(c, tool, map[string]any{"command": pinned}) != "" {
+		return "" // the rewritten form must pass the hooks too
+	}
+	return pinned
+}
+
+// piRTKWord is "rtk" when PATH's rtk is the pinned binary and cmd alters no env, else the quoted pinned path.
+func piRTKWord(bin, cmd string) string {
+	if _, onPath := paths.RTKOnPath(bin); onPath && !rtkwrap.EnvAltered(cmd) {
+		return "rtk"
+	}
+	return textutil.QuoteSH(bin)
 }
 
 // piSpellings is the path as typed and, when it differs, as the disk spells it: one file, so each must pass the hooks.

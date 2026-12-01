@@ -28,7 +28,7 @@ const isObject = (a: any): boolean => typeof a === "object" && a !== null && !Ar
 const strArray = (a: any): boolean => Array.isArray(a) && a.every((s: any) => typeof s === "string")
 
 // judge sends the raw call to the harness, which normalizes the path and runs every hook; only {allow:true} allows.
-type Verdict = { args?: any; block?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
+type Verdict = { args?: any; block?: string; command?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
 function judge(tool: string, input: any, cwd: string, sid: string, repair = false): Verdict {
   const stuck = (why: string) => ({ block: "pi guard: " + why + "; blocked" })
   try {
@@ -46,7 +46,7 @@ function judge(tool: string, input: any, cwd: string, sid: string, repair = fals
 
 // allowVerdict keeps only the well-typed fields of an allow; a malformed run is dropped, so nothing runs.
 function allowVerdict(v: any): Verdict {
-  return { path: typeof v.path === "string" ? v.path : "", run: strArray(v.run) ? v.run : undefined,
+  return { path: typeof v.path === "string" ? v.path : "", command: typeof v.command === "string" && v.command ? v.command : undefined, run: strArray(v.run) ? v.run : undefined,
     notice: typeof v.notice === "string" && v.notice ? v.notice : undefined,
     stdin: typeof v.stdin === "string" ? v.stdin : undefined }
 }
@@ -74,7 +74,10 @@ function guardedRun(name: string, def: any) {
     const sid = String(ctx?.sessionManager?.getSessionId?.() ?? "")
     const v = judge(name, params, String(ctx?.cwd || process.cwd()), sid)
     if (v.block) throw new Error(v.block)
-    if (name === "bash") return withNotice(await def.execute(id, params, signal, onUpdate, ctx), v.notice)
+    if (name === "bash") {
+      const run = v.command ? { ...params, command: v.command } : params // the hooks' rtk form of the judged command
+      return withNotice(await def.execute(id, run, signal, onUpdate, ctx), v.notice)
+    }
     // fail closed: Pi's read tries other spellings of a missing file (NFD, curly quote); a missing path is never read
     if (name === "read" && !existsSync(v.path!)) throw new Error("File not found: " + v.path)
     return withNotice(await def.execute(id, { ...params, path: v.path }, signal, onUpdate, ctx), v.notice)
