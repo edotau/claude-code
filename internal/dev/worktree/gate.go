@@ -878,15 +878,16 @@ func gateTestPackages(ctx context.Context, dir, gate, source string) ([]string, 
 	if !strings.HasPrefix(source, scopedGateSource) {
 		return nil, nil
 	}
-	test, ok := strings.CutPrefix(gate, "go build ./... && go vet ./... && ")
-	if !ok {
+	steps, err := plans.VerifyArgv(gate)
+	if err != nil {
 		return nil, nil
 	}
-	steps, err := plans.VerifyArgv(test)
-	if err != nil || len(steps) != 1 {
-		return nil, nil
+	var pkgs []string
+	for _, step := range steps {
+		pkgs = append(pkgs, plainGoTest(step)...)
 	}
-	return plainGoTest(steps[0]), nil
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs), nil
 }
 
 func allGatePackages(ctx context.Context, dir string) ([]string, error) {

@@ -3,6 +3,7 @@ package worktree
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ type liveMerge struct {
 	data     []byte
 	mode     os.FileMode
 	conflict bool
+	original liveFingerprint
 }
 
 // mergeDirtyPaths merges the lane's change into each landed path the live tree has edits in, keeping both sides.
@@ -52,10 +54,13 @@ func mergeDirtyPaths(ctx context.Context, main, from, to string, files []string)
 func mergeOne(ctx context.Context, main, tmp, from, to, rel string) (liveMerge, error) {
 	live := filepath.Join(main, filepath.FromSlash(rel))
 	m := liveMerge{path: rel}
-	ours, mode, err := readLive(live, rel)
-	m.mode = mode
+	ours, original, err := readLive(live, rel)
 	if err != nil {
 		return m, err
+	}
+	m.original, m.mode = original, 0o644
+	if original.info != nil {
+		m.mode = original.info.Mode().Perm()
 	}
 	args, err := writeSides(tmp, [][]byte{ours, blobOrEmpty(ctx, main, from, rel), blobOrEmpty(ctx, main, to, rel)})
 	if err != nil {
@@ -72,20 +77,51 @@ func mergeOne(ctx context.Context, main, tmp, from, to, rel string) (liveMerge, 
 	return m, nil
 }
 
-// readLive reads the live file and its mode (0644 when absent); a non-regular file is refused.
-func readLive(live, rel string) ([]byte, os.FileMode, error) {
-	mode := os.FileMode(0o644)
-	if fi, err := os.Lstat(live); err == nil {
-		if !fi.Mode().IsRegular() {
-			return nil, mode, fmt.Errorf("%s is not a regular file in the live tree; nothing changed: %w", rel, ErrLandRefused)
-		}
-		mode = fi.Mode().Perm()
+// liveFingerprint records identity, metadata and content before the land waits for index.lock.
+type liveFingerprint struct {
+	info os.FileInfo
+	hash [sha256.Size]byte
+}
+
+// readLive snapshots a regular file or its absence, rejecting a file that changes while being read.
+func readLive(live, rel string) ([]byte, liveFingerprint, error) {
+	fi, err := os.Lstat(live)
+	if os.IsNotExist(err) {
+		return nil, liveFingerprint{}, nil
+	}
+	if err != nil {
+		return nil, liveFingerprint{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, liveFingerprint{}, fmt.Errorf("%s is not a regular file in the live tree; nothing changed: %w", rel, ErrLandRefused)
 	}
 	ours, err := os.ReadFile(live)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, mode, err
+	if err != nil {
+		return nil, liveFingerprint{}, err
 	}
-	return ours, mode, nil
+	after, err := os.Lstat(live)
+	if err != nil || !sameLiveInfo(fi, after) {
+		return nil, liveFingerprint{}, fmt.Errorf("%s changed while reading the live tree; retry land: %w", rel, ErrLandRefused)
+	}
+	return ours, liveFingerprint{info: after, hash: sha256.Sum256(ours)}, nil
+}
+
+func sameLiveInfo(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+// verifyLiveMerges rechecks pre-lock snapshots under index.lock before any live-tree writes.
+func verifyLiveMerges(main string, merges []liveMerge) error {
+	for _, m := range merges {
+		_, now, err := readLive(filepath.Join(main, filepath.FromSlash(m.path)), m.path)
+		if err != nil || now.hash != m.original.hash || !sameLiveInfo(now.info, m.original.info) {
+			return fmt.Errorf("%s changed while preparing land; nothing changed, retry land: %w", m.path, ErrLandRefused)
+		}
+	}
+	return nil
 }
 
 // writeSides writes each side to its own file under tmp and returns the three paths.
@@ -132,7 +168,7 @@ func fastForward(ctx context.Context, main, from, to string, res *LandResult) er
 		return fmt.Errorf("%v; nothing changed: %w", err, ErrLandRefused)
 	}
 	ctx = context.WithoutCancel(ctx) // from here a cancel must not leave the tree half written
-	undo, err := snapshotTouched(ctx, main, files)
+	undo, err := snapshotTouched(ctx, main, files, merges)
 	if err != nil {
 		return fmt.Errorf("%v; nothing changed: %w", err, ErrLandRefused)
 	}
@@ -250,8 +286,8 @@ type landUndo struct {
 	kept    []keptMove // untracked files moved aside; put back when the land is undone
 }
 
-// snapshotTouched saves each of files' bytes so a failed land can put them back.
-func snapshotTouched(ctx context.Context, main string, files []string) (*landUndo, error) {
+// snapshotTouched saves rollback bytes, then verifies dirty merge inputs under index.lock before any tree writes.
+func snapshotTouched(ctx context.Context, main string, files []string, merges []liveMerge) (*landUndo, error) {
 	u := &landUndo{}
 	for _, f := range files {
 		sp := savedPath{rel: f, kind: "absent"}
@@ -276,7 +312,7 @@ func snapshotTouched(ctx context.Context, main string, files []string) (*landUnd
 		}
 		u.paths = append(u.paths, sp)
 	}
-	return u, nil
+	return u, verifyLiveMerges(main, merges)
 }
 
 // restore puts the saved paths back and drops the private index; returns error text: what was restored or failed.

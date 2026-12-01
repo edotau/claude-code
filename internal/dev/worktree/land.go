@@ -196,6 +196,8 @@ func firstNonEmpty(vals ...string) string {
 type LandRequest struct {
 	Name, Target, ResolveAgent, Verify    string
 	waited                                time.Duration
+	review                                *landReview
+	headGate                              *HeldGate
 	Resume, NoClean, FullVerify, NoVerify bool
 	NoHeadTest                            bool // a drain runs the head test once over every lane it landed
 	ReviewChecked                         bool // a drain checked each lane's ledger before batching them
@@ -268,6 +270,7 @@ func land(ctx context.Context, repo *Repo, req LandRequest) (*landOutcome, error
 
 // applyLand runs the lane rebase -> the gate (if any) -> promote with re-checks -> an optional clean, inside the lease.
 func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest, gate, gateSource string) (out *landOutcome, err error) {
+	req.review = &landReview{}
 	rec := startAttempt(repo, req)
 	defer func() { rec.finish(err) }()
 	plan, integrated, err := integrateLane(ctx, repo, plan, req)
@@ -304,6 +307,11 @@ func applyLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 	if err != nil {
 		return nil, err
 	}
+	if l.h == nil {
+		h.Release()
+		h = nil
+	}
+	req.headGate = l.h
 	return afterLand(ctx, repo, plan, req, landed)
 }
 

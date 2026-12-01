@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -86,7 +87,7 @@ func (v ReviewVerdict) covers(ctx context.Context, tree, target string) bool {
 	return err == nil && got == v.Reviewed
 }
 
-// PatchID is the sha256 of the binary diff of everything in dir (tracked, staged, untracked) against base; "" for none.
+// PatchID hashes the verbatim patch identity of all changes against base, preserving whitespace; "" for none.
 func PatchID(ctx context.Context, dir, base string) (string, error) {
 	f, err := os.CreateTemp("", "patchid-index-")
 	if err != nil {
@@ -106,7 +107,21 @@ func PatchID(ctx context.Context, dir, base string) (string, error) {
 	if err != nil || len(bytes.TrimSpace(patch)) == 0 {
 		return "", err
 	}
-	sum := sha256.Sum256(patch) // git patch-id ignores whitespace, which can change behavior
+	return verbatimPatchID(ctx, dir, patch)
+}
+
+// verbatimPatchID ignores blob IDs and hunk offsets; empty patch-id output falls back to the full binary diff.
+func verbatimPatchID(ctx context.Context, dir string, patch []byte) (string, error) {
+	cmd := gitCmd(ctx, "patch-id", "--verbatim")
+	cmd.Dir, cmd.Stdin = dir, bytes.NewReader(patch)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git patch-id: %w", err)
+	}
+	if fields := bytes.Fields(out); len(fields) > 0 {
+		patch = fields[0]
+	}
+	sum := sha256.Sum256(patch)
 	return hex.EncodeToString(sum[:]), nil
 }
 
@@ -136,13 +151,11 @@ func reviewOf(ctx context.Context, tree, target string) (v ReviewVerdict, why st
 	if v.Found && v.Phase == "self" && v.owesMain() {
 		return v, "review " + v.ID + ": resolve the self round's open findings first (claude-code review resolve " + v.ID + " <id> fix|contest|techdebt)", nil
 	}
-	if v, why, err = missingRound(ctx, tree, target, v); err != nil || why != "" {
+	args := roundArgs(ctx, tree, target, v)
+	if v, why, err = missingRound(ctx, tree, target, args, v); err != nil || why != "" {
 		return v, why, err
 	}
-	if why = v.Problem(); why == "" && !v.covers(ctx, tree, target) {
-		why = "review " + v.ID + " did not review this lane's current change (commits changed after it, or another lane)"
-	}
-	return v, why, nil
+	return v, v.Problem(), nil
 }
 
 // roundArgs is the review the lander runs itself when the ledger lacks one; nil when none is missing.
@@ -166,17 +179,22 @@ var runLaneRound = func(ctx context.Context, tree string, args []string) {
 }
 
 // missingRound runs the review the ledger lacks (none, a self or redesign stop, a moved head) instead of refusing.
-func missingRound(ctx context.Context, tree, target string, v ReviewVerdict) (ReviewVerdict, string, error) {
-	args := roundArgs(ctx, tree, target, v)
+func missingRound(ctx context.Context, tree, target string, args []string, v ReviewVerdict) (ReviewVerdict, string, error) {
 	if args == nil {
 		return v, "", nil
 	}
 	runLaneRound(ctx, tree, args)
 	v, err := LaneReviewReader(tree)
-	if err != nil || v.Phase != "self" {
+	if err != nil {
 		return v, "", err
 	}
-	return v, "review " + v.ID + ": the final review round did not complete", nil
+	if v.Phase == "self" {
+		return v, "review " + v.ID + ": the final review round did not complete", nil
+	}
+	if v.Problem() == "" && !v.covers(ctx, tree, target) {
+		return v, "review " + v.ID + " did not review this lane's current change (commits changed after it, or another lane)", nil
+	}
+	return v, "", nil
 }
 
 // reviewCmd is the exact command that reviews the lane at lane against base.
@@ -192,6 +210,10 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 	if req.NoVerify || req.ReviewChecked || LaneReviewReader == nil {
 		return nil
 	}
+	key := reviewKey(ctx, plan)
+	if key != "" && req.review != nil && req.review.key == key {
+		return nil
+	}
 	v, why, err := reviewOf(ctx, plan.WorktreePath, plan.TargetOID)
 	if err != nil {
 		return fmt.Errorf("read the review ledger: %w", err)
@@ -199,8 +221,26 @@ func reviewGate(ctx context.Context, req LandRequest, plan *LandPlan) error {
 	if why != "" {
 		return fmt.Errorf("lane not ready, not promoting: %s; review it first: %s: %w: %w", why, reviewCmd(plan.WorktreePath, plan.TargetOID), errReviewNotClean, ErrLandRefused)
 	}
+	if req.review != nil {
+		req.review.key = key
+	}
 	fmt.Fprintf(req.Out, "review: clean (ledger %s)\n", v.ID)
 	return nil
+}
+
+// landReview memoizes a successful review only for a clean lane at the same head and target in one land attempt.
+type landReview struct{ key string }
+
+func reviewKey(ctx context.Context, plan *LandPlan) string {
+	out, err := runGit(ctx, plan.WorktreePath, nil, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil || len(out) != 0 {
+		return ""
+	}
+	head, err := headOfContext(ctx, plan.WorktreePath)
+	if err != nil {
+		return ""
+	}
+	return plan.WorktreePath + "\x00" + plan.TargetOID + "\x00" + head
 }
 
 // laneGoGate is build, vet and (when claude-code is installed) `review lint` of pkgs, goanalyze or golangci-lint.
@@ -297,8 +337,11 @@ func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditI
 		return nil // not the dirty live tree, or the audit command is swapped off
 	}
 	// a pinned checkout of the landed head: the live tree holds uncommitted edits and merge markers the head must not see
-	held := HoldGate(ctx, repo.Main, to, req.Name, req.Out, nil)
-	defer held.Release()
+	held := req.headGate
+	if held == nil {
+		held = HoldGate(ctx, repo.Main, to, req.Name, req.Out, nil)
+		defer held.Release()
+	}
 	if held == nil {
 		err := errors.New("no isolated checkout of the landed head for the test run")
 		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test` on a clean checkout of %s\n", err, ShortOID(to))
@@ -311,12 +354,24 @@ func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditI
 	}
 	patterns, n := "./...", 0
 	if sc.Scoped {
+		pkgs = unstampedHeadPackages(held.Where(repo.Main), pkgs, sc)
 		if len(pkgs) == 0 {
 			return nil
 		}
 		patterns, n = strings.Join(mapStrings(pkgs, func(p string) string { return "./" + p }), " "), len(pkgs)
 	}
 	return spoolHeadTest(req, AuditItem{Repo: repo.Main, Base: from, SHA: to, Queued: time.Now().UnixNano(), Kind: AuditKindTest, Pkgs: patterns, Lane: req.Name, Session: session}, n)
+}
+
+// unstampedHeadPackages keeps importers and changed packages without a passing proof for this exact tree.
+func unstampedHeadPackages(dir string, pkgs []string, sc gateScope) []string {
+	key, err := verifyinspect.StampKeyer(dir, verifyinspect.GoStampGates)
+	if err != nil {
+		return pkgs
+	}
+	return slices.DeleteFunc(slices.Clone(pkgs), func(p string) bool {
+		return sc.Changed[p] && verifyinspect.FreshPackageStamps([]string{"./" + p}, key)
+	})
 }
 
 // spoolHeadTest queues the test row (n packages, 0 = all) and prints the one line the land shows.
