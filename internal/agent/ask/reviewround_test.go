@@ -388,19 +388,7 @@ func TestCarryPriorFindingsReloadsAndPropagatesError(t *testing.T) {
 	if err := carryPriorFindings(&empty, "other-ledger", reviewFile{}); err != nil {
 		t.Fatalf("empty previous id errored: %v", err)
 	}
-	settled := newReviewFile("head", "head", nil)
-	settled.addRound([]reviewReport{report("codex", finding("HIGH", "b.go", 4, "settled bug"))})
-	settled.Settled = slices.Clone(settled.Rounds[0].Findings)
-	if err := settled.save(); err != nil {
-		t.Fatal(err)
-	}
-	var skipped reviewRound
-	if err := carryPriorFindings(&skipped, "other-ledger", settled); err != nil {
-		t.Fatalf("settled reload: %v", err)
-	}
-	if len(skipped.Findings) != 0 {
-		t.Fatalf("findings = %+v, want settled finding excluded", skipped.Findings)
-	}
+	assertSettledNotCarried(t)
 	if err := os.Remove(filepath.Join(reviewDir(), prev.ID+".json")); err != nil {
 		t.Fatal(err)
 	}
@@ -408,5 +396,30 @@ func TestCarryPriorFindingsReloadsAndPropagatesError(t *testing.T) {
 	err := carryPriorFindings(&missing, "other-ledger", staleSnapshot)
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "reload prior review") {
 		t.Fatalf("missing prior ledger err = %v, want wrapped ErrNotExist with reload message", err)
+	}
+}
+
+// assertSettledNotCarried checks a reloaded ledger drops findings settled by ID or by sameIssue, keeping the rest.
+func assertSettledNotCarried(t *testing.T) {
+	t.Helper()
+	settled := newReviewFile("head", "head", nil)
+	settled.addRound([]reviewReport{report("codex",
+		finding("HIGH", "b.go", 4, "settled bug"),
+		finding("HIGH", "c.go", 7, "nil deref when the cache is empty"),
+		finding("HIGH", "d.go", 9, "open race on shared counter"))})
+	byID := settled.Rounds[0].Findings[0] // matches by ID only: other fields differ
+	byID.File, byID.Claim = "zz.go", "unrelated wording entirely"
+	byIssue := settled.Rounds[0].Findings[1] // matches by sameIssue only: distinct ID
+	byIssue.ID = "prior-9-9"
+	settled.Settled = []roundFinding{byID, byIssue}
+	if err := settled.save(); err != nil {
+		t.Fatal(err)
+	}
+	var skipped reviewRound
+	if err := carryPriorFindings(&skipped, "other-ledger", settled); err != nil {
+		t.Fatalf("settled reload: %v", err)
+	}
+	if len(skipped.Findings) != 1 || skipped.Findings[0].File != "d.go" {
+		t.Fatalf("findings = %+v, want only the unsettled d.go finding carried", skipped.Findings)
 	}
 }
