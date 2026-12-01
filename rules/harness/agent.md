@@ -35,8 +35,9 @@ work included; `make` and live checks stay with the main session).
 - **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
   --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
   `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
-  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does not inherit hook overrides. The guard also registers
-  typed `gate` and `handback` tools (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
+  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does
+  not inherit hook overrides. The guard also registers typed `gate` and `handback` tools
+  (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
   Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
 - **Success & wires:** exit code proves nothing — require `agent_settled`, last stop reason `stop` and no open tool
   call. Wires (`internal/driver/pi/config.go`, `pickWire`): Claude → Anthropic; Responses-capable non-Claude, non-Grok
@@ -67,8 +68,10 @@ and streams its output, with no model call of its own on success.
 ## Dispatch behavior
 
 Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|
-label|ask`, `<agent> review|models|catalog`). Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs
-outermost overlay `{"cloud":true}` and the vendor login; status/list/diff/apply need no opt-in.
+label|ask`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
+`/code-review` is the in-session fresh-context pass; `<agent> review` is the unledgered primitive the loop calls).
+Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs outermost overlay `{"cloud":true}` and the
+vendor login; status/list/diff/apply need no opt-in.
 
 - **Tools (R30):** default on, unprompted (`bypassPermissions` on Claude); `--workdir` is not a write boundary.
   Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls, gemini gets an
@@ -89,17 +92,21 @@ outermost overlay `{"cloud":true}` and the vendor login; status/list/diff/apply 
 ## Overlay
 
 `agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
-regular file ≤64 KiB, inline JSON or `-`). Source precedence (never merged): `--overlay` > run `COWORKER_OVERLAY` >
-vault default (top level only); typed flags override inherited/stored keys; a typed flag that differs from an explicit `--overlay` value conflicts (exit 2).
-Route unit: explicit `provider` and `profile` travel together with `endpoint` (pool pick is overlay `profile: auto`;
-`ask --profile auto` and `label` refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes` + `routing.pool` (`claude`,
-`native`, `hybrid`, `auto`) drive `agent.TierPool` / `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier
-order). Children derive by copy (`Overlay.Derive`), inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's
-concrete profile (auto and session children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay;
-`outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
+regular file ≤64 KiB, inline JSON or `-`). Typed unknown keys stop with a named-key error; stored unknown keys warn
+and drop; invalid values stop except malformed optional caps, which use defaults. Source precedence (never merged):
+`--overlay` > run `COWORKER_OVERLAY` > vault default (top level only); typed flags override inherited/stored keys, and
+a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Route unit: explicit `provider` and
+`profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `ask --profile auto` and `label`
+refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
+(replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `auto`) drive `agent.TierPool` /
+`PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
+inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's concrete profile (auto and session
+children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
+Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
-The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the key, warning only when it was explicitly supplied (inherited keys drop silently), `none` = rejected. `Child`: inherited (`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced`
-follows inherited fence, `if set` caps explicit value.
+The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
+key (warning only when explicitly supplied; inherited keys drop silently), `none` = rejected. `Child`: inherited
+(`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced` follows inherited fence, `if set` caps explicit value.
 
 | Key | Type | Schema | Child | Tighten |
 | --- | --- | --- | --- | --- |
@@ -138,9 +145,11 @@ Copilot-only (≥30); `file` is launch-config only. External agents never use An
 ## Authoring: agent, command, skill or brief
 
 - **Role vs method vs task:** agent = reusable role (`agents/<name>.md`, flat, `name:` equals stem, or rendered via
-  `change-protocol.md` → Prompt sources); skill = method (`docs/templates/skill.md`); brief = task; command = thin
-  launcher (`commands/<name>.md`). List only needed tools; `Knows` links references instead of loading upfront.
-- **Models & CLI registration:** name an alias (`providers.md` → Model selection); leaves default to sonnet, `Plan`
-  inherits, relays use haiku. Register new CLIs in `internal/routing/agentid/agentid.go` plus vendor `agent.Register`.
-  Prose instructs, hooks enforce: `skills/subagent-workflows/references/patterns.md`. Use adaptive thinking (no manual
-  budgets) and keep per-call text out of `cache_control` prefixes.
+  `change-protocol.md` → Prompt sources; a one-off role is a Claude brief, never a file); skill = method
+  (`docs/templates/skill.md`); brief = task; command = thin launcher (`commands/<name>.md`). List only needed tools;
+  `Knows` links references instead of loading upfront.
+- **Models & CLI registration:** name an alias (`providers.md` → Model selection); leaves default to sonnet (an
+  unpinned Claude leaf uses its tier model: haiku/sonnet/opus), `Plan` inherits, relays use haiku. Register new CLIs
+  in `internal/routing/agentid/agentid.go` plus vendor `agent.Register`. Prose instructs, hooks enforce:
+  `skills/subagent-workflows/references/patterns.md`. Use adaptive thinking (no manual budgets) and keep per-call text
+  out of `cache_control` prefixes.
