@@ -30,9 +30,12 @@ func OwnProfiles(reg *providers.Registry, agent, provider string) []string {
 	return slices.DeleteFunc(ownRows(reg, agent), func(n string) bool { return reg.Providers[n].Provider != provider })
 }
 
-// CanUse reports agent may run under provider: Databricks serves every agent, any other needs an own-login row there.
+// CanUse reports agent may run under provider: Databricks/Magnitude serve compatible agents; others need an own login.
 func CanUse(reg *providers.Registry, agent, provider string) bool {
-	return provider == RouteDatabricks || len(OwnProfiles(reg, agent, provider)) > 0
+	if provider == RouteDatabricks || len(OwnProfiles(reg, agent, provider)) > 0 {
+		return true
+	}
+	return provider == "magnitude" && reg != nil && len(reg.ProfilesOf(provider)) > 0
 }
 
 // gateLadder drops a candidate the confinement rules out, or whose rung model its account can't serve.

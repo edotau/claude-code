@@ -982,3 +982,18 @@ func TestAutoProviderProfileSkipsNotReadyAndServesClaude(t *testing.T) {
 		t.Fatalf("anthropic:auto = %q, %v; want ant-login for claude", gotC, err)
 	}
 }
+
+func TestApplyProviderAllowsMagnitudeForServingAgents(t *testing.T) {
+	vaulttest.Use(t)
+	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"magnitude":{`+
+		`"local":{"protocol":"openai","base_url":"http://127.0.0.1:10100/v1","routes":{"anthropic":"http://127.0.0.1:10100/anthropic"},"auth":{"type":"key","command":"echo local"}}}}}`)
+	if _, err := applyProvider(t.Context(), "magnitude", "local", "pi", ""); err != nil {
+		t.Fatalf("applyProvider(magnitude, local, pi) = %v, want nil", err)
+	}
+	if _, err := applyProvider(t.Context(), "magnitude", "local", "claude", ""); err != nil {
+		t.Fatalf("applyProvider(magnitude, local, claude) = %v, want nil", err)
+	}
+	if _, err := applyProvider(t.Context(), "magnitude", "local", "gemini", ""); err == nil || !strings.Contains(err.Error(), "cannot serve gemini") {
+		t.Fatalf("applyProvider(magnitude, local, gemini) = %v, want cannot serve gemini", err)
+	}
+}

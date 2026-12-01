@@ -125,10 +125,24 @@ func applyProvider(ctx context.Context, provider, p, agentName, model string) (c
 		}
 		return agent.WithAutoFailover(withValues(ctx, confinement(ctx, provider, picked)), provider), nil
 	}
-	if row := reg.Providers[p]; p != "" && (row == nil || row.Provider != provider) {
-		return ctx, fmt.Errorf("overlay profile: not a profile of %s", provider) // never echo the document's value
+	if err := checkProviderProfile(reg, provider, p, agentName); err != nil {
+		return ctx, err
 	}
 	return withValues(ctx, confinement(ctx, provider, p)), nil
+}
+
+func checkProviderProfile(reg *providers.Registry, provider, p, agentName string) error {
+	if p == "" {
+		return nil
+	}
+	row := reg.Providers[p]
+	if row == nil || row.Provider != provider {
+		return fmt.Errorf("overlay profile: not a profile of %s", provider) // never echo the document's value
+	}
+	if agentName != "" && !agent.OptionServes(agentName, row) {
+		return fmt.Errorf("overlay profile: %s cannot serve %s", p, agentName)
+	}
+	return nil
 }
 
 // autoProviderProfile picks the least-loaded healthy profile of a non-Databricks provider.
