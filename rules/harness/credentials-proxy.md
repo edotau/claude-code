@@ -16,7 +16,7 @@ proxy teams, catalog sync, read-only API/cost): `docs/reference/proxy-and-databr
 
 | Topic | Rule |
 | --- | --- |
-| Source order | First non-empty wins: canonical env (`ANTHROPIC_KEY`) → vault (AES-256-GCM) → `auth.env` (`ANTHROPIC_API_KEY`) → `auth.file` → `auth.command` (cached `auth.ttl` s, default 300, re-run on 401). Sealed `oauth`/`m2m`/`pat` live in vault only; `cli` profiles use the CLI login |
+| Source order | First non-empty wins, name by name: canonical name (`ANTHROPIC_KEY`) in process env then vault (AES-256-GCM) → `auth.env` (`ANTHROPIC_API_KEY`) in process env then vault → `auth.file` → `auth.command` (cached `auth.ttl` s, default 300, re-run on 401). Sealed `oauth`/`m2m`/`pat` live in vault only; `cli` profiles use the CLI login |
 | Helper & redaction | `claude-code resolve --secret --profile <p>` is Claude Code's `apiKeyHelper`; no key lands in `settings.json`. Credential verbs redact unless `--secret` (main only, R14). Leaves receive secrets via vault `@secret` or overlay `set` `@secret:<NAME>` |
 | Vault key | 32 random bytes from `HARNESS_VAULT_KEY` → OS keyring (`claude-code`) → `key_command` (JSON argv, no shell); no key file written. `vault.AdoptEnvKey` strips `HARNESS_VAULT_KEY` from child env except the launched Claude session; `vault rotate-secret` re-seals keeping old keys |
 | Databricks & transcripts | `oauth` seals refresh+access together, `pat` is sealed, `m2m` mints from sealed SP secret (`databricks token --copy` clears after 30 s; a clipboard manager or killed clear process can retain it). `doctor secrets` only scans (7 d default, `--days 0` all); `--fix` masks idle Claude and harness transcripts in place (Codex and Copilot stores are not covered); `doctor scan\|git` audit leaks |
