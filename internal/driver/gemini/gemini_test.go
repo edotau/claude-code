@@ -111,9 +111,9 @@ func TestAgyArgvSettings(t *testing.T) {
 	}{
 		{"no record", nil, agent.RunOptions{}, slices.Concat([]string{"--model", agyDefaultModel}, stream, []string{"-p="}), nil},
 		{"record effort", high, agent.RunOptions{Model: "gemini-3.8-flash"},
-			slices.Concat([]string{"--model", "gemini-3.8-flash"}, stream, []string{"--effort", "high", "-p="}), nil},
+			slices.Concat([]string{"--model", "gemini-3.8-flash-high"}, stream, []string{"-p="}), nil},
 		{"flag over record", high, agent.RunOptions{Model: "gemini-3.8-flash", Effort: "low"},
-			slices.Concat([]string{"--model", "gemini-3.8-flash"}, stream, []string{"--effort", "low", "-p="}), nil},
+			slices.Concat([]string{"--model", "gemini-3.8-flash-low"}, stream, []string{"-p="}), nil},
 		{"suffixed model", high, agent.RunOptions{Model: "gemini-4-hydrogen-high"}, slices.Concat([]string{"--model", "gemini-4-hydrogen-high"}, stream, []string{"-p="}),
 			[]string{"effort high: model gemini-4-hydrogen-high carries its own"}},
 	} {
@@ -349,12 +349,24 @@ func TestParseAgyRefusedToolStepIsNotPartial(t *testing.T) {
 	}
 }
 
-// agy refuses --effort beside an effort-suffixed id ("conflicts with --effort"); a bare id keeps the flag.
+// agy embeds effort in login-path model ids (dropping --effort), while Databricks gateway models keep --effort.
 func TestAgyArgvEffortSuffixedModelDropsEffort(t *testing.T) {
-	for model, want := range map[string]bool{"gemini-3.8-flash-high": false, "gemini-3.8-flash": true} {
-		argv := agyArgv(agyRequest{Model: model, Effort: "medium"})
-		if got := slices.Contains(argv, "--effort"); got != want {
-			t.Errorf("%s: --effort present = %v, want %v (%v)", model, got, want, argv)
+	cases := []struct {
+		model      string
+		wantModel  string
+		wantEffort bool
+	}{
+		{"gemini-3.8-flash-high", "gemini-3.8-flash-high", false},
+		{"gemini-3.8-flash", "gemini-3.8-flash-medium", false},
+		{"databricks-gemini-3-8-flash", "databricks-gemini-3-8-flash", true},
+	}
+	for _, c := range cases {
+		argv := agyArgv(agyRequest{Model: c.model, Effort: "medium"})
+		if got := argValue(argv, "--model"); got != c.wantModel {
+			t.Errorf("%s: --model = %q, want %q (%v)", c.model, got, c.wantModel, argv)
+		}
+		if got := slices.Contains(argv, "--effort"); got != c.wantEffort {
+			t.Errorf("%s: --effort present = %v, want %v (%v)", c.model, got, c.wantEffort, argv)
 		}
 	}
 }

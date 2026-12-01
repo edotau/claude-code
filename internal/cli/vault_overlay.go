@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	agentpkg "github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/assets"
@@ -165,13 +167,19 @@ func vaultOverlaySet(key, file string, dryRun bool) int {
 	return 0
 }
 
-// reloadProxy restarts a running proxy after a providers set.
+// reloadProxy restarts a running proxy after a providers set; silent when no proxy is running.
 func reloadProxy(key string) {
-	switch {
-	case key != "providers":
-	case proxy.SpawnReload():
+	if key != "providers" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, ok := proxy.Running(ctx); !ok {
+		return
+	}
+	if proxy.SpawnReload() {
 		fmt.Fprintln(os.Stderr, "proxy: restarting in the background to load the new providers")
-	default:
+	} else {
 		fmt.Fprintln(os.Stderr, "proxy: could not start a reload; run claude-code gateway proxy --restart --force")
 	}
 }

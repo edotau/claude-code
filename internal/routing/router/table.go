@@ -89,7 +89,7 @@ func databricksModel(acct accountFn, agent, alias string, p *providers.Provider)
 	now, st := time.Now(), sharedState()
 	// dead[0] is p's own account, where MarkUnserved writes
 	dead := deadAccounts(acct, acct(p.Name))
-	for _, id := range DatabricksBucket(alias) {
+	for _, id := range databricksTiers()[alias] {
 		var wire string
 		if providers.IsFamily(id) {
 			// a listed newest id may be too new for the catalog
