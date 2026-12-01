@@ -149,14 +149,41 @@ func laneVerdictOf(base, lane, own string) string {
 	return newest
 }
 
-// readyAtTip reports whether the queue already holds lane as ready and its tip has not moved since.
-func readyAtTip(repo *worktree.Repo, lane string) bool {
-	for _, q := range worktree.Queued(repo.Main) {
-		if q.Lane == lane && q.Reason == worktree.QueueReady {
-			return laneTipTime(lane) <= q.QueuedAt
-		}
+// laneHead is the lane's HEAD object id, "" when unreadable.
+func laneHead(lane string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, ok, _ := proc.Git(ctx, lane, "rev-parse", "--verify", "HEAD")
+	if !ok || len(out) == 0 {
+		return ""
 	}
-	return false
+	return strings.TrimSpace(out[0])
+}
+
+// laneClean reports whether the lane has no uncommitted or untracked files.
+func laneClean(lane string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, ok, _ := proc.Git(ctx, lane, "status", "--porcelain", "--untracked-files=all")
+	return ok && len(out) == 0
+}
+
+// readyAtTip reports whether the queue holds lane as ready for its exact current HEAD, with a clean tree
+// and a verdict that still lands; the stamp file base+".ready" binds the entry to the HEAD it was judged at.
+func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
+	queued := slices.ContainsFunc(worktree.Queued(repo.Main), func(q worktree.QueuedLane) bool {
+		return q.Lane == j.lane && q.Reason == worktree.QueueReady
+	})
+	if !queued {
+		return false
+	}
+	stamp, _ := os.ReadFile(base + ".ready")
+	head := laneHead(j.lane)
+	if head == "" || strings.TrimSpace(string(stamp)) != head || !laneClean(j.lane) {
+		return false
+	}
+	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
+	return !verdictHold(j, &worktree.QueuedLane{})
 }
 
 func judgeLane(j laneJob, base string) {
@@ -170,14 +197,15 @@ func judgeLane(j laneJob, base string) {
 		queueLane(j, worktree.QueuedLane{Lane: j.lane, Reason: "not a lane of a readable repo", Detail: err.Error()})
 		return
 	}
-	if readyAtTip(repo, j.lane) {
+	if readyAtTip(repo, j, base) {
 		return // already queued ready at this tip; judging again would only rerun the gate
 	}
+	inspected := laneHead(j.lane)
 	q, hold, empty := inspectLane(j, repo, base)
 	switch {
 	case empty:
 		laneDone(j, base)
-		if q.Branch != "" {
+		if q.Branch != "" && inspected != "" && laneHead(j.lane) == inspected { // a commit since the inspection keeps it
 			_ = worktree.RemoveEmptyLane(repo, j.lane, q.Branch) // no commits, nothing uncommitted; busy lanes are kept
 		}
 	case hold:
@@ -187,7 +215,10 @@ func judgeLane(j laneJob, base string) {
 		}
 	default:
 		q.Reason, q.QueuedAt = worktree.QueueReady, time.Now().Unix() // fresh: an older stamp hides it
-		queueLane(j, q)                                               // the main session lands it; the worker never touches the live checkout
+		if inspected != "" {
+			_ = os.WriteFile(base+".ready", []byte(inspected), 0o600) // binds the ready entry to this exact HEAD
+		}
+		queueLane(j, q) // the main session lands it; the worker never touches the live checkout
 	}
 }
 
@@ -196,7 +227,7 @@ func laneDone(j laneJob, base string) {
 	if err := worktree.Dequeue(j.lane); err != nil && j.session != "" {
 		laneNotice(j.session, "lane "+filepath.Base(j.lane)+" is done but its land-queue entry stays: "+err.Error())
 	}
-	for _, f := range []string{base + ".verdicts", base + ".log"} {
+	for _, f := range []string{base + ".verdicts", base + ".log", base + ".ready"} {
 		_ = os.Remove(f)
 	}
 }
