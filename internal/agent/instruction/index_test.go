@@ -110,6 +110,41 @@ func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
 	}
 }
 
+func TestMatchingReservesSkillSlots(t *testing.T) {
+	var rows []Row
+	for i := range 14 {
+		rows = append(rows, Row{Kind: KindRule, Need: "r", File: filepath.Join("/r", string(rune('a'+i))+".md"), Globs: []string{"**/*.go"}})
+	}
+	rows = append(rows, Row{Kind: KindSkill, Need: "s1", File: "/s/1.md", Globs: []string{"**/*.go"}})
+	rows = append(rows, Row{Kind: KindSkill, Need: "s2", File: "/s/2.md", Globs: []string{"**/*.go"}})
+	got := Matching(rows, []string{"pkg/a.go"}, "")
+	if len(got) != 12 || got[10].Kind != KindSkill || got[11].Kind != KindSkill {
+		t.Fatalf("Matching = %d rows (last 2: %v); want 10 rules + 2 skills", len(got), got[max(len(got)-2, 0):])
+	}
+}
+
+func TestMatchingKeepsBothSubdirCandidates(t *testing.T) {
+	root := seedIndexFixture(t)
+	sub := filepath.Join(root, "internal", "pkg")
+	for _, p := range []string{filepath.Join(root, ".git"), filepath.Join(sub, "scripts"), filepath.Join(root, "scripts")} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(sub, "scripts", "run.sh"), filepath.Join(root, "scripts", "run.sh")} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	built, err := Build(root)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if m := Matching(built, []string{"scripts/run.sh"}, sub); len(m) != 1 || m[0].Need != "scripts/*.sh" {
+		t.Errorf("ambiguous subdir Matching = %+v; want scripts/*.sh", m)
+	}
+}
+
 func TestLineRespectsWidthAndHandlesLongPaths(t *testing.T) {
 	short := Line(Row{Need: strings.Repeat("word ", 30), File: "/tmp/a.md"})
 	if n := utf8.RuneCountInString(short); n > 118 {

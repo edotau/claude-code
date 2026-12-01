@@ -251,7 +251,7 @@ func readFrontmatter(p string) (map[string]any, error) {
 
 func Matching(rows []Row, owned []string, workdir string) []Row {
 	absWorkdir, base := resolveBases(workdir)
-	var out []Row
+	var rules, skills []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if seen[row.File] {
@@ -267,12 +267,23 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 			row.Need = g + " (" + row.Need + ")"
 		}
 		seen[row.File] = true
-		out = append(out, row)
-		if len(out) == 12 {
-			break
+		if row.Kind == KindSkill {
+			skills = append(skills, row)
+		} else {
+			rules = append(rules, row)
 		}
 	}
-	return out
+	return capMatches(rules, skills, 12)
+}
+
+func capMatches(rules, skills []Row, limit int) []Row {
+	if len(rules)+len(skills) <= limit {
+		return append(rules, skills...)
+	}
+	keepSkills := min(len(skills), 4)
+	keepRules := min(len(rules), limit-keepSkills)
+	keepSkills = min(len(skills), limit-keepRules)
+	return append(rules[:keepRules:keepRules], skills[:keepSkills]...)
 }
 
 func resolveBases(workdir string) (absDir, repoRoot string) {
@@ -314,14 +325,11 @@ func ownedCandidates(p, absDir, base string) []string {
 	if filepath.IsAbs(p) {
 		return []string{relSlash(base, p)}
 	}
+	clean := filepath.ToSlash(filepath.Clean(p))
 	if absDir == "" || absDir == base {
-		return []string{filepath.ToSlash(filepath.Clean(p))}
+		return []string{clean}
 	}
-	inWork := filepath.Join(absDir, p)
-	if paths.FileExists(inWork) {
-		return []string{relSlash(base, inWork)}
-	}
-	return []string{relSlash(base, inWork), filepath.ToSlash(filepath.Clean(p))}
+	return []string{relSlash(base, filepath.Join(absDir, p)), clean}
 }
 
 func relSlash(base, p string) string {
