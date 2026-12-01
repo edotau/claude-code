@@ -47,7 +47,11 @@ func landReviewLoop(ctx context.Context, d *reviewLoop) error {
 	if d.o.Format == helptext.JSON {
 		out = os.Stderr // stdout already holds the single JSON result
 	}
-	_, err = worktree.Land(ctx, repo, worktree.LandRequest{Name: filepath.Base(d.root),
-		ResolveAgent: cmp.Or(d.o.ResolveAgent, d.fixer), Out: out, Err: os.Stderr})
+	_, err = worktree.Land(ctx, repo, worktree.LandRequest{
+		Name: filepath.Base(d.root), ResolveAgent: cmp.Or(d.o.ResolveAgent, d.fixer),
+		Out: out, Err: os.Stderr,
+		ShowPlan:     func(*worktree.LandPlan) {},
+		ShowResolved: func(*worktree.LandResult) {},
+	})
 	return err
 }
