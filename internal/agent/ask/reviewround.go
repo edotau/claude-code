@@ -593,7 +593,7 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 		}
 		return helptext.Fail("%s review: %v", name, err)
 	}
-	st, _, err = recordDiffRound([]Reviewer{{Agent: name, Model: o.Model}}, st, diff, snap, files, o)
+	st, _, err = recordDiffRound(ctx, []Reviewer{{Agent: name, Model: o.Model}}, st, diff, snap, files, o)
 	if err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}
@@ -614,11 +614,11 @@ func priorRound(st reviewFile, final bool) reviewFile {
 }
 
 // recordDiffRound reviews diff with every reviewer at once and records the merged result as st's next round.
-func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
+func recordDiffRound(ctx context.Context, rs []Reviewer, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
 	reviewed := snap // the patch id of the checkout the diff was built from (openReview), "" when it moved meanwhile
 	previous := priorRound(st, o.NoShard)
 	cursor := reviewedTree(st, reviewed)
-	reports := diffReports(rs, st, previous, diff, files, o)
+	reports := diffReports(ctx, rs, st, previous, diff, files, o)
 	var usage wire.Usage
 	for i, rep := range reports {
 		usage = sumReviewUsage(usage, rep.Usage)

@@ -570,7 +570,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	if err != nil {
 		return err
 	}
-	st, usage, err := recordDiffRound(rs, st, diff, snap, nil, o)
+	st, usage, err := recordDiffRound(ctx, rs, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
 		return err

@@ -1,6 +1,7 @@
 package ask
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -222,7 +223,7 @@ func recordRound(t *testing.T, agents ...string) (reviewFile, wire.Usage) {
 		rs[i] = Reviewer{Agent: a}
 	}
 	diff := []byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
-	got, usage, err := recordDiffRound(rs, st, diff, "", nil, ReviewOptions{})
+	got, usage, err := recordDiffRound(context.Background(), rs, st, diff, "", nil, ReviewOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/hooks/quality"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 
@@ -56,7 +57,7 @@ func (c *reviewerClaims) reserve(agent string) bool {
 }
 
 // runReviewer fails over to successors the round has not claimed, skipping the author's family.
-func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
+func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	name := r.Agent
 	extra := len(in.settled) + len(in.open)
 	for _, f := range in.files {
@@ -70,14 +71,14 @@ func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, claims
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
-	return failoverReviewer(r, run, a.usage, parts, o, in, claims)
+	return failoverReviewer(ctx, r, run, a.fs, a.usage, parts, o, in, claims)
 }
 
-// failoverReviewer tries up to two distinct other-family successors not yet claimed this round; returns the last outcome.
-func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
+// failoverReviewer tries up to two unclaimed other-family successors this round and returns the last outcome.
+func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []quality.Finding, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	run.Retried, run.Status = true, "not run"
-	roster := rosterHops(r.Agent, rosterCands(context.Background()))
-	hops, _ := ReviewHops(context.Background(), r.Agent, route.FallbackAgents)
+	roster := rosterHops(r.Agent, rosterCands(ctx))
+	hops, _ := ReviewHops(ctx, r.Agent, route.FallbackAgents)
 	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
 	attempts := 0
 	for _, next := range mergeReviewHops(roster, hops) {
@@ -94,12 +95,13 @@ func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []par
 		b := roundAttempt(next.Agent, parts, o, in)
 		usage = sumReviewUsage(usage, b.usage)
 		run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
+		fs = b.fs
 		if b.ok {
 			run.Status = "completed"
-			return reviewReport{Run: run, Findings: b.fs, Usage: usage}
+			return reviewReport{Run: run, Findings: fs, Usage: usage}
 		}
 	}
-	return reviewReport{Run: run, Usage: usage}
+	return reviewReport{Run: run, Findings: fs, Usage: usage}
 }
 
 // openFindings returns unresolved findings from the newest round, excluding anything already settled.
@@ -248,7 +250,7 @@ func fixOncePrompt(root, concept string, open []roundFinding, native bool) strin
 }
 
 // diffReports runs the selected reviewers or marks an empty diff not run.
-func diffReports(rs []Reviewer, st, previous reviewFile, patch []byte, files []string, o ReviewOptions) []reviewReport {
+func diffReports(ctx context.Context, rs []Reviewer, st, previous reviewFile, patch []byte, files []string, o ReviewOptions) []reviewReport {
 	reports := make([]reviewReport, len(rs))
 	if len(bytes.TrimSpace(patch)) == 0 {
 		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
@@ -261,7 +263,7 @@ func diffReports(rs []Reviewer, st, previous reviewFile, patch []byte, files []s
 	if !o.NoShard {
 		shards = shardDiff(patch, len(rs))
 	}
-	return runReviewersSharded(rs, patch, shards, o, roundInput{files: files,
+	return runReviewersSharded(ctx, rs, patch, shards, o, roundInput{files: files,
 		settled: settledBlock(st.Settled), open: openBlock(previous)})
 }
 
