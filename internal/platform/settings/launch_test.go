@@ -24,7 +24,7 @@ func TestLaunchSettingsWebTavilyHookOnEveryLaunch(t *testing.T) {
 	}
 }
 
-// The template's allow list rides every launch, whether or not the user's own permissions block replaces the template's.
+// The template's allow list rides every launch, whether or not a user permissions block replaces the template's.
 func TestLaunchSettingsCarriesTemplateAllows(t *testing.T) {
 	cases := []struct {
 		name     string
