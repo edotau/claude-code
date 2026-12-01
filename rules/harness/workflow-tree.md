@@ -1,5 +1,6 @@
 ---
 when: planning, dispatching waves, managing worktrees, or landing commits
+scope: global
 paths:
   - "**/*"
 ---

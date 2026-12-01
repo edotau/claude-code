@@ -174,17 +174,23 @@ func ruleRows(root string) ([]Row, error) {
 		if len(globs) == 0 {
 			return nil
 		}
-		scope := ""
-		if rel, err := filepath.Rel(root, p); err == nil && strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
-			scope = "harness"
-		}
-		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs, Scope: scope})
+		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs, Scope: ruleScope(root, p, fm)})
 		return nil
 	})
 	if os.IsNotExist(err) {
 		err = nil
 	}
 	return rows, err
+}
+
+func ruleScope(root, p string, fm map[string]any) string {
+	if s := cleanText(fm["scope"]); s != "" {
+		return s
+	}
+	if rel, err := filepath.Rel(root, p); err == nil && strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
+		return "harness"
+	}
+	return ""
 }
 
 func skillRows(root string) ([]Row, error) {
