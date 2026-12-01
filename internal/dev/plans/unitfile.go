@@ -20,7 +20,7 @@ func UnitFile(own, id string) string {
 	stem := strings.TrimSuffix(own, ext)
 	suffix := ""
 	if goSourceExts[ext] { // the go tool reads _GOOS/_GOARCH filename constraints on all of these
-		if s, ok := strings.CutSuffix(stem, "_test"); ok && ext == ".go" {
+		if s, ok := strings.CutSuffix(stem, "_test"); ok {
 			stem, suffix = s, "_test"
 		}
 		for _, arch := range goArchList {
@@ -41,7 +41,7 @@ var (
 		".cxx": true, ".h": true, ".hh": true, ".hpp": true, ".hxx": true, ".m": true, ".f": true, ".F": true, ".for": true,
 		".f90": true, ".swig": true, ".swigcxx": true, ".syso": true}
 	goOSList   = []string{"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"}
-	goArchList = []string{"386", "amd64", "amd64p32", "arm", "arm64", "arm64be", "armbe", "loong64", "mips", "mips64", "mips64le", "mipsle", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm"}
+	goArchList = []string{"386", "amd64", "amd64p32", "arm", "arm64", "arm64be", "armbe", "loong64", "mips", "mips64", "mips64le", "mips64p32", "mips64p32le", "mipsle", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc", "sparc64", "wasm"}
 )
 
 type goOSCut struct{ stem, goos string }

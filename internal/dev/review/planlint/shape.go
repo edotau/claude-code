@@ -126,10 +126,11 @@ func taskText(first string, rest []string) string {
 	var task strings.Builder
 	task.WriteString(first)
 	for _, c := range rest {
-		if strings.TrimSpace(c) == "" || !strings.HasPrefix(c, " ") || strings.HasPrefix(strings.TrimSpace(c), "- ") {
+		if strings.TrimSpace(c) == "" || (c[0] != ' ' && c[0] != '\t') || strings.HasPrefix(strings.TrimSpace(c), "- ") {
 			break
 		}
-		task.WriteString(" " + c)
+		task.WriteByte(' ')
+		task.WriteString(c)
 	}
 	return task.String()
 }

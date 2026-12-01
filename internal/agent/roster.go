@@ -756,7 +756,7 @@ func (r Summary) Line() string {
 		tags = "kind=" + r.Kind + " "
 	}
 	if r.Role != "" {
-		tags += "role=" + r.Role + " "
+		tags += fmt.Sprintf("role=%q ", r.Role)
 	}
 	return fmt.Sprintf("%s %-9s %s%s %s", mark, r.Name, tags, strings.Join(r.shown, ","), r.Reason)
 }
