@@ -78,6 +78,7 @@ var reviewLoopPage = helptext.Page{
 		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
 		"MEDIUM: fix, contest or escalate. LOW is optional unless --fix all.\n" +
 		"Landing checks MEDIUM+ even if --fix sets a higher bar.\n" +
+		"--land lands a clean linked worktree after review; skips the main checkout.\n" +
 		"Bench mode tries 2 candidates by default; --rounds sets that count.",
 }
 
@@ -153,6 +154,8 @@ func reviewLoop(args []string) int {
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
+	fs.BoolVar(&o.Land, "land", false, "land a clean reviewed linked worktree")
+	fs.StringVar(&o.ResolveAgent, "resolve-agent", "", "land: conflict resolver (default fixer)")
 	registerReviewScope(fs, reviewScopeOf(&o), loopScopeHelp())
 	fs.BoolVar(&o.Simplify, "simplify", true, "other diff: before round 1 (default true)")
 	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
@@ -300,7 +303,8 @@ func reviewSpec() *helptext.Node {
 	sub["round"].Flags = []helptext.Flag{helptext.CompletionFormatFlag()}
 	sub["loop"].Flags = []helptext.Flag{
 		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
-		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("uncommitted"),
+		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"),
+		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),
 		helptext.Plain("concept"), helptext.Plain("lens"), helptext.BoolFlag("simplify"),
 		helptext.BoolFlag("background"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
