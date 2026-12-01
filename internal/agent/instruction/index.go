@@ -401,16 +401,25 @@ func isHarnessDir(root, workdir string) bool {
 	if absRoot, err := filepath.Abs(root); err == nil && absWork == absRoot {
 		return true
 	}
-	for cur := absWork; ; {
+	_, ok := HarnessRoot(absWork)
+	return ok
+}
+
+// HarnessRoot walks up from dir to the nearest checkout holding the harness relays.json, stopping at a .git entry.
+func HarnessRoot(dir string) (string, bool) {
+	if dir == "" {
+		return "", false
+	}
+	for cur := dir; ; {
 		if paths.FileExists(filepath.Join(cur, "internal", "assets", "agent", "relays.json")) {
-			return true
+			return cur, true
 		}
 		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			return false
+			return "", false
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return false
+			return "", false
 		}
 		cur = parent
 	}

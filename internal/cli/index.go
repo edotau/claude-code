@@ -59,8 +59,27 @@ func dispatchIndexSub(args []string) (int, bool) {
 	return 0, false
 }
 
+// indexRoot is the harness checkout enclosing cwd (a worktree gets its own), else the config dir.
+func indexRoot() string {
+	cfg := paths.ConfigDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return cfg
+	}
+	root, ok := instruction.HarnessRoot(cwd)
+	if !ok {
+		return cfg
+	}
+	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+		if realCfg, err := filepath.EvalSymlinks(cfg); err == nil && realRoot == realCfg {
+			return cfg
+		}
+	}
+	return root
+}
+
 func printIndexRows(format string) int {
-	rows, err := instruction.Build(paths.ConfigDir())
+	rows, err := instruction.Build(indexRoot())
 	if err != nil {
 		return helptext.Fail("index: %v", err)
 	}
@@ -77,7 +96,7 @@ func init() { instruction.VerbRows = commandIndexRows }
 
 // indexFile writes stale generated files and rebuilds guidance.db, or checks staleness when write is false.
 func indexFile(write, sync bool) int {
-	root := paths.ConfigDir()
+	root := indexRoot()
 	stale, err := instruction.Stale(root)
 	if err != nil {
 		return helptext.Fail("index: %v", err)
@@ -105,7 +124,7 @@ func indexOrDB(write, dbOnly, sync bool) int {
 
 // rebuildGuidanceDB rebuilds only guidance.db, never rewriting tracked files.
 func rebuildGuidanceDB(sync bool) int {
-	stats, err := instruction.RebuildDB(paths.ConfigDir(), false)
+	stats, err := instruction.RebuildDB(indexRoot(), false)
 	if err != nil {
 		return helptext.Fail("index: %v", err)
 	}
@@ -228,7 +247,7 @@ func cmdIndexSearch(args []string) int {
 	}
 	cwd, _ := os.Getwd()
 	hits, err := instruction.Search(instruction.QueryOptions{
-		Root: paths.ConfigDir(), WorkDir: cwd, Query: query, Paths: filePaths,
+		Root: indexRoot(), WorkDir: cwd, Query: query, Paths: filePaths,
 		Role: *role, SkipCore: !*includeCore, BudgetChars: *budget, MaxSections: *maxSec,
 	})
 	if err != nil {

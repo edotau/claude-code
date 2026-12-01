@@ -816,7 +816,7 @@ var errShape = errors.New("verify not run: shape")
 // VerifyStep is one && segment of a verify line: its GOOS/GOARCH/CGO_ENABLED assignments and the argv they prefix.
 type VerifyStep struct{ Env, Argv []string }
 
-// VerifyShape allows only go build|vet|test on ./ packages, agents diff --check and doctor, rtk forms, && chained.
+// VerifyShape allows only go build|vet|test on ./ packages, agents diff --check, agents lint and doctor, rtk forms, &&.
 func VerifyShape(cmd string) error {
 	steps, err := VerifyArgv(cmd)
 	if err != nil {
@@ -933,7 +933,31 @@ func claudeCodeCheck(w []string) bool {
 	if w[1] == "doctor" {
 		return doctorArgsOK(w[2:])
 	}
-	return len(w) >= 4 && w[1] == "agents" && w[2] == "diff" && diffArgsOK(w[3:])
+	if len(w) < 4 || w[1] != "agents" {
+		return false
+	}
+	switch w[2] {
+	case "diff":
+		return diffArgsOK(w[3:])
+	case "lint":
+		return lintArgsOK(w[3:])
+	}
+	return false
+}
+
+// lintArgsOK is --recursive, --format json|text and repo-relative paths.
+func lintArgsOK(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--recursive" || a == "--format=json" || a == "--format=text":
+		case a == "--format" && i+1 < len(args) && slices.Contains([]string{"json", "text"}, args[i+1]):
+			i++
+		case repoRelative(a):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // doctorArgsOK is bare doctor or its prompts or mcp verb, plus --format; secrets, scan and the rest write.

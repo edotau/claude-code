@@ -442,7 +442,7 @@ func specBrief(prompt string, argv []string, t Task) (string, *contractOpen, err
 		return prompt, nil, nil
 	}
 	if t.Verify != "" && plans.VerifyShape(t.Verify) != nil {
-		return "", nil, errors.New("brief verify: want go build|vet|test on ./ packages, agents diff --check or doctor, " +
+		return "", nil, errors.New("brief verify: want go build|vet|test on ./ packages, agents diff --check, agents lint or doctor, " +
 			"rtk forms, joined by &&")
 	}
 	if strings.ContainsAny(t.Report, "\r\n") {

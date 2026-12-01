@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/sqlite"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -19,6 +20,8 @@ import (
 
 const (
 	guidanceReadTimeout = 150 * time.Millisecond
+	// guidanceRefreshBudget bounds the stale-DB rebuild a lexical Search may run before reading.
+	guidanceRefreshBudget = 300 * time.Millisecond
 	// GuidanceOpenTag wraps dense retrieved guidance blocks injected into prompts and briefs.
 	GuidanceOpenTag  = "<system-guidance>"
 	GuidanceCloseTag = "</system-guidance>"
@@ -65,6 +68,7 @@ func Search(opts QueryOptions) ([]Hit, error) {
 		return nil, err
 	}
 	dbPath := DBPath(root)
+	refreshGuidance(root, opts.PathOnly)
 	if !paths.IsFile(dbPath) {
 		return nil, nil
 	}
@@ -76,6 +80,16 @@ func Search(opts QueryOptions) ([]Hit, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
 	defer cancel()
 	return searchDB(ctx, db, root, opts, m)
+}
+
+// refreshGuidance rebuilds a stale guidance.db within the budget; PathOnly, no DB/manifest, failure or timeout skip it.
+func refreshGuidance(root string, pathOnly bool) {
+	if pathOnly || (!paths.FileExists(DBPath(root)) && !paths.FileExists(ManifestPath(root))) {
+		return
+	}
+	_, _ = parallel.Within(context.Background(), guidanceRefreshBudget, func(context.Context) (BuildStats, error) {
+		return RebuildDB(root, false)
+	})
 }
 
 func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m Manifest) ([]Hit, error) {
