@@ -337,6 +337,9 @@ func mergePending(states map[string]backoffState) map[string]backoffState {
 	return states
 }
 
+// backoffLockWait is how long a call waits for the shared marker before keeping its outcome in memory; tests raise it.
+var backoffLockWait = 10 * time.Millisecond
+
 // noteOutcome records live calls only; caller-local cancellation must not poison shared health.
 func noteOutcome(target string, err error, elapsed time.Duration) {
 	backoffMemory.Lock()
@@ -365,7 +368,7 @@ func noteOutcome(target string, err error, elapsed time.Duration) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
-	if ran, _ := paths.TryFileLock(p+".lock", 10*time.Millisecond, update); !ran {
+	if ran, _ := paths.TryFileLock(p+".lock", backoffLockWait, update); !ran {
 		states := backoffStates(p)
 		next := nextBackoff(states[target], err, elapsed)
 		states[target] = next

@@ -27,12 +27,13 @@ func TestMain(m *testing.M) {
 // isolate gives a test a fresh marker path and a controllable clock.
 func isolate(t *testing.T) *time.Time {
 	t.Helper()
-	oldP, oldN, oldSlow := backoffPath, backoffNow, slowThreshold
+	oldP, oldN, oldSlow, oldWait := backoffPath, backoffNow, slowThreshold, backoffLockWait
+	backoffLockWait = 2 * time.Second // the marker is uncontended here; 10 ms expired under full-suite load on WSL
 	p := filepath.Join(t.TempDir(), "marker")
 	now := time.Unix(1000, 0)
 	backoffPath, backoffNow = func() string { return p }, func() time.Time { return now }
 	slowThreshold = 20 * time.Millisecond // a test server sleeps past it instead of the real two seconds
-	t.Cleanup(func() { backoffPath, backoffNow, slowThreshold = oldP, oldN, oldSlow })
+	t.Cleanup(func() { backoffPath, backoffNow, slowThreshold, backoffLockWait = oldP, oldN, oldSlow, oldWait })
 	return &now
 }
 
