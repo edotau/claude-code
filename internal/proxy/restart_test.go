@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,26 @@ func TestRestartReportIfChanged(t *testing.T) {
 			t.Errorf("%s: plain restart status = %q, want would restart", tc.name, got)
 		}
 		cleanup()
+	}
+}
+
+func TestRestartReportInflightNamesForceCommand(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	prevComm := HolderComm
+	t.Cleanup(func() { HolderComm = prevComm })
+	HolderComm = func(int) string { return "claude-code" }
+	port := occupy(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(HeaderInflight, "2")
+		w.WriteHeader(http.StatusOK)
+	})
+	cleanup, err := WriteState(State{PID: os.Getpid(), Port: port, Exe: "older"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	got := RestartReport(context.Background(), false, false, false)
+	if got.Status != "skipped" || !strings.Contains(got.Note, "claude-code gateway proxy --restart --force") {
+		t.Fatalf("inflight RestartReport = %+v, want skipped naming claude-code gateway proxy --restart --force", got)
 	}
 }
 

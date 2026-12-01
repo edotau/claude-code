@@ -39,7 +39,7 @@ func RestartReport(ctx context.Context, dry, force, ifChanged bool) RestartRow {
 		// Holder's Inflight is 0 when unreadable, so a wedged proxy can still be restarted.
 		if held, _ := Holder(ctx, st.Port); held.Inflight > 0 {
 			row.Status, row.OldPID = "skipped", st.PID
-			row.Note = fmt.Sprintf("requests in flight: %d; --force restarts anyway", held.Inflight)
+			row.Note = fmt.Sprintf("requests in flight: %d; run `claude-code gateway proxy --restart --force` to restart anyway", held.Inflight)
 			return row
 		}
 	}
