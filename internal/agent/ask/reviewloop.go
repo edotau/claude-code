@@ -662,11 +662,18 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 	fixRoot := cmp.Or(d.conceptDir, d.root)
 	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
-	outs, err := d.triage(ctx, stat, open, fixRoot, before)
+	var outs []fixOutcome
+	var err error
 	var generated map[string]string
-	if err == nil {
+	if len(open) <= 4 {
 		generated = generatedSnapshot(d.root)
-		err = editFixes(ctx, d, stat, open, outs)
+		outs, err = d.fixOnce(ctx, stat, open)
+	} else {
+		outs, err = d.triage(ctx, stat, open, fixRoot, before)
+		if err == nil {
+			generated = generatedSnapshot(d.root)
+			err = editFixes(ctx, d, stat, open, outs)
+		}
 	}
 	if generated != nil && d.conceptDir == "" { // after any edit attempt, a failed fixer's surviving edits included
 		err = errors.Join(err, refreshGenerated(d.root, generated))

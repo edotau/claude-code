@@ -3,6 +3,7 @@ package ask
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -155,6 +156,11 @@ type poolOptions struct {
 	Log      io.Writer // per-task progress lines tagged with the task id; nil discards
 }
 
+type batchOutput struct {
+	ID string `json:"id"`
+	wire.Envelope
+}
+
 type batchDone struct {
 	i   int
 	env wire.Envelope
@@ -232,7 +238,7 @@ func runTasks(ctx context.Context, tasks []batchTask, o poolOptions) bool {
 	allOK := true
 	emit := func(env wire.Envelope, ok bool) {
 		env.BatchID = o.ID
-		if o.Out != nil && writeEnvelope(o.Out, env) != nil {
+		if o.Out != nil && json.NewEncoder(o.Out).Encode(batchOutput{ID: env.TaskID, Envelope: maskEnvelope(env)}) != nil {
 			cancel() // nobody reads stdout any more: stop spending tokens
 			ok = false
 		}

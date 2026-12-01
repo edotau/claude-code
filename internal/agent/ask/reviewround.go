@@ -90,18 +90,19 @@ type reviewRound struct {
 
 // reviewFile is the resumable review state; Base is the commit the first diff starts from, Head the HEAD at `new`.
 type reviewFile struct {
-	Schema   int            `json:"schema"`
-	ID       string         `json:"id"`
-	Head     string         `json:"head"`
-	Base     string         `json:"base,omitempty"`     // empty in a ledger written before it: Head stands in
-	Repo     string         `json:"repo,omitempty"`     // absolute git common dir, shared by linked worktrees; empty = unchecked
-	Reviewed string         `json:"reviewed,omitempty"` // patch id of the change the newest diff round saw
-	Tree     string         `json:"tree,omitempty"`     // checkout the review was opened in: the lane gate finds a lane's ledger by it
-	Dirty    []string       `json:"dirty,omitempty"`
-	Bar      fixBar         `json:"bar,omitempty"` // the loop's --fix bar; zero = the default bar
-	Rounds   []reviewRound  `json:"rounds"`
-	Settled  []roundFinding `json:"settled,omitempty"`
-	Updated  time.Time      `json:"updated"`
+	Schema       int            `json:"schema"`
+	ID           string         `json:"id"`
+	Head         string         `json:"head"`
+	Base         string         `json:"base,omitempty"`          // empty in a ledger written before it: Head stands in
+	Repo         string         `json:"repo,omitempty"`          // absolute git common dir, shared by linked worktrees; empty = unchecked
+	Reviewed     string         `json:"reviewed,omitempty"`      // patch id of the change the newest diff round saw
+	ReviewedTree string         `json:"reviewed_tree,omitempty"` // exact checkout tree reviewed by the newest diff round
+	Tree         string         `json:"tree,omitempty"`          // checkout the review was opened in: the lane gate finds a lane's ledger by it
+	Dirty        []string       `json:"dirty,omitempty"`
+	Bar          fixBar         `json:"bar,omitempty"` // the loop's --fix bar; zero = the default bar
+	Rounds       []reviewRound  `json:"rounds"`
+	Settled      []roundFinding `json:"settled,omitempty"`
+	Updated      time.Time      `json:"updated"`
 }
 
 // reviewReport is one reviewer's run, the findings it judged and the tokens its asks used.
@@ -223,6 +224,9 @@ func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
 			f.Reopened = st.reopens(f)
 			r.Findings = append(r.Findings, f)
 		}
+	}
+	if len(st.Rounds) > 0 {
+		carryFindings(&r, st.openFindings())
 	}
 	st.Rounds = append(st.Rounds, r)
 	return &st.Rounds[len(st.Rounds)-1]
@@ -554,6 +558,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 type roundInput struct {
 	files   []string
 	settled string
+	open    string
 }
 
 // roundOutput is `review --round --format json`: the round just run and the stop reason ("" = continue).
@@ -594,22 +599,22 @@ func runRoundReview(name, cwd string, o ReviewOptions) int {
 	return printRound(&st, &st.Rounds[len(st.Rounds)-1], o.Format)
 }
 
+// priorRound finds the compatible prior ledger only for a new final round.
+func priorRound(st reviewFile, final bool) reviewFile {
+	if len(st.Rounds) == 0 && final {
+		if prior, ok := st.previousReview(); ok {
+			return prior
+		}
+	}
+	return st
+}
+
 // recordDiffRound reviews diff with every reviewer at once and records the merged result as st's next round.
 func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, files []string, o ReviewOptions) (reviewFile, wire.Usage, error) {
 	reviewed := snap // the patch id of the checkout the diff was built from (openReview), "" when it moved meanwhile
-	reports := make([]reviewReport, len(rs))
-	if len(bytes.TrimSpace(diff)) == 0 { // an unreviewed change must never read as clean
-		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
-		for i, r := range rs {
-			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run"}}
-		}
-	} else {
-		var shards []part
-		if !o.NoShard {
-			shards = shardDiff(diff, len(rs))
-		}
-		reports = runReviewersSharded(rs, diff, shards, o, roundInput{files: files, settled: settledBlock(st.Settled)})
-	}
+	previous := priorRound(st, o.NoShard)
+	cursor := reviewedTree(st, reviewed)
+	reports := diffReports(rs, st, previous, diff, files, o)
 	var usage wire.Usage
 	for i, rep := range reports {
 		reports[i].Run.SameFamily = rs[i].SameFamily
@@ -624,11 +629,15 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 	if reviewed != "" && reviewedPatch(st) != reviewed {
 		reviewed = "" // the checkout changed while the reviewer ran: that review covers no known change
 	}
+	cursor = verifiedTree(st, reviewed, cursor, reports)
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
 	tree := st.Tree
 	st, err := updateReview(st.ID, func(s *reviewFile) error {
-		s.addRound(reports)
-		s.Reviewed, s.Tree = reviewed, cmp.Or(s.Tree, tree)
+		r := s.addRound(reports)
+		if previous.ID != s.ID {
+			carryFindings(r, previous.openFindings())
+		}
+		s.Reviewed, s.ReviewedTree, s.Tree = reviewed, cursor, cmp.Or(s.Tree, tree)
 		return nil
 	})
 	return st, usage, err
@@ -648,18 +657,6 @@ func patchOf(tree, base string) string {
 	defer cancel()
 	id, _ := worktree.PatchID(ctx, tree, base)
 	return id
-}
-
-// snapshotAround runs build and returns the patch id of root against base when it was the same before and after.
-func snapshotAround(root, base string, build func() error) (string, error) {
-	before := patchOf(root, base)
-	if err := build(); err != nil {
-		return "", err
-	}
-	if patchOf(root, base) != before {
-		return "", nil
-	}
-	return before, nil
 }
 
 // reviewedPatchWait bounds the patch-id read after a round.
@@ -715,6 +712,9 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 		return reviewFile{}, nil, "", err
 	}
 	st, err := startReview(ctx, root, cwd, scope)
+	if err == nil && o.NoShard {
+		patch = finalDelta(ctx, root, st, patch)
+	}
 	return st, patch, snap, err
 }
 
@@ -734,6 +734,9 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 		patch = []byte(out)
 		return err
 	})
+	if err == nil {
+		patch = deltaReview(ctx, root, st.ReviewedTree, patch)
+	}
 	return st, patch, snap, err
 }
 
@@ -816,18 +819,6 @@ func roundContext(root, cwd, list string) ([]string, error) {
 	return out, nil
 }
 
-// runReviewer runs the review once and, when that fails or comes back unjudged, once more; then it is "not run".
-func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) reviewReport {
-	extra := len(in.settled)
-	for _, f := range in.files {
-		if fi, err := os.Stat(f); err == nil {
-			extra += int(fi.Size())
-		}
-	}
-	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
-	return attemptReport(name, name, "reviewer", func() askTry { return roundAttempt(name, parts, o, in) })
-}
-
 // askTry is one reviewer ask's result; ok is false when it failed or came back unjudged.
 type askTry struct {
 	fs    []quality.Finding
@@ -890,7 +881,7 @@ func roundPart(name string, diff []byte, focus string, o ReviewOptions, in round
 	}
 	defer cleanup()
 	last := len(args) - 1
-	args[last] += in.settled
+	args[last] += in.settled + in.open
 	attach := make([]string, 0, 2*len(in.files))
 	for _, f := range in.files {
 		attach = append(attach, "--attach", f)

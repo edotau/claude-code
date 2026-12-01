@@ -2,12 +2,14 @@ package ask
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +24,200 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
+
+// runReviewer tries a successor reviewer when the first review fails or is unjudged.
+func runReviewer(name string, diff []byte, o ReviewOptions, in roundInput) reviewReport {
+	extra := len(in.settled) + len(in.open)
+	for _, f := range in.files {
+		if fi, err := os.Stat(f); err == nil {
+			extra += int(fi.Size())
+		}
+	}
+	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
+	a := roundAttempt(name, parts, o, in)
+	run := reviewerRun{Agent: name, Model: a.model, Status: "completed"}
+	if a.ok {
+		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
+	}
+	run.Retried = true
+	hops, err := ReviewHops(context.Background(), name, route.FallbackAgents)
+	if err == nil {
+		for _, next := range hops {
+			if next.Agent == name {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", name, next.Agent)
+			o.Model = next.Model
+			b := roundAttempt(next.Agent, parts, o, in)
+			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
+			run.Status = "not run"
+			if b.ok {
+				run.Status = "completed"
+			}
+			return reviewReport{Run: run, Findings: b.fs, Usage: sumReviewUsage(a.usage, b.usage)}
+		}
+	}
+	run.Status = "not run"
+	return reviewReport{Run: run, Usage: a.usage}
+}
+
+// openFindings returns unresolved findings from the newest round, including carried debt.
+func (st reviewFile) openFindings() []roundFinding {
+	if len(st.Rounds) == 0 {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(st.Rounds[len(st.Rounds)-1].Findings), func(f roundFinding) bool {
+		return f.Resolution != ""
+	})
+}
+
+// carryFindings keeps unresolved ids when a delta has no matching hunk.
+func carryFindings(r *reviewRound, open []roundFinding) {
+	for _, old := range open {
+		i := slices.IndexFunc(r.Findings, func(f roundFinding) bool { return f.ID == old.ID || sameIssue(old, f) })
+		if i < 0 {
+			r.Findings = append(r.Findings, old)
+		} else {
+			r.Findings[i].ID = old.ID
+		}
+	}
+}
+
+// previousReview is the latest compatible ledger for a new final round.
+func (st reviewFile) previousReview() (reviewFile, bool) {
+	var best reviewFile
+	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		var prev reviewFile
+		if err != nil || decodeTree(b, &prev) == "" || !st.inheritsFrom(prev) || len(prev.Rounds) == 0 {
+			continue
+		}
+		if best.ID == "" || prev.Updated.After(best.Updated) {
+			best = prev
+		}
+	}
+	return best, best.ID != ""
+}
+
+// openBlock lists unresolved ids so delta reviewers can check existing debt.
+func openBlock(st reviewFile) string {
+	open := st.openFindings()
+	if len(open) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nOpen findings from earlier rounds (do not omit unresolved debt):\n")
+	writeFindings(&b, open, nil)
+	return b.String()
+}
+
+// reviewedTree captures the exact tree before reviewer dispatch.
+func reviewedTree(st reviewFile, reviewed string) string {
+	if reviewed == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reviewDiffTimeout)
+	defer cancel()
+	tree, _ := treeOf(ctx, st.Tree, "")
+	return tree
+}
+
+// verifiedTree clears an invalid cursor if the checkout moved or a reviewer did not run.
+func verifiedTree(st reviewFile, reviewed, cursor string, reports []reviewReport) string {
+	if reviewed == "" || cursor == "" || slices.ContainsFunc(reports, func(r reviewReport) bool {
+		return r.Run.Status == "not run"
+	}) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), reviewDiffTimeout)
+	defer cancel()
+	current, err := treeOf(ctx, st.Tree, "")
+	if err != nil || current != cursor {
+		return ""
+	}
+	return cursor
+}
+
+// finalDelta uses a compatible earlier final review's tree when there is one.
+func finalDelta(ctx context.Context, root string, st reviewFile, full []byte) []byte {
+	if prev, ok := st.previousReview(); ok {
+		return deltaReview(ctx, root, prev.ReviewedTree, full)
+	}
+	return full
+}
+
+// deltaReview uses the prior reviewed tree when available; a failed or empty delta keeps the full diff.
+func deltaReview(ctx context.Context, root, previous string, full []byte) []byte {
+	if previous == "" {
+		return full
+	}
+	current, err := treeOf(ctx, root, "")
+	if err != nil || current == previous {
+		return full
+	}
+	out, err := proc.RunGit(ctx, root, "diff", "--end-of-options", previous, current)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return full
+	}
+	return []byte(out)
+}
+
+// fixOnce decides and edits in one typed writable ask for a small set of findings.
+func (d *reviewLoop) fixOnce(ctx context.Context, stat *loopRoundStat, open []roundFinding) ([]fixOutcome, error) {
+	loopLogf("fixing %d finding(s) on %s", len(open), d.fixer)
+	check := d.conceptOnly(ctx)
+	outs, usage, err := d.runFixer(fixOncePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
+	addFixTokens(d.job, stat, usage)
+	if err == nil {
+		err = check()
+	}
+	return outs, err
+}
+
+// fixOncePrompt combines the triage choices with edits, retaining the usual outcome format.
+func fixOncePrompt(root, concept string, open []roundFinding, native bool) string {
+	prompt := triagePrompt(root, concept, open, native)
+	prompt = strings.Replace(prompt, "Mode: read-only review\n\n", "Mode: fix findings\n\n", 1)
+	prompt = strings.Replace(prompt, "edit nothing. ", "edit each finding you choose to fix. ", 1)
+	if concept == "" {
+		prompt += "\nEdit only the listed findings in the working tree. "
+	} else {
+		prompt += "\nEdit only the concept file " + concept + "; repo files are evidence only. "
+	}
+	return prompt + "Check with compile and vet only; " + fixerNoTests +
+		" Never git stash, checkout, reset, restore or commit. Report one outcome for every id after editing.\n"
+}
+
+// diffReports runs the selected reviewers or marks an empty diff not run.
+func diffReports(rs []Reviewer, st, previous reviewFile, patch []byte, files []string, o ReviewOptions) []reviewReport {
+	reports := make([]reviewReport, len(rs))
+	if len(bytes.TrimSpace(patch)) == 0 {
+		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
+		for i, r := range rs {
+			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run"}}
+		}
+		return reports
+	}
+	var shards []part
+	if !o.NoShard {
+		shards = shardDiff(patch, len(rs))
+	}
+	return runReviewersSharded(rs, patch, shards, o, roundInput{files: files,
+		settled: settledBlock(st.Settled), open: openBlock(previous)})
+}
+
+// snapshotAround runs build and returns the patch id of root against base when it was the same before and after.
+func snapshotAround(root, base string, build func() error) (string, error) {
+	before := patchOf(root, base)
+	if err := build(); err != nil {
+		return "", err
+	}
+	if patchOf(root, base) != before {
+		return "", nil
+	}
+	return before, nil
+}
 
 // diffScope is the range `<v> review` acts on: Kind uncommitted|base|commit|pr, Ref the base branch or commit sha.
 type diffScope struct{ Kind, Ref string }
@@ -378,7 +574,7 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 		_ = os.Remove(f.Name()) // best-effort cleanup; the close error is already being returned
 		return nil, nil, err
 	}
-	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false"} // the agent sees only the attached diff
+	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "90s"} // the agent sees only the attached diff
 	if spec != "" {
 		args = append(args, "--attach", spec)
 	}
