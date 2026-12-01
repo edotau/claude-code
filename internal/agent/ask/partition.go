@@ -98,13 +98,15 @@ func PartitionChunks(w io.Writer, root string, res plans.PartitionResult, o Part
 // rowRoute is one bundle row's agent and route: the overlay for ask.jsonl, the provider·profile for waves.jsonl.
 type rowRoute struct{ agent, overlay, profile string }
 
-// partitionRowRoute is row i's roster worker round-robin, or the pinned agent on its own route with no workers.
-func partitionRowRoute(i int, agentName string, workers []waves.Worker) rowRoute {
+// partitionRowRoute is row i's roster worker round-robin, rotating across profiles of the same provider.
+func partitionRowRoute(i int, agentName string, workers []waves.Worker, provCount map[string]int) rowRoute {
 	if len(workers) == 0 {
 		return rowRoute{agent: agentName}
 	}
 	w := workers[i%len(workers)]
-	return rowRoute{agent: w.Agent, overlay: w.Overlay(), profile: w.Row(i / len(workers))}
+	n := provCount[w.Provider]
+	provCount[w.Provider] = n + 1
+	return rowRoute{agent: w.Agent, overlay: w.Overlay(), profile: w.Row(n)}
 }
 
 // emitPartitionBundle writes plan.json, per-partition chunk sidecars, ask.jsonl (--batch), and waves.jsonl (--waves).
@@ -120,6 +122,7 @@ func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task st
 		return err
 	}
 	var askBuf, waveBuf bytes.Buffer
+	provCount := map[string]int{}
 	for i, p := range plan.Partitions {
 		chunkPath := filepath.Join(dir, fmt.Sprintf("chunks-%s.json", p.ID))
 		cb, err := json.MarshalIndent(p, "", "  ")
@@ -129,7 +132,7 @@ func emitPartitionBundle(dir string, plan pack.PartitionPlan, agentName, task st
 		if err := os.WriteFile(chunkPath, append(cb, '\n'), 0o600); err != nil {
 			return err
 		}
-		prompt, rt := partitionWorkerPrompt(task, p, chunkPath), partitionRowRoute(i, agentName, workers)
+		prompt, rt := partitionWorkerPrompt(task, p, chunkPath), partitionRowRoute(i, agentName, workers, provCount)
 		if err := encodeBatchRow(&askBuf, p, rt, plan.Root, prompt); err != nil {
 			return err
 		}

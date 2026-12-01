@@ -8,10 +8,15 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/waves"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/vault"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
+	"github.com/edotau/claude-code/internal/routing/router"
 )
 
 // Two batches started in the same millisecond still get distinct batch ids.
@@ -326,5 +331,42 @@ func TestReturnSchemaPrecedence(t *testing.T) {
 				t.Errorf("ReturnSchema(%q) = %q, want %q", tc.explicit, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBatchLineOverlayResolvesAutoProfile(t *testing.T) {
+	vaulttest.Use(t)
+	prev := router.OwnLoginState
+	t.Cleanup(func() { router.OwnLoginState = prev })
+	router.OwnLoginState = func(string) providers.AuthState { return providers.AuthState{Present: true} }
+	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"google":{`+
+		`"antigravity":null,"gemini-api":null,`+
+		`"g-key":{"protocol":"gemini","base_url":"https://generativelanguage.googleapis.com","auth":{"type":"key","env":"MISSING_G_KEY"}},`+
+		`"g-login":{"protocol":"gemini","base_url":"https://generativelanguage.googleapis.com","auth":{"type":"cli","login":"gemini"}}}}}`)
+	line := decodeTaskLine([]byte(`{"id":"p1","agent":"gemini","prompt":"scout","overlay":{"provider":"google","profile":"auto"}}`), 1)
+	req, name, err := lineRequest(line, "gemini", agent.RunOptions{})
+	if err != nil || name != "gemini" || req.Route.Profile != "g-login" || req.Provider != "g-login" {
+		t.Fatalf("lineRequest = %q %+v err %v, want gemini on g-login", name, req.Route, err)
+	}
+	if !strings.Contains(req.Values[route.OverlayVar], `"profile":"g-login"`) {
+		t.Fatalf("overlay doc = %q, want resolved profile g-login", req.Values[route.OverlayVar])
+	}
+}
+
+func TestPartitionRowRouteRotatesProviderProfiles(t *testing.T) {
+	workers := []waves.Worker{
+		{Agent: "gemini", Provider: "google", Profiles: []string{"g1"}},
+		{Agent: "copilot", Provider: "databricks", Profiles: []string{"ws1", "ws2", "ws3"}},
+		{Agent: "codex", Provider: "databricks", Profiles: []string{"ws1", "ws2", "ws3"}},
+		{Agent: "opencode", Provider: "databricks", Profiles: []string{"ws1", "ws2", "ws3"}},
+	}
+	counts := map[string]int{}
+	var got []string
+	for i := range 4 {
+		got = append(got, partitionRowRoute(i, "", workers, counts).profile)
+	}
+	want := []string{"google·g1", "databricks·ws1", "databricks·ws2", "databricks·ws3"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("profiles = %v, want %v", got, want)
 	}
 }

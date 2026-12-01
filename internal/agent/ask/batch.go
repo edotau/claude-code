@@ -330,6 +330,9 @@ func applyLineOverlay(req *agent.RunOptions, keys *flag.FlagSet, c *runConf, fr 
 	if err := flagConflict(keys, c, "", fr, ov); err != nil {
 		return err
 	}
+	if err := resolveLineAuto(req, c, &ov); err != nil {
+		return err
+	}
 	if ov.Provider != "" {
 		req.Route, req.Provider, req.Account = ov.Route(), ov.Profile, ov.Account
 		req.Direct = ov.Endpoint == endpointDirect

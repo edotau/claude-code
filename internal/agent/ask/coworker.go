@@ -167,6 +167,33 @@ func autoProviderProfile(ctx context.Context, reg *providers.Registry, provider,
 	return name, err
 }
 
+// resolveLineAuto resolves a batch line overlay's provider:auto to a concrete ready profile inside req.Values' fence.
+func resolveLineAuto(req *agent.RunOptions, c *runConf, ov *agentconfig.Overlay) error {
+	if ov.Provider == "" || ov.Profile != route.AutoArm {
+		return nil
+	}
+	ctx := proc.WithValues(context.Background(), req.Values)
+	ag, m := cmp.Or(ov.Agent, req.Agent), cmp.Or(c.model, ov.Model, req.Model)
+	if ov.Provider == router.RouteDatabricks {
+		picked, err := autoWorkspace(ctx, ag, m, cmp.Or(ov.Fallback, req.Fallback))
+		if err != nil {
+			return err
+		}
+		ov.Profile = picked
+		return nil
+	}
+	reg, err := providers.Load()
+	if err != nil {
+		return fmt.Errorf("overlay provider %s: %w", ov.Provider, err)
+	}
+	picked, err := autoProviderProfile(ctx, reg, ov.Provider, ag, m)
+	if err != nil {
+		return err
+	}
+	ov.Profile = picked
+	return nil
+}
+
 // canUse refuses a table agent with no account on provider; another agent name (a batch's "") passes.
 func canUse(reg *providers.Registry, agentName, provider string) error {
 	if provider == "anthropic" && agentName != agentid.Claude {
