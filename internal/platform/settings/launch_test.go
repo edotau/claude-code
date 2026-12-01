@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,10 +26,9 @@ func TestLaunchSettingsWebTavilyHookOnEveryLaunch(t *testing.T) {
 
 // The mods path follows the config dir; a dir under home is written with ~, so the value matches across machines.
 func TestPluginDirsFollowConfigDir(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory")
-	}
+	home := t.TempDir() // a home of its own, so a TMPDIR under the real home cannot abbreviate the other dir
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	sep := string(filepath.ListSeparator)
 	for dir, want := range map[string]string{
 		filepath.Join(home, ".claude"):          filepath.Join("~", ".claude", "mods", "slash-usage"),

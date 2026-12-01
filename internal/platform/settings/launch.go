@@ -90,9 +90,13 @@ func PluginDirs() string {
 func missingTemplateKeys(tmpl []byte, files ...[]byte) map[string]any {
 	var t map[string]any
 	_ = json.Unmarshal(tmpl, &t) // the embedded template always parses; a bad one fills nothing
+	if t == nil {
+		return nil
+	}
 	env, _ := t["env"].(map[string]any)
 	if env == nil {
 		env = map[string]any{}
+		t["env"] = env
 	}
 	env[PluginDirsEnv] = PluginDirs()
 	for _, f := range files {
