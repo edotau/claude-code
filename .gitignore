@@ -105,9 +105,10 @@ coverage.*
 /.github/copilot-instructions.md
 .impeccable
 
-# Mods: engine-generated types; per-session dev mods
+# Mods: engine-generated types; per-session dev mods; installed packages (their docs must not reach the docs lint)
 mods/*/.claude-plugin/types/
 dev-mods/
+node_modules/
 
 # settings.WriteWithBackup lock beside settings.json
 /settings.json.lock
