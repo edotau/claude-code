@@ -385,6 +385,7 @@ func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOpti
 	for i, r := range rs {
 		peers[i] = r.Agent
 	}
+	claims := newReviewerClaims(peers)
 	var wg sync.WaitGroup
 	for i, r := range rs {
 		wg.Go(func() {
@@ -397,7 +398,7 @@ func runReviewersSharded(rs []Reviewer, diff []byte, shards []part, o ReviewOpti
 				shardLabel = fmt.Sprintf("%d/%d", idx+1, len(shards))
 				ro.Focus = strings.TrimSpace(ro.Focus + "\n" + shardFocusNote(shards, idx))
 			}
-			rep := runReviewer(r, d, ro, in, peers)
+			rep := runReviewer(r, d, ro, in, claims)
 			rep.Run.Shard = shardLabel
 			reports[i] = rep
 		})

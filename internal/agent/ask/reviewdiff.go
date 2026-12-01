@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -28,8 +29,34 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// runReviewer tries successor reviewers when the first fails, skipping peers already reviewing and the author's family.
-func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, peers []string) reviewReport {
+// reviewerClaims is a round's shared set of reviewer agents; concurrent failovers reserve successors through it.
+type reviewerClaims struct {
+	mu    sync.Mutex
+	taken map[string]bool
+}
+
+// newReviewerClaims starts a round's claim set with its initial reviewers.
+func newReviewerClaims(agents []string) *reviewerClaims {
+	c := &reviewerClaims{taken: map[string]bool{}}
+	for _, a := range agents {
+		c.taken[a] = true
+	}
+	return c
+}
+
+// reserve claims agent for one failover attempt; false means another reviewer of the round already holds it.
+func (c *reviewerClaims) reserve(agent string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.taken[agent] {
+		return false
+	}
+	c.taken[agent] = true
+	return true
+}
+
+// runReviewer fails over to successors the round has not claimed, skipping the author's family.
+func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	name := r.Agent
 	extra := len(in.settled) + len(in.open)
 	for _, f := range in.files {
@@ -43,18 +70,14 @@ func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput, peers 
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
-	return failoverReviewer(r, run, a.usage, parts, o, in, peers)
+	return failoverReviewer(r, run, a.usage, parts, o, in, claims)
 }
 
-// failoverReviewer tries up to two distinct other-family successors outside peers and returns the last outcome.
-func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, peers []string) reviewReport {
+// failoverReviewer tries up to two distinct other-family successors not yet claimed this round; returns the last outcome.
+func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	run.Retried, run.Status = true, "not run"
 	roster := rosterHops(r.Agent, rosterCands(context.Background()))
 	hops, _ := ReviewHops(context.Background(), r.Agent, route.FallbackAgents)
-	tried := map[string]bool{r.Agent: true}
-	for _, p := range peers {
-		tried[p] = true
-	}
 	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
 	attempts := 0
 	for _, next := range mergeReviewHops(roster, hops) {
@@ -62,10 +85,9 @@ func failoverReviewer(r Reviewer, run reviewerRun, usage wire.Usage, parts []par
 			break
 		}
 		same := router.ReviewFamily(next.Agent, next.Model) == author
-		if tried[next.Agent] || same && !r.SameFamily {
+		if same && !r.SameFamily || !claims.reserve(next.Agent) {
 			continue
 		}
-		tried[next.Agent] = true
 		attempts++
 		fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, next.Agent)
 		o.Model = next.Model
