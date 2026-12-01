@@ -3,11 +3,15 @@ when: writing or running TypeScript vitest tests
 paths:
   - "**/*.test.ts"
   - "**/*.test.tsx"
+  - "**/*.test.mts"
+  - "**/*.test.cts"
   - "**/*.spec.ts"
   - "**/*.spec.tsx"
-  - "**/*.test.mts"
   - "**/*.spec.mts"
-  - "**/__tests__/**"
+  - "**/*.spec.cts"
+  - "**/__tests__/**/*.ts"
+  - "**/__tests__/**/*.tsx"
+  - "**/package.json"
   - "**/vitest.config.*"
 ---
 # TypeScript Testing
