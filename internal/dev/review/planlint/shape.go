@@ -29,7 +29,7 @@ var (
 
 // attrRe matches key: and captures its value up to the next attribute key.
 func attrRe(key string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b` + key + `:(.*?)(?:\s+[a-z][a-z-]*:(?:\s|$)|$)`)
+	return regexp.MustCompile(`(?i)\b` + key + `:(.*?)(?:\s+[—–]\s|\s+[a-z][a-z-]*:(?:\s|$)|$)`)
 }
 
 // hasAttr reports whether task holds an attribute whose value has more than separators.
