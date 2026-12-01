@@ -25,8 +25,9 @@ type Option struct {
 	Billing  string   `json:"billing"`
 	Ready    bool     `json:"ready"`
 	Reason   string   `json:"reason,omitempty"`
-	Models   []string `json:"models"`         // READY, unheld ids from a fresh Databricks listing; null = own catalog, [] = none ready
-	Held     []string `json:"held,omitempty"` // own-catalog rows (nil Models): model ids on a live hold, to skip
+	Models   []string `json:"models"`            // READY, unheld ids from a fresh Databricks listing; null = own catalog, [] = none ready
+	Held     []string `json:"held,omitempty"`    // own-catalog rows (nil Models): model ids on a live hold, to skip
+	Catalog  []string `json:"catalog,omitempty"` // own-catalog rows (nil Models): p's own alias models, never a shared cell's model this row cannot serve
 }
 
 var optionsMemo struct {
@@ -55,14 +56,14 @@ func buildOptions(reg *providers.Registry, st router.State, now time.Time) []Opt
 	for _, name := range reg.Names() {
 		p := reg.Providers[name]
 		why := OptionNotReady(p, st, now)
-		models, held := readyModels(p, st, now), []string(nil)
+		models, held, catalog := readyModels(p, st, now), []string(nil), []string(nil)
 		if models == nil {
-			held = heldModels(p, st, now)
+			held, catalog = heldModels(p, st, now), ownCatalog(p)
 		}
 		for _, a := range agents {
 			if OptionServes(a, p) {
 				out = append(out, Option{Agent: a, Provider: p.Provider, Profile: p.Name, Billing: router.DefaultBilling(p),
-					Ready: why == "", Reason: why, Models: models, Held: held})
+					Ready: why == "", Reason: why, Models: models, Held: held, Catalog: catalog})
 			}
 		}
 	}
@@ -117,6 +118,12 @@ func readyModels(p *providers.Provider, st router.State, now time.Time) []string
 		out = append(out, m.ID)
 	}
 	return out
+}
+
+// ownCatalog is p's own alias models, minus a hub's own-router sentinel (e.g. copilot's "auto").
+func ownCatalog(p *providers.Provider) []string {
+	catalog := slices.Compact(slices.Sorted(maps.Values(p.Models)))
+	return slices.DeleteFunc(catalog, func(m string) bool { return m == AutoModel })
 }
 
 // heldModels is the sorted model keys with a live quota-dead or per-model cooling mark on p's account.
@@ -333,12 +340,17 @@ func aliasRoutes(reg *providers.Registry, alias string, own []Option) []string {
 	return append(flat, rest...)
 }
 
-// optionServesModel: a listed row needs the model among its unheld ids, an own-catalog row only no hold on it.
+// optionServesModel: a listed row needs the model among its unheld ids, an own-catalog row its own catalog too.
 func optionServesModel(o Option, model string) bool {
 	if o.Models != nil {
 		return slices.ContainsFunc(o.Models, func(id string) bool {
 			return (models.SameModel(id, model) || models.FamilyOf(id) == model) && !heldBy(o.Held, id)
 		})
+	}
+	if len(o.Catalog) > 0 && !slices.ContainsFunc(o.Catalog, func(id string) bool {
+		return models.SameModel(id, model) || models.FamilyOf(id) == model
+	}) {
+		return false
 	}
 	return !heldBy(o.Held, model)
 }
