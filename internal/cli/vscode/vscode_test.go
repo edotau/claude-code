@@ -546,7 +546,26 @@ func TestSyncEscapesTemplatePaths(t *testing.T) {
 	if _, err := syncSettings(tmpl, dest, home, bin, false); err != nil {
 		t.Fatalf("sync with quoted paths: %v", err)
 	}
-	body, err := os.ReadFile(dest)
+	got := readStringSettings(t, dest)
+	if got["home"] != home || got["bin"] != bin+"/codex" {
+		t.Fatalf("rendered paths = %v, want home %q and bin %q", got, home, bin+"/codex")
+	}
+	if want := `exec '` + bin + `'/claude-code claude`; got["sh"] != want {
+		t.Fatalf("shell profile = %q, want %q", got["sh"], want)
+	}
+	t.Setenv("HOME", dir)
+	if _, err := syncSettings(tmpl, dest, home, filepath.Join(dir, ".claude", "bin"), false); err != nil {
+		t.Fatal(err)
+	}
+	got = readStringSettings(t, dest)
+	if want := `exec "$HOME"/.claude/bin/claude-code claude`; got["sh"] != want {
+		t.Fatalf("home profile = %q, want %q", got["sh"], want)
+	}
+}
+
+func readStringSettings(t *testing.T, path string) map[string]string {
+	t.Helper()
+	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,12 +573,7 @@ func TestSyncEscapesTemplatePaths(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("merged JSON: %v", err)
 	}
-	if got["home"] != home || got["bin"] != bin+"/codex" {
-		t.Fatalf("rendered paths = %v, want home %q and bin %q", got, home, bin+"/codex")
-	}
-	if want := `exec '` + bin + `'/claude-code claude`; got["sh"] != want {
-		t.Fatalf("shell profile = %q, want %q", got["sh"], want)
-	}
+	return got
 }
 
 func TestSyncPinsGoOnlyWhenPresent(t *testing.T) {

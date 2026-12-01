@@ -45,7 +45,7 @@ func syncSettings(template, dest, claudeHome, claudeBin string, check bool) (mer
 	}
 	rendered := strings.ReplaceAll(string(rawTemplate), "__CLAUDE_HOME__", jsonEscape(claudeHome))
 	// terminal profiles run "exec __CLAUDE_BIN__/…" through bash -lic, so there the path is shell-quoted
-	rendered = strings.ReplaceAll(rendered, "exec __CLAUDE_BIN__/", "exec "+jsonEscape(textutil.QuoteSH(claudeBin))+"/")
+	rendered = strings.ReplaceAll(rendered, "exec __CLAUDE_BIN__/", "exec "+jsonEscape(shellBin(claudeBin))+"/")
 	rendered = strings.ReplaceAll(rendered, "__CLAUDE_BIN__", jsonEscape(claudeBin))
 	var overlay map[string]any
 	if err := json.Unmarshal(textutil.StripJSONC([]byte(rendered)), &overlay); err != nil {
@@ -60,6 +60,18 @@ func syncSettings(template, dest, claudeHome, claudeBin string, check bool) (mer
 		return mergeErr
 	})
 	return result, err
+}
+
+// shellBin quotes claudeBin for sh, as "$HOME"/… when under home so profiles copy between machines.
+func shellBin(claudeBin string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return textutil.QuoteSH(claudeBin)
+	}
+	if rel, ok := strings.CutPrefix(claudeBin, home+string(filepath.Separator)); ok {
+		return `"$HOME"/` + textutil.QuoteSH(rel)
+	}
+	return textutil.QuoteSH(claudeBin)
 }
 
 // withLock runs fn under the named harness-state lock (check runs it unlocked: --check/--dry-run drop no lock file).
