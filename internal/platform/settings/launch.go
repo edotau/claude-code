@@ -27,6 +27,15 @@ func LaunchSettings(databricks bool, plansDir string, ownerHosts []string) (map[
 	}
 	doc := map[string]any{"autoMode": auto}
 	maps.Copy(doc, missingTemplateKeys(Template(), userSettings()...))
+	if _, whole := doc["permissions"]; !whole { // a user block replaced the template's: its allows still ride, unioned
+		var tmpl struct {
+			Permissions struct {
+				Allow []any `json:"allow"`
+			} `json:"permissions"`
+		}
+		_ = json.Unmarshal(Template(), &tmpl) // the embedded template always parses
+		doc["permissions"] = map[string]any{"allow": tmpl.Permissions.Allow}
+	}
 	if databricks {
 		doc["remoteControlAtStartup"] = false // Remote Control needs the claude.ai login; Databricks has none
 		doc["disableRemoteControl"] = true

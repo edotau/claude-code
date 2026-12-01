@@ -24,8 +24,6 @@
       "Bash(gofmt -l *)",
       "Bash(make *)",
       "Bash(rtk *)",
-      "Bash(scp *)",
-      "Bash(ssh *)",
       "Edit",
       "Read",
       "WebFetch",
