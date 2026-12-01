@@ -125,8 +125,11 @@ func PinRTK(cmd, word string) string {
 	return pinPass(out, word)
 }
 
-// PinnedFastPath is cmd's FastPath rewrite pinned to word, or "" when undecided, unchanged or it adds a bare rtk word.
+// PinnedFastPath pins FastPath(cmd) to word (callers check Exception/MayRewrite/GitCommitCmd first); "" if skipped.
 func PinnedFastPath(cmd, word string) string {
+	if word == "" {
+		return ""
+	}
 	rewritten, decided := FastPath(cmd)
 	if !decided || rewritten == "" || rewritten == cmd {
 		return ""

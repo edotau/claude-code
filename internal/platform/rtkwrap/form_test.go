@@ -115,3 +115,13 @@ func TestForModelCallSitesAllowlisted(t *testing.T) {
 		t.Errorf("ForModel callers = %v, want %v", got, forModelSites)
 	}
 }
+
+func TestPinnedFastPathEmptyWord(t *testing.T) {
+	rtkHome(t)
+	if got := PinnedFastPath("git status", ""); got != "" {
+		t.Errorf("PinnedFastPath(empty word) = %q, want empty", got)
+	}
+	if got := PinnedFastPath("git status", "rtk"); got != "rtk git status" {
+		t.Errorf("PinnedFastPath(rtk) = %q, want rtk git status", got)
+	}
+}
