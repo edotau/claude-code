@@ -109,7 +109,7 @@ Wire requirements: `references/wires.md` → Known gotchas. Cache read/write cou
   ```
 
 Pricing keys, clearing values, estimate semantics and billing limitations:
-`rules/harness/credentials-proxy.md` → Databricks read-only API and cost.
+`docs/reference/proxy-and-databricks.md` → Databricks read-only API and cost.
 
 ## Gotchas
 

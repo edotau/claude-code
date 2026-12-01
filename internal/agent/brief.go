@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
@@ -229,7 +230,16 @@ func RenderBrief(input BriefInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return WithFix(WithTier(WithMode(body, cmp.Or(input.Mode, role.Mode)), input.Tier), input.Fix), nil
+	rendered := WithFix(WithTier(WithMode(body, cmp.Or(input.Mode, role.Mode)), input.Tier), input.Fix)
+	return appendInstructionIndex(rendered), nil
+}
+
+func appendInstructionIndex(brief string) string {
+	block, err := instruction.Block(paths.ConfigDir(), "", brief)
+	if err != nil {
+		return brief
+	}
+	return brief + block
 }
 
 // WithMode replaces the brief header's default Mode: line when mode is non-empty.

@@ -39,11 +39,12 @@ func seedIndexFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{
-		"CLAUDE.md":               "# Root\n",
-		"rules/harness/go.md":     "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
-		"rules/harness/bare.md":   "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
-		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n",
-		"skills/general/SKILL.md": "---\nname: general\ndescription: General research.\n---\n# General\n",
+		"CLAUDE.md":                      "# Root\n",
+		"rules/harness/go.md":            "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
+		"rules/harness/bare.md":          "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
+		"docs/reference/hook-details.md": "---\nwhen: inspecting safety-scan or dispatch hook mechanics\npaths:\n  - \"internal/hooks/**\"\n---\n# Hook Details\n",
+		"skills/golang/SKILL.md":         "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n",
+		"skills/general/SKILL.md":        "---\nname: general\ndescription: General research.\n---\n# General\n",
 	}
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -112,6 +113,25 @@ func TestMatchingReservesSkillSlots(t *testing.T) {
 	got := Matching(rows, []string{"pkg/a.go"}, "")
 	if len(got) != 16 || got[11].Kind != KindRule || got[12].Kind != KindSkill {
 		t.Fatalf("Matching = %d rows; want 12 rules + 4 skills", len(got))
+	}
+}
+
+func TestRefRowsIndexAndScopeToHarness(t *testing.T) {
+	root := seedIndexFixture(t)
+	block, err := Block(root, root, "Owns: internal/hooks/a.go\n\nFix hook.")
+	if err != nil || !strings.Contains(block, "docs/reference/hook-details.md") {
+		t.Fatalf("harness Block = %q, %v; want docs/reference/hook-details.md", block, err)
+	}
+	extBlock, err := Block(root, t.TempDir(), "Owns: internal/hooks/a.go\n\nFix hook.")
+	if err != nil || strings.Contains(extBlock, "docs/reference/hook-details.md") {
+		t.Errorf("external Block leaked harness ref: %q, %v", extBlock, err)
+	}
+	rows, err := Build(root)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if md := Markdown(root, rows); !strings.Contains(md, "## Reference docs") || !strings.Contains(md, "docs/reference/hook-details.md") {
+		t.Errorf("Markdown missing Reference docs section:\n%s", md)
 	}
 }
 

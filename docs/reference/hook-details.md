@@ -1,3 +1,9 @@
+---
+when: inspecting safety-scan, rtk-rewrite, or dispatch hook mechanics
+paths:
+  - "internal/hooks/**"
+  - "internal/platform/settings/hookspec.go"
+---
 # Hook details — full matrix cells
 
 Mechanism detail for the ¶ rows of `rules/harness/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -28,6 +29,7 @@ type Kind string
 const (
 	KindAlways Kind = "always"
 	KindRule   Kind = "rule"
+	KindRef    Kind = "ref"
 	KindSkill  Kind = "skill"
 	KindVerb   Kind = "verb"
 )
@@ -52,17 +54,22 @@ func Build(root string) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	refs, err := refRows(root)
+	if err != nil {
+		return nil, err
+	}
 	skills, err := skillRows(root)
 	if err != nil {
 		return nil, err
 	}
 	core, err := project.PortableCore(root)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	for _, p := range core {
 		rows = append(rows, Row{Kind: KindAlways, Need: "general guidance", File: p})
 	}
+	rows = append(rows, refs...)
 	rows = append(rows, skills...)
 	if VerbRows != nil {
 		rows = append(rows, VerbRows()...)
@@ -144,7 +151,7 @@ func wrapProse(body string) string {
 func trackedOnly(root string, rows []Row) []Row {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills", "docs/reference").Output()
 	if err != nil {
 		return rows // not a checkout: every row stays
 	}
@@ -153,7 +160,7 @@ func trackedOnly(root string, rows []Row) []Row {
 		tracked[filepath.Join(root, filepath.FromSlash(f))] = true
 	}
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
-		return (r.Kind == KindSkill || r.Kind == KindRule) && !tracked[r.File]
+		return (r.Kind == KindSkill || r.Kind == KindRule || r.Kind == KindRef) && !tracked[r.File]
 	})
 }
 
@@ -191,6 +198,30 @@ func ruleScope(root, p string, fm map[string]any) string {
 		return "harness"
 	}
 	return ""
+}
+
+func refRows(root string) ([]Row, error) {
+	var rows []Row
+	err := filepath.WalkDir(filepath.Join(root, "docs", "reference"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
+			return err
+		}
+		fm, err := readFrontmatter(p)
+		if err != nil {
+			return err
+		}
+		globs := parseGlobList(fm["paths"])
+		need := cleanText(fm["when"])
+		if len(globs) == 0 && need == "" {
+			return nil
+		}
+		rows = append(rows, Row{Kind: KindRef, Need: need, File: p, Globs: globs, Scope: cmp.Or(cleanText(fm["scope"]), "harness")})
+		return nil
+	})
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return rows, err
 }
 
 func skillRows(root string) ([]Row, error) {
@@ -268,7 +299,7 @@ func readFrontmatter(p string) (map[string]any, error) {
 }
 
 func Matching(rows []Row, owned []string, workdir string) []Row {
-	var rules, skills []Row
+	var rules, refs, skills []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if seen[row.File] {
@@ -278,19 +309,29 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 		if g == "" {
 			continue
 		}
-		if row.Need == "" {
-			row.Need = g
-		} else if !strings.Contains(row.Need, g) {
-			row.Need = g + " (" + row.Need + ")"
-		}
+		row.Need = matchNeed(row.Need, g)
 		seen[row.File] = true
-		if row.Kind == KindSkill {
+		switch row.Kind {
+		case KindSkill:
 			skills = append(skills, row)
-		} else {
+		case KindRef:
+			refs = append(refs, row)
+		default:
 			rules = append(rules, row)
 		}
 	}
-	return append(rules[:min(len(rules), 12)], skills[:min(len(skills), 4)]...)
+	out := append(rules[:min(len(rules), 12)], refs[:min(len(refs), 4)]...)
+	return append(out, skills[:min(len(skills), 4)]...)
+}
+
+func matchNeed(need, glob string) string {
+	if need == "" {
+		return glob
+	}
+	if strings.Contains(need, glob) {
+		return need
+	}
+	return glob + " (" + need + ")"
 }
 
 func matchedGlob(globs, owned []string, dir string) string {
@@ -452,12 +493,14 @@ func expandOwned(owned []string, workdir string) ([]string, error) {
 
 // Markdown renders rows as the generated docs index with repo-relative links, so the tracked file names no home.
 func Markdown(root string, rows []Row) string {
-	var always, rules, skills, verbs []string
+	var always, rules, refs, skills, verbs []string
 	for _, r := range rows {
 		link := mdLink(root, r.File)
 		switch r.Kind {
 		case KindRule:
 			rules = append(rules, fmt.Sprintf("| %s | %s | %s |", cell(cmp.Or(r.Need, strings.Join(r.Globs, ", "))), codeList(r.Globs), link))
+		case KindRef:
+			refs = append(refs, fmt.Sprintf("| %s | %s | %s |", cell(cmp.Or(r.Need, strings.Join(r.Globs, ", "))), codeList(r.Globs), link))
 		case KindAlways:
 			always = append(always, "- "+link)
 		case KindSkill:
@@ -467,9 +510,14 @@ func Markdown(root string, rows []Row) string {
 			verbs = append(verbs, fmt.Sprintf("| `claude-code %s` | %s | %s |", name, cell(help), link))
 		}
 	}
+	refBlock := ""
+	if len(refs) > 0 {
+		refBlock = "\n\n## Reference docs\n\n| When | Paths | Read |\n| --- | --- | --- |\n" + strings.Join(refs, "\n")
+	}
 	return "# Index\n\nGenerated by `claude-code index --write`; edit the sources, never this file.\n\n" +
 		"## Always loaded\n\n" + strings.Join(always, "\n") +
 		"\n\n## Rules by code area\n\n| When | Paths | Read |\n| --- | --- | --- |\n" + strings.Join(rules, "\n") +
+		refBlock +
 		"\n\n## Skills\n\n| Skill | Paths | Use for |\n| --- | --- | --- |\n" + strings.Join(skills, "\n") +
 		"\n\n## Verbs\n\n| Verb | Does | Entry point |\n| --- | --- | --- |\n" + strings.Join(verbs, "\n") + "\n"
 }

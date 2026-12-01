@@ -367,3 +367,38 @@ func TestBriefHeaderFieldsAndRoles(t *testing.T) {
 		t.Error("multi-line objective accepted")
 	}
 }
+
+func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	writeFile := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(cfg, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("rules/harness/hooks.md", "---\nwhen: editing hooks\npaths:\n  - \"internal/hooks/**\"\n---\n# Hooks\n")
+	writeFile("docs/reference/hook-details.md", "---\nwhen: hook matrix detail\npaths:\n  - \"internal/hooks/**\"\n---\n# Hook details\n")
+	writeFile("skills/golang/SKILL.md", "---\nname: golang\ndescription: Go patterns.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n")
+
+	brief, err := RenderBrief(BriefInput{
+		Task: "Update hook.", Owned: []string{"internal/hooks/safety.go"}, Role: "implementer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Instruction index:",
+		"rules/harness/hooks.md",
+		"docs/reference/hook-details.md",
+		"skills/golang/SKILL.md",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief missing %q:\n%s", want, brief)
+		}
+	}
+}

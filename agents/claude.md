@@ -92,16 +92,13 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - A brief naming a skill: read `skills/<name>/SKILL.md` and its `references/` first.
 - Call tools by their exact names (`Bash`, `Read`, `Write`, `Edit`); Read a file before you Write or Edit it.
 - Pick the simplest working solution for every task.
-- Never a foreground `sleep`: `run_in_background` and wait for the notification, a background `until` loop, or
-  `claude-code agents result -f <id>`; no `sudo` or `git switch`; read history with `git show <rev>:<path>` or
-  `git log`.
-- Always end with SubagentHandback when the host offers it, on every brief, audits included.
-- Write file content that names a blocked command with the Write or Edit tool, never a shell heredoc.
-- Never wipe or rewrite the dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`, an interpreter clearing its env):
-  hand the exact command back for the main session to run.
-- Edit source with Edit or Write, never a splice script (`safety-scan` advises on `sed -i`/`perl -pi`);
-  mutation-test a copy under `$TMPDIR`; no `rm -rf` outside `$TMPDIR` or scratch dirs; never print a credential
-  variable, even piped to `grep`.
+- Never foreground `sleep`: use `run_in_background` or `claude-code agents result -f <id>`; no `sudo`/`git switch`; read
+  history via `git show`/`git log`.
+- End with SubagentHandback when the host offers it.
+- Write file content naming a blocked command with Write/Edit, never a shell heredoc.
+- Never wipe/rewrite dispatch env (`env -i`, `env -u HARNESS_DISPATCH_*`); hand back the command instead.
+- Edit source with Edit/Write (never `sed -i`/`perl -pi`); mutation-test copies under `$TMPDIR`; no `rm -rf` outside
+  `$TMPDIR`/scratch; never print credentials.
 
 ### Work here or dispatch
 
@@ -157,12 +154,10 @@ blast radius. State the `TASK:`/`ISSUE:` facts (`skills/problem-solving/referenc
 never raw tags. Return via the selected transport below (`UNFIXED: none` or `UNFIXED: <item>; <item>` ends text-only
 returns or precedes a JSON fence; tool/JSON-only returns build it from `unfixed`).
 
-**Typed return (last):** End with one fenced `json` block, after the report and its `UNFIXED:` line (no prose after),
-with `status` (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED),
-`summary` (that final answer), `unfixed` (what you could not fix, empty if none), `tests` (executed, judged or
-unknown), `method` (solo, or fleet if you sub-contracted), `changes` (each edit; required when you own
-files) and `subtree_index` (one entry per dir/file read or owned; cite verified `[file:symbol]` on `interface`,
-`invariants` and `side_effects`, or `["None"]`, never inferred from filenames). Shape
+**Typed return (last):** End with one fenced `json` block after `UNFIXED:` (no prose after), with `status`
+(`DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`), `summary`, `unfixed`, `tests` (`executed|judged|unknown`), `method`
+(`solo|fleet`), `changes` (required when owning files) and `subtree_index` (verified `[file:symbol]` or `["None"]`).
+Shape
 `{"status":"DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED","summary":"","unfixed":[],"subtree_index":[{"path":"","summary":"","interface":[],"invariants":[],"key_files":[],"side_effects":[]}],"changes":[{"file":"","line":0,"what":"","assumption":""}],"method":"solo|fleet","tests":"judged|executed|unknown"}`.
 
 **Review request:** `evaluate-code`'s own report format and verdict (`SHIP \| FIX REQUIRED \| BLOCK`); verdict

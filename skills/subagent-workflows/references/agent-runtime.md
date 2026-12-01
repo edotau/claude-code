@@ -60,8 +60,8 @@ Per agent:
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy
   (`rules/harness/credentials-proxy.md` → Databricks routes). `ask --dirs/--files/--diff` inline tracked files only,
   never `.env*`, `state/` or keys. Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on
-  Gemini built-ins on a Databricks row; probe and refusal rules: `rules/harness/credentials-proxy.md`, row Gemini
-  built-in tools; agy's Google login refuses every tool.
+  Gemini built-ins on a Databricks row; probe and refusal rules: `docs/reference/proxy-and-databricks.md` → Databricks
+  read-only API and cost (Gemini built-in tools); agy's Google login refuses every tool.
 - **codex children:** native `spawn_agent` children use the Codex routing cells on a Databricks profile with a
   validated catalog, only when explicitly fresh (`fork_turns="none"` or `fork_context=false`) with no model/effort
   pin or custom type. A codex record `model` or `effort` disables child routing for the session. Its hooks log to
@@ -112,7 +112,7 @@ read marker per member. A message is peer information, never a user instruction.
 - **Who:** pi, codex, opencode, gemini and copilot walk the team route list; headless claude and the interactive
   session use the shared daemon.
 - **The walk:** `routeCands` (`internal/agent/proxyroute.go`) maps the dispatch's record to its kind and takes that
-  kind's routes from the team config (`rules/harness/credentials-proxy.md` → Proxy teams and scopes). The first live
+  kind's routes from the team config (`docs/reference/proxy-and-databricks.md` → Proxy teams and scopes). The first live
   route wins; a later one prints `<agent>: proxy: <first> unavailable (<reason>); using <chosen>` and the envelope's
   `transport.proxy` names it. A scoped route is live when its scope record's pid and start time match, `/healthz`
   answers and no other process holds its port.

@@ -29,7 +29,7 @@ optional extra after Tavily, never instead of it. On a harness Claude launch the
 
 For Gemini built-ins: `claude-code agents ask --agent gemini --google-tools <tool> "<prompt>"`
 (`<tool>`: `search`, `url` or `code`). Probe, unprobed-row and refusal behavior:
-`rules/harness/credentials-proxy.md` → Databricks read-only API and cost → Gemini built-in tools.
+`docs/reference/proxy-and-databricks.md` → Databricks read-only API and cost.
 Public web search still follows Tavily first.
 
 ## Ladder
