@@ -264,8 +264,8 @@ func cmdIndexSearch(args []string) int {
 	return 0
 }
 
-// commandIndexRows roots each entry file at its last internal/ or cmd/ element so every build prints the same path.
-func commandIndexRows() []instruction.Row {
+// commandIndexRows roots each entry file under root at its last internal/ or cmd/ element: no build path, no cwd.
+func commandIndexRows(root string) []instruction.Row {
 	var rows []instruction.Row
 	for _, cmd := range commands() {
 		if cmd.run == nil {
@@ -276,7 +276,7 @@ func commandIndexRows() []instruction.Row {
 			file, _ := fn.FileLine(fn.Entry())
 			file = filepath.ToSlash(file)
 			if i := max(strings.LastIndex(file, "/internal/"), strings.LastIndex(file, "/cmd/")); i >= 0 {
-				row.File = filepath.Join(indexRoot(), file[i+1:])
+				row.File = filepath.Join(root, file[i+1:])
 			}
 		}
 		rows = append(rows, row)

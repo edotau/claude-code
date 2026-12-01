@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
 )
@@ -42,8 +42,8 @@ type Row struct {
 	Scope string   `json:"scope,omitempty"`
 }
 
-// VerbRows lists the command-table rows; internal/cli sets it so Build, doctor and the index verb share one list.
-var VerbRows func() []Row
+// VerbRows lists the command-table rows with files under root; internal/cli sets it so every caller shares one list.
+var VerbRows func(root string) []Row
 
 func Build(root string) ([]Row, error) {
 	root, err := filepath.Abs(root)
@@ -72,7 +72,7 @@ func Build(root string) ([]Row, error) {
 	rows = append(rows, refs...)
 	rows = append(rows, skills...)
 	if VerbRows != nil {
-		rows = append(rows, VerbRows()...)
+		rows = append(rows, VerbRows(root)...)
 	}
 	return rows, nil
 }
@@ -151,12 +151,12 @@ func wrapProse(body string) string {
 func trackedOnly(root string, rows []Row) []Row {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "--", "rules", "skills", "docs/reference").Output()
+	out, err := proc.RunGit(ctx, root, "ls-files", "-z", "--", "rules", "skills", "docs/reference") // GIT_* scrubbed
 	if err != nil {
 		return rows // not a checkout: every row stays
 	}
 	tracked := map[string]bool{}
-	for f := range strings.SplitSeq(string(out), "\x00") {
+	for f := range strings.SplitSeq(out, "\x00") {
 		tracked[filepath.Join(root, filepath.FromSlash(f))] = true
 	}
 	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {

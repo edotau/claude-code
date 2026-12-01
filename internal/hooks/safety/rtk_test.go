@@ -411,6 +411,7 @@ func homeRTK(t *testing.T) string {
 	t.Helper()
 	bin := hosttest.FakeRTK(t, hosttest.RTKConfigured)
 	t.Setenv("HOME", filepath.Dir(filepath.Dir(bin)))
+	t.Setenv("XDG_CONFIG_HOME", "") // rtk's config follows the new HOME on every system
 	hosttest.WriteRTKConfig(t)
 	return `"$HOME/` + filepath.Base(filepath.Dir(bin)) + `/rtk"`
 }

@@ -17,6 +17,7 @@ func TestInstallRTKConfig(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "") // rtk's config follows the new HOME on every system
 	file := filepath.Join(home, ".config", "rtk", "config.toml")
 	if runtime.GOOS == "darwin" {
 		file = filepath.Join(home, "Library", "Application Support", "rtk", "config.toml")

@@ -322,6 +322,9 @@ func WriteRTKConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, ".config", "rtk")
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) { // mirrors paths.RTKConfig; this package is stdlib-only
+		dir = filepath.Join(xdg, "rtk")
+	}
 	if runtime.GOOS == "darwin" {
 		dir = filepath.Join(home, "Library", "Application Support", "rtk")
 	}
