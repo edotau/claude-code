@@ -250,14 +250,13 @@ func readFrontmatter(p string) (map[string]any, error) {
 }
 
 func Matching(rows []Row, owned []string, workdir string) []Row {
-	absWorkdir, base := resolveBases(workdir)
 	var rules, skills []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if seen[row.File] {
 			continue
 		}
-		g := matchedGlob(row.Globs, owned, absWorkdir, base)
+		g := matchedGlob(row.Globs, owned, workdir)
 		if g == "" {
 			continue
 		}
@@ -276,70 +275,21 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 	return append(rules[:min(len(rules), 12)], skills[:min(len(skills), 4)]...)
 }
 
-func resolveBases(workdir string) (absDir, repoRoot string) {
-	if workdir == "" {
-		return "", ""
-	}
-	absDir, err := filepath.Abs(workdir)
-	if err != nil {
-		return workdir, workdir
-	}
-	cur := absDir
-	for {
-		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
-			return absDir, cur
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return absDir, absDir
-		}
-		cur = parent
-	}
-}
-
-func matchedGlob(globs, owned []string, absDir, base string) string {
+func matchedGlob(globs, owned []string, dir string) string {
 	for _, p := range owned {
-		for _, cand := range ownedCandidates(p, absDir, base) {
-			for _, g := range globs {
-				if paths.GlobMatch(paths.CleanGlob(g), cand) {
-					return g
-				}
+		if filepath.IsAbs(p) && dir != "" {
+			if rel, err := filepath.Rel(dir, p); err == nil {
+				p = rel
+			}
+		}
+		p = filepath.ToSlash(filepath.Clean(p))
+		for _, g := range globs {
+			if paths.GlobMatch(paths.CleanGlob(g), p) {
+				return g
 			}
 		}
 	}
 	return ""
-}
-
-// ownedCandidates turns an owned path into repo-relative slash form(s) without dropping ambiguous matches.
-func ownedCandidates(p, absDir, base string) []string {
-	if filepath.IsAbs(p) {
-		return []string{relSlash(base, p)}
-	}
-	clean := filepath.ToSlash(filepath.Clean(p))
-	if absDir == "" || absDir == base {
-		return []string{clean}
-	}
-	inWork := filepath.Join(absDir, p)
-	if paths.FileExists(filepath.Join(base, p)) && !paths.FileExists(inWork) {
-		return []string{clean}
-	}
-	return dedupPaths(relSlash(base, inWork), clean)
-}
-
-func dedupPaths(a, b string) []string {
-	if b == "" || b == a {
-		return []string{a}
-	}
-	return []string{a, b}
-}
-
-func relSlash(base, p string) string {
-	if base != "" {
-		if rel, err := filepath.Rel(base, p); err == nil {
-			return filepath.ToSlash(filepath.Clean(rel))
-		}
-	}
-	return filepath.ToSlash(filepath.Clean(p))
 }
 
 func Line(row Row) string {

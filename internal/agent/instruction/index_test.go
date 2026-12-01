@@ -82,29 +82,20 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 
 func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
 	root := seedIndexFixture(t)
-	sub := filepath.Join(root, "internal", "pkg")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	rows, err := Build(root)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	t.Chdir(sub)
 	cases := []struct {
-		name, owned, dir, wantNeed string
-		wantLen                    int
+		name, owned, wantNeed string
+		wantLen               int
 	}{
-		{"subdir", "a.go", sub, "internal/**/*.go (writing or editing harness Go code)", 2},
-		{"repo-rel from subdir", "internal/pkg/a.go", sub, "internal/**/*.go (writing or editing harness Go code)", 2},
-		{"relative workdir", "a.go", ".", "internal/**/*.go (writing or editing harness Go code)", 2},
-		{"bare matched glob", "scripts/run.sh", root, "scripts/*.sh", 1},
+		{"relative", "internal/pkg/a.go", "internal/**/*.go (writing or editing harness Go code)", 2},
+		{"absolute", filepath.Join(root, "internal/pkg/a.go"), "internal/**/*.go (writing or editing harness Go code)", 2},
+		{"bare matched glob", "scripts/run.sh", "scripts/*.sh", 1},
 	}
 	for _, tc := range cases {
-		if m := Matching(rows, []string{tc.owned}, tc.dir); len(m) != tc.wantLen || m[0].Need != tc.wantNeed {
+		if m := Matching(rows, []string{tc.owned}, root); len(m) != tc.wantLen || m[0].Need != tc.wantNeed {
 			t.Errorf("%s: Matching = %+v; want len %d, need %q", tc.name, m, tc.wantLen, tc.wantNeed)
 		}
 	}
@@ -121,33 +112,6 @@ func TestMatchingReservesSkillSlots(t *testing.T) {
 	got := Matching(rows, []string{"pkg/a.go"}, "")
 	if len(got) != 16 || got[11].Kind != KindRule || got[12].Kind != KindSkill {
 		t.Fatalf("Matching = %d rows; want 12 rules + 4 skills", len(got))
-	}
-}
-
-func TestMatchingKeepsBothSubdirCandidates(t *testing.T) {
-	root := seedIndexFixture(t)
-	sub := filepath.Join(root, "internal", "pkg")
-	for _, p := range []string{filepath.Join(root, ".git"), filepath.Join(sub, "scripts"), filepath.Join(root, "scripts")} {
-		if err := os.MkdirAll(p, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, f := range []string{filepath.Join(sub, "scripts", "run.sh"), filepath.Join(root, "scripts", "run.sh")} {
-		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	built, err := Build(root)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if m := Matching(built, []string{"scripts/run.sh"}, sub); len(m) != 1 || m[0].Need != "scripts/*.sh" {
-		t.Errorf("ambiguous subdir Matching = %+v; want scripts/*.sh", m)
-	}
-	// Absolute path under a subdir matches only relative to the repo root, never workdir-relative scripts/*.sh.
-	absNested := filepath.Join(sub, "scripts", "run.sh")
-	if m := Matching(built, []string{absNested}, sub); len(m) != 0 {
-		t.Errorf("absolute subdir Matching(%q) = %+v; want empty", absNested, m)
 	}
 }
 
