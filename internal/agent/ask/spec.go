@@ -458,7 +458,7 @@ func specBrief(prompt string, argv []string, t Task) (string, *contractOpen, err
 			return "", nil, err
 		}
 	}
-	brief, err := agent.RenderBrief(agent.BriefInput{Task: prompt, Agent: bf.name, Owned: t.Own, Report: t.Report,
+	brief, err := agent.RenderBrief(agent.BriefInput{Task: prompt, Agent: bf.name, Owned: t.Own, Report: t.Report, Workdir: bf.workdir,
 		Verify: t.Verify, PlanTask: bf.planTask, Tier: bf.tier, CodeMode: &bf.codeMode, Handback: bf.handback()})
 	if err == nil && o != nil {
 		brief += contractBlock(o)

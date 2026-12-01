@@ -19,7 +19,7 @@ proxy teams, catalog sync, read-only API/cost): `docs/reference/proxy-and-databr
 | Source order | First non-empty wins: canonical env (`ANTHROPIC_KEY`) → vault (AES-256-GCM) → `auth.env` (`ANTHROPIC_API_KEY`) → `auth.file` → `auth.command` (cached `auth.ttl` s, default 300, re-run on 401). Sealed `oauth`/`m2m`/`pat` live in vault only; `cli` profiles use the CLI login |
 | Helper & redaction | `claude-code resolve --secret --profile <p>` is Claude Code's `apiKeyHelper`; no key lands in `settings.json`. Credential verbs redact unless `--secret` (main only, R14). Leaves receive secrets via vault `@secret` or overlay `set` `@secret:<NAME>` |
 | Vault key | 32 random bytes from `HARNESS_VAULT_KEY` → OS keyring (`claude-code`) → `key_command` (JSON argv, no shell); no key file written. `vault.AdoptEnvKey` strips `HARNESS_VAULT_KEY` from child env except the launched Claude session; `vault rotate-secret` re-seals keeping old keys |
-| Databricks & transcripts | `oauth` seals refresh+access together, `pat` is sealed, `m2m` mints from sealed SP secret (`databricks token --copy` clears after 30 s). `doctor secrets [--fix]` scans (7 d default, `--days 0` all) and masks idle transcripts in place; `doctor scan\|git` audit leaks |
+| Databricks & transcripts | `oauth` seals refresh+access together, `pat` is sealed, `m2m` mints from sealed SP secret (`databricks token --copy` clears after 30 s). `doctor secrets` only scans (7 d default, `--days 0` all); `--fix` masks idle Claude and harness transcripts in place (Codex and Copilot stores are not covered); `doctor scan\|git` audit leaks |
 
 ```bash
 claude-code vault set [secrets KEY]               # bare on a terminal = guided dialog
@@ -60,7 +60,7 @@ claude-code gateway proxy --serve --scope <team>@<id>           # standing scope
 
 | Topic | Rule |
 | --- | --- |
-| Direct or proxy | `claude` goes **direct** when the provider speaks `anthropic`, every alias stays on it and no `fallback` is set (keeps Remote Control on subscription rows); otherwise through loopback proxy `127.0.0.1:18765` |
+| Direct or proxy | `claude` goes **direct** when the provider speaks `anthropic`, every alias stays on it and no `fallback` is set; a subscription session stays direct even under a fallback ladder, since the proxy disables Remote Control; otherwise through loopback proxy `127.0.0.1:18765` |
 | Request path | (1) loopback `Host` + scoped token; (2) resolve model/alias, strip `[1m]`; (3) passthrough `anthropic` or translate Messages ⇄ chat-completions for `openai`; (4) refresh & replay once on 401/403; (5) failover along `fallback` on 429/5xx/connect before first byte; (6) hard-quota 429 demotes opus → sonnet → haiku and holds 30 min; (7) upstream 400 `prompt is too long` → clean `invalid_request_error`, never retried |
 | Upstream & daemon | Local-network hostname resolutions refused (literal IP/`localhost` allowed); sends `User-Agent: claude-code/<version> <agent>`. Spawns from installed `bin/claude-code` only; `make install` runs `gateway proxy --restart --if-changed`; streams drain up to 2 min |
 | Extended features | Advisor bridge & Jev, proxy teams/scopes schema, OpenCode catalog sync, read-only `databricks api`, cost/spend-cap/weights and Gemini built-in tools: `docs/reference/proxy-and-databricks.md` |

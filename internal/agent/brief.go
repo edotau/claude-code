@@ -38,6 +38,8 @@ type BriefInput struct {
 	Report     string
 	Verify     string
 	Mode       string
+	// Workdir is the dispatch target dir the instruction index resolves against; "" uses the current dir.
+	Workdir string
 	// PlanTask is the plan task id the header's `Task:` line carries; Tier is one of TierNames.
 	PlanTask, Tier string
 	// Fix is the review fix bar the Fix: header line carries; zero omits the line.
@@ -231,13 +233,13 @@ func RenderBrief(input BriefInput) (string, error) {
 		return "", err
 	}
 	rendered := WithFix(WithTier(WithMode(body, cmp.Or(input.Mode, role.Mode)), input.Tier), input.Fix)
-	return appendInstructionIndex(rendered), nil
+	return appendInstructionIndex(rendered, input.Workdir), nil
 }
 
-func appendInstructionIndex(brief string) string {
-	block, err := instruction.Block(paths.ConfigDir(), "", brief)
+func appendInstructionIndex(brief, workdir string) string {
+	block, err := instruction.Block(paths.ConfigDir(), workdir, brief)
 	if err != nil {
-		return brief
+		return brief + "\nInstruction index unavailable: " + err.Error() + "\n"
 	}
 	return brief + block
 }

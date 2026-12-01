@@ -376,7 +376,7 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 		return launchLine{}, fmt.Errorf("wave route: %w", err)
 	}
 	prompt, err := agent.RenderBrief(agent.BriefInput{Task: spec.Task, Agent: spec.Agent, Handback: briefHandback(spec, schema, options),
-		Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode, Role: spec.Role})
+		Owned: spec.Owns, Verify: verify, Report: report, Mode: spec.Mode, Role: spec.Role, Workdir: spec.Workdir})
 	if err != nil {
 		return launchLine{}, err
 	}
