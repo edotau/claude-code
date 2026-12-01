@@ -26,7 +26,7 @@ const (
 	partitionMinNodes    = 3  // Descend until there is enough independent work to fan out.
 	partitionMaxNodes    = 5  // Bound orchestration overhead by combining the smaller roots.
 	partitionMaxDepth    = 3  // Avoid fragmenting a deep tree indefinitely.
-	partitionLargeLimit  = 15 // Let the caller ask the owner before a broad package fan-out.
+	partitionLargeLimit  = 15 // Split larger swarms into chunks of at most 15 packages; never blocks.
 )
 
 // PartitionCounts describes the expanded file set, not the number of input arguments.
@@ -222,8 +222,13 @@ func partitionInput(root, rel string) (fs.FileInfo, error) {
 	return info, nil
 }
 
+var partitionSkippedDirs = map[string]bool{
+	"vendor": true, "node_modules": true, "testdata": true, "dist": true, "build": true,
+	"venv": true, "third_party": true, "__pycache__": true,
+}
+
 func partitionSkipDir(name string) bool {
-	return strings.HasPrefix(name, ".") || slices.Contains([]string{"vendor", "node_modules", "testdata"}, name)
+	return strings.HasPrefix(name, ".") || partitionSkippedDirs[name]
 }
 
 func partitionWalk(tree fs.FS, root string, files map[string]bool, keep func(string) bool) error {
@@ -244,13 +249,46 @@ func partitionWalk(tree fs.FS, root string, files map[string]bool, keep func(str
 	})
 }
 
-// Directories and packages count immediate parents of selected files, not empty or intermediate directories.
+// sourceExts are recognized code, schema and infra extensions across languages (excluding docs, lockfiles and data).
+var sourceExts = map[string]bool{
+	".c": true, ".cc": true, ".cpp": true, ".cxx": true, ".h": true, ".hh": true, ".hpp": true,
+	".rs": true, ".go": true, ".zig": true, ".lean": true, ".f": true, ".f90": true, ".f95": true, ".f03": true, ".f08": true, ".hs": true,
+	".java": true, ".kt": true, ".scala": true, ".cs": true, ".razor": true, ".cshtml": true, ".fs": true, ".vb": true,
+	".py": true, ".rb": true, ".php": true, ".lua": true, ".sh": true, ".bash": true, ".ps1": true, ".psm1": true, ".psd1": true,
+	".r": true, ".ex": true, ".exs": true,
+	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".swift": true, ".m": true, ".dart": true,
+	".sql": true, ".proto": true, ".graphql": true, ".gql": true, ".thrift": true, ".prisma": true,
+	".tf": true, ".hcl": true, ".cue": true,
+}
+
+// isCodeFile reports a non-test source/schema file across supported languages (outside test-only dirs).
+func isCodeFile(file string) bool {
+	base := path.Base(file)
+	ext := strings.ToLower(path.Ext(base))
+	if !sourceExts[ext] || isTestPath(file, base) {
+		return false
+	}
+	return true
+}
+
+func isTestPath(file, base string) bool {
+	for seg := range strings.SplitSeq(path.Dir(file), "/") {
+		if seg == "tests" || seg == "testing" || seg == "testdata" {
+			return true
+		}
+	}
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") ||
+		strings.HasSuffix(stem, "Test") || strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec")
+}
+
+// Directories and packages count immediate parents of selected files; packages cover any non-test source/schema dir.
 func partitionCounts(files []string) PartitionCounts {
 	dirs, packages := map[string]bool{}, map[string]bool{}
 	for _, file := range files {
 		dir := path.Dir(file)
 		dirs[dir] = true
-		if strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, "_test.go") {
+		if isCodeFile(file) {
 			packages[dir] = true
 		}
 	}

@@ -77,12 +77,13 @@ NEEDS_CONTEXT before editing if unclear; this task only, minimally. Return also:
 ```markdown
 Objective: answer <question> (or map subtree <dir>) for <caller requirement>.
 Context: <facts already established, links supplied>; do not re-derive. Sources: <primary sources to prefer>.
-Chunking: read files >1,500 lines in chunks cut at top-level `func`/`type` boundaries.
+Scout protocol: follow skills/subagent-workflows/references/package-contracts.md (rtk tree/deps/smart/read,
+agents find --def, >1,500-line definition-boundary chunking, schemas→entry points→source order, [file:symbol] citations).
 Budget: <requests or minutes>; stop at it and return what you have.
 Tools: <exact tool names and auth state>. On an auth failure or denial, stop and report the tool and the redacted error
 — no unchanged retry, no other tool around it. Links: after a 404, search for the real link, never guess.
 Method: ~/.claude/skills/problem-solving/SKILL.md (Steps 0-2).
-Return: the typed return (Handoff contract details), `subtree_index` entries per subtree read.
+Return: the typed return (Handoff contract details), `subtree_index` entries per subtree read (`[file:symbol]` or `["None"]`).
 ```
 
 ## Spec Reviewer

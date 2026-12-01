@@ -641,6 +641,11 @@ func hasIntermediate(parent, child string, all []SubtreeEntry) bool {
 
 // RenderSubtreeContract renders Peanut, Intermediate, or Root Markdown with Correction Policy over existingBytes.
 func RenderSubtreeContract(c SubtreeEntry, children []SubtreeEntry, kind ContractKind, targetFile string, existingBytes []byte) string {
+	return RenderSubtreeContractAt("", c, children, kind, targetFile, existingBytes)
+}
+
+// RenderSubtreeContractAt renders a contract with manifest-detected Verification commands and disk-checked child links.
+func RenderSubtreeContractAt(repoRoot string, c SubtreeEntry, children []SubtreeEntry, kind ContractKind, targetFile string, existingBytes []byte) string {
 	if targetFile == "" {
 		targetFile = "README.md"
 	}
@@ -654,11 +659,11 @@ func RenderSubtreeContract(c SubtreeEntry, children []SubtreeEntry, kind Contrac
 		"Invariants":   bulletLines(c.Invariants),
 		"Side Effects": bulletLines(c.SideEffects),
 		"Key Files":    codeBulletLines(c.KeyFiles),
-		"Verification": verifyBullet(p),
+		"Verification": "- `" + DetectVerifyCommand(repoRoot, p) + "`",
 	}
 	order := []string{"Overview", "Interface", "Invariants", "Side Effects", "Key Files", "Verification"}
 	if kind != ContractPeanut && len(children) > 0 {
-		sections["Child Contracts"] = childContractBullets(p, children, targetFile)
+		sections["Child Contracts"] = childContractBullets(repoRoot, p, children, targetFile)
 		order = []string{"Overview", "Child Contracts", "Interface", "Invariants", "Side Effects", "Key Files", "Verification"}
 	}
 	if len(existingBytes) > 0 {
@@ -700,14 +705,67 @@ func codeBulletLines(items []string) string {
 	return b.String()
 }
 
-func verifyBullet(p string) string {
-	if p == "." {
-		return "- `rtk go test ./...`"
+// DetectVerifyCommand chooses a package's verification command from the nearest build manifest up to repoRoot.
+func DetectVerifyCommand(repoRoot, pkgPath string) string {
+	p := cleanContractPath(pkgPath)
+	if repoRoot == "" {
+		return goVerifyCommand(p)
 	}
-	return "- `rtk go test ./" + p + "/...`"
+	for cur := p; ; cur = path.Dir(cur) {
+		dir := filepath.Join(repoRoot, filepath.FromSlash(cur))
+		if cmd := manifestVerifyCommand(dir, p); cmd != "" {
+			return cmd
+		}
+		if cur == "." || cur == "/" || cur == "" {
+			break
+		}
+	}
+	return "rtk test"
 }
 
-func childContractBullets(parent string, children []SubtreeEntry, targetFile string) string {
+var staticVerifyManifests = []struct{ file, cmd string }{
+	{"Cargo.toml", "cargo test"},
+	{"pnpm-lock.yaml", "rtk pnpm test"},
+	{"package.json", "npm test"},
+	{"pyproject.toml", "pytest"},
+	{"pytest.ini", "pytest"},
+}
+
+func manifestVerifyCommand(dir, pkgPath string) string {
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	if exists("BUILD") || exists("BUILD.bazel") {
+		if pkgPath == "." {
+			return "bazel test //..."
+		}
+		return "bazel test //" + pkgPath + "/..."
+	}
+	if exists("go.mod") {
+		return goVerifyCommand(pkgPath)
+	}
+	for _, m := range staticVerifyManifests {
+		if exists(m.file) {
+			return m.cmd
+		}
+	}
+	for _, glob := range []string{"*.csproj", "*.sln"} {
+		if hits, _ := filepath.Glob(filepath.Join(dir, glob)); len(hits) > 0 {
+			return "rtk dotnet test"
+		}
+	}
+	return ""
+}
+
+func goVerifyCommand(p string) string {
+	if p == "." {
+		return "rtk go test ./..."
+	}
+	return "rtk go test ./" + p + "/..."
+}
+
+func childContractBullets(repoRoot, parent string, children []SubtreeEntry, targetFile string) string {
 	var b strings.Builder
 	for i, ch := range children {
 		if i > 0 {
@@ -718,9 +776,24 @@ func childContractBullets(parent string, children []SubtreeEntry, targetFile str
 		if parent == "." {
 			rel = cp
 		}
-		fmt.Fprintf(&b, "- [`%s`](./%s/%s) — %s", rel, rel, targetFile, strings.TrimSpace(ch.Summary))
+		linkFile := childLinkFile(repoRoot, cp, targetFile)
+		fmt.Fprintf(&b, "- [`%s`](./%s/%s) — %s", rel, rel, linkFile, strings.TrimSpace(ch.Summary))
 	}
 	return b.String()
+}
+
+func childLinkFile(repoRoot, childPath, targetFile string) string {
+	if repoRoot == "" {
+		return targetFile
+	}
+	dir := filepath.Join(repoRoot, filepath.FromSlash(childPath))
+	if _, err := os.Stat(filepath.Join(dir, targetFile)); err == nil {
+		return targetFile
+	}
+	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil {
+		return "SKILL.md"
+	}
+	return targetFile
 }
 
 // mergeExistingContract preserves human Overview and custom sections while refreshing generated contract sections.

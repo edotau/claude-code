@@ -1,58 +1,61 @@
 # Package contract documentation
 
-Use this method when the requested deliverable is package contracts, a subtree blueprint or a documentation index.
-Start at the requested root. Read source, tests, build definitions and existing docs to identify components and their
-boundaries. Limit writes to the requested contract, blueprint and index Markdown files within scope. If the evidence
-reveals a source or test defect, report it in the hand-back. Preserve existing README content outside the requested
-sections.
+Single canonical reference for package contracts, subtree blueprints, scouting order and `subtree_index` verification.
+Start at the requested root. Limit writes to the requested contract, blueprint and index Markdown files within scope.
+If evidence reveals a source or test defect, report it in the hand-back. Preserve existing human `Overview` and custom
+sections outside generated contract sections (Correction Policy).
 
-## Partition and ownership
+## Partition, discovery and scouting
 
-Run `claude-code plan partition <repo-relative-path>...` on the evidence paths. Follow
-[Scope tiers](../../../rules/harness/workflow-tree.md#scope-tiers-phase-0-classify) for mode and large-scope handling.
-In direct mode the main session reads and writes inline. In swarm mode main dispatches one terminal leaf per partition:
+Run `claude-code plan partition <repo-relative-path>...` on the scope paths. Go runs multi-language discovery (Systems,
+Managed, Scripting, Web/Mobile, Schemas/IDLs, Infra; skipping symlinks, dotfiles, `vendor`, `node_modules`, `dist`,
+`build`, `venv`, `third_party`, `__pycache__` and test-only dirs) and adaptive depth partitioning (depth 1–3, 3–5
+roots, chunks ≤ 15 packages; see [Scope tiers](../../../rules/harness/workflow-tree.md#scope-tiers-phase-0-classify)):
 
 ```bash
 claude-code plan partition <path>... --read-only --run "<task>" --format json   # typed wire.SubtreeIndex scan
-claude-code plan partition <path>... --contract --run "<task>"                  # Owns: ./<pkg>/README.md, Context: source paths
+claude-code plan partition <path>... --contract --run "<task>"                  # leaf contracts + Go rollup + VerifyContracts
 claude-code agents brief --shape contract --name <pkg> --description "<summary>" [--write]
 ```
 
-With `--contract` (and optional `--target-filename <name>`, default `README.md`), `plan partition` maps each partition's
-source paths to `Context:` and assigns `Owns: ["./<pkg>/<target-filename>"]` with this reference as `Method:`, so leaves
-never receive write ownership over functional source code. With `--read-only`, leaves run in `Mode: read-only review`
-with the default `wire.HandbackSchema(false)` return (`prompts.md` → Handoff contract details) and decode its
-`subtree_index` entries into the JSON output.
-
-Classify a component by the interface it offers, even when it has child directories. Grouping directories describe
-relationships among children. Work bottom-up. Where a partition splits a component, gather evidence from its leaves
-and assign one writer to its contract. Main owns shared indexes and the root blueprint and integrates child results.
-When the requested root is itself a component, combine its contract and blueprint in one document.
+- **With `--contract --run`** (optional `--target-filename <name>`, default `README.md`), Go maps each partition's
+  source paths to `Context:`, assigns disjoint `<dir>/<target-filename>` ownership (expanding combined remainder
+  partitions by directory so they never collide with the root blueprint), runs leaves bottom-up (`PostOrderSpecs`) with
+  upward `## Index` propagation, rolls up intermediate and root blueprints via `assets.RenderSubtreeContractAt`
+  (manifest-detected verification command: `bazel test`, `rtk go test`, `cargo test`, `rtk pnpm test`, `npm test`,
+  `pytest`, `rtk dotnet test`), and runs `waves.VerifyContracts` automatically.
+- **With `--read-only`**, leaves run in `Mode: read-only review` with `wire.HandbackSchema(false)` and return merged
+  `subtree_index` entries in JSON without writing files.
+- **Scouting tools (low-token, multi-language):** prefer `rtk tree`, `rtk ls`, `rtk deps`, `rtk smart`,
+  `rtk json --keys-only`, `rtk read`, `claude-code agents find --def`, and `coworker` (Pi code mode) for read-heavy
+  multi-file fan-out.
+- **Read order and chunking:** list top-level symbols first, then read non-test files > 1,500 lines in chunks cut at
+  top-level definition boundaries: (1) contracts, schemas and manifests (`.proto`, `.graphql`, `.sql` DDL, `.h`/`.hpp`,
+  `go.mod`, `package.json`, `Cargo.toml`, `pyproject.toml`, `BUILD`, `*.csproj`), (2) entry points then source files
+  alphabetically, (3) configs ≤ 200 lines, (4) skip test files (`*_test.*`, `*Test.*`, `test_*.*`, `*.spec.*`).
 
 ## Document layouts
 
-Scaffold a component contract with `claude-code agents brief --shape contract --name <pkg>` (checked against the
-`contract` row of `assets.Shapes` in `internal/assets/shape.go`; template reference:
-[`docs/templates/contract.md`](../../../docs/templates/contract.md)). Merge sections into existing documents and keep
-their working examples and links.
+Scaffold a component contract with `claude-code agents brief --shape contract --name <pkg>` (`assets.Shapes` in
+`internal/assets/shape.go`; template: [`docs/templates/contract.md`](../../../docs/templates/contract.md)).
 
 | Component section | What the reader needs |
 | --- | --- |
-| Overview | Responsibility, callers and the boundary where work passes to another component or external system. |
-| Interface | Public entry points with their inputs, outputs and observable failure behavior. |
-| Invariants | Guarantees callers can rely on, the conditions under which they hold and where they are enforced. |
-| Side Effects | Observable writes, external calls and state changes, including when they occur. |
-| Key Files | Source files, entry points and tests anchoring the component's contract. |
-| Verification | Working directory, prerequisites and the repository's applicable build or test command. |
+| Overview | Responsibility, callers and boundary where work passes to another component or external system. |
+| Interface | Public entry points with `[file:symbol]` citations, inputs, outputs and failure behavior. |
+| Invariants | Guarantees callers rely on, citing `[file:symbol]` where enforced (or `None`). |
+| Side Effects | Observable writes, external calls and state changes, citing `[file:symbol]` (or `None`). |
+| Key Files | Primary source files and entry points anchoring the contract. |
+| Verification | Applicable manifest-derived build or test command (`//pkg/...` or `//pkg:all` for Bazel, never `:...`). |
 
-For a grouping or root blueprint, give the subtree's purpose and boundary, link the child contracts with a sentence
-on each responsibility, trace the calls or data crossing those boundaries, and give the verification command covering
-the group. Describe a shared guarantee once at the level that enforces it.
+Intermediate and root blueprints add `## Child Contracts` linking only verified existing child contracts (`./child/<target>`
+or `./child/SKILL.md`), rolling up child responsibilities once at the level that enforces them.
 
-## Hand-back and verification
+## Typed `subtree_index` and deterministic verification
 
-Use the Phase 2 Intel hand-back from [Workflow and Worktrees](../../../rules/harness/workflow-tree.md#phases) and the
-`subtree_index` shape (`wire.SubtreeIndexSchema`, `internal/agent/wire/schema.go`):
+Every entry in `subtree_index` (`internal/assets/brief/handback.schema.json`, `wire.SubtreeIndexSchema`) must cite
+exact `[file:symbol]` (or `["None"]`) on `interface`, `invariants` and `side_effects` — never infer RPCs, routes,
+status enums or invariants from filenames alone:
 
 ```json
 {
@@ -60,17 +63,17 @@ Use the Phase 2 Intel hand-back from [Workflow and Worktrees](../../../rules/har
     {
       "path": "internal/cli",
       "summary": "Top-level CLI verb dispatch and flag parsing.",
-      "interface": ["Run(args []string) int"],
-      "invariants": ["Exit code is 0 on success, 1 on runtime failure, 2 on usage error."],
-      "side_effects": ["Writes formatted output to stdout/stderr and dispatches child processes."],
-      "key_files": ["internal/cli/plan.go", "internal/cli/plan_test.go"]
+      "interface": ["[internal/cli/plan.go:cmdPlanPartition] Dispatches plan partition flags and modes."],
+      "invariants": ["[internal/cli/plan.go:cmdPlanPartition] Rejects --read-only with --contract (exit 2)."],
+      "side_effects": ["[internal/cli/plan.go:cmdPlanPartition] Writes partition JSON or text to stdout."],
+      "key_files": ["internal/cli/plan.go", "internal/cli/plan_partition.go"]
     }
   ]
 }
 ```
 
-Before accepting a contract, trace its public names and boundary crossings to the implementation, check each guarantee
-and side effect against the relevant branch or test, and resolve each child link from the document that contains it.
-Check every verification command against the actual target and working directory. Main reports which commands ran
-and which were checked by inspection. Compare the task's changed paths, including new files, with the named Markdown
-destinations and reconcile missing or out-of-scope edits before hand-back.
+`waves.VerifyContracts` (`internal/agent/waves/contract_verify.go`) deterministically checks: (1) every non-`None`
+`interface`/`invariants`/`side_effects` item carries a `[file:symbol]` citation that exists on disk (Go AST + text
+match), (2) every relative Markdown link resolves inside the repo, (3) required headings match the `contract` /
+blueprint shape, and (4) Go/Bazel verification targets exist and use valid syntax. On leaf timeout/failure, Go records
+`wire.SubtreeFailedSummary` without clobbering existing human docs.

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -50,12 +52,12 @@ func FinishPartition(res plans.PartitionResult, o PartitionRun) int {
 func contractPartition(res plans.PartitionResult, targetFile string) (plans.PartitionResult, error) {
 	out := res
 	out.Partitions = slices.Clone(res.Partitions)
-	for i, p := range out.Partitions {
-		dst, err := ContractPath(p.Root, targetFile)
+	for i := range out.Partitions {
+		owns, err := partitionContractOwns(res.Partitions, i, targetFile)
 		if err != nil {
 			return plans.PartitionResult{}, err
 		}
-		out.Partitions[i].Owns = []string{dst}
+		out.Partitions[i].Owns = owns
 	}
 	return out, nil
 }
@@ -93,6 +95,7 @@ type PartitionLeaf struct {
 	Result    string                 `json:"result"`
 	Blocked   string                 `json:"blocked,omitempty"`
 	Contracts []wire.SubtreeContract `json:"subtree_index,omitempty"`
+	Findings  []ContractFinding      `json:"findings,omitempty"`
 }
 
 // runPartition dispatches one leaf per swarm partition and prints each outcome; exit 1 when any leaf is not ok.
@@ -115,23 +118,150 @@ func runPartition(res plans.PartitionResult, o PartitionRun) int {
 		launch = Launch
 	}
 	envs, runErr := PartitionWaves(ctx, specs, lOpts, partitionWaveSize(), launch)
-	leaves, code := CollectPartitionLeaves(res, specs, lOpts.Slug, envs, o.ReadOnly)
+	leaves, code := CollectPartitionLeaves(res, specs, lOpts.Slug, envs, o.ReadOnly || o.Contract)
 	if runErr != nil {
 		fmt.Fprintf(os.Stderr, "plan partition: %v\n", runErr)
 		code = 1
 	}
+	merged, code := finishContractRun(o, mergeLeafContracts(leaves), leaves, code)
 	if o.JSON {
 		return max(code, helptext.WriteJSONOrFail("plan partition", leaves))
 	}
 	PrintLeafLines(leaves)
+	for _, c := range merged.SubtreeIndex {
+		fmt.Printf("%s — %s\n", c.Path, c.Summary)
+	}
+	return code
+}
+
+func finishContractRun(o PartitionRun, merged wire.SubtreeIndex, leaves []PartitionLeaf, code int) (wire.SubtreeIndex, int) {
+	if !o.Contract {
+		return merged, code
+	}
+	full, findings, err := finalizeContracts(o.Top, merged, o.TargetFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "plan partition: rollup: %v\n", err)
+		code = 1
+	}
+	if len(findings) > 0 {
+		attachFindings(leaves, findings)
+		printContractFindings(findings)
+		code = 1
+	}
+	return full, code
+}
+
+func mergeLeafContracts(leaves []PartitionLeaf) wire.SubtreeIndex {
 	var idx []wire.SubtreeIndex
 	for _, l := range leaves {
 		idx = append(idx, wire.SubtreeIndex{SubtreeIndex: l.Contracts})
 	}
-	for _, c := range (wire.SubtreeIndex{}).Merge(idx...).SubtreeIndex {
-		fmt.Printf("%s — %s\n", c.Path, c.Summary)
+	return (wire.SubtreeIndex{}).Merge(idx...)
+}
+
+// finalizeContracts rolls up missing intermediate/root blueprints bottom-up and runs deterministic verification.
+func finalizeContracts(root string, idx wire.SubtreeIndex, targetFile string) (wire.SubtreeIndex, []ContractFinding, error) {
+	if len(idx.SubtreeIndex) == 0 {
+		return idx, nil, nil
 	}
-	return code
+	full := withAncestorBlueprints(idx)
+	entries := toSubtreeEntries(full)
+	base := commonContractRoot(entries)
+	var errs []error
+	for i := range slices.Backward(entries) {
+		kind, kids := assets.ClassifyContract(entries[i], entries, base)
+		if kind == assets.ContractPeanut {
+			continue
+		}
+		mdRel := contractMDPath(entries[i].Path, targetFile)
+		abs := filepath.Join(root, filepath.FromSlash(mdRel))
+		existing, _ := os.ReadFile(abs)
+		body := assets.RenderSubtreeContractAt(root, entries[i], kids, kind, targetFile, existing)
+		if err := paths.AtomicWrite(abs, []byte(body), 0o644); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", mdRel, err))
+		}
+	}
+	return full, VerifyContracts(root, full, targetFile), errors.Join(errs...)
+}
+
+// withAncestorBlueprints adds missing intermediate directories up to the common ancestor so blueprints roll up cleanly.
+func withAncestorBlueprints(idx wire.SubtreeIndex) wire.SubtreeIndex {
+	have := map[string]bool{}
+	dirs := make([]string, 0, len(idx.SubtreeIndex))
+	for _, c := range idx.SubtreeIndex {
+		p := path.Clean(filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(c.Path), "./")))
+		have[p] = true
+		dirs = append(dirs, p)
+	}
+	base := commonPathDir(dirs)
+	var extra []wire.SubtreeContract
+	for _, d := range dirs {
+		extra = appendMissingAncestors(extra, d, base, have)
+	}
+	merged := idx.Merge(wire.SubtreeIndex{SubtreeIndex: extra})
+	slices.SortStableFunc(merged.SubtreeIndex, func(a, b wire.SubtreeContract) int {
+		return strings.Count(a.Path, "/") - strings.Count(b.Path, "/")
+	})
+	return merged
+}
+
+func appendMissingAncestors(dst []wire.SubtreeContract, dir, base string, have map[string]bool) []wire.SubtreeContract {
+	for cur := path.Dir(dir); cur != "" && cur != "/" && !have[cur]; cur = path.Dir(cur) {
+		if base != "." && cur != base && !strings.HasPrefix(cur, base+"/") {
+			break
+		}
+		have[cur] = true
+		dst = append(dst, wire.SubtreeContract{Path: cur, Summary: fmt.Sprintf("Subtree blueprint for `%s`.", cur)})
+		if cur == base || cur == "." {
+			break
+		}
+	}
+	return dst
+}
+
+func commonContractRoot(entries []assets.SubtreeEntry) string {
+	dirs := make([]string, len(entries))
+	for i, e := range entries {
+		dirs[i] = e.Path
+	}
+	return commonPathDir(dirs)
+}
+
+func commonPathDir(dirs []string) string {
+	if len(dirs) == 0 {
+		return "."
+	}
+	root := path.Clean(dirs[0])
+	for _, d := range dirs[1:] {
+		c := path.Clean(d)
+		for root != "." && c != root && !strings.HasPrefix(c, root+"/") {
+			root = path.Dir(root)
+		}
+	}
+	return root
+}
+
+func attachFindings(leaves []PartitionLeaf, findings []ContractFinding) {
+	for _, f := range findings {
+		for i := range leaves {
+			r := path.Clean(filepath.ToSlash(leaves[i].Root))
+			p := path.Clean(filepath.ToSlash(f.Path))
+			if p == r || strings.HasPrefix(p, r+"/") || r == "." {
+				leaves[i].Findings = append(leaves[i].Findings, f)
+				break
+			}
+		}
+	}
+}
+
+func printContractFindings(findings []ContractFinding) {
+	for _, f := range findings {
+		if f.Target != "" {
+			fmt.Fprintf(os.Stderr, "contract verify: %s: %s: %s (%s)\n", f.Path, f.Rule, f.Msg, f.Target)
+		} else {
+			fmt.Fprintf(os.Stderr, "contract verify: %s: %s: %s\n", f.Path, f.Rule, f.Msg)
+		}
+	}
 }
 
 // PartitionWaves launches specs bottom-up (deepest first) size at a time, propagating merged SubtreeIndex upward.

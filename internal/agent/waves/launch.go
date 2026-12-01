@@ -66,7 +66,7 @@ func ContractPath(root, targetFile string) (string, error) {
 	return "./" + path.Join(clean, base), nil
 }
 
-// ContractSpecs builds one contract-writing leaf per partition: source paths are Context and Owns is <root>/<target>.
+// ContractSpecs builds one contract-writing leaf per partition: source paths are Context and Owns are <dir>/<target>.
 func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFile string) ([]Spec, error) {
 	if _, err := res.Render(); err != nil {
 		return nil, err
@@ -74,15 +74,58 @@ func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFi
 	ctxPaths := res.LeafOwns()
 	specs := make([]Spec, len(res.Partitions))
 	for i, p := range res.Partitions {
-		dst, err := ContractPath(p.Root, targetFile)
+		owns, err := partitionContractOwns(res.Partitions, i, targetFile)
 		if err != nil {
 			return nil, err
 		}
-		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: []string{dst},
+		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns,
 			Task: task + "\n\nMethod: skills/subagent-workflows/references/package-contracts.md\nContext: " +
-				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + dst + "."}
+				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + strings.Join(owns, ", ") + "."}
 	}
 	return specs, nil
+}
+
+// partitionContractOwns returns the contract file(s) partition i owns, avoiding root collision for a combined rest.
+func partitionContractOwns(parts []plans.WorkPartition, i int, targetFile string) ([]string, error) {
+	p := parts[i]
+	if isCombinedParent(parts, i) {
+		var owns []string
+		seen := map[string]bool{}
+		for _, f := range p.Owns {
+			dir := path.Dir(filepath.ToSlash(f))
+			if seen[dir] {
+				continue
+			}
+			seen[dir] = true
+			dst, err := ContractPath(dir, targetFile)
+			if err != nil {
+				return nil, err
+			}
+			owns = append(owns, dst)
+		}
+		if len(owns) > 0 {
+			return owns, nil
+		}
+	}
+	dst, err := ContractPath(p.Root, targetFile)
+	if err != nil {
+		return nil, err
+	}
+	return []string{dst}, nil
+}
+
+func isCombinedParent(parts []plans.WorkPartition, i int) bool {
+	root := path.Clean(filepath.ToSlash(parts[i].Root))
+	for j, other := range parts {
+		if j == i {
+			continue
+		}
+		or := path.Clean(filepath.ToSlash(other.Root))
+		if root == "." && or != "." || strings.HasPrefix(or, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // LaunchOptions supplies wave-wide routing and the memory reports directory.

@@ -80,10 +80,9 @@ Stop any leaf still running in the lane before landing.
   agent choice `skills/subagent-workflows/references/cost-routing.md`. On a finished diff the review is
   `claude-code review loop --base <branch>` (Phase 7).
 - **2 Intel:** a `direct` mode (Scope tiers) is read inline or in one `Explore` leaf; a `swarm` mode gets one
-  `Explore` leaf per partition. Read files over ~1,500 lines in symbol-boundary chunks (`func`/`type`).
-  Each leaf's bottom-up contract is the typed return's `subtree_index`
-  (`skills/subagent-workflows/references/prompts.md` → Handoff contract details), so parent planning never re-reads
-  raw leaf files.
+  `Explore` or `coworker` leaf per partition. Follow `skills/subagent-workflows/references/package-contracts.md` for
+  scouting (`rtk tree`/`deps`/`smart`, definition-boundary chunking, `[file:symbol]` `subtree_index` citations and
+  automatic `--contract --run` rollup + `VerifyContracts`), so parent planning never re-reads raw leaf files.
 - **3 Research** order: `gh search code|repos`, web search via `skills/web-explorer/SKILL.md`, package registries
   (prefer battle-tested libraries). Start the research (a carried `gemini` ask, fallback a `claude` leaf) and `Plan` in
   one message, in the background; relay findings to the running `Plan` with `SendMessage`, or merge them into the

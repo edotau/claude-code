@@ -201,3 +201,26 @@ func TestPartitionKeepsExplicitIgnoredFile(t *testing.T) {
 		t.Errorf("files = %d, want 2: the named ignored file and b/y.go", res.Counts.Files)
 	}
 }
+
+func TestPartitionCountsMultiLanguagePackagesAndSkipsBuildAndTestDirs(t *testing.T) {
+	root := partitionTree(t,
+		"py/app.py", "py/test_app.py",
+		"web/index.tsx", "web/index.spec.tsx",
+		"schema/user.proto",
+		"tests/helper.py",
+		"dist/bundle.js",
+		"docs/guide.md",
+	)
+	res, err := Partition(root, []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Counts.Packages != 3 {
+		t.Errorf("packages = %d, want 3 (py, web, schema); counts=%+v", res.Counts.Packages, res.Counts)
+	}
+	for _, p := range res.Partitions {
+		if slices.Contains(p.Owns, "dist/bundle.js") {
+			t.Errorf("dist/ file was not skipped: %v", p.Owns)
+		}
+	}
+}
