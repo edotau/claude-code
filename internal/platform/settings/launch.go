@@ -27,7 +27,8 @@ func LaunchSettings(databricks bool, plansDir string, ownerHosts []string) (map[
 	}
 	doc := map[string]any{"autoMode": auto}
 	maps.Copy(doc, missingTemplateKeys(Template(), userSettings()...))
-	if _, whole := doc["permissions"]; !whole { // a user block replaced the template's: its allows still ride, unioned
+	// A settings file with its own permissions block drops the template's; Claude Code unions these allows with it.
+	if _, fromTemplate := doc["permissions"]; !fromTemplate {
 		var tmpl struct {
 			Permissions struct {
 				Allow []any `json:"allow"`
