@@ -60,7 +60,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 
 ## Execution surfaces
 
-Instructions per agent: `rules/harness/agent.md` → Config writes and parity.
+Instructions per agent: [agent-runtime.md](agent-runtime.md) → Config writes and parity.
 Unsupported flags appear in the result's `dropped`; check capability definitions in each agent's registration
 package when a task depends on a boundary.
 

@@ -77,7 +77,7 @@ Bash alone reaches safety-scan; docs-placement and claim-check are not Pi module
 | Hook | Bash | Edit | Write | Read | Grep | Glob | Read |
 
 Normalize leading @, tilde and Unicode spaces; refuse file URLs/unreproducible forms.
-Judge typed and on-disk spellings. Details: `rules/harness/pi-carried.md` → Pi.
+Judge typed and on-disk spellings. Details: `rules/harness/agent.md` → Pi.
 
 ## Event → hook matrix
 

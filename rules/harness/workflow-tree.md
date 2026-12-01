@@ -29,7 +29,7 @@ Terms used below:
 - `Phase W.k` in a plan is a task id, wave W and work item k; it is not a pipeline phase, so plan task `Phase 2.1`
   has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
   `excluded` is the commit report's list of changes you did not make, staged or not, left untouched.
-- Databricks arm: R20. Carried asks, Pi and the pi runner: `rules/harness/pi-carried.md`.
+- Databricks arm: R20. Carried asks, Pi and the pi runner: `rules/harness/agent.md` → Client runner (Pi and carried asks).
   The relay types are the five Agent types that
   forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
 - A lane is the linked git worktree one writer (a subagent, or the main session for its own edits) works in. The
@@ -180,5 +180,6 @@ owner or a peer: never revert, overwrite, reformat or "clean up" it, even when i
 blockers. A peer's edits or claims (a claim is a session's record of the files it is editing: `claude-code agents tree
 --files`) get a notice, never a staging or commit refusal. Before committing, read each `notice (…)` or `local <branch>
 diverged` line that the worktree hooks add to your context (`rules/harness/hooks.md` → worktree-claim-check,
-worktree-busy): leave the named files alone and message their holder (R33; `rules/harness/agent.md` → Messages); an
+worktree-busy): leave the named files alone and message their holder (R33;
+`skills/subagent-workflows/references/agent-runtime.md` → Messages); an
 inactive holder's files are inherited and finished (R38).

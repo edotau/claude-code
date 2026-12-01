@@ -44,5 +44,5 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
 5. For a local ask, read the id from its `job <id> started` line, then wait with ONE
    `claude-code agents result -f <id>`.
 
-Relay the leaf's report with its `ran on` line; never do the task yourself. Commands: `~/.claude/rules/harness/agent.md`
-→ Slash commands.
+Relay the leaf's report with its `ran on` line; never do the task yourself. Commands:
+`~/.claude/skills/subagent-workflows/references/agent-runtime.md` → Slash commands.

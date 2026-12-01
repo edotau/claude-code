@@ -1,120 +1,106 @@
 ---
-when: dispatching agents, editing overlay keys, or authoring agent/command files
+when: dispatching agents, working on Pi runner or carried asks, editing overlay keys, or authoring agent/command files
 paths:
   - "internal/agent/**"
   - "internal/routing/agentconfig/**"
   - "internal/routing/agentid/**"
   - "internal/driver/**"
+  - "internal/assets/pi/**"
   - "internal/dev/setup/install*.go"
   - "agents/**"
   - "commands/**"
 ---
-# Agents: dispatch, overlay, agent CLIs and authoring
+# Agents: runner, dispatch, overlay and authoring
 
-What a session needs to dispatch an agent, change agent code, or write an agent or command file. Roster and
-dispatch rules: `CLAUDE.md`. Briefs, relay, concurrency, escalation and test agents:
-`skills/subagent-workflows/SKILL.md`. Verbs:
-`skills/subagent-workflows/references/agent-verbs.md`; ask flags and lifecycle:
-`skills/subagent-workflows/references/cost-routing.md`. Routes,
-credentials and the proxy: `providers.md` and `credentials-proxy.md`. Pi and carried asks: `pi-carried.md`.
+Client-runner wrap (Pi and carried asks), dispatch contracts, the overlay key catalogue and authoring rules.
+Roster and dispatch rules: `CLAUDE.md`. Workflows and operational playbooks live in skills:
+`skills/subagent-workflows/SKILL.md` (verbs/flags: `references/agent-verbs.md`; fallback/lifecycle:
+`references/cost-routing.md`; model precedence, slash commands, messages, proxy routes, config parity, Pi packages:
+`references/agent-runtime.md`; overlay env/relaunch policy: `references/dispatch-policy-details.md`).
+Routes, credentials and the proxy: `providers.md` and `credentials-proxy.md`.
 
-## Commands
+## Client runner (Pi and carried asks)
 
-- `claude-code agents sync [--agent a] [--dry-run|--check]` projects agents and instructions; install runs it.
-- `agents list` shows CLI agents, not the subagent roster; JSON exposes capabilities.
-- `agents tree [--jobs|--detail|--files]`: active sessions, dispatches, held/free dirty files, leaf notes;
-  `agents dashboard` for live redraws. `agents watch [--once]`
-  lists stale jobs and next actions; hooks run it; `--once --state` adds the state report.
-- `agents label <type> [--profile p] [--model m] --task F` prints the resolved description prefix (aliases or full
-  ids; Databricks labels use full ids). `review scope --range <r> --caps` checks scope.
-- `agents ask --brief FILE|-|'{...}'`: task-only JSON (`prompt`, `own`, `report`, `verify`, `contract`, `action`);
-  configuration goes in `--overlay`. An unknown key or bad value exits 2 naming the nearest key. `--batch` lines
-  take the same keys plus `id` and `plan_task`. Go runs `verify` once after an answered run with status ok (not for
-  remote work) and records it; a failed verify does not change the run's status.
-- `agents ask --dry-run` prints agent, route (as `gateway resolve`), hops, overlay and the canonical argv through
-  the real resolvers; no record, no model call, no pick stamped; not with `--live`, `--batch`, `--job`.
-- `agents ask --overlay '{"agents":<json>}'` defines agents inline (`name`, `description`, `prompt`, `tools`,
-  `model`, `max_turns`, `agent`, `profile`, `effort`); `host` with `agents` exits 2.
-- `agents ask --loop "<goal>"` (top level only) plans rounds on `--loop-planner` (claude), runs them on the
-  `--batch` pool, retries a failed part once on claude (not a typed model or `"fallback":"none"`), keeps state in
-  `state/harness/ask/loops/<id>.json`; resume with `--loop-resume <id>`.
-- Reviews: diffs go through `claude-code review loop` (ledgered, other family); `/code-review` is the in-session
-  fresh-context pass; `claude-code <agent> review [--adversarial] [--base <b>]` is the unledgered primitive the loop
-  calls.
-- Cloud execution needs outermost overlay `{"cloud":true}` and the vendor login: `claude-code claude review
-  [--base b|--pr]` runs ultrareview; `claude-code codex cloud exec "<q>" --env <id>` submits. Cloud
-  status/list/diff/apply need no opt-in. Vendor passthrough refuses ultrareview/cloud exec; use the harness lane.
-- `<agent> models` passes through to the vendor CLI; the catalog is `<agent> catalog`. For codex and copilot,
-  `databricks -p dev` (or `--profile dev`) selects the profile; everything after the first `--` goes to the vendor
-  CLI untouched (`claude-code copilot -- databricks`).
+### Pi
+
+Pi (`@earendil-works/pi-coding-agent`, pinned 1.6.0, Node 22.19+) is the client runner that wraps Databricks asks
+through the proxy with no login of its own (`agents ask --overlay '{"agent":"pi"}'`; default leaf per R20, write
+work included; `make` and live checks stay with the main session).
+
+- **Runner hops:** a roster agent's first hop on its own Databricks route is Pi with that agent's resolved model,
+  then its own CLI (`internal/agent/pirunner.go`, `piRunnerHops`). `runner: cli`, model `auto`, resumed sessions,
+  `native: true`, `--carry`, `host`, `--user`, a vendor session or budget, and `endpoint: direct` keep the own CLI.
+  Plain `agent: pi` tries Pi on the workspace, sibling workspaces with the same model, then Claude; leaving Databricks
+  needs typed `fallback: all`. Own-login routes (Anthropic, Copilot, Google) stay unchanged.
+- **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
+  --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
+  `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
+  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. The guard also registers
+  typed `gate` and `handback` tools (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
+  Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
+- **Success & wires:** exit code proves nothing — require `agent_settled`, last stop reason `stop` and no open tool
+  call. Wires (`internal/driver/pi/config.go`, `pickWire`): Claude → Anthropic; Responses-capable non-Claude, non-Grok
+  → Responses; rest → chat. `effort` maps to `--thinking`; `"endpoint":"direct"` is refused; no interactive launch.
+- **rtk & code mode:** rtk shims (`state/harness/rtkwrap/bin`, logged to `decisions.jsonl`; none on Windows) wrap
+  piped tool commands except in code mode (`rules/standards/rtk.md` → Code mode). Pi loads `builtin:codemode` (`only`
+  routes every tool through scripts); `"agent":"coworker"` is `"agent":"pi","codemode":"on"`.
+- **Local last hop:** after hosted hops fail before answering, one `magnitude`/`local` hop may run
+  (`internal/agent/localhop.go`, `ranks.json` `local.stage: last`, fast/standard only). Barred by `fallback: none`,
+  typed model, `native`/`host`/`--user`, fence, security briefs or prompt over `local.max_prompt`. Fable on
+  Databricks is refused, never replaced by Opus.
+- **Packages & doctor:** `skills/subagent-workflows/references/agent-runtime.md` → Pi packages (`pi route`, `tool pi`,
+  `pi packages`).
+
+### Carried asks
+
+`agents ask --carry --overlay '{"agent":"<a>"}' [ask flags] -- "<task>"` runs the inner ask with identical task bytes
+and streams its output, with no model call of its own on success.
+
+- Only `codex`, `copilot`, `gemini` and `opencode` carry. Refused: `pi`, `claude`, personas, `--live`, `--batch`,
+  `--loop`, `--loop-resume`, `--waves`, `--retry`, overlay `host`, `--dry-run`, `--env`, `--overlay -`.
+- Cutoff (deadline, stall, idle, auth-retry) hands the task and last 16 KiB of output to Pi (`takeover_of`, receipt
+  `ask: finished by pi (<model>)`); a typed model plus `fallback: none` refuses takeover.
+- Long runs: `--background`, then `agents result -f <id>`; `--events` streams child and takeover events.
+- Carried children have direct-call depth, inherit caps and carrier's fence, add no route (name the route explicitly),
+  and exclude Pi's rtk shims from PATH.
 
 ## Dispatch behavior
 
-- R30: tools run whole and unprompted, Claude under `bypassPermissions`; `--workdir` is not a write boundary.
-- Tools default on. Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls,
-  gemini receives an instruction only, codex keeps a read-only shell. `noTools` is Claude-only. An allow rule never
-  reopens a deny.
-- `ask --format json` envelope: `agent`, `status` (`ok|error|partial|quota|stalled`), `model` (what ran),
-  `invoked_model` (what was asked), `answer`, `usage`, `duration_ms`, `fallback*`, `handoff`, `transport`,
-  `route`/`requested_route` objects. Isolation: overlay `noPersist` (claude, codex), `debugFile` (claude, gemini).
-- `ask --retry <id>` of a run cut off by a deadline, stall, idle or auth-retry runs on claude unless an overlay
-  `model`, `agent` or `"fallback":"none"` pins the route or claude itself was cut off; it names the move. A plain
-  resubmit of the same agent, model and task within 60 minutes gets the same rule
-  (`state/harness/agent/cutoffs.json`, task hashes only); a successful run on the route clears its entry.
-- **Caps:** nesting depth 5, live children per parent 8, tokens under the root 20,000,000 (`0` = no cap for that
-  source; invalid uses the default). Without an explicit bound use the default; with env
-  (`HARNESS_DISPATCH_MAX_DEPTH`, `_MAX_CHILDREN`, `_MAX_TREE_TOKENS`) and overlay (`maxDepth`, `maxChildren`,
-  `maxTreeTokens`) bounds use the tighter positive limit (zero does not erase the other source's positive cap). Caps
-  propagate to descendants, apply to nested dispatches only and refuse terminally; a running dispatch is never stopped.
-  With no dispatch id in its env, a dispatch finds its parent by walking its parent processes (macOS and Linux), so
-  `env -i` in a leaf does not make a top-level dispatch; the route fence is not restored that way. A live top-level
-  `--carry` level is not counted.
-- **Memory jobs:** `memory update` (`--dream`) and catch-up run claude on their prompt only, with tools, each hop at
-  `"fallback":"none"`: the pin, the other Databricks workspaces, then `magnitude`/`local` when its `/models` answers
-  within 2 s (marked lower trust).
-- Agents propose memory in reports; the main session writes it. Dispatch attaches recall pointers.
+Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|
+label|ask`, `<agent> review|models|catalog`). Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs
+outermost overlay `{"cloud":true}` and the vendor login; status/list/diff/apply need no opt-in.
+
+- **Tools (R30):** default on, unprompted (`bypassPermissions` on Claude); `--workdir` is not a write boundary.
+  Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls, gemini gets an
+  instruction only, codex keeps a read-only shell (`noTools` is Claude-only). An allow rule never reopens a deny.
+- **Envelope & cutoffs:** `ask --format json` returns `agent`, `status` (`ok|error|partial|quota|stalled`), `model`,
+  `invoked_model`, `answer`, `usage`, `duration_ms`, `fallback*`, `handoff`, `transport`, `route`/`requested_route`.
+  Isolation: `noPersist` (claude, codex), `debugFile` (claude, gemini). `ask --retry <id>` (or plain resubmit of the
+  same agent, model and task within 60 min; `state/harness/agent/cutoffs.json`) moves a cut-off run to claude unless
+  an explicit `model`, `agent` or `fallback: none` pins it or claude itself was cut off.
+- **Caps (nested dispatches only; refuse terminally):** nesting depth 5, live children per parent 8, root tree tokens
+  20,000,000 (`0` = uncapped for that source; tighter positive bound between env `HARNESS_DISPATCH_MAX_*` and overlay
+  `max*` wins; propagates to descendants). Parent process walking recovers ancestry if env is stripped (`env -i`),
+  without restoring the route fence; a live top-level `--carry` level is not counted.
+- **Memory jobs:** `memory update` (`--dream`) and catch-up run claude with tools at `fallback: none` per hop: pin,
+  other Databricks workspaces, then `magnitude`/`local` (2 s `/models` check, marked lower trust). Agents propose
+  memory in reports; main writes it.
 
 ## Overlay
 
-`agents ask --overlay`, `gateway --overlay` or vault env `COWORKER_OVERLAY` take one flat JSON document: schema 2
-(omitted/older accepted), a private regular file ≤64 KiB, inline JSON or `-`. A typed unknown key stops with a
-named-key error; a stored unknown key warns and is dropped; invalid values stop, except malformed optional caps,
-which use defaults. File ownership, env-name refusals, relaunch and `--env`:
-`skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay; `outputSchema`:
-`skills/subagent-workflows/references/prompts.md` → Handoff contract details.
+`agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
+regular file ≤64 KiB, inline JSON or `-`). Source precedence (never merged): `--overlay` > run `COWORKER_OVERLAY` >
+vault default (top level only); typed flags override inherited/stored keys and conflict on differing values (exit 2).
+Route unit: explicit `provider` and `profile` travel together with `endpoint` (pool pick is overlay `profile: auto`;
+`ask --profile auto` and `label` refuse it). `providers` vault overlay `routing.modelRoutes` + `routing.pool` (`claude`,
+`native`, `hybrid`, `auto`) drive `agent.TierPool` / `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier
+order). Children derive by copy (`Overlay.Derive`), inherit only `Child: yes` keys, and fence to their concrete
+profile. Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay;
+`outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
-- **Source:** ask uses `--overlay`, else the run's `COWORKER_OVERLAY`, else the vault default (top level only);
-  the three are never merged. A typed flag overrides an inherited or stored key; settings sit below.
-- **Flags and keys are one setting:** every launch and `ask` flag with an overlay key (`--profile`/`--provider`,
-  `--model`, `--direct` → `endpoint`, `--keep-env` → `keep`, …) is accepted either way. Both with the same value are
-  one setting; with different values the command exits 2 naming the flag. Actions (`--print-env`, `-h`) stay flags.
-- **Route unit:** an explicit route names provider and profile together and endpoint travels with it; a partial
-  unit is refused (a provider without profiles may be selected alone by flag). The pool pick is overlay profile
-  `auto`; `ask --profile auto` and `label` refuse it. A batch-wide flag must agree with a line's overlay.
-- **Model routes:** vault overlay `providers` → `routing.modelRoutes` (`providers.Routing`, not a dispatch key; an
-  overlay's set map replaces the whole) maps a model alias or Claude id to ordered `provider:profile` rows (`auto` =
-  any profile), e.g. `opus: ["databricks:auto","anthropic:auto"]`. `routing.pool` sets the default tier pool (`claude`,
-  `native`, `hybrid`, `auto`; default `claude`), overridable per call via `--pool` or overlay `pool`. `agent.TierPool`
-  and `PickTierSlot` (used by `rotateTierPool` on untyped pool and external-agent dispatches) expand those rows
-  dynamically across every ready non-`last_resort` profile, skipping held or unserved models, and rotate slots by live
-  inflight load then shared per-tier LRU (`providers.md` → Tier classifier order). `agent.ResolveTier` resolves a single
-  agent's first ready row.
-- **Children:** a dispatch derives a copy of the parent's overlay plus the call's input (`Overlay.Derive`) and never
-  writes back. Children take only the table's inherited keys, then their own; shell model variables and kept
-  credentials do not cross. A dispatch child is fenced to the leaf's concrete profile within the inherited fence
-  (`auto` and session children add none); a closed fence fixes provider and allowed profiles, not endpoint or
-  identity. Fallback clears the model when provider/profile changes without an explicit model.
-- **Replay:** session state saves route, model, inherited caps, runner and fence (`--resume` → `HopResume`, the
-  saved overlay whole, overridden only by typed keys). Job records save route, model, fallback, caps and budgets
-  (`--retry`/`--job` → `Record.ReplayOverlay`). Append/resume may replace run restrictions and budgets, never widen
-  caps or the fence.
-- **Interactive launch:** needs explicit `--overlay`; it skips keys only `ask`/`gateway` use (`fallback`, `cloud`,
-  budgets, `tokenCommand`, `codexNetwork`) with a note when typed; the fence still binds at token mint.
-
-The table is the only overlay key catalogue. Schema `both` = accepted for launch and dispatch, `dispatch` = launch
-drops the key and warns when explicitly supplied (not enforced at launch), `none` = rejects presence. Child =
-inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen, `fenced` follows the inherited fence,
-`if set` caps an explicit value. Acceptance does not promise consumer support.
+The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch warns
+and drops, `none` = rejected. `Child`: inherited (`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced`
+follows inherited fence, `if set` caps explicit value.
 
 | Key | Type | Schema | Child | Tighten |
 | --- | --- | --- | --- | --- |
@@ -146,51 +132,16 @@ inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen, `fence
 | `file` | `string` | both | no | no |
 | `files` | `json.RawMessage` | none | no | no |
 
-Caps take the smaller positive value. Budgets stay unset unless supplied, then cannot exceed the parent's: USD is
-Claude-only (>0), credits Copilot-only (integer ≥30). `timeout` (R12; a positive Go duration) only shortens.
-Top-level `codexNetwork` enables network in `workspace-write`; `cloud` uses vendor cloud with its own login. `file`
-is launch-config only.
-
-- External agents never use Anthropic accounts or keys: `credentials-proxy.md` → Credentials.
-
-## Model precedence
-
-See `skills/subagent-workflows/references/agent-runtime.md` → Model precedence.
-
-## Slash commands
-
-See `skills/subagent-workflows/references/agent-runtime.md` → Slash commands.
-
-## Messages
-
-See `skills/subagent-workflows/references/agent-runtime.md` → Messages.
-
-## Proxy routes
-
-See `skills/subagent-workflows/references/agent-runtime.md` → Proxy routes.
-
-## Config writes and parity
-
-See `skills/subagent-workflows/references/agent-runtime.md` → Config writes and parity.
+Caps take the smaller positive value; `timeout` (R12) only shortens; `budgetUSD` is Claude-only (>0), `budgetCredits`
+Copilot-only (≥30); `file` is launch-config only. External agents never use Anthropic accounts or keys:
+`credentials-proxy.md` → Credentials.
 
 ## Authoring: agent, command, skill or brief
 
-- Agent = reusable role; skill = method; brief = task. A one-off role is a Claude brief, never a file. Split for
-  different expertise, tools, authority or reused shapes; merge wording-only variants. A routing-only role is a
-  direct carried ask (Pi plain), except the four external workers; saved stages use Claude.
-- `agents/<name>.md`: flat, one definition, frontmatter `name` equals the file stem, or rendered from a source
-  (`change-protocol.md` → Prompt sources); the description says when to use it. Sections as needed: Role,
-  Invocation, Owns, Knows, Verbs, Hands off to, Procedure, Report contract, Don't.
-  Knows lists references and when to read them; nothing loads upfront. List only needed tools.
-- `commands/<name>.md`: a short launcher that reads `$ARGUMENTS`, runs the agent or script and relays the report.
-  Procedures go in agents or skills, skill shell in `skills/<name>/scripts/`, other logic in Go verbs or Make.
-- Skills start from `docs/templates/skill.md`: one procedure home, heavy material in references.
-- Models: name an alias (`providers.md` → Model selection). Leaves default to sonnet; an unpinned Claude leaf uses
-  the tier model (haiku/sonnet/opus); Plan inherits; relay types use haiku. Raise one call with the Agent `model`
-  parameter. File `inherit` means the session model with no hook pin; a call's `model:inherit` is unset.
-  Frontmatter also takes effort, maxTurns, isolation:worktree, background, memory; check unknowns with
-  `claude --debug`.
-- A new CLI is registered in `internal/routing/agentid/agentid.go` plus its vendor `agent.Register` row; subagent
-  types live in `agents/`. Prose instructs, hooks enforce: `skills/subagent-workflows/references/patterns.md`.
-- Use adaptive thinking, never manual budgets. Cache stable large prefixes with `cache_control`; keep per-call text
-  out of them.
+- **Role vs method vs task:** agent = reusable role (`agents/<name>.md`, flat, `name:` equals stem, or rendered via
+  `change-protocol.md` → Prompt sources); skill = method (`docs/templates/skill.md`); brief = task; command = thin
+  launcher (`commands/<name>.md`). List only needed tools; `Knows` links references instead of loading upfront.
+- **Models & CLI registration:** name an alias (`providers.md` → Model selection); leaves default to sonnet, `Plan`
+  inherits, relays use haiku. Register new CLIs in `internal/routing/agentid/agentid.go` plus vendor `agent.Register`.
+  Prose instructs, hooks enforce: `skills/subagent-workflows/references/patterns.md`. Use adaptive thinking (no manual
+  budgets) and keep per-call text out of `cache_control` prefixes.

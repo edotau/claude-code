@@ -46,7 +46,7 @@ overwrite another machine's pins.
 
 ### Carried dispatch
 
-Policy and carried command: `rules/harness/pi-carried.md` → Carried asks; Pi uses plain asks, never `--carry`.
+Policy and carried command: `rules/harness/agent.md` → Carried asks; Pi uses plain asks, never `--carry`.
 Relays wait with `claude-code agents wait <id>` per `internal/assets/agent/relay.tmpl` → Procedure step 3;
 slash commands use `agents result -f <id>`. Role selection: [agent-verbs.md](references/agent-verbs.md).
 
@@ -76,6 +76,8 @@ silently substitute an agent or manufacture a receipt. Hook gates: `docs/referen
 | Sequential plan · tournament | [patterns.md](references/patterns.md) |
 | A plan's waves, observed | `agents ask --waves`; lifecycle: [agent-verbs.md](references/agent-verbs.md) |
 | Many leaf-sized tasks · wave table | [lane-orchestrator.md](references/lane-orchestrator.md) |
+| Model precedence, messages, proxy routes, config parity, Pi packages | [agent-runtime.md](references/agent-runtime.md) |
+| Overlay env, relaunch and replay policy | [dispatch-policy-details.md](references/dispatch-policy-details.md) |
 | Fleet scan | Carried `copilot` ask with an explicitly requested fleet task; verify the returned diff |
 
 ### Phase 1: prepare — Handoff contract

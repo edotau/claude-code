@@ -9,10 +9,10 @@ paths:
 ---
 # Providers, Models, Routing
 
-Provider schema, naming, route precedence and model selection. Elsewhere: per-call overlay
-and the top-level dispatch default (`agent.md` → Overlay); `auto`, rotation, tier fallback and refusal recovery
-(`agent.md` → Model precedence); proxy route order (`agent.md` → Proxy routes); pi wires and packages (`pi-carried.md` →
-Pi). Credentials, the proxy and Databricks specifics: `credentials-proxy.md`.
+Provider schema, naming, route precedence and model selection. Elsewhere: per-call overlay, Pi wires and carried
+asks (`agent.md` → Overlay, Pi); `auto`, rotation, tier fallback, refusal recovery and proxy route order
+(`skills/subagent-workflows/references/agent-runtime.md` → Model precedence, Proxy routes). Credentials, the proxy
+and Databricks specifics: `credentials-proxy.md`.
 
 ## Naming
 
@@ -120,7 +120,8 @@ dynamically to every ready profile of that provider).
 
 `configure routing` → `servedAware` (off by default) checks codex, copilot and opencode picks against the cached
 listing (`state/harness/preflight/served-<profile>.json`, 24h). Off, cold or stale reads as the static menu; routing
-never touches the network. Auto pools and cold or empty listings: `agent.md` → Model precedence.
+never touches the network. Auto pools and cold or empty listings:
+`skills/subagent-workflows/references/agent-runtime.md` → Model precedence.
 
 | Topic | Rule |
 | --- | --- |

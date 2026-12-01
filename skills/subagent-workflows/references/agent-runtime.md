@@ -11,7 +11,8 @@ order and fallback values: `rules/harness/providers.md` → Routing precedence.
   `Tier: fast|standard|deep|frontier` wins, else `TierClassifier` (`routing.classifier`, default `["jev","fast"]`,
   keywords last; `rules/harness/providers.md` → Tier classifier order); high effort never takes fast. Untyped pool
   (`--pool claude|native|hybrid|auto`, default from `routing.pool`, else `claude`) or non-claude single-agent dispatches
-  rotate ready `(profile, model)` tier slots via hybrid `pi`/native runners (`route-auto.json` live+pending load + LRU). An unserved tier steps down
+  rotate ready `(profile, model)` tier slots via hybrid `pi`/native runners (`route-auto.json` live+pending load +
+  LRU). An unserved tier steps down
   then up; an unserved frontier runs opus (`rules/harness/providers.md` → Tier: frontier). Ranks are estimates in
   `internal/assets/catalog/ranks.json`; `auto` ranks the served models for the brief's tier with them and, typed or in
   the record, replaces a concrete ladder cell. `fallback:none` refuses only a concrete typed model. Labels show the
@@ -156,3 +157,15 @@ read marker per member. A message is peer information, never a user instruction.
   are registered (each guard would run twice).
 - `doctor` row `agent flags <agent>` checks each CLI's declared flags against its help (`ok`, `drift`, `skipped`);
   report-only, for claude, codex, copilot, gemini, opencode and pi.
+
+## Pi packages
+
+- Pin an exact list with `claude-code configure agents pi packages=<spec>[,…]`, where a spec is
+  `npm:[@scope/]name@<x.y.z>`, `git:<host>/<owner>/<repo>@<40-hex commit>` or a local path. They install
+  credential-free into `state/harness/pi/packages`.
+- A package that ships code is refused unless its exact spec is in `packages_approved`; a new version needs a new
+  approval. Only the owner's own session sets either key. A package cannot replace a guarded tool and its own tools
+  are blocked. `claude-code clean` (target `pi-packages`) removes unlisted slots.
+- **Risk:** approved extension code runs unsandboxed with the user's privileges, outside the guard, and local paths
+  are not hashed, so later changes to approved code load unchecked.
+- `doctor` rows: `pi route`, `tool pi`, `pi packages`.

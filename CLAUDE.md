@@ -106,7 +106,7 @@ auto-loads while you work in that code). Anything unlisted: `claude-code -h`.
 | Install, settings, hooks | `make install` (`claude-code install --dry-run` previews) | `rules/harness/settings-management.md` · `rules/harness/hooks.md` |
 | Providers, models, credentials, proxy | `claude-code doctor` · `claude-code vault set [NAME]` | `rules/harness/providers.md` · `rules/harness/credentials-proxy.md` |
 | Agents and dispatch | Agent tool (guideline 3) | `rules/harness/agent.md` · `skills/subagent-workflows/SKILL.md` |
-| Messages between agents | `claude-code agents msg --from <agent>` reads new ones · `agents msg @<name> "<text>" --from <agent>` replies | `rules/harness/agent.md` → Messages; an agent CLI reads at the start and end of a turn |
+| Messages between agents | `claude-code agents msg --from <agent>` reads new ones · `agents msg @<name> "<text>" --from <agent>` replies | `skills/subagent-workflows/references/agent-runtime.md` → Messages; an agent CLI reads at the start and end of a turn |
 | Memory | `claude-code memory search <terms>` | `rules/harness/persistent-memory.md` |
 | Git and worktrees | `claude-code worktree create\|land <name>` | `rules/harness/workflow-tree.md` |
 | Network, web, MCP, cleanup | `claude-code doctor mcp` · `claude-code network websearch --query "<q>"` | `rules/harness/network.md` |

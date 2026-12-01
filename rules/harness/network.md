@@ -40,7 +40,7 @@ to a readable/traversable path. Other managed certs use `state/certs/<area>/` un
 - Auto host/remote: process then vault `CLAUDE_REMOTE_HOST` (first comma-separated entry), else the sole online
   tailnet peer answering `claude-code version` within 5 seconds (10-minute auto-host.json cache).
   Zero/multiple peers fail. This machine's DNS/hostname/first label runs locally without SSH/tunnel.
-- Auto profile, 429 cooldown and pinning: `agent.md` → Model precedence.
+- Auto profile, 429 cooldown and pinning: `skills/subagent-workflows/references/agent-runtime.md` → Model precedence.
 - Remote asks preflight target binary, agent CLI, Databricks profile and model before running the task.
 
 ## Clipboard over SSH

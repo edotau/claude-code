@@ -37,13 +37,22 @@ and stdin uses `-`.
 Overlay keys, defaults and inheritance: `rules/harness/agent.md` → Overlay.
 Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecycle.
 
-- `--workdir` selects the checkout; `--brief` carries typed task data; `--attach` adds context.
-- `--batch <jsonl> --jobs N` runs explicit batches; `--waves <plan>` uses plan dependencies.
+- `--workdir` selects the checkout; `--brief` carries task-only JSON (`prompt`, `own`, `report`, `verify`,
+  `contract`, `action`; unknown key exits 2 naming nearest; Go runs `verify` once after ok non-remote runs without
+  changing run status); `--attach` adds context.
+- `--dry-run` prints resolved agent, route, hops, overlay and canonical argv with no record or model call (not with
+  `--live`, `--batch`, `--job`). `--overlay '{"agents":<json>}'` defines agents inline (incompatible with `host`).
+- `--batch <jsonl> --jobs N` runs explicit batches (`id`, `plan_task` + brief keys); `--waves <plan>` uses plan
+  dependencies; `--loop "<goal>"` (top-level only) plans rounds on `--loop-planner` (claude), runs on `--batch`,
+  retries a failed part once on claude, saves state in `state/harness/ask/loops/<id>.json` (`--loop-resume <id>`).
   Inspect `--wave`, `--status`, `--fresh`, `--gate` and `--profiles` in help before use.
 - `--session` resumes a session; `--retry` replays a recorded dispatch. Recovery authority:
   `../SKILL.md` → Gotchas. A budget-ended task gets a narrower new dispatch (R34), not a retry.
 - Interactive launch flags are distinct; inspect `<agent> -h`. `--print-env` previews launch resolution,
-  `--docs` prints vendor help.
+  `--docs` prints vendor help. For codex and copilot, `databricks -p <p>` selects the profile; everything after `--`
+  passes to the vendor CLI untouched. `claude-code agents sync [--agent a] [--dry-run|--check]` projects agents and
+  instructions; `agents list` prints CLI agents and capabilities (not the subagent roster); `agents watch [--once
+  --state]` lists stale jobs and next actions; `agents dashboard` redraws live.
 
 ## Procedure
 
@@ -52,7 +61,7 @@ Fallback: [cost-routing.md](cost-routing.md) → Fallback.
 
 ## Carried dispatch details
 
-Command, waits, refusals and takeover: `rules/harness/pi-carried.md` → Carried asks.
+Command, waits, refusals and takeover: `rules/harness/agent.md` → Carried asks.
 As an Agent leaf instead, pick the type (`agents/<type>.md`); its own CLI on its own login stays reachable here
 (`claude-code <agent> …`, overlay `{"runner":"cli"}`). Codex handles cross-family review, plan vetting and delegated
 edits (`claude-code codex review` for a diff), gemini research and codebase sweeps, opencode code and docs work,
