@@ -582,3 +582,46 @@ func TestParseEventsTextEndMessageEndAndParallelHandback(t *testing.T) {
 		t.Fatal("agent_settled did not mark IdleTimeout delivered")
 	}
 }
+
+func hasToolResult(evs []wire.Event, name, status, text string) bool {
+	return slices.ContainsFunc(evs, func(ev wire.Event) bool {
+		return ev.Type == wire.EventToolResult && ev.Tool != nil && ev.Tool.Name == name &&
+			ev.Status == status && (text == "" || ev.Text == text)
+	})
+}
+
+func hasWarning(evs []wire.Event, text string) bool {
+	return slices.ContainsFunc(evs, func(ev wire.Event) bool {
+		return ev.Type == wire.EventProgress && ev.Status == "warning" && ev.Text == text
+	})
+}
+
+func TestParseEventsResponseModelDiagnosticsAndNestedCalls(t *testing.T) {
+	stream := `{"type":"message_end","message":{"role":"toolResult","toolName":"codemode","toolCallId":"cm1",` +
+		`"usage":{"input":120,"output":45,"cacheRead":10,"cacheWrite":0,"cost":{"total":0.01}},` +
+		`"nestedCalls":{"complete":true,"calls":[` +
+		`{"id":"nc1","name":"write","arguments":{"path":"@foo/bar.go"},"status":"ok","durationMs":12},` +
+		`{"id":"nc2","name":"bash","arguments":{"command":"go test"},"status":"error","error":"boom","durationMs":34}]}}}` + "\n" +
+		`{"type":"message_end","message":{"role":"assistant","responseModel":"served-model-v2",` +
+		`"stopReason":"stop","usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.02}},` +
+		`"diagnostics":[{"code":"warn_1","message":"context trimmed"}],` +
+		`"content":[{"type":"text","text":"done"}]}}` + "\n" + settled
+	res, events, _, err := parseFixture(t, stream)
+	if err != nil {
+		t.Fatalf("parseFixture err = %v", err)
+	}
+	if res.Reported != "served-model-v2" || res.Usage.InputTokens != 220 || res.Usage.OutputTokens != 65 {
+		t.Errorf("got model=%q usage=%+v", res.Reported, res.Usage)
+	}
+	if !slices.Equal(res.Written, []string{"foo/bar.go"}) {
+		t.Errorf("Written = %v, want [foo/bar.go]", res.Written)
+	}
+	if !hasToolResult(events.evs, "codemode/write", "completed", "") ||
+		!hasToolResult(events.evs, "codemode/bash", "error", "boom") ||
+		!hasWarning(events.evs, "context trimmed") {
+		t.Errorf("missing expected nested tool or diagnostic events: %+v", events.evs)
+	}
+	if msg := stopFailure("deferred", ""); !strings.Contains(msg, "deferred") {
+		t.Errorf("stopFailure(deferred) = %q, want deferred message", msg)
+	}
+}

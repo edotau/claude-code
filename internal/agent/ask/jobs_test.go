@@ -795,31 +795,3 @@ func TestMsgViewModes(t *testing.T) {
 		}
 	}
 }
-
-func TestMsgTUICommandUsesBundleOrTSX(t *testing.T) {
-	hosttest.SkipOnWindows(t, "fake executable")
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("PATH", dir)
-	if err := os.WriteFile(filepath.Join(dir, "node"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(dir, "mods", "agents-chat", "tui")
-	for _, entry := range []string{"index.tsx", "dist/index.mjs"} {
-		if err := paths.AtomicWrite(filepath.Join(root, entry), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cmd, err := msgTUICommand("#room", "codex")
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []string{filepath.Join(dir, "node")}
-		if entry == "index.tsx" {
-			want = append(want, "--import", "tsx")
-		}
-		want = append(want, filepath.Join(root, entry), "--chat", "#room", "--from", "codex", "--config-dir", dir)
-		if !slices.Equal(cmd.Args, want) || cmd.Dir != root {
-			t.Fatalf("TUI command = %v (cwd %s), want %v", cmd.Args, cmd.Dir, want)
-		}
-	}
-}

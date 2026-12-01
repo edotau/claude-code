@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"slices"
 	"strconv"
@@ -843,7 +842,7 @@ func Roster(reader string) (ChatRoster, error) {
 	if err != nil {
 		return out, err
 	}
-	recs, err := agent.ReadRecent(agent.AllRecords)
+	recs, err := agent.RunningRecent(agent.AllRecords)
 	if err != nil {
 		return out, err
 	}
@@ -947,20 +946,6 @@ func JoinMsg(chat, from string) int {
 	return 0
 }
 
-// RunMsgTUI runs the installed Ink panel with the caller's terminal streams.
-func RunMsgTUI(chat, from string) int {
-	reader := msgPanelSender(from)
-	cmd, err := msgTUICommand(chat, reader)
-	if err != nil {
-		return msgFail(err)
-	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return msgFail(err)
-	}
-	return 0
-}
-
 // msgPanelSender resolves the chat caller for interactive panel/watch commands, defaulting to "owner".
 func msgPanelSender(from string) string {
 	if from != "" {
@@ -972,31 +957,6 @@ func msgPanelSender(from string) string {
 		}
 	}
 	return cmp.Or(worktree.CallerName(), "owner")
-}
-
-func msgTUICommand(chat, reader string) (*exec.Cmd, error) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		return nil, fmt.Errorf("chat panel needs node: %w", err)
-	}
-	root := paths.ConfigDir() + "/mods/agents-chat/tui"
-	entry := root + "/dist/index.mjs"
-	var args []string
-	if _, err := os.Stat(entry); err != nil {
-		entry = root + "/index.tsx"
-		args = []string{"--import", "tsx"}
-	}
-	if _, err := os.Stat(entry); err != nil {
-		return nil, fmt.Errorf("chat panel not installed: %w", err)
-	}
-	args = append(args, entry)
-	if chat != "" {
-		args = append(args, "--chat", chat)
-	}
-	args = append(args, "--from", reader, "--config-dir", paths.ConfigDir())
-	cmd := exec.CommandContext(context.Background(), node, args...)
-	cmd.Dir = root
-	return cmd, nil
 }
 
 // MsgView holds the optional panel, discovery, watch and history modes of agents msg.
@@ -1016,7 +976,7 @@ type MsgFlags interface {
 // MsgViewFlags adds the chat viewing flags to the caller's CLI flag set.
 func MsgViewFlags(fs MsgFlags) *MsgView {
 	v := &MsgView{history: 50}
-	fs.BoolVar(&v.tui, "tui", false, "open the interactive TypeScript Ink chat panel")
+	fs.BoolVar(&v.tui, "tui", false, "open the full-screen terminal chat panel")
 	fs.BoolVar(&v.roster, "roster", false, "list rooms with unread counts and live Claude/vendor peers")
 	fs.BoolVar(&v.watch, "watch", false, "stream live NDJSON roster/history snapshots as chats change")
 	fs.Func("history", "show last N messages in the chat, including your own", func(value string) error {

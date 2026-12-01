@@ -100,7 +100,7 @@ CODESIGN_ID     ?= claude-code-local
 sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' || \
 	codesign -f -s "$(CODESIGN_ID)" -i $(BINARY) "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
-.PHONY: compile generate build install codesign-cert clean sweep tools-sync mdsmith markdownlint chat-tui rtk typos
+.PHONY: compile generate build install codesign-cert clean sweep tools-sync mdsmith markdownlint rtk typos
 # Content-stable stamps keep unchanged builds cacheable, including staged and untracked file contents.
 # Build all four temps concurrently; publish only after every build succeeds. Signing precedes the size stamp.
 compile:  ## Build the bin/ binaries; no install
@@ -149,7 +149,7 @@ build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit
 
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
 install:  ## Build, install, add missing CLIs (TOOLS=1 updates all)
-	@$(MAKE) compile mdsmith markdownlint chat-tui rtk typos
+	@$(MAKE) compile mdsmith markdownlint rtk typos
 	@$(BIN) install$(if $(filter 1,$(V)), --verbose,)
 	@dest="$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}/bin"; mkdir -p "$$dest"; \
 		if [ -f bin/typos ] && ! [ bin/typos -ef "$$dest/typos" ]; then install -m 0755 bin/typos "$$dest/typos"; fi
@@ -221,16 +221,6 @@ markdownlint:  # (install) pinned markdownlint-cli2 under state/harness/markdown
 		{ npm install --prefix "$$target" --no-fund --no-audit --save-exact "markdownlint-cli2@$(MARKDOWNLINT_VERSION)" && \
 			echo -e "$(C_OK)installed markdownlint-cli2@$(MARKDOWNLINT_VERSION) -> $$target"; } || \
 			echo -e "$(C_NOTE)markdownlint-cli2 install failed: npm install error"
-
-chat-tui:  # (install) build mods/agents-chat/tui/dist/index.mjs when package.json is present; warns, never fails
-	@target="mods/agents-chat/tui"; [ -f "$$target/package.json" ] || exit 0; \
-		command -v npm >/dev/null 2>&1 || { echo -e "$(C_NOTE)chat-tui skipped: npm not found"; exit 0; }; \
-		if [ -f "$$target/dist/index.mjs" ] && ! [ "$$target/index.tsx" -nt "$$target/dist/index.mjs" ] && ! [ "$$target/package.json" -nt "$$target/dist/index.mjs" ]; then \
-			exit 0; \
-		fi; \
-		{ npm install --prefix "$$target" --no-fund --no-audit && npm --prefix "$$target" run build && \
-			echo -e "$(C_OK)built $$target/dist/index.mjs"; } || \
-			echo -e "$(C_NOTE)chat-tui build failed: npm error"
 
 rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt; warns, never fails
 	@if bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \

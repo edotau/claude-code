@@ -39,18 +39,44 @@ type piEvent struct {
 	Success    *bool  `json:"success"`
 	FinalError string `json:"finalError"`
 	Message    *struct {
-		Role         string          `json:"role"`
-		Model        string          `json:"model"`
-		StopReason   string          `json:"stopReason"`
-		ErrorMessage string          `json:"errorMessage"`
-		Usage        piUsage         `json:"usage"`
-		Content      json.RawMessage `json:"content"`
+		Role          string          `json:"role"`
+		Model         string          `json:"model"`
+		ResponseModel string          `json:"responseModel"`
+		StopReason    string          `json:"stopReason"`
+		ErrorMessage  string          `json:"errorMessage"`
+		Usage         piUsage         `json:"usage"`
+		Content       json.RawMessage `json:"content"`
+		ToolName      string          `json:"toolName"`
+		ToolCallID    string          `json:"toolCallId"`
+		Diagnostics   []piDiagnostic  `json:"diagnostics"`
+		NestedCalls   *piNestedCalls  `json:"nestedCalls"`
 	} `json:"message"`
 	Update *struct {
 		Type    string          `json:"type"`
 		Delta   json.RawMessage `json:"delta"`
 		Content json.RawMessage `json:"content"` // thinking_end: the whole block
 	} `json:"assistantMessageEvent"`
+}
+
+// piDiagnostic is a provider/runtime warning carried on an assistant message.
+type piDiagnostic struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// piNestedCalls records bounded tool calls a tool (such as codemode) executed internally.
+type piNestedCalls struct {
+	Calls    []piNestedCall `json:"calls"`
+	Complete bool           `json:"complete"`
+}
+
+type piNestedCall struct {
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Arguments  json.RawMessage `json:"arguments"`
+	Status     string          `json:"status"`
+	DurationMs int64           `json:"durationMs"`
+	Error      string          `json:"error"`
 }
 
 // piUsage is an assistant message_end usage; output already counts reasoning and cacheWrite counts cacheWrite1h.
@@ -496,7 +522,13 @@ func (t *piTurn) flushLog() {
 
 func (t *piTurn) messageEnd(ev piEvent) error {
 	m := ev.Message
-	if m == nil || m.Role != "assistant" {
+	if m == nil {
+		return nil
+	}
+	if m.Role == "toolResult" {
+		return t.toolResultMessageEnd(ev)
+	}
+	if m.Role != "assistant" {
 		return nil
 	}
 	if t.cur.Len() == 0 && len(m.Content) > 0 {
@@ -511,10 +543,55 @@ func (t *piTurn) messageEnd(ev piEvent) error {
 	}
 	t.cur.Reset()
 	t.blockDelta = false
-	t.res.Reported = cmp.Or(m.Model, t.res.Reported)
+	t.res.Reported = cmp.Or(m.Model, m.ResponseModel, t.res.Reported)
 	t.res.Usage = addUsage(t.res.Usage, m.Usage) // message_end's usage is the message's total: replaces inflight
 	t.inflight = piUsage{}
 	t.assistant, t.stop, t.errMsg = true, m.StopReason, m.ErrorMessage
+	return t.emitDiagnostics(m.Diagnostics)
+}
+
+func (t *piTurn) emitDiagnostics(diags []piDiagnostic) error {
+	for _, diag := range diags {
+		if text := strings.TrimSpace(cmp.Or(diag.Message, diag.Code)); text != "" {
+			t.lg.Emit("diagnostic", text)
+			if err := t.sink.Emit(wire.Event{Type: wire.EventProgress, Agent: "pi", Status: "warning", Text: text}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// toolResultMessageEnd folds nested tool usage and codemode nestedCalls from a toolResult message_end.
+func (t *piTurn) toolResultMessageEnd(ev piEvent) error {
+	m := ev.Message
+	if !m.Usage.zero() {
+		t.res.Usage = addUsage(t.res.Usage, m.Usage)
+		sofar := t.sofar()
+		if err := t.sink.Emit(wire.Event{Type: wire.EventUsage, Usage: &sofar}); err != nil {
+			return err
+		}
+	}
+	if m.NestedCalls == nil {
+		return nil
+	}
+	for _, c := range m.NestedCalls.Calls {
+		status := "completed"
+		if c.Status == "error" || c.Status == "unfinished" {
+			status = "error"
+		} else if p := (piEvent{ToolName: c.Name, Args: c.Arguments}).writePath(); p != "" {
+			t.res.Written = append(t.res.Written, p)
+		}
+		label := cmp.Or(m.ToolName, "tool") + "/" + cmp.Or(c.Name, "call")
+		text := cmp.Or(wire.FirstLine(c.Error), (piEvent{Args: c.Arguments}).argSummary())
+		t.lg.Emit("nested", label+": "+status)
+		if err := t.sink.Emit(wire.Event{
+			Type: wire.EventToolResult, Tool: &wire.ToolRef{Name: label, ID: c.ID},
+			Status: status, Text: text, DurationMs: max(c.DurationMs, 0),
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -539,6 +616,8 @@ func stopFailure(reason, errMsg string) string {
 		return "pi response truncated: the model reached its output token limit"
 	case "toolUse":
 		return "pi stopped with a tool call pending"
+	case "deferred":
+		return "pi response deferred: asynchronous retrieval not supported"
 	}
 	return fmt.Sprintf("pi ended on unfinished stop reason %q", reason)
 }
