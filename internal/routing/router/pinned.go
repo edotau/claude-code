@@ -187,8 +187,7 @@ func spelledPick(p *providers.Provider, selected string) string {
 	return providers.SpellPin(p, selected)
 }
 
-// PickRotation orders by hist under one lock, keeping holds on account; nil p skips the listing.
-// A model in dear (entry -> turns) is passed over, sent to the back, until it has sat out turns-1 of its turns.
+// PickRotation orders by hist under one lock; a dear model (entry->turns) sits out turns-1 first.
 func PickRotation(ctx context.Context, agent, account, hist string, p *providers.Provider, pool []string, dear map[string]int, now time.Time) (string, error) {
 	if p != nil {
 		pool = ServedPool(p, pool, now)
@@ -242,8 +241,7 @@ func PeekRotation(agent, account, hist string, p *providers.Provider, pool []str
 	return ""
 }
 
-// leastRecent is agent's spellable pool entry picked longest ago, past skips and live model holds; "" when none.
-// passed lists dear entries sat out for it; a dear entry with nothing else to pick is never passed over.
+// leastRecent is the oldest spellable pool entry past skips and holds; a sole dear entry is never passed.
 func leastRecent(e, history Entry, agent string, p *providers.Provider, pool []string, dear map[string]int, now time.Time) (string, []string) {
 	var passed []string
 	for {
@@ -342,7 +340,7 @@ func updateCtx(ctx context.Context, fn func(State)) error {
 	}
 }
 
-// SkipDiscovery marks a pool entry unusable (pool is read under the state lock); returns "" for no match or a persistence error, reported on stderr.
+// SkipDiscovery marks a pool entry unusable under the state lock; "" is no match or a write error.
 func SkipDiscovery(ctx context.Context, agent string, pool func() []string, p *providers.Provider, wire string) string {
 	var hit string
 	err := updateCtx(ctx, func(s State) {

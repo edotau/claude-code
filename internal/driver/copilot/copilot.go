@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/driver/copilotauth"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/platform/diag"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -64,7 +65,7 @@ func (e copilotEngine) Run(ctx context.Context, req agent.RunOptions, sink wire.
 	opts, env, err := e.options(ctx, cs, req, t)
 	res.Emulated = opts.EffortNotes
 	for _, note := range opts.EffortNotes {
-		fmt.Fprintln(os.Stderr, note)
+		diag.Debugf("%s", note)
 	}
 	if err != nil {
 		return res, err

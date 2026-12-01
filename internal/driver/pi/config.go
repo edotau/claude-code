@@ -53,7 +53,7 @@ func (b Bases) forWire(wire string) string {
 	return b.Chat
 }
 
-// RunDirPrefix starts every run dir's name; the owning harness pid follows (run-<pid>-<random>), so `clean` can tell a live run.
+// RunDirPrefix precedes the owning pid and random suffix, so `clean` can identify live runs.
 const RunDirPrefix = "run-"
 
 // RunsDir is the parent of every per-dispatch agent dir of profile; sessions live outside it, in pi/sessions.
@@ -73,8 +73,7 @@ func NewRunDir(profile string) (dir string, remove func(), err error) {
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// pickWire is the Pi wire for a model: Responses where p serves it, else chat (a Responses-only model is dropped).
-// Grok accepts Responses but Databricks does not stream it, so it goes to chat.
+// pickWire routes Grok to chat because Databricks does not stream its Responses.
 func pickWire(p *providers.Provider, wire string) (string, bool) {
 	has := func(d string) bool { _, ok := p.Route(d); return ok }
 	switch {
@@ -146,7 +145,7 @@ func costFor(p *providers.Provider, wire string) map[string]any {
 
 type menuItem struct{ wire, label, w string }
 
-// piMenu is the profile's menu on the wires Pi can reach, plus what each wire left out; BuildConfig and Runnable share it.
+// piMenu keeps BuildConfig and Runnable on the same reachable model set.
 func piMenu(p, src *providers.Provider, bases Bases) (items []menuItem, dropped map[string][]string, err error) {
 	entries, err := catalog.OpencodeMenuFor(src)
 	dropped = map[string][]string{}
@@ -182,9 +181,7 @@ const (
 	piDefaultKeepRecentTokens = 20000
 )
 
-// BuildConfig renders Pi's models.json and settings.json for src's menu (the profile as configured: a routed copy's
-// rewritten URLs and headers would miss its saved picker additions); menu maps each wire id to its Pi provider id.
-// The default model is want, else the first menu entry, so the run's own model never depends on the sonnet alias.
+// BuildConfig uses src's configured menu; a routed copy would miss saved picker additions.
 func BuildConfig(p, src *providers.Provider, bases Bases, want string, opts ConfigOpts) (modelsJSON, settingsJSON []byte, menu map[string]string, err error) {
 	if p == nil {
 		return nil, nil, nil, errors.New("pi: no provider")
@@ -217,6 +214,7 @@ func BuildConfig(p, src *providers.Provider, bases Bases, want string, opts Conf
 			fmt.Fprintf(agentconfig.CatalogWarn, "pi: %s has no %s route; left out: %s\n", p.Name, pp.wire, strings.Join(d, ", "))
 		}
 	}
+	// Use the requested model if on the menu, else the first entry, without relying on the sonnet alias.
 	return render(p, bases, byWire, menu, cmp.Or(onMenu(menu, want), first), opts)
 }
 

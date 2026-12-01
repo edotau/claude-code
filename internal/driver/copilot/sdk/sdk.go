@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
+	"github.com/edotau/claude-code/internal/platform/diag"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -324,7 +325,7 @@ func startRuntime(ctx context.Context, opts *copilot.ClientOptions) (*copilot.Cl
 			"curl -fsSL https://gh.io/copilot-install | VERSION=%s PREFIX=%s bash", err, cliVersion(ctx, conn.Path),
 			conn.Path, copilot.SDKProtocolVersion, lastProtocol3CLI, filepath.Dir(filepath.Dir(conn.Path)))
 	}
-	fmt.Fprintf(os.Stderr, "copilot: installed runtime speaks another SDK protocol; using cached %s (protocol %d)\n",
+	diag.Debugf("copilot: sdk protocol mismatch; using cached %s (v%d)",
 		version, copilot.SDKProtocolVersion)
 	conn.Args = append(slices.Clone(conn.Args), "--prefer-version", version)
 	retry := *opts

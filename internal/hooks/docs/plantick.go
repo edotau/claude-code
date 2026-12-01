@@ -364,7 +364,7 @@ func (l *PlanLookup) wait(cwd, brief string) []planCand {
 	return l.cands
 }
 
-// ClaimPlanTask claims the first candidate plan's task a spawn names (`Task:` line or unique title match), else nothing.
+// ClaimPlanTask claims the first candidate plan's task a spawn names, else nothing.
 func ClaimPlanTask(in *core.Input, id string, pre *PlanLookup) error {
 	brief, desc := in.Nested("tool_input", "prompt"), in.Nested("tool_input", "description")
 	if !core.SpawnTools[in.ToolName] || id == "" || !canClaimBrief(brief, desc) {

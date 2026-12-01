@@ -125,6 +125,7 @@ func TestTierPoolGroups(t *testing.T) {
 		{PoolClaude, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
 		{PoolNative, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
 		{PoolHybrid, 2, func(s TierSlot) bool { return isHubSlot(s) && s.Agent != agentid.Pi }},
+		{PoolDatabricks, 6, func(s TierSlot) bool { return s.Provider == providers.GroupDatabricks }},
 		{PoolAuto, 10, func(TierSlot) bool { return true }},
 	}
 	for _, tc := range cases {
@@ -277,7 +278,7 @@ func BenchmarkTierPool(b *testing.B) {
 	vaulttest.Use(b)
 	reg, table, rows := tierPoolTestFixture(b)
 	now := time.Now()
-	for _, sel := range []string{PoolAuto, PoolNative, PoolClaude, PoolHybrid, agentid.Pi} {
+	for _, sel := range []string{PoolAuto, PoolNative, PoolClaude, PoolHybrid, PoolDatabricks, agentid.Pi} {
 		b.Run(sel, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

@@ -713,7 +713,7 @@ type RunOptions struct {
 	InheritedOverlay string   `json:"inherited_overlay,omitempty"`
 	// Rotated: Lead and Model are a role rotation's pick, so a --job or --retry replay leads with them again.
 	Rotated bool `json:"rotated,omitempty"`
-	// Pool names a tier-pool set (claude, native, hybrid, auto) when --pool was typed or --agent was omitted.
+	// Pool names a tier-pool set (claude, native, hybrid, databricks, auto) when --pool was typed or --agent was omitted.
 	Pool string `json:"pool,omitempty"`
 }
 

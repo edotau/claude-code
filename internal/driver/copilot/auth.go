@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/usage"
 	"github.com/edotau/claude-code/internal/driver/copilotauth"
 	"github.com/edotau/claude-code/internal/platform/audit"
+	"github.com/edotau/claude-code/internal/platform/diag"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -31,7 +31,7 @@ func copilotLaunchTokenFor(login string) (string, error) {
 		return "", fmt.Errorf("copilot: no gh token for pinned GitHub user %s (`gh auth token -u` failed "+
 			"or timed out); when it is signed out, run `gh auth login`", a.Account)
 	}
-	fmt.Fprintf(os.Stderr, "copilot: GitHub account %s (%s)\n", cmp.Or(a.Account, "from token"), how)
+	diag.Debugf("copilot: GitHub account %s (%s)", cmp.Or(a.Account, "from token"), how)
 	audit.Log(audit.CopilotAuth, cmp.Or(a.Account, string(a.Source)), how)
 	return tok, nil
 }

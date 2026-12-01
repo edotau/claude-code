@@ -105,7 +105,7 @@ func catalogPlan(bin string, p *providers.Provider) ([]providers.OpencodeModel, 
 // catalogRev is bumped when the row builder changes, so cached catalogs from an older builder regenerate.
 const catalogRev = "2"
 
-// catalogInputs is the provider's menu and the cache key over codex's binary stamp (no --version spawn), menu and prefs.
+// catalogInputs keys the menu and preferences on the binary stamp without spawning --version.
 func catalogInputs(bin string, p *providers.Provider, prefs map[string]string) ([]providers.OpencodeModel, string, error) {
 	stamp, ok := paths.BinKey(bin)
 	if !ok {

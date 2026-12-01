@@ -46,8 +46,7 @@ type Guard struct {
 	Path, NonceFile, Nonce string
 }
 
-// guardBudgetMs is the time the extension gives one judged call: every PreToolUse module's budget plus a margin; the
-// modules themselves run in the harness (`hook PreToolUse --pi-guard`), so none declared means no guard.
+// guardBudgetMs sums harness PreToolUse budgets plus a margin; no declared modules means no guard.
 func guardBudgetMs() (int64, error) {
 	var total int64
 	for _, s := range settings.SpecsFor("pi", "plugin") {
@@ -114,7 +113,7 @@ func (g Guard) Env() []string {
 	return []string{nonceFileEnv + "=" + g.NonceFile, nonceValueEnv + "=" + g.Nonce}
 }
 
-// Ready is nil only when the extension wrote this run's nonce; a missing or different file means the guard did not load.
+// Ready requires this run's nonce; a missing or different file means the guard did not load.
 func (g Guard) Ready() error {
 	got, err := os.ReadFile(g.NonceFile)
 	if err != nil {

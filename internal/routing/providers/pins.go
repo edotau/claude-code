@@ -225,7 +225,7 @@ func routeForm(reg *Registry, recs map[string]vault.AgentRecord) map[string]vaul
 	return out
 }
 
-// CompleteRoute fills a bare-profile route's provider from the registry: "databricks" is the pool, else the row's provider.
+// CompleteRoute fills a bare profile's provider: "databricks" is the pool, else the row's provider.
 func CompleteRoute(reg *Registry, rt route.Route) route.Route {
 	switch {
 	case rt.Provider != "" || rt.Profile == "" || reg == nil:
