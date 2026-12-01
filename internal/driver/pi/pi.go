@@ -81,14 +81,14 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 	if h == nil {
 		return nil, nil, errors.New("pi has no interactive launch; dispatch with `claude-code agents ask --agent pi`")
 	}
-	thinking, err := thinkingArgv(h.Effort)
+	thinking, thinkingLevel, err := thinkingArgv(h.Effort)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := resumeErr(h.SessionID); err != nil {
 		return nil, nil, err
 	}
-	dir, model, pkgDirs, remove, err := runSetup(ctx, r)
+	dir, model, pkgDirs, remove, err := runSetup(ctx, r, thinkingLevel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,8 +140,14 @@ func resumeErr(id string) error {
 }
 
 // runSetup writes the run's private agent dir and returns it with Pi's model, the synced package dirs and a remover.
-func runSetup(ctx context.Context, r agent.WireRoute) (dir, model string, pkgDirs []string, remove func(), err error) {
-	mj, sj, menu, err := BuildConfig(r.Provider, cmp.Or(r.Target.Provider, r.Provider), piBases(r.Base, r.Dialect), r.Model, r.Target.ContextTokens)
+func runSetup(ctx context.Context, r agent.WireRoute, thinking string) (dir, model string, pkgDirs []string, remove func(), err error) {
+	opts := ConfigOpts{
+		ContextWindow: r.Target.ContextTokens,
+		Thinking:      thinking,
+		IdleTimeout:   agent.IdleLimitFor(agentid.Pi),
+		HasFallback:   hasFallbackHops(ctx),
+	}
+	mj, sj, menu, err := BuildConfig(r.Provider, cmp.Or(r.Target.Provider, r.Provider), piBases(r.Base, r.Dialect), r.Model, opts)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
@@ -232,16 +238,22 @@ func takePackageDirs(env []string) (rest, dirs []string) {
 	return rest, dirs
 }
 
-// thinkingArgv maps --effort to Pi's --thinking level; no effort adds nothing.
-func thinkingArgv(effort string) ([]string, error) {
+// hasFallbackHops reports whether the dispatch plan has another workspace, agent, or local hop to fail over to.
+func hasFallbackHops(ctx context.Context) bool {
+	plan, ok := agent.PlanOf(ctx)
+	return ok && plan.HasFallback()
+}
+
+// thinkingArgv maps --effort to Pi's --thinking flag and native level; no effort adds nothing.
+func thinkingArgv(effort string) ([]string, string, error) {
 	if effort == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	native, _ := agentid.NativeEffort(agentid.Pi, agentid.Effort(effort))
 	if native == "" {
-		return nil, fmt.Errorf("pi: effort %q is not one of %s", effort, strings.Join(agentid.NativeEfforts(agentid.Pi), ", "))
+		return nil, "", fmt.Errorf("pi: effort %q is not one of %s", effort, strings.Join(agentid.NativeEfforts(agentid.Pi), ", "))
 	}
-	return []string{"--thinking", native}, nil
+	return []string{"--thinking", native}, native, nil
 }
 
 // RenderSettings adds the base settings and a cleanup that removes the run's private agent dir.

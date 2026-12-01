@@ -100,6 +100,11 @@ type RoutePlan struct {
 	Local    *LocalHop     `json:"local,omitempty"`    // the last-resort row, run after every other hop at stage last
 }
 
+// HasFallback reports whether the plan has another workspace, agent, or local hop to fail over to.
+func (p RoutePlan) HasFallback() bool {
+	return p.Fallback.Kind != router.PolicyNone && (len(p.Pool) > 1 || len(p.Agents) > 0 || p.Local != nil)
+}
+
 type planKey struct{}
 
 type retryOfKey struct{}

@@ -8,9 +8,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/routing/catalog"
 
@@ -165,11 +167,24 @@ func (piEngine) Runnable(p *providers.Provider, model string) bool {
 	return slices.ContainsFunc(items, func(i menuItem) bool { return i.wire == model })
 }
 
+// ConfigOpts tunes per-run Pi settings emitted alongside models.json.
+type ConfigOpts struct {
+	ContextWindow int           // >0 overrides want's contextWindow (a typed [1m])
+	Thinking      string        // native Pi thinking level for defaultThinkingLevel (empty = omit)
+	IdleTimeout   time.Duration // >0 sets httpIdleTimeoutMs (aligned with harness idle limit)
+	HasFallback   bool          // true caps Pi's own retries so harness failover hops fast
+}
+
+// Pi's built-in compaction defaults (docs/settings.md); overrides emit only when a model differs.
+const (
+	piDefaultReserveTokens    = 16384
+	piDefaultKeepRecentTokens = 20000
+)
+
 // BuildConfig renders Pi's models.json and settings.json for src's menu (the profile as configured: a routed copy's
 // rewritten URLs and headers would miss its saved picker additions); menu maps each wire id to its Pi provider id.
 // The default model is want, else the first menu entry, so the run's own model never depends on the sonnet alias.
-// window, when > 0, is want's launched context window (a typed [1m]); 0 keeps the menu rule.
-func BuildConfig(p, src *providers.Provider, bases Bases, want string, window int) (modelsJSON, settingsJSON []byte, menu map[string]string, err error) {
+func BuildConfig(p, src *providers.Provider, bases Bases, want string, opts ConfigOpts) (modelsJSON, settingsJSON []byte, menu map[string]string, err error) {
 	if p == nil {
 		return nil, nil, nil, errors.New("pi: no provider")
 	}
@@ -186,8 +201,8 @@ func BuildConfig(p, src *providers.Provider, bases Bases, want string, window in
 	}
 	for _, it := range items {
 		e := modelEntry(p, it.wire, it.label, it.w)
-		if it.wire == want && window > 0 {
-			e["contextWindow"] = window
+		if it.wire == want && opts.ContextWindow > 0 {
+			e["contextWindow"] = opts.ContextWindow
 		}
 		if c := compatFor(it.wire, it.w); c != nil {
 			e["compat"] = c
@@ -201,7 +216,7 @@ func BuildConfig(p, src *providers.Provider, bases Bases, want string, window in
 			fmt.Fprintf(agentconfig.CatalogWarn, "pi: %s has no %s route; left out: %s\n", p.Name, pp.wire, strings.Join(d, ", "))
 		}
 	}
-	return render(p, bases, byWire, menu, cmp.Or(onMenu(menu, want), first))
+	return render(p, bases, byWire, menu, cmp.Or(onMenu(menu, want), first), opts)
 }
 
 func onMenu(menu map[string]string, id string) string {
@@ -211,7 +226,7 @@ func onMenu(menu map[string]string, id string) string {
 	return ""
 }
 
-func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]any, menu map[string]string, def string) ([]byte, []byte, map[string]string, error) {
+func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]any, menu map[string]string, def string, opts ConfigOpts) ([]byte, []byte, map[string]string, error) {
 	out := map[string]any{}
 	for _, pp := range piProviders {
 		if len(byWire[pp.wire]) == 0 {
@@ -233,11 +248,90 @@ func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]a
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	sj, err := json.MarshalIndent(map[string]any{"defaultProvider": menu[def], "defaultModel": def, "packages": []string{}, "cacheWarming": "off"}, "", " ")
+	sj, err := json.MarshalIndent(buildSettings(byWire, menu, def, opts), "", " ")
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return mj, sj, menu, nil
+}
+
+func buildSettings(byWire map[string][]map[string]any, menu map[string]string, def string, opts ConfigOpts) map[string]any {
+	s := map[string]any{
+		"defaultProvider":        menu[def],
+		"defaultModel":           def,
+		"packages":               []string{},
+		"cacheWarming":           "off",
+		"transport":              "sse",
+		"defaultProjectTrust":    "never",
+		"enableSkillCommands":    false,
+		"enableInstallTelemetry": false,
+		"retry":                  retrySettings(opts.HasFallback),
+	}
+	if opts.Thinking != "" {
+		s["defaultThinkingLevel"] = opts.Thinking
+	}
+	if opts.IdleTimeout > 0 {
+		s["httpIdleTimeoutMs"] = opts.IdleTimeout.Milliseconds()
+	}
+	if sh := defaultShellPath(); sh != "" {
+		s["shellPath"] = sh
+	}
+	if overrides := compactionOverrides(byWire); len(overrides) > 0 {
+		s["compaction"] = map[string]any{"enabled": true, "modelOverrides": overrides}
+	}
+	return s
+}
+
+func retrySettings(hasFallback bool) map[string]any {
+	maxRetries, maxDelay := 3, 30000
+	if hasFallback {
+		maxRetries, maxDelay = 1, 10000
+	}
+	return map[string]any{
+		"enabled":         true,
+		"maxRetries":      maxRetries,
+		"baseDelayMs":     2000,
+		"maxAgentDelayMs": maxDelay,
+		"provider":        map[string]any{"maxRetries": 0, "maxRetryDelayMs": maxDelay},
+	}
+}
+
+func compactionOverrides(byWire map[string][]map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, pp := range piProviders {
+		for _, m := range byWire[pp.wire] {
+			id, _ := m["id"].(string)
+			win, _ := m["contextWindow"].(int)
+			maxTok, _ := m["maxTokens"].(int)
+			if ov := modelCompaction(win, maxTok); ov != nil {
+				out[pp.id+"/"+id] = ov
+			}
+		}
+	}
+	return out
+}
+
+// modelCompaction reserves output headroom (capped at window/4) and clamps keepRecentTokens for small windows.
+func modelCompaction(win, maxTok int) map[string]int {
+	if win <= 0 {
+		return nil
+	}
+	reserve := min(max(piDefaultReserveTokens, maxTok), win/4)
+	keep := min(piDefaultKeepRecentTokens, max(win-reserve, 0)/3)
+	if reserve == piDefaultReserveTokens && keep == piDefaultKeepRecentTokens {
+		return nil
+	}
+	return map[string]int{"reserveTokens": reserve, "keepRecentTokens": keep}
+}
+
+var defaultShellPath = func() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	if _, err := os.Stat("/bin/bash"); err == nil {
+		return "/bin/bash"
+	}
+	return ""
 }
 
 // WriteConfig writes models.json and settings.json into dir (0700) with 0600 files, leaving unchanged ones alone.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/routing/catalog"
 
@@ -95,7 +96,7 @@ func compatChecks(pr map[string]piProv) []buildCheck {
 func TestBuildConfig(t *testing.T) {
 	p := testProvider(t)
 	full := Bases{Claude: "http://127.0.0.1:1/p/dbx", Responses: "http://127.0.0.1:1/p/dbx/responses", Chat: "http://127.0.0.1:1/p/dbx/openai"}
-	mj, sj, menu, err := BuildConfig(p, p, full, "databricks-claude-sonnet-5-5", 0)
+	mj, sj, menu, err := BuildConfig(p, p, full, "databricks-claude-sonnet-5-5", ConfigOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestBuildConfig(t *testing.T) {
 func checkLaunchedWindow(t *testing.T, p *providers.Provider, full Bases, out piOut) {
 	t.Helper()
 	const launched = 777_000
-	typed, _, _, err := BuildConfig(p, p, full, "databricks-claude-sonnet-5-5", launched)
+	typed, _, _, err := BuildConfig(p, p, full, "databricks-claude-sonnet-5-5", ConfigOpts{ContextWindow: launched})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestBuildConfigWritesCostOnlyForPricedModels(t *testing.T) {
 	p := testProvider(t)
 	p.Options.Prices = map[string]providers.Price{"claude-sonnet-5-5": {Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75}}
 	full := Bases{Claude: "http://127.0.0.1:1/p/dbx", Responses: "http://127.0.0.1:1/p/dbx/responses", Chat: "http://127.0.0.1:1/p/dbx/openai"}
-	mj, _, _, err := BuildConfig(p, p, full, "", 0)
+	mj, _, _, err := BuildConfig(p, p, full, "", ConfigOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestBuildConfigWritesCostOnlyForPricedModels(t *testing.T) {
 
 func TestBuildConfigRoutelessWire(t *testing.T) {
 	p := testProvider(t)
-	mj, _, menu, err := BuildConfig(p, p, Bases{Claude: "http://127.0.0.1:1/p/dbx", Chat: "http://127.0.0.1:1/p/dbx/openai"}, "", 0)
+	mj, _, menu, err := BuildConfig(p, p, Bases{Claude: "http://127.0.0.1:1/p/dbx", Chat: "http://127.0.0.1:1/p/dbx/openai"}, "", ConfigOpts{})
 	if err != nil || strings.Contains(string(mj), "dbx-gpt") || menu["databricks-gpt-5-4-mini"] != "" {
 		t.Errorf("routeless responses wire kept models: err=%v menu=%v", err, menu)
 	}
@@ -208,7 +209,7 @@ func TestBuildConfigDefaultIsTheRunsModelElseFirstEntry(t *testing.T) {
 	p := testProvider(t)
 	bases := Bases{Claude: "http://127.0.0.1:1/p/dbx", Responses: "http://127.0.0.1:1/p/dbx/responses", Chat: "http://127.0.0.1:1/p/dbx/openai"}
 	for want, def := range map[string]string{"databricks-kimi-k3": "databricks-kimi-k3", "not-on-the-menu": ""} {
-		_, sj, menu, err := BuildConfig(p, p, bases, want, 0)
+		_, sj, menu, err := BuildConfig(p, p, bases, want, ConfigOpts{})
 		if err != nil {
 			t.Fatalf("%s: %v", want, err)
 		}
@@ -259,13 +260,92 @@ func TestBuildConfigMenuReadsTheConfiguredProfile(t *testing.T) {
 	routed := *src
 	routed.BaseURL = "http://127.0.0.1:1/p/dbx"
 	bases := Bases{Claude: "x", Responses: "x", Chat: "x"}
-	if _, _, menu, err := BuildConfig(&routed, src, bases, "", 0); err != nil || menu["databricks-gemini-4-argon"] != "dbx-chat" {
+	if _, _, menu, err := BuildConfig(&routed, src, bases, "", ConfigOpts{}); err != nil || menu["databricks-gemini-4-argon"] != "dbx-chat" {
 		t.Fatalf("menu[gemini] = %q, err %v; want dbx-chat", menu["databricks-gemini-4-argon"], err)
 	}
-	if _, _, menu, _ := BuildConfig(&routed, &routed, bases, "", 0); menu["databricks-gemini-4-argon"] != "" {
+	if _, _, menu, _ := BuildConfig(&routed, &routed, bases, "", ConfigOpts{}); menu["databricks-gemini-4-argon"] != "" {
 		t.Fatal("control: the routed copy should not see the picker addition")
 	}
 	if !(piEngine{}).Runnable(src, "databricks-gemini-4-argon") {
 		t.Fatal("pool predicate must agree with the menu")
+	}
+}
+
+type parsedSettings struct {
+	Transport              string `json:"transport"`
+	DefaultProjectTrust    string `json:"defaultProjectTrust"`
+	DefaultThinkingLevel   string `json:"defaultThinkingLevel"`
+	HTTPIdleTimeoutMs      int64  `json:"httpIdleTimeoutMs"`
+	EnableSkillCommands    bool   `json:"enableSkillCommands"`
+	EnableInstallTelemetry bool   `json:"enableInstallTelemetry"`
+	Retry                  struct {
+		Enabled         bool `json:"enabled"`
+		MaxRetries      int  `json:"maxRetries"`
+		MaxAgentDelayMs int  `json:"maxAgentDelayMs"`
+		Provider        struct {
+			MaxRetries int `json:"maxRetries"`
+		} `json:"provider"`
+	} `json:"retry"`
+	Compaction struct {
+		Enabled        bool                      `json:"enabled"`
+		ModelOverrides map[string]map[string]int `json:"modelOverrides"`
+	} `json:"compaction"`
+}
+
+func hardenedChecks(got parsedSettings) []buildCheck {
+	return []buildCheck{
+		{"transport", got.Transport == "sse"},
+		{"defaultProjectTrust", got.DefaultProjectTrust == "never"},
+		{"defaultThinkingLevel", got.DefaultThinkingLevel == "high"},
+		{"httpIdleTimeoutMs", got.HTTPIdleTimeoutMs == 900_000},
+		{"skill commands off", !got.EnableSkillCommands},
+		{"install telemetry off", !got.EnableInstallTelemetry},
+		{"fallback retry enabled", got.Retry.Enabled},
+		{"fallback retry count", got.Retry.MaxRetries == 1},
+		{"fallback retry delay", got.Retry.MaxAgentDelayMs == 10_000},
+		{"provider retries off", got.Retry.Provider.MaxRetries == 0},
+		{"compaction overrides", got.Compaction.Enabled && len(got.Compaction.ModelOverrides) > 0},
+	}
+}
+
+func TestBuildConfigHardenedSettings(t *testing.T) {
+	p := testProvider(t)
+	bases := Bases{Claude: "http://127.0.0.1:1/p/dbx", Responses: "http://127.0.0.1:1/p/dbx/responses", Chat: "http://127.0.0.1:1/p/dbx/openai"}
+	_, sj, _, err := BuildConfig(p, p, bases, "databricks-claude-sonnet-5-5", ConfigOpts{
+		Thinking: "high", IdleTimeout: 15 * time.Minute, HasFallback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got parsedSettings
+	if err := json.Unmarshal(sj, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range hardenedChecks(got) {
+		if !c.ok {
+			t.Errorf("%s failed: %+v", c.name, got)
+		}
+	}
+	_, single, _, err := BuildConfig(p, p, bases, "databricks-claude-sonnet-5-5", ConfigOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(single), `"maxRetries": 3`) || strings.Contains(string(single), `"defaultThinkingLevel"`) {
+		t.Fatalf("single-hop settings unexpected: %s", single)
+	}
+}
+
+func TestModelCompactionScaling(t *testing.T) {
+	if ov := modelCompaction(200_000, 64_000); ov["reserveTokens"] != 50_000 || ov["keepRecentTokens"] != 20_000 {
+		t.Fatalf("200k/64k = %v, want reserve=50000 keep=20000", ov)
+	}
+	if ov := modelCompaction(1_000_000, 64_000); ov["reserveTokens"] != 64_000 || ov["keepRecentTokens"] != 20_000 {
+		t.Fatalf("1M/64k = %v, want reserve=64000 keep=20000", ov)
+	}
+	if ov := modelCompaction(128_000, 8192); ov != nil {
+		t.Fatalf("128k/8k matches defaults, got override %v", ov)
+	}
+	if ov := modelCompaction(32_000, 8192); ov["reserveTokens"] != 8000 || ov["keepRecentTokens"] != 8000 {
+		t.Fatalf("32k/8k = %v, want reserve=8000 keep=8000", ov)
 	}
 }
