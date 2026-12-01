@@ -188,9 +188,6 @@ func RenderPrompts() ([]SkillFile, error) {
 	return out, nil
 }
 
-// RelayRows returns the embedded relay definitions.
-func RelayRows() ([]RelayRow, error) { return relayRows(read("agent/relays.json")) }
-
 // relayRows decodes agent/relays.json; each exported caller reads the file itself so the inventory sees its readers.
 func relayRows(raw []byte) ([]RelayRow, error) {
 	var rows []RelayRow

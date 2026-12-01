@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -687,8 +686,6 @@ type Summary struct {
 	Reason    string            `json:"reason,omitempty"`
 	Caps      map[string]string `json:"caps"`
 	Events    []string          `json:"events"`
-	Role      string            `json:"role,omitempty"`
-	Kind      string            `json:"kind,omitempty"`
 	shown     []string
 }
 
@@ -696,28 +693,13 @@ type Summary struct {
 var summaryShown = []string{"model", "profile", "effort", "workdir", "session", "tools", "system-prompt",
 	"append-system-prompt", "env", "output-schema"}
 
-// relayRole is the kind and role of the relay type named name; both empty when no relay row has that name.
-func relayRole(relays []assets.RelayRow, name string) (kind, role string) {
-	for _, relay := range relays {
-		if relay.Name == name {
-			return "relay", strings.Join(relay.Description, " ")
-		}
-	}
-	return "", ""
-}
-
 // Summaries describes every registered agent, probing each one's availability.
 func Summaries() []Summary {
 	var rows []Summary
-	relays, relayErr := assets.RelayRows()
 	for _, r := range Engines() {
 		row := Summary{Available: true}
-		row.Kind, row.Role = relayRole(relays, r.Name())
 		if err := r.Available(); err != nil {
 			row.Available, row.Reason = false, err.Error()
-		}
-		if relayErr != nil {
-			row.Reason = strings.TrimSpace(row.Reason + " relay metadata unavailable: " + relayErr.Error())
 		}
 		s, _ := LookupSchema(r.Name())
 		row.Caps = map[string]string{}
@@ -745,20 +727,13 @@ func Summaries() []Summary {
 	return rows
 }
 
-// Line is the text roster row: availability mark, name, relay kind and role, the shown capabilities, the reason.
+// Line is the text roster row: availability mark, name, the shown capabilities and the unavailable reason.
 func (r Summary) Line() string {
 	mark := "✓"
 	if !r.Available {
 		mark = "✗"
 	}
-	tags := ""
-	if r.Kind != "" {
-		tags = "kind=" + r.Kind + " "
-	}
-	if r.Role != "" {
-		tags += fmt.Sprintf("role=%q ", r.Role)
-	}
-	return fmt.Sprintf("%s %-9s %s%s %s", mark, r.Name, tags, strings.Join(r.shown, ","), r.Reason)
+	return fmt.Sprintf("%s %-9s %s %s", mark, r.Name, strings.Join(r.shown, ","), r.Reason)
 }
 
 type capField struct {
