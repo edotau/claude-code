@@ -132,20 +132,31 @@ func runLaneJob(j laneJob) {
 	}
 }
 
-// laneVerdictOf is the first non-clean verdict a run in this lane recorded since the lane was made, else own.
+// laneVerdictOf is the newest verdict a run in this lane recorded since the lane was made, else own.
 func laneVerdictOf(base, lane, own string) string {
 	made := int64(0) // a lane re-made at the same path ignores the old lane's verdicts
 	if fi, err := os.Stat(filepath.Join(lane, ".git")); err == nil {
 		made = fi.ModTime().Unix()
 	}
 	raw, _ := os.ReadFile(base + ".verdicts")
+	newest := own
 	for line := range bytes.SplitSeq(raw, []byte("\n")) {
 		at, v, _ := strings.Cut(strings.TrimSpace(string(line)), " ")
-		if ts, err := strconv.ParseInt(at, 10, 64); err == nil && ts >= made && v != "" && v != "none" {
-			return v
+		if ts, err := strconv.ParseInt(at, 10, 64); err == nil && ts >= made && v != "" {
+			newest = v // appended oldest first, so the last valid line wins
 		}
 	}
-	return own
+	return newest
+}
+
+// readyAtTip reports whether the queue already holds lane as ready and its tip has not moved since.
+func readyAtTip(repo *worktree.Repo, lane string) bool {
+	for _, q := range worktree.Queued(repo.Main) {
+		if q.Lane == lane && q.Reason == worktree.QueueReady {
+			return laneTipTime(lane) <= q.QueuedAt
+		}
+	}
+	return false
 }
 
 func judgeLane(j laneJob, base string) {
@@ -159,10 +170,16 @@ func judgeLane(j laneJob, base string) {
 		queueLane(j, worktree.QueuedLane{Lane: j.lane, Reason: "not a lane of a readable repo", Detail: err.Error()})
 		return
 	}
+	if readyAtTip(repo, j.lane) {
+		return // already queued ready at this tip; judging again would only rerun the gate
+	}
 	q, hold, empty := inspectLane(j, repo, base)
 	switch {
 	case empty:
 		laneDone(j, base)
+		if q.Branch != "" {
+			_ = worktree.RemoveEmptyLane(repo, j.lane, q.Branch) // no commits, nothing uncommitted; busy lanes are kept
+		}
 	case hold:
 		queueLane(j, q)
 		if q.Reason == worktree.QueueStaged {
@@ -216,7 +233,8 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 		why := cmp.Or(e.Busy, strings.Join(e.Problems, "; "), "divergence unknown")
 		q.Reason, q.Detail, q.Next = "lane busy or unreadable", capText(why), land+" once it is free"
 	default:
-		if hit := dropCommentOnly(repo, j.lane, restrictionFiles(laneChanged(repo, j.lane))); len(hit) > 0 {
+		target := landTarget(repo) // read once for the changed-file, comment-only and gate steps
+		if hit := dropCommentOnly(j.lane, target, restrictionFiles(laneChanged(j.lane, target))); len(hit) > 0 {
 			q.Reason, q.Detail = "adds a restriction, waits for the owner's yes", capText(strings.Join(hit, ", "))
 			q.Next = "after the owner's yes: " + land
 			return true
@@ -226,29 +244,34 @@ func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.Queu
 			q.QueuedAt = time.Now().Unix()
 			return true
 		}
-		return gateHold(j, repo, q)
+		return gateHold(j, target, q)
 	}
 	return true
 }
 
 // gateHold runs the lane's build + vet and reads its review ledger: not ready holds, ready names the gate result.
-func gateHold(j laneJob, repo *worktree.Repo, q *worktree.QueuedLane) bool {
-	gitCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-	base, _, _ := proc.Git(gitCtx, repo.Main, "symbolic-ref", "--short", "HEAD")
-	stop()
-	if j.verdict != "none" && !reviewedThisHead(j.lane, strings.Join(base, "")) {
-		startReview(j, strings.Join(base, ""), *q)
+func gateHold(j laneJob, base string, q *worktree.QueuedLane) bool {
+	if j.verdict != "none" && !reviewedThisHead(j.lane, base) {
+		startReview(j, base, *q)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout) // after the loop, which can run long
 	defer cancel()
-	detail, hold := worktree.LaneReadiness(ctx, j.lane, strings.Join(base, ""))
+	detail, hold := worktree.LaneReadiness(ctx, j.lane, base)
 	if hold == "" {
 		q.Detail = detail
 		return false
 	}
 	q.Reason, q.Detail = "build, vet or review not clean", capText(detail)
-	q.Next = "cd " + j.lane + " && claude-code review loop --base " + strings.Join(base, "") + " (fix build or vet first), then " + laneLandCmd(j.lane)
+	q.Next = "cd " + j.lane + " && claude-code review loop --base " + base + " (fix build or vet first), then " + laneLandCmd(j.lane)
 	return true
+}
+
+// landTarget is the main checkout's branch lanes land on ("" when unreadable).
+func landTarget(repo *worktree.Repo) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, _, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
+	return strings.Join(out, "")
 }
 
 // reviewedThisHead reports whether a review ledger already covers the lane's current patch.
@@ -317,14 +340,13 @@ func capText(s string) string {
 }
 
 // laneChanged is the files the lane's commits change against the main checkout's branch.
-func laneChanged(repo *worktree.Repo, lane string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	target, ok, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
-	if !ok {
+func laneChanged(lane, target string) []string {
+	if target == "" {
 		return []string{"(land target unknown)"} // fail closed: no auto-land without the diff
 	}
-	files, ok, _ := proc.Git(ctx, lane, "diff", "--name-only", target[0]+"...HEAD")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	files, ok, _ := proc.Git(ctx, lane, "diff", "--name-only", target+"...HEAD")
 	if !ok {
 		return []string{"(diff unreadable)"}
 	}
@@ -341,14 +363,13 @@ func restrictionFiles(files []string) []string {
 }
 
 // dropCommentOnly drops Go files whose tokens match the merge base's once comments are ignored; directives count.
-func dropCommentOnly(repo *worktree.Repo, lane string, files []string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	target, ok, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
-	if !ok {
+func dropCommentOnly(lane, target string, files []string) []string {
+	if target == "" {
 		return files
 	}
-	mb, ok, _ := proc.Git(ctx, lane, "merge-base", target[0], "HEAD")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mb, ok, _ := proc.Git(ctx, lane, "merge-base", target, "HEAD")
 	if !ok || len(mb) == 0 {
 		return files
 	}

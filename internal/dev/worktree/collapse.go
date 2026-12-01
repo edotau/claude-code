@@ -181,19 +181,14 @@ type pickPoint struct {
 	n, m       int
 }
 
-// notConverged is why the collector does not hold all of the lane: differing content, or commits not picked this run.
+// notConverged is why the collector lacks the lane's content; equal trees converge whatever the commit counts.
 func notConverged(ctx context.Context, dir string, p pickPoint) string {
 	path := "(no merge base)"
 	if p.base != "" {
 		path, _ = laneContentIn(ctx, dir, p.head, "HEAD", p.base)
 	}
-	switch {
-	case path != "":
+	if path != "" {
 		return "content differs from the collector (" + path + ")"
-	case p.m < 0:
-		return "the lane's commits could not be counted"
-	case p.m != p.n:
-		return fmt.Sprintf("%d commits were already in the collector or are merges", p.m-p.n)
 	}
 	return ""
 }
@@ -220,6 +215,21 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 	if why := notConverged(ctx, dir, p); why != "" {
 		return "kept: " + why
 	}
+	return removeLane(ctx, repo, l, picked, "collapse")
+}
+
+// RemoveEmptyLane removes a commit-free lane under collapse's safety checks: "removed" or "kept: <why>".
+func RemoveEmptyLane(repo *Repo, dir, branch string) string {
+	if branch == "" || isMainCheckout(repo, dir) {
+		return "kept: not a branch lane"
+	}
+	ctx, cancel := gitTimeoutCtx()
+	defer cancel()
+	return removeLane(ctx, repo, collapseLane{name: filepath.Base(dir), dir: dir, branch: branch}, headOf(dir), "empty lane")
+}
+
+// removeLane removes a clean, idle lane's worktree and its branch (deleted only at head) and closes its ledger.
+func removeLane(ctx context.Context, repo *Repo, l collapseLane, picked, via string) string {
 	out, err := gitCmd(ctx, "-C", l.dir, "status", "--porcelain", "--untracked-files=all").Output()
 	if err != nil || len(strings.TrimSpace(string(out))) > 0 {
 		return "kept: uncommitted or untracked files" + dirtyHolders(ctx, l.dir)
@@ -233,8 +243,8 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 	if out, err := gitCmd(ctx, "-C", repo.Main, "update-ref", "-d", "refs/heads/"+l.branch, picked).CombinedOutput(); err != nil {
 		return "worktree removed; kept: branch " + l.branch + ": " + strings.TrimSpace(string(out))
 	}
-	if err := CloseLedger(repo.Main, l.name, LedgerClose{Via: "collapse", Head: picked, BranchDeleted: true}); err != nil {
-		fmt.Fprintf(os.Stderr, "worktree collapse: warning: ledger: %v\n", err)
+	if err := CloseLedger(repo.Main, l.name, LedgerClose{Via: via, Head: picked, BranchDeleted: true}); err != nil {
+		fmt.Fprintf(os.Stderr, "worktree %s: warning: ledger: %v\n", via, err)
 	}
 	return "removed"
 }
@@ -309,15 +319,18 @@ func collapsePlan(ctx context.Context, dir, branch string) (shas, files []string
 			shas = append(shas, sha)
 		}
 	}
-	for _, sha := range shas {
-		names, err := gitNames(ctx, dir, "diff-tree", "-z", "--no-commit-id", "--name-only", "-r", "--root", sha)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, f := range names {
-			if !slices.Contains(files, f) {
-				files = append(files, f)
-			}
+	if len(shas) == 0 {
+		return shas, nil, nil
+	}
+	cmd := gitCmd(ctx, "-C", dir, "diff-tree", "--stdin", "-z", "--name-only", "-r", "--root", "--no-commit-id")
+	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
+	out, err = cmd.Output()
+	if err != nil {
+		return nil, nil, fmt.Errorf("git diff-tree: %w", err)
+	}
+	for f := range strings.SplitSeq(string(out), "\x00") {
+		if f != "" && !slices.Contains(files, f) {
+			files = append(files, f)
 		}
 	}
 	return shas, files, nil
@@ -399,6 +412,14 @@ func CollectorForLane(repo *Repo, name string) string {
 	return CollectorOf(repo, lane)
 }
 
+// canonPath resolves symlinks and cleans p; an unresolvable path is only cleaned.
+func canonPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return filepath.Clean(p)
+}
+
 // CollectorOf is the open worktree lane was created inside: lane's first commit is on it and not on main; "" if none.
 func CollectorOf(repo *Repo, lane string) string {
 	ctx, cancel := gitTimeoutCtx()
@@ -413,9 +434,10 @@ func CollectorOf(repo *Repo, lane string) string {
 		return "" // created from the trunk: it is nobody's lane
 	}
 	out, _ := gitCmd(ctx, "-C", repo.Main, "worktree", "list", "--porcelain").Output()
+	self, main := canonPath(lane), canonPath(repo.Main)
 	for line := range strings.SplitSeq(string(out), "\n") {
 		dir, ok := strings.CutPrefix(line, "worktree ")
-		if !ok || dir == lane || dir == repo.Main {
+		if c := canonPath(dir); !ok || c == self || c == main {
 			continue
 		}
 		if gitCmd(ctx, "-C", dir, "merge-base", "--is-ancestor", start, "HEAD").Run() == nil {

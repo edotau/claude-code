@@ -232,9 +232,11 @@ func liveQueued(main string) ([]worktree.QueuedLane, int) {
 	undecided := collectMoves(done, pending, drop)
 	live := queued[:0]
 	for i, q := range queued {
-		if !drop[i] {
-			live = append(live, q)
+		if drop[i] {
+			_ = worktree.Dequeue(q.Lane) // a pruned entry would otherwise be re-read and re-dropped on every prompt
+			continue
 		}
+		live = append(live, q)
 	}
 	return live, undecided
 }
@@ -261,8 +263,11 @@ func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, m
 			lines = append(lines, assets.HookLaneQueueLine(filepath.Base(q.Lane), q.Branch, q.Reason, q.Detail, q.Next))
 		}
 	}
-	return keys, lines, merged, fresh
+	return keys, lines, merged[max(0, len(merged)-laneSeenMax):], fresh
 }
+
+// laneSeenMax caps the per-session seen history, newest kept.
+const laneSeenMax = 200
 
 // laneQueueContext shows a queued lane's line once per session, then one count line when the queue changes.
 func laneQueueContext(cwd, session string) string {

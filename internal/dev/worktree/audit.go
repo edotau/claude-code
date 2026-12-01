@@ -177,11 +177,10 @@ func startAudit(main, sha, lane, session string) string {
 		return "audit: not started: " + err.Error()
 	case running:
 		ensureWorker() // its worker may have died with the row in flight
-		return "audit: already running on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
-	case !auditSpawn(): // the line stays spooled; the next land's worker drains it
-		return "audit: queued on " + ShortOID(sha) + ", worker not started (logs in " + AuditDir() + ")"
+		return "audit: already running or passed on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 	}
-	return "audit: started on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
+	ensureWorker() // cooldown-aware; an unspawned worker leaves the line spooled for the next land's worker
+	return "audit: queued on " + ShortOID(sha) + " (logs in " + AuditDir() + ")"
 }
 
 // StartAudit queues a fresh audit of main's current head and returns the line to print.
@@ -193,7 +192,7 @@ func StartAudit(main string) string {
 	return startAudit(main, strings.TrimSpace(sha), "", "")
 }
 
-// queueAudit appends item to the spool unless its sha is already in flight; the worker's import re-checks.
+// queueAudit appends item to the spool unless its sha is in flight or already passed; running reports either skip.
 func queueAudit(item AuditItem) (running bool, err error) {
 	line, err := json.Marshal(item)
 	if err != nil {
@@ -205,7 +204,7 @@ func queueAudit(item AuditItem) (running bool, err error) {
 		if err != nil {
 			return err
 		}
-		if running = auditInFlight(item.SHA, item.Kind, rows); running {
+		if running = auditInFlight(item.SHA, item.Kind, rows) || (item.Kind == "" && PassedHead(rows, item.Repo) == item.SHA); running {
 			return nil
 		}
 		if err = paths.AppendLineRepair(spool, line); err != nil {
@@ -238,7 +237,10 @@ func auditRows() ([]AuditRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := readAuditSnapshot()
+	rows, err := readAuditSnapshot()
+	if err != nil {
+		return nil, err
+	}
 	imported := map[AuditItem]bool{}
 	for _, r := range rows {
 		imported[r.AuditItem] = true
@@ -300,12 +302,20 @@ func spooled(items []AuditItem) []AuditRow {
 	return rows
 }
 
-func readAuditSnapshot() []AuditRow {
-	var rows []AuditRow
-	if data, err := os.ReadFile(auditSnapshot()); err == nil {
-		_ = json.Unmarshal(data, &rows)
+// readAuditSnapshot reads the published rows; a missing file is empty, a corrupt one is an error naming it.
+func readAuditSnapshot() ([]AuditRow, error) {
+	data, err := os.ReadFile(auditSnapshot())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return rows
+	if err != nil {
+		return nil, err
+	}
+	var rows []AuditRow
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, fmt.Errorf("corrupt %s: %w", auditSnapshot(), err)
+	}
+	return rows, nil
 }
 
 // WriteAuditSnapshot publishes the table's rows; the worker calls it under the spool lock, so writes never reorder.
