@@ -37,7 +37,10 @@ var oneShotClient = httpx.NewClient(0, func() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ResponseHeaderTimeout = 5 * time.Minute
 	t.MaxIdleConnsPerHost = 16
+	t.IdleConnTimeout = 90 * time.Second
 	t.Proxy = egress.Proxy
+	// Ping idle HTTP/2 sockets so silently dropped NAT/firewall connections fail fast instead of stalling 5m.
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Second}
 	tlsCfg := t.TLSClientConfig.Clone()
 	if tlsCfg == nil {
 		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -238,6 +241,9 @@ func sendOneShot(ctx context.Context, p *providers.Provider, dialect, url string
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if t, ok := oneShotClient.Transport.(*http.Transport); ok {
+			t.CloseIdleConnections()
 		}
 		// http.Client wraps a CheckRedirect error in *url.Error; keep the fatal kind
 		if fatal, ok := errors.AsType[*retry.Error](err); ok {

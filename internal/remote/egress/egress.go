@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/remote/tailscale"
@@ -121,11 +122,14 @@ func Proxy(req *http.Request) (*url.URL, error) {
 
 var install sync.Once
 
-// Install makes every client on http.DefaultTransport honour the egress host; without one nothing changes.
+// Install makes http.DefaultTransport and httpx.DefaultTransport honour the egress host.
 func Install() {
 	install.Do(func() {
 		if t, ok := http.DefaultTransport.(*http.Transport); ok {
 			t.Proxy = Proxy
+		}
+		if httpx.DefaultTransport != nil {
+			httpx.DefaultTransport.Proxy = Proxy
 		}
 	})
 }

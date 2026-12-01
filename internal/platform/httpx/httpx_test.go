@@ -150,3 +150,12 @@ func TestDefaultTransportPoolingAndTLS(t *testing.T) {
 		t.Fatal("Client and NewClient(nil transport) must use DefaultTransport")
 	}
 }
+
+func TestDefaultTransportHTTP2PingAndHeaderTimeout(t *testing.T) {
+	if DefaultTransport.HTTP2 == nil || DefaultTransport.HTTP2.SendPingTimeout <= 0 {
+		t.Fatalf("HTTP2=%+v, want SendPingTimeout > 0", DefaultTransport.HTTP2)
+	}
+	if DefaultTransport.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("ResponseHeaderTimeout=%v, want > 0", DefaultTransport.ResponseHeaderTimeout)
+	}
+}

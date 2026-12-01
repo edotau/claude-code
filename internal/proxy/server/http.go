@@ -437,8 +437,8 @@ func (r *Router) sendRequestBody(in *http.Request, method string, p *providers.P
 
 // uploadTimeout bounds request write plus wait for response headers; fastHeaderTimeout cuts wedged first hops sooner.
 var (
-	uploadTimeout     = 5 * time.Minute
-	fastHeaderTimeout = 35 * time.Second
+	uploadTimeout     = 6 * time.Minute
+	fastHeaderTimeout = 90 * time.Second
 )
 
 type headerTimeoutKey struct{}
@@ -451,13 +451,22 @@ func withHeaderTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, headerTimeoutKey{}, d)
 }
 
-// withFastHeader caps header wait on a non-final, non-deep hop so wedged backends fail over sooner.
+// withFastHeader caps header wait on a non-final, non-frontier hop so wedged backends fail over sooner.
 func withFastHeader(in *http.Request, allow bool, model string) *http.Request {
-	low := strings.ToLower(model)
-	if !allow || strings.Contains(low, "opus") || strings.Contains(low, "fable") {
+	if !allow || isSlowReasoningModel(model) {
 		return in
 	}
 	return in.WithContext(withHeaderTimeout(in.Context(), fastHeaderTimeout))
+}
+
+func isSlowReasoningModel(model string) bool {
+	low := strings.ToLower(model)
+	for _, tok := range []string{"opus", "fable", "astra", "argon", "terra", "sol"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
 }
 
 // doBounded sends req and cancels it if headers, upload included, take longer than the active header timeout.
@@ -472,9 +481,7 @@ func (r *Router) doBounded(req *http.Request) (*http.Response, error) {
 	timedOut := !timer.Stop()
 	if timedOut {
 		cancel()
-		if h := egress.HostContext(req.Context()); h != "" {
-			egress.Invalidate(h)
-		}
+		r.dropIdleOnFailure(req.Context())
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
@@ -482,13 +489,22 @@ func (r *Router) doBounded(req *http.Request) (*http.Response, error) {
 	}
 	if err != nil {
 		cancel()
-		if h := egress.HostContext(req.Context()); h != "" {
-			egress.Invalidate(h)
-		}
+		r.dropIdleOnFailure(req.Context())
 		return nil, err
 	}
 	resp.Body = cancelOnClose{resp.Body, cancel} // the body streams past the deadline, so cancel only on Close
 	return resp, nil
+}
+
+func (r *Router) dropIdleOnFailure(ctx context.Context) {
+	if h := egress.HostContext(ctx); h != "" {
+		egress.Invalidate(h)
+	}
+	if ctx.Err() == nil {
+		if t, ok := r.client.Transport.(*http.Transport); ok {
+			t.CloseIdleConnections()
+		}
+	}
 }
 
 // cancelOnClose releases the request context once the response body is closed.
