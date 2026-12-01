@@ -42,7 +42,7 @@ func seedIndexFixture(t *testing.T) string {
 		"CLAUDE.md":               "# Root\n",
 		"rules/harness/go.md":     "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
 		"rules/harness/bare.md":   "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
-		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: [\"**/*.go\"]\n---\n# Go\n",
+		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n",
 		"skills/general/SKILL.md": "---\nname: general\ndescription: General research.\n---\n# General\n",
 	}
 	for rel, body := range files {
@@ -74,20 +74,27 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 			t.Errorf("block matched unrelated %q:\n%s", deny, block)
 		}
 	}
-	// Repeating Block on an already-indexed prompt is a no-op across fallback hops.
-	if again, err := Block(root, root, prompt+block); err != nil || again != "" {
+	// Repeating Block on an already-indexed prompt (even with a trailing retry note) is a no-op.
+	if again, err := Block(root, root, prompt+block+"\nRetry note."); err != nil || again != "" {
 		t.Errorf("second Block = %q, %v; want empty, nil", again, err)
 	}
 }
 
 func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
 	root := seedIndexFixture(t)
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "internal", "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	rows, err := Build(root)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if m := Matching(rows, []string{"internal/pkg/a.go"}, root); len(m) != 2 || m[0].Need != "writing or editing harness Go code" {
-		t.Errorf("Matching(go) = %+v; want when hint + skill", m)
+	if m := Matching(rows, []string{"a.go"}, sub); len(m) != 2 || m[0].Need != "writing or editing harness Go code" {
+		t.Errorf("Matching(subdir) = %+v; want when hint + skill", m)
 	}
 	if m := Matching(rows, []string{"scripts/run.sh"}, root); len(m) != 1 || m[0].Need != "scripts/*.sh" {
 		t.Errorf("Matching(bare) = %+v; want matched glob scripts/*.sh", m)

@@ -5,7 +5,7 @@ description: >-
   Serve, Funnel, REST API, Aperture LLM gateway and Go tsnet. Use for Tailscale networking, remote machines,
   exposing services, Aperture or tsnet.
 metadata:
-  paths: ["internal/remote/tailscale/**"]
+  paths: "internal/remote/tailscale/**"
 ---
 
 # Tailscale

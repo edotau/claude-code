@@ -5,7 +5,7 @@ description: >-
   and hand-back. Use for "fan this out", "dispatch agents", "write a brief", "which agent", "run the plan",
   "fix failing tests", or documenting package contracts and subtree blueprints.
 metadata:
-  paths: ["internal/agent/**", "agents/**"]
+  paths: "internal/agent/**, agents/**"
 ---
 
 # Subagent Workflows

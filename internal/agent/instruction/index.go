@@ -212,12 +212,27 @@ func skillRows(root string) ([]Row, error) {
 
 func skillGlobs(fm map[string]any) []string {
 	if meta, ok := fm["metadata"].(map[string]any); ok {
-		if globs, ok := meta["paths"].([]string); ok {
+		if globs := parseGlobList(meta["paths"]); len(globs) > 0 {
 			return globs
 		}
 	}
-	globs, _ := fm["paths"].([]string)
-	return globs
+	return parseGlobList(fm["paths"])
+}
+
+func parseGlobList(v any) []string {
+	switch x := v.(type) {
+	case []string:
+		return x
+	case string:
+		var out []string
+		for part := range strings.SplitSeq(x, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func cleanText(v any) string {
@@ -235,13 +250,14 @@ func readFrontmatter(p string) (map[string]any, error) {
 }
 
 func Matching(rows []Row, owned []string, workdir string) []Row {
+	base := matchBase(workdir)
 	var out []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if seen[row.File] {
 			continue
 		}
-		g := matchedGlob(row.Globs, owned, workdir)
+		g := matchedGlob(row.Globs, owned, workdir, base)
 		if g == "" {
 			continue
 		}
@@ -257,10 +273,33 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 	return out
 }
 
-func matchedGlob(globs, owned []string, dir string) string {
+func matchBase(workdir string) string {
+	if workdir == "" {
+		return ""
+	}
+	cur, err := filepath.Abs(workdir)
+	if err != nil {
+		return workdir
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return workdir
+		}
+		cur = parent
+	}
+}
+
+func matchedGlob(globs, owned []string, workdir, base string) string {
 	for _, p := range owned {
-		if filepath.IsAbs(p) {
-			if rel, err := filepath.Rel(dir, p); err == nil {
+		if !filepath.IsAbs(p) && workdir != "" {
+			p = filepath.Join(workdir, p)
+		}
+		if filepath.IsAbs(p) && base != "" {
+			if rel, err := filepath.Rel(base, p); err == nil {
 				p = rel
 			}
 		}
@@ -341,7 +380,7 @@ func Block(root, workdir, prompt string) (string, error) {
 		return "", nil
 	}
 	block := fmt.Sprintf("%s%s\n", BlockHeader, strings.Join(lines, "\n"))
-	if strings.HasSuffix(prompt, block) {
+	if strings.Contains(prompt, block) {
 		return "", nil
 	}
 	return block, nil

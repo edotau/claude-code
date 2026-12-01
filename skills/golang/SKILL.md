@@ -4,7 +4,7 @@ description: >-
   Go gotchas and design decisions for writing, reviewing and debugging Go code: concurrency, errors, performance,
   tooling and services. Use for Go tasks; not for non-Go code.
 metadata:
-  paths: ["**/*.go"]
+  paths: "**/*.go"
 ---
 
 # Go

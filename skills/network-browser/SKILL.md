@@ -6,7 +6,7 @@ description: >-
   "screenshot this page".
 allowed-tools: mcp__claude-in-chrome, mcp__Claude_Browser, mcp__remote-devices__Claude_Browser
 metadata:
-  paths: ["internal/remote/network/**"]
+  paths: "internal/remote/network/**"
 ---
 
 # Network browser
