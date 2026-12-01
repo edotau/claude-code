@@ -67,7 +67,8 @@ Operational detail moved from `rules/standards/standing-requirements.md` so alwa
   (`worktree checks --passed`), then Mac install/live-check (WSL periodic per R19).
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies
   (`rules/harness/agent.md` → Dispatch behavior). It blocks deny matches and AI attribution (`rules/harness/hooks.md`),
-  keeps `CLAUDE.md` writes main-only (leaves hand back the edit) and denies lint/type suppressions to agents (main asks).
+  keeps `CLAUDE.md` writes main-only (leaves hand back the edit) and denies lint/type suppressions to agents
+  (main asks).
 - **R33 Peer coordination:** find holders with `claude-code agents tree` and message them with `claude-code agents msg`
   immediately. Record holdings and landing estimates in the plan, work free areas and re-check after the estimate; never
   idle on peers or edit files they hold.

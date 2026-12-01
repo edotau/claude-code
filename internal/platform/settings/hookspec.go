@@ -136,8 +136,7 @@ var Registry = []Group{
 		{Name: "safety-scan", Event: EventPreToolUse, Matcher: "MultiEdit|Write|Edit|NotebookEdit", Budget: 5 * sec, Blocks: true},
 	}},
 	{Name: "rtk", Events: []EventSpec{
-		// Claude/Codex/OpenCode/Pi use pure-Go FastPath at the tool boundary; Gemini/Copilot use bin/.rtkwrap shims.
-		// Agents/Plugin gate only non-Claude renders, so native Claude keeps the hook; Pi rewrites in its guard.
+		// FastPath rewrites Claude/Codex/OpenCode/Pi (Pi in guard); Gemini/Copilot use .rtkwrap shims.
 		{Name: "rtk-rewrite", Event: EventPreToolUse, Matcher: "Bash", Budget: 5 * sec, Agents: []string{"codex"}, Plugin: []string{"opencode"}},
 	}},
 	{Name: "docs", Events: []EventSpec{

@@ -48,8 +48,8 @@ Scaffold a component contract with `claude-code agents brief --shape contract --
 | Key Files | Primary source files and entry points anchoring the contract. |
 | Verification | Applicable manifest-derived build or test command (`//pkg/...` or `//pkg:all` for Bazel, never `:...`). |
 
-Intermediate and root blueprints add `## Child Contracts` linking only verified existing child contracts (`./child/<target>`
-or `./child/SKILL.md`), rolling up child responsibilities once at the level that enforces them.
+Intermediate and root blueprints add `## Child Contracts` linking only verified existing child contracts
+(`./child/<target>` or `./child/SKILL.md`), rolling up child responsibilities once at the level that enforces them.
 
 ## Typed `subtree_index` and deterministic verification
 

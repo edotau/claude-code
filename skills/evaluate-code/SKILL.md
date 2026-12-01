@@ -101,11 +101,11 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
 - **Rounds:** 1 to 3 (`--rounds`, cap 3), stopping at the first clean round. After a non-clean round the fixer re-reads
   every open finding and fixes or contests it (cite) before the next round; in a linked lane the loop commits only that
   pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
-  4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md` first.
-  Reviewers see only the diff, `--context` files and the settled list.
-- **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A finding
-  returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan` leaf
-  command; the owning session decides from its recommendation and logs `DECISION:`.
+  4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md`
+  first. Reviewers see only the diff, `--context` files and the settled list.
+- **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
+  finding returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan`
+  leaf command; the owning session decides from its recommendation and logs `DECISION:`.
 - **Self loop, then final round:** after a redesign, `--phase self` runs up to 3 same-family rounds (one reviewer, lower
   trust); open MEDIUM+ after round 3 is `handover`, resolved by main via `review resolve <ledger> <id>
   fix|contest|techdebt`. The last check is one other-family `--phase final` round with no fix pass; a finding (`final`)

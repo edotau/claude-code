@@ -32,7 +32,8 @@ dispatch policies.
   by machine (`dispatch-policy-details.md` → Standing dispatch policies).
 - **R21 Live before tests, and test size:** live-check before writing R15's one <5s basic test in a follow-up commit;
   head test fails added tests >5s (`dispatch-policy-details.md`).
-- **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions (`dispatch-policy-details.md`).
+- **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
+  (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test at the head:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
   `worktree land` (one queued head test); pre-push full build + `make audit` + Mac live-check (`lane-land`,
   `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`).

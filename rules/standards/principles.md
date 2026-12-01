@@ -33,7 +33,8 @@
   profile travel together and children derive by copy (`rules/harness/agent.md` → Overlay).
 - **Precise changes** — every diff line traces to the request; remove only orphans your change created; preserve
   established naming schemes and working setups.
-- **Goal-driven execution** — define success as an observable check and loop until green (`skills/problem-solving/SKILL.md`).
+- **Goal-driven execution** — define success as an observable check and loop until green
+  (`skills/problem-solving/SKILL.md`).
 - **Maintenance and cleanup** — delete exact duplicates, fold near-duplicates without losing owner statements, repoint
   all links; conflicts follow the owner's latest statement else ask; keep memory bank contracts
   (`rules/harness/persistent-memory.md`).

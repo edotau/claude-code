@@ -183,8 +183,7 @@ func readyStamp(repo *worktree.Repo, lane, head string) string {
 	return head + " " + strings.Join(out, "") + " " + ledger
 }
 
-// readyAtTip reports whether the queue holds lane as ready for its exact current state, with a clean tree
-// and a verdict that still lands; the stamp file base+".ready" binds the entry to lane HEAD, target HEAD and ledger.
+// readyAtTip reports whether lane is queued ready and its .ready stamp still matches HEAD, target HEAD, and ledger.
 func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
 	queued := slices.ContainsFunc(worktree.Queued(repo.Main), func(q worktree.QueuedLane) bool {
 		return q.Lane == j.lane && q.Reason == worktree.QueueReady

@@ -370,7 +370,7 @@ func citedLine(root, cite string) string {
 	return strings.TrimSpace(lines[line-1])
 }
 
-// citeHolds reports whether a settled contest's cite still resolves and, when its line was recorded, still reads the same.
+// citeHolds reports whether a settled contest's cite still resolves and matches its recorded line text.
 func citeHolds(root string, s roundFinding) bool {
 	return checkCite(root, s.Cite) == nil && (s.CiteText == "" || citedLine(root, s.Cite) == s.CiteText)
 }

@@ -194,7 +194,7 @@ func StartAudit(main string) string {
 	return startAudit(main, strings.TrimSpace(sha), "", "", true)
 }
 
-// queueAudit appends item to the spool unless its sha is in flight or, without force, already passed; running reports either skip.
+// queueAudit appends item unless its sha is in flight or (without force) already passed; running reports skips.
 func queueAudit(item AuditItem, force bool) (running bool, err error) {
 	line, err := json.Marshal(item)
 	if err != nil {
