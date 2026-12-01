@@ -117,13 +117,13 @@ func fenceMask(lines []string) []bool {
 	return mask
 }
 
-// isShellInfo reports whether a fence info string marks a shell block (empty counts).
+// isShellInfo reports whether a fence info string names a shell; untagged fences are samples, not gates.
 func isShellInfo(line string) bool {
 	info := strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "`~"))
-	return len(info) == 0 || slices.Contains([]string{"sh", "bash", "shell", "console", "zsh", "make"}, strings.ToLower(info[0]))
+	return len(info) > 0 && slices.Contains([]string{"sh", "bash", "shell", "console", "zsh", "make"}, strings.ToLower(info[0]))
 }
 
-// hasGateBlock reports whether body holds a closed shell fenced block with a command line (not blank or a comment).
+// hasGateBlock reports whether the phase's first closed shell fence holds a command line (not blank or a comment).
 func hasGateBlock(body []string) bool {
 	var f mdFence
 	content, shell := false, false

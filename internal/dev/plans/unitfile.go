@@ -19,25 +19,32 @@ func UnitFile(own, id string) string {
 	}
 	task := strings.ToLower(strings.NewReplacer(" ", "", ".", "_").Replace(id))
 	stem := strings.TrimSuffix(own, ext)
+	if !goSourceExts[ext] {
+		return stem + "_" + task + ext
+	}
+	if tail := task[strings.LastIndex(task, "_")+1:]; tail == "test" || slices.Contains(goArchList, tail) || slices.Contains(goOSList, tail) {
+		task += "_id" // a trailing 386, linux or test in the task would constrain the file
+	}
+	stem, suffix := cutGoSuffixes(stem)
+	return stem + "_" + task + suffix + ext
+}
+
+// cutGoSuffixes splits the _GOOS, _GOARCH and _test filename constraints off stem.
+func cutGoSuffixes(stem string) (string, string) {
 	suffix := ""
-	if goSourceExts[ext] { // the go tool reads _GOOS/_GOARCH filename constraints on all of these
-		if tail := task[strings.LastIndex(task, "_")+1:]; slices.Contains(goArchList, tail) || slices.Contains(goOSList, tail) {
-			task += "_id" // a trailing 386 or linux in the task would constrain the file
-		}
-		if s, ok := strings.CutSuffix(stem, "_test"); ok {
-			stem, suffix = s, "_test"
-		}
-		for _, arch := range goArchList {
-			if s, ok := strings.CutSuffix(stem, "_"+arch); ok {
-				stem, suffix = s, "_"+arch+suffix
-				break
-			}
-		}
-		if p, ok := cutGoOS(stem); ok {
-			stem, suffix = p.stem, "_"+p.goos+suffix
+	if s, ok := strings.CutSuffix(stem, "_test"); ok {
+		stem, suffix = s, "_test"
+	}
+	for _, arch := range goArchList {
+		if s, ok := strings.CutSuffix(stem, "_"+arch); ok {
+			stem, suffix = s, "_"+arch+suffix
+			break
 		}
 	}
-	return stem + "_" + task + suffix + ext
+	if p, ok := cutGoOS(stem); ok {
+		stem, suffix = p.stem, "_"+p.goos+suffix
+	}
+	return stem, suffix
 }
 
 var (
