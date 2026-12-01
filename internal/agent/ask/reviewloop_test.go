@@ -134,3 +134,14 @@ func TestReviewerCount(t *testing.T) {
 		}
 	}
 }
+
+func TestLandReviewLoopSkipsMainCheckout(t *testing.T) {
+	dir := hosttest.Repo(t)
+	d := &reviewLoop{root: dir, cwd: dir, o: ReviewLoopOptions{Land: true}, fixer: "claude"}
+	if !landable(d, "clean") || !landable(d, "final") || landable(d, "redesign") {
+		t.Fatal("landable returned unexpected eligibility")
+	}
+	if err := landReviewLoop(context.Background(), d); err != nil {
+		t.Fatalf("landReviewLoop in main checkout = %v, want nil skip", err)
+	}
+}

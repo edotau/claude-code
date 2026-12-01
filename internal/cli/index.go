@@ -276,7 +276,7 @@ func commandIndexRows() []instruction.Row {
 			file, _ := fn.FileLine(fn.Entry())
 			file = filepath.ToSlash(file)
 			if i := max(strings.LastIndex(file, "/internal/"), strings.LastIndex(file, "/cmd/")); i >= 0 {
-				row.File = filepath.Join(paths.ConfigDir(), file[i+1:])
+				row.File = filepath.Join(indexRoot(), file[i+1:])
 			}
 		}
 		rows = append(rows, row)
