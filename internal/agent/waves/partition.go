@@ -32,10 +32,10 @@ type Worker struct {
 	Profiles        []string
 }
 
-// Overlay is the worker's route unit as overlay JSON: its provider with the pool pick.
+// Overlay is the worker's route unit as overlay JSON: its provider with the pool pick and auto model.
 func (w Worker) Overlay() string {
 	var o agentconfig.Overlay
-	o.Provider, o.Profile = w.Provider, route.AutoArm
+	o.Provider, o.Profile, o.Model = w.Provider, route.AutoArm, agent.AutoModel
 	return o.Doc()
 }
 

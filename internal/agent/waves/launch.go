@@ -395,7 +395,7 @@ func launchLineFor(i int, id string, spec Spec, options LaunchOptions) (launchLi
 func lineRoute(i int, spec Spec, options LaunchOptions) (string, agentconfig.Overlay) {
 	var overlay agentconfig.Overlay
 	if spec.Provider != "" && options.Provider == "" && len(options.Profiles) == 0 {
-		overlay.Provider, overlay.Profile = spec.Provider, cmp.Or(spec.Profile, route.AutoArm)
+		overlay.Provider, overlay.Profile, overlay.Model = spec.Provider, cmp.Or(spec.Profile, route.AutoArm), agent.AutoModel
 		return "", overlay
 	}
 	profile := spec.Profile
