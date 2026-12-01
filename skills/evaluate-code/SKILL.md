@@ -88,6 +88,34 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
    <finding> fix|contest|escalate` (contest needs `--cite path:line`); `claude-code review round <ledger>` shows rounds,
    not-run reviewers and the stop.
 
+## Review loop (R28)
+
+Each lane runs `claude-code review loop` (`--mode review`) on its diff in its lane gate before landing. Severity levels
+(`internal/platform/severity`): `rules/standards/quality.md` → Completion.
+
+- **Fix bar** (`--fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
+  MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated
+  or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--fix all` raises it),
+  listed in the report and optionally filed as techdebt by main; a fixing session may ask once in one line only if the
+  owner prompted in the last 10m (never wait). Aliases parse only (`p1`, `important`, `warn`, `nit`); output upper-case.
+- **Rounds:** 1 to 3 (`--rounds`, cap 3), stopping at the first clean round. After a non-clean round the fixer re-reads
+  every open finding and fixes or contests it (cite) before the next round; in a linked lane the loop commits only that
+  pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
+  4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md` first.
+  Reviewers see only the diff, `--context` files and the settled list.
+- **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A finding
+  returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan` leaf
+  command; the owning session decides from its recommendation and logs `DECISION:`.
+- **Self loop, then final round:** after a redesign, `--phase self` runs up to 3 same-family rounds (one reviewer, lower
+  trust); open MEDIUM+ after round 3 is `handover`, resolved by main via `review resolve <ledger> <id>
+  fix|contest|techdebt`. The last check is one other-family `--phase final` round with no fix pass; a finding (`final`)
+  re-enters self. `worktree land` holds on open MEDIUM+ after self, else runs the final round itself.
+- **Land bar and leftovers:** `worktree land` requires a clean ledger on the current change with no open MEDIUM+
+  (`--no-verify` skips). Collector lanes (`worktree collapse`, `land --drain`, staged batch) get one review on the
+  combined diff. Leftovers are fixed, contested (`file:line`), or filed as techdebt by main (never by the loop); test
+  gaps (R39) and proposed restrictions (R40) are dropped. The Go round ledger (`claude-code review round <ledger>`,
+  `review resolve`) tracks rounds, retry-once-then-`not run`, settle/cite rules, churn and stops.
+
 ## Verdicts
 
 Put the verdict alone on the first line, evidence after.

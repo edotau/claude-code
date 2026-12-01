@@ -1,8 +1,11 @@
 ---
 when: writing or placing harness Markdown docs, plans, or README files
 paths:
-  - "**/*.md"
-  - "**/*.markdown"
+  - "docs/**"
+  - "plans/**"
+  - "CLAUDE.md"
+  - "README.md"
+  - "internal/hooks/docs/**"
 ---
 # Documentation Standards
 

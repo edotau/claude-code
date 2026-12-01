@@ -68,6 +68,12 @@ is required.
   `worktree clean <name>` deletes the kept branch after verifying its diff is in `HEAD`.
   `--no-clean` keeps the directory.
 
+### Push and Mac check
+
+A push to `origin main` needs a green full build (`macOS`, `GOOS=linux` build, `GOOS=windows` vet) and `make audit`
+first, pushing the newest head that passed (`claude-code worktree checks --passed`). After pushing, run `make install`
+and live-check on the Mac (the required check; WSL sync is periodic per R19). Run `make install` after pulls.
+
 `clean` checks ownership, locks, liveness and whether the diff is in `HEAD`; ancestry alone is not required.
 A lane the ledger shows collapsed or landed at its current head passes without `--force`; a later lane commit refuses.
 Discard authorization: `rules/standards/principles.md` → Communication.

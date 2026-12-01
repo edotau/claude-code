@@ -9,6 +9,7 @@
     "rules": [
       "Return NEEDS_CONTEXT before editing if requirements or ownership are unclear.",
       "Do not edit files outside Owned; other agents may be active in this package concurrently.",
+      "Follow skills/problem-solving/references/verify.md for static/live verification and skills/simplify/SKILL.md for reuse and caps.",
       "Return also: files changed, verification output, and concerns."
     ],
     "extra": ""
@@ -41,7 +42,7 @@
     "rules": [
       "Inspect the plan and specification files directly; never rely on an author's summary.",
       "Check objective, scope, owned files, acceptance criteria, and verification steps for gaps or contradictions.",
-      "Return the verdict first, then concrete findings with file:line citations."
+      "Return the verdict first (skills/evaluate-code/SKILL.md -> Verdicts), then concrete findings with file:line citations."
     ],
     "extra": ""
   },
@@ -54,7 +55,7 @@
     "objective": "Execute the checklist task inside an isolated lane touching only owned files.",
     "rules": [
       "Edit only owned files; place scratch files only under /tmp/<job>/ and delete them before returning.",
-      "Verify both the scoped static check and a live check showing the expected observable outcome.",
+      "Verify both the scoped static check and a live check showing the expected observable outcome (skills/problem-solving/references/verify.md; lane protocol: skills/using-git-worktrees/SKILL.md).",
       "Return also: files changed, commands with exit code and env (cwd, CLAUDE_CONFIG_DIR), and anything outside your owned files."
     ],
     "extra": ""

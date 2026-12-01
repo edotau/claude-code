@@ -35,6 +35,22 @@ Per-gate fixes:
 - **Scoped tests:** trace failures under `rules/standards/testing-guidelines.md` → TEST.
 - **Final pass:** trace the failure to its package, fix minimally, then repeat the relevant gates.
 
+## Static checks and guard rules
+
+- **Static vs test calls:** `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one
+  static call (`--gates lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged
+  `agents diff --check` runs `go build ./...` and package tests (head test run only).
+- **Main-session targets:** `make format`, `audit` and `install` belong to the main session (`safety-scan` denies agents
+  `audit`). Audits run automatically after land on the lane's rebased HEAD plus landed diff, and at session end on main.
+- **No suppression:** never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass
+  (`safety-scan` asks in main, denies agents). Only main may ask the owner for a rare exception.
+- **Independent IDE checks:** `mcp__ide__getDiagnostics` is independent when exposed; never claim an IDE check from CLI
+  lint alone, and identify pre-existing findings. Keep development checks to touched packages.
+- **Enforcement split:** steps 1, 2 and 4 are prose-enforced. `safety-scan` rewrites supported Claude leaf test commands
+  to `claude-code agents lint`, denies other leaf test commands, adds static gates to gate-less `agents diff --check`
+  or blocks it, and blocks `agents lint --recursive`; other hooks format at Stop and advise on review.
+- **Exit codes:** report steps run and skipped; judge the command's own exit code (`set -o pipefail`), never `| tail`.
+
 ## Report Format
 
 Report the outcome, commands/checks actually run, their exit status, and concrete limitations in plain prose or a

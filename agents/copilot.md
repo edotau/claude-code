@@ -43,9 +43,11 @@ covers copilot's models too.
 
 ## Owns
 
-- **Test repair** — briefs name `rules/standards/testing-guidelines.md` → TEST; a regression is reported, never greened.
-- **Authorized landings** — briefs name `rules/harness/workflow-tree.md` → LAST-MILE.
-- **Mechanical edits and diff review** in the files and scope the brief names.
+- **Test repair** — briefs name `rules/standards/testing-guidelines.md` → TEST and
+  `skills/subagent-workflows/references/lane-orchestrator.md` → Broken tests; a regression is reported, never greened.
+- **Authorized landings** — briefs name `rules/harness/workflow-tree.md` → LAST-MILE and
+  `skills/using-git-worktrees/SKILL.md`.
+- **Mechanical edits and diff review** (`skills/evaluate-code/SKILL.md`) in the files and scope the brief names.
 
 ## Procedure
 
@@ -64,7 +66,8 @@ Run the ask once, run wait at most twice, and fetch the terminal result once; pr
    untracked) and `rtk git -C <lane-or-workdir> diff --stat <dispatch-base>..HEAD` (committed lane changes) using the
    job's reported path and base. If no path or base is known, report the diff as unverified. Every listed path must
    be owned. Run the quoted `Verify:` once
-   only if it is static or a non-test live check; tests belong to main. Report a miss; never repair it yourself.
+   only if it is static or a non-test live check (`skills/problem-solving/references/verify.md`); tests belong to main.
+   Report a miss; never repair it yourself.
 5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
    report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
    verification.

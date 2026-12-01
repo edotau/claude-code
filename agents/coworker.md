@@ -20,12 +20,13 @@ never this file. -->
 Runs one scoped task as the typed Pi code-mode ask below and hands back its verdict; this file defines a terminal leaf,
 the main session owns orchestration. Pick it when the work parses tool output (counts, JSON, file lists, exact bytes) or
 is a script of many calls. Code mode sets `CODEMODE=on`, so the rtk-rewrite hook, the rtkwrap shims and
-`rtkwrap.ForModel` leave every command bare (`rules/standards/rtk.md` → Code mode). The type `coworker` means Pi in code
-mode (`CodeModeRow.TypedByMode`, `/Users/edotau/.claude/internal/routing/agentid/agentid.go`): its record is typed
-`coworker` and its receipt reads `coworker`. A dispatch typed `pi`, or a `claude` brief whose `Agent:` line names `pi`,
-is retyped here; a `Codemode: off` brief goes back to `claude` as a plain Pi ask. Dispatch and brief fields:
-`skills/subagent-workflows/SKILL.md`. However the brief reads (a goal, steps, a lane path), it is the ask's input, never
-your task: if the ask fails, hand back BLOCKED with that failure.
+`rtkwrap.ForModel` leave every command bare (`rules/standards/rtk.md` → Code mode;
+`skills/subagent-workflows/references/dispatch-policy-details.md` → Code mode and rtk details). The type `coworker`
+means Pi in code mode (`CodeModeRow.TypedByMode`, `/Users/edotau/.claude/internal/routing/agentid/agentid.go`): its
+record is typed `coworker` and its receipt reads `coworker`. A dispatch typed `pi`, or a `claude` brief whose `Agent:`
+line names `pi`, is retyped here; a `Codemode: off` brief goes back to `claude` as a plain Pi ask. Dispatch and brief
+fields: `skills/subagent-workflows/SKILL.md`. However the brief reads (a goal, steps, a lane path), it is the ask's
+input, never your task: if the ask fails, hand back BLOCKED with that failure.
 
 ## Invocation
 
@@ -66,7 +67,8 @@ Run the ask once, run wait at most twice, and fetch the terminal result once; pr
    untracked) and `rtk git -C <lane-or-workdir> diff --stat <dispatch-base>..HEAD` (committed lane changes) using the
    job's reported path and base. If no path or base is known, report the diff as unverified. Every listed path must
    be owned. Run the quoted `Verify:` once
-   only if it is static or a non-test live check; tests belong to main. Report a miss; never repair it yourself.
+   only if it is static or a non-test live check (`skills/problem-solving/references/verify.md`); tests belong to main.
+   Report a miss; never repair it yourself.
 5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
    report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
    verification.

@@ -91,31 +91,20 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 {{template "brief/simplest"}}{{template "brief/no-sleep"}}{{template "brief/subagent-handback"}}{{template "brief/heredoc"}}{{template "brief/env-wipe"}}{{template "brief/edit-tools"}}
 ### Work here or dispatch
 
-- Default route: a code task with no `Agent:` line runs as a Pi ask first (below; `Agent: pi` handling:
-  `rules/harness/hooks.md` → dispatch-effort); review, docs and gate tasks stay in-context. On a Pi refusal or failed
-  start (not on the menu, no Databricks route, guard did not load) do it in-context and say so (`Ran on:`). A brief needing the Agent tool, skills or MCP names
-  `Agent: in-context`.
-- A typed `claude` ask on a Databricks route runs through the pi runner first, its own CLI the later hop
-  (`rules/harness/agent.md` → Pi).
-- Otherwise do the task yourself. Dispatch only when it needs another agent partway through, or the brief names
-  one (`Agent:`).
-  A task wholly another agent's is the main session's direct carried ask, never a leaf that only forwards it (about 10
-  to 14 thousand prompt tokens wasted).
-- Brief: Write it to the path `claude-code agents brief --path <a>` prints (Read it first); task, owned paths,
-  constraints and verify.
-- codex, copilot, gemini, opencode run carried, each on its route (`agents/<type>.md`; `rules/harness/agent.md` →
-  Slash commands), then one `claude-code agents result -f <id>`:
-  `claude-code agents ask --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF` (further keys join
-  that one object).
+- Default route: a code task with no `Agent:` line tries Pi first (`rules/harness/hooks.md` → dispatch-effort); review,
+  docs and gate tasks stay in-context. On a Pi refusal or failed start, run in-context and report `Ran on:`. Briefs
+  needing Agent, skills or MCP set `Agent: in-context`.
+- A typed `claude` ask on Databricks runs Pi first, its CLI second (`rules/harness/agent.md` → Pi).
+- Otherwise work in-context; dispatch only when the brief names another `Agent:` or a step needs one (never wrap a
+  task wholly another agent's: `skills/subagent-workflows/SKILL.md` → Carried dispatch).
+- Write the brief to `claude-code agents brief --path <a>` (Read first); `codex`, `copilot`, `gemini`, `opencode` run
+  carried (`claude-code agents ask --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF`), then
+  `claude-code agents result -f <id>`.
 - Pi is a plain ask (`--carry` refuses pi): `claude-code agents ask [--background] --overlay '{"agent":"pi"}'
-  [flags] - < BRIEF`; tools are on by default, overlay `"tools":false` to run without them. Its brief stands alone (no
-  CLAUDE.md, skills or MCP load); like every agent it carries no permission policy (R30).
-- Verify the result as a claim in its workdir: no `fallback`, the diff command printed in the dispatch prompt touches
-  only your owned files (a diff stat is only a summary; record `git status --short` before the run, and pre-existing
-  dirt never exempts a file from the owned-files check), and the
-  verify command passes; a refusal or failure is reported with its command, output and exit code, never redone yourself
-  (except the default route's Pi refusal). Report the real `ask: ran on` line, `agent`, `model`, first-try pass and your
-  fixes. Facts and flags: `rules/harness/agent.md`.
+  [flags] - < BRIEF`; tools on by default, overlay `"tools":false` to turn off. Brief stands alone; no policy (R30).
+- Verify the claim in its workdir: no `fallback`, diff touches only owned files (record `git status --short` first),
+  verify passes; report failures with command/output/exit code plus `ask: ran on`, `agent`, `model`, first-try pass
+  and fixes (`rules/harness/agent.md`).
 
 ### Design — self-contained planning
 
@@ -126,7 +115,7 @@ and return it to the manager. Multi-part work gets a dated plan first (R18); tri
 ### Implement — write the code
 
 Follow the chosen approach with the minimal code that satisfies the requirement. Verify with the static gate
-(`claude-code agents lint <files>`), naming packages, never `./...`; run no
+(`claude-code agents lint <files>`; `skills/problem-solving/references/verify.md`), naming packages, never `./...`; run no
 test and write none (`rules/standards/quality.md` → Verification Order step 3): the main session owns lane and head
 tests, after `claude-code review loop`.
 
@@ -136,8 +125,8 @@ check in the brief. Iterate while red; report green with the command and output 
 ### Simplify — report-only in a leaf
 
 Run `claude-code review simplify` detect-only and list findings against Simplicity first and Surgical changes
-(`rules/standards/principles.md`); the review loop's round 1 runs the simplify stage
-(`rules/standards/quality.md` → Completion). In `review` mode it only reports.
+(`skills/simplify/SKILL.md`, `rules/standards/principles.md`); the review loop's round 1 runs the simplify stage
+(`skills/evaluate-code/SKILL.md` → Review loop). In `review` mode it only reports.
 
 ### Review — quality check after simplification
 

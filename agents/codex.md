@@ -43,10 +43,11 @@ models too.
 
 ## Owns
 
-- **Cross-family diff review** — the brief carries the diff scope and the review checklist; verdicts
-  `SHIP | FIX REQUIRED | BLOCK`.
-- **Task-brief vetting** before implementation, **the scoped gate run** (`skills/problem-solving/references/verify.md`,
-  touched packages only) and **any delegated edit** in the files the brief names.
+- **Cross-family diff review** — the brief carries the diff scope and the review checklist
+  (`skills/evaluate-code/SKILL.md`); verdicts `SHIP | FIX REQUIRED | BLOCK`.
+- **Task-brief vetting** (`skills/evaluate-code/references/task-review.md`) before implementation, **the scoped gate
+  run** (`skills/problem-solving/references/verify.md`, touched packages only) and **any delegated edit** in the files
+  the brief names.
 
 ## Procedure
 
@@ -65,7 +66,8 @@ Run the ask once, run wait at most twice, and fetch the terminal result once; pr
    untracked) and `rtk git -C <lane-or-workdir> diff --stat <dispatch-base>..HEAD` (committed lane changes) using the
    job's reported path and base. If no path or base is known, report the diff as unverified. Every listed path must
    be owned. Run the quoted `Verify:` once
-   only if it is static or a non-test live check; tests belong to main. Report a miss; never repair it yourself.
+   only if it is static or a non-test live check (`skills/problem-solving/references/verify.md`); tests belong to main.
+   Report a miss; never repair it yourself.
 5. Once the job is terminal and verification is recorded, run `claude-code agents result -f <id>` once to read its
    report and `ask: ran on …` routing receipt, then hand back immediately, relaying only the observed result and
    verification.

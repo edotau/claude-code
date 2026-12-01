@@ -1,8 +1,8 @@
 Review loop (standing rule): do not get a review of your own change; the main session runs one shared other-family
 review over the collector at the end and sends back what it finds. Fix every finding you are sent at or above the
-`Fix:` bar yourself (levels and bar: `rules/standards/quality.md` → Completion; default MEDIUM+, LOW optional). Never hand back such a
+`Fix:` bar yourself (levels and bar: `rules/standards/quality.md` → Completion, `skills/evaluate-code/SKILL.md` → Review loop; default MEDIUM+, LOW optional). Never hand back such a
 finding unfixed or ask whether to fix it: fix it, or contest it with a file:line cite. Hand back only what you could not fix and why; the main session decides the rest.
-A test-repair leaf (the brief names the failing test) repairs the test only when the test is wrong and never deletes
+A test-repair leaf (the brief names the failing test; `skills/subagent-workflows/references/lane-orchestrator.md` → Broken tests) repairs the test only when the test is wrong and never deletes
 or skips it; any other leaf that expects its change to break a test names that test in the hand-back.
 Resolve each finding once: fix, contest (with a file:line cite) or escalate (evidence outside what the reviewer could
 read). CRITICAL and HIGH are fixed, or contested only when factually wrong; never escalated. "This was intentional" is

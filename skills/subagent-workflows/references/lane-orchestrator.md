@@ -85,6 +85,15 @@ Everything converges in the worktree before it merges onto the source branch; th
 - A repair leaf edits only the test file and never edits source an editor leaf owns (test rule: `quality.md` →
   Verification Order step 3).
 
+## Broken tests (R29)
+
+- Repair a wrong test immediately if small, else dispatch a test-repair leaf (`../SKILL.md`); send real regressions to
+  the implementer or code-fix leaf.
+- Main triages head test failures: fix minor causes itself; send real defects with output to the author or a new leaf;
+  fixes land as new commits on the head.
+- A repair leaf edits only the test file and runs no test of any shape; main runs it, then reruns every package touched
+  by repairs or failing lanes. Never delete or skip tests; queue repairs under heavy concurrent load.
+
 ## Test scenarios
 
 - **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the head test.
