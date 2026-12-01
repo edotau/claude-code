@@ -15,30 +15,27 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// Tier pool group selectors accepted by --agent and TierPool.
+// Tier pool selectors accepted by --pool, routing.pool and TierPool.
 const (
-	GroupAll        = "all"         // every ready slot in the tier (same as "auto" or omitted --agent)
-	GroupFirstParty = "first-party" // Claude, OpenAI GPT (excluding gpt-oss), and Gemini across non-hub rows
-	GroupNative     = "native"      // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks rows
-	GroupHybrids    = "hybrids"     // hub/aggregator agents: opencode and copilot
+	PoolClaude = providers.PoolClaude // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
+	PoolNative = providers.PoolNative // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
+	PoolHybrid = providers.PoolHybrid // hub/aggregator agents: opencode and copilot
+	PoolAuto   = providers.PoolAuto   // every ready slot in the tier
 )
 
-// TierGroups lists the pool-group selectors accepted by --agent.
-var TierGroups = []string{GroupAll, GroupFirstParty, GroupNative, GroupHybrids}
+// PoolNames lists the valid tier-pool selectors in display order.
+var PoolNames = providers.PoolNames
 
-// NormalizeTierGroup maps a tier-pool group name (including "auto") to its canonical group, or "" for non-groups.
-func NormalizeTierGroup(name string) string {
-	switch name {
-	case AutoModel, GroupAll:
-		return GroupAll
-	case GroupFirstParty, GroupNative, GroupHybrids:
-		return name
+// IsPool reports whether name is a valid tier-pool selector.
+func IsPool(name string) bool { return slices.Contains(PoolNames, name) }
+
+// DefaultPool returns the configured routing.pool, falling back to providers.DefaultPool.
+func DefaultPool() string {
+	if reg, err := providers.LoadShared(); err == nil && reg != nil {
+		return reg.Routing.EffectivePool()
 	}
-	return ""
+	return providers.DefaultPool
 }
-
-// IsTierGroup reports whether name is a tier-pool group selector (including "auto").
-func IsTierGroup(name string) bool { return NormalizeTierGroup(name) != "" }
 
 // TierSlot is one runnable (runner, profile, model) entry in a tier's cross-vendor spread pool.
 type TierSlot struct {
@@ -72,10 +69,10 @@ func TierPool(reg *providers.Registry, t *router.RouteTable, rows []Option, tier
 
 func parsePoolSelector(selector string) (group, agentFilter string) {
 	if selector == "" {
-		return GroupAll, ""
+		return PoolAuto, ""
 	}
-	if g := NormalizeTierGroup(selector); g != "" {
-		return g, ""
+	if IsPool(selector) {
+		return selector, ""
 	}
 	return "", selector
 }
@@ -158,9 +155,9 @@ func isHub(agentName, provider string) bool {
 func optionMatchesGroup(o Option, group string) bool {
 	hub := isHub(o.Agent, o.Provider)
 	switch group {
-	case GroupHybrids:
+	case PoolHybrid:
 		return hub
-	case GroupNative, GroupFirstParty:
+	case PoolClaude, PoolNative:
 		return !hub
 	}
 	return true
@@ -168,9 +165,9 @@ func optionMatchesGroup(o Option, group string) bool {
 
 func modelMatchesGroup(model, group string) bool {
 	switch group {
-	case GroupNative:
+	case PoolClaude:
 		return models.FamilyKind(model) == models.FamilyClaude
-	case GroupFirstParty:
+	case PoolNative:
 		return isFirstPartyModel(model)
 	}
 	return true
@@ -298,7 +295,7 @@ func newTierSlot(runner string, o Option, p *providers.Provider, alias, model, e
 	}
 }
 
-// resolveSlotRunner picks and validates the runner once (hybrids keeps native opencode/copilot over pi).
+// resolveSlotRunner picks and validates the runner once (hybrid keeps native opencode/copilot over pi).
 func resolveSlotRunner(cache *poolCache, p *providers.Provider, nativeAgent, wire, group, agentFilter string, now time.Time) (string, string, bool) {
 	if agentFilter == agentid.Pi {
 		return cache.validatePi(p, wire, now)
@@ -309,7 +306,7 @@ func resolveSlotRunner(cache *poolCache, p *providers.Provider, nativeAgent, wir
 		}
 		return validateNativeSlot(agentFilter, p, wire, now)
 	}
-	if group != GroupHybrids {
+	if group != PoolHybrid {
 		if runner, resolved, ok := cache.validatePi(p, wire, now); ok {
 			return runner, resolved, true
 		}
@@ -448,7 +445,7 @@ func emptyTierPool(ctx context.Context, reg *providers.Registry, o RunOptions, t
 }
 
 func tierRotationEligible(ctx context.Context, o RunOptions) bool {
-	if o.AgentGroup == "" && (o.Agent == "" || VaultAgentIsClaude(o.Agent)) {
+	if o.Pool == "" && (o.Agent == "" || VaultAgentIsClaude(o.Agent)) {
 		return false
 	}
 	if hasTypedTarget(o) {
@@ -457,7 +454,7 @@ func tierRotationEligible(ctx context.Context, o RunOptions) bool {
 	if f, err := fenced(ctx, o); f || err != nil {
 		return false
 	}
-	return o.AgentGroup != "" || agentModelPinContext(ctx, o.Agent) == ""
+	return o.Pool != "" || agentModelPinContext(ctx, o.Agent) == ""
 }
 
 func hasTypedTarget(o RunOptions) bool {
@@ -469,8 +466,8 @@ func tierRotationFilter(o RunOptions) string {
 	if len(o.GoogleTools) > 0 {
 		return agentid.Gemini
 	}
-	if o.AgentGroup != "" {
-		return o.AgentGroup
+	if o.Pool != "" {
+		return o.Pool
 	}
 	return o.Agent
 }

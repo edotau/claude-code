@@ -31,8 +31,9 @@ Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees.
 
 ## Headless `ask` flags and overlay keys
 
-Use `claude-code agents ask [--agent all|first-party|native|hybrids|<agent>] <task>` (or `--overlay '{"agent":"…"}'`);
-omitting `--agent` defaults to `all` (hybrid `pi`/native tier rotation across ready profiles), and stdin uses `-`.
+Use `claude-code agents ask [--pool claude|native|hybrid|auto] [--agent <agent>] <task>` (or `--overlay '{"pool":"…"}'`);
+omitting both uses `routing.pool` (default `claude`, rotating Claude models across Anthropic and Databricks via `pi`/CLI),
+and stdin uses `-`.
 Overlay keys, defaults and inheritance: `rules/harness/agent.md` → Overlay.
 Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecycle.
 

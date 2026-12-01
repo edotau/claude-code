@@ -38,8 +38,34 @@ type Routing struct {
 	SpendCap SpendCap `json:"spendCap,omitzero"`
 	// Classifier orders tier classifier backends (ClassifierBackends); nil = DefaultClassifierOrder, [] = keywords only.
 	Classifier []string `json:"classifier,omitzero"`
+	// Pool sets the default tier pool for untyped dispatches (PoolNames); empty defaults to DefaultPool.
+	Pool string `json:"pool,omitempty"`
 	// ModelRoutes orders each model's route rows as "provider:profile" ("auto" = any profile), keyed by alias or id.
 	ModelRoutes map[string][]string `json:"modelRoutes,omitzero"`
+}
+
+// Tier pool names for Routing.Pool and --pool.
+const (
+	PoolClaude = "claude" // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
+	PoolNative = "native" // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
+	PoolHybrid = "hybrid" // hub/aggregator agents: opencode and copilot
+	PoolAuto   = "auto"   // every ready slot in the tier
+)
+
+// PoolNames lists the valid tier-pool selectors for --pool and routing.pool; DefaultPool applies when unset.
+var (
+	PoolNames   = []string{PoolClaude, PoolNative, PoolHybrid, PoolAuto}
+	DefaultPool = PoolClaude
+)
+
+// EffectivePool returns r.Pool when set, else DefaultPool.
+func (r Routing) EffectivePool() string { return cmp.Or(r.Pool, DefaultPool) }
+
+func validatePool(pool string) []string {
+	if pool != "" && !slices.Contains(PoolNames, pool) {
+		return []string{fmt.Sprintf("routing.pool %q unknown (%s)", pool, strings.Join(PoolNames, ", "))}
+	}
+	return nil
 }
 
 // RouteAuto is a ModelRoutes profile matching any profile of the provider; other profiles are not validated.
@@ -224,6 +250,7 @@ func validateRouting(r Routing) []string {
 	}
 	errs = append(errs, validateSpendCap(r.SpendCap)...)
 	errs = append(errs, validateClassifier(r.Classifier)...)
+	errs = append(errs, validatePool(r.Pool)...)
 	errs = append(errs, validateModelRoutes(r.ModelRoutes)...)
 	return append(errs, validateOpencodeRouting(r.Opencode)...)
 }

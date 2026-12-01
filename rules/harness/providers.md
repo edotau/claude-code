@@ -108,11 +108,12 @@ backends: `jev` (local fine-tuned `/v1/systemone`, 3 s), `fast` (first ready `fa
 tier; keywords always decide last. Unknown or repeated names fail validation (retired `"haiku"` is tolerated).
 
 Untyped dispatches spread tokens across ready `(profile, model)` tier slots (`internal/agent/tierpool.go`) by lowest
-live inflight load then shared per-tier LRU (`route-auto.json`), running `pi` on proxy-routed profiles and the native
-CLI on Anthropic and OAuth logins. `--agent` (or overlay `agent`) takes a pool group — `all` / `auto` (default when
-omitted), `first-party` (Claude, non-`gpt-oss` GPT, Gemini), `native` (Claude on Anthropic + Databricks), `hybrids`
-(OpenCode, Copilot) — or a single agent name (still rotating across that agent's ready profiles). `routing.modelRoutes`
-scopes the profiles (`provider:auto` expands dynamically to every ready profile of that provider).
+live+pending load then shared per-tier LRU (`route-auto.json`), running `pi` on proxy-routed profiles and the native
+CLI on Anthropic and OAuth logins. `--pool` (or overlay `pool`, default from `routing.pool`, else `claude`) selects the
+tier pool — `claude` (Claude models across Anthropic + Databricks), `native` (Claude, non-`gpt-oss` GPT, Gemini),
+`hybrid` (OpenCode, Copilot on native runners), or `auto` (every ready slot). `--agent <name>` pins a single agent
+(still rotating across its ready profiles). `routing.modelRoutes` scopes the profiles (`provider:auto` expands
+dynamically to every ready profile of that provider).
 
 ## Served-aware Databricks routing
 

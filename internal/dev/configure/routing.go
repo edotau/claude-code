@@ -52,9 +52,30 @@ func (routingModule) Name() string { return "routing" }
 
 func (routingModule) Fields() []RoutingField {
 	// Latency rescales first; an explicit price then wins in a multi-key patch.
-	return []RoutingField{weightsLatencyField(), weightsPriceField(), weightsHeadroomField(), servedAwareField(),
+	return []RoutingField{poolField(), weightsLatencyField(), weightsPriceField(), weightsHeadroomField(), servedAwareField(),
 		spendCapField("sessionUSD", func(r *providers.Routing) **float64 { return &r.SpendCap.SessionUSD }),
 		spendCapField("dayUSD", func(r *providers.Routing) **float64 { return &r.SpendCap.DayUSD })}
+}
+
+func poolField() RoutingField {
+	return RoutingField{
+		Key:    "pool",
+		Kind:   RoutingEnum,
+		Values: providers.PoolNames,
+		Get:    func(r providers.Routing) string { return r.EffectivePool() },
+		IsSet:  func(o providers.Routing) bool { return o.Pool != "" },
+		Set: func(r *providers.Routing, input string) error {
+			if input == "" {
+				r.Pool = ""
+				return nil
+			}
+			if !slices.Contains(providers.PoolNames, input) {
+				return fmt.Errorf("pool: want %s", strings.Join(providers.PoolNames, ", "))
+			}
+			r.Pool = input
+			return nil
+		},
+	}
 }
 
 func weightsPriceField() RoutingField {

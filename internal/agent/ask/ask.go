@@ -338,7 +338,7 @@ func (r *askRun) prelude() (int, bool) {
 	if f.pack, err = askPack(r.fs, f, c.host); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := cmp.Or(checkTypedRoute(f, c, proc.Value(r.ctx, route.OverlayVar)), dryCombos(f), runnerCheck(c.runner), agentid.ValidEffort(c.name, c.effort), tierCheck(f, c.tier), planTaskCheck(f), contractHostCheck(f, c.host), askCheckFlags(c.env, c.keepEnv, f.format, c.fallback, f.background, f.job, c.tools, c.noTools)); err != nil {
+	if err := cmp.Or(checkTypedRoute(f, c, proc.Value(r.ctx, route.OverlayVar)), dryCombos(f), runnerCheck(c.runner), poolCheck(c.pool), agentid.ValidEffort(c.name, c.effort), tierCheck(f, c.tier), planTaskCheck(f), contractHostCheck(f, c.host), askCheckFlags(c.env, c.keepEnv, f.format, c.fallback, f.background, f.job, c.tools, c.noTools)); err != nil {
 		return r.fail(err, 2)
 	}
 	if f.save != "" && (f.background || f.live || f.batchSrc != "") {
@@ -348,6 +348,13 @@ func (r *askRun) prelude() (int, bool) {
 		return r.fail(err, 2)
 	}
 	return 0, false
+}
+
+func poolCheck(pool string) error {
+	if pool != "" && !agent.IsPool(pool) {
+		return fmt.Errorf("--pool %q unknown (%s)", pool, strings.Join(agent.PoolNames, "|"))
+	}
+	return nil
 }
 
 // tierCheck refuses a tier outside the tier list, or on a run that sizes more than one task.

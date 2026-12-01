@@ -283,3 +283,17 @@ func TestValidateClassifierOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestValidatePoolAndEffective(t *testing.T) {
+	if got := (Routing{}).EffectivePool(); got != DefaultPool {
+		t.Fatalf("empty EffectivePool = %q, want %q", got, DefaultPool)
+	}
+	for _, ok := range append([]string{""}, PoolNames...) {
+		if errs := validatePool(ok); len(errs) != 0 {
+			t.Errorf("validatePool(%q) = %v, want valid", ok, errs)
+		}
+	}
+	if errs := validatePool("bogus"); len(errs) == 0 {
+		t.Error("validatePool(bogus) = nil, want error")
+	}
+}

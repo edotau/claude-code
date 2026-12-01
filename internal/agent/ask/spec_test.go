@@ -380,8 +380,8 @@ func TestCompletionFlagsOfferSpecChoices(t *testing.T) {
 			want[f.Name] = f.Choices
 		}
 	}
-	if len(want) != 6 {
-		t.Fatalf("choice flags = %d, want 6", len(want))
+	if len(want) != 7 {
+		t.Fatalf("choice flags = %d, want 7", len(want))
 	}
 	for _, f := range CompletionFlags() {
 		var got []string
@@ -445,8 +445,8 @@ func TestFlagIsKey(t *testing.T) {
 			t.Errorf("listed flag --%s is not an ask flag", n)
 		}
 	}
-	if len(askKeys) != 28 {
-		t.Errorf("config keys %d, want 28", len(askKeys))
+	if len(askKeys) != 29 {
+		t.Errorf("config keys %d, want 29", len(askKeys))
 	}
 }
 

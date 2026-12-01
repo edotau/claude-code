@@ -14,12 +14,14 @@ import (
 	"unicode"
 
 	"github.com/edotau/claude-code/internal/routing/googletools"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // runKeys are per-run keys; a child inherits only restrictions; the ask path reads them from task 3.1a on.
 type runKeys struct {
 	Agent              string          `json:"agent,omitempty"`
 	Agents             json.RawMessage `json:"agents,omitempty"`
+	Pool               string          `json:"pool,omitempty"`
 	Tier               string          `json:"tier,omitempty"`
 	Tools              *bool           `json:"tools,omitempty"`
 	NoTools            *bool           `json:"noTools,omitempty"`
@@ -76,7 +78,7 @@ func (k runKeys) restrictions() runKeys {
 // merge lays add over k in place; k is the caller's own copy. tighten keeps k's restrictions: add cannot loosen them.
 func (k *runKeys) merge(add runKeys, tighten bool) {
 	was := k.Timeout
-	k.Agent, k.Tier = cmp.Or(add.Agent, k.Agent), cmp.Or(add.Tier, k.Tier)
+	k.Agent, k.Pool, k.Tier = cmp.Or(add.Agent, k.Agent), cmp.Or(add.Pool, k.Pool), cmp.Or(add.Tier, k.Tier)
 	k.DebugFile, k.File = cmp.Or(add.DebugFile, k.DebugFile), cmp.Or(add.File, k.File)
 	k.SystemPrompt, k.AppendSystemPrompt = cmp.Or(add.SystemPrompt, k.SystemPrompt), cmp.Or(add.AppendSystemPrompt, k.AppendSystemPrompt)
 	k.OutputSchema, k.GoogleTools = cmp.Or(add.OutputSchema, k.OutputSchema), cmp.Or(add.GoogleTools, k.GoogleTools)
@@ -140,6 +142,8 @@ func (o Overlay) checkRun() error {
 
 func (o Overlay) checkTierTools() error {
 	switch {
+	case o.Pool != "" && !slices.Contains(providers.PoolNames, o.Pool):
+		return errors.New("pool: want " + strings.Join(providers.PoolNames, ", "))
 	case o.Tier != "" && !slices.Contains(tierNames, o.Tier):
 		return errors.New("tier: want " + strings.Join(tierNames, ", "))
 	case o.Tools != nil && *o.Tools && o.NoTools != nil && *o.NoTools:
@@ -186,7 +190,7 @@ func checkEmptyRun(raw []byte) error {
 		return nil
 	}
 	for name, v := range doc { // encoding/json matches field names case-insensitively
-		for _, k := range []string{"tier", "timeout", "googleTools"} {
+		for _, k := range []string{"pool", "tier", "timeout", "googleTools"} {
 			if strings.EqualFold(name, k) && string(v) == `""` {
 				return errors.New(k + ": empty")
 			}

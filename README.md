@@ -46,7 +46,8 @@ claude-code vault set                 # store a credential in the encrypted vaul
 claude-code anthropic --model opus    # Claude Code on Anthropic; also sonnet, haiku, fable
 claude-code agents list               # which agent CLIs are installed
 claude-code agents ask "Review this branch."                                 # spreads across ready tier slots (tools on)
-claude-code agents ask --agent first-party "Design the migration."           # Claude, GPT and Gemini only (hybrid pi/CLI)
+claude-code agents ask --pool native "Design the migration."                 # Claude, GPT and Gemini only (hybrid pi/CLI)
+claude-code agents ask --pool auto "Triage the logs."                        # every ready slot in the tier
 claude-code agents ask --agent gemini --google-tools search "Latest Go API"  # pin one agent manually
 claude-code memory search <terms>     # search the memory bank
 ```
@@ -73,9 +74,10 @@ The full map is `CLAUDE.md` → Where things live. State formats, backups, `cont
 `claude-code agents ask "<task>"` classifies the brief's tier (`fast` / `standard` / `deep`, via `routing.classifier`
 default `["jev","fast"]`, keywords last) and rotates across every ready `(profile, model)` slot for that tier by
 lowest live load then least-recently-picked (`pi` for proxy-routed profiles, native CLI for Anthropic and OAuth logins).
-Pass `--agent <group|name>` (or `--overlay '{"agent":"..."}'`) to scope it: pool groups `all` (default) · `first-party`
-(Claude, GPT, Gemini) · `native` (Claude across Anthropic and Databricks) · `hybrids` (OpenCode, Copilot), or pin one
-agent (`claude`, `codex`, `gemini`, `opencode`, `copilot`, `pi`) while still rotating across its ready profiles. Tools
+Pass `--pool <set>` (or `--overlay '{"pool":"..."}'`, default from `routing.pool` in `claude-code configure`, else
+`claude`) to choose the model set: `claude` (Claude across Anthropic and Databricks) · `native` (Claude, GPT, Gemini) ·
+`hybrid` (OpenCode, Copilot) · `auto` (every ready slot), or pass `--agent <name>` (`claude`, `codex`, `gemini`,
+`opencode`, `copilot`, `pi`) to pin one agent while still rotating across its ready profiles. Tools
 are on by default; `"tools":false` turns them off (enforcement differs per agent, see Safety). Batches, retries, remote
 hosts and reviews: `claude-code agents ask -h` and [`rules/harness/agent.md`](rules/harness/agent.md). Examples:
 [`skills/subagent-workflows/references/agent-verbs.md`](skills/subagent-workflows/references/agent-verbs.md).

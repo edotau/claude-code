@@ -197,10 +197,6 @@ func (c *Client) withDefaults(o RunOptions) (RunOptions, error) {
 	}
 	o.FallbackDefaulted = o.FallbackDefaulted || o.Fallback == "" // the env default filled below is no typed mode
 	// cmp.Or evaluates every argument, so the classifier is asked only when no agent was typed.
-	if g := NormalizeTierGroup(o.Agent); g != "" {
-		o.AgentGroup = g
-		o.Agent = "claude"
-	}
 	if o.Agent == "" {
 		o.Agent = cmp.Or(JevAgent(o.Prompt), "claude")
 	}
@@ -717,8 +713,8 @@ type RunOptions struct {
 	InheritedOverlay string   `json:"inherited_overlay,omitempty"`
 	// Rotated: Lead and Model are a role rotation's pick, so a --job or --retry replay leads with them again.
 	Rotated bool `json:"rotated,omitempty"`
-	// AgentGroup names a tier-pool group (all, first-party, native, hybrids) when --agent was omitted or named a group.
-	AgentGroup string `json:"agent_group,omitempty"`
+	// Pool names a tier-pool set (claude, native, hybrid, auto) when --pool was typed or --agent was omitted.
+	Pool string `json:"pool,omitempty"`
 }
 
 // readLegacyProvider moves an older record's "provider:profile" Provider into Route, leaving the profile in Provider.

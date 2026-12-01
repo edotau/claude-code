@@ -69,15 +69,15 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	reg, table, rows := tierPoolTestFixture(t)
 	now := time.Now()
-	pool := TierPool(reg, table, rows, "deep", GroupAll, now)
+	pool := TierPool(reg, table, rows, "deep", PoolAuto, now)
 	if len(pool) != 10 {
-		t.Fatalf("deep all pool = %d slots (%+v), want 10", len(pool), pool)
+		t.Fatalf("deep auto pool = %d slots (%+v), want 10", len(pool), pool)
 	}
 	assertHybridRunners(t, pool)
 	seen := map[string]int{}
 	for i := range len(pool) {
 		// Sequential dispatches outside the burst window rotate through every unique slot by LRU.
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupAll, now.Add(time.Duration(i)*time.Minute))
+		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolAuto, now.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 		t.Fatalf("rotated unique slots = %d (%v), want %d", len(seen), seen, len(pool))
 	}
 	rows[2].Ready = false
-	shrunk := TierPool(reg, table, rows, "deep", GroupAll, now)
+	shrunk := TierPool(reg, table, rows, "deep", PoolAuto, now)
 	if len(shrunk) != 7 || slices.ContainsFunc(shrunk, func(s TierSlot) bool { return s.Profile == "ws-b" }) {
 		t.Fatalf("after dropping ws-b: pool = %d slots (%+v), want 7 without ws-b", len(shrunk), shrunk)
 	}
@@ -122,10 +122,10 @@ func TestTierPoolGroups(t *testing.T) {
 		want  int
 		check func(TierSlot) bool
 	}{
-		{GroupNative, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
-		{GroupFirstParty, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
-		{GroupHybrids, 2, func(s TierSlot) bool { return isHubSlot(s) && s.Agent != agentid.Pi }},
-		{GroupAll, 10, func(TierSlot) bool { return true }},
+		{PoolClaude, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
+		{PoolNative, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
+		{PoolHybrid, 2, func(s TierSlot) bool { return isHubSlot(s) && s.Agent != agentid.Pi }},
+		{PoolAuto, 10, func(TierSlot) bool { return true }},
 	}
 	for _, tc := range cases {
 		pool := TierPool(reg, table, rows, "deep", tc.group, now)
@@ -157,19 +157,24 @@ func TestTierPoolModelRoutesAuto(t *testing.T) {
 	vaulttest.Use(t)
 	reg, table, rows := tierPoolTestFixture(t)
 	reg.Routing.ModelRoutes = map[string][]string{models.Opus: {"databricks:auto", "anthropic:auto"}}
-	scoped := TierPool(reg, table, rows, "deep", GroupAll, time.Now())
+	scoped := TierPool(reg, table, rows, "deep", PoolAuto, time.Now())
 	other := func(s TierSlot) bool { return s.Provider != "databricks" && s.Provider != "anthropic" }
 	if len(scoped) != 7 || slices.ContainsFunc(scoped, other) {
 		t.Fatalf("modelRoutes databricks:auto+anthropic:auto pool = %d slots (%+v), want 7", len(scoped), scoped)
 	}
 }
 
-func TestSelectAgentGroups(t *testing.T) {
-	for _, name := range append([]string{AutoModel}, TierGroups...) {
-		ag, def, err := SelectAgent(name, nil)
-		if err != nil || ag != agentid.Claude || def != nil {
-			t.Fatalf("SelectAgent(%q) = (%q, %v, %v), want (claude, nil, nil)", name, ag, def, err)
+func TestIsPoolAndDefaultPool(t *testing.T) {
+	for _, name := range PoolNames {
+		if !IsPool(name) {
+			t.Fatalf("IsPool(%q) = false, want true", name)
 		}
+	}
+	if IsPool("bogus") || IsPool(agentid.Codex) {
+		t.Fatal("IsPool must reject unknown names and non-pool agents")
+	}
+	if providers.DefaultPool != PoolClaude {
+		t.Fatalf("DefaultPool = %q, want %q", providers.DefaultPool, PoolClaude)
 	}
 }
 
@@ -198,7 +203,7 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	now := time.Now()
 	seen := map[string]int{}
 	for range 4 {
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
+		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolClaude, now)
 		if err != nil || slot.Profile == "api-row" {
 			t.Fatalf("with primary band ready: got (%+v, %v), must stay off api-row", slot, err)
 		}
@@ -208,7 +213,7 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 		t.Fatalf("primary band picks = %v, want sub-row=2 and dbx-row=2", seen)
 	}
 	rows[1].Ready, rows[2].Ready = false, false
-	slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", GroupNative, now)
+	slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolClaude, now)
 	if err != nil || slot.Profile != "api-row" {
 		t.Fatalf("after primary band off: got (%+v, %v), want api-row spillover", slot, err)
 	}
@@ -231,7 +236,7 @@ func TestExclusivePoolScopeIsolation(t *testing.T) {
 	// Pre-filtering options before TierPool allows clean tier step-down when an excluded profile owns the requested tier.
 	anthExcl := providerScope(reg, map[string]string{"anthropic": string(router.ModeExclusive)}, "ws-a")
 	scoped := filterScopeOptions(rows, reg, anthExcl)
-	stepped := TierPool(reg, table, scoped, "frontier", GroupNative, time.Now())
+	stepped := TierPool(reg, table, scoped, "frontier", PoolClaude, time.Now())
 	if len(stepped) == 0 || stepped[0].Alias != models.Opus || slices.ContainsFunc(stepped, func(s TierSlot) bool { return s.Profile == "anth" }) {
 		t.Fatalf("exclusive anthropic excluded before TierPool = %+v, want step-down to opus without anth", stepped)
 	}
@@ -243,16 +248,16 @@ func TestTierPoolFrontierFableAvailability(t *testing.T) {
 	rows[1].Models = nil // cold Databricks listing must still never emit Claude Fable
 	rows[2].Models = []string{"databricks-gpt-6-2-astra", "databricks-claude-opus-5-5"}
 	now := time.Now()
-	nat := TierPool(reg, table, rows, "frontier", GroupNative, now)
+	nat := TierPool(reg, table, rows, "frontier", PoolClaude, now)
 	if len(nat) != 1 || nat[0].Profile != "anth" || nat[0].Alias != models.Fable {
-		t.Fatalf("native frontier = %+v, want single Anthropic fable slot", nat)
+		t.Fatalf("claude frontier = %+v, want single Anthropic fable slot", nat)
 	}
-	fp := TierPool(reg, table, rows, "frontier", GroupFirstParty, now)
+	fp := TierPool(reg, table, rows, "frontier", PoolNative, now)
 	assertFrontierFirstParty(t, fp)
-	rows[0].Ready = false // Anthropic disabled/unavailable: native frontier steps down to opus on Databricks
-	stepped := TierPool(reg, table, rows, "frontier", GroupNative, now)
+	rows[0].Ready = false // Anthropic disabled/unavailable: claude frontier steps down to opus on Databricks
+	stepped := TierPool(reg, table, rows, "frontier", PoolClaude, now)
 	if len(stepped) == 0 || stepped[0].Alias != models.Opus {
-		t.Fatalf("native frontier without Anthropic = %+v, want step-down to opus", stepped)
+		t.Fatalf("claude frontier without Anthropic = %+v, want step-down to opus", stepped)
 	}
 }
 
@@ -272,7 +277,7 @@ func BenchmarkTierPool(b *testing.B) {
 	vaulttest.Use(b)
 	reg, table, rows := tierPoolTestFixture(b)
 	now := time.Now()
-	for _, sel := range []string{GroupAll, GroupFirstParty, GroupNative, GroupHybrids, agentid.Pi} {
+	for _, sel := range []string{PoolAuto, PoolNative, PoolClaude, PoolHybrid, agentid.Pi} {
 		b.Run(sel, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
@@ -292,7 +297,7 @@ func BenchmarkPickTierSlotPeek(b *testing.B) {
 	ctx := PeekContext(context.Background())
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := PickTierSlot(ctx, reg, table, rows, "deep", GroupAll, now); err != nil {
+		if _, _, err := PickTierSlot(ctx, reg, table, rows, "deep", PoolAuto, now); err != nil {
 			b.Fatal(err)
 		}
 	}

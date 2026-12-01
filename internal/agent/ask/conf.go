@@ -10,13 +10,13 @@ import (
 
 // runConf is a run's settings: the overlay keys typed onto it, a replayed record's, and what the phases resolve.
 type runConf struct {
-	name, fallback, profile, provider, model, tier, effort, debugFile, systemPrompt, appendSystemPrompt string
-	outputSchema, codemode, codemodeReason, runner, googleTools, host                                   string
-	agents                                                                                              agentsFlag
-	native, tools, noTools, noPersist, direct, autonomous, fleet, enableMemory                          bool
-	modelTyped, timeoutTyped                                                                            bool
-	timeout                                                                                             time.Duration
-	keepEnv, env                                                                                        []string
+	name, pool, fallback, profile, provider, model, tier, effort, debugFile, systemPrompt, appendSystemPrompt string
+	outputSchema, codemode, codemodeReason, runner, googleTools, host                                         string
+	agents                                                                                                    agentsFlag
+	native, tools, noTools, noPersist, direct, autonomous, fleet, enableMemory                                bool
+	modelTyped, timeoutTyped                                                                                  bool
+	timeout                                                                                                   time.Duration
+	keepEnv, env                                                                                              []string
 }
 
 // keySet binds the config flags to c: Set types a key onto the settings and Explicit reports it typed.

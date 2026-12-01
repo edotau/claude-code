@@ -92,10 +92,12 @@ which use defaults. File ownership, env-name refusals, relaunch and `--env`:
   `auto`; `ask --profile auto` and `label` refuse it. A batch-wide flag must agree with a line's overlay.
 - **Model routes:** vault overlay `providers` → `routing.modelRoutes` (`providers.Routing`, not a dispatch key; an
   overlay's set map replaces the whole) maps a model alias or Claude id to ordered `provider:profile` rows (`auto` =
-  any profile), e.g. `opus: ["databricks:auto","anthropic:auto"]`. `agent.TierPool` and `PickTierSlot` (used by
-  `rotateTierPool` on untyped pool-group and external-agent dispatches) expand those rows dynamically across every ready
-  non-`last_resort` profile, skipping held or unserved models, and rotate slots by live inflight load then shared
-  per-tier LRU (`providers.md` → Tier classifier order). `agent.ResolveTier` resolves a single agent's first ready row.
+  any profile), e.g. `opus: ["databricks:auto","anthropic:auto"]`. `routing.pool` sets the default tier pool (`claude`,
+  `native`, `hybrid`, `auto`; default `claude`), overridable per call via `--pool` or overlay `pool`. `agent.TierPool`
+  and `PickTierSlot` (used by `rotateTierPool` on untyped pool and external-agent dispatches) expand those rows
+  dynamically across every ready non-`last_resort` profile, skipping held or unserved models, and rotate slots by live
+  inflight load then shared per-tier LRU (`providers.md` → Tier classifier order). `agent.ResolveTier` resolves a single
+  agent's first ready row.
 - **Children:** a dispatch derives a copy of the parent's overlay plus the call's input (`Overlay.Derive`) and never
   writes back. Children take only the table's inherited keys, then their own; shell model variables and kept
   credentials do not cross. A dispatch child is fenced to the leaf's concrete profile within the inherited fence
@@ -135,7 +137,7 @@ inherited by a child (`reset` regenerates). Tighten: `yes` cannot loosen, `fence
 | `noTools`, `noPersist` | `*bool` | both | true only | yes |
 | `tools` | `*bool` | both | false only | yes |
 | `timeout` | `string` | both | yes | yes |
-| `agent`, `tier` | `string` | both | no | no |
+| `agent`, `pool`, `tier` | `string` | both | no | no |
 | `agents` | `json.RawMessage` | both | no | no |
 | `systemPrompt`, `appendSystemPrompt` | `string` | both | no | no |
 | `outputSchema`, `debugFile`, `googleTools` | `string` | both | no | no |

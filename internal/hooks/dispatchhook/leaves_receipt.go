@@ -505,7 +505,7 @@ func (a AskWords) Prompt() string {
 	return strings.Join(a.Pos, " ")
 }
 
-var askValueFlags = strings.Fields("agent agents fallback profile provider model effort workdir session debug-file " +
+var askValueFlags = strings.Fields("agent agents pool fallback profile provider model effort workdir session debug-file " +
 	"attach keep-env env overlay system-prompt append-system-prompt output-schema timeout host " +
 	"format dirs files max-files max-file-bytes rubric retry job batch jobs save spec brief " +
 	"loop-rounds loop-planner loop-budget-tokens loop-resume waves wave gate collapse profiles emit-dir codemode runner tier plan-task google-tools")

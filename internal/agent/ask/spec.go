@@ -31,7 +31,7 @@ import (
 
 // askKeys is each config flag and the overlay key it is a typed spelling of (D8); the other flags are not config.
 var askKeys = map[string]string{
-	"agent": "agent", "agents": "agents", "fallback": "fallback", "native": "native", "profile": "profile",
+	"agent": "agent", "agents": "agents", "pool": "pool", "fallback": "fallback", "native": "native", "profile": "profile",
 	"provider": "provider", "user": "identity", "model": "model", "tier": "tier", "effort": "effort", "tools": "tools",
 	"no-tools": "noTools", "no-persist": "noPersist", "debug-file": "debugFile", "keep-env": "keep", "env": "set",
 	"system-prompt": "systemPrompt", "append-system-prompt": "appendSystemPrompt", "output-schema": "outputSchema",
@@ -44,7 +44,7 @@ const endpointDirect = "direct"
 
 // askChoices are the value sets the validators own; a flag outside them takes any value.
 func askChoices() map[string][]string {
-	return map[string][]string{"fallback": route.FallbackModes, "format": agent.Formats, "effort": agentid.EffortNames(),
+	return map[string][]string{"pool": agent.PoolNames, "fallback": route.FallbackModes, "format": agent.Formats, "effort": agentid.EffortNames(),
 		"codemode": route.Codemodes, "runner": route.Runners, "tier": agent.TierNames()}
 }
 
@@ -279,7 +279,7 @@ func checkKeys(doc map[string]json.RawMessage, valid []string) error {
 
 // runKeyFields are o's per-run keys by the flag that types each: the route unit and env layer are not among them.
 func runKeyFields(o *agentconfig.Overlay) (map[string]*string, map[string]**bool) {
-	return map[string]*string{"agent": &o.Agent, "model": &o.Model, "effort": &o.Effort, "fallback": &o.Fallback,
+	return map[string]*string{"agent": &o.Agent, "pool": &o.Pool, "model": &o.Model, "effort": &o.Effort, "fallback": &o.Fallback,
 			"runner": &o.Runner, "host": &o.Host, "codemode": &o.Codemode, "tier": &o.Tier, "debug-file": &o.DebugFile,
 			"system-prompt": &o.SystemPrompt, "append-system-prompt": &o.AppendSystemPrompt,
 			"output-schema": &o.OutputSchema, "google-tools": &o.GoogleTools, "timeout": &o.Timeout},

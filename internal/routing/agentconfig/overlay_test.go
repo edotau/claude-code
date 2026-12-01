@@ -567,10 +567,10 @@ func TestOverlayRunKeysJSON(t *testing.T) {
 		t.Errorf("zero keys must all omit: %s", b)
 	}
 	f, tr := false, true
-	all := runKeys{Agent: "a", Agents: json.RawMessage(`{}`), Tier: "fast", Tools: &f, NoTools: &f, NoPersist: &tr, DebugFile: "d",
+	all := runKeys{Agent: "a", Agents: json.RawMessage(`{}`), Pool: "native", Tier: "fast", Tools: &f, NoTools: &f, NoPersist: &tr, DebugFile: "d",
 		SystemPrompt: "s", AppendSystemPrompt: "p", OutputSchema: "o", Native: &f, Autonomous: &f, Fleet: &f, EnableMemory: &f,
 		GoogleTools: "url", Timeout: "1m", File: "f"}
-	want := `{"agent":"a","agents":{},"tier":"fast","tools":false,"noTools":false,"noPersist":true,"debugFile":"d","systemPrompt":"s",` +
+	want := `{"agent":"a","agents":{},"pool":"native","tier":"fast","tools":false,"noTools":false,"noPersist":true,"debugFile":"d","systemPrompt":"s",` +
 		`"appendSystemPrompt":"p","outputSchema":"o","native":false,"autonomous":false,"fleet":false,"enableMemory":false,` +
 		`"googleTools":"url","timeout":"1m","file":"f"}`
 	b, err := json.Marshal(all)
@@ -605,6 +605,7 @@ func TestOverlayRunKeysSchemaAgrees(t *testing.T) {
 		key, v string
 		ok     bool
 	}{
+		{"pool", "", false}, {"pool", "bogus", false}, {"pool", "claude", true}, {"pool", "native", true}, {"pool", "hybrid", true}, {"pool", "auto", true},
 		{"tier", "", false}, {"tier", "huge", false}, {"tier", "deep", true},
 		{"timeout", "", false}, {"timeout", "soon", false}, {"timeout", "-1s", false}, {"timeout", "+5m", false}, {"timeout", "9m30s", true},
 		{"googleTools", "", false}, {"googleTools", "maps", false}, {"googleTools", "search,,url", false}, {"googleTools", "search,", false},

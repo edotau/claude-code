@@ -224,7 +224,7 @@ func lineRequest(l parsedLine, agentName string, base agent.RunOptions) (agent.R
 	if err := lineRoute(l, &req); err != nil {
 		return req, "", fmt.Errorf("line %d: %w", l.N, err)
 	}
-	setLineAgentGroup(&req, tl.Agent)
+	applyLinePool(&req, "", tl.Agent)
 	name, err := agent.SelectAndOverlay(cmp.Or(tl.Agent, req.Agent), req.Agents, &req)
 	if err != nil {
 		return req, "", fmt.Errorf("line %d: %w", l.N, err)
@@ -345,14 +345,16 @@ func applyLineOverlay(req *agent.RunOptions, keys *flag.FlagSet, c *runConf, fr 
 	if err := lineRunOptions(req, settleTools(ov)); err != nil {
 		return err
 	}
-	setLineAgentGroup(req, ov.Agent)
+	applyLinePool(req, ov.Pool, ov.Agent)
 	req.Runner = cmp.Or(ov.Runner, req.Runner)
 	return deriveLineOverlayDoc(req, ov)
 }
 
-func setLineAgentGroup(req *agent.RunOptions, chosen string) {
-	if chosen != "" {
-		req.AgentGroup = agent.NormalizeTierGroup(chosen)
+func applyLinePool(req *agent.RunOptions, pool, agentName string) {
+	if pool != "" {
+		req.Pool = pool
+	} else if agentName != "" {
+		req.Pool = ""
 	}
 }
 

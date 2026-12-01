@@ -183,6 +183,15 @@
     "outputSchema": {
       "type": "string"
     },
+    "pool": {
+      "enum": [
+        "claude",
+        "native",
+        "hybrid",
+        "auto"
+      ],
+      "type": "string"
+    },
     "profile": {
       "description": "registry row or auto",
       "pattern": "^[^:\\s]+$",
