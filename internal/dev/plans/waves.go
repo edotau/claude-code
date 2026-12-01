@@ -662,6 +662,9 @@ func TaskLine(t WaveTask) string {
 	if len(t.BlockedBy) > 0 {
 		parts = append(parts, "Blocked by: "+strings.Join(t.BlockedBy, ", "))
 	}
+	if t.Findings != "" {
+		parts = append(parts, "findings: "+t.Findings)
+	}
 	if len(t.Owns) > 0 {
 		parts = append(parts, "owns: "+strings.Join(t.Owns, ", "))
 	}
@@ -673,13 +676,20 @@ func checkNewTask(t WaveTask) error {
 	if t.ID == "" || t.Task == "" {
 		return errors.New("plans: a new task needs an id and a title")
 	}
-	for _, s := range slices.Concat([]string{t.ID, t.Task, t.Leaf, t.Agent, t.Profile, t.Verify}, t.Owns, t.BlockedBy) {
+	for _, s := range slices.Concat([]string{t.ID, t.Task, t.Leaf, t.Agent, t.Profile, t.Verify, t.Findings}, t.Owns, t.BlockedBy) {
 		if strings.Contains(s, " — ") || waveAttr().MatchString(s) {
 			return fmt.Errorf("plans: field %q holds an em dash separator or an attribute key such as \"profile:\"", s)
 		}
 	}
 	t.Manual = t.Agent == "in-context" || strings.HasSuffix(strings.ToUpper(t.ID), ".V")
 	return checkTask(t)
+}
+
+// UnitFile names the unit file of task id beside owned file own: <dir>/<file>_<task>.<ext>.
+func UnitFile(own, id string) string {
+	ext := filepath.Ext(own)
+	task := strings.ToLower(strings.NewReplacer(" ", "", ".", "_").Replace(strings.TrimPrefix(id, "Phase ")))
+	return strings.TrimSuffix(own, ext) + "_" + task + ext
 }
 
 // AddTask appends t's rendered line after the last task under the lock; a malformed old line is a note, not a refusal.

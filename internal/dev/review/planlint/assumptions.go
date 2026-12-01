@@ -57,6 +57,7 @@ type assumptionResult struct {
 	ByCategory    orderedCounts `json:"by_category"`
 	Verdict       string        `json:"verdict"`
 	Findings      []finding     `json:"findings"`
+	Advisory      []finding     `json:"advisory,omitempty"` // plan-shape rows; never counted in the verdict
 }
 
 type signalDef struct {
@@ -220,6 +221,7 @@ func RunAssumptions(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	}
 
 	verdict := assumptionVerdict(len(findings))
+	advisory := shapeFindings(text)
 
 	var err error
 	if jsonOut {
@@ -230,9 +232,13 @@ func RunAssumptions(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			ByCategory:    counts,
 			Verdict:       verdict,
 			Findings:      findings,
+			Advisory:      advisory,
 		})
 	} else {
 		err = printAssumptions(stdout, source, findings, groups, verdict)
+		if err == nil {
+			err = printAdvisory(stdout, advisory)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "claude-code plan assumptions: error: writing output: %v\n", err)
@@ -339,4 +345,101 @@ func parseInputJSONArgs(tool, about string, args []string, stdout, stderr io.Wri
 		return "-", false, 2, true
 	}
 	return input, *jsonFlag, 0, false
+}
+
+var (
+	placeholderRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bTBD\b|\bTODO\b|<[^<>\s/][^<>]*>`) })
+	codeSpanRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`]*`") })
+	taskStartRe   = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s*- \[[ xX]\]\s+(Phase\s+\d+\.(?:\d+|[vV]))\b`)
+	})
+	phaseHeadRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^###\s+Phase\s+\d+`) })
+	shapeHeadingRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^#{1,3}\s`) })
+	ownsAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bowns:\s*\S`) })
+	leafAttrRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bleaf:\s*\S`) })
+	liveCheckRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\blive\s+check\b`) })
+)
+
+// shapeFindings is the advisory plan-shape self-check; its rows never move the verdict.
+func shapeFindings(text string) []finding {
+	var out []finding
+	add := func(line int, cat, matched, msg string) {
+		out = append(out, finding{Line: line, Category: cat, Matched: matched, Message: msg, Context: textutil.TruncateRunes(matched, 120)})
+	}
+	lines := splitLines(text)
+	fenced := false
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			continue
+		}
+		if m := placeholderRe().FindString(codeSpanRe().ReplaceAllString(l, "")); m != "" && !fenced {
+			add(i+1, "placeholder", m, "Placeholder text. Replace it with the real content.")
+		}
+	}
+	shapeTasks(lines, add)
+	shapePhases(lines, add)
+	return out
+}
+
+// shapeTasks flags each non-manual task whose joined text lacks an owns: or leaf: attribute.
+func shapeTasks(lines []string, add func(int, string, string, string)) {
+	for i, l := range lines {
+		m := taskStartRe().FindStringSubmatch(l)
+		if m == nil || strings.HasSuffix(strings.ToUpper(m[1]), ".V") {
+			continue
+		}
+		var task strings.Builder
+		task.WriteString(l)
+		for _, c := range lines[i+1:] {
+			if strings.TrimSpace(c) == "" || !strings.HasPrefix(c, " ") || strings.HasPrefix(strings.TrimSpace(c), "- ") {
+				break
+			}
+			task.WriteString(" " + c)
+		}
+		if !ownsAttrRe().MatchString(task.String()) {
+			add(i+1, "task-no-owns", m[1], "Task has no owns: attribute.")
+		}
+		if !leafAttrRe().MatchString(task.String()) {
+			add(i+1, "task-no-leaf", m[1], "Task has no leaf: attribute.")
+		}
+	}
+}
+
+// shapePhases flags each "### Phase N" section with no fenced gate command or no live check.
+func shapePhases(lines []string, add func(int, string, string, string)) {
+	for i, l := range lines {
+		if !phaseHeadRe().MatchString(l) {
+			continue
+		}
+		end := len(lines)
+		for j := i + 1; j < len(lines); j++ {
+			if shapeHeadingRe().MatchString(lines[j]) {
+				end = j
+				break
+			}
+		}
+		body := strings.Join(lines[i+1:end], "\n")
+		head := strings.TrimSpace(strings.TrimLeft(l, "# "))
+		if strings.Count(body, "```") < 2 {
+			add(i+1, "phase-no-gate", head, "Phase has no fenced gate command.")
+		}
+		if !liveCheckRe().MatchString(body) {
+			add(i+1, "phase-no-live-check", head, "Phase has no live check.")
+		}
+	}
+}
+
+// printAdvisory appends the advisory rows after the main report; no rows print nothing.
+func printAdvisory(dst io.Writer, rows []finding) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Advisory plan-shape checks: %d\n", len(rows))
+	for _, r := range rows {
+		fmt.Fprintf(&b, "  [%s] L%d: %s (%s)\n", r.Category, r.Line, r.Message, textutil.TruncateRunes(r.Matched, 80))
+	}
+	_, err := io.WriteString(dst, b.String())
+	return err
 }

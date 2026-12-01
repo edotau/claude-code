@@ -590,9 +590,14 @@ func addFlags(fs *flag.FlagSet) (*bool, func(id string) plans.WaveTask) {
 	fs.StringVar(&t.Profile, "profile", "", "with --add: the profile")
 	fs.StringVar(&t.Verify, "verify", "", "with --add: the verify command")
 	blocked := fs.String("blocked-by", "", "with --add: comma-separated task ids that must be done first")
+	fs.StringVar(&t.Findings, "findings", "", "with --add: the findings the task fixes")
 	owns := fs.String("owns", "", "with --add: comma-separated owned files")
+	unit := fs.Bool("unit", false, "with --add: own the unit file <dir>/<file>_<task>.<ext> of the first --owns entry")
 	return add, func(id string) plans.WaveTask {
 		t.ID, t.Owns, t.BlockedBy = id, textutil.SplitCSV(*owns), textutil.SplitCSV(*blocked)
+		if *unit && len(t.Owns) > 0 {
+			t.Owns = []string{plans.UnitFile(t.Owns[0], id)}
+		}
 		return t
 	}
 }
@@ -683,6 +688,6 @@ func planSpec() *helptext.Node {
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},
 			{Name: "verify", IsBool: true, Hidden: true}, {Name: "sha", Hidden: true}, {Name: "task"}, {Name: "session", Hidden: true}, helptext.CompletionFormatFlag()}},
 		"task": {Flags: []helptext.Flag{helptext.BoolFlag("done"), {Name: "lane"}, helptext.BoolFlag("reopen"), {Name: "strike"}, {Name: "sha"}, {Name: "plan"}, {Name: "reason"}, {Name: "evidence"},
-			helptext.BoolFlag("add"), {Name: "title"}, {Name: "leaf"}, {Name: "agent"}, {Name: "profile"}, {Name: "verify"}, {Name: "blocked-by"}, {Name: "owns"}}},
+			helptext.BoolFlag("add"), {Name: "title"}, {Name: "leaf"}, {Name: "agent"}, {Name: "profile"}, {Name: "verify"}, {Name: "blocked-by"}, {Name: "owns"}, {Name: "findings"}, helptext.BoolFlag("unit")}},
 	}}
 }
