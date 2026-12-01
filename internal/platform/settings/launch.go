@@ -74,6 +74,9 @@ func userSettings() [][]byte {
 // PluginDirsEnv is the variable Claude Code reads its plugin folders from.
 const PluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
 
+// seededPluginDirs is the literal older templates seeded into settings.json; PluginDirs replaces it at launch.
+const seededPluginDirs = "~/.claude/mods/slash-usage:~/.claude/mods/dispatch-spawn:~/.claude/mods/codemode"
+
 // launchMods are the mods/ plugins every harness launch loads, in load order.
 var launchMods = []string{"slash-usage", "dispatch-spawn", "codemode"}
 
@@ -103,7 +106,10 @@ func missingTemplateKeys(tmpl []byte, files ...[]byte) map[string]any {
 		var u map[string]any
 		_ = json.Unmarshal(f, &u)
 		userEnv, _ := u["env"].(map[string]any)
-		for k := range userEnv {
+		for k, v := range userEnv {
+			if k == PluginDirsEnv && v == seededPluginDirs { // a seeded copy of the old default is no user choice
+				continue
+			}
 			delete(env, k)
 		}
 		for k := range u {

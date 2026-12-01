@@ -42,5 +42,9 @@ func TestPluginDirsFollowConfigDir(t *testing.T) {
 		if first != want {
 			t.Errorf("config dir %s: first plugin dir = %s, want %s", dir, first, want)
 		}
+		seeded := []byte(`{"env":{"` + PluginDirsEnv + `":"` + seededPluginDirs + `"}}`)
+		if got, _ := missingTemplateKeys([]byte(`{}`), seeded)["env"].(map[string]any); got[PluginDirsEnv] != PluginDirs() {
+			t.Errorf("config dir %s: a seeded old default kept %v, want %s", dir, got[PluginDirsEnv], PluginDirs())
+		}
 	}
 }
