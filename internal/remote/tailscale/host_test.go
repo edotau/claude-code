@@ -326,3 +326,11 @@ func BenchmarkCachedStatus(b *testing.B) {
 		})
 	}
 }
+
+// Only literal Host names are alias candidates: patterns, comments and Match blocks name none.
+func TestSSHHostLiterals(t *testing.T) {
+	conf := "Host WK work-* !x  # note\n  HostName box.example.ts.net\nHost=other wk\nMatch host y\n"
+	if got := sshHostLiterals(conf); !slices.Equal(got, []string{"wk", "other"}) {
+		t.Fatalf("literals = %v, want [wk other]", got)
+	}
+}

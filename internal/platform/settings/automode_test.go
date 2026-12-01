@@ -1,6 +1,9 @@
 package settings
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLaunchSettingsOverlay(t *testing.T) {
 	for _, tc := range []struct {
@@ -9,7 +12,7 @@ func TestLaunchSettingsOverlay(t *testing.T) {
 		wantRC     bool
 	}{{"anthropic", false, false}, {"databricks", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc, err := LaunchSettings(tc.databricks, "")
+			doc, err := LaunchSettings(tc.databricks, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,5 +50,21 @@ func TestMissingTemplateEnv(t *testing.T) {
 		if keys != tc.want || (tc.name == "missing" && got["A"] != "1") {
 			t.Fatalf("%s: got %v, want keys %s", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Owner hosts reach the classifier only through the launch layer's Environment list.
+func TestLaunchSettingsNamesOwnerHosts(t *testing.T) {
+	doc, err := LaunchSettings(false, "", []string{"box, box.example.ts.net, 100.64.0.9, wk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := doc["autoMode"].(map[string]any)["environment"].([]any)
+	if last, _ := env[len(env)-1].(string); !strings.Contains(last, "100.64.0.9, wk") {
+		t.Fatalf("environment = %v, want the owner hosts line last", env)
+	}
+	plain, _ := LaunchSettings(false, "", nil)
+	if got, _ := plain["autoMode"].(map[string]any)["environment"].([]any); len(got) != len(env)-1 {
+		t.Fatalf("no hosts: environment has %d entries, want %d", len(got), len(env)-1)
 	}
 }
