@@ -55,7 +55,7 @@ dispatch-cutoffs | cache | 1 | state/harness/agent/cutoffs.json | internal/agent
 dispatch-events | log | 1 | state/harness/dispatch/*.events.jsonl | internal/agent/wire | clean:dispatch-log
 dispatch-record | record | 1 | state/harness/dispatch/*.json | internal/agent | clean:dispatch-log
 doctor-review-probe | log | 1 | state/harness/doctor/review-probes.jsonl | internal/dev/doctor | keep
-guidance-db | derived | 1 | state/harness/instruction/guidance.db | internal/agent/instruction | clean:removed; rebuilt by claude-code index --write
+guidance-db | derived | 1 | state/harness/instruction/guidance.db | internal/agent/instruction | keep
 land-attempts | log | 1 | state/harness/worktree/land-attempts.jsonl | internal/dev/worktree | keep
 land-queue | record | 1 | state/harness/worktree/land-queue.json | internal/dev/worktree | keep
 live-request | wire | 1 | - | internal/agent/wire | keep

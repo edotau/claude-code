@@ -28,7 +28,7 @@ var _ = schemas.Register(schemas.Format{
 	Kind:    schemas.Derived,
 	Glob:    func() string { return DBPath(paths.ConfigDir()) },
 	Version: guidanceSchemaVersion,
-	Clean:   "removed; rebuilt by claude-code index --write",
+	Keep:    "derived; rebuilt by claude-code index --write",
 })
 
 // Section is one pre-chunked markdown section indexed in guidance.db.
