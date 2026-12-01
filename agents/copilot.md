@@ -2,7 +2,7 @@
 name: copilot
 description: |
   Test repair, mechanical edits, review and authorized LAST-MILE landings as copilot: a scoped terminal leaf whose work
-  runs as one typed `claude-code agents ask` with overlay `{"agent":"copilot","codemode":"on"}` on the Databricks route.
+  runs as one typed `claude-code agents ask` with overlay `{"agent":"copilot"}` on the Databricks route.
 color: cyan
 tools: [Bash]
 model: haiku
@@ -32,7 +32,7 @@ The one ask (PATH is the file `claude-code agents brief --path copilot` prints; 
 brief has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"copilot","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"copilot","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
 ```
 
 Keep the baked `"profile":"auto"` and omit `model` unless the dispatch explicitly names one: the profile rotates
