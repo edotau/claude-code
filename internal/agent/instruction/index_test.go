@@ -79,6 +79,21 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 	}
 }
 
+func TestBlockIgnoresManualIndexHeadings(t *testing.T) {
+	root := seedIndexFixture(t)
+	cases := []string{
+		"Owns: internal/pkg/a.go" + BlockHeader,
+		"Owns: internal/pkg/a.go" + BlockHeader + "- unrelated manual note\n",
+		"Owns: internal/pkg/a.go" + BlockHeader + "- quoted note\n\nMore prose.",
+	}
+	for _, prompt := range cases {
+		block, err := Block(root, root, prompt)
+		if err != nil || !strings.Contains(block, "rules/harness/go.md") {
+			t.Errorf("Block(%q) = %q, %v; want generated block", prompt, block, err)
+		}
+	}
+}
+
 func TestMarkdownRendersWhenAndSkillPaths(t *testing.T) {
 	root := seedIndexFixture(t)
 	rows, err := Build(root)
