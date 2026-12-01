@@ -1,8 +1,12 @@
 ---
 when: working on Pi runner, carried asks, or coworker code mode
 paths:
-  - "internal/agent/**"
-  - "internal/driver/**"
+  - "internal/driver/pi/**"
+  - "internal/assets/pi/**"
+  - "internal/agent/pi*.go"
+  - "internal/agent/localhop*.go"
+  - "internal/agent/ask/carry*.go"
+  - "internal/agent/tools/pinode*.go"
 ---
 # Pi and carried asks
 

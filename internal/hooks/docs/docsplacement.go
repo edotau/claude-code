@@ -312,7 +312,7 @@ func docsPlacementPath(ctx context.Context, in *core.Input, path string, stderr 
 	// Canonicalize: a write spelled through a symlink would never equal git's realpath and would pass the gate.
 	abs := paths.Real(path)
 	dir, base := filepath.Dir(abs), filepath.Base(abs)
-	// The harness's own docs/ holds only images and templates; anything else there is a retired home.
+	// The harness's own docs/ holds only images, templates and reference; anything else there is a retired home.
 	config := paths.Real(paths.ConfigDir())
 	if harnessDocs := filepath.Join(config, "docs"); paths.Within(abs, harnessDocs) {
 		return harnessDocsPlacement(ctx, in, stderr, config, harnessDocs, abs, base)
@@ -350,9 +350,9 @@ func repoDocsPlacement(ctx context.Context, in *core.Input, stderr io.Writer, di
 	return blockPlacement(stderr, base, assets.HookDocsWhere(dir, inDocs), planHome(in, root))
 }
 
-// harnessDocsPlacement gates a write under the harness's own docs/: images and templates and tracked files pass.
+// harnessDocsPlacement gates writes under harness docs/: images, templates, reference and tracked files pass.
 func harnessDocsPlacement(ctx context.Context, in *core.Input, stderr io.Writer, config, harnessDocs, abs, base string) int {
-	for _, tier := range []string{"images", "templates"} {
+	for _, tier := range []string{"images", "templates", "reference"} {
 		if paths.Within(abs, filepath.Join(harnessDocs, tier)) {
 			return core.ExitProceed
 		}

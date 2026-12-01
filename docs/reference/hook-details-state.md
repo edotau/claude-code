@@ -1,13 +1,7 @@
----
-when: inspecting worktree, docs, memory, secrets, watchdog, or pi-guard hook mechanics
-paths:
-  - "internal/hooks/**"
-  - "internal/platform/settings/hookspec.go"
----
 # Hook details (2) — worktree, docs, memory, secrets and watchdog hooks
 
 Mechanism detail for the remaining ¶ rows of `rules/harness/hooks.md` → Event → hook matrix; safety-scan, rtk and the
-dispatch hooks are in `rules/harness/hook-details.md`.
+dispatch hooks are in `docs/reference/hook-details.md`.
 
 ## worktree-claim-check
 

@@ -1,16 +1,10 @@
----
-when: inspecting safety-scan, rtk-rewrite, or dispatch hook mechanics
-paths:
-  - "internal/hooks/**"
-  - "internal/platform/settings/hookspec.go"
----
 # Hook details — full matrix cells
 
 Mechanism detail for the ¶ rows of `rules/harness/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of
 each, and the guardrails an agent needs before acting).
 
 The worktree, docs-placement, docs-plan, memory, secrets, watchdog and pi-guard cells:
-`rules/harness/hook-details-state.md`.
+`docs/reference/hook-details-state.md`.
 
 ## safety-scan
 

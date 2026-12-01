@@ -325,7 +325,7 @@ func TestDocsPlacementExcludedLocalDoc(t *testing.T) {
 	}
 }
 
-// TestDocsPlacementHarnessDocsTreeExempt: only docs/images and docs/templates pass; docs/templates-evil still blocks.
+// TestDocsPlacementHarnessDocsTreeExempt: only docs/images, templates and reference pass; templates-evil still blocks.
 func TestDocsPlacementHarnessDocsTreeExempt(t *testing.T) {
 	harness := ignoredDocsRepo(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", harness)
@@ -333,6 +333,7 @@ func TestDocsPlacementHarnessDocsTreeExempt(t *testing.T) {
 	for name, want := range map[string]int{
 		"knowledge/topic.md": core.ExitBlock, "knowledge/repo/x.md": core.ExitBlock, "images/n.md": core.ExitProceed,
 		"templates/README.md": core.ExitProceed, "templates/examples/memory/index.md": core.ExitProceed,
+		"reference/hook-details.md": core.ExitProceed, "reference-evil/x.md": core.ExitBlock,
 		"handoffs/HANDOFF.md": core.ExitBlock, "reports/repo/y.md": core.ExitBlock, "plans/2026-09-09-x.md": core.ExitBlock,
 		"other/x.md": core.ExitBlock, "templates-evil/x.md": core.ExitBlock,
 	} {

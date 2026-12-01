@@ -151,10 +151,7 @@ Claude-only (>0), credits Copilot-only (integer ≥30). `timeout` (R12; a positi
 Top-level `codexNetwork` enables network in `workspace-write`; `cloud` uses vendor cloud with its own login. `file`
 is launch-config only.
 
-- **No Anthropic account for external agents** (owner, 2026-11-30): codex, copilot, gemini, opencode and pi never
-  use the `anthropic` rows, `ANTHROPIC_API_KEY`/`ANTHROPIC_KEY` or a claude.ai login. Overlay and pins refuse them,
-  ladders skip the rows, child env drops the keys even under `HARNESS_KEEP_ENV`, the advisor refuses them
-  (`agent.Serves`, `ask.canUse`, `proc.ScrubAgentCredentials`).
+- External agents never use Anthropic accounts or keys: `credentials-proxy.md` → Credentials.
 
 ## Model precedence
 
