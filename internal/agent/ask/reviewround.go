@@ -637,13 +637,8 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 	tree := st.Tree
 	st, err := updateReview(st.ID, func(s *reviewFile) error {
 		r := s.addRound(reports)
-		if previous.ID != s.ID {
-			if fresh, err := loadReview(previous.ID); err == nil {
-				previous = fresh
-			}
-			carryFindings(r, slices.DeleteFunc(previous.openFindings(), func(f roundFinding) bool {
-				return slices.ContainsFunc(previous.Settled, func(s roundFinding) bool { return s.ID == f.ID || sameIssue(s, f) })
-			}))
+		if err := carryPriorFindings(r, s.ID, previous); err != nil {
+			return err
 		}
 		s.Reviewed, s.ReviewedTree, s.Tree = reviewed, cursor, cmp.Or(s.Tree, tree)
 		return nil

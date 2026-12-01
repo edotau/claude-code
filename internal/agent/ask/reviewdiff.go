@@ -81,6 +81,19 @@ func (st reviewFile) openFindings() []roundFinding {
 	})
 }
 
+// carryPriorFindings reloads a distinct prior ledger from disk before carrying unresolved findings.
+func carryPriorFindings(r *reviewRound, curID string, previous reviewFile) error {
+	if previous.ID == "" || previous.ID == curID {
+		return nil
+	}
+	fresh, err := loadReview(previous.ID)
+	if err != nil {
+		return fmt.Errorf("reload prior review %s: %w", previous.ID, err)
+	}
+	carryFindings(r, fresh.openFindings())
+	return nil
+}
+
 // carryFindings keeps unresolved issues when a delta omits them, remapping colliding IDs across ledgers.
 func carryFindings(r *reviewRound, open []roundFinding) {
 	used := map[string]bool{}

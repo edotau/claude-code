@@ -361,3 +361,35 @@ func TestCheckCiteToleratesTrailingRationaleAndChurnSkipsLow(t *testing.T) {
 		t.Error("LOW finding inside prior fix span triggered churn")
 	}
 }
+
+func TestCarryPriorFindingsReloadsAndPropagatesError(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	prev := newReviewFile("head", "head", nil)
+	prev.addRound([]reviewReport{report("codex", finding("HIGH", "a.go", 3, "stale bug"))})
+	if err := prev.save(); err != nil {
+		t.Fatal(err)
+	}
+	staleSnapshot := prev // captured before concurrent resolution on disk
+	if err := prev.resolve(t.TempDir(), "codex-1-1", "fix", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := prev.save(); err != nil {
+		t.Fatal(err)
+	}
+	var round reviewRound
+	if err := carryPriorFindings(&round, "other-ledger", staleSnapshot); err != nil {
+		t.Fatalf("carryPriorFindings reload: %v", err)
+	}
+	if len(round.Findings) != 0 {
+		t.Fatalf("findings = %+v, want resolved finding excluded", round.Findings)
+	}
+	if err := carryPriorFindings(&round, "other-ledger", reviewFile{}); err != nil {
+		t.Fatalf("empty previous id errored: %v", err)
+	}
+	if err := os.Remove(filepath.Join(reviewDir(), prev.ID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := carryPriorFindings(&round, "other-ledger", staleSnapshot); err == nil {
+		t.Fatal("missing prior ledger should return error, not fall back to stale snapshot")
+	}
+}
