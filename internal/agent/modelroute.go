@@ -341,6 +341,21 @@ func resolveOn(p *providers.Provider, source string, q ModelQuery, now time.Time
 	}
 	aliasNote(&r)
 	r.Effort = cmp.Or(r.Effort, q.Effort)
+	err := routeServes(&r, p, q.menuIn())
+	if err != nil && q.Model == "" && q.PinModel != "" {
+		return pinFallbackRoute(r, p, q, err, now)
+	}
+	return r, err
+}
+
+// pinFallbackRoute re-spells an unserved record pin to the row default and re-checks servability.
+func pinFallbackRoute(r ModelRoute, p *providers.Provider, q ModelQuery, err error, now time.Time) (ModelRoute, error) {
+	wire, perr := pinFallback(&r, p, q, err, now)
+	if perr != nil {
+		return ModelRoute{}, perr
+	}
+	r.Model = wire
+	r.Effort = cmp.Or(r.Effort, q.Effort)
 	return r, routeServes(&r, p, q.menuIn())
 }
 
@@ -611,9 +626,13 @@ func agyEffort(r *ModelRoute) error {
 	return fmt.Errorf("%w: %s on %s takes effort %s, not %q", ErrModelRoute, r.Model, r.Agent, strings.Join(accepted, ", "), r.Effort)
 }
 
-// geminiFamilyBad: a tier alias keeps agy's Gemini default; its own Claude and GPT-OSS run on its own sign-in only.
+// geminiFamilyBad: a tier alias keeps agy's Gemini default; its own login serves only models agy lists efforts for.
 func geminiFamilyBad(r *ModelRoute, p *providers.Provider, fam models.Family) bool {
 	if fam == models.FamilyGemini {
+		if p.Auth.Login == agentid.Gemini {
+			_, _, known := models.Resolve(r.Model)
+			return known && len(models.AcceptedEfforts(r.Agent, r.Model)) == 0
+		}
 		return false
 	}
 	return r.Alias != "" || GeminiKeyRow(p) || !GeminiGatewayRow(p) && len(models.AcceptedEfforts(r.Agent, r.Model)) == 0

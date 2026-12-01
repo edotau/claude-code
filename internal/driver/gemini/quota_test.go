@@ -224,7 +224,7 @@ func TestQuotaLineFitsEightyColumns(t *testing.T) {
 
 func TestCheckHoldsEveryModelOfAZeroPool(t *testing.T) {
 	for pool, want := range map[string][]string{
-		"Gemini Models":         {"gemini-4-argon", "gemini-4-hydrogen", "gemini-3-8-flash"},
+		"Gemini Models":         {"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"},
 		"Claude and GPT models": {"claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b"},
 	} {
 		out := strings.Replace(usageSample, pool+"\tWeekly Limit Remaining\t"+map[string]string{"Gemini Models": "96", "Claude and GPT models": "99"}[pool]+"%", pool+"\tWeekly Limit Remaining\t0%", 1)

@@ -927,7 +927,7 @@ func TestGateModelCellQuota(t *testing.T) {
 	eng := &fakeRunner{name: "gemini"}
 	disp := Dispatch{Agent: eng, Account: "google·antigravity"}
 	req := RunOptions{Agent: "gemini", Provider: "antigravity", Model: "sonnet", CellModel: true, Prompt: standardBrief}
-	const model = "gemini-4-hydrogen"
+	const model = "gemini-4-carbon"
 	now := time.Now()
 	if err := markModelDead(disp.Account, model, now.Add(time.Minute), now); err != nil {
 		t.Fatal(err)

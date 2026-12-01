@@ -39,7 +39,7 @@ func TestPickFollowsLadder(t *testing.T) {
 	}
 	def := []string{"codex/openai·chatgpt/gpt-6.1-sol", "claude/anthropic·ultra/claude-sonnet-5-5",
 		"opencode/opencode·zen-free/opencode/deepseek-v4.1-flash-free", "opencode/opencode·go/opencode-go/kimi-k3.1-pro",
-		"gemini/google·antigravity/gemini-3.8-flash"}
+		"gemini/google·antigravity/gemini-4-carbon"}
 	if got := order(pickAt("")); !slices.Equal(got, def) {
 		t.Errorf("default ladder order =\n%v\nwant\n%v", got, def)
 	}

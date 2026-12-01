@@ -54,7 +54,7 @@ func TestResolveModel(t *testing.T) {
 		{"gemini", "dev", "claude-sonnet-5-5", "databricks-claude-sonnet-5-5"},
 		{"gemini", "antigravity", "claude-sonnet-5-5-medium", "claude-sonnet-5-5"},
 		{"gemini", "antigravity", "gpt-oss-120b", "gpt-oss-120b"},
-		{"gemini", "antigravity", "gemini-3-8-flash-high", "gemini-3.8-flash"},
+		{"gemini", "antigravity", "gemini-4-carbon-high", "gemini-4-carbon"},
 	}
 	for _, c := range cells {
 		r, err := resolveQ(reg, ModelQuery{Agent: c.agent, Profile: c.profile, Model: c.model}, time.Now())
@@ -170,6 +170,7 @@ func TestResolveModelRefuses(t *testing.T) {
 		{"gemini", "dev", "gpt-6-1-sol"},
 		{"gemini", "antigravity", "gpt-oss-120b-high"}, {"gemini", "antigravity", "claude-sonnet-5-5-xhigh"},
 		{"gemini", "antigravity", "gemini-3-8-flash-xhigh"}, {"gemini", "antigravity", "gemini-4-argon-xhigh"},
+		{"gemini", "antigravity", "gemini-4-carbon-xhigh"},
 		{"gemini", "antigravity", "claude-haiku-5-5"}, {"gemini", "antigravity", "databricks-claude-haiku-5-5"},
 	} {
 		if _, err := resolveQ(reg, ModelQuery{Agent: c[0], Profile: c[1], Model: c[2], Session: "prod"}, time.Now()); !errors.Is(err, ErrModelRoute) {
@@ -183,8 +184,12 @@ func TestResolveModelRefuses(t *testing.T) {
 			t.Errorf("%s --profile %s %s = %+v, %v; want %s", c[0], c[1], c[2], r, err, c[3])
 		}
 	}
-	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "dev", Model: "opus", Session: "prod"}, time.Now()); err != nil || r.Model != "databricks-gemini-4-argon" {
-		t.Errorf("gemini --profile dev opus = %+v, %v; want databricks-gemini-4-argon", r, err)
+	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "dev", Model: "opus", Session: "prod"}, time.Now()); err != nil || r.Model != "databricks-gemini-4-neon" {
+		t.Errorf("gemini --profile dev opus = %+v, %v; want databricks-gemini-4-neon", r, err)
+	}
+	// a stale Databricks argon pin falls back to antigravity's opus default (gemini-4-neon)
+	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "antigravity", PinModel: "databricks-gemini-4-argon"}, time.Now()); err != nil || r.Model != "gemini-4-neon" {
+		t.Errorf("stale argon pin on antigravity = %+v, %v; want gemini-4-neon fallback", r, err)
 	}
 }
 
@@ -250,7 +255,7 @@ func TestAgyOwnTarget(t *testing.T) {
 	g := routeRegistry(t).Providers["antigravity"]
 	for _, c := range []struct{ model, want string }{
 		{"claude-sonnet-5-5-medium", "claude-sonnet-5-5-medium"}, {"claude-sonnet-5-5", "claude-sonnet-5-5"},
-		{"gpt-oss-120b", "gpt-oss-120b"}, {"gemini-3-8-flash-high", "gemini-3.8-flash-high"},
+		{"gpt-oss-120b", "gpt-oss-120b"}, {"gemini-4-carbon-high", "gemini-4-carbon-high"},
 		{"gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-xhigh"},
 	} {
 		tg, ok, err := agyOwnTarget(RunOptions{Agent: "gemini", Model: c.model}, g)
@@ -258,7 +263,7 @@ func TestAgyOwnTarget(t *testing.T) {
 			t.Errorf("%s = %q, %v, %v; want %q", c.model, tg.Model, ok, err, c.want)
 		}
 	}
-	for _, m := range []string{"gpt-oss-120b-high", "claude-sonnet-5-5-xhigh", "gemini-3-8-flash-xhigh"} {
+	for _, m := range []string{"gpt-oss-120b-high", "claude-sonnet-5-5-xhigh", "gemini-4-carbon-xhigh"} {
 		if _, _, err := agyOwnTarget(RunOptions{Agent: "gemini", Model: m}, g); err == nil || !strings.Contains(err.Error(), "takes effort") {
 			t.Errorf("%s: err = %v; want the accepted levels named", m, err)
 		}
@@ -284,13 +289,13 @@ func TestResolveModelGeminiNoProfile(t *testing.T) {
 			t.Errorf("%s: got %s, %v; want %s", c.name, r.Profile, err, c.profile)
 		}
 	}
-	q := ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-argon", Profile: "antigravity", Session: "dev"}
-	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-argon" {
+	q := ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-neon", Profile: "antigravity", Session: "dev"}
+	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-neon" {
 		t.Errorf("explicit --profile antigravity must win and spell the id bare: %+v, %v", r, err)
 	}
 	reg.Default = "antigravity"
-	q = ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-argon", PinProfile: "antigravity"}
-	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-argon" {
+	q = ModelQuery{Agent: "gemini", Model: "databricks-gemini-4-neon", PinProfile: "antigravity"}
+	if r, err := resolveQ(reg, q, time.Now()); err != nil || r.Profile != "antigravity" || r.Model != "gemini-4-neon" {
 		t.Errorf("no Databricks row anywhere must run on the own sign-in, bare: %+v, %v", r, err)
 	}
 }

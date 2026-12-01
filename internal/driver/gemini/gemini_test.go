@@ -499,10 +499,10 @@ func TestGeminiSessionFirstPinOnlyWhenConsulted(t *testing.T) {
 		wantProv, wantModel, wantErr  string
 	}{
 		{"A model pin on the Google login", "dev", "", "gemini-4-hydrogen", agent.RunOptions{}, "antigravity", "gemini-4-hydrogen", ""},
-		{"B a session row gemini cannot serve leaves the pin unconsulted", "dev", "gw", "gemini-3.8-flash", agent.RunOptions{}, "antigravity", "gemini-3.8-flash", ""},
+		{"B a session row gemini cannot serve leaves the pin unconsulted", "dev", "gw", "gemini-4-carbon", agent.RunOptions{}, "antigravity", "gemini-4-carbon", ""},
 		{"C a gateway session with another row pinned stays on the Google login", "gw", "dev", "", agent.RunOptions{}, "antigravity", "", ""},
 		{"C gateway session without a pin stays on the Google login", "gw", "", "", agent.RunOptions{}, "antigravity", "", ""},
-		{"D --model beats the record model", "dev", "gw", "gemini-3.8-flash", agent.RunOptions{Model: "gemini-3.7-flash"}, "antigravity", "gemini-3.7-flash", ""},
+		{"D --model beats the record model", "dev", "gw", "gemini-4-carbon", agent.RunOptions{Model: "gemini-4-hydrogen"}, "antigravity", "gemini-4-hydrogen", ""},
 		{"D --provider beats the record profile", "dev", "gw", "", agent.RunOptions{Provider: "dev"}, "dev", "", ""},
 		{"E own-login label is a valid pin", "dev", "antigravity", "", agent.RunOptions{}, "antigravity", "", ""},
 		{"E a pin naming no row is refused only when consulted", "dev", "nosuch", "", agent.RunOptions{}, "antigravity", "", ""},
@@ -574,7 +574,7 @@ func TestVendorPassesThroughWhenUnroutable(t *testing.T) {
 func TestOwnLoginProfileForwardsResolvedModelWithoutOffer(t *testing.T) {
 	agenttest.LaunchHermetic(t)
 	fake := pathstest.FakeVendor(t, "agy", "")
-	const model = "gemini-3.8-flash-high"
+	const model = "gemini-4-carbon-high"
 	o, args, err := agent.ParseArgs([]string{"--profile", "antigravity", "--model", model, "-p", "hi"}, false)
 	if err != nil {
 		t.Fatal(err)

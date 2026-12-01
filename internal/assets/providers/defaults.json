@@ -120,10 +120,10 @@
           "login": "gemini"
         },
         "models": {
-          "opus": "gemini-4-argon",
-          "sonnet": "gemini-4-hydrogen",
+          "opus": "gemini-4-neon",
+          "sonnet": "gemini-4-carbon",
           "haiku": "gemini-4-hydrogen-low",
-          "fable": "gemini-4-argon"
+          "fable": "gemini-4-neon"
         }
       },
       "gemini-api": {
@@ -134,10 +134,10 @@
           "env": "GEMINI_API_KEY"
         },
         "models": {
-          "opus": "gemini-4-argon",
-          "sonnet": "gemini-4-hydrogen",
+          "opus": "gemini-4-neon",
+          "sonnet": "gemini-4-carbon",
           "haiku": "gemini-4-hydrogen-low",
-          "fable": "gemini-4-argon"
+          "fable": "gemini-4-neon"
         }
       }
     },
