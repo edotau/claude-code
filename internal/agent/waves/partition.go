@@ -161,6 +161,12 @@ func PrintPartition(res plans.PartitionResult) int {
 	}
 	c := res.Counts
 	fmt.Printf("mode: %s (%d files, %d dirs, %d packages)\n", res.Mode, c.Files, c.Directories, c.Packages)
+	if len(res.Phases) > 0 {
+		fmt.Printf("phases: %s\n", strings.Join(res.Phases, " "))
+	}
+	if res.PlanReview != "" {
+		fmt.Printf("plan review: %s\n", res.PlanReview)
+	}
 	if res.Large {
 		fmt.Printf("%s\n\n", partitionLargeLine(res))
 	}

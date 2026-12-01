@@ -258,6 +258,10 @@ func printPlanPartition(r planPartitionPreview) {
 	for _, id := range slices.Sorted(maps.Keys(r.Held)) {
 		fmt.Printf("held: %s: %s\n", id, r.Held[id])
 	}
+	for _, file := range slices.Sorted(maps.Keys(r.Hot)) {
+		fmt.Printf("hot: %s queued %d: %s\n", file, len(r.Hot[file]), strings.Join(r.Hot[file], ", "))
+	}
+	printPartitionTable(r)
 	fmt.Println("spread (read-only preview; effective overlay fence respected; cooling routes skipped, no rotation stamps):")
 	for _, row := range r.Routes {
 		if row.Reason != "" {
@@ -272,6 +276,32 @@ func printPlanPartition(r planPartitionPreview) {
 	fmt.Println("note: wave-1 commands use one-task JSONL plans retaining source IDs, run concurrently up to the machine ceiling. The source plan is unchanged. Re-run partition as leaves land; future routes are previews, not reservations.")
 	fmt.Println("wave-1 dispatch (generated plan; nothing has run):")
 	fmt.Print(r.Dispatch)
+}
+
+// printPartitionTable prints one row per open task, then the collector's review, land and head test rows.
+func printPartitionTable(r planPartitionPreview) {
+	routes := map[string]planRoutePreview{}
+	for _, row := range r.Routes {
+		routes[row.ID] = row
+	}
+	fmt.Println("dispatch table (task | owned files | blocked by | agent | profile):")
+	for _, t := range r.Tasks {
+		if t.Done {
+			continue
+		}
+		pick := routes[t.ID]
+		agentName, profile := cmp.Or(pick.Agent, t.Agent, "main session"), "-"
+		if pick.Profile != "" {
+			profile = pick.Provider + "·" + pick.Profile
+		}
+		fmt.Printf("  %s | %s | %s | %s | %s\n", t.ID, cmp.Or(strings.Join(t.Owns, ", "), "-"),
+			cmp.Or(strings.Join(t.BlockedBy, ", "), "-"), agentName, profile)
+	}
+	for _, c := range r.Collectors {
+		for _, step := range []string{"review", "land", "head test"} {
+			fmt.Printf("  %s %s | %s | - | main session | -\n", c.Phase, step, strings.Join(c.Lanes, ", "))
+		}
+	}
 }
 
 func printPartitionWaves(label string, waves [][]string) {

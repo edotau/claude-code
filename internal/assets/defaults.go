@@ -12,6 +12,9 @@ func RouteTable() []byte { return read("router/table.json") }
 // JevTier is the Open-Jev tier question sent by the shadow router signal.
 func JevTier() []byte { return read("router/jev-tier.json") }
 
+// PipelinePhases is the pipeline's Phases table (id, name, agent, output, gate) behind `plan partition`.
+func PipelinePhases() []byte { return read("agent/phases.json") }
+
 // ProxyTeams is the built-in proxy team schema source.
 func ProxyTeams() []byte { return read("proxy/teams.json") }
 

@@ -3,6 +3,7 @@ package plans
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/review/planlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -27,7 +29,43 @@ const (
 	partitionMaxNodes    = 5  // Bound orchestration overhead by combining the smaller roots.
 	partitionMaxDepth    = 3  // Avoid fragmenting a deep tree indefinitely.
 	partitionLargeLimit  = 15 // Split larger swarms into chunks of at most 15 packages; never blocks.
+	partitionCrossModule = 4  // Packages at which the plan review becomes a carried codex ask.
 )
+
+// PipelinePhase is one row of agent/phases.json, the Phases table of rules/harness/workflow-tree.md.
+type PipelinePhase struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Agent  string `json:"agent"`
+	Output string `json:"output"`
+	Gate   string `json:"gate"`
+}
+
+var (
+	directPhases = []string{"2", "7", "8", "9"}
+	swarmPhases  = []string{"1", "2", "4", "6", "7", "8", "9", "10"}
+)
+
+// setPhases fills Phases, PhaseRows and PlanReview from Mode and Counts.
+func (r *PartitionResult) setPhases() error {
+	var rows []PipelinePhase
+	if err := json.Unmarshal(assets.PipelinePhases(), &rows); err != nil {
+		return fmt.Errorf("agent/phases.json: %w", err)
+	}
+	r.Phases = directPhases
+	if r.Mode == "swarm" {
+		r.Phases, r.PlanReview = swarmPhases, "inline"
+		if r.Counts.Packages >= partitionCrossModule {
+			r.PlanReview = "codex"
+		}
+	}
+	for _, row := range rows {
+		if slices.Contains(r.Phases, row.ID) {
+			r.PhaseRows = append(r.PhaseRows, row)
+		}
+	}
+	return nil
+}
 
 // PartitionCounts describes the expanded file set, not the number of input arguments.
 type PartitionCounts struct {
@@ -48,8 +86,11 @@ type PartitionResult struct {
 	Mode       string          `json:"mode"`
 	Counts     PartitionCounts `json:"counts"`
 	Large      bool            `json:"large"`
-	Chunks     int             `json:"chunks"` // partitions of a swarm: each covers at most partitionLargeLimit packages
-	Waves      int             `json:"waves"`  // dispatch rounds of Chunks at the caller's slot size, set by WithWaves
+	Phases     []string        `json:"phases,omitempty"`      // pipeline phase ids that apply (Scope tiers); 3 and 5 stay a session choice
+	PlanReview string          `json:"plan_review,omitempty"` // inline|codex: codex at partitionCrossModule packages
+	PhaseRows  []PipelinePhase `json:"phase_rows,omitempty"`  // the Phases table rows for Phases
+	Chunks     int             `json:"chunks"`                // partitions of a swarm: each covers at most partitionLargeLimit packages
+	Waves      int             `json:"waves"`                 // dispatch rounds of Chunks at the caller's slot size, set by WithWaves
 	Partitions []WorkPartition `json:"partitions"`
 	dirs       []string        // directories named as inputs: only these may render as a whole-directory own
 }
@@ -84,6 +125,9 @@ func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
 		result.Partitions = partitionRoots(base, files)
 		result.Partitions = partitionChunks(result.Partitions)
 		result.Chunks = len(result.Partitions)
+	}
+	if err := result.setPhases(); err != nil {
+		return result, err
 	}
 	return result, partitionDisjoint(result.Partitions)
 }
@@ -440,6 +484,7 @@ type PlanPartition struct {
 	Held           map[string]string   `json:"held,omitempty"`
 	Notes          []string            `json:"notes,omitempty"`
 	ReviewSignal   string              `json:"review_signal,omitempty"` // risk signal that raises plan review to cross-family
+	Hot            map[string][]string `json:"hot,omitempty"`           // owned entry -> open task ids sharing it (two or more)
 }
 
 // PlanLane is a connected component of overlapping owns, including closed tasks for stable lane identity.
@@ -624,9 +669,33 @@ func (r *PlanPartition) partitionLanes(raw string) {
 		lane.Table = slices.Compact(lane.Table)
 	}
 	r.partitionCollectors()
+	r.partitionHot()
 	r.Notes = append(r.Notes,
 		"Lanes table comparison: rows above name the hand-written lanes intersecting each computed lane. Shared files merge transitively across phases; disjoint tasks split even when the table groups them by purpose. Closed tasks retain lane identity but never dispatch.",
 		"Within a lane, Blocked-by dependencies take precedence, then numeric task ID among ready tasks (e.g. D22 can put 2.5 after 2.6). Collectors are per phase, not the table's multi-phase lifecycle collector.")
+}
+
+func (r *PlanPartition) partitionHot() {
+	owners := map[string][]string{}
+	for _, t := range r.Tasks {
+		if t.Done {
+			continue
+		}
+		for _, own := range t.Owns {
+			if !strings.EqualFold(own, "none") {
+				owners[own] = append(owners[own], t.ID)
+			}
+		}
+	}
+	for file, ids := range owners {
+		if len(ids) < 2 {
+			continue
+		}
+		if r.Hot == nil {
+			r.Hot = map[string][]string{}
+		}
+		r.Hot[file] = ids
+	}
 }
 
 func (r *PlanPartition) partitionCollectors() {

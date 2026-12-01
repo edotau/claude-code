@@ -33,6 +33,7 @@ var inventory = []struct {
 	{"models/catalog.json", "json", "ModelCatalog", ModelCatalog},
 	{"router/table.json", "json", "RouteTable", RouteTable},
 	{"router/jev-tier.json", "json", "JevTier", JevTier},
+	{"agent/phases.json", "json", "PipelinePhases", PipelinePhases},
 	{"proxy/teams.json", "json", "ProxyTeams", ProxyTeams},
 	{"shell/guards.json", "json", "ShellGuards", ShellGuards},
 	{"shell/gate-rules.json", "json", "GateRules", GateRules},
