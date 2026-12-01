@@ -57,7 +57,7 @@ func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput) review
 			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", name, next.Agent)
 			o.Model = next.Model
 			b := roundAttempt(next.Agent, parts, o, in)
-			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
+			run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
 			run.Status = "not run"
 			if b.ok {
 				run.Status = "completed"
@@ -203,7 +203,7 @@ func diffReports(rs []Reviewer, st, previous reviewFile, patch []byte, files []s
 	if len(bytes.TrimSpace(patch)) == 0 {
 		fmt.Fprintf(os.Stderr, "review: empty diff from %s; nothing reviewed\n", cmp.Or(st.Base, st.Head))
 		for i, r := range rs {
-			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run"}}
+			reports[i] = reviewReport{Run: reviewerRun{Agent: r.Agent, Status: "not run", SameFamily: r.SameFamily}}
 		}
 		return reports
 	}

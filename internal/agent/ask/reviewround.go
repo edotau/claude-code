@@ -621,7 +621,6 @@ func recordDiffRound(rs []Reviewer, st reviewFile, diff []byte, snap string, fil
 	reports := diffReports(rs, st, previous, diff, files, o)
 	var usage wire.Usage
 	for i, rep := range reports {
-		reports[i].Run.SameFamily = rs[i].SameFamily
 		usage = sumReviewUsage(usage, rep.Usage)
 		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
 			reports[i].Run.ID = rep.Run.Agent + "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
