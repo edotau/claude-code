@@ -723,7 +723,7 @@ func askLiveCheck(r *askRun, name string, hasPersona bool) error {
 		return errors.New("--live cannot run a persona (agents/<name>.md or an --agents key): use a plain vendor")
 	}
 	if row, _ := agent.LookupSchema(name); !row.HasLive() {
-		return fmt.Errorf("--live is claude or gemini only, not %s", name)
+		return fmt.Errorf("--live is claude, gemini or pi only, not %s", name)
 	}
 	if r.fs.NArg() > 0 {
 		return errors.New("--live takes no task: start it, then claude-code agents send <id> <task>")

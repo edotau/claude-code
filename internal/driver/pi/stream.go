@@ -38,7 +38,13 @@ type piEvent struct {
 	Reason     string `json:"reason"`
 	Success    *bool  `json:"success"`
 	FinalError string `json:"finalError"`
-	Message    *struct {
+	// rpc response frames
+	Command string `json:"command"`
+	Error   string `json:"error"`
+	Data    *struct {
+		Disposition string `json:"disposition"`
+	} `json:"data"`
+	Message *struct {
 		Role          string          `json:"role"`
 		Model         string          `json:"model"`
 		ResponseModel string          `json:"responseModel"`
@@ -109,8 +115,14 @@ func (u piUsage) zero() bool {
 var usageEvery = 2 * time.Second
 
 // parseEvents turns Pi's JSONL into wire events; the exit code says nothing, so the stream alone decides failure.
-func parseEvents(br *bufio.Reader, sink wire.Sink, onMeaningful func(), onEvent func(piEvent) error, logs ...wire.StreamLog) (res wire.Result, _ error) {
-	t := &piTurn{open: map[string]string{}, sink: sink, lg: wire.PickLog(logs), res: &res, onMeaningful: onMeaningful, onEvent: onEvent}
+func parseEvents(br *bufio.Reader, sink wire.Sink, onMeaningful func(), onEvent func(piEvent) error, logs ...wire.StreamLog) (wire.Result, error) {
+	return parseEventsMode(br, sink, onMeaningful, onEvent, false, logs...)
+}
+
+// parseEventsMode decodes Pi JSONL events; stopOnSettled returns right after agent_settled (for --mode rpc turns).
+func parseEventsMode(br *bufio.Reader, sink wire.Sink, onMeaningful func(), onEvent func(piEvent) error, stopOnSettled bool, logs ...wire.StreamLog) (res wire.Result, _ error) {
+	t := &piTurn{open: map[string]string{}, sink: sink, lg: wire.PickLog(logs), res: &res,
+		onMeaningful: onMeaningful, onEvent: onEvent, stopOnSettled: stopOnSettled}
 	defer t.flushLog()
 	tr, err := wire.DecodeEvents(br, t.lg, "decode pi json", true, nil, t.handle)
 	res.Transport = tr
@@ -133,27 +145,28 @@ func parseHandback(args json.RawMessage) (wire.Handback, error) {
 
 // piTurn is parseEvents' state across one run's events.
 type piTurn struct {
-	sink         wire.Sink
-	lg           wire.StreamLog
-	res          *wire.Result
-	answer       []string // one entry per assistant message that spoke
-	cur          strings.Builder
-	blockDelta   bool // text_delta arrived in the current text block; suppresses duplicate text_end
-	logLine      strings.Builder
-	think        strings.Builder // thinking deltas since the last thinking_end
-	stop         string          // the last assistant message's stop reason; only the last one decides the run
-	errMsg       string          // and its error message
-	assistant    bool
-	open         map[string]string        // running tool calls, id to write path
-	calls        map[string]wire.Handback // handback calls awaiting their result, by tool call id
-	inflight     piUsage                  // the last non-zero usage of the message still streaming; zero mid-turn means unknown
-	usageAt      time.Time
-	progressed   bool
-	finished     bool
-	aborted      bool
-	fired        bool
-	onMeaningful func()
-	onEvent      func(piEvent) error
+	sink          wire.Sink
+	lg            wire.StreamLog
+	res           *wire.Result
+	answer        []string // one entry per assistant message that spoke
+	cur           strings.Builder
+	blockDelta    bool // text_delta arrived in the current text block; suppresses duplicate text_end
+	logLine       strings.Builder
+	think         strings.Builder // thinking deltas since the last thinking_end
+	stop          string          // the last assistant message's stop reason; only the last one decides the run
+	errMsg        string          // and its error message
+	assistant     bool
+	open          map[string]string        // running tool calls, id to write path
+	calls         map[string]wire.Handback // handback calls awaiting their result, by tool call id
+	inflight      piUsage                  // the last non-zero usage of the message still streaming; zero mid-turn means unknown
+	usageAt       time.Time
+	progressed    bool
+	finished      bool
+	aborted       bool
+	fired         bool
+	onMeaningful  func()
+	onEvent       func(piEvent) error
+	stopOnSettled bool
 }
 
 func (t *piTurn) handle(ev piEvent, ts *wire.TransportTracker) (bool, error) {
@@ -166,7 +179,36 @@ func (t *piTurn) handle(ev piEvent, ts *wire.TransportTracker) (bool, error) {
 		t.fired = true
 		t.onMeaningful()
 	}
-	return false, t.apply(ev, ts)
+	if t.stopOnSettled && ev.Type == "response" {
+		return handleRPCResponse(t, ev)
+	}
+	return stopRPCSettled(t.stopOnSettled, ev.Type, t.apply(ev, ts))
+}
+
+// handleRPCResponse handles Pi RPC command acknowledgments; rejected prompts end the turn at a clean boundary.
+func handleRPCResponse(t *piTurn, ev piEvent) (bool, error) {
+	if ev.Command != "prompt" {
+		return false, nil
+	}
+	if ev.Success != nil && !*ev.Success {
+		return true, wire.NewResultError(retry.Fatal("pi", errors.New(cmp.Or(ev.Error, "pi rpc prompt rejected"))))
+	}
+	if ev.Data != nil && ev.Data.Disposition == "handled" {
+		t.finished = true
+		return true, nil
+	}
+	return false, nil
+}
+
+// stopRPCSettled stops an RPC turn right after agent_settled, marking turn errors as boundary-safe ResultErrors.
+func stopRPCSettled(stopOnSettled bool, typ string, err error) (bool, error) {
+	if !stopOnSettled || typ != "agent_settled" {
+		return false, err
+	}
+	if err != nil {
+		err = wire.NewResultError(err) // agent_settled was consumed: the stream sits at a clean turn boundary
+	}
+	return true, err
 }
 
 // isMeaningful reports real model output; lifecycle and empty deltas only renew the idle timeout.

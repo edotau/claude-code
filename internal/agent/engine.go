@@ -372,6 +372,11 @@ type LiveBackend interface {
 // LiveCapable is a CLI that can hold a session open; a fresh backend serves each session.
 type LiveCapable interface{ NewLive() LiveBackend }
 
+// LiveSteerer is an optional LiveBackend extension that redirects an active turn instead of refusing with busy.
+type LiveSteerer interface {
+	WriteSteer(w io.Writer, prompt string) error
+}
+
 // Live asserts on the CLI behind the agent: the engine itself, or a cliEngine's engine.
 func (s Schema) Live() (LiveCapable, bool) {
 	r, err := Lookup(s.Name)

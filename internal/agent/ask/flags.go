@@ -151,7 +151,7 @@ func askRunFlags(fs *flag.FlagSet, f *askFlags) {
 	fs.StringVar(&f.rubric, "rubric", "", "review standard file quoted verbatim ahead of the task")
 	fs.StringVar(&f.retry, "retry", "", "replay a logged dispatch by id (or unique id prefix); see agents status")
 	fs.BoolVar(&f.recover, "recover", false, "with --retry: rerun a dead or cut-off job from its event log, fresh session")
-	fs.BoolVar(&f.live, "live", false, "claude|gemini: hold a session open for agents send; --timeout is its idle limit")
+	fs.BoolVar(&f.live, "live", false, "claude|gemini|pi: hold a session open for agents send; --timeout is its idle limit")
 	fs.BoolVar(&f.background, "background", false, "detach: log a job, print its id, exit")
 	fs.BoolVar(&f.carry, "carry", false, "run the ask as a plain child; Pi takes over a cut-off run (row Carry)")
 	fs.StringVar(&f.save, "save", "", "write the answer to FILE; stdout keeps its first 8 lines")

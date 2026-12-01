@@ -42,6 +42,7 @@ type liveSession struct {
 	rec     *Record
 	name    string
 	be      LiveBackend
+	writeMu sync.Mutex // serializes writes to stdin (turns and mid-run steers)
 	stdin   io.Writer
 	dec     *bufio.Reader
 	events  *wire.EventLog
@@ -62,9 +63,12 @@ func ServeLive(ctx context.Context, rec *Record) (err error) {
 	row, _ := LookupSchema(name)
 	lc, ok := row.Live()
 	if !ok {
-		return fmt.Errorf("%s has no live mode (claude|gemini)", name)
+		return fmt.Errorf("%s has no live mode (claude|gemini|pi)", name)
 	}
 	be := lc.NewLive()
+	if cl, ok := be.(io.Closer); ok {
+		defer cl.Close()
+	}
 	release, err := acquireLiveSlot()
 	if err != nil {
 		return err
@@ -321,7 +325,7 @@ func SendLive(ctx context.Context, id, prompt string, sink wire.Sink) (wire.Enve
 		return wire.Envelope{}, err
 	}
 	if !rec.Live {
-		return wire.Envelope{}, fmt.Errorf("dispatch %s is not a live session (start one: ask --agent claude|gemini --live)", rec.ID)
+		return wire.Envelope{}, fmt.Errorf("dispatch %s is not a live session (start one: ask --agent claude|gemini|pi --live)", rec.ID)
 	}
 	if !rec.Alive() {
 		return wire.Envelope{}, fmt.Errorf("live session %s has ended (%s); start a new one", rec.ID, rec.Status)
@@ -530,7 +534,7 @@ func (s *liveSession) serveConn(ctx context.Context, c net.Conn) {
 		return
 	}
 	if !s.busy.CompareAndSwap(false, true) {
-		refuse(statusBusy, ErrLiveBusy.Error())
+		s.handleBusy(out, rq.Prompt)
 		return
 	}
 	s.idle.Stop() // the accepted turn must not be killed by idle expiry; release restarts it
@@ -565,13 +569,38 @@ func addTurnUsage(sum, turn wire.Usage) wire.Usage {
 	return sum
 }
 
+// handleBusy redirects an active turn via LiveSteerer when supported, else refuses with busy.
+func (s *liveSession) handleBusy(out wire.Sink, prompt string) {
+	if st, ok := s.be.(LiveSteerer); ok {
+		s.steer(out, st, prompt)
+		return
+	}
+	_ = out.Emit(wire.Event{Type: wire.EventError, Agent: s.name, Status: statusBusy, Text: ErrLiveBusy.Error()})
+}
+
+// steer redirects an active turn in place when the backend supports LiveSteerer.
+func (s *liveSession) steer(out wire.Sink, st LiveSteerer, prompt string) {
+	s.writeMu.Lock()
+	err := st.WriteSteer(s.stdin, prompt)
+	s.writeMu.Unlock()
+	res := wire.Result{Agent: s.name, Provider: s.profile, Hops: s.hops(""), Status: wire.StatusOK, Answer: "steered active turn"}
+	if err != nil {
+		res.Status, res.Answer = wire.StatusError, ""
+	} else {
+		_ = out.Emit(wire.Event{Type: wire.EventText, Agent: s.name, Text: res.Answer})
+	}
+	_ = out.Emit(wire.ResultEvent(wire.NewEnvelope(res, err, s.rec.ID)))
+}
+
 // runTurn writes one user message to the agent and relays its events up to the turn's result.
 func (s *liveSession) runTurn(ctx context.Context, prompt string, sink wire.Sink) {
 	begin := time.Now()
 	sink = &wire.RunSink{Sink: sink, Agent: s.name}
 	_ = sink.Emit(wire.Event{Type: wire.EventStart, DispatchID: s.rec.ID, Status: "running"})
 	var res wire.Result
+	s.writeMu.Lock()
 	err := s.be.WriteTurn(s.stdin, prompt)
+	s.writeMu.Unlock()
 	if err == nil {
 		res, err = s.be.Parse(s.dec, sink, wire.EventLogFor(ctx))
 	}

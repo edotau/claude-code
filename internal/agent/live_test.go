@@ -415,3 +415,74 @@ func TestLiveRanOnNamesWorkspace(t *testing.T) {
 		}
 	}
 }
+
+type steerLive struct {
+	recordingLive
+	steered *string
+	closed  *int
+}
+
+func (b steerLive) WriteSteer(_ io.Writer, prompt string) error {
+	*b.steered = prompt
+	return nil
+}
+
+func (b steerLive) Close() error {
+	if b.closed != nil {
+		*b.closed++
+	}
+	return nil
+}
+
+type closingGemini struct {
+	fixtureGemini
+	closed *int
+}
+
+func (closingGemini) Available() error { return nil }
+
+func (g closingGemini) NewLive() LiveBackend {
+	return steerLive{recordingLive: recordingLive{new(RunOptions)}, closed: g.closed}
+}
+
+// A backend implementing LiveSteerer redirects an active turn instead of refusing with busy.
+func TestLiveSteererRedirectsWhenBusy(t *testing.T) {
+	var steered string
+	s := &liveSession{rec: &Record{ID: "r"}, name: "pi", be: steerLive{steered: &steered}, stdin: io.Discard}
+	s.busy.Store(true)
+	srv, cli := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); defer srv.Close(); s.serveConn(context.Background(), srv) }()
+	go func() { _, _ = cli.Write([]byte(`{"schema":1,"prompt":"change course"}` + "\n")) }()
+	var lines []string
+	for sc := bufio.NewScanner(cli); sc.Scan(); {
+		lines = append(lines, sc.Text())
+	}
+	<-done
+	if steered != "change course" {
+		t.Fatalf("steered = %q, want %q", steered, "change course")
+	}
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, `"type":"text"`) || !strings.Contains(joined, `"status":"ok"`) || !strings.Contains(joined, "steered active turn") {
+		t.Fatalf("client lines = %q, want text + ok result envelope", joined)
+	}
+}
+
+// ServeLive calls Close on a LiveBackend implementing io.Closer even when Build fails.
+func TestServeLiveClosesBackend(t *testing.T) {
+	liveEnv(t)
+	closed := 0
+	registryMu.Lock()
+	orig := drivers["gemini"]
+	drivers["gemini"] = closingGemini{fixtureGemini{fixtureDriver{NewBaseEngine("gemini")}}, &closed}
+	registryMu.Unlock()
+	t.Cleanup(func() { registryMu.Lock(); drivers["gemini"] = orig; registryMu.Unlock() })
+	rec := ClaimRecord("gemini", RunOptions{}, time.Now())
+	rec.Live = true
+	if err := ServeLive(context.Background(), &rec); !errors.Is(err, errBuildStop) {
+		t.Fatalf("ServeLive = %v, want %v", err, errBuildStop)
+	}
+	if closed != 1 {
+		t.Fatalf("Close called %d times, want 1", closed)
+	}
+}
