@@ -126,7 +126,7 @@ func registerConfFlags(fs *flag.FlagSet, c *runConf) {
 	fs.StringVar(&c.codemode, "codemode", "", strings.Join(agentid.CodeModeAgents(), "|")+": "+strings.Join(route.Codemodes, "|")+"; off overrides CODEMODE; on/only need --tools; only is pi's")
 	fs.StringVar(&c.runner, "runner", "", strings.Join(route.Runners, "|")+": pi runner (default on Databricks) or the agent's own CLI")
 	fs.StringVar(&c.googleTools, "google-tools", "", "gemini: Google built-ins, comma list (search,url,code)")
-	fs.DurationVar(&c.timeout, "timeout", 0, "wall time (default 45m with --tools, 10m without); idle 15m w/o tokens stops it; past 10m Bash cap use --background")
+	fs.DurationVar(&c.timeout, "timeout", 0, "wall time (default 45m w/ --tools, 90m frontier, 10m w/o); 15m idle stops hangs")
 	fs.StringVar(&c.host, "host", "", "ssh host (alias, tailnet, auto); confinement rides")
 }
 
@@ -544,10 +544,18 @@ func resolveOutputSchema(arg string) (string, error) {
 	return body, nil
 }
 
-// askTimeout is the deadline: a fresh --tools run with neither --timeout nor an overlay timeout gets the 45m default.
+// askTimeout is the deadline: a fresh --tools run without an explicit timeout gets 45m (90m for frontier).
 func askTimeout(keys *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool) time.Duration {
+	return askTimeoutFor(keys, ov, timeout, retry, job, tools, "", "")
+}
+
+func askTimeoutFor(keys *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool, model, prompt string) time.Duration {
 	if retry == "" && job == "" && tools && !timeoutHeld(keys, ov) {
-		return agent.DefaultToolsTimeout
+		tier := ov.Tier
+		if tier == "" && strings.Contains(strings.ToLower(prompt), "tier: frontier") {
+			tier = "frontier"
+		}
+		return agent.ToolsTimeoutFor(cmp.Or(ov.Model, model), tier)
 	}
 	return timeout
 }

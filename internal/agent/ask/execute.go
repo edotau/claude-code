@@ -151,7 +151,7 @@ func (r *askRun) execute() int {
 	if framed != nil { // the remote end of `ask --host`: stdin closing means the local side cancelled or vanished
 		go func() { _, _ = io.Copy(io.Discard, framed); stop() }()
 	}
-	c.timeout = askTimeout(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools)
+	c.timeout = askTimeoutFor(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools, c.model, prompt)
 	warnAskMemory(r.ag, c.enableMemory)
 	c.debugFile = absDebugFile(c.debugFile)
 	req, err := r.request(join())

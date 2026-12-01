@@ -503,7 +503,7 @@ func recordRefusal(r *askRun, err error, fallback string) {
 	if perr != nil || strings.TrimSpace(prompt) == "" {
 		return
 	}
-	c.timeout = askTimeout(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools)
+	c.timeout = askTimeoutFor(r.keys, r.ov, c.timeout, f.retry, f.job, c.tools, c.model, prompt)
 	req, rerr := r.request(prompt)
 	if rerr != nil {
 		return

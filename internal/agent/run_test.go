@@ -468,6 +468,9 @@ func TestRunPolicyToolsTimeout(t *testing.T) {
 		want time.Duration
 	}{
 		{RunOptions{Tools: true}, DefaultToolsTimeout},
+		{RunOptions{Tools: true, Model: "fable"}, FrontierToolsTimeout},
+		{RunOptions{Tools: true, Model: "databricks-gpt-6-astra"}, FrontierToolsTimeout},
+		{RunOptions{Tools: true, Model: "databricks-gemini-4-argon"}, FrontierToolsTimeout},
 		{RunOptions{}, retry.DefaultPolicy().AttemptTimeout},
 		{RunOptions{Tools: true, Timeout: 5 * time.Minute}, 5 * time.Minute},
 	} {

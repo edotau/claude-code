@@ -127,8 +127,8 @@ const warmTicketWait = 300 * time.Millisecond
 // upstreamIdleConns is the idle connections kept per workspace host: Go's default of 2 re-handshakes TLS in parallel.
 const upstreamIdleConns = 32
 
-// responseHeaderTimeout bounds the wait for upstream response headers so a wedged upstream fails over.
-const responseHeaderTimeout = 120 * time.Second
+// responseHeaderTimeout bounds the wait for upstream response headers so long frontier reasoning completes.
+const responseHeaderTimeout = 300 * time.Second
 
 var (
 	plainDialer   = &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}

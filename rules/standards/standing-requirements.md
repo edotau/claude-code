@@ -18,8 +18,9 @@ dispatch policies.
 - **R9 Memory recall:** every brief carries recall (`dispatch-effort`, `startRecall`).
 - **R10 File-blocked:** 2+ tasks waiting on one file → split or lane (`lane-orchestrator.md` → Hot file).
 - **R11 make:** leaf vs main checks/targets: `quality.md` → Verification Order; leaf fixes include `lint-<kind>`.
-- **R12 Dispatch time:** 45m wall default, 15m idle stop (`DefaultToolsTimeout`, `IdleLimit`); `--background` +
-  `agents wait` past 10m; timeouts follow R34.
+- **R12 Dispatch time:** 45m wall default (90m frontier models/tiers), 15m idle stop (`DefaultToolsTimeout`,
+  `FrontierToolsTimeout`, `IdleLimit`); `--background` + `agents wait` past 10m; sizing table in
+  `dispatch-policy-details.md`.
 - **R13 New walls:** new restrictions denied at safety-scan (R40); show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only (`secrets-out`/`secrets-end`).
 - **R15 Plan tests:** one basic test per feature (<5s, R21), written without asking; never file test gaps (R39).

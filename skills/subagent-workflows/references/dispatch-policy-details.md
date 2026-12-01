@@ -37,9 +37,15 @@ Operational detail moved from `rules/standards/standing-requirements.md` so alwa
   (`skills/evaluate-code/SKILL.md` → Review loop), else Claude one tier above the author, labelled same-family
   (`ask.ReviewerFor`; R5 applies). Rotate external agents by strength; GPT defaults to `sol` by alias. Job mapping:
   `../SKILL.md` → Leaf types.
-- **R12 Dispatch time:** `timeout` is wall time, 45m default, no maximum; a run with no stream event and no token flow
-  for 15m stops as idle (`DefaultToolsTimeout`, `IdleLimit`). Past Bash's 10m cap use `--background` and `agents wait`;
-  a run ending on either limit follows R34.
+- **R12 Dispatch time:** `timeout` is wall time: **45m** default (`DefaultToolsTimeout`), **90m** automatic for
+  frontier models/tiers (`FrontierToolsTimeout`: `fable`, `opus`, `astra`, `argon`, or `Tier: frontier`), no maximum.
+  `IdleLimit` (**15m** with zero stream events and zero token flow) catches wedged runs, and upstream
+  `responseHeaderTimeout` is **5m** so long frontier reasoning does not prematurely fail over. Size explicit
+  `--timeout` / batch `timeout` by task shape (never set short 10–15m wall caps on frontier work):
+  - Quick single-file / fast-tier edit or ballot: `15m`–`20m` (observed 45s–2m)
+  - Standard multi-file edit or scoped review: omit (`45m` default; observed 2m–7m)
+  - Frontier review, multi-worktree orchestration or deep refactor: omit (`90m` auto) or `60m`–`120m`; use
+    `--background` + `agents wait` past Bash's 10m cap. An end on either limit follows R34.
 - **R20 Databricks arm:** per-dispatch, never stored. Prefer overlay provider `databricks` rotating configured profiles
   evenly (D28; `profile:auto` picks fewest-used): most leaves run Pi first (Claude in-context if refused) or carried
   Databricks asks; unflagged agents keep their pins unless `COWORKER_OVERLAY` overrides. Fan-out is bounded only by the

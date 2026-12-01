@@ -427,7 +427,11 @@ func batchTaskLocation(l parsedLine, req agent.RunOptions, timeoutSet bool, base
 		}
 		req.Timeout, req.TimeoutTyped = d, true
 	case req.Tools && !timeoutSet && !req.TimeoutTyped:
-		req.Timeout = agent.DefaultToolsTimeout
+		tier := ""
+		if strings.Contains(strings.ToLower(req.Prompt), "tier: frontier") {
+			tier = "frontier"
+		}
+		req.Timeout = agent.ToolsTimeoutFor(req.Model, tier)
 	}
 	req.WorkDir = cmp.Or(l.Task.Workdir, baseWorkdir, cwd)
 	abs, err := filepath.Abs(req.WorkDir)

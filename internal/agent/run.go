@@ -600,7 +600,7 @@ func AttemptTimeoutFor(req RunOptions) time.Duration {
 	case req.Timeout > 0:
 		return req.Timeout
 	case req.Tools:
-		return DefaultToolsTimeout
+		return ToolsTimeoutFor(req.Model, "")
 	}
 	return retry.DefaultPolicy().AttemptTimeout
 }
@@ -617,8 +617,29 @@ func runPolicy(ctx context.Context, req RunOptions, notify func(string)) retry.P
 	return p
 }
 
-// DefaultToolsTimeout is the wall time of a tools run without an explicit timeout; there is no maximum.
-const DefaultToolsTimeout = 45 * time.Minute
+// DefaultToolsTimeout is the wall time of a standard tools run; FrontierToolsTimeout applies to frontier models/tiers.
+const (
+	DefaultToolsTimeout  = 45 * time.Minute
+	FrontierToolsTimeout = 90 * time.Minute
+)
+
+// ToolsTimeoutFor returns FrontierToolsTimeout for frontier tiers or models (fable/opus/astra/argon), else 45m.
+func ToolsTimeoutFor(model, tier string) time.Duration {
+	if strings.EqualFold(strings.TrimSpace(tier), "frontier") || isFrontierModel(model) {
+		return FrontierToolsTimeout
+	}
+	return DefaultToolsTimeout
+}
+
+func isFrontierModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, tok := range []string{"fable", "opus", "astra", "argon"} {
+		if strings.Contains(m, tok) {
+			return true
+		}
+	}
+	return false
+}
 
 // RunOptions is one task. Model may be a model alias, a model id, or provider:model.
 type repickBudgetKey struct{}

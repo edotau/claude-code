@@ -35,7 +35,7 @@ const (
 
 var oneShotClient = httpx.NewClient(0, func() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ResponseHeaderTimeout = 2 * time.Minute
+	t.ResponseHeaderTimeout = 5 * time.Minute
 	t.MaxIdleConnsPerHost = 16
 	t.Proxy = egress.Proxy
 	tlsCfg := t.TLSClientConfig.Clone()
