@@ -13,6 +13,7 @@ import (
 type entry struct {
 	ID            string              `json:"id"`
 	Version       string              `json:"version,omitempty"` // dash-separated version a dotted spelling turns into dots
+	Thinking      bool                `json:"thinking,omitempty"`
 	ResponsesOnly bool                `json:"responses_only,omitempty"`
 	ChatOnly      bool                `json:"chat_only,omitempty"`
 	Family        string              `json:"family,omitempty"`  // agent-type family name, only where the first-token rule is wrong
@@ -185,6 +186,12 @@ func IsKnownSpelling(s string) bool {
 
 // AliasOf returns the alias a canonical id currently backs, or "" when none.
 func AliasOf(canonical string) string { return load().aliasOf[canonical] }
+
+// Thinking reports whether id's catalog entry declares thinking/reasoning support.
+func Thinking(id string) bool {
+	canonical, _, ok := Resolve(id)
+	return ok && load().byID[canonical].Thinking
+}
 
 // Limits resolves id like Resolve and returns the catalog limits
 func Limits(id string) (TokenLimits, bool) {

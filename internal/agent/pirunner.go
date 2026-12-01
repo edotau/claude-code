@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -143,7 +143,11 @@ func piRunnerModel(ctx context.Context, reg *providers.Registry, q RouteReq, lea
 	if why != "" {
 		return "", "", why
 	}
-	model, why = agentModelOn(PeekContext(ctx), reg, q, want, profile) // the typed model first (R8)
+	peeked := PeekContext(ctx)
+	model, why = agentModelOn(peeked, reg, q, want, profile) // the typed model first (R8)
+	if why != "" && q.Model == "" && want != "" && !IsAuto(want) {
+		model, why = agentModelOn(peeked, reg, q, "", profile) // stale cross-provider pin falls back to profile tier
+	}
 	if why == "" {
 		why = ownHopDiffers(ctx, reg, q, lead, model)
 	}
@@ -181,22 +185,24 @@ func stampedPick(ctx context.Context, reg *providers.Registry, q RouteReq, lead 
 	return ""
 }
 
-// runnerWant is the model word the pi hop resolves: auto only for a rotating agent, whose own pick Pi then runs.
+// runnerWant is the model word the pi hop resolves: typed model, else lead's concrete model, else auto if rotating.
 func runnerWant(q RouteReq, lead Dispatch) (want, why string) {
-	switch {
-	case q.AutoModel || IsAuto(q.Model):
-		return "", autoPickWhy
-	case !IsAuto(lead.Model):
-		return cmp.Or(q.Model, lead.Model), ""
-	case q.Model != "" || !rotatesUnderAuto(q.Agent):
-		return "", autoPickWhy
+	if q.Model != "" && !IsAuto(q.Model) {
+		return q.Model, ""
 	}
-	return AutoModel, ""
+	if lead.Model != "" && !IsAuto(lead.Model) {
+		return lead.Model, ""
+	}
+	if rotatesUnderAuto(q.Agent) {
+		return AutoModel, ""
+	}
+	return "", autoPickWhy
 }
 
 // ownHopDiffers is why lead's own CLI hop would run another model than model, "" when both hops run one model.
 func ownHopDiffers(ctx context.Context, reg *providers.Registry, q RouteReq, lead Dispatch, model string) string {
-	if q.Model == "" || lead.Model == "" || lead.Model == q.Model {
+	if q.Model == "" || IsAuto(q.Model) || lead.Model == "" || lead.Model == q.Model ||
+		slices.Contains(models.AliasNames, models.Strip1M(q.Model)) {
 		return ""
 	}
 	_, profile, _ := strings.Cut(lead.Account, "·")
