@@ -521,6 +521,36 @@ func chatMembers(chat string) []string {
 	return members
 }
 
+// ChatMembers returns the enrolled member names of chat; it creates nothing and moves no cursor.
+func ChatMembers(chat string) []string { return chatMembers(broadcastChat(chat)) }
+
+// Mentions returns distinct @names referenced in text, in order of first appearance.
+func Mentions(text string) []string {
+	var out []string
+	for _, m := range mentionRe().FindAllStringSubmatch(text, -1) {
+		if !slices.Contains(out, m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// TailMsgs returns the last n posts in chat without enrolling anyone or advancing any cursor.
+func TailMsgs(chat string, n int) ([]Message, error) {
+	chat = broadcastChat(chat)
+	if err := checkChat(chat); err != nil {
+		return nil, err
+	}
+	log, err := readChatLog(chatLog(chat))
+	if err != nil {
+		return nil, err
+	}
+	if n <= 0 || n >= len(log) {
+		return log, nil
+	}
+	return log[len(log)-n:], nil
+}
+
 // HistoryMsgs reads the last limit posts; peek neither enrolls the reader nor changes any cursor.
 func HistoryMsgs(chat, reader string, limit int, peek bool) (ChatHistory, error) {
 	chat = broadcastChat(chat)
@@ -657,6 +687,7 @@ type PeerInfo struct {
 	Kind       string `json:"kind"`
 	Online     bool   `json:"online"`
 	Status     string `json:"status"`
+	Room       string `json:"room,omitempty"`
 	Model      string `json:"model"`
 	Cwd        string `json:"cwd"`
 	PID        int    `json:"pid"`

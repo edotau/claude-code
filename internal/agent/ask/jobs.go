@@ -858,11 +858,16 @@ func vendorPeers(recs []agent.Record) []worktree.PeerInfo {
 	out := []worktree.PeerInfo{}
 	online := map[string]bool{}
 	for _, r := range recs {
-		if r.Agent == "claude" || !slices.Contains(families, r.Agent) || r.Status != "running" {
+		room := roomTag(r.Request.Prompt)
+		if (r.Agent == "claude" && room == "") || !slices.Contains(families, r.Agent) || r.Status != "running" {
 			continue
 		}
 		online[r.Agent] = true
-		out = append(out, worktree.PeerInfo{Name: r.Agent, Kind: "vendor", Online: true, Status: r.Status,
+		status := r.Status
+		if room != "" {
+			status = "answering"
+		}
+		out = append(out, worktree.PeerInfo{Name: r.Agent, Kind: "vendor", Online: true, Status: status, Room: room,
 			Model: r.Request.Model, Cwd: r.Request.WorkDir, PID: r.PID, DispatchID: r.ID})
 	}
 	for _, name := range families {
@@ -982,6 +987,13 @@ func MsgViewFlags(fs MsgFlags) *MsgView {
 	fs.Func("history", "show last N messages in the chat, including your own", func(value string) error {
 		var err error
 		v.hasHistory = true
+		v.history, err = strconv.Atoi(value)
+		return err
+	})
+	fs.Func("tail", "show last N messages without advancing any read cursor (alias for --history N --peek)", func(value string) error {
+		var err error
+		v.hasHistory = true
+		v.peek = true
 		v.history, err = strconv.Atoi(value)
 		return err
 	})
