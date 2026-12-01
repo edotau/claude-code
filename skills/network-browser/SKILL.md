@@ -5,8 +5,8 @@ description: >-
   built-in browser. Use for "open this link", "show me the page", "use chrome", "click through this site",
   "screenshot this page".
 allowed-tools: mcp__claude-in-chrome, mcp__Claude_Browser, mcp__remote-devices__Claude_Browser
-paths:
-  - "internal/remote/network/**"
+metadata:
+  paths: ["internal/remote/network/**"]
 ---
 
 # Network browser

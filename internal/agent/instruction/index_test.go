@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/dev/mdlint"
 )
@@ -40,8 +41,8 @@ func seedIndexFixture(t *testing.T) string {
 	files := map[string]string{
 		"CLAUDE.md":               "# Root\n",
 		"rules/harness/go.md":     "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
-		"rules/harness/bare.md":   "---\npaths:\n  - \"scripts/*.sh\"\n---\n# Bare\n",
-		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\npaths:\n  - \"**/*.go\"\n---\n# Go\n",
+		"rules/harness/bare.md":   "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
+		"skills/golang/SKILL.md":  "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: [\"**/*.go\"]\n---\n# Go\n",
 		"skills/general/SKILL.md": "---\nname: general\ndescription: General research.\n---\n# General\n",
 	}
 	for rel, body := range files {
@@ -63,7 +64,7 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Block: %v", err)
 	}
-	for _, want := range []string{BlockHeader, "If you need writing or editing harness Go code, read ", "rules/harness/go.md", "skills/golang/SKILL.md"} {
+	for _, want := range []string{BlockHeader, "rules/harness/go.md", "skills/golang/SKILL.md"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block missing %q:\n%s", want, block)
 		}
@@ -76,6 +77,31 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 	// Repeating Block on an already-indexed prompt is a no-op across fallback hops.
 	if again, err := Block(root, root, prompt+block); err != nil || again != "" {
 		t.Errorf("second Block = %q, %v; want empty, nil", again, err)
+	}
+}
+
+func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
+	root := seedIndexFixture(t)
+	rows, err := Build(root)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if m := Matching(rows, []string{"internal/pkg/a.go"}, root); len(m) != 2 || m[0].Need != "writing or editing harness Go code" {
+		t.Errorf("Matching(go) = %+v; want when hint + skill", m)
+	}
+	if m := Matching(rows, []string{"scripts/run.sh"}, root); len(m) != 1 || m[0].Need != "scripts/*.sh" {
+		t.Errorf("Matching(bare) = %+v; want matched glob scripts/*.sh", m)
+	}
+}
+
+func TestLineRespectsWidthAndHandlesLongPaths(t *testing.T) {
+	short := Line(Row{Need: strings.Repeat("word ", 30), File: "/tmp/a.md"})
+	if n := utf8.RuneCountInString(short); n > 118 {
+		t.Errorf("short-path Line runes = %d > 118: %q", n, short)
+	}
+	longPath := "/" + strings.Repeat("dir/", 30) + "rule.md"
+	if got := Line(Row{Need: "anything", File: longPath}); got != "Read "+longPath {
+		t.Errorf("long-path Line = %q, want %q", got, "Read "+longPath)
 	}
 }
 
@@ -104,7 +130,7 @@ func TestMarkdownRendersWhenAndSkillPaths(t *testing.T) {
 	wants := []string{
 		"| When | Paths | Read |",
 		"| writing or editing harness Go code | `internal/**/*.go`, `cmd/**` |",
-		"| `scripts/*.sh` |",
+		"| `other/*.txt`, `scripts/*.sh` |",
 		"| Skill | Paths | Use for |",
 		"| `**/*.go` | Go gotchas and design. |",
 		"| — | General research. |",

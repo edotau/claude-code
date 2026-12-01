@@ -4,10 +4,8 @@ description: >-
   Databricks proxy model routing and diagnosis (401/403/404/429/503, wires, profiles, tokens, cost), CLI/Python
   SDK (jobs, clusters, tables, bundles, SQL, Unity Catalog) and cluster SSH. Use for any Databricks, profile,
   workspace, job or table task.
-paths:
-  - "internal/routing/databricks/**"
-  - "internal/dev/databricks/**"
-  - "internal/proxy/**"
+metadata:
+  paths: ["internal/routing/databricks/**", "internal/dev/databricks/**", "internal/proxy/**"]
 ---
 
 # Databricks (dbx-expert)

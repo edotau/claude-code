@@ -173,8 +173,7 @@ func ruleRows(root string) ([]Row, error) {
 		if len(globs) == 0 {
 			return nil
 		}
-		need := cmp.Or(cleanText(fm["when"]), strings.Join(globs, ", "))
-		rows = append(rows, Row{Kind: KindRule, Need: need, File: p, Globs: globs})
+		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs})
 		return nil
 	})
 	if os.IsNotExist(err) {
@@ -205,11 +204,20 @@ func skillRows(root string) ([]Row, error) {
 			return nil, err
 		}
 		if desc := cleanText(fm["description"]); desc != "" {
-			globs, _ := fm["paths"].([]string)
-			rows = append(rows, Row{Kind: KindSkill, Need: desc, File: p, Globs: globs})
+			rows = append(rows, Row{Kind: KindSkill, Need: desc, File: p, Globs: skillGlobs(fm)})
 		}
 	}
 	return rows, nil
+}
+
+func skillGlobs(fm map[string]any) []string {
+	if meta, ok := fm["metadata"].(map[string]any); ok {
+		if globs, ok := meta["paths"].([]string); ok {
+			return globs
+		}
+	}
+	globs, _ := fm["paths"].([]string)
+	return globs
 }
 
 func cleanText(v any) string {
@@ -230,8 +238,15 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 	var out []Row
 	seen := map[string]bool{}
 	for _, row := range rows {
-		if seen[row.File] || !slices.ContainsFunc(owned, func(p string) bool { return matches(row.Globs, p, workdir) }) {
+		if seen[row.File] {
 			continue
+		}
+		g := matchedGlob(row.Globs, owned, workdir)
+		if g == "" {
+			continue
+		}
+		if row.Need == "" {
+			row.Need = g
 		}
 		seen[row.File] = true
 		out = append(out, row)
@@ -242,25 +257,36 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 	return out
 }
 
-func matches(globs []string, p, dir string) bool {
-	if filepath.IsAbs(p) {
-		if rel, err := filepath.Rel(dir, p); err == nil {
-			p = rel
+func matchedGlob(globs, owned []string, dir string) string {
+	for _, p := range owned {
+		if filepath.IsAbs(p) {
+			if rel, err := filepath.Rel(dir, p); err == nil {
+				p = rel
+			}
+		}
+		p = filepath.ToSlash(filepath.Clean(p))
+		for _, g := range globs {
+			if paths.GlobMatch(paths.CleanGlob(g), p) {
+				return g
+			}
 		}
 	}
-	p = filepath.ToSlash(filepath.Clean(p))
-	return slices.ContainsFunc(globs, func(g string) bool { return paths.GlobMatch(paths.CleanGlob(g), p) })
+	return ""
 }
 
 func Line(row Row) string {
 	const prefix = "If you need "
-	const lineWidth, minNeed = 118, 48
-	suffix := ""
-	if row.File != "" {
-		suffix = ", read " + row.File
+	const lineWidth = 118
+	need := cmp.Or(row.Need, strings.Join(row.Globs, ", "))
+	if row.File == "" {
+		return prefix + textutil.TruncateCells(need, lineWidth-len(prefix), "…")
 	}
-	room := max(lineWidth-len(prefix)-len(suffix), minNeed)
-	return prefix + textutil.TruncateCells(row.Need, room, "…") + suffix
+	suffix := ", read " + row.File
+	room := lineWidth - len(prefix) - len(suffix)
+	if room < 1 {
+		return "Read " + row.File
+	}
+	return prefix + textutil.TruncateCells(need, room, "…") + suffix
 }
 
 func Owned(prompt string) []string {
@@ -357,7 +383,7 @@ func Markdown(root string, rows []Row) string {
 		link := mdLink(root, r.File)
 		switch r.Kind {
 		case KindRule:
-			rules = append(rules, fmt.Sprintf("| %s | %s | %s |", cell(r.Need), codeList(r.Globs), link))
+			rules = append(rules, fmt.Sprintf("| %s | %s | %s |", cell(cmp.Or(r.Need, strings.Join(r.Globs, ", "))), codeList(r.Globs), link))
 		case KindAlways:
 			always = append(always, "- "+link)
 		case KindSkill:
