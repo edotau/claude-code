@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/route"
 
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -68,8 +69,13 @@ func databricksTiers() map[string][]string {
 	return f.Databricks
 }
 
-// DatabricksBucket returns a copy of alias's ordered canonical model bucket from table.json.
-func DatabricksBucket(alias string) []string { return slices.Clone(databricksTiers()[alias]) }
+// DatabricksBucket returns alias's ordered canonical model bucket from table.json, minus ranks.json's rotate:false ids.
+func DatabricksBucket(alias string) []string {
+	return slices.DeleteFunc(slices.Clone(databricksTiers()[alias]), func(id string) bool {
+		r := catalog.RankOf(id)
+		return r.Rotate != nil && !*r.Rotate
+	})
+}
 
 // DatabricksModel is the first member of alias's bucket agent runs and nothing marks unusable, for p; "" if none.
 func DatabricksModel(agent, alias string, p *providers.Provider) string {
@@ -83,7 +89,7 @@ func databricksModel(acct accountFn, agent, alias string, p *providers.Provider)
 	now, st := time.Now(), sharedState()
 	// dead[0] is p's own account, where MarkUnserved writes
 	dead := deadAccounts(acct, acct(p.Name))
-	for _, id := range databricksTiers()[alias] {
+	for _, id := range DatabricksBucket(alias) {
 		var wire string
 		if providers.IsFamily(id) {
 			// a listed newest id may be too new for the catalog

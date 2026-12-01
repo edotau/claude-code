@@ -814,6 +814,8 @@ type RunOptions struct {
 	Rotated bool `json:"rotated,omitempty"`
 	// Pool names a tier-pool set (claude, native, hybrid, databricks, auto) when --pool was typed or --agent was omitted.
 	Pool string `json:"pool,omitempty"`
+	// AgentTyped: Agent came from the user's --agent, so a --pool typed alongside it still keeps this agent.
+	AgentTyped bool `json:"-"`
 }
 
 // readLegacyProvider moves an older record's "provider:profile" Provider into Route, leaving the profile in Provider.

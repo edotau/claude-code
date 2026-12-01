@@ -469,6 +469,9 @@ func tierRotationFilter(o RunOptions) string {
 	if len(o.GoogleTools) > 0 {
 		return agentid.Gemini
 	}
+	if o.AgentTyped && o.Agent != "" { // a typed --agent outranks --pool: it keeps this agent, not every ready slot
+		return o.Agent
+	}
 	if o.Pool != "" {
 		return o.Pool
 	}

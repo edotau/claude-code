@@ -110,6 +110,7 @@ func (r *askRun) batchBase() (agent.RunOptions, error) {
 		NoPersist: c.noPersist, SystemPrompt: c.systemPrompt, AppendSystemPrompt: c.appendSystemPrompt,
 		Env: c.env, OutputSchema: r.schema, Agents: r.defs, Values: values, Rotated: r.replayed.Rotated,
 		Pool:              r.askPool(),
+		AgentTyped:        r.typed("agent"),
 		FallbackDefaulted: r.fallbackDefaulted(),
 		FenceTyped:        r.fenceTyped(), TypedFlags: r.f.cli, InheritedOverlay: r.inherited.Doc()}, nil
 }
