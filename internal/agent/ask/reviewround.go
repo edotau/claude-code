@@ -234,7 +234,8 @@ func (st *reviewFile) inheritSettled() {
 	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
 	for _, f := range files {
 		var prev reviewFile
-		if b, err := os.ReadFile(f); err != nil || decodeTree(b, &prev) != st.Tree || prev.Repo != st.Repo || prev.ID == st.ID {
+		b, err := os.ReadFile(f)
+		if err != nil || decodeTree(b, &prev) == "" || !st.inheritsFrom(prev) {
 			continue
 		}
 		for _, s := range prev.Settled {
@@ -243,6 +244,12 @@ func (st *reviewFile) inheritSettled() {
 			}
 		}
 	}
+}
+
+// inheritsFrom matches a prior ledger's checkout, repository and resolved diff baseline.
+func (st *reviewFile) inheritsFrom(prev reviewFile) bool {
+	return prev.ID != st.ID && prev.Tree == st.Tree && prev.Repo == st.Repo &&
+		cmp.Or(prev.Base, prev.Head) == cmp.Or(st.Base, st.Head)
 }
 
 func (st *reviewFile) reopens(f roundFinding) bool {
@@ -334,15 +341,11 @@ func checkCite(root, cite string) error {
 	bad := func(why string) error {
 		return fmt.Errorf("contest needs a file:line the reviewer could read: %q %s", cite, why)
 	}
-	i := strings.LastIndex(cite, ":")
-	if i < 1 {
-		return bad("is not path:line")
+	relPath, line, _ := leadingCite(cite)
+	if line < 1 {
+		return bad("is not path:positive-line")
 	}
-	line, err := strconv.Atoi(cite[i+1:])
-	if err != nil || line < 1 {
-		return bad("has no positive line")
-	}
-	rel := repoRel(root, cite[:i])
+	rel := repoRel(root, relPath)
 	if !filepath.IsLocal(rel) {
 		return bad("names a path outside the repo")
 	}
@@ -356,12 +359,47 @@ func checkCite(root, cite string) error {
 	return nil
 }
 
+// leadingCite extracts the first path:positive-line token and optional explanatory text.
+func leadingCite(s string) (path string, line int, reason string) {
+	s = strings.TrimSpace(s)
+	for i := 0; i < len(s); i++ {
+		if s[i] != ':' || i == 0 {
+			continue
+		}
+		j, n := citeLine(s, i)
+		if n > 0 {
+			start := strings.LastIndexAny(s[:i], " \t\r\n;,") + 1
+			return s[start:i], n, strings.TrimSpace(strings.TrimLeft(s[j:], " \t\r\n;,-—"))
+		}
+	}
+	return "", 0, ""
+}
+
+// citeLine reads the positive decimal line after a colon, stopping at an explanation delimiter.
+func citeLine(s string, i int) (end, line int) {
+	j := i + 1
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j == i+1 || j < len(s) && !strings.ContainsAny(s[j:j+1], " \t\r\n;,-") && !strings.HasPrefix(s[j:], "—") {
+		return 0, 0
+	}
+	n, err := strconv.Atoi(s[i+1 : j])
+	if err != nil || n < 1 {
+		return 0, 0
+	}
+	return j, n
+}
+
 // churn names a finding of round n that lands inside the fix span of a fix applied in round n-1, and that fix.
 func (st *reviewFile) churn(n int) (findingID, fixID string, ok bool) {
 	if n < 2 || n > len(st.Rounds) {
 		return "", "", false
 	}
 	for _, f := range st.Rounds[n-1].Findings {
+		if severity.Of(f.Severity) < severity.Medium {
+			continue
+		}
 		for _, p := range st.Rounds[n-2].Findings {
 			if p.FixSpan != nil && wasFixedAt(p, f) {
 				return f.ID, p.ID, true
@@ -708,6 +746,7 @@ func startReview(ctx context.Context, root, cwd string, scope diffScope) (review
 	if st.Repo, err = repoIdentity(ctx, root); err != nil {
 		return st, fmt.Errorf("baseline repository: %w", err)
 	}
+	st.inheritSettled()
 	if err := st.save(); err != nil {
 		return st, err
 	}

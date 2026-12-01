@@ -64,7 +64,8 @@ type ReviewLoopOptions struct {
 type fixOutcome struct {
 	ID     string `json:"id"`
 	Action string `json:"action" jsonschema:"enum=fix|contest|escalate"`
-	Cite   string `json:"cite,omitempty"`
+	Cite   string `json:"cite,omitempty" jsonschema:"description=path:line only; put rationale in reason"`
+	Reason string `json:"reason,omitempty" jsonschema:"description=optional explanation of a contest cite"`
 	Plan   string `json:"plan,omitempty" jsonschema:"description=one line: the intended change, only for action fix"`
 }
 
@@ -398,28 +399,28 @@ func (d *reviewLoop) dryRun() int {
 		fmt.Printf("fixer: %s\nstep 1: read-only triage, outcomes by %s\n"+
 			"step 2: edit only findings marked fix\n", d.fixer, how)
 	}
-	fmt.Printf("%s\nledger: %s\n", d.dryScope(), filepath.Join(reviewDir(), "<new id>.json"))
+	fmt.Printf("%s\nledger: %s\n", dryScope(d.o, d.lens), filepath.Join(reviewDir(), "<new id>.json"))
 	return 0
 }
 
 // dryScope is the dry run's scope lines: the concept, its lenses and write gate, or the diff and the simplify stage.
-func (d *reviewLoop) dryScope() string {
-	if d.o.Concept != "" {
-		ids := make([]string, len(d.lens.lenses))
-		for i, l := range d.lens.lenses {
+func dryScope(o ReviewLoopOptions, lens lensInput) string {
+	if o.Concept != "" {
+		ids := make([]string, len(lens.lenses))
+		for i, l := range lens.lenses {
 			ids[i] = l.ID
 		}
 		return fmt.Sprintf("concept: %s (the fixer's only writable file)\nlenses: %s",
-			d.lens.concept, strings.Join(ids, ", "))
+			lens.concept, strings.Join(ids, ", "))
 	}
-	scope, _ := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false) // check already passed
+	scope, _ := parseScope(o.Uncommitted, o.Base, o.Commit, false) // check already passed
 	out := "scope: " + strings.TrimSpace(scope.Kind+" "+scope.Ref)
-	if d.o.Phase == phaseFinal && d.o.Base != "" {
-		out += "\nbefore review: merge --base " + d.o.Base + " into the lane"
+	if o.Phase == phaseFinal && o.Base != "" {
+		out += "\nbefore review: merge --base " + o.Base + " into the lane"
 	}
-	if d.o.Phase == phaseFinal || d.o.Phase == phaseSelf {
+	if o.Phase == phaseFinal || o.Phase == phaseSelf {
 		out += "\nsimplify: skipped in self and final phases"
-	} else if !d.o.Simplify {
+	} else if !o.Simplify {
 		out += "\nsimplify: skipped (--simplify=false)"
 	}
 	return out
@@ -564,18 +565,18 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		}
 		rs[i].Model = ro.Model
 	}
-	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
-	st, diff, snap, err := openReview(dctx, d.root, d.cwd, o)
-	// a --commit scope's diff would miss simplify's edits: once simplify edited, round 1 diffs the tree by ledger id
-	if err == nil && o.Commit != "" && o.Round == "new" && d.simp != nil && d.simp.Files > 0 {
-		st, diff, snap, err = openReview(dctx, d.root, d.cwd, ReviewOptions{Round: st.ID})
-	}
-	cancel()
+	st, diff, snap, err := openDiff(ctx, d.root, d.cwd, o, d.simp != nil && d.simp.Files > 0)
 	if err != nil {
 		return err
 	}
-	st.Bar = d.o.Fix // set before the round is saved, so a reload sees the loop's bar
-	st.inheritSettled()
+	st, err = updateReview(st.ID, func(s *reviewFile) error {
+		s.Bar = d.o.Fix
+		s.inheritSettled()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	st, usage, err := recordDiffRound(rs, st, diff, snap, nil, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -588,6 +589,17 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return nil
 	})
 	return err
+}
+
+// openDiff binds the review to the working tree after simplify modifies a committed diff scope.
+func openDiff(ctx context.Context, root, cwd string, o ReviewOptions, simplified bool) (reviewFile, []byte, string, error) {
+	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
+	defer cancel()
+	st, patch, snap, err := openReview(dctx, root, cwd, o)
+	if err == nil && (o.Commit != "" || o.Base != "") && o.Round == "new" && simplified {
+		return openReview(dctx, root, cwd, ReviewOptions{Round: st.ID})
+	}
+	return st, patch, snap, err
 }
 
 // addTokens counts a reviewer's usage into the round's stat and the detached job's record.
@@ -608,7 +620,14 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 			return err
 		}
 	}
-	d.st.Bar = d.o.Fix
+	d.st, err = updateReview(d.st.ID, func(s *reviewFile) error {
+		s.Bar = d.o.Fix
+		s.inheritSettled()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	st, usage, err := lensRound(name, d.lens, d.st, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
@@ -644,8 +663,13 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
 	outs, err := d.triage(ctx, stat, open, fixRoot, before)
+	var generated map[string]string
 	if err == nil {
+		generated = generatedSnapshot(d.root)
 		err = editFixes(ctx, d, stat, open, outs)
+	}
+	if err == nil && d.conceptDir == "" {
+		err = refreshGenerated(d.root, generated)
 	}
 	if err != nil {
 		loopLogf("fixer %s: %v", d.fixer, err)
@@ -792,9 +816,11 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 		"A finding outside the changed lines may be a regression the change caused at an unchanged caller: fix it.\n"+
 		"Answer every finding below: none may be left without an outcome.\n"+
 		"\nFindings (id severity file:line claim):\n", target)
+	b.WriteString(findingTask(open))
 	writeFindings(&b, open, nil)
 	if native {
-		b.WriteString("\nAnswer with outcomes: one per finding id, action fix|contest|escalate, plan for fix, cite path:line for contest.\n")
+		b.WriteString("\nAnswer with outcomes: one per finding id, action fix|contest|escalate, plan for fix. " +
+			"Cite is strictly path:line; put any rationale in Reason.\n")
 	} else {
 		b.WriteString("\nEnd your answer with one line per finding, exactly `<id> fix <one-line plan>`, " +
 			"`<id> contest <path:line>` or `<id> escalate`.\n")
@@ -816,8 +842,23 @@ func editPrompt(root, concept string, fixes []roundFinding, plans []string) stri
 			"other file under %s. "+fixerNoTests+" Never git stash, checkout, reset, restore or commit.\n", concept, root)
 	}
 	b.WriteString("\nFindings (id severity file:line claim, then the plan):\n")
+	b.WriteString(findingTask(fixes))
 	writeFindings(&b, fixes, plans)
 	return b.String()
+}
+
+// findingTask gives instruction matching the actual finding paths instead of generic fixer boilerplate.
+func findingTask(fs []roundFinding) string {
+	var paths []string
+	for _, f := range fs {
+		if f.File != "" && !slices.Contains(paths, f.File) {
+			paths = append(paths, f.File)
+		}
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	return "Task: address the listed review findings.\nOwns: " + strings.Join(paths, ", ") + "\n"
 }
 
 // writeFindings lists one finding per line, each followed by its plan line when plans is given.
@@ -842,7 +883,12 @@ func parseFixLines(answer string) []fixOutcome {
 		if x.Action == "fix" {
 			x.Plan = m[3]
 		} else {
-			x.Cite, _, _ = strings.Cut(m[3], " ")
+			path, line, reason := leadingCite(m[3])
+			if line > 0 {
+				x.Cite, x.Reason = fmt.Sprintf("%s:%d", path, line), reason
+			} else {
+				x.Cite = m[3]
+			}
 		}
 		if i := slices.IndexFunc(outs, func(o fixOutcome) bool { return o.ID == x.ID }); i >= 0 {
 			outs[i] = x
@@ -891,6 +937,11 @@ func (d *reviewLoop) applyOne(s *reviewFile, f roundFinding, x fixOutcome, chang
 	case x.Action == "fix" && strings.HasSuffix(file, "_test.go"):
 		loopLogf("%s: marked fixed but only %s, a test file, changed; the fixer writes no tests", f.ID, file)
 		return
+	}
+	if x.Action == "contest" {
+		if path, line, _ := leadingCite(x.Cite); line > 0 {
+			x.Cite = fmt.Sprintf("%s:%d", path, line)
+		}
 	}
 	if err := s.resolve(d.root, f.ID, x.Action, x.Cite); err != nil {
 		loopLogf("%s: stays open: %v", f.ID, err)

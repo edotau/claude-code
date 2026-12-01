@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/assets"
 
@@ -74,6 +75,13 @@ func diff(ctx context.Context, cwd string, s diffScope) ([]byte, error) {
 	switch s.Kind {
 	case "base":
 		out, err = rangeDiff(ctx, cwd, s.Ref)
+		if err == nil {
+			if head, e := proc.RunGit(ctx, cwd, "rev-parse", "HEAD"); e == nil {
+				if base, e := scopeBase(ctx, cwd, s, strings.TrimSpace(head)); e == nil {
+					out = commitContext(ctx, cwd, base) + out
+				}
+			}
+		}
 	case "commit":
 		// first-parent: a merge's default combined diff is empty for a clean merge
 		out, err = proc.RunGit(ctx, cwd, "show", "--no-color", "--format=", "--diff-merges=first-parent", "--end-of-options", s.Ref)
@@ -160,7 +168,72 @@ func diffSince(ctx context.Context, cwd, ref string) (string, error) {
 	if untracked != "" {
 		out = strings.TrimRight(out, "\n") + "\n" + untracked
 	}
-	return out, nil
+	return commitContext(ctx, cwd, ref) + out, nil
+}
+
+// commitContext adds at most ten compact subjects as intent context, not as patch hunks.
+func commitContext(ctx context.Context, cwd, base string) string {
+	log, err := proc.RunGit(ctx, cwd, "log", "--oneline", "-10", "--end-of-options", base+"..HEAD")
+	if err != nil || strings.TrimSpace(log) == "" {
+		return ""
+	}
+	return "Commit subjects (base..HEAD):\n" + strings.TrimSpace(log) + "\n\n"
+}
+
+// generatedSnapshot records inputs whose edits require regenerated guidance after a writable fix pass.
+func generatedSnapshot(root string) map[string]string {
+	files := map[string]string{}
+	for _, dir := range []string{"rules", "docs/reference", "skills", "internal/assets"} {
+		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err == nil {
+				b, _ := os.ReadFile(path)
+				files[filepath.ToSlash(rel)] = string(b)
+			}
+			return nil
+		})
+	}
+	return files
+}
+
+// refreshGenerated writes stale generated docs and rebuilds the guidance DB when source files change.
+func refreshGenerated(root string, before map[string]string) error {
+	for file, now := range generatedSnapshot(root) {
+		if old, exists := before[file]; !exists || old != now {
+			return writeGenerated(root)
+		}
+	}
+	for file := range before {
+		if _, err := os.Stat(filepath.Join(root, file)); os.IsNotExist(err) {
+			return writeGenerated(root)
+		}
+	}
+	return nil
+}
+
+func writeGenerated(root string) error {
+	stale, err := instruction.Stale(root)
+	if err != nil && !strings.Contains(err.Error(), "embeds a different") {
+		return fmt.Errorf("refresh generated docs: %w", err)
+	}
+	if err != nil {
+		loopLogf("generated docs skipped: %v", err)
+	}
+	for _, f := range stale {
+		if f.Path != "docs/INDEX.md" && (!strings.HasPrefix(f.Path, "agents/") || !strings.HasSuffix(f.Path, ".md")) {
+			continue
+		}
+		if err := paths.AtomicWrite(filepath.Join(root, f.Path), []byte(f.Body), 0o644); err != nil {
+			return fmt.Errorf("refresh %s: %w", f.Path, err)
+		}
+	}
+	if _, err := instruction.RebuildDB(root, false); err != nil {
+		return fmt.Errorf("rebuild guidance DB: %w", err)
+	}
+	return nil
 }
 
 // untrackedBlock renders untracked text files as "new file: <path>" plus content, capped per file and overall.
