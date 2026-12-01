@@ -31,7 +31,7 @@ Task:
 - Never read/export live vault or provider config (`vault ls`, `vault get`) unless the brief names it; use fixtures.
 - Edit only owned files (+ matching `_test.go`); report unowned compile errors without editing them.
 - Write no tests and run no benchmarks (`rules/standards/quality.md` → Verification Order step 3); propose no test and file none as techdebt (R39); a bug fix shows its live
-  before/after run. Return via the selected transport (`UNFIXED: none` or `UNFIXED: <item>; <item>`). Name packages,
+  before/after run. Return via the selected transport (text-only returns end with `UNFIXED: none` or `UNFIXED: <item>; <item>`). Name packages,
   never `./...`. Write `TASK:` before behavior edits, `ISSUE:` after defect fixes.
 {{if .Rtk}}{{template "rtk"}}{{end}}{{template "verify-order"}}- A relay waiting on this job: the moment `claude-code agents result -f <id>` returns with the job ended, hand back
   the job's result as your next action; do nothing in between.

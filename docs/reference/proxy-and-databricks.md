@@ -2,6 +2,7 @@
 when: inspecting proxy env overrides, advisor bridge, Jev, proxy teams, catalog sync, or Databricks API/cost
 paths:
   - "internal/proxy/**"
+  - "internal/assets/proxy/teams.json"
   - "internal/routing/databricks/**"
   - "internal/dev/databricks/**"
   - "internal/platform/vault/**"
