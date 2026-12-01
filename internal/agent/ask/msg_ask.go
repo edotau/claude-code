@@ -102,7 +102,7 @@ func spawnReplyWorker(room, member string, seq int64, depth int) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "agents", "msg", "--reply-worker", "--from", member, room, strconv.FormatInt(seq, 10), strconv.Itoa(depth))
+	cmd := exec.CommandContext(context.Background(), exe, "agents", "msg", "--reply-worker", "--from", member, room, strconv.FormatInt(seq, 10), strconv.Itoa(depth))
 	proc.Detach(cmd)
 	return cmd.Start()
 }
