@@ -3,7 +3,7 @@
     "name": "codex",
     "description": [
       "Cross-family review, plan vetting, delegated edits and scoped verification as codex: a scoped terminal leaf whose",
-      "work runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"codex\",\"codemode\":\"on\"}` on the Databricks route."
+      "work runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"codex\"}` on the Databricks route."
     ],
     "color": "red",
     "maxTurns": 250,
@@ -17,7 +17,6 @@
       "agent": "codex",
       "provider": "databricks",
       "profile": "auto",
-      "codemode": "on",
       "timeout": "60m",
       "tools": true
     },
@@ -31,7 +30,7 @@
     "name": "copilot",
     "description": [
       "Test repair, mechanical edits, review and authorized LAST-MILE landings as copilot: a scoped terminal leaf whose work",
-      "runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"copilot\",\"codemode\":\"on\"}` on the Databricks route."
+      "runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"copilot\"}` on the Databricks route."
     ],
     "color": "cyan",
     "maxTurns": 200,
@@ -46,7 +45,6 @@
       "agent": "copilot",
       "provider": "databricks",
       "profile": "auto",
-      "codemode": "on",
       "timeout": "60m",
       "tools": true
     },

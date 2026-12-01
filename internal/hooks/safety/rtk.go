@@ -40,20 +40,11 @@ func RTKRewrite(in *core.Input) core.Result {
 	return res
 }
 
-// rtkAgentRewrite offers an external agent rtk's rewrite, only when both forms pass the gates.
+// rtkAgentRewrite offers a pure-Go rewrite to Codex/OpenCode only when both forms pass the gates.
 func rtkAgentRewrite(in *core.Input) core.Result {
-	agent, bin, cmd := in.Agent(), paths.RTKBinary(), in.ToolCommand()
-	if !rtkAgentEligible(in, bin, cmd) {
-		return core.Result{}
-	}
-	rewritten := rtkHookCommand(bin, agent, in, cmd)
-	if rewritten == "" || rewritten == cmd {
-		return core.Result{}
-	}
-	_, onPath := paths.RTKOnPath(bin)
-	word := rtkWord(bin, os.Getenv("HOME"), onPath)
-	pinned := rtkwrap.PinRTK(rewritten, word)
-	if word != "rtk" && rtkwrap.BareCount(pinned) > rtkwrap.BareCount(cmd) {
+	bin, cmd := paths.RTKBinary(), in.ToolCommand()
+	pinned := rtkAgentPinnedCommand(in, bin, cmd)
+	if pinned == "" {
 		return core.Result{}
 	}
 	if judged := rtkWithCommand(in, pinned); judged == nil || !rtkGatesAllow(judged) || rtkCodexFilesDiffer(in, cmd, pinned) {
@@ -66,7 +57,26 @@ func rtkAgentRewrite(in *core.Input) core.Result {
 	return core.Result{UpdatedInput: updated, Verdict: core.VerdictRewrite}
 }
 
-// rtkAgentEligible gates before the rtk exec; a code-mode run's scripts stay raw.
+// rtkAgentPinnedCommand chooses a safe executable form for a Codex/OpenCode FastPath rewrite.
+func rtkAgentPinnedCommand(in *core.Input, bin, cmd string) string {
+	agent := in.Agent()
+	if agent != core.AgentCodex && agent != core.AgentOpencode || !rtkAgentEligible(in, bin, cmd) {
+		return ""
+	}
+	rewritten, decided := rtkwrap.FastPath(cmd)
+	if !decided || rewritten == "" || rewritten == cmd {
+		return ""
+	}
+	_, onPath := paths.RTKOnPath(bin)
+	word := rtkWord(bin, os.Getenv("HOME"), onPath)
+	pinned := rtkwrap.PinRTK(rewritten, word)
+	if word != "rtk" && rtkwrap.BareCount(pinned) > rtkwrap.BareCount(cmd) {
+		return ""
+	}
+	return pinned
+}
+
+// rtkAgentEligible gates before the rewrite; a code-mode run's scripts stay raw.
 func rtkAgentEligible(in *core.Input, bin, cmd string) bool {
 	call := rtkwrap.Call{Cmd: cmd, CWD: in.CWD, Bin: bin, Session: in.SessionID}
 	return rtkwrap.Exception(rtkwrap.AgentHook, call) == "" && !core.GitCommitCmd().MatchString(cmd) &&
@@ -115,45 +125,6 @@ func rtkOpencodeBashAllowsAll(perm any) bool {
 		return !ok || bash == "allow" || len(all) == 1 && all["*"] == "allow"
 	}
 	return false
-}
-
-// rtkHookCommand is `rtk hook <agent>`'s rewritten command; "" on any error, timeout or unknown agent (fail open).
-func rtkHookCommand(bin, agent string, in *core.Input, cmd string) string {
-	var args, path []string
-	switch agent {
-	case core.AgentOpencode:
-		args, path = []string{"hook", "opencode", cmd}, []string{"command"}
-	case core.AgentCodex:
-		args, path = []string{"hook", "codex"}, []string{"hookSpecificOutput", "updatedInput", "command"}
-	default:
-		return ""
-	}
-	ctx, cancel := core.HookContext("rtk-rewrite")
-	defer cancel()
-	c := exec.CommandContext(ctx, bin, args...)
-	c.WaitDelay = 200 * time.Millisecond
-	c.Env = append(os.Environ(), paths.RTKQuietEnv+"=1", paths.RTKTelemetryEnv+"=1")
-	if agent != core.AgentOpencode {
-		c.Stdin = bytes.NewReader(in.Raw)
-	}
-	out, err := c.Output()
-	if err != nil {
-		return ""
-	}
-	var reply map[string]any
-	if json.Unmarshal(out, &reply) != nil {
-		return ""
-	}
-	var value any = reply
-	for _, key := range path {
-		object, ok := value.(map[string]any)
-		if !ok {
-			return ""
-		}
-		value = object[key]
-	}
-	rewritten, _ := value.(string)
-	return rewritten
 }
 
 // rtkGatesAllow: every Bash PreToolUse module the agent runs allows in; agentBashAllow's lift is not applied here.
