@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	_ "github.com/edotau/claude-code/internal/platform/nonet"
 )
 
 func TestDiagQuietByDefaultAndVerboseToggle(t *testing.T) {
