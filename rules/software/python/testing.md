@@ -1,8 +1,10 @@
 ---
 when: writing or running Python pytest tests
 paths:
-  - "**/*.py"
-  - "**/*.pyi"
+  - "**/test_*.py"
+  - "**/*_test.py"
+  - "**/tests/**"
+  - "**/conftest.py"
 ---
 # Python Testing
 

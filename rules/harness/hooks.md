@@ -82,10 +82,10 @@ Judge typed and on-disk spellings. Details: `rules/harness/pi-carried.md` → Pi
 ## Event → hook matrix
 
 Safety policy follows; mechanism details for named hooks are in
-`skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`.
+`rules/harness/hook-details.md` and `rules/harness/hook-details-state.md`.
 
 `safety-scan` applies to every agent, leaves included. Full rules, matching and exceptions:
-`skills/subagent-workflows/references/hook-details.md` → safety-scan.
+`rules/harness/hook-details.md` → safety-scan.
 
 1. Attribution: blocks AI-attribution footers (`CLAUDE.md` hard rule 3).
 2. Deny rules: blocks denied commands and protected-path writes; uncertain interpreter writes ask.
@@ -191,4 +191,4 @@ tally allow/ask/block. Permission rules live in settings; ask beats allow.
 
 Automated hook work changes cost only (R27); new Blocks hooks need owner approval (R13).
 Measurement commands and implementation checklist:
-`skills/subagent-workflows/references/hook-details-state.md` → Hook performance and contract.
+`rules/harness/hook-details-state.md` → Hook performance and contract.

@@ -39,7 +39,8 @@ Adapted from anthropics/knowledge-work-plugins (engineering), Apache-2.0.
 ## Lenses
 
 Report changed-code findings at >80% confidence. Verify in code, consolidate similar findings and list all at once,
-including style; fixing LOW is optional (`rules/standards/quality.md` → Completion).
+including style; fixing LOW is optional (`rules/standards/quality.md` → Completion). Check matching language rules
+(`rules/software/<lang>/`, Go: `rules/harness/go.md`) alongside `rules/standards/quality.md`.
 
 ### Discipline — the four principles
 

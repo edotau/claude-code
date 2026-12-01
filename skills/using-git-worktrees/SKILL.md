@@ -76,7 +76,7 @@ Discard authorization: `rules/standards/principles.md` → Communication.
 
 Hooks and registered events: `internal/platform/settings/hookspec.go`.
 Claim notices: [shared-checkout.md](references/shared-checkout.md). Dispatch and receipt checks:
-`skills/subagent-workflows/references/hook-details.md` and `hook-details-state.md`. Policy remains in the Git rule.
+`rules/harness/hook-details.md` and `rules/harness/hook-details-state.md`. Policy remains in the Git rule.
 
 Manual creation and dev-server setup: [manual-worktrees.md](references/manual-worktrees.md).
 

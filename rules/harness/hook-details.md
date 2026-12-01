@@ -1,9 +1,16 @@
+---
+when: inspecting safety-scan, rtk-rewrite, or dispatch hook mechanics
+paths:
+  - "internal/hooks/**"
+  - "internal/platform/settings/hookspec.go"
+---
 # Hook details — full matrix cells
 
 Mechanism detail for the ¶ rows of `rules/harness/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of
 each, and the guardrails an agent needs before acting).
 
-The worktree, docs-plan, memory, secrets, watchdog and pi-guard cells: `hook-details-state.md`.
+The worktree, docs-placement, docs-plan, memory, secrets, watchdog and pi-guard cells:
+`rules/harness/hook-details-state.md`.
 
 ## safety-scan
 
@@ -119,13 +126,6 @@ and removed by hand or explicit `configure restore`.
   exact output, `rtk recall <hash>` for elided output; skip rtk in code mode.
 - **No `No hook installed` banner:** launches and harness rtk calls set `RTK_SUPPRESS_HOOK_WARNING=1` and
   `RTK_TELEMETRY_DISABLED=1`.
-
-## docs-placement
-
-Besides Write/Edit targets it checks `apply_patch` headers and Bash write targets. A new `*plan*.md` at a repo root or
-in `docs/` is rewritten to the dated plans home (denied with the fix where the host cannot rewrite). A Claude first
-write to a native plan draft that lacks only `# Plan:` or `## Tasks` is rewritten with a note; any other first write
-lacking the `docs/templates/plan.md` headings is denied, listing them. A leaf's Bash block becomes allow + note.
 
 ## dispatch-effort
 

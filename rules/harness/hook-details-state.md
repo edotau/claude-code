@@ -1,7 +1,13 @@
+---
+when: inspecting worktree, docs, memory, secrets, watchdog, or pi-guard hook mechanics
+paths:
+  - "internal/hooks/**"
+  - "internal/platform/settings/hookspec.go"
+---
 # Hook details (2) — worktree, docs, memory, secrets and watchdog hooks
 
-Mechanism detail for the remaining ¶ rows of `rules/harness/hooks.md` → Event → hook matrix; safety-scan, rtk,
-docs-placement and the dispatch hooks are in `hook-details.md`.
+Mechanism detail for the remaining ¶ rows of `rules/harness/hooks.md` → Event → hook matrix; safety-scan, rtk and the
+dispatch hooks are in `rules/harness/hook-details.md`.
 
 ## worktree-claim-check
 
@@ -20,6 +26,13 @@ so a file whose pid was reused is dropped. A non-Claude agent's line inside a di
 `agent_id` (read from the running dispatch record when the hook lacks the env), and `worktree commit` there treats a
 claim stamped with it, or filed by its own CLI process, as that leaf's own. Write|Edit|MultiEdit stays synchronous;
 Bash runs in the async entry (`rules/harness/hooks.md` → Groups and the dispatcher)
+
+## docs-placement
+
+Besides Write/Edit targets it checks `apply_patch` headers and Bash write targets. A new `*plan*.md` at a repo root or
+in `docs/` is rewritten to the dated plans home (denied with the fix where the host cannot rewrite). A Claude first
+write to a native plan draft that lacks only `# Plan:` or `## Tasks` is rewritten with a note; any other first write
+lacking the `docs/templates/plan.md` headings is denied, listing them. A leaf's Bash block becomes allow + note.
 
 ## docs-plan
 

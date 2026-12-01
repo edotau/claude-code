@@ -2,7 +2,10 @@
 when: planning, dispatching waves, managing worktrees, or landing commits
 scope: global
 paths:
-  - "**/*"
+  - "internal/dev/worktree/**"
+  - "internal/dev/plans/**"
+  - "plans/**"
+  - "skills/using-git-worktrees/**"
 ---
 # Workflow and Worktrees
 

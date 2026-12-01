@@ -1,9 +1,10 @@
 ---
 when: writing or running TypeScript vitest tests
 paths:
-  - "**/*.ts"
-  - "**/*.tsx"
-  - "**/package.json"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
   - "**/vitest.config.*"
 ---
 # TypeScript Testing

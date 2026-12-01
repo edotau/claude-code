@@ -57,8 +57,8 @@ retypes to `coworker` (`Codemode: off` keeps plain Pi). Briefs needing Agent/ski
 ### External relay contract
 
 Relay agents run the procedure, waits and receipt rules rendered from `internal/assets/agent/relay.tmpl`; never
-silently substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](references/hook-details.md),
-[hook-details-state.md](references/hook-details-state.md).
+silently substitute an agent or manufacture a receipt. Hook gates: [hook-details.md](../../rules/harness/hook-details.md),
+[hook-details-state.md](../../rules/harness/hook-details-state.md).
 
 ## Workflow
 
