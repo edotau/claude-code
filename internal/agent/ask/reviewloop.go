@@ -30,7 +30,6 @@ import (
 
 // DefaultReviewLoopRounds is `review loop --rounds` unset and its cap; the loop stops at the first clean round.
 const DefaultReviewLoopRounds = 3
-
 const (
 	loopModeReview     = "review"
 	loopModeBench      = "bench"
@@ -47,6 +46,8 @@ const (
 // ReviewLoopOptions are `review loop`'s flags; Args is the command line a --background child replays.
 type ReviewLoopOptions struct {
 	Mode, Agent, Fixer        string
+	ResolveAgent              string // --resolve-agent: conflict resolver when landing (default: fixer)
+	Land                      bool   // --land: land a clean reviewed linked worktree
 	Phase                     string // other (default), self (fixer's family, capped like the rest) or final (one other-family round)
 	Rounds, Reviewers         int    // Reviewers: 1-5 override (0 = auto 2-3 by diff; >=4 shards large diffs)
 	Uncommitted               bool
@@ -98,7 +99,6 @@ type reviewLoopOut struct {
 	Concept  string          `json:"concept,omitempty"`
 	Next     string          `json:"next,omitempty"`
 }
-
 type reviewLoop struct {
 	o          ReviewLoopOptions
 	root, cwd  string
@@ -140,7 +140,6 @@ func ReviewLoop(o ReviewLoopOptions) int {
 	return runReviewLoop(o, job)
 }
 
-// loopExitErr is nil on exit 0, else the formatted error that fails a detached loop's job record.
 func loopExitErr(rc int, format string, a ...any) error {
 	if rc == 0 {
 		return nil
@@ -148,7 +147,6 @@ func loopExitErr(rc int, format string, a ...any) error {
 	return fmt.Errorf(format, a...)
 }
 
-// check refuses a mode, round count or flag mix the loop cannot run.
 func (o ReviewLoopOptions) check() error {
 	if err := cmp.Or(o.checkPhase(), o.checkConcept()); err != nil {
 		return err
@@ -170,7 +168,6 @@ func (o ReviewLoopOptions) check() error {
 	return err
 }
 
-// checkConcept refuses --lens without --concept, and a concept loop with a diff scope or bench mode.
 func (o ReviewLoopOptions) checkConcept() error {
 	switch {
 	case o.Concept != "" && strings.Contains(o.Agent, ","):
@@ -186,9 +183,8 @@ func (o ReviewLoopOptions) checkConcept() error {
 	}
 	return nil
 }
-
 func (o ReviewLoopOptions) checkBench() error {
-	if o.Agent != "" || o.Fixer != "" || o.Uncommitted || o.Base != "" || o.Commit != "" {
+	if o.Agent != "" || o.Fixer != "" || o.Uncommitted || o.Base != "" || o.Commit != "" || o.Land || o.ResolveAgent != "" {
 		return errors.New("--mode bench takes --rounds, --path and --pkg only; the bench loop picks its own leaves")
 	}
 	if o.Format == helptext.JSON {
@@ -197,7 +193,6 @@ func (o ReviewLoopOptions) checkBench() error {
 	return nil
 }
 
-// benchArgs is the `review bench` argv for o, carrying a slot the post-commit worker already reserved.
 func benchArgs(o ReviewLoopOptions) []string {
 	args := []string{"--loop", "--max", strconv.Itoa(o.Rounds)}
 	if o.Pkg != "" {
@@ -212,7 +207,6 @@ func benchArgs(o ReviewLoopOptions) []string {
 	return args
 }
 
-// runBenchLoop runs the existing benchmark fix loop: its lane, measurement, KEEP/REVERT and scorecard are its own.
 func runBenchLoop(o ReviewLoopOptions) int {
 	args := benchArgs(o)
 	if o.DryRun {
@@ -223,7 +217,6 @@ func runBenchLoop(o ReviewLoopOptions) int {
 	}
 	return bench.RunBench(args, os.Stdout, os.Stderr)
 }
-
 func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 	ctx := context.Background()
 	if o.Phase == phaseFinal && o.Base != "" && !o.DryRun {
@@ -252,12 +245,9 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 			stop = stopSimplifyFailed
 		}
 	}
-	rc = d.finish(ctx, stop)
-	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
-	return rc
+	return finishReviewLoop(ctx, d, job, stop)
 }
 
-// recheckSimplify reruns the gate if simplify failed or wrote after fix rounds; a new break is the fixer's.
 func recheckSimplify(ctx context.Context, d *reviewLoop, stop string) string {
 	if d.simp == nil || (d.simp.gateErr == nil && (d.simp.Files == 0 || len(d.stats) <= 1)) {
 		return stop
@@ -307,7 +297,6 @@ func newReviewLoop(ctx context.Context, o ReviewLoopOptions, job *agent.Record) 
 	return d, 0
 }
 
-// conceptPlace is (root, repo-relative path) for a concept inside the repo, else (its directory, its base name).
 func conceptPlace(root, concept string) (dir, rel string) {
 	if r, err := filepath.Rel(paths.Canon(root), paths.Canon(concept)); err == nil && filepath.IsLocal(r) {
 		return root, filepath.ToSlash(r)
@@ -342,7 +331,6 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	d.reviewer = d.reviewers[0]
 	return nil
 }
-
 func pickExplicitReviewers(d *reviewLoop) error {
 	for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Pi), ",") {
 		if name = strings.TrimSpace(name); name != "" {
@@ -356,7 +344,6 @@ func pickExplicitReviewers(d *reviewLoop) error {
 	return nil
 }
 
-// baseRef is the commit the loop's diff scope starts from (the ledger's base before it exists); errors when unreadable.
 func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 	if d.base == "" {
 		d.base = cmp.Or(d.st.Base, d.st.Head)
@@ -377,7 +364,6 @@ func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 	}
 	return d.base, nil
 }
-
 func (d *reviewLoop) dryRun() int {
 	how, what := "lines", "mode review"
 	if nativeSchema(d.fixer) {
@@ -403,7 +389,6 @@ func (d *reviewLoop) dryRun() int {
 	return 0
 }
 
-// dryScope is the dry run's scope lines: the concept, its lenses and write gate, or the diff and the simplify stage.
 func dryScope(o ReviewLoopOptions, lens lensInput) string {
 	if o.Concept != "" {
 		ids := make([]string, len(lens.lenses))
@@ -425,16 +410,13 @@ func dryScope(o ReviewLoopOptions, lens lensInput) string {
 	}
 	return out
 }
-
 func nativeSchema(name string) bool {
 	return agent.SchemaFor(name).Eng().Caps().OutputSchema == agent.Native
 }
-
 func loopLogf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "review loop: "+format+"\n", a...)
 }
 
-// run drives rounds: review, stop check, then a fix pass for every round short of the bar, until one is clean.
 func (d *reviewLoop) run(ctx context.Context) (string, error) {
 	for n := 1; n <= d.o.Rounds; n++ {
 		step := d.round
@@ -449,7 +431,6 @@ func (d *reviewLoop) run(ctx context.Context) (string, error) {
 	return stopRounds, nil
 }
 
-// round runs review n, with the simplify stage before it in round 1; a round short of the bar gets a fix pass.
 func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	setReviewProgress(d.job, fmt.Sprintf("round %d/%d", n, d.o.Rounds))
 	start := time.Now()
@@ -478,7 +459,6 @@ func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
 	return stop, done, nil
 }
 
-// simplifyFirst validates every reviewer before the writable simplify leaf runs, then runs the stage.
 func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
 	for _, r := range reviewerList(d) {
 		if _, err := reviewModelOptions(r.Agent, ReviewOptions{Model: r.Model}); err != nil {
@@ -489,7 +469,6 @@ func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
 	return nil
 }
 
-// simplify runs the simplify stage to completion; its outcome lands in d.simp. An unreadable or empty base skips it.
 func (d *reviewLoop) simplify(ctx context.Context) {
 	if d.o.Commit != "" && !commitIsHead(ctx, d.root, d.o.Commit) { // base X^ would let the leaf edit every file changed since X
 		loopLogf("simplify skipped: --commit %s is not HEAD", d.o.Commit)
@@ -526,14 +505,12 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	}
 }
 
-// commitIsHead reports whether --commit resolves to HEAD; an unresolvable ref counts as not HEAD.
 func commitIsHead(ctx context.Context, root, commit string) bool {
 	c, err := proc.RunGit(ctx, root, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
 	h, herr := proc.RunGit(ctx, root, "rev-parse", "HEAD")
 	return err == nil && herr == nil && strings.TrimSpace(c) == strings.TrimSpace(h)
 }
 
-// review runs one ledgered round, a diff round or a concept lens round, and prints it unless the format is JSON.
 func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 	step := d.reviewDiff
 	if d.o.Concept != "" {
@@ -553,7 +530,6 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 	return nil
 }
 
-// reviewDiff runs one diff round: a new ledger from the scope flags first, then resumed by id.
 func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error {
 	o := ReviewOptions{Uncommitted: d.o.Uncommitted, Base: d.o.Base, Commit: d.o.Commit, Round: cmp.Or(d.st.ID, "new"),
 		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal}
@@ -591,7 +567,6 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	return err
 }
 
-// openDiff binds the review to the working tree after simplify modifies a committed diff scope.
 func openDiff(ctx context.Context, root, cwd string, o ReviewOptions, simplified bool) (reviewFile, []byte, string, error) {
 	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
 	defer cancel()
@@ -602,13 +577,11 @@ func openDiff(ctx context.Context, root, cwd string, o ReviewOptions, simplified
 	return st, patch, snap, err
 }
 
-// addTokens counts a reviewer's usage into the round's stat and the detached job's record.
 func addTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
 	stat.ReviewTokens = usageTokens(u)
 	addReviewUsage(job, u)
 }
 
-// reviewConcept runs one lens round over the concept on the loop's ledger, opened on the first round.
 func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) error {
 	name := d.reviewer.Agent
 	o, err := reviewModelOptions(name, ReviewOptions{Model: d.reviewer.Model, Format: helptext.JSON})
@@ -637,7 +610,6 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 	return nil
 }
 
-// latest is the last round's findings left after drop removes some; never nil, so JSON prints [].
 func (d *reviewLoop) latest(drop func(roundFinding) bool) []roundFinding {
 	if len(d.st.Rounds) == 0 {
 		return []roundFinding{}
@@ -645,15 +617,12 @@ func (d *reviewLoop) latest(drop func(roundFinding) bool) []roundFinding {
 	return slices.DeleteFunc(slices.Clone(d.st.Rounds[len(d.st.Rounds)-1].Findings), drop)
 }
 
-// openFindings are the latest round's findings with no resolution yet.
 func (d *reviewLoop) openFindings() []roundFinding {
 	return d.latest(func(f roundFinding) bool { return f.Resolution != "" })
 }
 
-// lastOpen is the last round's findings not settled: what the main session still owns.
 func (d *reviewLoop) lastOpen() []roundFinding { return d.latest(settledRes) }
 
-// fix triages the open findings read-only, then edits for the ones triaged fix; done is true when a step failed.
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
 	open := d.openFindings()
 	if len(open) == 0 { // a not-run reviewer left nothing to fix: the next round reviews again
@@ -693,7 +662,6 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 	return "", false
 }
 
-// fixFiles is what a fix is judged on: the concept file in a concept loop, else each finding's own file.
 func fixFiles(concept string, open []roundFinding) []string {
 	if concept != "" {
 		return []string{concept}
@@ -705,7 +673,6 @@ func fixFiles(concept string, open []roundFinding) []string {
 	return files
 }
 
-// diffFiles is the sorted repo-relative files of the diff since base, read-only.
 func diffFiles(ctx context.Context, cwd, base string) ([]string, error) {
 	dctx, cancel := context.WithTimeout(ctx, reviewDiffTimeout)
 	defer cancel()
@@ -760,7 +727,6 @@ func editFixes(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []r
 	return err
 }
 
-// addFixTokens counts one fixer ask into the round's fix tokens and the detached job's record.
 func addFixTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
 	stat.FixTokens += usageTokens(u)
 	addReviewUsage(job, u)
@@ -793,7 +759,6 @@ func (d *reviewLoop) runFixer(prompt string, typed bool) ([]fixOutcome, wire.Usa
 	return parseFixLines(env.Answer), u, nil
 }
 
-// askLeaf runs one writable leaf with tools in root and returns its envelope; schema "" asks for none.
 func askLeaf(agentName, root, prompt, schema string) (wire.Envelope, error) {
 	args := []string{"--agent", agentName, "--format", "json", "--tools", "--workdir", root}
 	if schema != "" {
@@ -854,7 +819,6 @@ func editPrompt(root, concept string, fixes []roundFinding, plans []string) stri
 	return b.String()
 }
 
-// findingTask gives instruction matching the actual finding paths instead of generic fixer boilerplate.
 func findingTask(fs []roundFinding) string {
 	var paths []string
 	for _, f := range fs {
@@ -868,7 +832,6 @@ func findingTask(fs []roundFinding) string {
 	return "Task: address the listed review findings.\nOwns: " + strings.Join(paths, ", ") + "\n"
 }
 
-// writeFindings lists one finding per line, each followed by its plan line when plans is given.
 func writeFindings(b *strings.Builder, fs []roundFinding, plans []string) {
 	for i, f := range fs {
 		fmt.Fprintf(b, "%s %s %s:%d %s\n", f.ID, f.Severity, f.File, f.Line, oneLine(f.Claim))
@@ -985,7 +948,6 @@ func recordFindingReason(s *reviewFile, id, reason string) {
 	}
 }
 
-// contentSnapshot is the content of each repo-relative file, "" for a missing one; a non-local path is skipped.
 func contentSnapshot(root string, files []string) map[string]string {
 	m := map[string]string{}
 	for _, f := range files {
@@ -998,10 +960,8 @@ func contentSnapshot(root string, files []string) map[string]string {
 	return m
 }
 
-// hunk is one range of a zero-context diff: its first new-side line and the lines it adds and removes.
 type hunk struct{ start, added, removed, old int }
 
-// changedFiles maps each snapshotted file whose content now differs to the hunks between its old and new content.
 func changedFiles(ctx context.Context, root string, before map[string]string) map[string][]hunk {
 	out := map[string][]hunk{}
 	for file, old := range before {
@@ -1119,12 +1079,17 @@ func redesignNext(root string, st *reviewFile) string {
 	return "claude-code agents ask --agent Plan --attach " + filepath.Join(reviewDir(), st.ID+".json") + " " + strconv.Quote(task)
 }
 
-// finish prints the outcome and returns 0 only on a clean stop.
-func (d *reviewLoop) finish(ctx context.Context, stop string) int {
-	rc := providers.ExitFindings
-	if stop == "clean" {
-		rc = 0
+// loopResultCode treats an accepted final round as clean only when landing was requested.
+func loopResultCode(d *reviewLoop, stop string) int {
+	if stop == "clean" || d.o.Land && landable(d, stop) {
+		return 0
 	}
+	return providers.ExitFindings
+}
+
+// finish prints the outcome and returns 0 on a clean stop or a landable final round.
+func (d *reviewLoop) finish(ctx context.Context, stop string) int {
+	rc := loopResultCode(d, stop)
 	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: d.lastOpen()}
 	if d.o.Concept != "" {
 		out.Concept = d.lens.concept
@@ -1192,7 +1157,6 @@ func spawnReviewLoop(o ReviewLoopOptions) int {
 		})
 }
 
-// closeLoopJob closes a detached loop's job record, when there is one; only err fails it.
 func closeLoopJob(job *agent.Record, err error) {
 	if job != nil {
 		finishSplitReview(job, err)

@@ -69,13 +69,15 @@ func runReviewer(r Reviewer, diff []byte, o ReviewOptions, in roundInput) review
 	return reviewReport{Run: run, Usage: a.usage}
 }
 
-// openFindings returns unresolved findings from the newest round, including carried debt.
+// openFindings returns unresolved findings from the newest round, excluding anything already settled.
 func (st reviewFile) openFindings() []roundFinding {
 	if len(st.Rounds) == 0 {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(st.Rounds[len(st.Rounds)-1].Findings), func(f roundFinding) bool {
-		return f.Resolution != ""
+		return f.Resolution != "" || slices.ContainsFunc(st.Settled, func(s roundFinding) bool {
+			return s.ID == f.ID || sameIssue(s, f)
+		})
 	})
 }
 
