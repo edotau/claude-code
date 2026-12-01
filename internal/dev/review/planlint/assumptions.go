@@ -57,7 +57,6 @@ type assumptionResult struct {
 	ByCategory    orderedCounts `json:"by_category"`
 	Verdict       string        `json:"verdict"`
 	Findings      []finding     `json:"findings"`
-	Advisory      []finding     `json:"advisory,omitempty"` // plan-shape rows; never counted in the verdict
 }
 
 type signalDef struct {
@@ -221,7 +220,6 @@ func RunAssumptions(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	}
 
 	verdict := assumptionVerdict(len(findings))
-	advisory := shapeFindings(text)
 
 	var err error
 	if jsonOut {
@@ -232,13 +230,9 @@ func RunAssumptions(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			ByCategory:    counts,
 			Verdict:       verdict,
 			Findings:      findings,
-			Advisory:      advisory,
 		})
 	} else {
 		err = printAssumptions(stdout, source, findings, groups, verdict)
-		if err == nil {
-			err = printAdvisory(stdout, advisory)
-		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "claude-code plan assumptions: error: writing output: %v\n", err)
