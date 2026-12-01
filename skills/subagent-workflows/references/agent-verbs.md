@@ -31,7 +31,7 @@ Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees.
 
 ## Headless `ask` flags and overlay keys
 
-Use `claude-code agents ask [--pool claude|native|hybrid|auto] [--agent <agent>] <task>` (or `--overlay '{"pool":"…"}'`);
+Use `claude-code agents ask [--pool claude|native|hybrid|databricks|auto] [--agent <agent>] <task>` (or `--overlay '{"pool":"…"}'`);
 omitting both uses `routing.pool` (default `claude`, rotating Claude models across Anthropic and Databricks via `pi`/CLI),
 and stdin uses `-`.
 Overlay keys, defaults and inheritance: `rules/harness/agent.md` → Overlay.
@@ -44,7 +44,8 @@ Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecy
   `--live`, `--batch`, `--job`). `--overlay '{"agents":<json>}'` defines agents inline (incompatible with `host`).
 - `--batch <jsonl> --jobs N` runs explicit batches (`id`, `plan_task` + brief keys); `--waves <plan>` uses plan
   dependencies; `--loop "<goal>"` (top-level only) plans rounds on `--loop-planner` (claude), runs on `--batch`,
-  retries a failed part once on claude (not a typed model or `"fallback":"none"`), saves state in `state/harness/ask/loops/<id>.json` (`--loop-resume <id>`).
+  retries a failed part once on claude (not a typed model or `"fallback":"none"`), saves state in
+  `state/harness/ask/loops/<id>.json` (`--loop-resume <id>`).
   Inspect `--wave`, `--status`, `--fresh`, `--gate` and `--profiles` in help before use.
 - `--session` resumes a session; `--retry` replays a recorded dispatch. Recovery authority:
   `../SKILL.md` → Gotchas. A budget-ended task gets a narrower new dispatch (R34), not a retry.

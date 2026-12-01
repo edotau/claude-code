@@ -269,7 +269,7 @@ var wireSeams = sync.OnceFunc(func() {
 
 // leadingVerbose strips a leading --verbose/--debug before a verb; lone flags pass through to cmdClaude.
 func leadingVerbose(argv []string) ([]string, func()) {
-	if len(argv) > 2 && (argv[1] == "--verbose" || argv[1] == "--debug") && !strings.HasPrefix(argv[2], "-") {
+	if len(argv) > 2 && (argv[1] == "--verbose" || argv[1] == "--debug") && lookup(argv[2]) != nil {
 		return append([]string{argv[0]}, argv[2:]...), diag.SetVerbose(true)
 	}
 	return argv, func() {}

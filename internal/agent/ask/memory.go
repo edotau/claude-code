@@ -68,7 +68,7 @@ func (r *askRun) startRecall(prompt string) func() string {
 
 // startGuidance queries guidance.db in parallel with recall and appends dense <system-guidance> at most once.
 func (r *askRun) startGuidance(prompt string) func(string) string {
-	if r.jobRec != nil || r.f.retry != "" || !r.conf.tools || strings.Contains(prompt, instruction.GuidanceOpenTag) {
+	if r.jobRec != nil || r.f.retry != "" || !r.conf.tools || instruction.HasGuidance(prompt) {
 		return func(p string) string { return p }
 	}
 	if len(prompt) < recallMinPrompt && len(instruction.Owned(prompt)) == 0 {

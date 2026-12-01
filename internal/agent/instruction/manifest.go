@@ -68,7 +68,7 @@ type Migration struct {
 
 // MigrationAction describes one planned or executed file move or reference rewrite.
 type MigrationAction struct {
-	Kind   string `json:"kind"` // "move" or "rewrite"
+	Kind   string `json:"kind"` // "move", "rewrite", or "conflict"
 	File   string `json:"file"`
 	From   string `json:"from"`
 	To     string `json:"to"`
@@ -186,12 +186,15 @@ func Migrate(root string, dryRun bool) ([]MigrationAction, error) {
 	}
 	var actions []MigrationAction
 	for _, mig := range m.Migrations {
-		moveAct, err := migrateFile(root, mig, dryRun)
+		status, moveAct, err := migrateFile(root, mig, dryRun)
 		if err != nil {
 			return actions, err
 		}
 		if moveAct != nil {
 			actions = append(actions, *moveAct)
+		}
+		if status != "moved" && status != "already_done" {
+			continue
 		}
 		rewrites, err := rewriteMigrationRefs(root, mig, dryRun)
 		if err != nil {
@@ -202,27 +205,37 @@ func Migrate(root string, dryRun bool) ([]MigrationAction, error) {
 	return actions, nil
 }
 
-func migrateFile(root string, mig Migration, dryRun bool) (*MigrationAction, error) {
+func migrateFile(root string, mig Migration, dryRun bool) (string, *MigrationAction, error) {
 	src := filepath.Join(root, filepath.FromSlash(mig.From))
 	dst := filepath.Join(root, filepath.FromSlash(mig.To))
-	if !paths.IsFile(src) || paths.FileExists(dst) {
-		return nil, nil
+	srcExists, dstExists := paths.IsFile(src), paths.FileExists(dst)
+	if srcExists && dstExists {
+		return "conflict", &MigrationAction{
+			Kind: "conflict", File: mig.To, From: mig.From, To: mig.To,
+			Note: "destination already exists; skipped move and rewrites", DryRun: dryRun,
+		}, nil
+	}
+	if !srcExists {
+		if dstExists {
+			return "already_done", nil, nil
+		}
+		return "missing", nil, nil
 	}
 	act := &MigrationAction{Kind: "move", File: mig.To, From: mig.From, To: mig.To, Note: mig.Note, DryRun: dryRun}
 	if dryRun {
-		return act, nil
+		return "moved", act, nil
 	}
 	body, err := os.ReadFile(src)
 	if err != nil {
-		return nil, fmt.Errorf("migrate read %s: %w", mig.From, err)
+		return "", nil, fmt.Errorf("migrate read %s: %w", mig.From, err)
 	}
 	if err := paths.AtomicWrite(dst, body, 0o644); err != nil {
-		return nil, fmt.Errorf("migrate write %s: %w", mig.To, err)
+		return "", nil, fmt.Errorf("migrate write %s: %w", mig.To, err)
 	}
 	if err := os.Remove(src); err != nil {
-		return nil, fmt.Errorf("migrate remove %s: %w", mig.From, err)
+		return "", nil, fmt.Errorf("migrate remove %s: %w", mig.From, err)
 	}
-	return act, nil
+	return "moved", act, nil
 }
 
 func rewriteMigrationRefs(root string, mig Migration, dryRun bool) ([]MigrationAction, error) {
@@ -240,8 +253,7 @@ func rewriteMigrationRefs(root string, mig Migration, dryRun bool) ([]MigrationA
 		if err != nil {
 			return actions, err
 		}
-		text := string(raw)
-		n := strings.Count(text, mig.From)
+		updated, n := replaceMigrationRefs(string(raw), mig)
 		if n == 0 {
 			continue
 		}
@@ -249,13 +261,23 @@ func rewriteMigrationRefs(root string, mig Migration, dryRun bool) ([]MigrationA
 			Kind: "rewrite", File: rel, From: mig.From, To: mig.To, Count: n, Note: mig.Note, DryRun: dryRun,
 		})
 		if !dryRun {
-			updated := strings.ReplaceAll(text, mig.From, mig.To)
 			if err := paths.AtomicWrite(abs, []byte(updated), 0o644); err != nil {
 				return actions, err
 			}
 		}
 	}
 	return actions, nil
+}
+
+func replaceMigrationRefs(text string, mig Migration) (string, int) {
+	sentinel := "\x00"
+	for r := rune(1); strings.Contains(text, sentinel) || strings.Contains(mig.From, sentinel) || strings.Contains(mig.To, sentinel); r++ {
+		sentinel = string(r)
+	}
+	protected := strings.ReplaceAll(text, mig.To, sentinel)
+	n := strings.Count(protected, mig.From)
+	updated := strings.ReplaceAll(protected, mig.From, mig.To)
+	return strings.ReplaceAll(updated, sentinel, mig.To), n
 }
 
 func migrationRefTargets(root string) ([]string, error) {

@@ -10,7 +10,8 @@ order and fallback values: `rules/harness/providers.md` → Routing precedence.
 - **Order:** typed `model` (including `auto`) > agent record (`model` or `<AGENT>_MODEL`) > task tier. A brief's
   `Tier: fast|standard|deep|frontier` wins, else `TierClassifier` (`routing.classifier`, default `["jev","fast"]`,
   keywords last; `rules/harness/providers.md` → Tier classifier order); high effort never takes fast. Untyped pool
-  (`--pool claude|native|hybrid|auto`, default from `routing.pool`, else `claude`) or non-claude single-agent dispatches
+  (`--pool claude|native|hybrid|databricks|auto`, default from `routing.pool`, else `claude`)
+  or non-claude single-agent dispatches
   rotate ready `(profile, model)` tier slots via hybrid `pi`/native runners (`route-auto.json` live+pending load +
   LRU). An unserved tier steps down
   then up; an unserved frontier runs opus (`rules/harness/providers.md` → Tier: frontier). Ranks are estimates in

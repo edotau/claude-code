@@ -41,6 +41,15 @@ func note(ctx context.Context, msg string) {
 		sink(msg)
 		return
 	}
+	fmt.Fprintln(spNoteOut, msg)
+}
+
+// debugNote is note, but stays quiet on the default stderr unless verbose.
+func debugNote(ctx context.Context, msg string) {
+	if sink, ok := ctx.Value(notesKey{}).(func(string)); ok {
+		sink(msg)
+		return
+	}
 	if spNoteOut == os.Stderr && !diag.Verbose() {
 		return
 	}

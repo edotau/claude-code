@@ -510,7 +510,7 @@ func spMintUnderLock(ctx context.Context, p *Provider, force bool, margin time.D
 	if err := finishSPCredential(p, tok.Access, tok.Expiry); err != nil {
 		return "", false, err
 	}
-	note(ctx, fmt.Sprintf("%s: using the service principal %s", p.Name, p.Auth.SPClientID))
+	debugNote(ctx, fmt.Sprintf("%s: using the service principal %s", p.Name, p.Auth.SPClientID))
 	return tok.Access, true, nil
 }
 

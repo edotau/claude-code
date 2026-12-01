@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,6 +54,12 @@ func Search(opts QueryOptions) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.WorkDir == "" {
+		opts.WorkDir, err = os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+	}
 	m, _, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() {
 		return nil, err
@@ -68,6 +75,10 @@ func Search(opts QueryOptions) ([]Hit, error) {
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
 	defer cancel()
+	return searchDB(ctx, db, root, opts, m)
+}
+
+func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m Manifest) ([]Hit, error) {
 	allowHarness := isHarnessDir(root, opts.WorkDir)
 	hits := map[string]Hit{}
 	if len(opts.Paths) > 0 {
@@ -76,8 +87,8 @@ func Search(opts QueryOptions) ([]Hit, error) {
 		}
 	}
 	if !opts.PathOnly {
-		qText := augmentRoleQuery(opts.Query, opts.Role, m.RoleTopics)
-		if err := collectLexicalHits(ctx, db, qText, opts, allowHarness, hits); err != nil {
+		match := ftsQueryWithRole(opts.Query, opts.Role, m.RoleTopics)
+		if err := collectLexicalHits(ctx, db, match, opts, allowHarness, hits); err != nil {
 			return nil, err
 		}
 	}
@@ -107,20 +118,20 @@ func collectPathHits(ctx context.Context, db *sql.DB, opts QueryOptions, allowHa
 	return rows.Err()
 }
 
-func collectLexicalHits(ctx context.Context, db *sql.DB, query string, opts QueryOptions, allowHarness bool, out map[string]Hit) error {
-	match := ftsQuery(query)
+func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts QueryOptions, allowHarness bool, out map[string]Hit) error {
 	if match == "" {
 		return nil
 	}
 	rows, err := db.QueryContext(ctx, `SELECT s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
 		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
 		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
-		WHERE sections_fts MATCH ?
-		ORDER BY score DESC LIMIT 24`, match)
+		WHERE sections_fts MATCH ? AND (? = 0 OR s.tier != 'core') AND (? = 1 OR s.scope != 'harness')
+		ORDER BY score DESC`, match, boolInt(opts.SkipCore), boolInt(allowHarness))
 	if err != nil {
 		return nil
 	} // malformed/empty query degrades cleanly
 	defer rows.Close()
+	added := 0
 	for rows.Next() {
 		sec, score, err := scanScoredSection(rows)
 		if err != nil {
@@ -129,23 +140,37 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, query string, opts Quer
 		if skipSection(sec, opts, allowHarness) {
 			continue
 		}
-		key := sec.File + "#" + sec.Heading
-		if cur, exists := out[key]; exists {
-			cur.Reason = "path+lexical"
-			cur.Score += score * 10
-			if sec.Heading == "Overview" {
-				cur.Score -= 2.0
-			}
-			out[key] = cur
-			continue
+		if addLexicalHit(sec, score, out) {
+			added++
 		}
-		adj := score*10 + float64(sec.Priority)*0.05
-		if sec.Heading == "Overview" {
-			adj -= 2.0
+		if added == 24 {
+			break
 		}
-		out[key] = Hit{Section: sec, Reason: "lexical", Score: adj}
 	}
 	return rows.Err()
+}
+
+func addLexicalHit(sec Section, score float64, out map[string]Hit) bool {
+	key := sec.File + "#" + sec.Heading
+	adj := score * 10
+	if sec.Heading == "Overview" {
+		adj -= 2.0
+	}
+	if cur, exists := out[key]; exists {
+		cur.Reason = "path+lexical"
+		cur.Score += adj
+		out[key] = cur
+		return false
+	}
+	out[key] = Hit{Section: sec, Reason: "lexical", Score: adj + float64(sec.Priority)*0.05}
+	return true
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 func skipSection(sec Section, opts QueryOptions, allowHarness bool) bool {
@@ -181,26 +206,24 @@ func scanScoredSection(rows *sql.Rows) (Section, float64, error) {
 	return sec, score, nil
 }
 
-func augmentRoleQuery(query, role string, topics map[string][]string) string {
+func ftsQueryWithRole(query, role string, topics map[string][]string) string {
 	extra := topics[strings.ToLower(strings.TrimSpace(role))]
-	if len(extra) == 0 {
-		return query
-	}
-	return strings.TrimSpace(query + " " + strings.Join(extra, " "))
-}
-
-func ftsQuery(raw string) string {
-	toks := textutil.Tokenize(raw)
+	groups := []struct {
+		text   string
+		minLen int
+	}{{strings.Join(extra, " "), 1}, {query, 3}}
 	seen := map[string]bool{}
 	var terms []string
-	for _, t := range toks {
-		if len(t) < 3 || seen[t] {
-			continue
-		}
-		seen[t] = true
-		terms = append(terms, `"`+strings.ReplaceAll(t, `"`, ``)+`"`)
-		if len(terms) >= 16 {
-			break
+	for _, group := range groups {
+		for _, t := range textutil.Tokenize(group.text) {
+			if len(t) < group.minLen || seen[t] {
+				continue
+			}
+			seen[t] = true
+			terms = append(terms, `"`+strings.ReplaceAll(t, `"`, ``)+`"`)
+			if len(terms) == 16 {
+				return strings.Join(terms, " OR ")
+			}
 		}
 	}
 	return strings.Join(terms, " OR ")
@@ -272,6 +295,12 @@ func QueryBrief(root, workdir, prompt string) ([]Hit, error) {
 	if err != nil || !m.IsEnabled() {
 		return nil, err
 	}
+	if workdir == "" {
+		workdir, err = os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+	}
 	owned := Owned(prompt)
 	if len(owned) > 0 {
 		if expanded, err := expandOwned(owned, workdir); err == nil {
@@ -327,9 +356,14 @@ func FormatGuidance(hits []Hit) string {
 	return b.String()
 }
 
+// HasGuidance reports whether prompt contains an injected guidance block rather than a prose mention.
+func HasGuidance(prompt string) bool {
+	return strings.Contains(prompt, "\n\n"+GuidanceOpenTag+"\n") && strings.Contains(prompt, "\n"+GuidanceCloseTag)
+}
+
 // GuidanceBlock returns a dense <system-guidance> block for a brief, or "" if already present or empty.
 func GuidanceBlock(root, workdir, prompt string) (string, error) {
-	if strings.Contains(prompt, GuidanceOpenTag) {
+	if HasGuidance(prompt) {
 		return "", nil
 	}
 	hits, err := QueryBrief(root, workdir, prompt)

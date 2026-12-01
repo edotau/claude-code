@@ -98,7 +98,7 @@ and drop; invalid values stop except malformed optional caps, which use defaults
 a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Route unit: explicit `provider` and
 `profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `ask --profile auto` and `label`
 refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
-(replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `auto`) drive `agent.TierPool` /
+(replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
 `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
 inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's concrete profile (auto and session
 children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →

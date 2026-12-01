@@ -143,11 +143,13 @@ func collectSections(root string, m Manifest, mHash string) ([]Section, int, str
 	h := sha256.New()
 	_, _ = h.Write([]byte("v" + strconv.Itoa(guidanceSchemaVersion) + ":" + mHash + "\n"))
 	var out []Section
+	filesCount := 0
 	for _, rel := range files {
 		ov := m.Overrides[rel]
 		if ov.Skip {
 			continue
 		}
+		filesCount++
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return nil, 0, "", fmt.Errorf("read %s: %w", rel, err)
@@ -158,7 +160,7 @@ func collectSections(root string, m Manifest, mHash string) ([]Section, int, str
 		fm, body := textutil.ParseFrontmatter(string(raw))
 		out = append(out, ChunkMarkdown(rel, body, fm, specs[rel], ov)...)
 	}
-	return out, len(files), hex.EncodeToString(h.Sum(nil)), nil
+	return out, filesCount, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func resolveManifestFiles(root string, m Manifest) ([]string, map[string]SourceSpec, error) {

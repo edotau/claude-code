@@ -20,6 +20,7 @@ func cmdInstructionIndex(args []string) int {
 	}
 	fs := helptext.NewFlagSet("index", helptext.Page{
 		Usage: "claude-code index [--format text|json] [--write|--check] [--migrate]\n" +
+			"       claude-code index --write --db-only [--sync]\n" +
 			"       claude-code index search [flags] <query>\n" +
 			"       claude-code index migrate [--dry-run] [--sync]",
 		About: "Manage rules/manifest.json, rebuild guidance.db, render docs/INDEX.md and prompts, or search dense guidance."})
@@ -29,6 +30,7 @@ func cmdInstructionIndex(args []string) int {
 	migrate := fs.Bool("migrate", false, "apply declared migrations from rules/manifest.json before rebuilding")
 	dryRun := fs.Bool("dry-run", false, "preview declared migrations without writing")
 	sync := fs.Bool("sync", false, "also run agents sync after --write")
+	dbOnly := fs.Bool("db-only", false, "with --write, rebuild only guidance.db without rewriting tracked files")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -39,7 +41,7 @@ func cmdInstructionIndex(args []string) int {
 		return runIndexMigrate(*dryRun, *write || !*dryRun, *sync)
 	}
 	if *write || *check {
-		return indexFile(*write, *sync)
+		return indexOrDB(*write, *dbOnly, *sync)
 	}
 	return printIndexRows(*format)
 }
@@ -90,7 +92,20 @@ func indexFile(write, sync bool) int {
 	if code := writeStaleFiles(root, stale); code != 0 {
 		return code
 	}
-	stats, err := instruction.RebuildDB(root, false)
+	return rebuildGuidanceDB(sync)
+}
+
+// indexOrDB runs the full index, or only the guidance.db rebuild for --write --db-only.
+func indexOrDB(write, dbOnly, sync bool) int {
+	if write && dbOnly {
+		return rebuildGuidanceDB(sync)
+	}
+	return indexFile(write, sync)
+}
+
+// rebuildGuidanceDB rebuilds only guidance.db, never rewriting tracked files.
+func rebuildGuidanceDB(sync bool) int {
+	stats, err := instruction.RebuildDB(paths.ConfigDir(), false)
 	if err != nil {
 		return helptext.Fail("index: %v", err)
 	}
@@ -162,16 +177,23 @@ func runIndexMigrate(dryRun, rebuild, sync bool) int {
 		if a.DryRun {
 			prefix = "[dry-run] "
 		}
-		if a.Kind == "move" {
-			fmt.Printf("%smove %s -> %s\n", prefix, a.From, a.To)
-		} else {
-			fmt.Printf("%srewrite %s (%d refs: %s -> %s)\n", prefix, a.File, a.Count, a.From, a.To)
-		}
+		printMigrationAction(prefix, a)
 	}
 	if dryRun || !rebuild {
 		return 0
 	}
 	return indexFile(true, sync)
+}
+
+func printMigrationAction(prefix string, a instruction.MigrationAction) {
+	switch a.Kind {
+	case "move":
+		fmt.Printf("%smove %s -> %s\n", prefix, a.From, a.To)
+	case "conflict":
+		fmt.Printf("%sconflict %s -> %s (%s)\n", prefix, a.From, a.To, a.Note)
+	default:
+		fmt.Printf("%srewrite %s (%d refs: %s -> %s)\n", prefix, a.File, a.Count, a.From, a.To)
+	}
 }
 
 type stringListFlag []string
@@ -246,7 +268,7 @@ func commandIndexRows() []instruction.Row {
 func instructionIndexSpec() *helptext.Node {
 	return &helptext.Node{
 		Flags: []helptext.Flag{
-			helptext.BoolFlag("check"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
+			helptext.BoolFlag("check"), helptext.BoolFlag("db-only"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
 			helptext.BoolFlag("migrate"), helptext.BoolFlag("sync"), helptext.BoolFlag("write"),
 		},
 		Sub: map[string]*helptext.Node{

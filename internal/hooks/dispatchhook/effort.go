@@ -284,14 +284,15 @@ func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, ta
 // guidance appends dense <system-guidance> to in-context spawns (or returns a context note in deferred mode).
 func (e *effortPlan) guidance(in *core.Input, promptField, task string) string {
 	wrapped, _ := e.updated[promptField].(string)
-	if e.mode == modeQuery || strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
+	if e.mode == modeQuery || externalTypes[in.Nested("tool_input", "subagent_type")] ||
+		strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
 		return "" // relay wrappers get <system-guidance> via agents ask startGuidance
 	}
-	block, err := instruction.GuidanceBlock(paths.ConfigDir(), in.CWD, task)
-	if err != nil || block == "" {
+	block := boundedGuidance(paths.ConfigDir(), in.CWD, task)
+	if block == "" {
 		return ""
 	}
-	if e.mode == modeDeferred {
+	if e.mode == modeDeferred || in.Nested("permission_mode") == "auto" {
 		return "system-guidance for this dispatch:" + block
 	}
 	base := wrapped
@@ -301,6 +302,24 @@ func (e *effortPlan) guidance(in *core.Input, promptField, task string) string {
 	e.updated[promptField] = base + block
 	e.changed = true
 	return ""
+}
+
+// boundedGuidance builds the guidance block within 250ms so a large directory walk never stalls a spawn.
+func boundedGuidance(cfg, cwd, task string) string {
+	ch := make(chan string, 1)
+	go func() {
+		b, err := instruction.GuidanceBlock(cfg, cwd, task)
+		if err != nil {
+			b = ""
+		}
+		ch <- b
+	}()
+	select {
+	case b := <-ch:
+		return b
+	case <-time.After(250 * time.Millisecond):
+		return ""
+	}
 }
 
 type recallKey struct{}
