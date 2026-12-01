@@ -755,16 +755,24 @@ func independentGoSteps(gate string) []string {
 	if err != nil || len(parsed) != len(steps) {
 		return nil
 	}
+	tests := 0
 	for _, step := range parsed[1:] {
-		f := step.Argv
-		if len(step.Env) > 0 || !readOnlyGoStep(f) {
+		if len(step.Env) > 0 || !readOnlyGoStep(step.Argv) {
 			return nil
 		}
+		if isGoTestStep(step.Argv) {
+			tests++
+		}
+	}
+	if tests > 1 {
+		return nil // multiple test steps may depend on execution order or shared fixtures
 	}
 	return steps
 }
 
-// readOnlyGoStep admits only flag-free go vet/test (the generated gates), so custom steps sharing outputs stay sequential.
+func isGoTestStep(f []string) bool { return len(f) >= 2 && f[0] == "go" && f[1] == "test" }
+
+// readOnlyGoStep admits flag-free go vet/test and review lint so custom steps with side effects stay sequential.
 func readOnlyGoStep(f []string) bool {
 	return len(f) >= 2 && f[0] == "go" && (f[1] == "vet" || f[1] == "test") && !slices.ContainsFunc(f[2:], func(a string) bool { return strings.HasPrefix(a, "-") }) ||
 		len(f) >= 3 && slices.Equal(f[:3], []string{"claude-code", "review", "lint"})

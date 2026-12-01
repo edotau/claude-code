@@ -574,7 +574,7 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 		_ = os.Remove(f.Name()) // best-effort cleanup; the close error is already being returned
 		return nil, nil, err
 	}
-	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "90s"} // the agent sees only the attached diff
+	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "180s"} // 90s per retry arm; bounds runaway zero-tool reviews
 	if spec != "" {
 		args = append(args, "--attach", spec)
 	}

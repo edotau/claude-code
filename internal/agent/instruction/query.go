@@ -100,13 +100,13 @@ func refreshGuidance(root string, pathOnly bool) {
 	done := make(chan struct{})
 	refreshing[root] = done
 	refreshMu.Unlock()
-	defer func() {
-		refreshMu.Lock()
-		delete(refreshing, root)
-		refreshMu.Unlock()
-		close(done)
-	}()
 	_, _ = parallel.Within(context.Background(), guidanceRefreshBudget, func(ctx context.Context) (BuildStats, error) {
+		defer func() {
+			refreshMu.Lock()
+			delete(refreshing, root)
+			refreshMu.Unlock()
+			close(done)
+		}()
 		return RebuildDBContext(ctx, root, false)
 	})
 }
