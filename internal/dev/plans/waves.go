@@ -703,24 +703,14 @@ func UnitFile(own, id string) string {
 		if s, ok := strings.CutSuffix(stem, "_test"); ok {
 			stem, suffix = s, "_test"
 		}
-		for _, goos := range goOSList {
-			if s, ok := strings.CutSuffix(stem, "_"+goos); ok {
-				stem, suffix = s, "_"+goos+suffix
-				break
-			}
-		}
-		if suffix == "" || strings.HasPrefix(suffix, "_test") {
-			// no platform suffix yet: a GOOS_GOARCH pair or a lone GOARCH may still end the stem.
-		}
 		for _, arch := range goArchList {
 			if s, ok := strings.CutSuffix(stem, "_"+arch); ok {
-				stem = s
-				suffix = "_" + arch + suffix
-				if p, ok := cutGoOS(stem); ok {
-					stem, suffix = p.stem, "_"+p.goos+suffix
-				}
+				stem, suffix = s, "_"+arch+suffix
 				break
 			}
+		}
+		if p, ok := cutGoOS(stem); ok {
+			stem, suffix = p.stem, "_"+p.goos+suffix
 		}
 	}
 	return stem + "_" + task + suffix + ext
@@ -746,6 +736,7 @@ func cutGoOS(stem string) (goOSCut, bool) {
 // AddTask appends t's rendered line after the last task under the lock; a malformed old line is a note, not a refusal.
 func AddTask(planPath string, t WaveTask) (notes []string, err error) {
 	t.ID, t.Task = strings.TrimSpace(t.ID), strings.Join(strings.Fields(t.Task), " ")
+	t.Findings = strings.Join(strings.Fields(t.Findings), " ")
 	if err := checkNewTask(t); err != nil {
 		return nil, err
 	}

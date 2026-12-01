@@ -290,8 +290,8 @@ func printPartitionTable(r planPartitionPreview) {
 			continue
 		}
 		pick := routes[t.ID]
-		agentName, profile := cmp.Or(pick.Agent, t.Agent, "main session"), "-"
-		if pick.Profile != "" {
+		agentName, profile := cmp.Or(pick.Agent, t.Agent, "main session"), cmp.Or(pick.Profile, t.Profile, "-")
+		if pick.Profile != "" && pick.Provider != "" {
 			profile = pick.Provider + "·" + pick.Profile
 		}
 		fmt.Printf("  %s | %s | %s | %s | %s\n", t.ID, cmp.Or(strings.Join(t.Owns, ", "), "-"),

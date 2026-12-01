@@ -709,12 +709,15 @@ func relayRole(relays []assets.RelayRow, name string) (kind, role string) {
 // Summaries describes every registered agent, probing each one's availability.
 func Summaries() []Summary {
 	var rows []Summary
-	relays, _ := assets.RelayRows()
+	relays, relayErr := assets.RelayRows()
 	for _, r := range Engines() {
 		row := Summary{Available: true}
 		row.Kind, row.Role = relayRole(relays, r.Name())
 		if err := r.Available(); err != nil {
 			row.Available, row.Reason = false, err.Error()
+		}
+		if relayErr != nil {
+			row.Reason = strings.TrimSpace(row.Reason + " relay metadata unavailable: " + relayErr.Error())
 		}
 		s, _ := LookupSchema(r.Name())
 		row.Caps = map[string]string{}

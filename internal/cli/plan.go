@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -524,7 +525,11 @@ func cmdPlanTask(args []string) int {
 		return helptext.FailUsage("plan task: give <id> and exactly one of --done, --lane <w> --sha <s>, --reopen, --strike <why>, --reason with --evidence or --add")
 	}
 	if *add {
-		return addTask(*plan, newTask(id))
+		t, err := newTask(id)
+		if err != nil {
+			return helptext.FailUsage("plan task --add: %v", err)
+		}
+		return addTask(*plan, t)
 	}
 	path, err := taskPlan(id, *plan, *reopen)
 	if err != nil {
@@ -581,7 +586,7 @@ func leadingID(args []string) (string, []string) {
 }
 
 // addFlags registers the --add flags and returns the flag and the builder of the task they describe.
-func addFlags(fs *flag.FlagSet) (*bool, func(id string) plans.WaveTask) {
+func addFlags(fs *flag.FlagSet) (*bool, func(id string) (plans.WaveTask, error)) {
 	add := fs.Bool("add", false, "append a new open task line, rendered from --title, --owns and the optional fields below")
 	var t plans.WaveTask
 	fs.StringVar(&t.Task, "title", "", "with --add: the task title")
@@ -593,12 +598,15 @@ func addFlags(fs *flag.FlagSet) (*bool, func(id string) plans.WaveTask) {
 	fs.StringVar(&t.Findings, "findings", "", "with --add: the findings the task fixes")
 	owns := fs.String("owns", "", "with --add: comma-separated owned files")
 	unit := fs.Bool("unit", false, "with --add: own the unit file <dir>/<file>_<task>.<ext> of the first --owns entry")
-	return add, func(id string) plans.WaveTask {
+	return add, func(id string) (plans.WaveTask, error) {
 		t.ID, t.Owns, t.BlockedBy = id, textutil.SplitCSV(*owns), textutil.SplitCSV(*blocked)
-		if *unit && len(t.Owns) > 0 {
+		if *unit {
+			if len(t.Owns) == 0 || strings.EqualFold(t.Owns[0], "none") || filepath.Ext(t.Owns[0]) == "" {
+				return t, errors.New("--unit needs a first --owns entry naming a file")
+			}
 			t.Owns = []string{plans.UnitFile(t.Owns[0], id)}
 		}
-		return t
+		return t, nil
 	}
 }
 

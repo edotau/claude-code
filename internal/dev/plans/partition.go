@@ -52,9 +52,9 @@ func (r *PartitionResult) setPhases() error {
 	if err := json.Unmarshal(assets.PipelinePhases(), &rows); err != nil {
 		return fmt.Errorf("agent/phases.json: %w", err)
 	}
-	r.Phases = directPhases
+	r.Phases = slices.Clone(directPhases)
 	if r.Mode == "swarm" {
-		r.Phases, r.PlanReview = swarmPhases, "inline"
+		r.Phases, r.PlanReview = slices.Clone(swarmPhases), "inline"
 		if r.Counts.Packages >= partitionCrossModule {
 			r.PlanReview = "codex"
 		}
@@ -682,7 +682,11 @@ func (r *PlanPartition) partitionHot() {
 			continue
 		}
 		for _, own := range t.Owns {
-			if !strings.EqualFold(own, "none") {
+			if strings.EqualFold(own, "none") {
+				continue
+			}
+			own = filepath.Clean(own)
+			if !slices.Contains(owners[own], t.ID) {
 				owners[own] = append(owners[own], t.ID)
 			}
 		}

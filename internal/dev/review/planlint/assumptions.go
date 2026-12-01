@@ -349,8 +349,11 @@ func parseInputJSONArgs(tool, about string, args []string, stdout, stderr io.Wri
 
 var (
 	placeholderRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bTBD\b|\bTODO\b|<[^<>\s/][^<>]*>`) })
-	codeSpanRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`]*`") })
-	taskStartRe   = sync.OnceValue(func() *regexp.Regexp {
+	markupRe      = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^<(?:!--|https?:|ftp:|mailto:|[a-z][a-z0-9-]*(?:\s+[^<>]*=[^<>]*)?/?>|[^<>\s@]+@[^<>\s@]+>)`)
+	})
+	codeSpanRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`]*`") })
+	taskStartRe = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^\s*- \[[ xX]\]\s+(Phase\s+\d+\.(?:\d+|[vV]))\b`)
 	})
 	phaseHeadRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^###\s+Phase\s+\d+`) })
@@ -373,18 +376,62 @@ func shapeFindings(text string) []finding {
 			fenced = !fenced
 			continue
 		}
-		if m := placeholderRe().FindString(codeSpanRe().ReplaceAllString(l, "")); m != "" && !fenced {
+		if fenced {
+			continue
+		}
+		for _, m := range placeholderRe().FindAllString(codeSpanRe().ReplaceAllString(l, ""), -1) {
+			if strings.HasPrefix(m, "<") && markupRe().MatchString(m) {
+				continue
+			}
 			add(i+1, "placeholder", m, "Placeholder text. Replace it with the real content.")
+			break
 		}
 	}
-	shapeTasks(lines, add)
-	shapePhases(lines, add)
+	mask := fenceMask(lines)
+	shapeTasks(lines, mask, add)
+	shapePhases(lines, mask, add)
 	return out
 }
 
-// shapeTasks flags each non-manual task whose joined text lacks an owns: or leaf: attribute.
-func shapeTasks(lines []string, add func(int, string, string, string)) {
+// fenceMask marks every line inside a fenced block, delimiters included.
+func fenceMask(lines []string) []bool {
+	mask := make([]bool, len(lines))
+	fenced := false
 	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			mask[i] = true
+			continue
+		}
+		mask[i] = fenced
+	}
+	return mask
+}
+
+// hasGateBlock reports whether body holds a closed fenced block with a nonblank line.
+func hasGateBlock(body []string) bool {
+	open, content := false, false
+	for _, l := range body {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			if open && content {
+				return true
+			}
+			open, content = !open, false
+			continue
+		}
+		if open && strings.TrimSpace(l) != "" {
+			content = true
+		}
+	}
+	return false
+}
+
+// shapeTasks flags each non-manual task whose joined text lacks an owns: or leaf: attribute.
+func shapeTasks(lines []string, mask []bool, add func(int, string, string, string)) {
+	for i, l := range lines {
+		if mask[i] {
+			continue
+		}
 		m := taskStartRe().FindStringSubmatch(l)
 		if m == nil || strings.HasSuffix(strings.ToUpper(m[1]), ".V") {
 			continue
@@ -407,21 +454,22 @@ func shapeTasks(lines []string, add func(int, string, string, string)) {
 }
 
 // shapePhases flags each "### Phase N" section with no fenced gate command or no live check.
-func shapePhases(lines []string, add func(int, string, string, string)) {
+func shapePhases(lines []string, mask []bool, add func(int, string, string, string)) {
 	for i, l := range lines {
-		if !phaseHeadRe().MatchString(l) {
+		if mask[i] || !phaseHeadRe().MatchString(l) {
 			continue
 		}
 		end := len(lines)
 		for j := i + 1; j < len(lines); j++ {
-			if shapeHeadingRe().MatchString(lines[j]) {
+			if !mask[j] && shapeHeadingRe().MatchString(lines[j]) {
 				end = j
 				break
 			}
 		}
-		body := strings.Join(lines[i+1:end], "\n")
+		bodyLines := lines[i+1 : end]
+		body := strings.Join(bodyLines, "\n")
 		head := strings.TrimSpace(strings.TrimLeft(l, "# "))
-		if strings.Count(body, "```") < 2 {
+		if !hasGateBlock(bodyLines) {
 			add(i+1, "phase-no-gate", head, "Phase has no fenced gate command.")
 		}
 		if !liveCheckRe().MatchString(body) {
