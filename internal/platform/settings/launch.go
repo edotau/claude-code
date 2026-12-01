@@ -7,16 +7,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
-// LaunchSettings is the --settings layer of every Claude launch; plansDir is the native plan-mode folder.
-func LaunchSettings(databricks bool, plansDir string) (map[string]any, error) {
+// LaunchSettings is the --settings layer of every Claude launch; ownerHosts are the tailnet-verified owner machines.
+func LaunchSettings(databricks bool, plansDir string, ownerHosts []string) (map[string]any, error) {
 	var auto map[string]any
 	if err := json.Unmarshal(assets.SettingsAutoMode(), &auto); err != nil {
 		return nil, fmt.Errorf("embedded automode.json: %w", err)
+	}
+	if env, _ := auto["environment"].([]any); len(ownerHosts) > 0 {
+		auto["environment"] = append(env, "Owner hosts: Tailscale reports these machines as online on this machine's tailnet "+
+			"and owned by the same Tailscale user, so they are the owner's own machines (names, addresses and ssh aliases): "+
+			strings.Join(ownerHosts, "; ")+".")
 	}
 	doc := map[string]any{"autoMode": auto}
 	maps.Copy(doc, missingTemplateKeys(Template(), userSettings()...))

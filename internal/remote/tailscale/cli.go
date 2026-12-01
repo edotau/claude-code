@@ -55,6 +55,8 @@ type peer struct {
 	IPs     []string
 	OS      string
 	Online  bool
+	// SameUser: the tailnet says this node's user owns the peer; a tagged node on either side never counts.
+	SameUser bool
 	// ExitNode is true while this peer is the exit node in use; ExitNodeOption while it advertises one.
 	ExitNode       bool
 	ExitNodeOption bool
@@ -93,6 +95,7 @@ type rawNode struct {
 	ID             string
 	PublicKey      string
 	UserID         int64
+	Tags           []string
 	DNSName        string
 	TailscaleIPs   []string
 	OS             string
@@ -262,6 +265,7 @@ func parseStatus(out []byte, via string) (Local, error) {
 	for _, p := range raw.Peer {
 		local.Peers = append(local.Peers, peer{
 			DNSName: p.DNSName, IPs: p.TailscaleIPs, OS: p.OS, Online: p.Online,
+			SameUser: raw.Self.UserID != 0 && p.UserID == raw.Self.UserID && len(raw.Self.Tags) == 0 && len(p.Tags) == 0,
 			ExitNode: p.ExitNode, ExitNodeOption: p.ExitNodeOption, LastSeen: p.LastSeen,
 		})
 	}

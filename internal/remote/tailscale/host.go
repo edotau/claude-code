@@ -202,3 +202,78 @@ func CachedStatus(ctx context.Context) (Local, error) {
 	}
 	return st, err
 }
+
+// OwnerHosts names each online peer the tailnet says this node's user owns, with the ssh aliases that resolve to it.
+func OwnerHosts(ctx context.Context) []string {
+	st, err := CachedStatus(ctx)
+	if err != nil {
+		return nil // tailscale down or absent: no host is verified
+	}
+	var conf []byte
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		conf, _ = os.ReadFile(filepath.Join(home, ".ssh", "config")) // a missing config names no alias
+	}
+	candidates := sshHostLiterals(string(conf))
+	effective := map[string]string{} // ssh's destination per config Host name, resolved once per launch
+	for _, h := range candidates {
+		effective[h] = sshEffectiveHost(ctx, h)
+	}
+	var out []string
+	for _, p := range st.Peers {
+		dns := strings.ToLower(strings.TrimSuffix(p.DNSName, "."))
+		if !p.SameUser || !p.Online || dns == "" {
+			continue
+		}
+		verified := []string{dns} // what tailscale itself vouches for; "" (ssh failed) never matches
+		for _, ip := range p.IPs {
+			verified = append(verified, strings.ToLower(ip))
+		}
+		names := slices.Clone(verified)
+		short, _, _ := strings.Cut(dns, ".")
+		if to, shadowed := effective[short]; short != dns && (!shadowed || slices.Contains(verified, to)) {
+			names = append(names, short) // MagicDNS serves it unless an ssh Host entry points it elsewhere
+		}
+		for _, h := range candidates {
+			if !slices.Contains(names, h) && h != short && slices.Contains(verified, effective[h]) {
+				names = append(names, h)
+			}
+		}
+		out = append(out, strings.Join(names, ", "))
+	}
+	return out
+}
+
+// sshHostLiterals lists the distinct non-pattern Host names in the top ssh config (no Include), lower-cased.
+func sshHostLiterals(conf string) []string {
+	var hosts []string
+	for line := range strings.SplitSeq(conf, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Fields(strings.Replace(line, "=", " ", 1))
+		if len(f) < 2 || !strings.EqualFold(f[0], "Host") {
+			continue
+		}
+		for _, h := range f[1:] {
+			h = strings.ToLower(h)
+			if !strings.ContainsAny(h, "*?!") && !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	return hosts
+}
+
+// sshEffectiveHost resolves alias through `ssh -G` (first-match-wins, wildcards, Include); "" when ssh fails.
+func sshEffectiveHost(ctx context.Context, alias string) string {
+	ctx, cancel := context.WithTimeout(ctx, defaultExecTimeout)
+	defer cancel()
+	out, err := execCommandContext(ctx, "ssh", "-G", "--", alias).Output()
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if v, ok := strings.CutPrefix(line, "hostname "); ok {
+			return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), "."))
+		}
+	}
+	return ""
+}

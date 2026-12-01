@@ -11,6 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/proxy"
+	"github.com/edotau/claude-code/internal/remote/tailscale"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -43,6 +44,9 @@ type advisorLaunch struct {
 	o       agent.LaunchOptions
 	proxied bool
 }
+
+// ownerHosts lists the tailnet-verified owner machines for the launch policy; a test seam.
+var ownerHosts = tailscale.OwnerHosts
 
 // plansDir is the native plan-mode folder of the launch's work dir (empty: the process cwd).
 func (a advisorLaunch) plansDir() string {
