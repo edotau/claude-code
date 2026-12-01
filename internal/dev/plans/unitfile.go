@@ -21,7 +21,7 @@ func UnitFile(own, id string) string {
 	stem := strings.TrimSuffix(own, ext)
 	suffix := ""
 	if goSourceExts[ext] { // the go tool reads _GOOS/_GOARCH filename constraints on all of these
-		if i := strings.LastIndex(task, "_"); i >= 0 && (slices.Contains(goArchList, task[i+1:]) || slices.Contains(goOSList, task[i+1:])) {
+		if tail := task[strings.LastIndex(task, "_")+1:]; slices.Contains(goArchList, tail) || slices.Contains(goOSList, tail) {
 			task += "_id" // a trailing 386 or linux in the task would constrain the file
 		}
 		if s, ok := strings.CutSuffix(stem, "_test"); ok {

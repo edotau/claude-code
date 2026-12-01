@@ -29,7 +29,7 @@ var (
 
 // attrRe matches key: and captures its value up to the next attribute key.
 func attrRe(key string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b` + key + `:\s*(.*?)(?:\s+[a-z][a-z-]*:\s|$)`)
+	return regexp.MustCompile(`(?i)\b` + key + `:(.*?)(?:\s+[a-z][a-z-]*:(?:\s|$)|$)`)
 }
 
 // hasAttr reports whether task holds an attribute whose value has more than separators.
@@ -130,13 +130,13 @@ func hasGateBlock(body []string) bool {
 	for _, l := range body {
 		was := f.n > 0
 		if f.step(l) {
-			if was && content && shell {
-				return true
+			if was && shell {
+				return content // the first shell fence is the gate (docs/templates/plan.md): judge only it
 			}
 			content, shell = false, !was && isShellInfo(l)
 			continue
 		}
-		if t := strings.TrimSpace(l); f.n > 0 && t != "" && !strings.HasPrefix(t, "#") {
+		if t := strings.TrimSpace(l); shell && t != "" && !strings.HasPrefix(t, "#") {
 			content = true
 		}
 	}
