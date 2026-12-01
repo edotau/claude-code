@@ -745,13 +745,20 @@ func Summaries() []Summary {
 	return rows
 }
 
-// Line is the text roster row: availability mark, name, the shown capabilities and the unavailable reason.
+// Line is the text roster row: availability mark, name, relay kind and role, the shown capabilities, the reason.
 func (r Summary) Line() string {
 	mark := "✓"
 	if !r.Available {
 		mark = "✗"
 	}
-	return fmt.Sprintf("%s %-9s %s %s", mark, r.Name, strings.Join(r.shown, ","), r.Reason)
+	tags := ""
+	if r.Kind != "" {
+		tags = "kind=" + r.Kind + " "
+	}
+	if r.Role != "" {
+		tags += "role=" + r.Role + " "
+	}
+	return fmt.Sprintf("%s %-9s %s%s %s", mark, r.Name, tags, strings.Join(r.shown, ","), r.Reason)
 }
 
 type capField struct {
