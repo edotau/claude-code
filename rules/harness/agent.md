@@ -98,8 +98,7 @@ order). Children derive by copy (`Overlay.Derive`), inherit only `Child: yes` ke
 concrete profile (auto and session children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` → Overlay;
 `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
-The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch warns
-and drops, `none` = rejected. `Child`: inherited (`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced`
+The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the key, warning only when it was explicitly supplied (inherited keys drop silently), `none` = rejected. `Child`: inherited (`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced`
 follows inherited fence, `if set` caps explicit value.
 
 | Key | Type | Schema | Child | Tighten |
