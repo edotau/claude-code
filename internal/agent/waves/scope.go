@@ -12,9 +12,17 @@ import (
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
-// scoped reports whether spec has no sibling in its wave, so it cannot have written another package's files.
+// isReadOnlySpec reports whether spec runs in a read-only mode.
+func isReadOnlySpec(spec Spec) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(spec.Mode)), "read-only")
+}
+
+// scoped reports whether spec has no sibling in its wave, or the whole wave is read-only, so it can run in parallel.
 func scoped(spec Spec, o LaunchOptions) bool {
-	return !slices.ContainsFunc(o.Wave, func(s Spec) bool { return s.ID != spec.ID })
+	if !slices.ContainsFunc(o.Wave, func(s Spec) bool { return s.ID != spec.ID }) {
+		return true
+	}
+	return isReadOnlySpec(spec) && !slices.ContainsFunc(o.Wave, func(s Spec) bool { return !isReadOnlySpec(s) })
 }
 
 // launchBatch is the specs (by index) that one `agents ask --batch` runs, and whether they run scoped.

@@ -175,3 +175,20 @@ func slotIs(res batchResult, i int, want []Envelope) bool {
 	return res.err == nil && res.snapErr == nil && len(res.foreign) == 0 && slices.Equal(res.batch.idx, []int{i}) &&
 		reflect.DeepEqual(res.envelopes, want)
 }
+
+func TestLaunchBatchesReadOnlyWaveRunsTogether(t *testing.T) {
+	wave := scopeWave("opencode", "codex", "claude")
+	for i := range wave {
+		wave[i].Mode = "read-only review"
+	}
+	together, alone := launchBatches(wave, LaunchOptions{Wave: wave})
+	if len(together) != 1 || len(alone) != 0 || !together[0].enforced || !slices.Equal(together[0].idx, []int{0, 1, 2}) {
+		t.Fatalf("all read-only wave: together=%+v alone=%+v, want one enforced batch [0,1,2]", together, alone)
+	}
+	mixed := slices.Clone(wave)
+	mixed[1].Mode = ""
+	together, alone = launchBatches(mixed, LaunchOptions{Wave: mixed})
+	if len(together) != 0 || len(alone) != 3 {
+		t.Fatalf("mixed read-only and writer wave must run alone: together=%+v alone=%+v", together, alone)
+	}
+}
