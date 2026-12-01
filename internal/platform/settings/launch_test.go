@@ -1,6 +1,10 @@
 package settings
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLaunchSettingsWebTavilyHookOnEveryLaunch(t *testing.T) {
 	for _, databricks := range []bool{true, false} {
@@ -20,19 +24,40 @@ func TestLaunchSettingsWebTavilyHookOnEveryLaunch(t *testing.T) {
 	}
 }
 
-// The template's allow list rides every launch even when the user's own permissions block replaces the template's.
+// The template's allow list rides every launch, whether or not the user's own permissions block replaces the template's.
 func TestLaunchSettingsCarriesTemplateAllows(t *testing.T) {
-	doc, err := LaunchSettings(false, "", nil)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name     string
+		user     string
+		wantOnly bool // the permissions block is only the allow rules (user block present)
+	}{
+		{"user permissions block", `{"permissions":{"deny":["Bash(rm *)"]}}`, true},
+		{"no user permissions", `{}`, false},
 	}
-	perms, _ := doc["permissions"].(map[string]any)
-	allow, _ := perms["allow"].([]any)
-	found := false
-	for _, a := range allow {
-		found = found || a == "Bash(claude-code *)"
-	}
-	if !found {
-		t.Fatalf("launch layer allow = %v, want the template's rules", allow)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Chdir(t.TempDir())
+			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(c.user), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := LaunchSettings(false, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			perms, _ := doc["permissions"].(map[string]any)
+			allow, _ := perms["allow"].([]any)
+			found := false
+			for _, a := range allow {
+				found = found || a == "Bash(claude-code *)"
+			}
+			if !found {
+				t.Fatalf("launch layer allow = %v, want the template's rules", allow)
+			}
+			if c.wantOnly && len(perms) != 1 {
+				t.Errorf("permissions keys = %v, want only allow", perms)
+			}
+		})
 	}
 }

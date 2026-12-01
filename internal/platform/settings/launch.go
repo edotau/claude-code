@@ -33,8 +33,12 @@ func LaunchSettings(databricks bool, plansDir string, ownerHosts []string) (map[
 				Allow []any `json:"allow"`
 			} `json:"permissions"`
 		}
-		_ = json.Unmarshal(Template(), &tmpl) // the embedded template always parses
-		doc["permissions"] = map[string]any{"allow": tmpl.Permissions.Allow}
+		if err := json.Unmarshal(Template(), &tmpl); err != nil {
+			return nil, fmt.Errorf("embedded settings template: %w", err)
+		}
+		if len(tmpl.Permissions.Allow) > 0 {
+			doc["permissions"] = map[string]any{"allow": tmpl.Permissions.Allow}
+		}
 	}
 	if databricks {
 		doc["remoteControlAtStartup"] = false // Remote Control needs the claude.ai login; Databricks has none
