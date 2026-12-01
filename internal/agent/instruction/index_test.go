@@ -98,9 +98,9 @@ func TestMatchingUsesWhenOrMatchedGlob(t *testing.T) {
 		name, owned, dir, wantNeed string
 		wantLen                    int
 	}{
-		{"subdir", "a.go", sub, "writing or editing harness Go code", 2},
-		{"repo-rel from subdir", "internal/pkg/a.go", sub, "writing or editing harness Go code", 2},
-		{"relative workdir", "a.go", ".", "writing or editing harness Go code", 2},
+		{"subdir", "a.go", sub, "internal/**/*.go (writing or editing harness Go code)", 2},
+		{"repo-rel from subdir", "internal/pkg/a.go", sub, "internal/**/*.go (writing or editing harness Go code)", 2},
+		{"relative workdir", "a.go", ".", "internal/**/*.go (writing or editing harness Go code)", 2},
 		{"bare matched glob", "scripts/run.sh", root, "scripts/*.sh", 1},
 	}
 	for _, tc := range cases {

@@ -263,6 +263,8 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 		}
 		if row.Need == "" {
 			row.Need = g
+		} else if !strings.Contains(row.Need, g) {
+			row.Need = g + " (" + row.Need + ")"
 		}
 		seen[row.File] = true
 		out = append(out, row)
@@ -318,9 +320,6 @@ func ownedCandidates(p, absDir, base string) []string {
 	inWork := filepath.Join(absDir, p)
 	if paths.FileExists(inWork) {
 		return []string{relSlash(base, inWork)}
-	}
-	if paths.FileExists(filepath.Join(base, p)) {
-		return []string{filepath.ToSlash(filepath.Clean(p))}
 	}
 	return []string{relSlash(base, inWork), filepath.ToSlash(filepath.Clean(p))}
 }
