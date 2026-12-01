@@ -64,6 +64,7 @@ type roundFinding struct {
 	Claim      string   `json:"claim"`
 	Resolution string   `json:"resolution,omitempty"` // "", "fix", "contest", "escalate", "techdebt" or "dropped"
 	Cite       string   `json:"cite,omitempty"`
+	CiteText   string   `json:"cite_text,omitempty"` // the cited line when contested; inheriting needs it unchanged
 	Reason     string   `json:"reason,omitempty"`
 	FixSpan    *fixSpan `json:"fix_span,omitempty"`
 	Reopened   bool     `json:"reopened,omitempty"`
@@ -240,8 +241,8 @@ func (st *reviewFile) inheritSettled() {
 			continue
 		}
 		for _, s := range prev.Settled {
-			if s.Cite != "" && checkCite(st.Tree, s.Cite) != nil {
-				continue
+			if s.Resolution == "fix" || (s.Cite != "" && !citeHolds(st.Tree, s)) {
+				continue // a fix is not inherited; a contest only while its cited line is still there unchanged
 			}
 			if !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) }) {
 				st.Settled = append(st.Settled, s)
@@ -296,6 +297,7 @@ func (st *reviewFile) resolve(root, id, kind, cite string) error {
 			return err
 		}
 		f.Cite = cite
+		f.CiteText = citedLine(root, cite)
 	default:
 		return fmt.Errorf("review: resolution %q is not fix, contest, escalate or techdebt", kind)
 	}
@@ -339,6 +341,29 @@ func numLines(b []byte) int {
 		n++
 	}
 	return n
+}
+
+// citedLine is the text of the line cite names under root, "" when it cannot be read.
+func citedLine(root, cite string) string {
+	relPath, line, _ := leadingCite(cite)
+	rel := repoRel(root, relPath)
+	if line < 1 || !filepath.IsLocal(rel) {
+		return ""
+	}
+	b, why := citedFile(root, rel)
+	if why != "" {
+		return ""
+	}
+	lines := strings.Split(string(b), "\n")
+	if line > len(lines) {
+		return ""
+	}
+	return strings.TrimSpace(lines[line-1])
+}
+
+// citeHolds reports whether a settled contest's cite still resolves and, when its line was recorded, still reads the same.
+func citeHolds(root string, s roundFinding) bool {
+	return checkCite(root, s.Cite) == nil && (s.CiteText == "" || citedLine(root, s.Cite) == s.CiteText)
 }
 
 func checkCite(root, cite string) error {

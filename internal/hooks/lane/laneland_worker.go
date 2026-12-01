@@ -197,6 +197,11 @@ func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
 	if head == "" || strings.TrimSpace(string(stamp)) != readyStamp(repo, j.lane, head) || !laneClean(j.lane) {
 		return false
 	}
+	entries, err := worktree.List(repo)
+	i := slices.IndexFunc(entries, func(e worktree.Entry) bool { return paths.SamePath(e.Path, j.lane) })
+	if err != nil || i < 0 || entries[i].Busy != "" {
+		return false // a busy or unlisted lane is judged afresh
+	}
 	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
 	return !verdictHold(j, &worktree.QueuedLane{})
 }

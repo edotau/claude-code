@@ -668,8 +668,8 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		generated = generatedSnapshot(d.root)
 		err = editFixes(ctx, d, stat, open, outs)
 	}
-	if err == nil && d.conceptDir == "" {
-		err = refreshGenerated(d.root, generated)
+	if generated != nil && d.conceptDir == "" { // after any edit attempt, a failed fixer's surviving edits included
+		err = errors.Join(err, refreshGenerated(d.root, generated))
 	}
 	if err != nil {
 		loopLogf("fixer %s: %v", d.fixer, err)
