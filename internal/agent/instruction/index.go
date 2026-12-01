@@ -273,17 +273,7 @@ func Matching(rows []Row, owned []string, workdir string) []Row {
 			rules = append(rules, row)
 		}
 	}
-	return capMatches(rules, skills, 12)
-}
-
-func capMatches(rules, skills []Row, limit int) []Row {
-	if len(rules)+len(skills) <= limit {
-		return append(rules, skills...)
-	}
-	keepSkills := min(len(skills), 4)
-	keepRules := min(len(rules), limit-keepSkills)
-	keepSkills = min(len(skills), limit-keepRules)
-	return append(rules[:keepRules:keepRules], skills[:keepSkills]...)
+	return append(rules[:min(len(rules), 12)], skills[:min(len(skills), 4)]...)
 }
 
 func resolveBases(workdir string) (absDir, repoRoot string) {
@@ -320,16 +310,31 @@ func matchedGlob(globs, owned []string, absDir, base string) string {
 	return ""
 }
 
-// ownedCandidates turns an owned path into repo-relative slash form(s) for workdir- or repo-relative input.
+// ownedCandidates turns an owned path into repo- and workdir-relative slash form(s) without dropping ambiguous matches.
 func ownedCandidates(p, absDir, base string) []string {
 	if filepath.IsAbs(p) {
-		return []string{relSlash(base, p)}
+		return dedupPaths(relSlash(base, p), relSlash(absDir, p))
 	}
 	clean := filepath.ToSlash(filepath.Clean(p))
 	if absDir == "" || absDir == base {
 		return []string{clean}
 	}
-	return []string{relSlash(base, filepath.Join(absDir, p)), clean}
+	inWork := filepath.Join(absDir, p)
+	workHit, baseHit := paths.FileExists(inWork), paths.FileExists(filepath.Join(base, p))
+	if workHit != baseHit {
+		if workHit {
+			return []string{relSlash(base, inWork)}
+		}
+		return []string{clean}
+	}
+	return dedupPaths(relSlash(base, inWork), clean)
+}
+
+func dedupPaths(a, b string) []string {
+	if b == "" || b == a {
+		return []string{a}
+	}
+	return []string{a, b}
 }
 
 func relSlash(base, p string) string {

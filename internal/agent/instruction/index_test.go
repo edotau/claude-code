@@ -115,11 +115,12 @@ func TestMatchingReservesSkillSlots(t *testing.T) {
 	for i := range 14 {
 		rows = append(rows, Row{Kind: KindRule, Need: "r", File: filepath.Join("/r", string(rune('a'+i))+".md"), Globs: []string{"**/*.go"}})
 	}
-	rows = append(rows, Row{Kind: KindSkill, Need: "s1", File: "/s/1.md", Globs: []string{"**/*.go"}})
-	rows = append(rows, Row{Kind: KindSkill, Need: "s2", File: "/s/2.md", Globs: []string{"**/*.go"}})
+	for i := range 6 {
+		rows = append(rows, Row{Kind: KindSkill, Need: "s", File: filepath.Join("/s", string(rune('a'+i))+".md"), Globs: []string{"**/*.go"}})
+	}
 	got := Matching(rows, []string{"pkg/a.go"}, "")
-	if len(got) != 12 || got[10].Kind != KindSkill || got[11].Kind != KindSkill {
-		t.Fatalf("Matching = %d rows (last 2: %v); want 10 rules + 2 skills", len(got), got[max(len(got)-2, 0):])
+	if len(got) != 16 || got[11].Kind != KindRule || got[12].Kind != KindSkill {
+		t.Fatalf("Matching = %d rows; want 12 rules + 4 skills", len(got))
 	}
 }
 
