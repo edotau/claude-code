@@ -63,17 +63,8 @@ func rtkAgentPinnedCommand(in *core.Input, bin, cmd string) string {
 	if agent != core.AgentCodex && agent != core.AgentOpencode || !rtkAgentEligible(in, bin, cmd) {
 		return ""
 	}
-	rewritten, decided := rtkwrap.FastPath(cmd)
-	if !decided || rewritten == "" || rewritten == cmd {
-		return ""
-	}
 	_, onPath := paths.RTKOnPath(bin)
-	word := rtkWord(bin, os.Getenv("HOME"), onPath)
-	pinned := rtkwrap.PinRTK(rewritten, word)
-	if word != "rtk" && rtkwrap.BareCount(pinned) > rtkwrap.BareCount(cmd) {
-		return ""
-	}
-	return pinned
+	return rtkwrap.PinnedFastPath(cmd, rtkWord(bin, os.Getenv("HOME"), onPath))
 }
 
 // rtkAgentEligible gates before the rewrite; a code-mode run's scripts stay raw.

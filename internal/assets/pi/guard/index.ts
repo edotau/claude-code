@@ -28,6 +28,7 @@ const isObject = (a: any): boolean => typeof a === "object" && a !== null && !Ar
 const strArray = (a: any): boolean => Array.isArray(a) && a.every((s: any) => typeof s === "string")
 
 // judge sends the raw call to the harness, which normalizes the path and runs every hook; only {allow:true} allows.
+// On a bash allow, a non-empty command is the rtk rewrite to run instead of the typed one; "" runs it as typed.
 type Verdict = { args?: any; block?: string; command?: string; path?: string; run?: string[]; usage?: string; notice?: string; stdin?: string }
 function judge(tool: string, input: any, cwd: string, sid: string, repair = false): Verdict {
   const stuck = (why: string) => ({ block: "pi guard: " + why + "; blocked" })

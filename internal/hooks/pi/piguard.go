@@ -187,16 +187,8 @@ func piRTKCommand(c piCall, tool, cmd string) string {
 	if rtkwrap.Exception(rtkwrap.AgentHook, call) != "" || !rtkwrap.MayRewrite(cmd) || core.GitCommitCmd().MatchString(cmd) {
 		return ""
 	}
-	rewritten, decided := rtkwrap.FastPath(cmd)
-	if !decided || rewritten == "" || rewritten == cmd {
-		return ""
-	}
-	word := piRTKWord(bin, cmd)
-	pinned := rtkwrap.PinRTK(rewritten, word)
-	if word != "rtk" && rtkwrap.BareCount(pinned) > rtkwrap.BareCount(cmd) {
-		return ""
-	}
-	if piModulesBlock(c, tool, map[string]any{"command": pinned}) != "" {
+	pinned := rtkwrap.PinnedFastPath(cmd, piRTKWord(bin, cmd))
+	if pinned == "" || piModulesBlock(c, tool, map[string]any{"command": pinned}) != "" {
 		return "" // the rewritten form must pass the hooks too
 	}
 	return pinned

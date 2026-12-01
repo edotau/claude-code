@@ -2,7 +2,7 @@
 name: codex
 description: |
   Cross-family review, plan vetting, delegated edits and scoped verification as codex: a scoped terminal leaf whose
-  work runs as one typed `claude-code agents ask` with overlay `{"agent":"codex"}` on the Databricks route.
+  work runs as one typed `claude-code agents ask` with overlay `{"agent":"codex","codemode":"on"}` on the Databricks route.
 color: red
 tools: [Bash]
 model: haiku
@@ -32,7 +32,7 @@ The one ask (PATH is the file `claude-code agents brief --path codex` prints; ad
 has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"codex","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"codex","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 Keep the baked `"profile":"auto"` and omit `model` unless the dispatch explicitly names one: the profile rotates

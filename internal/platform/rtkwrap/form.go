@@ -125,6 +125,19 @@ func PinRTK(cmd, word string) string {
 	return pinPass(out, word)
 }
 
+// PinnedFastPath is cmd's FastPath rewrite pinned to word, or "" when undecided, unchanged or it adds a bare rtk word.
+func PinnedFastPath(cmd, word string) string {
+	rewritten, decided := FastPath(cmd)
+	if !decided || rewritten == "" || rewritten == cmd {
+		return ""
+	}
+	pinned := PinRTK(rewritten, word)
+	if word != "rtk" && BareCount(pinned) > BareCount(cmd) {
+		return ""
+	}
+	return pinned
+}
+
 // pinPass rewrites only matches whose prefix the shell runs; quoted text like '(rtk x)' stays as data.
 func pinPass(cmd, word string) string {
 	quote := shell.QuoteAt(cmd)
