@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/googletools"
+	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -374,15 +375,18 @@ func agyEffortArgv(s agent.Settings, argv, emulated []string) ([]string, []strin
 	if err := agentid.ValidEffort(agentid.Gemini, s.Effort); err != nil {
 		return argv, emulated, fmt.Errorf("gemini: %w", err)
 	}
-	model := s.Target.Model
-	if i := slices.Index(argv, "--model"); i >= 0 && i+1 < len(argv) {
-		model = argv[i+1]
-	}
+	model, modelIdx := agyArgvModel(argv, s.Target.Model)
 	if _, _, ok := agentid.SplitNativeEffort(model); ok {
 		return argv, append(emulated, "effort "+s.Effort+": model "+model+" carries its own"), nil
 	}
 	if agyForeign(model) { // agy refuses --effort for a non-Gemini gateway model; agy has no env or settings equivalent
 		return argv, append(emulated, "effort "+s.Effort+": agy takes none for "+model), nil
+	}
+	if agyOwnBareEffort(s.Target.Provider, model) && modelIdx >= 0 {
+		// agy v1.5.18+: interactive login path needs model-effort id; headless path: agyArgv embeds from SettingsArgv
+		argv = slices.Clone(argv)
+		argv[modelIdx] = model + "-" + s.Effort
+		return argv, append(emulated, "effort "+s.Effort+": embedded in model id "+argv[modelIdx]), nil
 	}
 	if i := slices.Index(argv, "--effort"); i >= 0 && i+1 < len(argv) { // an interactive gateway pin's suffix: s.Effort wins
 		argv = slices.Clone(argv)
@@ -390,6 +394,20 @@ func agyEffortArgv(s agent.Settings, argv, emulated []string) ([]string, []strin
 		return argv, emulated, nil
 	}
 	return append(argv, "--effort", s.Effort), emulated, nil
+}
+
+// agyArgvModel returns the model from argv's --model flag or the fallback, plus the value's index (-1 when absent).
+func agyArgvModel(argv []string, fallback string) (model string, valueIdx int) {
+	if i := slices.Index(argv, "--model"); i >= 0 && i+1 < len(argv) {
+		return argv[i+1], i + 1
+	}
+	return fallback, -1
+}
+
+// agyOwnBareEffort reports a bare Gemini model on agy's own login path that carries its effort as an id suffix.
+func agyOwnBareEffort(p *providers.Provider, model string) bool {
+	_, _, suffixed := agentid.SplitNativeEffort(model)
+	return !suffixed && p != nil && p.Auth.Login == agentid.Gemini && len(models.AcceptedEfforts(agentid.Gemini, model)) > 0
 }
 
 // agyHooksPath is agy's global hooks.json, where renderGeminiHooks installs the hooks.

@@ -178,8 +178,11 @@ func (geminiEngine) RouteDetail(context.Context) (string, bool) { return geminiR
 
 func (geminiEngine) NewLive() agent.LiveBackend { return &agyLive{} }
 
-// agyDefaultModel runs agy when the caller names no model: the standard-tier pick, enough for headless dispatches.
-const agyDefaultModel = "gemini-4-hydrogen"
+// agyDefaultModel: standard-tier pick for headless dispatches; effort suffix required for agy v1.5.18+ login path.
+const agyDefaultModel = "gemini-4-hydrogen-medium"
+
+// agyLoginDefaultEffort is the effort embedded when none is specified on agy's login path.
+const agyLoginDefaultEffort = "medium"
 
 // agyGatewayArg is model's Databricks name and --model; a non-Gemini id lacking databricks- runs the pin or default.
 func agyGatewayArg(model string) (base, arg string, err error) {
@@ -368,10 +371,11 @@ type agyRequest struct {
 
 // agyArgv builds agy's headless argv: stream-json both ways, the prompt rides stdin behind -p=.
 func agyArgv(r agyRequest) []string {
-	argv := []string{"--model", r.Model}
-	_, _, effortSuffixed := agentid.SplitNativeEffort(r.Model)
+	model, settings := agyLoginArgvModel(r.Model, r.Effort, r.SettingsArgv) // nop for Databricks/effort-suffixed
+	_, _, effortSuffixed := agentid.SplitNativeEffort(model)
+	argv := []string{"--model", model}
 	// agy refuses --effort beside an effort-suffixed id; a --effort in SettingsArgv (flag or record) beats the pin suffix
-	if slices.Contains(agentid.NativeEfforts(agentid.Gemini), r.Effort) && !effortSuffixed && !slices.Contains(r.SettingsArgv, "--effort") {
+	if slices.Contains(agentid.NativeEfforts(agentid.Gemini), r.Effort) && !effortSuffixed && !slices.Contains(settings, "--effort") {
 		argv = append(argv, "--effort", r.Effort)
 	}
 	if r.SessionID != "" { // resume a prior agy conversation rather than starting fresh
@@ -393,8 +397,28 @@ func agyArgv(r agyRequest) []string {
 	if r.PrintTimeout > 0 {
 		argv = append(argv, "--print-timeout", fmt.Sprintf("%ds", int(r.PrintTimeout.Seconds())))
 	}
-	settingsArgv, _ := agySettingsArgv(r.SettingsArgv, nil) // callers run checkAgySettings first, so this cannot fail
+	settingsArgv, _ := agySettingsArgv(settings, nil) // callers run checkAgySettings first, so this cannot fail
 	return append(append(argv, settingsArgv...), "-p=")
+}
+
+// agyLoginArgvModel returns a login-path model with its effort suffix; extracts from settings or uses a default.
+func agyLoginArgvModel(model, effort string, settings []string) (string, []string) {
+	if _, _, ok := agentid.SplitNativeEffort(model); ok || strings.HasPrefix(model, models.DatabricksPrefix) {
+		return model, settings // already effort-suffixed or Databricks gateway model
+	}
+	if i := slices.Index(settings, "--effort"); i >= 0 && i+1 < len(settings) {
+		if !slices.Contains(agentid.NativeEfforts(agentid.Gemini), effort) {
+			effort = settings[i+1] // extract from stored record or flag in SettingsArgv
+		}
+		settings = slices.Delete(slices.Clone(settings), i, i+2) // always remove; effort is embedded in model id
+	}
+	if !slices.Contains(agentid.NativeEfforts(agentid.Gemini), effort) && len(models.AcceptedEfforts(agentid.Gemini, model)) > 0 {
+		effort = agyLoginDefaultEffort
+	}
+	if slices.Contains(agentid.NativeEfforts(agentid.Gemini), effort) {
+		return model + "-" + effort, settings
+	}
+	return model, settings
 }
 
 // checkAgySettings fails when r.SettingsArgv holds a --settings value agyArgv could not merge.
