@@ -2,6 +2,7 @@ package ask
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -376,20 +377,36 @@ func TestCarryPriorFindingsReloadsAndPropagatesError(t *testing.T) {
 	if err := prev.save(); err != nil {
 		t.Fatal(err)
 	}
-	var round reviewRound
-	if err := carryPriorFindings(&round, "other-ledger", staleSnapshot); err != nil {
+	var resolved reviewRound
+	if err := carryPriorFindings(&resolved, "other-ledger", staleSnapshot); err != nil {
 		t.Fatalf("carryPriorFindings reload: %v", err)
 	}
-	if len(round.Findings) != 0 {
-		t.Fatalf("findings = %+v, want resolved finding excluded", round.Findings)
+	if len(resolved.Findings) != 0 {
+		t.Fatalf("findings = %+v, want resolved finding excluded", resolved.Findings)
 	}
-	if err := carryPriorFindings(&round, "other-ledger", reviewFile{}); err != nil {
+	var empty reviewRound
+	if err := carryPriorFindings(&empty, "other-ledger", reviewFile{}); err != nil {
 		t.Fatalf("empty previous id errored: %v", err)
+	}
+	settled := newReviewFile("head", "head", nil)
+	settled.addRound([]reviewReport{report("codex", finding("HIGH", "b.go", 4, "settled bug"))})
+	settled.Settled = slices.Clone(settled.Rounds[0].Findings)
+	if err := settled.save(); err != nil {
+		t.Fatal(err)
+	}
+	var skipped reviewRound
+	if err := carryPriorFindings(&skipped, "other-ledger", settled); err != nil {
+		t.Fatalf("settled reload: %v", err)
+	}
+	if len(skipped.Findings) != 0 {
+		t.Fatalf("findings = %+v, want settled finding excluded", skipped.Findings)
 	}
 	if err := os.Remove(filepath.Join(reviewDir(), prev.ID+".json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := carryPriorFindings(&round, "other-ledger", staleSnapshot); err == nil {
-		t.Fatal("missing prior ledger should return error, not fall back to stale snapshot")
+	var missing reviewRound
+	err := carryPriorFindings(&missing, "other-ledger", staleSnapshot)
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "reload prior review") {
+		t.Fatalf("missing prior ledger err = %v, want wrapped ErrNotExist with reload message", err)
 	}
 }
