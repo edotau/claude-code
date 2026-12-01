@@ -19,7 +19,8 @@ func LaunchSettings(databricks bool, plansDir string, ownerHosts []string) (map[
 	if err := json.Unmarshal(assets.SettingsAutoMode(), &auto); err != nil {
 		return nil, fmt.Errorf("embedded automode.json: %w", err)
 	}
-	if env, _ := auto["environment"].([]any); len(ownerHosts) > 0 {
+	if len(ownerHosts) > 0 {
+		env, _ := auto["environment"].([]any)
 		auto["environment"] = append(env, "Owner hosts: Tailscale reports these machines as online on this machine's tailnet "+
 			"and owned by the same Tailscale user, so they are the owner's own machines (names, addresses and ssh aliases): "+
 			strings.Join(ownerHosts, "; ")+".")

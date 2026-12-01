@@ -228,13 +228,16 @@ func OwnerHosts(ctx context.Context) []string {
 		for _, ip := range p.IPs {
 			verified = append(verified, strings.ToLower(ip))
 		}
-		names := slices.Clone(verified)
 		short, _, _ := strings.Cut(dns, ".")
-		if to, shadowed := effective[short]; short != dns && (!shadowed || slices.Contains(verified, to)) {
-			names = append(names, short) // MagicDNS serves it unless an ssh Host entry points it elsewhere
+		if _, known := effective[short]; !known {
+			effective[short] = sshEffectiveHost(ctx, short) // patterns, Match and Include can redirect it too
 		}
+		if to := effective[short]; short != dns && (to == short || slices.Contains(verified, to)) {
+			verified = append(verified, short) // MagicDNS serves it and no ssh config points it elsewhere
+		}
+		names := slices.Clone(verified)
 		for _, h := range candidates {
-			if !slices.Contains(names, h) && h != short && slices.Contains(verified, effective[h]) {
+			if !slices.Contains(names, h) && slices.Contains(verified, effective[h]) {
 				names = append(names, h)
 			}
 		}
