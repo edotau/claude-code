@@ -92,7 +92,7 @@ func codexRouteProfiles(reg *providers.Registry) []string {
 	return out
 }
 
-// validateConfigRoute refuses a config_route that is not empty, session, databricks or a codex-serving Databricks profile.
+// validateConfigRoute accepts databricks only when a Databricks profile serves codex.
 func validateConfigRoute(reg *providers.Registry, v string) error {
 	names := codexRouteProfiles(reg)
 	if v == "" || v == routeSession || (v == routeDatabricks && len(names) > 0) || slices.Contains(names, v) {
@@ -111,7 +111,7 @@ func ValidateConfigRoute(v string) error {
 	return validateConfigRoute(reg, strings.TrimSpace(v))
 }
 
-// codexRouteSelection is sel, or the Selection of the Databricks profile the record's config_route names; routed is true then.
+// codexRouteSelection reports routed only when config_route selects a Databricks profile.
 func codexRouteSelection(ctx context.Context, reg *providers.Registry, sel providers.Selection, out io.Writer) (providers.Selection, bool, error) {
 	rec, err := agentconfig.Settings(agentid.Codex)
 	if err != nil {

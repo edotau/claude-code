@@ -605,7 +605,7 @@ func TestOverlayRunKeysSchemaAgrees(t *testing.T) {
 		key, v string
 		ok     bool
 	}{
-		{"pool", "", false}, {"pool", "bogus", false}, {"pool", "claude", true}, {"pool", "native", true}, {"pool", "hybrid", true}, {"pool", "auto", true},
+		{"pool", "", false}, {"pool", "bogus", false}, {"pool", "claude", true}, {"pool", "native", true}, {"pool", "hybrid", true}, {"pool", "databricks", true}, {"pool", "auto", true},
 		{"tier", "", false}, {"tier", "huge", false}, {"tier", "deep", true},
 		{"timeout", "", false}, {"timeout", "soon", false}, {"timeout", "-1s", false}, {"timeout", "+5m", false}, {"timeout", "9m30s", true},
 		{"googleTools", "", false}, {"googleTools", "maps", false}, {"googleTools", "search,,url", false}, {"googleTools", "search,", false},

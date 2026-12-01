@@ -17,6 +17,7 @@ import (
 	usagecmd "github.com/edotau/claude-code/internal/dev/usage"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/dev/worktree/auditq"
+	"github.com/edotau/claude-code/internal/platform/diag"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -266,8 +267,19 @@ var wireSeams = sync.OnceFunc(func() {
 	wireConfigure()
 })
 
+// leadingVerbose strips a leading --verbose/--debug before a verb; lone flags pass through to cmdClaude.
+func leadingVerbose(argv []string) ([]string, func()) {
+	if len(argv) > 2 && (argv[1] == "--verbose" || argv[1] == "--debug") && !strings.HasPrefix(argv[2], "-") {
+		return append([]string{argv[0]}, argv[2:]...), diag.SetVerbose(true)
+	}
+	return argv, func() {}
+}
+
 // Run dispatches argv and returns the exit code.
 func Run(argv []string) int {
+	diag.InitFromEnv()
+	argv, restore := leadingVerbose(argv)
+	defer restore()
 	wireSeams()
 	paths.ExportConfigDir()
 	paths.ExportCA()

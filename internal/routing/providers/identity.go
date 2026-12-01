@@ -3,7 +3,10 @@ package providers
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/diag"
 )
 
 // IdentityUser is --user; IdentitySP is the internal SP-only mint and the served-identity label.
@@ -36,6 +39,9 @@ func WithNotes(ctx context.Context, sink func(string)) context.Context {
 func note(ctx context.Context, msg string) {
 	if sink, ok := ctx.Value(notesKey{}).(func(string)); ok {
 		sink(msg)
+		return
+	}
+	if spNoteOut == os.Stderr && !diag.Verbose() {
 		return
 	}
 	fmt.Fprintln(spNoteOut, msg)

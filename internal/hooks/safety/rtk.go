@@ -25,8 +25,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-// RTKRewrite rewrites a Bash command via `rtk rewrite`, the source of truth for what rtk compresses. It says nothing
-// when rtk is absent, the tool is not Bash, a harness veto applies, or rtk leaves the command unchanged.
+// RTKRewrite rewrites Bash via `rtk rewrite`; absent rtk, a veto or an unchanged command says nothing.
 func RTKRewrite(in *core.Input) core.Result {
 	if in.ToolName != "" && in.ToolName != "Bash" || in.Invalid != "" {
 		return core.Result{}
@@ -446,7 +445,7 @@ func claudePrintRun(cmd string) bool {
 	return false
 }
 
-// claudePrintArgs: claude-code takes -p only before its subcommand (after it -p is the vendor's or a profile); claude anywhere.
+// claudePrintArgs: claude-code takes -p only before its subcommand; claude takes it anywhere.
 func claudePrintArgs(prog string, args []string) bool {
 	if prog != "claude" && !shell.IsHarnessName(prog) { // .hookd hands -p to claude-code
 		return false

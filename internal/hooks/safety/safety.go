@@ -557,7 +557,7 @@ func dropInertHeredocs(cmd string) string {
 	})
 }
 
-// protectedWriteGlobs is the first path a command writes or removes under load()'s globs ("" if none); temp folders pass.
+// protectedWriteGlobs is the first write or remove under load()'s globs ("" if none); temps pass.
 func protectedWriteGlobs(cmd, cwd string, load func() []string) string {
 	var globs []string
 	folded := false

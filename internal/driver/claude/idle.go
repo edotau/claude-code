@@ -46,7 +46,7 @@ func newIdleWatch(d time.Duration, kill func()) *idleWatch {
 	return &idleWatch{IdleTimeout: agent.NewIdleTimeout("claude", d, kill), start: time.Now(), idle: d, tools: map[string]openTool{}}
 }
 
-// stalledErr names the API retries behind a stall, since they are not activity; err is returned as is when there were none.
+// stalledErr names API retries behind a stall; retries are not activity.
 func (w *idleWatch) stalledErr(err error) error {
 	if w != nil && w.rejected {
 		return w.rejectedErr()
@@ -66,7 +66,7 @@ func (w *idleWatch) ceilingHit(err error) bool {
 	return w != nil && w.paused && len(w.tools) > 0 && (errors.Is(err, agent.ErrStalled) || errors.Is(err, agent.ErrSilent))
 }
 
-// rejectedErr is the auth-kind failure of a login the API refused; AuthReason makes the fallback chain mark the account.
+// rejectedErr sets AuthReason for account refusals so the fallback chain marks the account.
 func (w *idleWatch) rejectedErr() error {
 	if agent.ProxySessionRefused(w.row) { // the loopback proxy refused its own session token: no account is at fault
 		return &retry.Error{Kind: retry.KindAuth, Agent: "claude", Status: w.status, ProxyRefused: true, Err: fmt.Errorf(

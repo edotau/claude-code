@@ -463,7 +463,7 @@ func failFinding(p *providers.Provider, model, check, detail string, now time.Ti
 	return f
 }
 
-// githubSnapshot is the ids of p's GitHub login's fresh Copilot catalog snapshot; ok false when cold or not a GitHub row.
+// githubSnapshot is p's GitHub login's fresh Copilot snapshot ids; ok is false when cold or not GitHub.
 func githubSnapshot(p *providers.Provider, now time.Time) (ids []string, ok bool) {
 	if p.Provider != "github" {
 		return nil, false
@@ -623,7 +623,7 @@ func checkRouteServed(reg *providers.Registry, r ModelRoute, none bool, now time
 	return r, nil
 }
 
-// noListingNote says aloud a typed id the catalog lacks on a non-Databricks row with no listing or snapshot to check it.
+// noListingNote flags a typed id the catalog lacks when the row has no listing or snapshot to check it.
 func noListingNote(reg *providers.Registry, r ModelRoute, typed string, notAuto bool, now time.Time) ModelRoute {
 	p := reg.Row(r.Profile)
 	if p == nil || !notAuto || r.Alias != "" || p.Preset == providers.PresetDatabricks || catalogWord(typed) {

@@ -163,7 +163,7 @@ func WithoutRetry(ctx context.Context) context.Context {
 
 func noRetry(ctx context.Context) bool { v, _ := ctx.Value(noRetryKey{}).(bool); return v }
 
-// postToken sends the grant, retrying transient failures up to maxAttempts, honouring Retry-After (worst case ~16s waiting).
+// postToken retries transient failures up to maxAttempts, honouring Retry-After (worst case ~16s).
 func postToken(ctx context.Context, r tokenRequest) (tokenReply, error) {
 	var (
 		reply  tokenReply

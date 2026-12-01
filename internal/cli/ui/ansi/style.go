@@ -31,7 +31,7 @@ const (
 	Dim    = "\x1b[2m"
 )
 
-// Enabled follows https://no-color.org: color only when w is a terminal; NO_COLOR or TERM=dumb turn it off, FORCE_COLOR on.
+// Enabled: color only for a terminal; NO_COLOR or TERM=dumb off, FORCE_COLOR on (no-color.org).
 func Enabled(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false

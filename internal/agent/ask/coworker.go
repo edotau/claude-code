@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/platform/diag"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/remote/egress"
@@ -412,7 +413,7 @@ func reportPick(p string, live int, skipped []agent.Finding, err error) (string,
 		if len(parts) > 0 {
 			count = " (" + strings.Join(parts, ", ") + ")"
 		}
-		fmt.Fprintf(os.Stderr, "overlay: databricks·auto picked %s%s\n", p, count)
+		diag.Debugf("overlay: databricks·auto picked %s%s", p, count)
 		noteDeadLogin(p)
 	}
 	for _, f := range skipped {

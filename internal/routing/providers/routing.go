@@ -46,15 +46,16 @@ type Routing struct {
 
 // Tier pool names for Routing.Pool and --pool.
 const (
-	PoolClaude = "claude" // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
-	PoolNative = "native" // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
-	PoolHybrid = "hybrid" // hub/aggregator agents: opencode and copilot
-	PoolAuto   = "auto"   // every ready slot in the tier
+	PoolClaude     = "claude"     // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
+	PoolNative     = "native"     // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
+	PoolHybrid     = "hybrid"     // hub/aggregator agents: opencode and copilot
+	PoolDatabricks = "databricks" // all ready slots on configured Databricks workspaces, across all model families
+	PoolAuto       = "auto"       // every ready slot in the tier
 )
 
 // PoolNames lists the valid tier-pool selectors for --pool and routing.pool; DefaultPool applies when unset.
 var (
-	PoolNames   = []string{PoolClaude, PoolNative, PoolHybrid, PoolAuto}
+	PoolNames   = []string{PoolClaude, PoolNative, PoolHybrid, PoolDatabricks, PoolAuto}
 	DefaultPool = PoolClaude
 )
 

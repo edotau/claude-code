@@ -17,10 +17,11 @@ import (
 
 // Tier pool selectors accepted by --pool, routing.pool and TierPool.
 const (
-	PoolClaude = providers.PoolClaude // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
-	PoolNative = providers.PoolNative // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
-	PoolHybrid = providers.PoolHybrid // hub/aggregator agents: opencode and copilot
-	PoolAuto   = providers.PoolAuto   // every ready slot in the tier
+	PoolClaude     = providers.PoolClaude     // Claude models ({haiku, sonnet, opus, fable}) across Anthropic + Databricks
+	PoolNative     = providers.PoolNative     // first-party mix: Claude, OpenAI GPT (excluding gpt-oss), Gemini on non-hub rows
+	PoolHybrid     = providers.PoolHybrid     // hub/aggregator agents: opencode and copilot
+	PoolDatabricks = providers.PoolDatabricks // all ready Databricks workspace slots, across all model families
+	PoolAuto       = providers.PoolAuto       // every ready slot in the tier
 )
 
 // PoolNames lists the valid tier-pool selectors in display order.
@@ -155,6 +156,8 @@ func isHub(agentName, provider string) bool {
 func optionMatchesGroup(o Option, group string) bool {
 	hub := isHub(o.Agent, o.Provider)
 	switch group {
+	case PoolDatabricks:
+		return o.Provider == providers.GroupDatabricks
 	case PoolHybrid:
 		return hub
 	case PoolClaude, PoolNative:

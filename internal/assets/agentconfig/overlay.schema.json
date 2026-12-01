@@ -188,6 +188,7 @@
         "claude",
         "native",
         "hybrid",
+        "databricks",
         "auto"
       ],
       "type": "string"

@@ -112,7 +112,8 @@ Untyped dispatches spread tokens across ready `(profile, model)` tier slots (`in
 live+pending load then shared per-tier LRU (`route-auto.json`), running `pi` on proxy-routed profiles and the native
 CLI on Anthropic and OAuth logins. `--pool` (or overlay `pool`, default from `routing.pool`, else `claude`) selects the
 tier pool — `claude` (Claude models across Anthropic + Databricks), `native` (Claude, non-`gpt-oss` GPT, Gemini),
-`hybrid` (OpenCode, Copilot on native runners), or `auto` (every ready slot). `--agent <name>` pins a single agent
+`hybrid` (OpenCode, Copilot on native runners), `databricks` (all ready Databricks workspace slots across model
+families), or `auto` (every ready slot). `--agent <name>` pins a single agent
 (still rotating across its ready profiles). `routing.modelRoutes` scopes the profiles (`provider:auto` expands
 dynamically to every ready profile of that provider).
 

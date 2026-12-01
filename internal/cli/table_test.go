@@ -97,7 +97,7 @@ func TestCompletionExact(t *testing.T) {
 		{"doctor flags", []string{"doctor", "--"}, []string{"--all-builds", "--format", "--refresh"}},
 		{"doctor secrets flags", []string{"doctor", "secrets", "--"}, []string{"--days", "--fix", "--format", "--range", "--since"}},
 		{"ask --agent values", []string{"agents", "ask", "--agent", ""}, []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}},
-		{"ask --pool values", []string{"agents", "ask", "--pool", ""}, []string{"claude", "native", "hybrid", "auto"}},
+		{"ask --pool values", []string{"agents", "ask", "--pool", ""}, []string{"claude", "native", "hybrid", "databricks", "auto"}},
 		{"ask --model has no domain", []string{"agents", "ask", "--model", ""}, nil},
 		{"bare flag keeps prefix match", []string{"agents", "ask", "--agent"}, []string{"--agent", "--agents"}},
 		{"vendor past double dash", []string{"codex", "--", ""}, nil},

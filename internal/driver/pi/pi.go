@@ -44,8 +44,7 @@ const (
 	packageDirsEnv = "HARNESS_PI_PACKAGE_DIRS"
 )
 
-// lockdownArgv loads no project code: --no-approve ignores the work dir's .pi (extensions, packages, settings) and
-// the rest turn off every other discovery path; the agent dir is our own empty one.
+// lockdownArgv blocks project discovery; --no-approve ignores the work dir's .pi, and the agent dir is private.
 var lockdownArgv = []string{"--no-mcp", "--no-context-files", "--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes"}
 
 // keyEnv is the variable the generated models.json interpolates as every provider's apiKey.
@@ -61,7 +60,7 @@ func piBases(base, dialect string) Bases {
 	return Bases{Claude: b[providers.ProtocolAnthropic], Responses: b[providers.ProtocolResponses], Chat: b[providers.ProtocolOpenAI]}
 }
 
-// Wire writes the run's private agent dir and builds Pi's env and argv; r.Cred is the proxy session token, never upstream's.
+// Wire uses the proxy session token, never an upstream credential.
 func (e piEngine) Wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) (env, argv []string, err error) {
 	env, argv, err = e.wire(ctx, r, h)
 	if err != nil {
@@ -348,7 +347,7 @@ func (piEngine) After(p *agent.CLIPrep, req agent.RunOptions) {
 				p.Env = codemodeLaunchEnv(p.Env, req.Codemode) // the shim strips rtk prefixes and never wraps
 			}
 		}
-		// the guard's -e stays first: Pi keeps the first registration of a tool name, so a package never shadows a guarded tool
+		// Keep the guard's -e first: Pi keeps the first tool registration, preventing package shadowing.
 		p.Argv = append(p.Argv, PackageArgv(loadedAt(dirs))...)
 	}
 	p.Argv = append(p.Argv, "--")
@@ -442,7 +441,7 @@ func (e piEngine) Exec(ctx context.Context, p agent.CLIPrep, req agent.RunOption
 	return res, err
 }
 
-// childCmd is Pi's process; fail closed: no source (inherited, vault, overlay, --env) may hand it a HARNESS_HOOK_* switch.
+// childCmd strips HARNESS_HOOK_* switches from every source, including inherited env, vault, overlay and --env.
 func childCmd(ctx context.Context, bin string, p agent.CLIPrep, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer) {
 	stdin := ""
 	if viaStdin(p.Prompt) {
