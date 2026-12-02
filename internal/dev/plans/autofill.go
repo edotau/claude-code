@@ -1,3 +1,5 @@
+//go:build autofill
+
 // Automatic fill: with a free slot it sends the next unblocked tasks in plan order, on every tick and hand-back.
 package plans
 
@@ -28,17 +30,6 @@ const AutofillEnv = "HARNESS_AUTOFILL"
 
 // AutofillOrigin prefixes every automatic dispatch's batch id, so its record's task_id names where it came from.
 const AutofillOrigin = "autofill"
-
-// AutofillInput is a ready read plus the session whose spend cap applies ("" checks the day cap only).
-type AutofillInput struct {
-	ReadyInput
-	Session string
-}
-
-// AutofillResult names each task sent ("<plan-slug> <id>") and each held back with why; Lines are its notices.
-type AutofillResult struct {
-	Sent, Held, Lines []string
-}
 
 // autofillTiers is each leaf agent's sonnet-tier model first, then the lower ones a line may name (R35, 11.5).
 var autofillTiers = map[string][]string{
