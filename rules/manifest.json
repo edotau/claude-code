@@ -22,6 +22,41 @@
       "native": true
     },
     {
+      "glob": "skills/tailscale/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["tailscale", "tailnet", "tsnet", "magicdns", "derp", "funnel", "headscale", "aperture", "wireguard", "exit node", "subnet router", "taildrop"]
+    },
+    {
+      "glob": "skills/dbx-expert/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["databricks", "dbx", "unity catalog", "warehouse", "cluster", "serving endpoint", "service principal", "spark", "delta", "bundle", "m2m", "u2m"]
+    },
+    {
+      "glob": "skills/web-explorer/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["web", "online", "search online", "tavily", "url", "website", "webpage", "crawl", "research", "latest", "docs site"]
+    },
+    {
+      "glob": "skills/network-browser/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["browser", "chrome", "screenshot", "open link", "open url", "tab", "click"]
+    },
+    {
+      "glob": "skills/magnitude/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["magnitude", "local model", "local inference", "gguf", "llama"]
+    },
+    {
       "glob": "skills/*/SKILL.md",
       "tier": "recall",
       "scope": "global",

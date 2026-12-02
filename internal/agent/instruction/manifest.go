@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -59,6 +60,7 @@ type SourceSpec struct {
 	Priority int      `json:"priority,omitempty"`
 	Exclude  []string `json:"exclude,omitempty"`
 	Native   bool     `json:"native,omitempty"` // Claude Code loads these files itself; the path hook skips them for Claude
+	Domain   []string `json:"domain,omitempty"` // prompt terms that put a prompt in this source's domain (see offDomain)
 }
 
 // SectionOverride refines indexing metadata for one file, or for one of its ## sections.
@@ -191,6 +193,20 @@ func (m Manifest) source(rel string) (SourceSpec, bool) {
 		}
 	}
 	return SourceSpec{}, false
+}
+
+// offDomain reports whether a prompt names none of rel's source domain terms (whole words, case-insensitive).
+func (m Manifest) offDomain(rel, prompt string) bool {
+	src, ok := m.source(rel)
+	if !ok || len(src.Domain) == 0 {
+		return false
+	}
+	words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(prompt), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), " ") + " "
+	return !slices.ContainsFunc(src.Domain, func(term string) bool {
+		return strings.Contains(words, " "+strings.Join(strings.Fields(strings.ToLower(term)), " ")+" ")
+	})
 }
 
 // sectionGlobs unions the paths of rel's section overrides, sorted.
