@@ -589,7 +589,7 @@ func TestBatchClosedStdoutCancelsAndReapsChildren(t *testing.T) {
 	hosttest.SkipOnWindows(t, "signals and pipes")
 	cliEnv(t)
 	pidfile := filepath.Join(t.TempDir(), "child.pid")
-	pathstest.FakeNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+pidfile+`; sleep 60;; esac`+"\n"+
+	pathstest.FakeNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+pidfile+`; exec sleep 60;; esac`+"\n"+
 		"for i in $(seq 1 100); do [ -s "+pidfile+" ] && break; sleep 0.05; done\n"+
 		`printf '%s\n' '{"type":"result","result":"hello"}'`)
 	args := []string{"--batch", batchFile(t, cliTask(t, "slow", "SLOW"), cliTask(t, "fast", "quick")), "--jobs", "2"}

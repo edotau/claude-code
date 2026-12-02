@@ -6,8 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// localToolchain keeps the gate's go from fetching a toolchain; set once because parallel subtests cannot t.Setenv.
+var localToolchain sync.Once
 
 const (
 	pkgBase    = "package p\n"
@@ -19,7 +23,7 @@ const (
 // gateRepo is a repo whose base commit holds module p; setPkg then commits a change the gate sees against that base.
 func gateRepo(t *testing.T) (root, base string) {
 	t.Helper()
-	t.Setenv("GOTOOLCHAIN", "local")
+	localToolchain.Do(func() { os.Setenv("GOTOOLCHAIN", "local") })
 	root = initRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "p"), 0o755); err != nil {
 		t.Fatal(err)
@@ -40,20 +44,27 @@ func setPkg(t *testing.T, root, src string) {
 	runGit(t, root, "commit", "-q", "--allow-empty", "-m", "work")
 }
 
-// A failing build or vet is the gate's error; a later fix to the package clears it.
+// A failing build or vet is the gate's error and a clean package passes; each case has its own repo and runs in parallel.
 func TestSimplifyGateRecordsFailureAndClears(t *testing.T) {
-	root, base := gateRepo(t)
-	s := simplifyStage{root: root, cwd: root, base: base}
-	for _, c := range []struct{ name, src string }{{"build", pkgNoBuild}, {"vet", pkgNoVet}} {
-		setPkg(t, root, c.src)
-		err := s.gate(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "static gate") || !strings.Contains(err.Error(), "exit") {
-			t.Fatalf("%s failure: gate err = %v, want a static gate exit error", c.name, err)
-		}
-	}
-	setPkg(t, root, pkgGood)
-	if err := s.gate(context.Background()); err != nil {
-		t.Fatalf("after the fix: gate err = %v, want nil", err)
+	for _, c := range []struct {
+		name, src string
+		wantErr   bool
+	}{{"build", pkgNoBuild, true}, {"vet", pkgNoVet, true}, {"fixed", pkgGood, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			root, base := gateRepo(t)
+			setPkg(t, root, c.src)
+			err := simplifyStage{root: root, cwd: root, base: base}.gate(context.Background())
+			if !c.wantErr {
+				if err != nil {
+					t.Fatalf("gate err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "static gate") || !strings.Contains(err.Error(), "exit") {
+				t.Fatalf("gate err = %v, want a static gate exit error", err)
+			}
+		})
 	}
 }
 
@@ -68,7 +79,6 @@ func TestSimplifyGateNoGoPackage(t *testing.T) {
 
 // recheckSimplify reruns the gate only when the stage failed or wrote before fix rounds.
 func TestRecheckSimplify(t *testing.T) {
-	root, base := gateRepo(t)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	stageErr := errors.New("static gate: exit 1")
@@ -99,13 +109,14 @@ func TestRecheckSimplify(t *testing.T) {
 			simp: &simplifyOut{Files: 1, gateErr: stageErr}, rounds: 1, stop: "clean", wantStop: "clean", wantFailed: true, wantGate: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			root, base := gateRepo(t)
 			setPkg(t, root, c.src)
-			ctx := c.ctx
-			if ctx == nil {
-				ctx = context.Background()
+			if c.ctx == nil {
+				c.ctx = context.Background()
 			}
 			d := &reviewLoop{root: root, cwd: root, base: base, fixer: "claude", simp: c.simp, stats: make([]loopRoundStat, c.rounds)}
-			if got := recheckSimplify(ctx, d, c.stop); got != c.wantStop {
+			if got := recheckSimplify(c.ctx, d, c.stop); got != c.wantStop {
 				t.Errorf("stop = %q, want %q", got, c.wantStop)
 			}
 			if d.simpFailed != c.wantFailed {
