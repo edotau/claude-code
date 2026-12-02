@@ -88,20 +88,21 @@ func resendRefusal(rec Record) error {
 }
 
 // withHolderLock runs fn under holder's dispatch record lock, shared by cancel, claim and re-send.
-func withHolderLock(id string, fn func(Record, bool) error) error {
-	return withRecordLock(paths.DispatchDir(), id, func(path string, wasCurrent bool) error {
+func withHolderLock(id string, fn func(Record) error) error {
+	path := filepath.Join(paths.DispatchDir(), id+".json")
+	return paths.WithFileLock(path, func() error {
 		rec, err := readRecord(path)
 		if err != nil {
 			return err
 		}
-		return fn(rec, wasCurrent)
+		return fn(rec)
 	})
 }
 
 // ResendGate is the one gate of every automatic re-send: id's record read under its lock, a NoResend one refused.
 func ResendGate(id string) (Record, error) {
 	var rec Record
-	err := withHolderLock(id, func(r Record, _ bool) error {
+	err := withHolderLock(id, func(r Record) error {
 		rec = r
 		return resendRefusal(r)
 	})

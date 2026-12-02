@@ -309,25 +309,25 @@ func claimRecord(rec Record) Record {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return rec
 	}
+	keepWatermark := activeIndexCurrent(dir)
 	for {
 		body, err := rec.encode()
 		if err != nil {
 			return rec
 		}
-		err = writeActive(dir, rec.ID, rec.Status == "running", true, func() error {
-			tmp, terr := os.CreateTemp(dir, ".claim-*")
-			if terr != nil {
-				return terr
-			}
-			_, werr := tmp.Write(body)
-			terr = errors.Join(werr, tmp.Close())
-			if terr == nil {
-				terr = os.Link(tmp.Name(), filepath.Join(dir, rec.ID+".json"))
-			}
-			_ = os.Remove(tmp.Name()) // a failed claim leaves this churn uncertified: readers rescan
-			return terr
-		})
+		tmp, err := os.CreateTemp(dir, ".claim-*")
+		if err != nil {
+			return rec
+		}
+		_, werr := tmp.Write(body)
+		err = errors.Join(werr, tmp.Close())
 		if err == nil {
+			err = os.Link(tmp.Name(), filepath.Join(dir, rec.ID+".json"))
+		}
+		_ = os.Remove(tmp.Name())
+		if err == nil {
+			noteActiveGen()
+			syncActiveMarker(dir, rec.ID, rec.Status == "running", keepWatermark)
 			return rec
 		}
 		if !errors.Is(err, os.ErrExist) {
@@ -349,7 +349,8 @@ func ClaimJob(id string) (Record, error) {
 	}
 	process := Record{PID: os.Getpid()}
 	process.stampProcessGroup()
-	err = withRecordLock(paths.DispatchDir(), r.ID, func(path string, wasCurrent bool) error {
+	path := filepath.Join(paths.DispatchDir(), r.ID+".json")
+	err = paths.WithFileLock(path, func() error {
 		var lerr error
 		if r, lerr = readRecord(path); lerr != nil {
 			return lerr
@@ -363,7 +364,7 @@ func ClaimJob(id string) (Record, error) {
 		}
 		r.PID, r.PIDStart = process.PID, ""
 		r.PPID, r.PGID = process.PPID, process.PGID
-		return r.saveLocked(wasCurrent)
+		return r.saveLocked()
 	})
 	return r, err
 }
@@ -476,24 +477,12 @@ func noteAccount(ctx context.Context, account string, notify func(string)) {
 	}
 }
 
-// withRecordLock acquires id's record lock and reports whether .indexed covers dir once the lock is held.
-func withRecordLock(dir, id string, fn func(path string, wasCurrent bool) error) error {
-	path := filepath.Join(dir, id+".json")
-	if _, err := os.Stat(path + ".lock"); errors.Is(err, fs.ErrNotExist) {
-		preserveActiveIndex(dir, func() { // pre-create so taking the lock leaves dir's mtime alone
-			if f, ferr := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600); ferr == nil {
-				_ = f.Close()
-			}
-		})
-	}
-	return paths.WithFileLock(path, func() error { return fn(path, activeIndexCurrent(dir)) })
-}
-
 // updateRecord is the one record-update path: fix runs under the record lock; cancel and claim carry over from disk.
 func updateRecord(id string, fix func(Record) (Record, bool)) (Record, bool, error) {
+	path := filepath.Join(paths.DispatchDir(), id+".json")
 	var r Record
 	var applied bool
-	err := withRecordLock(paths.DispatchDir(), id, func(path string, wasCurrent bool) error {
+	err := paths.WithFileLock(path, func() error {
 		prev, lerr := readRecord(path)
 		if lerr != nil {
 			return lerr
@@ -503,7 +492,7 @@ func updateRecord(id string, fix func(Record) (Record, bool)) (Record, bool, err
 			return nil
 		}
 		r = carryState(prev, r)
-		return r.saveLocked(wasCurrent)
+		return r.saveLocked()
 	})
 	return r, applied, err
 }
@@ -525,18 +514,24 @@ func (r Record) Save() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return withRecordLock(dir, r.ID, func(path string, wasCurrent bool) error {
+	path := filepath.Join(dir, r.ID+".json")
+	keepWatermark := activeIndexCurrent(dir)
+	return paths.WithFileLock(path, func() error {
 		if cur, err := readRecord(path); err == nil {
 			r = carryState(cur, r)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return r.saveLocked(wasCurrent)
+		return r.saveLockedWith(keepWatermark)
 	})
 }
 
 // saveLocked writes r under the record lock (keeping prompt verbatim for retry) and prunes past dispatchKeep.
-func (r Record) saveLocked(wasCurrent bool) error {
+func (r Record) saveLocked() error {
+	return r.saveLockedWith(activeIndexCurrent(paths.DispatchDir()))
+}
+
+func (r Record) saveLockedWith(keepWatermark bool) error {
 	r.stampOwnStart()
 	dir := paths.DispatchDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -553,41 +548,22 @@ func (r Record) saveLocked(wasCurrent bool) error {
 	if err != nil {
 		return err
 	}
-	err = writeActive(dir, r.ID, r.Status == "running", wasCurrent, func() error {
-		if readErr != nil || !bytes.Equal(old, b) { // identical bytes skip the temp write, fsync and rename
-			return paths.AtomicWrite(path, b, 0o600)
+	if readErr != nil || !bytes.Equal(old, b) { // identical bytes skip the temp write, fsync and rename
+		if err := paths.AtomicWrite(path, b, 0o600); err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	if errors.Is(readErr, fs.ErrNotExist) { // only a new record can push the dir over the cap
 		pruneThrottled(dir, r.ID)
 	}
+	noteActiveGen()
+	syncActiveMarker(dir, r.ID, r.Status == "running", keepWatermark)
 	return nil
 }
 
 const pruneStampFile = ".prune.stamp"
 
 var pruneCooldown = 10 * time.Minute
-
-// preserveActiveIndex keeps a current .indexed sentinel valid across one short non-record sidecar write in dir.
-// It holds the active-index lock, so no record write can land between fn and the re-certify.
-func preserveActiveIndex(dir string, fn func()) {
-	ran := withActiveLock(dir, func() error {
-		indexed := activeIndexCurrent(dir)
-		fn()
-		if indexed && indexedExists(dir) {
-			certifyActiveIndexed(dir, dirMtime(dir))
-		}
-		return nil
-	})
-	if !ran {
-		fn()
-		dropActiveIndexed(dir)
-	}
-}
 
 // pruneThrottled gates pruneDispatches behind a stamp file so rapid saves skip full directory scans.
 func pruneThrottled(dir string, keep ...string) {
@@ -597,8 +573,8 @@ func pruneThrottled(dir string, keep ...string) {
 			return
 		}
 	}
-	preserveActiveIndex(dir, func() { _ = os.WriteFile(stamp, nil, 0o600) })
-	pruneDispatches(dir, keep...) // a removal leaves .indexed stale: a raw write during a long scan must not be certified
+	_ = os.WriteFile(stamp, nil, 0o600)
+	pruneDispatches(dir, keep...)
 }
 
 // activeDir is the sidecar directory holding one marker file per running dispatch record.
@@ -610,76 +586,47 @@ var activeGen atomic.Uint64
 // noteActiveGen records that dir changed; a rebuild compares it before certifying .indexed.
 func noteActiveGen() { activeGen.Add(1) }
 
-// withActiveLock runs fn holding dir/active.lock and reports whether it ran; a lock error leaves the index untouched.
-func withActiveLock(dir string, fn func() error) bool {
+// withActiveLock runs fn holding dir/active.lock; a lock error leaves the index untouched.
+func withActiveLock(dir string, fn func() error) {
 	if os.MkdirAll(dir, 0o700) != nil {
-		return false
+		return
 	}
-	ran := false
 	// WithFileLock appends .lock, so the file is <dir>/active.lock, beside (not inside) active/.
-	_ = paths.WithFileLock(filepath.Join(dir, "active"), func() error { ran = true; return fn() })
-	return ran
+	_ = paths.WithFileLock(filepath.Join(dir, "active"), fn)
 }
 
-// writeActive runs a record write and its marker sync under one active-index lock hold, so no other record write
-// lands between them; a lock failure still writes and drops .indexed. The returned error is write's.
-func writeActive(dir, id string, running, wasCurrent bool, write func() error) error {
-	var werr error
-	ran := withActiveLock(dir, func() error {
-		current := wasCurrent && activeIndexCurrent(dir) // a dir change since the record lock was taken is not ours
-		if write != nil {
-			if werr = write(); werr != nil {
-				return nil
-			}
-		}
-		noteActiveGen()
-		syncActiveMarkerLocked(dir, id, running, current, dirMtime(dir))
-		return nil
-	})
-	if !ran {
-		dropActiveIndexed(dir)
-		if write != nil {
-			werr = write()
-		}
-		noteActiveGen()
-		dropActiveIndexed(dir)
-	}
-	return werr
-}
-
-// syncActiveMarker syncs id's marker for a record the caller already wrote; Save never fails on it.
-func syncActiveMarker(dir, id string, running, wasCurrent bool) {
-	_ = writeActive(dir, id, running, wasCurrent, nil)
-}
-
-// syncActiveMarkerLocked writes or removes id's marker; mark is dir's mtime right after the caller's own write.
-func syncActiveMarkerLocked(dir, id string, running, wasCurrent bool, mark time.Time) {
+// syncActiveMarker updates id's marker; it never advances .indexed over dir churn, only preserves its watermark.
+func syncActiveMarker(dir, id string, running, keepWatermark bool) {
 	if id == "" || dir == "" {
 		return
 	}
-	if os.MkdirAll(activeDir(dir), 0o700) != nil {
-		dropActiveIndexed(dir)
-		return
-	}
-	wasCurrent = wasCurrent && !dirAfter(dir, mark) // a raw (unlocked) writer after mark
-	if !wasCurrent && !activeIndexCurrent(dir) {
-		dropActiveIndexed(dir) // a raw writer or prior failure: do not certify a partial index
-	}
-	marker := filepath.Join(activeDir(dir), id+".json")
-	if !running {
-		finishMarker(dir, os.Remove(marker), wasCurrent, mark)
-		return
-	}
-	finishMarker(dir, os.WriteFile(marker, nil, 0o600), wasCurrent, mark)
+	withActiveLock(dir, func() error {
+		if os.MkdirAll(activeDir(dir), 0o700) != nil {
+			dropActiveIndexed(dir)
+			return nil
+		}
+		if !keepWatermark && !activeIndexCurrent(dir) {
+			dropActiveIndexed(dir) // a raw writer or prior failure: do not keep a stale watermark
+		}
+		marker := filepath.Join(activeDir(dir), id+".json")
+		if !running {
+			return finishMarker(dir, os.Remove(marker), keepWatermark)
+		}
+		return finishMarker(dir, os.WriteFile(marker, nil, 0o600), keepWatermark)
+	})
 }
 
-// finishMarker drops .indexed when the marker write failed; a missing marker on stop is success.
-func finishMarker(dir string, err error, wasCurrent bool, mark time.Time) {
+// finishMarker drops .indexed on marker failure; it certifies only a lone record, never advancing over churn.
+func finishMarker(dir string, err error, keepWatermark bool) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		dropActiveIndexed(dir)
-		return
+		return nil
 	}
-	refreshActiveIndexed(dir, wasCurrent, mark)
+	if keepWatermark && indexedExists(dir) {
+		return nil // preserve .indexed at its old watermark mtime so RunningRecent does a sound ctime-delta scan
+	}
+	refreshActiveIndexed(dir)
+	return nil
 }
 
 // stampOwnStart records this process's start time when it saves its own pid and none is on file (a --job child).

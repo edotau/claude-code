@@ -853,3 +853,9 @@ func MemorySubDir(sub string) string { return filepath.Join(MemoryStoreDir(), su
 func MemorySub(sub, name string) string {
 	return filepath.Join(MemoryStoreDir(), sub, filepath.FromSlash(name))
 }
+
+// StatCTime returns fi's inode status-change time in Unix nanoseconds when the platform exposes it.
+func StatCTime(fi fs.FileInfo) (int64, bool) {
+	_, ctime := statIdentity(fi)
+	return ctime, ctime != 0
+}

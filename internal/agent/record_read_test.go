@@ -224,19 +224,16 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	base := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	r1 := saveRunning(t, "codex", "one", base)
 	r2 := saveRunning(t, "claude", "two", base.Add(time.Minute))
-	if !activeIndexValid(dir) {
-		t.Fatal("Save of second record invalidated active/.indexed")
+	if !indexedExists(dir) {
+		t.Fatal("Save of second record dropped active/.indexed watermark")
 	}
 	r3 := ClaimRecord("gemini", RunOptions{Prompt: "three"}, base.Add(2*time.Minute))
-	if !activeIndexValid(dir) {
-		t.Fatal("ClaimRecord invalidated active/.indexed")
-	}
 	wantRunning(t, []string{r3.ID, r2.ID, r1.ID})
+	if !activeIndexValid(dir) {
+		t.Fatal("RunningRecent did not advance active/.indexed after delta scan")
+	}
 	r1.Status = wire.StatusOK
 	fixtureRecord(t, r1)
-	if !activeIndexValid(dir) {
-		t.Fatal("Save finishing a record invalidated active/.indexed")
-	}
 	wantNoMarker(t, dir, r1.ID)
 	// Stale marker (record finished on disk without Save) is lazily unlinked by RunningRecent.
 	if err := os.WriteFile(markerPath(dir, r1.ID), nil, 0o600); err != nil {
@@ -244,6 +241,43 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	}
 	wantRunning(t, []string{r3.ID, r2.ID})
 	wantNoMarker(t, dir, r1.ID)
+}
+
+func TestRunningRecentDeltaCatchesBackdatedAndConcurrentRawWrites(t *testing.T) {
+	setConfigDir(t)
+	dir := paths.DispatchDir()
+	base := time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC)
+	r1 := saveRunning(t, "codex", "one", base)
+	ReconcileActive(dir)
+	// Backdated unlocked raw write + non-record churn: ctime delta still discovers it without a full scan.
+	raw := NewRecord("claude", RunOptions{Prompt: "backdated"}, base.Add(time.Minute))
+	writeEncodedRaw(t, raw, "running")
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(dir, raw.ID+".json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	wantRunning(t, []string{raw.ID, r1.ID})
+	if !activeIndexValid(dir) {
+		t.Fatal("delta scan did not advance active/.indexed after quiet catchup")
+	}
+	// Concurrent raw write during delta scan must prevent advancing .indexed past the unseen write.
+	r2 := saveRunning(t, "gemini", "two", base.Add(2*time.Minute))
+	mid := NewRecord("claude", RunOptions{Prompt: "mid-delta"}, base.Add(3*time.Minute))
+	t.Cleanup(func() { activeRebuildHook = nil })
+	activeRebuildHook = func(d string) {
+		activeRebuildHook = nil
+		writeEncodedRaw(t, mid, "running")
+		future := time.Now().Add(2 * time.Second)
+		_ = os.Chtimes(d, future, future)
+	}
+	_, err := RunningRecent(AllRecords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activeIndexValid(dir) {
+		t.Fatal("delta scan certified .indexed over a concurrent raw write")
+	}
+	wantRunning(t, []string{mid.ID, r2.ID, raw.ID, r1.ID})
 }
 
 func TestReconcileActiveRepairsDrift(t *testing.T) {

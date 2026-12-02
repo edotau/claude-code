@@ -276,13 +276,13 @@ func newToken() string {
 
 // transition is the one mutator of cancel and claim state: step, save, then after, all under id's record lock.
 func transition(id, op string, step func(Record) (Record, error), after func(Record) error) error {
-	return withHolderLock(id, func(r Record, wasCurrent bool) error {
+	return withHolderLock(id, func(r Record) error {
 		underLockHook(op)
 		next, err := step(r)
 		if err != nil {
 			return err
 		}
-		if err := next.settled().saveLocked(wasCurrent); err != nil {
+		if err := next.settled().saveLocked(); err != nil {
 			return err
 		}
 		if after != nil {

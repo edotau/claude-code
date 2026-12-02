@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -131,9 +132,7 @@ func liveDispatchChildren(dir, parent string) int {
 	}
 	if changed {
 		if b, err := json.Marshal(next); err == nil {
-			preserveActiveIndex(dir, func() {
-				_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write only costs the next scan a reread
-			})
+			_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write only costs the next scan a reread
 		}
 	}
 	return count
@@ -257,12 +256,13 @@ func RunningRecent(n int) ([]Record, error) {
 	if recs, ok := readActiveRecent(dir, n); ok {
 		return recs, nil
 	}
+	if recs, ok := readActiveDelta(dir, n); ok {
+		return recs, nil
+	}
 	var before os.FileInfo
 	gen := activeGen.Load()
-	if _, lerr := os.Stat(filepath.Join(dir, "active.lock")); lerr == nil {
-		if _, derr := os.Stat(activeDir(dir)); derr == nil {
-			before, _ = os.Stat(dir)
-		}
+	if activeDirReady(dir) {
+		before, _ = os.Stat(dir)
 	}
 	recs, err := ReadRecentWith(AllRecords, inflight.RunningToken)
 	if err != nil {
@@ -288,6 +288,12 @@ func indexedPath(dir string) string { return filepath.Join(activeDir(dir), activ
 func indexedExists(dir string) bool {
 	_, err := os.Stat(indexedPath(dir))
 	return err == nil
+}
+
+func activeDirReady(dir string) bool {
+	_, lockErr := os.Stat(filepath.Join(dir, "active.lock"))
+	_, dirErr := os.Stat(activeDir(dir))
+	return lockErr == nil && dirErr == nil
 }
 
 // activeIndexValid reports whether .indexed exists and is at least as new as dir itself.
@@ -316,45 +322,13 @@ func activeIndexCurrent(dir string) bool {
 // dropActiveIndexed removes the sentinel so readers fall back to a full scan instead of a false negative.
 func dropActiveIndexed(dir string) { _ = os.Remove(indexedPath(dir)) }
 
-// refreshActiveIndexed advances a sentinel current up to the caller's write at mark, or seeds one for a lone record.
-func refreshActiveIndexed(dir string, wasCurrent bool, mark time.Time) {
-	if activeIndexCurrent(dir) {
-		return // already covers dir: nothing to advance
-	}
-	if !wasCurrent || !indexedExists(dir) {
-		mark = dirMtime(dir) // before the listing, so a record landing after it fails the post-touch check
-		if !loneRecord(dir) {
-			dropActiveIndexed(dir)
-			return
-		}
-	}
-	certifyActiveIndexed(dir, mark)
-}
-
-// certifyActiveIndexed touches .indexed, then drops it when dir changed after mark (a write the caller did not index).
-func certifyActiveIndexed(dir string, mark time.Time) {
-	if dirAfter(dir, mark) {
-		dropActiveIndexed(dir)
+// refreshActiveIndexed advances a current sentinel, or creates one only for a lone record.
+func refreshActiveIndexed(dir string) {
+	if activeIndexCurrent(dir) || loneRecord(dir) {
+		touchActiveIndexed(dir)
 		return
 	}
-	touchActiveIndexed(dir)
-	if dirAfter(dir, mark) { // landed between the check and the touch
-		dropActiveIndexed(dir)
-	}
-}
-
-// dirMtime is dir's mtime, or the zero time (which every later check treats as changed) when stat fails.
-func dirMtime(dir string) time.Time {
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return time.Time{}
-	}
-	return fi.ModTime()
-}
-
-// dirAfter reports dir's mtime moved past mark, or mark is unknown.
-func dirAfter(dir string, mark time.Time) bool {
-	return mark.IsZero() || dirMtime(dir).After(mark)
+	dropActiveIndexed(dir)
 }
 
 // loneRecord reports dir lists at most one dispatch record.
@@ -383,11 +357,24 @@ func touchActiveIndexed(dir string) {
 	}
 }
 
+// certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime).
+func certifyAt(dir string, mark time.Time) {
+	idx := indexedPath(dir)
+	if err := os.WriteFile(idx, nil, 0o600); err != nil || os.Chtimes(idx, mark, mark) != nil {
+		_ = os.Remove(idx)
+	}
+}
+
 // readActiveRecent reads up to n running records from activeDir(dir), unlinking stale markers lazily.
 func readActiveRecent(dir string, n int) ([]Record, bool) {
 	if !activeIndexValid(dir) {
 		return nil, false
 	}
+	return readActiveMarkers(dir, n)
+}
+
+// readActiveMarkers reads up to n running records named by activeDir(dir), unlinking stale markers lazily.
+func readActiveMarkers(dir string, n int) ([]Record, bool) {
 	names, err := recordNames(activeDir(dir))
 	if err != nil {
 		return nil, false
@@ -418,6 +405,126 @@ func readActiveRecent(dir string, n int) ([]Record, bool) {
 		}
 	}
 	return out, true
+}
+
+// readActiveDelta refreshes active/ by opening only records changed since .indexed - RacyWindow (mtime or ctime).
+func readActiveDelta(dir string, n int) ([]Record, bool) {
+	sfi, err := os.Stat(indexedPath(dir))
+	if err != nil {
+		return nil, false
+	}
+	if _, ok := paths.StatCTime(sfi); !ok || !activeDirReady(dir) {
+		return nil, false
+	}
+	before, err := os.Stat(dir)
+	if err != nil {
+		return nil, false
+	}
+	gen := activeGen.Load()
+	cutoff := sfi.ModTime().Add(-paths.RacyWindow).UnixNano()
+	recent, ok := readChangedRunning(dir, cutoff)
+	if !ok {
+		return nil, false
+	}
+	active, ok := readActiveMarkers(dir, AllRecords)
+	if !ok {
+		return nil, false
+	}
+	merged := mergeRunningRecords(active, recent)
+	advanceActiveDelta(dir, recent, before, gen)
+	if len(merged) > n {
+		merged = merged[:n]
+	}
+	return merged, true
+}
+
+// readChangedRunning opens only *.json records in dir whose mtime or kernel ctime is at or after cutoff.
+func readChangedRunning(dir string, cutoff int64) ([]Record, bool) {
+	names, err := recordNames(dir)
+	if err != nil {
+		return nil, false
+	}
+	probe := []byte(inflight.RunningToken)
+	settled := settledScan(dir, inflight.RunningToken)
+	defer settled.Done()
+	var failed atomic.Bool
+	got, _ := parallel.Map(context.Background(), names, 8, func(_ context.Context, name string) (*Record, error) {
+		p := filepath.Join(dir, name)
+		fi, serr := os.Lstat(p)
+		if serr != nil {
+			if !errors.Is(serr, fs.ErrNotExist) {
+				failed.Store(true)
+			}
+			return nil, nil
+		}
+		ctime, ok := paths.StatCTime(fi)
+		if !ok {
+			failed.Store(true)
+			return nil, nil
+		}
+		if max(fi.ModTime().UnixNano(), ctime) < cutoff || settled.Skip(name) {
+			return nil, nil
+		}
+		b, _, rerr := readInto(p, nil)
+		if rerr != nil || !bytes.Contains(b, probe) {
+			if rerr == nil {
+				settled.Note(name)
+			}
+			return nil, nil
+		}
+		if r, derr := decodeRecord(b); derr == nil && r.Status == "running" {
+			return &r, nil
+		}
+		return nil, nil
+	})
+	if failed.Load() {
+		return nil, false
+	}
+	var out []Record
+	for _, r := range got {
+		if r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out, true
+}
+
+// mergeRunningRecords deduplicates active (fresher) and recent running records, ordered by ID descending.
+func mergeRunningRecords(active, recent []Record) []Record {
+	seen := make(map[string]bool, len(active)+len(recent))
+	out := make([]Record, 0, len(active)+len(recent))
+	for _, r := range active {
+		if !seen[r.ID] {
+			seen[r.ID] = true
+			out = append(out, r)
+		}
+	}
+	for _, r := range recent {
+		if !seen[r.ID] {
+			seen[r.ID] = true
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b Record) int { return strings.Compare(b.ID, a.ID) })
+	return out
+}
+
+// advanceActiveDelta records newly seen running markers and advances .indexed to before only if dir stayed still.
+func advanceActiveDelta(dir string, recent []Record, before os.FileInfo, gen uint64) {
+	withActiveLock(dir, func() error {
+		if activeRebuildHook != nil {
+			activeRebuildHook(dir)
+		}
+		if !indexedExists(dir) || !snapHeld(dir, before, gen) {
+			return nil
+		}
+		_, failed := markerWant(dir, recent)
+		if failed || !snapHeld(dir, before, gen) {
+			return nil
+		}
+		certifyAt(dir, before.ModTime())
+		return nil
+	})
 }
 
 // seedActiveIndex reconciles markers from a fresh snapshot taken under the active-index lock.
@@ -458,7 +565,7 @@ func seedActiveLocked(dir string, running []Record, before os.FileInfo, gen uint
 	if failed || !snapHeld(dir, before, gen) || !dropStaleMarkers(dir, want) || !snapHeld(dir, before, gen) {
 		return false
 	}
-	touchActiveIndexed(dir)
+	certifyAt(dir, before.ModTime())
 	return snapHeld(dir, before, gen)
 }
 
