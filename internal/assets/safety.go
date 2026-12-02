@@ -53,8 +53,8 @@ func SafetyInterpreterHint() string { return string(read("safety/interpreter-hin
 func SafetyPathUnresolved() string { return string(read("safety/path-unresolved.txt")) }
 
 // RtkMiss names a bare command the rewrite hook fixed, so the session learns the form rules/rtk.md asks for.
-func RtkMiss(cmd, word string) string {
-	return renderRtk("notes/miss", tmplFields{"Cmd": cmd, "Word": word})
+func RtkMiss(cmd, rewritten string) string {
+	return renderRtk("notes/miss", tmplFields{"Cmd": cmd, "Rewritten": rewritten})
 }
 
 func RtkNote(word string) string { return renderRtk("notes/note", tmplFields{"Word": word}) }
