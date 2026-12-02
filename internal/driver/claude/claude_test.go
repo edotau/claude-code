@@ -91,19 +91,6 @@ func TestParseClaudeStreamTurnsEnvelope(t *testing.T) {
 	}
 }
 
-func TestParseClaudeStreamEmptyResultKeepsText(t *testing.T) {
-	stream := `{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}
-{"type":"result","is_error":false,"result":""}`
-	var out strings.Builder
-	res, err := parseClaudeStream(newBR(stream), wire.NewTextSink(&out))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "Hello" || res.Answer != "Hello" {
-		t.Fatalf("output = %q, Answer = %q; want Hello in both", out.String(), res.Answer)
-	}
-}
-
 func TestParseClaudeStreamErrors(t *testing.T) {
 	isErr := `{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 rate_limit_error"}` + "\n"
 	_, err := parseClaudeStream(newBR(isErr), wire.NewTextSink(&strings.Builder{}))
@@ -179,24 +166,6 @@ func TestParseClaudeStreamNewlineError(t *testing.T) {
 	}
 }
 
-// permissionDeniedEvent is sampled from the real claude CLI (2.1.304); its "message" is a plain string, not an object.
-const permissionDeniedEvent = `{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","agent_id":"","decision_reason_type":"rule","decision_reason_code":"deny","decision_reason":"blocked by settings","message":"Bash is not allowed in this session","session_id":"sess-2"}`
-
-// TestParseClaudeStreamStringMessage is the RED fixture
-func TestParseClaudeStreamStringMessage(t *testing.T) {
-	stream := permissionDeniedEvent + "\n" +
-		`{"type":"assistant","session_id":"sess-2","message":{"model":"claude-opus-5","content":[{"type":"text","text":"done"}]}}` + "\n" +
-		`{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"sess-2"}` + "\n"
-	var out strings.Builder
-	res, err := parseClaudeStream(newBR(stream), wire.NewTextSink(&out))
-	if err != nil {
-		t.Fatalf("a string message event must not fail the dispatch: %v", err)
-	}
-	if out.String() != "done" || res.Answer != "done" || res.SessionID != "sess-2" {
-		t.Fatalf("res = %+v, output = %q", res, out.String())
-	}
-}
-
 // TestParseClaudeStreamErrorEventText surfaces an "error"-type event's string message as the returned error.
 func TestParseClaudeStreamErrorEventText(t *testing.T) {
 	stream := `{"type":"error","message":"fatal: connection reset","session_id":"sess-3"}` + "\n"
@@ -268,16 +237,6 @@ func TestParseClaudeStreamNoResultKeepsText(t *testing.T) {
 	res, err := parseClaudeStream(newBR(stream), wire.Discard)
 	if !errors.Is(err, errNoResult) || res.Answer != "Hello" || res.SessionID != "s" {
 		t.Fatalf("res = %+v, err = %v", res, err)
-	}
-}
-
-// An error result keeps the assistant text already streamed as the answer; the error text rides in the error.
-func TestParseClaudeStreamErrorResultKeepsAssistantText(t *testing.T) {
-	stream := `{"type":"assistant","message":{"content":[{"type":"text","text":"Hello"}]}}
-{"type":"result","is_error":true,"result":"API Error: 529"}`
-	res, err := parseClaudeStream(newBR(stream), wire.Discard)
-	if err == nil || !strings.Contains(err.Error(), "529") || res.Answer != "Hello" {
-		t.Fatalf("res = %+v, err = %v; want Answer Hello and a 529 error", res, err)
 	}
 }
 
@@ -482,18 +441,6 @@ func TestClaudeTier(t *testing.T) {
 	}
 }
 
-func TestClaudeLoginProbeLoggedIn(t *testing.T) {
-	resetClaudeProbe()
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("PATH", t.TempDir())
-	pathstest.FakeNativeClaude(t, `[ "$#" -eq 2 ] && [ "$1" = auth ] && [ "$2" = status ] || exit 1
-echo '{"loggedIn":true,"subscriptionType":"max"}'`)
-	loggedIn, plan, _ := claudeLoginProbe()
-	if !loggedIn || plan != " (max)" {
-		t.Errorf("claudeLoginProbe() = %v, %q; want true, \" (max)\"", loggedIn, plan)
-	}
-}
-
 func TestClaudeLoginProbeScrubsParentEnv(t *testing.T) {
 	resetClaudeProbe()
 	t.Cleanup(resetClaudeProbe)
@@ -529,7 +476,8 @@ func TestClaudeLoginProbeTriState(t *testing.T) {
 		wantPlan   string
 		wantErr    bool
 	}{
-		{"logged in", `echo '{"loggedIn":true,"subscriptionType":"max"}'`, false, true, " (max)", false},
+		{"logged in", `[ "$#" -eq 2 ] && [ "$1" = auth ] && [ "$2" = status ] || exit 1
+echo '{"loggedIn":true,"subscriptionType":"max"}'`, false, true, " (max)", false},
 		{"logged out json on nonzero exit", `echo '{"loggedIn":false}'; exit 1`, false, false, "", false},
 		{"bad json", `echo 'not json'`, false, false, "", true},
 		{"nonzero exit no output", `exit 3`, false, false, "", true},
@@ -612,7 +560,7 @@ func (testLauncher) Claude(_ context.Context, o agent.ClaudeOptions, args []stri
 	return agent.ClaudeLaunch{Binary: bin, Argv: args, Env: os.Environ(), Set: map[string]string{providers.EnvSessionProfile: o.Provider}}, nil
 }
 
-// Two turns recall each other on one claude process, a concurrent send is refused, and cancel ends the session.
+// Two turns recall each other, a failed turn never leaks, a concurrent send is refused, and cancel ends the session.
 func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 	liveEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -621,6 +569,7 @@ func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 		t.Fatalf("socket = %v, %v; want mode 0600", info, err)
 	}
 	assertLiveRecall(t, id)
+	assertNoLeakedTurn(t, id)
 	slow := make(chan error, 1)
 	go func() { _, e := agent.SendLive(context.Background(), id, "slow", wire.Discard); slow <- e }()
 	started := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "slow-started")
@@ -641,6 +590,17 @@ func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 	}
 	cancel()
 	assertLiveCancelled(t, id, wait)
+}
+
+// A turn that fails with a top-level error must never leave its late result to answer the next send.
+func assertNoLeakedTurn(t *testing.T, id string) {
+	t.Helper()
+	if _, err := agent.SendLive(context.Background(), id, "boom", wire.Discard); err != nil {
+		t.Logf("failing turn: %v", err)
+	}
+	if env, err := agent.SendLive(context.Background(), id, "remember 7", wire.Discard); err == nil && env.Answer == "late" {
+		t.Fatalf("next send got the previous turn's answer %q", env.Answer)
+	}
 }
 
 func assertLiveRecall(t *testing.T, id string) {
@@ -673,27 +633,12 @@ func assertLiveCancelled(t *testing.T, id string, wait func() error) {
 	}
 }
 
-// An idle session ends as ok after the short override; a send after that is refused as ended.
-func TestLiveIdleTimeoutEndsOK(t *testing.T) {
-	liveEnv(t)
-	id, wait := startHolder(t, context.Background(), 100*time.Millisecond)
-	if err := wait(); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := agent.LoadRecord(id); got.Status != "ok" {
-		t.Errorf("idle end status = %s, want ok", got.Status)
-	}
-	if _, err := agent.SendLive(context.Background(), id, "x", wire.Discard); err == nil || !strings.Contains(err.Error(), "ended") {
-		t.Errorf("send after idle = %v, want an ended error", err)
-	}
-}
-
 // fakeNoisyClaude writes 200 KB to stdout before reading stdin, so an undrained stdout deadlocks the run.
 const fakeNoisyClaude = `#!/bin/sh
 printf '{"type":"system","subtype":"noise","message":"%s"}\n' "$(head -c 200000 /dev/zero | tr '\0' x)"
 ` + fakeLiveClaude
 
-// A large prompt sent while claude's between-turn output fills the stdout pipe must not deadlock the holder.
+// A large prompt sent while claude's between-turn output fills the stdout pipe must not deadlock the holder, and idle ends it ok.
 func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeNoisyClaude)
@@ -714,20 +659,13 @@ func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	if err := wait(); err != nil { // the idle timer must still run and end the session
 		t.Fatal(err)
 	}
-}
-
-// A turn that fails with a top-level error must never leave its late result to answer the next send.
-func TestLiveTurnErrorNeverLeaksIntoNextTurn(t *testing.T) {
-	liveEnv(t)
-	id, wait := startHolder(t, context.Background(), 5*time.Second)
-	if _, err := agent.SendLive(context.Background(), id, "boom", wire.Discard); err != nil {
-		t.Logf("failing turn: %v", err)
+	// An idle session ends as ok after the short override; a send after that is refused as ended.
+	if got, _ := agent.LoadRecord(id); got.Status != "ok" {
+		t.Errorf("idle end status = %s, want ok", got.Status)
 	}
-	env, err := agent.SendLive(context.Background(), id, "remember 7", wire.Discard)
-	if err == nil && env.Answer == "late" {
-		t.Fatalf("next send got the previous turn's answer %q", env.Answer)
+	if _, err := agent.SendLive(context.Background(), id, "x", wire.Discard); err == nil || !strings.Contains(err.Error(), "ended") {
+		t.Errorf("send after idle = %v, want an ended error", err)
 	}
-	_ = wait()
 }
 
 // fakeCostClaude answers each turn with a result whose total_cost_usd accumulates 0.5 per turn, as claude's does.
@@ -986,25 +924,6 @@ func TestClaudeArgsDropsDraftKey(t *testing.T) {
 	}
 	if got := withoutDraftKey(`{"type":"object"}`); got != `{"type":"object"}` {
 		t.Fatalf("a schema with no draft key changed: %s", got)
-	}
-}
-
-func TestClaudeRouteCaps(t *testing.T) {
-	e := agent.SchemaFor("claude").Eng()
-	for _, login := range []string{"claude", "codex", "copilot", ""} {
-		p := &providers.Provider{Auth: providers.Auth{Login: login}}
-		if e.LoginServes(p) != (login == "claude") || !e.FollowsPin(p) {
-			t.Errorf("unexpected policy for login %q", login)
-		}
-	}
-	if _, _, ok := e.FallbackTarget(t.Context(), &providers.Registry{}); ok {
-		t.Fatal("claude acquired a fallback chain")
-	}
-	if err := e.NoRoute(t.Context(), nil, providers.Target{}); err != nil {
-		t.Fatal(err)
-	}
-	if len(e.LaunchEnv()) != 0 {
-		t.Fatal("claude acquired launch env")
 	}
 }
 

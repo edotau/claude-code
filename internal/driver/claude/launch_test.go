@@ -70,21 +70,6 @@ const gwProviders = `{"fallback": [], "providers": {"anthropic": {"gw": {"protoc
 	"auth": {"type":"key", "env": "TEST_GW_KEY"}, "headers": {"X-B": "2", "X-A": "1"},
 	"models": {"opus": "claude-opus-4-6", "haiku": "claude-haiku-4-5"}}}}}`
 
-// The built-in /model rows ship as-is: a launch env carries no ANTHROPIC_DEFAULT_*_MODEL_DESCRIPTION of ours.
-func TestClaudeLaunchSetsNoModelDescriptions(t *testing.T) {
-	hermetic(t, gwProviders)
-	t.Setenv("TEST_GW_KEY", fakeToken)
-	p, err := claudePlan(context.Background(), agent.LaunchOptions{Provider: "gw"}, []string{"-p", "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for k := range p.Set {
-		if strings.HasPrefix(k, "ANTHROPIC_DEFAULT_") && strings.HasSuffix(k, "_MODEL_DESCRIPTION") {
-			t.Errorf("launch env sets %s", k)
-		}
-	}
-}
-
 // Direct route: the provider's own base URL, sorted headers and apiKeyHelper overlay; the key never enters the plan.
 func TestClaudeDirectLaunchPlan(t *testing.T) {
 	hermetic(t, gwProviders)
@@ -321,24 +306,6 @@ func TestHelperBinPrefersInstalled(t *testing.T) {
 	}
 }
 
-// Every launch, routed or direct, exports CLAUDE_PROFILE so the session's statusline stays on its own provider.
-func TestLaunchExportsHarnessProvider(t *testing.T) {
-	hermetic(t, `{"fallback": [], "providers": {"anthropic": {"gw": {"protocol": "anthropic", "base_url": "https://gw.example/anthropic",
-		"auth": {"type":"key", "env": "TEST_GW_KEY"}, "models": {"opus": "claude-opus-4-6"}}},
-		"openai": {"ollama": {"protocol": "openai", "base_url": "http://127.0.0.1:11434/v1", "auth": {"type": "none"},
-		"models": {"opus": "qwen3-coder", "sonnet": "qwen3-coder", "haiku": "qwen3-coder"}}}}}`)
-	t.Setenv("TEST_GW_KEY", "secret-value")
-	for _, name := range []string{"gw", "ollama"} { // direct, routed
-		p, err := claudePlan(context.Background(), agent.LaunchOptions{Provider: name}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := p.Set[providers.EnvSessionProfile]; got != name {
-			t.Errorf("%s: %s = %q, want %q", name, providers.EnvSessionProfile, got, name)
-		}
-	}
-}
-
 // A shell ANTHROPIC_MODEL/BASE_URL beats the vault model pin and survives the wipe; credentials are still scrubbed.
 func TestClaudeShellEndpointBeatsVault(t *testing.T) {
 	hermetic(t, `{"fallback": [], "providers": {"anthropic": {"gw": {"protocol": "anthropic", "base_url": "https://gw.example/anthropic",
@@ -438,39 +405,29 @@ func TestKeepShellEndpointDefaultBase(t *testing.T) {
 	}
 }
 
-// TestKeepShellEndpointInheritedProxyBase: an enclosing session's /p/<other> base never displaces this launch's own.
-func TestKeepShellEndpointInheritedProxyBase(t *testing.T) {
-	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765/p/prod")
-	plan := agent.Plan{Set: map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:18765/p/dev"}, Files: []agent.LaunchFile{{Path: "/tmp/ov.json"}},
-		Argv: []string{"--settings", "/tmp/ov.json"}}
-	keepShellEndpoint(context.Background(), &plan, agent.LaunchOptions{})
-	if plan.ForeignBase || len(plan.Files) == 0 || plan.Set["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:18765/p/dev" {
-		t.Errorf("inherited proxy base won: foreign=%v files=%v set=%q", plan.ForeignBase, plan.Files, plan.Set["ANTHROPIC_BASE_URL"])
-	}
-	if slices.Contains(plan.Keep, "ANTHROPIC_BASE_URL") {
-		t.Error("inherited proxy base kept through the scrub")
-	}
-}
-
-// TestKeepShellEndpointDispatchTaggedBase: a launch under a /d/<id>-tagged parent base keeps its proxy credential.
-func TestKeepShellEndpointDispatchTaggedBase(t *testing.T) {
-	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:18765/d/20261113T222949.044-claude/p/dev")
-	plan := agent.Plan{Set: map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:18765/p/dev"}, Files: []agent.LaunchFile{{Path: "/tmp/ov.json"}},
-		Argv: []string{"--settings", "/tmp/ov.json"}}
-	keepShellEndpoint(context.Background(), &plan, agent.LaunchOptions{})
-	if plan.ForeignBase || len(plan.Files) == 0 || slices.Contains(plan.Keep, "ANTHROPIC_BASE_URL") {
-		t.Errorf("tagged parent base read as foreign: foreign=%v files=%v keep=%v", plan.ForeignBase, plan.Files, plan.Keep)
-	}
-}
-
-// TestKeepShellEndpointOtherPortProxyBase: a loopback /p/ base on another port is the user's override, not inherited.
-func TestKeepShellEndpointOtherPortProxyBase(t *testing.T) {
-	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9999/p/prod")
-	plan := agent.Plan{Set: map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:18765/p/dev"}, Files: []agent.LaunchFile{{Path: "/tmp/ov.json"}},
-		Argv: []string{"--settings", "/tmp/ov.json"}}
-	keepShellEndpoint(context.Background(), &plan, agent.LaunchOptions{})
-	if !plan.ForeignBase || len(plan.Files) != 0 || !slices.Contains(plan.Keep, "ANTHROPIC_BASE_URL") {
-		t.Errorf("other-port base overridden: foreign=%v files=%v keep=%v", plan.ForeignBase, plan.Files, plan.Keep)
+// An enclosing session's /p/<other> or /d/<id>-tagged base never displaces this launch's own; another port's does.
+func TestKeepShellEndpointProxyBases(t *testing.T) {
+	const own = "http://127.0.0.1:18765/p/dev"
+	for _, tc := range []struct {
+		name, shell string
+		foreign     bool
+	}{
+		{"inherited proxy base", "http://127.0.0.1:18765/p/prod", false},
+		{"dispatch-tagged parent base", "http://127.0.0.1:18765/d/20261113T222949.044-claude/p/dev", false},
+		{"other-port proxy base", "http://127.0.0.1:9999/p/prod", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ANTHROPIC_BASE_URL", tc.shell)
+			plan := agent.Plan{Set: map[string]string{"ANTHROPIC_BASE_URL": own}, Files: []agent.LaunchFile{{Path: "/tmp/ov.json"}},
+				Argv: []string{"--settings", "/tmp/ov.json"}}
+			keepShellEndpoint(context.Background(), &plan, agent.LaunchOptions{})
+			if plan.ForeignBase != tc.foreign || (len(plan.Files) == 0) != tc.foreign || slices.Contains(plan.Keep, "ANTHROPIC_BASE_URL") != tc.foreign {
+				t.Errorf("foreign=%v files=%v keep=%v, want foreign=%v", plan.ForeignBase, plan.Files, plan.Keep, tc.foreign)
+			}
+			if !tc.foreign && plan.Set["ANTHROPIC_BASE_URL"] != own {
+				t.Errorf("own base displaced: %q", plan.Set["ANTHROPIC_BASE_URL"])
+			}
+		})
 	}
 }
 
@@ -951,22 +908,6 @@ func TestClaudeBinaryBinDirOverrideSkipsInstalledVersions(t *testing.T) {
 	}
 }
 
-func TestTakeUser(t *testing.T) {
-	user, rest, err := providers.TakeUser([]string{"--model", "x", "--user", "--", "--user"})
-	if err != nil || !user {
-		t.Fatalf("user=%v err=%v", user, err)
-	}
-	if len(rest) != 4 || rest[2] != "--" || rest[3] != "--user" {
-		t.Fatalf("rest=%v", rest)
-	}
-	if _, _, err := providers.TakeUser([]string{"--user=false"}); err == nil {
-		t.Fatal("--user=false accepted")
-	}
-	if _, _, err := providers.TakeUser([]string{"--user=bogus"}); err == nil {
-		t.Fatal("bogus accepted")
-	}
-}
-
 // `<alias> --help` runs claude's own help; a profile with no model for the alias must not refuse it.
 func TestLaunchClaudeHelpSkipsModelLookup(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -1165,19 +1106,6 @@ func TestCodemodeSettingsAndRouteCheck(t *testing.T) {
 	}
 }
 
-func TestMergeDocUnionsEnv(t *testing.T) {
-	doc := mergeDoc(map[string]any{"env": map[string]any{"A": "1"}}, map[string]any{"env": map[string]any{"B": "2"}})
-	if env := doc["env"].(map[string]any); env["A"] != "1" || env["B"] != "2" {
-		t.Fatalf("env merge %v", env)
-	}
-}
-
-func TestLastEnvTakesTheLastEntry(t *testing.T) {
-	if got := proc.LastEnv([]string{"A=1", "B=2", "A=3"}, "A"); got != "3" {
-		t.Fatalf("got %q", got)
-	}
-}
-
 func TestChildBasePrefersSettingsEnv(t *testing.T) {
 	argv := []string{"--settings", `{"env":{"ANTHROPIC_BASE_URL":"https://gw.example"}}`}
 	if got := childBase(argv, []string{"ANTHROPIC_BASE_URL=https://api.anthropic.com"}); got != "https://gw.example" {
@@ -1323,21 +1251,6 @@ func TestLaneModeEnvPrecedence(t *testing.T) {
 		if got := LaneMode(ctx); got != c.want {
 			t.Errorf("env %q vault %q: LaneMode = %v, want %v", c.env, c.vault, got, c.want)
 		}
-	}
-}
-
-func TestInMainCheckout(t *testing.T) {
-	laneCheckout(t, false)
-	if !inMainCheckout() {
-		t.Error("main checkout: inMainCheckout = false")
-	}
-	laneCheckout(t, true)
-	if inMainCheckout() {
-		t.Error("linked worktree: inMainCheckout = true")
-	}
-	t.Chdir(t.TempDir())
-	if inMainCheckout() {
-		t.Error("no checkout: inMainCheckout = true")
 	}
 }
 

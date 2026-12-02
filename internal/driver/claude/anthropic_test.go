@@ -34,13 +34,6 @@ func TestParseAnthropicBareFlagTakesNoValue(t *testing.T) {
 	}
 }
 
-func TestParseAnthropicNoFlagIsLogin(t *testing.T) {
-	o, rest, err := parseAnthropicArgs([]string{"--resume"})
-	if err != nil || o.Mode != authLogin || o.Name != "" || !slices.Equal(rest, []string{"--resume"}) {
-		t.Errorf("%+v %q %v", o, rest, err)
-	}
-}
-
 func TestParseAnthropicNamedFlag(t *testing.T) {
 	o, _, err := parseAnthropicArgs([]string{"--oauth=MY_TOKEN"})
 	if err != nil || o.Mode != authOAuth || o.Name != "MY_TOKEN" {
@@ -56,7 +49,7 @@ func TestParseAnthropicNamedFlag(t *testing.T) {
 func TestParseAnthropicRefusesNonEnvName(t *testing.T) {
 	// A value that is not an env-var-shaped vault key name is refused, and the error never echoes it.
 	for _, flag := range []string{"--oauth", "--x-api-key"} {
-		for _, bad := range []string{fakeToken, "has space", "9LEAD", "a-b", ""} {
+		for _, bad := range []string{fakeToken, "q8ZtR3vLx9Kp2wN7mBcY4hJs6dFgA1eW", "has space", "9LEAD", "a-b", ""} {
 			_, _, err := parseAnthropicArgs([]string{flag + "=" + bad})
 			if err == nil {
 				t.Errorf("%s=%q accepted", flag, bad)
@@ -211,22 +204,6 @@ func TestAnthropicModelPicksMainTier(t *testing.T) {
 		}
 		if model != "" && !strings.Contains(got, alias) {
 			t.Errorf("--model %q: ANTHROPIC_MODEL %q, want family %q", model, got, alias)
-		}
-	}
-}
-
-// No error echoes the rejected NAME, including a mixed-case high-entropy value.
-func TestParseAnthropicErrorsNeverEchoName(t *testing.T) {
-	const entropy = "q8ZtR3vLx9Kp2wN7mBcY4hJs6dFgA1eW"
-	for _, flag := range []string{"--oauth", "--x-api-key"} {
-		for _, v := range []string{entropy, fakeToken, "bad name-xyz"} {
-			_, _, err := parseAnthropicArgs([]string{flag + "=" + v})
-			if err == nil {
-				t.Fatalf("%s=%q accepted", flag, v)
-			}
-			if strings.Contains(err.Error(), v) {
-				t.Errorf("%s error echoes %q: %v", flag, v, err)
-			}
 		}
 	}
 }

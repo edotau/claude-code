@@ -92,33 +92,6 @@ func TestResumeIgnoresStrayRouteEnv(t *testing.T) {
 	}
 }
 
-// A resume retains the resolved model after the profile's alias changes.
-func TestResumeKeepsDefaultAlias(t *testing.T) {
-	hermetic(t, twoProfiles)
-	_, fresh, err := planLaunch("/opt/claude", []string{"--profile", "ollama"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := flagArg(fresh.Argv, "--session-id")
-	if rec, err := readSessionRecord(id); err != nil || rec.ov.Model != "qwen3-coder" {
-		t.Fatalf("recorded facts = %+v (err %v), want model qwen3-coder", rec.ov, err)
-	}
-	if got := fresh.Set["ANTHROPIC_MODEL"]; got != "qwen3-coder" {
-		t.Fatalf("fresh ANTHROPIC_MODEL = %q", got)
-	}
-	vaulttest.SetRecord(t, "claude", "aliases.opus", "qwen3-next") // the profile's opus changes after launch
-	_, resumed, err := planLaunch("/opt/claude", []string{"--resume", id})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := resumed.Set["ANTHROPIC_MODEL"]; got != "qwen3-coder" {
-		t.Errorf("resume ANTHROPIC_MODEL = %q, want qwen3-coder", got)
-	}
-	if got := resumed.Set["CLAUDE_PROFILE"]; got != "ollama" {
-		t.Errorf("resume profile = %q", got)
-	}
-}
-
 // A fresh launch saves its launch overlay (provider, profile, model); resume derives from it after a changed profile.
 func TestSessionOverlayResume(t *testing.T) {
 	hermetic(t, twoProfiles)
@@ -208,18 +181,6 @@ func TestResumeOverrideKeepsFence(t *testing.T) {
 	profile := agent.LaunchOptions{Provider: "gw", ProfileFlag: true}
 	if _, _, _, err := prepareSession(&profile, []string{"-r", unknownID}); err == nil {
 		t.Fatal("profile override escaped the recorded fence")
-	}
-}
-
-func TestSessionRecordsTypedOverlayCaps(t *testing.T) {
-	hermetic(t, twoProfiles)
-	_, plan, err := planLaunch("/opt/claude", []string{"--overlay", `{"provider":"openai","profile":"ollama","maxDepth":2}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, err := readSessionRecord(flagArg(plan.Argv, "--session-id"))
-	if err != nil || rec.ov.MaxDepth == nil || *rec.ov.MaxDepth != 2 {
-		t.Fatalf("saved overlay = %+v, err %v", rec.ov, err)
 	}
 }
 

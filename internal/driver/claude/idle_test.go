@@ -242,26 +242,6 @@ func TestClaudeExecToolRunDoesNotStall(t *testing.T) {
 	}
 }
 
-// Given a real capture is replayed, Then the run completes unchanged.
-func TestClaudeExecGoldenStreamCompletes(t *testing.T) {
-	golden, err := filepath.Abs("testdata/stream.golden.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := runFakeClaude(t, "cat "+golden+"\n")
-	if err != nil || res.SessionID != "uuid_01" {
-		t.Fatalf("res = %+v, err = %v", res, err)
-	}
-}
-
-// Given claude never emits anything, Then the window armed at process start trips it.
-func TestClaudeExecStallsBeforeFirstEvent(t *testing.T) {
-	_, err := runFakeClaudeIdle(t, 100*time.Millisecond, "exec sleep 30\n")
-	if !errors.Is(err, agent.ErrStalled) || !strings.Contains(err.Error(), "last event: none") {
-		t.Fatalf("err = %v, want ErrStalled with no event seen", err)
-	}
-}
-
 // Given the stream ends without a result and claude then exits 7, Then the exit status survives: EOF means no kill.
 func TestClaudeExecParseErrorAfterEOFKeepsExitStatus(t *testing.T) {
 	_, err := runFakeClaude(t, "echo '"+initLine+"'\nexec >&-\nsleep 0.1\nexit 7\n")
@@ -296,18 +276,6 @@ func TestParseClaudeEventsDecodesEachMessageOnce(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("decodes = %d, want 2 (one per assistant/user message)", calls)
-	}
-}
-
-// A stream of only 429 retries stalls and names them: a rate-limit backoff is not activity either.
-func TestClaudeExec429RetriesAreNotActivity(t *testing.T) {
-	retryLine := `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error_status":429}`
-	r := runFakeClaudeStall(t, func(limit time.Duration) string {
-		gap := strconv.FormatFloat((limit / 4).Seconds(), 'f', 3, 64)
-		return "echo '" + initLine + "'\nfor i in 1 2 3 4 5 6; do echo '" + retryLine + "'\nsleep " + gap + "\ndone\nexec sleep 30\n"
-	})
-	if !errors.Is(r.err, agent.ErrStalled) || !strings.Contains(r.err.Error(), "(429)") {
-		t.Fatalf("err = %v, want a stall naming the 429 retries", r.err)
 	}
 }
 

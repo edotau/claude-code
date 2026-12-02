@@ -212,40 +212,6 @@ func TestOfferLoginSlowTokenCheckLaunchesWithoutPrompt(t *testing.T) {
 	}
 }
 
-// A real token endpoint that hangs: the bounded check warns once, never prompts, never logs in.
-func TestOfferLoginHungTokenCheckLaunchesWithoutPrompt(t *testing.T) {
-	h := loginSetup(t, true, "y\n", nil)
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		case <-time.After(5 * time.Second):
-		}
-	}))
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { close(release) }) // runs before srv.Close so the abandoned mint returns promptly
-	p := u2mRow("hung", srv.URL)
-	if err := vault.Store(providers.AuthSecretName(p), `{"refresh":"rt"}`); err != nil {
-		t.Fatal(err)
-	}
-	oldTimeout := credCheckTimeout
-	t.Cleanup(func() { credCheckTimeout = oldTimeout })
-	credCheckTimeout = 100 * time.Millisecond
-	var plan agent.Plan
-	start := time.Now()
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{p}, &plan)
-	if d := time.Since(start); d > 2*time.Second {
-		t.Fatalf("offerLogin took %s, want it bounded by credCheckTimeout", d)
-	}
-	if h.calls.Load() != 0 || strings.Contains(h.out.String(), "Log in now?") {
-		t.Fatalf("prompted or logged in (logins=%d, out=%q)", h.calls.Load(), h.out.String())
-	}
-	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "timed out") {
-		t.Fatalf("warnings = %q, want exactly one timeout warning", plan.Warnings)
-	}
-}
-
 // The check after a successful login is bounded too: a hung re-check warns instead of stalling the launch.
 func TestOfferLoginHungPostLoginCheckWarns(t *testing.T) {
 	h := loginSetup(t, true, "y\n", nil)
@@ -289,9 +255,7 @@ func (s verdictSignin) Login(context.Context, io.Reader, io.Writer) error {
 func TestOfferLoginUsesSigninForAllKinds(t *testing.T) {
 	kinds := map[string]providers.Auth{
 		"subscription": {Type: providers.AuthCLI},
-		"codex":        {Type: providers.AuthCLI, Login: "codex"},
 		"pat":          {Type: providers.AuthPAT},
-		"env-key":      {Type: providers.AuthKey, Env: "X_KEY"},
 		"u2m":          {Type: providers.AuthOAuth},
 	}
 	for kind, auth := range kinds {

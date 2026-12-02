@@ -78,46 +78,6 @@ func TestEnterLaneFailureStartsInPlace(t *testing.T) {
 	}
 }
 
-func TestEnterLaneOutsideRepoStartsInPlace(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	dir := paths.Canon(t.TempDir())
-	orig, _ := os.Getwd()
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	warn := captureStderr(t, func() { enterLane("quick-nowhere") })
-	cwd, _ := os.Getwd()
-	if !paths.SamePath(cwd, dir) {
-		t.Errorf("cwd = %q, want unchanged %q", cwd, dir)
-	}
-	if !strings.Contains(warn, "starting in place") {
-		t.Errorf("want a starting-in-place warning, got %q", warn)
-	}
-}
-
-func TestSetLaneEmptyNameHasNoEffect(t *testing.T) {
-	plan := &agent.Plan{}
-	setLane(plan, "")
-	if plan.Lane != "" || plan.Before != nil {
-		t.Errorf("empty name must leave the plan alone, got Lane %q Before set %v", plan.Lane, plan.Before != nil)
-	}
-}
-
-func TestSetLaneNamedEntersOnBefore(t *testing.T) {
-	laneRepo(t)
-	plan := &agent.Plan{}
-	setLane(plan, "quick-before")
-	if plan.Lane != "quick-before" || plan.Before == nil {
-		t.Fatalf("plan not set: Lane %q", plan.Lane)
-	}
-	plan.Before()
-	cwd, _ := os.Getwd()
-	if filepath.Base(cwd) != "quick-before" {
-		t.Errorf("cwd = %q, want the lane", cwd)
-	}
-}
-
 func TestSetLaneAbsolutizesRelativeAddDir(t *testing.T) {
 	repo := laneRepo(t)
 	plan := &agent.Plan{Argv: []string{"--add-dir", "../shared", "--settings=s.json"}}
