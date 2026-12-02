@@ -67,36 +67,27 @@ func TestCodexDatabricksCandidateResponsesModel(t *testing.T) {
 	}
 }
 
-// A Responses-flagged Claude id counts as usable.
-func TestCodexDatabricksCandidateResponsesFlaggedClaude(t *testing.T) {
-	accts, _ := dbxCandidates(t, "dev", []providers.OpencodeModel{dbxClaudeResp}, nil)
-	if !slices.Equal(accts, []string{dbxChatgpt, dbxAcct}) {
-		t.Errorf("Responses-flagged Claude: accounts = %v", accts)
-	}
-}
-
-// No Responses model served: routing unchanged, no skip noise.
-func TestCodexDatabricksCandidateNoResponsesModel(t *testing.T) {
-	accts, r := dbxCandidates(t, "dev", []providers.OpencodeModel{dbxClaudeNoResp}, nil)
-	if !slices.Equal(accts, []string{dbxChatgpt}) || hasDbxSkip(r, "") {
-		t.Errorf("no Responses model: accounts = %v skipped = %+v", accts, r.Skipped)
-	}
-}
-
-// Databricks off (session on a non-Databricks profile): ChatGPT only, no skip.
-func TestCodexDatabricksCandidateOff(t *testing.T) {
-	accts, r := dbxCandidates(t, "personal", []providers.OpencodeModel{dbxGPT}, nil)
-	if !slices.Equal(accts, []string{dbxChatgpt}) || hasDbxSkip(r, "") {
-		t.Errorf("databricks off: accounts = %v skipped = %+v", accts, r.Skipped)
-	}
-}
-
-// Exhausted Databricks account: no candidate, one matching skip.
-func TestCodexDatabricksCandidateExhausted(t *testing.T) {
-	st := State{dbxAcct: {UsedPct: 100, ExhaustedUntil: now0.Add(3600e9), Seen: now0}}
-	accts, r := dbxCandidates(t, "dev", []providers.OpencodeModel{dbxGPT}, st)
-	if !slices.Equal(accts, []string{dbxChatgpt}) || !hasDbxSkip(r, GateExhausted) {
-		t.Errorf("exhausted: accounts = %v skipped = %+v", accts, r.Skipped)
+func TestCodexDatabricksCandidateGating(t *testing.T) {
+	exhausted := State{dbxAcct: {UsedPct: 100, ExhaustedUntil: now0.Add(3600e9), Seen: now0}}
+	for _, c := range []struct {
+		name, profile string
+		menu          []providers.OpencodeModel
+		st            State
+		accts         []string
+		skipGate      string // "" = no skip noise, "-" = unchecked
+	}{
+		{"responses-flagged claude is usable", "dev", []providers.OpencodeModel{dbxClaudeResp}, nil, []string{dbxChatgpt, dbxAcct}, "-"},
+		{"no responses model: routing unchanged", "dev", []providers.OpencodeModel{dbxClaudeNoResp}, nil, []string{dbxChatgpt}, ""},
+		{"databricks off: chatgpt only", "personal", []providers.OpencodeModel{dbxGPT}, nil, []string{dbxChatgpt}, ""},
+		{"exhausted account: one matching skip", "dev", []providers.OpencodeModel{dbxGPT}, exhausted, []string{dbxChatgpt}, GateExhausted},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			accts, r := dbxCandidates(t, c.profile, c.menu, c.st)
+			skipOK := c.skipGate == "-" || hasDbxSkip(r, c.skipGate) == (c.skipGate != "")
+			if !slices.Equal(accts, c.accts) || !skipOK {
+				t.Errorf("accounts = %v want %v, skipped = %+v", accts, c.accts, r.Skipped)
+			}
+		})
 	}
 }
 

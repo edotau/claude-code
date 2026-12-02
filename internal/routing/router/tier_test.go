@@ -17,6 +17,7 @@ func TestEffortTierSignalRules(t *testing.T) {
 		{"single path mechanical: low", "rename the var in internal/foo.go", "low", "mechanical"},
 		{"single path mechanical, scope word: neutral", "rename the var across internal/foo.go and everywhere", "medium", "neutral"},
 		{"mechanical, no path, no scope: low", "fix the typo in the help text", "low", "mechanical"},
+		{"high keyword wins over open-search and live-system", "refactor the production deploy pipeline and investigate the outage", "high", "keyword:refactor"},
 		{"scope word alone keeps neutral", "rename it everywhere in the repo", "medium", "neutral"},
 	}
 	for _, c := range cases {
@@ -26,16 +27,5 @@ func TestEffortTierSignalRules(t *testing.T) {
 				t.Errorf("EffortTierSignal(%q) = (%q, %q), want (%q, %q)", c.prompt, tier, signal, c.wantTier, c.wantSignal)
 			}
 		})
-	}
-}
-
-// An explicit high-complexity keyword wins over open-search or live-system matches and names the keyword that fired.
-func TestEffortTierSignalHighRulePriority(t *testing.T) {
-	tier, signal := EffortTierSignal("refactor the production deploy pipeline and investigate the outage")
-	if tier != "high" {
-		t.Fatalf("tier = %q, want high", tier)
-	}
-	if signal != "keyword:refactor" {
-		t.Errorf("signal = %q, want keyword:refactor (the first matched highRe word)", signal)
 	}
 }

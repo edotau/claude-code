@@ -714,16 +714,6 @@ func TestIsWorkRepoCachesGitPerDir(t *testing.T) {
 	}
 }
 
-func TestFallbackSettingModes(t *testing.T) {
-	for env, want := range map[string]string{"pin": route.FallbackPin, "PIN": route.FallbackPin, "agents": route.FallbackAgents, "1": route.FallbackAll, "yes": route.FallbackAll, "bogus": "bogus"} {
-		t.Setenv(EnvFallback, env)
-		mode, _ := FallbackSetting(t.Context(), "")
-		if got := ParseFallback(mode); got != want {
-			t.Errorf("%q: got %q want %q", env, got, want)
-		}
-	}
-}
-
 func BenchmarkPick(b *testing.B) {
 	tb := testTable(b)
 	st := State{

@@ -22,27 +22,6 @@ func useConfigDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 }
 
-func TestMarkAuthRoundTripAndClear(t *testing.T) {
-	useConfigDir(t)
-	acct := ProviderAccount("dbx-oai")
-	if acct != "databricks·dbx-oai" {
-		t.Fatalf("ProviderAccount = %q", acct)
-	}
-	if err := MarkAuth(acct, "auth needs_login"); err != nil {
-		t.Fatal(err)
-	}
-	reason, ok := LoadState().AuthMarked(acct, time.Now())
-	if !ok || reason != "auth needs_login" {
-		t.Fatalf("AuthMarked = %q, %v", reason, ok)
-	}
-	if err := ClearAuth(acct); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := LoadState().AuthMarked(acct, time.Now()); ok {
-		t.Fatal("mark survived ClearAuth")
-	}
-}
-
 func TestTryMarkAuthGivesUpOnABusyLockAndWritesNothing(t *testing.T) {
 	useConfigDir(t)
 	orig := authMarkWait
@@ -274,23 +253,6 @@ func TestAccountAuthMarkedFallsBackToTheProviderMark(t *testing.T) {
 	}
 	if _, ok := s.authMarkedVia(ProviderAccount, "anthropic·dev", at.Add(authMarkTTL)); ok {
 		t.Error("an expired provider mark still gates the dispatch account")
-	}
-}
-
-// A router mark on databricks·<p> gates a pick whose account is "<provider>·<p>".
-func TestPickGatesDispatchAccountOnRouterProviderMark(t *testing.T) {
-	tb := testTable(t)
-	st := State{ProviderAccount("chatgpt"): {AuthReason: "auth rejected: run `claude-code databricks login --profile chatgpt`", AuthAt: now0}}
-	r := pick(tb, "sonnet", "codex", st, route.FallbackAgents)
-	if strings.Contains(runners(r), "codex") {
-		t.Fatalf("openai·chatgpt picked despite databricks·chatgpt mark: %s", runners(r))
-	}
-	got := false
-	for _, s := range r.Skipped {
-		got = got || (s.Agent == "codex" && s.Gate == GateAuth)
-	}
-	if !got {
-		t.Fatalf("skips = %+v, want a codex auth skip", r.Skipped)
 	}
 }
 

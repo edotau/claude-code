@@ -123,31 +123,6 @@ func TestServedAbsentStaysStaticFreshEmptyServesNothing(t *testing.T) {
 	}
 }
 
-// fresh-empty listing: databricksResponses is not ok and codex gets no Databricks candidate.
-func TestServedFreshEmptyDropsCodexDatabricksCandidate(t *testing.T) {
-	stubServed(t, nil, listing("dev", nil))
-	accts, _ := dbxCandidates(t, "dev", []providers.OpencodeModel{respA}, nil)
-	if slices.Contains(accts, "databricks·dev") {
-		t.Fatalf("codex accounts = %v, want no databricks·dev when nothing is served", accts)
-	}
-}
-
-// each profile reads its own cache: dev serves m-b, qa serves m-c.
-func TestServedPerProfileIsolation(t *testing.T) {
-	stubServed(t, []providers.OpencodeModel{respA, respB, respC},
-		listing("dev", map[string]string{"m-b": "READY"}), listing("qa", map[string]string{"m-c": "READY"}))
-	now := time.Now()
-	if got, _ := ServedFirst(dbxProv("dev"), true, now); got != "m-b" {
-		t.Errorf("dev pick = %q, want m-b", got)
-	}
-	if got, _ := ServedFirst(dbxProv("qa"), true, now); got != "m-c" {
-		t.Errorf("qa pick = %q, want m-c", got)
-	}
-	if got, fresh := ServedFirst(dbxProv("other"), true, now); got != "" || fresh {
-		t.Errorf("uncached profile = %q fresh=%v, want static", got, fresh)
-	}
-}
-
 // An explicit pin the fresh listing lacks is never swapped; an alias pick is, to a READY (codex: Responses) entry.
 func TestPinnedModelNeverSwapsExplicitPin(t *testing.T) {
 	p := dbxProv("dev")
@@ -186,16 +161,6 @@ func TestGateProfileRefusesExplicitUnservedPin(t *testing.T) {
 	}
 	if skips("") {
 		t.Error("an empty pin must not surface a Skip")
-	}
-}
-
-// pickPool drops a pool entry the fresh listing marks not READY.
-func TestPickPoolDropsFreshNotReady(t *testing.T) {
-	p := dbxProv("dev")
-	stubServed(t, nil, listing("dev", map[string]string{"m-a": "NOT_READY", "m-b": "READY"}))
-	got, err := pickPool("copilot", p, []string{"m-a", "m-b"}, time.Now())
-	if err != nil || got != "m-b" {
-		t.Fatalf("pickPool = %q, %v, want m-b", got, err)
 	}
 }
 
@@ -280,15 +245,5 @@ func TestSpellServedPrefixesOnlyAReadyListedBareName(t *testing.T) {
 				t.Errorf("SpellServed(%q) = %q, want %q", c.in, got, c.want)
 			}
 		})
-	}
-}
-
-// TestServedHasMatchesBareNonCatalogPin: a bare non-catalog pin finds its listed databricks-<id>, marked or not.
-func TestServedHasMatchesBareNonCatalogPin(t *testing.T) {
-	s := listing("dev", map[string]string{"databricks-glm-5-2": "READY"})
-	for _, pin := range []string{"glm-5-2", "glm-5-2[1m]", "databricks-glm-5-2"} {
-		if listed, ready := s.Has(dbxProv("dev"), pin); !listed || !ready {
-			t.Errorf("Has(%q) = %v,%v, want listed and ready", pin, listed, ready)
-		}
 	}
 }

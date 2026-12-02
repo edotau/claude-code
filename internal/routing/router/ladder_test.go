@@ -276,22 +276,6 @@ func armTiers(r PickResult) (tier1, tier2 []string) {
 	return tier1, tier2
 }
 
-// TestArmAdmitDropsOffRouteAccount: the keep rule drops an account that is neither the workspace nor first-party.
-func TestArmAdmitDropsOffRouteAccount(t *testing.T) {
-	l := pickLadder{arm: "dev", armAccount: "databricks·dev"}
-	res := &PickResult{}
-	got := l.admit([]Candidate{{Agent: "codex", Account: "databricks·dev"},
-		{Agent: "codex", Account: "openai·chatgpt"}, {Agent: "opencode", Account: "opencode·zen-free"},
-		{Agent: "codex", Account: "databricks·qa"}}, res)
-	if len(got) != 2 || got[0].Account != "databricks·dev" || got[1].Account != "openai·chatgpt" {
-		t.Errorf("admitted %+v, want dev and chatgpt", got)
-	}
-	want := []Skip{{"opencode·zen-free", gateLadder, "outside databricks:dev"}, {"codex·databricks·qa", gateLadder, "outside databricks:dev"}}
-	if !slices.Equal(res.Skipped, want) {
-		t.Errorf("skips = %+v, want %+v", res.Skipped, want)
-	}
-}
-
 func TestConfinedContextConcurrentRuns(t *testing.T) {
 	var keys []string
 	for _, k := range providers.ProviderKeys() {

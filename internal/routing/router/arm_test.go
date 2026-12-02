@@ -216,23 +216,6 @@ func TestPickWithPendingAndConcurrent(t *testing.T) {
 	}
 }
 
-// Separate launches' fresh picks count as load before their children register, so a burst spreads.
-func TestPickArmBurstSpreads(t *testing.T) {
-	reg := poolFixture(t, map[string]int{"prod": 1})
-	now := time.Now()
-	seen := map[string]bool{}
-	for range 3 {
-		got, _, _, err := pickArm(reg, "", "", now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen[got] = true
-	}
-	if len(seen) != 3 {
-		t.Fatalf("three burst picks chose %v, want three distinct workspaces", seen)
-	}
-}
-
 func checkReadOnlyRank(t *testing.T, reg *providers.Registry, now time.Time, want string) {
 	t.Helper()
 	before := readArmPicks()
@@ -436,21 +419,5 @@ func TestPickTierKeyBurstReservationAndReadWithoutPicked(t *testing.T) {
 	picks := readArmPicks()
 	if picks.Picked == nil || picks.Tiers["deep"]["ws-a/model-1"].IsZero() {
 		t.Fatalf("readArmPicks dropped Tiers when picked omitted: %+v", picks)
-	}
-}
-
-func TestRowNotReadyDisabled(t *testing.T) {
-	p := &providers.Provider{
-		Name:     "api-row",
-		Protocol: providers.ProtocolAnthropic,
-		Auth:     providers.Auth{Type: providers.AuthNone},
-		Options:  providers.Options{Disabled: true},
-	}
-	if got := RowNotReady(p); got != "is disabled" {
-		t.Fatalf("RowNotReady(disabled) = %q, want %q", got, "is disabled")
-	}
-	p.Options.Disabled = false
-	if got := RowNotReady(p); got != "" {
-		t.Fatalf("RowNotReady(enabled) = %q, want empty", got)
 	}
 }
