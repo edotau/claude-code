@@ -121,3 +121,15 @@ func TestCapabilityDroppedFlagsStillRun(t *testing.T) {
 		}
 	}
 }
+
+// A model the user typed stands even after the cell rewrote the hop's request (ModelTyped cleared).
+func TestPlanRepickPolicyRefusalKeepsTypedAsk(t *testing.T) {
+	disp, req := refusalFixture(t)
+	asked := req
+	asked.ModelTyped = true
+	ctx := withAsk(context.Background(), asked)
+	plan := planRepick(ctx, refusedHop{disp: disp, req: req, err: errPolicy})
+	if plan.pick() != "" || !strings.Contains(plan.prefusal, "kept, not replaced") {
+		t.Fatalf("plan = %+v, want the typed model kept", plan)
+	}
+}

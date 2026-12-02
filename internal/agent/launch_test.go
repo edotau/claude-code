@@ -567,3 +567,16 @@ func TestRunUnitSurfacesOverlayError(t *testing.T) {
 		t.Fatal("a bad overlay must not read as direct")
 	}
 }
+
+// The dispatch limits, an explicit maxChildren=0 included, survive successive child-overlay exports.
+func TestConfinementCarriesDispatchLimits(t *testing.T) {
+	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"maxChildren":0,"maxTreeTokens":123,"budgetUSD":1}`})
+	for range 2 {
+		doc := childDoc(confinementOverlay(ctx))
+		o, err := agentconfig.LoadOverlayContext(t.Context(), doc, nil)
+		if err != nil || o.MaxChildren == nil || *o.MaxChildren != 0 || o.MaxTreeTokens == nil || *o.MaxTreeTokens != 123 || o.BudgetUSD != nil {
+			t.Fatalf("nested limits: %s, %v", doc, err)
+		}
+		ctx = proc.WithValues(t.Context(), proc.Values{route.OverlayVar: doc})
+	}
+}
