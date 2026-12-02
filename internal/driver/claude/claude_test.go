@@ -560,7 +560,7 @@ func (testLauncher) Claude(_ context.Context, o agent.ClaudeOptions, args []stri
 	return agent.ClaudeLaunch{Binary: bin, Argv: args, Env: os.Environ(), Set: map[string]string{providers.EnvSessionProfile: o.Provider}}, nil
 }
 
-// Two turns recall each other, a failed turn never leaks, a concurrent send is refused, and cancel ends the session.
+// Two turns recall each other on one claude process, a concurrent send is refused, and cancel ends the session.
 func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 	liveEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -569,7 +569,6 @@ func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 		t.Fatalf("socket = %v, %v; want mode 0600", info, err)
 	}
 	assertLiveRecall(t, id)
-	assertNoLeakedTurn(t, id)
 	slow := make(chan error, 1)
 	go func() { _, e := agent.SendLive(context.Background(), id, "slow", wire.Discard); slow <- e }()
 	started := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "slow-started")
@@ -590,17 +589,6 @@ func TestLiveSessionTurnsRefusalAndCancel(t *testing.T) {
 	}
 	cancel()
 	assertLiveCancelled(t, id, wait)
-}
-
-// A turn that fails with a top-level error must never leave its late result to answer the next send.
-func assertNoLeakedTurn(t *testing.T, id string) {
-	t.Helper()
-	if _, err := agent.SendLive(context.Background(), id, "boom", wire.Discard); err != nil {
-		t.Logf("failing turn: %v", err)
-	}
-	if env, err := agent.SendLive(context.Background(), id, "remember 7", wire.Discard); err == nil && env.Answer == "late" {
-		t.Fatalf("next send got the previous turn's answer %q", env.Answer)
-	}
 }
 
 func assertLiveRecall(t *testing.T, id string) {
@@ -666,6 +654,20 @@ func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	if _, err := agent.SendLive(context.Background(), id, "x", wire.Discard); err == nil || !strings.Contains(err.Error(), "ended") {
 		t.Errorf("send after idle = %v, want an ended error", err)
 	}
+}
+
+// A turn that fails with a top-level error must never leave its late result to answer the next send.
+func TestLiveTurnErrorNeverLeaksIntoNextTurn(t *testing.T) {
+	liveEnv(t)
+	id, wait := startHolder(t, context.Background(), 5*time.Second)
+	if _, err := agent.SendLive(context.Background(), id, "boom", wire.Discard); err != nil {
+		t.Logf("failing turn: %v", err)
+	}
+	env, err := agent.SendLive(context.Background(), id, "remember 7", wire.Discard)
+	if err == nil && env.Answer == "late" {
+		t.Fatalf("next send got the previous turn's answer %q", env.Answer)
+	}
+	_ = wait()
 }
 
 // fakeCostClaude answers each turn with a result whose total_cost_usd accumulates 0.5 per turn, as claude's does.
