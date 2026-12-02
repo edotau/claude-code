@@ -385,3 +385,30 @@ func TestLiveSteererRedirectsWhenBusy(t *testing.T) {
 		t.Fatalf("client lines = %q, want text + ok result envelope", joined)
 	}
 }
+
+// A fifth session is refused; the cap counts only live, running records.
+func TestLiveCapOfFour(t *testing.T) {
+	liveEnv(t)
+	for range maxLiveSessions {
+		rec := ClaimRecord("claude", RunOptions{}, time.Now())
+		rec.Live, rec.PID = true, os.Getpid()
+		_ = rec.Save()
+	}
+	if err := CheckLiveCap(); err == nil {
+		t.Fatal("cap must refuse a fifth session")
+	}
+	dead := ClaimRecord("claude", RunOptions{}, time.Now())
+	dead.Live, dead.Status = true, "ok"
+	_ = dead.Save()
+	if n, err := liveCount(); err != nil || n != maxLiveSessions {
+		t.Errorf("liveCount = %d, %v, want %d (finished sessions do not count)", n, err, maxLiveSessions)
+	}
+}
+
+// A socket path over the unix limit fails with a message naming the length, not a bare "bind: invalid argument".
+func TestListenLiveRefusesOverlongSocketPath(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), strings.Repeat("d", 100)))
+	if _, err := listenLive("20261016T210512.123-claude"); err == nil || !strings.Contains(err.Error(), "unix limit") {
+		t.Fatalf("listenLive = %v, want an over-the-unix-limit error", err)
+	}
+}

@@ -28,7 +28,7 @@ func TestWaitSettlesEveryDispatchInOrder(t *testing.T) {
 	waitRecord(t, "w-err", "error")
 	late := waitRecord(t, "w-late", "running")
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond)
 		late.Status = "ok"
 		_ = late.Save()
 	}()

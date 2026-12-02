@@ -660,3 +660,23 @@ func TestClearedClaimSnapshotPreservesNewAdoption(t *testing.T) {
 		t.Fatal("a cleared snapshot overwrote the newer adopted claim")
 	}
 }
+
+func TestResendIgnoresDeadResumedMarker(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	saveRec(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
+	stubResend(t, func(*exec.Cmd) ([]byte, error) { return nil, errors.New("boom") })
+	if err := os.MkdirAll(WatchDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(WatchMarker("resumed", "h-1"), []byte("h-3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveRec(t, Record{ID: "h-3", Status: "failed", Time: time.Now()})
+	if got, err := Resend(context.Background(), "h-1"); err == nil {
+		t.Fatalf("Resend = %q, nil; want an error for a dead marker target", got)
+	}
+	saveRec(t, Record{ID: "h-3", Status: wire.StatusOK, Time: time.Now()})
+	if got, err := Resend(context.Background(), "h-1"); err != nil || got != "h-3" {
+		t.Fatalf("Resend = %q, %v; want h-3", got, err)
+	}
+}

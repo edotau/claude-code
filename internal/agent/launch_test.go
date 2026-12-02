@@ -526,3 +526,44 @@ func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 		t.Fatalf("auto arm child doc %q (%v): want the arm kept with the launch identity and no row URL", doc, err)
 	}
 }
+
+func TestEnsureRouterErrorSurfaces(t *testing.T) {
+	stubRouter(t, func(context.Context) (string, error) { return "", errors.New("boom") })
+	_, _, err := SchemaFor("codex").Configure(context.Background(), target(t, "openai", "gpt-5"))
+	if err == nil || !strings.Contains(err.Error(), "router") || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// ApplyOverlay reads the run's overlay from req.Values, never from the parent's own environment.
+func TestApplyOverlayIgnoresAmbientOverlay(t *testing.T) {
+	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"dev"}`)
+	if got := (RunOptions{Values: proc.Values{"PST_RUN": "x"}}).ApplyOverlay(t.Context(), agentconfig.Resolved{}); !slices.Equal(got.Unset, []string{route.OverlayVar}) {
+		t.Errorf("ambient $%s must be unset for a run whose Values do not name it: Unset = %v", route.OverlayVar, got.Unset)
+	}
+	named := RunOptions{Values: proc.Values{route.OverlayVar: `{"provider":"databricks"}`}}
+	if got := named.ApplyOverlay(t.Context(), agentconfig.Resolved{}); !slices.Contains(got.Unset, route.OverlayVar) {
+		t.Errorf("a run whose Values name the overlay must unset it for the child; Unset = %v", got.Unset)
+	}
+}
+
+// With nil Values, ApplyOverlay reads the overlay from ctx's snapshot, not the parent's environment.
+func TestApplyOverlayReadsCtxSnapshot(t *testing.T) {
+	t.Setenv(route.OverlayVar, "")
+	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"provider":"databricks"}`})
+	if got := (RunOptions{}).ApplyOverlay(ctx, agentconfig.Resolved{}); !slices.Contains(got.Unset, route.OverlayVar) {
+		t.Errorf("nil Values must read the overlay from ctx's snapshot; Unset = %v", got.Unset)
+	}
+}
+
+// A bad overlay fails RunUnit with an error, and the child env slice is not mutated by withChosenDoc.
+func TestRunUnitSurfacesOverlayError(t *testing.T) {
+	vaulttest.Use(t)
+	t.Setenv(route.OverlayVar, "{not json")
+	if _, err := RunUnit(t.Context()); err == nil {
+		t.Fatal("RunUnit swallowed a bad overlay")
+	}
+	if IsDirect(t.Context()) {
+		t.Fatal("a bad overlay must not read as direct")
+	}
+}

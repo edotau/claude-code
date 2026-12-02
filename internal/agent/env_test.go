@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
+	"github.com/edotau/claude-code/internal/proxy/proxyteam"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
@@ -431,5 +432,15 @@ func TestRunEnvironAndPrefixChecksFoldOnWindows(t *testing.T) {
 	req := withoutCodemode("claude", "r", RunOptions{Env: []string{"Codemode=on", "KEEP=1"}})
 	if !slices.Equal(req.Env, []string{"KEEP=1"}) {
 		t.Errorf("withoutCodemode env = %q, want Codemode dropped", req.Env)
+	}
+}
+
+func TestParentTeamFirst(t *testing.T) {
+	cfg, _ := proxyteam.Load([]byte(`{"schema":1,"teams":[{"name":"phase","kinds":["group"],"host":"phase","lifetime":"phase",` +
+		`"reserved":1,"borrow":"never","fallback":["shared"]}]}`))
+	ctx := unitCtx(t.Context(), `{"endpoint":"phase:g1","provider":"databricks","profile":"qa"}`)
+	got := parentTeamFirst(ctx, cfg, cfg.Routes(proxyteam.KindNested))
+	if len(got) == 0 || got[0].Name != "phase" || got[len(got)-1].Name != "shared" {
+		t.Fatalf("routes = %v", got)
 	}
 }

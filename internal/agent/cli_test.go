@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -308,5 +309,38 @@ func TestPrepareNotesHopModelOnRunningRecord(t *testing.T) {
 	got, err := LoadRecord(rec.ID)
 	if err != nil || got.Model != p.Result.Model {
 		t.Errorf("record model = %q (err %v), want %q", got.Model, err, p.Result.Model)
+	}
+}
+
+// RunStreamWith carries a structured-only answer: no text is not an empty answer when the schema output arrived.
+func TestRunStreamKeepsStructured(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh")
+	cmd, tail := ChildCmd(context.Background(), "/bin/sh", []string{"-c", "true"}, nil, "", "", nil, true)
+	parse := func(*bufio.Reader, wire.Sink, func(), ...wire.StreamLog) (wire.Result, error) {
+		return wire.Result{Structured: json.RawMessage(`{"ok":true}`)}, nil
+	}
+	res, err := RunStreamWith(context.Background(), "x", cmd, tail, wire.Result{}, wire.Discard, parse, StreamOpts{})
+	if err != nil || string(res.Structured) != `{"ok":true}` {
+		t.Fatalf("res=%+v err=%v; want Structured kept and no empty-answer error", res, err)
+	}
+}
+
+func TestEmptyOrWorked(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		res     wire.Result
+		toolRan bool
+		ok      bool
+	}{
+		{"nothing", wire.Result{}, false, false},
+		{"tool ran", wire.Result{}, true, true},
+		{"file written", wire.Result{Written: []string{"/x"}}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := EmptyOrWorked("x", c.res, c.toolRan)
+			if (err == nil) != c.ok || (c.ok && res.Answer != NoTextAnswer) {
+				t.Fatalf("answer %q err %v; want ok=%v", res.Answer, err, c.ok)
+			}
+		})
 	}
 }
