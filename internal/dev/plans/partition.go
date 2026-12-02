@@ -168,7 +168,7 @@ func strategyClass(c PartitionCounts) string {
 		return "large"
 	case c.Directories > 1 || c.Files > partitionDirectLimit || c.Packages > 1:
 		return "medium"
-	case c.Files <= 2:
+	case c.Files == 1:
 		return "trivial"
 	}
 	return "small"
@@ -223,19 +223,34 @@ func exportedDecls(f *ast.File, file string) []string {
 			}
 		}
 	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// importedNames is the set of package names f imports, by alias or import-path base.
+func importedNames(f *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, im := range f.Imports {
+		if im.Name != nil {
+			out[im.Name.Name] = true
+			continue
+		}
+		out[path.Base(strings.Trim(im.Path.Value, "\"`"))] = true
+	}
 	return out
 }
 
 // sideEffectCalls cites each func of f that calls a sideEffectPkgs package: "[file:Func] calls os.WriteFile".
 func sideEffectCalls(f *ast.File, file string) []string {
 	var out []string
+	imported := importedNames(f)
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if pkg, name := selectorCall(n); sideEffectPkgs[pkg] {
+			if pkg, name := selectorCall(n); sideEffectPkgs[pkg] && imported[pkg] {
 				out = append(out, "["+file+":"+fn.Name.Name+"] calls "+pkg+"."+name)
 			}
 			return true

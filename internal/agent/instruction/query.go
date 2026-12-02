@@ -444,6 +444,9 @@ func LogHits(event, session, source string, hits []Hit) {
 	if len(hits) == 0 {
 		return
 	}
+	if os.MkdirAll(filepath.Dir(InjectionLog()), 0o700) != nil {
+		return
+	}
 	f, err := os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
@@ -482,7 +485,7 @@ func ReplayEval() (ReplayStats, error) {
 		}
 		if r.Event == "used" {
 			used[r.Session+"\x00"+r.Key] = true
-		} else {
+		} else if r.Event == "inject" {
 			recs = append(recs, r)
 		}
 	}

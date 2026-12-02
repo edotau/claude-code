@@ -43,20 +43,26 @@ func GuidancePath(in *core.Input) core.Result {
 	if fp == "" {
 		return core.Result{}
 	}
-	all, err := instruction.QueryPath(paths.ConfigDir(), guidanceCWD(in), []string{fp}, nil)
-	if err != nil || len(all) == 0 {
+	cwd := guidanceCWD(in)
+	seen := readGuidanceSeen(in.SessionID)
+	hits, err := instruction.QueryPath(paths.ConfigDir(), cwd, []string{fp}, seen)
+	if err != nil {
 		return core.Result{}
 	}
-	seen := readGuidanceSeen(in.SessionID)
-	var used, hits []instruction.Hit // a path match on a section already injected marks it used
-	for _, h := range all {
-		if seen[h.Key()] {
-			used = append(used, h)
-		} else {
-			hits = append(hits, h)
+	if len(seen) > 0 { // a path match on a section already injected marks it used, outside the fresh budget
+		skip := map[string]bool{}
+		for _, h := range hits {
+			skip[h.Key()] = true
 		}
+		all, _ := instruction.QueryPath(paths.ConfigDir(), cwd, []string{fp}, skip)
+		var used []instruction.Hit
+		for _, h := range all {
+			if seen[h.Key()] {
+				used = append(used, h)
+			}
+		}
+		instruction.LogHits("used", in.SessionID, "path", used)
 	}
-	instruction.LogHits("used", in.SessionID, "path", used)
 	return emitFreshGuidance(in.SessionID, hits)
 }
 
