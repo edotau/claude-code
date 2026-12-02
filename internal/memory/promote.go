@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,10 @@ func archiveOverflow(now time.Time) (moved int, err error) {
 	err = withBankLock(BankLockWait, func() error {
 		storeDB, held, err := guardHeldLocked()
 		if err != nil {
+			return err
+		}
+		// Dropped section-file overflow survives only in the store's git history: commit those files before any prune.
+		if err := commitStore("memory: session state before prune", slices.Sorted(maps.Keys(sectionFiles))...); err != nil {
 			return err
 		}
 		if !storeDB {

@@ -269,7 +269,7 @@ func dreamLocked(o dreamOptions) dreamRan {
 		r.archiveErr = fmt.Errorf("archive: %w", err)
 		fmt.Fprintln(o.out, "memory dream:", r.archiveErr)
 	}
-	fmt.Fprintf(o.out, "memory dream: archived %d block(s)\n", n)
+	fmt.Fprintf(o.out, "memory dream: archived or dropped %d overflow block(s)\n", n)
 	if o.run == nil {
 		return r
 	}

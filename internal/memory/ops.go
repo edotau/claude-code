@@ -182,15 +182,15 @@ func runArchiveOp(docs map[string]Doc, o Op, now time.Time) OpResult {
 	if msg != "" {
 		return failed("%s", msg)
 	}
-	e := d.Entries[i]
-	if !sectionFiles[name] { // session state past its cap is dropped: the store's git history keeps it, recall must not
-		if r := appendArchive(docs, archiveRel(name, now), e.block()); r.Outcome == DreamFailed {
-			return r
-		}
+	e, reason := d.Entries[i], ""
+	if sectionFiles[name] { // session state past its cap is dropped: the store's git history keeps it, recall must not
+		reason = "dropped: session state past its cap"
+	} else if r := appendArchive(docs, archiveRel(name, now), e.block()); r.Outcome == DreamFailed {
+		return r
 	}
 	d.Entries = removeEntry(slices.Clone(d.Entries), i)
 	docs[name] = d
-	return OpResult{ID: e.Ref(), Outcome: DreamOK}
+	return OpResult{ID: e.Ref(), Outcome: DreamOK, Reason: reason}
 }
 
 // appendArchive appends block to the loaded archive doc key unless it already holds it; an unloaded doc refuses.
