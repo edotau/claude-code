@@ -201,12 +201,18 @@ func (m Manifest) offDomain(rel, prompt string) bool {
 	if !ok || len(src.Domain) == 0 {
 		return false
 	}
-	words := " " + strings.Join(strings.FieldsFunc(strings.ToLower(prompt), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}), " ") + " "
+	words := " " + tokenizeWords(prompt) + " "
 	return !slices.ContainsFunc(src.Domain, func(term string) bool {
-		return strings.Contains(words, " "+strings.Join(strings.Fields(strings.ToLower(term)), " ")+" ")
+		t := tokenizeWords(term)
+		return t != "" && strings.Contains(words, " "+t+" ")
 	})
+}
+
+// tokenizeWords lowercases s and joins its letter/digit runs with single spaces; prompts and domain terms share it.
+func tokenizeWords(s string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), " ")
 }
 
 // sectionGlobs unions the paths of rel's section overrides, sorted.
