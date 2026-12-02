@@ -744,7 +744,8 @@ func openScopeDiff(ctx context.Context, root, cwd string, o ReviewOptions, scope
 		return err
 	}
 	if o.Commit != "" || o.PR { // those review one commit or a PR, not the whole checkout the fingerprint covers
-		return patch, "", build()
+		err := build()
+		return patch, "", err
 	}
 	snap, err := snapshotAround(root, base, build)
 	if err == nil && pinned && snap != "" && patchOfRange(root, base, head) != snap {
