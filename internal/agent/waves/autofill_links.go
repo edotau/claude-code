@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -58,6 +59,8 @@ func cleanLane(root, name string, dryRun bool) bool {
 		dirty, derr := proc.RunGit(ctx, dir, "status", "--porcelain")
 		return err == nil && cerr == nil && derr == nil && strings.TrimSpace(n) == "0" && strings.TrimSpace(dirty) == ""
 	}
-	r, err := worktree.Clean(repo, name, false) // refuses a dirty lane, so its files are kept
-	return err == nil && r.Removed
+	res, err := adapter.HandleRemove(context.Background(), adapter.RemoveInput{
+		WorktreePath: dir, CWD: repo.Main, DeleteBranch: true, IsInUse: worktree.InUseBy,
+	})
+	return err == nil && len(res.Removed) > 0
 }

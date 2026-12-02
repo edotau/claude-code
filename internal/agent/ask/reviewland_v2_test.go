@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
@@ -34,7 +33,6 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
-	t.Setenv(adapter.EngineEnv, "v2")
 	mainDir = filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(mainDir, 0o755); err != nil {
 		t.Fatal(err)

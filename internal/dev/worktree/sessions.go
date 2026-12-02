@@ -786,9 +786,6 @@ func inbox(session string) string {
 	return filepath.Join(noticesDir(), SessionSlug(session)+".jsonl")
 }
 
-// cliSession is the session a lane made from a shell records; it is no reader, so such a lane keys its own inbox.
-const cliSession = "cli"
-
 // lanePrefix starts every lane inbox key; no session id has it.
 const lanePrefix = "lane-"
 
@@ -796,14 +793,6 @@ const lanePrefix = "lane-"
 func LaneInbox(lane string) string {
 	sum := sha256.Sum256([]byte(paths.Canon(lane)))
 	return lanePrefix + paths.Slug(filepath.Base(lane), "", 40, "lane") + "-" + hex.EncodeToString(sum[:4])
-}
-
-// inboxFor is the key for a notice to a lane whose ledger names session: a real session, else the lane itself.
-func inboxFor(session, lane string) string {
-	if session == cliSession {
-		return LaneInbox(lane)
-	}
-	return session
 }
 
 // DrainFor drains session's inbox and the inbox of the lane laneTop names; laneTop runs only when a lane inbox exists.

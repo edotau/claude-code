@@ -7,42 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
-var collapseOneTmpl struct {
-	once     sync.Once
-	main, wt string
-	base     string
-}
-
 // collapseLaneFixture creates lane name and commits each file, body pair as its own commit.
 func collapseLaneFixture(t *testing.T, repo *Repo, name string, pairs ...string) string {
 	t.Helper()
-	wt := filepath.Join(repo.Root, name)
-	if name == "one" && len(pairs) == 2 && pairs[0] == "a.txt" && pairs[1] == "a" {
-		root := ensureFixtureRoot(t)
-		collapseOneTmpl.once.Do(func() {
-			collapseOneTmpl.main = filepath.Join(root, "collapse-repo")
-			gitRepoOnce.Do(func() { copyFixtureTree(t, gitRepo(t), filepath.Join(root, "gitrepo")) })
-			copyFixtureTree(t, filepath.Join(root, "gitrepo"), collapseOneTmpl.main)
-			collapseOneTmpl.base = headOf(collapseOneTmpl.main)
-			collapseOneTmpl.wt = filepath.Join(root, "collapse-wt", "one")
-			gitRun(t, collapseOneTmpl.main, "worktree", "add", "-q", "-b", "worktree-one", collapseOneTmpl.wt, "HEAD")
-			hosttest.WriteRel(t, collapseOneTmpl.wt, "a.txt", "a")
-			gitRun(t, collapseOneTmpl.wt, "add", "a.txt")
-			gitRun(t, collapseOneTmpl.wt, "commit", "-q", "-m", "feat: one a.txt")
-		})
-		_ = os.RemoveAll(repo.Main)
-		copyWorktreeAs(t, collapseOneTmpl.main, collapseOneTmpl.wt, repo.Main, wt, "one", "one", "", collapseOneTmpl.base)
-		return wt
-	}
-	base := headOf(repo.Main)
-	gitRun(t, repo.Main, "worktree", "add", "-q", "-b", "worktree-"+name, wt, "HEAD")
-	rewireWorktree(t, repo.Main, wt, name, "", base)
+	wt := testCreateWorktree(t, repo, name, "")
 	for i := 0; i < len(pairs); i += 2 {
 		hosttest.WriteRel(t, wt, pairs[i], pairs[i+1])
 		gitRun(t, wt, "add", pairs[i])
@@ -173,15 +146,5 @@ func TestCollapseKeepsALaneWhoseMergeResolutionIsNotInTheCollector(t *testing.T)
 	out := collapseOne(t, repo, false, "m")
 	if !strings.Contains(out, "kept: content differs from the collector (evil.txt)\n") || !branchExists(repo.Main, "worktree-m") {
 		t.Fatalf("output: %s", out)
-	}
-}
-
-func TestCollapseLandDryRunAndNamedGuard(t *testing.T) {
-	repo := testRepo(t)
-	collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	var out bytes.Buffer
-	_, err := CollapseLand(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"one"}, DryRun: true, Review: true, Land: true, Out: &out}, LandRequest{Out: &out})
-	if err != nil || !strings.Contains(out.String(), "would review collector col") || !strings.Contains(out.String(), "would land collector col") {
-		t.Fatalf("dry run err=%v out=%s", err, out.String())
 	}
 }

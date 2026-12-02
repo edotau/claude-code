@@ -2,6 +2,7 @@ package memhook
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
 	_ "github.com/edotau/claude-code/internal/driver/claude" // registers the claude row
 	"github.com/edotau/claude-code/internal/hooks/core"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/memory/memtest"
 	_ "github.com/edotau/claude-code/internal/memory/shadow" // links the vector store, as both binaries do
@@ -335,12 +337,12 @@ func TestUpdateAppendsWorktreeLedger(t *testing.T) {
 			t.Fatalf("git %v: %v %s", a, err, out)
 		}
 	}
-	repo, err := worktree.ResolveRepo(main)
+	out, err := adapter.HandleCreate(context.Background(), adapter.CreateInput{Name: "wt-h", CWD: main, SessionID: "s1"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dest, err := worktree.Create(repo, "wt-h", worktree.CreateOptions{Log: &bytes.Buffer{}})
-	if err != nil {
+	dest := out.Path
+	if err := worktree.OpenLedger(main, "wt-h", dest, out.Branch, out.Meta.Base, "HEAD", "s1"); err != nil {
 		t.Fatal(err)
 	}
 	spawns := memtest.StubSpawn(t, true)

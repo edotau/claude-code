@@ -5,8 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"go/scanner"
 	"go/token"
 	"os"
@@ -19,6 +17,11 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/review"
+	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -27,22 +30,21 @@ import (
 // laneJob is one finished run in a lane: who to tell, its UNFIXED verdict, its plan task, and a still-done check.
 type laneJob struct {
 	lane, session, verdict, task, job string      // job: the background ask's id, "" for a leaf
-	done                              func() bool // the run is still finished; rechecked right before the land
+	done                              func() bool // the run is still finished; rechecked right before enqueueing
 }
 
 // Bounds of the detached worker; vars so tests run in milliseconds.
 var (
-	laneFinishWait   = 2 * time.Hour // a held leaf stop keeps the leaf running up to leafStopMaxWait
-	laneExitWait     = time.Minute
-	laneFinishPoll   = 2 * time.Second
-	laneQueueBudget  = 10 * time.Second // the queue lock budget (worktree queueEditWait)
-	laneQueueAttempt = time.Second
-	laneQueuePause   = 200 * time.Millisecond
-	laneSerialWait   = time.Hour // another lane's judgement or promotion runs first, never concurrently
+	laneFinishWait = 2 * time.Hour // a held leaf stop keeps the leaf running up to leafStopMaxWait
+	laneExitWait   = time.Minute
+	laneFinishPoll = 2 * time.Second
+	laneSerialWait = time.Hour // another lane's judgement runs first, never concurrently
 )
 
-// laneUnfinished is the verdict of a run that never showed it finished: queue it, never land it.
+// laneUnfinished is the verdict of a run that never showed it finished: hold, never land.
 const laneUnfinished = "unfinished"
+
+const laneReviewTimeout = 45 * time.Minute
 
 func laneStateDir() string {
 	dir := filepath.Join(paths.StateDir(), "worktree")
@@ -50,16 +52,16 @@ func laneStateDir() string {
 }
 
 // runLeafLane waits for the leaf to finish (a held stop keeps it working), then judges its lane.
-func runLeafLane(lane, session, transcript string) {
+func runLeafLane(lanePath, session, transcript string) {
 	finished := func() bool { return leafFinished(transcript) }
 	verdict := laneUnfinished
 	done := finished
 	if waitUntil(laneFinishWait, finished) {
 		seen := transcriptStamp(transcript) // taken before the read, so a write in between holds the lane
 		verdict = laneVerdict(leafReport(transcript))
-		done = func() bool { return finished() && transcriptStamp(transcript) == seen } // a leaf sent back writes more
+		done = func() bool { return finished() && transcriptStamp(transcript) == seen }
 	}
-	runLaneJob(laneJob{lane: lane, session: session, verdict: verdict, done: done})
+	runLaneJob(laneJob{lane: lanePath, session: session, verdict: verdict, done: done})
 }
 
 // transcriptStamp is the transcript's mtime and size; it changes when the leaf runs again.
@@ -84,8 +86,8 @@ func runJobLane(id string) {
 	if err != nil || rec.Tree == "" {
 		return
 	}
-	lane := laneOf(rec.Tree)
-	if lane == "" {
+	lanePath := laneOf(rec.Tree)
+	if lanePath == "" {
 		return
 	}
 	done := func() bool { return jobFinished(rec) }
@@ -97,7 +99,7 @@ func runJobLane(id string) {
 			verdict = HandbackVerdict(env.Handback)
 		}
 	}
-	runLaneJob(laneJob{lane: lane, session: os.Getenv(paths.SessionIDEnv), verdict: verdict, task: rec.PlanTask, job: rec.ID,
+	runLaneJob(laneJob{lane: lanePath, session: os.Getenv(paths.SessionIDEnv), verdict: verdict, task: rec.PlanTask, job: rec.ID,
 		done: done})
 }
 
@@ -127,16 +129,15 @@ func runLaneJob(j laneJob) {
 		judgeLane(j, base)
 		return nil
 	})
-	if !ran {
-		queueLane(j, worktree.QueuedLane{Lane: j.lane, Reason: "not judged: another lane-land worker held it",
-			Next: laneLandCmd(j.lane)})
+	if !ran && j.session != "" {
+		laneNotice(j.session, "lane "+filepath.Base(j.lane)+" not judged: another worker held it; next: "+laneLandCmd(j.lane))
 	}
 }
 
 // laneVerdictOf is the newest verdict a run in this lane recorded since the lane was made, else own.
-func laneVerdictOf(base, lane, own string) string {
+func laneVerdictOf(base, lanePath, own string) string {
 	made := int64(0) // a lane re-made at the same path ignores the old lane's verdicts
-	if fi, err := os.Stat(filepath.Join(lane, ".git")); err == nil {
+	if fi, err := os.Stat(filepath.Join(lanePath, ".git")); err == nil {
 		made = fi.ModTime().Unix()
 	}
 	raw, _ := os.ReadFile(base + ".verdicts")
@@ -150,243 +151,140 @@ func laneVerdictOf(base, lane, own string) string {
 	return newest
 }
 
-// laneHead is the lane's HEAD object id, "" when unreadable.
-func laneHead(lane string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, ok, _ := proc.Git(ctx, lane, "rev-parse", "--verify", "HEAD")
-	if !ok || len(out) == 0 {
-		return ""
-	}
-	return strings.TrimSpace(out[0])
-}
-
-// laneClean reports whether the lane has no uncommitted or untracked files.
-func laneClean(lane string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, ok, _ := proc.Git(ctx, lane, "status", "--porcelain", "--untracked-files=all")
-	return ok && len(out) == 0
-}
-
-// readyStamp binds a ready entry to the lane HEAD, the landing target's HEAD and the review ledger's open findings.
-func readyStamp(repo *worktree.Repo, lane, head string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, _, _ := proc.Git(ctx, repo.Main, "rev-parse", "HEAD")
-	ledger := ""
-	if worktree.LaneReviewReader != nil {
-		if v, err := worktree.LaneReviewReader(lane); err == nil {
-			ledger = fmt.Sprint(v.Found, v.ID, v.Reviewed, v.Repo, v.Stop, v.Phase, v.Open) // fmt prints maps in key order
-		}
-	}
-	return head + " " + strings.Join(out, "") + " " + ledger
-}
-
-// readyAtTip reports whether lane is queued ready and its .ready stamp still matches HEAD, target HEAD, and ledger.
-func readyAtTip(repo *worktree.Repo, j laneJob, base string) bool {
-	queued := slices.ContainsFunc(worktree.Queued(repo.Main), func(q worktree.QueuedLane) bool {
-		return q.Lane == j.lane && q.Reason == worktree.QueueReady
-	})
-	if !queued {
-		return false
-	}
-	stamp, _ := os.ReadFile(base + ".ready")
-	head := laneHead(j.lane)
-	if head == "" || strings.TrimSpace(string(stamp)) != readyStamp(repo, j.lane, head) || !laneClean(j.lane) {
-		return false
-	}
-	entries, err := worktree.List(repo)
-	i := slices.IndexFunc(entries, func(e worktree.Entry) bool { return paths.SamePath(e.Path, j.lane) })
-	if err != nil || i < 0 || entries[i].Busy != "" {
-		return false // a busy or unlisted lane is judged afresh
-	}
-	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
-	return !verdictHold(j, &worktree.QueuedLane{})
-}
-
+// judgeLane sweeps empty lanes, notifies on holds/restrictions, or enqueues ready lanes onto the Lanes v2 train.
 func judgeLane(j laneJob, base string) {
 	if !paths.IsDir(j.lane) {
-		laneDone(j, base) // already landed and removed
+		cleanLaneFiles(base)
 		lateVerdict(j)
 		return
 	}
-	repo, err := worktree.ResolveRepo(j.lane)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	store, err := lane.OpenStore(j.lane)
 	if err != nil {
-		queueLane(j, worktree.QueuedLane{Lane: j.lane, Reason: "not a lane of a readable repo", Detail: err.Error()})
+		notifyHold(j, "not a lane of a readable repo: "+err.Error())
 		return
 	}
-	if readyAtTip(repo, j, base) {
-		return // already queued ready at this tip; judging again would only rerun the gate
+	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
+	head, err := gitx.New(j.lane).RevParse(ctx, "HEAD")
+	if err != nil || head == "" {
+		notifyHold(j, "HEAD unreadable")
+		return
 	}
-	inspected := laneHead(j.lane)
-	stamp := ""
-	if inspected != "" {
-		stamp = readyStamp(repo, j.lane, inspected) // taken before the inspection: a main that moves meanwhile voids it
+	target := landTarget(store.MainDir)
+	empty, dirty, err := laneState(ctx, store.MainDir, j.lane, target)
+	if err != nil {
+		notifyHold(j, "status unreadable: "+err.Error())
+		return
 	}
-	q, hold, empty := inspectLane(j, repo, base)
-	switch {
-	case empty:
-		laneDone(j, base)
-		if q.Branch != "" && inspected != "" && laneHead(j.lane) == inspected { // a commit since the inspection keeps it
-			_ = worktree.RemoveEmptyLane(repo, j.lane, q.Branch, inspected) // no commits, nothing uncommitted; busy lanes are kept
-		}
-	case hold:
-		queueLane(j, q)
-		if q.Reason == worktree.QueueStaged {
-			worktree.EnsureDrainer(repo)
-		}
-	default:
-		q.Reason, q.QueuedAt = worktree.QueueReady, time.Now().Unix() // fresh: an older stamp hides it
-		if inspected != "" {
-			_ = os.WriteFile(base+".ready", []byte(stamp), 0o600) // binds the entry to this state
-		}
-		queueLane(j, q) // the main session lands it; the worker never touches the live checkout
+	if empty && !dirty {
+		cleanLaneFiles(base)
+		_, _ = adapter.HandleRemove(ctx, adapter.RemoveInput{
+			WorktreePath: j.lane, CWD: store.MainDir, DeleteBranch: true, IsInUse: worktree.InUseBy,
+		})
+		return
+	}
+	if reason := holdReason(j, store.MainDir, target, dirty); reason != "" {
+		notifyHold(j, reason)
+		return
+	}
+	if j.verdict != "none" && !reviewedThisHead(j.lane, target) {
+		startReview(j, target)
+	}
+	if _, err := train.Enqueue(ctx, nil, store.MainDir, target, filepath.Base(j.lane), head); err != nil {
+		_, _ = worktree.ReportFailure(worktree.FailuresDir(), worktree.Failure{
+			Kind: worktree.FailLaneGate, Subject: filepath.Base(j.lane), Summary: "enqueue failed: " + err.Error(), Log: laneLandCmd(j.lane),
+		})
+		notifyHold(j, "enqueue failed: "+err.Error())
 	}
 }
 
-// laneDone clears a lane that has nothing left to land: its queue entry and the worker's own files.
-func laneDone(j laneJob, base string) {
-	if err := worktree.Dequeue(j.lane); err != nil && j.session != "" {
-		laneNotice(j.session, "lane "+filepath.Base(j.lane)+" is done but its land-queue entry stays: "+err.Error())
-	}
-	for _, f := range []string{base + ".verdicts", base + ".log", base + ".ready"} {
+func cleanLaneFiles(base string) {
+	for _, f := range []string{base + ".verdicts", base + ".log"} {
 		_ = os.Remove(f)
 	}
 }
 
-// inspectLane reads the lane's state: empty when it has nothing to land, hold (with q filled) when it must wait.
-var inspectLane = func(j laneJob, repo *worktree.Repo, base string) (q worktree.QueuedLane, hold, empty bool) {
-	j.verdict = laneVerdictOf(base, j.lane, j.verdict) // re-read: a sibling run may have finished meanwhile
-	q = worktree.QueuedLane{Lane: j.lane, Repo: repo.Main, Task: j.task}
-	entries, err := worktree.List(repo)
-	i := slices.IndexFunc(entries, func(e worktree.Entry) bool { return paths.SamePath(e.Path, j.lane) })
-	if err != nil || i < 0 {
-		q.Reason, q.Next = "lane not listed", laneLandCmd(j.lane)
-		return q, true, false
+func laneState(ctx context.Context, mainDir, lanePath, target string) (empty, dirty bool, err error) {
+	st, err := gitx.New(lanePath).StatusV2(ctx)
+	if err != nil {
+		return false, false, err
 	}
-	e := entries[i]
-	q.Branch = e.Branch
-	if e.Ahead == 0 && !e.Dirty && len(e.Problems) == 0 && !e.DivergenceUnknown() {
-		return q, false, true // nothing to land: no commits ahead, nothing uncommitted
+	dirty = len(st) > 0
+	baseRef := cmp.Or(target, "HEAD")
+	mainHead, err := gitx.New(mainDir).RevParse(ctx, baseRef)
+	if err != nil {
+		return false, dirty, err
 	}
-	return q, laneHold(j, e, repo, &q), false
+	cnt, err := gitx.New(lanePath).Read(ctx, "rev-list", "--count", mainHead+"..HEAD")
+	if err != nil {
+		return false, dirty, err
+	}
+	return strings.TrimSpace(string(cnt)) == "0", dirty, nil
 }
 
-// laneHold fills q's reason and next step when the lane must not land by itself; false lets it land.
-func laneHold(j laneJob, e worktree.Entry, repo *worktree.Repo, q *worktree.QueuedLane) bool {
-	if verdictHold(j, q) {
-		return true
+func holdReason(j laneJob, mainDir, target string, dirty bool) string {
+	switch {
+	case j.job != "" && j.verdict == laneUnfinished:
+		return "job cut off before it finished (retry with claude-code agents ask --retry " + j.job + " --recover)"
+	case j.verdict == laneUnfinished || j.done != nil && !j.done():
+		return "leaf or job not finished"
+	case j.verdict == "missing":
+		return "leaf report has no UNFIXED line"
+	case dirty:
+		return "uncommitted edits in lane"
 	}
-	land := laneLandCmd(j.lane)
-	switch coll := worktree.CollectorOf(repo, j.lane); {
-	case coll != "": // lanes converge in their collector first; the head verifies once, when the collector lands
-		q.Reason = "a collector is open"
-		q.Next = "claude-code worktree collapse " + coll + " " + filepath.Base(j.lane)
-	case len(e.Problems) > 0 || e.Busy != "" || e.DivergenceUnknown():
-		why := cmp.Or(e.Busy, strings.Join(e.Problems, "; "), "divergence unknown")
-		q.Reason, q.Detail, q.Next = "lane busy or unreadable", capText(why), land+" once it is free"
-	default:
-		target := landTarget(repo) // read once for the changed-file, comment-only and gate steps
-		if hit := dropCommentOnly(j.lane, target, restrictionFiles(laneChanged(j.lane, target))); len(hit) > 0 {
-			q.Reason, q.Detail = "adds a restriction, waits for the owner's yes", capText(strings.Join(hit, ", "))
-			q.Next = "after the owner's yes: " + land
-			return true
-		}
-		if holder, busy := worktree.LandRunHolder(repo); busy { // staged lanes skip the per-lane review
-			q.Reason, q.Detail, q.Next = worktree.QueueStaged, "land lock held by "+holder, worktree.StagedNext
-			q.QueuedAt = time.Now().Unix()
-			return true
-		}
-		return gateHold(j, target, q)
+	if who, _ := worktree.InUseBy(j.lane); who != "" {
+		return "lane busy: " + capText(who)
 	}
-	return true
+	if hit := dropCommentOnly(j.lane, target, restrictionFiles(laneChanged(j.lane, target))); len(hit) > 0 {
+		return "adds a restriction, waits for owner yes: " + capText(strings.Join(hit, ", "))
+	}
+	_ = mainDir
+	return ""
 }
 
-// gateHold runs the lane's build + vet and reads its review ledger: not ready holds, ready names the gate result.
-func gateHold(j laneJob, base string, q *worktree.QueuedLane) bool {
-	if j.verdict != "none" && !reviewedThisHead(j.lane, base) {
-		startReview(j, base, *q)
+func notifyHold(j laneJob, reason string) {
+	if j.session != "" {
+		laneNotice(j.session, "lane "+filepath.Base(j.lane)+" held ("+reason+"); next: "+laneLandCmd(j.lane))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), laneGateTimeout) // after the loop, which can run long
-	defer cancel()
-	detail, hold := worktree.LaneReadiness(ctx, j.lane, base)
-	if hold == "" {
-		q.Detail = detail
-		return false
-	}
-	q.Reason, q.Detail = "build, vet or review not clean", capText(detail)
-	q.Next = "cd " + j.lane + " && claude-code review loop --base " + base + " (fix build or vet first), then " + laneLandCmd(j.lane)
-	return true
 }
 
 // landTarget is the main checkout's branch lanes land on ("" when unreadable).
-func landTarget(repo *worktree.Repo) string {
+func landTarget(mainDir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, _, _ := proc.Git(ctx, repo.Main, "symbolic-ref", "--short", "HEAD")
+	out, _, _ := proc.Git(ctx, mainDir, "symbolic-ref", "--short", "HEAD")
 	return strings.Join(out, "")
 }
 
-// reviewedThisHead reports whether a review ledger already covers the lane's current patch.
-func reviewedThisHead(lane, base string) bool {
-	if worktree.LaneReviewReader == nil {
-		return false
-	}
-	v, err := worktree.LaneReviewReader(lane)
-	if err != nil || !v.Found || v.Reviewed == "" {
-		return false
-	}
+// reviewedThisHead reports whether Lanes v2 review notes already cover the lane's current patch.
+func reviewedThisHead(lanePath, base string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	id, err := worktree.PatchID(ctx, lane, base)
-	return err == nil && id != "" && id == v.Reviewed
+	v, ok, err := review.NewStore(lanePath).RecordedForRange(ctx, cmp.Or(base, "main"), "HEAD")
+	return err == nil && ok && v.Clean
 }
 
-// startReview runs the lane's review loop for a leaf that ended with UNFIXED items; the queue shows it "in review".
-func startReview(j laneJob, base string, q worktree.QueuedLane) {
-	q.Reason, q.Detail, q.Next = "in review", capText(j.verdict), "the review loop is running in "+j.lane+"; it lands when clean"
-	queueLane(j, q)
+// startReview runs the lane's review loop for a leaf that ended with UNFIXED items.
+func startReview(j laneJob, base string) {
 	ctx, cancel := context.WithTimeout(context.Background(), laneReviewTimeout)
 	defer cancel()
 	self, err := os.Executable()
 	if err != nil {
 		return
 	}
-	cmd := exec.CommandContext(ctx, self, "review", "loop", "--base", base)
+	cmd := exec.CommandContext(ctx, self, "review", "loop", "--base", cmp.Or(base, "main"))
 	cmd.Dir = j.lane
-	_ = cmd.Run() // a failed loop shows in the ledger, which LaneReadiness reads next
-}
-
-// laneReviewTimeout bounds one lane's review loop.
-const laneReviewTimeout = 45 * time.Minute
-
-// laneGateTimeout bounds the worker's build + vet of one lane.
-const laneGateTimeout = 10 * time.Minute
-
-// verdictHold holds a lane whose run is not finished or whose report has no UNFIXED line.
-func verdictHold(j laneJob, q *worktree.QueuedLane) bool {
-	land := laneLandCmd(j.lane)
-	switch {
-	case j.job != "" && j.verdict == laneUnfinished:
-		q.Reason = "job cut off before it finished"
-		q.Next = "continue it: claude-code agents ask --retry " + j.job + " --recover --runner pi|cli, or " + land
-	case j.verdict == laneUnfinished || j.done != nil && !j.done():
-		q.Reason, q.Next = "leaf or job not finished", "once it hands back, "+land
-	case j.verdict == "missing":
-		q.Reason, q.Next = "leaf report has no UNFIXED line", "read the report, finish the work in "+j.lane+", then "+land
-	default: // UNFIXED items start the review flow in gateHold; none lands as ready
-		return false
-	}
-	return true
+	_ = cmd.Run()
 }
 
 // laneLandCmd is the land command for lane; flags go before the name.
-func laneLandCmd(lane string) string {
-	return "claude-code worktree land --resolve-agent " + worktree.DefaultResolveAgent + " " + filepath.Base(lane)
+func laneLandCmd(lanePath string) string {
+	return "claude-code worktree land " + filepath.Base(lanePath)
 }
 
-// laneTextCap bounds a queue detail, so one lane's line stays one line.
+// laneTextCap bounds a notice detail, so one lane's line stays one line.
 const laneTextCap = 300
 
 func capText(s string) string {
@@ -394,13 +292,13 @@ func capText(s string) string {
 }
 
 // laneChanged is the files the lane's commits change against the main checkout's branch.
-func laneChanged(lane, target string) []string {
+func laneChanged(lanePath, target string) []string {
 	if target == "" {
 		return []string{"(land target unknown)"} // fail closed: no auto-land without the diff
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	files, ok, _ := proc.Git(ctx, lane, "diff", "--name-only", target+"...HEAD")
+	files, ok, _ := proc.Git(ctx, lanePath, "diff", "--name-only", target+"...HEAD")
 	if !ok {
 		return []string{"(diff unreadable)"}
 	}
@@ -417,13 +315,13 @@ func restrictionFiles(files []string) []string {
 }
 
 // dropCommentOnly drops Go files whose tokens match the merge base's once comments are ignored; directives count.
-func dropCommentOnly(lane, target string, files []string) []string {
+func dropCommentOnly(lanePath, target string, files []string) []string {
 	if target == "" {
 		return files
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	mb, ok, _ := proc.Git(ctx, lane, "merge-base", target, "HEAD")
+	mb, ok, _ := proc.Git(ctx, lanePath, "merge-base", target, "HEAD")
 	if !ok || len(mb) == 0 {
 		return files
 	}
@@ -431,8 +329,8 @@ func dropCommentOnly(lane, target string, files []string) []string {
 		if !strings.HasSuffix(f, ".go") {
 			return false
 		}
-		oldSrc, ok1, _ := proc.Git(ctx, lane, "show", mb[0]+":"+f)
-		newSrc, ok2, _ := proc.Git(ctx, lane, "show", "HEAD:"+f)
+		oldSrc, ok1, _ := proc.Git(ctx, lanePath, "show", mb[0]+":"+f)
+		newSrc, ok2, _ := proc.Git(ctx, lanePath, "show", "HEAD:"+f)
 		return ok1 && ok2 && sameGoTokens(strings.Join(oldSrc, "\n"), strings.Join(newSrc, "\n"))
 	})
 }
@@ -479,35 +377,4 @@ func lateVerdict(j laneJob) {
 // laneNotice appends a lane-land notice to the session's inbox; a failed append is dropped.
 func laneNotice(session, text string) {
 	_ = worktree.Append(session, worktree.Notice{TS: time.Now().Unix(), Kind: "lane-land", From: "lane-land", Text: text})
-}
-
-// queueLane writes q, retrying a busy queue lock with backoff; a lane still unqueued is broadcast, never dropped.
-func queueLane(j laneJob, q worktree.QueuedLane) {
-	q.Lane = j.lane
-	q.Next = cmp.Or(q.Next, laneLandCmd(j.lane))
-	err := enqueueRetry(q)
-	if err == nil {
-		return
-	}
-	if errors.Is(err, paths.ErrLockTimeout) {
-		_, _ = worktree.ReportFailure(worktree.FailuresDir(), worktree.Failure{Kind: worktree.FailLaneGate,
-			Subject: filepath.Base(j.lane), Summary: "not queued: land-queue lock busy", Log: q.Next})
-	}
-	if j.session != "" {
-		laneNotice(j.session, "lane "+filepath.Base(j.lane)+" "+q.Reason+" but the land queue is unwritable ("+err.Error()+
-			"); next: "+q.Next)
-	}
-}
-
-// enqueueRetry tries short lock waits with doubling pauses until laneQueueBudget is spent.
-func enqueueRetry(q worktree.QueuedLane) error {
-	deadline, pause := time.Now().Add(laneQueueBudget), laneQueuePause
-	for {
-		err := worktree.EnqueueWithin(laneQueueAttempt, q)
-		if err == nil || !errors.Is(err, paths.ErrLockTimeout) || time.Now().Add(pause).After(deadline) {
-			return err
-		}
-		time.Sleep(pause)
-		pause *= 2
-	}
 }

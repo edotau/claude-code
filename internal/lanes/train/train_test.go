@@ -199,29 +199,6 @@ func waitForCancelInFakeRung(rCtx context.Context, canceled *atomic.Bool) gate.R
 	}
 }
 
-func TestShadowCompareMatchAndConflict(t *testing.T) {
-	mainDir, baseOID := initTrainTestRepo(t)
-	ctx := context.Background()
-
-	targetAfter := createCommitOnBranch(t, mainDir, "target-adv", baseOID, "main_only.txt", "main\n")
-	laneTip := createCommitOnBranch(t, mainDir, "feature", baseOID, "feat.txt", "feat\n")
-	v1Landed, _, err := gitx.New(mainDir).Replay(ctx, targetAfter, baseOID, laneTip)
-	if err != nil {
-		t.Fatalf("Replay failed: %v", err)
-	}
-
-	res := ShadowCompare(ctx, mainDir, baseOID, targetAfter, laneTip, v1Landed)
-	if res.Err != nil || res.Conflict || !res.Match || res.V1TreeOID == "" || res.V1TreeOID != res.V2TreeOID {
-		t.Fatalf("expected ShadowCompare match, got %+v", res)
-	}
-
-	conflictTip := createCommitOnBranch(t, mainDir, "conflict-feat", baseOID, "main_only.txt", "clash\n")
-	cRes := ShadowCompare(ctx, mainDir, baseOID, targetAfter, conflictTip, v1Landed)
-	if !cRes.Conflict || cRes.Match {
-		t.Fatalf("expected ShadowCompare conflict, got %+v", cRes)
-	}
-}
-
 func recordCleanReview(t *testing.T, ctx context.Context, rv *review.Store, baseOID, tipOID string) {
 	t.Helper()
 	pid, err := rv.PatchID(ctx, baseOID, tipOID)

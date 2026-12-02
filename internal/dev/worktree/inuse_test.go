@@ -457,10 +457,7 @@ func TestInUseByRealProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dest, err := Create(repo, "busy", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	dest := testCreateWorktree(t, repo, "busy", "")
 
 	cmd := exec.Command("sleep", "30")
 	cmd.Dir = dest

@@ -1,16 +1,13 @@
 package ask
 
 import (
-	"cmp"
 	"context"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
-	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -39,7 +36,7 @@ func landable(d *reviewLoop, stop string) bool {
 	})
 }
 
-// landReviewLoop routes through Lanes v2 train when enabled, else delegates to v1 worktree.Land.
+// landReviewLoop routes reviewed lanes through the Lanes v2 merge train.
 func landReviewLoop(ctx context.Context, d *reviewLoop) error {
 	repo, err := worktree.ResolveRepo(d.root)
 	if err != nil {
@@ -53,14 +50,5 @@ func landReviewLoop(ctx context.Context, d *reviewLoop) error {
 	if d.o.Format == helptext.JSON {
 		out = os.Stderr // stdout already holds the single JSON result
 	}
-	if adapter.EngineV2Enabled() {
-		return landReviewLoopV2(ctx, repo, d, out)
-	}
-	_, err = worktree.Land(ctx, repo, worktree.LandRequest{
-		Name: filepath.Base(d.root), ResolveAgent: cmp.Or(d.o.ResolveAgent, d.fixer),
-		Out: out, Err: os.Stderr,
-		ShowPlan:     func(*worktree.LandPlan) {},
-		ShowResolved: func(*worktree.LandResult) {},
-	})
-	return err
+	return landReviewLoopV2(ctx, repo, d, out)
 }

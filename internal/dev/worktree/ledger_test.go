@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -63,16 +62,11 @@ func TestLedgerLifecycle(t *testing.T) {
 }
 
 func (fx *ledgerLifecycle) create(t *testing.T) {
-	var log bytes.Buffer
-	var err error
-	fx.dest, err = Create(fx.repo, "ledgered", CreateOptions{Log: &log})
-	if err != nil {
+	fx.dest = testCreateWorktree(t, fx.repo, "ledgered", "")
+	fx.base = revParse(t, fx.main, "HEAD")
+	if err := OpenLedger(fx.main, "ledgered", fx.dest, "worktree-ledgered", fx.base, "HEAD", "s1"); err != nil {
 		t.Fatal(err)
 	}
-	if log.Len() != 0 {
-		t.Fatalf("create warnings: %s", log.String())
-	}
-	fx.base = revParse(t, fx.main, "HEAD")
 	requireContains(t, "fresh ledger", ledgerFile(t, fx.main, "ledgered"),
 		"# Worktree ledgered\n", "- Status: open\n", "- Base: "+fx.base+" (HEAD)\n")
 }
@@ -120,35 +114,6 @@ func (fx *ledgerLifecycle) reopen(t *testing.T) {
 	requireContains(t, "reopened ledger", ledgerFile(t, fx.main, "ledgered"), "- Status: open\n", "reopened")
 }
 
-// Regression: force-removing a dirty or unmerged worktree must still record the ledger close.
-func TestCleanForceClosesLedger(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	var log bytes.Buffer
-	dest, err := Create(repo, "forced", CreateOptions{Log: &log})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.Len() != 0 {
-		t.Fatalf("create warnings: %s", log.String())
-	}
-	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged work")
-
-	result, err := CleanForce(repo, "forced", false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Removed {
-		t.Fatalf("want removal, got refusal: %s", result.Reason)
-	}
-	text := ledgerFile(t, repo.Main, "forced")
-	for _, want := range []string{"- Status: closed\n", "## Closed\n", "- Via: clean --force\n", "- Branch: deleted\n"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("ledger after clean --force missing %q:\n%s", want, text)
-		}
-	}
-}
-
 // Documents the two false-no-error cases: a plain non-repo directory and a repo with no ledger for its checkout.
 func TestAppendLedgerOutsideManagedWorktree(t *testing.T) {
 	ok, err := AppendLedger(t.TempDir(), "x", time.Now())
@@ -169,7 +134,17 @@ func TestAppendLedgerOutsideManagedWorktree(t *testing.T) {
 
 func ledgerSetup(t *testing.T, name string) (*Repo, string, string) {
 	t.Helper()
-	return copyLaneFixture(t, name, "")
+	t.Setenv("HOME", t.TempDir())
+	main := gitRepo(t)
+	repo, err := ResolveRepo(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := testCreateWorktree(t, repo, name, "")
+	if err := OpenLedger(repo.Main, name, dest, "worktree-"+name, revParse(t, repo.Main, "HEAD"), "HEAD", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	return repo, repo.Main, dest
 }
 
 // mergeKept commits work in dest, merges it into main and closes the ledger as `merge --no-clean` does.
@@ -183,12 +158,12 @@ func mergeKept(t *testing.T, main, dest, name, msg string) {
 	}
 }
 
-// Resume reopens with a fresh Opened section; the next close lists only new work and the final branch state.
+// Reopening a closed ledger appends a fresh Opened section; the next close lists only new work.
 func TestLedgerResumeAfterMergeKept(t *testing.T) {
-	repo, main, dest := ledgerSetup(t, "fx")
+	_, main, dest := ledgerSetup(t, "fx")
 	mergeKept(t, main, dest, "fx", "first work")
-	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "second work")
-	if err := resumeLedger(repo, "fx", dest, "s2"); err != nil {
+	base2 := revParse(t, main, "HEAD")
+	if err := OpenLedger(main, "fx", dest, "worktree-fx", base2, "HEAD", "s2"); err != nil {
 		t.Fatal(err)
 	}
 	text := ledgerFile(t, main, "fx")
@@ -196,11 +171,11 @@ func TestLedgerResumeAfterMergeKept(t *testing.T) {
 		t.Fatalf("resume did not reopen with a new Opened section:\n%s", text)
 	}
 	requireContains(t, "resumed ledger", text, "\n## Opened\n", "- Session: s2\n")
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "second work")
+	head2 := revParse(t, dest, "HEAD")
 	gitRun(t, main, "merge", "-q", "--no-edit", "worktree-fx")
-	var warn bytes.Buffer
-	res, err := cleanWithLog(repo, "fx", false, &warn)
-	if err != nil || !res.Removed || warn.Len() != 0 {
-		t.Fatalf("clean: %+v %v %s", res, err, warn.String())
+	if err := CloseLedger(main, "fx", LedgerClose{Via: "clean", Head: head2, BranchDeleted: true}); err != nil {
+		t.Fatal(err)
 	}
 	text = ledgerFile(t, main, "fx")
 	last := text[strings.LastIndex(text, "\n## Closed\n"):]

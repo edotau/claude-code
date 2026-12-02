@@ -1,13 +1,13 @@
 package lane
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +15,8 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
+	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/memory/memtest"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -107,47 +109,6 @@ func TestLaneLandSameGoTokens(t *testing.T) {
 	}
 }
 
-const firstQueued, laterQueued = 100, 200
-
-func mustQueue(t *testing.T, q worktree.QueuedLane) {
-	t.Helper()
-	if err := worktree.EnqueueWithin(10*time.Second, q); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// EnqueueWithin twice keeps one entry and its first time; Dequeue twice leaves no file.
-func TestLaneLandQueueIdempotent(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	main, lane := t.TempDir(), t.TempDir()
-	mustQueue(t, worktree.QueuedLane{Lane: lane, Repo: main, Reason: "uncommitted work", QueuedAt: firstQueued})
-	mustQueue(t, worktree.QueuedLane{Lane: lane, Repo: main, Reason: "unfixed items", QueuedAt: laterQueued})
-	got := worktree.Queued(main)
-	if len(got) != 1 || got[0].QueuedAt != laterQueued || got[0].Reason != "unfixed items" {
-		t.Fatalf("queue after two enqueues = %+v", got)
-	}
-	for range 2 {
-		if err := worktree.Dequeue(lane); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := os.Stat(worktree.LandQueueFile()); !os.IsNotExist(err) {
-		t.Fatalf("queue file after dequeue: %v", err)
-	}
-}
-
-func TestLaneLandQueueDropsRemovedLane(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	main, lane := t.TempDir(), t.TempDir()
-	mustQueue(t, worktree.QueuedLane{Lane: lane, Repo: main, Reason: "uncommitted work"})
-	if err := os.Remove(lane); err != nil {
-		t.Fatal(err)
-	}
-	if got := worktree.Queued(main); len(got) != 0 {
-		t.Fatalf("a removed lane stays queued: %+v", got)
-	}
-}
-
 func TestJobDoneReloadsRecord(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	rec := agent.NewRecord("claude", agent.RunOptions{Prompt: "p"}, time.Now())
@@ -186,96 +147,41 @@ func TestHandbackVerdictReadsTypedStatus(t *testing.T) {
 
 func TestLaneQueueOncePerSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	main, a, b := t.TempDir(), t.TempDir(), t.TempDir()
-	initEmptyRepo(t, main)
-	main = paths.Canon(main)
-	tip := int64(0)
-	laneTipTime = func(string) int64 { return tip }
-	t.Cleanup(func() { laneTipTime = func(string) int64 { return 0 } })
-	mustQueue(t, worktree.QueuedLane{Lane: a, Repo: main, Reason: "uncommitted work", QueuedAt: firstQueued})
-	mustQueue(t, worktree.QueuedLane{Lane: b, Repo: main, Reason: "unfixed items", QueuedAt: firstQueued})
+	main := hosttest.Repo(t)
+	head := strings.TrimSpace(hosttest.In(t, main, "rev-parse", "HEAD"))
+	ctx := context.Background()
+	if _, err := train.Enqueue(ctx, nil, main, "main", "lane-a", head); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := train.Enqueue(ctx, nil, main, "main", "lane-b", head); err != nil {
+		t.Fatal(err)
+	}
 	if got := laneQueueContext(main, "s1"); strings.Count(got, "land queue:") != 2 {
 		t.Fatalf("first prompt = %q", got)
 	}
 	if got := laneQueueContext(main, "s1"); got != "" {
 		t.Fatalf("unchanged queue printed again: %q", got)
 	}
-	mustQueue(t, worktree.QueuedLane{Lane: a, Repo: main, Reason: "changed reason", QueuedAt: firstQueued})
-	if got := laneQueueContext(main, "s1"); !strings.Contains(got, "changed reason") || strings.Contains(got, "unfixed items") {
-		t.Fatalf("changed entry = %q", got)
-	}
-	if err := os.Remove(b); err != nil {
-		t.Fatal(err)
-	}
-	if got := laneQueueContext(main, "s1"); !strings.Contains(got, "1 lanes queued") || strings.Contains(got, filepath.Base(b)) {
-		t.Fatalf("missing lane = %q", got)
-	}
-	tip = firstQueued + 1
-	if got := laneQueueContext(main, "s1"); got != "" {
-		t.Fatalf("moved tip kept its entry: %q", got)
-	}
 }
 
 func TestJudgeCleanLaneIsQueuedNotLanded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	lane := paths.Canon(t.TempDir())
-	initEmptyRepo(t, lane)
-	inspect := inspectLane
-	t.Cleanup(func() { inspectLane = inspect })
-	inspectLane = func(j laneJob, repo *worktree.Repo, _ string) (worktree.QueuedLane, bool, bool) {
-		return worktree.QueuedLane{Lane: j.lane, Repo: repo.Main}, false, false
-	}
-	judgeLane(laneJob{lane: lane, verdict: "none"}, filepath.Join(t.TempDir(), "base"))
-	got := worktree.Queued("")
-	if len(got) != 1 || got[0].Lane != lane || !strings.Contains(got[0].Next, "worktree land") {
-		t.Fatalf("queue = %+v, want the clean lane queued with its land command", got)
-	}
-}
-
-func TestQueueLaneBusyLockIsReported(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	lane := paths.Canon(t.TempDir())
-	budget, attempt, pause := laneQueueBudget, laneQueueAttempt, laneQueuePause
-	t.Cleanup(func() { laneQueueBudget, laneQueueAttempt, laneQueuePause = budget, attempt, pause })
-	laneQueueBudget, laneQueueAttempt, laneQueuePause = 300*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
-	file := worktree.LandQueueFile()
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	main := hosttest.Repo(t)
+	ctx := context.Background()
+	out, err := adapter.HandleCreate(ctx, adapter.CreateInput{Name: "feat", CWD: main, SessionID: "t"}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if ran, err := paths.TryFileLock(file+".lock", time.Second, func() error {
-		queueLane(laneJob{lane: lane}, worktree.QueuedLane{Reason: "x"})
-		return nil
-	}); !ran || err != nil {
-		t.Fatalf("hold lock: ran=%v err=%v", ran, err)
+	if err := os.WriteFile(filepath.Join(out.Path, "f.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	fails, err := worktree.ListFailures(worktree.FailuresDir())
-	if err != nil || len(fails) != 1 || fails[0].Subject != filepath.Base(lane) || fails[0].Kind != worktree.FailLaneGate {
-		t.Fatalf("failures = %+v, err %v", fails, err)
-	}
-}
-
-var (
-	emptyOnce sync.Once
-	emptyTmpl string
-	emptyErr  error
-)
-
-// initEmptyRepo makes dir a `git init -q` repo by copying a template built once per package run.
-func initEmptyRepo(t *testing.T, dir string) {
-	t.Helper()
-	emptyOnce.Do(func() {
-		if emptyTmpl, emptyErr = os.MkdirTemp("", "hook-git-tmpl-*"); emptyErr != nil {
-			return
-		}
-		if out, err := exec.Command("git", "-C", emptyTmpl, "init", "-q").CombinedOutput(); err != nil {
-			emptyErr = fmt.Errorf("%v %s", err, out)
-		}
-	})
-	if emptyErr != nil {
-		t.Skipf("git init: %v", emptyErr)
-	}
-	if err := hosttest.CopyTree(emptyTmpl, dir); err != nil {
-		t.Fatalf("copy template repo: %v", err)
+	hosttest.In(t, out.Path, "add", "f.txt")
+	hosttest.In(t, out.Path, "commit", "-q", "-m", "feat")
+	judgeLane(laneJob{lane: out.Path, verdict: "none"}, filepath.Join(t.TempDir(), "base"))
+	got, err := train.ListQueue(ctx, main, "main")
+	if err != nil || len(got) != 1 || got[0].Lane != "feat" {
+		t.Fatalf("queue = %+v, err=%v; want feat queued on Lanes v2", got, err)
 	}
 }
 
@@ -291,31 +197,29 @@ func TestMain(m *testing.M) {
 		f()
 	}
 	hosttest.Cleanup()
-	if emptyTmpl != "" {
-		_ = os.RemoveAll(emptyTmpl)
-	}
 	cleanup()
 	os.Exit(code)
 }
 
-// BenchmarkLaneQueueContext runs the real hook over queued lanes that are real checkouts, so each lane costs a git log.
+// BenchmarkLaneQueueContext times steady prompt-time queue polling over Lanes v2 refs.
 func BenchmarkLaneQueueContext(b *testing.B) {
 	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
 	main := paths.Canon(b.TempDir())
-	git := func(dir string, args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", main}, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			b.Skipf("git %v: %v %s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
-	git(main, "init", "-q")
-	git(main, "commit", "--allow-empty", "-q", "-m", "init")
+	git("init", "-q", "-b", "main")
+	git("commit", "--allow-empty", "-q", "-m", "init")
+	head := git("rev-parse", "HEAD")
+	ctx := context.Background()
 	for i := range 6 {
-		lane := filepath.Join(paths.Canon(b.TempDir()), fmt.Sprintf("lane%d", i))
-		git(main, "worktree", "add", "-q", "-b", fmt.Sprintf("wt%d", i), lane)
-		q := worktree.QueuedLane{Lane: paths.Canon(lane), Repo: main, Reason: "uncommitted work", QueuedAt: time.Now().Unix() + 3600}
-		if err := worktree.EnqueueWithin(10*time.Second, q); err != nil {
+		if _, err := train.Enqueue(ctx, nil, main, "main", fmt.Sprintf("lane%d", i), head); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -326,52 +230,5 @@ func BenchmarkLaneQueueContext(b *testing.B) {
 		if got := laneQueueContext(main, fmt.Sprintf("s%d", i)); strings.Count(got, "land queue:") != 6 {
 			b.Fatalf("queue context = %q", got)
 		}
-	}
-}
-
-// BenchmarkLaneQueueContextGit times the steady queue check with the real git tip-time seam over real lanes.
-func BenchmarkLaneQueueContextGit(b *testing.B) {
-	previous := laneTipTime
-	laneTipTime = worktree.HeadCommitTime
-	b.Cleanup(func() { laneTipTime = previous })
-	for _, count := range []int{1, 8} {
-		b.Run(fmt.Sprintf("lanes=%d", count), func(b *testing.B) {
-			hosttest.HermeticEnv(b)
-			main := paths.Canon(b.TempDir())
-			git := func(args ...string) {
-				b.Helper()
-				cmd := exec.Command("git", args...)
-				cmd.Dir = main
-				if out, err := cmd.CombinedOutput(); err != nil {
-					b.Fatalf("git %v: %v: %s", args, err, out)
-				}
-			}
-			git("init", "-q")
-			git("-c", "user.name=bench", "-c", "user.email=bench@example.org", "commit", "--allow-empty", "-qm", "init")
-			git("repack", "-ad")
-			root := paths.Canon(b.TempDir())
-			for index := range count {
-				branch := fmt.Sprintf("lane%d", index)
-				lane := filepath.Join(root, branch)
-				git("worktree", "add", "-q", "-b", branch, lane)
-				tip := laneTipTime(lane)
-				if tip <= 0 {
-					b.Fatalf("no commit time for %s", lane)
-				}
-				queued := worktree.QueuedLane{Lane: lane, Repo: main, Branch: branch, Reason: "uncommitted work", QueuedAt: tip}
-				if err := worktree.EnqueueWithin(10*time.Second, queued); err != nil {
-					b.Fatal(err)
-				}
-			}
-			if got := laneQueueContext(main, "bench"); got == "" {
-				b.Fatal("missing initial queue context")
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				if got := laneQueueContext(main, "bench"); got != "" {
-					b.Fatalf("unchanged queue printed again: %q", got)
-				}
-			}
-		})
 	}
 }

@@ -161,23 +161,6 @@ func memoLooker(dir string) ([]Proc, error) {
 	return scanIn(dir)
 }
 
-// firstLook scans once and answers "nothing inside" from it; a busy dir is re-asked live so the settle loop sees exits.
-func firstLook() func(string) ([]Proc, error) {
-	if processesIn != nil || scanProcs == nil {
-		return liveLister()
-	}
-	all, err := scanProcs()
-	return func(dir string) ([]Proc, error) {
-		if err != nil {
-			return nil, err
-		}
-		if len(filterProcs(all, dir)) == 0 {
-			return nil, nil
-		}
-		return scanIn(dir)
-	}
-}
-
 // ancestry walks pid's parent chain so InUseBy can exclude the caller's own process tree.
 func ancestry(pid int) map[int]bool {
 	seen := map[int]bool{}

@@ -2,11 +2,9 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
@@ -17,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // exitV2Conflict is the exit code for a v2 land that hit a conflict or gate failure.
@@ -73,7 +72,7 @@ func v2List(repo *worktree.Repo, format string) int {
 		return 0
 	}
 	for _, m := range metas {
-		fmt.Printf("%-24s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n", m.Name, m.Branch, oidSuffix(m.Base), m.Port, m.Path)
+		fmt.Printf("%-24s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n", m.Name, m.Branch, oidSuffix(m.Base), m.Port, textutil.ShellQuote(m.Path))
 	}
 	return 0
 }
@@ -184,7 +183,7 @@ func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply bool) int {
 	opt := sweep.SweepOptions{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		TargetRef: "HEAD", Force: force, DeleteBranches: true, DryRun: dryRun || !apply,
-		IsInUse: worktree.InUseBy,
+		CallerPID: os.Getpid(), IsInUse: worktree.InUseBy,
 	}
 	if name != "" {
 		opt.OnlyNames = []string{filepath.Base(name)}
@@ -215,51 +214,15 @@ func printV2Sweep(res sweep.SweepResult, dryRun, single bool) int {
 	for _, err := range res.Errors {
 		fmt.Printf("error:    %v\n", err)
 	}
+	if !single {
+		if dryRun {
+			fmt.Printf("%d eligible, %d refused — preview only, pass --yes to remove\n", len(res.Removed), len(res.Kept))
+		} else {
+			fmt.Printf("removed %d, refused %d\n", len(res.Removed), len(res.Kept))
+		}
+	}
 	if len(res.Errors) > 0 || single && len(res.Removed) == 0 {
 		return 1
 	}
 	return 0
-}
-
-// shadowSnap is the pre-land state the v1 land is compared against.
-type shadowSnap struct {
-	Base, TargetBefore, Tip string
-}
-
-// shadowBefore snapshots the lane and target before a v1 land; nil when shadow mode is off or unreadable.
-func shadowBefore(ctx context.Context, repo *worktree.Repo, name string) *shadowSnap {
-	if !adapter.ShadowEnabled() {
-		return nil
-	}
-	store, err := openV2Store(repo)
-	if err != nil {
-		return nil
-	}
-	tip, err := v2LaneTip(ctx, store, name)
-	if err != nil {
-		return nil
-	}
-	g := gitx.New(store.MainDir)
-	before, err := g.RevParse(ctx, "HEAD")
-	if err != nil {
-		return nil
-	}
-	out, err := g.Read(ctx, "merge-base", before, tip)
-	if err != nil {
-		return nil
-	}
-	return &shadowSnap{Base: strings.TrimSpace(string(out)), TargetBefore: before, Tip: tip}
-}
-
-// shadowAfter compares the v1 landed commit with the v2 in-memory replay; it never fails the land.
-func shadowAfter(ctx context.Context, repo *worktree.Repo, snap *shadowSnap, landed string) {
-	if snap == nil || landed == "" {
-		return
-	}
-	r := train.ShadowCompare(ctx, repo.Main, snap.Base, snap.TargetBefore, snap.Tip, landed)
-	if r.Err != nil && !errors.Is(r.Err, context.Canceled) {
-		fmt.Fprintf(os.Stderr, "[lanes-v2 shadow] error: %v\n", r.Err)
-		return
-	}
-	fmt.Fprintf(os.Stderr, "[lanes-v2 shadow] match=%t v2=%s v1=%s (%s)\n", r.Match, r.V2TreeOID, r.V1TreeOID, r.Elapsed)
 }

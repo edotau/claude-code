@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,75 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
+
+var (
+	fixture struct {
+		once sync.Once
+		dir  string
+		err  error
+	}
+	fixtureSeq atomic.Int64
+)
+
+func ensureFixtureRoot(t *testing.T) string {
+	t.Helper()
+	fixture.once.Do(func() {
+		fixture.dir, fixture.err = os.MkdirTemp("", "wt-fixtures-*")
+	})
+	if fixture.err != nil {
+		t.Fatal(fixture.err)
+	}
+	return fixture.dir
+}
+
+func copyFixtureTree(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := hosttest.CopyTree(src, dst); err != nil {
+		t.Fatalf("copy %s -> %s: %v", src, dst, err)
+	}
+}
+
+func readRef(t *testing.T, dir, ref string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, ".git", filepath.FromSlash(ref)))
+	if err != nil {
+		return revParse(t, dir, ref)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func revParse(t *testing.T, dir, ref string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", ref).Output()
+	if err != nil {
+		t.Fatalf("git rev-parse %s: %v", ref, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func testCreateWorktree(t *testing.T, repo *Repo, name, branch string) string {
+	t.Helper()
+	if branch == "" {
+		branch = "worktree-" + name
+	}
+	dest := filepath.Join(repo.Root, name)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo.Main, "worktree", "add", "-q", "-b", branch, dest, "HEAD")
+	return dest
+}
+
+func regressionFakeGit(t *testing.T, body string) {
+	t.Helper()
+	hosttest.SkipOnWindows(t, "sh script")
+	bin := t.TempDir()
+	script := filepath.Join(bin, "git")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
 
 // repoCopy builds the named template repo once (build fills it after hosttest.RepoAt) and returns a fresh copy of it.
 func repoCopy(t *testing.T, name string, once *sync.Once, build func(tmpl string)) string {
@@ -45,19 +115,6 @@ func gitRun(t *testing.T, dir string, args ...string) {
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.com")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
-}
-
-// failGit makes runGit return err for calls whose args match, and run the real git for every other call.
-func failGit(t *testing.T, match func(args []string) bool, err error) {
-	t.Helper()
-	original := runGit
-	t.Cleanup(func() { runGit = original })
-	runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
-		if match(args) {
-			return nil, err
-		}
-		return original(ctx, dir, env, args...)
 	}
 }
 
@@ -111,10 +168,7 @@ func TestResolveRepoFromMainSubdirAndLinkedWorktree(t *testing.T) {
 	}
 
 	// From inside a linked worktree, identity must also resolve to the same main.
-	linked, err := Create(repo, "linked", CreateOptions{})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	linked := testCreateWorktree(t, repo, "linked", "")
 	if repo3, err := ResolveRepo(linked); err != nil || repo3.Main != main {
 		t.Fatalf("ResolveRepo(linked) = %+v, %v", repo3, err)
 	}
@@ -188,36 +242,10 @@ func TestResolveWorktreeSymlinkAtDestination(t *testing.T) {
 	}
 }
 
-func TestCleanAtRefusesSymlinkedDest(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	t.Parallel()
-	repo := testRepo(t)
-	if err := os.MkdirAll(repo.Root, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := t.TempDir()
-	if err := os.WriteFile(filepath.Join(target, "keep"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dest := filepath.Join(repo.Root, "swapped")
-	if err := os.Symlink(target, dest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cleanAtWith(repo, "swapped", dest, false, nil, LedgerClose{Via: "clean"}); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("cleanAt on a symlinked dest: err = %v, want a symlink refusal", err)
-	}
-	if _, err := os.Stat(filepath.Join(target, "keep")); err != nil {
-		t.Fatalf("symlink target was touched: %v", err)
-	}
-}
-
 func TestResolveWorktreeResumesExisting(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
-	dest, err := Create(repo, "resume", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	dest := testCreateWorktree(t, repo, "resume", "")
 	again, err := resolveWorktreeBounded(repo, "resume")
 	if err != nil {
 		t.Fatalf("ResolveWorktree on existing worktree: %v", err)
@@ -255,18 +283,11 @@ func TestLegacyLaneResolutionAndDuplicate(t *testing.T) {
 	repo := testRepo(t)
 	repo.Legacy = repo.Root
 	repo.Root = filepath.Join(t.TempDir(), "new root")
-	dest, err := Create(repo, "old lane", CreateOptions{Branch: "old-lane"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	dest := testCreateWorktree(t, repo, "old lane", "old-lane")
 	repo.Root, repo.Legacy = repo.Legacy, repo.Root
 	got, err := resolveWorktreeBounded(repo, "old lane")
 	if err != nil || got != dest {
 		t.Fatalf("legacy resolution: %q, %v", got, err)
-	}
-	entries, err := List(repo)
-	if err != nil || len(entries) != 1 || !paths.SamePath(entries[0].Path, dest) {
-		t.Fatalf("legacy list: %v, %v", entries, err)
 	}
 	if err := os.MkdirAll(filepath.Join(repo.Root, "old lane"), 0o755); err != nil {
 		t.Fatal(err)
@@ -349,9 +370,8 @@ func TestMain(m *testing.M) {
 	scan := ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	auditCommand = ""
-	runLaneRound = func(context.Context, string, []string) {} // a test never runs a real review
-	// a detached drainer or audit worker would re-run this test binary in the background
-	drainSpawn, auditSpawn = func(string) bool { return false }, func() bool { return false }
+	// a detached audit worker would re-run this test binary in the background
+	auditSpawn = func() bool { return false }
 	code := m.Run()
 	cleanup()
 	if fixture.dir != "" {

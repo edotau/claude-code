@@ -441,7 +441,6 @@ func TestHookDomainMatchesRegistry(t *testing.T) {
 // TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
 func TestMain(m *testing.M) {
 	wireSeams()
-	worktree.LaneReviewReader = nil // land tests have no review ledger
 	agent.NoticeOut = io.Discard
 	agent.StubProxyForTest("http://127.0.0.1:9999", "rtr-secret-test") // the moved batch/envelope tests reach the proxy
 	agent.StubRefreshListingForTest()

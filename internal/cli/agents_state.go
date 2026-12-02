@@ -13,6 +13,10 @@ import (
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/sweep"
+	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -111,38 +115,67 @@ func collectPlans(r *stateReport, root string) error {
 }
 
 func collectLanes(r *stateReport, cwd string) error {
-	repo, err := worktree.ResolveRepo(cwd)
+	ctx := context.Background()
+	store, err := lane.OpenStore(cwd)
 	if err != nil {
 		return err
 	}
-	lanes, err := worktree.List(repo)
+	metas, err := store.List(ctx)
 	if err != nil {
 		return err
 	}
-	for _, lane := range lanes {
-		r.Lanes = append(r.Lanes, laneRow(lane))
+	g := gitx.New(store.MainDir)
+	for _, m := range metas {
+		r.Lanes = append(r.Lanes, laneMetaRow(ctx, g, m))
 	}
-	for _, q := range worktree.QueuedReadOnly(repo.Main) {
-		name := filepath.Base(q.Lane)
-		r.Landings = append(r.Landings, stateRow{strings.TrimSpace(name + ": " + q.Reason + " " + q.Detail), stateCommand("worktree", "land", name)})
+	if queued, err := train.ListQueue(ctx, store.MainDir, ""); err == nil {
+		for _, q := range queued {
+			r.Landings = append(r.Landings, stateRow{q.Lane + ": queued (" + worktree.ShortOID(q.TipOID) + ")", stateCommand("worktree", "land", "--drain")})
+		}
 	}
 	return nil
 }
 
-// laneRow offers clean for a merged clean lane, land otherwise; a dirty merged lane gets no command.
-func laneRow(lane worktree.Entry) stateRow {
-	name := filepath.Base(lane.Path)
-	fact := name + ": " + strings.Join(append(lane.StatusFlags(), lane.Problems...), ", ")
+// laneMetaRow offers clean for a merged clean lane, land otherwise; a dirty merged lane gets no command.
+func laneMetaRow(ctx context.Context, g *gitx.Runner, m lane.Meta) stateRow {
+	safety, _ := sweep.CheckBranchSafe(ctx, g, "HEAD", m.Branch)
+	dirty := laneDirtyCount(ctx, m.Path)
+	busy, _ := worktree.InUseBy(m.Path)
+	var flags []string
+	if safety.Safe {
+		flags = append(flags, "merged")
+	}
+	if dirty > 0 {
+		flags = append(flags, fmt.Sprintf("%d dirty", dirty))
+	}
+	if busy != "" {
+		flags = append(flags, "busy")
+	}
+	if len(flags) == 0 {
+		flags = append(flags, "active")
+	}
+	fact := m.Name + ": " + strings.Join(flags, ", ")
 	switch {
-	case lane.Dirty && lane.Merged:
-		_, files, _ := worktree.ReadDirty(context.Background(), lane.Path)
-		return stateRow{fact + fmt.Sprintf(", holds %d uncommitted files", len(files)), ""}
-	case lane.EligibleForClean():
-		return stateRow{fact, stateCommand("worktree", "clean", name)}
-	case lane.Merged:
+	case dirty > 0 && safety.Safe:
+		return stateRow{fact + fmt.Sprintf(", holds %d uncommitted files", dirty), ""}
+	case safety.Safe && dirty == 0 && busy == "":
+		return stateRow{fact, stateCommand("worktree", "clean", m.Name)}
+	case safety.Safe:
 		return stateRow{fact, stateCommand("worktree", "list")}
 	}
-	return stateRow{fact, stateCommand("worktree", "land", name)}
+	return stateRow{fact, stateCommand("worktree", "land", m.Name)}
+}
+
+func laneDirtyCount(ctx context.Context, dir string) int {
+	out, err := gitx.New(dir).Read(ctx, "status", "--porcelain")
+	if err != nil {
+		return 0
+	}
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed == "" {
+		return 0
+	}
+	return len(strings.Split(trimmed, "\n"))
 }
 
 func collectReviews(r *stateReport) error {

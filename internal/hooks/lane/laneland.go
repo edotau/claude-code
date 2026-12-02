@@ -4,6 +4,7 @@ package lane
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,6 +19,8 @@ import (
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -180,79 +183,21 @@ func leafReport(transcript string) string {
 // laneQueueMax caps the queue lines one prompt shows.
 const laneQueueMax = 5
 
-// laneTipTime is the commit time of the lane's branch tip (0 when unknown); a seam so tests need no git.
-var laneTipTime = worktree.HeadCommitTime
+// laneSeenMax caps the per-session seen history, newest kept.
+const laneSeenMax = 200
 
-// laneRefTime is the mtime of the lane's loose branch ref (0 when unknown); a seam so tests need no git.
-var laneRefTime = worktree.HeadRefTime
-
-// laneQueueWait bounds the tip reads; lanes still undecided then stay listed.
-const laneQueueWait = 300 * time.Millisecond
-
-type tipMove struct {
-	i     int
-	moved bool
+func laneQueueKey(q train.QueueItem) string {
+	return textutil.SHA256Hex(fmt.Appendf(nil, "%s|%s", q.Lane, q.TipOID))[:16]
 }
 
-// collectMoves records up to pending results into drop, giving up at laneQueueWait; returns the undecided count.
-func collectMoves(done <-chan tipMove, pending int, drop []bool) int {
-	timer := time.NewTimer(laneQueueWait)
-	defer timer.Stop()
-	for ; pending > 0; pending-- {
-		select {
-		case r := <-done:
-			drop[r.i] = r.moved
-		case <-timer.C:
-			return pending
-		}
-	}
-	return 0
-}
-
-// liveQueued is the queued lanes whose tip has not moved since queueing, plus the count left undecided at timeout.
-func liveQueued(main string) ([]worktree.QueuedLane, int) {
-	queued := worktree.Queued(main)
-	if len(queued) == 0 {
-		return nil, 0
-	}
-	drop := make([]bool, len(queued))
-	done := make(chan tipMove, len(queued))
-	pending := 0
-	for i, q := range queued {
-		if !paths.IsDir(q.Lane) {
-			drop[i] = true
-			continue
-		}
-		if t := laneRefTime(q.Lane); t > 0 && t <= q.QueuedAt {
-			continue // ref unchanged since queueing: live, no commit read
-		}
-		pending++
-		go func() { done <- tipMove{i, laneTipTime(q.Lane) > q.QueuedAt} }()
-	}
-	undecided := collectMoves(done, pending, drop)
-	live := queued[:0]
-	for i, q := range queued {
-		if drop[i] {
-			_ = worktree.DequeueIf(q.Lane, q.Seq, q.QueuedAt, q.Reason) // skip delete if a worker refreshed the entry meanwhile
-			continue
-		}
-		live = append(live, q)
-	}
-	return live, undecided
-}
-
-func laneQueueKey(q worktree.QueuedLane) string {
-	return textutil.SHA256Hex(fmt.Appendf(nil, "%s|%s|%s|%s", q.Lane, q.Branch, q.Reason, q.Detail))[:16]
-}
-
-// freshQueueLines returns every lane's key, the lines not in seen (capped), the merged seen set and fresh count.
-func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, merged []string, fresh int) {
+// freshQueueLines returns every item's key, the lines not in seen (capped), the merged seen set and fresh count.
+func freshQueueLines(items []train.QueueItem, seen []string) (keys, lines, merged []string, fresh int) {
 	for _, k := range seen {
 		if !slices.Contains(merged, k) {
 			merged = append(merged, k)
 		}
 	}
-	for _, q := range lanes {
+	for _, q := range items {
 		k := laneQueueKey(q)
 		keys = append(keys, k)
 		if slices.Contains(seen, k) {
@@ -260,27 +205,26 @@ func freshQueueLines(lanes []worktree.QueuedLane, seen []string) (keys, lines, m
 		}
 		merged = append(merged, k)
 		if fresh++; fresh <= laneQueueMax {
-			lines = append(lines, assets.HookLaneQueueLine(filepath.Base(q.Lane), q.Branch, q.Reason, q.Detail, q.Next))
+			lines = append(lines, assets.HookLaneQueueLine(q.Lane, "", "queued", worktree.ShortOID(q.TipOID), "claude-code worktree land --drain"))
 		}
 	}
 	hist := slices.DeleteFunc(merged, func(k string) bool { return slices.Contains(keys, k) })
-	hist = hist[max(0, len(hist)-max(0, laneSeenMax-len(keys))):] // cap the inactive history only: every active key stays suppressed
+	hist = hist[max(0, len(hist)-max(0, laneSeenMax-len(keys))):] // cap inactive history only: active keys stay suppressed
 	return keys, lines, append(hist, keys...), fresh
 }
 
-// laneSeenMax caps the per-session seen history, newest kept.
-const laneSeenMax = 200
-
-// laneQueueContext shows a queued lane's line once per session, then one count line when the queue changes.
+// laneQueueContext shows each Lanes v2 queued item once per session, then a count line when the queue changes.
 func laneQueueContext(cwd, session string) string {
-	if !paths.FileExists(worktree.LandQueueFile()) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	store, err := lane.OpenStore(cmp.Or(cwd, "."))
+	if err != nil {
 		return ""
 	}
-	top, main := paths.CheckoutOf(cmp.Or(cwd, "."))
-	if top == "" {
+	items, err := train.ListQueue(ctx, store.MainDir, "")
+	if err != nil {
 		return ""
 	}
-	lanes, undecided := liveQueued(paths.Canon(main))
 	seenFile := filepath.Join(paths.StateDir(), "lane-queue-seen", worktree.SessionSlug(session))
 	var prev, seen []string
 	if session != "" {
@@ -288,7 +232,7 @@ func laneQueueContext(cwd, session string) string {
 		cur, hist, _ := strings.Cut(string(raw), "\n---\n")
 		prev, seen = strings.Fields(cur), strings.Fields(cur+" "+hist)
 	}
-	keys, lines, merged, fresh := freshQueueLines(lanes, seen)
+	keys, lines, merged, fresh := freshQueueLines(items, seen)
 	if session != "" {
 		if slices.Equal(keys, prev) {
 			return ""
@@ -296,15 +240,12 @@ func laneQueueContext(cwd, session string) string {
 		_ = os.MkdirAll(filepath.Dir(seenFile), 0o700)
 		body := strings.Join(keys, "\n") + "\n---\n" + strings.Join(merged, "\n") + "\n"
 		_ = paths.AtomicWriteNoSync(seenFile, []byte(body), 0o600)
-		if fresh == 0 && len(lanes) > 0 {
-			lines = append(lines, fmt.Sprintf("land queue: %d lanes queued; claude-code worktree list shows each", len(lanes)))
+		if fresh == 0 && len(items) > 0 {
+			lines = append(lines, fmt.Sprintf("land queue: %d lanes queued; claude-code worktree list shows each", len(items)))
 		}
 	}
 	if fresh > laneQueueMax {
 		lines = append(lines, assets.HookLaneQueueMore(fresh-laneQueueMax))
-	}
-	if undecided > 0 {
-		lines = append(lines, fmt.Sprintf("lane-land-queue: %d lanes undecided after %v; rechecked next prompt", undecided, laneQueueWait))
 	}
 	return strings.Join(lines, "\n")
 }

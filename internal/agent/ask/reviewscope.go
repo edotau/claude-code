@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/dev/worktree"
-	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -237,7 +236,7 @@ func editInRanges(h hunk, ranges []hunk) bool {
 	return slices.ContainsFunc(ranges, func(r hunk) bool { return r.start <= h.old+1 && h.old <= r.start+r.added-1 })
 }
 
-// syncBaseIntoLane syncs base into the lane so the final round reviews what lands; v2 replays linearly in memory.
+// syncBaseIntoLane replays base..HEAD onto base in memory so the final round reviews what lands.
 func syncBaseIntoLane(ctx context.Context, base string) error {
 	cwd, _ := os.Getwd()
 	root := paths.GitTop(ctx, cwd)
@@ -245,10 +244,7 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 		loopLogf("sync of %s skipped: not a git work tree", base)
 		return nil
 	}
-	if adapter.EngineV2Enabled() {
-		return syncBaseIntoLaneV2(ctx, root, base)
-	}
-	return syncBaseIntoLaneV1(ctx, root, base)
+	return syncBaseIntoLaneV2(ctx, root, base)
 }
 
 func syncBaseIntoLaneV2(ctx context.Context, root, base string) error {
@@ -292,25 +288,6 @@ func replayInMemoryAsk(ctx context.Context, g *gitx.Runner, onto, base, tip stri
 		return newTip, conflict, nil
 	}
 	return g.ReplayFallback(ctx, onto, base, tip)
-}
-
-func syncBaseIntoLaneV1(ctx context.Context, root, base string) error {
-	git := func(args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-	}
-	out, err := git("merge", "--no-edit", base).CombinedOutput()
-	if err == nil {
-		return nil
-	}
-	files, _ := git("diff", "--name-only", "--diff-filter=U").Output()
-	if abort, aerr := git("merge", "--abort").CombinedOutput(); aerr != nil && len(files) > 0 {
-		return fmt.Errorf("merge of %s conflicted and git merge --abort failed, abort by hand: %v (%s)", base, aerr, bytes.TrimSpace(abort))
-	}
-	if len(files) > 0 {
-		return fmt.Errorf("syncing %s into the lane conflicted in %s; lane unchanged, resolve it in the lane "+
-			"(worktree land --resolve-agent <agent>) and re-run", base, strings.Join(strings.Fields(string(files)), ", "))
-	}
-	return fmt.Errorf("syncing %s into the lane: %v (%s)", base, err, bytes.TrimSpace(out))
 }
 
 // dirtyPaths is the set of dirty files (deleted ones included) of root's checkout, so a fix pass's edits stand apart.

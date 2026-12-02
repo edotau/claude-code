@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -162,21 +161,4 @@ func sessionNameOf(live map[string]SessionEntry, slug, fallback string) string {
 		}
 	}
 	return fallback
-}
-
-// laneHolder is the live dispatch job or foreign process whose cwd is in lane; self's ancestry never counts.
-func laneHolder(lane string, self map[int]bool) (Holder, bool, error) {
-	rec, ok, err := agent.LiveJobIn(lane, self)
-	if err != nil || ok {
-		return Holder{Name: "job " + rec.ID, PID: rec.PID, Live: ok}, ok, err
-	}
-	in := liveLister()
-	if in == nil {
-		return Holder{}, false, nil
-	}
-	p, err := foreignProc(in, paths.CanonDeep(lane), self)
-	if err != nil || p == nil {
-		return Holder{}, false, err
-	}
-	return Holder{Name: "pid " + strconv.Itoa(p.PID) + " (" + p.Comm + ")", PID: p.PID, Live: true}, true, nil
 }

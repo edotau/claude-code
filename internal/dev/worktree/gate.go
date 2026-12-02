@@ -808,21 +808,6 @@ func gateEnv() []string {
 	return proc.GoFlagsEnv(env, "-buildvcs=false", "-trimpath")
 }
 
-// scopedGateSource prefixes the source of a gate scopeGate built from independent steps.
-const scopedGateSource = "scoped go gate"
-
-// gateStages orders a go gate (scoped or the full suite) as [build] then [vet, test]; any other gate is one stage.
-func gateStages(gate, source string) [][]string {
-	if !usesGateSlot(gate, source) {
-		return [][]string{{gate}}
-	}
-	steps := strings.Split(gate, " && ")
-	if len(steps) < 2 {
-		return [][]string{steps}
-	}
-	return [][]string{steps[:1], steps[1:]}
-}
-
 // stepName is the stage label of a step: "go vet ./..." is "vet", anything else its first word.
 func stepName(step string) string {
 	f := strings.Fields(strings.TrimPrefix(step, "go "))
@@ -900,44 +885,6 @@ func plainGoTest(step plans.VerifyStep) []string {
 	return f[2:]
 }
 
-type gateProof struct {
-	pkgs []string
-	key  string
-	err  error
-}
-
-// gateProofBefore captures the exact Go test scope before validation, not arbitrary verify commands.
-func gateProofBefore(ctx context.Context, req LandRequest, at gateAt, gate, source string) gateProof {
-	if req.NoVerify || req.Verify != "" {
-		return gateProof{}
-	}
-	pkgs, err := gateTestPackages(ctx, at.Dir, gate, source)
-	if err != nil || len(pkgs) == 0 {
-		return gateProof{err: err}
-	}
-	key, err := verifyinspect.ComputeStampKey(at.Dir, pkgs, verifyinspect.GoStampGates)
-	return gateProof{pkgs: pkgs, key: key, err: err}
-}
-
-func gateTestPackages(ctx context.Context, dir, gate, source string) ([]string, error) {
-	if gate == fullGoGate && (source == "go.mod" || strings.HasPrefix(source, scopedGateSource)) {
-		return allGatePackages(ctx, dir)
-	}
-	if !strings.HasPrefix(source, scopedGateSource) {
-		return nil, nil
-	}
-	steps, err := plans.VerifyArgv(gate)
-	if err != nil {
-		return nil, nil
-	}
-	var pkgs []string
-	for _, step := range steps {
-		pkgs = append(pkgs, plainGoTest(step)...)
-	}
-	slices.Sort(pkgs)
-	return slices.Compact(pkgs), nil
-}
-
 func allGatePackages(ctx context.Context, dir string) ([]string, error) {
 	list, err := listPackages(ctx, dir)
 	if err != nil {
@@ -960,18 +907,6 @@ func allGatePackages(ctx context.Context, dir string) ([]string, error) {
 	}
 	slices.Sort(pkgs)
 	return slices.Compact(pkgs), nil
-}
-
-func (p gateProof) write(dir string, secs map[string]float64, stderr io.Writer) {
-	if _, reused := secs["stamp-reused"]; reused {
-		return
-	}
-	if p.err == nil && len(p.pkgs) > 0 {
-		p.err = verifyinspect.WritePackageStamps(dir, p.pkgs, p.key)
-	}
-	if p.err != nil {
-		fmt.Fprintf(stderr, "worktree land: warning: package stamps: %s\n", strings.Join(strings.Fields(p.err.Error()), " "))
-	}
 }
 
 // gateFailure is one failing location parsed from gate output; file is empty when the line names none.

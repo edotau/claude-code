@@ -90,6 +90,11 @@ func ledgerCandidates(dir, name string) []ledgerCandidate {
 	return out
 }
 
+// OpenLedger creates or reopens the worktree memory ledger for lane name in repo main.
+func OpenLedger(main, name, path, branch, base, baseRef, session string) error {
+	return openLedger(main, name, ledgerInfo{Path: path, Branch: branch, Base: base, BaseRef: baseRef, Session: session, Now: time.Now()})
+}
+
 // openLedger creates a ledger, leaves an open ledger unchanged, or reopens a closed ledger.
 func openLedger(main, name string, info ledgerInfo) error {
 	if err := ledgerName(name); err != nil {
@@ -442,23 +447,6 @@ func reopenInfo(repo *Repo, dest, session string, gitWait time.Duration) (ledger
 	return ledgerInfo{Path: dest, Branch: branch, Base: strings.TrimSpace(string(base)), BaseRef: "merge-base", Session: session}, nil
 }
 
-// ledgerSession is the session that opened (or last reopened) worktreePath's ledger; "" on any error or none.
-func ledgerSession(worktreePath string) string {
-	_, _, path, found, err := locateLedger(worktreePath)
-	if err != nil || !found {
-		return ""
-	}
-	return ledgerSessionAt(path)
-}
-
-func ledgerSessionAt(path string) string {
-	text, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return ledgerField(openSection(string(text)), "Session")
-}
-
 func ledgerName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\r\n") {
 		return fmt.Errorf("worktree ledger name %q is not usable", name)
@@ -493,19 +481,4 @@ func ledgerLog(text, entry string, now time.Time) string {
 		return strings.TrimRight(text[:i], "\n") + "\n" + line + text[i:]
 	}
 	return strings.TrimRight(text, "\n") + "\n" + line
-}
-
-// ledgerRecordsHead reports whether name's ledger says head was collapsed into a collector or closed by a land.
-func ledgerRecordsHead(main, name, head string) bool {
-	data, err := os.ReadFile(ledgerPath(main, name, time.Now()))
-	if err != nil || head == "" {
-		return false
-	}
-	for line := range strings.Lines(string(data)) {
-		line = strings.TrimSpace(line)
-		if line == "- Head: "+head || strings.Contains(line, " collapsed into ") && strings.HasSuffix(line, " head "+head) {
-			return true
-		}
-	}
-	return false
 }

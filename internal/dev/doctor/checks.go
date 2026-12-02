@@ -16,10 +16,11 @@ import (
 	"github.com/edotau/claude-code/internal/agent/tools"
 	"github.com/edotau/claude-code/internal/dev/preflight"
 	"github.com/edotau/claude-code/internal/dev/setup"
-	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/driver/codex"
 	"github.com/edotau/claude-code/internal/driver/opencode"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/clipboard"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -235,11 +236,22 @@ func routingRows() []check {
 	}
 }
 
-// landWindow is how far back the land row reads land-attempts.jsonl.
-const landWindow = 7 * 24 * time.Hour
-
-// landDetail is time-to-land, attempts per land and the moved-target share across every repo's recent lands.
-func landDetail() string { return worktree.LandStats("", landWindow).Line(landWindow) }
+// landDetail reports Lanes v2 status and any queued lanes in the current checkout.
+func landDetail() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "lanes v2"
+	}
+	store, err := lane.OpenStore(cwd)
+	if err != nil {
+		return "lanes v2"
+	}
+	queued, err := train.ListQueue(context.Background(), store.MainDir, "")
+	if err != nil || len(queued) == 0 {
+		return "lanes v2 (0 queued)"
+	}
+	return fmt.Sprintf("lanes v2 (%d queued)", len(queued))
+}
 
 // routeDetail is the "<agent> route" row; the caller loaded the registry already, so a miss is not a doctor failure.
 func routeDetail(ctx context.Context, name string) string {

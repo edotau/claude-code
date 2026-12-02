@@ -55,7 +55,7 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 		return "locked", false
 	}
 	if pid > 0 && proc.Alive(pid) {
-		if opt.CallerPID > 0 && pid == opt.CallerPID {
+		if opt.Force || (opt.CallerPID > 0 && pid == opt.CallerPID) {
 			return "", true
 		}
 		return "active lock", false

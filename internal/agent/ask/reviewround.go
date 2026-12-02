@@ -19,8 +19,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
-	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/quality"
+	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -658,7 +658,7 @@ func reviewedPatch(st reviewFile) string {
 func patchOf(tree, base string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), reviewedPatchWait)
 	defer cancel()
-	id, _ := worktree.PatchID(ctx, tree, base)
+	id, _ := review.NewStore(tree).PatchID(ctx, base, "HEAD")
 	return id
 }
 
@@ -1050,50 +1050,6 @@ func decodeTree(b []byte, st *reviewFile) string {
 		return ""
 	}
 	return st.Tree
-}
-
-func init() { worktree.LaneReviewReader = LaneReview }
-
-// LaneReview reads the newest ledger opened in the checkout tree and counts what its last round left open.
-func LaneReview(tree string) (worktree.ReviewVerdict, error) {
-	want := paths.CanonDeep(tree)
-	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
-	var best reviewFile
-	for _, f := range files {
-		var st reviewFile
-		if b, err := os.ReadFile(f); err == nil && decodeTree(b, &st) == want && st.Updated.After(best.Updated) {
-			best = st
-		}
-	}
-	if best.ID == "" {
-		return worktree.ReviewVerdict{}, nil
-	}
-	stop, done := best.stop()
-	if !done {
-		stop = "open"
-	}
-	return worktree.ReviewVerdict{ID: best.ID, Reviewed: best.Reviewed, Repo: best.Repo, Stop: stop, Found: true, Open: best.openBySeverity(), Phase: best.lastPhase()}, nil
-}
-
-// lastPhase is the phase of the newest round, "" when none ran.
-func (st *reviewFile) lastPhase() string {
-	if n := len(st.Rounds); n > 0 {
-		return st.Rounds[n-1].Phase
-	}
-	return ""
-}
-
-// openBySeverity counts the last round's findings nobody has resolved.
-func (st *reviewFile) openBySeverity() map[string]int {
-	open := map[string]int{}
-	if n := len(st.Rounds); n > 0 {
-		for _, f := range st.Rounds[n-1].Findings {
-			if f.Resolution == "" {
-				open[f.Severity]++
-			}
-		}
-	}
-	return open
 }
 
 // reviewReportPath is where `review round --format md` writes the report: reports/ in the store, one per ledger.

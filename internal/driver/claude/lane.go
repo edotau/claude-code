@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,10 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/refs"
+	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -21,21 +26,48 @@ func enterLane(name string) {
 	}
 }
 
+// sweepQuickLanes removes merged/idle quick-* lanes without touching busy or unmerged ones.
+func sweepQuickLanes(ctx context.Context, cwd string) {
+	store, err := lane.OpenStore(cwd)
+	if err != nil {
+		return
+	}
+	metas, err := store.List(ctx)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, m := range metas {
+		if strings.HasPrefix(m.Name, quickLanePrefix) {
+			names = append(names, m.Name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	rw := refs.NewWriter(store.MainDir)
+	defer func() { _ = rw.Close() }()
+	_, _ = sweep.Sweep(ctx, rw, sweep.SweepOptions{
+		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
+		TargetRef: "HEAD", OnlyNames: names, DeleteBranches: true, IsInUse: worktree.InUseBy,
+	})
+}
+
 // intoLane does enterLane's work and returns the first step's failure.
 func intoLane(name string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	repo, err := worktree.ResolveRepo(cwd)
+	ctx := context.Background()
+	sweepQuickLanes(ctx, cwd)
+	out, err := adapter.HandleCreate(ctx, adapter.CreateInput{
+		Name: name, CWD: cwd, SessionID: "launch",
+	}, os.Stderr)
 	if err != nil {
 		return err
 	}
-	worktree.CleanIdle(repo, quickLanePrefix)
-	dest, err := worktree.Create(repo, name, worktree.CreateOptions{Session: "launch", Log: os.Stderr})
-	if err != nil {
-		return err
-	}
+	dest := out.Path
 	if err := proc.Chdir(dest); err != nil {
 		return err
 	}

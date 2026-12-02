@@ -177,25 +177,30 @@ func readLeaderPID(lockPath string) int {
 	return pid
 }
 
-func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) {
-	prefix := refs.QueuePrefixFor(t.cfg.TargetBranch)
-	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, prefix)
+// ListQueue returns every currently queued item for targetBranch (default: main).
+func ListQueue(ctx context.Context, mainDir, targetBranch string) ([]QueueItem, error) {
+	target := cmp.Or(strings.TrimPrefix(strings.TrimSpace(targetBranch), "refs/heads/"), "main")
+	prefix := refs.QueuePrefixFor(target)
+	entries, err := refs.ListPrefix(ctx, mainDir, prefix)
 	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	items := make([]QueueItem, 0, len(entries))
+	for _, e := range entries {
+		ts, laneName := parseQueueRefSuffix(strings.TrimPrefix(e.Ref, prefix))
+		items = append(items, QueueItem{Ref: e.Ref, Lane: laneName, TipOID: e.OID, QueuedAt: ts})
+	}
+	return items, nil
+}
+
+func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) {
+	items, err := ListQueue(ctx, t.cfg.MainDir, t.cfg.TargetBranch)
+	if err != nil || len(items) == 0 {
 		return nil, "", err
 	}
 	headOID, err := t.git.RevParse(ctx, targetBranchRef(t.cfg.TargetBranch)+"^{commit}")
 	if err != nil {
 		return nil, "", fmt.Errorf("train: resolve target %s: %w", t.cfg.TargetBranch, err)
-	}
-	items := make([]QueueItem, 0, len(entries))
-	for _, e := range entries {
-		ts, laneName := parseQueueRefSuffix(strings.TrimPrefix(e.Ref, prefix))
-		items = append(items, QueueItem{
-			Ref:      e.Ref,
-			Lane:     laneName,
-			TipOID:   e.OID,
-			QueuedAt: ts,
-		})
 	}
 	return items, headOID, nil
 }

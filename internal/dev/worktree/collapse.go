@@ -15,6 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -290,6 +293,52 @@ func removeLane(ctx context.Context, repo *Repo, l collapseLane, picked, via str
 	return "removed"
 }
 
+// pickBatch cherry-picks lanes into the collector dir under a per-collector file lock.
+func pickBatch(ctx context.Context, repo *Repo, dir string, creq CollapseRequest, lanes []collapseLane) (o PickOutcome, err error) {
+	if creq.DryRun {
+		return collapsePicks(ctx, repo, dir, lanes, creq)
+	}
+	lockPath := filepath.Join(paths.StateDir(), "worktree", "collapse-"+textutil.SHA256Hex([]byte(repo.Main + "\x00" + creq.Collector))[:12]+".lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return o, err
+	}
+	err = paths.WithFileLock(lockPath, func() error {
+		if err := collapseReady(ctx, dir); err != nil {
+			return fmt.Errorf("%w: collector %s: %v", ErrCollapseStopped, creq.Collector, err)
+		}
+		var perr error
+		o, perr = collapsePicks(ctx, repo, dir, lanes, creq)
+		return perr
+	})
+	return o, err
+}
+
+func targetDirtyPaths(ctx context.Context, path string) (map[string]bool, error) {
+	out, err := runGit(ctx, path, nil, "status", "--porcelain=v1", "-z", "--ignore-submodules=none", "--untracked-files=all")
+	if err != nil {
+		return nil, fmt.Errorf("git status in %s: %w", path, err)
+	}
+	dirty := make(map[string]bool)
+	for _, e := range proc.StatusEntries(string(out)) {
+		dirty[e.Path] = true
+		if e.From != "" {
+			dirty[e.From] = true
+		}
+	}
+	return dirty, nil
+}
+
+func withHolders(rels []string, holders map[string]Holder) string {
+	parts := make([]string, len(rels))
+	for i, r := range rels {
+		parts[i] = r
+		if h, ok := holders[r]; ok {
+			parts[i] += " (" + h.Note() + ")"
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
 // dirtyHolders is "; <path> (held by X | inherited from X), ..." for the lane's dirty files someone holds, else "".
 func dirtyHolders(ctx context.Context, dir string) string {
 	dirty, err := targetDirtyPaths(ctx, dir)
@@ -346,7 +395,18 @@ func collapseCollector(repo *Repo, req CollapseRequest) (string, error) {
 	if req.DryRun {
 		return repo.Main, nil
 	}
-	return Create(repo, req.Collector, CreateOptions{Session: "cli", Log: io.Discard})
+	store, err := lane.OpenStore(repo.Main)
+	if err != nil {
+		return "", err
+	}
+	store.LanesRoot = repo.Root
+	meta, err := store.Create(context.Background(), lane.CreateOptions{
+		Name: req.Collector, Session: "cli", SyncSeed: true, Log: io.Discard,
+	})
+	if err != nil {
+		return "", err
+	}
+	return meta.Path, nil
 }
 
 // collapsePlan lists the lane's commits not yet in the collector (oldest first) and the files they touch.

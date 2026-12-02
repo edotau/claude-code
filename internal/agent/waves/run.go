@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -376,14 +377,15 @@ func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, blockers []s
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
-	opt := worktree.CreateOptions{Session: "waves", Log: log}
+	in := adapter.CreateInput{Name: name, CWD: repo.Main, SessionID: "waves"}
 	if len(tips) > 0 {
-		opt.Base = tips[0]
+		in.BaseRef = tips[0]
 	}
-	dir, err := worktree.Create(repo, name, opt)
+	out, err := adapter.HandleCreate(context.Background(), in, log)
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
+	dir := out.Path
 	args := []string{"merge-base", "HEAD", head} // the fork point, also on a resumed lane
 	if len(tips) > 0 {
 		if err = mergeTips(dir, tips); err != nil { // a conflict fails this task only

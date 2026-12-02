@@ -157,12 +157,12 @@ func finish(ctx context.Context, rw *refs.Writer, opt SweepOptions, moved []tras
 	}
 }
 
-// branchDeletes builds CAS deletions for safe branches whose tip is unchanged.
-func branchDeletes(moved []trashed) []refs.Update {
+// branchDeletes builds CAS deletions for safe (or forced) branches whose tip is unchanged.
+func branchDeletes(moved []trashed, force bool) []refs.Update {
 	var ups []refs.Update
 	for _, t := range moved {
 		sf := t.V.Safe
-		if sf.Safe && sf.Branch != "" && sf.OID != "" && sf.OID == t.V.Cand.HeadOID {
+		if (sf.Safe || force) && sf.Branch != "" && sf.OID != "" && sf.OID == t.V.Cand.HeadOID {
 			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: "refs/heads/" + sf.Branch, OldOID: sf.OID})
 		}
 	}
@@ -171,7 +171,7 @@ func branchDeletes(moved []trashed) []refs.Update {
 
 // deleteBranches submits each safe branch deletion individually so one CAS miss does not abort others.
 func deleteBranches(ctx context.Context, rw *refs.Writer, opt SweepOptions, moved []trashed, res *SweepResult) {
-	ups := branchDeletes(moved)
+	ups := branchDeletes(moved, opt.Force)
 	if len(ups) == 0 {
 		return
 	}

@@ -21,35 +21,12 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/vault"
 )
-
-// EngineEnv is the vault toggle selecting the lanes engine, mirroring WORKTREE_MODE.
-const EngineEnv = "LANES_ENGINE"
 
 const (
 	createRetries = 3
 	readyPoll     = 25 * time.Millisecond
 )
-
-func engineIs(mode string) bool {
-	val, set := os.LookupEnv(EngineEnv)
-	if !set {
-		_ = vault.View(func(tx *vault.Tx) error {
-			if v, ok := tx.Get(vault.Env, EngineEnv); ok {
-				val = v
-			}
-			return nil
-		})
-	}
-	return strings.EqualFold(strings.TrimSpace(val), mode)
-}
-
-// EngineV2Enabled reports whether the v2 engine is selected.
-func EngineV2Enabled() bool { return engineIs("v2") }
-
-// ShadowEnabled reports whether v2 runs in shadow mode beside the legacy engine.
-func ShadowEnabled() bool { return engineIs("shadow") }
 
 // CreateInput is the WorktreeCreate payload.
 type CreateInput struct {

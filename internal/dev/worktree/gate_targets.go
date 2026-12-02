@@ -1,15 +1,55 @@
 package worktree
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
+
+// runTimed runs steps concurrently, each with its own output buffer; the first failure cancels the rest.
+func runTimed(ctx context.Context, at gateAt, steps []string, stdout, stderr io.Writer) ([]time.Duration, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	outs, errs := make([]bytes.Buffer, len(steps)), make([]bytes.Buffer, len(steps))
+	durs := make([]time.Duration, len(steps))
+	var once sync.Once
+	var first error
+	results := parallel.All(len(steps), func(i int) error {
+		s := steps[i]
+		start := time.Now()
+		err := runVerify(ctx, at.Dir, s, at.Base, &outs[i], &errs[i])
+		durs[i] = time.Since(start)
+		if err != nil && isPytestStep(s) {
+			err = emptyPytest(ctx, at.Dir, at.Base, err, &outs[i])
+		}
+		if err != nil {
+			once.Do(func() { first = fmt.Errorf("%s: %w", s, err) })
+			cancel()
+		}
+		return err
+	})
+	parallel.Rethrow(results...)
+	for i, s := range steps {
+		if len(steps) > 1 {
+			fmt.Fprintf(stdout, "--- %s\n", s)
+		}
+		_, _ = outs[i].WriteTo(stdout)
+		_, _ = errs[i].WriteTo(stderr)
+	}
+	return durs, first
+}
 
 func docsScopeGate(files []string) string {
 	var gate strings.Builder

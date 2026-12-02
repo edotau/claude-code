@@ -580,6 +580,8 @@ func runShellCmd(ctx context.Context, dir string, budget int, cmdStr string) (st
 	var cmd *exec.Cmd
 	if len(fields) > 0 && !strings.ContainsAny(cmdStr, "|&;<>()$`\\\"'\n") {
 		cmd = exec.CommandContext(ctx, fields[0], fields[1:]...)
+	} else if bash, err := exec.LookPath("bash"); err == nil {
+		cmd = exec.CommandContext(ctx, bash, "-o", "pipefail", "-c", cmdStr)
 	} else {
 		cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
 	}

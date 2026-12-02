@@ -206,13 +206,17 @@ func TestWorktreeRemoveKeepsUnmergedBranch(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := hosttest.Repo(t)
 	wt := mustCreate(t, repo, "unmerged")
-	hosttest.In(t, wt, "commit", "--allow-empty", "-q", "-m", "unmerged work")
-
-	if code, stderr := remove(wt, wt); code != core.ExitProceed {
-		t.Fatalf("remove: got %d, stderr %s", code, stderr)
+	if err := os.WriteFile(filepath.Join(wt, "unmerged.txt"), []byte("unmerged\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(wt); !os.IsNotExist(err) {
-		t.Fatalf("worktree dir should be gone, stat err = %v", err)
+	hosttest.In(t, wt, "add", "unmerged.txt")
+	hosttest.In(t, wt, "commit", "-q", "-m", "unmerged work")
+
+	if code, stderr := remove(wt, wt); code != 1 {
+		t.Fatalf("remove unmerged: got %d, want 1; stderr %s", code, stderr)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("unmerged worktree dir should stay, stat err = %v", err)
 	}
 	branchOut, err := exec.Command("git", "-C", repo, "branch", "--list", "worktree-unmerged").Output()
 	if err != nil || strings.TrimSpace(string(branchOut)) == "" {
