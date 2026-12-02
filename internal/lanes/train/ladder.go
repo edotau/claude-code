@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/edotau/claude-code/internal/lanes/gate"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/hook"
 	"github.com/edotau/claude-code/internal/lanes/pool"
 )
@@ -124,6 +126,44 @@ func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int, contende
 		runner = t.defaultRungRunner
 	}
 	return runner(ctx, slot, r, contended)
+}
+
+// Warm tests commitOID's land-scoped packages in a private worktree; each pass leaves the stamp the land test reuses.
+func Warm(ctx context.Context, cfg Config, name, baseOID, commitOID string) gate.Result {
+	cfg, err := normalizeConfig(cfg)
+	if err != nil {
+		return gate.Result{Err: err}
+	}
+	root := filepath.Join(cfg.CommonGitDir, "lanes-warm")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return gate.Result{Err: err}
+	}
+	dir, err := os.MkdirTemp(root, name+"-") // the train's pool is one process's: a second process needs its own directory
+	if err != nil {
+		return gate.Result{Err: err}
+	}
+	p, err := pool.New(pool.Config{MainDir: cfg.MainDir, PoolDir: dir, Slots: 1, CPUBudget: max(1, runtime.NumCPU()/2)})
+	if err != nil {
+		return gate.Result{Err: err}
+	}
+	defer func() { // the worktree is locked like a pool slot, so its removal is forced twice
+		_, _ = gitx.New(cfg.MainDir).Write(context.WithoutCancel(ctx), "worktree", "remove", "-f", "-f", filepath.Join(dir, "slot-0"))
+		_ = os.RemoveAll(dir)
+	}()
+	slot, err := p.Acquire(ctx, p.CPUBudget())
+	if err != nil {
+		return gate.Result{Err: err}
+	}
+	defer p.Release(slot)
+	if err := p.Checkout(ctx, slot, commitOID); err != nil {
+		return gate.Result{Err: err}
+	}
+	g := gate.New(cfg.MainDir, cfg.CommonGitDir)
+	sc, err := g.Scope(ctx, slot.Dir, baseOID, commitOID)
+	if err != nil || sc.Full || len(sc.Packages) == 0 { // a full run writes no per-package stamp: nothing to reuse
+		return gate.Result{Passed: err == nil, Full: sc.Full, Err: err}
+	}
+	return g.Run(ctx, slot, gate.RunOptions{BaseOID: baseOID, CommitOID: commitOID, Scope: sc.Packages, AllowSlow: true})
 }
 
 func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result {

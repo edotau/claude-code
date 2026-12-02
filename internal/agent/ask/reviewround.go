@@ -88,6 +88,13 @@ type reviewRound struct {
 	ReviewedPatchID string `json:"reviewed_patch_id,omitempty"`
 }
 
+// stageTime is one pipeline stage's wall time; Round is 0 outside the rounds (simplify, land-test, recheck, land).
+type stageTime struct {
+	Stage string `json:"stage"`
+	Round int    `json:"round,omitempty"`
+	Ms    int64  `json:"ms"`
+}
+
 // reviewFile is the resumable review state; Base is the commit the first diff starts from, Head the HEAD at `new`.
 type reviewFile struct {
 	Schema       int            `json:"schema"`
@@ -103,6 +110,7 @@ type reviewFile struct {
 	Bar          fixBar         `json:"bar,omitempty"` // the loop's --fix bar; zero = the default bar
 	Rounds       []reviewRound  `json:"rounds"`
 	Settled      []roundFinding `json:"settled,omitempty"`
+	Stages       []stageTime    `json:"stages,omitempty"` // the loop's stages in run order, for finding the slow one
 	Updated      time.Time      `json:"updated"`
 	prior        *reviewFile    // snapshot openReview chose for a final delta; priorRound reuses it (not persisted)
 	headSHA      string         // HEAD when the newest round's diff was built (not persisted)
@@ -400,12 +408,31 @@ func (st *reviewFile) status() string {
 		fmt.Fprintf(&b, "round %d: %s, open %d, settled %d, not run %d, suppressed %d\n",
 			r.N, r.countsLine(), open, settled, r.notRun(), len(r.Suppressed))
 	}
+	if line := stagesLine(st.Stages); line != "" {
+		b.WriteString(line + "\n")
+	}
 	if reason, done := st.stop(); done {
 		fmt.Fprintf(&b, "stop: %s\n", reason)
 	} else {
 		b.WriteString("stop: none, continue\n")
 	}
 	return b.String()
+}
+
+// stagesLine is "stages: simplify 12.3s, review 1 98.0s, ...", "" when the ledger has no stage times.
+func stagesLine(stages []stageTime) string {
+	parts := make([]string, len(stages))
+	for i, t := range stages {
+		parts[i] = t.Stage
+		if t.Round > 0 {
+			parts[i] += " " + strconv.Itoa(t.Round)
+		}
+		parts[i] += fmt.Sprintf(" %.1fs", float64(t.Ms)/1000)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "stages: " + strings.Join(parts, ", ")
 }
 
 // settledHead opens the settled rows; the assets' prompts say what the block means.
@@ -789,7 +816,7 @@ func attemptReport(name, label, who string, try func() askTry) reviewReport {
 }
 
 // roundAttempt reviews every part as JSON; ok is false when any part failed or came back unjudged.
-func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) askTry {
+func roundAttempt(ctx context.Context, name string, parts []part, o ReviewOptions, in roundInput) askTry {
 	js := make([]judged, 0, len(parts))
 	var a askTry
 	for i, p := range parts {
@@ -797,7 +824,7 @@ func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) ask
 		if len(parts) > 1 {
 			focus = strings.TrimSpace(o.Focus + "\n" + p.Header(i+1, len(parts)))
 		}
-		env, usage, ok := roundPart(name, p.Diff, focus, o, in)
+		env, usage, ok := roundPart(ctx, name, p.Diff, focus, o, in)
 		a.usage = sumReviewUsage(a.usage, usage)
 		if !ok {
 			return askTry{usage: a.usage}
@@ -814,7 +841,7 @@ func roundAttempt(name string, parts []part, o ReviewOptions, in roundInput) ask
 }
 
 // roundPart runs one part's review ask with the context files attached and the settled rows after the prompt.
-func roundPart(name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, wire.Usage, bool) {
+func roundPart(ctx context.Context, name string, diff []byte, focus string, o ReviewOptions, in roundInput) (reviewEnvelope, wire.Usage, bool) {
 	var env reviewEnvelope
 	args, cleanup, err := reviewArgsWithSpec(name, diff, o.Adversarial, false, focus, o.Rubric, o.Model, o.Spec)
 	if err != nil {
@@ -829,7 +856,7 @@ func roundPart(name string, diff []byte, focus string, o ReviewOptions, in round
 		attach = append(attach, "--attach", f)
 	}
 	o.Format = helptext.JSON
-	ans, usage, rc := reviewPartAnswer(name, slices.Insert(args, last, attach...), o)
+	ans, usage, rc := reviewPartAnswer(ctx, name, slices.Insert(args, last, attach...), o)
 	ok := rc == 0 && json.Unmarshal([]byte(ans), &env) == nil && env.Error == nil
 	return env, usage, ok
 }

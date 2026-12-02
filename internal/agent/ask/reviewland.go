@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
@@ -27,6 +29,68 @@ import (
 
 // laneConflictResolver edits conflicted files in resolverDir; swapped in tests for deterministic runs.
 var laneConflictResolver = runLaneConflictResolver
+
+// warmLandTest is train.Warm; a test swaps it to keep `go test` out of a loop under test.
+var warmLandTest = train.Warm
+
+// earlyLandTest is the land test's packages running on the lane's HEAD while reviewers read the diff.
+type earlyLandTest struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	res    gate.Result
+	ms     int64
+}
+
+// startLandTest runs once per loop, for a Go lane's committed diff: uncommitted edits are not in the tested commit.
+func (d *reviewLoop) startLandTest(ctx context.Context) {
+	top, main := paths.CheckoutOf(d.root)
+	if d.landTest != nil || d.conceptDir != "" || d.o.Uncommitted || top == "" || top == main ||
+		!paths.FileExists(filepath.Join(d.root, "go.mod")) {
+		return
+	}
+	tip, err := gitx.New(d.root).RevParse(ctx, "HEAD")
+	if err != nil {
+		return
+	}
+	base := laneBaseOID(ctx, d.root, main, tip)
+	ctx, cancel := context.WithCancel(ctx)
+	t := &earlyLandTest{cancel: cancel, done: make(chan struct{})}
+	d.landTest = t
+	go func() {
+		defer close(t.done)
+		start := time.Now()
+		t.res = warmLandTest(ctx, train.Config{MainDir: main}, filepath.Base(d.root), base, tip)
+		t.ms = time.Since(start).Milliseconds()
+	}()
+}
+
+// joinLandTest waits for the early land test (stop: ends one still running) and saves its time; a failure never stops.
+func (d *reviewLoop) joinLandTest(stop bool) {
+	t := d.landTest
+	if t == nil || t.cancel == nil {
+		return
+	}
+	finished := false
+	select {
+	case <-t.done:
+		finished = true
+	default:
+	}
+	if stop {
+		t.cancel()
+	}
+	<-t.done
+	t.cancel()
+	t.cancel = nil // joined: a second call does nothing
+	if stop && !finished {
+		return
+	}
+	d.saveStage(stageTime{Stage: stageLandTest, Ms: t.ms})
+	if t.res.Err != nil {
+		out := t.res.Output
+		loopLogf("early land test failed, the land test will show the same: %v\n%s", t.res.Err, out[max(0, len(out)-2000):])
+	}
+}
 
 // finishReviewLoop reports the round and the land stage's failure, if any, then closes the job.
 func finishReviewLoop(ctx context.Context, d *reviewLoop, job *agent.Record, stop string) int {

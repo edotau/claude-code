@@ -1,6 +1,7 @@
 package ask
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -184,7 +185,7 @@ func TestSplitReviewParentUsageSummed(t *testing.T) {
 	original := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = original })
 	i := 0
-	reviewAskCmd = func(args []string, out io.Writer) int {
+	reviewAskCmd = func(_ context.Context, args []string, out io.Writer) int {
 		if i >= len(parts) {
 			t.Fatal("extra part")
 		}
@@ -216,7 +217,7 @@ func TestSingleReviewChildParentUsageSummed(t *testing.T) {
 	parent := agent.NewRecord("codex", agent.RunOptions{Prompt: "review"}, time.Now())
 	original := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = original })
-	reviewAskCmd = func(args []string, out io.Writer) int {
+	reviewAskCmd = func(_ context.Context, args []string, out io.Writer) int {
 		env := wire.NewEnvelope(wire.Result{Answer: "SHIP", Usage: wire.Usage{InputTokens: 9, OutputTokens: 2}}, nil, "part")
 		if err := json.NewEncoder(out).Encode(env); err != nil {
 			t.Fatal(err)

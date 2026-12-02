@@ -40,9 +40,6 @@ var askPage = helptext.Page{
 // Cmd is `agents ask` with no session id and the `agents ask` page.
 func Cmd(args []string) int { return runCtx(context.Background(), args, os.Stdout) }
 
-// cmdTo is Cmd with the answer and envelope written to out instead of the process stdout.
-func cmdTo(args []string, out io.Writer) int { return runCtx(context.Background(), args, out) }
-
 // askRun is one ask invocation: its flags plus what the setup phases resolve.
 type askRun struct {
 	ctx         context.Context // the run's values: the phases that export lay theirs over a snapshot of the env

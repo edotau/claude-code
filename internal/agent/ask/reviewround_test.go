@@ -199,7 +199,7 @@ func stubReviewers(t *testing.T, fn func(agent string) reply) {
 	t.Helper()
 	orig := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = orig })
-	reviewAskCmd = func(args []string, w io.Writer) int {
+	reviewAskCmd = func(_ context.Context, args []string, w io.Writer) int {
 		r := fn(args[slices.Index(args, "--agent")+1])
 		if r.rc != 0 {
 			return r.rc

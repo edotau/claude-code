@@ -384,11 +384,14 @@ func runLenses(name string, ls []lens, concept string, o ReviewOptions, in round
 
 // runReviewersSharded runs every reviewer concurrently, assigning shards[i%len(shards)] when sharded.
 func runReviewersSharded(ctx context.Context, rs []Reviewer, diff []byte, shards []part, o ReviewOptions, in roundInput) []reviewReport {
-	reports := make([]reviewReport, len(rs))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the reviewers a met quorum left running
 	claims := newReviewerClaims(rs)
-	var wg sync.WaitGroup
+	done := make(chan int, len(rs))
+	reports := make([]reviewReport, len(rs))
 	for i, r := range rs {
-		wg.Go(func() {
+		go func() {
+			defer func() { done <- i }()
 			ro, d := o, diff
 			ro.Model = r.Model
 			shardLabel := ""
@@ -401,10 +404,36 @@ func runReviewersSharded(ctx context.Context, rs []Reviewer, diff []byte, shards
 			rep := runReviewer(ctx, r, d, ro, in, claims)
 			rep.Run.Shard = shardLabel
 			reports[i] = rep
-		})
+		}()
 	}
-	wg.Wait()
-	return reports
+	quorum := len(rs)
+	if o.Quorum > 0 && len(shards) <= 1 { // every shard has its own reviewer: a sharded round waits for all
+		quorum = min(o.Quorum, len(rs))
+	}
+	return awaitQuorum(rs, reports, done, quorum)
+}
+
+// awaitQuorum returns once quorum reviewers completed, with only those; short of it, every reviewer's report.
+func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum int) []reviewReport {
+	var completed []int
+	for range rs {
+		if i := <-done; reports[i].Run.Status == "completed" {
+			completed = append(completed, i)
+		}
+		if len(completed) == quorum {
+			break
+		}
+	}
+	if len(completed) < quorum || quorum == len(rs) {
+		return reports
+	}
+	slices.Sort(completed)
+	out := make([]reviewReport, len(completed))
+	for n, i := range completed {
+		out[n] = reports[i] // a finished report is never written again; the others may still be, so none is read
+	}
+	fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", quorum, len(rs))
+	return out
 }
 
 // lensDup is one finding's place in the reports: report (lens) index and finding index.
@@ -505,7 +534,7 @@ func lensAttempt(name, prompt, concept string, o ReviewOptions, files []string) 
 		args = append(args, "--model", o.Model)
 	}
 	o.Format = helptext.JSON
-	ans, usage, rc := reviewPartAnswer(name, append(args, prompt), o)
+	ans, usage, rc := reviewPartAnswer(context.Background(), name, append(args, prompt), o)
 	var env reviewEnvelope
 	if rc != 0 || json.Unmarshal([]byte(ans), &env) != nil || env.Error != nil {
 		return askTry{usage: usage}

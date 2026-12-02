@@ -18,6 +18,7 @@ const (
 	stageFix        = "fix"
 	stageRecheck    = "recheck"
 	stageLand       = "land"
+	stageLandTest   = "land-test"
 	skillReview     = "evaluate-code"
 	skillFix        = "review-fix"
 	builtinSimplify = "review.simplify"
@@ -69,7 +70,29 @@ func (d *reviewLoop) stageRunner() pipeline.Runner {
 	}
 }
 
+// timed saves a stage's wall time in the ledger; a stage that ends before round 1 opens the ledger waits for it.
+func (d *reviewLoop) timed(stage string, round int, start time.Time) {
+	d.saveStage(stageTime{Stage: stage, Round: round, Ms: time.Since(start).Milliseconds()})
+}
+
+func (d *reviewLoop) saveStage(t stageTime) {
+	d.stageTimes = append(d.stageTimes, t)
+	if d.st.ID == "" {
+		return
+	}
+	st, err := updateReview(d.st.ID, func(s *reviewFile) error {
+		s.Stages = append(s.Stages, d.stageTimes...)
+		return nil
+	})
+	if err != nil {
+		loopLogf("stage times: %v", err)
+		return
+	}
+	d.st.Stages, d.stageTimes = st.Stages, nil
+}
+
 func (d *reviewLoop) simplifyStageRun(ctx context.Context, _ pipeline.ExecRequest) (pipeline.StageOutcome, error) {
+	defer d.timed(stageSimplify, 0, time.Now())
 	if err := d.simplifyFirst(ctx); err != nil {
 		return pipeline.StageOutcome{Status: pipeline.StatusFailed, StopReason: err.Error()}, err
 	}
@@ -78,6 +101,8 @@ func (d *reviewLoop) simplifyStageRun(ctx context.Context, _ pipeline.ExecReques
 
 // reviewStageRun runs one round with every dispatch's reviewer at once (they share shards and claims).
 func (d *reviewLoop) reviewStageRun(ctx context.Context, req pipeline.ExecRequest, dispatches []pipeline.ResolvedDispatch) ([]pipeline.DispatchResult, error) {
+	defer d.timed(stageReview, req.Round, time.Now())
+	d.startLandTest(ctx)
 	d.useDispatches(dispatches)
 	setReviewProgress(d.job, fmt.Sprintf("round %d/%d", req.Round, d.o.Rounds))
 	d.roundStart = time.Now()
@@ -158,6 +183,7 @@ func (d *reviewLoop) dispatchResults(dispatches []pipeline.ResolvedDispatch) []p
 
 // fixStageRun is the repair: the single writer re-reads every open finding, then the next round reviews again.
 func (d *reviewLoop) fixStageRun(ctx context.Context, req pipeline.ExecRequest) (pipeline.StageOutcome, error) {
+	defer d.timed(stageFix, req.Round, time.Now())
 	if len(req.Routes) > 0 && req.Routes[0].Agent != "" {
 		d.fixer = req.Routes[0].Agent
 	}
@@ -172,6 +198,7 @@ func (d *reviewLoop) fixStageRun(ctx context.Context, req pipeline.ExecRequest) 
 
 // recheckStageRun re-runs the simplify gate on the reviewed tree; a stop it changes halts the pipeline before land.
 func (d *reviewLoop) recheckStageRun(ctx context.Context, _ pipeline.ExecRequest) (pipeline.StageOutcome, error) {
+	defer d.timed(stageRecheck, 0, time.Now())
 	passed := d.loopStop
 	if d.loopStop = d.settleSimplify(ctx, passed); d.loopStop != passed {
 		return pipeline.StageOutcome{Status: pipeline.StatusStopped, StopReason: d.loopStop}, nil
@@ -181,6 +208,7 @@ func (d *reviewLoop) recheckStageRun(ctx context.Context, _ pipeline.ExecRequest
 
 // landStageRun stamps the review verdict and, with --land, lands the lane; a land failure is kept for the report.
 func (d *reviewLoop) landStageRun(ctx context.Context, _ pipeline.ExecRequest) (pipeline.StageOutcome, error) {
+	defer d.timed(stageLand, 0, time.Now())
 	passed := pipeline.StageOutcome{Status: pipeline.StatusPassed}
 	if loopResultCode(d, d.loopStop) != 0 { // a landable final round without --land: nothing to stamp or land
 		return passed, nil
@@ -191,6 +219,7 @@ func (d *reviewLoop) landStageRun(ctx context.Context, _ pipeline.ExecRequest) (
 		}
 	}
 	if d.o.Land {
+		d.joinLandTest(false) // the train's test then skips every package the early run stamped
 		if d.landErr = landReviewLoop(ctx, d); d.landErr != nil {
 			return pipeline.StageOutcome{Status: pipeline.StatusStopped, StopReason: stageLand}, nil
 		}

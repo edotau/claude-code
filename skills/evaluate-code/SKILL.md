@@ -113,6 +113,11 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
   4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md`
   first. Reviewers see only the diff, `--context` files and the settled list.
+- **Spare reviewer:** when the count is automatic and one more other-family reviewer is ready, the round dispatches it
+  too and goes on once the required count has completed; the rest are cancelled and left out of the round (`--dry-run`
+  prints "a round goes on once N completed"). A typed `--reviewers`, a sharded round and `--phase final` wait for all.
+- **Stage times:** the ledger's `stages` lists each stage's wall time in run order (`simplify`, `review N`, `fix N`,
+  `land-test`, `recheck`, `land`); `claude-code review round <ledger>` prints them as one `stages:` line.
 - **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
   finding returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan`
   leaf command; the owning session decides from its recommendation and logs `DECISION:`.

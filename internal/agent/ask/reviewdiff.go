@@ -73,7 +73,7 @@ func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, 
 		}
 	}
 	parts := reviewPartsWithSpec(name, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
-	a := roundAttempt(name, parts, o, in)
+	a := roundAttempt(ctx, name, parts, o, in)
 	run := reviewerRun{Agent: name, Model: a.model, Status: "completed", SameFamily: r.SameFamily}
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
@@ -92,14 +92,14 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 	tried, attempts := map[string]bool{reviewerKey(r): true}, 0 // the failed route itself is never retried
 	for _, share := range []bool{false, true} {
 		for _, next := range cands {
-			if attempts == 2 || tried[reviewerKey(next)] || !claims.reserve(reviewerKey(r), next.Agent, share) {
+			if ctx.Err() != nil || attempts == 2 || tried[reviewerKey(next)] || !claims.reserve(reviewerKey(r), next.Agent, share) {
 				continue
 			}
 			tried[reviewerKey(next)], attempts = true, attempts+1
 			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, reviewerLabel(next))
 			o.Model = next.Model
 			nextParts := reviewPartsWithSpec(next.Agent, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
-			b := roundAttempt(next.Agent, nextParts, o, in)
+			b := roundAttempt(ctx, next.Agent, nextParts, o, in)
 			usage = sumReviewUsage(usage, b.usage)
 			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
 			run.SameFamily = router.ReviewFamily(next.Agent, next.Model) == author
@@ -303,7 +303,7 @@ func diffReports(ctx context.Context, rs []Reviewer, st, previous reviewFile, pa
 	}
 	var shards []part
 	if !o.NoShard {
-		shards = shardDiff(patch, len(rs))
+		shards = shardDiff(patch, cmp.Or(o.Quorum, len(rs))) // a spare reviewer never turns a whole diff into shards
 	}
 	return runReviewersSharded(ctx, rs, patch, shards, o, roundInput{files: files,
 		settled: settledBlock(st.Settled), open: openBlock(previous)})

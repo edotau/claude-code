@@ -3,6 +3,7 @@ package ask
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -246,16 +247,16 @@ func reviewFormatArgsFor(name string, args []string, structured, spec bool) []st
 	return slices.Insert(slices.Clone(args), len(args)-1, flags...)
 }
 
-// reviewAskCmd is the one seam through which a review runs its ask (tests swap it).
-var reviewAskCmd = cmdTo
+// reviewAskCmd is the one seam through which a review runs its ask (tests swap it); cancelling ctx stops the ask.
+var reviewAskCmd = runCtx
 
 func runReviewAsk(name string, args []string, o ReviewOptions) int {
 	spec := o.Spec != ""
 	if o.Format != "json" {
 		if o.Adversarial || o.Background {
-			return reviewAskCmd(args, os.Stdout)
+			return reviewAskCmd(context.Background(), args, os.Stdout)
 		}
-		answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(args, out) })
+		answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(context.Background(), args, out) })
 		if _, err := io.WriteString(os.Stdout, answer+reviewNoteLineFor(answer, spec)); err != nil {
 			return helpReviewError(err)
 		}
@@ -263,9 +264,9 @@ func runReviewAsk(name string, args []string, o ReviewOptions) int {
 	}
 	args = reviewFormatArgsFor(name, args, true, spec)
 	if o.Background {
-		return reviewAskCmd(args, os.Stdout)
+		return reviewAskCmd(context.Background(), args, os.Stdout)
 	}
-	answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(args, out) })
+	answer, rc := captureAnswer(func(out io.Writer) int { return reviewAskCmd(context.Background(), args, out) })
 	env, rc, err := parseReviewEnvelopeFor([]byte(answer), rc, reviewNote(rc), spec)
 	if err != nil {
 		if rc != 0 { // a failed ask may print no envelope; keep its own exit code
@@ -337,10 +338,10 @@ func decodeReviewRows(raw string, spec bool) ([]reviewFinding, string, error) {
 	return rows.Findings, "", err
 }
 
-func reviewPartAnswer(name string, args []string, o ReviewOptions) (string, wire.Usage, int) {
+func reviewPartAnswer(ctx context.Context, name string, args []string, o ReviewOptions) (string, wire.Usage, int) {
 	spec := o.Spec != ""
 	var out bytes.Buffer
-	rc := reviewAskCmd(reviewFormatArgsFor(name, args, o.Format == "json", spec), &out)
+	rc := reviewAskCmd(ctx, reviewFormatArgsFor(name, args, o.Format == "json", spec), &out)
 	var env wire.Envelope
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		if rc != 0 { // a failed ask may write nothing to stdout; keep its own exit code and message

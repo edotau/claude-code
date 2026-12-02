@@ -2,6 +2,7 @@ package ask
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -143,7 +144,7 @@ func TestAskFinalFlushFailure(t *testing.T) {
 	redact.StubValues(t, []string{"fake-unrelated-value-123"})
 	var out askFlushFailure
 	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return cmdTo([]string{"--agent", "claude", "--fallback", "none", "test"}, &out)
+		return runCtx(context.Background(), []string{"--agent", "claude", "--fallback", "none", "test"}, &out)
 	})
 	if out.writes != 1 {
 		t.Fatalf("destination writes = %d, want one final flush; %s", out.writes, stderr)

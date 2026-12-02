@@ -42,6 +42,7 @@ type ReviewOptions struct {
 	Round, Context                             string                // --round new|<ledger id>; --context comma list
 	Concept, Lens, Spec                        string                // --concept/--lens file review; --spec diff-vs-spec review
 	Fallbacks                                  map[string][]Reviewer // by reviewerKey: a pipeline dispatch's ordered successors
+	Quorum                                     int                   // completed reviewers that end a round early; 0 waits for all
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
@@ -321,7 +322,7 @@ func runSingleReview(name string, diff []byte, o ReviewOptions, parent *agent.Re
 	if parent == nil {
 		return runReviewAsk(name, askArgs, o)
 	}
-	ans, usage, rc := reviewPartAnswer(name, askArgs, o) // the parent record sums the one run's usage
+	ans, usage, rc := reviewPartAnswer(context.Background(), name, askArgs, o) // the parent record sums the one run's usage
 	addReviewUsage(parent, usage)
 	if _, err := io.WriteString(os.Stdout, ans); err != nil {
 		return finishSplitReview(parent, fmt.Errorf("write review: %w", err))
@@ -367,7 +368,7 @@ func runSplitReview(name string, args []string, parts []part, o ReviewOptions, p
 			return finishSplitReview(parent, errors.Join(fmt.Errorf("part %d/%d: %w", i+1, len(parts), err), werr))
 		}
 		partStart := time.Now()
-		ans, usage, rc := reviewPartAnswer(name, askArgs, o)
+		ans, usage, rc := reviewPartAnswer(context.Background(), name, askArgs, o)
 		addReviewUsage(parent, usage)
 		cleanup()
 		if rc != 0 {

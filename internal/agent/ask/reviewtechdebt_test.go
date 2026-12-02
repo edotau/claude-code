@@ -90,7 +90,7 @@ func stubFixer(t *testing.T, prompts *[]string, root string) {
 	t.Helper()
 	orig := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = orig })
-	reviewAskCmd = func(args []string, out io.Writer) int {
+	reviewAskCmd = func(_ context.Context, args []string, out io.Writer) int {
 		*prompts = append(*prompts, args[len(args)-1])
 		_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("two\n"), 0o644)
 		_ = json.NewEncoder(out).Encode(wire.NewEnvelope(wire.Result{Answer: "r-1-1 fix change it"}, nil, "fixer"))
@@ -144,7 +144,7 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 	orig := reviewAskCmd
 	t.Cleanup(func() { reviewAskCmd = orig })
 	fixerAsks, reviews := 0, 0
-	reviewAskCmd = func(args []string, out io.Writer) int {
+	reviewAskCmd = func(_ context.Context, args []string, out io.Writer) int {
 		if slices.Contains(args, "--tools") { // combined fixer decides and edits a.go in one pass for <=4 open
 			fixerAsks++
 			_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("one\ntwo\n"), 0o644)

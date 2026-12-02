@@ -54,6 +54,9 @@ collector are collapsed into it first.
 - **One run, before the fast-forward:** after the rebase and any conflict fixes, one uncached `go test` runs over the
   changed and directly importing packages on the rebased tree, never per review round. A drain batch gets one such
   run over its combined tree.
+- **Early run:** `review loop` starts the same scoped test on the lane's HEAD commit, in its own worktree, beside
+  round 1. Each passing package leaves a stamp keyed by its own and its dependencies' trees; the land test skips a
+  package whose stamp still matches the rebased tree and runs the rest. A failure there is printed and stops nothing.
 - **Red run:** a failure holds the lane and nothing lands red; the output names the failing package and the lane's
   session fixes it (TEST below triages).
 - **Slow packages (R21):** a changed package whose tests take over 5 s denies landing unless `--allow-slow-tests`;

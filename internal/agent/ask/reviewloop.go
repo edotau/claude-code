@@ -92,6 +92,7 @@ type loopRoundStat struct {
 type reviewLoopOut struct {
 	Ledger   string          `json:"ledger"`
 	Rounds   []loopRoundStat `json:"rounds"`
+	Stages   []stageTime     `json:"stages,omitempty"`
 	Simplify *simplifyOut    `json:"simplify,omitempty"`
 	SimpFail bool            `json:"simplify_failed,omitempty"`
 	Stop     string          `json:"stop"`
@@ -109,6 +110,7 @@ type reviewLoop struct {
 	fixer        string
 	st           reviewFile
 	stats        []loopRoundStat
+	stageTimes   []stageTime   // stage times not yet in the ledger: those measured before round 1 opened it
 	job          *agent.Record // a detached loop's job record: progress and summed usage; nil in the foreground
 	lens         lensInput     // a concept loop's checked concept and lenses
 	conceptDir   string        // the root conceptRel is under: the repo, or the file's own directory outside it
@@ -121,6 +123,8 @@ type reviewLoop struct {
 	rechecked    bool                  // the simplify gate was re-run after the rounds
 	landErr      error                 // the land stage's failure, reported after the loop's result prints
 	fallbacks    map[string][]Reviewer // each reviewer's ordered successors, from its dispatch's routes
+	landTest     *earlyLandTest        // the land test started beside round 1; nil when none runs
+	quorum       int                   // completed reviewers that end a round; 0 = all (no spare was dispatched)
 }
 
 // ReviewLoop is `review loop`: review, fix and re-review rounds on one ledger, or the bench fix loop.
@@ -241,6 +245,7 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		return d.dryRun()
 	}
 	stop, err := d.run(ctx)
+	d.joinLandTest(true) // a loop that did not land leaves no test running
 	if err != nil {
 		closeLoopJob(job, err)
 		return helptext.Fail("review loop: %v", err)
@@ -341,12 +346,31 @@ func (d *reviewLoop) pickReviewers(ctx context.Context) error {
 	d.reviewers = pickReviewers(author, hops, want)
 	if d.o.Reviewers > 0 {
 		d.reviewers = fillReviewerTiers(d.reviewers, want)
+	} else if d.o.Phase != phaseFinal {
+		d.reviewers, d.quorum = withSpare(d.reviewers, author, hops, want)
 	}
 	if n := len(d.reviewers); n < want && !d.reviewers[0].SameFamily {
 		fmt.Fprintf(os.Stderr, "review loop: %d other-family reviewer ready (wanted %d)\n", n, want)
 	}
 	d.reviewer = d.reviewers[0]
 	return nil
+}
+
+// withSpare adds one other-family reviewer and the quorum want, so a round skips its slowest; else picked and 0.
+func withSpare(picked []Reviewer, author string, hops []Reviewer, want int) ([]Reviewer, int) {
+	more := pickReviewers(author, hops, want+1)
+	if len(more) <= want || slices.ContainsFunc(more, func(r Reviewer) bool { return r.SameFamily }) {
+		return picked, 0
+	}
+	return more, want
+}
+
+// quorumNote is the dry run's note that a spare reviewer was picked, "" when every reviewer must complete.
+func quorumNote(quorum int) string {
+	if quorum == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (a round goes on once %d completed)", quorum)
 }
 
 // mergeReviewHops preserves each roster agent's own route over a foreign ladder's fallback route.
@@ -411,7 +435,7 @@ func (d *reviewLoop) dryRun() int {
 		simp = " + simplify before round 1's review"
 	}
 	fmt.Printf("review loop dry-run: %s\nrounds: %s\nreviewer count: %d%s\nfix: %s\nreviewers: %s\n",
-		what, roundsLine(d.o), len(rs), simp, d.o.Fix, reviewerLabels(rs))
+		what, roundsLine(d.o), len(rs), quorumNote(d.quorum)+simp, d.o.Fix, reviewerLabels(rs))
 	if d.o.Phase == phaseFinal {
 		fmt.Println("fix pass: none; a non-clean final round returns to self")
 	} else {
@@ -499,7 +523,7 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 
 func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error {
 	o := ReviewOptions{Uncommitted: d.o.Uncommitted, Base: d.o.Base, Commit: d.o.Commit, Round: cmp.Or(d.st.ID, "new"),
-		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal, Fallbacks: d.fallbacks}
+		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal, Fallbacks: d.fallbacks, Quorum: d.quorum}
 	rs := slices.Clone(reviewerList(d))
 	for i, r := range rs {
 		ro, err := reviewModelOptions(r.Agent, ReviewOptions{Model: r.Model})
@@ -748,7 +772,7 @@ func askLeaf(agentName, root, prompt, schema string) (wire.Envelope, error) {
 		args = append(args, "--output-schema", schema)
 	}
 	var out bytes.Buffer
-	rc := reviewAskCmd(append(args, "--", prompt), &out)
+	rc := reviewAskCmd(context.Background(), append(args, "--", prompt), &out)
 	var env wire.Envelope
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		return env, fmt.Errorf("exit %d, no envelope: %w", rc, err)
@@ -1073,7 +1097,7 @@ func loopResultCode(d *reviewLoop, stop string) int {
 // finish prints the outcome and returns 0 on a clean stop or a landable final round.
 func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	rc := loopResultCode(d, stop)
-	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: d.lastOpen()}
+	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Stages: d.st.Stages, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: d.lastOpen()}
 	if d.o.Concept != "" {
 		out.Concept = d.lens.concept
 		out.Next = "claude-code " + d.reviewer.Agent + " review --concept " + strconv.Quote(d.lens.concept) +
