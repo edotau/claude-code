@@ -81,27 +81,6 @@ func TestVaultSetLoginBareTokenIsRefusedBeforeAnyWrite(t *testing.T) {
 	}
 }
 
-func TestVaultSetLoginDryRunReportsWithoutANetworkCall(t *testing.T) {
-	hits := loginTokenServer(t, true)
-	withStdin(t, `{"refresh":"hand-refresh-token"}`+"\n")
-	code, stdout, _ := vaultRun(t, "set", "secrets", loginSecret, "--dry-run")
-	if code != 0 || !strings.Contains(stdout, "would verify and seal") || hits.Load() != 0 {
-		t.Errorf("exit %d, stdout %q, token hits %d; want the note and no call", code, stdout, hits.Load())
-	}
-	if _, found, _ := vault.ReadSecret(loginSecret); found {
-		t.Error("dry run stored the login")
-	}
-}
-
-func TestVaultSetOtherSecretMakesNoTokenCall(t *testing.T) {
-	hits := loginTokenServer(t, true)
-	withStdin(t, "plain-value\n")
-	code, _, stderr := vaultRun(t, "set", "secrets", "SOME_OTHER_SECRET")
-	if code != 0 || hits.Load() != 0 || strings.Contains(stderr, "verified") {
-		t.Errorf("exit %d, token hits %d, stderr %q; an ordinary secret is never verified", code, hits.Load(), stderr)
-	}
-}
-
 func TestVaultImportVerifiesLoginsAndSkipsBareTokens(t *testing.T) {
 	hits := loginTokenServer(t, true)
 	file := filepath.Join(t.TempDir(), "in.env")

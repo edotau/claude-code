@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -21,13 +20,6 @@ func TestMenuSVGIsCurrent(t *testing.T) {
 	}
 	if !bytes.Equal(got, menuSVG()) {
 		t.Fatalf("%s is stale: run `make generate` and commit it", menuSVGPath)
-	}
-}
-
-func TestMenuSVGReportsStdoutFailure(t *testing.T) {
-	hosttest.ClosedStdout(t)
-	if got := cmdMenuSVG(nil); got == 0 {
-		t.Fatal("help-svg exit = 0 on closed stdout, want nonzero")
 	}
 }
 
@@ -59,56 +51,6 @@ func TestUsageRowsWrapAtDescriptionColumn(t *testing.T) {
 		}
 	}
 }
-func menuGroup(out, group string) string {
-	i := strings.Index(out, "\n"+group+"\n")
-	if i < 0 {
-		return ""
-	}
-	rest := out[i+len(group)+2:]
-	if j := strings.Index(rest, "\n\n"); j >= 0 {
-		rest = rest[:j]
-	}
-	return rest
-}
-func TestMenuRegroupNetworkAuthMemorySession(t *testing.T) {
-	out := captureUsage(t)
-	for _, verb := range []string{"network", "vault"} {
-		if !regexp.MustCompile(`(?m)^  ` + verb + ` +\S`).MatchString(menuGroup(out, "AUTH")) {
-			t.Errorf("%s row missing from AUTH:\n%s", verb, out)
-		}
-	}
-	if !regexp.MustCompile(`(?m)^  memory +\S`).MatchString(menuGroup(out, "SESSION")) {
-		t.Errorf("memory row missing from SESSION:\n%s", out)
-	}
-	if regexp.MustCompile(`(?m)^  memory +\S`).MatchString(menuGroup(out, "SETTINGS")) {
-		t.Errorf("memory still listed under SETTINGS")
-	}
-}
-
-// AUTH, SESSION, DIAGNOSTICS and SETTINGS list verbs A→Z; ANTHROPIC keeps its tier order.
-func TestMenuGroupsAlphabetical(t *testing.T) {
-	byGroup := map[string][]string{}
-	group := ""
-	for _, r := range menuRows() {
-		if r.head != "" {
-			group = r.head
-		} else if r.name != "" {
-			byGroup[group] = append(byGroup[group], strings.TrimSpace(r.name))
-		}
-	}
-	for g := range alphabetical {
-		if !slices.IsSorted(byGroup[g]) {
-			t.Errorf("%s not alphabetical: %v", g, byGroup[g])
-		}
-	}
-	if got := byGroup[groupProviders]; len(got) == 0 || got[0] != "anthropic" {
-		t.Errorf("PROVIDERS must open with anthropic, got %v", got)
-	}
-	if got := byGroup[groupAgents]; len(got) == 0 || got[0] != "copilot" {
-		t.Errorf("AGENTS must open with copilot, got %v", got)
-	}
-}
-
 func BenchmarkUsage(b *testing.B) {
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {

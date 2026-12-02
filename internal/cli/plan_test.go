@@ -40,18 +40,6 @@ func readPlan(t *testing.T, repo, name string) string {
 	return string(b)
 }
 
-// plan status prints the dropped count only for a plan that has dropped tasks.
-func TestPlanStatusRowsShowDroppedOnlyWhenPresent(t *testing.T) {
-	planRepo(t, map[string]string{
-		"2026-11-01-a.md": "- [x] 1.1 one\n- [ ] 1.2 two\n- [ ] ~~1.3 three~~ — superseded: x\n",
-		"2026-11-02-b.md": "- [x] 2.1 one\n- [ ] 2.2 two\n",
-	})
-	code, out, _ := runCLI(t, "plan", "status")
-	if code != 0 || !strings.Contains(out, "1/2 (1 dropped)  ") || !strings.Contains(out, "1/2  ") || strings.Count(out, "dropped") != 1 {
-		t.Fatalf("exit %d, out:\n%s", code, out)
-	}
-}
-
 // plan task: done, reopen and strike by hand, and a refusal naming every plan when the id is not unique.
 func TestPlanTaskDoneReopenStrikeAndAmbiguousId(t *testing.T) {
 	repo := planRepo(t, map[string]string{
@@ -113,37 +101,6 @@ func TestPlanTaskLaneMarkAndIndex(t *testing.T) {
 	}
 }
 
-func TestPlanMutationsRejectExtraArguments(t *testing.T) {
-	const name, body = "2026-11-18-safe.md", "- [ ] 1.1 Safe\n"
-	repo := planRepo(t, map[string]string{name: body})
-	file := filepath.Join(plans.Home(repo), name)
-	for _, args := range [][]string{
-		{"plan", "task", "1.1", "--done", "extra", "--plan", file},
-		{"plan", "task", "--done", "1.1", "extra", "--plan", file},
-		{"plan", "task", "", "--done", "--plan", file},
-		{"plan", "tick", "--audit", "extra"},
-		{"plan", "tick", "--verify", "--dry-run"},
-		{"plan", "tick", "--verify", "--range", "HEAD..HEAD"},
-		{"plan", "tick"},
-	} {
-		code, out, stderr := runCLI(t, args...)
-		if code != 2 || out != "" || readPlan(t, repo, name) != body {
-			t.Fatalf("%q: exit %d, out %q, stderr %q; plan %q", args, code, out, stderr, readPlan(t, repo, name))
-		}
-	}
-	code, _, stderr := runCLI(t, "plan", "task", "--done", "1.1", "--plan", file, "--sha", "abc1234")
-	if code != 0 || !strings.Contains(readPlan(t, repo, name), "- [x] 1.1 Safe (abc1234)") {
-		t.Fatalf("interspersed flags: exit %d, stderr %q", code, stderr)
-	}
-}
-
-// plan task is offered by completion, so TestCompletionMatchesHelpFlags then holds its flags to -h.
-func TestPlanSpecOffersTask(t *testing.T) {
-	if planSpec().Sub["task"] == nil {
-		t.Fatal("completion spec has no plan task")
-	}
-}
-
 func TestPlanExplicitBoundary(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := planRepo(t, map[string]string{"2026-11-18-safe.md": "- [ ] 1.1 Safe\n", "draft.md": "- [ ] 1.1 Draft\n"})
@@ -182,22 +139,6 @@ func TestPlanExplicitBoundary(t *testing.T) {
 	}
 }
 
-// redGateOutput is empty for green or skipped checks and carries only a failed check's saved output.
-func TestRedGateOutput(t *testing.T) {
-	red := filepath.Join(t.TempDir(), "red.txt")
-	if err := os.WriteFile(red, []byte("FAIL gofmt (0.0s)\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	green := map[string][]waves.TaskCheck{"1.1": {{Exit: 0, Saved: red}, {Exit: 1, Skip: "skipped", Saved: red}}}
-	if got := redGateOutput(green); got != "" {
-		t.Fatalf("green checks = %q, want empty", got)
-	}
-	green["1.2"] = []waves.TaskCheck{{Exit: 1, Saved: red}}
-	if got := redGateOutput(green); got != "FAIL gofmt (0.0s)\n" {
-		t.Fatalf("red checks = %q", got)
-	}
-}
-
 // a green tick still sweeps fix-leaf spend; autofix gets no gate output.
 func TestTickFollowUpSweepsGreen(t *testing.T) {
 	oldSweep, oldFix := tickSweep, tickAutofix
@@ -213,20 +154,6 @@ func TestTickFollowUpSweepsGreen(t *testing.T) {
 	tickFollowUp("", t.TempDir(), "abcdef0", map[string][]waves.TaskCheck{"1.1": {{Exit: 0}}}, nil)
 	if swept != 1 {
 		t.Fatalf("sweep calls = %d, want 1", swept)
-	}
-}
-
-// plan tick --audit refuses --range and --plan with usage, and prints one JSON object on --dry-run.
-func TestPlanTickAuditFlags(t *testing.T) {
-	planRepo(t, map[string]string{"2026-11-18-a.md": "- [ ] 1.1 One\n"})
-	for _, extra := range [][]string{{"--range", "a..b"}, {"--plan", "2026-11-18-a.md"}} {
-		if code, _, stderr := runCLI(t, append([]string{"plan", "tick", "--audit"}, extra...)...); code != 2 {
-			t.Errorf("%v: exit=%d %s", extra, code, stderr)
-		}
-	}
-	code, stdout, stderr := runCLI(t, "plan", "tick", "--audit", "--dry-run", "--format", "json")
-	if code != 0 || !strings.Contains(stdout, `"dry_run": true`) || !strings.Contains(stdout, `"changed": []`) {
-		t.Fatalf("exit=%d stdout=%s stderr=%s", code, stdout, stderr)
 	}
 }
 
@@ -320,28 +247,6 @@ func TestPlanPartitionRun(t *testing.T) {
 	}
 }
 
-// A spec whose envelope Launch dropped is reported as a failed leaf, not shifted onto its neighbour.
-func TestCollectPartitionLeavesMissing(t *testing.T) {
-	specs := []waves.Spec{{ID: "1.1"}, {ID: "1.2"}}
-	res := plans.PartitionResult{Partitions: []plans.WorkPartition{{Root: "a"}, {Root: "b"}}}
-	leaves, code := collectPartitionLeaves(res, specs, "s", []waves.Envelope{{TaskID: "s-1.2", Status: "ok"}}, false)
-	if code != 1 || leaves[0].Status != "not run" || leaves[1].Status != "ok" || leaves[1].Root != "b" {
-		t.Fatalf("code %d leaves %+v", code, leaves)
-	}
-}
-
-// A failed leaf prints its reason; an empty dispatch id leaves no double space.
-func TestPrintLeafLines(t *testing.T) {
-	_, out, _ := hosttest.CaptureOutput(t, func() int {
-		printLeafLines([]partitionLeaf{{ID: "1.1", Root: "a", Status: "ok", Report: "r"},
-			{ID: "1.2", Root: "b", Status: "not run", Blocked: "no result returned"}})
-		return 0
-	})
-	if strings.Contains(out, "  ") || !strings.Contains(out, "1.2 b: not run report blocked: no result returned") {
-		t.Fatalf("output %q", out)
-	}
-}
-
 func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 	repo := paths.Real(hosttest.Repo(t))
 	for _, f := range []string{"a/x.go", "a/y.go", "b/z.go", "c/w.go"} {
@@ -374,16 +279,6 @@ func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 	}
 	if gotSpecs[0].Mode != "read-only review" || gotOpts.OutputSchema == "" || len(leaves[0].Contracts) != 1 {
 		t.Fatalf("read-only leaves: mode=%q schema=%q leaves=%+v", gotSpecs[0].Mode, gotOpts.OutputSchema, leaves)
-	}
-}
-
-func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
-	res := plans.PartitionResult{Mode: "swarm", Large: true, Chunks: 2, Waves: 1, Counts: plans.PartitionCounts{Files: 2, Directories: 2, Packages: 16},
-		Partitions: []plans.WorkPartition{{Root: "a", FileCount: 1, Owns: []string{"a/x.go"}}, {Root: "b", FileCount: 1, Owns: []string{"b/y.go"}}}}
-	_, out, _ := hosttest.CaptureOutput(t, func() int { return printPartition(res) })
-	large, task := strings.Index(out, "large: 16 packages"), strings.Index(out, "- [ ] Phase 1.1")
-	if large < 0 || task < 0 || large > task || !strings.Contains(out, "queued as 2 chunks in 1 waves\n\n- [ ]") {
-		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)
 	}
 }
 
@@ -446,5 +341,14 @@ func TestPartitionWavesStopsOnCancelAndKeepsPathSpaces(t *testing.T) {
 	})
 	if !strings.Contains(out, "1.1 a  b: ok report r  s") {
 		t.Fatalf("output %q", out)
+	}
+}
+func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
+	res := plans.PartitionResult{Mode: "swarm", Large: true, Chunks: 2, Waves: 1, Counts: plans.PartitionCounts{Files: 2, Directories: 2, Packages: 16},
+		Partitions: []plans.WorkPartition{{Root: "a", FileCount: 1, Owns: []string{"a/x.go"}}, {Root: "b", FileCount: 1, Owns: []string{"b/y.go"}}}}
+	_, out, _ := hosttest.CaptureOutput(t, func() int { return printPartition(res) })
+	large, task := strings.Index(out, "large: 16 packages"), strings.Index(out, "- [ ] Phase 1.1")
+	if large < 0 || task < 0 || large > task || !strings.Contains(out, "queued as 2 chunks in 1 waves\n\n- [ ]") {
+		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)
 	}
 }

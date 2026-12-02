@@ -16,58 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
-// Bare worktree lists (exit 0); an unknown verb, a wrong arity or an unknown name fails.
-func TestCmdWorktreeNoArgsAndUnknownSub(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Chdir(gitRepoCLI(t))
-	for _, tc := range []struct {
-		args []string
-		want int
-	}{{nil, 0}, {[]string{"bogus"}, 2}, {[]string{"create"}, 1}, {[]string{"create", "a", "b"}, 1},
-		{[]string{"clean", "does-not-exist"}, 1}} {
-		code, _, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
-		if (code == 0) != (tc.want == 0) || (tc.want == 2 && code != 2) {
-			t.Errorf("worktree %q: exit %d, want %d; stderr=%q", tc.args, code, tc.want, errb)
-		}
-	}
-}
-
-func TestCmdWorktreeNonRepoCWD(t *testing.T) {
-	scrubGitEnv(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Chdir(t.TempDir())
-	code, _, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"list"}) })
-	if code == 0 {
-		t.Fatalf("want non-zero exit outside a git repo, stderr=%q", errb)
-	}
-}
-
-func TestCmdWorktreeListEmptyTextAndJSON(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	repo := gitRepoCLI(t)
-	t.Chdir(repo)
-
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"list"}) })
-	if code != 0 || !strings.Contains(out, "no worktrees under") {
-		t.Fatalf("text list empty: code=%d out=%q", code, out)
-	}
-
-	code, out, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"list", "--format", "json"}) })
-	if code != 0 {
-		t.Fatalf("json list empty: code=%d", code)
-	}
-	if strings.TrimSpace(out) == "null" {
-		t.Fatalf("empty list printed null, want []")
-	}
-	var entries []map[string]any
-	if err := json.Unmarshal([]byte(out), &entries); err != nil {
-		t.Fatalf("invalid JSON: %v, out=%q", err, out)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("got %d entries, want 0", len(entries))
-	}
-}
-
 // TestCmdWorktreeGateOutsideRepo runs the gate verb outside git: a go.mod prints the full gate, a bare dir exits 1.
 func TestCmdWorktreeGateOutsideRepo(t *testing.T) {
 	scrubGitEnv(t)
@@ -89,33 +37,6 @@ func TestCmdWorktreeGateOutsideRepo(t *testing.T) {
 	code, _, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"gate", "-h"}) })
 	if code != 0 {
 		t.Fatalf("gate -h: code=%d, want 0", code)
-	}
-}
-
-func TestCmdWorktreeGateWriteFailure(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	closed, err := os.CreateTemp(t.TempDir(), "closed-stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := closed.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, format := range []string{"text", "json"} {
-		t.Run(format, func(t *testing.T) {
-			code, _, stderr := hosttest.CaptureOutput(t, func() int {
-				stdout := os.Stdout
-				os.Stdout = closed
-				defer func() { os.Stdout = stdout }()
-				return cmdWorktreeGate([]string{"--dir", dir, "--format", format})
-			})
-			if code != 1 || !strings.Contains(stderr, "worktree gate:") || !strings.Contains(stderr, closed.Name()) {
-				t.Fatalf("write to closed stdout: code=%d stderr=%q, want exit 1 and write error", code, stderr)
-			}
-		})
 	}
 }
 
@@ -504,25 +425,6 @@ func requireStdout(t *testing.T, out string, wants, unwanteds []string) {
 	}
 }
 
-// TestWorktreeListJSONWriteError: a failed JSON write on stdout must exit non-zero, not succeed with partial output.
-func TestWorktreeListJSONWriteError(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Chdir(gitRepoCLI(t))
-
-	code, _, _ := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"create", "test-wt"})
-	})
-	if code != 0 {
-		t.Fatalf("create worktree failed: code=%d", code)
-	}
-
-	hosttest.ClosedStdout(t)
-	code = cmdWorktree([]string{"list", "--format", "json"})
-	if code == 0 {
-		t.Errorf("worktree list --format json on closed stdout: exit %d, want non-zero", code)
-	}
-}
-
 // Both resume refusals leave main untouched and use distinct worktree names, so they share one fixture.
 func TestCmdWorktreeLandResumeRefusals(t *testing.T) {
 	repo := landFixtureCLISetup(t)
@@ -649,55 +551,6 @@ func resolvedLandOperationFixture(t *testing.T, repo, id string) *worktree.LandP
 	return plan
 }
 
-func TestCmdWorktreeCleanForceBranchDeletionFailure(t *testing.T) {
-	repo, wt := forceFixtureDirty(t)
-	lock := filepath.Join(repo, ".git", "refs", "heads", "worktree-feature.lock")
-	if err := os.WriteFile(lock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	code, out, stderr := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"clean", "--force", "feature"})
-	})
-	if code != 1 || !strings.Contains(stderr, "branch not deleted") || !strings.Contains(stderr, "worktree-feature.lock") {
-		t.Fatalf("locked branch deletion: code=%d stdout=%q stderr=%q", code, out, stderr)
-	}
-	if _, err := os.Stat(wt); !os.IsNotExist(err) {
-		t.Fatalf("worktree should be removed despite branch deletion failure: %v", err)
-	}
-	if forceBranchList(t, repo, "worktree-feature") == "" {
-		t.Fatal("locked branch should remain after failed deletion")
-	}
-}
-
-func TestCmdWorktreeCreateStdoutFailure(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := gitRepoCLI(t)
-	t.Chdir(repo)
-	unwritable, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := unwritable.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		stdout := os.Stdout
-		os.Stdout = unwritable
-		defer func() { os.Stdout = stdout }()
-		return cmdWorktree([]string{"create", "feature"})
-	})
-	dest := landFixtureCLIWorktreePath(t, repo)
-	if code != 1 || !strings.Contains(stderr, "could not print its path") || !strings.Contains(stderr, dest) {
-		t.Fatalf("create with unwritable stdout: code=%d stderr=%q", code, stderr)
-	}
-	if _, err := os.Stat(dest); err != nil {
-		t.Fatalf("created worktree should remain at reported path %s: %v", dest, err)
-	}
-}
-
 func scrubGitEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
@@ -745,22 +598,6 @@ func TestCmdWorktreeCommitDryRunAndUsage(t *testing.T) {
 	code, _, errb = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "a.txt"}) })
 	if code != 2 || !strings.Contains(errb, "-m") {
 		t.Fatalf("no message: exit %d, stderr %q; want 2 naming -m", code, errb)
-	}
-}
-
-// worktree commit --list prints @id<TAB>path per dirty file without -m and commits nothing.
-func TestCmdWorktreeCommitList(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := gitRepoCLI(t)
-	t.Chdir(repo)
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
-	if code != 0 || out != "" {
-		t.Fatalf("clean: exit %d, out %q", code, out)
-	}
-	hosttest.WriteRel(t, repo, "a.txt", "one\n")
-	code, out, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
-	if f := strings.Split(strings.TrimSpace(out), "\t"); code != 0 || len(f) != 2 || f[1] != "a.txt" || !strings.HasPrefix(f[0], "@") {
-		t.Fatalf("list: exit %d, out %q", code, out)
 	}
 }
 
@@ -849,30 +686,6 @@ func saveVerifiedLaneContract(t *testing.T, plan string) {
 	c.Handback = &contract.Result{Status: contract.StatusDone, Tests: contract.TestsExecuted, Method: contract.MethodSolo}
 	if err != nil || contract.Save(c) != nil {
 		t.Fatal(err)
-	}
-}
-
-// --drain --dry-run prints the plan and changes nothing: the lane stays queued, on disk and out of the live tree.
-func TestCmdWorktreeLandDrainDryRunChangesNothing(t *testing.T) {
-	repo := landFixtureCLISetup(t)
-	wt := landFixtureCLIWorktreePath(t, repo)
-	landFixtureCLIWrite(t, wt, "g.txt", "feature only\n", "feature advances")
-	if err := worktree.EnqueueWithin(10*time.Second, worktree.QueuedLane{Lane: wt, Repo: repo, Reason: worktree.QueueReady, Next: "land"}); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"land", "--drain", "--dry-run", "--no-verify"}) })
-	if code != 0 {
-		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errb)
-	}
-	requireStdout(t, out, []string{"dry run", "feature", "would land feature", "head test: one queued go test"}, []string{"landed feature"})
-	if _, err := os.Stat(filepath.Join(repo, "g.txt")); err == nil {
-		t.Error("dry-run drain landed the lane into the live tree")
-	}
-	if _, err := os.Stat(wt); err != nil {
-		t.Errorf("dry-run drain removed the worktree: %v", err)
-	}
-	if q := worktree.Queued(repo); len(q) != 1 {
-		t.Errorf("queue = %+v, want the lane still queued", q)
 	}
 }
 

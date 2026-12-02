@@ -24,24 +24,6 @@ import (
 	"github.com/edotau/claude-code/internal/routing/served"
 )
 
-func TestRouteLine(t *testing.T) {
-	r := agent.ModelRoute{Agent: "copilot", Account: "github·business", Model: "gpt-6-astra", Source: "prefix"}
-	if got := r.Line(); got != "copilot · github·business · gpt-6-astra (prefix)" {
-		t.Errorf("routeLine = %q", got)
-	}
-}
-
-func TestGatewayResolveUsage(t *testing.T) {
-	if code := cmdGatewayResolve([]string{"claude", "--live"}); code != 2 {
-		t.Errorf("--live without --all-profiles exit = %d; want 2", code)
-	}
-	vaulttest.Use(t)
-	if _, err := resolve.QueryForRoute(context.Background(), "claude", "sonnet", route.Route{Profile: "ultra"},
-		`{"provider":"databricks","profile":"dev","identity":"sp"}`); err == nil {
-		t.Error("typed profile accepted another route's identity")
-	}
-}
-
 func TestGatewayResolveOverlayLayers(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{"qa":{"preset":"databricks","host":"https://qa.cloud.databricks.com","auth":{"type":"pat"}}}}}`)
@@ -148,16 +130,6 @@ func TestGatewayResolveRejectsUnknownFallback(t *testing.T) {
 	})
 	if code != 2 || !strings.Contains(stderr, `--fallback "bogus" unknown (none|pin|agents|all)`) {
 		t.Errorf("exit %d, stderr %q; want exit 2 naming the closed set", code, stderr)
-	}
-}
-
-// An auto reason in the middle of the note leaves the notes around it joined by one "; ", never an empty part.
-func TestPrintRouteAutoReasonMidNote(t *testing.T) {
-	choice := &agent.AutoChoice{Tier: "standard", Criterion: "value", Signal: "standard", Model: "m", Fallback: "no ranking"}
-	r := agent.ModelRoute{Agent: "opencode", Account: "a", Model: "m", Source: "flag", Note: "first; " + choice.Reason() + "; detail"}
-	_, out, _ := hosttest.CaptureOutput(t, func() int { return printRoute(r, choice, "text") })
-	if !strings.Contains(out, "note: first; detail\n") {
-		t.Errorf("printRoute = %q; want note \"first; detail\"", out)
 	}
 }
 

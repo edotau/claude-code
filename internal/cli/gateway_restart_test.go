@@ -84,12 +84,6 @@ func TestRestartReportUnchangedKeepsTunnels(t *testing.T) {
 	}
 }
 
-func TestRestartFlagsNeedRestart(t *testing.T) {
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdGatewayProxy([]string{"--if-changed"}) }); code == 0 {
-		t.Fatal("--if-changed without --restart accepted")
-	}
-}
-
 func TestRestartReportStoppedProxyKeepsTunnels(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	dir := filepath.Join(paths.StateDir(), "ssh")

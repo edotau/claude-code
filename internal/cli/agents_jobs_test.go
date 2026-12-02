@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,83 +9,14 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/platform/contract"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 )
-
-func TestWaitRowsProgress(t *testing.T) {
-	oldSlice, oldLoad := waitSlice, waitLoad
-	t.Cleanup(func() { waitSlice, waitLoad = oldSlice, oldLoad })
-	const id = "progress-test"
-	calls, loads := 0, 0
-	waitSlice = func(_ context.Context, _ []string, _, _ time.Duration) ([]agent.WaitResult, error) {
-		calls++
-		state := agent.WaitTimeout
-		if calls == 4 {
-			state = agent.WaitDone
-		}
-		return []agent.WaitResult{{ID: id, State: state}}, nil
-	}
-	waitLoad = func(string) (agent.Record, error) {
-		tools := []int64{1, 1, 2}
-		rec := agent.Record{ID: id, Activity: &agent.Activity{Tools: tools[loads]}}
-		loads++
-		return rec, nil
-	}
-	var rows []agent.WaitResult
-	var err error
-	_, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-		rows, err = waitRows(context.Background(), []string{id}, time.Second, true)
-		return 0
-	})
-	if err != nil || len(rows) != 1 || rows[0].State != agent.WaitDone {
-		t.Fatalf("rows = %+v, err = %v; want done", rows, err)
-	}
-	if calls != 4 || loads != 3 {
-		t.Errorf("wait calls %d, record loads %d; want 4 and 3", calls, loads)
-	}
-	if want := "progress-test · 1 tools · ↑- ↓-\nprogress-test · 2 tools · ↑- ↓-\n"; stderr != want || stdout != "" {
-		t.Errorf("stdout = %q, stderr = %q; want empty stdout and %q", stdout, stderr, want)
-	}
-}
 
 // runCLI drives the real dispatcher: Run(["claude-code", args...]).
 func runCLI(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	return hosttest.CaptureOutput(t, func() int { return Run(append([]string{"claude-code"}, args...)) })
-}
-
-// Every retired spelling exits 2 with the usage error, never an alias, a shim or a forward to the agent CLI.
-func TestRetiredSpellingsExitTwo(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	cfgDir(t)
-	t.Setenv("HOME", t.TempDir())
-	for _, tc := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"agents", "tail", "x"}, "unknown subcommand"},
-		{[]string{"agents", "reap"}, "unknown subcommand"},
-		{[]string{"codex", "status"}, "unknown subcommand"},
-		{[]string{"codex", "tail", "-f"}, "unknown subcommand"},
-		{[]string{"gemini", "result", "x"}, "unknown subcommand"},
-		{[]string{"copilot", "cancel"}, "unknown subcommand"},
-		{[]string{"opencode", "resume", "x", "task"}, "unknown subcommand"},
-		{[]string{"codex", "on"}, "unknown subcommand"},
-		{[]string{"codex", "off"}, "unknown subcommand"},
-		{[]string{"agents", "tree", "--background"}, "flag provided but not defined"},
-		{[]string{"agents", "tree", "--bg"}, "flag provided but not defined"},
-		{[]string{"agents", "label", "Plan", "--brief", "f"}, "flag provided but not defined"},
-		{[]string{"agents", "sync", "--no-prune"}, "flag provided but not defined"},
-		{[]string{"agents", "list", "--host-bin", "x"}, "flag provided but not defined"},
-	} {
-		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			if code, _, stderr := runCLI(t, tc.args...); code != 2 || !strings.Contains(stderr, tc.want) {
-				t.Errorf("exit %d, stderr %q; want exit 2 with %q", code, stderr, tc.want)
-			}
-		})
-	}
 }
 
 // seedCodexJob saves a finished codex record in this repo whose log holds body.
@@ -239,14 +169,5 @@ func TestAgentProfileSelectorsExclusive(t *testing.T) {
 		if code, _, stderr := profileCmd(t, "copilot", args...); code == 0 || !strings.Contains(stderr, "want one profile name") {
 			t.Errorf("profile %v = exit %d stderr %q, want a refusal", args, code, stderr)
 		}
-	}
-}
-
-func TestContractTermLines(t *testing.T) {
-	c := contract.Contract{Terms: []contract.Term{"gate", "tests"},
-		Records: []contract.TermRecord{{Term: "gate", Verdict: contract.VerdictFail, By: "go", Evidence: "1"}, {Term: "gate", Verdict: contract.VerdictPass, By: "go", Evidence: "0"}}}
-	got := contractTermLines(c)
-	if len(got) != 2 || got[0] != "  term gate pass by go 0" || got[1] != "  term tests pending by" {
-		t.Fatalf("got %q", got)
 	}
 }

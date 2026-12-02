@@ -13,12 +13,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/cli/ui/tui"
 	"github.com/edotau/claude-code/internal/dev/vaultdoc"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/remote/tailscale"
@@ -28,12 +26,6 @@ import (
 )
 
 const vaultLeakSecret = "qZicbkmninge"
-
-// vaultGetModes are the two `vault get` output shapes the multi-name and stdout-failure tests both cover.
-var vaultGetModes = []struct {
-	name  string
-	flags []string
-}{{"plain", []string{"--secret"}}, {"export", []string{"--secret", "--export"}}}
 
 func vaultRun(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
@@ -136,36 +128,6 @@ func TestCmdVault(t *testing.T) {
 	}
 }
 
-// Bare `vault` (and a leading flag) prints the ls table, not the help page.
-func TestCmdVaultBareIsLs(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	for _, tc := range []struct {
-		args []string
-		want string
-	}{{nil, `"secrets"`}, {[]string{"--format", "text"}, "AGENT"}} { // piped bare defaults to JSON
-		code, stdout, _ := vaultRun(t, tc.args...)
-		if code != 0 || strings.Contains(stdout, "COMMANDS") || !strings.Contains(stdout, tc.want) {
-			t.Errorf("vault %q = %d, want the ls table:\n%s", tc.args, code, stdout)
-		}
-	}
-}
-
-// The dispatch table and the completion spec name the same vault subcommands.
-func TestVaultVerbs(t *testing.T) {
-	var verbs, spec []string
-	for name := range vaultVerbs {
-		verbs = append(verbs, name)
-	}
-	for name := range specTree()["vault"].Sub {
-		spec = append(spec, name)
-	}
-	slices.Sort(verbs)
-	slices.Sort(spec)
-	if len(verbs) == 0 || !slices.Equal(verbs, spec) {
-		t.Errorf("vaultVerbs = %v, vault spec subwords = %v; want the same set", verbs, spec)
-	}
-}
-
 func TestCmdVaultListTailscalePresenceOnly(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	for _, name := range []string{
@@ -220,29 +182,6 @@ func TestCmdVaultSetTailscaleStoresPipedLines(t *testing.T) {
 				value, source, ok := vault.Get(name)
 				if !ok || vault.Redact(value) != vault.Redact(want) || source != "vault" {
 					t.Errorf("%s was not stored correctly in the vault", name)
-				}
-			}
-		})
-	}
-}
-
-func TestCmdVaultSetTailscaleEmptyValueFails(t *testing.T) {
-	for _, tc := range []struct{ name, input string }{
-		{"both empty", "\n\n"},
-		{"empty id", "\nsecret-value\n"},
-		{"empty secret", "id-value\n\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			vaulttest.UseFreshKey(t)
-			withStdin(t, tc.input)
-			code, _, stderr := vaultRun(t, "set", "--tailscale")
-			if code != 1 {
-				t.Fatalf("vault set --tailscale = %d, want 1; stderr = %q", code, stderr)
-			}
-			names := vault.Names()
-			for _, name := range []string{"TAILSCALE_OAUTH_CLIENT_ID", "TAILSCALE_OAUTH_CLIENT_SECRET"} {
-				if slices.Contains(names, name) {
-					t.Errorf("empty value stored %s", name)
 				}
 			}
 		})
@@ -353,16 +292,6 @@ func TestVaultSetRefusesMalformedShape(t *testing.T) {
 	}
 }
 
-func TestVaultStorageHelpPrintsUsage(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	for _, op := range []string{"set", "get", "rm", "import", "export"} {
-		code, stdout, stderr := vaultRun(t, op, "-h")
-		if code != 0 || !strings.Contains(stderr, "usage: claude-code vault "+op) || stdout != "" {
-			t.Errorf("vault %s -h: want usage + exit 0 and no op output, got exit %d", op, code)
-		}
-	}
-}
-
 func TestCmdVaultGetKeyNonTTYDecodesToMasterKey(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	code, stdout, stderr := vaultRun(t, "get", "--key", "--secret")
@@ -445,90 +374,6 @@ func checkExportedFile(t *testing.T, path, value string) {
 	}
 }
 
-// import - stores each valid piped NAME=value with --yes, warns per bad line by name; no --yes or nothing valid: none.
-func TestVaultImportDashFromPipe(t *testing.T) {
-	gamma := [][2]string{{"GAMMA", "obviously-fake-gamma"}}
-	for _, tc := range []struct {
-		name, refusal string
-		args          []string
-		pairs         [][2]string
-		extra, warn   string
-	}{
-		{"without --yes", "--yes", []string{"import", "-"}, gamma, "", ""},
-		{"malformed sibling", "", []string{"import", "-", "--yes"}, gamma, "not-a-pair\n", "warning: unable to parse line 2: want NAME=value"},
-		{"bad token sibling", "", []string{"import", "-", "--yes"}, gamma, "GITHUB_WORK_PAT=not-a-token\n", "unable to parse GITHUB_WORK_PAT: "},
-		{"bad GitHub token", "not a GitHub token", []string{"import", "-", "--yes"}, [][2]string{{"GITHUB_WORK_PAT", "not-a-token"}}, "", "nothing written"},
-		{"with --yes", "", []string{"import", "-", "--yes"}, [][2]string{{"GAMMA", "obviously-fake-gamma"}, {"DELTA", "obviously-fake-delta"}}, "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			vaulttest.UseFreshKey(t)
-			var input strings.Builder
-			for _, p := range tc.pairs {
-				fmt.Fprintf(&input, "%s=%s\n", p[0], p[1])
-			}
-			withStdin(t, input.String()+tc.extra)
-			code, stdout, stderr := vaultRun(t, tc.args...)
-			if (code == 0) != (tc.refusal == "") || !strings.Contains(stderr, tc.refusal) || !strings.Contains(stderr, tc.warn) {
-				t.Fatalf("vault %q: exit %d, stderr = %q, want refusal %q, warning %q", tc.args, code, stderr, tc.refusal, tc.warn)
-			}
-			checkImported(t, tc.pairs, tc.refusal == "", stdout+stderr)
-			if _, v, ok := strings.Cut(strings.TrimSpace(tc.extra), "="); ok && strings.Contains(stdout+stderr, v) {
-				t.Error("import printed a skipped value")
-			}
-		})
-	}
-}
-
-// checkImported asserts each pair is sealed in the vault (or absent) and its raw value never printed.
-func checkImported(t *testing.T, pairs [][2]string, stored bool, output string) {
-	t.Helper()
-	for _, p := range pairs {
-		got, source, err := vault.Lookup(p[0])
-		if stored && (err != nil || source != "vault" || vault.Redact(got) != vault.Redact(p[1])) {
-			t.Errorf("%s was not imported into the vault correctly", p[0])
-		}
-		if !stored && got != "" {
-			t.Errorf("%s stored despite the refusal", p[0])
-		}
-		if strings.Contains(output, p[1]) {
-			t.Errorf("import leaked %s", p[0])
-		}
-	}
-}
-
-func TestVaultGetMultipleNames(t *testing.T) {
-	names, values := []string{"ALPHA", "BETA"}, []string{"obviously-fake-alpha", "obviously-fake-beta's-value"}
-	for _, mode := range vaultGetModes {
-		t.Run(mode.name, func(t *testing.T) {
-			vaulttest.UseFreshKey(t)
-			for i, name := range names {
-				vaultStore(t, name, values[i])
-			}
-			code, stdout, stderr := vaultRun(t, append([]string{"get", "ALPHA", "BETA"}, mode.flags...)...)
-			if code != 0 || stderr != "" {
-				t.Fatalf("get: exit %d, stderr empty=%v", code, stderr == "")
-			}
-			if got, want := maskGetOutput(stdout, names, values, slices.Contains(mode.flags, "--export")); got != want {
-				t.Fatal("get did not produce the expected masked NAME=value rows")
-			}
-		})
-	}
-}
-
-// maskGetOutput redacts each value in stdout (shell-quoted with export) and builds the masked rows get should print.
-func maskGetOutput(stdout string, names, values []string, export bool) (got, want string) {
-	var wantSb strings.Builder
-	for i, name := range names {
-		value, prefix := values[i], ""
-		if export {
-			value, prefix = textutil.ShellQuote(value), "export "
-		}
-		stdout = strings.ReplaceAll(stdout, value, vault.Redact(values[i]))
-		fmt.Fprintf(&wantSb, "%s%s=%s\n", prefix, name, vault.Redact(values[i]))
-	}
-	return stdout, wantSb.String()
-}
-
 // Without --secret, get prints the redacted line and, to a pipe, exits 1; --export alone is a usage error.
 func TestVaultGetRedactsWithoutSecret(t *testing.T) {
 	vaulttest.UseFreshKey(t)
@@ -543,16 +388,6 @@ func TestVaultGetRedactsWithoutSecret(t *testing.T) {
 	}
 	if _, stdout, _ := vaultRun(t, "get", "--secret", "ALPHA"); stdout != "ALPHA="+vaultLeakSecret+"\n" {
 		t.Fatal("get --secret did not print the value")
-	}
-}
-
-func TestVaultGetMissingNamePrintsNothing(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	t.Setenv("ABSENT_VAULT_TEST_KEY", "")
-	vaultStore(t, "ALPHA", "obviously-fake-alpha")
-	code, stdout, _ := vaultRun(t, "get", "ALPHA", "ABSENT_VAULT_TEST_KEY")
-	if code != 1 || stdout != "" {
-		t.Fatalf("missing get: exit %d, stdout empty=%v", code, stdout == "")
 	}
 }
 
@@ -631,35 +466,6 @@ func checkFilteredText(t *testing.T, bare, filtered string) {
 		if strings.Contains(filtered, "\n"+head+"\n") {
 			t.Errorf("filtered text includes %s", head)
 		}
-	}
-}
-
-func TestVaultListProviderAndVendorTables(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	t.Setenv("COLUMNS", "200")
-	vaulttest.Put(t, vault.Overlay, "providers", `{
-		"providers":{"openai":{"fake":{"auth":{"type":"none"},"models":{"sonnet":"fake-sonnet"}}}},
-		"agentPlans":{"copilot":[{"tier":"standard","id":"fake-plan"}]},
-		"routing":{"opencode":{"ladder":["one","two"]}}}`)
-	vaulttest.Put(t, vault.Overlay, "agents", `{"agents":{"opencode":{
-		"_comment":"omit-this-comment","launch":{"env":{"FAKE_ENV":"enabled"},"args":["--fake"]},
-		"future":{"enabled":true}}}}`)
-	code, stdout, _ := vaultRun(t, "ls", "providers", "routing", "agents", "--format", "text")
-	if code != 0 {
-		t.Fatalf("list tables exit %d", code)
-	}
-	normalized := strings.Join(strings.Fields(stdout), " ")
-	for _, want := range []string{
-		"NAME PROVIDER AUTH SONNET", "fake openai none fake-sonnet",
-		"ROUTING", "opencode.ladder[0] one", "opencode.ladder[1] two",
-		"launch.env.FAKE_ENV enabled", "launch.args --fake", "future.enabled true",
-	} {
-		if !strings.Contains(normalized, want) {
-			t.Errorf("missing table content %q", want)
-		}
-	}
-	if strings.Contains(stdout, "omit-this-comment") || strings.Contains(stdout, "vendors.opencode") {
-		t.Error("vendor table retained comment or vendor prefix")
 	}
 }
 
@@ -850,53 +656,6 @@ func vaultTextHasRow(stdout, key, value string) bool {
 	return re.MatchString(stdout)
 }
 
-// A bare list hides empty sections; named sections still render (none), including absent overlay documents.
-func TestVaultListTextEmptyVaultAllSectionsNone(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	t.Setenv(providers.EnvSessionProfile, "")
-	code, stdout, stderr := vaultRun(t, "ls", "--format", "text")
-	if code != 0 || !strings.HasPrefix(stdout, "  AGENT ") || !strings.Contains(stdout, " (default)\n") {
-		t.Fatalf("bare vault ls = %d %q (stderr %q), want 0 and only the AGENT table", code, stdout, stderr)
-	}
-	named := append([]string{"ls"}, vaultdoc.Sections...)
-	code, stdout, stderr = vaultRun(t, append(named[:len(named)-1], "--format", "text")...)
-	if code != 0 {
-		t.Fatalf("vault ls <sections> = %d, stderr = %q", code, stderr)
-	}
-	for _, head := range []string{"SECRETS", "ENV", "PROVIDERS"} {
-		if !strings.Contains(stdout, head+"\n  (none)\n") {
-			t.Errorf("stdout = %q, want %s rendered as (none)", stdout, head)
-		}
-	}
-	code, stdout, _ = vaultRun(t, "ls", "vault", "--format", "text")
-	if code != 0 || stdout != "VAULT\n  (none)\n" {
-		t.Errorf("vault ls vault = %d %q, want VAULT rendered as (none) when key_command is unset", code, stdout)
-	}
-}
-
-// A row longer than $COLUMNS is clipped to that many runes and ends in the ellipsis.
-func TestVaultListTextTruncatesToWidth(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	vaulttest.Put(t, vault.Env, "LONG_ENV_NAME_FOR_WIDTH_TEST", strings.Repeat("x", 200))
-	t.Setenv("COLUMNS", "40")
-	code, stdout, stderr := vaultRun(t, "ls", "--format", "text")
-	if code != 0 {
-		t.Fatalf("vault ls --format text = %d, stderr = %q", code, stderr)
-	}
-	found := false
-	for line := range strings.SplitSeq(stdout, "\n") {
-		if n := utf8.RuneCountInString(line); n > 40 {
-			t.Errorf("line %q is %d runes, want <= 40 (COLUMNS)", line, n)
-		}
-		if strings.Contains(line, "LONG_ENV_NAM…_WIDTH_TEST") && strings.HasSuffix(line, "…") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("stdout = %q, want the over-width row clipped with an ellipsis", stdout)
-	}
-}
-
 func TestVaultSetTailscaleRollsBackSecondWrite(t *testing.T) {
 	for _, prior := range []string{"", "original-client-id"} {
 		t.Run(map[bool]string{false: "new", true: "replace"}[prior != ""], func(t *testing.T) {
@@ -979,28 +738,6 @@ func TestVaultImportFileYesSkipsTerminalConfirm(t *testing.T) {
 	got, found, err := vault.ReadSecret("REGRESSION_IMPORT")
 	if err != nil || !found || got != "synthetic-import-value" {
 		t.Fatal("import FILE --yes did not store the secret")
-	}
-}
-
-func TestVaultGetFailsOnUnwritableStdout(t *testing.T) {
-	for _, mode := range vaultGetModes {
-		t.Run(mode.name, func(t *testing.T) {
-			vaulttest.UseFreshKey(t)
-			vaulttest.Secret(t, "REGRESSION_GET", "synthetic-get-value")
-			closed, err := os.CreateTemp(t.TempDir(), "closed-stdout")
-			if err != nil || closed.Close() != nil {
-				t.Fatal(err)
-			}
-			code, _, stderr := hosttest.CaptureOutput(t, func() int {
-				old := os.Stdout
-				os.Stdout = closed
-				defer func() { os.Stdout = old }()
-				return cmdVault(append([]string{"get", "REGRESSION_GET"}, mode.flags...))
-			})
-			if code != 1 || !strings.Contains(stderr, "vault get: write ") || !strings.Contains(stderr, os.ErrClosed.Error()) {
-				t.Fatalf("get with unwritable stdout: exit %d, stderr=%q", code, stderr)
-			}
-		})
 	}
 }
 

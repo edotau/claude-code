@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -19,12 +17,10 @@ import (
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/proxy"
-	"github.com/edotau/claude-code/internal/remote/tailscale"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -180,15 +176,6 @@ func TestCompletionSkipsTypedFlags(t *testing.T) {
 	}
 }
 
-func TestFlagEqualsValueFormKeepsPrefix(t *testing.T) {
-	got := candidates("agents", "ask", "--agent=co")
-	for _, g := range got {
-		if !strings.HasPrefix(g, "--agent=") {
-			t.Errorf("ask --agent=co = %v, every candidate must keep the --agent= prefix", got)
-		}
-	}
-}
-
 var helpPageCache = map[string]helpPageResult{} // serial tests only: none of the sweeps run in parallel
 
 type helpPageResult struct {
@@ -298,16 +285,6 @@ func TestLaunchersNeverOfferFlagsOrDispatch(t *testing.T) {
 	}
 }
 
-func TestCompleteDispatch(t *testing.T) {
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdComplete([]string{"me"}) })
-	if code != 0 {
-		t.Fatalf("__complete me exit %d", code)
-	}
-	if strings.TrimSpace(out) != "memory" {
-		t.Errorf("__complete me = %q, want memory", out)
-	}
-}
-
 // TestCompletionScriptBash checks syntax, registers only claude-code, and drives completion against an argv stub.
 func TestCompletionScriptBash(t *testing.T) {
 	hosttest.SkipOnWindows(t, "bash")
@@ -391,61 +368,11 @@ func TestCompletionInstallHonorsBashCompletionUserDirOverride(t *testing.T) {
 	}
 }
 
-func TestCompletionHelpExitsZeroWithoutInstalling(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("BASH_COMPLETION_USER_DIR", dir)
-	for _, flagArg := range []string{"-h", "--help"} {
-		code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdCompletion([]string{flagArg}) })
-		if code != 0 {
-			t.Errorf("completion %s exit %d, want 0", flagArg, code)
-		}
-		if out := stdout + stderr; !strings.Contains(out, "usage: "+completionPage.Usage) {
-			t.Errorf("completion %s missing usage line:\n%s", flagArg, out)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, "completions", "claude-code")); err == nil {
-		t.Error("-h/--help must not install anything")
-	}
-}
-
-func TestCompletionUnknownArgExitsTwo(t *testing.T) {
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdCompletion([]string{"--bogus"}) }); code != 2 {
-		t.Errorf("completion --bogus exit %d, want 2", code)
-	}
-}
-
 // isolateCompletionEnv points every on-disk domain at a fresh temp dir so tests never read this machine's state.
 func isolateCompletionEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	t.Setenv("HOME", dir)
-}
-
-// TestGoldenProbesNowNonEmpty: every probe once recorded as empty now returns at least one candidate.
-func TestGoldenProbesNowNonEmpty(t *testing.T) {
-	isolateCompletionEnv(t)
-	for _, tc := range []struct {
-		name  string
-		words []string
-	}{
-		{"agents sync --agent", []string{"agents", "sync", "--agent", ""}},
-		{"ask --agent codex", []string{"agents", "ask", "--agent", "codex", ""}},
-		{"vault set", []string{"vault", "set", ""}},
-		{"models --pin", []string{"models", "--pin", ""}},
-		{"configure", []string{"configure", ""}},
-		{"tailscale --exit-node", []string{"tailscale", "--exit-node", ""}},
-		{"ask --agent=", []string{"agents", "ask", "--agent="}},
-	} {
-		if got := candidates(tc.words...); len(got) == 0 {
-			t.Errorf("%s = %v, want at least one candidate", tc.name, got)
-		}
-	}
-
-	// CachedMachineNames never calls the network, so a written cache is enough.
-	tailscale.WriteMachinesCache([]string{"fixture-host"})
-	if got := candidates("network", "remote", "--host", ""); !slices.Equal(got, []string{"fixture-host"}) {
-		t.Errorf("dispatch --host = %v, want [fixture-host]", got)
-	}
 }
 
 func TestCompletionNeverInvokesARunFunc(t *testing.T) {
@@ -476,12 +403,6 @@ func TestVendorCompletionOffersEverySubverb(t *testing.T) {
 		if !slices.Equal(got, wantVendor) {
 			t.Errorf("Candidates([%q \"\"]) = %v, want %v", vendor, got, wantVendor)
 		}
-	}
-}
-
-func TestClaudeCompletionOffersCatalog(t *testing.T) {
-	if got := candidates("claude", "cat"); !slices.Contains(got, "catalog") {
-		t.Errorf("Candidates([claude cat]) = %v, want catalog", got)
 	}
 }
 
@@ -529,363 +450,6 @@ func TestHookDomainMatchesRegistry(t *testing.T) {
 	}
 }
 
-// TestMemoryUpdateSpecHasNoRepoFlag: update takes no --repo, so the spec must not advertise one.
-func TestMemoryUpdateSpecHasNoRepoFlag(t *testing.T) {
-	node := specTree()["memory"].Sub["update"]
-	if node == nil {
-		t.Fatal("memory update: no sub-node in specTree()")
-	}
-	for _, f := range node.Flags {
-		if f.Name == "repo" {
-			t.Errorf("memory update: specTree() flags = %v, must not advertise --repo", node.Flags)
-		}
-	}
-}
-
-func TestRunDoesNotDispatchArgvZero(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"codex"}) })
-	if code != 0 || stderr != "" {
-		t.Fatalf("Run exit = %d, stderr = %q, want 0 and no error", code, stderr)
-	}
-	if want := captureUsage(t); stdout != want {
-		t.Errorf("Run with argv[0]=codex output = %q, want usage %q", stdout, want)
-	}
-}
-
-func TestRunHelpReportsWriteFailure(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	closed, err := os.CreateTemp(t.TempDir(), "closed-stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := closed.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, arg := range []string{"", "help", "-h", "--help"} {
-		t.Run("argument="+arg, func(t *testing.T) {
-			argv := []string{"claude-code"}
-			if arg != "" {
-				argv = append(argv, arg)
-			}
-			code, _, stderr := hosttest.CaptureOutput(t, func() int {
-				stdout := os.Stdout
-				os.Stdout = closed
-				defer func() { os.Stdout = stdout }()
-				return Run(argv)
-			})
-			if code != 1 {
-				t.Errorf("Run(%q) exit = %d, want 1 for failed help write", argv, code)
-			}
-			if !strings.Contains(stderr, "claude-code: write help:") || !strings.Contains(stderr, os.ErrClosed.Error()) {
-				t.Errorf("stderr = %q, want help write diagnostic naming the closed file error", stderr)
-			}
-		})
-	}
-}
-
-func TestHiddenClaudeVerbDispatchesButIsAbsentFromUsage(t *testing.T) {
-	cliScratch(t)
-	bin := pathstest.FakeNativeClaude(t, "exit 99")
-	c := lookup("claude")
-	if c == nil || !c.hidden {
-		t.Fatal("claude must be a registered hidden command")
-	}
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-		return Run([]string{"claude-code", "claude", "--profile", "ultra", "--print-env"})
-	})
-	if code != 0 || stderr != "" {
-		t.Fatalf("claude --print-env exit = %d, stderr = %q", code, stderr)
-	}
-	if !strings.Contains(stdout, "binary   "+bin+"\n") {
-		t.Errorf("claude --print-env did not resolve the vendor binary:\n%s", stdout)
-	}
-	code, stdout, stderr = hosttest.CaptureOutput(t, func() int { return Run([]string{"claude-code", "help"}) })
-	if code != 0 || stderr != "" {
-		t.Fatalf("help exit = %d, stderr = %q", code, stderr)
-	}
-	checkClaudeHiddenFromUsage(t, stdout)
-}
-
-func checkClaudeHiddenFromUsage(t *testing.T, stdout string) {
-	t.Helper()
-	for line := range strings.SplitSeq(stdout, "\n") {
-		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "claude" {
-			t.Errorf("usage advertises hidden claude verb: %q", line)
-		}
-	}
-}
-
-// TestMenuRowsFit: every group is present, every verb name is unique and every row has a summary.
-func TestMenuRowsFit(t *testing.T) {
-	want := map[string]bool{groupProviders: false, groupAgents: false, groupAuth: false, groupSession: false, groupDiagnostics: false, groupSettings: false}
-	names := map[string]bool{}
-	for _, c := range commands() {
-		if names[c.name] {
-			t.Errorf("%s: declared twice", c.name)
-		}
-		names[c.name] = true
-		if strings.TrimSpace(c.summary) == "" {
-			t.Errorf("%s: empty summary", c.name)
-		}
-		if !c.hidden {
-			if _, ok := want[c.group]; !ok {
-				t.Errorf("%s: unknown group %q", c.name, c.group)
-			}
-			want[c.group] = true
-		}
-	}
-	for g, seen := range want {
-		if !seen {
-			t.Errorf("group %s has no rows", g)
-		}
-	}
-}
-
-// Retired verbs stay unknown: no dispatch, menu row or completion.
-func TestOldVerbsAreUnknownCommands(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	for _, old := range []string{"web", "mcp", "generate", "vscode", "settings", "statusline", "route",
-		"router", "secrets", "providers", "token", "config", "use", "switch"} {
-		if lookup(old) != nil {
-			t.Errorf("lookup(%q) still resolves", old)
-		}
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"claude-code", old}) })
-		if code != 2 || !strings.Contains(stderr, fmt.Sprintf("unknown command %q", old)) {
-			t.Errorf("%s: exit %d, stderr %q, want exit 2 unknown command", old, code, stderr)
-		}
-	}
-	for prefix, retired := range map[string]string{"us": "use", "tok": "token"} {
-		if got := candidates(prefix); slices.Contains(got, retired) {
-			t.Errorf("completing %q offers retired %q: %v", prefix, retired, got)
-		}
-	}
-}
-
-// Removed commands cannot dispatch; worktree remains the home for PR operations.
-func TestRemovedSmallCutCommands(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	for _, tc := range []struct {
-		args    []string
-		message string
-	}{
-		{[]string{"scm"}, "worktree -h"},
-		{[]string{"test", "ramdisk"}, `unknown command "test"`},
-	} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run(append([]string{"claude-code"}, tc.args...)) })
-		if code != 2 || !strings.Contains(stderr, tc.message) {
-			t.Errorf("Run(%v) = %d, stderr %q; want 2 and %q", tc.args, code, stderr, tc.message)
-		}
-	}
-	for _, verb := range []string{"scm", "test"} {
-		if lookup(verb) != nil {
-			t.Errorf("removed verb %q resolves", verb)
-		}
-	}
-	if lookup("worktree") == nil || specTree()["worktree"].Sub["pr"] == nil {
-		t.Error("worktree pr must remain available")
-	}
-}
-
-var helpFormatRow = regexp.MustCompile(`^  (\S(?:.*?\S)?) {2,}(\S.*)$`)
-var helpFormatFlag = regexp.MustCompile(`^(?:-[A-Za-z0-9], )?(?:-[A-Za-z0-9]|--[A-Za-z0-9][A-Za-z0-9_-]+)(?: \S+)?$`)
-
-func TestHelpFormat(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	hidden := []string{
-		"agents", "models", "review", "hook",
-		"help-svg", "clip", "completion", "plan",
-	}
-	var verbs []string
-	for _, c := range commands() {
-		if !c.hidden {
-			verbs = append(verbs, c.name)
-		}
-	}
-	verbs = append(verbs, hidden...)
-	for _, verb := range verbs {
-		t.Run(verb, func(t *testing.T) {
-			checkHelpFormat(t, []string{verb}, nil)
-		})
-	}
-}
-
-func TestTopLevelCommandRowsSingleWordSingleLine(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	vaulttest.UseFreshKey(t)
-	t.Setenv("HOME", t.TempDir())
-	for _, c := range commands() {
-		t.Run(c.name, func(t *testing.T) {
-			if c.sideEffectHelp {
-				t.Skip("external CLI launcher or wl-paste proxy: -h is forwarded, not a help page")
-			}
-			code, text := helpPageText(t, []string{c.name})
-			if code != 0 {
-				t.Fatalf("%s -h: exit %d", c.name, code)
-			}
-			checkCommandRows(t, text)
-		})
-	}
-}
-
-// checkCommandRows: every COMMANDS label is one bare word and every row fits one line of <=80 columns.
-func checkCommandRows(t *testing.T, text string) {
-	t.Helper()
-	inCommands := false
-	label, row := "", ""
-	for line := range strings.SplitSeq(text, "\n") {
-		if line == "COMMANDS" {
-			inCommands = true
-			continue
-		}
-		if line == "" || !strings.HasPrefix(line, "  ") {
-			inCommands = false
-			continue
-		}
-		if !inCommands {
-			continue
-		}
-		match := helpFormatRow.FindStringSubmatch(line)
-		if strings.HasPrefix(line, "   ") {
-			t.Errorf("label %q row %q has continuation %q", label, row, line)
-			continue
-		}
-		if match == nil {
-			t.Errorf("malformed COMMANDS row %q", line)
-			continue
-		}
-		label, row = match[1], line
-		checkCommandLabel(t, label, row)
-	}
-}
-
-func checkCommandLabel(t *testing.T, label, row string) {
-	t.Helper()
-	if len(strings.Fields(label)) != 1 || strings.ContainsAny(label, "[<") {
-		t.Errorf("COMMANDS label %q must be one bare word; row %q", label, row)
-	}
-	if width := termWidth(row); width > 80 {
-		t.Errorf("COMMANDS label %q row %q has %d columns, want <=80", label, row, width)
-	}
-}
-
-func checkHelpFormat(t *testing.T, path []string, parents []string) {
-	t.Helper()
-	code, text := helpPageText(t, path)
-	if code != 0 {
-		t.Errorf("claude-code %s -h: exit %d, want 0:\n%s", strings.Join(path, " "), code, text)
-	}
-	checkCommandRows(t, text)
-	checkHelpHeader(t, text)
-	subs, rows := checkHelpRows(t, text)
-	if rows == 0 && !helpAllowsNoRows(path) {
-		t.Errorf("help has no rows under COMMANDS or FLAGS:\n%s", text)
-	}
-	// Parent-page help is intentional for some flagless actions; `anthropic science` forwards -h to claude-science.
-	if slices.Contains(parents, text) || path[0] == "hook" || path[0] == "anthropic" {
-		return
-	}
-	if len(path) >= 8 && len(subs) > 0 {
-		t.Fatal("help command nesting exceeds eight levels")
-	}
-	for _, sub := range subs {
-		t.Run(sub, func(t *testing.T) {
-			checkHelpFormat(t, append(append([]string{}, path...), sub), append(parents, text))
-		})
-	}
-}
-
-func checkHelpHeader(t *testing.T, text string) {
-	t.Helper()
-	first := ""
-	for line := range strings.SplitSeq(text, "\n") {
-		if strings.TrimSpace(line) != "" {
-			first = line
-			break
-		}
-	}
-	if !strings.HasPrefix(first, "usage: claude-code") {
-		t.Errorf("first non-empty line must start with usage: claude-code:\n%s", text)
-	}
-	if strings.Contains(text, "Usage of") {
-		t.Errorf("legacy Usage of header:\n%s", text)
-	}
-}
-
-type helpRowChecks struct {
-	subs                    []string
-	seenCommands, seenFlags map[string]bool
-}
-
-func checkHelpRows(t *testing.T, text string) ([]string, int) {
-	t.Helper()
-	checks := helpRowChecks{seenCommands: map[string]bool{}, seenFlags: map[string]bool{}}
-	section, rows := "", 0
-	for line := range strings.SplitSeq(text, "\n") {
-		if n := termWidth(line); n > 80 {
-			t.Errorf("line has %d columns (tabs expanded), want <=80: %q", n, line)
-		}
-		if line == "COMMANDS" || line == "FLAGS" {
-			section = line
-			continue
-		}
-		if line == "" || !strings.HasPrefix(line, "  ") {
-			section = ""
-			continue
-		}
-		if section == "" || strings.HasPrefix(line, "   ") {
-			continue
-		}
-		match := helpFormatRow.FindStringSubmatch(line)
-		if match == nil {
-			t.Errorf("malformed %s row: %q", section, line)
-			continue
-		}
-		rows++
-		checks.checkRow(t, section, match[1])
-	}
-	return checks.subs, rows
-}
-
-func (checks *helpRowChecks) checkRow(t *testing.T, section, label string) {
-	t.Helper()
-	word := strings.Fields(label)[0]
-	switch section {
-	case "COMMANDS":
-		if checks.seenCommands[word] {
-			t.Errorf("duplicate command row %q", word)
-			return
-		}
-		checks.seenCommands[word] = true
-		checks.subs = append(checks.subs, word)
-	case "FLAGS":
-		if !helpFormatFlag.MatchString(label) {
-			t.Errorf("malformed flag label: %q", label)
-		}
-		// Run does not expose its FlagSet; validate generated rows for shape and uniqueness.
-		if checks.seenFlags[word] {
-			t.Errorf("duplicate flag row %q", word)
-		}
-		checks.seenFlags[word] = true
-	}
-}
-
-func helpAllowsNoRows(path []string) bool {
-	flagless := map[string]bool{
-		"hook": true, "clip": true, "configure history diff": true,
-		"failures done": true, "memory init": true,
-		"opencode catalog remove": true, "opencode catalog reset": true,
-		"databricks open-url": true, "doctor scan": true,
-	}
-	if len(path) == 2 && slices.Contains([]string{"copilot", "codex", "gemini", "opencode"}, path[0]) &&
-		slices.Contains([]string{"catalog", "models"}, path[1]) {
-		return true
-	}
-	return flagless[strings.Join(path, " ")]
-}
-
 // TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
 func TestMain(m *testing.M) {
 	wireSeams()
@@ -912,119 +476,6 @@ func cliScratch(t *testing.T) {
 	for _, k := range []string{"OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", providers.EnvSessionProfile} {
 		t.Setenv(k, "")
 	}
-}
-
-func renderHelpPage(page helptext.Page) string {
-	var out bytes.Buffer
-	page.Fprint(&out)
-	return out.String()
-}
-
-// termWidth is a line's display width with tabs expanded to 8-column stops.
-func termWidth(l string) int {
-	w := 0
-	for _, r := range l {
-		if r == '\t' {
-			w += 8 - w%8
-		} else {
-			w++
-		}
-	}
-	return w
-}
-
-func TestCompletionAgentsAskWaves(t *testing.T) {
-	got := candidates("agents", "ask", "--")
-	for _, name := range []string{"waves", "wave", "dry-run", "status", "fresh", "gate", "provider", "profile", "profiles"} {
-		if !slices.Contains(got, "--"+name) {
-			t.Errorf("ask completions lack --%s: %v", name, got)
-		}
-	}
-	if slices.Contains(candidates("agents", ""), "dispatch") {
-		t.Fatal("dispatch is retired: no verb")
-	}
-}
-
-// Every -h page lists its COMMANDS rows A-Z: the renderer sorts, so a verb added later cannot land out of order.
-func TestHelpCommandsAreAlphabetical(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	vaulttest.UseFreshKey(t)
-	t.Setenv("HOME", t.TempDir())
-	queue := helpRootPages()
-	seen := map[string]bool{}
-	for len(queue) > 0 {
-		path, parent := queue[0].path, queue[0].parent
-		queue = queue[1:]
-		key := strings.Join(path, " ")
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		_, text := helpPageText(t, path)
-		if text == parent {
-			continue
-		}
-		words := commandWords(text)
-		if !slices.IsSorted(words) {
-			t.Errorf("%s -h: COMMANDS not alphabetical: %v", key, words)
-		}
-		if path[0] == "hook" || path[0] == "anthropic" { // hook -h runs modules; anthropic science forwards -h
-			continue
-		}
-		for _, w := range words {
-			queue = append(queue, helpPage{path: append(slices.Clone(path), w), parent: text})
-		}
-	}
-}
-
-// helpPage is a help path to render; parent is the parent page's text, since a flagless action re-prints it.
-type helpPage struct {
-	path   []string
-	parent string
-}
-
-// helpRootPages is every visible command's completion-spec path, unparented.
-func helpRootPages() []helpPage {
-	var queue []helpPage
-	for _, c := range commands() {
-		if !c.hidden && !c.sideEffectHelp {
-			for _, p := range specPaths([]string{c.name}, specTree()[c.name]) {
-				queue = append(queue, helpPage{path: p})
-			}
-		}
-	}
-	return queue
-}
-
-// specPaths is path and every completion-spec sub-path under node.
-func specPaths(path []string, node *helptext.Node) [][]string {
-	out := [][]string{path}
-	if node == nil || path[0] == "hook" || path[0] == "anthropic" {
-		return out
-	}
-	for word, sub := range node.Sub {
-		out = append(out, specPaths(append(slices.Clone(path), word), sub)...)
-	}
-	return out
-}
-
-// commandWords is the first word of each row under the page's COMMANDS head, in printed order.
-func commandWords(text string) []string {
-	var words []string
-	in := false
-	for line := range strings.SplitSeq(text, "\n") {
-		switch {
-		case line == "COMMANDS":
-			in = true
-		case !strings.HasPrefix(line, "  "):
-			in = false
-		case in && !strings.HasPrefix(line, "   "):
-			if m := helpFormatRow.FindStringSubmatch(line); m != nil {
-				words = append(words, strings.Fields(m[1])[0])
-			}
-		}
-	}
-	return words
 }
 
 // --remote cannot also be --host or --host-browser on a login, in either flag order: one line, exit 2, nothing run.

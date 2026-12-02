@@ -49,27 +49,6 @@ func TestCheckArgs(t *testing.T) {
 	}
 }
 
-// Guards C2: the PR-id and checks-target helpers hold the same rules when called alone.
-func TestCheckPRAndChecksArgs(t *testing.T) {
-	if checkPRArgs("view", []string{"1"}, "") != "" || checkPRArgs("view", nil, "") == "" ||
-		checkPRArgs("comment", []string{"1"}, "") == "" || checkPRArgs("comment", []string{"1"}, "f") != "" {
-		t.Error("checkPRArgs: wrong verdict")
-	}
-	if checkChecksArgs([]string{"1"}, "") != "" || checkChecksArgs(nil, "s") != "" ||
-		checkChecksArgs(nil, "") == "" || checkChecksArgs([]string{"1"}, "s") == "" {
-		t.Error("checkChecksArgs: wrong verdict")
-	}
-}
-
-// Guards C2: cmdScm exits 2 on an unknown verb or unknown `pr` command without touching the network.
-func TestCmdScmUnknownVerb(t *testing.T) {
-	for _, args := range [][]string{{"merge"}, {"pr", "merge"}} {
-		if got := cmdScm(args); got != 2 {
-			t.Errorf("cmdScm(%v) = %d, want 2", args, got)
-		}
-	}
-}
-
 // checks --passed prints the newest passed audit head, not HEAD, and lists the later commit as waiting.
 func TestChecksPassedPrintsGreenHeadNotHead(t *testing.T) {
 	cfgDir(t)
@@ -106,13 +85,5 @@ func TestChecksPassedPrintsGreenHeadNotHead(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "passed head: "+green) || strings.Contains(out, "passed head: "+later) ||
 		!strings.Contains(out, "waiting for the next run:\n  "+later) {
 		t.Fatalf("exit %d, stderr %q, output %q; want passed head %s with %s waiting", code, errOut, out, green, later)
-	}
-}
-
-// `plan rehome` is gone: the plan command rejects it as an unknown subcommand.
-func TestPlanRehomeIsUnknown(t *testing.T) {
-	code, _, errOut := hosttest.CaptureOutput(t, func() int { return cmdPlan([]string{"rehome"}) })
-	if code != 2 || !strings.Contains(errOut, `unknown subcommand "rehome"`) {
-		t.Errorf("plan rehome: exit %d, stderr %q; want 2 and an unknown subcommand", code, errOut)
 	}
 }

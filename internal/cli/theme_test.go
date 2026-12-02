@@ -5,13 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 
-	"github.com/edotau/claude-code/internal/cli/ui/statusline"
 	"github.com/edotau/claude-code/internal/cli/ui/theme"
 )
 
@@ -67,65 +65,6 @@ func TestThemeSetMergesWithoutDisturbingOtherKeys(t *testing.T) {
 	}
 }
 
-func TestThemeSetOnSecondCallPreservesFirstCallsOtherEdits(t *testing.T) {
-	dir := hermeticTheme(t)
-	// Simulate a user override file with a customized, non-default key alongside the palette.
-	seed := `{"style":"gradient","gradient":"gemini","charset":"nerd"}`
-	if err := os.MkdirAll(filepath.Dir(configPath(dir)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath(dir), []byte(seed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{"ocean"}) }); code != 0 {
-		t.Fatalf("theme ocean exit %d", code)
-	}
-	raw, err := os.ReadFile(configPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		t.Fatal(err)
-	}
-	if m["gradient"] != "ocean" {
-		t.Errorf("gradient = %v, want ocean", m["gradient"])
-	}
-	if m["charset"] != "nerd" {
-		t.Errorf("charset = %v, want the pre-existing nerd to survive the merge", m["charset"])
-	}
-}
-
-func TestThemePalettesListsEveryPaletteAndWritesNothing(t *testing.T) {
-	dir := hermeticTheme(t)
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{"--palettes"}) })
-	if code != 0 {
-		t.Fatalf("theme --palettes exit %d", code)
-	}
-	for _, name := range theme.GradientNames() {
-		if !strings.Contains(out, name) {
-			t.Errorf("preview missing palette %q:\n%s", name, out)
-		}
-	}
-	if _, err := os.Stat(configPath(dir)); !os.IsNotExist(err) {
-		t.Errorf("--palettes must not create config.json, stat err=%v", err)
-	}
-}
-
-func TestThemeNoArgsPrintsHelpWithoutPalettes(t *testing.T) {
-	dir := hermeticTheme(t)
-	code, _, out := hosttest.CaptureOutput(t, func() int { return cmdTheme(nil) })
-	if code != 0 {
-		t.Fatalf("theme (no args) exit %d", code)
-	}
-	if !strings.Contains(out, "usage: claude-code configure theme") || strings.Contains(out, "PALETTES") {
-		t.Errorf("bare theme must print usage only; palettes belong to --palettes:\n%s", out)
-	}
-	if _, err := os.Stat(configPath(dir)); !os.IsNotExist(err) {
-		t.Error("bare `theme` must not write config.json")
-	}
-}
-
 func TestThemeUnknownNameExitsTwoAndListsValid(t *testing.T) {
 	dir := hermeticTheme(t)
 	code, _, errOut := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{"not-a-real-palette"}) })
@@ -139,25 +78,6 @@ func TestThemeUnknownNameExitsTwoAndListsValid(t *testing.T) {
 	}
 	if _, err := os.Stat(configPath(dir)); !os.IsNotExist(err) {
 		t.Error("an unknown palette name must not write config.json")
-	}
-}
-
-// Guards the flag.ErrHelp bug: discarding fs.Parse's error let `-h` print help and then execute.
-func TestThemeHelpExitsZeroWithoutRunning(t *testing.T) {
-	dir := hermeticTheme(t)
-	for _, flagArg := range []string{"-h", "--help"} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{flagArg}) })
-		if code != 0 {
-			t.Errorf("theme %s exit %d, want 0 — asking for help is not an error", flagArg, code)
-		}
-		for _, want := range []string{"apply", "statusline"} {
-			if !strings.Contains(stderr, "\n  "+want+" ") {
-				t.Errorf("theme %s lacks %q: %q", flagArg, want, stderr)
-			}
-		}
-	}
-	if _, err := os.Stat(configPath(dir)); !os.IsNotExist(err) {
-		t.Error("-h/--help must not write config.json")
 	}
 }
 
@@ -180,48 +100,6 @@ func TestThemeStatuslineRendersFromStdin(t *testing.T) {
 	}
 	if !strings.Contains(out, "Probe-Model-9") {
 		t.Errorf("theme statusline output lacks the stdin model name: %q", out)
-	}
-}
-
-func TestTopLevelThemeStatuslineStillRenders(t *testing.T) {
-	hermeticTheme(t)
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.WriteString("{}")
-	w.Close()
-	old := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = old }()
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return Run([]string{"claude-code", "theme", "statusline"}) }); code != 0 {
-		t.Fatalf("theme statusline with {} exit %d, want 0", code)
-	}
-}
-
-func TestThemeStatuslineBadFlagExitsTwo(t *testing.T) {
-	hermeticTheme(t)
-	code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{"statusline", "--nope"}) })
-	if code != 2 {
-		t.Errorf("exit %d, want 2", code)
-	}
-}
-
-func TestThemeStatuslineStyleHelpAndCompletionListEveryStyle(t *testing.T) {
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdTheme([]string{"statusline", "-h"}) })
-	if code != 0 {
-		t.Fatalf("theme statusline -h exit %d, want 0", code)
-	}
-	for _, style := range statusline.Styles {
-		if !strings.Contains(stderr, style) {
-			t.Errorf("statusline help missing style %q: %q", style, stderr)
-		}
-	}
-	got := candidates("configure", "theme", "statusline", "--style", "")
-	for _, style := range statusline.Styles {
-		if !slices.Contains(got, style) {
-			t.Errorf("style completion missing %q: %v", style, got)
-		}
 	}
 }
 

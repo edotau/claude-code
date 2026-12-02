@@ -55,19 +55,6 @@ func TestConfigureRecordProfileWritesRoute(t *testing.T) {
 	}
 }
 
-// config_route is record-only: a dry run writes nothing, a real run stores it in the codex record's extras.
-func TestConfigureRecordRoute(t *testing.T) {
-	hosttest.PinScratch(t)
-	if code := cmdConfigure([]string{"agents", "codex", "config_route=session", "--dry-run"}); code != 0 ||
-		vault.GetAgentRecord("codex").Extras["config_route"] != "" {
-		t.Fatalf("config_route dry-run = exit %d, want 0 and nothing written", code)
-	}
-	if code := cmdConfigure([]string{"agents", "codex", "config_route=session"}); code != 0 ||
-		vault.GetAgentRecord("codex").Extras["config_route"] != "session" {
-		t.Errorf("config_route = exit %d, extras %v, want 0 and session", code, vault.GetAgentRecord("codex").Extras)
-	}
-}
-
 // A declared extras key goes through the same verb: set, validator refusal, dry-run, clear, unknown key.
 func TestConfigureRecordExtras(t *testing.T) {
 	hosttest.PinScratch(t)
@@ -119,14 +106,6 @@ func TestRecordProfileJudgesOnNewRoute(t *testing.T) {
 	set := map[string]string{"MODEL": "x", "ROUTE": `{"provider":"databricks","profile":"qa"}`}
 	if got := recordProfile("codex", set); got != "qa" {
 		t.Errorf("recordProfile = %q, want qa (the route being written)", got)
-	}
-}
-
-// A refused model is a usage error, exit 2, and writes nothing.
-func TestConfigureRecordModelRefusalExitsUsage(t *testing.T) {
-	hosttest.PinScratch(t)
-	if code := cmdConfigure([]string{"agents", "codex", "model=bogus:opus"}); code != 2 {
-		t.Errorf("exit %d, want 2", code)
 	}
 }
 

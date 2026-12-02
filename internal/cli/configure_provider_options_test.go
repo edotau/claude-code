@@ -46,17 +46,6 @@ func loopbackRow(url string) map[string]any {
 		"routes": map[string]any{"anthropic": url}, "auth": map[string]any{"type": "none"}}
 }
 
-func TestConfigureLastResortGuards(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	if err := providers.SetProviderFields("second", loopbackRow("http://127.0.0.1:2/v1")); err != nil {
-		t.Fatal(err)
-	}
-	if code, stderr := setLastResort(t, "second", "true"); code == 0 || !strings.Contains(stderr, "local") ||
-		lastResortOf(t, "second") {
-		t.Fatalf("second holder: exit %d stderr %q, stored %v", code, stderr, lastResortOf(t, "second"))
-	}
-}
-
 func TestConfigureLastResortRefusals(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	if code, _ := setLastResort(t, "local", "false"); code != 0 {

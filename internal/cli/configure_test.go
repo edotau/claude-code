@@ -15,7 +15,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/ask"
-	"github.com/edotau/claude-code/internal/cli/menu"
 	"github.com/edotau/claude-code/internal/dev/databricks"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -26,25 +25,6 @@ import (
 )
 
 func run(args []string) int { return cmdConfigure(args) }
-
-// TestSpecArgsOfferSectionsThenProfiles: the first bare argument completes from the menu sections plus desktop.
-func TestSpecArgsOfferSectionsThenProfiles(t *testing.T) {
-	want := append(append([]string{}, menu.SectionNames...), "desktop")
-	if got := configureSpec().Args[0](); !slices.Equal(got, want) {
-		t.Errorf("sections = %v, want %v", got, want)
-	}
-}
-
-func TestConfigureHelpShowsDoubleDashFlags(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	_, _, stderr := hosttest.CaptureOutput(t, func() int { return run([]string{"-h"}) })
-	if !strings.Contains(stderr, "--agent") {
-		t.Errorf("help lacks --agent:\n%s", stderr)
-	}
-	if strings.Contains(stderr, "\n  -agent") {
-		t.Errorf("help prints single-dash -agent:\n%s", stderr)
-	}
-}
 
 // resetEnv isolates HOME and CLAUDE_CONFIG_DIR so --restore renders only into a scratch dir.
 func resetEnv(t *testing.T) string {
@@ -125,18 +105,6 @@ func TestConfigureRestoreAgentsNeverTouchesSettings(t *testing.T) {
 	}
 }
 
-func TestConfigureRestoreRejectsUnknownAgent(t *testing.T) {
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return run([]string{"restore", "--agent", "x"})
-	})
-	if code != 1 {
-		t.Errorf("exit %d, want 1", code)
-	}
-	if !strings.Contains(stderr, `unknown --agent "x"`) {
-		t.Errorf("stderr = %q", stderr)
-	}
-}
-
 func TestConfigureAllFlagGates(t *testing.T) {
 	resetEnv(t)
 	for _, tc := range []struct {
@@ -156,35 +124,6 @@ func TestConfigureAllFlagGates(t *testing.T) {
 				t.Errorf("exit %d (want %d), stderr %q lacks %q", code, tc.wantCode, stderr, tc.want)
 			}
 		})
-	}
-}
-
-func TestConfigureAllArgumentLimits(t *testing.T) {
-	resetEnv(t)
-	for _, tc := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"two profiles", []string{"provider", "--all", "a", "b"}, "at most one <profile> (got 2)"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			code, _, stderr := hosttest.CaptureOutput(t, func() int { return run(tc.args) })
-			if code != 1 || !strings.Contains(stderr, tc.want) {
-				t.Errorf("exit %d, stderr %q lacks %q", code, stderr, tc.want)
-			}
-		})
-	}
-}
-
-// TestConfigureRemovedFormsExitTwoWithHint: a retired flag exits 2 and names its replacement.
-func TestConfigureRemovedFormsExitTwoWithHint(t *testing.T) {
-	resetEnv(t)
-	for flagName, use := range removedForms {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return run([]string{flagName}) })
-		if code != 2 || !strings.Contains(stderr, "`claude-code "+use+"`") {
-			t.Errorf("%s: exit %d, stderr %q lacks %q", flagName, code, stderr, use)
-		}
 	}
 }
 

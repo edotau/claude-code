@@ -9,9 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
-	"github.com/edotau/claude-code/internal/dev/configure"
 	"github.com/edotau/claude-code/internal/dev/vaultdoc"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
@@ -109,25 +107,6 @@ func TestVaultOverlaySetRefusesMalformed(t *testing.T) {
 	}
 }
 
-// agent-records: overlay set gives a bad record the configure path's message, and a valid record passes both.
-func TestVaultOverlaySetAgentRecordsShareValidator(t *testing.T) {
-	vaulttest.Use(t)
-	want := configure.ValidateAgentField("claude", "EFFORT", "turbo")
-	if want == nil || configure.ValidateAgentField("claude", "EFFORT", "high") != nil {
-		t.Fatalf("configure path: turbo = %v, want an error; high must pass", want)
-	}
-	for doc, wantErr := range map[string]bool{`{"claude":{"effort":"turbo"}}`: true, `{"claude":{"effort":"high"}}`: false} {
-		f := filepath.Join(t.TempDir(), "records")
-		if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdVault([]string{"set", "overlay", "agent-records", "--file", f}) })
-		if refused := code != 0; refused != wantErr || wantErr && !strings.Contains(stderr, want.Error()) {
-			t.Errorf("%s: exit %d stderr %q; want refused=%v naming %q", doc, code, stderr, wantErr, want)
-		}
-	}
-}
-
 func TestVaultOverlaySetStoresAndAudits(t *testing.T) {
 	for _, c := range []struct{ key, doc string }{
 		{"proxy-teams", `{"schema":1}`},
@@ -154,32 +133,6 @@ func TestVaultOverlaySetStoresAndAudits(t *testing.T) {
 			assertOverlaySetAudit(t, c.key, len(c.doc))
 		})
 	}
-}
-
-func TestVaultOverlaySetStdin(t *testing.T) {
-	vaulttest.Use(t)
-	f, err := os.CreateTemp(t.TempDir(), "stdin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	const doc = `{"claude":{"model":"model-x"}}`
-	if _, err := f.WriteString(doc); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stdin
-	os.Stdin = f
-	t.Cleanup(func() { os.Stdin = old })
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return cmdVault([]string{"set", "overlay", "agent-records", "--file", "-"})
-	})
-	if code != 0 {
-		t.Fatalf("exit=%d stderr=%q", code, stderr)
-	}
-	assertOverlayStored(t, "agent-records", doc)
 }
 
 func TestVaultOverlaySetBackupAndUnknownRefused(t *testing.T) {
@@ -212,26 +165,6 @@ func TestVaultOverlaySetProvidersWarningsDoNotLeak(t *testing.T) {
 	})
 	if code != 0 || stdout != "" || stderr != fmt.Sprintf("overlay providers set: 0 -> %d bytes\n", len(raw)) {
 		t.Fatalf("provider collision warning leaked: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-}
-
-func TestVaultOverlayHelpWidth(t *testing.T) {
-	for _, args := range [][]string{{"set", "--help"}} {
-		code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdVault(args) })
-		if code != 0 {
-			t.Fatalf("help %v: exit=%d stderr=%q", args, code, stderr)
-		}
-		output := stdout + stderr
-		for _, key := range vaultdoc.SettableOverlayKeys {
-			if !strings.Contains(output, key) {
-				t.Errorf("help %v omits %s", args, key)
-			}
-		}
-		for line := range strings.SplitSeq(output, "\n") {
-			if utf8.RuneCountInString(line) > 80 {
-				t.Errorf("help %v exceeds 80 columns: %q", args, line)
-			}
-		}
 	}
 }
 

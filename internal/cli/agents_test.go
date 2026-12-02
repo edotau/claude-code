@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,19 +26,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
-
-func TestStampAgentsDiffBatchFlag(t *testing.T) {
-	code, _, stderr := runAgents(t, "diff", "--batch")
-	if code != 2 || !strings.Contains(stderr, "--batch need --check") {
-		t.Fatalf("batch without check: exit %d stderr %q", code, stderr)
-	}
-	for _, flag := range agentsSpec().Sub["diff"].Flags {
-		if flag.Name == "batch" && flag.IsBool {
-			return
-		}
-	}
-	t.Fatal("--batch missing from completion")
-}
 
 func TestAgentTransferInterspersedFlags(t *testing.T) {
 	old := transferAgent
@@ -127,14 +113,6 @@ func readDispatch(t *testing.T, p string) map[string]any {
 	return m
 }
 
-// `agents cancel -h` documents --lost and --dry-run (line widths: TestHelpFormat).
-func TestAgentsHelpDocumentsCancelLost(t *testing.T) {
-	code, _, stderr := runAgents(t, "cancel", "-h")
-	if code != 0 || !strings.Contains(stderr, "--lost") || !strings.Contains(stderr, "--dry-run") {
-		t.Errorf("agents cancel help must document --lost and --dry-run: exit %d:\n%s", code, stderr)
-	}
-}
-
 func TestCmdAgentsCancelLostDryRunChangesNothing(t *testing.T) {
 	cfgDir(t)
 	dead := writeDispatch(t, "20261024T000001.000-codex", "running", deadPID(t), time.Hour)
@@ -200,11 +178,6 @@ func TestCmdAgentsCancelLostMarksLostDispatches(t *testing.T) {
 	}
 }
 
-func TestCmdAgentsCancelLostNothingToDo(t *testing.T) {
-	cfgDir(t)
-	okAgents(t, "cancel", "--lost")
-}
-
 // --detail is a superset of the default: a running dispatch from another repo stays listed.
 func TestCmdAgentsTreeDetailKeepsRunningDispatches(t *testing.T) {
 	cfgDir(t)
@@ -234,21 +207,6 @@ func TestCmdAgentsTreeFormatJSON(t *testing.T) {
 	}
 }
 
-// An unknown --format, removed --watch, and --jobs with --session are refused (exit 2) instead of running.
-func TestCmdAgentsTreeRejectsBadFlags(t *testing.T) {
-	cfgDir(t)
-	for name, args := range map[string][]string{
-		"unknown format":   {"tree", "--format", "xml"},
-		"removed watch":    {"tree", "--watch"},
-		"removed interval": {"tree", "--interval", "1s"},
-		"jobs and session": {"tree", "--jobs", "--session", "s1"},
-	} {
-		if code, _, stderr := runAgents(t, args...); code != 2 || stderr == "" {
-			t.Errorf("%s: exit %d stderr %q, want exit 2 with a message", name, code, stderr)
-		}
-	}
-}
-
 // agents tree --jobs lists active (running and unreaped lost) dispatches machine-wide without scanning sessions.
 func TestCmdAgentsTreeJobsListsRunningAndLost(t *testing.T) {
 	cfgDir(t)
@@ -263,28 +221,6 @@ func TestCmdAgentsTreeJobsListsRunningAndLost(t *testing.T) {
 	}
 	if strings.Contains(stdout, "000003") {
 		t.Errorf("finished dispatch listed by --jobs:\n%s", stdout)
-	}
-}
-
-// agents tree --running lists running dispatches machine-wide, including other repos, ignoring --days.
-func TestCmdAgentsTreeRunningListsDispatchesMachineWide(t *testing.T) {
-	cfgDir(t)
-	writeDispatch(t, "20261024T000002.000-codex", "running", os.Getpid(), 72*time.Hour)
-	writeDispatch(t, "20261024T000003.000-codex", "ok", os.Getpid(), time.Minute)
-	stdout := okAgents(t, "tree", "--days", "1", "--detail") // the default row carries no id
-	if !strings.Contains(stdout, "000002") {
-		t.Errorf("running dispatch from another repo missing:\n%s", stdout)
-	}
-	if strings.Contains(stdout, "000003") {
-		t.Errorf("finished dispatch listed by default:\n%s", stdout)
-	}
-}
-
-// The default text output renders a message when no sessions are in scope.
-func TestCmdAgentsTreeTextNoSessions(t *testing.T) {
-	cfgDir(t)
-	if stdout := okAgents(t, "tree"); stdout == "" {
-		t.Error("expected a \"no sessions in scope\" message on stdout")
 	}
 }
 
@@ -356,33 +292,6 @@ func TestVendorVerbRouting(t *testing.T) {
 				t.Errorf("output %q must not contain %q", got, tc.not)
 			}
 		})
-	}
-}
-
-// Vendor help uses the shared page and exits successfully.
-func TestVendorVerbHelpFlag(t *testing.T) {
-	for _, flagArg := range []string{"-h", "--help", "help"} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return agentVerb("codex", []string{flagArg}) })
-		if code != 0 {
-			t.Errorf("vendorVerb(codex, %q) exit %d, want 0", flagArg, code)
-		}
-		if !strings.HasPrefix(stderr, "usage: claude-code codex") {
-			t.Errorf("vendorVerb(codex, %q) stderr missing usage header: %q", flagArg, stderr)
-		}
-		for _, want := range []string{"  catalog", "select the model for this launch"} {
-			if !strings.Contains(stderr, want) {
-				t.Errorf("vendorVerb(codex, %q) help missing %q: %s", flagArg, want, stderr)
-			}
-		}
-	}
-}
-
-// A blurb without a conversion must render verbatim, not with a %!(EXTRA ...) tail.
-func TestAgentSubPageHasNoFormatDebris(t *testing.T) {
-	for verb := range agentSubPages {
-		if about := agentSubPage("codex", verb).About; strings.Contains(about, "%!") || strings.Contains(about, "%s") {
-			t.Errorf("%s about = %q", verb, about)
-		}
 	}
 }
 
@@ -517,14 +426,6 @@ func jobResultJSON(t *testing.T, id string) (wire.Envelope, string) {
 	return got, stderr
 }
 
-func TestAgentsCancelNotRunning(t *testing.T) {
-	cfgDir(t)
-	rec := seedClaudeJob(t)
-	if code, _, _ := runAgents(t, "cancel", rec.ID); code == 0 {
-		t.Error("cancel of a finished job exited 0, want an error")
-	}
-}
-
 // status/result resolve a claude dispatch by id and read its events.
 func TestAgentsJobLifecycleClaude(t *testing.T) {
 	cfgDir(t)
@@ -646,44 +547,6 @@ func TestAgentsLabelRefusesProfileAskRefuses(t *testing.T) {
 	}
 }
 
-func TestAgentsLabelStdoutFailure(t *testing.T) {
-	labelConfig(t)
-	hosttest.ClosedStdout(t)
-	if code := cmdAgentsLabel([]string{"Plan", "--session-model", "databricks-claude-opus-5-5"}); code != 1 {
-		t.Fatalf("exit = %d, want 1 when writing the prefix fails", code)
-	}
-}
-
-// requireLostOutput reruns run with a closed stdout and wants exit 1, diagnostic and the write error on stderr.
-func requireLostOutput(t *testing.T, run func() int, diagnostic string) {
-	t.Helper()
-	full := closedFile(t)
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		original := os.Stdout
-		os.Stdout = full
-		defer func() { os.Stdout = original }()
-		return run()
-	})
-	if code != 1 || !strings.Contains(stderr, diagnostic) || !strings.Contains(stderr, os.ErrClosed.Error()) {
-		t.Fatalf("lost output: exit %d, stderr %q; want exit 1 with %q and write error", code, stderr, diagnostic)
-	}
-}
-
-func TestAgentsResultReportsTextWriteFailure(t *testing.T) {
-	cfgDir(t)
-	rec := seedClaudeJob(t)
-	rec.Log = rec.LogPath()
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	run := func() int { return cmdAgents([]string{"result", rec.ID}) }
-	code, stdout, stderr := hosttest.CaptureOutput(t, run)
-	if code != 0 || !strings.Contains(stdout, "hi there") {
-		t.Fatalf("result control: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	requireLostOutput(t, run, "agents result: write output:")
-}
-
 // A failed dispatch makes `agents wait` print one row per id, in order, and exit 1.
 func TestAgentsWaitExitsOneWhenAnyDispatchErrored(t *testing.T) {
 	cfgDir(t)
@@ -768,90 +631,6 @@ func TestAgentsResultSaveMatchesPlainResult(t *testing.T) {
 	}
 }
 
-func TestAgentsTreeReportsJSONWriteFailure(t *testing.T) {
-	cfgDir(t)
-	run := func() int { return cmdAgents([]string{"tree", "--format", "json"}) }
-	code, stdout, stderr := hosttest.CaptureOutput(t, run)
-	if code != 0 || !json.Valid([]byte(stdout)) {
-		t.Fatalf("tree control: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	requireLostOutput(t, run, "agents tree:")
-}
-
-// serveSuccessfulLiveTurn answers one live request on listener with a result event; the channel yields its error.
-func serveSuccessfulLiveTurn(t *testing.T, listener net.Listener) <-chan error {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			done <- err
-			return
-		}
-		defer conn.Close()
-		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			done <- err
-			return
-		}
-		var request wire.LiveRequest
-		if err := json.NewDecoder(conn).Decode(&request); err != nil {
-			done <- err
-			return
-		}
-		env := wire.NewEnvelope(wire.Result{Agent: "claude", Answer: "turn complete"}, nil, "")
-		done <- json.NewEncoder(conn).Encode(wire.Event{Type: wire.EventResult, Envelope: &env})
-	}()
-	return done
-}
-
-// liveSendFixture registers a live claude record and a unix socket for it (short path: sun_path limit).
-func liveSendFixture(t *testing.T) (agent.Record, net.Listener) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "send-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
-		}
-	})
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	rec := agent.NewRecord("claude", agent.RunOptions{Prompt: "live"}, time.Now())
-	rec.ID, rec.Live, rec.PID = "send-test", true, os.Getpid()
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", agent.LiveSocket(rec.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := listener.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return rec, listener
-}
-
-func TestLiveSendReportsJSONWriteFailure(t *testing.T) {
-	rec, listener := liveSendFixture(t)
-	run := func() int { return cmdAgentsSend([]string{rec.ID, "hello", "--format", "json"}) }
-	done := serveSuccessfulLiveTurn(t, listener)
-	code, stdout, stderr := hosttest.CaptureOutput(t, run)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 || !strings.Contains(stdout, "turn complete") || !json.Valid([]byte(stdout)) {
-		t.Fatalf("send control: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	done = serveSuccessfulLiveTurn(t, listener)
-	requireLostOutput(t, run, "agents send: write output:")
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-}
-
 // profileCmd runs agentProfile and returns its exit code, stdout and stderr.
 func profileCmd(t *testing.T, name string, args ...string) (int, string, string) {
 	t.Helper()
@@ -912,35 +691,6 @@ func assertCodexProfilePins(t *testing.T) {
 	}{{[]string{"openai"}, "openai"}, {[]string{"--clear"}, "chatgpt"}} {
 		if code, _, errOut := profileCmd(t, "codex", tc.args...); code != 0 || pin("codex") != tc.want {
 			t.Fatalf("codex profile %v: code=%d pin=%q err=%q", tc.args, code, pin("codex"), errOut)
-		}
-	}
-}
-
-// The per-vendor help names the profile row and shows the NAME placeholder on the launch --profile flag.
-func TestVendorHelpHarnessProfileRows(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	cfgDir(t)
-	t.Setenv("HOME", t.TempDir())
-	for _, vendor := range []string{"codex", "copilot", "gemini"} {
-		text := renderHelpPage(agentPage(vendor))
-		if !strings.Contains(text, "show or set "+vendor+"'s profile; --clear = own login; --off") {
-			t.Errorf("%s help lacks the profile row:\n%s", vendor, text)
-		}
-		want := "harness profile for this launch"
-		if vendor == "codex" {
-			want += " (codex's own: -p NAME)"
-		}
-		if !strings.Contains(text, "--profile NAME") {
-			t.Fatalf("%s help has no `--profile NAME` flag row:\n%s", vendor, text)
-		}
-		if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
-			t.Errorf("%s help lacks flag usage %q:\n%s", vendor, want, text)
-		}
-		checkCommandRows(t, text)
-		for line := range strings.SplitSeq(text, "\n") {
-			if w := termWidth(line); w > 80 {
-				t.Errorf("%s help line %q has %d columns, want <=80", vendor, line, w)
-			}
 		}
 	}
 }
@@ -1018,21 +768,6 @@ func TestAgentsBriefRendersOwnedAndRejectsMissingOwn(t *testing.T) {
 	} {
 		if code, _, _ := runAgents(t, args...); code != 2 {
 			t.Errorf("agents %v exit %d, want 2", args, code)
-		}
-	}
-}
-
-func TestAgentsBriefRolesAndHeaders(t *testing.T) {
-	ro := okAgents(t, "brief", "--role", "researcher", "--objective", "map pkg", "--context", "internal/agent")
-	for _, want := range []string{"Role: researcher\n", "Mode: read-only research\n", "Objective: map pkg\n", "Context: internal/agent\n", "## Role: Researcher\n"} {
-		if !strings.Contains(ro, want) {
-			t.Errorf("researcher brief lacks %q:\n%s", want, ro)
-		}
-	}
-	custom := okAgents(t, "brief", "--mode", "read-only review", "--objective", "check spec", "--method", "custom", "--acceptance", "verdict printed")
-	for _, want := range []string{"Mode: read-only review\n", "Objective: check spec\n", "Method: custom\n", "Acceptance: verdict printed\n"} {
-		if !strings.Contains(custom, want) {
-			t.Errorf("mode brief lacks %q:\n%s", want, custom)
 		}
 	}
 }

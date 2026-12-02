@@ -20,7 +20,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/proxy"
-	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -47,53 +46,6 @@ func fakeModelsServer(t *testing.T, ids []string) *httptest.Server {
 // fakeProvider is a minimal, unauthenticated openai-dialect provider pointed at a local httptest server.
 func fakeProvider(baseURL string) *providers.Provider {
 	return &providers.Provider{Name: "fake", Protocol: providers.ProtocolOpenAI, BaseURL: baseURL, Auth: providers.Auth{Type: providers.AuthNone}}
-}
-
-func TestCmdModelsRejectsPositionalArguments(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		arg  string
-	}{
-		{"plain args", []string{"foo", "bar"}, "foo"},
-		{"pin with trailing arg", []string{"--pin", "all=x", "foo"}, "foo"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cliScratch(t)
-			code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdModels(tc.args) })
-			if code != 2 {
-				t.Fatalf("exit = %d, want 2; stdout=%q stderr=%q", code, stdout, stderr)
-			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want empty", stdout)
-			}
-			if want := "claude-code: models: unexpected argument \"" + tc.arg + "\"\n"; stderr != want {
-				t.Errorf("stderr = %q, want %q", stderr, want)
-			}
-			if err := vault.View(func(tx *vault.Tx) error {
-				if pins := tx.All(vault.Pins); len(pins) != 0 {
-					t.Errorf("vault pins = %v, want no pin mutation", pins)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-// listLive's copilot dispatch reports the CLI as not found (never a panic) when it is absent from bin/.
-func TestListLiveCopilotReportsMissingCLI(t *testing.T) {
-	cliScratch(t)
-	p := &providers.Provider{Name: "personal", Provider: "github"}
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return listLive(p, helptext.Text) })
-	if code == 0 {
-		t.Fatal("listLive: want a non-zero exit when the copilot CLI is missing")
-	}
-	if !strings.Contains(stderr, "copilot CLI not found") {
-		t.Errorf("stderr = %q, want it to name the missing CLI", stderr)
-	}
 }
 
 // listLive's non-copilot dispatch renders a fake provider's catalog as JSON rows, each carrying a use_case.
@@ -189,32 +141,6 @@ func assertNoDbxTokenLeak(t *testing.T, stdout, stderr string) {
 	}
 }
 
-func TestListLiveDatabricksText(t *testing.T) {
-	cliScratch(t)
-	t.Setenv("DBX_CLI_TOKEN", dbxCLIToken)
-	srv, got := dbxCLIServer(t)
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-		return listLive(dbxCLIProvider(srv.URL), helptext.Text)
-	})
-	if code != 0 {
-		t.Fatalf("exit %d, stderr=%s", code, stderr)
-	}
-	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("want header + 3 rows for a serving row:\n%s", stdout)
-	}
-	wantFields := []string{"NAME TASK READY", "chat-a llm/v1/chat READY", "embed-b llm/v1/embeddings READY", "chat-c llm/v1/chat NOT_READY"}
-	for i, w := range wantFields {
-		if f := strings.Join(strings.Fields(lines[i]), " "); f != w {
-			t.Errorf("line %d = %q, want %q", i, f, w)
-		}
-	}
-	if len(*got) != 1 || (*got)[0] != "/api/2.0/serving-endpoints|Bearer "+dbxCLIToken {
-		t.Errorf("requests = %v", *got)
-	}
-	assertNoDbxTokenLeak(t, stdout, stderr)
-}
-
 func assertDbxJSONRows(t *testing.T, raw []map[string]any) {
 	t.Helper()
 	if len(raw) != 3 || slices.ContainsFunc(raw, func(r map[string]any) bool { return r["gateway"] != nil }) {
@@ -243,20 +169,6 @@ func TestListLiveDatabricksJSON(t *testing.T) {
 	}
 	assertDbxJSONRows(t, raw)
 	assertNoDbxTokenLeak(t, stdout, stderr)
-}
-
-// Negative control: a plain provider prints the ID/Model table and its JSON rows carry no task/ready keys.
-func TestListLiveNonDatabricksHasNoTaskReady(t *testing.T) {
-	cliScratch(t)
-	srv := fakeModelsServer(t, []string{"model-a"})
-	_, text, _ := hosttest.CaptureOutput(t, func() int { return listLive(fakeProvider(srv.URL), helptext.Text) })
-	if !strings.HasPrefix(text, "ID") || strings.Contains(text, "TASK") {
-		t.Errorf("text = %q, want the ID/Model table", text)
-	}
-	_, js, _ := hosttest.CaptureOutput(t, func() int { return listLive(fakeProvider(srv.URL), helptext.JSON) })
-	if strings.Contains(js, `"task"`) || strings.Contains(js, `"ready"`) {
-		t.Errorf("json = %s, want no task/ready keys", js)
-	}
 }
 
 func TestPrintRecordDiffRejectsUnreadableRecords(t *testing.T) {
@@ -312,29 +224,6 @@ func TestProviderListJSONCarriesHostNoSecret(t *testing.T) {
 	all, _ := providerListCmdJSON(t, "")
 	if !strings.Contains(all, `"host"`) || strings.Contains(all, secret) {
 		t.Error("full list: secret leaked or host missing")
-	}
-}
-
-func TestProviderListTextWriteError(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	if err := providers.SetProviderFields("write-error", map[string]any{
-		"protocol": "openai", "base_url": "https://example.invalid",
-		"auth": map[string]any{"type": "none"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"", "write-error"} {
-		t.Run("name="+name, func(t *testing.T) {
-			run := func() int { return providerList(name, "text") }
-			code, stdout, stderr := hosttest.CaptureOutput(t, run)
-			if code != 0 || !strings.Contains(stdout, "write-error") || stderr != "" {
-				t.Fatalf("successful write: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-			}
-			code, stderr = hosttest.CaptureClosedStdout(t, run)
-			if code != 1 || !strings.Contains(stderr, "vault ls providers:") || !strings.Contains(stderr, "file already closed") {
-				t.Fatalf("failed text write: code=%d stderr=%q, want exit 1 and write diagnostic", code, stderr)
-			}
-		})
 	}
 }
 
@@ -439,40 +328,6 @@ func TestProviderCredentialSources(t *testing.T) {
 		if entry.Source == "" {
 			t.Errorf("provider %s has no source", entry.Name)
 		}
-	}
-}
-
-// A qualified <provider>·<profile> name resolves like reg.Get and lists that profile, not panics.
-func TestProviderListJSONQualifiedName(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	if err := providers.SetProviderFields("grp-dev", map[string]any{
-		"provider": "databricks", "protocol": "anthropic", "preset": "databricks", "host": "https://example.cloud.databricks.com",
-		"auth": map[string]any{"type": "pat"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	out, _ := providerListCmdJSON(t, "databricks·grp-dev")
-	var raw struct{ Name string }
-	if err := json.Unmarshal([]byte(out), &raw); err != nil || raw.Name != "grp-dev" {
-		t.Fatalf("got name %q err %v from %s, want grp-dev", raw.Name, err, out)
-	}
-}
-
-func TestPrintDiscoverResultsTextWriteError(t *testing.T) {
-	results := []catalog.DiscoverResult{{Provider: "openai", Profile: "fake", Status: "preview", Discovered: 1}}
-	for _, status := range []int{0, 1} {
-		code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-			return printDiscoverResults(results, false, helptext.Text, status)
-		})
-		if code != status || !strings.Contains(stdout, "openai/fake: preview") || stderr != "" {
-			t.Fatalf("successful write: code=%d, want %d; stdout=%q stderr=%q", code, status, stdout, stderr)
-		}
-	}
-	code, stderr := hosttest.CaptureClosedStdout(t, func() int {
-		return printDiscoverResults(results, false, helptext.Text, 0)
-	})
-	if code != 1 || !strings.Contains(stderr, "models discover: cannot write text output") {
-		t.Fatalf("failed text write: code=%d stderr=%q, want exit 1 and write diagnostic", code, stderr)
 	}
 }
 

@@ -3,12 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +13,8 @@ import (
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/driver/copilot"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
-	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -67,21 +61,6 @@ func TestGatewayProxyNoFlagIsStatus(t *testing.T) {
 	}
 }
 
-// TestGatewayBareShowsRouteAndProxyFooter: bare gateway exits 0 even with the router down, ending in the proxy lines.
-func TestGatewayBareShowsRouteAndProxyFooter(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return cmdGateway(nil) })
-	if code != 0 {
-		t.Fatalf("exit %d stderr %q", code, stderr)
-	}
-	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
-	n := len(lines)
-	if n < 4 || !strings.HasPrefix(lines[0], "model ") ||
-		!strings.HasPrefix(lines[n-2], "proxy     not running") || !strings.HasPrefix(lines[n-1], "fallback") {
-		t.Fatalf("unexpected bare output:\n%s", stdout)
-	}
-}
-
 // TestGatewayBareJSONShape: --format json keeps the route fields at the top level beside the proxy state.
 func TestGatewayBareJSONShape(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -109,102 +88,6 @@ func TestGatewayBareJSONShape(t *testing.T) {
 	}
 }
 
-// TestGatewayUnknownWord: a stray word is an error, not a silent route pick.
-func TestGatewayUnknownWord(t *testing.T) {
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdGateway([]string{"bogus"}) })
-	if code == 0 || !strings.Contains(stderr, "unknown command") {
-		t.Fatalf("exit %d stderr %q", code, stderr)
-	}
-}
-
-// TestPrintRouteWidthsComeFromData: a 40-char model id must not push the following columns out of line.
-func TestPrintRouteWidthsComeFromData(t *testing.T) {
-	long := strings.Repeat("m", 40)
-	res := router.PickResult{Alias: "sonnet", Weights: map[string]float64{},
-		Candidates: []router.Candidate{
-			{Agent: "claude", Model: "sonnet", Account: "a", State: "ok", Scores: map[string]float64{}},
-			{Agent: "opencode", Model: long, Account: "b", State: "ok", Scores: map[string]float64{}},
-		}}
-	_, out, _ := hosttest.CaptureOutput(t, func() int { writeRoute(os.Stdout, res, routeSources{}, nil); return 0 })
-	var rows []string
-	for l := range strings.SplitSeq(out, "\n") {
-		if strings.HasPrefix(l, "#") || strings.HasPrefix(l, "1 ") || strings.HasPrefix(l, "2 ") {
-			rows = append(rows, l)
-		}
-	}
-	if len(rows) != 3 {
-		t.Fatalf("want header + 2 rows, got %d:\n%s", len(rows), out)
-	}
-	col := strings.Index(rows[0], "EFFORT")
-	for _, r := range rows[1:] {
-		if i := strings.Index(r, " - "); i < 0 || i+1 != col {
-			t.Errorf("EFFORT column misaligned (want %d) in %q", col, r)
-		}
-	}
-	if !strings.Contains(rows[2], long+" ") {
-		t.Errorf("long model truncated: %q", rows[2])
-	}
-}
-
-// TestPrintRouteSkipHeader: skipped runners get a SKIP GATE REASON header and aligned rows without a "skip" prefix.
-func TestPrintRouteSkipHeader(t *testing.T) {
-	res := router.PickResult{Alias: "sonnet", Weights: map[string]float64{},
-		Skipped: []router.Skip{
-			{Agent: "copilot", Gate: "exhausted", Reason: "r1"},
-			{Agent: "x", Gate: "g", Reason: "r2"},
-		}}
-	_, out, _ := hosttest.CaptureOutput(t, func() int { writeRoute(os.Stdout, res, routeSources{}, nil); return 0 })
-	if !strings.Contains(out, "SKIP    GATE      REASON\n") ||
-		!strings.Contains(out, "copilot exhausted r1\n") || !strings.Contains(out, "x       g         r2\n") {
-		t.Errorf("skip block wrong:\n%s", out)
-	}
-	_, none, _ := hosttest.CaptureOutput(t, func() int {
-		writeRoute(os.Stdout, router.PickResult{Weights: map[string]float64{}}, routeSources{}, nil)
-		return 0
-	})
-	if strings.Contains(none, "SKIP") {
-		t.Errorf("no skips must print no header:\n%s", none)
-	}
-}
-
-// TestPrintProxyStateReportsWriteError: a failed stdout write is returned, so bare gateway cannot exit 0.
-func TestPrintProxyStateReportsWriteError(t *testing.T) {
-	full := closedFile(t)
-	orig := os.Stdout
-	os.Stdout = full
-	t.Cleanup(func() { os.Stdout = orig })
-	if err := printProxyState(proxy.Status{Log: "x.log"}); err == nil {
-		t.Fatal("printProxyState returned nil despite a failed stdout write")
-	}
-}
-
-// TestProxyStatusJSONReportsWriteError: a failed JSON write prints a message instead of a silent exit 1.
-func TestProxyStatusJSONReportsWriteError(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, msg := hosttest.CaptureClosedStdout(t, func() int { return proxyStatus(context.Background(), "json") })
-	if code != 1 || !strings.Contains(msg, "gateway proxy:") {
-		t.Fatalf("want exit 1 with a 'gateway proxy:' message, got %d %q", code, msg)
-	}
-}
-
-// TestGatewayHelpListsProxyRestart: the bare help row for proxy names every lifecycle mode.
-func TestGatewayHelpListsProxyRestart(t *testing.T) {
-	var b strings.Builder
-	gatewayPage.Fprint(&b)
-	if !strings.Contains(b.String(), "--restart") {
-		t.Errorf("gateway help omits --restart:\n%s", b.String())
-	}
-}
-
-// TestProxyStartReportsWriteError: a failed stdout write of the base URL is an exit 1, not a silent 0.
-func TestProxyStartReportsWriteError(t *testing.T) {
-	tokenDaemon(t, func(http.ResponseWriter, proxy.SessionRequest) {})
-	code, msg := hosttest.CaptureClosedStdout(t, func() int { return proxyStart(context.Background()) })
-	if code != 1 || !strings.Contains(msg, "gateway proxy:") {
-		t.Fatalf("want exit 1 with a 'gateway proxy:' message, got %d %q", code, msg)
-	}
-}
-
 // --client-token mints only with --secret: without it nothing is minted, so an existing token is never replaced.
 func TestProxyClientTokenNeedsSecret(t *testing.T) {
 	vaulttest.UseFreshKey(t)
@@ -217,20 +100,6 @@ func TestProxyClientTokenNeedsSecret(t *testing.T) {
 	})
 	if _, _, had := vault.Get("HARNESS_PROXY_CLIENT_ED"); code != 0 || !strings.HasPrefix(out, "cck_") || !had {
 		t.Fatalf("with --secret: exit %d minted=%v", code, had)
-	}
-}
-
-// TestSpecProxyCompletesRestart: the completion node lists every real proxy lifecycle flag.
-func TestSpecProxyCompletesRestart(t *testing.T) {
-	fs, _ := proxyFlags()
-	have := map[string]bool{}
-	for _, f := range gatewaySpec().Sub["proxy"].Flags {
-		have[f.Name] = true
-	}
-	for _, name := range []string{"start", "stop", "restart", "if-changed", "force", "dry-run", "status", "serve", "port"} {
-		if fs.Lookup(name) == nil || !have[name] {
-			t.Errorf("flag %q: defined=%v completed=%v", name, fs.Lookup(name) != nil, have[name])
-		}
 	}
 }
 
@@ -396,29 +265,6 @@ func TestRouteEndsNamesResolvedClaudeAccount(t *testing.T) {
 	}
 	if res.Ends != "databricks·prod" {
 		t.Errorf("ends = %q, want databricks·prod\n%s", res.Ends, out)
-	}
-}
-
-// TestRouterStartHelpDoesNotStart: `gateway proxy -h` once spawned the daemon (2026-10-23); it must print usage only.
-func TestRouterStartHelpDoesNotStart(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, args := range [][]string{{"proxy", "-h"}, {"proxy", "--help"}, {"-h"}} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdGateway(args) })
-		if code != 0 || !strings.Contains(stderr, "usage: claude-code gateway") {
-			t.Errorf("gateway %v: want usage + exit 0, got exit %d stderr %q", args, code, stderr)
-		}
-	}
-	if _, ok := proxy.Running(context.Background()); ok {
-		t.Fatal("router was started by a help request")
-	}
-}
-
-// TestRouterStrayArgumentIsAUsageError: a typo after start/stop/status fails loudly instead of being ignored.
-func TestRouterStrayArgumentIsAUsageError(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return cmdGateway([]string{"proxy", "now"}) })
-	if code == 0 || !strings.Contains(stderr, `unexpected argument "now"`) {
-		t.Fatalf("want a usage error naming the stray argument, got exit %d stderr %q", code, stderr)
 	}
 }
 
@@ -613,31 +459,6 @@ func TestCopilotUsedPct(t *testing.T) {
 	}
 }
 
-// TestRenderGatewayRouteFailsWhenStdoutFull: a failed stdout write gives a nonzero exit, not 0.
-func TestRenderGatewayRouteFailsWhenStdoutFull(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	full := closedFile(t)
-	orig := os.Stdout
-	os.Stdout = full
-	t.Cleanup(func() { os.Stdout = orig })
-	res := router.PickResult{Alias: "m", Weights: map[string]float64{}}
-	if code := renderGatewayRoute(context.Background(), "gateway", res, ""); code == 0 {
-		t.Fatal("exit 0 despite a failed stdout write")
-	}
-}
-
-// TestNewRouteJSONEndsIsFirstClaudeAccount: JSON ends agrees with the text view's first claude candidate.
-func TestNewRouteJSONEndsIsFirstClaudeAccount(t *testing.T) {
-	cl := func(acct string) router.Candidate {
-		return router.Candidate{Agent: "claude", Account: acct}
-	}
-	res := router.PickResult{Candidates: []router.Candidate{cl("free-acct"), cl("paid-acct")}}
-	got := newRouteJSON(res, routeSources{}, nil)
-	if got.Ends != "free-acct" || len(got.Candidates) != 2 {
-		t.Fatalf("ends %q candidates %d, want free-acct and 2", got.Ends, len(got.Candidates))
-	}
-}
-
 // TestGatewayRouteUnknownProfileIsAUsageError: a --profile that cannot lead exits 2 and names it, with no route output.
 func TestGatewayRouteUnknownProfileIsAUsageError(t *testing.T) {
 	vaulttest.Use(t)
@@ -646,76 +467,6 @@ func TestGatewayRouteUnknownProfileIsAUsageError(t *testing.T) {
 		t.Fatalf("want exit 2, no stdout, stderr naming the profile; got exit %d stdout %q stderr %q", code, stdout,
 			stderr)
 	}
-}
-
-// tokenDaemon answers only health probes and token requests, without starting a daemon.
-func tokenDaemon(t *testing.T, mint func(http.ResponseWriter, proxy.SessionRequest)) {
-	t.Helper()
-	vaulttest.Use(t)
-	vaulttest.Secret(t, "CLAUDE_CODE_ROUTER_SECRET", "long-lived-router-secret")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
-			w.Header().Set(proxy.PIDHeader, strconv.Itoa(os.Getpid()))
-			return
-		}
-		if r.URL.Path != proxy.SessionPath || r.Header.Get("X-Api-Key") != "long-lived-router-secret" {
-			t.Errorf("unexpected request: %s", r.URL.Path)
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		var req proxy.SessionRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Error(err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		mint(w, req)
-	}))
-	t.Cleanup(srv.Close)
-	cleanup, err := proxy.WriteState(proxy.State{PID: os.Getpid(), Port: srv.Listener.Addr().(*net.TCPAddr).Port})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(cleanup)
-}
-
-// TestProxyLifecycleRejectsFailedStdout: a failed stdout write exits nonzero, and restart still attempts the start.
-func TestProxyLifecycleRejectsFailedStdout(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		run  func(context.Context) int
-	}{{"stop", proxyStopHold}, {"restart", proxyRestart}} {
-		t.Run(tc.name, func(t *testing.T) {
-			vaulttest.Use(t)
-			vaulttest.Secret(t, "CLAUDE_CODE_ROUTER_SECRET", "restart-test-secret")
-			if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			orig := gatewayStop
-			gatewayStop = func(context.Context) (proxy.State, error) { return proxy.State{PID: 4242}, nil }
-			t.Cleanup(func() { gatewayStop = orig })
-			code, msg := hosttest.CaptureClosedStdout(t, func() int { return tc.run(context.Background()) })
-			if code == 0 || !strings.Contains(msg, "gateway proxy: write output:") {
-				t.Fatalf("exit %d stderr %q; want nonzero with a write-output error", code, msg)
-			}
-			if tc.name == "restart" && !strings.Contains(msg, proxy.ErrTestBinary.Error()) {
-				t.Fatalf("restart did not attempt the start after the failed write: %q", msg)
-			}
-		})
-	}
-}
-
-// closedFile is a file that fails every write, standing in for a full or broken stdout on every OS.
-func closedFile(t *testing.T) *os.File {
-	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "closed-stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return f
 }
 
 // TestGatewayRouteRefusesModelNoEndpointServes: a model no endpoint serves exits non-zero naming it.

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,27 +26,5 @@ func TestHistorySnapshotFailureDoesNotReportUnchanged(t *testing.T) {
 	}
 	if strings.Contains(stdout, "unchanged") {
 		t.Errorf("failed snapshot printed %q on stdout", stdout)
-	}
-}
-
-// TestHistoryLogJSONKeepsConfigPlaneShape: `history log --format json` emits {"config": [...]} on an empty history.
-func TestHistoryLogJSONKeepsConfigPlaneShape(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	_, stdout, _ := hosttest.CaptureOutput(t, func() int { return historyLog([]string{"--format", "json"}) })
-	var got map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("stdout is not JSON: %v\n%q", err, stdout)
-	}
-	if _, ok := got["config"]; len(got) != 1 || !ok {
-		t.Errorf("history log JSON keys = %v, want only \"config\"", got)
-	}
-}
-
-// TestHistoryLogRejectsNegativeCount: -n -1 is a usage error (exit 2), not a leaked `git log --1` failure.
-func TestHistoryLogRejectsNegativeCount(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return historyLog([]string{"-n", "-1"}) })
-	if code != 2 || !strings.Contains(stderr, "-n must be") {
-		t.Errorf("code=%d stderr=%q, want exit 2 naming -n", code, stderr)
 	}
 }

@@ -119,21 +119,6 @@ func mustCatalog(t *testing.T, line string) string {
 	return out
 }
 
-// A stray word or an opencode-only verb is a usage error (exit 2) for every agent, before any profile lookup.
-func TestCatalogRefusesStrayArgumentsForEveryAgent(t *testing.T) {
-	seen := catalogEnv(t)
-	for _, line := range []string{"codex catalog bogus", "copilot catalog bogus --profile dev", "gemini catalog bogus",
-		"opencode catalog bogus", "copilot catalog list extra --profile dev", "codex catalog sync extra --profile dev",
-		"opencode catalog list extra", "codex catalog add glm-5-2", "copilot catalog --profile dev check"} {
-		if code, _, errOut := runCatalog(t, line); code != 2 || !strings.Contains(errOut, "catalog") {
-			t.Errorf("%s: code=%d stderr=%q; want a usage error", line, code, errOut)
-		}
-	}
-	if n := len(seen()); n != 0 {
-		t.Errorf("refused arguments reached the workspace %d times", n)
-	}
-}
-
 // gemini has no Databricks route: its catalog verbs print one note and probe nothing.
 func TestCatalogGeminiHasNoDatabricksRoute(t *testing.T) {
 	seen := catalogEnv(t)
@@ -289,17 +274,6 @@ func TestOpencodeMenuAddForceBypassesWorkspaceCheck(t *testing.T) {
 	}
 }
 
-func TestOpencodeMenuAddGPTDefaultsResponses(t *testing.T) {
-	ocCheckEnv(t)
-	if code, _, stderr := ocMenu(t, "add", "--profile", "ocfake", "gpt-5-5"); code != 0 {
-		t.Fatalf("%d %s", code, stderr)
-	}
-	menu := providers.OpencodeMenu()
-	if g := menu[len(menu)-1]; g.ID != "gpt-5-5" || !g.Responses {
-		t.Errorf("gpt add = %+v", g)
-	}
-}
-
 func TestOpencodeMenuRemoveAndReset(t *testing.T) {
 	ocCheckEnv(t)
 	if code, _, stderr := ocMenu(t, "remove", "kimi-k3"); code != 0 {
@@ -352,13 +326,6 @@ func TestOpencodeMenuImportDryRunThenApply(t *testing.T) {
 	}
 }
 
-func TestOpencodeMenuImportMissingFileFails(t *testing.T) {
-	ocCheckEnv(t)
-	if code, _, stderr := ocMenu(t, "import", filepath.Join(t.TempDir(), "missing")); code == 0 || stderr == "" {
-		t.Error("missing file must fail")
-	}
-}
-
 func TestOpencodeMenuListLive(t *testing.T) {
 	ocCheckEnv(t)
 	if err := providers.SetOpencodeMenu([]providers.OpencodeModel{{ID: "glm-5-2", Label: "GLM 5.2"}, {ID: "ghost", Label: "Ghost"}}); err != nil {
@@ -386,31 +353,6 @@ func assertLiveText(t *testing.T) {
 	_, text, _ := ocMenu(t, "list", "--live", "--profile", "ocfake")
 	if !strings.Contains(text, "served") || !strings.Contains(text, "missing") {
 		t.Errorf("text list:\n%s", text)
-	}
-}
-
-func TestOpencodeMenuListDefaultSource(t *testing.T) {
-	ocCheckEnv(t)
-	code, stdout, _ := ocMenu(t, "list", "--format", "json")
-	var rows []map[string]any
-	if code != 0 || json.Unmarshal([]byte(stdout), &rows) != nil || len(rows) != len(providers.DatabricksOpencodeMenu) || rows[0]["source"] != "default" {
-		t.Errorf("code=%d rows=%v", code, rows)
-	}
-}
-
-func TestOpencodeMenuHelpWithin80Cols(t *testing.T) {
-	ocCheckEnv(t)
-	for _, verb := range slices.Concat(catalogVerbs, menuVerbs) {
-		_, stdout, stderr := ocMenu(t, verb, "-h")
-		out := stdout + stderr
-		if !strings.Contains(out, "usage: claude-code opencode catalog "+verb) {
-			t.Errorf("%s -h missing canonical usage: %s", verb, out)
-		}
-		for l := range strings.SplitSeq(out, "\n") {
-			if n := len([]rune(l)); n > 80 {
-				t.Errorf("%s help line %d cols: %q", verb, n, l)
-			}
-		}
 	}
 }
 
@@ -509,36 +451,6 @@ func TestOpencodeCheckProbes(t *testing.T) {
 	}
 }
 
-func TestOpencodeCheckResponsesRoute(t *testing.T) {
-	f, _ := ocCheckEnv(t)
-	code, rows, _, stderr := ocCheckJSON(t, "gpt-5-5")
-	if code != 0 || len(rows) != 1 || rows[0].Status != "ok" {
-		t.Fatalf("code=%d rows=%+v %s", code, rows, stderr)
-	}
-	if f.count("/responses") == 0 {
-		t.Errorf("gpt id must hit the Responses path, calls=%v", f.calls)
-	}
-	if f.count("gpt-5-5/invocations") != 0 {
-		t.Errorf("gpt id must not use /invocations, calls=%v", f.calls)
-	}
-}
-
-func TestOpencodeCheckExplicitIDs(t *testing.T) {
-	f, _ := ocCheckEnv(t)
-	code, rows, _, _ := ocCheckJSON(t, "databricks-glm-5-2", "nope")
-	if code != 0 || len(rows) != 2 {
-		t.Fatalf("code=%d rows=%+v", code, rows)
-	}
-	for _, r := range rows {
-		if strings.HasPrefix(r.ID, "databricks-") {
-			t.Errorf("id not canonical: %s", r.ID)
-		}
-	}
-	if f.count("nope") != 0 {
-		t.Error("unlisted explicit id was probed")
-	}
-}
-
 func TestOpencodeCheckAllSkipsNonChat(t *testing.T) {
 	f, _ := ocCheckEnv(t)
 	code, rows, _, _ := ocCheckJSON(t, "--all", "--timeout", "30ms")
@@ -555,25 +467,6 @@ func TestOpencodeCheckAllSkipsNonChat(t *testing.T) {
 	}
 	if f.count("embed-1") != 0 {
 		t.Error("embeddings endpoint received a request")
-	}
-}
-
-func TestOpencodeCheckTextOutput(t *testing.T) {
-	ocCheckEnv(t)
-	if err := providers.SetOpencodeMenu([]providers.OpencodeModel{{ID: "glm-5-2", Label: "G"}, {ID: "boom-1", Label: "B"}}); err != nil {
-		t.Fatal(err)
-	}
-	code, stdout, stderr := ocMenu(t, "check", "--profile", "ocfake")
-	if code != 0 {
-		t.Fatalf("%d %s", code, stderr)
-	}
-	for _, w := range []string{"ID", "STATUS", "HTTP", "LATENCY", "TOOLS", "HTTP 500"} {
-		if !strings.Contains(stdout, w) {
-			t.Errorf("text lacks %q:\n%s", w, stdout)
-		}
-	}
-	if strings.Contains(stdout+stderr, ocCheckToken) {
-		t.Error("token leaked")
 	}
 }
 

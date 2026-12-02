@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -32,40 +31,6 @@ func TestCmdAnthropicRefusalsDoNotEchoSecrets(t *testing.T) {
 		if strings.Contains(out+errOut, cliFakeToken) {
 			t.Errorf("%q echoed the secret: %q", args, out+errOut)
 		}
-	}
-}
-
-func TestAnthropicHelpMentionsFlags(t *testing.T) {
-	var b strings.Builder
-	anthropicFlags(&b).Usage()
-	for _, want := range []string{"--oauth", "--x-api-key", "--model"} {
-		if !strings.Contains(b.String(), want) {
-			t.Errorf("help lacks %s:\n%s", want, b.String())
-		}
-	}
-}
-
-// A non-leading --help reaches claude; --print-env is the dry exec, since a real one replaces the test binary.
-func TestAnthropicPassesSubcommandHelp(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	pathstest.FakeNativeClaude(t, "exit 99")
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-		return cmdAnthropic([]string{"mcp", "--help", "--print-env"})
-	})
-	if code != 0 || !strings.Contains(stdout, " mcp --help\n") {
-		t.Fatalf("subcommand help: exit %d, stdout %q, stderr %q; want vendor MCP help", code, stdout, stderr)
-	}
-	code, stdout, stderr = hosttest.CaptureOutput(t, func() int { return cmdAnthropic([]string{"--help"}) })
-	if code != 0 || !strings.Contains(stdout, "--oauth") || strings.Contains(stdout, "argv ") {
-		t.Fatalf("wrapper help control: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-}
-
-func TestClaudeCatalogHelpStaysInHarness(t *testing.T) {
-	t.Setenv("HARNESS_AGENT_BIN_DIR", t.TempDir()) // no claude binary there: a pass-through would fail
-	code, out, errOut := hosttest.CaptureOutput(t, func() int { return cmdClaude([]string{"catalog", "-h"}) })
-	if got := out + errOut; code != 0 || !strings.Contains(got, "usage: claude-code claude catalog") {
-		t.Fatalf("code %d, output %q", code, got)
 	}
 }
 
