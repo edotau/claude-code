@@ -8,6 +8,7 @@ import (
 
 // Guards pyScripts: only a plain stdin heredoc into python is a script; quoted, piped or unterminated ones are not.
 func TestPyScripts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, cmd string
 		want      []pyScript
@@ -29,6 +30,7 @@ func TestPyScripts(t *testing.T) {
 
 // Guards pyDataCall: str.replace(a, b) and list.remove(x) are data; os.*, one-argument replace and bare calls are not.
 func TestPyDataCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		call, name string
 		want       bool

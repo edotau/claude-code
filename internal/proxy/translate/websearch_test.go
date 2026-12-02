@@ -3,6 +3,7 @@ package translate
 import "testing"
 
 func TestWebSearchOfEscapedNameAndType(t *testing.T) {
+	t.Parallel()
 	const bs = "\\" // a literal backslash, so the JSON body carries a real \u escape
 	cases := []struct {
 		body string

@@ -166,6 +166,7 @@ func runToChatCases(t *testing.T, tests []toChatCase) {
 }
 
 func TestToChatRequest(t *testing.T) {
+	t.Parallel()
 	t.Run("messages", func(t *testing.T) { runToChatCases(t, toChatMessageCases) })
 	t.Run("tools", func(t *testing.T) { runToChatCases(t, toChatToolCases) })
 	t.Run("invalid JSON", func(t *testing.T) {
@@ -176,6 +177,7 @@ func TestToChatRequest(t *testing.T) {
 }
 
 func TestToChatRequestMalformedToolResult(t *testing.T) {
+	t.Parallel()
 	in := `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":{"x":1}}]}]}`
 	_, _, err := ToChatRequest([]byte(in), "m")
 	if err == nil || !strings.Contains(err.Error(), "tool_result t1") {
@@ -236,6 +238,7 @@ var fromChatCases = []struct{ name, in, want string }{
 }
 
 func TestFromChatResponse(t *testing.T) {
+	t.Parallel()
 	for _, tt := range fromChatCases {
 		t.Run(tt.name, func(t *testing.T) {
 			out, err := FromChatResponse([]byte(tt.in), "claude-client")
@@ -248,6 +251,7 @@ func TestFromChatResponse(t *testing.T) {
 }
 
 func TestFromChatResponseInvalid(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{`{`, `{"choices":[]}`, `{"error":{"message":"x"}}`} {
 		if _, err := FromChatResponse([]byte(bad), "m"); err == nil {
 			t.Errorf("%s: want error", bad)
@@ -430,12 +434,14 @@ func runStreamCases(t *testing.T, tests []streamCase) {
 }
 
 func TestStreamChat(t *testing.T) {
+	t.Parallel()
 	t.Run("text", func(t *testing.T) { runStreamCases(t, textStreamCases) })
 	t.Run("tools", func(t *testing.T) { runStreamCases(t, toolStreamCases) })
 	t.Run("edges", func(t *testing.T) { runStreamCases(t, edgeStreamCases) })
 }
 
 func TestStreamChatErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("in-band upstream error", func(t *testing.T) {
 		in := `data: {"choices":[{"delta":{"content":"a"}}]}` + "\n\n" +
 			`data: {"error":{"message":"quota exceeded","code":429}}` + "\n\n"
@@ -483,6 +489,7 @@ func TestStreamChatErrors(t *testing.T) {
 }
 
 func TestFromChatError(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		status   int
 		body     string
@@ -515,6 +522,7 @@ func TestFromChatError(t *testing.T) {
 }
 
 func TestErrorBodyBillingError(t *testing.T) {
+	t.Parallel()
 	jsonEqual(t, ErrorBody(402, "spend cap reached"),
 		`{"type":"error","error":{"type":"billing_error","message":"spend cap reached"}}`)
 	jsonEqual(t, FromChatError(402, []byte(`{"error":{"message":"payment required"}}`)),
@@ -522,6 +530,7 @@ func TestErrorBodyBillingError(t *testing.T) {
 }
 
 func TestCountTokens(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, in string
 		want     int
@@ -554,6 +563,7 @@ const streamReq = `{"model":"x","max_tokens":8,"stream":true,"messages":[{"role"
 
 // Gemini rejects stream_options; other models keep include_usage.
 func TestToChatRequestStreamOptionsGemini(t *testing.T) {
+	t.Parallel()
 	out, _, err := ToChatRequest([]byte(streamReq), "databricks-gemini-3-8-flash")
 	if err != nil {
 		t.Fatal(err)
@@ -576,6 +586,7 @@ const toolReplay = `{"model":"x","max_tokens":8,"messages":[{"role":"user","cont
 
 // Replayed tool calls carry Gemini's validator-bypass thoughtSignature, and only for Gemini.
 func TestToChatRequestToolCallThoughtSignature(t *testing.T) {
+	t.Parallel()
 	out, _, err := ToChatRequest([]byte(toolReplay), "databricks-gemini-3-8-flash")
 	if err != nil {
 		t.Fatal(err)
@@ -594,6 +605,7 @@ func TestToChatRequestToolCallThoughtSignature(t *testing.T) {
 
 // delta.content as an array of parts (Databricks Gemini) streams its text; reasoning-only and null do not error.
 func TestStreamChatArrayDeltaContent(t *testing.T) {
+	t.Parallel()
 	run := func(in string) (string, error) {
 		var buf strings.Builder
 		err := StreamChat(&buf, nil, strings.NewReader(in), "m")
@@ -619,6 +631,7 @@ func TestStreamChatArrayDeltaContent(t *testing.T) {
 }
 
 func TestReasoningFamilyBody(t *testing.T) {
+	t.Parallel()
 	in := `{"max_tokens":8,"temperature":1,"top_p":0.5,"messages":[{"role":"user","content":"x"}]}`
 	for model, reasoning := range map[string]bool{
 		"gpt-6-luna": true, "databricks-gpt-6-1-sol": true, "openai/gpt-5": true, "o3": true, "gpt-oss-120b": false, "deepseek-chat": false,
@@ -663,6 +676,7 @@ func BenchmarkStream(b *testing.B) {
 }
 
 func TestToChatRequestToolResultIsErrorMarked(t *testing.T) {
+	t.Parallel()
 	in := `{"messages":[{"role":"user","content":[
 		{"type":"tool_result","tool_use_id":"t1","content":"command failed","is_error":true},
 		{"type":"tool_result","tool_use_id":"t2","content":"ok","is_error":false}]}]}`
@@ -680,6 +694,7 @@ func TestToChatRequestToolResultIsErrorMarked(t *testing.T) {
 }
 
 func TestChatToolChoice(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in, want string
 		ok       bool
@@ -700,6 +715,7 @@ func TestChatToolChoice(t *testing.T) {
 }
 
 func TestStreamChatInterleavedToolArgs(t *testing.T) {
+	t.Parallel()
 	in := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":""}},` +
 		`{"index":1,"id":"b","function":{"name":"g","arguments":""}}]}}]}` + "\n\n" +
 		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"x\":"}}]}}]}` + "\n\n" +
@@ -725,6 +741,7 @@ func TestStreamChatInterleavedToolArgs(t *testing.T) {
 }
 
 func TestFromChatResponseMalformedContent(t *testing.T) {
+	t.Parallel()
 	in := `{"choices":[{"message":{"content":{"text":"hello"}},"finish_reason":"stop"}]}`
 	out, err := FromChatResponse([]byte(in), "m")
 	if err == nil || !strings.Contains(err.Error(), "translate: message content:") {
@@ -736,6 +753,7 @@ func TestFromChatResponseMalformedContent(t *testing.T) {
 }
 
 func TestCountTokensMalformedContent(t *testing.T) {
+	t.Parallel()
 	for name, in := range map[string]string{
 		"message":     `{"model":"m","messages":[{"role":"user","content":{"text":"hello"}}]}`,
 		"system":      `{"model":"m","system":{"text":"hello"},"messages":[]}`,
@@ -757,6 +775,7 @@ func TestMain(m *testing.M) { os.Exit(hosttest.Main(m)) }
 
 // The per-session billing-header system block must not reach the chat system message, or prefix caches miss.
 func TestToChatRequestDropsBillingHeader(t *testing.T) {
+	t.Parallel()
 	const real = "You are Claude Code, an interactive agent."
 	sysOf := func(suffix string) string {
 		body := `{"model":"x","max_tokens":8,"system":[` +
@@ -791,6 +810,7 @@ func BenchmarkCountTokens(b *testing.B) {
 }
 
 func TestAnswerSSECitationsAndStopSequence(t *testing.T) {
+	t.Parallel()
 	a := &Answer{Model: "m", Stop: "stop_sequence", StopSequence: "END", Content: []map[string]any{
 		{"type": "text", "text": "hi", "citations": []any{map[string]any{"type": "web_search_result_location", "url": "https://e.com"}}}}}
 	var buf bytes.Buffer
@@ -805,6 +825,7 @@ func TestAnswerSSECitationsAndStopSequence(t *testing.T) {
 }
 
 func TestAnswerSSEThinkingStreamsDeltas(t *testing.T) {
+	t.Parallel()
 	a := &Answer{Model: "m", Stop: "end_turn", Content: []map[string]any{
 		{"type": "thinking", "thinking": "hmm", "signature": "sig"}, {"type": "redacted_thinking", "data": "x"}}}
 	var buf bytes.Buffer
@@ -822,6 +843,7 @@ func TestAnswerSSEThinkingStreamsDeltas(t *testing.T) {
 }
 
 func TestAppendRoundPrefixesErrorResults(t *testing.T) {
+	t.Parallel()
 	out, err := AppendRound([]byte(`{"messages":[]}`), &Reply{}, []ToolResult{{ID: "u1", Text: "boom", IsError: true}, {ID: "u2", Text: "ok"}})
 	if err != nil || !strings.Contains(string(out), `"error: boom"`) || !strings.Contains(string(out), `"ok"`) {
 		t.Errorf("error result not prefixed: %s %v", out, err)

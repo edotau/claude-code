@@ -6,6 +6,7 @@ import (
 )
 
 func TestAdvisorOf(t *testing.T) {
+	t.Parallel()
 	body := `{"tools":[{"type":"custom","name":"x"},{"type":"advisor_20260301","name":"advisor",` +
 		`"model":"claude-fable-5-2","max_uses":3,"max_tokens":512}]}`
 	got := AdvisorOf([]byte(body))
@@ -21,6 +22,7 @@ func TestAdvisorOf(t *testing.T) {
 }
 
 func TestAddAdvice(t *testing.T) {
+	t.Parallel()
 	var a Answer
 	a.AddAdvice("plan it", "", "")
 	a.AddAdvice("cut", "max_tokens", "")
@@ -48,6 +50,7 @@ func TestAddAdvice(t *testing.T) {
 }
 
 func TestAppendAssistantAdvisorHistoryIsText(t *testing.T) {
+	t.Parallel()
 	blocks := []block{
 		{Type: "server_tool_use", ID: "a1", Name: AdvisorName, Input: json.RawMessage(`{}`)},
 		{Type: "advisor_tool_result", ToolUseID: "a1", Content: json.RawMessage(`{"type":"advisor_result","text":"plan it"}`)},

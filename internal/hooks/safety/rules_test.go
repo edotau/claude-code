@@ -18,6 +18,7 @@ func validRule() GateRule {
 }
 
 func TestValidateRulesRefusesEachBadField(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, field string
 		edit        func(r *GateRule)
@@ -62,6 +63,7 @@ func TestValidateRulesRefusesEachBadField(t *testing.T) {
 
 // TestGateRulesEmbeddedValid: the shipped list decodes, so the fail-closed panic is unreachable in a build.
 func TestGateRulesEmbeddedValid(t *testing.T) {
+	t.Parallel()
 	rules, err := decodeGateRules(assets.GateRules())
 	if err != nil || len(rules) != 2 {
 		t.Fatalf("embedded list: %d rules, err %v; want 2 valid", len(rules), err)

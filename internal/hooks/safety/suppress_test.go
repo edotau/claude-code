@@ -23,6 +23,7 @@ type suppressCase struct {
 
 // Added suppression lines allow with a note in every session; untouched ones and prose pass.
 func TestSuppressVerdictTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old.py")
 	if err := os.WriteFile(old, []byte("a = 1  # noqa: E501\n"), 0o600); err != nil {
