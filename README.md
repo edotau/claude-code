@@ -67,7 +67,7 @@ Every verb takes `-h`; `claude-code -h` lists the menu.
 | `settings.json` | Yours: hand-edited, gitignored, one per machine |
 
 The full map is `CLAUDE.md` → Where things live. State formats, backups, `container/` and `mods/`:
-[`docs/reference/languages.md`](docs/reference/languages.md) → Layout and placement.
+[`docs/reference/languages.md`](docs/reference/languages.md) → Go → Layout and placement.
 
 ## Agents and dispatch
 

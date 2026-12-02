@@ -117,6 +117,14 @@ func DefaultManifest() Manifest {
 			{Glob: "skills/*/SKILL.md", Tier: TierRecall, Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
 			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60, Exclude: []string{"skills/synced/**"}},
 		},
+		Overrides: map[string]Override{
+			"docs/reference/languages.md": {Sections: map[string]SectionOverride{
+				"Go":     {Paths: []string{"internal/**/*.go", "cmd/claude-code/**"}, Scope: "harness"},
+				"Python": {Paths: []string{"**/*.py", "**/*.pyi"}},
+				"TypeScript": {Paths: []string{"**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts",
+					"**/package.json", "**/vitest.config.*"}},
+			}},
+		},
 	}
 }
 
