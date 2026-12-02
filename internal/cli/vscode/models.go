@@ -149,6 +149,9 @@ func modelFor(p *providers.Provider, info providers.ModelInfo, wire string) mode
 // probeTimeout is the per-request probe timeout, the `catalog check` default.
 const probeTimeout = 30 * time.Second
 
+// checkUsable is a seam for tests: the live endpoint probe.
+var checkUsable = catalog.CheckUsable
+
 // probeUnchecked probes profiles with no current-schema check cache, else a schema bump empties the picker.
 func probeUnchecked(ctx context.Context) {
 	reg, err := providers.Load()
@@ -165,7 +168,7 @@ func probeUnchecked(ctx context.Context) {
 		if !ok {
 			continue // buildProfiles already names the discover command for this profile
 		}
-		results, cacheErr, err := catalog.CheckUsable(p, snap.Models, nil, nil, true, probeTimeout)
+		results, cacheErr, err := checkUsable(p, snap.Models, nil, nil, true, probeTimeout)
 		switch {
 		case err != nil:
 			fmt.Fprintf(os.Stderr, "claude-code: vscode probe %s: %v\n", name, err)

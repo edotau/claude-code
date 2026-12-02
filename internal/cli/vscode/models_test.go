@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -102,5 +103,29 @@ func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
 		got[0].StatefulResponses == nil || *got[0].StatefulResponses {
 		t.Fatalf("models = %+v, want only the stateless Responses endpoint (no openai route for qwen)", got)
+	}
+}
+
+// probeUnchecked skips a profile with a current probe cache and probes one whose cache is another schema.
+func TestProbeUncheckedOnlyStaleProfiles(t *testing.T) {
+	seedDatabricks(t)
+	var probed []string
+	orig := checkUsable
+	checkUsable = func(p *providers.Provider, _ []providers.ModelInfo, _, _ []string, _ bool, _ time.Duration,
+	) ([]serving.CheckResult, error, error) {
+		probed = append(probed, p.Name)
+		return nil, nil, nil
+	}
+	t.Cleanup(func() { checkUsable = orig })
+	probeUnchecked(context.Background())
+	if len(probed) != 0 {
+		t.Fatalf("probed %v with a current cache, want none", probed)
+	}
+	if err := os.WriteFile(catalog.CheckCachePath(), []byte(`{"schema":2,"profiles":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	probeUnchecked(context.Background())
+	if len(probed) != 1 || probed[0] != "dev" {
+		t.Fatalf("probed %v after a schema change, want [dev] (prod has no listing, qa is signed out)", probed)
 	}
 }
