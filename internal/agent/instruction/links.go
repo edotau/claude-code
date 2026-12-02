@@ -66,7 +66,7 @@ func fileEdges(root, abs, text string) []LinkEdge {
 func lineLinks(line string) [][2]string {
 	var out [][2]string
 	if m := mdRefDefRe.FindStringSubmatch(line); m != nil { // `[g]: rules/guide.md` links its label to the file
-		return append(out, [2]string{m[1], m[2]})
+		return append(out, [2]string{m[1], strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")}) // `<path>` form
 	}
 	for _, ix := range mdLinkRe.FindAllStringSubmatchIndex(line, -1) {
 		if ix[0] > 0 && line[ix[0]-1] == '!' {
