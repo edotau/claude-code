@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,16 +25,28 @@ import (
 // placementRepo makes a temp git repo with one tracked root doc, so the gate has real git state.
 func placementRepo(t *testing.T) string {
 	t.Helper()
-	dir, _ := filepath.EvalSymlinks(hosttest.Repo(t))
-	if err := os.WriteFile(filepath.Join(dir, "ARCHITECTURE.md"), []byte("# arch\n"), 0o644); err != nil {
+	placementTmpl.once.Do(func() {
+		tmpl, err := os.MkdirTemp("", "placement-tmpl-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		placementTmpl.dir = hosttest.RepoAt(t, tmpl)
+		hosttest.WriteRel(t, placementTmpl.dir, "ARCHITECTURE.md", "# arch\n")
+		hosttest.In(t, placementTmpl.dir, "add", "ARCHITECTURE.md")
+		hosttest.In(t, placementTmpl.dir, "commit", "-q", "-m", "init")
+	})
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := os.CopyFS(dir, os.DirFS(placementTmpl.dir)); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "ARCHITECTURE.md"}, {"commit", "-q", "-m", "init"}} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v (%s)", args, err, out)
-		}
-	}
+	dir, _ = filepath.EvalSymlinks(dir)
 	return dir
+}
+
+// placementTmpl is the committed repo placementRepo copies; TestMain removes it.
+var placementTmpl struct {
+	once sync.Once
+	dir  string
 }
 
 func placementPayload(t *testing.T, tool, path string) string {
@@ -421,7 +434,7 @@ func TestMain(m *testing.M) {
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	code := m.Run()
-	for _, dir := range []string{tickTmpl.dir, benchTmpl.dir} {
+	for _, dir := range []string{tickTmpl.dir, benchTmpl.dir, placementTmpl.dir} {
 		if dir != "" {
 			_ = os.RemoveAll(dir)
 		}

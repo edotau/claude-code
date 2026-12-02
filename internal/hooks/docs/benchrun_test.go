@@ -81,7 +81,9 @@ func benchRepo(t *testing.T) (dir, sha string) {
 			t.Fatal(err)
 		}
 		benchTmpl.dir = tmpl
-		hosttest.RepoAt(t, tmpl)
+		hosttest.In(t, tmpl, "init", "-q", "-b", "main") // one root commit, so the landing tests count the same history as before
+		hosttest.In(t, tmpl, "config", "user.name", "t")
+		hosttest.In(t, tmpl, "config", "user.email", "t@t")
 		hosttest.WriteRel(t, tmpl, "pkg/x.go", "package pkg\n")
 		hosttest.WriteRel(t, tmpl, "pkg/x_test.go", "package pkg\nimport \"testing\"\nfunc BenchmarkX(b *testing.B) {}\n")
 		hosttest.In(t, tmpl, "add", "pkg")
