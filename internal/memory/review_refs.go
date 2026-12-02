@@ -27,6 +27,9 @@ func deadRefs(root, body string) []string {
 		if open = nextFence(open, line); was != "" || open != "" {
 			continue
 		}
+		if strings.Contains(line, "``") { // a longer code span may quote a backticked path as an example
+			continue
+		}
 		for _, m := range repoRefRE().FindAllStringSubmatch(line, -1) {
 			ref := m[1]
 			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); err == nil {
