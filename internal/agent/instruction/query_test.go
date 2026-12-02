@@ -57,7 +57,7 @@ func assertBlockContains(t *testing.T, block string, wants ...string) {
 	}
 }
 
-// benchRoot is a temp root holding this checkout's tracked manifest, rules, skills and language reference, indexed once.
+// benchRoot is a temp root holding this checkout's tracked manifest, rules, skills and language reference, indexed.
 func benchRoot(b *testing.B) string {
 	b.Helper()
 	src, root := filepath.Join("..", "..", ".."), b.TempDir()
@@ -99,7 +99,7 @@ func BenchmarkSearchPrompt(b *testing.B) {
 	}
 }
 
-// BenchmarkSearchPath is one edit-time recall for a Go file on the real corpus.
+// BenchmarkSearchPath is one edit-time recall for a Python file on the real corpus.
 func BenchmarkSearchPath(b *testing.B) {
 	root := benchRoot(b)
 	edited := []string{filepath.Join(root, "tools", "report.py")}
