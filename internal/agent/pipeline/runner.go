@@ -79,7 +79,7 @@ type FanOutAggregator func(stage Stage, legs []DispatchResult) StageOutcome
 type Runner struct {
 	Skill     SkillExecutor
 	Builtins  map[string]BuiltinHandler // keyed by Stage.Builtin
-	Aggregate FanOutAggregator          // nil = any failed leg fails the stage, else any stopped leg stops it
+	Aggregate FanOutAggregator          // nil = any stopped leg stops the stage, else any failed leg fails it
 }
 
 // Run validates p, then runs its stages in order until one does not pass; the result holds every stage that ran.
@@ -124,6 +124,10 @@ func (r Runner) RunParallel(ctx context.Context, pipelines []Pipeline) ([]RunRes
 func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult, error) {
 	sr := StageResult{StageID: st.ID}
 	for round := 1; ; round++ {
+		if err := ctx.Err(); err != nil {
+			sr.Outcome = cancelled(sr.Outcome, err)
+			return sr, err
+		}
 		out, legs, err := r.check(ctx, p, st, round)
 		sr.Rounds, sr.Outcome, sr.Dispatches = round, out, legs
 		if err != nil || out.Status != StatusFailed || st.OnFail == nil {
@@ -134,7 +138,7 @@ func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult
 			return sr, nil
 		}
 		if err := ctx.Err(); err != nil {
-			sr.Outcome = StageOutcome{Status: StatusStopped, FindingsOpen: out.FindingsOpen, StopReason: err.Error(), Data: out.Data}
+			sr.Outcome = cancelled(out, err)
 			return sr, err
 		}
 		repair := st.OnFail.Repair
@@ -183,20 +187,21 @@ func (r Runner) fanOut(ctx context.Context, p Pipeline, st Stage, round int) (St
 	if err := errors.Join(errs...); err != nil {
 		return failed(err), results, err
 	}
-	if r.Aggregate != nil {
-		return r.Aggregate(st, results), results, nil
+	if r.Aggregate == nil {
+		return AggregateFanOut(st, results), results, nil
 	}
-	return AggregateFanOut(st, results), results, nil
+	out, err := validStatus(r.Aggregate(st, results), "stage "+st.ID+": aggregator")
+	return out, results, err
 }
 
-// AggregateFanOut is the default aggregator: any failed leg fails the stage, else any stopped leg stops it.
+// AggregateFanOut is the default aggregator: any stopped leg stops the stage (no repair), else any failed leg fails it.
 func AggregateFanOut(_ Stage, legs []DispatchResult) StageOutcome {
 	out := StageOutcome{Status: StatusPassed}
 	for _, leg := range legs {
 		out.FindingsOpen += leg.Outcome.FindingsOpen
 		switch {
-		case leg.Outcome.Status == StatusFailed && out.Status != StatusFailed,
-			leg.Outcome.Status == StatusStopped && out.Status == StatusPassed:
+		case leg.Outcome.Status == StatusStopped && out.Status != StatusStopped,
+			leg.Outcome.Status == StatusFailed && out.Status == StatusPassed:
 			out.Status, out.StopReason = leg.Outcome.Status, leg.Outcome.StopReason
 		}
 	}
@@ -222,12 +227,22 @@ func (r Runner) exec(ctx context.Context, req ExecRequest) (StageOutcome, error)
 		err = fmt.Errorf("stage %s: %w", req.Stage.ID, err)
 		return failed(err), err
 	}
+	return validStatus(out, "stage "+req.Stage.ID+": handler")
+}
+
+// validStatus refuses an outcome whose status is not one of the three; who names the source in the error.
+func validStatus(out StageOutcome, who string) (StageOutcome, error) {
 	switch out.Status {
 	case StatusPassed, StatusFailed, StatusStopped:
 		return out, nil
 	}
-	err = fmt.Errorf("stage %s: handler returned unknown status %q", req.Stage.ID, out.Status)
+	err := fmt.Errorf("%s returned unknown status %q", who, out.Status)
 	return failed(err), err
+}
+
+// cancelled turns prev into a stopped outcome for a context cancelled before more work was dispatched.
+func cancelled(prev StageOutcome, err error) StageOutcome {
+	return StageOutcome{Status: StatusStopped, FindingsOpen: prev.FindingsOpen, StopReason: err.Error(), Data: prev.Data}
 }
 
 func failed(err error) StageOutcome {
