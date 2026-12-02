@@ -59,3 +59,17 @@ key (warning only when explicitly supplied; inherited keys drop silently), `none
 Caps take the smaller positive value; `timeout` (R12) only shortens; `budgetUSD` is Claude-only (>0), `budgetCredits`
 Copilot-only (≥30); `file` is launch-config only. External agents never use Anthropic accounts or keys:
 `credentials-proxy.md` → Credentials.
+
+## Pipeline / Stage / Dispatch
+
+- **Hierarchy:** `internal/agent/pipeline` layers typed `Pipeline` (`id`, `lane`, `baseRef`, `after`, `owns`, `overlay`,
+  `stages`) → `Stage` (`id`, `skill` XOR `builtin`, `readOnly`, `overlay`, `routes` XOR `fanOut`, `onFail`) → `FanOut`
+  `[]Dispatch` (`id`, `focus`, `routes`) + `OnFail *RepairLoop` (`maxRounds`, `repair`) over `agentconfig.Overlay`.
+- **Route inheritance:** stage base derives via `pipeline.Overlay.Derive(stage.Overlay, HopAppend)`; each candidate in
+  `routes` / `fanOut[].routes` derives via `stageEff.Derive(delta, HopFallback)` (preserving fences and caps, dropping
+  stale `model` across provider switches).
+- **Concurrency & isolation:** stages run sequentially inside one lane; `fanOut` requires `readOnly: true` and runs
+  dispatches concurrently; `onFail` runs `repair` only on failure and re-checks up to `maxRounds` (never nested);
+  pipelines run concurrently across lanes with one writer per lane and no new concurrency cap or gate (R40).
+- **Placement & routing keys:** stay in `agentconfig.Overlay` (`agent`, `runner`, `provider`, `profile`, `endpoint`,
+  `model`, `effort`, `host`, `remote`, `cloud`, `tools`, `timeout`, `outputSchema`) — no third overlay schema (R36).
