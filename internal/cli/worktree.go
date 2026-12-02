@@ -542,9 +542,12 @@ func landDryRun(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 	return 0
 }
 
+// worktreeLand is worktree.Land (tests swap it to check the request cmdWorktreeLand builds).
+var worktreeLand = worktree.Land
+
 // landLocked runs worktree.Merge under the lease cmdWorktreeLand holds and prints the outcome.
 func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandRequest, staged *bool) int {
-	out, err := worktree.Land(ctx, repo, req)
+	out, err := worktreeLand(ctx, repo, req)
 	if err != nil {
 		helptext.Fail("worktree land: %v", err)
 		if errors.Is(err, worktree.ErrRebaseConflict) || errors.Is(err, worktree.ErrLandRefused) {

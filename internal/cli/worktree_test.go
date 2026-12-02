@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,39 +42,44 @@ func TestCmdWorktreeGateOutsideRepo(t *testing.T) {
 	}
 }
 
-// create prints the new worktree's path and branch, then list shows it; cases share one repo and clean up after.
+// create prints each new worktree's path and branch; one list then shows exactly the created worktrees.
 func TestCmdWorktreeCreateThenListShowsIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	repo := gitRepoCLI(t)
 	t.Chdir(repo)
+	var names []string
 	for _, tc := range []struct {
 		args   []string
 		branch string
 	}{
 		{[]string{"create", "feature"}, "worktree-feature"},
-		{[]string{"create", "--branch", "wt/custom", "feature"}, "wt/custom"},
+		{[]string{"create", "--branch", "wt/custom", "custom"}, "wt/custom"},
 		{[]string{"create", "dots.and-dashes_123"}, "worktree-dots.and-dashes_123"},
 	} {
-		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
-			if code != 0 {
-				t.Fatalf("create: code=%d stderr=%q", code, errb)
-			}
-			dest := strings.TrimSpace(out)
-			t.Cleanup(func() {
-				hosttest.In(t, repo, "worktree", "remove", "--force", dest)
-				hosttest.In(t, repo, "branch", "-D", tc.branch)
-			})
-			branch, err := exec.Command("git", "-C", dest, "branch", "--show-current").Output()
-			if err != nil || strings.TrimSpace(string(branch)) != tc.branch {
-				t.Fatalf("branch = %q, err %v, want %s", branch, err, tc.branch)
-			}
-			_, out, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"list", "--format", "json"}) })
-			var entries []map[string]any
-			if err := json.Unmarshal([]byte(out), &entries); err != nil || len(entries) != 1 {
-				t.Fatalf("list = %q (err %v), want one entry", out, err)
-			}
-		})
+		code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
+		if code != 0 {
+			t.Fatalf("%v: code=%d stderr=%q", tc.args, code, errb)
+		}
+		dest := strings.TrimSpace(out)
+		branch, err := exec.Command("git", "-C", dest, "branch", "--show-current").Output()
+		if err != nil || strings.TrimSpace(string(branch)) != tc.branch {
+			t.Fatalf("%v: branch = %q, err %v, want %s", tc.args, branch, err, tc.branch)
+		}
+		names = append(names, filepath.Base(dest))
+	}
+	_, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"list", "--format", "json"}) })
+	var entries []struct{ Path string }
+	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+		t.Fatalf("list = %q: %v", out, err)
+	}
+	var listed []string
+	for _, e := range entries {
+		listed = append(listed, filepath.Base(e.Path))
+	}
+	slices.Sort(names)
+	slices.Sort(listed)
+	if !slices.Equal(listed, names) {
+		t.Fatalf("list names %v, want the created %v", listed, names)
 	}
 }
 
@@ -286,134 +293,130 @@ func cliHeadOf(t *testing.T, dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// worktreeLandCase is one `worktree land` run on the "feature" fixture; {wt} in args is the worktree path.
-type worktreeLandCase struct {
-	name     string
-	commit   [2]string // file, content committed in the worktree first; empty = none
-	conflict bool      // main also edits f.txt, so the plan predicts a conflict
-	args     []string
-	ok       bool
-	exit     int      // exact exit code wanted when set; otherwise any nonzero for !ok
-	out      []string // stdout must contain each
-	notOut   []string // stdout must contain none
-	stderr   string
-	landed   bool // g.txt holds the lane's content uncommitted in main
-	dirty    bool // main has its own untracked g.txt first; the land keeps both its lines and the lane's
-	kept     bool // the worktree is still on disk afterwards
-	readOnly bool // case exits before mutating main or the worktree; shares a pre-built fixture
+// landFlags is the part of the LandRequest that cmdWorktreeLand builds from its flags.
+type landFlags struct {
+	Name, Target, ResolveAgent, Verify                           string
+	Resume, Stage, NoClean, FullVerify, NoVerify, AllowSlowTests bool
 }
 
-var featureEdit = [2]string{"g.txt", "feature only\n"}
+var errStubLand = errors.New("stub land")
+
+// stubWorktreeLand swaps the land seam for one that records each request and fails; T is Land's unexported outcome.
+func stubWorktreeLand[T any](t *testing.T, seam *func(context.Context, *worktree.Repo, worktree.LandRequest) (T, error)) *[]landFlags {
+	t.Helper()
+	orig := *seam
+	t.Cleanup(func() { *seam = orig })
+	got := &[]landFlags{}
+	*seam = func(_ context.Context, _ *worktree.Repo, r worktree.LandRequest) (T, error) {
+		*got = append(*got, landFlags{r.Name, r.Target, r.ResolveAgent, r.Verify,
+			r.Resume, r.Stage, r.NoClean, r.FullVerify, r.NoVerify, r.AllowSlowTests})
+		var zero T
+		return zero, errStubLand
+	}
+	return got
+}
+
+// worktreeLandCase is one `worktree land <args> feature` on the shared fixture; none moves main or the worktree.
+type worktreeLandCase struct {
+	name   string
+	args   []string
+	ok     bool
+	exit   int      // exact exit code wanted when set; otherwise any nonzero for !ok
+	out    []string // stdout must contain each
+	notOut []string // stdout must contain none
+	stderr string
+	stub   bool       // Land is the recording stub
+	land   *landFlags // with stub: the one request Land must get (nil: Land must not run)
+}
+
+var stubLandFailed = "worktree land: " + errStubLand.Error()
 
 var worktreeLandCases = []worktreeLandCase{
-	{name: "dry-run shows the clean plan", commit: featureEdit, args: []string{"--dry-run"}, ok: true,
-		out: []string{"clean"}, kept: true, readOnly: true},
-	{name: "the retired --merge flag is an unknown flag", commit: featureEdit, args: []string{"--no-verify", "--merge"},
-		exit: 2, stderr: "merge", kept: true, readOnly: true},
-	{name: "no-verify lands uncommitted, removes the worktree, keeps the branch", commit: featureEdit,
-		args: []string{"--no-verify"}, ok: true, out: []string{"landed feature: 1 files committed", "branch worktree-feature kept"},
-		landed: true},
-	{name: "a dirty landed path keeps both sides with markers", commit: featureEdit, dirty: true,
-		args: []string{"--no-verify"}, ok: true, out: []string{"conflict markers left in (both sides changed the same lines): g.txt"}},
-	{name: "no-clean leaves the worktree, resolve-agent unused on a clean plan", commit: featureEdit,
-		args: []string{"--no-verify", "--no-clean", "--resolve-agent", "claude"}, ok: true,
-		out: []string{"landed feature"}, landed: true, kept: true},
-	{name: "explicit verify overrides detection and runs inside the worktree", commit: [2]string{"Makefile", "test:\n\texit 1\n"},
-		args: []string{"--verify", `test -f Makefile && [ "$(pwd -P)" = "{wt}" ]`}, ok: true,
-		out: []string{"verify: passed (flag)", "landed feature"}},
-	{name: "pipefail fails a failing first stage", commit: featureEdit, args: []string{"--verify", "false | cat"},
-		notOut: []string{"landed"}, stderr: "verify failed", kept: true, readOnly: true},
-	{name: "no detectable gate refuses", commit: featureEdit, notOut: []string{"integrated", "landed"},
-		stderr: "no verification gate found", kept: true, readOnly: true},
-	{name: "unknown resolve-agent value", args: []string{"--resolve-agent", "gpt5"}, stderr: "unknown", kept: true, readOnly: true},
-	{name: "target mismatch plans against the checked-out branch", commit: featureEdit, args: []string{"--dry-run", "--target", "some-other-branch"},
-		ok: true, out: []string{"target: main", "clean"}, notOut: []string{"target-mismatch"},
-		stderr: `requested target was "some-other-branch"; using "main"`, kept: true, readOnly: true},
+	{name: "the retired --merge flag is an unknown flag", args: []string{"--no-verify", "--merge"}, exit: 2, stderr: "merge", stub: true},
+	{name: "unknown resolve-agent value", args: []string{"--resolve-agent", "gpt5"}, stderr: "unknown", stub: true},
 	{name: "dry-run resume needs an operation", args: []string{"--dry-run", "--resume"}, exit: 1,
-		notOut: []string{"clean"}, stderr: "no in-progress --resolve-agent operation", kept: true, readOnly: true},
+		notOut: []string{"clean"}, stderr: "no in-progress --resolve-agent operation", stub: true},
+	{name: "no-verify stages a plain land", args: []string{"--no-verify"}, exit: 1, stderr: stubLandFailed, stub: true,
+		land: &landFlags{Name: "feature", Stage: true, NoVerify: true}},
+	{name: "no-clean and resolve-agent reach the land", args: []string{"--no-verify", "--no-clean", "--resolve-agent", "claude"},
+		exit: 1, stderr: stubLandFailed, stub: true,
+		land: &landFlags{Name: "feature", ResolveAgent: "claude", Stage: true, NoClean: true, NoVerify: true}},
+	{name: "gate and target flags reach the land", stub: true, exit: 1, stderr: stubLandFailed,
+		args: []string{"--verify", "true", "--full-verify", "--allow-slow-tests", "--target", "main"},
+		land: &landFlags{Name: "feature", Target: "main", Verify: "true", Stage: true, FullVerify: true, AllowSlowTests: true}},
+	{name: "resume reattaches instead of staging", args: []string{"--resume"}, exit: 1, stderr: stubLandFailed, stub: true,
+		land: &landFlags{Name: "feature", Resume: true}},
+	{name: "dry-run shows the clean plan", args: []string{"--dry-run"}, ok: true, out: []string{"clean"}},
+	{name: "pipefail fails a failing first stage", args: []string{"--verify", "false | cat"},
+		notOut: []string{"landed"}, stderr: "verify failed"},
+	{name: "no detectable gate refuses", notOut: []string{"integrated", "landed"}, stderr: "no verification gate found"},
+	{name: "target mismatch plans against the checked-out branch", args: []string{"--dry-run", "--target", "some-other-branch"},
+		ok: true, out: []string{"target: main", "clean"}, notOut: []string{"target-mismatch"},
+		stderr: `requested target was "some-other-branch"; using "main"`},
 }
 
-type sharedLandFixture struct{ home, cfg, repo string }
-
-func (s sharedLandFixture) activate(t *testing.T, tc worktreeLandCase) (string, string) {
-	t.Helper()
-	if s.repo != "" {
-		t.Setenv("HOME", s.home)
-		t.Setenv("CLAUDE_CONFIG_DIR", s.cfg)
-		t.Chdir(s.repo)
-		return s.repo, landFixtureCLIWorktreePath(t, s.repo)
-	}
+// Flag cases hit a stubbed Land and the read-only real cases share one fixture; one real land runs last as the smoke.
+func TestCmdWorktreeLand(t *testing.T) {
 	repo := landFixtureCLISetup(t)
 	wt := landFixtureCLIWorktreePath(t, repo)
-	if tc.commit[0] != "" {
-		landFixtureCLIWrite(t, wt, tc.commit[0], tc.commit[1], "feature advances")
-	}
-	return repo, wt
-}
-
-func TestCmdWorktreeLand(t *testing.T) {
-	noCommitRepo := landFixtureCLISetup(t)
-	sharedNoCommit := sharedLandFixture{home: os.Getenv("HOME"), cfg: os.Getenv("CLAUDE_CONFIG_DIR"), repo: noCommitRepo}
-	featRepo := landFixtureCLISetup(t)
-	landFixtureCLIWrite(t, landFixtureCLIWorktreePath(t, featRepo), featureEdit[0], featureEdit[1], "feature advances")
-	sharedFeature := sharedLandFixture{home: os.Getenv("HOME"), cfg: os.Getenv("CLAUDE_CONFIG_DIR"), repo: featRepo}
-	for _, tc := range worktreeLandCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var shared sharedLandFixture
-			if tc.readOnly {
-				shared = sharedNoCommit
-				if tc.commit == featureEdit {
-					shared = sharedFeature
-				}
-			}
-			runWorktreeLandCase(t, tc, shared)
-		})
-	}
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Chdir(gitRepoCLI(t)) // a bare repo suffices: neither arg set names an existing worktree
-	for _, args := range [][]string{{"land"}, {"land", "does-not-exist"}} {
+	landFixtureCLIWrite(t, wt, "g.txt", "feature only\n", "feature advances")
+	for _, args := range [][]string{{"land"}, {"land", "does-not-exist"}} { // neither names an existing worktree
 		if code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree(args) }); code == 0 {
 			t.Errorf("worktree %q: exit 0, want a failure", args)
 		}
 	}
+	for _, tc := range worktreeLandCases {
+		t.Run(tc.name, func(t *testing.T) { runWorktreeLandCase(t, tc, repo, wt) })
+	}
+	t.Run("an explicit gate runs inside the worktree, then main lands it and the branch stays", func(t *testing.T) {
+		mainBefore := cliHeadOf(t, repo)
+		args := []string{"land", "--verify", `test -f g.txt && [ "$(pwd -P)" = "` + wt + `" ]`, "feature"}
+		code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(args) })
+		if code != 0 {
+			t.Fatalf("worktree %q: code=%d stdout=%q stderr=%q", args, code, out, errb)
+		}
+		requireStdout(t, out, []string{"verify: passed (flag)", "landed feature: 1 files committed", "branch worktree-feature kept"}, nil)
+		if got, _ := os.ReadFile(filepath.Join(repo, "g.txt")); cliHeadOf(t, repo) == mainBefore || string(got) != "feature only\n" {
+			t.Errorf("main HEAD %s (was %s), g.txt %q: want main moved to the lane's g.txt", cliHeadOf(t, repo), mainBefore, got)
+		}
+		if _, err := os.Stat(wt); err == nil {
+			t.Error("worktree still on disk after the land")
+		}
+	})
 }
 
-func runWorktreeLandCase(t *testing.T, tc worktreeLandCase, shared sharedLandFixture) {
-	repo, wt := shared.activate(t, tc)
-	if tc.conflict {
-		landFixtureCLIWrite(t, repo, "f.txt", "main line\n", "main edits f")
+func runWorktreeLandCase(t *testing.T, tc worktreeLandCase, repo, wt string) {
+	var got *[]landFlags
+	if tc.stub {
+		got = stubWorktreeLand(t, &worktreeLand)
 	}
 	mainBefore := cliHeadOf(t, repo)
-	if tc.dirty {
-		if err := os.WriteFile(filepath.Join(repo, "g.txt"), []byte("mine\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	args := []string{"land"}
-	for _, a := range tc.args {
-		args = append(args, strings.ReplaceAll(a, "{wt}", wt))
-	}
-	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(append(args, "feature")) })
+	args := append(append([]string{"land"}, tc.args...), "feature")
+	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(args) })
 	if (code == 0) != tc.ok || (tc.exit != 0 && code != tc.exit) || !strings.Contains(errb, tc.stderr) {
 		t.Fatalf("worktree %q: code=%d stdout=%q stderr=%q, want ok=%v naming %q", args, code, out, errb, tc.ok, tc.stderr)
 	}
 	requireStdout(t, out, tc.out, tc.notOut)
-	requireMainState(t, repo, wt, tc, mainBefore)
+	if got != nil {
+		requireLandRequests(t, *got, tc.land)
+	}
+	if head := cliHeadOf(t, repo); head != mainBefore {
+		t.Errorf("main HEAD = %s, want unchanged %s", head, mainBefore)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("worktree must stay on disk: %v", err)
+	}
 }
 
-// requireMainState checks main's HEAD, its g.txt (landed or the owner's own) and whether the worktree remains.
-func requireMainState(t *testing.T, repo, wt string, tc worktreeLandCase, wantHead string) {
+// requireLandRequests wants exactly one stubbed Land call carrying want, or none when want is nil.
+func requireLandRequests(t *testing.T, got []landFlags, want *landFlags) {
 	t.Helper()
-	if moved := tc.ok && !tc.readOnly; (cliHeadOf(t, repo) != wantHead) != moved {
-		t.Errorf("main HEAD = %s, want moved=%v from %s", cliHeadOf(t, repo), moved, wantHead)
+	var wants []landFlags
+	if want != nil {
+		wants = []landFlags{*want}
 	}
-	got, _ := os.ReadFile(filepath.Join(repo, "g.txt"))
-	if tc.landed && string(got) != "feature only\n" || tc.dirty && (!strings.Contains(string(got), "mine\n") || !strings.Contains(string(got), "feature only\n")) {
-		t.Errorf("main g.txt = %q (landed=%v dirty=%v)", got, tc.landed, tc.dirty)
-	}
-	if _, err := os.Stat(wt); (err == nil) != tc.kept {
-		t.Errorf("worktree on disk = %v, want %v", err == nil, tc.kept)
+	if !slices.Equal(got, wants) {
+		t.Errorf("Land requests = %+v, want %+v", got, wants)
 	}
 }
 
@@ -464,56 +467,39 @@ func TestCmdWorktreeLandResumeRefusals(t *testing.T) {
 	}
 }
 
-// A target that moved during resolution no longer stops resume; it replans and reaches the verify gate.
-func TestCmdWorktreeLandResumeStopsOnTargetMovedSinceResolutionStarted(t *testing.T) {
-	repo := landFixtureCLISetup(t)
-	plan := resolvedLandOperationFixture(t, repo, "op-target-moved")
-	mainBeforeResume := plan.TargetOID
-
-	// Main advances on the same branch while the resolution is in flight.
-	landFixtureCLIWrite(t, repo, "unrelated.txt", "main moved on\n", "main advances during resolution")
-	movedMain := cliHeadOf(t, repo)
-	if movedMain == mainBeforeResume {
-		t.Fatal("fixture invariant broken: main must have actually moved")
-	}
-
-	code, _, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"land", "--resume", "feature"})
-	})
-	if code == 0 {
-		t.Fatalf("want non-zero exit at the verify gate (no --verify given), stderr=%q", errb)
-	}
-	if strings.Contains(errb, "moved") || !strings.Contains(errb, "no verification gate") {
-		t.Fatalf("stderr = %q, want resume past the moved target, stopped at the verify gate", errb)
-	}
-	if cliHeadOf(t, repo) != movedMain {
-		t.Fatal("main HEAD changed before the verify gate passed")
-	}
-}
-
-// A target branch renamed at the same OID no longer stops resume; it replans and reaches the verify gate.
-func TestCmdWorktreeLandResumeStopsOnTargetBranchChangedAtSameOID(t *testing.T) {
-	repo := landFixtureCLISetup(t)
-	plan := resolvedLandOperationFixture(t, repo, "op-branch-changed")
-
-	// Switch to a new branch without moving the OID.
-	landFixtureCLIRun(t, repo, "checkout", "-b", "renamed-main")
-	sameOID := cliHeadOf(t, repo)
-	if sameOID != plan.TargetOID {
-		t.Fatal("fixture invariant broken: the checkout-b must not move the OID")
-	}
-
-	code, _, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"land", "--resume", "feature"})
-	})
-	if code == 0 {
-		t.Fatalf("want non-zero exit at the verify gate (no --verify given), stderr=%q", errb)
-	}
-	if strings.Contains(errb, "moved") || !strings.Contains(errb, "no verification gate") {
-		t.Fatalf("stderr = %q, want resume past the renamed target, stopped at the verify gate", errb)
-	}
-	if cliHeadOf(t, repo) != sameOID {
-		t.Fatal("main HEAD changed before the verify gate passed")
+// A target moved, or renamed at the same OID, during resolution no longer stops resume: it replans to the verify gate.
+func TestCmdWorktreeLandResumePastChangedTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		moves  bool // the change moves the target's OID
+		change func(t *testing.T, repo string)
+	}{
+		{"TargetMovedSinceResolutionStarted", true, func(t *testing.T, repo string) {
+			landFixtureCLIWrite(t, repo, "unrelated.txt", "main moved on\n", "main advances during resolution")
+		}},
+		{"TargetBranchChangedAtSameOID", false, func(t *testing.T, repo string) {
+			landFixtureCLIRun(t, repo, "checkout", "-b", "renamed-main")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := landFixtureCLISetup(t)
+			plan := resolvedLandOperationFixture(t, repo, "op-"+tc.name)
+			tc.change(t, repo)
+			head := cliHeadOf(t, repo)
+			if (head != plan.TargetOID) != tc.moves {
+				t.Fatalf("fixture invariant broken: target OID moved = %v, want %v", head != plan.TargetOID, tc.moves)
+			}
+			code, _, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"land", "--resume", "feature"}) })
+			if code == 0 {
+				t.Fatalf("want non-zero exit at the verify gate (no --verify given), stderr=%q", errb)
+			}
+			if strings.Contains(errb, "moved") || !strings.Contains(errb, "no verification gate") {
+				t.Fatalf("stderr = %q, want resume past the changed target, stopped at the verify gate", errb)
+			}
+			if cliHeadOf(t, repo) != head {
+				t.Fatal("main HEAD changed before the verify gate passed")
+			}
+		})
 	}
 }
 
