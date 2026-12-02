@@ -66,6 +66,7 @@ var inventory = []struct {
 	{"memory/prompts/dream-worker.tmpl", "tmpl", "MemoryDreamPrompt", func() []byte { return read("memory/prompts/dream-worker.tmpl") }},
 	{"memory/prompts/dream-unchanged.txt", "txt", "MemoryDreamUnchanged", func() []byte { return read("memory/prompts/dream-unchanged.txt") }},
 	{"memory/prompts/misc.tmpl", "tmpl", "MemoryFiledByGo,MemoryHandoffRequest,MemoryHomeOverflow,MemoryLayoutRow,MemoryMoreEntries,MemoryOpenTasks,MemoryPreviousSession,MemoryRetryNote,MemoryScaffoldNote,MemorySessionDigest,MemoryUnresolvedEntries,MemoryUpdateRecovery", func() []byte { return read("memory/prompts/misc.tmpl") }},
+	{"memory/prompts/handoff.tmpl", "tmpl", "MemoryHandoff", func() []byte { return read("memory/prompts/handoff.tmpl") }},
 	{"memory/prompts/rtk-misses.tmpl", "tmpl", "MemoryRTKMisses", func() []byte { return read("memory/prompts/rtk-misses.tmpl") }},
 	{"memory/prompts/index-hint.txt", "txt", "MemoryIndexHint", func() []byte { return read("memory/prompts/index-hint.txt") }},
 	{"memory/prompts/block-begin.txt", "txt", "MemoryBlockBegin", func() []byte { return read("memory/prompts/block-begin.txt") }},

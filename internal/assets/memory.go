@@ -133,6 +133,11 @@ func MemoryHandoffRequest(path, identity string) string {
 	return renderMemory("misc/handoff-request", tmplFields{"Path": path, "Identity": identity})
 }
 
+// MemoryHandoff renders a typed session handoff; every row is pre-formatted by the caller.
+func MemoryHandoff(fields map[string]any) string {
+	return renderMemory("handoff.tmpl", tmplFields(fields))
+}
+
 func MemoryRetryNote(failure string) string { return renderMemory("misc/retry-note", failure) }
 
 func MemoryHomeOverflow(count int) string {

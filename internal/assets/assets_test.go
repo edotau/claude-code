@@ -488,6 +488,11 @@ func memoryRenderCases() []renderCase {
 		{"MemoryDreamPrompt", "", func() string { return MemoryDreamPrompt("w", "chg", "proc") }},
 		{"MemoryOpenTasks", "", func() string { return MemoryOpenTasks(two) }},
 		{"MemoryRTKMisses", "", func() string { return MemoryRTKMisses(two) }},
+		{"MemoryHandoff", "", func() string {
+			rows := []string{"a", "b"}
+			return MemoryHandoff(map[string]any{"ID": "s", "Task": "t", "Full": true, "Omitted": "", "Scope": rows, "Files": rows,
+				"Discoveries": rows, "Work": rows, "Status": rows, "Next": rows})
+		}},
 		{"MemoryBankHead", "", func() string { return MemoryBankHead("fold", "router") }},
 		{"MemoryMoreEntries", "", func() string { return MemoryMoreEntries(4, "router") }},
 		{"MemoryUnresolvedEntries", "", func() string { return MemoryUnresolvedEntries(6) }},
