@@ -138,14 +138,18 @@ func (d *reviewLoop) staleRound(ctx context.Context) bool {
 	if r.ReviewedSHA == "" || r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
 		return false
 	}
-	oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef) // a replay moves the lane base with the commits
+	g := gitx.New(d.root)
+	oid, err := g.RevParse(ctx, refs.WorktreeBaseRef) // a replay moves the lane base off the old commit lineage
 	if err == nil && oid != "" && oid != base {
-		d.base = oid
-		if st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil }); uerr == nil {
-			d.st = st
-		}
-		if patchOf(d.root, oid) == r.ReviewedPatchID {
-			return false
+		oldInHead, aerr := g.IsAncestor(ctx, base, "HEAD")
+		if aerr == nil && !oldInHead {
+			d.base = oid
+			if st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil }); uerr == nil {
+				d.st = st
+			}
+			if patchOf(d.root, oid) == r.ReviewedPatchID {
+				return false
+			}
 		}
 	}
 	loopLogf("round %d findings are stale: the lane's patch changed since %.12s was reviewed; no fix pass, the next round "+
