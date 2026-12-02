@@ -151,7 +151,7 @@ func keepSettleResult(path string, cur, next []byte) error {
 	if !worthKeeping(root, rel, next, cur) {
 		return nil
 	}
-	kept, err := heldName(rel, ".db-conflict-"+sha256Hex(next)[:12])
+	kept, err := heldName(rel, ".db-conflict-"+textutil.SHA256Hex(next)[:12])
 	if err == nil {
 		err = keepSidecar(kept, next)
 	}
@@ -233,6 +233,7 @@ func pruneHeld(now time.Time) error {
 
 // expiredHeld is the copies of one file older than heldMaxAge or past its newest heldMaxPerFile.
 func expiredHeld(ps []string, now time.Time) []string {
+	ps = slices.Clone(ps)
 	ages := make(map[string]time.Time, len(ps))
 	for _, p := range ps {
 		ages[p] = heldTime(p, now)
@@ -554,7 +555,7 @@ func syncSettledRel(edb ExportDB, rel string) error {
 		return err
 	}
 	last, err := edb.Rendered(rel)
-	if err != nil || sha256Hex(data) == last {
+	if err != nil || textutil.SHA256Hex(data) == last {
 		return err
 	}
 	return edb.Import(rel, last)

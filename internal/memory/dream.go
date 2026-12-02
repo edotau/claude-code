@@ -761,7 +761,7 @@ func appendDreamResult(r DreamResult) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	return paths.WithFileLock(p+".lock", func() error {
+	return paths.WithFileLock(p, func() error {
 		old, err := os.ReadFile(p)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1080,15 +1080,7 @@ func queueDreamBench(entry dreamBenchEntry) error {
 		if err != nil {
 			return err
 		}
-		if err := paths.AtomicWrite(file, kept, 0o600); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(append(data, '\n'))
-		return errors.Join(err, f.Close())
+		return paths.AtomicWrite(file, append(append(kept, data...), '\n'), 0o600)
 	})
 }
 

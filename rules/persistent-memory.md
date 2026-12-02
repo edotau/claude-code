@@ -13,7 +13,7 @@ Keep session state here; point to durable rules/CLAUDE.md instead of copying the
 Five typed files sit beside native topic files, generated MEMORY/catalog and append-only index.
 Folders: archive, handoffs, reports, knowledge, worktrees, feedback, notes, techdebt.
 Handoff/report/worktree names are dated. Techdebt is searchable/cataloged, never prompt recall.
-Layout stamp: `.layout` (`flat 3`).
+Layout stamp: `.layout` (`flat 4`).
 `memory path [handoffs|reports|knowledge|worktrees|techdebt] [NAME]` strips old key prefixes, adds missing
 `.md` and dates dated-folder names; no NAME prints the root. Placement: `rules/documentation.md`.
 

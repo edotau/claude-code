@@ -785,9 +785,6 @@ func unionSorted(a, b []string) []string {
 	return out
 }
 
-// sha256Hex stays only for bank_settle.go; new code calls textutil.SHA256Hex.
-var sha256Hex = textutil.SHA256Hex
-
 // worthKeeping is false when a copy would save nothing: its bytes are in the store's git history, or cur holds it all.
 func worthKeeping(root, rel string, data, cur []byte) bool {
 	return !entriesHeld(rel, data, cur) && !inHistory(root, rel, data)

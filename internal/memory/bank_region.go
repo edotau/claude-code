@@ -742,7 +742,7 @@ func refreshNativeIndex(_ time.Time, dry bool, extra []string) (indexReport, err
 	if !installed && ierr != nil {
 		ierr = errors.Join(ierr, restoreMoved(aside))
 	} else if installed {
-		ierr = paths.AtomicWrite(genPath(), []byte(text), 0o644)
+		ierr = errors.Join(ierr, paths.AtomicWrite(genPath(), []byte(text), 0o644))
 	}
 	indexStep("installed")
 	rep.folded, rep.left = n+m, !installed && ierr == nil

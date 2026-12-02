@@ -109,7 +109,7 @@ func BankFiles() []string { return slices.Clone(bankFiles) }
 // sessionHistoryMaxEntries rotates the oldest sessionHistory entries to archive/sessionHistory-<yyyy-mm>.md.
 const sessionHistoryMaxEntries = 30
 
-// bankLockFile is the ONE store-wide lock; every harness write and every memory Git operation runs under it.
+// bankLockFile is the ONE store-wide lock for store, settle and Git writes; the compact handoff is an outside edit.
 const bankLockFile = "bank.lock"
 
 // BankLockWait bounds how long a worker waits for the bank before giving up with ErrBankBusy.
