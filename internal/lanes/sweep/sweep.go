@@ -103,53 +103,78 @@ func hookEnv(opt SweepOptions, c Candidate) hook.Env {
 		Target: opt.TargetRef, Commit: c.HeadOID, Root: opt.MainDir}
 }
 
+// recheckLock refreshes c's git worktree lock state so a replacement live or user lock is never unlocked.
+func recheckLock(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candidate) (string, bool, error) {
+	entries, err := main.WorktreeList(ctx)
+	if err != nil {
+		return "lock check failed", false, err
+	}
+	want := realPath(c.Path)
+	for _, e := range entries {
+		if realPath(e.Path) != want {
+			continue
+		}
+		if e.Locked != c.Locked || e.LockReason != c.LockReason {
+			return "lock changed", false, nil
+		}
+		keep, needUnlock := checkLock(opt, Candidate{Path: e.Path, Locked: e.Locked, LockReason: e.LockReason})
+		return keep, needUnlock, nil
+	}
+	return "worktree vanished", false, nil
+}
+
 // recheck re-validates a lane after its pre-remove hook, which can run long enough for a session to resume it.
-func recheck(ctx context.Context, opt SweepOptions, c Candidate) (string, error) {
+func recheck(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candidate) (string, bool, error) {
 	if keep, err := inUse(opt, c.Path); keep != "" {
-		return keep, err
+		return keep, false, err
+	}
+	keep, needUnlock, err := recheckLock(ctx, main, opt, c)
+	if keep != "" {
+		return keep, false, err
 	}
 	if opt.Force {
-		return "", nil
+		return "", needUnlock, nil
 	}
 	g := gitx.New(c.Path)
 	g.Env = append(g.Env, "GIT_OPTIONAL_LOCKS=0")
 	st, err := g.StatusV2(ctx)
 	if err != nil {
-		return "status failed", err
+		return "status failed", false, err
 	}
 	if len(st) > 0 {
-		return "dirty", nil
+		return "dirty", false, nil
 	}
 	head, err := g.RevParse(ctx, "HEAD")
 	if err != nil {
-		return "head check failed", err
+		return "head check failed", false, err
 	}
 	if head != c.HeadOID {
-		return "head moved", nil
+		return "head moved", false, nil
 	}
-	return "", nil
+	return "", needUnlock, nil
 }
 
 // trashOne runs the pre-remove hook, re-checks the lane and renames it into trash; a keep reason means untouched.
-func trashOne(ctx context.Context, opt SweepOptions, trash string, c Candidate) (string, string, error) {
+func trashOne(ctx context.Context, main *gitx.Runner, opt SweepOptions, trash string, c Candidate) (string, string, bool, error) {
 	hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	r := hook.Run(hctx, c.Path, opt.MainDir, opt.CommonGitDir, hook.PreRemove, hookEnv(opt, c), nil)
 	cancel()
 	if r.Err != nil {
 		fmt.Fprintf(os.Stderr, "warning: pre-remove hook failed for %s: %v\n", c.Path, r.Err)
 	}
-	if keep, err := recheck(ctx, opt, c); keep != "" {
-		return "", keep, err
+	keep, needUnlock, err := recheck(ctx, main, opt, c)
+	if keep != "" {
+		return "", keep, false, err
 	}
 	dst := filepath.Join(trash, fmt.Sprintf("%s-%d", filepath.Base(c.Path), time.Now().UnixNano()))
-	err := os.MkdirAll(trash, 0o755)
+	err = os.MkdirAll(trash, 0o755)
 	if err == nil {
 		err = os.Rename(c.Path, dst)
 	}
 	if err != nil {
-		return "", "rename failed", err
+		return "", "rename failed", false, err
 	}
-	return dst, "", nil
+	return dst, "", needUnlock, nil
 }
 
 // trashAll moves each worktree into .trash, deepest first, unlocking only after its rename succeeds.
@@ -158,7 +183,7 @@ func trashAll(ctx context.Context, opt SweepOptions, ok []verdict, res *SweepRes
 	main := gitx.New(opt.MainDir)
 	var moved []trashed
 	for _, v := range ok {
-		dst, keep, err := trashOne(ctx, opt, trash, v.Cand)
+		dst, keep, needUnlock, err := trashOne(ctx, main, opt, trash, v.Cand)
 		if err != nil {
 			res.Errors = append(res.Errors, fmt.Errorf("%s: %w", v.Cand.Path, err))
 		}
@@ -166,7 +191,7 @@ func trashAll(ctx context.Context, opt SweepOptions, ok []verdict, res *SweepRes
 			res.Kept = append(res.Kept, KeptItem{v.Cand.Path, v.Cand.Branch, keep})
 			continue
 		}
-		if v.NeedUnlock {
+		if needUnlock {
 			// Unlock by the old path before finish prunes: prune skips locked worktrees.
 			if _, err := main.Write(ctx, "worktree", "unlock", v.Cand.Path); err != nil {
 				res.Errors = append(res.Errors, fmt.Errorf("unlock %s: %w", v.Cand.Path, err))
