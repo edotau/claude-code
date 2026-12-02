@@ -1,0 +1,521 @@
+package gate
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/pool"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// DefaultSlowPackageLimit is the per-package test duration threshold (R21 owner exception).
+const DefaultSlowPackageLimit = 5 * time.Second // R21 owner exception
+
+// PackageTiming records the outcome and duration of testing a single Go package.
+type PackageTiming struct {
+	Package string
+	Elapsed time.Duration
+	Cached  bool
+	Failed  bool
+}
+
+// Result reports the outcome of a Gate.Run invocation.
+type Result struct {
+	Passed       bool
+	Full         bool
+	Packages     []string
+	Timings      []PackageTiming
+	SlowPackages []PackageTiming
+	Output       string
+	Err          error
+}
+
+// RunOptions configures a single Gate.Run execution.
+type RunOptions struct {
+	BaseOID, CommitOID string
+	Scope              []string
+	Full               bool
+	AllowSlow          bool
+	SlowLimit          time.Duration
+	Contended          bool
+	CustomCmd          string
+}
+
+type graphEntry struct {
+	graph *PkgGraph
+	raw   []rawGoPkg
+}
+
+// Gate coordinates scoped Go package graph caching, test stamps, and multi-toolchain test execution.
+type Gate struct {
+	MainDir      string
+	CommonGitDir string
+	mu           sync.Mutex
+	graphs       map[string]*PkgGraph
+	rawPkgs      map[string][]rawGoPkg
+	sf           singleflight[graphEntry]
+}
+
+// New constructs a Gate rooted at mainDir with shared git state under commonGitDir.
+func New(mainDir, commonGitDir string) *Gate {
+	return &Gate{
+		MainDir:      mainDir,
+		CommonGitDir: commonGitDir,
+		graphs:       make(map[string]*PkgGraph),
+		rawPkgs:      make(map[string][]rawGoPkg),
+	}
+}
+
+// Run executes the verification gate in slot using the configured RunOptions.
+func (g *Gate) Run(ctx context.Context, slot *pool.Slot, opt RunOptions) Result {
+	dir, budget := g.slotDirAndBudget(slot)
+	if strings.TrimSpace(opt.CustomCmd) != "" {
+		out, err := runShellCmd(ctx, dir, budget, opt.CustomCmd)
+		return Result{Passed: err == nil, Full: opt.Full, Output: out, Err: err}
+	}
+	if !hasFile(dir, "go.mod") {
+		return runNonGoFallback(ctx, dir, budget, opt.Full)
+	}
+	return g.runGoGate(ctx, dir, budget, opt)
+}
+
+func (g *Gate) slotDirAndBudget(slot *pool.Slot) (string, int) {
+	dir := g.MainDir
+	budget := max(1, runtime.NumCPU())
+	if slot != nil {
+		if strings.TrimSpace(slot.Dir) != "" {
+			dir = slot.Dir
+		}
+		if slot.Budget > 0 {
+			budget = slot.Budget
+		}
+	}
+	return dir, budget
+}
+
+type goRunCtx struct {
+	dir     string
+	budget  int
+	opt     RunOptions
+	full    bool
+	pkgs    []string
+	changed map[string]bool
+	graph   *PkgGraph
+	outBuf  *strings.Builder
+}
+
+func (g *Gate) runGoGate(ctx context.Context, dir string, budget int, opt RunOptions) Result {
+	pkgs, full, changedDirs, graph, err := g.resolveGoRunScope(ctx, dir, opt)
+	if err != nil {
+		return Result{Full: opt.Full, Err: err}
+	}
+	if !full && len(pkgs) == 0 {
+		return Result{Passed: true, Packages: []string{}}
+	}
+	var outBuf strings.Builder
+	if out, err := runBuildAndVet(ctx, dir, budget, full, pkgs); err != nil {
+		return Result{Full: full, Packages: pkgs, Output: out, Err: err}
+	} else if out != "" {
+		outBuf.WriteString(out)
+	}
+	rc := goRunCtx{dir: dir, budget: budget, opt: opt, full: full, pkgs: pkgs, changed: changedDirs, graph: graph, outBuf: &outBuf}
+	return g.executeGoTests(ctx, rc)
+}
+
+func (g *Gate) resolveGoRunScope(ctx context.Context, dir string, opt RunOptions) (pkgs []string, full bool, changed map[string]bool, graph *PkgGraph, err error) {
+	if treeOID, tErr := resolveTreeOID(ctx, gitx.New(dir), opt.CommitOID); tErr == nil {
+		graph, _, _ = g.loadGraph(ctx, dir, treeOID)
+	}
+	changed = g.changedPkgArgSet(ctx, dir, opt, graph)
+	if opt.Full {
+		return []string{"./..."}, true, changed, graph, nil
+	}
+	if len(opt.Scope) > 0 {
+		norm := normalizePkgScope(opt.Scope)
+		for _, p := range norm {
+			changed[p] = true
+		}
+		return norm, false, changed, graph, nil
+	}
+	if strings.TrimSpace(opt.BaseOID) == "" {
+		return []string{"./..."}, true, changed, graph, nil
+	}
+	sc, err := g.Scope(ctx, dir, opt.BaseOID, cmp.Or(opt.CommitOID, "HEAD"))
+	if err != nil {
+		return nil, false, nil, graph, err
+	}
+	return sc.Packages, sc.Full, changed, graph, nil
+}
+
+func (g *Gate) changedPkgArgSet(ctx context.Context, dir string, opt RunOptions, graph *PkgGraph) map[string]bool {
+	changed := make(map[string]bool)
+	if graph == nil || strings.TrimSpace(opt.BaseOID) == "" {
+		return changed
+	}
+	raw := g.rawForTree(graph.TreeOID)
+	names, err := gitx.New(dir).DiffNames(ctx, opt.BaseOID, cmp.Or(opt.CommitOID, "HEAD"))
+	if err != nil {
+		return changed
+	}
+	chImps, _, _ := mapChangedFiles(graph, raw, names)
+	for imp := range chImps {
+		if info, ok := graph.Packages[imp]; ok {
+			changed[toPkgArg(info.Dir)] = true
+		}
+	}
+	return changed
+}
+
+func (g *Gate) rawForTree(treeOID string) []rawGoPkg {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.rawPkgs[treeOID]
+}
+
+func normalizePkgScope(scope []string) []string {
+	out := make([]string, 0, len(scope))
+	for _, s := range scope {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if s != "." && s != "./..." && !strings.HasPrefix(s, "./") {
+			s = "./" + strings.TrimPrefix(filepath.ToSlash(s), "/")
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func runBuildAndVet(ctx context.Context, dir string, budget int, full bool, pkgs []string) (string, error) {
+	targets := pkgs
+	if full || len(targets) == 0 {
+		targets = []string{"./..."}
+	}
+	pFlag := "-p=" + strconv.Itoa(max(1, budget))
+	buildArgs := append([]string{"build", pFlag}, targets...)
+	out1, err := runGoCmd(ctx, dir, budget, buildArgs...)
+	if err != nil {
+		return out1, fmt.Errorf("gate: go build: %w", err)
+	}
+	vetArgs := append([]string{"vet", pFlag}, targets...)
+	out2, err := runGoCmd(ctx, dir, budget, vetArgs...)
+	combined := joinNonEmpty(out1, out2)
+	if err != nil {
+		return combined, fmt.Errorf("gate: go vet: %w", err)
+	}
+	return combined, nil
+}
+
+func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
+	limit := slowLimitOrDefault(rc.opt.SlowLimit)
+	uncached, cachedTimings, stampKeys := g.filterStamps(ctx, rc, limit)
+	timings := slices.Clone(cachedTimings)
+	var testErr error
+	if len(uncached) > 0 {
+		ranTimings, testOut, err := g.runAndParseGoTest(ctx, rc, uncached, stampKeys)
+		if testOut != "" {
+			if rc.outBuf.Len() > 0 {
+				rc.outBuf.WriteByte('\n')
+			}
+			rc.outBuf.WriteString(testOut)
+		}
+		timings = append(timings, ranTimings...)
+		testErr = err
+	}
+	slices.SortFunc(timings, func(a, b PackageTiming) int { return cmp.Compare(a.Package, b.Package) })
+	if testErr != nil || hasFailedTiming(timings) {
+		if testErr == nil {
+			testErr = errors.New("gate: package tests failed")
+		}
+		return Result{Passed: false, Full: rc.full, Packages: rc.pkgs, Timings: timings, Output: rc.outBuf.String(), Err: testErr}
+	}
+	slow, slowErr := g.checkSlowPackages(ctx, rc, limit, timings)
+	return Result{
+		Passed:       slowErr == nil,
+		Full:         rc.full,
+		Packages:     rc.pkgs,
+		Timings:      timings,
+		SlowPackages: slow,
+		Output:       rc.outBuf.String(),
+		Err:          slowErr,
+	}
+}
+
+func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx, limit time.Duration) (uncached []string, cached []PackageTiming, keys map[string]string) {
+	keys = make(map[string]string, len(rc.pkgs))
+	if rc.full {
+		return []string{"./..."}, nil, keys
+	}
+	for _, pkg := range rc.pkgs {
+		key, ok := g.packageStampKey(ctx, rc.dir, rc.opt.CommitOID, rc.graph, pkg)
+		if ok {
+			keys[pkg] = key
+			if st, hit := g.readStamp(key); hit && st.Passed && st.Duration <= limit {
+				cached = append(cached, PackageTiming{Package: pkg, Elapsed: st.Duration, Cached: true})
+				continue
+			}
+		}
+		uncached = append(uncached, pkg)
+	}
+	return uncached, cached, keys
+}
+
+type goTestEvent struct {
+	Action  string  `json:"Action"`
+	Package string  `json:"Package"`
+	Test    string  `json:"Test"`
+	Elapsed float64 `json:"Elapsed"`
+	Output  string  `json:"Output"`
+}
+
+func (g *Gate) runAndParseGoTest(ctx context.Context, rc goRunCtx, pkgs []string, stampKeys map[string]string) ([]PackageTiming, string, error) {
+	pFlag := "-p=" + strconv.Itoa(max(1, rc.budget))
+	args := append([]string{"test", "-json", "-count=1", pFlag}, pkgs...)
+	rawOut, runErr := runGoCmd(ctx, rc.dir, rc.budget, args...)
+	timings, textOut := parseGoTestJSON(rawOut, rc.graph, pkgs)
+	now := time.Now().UTC()
+	for _, t := range timings {
+		if !t.Failed {
+			if key := stampKeys[t.Package]; key != "" {
+				_ = g.writeStamp(Stamp{Key: key, Passed: true, Duration: t.Elapsed, At: now})
+			}
+		}
+	}
+	return timings, textOut, runErr
+}
+
+func parseGoTestJSON(raw string, graph *PkgGraph, requested []string) ([]PackageTiming, string) {
+	byPkg := make(map[string]*PackageTiming)
+	var order []string
+	var outText strings.Builder
+	dec := json.NewDecoder(strings.NewReader(raw))
+	for {
+		var ev goTestEvent
+		if err := dec.Decode(&ev); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			outText.WriteString(raw)
+			break
+		}
+		if ev.Output != "" {
+			outText.WriteString(ev.Output)
+		}
+		if ev.Test != "" || ev.Package == "" {
+			continue
+		}
+		recordPkgEvent(byPkg, &order, graph, ev)
+	}
+	return finalizeTimings(byPkg, order, requested), strings.TrimRight(outText.String(), "\n")
+}
+
+func recordPkgEvent(byPkg map[string]*PackageTiming, order *[]string, graph *PkgGraph, ev goTestEvent) {
+	if ev.Action != "pass" && ev.Action != "fail" && ev.Action != "skip" {
+		return
+	}
+	pkgKey := mapImportToPkgArg(graph, ev.Package)
+	pt, exists := byPkg[pkgKey]
+	if !exists {
+		pt = &PackageTiming{Package: pkgKey}
+		byPkg[pkgKey] = pt
+		*order = append(*order, pkgKey)
+	}
+	pt.Elapsed = time.Duration(ev.Elapsed * float64(time.Second))
+	if ev.Action == "fail" {
+		pt.Failed = true
+	}
+}
+
+func finalizeTimings(byPkg map[string]*PackageTiming, order, requested []string) []PackageTiming {
+	out := make([]PackageTiming, 0, max(len(order), len(requested)))
+	for _, k := range order {
+		out = append(out, *byPkg[k])
+	}
+	for _, req := range requested {
+		if req == "./..." {
+			continue
+		}
+		if _, ok := byPkg[req]; !ok {
+			out = append(out, PackageTiming{Package: req})
+		}
+	}
+	return out
+}
+
+func mapImportToPkgArg(graph *PkgGraph, importPath string) string {
+	if graph != nil {
+		if info, ok := graph.Packages[importPath]; ok {
+			return toPkgArg(info.Dir)
+		}
+	}
+	return importPath
+}
+
+func (g *Gate) checkSlowPackages(ctx context.Context, rc goRunCtx, limit time.Duration, timings []PackageTiming) ([]PackageTiming, error) {
+	var slow []PackageTiming
+	for i := range timings {
+		isSlow, err := g.evalPackageSlow(ctx, rc, limit, &timings[i])
+		if err != nil {
+			return slow, err
+		}
+		if isSlow {
+			slow = append(slow, timings[i])
+		}
+	}
+	if len(slow) > 0 && !rc.opt.AllowSlow {
+		return slow, formatSlowErr(slow, limit)
+	}
+	return slow, nil
+}
+
+func (g *Gate) evalPackageSlow(ctx context.Context, rc goRunCtx, limit time.Duration, pt *PackageTiming) (bool, error) {
+	if pt.Cached || pt.Elapsed <= limit || !isChangedTiming(pt.Package, rc.changed, rc.graph) {
+		return false, nil
+	}
+	if !rc.opt.Contended || rc.opt.AllowSlow {
+		return true, nil
+	}
+	reTimed, out, err := g.retimeSolo(ctx, rc.dir, rc.graph, pt.Package)
+	if out != "" {
+		rc.outBuf.WriteString("\n" + out)
+	}
+	if err != nil {
+		pt.Failed = true
+		return false, fmt.Errorf("gate: solo re-time %s: %w", pt.Package, err)
+	}
+	pt.Elapsed = reTimed.Elapsed
+	return pt.Elapsed > limit, nil
+}
+
+func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool {
+	if len(changed) == 0 {
+		return true
+	}
+	if changed[pkg] {
+		return true
+	}
+	if graph != nil {
+		if info, ok := graph.Packages[pkg]; ok {
+			return changed[toPkgArg(info.Dir)]
+		}
+	}
+	return false
+}
+
+func (g *Gate) retimeSolo(ctx context.Context, dir string, graph *PkgGraph, pkg string) (PackageTiming, string, error) {
+	soloCPU := max(1, runtime.NumCPU())
+	rawOut, err := runGoCmdWithP(ctx, dir, soloCPU, 1, "test", "-json", "-count=1", pkg)
+	timings, textOut := parseGoTestJSON(rawOut, graph, []string{pkg})
+	if len(timings) > 0 {
+		return timings[0], textOut, err
+	}
+	return PackageTiming{Package: pkg}, textOut, err
+}
+
+func formatSlowErr(slow []PackageTiming, limit time.Duration) error {
+	names := make([]string, len(slow))
+	for i, s := range slow {
+		names[i] = fmt.Sprintf("%s (%s)", s.Package, s.Elapsed.Round(time.Millisecond))
+	}
+	return fmt.Errorf("gate: packages exceeded slow limit %s (R21): %s", limit, strings.Join(names, ", "))
+}
+
+func slowLimitOrDefault(d time.Duration) time.Duration {
+	if d <= 0 {
+		return DefaultSlowPackageLimit
+	}
+	return d
+}
+
+func hasFailedTiming(timings []PackageTiming) bool {
+	return slices.ContainsFunc(timings, func(t PackageTiming) bool { return t.Failed })
+}
+
+func runNonGoFallback(ctx context.Context, dir string, budget int, full bool) Result {
+	var cmdStr string
+	switch {
+	case hasFile(dir, "Cargo.toml"):
+		cmdStr = "cargo test"
+	case hasFile(dir, "package.json"):
+		cmdStr = "npm test"
+	case hasFile(dir, "pyproject.toml"):
+		cmdStr = "pytest"
+	default:
+		return Result{Full: full, Err: fmt.Errorf("gate: no supported toolchain found in %s", dir)}
+	}
+	out, err := runShellCmd(ctx, dir, budget, cmdStr)
+	return Result{Passed: err == nil, Full: full, Output: out, Err: err}
+}
+
+func runShellCmd(ctx context.Context, dir string, budget int, cmdStr string) (string, error) {
+	fields := strings.Fields(cmdStr)
+	var cmd *exec.Cmd
+	if len(fields) > 0 && !strings.ContainsAny(cmdStr, "|&;<>()$`\\\"'\n") {
+		cmd = exec.CommandContext(ctx, fields[0], fields[1:]...)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", cmdStr)
+	}
+	cmd.Dir = dir
+	cmd.Env = goCommandEnv(budget)
+	cmd.WaitDelay = proc.ExecWaitDelay
+	out, err := proc.CombinedOutputCapped(cmd)
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+func runGoCmd(ctx context.Context, dir string, gomaxprocs int, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = dir
+	cmd.Env = goCommandEnv(gomaxprocs)
+	cmd.WaitDelay = proc.ExecWaitDelay
+	out, err := proc.CombinedOutputCapped(cmd)
+	return strings.TrimRight(string(out), "\n"), err
+}
+
+func runGoCmdWithP(ctx context.Context, dir string, gomaxprocs, p int, subcmd string, rest ...string) (string, error) {
+	args := append([]string{subcmd, "-p=" + strconv.Itoa(max(1, p))}, rest...)
+	return runGoCmd(ctx, dir, gomaxprocs, args...)
+}
+
+func goCommandEnv(gomaxprocs int) []string {
+	env := slices.DeleteFunc(proc.GitEnv(), func(kv string) bool {
+		return proc.EnvHasPrefix(kv, "PWD=") || proc.EnvHasPrefix(kv, "GOFLAGS=") || proc.EnvHasPrefix(kv, "GOMAXPROCS=")
+	})
+	env = append(env, "GOFLAGS="+defaultGoFlags)
+	if gomaxprocs > 0 {
+		env = append(env, "GOMAXPROCS="+strconv.Itoa(gomaxprocs))
+	}
+	return env
+}
+
+func hasFile(dir, name string) bool {
+	st, err := os.Stat(filepath.Join(dir, name))
+	return err == nil && !st.IsDir()
+}
+
+func joinNonEmpty(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + "\n" + b
+	}
+}
