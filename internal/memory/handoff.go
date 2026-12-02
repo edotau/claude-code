@@ -103,7 +103,7 @@ func MergeHandoff(old, next Handoff) Handoff {
 	if !isZeroStatus(next.Status) {
 		out.Status = cloneStatus(next.Status)
 	}
-	if len(next.Next) > 0 {
+	if next.Next != nil { // an explicit empty list means every step is done; an omitted one keeps the old steps
 		out.Next = slices.Clone(next.Next)
 	}
 	return out

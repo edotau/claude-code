@@ -32,6 +32,9 @@ func TestHandoffMergeAndRender(t *testing.T) {
 	if len(old.WorkDone) != 2 || old.Files[0].Rev != "abc1234" {
 		t.Fatalf("merge mutated its input: %+v", old)
 	}
+	if done := MergeHandoff(got, Handoff{Next: []HandoffStep{}}); len(done.Next) != 0 || len(MergeHandoff(got, Handoff{}).Next) != 1 {
+		t.Fatalf("an explicit empty next must clear the steps and an omitted one keep them: %+v", done.Next)
+	}
 	if err := got.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
