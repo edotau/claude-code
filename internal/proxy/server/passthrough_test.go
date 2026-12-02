@@ -1122,6 +1122,30 @@ func TestPassthroughOverflowRewrittenToCompactForm(t *testing.T) {
 	}
 }
 
+func TestPassthroughOverflowLeavesOthersAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"unrelated 400":      {http.StatusBadRequest, `{"message":"bad field  x"}`},
+		"already recognised": {http.StatusBadRequest, `{"error":{"message":"prompt is too long: 9 tokens > 5 maximum, maximum context length is 5 tokens"}}`},
+		"500 with wording":   {http.StatusInternalServerError, `{"message":"maximum context length is 5 tokens"}`},
+		"200 with wording":   {http.StatusOK, `{"message":"maximum context length is 5 tokens"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: tc.status, Header: http.Header{"X-K": {"v"}},
+				Body: io.NopCloser(strings.NewReader(tc.body))}
+			if overflowRewrite(resp) {
+				t.Fatal("must not rewrite")
+			}
+			got, _ := io.ReadAll(resp.Body)
+			if string(got) != tc.body || resp.StatusCode != tc.status || resp.Header.Get("X-K") != "v" {
+				t.Fatalf("altered: %d %q", resp.StatusCode, got)
+			}
+		})
+	}
+}
+
 func TestPassthroughRetryableHonoursShouldRetry(t *testing.T) {
 	in := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	if !passthroughRetryable(in, http.StatusTooManyRequests, retry.ShouldRetryUnset) ||
