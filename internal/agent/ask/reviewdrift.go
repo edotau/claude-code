@@ -96,7 +96,7 @@ func runDriftDir(name string, o ReviewOptions, files []string, report string) in
 	if err != nil {
 		return helptext.FailUsage("%s review: %v", name, err)
 	}
-	st, err := openLensLedger(ctx, in.root, in.cwd, o.Round)
+	st, err := openLensLedger(ctx, in.root, o.Round)
 	if err != nil {
 		return helptext.Fail("%s review: %v", name, err)
 	}

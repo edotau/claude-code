@@ -279,7 +279,7 @@ func lensReview(name string, o ReviewOptions) int {
 	if err != nil {
 		return helptext.FailUsage("%s review: %v", name, err)
 	}
-	st, err := openLensLedger(ctx, in.root, in.cwd, o.Round)
+	st, err := openLensLedger(ctx, in.root, o.Round)
 	if err != nil {
 		if o.Round != "new" {
 			return helptext.FailUsage("%s review: %v", name, err)
@@ -356,9 +356,13 @@ func treeSum(ctx context.Context, root, skip string) (string, error) {
 }
 
 // openLensLedger starts a ledger for a new concept review, or reopens the one named by round.
-func openLensLedger(ctx context.Context, root, cwd, round string) (reviewFile, error) {
+func openLensLedger(ctx context.Context, root, round string) (reviewFile, error) {
 	if round == "new" {
-		return startReview(ctx, root, cwd, diffScope{Kind: "uncommitted"})
+		head, err := headOf(ctx, root)
+		if err != nil {
+			return reviewFile{}, fmt.Errorf("baseline HEAD: %w", err)
+		}
+		return startReview(ctx, root, head, head) // an uncommitted scope starts at HEAD
 	}
 	st, err := loadReview(round)
 	if err == nil {

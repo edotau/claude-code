@@ -261,7 +261,7 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	start := time.Now()
 	out, err := s.run(ctx)
-	d.commitSimplify(ctx, dirty, dirtyErr)
+	d.commitSimplify(ctx, dirty, dirtyErr, base)
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
 		addReviewUsage(d.job, out.usage)
@@ -290,11 +290,14 @@ func commitIsHead(ctx context.Context, root, commit string) bool {
 }
 
 // commitSimplify commits the stage's edits in a linked lane, so round 1's base..<sha> diff holds them.
-func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error) {
+func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error, base string) {
 	n, err := d.commitDirtied(ctx, before, beforeErr, "simplify edits", "refactor(review): simplify before round 1")
 	if err != nil {
 		loopLogf("%v", err)
 	} else if n > 0 {
 		loopLogf("committed %d simplified file(s)", n)
+		if d.o.Commit != "" || d.o.Base != "" { // HEAD moved: pin round 1 to the captured start, not the moved ref
+			d.o.Base, d.o.Commit = base, ""
+		}
 	}
 }

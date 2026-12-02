@@ -580,7 +580,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 		return err
 	}
 	if d.st.ID == "" {
-		if d.st, err = openLensLedger(ctx, d.root, d.cwd, "new"); err != nil {
+		if d.st, err = openLensLedger(ctx, d.root, "new"); err != nil {
 			return err
 		}
 	}

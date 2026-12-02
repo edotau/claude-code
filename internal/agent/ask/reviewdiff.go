@@ -409,7 +409,7 @@ func scopeBase(ctx context.Context, cwd string, s diffScope, head string) (strin
 	default:
 		return head, nil
 	}
-	base, err := gitRead(ctx, cwd, "merge-base", "--end-of-options", ref, "HEAD")
+	base, err := gitRead(ctx, cwd, "merge-base", "--end-of-options", ref, head)
 	return strings.TrimSpace(base), err
 }
 

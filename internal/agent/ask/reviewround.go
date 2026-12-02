@@ -722,7 +722,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if err != nil {
 		return reviewFile{}, nil, "", err
 	}
-	st, err := startReview(ctx, root, cwd, scope)
+	st, err := startReview(ctx, root, head, base)
 	st.headSHA = head
 	if err == nil && o.NoShard {
 		prev, ok := st.previousReview()
@@ -779,16 +779,8 @@ func (st *reviewFile) sameRepo(ctx context.Context, root string) error {
 	return nil
 }
 
-// startReview saves a new ledger recording HEAD, the scope's start commit and the dirty files as the baseline.
-func startReview(ctx context.Context, root, cwd string, scope diffScope) (reviewFile, error) {
-	head, err := headOf(ctx, root)
-	if err != nil {
-		return reviewFile{}, fmt.Errorf("baseline HEAD: %w", err)
-	}
-	base, err := scopeBase(ctx, cwd, scope, head)
-	if err != nil {
-		return reviewFile{}, fmt.Errorf("baseline of the scope: %w", err)
-	}
+// startReview saves a new ledger recording the caller's head, the scope's start commit and the dirty files.
+func startReview(ctx context.Context, root, head, base string) (reviewFile, error) {
 	out, err := gitReadRaw(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return reviewFile{}, fmt.Errorf("baseline dirty files: %w", err)
