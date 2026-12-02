@@ -1081,23 +1081,21 @@ func BenchmarkFixPassthroughBody(b *testing.B) {
 	}
 }
 
-// overflowDialects runs every case on the openai route and the first case also on responses (one shared rewrite path).
-func overflowDialects(name string) []string {
-	if name == "input exceeds" {
-		return []string{"openai", "responses"}
-	}
-	return []string{"openai"}
-}
-
 func TestPassthroughOverflowRewrittenToCompactForm(t *testing.T) {
-	cases := map[string]string{
-		"input exceeds": `{"error_code":"BAD_REQUEST","message":"Input exceeds the model's maximum context length of 131072 tokens, got 140001"}`,
-		"input longer":  `{"message":"The input (140001 tokens) is longer than the model's context length (131072 tokens)."}`,
-		"input length":  `{"error_code":"BAD_REQUEST","message":"Input length of 140001 tokens exceeds model context length (131072)\n"}`,
-		"vllm nested":   `{"error":{"message":"This model's maximum context length is 131072 tokens. However, you requested 140001","code":400}}`,
+	// Every case runs on the openai route; the first also runs on responses (one shared rewrite path).
+	cases := []struct{ name, upBody string }{
+		{"input exceeds", `{"error_code":"BAD_REQUEST","message":"Input exceeds the model's maximum context length of 131072 tokens, got 140001"}`},
+		{"input longer", `{"message":"The input (140001 tokens) is longer than the model's context length (131072 tokens)."}`},
+		{"input length", `{"error_code":"BAD_REQUEST","message":"Input length of 140001 tokens exceeds model context length (131072)\n"}`},
+		{"vllm nested", `{"error":{"message":"This model's maximum context length is 131072 tokens. However, you requested 140001","code":400}}`},
 	}
-	for name, upBody := range cases {
-		for _, dialect := range overflowDialects(name) {
+	for i, c := range cases {
+		name, upBody := c.name, c.upBody
+		dialects := []string{"openai"}
+		if i == 0 {
+			dialects = append(dialects, "responses")
+		}
+		for _, dialect := range dialects {
 			t.Run(name+"/"+dialect, func(t *testing.T) {
 				up := newRawUp(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 					w.Header().Set("Content-Type", "application/json")
