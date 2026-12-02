@@ -95,8 +95,8 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
 
 - **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
   the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next
-  runnable task only if it is unblocked and independent of the lane under review (own lane, disjoint files, dispatch
-  table dependencies kept), else waits for that lane to land. Main lands the reviewed lane only when the returned
+  task in its own lane, created from the reviewed lane's head when it builds on that lane (dispatch table dependencies
+  kept). Main lands the reviewed lane only when the returned
   ledger is clean for the current diff; a return at `redesign`, `churn`, `high-repeat` or `handover` with open
   findings goes to main for the resolution steps below. With no task left, main runs the loop itself, applies every
   fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing

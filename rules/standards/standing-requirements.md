@@ -49,7 +49,7 @@ dispatch policies.
 - **R27 Hook policy:** automated hook/guard edits change cost only; tightening denied (R40), loosening auto-approved.
 - **R28 Review loop:** every lane runs `claude-code review loop` before landing: 1 round minimum, up to 3;
   one clean round is enough; while plan tasks remain it runs in a background subagent and main starts the next
-  unblocked, independent task (else waits for the lane to land) and lands only on a clean ledger; with none left,
+  task (from the reviewed lane's head when it builds on that lane) and lands only on a clean ledger; with none left,
   main runs it, applies every fix and reports the plan finished after clean review, landing and head checks
   (owner, 2026-12-02)
   (`skills/evaluate-code/SKILL.md` → Review loop).
