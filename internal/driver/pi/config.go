@@ -32,14 +32,15 @@ var _ = schemas.Register(schemas.Format{
 // KeyRef is the apiKey value in every provider: Pi interpolates $NAME from its environment, so no token is on disk.
 const KeyRef = "$HARNESS_PROXY_API_KEY"
 
-// Bases are the three proxy base URLs the caller resolved for the profile; an empty one means no route.
-type Bases struct{ Claude, Responses, Chat string }
+// Bases are the proxy base URLs the caller resolved for the profile; an empty one means no route.
+type Bases struct{ Claude, Responses, Chat, Gemini string }
 
 type piProvider struct{ id, api, wire string }
 
 var piProviders = []piProvider{
 	{"dbx-claude", "anthropic-messages", providers.ProtocolAnthropic},
 	{"dbx-gpt", "openai-responses", providers.ProtocolResponses},
+	{"dbx-gemini", "google-generative-ai", providers.ProtocolGemini},
 	{"dbx-chat", "openai-completions", providers.ProtocolOpenAI},
 }
 
@@ -52,6 +53,8 @@ func (b Bases) forWire(wire string) string {
 		return b.Claude
 	case providers.ProtocolResponses:
 		return b.Responses
+	case providers.ProtocolGemini:
+		return b.Gemini
 	}
 	return b.Chat
 }
@@ -76,12 +79,14 @@ func NewRunDir(profile string) (dir string, remove func(), err error) {
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// pickWire routes Grok to chat because Databricks does not stream its Responses.
+// pickWire prefers native Claude, native Gemini, then Responses (except Grok, unstreamable on Databricks), else chat.
 func pickWire(p *providers.Provider, wire string) (string, bool) {
 	has := func(d string) bool { _, ok := p.Route(d); return ok }
 	switch {
 	case models.FamilyKind(wire) == models.FamilyClaude && has(providers.ProtocolAnthropic):
 		return providers.ProtocolAnthropic, true
+	case models.FamilyKind(wire) == models.FamilyGemini && has(providers.ProtocolGemini):
+		return providers.ProtocolGemini, true
 	case models.FamilyKind(wire) != models.FamilyClaude && !strings.HasPrefix(models.ModelKey(wire), "grok") &&
 		providers.ResponsesServable(p, wire) && has(providers.ProtocolResponses):
 		return providers.ProtocolResponses, true
@@ -120,8 +125,9 @@ func modelEntry(p *providers.Provider, wire, label, w string) map[string]any {
 	e := map[string]any{
 		"id":   wire,
 		"name": label,
-		// Only Claude and OpenAI reasoning: Databricks rejects reasoning_effort on Gemini chat endpoints (HTTP 400).
-		"reasoning": models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire),
+		// Native Gemini supports thinkingConfig; Databricks rejects reasoning_effort on Gemini chat endpoints (HTTP 400).
+		"reasoning": models.FamilyKind(wire) == models.FamilyClaude || models.IsOpenAIReasoning(wire) ||
+			(models.FamilyKind(wire) == models.FamilyGemini && w == providers.ProtocolGemini),
 	}
 	e["contextWindow"] = providers.ContextTokens(p, wire, false)
 	if l, ok := providers.LimitsFor(p, wire); ok && l.Output > 0 {
@@ -166,7 +172,7 @@ func piMenu(p, src *providers.Provider, bases Bases) (items []menuItem, dropped 
 
 // Runnable reports whether model is on p's Pi menu, the one set BuildConfig writes; auto's pool admits only these.
 func (piEngine) Runnable(p *providers.Provider, model string) bool {
-	items, _, _ := piMenu(p, p, Bases{Claude: "x", Responses: "x", Chat: "x"})
+	items, _, _ := piMenu(p, p, Bases{Claude: "x", Responses: "x", Chat: "x", Gemini: "x"})
 	return slices.ContainsFunc(items, func(i menuItem) bool { return i.wire == model })
 }
 
@@ -235,8 +241,13 @@ func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]a
 			continue
 		}
 		headers := maps.Clone(p.Headers)
+		baseURL := bases.forWire(pp.wire)
+		if pp.wire == providers.ProtocolGemini {
+			// Pi's google-generative-ai sets apiVersion="" when baseUrl is set; include /v1beta for the proxy's gemini route.
+			baseURL = strings.TrimRight(baseURL, "/") + "/v1beta"
+		}
 		prov := map[string]any{
-			"baseUrl": bases.forWire(pp.wire), "api": pp.api, "apiKey": KeyRef, "headers": headers, "models": byWire[pp.wire],
+			"baseUrl": baseURL, "api": pp.api, "apiKey": KeyRef, "headers": headers, "models": byWire[pp.wire],
 		}
 		if pp.wire == providers.ProtocolOpenAI {
 			prov["compat"] = chatCompat

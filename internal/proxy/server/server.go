@@ -246,6 +246,7 @@ func stripClientAuth(req *http.Request) {
 	if req.Header.Get(proxy.ClientHeader) == "" {
 		req.Header.Del("Authorization")
 		req.Header.Del("X-Api-Key")
+		req.Header.Del("X-Goog-Api-Key")
 	}
 	req.Header.Del(proxy.ClientHeader)
 }

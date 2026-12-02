@@ -54,10 +54,13 @@ type piEngine struct{ agent.BaseEngine }
 
 var _ agent.HeadlessDriver = piEngine{}
 
-// piBases re-derives the three wire bases from the route's base by swapping the dialect's router suffix.
+// piBases re-derives the wire bases from the route's base by swapping the dialect's router suffix.
 func piBases(base, dialect string) Bases {
 	b := row.CLI.RouterBases(base, dialect)
-	return Bases{Claude: b[providers.ProtocolAnthropic], Responses: b[providers.ProtocolResponses], Chat: b[providers.ProtocolOpenAI]}
+	return Bases{
+		Claude: b[providers.ProtocolAnthropic], Responses: b[providers.ProtocolResponses],
+		Chat: b[providers.ProtocolOpenAI], Gemini: b[providers.ProtocolGemini],
+	}
 }
 
 // Wire uses the proxy session token, never an upstream credential.
@@ -604,7 +607,7 @@ var row = agent.Schema{Name: "pi", CLI: agent.CLI{
 	ScopedProxy: true,
 	Binary:      "pi", Dialects: []string{providers.ProtocolAnthropic, providers.ProtocolOpenAI},
 	RouterSuffix: map[string]string{providers.ProtocolAnthropic: "", providers.ProtocolOpenAI: "/" + providers.ProtocolOpenAI,
-		providers.ProtocolResponses: "/" + providers.ProtocolResponses},
+		providers.ProtocolResponses: "/" + providers.ProtocolResponses, providers.ProtocolGemini: "/" + providers.ProtocolGemini},
 	Extras:     map[string][]string{extraPackages: nil, extraPackagesApproved: nil},
 	ExtraCheck: map[string]func(string) error{extraPackages: validatePackages, extraPackagesApproved: validatePackages},
 	// a leaf that could pin or approve a package would choose the code every later pi run loads

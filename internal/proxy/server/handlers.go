@@ -344,6 +344,9 @@ func presentedSecret(req *http.Request) string {
 		got = req.Header.Get("X-Api-Key")
 	}
 	if got == "" {
+		got = req.Header.Get("X-Goog-Api-Key")
+	}
+	if got == "" {
 		if tok, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
 			got = tok
 		}

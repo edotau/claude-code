@@ -902,3 +902,16 @@ func TestPromptTooLongExtracts(t *testing.T) {
 		}
 	}
 }
+
+func TestPresentedSecretAcceptsGoogAPIKey(t *testing.T) {
+	t.Parallel()
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1/p/qa/gemini/v1beta/models/m:streamGenerateContent", nil)
+	req.Header.Set("X-Goog-Api-Key", "tok-123")
+	if got := presentedSecret(req); got != "tok-123" {
+		t.Fatalf("presentedSecret = %q, want tok-123", got)
+	}
+	stripClientAuth(req)
+	if got := req.Header.Get("X-Goog-Api-Key"); got != "" {
+		t.Fatalf("stripClientAuth kept X-Goog-Api-Key = %q", got)
+	}
+}

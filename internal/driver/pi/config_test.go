@@ -363,4 +363,44 @@ func TestModelEntryReasoningExcludesGeminiChat(t *testing.T) {
 			t.Errorf("modelEntry(%q) reasoning = %v, want %v", id, got, want)
 		}
 	}
+	if got, _ := modelEntry(p, "databricks-gemini-4-argon", "Gemini", providers.ProtocolGemini)["reasoning"].(bool); !got {
+		t.Error("modelEntry(gemini, native) reasoning = false, want true")
+	}
+}
+
+func TestBuildConfigGeminiNativeWire(t *testing.T) {
+	p := testProvider(t)
+	p.Routes[providers.ProtocolGemini] = "https://workspace.example.test/serving-endpoints/gemini"
+	if _, err := catalog.AppendPickerModels(p, []providers.ModelInfo{{ID: "databricks-gemini-4-argon", Ready: "READY", Task: "llm/v1/chat"}}); err != nil {
+		t.Fatal(err)
+	}
+	bases := Bases{
+		Claude: "http://127.0.0.1:1/p/dbx", Responses: "http://127.0.0.1:1/p/dbx/responses",
+		Chat: "http://127.0.0.1:1/p/dbx/openai", Gemini: "http://127.0.0.1:1/p/dbx/gemini",
+	}
+	mj, sj, menu, err := BuildConfig(p, p, bases, "databricks-gemini-4-argon", ConfigOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out piOut
+	if err := json.Unmarshal(mj, &out); err != nil {
+		t.Fatal(err)
+	}
+	gp := out.Providers["dbx-gemini"]
+	if len(gp.Models) != 1 {
+		t.Fatalf("expected 1 gemini model, got %d (%s)", len(gp.Models), mj)
+	}
+	m := gp.Models[0]
+	for _, c := range []buildCheck{
+		{"menu", menu["databricks-gemini-4-argon"] == "dbx-gemini"},
+		{"api", gp.API == "google-generative-ai"},
+		{"base", gp.BaseURL == bases.Gemini+"/v1beta"},
+		{"default", strings.Contains(string(sj), `"defaultProvider": "dbx-gemini"`)},
+		{"reasoning", m.Reasoning},
+		{"limits", m.MaxTokens == 65536 && m.ContextWindow == 1_048_576},
+	} {
+		if !c.ok {
+			t.Errorf("%s failed: prov=%+v settings=%s", c.name, gp, sj)
+		}
+	}
 }
