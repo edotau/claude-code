@@ -129,7 +129,7 @@ func (b Batch) validateOps(goOps bool) error {
 // opArchive moves bytes into archive/ for Go maintenance; it is not in opNames, so a model batch refuses it.
 const opArchive = "archive"
 
-// archiveOp moves live entry id, still at contentRef read, to its file's archive doc for the month; a section file's is dropped.
+// archiveOp moves live entry id (at contentRef read) to its monthly archive doc, or drops it for section files.
 func archiveOp(id, read string) Op { return Op{Op: opArchive, ID: id, Read: read} }
 
 // archiveText appends text that has no live entry (a held copy, a sync payload) to file's archive doc for now's month.
