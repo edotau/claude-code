@@ -209,14 +209,14 @@ func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 	}
 }
 
-func TestLaneScopeAndStaleRound(t *testing.T) {
+func TestLaneScopeUsed(t *testing.T) {
 	ctx := context.Background()
-	mainDir, store := initV2ReviewRepo(t)
+	_, store := initV2ReviewRepo(t)
 	laneDir := makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
 	laneBase := runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
 	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
 
-	// Clean linked lane: implicit scope and --base main use WorktreeBaseRef; explicit --uncommitted and narrower --base stay intact.
+	// Clean linked lane uses WorktreeBaseRef implicitly and for --base main while keeping explicit scopes.
 	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "uncommitted"}, false); !ok || s.Kind != "base" || s.Ref != laneBase {
 		t.Fatalf("implicit clean lane = (%+v, %v); want base=%s", s, ok, laneBase)
 	}
@@ -229,39 +229,48 @@ func TestLaneScopeAndStaleRound(t *testing.T) {
 	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "base", Ref: laneHead}, false); ok || s.Ref != laneHead {
 		t.Fatalf("narrower --base = (%+v, %v); want preserved %s", s, ok, laneHead)
 	}
+}
 
-	// Same-patch rebase moves WorktreeBaseRef forward: staleRound adopts new base and keeps findings live; changed patch marks stale.
+func rebaseLaneOntoMainFile(t *testing.T, mainDir, laneDir, file, body string) string {
+	t.Helper()
+	hosttest.WriteRel(t, mainDir, file, body)
+	runGitV2(t, mainDir, "add", file)
+	runGitV2(t, mainDir, "commit", "-m", file)
+	newMain := runGitV2(t, mainDir, "rev-parse", "HEAD")
+	runGitV2(t, laneDir, "rebase", newMain)
+	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain)
+	return newMain
+}
+
+func TestStaleRoundAndResumeRebase(t *testing.T) {
+	ctx := context.Background()
+	mainDir, store := initV2ReviewRepo(t)
+	laneDir := makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
+	laneBase := runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
+	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
+
+	// Same-patch rebase moves WorktreeBaseRef forward; staleRound adopts it while diverged patches mark stale.
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	st, err := startReview(ctx, laneDir, laneHead, laneBase)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.LaneBase = true
-	pid := patchOf(laneDir, laneBase)
-	st.Rounds = []reviewRound{{N: 1, ReviewedSHA: laneHead, ReviewedPatchID: pid}}
+	st.Rounds = []reviewRound{{N: 1, ReviewedSHA: laneHead, ReviewedPatchID: patchOf(laneDir, laneBase)}}
 	if err := st.save(); err != nil {
 		t.Fatal(err)
 	}
-	// Advance main on a disjoint file and replay lane onto it (same patch-id, new base/HEAD).
-	hosttest.WriteRel(t, mainDir, "upstream.txt", "up\n")
-	runGitV2(t, mainDir, "add", "upstream.txt")
-	runGitV2(t, mainDir, "commit", "-m", "upstream")
-	newMain := runGitV2(t, mainDir, "rev-parse", "HEAD")
-	runGitV2(t, laneDir, "rebase", newMain)
-	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain)
-
+	newMain := rebaseLaneOntoMainFile(t, mainDir, laneDir, "upstream.txt", "up\n")
 	d := &reviewLoop{root: laneDir, base: laneBase, st: st}
 	if stale, err := d.staleRound(ctx); err != nil || stale || d.base != newMain {
 		t.Fatalf("same-patch rebase: stale=%v err=%v base=%s; want false, nil, %s", stale, err, d.base, newMain)
 	}
-	// Diverge the lane's patch: staleRound must report stale=true so fixer skips old findings.
 	hosttest.WriteRel(t, laneDir, "lane.txt", "v2\n")
 	runGitV2(t, laneDir, "add", "lane.txt")
 	runGitV2(t, laneDir, "commit", "-m", "diverge")
 	if stale, err := d.staleRound(ctx); err != nil || !stale {
 		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}
-	// Rebase again with a populated ReviewedTree and verify resumeReview drops the stale delta cursor.
 	preRebaseTree, err := treeOf(ctx, laneDir, "")
 	if err != nil {
 		t.Fatal(err)
@@ -269,12 +278,7 @@ func TestLaneScopeAndStaleRound(t *testing.T) {
 	if _, err := updateReview(st.ID, func(s *reviewFile) error { s.ReviewedTree = preRebaseTree; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	hosttest.WriteRel(t, mainDir, "upstream2.txt", "up2\n")
-	runGitV2(t, mainDir, "add", "upstream2.txt")
-	runGitV2(t, mainDir, "commit", "-m", "upstream2")
-	newMain2 := runGitV2(t, mainDir, "rev-parse", "HEAD")
-	runGitV2(t, laneDir, "rebase", newMain2)
-	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain2)
+	newMain2 := rebaseLaneOntoMainFile(t, mainDir, laneDir, "upstream2.txt", "up2\n")
 	resumed, patch, _, err := resumeReview(ctx, laneDir, laneDir, st.ID)
 	if err != nil || resumed.Base != newMain2 || resumed.ReviewedTree != "" ||
 		strings.Contains(string(patch), "upstream2.txt") || !strings.Contains(string(patch), "lane.txt") {

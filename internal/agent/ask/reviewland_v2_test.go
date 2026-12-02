@@ -2,10 +2,12 @@ package ask
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -13,6 +15,13 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/hosttest"
+)
+
+var (
+	v2TplOnce sync.Once
+	v2TplDir  string
+	v2TplErr  error
 )
 
 func runGitV2(t *testing.T, dir string, args ...string) string {
@@ -31,28 +40,47 @@ func runGitV2(t *testing.T, dir string, args ...string) string {
 
 func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	t.Helper()
+	v2TplOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "v2review-tpl-*")
+		if err != nil {
+			v2TplErr = err
+			return
+		}
+		run := func(args ...string) bool {
+			out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+			if err != nil {
+				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
+			}
+			return err == nil
+		}
+		if !run("init", "-q", "-b", "main") {
+			return
+		}
+		files := map[string]string{
+			"go.mod": "module example.com/v2review\n\ngo 1.24\n", "smoke.go": "package v2review\n",
+			"smoke_test.go": "package v2review\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				v2TplErr = err
+				return
+			}
+		}
+		if !run("add", ".") || !run("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init") {
+			return
+		}
+		v2TplDir = dir
+	})
+	if v2TplErr != nil {
+		t.Fatal(v2TplErr)
+	}
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
 	mainDir = filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(mainDir, 0o755); err != nil {
+	if err := hosttest.CopyTree(v2TplDir, mainDir); err != nil {
 		t.Fatal(err)
 	}
-	runGitV2(t, mainDir, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(mainDir, "go.mod"), []byte("module example.com/v2review\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mainDir, "smoke.go"), []byte("package v2review\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mainDir, "smoke_test.go"), []byte("package v2review\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(mainDir, "shared.txt"), []byte("line1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGitV2(t, mainDir, "add", ".")
-	runGitV2(t, mainDir, "commit", "-q", "-m", "init")
 	var err error
 	if store, err = lane.OpenStore(mainDir); err != nil {
 		t.Fatal(err)
