@@ -1,22 +1,15 @@
 package hosttest
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 )
 
-// CopyTree copies src to dst keeping modes, mtimes and symlinks; an absent or empty dst is cloned copy-on-write.
+// CopyTree copies src to dst keeping modes, mtimes and symlinks; the same file copy on every system.
 func CopyTree(src, dst string) error {
-	if fi, err := os.Lstat(dst); err == nil && fi.IsDir() {
-		_ = os.Remove(dst) // only an empty dir goes; a non-empty dst is merged into below
-	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
-	}
-	if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) && cloneTree(src, dst) == nil {
-		return nil
 	}
 	return walkCopy(src, dst)
 }

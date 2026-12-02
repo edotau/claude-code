@@ -1,5 +1,5 @@
 // Package hosttest gives every test binary the same host: no agent CLIs on PATH, no inherited credentials,
-// and HOME/XDG/CLAUDE_CONFIG_DIR in a throwaway dir. Imports stdlib (plus x/sys/unix in the pty and copytree files),
+// and HOME/XDG/CLAUDE_CONFIG_DIR in a throwaway dir. Imports stdlib (plus x/sys/unix in the pty files),
 // so any package's tests may use it.
 package hosttest
 
