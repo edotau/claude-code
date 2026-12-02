@@ -189,6 +189,27 @@ func TestFlagEqualsValueFormKeepsPrefix(t *testing.T) {
 	}
 }
 
+var helpPageCache = map[string]helpPageResult{} // serial tests only: none of the sweeps run in parallel
+
+type helpPageResult struct {
+	code int
+	text string
+}
+
+// helpPageText renders `claude-code <path> -h` once per process: four sweeps share every page.
+func helpPageText(t *testing.T, path []string) (int, string) {
+	t.Helper()
+	key := strings.Join(path, " ")
+	if r, ok := helpPageCache[key]; ok {
+		return r.code, r.text
+	}
+	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
+		return Run(append(append([]string{"claude-code"}, path...), "-h"))
+	})
+	helpPageCache[key] = helpPageResult{code, stdout + stderr}
+	return code, stdout + stderr
+}
+
 // helpFlagRE pulls each long flag out of a FLAGS row label ("  -n, --name string  desc").
 var helpFlagRE = regexp.MustCompile(`^  (?:-[A-Za-z0-9], )?--([A-Za-z0-9][A-Za-z0-9_-]*)`)
 
@@ -226,11 +247,9 @@ func checkSpecMatchesHelp(t *testing.T, path []string, node *helptext.Node, exem
 	if exempt[label] != "" {
 		return
 	}
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-		return Run(append(append([]string{"claude-code"}, path...), "-h"))
-	})
+	code, text := helpPageText(t, path)
 	if code != 0 {
-		t.Errorf("%s -h: exit %d\n%s", label, code, stdout+stderr)
+		t.Errorf("%s -h: exit %d\n%s", label, code, text)
 		return
 	}
 	var spec []string
@@ -240,7 +259,7 @@ func checkSpecMatchesHelp(t *testing.T, path []string, node *helptext.Node, exem
 		}
 	}
 	slices.Sort(spec)
-	if help := helpLongFlags(stdout + stderr); !slices.Equal(help, spec) {
+	if help := helpLongFlags(text); !slices.Equal(help, spec) {
 		t.Errorf("%s: -h documents %v, completion offers %v", label, help, spec)
 	}
 }
@@ -702,13 +721,11 @@ func TestTopLevelCommandRowsSingleWordSingleLine(t *testing.T) {
 			if c.sideEffectHelp {
 				t.Skip("external CLI launcher or wl-paste proxy: -h is forwarded, not a help page")
 			}
-			code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-				return Run([]string{"claude-code", c.name, "-h"})
-			})
+			code, text := helpPageText(t, []string{c.name})
 			if code != 0 {
 				t.Fatalf("%s -h: exit %d", c.name, code)
 			}
-			checkCommandRows(t, stdout+stderr)
+			checkCommandRows(t, text)
 		})
 	}
 }
@@ -756,12 +773,9 @@ func checkCommandLabel(t *testing.T, label, row string) {
 
 func checkHelpFormat(t *testing.T, path []string, parents []string) {
 	t.Helper()
-	argv := append([]string{"claude-code"}, path...)
-	argv = append(argv, "-h")
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run(argv) })
-	text := stdout + stderr
+	code, text := helpPageText(t, path)
 	if code != 0 {
-		t.Errorf("%s: exit %d, want 0:\n%s", strings.Join(argv, " "), code, text)
+		t.Errorf("claude-code %s -h: exit %d, want 0:\n%s", strings.Join(path, " "), code, text)
 	}
 	checkCommandRows(t, text)
 	checkHelpHeader(t, text)
@@ -946,10 +960,7 @@ func TestHelpCommandsAreAlphabetical(t *testing.T) {
 			continue
 		}
 		seen[key] = true
-		_, stdout, stderr := hosttest.CaptureOutput(t, func() int {
-			return Run(append(append([]string{"claude-code"}, path...), "-h"))
-		})
-		text := stdout + stderr
+		_, text := helpPageText(t, path)
 		if text == parent {
 			continue
 		}
