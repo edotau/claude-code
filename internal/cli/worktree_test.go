@@ -108,6 +108,24 @@ func TestCmdWorktreeCleanEligible(t *testing.T) {
 	}
 }
 
+// clean-all --yes --quick touches only quick-* lanes and keeps fresh quick-* lanes at their create-time base.
+func TestCmdWorktreeCleanAllQuickKeepsNamedAndFresh(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(gitRepoCLI(t))
+	_, namedOut, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"create", "named-lane"}) })
+	_, quickOut, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"create", "quick-fresh"}) })
+	named, quick := strings.TrimSpace(namedOut), strings.TrimSpace(quickOut)
+	code, _, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean-all", "--yes", "--quick"}) })
+	if code != 0 {
+		t.Fatalf("clean-all --yes --quick: code=%d stderr=%q", code, errb)
+	}
+	for _, p := range []string{named, quick} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s should be kept by --quick: %v", p, err)
+		}
+	}
+}
+
 // Regression (codex-review #7): a worktree named with $(...) must never execute from the printed reopen command.
 func TestCmdWorktreeListReopenCommandIsShellSafe(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh")

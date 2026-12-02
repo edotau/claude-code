@@ -356,7 +356,7 @@ func cmdWorktreeClean(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree clean: give exactly one name")
 	}
-	return v2Clean(repo, rest[0], *dryRun, *force, !*dryRun)
+	return v2Clean(repo, rest[0], *dryRun, *force, !*dryRun, false)
 }
 
 func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
@@ -364,11 +364,12 @@ func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
 		About: "Remove every eligible worktree; preview only unless --yes is given."})
 	dryRun := fs.Bool("dry-run", false, "preview without removing anything")
 	yes := fs.Bool("yes", false, "required to actually remove every eligible worktree")
+	quick := fs.Bool("quick", false, "only idle merged quick-* lanes (keeps fresh ones)")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
 	apply := *yes && !*dryRun
-	return v2Clean(repo, "", *dryRun, false, apply)
+	return v2Clean(repo, "", *dryRun, false, apply, *quick)
 }
 
 func names() []string {
@@ -400,7 +401,7 @@ func worktreeSpec() *helptext.Node {
 		"land": {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.Plain("target"),
 			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: agentid.Selectable}, helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("allow-slow-tests")}},
 		"clean":     {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("force")}},
-		"clean-all": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("yes")}},
+		"clean-all": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("yes"), helptext.BoolFlag("quick")}},
 		"base":      {Flags: []helptext.Flag{helptext.BoolFlag("clear")}},
 		"gate":      {Flags: []helptext.Flag{helptext.Plain("dir"), helptext.Plain("scope"), helptext.BoolFlag("lint-check"), helptext.BoolFlag("run"), helptext.CompletionFormatFlag()}},
 	}

@@ -478,7 +478,7 @@ func printV2Outcomes(landed, ejected []train.Outcome, queuedOnly bool) int {
 }
 
 // v2Clean sweeps the named lane (or every lane when name is "") through the v2 sweeper.
-func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply bool) int {
+func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply, quick bool) int {
 	ctx := context.Background()
 	store, err := openV2Store(repo)
 	if err != nil {
@@ -487,10 +487,15 @@ func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply bool) int {
 	opt := sweep.SweepOptions{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		TargetRef: "HEAD", Force: force, DeleteBranches: true, DryRun: dryRun || !apply,
-		CallerPID: os.Getpid(), IsInUse: worktree.InUseBy,
+		KeepFresh: quick, CallerPID: os.Getpid(), IsInUse: worktree.InUseBy,
 	}
 	if name != "" {
 		opt.OnlyNames = []string{filepath.Base(name)}
+	} else if quick {
+		opt.OnlyNames = quickLaneNames(ctx, store)
+		if len(opt.OnlyNames) == 0 {
+			return 0
+		}
 	}
 	rw := refs.NewWriter(store.MainDir)
 	defer func() { _ = rw.Close() }()
@@ -499,6 +504,21 @@ func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply bool) int {
 		return helptext.Fail("worktree clean: %v", err)
 	}
 	return printV2Sweep(res, opt.DryRun, name != "")
+}
+
+// quickLaneNames returns all launcher-made quick-* lane names in store.
+func quickLaneNames(ctx context.Context, store *lane.Store) []string {
+	metas, err := store.List(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, m := range metas {
+		if strings.HasPrefix(m.Name, "quick-") {
+			out = append(out, m.Name)
+		}
+	}
+	return out
 }
 
 func printV2Sweep(res sweep.SweepResult, dryRun, single bool) int {

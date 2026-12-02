@@ -8,49 +8,25 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/adapter"
-	"github.com/edotau/claude-code/internal/lanes/lane"
-	"github.com/edotau/claude-code/internal/lanes/refs"
-	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // quickLanePrefix starts the name of a launcher-made lane.
 const quickLanePrefix = "quick-"
 
-// enterLane creates the quick lane (after sweeping idle ones) and chdirs into it; on failure it starts in place.
+// spawnQuickSweep cleans idle merged quick-* lanes in a detached background process so launch does not block.
+var spawnQuickSweep = func(cwd string) {
+	if exe, err := os.Executable(); err == nil {
+		proc.SpawnDetached(exe, []string{"worktree", "clean-all", "--yes", "--quick"}, cwd, nil)
+	}
+}
+
+// enterLane creates the quick lane and kicks off an async sweep of idle ones; on failure it starts in place.
 func enterLane(name string) {
 	if err := intoLane(name); err != nil {
 		fmt.Fprintf(os.Stderr, "claude-code: quick lane %s not started (%v); starting in place\n", name, err)
 	}
-}
-
-// sweepQuickLanes removes merged/idle quick-* lanes without touching busy or unmerged ones.
-func sweepQuickLanes(ctx context.Context, cwd string) {
-	store, err := lane.OpenStore(cwd)
-	if err != nil {
-		return
-	}
-	metas, err := store.List(ctx)
-	if err != nil {
-		return
-	}
-	var names []string
-	for _, m := range metas {
-		if strings.HasPrefix(m.Name, quickLanePrefix) {
-			names = append(names, m.Name)
-		}
-	}
-	if len(names) == 0 {
-		return
-	}
-	rw := refs.NewWriter(store.MainDir)
-	defer func() { _ = rw.Close() }()
-	_, _ = sweep.Sweep(ctx, rw, sweep.SweepOptions{
-		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
-		TargetRef: "HEAD", OnlyNames: names, DeleteBranches: true, KeepFresh: true, IsInUse: worktree.InUseBy,
-	})
 }
 
 // intoLane does enterLane's work and returns the first step's failure.
@@ -60,13 +36,13 @@ func intoLane(name string) error {
 		return err
 	}
 	ctx := context.Background()
-	sweepQuickLanes(ctx, cwd)
 	out, err := adapter.HandleCreate(ctx, adapter.CreateInput{
 		Name: name, CWD: cwd, SessionID: "launch",
 	}, os.Stderr)
 	if err != nil {
 		return err
 	}
+	spawnQuickSweep(cwd)
 	dest := out.Path
 	if err := proc.Chdir(dest); err != nil {
 		return err

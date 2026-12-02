@@ -47,7 +47,11 @@ func captureStderr(t *testing.T, f func()) string {
 }
 
 func TestEnterLaneChdirsAndSetsPWD(t *testing.T) {
-	laneRepo(t)
+	dir := laneRepo(t)
+	var swept string
+	orig := spawnQuickSweep
+	spawnQuickSweep = func(cwd string) { swept = cwd }
+	t.Cleanup(func() { spawnQuickSweep = orig })
 	t.Setenv("PWD", "/stale")
 	warn := captureStderr(t, func() { enterLane("quick-enter") })
 	cwd, err := os.Getwd()
@@ -60,10 +64,17 @@ func TestEnterLaneChdirsAndSetsPWD(t *testing.T) {
 	if got := os.Getenv("PWD"); !paths.SamePath(got, cwd) {
 		t.Errorf("PWD = %q, want %q", got, cwd)
 	}
+	if !paths.SamePath(swept, dir) {
+		t.Errorf("spawnQuickSweep cwd = %q, want main checkout %q", swept, dir)
+	}
 }
 
 func TestEnterLaneFailureStartsInPlace(t *testing.T) {
 	dir := laneRepo(t)
+	swept := false
+	orig := spawnQuickSweep
+	spawnQuickSweep = func(string) { swept = true }
+	t.Cleanup(func() { spawnQuickSweep = orig })
 	t.Setenv("PWD", dir)
 	warn := captureStderr(t, func() { enterLane("bad/../name") })
 	cwd, err := os.Getwd()
@@ -75,6 +86,9 @@ func TestEnterLaneFailureStartsInPlace(t *testing.T) {
 	}
 	if !strings.Contains(warn, "starting in place") {
 		t.Errorf("want a starting-in-place warning, got %q", warn)
+	}
+	if swept {
+		t.Error("spawnQuickSweep must not run when lane creation fails")
 	}
 }
 
