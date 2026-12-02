@@ -75,12 +75,15 @@ func ranTarget(rec Record, res wire.Result) (model, kind string) {
 	return model, ranRoute(res).Provider
 }
 
-// SelectableAgentLabel resolves a display agent label to {claude,codex,copilot,gemini,opencode}, never pi.
+// SelectableAgentLabel resolves pi/coworker labels to {claude,codex,copilot,gemini,opencode}; other labels stay.
 func SelectableAgentLabel(typ, ranAs, agentName, routeProvider, model string) string {
 	for _, cand := range []string{typ, ranAs, agentName} {
 		if agentid.IsSelectable(cand) {
 			return cand
 		}
+	}
+	if !isPiOrCoworker(typ, ranAs, agentName) {
+		return cmp.Or(typ, ranAs, agentName)
 	}
 	if fam := string(models.AgentType(routeProvider, model, false)); agentid.IsSelectable(fam) {
 		return fam
@@ -89,6 +92,12 @@ func SelectableAgentLabel(typ, ranAs, agentName, routeProvider, model string) st
 		return agentid.OpenCode
 	}
 	return agentid.Claude
+}
+
+func isPiOrCoworker(vals ...string) bool {
+	return slices.ContainsFunc(vals, func(s string) bool {
+		return s == agentid.Pi || s == agentid.CoworkerType
+	})
 }
 
 // RowLabel is r's label on every row: always a selectable agent family, never pi.

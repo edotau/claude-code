@@ -109,6 +109,16 @@ func TestSyncBaseIntoLaneV2Linear(t *testing.T) {
 	}
 }
 
+func v2TestLoop(dir string) *reviewLoop {
+	return &reviewLoop{
+		o:     ReviewLoopOptions{Land: true, ResolveAgent: "gemini"},
+		root:  dir,
+		cwd:   dir,
+		fixer: "gemini",
+		st:    reviewFile{ID: "review-test", Rounds: []reviewRound{{N: 1, Reviewers: []reviewerRun{{Agent: "gemini"}}}}},
+	}
+}
+
 func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	mainDir, store := initV2ReviewRepo(t)
 	laneA := makeV2Lane(t, store, "lane-a", "shared.txt", "from-a\n")
@@ -116,43 +126,27 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	laneC := makeV2Lane(t, store, "lane-c", "shared.txt", "from-c\n")
 
 	ctx := context.Background()
-	loopFor := func(dir string) *reviewLoop {
-		return &reviewLoop{
-			o:     ReviewLoopOptions{Land: true, ResolveAgent: "gemini"},
-			root:  dir,
-			cwd:   dir,
-			fixer: "gemini",
-			st:    reviewFile{ID: "review-test", Rounds: []reviewRound{{N: 1, Reviewers: []reviewerRun{{Agent: "gemini"}}}}},
-		}
-	}
-
-	// Land A and B cleanly onto main through Lanes v2 train without index races.
 	for _, dir := range []string{laneA, laneB} {
-		if err := landReviewLoop(ctx, loopFor(dir)); err != nil {
+		if err := landReviewLoop(ctx, v2TestLoop(dir)); err != nil {
 			t.Fatalf("land %s: %v", filepath.Base(dir), err)
 		}
 	}
-	// Verify patch-id verdict was recorded in refs/notes/lanes-review.
 	if oid, err := gitx.New(mainDir).RevParse(ctx, review.NotesRef); err != nil || oid == "" {
 		t.Fatalf("expected %s ref after v2 review land, got %q (%v)", review.NotesRef, oid, err)
 	}
 
-	// Lane C conflicts with Lane A on shared.txt: resolver runs strictly in ResolverDir and lands cleanly.
 	var resolvedDir string
 	origResolver := v2ConflictResolver
 	v2ConflictResolver = func(_ context.Context, resDir, agentName string, files []string) error {
 		resolvedDir = resDir
-		if resDir == mainDir || resDir == laneC {
-			t.Errorf("resolver must run in isolated ResolverDir, got %s", resDir)
-		}
-		if agentName != "gemini" || len(files) != 1 || files[0] != "shared.txt" {
-			t.Errorf("unexpected resolver inputs: agent=%s files=%v", agentName, files)
+		if resDir == mainDir || resDir == laneC || agentName != "gemini" || len(files) != 1 || files[0] != "shared.txt" {
+			t.Errorf("unexpected resolver call: dir=%s agent=%s files=%v", resDir, agentName, files)
 		}
 		return os.WriteFile(filepath.Join(resDir, "shared.txt"), []byte("from-a+c\n"), 0o644)
 	}
 	t.Cleanup(func() { v2ConflictResolver = origResolver })
 
-	if err := landReviewLoop(ctx, loopFor(laneC)); err != nil {
+	if err := landReviewLoop(ctx, v2TestLoop(laneC)); err != nil {
 		t.Fatalf("land conflicting lane-c: %v", err)
 	}
 	if resolvedDir == "" {
@@ -161,12 +155,10 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	if _, err := os.Stat(resolvedDir); !os.IsNotExist(err) {
 		t.Errorf("resolver worktree %s was not cleaned up", resolvedDir)
 	}
-	gotShared := runGitV2(t, mainDir, "show", "main:shared.txt")
-	if gotShared != "from-a+c" {
-		t.Fatalf("main:shared.txt = %q, want %q", gotShared, "from-a+c")
+	if got := runGitV2(t, mainDir, "show", "main:shared.txt"); got != "from-a+c" {
+		t.Fatalf("main:shared.txt = %q, want %q", got, "from-a+c")
 	}
-	gotDisjoint := runGitV2(t, mainDir, "show", "main:disjoint.txt")
-	if gotDisjoint != "from-b" {
-		t.Fatalf("main:disjoint.txt = %q, want %q", gotDisjoint, "from-b")
+	if got := runGitV2(t, mainDir, "show", "main:disjoint.txt"); got != "from-b" {
+		t.Fatalf("main:disjoint.txt = %q, want %q", got, "from-b")
 	}
 }
