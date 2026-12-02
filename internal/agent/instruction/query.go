@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -213,7 +214,7 @@ func addLexicalHit(sec Section, score float64, hasPaths bool, out map[string]Hit
 	}
 	if cur, exists := out[key]; exists {
 		cur.Reason = "path+lexical"
-		cur.Score += max(0, min(adj, 5)) // a lexical tie-break only: the path match stays the dominant signal
+		cur.Score += max(0, min(adj, 5)) / 1000 // tie-break only (<= 0.005): path priority and glob specificity decide first
 		out[key] = cur
 		return false
 	}
@@ -342,6 +343,25 @@ func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool
 		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
 		BudgetChars: m.Budgets.PathChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
 	})
+}
+
+// QueryPathUsed returns the seen sections a path matches, with no budget or section cap, for "used" marks.
+func QueryPathUsed(root, workdir string, filePaths []string, seen map[string]bool) ([]Hit, error) {
+	m, _, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() || len(filePaths) == 0 || len(seen) == 0 {
+		return nil, err
+	}
+	all, err := Search(QueryOptions{
+		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
+		BudgetChars: math.MaxInt32, MaxSections: math.MaxInt32,
+	})
+	var used []Hit
+	for _, h := range all {
+		if seen[h.Key()] {
+			used = append(used, h)
+		}
+	}
+	return used, err
 }
 
 // QueryBrief runs turn-0 Option 1 lookup for a subagent brief using its Owned:, Role:, and Task:.
@@ -508,41 +528,51 @@ type ReplayStats struct {
 	MaxUsedRank int     `json:"max_used_rank"` // lowest rank (largest number) at which a used section was injected
 }
 
-// ReplayEval replays the injection log: a section counts as used when a "used" record shares its session and key.
+// ReplayEval counts an injection as used when a "used" record of its session and key is at or after its TS.
 func ReplayEval() (ReplayStats, error) {
-	var recs []logRecord
-	used := map[string]bool{}
-	for _, path := range []string{InjectionLog() + ".1", InjectionLog()} {
-		raw, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // nothing rotated or injected yet
-		}
-		if err != nil {
-			return ReplayStats{}, err
-		}
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			var r logRecord
-			if json.Unmarshal([]byte(line), &r) != nil {
-				continue
-			}
-			switch r.Event {
-			case "used":
-				used[r.Session+"\x00"+r.Key] = true
-			case "inject":
-				recs = append(recs, r)
-			}
-		}
+	recs, err := readReplayRecords()
+	if err != nil {
+		return ReplayStats{}, err
 	}
+	slices.SortStableFunc(recs, func(a, b logRecord) int { // RFC3339 sorts lexically; an inject precedes a use at one TS
+		return cmp.Or(cmp.Compare(a.TS, b.TS), cmp.Compare(boolInt(b.Event == "inject"), boolInt(a.Event == "inject")))
+	})
 	var st ReplayStats
+	latest := map[string]int{} // session+key -> rank of the latest injection not yet used
 	for _, r := range recs {
-		st.Injected++
-		if used[r.Session+"\x00"+r.Key] {
+		id := r.Session + "\x00" + r.Key
+		if r.Event == "inject" {
+			st.Injected++
+			latest[id] = r.Rank + 1
+		} else if rank, ok := latest[id]; ok { // a use matches the latest earlier injection only
 			st.Used++
-			st.MaxUsedRank = max(st.MaxUsedRank, r.Rank)
+			st.MaxUsedRank = max(st.MaxUsedRank, rank-1)
+			delete(latest, id)
 		}
 	}
 	if st.Injected > 0 {
 		st.UsedRate = float64(st.Used) / float64(st.Injected)
 	}
 	return st, nil
+}
+
+// readReplayRecords returns the inject and used records of the rotated and current injection logs.
+func readReplayRecords() ([]logRecord, error) {
+	var recs []logRecord
+	for _, path := range []string{InjectionLog() + ".1", InjectionLog()} {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // nothing rotated or injected yet
+		}
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			var r logRecord
+			if json.Unmarshal([]byte(line), &r) == nil && (r.Event == "used" || r.Event == "inject") {
+				recs = append(recs, r)
+			}
+		}
+	}
+	return recs, nil
 }

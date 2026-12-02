@@ -55,17 +55,7 @@ func GuidancePath(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	if len(seen) > 0 { // a path match on a section already injected marks it used, outside the fresh budget
-		skip := map[string]bool{}
-		for _, h := range hits {
-			skip[h.Key()] = true
-		}
-		all, _ := instruction.QueryPath(paths.ConfigDir(), cwd, []string{fp}, skip)
-		var used []instruction.Hit
-		for _, h := range all {
-			if seen[h.Key()] {
-				used = append(used, h)
-			}
-		}
+		used, _ := instruction.QueryPathUsed(paths.ConfigDir(), cwd, []string{fp}, seen)
 		instruction.LogHits("used", in.SessionID, "path", used)
 	}
 	return emitFreshGuidance(in.SessionID, hits)
@@ -75,7 +65,7 @@ func GuidancePath(in *core.Input) core.Result {
 func workingFiles(dir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	fields, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z", "--no-renames", "-uall")
+	fields, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z", "--no-renames", "-uall", "--", ".")
 	if err != nil {
 		return nil
 	}

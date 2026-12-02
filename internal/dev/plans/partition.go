@@ -146,7 +146,14 @@ type Strategy struct {
 	Partitions []string `json:"partitions"` // partition roots
 	Workers    int      `json:"workers"`
 	Worktrees  int      `json:"worktrees"`
+	Waves      int      `json:"waves,omitempty"` // swarm only: ceil(partitions/swarmMaxWorkers) when they run in waves
 }
+
+// Swarm runs 3–5 workers (Core directives 3); more partitions queue in waves.
+const (
+	swarmMinWorkers = 3
+	swarmMaxWorkers = 5
+)
 
 // setStrategy fills Strategy and SubtreeIdx once Partitions are final; it never fails the partition.
 func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
@@ -159,8 +166,14 @@ func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
 		s.Mode = "direct"
 	case s.Class == "medium":
 		s.Mode, s.Workers, s.Worktrees = "fanout", len(s.Partitions), len(s.Partitions)
+	case len(s.Partitions) < swarmMinWorkers: // large, but too few partitions for a swarm
+		s.Mode, s.Workers, s.Worktrees = "fanout", len(s.Partitions), len(s.Partitions)
 	default:
-		s.Mode, s.Workers, s.Worktrees = "swarm", len(s.Partitions), len(s.Partitions)
+		n := len(s.Partitions)
+		s.Mode, s.Workers, s.Worktrees = "swarm", min(n, swarmMaxWorkers), n
+		if n > swarmMaxWorkers {
+			s.Waves = (n + swarmMaxWorkers - 1) / swarmMaxWorkers
+		}
 	}
 	r.Strategy, r.SubtreeIdx = &s, subtreeSkeleton(repoRoot, files)
 }
