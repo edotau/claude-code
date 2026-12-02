@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,3 +293,33 @@ type partialErrorWriter struct {
 }
 
 func (w partialErrorWriter) Write(p []byte) (int, error) { return len(p) / 2, w.err }
+
+// A failed heartbeat write is returned by the event heartbeat and by both tail loops.
+func TestTailHeartbeatWriteErrors(t *testing.T) {
+	want := errors.New("heartbeat output closed")
+	fastTail(t)
+	if err := eventHeartbeat(partialErrorWriter{want}, Record{ID: "heartbeat", Time: time.Now().Add(-2 * tailBeat)}, time.Now()); !errors.Is(err, want) {
+		t.Fatalf("eventHeartbeat error = %v, want %v", err, want)
+	}
+	for _, mode := range []string{"log", "events"} {
+		t.Run(mode, func(t *testing.T) {
+			setConfigDir(t)
+			fastTail(t)
+			rec := tailEventFixture(t, "")
+			if err := os.WriteFile(rec.LogPath(), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			var err error
+			if mode == "events" {
+				_, err = TailEvents(ctx, rec, true, 0, partialErrorWriter{want})
+			} else {
+				_, err = Tail(ctx, rec.Agent, "", rec.ID, true, partialErrorWriter{want})
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("heartbeat error = %v, want %v", err, want)
+			}
+		})
+	}
+}

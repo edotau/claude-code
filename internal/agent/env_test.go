@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -12,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
+	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -442,5 +446,39 @@ func TestParentTeamFirst(t *testing.T) {
 	got := parentTeamFirst(ctx, cfg, cfg.Routes(proxyteam.KindNested))
 	if len(got) == 0 || got[0].Name != "phase" || got[len(got)-1].Name != "shared" {
 		t.Fatalf("routes = %v", got)
+	}
+}
+
+// A log sink leaves the caller's stdout byte-identical and records every line, stderr included.
+func TestLogSinkStdoutByteIdentical(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh")
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf 'alpha\\nbeta\\n'\necho oops >&2\nprintf 'gamma\\nno-newline'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(ctx context.Context) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		cmd, _ := ChildCmd(ctx, bin, nil, nil, "", "", nil, true)
+		cmd.Stdout = wire.TeeWriter(ctx, &buf)
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("run fake: %v", err)
+		}
+		return buf.Bytes()
+	}
+	plain := run(context.Background())
+	logPath := filepath.Join(dir, "job.log")
+	sink := wire.NewLogSink(logPath)
+	teed := run(wire.WithLog(context.Background(), sink))
+	sink.Close()
+	if !bytes.Equal(plain, teed) || string(plain) != "alpha\nbeta\ngamma\nno-newline" {
+		t.Errorf("stdout plain %q, teed %q", plain, teed)
+	}
+	log := pathstest.ReadFile(t, logPath)
+	for _, l := range []string{"alpha\n", "beta\n", "gamma\n", "no-newline\n", "oops\n"} {
+		if !strings.Contains(log, l) {
+			t.Errorf("log %q missing %q", log, l)
+		}
 	}
 }

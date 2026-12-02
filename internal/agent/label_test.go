@@ -250,6 +250,23 @@ func crossFamily(t testing.TB) (claude, other string) {
 	return "", ""
 }
 
+func TestWithTier(t *testing.T) {
+	for _, c := range []struct{ brief, tier, want string }{
+		{"do it", "fast", "Tier: fast\ndo it"},
+		{"Tier: deep\ndo it", "fast", "Tier: fast\ndo it"},
+		{" ", "fast", " "},
+		{"do it", "", "do it"},
+		{"do it", "frontier", "Tier: frontier\ndo it"},
+	} {
+		if got := WithTier(c.brief, c.tier); got != c.want {
+			t.Errorf("WithTier(%q, %q) = %q, want %q", c.brief, c.tier, got, c.want)
+		}
+	}
+	if names := TierNames(); names[len(names)-1] != "frontier" || TierEffort(models.Fable) != models.EffortHigh {
+		t.Errorf("TierNames = %v, TierEffort(fable) = %q; want frontier last, high", names, TierEffort(models.Fable))
+	}
+}
+
 // The overlay keeps its own tier list (it cannot import agent); every tier agent names must pass it.
 func TestOverlayAcceptsEveryTier(t *testing.T) {
 	for _, tier := range TierNames() {
@@ -720,8 +737,7 @@ func takeDirSnap(t testing.TB, dir string) *dirSnap {
 	return s
 }
 
-// restore replaces dir's contents with the snapshot. vaulttest.Use keeps all vault state in dir (the fixed key rides
-// HARNESS_VAULT_KEY, not a file), and providers.Load caches by the new dir's path, so a fresh dir never serves a stale registry.
+// restore replaces dir's contents with the snapshot; providers.Load caches by dir path, so a fresh dir is never stale.
 func (s *dirSnap) restore(t testing.TB, dir string) {
 	t.Helper()
 	if old, err := os.ReadDir(dir); err != nil {

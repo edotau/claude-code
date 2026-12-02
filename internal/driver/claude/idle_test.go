@@ -118,6 +118,14 @@ func TestClaudeExecAPIRetryIsNotActivity(t *testing.T) {
 	if !errors.Is(r.err, agent.ErrStalled) || !strings.Contains(r.err.Error(), "no model output") || !strings.Contains(r.err.Error(), "(401)") {
 		t.Fatalf("err = %v, want a stall naming the 401 retries", r.err)
 	}
+	retry429 := retryLine(429)
+	r = runFakeClaudeStall(t, func(limit time.Duration) string {
+		gap := strconv.FormatFloat((limit / 4).Seconds(), 'f', 3, 64)
+		return "echo '" + initLine + "'\nfor i in 1 2; do echo '" + retry429 + "'\nsleep " + gap + "\ndone\nexec sleep 30\n"
+	})
+	if !errors.Is(r.err, agent.ErrStalled) || !strings.Contains(r.err.Error(), "(429)") {
+		t.Fatalf("err = %v, want a stall naming the 429 retries", r.err)
+	}
 	r = runFakeClaudeStall(t, func(limit time.Duration) string {
 		gap := strconv.FormatFloat((limit / 4).Seconds(), 'f', 3, 64)
 		return "echo '" + initLine + "'\nfor i in 1 2 3 4 5 6; do echo '" + retry401 + "'\necho '" + textLine +

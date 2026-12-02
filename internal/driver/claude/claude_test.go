@@ -91,6 +91,36 @@ func TestParseClaudeStreamTurnsEnvelope(t *testing.T) {
 	}
 }
 
+// permissionDeniedEvent is sampled from the real claude CLI (2.1.304); its "message" is a plain string, not an object.
+const permissionDeniedEvent = `{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","agent_id":"","decision_reason_type":"rule","decision_reason_code":"deny","decision_reason":"blocked by settings","message":"Bash is not allowed in this session","session_id":"sess-2"}`
+
+// Streamed assistant text survives: a string-message system event, an empty result and an error result all keep it.
+func TestParseClaudeStreamKeepsAssistantText(t *testing.T) {
+	text := func(s string) string {
+		return `{"type":"assistant","session_id":"sess-2","message":{"model":"m","content":[{"type":"text","text":"` + s + `"}]}}` + "\n"
+	}
+	cases := []struct {
+		name, stream, answer, errPart string
+	}{
+		{"string message event", permissionDeniedEvent + "\n" + text("done") +
+			`{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"sess-2"}` + "\n", "done", ""},
+		{"empty result", text("Hello") + `{"type":"result","is_error":false,"result":""}`, "Hello", ""},
+		{"error result", text("Hello") + `{"type":"result","is_error":true,"result":"API Error: 529"}`, "Hello", "529"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out strings.Builder
+			res, err := parseClaudeStream(newBR(c.stream), wire.NewTextSink(&out))
+			if (c.errPart == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.errPart) {
+				t.Fatalf("err = %v, want containing %q", err, c.errPart)
+			}
+			if res.Answer != c.answer || out.String() != c.answer {
+				t.Fatalf("Answer = %q, output = %q; want %q in both", res.Answer, out.String(), c.answer)
+			}
+		})
+	}
+}
+
 // Streams that must fail: is_error results classify, no result or truncated JSON error, an error event keeps its text.
 func TestParseClaudeStreamErrors(t *testing.T) {
 	cases := []struct {
@@ -709,7 +739,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"final","
 func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeExitAfterResult)
-	for i := range 10 { // fixed count: coverage is never silently truncated
+	for i := range 20 { // fixed count: coverage is never silently truncated
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // per-run safety net, not a speed target
 		id, wait := startHolder(t, ctx, time.Minute)
 		env, err := agent.SendLive(ctx, id, "go", wire.Discard)
