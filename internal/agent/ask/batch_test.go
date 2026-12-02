@@ -85,9 +85,9 @@ func TestBatchLineOverlayRoute(t *testing.T) {
 	}
 }
 
-// Replaying a failed batch leg retains its session and task and leaves siblings alone.
+// Replaying a failed batch dispatch retains its session and task and leaves siblings alone.
 func TestBatchLegReplay(t *testing.T) {
-	failed := failBatchLeg(t)
+	failed := failBatchDispatch(t)
 	code, out, stderr := runCLI(t, "ask", "--retry", failed.ID, "--format", "json")
 	if code != 0 {
 		t.Fatalf("replay: %d, %s, %s", code, out, stderr)
@@ -96,11 +96,11 @@ func TestBatchLegReplay(t *testing.T) {
 	if len(replayed) != 3 {
 		t.Fatalf("replay ran siblings: records = %d", len(replayed))
 	}
-	assertReplayedLeg(t, failed, replayed[0])
+	assertReplayedDispatch(t, failed, replayed[0])
 }
 
-// failBatchLeg runs a two-leg batch and saves its newest leg as a failure.
-func failBatchLeg(t *testing.T) agent.Record {
+// failBatchDispatch runs a two-dispatch batch and saves its newest dispatch as a failure.
+func failBatchDispatch(t *testing.T) agent.Record {
 	t.Helper()
 	cliEnv(t)
 	cliFakes(t)
@@ -114,9 +114,9 @@ func failBatchLeg(t *testing.T) agent.Record {
 		t.Fatalf("batch records = %d", len(recs))
 	}
 	failed := recs[0]
-	failed.Status, failed.Error = "error", "leg failed"
+	failed.Status, failed.Error = "error", "dispatch failed"
 	if failed.SessionID == "" {
-		t.Fatal("batch leg did not retain its returned session")
+		t.Fatal("batch dispatch did not retain its returned session")
 	}
 	if err := failed.Save(); err != nil {
 		t.Fatal(err)
@@ -124,8 +124,8 @@ func failBatchLeg(t *testing.T) agent.Record {
 	return failed
 }
 
-// assertReplayedLeg checks a replay kept the failed leg's task and session and ran on the route the leg answered on.
-func assertReplayedLeg(t *testing.T, failed, replayed agent.Record) {
+// assertReplayedDispatch checks a replay kept the failed dispatch's task, session and answering route.
+func assertReplayedDispatch(t *testing.T, failed, replayed agent.Record) {
 	t.Helper()
 	got := replayed.Request
 	if failed.RanRoute.IsZero() || replayed.RanRoute != failed.RanRoute {

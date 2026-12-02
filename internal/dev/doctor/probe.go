@@ -52,7 +52,7 @@ func (p probeRoute) runner() string {
 	return route.RunnerCLI
 }
 
-type probeLeg struct {
+type probeDispatch struct {
 	agent string // "" when no roster agent can run through the pi runner
 	path  probeRoute
 }
@@ -93,31 +93,31 @@ func probeCommit() string {
 	return "unknown"
 }
 
-// piProbeLeg picks the first external roster agent; an external route runs through the pi runner.
-func piProbeLeg() probeLeg {
-	leg := probeLeg{path: probePiRunner}
+// piProbeDispatch picks the first external roster agent; an external route runs through the pi runner.
+func piProbeDispatch() probeDispatch {
+	dispatch := probeDispatch{path: probePiRunner}
 	if _, err := agent.Lookup(agentid.Pi); err != nil {
-		return leg
+		return dispatch
 	}
 	for _, s := range agent.Roster() {
 		if s.External() && s.Name != agentid.Pi {
-			leg.agent = s.Name
+			dispatch.agent = s.Name
 			break
 		}
 	}
-	return leg
+	return dispatch
 }
 
-// probeLegs is one own-CLI leg per name; the roster-wide Pi runner leg joins only the all-agent mode.
-func probeLegs(names []string, selected string) []probeLeg {
-	legs := make([]probeLeg, 0, len(names)+1)
+// probeDispatches is one own-CLI dispatch per name; the roster-wide Pi runner dispatch joins only the all-agent mode.
+func probeDispatches(names []string, selected string) []probeDispatch {
+	dispatches := make([]probeDispatch, 0, len(names)+1)
 	for _, name := range names {
-		legs = append(legs, probeLeg{agent: name, path: probeOwnCLI})
+		dispatches = append(dispatches, probeDispatch{agent: name, path: probeOwnCLI})
 	}
 	if selected == "" || selected == "all" {
-		legs = append(legs, piProbeLeg())
+		dispatches = append(dispatches, piProbeDispatch())
 	}
-	return legs
+	return dispatches
 }
 
 func runProbe(ctx context.Context, o *doctorOpts) int {
@@ -128,11 +128,11 @@ func runProbe(ctx context.Context, o *doctorOpts) int {
 		}
 		names = []string{o.agent}
 	}
-	legs := probeLegs(names, o.agent)
-	rows := make([]probeRecord, 0, len(legs))
+	dispatches := probeDispatches(names, o.agent)
+	rows := make([]probeRecord, 0, len(dispatches))
 	code := 0
-	for _, leg := range legs {
-		row := probeAgent(ctx, leg)
+	for _, dispatch := range dispatches {
+		row := probeAgent(ctx, dispatch)
 		rows = append(rows, row)
 		if err := saveProbe(row); err != nil {
 			fmt.Fprintf(os.Stderr, "doctor probe: save %s: %v\n", row.Agent, err)
@@ -180,10 +180,10 @@ func probeBrief(marker string) string {
 		"The path is dedicated to this probe and holds no existing data."
 }
 
-func probeAgent(ctx context.Context, leg probeLeg) probeRecord {
-	r := probeRecord{Schema: 1, Time: time.Now().UTC(), Commit: probeCommit(), Agent: cmp.Or(leg.agent, "-"),
-		Path: leg.path, Outcome: probeNotRun, Recall: "-"}
-	if leg.agent == "" {
+func probeAgent(ctx context.Context, dispatch probeDispatch) probeRecord {
+	r := probeRecord{Schema: 1, Time: time.Now().UTC(), Commit: probeCommit(), Agent: cmp.Or(dispatch.agent, "-"),
+		Path: dispatch.path, Outcome: probeNotRun, Recall: "-"}
+	if dispatch.agent == "" {
 		r.Reason = "no external roster agent to run through the pi runner"
 		return r
 	}
