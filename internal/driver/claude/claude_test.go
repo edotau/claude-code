@@ -46,7 +46,6 @@ func parseClaudeStream(br *bufio.Reader, sink wire.Sink, logs ...wire.StreamLog)
 }
 
 func TestParseClaudeStream(t *testing.T) {
-	t.Parallel()
 	var out strings.Builder
 	res, err := parseClaudeStream(newBR(claudeFixture), wire.NewTextSink(&out))
 	if err != nil {
@@ -61,7 +60,6 @@ func TestParseClaudeStream(t *testing.T) {
 }
 
 func TestParseClaudeStreamTurnsEnvelope(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		stream string
@@ -95,7 +93,6 @@ func TestParseClaudeStreamTurnsEnvelope(t *testing.T) {
 
 // Streams that must fail: is_error results classify, no result or truncated JSON error, an error event keeps its text.
 func TestParseClaudeStreamErrors(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name, stream string
 		check        func(error) bool
@@ -121,7 +118,6 @@ func TestParseClaudeStreamErrors(t *testing.T) {
 }
 
 func TestParseClaudeStreamResultApplication(t *testing.T) {
-	t.Parallel()
 	stream := `{"type":"system","session_id":"init-id","model":"init-model"}
 	{"type":"assistant","message":{"model":"answer-model","content":[{"type":"text","text":""},{"type":"thinking","text":"hidden"},{"type":"text","text":"one"},{"type":"text","text":"two"}]}}
 	{"type":"assistant","parent_tool_use_id":"tool-1","message":{"model":"subagent-model","content":[{"type":"text","text":"hidden"}]}}
@@ -140,7 +136,6 @@ func TestParseClaudeStreamResultApplication(t *testing.T) {
 }
 
 func TestParseClaudeStreamWriteError(t *testing.T) {
-	t.Parallel()
 	res, err := parseClaudeStream(newBR(claudeFixture), wire.NewTextSink(failingStreamWriter{}))
 	if !errors.Is(err, io.ErrClosedPipe) || res.SessionID != "sess-1" || res.Model != "claude-opus-5" || res.Answer != "Hello" { // parsed text survives the dead sink
 		t.Fatalf("res = %+v, err = %v", res, err)
@@ -161,7 +156,6 @@ func (w *newlineRejectWriter) Write(p []byte) (int, error) {
 }
 
 func TestParseClaudeStreamNewlineError(t *testing.T) {
-	t.Parallel()
 	for name, stream := range map[string]string{
 		"blocks": `{"type":"assistant","message":{"content":[{"type":"text","text":"one"},{"type":"text","text":"two"},{"type":"text","text":"three"}]}}
 {"type":"result","result":"one\ntwo\nthree"}`,
@@ -225,7 +219,6 @@ func (failingStreamWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPi
 
 // Reconstructed from dispatch 20261101T214810.199-claude's log (raw bytes are not kept)
 func TestParseClaudeStreamKeepsLastNonEmptyResult(t *testing.T) {
-	t.Parallel()
 	stream := `{"type":"assistant","session_id":"s","message":{"content":[{"type":"tool_use","name":"Agent","id":"toolu_1"}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"The codex agent is still running.","session_id":"s"}
 {"type":"result","subtype":"success","is_error":false,"result":"The dispatch ran and the agent replied PONG-7.","session_id":"s","total_cost_usd":0.2154}
@@ -242,7 +235,6 @@ func TestParseClaudeStreamKeepsLastNonEmptyResult(t *testing.T) {
 
 // Assistant text with no result event (the child died mid-turn) is still the observed answer.
 func TestParseClaudeStreamNoResultKeepsText(t *testing.T) {
-	t.Parallel()
 	stream := `{"type":"assistant","session_id":"s","message":{"content":[{"type":"text","text":"Hello"}]}}
 {"type":"assistant","parent_tool_use_id":"t","message":{"content":[{"type":"text","text":"sub"}]}}`
 	res, err := parseClaudeStream(newBR(stream), wire.Discard)

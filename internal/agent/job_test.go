@@ -282,7 +282,6 @@ func TestCancelDetectsPIDReuse(t *testing.T) {
 // A child trapping and ignoring SIGINT is still ended by Cancel's SIGKILL escalation (grace shortened).
 func TestCancelEscalatesToSIGKILL(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh script")
-	t.Parallel()
 	oldGrace, oldKillWait := cancelGrace, killWait
 	cancelGrace, killWait = 25*time.Millisecond, 25*time.Millisecond
 	t.Cleanup(func() { cancelGrace, killWait = oldGrace, oldKillWait })

@@ -90,6 +90,19 @@ func printed(p agent.Plan) string {
 	return buf.String() + string(overlayFile(p).Data) + strings.Join(p.Argv, " ")
 }
 
+// Login mode launches on the ultra profile and sets no oauth key.
+func TestAnthropicLoginPlan(t *testing.T) {
+	hermetic(t, "")
+	t.Setenv(oauthKey, "")
+	p := planFor(t, "")
+	if got := p.Set["CLAUDE_PROFILE"]; got != "ultra" {
+		t.Errorf("CLAUDE_PROFILE = %q, want ultra", got)
+	}
+	if v, ok := p.Set[oauthKey]; ok && v != "" {
+		t.Errorf("login mode must not set %s", oauthKey)
+	}
+}
+
 // --oauth: the vault token rides CLAUDE_CODE_OAUTH_TOKEN, no apiKeyHelper, and Print masks it.
 func TestAnthropicOAuthLaunchPlan(t *testing.T) {
 	hermetic(t, "")

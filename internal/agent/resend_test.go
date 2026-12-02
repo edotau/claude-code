@@ -22,6 +22,22 @@ func stubResend(t *testing.T, f func(*exec.Cmd) ([]byte, error)) {
 	t.Cleanup(func() { resendOutput = old })
 }
 
+// A second canceller is refused while the first is mid-flight, and only the owner's token rolls the cancel back.
+func TestCancelOwnerAndRollback(t *testing.T) {
+	setConfigDir(t)
+	rec := deadRunning(t, func(r *Record) { r.PID = os.Getpid() })
+	tokA, errA := MarkCancelling(rec.ID)
+	if _, errB := MarkCancelling(rec.ID); errA != nil || !errors.Is(errB, ErrCancelling) {
+		t.Fatalf("A = %v, B = %v; want A won, B refused", errA, errB)
+	}
+	if err := ClearCancelling(rec.ID, "other"); !errors.Is(err, ErrBadTransition) || load(t, rec.ID).Cancel.phase() != cancelCancelling {
+		t.Fatalf("another's rollback = %v; want refused and the cancel kept", err)
+	}
+	if err := ClearCancelling(rec.ID, tokA); err != nil || load(t, rec.ID).Cancel != nil {
+		t.Fatalf("A's own rollback = %v, cancel %+v; want cleared", err, load(t, rec.ID).Cancel)
+	}
+}
+
 func TestResendReturnsNewID(t *testing.T) {
 	setConfigDir(t)
 	fixtureRecord(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})

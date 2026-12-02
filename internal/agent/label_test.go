@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/models"
@@ -247,6 +248,15 @@ func crossFamily(t testing.TB) (claude, other string) {
 	}
 	t.Fatal("ranks.json has no non-Claude model ranked like sonnet at a lower cost")
 	return "", ""
+}
+
+// The overlay keeps its own tier list (it cannot import agent); every tier agent names must pass it.
+func TestOverlayAcceptsEveryTier(t *testing.T) {
+	for _, tier := range TierNames() {
+		if _, err := agentconfig.LoadOverlayContext(context.Background(), `{"tier":"`+tier+`"}`, nil); err != nil {
+			t.Errorf("overlay tier %q refused: %v", tier, err)
+		}
+	}
 }
 
 // autoFixture loads autoOverlay and listings: dev full, qa below deep, xf a cross-family pair, ax unknowns, prod none.
@@ -710,8 +720,19 @@ func takeDirSnap(t testing.TB, dir string) *dirSnap {
 	return s
 }
 
+// restore replaces dir's contents with the snapshot. vaulttest.Use keeps all vault state in dir (the fixed key rides
+// HARNESS_VAULT_KEY, not a file), and providers.Load caches by the new dir's path, so a fresh dir never serves a stale registry.
 func (s *dirSnap) restore(t testing.TB, dir string) {
 	t.Helper()
+	if old, err := os.ReadDir(dir); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, e := range old {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, e := range s.entries { // WalkDir order: a dir precedes its children
 		p := filepath.Join(dir, e.rel)
 		if e.mode.IsDir() {

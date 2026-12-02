@@ -49,9 +49,14 @@ func TestChildCmdCancelLeavesNoProcessGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	pgid := cmd.Process.Pid
-	time.Sleep(20 * time.Millisecond)
-	if err := exec.Command("kill", "-0", "--", "-"+strconv.Itoa(pgid)).Run(); err != nil {
-		t.Fatalf("group %d not alive before cancel: %v", pgid, err)
+	var aliveErr error
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if aliveErr = exec.Command("kill", "-0", "--", "-"+strconv.Itoa(pgid)).Run(); aliveErr == nil {
+			break
+		}
+	}
+	if aliveErr != nil {
+		t.Fatalf("group %d not alive before cancel: %v", pgid, aliveErr)
 	}
 	cancel()
 	var ee *exec.ExitError

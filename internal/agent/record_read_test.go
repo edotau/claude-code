@@ -162,6 +162,34 @@ func TestRecordAliasesAndIdentityRules(t *testing.T) {
 	}
 }
 
+// Records already on disk keep their old provider, ran_identity, fallback and colon-form request keys readable.
+func TestDecodeOldRecordShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		check    func(Record) bool
+	}{
+		{"provider and identity", `{"id":"x","provider":"dev","ran_identity":"sp","account":"acct","fallback":"claude","fallback_policy":"all","ran_route":"databricks:dev"}`,
+			func(r Record) bool {
+				return r.Provider == "dev" && r.RanIdentity == "sp" && r.Fallback == "claude" && r.Account == "acct" && r.FallbackPolicy == "all"
+			}},
+		{"route profile beats provider", `{"id":"x","provider":"qa","ran_route":{"provider":"databricks","profile":"dev"}}`,
+			func(r Record) bool { return r.Provider == "dev" }},
+		{"legacy provider fills empty profile", `{"id":"x","provider":"qa","ran_route":{"provider":"databricks"}}`,
+			func(r Record) bool { return r.Provider == "qa" }},
+		{"fallback names", `{"fallback_from":"codex","fallback_mode":"none"}`,
+			func(r Record) bool { return r.Fallback == "codex" && r.FallbackPolicy == "none" }},
+		{"colon request provider", `{"request":{"Provider":"databricks:qa"}}`,
+			func(r Record) bool {
+				return r.Request.EffectiveRoute() == (route.Route{Provider: "databricks", Profile: "qa"}) && r.Request.Provider == "qa"
+			}},
+	} {
+		got, err := decodeRecord([]byte(tc.in))
+		if err != nil || !tc.check(got) {
+			t.Errorf("%s: got %+v err=%v", tc.name, got, err)
+		}
+	}
+}
+
 func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	setConfigDir(t)
 	dir := paths.DispatchDir()
