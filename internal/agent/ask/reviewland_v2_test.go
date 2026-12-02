@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/review"
+	"github.com/edotau/claude-code/internal/lanes/train"
 )
 
 func runGitV2(t *testing.T, dir string, args ...string) string {
@@ -158,5 +159,71 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	}
 	if got := runGitV2(t, mainDir, "show", "main:disjoint.txt"); got != "from-b" {
 		t.Fatalf("main:disjoint.txt = %q, want %q", got, "from-b")
+	}
+}
+
+func TestResolveLaneConflictVerdictCarryForward(t *testing.T) {
+	t.Run("carries clean verdict", func(t *testing.T) { runResolveConflictCase(t, true) })
+	t.Run("does not fabricate verdict", func(t *testing.T) { runResolveConflictCase(t, false) })
+}
+
+func runResolveConflictCase(t *testing.T, preReview bool) {
+	mainDir, store := initV2ReviewRepo(t)
+	ctx := context.Background()
+	laneA := makeV2Lane(t, store, "lane-a", "shared.txt", "from-a\n")
+	laneB := makeV2Lane(t, store, "lane-b", "shared.txt", "from-b\n")
+	cfg := train.Config{
+		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
+		NoVerify: true, SkipReviewCheck: true,
+	}
+	mustEnqueueV2(t, ctx, cfg, "lane-a", runGitV2(t, laneA, "rev-parse", "HEAD"))
+	tipB := runGitV2(t, laneB, "rev-parse", "HEAD")
+	st := review.NewStore(mainDir)
+	if preReview {
+		mustRecordV2Clean(t, ctx, st, laneBaseOID(ctx, laneB, mainDir, tipB), tipB)
+	}
+	res := mustEnqueueV2(t, ctx, cfg, "lane-b", tipB)
+	if len(res.Ejected) != 1 || !RecoverableV2Ejection(res.Ejected[0], tipB) {
+		t.Fatalf("expected recoverable conflict ejection, got %+v", res)
+	}
+	orig := v2ConflictResolver
+	v2ConflictResolver = func(_ context.Context, resDir, _ string, _ []string) error {
+		return os.WriteFile(filepath.Join(resDir, "shared.txt"), []byte("from-a+b\n"), 0o644)
+	}
+	t.Cleanup(func() { v2ConflictResolver = orig })
+	resolvedTip, err := ResolveLaneConflict(ctx, mainDir, laneB, tipB, "gemini", res.Ejected[0])
+	if err != nil {
+		t.Fatalf("ResolveLaneConflict: %v", err)
+	}
+	newPID := mustPatchID(t, ctx, st, runGitV2(t, mainDir, "rev-parse", "main"), resolvedTip)
+	v, found, err := st.Recorded(ctx, newPID)
+	if err != nil || found != preReview || (preReview && !v.Clean) {
+		t.Fatalf("verdict found=%v clean=%v err=%v, want preReview=%v", found, v.Clean, err, preReview)
+	}
+}
+
+func mustEnqueueV2(t *testing.T, ctx context.Context, cfg train.Config, name, tip string) train.EnqueueResult {
+	t.Helper()
+	res, err := train.EnqueueAndRun(ctx, cfg, name, tip)
+	if err != nil {
+		t.Fatalf("enqueue %s: %v", name, err)
+	}
+	return res
+}
+
+func mustPatchID(t *testing.T, ctx context.Context, st *review.Store, base, tip string) string {
+	t.Helper()
+	pid, err := st.PatchID(ctx, base, tip)
+	if err != nil || pid == "" {
+		t.Fatalf("patch id %s..%s: %q %v", base, tip, pid, err)
+	}
+	return pid
+}
+
+func mustRecordV2Clean(t *testing.T, ctx context.Context, st *review.Store, base, tip string) {
+	t.Helper()
+	pid := mustPatchID(t, ctx, st, base, tip)
+	if err := st.Record(ctx, tip, review.Verdict{PatchID: pid, Clean: true, Round: 1, CommitOID: tip}); err != nil {
+		t.Fatalf("record verdict: %v", err)
 	}
 }

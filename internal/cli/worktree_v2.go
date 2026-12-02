@@ -288,8 +288,8 @@ func v2RetryConflict(ctx context.Context, cfg train.Config, meta lane.Meta, reso
 	if err != nil {
 		return res, err
 	}
-	next.Landed = append(res.Landed, next.Landed...)
-	remaining := slices.DeleteFunc(res.Ejected, func(other train.Outcome) bool {
+	next.Landed = append(slices.Clone(res.Landed), next.Landed...)
+	remaining := slices.DeleteFunc(slices.Clone(res.Ejected), func(other train.Outcome) bool {
 		return other.Lane == e.Lane && other.TipOID == e.TipOID && other.Conflict
 	})
 	next.Ejected = append(remaining, next.Ejected...)
@@ -374,9 +374,12 @@ func v2AttemptResolution(ctx context.Context, store *lane.Store, cfg train.Confi
 }
 
 func v2RequeueConflict(ctx context.Context, store *lane.Store, cfg train.Config, resolver string, e train.Outcome) error {
-	meta, _, err := v2LaneHead(ctx, store, e.Lane)
+	meta, curTip, err := v2LaneHead(ctx, store, e.Lane)
 	if err != nil {
 		return err
+	}
+	if curTip != e.TipOID {
+		return fmt.Errorf("lane %s moved (%s != %s)", e.Lane, worktree.ShortOID(curTip), worktree.ShortOID(e.TipOID))
 	}
 	tip, err := ask.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
 	if err != nil {
