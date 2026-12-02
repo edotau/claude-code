@@ -31,6 +31,13 @@ import (
 
 // Create replaces `.claude/worktrees/<name>` with <root>/<repo>/<name>, printing the path; it fails CLOSED.
 func Create(in *core.Input) core.Result {
+	if res, ok := createV2(in); ok {
+		return res
+	}
+	return createV1(in)
+}
+
+func createV1(in *core.Input) core.Result {
 	var stderr bytes.Buffer
 	// The live payload carries only `name`; the documented worktree_path/branch are honored if they ever appear.
 	name := in.Nested("name")
@@ -82,6 +89,13 @@ func Remove(in *core.Input, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "worktree-remove: payload has no worktree_path")
 		return 1
 	}
+	if code, ok := removeV2(in, path, stderr); ok {
+		return code
+	}
+	return removeV1(path, stderr)
+}
+
+func removeV1(path string, stderr io.Writer) int {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(stderr, "worktree-remove: %s is already gone\n", path) // a stale registration is left to worktree clean
 		return core.ExitProceed

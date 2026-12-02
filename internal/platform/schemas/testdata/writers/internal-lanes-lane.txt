@@ -1,0 +1,2 @@
+internal/lanes/lane/helpers.go:finalizeMetaAndLock	unversioned: json: a lane's meta file beside its worktree, rewritten once its lock is taken
+internal/lanes/lane/helpers.go:writeReadyMarker	unversioned: text: the lane.ready timestamp marker a harness polls once async seeding ends

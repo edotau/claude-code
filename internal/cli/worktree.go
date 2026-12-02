@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -137,6 +138,9 @@ func cmdWorktreeList(repo *worktree.Repo, args []string) int {
 	format := helptext.FormatFlag(fs)
 	if code, done := helptext.Parse(fs, args); done {
 		return code
+	}
+	if adapter.EngineV2Enabled() {
+		return v2List(repo, *format)
 	}
 	entries, err := worktree.List(repo)
 	if err != nil {
@@ -304,6 +308,9 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree create: give exactly one name")
 	}
+	if adapter.EngineV2Enabled() {
+		return v2Create(repo, rest[0], *branch)
+	}
 	dest, err := worktree.Create(repo, rest[0], worktree.CreateOptions{Branch: *branch, Session: "cli", Log: os.Stderr})
 	if err != nil {
 		return helptext.Fail("worktree create: %v", err)
@@ -339,15 +346,15 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
-	if !worktree.ValidResolveAgent(*resolveAgent) {
-		return helptext.Fail("worktree land: --resolve-agent %q unknown (%s)", *resolveAgent, strings.Join(worktree.ResolveAgents(), "|"))
-	}
 	rest := fs.Args()
-	if *drain && len(rest) > 0 || !*drain && len(rest) != 1 {
-		return helptext.Fail("worktree land: give exactly one name (--drain takes none)")
+	if err := landArgsErr(*resolveAgent, rest, *drain); err != "" {
+		return helptext.Fail("worktree land: %s", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if adapter.EngineV2Enabled() {
+		return v2LandRun(ctx, repo, newV2Land(rest, *drain, *target, *verify, *noClean, *noVerify, *allowSlow))
+	}
 	if *drain {
 		return landDrain(ctx, repo, worktree.LandRequest{Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
 			NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify, AllowSlowTests: *allowSlow, Out: os.Stdout, Err: os.Stderr,
@@ -365,6 +372,17 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printLandPlan, ShowResolved: printResolved,
 	}
 	return landNamed(ctx, repo, req, *dryRun)
+}
+
+// landArgsErr describes a bad --resolve-agent or name count; "" when the arguments are valid.
+func landArgsErr(resolveAgent string, rest []string, drain bool) string {
+	if !worktree.ValidResolveAgent(resolveAgent) {
+		return fmt.Sprintf("--resolve-agent %q unknown (%s)", resolveAgent, strings.Join(worktree.ResolveAgents(), "|"))
+	}
+	if drain && len(rest) > 0 || !drain && len(rest) != 1 {
+		return "give exactly one name (--drain takes none)"
+	}
+	return ""
 }
 
 // landFlagsSet lists the named flags the caller set, as "--a --b"; "" when none.
@@ -392,7 +410,8 @@ func landNamed(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 	}
 	var landed string
 	var staged bool
-	req.AfterLand = func(head string) { landed = head }
+	snap := shadowBefore(ctx, repo, req.Name)
+	req.AfterLand = func(head string) { landed = head; shadowAfter(ctx, repo, snap, head) }
 	code := landUnderLease(ctx, repo, req, &staged)
 	if staged { // the lane lease is released, so the drainer can take it
 		printDrainer(worktree.EnsureDrainer(repo))
@@ -615,6 +634,9 @@ func cmdWorktreeClean(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree clean: give exactly one name")
 	}
+	if adapter.EngineV2Enabled() {
+		return v2Clean(repo, rest[0], *dryRun, *force, !*dryRun)
+	}
 	var result worktree.CleanResult
 	var err error
 	if *force {
@@ -657,6 +679,9 @@ func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
 		return code
 	}
 	apply := *yes && !*dryRun
+	if adapter.EngineV2Enabled() {
+		return v2Clean(repo, "", *dryRun, false, apply)
+	}
 	results, err := worktree.CleanAll(repo, apply)
 	if err != nil {
 		return helptext.Fail("worktree clean-all: %v", err)
