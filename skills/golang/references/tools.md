@@ -1,12 +1,12 @@
 # Go Tools: CLIs, Modules, CI, Observability
 
-Harness CLI, dependency APIs and lint: [go.md](../../../docs/reference/languages.md). Gates:
+Harness CLI, dependency APIs and lint: [languages.md → Go](../../../docs/reference/languages.md). Gates:
 [quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).
 
 ## CLI shape: a testable `run`
 
 `main` owns process exit; `run` takes args and streams. `os.Exit` skips defers.
-Harness command-table and CLI-stack rules: [go.md](../../../docs/reference/languages.md).
+Harness command-table and CLI-stack rules: [languages.md → Go](../../../docs/reference/languages.md).
 
 ### `flag` gotchas
 

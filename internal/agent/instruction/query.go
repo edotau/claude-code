@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -43,6 +44,7 @@ type QueryOptions struct {
 	BudgetChars int
 	MaxSections int
 	ExcludeKeys map[string]bool
+	SkipNative  bool // drop native sources (Claude Code loads them itself) before ranking and budgeting
 }
 
 // Hit is one ranked section returned from guidance.db.
@@ -132,6 +134,9 @@ func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m
 		if err := collectLexicalHits(ctx, db, match, opts, allowHarness, hits); err != nil {
 			return nil, err
 		}
+	}
+	if opts.SkipNative {
+		maps.DeleteFunc(hits, func(_ string, h Hit) bool { return m.Native(h.File) })
 	}
 	return rankAndPack(hits, opts, m.Budgets), nil
 }
@@ -334,7 +339,7 @@ func QueryPrompt(root, workdir, prompt string, workPaths []string, exclude map[s
 }
 
 // QueryPath runs deterministic PreToolUse glob matching for edited paths (<2 ms, no FTS).
-func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool) ([]Hit, error) {
+func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool, skipNative bool) ([]Hit, error) {
 	m, _, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() || len(filePaths) == 0 {
 		return nil, err
@@ -342,6 +347,7 @@ func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool
 	return Search(QueryOptions{
 		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
 		BudgetChars: m.Budgets.PathChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
+		SkipNative: skipNative,
 	})
 }
 

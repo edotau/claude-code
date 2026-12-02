@@ -220,10 +220,7 @@ func walkMarkdown(root string, tops []string) ([]string, error) {
 			rel, _ := filepath.Rel(root, p)
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				if rel == "skills/synced" {
-					return filepath.SkipDir
-				}
-				return nil
+				return skipWalkDir(rel, d.Name())
 			}
 			if d.Type().IsRegular() && filepath.Ext(p) == ".md" {
 				out = append(out, rel)
@@ -235,6 +232,14 @@ func walkMarkdown(root string, tops []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// skipWalkDir skips synced skills and hidden dirs (.git etc., reached from a "." root).
+func skipWalkDir(rel, name string) error {
+	if rel == "skills/synced" || (rel != "." && strings.HasPrefix(name, ".")) {
+		return filepath.SkipDir
+	}
+	return nil
 }
 
 func matchesAny(globs []string, rel string) bool {

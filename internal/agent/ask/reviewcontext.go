@@ -170,7 +170,7 @@ func (d *reviewLoop) rulesContext(files []string) string {
 	for i, f := range files {
 		abs[i] = filepath.Join(d.root, f)
 	}
-	hits, err := instruction.QueryPath(paths.ConfigDir(), d.cwd, abs, nil) // rules live in the config dir, not the repo
+	hits, err := instruction.QueryPath(paths.ConfigDir(), d.cwd, abs, nil, false) // rules live in the config dir, not the repo
 	if err != nil {
 		return ""
 	}

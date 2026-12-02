@@ -191,23 +191,39 @@ func (m Manifest) source(rel string) (SourceSpec, bool) {
 func (m Manifest) sectionGlobs(rel string) []string {
 	var out []string
 	for _, so := range m.Overrides[rel].Sections {
+		if so.Skip {
+			continue
+		}
 		out = append(out, so.Paths...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-// roots are the literal directories the source globs start in, the only trees the indexer walks.
+// roots are the dirs source globs start in ("." for a wildcard-led glob), minus roots a parent root covers.
 func (m Manifest) roots() []string {
-	var out []string
+	var all []string
 	for _, s := range m.Sources {
 		dir := s.Glob
 		if i := strings.IndexAny(dir, "*?[{"); i >= 0 {
 			dir = dir[:i]
 		}
 		dir = strings.TrimSuffix(path.Dir(dir+"x"), "/")
-		if dir != "." && !slices.Contains(out, dir) {
-			out = append(out, dir)
+		if !slices.Contains(all, dir) {
+			all = append(all, dir)
+		}
+	}
+	var out []string
+	for _, d := range all {
+		covered := false
+		for _, o := range all {
+			if o != d && (o == "." || strings.HasPrefix(d, o+"/")) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, d)
 		}
 	}
 	return out

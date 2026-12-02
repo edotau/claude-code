@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,12 +50,10 @@ func GuidancePath(in *core.Input) core.Result {
 	}
 	cwd := guidanceCWD(in)
 	seen := readGuidanceSeen(in.SessionID)
-	hits, err := instruction.QueryPath(paths.ConfigDir(), cwd, []string{fp}, seen)
+	skipNative := in.Agent() == core.AgentClaude // Claude Code already loads native sources itself
+	hits, err := instruction.QueryPath(paths.ConfigDir(), cwd, []string{fp}, seen, skipNative)
 	if err != nil {
 		return core.Result{}
-	}
-	if m, _, err := instruction.LoadManifest(paths.ConfigDir()); err == nil && in.Agent() == core.AgentClaude {
-		hits = slices.DeleteFunc(hits, func(h instruction.Hit) bool { return m.Native(h.File) }) // already loaded natively
 	}
 	if len(seen) > 0 { // a path match on a section already injected marks it used, outside the fresh budget
 		used, _ := instruction.QueryPathUsed(paths.ConfigDir(), cwd, []string{fp}, seen)
