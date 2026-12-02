@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -442,4 +443,79 @@ func TestIsHelperArgv(t *testing.T) {
 			t.Errorf("isHelperArgv(%v) = %v, want %v", c.argv, got, c.want)
 		}
 	}
+}
+
+// The one real-process integration test (Linux/macOS): a child with its cwd in a worktree is detected without stubs.
+func TestInUseByRealProcess(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("real-process detection is only implemented for linux and darwin")
+	}
+	t.Setenv("HOME", t.TempDir())
+	useRealProcessScan(t)
+	main := gitRepo(t)
+	repo, err := ResolveRepo(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest, err := Create(repo, "busy", CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("sleep", "30")
+	cmd.Dir = dest
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+
+	// Poll briefly: the child's /proc entry (or lsof's view) can lag the Start() call by a beat.
+	reason := pollInUse(t, dest, "InUseBy", func(r string) bool { return r != "" })
+	if reason == "" {
+		t.Fatal("want a refusal while the real sleep process has its cwd inside dest")
+	}
+	if !strings.Contains(reason, "in use by pid") {
+		t.Errorf("reason = %q, want the pid-based in-use message", reason)
+	}
+
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("kill sleep: %v", err)
+	}
+	_ = cmd.Wait()
+
+	if reason = pollInUse(t, dest, "InUseBy after kill", func(r string) bool { return r == "" }); reason != "" {
+		t.Fatalf("reason = %q, want clear after the process was killed", reason)
+	}
+}
+
+// useRealProcessScan swaps the TestMain stubs for the OS process scan and settles InUse on the first look.
+func useRealProcessScan(t *testing.T) {
+	t.Helper()
+	stubbedIn, stubbedUp, stubbedScan, origSettle := processesIn, parentOf, scanProcs, inUseSettle
+	// TestMain stubbed the scan; this test needs the OS one
+	if platformScan.procs != nil {
+		processesIn, parentOf, scanProcs = nil, platformScan.up, platformScan.procs
+	}
+	// the sleep never exits on its own; refuse on the first look
+	inUseSettle = 0
+	t.Cleanup(func() { processesIn, parentOf, scanProcs, inUseSettle = stubbedIn, stubbedUp, stubbedScan, origSettle })
+}
+
+// pollInUse calls InUseBy(dest) for up to 5s until done(reason) holds and returns the last reason.
+func pollInUse(t *testing.T, dest, label string, done func(string) bool) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var reason string
+	for time.Now().Before(deadline) {
+		var err error
+		reason, err = InUseBy(dest)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if done(reason) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return reason
 }

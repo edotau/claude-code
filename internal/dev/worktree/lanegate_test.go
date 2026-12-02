@@ -224,3 +224,38 @@ func TestPatchIDIgnoresRebaseLineShift(t *testing.T) {
 		t.Fatalf("after PatchID = %q, want %q (err=%v)", after, before, err)
 	}
 }
+
+// A final round already recorded on the lane's current change with no MEDIUM+ open is accepted, not rerun.
+func TestReviewOfAcceptsRecordedFinalRound(t *testing.T) {
+	_, main, wt := laneLandFixture(t)
+	landFixtureWrite(t, wt, "f.txt", "lane\n", "lane change")
+	target := headOf(main)
+	id, err := PatchID(t.Context(), wt, target)
+	if err != nil || id == "" {
+		t.Fatalf("patch id of the lane: %q %v", id, err)
+	}
+	var called []string
+	runLaneRound = func(_ context.Context, _ string, args []string) { called = append(called, args...) }
+	orig := LaneReviewReader
+	t.Cleanup(func() { LaneReviewReader, runLaneRound = orig, func(context.Context, string, []string) {} })
+	for _, tc := range []struct {
+		name     string
+		reviewed string
+		open     map[string]int
+		why      string
+		rerun    bool
+	}{
+		{"LOW only", id, map[string]int{"LOW": 1}, "", false},
+		{"open MEDIUM", id, map[string]int{"MEDIUM": 1}, "open findings", false},
+		{"another change", "other", nil, "did not review this lane's current change", true},
+	} {
+		called = nil
+		v := ReviewVerdict{ID: "r", Stop: "final", Found: true, Reviewed: tc.reviewed, Phase: "final", Open: tc.open}
+		LaneReviewReader = func(string) (ReviewVerdict, error) { return v, nil }
+		_, why, err := reviewOf(t.Context(), wt, target)
+		rerun := strings.Contains(strings.Join(called, " "), "--phase final")
+		if err != nil || !strings.Contains(why, tc.why) || (tc.why == "") != (why == "") || rerun != tc.rerun {
+			t.Errorf("%s: why %q rerun %v err %v; want %q rerun %v", tc.name, why, rerun, err, tc.why, tc.rerun)
+		}
+	}
+}

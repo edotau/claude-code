@@ -943,3 +943,66 @@ func TestLandUndoRebuildsDirectoryReplacedByFile(t *testing.T) {
 	}
 	requireFileContent(t, filepath.Join(dir, "d", "f"), "old\n")
 }
+
+// dirtyLandCases are a lane change landing on an uncommitted live edit: no overlap, a clean merge, a conflict.
+var dirtyLandCases = []struct {
+	name, laneFile, laneBody, liveBody string
+	want                               []string
+	conflict                           bool
+}{
+	{"other file", "b.txt", "feature\n", "mine\n", []string{"mine\n"}, false},
+	{"disjoint hunks merge", "f.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nTEN\n",
+		"ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n", []string{"ONE\n", "TEN\n"}, false},
+	{"same lines keep both with markers", "f.txt", "LANE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n",
+		"LIVE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n", []string{"<<<<<<<", "LIVE\n", "LANE\n", ">>>>>>>"}, true},
+}
+
+func TestLandDirtyTargetMergesBothSides(t *testing.T) {
+	const base = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
+	for _, tc := range dirtyLandCases {
+		t.Run(tc.name, func(t *testing.T) {
+			landFixtureLockEnv(t)
+			repo, main, wt := preflightFixtureSetup(t)
+			landFixtureWrite(t, main, "f.txt", base, "main grows f")
+			landFixtureRun(t, wt, "merge", "-q", "--ff-only", headOf(main))
+			landFixtureWrite(t, wt, tc.laneFile, tc.laneBody, "feature edits")
+			before := headOf(main)
+			writeLiveFile(t, main, "f.txt", tc.liveBody)
+			var out bytes.Buffer
+			outcome, err := Land(context.Background(), repo, LandRequest{
+				Name: "feature", Verify: "true", NoClean: true, Out: &out, Err: io.Discard, ShowPlan: func(*LandPlan) {},
+			})
+			if err != nil || outcome == nil || outcome.Blocked {
+				t.Fatalf("Land = %+v, %v; want it landed", outcome, err)
+			}
+			if headOf(main) == before || headOf(main) != headOf(wt) {
+				t.Fatalf("main HEAD = %s, want the lane head %s past %s", headOf(main), headOf(wt), before)
+			}
+			requireDirtyLandFiles(t, main, tc.laneFile, tc.laneBody, tc.want)
+			if marked := strings.Contains(out.String(), "conflict markers left in"); marked != tc.conflict {
+				t.Errorf("output %q: conflict note = %v, want %v", out.String(), marked, tc.conflict)
+			}
+		})
+	}
+}
+
+// requireDirtyLandFiles checks f.txt holds every want and, for a lane file other than f.txt, that it landed whole.
+func requireDirtyLandFiles(t *testing.T, main, laneFile, laneBody string, want []string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(main, "f.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laneFile == "b.txt" {
+		requireFileContent(t, filepath.Join(main, "b.txt"), laneBody)
+	}
+	for _, w := range want {
+		if !strings.Contains(string(got), w) {
+			t.Errorf("f.txt = %q, want it to hold %q", got, w)
+		}
+	}
+}
+
+type errFixtureSentinel struct{}
+
+func (errFixtureSentinel) Error() string { return "fixture sentinel error" }

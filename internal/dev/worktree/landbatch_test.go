@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -400,4 +401,67 @@ func TestDrainQueueConflictedLaneLandsThroughResolver(t *testing.T) {
 		t.Fatalf("resolver ran %d times, queue = %+v; want 1 and empty", resolved, left)
 	}
 	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
+}
+
+func TestDrainPlanDryRunLeavesQueueFileUntouched(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.txt")
+	if err := os.RemoveAll(laneDir(t, repo, "b")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(LandQueueFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	DrainPlan(t.Context(), repo, req)
+	after, err := os.ReadFile(LandQueueFile())
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("queue file changed by the dry run: %v\nbefore %s\nafter %s", err, before, after)
+	}
+}
+
+func TestCollapseLandConflictedLaneLandsThroughResolver(t *testing.T) {
+	for _, noClean := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no-clean=%t", noClean), func(t *testing.T) {
+			checkCollapseLandConflict(t, noClean)
+		})
+	}
+}
+
+func checkCollapseLandConflict(t *testing.T, noClean bool) {
+	t.Helper()
+	repo, _, req := drainFixture(t, "b.txt")
+	a, b := laneDir(t, repo, "a"), laneDir(t, repo, "b")
+	landFixtureWrite(t, a, "f.txt", "A\n", "feat: a edits f")
+	landFixtureWrite(t, b, "f.txt", "B\n", "feat: b edits f")
+	orig := runResolveAgent
+	t.Cleanup(func() { runResolveAgent = orig })
+	var agents []string
+	runResolveAgent = func(_ context.Context, agent, _, dir string, _ time.Duration) (askEnvelope, error) {
+		agents = append(agents, agent)
+		return askEnvelope{}, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("AB\n"), 0o600)
+	}
+	req.NoClean, req.ResolveAgent = noClean, "pi"
+	res, err := CollapseLand(t.Context(), repo, CollapseRequest{
+		Collector: "col", Lanes: []string{"a", "b"}, Land: true, Out: req.Out,
+	}, req)
+	requireCollapseConflictResults(t, res, err)
+	if len(agents) != 1 || agents[0] != req.ResolveAgent || len(Queued(repo.Main)) != 0 {
+		t.Fatalf("agents %v, queue %+v; want requested agent and empty queue", agents, Queued(repo.Main))
+	}
+	if noClean {
+		if _, err := os.Stat(a); err != nil {
+			t.Fatalf("--no-clean removed picked lane: %v", err)
+		}
+	}
+	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
+}
+
+func requireCollapseConflictResults(t *testing.T, res []DrainResult, err error) {
+	t.Helper()
+	if err != nil || len(res) != 2 {
+		t.Fatalf("results %+v err %v", res, err)
+	}
+	if !res[0].Landed || !res[0].Batch || !res[1].Landed || res[1].Batch || res[1].Err != nil {
+		t.Fatalf("results %+v, want a in batch and b resolved alone", res)
+	}
 }
