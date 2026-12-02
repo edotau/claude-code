@@ -397,17 +397,20 @@ func QueryCommand(root, workdir, command string, exclude map[string]bool) ([]Hit
 	for i, key := range keys {
 		file, heading, _ := strings.Cut(key, "#")
 		rows, err := db.QueryContext(ctx, `SELECT file, heading, title, tier, scope, paths_json, tags, when_text, body, chars, priority
-			FROM sections WHERE file = ? AND heading = ?`, file, heading)
+			FROM sections WHERE file = ? AND heading = ? LIMIT 1`, file, heading)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			if sec, err := scanSection(rows); err == nil && !skipSection(sec, opts, allowHarness) {
-				hits[key] = Hit{Section: sec, Reason: "command", Score: 2000 - float64(i)} // manifest order
-			}
+		var sec Section
+		found := rows.Next()
+		if found {
+			sec, err = scanSection(rows)
 		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
 			return nil, err
+		}
+		if found && !skipSection(sec, opts, allowHarness) {
+			hits[key] = Hit{Section: sec, Reason: "command", Score: 2000 - float64(i)} // manifest order
 		}
 	}
 	return rankAndPack(hits, opts, m.Budgets), nil
