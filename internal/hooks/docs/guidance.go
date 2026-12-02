@@ -99,7 +99,12 @@ func emitFreshGuidance(sessionID string, hits []instruction.Hit) core.Result {
 			keys[i] = h.Key()
 		}
 		if added, err := core.SeenAddAll(guidanceSeenKind, sessionID, keys); err == nil { // on an error all are sent
-			fresh = slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool { return !slices.Contains(added, h.Key()) })
+			fresh = nil
+			for _, h := range hits { // each new key is sent once, at its first hit
+				if i := slices.Index(added, h.Key()); i >= 0 {
+					fresh, added = append(fresh, h), slices.Delete(added, i, i+1)
+				}
+			}
 		}
 	}
 	if len(fresh) == 0 {
