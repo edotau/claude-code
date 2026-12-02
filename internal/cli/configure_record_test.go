@@ -131,3 +131,16 @@ func TestModelPrefixRefused(t *testing.T) {
 		t.Errorf("qwen3:30b refused: %v", err)
 	}
 }
+
+// config_route is record-only: a dry run writes nothing, a real run stores it in the codex record's extras.
+func TestConfigureRecordRoute(t *testing.T) {
+	hosttest.PinScratch(t)
+	if code := cmdConfigure([]string{"agents", "codex", "config_route=session", "--dry-run"}); code != 0 ||
+		vault.GetAgentRecord("codex").Extras["config_route"] != "" {
+		t.Fatalf("config_route dry-run = exit %d, want 0 and nothing written", code)
+	}
+	if code := cmdConfigure([]string{"agents", "codex", "config_route=session"}); code != 0 ||
+		vault.GetAgentRecord("codex").Extras["config_route"] != "session" {
+		t.Errorf("config_route = exit %d, extras %v, want 0 and session", code, vault.GetAgentRecord("codex").Extras)
+	}
+}

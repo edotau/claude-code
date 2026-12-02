@@ -714,3 +714,19 @@ func TestCmdWorktreeLandQueuesHeadTest(t *testing.T) {
 		t.Fatalf("main HEAD %s (want %s), spool %+v, %v; want one test row over ./internal/bar", got, laneHead, items, err)
 	}
 }
+
+// worktree commit --list prints @id<TAB>path per dirty file without -m and commits nothing.
+func TestCmdWorktreeCommitList(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := gitRepoCLI(t)
+	t.Chdir(repo)
+	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
+	if code != 0 || out != "" {
+		t.Fatalf("clean: exit %d, out %q", code, out)
+	}
+	hosttest.WriteRel(t, repo, "a.txt", "one\n")
+	code, out, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
+	if f := strings.Split(strings.TrimSpace(out), "\t"); code != 0 || len(f) != 2 || f[1] != "a.txt" || !strings.HasPrefix(f[0], "@") {
+		t.Fatalf("list: exit %d, out %q", code, out)
+	}
+}
