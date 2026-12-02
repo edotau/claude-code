@@ -6,9 +6,11 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // maxOverlapPaths caps the shared paths listed per overlapping pair.
@@ -27,7 +29,19 @@ func (o Overlap) String() string {
 	if o.More > 0 {
 		more = fmt.Sprintf(" (+%d more)", o.More)
 	}
-	return fmt.Sprintf("overlap: %s and %s both touch %s%s", o.A, o.B, strings.Join(o.Paths, ", "), more)
+	paths := make([]string, len(o.Paths))
+	for i, p := range o.Paths {
+		paths[i] = safePath(p)
+	}
+	return fmt.Sprintf("overlap: %s and %s both touch %s%s", o.A, o.B, strings.Join(paths, ", "), more)
+}
+
+// safePath quotes a path holding control characters so it cannot forge advisory lines or drive the terminal.
+func safePath(p string) string {
+	if strings.IndexFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) }) < 0 {
+		return p
+	}
+	return strconv.Quote(p)
 }
 
 // CleanOwns normalizes owned paths to repo-relative slash form; keeps "." (root), drops empty/absolute/escaping.
@@ -81,8 +95,16 @@ func pathSet(ctx context.Context, m Meta) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
+	untracked, err := g.Read(ctx, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, false
+	}
 	set := append(slices.Clone(m.Owns), changed...)
+	set = append(set, textutil.SplitNUL(string(untracked))...)
 	for _, e := range status {
+		if e.XY == "??" { // collapsed untracked dirs; individual files come from ls-files
+			continue
+		}
 		set = append(set, e.Path)
 		if e.Orig != "" {
 			set = append(set, e.Orig)
