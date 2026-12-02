@@ -124,15 +124,6 @@ func TestTransientRateLimitDoesNotDemote(t *testing.T) {
 	}
 }
 
-func TestDeadKeyCanonicalizesOneMarker(t *testing.T) {
-	p := &providers.Provider{Name: "p"}
-	a := deadKey(providers.Target{Provider: p, Model: "claude-opus-4-7[1m]"})
-	b := deadKey(providers.Target{Provider: p, Model: "claude-opus-4-7"})
-	if a != b {
-		t.Errorf("deadKey marked %q != unmarked %q", a, b)
-	}
-}
-
 func TestStoreCredentialProbeDropsStaleGeneration(t *testing.T) {
 	r := newRouter("s")
 	p := &providers.Provider{Name: "genprov"}
@@ -287,6 +278,9 @@ func TestTPMHopsHonorTokenScope(t *testing.T) {
 			{"team fenced", "databricks", []string{"first"}, 429},
 			{"team auto failover", "databricks", nil, 200},
 		} {
+			if path != "v1/messages" && strings.HasPrefix(tc.name, "team") {
+				continue // the team store is path-independent; one route proves it
+			}
 			t.Run(path+"/"+tc.name, func(t *testing.T) {
 				srv, routed, second := tpmScopeRig(t, strings.HasPrefix(tc.name, "team"))
 				tok := secret

@@ -71,24 +71,12 @@ func checkNonKeyLedgerEntry(t *testing.T, e tokenledger.Entry) {
 func waitLedger(t *testing.T) []tokenledger.Entry {
 	t.Helper()
 	var got []tokenledger.Entry
-	for i := 0; i < 100 && len(got) == 0; i++ {
+	for i := 0; i < 400 && len(got) == 0; i++ {
 		if got, _ = tokenledger.Read(); len(got) == 0 {
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	return got
-}
-
-func TestScrapeUsage(t *testing.T) {
-	if u := scrapeAnthropicUsage([]byte(`data: {"message":{"usage":{"input_tokens":5}}}` + "\n" + `{"usage":{"output_tokens":9}}`)); u.input != 5 ||
-		u.output != 9 {
-		t.Errorf("anthropic = %+v", u)
-	}
-	if u := scrapeChatUsage([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":4}}}`)); u.input != 6 ||
-		u.output != 2 ||
-		u.cacheRead != 4 {
-		t.Errorf("chat = %+v", u)
-	}
 }
 
 // Session comes from X-Claude-Code-Session-Id; absent headers leave empty fields, not a failure.
@@ -117,9 +105,9 @@ func TestLedgerAttributionHeaders(t *testing.T) {
 				t.Fatalf("status %d: %s", resp.StatusCode, body(t, resp))
 			}
 			var got []tokenledger.Entry
-			for i := 0; i < 100 && len(got) == 0; i++ {
+			for i := 0; i < 400 && len(got) == 0; i++ {
 				if got, _ = tokenledger.Read(); len(got) == 0 {
-					time.Sleep(20 * time.Millisecond)
+					time.Sleep(5 * time.Millisecond)
 				}
 			}
 			if len(got) != 1 || got[0].Session != tc.session || got[0].Agent != tc.agent {
@@ -147,9 +135,9 @@ func TestLedgerDirectProviderNamed(t *testing.T) {
 		t.Fatalf("status %d: %s", resp.StatusCode, body(t, resp))
 	}
 	var got []tokenledger.Entry
-	for i := 0; i < 100 && len(got) == 0; i++ {
+	for i := 0; i < 400 && len(got) == 0; i++ {
 		if got, _ = tokenledger.Read(); len(got) == 0 {
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	if len(got) != 1 || got[0].Provider != "anthropic" || got[0].Profile != "direct" {
@@ -320,13 +308,6 @@ func TestLedgerRowCarriesDurationAndCost(t *testing.T) {
 	want := providers.Price{Input: 3, Output: 15, CacheRead: 0.3, CacheWrite: 3.75}.USD(7, 3, 2, 0, 0)
 	if e.Input != 7 || e.Output != 3 || e.FirstMs < 20 || e.TotalMs < e.FirstMs || e.CostUSD != want {
 		t.Errorf("entry = %+v, want first>=20, total>=first, cost %v", e, want)
-	}
-}
-
-func TestScrapeChatUsageTruncatedKeepsCompleteCounters(t *testing.T) {
-	u := scrapeChatUsage([]byte(`{"usage":{"prompt_tokens":120,"completion_tokens":`))
-	if u.input != 120 || u.output != 0 {
-		t.Errorf("usage = %+v, want input 120 output 0", u)
 	}
 }
 

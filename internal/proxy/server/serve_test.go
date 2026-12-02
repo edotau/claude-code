@@ -235,12 +235,12 @@ func TestServeStateAndEnsure(t *testing.T) {
 func waitRouterHealthy(t *testing.T) proxy.State {
 	t.Helper()
 	var st proxy.State
-	for range 100 {
+	for range 400 {
 		if s, ok := proxy.Running(context.Background()); ok {
 			st = s
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if st.Port == 0 || st.PID != os.Getpid() {
 		t.Fatalf("router never became healthy: %+v", st)
@@ -284,9 +284,9 @@ func TestServeClosesStreamsPastTheDrain(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, 0) }()
 	var st proxy.State
-	for i := 0; i < 100 && st.Port == 0; i++ {
+	for i := 0; i < 400 && st.Port == 0; i++ {
 		st, _ = proxy.Running(context.Background())
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	s, _ := proxy.ClientSecret()
 	req := testRequest(t, http.MethodPost, proxy.Base(st.Port)+"/p/up1/v1/messages",

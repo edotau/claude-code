@@ -37,8 +37,8 @@ func BenchmarkSwapped(b *testing.B) {
 
 // waitLog polls for sub: the request line is written just after the reply.
 func waitLog(log *lockedBuf, sub string) {
-	for i := 0; i < 100 && !strings.Contains(log.String(), sub); i++ {
-		time.Sleep(20 * time.Millisecond)
+	for i := 0; i < 400 && !strings.Contains(log.String(), sub); i++ {
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

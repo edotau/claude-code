@@ -145,44 +145,6 @@ func TestStreamErrClass(t *testing.T) {
 	}
 }
 
-// A terminal marker split across two reads is still seen; the same text escaped inside a delta is not.
-func TestTerminalWatchSplitAndEscapedMarkers(t *testing.T) {
-	var split terminalWatch
-	split.see([]byte(`data: {"type":"response.comp`))
-	split.see([]byte("leted\",\"response\":{}}\n\n"))
-	if !split.done {
-		t.Error("split response.completed not seen")
-	}
-	var text terminalWatch
-	text.see([]byte(`data: {"delta":"say \"response.completed\" now"}`))
-	if text.done {
-		t.Error("escaped marker inside a delta counted as terminal")
-	}
-}
-
-// Finding 1: the marker text as a payload value of a non-terminal event is not a finished stream.
-func TestTerminalWatchIgnoresMarkerInPayloadValue(t *testing.T) {
-	var w terminalWatch
-	w.see([]byte("data: {\"type\":\"content_block_delta\",\"delta\":\"message_stop\"}\n\n"))
-	w.see([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"response.completed\"}\n\n"))
-	if w.done {
-		t.Fatal("marker text inside a payload value counted as the terminal event")
-	}
-}
-
-// Finding 2: a terminal event cut off before its blank line is not a finished stream; the completed frame is.
-func TestTerminalWatchNeedsCompleteFrame(t *testing.T) {
-	var w terminalWatch
-	w.see([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n"))
-	if w.done {
-		t.Fatal("a terminal frame without its blank line counted as finished")
-	}
-	w.see([]byte("\n"))
-	if !w.done {
-		t.Fatal("a complete message_stop frame was not seen")
-	}
-}
-
 // A frame over the cap is dropped as not terminal and memory stays bounded; the next frame still counts.
 func TestTerminalWatchOverCapFrameNotTerminal(t *testing.T) {
 	var w terminalWatch
@@ -209,6 +171,12 @@ func TestTerminalWatchFrameShapes(t *testing.T) {
 		chunks []string
 		done   bool
 	}{
+		{"marker split across two reads", []string{"data: {\"type\":\"response.comp", "leted\",\"response\":{}}\n\n"}, true},
+		{"marker escaped inside a delta", []string{`data: {"delta":"say \"response.completed\" now"}`}, false},
+		{"marker text as a payload value", []string{"data: {\"type\":\"content_block_delta\",\"delta\":\"message_stop\"}\n\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"delta\":\"response.completed\"}\n\n"}, false},
+		{"terminal frame cut before its blank line", []string{"event: message_stop\ndata: {\"type\":\"message_stop\"}\n"}, false},
+		{"terminal frame completed by a later blank line", []string{"event: message_stop\ndata: {\"type\":\"message_stop\"}\n", "\n"}, true},
 		{"empty frame", []string{"\n\n"}, false},
 		{"comment-only frames", []string{": ping\n\n: pong\n\n"}, false},
 		{"comment line inside a terminal frame", []string{": c\nevent: message_stop\n\n"}, true},

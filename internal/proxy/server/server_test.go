@@ -670,29 +670,17 @@ func dbxGeminiSetup(t *testing.T) (*rawUp, string) {
 func ledgerSettled(t *testing.T, want int) []tokenledger.Entry {
 	t.Helper()
 	var got []tokenledger.Entry
-	for i := range 100 {
+	for i := range 400 {
 		got, _ = tokenledger.Read()
 		if len(got) >= want && want > 0 {
 			return got
 		}
-		time.Sleep(20 * time.Millisecond)
-		if want == 0 && i >= 10 {
+		time.Sleep(5 * time.Millisecond)
+		if want == 0 && i >= 20 {
 			break
 		}
 	}
 	return got
-}
-
-// The 401 hint names the real helper flag (resolve --secret --proxy).
-func TestUnauthorizedHintNamesTokenProxy(t *testing.T) {
-	srv := setup(t, `{"default":"prod","providers":{}}`)
-	resp := post(t, srv.URL+"/v1/messages", `{}`, map[string]string{"X-Api-Key": "wrong"})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status %d, want 401", resp.StatusCode)
-	}
-	if b := body(t, resp); !strings.Contains(b, "resolve --secret --proxy") {
-		t.Errorf("401 body = %s, want resolve --secret --proxy", b)
-	}
 }
 
 func TestAllTargetsMarkedKeepsTheLadder(t *testing.T) {

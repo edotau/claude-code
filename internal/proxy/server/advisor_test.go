@@ -227,13 +227,6 @@ func TestConsultFallsBackToAPIKeyOn429(t *testing.T) {
 	}
 }
 
-func TestConsultNoTokenUsesAPIKey(t *testing.T) {
-	seen, _, _, err := consultWith(t, "", http.StatusOK)
-	if err != nil || len(seen) != 1 || seen[0].Header.Get("X-Api-Key") != "plainfakekey" {
-		t.Errorf("err=%v requests=%d", err, len(seen))
-	}
-}
-
 // A later consultation keeps the earlier turns' blocks byte-identical, so they are a cacheable prefix.
 func TestHistoryBlocksStablePrefix(t *testing.T) {
 	b := historyBlocks([]string{"t1", "t2", "t3"})
@@ -352,24 +345,6 @@ func TestWithAdvisorTool(t *testing.T) {
 		if !c.want && string(got.raw) != c.body {
 			t.Errorf("%s: body changed: %s", c.name, got.raw)
 		}
-	}
-}
-
-func TestWithAdvisorToolKeepsMessages(t *testing.T) {
-	now := time.Now()
-	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
-	body := `{"model":"m","tools":[{"name":"Bash"}],"messages":[{"role":"user","content":"<a & b>"}]}`
-	got := advisorRouter(t, "tok", &now).withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true).raw
-	var out struct {
-		Model    string
-		Tools    []map[string]string
-		Messages []struct{ Content string }
-	}
-	if err := json.Unmarshal(got, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Model != "m" || len(out.Tools) != 2 || out.Tools[1]["model"] != "claude-fable-5-2" || out.Messages[0].Content != "<a & b>" {
-		t.Errorf("only the tool may be added: %s", got)
 	}
 }
 

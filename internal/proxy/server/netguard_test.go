@@ -177,17 +177,6 @@ func TestDoBoundedHeaderTimeoutOverride(t *testing.T) {
 	}
 }
 
-// Finding 11: a repeated /d/ or /via/ prefix is a 400, never a silent replacement of the first.
-func TestStripViaRejectsDuplicatePrefix(t *testing.T) {
-	for _, path := range []string{"/d/a/d/b/p/x", "/via/h1/via/h2/p/x", "/d/a/via/h/d/b/p/x", "/via/h/d/a/via/h2/p/x"} {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, nil)
-		if _, ok := stripVia(w, req); ok || w.Code != http.StatusBadRequest {
-			t.Errorf("%s: ok=%t status=%d, want a 400", path, ok, w.Code)
-		}
-	}
-}
-
 // The dispatch tag is stripped only as a leading segment: a 128-char id passes, an empty or 129-char one is a 400.
 func TestStripViaDispatchSegmentShapes(t *testing.T) {
 	const maxID = 128 // the documented limit, deliberately not read from gateway
@@ -199,6 +188,10 @@ func TestStripViaDispatchSegmentShapes(t *testing.T) {
 		{"128-char id", "/d/" + id128 + "/p/x", "/p/x", " dispatch=" + id128, 0},
 		{"129-char id", "/d/" + id128 + "a/p/x", "", "", http.StatusBadRequest},
 		{"empty segment", "/d//p/x", "", "", http.StatusBadRequest},
+		{"duplicate d prefix", "/d/a/d/b/p/x", "", "", http.StatusBadRequest},
+		{"duplicate via prefix", "/via/h1/via/h2/p/x", "", "", http.StatusBadRequest},
+		{"d via d", "/d/a/via/h/d/b/p/x", "", "", http.StatusBadRequest},
+		{"via d via", "/via/h/d/a/via/h2/p/x", "", "", http.StatusBadRequest},
 		{"no path after the id", "/d/abc", "/", " dispatch=abc", 0},
 		{"tag after the profile segment is not a tag", "/p/up1/d/abc/v1/messages", "/p/up1/d/abc/v1/messages", "", 0},
 	} {

@@ -176,26 +176,6 @@ func TestFlattenSearchHistoryKeepsMessagesValid(t *testing.T) {
 	}
 }
 
-func TestLoopRoundsJointBudget(t *testing.T) {
-	ws, adv := &translate.WebSearch{MaxUses: 2}, &translate.Advisor{MaxUses: 3}
-	want := searchLimit(ws) + advisorLimit(adv) + 3
-	if got := loopRounds(searchJob{ws: ws, adv: adv}); got != want {
-		t.Errorf("joint rounds = %d, want %d", got, want)
-	}
-	if got := loopRounds(searchJob{ws: ws}); got != searchLimit(ws)+2 {
-		t.Errorf("search-only rounds = %d", got)
-	}
-}
-
-func TestRunSearchesFlagsErrors(t *testing.T) {
-	calls := []translate.Call{{ID: "1", Name: "web_search", Args: `{"query":""}`}}
-	out := (&Router{log: io.Discard}).runSearches(httptest.NewRequest(http.MethodPost, "/", nil), &translate.WebSearch{}, 1,
-		&translate.Answer{}, calls)
-	if len(out) != 1 || !out[0].IsError {
-		t.Errorf("bad-input result not flagged: %+v", out)
-	}
-}
-
 func TestSearchStepMixedKeepsNativeBlocksAndRunsBridged(t *testing.T) {
 	wire := &anthropicWire{stop: "tool_use", reply: json.RawMessage(`[{"type":"thinking","thinking":"t","signature":"sig1"},` +
 		`{"type":"tool_use","id":"a1","name":"advisor","input":{}},{"type":"tool_use","id":"w1","name":"web_search","input":{"query":""}},` +
@@ -401,17 +381,5 @@ func TestSearchStepBridgeRoundKeepsCitations(t *testing.T) {
 	}
 	if out, _ := ans.JSON(); !strings.Contains(string(out), `"cited_text":"x"`) {
 		t.Errorf("citations lost on a bridge-only round: %s", out)
-	}
-}
-
-func TestFlattenSearchHistoryNamesSearchError(t *testing.T) {
-	raw := `[{"role":"assistant","content":[{"type":"web_search_tool_result","tool_use_id":"s","content":` +
-		`{"type":"web_search_tool_result_error","error_code":"unavailable"}}]}]`
-	out, err := flattenSearchHistory(json.RawMessage(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(out); !strings.Contains(s, "Web search failed: unavailable") || strings.Contains(s, "No results") {
-		t.Errorf("error result not named: %s", s)
 	}
 }

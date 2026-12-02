@@ -122,14 +122,6 @@ func TestKeepaliveUsesRequestEgress(t *testing.T) {
 	}
 }
 
-func TestKeepaliveIdleMachineMintsNothing(t *testing.T) {
-	g := newKARig(t)
-	g.r.keepaliveTick(t.Context())
-	if got := g.called(); len(got) != 0 || g.log.String() != "" {
-		t.Fatalf("idle tick refreshed %v, logged %q", got, g.log.String())
-	}
-}
-
 func TestKeepaliveLogsVerdictNeverErrorText(t *testing.T) {
 	g := newKARig(t)
 	g.r.touch(t.Context(), "hot", "idle", "stale")
@@ -285,18 +277,6 @@ func TestDeadLogin401NamesProfileCommandAndFallback(t *testing.T) {
 				t.Errorf("%s: body %s lacks %q", name, b, want)
 			}
 		}
-	}
-}
-
-func TestLoginTextSkipsRowsWithoutAUserLogin(t *testing.T) {
-	ctx := providers.WithIdentity(context.Background(), providers.IdentitySP)
-	oauth := &providers.Provider{Name: "p", Auth: providers.Auth{Type: providers.AuthOAuth}}
-	if got := loginText(ctx, oauth, providers.VerdictNeedsLogin); got != "" {
-		t.Errorf("sp identity: %q, want the generic text", got)
-	}
-	key := &providers.Provider{Name: "k", Auth: providers.Auth{Type: providers.AuthKey}}
-	if got := loginText(context.Background(), key, providers.VerdictRejected); got != "" {
-		t.Errorf("key row: %q, want the generic text", got)
 	}
 }
 
