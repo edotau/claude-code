@@ -627,7 +627,10 @@ func TestResolveProfileFollowsTheRunSnapshot(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) { os.Exit(hosttest.Main(m)) }
+func TestMain(m *testing.M) {
+	oauth.RetryBackoff = time.Millisecond // a token endpoint answering 429/5xx must not cost 500ms per retry in any test
+	os.Exit(hosttest.Main(m))
+}
 
 func TestCheckAllAcceptsPositionalModel(t *testing.T) {
 	seedOverlay(t, "")
@@ -690,13 +693,15 @@ func TestProbeReportsCutOffBody(t *testing.T) {
 	}
 }
 
-// probeServer is a TLS probe endpoint that holds each reply for delay and counts requests.
-func probeServer(t *testing.T, delay time.Duration) *atomic.Int32 {
+// probeServer is a TLS probe endpoint that counts requests and holds each reply until barrier requests are in flight.
+func probeServer(t *testing.T, barrier int32) *atomic.Int32 {
 	t.Helper()
 	var n atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
-		time.Sleep(delay)
+		for end := time.Now().Add(5 * time.Second); n.Load() < barrier && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
 		_, _ = w.Write([]byte(anthropicStream))
 	}))
 	t.Cleanup(srv.Close)
@@ -716,8 +721,7 @@ func probeServer(t *testing.T, delay time.Duration) *atomic.Int32 {
 // Profiles probe concurrently, and rows keep the requested order.
 func TestCheckProfilesConcurrentInOrder(t *testing.T) {
 	seedOverlay(t, "")
-	const delay = 300 * time.Millisecond
-	n := probeServer(t, delay)
+	n := probeServer(t, 3) // serial probing never gets a third request in flight, so rows fail after the 5s hold
 	reg, err := providers.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -725,8 +729,8 @@ func TestCheckProfilesConcurrentInOrder(t *testing.T) {
 	names := []string{"p3", "p1", "p2"}
 	start := time.Now()
 	rows := checkProfiles(reg, names, "claude-haiku-5-5")
-	if took := time.Since(start); took >= 2*delay || n.Load() != 3 {
-		t.Fatalf("3 profiles took %s with %d probes; serial would be %s", took, n.Load(), 3*delay)
+	if took := time.Since(start); took >= 4*time.Second || n.Load() != 3 {
+		t.Fatalf("3 profiles took %s with %d probes; serial probing waits out the 5s barrier", took, n.Load())
 	}
 	for i, r := range rows {
 		if r.cell != "ok" {
