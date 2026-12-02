@@ -21,6 +21,8 @@ import (
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/adapter"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -381,24 +383,73 @@ func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, blockers []s
 	if len(tips) > 0 {
 		in.BaseRef = tips[0]
 	}
-	out, err := adapter.HandleCreate(context.Background(), in, log)
+	ctx := context.Background()
+	out, err := adapter.HandleCreate(ctx, in, log)
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
-	dir := out.Path
+	base, err := ls.stackBase(ctx, out.Path, id, head, out.Meta.Base, tips)
+	if err != nil {
+		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+	}
+	if err := ls.recordParents(ctx, repo.Main, out.Meta.Name, blockers); err != nil {
+		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+	}
+	ls.byID[id] = lane{dir: out.Path, base: base}
+	return ls.byID[id], nil
+}
+
+func (ls *laneSet) stackBase(ctx context.Context, dir, id, head, fork string, tips []string) (string, error) {
+	g := gitx.New(dir)
+	start, err := g.RevParse(ctx, "HEAD")
+	if err != nil {
+		return "", err
+	}
 	args := []string{"merge-base", "HEAD", head} // the fork point, also on a resumed lane
+	merged := true
 	if len(tips) > 0 {
-		if err = mergeTips(dir, tips); err != nil { // a conflict fails this task only
+		if err := mergeTips(dir, tips); err != nil { // a conflict fails this task only
 			ls.fail(id, err)
+			merged = false
 		}
 		args = []string{"rev-parse", "HEAD"}
 	}
-	base, err := proc.RunGit(context.Background(), dir, args...)
+	raw, err := g.Read(ctx, args...)
 	if err != nil {
-		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
+		return "", err
 	}
-	ls.byID[id] = lane{dir: dir, base: strings.TrimSpace(base)}
-	return ls.byID[id], nil
+	base := strings.TrimSpace(string(raw))
+	if len(tips) > 1 && merged {
+		// On resume, moving the base past existing task commits would silently omit them from landing.
+		if fork != "" && start != fork {
+			return fork, nil
+		}
+		if _, err := g.Write(ctx, "update-ref", refs.WorktreeBaseRef, base); err != nil {
+			return "", fmt.Errorf("record stacked base: %w", err)
+		}
+	}
+	return base, nil
+}
+
+func (ls laneSet) recordParents(ctx context.Context, mainDir, name string, blockers []string) error {
+	var parents []string
+	for _, blocker := range blockers {
+		if l, ok := ls.byID[blocker]; ok {
+			parents = append(parents, filepath.Base(l.dir))
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+	cmd := gitx.New(mainDir).Command(ctx, false, "hash-object", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(parents, "\n") + "\n")
+	raw, err := proc.OutputCapped(cmd)
+	if err != nil {
+		return fmt.Errorf("record blocker lanes: %w", err)
+	}
+	return refs.UpdateDirect(ctx, mainDir, refs.Update{
+		Op: refs.OpUpdate, Ref: refs.ParentRef(name), NewOID: strings.TrimSpace(string(raw)),
+	})
 }
 
 func (ls *laneSet) fail(id string, err error) {

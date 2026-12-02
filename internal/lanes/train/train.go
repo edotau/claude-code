@@ -2,8 +2,10 @@
 package train
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // QueueItem represents one lane entry in the target branch's land queue.
@@ -26,12 +29,14 @@ type QueueItem struct {
 	Lane     string
 	TipOID   string
 	BaseOID  string
+	Parents  []string
 	QueuedAt int64
 }
 
 // Outcome records the terminal disposition of a queued lane after a train pass.
 type Outcome struct {
 	Lane          string
+	TipOID        string
 	BeforeOID     string
 	AfterOID      string
 	Reason        string
@@ -171,12 +176,16 @@ func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcom
 	if err != nil || len(items) == 0 {
 		return nil, nil, err
 	}
+	defer func() {
+		setEjectionTips(ejected, items)
+		err = errors.Join(err, t.WriteEjections(ctx, ejected))
+	}()
 	pre, err := t.runStageA(ctx, headOID, items)
-	if err != nil {
-		return nil, nil, err
-	}
 	landed = append(landed, pre.alreadyLanded...)
 	ejected = append(ejected, pre.ejected...)
+	if err != nil {
+		return landed, ejected, err
+	}
 	if len(pre.candidates) == 0 {
 		return landed, ejected, nil
 	}
@@ -194,6 +203,77 @@ func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcom
 	landed = append(landed, advLanded...)
 	ejected = append(ejected, advEjected...)
 	return landed, ejected, err
+}
+
+func setEjectionTips(ejected []Outcome, items []QueueItem) {
+	tips := make(map[string]string, len(items))
+	for _, it := range items {
+		tips[it.Lane] = it.TipOID // Queue snapshots are oldest first, including superseded entries.
+	}
+	for i := range ejected {
+		ejected[i].TipOID = tips[ejected[i].Lane]
+	}
+}
+
+// WriteEjections persists terminal failures from every stage, including ladder verification.
+func (t *Train) WriteEjections(ctx context.Context, ejected []Outcome) error {
+	updates := make([]refs.Update, 0, len(ejected))
+	for _, out := range ejected {
+		update, err := t.ejectionUpdate(ctx, out)
+		if err != nil {
+			return err
+		}
+		updates = append(updates, update)
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return t.rw.Submit(ctx, updates...)
+}
+
+func (t *Train) ejectionUpdate(ctx context.Context, out Outcome) (refs.Update, error) {
+	receipt := refs.EjectionReceipt{
+		Lane: out.Lane, TipOID: out.TipOID, Reason: out.Reason, Conflict: out.Conflict,
+		ResolverDir: out.ResolverDir, GateFailed: out.GateFailed, ReviewBlocked: out.ReviewBlocked,
+	}
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		return refs.Update{}, fmt.Errorf("train: encode ejection for %s: %w", out.Lane, err)
+	}
+	cmd := t.git.Command(ctx, false, "hash-object", "-w", "--stdin")
+	cmd.Stdin = bytes.NewReader(data)
+	raw, err := proc.OutputCapped(cmd)
+	if err != nil {
+		return refs.Update{}, fmt.Errorf("train: write ejection for %s: %w", out.Lane, err)
+	}
+	return refs.Update{Op: refs.OpUpdate, Ref: refs.EjectedRef(out.Lane), NewOID: strings.TrimSpace(string(raw))}, nil
+}
+
+// ReadEjection returns a durable receipt; callers compare TipOID before acting on a previous pass's rejection.
+func ReadEjection(ctx context.Context, mainDir, laneName string) (Outcome, bool, error) {
+	ref := refs.EjectedRef(laneName)
+	entries, err := refs.ListPrefix(ctx, mainDir, ref)
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	for _, entry := range entries {
+		if entry.Ref != ref {
+			continue
+		}
+		data, err := gitx.New(mainDir).Read(ctx, "cat-file", "blob", entry.OID)
+		if err != nil {
+			return Outcome{}, false, err
+		}
+		var receipt refs.EjectionReceipt
+		if err := json.Unmarshal(data, &receipt); err != nil {
+			return Outcome{}, false, fmt.Errorf("train: decode ejection for %s: %w", laneName, err)
+		}
+		return Outcome{
+			Lane: receipt.Lane, TipOID: receipt.TipOID, Reason: receipt.Reason, Conflict: receipt.Conflict,
+			ResolverDir: receipt.ResolverDir, GateFailed: receipt.GateFailed, ReviewBlocked: receipt.ReviewBlocked,
+		}, true, nil
+	}
+	return Outcome{}, false, nil
 }
 
 func normalizeConfig(cfg Config) (Config, error) {

@@ -154,6 +154,27 @@ func LandedRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/landed"
 }
 
+// ParentRef holds a blob of newline-separated parent lane names.
+func ParentRef(lane string) string {
+	return LanesPrefix + TargetSlug(lane) + "/parent"
+}
+
+// EjectedRef holds the latest JSON ejection receipt for lane.
+func EjectedRef(lane string) string {
+	return LanesPrefix + TargetSlug(lane) + "/ejected"
+}
+
+// EjectionReceipt identifies the exact queued tip rejected by a train pass.
+type EjectionReceipt struct {
+	Lane          string `json:"lane"`
+	TipOID        string `json:"tip_oid"`
+	Reason        string `json:"reason"`
+	Conflict      bool   `json:"conflict"`
+	ResolverDir   string `json:"resolver_dir"`
+	GateFailed    bool   `json:"gate_failed"`
+	ReviewBlocked bool   `json:"review_blocked"`
+}
+
 // ListPrefix lists refs under prefix using GIT_OPTIONAL_LOCKS=0, sorted lexicographically by Ref.
 func ListPrefix(ctx context.Context, dir, prefix string) ([]Entry, error) {
 	if strings.TrimSpace(prefix) == "" {

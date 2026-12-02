@@ -93,6 +93,14 @@ func landReviewLoopV2(ctx context.Context, repo *worktree.Repo, d *reviewLoop, o
 	cfg := train.Config{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir, Out: os.Stderr,
 	}
+	// Avoid requeueing the rejected tip while its durable resolver is being used for recovery.
+	previous, found, err := train.ReadEjection(ctx, store.MainDir, laneName)
+	if err != nil {
+		return err
+	}
+	if found && recoverableV2Ejection(previous, tipOID) {
+		return recoverV2Conflict(ctx, store, cfg, d, laneName, tipOID, previous, out)
+	}
 	res, err := train.EnqueueAndRun(ctx, cfg, laneName, tipOID)
 	if err != nil {
 		return err
@@ -100,22 +108,57 @@ func landReviewLoopV2(ctx context.Context, repo *worktree.Repo, d *reviewLoop, o
 	return handleV2LandResult(ctx, store, cfg, d, laneName, tipOID, res, out, true)
 }
 
+func recoverableV2Ejection(out train.Outcome, tipOID string) bool {
+	return out.TipOID == tipOID && out.Conflict && out.ResolverDir != "" &&
+		paths.FileExists(filepath.Join(out.ResolverDir, ".git"))
+}
+
 func handleV2LandResult(ctx context.Context, store *lane.Store, cfg train.Config, d *reviewLoop,
 	laneName, tipOID string, res train.EnqueueResult, out io.Writer, allowResolve bool,
 ) error {
 	if !res.BecameLeader {
-		_, _ = fmt.Fprintf(out, "queued: %s (leader pid %d lands it)\n", laneName, res.LeaderPID)
-		return nil
+		var err error
+		res, err = observeV2QueuedResult(ctx, store.MainDir, laneName, tipOID, res, out)
+		if err != nil {
+			return err
+		}
 	}
 	printLoopTrainOutcomes(out, res)
 	ejected, ok := findEjectedOutcome(res.Ejected, laneName)
 	if !ok {
 		return nil
 	}
-	if ejected.Conflict && allowResolve && ejected.ResolverDir != "" {
+	if allowResolve && recoverableV2Ejection(ejected, tipOID) {
 		return recoverV2Conflict(ctx, store, cfg, d, laneName, tipOID, ejected, out)
 	}
 	return fmt.Errorf("lane %s ejected: %s", laneName, ejected.Reason)
+}
+
+func observeV2QueuedResult(ctx context.Context, mainDir, laneName, tipOID string,
+	res train.EnqueueResult, out io.Writer,
+) (train.EnqueueResult, error) {
+	_, _ = fmt.Fprintf(out, "queued: %s (leader pid %d lands it; check refs/lanes/%s/{landed,ejected})\n",
+		laneName, res.LeaderPID, refs.TargetSlug(laneName))
+	ejected, found, err := train.ReadEjection(ctx, mainDir, laneName)
+	if err != nil {
+		return res, err
+	}
+	if found && ejected.TipOID == tipOID {
+		res.Ejected = append(res.Ejected, ejected)
+		return res, nil
+	}
+	landedRef := refs.LandedRef(laneName)
+	entries, err := refs.ListPrefix(ctx, mainDir, landedRef)
+	if err != nil {
+		return res, err
+	}
+	for _, entry := range entries {
+		if entry.Ref == landedRef {
+			// A lane can be reused; this receipt alone does not identify the newly queued tip.
+			_, _ = fmt.Fprintf(out, "landed receipt: %s (%s)\n", laneName, shortOID(entry.OID))
+		}
+	}
+	return res, nil
 }
 
 func printLoopTrainOutcomes(out io.Writer, res train.EnqueueResult) {

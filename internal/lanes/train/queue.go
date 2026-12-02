@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -203,6 +204,76 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 		return nil, "", fmt.Errorf("train: resolve target %s: %w", t.cfg.TargetBranch, err)
 	}
 	return items, headOID, nil
+}
+
+func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]QueueItem, map[string]bool, error) {
+	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, refs.LanesPrefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	byRef := make(map[string]string, len(entries))
+	available := make(map[string]bool)
+	for _, e := range entries {
+		byRef[e.Ref] = e.OID
+		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
+			available[lane] = true
+		}
+	}
+	items = slices.Clone(items)
+	for i, it := range items {
+		items[i].Parents = nil
+		oid := byRef[refs.ParentRef(it.Lane)]
+		if oid == "" {
+			continue
+		}
+		data, err := t.git.Read(ctx, "cat-file", "blob", oid)
+		if err != nil {
+			return nil, nil, fmt.Errorf("train: read parents for %s: %w", it.Lane, err)
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if name := strings.TrimSpace(line); name != "" {
+				items[i].Parents = append(items[i].Parents, refs.TargetSlug(name))
+			}
+		}
+	}
+	return orderQueueParents(items), available, nil
+}
+
+// Cycles stay queued: visiting breaks recursion, while parentsAvailable prevents premature stacking.
+func orderQueueParents(items []QueueItem) []QueueItem {
+	byLane := make(map[string]QueueItem, len(items))
+	for _, it := range items {
+		byLane[refs.TargetSlug(it.Lane)] = it
+	}
+	seen := make(map[string]bool, len(items))
+	ordered := make([]QueueItem, 0, len(items))
+	var visit func(QueueItem)
+	visit = func(it QueueItem) {
+		name := refs.TargetSlug(it.Lane)
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, parent := range it.Parents {
+			if p, queued := byLane[parent]; queued {
+				visit(p)
+			}
+		}
+		ordered = append(ordered, it)
+	}
+	for _, it := range items {
+		visit(it)
+	}
+	return ordered
+}
+
+func parentsAvailable(it QueueItem, available map[string]bool) bool {
+	for _, parent := range it.Parents {
+		if !available[parent] {
+			return false
+		}
+	}
+	return true
 }
 
 func parseQueueRefSuffix(suffix string) (int64, string) {

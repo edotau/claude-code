@@ -25,14 +25,23 @@ type stageAResult struct {
 
 func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem) (stageAResult, error) {
 	var res stageAResult
+	items, available, err := t.queueWithParents(ctx, t.dedupQueueItems(ctx, items))
+	if err != nil {
+		return res, err
+	}
 	cur := headOID
-	for _, it := range t.dedupQueueItems(ctx, items) {
+	for _, it := range items {
+		if !parentsAvailable(it, available) {
+			continue
+		}
 		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
 		if t.isAlreadyLanded(ctx, headOID, it) {
-			_ = t.deleteQueueRefs(ctx, it)
-			res.alreadyLanded = append(res.alreadyLanded, Outcome{
-				Lane: it.Lane, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
-			})
+			out, err := t.recordAlreadyLanded(ctx, headOID, it)
+			if err != nil {
+				return res, err
+			}
+			res.alreadyLanded = append(res.alreadyLanded, out)
+			available[refs.TargetSlug(it.Lane)] = true
 			continue
 		}
 		if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
@@ -42,13 +51,14 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 			})
 			continue
 		}
-		nextOID, out := t.stackOneCandidate(ctx, headOID, cur, it)
+		nextOID, out := t.stackOneCandidate(ctx, cur, it)
 		if out != nil {
 			_ = t.deleteQueueRefs(ctx, it)
 			res.ejected = append(res.ejected, *out)
 			continue
 		}
 		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
+		available[refs.TargetSlug(it.Lane)] = true
 		cur = nextOID
 	}
 	return res, nil
@@ -132,7 +142,7 @@ func (t *Train) checkReviewBlocked(ctx context.Context, it QueueItem) (bool, str
 	return false, ""
 }
 
-func (t *Train) stackOneCandidate(ctx context.Context, headOID, curOID string, it QueueItem) (string, *Outcome) {
+func (t *Train) stackOneCandidate(ctx context.Context, curOID string, it QueueItem) (string, *Outcome) {
 	newTip, conflict, err := replayInMemory(ctx, t.git, curOID, it.BaseOID, it.TipOID)
 	if err != nil {
 		return "", &Outcome{
@@ -143,7 +153,7 @@ func (t *Train) stackOneCandidate(ctx context.Context, headOID, curOID string, i
 		}
 	}
 	if conflict {
-		resDir := t.provisionResolverWorktree(ctx, it.Lane, headOID)
+		resDir := t.provisionResolverWorktree(ctx, it.Lane, curOID)
 		return "", &Outcome{
 			Lane:        it.Lane,
 			BeforeOID:   curOID,
@@ -163,19 +173,22 @@ func replayInMemory(ctx context.Context, g *gitx.Runner, onto, base, tip string)
 	return g.ReplayFallback(ctx, onto, base, tip)
 }
 
-func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, headOID string) string {
+func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, curOID string) string {
 	if strings.TrimSpace(t.cfg.LanesRoot) == "" || !paths.SafeName(laneName) {
 		return ""
 	}
 	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", laneName)
 	if paths.FileExists(filepath.Join(resDir, ".git")) {
+		if _, err := gitx.New(resDir).Write(ctx, "checkout", "--detach", "--force", curOID); err != nil {
+			return ""
+		}
 		return resDir
 	}
 	if err := os.MkdirAll(filepath.Dir(resDir), 0o755); err != nil {
 		return ""
 	}
 	_, _ = t.git.Write(ctx, "worktree", "prune")
-	if _, err := t.git.Write(ctx, "worktree", "add", "--detach", resDir, headOID); err != nil {
+	if _, err := t.git.Write(ctx, "worktree", "add", "--detach", resDir, curOID); err != nil {
 		return ""
 	}
 	return resDir

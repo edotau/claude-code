@@ -47,7 +47,7 @@ func (t *Train) advanceTarget(ctx context.Context, headOID, targetCommit string,
 		return false, nil
 	}
 	ref := targetBranchRef(t.cfg.TargetBranch)
-	ups := make([]refs.Update, 0, 1+2*len(green))
+	ups := make([]refs.Update, 0, 1+3*len(green))
 	ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: ref, OldOID: headOID, NewOID: targetCommit})
 	ups = append(ups, buildReceiptAndQueueUpdates(green)...)
 	if err := t.rw.Submit(ctx, ups...); err != nil {
@@ -57,14 +57,25 @@ func (t *Train) advanceTarget(ctx context.Context, headOID, targetCommit string,
 }
 
 func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
-	ups := make([]refs.Update, 0, 2*len(green))
+	ups := make([]refs.Update, 0, 3*len(green))
 	for _, sl := range green {
 		if sl.item.Ref != "" {
 			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: sl.item.Ref, OldOID: sl.item.TipOID})
 		}
-		ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: refs.LandedRef(sl.item.Lane), NewOID: sl.afterOID})
+		ups = append(ups,
+			refs.Update{Op: refs.OpUpdate, Ref: refs.LandedRef(sl.item.Lane), NewOID: sl.afterOID},
+			refs.Update{Op: refs.OpDelete, Ref: refs.EjectedRef(sl.item.Lane)},
+		)
 	}
 	return ups
+}
+
+func (t *Train) recordAlreadyLanded(ctx context.Context, headOID string, it QueueItem) (Outcome, error) {
+	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: it, afterOID: headOID}})
+	out := Outcome{
+		Lane: it.Lane, TipOID: it.TipOID, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
+	}
+	return out, t.rw.Submit(ctx, updates...)
 }
 
 func isTargetMovedErr(err error) bool {
@@ -152,30 +163,44 @@ func (t *Train) verifyRestacked(ctx context.Context, oldHeadOID, newHeadOID stri
 }
 
 func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green []stackedLane) ([]stackedLane, []Outcome, []Outcome, error) {
+	items := make([]QueueItem, len(green))
+	for i, sl := range green {
+		items[i] = sl.item
+	}
+	items, available, err := t.queueWithParents(ctx, items)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	var replayed []stackedLane
 	var landed, ejected []Outcome
 	cur := newHeadOID
-	for _, sl := range green {
+	for _, it := range items {
 		if ctx.Err() != nil {
 			return replayed, landed, ejected, ctx.Err()
 		}
-		if t.isAlreadyLanded(ctx, newHeadOID, sl.item) {
-			_ = t.deleteQueueRefs(ctx, sl.item)
-			landed = append(landed, Outcome{
-				Lane: sl.item.Lane, BeforeOID: newHeadOID, AfterOID: newHeadOID, Reason: "already landed", Landed: true,
-			})
+		if !parentsAvailable(it, available) {
 			continue
 		}
-		nextOID, out := t.stackOneCandidate(ctx, newHeadOID, cur, sl.item)
+		if t.isAlreadyLanded(ctx, newHeadOID, it) {
+			out, err := t.recordAlreadyLanded(ctx, newHeadOID, it)
+			if err != nil {
+				return replayed, landed, ejected, err
+			}
+			landed = append(landed, out)
+			available[refs.TargetSlug(it.Lane)] = true
+			continue
+		}
+		nextOID, out := t.stackOneCandidate(ctx, cur, it)
 		if ctx.Err() != nil {
 			return replayed, landed, ejected, ctx.Err()
 		}
 		if out != nil {
-			_ = t.deleteQueueRefs(ctx, sl.item)
+			_ = t.deleteQueueRefs(ctx, it)
 			ejected = append(ejected, *out)
 			continue
 		}
-		replayed = append(replayed, stackedLane{item: sl.item, beforeOID: cur, afterOID: nextOID})
+		replayed = append(replayed, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
+		available[refs.TargetSlug(it.Lane)] = true
 		cur = nextOID
 	}
 	return replayed, landed, ejected, nil
@@ -287,6 +312,7 @@ func buildLandedOutcomes(landed []stackedLane) []Outcome {
 	for i, sl := range landed {
 		out[i] = Outcome{
 			Lane:      sl.item.Lane,
+			TipOID:    sl.item.TipOID,
 			BeforeOID: sl.beforeOID,
 			AfterOID:  sl.afterOID,
 			Reason:    "landed",
