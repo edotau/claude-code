@@ -322,7 +322,7 @@ func checkoutState(ctx context.Context, dir string) string {
 	}
 	h := sha256.New()
 	h.Write(diff)
-	for _, e := range strings.Split(string(st), "\x00") { // an edit to an untracked file changes neither status nor diff
+	for e := range strings.SplitSeq(string(st), "\x00") { // an edit to an untracked file changes neither status nor diff
 		if name, ok := strings.CutPrefix(e, "?? "); ok {
 			if fi, err := os.Stat(filepath.Join(strings.TrimSpace(string(top)), name)); err == nil {
 				fmt.Fprintf(h, "%s\x00%d\x00%d\x00", name, fi.Size(), fi.ModTime().UnixNano())
