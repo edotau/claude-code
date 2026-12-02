@@ -28,7 +28,7 @@ Claude Code reads these source files directly; external CLI projections refresh 
 
 ## Hard rules (always on)
 
-1. **`settings.json` is yours:** hand-edited, tracked in git; install never writes an existing one; lint only
+1. **`settings.json` is yours:** hand-edited, gitignored; install never writes an existing one; lint only
    reformats (`configure fmt`); reset via `claude-code configure restore` (`rules/harness/settings-management.md`).
 2. **Secrets live only in `state/vault.db` (`claude-code vault set`) or a provider's `auth.command`** — never in plain
    files, `settings.json`, commits or logs (`rules/harness/credentials-proxy.md` → Credentials).
