@@ -686,13 +686,16 @@ func TestRunAuthCommandFailures(t *testing.T) {
 }
 
 func TestRunAuthCommandTimeoutNotHeldByOrphanedPipe(t *testing.T) {
+	old := authDrainLimit
+	authDrainLimit = 300 * time.Millisecond
+	t.Cleanup(func() { authDrainLimit = old })
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	if _, err := runAuthCommand(ctx, &Provider{Name: "orphan-pipe"}, `sleep 25 | cat`); err == nil {
 		t.Fatal("expected a timeout error")
 	}
-	if d := time.Since(start); d > 12*time.Second {
+	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("runAuthCommand blocked %v on an orphaned pipe writer", d)
 	}
 }

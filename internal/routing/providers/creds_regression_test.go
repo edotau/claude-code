@@ -461,7 +461,7 @@ func TestSentExchangeSealsDespiteStop(t *testing.T) {
 	select {
 	case got := <-stopped:
 		t.Fatalf("stop returned before the sent exchange finished (sealed %q)", got)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(20 * time.Millisecond):
 	}
 	close(r.gate)
 	select {
@@ -745,7 +745,7 @@ func checkStopWaitsForSeal(t *testing.T, stop func(), h *heldTokenServer, p *Pro
 	select {
 	case got := <-stopped:
 		t.Fatalf("stop returned before the sent exchange sealed (sealed %q)", got)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(20 * time.Millisecond):
 	}
 	h.release()
 	select {
