@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -175,16 +176,21 @@ func (g *Gate) changedPkgArgSet(ctx context.Context, dir string, opt RunOptions,
 	if graph == nil {
 		return nil
 	}
-	raw := g.rawForTree(graph.TreeOID)
 	names, err := gitx.New(dir).DiffNames(ctx, opt.BaseOID, cmp.Or(opt.CommitOID, "HEAD"))
 	if err != nil {
 		return nil
 	}
-	chImps, _, _ := mapChangedFiles(dir, graph, raw, names)
-	changed := make(map[string]bool, len(chImps))
-	for imp := range chImps {
-		if info, ok := graph.Packages[imp]; ok {
-			changed[toPkgArg(info.Dir)] = true
+	// Only the package a file lives in counts as changed for the slow limit; packages whose tests merely
+	// name the file or its directory are run by Scope but are not this lane's to speed up (R21).
+	dirToPkg := make(map[string]string, len(graph.Packages))
+	for _, info := range graph.Packages {
+		dirToPkg[info.Dir] = info.ImportPath
+	}
+	changed := make(map[string]bool)
+	for _, f := range names {
+		f = filepath.ToSlash(strings.TrimPrefix(f, "./"))
+		if imp := nearestOwnerPkg(dirToPkg, path.Dir(f), f, strings.HasSuffix(f, ".go")); imp != "" {
+			changed[toPkgArg(graph.Packages[imp].Dir)] = true
 		}
 	}
 	return changed
@@ -196,12 +202,6 @@ func pkgSliceToSet(pkgs []string) map[string]bool {
 		out[p] = true
 	}
 	return out
-}
-
-func (g *Gate) rawForTree(treeOID string) []rawGoPkg {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.rawPkgs[treeOID]
 }
 
 func normalizePkgScope(scope []string) []string {

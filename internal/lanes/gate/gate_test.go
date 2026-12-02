@@ -243,9 +243,10 @@ func TestStampKeyForwardDepsAndGoSum(t *testing.T) {
 
 func TestSlowLimitSkipsUnchangedReverseImporter(t *testing.T) {
 	repoDir, _, _ := initGoRepoWithTwoPkgs(t)
-	writeRepoFile(t, repoDir, "pkg/b/b_test.go", "package b\nimport (\"testing\"; \"time\")\nfunc TestUse(t *testing.T) { time.Sleep(350 * time.Millisecond); if Use() != 1 { t.Fatal() } }\n")
+	writeRepoFile(t, repoDir, "pkg/b/b_test.go", "package b\nimport (\"testing\"; \"time\")\nconst guide = \"rules/guide.md\"\nfunc TestUse(t *testing.T) { time.Sleep(350 * time.Millisecond); if Use() != 1 { t.Fatal() } }\n")
 	baseOID := commitAll(t, repoDir, "make b slower")
 	writeRepoFile(t, repoDir, "pkg/a/a.go", "package a\nfunc Val() int { return 1 }\nfunc More() int { return 3 }\n")
+	writeRepoFile(t, repoDir, "rules/guide.md", "a file b's test only names\n") // named, not owned: b stays unchanged
 	commitOID := commitAll(t, repoDir, "touch only a")
 
 	g := New(repoDir, filepath.Join(repoDir, ".git"))
