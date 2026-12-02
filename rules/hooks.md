@@ -36,8 +36,8 @@ Telemetry: `docs/reference/hook-details-state.md` → Dispatcher telemetry; neve
 Codex/Copilot/agy lack ask, so ask becomes deny; other hooks are advisory unless marked blocking.
 
 Native pretools block; Gemini has no rtk rewrite, Stop block means continue, post notes do not reach model.
-OpenCode hosted hooks are advisory except plugin safety/placement; pure mode refuses bound pretool gates,
-and Stop/SessionEnd require observed tool calls. Plugin safety/placement/claim-check block before rtk;
+OpenCode hosted hooks are advisory except plugin safety; pure mode refuses bound pretool gates,
+and Stop/SessionEnd require observed tool calls. Plugin safety, placement and claim-check run before rtk;
 Claims detach; per-agent coverage is in the group reference above.
 
 **Pi · plugin:** only safety-scan, through the guard's seven tools and `hook PreToolUse --pi-guard`.
@@ -74,8 +74,9 @@ Safety/rtk/dispatch: `docs/reference/hook-details.md`.
 - **rtk-rewrite — Bash pre:** rewrite only if all gates allow both forms; veto/error/timeout fails open.
   Codex/OpenCode env-altered calls pass; Pi code mode bypasses; Claude rewrites all permission modes without
   `permissionDecision`. **bash-timeout — Claude Bash pre:** only raises wait timeout; never blocks.
-- **docs-placement — write/edit/Bash pre:** ordinary leaf Bash blocks become notes; Plan placement still blocks.
-  First plans need template headings. **docs-plan — post/Stop:** mirror/file approved plans; Bash ticks async;
+- **docs-placement — write/edit/Bash pre:** redirects a stray new markdown Write or notes it; never blocks, and a
+  panic, timeout or bad payload fails open. A first plan draft missing template headings gets them as a note.
+  **docs-plan — post/Stop:** mirror/file approved plans; Bash ticks async;
   scratch verification only, red stays open, coverage never ticks. Ready tasks get context, not a block.
 - **dispatch-effort — Agent/Task/Workflow pre:** retype pi to coworker; Codemode:off selects Claude, on/only may
   select coworker; whole-line header, not command flag. Pin tier model/effort, label, slots and recall together.

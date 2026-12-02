@@ -25,7 +25,7 @@ import (
 // pollCall is one Bash `agents result` call in a relay transcript and what its tool result showed.
 type pollCall struct {
 	job    string // the id argument as written, possibly a prefix
-	follow bool   // -f/--follow: the call waits for the job
+	follow bool   // -f: the call waits for the job
 	done   bool   // its result came back in the foreground
 	bgFile string // its result says it moved to the background, writing here
 }
@@ -45,7 +45,7 @@ func verbJob(cmd, verb string) (job string, follow, ok bool) {
 		}
 		for _, a := range toks[2:] {
 			switch {
-			case a == "-f" || a == "--follow":
+			case a == "-f":
 				follow = true
 			case job == "" && jobArgRe().MatchString(a):
 				job = a

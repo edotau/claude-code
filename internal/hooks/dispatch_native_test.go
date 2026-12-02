@@ -169,36 +169,6 @@ func TestLeafBashAllowLiftsPlacement(t *testing.T) {
 	}
 }
 
-// The lift is Bash-only and never lifts a Floor block (the Plan agent's plans-home confinement).
-func TestLeafBashAllowSkipsEditsAndFloor(t *testing.T) {
-	t.Setenv(proc.DispatchIDEnv, "")
-	block := func(floor bool) core.Runner {
-		return func(*core.Input) core.Result {
-			return core.Result{Decision: core.Block, Reason: "no", Rule: "r", Floor: floor}
-		}
-	}
-	cmd := map[string]any{"command": "x"}
-	bash := allowInput(t, "Bash", "a1", "", cmd)
-	main := allowInput(t, "Bash", "", "", cmd)
-	edit := allowInput(t, "Edit", "a1", "", map[string]any{"file_path": "/tmp/x.md"})
-	if r := leafBashAllow(block(false), bash); r.Decision != core.Allow || !strings.Contains(r.Context, "r\nno") {
-		t.Errorf("leaf Bash block: %+v, want allow with the rule and reason in the note", r)
-	}
-	if r := leafBashAllow(block(true), bash); r.Decision != core.Block {
-		t.Errorf("leaf Bash floor block lifted: %+v", r)
-	}
-	if r := leafBashAllow(block(false), edit); r.Decision != core.Block {
-		t.Errorf("leaf Edit block lifted: %+v", r)
-	}
-	if r := leafBashAllow(block(false), main); r.Decision != core.Block {
-		t.Errorf("main Bash block lifted: %+v", r)
-	}
-	t.Setenv(proc.DispatchIDEnv, "20261124T000000.000-codex") // a dispatched agent has no agent_id
-	if r := leafBashAllow(block(false), main); r.Decision != core.Allow {
-		t.Errorf("dispatched Bash block not lifted: %+v", r)
-	}
-}
-
 // A direct `hook Stop --docs-plan` call on Gemini emits the same Stop continuation block as the Stop dispatcher.
 func TestStopDocsPlanDirectMatchesDispatcher(t *testing.T) {
 	vaulttest.Use(t)

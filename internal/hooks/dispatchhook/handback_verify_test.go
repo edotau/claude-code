@@ -5,10 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/agent/inspect"
-	"github.com/edotau/claude-code/internal/agent/waves"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/hooks/lane"
@@ -76,36 +74,26 @@ func TestCheckoutTopResolvesSymlinks(t *testing.T) {
 	}
 }
 
-func TestVerifyLinesOneLineOnTimeout(t *testing.T) {
-	cut := waves.TaskCheck{Task: "2.4", Cmd: "go vet ./x", Skip: "not finished in 13 s; the commit-time verify still runs"}
-	none := waves.TaskCheck{Task: "2.4", Cmd: "-", Skip: "no checks ran"}
-	failed := waves.TaskCheck{Task: "2.4", Cmd: "go test ./x", Exit: 1, Saved: "out.txt"}
-	got := verifyLines([]waves.TaskCheck{failed, cut, none})
-	if len(got) != 2 || !strings.Contains(got[0], "FAIL") || !strings.Contains(got[1], "not finished") {
-		t.Errorf("got %q, want the failure then one not-finished line", got)
-	}
-}
-
 func TestHandbackVerifyNamesTaskAndCommit(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo, plan := planRepo(t)
 	in := &core.Input{CWD: repo}
 	lr := leafRead{scan: leafScan{brief: "Task: 1.2\nwire it"}}
-	got := handbackVerify(in, lr, time.Now()) // no owned edits: nothing is queued
+	got := handbackVerify(in, lr) // no owned edits: nothing is queued
 	if len(got) != 2 || got[0] != "verify 1.2: lane not resolved; not run" ||
 		!strings.HasPrefix(got[1], "commit+tick: claude-code worktree commit --task '1.2' --plan "+plan) {
 		t.Errorf("task brief: got %q, want one verify 1.2 line and one commit+tick naming it", got)
 	}
 	other := "Task 1.3 of " + plan + " wire it"
-	if got := handbackVerify(in, leafRead{scan: leafScan{brief: other}}, time.Now()); len(got) != 2 ||
+	if got := handbackVerify(in, leafRead{scan: leafScan{brief: other}}); len(got) != 2 ||
 		!strings.HasPrefix(got[0], "verify 1.3:") || !strings.Contains(got[1], "--plan "+plan) {
 		t.Errorf("named plan: got %q, want verify 1.3 on the named plan", got)
 	}
 	missing := "Task 1.2 of " + filepath.Join(filepath.Dir(plan), "2026-01-01-gone.md")
-	if got := handbackVerify(in, leafRead{scan: leafScan{brief: missing}}, time.Now()); got != nil {
+	if got := handbackVerify(in, leafRead{scan: leafScan{brief: missing}}); got != nil {
 		t.Errorf("unreadable named plan: got %q, want nothing, not another plan's task", got)
 	}
-	if got := handbackVerify(in, leafRead{scan: leafScan{brief: "just look around"}}, time.Now()); got != nil {
+	if got := handbackVerify(in, leafRead{scan: leafScan{brief: "just look around"}}); got != nil {
 		t.Errorf("no task: got %q, want nothing", got)
 	}
 }
@@ -123,7 +111,7 @@ func TestHandbackQueuesWithoutGo(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	in := &core.Input{CWD: repo, SessionID: "main-session"}
 	for range 2 {
-		lines := handbackVerify(in, leafRead{scan: leafScan{brief: "Task: 1.2\nwire it"}}, time.Now().Add(time.Minute))
+		lines := handbackVerify(in, leafRead{scan: leafScan{brief: "Task: 1.2\nwire it"}})
 		if len(lines) != 2 || !strings.Contains(lines[0], "queued for main batch") || !strings.Contains(lines[1], "commit+tick:") {
 			t.Fatalf("handback: %q", lines)
 		}
@@ -156,7 +144,7 @@ func TestHandbackRetainsCustomVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := &core.Input{CWD: repo, SessionID: "custom"}
-	lines := handbackVerify(in, leafRead{scan: leafScan{brief: "Task: 1.2"}}, time.Now())
+	lines := handbackVerify(in, leafRead{scan: leafScan{brief: "Task: 1.2"}})
 	if len(lines) == 0 || !strings.Contains(lines[0], "queued") {
 		t.Fatalf("handback: %v", lines)
 	}

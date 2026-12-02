@@ -66,7 +66,8 @@ var literalAssign = sync.OnceValue(func() *regexp.Regexp {
 
 // ExpandLiteralAssignments replaces $NAME and ${NAME} after a literal `NAME=value` statement with that value.
 func ExpandLiteralAssignments(cmd string) string {
-	for _, m := range literalAssign().FindAllStringSubmatchIndex(cmd, -1) {
+	// Last match first: a rewrite changes only the text after its own match, so the earlier indexes stay valid.
+	for _, m := range slices.Backward(literalAssign().FindAllStringSubmatchIndex(cmd, -1)) {
 		name, val := cmd[m[2]:m[3]], strings.Trim(cmd[m[4]:m[5]], `"'`)
 		ref := regexp.MustCompile(`\$\{` + name + `\}|\$` + name + `\b`)
 		cmd = cmd[:m[1]] + ref.ReplaceAllLiteralString(cmd[m[1]:], val)

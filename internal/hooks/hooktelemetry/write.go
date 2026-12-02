@@ -195,7 +195,7 @@ func pruneTelemetry(dir string, now time.Time) {
 	cutoff := now.AddDate(0, 0, -telemetryRetentionDays).Format(telemetryDateLayout)
 	for _, e := range entries {
 		name := filepath.Base(e)
-		if len(name) < len("telemetry-"+telemetryDateLayout+".jsonl") {
+		if len(name) < len("telemetry-"+telemetryDateLayout) {
 			continue
 		}
 		date, err := time.Parse(telemetryDateLayout, name[10:18])
@@ -203,7 +203,7 @@ func pruneTelemetry(dir string, now time.Time) {
 			continue
 		}
 		switch name[18:] {
-		case ".jsonl", ".jsonl.lock", ".pruned", ".dropped":
+		case ".jsonl", ".jsonl.lock", ".pruned", ".dropped", ".fold", ".fold.tmp":
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}

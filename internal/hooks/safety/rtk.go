@@ -17,7 +17,6 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/hooks/docs"
-	"github.com/edotau/claude-code/internal/hooks/wthook"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
 	"github.com/edotau/claude-code/internal/platform/settings"
@@ -118,7 +117,7 @@ func rtkOpencodeBashAllowsAll(perm any) bool {
 	return false
 }
 
-// rtkGatesAllow: every Bash PreToolUse module the agent runs allows in; agentBashAllow's lift is not applied here.
+// rtkGatesAllow: every Bash PreToolUse module the agent runs allows in.
 func rtkGatesAllow(in *core.Input) bool {
 	surface := "native"
 	if in.Agent() == core.AgentOpencode {
@@ -152,12 +151,9 @@ var rtkJudges = map[string]func(*core.Input) bool{
 	"safety-scan":   func(in *core.Input) bool { return Verdict(in) == core.Allow },
 	"bash-timeout":  func(*core.Input) bool { return true }, // only sets a timeout; never refuses
 	"guidance-path": func(*core.Input) bool { return true }, // only adds context for a triggered command; never refuses
-	"docs-placement": func(in *core.Input) bool {
-		r := docs.Placement(in) // its Bash path only reads git state
-		return r.Decision == core.Allow && r.UpdatedInput == nil
-	},
-	// ClaimCheck writes seen-store marks, so it is screened: it can refuse only a git add/commit/apply/am/mv
-	"worktree-claim-check": func(in *core.Input) bool { return !wthook.MayRefuse(in) },
+	// Placement never refuses; only its own command rewrite stops this one. Its Bash path only reads git state.
+	"docs-placement":       func(in *core.Input) bool { return docs.Placement(in).UpdatedInput == nil },
+	"worktree-claim-check": func(*core.Input) bool { return true }, // only adds notices; never refuses
 }
 
 // rtkWithCommand is in's real payload with only the command replaced, parsed as the gate entries do; nil on error.

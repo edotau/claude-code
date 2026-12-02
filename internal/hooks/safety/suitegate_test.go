@@ -31,7 +31,7 @@ var suiteRuns = []string{
 	"cargo test", "cargo test --workspace", "cargo test -- --nocapture",
 	"mvn test", "mvn clean test", "mvn test -DskipTests=false", "./mvnw test", "gradle test", "./gradlew test", "./gradlew clean test",
 	"claude-code worktree gate --run", "claude-code worktree gate --run --scope=''",
-	"claude-code worktree gate --run --scope=' , '", "claude-code worktree gate -run", "claude-code worktree gate --run=TRUE", "claude-code worktree land --full-verify",
+	"claude-code worktree gate --run --scope=' , '", "claude-code worktree gate -run", "claude-code worktree gate --run=TRUE",
 	"claude-code agents diff --check --all",
 }
 
@@ -75,7 +75,7 @@ var narrowRuns = []string{
 	"cargo test -pmycrate", "gradle --project-dir test tasks",
 	"gradle test --tests FooTest", "gradle build -x test", "gradle test -x test", "gradle test --exclude-task=test",
 	"claude-code worktree land", "claude-code worktree gate",
-	"claude-code worktree gate --run=false", "claude-code worktree land --full-verify=false",
+	"claude-code worktree gate --run=false",
 	"claude-code worktree gate --run --help", "claude-code worktree gate --run --run=false",
 	"make build", "make -n test", "make -ns test", "make --include-dir test build", "make lint",
 	"echo go test ./...", "echo 'make test'", "grep -rn 'go test ./...' docs", "git commit -m 'run go test ./...'",

@@ -140,8 +140,8 @@ var Registry = []Group{
 		{Name: "rtk-rewrite", Event: EventPreToolUse, Matcher: "Bash", Budget: 5 * sec, Agents: []string{"codex"}, Plugin: []string{"opencode"}},
 	}},
 	{Name: "docs", Events: []EventSpec{
-		// Root or ignored docs/ markdown is blocked, a new plan-named one goes to the plans home, a draft needs the template.
-		{Name: "docs-placement", Event: EventPreToolUse, Matcher: "Write|Edit|MultiEdit|Bash", Budget: 5 * sec, Blocks: true, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode"}},
+		// Root or ignored docs/ markdown is redirected or noted, a new plan-named one goes to the plans home; never blocks.
+		{Name: "docs-placement", Event: EventPreToolUse, Matcher: "Write|Edit|MultiEdit|Bash", Budget: 5 * sec, Agents: []string{"codex", "copilot", "gemini"}, Hosted: []string{"opencode"}, Plugin: []string{"opencode"}},
 		// Plan files by tool: Write|Edit mirrors, ExitPlanMode files, Bash ticks Task: trailers; Stop runs the watchdog.
 		{Name: "docs-plan", Event: EventPostToolUse, Matcher: "Write|Edit|ExitPlanMode|Bash", Async: "Bash", Budget: 10 * sec, Agents: []string{"gemini"}, Hosted: []string{"opencode"}},
 		{Name: "docs-plan", Event: EventStop, Budget: 5 * sec, Agents: []string{"gemini"}, Hosted: []string{"opencode"}},

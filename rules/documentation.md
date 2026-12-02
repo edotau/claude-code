@@ -71,5 +71,5 @@ whether tracked or ignored.
 A native Write of a new stray markdown is redirected (updatedInput, noted) to its dated plan or report home; other
 tools and agents proceed with a note naming the exact dated path, a free-form plan draft with the template as a note.
 The `Plan` subagent may write only to the plans home and to markdown anywhere in the memory store; a write elsewhere
-is redirected only when it is a single native Write of a new markdown file, otherwise it is denied.
+is redirected only when it is a single native Write of a new markdown file, otherwise it proceeds with a note.
 For a genuine repo doc the user requested, `touch <file> && git add -N <file>` (`-f` if ignored), then retry.

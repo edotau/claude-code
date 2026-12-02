@@ -137,8 +137,9 @@ func TestDispatchGateBlocksUnparseablePayload(t *testing.T) {
 // `hook PreToolUse` renders the unparseable-payload block as Claude's deny document; a valid payload is not denied.
 func TestRunEventGateBlocksUnparseablePayload(t *testing.T) {
 	flagHarness(t)
-	if code, out, _ := runFlags("PreToolUse", strings.NewReader(unparseable[0])); !denied(code, out) || !strings.Contains(out, "unreadable hook payload") {
-		t.Errorf("hook PreToolUse on a garbled payload: exit %d stdout %q; want a deny naming the payload", code, out)
+	// safety-scan is the PreToolUse module that still blocks; docs-placement no longer does.
+	if code, out, errb := runFlags("PreToolUse", strings.NewReader(unparseable[0]), "--safety-scan"); !denied(code, out) || !strings.Contains(out+errb, "unreadable hook payload") {
+		t.Errorf("hook PreToolUse on a garbled payload: exit %d stdout %q stderr %q; want a deny naming the payload", code, out, errb)
 	}
 	if code, out, errb := runFlags("PreToolUse", hosttest.BashPayload("ls -la")); denied(code, out) {
 		t.Errorf("hook PreToolUse on valid ls: exit %d stdout %q stderr %q; want no deny", code, out, errb)
@@ -266,7 +267,7 @@ func TestDeclaredModuleOnWrongEventDecidesByBlocks(t *testing.T) {
 
 // A gate whose blocking call outlasts its HookContext fails open before the dispatcher's timer calls it an overrun.
 func TestHookContextExpiresBeforeDispatcherBudget(t *testing.T) {
-	spec := specOf("docs-placement") // Blocks: an overrun would block the call
+	spec := specOf("docs-placement") // an overrun would skip the handler and lose its note
 	orig := core.HookMargin
 	t.Cleanup(func() { core.HookMargin = orig })
 	core.HookMargin = spec.Budget - 30*time.Millisecond // HookContext reads the registry budget: its deadline is 30ms in

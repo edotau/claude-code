@@ -863,7 +863,7 @@ func Handback(in *core.Input) core.Result {
 	lr := readLeaf(leaf.AgentTranscriptPath, leafWants(&leaf), leaf.CWD)
 	lr.until = time.Now().Add(handbackWait)
 	res := leafGate(&leaf, id, lr)
-	return withVerify(in, res, handbackVerify(&leaf, lr, lr.until))
+	return withVerify(in, res, handbackVerify(&leaf, lr))
 }
 
 // The leaf-stop reaper: after a stop the gate lets through, kill the leaf's own leftover background shells.
@@ -959,14 +959,14 @@ func askTied(cmd string, rec agent.Record) bool {
 // askTask is the ask segment's agent and normalized task by ask's own grammar; "" task: stdin or none, nothing to tie.
 func askTask(seg string) (name, task string) {
 	seg = relayOutputMerge().ReplaceAllString(seg, "") // the relay's trailing 2>&1 is no part of the ask
-	full := relayWords(seg)
-	words := agentCommand(full)
-	_, file, err := relayInput(seg)
-	if err != nil || len(words) < 3 || askVerb(full) == "" {
+	argv, file, err := relayInput(seg)                 // argv ends before a `< file` redirect, glued (`<file`) or spaced
+	if err != nil {
 		return "", ""
 	}
-	if file != "" {
-		words = words[:len(words)-2]
+	full := unwrapRelay(argv)
+	words := agentCommand(full)
+	if len(words) < 2 || askVerb(full) == "" {
+		return "", ""
 	}
 	a, ok := ParseAskWords(words[2:])
 	if !ok {

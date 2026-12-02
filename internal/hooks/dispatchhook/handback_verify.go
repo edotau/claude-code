@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/inspect"
@@ -23,7 +22,7 @@ import (
 )
 
 // handbackVerify only queues work; the main agent owns the single batched validation pass.
-func handbackVerify(in *core.Input, lr leafRead, _ time.Time) []string {
+func handbackVerify(in *core.Input, lr leafRead) []string {
 	top := verifyTop(in.CWD, lr.scan.brief)
 	if top == "" {
 		return nil
@@ -87,7 +86,7 @@ func commitLine(lane, id, planPath string, files, dirty []string) string {
 			ids[i] = textutil.ShellQuote(f)
 		}
 	}
-	return "commit+tick: " + cd + "claude-code worktree commit --task '" + id + "' --plan " + planPath +
+	return "commit+tick: " + cd + "claude-code worktree commit --task " + textutil.ShellQuote(id) + " --plan " + textutil.QuoteSH(planPath) +
 		` --type "<feat|fix|docs|refactor|test|chore>"` + strings.Join(append([]string{""}, ids...), " ")
 }
 
@@ -105,19 +104,6 @@ func withAgentID(in *core.Input) *core.Input {
 	c := *in
 	c.AgentID = in.SubagentID()
 	return &c
-}
-
-// verifyLines is one line per finished check, then one line for the deadline cut; "no checks ran" is dropped after it.
-func verifyLines(checks []waves.TaskCheck) []string {
-	cut := slices.IndexFunc(checks, func(c waves.TaskCheck) bool { return strings.HasPrefix(c.Skip, "not finished") })
-	if cut >= 0 {
-		checks = checks[:cut+1]
-	}
-	lines := make([]string, 0, len(checks))
-	for _, c := range checks {
-		lines = append(lines, c.Line())
-	}
-	return lines
 }
 
 // checkoutTop is dir's git toplevel by stat walk; git runs only for a layout the walk cannot see (bare gitdir).

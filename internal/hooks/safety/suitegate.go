@@ -696,13 +696,13 @@ func makeDir(args []string, dir string) string {
 	return dir
 }
 
-// harnessSuite checks worktree gate/land and agents diff --check whole-suite forms, returning form and --dir.
+// harnessSuite checks worktree gate and agents diff --check whole-suite forms, returning form and --dir.
 func harnessSuite(args []string, agent bool) (string, string) {
 	rest, ok := harnessRest(args)
 	if !ok {
 		return "", ""
 	}
-	const wtForm = "claude-code worktree gate --run --scope <dirs you changed>, or worktree land without --full-verify"
+	const wtForm = "claude-code worktree gate --run --scope <dirs you changed>"
 	switch args[0] + " " + args[1] {
 	case "worktree gate":
 		if boolFlag(rest, "run") {
@@ -712,10 +712,6 @@ func harnessSuite(args []string, agent bool) (string, string) {
 			if agent {
 				return diffForm, flagValue(rest, "dir")
 			}
-		}
-	case "worktree land":
-		if boolFlag(rest, "full-verify") {
-			return wtForm, flagValue(rest, "dir")
 		}
 	case "agents diff":
 		if diffSuite(rest, agent) {

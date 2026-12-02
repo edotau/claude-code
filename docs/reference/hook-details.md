@@ -63,7 +63,8 @@ Existing lines, Bash and `.md`/`.mdx` do not count. A denied agent returns the l
 `worktree gate --run` without `--scope`. Narrowed runs pass: `go test -run '^TestName$'
 ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`.
 
-Whole-suite runs block in agents and linked worktrees; main in the main checkout passes. Leaves still follow R16.
+Whole-suite runs block in agents only; the main session's run in a linked worktree runs as typed with a note, and
+its run in the main checkout passes. Leaves still follow R16.
 
 **Read-only review (rule 6).** `Mode: read-only review` in a dispatch brief blocks writes through edit tools or Bash,
 including `git apply`, `git am` and `patch`; inspect-only forms such as `--check` pass.
@@ -104,8 +105,8 @@ Rewrites a command via `rtk rewrite` (chains included; exit 0/3 with changed out
 (else PATH); Claude rewrites in place in every permission mode, auto included, with no `permissionDecision`.
 Codex and opencode (plugin, after the guards allow) run `rtk hook
 <agent>` instead, never with `CODEMODE` on or only; the rewrite
-is offered only when every Bash PreToolUse gate the agent runs (`safety-scan`, `docs-placement`,
-`worktree-claim-check`; an unknown one stops it) allows both the raw and the rewritten command, any error runs the
+is offered only when every Bash PreToolUse gate the agent runs (`safety-scan`; `docs-placement` when it rewrites the
+command itself; an unknown one stops it) allows both the raw and the rewritten command, any error runs the
 command as typed, and copilot and agy are not hooked (agy judges its own rules on the rewritten text). On codex a
 matching dispatch ask or allow rule means no rewrite, and so does any `*.rules` file in `$CODEX_HOME/rules`,
 `/etc/codex/rules` or an absolute cwd ancestor's `.codex/rules` under which `codex execpolicy check` prompts on or
@@ -185,15 +186,8 @@ result|wait <id>` named whose record is this session's, started within 2 min aft
 agent and a prompt holding its brief. With no such id it binds a record only when exactly one of this session's
 records of the ask's agent has a prompt equal to the ask's whole task (parsed by `ask`'s own grammar, flags anywhere,
 `--` ends them; a stdin task ties nothing) and launched within 2 min after it; otherwise the report passes with an
-unattributed note naming the candidate ids, never held or refused. Every hold names `claude-code agents result -f <id>`
-to run once (never a sleep).
+unattributed note naming the candidate ids, never held or refused. A still-running note names
+`claude-code agents result <id>`.
 
-On Bash, only in a subagent of an external type (`relayLeaf`; a `claude` leaf and the main session pass), it
-refuses a poll of a finished job the leaf already handed back (`already reported: stop`) and a second follow poll of
-one job while the first is in flight or backgrounded with a live writer (`one poller only`). That leaf's Bash is
-limited to `claude-code` asks (never `worktree commit`: `a relay does not commit; the dispatched agent or the main
-session commits`), commands the shared judge allows, `gofmt -l`, and `go build|vet|test`
-(behind `rtk`, a bare `env`, `time [-p]`, `nice [-n N]` or `timeout [opts] N[smh]`) with `./` package patterns inside
-the repo and a short flag list: `-args`, writing or program-running flags, any `go build` but `./...` or `-o
-/dev/null`, and an inline or process `GOFLAGS`/`GOENV`/`GOWORK`/`GOBIN`/`GOCACHE`/`GOTOOLCHAIN` are refused (the relay
-shell's own env is invisible to the hook).
+A relay leaf's Bash polls are parsed only for that context line and the receipt; no Bash call of a relay is refused
+by the dispatch hooks.

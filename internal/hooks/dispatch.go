@@ -498,7 +498,7 @@ var native = map[string]core.Runner{
 	"rtk-rewrite":          safety.RTKRewrite,
 	"review-grep-exit":     quality.GrepExit,
 	"bash-timeout":         dispatchhook.BashTimeout,
-	"docs-placement":       placementRun,
+	"docs-placement":       docs.Placement,
 	"memory-start":         dispatchhook.WithDispatchLabels(memhook.Start),
 	"memory-recall":        dispatchhook.WithDispatchLabels(memhook.Recall),
 	"paths-resolve":        docs.ResolvePaths,

@@ -162,12 +162,12 @@ Debug with doctor, telemetry and a saved-payload single-module replay; read stat
   Pretools block; apply_patch claims too.
 - **Copilot/native:** safety, docs placement, claims/checks, paths, recall, memory start/update/end and format-stop.
   Pretools block.
-- **Gemini/agy/native:** safety, docs placement and claims/checks block; no rtk rewrite.
+- **Gemini/agy/native:** safety blocks; docs placement and claims/checks only note; no rtk rewrite.
   Plan mirror/tick, simplicity, memory start/update and format/reminder also run.
   SessionStart injects a system step; Stop block means continue; PostToolUse notes do not reach the model.
 - **OpenCode/hosted:** docs/paths/memory/format/review advisory; safety/placement run through the plugin.
   Pure mode is refused while a pretool gate is bound; Stop/SessionEnd require an observed tool call.
-- **OpenCode/plugin:** safety/placement/claim-check block, then rtk rewrite; claims run detached after edits.
+- **OpenCode/plugin:** safety blocks, placement and claim-check note, then rtk rewrite; claims run detached after edits.
 
 ## Dispatcher telemetry
 
@@ -186,8 +186,8 @@ These expand the synopsis in `rules/hooks.md` → Event → hook matrix without 
   Configuration and per-agent mechanics: `docs/reference/hook-details.md` → rtk-rewrite.
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
-- **docs-placement — write/edit/Bash PreToolUse:** `rules/documentation.md` → Placement; ordinary leaf Bash
-  blocks become notes, but Plan-agent placement still blocks. First plans need template headings.
+- **docs-placement — write/edit/Bash PreToolUse:** `rules/documentation.md` → Placement; it redirects
+  or notes and never blocks, Plan-agent writes included. First plans get the template as a note.
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.

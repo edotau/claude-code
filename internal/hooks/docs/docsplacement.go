@@ -35,7 +35,7 @@ var placementTools = map[string]bool{"write": true, "edit": true, "multiedit": t
 
 // withStray folds a stray-folder rewrite's command and notes into the result of the checks run on that command.
 func withStray(stray, res core.Result) core.Result {
-	if res.Decision == core.Block || (stray.UpdatedInput == nil && stray.SystemMessage == "") {
+	if stray.UpdatedInput == nil && stray.SystemMessage == "" {
 		return res
 	}
 	if res.UpdatedInput == nil {
