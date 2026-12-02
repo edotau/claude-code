@@ -117,15 +117,14 @@ func (s *Store) Recorded(ctx context.Context, patchID string) (Verdict, bool, er
 	return decodeVerdict(out)
 }
 
-// refExists reports whether ref resolves; git exits 1 with no output only when it is absent.
+// refExists reports whether the raw ref exists, even if dangling; show-ref --exists exits 2 only when absent.
 func (s *Store) refExists(ctx context.Context, ref string) (bool, error) {
-	_, err := s.runGit(ctx, false, nil, "rev-parse", "--verify", "--quiet", ref)
+	_, err := s.runGit(ctx, false, nil, "show-ref", "--exists", ref)
 	if err == nil {
 		return true, nil
 	}
-	var ge *gitError
 	var ee *exec.ExitError
-	if errors.As(err, &ge) && errors.As(err, &ee) && ee.ExitCode() == 1 && ge.stderr == "" {
+	if errors.As(err, &ee) && ee.ExitCode() == 2 {
 		return false, nil
 	}
 	return false, err
