@@ -134,6 +134,24 @@ func pinnedDiff(ctx context.Context, root, base, sha string) (string, bool) {
 	return commitContext(ctx, root, base) + out, true
 }
 
+// reconcileLaneBase updates st.Base from WorktreeBaseRef when a LaneBase ledger's lane was rebased between rounds.
+func reconcileLaneBase(ctx context.Context, root string, st reviewFile) (reviewFile, error) {
+	if !st.LaneBase {
+		return st, nil
+	}
+	oid, err := gitx.New(root).RevParse(ctx, refs.WorktreeBaseRef)
+	if err != nil || oid == "" || oid == st.Base {
+		return st, nil
+	}
+	tree := st.Tree
+	updated, err := updateReview(st.ID, func(s *reviewFile) error { s.Base = oid; return nil })
+	if err != nil {
+		return st, err
+	}
+	updated.Tree = cmp.Or(updated.Tree, tree)
+	return updated, nil
+}
+
 // staleRound: a committed base-scope lane's patch changed since the newest round; a same-patch replay updates Base.
 func (d *reviewLoop) staleRound(ctx context.Context) (bool, error) {
 	if d.conceptDir != "" || d.o.Uncommitted || len(d.st.Rounds) == 0 || d.st.Base == d.st.Head {

@@ -775,6 +775,9 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 		return st, nil, "", err
 	}
 	st.Tree = cmp.Or(st.Tree, paths.CanonDeep(root))
+	if st, err = reconcileLaneBase(ctx, root, st); err != nil {
+		return st, nil, "", err
+	}
 	head, _ := headOf(ctx, root)
 	var patch []byte
 	pinned := false

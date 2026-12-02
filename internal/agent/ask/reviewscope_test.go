@@ -261,4 +261,15 @@ func TestLaneScopeAndStaleRound(t *testing.T) {
 	if stale, err := d.staleRound(ctx); err != nil || !stale {
 		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}
+	// Rebase again and verify resumeReview reconciles moved WorktreeBaseRef and excludes upstream files.
+	hosttest.WriteRel(t, mainDir, "upstream2.txt", "up2\n")
+	runGitV2(t, mainDir, "add", "upstream2.txt")
+	runGitV2(t, mainDir, "commit", "-m", "upstream2")
+	newMain2 := runGitV2(t, mainDir, "rev-parse", "HEAD")
+	runGitV2(t, laneDir, "rebase", newMain2)
+	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain2)
+	resumed, patch, _, err := resumeReview(ctx, laneDir, laneDir, st.ID)
+	if err != nil || resumed.Base != newMain2 || strings.Contains(string(patch), "upstream2.txt") || !strings.Contains(string(patch), "lane.txt") {
+		t.Fatalf("resumeReview after rebase: base=%s want=%s err=%v patch=%q", resumed.Base, newMain2, err, string(patch))
+	}
 }
