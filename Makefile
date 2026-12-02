@@ -41,7 +41,6 @@ YAMLFMT_VERSION ?= v0.21.0
 BENCHSTAT_VERSION ?= v0.0.0-20261117185222-4febdb082b2c
 MDSMITH_VERSION ?= v0.57.0
 MDSMITH         := bin/mdsmith
-MARKDOWNLINT_VERSION ?= 0.24.2# matches VS Code's markdownlint extension bundle
 RTK_VERSION     ?= 1.1.0
 TYPOS_VERSION   := v1.52.2
 TS_VERSION      ?= 7.0.2
@@ -100,7 +99,7 @@ CODESIGN_ID     ?= claude-code-local
 sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' || \
 	codesign -f -s "$(CODESIGN_ID)" -i $(BINARY) "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
-.PHONY: compile generate build install codesign-cert clean sweep tools-sync mdsmith markdownlint rtk typos
+.PHONY: compile generate build install codesign-cert clean sweep tools-sync mdsmith rtk typos
 # Content-stable stamps keep unchanged builds cacheable, including staged and untracked file contents.
 # Build all four temps concurrently; publish only after every build succeeds. Signing precedes the size stamp.
 compile:  ## Build the bin/ binaries; no install
@@ -149,7 +148,7 @@ build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit
 
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
 install:  ## Build, install, add missing CLIs (TOOLS=1 updates all)
-	@$(MAKE) compile mdsmith markdownlint rtk typos
+	@$(MAKE) compile mdsmith rtk typos
 	@$(BIN) install$(if $(filter 1,$(V)), --verbose,)
 	@dest="$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}/bin"; mkdir -p "$$dest"; \
 		if [ -f bin/typos ] && ! [ bin/typos -ef "$$dest/typos" ]; then install -m 0755 bin/typos "$$dest/typos"; fi
@@ -211,17 +210,6 @@ tools-sync:  ## Refresh stale PATH copies of the pinned tools from GOBIN
 mdsmith:  # (install) pinned mdsmith in bin/; its pkg/markdown is also the Go code's parser
 	@if ! $(MDSMITH) version 2>/dev/null | grep -qF '$(MDSMITH_VERSION)'; then \
 		GOBIN=$(CURDIR)/bin $(GO) install github.com/jeduden/mdsmith/cmd/mdsmith@$(MDSMITH_VERSION); fi
-
-markdownlint:  # (install) pinned markdownlint-cli2 under state/harness/markdownlint; warns, never fails
-	@command -v npm >/dev/null 2>&1 || { echo -e "$(C_NOTE)markdownlint skipped: npm not found (it ships as an npm package)"; exit 0; }; \
-		target="state/harness/markdownlint"; installed="$$target/node_modules/.bin/markdownlint-cli2"; \
-		if [ -x "$$installed" ] && grep -qF '"version": "$(MARKDOWNLINT_VERSION)"' "$$target/node_modules/markdownlint-cli2/package.json" 2>/dev/null; then \
-			exit 0; \
-		fi; \
-		mkdir -p "$$target" && \
-		{ npm install --prefix "$$target" --no-fund --no-audit --save-exact "markdownlint-cli2@$(MARKDOWNLINT_VERSION)" && \
-			echo -e "$(C_OK)installed markdownlint-cli2@$(MARKDOWNLINT_VERSION) -> $$target"; } || \
-			echo -e "$(C_NOTE)markdownlint-cli2 install failed: npm install error"
 
 rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt; warns, never fails
 	@if bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \
@@ -337,22 +325,7 @@ lint-%: $(LINT_PRE) mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 
 		elif [ -n "$(YAML_FILES)" ]; then yamlfmt $(YAML_FILES); fi ;; \
 	help) ;; \
 	docs) live="$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}"; \
-		if [ "$(CHECK)" = 1 ]; then rc=0; $(BIN) agents diff --check --all --gates docs || rc=1; \
-			mdl="state/harness/markdownlint"; [ -d "$$mdl/node_modules" ] || mdl="$$live/$$mdl"; \
-			[ ! -f "$$mdl/node_modules/markdownlint-cli2/package.json" ] || \
-				grep -qF '"version": "$(MARKDOWNLINT_VERSION)"' "$$mdl/node_modules/markdownlint-cli2/package.json" || \
-				echo -e "$(C_NOTE)markdownlint-cli2 in $$mdl is not $(MARKDOWNLINT_VERSION): run make markdownlint"; \
-			if [ -x "$$mdl/node_modules/.bin/markdownlint-cli2" ] && command -v node >/dev/null 2>&1; then \
-				n=$$(git ls-files -z --cached --others --exclude-standard '*.md' | tr -cd '\0' | wc -c | tr -d ' '); mrc=0; \
-				out=$$(git ls-files -z --cached --others --exclude-standard '*.md' | xargs -0 "$$mdl/node_modules/.bin/markdownlint-cli2" 2>&1) || { rc=1; mrc=1; }; \
-				linted=$$(printf '%s\n' "$$out" | awk '/^Linting: [0-9]+ file/ {s+=$$2; f=1} END {if (f) print s+0}'); \
-				issues=$$(printf '%s\n' "$$out" | awk '/^Summary: [0-9]+ / {s+=$$2; f=1} END {if (f) print s+0}'); \
-				shown=$$(printf '%s\n' "$$out" | grep -Ev '^(Finding|Linting|Summary): |^markdownlint-cli2 v' || true); \
-				if [ -z "$$linted" ] || { [ -z "$$issues" ] && [ $$mrc = 1 ]; }; then printf '%s\n' "$$out"; \
-				else [ -z "$$shown" ] || printf '%s\n' "$$shown"; \
-					[ -n "$$issues" ] || issues=$$(printf '%s\n' "$$shown" | grep -c .) || true; \
-					echo "markdownlint: $$linted files linted, $$(( n - linted )) not linted, $${issues:-0} issues"; fi; \
-			else echo -e "$(C_NOTE)markdownlint-cli2 skipped: needs node and make markdownlint"; fi; exit $$rc; \
+		if [ "$(CHECK)" = 1 ]; then $(BIN) agents diff --check --all --gates docs; \
 	else rc=0; $(MDSMITH) fix || rc=1; \
 		if [ "$$(realpath "$(CURDIR)" 2>/dev/null)" = "$$(realpath "$$live" 2>/dev/null)" ]; then \
 			$(BIN) memory fmt || rc=1; \

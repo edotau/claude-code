@@ -21,7 +21,7 @@ import (
 const Width = 120
 
 const (
-	RulesFile   = ".markdownlint.json"       // rules: VS Code, markdownlint-cli2, mdsmith init
+	RulesFile   = ".markdownlint.json"       // rules: VS Code's markdownlint, mdsmith init
 	CLI2File    = ".markdownlint-cli2.jsonc" // ignores only
 	MdsmithFile = ".mdsmith.yml"
 )

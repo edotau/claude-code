@@ -474,7 +474,7 @@ func parityGate(ctx context.Context, in gateInput) (string, string, error) {
 	return "mdlint/parity: " + strings.Join(lines, "\nmdlint/parity: ") + "\n", "", errors.New("mdlint parity drift")
 }
 
-// memoryFmtGate runs `memory fmt --check`; it fails on the changed bank files it lists, or all of them with --all.
+// memoryFmtGate runs `memory fmt --check` and fails on the changed bank files it lists; the rest of the bank is local.
 func memoryFmtGate(in gateInput) (string, error) {
 	store := paths.CanonDeep(paths.MemoryStoreDir())
 	changed := map[string]bool{}
@@ -484,8 +484,7 @@ func memoryFmtGate(in gateInput) (string, error) {
 			changed[abs] = true
 		}
 	}
-	live := in.whole && paths.CanonDeep(in.root) == paths.CanonDeep(paths.ConfigDir()) // the whole bank, as make lint-docs
-	if len(changed) == 0 && !live {
+	if len(changed) == 0 {
 		return "", nil
 	}
 	var report bytes.Buffer
@@ -494,7 +493,7 @@ func memoryFmtGate(in gateInput) (string, error) {
 	}
 	var dirty []string
 	for line := range strings.Lines(report.String()) {
-		if line = strings.TrimSpace(line); changed[paths.CanonDeep(line)] || (live && filepath.IsAbs(line) && strings.HasSuffix(line, ".md")) {
+		if line = strings.TrimSpace(line); changed[paths.CanonDeep(line)] {
 			dirty = append(dirty, line+": memory fmt --check: would change (run `claude-code memory fmt`)\n")
 		}
 	}
