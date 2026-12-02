@@ -3,7 +3,6 @@ package providers
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/models"
@@ -178,19 +177,6 @@ func TestClaudeCodeError(t *testing.T) {
 		if err := ClaudeCodeError(rows[c.row], c.model); err != nil {
 			t.Errorf("%s/%s: err = %v, want nil", c.row, c.model, err)
 		}
-	}
-	// A Databricks GPT model whose fresh listing advertises anthropic/v1/messages rides the Anthropic route.
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if err := served.Save(served.Served{Profile: rows["serving"].Name, FetchedAt: time.Now(), Models: []served.ServedModel{
-		{ID: "databricks-gpt-6-1-sol", Ready: "READY", APITypes: []string{"openai/v1/responses", "codex/v1/responses", "anthropic/v1/messages"}},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := AnthropicRoute(rows["serving"], "databricks-gpt-6-1-sol"); !ok {
-		t.Error("AnthropicRoute(databricks-gpt-6-1-sol) = false, want true when anthropic/v1/messages is listed")
-	}
-	if err := ClaudeCodeError(rows["serving"], "databricks-gpt-6-1-sol"); err != nil {
-		t.Errorf("ClaudeCodeError(databricks-gpt-6-1-sol) = %v, want nil", err)
 	}
 }
 

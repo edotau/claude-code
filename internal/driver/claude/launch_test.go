@@ -1026,16 +1026,14 @@ func TestClaudeLaunchModelPickerIsTheProfilesLineup(t *testing.T) {
 	}
 }
 
-// Databricks profiles that serve Argon and GPT-6.1 Sol expose both in /model with behavesAs and without duplicates.
+// Databricks profiles that serve Argon expose it in /model with behavesAs and without duplicates.
 func TestClaudeLaunchModelPickerAddsServedArgon(t *testing.T) {
 	hermetic(t, `{"providers":{"databricks":{"dev":{"preset":"databricks","host":"https://dev.cloud.databricks.com","auth":{"type":"none"}}}}}`)
 	cacheDir := filepath.Join(paths.StateDir(), "preflight")
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cache := fmt.Sprintf(`{"schema":1,"profile":"dev","fetched_at":%q,"models":[`+
-		`{"id":"databricks-gemini-4-argon","task":"llm/v1/chat","ready":"READY","model_class":"gemini"},`+
-		`{"id":"databricks-gpt-6-1-sol","task":"llm/v1/chat","ready":"READY","api_types":["anthropic/v1/messages"],"model_class":"gpt"}]}`,
+	cache := fmt.Sprintf(`{"schema":1,"profile":"dev","fetched_at":%q,"models":[{"id":"databricks-gemini-4-argon","task":"llm/v1/chat","ready":"READY","model_class":"gemini"}]}`,
 		time.Now().UTC().Format(time.RFC3339))
 	if err := os.WriteFile(filepath.Join(cacheDir, "served-dev.json"), []byte(cache), 0o600); err != nil {
 		t.Fatal(err)
@@ -1051,18 +1049,14 @@ func TestClaudeLaunchModelPickerAddsServedArgon(t *testing.T) {
 		}
 		return doc.ModelPicker.Options
 	}
-	byModel := map[string]map[string]string{}
+	var argon map[string]string
 	for _, r := range readRows(agent.LaunchOptions{Provider: "dev"}) {
-		byModel[r["model"]] = r
-	}
-	for id, wantLabel := range map[string]string{
-		"databricks-gemini-4-argon": "Gemini 4 Argon (Databricks)",
-		"databricks-gpt-6-1-sol":    "GPT-6.1 Sol (Databricks)",
-	} {
-		r := byModel[id]
-		if r == nil || r["label"] != wantLabel || r["description"] != id+" (dev)" || r["behavesAs"] == "" {
-			t.Fatalf("%s picker row = %v; want label %q, description %q, behavesAs", id, r, wantLabel, id+" (dev)")
+		if r["model"] == "databricks-gemini-4-argon" {
+			argon = r
 		}
+	}
+	if argon == nil || argon["label"] != "Gemini 4 Argon (Databricks)" || argon["description"] != "databricks-gemini-4-argon (dev)" || argon["behavesAs"] == "" {
+		t.Fatalf("argon picker row = %v; want label, description, behavesAs", argon)
 	}
 	count := 0
 	for _, r := range readRows(agent.LaunchOptions{Provider: "dev", Model: "databricks-gemini-4-argon"}) {

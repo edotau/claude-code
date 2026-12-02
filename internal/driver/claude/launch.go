@@ -626,7 +626,7 @@ func setAutoModeModel(plan *agent.Plan, sel providers.Selection) {
 	plan.Set[key] = m
 }
 
-// modelPicker is the /model lineup: served aliases plus Databricks Gemini 4 Argon and GPT-6.1 Sol when served.
+// modelPicker is the /model lineup: served aliases plus Databricks Gemini 4 Argon when served.
 func modelPicker(sel providers.Selection) map[string]any {
 	var rows []map[string]string
 	opusID, _ := models.Alias(models.Opus)
@@ -674,7 +674,7 @@ func pickerRow(modelID, provider, profile, behavesAs string) map[string]string {
 }
 
 // databricksExtraPickerModels are non-Claude Databricks models added to /model when the profile serves them.
-var databricksExtraPickerModels = []string{"gemini-4-argon", "gpt-6-1-sol"}
+var databricksExtraPickerModels = []string{"gemini-4-argon"}
 
 // appendDatabricksPickerRows adds ready non-Claude Databricks models not already present in rows.
 func appendDatabricksPickerRows(rows []map[string]string, p *providers.Provider, behavesAs string) []map[string]string {
