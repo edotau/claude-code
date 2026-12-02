@@ -135,28 +135,29 @@ func pinnedDiff(ctx context.Context, root, base, sha string) (string, bool) {
 }
 
 // staleRound: a committed base-scope lane's patch changed since the newest round; a same-patch replay updates Base.
-func (d *reviewLoop) staleRound(ctx context.Context) bool {
+func (d *reviewLoop) staleRound(ctx context.Context) (bool, error) {
 	if d.conceptDir != "" || d.o.Uncommitted || len(d.st.Rounds) == 0 || d.st.Base == d.st.Head {
-		return false
+		return false, nil
 	}
 	r, base := d.st.Rounds[len(d.st.Rounds)-1], cmp.Or(d.st.Base, d.st.Head)
 	if r.ReviewedSHA == "" || r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
-		return false
+		return false, nil
 	}
 	if d.st.LaneBase {
 		if oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" && oid != base {
-			d.base = oid
-			if st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil }); uerr == nil {
-				d.st = st
+			st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil })
+			if uerr != nil {
+				return true, fmt.Errorf("persist replayed base: %w", uerr)
 			}
+			d.st, d.base = st, oid
 			if patchOf(d.root, oid) == r.ReviewedPatchID {
-				return false
+				return false, nil
 			}
 		}
 	}
 	loopLogf("round %d findings are stale: the lane's patch changed since %.12s was reviewed; no fix pass, the next round "+
 		"reviews the lane as it is", r.N, r.ReviewedSHA)
-	return true
+	return true, nil
 }
 
 // gitIn runs git in dir with a private index (when idx is set) and stdin, returning stdout; git does every restore.

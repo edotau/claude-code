@@ -616,7 +616,13 @@ func (d *reviewLoop) lastOpen() []roundFinding { return d.latest(settledRes) }
 
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
 	open := d.openFindings()
-	if len(open) == 0 || d.staleRound(ctx) { // not-run reviewers or a diverged lane: the next round reviews again
+	if len(open) == 0 { // a not-run reviewer left nothing to fix: the next round reviews again
+		return "", false
+	}
+	if stale, err := d.staleRound(ctx); err != nil {
+		loopLogf("ledger: %v", err)
+		return stopFixerFailed, true
+	} else if stale {
 		return "", false
 	}
 	fixRoot := cmp.Or(d.conceptDir, d.root)
