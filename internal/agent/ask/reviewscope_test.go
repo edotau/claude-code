@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
@@ -205,5 +206,59 @@ func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 		if hosttest.In(t, dir, "rev-parse", "HEAD") != head || !strings.Contains(hosttest.In(t, dir, "status", "--porcelain"), "a.txt") {
 			t.Errorf("baseline error moved HEAD or committed a.txt")
 		}
+	}
+}
+
+func TestLaneScopeAndStaleRound(t *testing.T) {
+	ctx := context.Background()
+	mainDir, store := initV2ReviewRepo(t)
+	laneDir := makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
+	laneBase := runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
+	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
+
+	// Clean linked lane: implicit scope and --base main use WorktreeBaseRef; explicit --uncommitted and narrower --base stay intact.
+	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "uncommitted"}, false); !ok || s.Kind != "base" || s.Ref != laneBase {
+		t.Fatalf("implicit clean lane = (%+v, %v); want base=%s", s, ok, laneBase)
+	}
+	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "uncommitted"}, true); ok || s.Kind != "uncommitted" {
+		t.Fatalf("explicit --uncommitted = (%+v, %v); want uncommitted", s, ok)
+	}
+	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "base", Ref: "main"}, false); !ok || s.Ref != laneBase {
+		t.Fatalf("--base main = (%+v, %v); want base=%s", s, ok, laneBase)
+	}
+	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "base", Ref: laneHead}, false); ok || s.Ref != laneHead {
+		t.Fatalf("narrower --base = (%+v, %v); want preserved %s", s, ok, laneHead)
+	}
+
+	// Same-patch rebase moves WorktreeBaseRef forward: staleRound adopts new base and keeps findings live; changed patch marks stale.
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	st, err := startReview(ctx, laneDir, laneHead, laneBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.LaneBase = true
+	pid := patchOf(laneDir, laneBase)
+	st.Rounds = []reviewRound{{N: 1, ReviewedSHA: laneHead, ReviewedPatchID: pid}}
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	// Advance main on a disjoint file and replay lane onto it (same patch-id, new base/HEAD).
+	hosttest.WriteRel(t, mainDir, "upstream.txt", "up\n")
+	runGitV2(t, mainDir, "add", "upstream.txt")
+	runGitV2(t, mainDir, "commit", "-m", "upstream")
+	newMain := runGitV2(t, mainDir, "rev-parse", "HEAD")
+	runGitV2(t, laneDir, "rebase", newMain)
+	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain)
+
+	d := &reviewLoop{root: laneDir, base: laneBase, st: st}
+	if stale, err := d.staleRound(ctx); err != nil || stale || d.base != newMain {
+		t.Fatalf("same-patch rebase: stale=%v err=%v base=%s; want false, nil, %s", stale, err, d.base, newMain)
+	}
+	// Diverge the lane's patch: staleRound must report stale=true so fixer skips old findings.
+	hosttest.WriteRel(t, laneDir, "lane.txt", "v2\n")
+	runGitV2(t, laneDir, "add", "lane.txt")
+	runGitV2(t, laneDir, "commit", "-m", "diverge")
+	if stale, err := d.staleRound(ctx); err != nil || !stale {
+		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}
 }
