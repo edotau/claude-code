@@ -457,48 +457,57 @@ func loadRecallWeights(path string) (map[string]float64, error) {
 		return nil, err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(f)
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	if tok != json.Delim('{') {
-		return nil, fmt.Errorf("recall learning: expected object, got %v", tok)
+	weights, rawDays, err := scanRecallLearning(json.NewDecoder(f))
+	if err != nil || weights != nil {
+		return weights, err
 	}
 	var days map[string]map[string]recallTally
-	var weights map[string]float64
+	if len(rawDays) > 0 {
+		if err := json.Unmarshal(rawDays, &days); err != nil {
+			return nil, err
+		}
+	}
+	return recallLearning{Days: days}.weights(), nil
+}
+
+// scanRecallLearning walks the top-level object; days stays raw so it is only decoded when weights are absent.
+func scanRecallLearning(dec *json.Decoder) (weights map[string]float64, rawDays json.RawMessage, err error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, nil, err
+	}
+	if tok != json.Delim('{') {
+		return nil, nil, fmt.Errorf("recall learning: expected object, got %v", tok)
+	}
 	for dec.More() {
 		k, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		switch k {
 		case "weights":
-			if err := dec.Decode(&weights); err != nil {
-				return nil, err
-			}
+			err = dec.Decode(&weights)
 		case "days":
-			if err := dec.Decode(&days); err != nil {
-				return nil, err
-			}
+			err = dec.Decode(&rawDays)
 		default:
 			var skip json.RawMessage
-			if err := dec.Decode(&skip); err != nil {
-				return nil, err
-			}
+			err = dec.Decode(&skip)
+		}
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	// More() is false at EOF too, so a truncated file must fail on the closing brace and trailing EOF.
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return nil, fmt.Errorf("recall learning: unterminated object: %v", err)
+	if tok, err = dec.Token(); err != nil {
+		return nil, nil, fmt.Errorf("recall learning: unterminated object: %w", err)
+	}
+	if tok != json.Delim('}') {
+		return nil, nil, fmt.Errorf("recall learning: unterminated object: got %v", tok)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("recall learning: trailing data after object: %v", err)
+		return nil, nil, fmt.Errorf("recall learning: trailing data after object: %v", err)
 	}
-	if weights != nil {
-		return weights, nil
-	}
-	return recallLearning{Days: days}.weights(), nil
+	return weights, rawDays, nil
 }
 
 func (s recallLearning) weights() map[string]float64 {
