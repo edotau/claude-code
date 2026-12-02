@@ -165,6 +165,9 @@ func TestMintCopyNoClipboardPrintsRouterNote(t *testing.T) {
 
 func TestSetPATStoresAndVerifies(t *testing.T) {
 	mintRow(t, 200)
+	if _, err := SetPAT(context.Background(), "mrow", "  "); err == nil {
+		t.Error("empty PAT accepted")
+	}
 	status, err := SetPAT(context.Background(), "mrow", "  qZppigokeaop  ")
 	if err != nil || status != "verified" {
 		t.Fatalf("status %q err %v", status, err)
@@ -196,7 +199,8 @@ func TestSetPATRejectedKeepsOldValue(t *testing.T) {
 	}
 }
 
-func TestSetPATRejectedWithoutOldDeletesSecret(t *testing.T) {
+// A rejected PAT with no previous value is deleted and the row's command auth is put back, not just oauth/m2m.
+func TestSetPATRejectedWithoutOldRestoresRow(t *testing.T) {
 	mintRow(t, 401)
 	if _, err := SetPAT(context.Background(), "mrow", "qZkkdhelagbg"); err == nil {
 		t.Fatal("want error")
@@ -204,18 +208,14 @@ func TestSetPATRejectedWithoutOldDeletesSecret(t *testing.T) {
 	if v, ok, _ := vault.ReadSecret(providers.SecretName(providers.GroupDatabricks, "mrow", providers.AuthPAT)); ok {
 		t.Errorf("rejected PAT left behind: %q", v)
 	}
-}
-
-func TestSetPATEmptyErrors(t *testing.T) {
-	mintRow(t, 200)
-	if _, err := SetPAT(context.Background(), "mrow", "  "); err == nil {
-		t.Error("empty PAT accepted")
+	if doc := overlayDoc(t); strings.Contains(doc, providers.AuthPAT) || !strings.Contains(doc, "printf") {
+		t.Errorf("command auth not restored after rejected PAT: %s", doc)
 	}
 }
 
-// TestSetPATReadFailureKeepsOldValue pins that an unreadable previous PAT aborts before anything is stored or deleted.
+// An unreadable previous PAT aborts SetPAT before any write: old value and command auth stay though the probe accepts.
 func TestSetPATReadFailureKeepsOldValue(t *testing.T) {
-	mintRow(t, 401)
+	mintRow(t, 200)
 	name := providers.SecretName(providers.GroupDatabricks, "mrow", providers.AuthPAT)
 	if err := vault.Store(name, "qZmipgbpmocm"); err != nil {
 		t.Fatal(err)
@@ -229,34 +229,8 @@ func TestSetPATReadFailureKeepsOldValue(t *testing.T) {
 	if v, ok, _ := vault.ReadSecret(name); !ok || v != "qZmipgbpmocm" {
 		t.Errorf("old PAT lost: %q ok=%v", v, ok)
 	}
-}
-
-// TestSetPATReadFailureRestoresAuthBlock pins that an aborted SetPAT leaves the row's command auth untouched.
-func TestSetPATReadFailureRestoresAuthBlock(t *testing.T) {
-	mintRow(t, 200)
-	name := providers.SecretName(providers.GroupDatabricks, "mrow", providers.AuthPAT)
-	if err := vault.Store(name, "qZmipgbpmocm"); err != nil {
-		t.Fatal(err)
-	}
-	goodKey := os.Getenv("HARNESS_VAULT_KEY")
-	t.Setenv("HARNESS_VAULT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
-	if _, err := SetPAT(context.Background(), "mrow", "qZppigokeaop"); err == nil {
-		t.Fatal("want a read error")
-	}
-	t.Setenv("HARNESS_VAULT_KEY", goodKey)
 	if doc := overlayDoc(t); strings.Contains(doc, providers.AuthPAT) || !strings.Contains(doc, "printf") {
 		t.Errorf("auth block not restored after aborted SetPAT: %s", doc)
-	}
-}
-
-// TestSetPATRejectedRestoresCommandAuth pins that a rejected PAT puts a command-auth row back, not just oauth/m2m.
-func TestSetPATRejectedRestoresCommandAuth(t *testing.T) {
-	mintRow(t, 401)
-	if _, err := SetPAT(context.Background(), "mrow", "qZkkdhelagbg"); err == nil {
-		t.Fatal("want error")
-	}
-	if doc := overlayDoc(t); strings.Contains(doc, providers.AuthPAT) || !strings.Contains(doc, "printf") {
-		t.Errorf("command auth not restored after rejected PAT: %s", doc)
 	}
 }
 

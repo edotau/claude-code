@@ -84,35 +84,6 @@ func candidatesOf(t *testing.T, cfg string) []cfgCandidate {
 	return cs
 }
 
-func TestHeaderlessKeysBelongToDefault(t *testing.T) {
-	cs := candidatesOf(t, "host = https://x.cloud.databricks.com\ntoken = t\n")
-	if len(cs) != 1 || cs[0].Name != "DEFAULT" || cs[0].Skip != defaultOnlySkip {
-		t.Fatalf("headerless cfg: want the DEFAULT skip row, got %+v", cs)
-	}
-}
-
-func TestEmptyDefaultHeaderIsNoDefault(t *testing.T) {
-	if cs := candidatesOf(t, "[DEFAULT]\n"); len(cs) != 0 {
-		t.Fatalf("empty [DEFAULT] must not yield a skip row, got %+v", cs)
-	}
-}
-
-func TestUnsupportedAndIncompleteProfilesSkipped(t *testing.T) {
-	cfg := "[azure]\nhost = https://a.example.cloud.databricks.com\nauth_type = azure-cli\n" +
-		"[m2m-nocid]\nhost = https://b.example.cloud.databricks.com\nauth_type = oauth-m2m\n" +
-		"[ids]\nhost = https://c.example.cloud.databricks.com\nauth_type = databricks-cli\naccount_id = 1234abcd-0000\nworkspace_id = 42\n"
-	got := candsOf(t, cfg)
-	if c := got["azure"]; c.Auth != "" || !strings.Contains(c.Skip, "unsupported auth_type") {
-		t.Errorf("azure = %+v", c)
-	}
-	if c := got["m2m-nocid"]; c.Auth != "" || c.Skip != "oauth-m2m profile without client_id" {
-		t.Errorf("m2m-nocid = %+v", c)
-	}
-	if c := got["ids"]; c.Auth != providers.AuthOAuth || c.AccountID != "1234abcd-0000" || c.WorkspaceID != "42" {
-		t.Errorf("ids = %+v", c)
-	}
-}
-
 func candsOf(t *testing.T, body string) map[string]cfgCandidate {
 	t.Helper()
 	cs := candidatesOf(t, body)
@@ -123,56 +94,72 @@ func candsOf(t *testing.T, body string) map[string]cfgCandidate {
 	return m
 }
 
-func TestParseInlineCommentsStripped(t *testing.T) {
-	m := candsOf(t, "[a]\nhost = https://a.example.cloud.databricks.com # prod ws\nclient_id = cid # id\nclient_secret = s ; sec\n")
-	c := m["a"]
-	if c.Host != "https://a.example.cloud.databricks.com" || c.ClientID != "cid" || c.Auth != providers.AuthM2M {
-		t.Errorf("a = %+v", c)
+// candCase is one cfg text and what its candidates must hold: count (-1 = any) and named fields of section sec.
+type candCase struct {
+	name, cfg, sec string
+	n              int
+	fields         map[string]any // field name -> want; "Skip~" wants a Skip substring
+	leak           string         // a value that must not reach any candidate
+}
+
+func candCases() []candCase {
+	const ex = ".example.cloud.databricks.com"
+	unsup := "[azure]\nhost = https://a" + ex + "\nauth_type = azure-cli\n[m2m-nocid]\nhost = https://b" + ex + "\nauth_type = oauth-m2m\n" +
+		"[ids]\nhost = https://c" + ex + "\nauth_type = databricks-cli\naccount_id = 1234abcd-0000\nworkspace_id = 42\n"
+	explicit := "[p]\nhost = https://p" + ex + "\nauth_type = pat\ntoken = t\nclient_id = c\nclient_secret = s\n" +
+		"[u]\nhost = https://u" + ex + "\nauth_type = databricks-cli\ntoken = t\n"
+	return []candCase{
+		{"headerless keys belong to DEFAULT", "host = https://x.cloud.databricks.com\ntoken = t\n", "DEFAULT", 1,
+			map[string]any{"Skip": defaultOnlySkip}, ""},
+		{"empty [DEFAULT] yields no skip row", "[DEFAULT]\n", "", 0, nil, ""},
+		{"DEFAULT-only file skips without its value", "[DEFAULT]\nhost = https://d" + ex + "\ntoken = qZjooaelliig\n", "DEFAULT", -1,
+			map[string]any{"Skip": defaultOnlySkip, "Auth": ""}, "qZjooaelliig"},
+		{"unsupported auth_type skipped", unsup, "azure", -1, map[string]any{"Auth": "", "Skip~": "unsupported auth_type"}, ""},
+		{"m2m without client_id skipped", unsup, "m2m-nocid", -1, map[string]any{"Auth": "", "Skip": "oauth-m2m profile without client_id"}, ""},
+		{"account and workspace ids kept", unsup, "ids", -1,
+			map[string]any{"Auth": providers.AuthOAuth, "AccountID": "1234abcd-0000", "WorkspaceID": "42"}, ""},
+		{"inline comments stripped", "[a]\nhost = https://a" + ex + " # prod ws\nclient_id = cid # id\nclient_secret = s ; sec\n", "a", -1,
+			map[string]any{"Host": "https://a" + ex, "ClientID": "cid", "Auth": providers.AuthM2M}, ""},
+		{"quoted values unquoted", "[q]\nhost = \"https://q" + ex + "\"\nclient_id = 'cid-q'\nclient_secret = \"s\"\n", "q", -1,
+			map[string]any{"Host": "https://q" + ex, "ClientID": "cid-q", "Skip": ""}, ""},
+		{"header with trailing comment", "[x] # work\nhost = https://x" + ex + "\n", "x", -1, map[string]any{"Host": "https://x" + ex}, ""},
+		{"duplicate section merges, last wins", "[d]\nhost = https://old" + ex + "\n[e]\nhost = https://e" + ex + "\n[d]\nhost = https://new" + ex +
+			"\nclient_id = c\n", "d", -1, map[string]any{"Host": "https://new" + ex, "ClientID": "c"}, ""},
+		{"explicit pat wins over inferred m2m", explicit, "p", -1, map[string]any{"Auth": providers.AuthPAT}, ""},
+		{"explicit databricks-cli is u2m with no secret", explicit, "u", -1, map[string]any{"Auth": providers.AuthOAuth, "HasSecret": false}, ""},
 	}
 }
 
-func TestParseQuotedValues(t *testing.T) {
-	m := candsOf(t, "[q]\nhost = \"https://q.example.cloud.databricks.com\"\nclient_id = 'cid-q'\nclient_secret = \"s\"\n")
-	if c := m["q"]; c.Host != "https://q.example.cloud.databricks.com" || c.ClientID != "cid-q" || c.Skip != "" {
-		t.Errorf("q = %+v", c)
+// TestCandidateParsing pins how cfg text becomes candidates: DEFAULT handling, skips, comments, quotes and auth types.
+func TestCandidateParsing(t *testing.T) {
+	for _, c := range candCases() {
+		t.Run(c.name, func(t *testing.T) {
+			m := candsOf(t, c.cfg)
+			got, ok := m[c.sec]
+			if (c.n >= 0 && len(m) != c.n) || (c.sec != "" && !ok) || (c.leak != "" && strings.Contains(fmt.Sprintf("%+v", m), c.leak)) {
+				t.Fatalf("candidates = %+v", m)
+			}
+			for k, want := range c.fields {
+				if msg := fieldMismatch(got, k, want); msg != "" {
+					t.Errorf("%s (%+v)", msg, got)
+				}
+			}
+		})
 	}
 }
 
-func TestParseHeaderWithTrailingComment(t *testing.T) {
-	m := candsOf(t, "[x] # work\nhost = https://x.example.cloud.databricks.com\n")
-	if c, ok := m["x"]; !ok || c.Host == "" {
-		t.Errorf("header with trailing comment lost: %+v", m)
+// fieldMismatch compares one named field of c with want ("Skip~" = Skip contains want); "" when it matches.
+func fieldMismatch(c cfgCandidate, k string, want any) string {
+	if k == "Skip~" {
+		if !strings.Contains(c.Skip, want.(string)) {
+			return fmt.Sprintf("Skip = %q, want it to contain %q", c.Skip, want)
+		}
+		return ""
 	}
-}
-
-func TestParseDuplicateSectionMergesLastWins(t *testing.T) {
-	m := candsOf(t, "[d]\nhost = https://old.example.cloud.databricks.com\n[e]\nhost = https://e.example.cloud.databricks.com\n"+
-		"[d]\nhost = https://new.example.cloud.databricks.com\nclient_id = c\n")
-	if got := m["d"]; got.Host != "https://new.example.cloud.databricks.com" || got.ClientID != "c" {
-		t.Errorf("d = %+v", got)
+	if v := reflect.ValueOf(c).FieldByName(k).Interface(); v != want {
+		return fmt.Sprintf("%s = %v, want %v", k, v, want)
 	}
-}
-
-func TestDefaultOnlyFileReason(t *testing.T) {
-	m := candsOf(t, "[DEFAULT]\nhost = https://d.example.cloud.databricks.com\ntoken = qZjooaelliig\n")
-	c, ok := m["DEFAULT"]
-	if !ok || c.Skip != defaultOnlySkip || c.Auth != "" {
-		t.Errorf("DEFAULT-only file: %+v", m)
-	}
-	if strings.Contains(c.Skip+c.Host, "qZjooaelliig") {
-		t.Error("DEFAULT value leaked into the candidate")
-	}
-}
-
-func TestExplicitAuthTypeWinsOverInference(t *testing.T) {
-	m := candsOf(t, "[p]\nhost = https://p.example.cloud.databricks.com\nauth_type = pat\ntoken = t\nclient_id = c\nclient_secret = s\n"+
-		"[u]\nhost = https://u.example.cloud.databricks.com\nauth_type = databricks-cli\ntoken = t\n")
-	if m["p"].Auth != providers.AuthPAT {
-		t.Errorf("explicit pat lost to inferred m2m: %+v", m["p"])
-	}
-	if c := m["u"]; c.Auth != providers.AuthOAuth || c.HasSecret {
-		t.Errorf("explicit databricks-cli must map to u2m with no secret: %+v", c)
-	}
+	return ""
 }
 
 func TestParseMultiLineValues(t *testing.T) {

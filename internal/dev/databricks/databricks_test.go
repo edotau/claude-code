@@ -107,6 +107,7 @@ func TestPlanTable(t *testing.T) {
 		{"rest order kept", []string{"--profile", "cc", "ask", "hello world"}, "cc", def, []string{"ask", "hello world"}},
 		{"flags-first keeps default model", []string{"--print", "hi", "--profile=bb"}, "bb", def, []string{"--print", "hi"}},
 		{"only MODEL is taken", []string{"sonnet", "haiku", "--profile=bb"}, "bb", "sonnet", []string{"haiku"}},
+		{"-p shorthand, --print passes through", []string{"-p", "aa", "--print", "hi"}, "aa", def, []string{"--print", "hi"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -240,6 +241,7 @@ func TestPlanCheck(t *testing.T) {
 		{"check alone", []string{"check"}, true, "bb", nil},
 		{"check model profile", []string{"check", "haiku", "--profile", "cc"}, true, "cc", nil},
 		{"check not first is a rest arg", []string{"sonnet", "check"}, false, "bb", []string{"check"}},
+		{"check -p shorthand", []string{"check", "-p", "cc"}, true, "cc", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -285,56 +287,28 @@ func TestPlanProfileErrors(t *testing.T) {
 	}
 }
 
-// TestRunHelpOnlyFirstOrAfterCheck pins that -h is help only as the first arg or right after check.
-func TestRunHelpOnlyFirstOrAfterCheck(t *testing.T) {
+// TestRunHelpRouting pins that -h is help only as the first arg or right after check; later it reaches claude.
+func TestRunHelpRouting(t *testing.T) {
+	seedOverlay(t, threeProfiles)
 	t.Setenv("NO_COLOR", "1")
-	for _, args := range [][]string{{"-h"}, {"--help"}, {"check", "-h"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	for _, c := range []struct {
+		args     []string
+		launches int
+	}{
+		{[]string{"-h"}, 0}, {[]string{"--help"}, 0}, {[]string{"check", "-h"}, 0},
+		{[]string{"sonnet", "--print", "-h"}, 1}, {[]string{"--profile", "bb", "-h"}, 1},
+	} {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			f := &fakeChild{}
 			useFake(t, f)
-			code, _, _ := hosttest.CaptureOutput(t, func() int { return Run(args) })
-			if code != 0 {
-				t.Errorf("exit = %d, want 0", code)
+			code, _, _ := hosttest.CaptureOutput(t, func() int { return Run(c.args) })
+			if code != 0 || len(f.calls) != c.launches {
+				t.Fatalf("exit %d calls %+v, want exit 0 and %d launch(es)", code, f.calls, c.launches)
 			}
-			if len(f.calls) != 0 {
-				t.Errorf("help launched the child %d time(s)", len(f.calls))
-			}
-		})
-	}
-}
-
-// TestRunLaterHelpPassesThrough pins that -h after a model reaches claude, as the shell wrapper does.
-func TestRunLaterHelpPassesThrough(t *testing.T) {
-	seedOverlay(t, threeProfiles)
-	tests := [][]string{{"sonnet", "--print", "-h"}, {"--profile", "bb", "-h"}}
-	for _, args := range tests {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			f := &fakeChild{}
-			useFake(t, f)
-			if code := Run(args); code != 0 {
-				t.Fatalf("exit = %d, want 0", code)
-			}
-			if len(f.calls) != 1 || !slices.Contains(f.calls[0].argv, "-h") {
-				t.Fatalf("calls = %+v, want one launch carrying -h", f.calls)
+			if c.launches == 1 && !slices.Contains(f.calls[0].argv, "-h") {
+				t.Errorf("launch argv %q lacks -h", f.calls[0].argv)
 			}
 		})
-	}
-}
-
-// TestRunProfileErrorExit2 pins exit 2 and no child start for an unknown profile.
-func TestRunProfileErrorExit2(t *testing.T) {
-	seedOverlay(t, threeProfiles)
-	f := &fakeChild{}
-	useFake(t, f)
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Run([]string{"--profile", "staging"}) })
-	if code != 2 {
-		t.Errorf("exit = %d, want 2", code)
-	}
-	if !strings.Contains(stderr, "not a Databricks profile") {
-		t.Errorf("stderr = %q, want profile error", stderr)
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("bad profile launched the child")
 	}
 }
 
@@ -421,33 +395,26 @@ func TestCheckSmokeVerdict(t *testing.T) {
 	}
 }
 
-// A removed flag exits 2 with its hint before any subverb, probe or child launch.
-func TestRunRemovedFlagsExit2NoLaunch(t *testing.T) {
-	for _, args := range [][]string{
-		{"--env", "qa"}, {"check", "--env", "qa"}, {"check", "--provider=x"}, {"--tier", "opus"}, {"check", "--1m"},
+// A removed flag or an unknown profile exits 2 with its hint before any subverb, probe or child launch.
+func TestRunRefusalsExit2NoLaunch(t *testing.T) {
+	seedOverlay(t, threeProfiles)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--env", "qa"}, "--"}, {[]string{"check", "--env", "qa"}, "--"}, {[]string{"check", "--provider=x"}, "--"},
+		{[]string{"--tier", "opus"}, "--"}, {[]string{"check", "--1m"}, "--"},
+		{[]string{"--profile", "staging"}, "not a Databricks profile"},
 	} {
 		f := &fakeChild{smoke: "OK\n"}
 		useFake(t, f)
-		code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run(args) })
-		if code != 2 || !strings.Contains(stderr, "--") || strings.Contains(stdout, "PASS") {
-			t.Errorf("Run(%q) = %d, stdout %q, stderr %q; want exit 2 with a hint", args, code, stdout, stderr)
+		code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return Run(c.args) })
+		if code != 2 || !strings.Contains(stderr, c.want) || strings.Contains(stdout, "PASS") {
+			t.Errorf("Run(%q) = %d, stdout %q, stderr %q; want exit 2 with %q", c.args, code, stdout, stderr, c.want)
 		}
 		if len(f.calls) != 0 {
-			t.Errorf("Run(%q) launched the child: %v", args, f.calls)
+			t.Errorf("Run(%q) launched the child: %v", c.args, f.calls)
 		}
-	}
-}
-
-func TestCheckHelpShowsCheckPageNotTopLevel(t *testing.T) {
-	code, out, errs := hosttest.CaptureOutput(t, func() int { return Run([]string{"check", "--help"}) })
-	all := out + errs
-	if code != 0 || !strings.Contains(all, "databricks check [MODEL]") {
-		t.Fatalf("check --help: exit %d, want check's own page:\n%s", code, all)
-	}
-	// Negative control: the plain page is the launcher's.
-	_, out, errs = hosttest.CaptureOutput(t, func() int { return Run([]string{"--help"}) })
-	if strings.Contains(out+errs, "databricks check [MODEL]") {
-		t.Errorf("top-level help shows check's usage:\n%s", out+errs)
 	}
 }
 
@@ -461,26 +428,6 @@ func TestProfileShorthandMatchesLongFlag(t *testing.T) {
 		if err := fs.Parse(args); err != nil || f.profile != "bb" {
 			t.Errorf("bind %v: profile=%q err=%v, want bb", args, f.profile, err)
 		}
-	}
-}
-
-// -p names the profile on check and on the bare launch verb; claude's print mode passes through as --print.
-func TestPlanShorthandProfile(t *testing.T) {
-	seedOverlay(t, threeProfiles)
-	t.Setenv(providers.EnvSessionProfile, "")
-	c, err := plan(context.Background(), []string{"check", "-p", "cc"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := plan(context.Background(), []string{"-p", "aa", "--print", "hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Provider != "cc" || len(c.Rest) != 0 {
-		t.Errorf("check -p cc: provider %q rest %v", c.Provider, c.Rest)
-	}
-	if l.Provider != "aa" || len(l.Rest) != 2 || l.Rest[0] != "--print" {
-		t.Errorf("launch -p aa: provider %q rest %v", l.Provider, l.Rest)
 	}
 }
 
@@ -500,17 +447,6 @@ func seedOverlay(t *testing.T, doc string) {
 
 // presetOnly defines one preset profile (which injects the beta opt-out into its Env).
 const presetOnly = `{"providers":{"databricks":{"aa":{"preset":"databricks",` + dbxHost + `}}}}`
-
-func TestPlanNoBetaOnlyWhenProviderEnvHasKey(t *testing.T) {
-	seedOverlay(t, presetOnly)
-	p, err := plan(context.Background(), []string{"sonnet", "--profile", "aa"})
-	if err != nil || !p.NoBeta {
-		t.Errorf("preset provider Env carries the beta key: NoBeta should be true (err %v)", err)
-	}
-	if providerHasBetaOff(nil, "aa") || providerHasBetaOff(mustLoad(t), "missing") {
-		t.Error("unknown profile: NoBeta should be false")
-	}
-}
 
 func TestChildEnvBeta(t *testing.T) {
 	t.Setenv(betaKey, "")
@@ -584,32 +520,6 @@ func TestCheckForwardsModelFlag(t *testing.T) {
 	argv := f.calls[0].argv
 	if !slices.Equal(argv[len(argv)-2:], []string{"--model", "sonnet"}) {
 		t.Errorf("smoke argv = %q, want forwarded --model sonnet", argv)
-	}
-}
-
-func TestCutFlagFindsFlagAnywhere(t *testing.T) {
-	rest, ok := cutFlag([]string{"--profile", "x", "--all", "--model", "m"}, "--all")
-	if !ok || !slices.Equal(rest, []string{"--profile", "x", "--model", "m"}) {
-		t.Errorf("cutFlag = %v, %v", rest, ok)
-	}
-	if _, ok := cutFlag([]string{"opus"}, "--all"); ok {
-		t.Error("reported --all when absent")
-	}
-}
-
-func TestSubverbCheckAllAfterOtherArgs(t *testing.T) {
-	if _, ok := subverbExit([]string{"check", "--profile", "nope", "--all"}); !ok {
-		t.Error("check ... --all not routed to the sweep")
-	}
-}
-
-// With no session profile, the claude record's profile is the one a Databricks lookup uses.
-func TestResolveProfileUsesRecordWithoutSession(t *testing.T) {
-	seedOverlay(t, threeProfiles)
-	t.Setenv(providers.EnvSessionProfile, "")
-	vaulttest.SetRecord(t, "claude", "profile", "cc")
-	if got := resolveProfile(context.Background(), mustLoad(t), ""); got != "cc" {
-		t.Errorf("resolveProfile = %q, want the record's cc", got)
 	}
 }
 

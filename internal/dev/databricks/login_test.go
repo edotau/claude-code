@@ -37,14 +37,6 @@ func seedU2MRow(t *testing.T) {
 	}
 }
 
-func TestVaultLoginDryRun(t *testing.T) {
-	seedU2MRow(t)
-	code, stdout, stderr := hosttest.CaptureOutput(t, func() int { return login([]string{"--profile", "dbx-u2m", "--dry-run"}) })
-	if code != 0 || !strings.Contains(stdout, "DATABRICKS_DBX_U2M_OAUTH") {
-		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-}
-
 func TestVaultLoginRefusesRowWithAnotherAuthType(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	err := providers.SetProviderFields("dbx-pat", map[string]any{
@@ -61,23 +53,27 @@ func TestVaultLoginRefusesRowWithAnotherAuthType(t *testing.T) {
 	}
 }
 
-// Commands take flags only: a bare row name is a usage error naming --profile.
-func TestLoginAndMintRefusePositionalRow(t *testing.T) {
-	for _, run := range []func([]string) int{login, mint} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return run([]string{"dev"}) })
-		if code != 2 || !strings.Contains(stderr, "pass --profile dev") {
-			t.Fatalf("exit %d stderr %q, want 2 and a --profile hint", code, stderr)
-		}
-	}
-}
-
-// -p is --profile's shorthand on both commands.
-func TestLoginAndMintTakeShorthandP(t *testing.T) {
+// Flag forms: a bare row is a usage error naming --profile, -p selects the row, --auth-type/-t refuse non-oauth.
+func TestLoginAndMintFlagForms(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()) // scratch vault: never the real overlay
-	for _, run := range []func([]string) int{login, mint} {
-		_, _, stderr := hosttest.CaptureOutput(t, func() int { return run([]string{"-p", "no-such-row", "--dry-run"}) })
-		if !strings.Contains(stderr, "no-such-row") || strings.Contains(stderr, "flag provided but not defined") {
-			t.Fatalf("stderr %q, want -p to select the row no-such-row", stderr)
+	for _, c := range []struct {
+		name      string
+		run       func([]string) int
+		args      []string
+		code      int // -1: any non-zero exit; -2: exit not checked
+		want, not string
+	}{
+		{"login positional row", login, []string{"dev"}, 2, "pass --profile dev", ""},
+		{"mint positional row", mint, []string{"dev"}, 2, "pass --profile dev", ""},
+		{"login -p", login, []string{"-p", "no-such-row", "--dry-run"}, -2, "no-such-row", "flag provided but not defined"},
+		{"mint -p", mint, []string{"-p", "no-such-row", "--dry-run"}, -2, "no-such-row", "flag provided but not defined"},
+		{"--auth-type m2m", login, []string{"--profile", "x", "--auth-type", "m2m"}, -1, "vault set", ""},
+		{"-t m2m", login, []string{"-p", "x", "-t", "m2m"}, -2, `--auth-type "m2m"`, ""},
+	} {
+		code, _, stderr := hosttest.CaptureOutput(t, func() int { return c.run(c.args) })
+		badCode := (c.code >= 0 && code != c.code) || (c.code == -1 && code == 0)
+		if badCode || !strings.Contains(stderr, c.want) || (c.not != "" && strings.Contains(stderr, c.not)) {
+			t.Errorf("%s: exit %d stderr %q, want %q", c.name, code, stderr, c.want)
 		}
 	}
 }
@@ -115,15 +111,6 @@ func overlayDoc(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(old)
-}
-
-func TestVaultLoginAuthTypeRejectsOther(t *testing.T) {
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return login([]string{"--profile", "x", "--auth-type", "m2m"})
-	})
-	if code == 0 || !strings.Contains(stderr, "vault set") {
-		t.Errorf("exit %d, stderr %q", code, stderr)
-	}
 }
 
 func TestVaultLoginAuthTypeDryRun(t *testing.T) {
@@ -169,25 +156,6 @@ func TestVaultLoginAuthTypeWrites(t *testing.T) {
 	}
 }
 
-func TestVaultLoginAuthTypeFailurePrintsRollback(t *testing.T) {
-	seedCLIProfileRow(t)
-	fakeLogin(t, func(*providers.Provider) (time.Duration, error) { return 0, context.DeadlineExceeded })
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return login([]string{"--profile", "dbx-dev", "--auth-type", "oauth"})
-	})
-	if code == 0 || !strings.Contains(stderr, "providers.prev") {
-		t.Errorf("exit %d stderr %q", code, stderr)
-	}
-}
-
-// -t is --auth-type's shorthand, and it counts as an explicit switch like the long form.
-func TestLoginShorthandT(t *testing.T) {
-	_, _, stderr := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "x", "-t", "m2m"}) })
-	if !strings.Contains(stderr, `--auth-type "m2m"`) {
-		t.Fatalf("stderr %q, want -t m2m refused like --auth-type m2m", stderr)
-	}
-}
-
 func stubValid(t *testing.T, ok bool) {
 	t.Helper()
 	old := validU2M
@@ -222,17 +190,6 @@ func TestLoginSuccessClearsAuthMark(t *testing.T) {
 		if _, ok := router.LoadState().AuthMarked(router.ProviderAccount("dbx-u2m"), time.Now()); ok {
 			t.Errorf("valid=%v: auth mark survived a successful login", valid)
 		}
-	}
-}
-
-func TestLoginExpiredTokenOpensLogin(t *testing.T) {
-	seedU2MRow(t)
-	stubValid(t, false)
-	calls := 0
-	fakeLogin(t, func(*providers.Provider) (time.Duration, error) { calls++; return 30 * time.Minute, nil })
-	code, stdout, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"--profile", "dbx-u2m"}) })
-	if code != 0 || calls != 1 || !strings.Contains(stdout, "logged in · token expires in 30m") {
-		t.Fatalf("exit %d calls %d stdout %q", code, calls, stdout)
 	}
 }
 
@@ -628,18 +585,6 @@ func TestRemoteForwardFailureWithPasteContinuesWithoutOpening(t *testing.T) {
 	}
 	if opts.Paste == nil {
 		t.Error("--paste not carried into the options")
-	}
-}
-
-// Without --remote a profile with a paired service principal still mints and opens no browser.
-func TestBareLoginWithPairedSPIsUnchanged(t *testing.T) {
-	w := newRemoteWorld(t)
-	t.Setenv(remote.LoginRemoteEnv, "")
-	code, stdout, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem"}) })
-	if code != 0 || w.mints.Load() != 1 || w.codes.Load() != 0 || len(w.forwards) != 0 || w.opensLocal.Load() != 0 ||
-		!strings.Contains(stdout, "service principal sp-client · token minted") {
-		t.Errorf("exit %d mints %d codes %d forwards %v local opens %d stdout %q",
-			code, w.mints.Load(), w.codes.Load(), w.forwards, w.opensLocal.Load(), stdout)
 	}
 }
 

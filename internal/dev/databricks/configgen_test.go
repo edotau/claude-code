@@ -3,6 +3,7 @@ package databricks
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,101 +61,100 @@ func checkServingEnv(t *testing.T, env map[string]string) {
 	}
 }
 
-func TestClaudeCLISetUnset(t *testing.T) {
-	o := base(t, targetClaude)
-	o.Auth, o.Set, o.Unset = authCLI, []string{"FOO=1"}, []string{"ENABLE_TOOL_SEARCH"}
-	r, err := renderConfig(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []string{"https://x.example.com/serving-endpoints/anthropic", `"FOO": "1"`, "databricks auth token --host https://x.example.com",
-		"databricks-claude-opus-5-5"} {
-		if !strings.Contains(r.Text, w) {
-			t.Errorf("missing %q in\n%s", w, r.Text)
-		}
-	}
-	if strings.Contains(r.Text, "ENABLE_TOOL_SEARCH") {
-		t.Error("unset ignored")
+// TestRenderConfigText pins the rendered text per target: wanted lines present, dropped ones absent.
+func TestRenderConfigText(t *testing.T) {
+	for _, c := range []struct {
+		name, target string
+		set          func(*renderOptions)
+		want, not    []string
+	}{
+		{"claude cli --set/--unset", targetClaude, func(o *renderOptions) {
+			o.Auth, o.Set, o.Unset = authCLI, []string{"FOO=1"}, []string{"ENABLE_TOOL_SEARCH"}
+		}, []string{"https://x.example.com/serving-endpoints/anthropic", `"FOO": "1"`, "databricks auth token --host https://x.example.com",
+			"databricks-claude-opus-5-5"}, []string{"ENABLE_TOOL_SEARCH"}},
+		{"claude serving keeps 1M", targetClaude, func(*renderOptions) {}, nil, []string{"CLAUDE_CODE_DISABLE_1M_CONTEXT"}},
+		{"codex harness", targetCodex, func(o *renderOptions) { o.Set = []string{"model_reasoning_effort=high"} },
+			[]string{`base_url = "https://x.example.com/serving-endpoints"`, `model = "databricks-gpt-6-1-sol"`, `command = "/bin/cc"`,
+				`args = ["resolve", "--secret", "--profile", "databricks-dev"]`, `model_reasoning_effort = "high"`, "timeout_ms = 5000"}, nil},
+		{"codex serving id kept, name says serving", targetCodex, func(o *renderOptions) { o.Model = "databricks-gpt-6-1-sol" },
+			[]string{`model = "databricks-gpt-6-1-sol"`, `name = "Databricks serving"`}, nil},
+		{"codex unlisted id keeps its prefix", targetCodex, func(o *renderOptions) { o.Model = "databricks-my-custom-gpt" },
+			[]string{`model = "databricks-my-custom-gpt"`}, nil},
+		{"codex --unset and --model", targetCodex, func(o *renderOptions) { o.Unset, o.Model = []string{"model_provider"}, "gpt-5.5" },
+			[]string{`model = "databricks-gpt-5-5"`}, []string{"model_provider ="}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := base(t, c.target)
+			c.set(&o)
+			r, err := renderConfig(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(r.Text, w) {
+					t.Errorf("missing %q in\n%s", w, r.Text)
+				}
+			}
+			for _, n := range c.not {
+				if strings.Contains(r.Text, n) {
+					t.Errorf("unexpected %q in\n%s", n, r.Text)
+				}
+			}
+		})
 	}
 }
 
-func TestCodex(t *testing.T) {
-	o := base(t, targetCodex)
-	o.Set = []string{"model_reasoning_effort=high"}
-	r, err := renderConfig(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []string{`base_url = "https://x.example.com/serving-endpoints"`, `model = "databricks-gpt-6-1-sol"`,
-		`command = "/bin/cc"`, `args = ["resolve", "--secret", "--profile", "databricks-dev"]`, `model_reasoning_effort = "high"`, "timeout_ms = 5000"} {
-		if !strings.Contains(r.Text, w) {
-			t.Errorf("missing %q in\n%s", w, r.Text)
-		}
-	}
+// refusal is one renderConfig input that must fail; errHas, when set, must appear in the error.
+type refusal struct {
+	name, target, errHas string
+	set                  func(*renderOptions)
 }
 
-func TestRejects(t *testing.T) {
-	for _, kv := range []string{"OPENAI_API_KEY=x", "noequals"} {
+func renderRefusals() []refusal {
+	model := func(m string) func(*renderOptions) { return func(o *renderOptions) { o.Model = m } }
+	setKV := func(kv string) func(*renderOptions) { return func(o *renderOptions) { o.Set = []string{kv} } }
+	rs := []refusal{
+		{"non-claude model for claude", targetClaude, "router", model("gpt-5.5")},
+		{"claude model for codex", targetCodex, "", model("claude-opus-5-5")},
+		{"bogus model claude", targetClaude, "", model("bogus-model-xyz")},
+		{"bogus model codex", targetCodex, "", model("bogus-model-xyz")},
+		{"chat-only id for codex", targetCodex, "Responses", model("databricks-gpt-oss-120b")},
+		{"bad host", targetClaude, "", func(o *renderOptions) { o.Host = "http://bad" }},
+		{"--set without =", targetClaude, "", setKV("noequals")},
+		{"provider env api key", targetClaude, "", func(o *renderOptions) { o.P.Env = map[string]string{"ANTHROPIC_API_KEY": "qZbeganlblgj"} }},
+		{"provider env bearer", targetClaude, "", func(o *renderOptions) { o.P.Env = map[string]string{"NOTE": "Bearer qzplmoknij"} }},
+		{"provider header bearer", targetClaude, "", func(o *renderOptions) { o.P.Headers = map[string]string{"X-Custom": "Bearer qzplmoknij"} }},
+	}
+	for _, k := range []string{"OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN", "anthropic_auth_token", "X-API-KEY", "db.password", "CLIENT_SECRET"} {
+		rs = append(rs, refusal{"credential --set " + k, targetClaude, "", setKV(k + "=v")})
+	}
+	for _, k := range []string{"a b", `a"b`, "a]b", "a\nb", "[table]", "", "é"} { // keys that break out of TOML/JSON
+		for _, target := range []string{targetCodex, targetClaude} {
+			rs = append(rs, refusal{target + " --set key " + strconv.Quote(k), target, "", setKV(k + "=v")})
+		}
+	}
+	return rs
+}
+
+// TestRenderConfigRefusals pins every refused model, host, --set key and credential-shaped provider entry.
+func TestRenderConfigRefusals(t *testing.T) {
+	for _, c := range renderRefusals() {
+		o := base(t, c.target)
+		c.set(&o)
+		if _, err := renderConfig(o); err == nil || !strings.Contains(err.Error(), c.errHas) {
+			t.Errorf("%s: err = %v, want a refusal containing %q", c.name, err, c.errHas)
+		}
+	}
+	for name, set := range map[string]func(*renderOptions){ // near misses that must render
+		"opus alias":                  func(o *renderOptions) { o.Model = "opus" },
+		"plain codex key":             func(o *renderOptions) { o.Target, o.Set = targetCodex, []string{"model_reasoning_effort=high"} },
+		"MAX_TOKENS is no credential": func(o *renderOptions) { o.Set = []string{"MAX_TOKENS=5"} },
+	} {
 		o := base(t, targetClaude)
-		o.Set = []string{kv}
-		if _, err := renderConfig(o); err == nil {
-			t.Errorf("%q accepted", kv)
+		set(&o)
+		if _, err := renderConfig(o); err != nil {
+			t.Errorf("%s refused: %v", name, err)
 		}
-	}
-	o := base(t, targetClaude)
-	o.Model = "gpt-5.5"
-	if _, err := renderConfig(o); err == nil || !strings.Contains(err.Error(), "router") {
-		t.Errorf("non-claude model for claude: %v", err)
-	}
-	c := base(t, targetCodex)
-	c.Model = "claude-opus-5-5"
-	if _, err := renderConfig(c); err == nil {
-		t.Error("claude model for codex accepted")
-	}
-	for _, target := range []string{targetClaude, targetCodex} {
-		o := base(t, target)
-		o.Model = "bogus-model-xyz"
-		if _, err := renderConfig(o); err == nil {
-			t.Errorf("%s accepted bogus-model-xyz", target)
-		}
-	}
-	o = base(t, targetClaude)
-	o.Model = "opus"
-	if _, err := renderConfig(o); err != nil {
-		t.Errorf("valid model opus: %v", err)
-	}
-	o = base(t, targetClaude)
-	o.Host = "http://bad"
-	if _, err := renderConfig(o); err == nil {
-		t.Error("bad host accepted")
-	}
-}
-
-// TestCodexModelAndName: a serving id is kept as the row spells it and the provider name says serving.
-func TestCodexModelAndName(t *testing.T) {
-	o := base(t, targetCodex)
-	o.Model = "databricks-gpt-6-1-sol"
-	r, err := renderConfig(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, w := range []string{`model = "databricks-gpt-6-1-sol"`, `name = "Databricks serving"`} {
-		if !strings.Contains(r.Text, w) {
-			t.Errorf("want %s in:\n%s", w, r.Text)
-		}
-	}
-}
-
-// An unlisted id keeps its prefix, codex refuses a chat-only catalog id, and claude seeds every alias from the row.
-func TestCodexKeepsCustomIDAndRefusesChatOnly(t *testing.T) {
-	o := base(t, targetCodex)
-	o.Model = "databricks-my-custom-gpt"
-	if r, err := renderConfig(o); err != nil || !strings.Contains(r.Text, `model = "databricks-my-custom-gpt"`) {
-		t.Errorf("custom id: err=%v\n%s", err, r.Text)
-	}
-	o.Model = "databricks-gpt-oss-120b"
-	if _, err := renderConfig(o); err == nil || !strings.Contains(err.Error(), "Responses") {
-		t.Errorf("gpt-oss for codex: %v", err)
 	}
 }
 
@@ -171,17 +171,6 @@ func TestClaudeSeedsEveryAliasFromRow(t *testing.T) {
 	}
 	if d.Env["ANTHROPIC_DEFAULT_SONNET_MODEL"] != "databricks-claude-sonnet-5" || d.Env["ANTHROPIC_DEFAULT_FABLE_MODEL"] == "" {
 		t.Errorf("alias env %d", len(d.Env))
-	}
-}
-
-// TestClaudeServingKeeps1M pins that the serving endpoint serves 1M, so CLAUDE_CODE_DISABLE_1M_CONTEXT stays unset.
-func TestClaudeServingKeeps1M(t *testing.T) {
-	r, err := renderConfig(base(t, targetClaude))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(r.Text, "CLAUDE_CODE_DISABLE_1M_CONTEXT") {
-		t.Errorf("serving row disables 1M:\n%s", r.Text)
 	}
 }
 
@@ -296,7 +285,7 @@ func checkTOML(t *testing.T, name, text string) {
 	}
 }
 
-func TestSetOverridesAndCredentialRefusal(t *testing.T) {
+func TestClaudeSetOverrides(t *testing.T) {
 	o := base(t, targetClaude)
 	o.Set = []string{"ANTHROPIC_MODEL=databricks-claude-haiku-5-5", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=0"}
 	r, err := renderConfig(o)
@@ -307,43 +296,5 @@ func TestSetOverridesAndCredentialRefusal(t *testing.T) {
 	_ = json.Unmarshal([]byte(r.Text), &d)
 	if d.Env["ANTHROPIC_MODEL"] != "databricks-claude-haiku-5-5" || d.Env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] != "0" {
 		t.Errorf("--set not applied: %d", len(d.Env))
-	}
-	for _, k := range []string{"ANTHROPIC_AUTH_TOKEN", "anthropic_auth_token", "X-API-KEY", "db.password", "CLIENT_SECRET"} {
-		o.Set = []string{k + "=v"}
-		if _, err := renderConfig(o); err == nil {
-			t.Errorf("credential-shaped %q accepted", k)
-		}
-	}
-	o.Set = []string{"MAX_TOKENS=5"}
-	if _, err := renderConfig(o); err != nil {
-		t.Errorf("MAX_TOKENS wrongly refused: %v", err)
-	}
-}
-
-func TestCodexUnsetAndModel(t *testing.T) {
-	o := base(t, targetCodex)
-	o.Unset = []string{"model_provider"}
-	o.Model = "gpt-5.5"
-	r, err := renderConfig(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(r.Text, "model_provider =") || !strings.Contains(r.Text, `model = "databricks-gpt-5-5"`) {
-		t.Errorf("unset/model:\n%s", r.Text)
-	}
-}
-
-// Sensitive env names and bearer-valued env/headers are refused, without vendor-shaped values.
-func TestClaudeRefusesSensitiveProviderEnvAndHeaders(t *testing.T) {
-	for _, set := range []func(*providers.Provider){
-		func(p *providers.Provider) { p.Env = map[string]string{"ANTHROPIC_API_KEY": "qZbeganlblgj"} },
-		func(p *providers.Provider) { p.Env = map[string]string{"NOTE": "Bearer qzplmoknij"} },
-		func(p *providers.Provider) { p.Headers = map[string]string{"X-Custom": "Bearer qzplmoknij"} },
-	} {
-		o := base(t, targetClaude)
-		set(o.P)
-		if _, err := renderConfig(o); err == nil {
-			t.Errorf("credential-shaped provider entry rendered: env=%d headers=%d", len(o.P.Env), len(o.P.Headers))
-		}
 	}
 }

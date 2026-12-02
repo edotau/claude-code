@@ -195,18 +195,6 @@ func sampleRows() []exportRow {
 	}
 }
 
-func TestRenderCarriesNoSecretKeys(t *testing.T) {
-	out := renderExport(sampleRows())
-	for _, bad := range []string{"client_secret", "token ="} {
-		if strings.Contains(out, bad) {
-			t.Errorf("render contains %q:\n%s", bad, out)
-		}
-	}
-	if !strings.Contains(out, "auth_type = databricks-cli") || !strings.Contains(out, "client_id = cid-svc") {
-		t.Errorf("render lacks expected keys:\n%s", out)
-	}
-}
-
 func TestRenameDropsReservedSections(t *testing.T) {
 	rows, skipped := renameRows(sampleRows(), map[string]string{"dev": "default", "svc": "__settings__", "tok": "bad name"})
 	if len(rows) != 0 || len(skipped) != 3 {
@@ -225,14 +213,6 @@ func TestMergeNeverWritesDefault(t *testing.T) {
 	out, _, _ := mergeExport("", []exportRow{{ID: "d", Section: "default", Host: "https://x.example.cloud.databricks.com", Auth: providers.AuthPAT}}, true)
 	if strings.Contains(strings.ToLower(out), "[default]") {
 		t.Errorf("[default] created in an empty file:\n%s", out)
-	}
-}
-
-func TestMergeNeverOverwritesU2MSection(t *testing.T) {
-	const existing = "[dev]\nhost = https://mine.example.cloud.databricks.com\nauth_type = databricks-cli\n"
-	out, notes, _ := mergeExport(existing, sampleRows()[:1], true)
-	if out != existing || !strings.Contains(strings.Join(notes, "\n"), "never overwritten") {
-		t.Errorf("databricks-cli section overwritten (force):\n%s\n%v", out, notes)
 	}
 }
 

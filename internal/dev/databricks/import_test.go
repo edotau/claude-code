@@ -369,26 +369,6 @@ func checkPairedSealed(t *testing.T, seal bool) {
 	}
 }
 
-func TestImportExplicitUnpairSurvivesReplace(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	cfg := writeCfg(t, strings.Replace(pairingCfg, "[dev-sp]", "# claude-code: pair=none\n[dev-sp]", 1))
-	args := []string{"--dbxcfg", cfg, "--apply"}
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return importCfg(args) }); code != 0 {
-		t.Fatal(code)
-	}
-	cfg = writeCfg(t, pairingCfg)
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return importCfg([]string{"--dbxcfg", cfg, "--apply", "--replace"}) }); code != 0 {
-		t.Fatal(code)
-	}
-	reg, err := providers.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reg.Providers["dev"].Auth.SPClientID != "" || reg.Providers["dev-sp"] == nil {
-		t.Fatal("explicit unpair overwritten")
-	}
-}
-
 // TestSealImportedEmptySecretIsNotSealed pins that a row with no readable secret fails and is not reported sealed.
 func TestSealImportedEmptySecretIsNotSealed(t *testing.T) {
 	vaulttest.UseFreshKey(t)

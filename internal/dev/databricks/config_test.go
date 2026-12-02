@@ -225,23 +225,22 @@ func rescueScratch(t *testing.T, spawnErr error) (path string, existedDuring boo
 	return path, existedDuring, code
 }
 
-func TestRescueDeletesScratchAfterChildExits(t *testing.T) {
-	path, during, code := rescueScratch(t, nil)
-	if code != 3 || path == "" || !during {
-		t.Fatalf("code %d path %q existedDuring %v", code, path, during)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("scratch survived the child: %v", err)
-	}
-}
-
-func TestRescueDeletesScratchWhenSpawnFails(t *testing.T) {
-	path, _, code := rescueScratch(t, errors.New("boom"))
-	if code != 2 || path == "" {
-		t.Fatalf("code %d path %q", code, path)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("scratch survived a failed spawn: %v", err)
+// The scratch settings file exists while the child runs and is gone after it exits or fails to start.
+func TestRescueDeletesScratch(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		spawnErr error
+		code     int
+	}{{"after child exits", nil, 3}, {"when spawn fails", errors.New("boom"), 2}} {
+		t.Run(c.name, func(t *testing.T) {
+			path, during, code := rescueScratch(t, c.spawnErr)
+			if code != c.code || path == "" || !during {
+				t.Fatalf("code %d path %q existedDuring %v", code, path, during)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("scratch survived: %v", err)
+			}
+		})
 	}
 }
 
@@ -264,23 +263,6 @@ func TestApiKeyHelperQuotesPathWithSpace(t *testing.T) {
 	o.Self = "/bin/cc"
 	if r, _ = renderConfig(o); strings.Contains(r.Text, "'/bin/cc'") {
 		t.Errorf("a safe path must stay unquoted:\n%s", r.Text)
-	}
-}
-
-func TestSetRejectsKeysThatBreakOutOfTOML(t *testing.T) {
-	for _, k := range []string{"a b", `a"b`, "a]b", "a\nb", "[table]", "", "é"} {
-		for _, target := range []string{targetCodex, targetClaude} {
-			o := base(t, target)
-			o.Set = []string{k + "=v"}
-			if _, err := renderConfig(o); err == nil {
-				t.Errorf("%s: --set key %q accepted", target, k)
-			}
-		}
-	}
-	o := base(t, targetCodex)
-	o.Set = []string{"model_reasoning_effort=high"}
-	if _, err := renderConfig(o); err != nil {
-		t.Errorf("plain key refused: %v", err)
 	}
 }
 

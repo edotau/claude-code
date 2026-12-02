@@ -422,18 +422,32 @@ func planFor(t *testing.T) foldPlan {
 	return plan
 }
 
-func TestFoldVetoesEnvValueEmbeddingID(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	seedLegacyRows(t)
-	if err := vault.Update(func(tx *vault.Tx) error {
-		return tx.Put(vault.Env, "LAUNCH", "databricks auth --profile acme-sp-dev")
-	}); err != nil {
-		t.Fatal(err)
-	}
-	plan := planFor(t)
-	if !slices.ContainsFunc(plan.Kept, func(k string) bool { return strings.HasPrefix(k, "acme-sp-dev: referenced by vault env LAUNCH") }) {
-		t.Fatalf("env value embedding the id did not veto: %v", plan.Kept)
-	}
+// An env value naming the row id vetoes its fold; a value merely containing the id as a substring does not.
+func TestFoldEnvVeto(t *testing.T) {
+	t.Run("embedding the id vetoes", func(t *testing.T) {
+		vaulttest.UseFreshKey(t)
+		seedLegacyRows(t)
+		if err := vault.Update(func(tx *vault.Tx) error {
+			return tx.Put(vault.Env, "LAUNCH", "databricks auth --profile acme-sp-dev")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		plan := planFor(t)
+		if !slices.ContainsFunc(plan.Kept, func(k string) bool { return strings.HasPrefix(k, "acme-sp-dev: referenced by vault env LAUNCH") }) {
+			t.Fatalf("env value embedding the id did not veto: %v", plan.Kept)
+		}
+	})
+	t.Run("whole id only", func(t *testing.T) {
+		vaulttest.UseFreshKey(t)
+		setRow(t, "prof", foldProfile(foldDevHost, "sp-dev"))
+		setRow(t, "dev", foldSource(foldDevHost, "sp-dev"))
+		if err := vault.Update(func(tx *vault.Tx) error { return tx.Put(vault.Env, "MODE", "development") }); err != nil {
+			t.Fatal(err)
+		}
+		if plan := planFor(t); len(plan.Moves) != 1 || len(plan.Kept) != 0 {
+			t.Fatalf("env value 'development' vetoed row 'dev': %+v", plan)
+		}
+	})
 }
 
 func TestFoldPlanFlagsSharedDestinationAsDup(t *testing.T) {
@@ -488,18 +502,5 @@ func TestFoldLeavesAgentRecordsAloneWhenNoneNameRow(t *testing.T) {
 	_ = vault.View(func(tx *vault.Tx) error { got, _ = tx.Get(vault.Overlay, vault.AgentRecordsKey); return nil })
 	if rowPresent(t, "acme-sp-dev") || got != raw {
 		t.Fatalf("agent-records rewritten without a matching pin: %q", got)
-	}
-}
-
-func TestFoldEnvVetoMatchesWholeIDOnly(t *testing.T) {
-	vaulttest.UseFreshKey(t)
-	setRow(t, "prof", foldProfile(foldDevHost, "sp-dev"))
-	setRow(t, "dev", foldSource(foldDevHost, "sp-dev"))
-	if err := vault.Update(func(tx *vault.Tx) error { return tx.Put(vault.Env, "MODE", "development") }); err != nil {
-		t.Fatal(err)
-	}
-	plan := planFor(t)
-	if len(plan.Moves) != 1 || len(plan.Kept) != 0 {
-		t.Fatalf("env value 'development' vetoed row 'dev': %+v", plan)
 	}
 }

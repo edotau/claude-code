@@ -85,40 +85,37 @@ func TestAPIGetPrettyPrintsAndHidesToken(t *testing.T) {
 	}
 }
 
-func TestAPINon2xxExitsNonZeroWithStatus(t *testing.T) {
-	apiServer(t, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no such thing", http.StatusNotFound) })
-	code, out, errs := runAPI(t, "/api/2.0/serving-endpoints/x")
-	if code != 1 || out != "" || !strings.Contains(errs, "HTTP 404: no such thing") {
-		t.Errorf("api = %d %q %q", code, out, errs)
+// apiFailure is one failing api call: the workspace handler (nil = count only), and what the call must report.
+type apiFailure struct {
+	name, path, profile, want string
+	code                      int
+	handler                   func(other string) http.HandlerFunc
+	wantHits                  int32 // requests the workspace must see
+	quiet                     bool  // stdout must stay empty
+}
+
+// Each failure exits non-zero; refusals send no request and a redirect never reaches the next host.
+func TestAPIVerbFailures(t *testing.T) {
+	for _, c := range []apiFailure{
+		{"non-2xx names the status", "/api/2.0/serving-endpoints/x", "api-test", "HTTP 404: no such thing", 1,
+			func(string) http.HandlerFunc {
+				return func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no such thing", http.StatusNotFound) }
+			}, 1, true},
+		{"non-Databricks profile", "/api/2.0/serving-endpoints", "other-key", "not a Databricks profile", 2, nil, 0, true},
+		{"bad path before any request", "//evil.example/api/x", "api-test", "path must be plain", 2, nil, 0, false},
+		{"redirect not followed", "/api/2.0/serving-endpoints/x", "api-test", "HTTP 302", 1,
+			func(other string) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other+"/x", http.StatusFound) }
+			}, 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) { checkAPIFailure(t, c) })
 	}
 }
 
-func TestAPIRefusesNonDatabricksProfile(t *testing.T) {
-	var hits atomic.Int32
-	apiServer(t, func(http.ResponseWriter, *http.Request) { hits.Add(1) })
-	if err := providers.SetProviderFields("other-key", map[string]any{"protocol": "openai", "base_url": "https://other.invalid/v1",
-		"auth": map[string]any{"type": "key", "env": "DATABRICKS_TEST_API_TOKEN"}}); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errs := hosttest.CaptureOutput(t, func() int {
-		return Run([]string{"api", "/api/2.0/serving-endpoints", "--profile", "other-key"})
-	})
-	if code != 2 || out != "" || hits.Load() != 0 || !strings.Contains(errs, "not a Databricks profile") || !strings.Contains(errs, "api-test") {
-		t.Errorf("api = %d %q %q hits %d", code, out, errs, hits.Load())
-	}
-}
-
-func TestAPIRefusesBadPathBeforeAnyRequest(t *testing.T) {
-	var hits atomic.Int32
-	apiServer(t, func(http.ResponseWriter, *http.Request) { hits.Add(1) })
-	code, _, errs := runAPI(t, "//evil.example/api/x")
-	if code != 2 || hits.Load() != 0 || !strings.Contains(errs, "path must be plain") {
-		t.Errorf("api = %d hits %d %q", code, hits.Load(), errs)
-	}
-}
-
-func TestAPIDoesNotFollowRedirect(t *testing.T) {
-	var second atomic.Int32
+// apiWorkspaces serves c's workspace on apiServer and a second host the workspace may redirect to; both count hits.
+func apiWorkspaces(t *testing.T, c apiFailure) (hits, second *atomic.Int32) {
+	t.Helper()
+	hits, second = new(atomic.Int32), new(atomic.Int32)
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		second.Add(1)
 		if r.Header.Get("Authorization") != "" {
@@ -126,9 +123,26 @@ func TestAPIDoesNotFollowRedirect(t *testing.T) {
 		}
 	}))
 	t.Cleanup(other.Close)
-	apiServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL+"/x", http.StatusFound) })
-	code, _, errs := runAPI(t, "/api/2.0/serving-endpoints/x")
-	if code != 1 || second.Load() != 0 || !strings.Contains(errs, "HTTP 302") {
-		t.Errorf("api = %d second host hits %d %q", code, second.Load(), errs)
+	inner := func(http.ResponseWriter, *http.Request) {}
+	if c.handler != nil {
+		inner = c.handler(other.URL)
+	}
+	apiServer(t, func(w http.ResponseWriter, r *http.Request) { hits.Add(1); inner(w, r) })
+	return hits, second
+}
+
+func checkAPIFailure(t *testing.T, c apiFailure) {
+	t.Helper()
+	hits, second := apiWorkspaces(t, c)
+	if err := providers.SetProviderFields("other-key", map[string]any{"protocol": "openai", "base_url": "https://other.invalid/v1",
+		"auth": map[string]any{"type": "key", "env": "DATABRICKS_TEST_API_TOKEN"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := hosttest.CaptureOutput(t, func() int { return Run([]string{"api", c.path, "--profile", c.profile}) })
+	if code != c.code || (c.quiet && out != "") || !strings.Contains(errs, c.want) || second.Load() != 0 || hits.Load() != c.wantHits {
+		t.Errorf("api = %d %q %q hits %d second host %d", code, out, errs, hits.Load(), second.Load())
+	}
+	if c.profile == "other-key" && !strings.Contains(errs, "api-test") {
+		t.Errorf("refusal must name the Databricks profiles: %q", errs)
 	}
 }
