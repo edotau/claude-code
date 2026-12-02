@@ -79,7 +79,7 @@ func randSuffix() string {
 	return hex.EncodeToString(b)
 }
 
-// HandleCreate provisions a lane on the fast path; seeding finishes async and writes lane.ready.
+// HandleCreate provisions a lane and runs CoW seeding synchronously so files exist before CLI exit.
 func HandleCreate(ctx context.Context, in CreateInput, log io.Writer) (CreateOutput, error) {
 	name := in.Name
 	if name == "" {
@@ -91,7 +91,7 @@ func HandleCreate(ctx context.Context, in CreateInput, log io.Writer) (CreateOut
 	}
 	opt := lane.CreateOptions{
 		Name: name, Branch: in.Branch, BaseRef: in.BaseRef,
-		Session: in.SessionID, SyncSeed: false, Log: log,
+		Session: in.SessionID, SyncSeed: true, Log: log,
 	}
 	meta, err := store.Create(ctx, opt)
 	for try := 0; try < createRetries && err != nil && ctx.Err() == nil; try++ {
