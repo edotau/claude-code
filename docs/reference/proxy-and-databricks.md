@@ -39,7 +39,7 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 | `OPENCODE_DB` | opencode's database: a name under its data dir, an absolute path, or `:memory:` |
 | `DATABRICKS_CONFIG_FILE` | Databricks CLI config file (`~/.databrickscfg`) |
 | `CLAUDE_WL_PASTE_PROXY` | `wl-paste` proxy: `0` off, `1` intercept, `reject`; unset = automatic |
-| `JEV_SERVE=latest` | a finished Jev training job serves its newest kept pass; unset = serve by hand |
+| `JEV_SERVE` | `latest`: a finished Jev training job serves its newest kept pass; a kept pass name or path: what a bare `gateway jev --serve` serves, and no auto-switch; unset = serve by hand |
 
 ## Advisor bridge and Jev
 

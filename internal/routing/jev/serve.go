@@ -241,7 +241,7 @@ func (j Job) Serve(ctx context.Context, checkpoint string, w io.Writer) error {
 	return nil
 }
 
-// pick turns --serve's value into a servable checkpoint path; "latest" is Latest, with what it skipped printed.
+// pick turns --serve's value into a checkpoint: "latest" is Latest, a bare name a kept pass under Out, else a path.
 func pick(j Job, checkpoint string, w io.Writer) (string, error) {
 	if checkpoint == ServeLatest {
 		latest, skipped, err := j.Latest()
@@ -249,6 +249,9 @@ func pick(j Job, checkpoint string, w io.Writer) (string, error) {
 			fmt.Fprintf(w, "not picked: %s\n", s)
 		}
 		return latest, err
+	}
+	if named := filepath.Join(j.Out, checkpoint); !strings.ContainsRune(checkpoint, filepath.Separator) && paths.IsDir(named) {
+		checkpoint = named
 	}
 	checkpoint, err := filepath.Abs(checkpoint)
 	if err != nil {

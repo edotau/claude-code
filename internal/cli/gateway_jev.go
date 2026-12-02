@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -52,7 +53,7 @@ func jevFlags() (*flag.FlagSet, *jevOpts) {
 	fs.BoolVar(&o.stop, "stop", false, "stop the job's worker and trainer processes; --train continues it")
 	fs.BoolVar(&o.options, "options", false, "print the trainer's own option list")
 	fs.StringVar(&o.trainer, "trainer", "", "directory holding run-finetune-jev.sh (remembered after first use)")
-	fs.StringVar(&o.serve, "serve", "", "serve this checkpoint (a run's base or a gold-gate pass), or \"latest\" for the newest kept pass")
+	fs.Var((*jevServeFlag)(&o.serve), "serve", "serve this checkpoint (path, kept pass name or \"latest\"); bare: the JEV_SERVE setting")
 	fs.StringVar(&o.service, "service", "", "the server's login item file (remembered after first use)")
 	fs.StringVar(&o.out, "out", "", "output directory for checkpoints and reports (remembered after first use)")
 	o.format = helptext.FormatFlagWithUsage(fs, "output: text|json (json: --status only)")
@@ -148,11 +149,9 @@ func cmdGatewayJev(args []string) int {
 		return code
 	}
 	o.extra = extra
-	pos, err := jevPositionals(fs)
-	if err != nil {
+	if err := o.readPositionals(fs); err != nil {
 		return helptext.FailUsage("gateway jev: %v", err)
 	}
-	o.posArgs = pos
 	fs.Visit(func(f *flag.Flag) {
 		o.labelsSet = o.labelsSet || f.Name == "labels"
 		o.tasksSet = o.tasksSet || f.Name == "tasks"
@@ -174,9 +173,54 @@ func cmdGatewayJev(args []string) int {
 // jevServeEnv names the setting that makes a finished training job serve its checkpoint; process env beats vault env.
 const jevServeEnv = "JEV_SERVE"
 
-func jevServeSetting() string {
-	return strings.ToLower(strings.TrimSpace(cmp.Or(os.Getenv(jevServeEnv), providers.CustomEnv()[jevServeEnv])))
+func jevServeSetting() string { return strings.ToLower(jevServeValue()) }
+
+// jevServeValue is JEV_SERVE as written (paths keep their case): process env, then vault env.
+func jevServeValue() string {
+	return strings.TrimSpace(cmp.Or(os.Getenv(jevServeEnv), providers.CustomEnv()[jevServeEnv]))
 }
+
+// readPositionals collects the words between flags, then fills a bare --serve from them or the setting.
+func (o *jevOpts) readPositionals(fs *flag.FlagSet) error {
+	pos, err := jevPositionals(fs)
+	if err == nil {
+		o.posArgs, err = o.serveValue(pos)
+	}
+	return err
+}
+
+// serveValue fills a bare --serve from the next word, else the JEV_SERVE setting; it returns the words left.
+func (o *jevOpts) serveValue(pos []string) ([]string, error) {
+	if o.serve != jevServeBare {
+		return pos, nil
+	}
+	if len(pos) > 0 {
+		o.serve = pos[0]
+		return pos[1:], nil
+	}
+	if o.serve = jevServeValue(); o.serve == "" {
+		return nil, fmt.Errorf("--serve has no value and %s is unset (vault set env %s <name|path|latest>)", jevServeEnv, jevServeEnv)
+	}
+	return nil, nil
+}
+
+// jevServeBare is what a bare --serve sets; cmdGatewayJev replaces it with the next word or the JEV_SERVE setting.
+const jevServeBare = "\x00bare"
+
+// jevServeFlag lets --serve stand alone (a bool-style flag) while --serve=X and --serve X still name a checkpoint.
+type jevServeFlag string
+
+func (f *jevServeFlag) String() string { return string(*f) }
+
+func (f *jevServeFlag) Set(v string) error {
+	if v == "true" { // the flag package's value for a bare bool-style flag
+		v = jevServeBare
+	}
+	*f = jevServeFlag(v)
+	return nil
+}
+
+func (f *jevServeFlag) IsBoolFlag() bool { return true }
 
 // jevRun runs the one action the flags name; none is --status.
 func jevRun(ctx context.Context, j jev.Job, o *jevOpts) int {
