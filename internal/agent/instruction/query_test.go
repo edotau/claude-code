@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -119,7 +120,7 @@ func assertBlockContains(t *testing.T, block string, wants ...string) {
 }
 
 // benchRoot is a temp root holding this checkout's tracked manifest, rules, skills and language reference, indexed.
-func benchRoot(b *testing.B) string {
+func benchRoot(b testing.TB) string {
 	b.Helper()
 	src, root := filepath.Join("..", "..", ".."), b.TempDir()
 	cmd := exec.Command("git", "ls-files", "-z", "--", "rules", "skills", "docs/reference", "internal/assets/agent")
@@ -180,5 +181,47 @@ func BenchmarkRefreshUnchanged(b *testing.B) {
 		if stats, err := RebuildDB(root, false); err != nil || stats.Rebuilt {
 			b.Fatalf("RebuildDB = %+v, %v; want an unchanged index", stats, err)
 		}
+	}
+}
+
+// The ranking corpus: a prompt and the file whose section must come back; "" marks a prompt that names no topic.
+var rankCorpus = []struct{ prompt, want string }{
+	{"commit the change and push to origin main after the audit passes", "rules/workflow-tree.md"},
+	{"the land test failed in the memory package; fix the worktree lane and rerun the review loop", "rules/workflow-tree.md"},
+	{"set a vault secret for a databricks profile and restart the proxy", "rules/credentials-proxy.md"},
+	{"add a new hook on PreToolUse and measure its p95 before and after", "rules/hooks.md"},
+	{"dispatch leaves to pi with disjoint owned files and write a brief for each", "skills/subagent-workflows/"},
+	{"search the web for the latest tailscale funnel docs", "skills/tailscale/"},
+	{"what did we decide about the memory bank archive and how recall treats it", "rules/persistent-memory.md"},
+	{"edit settings.json to add a permission rule for bash", "rules/settings-management.md"},
+	{"write a go test for the parser and run it once", "rules/testing-guidelines.md"},
+	{"add a provider and pick the default model for codex", "rules/providers.md"},
+	{"update the plan file and move the report into the right docs folder", "rules/documentation.md"},
+	{"thanks that looks good, go ahead and continue with the next one", ""},
+	{"yes and yes", ""},
+}
+
+// Every topical prompt recalls its file within the prompt budget, and a prompt naming no topic recalls nothing.
+func TestRankingCorpus(t *testing.T) {
+	root := benchRoot(t)
+	sections := 0
+	for _, c := range rankCorpus {
+		hits, err := QueryPrompt(root, root, c.prompt, nil, nil)
+		if err != nil {
+			t.Fatalf("QueryPrompt(%q): %v", c.prompt, err)
+		}
+		if c.want == "" {
+			if len(hits) != 0 {
+				t.Errorf("%q names no topic but recalled %d section(s), first %s", c.prompt, len(hits), hits[0].Key())
+			}
+			continue
+		}
+		sections += len(hits)
+		if !slices.ContainsFunc(hits, func(h Hit) bool { return strings.HasPrefix(h.File, c.want) }) {
+			t.Errorf("%q did not recall %s; got %d section(s)", c.prompt, c.want, len(hits))
+		}
+	}
+	if mean := float64(sections) / 11; mean > 4 {
+		t.Errorf("mean sections per topical prompt = %.1f, want at most 4", mean)
 	}
 }

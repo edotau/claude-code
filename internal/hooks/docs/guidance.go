@@ -1,16 +1,12 @@
 package docs
 
 import (
-	"context"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const guidanceSeenKind = "guidance/seen"
@@ -29,7 +25,7 @@ func GuidanceRecall(in *core.Input) core.Result {
 	}
 	seen := readGuidanceSeen(in.SessionID)
 	cwd := guidanceCWD(in)
-	hits, err := instruction.QueryPrompt(paths.ConfigDir(), cwd, p, workingFiles(cwd), seen)
+	hits, err := instruction.QueryPrompt(paths.ConfigDir(), cwd, p, nil, seen) // path rules arrive at the edit (guidance-path)
 	if err != nil || len(hits) == 0 {
 		return core.Result{}
 	}
@@ -60,33 +56,6 @@ func GuidancePath(in *core.Input) core.Result {
 		instruction.LogHits("used", in.SessionID, "path", used)
 	}
 	return emitFreshGuidance(in.SessionID, hits)
-}
-
-// workingFiles lists up to 50 dirty files under dir (rev-parse only when dirty); any failure yields none.
-func workingFiles(dir string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	fields, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z", "--no-renames", "-uall", "--", ".")
-	if err != nil {
-		return nil
-	}
-	if len(fields) == 0 {
-		return nil
-	}
-	top, ok, err := proc.Git(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil || !ok || len(top) == 0 {
-		return nil
-	}
-	var out []string
-	for _, f := range fields {
-		if len(f) > 3 { // porcelain paths are relative to the repository root
-			out = append(out, filepath.Join(top[0], filepath.FromSlash(f[3:])))
-		}
-		if len(out) == 50 {
-			break
-		}
-	}
-	return out
 }
 
 func guidanceCWD(in *core.Input) string {

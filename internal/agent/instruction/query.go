@@ -158,8 +158,8 @@ func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m
 		}
 	}
 	if !opts.PathOnly {
-		match := ftsQueryWithRole(opts.Query, opts.Role, m.RoleTopics)
-		if err := collectLexicalHits(ctx, db, match, opts, m, allowHarness, hits); err != nil {
+		terms := pickTerms(ctx, db, opts.Query, opts.Role, m.RoleTopics)
+		if err := collectLexicalHits(ctx, db, terms, opts, m, allowHarness, hits); err != nil {
 			return nil, err
 		}
 	}
@@ -201,32 +201,37 @@ func globSpecificity(glob string) float64 {
 	return float64(min(lit, 99)) / 100
 }
 
-func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts QueryOptions, m Manifest, allowHarness bool, out map[string]Hit) error {
-	if match == "" {
+// lexicalFloor drops a lexical hit scoring under this share of the best one: the tail matches words, not the topic.
+const lexicalFloor = 0.5
+
+func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts QueryOptions, m Manifest, allowHarness bool, out map[string]Hit) error {
+	if terms.match == "" {
 		return nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
+	rows, err := db.QueryContext(ctx, `SELECT s.id, s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
 		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
 		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
 		WHERE sections_fts MATCH ? AND s.tier != ? AND (? = 0 OR s.tier != ?) AND (? = 1 OR s.scope != 'harness')
-		ORDER BY score DESC`, match, TierPathOnly, boolInt(opts.SkipCore), TierCore, boolInt(allowHarness))
+		ORDER BY score DESC`, terms.match, TierPathOnly, boolInt(opts.SkipCore), TierCore, boolInt(allowHarness))
 	if err != nil {
 		return nil
 	} // malformed/empty query degrades cleanly
 	defer rows.Close()
-	added := 0
+	added, best := 0, 0.0
 	for rows.Next() {
-		sec, score, err := scanScoredSection(rows)
+		id, sec, score, err := scanScoredSection(rows)
 		if err != nil {
 			return err
 		}
-		if skipSection(sec, opts, allowHarness) {
+		if skipSection(sec, opts, allowHarness) || !terms.covers(id) {
 			continue
 		}
 		if m.offDomain(sec.File, opts.Query) { // a domain source the prompt never names is not recalled
 			continue
 		}
-		if addLexicalHit(sec, score, len(opts.Paths) > 0, out) {
+		if scaled := lexicalScore(sec, score); scaled < best*lexicalFloor {
+			continue
+		} else if best = max(best, scaled); addLexicalHit(sec, scaled, out) {
 			added++
 		}
 		if added == 24 {
@@ -236,25 +241,20 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 	return rows.Err()
 }
 
-func addLexicalHit(sec Section, score float64, hasPaths bool, out map[string]Hit) bool {
+// lexicalScore scales BM25 by the section's priority, so a tier step (rules 80, skills 70 or 60) moves the ranking.
+func lexicalScore(sec Section, bm25 float64) float64 {
+	return bm25 * 10 * float64(sec.Priority) / 80
+}
+
+func addLexicalHit(sec Section, adj float64, out map[string]Hit) bool {
 	key := sec.File + "#" + sec.Heading
-	adj := score * 10
-	if sec.Heading == "Overview" {
-		adj -= 2.0
-	}
-	if strings.HasPrefix(sec.File, "skills/") && len(sec.Globs) == 0 { // off-domain skill hits rank below rules
-		adj -= 1.0
-		if hasPaths { // the session has working files: a lexical-only skill hit outside their area ranks lower still
-			adj -= 1.0
-		}
-	}
 	if cur, exists := out[key]; exists {
 		cur.Reason = "path+lexical"
 		cur.Score += max(0, min(adj, 5)) / 1000 // tie-break only (<= 0.005): path priority and glob specificity decide first
 		out[key] = cur
 		return false
 	}
-	out[key] = Hit{Section: sec, Reason: "lexical", Score: adj + float64(sec.Priority)*0.05}
+	out[key] = Hit{Section: sec, Reason: "lexical", Score: adj}
 	return true
 }
 
@@ -286,40 +286,24 @@ func scanSection(rows *sql.Rows) (Section, error) {
 	return sec, nil
 }
 
-func scanScoredSection(rows *sql.Rows) (Section, float64, error) {
+func scanScoredSection(rows *sql.Rows) (int64, Section, float64, error) {
 	var sec Section
 	var pj string
 	var score float64
-	if err := rows.Scan(&sec.File, &sec.Heading, &sec.Title, &sec.Tier, &sec.Scope, &pj,
+	var id int64
+	if err := rows.Scan(&id, &sec.File, &sec.Heading, &sec.Title, &sec.Tier, &sec.Scope, &pj,
 		&sec.Tags, &sec.WhenText, &sec.Body, &sec.Chars, &sec.Priority, &score); err != nil {
-		return Section{}, 0, err
+		return 0, Section{}, 0, err
 	}
 	_ = json.Unmarshal([]byte(pj), &sec.Globs)
-	return sec, score, nil
+	return id, sec, score, nil
 }
 
-func ftsQueryWithRole(query, role string, topics map[string][]string) string {
-	extra := topics[strings.ToLower(strings.TrimSpace(role))]
-	groups := []struct {
-		text   string
-		minLen int
-	}{{strings.Join(extra, " "), 1}, {query, 3}}
-	seen := map[string]bool{}
-	var terms []string
-	for _, group := range groups {
-		for _, t := range textutil.Tokenize(group.text) {
-			if len(t) < group.minLen || seen[t] {
-				continue
-			}
-			seen[t] = true
-			terms = append(terms, `"`+strings.ReplaceAll(t, `"`, ``)+`"`)
-			if len(terms) == 16 {
-				return strings.Join(terms, " OR ")
-			}
-		}
-	}
-	return strings.Join(terms, " OR ")
-}
+// minCutChars is the least room worth cutting a section into; below it the section is left out.
+const minCutChars = 600
+
+// maxLexicalPerFile bounds the sections of one file a prompt's words alone can pull in.
+const maxLexicalPerFile = 2
 
 func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
 	all := make([]Hit, 0, len(hits))
@@ -335,17 +319,23 @@ func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
 	maxSec := cmp.Or(opts.MaxSections, def.MaxSections)
 	budget := cmp.Or(opts.BudgetChars, def.MainChars)
 	var packed []Hit
-	used := 0
+	used, perFile := 0, map[string]int{}
 	for _, h := range all {
 		if len(packed) >= maxSec {
 			break
 		}
-		need := h.Chars + len(h.File) + len(h.Heading) + 16
-		if len(packed) > 0 && used+need > budget {
-			continue
+		if h.Reason == "lexical" { // a path match may need every section of its file; a word match gets the best two
+			if perFile[h.File] == maxLexicalPerFile {
+				continue
+			}
+			perFile[h.File]++
 		}
-		if len(packed) == 0 && need > budget && budget > 200 {
-			h.Body = textutil.CapRunes(h.Body, budget-len(h.File)-len(h.Heading)-32, "\n…(run `claude-code index search` for full section)")
+		// A section over the room left is cut to it, in rank order: skipping it would promote a weaker, smaller one.
+		if room := budget - used; h.Chars+len(h.File)+len(h.Heading)+16 > room {
+			if room < minCutChars {
+				continue
+			}
+			h.Body = textutil.CapRunes(h.Body, room-len(h.File)-len(h.Heading)-32, "\n…(run `claude-code index search` for full section)")
 			h.Chars = len(h.Body)
 		}
 		packed = append(packed, h)
