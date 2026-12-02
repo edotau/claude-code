@@ -245,10 +245,10 @@ func TestRunStatusAndAttempts(t *testing.T) {
 	}
 }
 
-// TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
-// prodBackoff holds retry's production delays for tests that assert them under synctest's fake clock.
+// prodBackoff holds retry's production delays for tests that assert them under synctest.
 var prodBackoff [3]time.Duration
 
+// TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
 func TestMain(m *testing.M) {
 	NoticeOut = io.Discard
 	stubNoCopilot()
