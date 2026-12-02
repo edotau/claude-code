@@ -248,13 +248,28 @@ func crossFamily(t testing.TB) (claude, other string) {
 // autoFixture loads autoOverlay and listings: dev full, qa below deep, xf a cross-family pair, ax unknowns, prod none.
 func autoFixture(t testing.TB) (*providers.Registry, []string, []string) {
 	t.Helper()
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", autoOverlay)
+	dir := vaulttest.Use(t)
+	autoSnap.Lock()
+	defer autoSnap.Unlock()
+	if autoSnap.snap == nil {
+		weak, pair := buildAutoFixture(t)
+		autoSnap.snap = takeDirSnap(t, dir)
+		autoSnap.snap.extra = [][]string{weak, pair}
+	} else {
+		autoSnap.snap.restore(t, dir)
+	}
 	reg, err := providers.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	weak := []string{"databricks-gemini-3-8-flash", "databricks-gpt-5-4-nano"}
+	return reg, slices.Clone(autoSnap.snap.extra[0]), slices.Clone(autoSnap.snap.extra[1])
+}
+
+// buildAutoFixture writes the overlay and listings into the current config dir; autoFixture builds it once per binary.
+func buildAutoFixture(t testing.TB) (weak, pair []string) {
+	t.Helper()
+	vaulttest.Put(t, vault.Overlay, "providers", autoOverlay)
+	weak = []string{"databricks-gemini-3-8-flash", "databricks-gpt-5-4-nano"}
 	need := catalog.Choose(nil, "", "deep", false).Need
 	for _, id := range weak {
 		if catalog.RankOf(id).Capability >= need {
@@ -266,7 +281,7 @@ func autoFixture(t testing.TB) (*providers.Registry, []string, []string) {
 	saveListing(t, "qa", weak)
 	saveListing(t, "xf", []string{claude, other})
 	saveListing(t, "ax", []string{"databricks-auto", "databricks-zz-unranked"})
-	return reg, weak, []string{claude, other}
+	return weak, []string{claude, other}
 }
 
 // keyedAutoFixture is autoFixture with a dev credential, so the hop's host guard has one to check.
