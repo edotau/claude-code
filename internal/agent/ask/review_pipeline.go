@@ -333,7 +333,17 @@ func judgeCandidates(d *reviewLoop, stat *loopRoundStat, open []roundFinding, cs
 	}
 	env, err := askLeaf(judge, d.root, b.String(), schema)
 	addFixTokens(d.job, stat, derefUsage(env.Usage))
-	if pick := judgedPick(env); err == nil && env.Error == nil && pick >= 1 && pick <= len(cs) {
+	if err != nil || env.Error != nil {
+		reason := "ask error"
+		if err != nil {
+			reason = err.Error()
+		} else {
+			reason = env.Error.Message
+		}
+		loopLogf("compete: the judge failed (%s); keeping %s", reason, cs[0].name)
+		return 0
+	}
+	if pick := judgedPick(env); pick >= 1 && pick <= len(cs) {
 		return pick - 1
 	}
 	loopLogf("compete: the judge named no candidate; keeping %s", cs[0].name)
