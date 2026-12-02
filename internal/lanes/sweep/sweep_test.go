@@ -284,3 +284,40 @@ func TestSweepPartialBranchDeleteAndTrashCleanup(t *testing.T) {
 		t.Fatal("finish leaked .trash directory on canceled context")
 	}
 }
+
+func TestSweepExcludesResolveAndRechecksBeforeUnlock(t *testing.T) {
+	dir := newRepo(t)
+	root := filepath.Join(filepath.Dir(dir), "lanes")
+	resolveWT := addLane(t, dir, root, ".resolve/lane-x", "lane/resolve-x")
+	resumed := addLane(t, dir, root, "resumed", "lane/resumed")
+	staleReason := "lanes:pid=999999:start=1"
+	git(t, dir, "worktree", "lock", "--reason", staleReason, resumed)
+
+	calls := 0
+	opt := SweepOptions{
+		MainDir: dir, LanesRoot: root, CommonGitDir: filepath.Join(dir, ".git"), TargetRef: "main",
+		IsInUse: func(path string) (string, error) {
+			if path != resumed {
+				return "", nil
+			}
+			calls++
+			if calls == 1 {
+				return "", nil // clean during inspect; resumed before rename
+			}
+			return "session-1", nil
+		},
+	}
+	res, err := Sweep(context.Background(), nil, opt)
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("sweep: %v %v", err, res.Errors)
+	}
+	if !exists(resolveWT) {
+		t.Fatal(".resolve worktree was swept")
+	}
+	if !exists(resumed) || keptReason(res, resumed) != "in use: session-1" {
+		t.Fatalf("resumed lane not kept: exists=%v kept=%+v", exists(resumed), res.Kept)
+	}
+	if !strings.Contains(git(t, dir, "worktree", "list", "--porcelain"), "locked "+staleReason) {
+		t.Fatal("re-check kept lane was unlocked prematurely")
+	}
+}
