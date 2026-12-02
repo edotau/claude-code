@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -227,9 +228,12 @@ func inputEntries(data, prevGen string) (out []string, blanks int) {
 	}
 	lines := strings.Split(strings.TrimSuffix(data, "\n"), "\n")
 	norm, run := markerForm(lines), []string(nil)
-	flush := func() {
+	flush := func(edited bool) {
 		es, n := splitEntries(run)
-		es = slices.DeleteFunc(trimGeneratedTails(es), generatedCounter)
+		if edited { // only an edited block's remnants can carry the renderer's headings
+			es = trimGeneratedTails(es)
+		}
+		es = slices.DeleteFunc(es, generatedCounter)
 		out, blanks, run = append(out, es...), blanks+n, nil
 	}
 	for i := 0; i < len(lines); i++ {
@@ -238,14 +242,14 @@ func inputEntries(data, prevGen string) (out []string, blanks int) {
 			run = append(run, lines[i])
 			continue
 		}
-		flush()
+		flush(false)
 		if norm[end] != blockEnd(lines[i+1:end]) {
 			run = editedInput(lines[i+1:end], norm[i+1:end], prevGen)
 		}
-		flush()
+		flush(true)
 		i = end
 	}
-	flush()
+	flush(false)
 	return out, blanks
 }
 
@@ -447,7 +451,8 @@ func renderIndex(rows []pointerRow, entries []string, prevGen string) (string, i
 	for _, r := range rows {
 		byRel[r.rel] = r.pinned
 	}
-	entries = slices.DeleteFunc(trimGeneratedTails(entries), generatedCounter) // ledger rows stay; counters are never shown
+	// Ledger rows stay; a counter, or a layout heading on an entry's tail, would break the sections and is never shown.
+	entries = slices.DeleteFunc(trimGeneratedTails(entries), generatedCounter)
 	for _, e := range entries {
 		rel, ok := resolvePointer(textutil.FirstLine(e), byRel)
 		if !ok {
@@ -523,7 +528,11 @@ func trimGeneratedTails(entries []string) []string {
 // generatedTitle reports a section heading layoutIndex emits.
 func generatedTitle(l string) bool {
 	t, ok := strings.CutPrefix(l, "## ")
-	return ok && (t == titleBank || t == titlePinned || t == titleUnresolved || strings.HasPrefix(t, titleNewest+" "))
+	if n, newest := strings.CutPrefix(t, titleNewest+" "); newest {
+		_, err := strconv.ParseUint(n, 10, 32)
+		return ok && err == nil
+	}
+	return ok && (t == titleBank || t == titlePinned || t == titleUnresolved)
 }
 
 func entryLines(entries []string) []string {
