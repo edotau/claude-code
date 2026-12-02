@@ -102,14 +102,33 @@ func (s *Store) Recorded(ctx context.Context, patchID string) (Verdict, bool, er
 	if slug == "" {
 		return Verdict{}, false, nil
 	}
-	out, err := s.runGit(ctx, false, nil, "cat-file", "blob", VerdictRefPrefix+slug)
-	if err == nil {
-		return decodeVerdict(out)
+	refName := VerdictRefPrefix + slug
+	exists, err := s.refExists(ctx, refName)
+	if err != nil {
+		return Verdict{}, false, fmt.Errorf("review resolve verdict ref: %w", err)
 	}
-	if !isMissingObject(err) {
+	if !exists {
+		return s.recordedLegacyNote(ctx, patchID)
+	}
+	out, err := s.runGit(ctx, false, nil, "cat-file", "blob", refName)
+	if err != nil {
 		return Verdict{}, false, fmt.Errorf("review read verdict ref: %w", err)
 	}
-	return s.recordedLegacyNote(ctx, patchID)
+	return decodeVerdict(out)
+}
+
+// refExists reports whether ref resolves; git exits 1 with no output only when it is absent.
+func (s *Store) refExists(ctx context.Context, ref string) (bool, error) {
+	_, err := s.runGit(ctx, false, nil, "rev-parse", "--verify", "--quiet", ref)
+	if err == nil {
+		return true, nil
+	}
+	var ge *gitError
+	var ee *exec.ExitError
+	if errors.As(err, &ge) && errors.As(err, &ee) && ee.ExitCode() == 1 && ge.stderr == "" {
+		return false, nil
+	}
+	return false, err
 }
 
 func (s *Store) recordedLegacyNote(ctx context.Context, patchID string) (Verdict, bool, error) {
@@ -208,9 +227,5 @@ func isMissingObject(err error) bool {
 	if !errors.As(err, &ge) || !errors.As(err, &ee) {
 		return false
 	}
-	msg := strings.ToLower(ge.stderr)
-	return strings.Contains(msg, "no note found") ||
-		strings.Contains(msg, "unable to read") ||
-		strings.Contains(msg, "not a valid object") ||
-		strings.Contains(msg, "bad file")
+	return strings.Contains(strings.ToLower(ge.stderr), "no note found")
 }
