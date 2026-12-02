@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,16 +25,51 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// gitRepo is a temp repo with one commit holding internal/x/a.go.
+var (
+	repoOnce sync.Once
+	repoTmpl string
+	repoErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if repoTmpl != "" {
+		os.RemoveAll(filepath.Dir(repoTmpl))
+	}
+	os.Exit(code)
+}
+
+// templateRepo is the one repo with a single commit holding internal/x/a.go, built once per test binary.
+func templateRepo(t *testing.T) string {
+	t.Helper()
+	repoOnce.Do(func() {
+		var root string
+		if root, repoErr = os.MkdirTemp("", "bench-repo-"); repoErr != nil {
+			return
+		}
+		dir := filepath.Join(root, "repo")
+		repoTmpl = dir
+		writeFile(t, filepath.Join(dir, "internal/x/a.go"), "package x\n")
+		for _, args := range [][]string{{"init", "-q"}, {"add", "."},
+			{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "init"}} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				repoErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
+				return
+			}
+		}
+	})
+	if repoErr != nil {
+		t.Fatal(repoErr)
+	}
+	return repoTmpl
+}
+
+// gitRepo is a private copy of the template repo; the copy costs far less than init plus commit.
 func gitRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "internal/x/a.go"), "package x\n")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "."},
-		{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "init"}} {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+	dir := filepath.Join(t.TempDir(), "repo")
+	if err := os.CopyFS(dir, os.DirFS(templateRepo(t))); err != nil {
+		t.Fatal(err)
 	}
 	return dir
 }
@@ -258,7 +295,7 @@ func TestDriverJudgeVerdicts(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			calls := judgeRun(t, c.answer)
-			lane := gitRepo(t)
+			lane := templateRepo(t) // judge only reads the lane; one path keeps rtkwrap's form cache warm
 			cand := candidate{Pkg: "internal/x", What: "cut allocs", slug: "bench-x-1", lane: lane, parent: "HEAD",
 				res: abResult{Before: "before.txt", After: "after.txt", Decision: decision{Rows: []string{"A-8 sec/op -20%"}}}}
 			d := &driver{top: lane, exe: "claude-code", out: io.Discard, log: io.Discard, skip: map[string]bool{}}
@@ -284,7 +321,7 @@ func TestDriverSpendsDispatchTokens(t *testing.T) {
 	old := spendDispatch
 	t.Cleanup(func() { spendDispatch = old })
 	spendDispatch = func(kind, id string, _ time.Time) error { spent = append(spent, kind+" "+id); return nil }
-	lane := gitRepo(t)
+	lane := templateRepo(t)
 	cand := candidate{Pkg: "internal/x", What: "w", slug: "bench-x-1", lane: lane, parent: "HEAD",
 		res: abResult{Before: "before.txt", After: "after.txt", Decision: decision{Rows: []string{"A-8 sec/op -20%"}}}}
 	d := &driver{top: lane, exe: "claude-code", out: io.Discard, log: io.Discard, skip: map[string]bool{}}
