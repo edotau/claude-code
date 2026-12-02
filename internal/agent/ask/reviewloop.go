@@ -403,6 +403,12 @@ func (d *reviewLoop) dryRun() int {
 			"step 2: edit only findings marked fix\n", d.fixer, how)
 	}
 	fmt.Printf("%s\nledger: %s\n", dryScope(d.o, d.lens), filepath.Join(reviewDir(), "<new id>.json"))
+	if d.o.Concept == "" {
+		ctx := context.Background()
+		if base, err := d.baseRef(ctx); err == nil {
+			fmt.Println(contextSizes(d.autoContext(ctx, base)))
+		}
+	}
 	return 0
 }
 
@@ -570,7 +576,17 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 	if err != nil {
 		return err
 	}
-	st, usage, err := recordDiffRound(ctx, rs, st, diff, snap, nil, o)
+	var files []string
+	if base, err := d.baseRef(ctx); err == nil {
+		auto, cleanup, err := contextFile(d.autoContext(ctx, base))
+		defer cleanup()
+		if err != nil {
+			loopLogf("review context: %v", err)
+		} else if auto != "" {
+			files = []string{auto}
+		}
+	}
+	st, usage, err := recordDiffRound(ctx, rs, st, diff, snap, files, o)
 	addTokens(d.job, stat, usage)
 	if err != nil {
 		return err
