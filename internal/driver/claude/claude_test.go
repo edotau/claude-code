@@ -638,7 +638,7 @@ const fakeNoisyClaude = `#!/bin/sh
 printf '{"type":"system","subtype":"noise","message":"%s"}\n' "$(head -c 200000 /dev/zero | tr '\0' x)"
 ` + fakeLiveClaude
 
-// A large prompt sent while claude's between-turn output fills the stdout pipe must not deadlock the holder, and idle ends it ok.
+// A large prompt sent while claude's between-turn output fills stdout must not deadlock the holder; idle ends it ok.
 func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeNoisyClaude)
