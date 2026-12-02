@@ -103,10 +103,12 @@ func openCurrent(root string, pathOnly bool, m Manifest, mHash string) (*sql.DB,
 	}
 	if err == nil && db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
-		got := metaValue(ctx, db, metaStamp)
+		got, at := metaValue(ctx, db, metaStamp), metaValue(ctx, db, metaStampAt)
 		cancel()
-		if want, serr := sourceStamp(root, m, mHash); serr == nil && got == want {
-			return db, nil
+		if got != "" && stampFresh(at) { // no stamp or an old check: go straight to the content check
+			if want, serr := sourceStamp(root, m, mHash); serr == nil && got == want {
+				return db, nil
+			}
 		}
 		_ = db.Close()
 	}

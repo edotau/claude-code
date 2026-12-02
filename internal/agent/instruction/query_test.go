@@ -59,6 +59,11 @@ func TestSearchPicksUpSourceEdits(t *testing.T) {
 	if got := find("quokka handling steps"); !strings.Contains(got, "Feed the quokka first.") {
 		t.Fatalf("first search = %q, want the quokka section", got)
 	}
+	m, mHash, _ := LoadManifest(root)
+	want, _ := sourceStamp(root, m, mHash)
+	if _, got, at := dbMeta(DBPath(root)); got != want || !stampFresh(at) {
+		t.Fatalf("stored stamp = %q at %q, want the fresh source stamp %q the next search can trust", got, at, want)
+	}
 	writeRel(t, root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Quokka care.\n---\n# Alpha\n\n## Quokka handling\nFeed the quokka second, after the wombat.\n")
 	writeRel(t, root, "skills/beta/SKILL.md", "---\nname: beta\ndescription: Numbat care.\n---\n# Beta\n\n## Numbat schedule\nNumbats wake at dawn.\n")
 	if got := find("quokka handling steps"); !strings.Contains(got, "after the wombat") {

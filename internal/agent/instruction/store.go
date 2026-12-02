@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -95,8 +96,8 @@ func RebuildDBContext(ctx context.Context, root string, force bool) (BuildStats,
 	}
 	dbPath := DBPath(root)
 	totalBytes := sectionBytes(sections)
-	if gotFP, gotStamp := dbMeta(dbPath); !force && gotFP == fp {
-		if gotStamp != stamp { // same content, touched files: record the stamp so the next prompt skips this check
+	if gotFP, gotStamp, at := dbMeta(dbPath); !force && gotFP == fp {
+		if gotStamp != stamp || !stampFresh(at) { // same content: record the stamp so the next prompts skip this check
 			err = setStamp(dbPath, stamp)
 		}
 		return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Fingerprint: fp}, err
@@ -131,7 +132,7 @@ func DBStale(root string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	got, _ := dbMeta(DBPath(root))
+	got, _, _ := dbMeta(DBPath(root))
 	return got != fp, nil
 }
 
@@ -143,21 +144,31 @@ func sectionBytes(secs []Section) int {
 	return n
 }
 
-// dbMeta reads the stored content fingerprint and source stamp; both are empty when the db is missing or unreadable.
-func dbMeta(dbPath string) (fp, stamp string) {
+// dbMeta reads the stored content fingerprint, source stamp and its time; all empty for a missing or unreadable db.
+func dbMeta(dbPath string) (fp, stamp, stampAt string) {
 	if !paths.IsFile(dbPath) {
-		return "", ""
+		return "", "", ""
 	}
 	db, err := sqlite.Open(dbPath, sqlite.Options{ReadOnly: true})
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer db.Close()
-	return metaValue(context.Background(), db, "fingerprint"), metaValue(context.Background(), db, metaStamp)
+	ctx := context.Background()
+	return metaValue(ctx, db, "fingerprint"), metaValue(ctx, db, metaStamp), metaValue(ctx, db, metaStampAt)
 }
 
-// metaStamp keys the source stamp: the manifest hash plus every source file's path, size and mtime.
-const metaStamp = "stamp"
+// The source stamp (manifest hash plus each source's path, size and mtime) and the unix second its content was checked.
+const metaStamp, metaStampAt = "stamp", "stamp_at"
+
+// stampTTL bounds how long a matching stamp replaces the content check: a same-size, same-mtime edit waits it out.
+var stampTTL = 10 * time.Minute
+
+// stampFresh reports whether a content check stored at unix second at is younger than stampTTL.
+func stampFresh(at string) bool {
+	sec, err := strconv.ParseInt(at, 10, 64)
+	return err == nil && time.Since(time.Unix(sec, 0)) < stampTTL
+}
 
 // metaValue is meta[key], "" when absent or unreadable.
 func metaValue(ctx context.Context, db *sql.DB, key string) string {
@@ -175,7 +186,8 @@ func setStamp(dbPath, stamp string) error {
 		return fmt.Errorf("open guidance db: %w", err)
 	}
 	defer db.Close()
-	_, err = db.ExecContext(context.Background(), `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)`, metaStamp, stamp)
+	_, err = db.ExecContext(context.Background(), `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?), (?, ?)`,
+		metaStamp, stamp, metaStampAt, strconv.FormatInt(time.Now().Unix(), 10))
 	return err
 }
 
@@ -461,6 +473,7 @@ func writeGuidanceDB(dbPath string, sections []Section, fp, stamp string) error 
 			"fingerprint": fp,
 			"sections":    strconv.Itoa(len(sections)),
 			metaStamp:     stamp,
+			metaStampAt:   strconv.FormatInt(time.Now().Unix(), 10),
 		} {
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)`, k, v); err != nil {
 				return err
