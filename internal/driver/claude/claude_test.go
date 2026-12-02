@@ -697,7 +697,7 @@ printf '{"type":"system","subtype":"noise","message":"%s"}\n' "$(head -c 200000 
 func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeNoisyClaude)
-	id, wait := startHolder(t, context.Background(), 200*time.Millisecond)
+	id, wait := startHolder(t, context.Background(), 300*time.Millisecond)
 	done := make(chan error, 1)
 	go func() {
 		_, err := agent.SendLive(context.Background(), id, strings.Repeat("y", 200000), wire.Discard)
@@ -766,7 +766,11 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"final","
 func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeExitAfterResult)
-	for i := range 5 {
+	deadline := time.Now().Add(5 * time.Second) // 30 runs catch a ~1-in-10 race; the deadline bounds a slow host
+	for i := range 30 {
+		if i > 0 && time.Now().After(deadline) {
+			break
+		}
 		id, wait := startHolder(t, context.Background(), time.Minute)
 		env, err := agent.SendLive(context.Background(), id, "go", wire.Discard)
 		if err != nil || env.Answer != "final" {
