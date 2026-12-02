@@ -56,12 +56,16 @@ func swapRig(t *testing.T) (srvURL string, log *lockedBuf) {
 	return srv.URL, log
 }
 
-// A Fable id pinned into the Opus slot is never offered back as the Opus replacement.
+// A Fable request is refused naming the Opus id; a Fable id pinned into the Opus slot is never offered instead.
 func TestFableRefusalSkipsFablePin(t *testing.T) {
 	url, _ := swapRig(t)
+	resp := post(t, url+"/p/dev/v1/messages", `{"model":"claude-fable-5-2","max_tokens":5}`, nil)
+	if b := body(t, resp); resp.StatusCode != 400 || !strings.Contains(b, "databricks-claude-opus-5-5") {
+		t.Fatalf("status %d: %s, want 400 naming the opus id", resp.StatusCode, b)
+	}
 	vaulttest.SetRecord(t, "claude", "profile", "dev")
 	vaulttest.SetRecord(t, "claude", "aliases.opus", "claude-fable-5-2")
-	resp := post(t, url+"/p/dev/v1/messages", `{"model":"claude-fable-5-2","max_tokens":5}`, nil)
+	resp = post(t, url+"/p/dev/v1/messages", `{"model":"claude-fable-5-2","max_tokens":5}`, nil)
 	b := body(t, resp)
 	if resp.StatusCode != 400 || !strings.Contains(b, "its Opus id is databricks-claude-opus-5-5") {
 		t.Fatalf("status %d: %s, want 400 naming the table's Opus id, not the Fable pin", resp.StatusCode, b)
