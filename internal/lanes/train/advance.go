@@ -80,9 +80,12 @@ func (t *Train) recordAlreadyLanded(ctx context.Context, headOID string, it Queu
 			tip = prev // preserve newer landed-tip when an older already-landed tip is re-enqueued
 		}
 	}
-	rec := it
-	rec.TipOID = tip
-	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: rec, afterOID: headOID}})
+	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: it, afterOID: headOID}})
+	for i := range updates {
+		if updates[i].Ref == refs.LandedTipRef(it.Lane) {
+			updates[i].NewOID = tip // keep original queued TipOID on the queue-ref delete CAS
+		}
+	}
 	out := Outcome{
 		Lane: it.Lane, TipOID: it.TipOID, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
 	}
