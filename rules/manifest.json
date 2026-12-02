@@ -96,5 +96,21 @@
       "tags": ["lanes", "waves", "dispatch-table", "hot-file", "unit-files", "broken-tests", "r29"]
     }
   },
-  "migrations": []
+  "migrations": [
+    {"from": "rules/harness/agent.md", "to": "rules/agent.md", "note": "flatten rules/"},
+    {"from": "rules/harness/change-protocol.md", "to": "rules/change-protocol.md", "note": "flatten rules/"},
+    {"from": "rules/harness/credentials-proxy.md", "to": "rules/credentials-proxy.md", "note": "flatten rules/"},
+    {"from": "rules/harness/documentation.md", "to": "rules/documentation.md", "note": "flatten rules/"},
+    {"from": "rules/harness/hooks.md", "to": "rules/hooks.md", "note": "flatten rules/"},
+    {"from": "rules/harness/network.md", "to": "rules/network.md", "note": "flatten rules/"},
+    {"from": "rules/harness/persistent-memory.md", "to": "rules/persistent-memory.md", "note": "flatten rules/"},
+    {"from": "rules/harness/providers.md", "to": "rules/providers.md", "note": "flatten rules/"},
+    {"from": "rules/harness/settings-management.md", "to": "rules/settings-management.md", "note": "flatten rules/"},
+    {"from": "rules/harness/workflow-tree.md", "to": "rules/workflow-tree.md", "note": "flatten rules/"},
+    {"from": "rules/standards/principles.md", "to": "rules/principles.md", "note": "flatten rules/"},
+    {"from": "rules/standards/quality.md", "to": "rules/quality.md", "note": "flatten rules/"},
+    {"from": "rules/standards/rtk.md", "to": "rules/rtk.md", "note": "flatten rules/"},
+    {"from": "rules/standards/standing-requirements.md", "to": "rules/standing-requirements.md", "note": "flatten rules/"},
+    {"from": "rules/standards/testing-guidelines.md", "to": "rules/testing-guidelines.md", "note": "flatten rules/"}
+  ]
 }

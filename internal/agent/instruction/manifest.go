@@ -117,6 +117,12 @@ func DefaultManifest() Manifest {
 			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60,
 				Exclude: []string{"skills/synced/**", "skills/golang/references/**"}},
 		},
+		Overrides: map[string]Override{
+			"rules/principles.md":            {SectionOverride: SectionOverride{Tier: TierCore, Priority: 100}},
+			"rules/quality.md":               {SectionOverride: SectionOverride{Tier: TierCore, Priority: 100}},
+			"rules/rtk.md":                   {SectionOverride: SectionOverride{Tier: TierCore, Priority: 100}},
+			"rules/standing-requirements.md": {SectionOverride: SectionOverride{Tier: TierCore, Priority: 100}},
+		},
 	}
 }
 

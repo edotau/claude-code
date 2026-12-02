@@ -5,8 +5,8 @@ scope: global
 # Language conventions
 
 One section per language. Each section's globs live in `rules/manifest.json` → `overrides` → this file → `sections`:
-the guidance hook injects only the section whose globs match the edited file, never by prompt words. Shared rules:
-`rules/`.
+the guidance hook injects only the section whose globs match the edited file, never by prompt words. Shared rules: always-on
+`rules/*.md`.
 
 ## Go
 
