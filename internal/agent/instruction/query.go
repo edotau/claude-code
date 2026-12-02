@@ -217,7 +217,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		return nil
 	} // malformed/empty query degrades cleanly
 	defer rows.Close()
-	added, best := 0, 0.0
+	added, best, perFile := 0, 0.0, map[string]int{}
 	for rows.Next() {
 		id, sec, score, err := scanScoredSection(rows)
 		if err != nil {
@@ -229,10 +229,13 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		if m.offDomain(sec.File, opts.Query) { // a domain source the prompt never names is not recalled
 			continue
 		}
-		if scaled := lexicalScore(sec, score); scaled < best*lexicalFloor {
-			continue
-		} else if best = max(best, scaled); addLexicalHit(sec, scaled, out) {
+		scaled := lexicalScore(sec, score)
+		if scaled < best*lexicalFloor || perFile[sec.File] == maxLexicalPerFile {
+			continue // capped here, before the 24-hit limit, so one large file cannot crowd the others out
+		}
+		if best = max(best, scaled); addLexicalHit(sec, scaled, out) {
 			added++
+			perFile[sec.File]++
 		}
 		if added == 24 {
 			break
@@ -302,7 +305,7 @@ func scanScoredSection(rows *sql.Rows) (int64, Section, float64, error) {
 // minCutChars is the least room worth cutting a section into; below it the section is left out.
 const minCutChars = 600
 
-// maxLexicalPerFile bounds the sections of one file a prompt's words alone can pull in.
+// maxLexicalPerFile bounds the sections of one file a prompt's words alone can pull in; path matches are not counted.
 const maxLexicalPerFile = 2
 
 func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
@@ -319,16 +322,10 @@ func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
 	maxSec := cmp.Or(opts.MaxSections, def.MaxSections)
 	budget := cmp.Or(opts.BudgetChars, def.MainChars)
 	var packed []Hit
-	used, perFile := 0, map[string]int{}
+	used := 0
 	for _, h := range all {
 		if len(packed) >= maxSec {
 			break
-		}
-		if h.Reason == "lexical" { // a path match may need every section of its file; a word match gets the best two
-			if perFile[h.File] == maxLexicalPerFile {
-				continue
-			}
-			perFile[h.File]++
 		}
 		// A section over the room left is cut to it, in rank order: skipping it would promote a weaker, smaller one.
 		if room := budget - used; h.Chars+len(h.File)+len(h.Heading)+16 > room {
