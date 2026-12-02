@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -439,6 +441,9 @@ type logRecord struct {
 	Source  string  `json:"source,omitempty"` // hit reason, or the used signal ("path")
 }
 
+// injectionLogCap is the injection log size at which LogHits rotates it to InjectionLog()+".1".
+const injectionLogCap = 8 << 20
+
 // LogHits appends one record per hit; event is "inject" (rank and score kept) or "used". Best-effort.
 func LogHits(event, session, source string, hits []Hit) {
 	if len(hits) == 0 {
@@ -446,6 +451,9 @@ func LogHits(event, session, source string, hits []Hit) {
 	}
 	if os.MkdirAll(filepath.Dir(InjectionLog()), 0o700) != nil {
 		return
+	}
+	if st, err := os.Stat(InjectionLog()); err == nil && st.Size() > injectionLogCap {
+		_ = os.Rename(InjectionLog(), InjectionLog()+".1") // one previous generation kept for the replay window
 	}
 	f, err := os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -465,14 +473,18 @@ func LogHits(event, session, source string, hits []Hit) {
 
 // ReplayStats is the offline replay of the injection log: how many injected sections were later used.
 type ReplayStats struct {
-	Injected, Used int
-	UsedRate       float64
-	MaxUsedRank    int // lowest rank (largest number) at which a used section was injected
+	Injected    int     `json:"injected"`
+	Used        int     `json:"used"`
+	UsedRate    float64 `json:"used_rate"`
+	MaxUsedRank int     `json:"max_used_rank"` // lowest rank (largest number) at which a used section was injected
 }
 
 // ReplayEval replays the injection log: a section counts as used when a "used" record shares its session and key.
 func ReplayEval() (ReplayStats, error) {
 	raw, err := os.ReadFile(InjectionLog())
+	if errors.Is(err, fs.ErrNotExist) {
+		return ReplayStats{}, nil // nothing injected yet
+	}
 	if err != nil {
 		return ReplayStats{}, err
 	}
@@ -483,9 +495,10 @@ func ReplayEval() (ReplayStats, error) {
 		if json.Unmarshal([]byte(line), &r) != nil {
 			continue
 		}
-		if r.Event == "used" {
+		switch r.Event {
+		case "used":
 			used[r.Session+"\x00"+r.Key] = true
-		} else if r.Event == "inject" {
+		case "inject":
 			recs = append(recs, r)
 		}
 	}

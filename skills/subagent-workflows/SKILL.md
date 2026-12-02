@@ -36,7 +36,7 @@ Every request that reaches dispatch runs these four in order; Go fills what it c
 
    | Class | Signal | Strategy | Leaves · worktrees |
    | --- | --- | --- | --- |
-   | Trivial | 1–2 lines, one file | Direct in the current lane | 0 · 1 |
+   | Trivial | 1–2 lines, one file (the session's call; Go reports Small) | Direct in the current lane | 0 · 1 |
    | Small | ≤ 5 files in one directory or package | Direct root execution | 0 · 1 |
    | Medium | 2–5 code directories, > 5 files or 2–3 packages | Fan-out, one leaf per disjoint partition | 2–5 · one each |
    | Large | > 5 code directories or 4+ packages | Swarm: 3–5 partition roots, each a worker running the flow below | 3–5 workers · one each |

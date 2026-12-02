@@ -80,16 +80,19 @@ func tickText(root, planPath, text string, c Commit, dryRun bool, lane string, o
 	d := ParseDoc(planPath, []byte(text))
 	// A sha can add a continuation line; tick from the bottom so earlier spans keep their indexes.
 	for _, t := range slices.Backward(d.Tasks) {
-		if !open(t) {
-			continue
-		}
-		if !namesTask(c.Message, planPath, t.ID) || (only != nil && !only(t)) || predatesReopen(root, t, c.Sha) {
+		if !tickable(root, planPath, t, c, only) {
 			continue
 		}
 		ticked = append([]string{t.Title}, ticked...)
 		ids = append([]string{t.ID}, ids...)
 		if lane != "" {
 			d.Lines = markLane(d.Lines, t, lane, c.Sha)
+			continue
+		}
+		if t.InProgress { // R1: a dispatched task is DONE only by main's confirmation, never by a trailer
+			ticked, ids = ticked[1:], ids[1:]
+			notes = append([]string{fmt.Sprintf("plans: %s landed in %s, awaiting main's confirmation: `claude-code plan task %q --plan %s --done --sha %s`",
+				t.ID, c.Sha, t.ID, planPath, c.Sha)}, notes...)
 			continue
 		}
 		d.Lines = markDone(d.Lines, t, c.Sha)
@@ -101,6 +104,11 @@ func tickText(root, planPath, text string, c Commit, dryRun bool, lane string, o
 		}
 	}
 	return d.Render(), ticked, notes, ids
+}
+
+// tickable reports whether commit c may tick or mark open task t: it names t, only allows t and postdates a reopen.
+func tickable(root, planPath string, t Task, c Commit, only func(Task) bool) bool {
+	return open(t) && namesTask(c.Message, planPath, t.ID) && (only == nil || only(t)) && !predatesReopen(root, t, c.Sha)
 }
 
 // reopenCmd is the by-hand reopen of task id in plan, naming the plan so a shared id is not ambiguous.

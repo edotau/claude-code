@@ -141,8 +141,8 @@ func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
 
 // Strategy is the execution plan Go derives from the counts; the model may override it only with a reason.
 type Strategy struct {
-	Class      string   `json:"class"` // trivial|small|medium|large; epic is a session choice
-	Mode       string   `json:"mode"`
+	Class      string   `json:"class"`      // small|medium|large; trivial (1–2 lines) and epic are the session's override
+	Mode       string   `json:"mode"`       // direct|fanout|swarm
 	Partitions []string `json:"partitions"` // partition roots
 	Workers    int      `json:"workers"`
 	Worktrees  int      `json:"worktrees"`
@@ -150,35 +150,44 @@ type Strategy struct {
 
 // setStrategy fills Strategy and SubtreeIdx once Partitions are final; it never fails the partition.
 func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
-	s := Strategy{Class: strategyClass(r.Counts), Mode: r.Mode, Partitions: []string{}, Workers: 1, Worktrees: 1}
+	s := Strategy{Class: strategyClass(r.Counts), Partitions: []string{}, Workers: 0, Worktrees: 1}
 	for _, p := range r.Partitions {
 		s.Partitions = append(s.Partitions, p.Root)
 	}
-	if r.Mode == "swarm" {
-		s.Workers = len(r.Partitions)
-		s.Worktrees = s.Workers
+	switch s.Class { // Core directives 3: direct work has no leaf; fan-out and swarm give each partition one
+	case "small":
+		s.Mode = "direct"
+	case "medium":
+		s.Mode, s.Workers, s.Worktrees = "fanout", len(s.Partitions), len(s.Partitions)
+	default:
+		s.Mode, s.Workers, s.Worktrees = "swarm", len(s.Partitions), len(s.Partitions)
 	}
 	r.Strategy, r.SubtreeIdx = &s, subtreeSkeleton(repoRoot, files)
 }
 
-// strategyClass is Core directives 3's class (skills/subagent-workflows/SKILL.md); the higher matching row wins.
+// strategyClass is Core directives 3's class; Trivial needs line counts, so it is the session's override of Small.
 func strategyClass(c PartitionCounts) string {
 	switch {
 	case c.Directories > partitionDirectLimit || c.Packages >= partitionCrossModule:
 		return "large"
 	case c.Directories > 1 || c.Files > partitionDirectLimit || c.Packages > 1:
 		return "medium"
-	case c.Files == 1:
-		return "trivial"
 	}
 	return "small"
 }
 
-// sideEffectPkgs are the standard packages whose calls touch the world outside the process.
-var sideEffectPkgs = map[string]bool{"os": true, "exec": true, "http": true, "net": true, "sql": true, "syscall": true, "ioutil": true}
+// sideEffectPkgs are the standard import paths whose calls touch the world outside the process.
+var sideEffectPkgs = map[string]bool{"os": true, "os/exec": true, "net/http": true, "net": true, "database/sql": true,
+	"syscall": true, "io/ioutil": true}
+
+// skeletonFileCap bounds how many Go files one partition call parses for the skeleton; past it the index is empty.
+const skeletonFileCap = 400
 
 // subtreeSkeleton parses each directory's Go files: exported declarations and side-effect calls as file:symbol.
 func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
+	if len(files) > skeletonFileCap {
+		return nil
+	}
 	byDir := map[string]*wire.SubtreeContract{}
 	fset := token.NewFileSet()
 	for _, file := range files {
@@ -227,15 +236,16 @@ func exportedDecls(f *ast.File, file string) []string {
 	return slices.Compact(out)
 }
 
-// importedNames is the set of package names f imports, by alias or import-path base.
-func importedNames(f *ast.File) map[string]bool {
-	out := map[string]bool{}
+// importedPaths maps each local package name f uses (alias or import-path base) to its import path.
+func importedPaths(f *ast.File) map[string]string {
+	out := map[string]string{}
 	for _, im := range f.Imports {
+		p := strings.Trim(im.Path.Value, "\"`")
 		if im.Name != nil {
-			out[im.Name.Name] = true
+			out[im.Name.Name] = p
 			continue
 		}
-		out[path.Base(strings.Trim(im.Path.Value, "\"`"))] = true
+		out[path.Base(p)] = p
 	}
 	return out
 }
@@ -243,15 +253,15 @@ func importedNames(f *ast.File) map[string]bool {
 // sideEffectCalls cites each func of f that calls a sideEffectPkgs package: "[file:Func] calls os.WriteFile".
 func sideEffectCalls(f *ast.File, file string) []string {
 	var out []string
-	imported := importedNames(f)
+	imported := importedPaths(f)
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if pkg, name := selectorCall(n); sideEffectPkgs[pkg] && imported[pkg] {
-				out = append(out, "["+file+":"+fn.Name.Name+"] calls "+pkg+"."+name)
+			if local, name := selectorCall(n); sideEffectPkgs[imported[local]] { // by path, so `fs "os"` counts
+				out = append(out, "["+file+":"+fn.Name.Name+"] calls "+imported[local]+"."+name)
 			}
 			return true
 		})
