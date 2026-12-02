@@ -521,6 +521,7 @@ func ReviewReport(w io.Writer, o ReviewOptions) error {
 	fmt.Fprint(w, collectBankStats().report())
 	if !o.Brief && !o.candidates {
 		writeOpenCandidates(w)
+		writeDeadRefs(w)
 		writeHookSignals(w, time.Now())
 	}
 	if o.candidates {
