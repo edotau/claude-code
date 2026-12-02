@@ -35,12 +35,22 @@ func TestHandoffMergeAndRender(t *testing.T) {
 	if done := MergeHandoff(got, Handoff{Next: []HandoffStep{}}); len(done.Next) != 0 || len(MergeHandoff(got, Handoff{}).Next) != 1 {
 		t.Fatalf("an explicit empty next must clear the steps and an omitted one keep them: %+v", done.Next)
 	}
+	blocked := MergeHandoff(got, Handoff{Status: HandoffStatus{Blockers: []string{"gate"}}})
+	if cleared := MergeHandoff(blocked, Handoff{Status: HandoffStatus{Blockers: []string{}}}); len(cleared.Status.Blockers) != 0 {
+		t.Fatalf("an explicit empty blockers list must clear them: %+v", cleared.Status)
+	}
 	if err := got.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
 	if err := (Handoff{}).Validate(); err == nil {
 		t.Error("Validate accepted an empty task")
 	}
+	assertHandoffRender(t, got)
+}
+
+// assertHandoffRender checks the full and brief renderings and the schema of a merged handoff.
+func assertHandoffRender(t *testing.T, got Handoff) {
+	t.Helper()
 	full, brief := got.Markdown(), got.Brief(1)
 	for _, want := range []string{"# Session aaaa1111 handoff", "## Files", "store.go", "added benchmarks", "(corrects: stamp check)", "check go vet", "triggers — needs ranking landed"} {
 		if !strings.Contains(full, want) {

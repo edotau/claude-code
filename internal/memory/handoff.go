@@ -120,8 +120,9 @@ func union(a, b []string) []string {
 	return out
 }
 
+// isZeroStatus reports an omitted status; explicit empty lists count as a supplied one, so they can clear blockers.
 func isZeroStatus(s HandoffStatus) bool {
-	return s.Rev == "" && s.At == "" && len(s.Checks) == 0 && len(s.Blockers) == 0 && s.NextOwner == ""
+	return s.Rev == "" && s.At == "" && s.Checks == nil && s.Blockers == nil && s.NextOwner == ""
 }
 
 func cloneStatus(s HandoffStatus) HandoffStatus {
