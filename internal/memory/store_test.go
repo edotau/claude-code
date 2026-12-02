@@ -257,7 +257,7 @@ func TestMain(m *testing.M) {
 	}
 	cleanup()
 	hosttest.Cleanup()
-	for _, d := range []string{storeTmpl.dir, repoTmpl.dir, decoyTmpl.dir, filepath.Dir(e2eBuild.bin)} {
+	for _, d := range []string{storeTmpl.dir, repoTmpl.dir, decoyTmpl.dir} {
 		if d != "" && d != "." {
 			_ = os.RemoveAll(d)
 		}
