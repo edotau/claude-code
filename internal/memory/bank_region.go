@@ -509,7 +509,7 @@ func generatedCounter(e string) bool {
 	return counterRE().MatchString(strings.TrimSuffix(e, "\r"))
 }
 
-// trimGeneratedTails copies entries without the renderer's own section headings (and blanks) an edited block left on a tail.
+// trimGeneratedTails copies entries without the layout headings and blanks an edited block left on their tails.
 func trimGeneratedTails(entries []string) []string {
 	out := make([]string, len(entries))
 	for i, e := range entries {
@@ -528,11 +528,14 @@ func trimGeneratedTails(entries []string) []string {
 // generatedTitle reports a section heading layoutIndex emits.
 func generatedTitle(l string) bool {
 	t, ok := strings.CutPrefix(l, "## ")
+	if !ok {
+		return false
+	}
 	if n, newest := strings.CutPrefix(t, titleNewest+" "); newest {
 		_, err := strconv.ParseUint(n, 10, 32)
-		return ok && err == nil
+		return err == nil
 	}
-	return ok && (t == titleBank || t == titlePinned || t == titleUnresolved)
+	return t == titleBank || t == titlePinned || t == titleUnresolved
 }
 
 func entryLines(entries []string) []string {
