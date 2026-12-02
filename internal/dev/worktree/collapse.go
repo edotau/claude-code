@@ -255,23 +255,6 @@ func collapseRemove(ctx context.Context, repo *Repo, dir string, l collapseLane,
 	return removeLane(ctx, repo, l, picked, "collapse")
 }
 
-// RemoveEmptyLane removes a commit-free lane under collapse's safety checks: "removed" or "kept: <why>".
-func RemoveEmptyLane(repo *Repo, dir, branch, inspected string) string {
-	if branch == "" || isMainCheckout(repo, dir) {
-		return "kept: not a branch lane"
-	}
-	if inspected == "" || headOf(dir) != inspected {
-		return "kept: head moved after the inspection"
-	}
-	ctx, cancel := gitTimeoutCtx()
-	defer cancel()
-	out, err := gitCmd(ctx, "-C", dir, "status", "--porcelain", "--ignored=matching", "--untracked-files=all").Output()
-	if err != nil || len(strings.TrimSpace(string(out))) > 0 {
-		return "kept: uncommitted, untracked or ignored files" + dirtyHolders(ctx, dir)
-	}
-	return removeLane(ctx, repo, collapseLane{name: filepath.Base(dir), dir: dir, branch: branch}, inspected, "empty lane")
-}
-
 // removeLane removes a clean, idle lane's worktree and its branch (deleted only at head) and closes its ledger.
 func removeLane(ctx context.Context, repo *Repo, l collapseLane, picked, via string) string {
 	out, err := gitCmd(ctx, "-C", l.dir, "status", "--porcelain", "--untracked-files=all").Output()
@@ -502,48 +485,4 @@ func collapseVerify(ctx context.Context, dir string, files []string) error {
 		}
 	}
 	return nil
-}
-
-// CollectorForLane resolves a named lane to the collector it branched from, if one is still open.
-func CollectorForLane(repo *Repo, name string) string {
-	lane, err := resolveWorktreeBounded(repo, name)
-	if err != nil {
-		return ""
-	}
-	return CollectorOf(repo, lane)
-}
-
-// canonPath resolves symlinks and cleans p; an unresolvable path is only cleaned.
-func canonPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		p = r
-	}
-	return filepath.Clean(p)
-}
-
-// CollectorOf is the open worktree lane was created inside: lane's first commit is on it and not on main; "" if none.
-func CollectorOf(repo *Repo, lane string) string {
-	ctx, cancel := gitTimeoutCtx()
-	defer cancel()
-	log, err := gitCmd(ctx, "-C", lane, "reflog", "show", "--format=%H", "HEAD").Output()
-	created := strings.Fields(string(log))
-	if err != nil || len(created) == 0 {
-		return ""
-	}
-	start := created[len(created)-1] // the oldest entry is the commit the lane was created at
-	if gitCmd(ctx, "-C", repo.Main, "merge-base", "--is-ancestor", start, "HEAD").Run() == nil {
-		return "" // created from the trunk: it is nobody's lane
-	}
-	out, _ := gitCmd(ctx, "-C", repo.Main, "worktree", "list", "--porcelain").Output()
-	self, main := canonPath(lane), canonPath(repo.Main)
-	for line := range strings.SplitSeq(string(out), "\n") {
-		dir, ok := strings.CutPrefix(line, "worktree ")
-		if c := canonPath(dir); !ok || c == self || c == main {
-			continue
-		}
-		if gitCmd(ctx, "-C", dir, "merge-base", "--is-ancestor", start, "HEAD").Run() == nil {
-			return filepath.Base(dir)
-		}
-	}
-	return ""
 }

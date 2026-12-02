@@ -434,7 +434,7 @@ func reportLines(rows []AuditRow) []string {
 			line = fmt.Sprintf("%s of %s failed with its run but passes alone: %s", what, ShortOID(r.SHA), r.Log)
 		default:
 			line = fmt.Sprintf("%s of %s FAILED (exit %d) in %s: %s — fix on main now", what, ShortOID(r.SHA), v.Code, r.Repo, r.Log)
-			if r.Target != "" {
+			if r.Target != "" && r.Lane != "" { // a hand-started audit has no lane to name
 				line += fmt.Sprintf(" (lane %s broke %s)", r.Lane, r.Target)
 			}
 		}

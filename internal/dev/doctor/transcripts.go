@@ -40,10 +40,13 @@ type transcriptCounts struct {
 	hardLinked                                             []string // paths relative to the store, refused by redact.ErrHardLink
 }
 
+// taskOutputRoot is where Claude Code keeps claude-<uid> task output; a test points it at its own directory.
+var taskOutputRoot = paths.TaskRoot
+
 func transcriptStores() []transcriptStore {
 	cfg := resolvedPath(paths.ConfigDir())
 	home, _ := os.UserHomeDir()
-	taskRoot := filepath.Join(os.TempDir(), fmt.Sprintf("claude-%d", os.Getuid()))
+	taskRoot := filepath.Join(taskOutputRoot(), fmt.Sprintf("claude-%d", os.Getuid()))
 	task := func(p string) bool {
 		return filepath.Ext(p) == ".output" && strings.Contains(filepath.ToSlash(p), "/tasks/")
 	}

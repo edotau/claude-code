@@ -22,7 +22,6 @@ import (
 	"sync"
 	"time"
 
-	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -30,147 +29,15 @@ import (
 )
 
 // goPkg is the slice of `go list -json` the gate reads.
-type goPkg struct {
-	ImportPath, Dir                             string
-	Imports, TestImports, XTestImports          []string
-	EmbedFiles, TestEmbedFiles, XTestEmbedFiles []string
-	TestGoFiles, XTestGoFiles                   []string
-}
-
-// scopedGoGate builds the land gate: build and vet all, test the nChanged changed packages and their direct importers.
-func scopedGoGate(ctx context.Context, dir, base string) (cmd string, pkgs []string, nChanged int, sc gateScope, err error) {
-	out, err := runGit(ctx, dir, nil, "diff", "--name-only", "-z", "--no-renames", base+"...HEAD")
-	if err != nil {
-		return "", nil, 0, sc, fmt.Errorf("git diff %s...HEAD: %w (%s)", base, err, gitErrorDetail(err))
-	}
-	list, err := listPackages(ctx, dir)
-	if err != nil {
-		return "", nil, 0, sc, err
-	}
-	// go list reports absolute package dirs
-	abs, err := filepath.Abs(dir)
-	if err == nil {
-		// ...with symlinks resolved (macOS /var -> /private/var)
-		abs, err = filepath.EvalSymlinks(abs)
-	}
-	if err != nil {
-		return "", nil, 0, sc, err
-	}
-	changed, full := changedPackages(list, abs, string(out))
-	if full {
-		return fullGoGate, nil, 0, sc, nil
-	}
-	set := reverseDeps(list, abs, changed)
-	for p := range set {
-		pkgs = append(pkgs, p)
-	}
-	slices.Sort(pkgs)
-	for p := range changed {
-		if set[p] {
-			nChanged++
-		}
-	}
-	return scopedGateCommand(pkgs), pkgs, nChanged, gateScope{Changed: changed, Tested: set, Scoped: true}, nil
-}
-
-// changedPackages maps NUL-separated changed files to their package dirs; full is true when the whole suite must run.
-func changedPackages(list []goPkg, abs, names string) (changed map[string]bool, full bool) {
-	changed, src := map[string]bool{}, cachedReader()
-	for _, f := range textutil.SplitNUL(names) {
-		switch f {
-		case "go.mod", "go.sum", "Makefile":
-			return nil, true
-		default:
-			owners := filePackages(list, abs, f, src)
-			// .go: build covers deletions
-			if len(owners) == 0 && !strings.HasSuffix(f, ".md") && !strings.HasSuffix(f, ".go") {
-				// an unowned non-markdown file may feed any test
-				return nil, true
-			}
-			for _, p := range owners {
-				changed[p] = true
-			}
-		}
-	}
-	return changed, false
-}
-
-// scopedGateCommand renders the build, vet and test command line scoped to pkgs.
-func scopedGateCommand(pkgs []string) string {
-	args := mapStrings(pkgs, func(p string) string { return textutil.QuoteSH("./" + p) })
-	// a bare `go test` runs the root dir and fails when it has no Go files
-	if len(args) == 0 {
-		return "go build ./... && go vet ./..."
-	}
-	list := strings.Join(args, " ")
-	return "go build " + list + " && go vet " + list + " && go test " + list
-}
+type goPkg struct{ Dir string }
 
 // fullGoGate runs uncached so every package line carries its time for the R21 check (like scopeTests).
 const fullGoGate = "go build ./... && go vet ./... && go test -count=1 ./..."
 
-// filePackages maps a changed file to its package dir; a non-Go file also to packages embedding it or tests naming it.
-func filePackages(list []goPkg, abs, f string, src func(string) (string, bool)) []string {
-	var out []string
-	dir, isGo := filepath.Dir(f), strings.HasSuffix(f, ".go")
-	p := goPkgOf(abs, dir)
-	if p == "." && dir != "." && !isGo && !strings.Contains("/"+f, "/testdata/") {
-		// a subdir's non-Go file is not the root package's unless testdata, embed or a test names it
-		p = ""
-	}
-	if p != "" {
-		out = append(out, p)
-	}
-	if isGo {
-		return out
-	}
-	for _, p := range list {
-		if r, err := filepath.Rel(abs, p.Dir); err == nil && refersTo(p, filepath.ToSlash(r), f, src) {
-			out = append(out, filepath.ToSlash(r))
-		}
-	}
-	return out
-}
-
-// refersTo reports whether p (at repo-relative r) embeds f or has a test file mentioning f or its directory.
-func refersTo(p goPkg, r, f string, src func(string) (string, bool)) bool {
-	for _, e := range slices.Concat(p.EmbedFiles, p.TestEmbedFiles, p.XTestEmbedFiles) {
-		if path.Join(r, filepath.ToSlash(e)) == f {
-			return true
-		}
-	}
-	d := path.Dir(f)
-	for _, t := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
-		b, ok := src(filepath.Join(p.Dir, t))
-		// unreadable: assume it refers
-		if !ok || strings.Contains(b, f) || d != "." && strings.Contains(b, d) {
-			return true
-		}
-	}
-	return false
-}
-
-// cachedReader returns a file reader that reads each path once; ok is false for an unreadable file.
-func cachedReader() func(string) (string, bool) {
-	type res struct {
-		b  string
-		ok bool
-	}
-	seen := map[string]res{}
-	return func(p string) (string, bool) {
-		if r, hit := seen[p]; hit {
-			return r.b, r.ok
-		}
-		b, err := os.ReadFile(p)
-		seen[p] = res{string(b), err == nil}
-		return seen[p].b, err == nil
-	}
-}
-
 // listPackages runs `go list -e -json ./...` in dir and decodes its package stream.
 func listPackages(ctx context.Context, dir string) ([]goPkg, error) {
 	// only the goPkg fields: the full -json record (Deps, GoFiles, …) is several times larger to emit and decode
-	fields := "-json=ImportPath,Dir,Imports,TestImports,XTestImports,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,TestGoFiles,XTestGoFiles"
+	fields := "-json=Dir"
 	c := exec.CommandContext(ctx, "go", "list", "-e", fields, "./...")
 	// an inherited PWD naming dir through a symlink makes Dir unresolved; callers compare against EvalSymlinks(dir)
 	c.Dir, c.Env = dir, slices.DeleteFunc(gateEnv(), func(kv string) bool { return strings.HasPrefix(kv, "PWD=") })
@@ -190,27 +57,6 @@ func listPackages(ctx context.Context, dir string) ([]goPkg, error) {
 	}
 }
 
-// reverseDeps returns the changed packages that exist plus those importing one directly (non-test or test imports).
-func reverseDeps(list []goPkg, dir string, changed map[string]bool) map[string]bool {
-	// import path -> repo-relative dir
-	rel := map[string]string{}
-	for _, p := range list {
-		if r, err := filepath.Rel(dir, p.Dir); err == nil {
-			rel[p.ImportPath] = filepath.ToSlash(r)
-		}
-	}
-	hit := func(imps []string) bool {
-		return slices.ContainsFunc(imps, func(i string) bool { return changed[rel[i]] })
-	}
-	out := map[string]bool{}
-	for _, p := range list {
-		if r := rel[p.ImportPath]; changed[r] || hit(p.Imports) || hit(p.TestImports) || hit(p.XTestImports) {
-			out[r] = true
-		}
-	}
-	return out
-}
-
 // goPkgOf returns the nearest existing directory at or above rel under dir that holds .go files, or "".
 func goPkgOf(dir, rel string) string {
 	for rel != "" && rel != "/" {
@@ -226,41 +72,6 @@ func goPkgOf(dir, rel string) string {
 }
 
 func isGoFile(e os.DirEntry) bool { return !e.IsDir() && strings.HasSuffix(e.Name(), ".go") }
-
-// chooseVerifyGate picks the post-integration gate: noVerify skips it, an explicit verify wins, else it is detected.
-func chooseVerifyGate(worktreePath, verify string, noVerify bool) (gate, source string, err error) {
-	if noVerify {
-		return "", "", nil
-	}
-	if verify != "" {
-		return verify, "flag", nil
-	}
-	gate, source = detectVerifyGate(worktreePath)
-	if gate == "" {
-		return "", "", errors.New(`no verification gate found — pass --verify "<cmd>" or --no-verify`)
-	}
-	return gate, source, nil
-}
-
-// detectVerifyGate finds a suite-wide gate: Makefile test, go.mod, pyproject/setup.cfg, package.json, Cargo.toml.
-func detectVerifyGate(dir string) (gate, source string) {
-	if hasMakeTarget(filepath.Join(dir, "Makefile"), "test") {
-		return "make test", "Makefile"
-	}
-	if paths.FileExists(filepath.Join(dir, "go.mod")) {
-		return fullGoGate, "go.mod"
-	}
-	if paths.FileExists(filepath.Join(dir, "pyproject.toml")) || paths.FileExists(filepath.Join(dir, "setup.cfg")) {
-		return "(" + venvPython(dir) + "pytest)", "pyproject"
-	}
-	if hasNPMTestScript(filepath.Join(dir, "package.json")) {
-		return "npm test", "package.json"
-	}
-	if paths.FileExists(filepath.Join(dir, "Cargo.toml")) {
-		return "cargo build && cargo test", "Cargo.toml"
-	}
-	return "", ""
-}
 
 // pytestNoTestsExit is pytest's exit code for an empty collection.
 const pytestNoTestsExit = 5
@@ -808,82 +619,8 @@ func gateEnv() []string {
 	return proc.GoFlagsEnv(env, "-buildvcs=false", "-trimpath")
 }
 
-// stepName is the stage label of a step: "go vet ./..." is "vet", anything else its first word.
-func stepName(step string) string {
-	f := strings.Fields(strings.TrimPrefix(step, "go "))
-	if len(f) == 0 {
-		return step
-	}
-	return f[0]
-}
-
 // gateAt is where a gate runs (Dir), the land base it compares against and the lane kept on a failure.
 type gateAt struct{ Dir, Base, Lane string }
-
-// runStages runs stages in order, a stage's steps concurrently; returns seconds per step, a failure names its stage.
-func runStages(ctx context.Context, at gateAt, stages [][]string, stdout, stderr io.Writer) (map[string]float64, error) {
-	secs := map[string]float64{}
-	for _, steps := range stages {
-		steps = uncachedGoSteps(at.Dir, steps, stdout, secs)
-		durs, err := runTimed(ctx, at, steps, stdout, stderr)
-		names := mapStrings(steps, stepName)
-		for i, d := range durs {
-			secs[names[i]] += d.Seconds()
-		}
-		if err != nil {
-			return secs, fmt.Errorf("%s stage: %w", strings.Join(names, "+"), err)
-		}
-	}
-	return secs, nil
-}
-
-// uncachedGoSteps only reuses package tests; repository-wide build and vet always execute at their actual scope.
-func uncachedGoSteps(dir string, steps []string, out io.Writer, secs map[string]float64) []string {
-	return slices.DeleteFunc(slices.Clone(steps), func(step string) bool {
-		if !reuseGoGate(dir, [][]string{{step}}) {
-			return false
-		}
-		fmt.Fprintln(out, "verify: stamp-reused (package tests only; build and vet still run)")
-		secs["stamp-reused"] = 0
-		return true
-	})
-}
-
-// reuseGoGate only recognizes a single plain package-scoped Go test, never a wider build or vet command.
-func reuseGoGate(dir string, stages [][]string) bool {
-	if len(stages) != 1 || len(stages[0]) != 1 {
-		return false
-	}
-	steps, err := plans.VerifyArgv(stages[0][0])
-	if err != nil || len(steps) != 1 {
-		return false
-	}
-	args := plainGoTest(steps[0])
-	if len(args) == 0 {
-		return false
-	}
-	key, err := verifyinspect.StampKeyer(dir, verifyinspect.GoStampGates) // one tree walk for the union and each package
-	return err == nil && verifyinspect.FreshPackageStamps(args, key)
-}
-
-func plainGoTest(step plans.VerifyStep) []string {
-	f := step.Argv
-	if len(step.Env) > 0 || len(f) < 3 || f[0] != "go" || f[1] != "test" {
-		return nil
-	}
-	if f[2] == "-count=1" { // scopeTests' uncached form still names only packages
-		f = slices.Delete(slices.Clone(f), 2, 3)
-		if len(f) < 3 {
-			return nil
-		}
-	}
-	for _, p := range f[2:] {
-		if !strings.HasPrefix(p, "./") {
-			return nil
-		}
-	}
-	return f[2:]
-}
 
 func allGatePackages(ctx context.Context, dir string) ([]string, error) {
 	list, err := listPackages(ctx, dir)

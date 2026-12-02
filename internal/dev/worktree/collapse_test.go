@@ -24,6 +24,12 @@ func collapseLaneFixture(t *testing.T, repo *Repo, name string, pairs ...string)
 	return wt
 }
 
+// branchExists reports whether main's repository has a loose or packed refs/heads/<branch>.
+func branchExists(main, branch string) bool {
+	gitDir, err := gitDirFromPath(main)
+	return err == nil && refSHA(commonDirOf(gitDir), "refs/heads/"+branch) != ""
+}
+
 func TestCollapseLanes(t *testing.T) {
 	repo := testRepo(t)
 	lane := func(name string, pairs ...string) string { return collapseLaneFixture(t, repo, name, pairs...) }

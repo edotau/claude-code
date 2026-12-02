@@ -111,8 +111,11 @@ func ValidateAgentModel(agent, profile, model string) error {
 		return err
 	}
 	p := reg.Providers[profile]
-	if seed := SeedProfiles(reg, agent); p == nil && len(seed) > 0 && reg.Providers[seed[0]].Auth.Login == agent {
-		p = reg.Providers[seed[0]]
+	if seed := SeedProfiles(reg, agent); p == nil && len(seed) > 0 {
+		// opencode's first seed is its own-login pin, which names no registry row
+		if own := reg.Providers[seed[0]]; own != nil && own.Auth.Login == agent {
+			p = own
+		}
 	}
 	if p == nil { // a pool pin or no pin names no one row: the registry default
 		p = reg.Providers[reg.Default]

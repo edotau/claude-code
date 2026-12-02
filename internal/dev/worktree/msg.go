@@ -149,9 +149,15 @@ func appendPost(chat, from, text string, atts []attachment) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	msg := Message{Schema: msgSchema, Seq: lastSeq(prior) + 1, TS: time.Now().Unix(), From: from, Text: text}
-	for _, a := range atts {
-		dest := filepath.Join(msgsDir(), chat, "files", strconv.FormatInt(msg.Seq, 10)+"-"+a.base)
+	lines, torn, err := chatLogTail(chatLog(chat))
+	if err != nil {
+		return Message{}, err
+	}
+	// A skipped corrupt line still held a sequence: count it, so the next post never reuses one a reader acknowledged.
+	msg := Message{Schema: msgSchema, Seq: max(lastSeq(prior), lines) + 1, TS: time.Now().Unix(), From: from, Text: text}
+	for i, a := range atts {
+		// the index keeps two attachments with one base name apart
+		dest := filepath.Join(msgsDir(), chat, "files", strconv.FormatInt(msg.Seq, 10)+"-"+strconv.Itoa(i)+"-"+a.base)
 		if err := paths.AtomicWrite(dest, a.data, 0o600); err != nil {
 			return Message{}, err
 		}
@@ -165,8 +171,28 @@ func appendPost(chat, from, text string, atts []attachment) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	if torn { // end the torn tail first, or this post would be glued onto it and lost with it
+		line = append([]byte{'\n'}, line...)
+	}
 	_, err = f.Write(append(line, '\n'))
 	return msg, errors.Join(err, f.Close())
+}
+
+// chatLogTail counts the log's non-empty lines and reports a last line with no newline (a write cut short).
+func chatLogTail(file string) (lines int64, torn bool, err error) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		if len(bytes.TrimSpace(line)) > 0 {
+			lines++
+		}
+	}
+	return lines, len(raw) > 0 && raw[len(raw)-1] != '\n', nil
 }
 
 func lastSeq(log []Message) int64 {
@@ -185,15 +211,11 @@ func readChatLog(file string) ([]Message, error) {
 		return nil, err
 	}
 	var out []Message
-	for i, line := range bytes.Split(raw, []byte{'\n'}) {
-		if len(line) == 0 {
-			continue
-		}
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 		var m Message
-		if err := json.Unmarshal(line, &m); err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", file, i+1, err)
+		if json.Unmarshal(line, &m) == nil { // a torn or corrupt line is skipped, as parseFailures does
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
 	return out, nil
 }
@@ -580,6 +602,9 @@ func HistoryMsgs(chat, reader string, limit int, peek bool) (ChatHistory, error)
 	if peek {
 		err := read()
 		return out, err
+	}
+	if _, err := os.Stat(chatLog(chat)); errors.Is(err, fs.ErrNotExist) {
+		return out, nil // as ReadMsgs: a chat nobody wrote to is not created by reading it
 	}
 	err := paths.WithFileLock(chatLog(chat), read)
 	return out, err

@@ -307,7 +307,7 @@ func scopedGitDirAndTree(top, rel string) (string, string) {
 	if err != nil {
 		return "", ""
 	}
-	common := dirtyCommonDir(gitDir)
+	common := commonDirOf(gitDir)
 	headTree := looseHeadTree(gitDir, common)
 	if headTree == "" || !dirtyConfigSafe(gitDir, common) || !dirtyAttrsAbsent(top, common, rel) {
 		return "", ""
@@ -337,12 +337,6 @@ func resolveScopedPath(top string, scope []string) (rel, resolvedTop string, ok 
 	return rel, resolvedTop, err == nil
 }
 
-// cleanScopedIndex proves a literal regular file clean; every unsupported state goes through git status.
-func cleanScopedIndex(top string, scope []string) bool {
-	dirty, ok := scopedIndexDirty(top, scope)
-	return ok && len(dirty) == 0
-}
-
 func hasGitOverrideEnv() bool {
 	for _, k := range []string{"GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
 		if os.Getenv(k) != "" {
@@ -350,18 +344,6 @@ func hasGitOverrideEnv() bool {
 		}
 	}
 	return false
-}
-
-func dirtyCommonDir(gitDir string) string {
-	raw, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	if err != nil {
-		return gitDir
-	}
-	common := strings.TrimSpace(string(raw))
-	if filepath.IsAbs(common) {
-		return common
-	}
-	return filepath.Join(gitDir, common)
 }
 
 // scopedIndexEntry accepts checksummed SHA-1 v2/v3 indexes with a valid root cache-tree and no mandatory extensions.
@@ -481,67 +463,6 @@ func readLooseObject(path string, wantSum []byte) []byte {
 	return raw
 }
 
-// HeadRefTime is the mtime (unix s) of dir's loose branch ref; 0 when detached, packed or unknown.
-func HeadRefTime(dir string) int64 {
-	if hasGitOverrideEnv() {
-		return 0
-	}
-	gitDir, err := gitDirFromPath(dir)
-	if err != nil {
-		return 0
-	}
-	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
-	if err != nil {
-		return 0
-	}
-	ref, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref: ")
-	if !ok || !strings.HasPrefix(ref, "refs/heads/") || !filepath.IsLocal(ref) {
-		return 0
-	}
-	info, err := os.Stat(filepath.Join(dirtyCommonDir(gitDir), ref))
-	if err != nil {
-		return 0
-	}
-	return info.ModTime().Unix()
-}
-
-// HeadCommitTime reads dir's HEAD commit timestamp from its loose commit object, falling back to git log -1.
-func HeadCommitTime(dir string) int64 {
-	if !hasGitOverrideEnv() {
-		if gitDir, err := gitDirFromPath(dir); err == nil {
-			common := dirtyCommonDir(gitDir)
-			if ts := parseCommitterTime(looseHeadCommit(gitDir, common)); ts > 0 {
-				return ts
-			}
-		}
-	}
-	out, _, err := proc.Git(context.Background(), dir, "log", "-1", "--format=%ct")
-	if err != nil || len(out) == 0 {
-		return 0
-	}
-	n, _ := strconv.ParseInt(strings.TrimSpace(out[0]), 10, 64)
-	return n
-}
-
-func parseCommitterTime(body []byte) int64 {
-	for line := range bytes.SplitSeq(body, []byte("\n")) {
-		if len(line) == 0 {
-			return 0
-		}
-		if rest, ok := bytes.CutPrefix(line, []byte("committer ")); ok {
-			fields := bytes.Fields(rest)
-			if len(fields) >= 2 {
-				n, err := strconv.ParseInt(string(fields[len(fields)-2]), 10, 64)
-				if err == nil {
-					return n
-				}
-			}
-			return 0
-		}
-	}
-	return 0
-}
-
 func dirtyIndexFile(file string, entry []byte) bool {
 	if !regularIndexMode(entry) {
 		return false
@@ -583,24 +504,15 @@ func cleanIndexFile(file string, entry []byte, indexTime time.Time) bool {
 		return false
 	}
 	mode := binary.BigEndian.Uint32(entry[24:28])
-	if mode != 0100644 && mode != 0100755 || (mode == 0100755) != (st.Mode()&0111 != 0) {
+	if !regularIndexMode(entry) || (mode == 0100755) != (st.Mode()&0111 != 0) {
 		return false
 	}
 	mtime := time.Unix(int64(binary.BigEndian.Uint32(entry[8:12])), int64(binary.BigEndian.Uint32(entry[12:16])))
-	if !mtime.Equal(st.ModTime()) || mtime.Unix() >= indexTime.Unix() {
-		return false
-	}
-	if real, err := filepath.EvalSymlinks(file); err != nil || filepath.Clean(real) != filepath.Clean(file) {
+	if !mtime.Equal(st.ModTime()) || mtime.Unix() >= indexTime.Unix() || !isCanonicalPath(file) {
 		return false
 	}
 	raw, err := os.ReadFile(file)
-	if err != nil || int64(len(raw)) != st.Size() {
-		return false
-	}
-	h := sha1.New()
-	fmt.Fprintf(h, "blob %d%c", len(raw), 0)
-	_, _ = h.Write(raw)
-	return bytes.Equal(h.Sum(nil), entry[40:60])
+	return err == nil && int64(len(raw)) == st.Size() && blobMatchesIndex(raw, entry)
 }
 
 func dirtyConfigSafe(gitDir, common string) bool {

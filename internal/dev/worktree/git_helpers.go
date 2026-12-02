@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -230,30 +229,6 @@ func noLooseRef(err error) bool {
 	return os.IsNotExist(err) || errors.Is(err, syscall.EISDIR)
 }
 
-func refExists(common, ref string) (exists, known bool) {
-	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
-		return false, false
-	}
-	data, err := os.ReadFile(filepath.Join(common, filepath.FromSlash(ref)))
-	if err == nil {
-		return true, isHexSHA(strings.TrimSpace(string(data)))
-	}
-	if !noLooseRef(err) {
-		return false, false
-	}
-	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
-	if os.IsNotExist(err) {
-		return false, true
-	}
-	if err != nil {
-		return false, false
-	}
-	return slices.ContainsFunc(strings.Split(string(packed), "\n"), func(l string) bool {
-		_, name, found := strings.Cut(l, " ")
-		return found && name == ref
-	}), true
-}
-
 func refSHA(common, ref string) string {
 	if _, err := os.Stat(filepath.Join(common, "reftable")); !os.IsNotExist(err) {
 		return ""
@@ -328,23 +303,6 @@ func currentWorktreeBranch(dest string) (string, error) {
 	defer cancel()
 	out, err := gitCmd(ctx, "-C", dest, "branch", "--show-current").Output()
 	return strings.TrimSpace(string(out)), err
-}
-
-func branchExists(main, branch string) bool {
-	if gitDir, err := gitDirFromPath(main); err == nil {
-		if exists, known := refExists(commonDirOf(gitDir), "refs/heads/"+branch); known {
-			return exists
-		}
-	}
-	ctx, cancel := gitTimeoutCtx()
-	defer cancel()
-	return gitCmd(ctx, "-C", main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
-}
-
-func isMainCheckout(repo *Repo, dest string) bool {
-	d, err1 := filepath.EvalSymlinks(dest)
-	m, err2 := filepath.EvalSymlinks(repo.Main)
-	return err1 != nil || err2 != nil || d == m
 }
 
 func markerExists(gitDir, name string) (bool, error) {

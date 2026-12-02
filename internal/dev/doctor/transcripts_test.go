@@ -63,6 +63,9 @@ func transcriptFixture(t *testing.T) ([]string, []byte, string, string) {
 	t.Setenv("HOME", home)
 	tmp := t.TempDir() // unresolved: macOS /var is a link, and the store under it must still be fixed
 	t.Setenv("TMPDIR", tmp)
+	prev := taskOutputRoot
+	taskOutputRoot = func() string { return tmp }
+	t.Cleanup(func() { taskOutputRoot = prev })
 	t.Setenv("TMP", tmp)
 	t.Chdir(doctorGitFixture(t, false))
 	b, err := json.Marshal(map[string]string{"raw": transcriptFake, "escaped": escaped})

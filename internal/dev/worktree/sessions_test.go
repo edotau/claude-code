@@ -304,6 +304,12 @@ func cleanScopedRepo(t *testing.T) (string, string) {
 	return repo, filepath.Join(repo, "tracked.txt")
 }
 
+// cleanScopedIndex reports that scopedIndexDirty proved the scoped file clean without git.
+func cleanScopedIndex(top string, scope []string) bool {
+	dirty, ok := scopedIndexDirty(top, scope)
+	return ok && len(dirty) == 0
+}
+
 func TestReadDirtyCleanScopedNoGit(t *testing.T) {
 	repo, file := cleanScopedRepo(t)
 	if !cleanScopedIndex(repo, []string{"--", file}) {

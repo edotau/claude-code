@@ -13,37 +13,8 @@ import (
 	"testing"
 	"time"
 
-	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
-
-func TestReuseGoGateOnlySkipsMatchingTests(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	dir := t.TempDir()
-	hosttest.WriteRel(t, dir, "go.mod", "module x\n")
-	hosttest.WriteRel(t, dir, "pkg/p.go", "package pkg\nconst N = 1\n")
-	key, err := verifyinspect.ComputeStampKey(dir, []string{"pkg"}, verifyinspect.GoStampGates)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyinspect.WriteStamp(key, verifyinspect.StampMeta{Passed: true, Gates: verifyinspect.GoStampGates}); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteRel(t, dir, "unrelated/broken.go", "invalid Go\n")
-	steps := []string{"go build ./...", "go vet ./...", "go test ./pkg"}
-	var out bytes.Buffer
-	left := uncachedGoSteps(dir, steps, &out, map[string]float64{})
-	if !slices.Equal(left, steps[:2]) || !strings.Contains(out.String(), "stamp-reused") {
-		t.Fatalf("narrow proof waived wider checks: %v %s", left, out.String())
-	}
-	if reuseGoGate(dir, [][]string{{"go test -race ./pkg"}}) {
-		t.Fatal("custom test flags were suppressed")
-	}
-	hosttest.WriteRel(t, dir, "pkg/p.go", "package pkg\nconst N = 2\n")
-	if reuseGoGate(dir, [][]string{{"go test ./pkg"}}) {
-		t.Fatal("modified package reused stale pass")
-	}
-}
 
 // gateRepo is a git repo holding module example.com/m, with run and write helpers.
 func gateRepo(t *testing.T) (dir string, run func(...string) string, write func(rel, body string)) {
@@ -60,107 +31,6 @@ func gateRepo(t *testing.T) (dir string, run func(...string) string, write func(
 	write = func(rel, body string) { hosttest.WriteRel(t, dir, rel, body) }
 	write("go.mod", "module example.com/m\n\ngo 1.22\n")
 	return dir, run, write
-}
-
-// TestScopedGoGate covers package selection, registry packages, non-Go and deleted paths, and the go.mod fallback.
-func TestScopedGoGate(t *testing.T) {
-	dir, run, write := gateRepo(t)
-	write("internal/old/old.go", "package old\n")
-	write("internal/hooks/hooks.go", "package hooks\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "old")
-	base := run("rev-parse", "HEAD")
-
-	write("internal/foo/foo.go", "package foo\n")
-	write("internal/foo/testdata/in.txt", "x\n")
-	write("docs/readme.md", "x\n")
-	if err := os.Remove(filepath.Join(dir, "internal/old/old.go")); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "-A")
-	run("commit", "-q", "-m", "change")
-
-	cmd, pkgs, _, sc, err := scopedGoGate(context.Background(), dir, base)
-	if err != nil || !sc.Scoped {
-		t.Fatalf("err=%v scoped=%v", err, sc.Scoped)
-	}
-	if want := []string{"internal/foo"}; !slices.Equal(pkgs, want) {
-		t.Errorf("pkgs=%v want %v", pkgs, want)
-	}
-	if cmd != "go build ./internal/foo && go vet ./internal/foo && go test ./internal/foo" {
-		t.Errorf("cmd=%s", cmd)
-	}
-
-	write("go.mod", "module example.com/m\n\ngo 1.23\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "mod")
-	cmd, _, _, sc, err = scopedGoGate(context.Background(), dir, base)
-	if err != nil || sc.Scoped || cmd != fullGoGate {
-		t.Fatalf("go.mod change: cmd=%s scoped=%v err=%v", cmd, sc.Scoped, err)
-	}
-}
-
-// TestScopedGoGateReverseDeps: a changed package and its direct importers run; transitive importers do not.
-func TestScopedGoGateReverseDeps(t *testing.T) {
-	dir, run, write := gateRepo(t)
-	write("a/a.go", "package a\n")
-	write("b/b.go", "package b\n\nimport _ \"example.com/m/a\"\n")
-	write("c/c.go", "package c\n\nimport _ \"example.com/m/b\"\n")
-	write("d/d.go", "package d\n")
-	write("d/d_test.go", "package d_test\n\nimport _ \"example.com/m/c\"\n")
-	write("e/e.go", "package e\n\nimport _ \"example.com/m/d\"\n")
-	write("f/f.go", "package f\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := run("rev-parse", "HEAD")
-	write("a/a.go", "package a\n\nconst X = 1\n")
-	run("commit", "-q", "-am", "change a")
-
-	_, pkgs, nChanged, _, err := scopedGoGate(context.Background(), dir, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"a", "b"}; !slices.Equal(pkgs, want) {
-		t.Errorf("pkgs=%v want %v", pkgs, want)
-	}
-	if nChanged != 1 {
-		t.Errorf("nChanged=%d want 1", nChanged)
-	}
-}
-
-// Regression: goldens, embeds and unowned non-markdown files select their consumers; unowned markdown selects nothing.
-func TestScopedGoGateNonGoFiles(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	dir, run, write := gateRepo(t)
-	write("mem/mem.go", "package mem\n")
-	write("mem/mem_test.go", "package mem\n\nconst golden = \"../docs/examples/mem\"\n")
-	write("emb/emb.go", "package emb\n\nimport _ \"embed\"\n\n//go:embed sub/x.json\nvar x string\n")
-	write("emb/sub/sub.go", "package sub\n")
-	write("emb/sub/x.json", "{}\n")
-	write("z/z.go", "package z\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := run("rev-parse", "HEAD")
-	write("docs/examples/mem/index.md", "x\n")
-	write("emb/sub/x.json", "{\"a\":1}\n")
-	write("docs/notes.md", "x\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "data")
-
-	_, pkgs, _, sc, err := scopedGoGate(context.Background(), dir, base)
-	if err != nil || !sc.Scoped {
-		t.Fatalf("err=%v scoped=%v", err, sc.Scoped)
-	}
-	if want := []string{"emb", "emb/sub", "mem"}; !slices.Equal(pkgs, want) {
-		t.Errorf("pkgs=%v want %v", pkgs, want)
-	}
-
-	write("tools/run.sh", "#!/bin/sh\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "script")
-	if cmd, _, _, sc, err := scopedGoGate(context.Background(), dir, base); err != nil || sc.Scoped || cmd != fullGoGate {
-		t.Fatalf("unowned non-markdown file: cmd=%s scoped=%v err=%v", cmd, sc.Scoped, err)
-	}
 }
 
 // TestScopedVerifyGate covers scope rendering per toolchain and that a Makefile test target is never the gate.
@@ -287,66 +157,6 @@ func TestScopedVerifyGateRuffTable(t *testing.T) {
 	}
 }
 
-// Precedence: --no-verify, then --verify, then detection (Makefile test target beats go.mod); nothing found refuses.
-func TestChooseVerifyGatePrecedence(t *testing.T) {
-	dir := t.TempDir()
-	if _, _, err := chooseVerifyGate(dir, "", false); err == nil {
-		t.Fatal("empty dir without --no-verify: want a refusal")
-	}
-	if g, _, err := chooseVerifyGate(dir, "x", true); g != "" || err != nil {
-		t.Fatalf("--no-verify = (%q, %v), want skip", g, err)
-	}
-	if g, s, _ := chooseVerifyGate(dir, "x", false); g != "x" || s != "flag" {
-		t.Fatalf("--verify = (%q, %q)", g, s)
-	}
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n"), 0o644)
-	if _, s, _ := chooseVerifyGate(dir, "", false); s != "go.mod" {
-		t.Fatalf("go.mod source = %q", s)
-	}
-	os.WriteFile(filepath.Join(dir, "Makefile"), []byte("test:\n\ttrue\n"), 0o644)
-	if g, s, _ := chooseVerifyGate(dir, "", false); g != "make test" || s != "Makefile" {
-		t.Fatalf("Makefile = (%q, %q)", g, s)
-	}
-}
-
-// A change in the module-root package must select it, even when the worktree path holds glob characters.
-func TestScopedGoGateRootPackageAndGlobPath(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "fix[1]")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	run := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run("init", "-q")
-	for name, body := range map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n", "main.go": "package main\n\nfunc main() {}\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := run("rev-parse", "HEAD")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { _ = 1 }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "-A")
-	run("commit", "-q", "-m", "change")
-
-	cmd, pkgs, _, _, err := scopedGoGate(context.Background(), dir, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(pkgs, []string{"."}) || !strings.HasSuffix(cmd, "go test ./.") {
-		t.Errorf("pkgs=%v cmd=%s; want the root package tested", pkgs, cmd)
-	}
-}
-
 // Cancelling must kill the gate's grandchildren, so a non-file writer's pipe closes and Wait returns.
 func TestRunVerifyCancelKillsProcessTree(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -459,6 +269,8 @@ func requireRedGateObserved(t *testing.T, r GateRun) {
 	}
 }
 
+func nul(files ...string) string { return strings.Join(files, "\x00") + "\x00" }
+
 // pytest exit 5 fails a lane with a .py or pytest-config change, else passes with a note; runGit is scripted.
 func TestEmptyPytestNeedsPyChange(t *testing.T) {
 	exitCode := func(n int) error { return exec.Command("bash", "-c", fmt.Sprintf("exit %d", n)).Run() }
@@ -511,21 +323,6 @@ func TestScopedVerifyGatePythonOptionLikePath(t *testing.T) {
 				t.Fatalf("option-like scope must stay a path: gate=%q source=%q, want %q from pyproject", gate, source, c.want)
 			}
 		})
-	}
-}
-
-// Stages run in order with per-step seconds recorded; a failed stage is named and later stages never run.
-func TestRunStages(t *testing.T) {
-	var out, errOut bytes.Buffer
-	at := gateAt{Dir: t.TempDir()}
-	secs, err := runStages(context.Background(), at, [][]string{{"echo one"}, {"printf two", "true"}}, &out, &errOut)
-	if err != nil || len(secs) != 3 || strings.Index(out.String(), "one") > strings.Index(out.String(), "two") {
-		t.Fatalf("err=%v secs=%v out=%q", err, secs, out.String())
-	}
-	out.Reset()
-	_, err = runStages(context.Background(), at, [][]string{{"echo b; exit 2"}, {"echo test-ran"}}, &out, &errOut)
-	if err == nil || !strings.Contains(err.Error(), "echo stage") || strings.Contains(out.String(), "test-ran") {
-		t.Fatalf("err=%v out=%q, want the first stage named and no later stage run", err, out.String())
 	}
 }
 

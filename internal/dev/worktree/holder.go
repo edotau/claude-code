@@ -77,16 +77,6 @@ func PathHolders(top string, rels []string) map[string]Holder {
 	return hs.out
 }
 
-// ClaimHolders is PathHolders from the claims ledger alone, without reading dispatch records (a hook's cheap form).
-func ClaimHolders(top string, rels []string, alive func(int) bool) map[string]Holder {
-	hs := holderSet{top: top, want: map[string]bool{}, out: map[string]Holder{}, alive: alive}
-	for _, r := range rels {
-		hs.want[r] = true
-	}
-	hs.claims(nil)
-	return hs.out
-}
-
 // GoneHolders maps each path under top that a gone owner's claims file names to that holder.
 func GoneHolders(top string, alive func(int) bool) map[string]Holder {
 	if !anyGoneOwner(alive) {

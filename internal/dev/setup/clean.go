@@ -150,7 +150,7 @@ func benchTargets() []target {
 func daemonTargets() []target {
 	return []target{
 		{
-			name: "pi-runs", doc: "pi per-dispatch agent dirs (runs/*) whose owner is gone (a day old without an owner file), and the retired pi/*/agent; sessions stay",
+			name: "pi-runs", doc: "pi per-dispatch agent dirs (runs/*) whose owner is gone (a day old when the dir name carries no owner pid), and the retired pi/*/agent; sessions stay",
 			globs: func() []string {
 				return []string{statePath("pi", "*", "runs", "*"), statePath("pi", "*", "agent")}
 			},

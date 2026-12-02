@@ -281,5 +281,5 @@ func unquotedHeredocOp(line string) int {
 
 // wordLeadingHash reports whether line[i] is a `#` that begins a word.
 func wordLeadingHash(line string, i int) bool {
-	return line[i] == '#' && i > 0 && strings.IndexByte(" \t;|&(", line[i-1]) >= 0
+	return line[i] == '#' && (i == 0 || strings.IndexByte(" \t;|&(", line[i-1]) >= 0)
 }

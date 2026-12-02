@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -94,7 +93,7 @@ func BuildOptions(ctx context.Context, reg *providers.Registry, profile string, 
 			base = proxy.Base(st.Port)
 		}
 	} else if base, err = ensure(ctx); err != nil {
-		return opts, errors.New("proxy unavailable; run gateway proxy --start")
+		return opts, fmt.Errorf("proxy unavailable; run gateway proxy --start: %w", err)
 	}
 	opts.BaseURL = proxy.SessionBase(base, p.Name)
 	return opts, nil

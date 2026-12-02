@@ -40,7 +40,7 @@ var AgySignInPoll = 500 * time.Millisecond
 // AgySignInTimeout bounds how long AgySignIn waits for a sign-in before giving up and stopping agy.
 var AgySignInTimeout = 10 * time.Minute
 
-// AgyStopGrace is how long SIGINT gets to land before AgySignIn escalates to SIGTERM, then to SIGKILL.
+// AgyStopGrace is how long SIGTERM gets to land before AgySignIn escalates to SIGINT, then to SIGKILL.
 var AgyStopGrace = 3 * time.Second
 
 // agyOAuthSuccessMarker is the line agy writes to --log-file once Google OAuth succeeds.

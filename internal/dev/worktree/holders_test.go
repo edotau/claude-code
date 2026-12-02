@@ -255,7 +255,10 @@ func TestPathHoldersLiveOrInherited(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := ClaimHolders(top, []string{"a.txt", "b.txt"}, func(pid int) bool { return pid == 4242 })
+	hs := holderSet{top: top, want: map[string]bool{"a.txt": true, "b.txt": true}, out: map[string]Holder{},
+		alive: func(pid int) bool { return pid == 4242 }}
+	hs.claims(nil)
+	got := hs.out
 	if h := got["a.txt"]; !h.Live || !strings.Contains(h.Note(), "held by sess4242") {
 		t.Errorf("a.txt holder = %+v %q, want live", h, h.Note())
 	}
