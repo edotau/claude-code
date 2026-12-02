@@ -73,7 +73,7 @@ func TestDreamPlanPhaseKeepsProvenChangesOnly(t *testing.T) {
 	if !strings.Contains(prompt, `"id":"Phase 1.3"`) || !strings.Contains(out.String(), "plans: kept 0, reverted 0, flagged 3") {
 		t.Fatalf("prompt lists open tasks %v, out:\n%s", strings.Contains(prompt, "Open plan tasks"), out.String())
 	}
-	for _, want := range []string{"[x] Phase 1.1 One — owns: a.go (" + good + ")", "~~Phase 1.2 Two~~ — superseded: moot",
+	for _, want := range []string{"[x] Phase 1.1 One — owns: a.go (" + good + ")", "[x] ~~Phase 1.2 Two~~ — CANCELED: moot",
 		"[x] Phase 1.3 Three — owns: b.go (" + side + ")", "[x] Phase 1.4 Four"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("plan lacks %q:\n%s", want, body)
