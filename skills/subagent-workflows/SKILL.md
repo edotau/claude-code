@@ -15,7 +15,8 @@ metadata:
 
 Dispatch, roster and labels: `CLAUDE.md` guideline 3; leaves are terminal (a Large-class worker's read-only scouts
 excepted, Core directives 3), so the main session is the one orchestration layer. Agent file = who
-(`rules/harness/agent.md`), brief's `Method:` skill = how, this skill = when and in what order, [patterns.md](references/patterns.md) = which shape.
+(`rules/harness/agent.md`), brief's `Method:` skill = how, this skill = when and in what order,
+[patterns.md](references/patterns.md) = which shape.
 
 ## Core directives
 
