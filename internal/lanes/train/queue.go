@@ -77,7 +77,7 @@ func replacedTipUpdates(ctx context.Context, mainDir, laneName, tipOID string) (
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
-		return nil, "", nil
+		return nil, "", missingEjectionOr(ctx, mainDir, laneName, err)
 	}
 	if receipt == "" {
 		return nil, "", nil
@@ -90,6 +90,21 @@ func replacedTipUpdates(ctx context.Context, mainDir, laneName, tipOID string) (
 		return nil, receipt, nil
 	}
 	return []refs.Update{{Op: refs.OpUpdate, Ref: refs.ReplacedTipRef(laneName, prev.TipOID), NewOID: tipOID}}, receipt, nil
+}
+
+// missingEjectionOr returns nil when the receipt ref is absent, else revErr (or the lookup error).
+func missingEjectionOr(ctx context.Context, mainDir, laneName string, revErr error) error {
+	ref := refs.EjectedRef(laneName)
+	entries, err := refs.ListPrefix(ctx, mainDir, ref)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Ref == ref {
+			return fmt.Errorf("train: read ejection ref for %s: %w", laneName, revErr)
+		}
+	}
+	return nil
 }
 
 const maxLeaderReclaimRounds = 16
