@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
@@ -895,12 +896,12 @@ func TestInheritedFenceIsTheResolvedDocument(t *testing.T) {
 }
 
 // relaunchPhases runs a --job relaunch's real phases up to the route check, as the detached child would.
-func relaunchPhases(t *testing.T, carried string, req agent.RunOptions) (code int, stderr string) {
+func relaunchPhases(t *testing.T, carried string, req agent.RunOptions, at time.Time) (code int, stderr string) {
 	t.Helper()
-	armChildEnvFixture(t)
 	t.Setenv(route.OverlayVar, "")
+	t.Setenv(providers.EnvSessionProfile, "qa")
 	req.Prompt, req.Native = "go", true
-	rec := agent.NewRecord("opencode", req, time.Now())
+	rec := agent.NewRecord("opencode", req, at)
 	rec.Status = "running"
 	if err := rec.Save(); err != nil {
 		t.Fatal(err)
@@ -924,9 +925,10 @@ func relaunchPhases(t *testing.T, carried string, req agent.RunOptions) (code in
 
 // A --job relaunch recomputes its origins from the record: --native meets the recorded fence, never its carried route.
 func TestRelaunchOriginsFromRecord(t *testing.T) {
+	armFixture(t, true) // one fixture: the phases stop at the route check and launch no vendor
 	dev := `{"provider":"databricks","profile":"dev"}`
 	qa := `{"provider":"databricks","profile":"qa"}`
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		name, carried string
 		req           agent.RunOptions
 		refused       string // "" = --native passes the route check
@@ -935,11 +937,13 @@ func TestRelaunchOriginsFromRecord(t *testing.T) {
 		{"a flag unit with no fence", dev, agent.RunOptions{TypedFlags: []string{"profile"}}, ""},
 		{"an inherited unit meets its carried route", dev, agent.RunOptions{}, "outside overlay databricks·dev"},
 	} {
-		code, stderr := relaunchPhases(t, tc.carried, tc.req)
-		refused := strings.Contains(stderr, "--native: outside overlay")
-		if want := tc.refused != ""; refused != want || want && (code != 2 || !strings.Contains(stderr, tc.refused)) {
-			t.Errorf("%s: exit %d stderr %q, want a native refusal naming %q (none when empty)", tc.name, code, stderr, tc.refused)
-		}
+		t.Run(tc.name, func(t *testing.T) { // each case's env resets at its end; the ms offset keeps record ids apart
+			code, stderr := relaunchPhases(t, tc.carried, tc.req, time.Now().Add(time.Duration(i)*time.Millisecond))
+			refused := strings.Contains(stderr, "--native: outside overlay")
+			if want := tc.refused != ""; refused != want || want && (code != 2 || !strings.Contains(stderr, tc.refused)) {
+				t.Errorf("exit %d stderr %q, want a native refusal naming %q (none when empty)", code, stderr, tc.refused)
+			}
+		})
 	}
 }
 

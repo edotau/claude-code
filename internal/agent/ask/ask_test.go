@@ -19,7 +19,6 @@ import (
 	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -331,7 +330,7 @@ func agyJobFixture(t *testing.T) {
 		"echo 'child-stderr-two' >&2\n" +
 		`printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"answer-alpha\nanswer-beta\n"}}'` + "\n" +
 		`printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"answer-alpha\nanswer-beta","num_turns":1}}'` + "\n"
-	pathstest.FakeVendor(t, "agy", script)
+	linkFake(t, "agy", script)
 }
 
 // runAskJobIntoLog mirrors agent.Spawn: the job child's own stdout and stderr are the log file, which it returns.
@@ -536,16 +535,11 @@ func TestAskHostRefusesLocalOnlyModes(t *testing.T) {
 func recordingRemote(t *testing.T, bin string) string {
 	hosttest.SkipOnWindows(t, "sh script")
 	t.Helper()
-	calls := filepath.Join(t.TempDir(), "calls")
-	inner := bin + ".inner"
-	if err := os.Rename(bin, inner); err != nil {
+	if err := os.Rename(bin, bin+".inner"); err != nil {
 		t.Fatal(err)
 	}
-	body := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\nexec '" + inner + "' \"$@\"\n"
-	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return calls
+	linkScript(t, bin, `echo "$*" >> `+fakeDir+`/calls`+"\n"+`exec "$0.inner" "$@"`)
+	return filepath.Join(filepath.Dir(bin), "calls")
 }
 
 func readCalls(t *testing.T, calls string) []string {
@@ -718,7 +712,7 @@ func TestAskStreamJSONSpansEventsAndLog(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	secret := "Zorbly-Quexmint-Pafflewod-Gruntle"
 	redact.StubValues(t, []string{secret})
-	pathstest.FakeNativeClaude(t, "cat > /dev/null\n"+
+	linkNativeClaude(t, "cat > /dev/null\n"+
 		`printf '%s\n' '{"type":"assistant","session_id":"s1","message":{"model":"m","content":[{"type":"text","text":"hello "},{"type":"tool_use","id":"tu1","name":"Read"}]}}'`+"\n"+
 		`printf '%s\n' '{"type":"assistant","parent_tool_use_id":"tu1","message":{"model":"m","content":[{"type":"text","text":"SUBAGENT"}]}}'`+"\n"+
 		`printf '%s\n' '{"type":"assistant","session_id":"s1","message":{"model":"m","content":[{"type":"text","text":"token `+secret+`"}]}}'`+"\n"+
@@ -792,8 +786,7 @@ func TestAskStdinFramedCancelsOnEOF(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	ready := filepath.Join(t.TempDir(), "ready")
-	pathstest.FakeNativeClaude(t, "cat > /dev/null\ntouch "+ready+"\nexec sleep 60\n")
+	ready := filepath.Join(filepath.Dir(linkNativeClaude(t, "cat > /dev/null\n: > "+fakeDir+"/ready\nexec sleep 60")), "ready")
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -845,6 +838,9 @@ func TestMain(m *testing.M) {
 	_ = os.RemoveAll(armSharedBin.dir)
 	_ = os.RemoveAll(linkedFakes.dir)
 	_ = os.RemoveAll(cliSharedBin.dir)
+	if scopeRepo.dir != "" {
+		_ = os.RemoveAll(filepath.Dir(scopeRepo.dir))
+	}
 	os.Exit(code)
 }
 
@@ -1017,13 +1013,12 @@ var cliFakeBodies = map[string]string{
 func cliMarker(t *testing.T, vendor, body string) string {
 	t.Helper()
 	skipWithoutSh(t)
-	marker := filepath.Join(t.TempDir(), vendor+".ran")
-	bin := pathstest.FakeVendor(t, vendor, `[ "$1" = login ] && { echo "Logged in using ChatGPT"; exit 0; }`+"\n"+
-		"touch "+marker+"\n"+body)
+	bin := linkFake(t, vendor, `[ "$1" = login ] && { echo "Logged in using ChatGPT"; exit 0; }`+"\n"+
+		": > "+fakeDir+"/"+vendor+".ran\n"+body)
 	if vendor == "claude" {
 		t.Setenv(paths.AgentBinDirEnv, filepath.Dir(bin))
 	}
-	return marker
+	return filepath.Join(filepath.Dir(bin), vendor+".ran")
 }
 
 var profileFor = map[string]string{"claude": "", "codex": "chatgpt", "gemini": "", "opencode": ""}

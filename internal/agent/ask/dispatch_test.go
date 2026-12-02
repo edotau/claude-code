@@ -14,7 +14,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -53,7 +52,7 @@ func profileFixture(t *testing.T) {
 func TestClientPrepareHubNativeFallback(t *testing.T) {
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
-	pathstest.FakeVendor(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
+	linkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
 	client := newClient()
 	for _, profile := range []string{"acme", "chatgpt"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{

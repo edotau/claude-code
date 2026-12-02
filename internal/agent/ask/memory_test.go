@@ -235,12 +235,13 @@ func TestMemoryBudgetReceiptCommand(t *testing.T) {
 // Use a fake executable so the printed line can be run without touching a real store.
 func checkBudgetFixCommand(t *testing.T, dir, fix, session string) {
 	t.Helper()
-	name, script := "claude-code", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n"
 	if runtime.GOOS == "windows" {
-		name, script = "claude-code.cmd", "@echo off\r\necho %1\r\necho %2\r\necho %3\r\necho %4\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
+		script := "@echo off\r\necho %1\r\necho %2\r\necho %3\r\necho %4\r\n"
+		if err := os.WriteFile(filepath.Join(dir, "claude-code.cmd"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		linkScript(t, filepath.Join(dir, "claude-code"), `printf '%s\n' "$@"`)
 	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {

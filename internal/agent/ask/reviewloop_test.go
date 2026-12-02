@@ -110,26 +110,36 @@ func TestPickReviewersFamilies(t *testing.T) {
 	}
 }
 
+// One real repo proves untracked files reach the count; the other file sets swap only the git listing.
 func TestReviewerCount(t *testing.T) {
 	dir := hosttest.Repo(t)
 	base := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
+	for _, f := range []string{"a/x.go", "b/x.go", "c/x.go", "d/x.go"} {
+		hosttest.WriteRel(t, dir, f, "package x\n")
+	}
+	d := &reviewLoop{root: dir, cwd: dir, base: base}
+	if got := reviewerCount(context.Background(), d); got != 3 {
+		t.Errorf("four Go packages in a repo: reviewerCount = %d, want 3", got)
+	}
+	orig := reviewerDiffFiles
+	t.Cleanup(func() { reviewerDiffFiles = orig })
 	for _, c := range []struct {
 		name  string
 		files []string
 		want  int
 	}{
-		{"four Go packages", []string{"a/x.go", "b/x.go", "c/x.go", "d/x.go"}, 3},
 		{"three Go packages", []string{"a/x.go", "b/x.go", "c/x.go"}, 2},
 		{"four files in one package", []string{"a/1.go", "a/2.go", "a/3.go", "a/4.go"}, 2},
 		{"four non-Go dirs", []string{"a/x.md", "b/x.md", "c/x.md", "d/x.md"}, 2},
 		{"safety hook", []string{"internal/hooks/safety/x.go"}, 3},
 		{"settings", []string{"internal/platform/settings/x.go"}, 3},
 	} {
-		hosttest.In(t, dir, "clean", "-fdq") // one shared repo; drop the previous case's files
-		for _, f := range c.files {
-			hosttest.WriteRel(t, dir, f, "package x\n")
+		reviewerDiffFiles = func(_ context.Context, cwd, b string) ([]string, error) {
+			if cwd != dir || b != base {
+				t.Errorf("%s: listed %s since %s, want %s since %s", c.name, cwd, b, dir, base)
+			}
+			return c.files, nil
 		}
-		d := &reviewLoop{root: dir, cwd: dir, base: base}
 		if got := reviewerCount(context.Background(), d); got != c.want {
 			t.Errorf("%s: reviewerCount = %d, want %d", c.name, got, c.want)
 		}

@@ -525,6 +525,9 @@ func fillReviewerTiers(out []Reviewer, want int) []Reviewer {
 	return out
 }
 
+// reviewerDiffFiles is diffFiles; a test swaps it to classify file sets without a git repo per case.
+var reviewerDiffFiles = diffFiles
+
 // reviewerCount is --reviewers when typed (clamped to 1..5), else 2, or 3 for 4+ Go packages or safety/settings diffs.
 func reviewerCount(ctx context.Context, d *reviewLoop) int {
 	if d.o.Reviewers > 0 {
@@ -538,7 +541,7 @@ func reviewerCount(ctx context.Context, d *reviewLoop) int {
 	if err != nil {
 		return 2
 	}
-	files, err := diffFiles(ctx, d.cwd, base)
+	files, err := reviewerDiffFiles(ctx, d.cwd, base)
 	if err != nil {
 		return 2
 	}

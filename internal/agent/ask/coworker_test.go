@@ -284,16 +284,33 @@ func linkFake(t *testing.T, name, body string) string {
 		t.Fatal(err)
 	}
 	p := pathstest.FakeVendor(t, name, body) // its guards against the real ~/.claude, then the link replaces it
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	linkScript(t, p, body)
+	return p
+}
+
+// fakeDir is a linked fake's own directory in sh: per-test files go beside the link, so its cached body stays shared.
+const fakeDir = `"${0%/*}"`
+
+// linkScript hard-links the cached sh script holding body to dst.
+func linkScript(t *testing.T, dst, body string) {
+	t.Helper()
 	src, err := linkedFake("#!/bin/sh\n" + body + "\n")
 	if err == nil {
-		err = os.Remove(p)
-	}
-	if err == nil {
-		err = os.Link(src, p)
+		err = os.Link(src, dst)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// linkNativeClaude is pathstest.FakeNativeClaude on linkFake's cached script.
+func linkNativeClaude(t *testing.T, body string) string {
+	t.Helper()
+	p := linkFake(t, "claude", body)
+	t.Setenv(paths.AgentBinDirEnv, filepath.Dir(p))
 	return p
 }
 
@@ -733,29 +750,24 @@ func hostFixture(t *testing.T, banner string, lines []string, exit int) string {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
-	sshBody := "#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n"
+	sshBody := "while [ \"$1\" != \"--\" ]; do shift; done\nshift; shift\nexec sh -c \"$1\"\n"
 	if exit == 255 {
-		sshBody = "#!/bin/sh\necho 'ssh: connect to host fakehost port 22: Connection refused' >&2\nexit 255\n"
+		sshBody = "echo 'ssh: connect to host fakehost port 22: Connection refused' >&2\nexit 255\n"
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(sshBody), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data := filepath.Join(dir, "events.ndjson")
-	if err := os.WriteFile(data, []byte(strings.Join(lines, "\n")+"\n"), 0o755); err != nil {
+	linkScript(t, filepath.Join(dir, "ssh"), sshBody)
+	if err := os.WriteFile(filepath.Join(dir, "events.ndjson"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "remote-cc")
-	body := "#!/bin/sh\n"
+	body := ""
 	if banner != "" {
 		body += "echo '" + banner + "'\n"
 	}
-	body += "cat '" + data + "'\n"
+	body += "cat " + fakeDir + "/events.ndjson\n"
 	if exit != 0 && exit != 255 {
 		body += "exit " + string(rune('0'+exit)) + "\n"
 	}
-	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	linkScript(t, bin, body)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(remote.BinEnv, bin)
 	return bin

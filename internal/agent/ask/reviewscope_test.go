@@ -6,28 +6,54 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
+// scopeRepo is one repo every scopedApply call shares, with its base tree cached per before text.
+var scopeRepo struct {
+	once  sync.Once
+	dir   string
+	trees map[string]string
+}
+
+// scopeRepoAt is the shared repo with a.txt holding before, and its base tree.
+func scopeRepoAt(t *testing.T, before string) (dir, tree string) {
+	t.Helper()
+	scopeRepo.once.Do(func() {
+		tmp, err := os.MkdirTemp("", "scope-repo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopeRepo.dir, scopeRepo.trees = hosttest.RepoAt(t, filepath.Join(tmp, "repo")), map[string]string{}
+	})
+	dir = scopeRepo.dir
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree, ok := scopeRepo.trees[before]
+	if !ok {
+		var err error
+		if tree, err = treeOf(context.Background(), dir, ""); err != nil {
+			t.Fatal(err)
+		}
+		scopeRepo.trees[before] = tree
+	}
+	return dir, tree
+}
+
 // scopedApply is scopedPatch's patch and dropped files for a leaf rewriting a.txt, and a.txt with the patch applied.
 func scopedApply(t *testing.T, before, after string, scope []hunk) (patch string, dropped []string, applied string) {
 	t.Helper()
 	ctx := context.Background()
-	dir := hosttest.Repo(t)
+	dir, tree := scopeRepoAt(t, before)
 	file := filepath.Join(dir, "a.txt")
-	if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	tree, err := treeOf(ctx, dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(file, []byte(after), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	patch, dropped, err = scopedPatch(ctx, dir, tree, map[string][]hunk{"a.txt": scope})
+	patch, dropped, err := scopedPatch(ctx, dir, tree, map[string][]hunk{"a.txt": scope})
 	if err != nil {
 		t.Fatal(err)
 	}

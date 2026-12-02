@@ -50,7 +50,8 @@ func armRateFixture(t *testing.T, limited, broke []string, denied ...string) str
 	}
 	linkFake(t, "codex", `case "$1 $2" in login*) echo "Logged in using ChatGPT"; exit 0;; `+
 		`--version*|*--help*|debug*) echo 1.0.0; exit 0;; esac`+"\n"+
-		`IFS= read -r dump < "$CLAUDE_CONFIG_DIR/arm-dump-path" || exit 1`+"\n"+`n=$(ls "$dump" | wc -l | tr -d ' ')`+"\n"+
+		`IFS= read -r dump < "$CLAUDE_CONFIG_DIR/arm-dump-path" || exit 1`+"\n"+
+		`n=0; for f in "$dump"/*; do [ ! -f "$f" ] || n=$((n+1)); done`+"\n"+ // builtins: no ls|wc|tr spawns per launch
 		`all="$* $(env)"; echo "$all" > "$dump/$n-codex"`+"\n"+
 		`cat > /dev/null; . "$CLAUDE_CONFIG_DIR/arm-codex-answer"`)
 	origRetry := [3]time.Duration{retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor}
@@ -94,69 +95,82 @@ func askAuto(t *testing.T, profile, fallback string) (int, map[string]any, strin
 	return code, decodeEnvelope(t, out), stderr
 }
 
-func hopProfiles(env map[string]any) []string {
-	var out []string
-	hops, _ := env["hops"].([]any)
-	for _, h := range hops {
-		out = append(out, h.(map[string]any)["profile"].(string))
-	}
-	return out
-}
-
-// A 429 or 401 on the auto-picked workspace re-runs the same agent on the next one; both are listed, in order.
+// A 429 or 401 on the auto pick re-runs codex on the next workspace, lists both and cools the failed one; 429 streams.
 func TestAutoRateLimitMovesToNextWorkspace(t *testing.T) {
 	if testing.Short() {
 		t.Skip("pre-ship tier: fake vendor spawns")
 	}
 	for _, tc := range []struct {
-		name, note      string
-		limited, denied []string
-	}{{"429", "rate limited, trying qa", []string{"dev"}, nil}, {"401", "auth rejected, trying qa", nil, []string{"dev"}}} {
+		name, note, format string
+		limited, denied    []string
+	}{
+		{"429", "rate limited, trying qa", "stream-json", []string{"dev"}, nil},
+		{"401", "auth rejected, trying qa", "json", nil, []string{"dev"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dump := armRateFixture(t, tc.limited, nil, tc.denied...)
-			code, env, stderr := askAuto(t, "auto", "none")
-			if code != 0 || env["status"] != "ok" || env["agent"] != "codex" || !strings.Contains(stderr, tc.note) {
-				t.Fatalf("exit %d status %v agent %v, want an ok codex answer noting %q\n%s", code, env["status"], env["agent"], tc.note, stderr)
+			ov := `{"provider":"databricks","profile":"auto","fallback":"none"}`
+			code, out, stderr := runCLI(t, "ask", "--agent", "codex", "--overlay", ov, "--format", tc.format, "go")
+			env := movedEnvelope(t, tc.format, out, stderr)
+			if code != 0 || env.Status != wire.StatusOK || env.Agent != "codex" || !strings.Contains(stderr, tc.note) {
+				t.Fatalf("exit %d status %v agent %v, want an ok codex answer noting %q\n%s", code, env.Status, env.Agent, tc.note, stderr)
 			}
 			if got := launchedOn(t, dump); got[0] != "dev" || got[len(got)-1] != "qa" {
 				t.Errorf("launches on %v, want dev first and qa last", got)
 			}
 			checkMovedReport(t, env)
+			checkDevCooling(t, tc.name)
 		})
 	}
 }
 
-// A 429 or a 401 move cools the failed workspace out of the next pick.
-func TestAutoRateLimitCoolsWorkspace(t *testing.T) {
-	if testing.Short() {
-		t.Skip("pre-ship tier: fake vendor spawns")
+// checkDevCooling asserts the move held dev out of the next pick.
+func checkDevCooling(t *testing.T, move string) {
+	t.Helper()
+	reg, err := providers.Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name            string
-		limited, denied []string
-	}{{"429", []string{"dev"}, nil}, {"401", nil, []string{"dev"}}} {
-		t.Run(tc.name, func(t *testing.T) {
-			armRateFixture(t, tc.limited, nil, tc.denied...)
-			askAuto(t, "auto", "none")
-			reg, err := providers.Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if until := router.LoadState().CoolingUntil(router.AccountOf(reg.Providers["dev"])); !until.After(time.Now()) {
-				t.Errorf("dev cooling until %v, want a hold after the %s move", until, tc.name)
-			}
-		})
+	if until := router.LoadState().CoolingUntil(router.AccountOf(reg.Providers["dev"])); !until.After(time.Now()) {
+		t.Errorf("dev cooling until %v, want a hold after the %s move", until, move)
 	}
+}
+
+// movedEnvelope is the one json envelope, or the envelope of the stream's ONE result event, an ok one.
+func movedEnvelope(t *testing.T, format, out, stderr string) wire.Envelope {
+	t.Helper()
+	if format == "json" {
+		var env wire.Envelope
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &env); err != nil {
+			t.Fatalf("stdout is not one JSON envelope: %v\n%s", err, out)
+		}
+		return env
+	}
+	var results []wire.Event
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		var ev wire.Event
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == wire.EventResult {
+			results = append(results, ev)
+		}
+	}
+	if len(results) != 1 || results[0].Status != wire.StatusOK || results[0].Envelope == nil {
+		t.Fatalf("result events %+v, want one ok result, never a failed attempt's\n%s\n%s", results, out, stderr)
+	}
+	return *results[0].Envelope
 }
 
 // checkMovedReport asserts the envelope lists the hops dev then qa and names the move in ran_on.
-func checkMovedReport(t *testing.T, env map[string]any) {
+func checkMovedReport(t *testing.T, env wire.Envelope) {
 	t.Helper()
-	if got := strings.Join(hopProfiles(env), ","); !strings.HasPrefix(got, "dev") || !strings.HasSuffix(got, "qa") {
+	var hops []string
+	for _, h := range env.Hops {
+		hops = append(hops, h.Profile)
+	}
+	if got := strings.Join(hops, ","); !strings.HasPrefix(got, "dev") || !strings.HasSuffix(got, "qa") {
 		t.Errorf("hops %q, want every workspace tried in order: dev then qa", got)
 	}
-	if ran, _ := env["ran_on"].(string); !strings.Contains(ran, "tried dev → qa") {
-		t.Errorf("ran_on %q, want it to name dev → qa", ran)
+	if !strings.Contains(env.RanOn, "tried dev → qa") {
+		t.Errorf("ran_on %q, want it to name dev → qa", env.RanOn)
 	}
 }
 
@@ -263,26 +277,6 @@ func TestAutoProbeFailureAppliesFallbackPolicyOnSameWorkspace(t *testing.T) {
 		if w == "qa" {
 			t.Errorf("launches %v: a 402 moved to qa", launchedOn(t, dump))
 		}
-	}
-}
-
-// With stream JSON a moved ask emits ONE result event, the final success, never a failed attempt's.
-func TestAutoRateLimitStreamJSONEmitsOneResult(t *testing.T) {
-	if testing.Short() {
-		t.Skip("pre-ship tier: fake vendor spawns")
-	}
-	armRateFixture(t, []string{"dev"}, nil)
-	ov := `{"provider":"databricks","profile":"auto","fallback":"none"}`
-	_, out, stderr := runCLI(t, "ask", "--agent", "codex", "--overlay", ov, "--format", "stream-json", "go")
-	var results []wire.Event
-	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
-		var ev wire.Event
-		if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == wire.EventResult {
-			results = append(results, ev)
-		}
-	}
-	if len(results) != 1 || results[0].Status != wire.StatusOK || !strings.Contains(results[0].Envelope.RanOn, "tried dev → qa") {
-		t.Errorf("result events %+v, want one ok result naming dev → qa\n%s\n%s", results, out, stderr)
 	}
 }
 
@@ -616,7 +610,8 @@ func TestAutoPickedDatabricksRetryPiFirst(t *testing.T) {
 
 // A dev request that answered on qa retries on qa, recorded --profile and lead included; a typed --profile wins.
 func TestRetryFollowsAnsweringRoute(t *testing.T) {
-	for _, tc := range []struct {
+	armFixture(t, true) // one fixture: dry runs launch no vendor
+	for i, tc := range []struct {
 		name string
 		opts agent.RunOptions
 		args []string
@@ -627,10 +622,11 @@ func TestRetryFollowsAnsweringRoute(t *testing.T) {
 		{"typed profile", agent.RunOptions{Provider: "dev", Lead: "dev"}, []string{"--profile", "dev"}, "databricks·dev"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			armChildEnvFixture(t)
+			t.Setenv(route.OverlayVar, "")
+			t.Setenv(providers.EnvSessionProfile, "qa")
 			o := tc.opts
 			o.Model, o.Fallback, o.Prompt = "claude-sonnet-5-5", route.FallbackNone, "reply ok"
-			rec := agent.NewRecord("claude", o, time.Now())
+			rec := agent.NewRecord("claude", o, time.Now().Add(time.Duration(i)*time.Millisecond)) // distinct record ids
 			rec.RanRoute = route.Route{Provider: "databricks", Profile: "qa"}
 			rec.FallbackPolicy, rec.Status = route.FallbackNone, "error"
 			if err := rec.Save(); err != nil {

@@ -14,7 +14,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -76,7 +75,7 @@ func TestSplitReviewReportsMergedWriteFailure(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	vaulttest.SetRecord(t, "opencode", "profile", "zen-free")
 	t.Setenv("OPENCODE_API_KEY", "test-key")
-	pathstest.FakeVendor(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
+	linkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
 	parent := agent.NewRecord("opencode", agent.RunOptions{Prompt: "review"}, time.Now())
 	if err := parent.Save(); err != nil {
 		t.Fatal(err)
@@ -132,9 +131,7 @@ func TestAgentReviewBoundsDiffPreparation(t *testing.T) {
 	bin := t.TempDir()
 	git := filepath.Join(bin, "git")
 	// exec keeps the hung git at one PID, so cancellation cannot leave a child holding its output pipes open.
-	if err := os.WriteFile(git, []byte("#!/bin/sh\ncase \"$3\" in diff) exec sleep 1;; esac\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	linkScript(t, git, `case "$3" in diff) exec sleep 1;; esac`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(t.TempDir())
 	orig := reviewDiffTimeout
@@ -238,8 +235,7 @@ func TestSingleReviewChildParentUsageSummed(t *testing.T) {
 // Only overlay cloud on claude reaches ultrareview; every other review takes the local path or is refused.
 func TestReviewLaneCloudGate(t *testing.T) {
 	vaulttest.Use(t)
-	log := filepath.Join(t.TempDir(), "argv")
-	pathstest.FakeNativeClaude(t, `echo "$*" >> `+log)
+	log := filepath.Join(filepath.Dir(linkNativeClaude(t, `echo "$*" >> `+fakeDir+`/argv`)), "argv")
 	open := `{"cloud":true}`
 	tests := []struct {
 		name, agent, flag, env string

@@ -21,7 +21,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/inflight"
@@ -49,7 +48,7 @@ func vendorHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	doc := `{"providers":{"openai":{"acme":{"protocol":"openai","base_url":"https://acme.example/v1","auth":{"type":"none"},"models":{"opus":"acme-large"}}}}}`
 	vaulttest.Put(t, vault.Overlay, "providers", doc)
-	pathstest.FakeVendor(t, "opencode", "p=$(cat); case \"$p $*\" in *FAILME*) echo boom >&2; exit 1;; esac\n"+
+	linkFake(t, "opencode", "p=$(cat); case \"$p $*\" in *FAILME*) echo boom >&2; exit 1;; esac\n"+
 		`printf '%s\n' '{"type":"text","sessionID":"s","part":{"text":"hi"}}'`+"\n")
 }
 
@@ -318,7 +317,7 @@ func errKind(e map[string]any) string {
 func TestBatchMixedStreamsEnvelopesAndExitsNonZero(t *testing.T) {
 	cliEnv(t)
 	cliFakes(t)
-	pathstest.FakeNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) sleep 0.05;; esac`+"\n"+
+	linkNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) sleep 0.05;; esac`+"\n"+
 		`printf '%s\n' '{"type":"system","subtype":"init","session_id":"sc","model":"fake-claude"}'`+"\n"+
 		`printf '%s\n' '{"type":"result","result":"hello","usage":{"input_tokens":3,"output_tokens":2}}'`)
 	file := batchFile(t, cliTask(t, "slow", "SLOW task"), cliTask(t, "fast", "quick task"),
@@ -409,12 +408,11 @@ func TestBatchConcurrentProfilesKeepEnvsApart(t *testing.T) {
 	profileVault(t)
 	t.Setenv("PA_BATCH_KEY", "TOKEN-AAAA-1111")
 	t.Setenv("PB_BATCH_KEY", "TOKEN-BBBB-2222")
-	dump := t.TempDir()
 	// each child announces itself, then waits until both are running: proof the two really overlap
-	pathstest.FakeNativeClaude(t, "cat > /dev/null\n"+
-		"env > "+dump+"/$$.env\ntouch "+dump+"/$$.up\n"+
-		"for i in $(seq 1 100); do [ $(ls "+dump+"/*.up 2>/dev/null | wc -l) -ge 2 ] && break; sleep 0.05; done\n"+
-		`printf '%s\n' '{"type":"result","result":"hello"}'`)
+	dump := filepath.Dir(linkNativeClaude(t, "cat > /dev/null\n"+
+		"env > "+fakeDir+"/$$.env\n: > "+fakeDir+"/$$.up\n"+
+		"for i in $(seq 1 100); do [ $(ls "+fakeDir+"/*.up 2>/dev/null | wc -l) -ge 2 ] && break; sleep 0.05; done\n"+
+		`printf '%s\n' '{"type":"result","result":"hello"}'`))
 	file := batchFile(t, cliTask(t, "a", "x", "profile", "pa"), cliTask(t, "b", "y", "profile", "pb"))
 	code, out, stderr := runCLI(t, "ask", "--batch", file, "--jobs", "2")
 	if code != 0 {
@@ -518,8 +516,8 @@ func TestBatchChildDropsOtherProfilesCustomCredentialVar(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dump := filepath.Join(t.TempDir(), "child.env")
-	pathstest.FakeNativeClaude(t, "cat > /dev/null\nenv > "+dump+"\n"+`printf '%s\n' '{"type":"result","result":"hello"}'`)
+	dump := filepath.Join(filepath.Dir(linkNativeClaude(t, "cat > /dev/null\nenv > "+fakeDir+"/child.env\n"+
+		`printf '%s\n' '{"type":"result","result":"hello"}'`)), "child.env")
 	if code, out, stderr := runCLI(t, "ask", "--batch", batchFile(t, cliTask(t, "a", "x", "profile", "pa"))); code != 0 {
 		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out, stderr)
 	}
@@ -540,10 +538,9 @@ func TestBatchChildDropsOtherProfilesCustomCredentialVar(t *testing.T) {
 func TestBatchClosedStdoutCancelsAndReapsChildren(t *testing.T) {
 	hosttest.SkipOnWindows(t, "signals and pipes")
 	cliEnv(t)
-	pidfile := filepath.Join(t.TempDir(), "child.pid")
-	pathstest.FakeNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+pidfile+`; exec sleep 60;; esac`+"\n"+
-		"for i in $(seq 1 100); do [ -s "+pidfile+" ] && break; sleep 0.05; done\n"+
-		`printf '%s\n' '{"type":"result","result":"hello"}'`)
+	pidfile := filepath.Join(filepath.Dir(linkNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+fakeDir+`/child.pid; exec sleep 60;; esac`+"\n"+
+		"for i in $(seq 1 100); do [ -s "+fakeDir+"/child.pid ] && break; sleep 0.05; done\n"+
+		`printf '%s\n' '{"type":"result","result":"hello"}'`)), "child.pid")
 	args := []string{"--batch", batchFile(t, cliTask(t, "slow", "SLOW"), cliTask(t, "fast", "quick")), "--jobs", "2"}
 	r, w, err := os.Pipe()
 	if err != nil {
