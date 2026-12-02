@@ -168,41 +168,47 @@ func forceBranchList(t *testing.T, repo, branch string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Neither case removes the worktree or its branch, so both share one dirty fixture.
-func TestCmdWorktreeCleanForceKeepsWorktreeAndMain(t *testing.T) {
+// Refusal and main-checkout cases keep worktree and branch, so they run first; the discard case removes both.
+func TestCmdWorktreeCleanForce(t *testing.T) {
 	repo, wt := forceFixtureDirty(t)
-	// A plain clean refuses a dirty (even merged) worktree and keeps it and its branch.
-	t.Run("RefusedWithoutFlag", func(t *testing.T) {
-		landFixtureCLIRun(t, repo, "merge", "-q", "--ff-only", "worktree-feature")
-		code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "feature"}) })
-		if code == 0 || !strings.Contains(out, "refused:") {
-			t.Fatalf("plain clean of a dirty worktree: code=%d out=%q, want a refused: line", code, out)
-		}
-		if _, err := os.Stat(wt); err != nil {
-			t.Fatalf("worktree must survive a refused clean: %v", err)
-		}
-		if forceBranchList(t, repo, "worktree-feature") == "" {
-			t.Fatal("branch must survive a refused clean")
-		}
-	})
-	t.Run("NeverTouchesMainCheckout", func(t *testing.T) {
-		for _, name := range []string{"..", "../" + filepath.Base(repo), repo, "."} {
-			code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "--force", name}) })
-			if code == 0 {
-				t.Errorf("clean --force %q must fail", name)
-			}
-		}
-		if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
-			t.Fatalf("main checkout damaged: %v", err)
-		}
-		if forceBranchList(t, repo, "worktree-feature") == "" {
-			t.Fatal("unrelated branch lost")
-		}
-	})
+	t.Run("RefusedWithoutFlag", func(t *testing.T) { forceRefusedWithoutFlag(t, repo, wt) })
+	t.Run("NeverTouchesMainCheckout", func(t *testing.T) { forceNeverTouchesMain(t, repo) })
+	t.Run("DiscardsDirtyUnmerged", func(t *testing.T) { forceDiscardsDirtyUnmerged(t, repo, wt) })
 }
 
-func TestCmdWorktreeCleanForceDiscardsDirtyUnmerged(t *testing.T) {
-	repo, wt := forceFixtureDirty(t)
+// A plain clean refuses a dirty (even merged) worktree and keeps it and its branch.
+func forceRefusedWithoutFlag(t *testing.T, repo, wt string) {
+	mainBefore := cliHeadOf(t, repo)
+	landFixtureCLIRun(t, repo, "merge", "-q", "--ff-only", "worktree-feature")
+	t.Cleanup(func() { landFixtureCLIRun(t, repo, "reset", "-q", "--hard", mainBefore) }) // unmerge for the discard case
+	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "feature"}) })
+	if code == 0 || !strings.Contains(out, "refused:") {
+		t.Fatalf("plain clean of a dirty worktree: code=%d out=%q, want a refused: line", code, out)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree must survive a refused clean: %v", err)
+	}
+	if forceBranchList(t, repo, "worktree-feature") == "" {
+		t.Fatal("branch must survive a refused clean")
+	}
+}
+
+func forceNeverTouchesMain(t *testing.T, repo string) {
+	for _, name := range []string{"..", "../" + filepath.Base(repo), repo, "."} {
+		code, _, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "--force", name}) })
+		if code == 0 {
+			t.Errorf("clean --force %q must fail", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		t.Fatalf("main checkout damaged: %v", err)
+	}
+	if forceBranchList(t, repo, "worktree-feature") == "" {
+		t.Fatal("unrelated branch lost")
+	}
+}
+
+func forceDiscardsDirtyUnmerged(t *testing.T, repo, wt string) {
 	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"clean", "--force", "feature"}) })
 	if code != 0 {
 		t.Fatalf("clean --force: code=%d stdout=%q stderr=%q", code, out, errb)
@@ -579,44 +585,52 @@ func gitRepoCLI(t *testing.T) string {
 	return hosttest.Repo(t)
 }
 
-// worktree commit --dry-run lists the set and changes nothing (exit 0); a missing message is a usage error (2).
-func TestCmdWorktreeCommitDryRunAndUsage(t *testing.T) {
+// One repo serves the commit verb in order: --list clean then dirty, --dry-run, no message (2), foreign --plan (2).
+func TestCmdWorktreeCommitVerb(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := gitRepoCLI(t)
-	hosttest.WriteRel(t, repo, "a.txt", "one\ntwo\n")
+	t.Chdir(repo)
+	t.Run("list", func(t *testing.T) { commitVerbList(t, repo) })
 	hosttest.In(t, repo, "add", "a.txt")
 	hosttest.In(t, repo, "commit", "-qm", "chore: base")
 	hosttest.WriteRel(t, repo, "a.txt", "one\ntwo\nthree\n")
-	t.Chdir(repo)
 	head := hosttest.In(t, repo, "rev-parse", "HEAD")
-	code, out, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"commit", "-m", "fix: a", "a.txt", "--dry-run"})
-	})
-	if code != 0 || !strings.Contains(out, "a.txt  +1 −0") || hosttest.In(t, repo, "rev-parse", "HEAD") != head {
-		t.Fatalf("dry run: exit %d, out %q, stderr %q", code, out, errb)
-	}
-	code, _, errb = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "a.txt"}) })
-	if code != 2 || !strings.Contains(errb, "-m") {
-		t.Fatalf("no message: exit %d, stderr %q; want 2 naming -m", code, errb)
+	hosttest.WriteRel(t, repo, "2026-11-18-outside.md", "# x\n")
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{"dry run", []string{"commit", "-m", "fix: a", "a.txt", "--dry-run"}, 0, "a.txt  +1 −0", ""},
+		{"no message", []string{"commit", "a.txt"}, 2, "", "-m"},
+		{"plan outside the plans home", []string{"commit", "-m", "fix: a", "--task", "x", "--plan", "2026-11-18-outside.md", "a.txt"},
+			2, "", "not a dated plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree(tc.args) })
+			if code != tc.code || !strings.Contains(out, tc.stdout) || !strings.Contains(errb, tc.stderr) ||
+				hosttest.In(t, repo, "rev-parse", "HEAD") != head {
+				t.Fatalf("%v: exit %d, out %q, stderr %q; want %d, %q, %q and no commit", tc.args, code, out, errb, tc.code, tc.stdout, tc.stderr)
+			}
+		})
 	}
 }
 
-// --plan outside the plans home is a usage error (2) before anything is staged or committed.
-func TestCmdWorktreeCommitPlanOutsidePlansHomeIsUsage(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := gitRepoCLI(t)
-	hosttest.WriteRel(t, repo, "a.txt", "one\n")
-	hosttest.In(t, repo, "add", "a.txt")
-	hosttest.In(t, repo, "commit", "-qm", "chore: base")
+// commitVerbList: a clean repo prints nothing; a dirty file prints one @id<TAB>path row; it leaves a.txt written.
+func commitVerbList(t *testing.T, repo string) {
+	run := func() (int, string) {
+		code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
+		return code, out
+	}
+	if code, out := run(); code != 0 || out != "" {
+		t.Fatalf("clean: exit %d, out %q", code, out)
+	}
 	hosttest.WriteRel(t, repo, "a.txt", "one\ntwo\n")
-	hosttest.WriteRel(t, repo, "2026-11-18-outside.md", "# x\n")
-	t.Chdir(repo)
-	head := hosttest.In(t, repo, "rev-parse", "HEAD")
-	code, _, errb := hosttest.CaptureOutput(t, func() int {
-		return cmdWorktree([]string{"commit", "-m", "fix: a", "--task", "x", "--plan", "2026-11-18-outside.md", "a.txt"})
-	})
-	if code != 2 || !strings.Contains(errb, "not a dated plan") || hosttest.In(t, repo, "rev-parse", "HEAD") != head {
-		t.Fatalf("outside plan: exit %d, stderr %q; want 2 and no commit", code, errb)
+	code, out := run()
+	if f := strings.Split(strings.TrimSpace(out), "\t"); code != 0 || len(f) != 2 || f[1] != "a.txt" || !strings.HasPrefix(f[0], "@") {
+		t.Fatalf("list: exit %d, out %q", code, out)
 	}
 }
 
@@ -712,21 +726,5 @@ func TestCmdWorktreeLandQueuesHeadTest(t *testing.T) {
 	items, err := worktree.ReadAuditSpool(worktree.AuditSpool())
 	if got := cliHeadOf(t, repo); got != laneHead || err != nil || len(items) != 1 || items[0].Kind != worktree.AuditKindTest || items[0].Pkgs != "./internal/bar" {
 		t.Fatalf("main HEAD %s (want %s), spool %+v, %v; want one test row over ./internal/bar", got, laneHead, items, err)
-	}
-}
-
-// worktree commit --list prints @id<TAB>path per dirty file without -m and commits nothing.
-func TestCmdWorktreeCommitList(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	repo := gitRepoCLI(t)
-	t.Chdir(repo)
-	code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
-	if code != 0 || out != "" {
-		t.Fatalf("clean: exit %d, out %q", code, out)
-	}
-	hosttest.WriteRel(t, repo, "a.txt", "one\n")
-	code, out, _ = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"commit", "--list"}) })
-	if f := strings.Split(strings.TrimSpace(out), "\t"); code != 0 || len(f) != 2 || f[1] != "a.txt" || !strings.HasPrefix(f[0], "@") {
-		t.Fatalf("list: exit %d, out %q", code, out)
 	}
 }
