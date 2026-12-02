@@ -30,12 +30,15 @@ func (o Overlap) String() string {
 	return fmt.Sprintf("overlap: %s and %s both touch %s%s", o.A, o.B, strings.Join(o.Paths, ", "), more)
 }
 
-// CleanOwns normalizes owned paths to slash-separated repo-relative form, dropping empty, absolute and escaping ones.
+// CleanOwns normalizes owned paths to repo-relative slash form; keeps "." (root), drops empty/absolute/escaping.
 func CleanOwns(in []string) []string {
 	var out []string
 	for _, p := range in {
-		p = path.Clean(filepath.ToSlash(strings.TrimSpace(p)))
-		if p == "." || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") || slices.Contains(out, p) {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		p = path.Clean(filepath.ToSlash(p))
+		if path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") || slices.Contains(out, p) {
 			continue
 		}
 		out = append(out, p)
@@ -81,6 +84,9 @@ func pathSet(ctx context.Context, m Meta) ([]string, bool) {
 	set := append(slices.Clone(m.Owns), changed...)
 	for _, e := range status {
 		set = append(set, e.Path)
+		if e.Orig != "" {
+			set = append(set, e.Orig)
+		}
 	}
 	return set, true
 }
@@ -103,5 +109,5 @@ func sharedPaths(a, b []string) []string {
 }
 
 func covers(dir, p string) bool {
-	return dir == p || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+	return dir == "." || dir == p || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }

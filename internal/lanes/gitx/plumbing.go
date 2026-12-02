@@ -120,6 +120,7 @@ func parseWorktreeRecord(rec string) WorktreeEntry {
 // StatusEntry is one file record from git status --porcelain=v2 -z.
 type StatusEntry struct {
 	XY, Path string
+	Orig     string // rename/copy source path; empty otherwise
 }
 
 // StatusV2 parses git status --porcelain=v2 -z --untracked-files=normal.
@@ -145,10 +146,12 @@ func parseStatusV2(out string) []StatusEntry {
 				entries = append(entries, e)
 			}
 		case '2':
+			var orig string
+			orig, out, _ = strings.Cut(out, "\x00")
 			if e, ok := parseStatusFields(rec, 9); ok {
+				e.Orig = orig
 				entries = append(entries, e)
 			}
-			_, out, _ = strings.Cut(out, "\x00") // consume rename/copy origPath
 		case 'u':
 			if e, ok := parseStatusFields(rec, 10); ok {
 				entries = append(entries, e)
