@@ -13,21 +13,18 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// repoRefRE matches a backticked harness path under a tracked top folder; a :line or #anchor suffix is not captured.
+// repoRefRE matches a whole backticked harness path under a tracked top folder, with an optional :line or #anchor.
 var repoRefRE = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("`((?:internal|rules|skills|docs|cmd|agents|commands)/[A-Za-z0-9_./-]+)")
+	return regexp.MustCompile("`((?:internal|rules|skills|docs|cmd|agents|commands)/[A-Za-z0-9_./-]+)(?::[0-9][0-9,-]*|#[^`\\s]*)?`")
 })
 
 // deadRefs is the harness paths body names in backticks, outside code fences, that are missing under root.
 func deadRefs(root, body string) []string {
 	var dead []string
-	fenced := false
+	open := "" // the open fence's marker run, as nextFence tracks it
 	for line := range strings.SplitSeq(body, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
+		was := open
+		if open = nextFence(open, line); was != "" || open != "" {
 			continue
 		}
 		for _, m := range repoRefRE().FindAllStringSubmatch(line, -1) {
@@ -54,7 +51,10 @@ func writeDeadRefs(w io.Writer) {
 			continue
 		}
 		if dead := deadRefs(root, string(data)); len(dead) > 0 {
-			rel, _ := filepath.Rel(store, f)
+			rel, err := filepath.Rel(store, f)
+			if err != nil {
+				rel = f
+			}
 			rows = append(rows, fmt.Sprintf("  %s: %s", filepath.ToSlash(rel), strings.Join(dead, ", ")))
 		}
 	}
