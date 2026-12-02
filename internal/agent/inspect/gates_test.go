@@ -305,8 +305,8 @@ func TestTestGateAddsSchemasOnProductionChange(t *testing.T) {
 	}
 }
 
-// --all on the live config dir checks the whole memory bank, as make lint-docs does, though it is untracked.
-func TestDocsGateAllChecksWholeBankOnLiveDir(t *testing.T) {
+// The bank is machine-local: only a bank file the diff names is checked, never the whole bank, --all included.
+func TestDocsGateChecksOnlyChangedBankFiles(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
 	long := "- " + strings.TrimSpace(strings.Repeat("word ", 40)) + "\n"
@@ -318,8 +318,12 @@ func TestDocsGateAllChecksWholeBankOnLiveDir(t *testing.T) {
 		t.Fatalf("changed-files mode: out %q err %v; want the unchanged bank left alone", out, err)
 	}
 	in.whole = true
+	if out, err := memoryFmtGate(in); err != nil || out != "" {
+		t.Fatalf("whole mode: out %q err %v; want the unchanged bank left alone", out, err)
+	}
+	in = newGateInput(cfg, "HEAD", []DiffFile{{Path: "memory/activeContext.md", Status: "M"}})
 	if out, err := memoryFmtGate(in); err == nil || !strings.Contains(out, "activeContext.md: memory fmt --check") {
-		t.Errorf("whole mode: out %q err %v; want the dirty bank file reported", out, err)
+		t.Errorf("changed bank file: out %q err %v; want it reported", out, err)
 	}
 }
 
