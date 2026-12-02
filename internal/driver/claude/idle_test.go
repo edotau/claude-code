@@ -166,6 +166,26 @@ func TestClaudeExecRejectedLogin(t *testing.T) {
 	}
 }
 
+// One real subprocess: three 401 retries from a child that then sleeps end the run early as an auth failure.
+func TestClaudeExecRejectedLoginKillsChild(t *testing.T) {
+	const idle = 5 * time.Second // far above start-up, so only the early end can finish the run quickly
+	start := time.Now()
+	rl := "echo '" + retryLine(401) + "'\n"
+	_, err := runFakeClaudeIdle(t, idle, "echo '"+initLine+"'\n"+strings.Repeat(rl, 3)+"exec sleep 30\n")
+	var re *retry.Error
+	if !errors.As(err, &re) || re.Kind != retry.KindAuth || errors.Is(err, agent.ErrStalled) || time.Since(start) > idle/2 {
+		t.Fatalf("took %v, err = %v; want a prompt auth-kind error", time.Since(start), err)
+	}
+}
+
+// A child that never emits an event still trips the startup watchdog.
+func TestClaudeExecStallsBeforeFirstEvent(t *testing.T) {
+	_, err := runFakeClaudeIdle(t, 100*time.Millisecond, "exec sleep 30\n")
+	if !errors.Is(err, agent.ErrStalled) || !strings.Contains(err.Error(), "last event: none") {
+		t.Fatalf("err = %v, want ErrStalled with no event seen", err)
+	}
+}
+
 func checkFinished(t *testing.T, w watched) {
 	if w.err != nil || w.res.Answer != "done" || w.wd.rejected || w.kills != 0 {
 		t.Fatalf("res = %+v, err = %v, rejected = %v, kills = %d; want a finished run", w.res, w.err, w.wd.rejected, w.kills)

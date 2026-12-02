@@ -727,6 +727,10 @@ func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 			t.Fatalf("run %d: answer %q, err %v (deadline: %v); want the final result delivered", i, env.Answer, err, ctx.Err())
 		}
 		_ = wait()
+		if ctx.Err() != nil {
+			cancel()
+			t.Fatalf("run %d: holder did not exit before the safety deadline: %v", i, ctx.Err())
+		}
 		cancel()
 	}
 }
