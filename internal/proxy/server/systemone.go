@@ -83,7 +83,9 @@ type soUpstream struct {
 	body       []byte
 }
 
-func (e *soUpstream) Error() string { return fmt.Sprintf("%s fallback: status %d", models.Haiku, e.status) }
+func (e *soUpstream) Error() string {
+	return fmt.Sprintf("%s fallback: status %d", models.Haiku, e.status)
+}
 
 // errSystemOneRequest marks a request the fallback cannot answer as asked: the client's error, not the backend's.
 var errSystemOneRequest = errors.New("bad request")

@@ -247,10 +247,11 @@ func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]a
 		return nil, nil, nil, fmt.Errorf("pi: provider %s has no model on a routed wire", p.Name)
 	}
 	if bases.Claude != "" { // Pi's built-in decision model then posts to the proxy's <base>/systemone (Jev, else Haiku)
-		out[classifierProvider] = map[string]any{"baseUrl": bases.Claude, "apiKey": KeyRef}
+		prov := map[string]any{"baseUrl": bases.Claude, "apiKey": KeyRef}
 		if len(p.Headers) > 0 {
-			out[classifierProvider].(map[string]any)["headers"] = maps.Clone(p.Headers)
+			prov["headers"] = maps.Clone(p.Headers)
 		}
+		out[classifierProvider] = prov
 	}
 	mj, err := json.MarshalIndent(map[string]any{"providers": out}, "", " ")
 	if err != nil {
