@@ -124,12 +124,12 @@ func readHandback(path string) *wire.Handback {
 	defer f.Close()
 	buf, _ := io.ReadAll(io.LimitReader(f, verifyReadCap))
 	lines := bytes.Split(buf, []byte{'\n'})
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !bytes.Contains(lines[i], []byte(`"type":"result"`)) {
+	for _, line := range slices.Backward(lines) {
+		if !bytes.Contains(line, []byte(`"type":"result"`)) {
 			continue
 		}
 		var ev wire.Event
-		if json.Unmarshal(lines[i], &ev) == nil && ev.Envelope != nil {
+		if json.Unmarshal(line, &ev) == nil && ev.Envelope != nil {
 			return ev.Envelope.Handback
 		}
 	}

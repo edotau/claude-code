@@ -136,17 +136,7 @@ func renderVerify(w io.Writer, v *VerifyReport) {
 	if v.Wrote != nil {
 		fmt.Fprintf(w, "  wrote: %d files%s\n", countFiles(*v.Wrote), truncatedNote(*v.Wrote))
 	}
-	if v.PreDirty != nil && len(*v.PreDirty) > 0 {
-		fmt.Fprintln(w, assets.InspectAdvisory(countFiles(*v.PreDirty)))
-		for _, f := range *v.PreDirty {
-			if f != agent.WroteTruncated {
-				fmt.Fprintf(w, "    %s\n", f)
-			}
-		}
-		if note := truncatedNote(*v.PreDirty); note != "" {
-			fmt.Fprintf(w, "   %s\n", note)
-		}
-	}
+	renderPreDirty(w, v.PreDirty)
 	p := v.Proxy
 	fmt.Fprintf(w, "  proxy: %d requests; %s\n", p.Requests, p.Note)
 	if p.Match != "none" {
@@ -156,6 +146,25 @@ func renderVerify(w io.Writer, v *VerifyReport) {
 	for _, m := range v.Mismatches {
 		fmt.Fprintf(w, "  MISMATCH %s\n", m)
 	}
+	renderIndex(w, v)
+}
+
+func renderPreDirty(w io.Writer, pd *[]string) {
+	if pd == nil || len(*pd) == 0 {
+		return
+	}
+	fmt.Fprintln(w, assets.InspectAdvisory(countFiles(*pd)))
+	for _, f := range *pd {
+		if f != agent.WroteTruncated {
+			fmt.Fprintf(w, "    %s\n", f)
+		}
+	}
+	if note := truncatedNote(*pd); note != "" {
+		fmt.Fprintf(w, "   %s\n", note)
+	}
+}
+
+func renderIndex(w io.Writer, v *VerifyReport) {
 	for _, c := range v.Contract {
 		fmt.Fprintf(w, "  contract: %s\n", c)
 	}
