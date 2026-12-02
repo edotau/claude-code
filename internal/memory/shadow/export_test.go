@@ -597,3 +597,54 @@ func TestResolveDropsArchivedDeletedOutside(t *testing.T) {
 		}
 	}
 }
+
+// An archive holds a doc only when the doc's whole lines appear in it, in order; look-alike substrings never count.
+func TestArchiveHoldsDocLines(t *testing.T) {
+	doc := "---\nname: limits\n---\n# Limits\n\n- limit: 10\n- retry: 3\n"
+	for _, tc := range []struct {
+		name, archive string
+		want          bool
+	}{
+		{"exact copy", doc, true},
+		{"copy inside a longer archive", "# Archive 2026-12\n\n## old\n\n" + doc + "\n## later\n\n- other\n", true},
+		{"substring look-alike", "# Limits\n\n- limit: 100\n- retry: 30\n", false},
+		{"reordered lines", "- retry: 3\n- limit: 10\n# Limits\nname: limits\n", false},
+		{"one line missing", "name: limits\n# Limits\n- limit: 10\n", false},
+	} {
+		if got := hasSubsequence(contentLines([]byte(tc.archive)), contentLines([]byte(doc))); got != tc.want {
+			t.Errorf("%s: holds = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A short deleted-outside doc (under minArchivedLines) is kept even when an archive holds its exact text.
+func TestResolveKeepsShortArchivedDeletedOutside(t *testing.T) {
+	root, _, db := setupShadowExport(t)
+	if _, err := memory.ExportGuardLocked(db, root); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "notes", "y.md")
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(contentLines(raw)); n >= minArchivedLines {
+		t.Fatalf("fixture note has %d content lines; this test needs fewer than %d", n, minArchivedLines)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "archive"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "archive", "notes-y-2026-12-02.md"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memory.ExportGuardLocked(db, root); err != nil {
+		t.Fatal(err)
+	}
+	out, err := resolveAll(db.(*exportDB), time.Now())
+	if err != nil || !slices.ContainsFunc(out, func(s string) bool { return strings.HasPrefix(s, "kept deleted-outside notes/y.md") }) {
+		t.Fatalf("resolve = %q (%v), want notes/y.md kept", out, err)
+	}
+}
