@@ -715,13 +715,21 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"final","
 func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeExitAfterResult)
+	// One deadline bounds every send and wait; on expiry it ends the holder and the test fails, never skips runs.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
 	for i := range 10 { // fixed count: coverage is never silently truncated
-		id, wait := startHolder(t, context.Background(), time.Minute)
-		env, err := agent.SendLive(context.Background(), id, "go", wire.Discard)
+		id, wait := startHolder(t, ctx, time.Minute)
+		env, err := agent.SendLive(ctx, id, "go", wire.Discard)
 		if err != nil || env.Answer != "final" {
-			t.Fatalf("run %d: answer %q, err %v; want the final result delivered", i, env.Answer, err)
+			cancel()
+			_ = wait()
+			t.Fatalf("run %d: answer %q, err %v (deadline: %v); want the final result delivered", i, env.Answer, err, ctx.Err())
 		}
 		_ = wait()
+		if ctx.Err() != nil {
+			t.Fatalf("run %d: holder outlived the 4s deadline: %v", i, ctx.Err())
+		}
 	}
 }
 
