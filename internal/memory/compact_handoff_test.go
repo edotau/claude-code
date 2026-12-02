@@ -107,3 +107,19 @@ func TestResumeNoteListsModelHandoffBeforeGenerated(t *testing.T) {
 		t.Fatalf("ResumeNote = %q, want %q", got, want)
 	}
 }
+
+func TestCompactHandoffDropsDetectedBriefLines(t *testing.T) {
+	placeholder := useCredentialPlaceholder(t)
+	root := compactRepo(t)
+	write(t, Path("decisionLog.md"), "# Decision Log\n\n## 2026-11-16 — Rotate "+placeholder+" <!-- id:aa11bb22 -->\n")
+	now := time.Now()
+	d := HandoffDispatch{ID: "20261116T1-claude", Agent: "claude", Status: "running", Started: now,
+		Brief: "TASK ID: " + placeholder + "\nOwns: /abs/x.go " + placeholder}
+	got := writeHandoff(t, compactInput(root, now, d))
+	if strings.Contains(got, placeholder) || strings.Contains(got, "Owns:") {
+		t.Errorf("credential-shaped brief text reached the file:\n%s", got)
+	}
+	if !strings.Contains(got, "- 20261116T1-claude: claude") {
+		t.Errorf("a dropped task id must fall back to the record id:\n%s", got)
+	}
+}

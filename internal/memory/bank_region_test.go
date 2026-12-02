@@ -473,3 +473,27 @@ func TestPromotedEntryDeletedFromIndexAndKeptCopyStaysGone(t *testing.T) {
 		}
 	})
 }
+
+func TestPinsOverTheLoaderLimitAreClippedOldestFirstAndReported(t *testing.T) {
+	runBank(t, func(t *testing.T) {
+		seedNotes(t, 230, seq(230)...)
+		line := "- [Local](feedback/f00.md) — keep"
+		write(t, nativeIndex(), line+"\n")
+		rep, err := refreshNativeIndex(indexNow, false, nil)
+		if !errors.Is(err, errIndexProblem) || !strings.Contains(err.Error(), "230 pinned") || !strings.Contains(err.Error(), "unpin") {
+			t.Fatalf("err=%v, want the pin overflow with its advice", err)
+		}
+		mem := mustRead(t, nativeIndex())
+		if rep.lines > loaderMaxLines || len(mem) > loaderMaxBytes || !strings.Contains(mem, "(feedback/f229.md)") || !slices.Contains(stored(t), line) {
+			t.Errorf("MEMORY.md must fit the loader with the newest pins, and the entry stay stored: %+v", rep)
+		}
+	})
+}
+
+func seq(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}

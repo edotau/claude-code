@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -181,7 +182,10 @@ func assertLateWriteKept(t *testing.T, db *fakeExportDB, rep ExportReport, rel, 
 		t.Fatalf("late write = %+v %v, want a conflict", rep, db.conflicts)
 	}
 	m := heldGlob(t, rel, ".outside-*")
-	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != wantCopy {
+	if len(m) != 1 {
+		t.Fatalf("outside copies = %v, want exactly one", m)
+	}
+	if got, _ := os.ReadFile(m[0]); string(got) != wantCopy {
 		t.Fatalf("outside copy = %v %q, want the late write kept", m, got)
 	}
 	if h := heldGlob(t, rel, holdMark+"*"); len(h) != 0 {
@@ -375,4 +379,75 @@ func sessionEntry(id, title, body string) string {
 // sessionLog is a sessionHistory.md body of stamped, newest-first entries.
 func sessionLog(entries ...string) string {
 	return "# Session history\n\n" + strings.Join(entries, "\n")
+}
+
+func TestExportSidecarSymlinkIsNotReused(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "a.md")
+	data := []byte("db side")
+	name := dest + ".db-conflict-" + textutil.SHA256Hex(data)[:12]
+	target := filepath.Join(dir, "elsewhere")
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, name); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if err := keepSidecar(name, data); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(name); fi.Mode().IsRegular() {
+		t.Fatal("symlink replaced")
+	}
+	if m, _ := filepath.Glob(name + "-*"); len(m) != 1 {
+		t.Fatalf("unique sidecars = %v, want one written beside the link", m)
+	}
+}
+
+func TestExportGuardConflictAndDelete(t *testing.T) {
+	isolatedConfig(t)
+	root := paths.MemoryStoreDir()
+	db := &fakeExportDB{root: root, docs: map[string]string{"notes/c.md": "# C\n"}, last: map[string]string{}}
+	exportGuard(t, db)
+	db.docs["notes/c.md"] = "# C\n\n- db edit\n"
+	exportWrite(t, root, "notes/c.md", "# C\n\n- disk edit\n")
+	if rep := exportGuard(t, db); !slices.Equal(rep.Conflicts, []string{"notes/c.md"}) ||
+		exportRead(t, root, "notes/c.md") != "# C\n\n- disk edit\n" || db.docs["notes/c.md"] != "# C\n\n- db edit\n" {
+		t.Fatalf("both moved = %+v, want a conflict with both sides untouched", rep)
+	}
+	if got := heldRead(t, "notes/c.md", ".db-conflict-"+textutil.SHA256Hex([]byte("# C\n\n- db edit\n"))[:12]); got != "# C\n\n- db edit\n" {
+		t.Fatalf("db side kept as %q, want the db render", got)
+	}
+	if err := os.Remove(filepath.Join(root, "notes/c.md")); err != nil {
+		t.Fatal(err)
+	}
+	rep := exportGuard(t, db)
+	if _, err := os.Stat(filepath.Join(root, "notes/c.md")); !errors.Is(err, fs.ErrNotExist) || !slices.Contains(rep.Conflicts, "notes/c.md") ||
+		!slices.Contains(db.conflicts, "deleted-outside notes/c.md") {
+		t.Fatalf("outside delete = %+v (stat %v), want it left deleted and reported", rep, err)
+	}
+}
+
+func TestExportGuardMergesOldDescriptorAppendToLog(t *testing.T) {
+	isolatedConfig(t)
+	root := paths.MemoryStoreDir()
+	db := &fakeExportDB{root: root, docs: map[string]string{"conventions.md": "# C\n\n- a\n- b\n"}, last: map[string]string{}}
+	exportGuard(t, db)
+	f, err := os.OpenFile(filepath.Join(root, "conventions.md"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	db.docs["conventions.md"] = "# C\n\n- a\n- db edit\n" // drops "- b", so the swap keeps a hold
+	exportGuard(t, db)
+	if _, err := f.WriteString("- late write\n"); err != nil {
+		t.Fatal(err)
+	}
+	rep := exportGuard(t, db)
+	if want := "# C\n\n- a\n- db edit\n- b\n- late write\n"; exportRead(t, root, "conventions.md") != want || db.docs["conventions.md"] != want {
+		t.Fatalf("late append = %q / db %q, want both entries merged", exportRead(t, root, "conventions.md"), db.docs["conventions.md"])
+	}
+	if len(rep.Conflicts)+len(db.conflicts) != 0 || len(heldGlob(t, "conventions.md", ".outside-*")) != 0 {
+		t.Fatalf("merged late append = %+v %v, want no conflict and no copy", rep, db.conflicts)
+	}
 }

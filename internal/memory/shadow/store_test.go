@@ -617,7 +617,7 @@ func sleepPastRacyWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(paths.RacyWindow + 20*time.Millisecond - time.Since(newest))
+	time.Sleep(paths.RacyWindow + 50*time.Millisecond - time.Since(newest))
 }
 
 // runParity runs the script and returns the shot of the initial bank and one per step.

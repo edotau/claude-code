@@ -245,3 +245,24 @@ func TestSectionSplitKeepsEverySection(t *testing.T) {
 		t.Fatalf("repeat was archived as a separate section: %q", overflow)
 	}
 }
+
+func TestSplitOverflowSurfacesReadErrorNotAbsence(t *testing.T) {
+	isolatedConfig(t)
+	if err := os.MkdirAll(Path("decisionLog.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archiveFile("decisionLog.md", 5, time.Now()); err == nil {
+		t.Error("archiveFile on an unreadable file returned nil, want the read error")
+	}
+}
+
+func TestExtractBlockSurfacesReadError(t *testing.T) {
+	isolatedConfig(t)
+	if err := os.MkdirAll(Path("decisionLog.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := findBlock("abcd1234")
+	if err == nil || errors.Is(err, errNoBlock) {
+		t.Errorf("findBlock err = %v, want the read error, not errNoBlock", err)
+	}
+}

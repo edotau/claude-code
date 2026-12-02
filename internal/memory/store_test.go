@@ -557,3 +557,15 @@ func TestNativeLinksShareTheStoreRoot(t *testing.T) {
 		}
 	})
 }
+
+// A hostile GIT_DIR/GIT_WORK_TREE pointing at a decoy cannot redirect resolution: runGit strips inherited GIT_*.
+func TestResolveIgnoresInheritedGitEnv(t *testing.T) {
+	tempConfig(t)
+	a := gitRepo(t, t.TempDir(), "proj")
+	decoy := gitRepo(t, t.TempDir(), "decoy")
+	t.Setenv("GIT_DIR", filepath.Join(decoy, ".git"))
+	t.Setenv("GIT_WORK_TREE", decoy)
+	if got := resolve(a); got != paths.CanonDeep(a) {
+		t.Errorf("Resolve under hostile GIT_DIR/GIT_WORK_TREE = %+v, want proj", got)
+	}
+}

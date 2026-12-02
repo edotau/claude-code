@@ -558,11 +558,23 @@ func lockedTemplate(t *testing.T, key string, build func(dir string)) string {
 		}
 		repoTemplateDir = dir
 	}
-	tmpl = filepath.Join(repoTemplateDir, strconv.Itoa(len(repoTemplates)))
-	if err := os.Mkdir(tmpl, 0o755); err != nil {
+	// build in a scratch dir and rename on success, so a fatal build leaves no half-made numbered template
+	scratch, err := os.MkdirTemp(repoTemplateDir, "build-")
+	if err != nil {
 		t.Fatal(err)
 	}
-	build(tmpl)
+	built := false
+	defer func() {
+		if !built {
+			_ = os.RemoveAll(scratch)
+		}
+	}()
+	build(scratch)
+	tmpl = filepath.Join(repoTemplateDir, strconv.Itoa(len(repoTemplates)))
+	if err := os.Rename(scratch, tmpl); err != nil {
+		t.Fatal(err)
+	}
+	built = true
 	repoTemplates[key] = tmpl
 	return tmpl
 }

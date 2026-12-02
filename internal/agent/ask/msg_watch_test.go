@@ -5,12 +5,43 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 )
+
+// lockedBuf is a bytes.Buffer the watcher goroutine writes and the test reads.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// waitSnapshots blocks until buf holds n NDJSON lines or five seconds pass.
+func waitSnapshots(t *testing.T, buf *lockedBuf, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Count(buf.String(), "\n") < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("want %d snapshots before the deadline, got:\n%s", n, buf.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
 func TestStreamMsgWatchEmitsOnChange(t *testing.T) {
 	dir := t.TempDir()
@@ -21,17 +52,17 @@ func TestStreamMsgWatchEmitsOnChange(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var buf bytes.Buffer
+	var buf lockedBuf
 	done := make(chan error, 1)
 	go func() {
 		done <- streamMsgWatch(ctx, &buf, "#all", "owner", helptext.JSON, 50, true, 10*time.Millisecond)
 	}()
 
-	time.Sleep(40 * time.Millisecond)
+	waitSnapshots(t, &buf, 1)
 	if _, err := worktree.PostMsg("#all", "gemini", "second", nil); err != nil {
 		t.Fatalf("PostMsg 2: %v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
+	waitSnapshots(t, &buf, 2)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("streamMsgWatch: %v", err)

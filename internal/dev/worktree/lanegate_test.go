@@ -17,8 +17,8 @@ import (
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
 
-// stubGoToolchain puts a go on PATH that runs list and env for real, skips build and vet, reports tested packages ok.
-func stubGoToolchain(t *testing.T, failTest bool) {
+// stubGoToolchain puts a stub go on PATH (list/env real, build/vet skipped); returns a log of `go test` args.
+func stubGoToolchain(t *testing.T, failTest bool) (testLog string) {
 	t.Helper()
 	realGo, err := exec.LookPath("go")
 	if err != nil {
@@ -28,15 +28,17 @@ func stubGoToolchain(t *testing.T, failTest bool) {
 	if failTest {
 		verdict, code = "FAIL", 1
 	}
+	binDir := t.TempDir()
+	testLog = filepath.Join(binDir, "test.log")
 	stub := "#!/bin/sh\ncase \"$1\" in\nlist|env) exec " + textutil.QuoteSH(realGo) + " \"$@\" ;;\n" +
-		"test) shift; for a; do case \"$a\" in -*) ;; *) set -- \"$@\" \"$a\" ;; esac; shift; done\n" +
+		"test) shift; printf '%s\\n' \"$*\" >> " + textutil.QuoteSH(testLog) + "; for a; do case \"$a\" in -*) ;; *) set -- \"$@\" \"$a\" ;; esac; shift; done\n" +
 		"for p in $(" + textutil.QuoteSH(realGo) + " list -e -f '{{.ImportPath}}' \"$@\" 2>/dev/null); do printf '" + verdict + "\\t%s\\t0.00s\\n' \"$p\"; done; exit " +
 		strconv.Itoa(code) + " ;;\n*) exit 0 ;;\nesac\n"
-	binDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return testLog
 }
 
 // headTestLane puts a go.mod and an importing package on main, and gives lane a a changed package rebased on head.
@@ -74,7 +76,7 @@ func TestLandHeadTest(t *testing.T) {
 // A go.mod change cannot be scoped: the lane gate runs the full suite, and a failing package blocks the land.
 func TestLandGoModChangeRunsFullGate(t *testing.T) {
 	repo, main, wt := headTestLane(t)
-	stubGoToolchain(t, true)
+	testLog := stubGoToolchain(t, true)
 	landFixtureWrite(t, wt, "internal/foo/foo_test.go", "package foo\n", "test: red")
 	landFixtureWrite(t, wt, "go.mod", headTestGoMod+"\n// bump\n", "mod: touch")
 	before := headOf(main)
@@ -85,6 +87,9 @@ func TestLandGoModChangeRunsFullGate(t *testing.T) {
 		t.Fatalf("land = %v, head %s want a refusal and %s\n%s", err, headOf(main), before, out.String())
 	} else if errors.Is(err, ErrRebaseConflict) {
 		t.Fatalf("unexpected conflict: %v", err)
+	}
+	if got, _ := os.ReadFile(testLog); !strings.Contains(string(got), "./...") {
+		t.Fatalf("go test calls = %q, want the full-suite ./...", got)
 	}
 }
 

@@ -161,3 +161,13 @@ func TestSlotResetRefusesBusyDir(t *testing.T) {
 		t.Fatalf("reset of a busy slot: %v", err)
 	}
 }
+
+func TestSlotRefusesSymlinkedRoot(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	top, sha := auditFixtureRepo(t)
+	target, canary := canaryDir(t)
+	if err := os.Symlink(target, SlotRoot()); err != nil {
+		t.Skip(err)
+	}
+	assertRefused(t, top, sha, canary)
+}

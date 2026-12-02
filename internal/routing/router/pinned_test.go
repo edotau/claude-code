@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -274,5 +275,30 @@ func TestPickRotationExpectedPickGone(t *testing.T) {
 	ctx := WithExpectedPick(context.Background(), "a")
 	if m, err := PickRotation(ctx, "opencode", "acct", "acct", nil, nil, nil, time.Now()); !errors.Is(err, ErrPickMoved) || m != "" {
 		t.Fatalf("emptied pool = %q, %v; want ErrPickMoved", m, err)
+	}
+}
+
+func TestSkipDiscoveryReportsNothingWhenSkipNotPersisted(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	vaulttest.UseKeyring(t)
+	if err := vault.Update(func(tx *vault.Tx) error { return tx.Put(vault.Overlay, vault.PoolKey, `["databricks-kimi-k3"]`) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(StatePath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(StatePath()+".lock", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(StatePath()), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(StatePath()), 0o755) })
+	if os.WriteFile(filepath.Join(filepath.Dir(StatePath()), "probe"), nil, 0o600) == nil {
+		t.Skip("state dir stays writable (running as root)")
+	}
+	if m := SkipDiscovery(context.Background(), "opencode", func() []string { return nil }, poolProvider(), "databricks-kimi-k3"); m != "" {
+		t.Fatalf("SkipDiscovery with an unwritable quota.json = %q, want empty", m)
 	}
 }

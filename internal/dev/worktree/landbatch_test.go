@@ -465,3 +465,31 @@ func requireCollapseConflictResults(t *testing.T, res []DrainResult, err error) 
 		t.Fatalf("results %+v, want a in batch and b resolved alone", res)
 	}
 }
+
+// A commit added to a lane after its review check is not collected: only the checked commit joins the batch.
+func TestDrainQueueCollectsOnlyTheReviewedCommit(t *testing.T) {
+	repo, _, req := drainFixture(t, "b.txt")
+	a := laneDir(t, repo, "a")
+	orig, origSeam, origRound := LaneReviewReader, afterPin, runLaneRound
+	t.Cleanup(func() { LaneReviewReader, afterPin, runLaneRound = orig, origSeam, origRound })
+	runLaneRound = func(context.Context, string, []string) {}
+	LaneReviewReader = func(tree string) (ReviewVerdict, error) {
+		id, err := PatchID(t.Context(), tree, headOf(repo.Main))
+		return ReviewVerdict{ID: "review-x", Stop: "clean", Found: true, Reviewed: id}, err
+	}
+	afterPin = func(dir string) {
+		if dir == a {
+			landFixtureWrite(t, a, "late.txt", "late\n", "feat: late")
+		}
+	}
+	res, _, err := DrainQueue(t.Context(), repo, req)
+	if err != nil {
+		t.Fatalf("results %+v err %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.Main, "late.txt")); err == nil {
+		t.Fatal("late.txt, committed after the review check, was collected into main")
+	}
+	if got := queuedNames(repo); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("queue = %v, want only a (moved after its check)", got)
+	}
+}

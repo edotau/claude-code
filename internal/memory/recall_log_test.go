@@ -556,3 +556,70 @@ func TestIndexChecksumMatchesOnePass(t *testing.T) {
 		}
 	}
 }
+
+// A torn write (right length, one byte wrong inside a segment) must miss, not feed wrong text to recall.
+func TestRecallIndexTornWriteIsAMiss(t *testing.T) {
+	f := newRecallIndexFixture(t)
+	f.search(t, "router retry")
+	f.persisted(t)
+	path := filepath.Join(paths.MemoryStateDir(), recallIndexFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)/2] ^= 0xff
+	write(t, path, string(data))
+	if len(readIndex(t, path, f.key, nil)) != 0 {
+		t.Fatal("index with a flipped byte and a stale CRC was accepted")
+	}
+}
+
+func TestRecallIndexKeyMismatchIgnored(t *testing.T) {
+	f := newRecallIndexFixture(t)
+	f.search(t, "router retry")
+	index := f.persisted(t)
+	for key, entry := range index {
+		entry.seg = encodeSegment([]string{"## poisoned router\nrouter router retry"})
+		index[key] = entry
+	}
+	wrong := f.key + 1
+	path := filepath.Join(paths.MemoryStateDir(), recallIndexFile)
+	if err := writeRecallIndex(path, wrong, index); err != nil {
+		t.Fatal(err)
+	}
+	if len(readIndex(t, path, wrong, nil)) != len(index) {
+		t.Fatal("fixture did not persist the mismatched encoder key")
+	}
+	if len(readIndex(t, path, f.key, nil)) != 0 {
+		t.Fatal("index with mismatched encoder key was accepted")
+	}
+	f.search(t, "router retry")
+	f.persisted(t)
+	if len(readIndex(t, path, wrong, nil)) != 0 {
+		t.Fatal("rewritten index still carries the wrong encoder key")
+	}
+}
+
+// offDay skips only lines whose full parse could never land on the day, whatever the stamp's shape.
+func TestOffDayNeverSkipsALineOnTheDay(t *testing.T) {
+	const day, sid = "2026-11-28", "11111111-1111-1111-1111-111111111111"
+	stamps := []string{"2026-11-28T01:00:00Z", "2026-11-27T23:59:59Z", "2026-11-29T00:00:00Z", "2026-11-28T01:00:00.5Z",
+		"2026-11-27T23:30:00-05:00", "2026-11-28T01:00:00+05:00", "2026-11-28T25:00:00Z", "2026-11-28t01:00:00z",
+		"2026-11-28T01:00:00z", "2026-11-28Z", "Z", "", "garbage", "2026-02-30T01:00:00Z", "+026-11-28T01:00:00Z"}
+	skipped := 0
+	for _, stamp := range stamps {
+		for _, line := range []string{stamp + " -- aa000001 -- " + accessRecall, "session -- " + sid + " -- " + stamp + " -- aa000001 -- " + accessRecall, stamp} {
+			ts, _, _, _ := parseAccessLine(line)
+			onDay := !ts.IsZero() && ts.UTC().Format("2006-01-02") == day
+			if offDay(line, day) {
+				skipped++
+				if onDay {
+					t.Errorf("offDay skipped %q, which parses onto %s", line, day)
+				}
+			}
+		}
+	}
+	if skipped == 0 {
+		t.Fatal("offDay skipped nothing: the filter is not exercised")
+	}
+}

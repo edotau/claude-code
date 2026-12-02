@@ -421,3 +421,20 @@ func TestPickTierKeyBurstReservationAndReadWithoutPicked(t *testing.T) {
 		t.Fatalf("readArmPicks dropped Tiers when picked omitted: %+v", picks)
 	}
 }
+
+// Separate launches' fresh picks count as load before their children register, so a burst spreads.
+func TestPickArmBurstSpreads(t *testing.T) {
+	reg := poolFixture(t, map[string]int{"prod": 1})
+	now := time.Now()
+	seen := map[string]bool{}
+	for range 3 {
+		got, _, _, err := pickArm(reg, "", "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[got] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("three burst picks chose %v, want three distinct workspaces", seen)
+	}
+}

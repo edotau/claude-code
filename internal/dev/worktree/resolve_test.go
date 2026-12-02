@@ -742,3 +742,29 @@ func TestOperationPathDistinguishesCollidingSlugs(t *testing.T) {
 		t.Errorf("operation paths collide: %s %s", a, b)
 	}
 }
+
+func TestResumeRejectsCommittedOutOfScopeEdits(t *testing.T) {
+	repo, _, wt, plan := resolveFixtureConflictSetup(t)
+	resolveFixtureFakeAgent(t, func(context.Context, string, string, string, time.Duration) (askEnvelope, error) {
+		mustWriteFile(t, filepath.Join(wt, "f.txt"), "resolved\n")
+		mustWriteFile(t, filepath.Join(wt, "outside.txt"), "unauthorized\n")
+		gitRun(t, wt, "add", "f.txt", "outside.txt")
+		gitRun(t, wt, "commit", "--no-edit")
+		return askEnvelope{}, nil
+	})
+	op, result, err := resolveWithAgent(context.Background(), repo, plan, "claude", nil)
+	if err == nil || result != nil || !strings.Contains(err.Error(), "outside the conflicted paths") {
+		t.Fatalf("fresh resolution must reject committed scope violation: result=%+v err=%v", result, err)
+	}
+	if !op.AgentExitOK {
+		t.Fatal("fixture must preserve the successful agent exit for resume")
+	}
+	resolveFixtureFakeAgent(t, func(context.Context, string, string, string, time.Duration) (askEnvelope, error) {
+		t.Fatal("resume must not invoke the agent")
+		return askEnvelope{}, nil
+	})
+	_, result, err = resolveWithAgent(context.Background(), repo, plan, "claude", op)
+	if err == nil || result != nil || !strings.Contains(err.Error(), "outside the conflicted paths") {
+		t.Fatalf("resume accepted the same committed scope violation: result=%+v err=%v", result, err)
+	}
+}

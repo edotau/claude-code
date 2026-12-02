@@ -2,6 +2,7 @@ package memory
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -621,4 +622,98 @@ func TestChangeWriteKeepsLateEdits(t *testing.T) {
 	if got := readStore(t, "r/a.md"); got != "first\n" || !slices.Equal(rec.divergent, []string{"r/a.md"}) {
 		t.Fatalf("uncaptured edit overwritten: %q, %+v", got, rec)
 	}
+}
+
+func TestRollbackKeepsNativeEdit(t *testing.T) {
+	store, _ := storeFixture(t)
+	live := filepath.Join(store, "r", "a.md")
+	write(t, live, "before\n")
+	snap, err := snapshotFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := appliedWrite{change: storeChange{rel: "r/a.md", data: []byte("batch\n")}, snap: snap}
+	write(t, live, "native edit\n")
+	if err := w.restoreIfOurs(); err == nil || readStore(t, "r/a.md") != "native edit\n" {
+		t.Fatalf("native edit overwritten or error lost: %v", err)
+	}
+	write(t, live, "batch\n")
+	if err := w.restoreIfOurs(); err != nil || readStore(t, "r/a.md") != "before\n" {
+		t.Fatalf("batch bytes not rolled back: %v", err)
+	}
+}
+
+func TestCommitChangesLockedSkipsSymlinkPreexisting(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	store, _ := storeFixture(t)
+	if _, err := commitLocked(t, "seed", []storeChange{{rel: "r/a.md", data: []byte("a\n")}}); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	os.WriteFile(outside, []byte("secret-ish"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(store, "r", "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := commitLocked(t, "settle", []storeChange{{rel: "r/a.md", data: []byte("b\n")}})
+	if err != nil || len(rec.preexisting) != 0 {
+		t.Fatalf("symlink swept: %+v, %v", rec, err)
+	}
+	if out, _ := StoreRepo().run("ls-files", "r/link.md"); out != "" {
+		t.Fatal("symlink was committed")
+	}
+}
+
+func TestGitOutSanitizesEnv(t *testing.T) {
+	_, decoy := storeFixture(t)
+	other := filepath.Join(t.TempDir(), "other")
+	if err := (storeRepo{dir: other}).Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	top, err := gitOut(other, "rev-parse", "--show-toplevel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := filepath.EvalSymlinks(top); got != mustEval(t, other) {
+		t.Fatalf("gitOut followed the inherited GIT_DIR: %q", top)
+	}
+	if _, err := gitOut(t.TempDir(), "rev-parse", "--show-toplevel"); err == nil {
+		t.Fatal("gitOut outside a repo must fail, not fall through to GIT_DIR")
+	}
+	assertDecoyUntouched(t, decoy)
+}
+
+func TestCaptureNativeKeepsEditMissedByStatus(t *testing.T) {
+	store := seedRecoveryFact(t)
+	changes := []storeChange{{rel: "r/fact.md", data: []byte("batch\n")}}
+	pre, _ := os.Lstat(filepath.Join(store, "r/fact.md"))
+	write(t, filepath.Join(store, "r/fact.md"), "late native edit\n")
+	var rec commitReceipt
+	if _, _, err := captureNative(StoreRepo(), "batch", changes, nil, []fs.FileInfo{pre}, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := StoreRepo().run("show", "HEAD:r/fact.md"); err != nil || got != "late native edit" {
+		t.Fatalf("native revision not captured: %q, %v", got, err)
+	}
+}
+
+func TestCommitRejectsDuplicatePaths(t *testing.T) {
+	store := seedRecoveryFact(t)
+	_, err := batchLocked("duplicates", []storeChange{
+		{rel: "r/fact.md", data: []byte("one\n")}, {rel: "r/fact.md", data: []byte("two\n")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "duplicate path") {
+		t.Fatalf("duplicate paths accepted: %v", err)
+	}
+	if got := mustRead(t, filepath.Join(store, "r/fact.md")); got != "preserve me\n" {
+		t.Fatalf("refused batch changed the file: %q", got)
+	}
+}
+
+func mustEval(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
