@@ -18,13 +18,31 @@
       "glob": "docs/reference/network.md",
       "tier": "path-only",
       "scope": "global",
-      "priority": 95
+      "priority": 85
     },
     {
       "glob": "docs/reference/prompt-sources.md",
       "tier": "path-only",
       "scope": "global",
       "priority": 80
+    },
+    {
+      "glob": "docs/reference/memory-details.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 85
+    },
+    {
+      "glob": "docs/reference/settings-details.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 85
+    },
+    {
+      "glob": "docs/reference/proxy-and-databricks.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 85
     },
     {
       "glob": "rules/*.md",
@@ -145,6 +163,20 @@
       "scope": "harness",
       "paths": ["agents/**", "commands/**", "internal/assets/agent/**", "internal/assets/brief/**"],
       "domain": ["prompt", "template", "render", "relay"]
+    },
+    "docs/reference/memory-details.md": {
+      "scope": "harness",
+      "paths": ["internal/memory/**"],
+      "domain": ["memory", "bank", "dream", "handoff", "shadow", "compact"]
+    },
+    "docs/reference/settings-details.md": {
+      "scope": "harness",
+      "paths": ["internal/platform/settings/**", "internal/routing/agentconfig/*.go", "**/settings.json"],
+      "domain": ["fullscreen", "mouse", "scroll", "selection", "statusline"]
+    },
+    "docs/reference/proxy-and-databricks.md": {
+      "scope": "harness",
+      "domain": ["proxy", "databricks", "gemini", "advisor", "jev", "session token", "spend cap", "catalog"]
     },
     "rules/change-protocol.md": { "domain": ["rule", "rules", "skill", "skills", "agent", "agents", "command", "commands", "hook", "hooks", "prompt", "template", "manifest", "index"] },
     "rules/overlay.md": { "domain": ["overlay", "overlays"] },

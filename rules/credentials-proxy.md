@@ -9,9 +9,10 @@ paths:
 ---
 # Credentials, Proxy, Databricks
 
-Core invariants for credentials, proxy routing and Databricks auth. Deep mechanics (env overrides, advisor bridge, Jev,
-proxy teams, catalog sync, read-only API/cost): `docs/reference/proxy-and-databricks.md`. Task-first Databricks how-to:
-`skills/dbx-expert/SKILL.md`. Provider schema and model selection: `providers.md`.
+Core invariants for credentials, proxy routing and Databricks auth. Deep mechanics (env overrides, gemini routes,
+advisor bridge, Jev, proxy teams, catalog sync, read-only API, cost/spend cap/weights, Gemini built-in tools, session
+tokens): `docs/reference/proxy-and-databricks.md`. Task-first Databricks how-to: `skills/dbx-expert/SKILL.md`.
+Provider schema and model selection: `providers.md`.
 
 ## Credentials
 
@@ -39,11 +40,20 @@ claude-code doctor scan|git|secrets               # leak audits; never print val
 | Agent | Route |
 | --- | --- |
 | all | Workspace serving endpoints only (`options.wire` ≠ `serving` refused; never Unity AI Gateway): claude `/serving-endpoints/anthropic`, codex `/responses`; copilot and opencode pick per model (Claude `/anthropic`, Responses-only GPTs `/responses`, else `/chat/completions`) |
-| gemini on Databricks | agy speaks chat/completions through the proxy's `openai` passthrough; typed `--model` (or `auto`) runs any served chat model, while no model or a tier alias runs its Gemini pin. `responses_only` models are refused (use codex/copilot/opencode) |
-| gemini, no `--profile` | Typed `databricks-*` → session Databricks row; Gemini model → Google login (unless `GEMINI_PROFILE` pin holds); unprefixed `claude-*` or `gpt-oss-120b` follows the active profile (profile picks backend, never model name) |
-| gemini on Google | Catalog id + effort (`internal/assets/models/catalog.json` `efforts`; unlisted fails pre-launch); `--autonomous` dropped; sign in via `agy`; usage read from `agy -p /usage` (10 min cache; <15% warns, 0% held until reset) |
+
+gemini on Databricks, without `--profile` and on Google: `docs/reference/proxy-and-databricks.md` → Gemini routes.
 
 ## Databricks service-principal identity
+
+**Remote and switching machines:**
+
+- `--remote <host>` signs in and seals here (`--host` forwards the callback); `claude-code --host <h> <verb …>` runs
+  over SSH, and its Databricks login forwards the callback or uses `--host-browser`.
+- Sealed `oauth`/`m2m`/`pat` live in the vault only; `--remote` keeps this machine's config, vault and code and sends
+  Databricks HTTPS through that host's SOCKS tunnel.
+- A dead login sits in `state/harness/cache/login-state/<profile>.json`; doctor, `databricks check --all`, the status
+  line and proxy errors report it. Renew via `databricks login --profile <p>`; sealing a login clears it.
+- A u2m refresh runs to its vault write; kill mid-exchange loses the login (Refresh & throttling below).
 
 | Topic | Rule |
 | --- | --- |
@@ -65,12 +75,6 @@ claude-code gateway proxy --serve --scope <team>@<id>           # standing scope
 | Direct or proxy | `claude` goes **direct** when the provider speaks `anthropic`, every alias stays on it and no `fallback` is set; a subscription session stays direct even under a fallback ladder, since the proxy disables Remote Control; otherwise through loopback proxy `127.0.0.1:18765` |
 | Request path | (1) loopback `Host` + scoped token; (2) resolve model/alias, strip `[1m]`; (3) passthrough `anthropic` or translate Messages ⇄ chat-completions for `openai`; (4) refresh & replay once on 401/403; (5) failover along `fallback` on 429/5xx/connect before first byte; (6) hard-quota 429 demotes opus → sonnet → haiku and holds 30 min; (7) upstream 400 `prompt is too long` → clean `invalid_request_error`, never retried |
 | Upstream & daemon | Local-network hostname resolutions refused (literal IP/`localhost` allowed); sends `User-Agent: claude-code/<version> <agent>`. Spawns from installed `bin/claude-code` only; `make install` runs `gateway proxy --restart --if-changed`; streams drain up to 2 min |
-| Extended features | Advisor bridge & Jev, proxy teams/scopes schema, OpenCode catalog sync, read-only `databricks api` (serving-endpoints output lists creator addresses — keep it on the machine), cost/spend-cap/weights and Gemini built-in tools: `docs/reference/proxy-and-databricks.md` |
+| Extended features | `docs/reference/proxy-and-databricks.md`; `databricks api` serving-endpoints output lists creator addresses — keep it on the machine |
 
-### Session tokens
-
-| Topic | Rule |
-| --- | --- |
-| Lifetime | Signed (not stored) from router secret + config dir; ends at process exit, 1 y expiry, or `CLAUDE_CODE_ROUTER_SECRET` rotation (refuses live tokens once) |
-| Refusal | Proxy-issued 401 sets `X-Claude-Code-Proxy-Refusal: session-refused`; `resolve --proxy` and headless runs re-mint once without marking the provider |
-| Fence & legacy | Carries the launch confinement fence (scoped proxies never widen it). Pre-stateless `sessions.json` entries stay read-only while present |
+Session token lifetime, refusal and fence: `docs/reference/proxy-and-databricks.md` → Session tokens.

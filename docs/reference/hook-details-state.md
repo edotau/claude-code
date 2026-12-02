@@ -67,7 +67,7 @@ The focus is the bank's Current Focus, Blockers, Next Steps and In Progress; the
 `projects/<slug>/memory` links to the store root. On `clear` it reports the compaction record, the newest
 model-written handoff under 24 h, then the session's generated one; on `compact` it injects this session's own
 steward handoff body first (budgeted within the 9,500-character context cap, with its path and a truncation notice),
-then the record and the pointers (`rules/persistent-memory.md` → Who writes what)
+then the record and the pointers (`docs/reference/memory-details.md` → Who writes what)
 
 ## memory-compact
 
@@ -237,7 +237,7 @@ These list every event's hooks and expand `rules/hooks.md` → Event → hook ma
 - **review-decide — Stop:** main-only, once, on an unanswered fix/review question or unquoted fixed ask;
   stop_hook_active prevents loops (R28).
 - **memory-start / memory-recall / memory-compact / memory-end:** lifecycle:
-  `rules/persistent-memory.md` → Who writes what. Recall uses up to two bodies/three pointers in 900 chars,
+  `docs/reference/memory-details.md` → Who writes what. Recall uses up to two bodies/three pointers in 900 chars,
   at least four prompt terms and two–three matching terms. Start lists up to five recent open plans;
   compact waits at most 75s for steward within its 90s budget.
 - **msg-inbox / msg-inbox-start — prompt / SessionStart (gemini):** unread `agents msg` posts as context, marked

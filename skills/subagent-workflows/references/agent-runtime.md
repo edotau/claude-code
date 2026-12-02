@@ -59,7 +59,7 @@ Per agent:
   login-free `COPILOT_HOME`; an unregistered model fails closed, `--direct` keeps the single-model route, macOS
   skips the registry. Prompt cap = window − 32k − 10% (`models.PromptTokens`).
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy
-  (`rules/credentials-proxy.md` → Databricks routes). `ask --dirs/--files/--diff` inline tracked files only,
+  (`docs/reference/proxy-and-databricks.md` → Gemini routes). `ask --dirs/--files/--diff` inline tracked files only,
   never `.env*`, `state/` or keys. Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on
   Gemini built-ins on a Databricks row; probe and refusal rules: `docs/reference/proxy-and-databricks.md` → Databricks
   read-only API and cost (Gemini built-in tools); agy's Google login refuses every tool.

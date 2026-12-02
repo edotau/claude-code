@@ -1,5 +1,5 @@
 ---
-when: inspecting proxy env overrides, advisor bridge, Jev, proxy teams, catalog sync, or Databricks API/cost
+when: inspecting proxy env, gemini routes, session tokens, advisor, Jev, proxy teams, catalog sync, Databricks API/cost
 paths:
   - "internal/proxy/**"
   - "internal/assets/proxy/teams.json"
@@ -40,6 +40,24 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 | `DATABRICKS_CONFIG_FILE` | Databricks CLI config file (`~/.databrickscfg`) |
 | `CLAUDE_WL_PASTE_PROXY` | `wl-paste` proxy: `0` off, `1` intercept, `reject`; unset = automatic |
 | `JEV_SERVE` | `latest`: a finished Jev training job serves its newest kept pass; a kept pass name or path: what a bare `gateway jev --serve` serves, and no auto-switch; unset = serve by hand |
+
+## Gemini routes
+
+The `all` row (serving endpoints only): `rules/credentials-proxy.md` → Databricks routes (key rule).
+
+| Agent | Route |
+| --- | --- |
+| gemini on Databricks | agy speaks chat/completions through the proxy's `openai` passthrough; typed `--model` (or `auto`) runs any served chat model, while no model or a tier alias runs its Gemini pin. `responses_only` models are refused (use codex/copilot/opencode) |
+| gemini, no `--profile` | Typed `databricks-*` → session Databricks row; Gemini model → Google login (unless `GEMINI_PROFILE` pin holds); unprefixed `claude-*` or `gpt-oss-120b` follows the active profile (profile picks backend, never model name) |
+| gemini on Google | Catalog id + effort (`internal/assets/models/catalog.json` `efforts`; unlisted fails pre-launch); `--autonomous` dropped; sign in via `agy`; usage read from `agy -p /usage` (10 min cache; <15% warns, 0% held until reset) |
+
+## Session tokens
+
+| Topic | Rule |
+| --- | --- |
+| Lifetime | Signed (not stored) from router secret + config dir; ends at process exit, 1 y expiry, or `CLAUDE_CODE_ROUTER_SECRET` rotation (refuses live tokens once) |
+| Refusal | Proxy-issued 401 sets `X-Claude-Code-Proxy-Refusal: session-refused`; `resolve --proxy` and headless runs re-mint once without marking the provider |
+| Fence & legacy | Carries the launch confinement fence (scoped proxies never widen it). Pre-stateless `sessions.json` entries stay read-only while present |
 
 ## Advisor bridge and Jev
 
