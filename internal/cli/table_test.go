@@ -91,7 +91,7 @@ func TestCompletionExact(t *testing.T) {
 		{"memory subcommand", []string{"memory", "rev"}, []string{"review"}},
 		{"leaf offers nothing", []string{"gateway", "route", "--task", ""}, nil},
 		{"gemini catalog despite bare launcher", []string{"gemini", "ca"}, []string{"catalog"}},
-		{"install flags", []string{"install", "--"}, []string{"--dry-run", "--missing", "--tools", "--verbose"}},
+		{"install flags", []string{"install", "--"}, []string{"--dry-run", "--force", "--tools", "--verbose"}},
 		{"theme flags", []string{"configure", "theme", "--"}, []string{"--palettes", "--reset"}},
 		{"doctor subverbs", []string{"doctor", ""}, []string{"agent", "audit", "git", "hooks", "mcp", "probe", "prompts", "proxy", "scan", "secrets", "--all-builds", "--format", "--refresh"}},
 		{"doctor flags", []string{"doctor", "--"}, []string{"--all-builds", "--format", "--refresh"}},
