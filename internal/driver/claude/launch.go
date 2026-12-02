@@ -685,6 +685,9 @@ func appendDatabricksPickerRows(rows []map[string]string, p *providers.Provider,
 		if _, ready, fresh := router.ServedListed(p, wireID, now); !fresh || !ready {
 			continue
 		}
+		if providers.ClaudeCodeError(p, wireID) != nil {
+			continue
+		}
 		if slices.ContainsFunc(rows, func(r map[string]string) bool { return r["model"] == wireID }) {
 			continue
 		}
