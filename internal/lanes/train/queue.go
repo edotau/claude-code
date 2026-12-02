@@ -1,0 +1,177 @@
+package train
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/edotau/claude-code/internal/lanes/refs"
+	"github.com/edotau/claude-code/internal/platform/paths"
+)
+
+var lastQueueNano atomic.Int64
+
+func nextMonotonicNano() int64 {
+	now := time.Now().UnixNano()
+	for {
+		prev := lastQueueNano.Load()
+		next := max(now, prev+1)
+		if lastQueueNano.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
+// Enqueue writes a distinct monotonic queue ref for laneName -> tipOID without blocking on any lock.
+func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneName, tipOID string) (QueueItem, error) {
+	mainDir = strings.TrimSpace(mainDir)
+	laneName = strings.TrimSpace(laneName)
+	tipOID = strings.TrimSpace(tipOID)
+	if mainDir == "" || laneName == "" || tipOID == "" {
+		return QueueItem{}, errors.New("train: mainDir, laneName, and tipOID are required")
+	}
+	target := cmp.Or(strings.TrimPrefix(strings.TrimSpace(targetBranch), "refs/heads/"), "main")
+	ts := nextMonotonicNano()
+	qRef := refs.QueueRef(target, laneName, ts)
+	upd := refs.Update{Op: refs.OpCreate, Ref: qRef, NewOID: tipOID}
+	var err error
+	if rw != nil {
+		err = rw.Submit(ctx, upd)
+	} else {
+		err = refs.UpdateDirect(ctx, mainDir, upd)
+	}
+	if err != nil {
+		return QueueItem{}, fmt.Errorf("train: enqueue %s: %w", laneName, err)
+	}
+	return QueueItem{Ref: qRef, Lane: laneName, TipOID: tipOID, QueuedAt: ts}, nil
+}
+
+// EnqueueAndRun enqueues laneName and attempts a non-blocking leader election to drain the queue.
+func EnqueueAndRun(ctx context.Context, cfg Config, laneName, tipOID string) (EnqueueResult, error) {
+	norm, err := normalizeConfig(cfg)
+	if err != nil {
+		return EnqueueResult{}, err
+	}
+	if _, err := Enqueue(ctx, nil, norm.MainDir, norm.TargetBranch, laneName, tipOID); err != nil {
+		return EnqueueResult{}, err
+	}
+	lockPath := leaderLockPath(norm.CommonGitDir, norm.TargetBranch)
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return EnqueueResult{}, fmt.Errorf("train: create lock dir: %w", err)
+	}
+	res := EnqueueResult{Queued: true}
+	var runErr error
+	ran, lockErr := paths.TryFileLock(lockPath, 0, func() error {
+		res.BecameLeader = true
+		res.LeaderPID = os.Getpid()
+		_ = writeLeaderPID(lockPath, res.LeaderPID)
+		res.Landed, res.Ejected, runErr = drainQueueAsLeader(ctx, norm)
+		return nil
+	})
+	if lockErr != nil {
+		return res, lockErr
+	}
+	if !ran {
+		res.LeaderPID = readLeaderPID(lockPath)
+		return res, nil
+	}
+	return res, runErr
+}
+
+func drainQueueAsLeader(ctx context.Context, cfg Config) ([]Outcome, []Outcome, error) {
+	tr, err := New(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tr.Close() }()
+	var allLanded, allEjected []Outcome
+	for range 64 {
+		entries, err := refs.ListPrefix(ctx, cfg.MainDir, refs.QueuePrefixFor(cfg.TargetBranch))
+		if err != nil || len(entries) == 0 {
+			return allLanded, allEjected, err
+		}
+		landed, ejected, err := tr.RunOnce(ctx)
+		allLanded = append(allLanded, landed...)
+		allEjected = append(allEjected, ejected...)
+		if err != nil || (len(landed) == 0 && len(ejected) == 0) {
+			return allLanded, allEjected, err
+		}
+	}
+	return allLanded, allEjected, nil
+}
+
+func leaderLockPath(commonGitDir, targetBranch string) string {
+	slug := refs.TargetSlug(targetBranch)
+	return filepath.Join(commonGitDir, "lanes", "train-"+slug+".lock")
+}
+
+func writeLeaderPID(lockPath string, pid int) error {
+	return paths.AtomicWriteNoSync(lockPath+".pid", []byte(strconv.Itoa(pid)+"\n"), 0o600)
+}
+
+func readLeaderPID(lockPath string) int {
+	raw, err := os.ReadFile(lockPath + ".pid")
+	if err != nil {
+		return 0
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	return pid
+}
+
+func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) {
+	prefix := refs.QueuePrefixFor(t.cfg.TargetBranch)
+	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, prefix)
+	if err != nil || len(entries) == 0 {
+		return nil, "", err
+	}
+	headOID, err := t.git.RevParse(ctx, targetBranchRef(t.cfg.TargetBranch)+"^{commit}")
+	if err != nil {
+		return nil, "", fmt.Errorf("train: resolve target %s: %w", t.cfg.TargetBranch, err)
+	}
+	items := make([]QueueItem, 0, len(entries))
+	for _, e := range entries {
+		ts, laneName := parseQueueRefSuffix(strings.TrimPrefix(e.Ref, prefix))
+		items = append(items, QueueItem{
+			Ref:      e.Ref,
+			Lane:     laneName,
+			TipOID:   e.OID,
+			QueuedAt: ts,
+		})
+	}
+	return items, headOID, nil
+}
+
+func parseQueueRefSuffix(suffix string) (int64, string) {
+	tsPart, lanePart, ok := strings.Cut(suffix, "-")
+	if !ok {
+		return 0, suffix
+	}
+	ts, err := strconv.ParseInt(tsPart, 10, 64)
+	if err != nil {
+		return 0, suffix
+	}
+	return ts, lanePart
+}
+
+func (t *Train) deleteQueueRefs(ctx context.Context, items ...QueueItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ups := make([]refs.Update, 0, len(items))
+	for _, it := range items {
+		if it.Ref != "" {
+			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: it.Ref, OldOID: it.TipOID})
+		}
+	}
+	if len(ups) == 0 {
+		return nil
+	}
+	return t.rw.Submit(ctx, ups...)
+}

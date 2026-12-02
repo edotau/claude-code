@@ -1,0 +1,165 @@
+package train
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/refs"
+	"github.com/edotau/claude-code/internal/platform/paths"
+)
+
+type stackedLane struct {
+	item      QueueItem
+	beforeOID string
+	afterOID  string
+}
+
+type stageAResult struct {
+	alreadyLanded []Outcome
+	ejected       []Outcome
+	candidates    []stackedLane
+}
+
+func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem) (stageAResult, error) {
+	var res stageAResult
+	cur := headOID
+	seenLanes := make(map[string]bool, len(items))
+	for _, it := range items {
+		if seenLanes[it.Lane] {
+			_ = t.deleteQueueRefs(ctx, it)
+			continue
+		}
+		seenLanes[it.Lane] = true
+		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
+		if t.isAlreadyLanded(ctx, headOID, it) {
+			_ = t.deleteQueueRefs(ctx, it)
+			res.alreadyLanded = append(res.alreadyLanded, Outcome{
+				Lane: it.Lane, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
+			})
+			continue
+		}
+		if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
+			_ = t.deleteQueueRefs(ctx, it)
+			res.ejected = append(res.ejected, Outcome{
+				Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true,
+			})
+			continue
+		}
+		nextOID, out := t.stackOneCandidate(ctx, headOID, cur, it)
+		if out != nil {
+			_ = t.deleteQueueRefs(ctx, it)
+			res.ejected = append(res.ejected, *out)
+			continue
+		}
+		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
+		cur = nextOID
+	}
+	return res, nil
+}
+
+func (t *Train) resolveItemBaseOID(ctx context.Context, headOID string, it QueueItem) string {
+	if strings.TrimSpace(it.BaseOID) != "" {
+		return it.BaseOID
+	}
+	if base := t.readWorktreeBaseRef(ctx, it.Lane); base != "" {
+		return base
+	}
+	mb, err := t.git.MergeBase(ctx, headOID, it.TipOID)
+	if err == nil && mb != "" {
+		return mb
+	}
+	return headOID
+}
+
+func (t *Train) readWorktreeBaseRef(ctx context.Context, laneName string) string {
+	rawPath := filepath.Join(t.cfg.CommonGitDir, "worktrees", laneName, filepath.FromSlash(refs.WorktreeBaseRef))
+	if data, err := os.ReadFile(rawPath); err == nil {
+		if oid := strings.TrimSpace(string(data)); oid != "" {
+			return oid
+		}
+	}
+	laneDir := filepath.Join(t.cfg.LanesRoot, laneName)
+	if paths.FileExists(filepath.Join(laneDir, ".git")) {
+		if oid, err := gitx.New(laneDir).RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" {
+			return oid
+		}
+	}
+	return ""
+}
+
+func (t *Train) isAlreadyLanded(ctx context.Context, headOID string, it QueueItem) bool {
+	if it.TipOID == headOID || it.TipOID == it.BaseOID {
+		return true
+	}
+	anc, err := t.git.IsAncestor(ctx, it.TipOID, headOID)
+	return err == nil && anc
+}
+
+func (t *Train) checkReviewBlocked(ctx context.Context, it QueueItem) (bool, string) {
+	if t.cfg.NoVerify || t.cfg.SkipReviewCheck || t.reviews == nil {
+		return false, ""
+	}
+	verdict, found, err := t.reviews.RecordedForRange(ctx, it.BaseOID, it.TipOID)
+	if err != nil {
+		return true, "review check error: " + err.Error()
+	}
+	if !found {
+		return true, "missing review verdict for patch range"
+	}
+	if !verdict.Clean {
+		return true, "review verdict is not clean"
+	}
+	return false, ""
+}
+
+func (t *Train) stackOneCandidate(ctx context.Context, headOID, curOID string, it QueueItem) (string, *Outcome) {
+	newTip, conflict, err := replayInMemory(ctx, t.git, curOID, it.BaseOID, it.TipOID)
+	if err != nil {
+		return "", &Outcome{
+			Lane:      it.Lane,
+			BeforeOID: curOID,
+			Reason:    "replay failed: " + err.Error(),
+			Err:       err,
+		}
+	}
+	if conflict {
+		resDir := t.provisionResolverWorktree(ctx, it.Lane, headOID)
+		return "", &Outcome{
+			Lane:        it.Lane,
+			BeforeOID:   curOID,
+			Reason:      "merge conflict",
+			ResolverDir: resDir,
+			Conflict:    true,
+		}
+	}
+	return newTip, nil
+}
+
+func replayInMemory(ctx context.Context, g *gitx.Runner, onto, base, tip string) (string, bool, error) {
+	newTip, conflict, err := g.Replay(ctx, onto, base, tip)
+	if err == nil {
+		return newTip, conflict, nil
+	}
+	return g.ReplayFallback(ctx, onto, base, tip)
+}
+
+func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, headOID string) string {
+	if strings.TrimSpace(t.cfg.LanesRoot) == "" || !paths.SafeName(laneName) {
+		return ""
+	}
+	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", laneName)
+	if paths.FileExists(filepath.Join(resDir, ".git")) {
+		return resDir
+	}
+	if err := os.MkdirAll(filepath.Dir(resDir), 0o755); err != nil {
+		return ""
+	}
+	_, _ = t.git.Write(ctx, "worktree", "prune")
+	if _, err := t.git.Write(ctx, "worktree", "add", "--detach", resDir, headOID); err != nil {
+		return ""
+	}
+	return resDir
+}
