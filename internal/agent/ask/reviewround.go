@@ -797,7 +797,7 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 		st.headSHA = head
 	}
 	if err == nil {
-		patch = deltaReview(ctx, root, st.ReviewedTree, patch)
+		patch = deltaReviewAt(ctx, root, st.ReviewedTree, st.headSHA, patch)
 	}
 	return st, patch, snap, err
 }

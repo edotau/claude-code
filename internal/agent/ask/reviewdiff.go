@@ -224,11 +224,22 @@ func finalDelta(ctx context.Context, root string, prev reviewFile, ok bool, full
 
 // deltaReview uses the prior reviewed tree when available; a failed or empty delta keeps the full diff.
 func deltaReview(ctx context.Context, root, previous string, full []byte) []byte {
+	return deltaReviewAt(ctx, root, previous, "", full)
+}
+
+// deltaReviewAt diffs previous against target (or the live checkout tree when target is empty).
+func deltaReviewAt(ctx context.Context, root, previous, target string, full []byte) []byte {
 	if previous == "" {
 		return full
 	}
-	current, err := treeOf(ctx, root, "")
-	if err != nil || current == previous {
+	current := target
+	if current == "" {
+		var err error
+		if current, err = treeOf(ctx, root, ""); err != nil {
+			return full
+		}
+	}
+	if current == previous {
 		return full
 	}
 	out, err := gitRead(ctx, root, "diff", "--end-of-options", previous, current)
