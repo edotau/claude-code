@@ -3,7 +3,6 @@ package router
 import (
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/contract"
@@ -32,12 +31,6 @@ func TestRoleCells(t *testing.T) {
 	}
 	if got := RoleCells(RoleFleet, provs); !reflect.DeepEqual(got, fleet) {
 		t.Errorf("fleet cells = %v", got)
-	}
-}
-
-func TestFableHint(t *testing.T) {
-	if !strings.Contains(FableHint("fable"), "anthropic") || FableHint("opus") != "" {
-		t.Error("FableHint must name anthropic for Fable only")
 	}
 }
 

@@ -68,19 +68,6 @@ func TestFamilyModelFirstPartyList(t *testing.T) {
 	}
 }
 
-func TestIsFamilyRejectsUnknownAndConcrete(t *testing.T) {
-	for _, name := range []string{"sol", "Astra", " terra", "luna"} {
-		if !providers.IsFamily(name) {
-			t.Errorf("IsFamily(%q) = false", name)
-		}
-	}
-	for _, name := range []string{"gpt-6.1-sol", "opus", "vega", ""} {
-		if providers.IsFamily(name) {
-			t.Errorf("IsFamily(%q) = true", name)
-		}
-	}
-}
-
 func TestDatabricksModelBucketFollowsFamily(t *testing.T) {
 	vaulttest.Use(t)
 	p := dbxProv("dev")

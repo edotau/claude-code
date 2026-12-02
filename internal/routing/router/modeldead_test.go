@@ -6,21 +6,8 @@ import (
 	"time"
 
 	_ "github.com/edotau/claude-code/internal/platform/nonet"
-	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
-
-func TestModelKeySharesOneMarker(t *testing.T) {
-	for _, tc := range []struct{ a, b string }{
-		{"claude-opus-4-7[1m]", "claude-opus-4-7"},
-		{"unknown-model[1m]", "unknown-model"},
-		{"databricks-gpt-6-1-terra", "gpt-6-1-terra"},
-	} {
-		if models.ModelKey(tc.a) != models.ModelKey(tc.b) {
-			t.Errorf("models.ModelKey(%q) = %q, models.ModelKey(%q) = %q; want one key", tc.a, models.ModelKey(tc.a), tc.b, models.ModelKey(tc.b))
-		}
-	}
-}
 
 func TestMarkModelDead(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

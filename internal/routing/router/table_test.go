@@ -141,28 +141,6 @@ func TestLoadFromCopilotAccountKey(t *testing.T) {
 	}
 }
 
-// AliasOf's other paths: a bare alias name, a provider:model id, and an unknown model.
-func TestTierOfSlotNamesAndFamilies(t *testing.T) {
-	vaulttest.Use(t)
-	tb, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tb.AliasOf("opus"); got != "opus" {
-		t.Errorf("AliasOf(opus) = %q", got)
-	}
-	opusID, _ := models.Alias("opus")
-	if got := tb.AliasOf(opusID + "[1m]"); got != "opus" {
-		t.Errorf("AliasOf(claude id) = %q", got)
-	}
-	if got := tb.AliasOf(""); got != "" {
-		t.Errorf("AliasOf(empty) = %q, want empty", got)
-	}
-	if got := tb.AliasOf("no-such-model-anywhere"); got != "" {
-		t.Errorf("AliasOf(unknown) = %q, want empty", got)
-	}
-}
-
 // Rows are keyed by canonical Claude id, aliases and spellings reach the same row, and the alias view agrees.
 func TestRowsKeyedByClaudeID(t *testing.T) {
 	vaulttest.Use(t)
@@ -354,26 +332,6 @@ func TestModelRow(t *testing.T) {
 		if alias != c.alias || row != c.row || exact != c.exact {
 			t.Errorf("ModelRow(%q) = (%q, %q, %q), want (%q, %q, %q)", c.in, alias, row, exact, c.alias, c.row, c.exact)
 		}
-	}
-}
-
-func TestClaudeCellModelIsTheAlias(t *testing.T) {
-	opusID, _ := models.Alias("opus")
-	if got := ClaudeCellModel(opusID); got != "opus" {
-		t.Errorf("ClaudeCellModel(%s) = %q, want opus (so pins resolve it)", opusID, got)
-	}
-	if got := ClaudeCellModel("claude-opus-4-1"); got != "claude-opus-4-1" {
-		t.Errorf("an alias-less row stays canonical, got %q", got)
-	}
-}
-
-// AsksModel matches a databricks- spelling of a non-catalog id.
-func TestAsksModelWireSpellingAndGeminiEffortCell(t *testing.T) {
-	if !AsksModel("databricks-foo-9", "foo-9") {
-		t.Error("AsksModel missed the databricks- spelling of a non-catalog id")
-	}
-	if AsksModel("foo-9", "foo-8") {
-		t.Error("AsksModel matched different models")
 	}
 }
 

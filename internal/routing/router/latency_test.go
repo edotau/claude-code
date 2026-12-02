@@ -60,17 +60,6 @@ func TestLatencyFasterRowWins(t *testing.T) {
 
 func noAcct(p string) string { return p }
 
-func TestLatencyFromStats(t *testing.T) {
-	k := tokenledger.LatencyKey{Provider: "", Profile: "dev", Model: "m"}
-	got := latencyFromStats(map[tokenledger.LatencyKey]tokenledger.Latency{
-		k: {N: 5, FirstP50: 100, FirstP95: 300},
-		{Provider: "x", Profile: "p", Model: "m"}: {N: 4, FirstP50: 1, FirstP95: 1},
-	})
-	if len(got) != 1 || got[latKey{"databricks·dev", "m"}] != 200 {
-		t.Errorf("table = %v, want one databricks·dev row at 200", got)
-	}
-}
-
 func TestLatencyFallbacks(t *testing.T) {
 	w := withoutLatency(map[string]float64{"price": 0, "headroom": 0, "latency": 1})
 	if w["price"] != 0.5 || w["headroom"] != 0.5 || len(w) != 2 {

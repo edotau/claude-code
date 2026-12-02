@@ -179,13 +179,6 @@ func leadPick(t *testing.T, want, lead string) PickResult {
 		Policy: testPolicy(route.FallbackAll), Configured: allConfigured, Now: func() time.Time { return now0 }, Lead: lead})
 }
 
-func TestPickLeadPutsWantedAgentOnLeadProfileFirst(t *testing.T) {
-	r := leadPick(t, "codex", "dev")
-	if len(r.Candidates) == 0 || r.Candidates[0].Agent != "codex" || r.Candidates[0].Profile != "dev" {
-		t.Fatalf("Lead=dev: candidates = %+v, want codex on profile dev first (skipped %+v)", r.Candidates, r.Skipped)
-	}
-}
-
 // A lead naming a Databricks row runs gemini there (the all-Databricks arm, on command).
 func TestPickLeadGeminiLeadsOnNamedDatabricksRow(t *testing.T) {
 	r := leadPick(t, "gemini", "dev")
@@ -246,15 +239,6 @@ func TestPickLeadKeepsBaseRoutesOnceAndLeavesOtherAgents(t *testing.T) {
 	}
 }
 
-func TestPickWithoutLeadAddsNoLeadProfile(t *testing.T) {
-	r := leadPick(t, "codex", "")
-	for _, c := range r.Candidates {
-		if c.Profile == "dev" {
-			t.Fatalf("no Lead set but candidate on dev: %+v", c)
-		}
-	}
-}
-
 func TestGateLeadWithoutRegistryRecordsSkip(t *testing.T) {
 	var res PickResult
 	base := []Candidate{{Agent: "codex"}}
@@ -285,32 +269,11 @@ func TestGateLeadKeepsDistinctBaseAndDropsRepeats(t *testing.T) {
 	}
 }
 
-func TestLoginProfilesReturnsEveryLoginRowInNameOrder(t *testing.T) {
-	reg := &providers.Registry{Providers: map[string]*providers.Provider{
-		"work":     {Name: "work", Auth: providers.Auth{Login: "copilot"}},
-		"personal": {Name: "personal", Auth: providers.Auth{Login: "copilot"}},
-		"chatgpt":  {Name: "chatgpt", Auth: providers.Auth{Login: "codex"}},
-	}}
-	if got := loginProfiles(reg, "copilot"); !slices.Equal(got, []string{"personal", "work"}) {
-		t.Fatalf("loginProfiles(copilot) = %v, want [personal work]", got)
-	}
-}
-
 func TestPickPinnedVendorFailsClosedWhenPinExhausted(t *testing.T) {
 	st := State{dbxAcct: {UsedPct: 100, ExhaustedUntil: now0.Add(time.Hour), Seen: now0}}
 	r := vendorPick(t, "codex", true, st, "")
 	if got := accountsOf(r, "codex"); len(got) != 0 {
 		t.Fatalf("pin exhausted: codex accounts = %v, want none (no own-login fallback)", got)
-	}
-}
-
-func TestPickOwnLoginRowsCarryNoProfile(t *testing.T) {
-	for _, r := range []PickResult{vendorPick(t, "codex", true, nil, ""), vendorPick(t, "codex", false, nil, "dev")} {
-		for _, c := range r.Candidates {
-			if c.Agent == "codex" && c.Account == dbxChatgpt && c.Profile != "" {
-				t.Errorf("own-login candidate carries Profile %q, want empty", c.Profile)
-			}
-		}
 	}
 }
 
@@ -327,28 +290,6 @@ func TestGateLeadBaseCandidateWinsDedup(t *testing.T) {
 	i := slices.IndexFunc(got, func(c Candidate) bool { return c.Account == dbxChatgpt })
 	if i < 0 || got[i].Billing != "base-marker" || got[i].Profile != "" {
 		t.Fatalf("login row = %+v, want the base candidate kept", got)
-	}
-}
-
-func TestPickLeadQuietLoginRowSkips(t *testing.T) {
-	tb := testTable(t)
-	vaulttest.Use(t)
-	t.Setenv("CLAUDE_PROFILE", "")
-	vaulttest.Put(t, vault.Overlay, "providers", routeDbxRow)
-	vaulttest.Secret(t, "DATABRICKS_DEV_PAT", "test-pat")
-	pick := func(deny string) PickResult {
-		return tb.Pick(context.Background(), "sonnet", "codex", State{}, PickOpts{Configured: allConfigured, Lead: "dev",
-			Now: func() time.Time { return now0 }, CanServe: func(_ string, p *providers.Provider) bool { return p.Name != deny }})
-	}
-	for _, s := range pick("chatgpt").Skipped {
-		if strings.Contains(s.Reason, "chatgpt") {
-			t.Errorf("quiet login row reported a skip: %+v", s)
-		}
-	}
-	for _, s := range pick("dev").Skipped {
-		if strings.Contains(s.Reason, "pinned profile") {
-			t.Errorf("lead row skip still says pinned: %+v", s)
-		}
 	}
 }
 

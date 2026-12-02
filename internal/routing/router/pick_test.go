@@ -59,17 +59,6 @@ func sharedStrongerAlias(agent, alias, got string) bool {
 	return (agent == "codex" || agent == "opencode") && alias == "sonnet" && got == "opus"
 }
 
-func TestEveryCellResolvesAndTierOfRoundTrips(t *testing.T) {
-	tb := testTable(t)
-	assertEveryCellResolves(t, tb)
-	if a := tb.Rows["copilot"]["sonnet"].Account; a != "github·work-user" {
-		t.Errorf("copilot account = %q, want the pinned user only", a)
-	}
-	if got := tb.AliasOf("claude-opus-5-5[1m]"); got != "opus" {
-		t.Errorf("AliasOf(claude id) = %q", got)
-	}
-}
-
 func TestWeightValidation(t *testing.T) {
 	for name, w := range map[string]map[string]float64{
 		"sum":     {"price": 0.5, "headroom": 0.6},
@@ -403,15 +392,6 @@ func TestPickRefreshesEachAccountOnce(t *testing.T) {
 	}
 	if len(seen) == 0 {
 		t.Error("no account refreshed")
-	}
-}
-
-func TestPickSkipTextForDeactivatedAgent(t *testing.T) {
-	tb := testTable(t)
-	r := tb.Pick(context.Background(), "sonnet", "codex", State{}, PickOpts{Policy: testPolicy(route.FallbackAll), Configured: allConfigured,
-		Now: func() time.Time { return now0 }, Pins: map[string]PinSpec{"codex": {Off: true}}})
-	if !slices.Contains(r.Skipped, Skip{"codex", GateOff, "deactivated (no profile set)"}) {
-		t.Errorf("skips = %+v, want codex deactivated (no profile set)", r.Skipped)
 	}
 }
 

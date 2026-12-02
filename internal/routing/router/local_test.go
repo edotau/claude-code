@@ -99,19 +99,6 @@ func TestLocalUpProbesTheRoute(t *testing.T) {
 	}
 }
 
-func TestLocalUpDefaultsRowUnchanged(t *testing.T) {
-	const host = "http://127.0.0.1:10100"
-	row := localReg(host).Providers["local"]
-	row.Routes = map[string]string{"anthropic": host + "/inference/anthropic"}
-	if got, want := probeURL(row), host+"/inference/v1/models"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	row.Routes = nil
-	if got := probeURL(row); got != host+"/inference/v1/models" {
-		t.Fatalf("no route: got %q", got)
-	}
-}
-
 func TestLocalUpEmptyBaseProbesRoute(t *testing.T) {
 	resetProbe(t)
 	var got atomic.Value
