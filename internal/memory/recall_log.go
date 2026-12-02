@@ -386,7 +386,7 @@ func accessNominations(now time.Time) []string {
 // neverRecalled lists archived conventions the active access log has never seen, once that log covers coldDays.
 func neverRecalled(now time.Time) []string {
 	stats, oldest := accessStatsAt(accessLogPath(), now, 0)
-	if oldest.IsZero() || !oldest.Before(now.AddDate(0, 0, -coldDays)) {
+	if oldest.IsZero() || oldest.After(now.AddDate(0, 0, -coldDays)) {
 		return nil
 	}
 	var out []string

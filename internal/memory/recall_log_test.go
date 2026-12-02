@@ -72,7 +72,7 @@ func TestNeverRecalledListsUnseenArchivedConventions(t *testing.T) {
 	if got := neverRecalled(now); len(got) != 0 {
 		t.Fatalf("a one-day log listed %v, want none before it covers %dd", got, coldDays)
 	}
-	later := now.AddDate(0, 0, coldDays+1)
+	later := now.AddDate(0, 0, coldDays-1) // the log's oldest line is then exactly coldDays old
 	got := neverRecalled(later)
 	if len(got) != 1 || !strings.Contains(got[0], "bb000002") {
 		t.Errorf("neverRecalled = %v, want only bb000002", got)
