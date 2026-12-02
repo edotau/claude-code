@@ -231,7 +231,7 @@ func inputEntries(data, prevGen string) (out []string, blanks int) {
 	flush := func(edited bool) {
 		es, n := splitEntries(run)
 		if edited { // only an edited block's remnants can carry the renderer's headings
-			es = trimGeneratedTails(es)
+			es = dropLayout(es)
 		}
 		es = slices.DeleteFunc(es, generatedCounter)
 		out, blanks, run = append(out, es...), blanks+n, nil
@@ -451,8 +451,8 @@ func renderIndex(rows []pointerRow, entries []string, prevGen string) (string, i
 	for _, r := range rows {
 		byRel[r.rel] = r.pinned
 	}
-	// Ledger rows stay; a counter, or a layout heading on an entry's tail, would break the sections and is never shown.
-	entries = slices.DeleteFunc(trimGeneratedTails(entries), generatedCounter)
+	// Ledger rows stay; a counter or a layout line on an entry's tail would break the sections and is never shown.
+	entries = slices.DeleteFunc(dropLayout(entries), generatedCounter)
 	for _, e := range entries {
 		rel, ok := resolvePointer(textutil.FirstLine(e), byRel)
 		if !ok {
@@ -509,18 +509,22 @@ func generatedCounter(e string) bool {
 	return counterRE().MatchString(strings.TrimSuffix(e, "\r"))
 }
 
-// trimGeneratedTails copies entries without the layout headings and blanks an edited block left on their tails.
-func trimGeneratedTails(entries []string) []string {
-	out := make([]string, len(entries))
-	for i, e := range entries {
+// dropLayout copies entries without the lines layoutIndex emits itself (head text, headings, blanks) on their tails,
+// and without the entries made only of such lines: both are remnants of an edited block.
+func dropLayout(entries []string) []string {
+	head, _ := bankHead()
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
 		lines := strings.Split(e, "\n")
-		for len(lines) > 1 {
-			if l := strings.TrimSuffix(lines[len(lines)-1], "\r"); l != "" && !generatedTitle(l) {
+		for len(lines) > 0 {
+			if l := strings.TrimSuffix(lines[len(lines)-1], "\r"); l != "" && !generatedTitle(l) && !slices.Contains(head, l) {
 				break
 			}
 			lines = lines[:len(lines)-1]
 		}
-		out[i] = strings.Join(lines, "\n")
+		if len(lines) > 0 {
+			out = append(out, strings.Join(lines, "\n"))
+		}
 	}
 	return out
 }
