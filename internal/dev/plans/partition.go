@@ -185,9 +185,6 @@ const skeletonFileCap = 400
 
 // subtreeSkeleton parses each directory's Go files: exported declarations and side-effect calls as file:symbol.
 func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
-	if len(files) > skeletonFileCap {
-		return nil
-	}
 	byDir := map[string]*wire.SubtreeContract{}
 	fset := token.NewFileSet()
 	parsed := 0
@@ -196,6 +193,9 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 			continue
 		}
 		parsed++
+		if parsed > skeletonFileCap {
+			return nil
+		}
 		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, filepath.FromSlash(file)), nil, parser.SkipObjectResolution)
 		if err != nil {
 			continue

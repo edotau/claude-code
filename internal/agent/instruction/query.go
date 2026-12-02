@@ -464,12 +464,21 @@ func LogHits(event, session, source string, hits []Hit) {
 	if os.MkdirAll(filepath.Dir(InjectionLog()), 0o700) != nil {
 		return
 	}
-	if st, err := os.Stat(InjectionLog()); err == nil && st.Size() > injectionLogCap {
-		_ = os.Rename(InjectionLog(), InjectionLog()+".1") // one previous generation kept; ReplayEval replays it before the current log
-	}
 	f, err := os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
+	}
+	if st, err := f.Stat(); err == nil && st.Size() > injectionLogCap {
+		// Rotate only if our open file is still the live log; a writer holding an already-rotated file must not
+		// rename the new log over .1. One previous generation kept; ReplayEval replays it before the current log.
+		if cur, err := os.Stat(InjectionLog()); err == nil && os.SameFile(st, cur) {
+			if os.Rename(InjectionLog(), InjectionLog()+".1") == nil {
+				_ = f.Close()
+				if f, err = os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+					return
+				}
+			}
+		}
 	}
 	defer f.Close()
 	enc := json.NewEncoder(f)

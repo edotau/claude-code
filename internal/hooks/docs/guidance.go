@@ -70,12 +70,15 @@ func GuidancePath(in *core.Input) core.Result {
 	return emitFreshGuidance(in.SessionID, hits)
 }
 
-// workingFiles lists up to 50 dirty files under dir (one bounded git call); any failure yields none.
+// workingFiles lists up to 50 dirty files under dir (rev-parse runs only when the tree is dirty); any failure yields none.
 func workingFiles(dir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
 	fields, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z", "--no-renames", "-uall")
 	if err != nil {
+		return nil
+	}
+	if len(fields) == 0 {
 		return nil
 	}
 	top, ok, err := proc.Git(ctx, dir, "rev-parse", "--show-toplevel")

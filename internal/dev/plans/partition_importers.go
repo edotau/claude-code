@@ -27,7 +27,7 @@ type importerHit struct {
 // partial (only importers found so far are listed).
 func importerContracts(repoRoot string, touched []string, budget int) []wire.SubtreeContract {
 	mod := modulePath(repoRoot)
-	if mod == "" || len(touched) == 0 {
+	if mod == "" || len(touched) == 0 || budget <= 0 {
 		return nil
 	}
 	targets := map[string]bool{}

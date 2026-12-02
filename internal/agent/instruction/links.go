@@ -2,6 +2,7 @@ package instruction
 
 import (
 	"cmp"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -93,7 +94,15 @@ func resolveLink(root, abs, link string) (string, bool) {
 	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, ":") {
 		return "", false
 	}
-	to := relSlash(root, filepath.Join(filepath.Dir(abs), filepath.FromSlash(target)))
+	target, err := url.PathUnescape(target)
+	if err != nil || target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, ":") {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, filepath.Join(filepath.Dir(abs), filepath.FromSlash(target)))
+	if err != nil {
+		return "", false
+	}
+	to := filepath.ToSlash(rel)
 	return to, to != ".." && !strings.HasPrefix(to, "../")
 }
 
