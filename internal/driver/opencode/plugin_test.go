@@ -90,6 +90,7 @@ func TestPluginInbox(t *testing.T) {
 		{"hosted", "echo unexpected", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			runPluginInboxCase(t, tc.script, tc.inbox, tc.hosted, tc.want)
 		})
 	}
@@ -315,6 +316,7 @@ if (!hosted) await waitEnds(2)
 
 // TestPluginAskDecisionBlocksTool: an "ask" from a guard blocks the call, since the plugin cannot obtain approval.
 func TestPluginAskDecisionBlocksTool(t *testing.T) {
+	t.Parallel()
 	hosttest.SkipOnWindows(t, "sh script")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "fakecc")
@@ -343,6 +345,7 @@ try {
 
 // TestPluginAfterEditSpawnsClaimOncePerEdit: edit and multiedit feed the claim; an unserializable one never throws.
 func TestPluginAfterEditSpawnsClaimOncePerEdit(t *testing.T) {
+	t.Parallel()
 	hosttest.SkipOnWindows(t, "sh script")
 	dir := t.TempDir()
 	logf, bin := filepath.Join(dir, "execs.log"), filepath.Join(dir, "fakecc")
@@ -380,6 +383,7 @@ func TestPluginHookAnsweringBeforeStdinIsNotEPIPEBlocked(t *testing.T) {
 		"ask":          {`{"hookSpecificOutput":{"permissionDecision":"ask"}}`, "BLOCKED approval required; blocked"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "fakecc")
 			if err := os.WriteFile(bin, []byte("#!/bin/sh\necho '"+c.echo+"'\n"), 0o700); err != nil {
@@ -408,6 +412,7 @@ try {
 
 // A session.idle while that session's memory-update still runs starts no second one.
 func TestPluginIdleKeepsOneMemoryUpdateInFlight(t *testing.T) {
+	t.Parallel()
 	// strip an inherited hosted marker: a shell that exports it would silence the plugin and pass vacuously
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, hostedEnv+"=") })
 	if got := idleHookExecs(t, env); got != 2 {
@@ -417,6 +422,7 @@ func TestPluginIdleKeepsOneMemoryUpdateInFlight(t *testing.T) {
 
 // The env a hosted Exec hands the child makes the plugin fire no Stop hook.
 func TestHostedDispatchSilencesPluginMemoryHooks(t *testing.T) {
+	t.Parallel()
 	if got := idleHookExecs(t, withHostedMarker(os.Environ(), &hookHost{})); got != 0 {
 		t.Errorf("hosted memory-update execs = %d, want 0 (the Go host fires Stop itself)", got)
 	}
@@ -490,6 +496,7 @@ await h["tool.execute.before"]({ tool: %q, sessionID: "s1" }, { args: %s })
 }
 
 func TestPluginMultieditRunsEditGuards(t *testing.T) {
+	t.Parallel()
 	deny := `{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"edit denied"}}`
 	out := regressionPluginTool(t, "multiedit", deny, pluginModules())
 	if strings.TrimSpace(out) != "BLOCKED edit denied" {
@@ -510,6 +517,7 @@ func TestPluginMalformedGuardOutput(t *testing.T) {
 		{"explicit allow", `{"hookSpecificOutput":{"permissionDecision":"allow"}}`, true, "RAN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			mods := []pluginModule{{Name: "safety-scan", Event: settings.EventPreToolUse, Matcher: "Edit", BudgetMs: 5000, FailClosed: tc.failClosed}}
 			out := regressionPluginTool(t, "edit", tc.stdout, mods)
 			if strings.TrimSpace(out) != tc.want {

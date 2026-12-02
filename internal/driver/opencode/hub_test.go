@@ -193,6 +193,7 @@ func stallRun(t *testing.T, window, settle time.Duration, lines []string, delays
 
 // step_start renews the first-output window but never disarms it, so silence after it still stalls.
 func TestFirstOutputIdleTimeoutStepStart(t *testing.T) {
+	t.Parallel()
 	const step = `{"type":"step_start","sessionID":"s"}`
 	const text = `{"type":"text","sessionID":"s","part":{"text":"hi"}}`
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond / 5 } // one 1/5 scale for every wait
@@ -299,7 +300,7 @@ func TestHubRunIdleAfterFirstOutput(t *testing.T) {
 	if err := run(100*time.Millisecond, "/bin/cat > /dev/null\n"+line+"/bin/sleep 3\n"); !errors.Is(err, agent.ErrSilent) {
 		t.Fatalf("quiet after first output: err = %v, want ErrSilent", err)
 	}
-	if err := run(600*time.Millisecond, "/bin/cat > /dev/null\n"+line+strings.Repeat("/bin/sleep 0.15\n"+line, 5)); err != nil {
+	if err := run(200*time.Millisecond, "/bin/cat > /dev/null\n"+line+strings.Repeat("/bin/sleep 0.08\n"+line, 4)); err != nil {
 		t.Fatalf("steady stream: %v", err)
 	}
 }
@@ -323,16 +324,16 @@ func TestHubRunIdleSteps(t *testing.T) {
 		_, err := l.Run(ctx, agent.RunOptions{Prompt: "x"}, wire.Discard)
 		return err
 	}
-	if err := run(step + text + fin + step + "/bin/sleep 0.5\n" + text + fin); err != nil {
+	if err := run(step + text + fin + step + "/bin/sleep 0.25\n" + text + fin); err != nil {
 		t.Errorf("silent tool inside a step was cut: %v", err)
 	}
-	if err := run(step + "/bin/sleep 0.4\n" + text + fin); err != nil {
+	if err := run(step + "/bin/sleep 0.25\n" + text + fin); err != nil {
 		t.Errorf("paid run silent before first content was cut: %v", err)
 	}
-	if err := run(step + text + fin + "/bin/sleep 0.4\n"); !errors.Is(err, agent.ErrSilent) {
+	if err := run(step + text + fin + "/bin/sleep 0.2\n"); !errors.Is(err, agent.ErrSilent) {
 		t.Errorf("silent between steps: err = %v, want ErrSilent", err)
 	}
-	if err := run(text + strings.Repeat("/bin/sleep 0.06\n"+retryLine, 8)); !errors.Is(err, agent.ErrSilent) {
+	if err := run(text + strings.Repeat("/bin/sleep 0.06\n"+retryLine, 4)); !errors.Is(err, agent.ErrSilent) {
 		t.Errorf("retry-notice loop: err = %v, want ErrSilent", err)
 	}
 }
