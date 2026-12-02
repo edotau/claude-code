@@ -104,17 +104,22 @@ func cleanLane(ctx context.Context, root string) bool {
 
 // laneScope starts a linked lane's review at refs/worktree/lane/base for --base main, or no scope flag on a clean lane.
 func laneScope(ctx context.Context, root string, s diffScope, uncommitted bool) diffScope {
+	out, _ := laneScopeUsed(ctx, root, s, uncommitted)
+	return out
+}
+
+func laneScopeUsed(ctx context.Context, root string, s diffScope, uncommitted bool) (diffScope, bool) {
 	if uncommitted || (s.Kind != "uncommitted" && (s.Kind != "base" || s.Ref != "main")) {
-		return s
+		return s, false
 	}
 	if !linkedLane(root) || (s.Kind == "uncommitted" && !cleanLane(ctx, root)) {
-		return s
+		return s, false
 	}
 	oid, err := gitx.New(root).RevParse(ctx, refs.WorktreeBaseRef)
 	if err != nil || oid == "" {
-		return s
+		return s, false
 	}
-	return diffScope{Kind: "base", Ref: oid}
+	return diffScope{Kind: "base", Ref: oid}, true
 }
 
 // pinnedDiff is the committed diff base..sha of a clean linked lane; ok false keeps the working-tree diff.
@@ -138,11 +143,8 @@ func (d *reviewLoop) staleRound(ctx context.Context) bool {
 	if r.ReviewedSHA == "" || r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
 		return false
 	}
-	g := gitx.New(d.root)
-	oid, err := g.RevParse(ctx, refs.WorktreeBaseRef) // a rebase moves WorktreeBaseRef forward or off base; never widen a narrower --base
-	if err == nil && oid != "" && oid != base {
-		oidInBase, aerr := g.IsAncestor(ctx, oid, base)
-		if aerr == nil && !oidInBase {
+	if d.st.LaneBase {
+		if oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" && oid != base {
 			d.base = oid
 			if st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil }); uerr == nil {
 				d.st = st

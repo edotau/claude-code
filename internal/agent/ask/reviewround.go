@@ -97,6 +97,7 @@ type reviewFile struct {
 	ID           string         `json:"id"`
 	Head         string         `json:"head"`
 	Base         string         `json:"base,omitempty"`          // empty in a ledger written before it: Head stands in
+	LaneBase     bool           `json:"lane_base,omitempty"`     // true when Base came from refs/worktree/lane/base
 	Repo         string         `json:"repo,omitempty"`          // absolute git common dir, shared by linked worktrees; empty = unchecked
 	Reviewed     string         `json:"reviewed,omitempty"`      // patch id of the change the newest diff round saw
 	ReviewedTree string         `json:"reviewed_tree,omitempty"` // exact checkout tree reviewed by the newest diff round
@@ -704,7 +705,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if err != nil {
 		return reviewFile{}, nil, "", err
 	}
-	scope = laneScope(ctx, root, scope, o.Uncommitted)
+	scope, usedLaneBase := laneScopeUsed(ctx, root, scope, o.Uncommitted)
 	head, err := headOf(ctx, root) // the round is pinned to this commit
 	if err != nil {
 		return reviewFile{}, nil, "", fmt.Errorf("baseline HEAD: %w", err)
@@ -718,6 +719,10 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 		return reviewFile{}, nil, "", err
 	}
 	st, err := startReview(ctx, root, head, base)
+	if err == nil && usedLaneBase {
+		st.LaneBase = true
+		err = st.save()
+	}
 	if pinned {
 		st.headSHA = head
 	}
