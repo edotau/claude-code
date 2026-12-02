@@ -219,6 +219,11 @@ func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]Queu
 			available[lane] = true
 		}
 	}
+	for _, e := range entries {
+		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/ejected"); ok {
+			delete(available, lane) // an ejected parent cannot satisfy children via an older landed receipt
+		}
+	}
 	items = slices.Clone(items)
 	for _, it := range items {
 		delete(available, refs.TargetSlug(it.Lane)) // a re-queued parent's old landed receipt predates its new tip

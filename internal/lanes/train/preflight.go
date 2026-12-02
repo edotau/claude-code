@@ -157,7 +157,7 @@ func (t *Train) stackOneCandidate(ctx context.Context, curOID string, it QueueIt
 		}
 	}
 	if conflict {
-		resDir := t.provisionResolverWorktree(ctx, it.Lane, curOID)
+		resDir := t.provisionResolverWorktree(ctx, it.Lane, curOID, it.TipOID)
 		return "", &Outcome{
 			Lane:        it.Lane,
 			BeforeOID:   curOID,
@@ -177,12 +177,13 @@ func replayInMemory(ctx context.Context, g *gitx.Runner, onto, base, tip string)
 	return g.ReplayFallback(ctx, onto, base, tip)
 }
 
-func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, curOID string) string {
+func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, curOID, tipOID string) string {
 	if strings.TrimSpace(t.cfg.LanesRoot) == "" || !paths.SafeName(laneName) {
 		return ""
 	}
-	// One dir per lane and target tip: a retry reuses its in-progress resolution, a moved target gets a fresh dir.
-	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", laneName+"-"+curOID[:min(12, len(curOID))])
+	// Key by lane, onto commit, and lane tip so a new tip or moved target gets a clean dir.
+	slug := laneName + "-" + curOID[:min(12, len(curOID))] + "-" + tipOID[:min(12, len(tipOID))]
+	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", slug)
 	if paths.FileExists(filepath.Join(resDir, ".git")) {
 		return resDir
 	}
