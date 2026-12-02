@@ -261,6 +261,11 @@ func tpmScopeRig(t *testing.T, scoped bool) (*httptest.Server, *Router, *rawUp) 
 	return srv, routed, second
 }
 
+// teamOffRoute skips team-store cases off v1/messages: the team store is path-independent, one route proves it.
+func teamOffRoute(path, name string) bool {
+	return path != "v1/messages" && strings.HasPrefix(name, "team")
+}
+
 func TestTPMHopsHonorTokenScope(t *testing.T) {
 	// the last path is agy's own call: a profile-scoped token on the streaming gemini route
 	for _, path := range []string{"v1/messages", "openai/chat/completions", "gemini/v1beta/models/databricks-test-model:generateContent",
@@ -278,8 +283,8 @@ func TestTPMHopsHonorTokenScope(t *testing.T) {
 			{"team fenced", "databricks", []string{"first"}, 429},
 			{"team auto failover", "databricks", nil, 200},
 		} {
-			if path != "v1/messages" && strings.HasPrefix(tc.name, "team") {
-				continue // the team store is path-independent; one route proves it
+			if teamOffRoute(path, tc.name) {
+				continue
 			}
 			t.Run(path+"/"+tc.name, func(t *testing.T) {
 				srv, routed, second := tpmScopeRig(t, strings.HasPrefix(tc.name, "team"))
