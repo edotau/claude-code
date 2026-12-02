@@ -338,7 +338,7 @@ lint-%: $(LINT_PRE) mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 
 
 COVER_ROWS = | awk '/coverage:/ {print $$2, $$(NF-2)}' | sort -t' ' -k2 -n
 test:  ## Go tests, -short by default; FULL=1 runs all, COVER=1 lists coverage
-	@$(GO) test $(if $(or $(FULL),$(COVER)),,-short )$(if $(COVER),-cover )-timeout $(GO_TEST_TIMEOUT) $(TEST_PKGS) $(if $(COVER),$(COVER_ROWS))
+	@$(GO) test -trimpath -buildvcs=false $(if $(or $(FULL),$(COVER)),,-short )$(if $(COVER),-cover )-timeout $(GO_TEST_TIMEOUT) $(TEST_PKGS) $(if $(COVER),$(COVER_ROWS))
 
 # =============================================================================
 # AUDIT

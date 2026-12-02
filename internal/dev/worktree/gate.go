@@ -78,7 +78,7 @@ func changedPackages(list []goPkg, abs, names string) (changed map[string]bool, 
 	changed, src := map[string]bool{}, cachedReader()
 	for _, f := range textutil.SplitNUL(names) {
 		switch f {
-		case "go.mod", "go.sum":
+		case "go.mod", "go.sum", "Makefile":
 			return nil, true
 		default:
 			owners := filePackages(list, abs, f, src)
@@ -95,14 +95,15 @@ func changedPackages(list []goPkg, abs, names string) (changed map[string]bool, 
 	return changed, false
 }
 
-// scopedGateCommand renders the build, vet and test command line for pkgs.
+// scopedGateCommand renders the build, vet and test command line scoped to pkgs.
 func scopedGateCommand(pkgs []string) string {
 	args := mapStrings(pkgs, func(p string) string { return textutil.QuoteSH("./" + p) })
 	// a bare `go test` runs the root dir and fails when it has no Go files
 	if len(args) == 0 {
 		return "go build ./... && go vet ./..."
 	}
-	return "go build ./... && go vet ./... && go test " + strings.Join(args, " ")
+	list := strings.Join(args, " ")
+	return "go build " + list + " && go vet " + list + " && go test " + list
 }
 
 // fullGoGate runs uncached so every package line carries its time for the R21 check (like scopeTests).

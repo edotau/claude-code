@@ -87,7 +87,7 @@ func TestScopedGoGate(t *testing.T) {
 	if want := []string{"internal/foo"}; !slices.Equal(pkgs, want) {
 		t.Errorf("pkgs=%v want %v", pkgs, want)
 	}
-	if cmd != "go build ./... && go vet ./... && go test ./internal/foo" {
+	if cmd != "go build ./internal/foo && go vet ./internal/foo && go test ./internal/foo" {
 		t.Errorf("cmd=%s", cmd)
 	}
 
