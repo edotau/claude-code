@@ -23,7 +23,7 @@ RUN git init -q -b main \
     && git -c user.name=image -c user.email=image@localhost commit -qm "image snapshot"
 
 # `make bootstrap` minus its configure step (no credentials at build time): go.mod's Go into ~/.local/go, then the
-# harness, its gate tools and every missing agent CLI via `claude-code install --tools --missing`.
+# harness, its gate tools and every missing agent CLI via `claude-code install --tools`.
 # GO_JOBS caps parallel compiles: anthropic-sdk-go alone OOMs a 2 GiB podman machine at the default.
 ARG GO_JOBS=2
 RUN make toolchain && GOFLAGS="-p=${GO_JOBS}" make install

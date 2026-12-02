@@ -147,13 +147,13 @@ build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit
 	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
 
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
-install:  ## Build, install, add missing CLIs (TOOLS=1 updates all)
+install:  ## Build, install, add missing CLIs (TOOLS=a,b selects; FORCE=1 updates)
 	@$(MAKE) compile mdsmith rtk typos
 	@$(BIN) install$(if $(filter 1,$(V)), --verbose,)
 	@dest="$${CLAUDE_CONFIG_DIR:-$$HOME/.claude}/bin"; mkdir -p "$$dest"; \
 		if [ -f bin/typos ] && ! [ bin/typos -ef "$$dest/typos" ]; then install -m 0755 bin/typos "$$dest/typos"; fi
-	@$(if $(TOOLS),$(BIN) install --tools$(if $(filter-out 1,$(TOOLS)),=$(TOOLS)) && $(BIN) doctor,\
-		$(BIN) install --tools --missing || echo -e "$(C_NOTE)a missing CLI failed to install (install itself succeeded)")
+	@$(if $(TOOLS),$(BIN) install --tools$(if $(filter-out 1,$(TOOLS)),=$(TOOLS))$(if $(FORCE), --force) && $(BIN) doctor,\
+		$(BIN) install --tools$(if $(FORCE), --force) || echo -e "$(C_NOTE)a CLI failed to install (install itself succeeded)")
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
 		if installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \

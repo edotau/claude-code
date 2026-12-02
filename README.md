@@ -30,7 +30,7 @@ claude-code doctor  # checks binaries, providers, credentials and the proxy
 ```
 
 `make install` never overwrites an existing `settings.json`; it only checks it is valid. It installs agent CLIs and
-host tools that are missing (never updating one already present) and three pinned linters (`DEV_TOOLS=0` skips them),
+host tools that are missing (`FORCE=1` also updates present ones) and three pinned linters (`DEV_TOOLS=0` skips them),
 plus the pinned `typos` spell checker for changed Markdown; it runs no root command, and it builds from the tree as it
 is, uncommitted edits included. `claude-code install --dry-run` previews all of it. `claude-code configure restore`
 resets `settings.json` to the template (a backup is written first). Deleting the clone leaves behind the agent CLIs

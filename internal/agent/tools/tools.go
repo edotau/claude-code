@@ -83,7 +83,7 @@ func Install(ctx context.Context, w io.Writer, names []string, dryRun, missingOn
 			continue
 		}
 		old := installedBin(t)
-		if missingOnly && (t.Binary == "" || old != "") {
+		if missingOnly && (t.Binary == "" || old != "" || t.Name == agentid.Pi && piInstalledBin() != "") { // bin/pi is a symlink
 			continue
 		}
 		fmt.Fprintf(w, "== %s ==\n", t.Name)

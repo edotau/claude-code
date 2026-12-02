@@ -20,8 +20,8 @@ model itself): only that line is cut, with no backup; a `model` value spread ove
 - Owner-run reset: `claude-code configure restore`, with a timestamped backup first; no check/dry-run mode.
   `--agent all` or `--agent X` renders only agent configs.
 - `rtk make bootstrap`: install Go without sudo, harness, completion, then configure; `CHECK=1` checks instead.
-- `rtk make install` installs missing agent CLIs/Tailscale; `TOOLS=1` updates all, `TOOLS=copilot,codex` selects,
-  then doctor runs. `claude-code install --tools=<name>` does the tool work without doctor.
+- `rtk make install` installs missing agent CLIs/Tailscale; `FORCE=1` also updates present ones, `TOOLS=copilot,codex`
+  selects, then doctor runs. `claude-code install --tools[=<name>] [--force]` does the tool work without doctor.
 - Vendor installers scrub credentials, install under `~/.local/bin` and link `bin/<agent>`; verify version or route.
   Pinned gate tools install by default; `DEV_TOOLS=0` skips them.
 - Existing `~/.claude`: back up user data and resolve collisions manually before installing a checkout;
@@ -44,7 +44,7 @@ model itself): only that line is cut, with no backup; a `model` value spread ove
 - Launch `--settings` fills missing template env keys and missing top-level keys whole; an existing key always wins.
 - `modelSettings` (effort, max effort, auto-compact window) comes from `models.ModelSettings` at launch,
   keyed by session Claude model ids, never from `settings.json`.
-- Host tools: `internal/agent/tools/deps.go`. Install runs `install --tools --missing` using go/npm/uv/pipx,
+- Host tools: `internal/agent/tools/deps.go`. Install runs `install --tools` (absent tools only) using go/npm/uv/pipx,
   then brew as fallback. No root commands; apt is a hint. Skips/failures do not fail install; doctor reports each tool.
   git/go/make/curl are report-only.
 - Add the async Bash PostToolUse entry by hand only after installing the supporting binary; keep Bash in the sync
