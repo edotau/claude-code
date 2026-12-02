@@ -32,6 +32,9 @@ func deadRefs(root, body string) []string {
 		}
 		for _, m := range repoRefRE().FindAllStringSubmatch(line, -1) {
 			ref := m[1]
+			if strings.Contains(ref, "..") { // a Go package wildcard (pkg/...) or a parent hop: not one checkable path
+				continue
+			}
 			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); err == nil {
 				continue
 			} else if !os.IsNotExist(err) {
@@ -62,9 +65,9 @@ func writeDeadRefs(w io.Writer) {
 		if os.IsNotExist(err) {
 			continue
 		}
-		dead := deadRefs(root, string(data))
-		if err != nil {
-			dead = []string{"not read: " + err.Error()}
+		dead := []string{"not read: " + fmt.Sprint(err)}
+		if err == nil {
+			dead = deadRefs(root, string(data))
 		}
 		if len(dead) > 0 {
 			rows = append(rows, fmt.Sprintf("  %s: %s", filepath.ToSlash(rel), strings.Join(dead, ", ")))
