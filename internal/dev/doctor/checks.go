@@ -236,21 +236,21 @@ func routingRows() []check {
 	}
 }
 
-// landDetail reports Lanes v2 status and any queued lanes in the current checkout.
+// landDetail reports lane status and any queued lanes in the current checkout.
 func landDetail() string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "lanes v2"
+		return "lanes"
 	}
 	store, err := lane.OpenStore(cwd)
 	if err != nil {
-		return "lanes v2"
+		return "lanes"
 	}
 	queued, err := train.ListQueue(context.Background(), store.MainDir, "")
 	if err != nil || len(queued) == 0 {
-		return "lanes v2 (0 queued)"
+		return "lanes (0 queued)"
 	}
-	return fmt.Sprintf("lanes v2 (%d queued)", len(queued))
+	return fmt.Sprintf("lanes (%d queued)", len(queued))
 }
 
 // routeDetail is the "<agent> route" row; the caller loaded the registry already, so a miss is not a doctor failure.

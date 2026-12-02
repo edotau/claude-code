@@ -211,10 +211,10 @@ func TestCommitFixesCommitsOnlyTheFixPassEdits(t *testing.T) {
 
 func TestLaneScopeUsed(t *testing.T) {
 	ctx := context.Background()
-	_, store := initV2ReviewRepo(t)
-	laneDir := makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
-	laneBase := runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
-	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
+	_, store := initLaneReviewRepo(t)
+	laneDir := makeReviewLane(t, store, "lane-scope", "lane.txt", "v1\n")
+	laneBase := runLaneGit(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
+	laneHead := runLaneGit(t, laneDir, "rev-parse", "HEAD")
 
 	// Clean linked lane uses WorktreeBaseRef implicitly and for --base main while keeping explicit scopes.
 	if s, ok := laneScopeUsed(ctx, laneDir, diffScope{Kind: "uncommitted"}, false); !ok || s.Kind != "base" || s.Ref != laneBase {
@@ -234,21 +234,21 @@ func TestLaneScopeUsed(t *testing.T) {
 func rebaseLaneOntoMainFile(t *testing.T, mainDir, laneDir, file, body string) string {
 	t.Helper()
 	hosttest.WriteRel(t, mainDir, file, body)
-	runGitV2(t, mainDir, "add", file)
-	runGitV2(t, mainDir, "commit", "-m", file)
-	newMain := runGitV2(t, mainDir, "rev-parse", "HEAD")
-	runGitV2(t, laneDir, "rebase", newMain)
-	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain)
+	runLaneGit(t, mainDir, "add", file)
+	runLaneGit(t, mainDir, "commit", "-m", file)
+	newMain := runLaneGit(t, mainDir, "rev-parse", "HEAD")
+	runLaneGit(t, laneDir, "rebase", newMain)
+	runLaneGit(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain)
 	return newMain
 }
 
 func setupRebaseReview(t *testing.T) (mainDir, laneDir, laneBase string, st reviewFile) {
 	t.Helper()
 	ctx := context.Background()
-	mainDir, store := initV2ReviewRepo(t)
-	laneDir = makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
-	laneBase = runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
-	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
+	mainDir, store := initLaneReviewRepo(t)
+	laneDir = makeReviewLane(t, store, "lane-scope", "lane.txt", "v1\n")
+	laneBase = runLaneGit(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
+	laneHead := runLaneGit(t, laneDir, "rev-parse", "HEAD")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	var err error
 	st, err = startReview(ctx, laneDir, laneHead, laneBase)
@@ -274,8 +274,8 @@ func TestStaleRoundOnRebase(t *testing.T) {
 		t.Fatalf("same-patch rebase: stale=%v err=%v base=%s; want false, nil, %s", stale, err, d.base, newMain)
 	}
 	hosttest.WriteRel(t, laneDir, "lane.txt", "v2\n")
-	runGitV2(t, laneDir, "add", "lane.txt")
-	runGitV2(t, laneDir, "commit", "-m", "diverge")
+	runLaneGit(t, laneDir, "add", "lane.txt")
+	runLaneGit(t, laneDir, "commit", "-m", "diverge")
 	if stale, err := d.staleRound(ctx); err != nil || !stale {
 		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}

@@ -567,12 +567,12 @@ func TestBrowserDoctorDetailSurfacesDetectionError(t *testing.T) {
 	}
 }
 
-// The land row reports Lanes v2 status after in-flight and report-only.
+// The land row reports lane status after in-flight and report-only.
 func TestLandRow(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	stubLocalServer(t)
-	if got := landDetail(); !strings.HasPrefix(got, "lanes v2") {
-		t.Fatalf("landDetail = %q, want lanes v2 prefix", got)
+	if got := landDetail(); !strings.HasPrefix(got, "lanes") {
+		t.Fatalf("landDetail = %q, want lanes prefix", got)
 	}
 	rows := routingRows()
 	var names []string
@@ -582,7 +582,7 @@ func TestLandRow(t *testing.T) {
 	if want := []string{"in-flight", "land", "routing fit", "local"}; !slices.Equal(names, want) {
 		t.Fatalf("routing rows = %v, want %v", names, want)
 	}
-	if land := rows[1]; !land.OK || land.Hard || !strings.HasPrefix(land.Detail, "lanes v2") {
-		t.Fatalf("land row = %+v, want ok, soft, lanes v2", land)
+	if land := rows[1]; !land.OK || land.Hard || !strings.HasPrefix(land.Detail, "lanes") {
+		t.Fatalf("land row = %+v, want ok, soft, lanes", land)
 	}
 }

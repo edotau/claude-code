@@ -1,4 +1,4 @@
-// Package refs is the single-writer atomic Git ref coordinator for Lanes v2.
+// Package refs is the single-writer atomic Git ref coordinator for lanes.
 package refs
 
 import (

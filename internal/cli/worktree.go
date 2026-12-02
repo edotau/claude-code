@@ -137,7 +137,7 @@ func cmdWorktreeList(repo *worktree.Repo, args []string) int {
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
-	return v2List(repo, *format)
+	return laneList(repo, *format)
 }
 
 // cmdWorktreeGate prints the scoped verify gate for --dir; exits 1 when the directory has no toolchain.
@@ -252,7 +252,7 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree create: give exactly one name")
 	}
-	return v2Create(repo, rest[0], *branch)
+	return laneCreate(repo, rest[0], *branch)
 }
 
 // worktreeLandFlags registers options shared by collapse and land.
@@ -262,10 +262,10 @@ func worktreeLandFlags(fs *flag.FlagSet) (dryRun, noClean *bool, resolveAgent *s
 		fs.String("resolve-agent", "", "resolve lane conflicts with a tools-capable agent")
 }
 
-// cmdWorktreeLand enqueues one lane (or drains the queue) through the Lanes v2 speculative merge train.
+// cmdWorktreeLand enqueues one lane (or drains the queue) through the speculative merge train.
 func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --drain [flags]",
-		About: "Replay, gate, and land the lane via the Lanes v2 merge train,\n" +
+		About: "Replay, gate, and land the lane via the merge train,\n" +
 			"testing changed and importing packages once before the fast-forward.\n", Hint: worktreeVerifyNote})
 	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	target := fs.String("target", "", "require this main branch (default: current branch)")
@@ -281,11 +281,11 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 		return helptext.Fail("worktree land: %s", err)
 	}
 	if *dryRun {
-		return v2LandPreview(repo, rest, *target)
+		return laneLandPreview(repo, rest, *target)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return v2LandRun(ctx, repo, newV2Land(rest, *drain, *target, *verify, *resolveAgent, *noClean, *noVerify, *allowSlow))
+	return laneLandRun(ctx, repo, newLaneLandOpts(rest, *drain, *target, *verify, *resolveAgent, *noClean, *noVerify, *allowSlow))
 }
 
 // landArgsErr describes a bad --resolve-agent or name count; "" when the arguments are valid.
@@ -331,7 +331,7 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 		}
 	}
 	if *land && !*dryRun {
-		return v2LandRun(ctx, repo, newV2Land([]string{rest[0]}, false, "", "", *resolveAgent, *noClean, false, false))
+		return laneLandRun(ctx, repo, newLaneLandOpts([]string{rest[0]}, false, "", "", *resolveAgent, *noClean, false, false))
 	}
 	return 0
 }
@@ -356,7 +356,7 @@ func cmdWorktreeClean(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree clean: give exactly one name")
 	}
-	return v2Clean(repo, rest[0], *dryRun, *force, !*dryRun, false)
+	return laneClean(repo, rest[0], *dryRun, *force, !*dryRun, false)
 }
 
 func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
@@ -369,7 +369,7 @@ func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
 		return code
 	}
 	apply := *yes && !*dryRun
-	return v2Clean(repo, "", *dryRun, false, apply, *quick)
+	return laneClean(repo, "", *dryRun, false, apply, *quick)
 }
 
 func names() []string {

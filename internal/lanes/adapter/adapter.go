@@ -1,4 +1,4 @@
-// Package adapter is the thin integration layer between Lanes v2 and the agent harnesses.
+// Package adapter is the thin integration layer between lanes and the agent harnesses.
 package adapter
 
 import (

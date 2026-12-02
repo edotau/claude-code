@@ -305,7 +305,7 @@ func cliHeadOf(t *testing.T, dir string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestCmdWorktreeLand checks validation, failing gate ejection, and successful Lanes v2 landing.
+// TestCmdWorktreeLand checks validation, failing gate ejection, and successful lane landing.
 func TestCmdWorktreeLand(t *testing.T) {
 	repo := landFixtureCLISetup(t)
 	wt := landFixtureCLIWorktreePath(t, repo)
@@ -320,8 +320,8 @@ func TestCmdWorktreeLand(t *testing.T) {
 	t.Run("failing gate ejects without moving main", func(t *testing.T) {
 		mainBefore := cliHeadOf(t, repo)
 		code, out, _ := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"land", "--verify", "false | cat", "feature"}) })
-		if code != exitV2Conflict || !strings.Contains(out, "gate failed:") {
-			t.Fatalf("code=%d out=%q, want %d with gate failed", code, out, exitV2Conflict)
+		if code != exitLaneConflict || !strings.Contains(out, "gate failed:") {
+			t.Fatalf("code=%d out=%q, want %d with gate failed", code, out, exitLaneConflict)
 		}
 		if cliHeadOf(t, repo) != mainBefore {
 			t.Fatal("main HEAD moved on failed gate")

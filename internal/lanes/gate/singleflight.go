@@ -1,4 +1,4 @@
-// Package gate implements a high-concurrency scoped Go and multi-toolchain test gate for Lanes v2.
+// Package gate implements a high-concurrency scoped Go and multi-toolchain test gate for lanes.
 package gate
 
 import (

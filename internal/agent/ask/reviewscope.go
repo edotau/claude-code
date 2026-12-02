@@ -357,10 +357,6 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 		loopLogf("sync of %s skipped: not a git work tree", base)
 		return nil
 	}
-	return syncBaseIntoLaneV2(ctx, root, base)
-}
-
-func syncBaseIntoLaneV2(ctx context.Context, root, base string) error {
 	g := gitx.New(root)
 	baseOID, err := g.RevParse(ctx, base)
 	if err != nil {

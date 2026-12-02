@@ -151,7 +151,7 @@ func laneVerdictOf(base, lanePath, own string) string {
 	return newest
 }
 
-// judgeLane sweeps empty lanes, notifies on holds/restrictions, or enqueues ready lanes onto the Lanes v2 train.
+// judgeLane sweeps empty lanes, notifies on holds/restrictions, or enqueues ready lanes onto the merge train.
 func judgeLane(j laneJob, base string) {
 	if !paths.IsDir(j.lane) {
 		cleanLaneFiles(base)
@@ -280,7 +280,7 @@ func landTarget(mainDir string) string {
 	return strings.Join(out, "")
 }
 
-// reviewedThisHead reports whether Lanes v2 review notes already cover the lane's current patch.
+// reviewedThisHead reports whether lane review notes already cover the lane's current patch.
 func reviewedThisHead(lanePath, base string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

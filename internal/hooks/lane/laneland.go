@@ -213,7 +213,7 @@ func freshQueueLines(items []train.QueueItem, seen []string) (keys, lines, merge
 	return keys, lines, append(hist, keys...), fresh
 }
 
-// laneQueueContext shows each Lanes v2 queued item once per session, then a count line when the queue changes.
+// laneQueueContext shows each queued lane once per session, then a count line when the queue changes.
 func laneQueueContext(cwd, session string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

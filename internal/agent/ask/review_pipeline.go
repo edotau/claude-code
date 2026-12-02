@@ -186,8 +186,8 @@ func (d *reviewLoop) landStageRun(ctx context.Context, _ pipeline.ExecRequest) (
 		return passed, nil
 	}
 	if d.conceptDir == "" {
-		if err := stampV2Review(ctx, d); err != nil {
-			loopLogf("v2 review note skipped: %v", err)
+		if err := stampLaneReview(ctx, d); err != nil {
+			loopLogf("lane review note skipped: %v", err)
 		}
 	}
 	if d.o.Land {

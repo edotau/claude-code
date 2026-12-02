@@ -1,4 +1,4 @@
-// Package train implements the Speculative Ladder Merge Train, non-blocking leader, and shadow oracle for Lanes v2.
+// Package train implements the Speculative Ladder Merge Train, non-blocking leader, and shadow oracle for lanes.
 package train
 
 import (

@@ -19,12 +19,12 @@ import (
 )
 
 var (
-	v2TplOnce sync.Once
-	v2TplDir  string
-	v2TplErr  error
+	laneTplOnce sync.Once
+	laneTplDir  string
+	laneTplErr  error
 )
 
-func runGitV2(t *testing.T, dir string, args ...string) string {
+func runLaneGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
@@ -38,25 +38,25 @@ func runGitV2(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
+func initLaneReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	t.Helper()
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
-	v2TplOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "v2review-tpl-*")
+	laneTplOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "lanereview-tpl-*")
 		if err != nil {
-			v2TplErr = err
+			laneTplErr = err
 			return
 		}
 		files := map[string]string{
-			"go.mod": "module example.com/v2review\n\ngo 1.24\n", "smoke.go": "package v2review\n",
-			"smoke_test.go": "package v2review\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
+			"go.mod": "module example.com/lanereview\n\ngo 1.24\n", "smoke.go": "package lanereview\n",
+			"smoke_test.go": "package lanereview\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
 		}
 		for name, body := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 				_ = os.RemoveAll(dir)
-				v2TplErr = err
+				laneTplErr = err
 				return
 			}
 		}
@@ -69,17 +69,17 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				_ = os.RemoveAll(dir)
-				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
+				laneTplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
 				return
 			}
 		}
-		v2TplDir = dir
+		laneTplDir = dir
 	})
-	if v2TplErr != nil {
-		t.Fatal(v2TplErr)
+	if laneTplErr != nil {
+		t.Fatal(laneTplErr)
 	}
 	mainDir = filepath.Join(tmp, "repo")
-	if err := hosttest.CopyTree(v2TplDir, mainDir); err != nil {
+	if err := hosttest.CopyTree(laneTplDir, mainDir); err != nil {
 		t.Fatal(err)
 	}
 	var err error
@@ -89,7 +89,7 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	return mainDir, store
 }
 
-func makeV2Lane(t *testing.T, store *lane.Store, name, file, body string) string {
+func makeReviewLane(t *testing.T, store *lane.Store, name, file, body string) string {
 	t.Helper()
 	ctx := context.Background()
 	res, err := store.Create(ctx, lane.CreateOptions{Name: name, SyncSeed: true})
@@ -99,20 +99,20 @@ func makeV2Lane(t *testing.T, store *lane.Store, name, file, body string) string
 	if err := os.WriteFile(filepath.Join(res.Path, file), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGitV2(t, res.Path, "add", file)
-	runGitV2(t, res.Path, "commit", "-q", "-m", "edit "+name)
+	runLaneGit(t, res.Path, "add", file)
+	runLaneGit(t, res.Path, "commit", "-q", "-m", "edit "+name)
 	return res.Path
 }
 
-func TestSyncBaseIntoLaneV2Linear(t *testing.T) {
-	mainDir, store := initV2ReviewRepo(t)
-	lanePath := makeV2Lane(t, store, "feat-linear", "a.txt", "a\n")
+func TestSyncBaseIntoLaneLinear(t *testing.T) {
+	mainDir, store := initLaneReviewRepo(t)
+	lanePath := makeReviewLane(t, store, "feat-linear", "a.txt", "a\n")
 	// Advance main on a disjoint file while the lane exists.
 	if err := os.WriteFile(filepath.Join(mainDir, "b.txt"), []byte("b\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runGitV2(t, mainDir, "add", "b.txt")
-	runGitV2(t, mainDir, "commit", "-q", "-m", "advance main")
+	runLaneGit(t, mainDir, "add", "b.txt")
+	runLaneGit(t, mainDir, "commit", "-q", "-m", "advance main")
 
 	orig, _ := os.Getwd()
 	if err := os.Chdir(lanePath); err != nil {
@@ -121,13 +121,13 @@ func TestSyncBaseIntoLaneV2Linear(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(orig) })
 
 	if err := syncBaseIntoLane(context.Background(), "main"); err != nil {
-		t.Fatalf("syncBaseIntoLane v2: %v", err)
+		t.Fatalf("syncBaseIntoLane: %v", err)
 	}
-	parents := strings.Fields(runGitV2(t, lanePath, "rev-list", "--parents", "-n", "1", "HEAD"))
+	parents := strings.Fields(runLaneGit(t, lanePath, "rev-list", "--parents", "-n", "1", "HEAD"))
 	if len(parents) != 2 {
-		t.Fatalf("expected linear 1-parent commit after v2 sync, got %v", parents)
+		t.Fatalf("expected linear 1-parent commit after sync, got %v", parents)
 	}
-	mainHead := runGitV2(t, mainDir, "rev-parse", "main")
+	mainHead := runLaneGit(t, mainDir, "rev-parse", "main")
 	if parents[1] != mainHead {
 		t.Fatalf("parent = %s, want main HEAD %s", parents[1], mainHead)
 	}
@@ -137,7 +137,7 @@ func TestSyncBaseIntoLaneV2Linear(t *testing.T) {
 	}
 }
 
-func v2TestLoop(dir string) *reviewLoop {
+func laneTestLoop(dir string) *reviewLoop {
 	return &reviewLoop{
 		o:     ReviewLoopOptions{Land: true, ResolveAgent: "gemini"},
 		root:  dir,
@@ -147,34 +147,34 @@ func v2TestLoop(dir string) *reviewLoop {
 	}
 }
 
-func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
-	mainDir, store := initV2ReviewRepo(t)
-	laneA := makeV2Lane(t, store, "lane-a", "shared.txt", "from-a\n")
-	laneB := makeV2Lane(t, store, "lane-b", "disjoint.txt", "from-b\n")
-	laneC := makeV2Lane(t, store, "lane-c", "shared.txt", "from-c\n")
+func TestLandReviewLoopAndConflictRecovery(t *testing.T) {
+	mainDir, store := initLaneReviewRepo(t)
+	laneA := makeReviewLane(t, store, "lane-a", "shared.txt", "from-a\n")
+	laneB := makeReviewLane(t, store, "lane-b", "disjoint.txt", "from-b\n")
+	laneC := makeReviewLane(t, store, "lane-c", "shared.txt", "from-c\n")
 
 	ctx := context.Background()
 	for _, dir := range []string{laneA, laneB} {
-		if err := landReviewLoop(ctx, v2TestLoop(dir)); err != nil {
+		if err := landReviewLoop(ctx, laneTestLoop(dir)); err != nil {
 			t.Fatalf("land %s: %v", filepath.Base(dir), err)
 		}
 	}
 	if entries, err := refs.ListPrefix(ctx, mainDir, review.VerdictRefPrefix); err != nil || len(entries) == 0 {
-		t.Fatalf("expected %s ref after v2 review land, got %d (%v)", review.VerdictRefPrefix, len(entries), err)
+		t.Fatalf("expected %s ref after review land, got %d (%v)", review.VerdictRefPrefix, len(entries), err)
 	}
 
 	var resolvedDir string
-	origResolver := v2ConflictResolver
-	v2ConflictResolver = func(_ context.Context, resDir, agentName string, files []string) error {
+	origResolver := laneConflictResolver
+	laneConflictResolver = func(_ context.Context, resDir, agentName string, files []string) error {
 		resolvedDir = resDir
 		if resDir == mainDir || resDir == laneC || agentName != "gemini" || len(files) != 1 || files[0] != "shared.txt" {
 			t.Errorf("unexpected resolver call: dir=%s agent=%s files=%v", resDir, agentName, files)
 		}
 		return os.WriteFile(filepath.Join(resDir, "shared.txt"), []byte("from-a+c\n"), 0o644)
 	}
-	t.Cleanup(func() { v2ConflictResolver = origResolver })
+	t.Cleanup(func() { laneConflictResolver = origResolver })
 
-	if err := landReviewLoop(ctx, v2TestLoop(laneC)); err != nil {
+	if err := landReviewLoop(ctx, laneTestLoop(laneC)); err != nil {
 		t.Fatalf("land conflicting lane-c: %v", err)
 	}
 	if resolvedDir == "" {
@@ -183,47 +183,47 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	if _, err := os.Stat(resolvedDir); !os.IsNotExist(err) {
 		t.Errorf("resolver worktree %s was not cleaned up", resolvedDir)
 	}
-	if got := runGitV2(t, mainDir, "show", "main:shared.txt"); got != "from-a+c" {
+	if got := runLaneGit(t, mainDir, "show", "main:shared.txt"); got != "from-a+c" {
 		t.Fatalf("main:shared.txt = %q, want %q", got, "from-a+c")
 	}
-	if got := runGitV2(t, mainDir, "show", "main:disjoint.txt"); got != "from-b" {
+	if got := runLaneGit(t, mainDir, "show", "main:disjoint.txt"); got != "from-b" {
 		t.Fatalf("main:disjoint.txt = %q, want %q", got, "from-b")
 	}
 }
 
 func TestResolveLaneConflictDoesNotStampEditedDiff(t *testing.T) {
-	mainDir, store := initV2ReviewRepo(t)
+	mainDir, store := initLaneReviewRepo(t)
 	ctx := context.Background()
-	laneA := makeV2Lane(t, store, "lane-a", "shared.txt", "from-a\n")
-	laneB := makeV2Lane(t, store, "lane-b", "shared.txt", "from-b\n")
+	laneA := makeReviewLane(t, store, "lane-a", "shared.txt", "from-a\n")
+	laneB := makeReviewLane(t, store, "lane-b", "shared.txt", "from-b\n")
 	cfg := train.Config{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		NoVerify: true, SkipReviewCheck: true,
 	}
-	mustEnqueueV2(t, ctx, cfg, "lane-a", runGitV2(t, laneA, "rev-parse", "HEAD"))
-	tipB := runGitV2(t, laneB, "rev-parse", "HEAD")
+	mustEnqueueLane(t, ctx, cfg, "lane-a", runLaneGit(t, laneA, "rev-parse", "HEAD"))
+	tipB := runLaneGit(t, laneB, "rev-parse", "HEAD")
 	st := review.NewStore(mainDir)
-	mustRecordV2Clean(t, ctx, st, laneBaseOID(ctx, laneB, mainDir, tipB), tipB)
-	res := mustEnqueueV2(t, ctx, cfg, "lane-b", tipB)
-	if len(res.Ejected) != 1 || !RecoverableV2Ejection(res.Ejected[0], tipB) {
+	mustRecordLaneClean(t, ctx, st, laneBaseOID(ctx, laneB, mainDir, tipB), tipB)
+	res := mustEnqueueLane(t, ctx, cfg, "lane-b", tipB)
+	if len(res.Ejected) != 1 || !RecoverableEjection(res.Ejected[0], tipB) {
 		t.Fatalf("expected recoverable conflict ejection, got %+v", res)
 	}
-	orig := v2ConflictResolver
-	v2ConflictResolver = func(_ context.Context, resDir, _ string, _ []string) error {
+	orig := laneConflictResolver
+	laneConflictResolver = func(_ context.Context, resDir, _ string, _ []string) error {
 		return os.WriteFile(filepath.Join(resDir, "shared.txt"), []byte("from-a+b\n"), 0o644)
 	}
-	t.Cleanup(func() { v2ConflictResolver = orig })
+	t.Cleanup(func() { laneConflictResolver = orig })
 	resolvedTip, err := ResolveLaneConflict(ctx, mainDir, laneB, tipB, "gemini", res.Ejected[0])
 	if err != nil {
 		t.Fatalf("ResolveLaneConflict: %v", err)
 	}
-	newPID := mustPatchID(t, ctx, st, runGitV2(t, mainDir, "rev-parse", "main"), resolvedTip)
+	newPID := mustPatchID(t, ctx, st, runLaneGit(t, mainDir, "rev-parse", "main"), resolvedTip)
 	if _, found, err := st.Recorded(ctx, newPID); err != nil || found {
 		t.Fatalf("modified conflict resolution must not be stamped clean: found=%v err=%v", found, err)
 	}
 }
 
-func mustEnqueueV2(t *testing.T, ctx context.Context, cfg train.Config, name, tip string) train.EnqueueResult {
+func mustEnqueueLane(t *testing.T, ctx context.Context, cfg train.Config, name, tip string) train.EnqueueResult {
 	t.Helper()
 	res, err := train.EnqueueAndRun(ctx, cfg, name, tip)
 	if err != nil {
@@ -241,7 +241,7 @@ func mustPatchID(t *testing.T, ctx context.Context, st *review.Store, base, tip 
 	return pid
 }
 
-func mustRecordV2Clean(t *testing.T, ctx context.Context, st *review.Store, base, tip string) {
+func mustRecordLaneClean(t *testing.T, ctx context.Context, st *review.Store, base, tip string) {
 	t.Helper()
 	pid := mustPatchID(t, ctx, st, base, tip)
 	if err := st.Record(ctx, tip, review.Verdict{PatchID: pid, Clean: true, Round: 1, CommitOID: tip}); err != nil {

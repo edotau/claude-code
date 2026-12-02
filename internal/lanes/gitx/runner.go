@@ -1,4 +1,4 @@
-// Package gitx is the foundational Git plumbing runner and batch-process client for Lanes v2.
+// Package gitx is the foundational Git plumbing runner and batch-process client for lanes.
 package gitx
 
 import (

@@ -181,7 +181,7 @@ func TestJudgeCleanLaneIsQueuedNotLanded(t *testing.T) {
 	judgeLane(laneJob{lane: out.Path, verdict: "none"}, filepath.Join(t.TempDir(), "base"))
 	got, err := train.ListQueue(ctx, main, "main")
 	if err != nil || len(got) != 1 || got[0].Lane != "feat" {
-		t.Fatalf("queue = %+v, err=%v; want feat queued on Lanes v2", got, err)
+		t.Fatalf("queue = %+v, err=%v; want feat queued on lanes", got, err)
 	}
 }
 
@@ -201,7 +201,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// BenchmarkLaneQueueContext times steady prompt-time queue polling over Lanes v2 refs.
+// BenchmarkLaneQueueContext times steady prompt-time queue polling over lane refs.
 func BenchmarkLaneQueueContext(b *testing.B) {
 	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
 	main := paths.Canon(b.TempDir())

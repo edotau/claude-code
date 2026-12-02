@@ -15,7 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/train"
 )
 
-func TestHasV2ReviewNotesDetectsVerdictRefs(t *testing.T) {
+func TestHasLaneReviewNotesDetectsVerdictRefs(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -38,19 +38,19 @@ func TestHasV2ReviewNotesDetectsVerdictRefs(t *testing.T) {
 	head := run("rev-parse", "HEAD")
 
 	ctx := context.Background()
-	if hasV2ReviewNotes(ctx, dir) {
+	if hasLaneReviewNotes(ctx, dir) {
 		t.Fatal("expected false before any review verdicts exist")
 	}
 	st := review.NewStore(dir)
 	if err := st.Record(ctx, head, review.Verdict{PatchID: "abc123", Clean: true, Round: 1, CommitOID: head}); err != nil {
 		t.Fatalf("record verdict: %v", err)
 	}
-	if !hasV2ReviewNotes(ctx, dir) {
+	if !hasLaneReviewNotes(ctx, dir) {
 		t.Fatal("expected true after recording refs/lanes-review/ verdict")
 	}
 }
 
-func TestV2EnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
+func TestLaneEnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WORKTREE_ROOT", filepath.Join(dir, "wt"))
 	mainDir := initTestGitRepo(t, filepath.Join(dir, "repo"))
@@ -73,9 +73,9 @@ func TestV2EnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
 	}
 	gitOut(t, mainDir, "update-ref", refs.EjectedRef("bad"), strings.TrimSpace(string(oid)))
 	cfg := train.Config{MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir}
-	_, ejected, queuedOnly, err := v2Enqueue(ctx, store, cfg, "bad", "claude")
+	_, ejected, queuedOnly, err := laneEnqueue(ctx, store, cfg, "bad", "claude")
 	if err != nil {
-		t.Fatalf("v2Enqueue: %v", err)
+		t.Fatalf("laneEnqueue: %v", err)
 	}
 	if queuedOnly || len(ejected) != 1 || !strings.Contains(ejected[0].Reason, "conflict resolution:") {
 		t.Fatalf("got queuedOnly=%v ejected=%+v, want queuedOnly=false with resolution error", queuedOnly, ejected)

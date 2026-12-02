@@ -18,7 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// Create provisions a lane through Lanes v2 and prints its path; it fails CLOSED.
+// Create provisions a lane and prints its path; it fails CLOSED.
 func Create(in *core.Input) core.Result {
 	var stderr bytes.Buffer
 	name := strings.TrimSpace(in.Nested("name"))
@@ -46,7 +46,7 @@ func Create(in *core.Input) core.Result {
 	return res
 }
 
-// Remove sweeps a hook-created lane through Lanes v2; kept or errored is exit 1.
+// Remove sweeps a hook-created lane; kept or errored is exit 1.
 func Remove(in *core.Input, stderr io.Writer) int {
 	path := in.Nested("worktree_path")
 	if path == "" {
@@ -82,7 +82,7 @@ func Remove(in *core.Input, stderr io.Writer) int {
 	return core.ExitProceed
 }
 
-// runCleanEnd sweeps the repo's merged/idle lanes via Lanes v2, one stdout (log) line each.
+// runCleanEnd sweeps the repo's merged/idle lanes, one stdout (log) line each.
 func runCleanEnd(cwd string) {
 	ctx := context.Background()
 	store, err := lane.OpenStore(cwd)
