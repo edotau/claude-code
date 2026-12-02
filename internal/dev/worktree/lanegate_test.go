@@ -16,7 +16,7 @@ import (
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
 
-// stubGoToolchain puts a go on PATH that lists for real, skips build and vet, and reports tested packages ok (or FAIL).
+// stubGoToolchain puts a go on PATH that runs list and env for real, skips build and vet, and reports tested packages ok.
 func stubGoToolchain(t *testing.T, failTest bool) {
 	t.Helper()
 	realGo, err := exec.LookPath("go")
@@ -27,7 +27,7 @@ func stubGoToolchain(t *testing.T, failTest bool) {
 	if failTest {
 		verdict, code = "FAIL", 1
 	}
-	stub := "#!/bin/sh\ncase \"$1\" in\nlist) exec " + realGo + " \"$@\" ;;\n" +
+	stub := "#!/bin/sh\ncase \"$1\" in\nlist|env) exec " + realGo + " \"$@\" ;;\n" +
 		"test) shift; for a; do case \"$a\" in -*) ;; *) set -- \"$@\" \"$a\" ;; esac; shift; done\n" +
 		"for p in $(" + realGo + " list -e -f '{{.ImportPath}}' \"$@\" 2>/dev/null); do printf '" + verdict + "\\t%s\\t0.00s\\n' \"$p\"; done; exit " +
 		strconv.Itoa(code) + " ;;\n*) exit 0 ;;\nesac\n"
