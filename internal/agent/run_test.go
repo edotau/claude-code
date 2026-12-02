@@ -246,15 +246,20 @@ func TestRunStatusAndAttempts(t *testing.T) {
 }
 
 // TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
+// prodBackoff holds retry's production delays for tests that assert them under synctest's fake clock.
+var prodBackoff [3]time.Duration
+
 func TestMain(m *testing.M) {
 	NoticeOut = io.Discard
 	stubNoCopilot()
 	agentconfig.SetCatalogWarn(io.Discard)
 	StubProxyForTest("http://127.0.0.1:9999", "cct_stub-session")
 	StubRefreshListingForTest() // a stale listing would otherwise claim a discover marker
+	prodBackoff = [3]time.Duration{retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor}
 	// Package-wide: any retried rate limit or cooldown wait would otherwise sleep 2-60 s on production defaults.
 	retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor = time.Millisecond, 2*time.Millisecond, time.Millisecond
 	retry.CooldownPoll, retry.SharedPoll = 2*time.Millisecond, 2*time.Millisecond
+	pollStep, forwardPoll, tailPoll = 5*time.Millisecond, 5*time.Millisecond, 5*time.Millisecond
 	if err := registerFixtureRoster(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -833,6 +838,9 @@ func TestRateLimitYieldsBeforeBackoff(t *testing.T) {
 	setConfigDir(t)
 	for _, alternative := range []string{"workspace", "ladder", "none"} {
 		t.Run(alternative, func(t *testing.T) {
+			b, m, f := retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor
+			retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor = prodBackoff[0], prodBackoff[1], prodBackoff[2]
+			t.Cleanup(func() { retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor = b, m, f })
 			synctest.Test(t, func(t *testing.T) {
 				retry.ResetCooldowns()
 				t.Cleanup(retry.ResetCooldowns)
