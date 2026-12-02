@@ -67,46 +67,64 @@ func handlePickKey(s pickState, k Key) (pickState, int) {
 	if s.typing {
 		return handleFilterKey(s, k)
 	}
-	switch {
-	case k.Kind == KeyCtrlC, k.Kind == KeyEsc, k.Kind == KeyLeft, k.Kind == KeyRune && k.Rune == 'q':
+	if delta, ok := pickStep(k); ok {
+		return s.step(delta), pickNone
+	}
+	if isQuitKey(k) {
 		return s, pickQuit
-	case k.Kind == KeyDown, k.Kind == KeyRune && k.Rune == 'j':
-		s = s.step(1)
-	case k.Kind == KeyUp, k.Kind == KeyRune && k.Rune == 'k':
-		s = s.step(-1)
-	case k.Kind == KeyRune && k.Rune == '/':
+	}
+	if k.Kind == KeyRune && k.Rune == '/' {
 		s.typing = true
-	case k.Kind == KeyEnter:
-		if len(s.rows) > 0 {
-			return s, pickChoose
-		}
+	} else if k.Kind == KeyEnter && len(s.rows) > 0 {
+		return s, pickChoose
 	}
 	return s, pickNone
 }
 
+func isQuitKey(k Key) bool {
+	return k.Kind == KeyCtrlC || k.Kind == KeyEsc || k.Kind == KeyLeft || k.Kind == KeyRune && k.Rune == 'q'
+}
+
+func pickStep(k Key) (int, bool) {
+	if k.Kind == KeyDown || k.Kind == KeyRune && k.Rune == 'j' {
+		return 1, true
+	}
+	if k.Kind == KeyUp || k.Kind == KeyRune && k.Rune == 'k' {
+		return -1, true
+	}
+	return 0, false
+}
+
 // handleFilterKey is handlePickKey while the filter is open: Esc clears it and closes, Enter picks a shown row.
 func handleFilterKey(s pickState, k Key) (pickState, int) {
-	switch {
-	case k.Kind == KeyCtrlC:
+	switch k.Kind {
+	case KeyCtrlC:
 		return s, pickQuit
-	case k.Kind == KeyEsc:
+	case KeyEsc:
 		return s.withQuery("", false), pickNone
-	case k.Kind == KeyDown:
-		s = s.step(1)
-	case k.Kind == KeyUp:
-		s = s.step(-1)
-	case k.Kind == KeyEnter:
+	case KeyDown:
+		return s.step(1), pickNone
+	case KeyUp:
+		return s.step(-1), pickNone
+	case KeyEnter:
 		if len(s.rows) > 0 && !s.heads[s.sel] && s.match(s.sel) {
 			return s, pickChoose
 		}
-	case k.Kind == KeyBackspace:
-		if q := []rune(s.query); len(q) > 0 {
-			s = s.withQuery(string(q[:len(q)-1]), true)
-		}
-	case k.Kind == KeyRune && unicode.IsPrint(k.Rune):
-		s = s.withQuery(s.query+string(k.Rune), true)
+	default:
+		return editFilterQuery(s, k), pickNone
 	}
 	return s, pickNone
+}
+
+func editFilterQuery(s pickState, k Key) pickState {
+	if k.Kind == KeyBackspace {
+		if q := []rune(s.query); len(q) > 0 {
+			return s.withQuery(string(q[:len(q)-1]), true)
+		}
+	} else if k.Kind == KeyRune && unicode.IsPrint(k.Rune) {
+		return s.withQuery(s.query+string(k.Rune), true)
+	}
+	return s
 }
 
 // withQuery sets the filter text and moves the cursor to the first shown row when its own row is hidden now.
@@ -270,24 +288,9 @@ func panelLines(title string, s pickState, cols int) int {
 }
 
 func panelLinesRange(title string, s pickState, lo, hi, cols int) int {
-	lines := 0
-	switch {
-	case title != "": // the filter line, when open, takes the blank line under the title
-		lines += wrappedLines(s.lineWidth(textutil.DisplayWidth(title)), cols) + 1
-	case s.typing: // a title-less (sectioned) panel opens on the filter line, else straight on its first section title
-		lines++
-	}
+	lines := headerLineCount(title, s, cols)
 	for i := lo; i < hi; i++ {
-		n := textutil.DisplayWidth(s.rows[i])
-		if s.heads[i] {
-			n = s.lineWidth(n) // render clips a heading to one line
-		} else {
-			n += 2
-		}
-		lines += wrappedLines(n, cols)
-		if s.heads[i] && (i-lo > 0 || title == "") {
-			lines++
-		}
+		lines += rowLineCount(title, s, lo, i, cols)
 	}
 	if hi-lo > 1 && !s.loose {
 		lines++
@@ -295,9 +298,30 @@ func panelLinesRange(title string, s pickState, lo, hi, cols int) int {
 	if hi == lo && s.query != "" {
 		lines++ // the "no matches" row
 	}
-	lines++
 	_, w := s.hint()
-	return lines + wrappedLines(s.lineWidth(w), cols)
+	return lines + 1 + wrappedLines(s.lineWidth(w), cols)
+}
+
+func headerLineCount(title string, s pickState, cols int) int {
+	if title != "" { // the filter line, when open, takes the blank line under the title
+		return wrappedLines(s.lineWidth(textutil.DisplayWidth(title)), cols) + 1
+	}
+	if s.typing { // a title-less (sectioned) panel opens on the filter line, else straight on its first section title
+		return 1
+	}
+	return 0
+}
+
+func rowLineCount(title string, s pickState, lo, i, cols int) int {
+	n := textutil.DisplayWidth(s.rows[i])
+	if !s.heads[i] {
+		return wrappedLines(n+2, cols)
+	}
+	lines := wrappedLines(s.lineWidth(n), cols) // render clips a heading to one line
+	if i-lo > 0 || title == "" {
+		lines++
+	}
+	return lines
 }
 
 // render draws the panel at the cursor without homing it; each line clears to its end so redraws leave no residue.
@@ -305,38 +329,34 @@ func render(title string, s pickState, color bool) string {
 	var b strings.Builder
 	writeTop(&b, title, s, color)
 	for i, row := range s.rows {
-		if i == len(s.rows)-1 && len(s.rows) > 1 && !s.loose {
-			b.WriteString("\x1b[K\r\n")
-		}
-		if s.heads[i] {
-			if i > 0 || title == "" {
-				b.WriteString("\x1b[K\r\n")
-			}
-			b.WriteString(Accent(color, s.clip(row)))
-			b.WriteString("\x1b[K\r\n")
-			continue
-		}
-		prefix, line := "  ", ""
-		if i == s.sel {
-			prefix = accentMark(color, "▸") + " "
-			line = selected(color, ansi.Strip(row))
-		} else {
-			line = ansi.Status(color, muteDetail(color, row))
-		}
-		b.WriteString(prefix)
-		b.WriteString(line)
-		b.WriteString("\x1b[K\r\n")
+		renderRow(&b, title, s, i, row, color)
 	}
 	if len(s.rows) == 0 && s.query != "" {
-		b.WriteString("  ")
-		b.WriteString(ansi.Style(color, ansi.Dim, noMatches))
-		b.WriteString("\x1b[K\r\n")
+		b.WriteString("  " + ansi.Style(color, ansi.Dim, noMatches) + "\x1b[K\r\n")
 	}
 	h, _ := s.hint()
-	b.WriteString("\x1b[K\r\n")
-	b.WriteString(ansi.Style(color, ansi.Dim, s.clip(h)))
-	b.WriteString("\x1b[K")
+	b.WriteString("\x1b[K\r\n" + ansi.Style(color, ansi.Dim, s.clip(h)) + "\x1b[K")
 	return b.String()
+}
+
+func renderRow(b *strings.Builder, title string, s pickState, i int, row string, color bool) {
+	if i == len(s.rows)-1 && len(s.rows) > 1 && !s.loose {
+		b.WriteString("\x1b[K\r\n")
+	}
+	if s.heads[i] {
+		if i > 0 || title == "" {
+			b.WriteString("\x1b[K\r\n")
+		}
+		b.WriteString(Accent(color, s.clip(row)) + "\x1b[K\r\n")
+		return
+	}
+	prefix := "  "
+	line := ansi.Status(color, muteDetail(color, row))
+	if i == s.sel {
+		prefix = accentMark(color, "▸") + " "
+		line = selected(color, ansi.Strip(row))
+	}
+	b.WriteString(prefix + line + "\x1b[K\r\n")
 }
 
 // writeTop writes the title line and the line under it: the open filter, else a blank one under a title.

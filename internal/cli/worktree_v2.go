@@ -119,31 +119,61 @@ func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
 		return helptext.Fail("worktree land: %v", err)
 	}
 	defer cleanup()
-	cur, err := g.Read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil {
-		return helptext.Fail("worktree land: primary checkout has no current branch: %v", err)
-	}
-	branch := strings.TrimSpace(string(cur))
-	if t := strings.TrimPrefix(target, "refs/heads/"); t != "" && t != branch {
-		return helptext.Fail("worktree land: --target %s does not match the current branch %s", target, branch)
-	}
-	head, err := g.RevParse(ctx, "refs/heads/"+branch)
-	if err != nil {
-		return helptext.Fail("worktree land: target %s: %v", branch, err)
-	}
-	metas, err := store.List(ctx)
+	head, err := previewTargetHead(ctx, g, target)
 	if err != nil {
 		return helptext.Fail("worktree land: %v", err)
 	}
-	code, seen := 0, 0
+	metas, err := filterPreviewLanes(ctx, store, names)
+	if err != nil {
+		return helptext.Fail("worktree land: %v", err)
+	}
+	code := runLanePreviews(ctx, g, metas, head)
+	if code < 0 {
+		return 1
+	}
+	fmt.Println("preview only: each lane replayed onto the head as the train does; no gate or land test ran, nothing changed")
+	return code
+}
+
+func previewTargetHead(ctx context.Context, g *gitx.Runner, target string) (string, error) {
+	cur, err := g.Read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("primary checkout has no current branch: %w", err)
+	}
+	branch := strings.TrimSpace(string(cur))
+	if t := strings.TrimPrefix(target, "refs/heads/"); t != "" && t != branch {
+		return "", fmt.Errorf("--target %s does not match the current branch %s", target, branch)
+	}
+	head, err := g.RevParse(ctx, "refs/heads/"+branch)
+	if err != nil {
+		return "", fmt.Errorf("target %s: %w", branch, err)
+	}
+	return head, nil
+}
+
+func filterPreviewLanes(ctx context.Context, store *lane.Store, names []string) ([]lane.Meta, error) {
+	metas, err := store.List(ctx)
+	if err != nil || len(names) == 0 {
+		return metas, err
+	}
+	var out []lane.Meta
 	for _, m := range metas {
-		if len(names) > 0 && m.Name != names[0] && filepath.Base(m.Path) != names[0] {
-			continue
+		if m.Name == names[0] || filepath.Base(m.Path) == names[0] {
+			out = append(out, m)
 		}
-		seen++
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no lane named %q", names[0])
+	}
+	return out, nil
+}
+
+func runLanePreviews(ctx context.Context, g *gitx.Runner, metas []lane.Meta, head string) int {
+	code := 0
+	for _, m := range metas {
 		line, next, err := previewLane(ctx, g, m, head)
 		if err != nil {
-			return helptext.Fail("worktree land: %s: %v", m.Name, err)
+			return helptext.Fail("worktree land: %s: %v", m.Name, err) * -1
 		}
 		fmt.Println(line)
 		if next == "" {
@@ -152,10 +182,6 @@ func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
 		}
 		head = next
 	}
-	if len(names) > 0 && seen == 0 {
-		return helptext.Fail("worktree land: no lane named %q", names[0])
-	}
-	fmt.Println("preview only: each lane replayed onto the head as the train does; no gate or land test ran, nothing changed")
 	return code
 }
 
@@ -498,15 +524,20 @@ func printV2Sweep(res sweep.SweepResult, dryRun, single bool) int {
 	for _, err := range res.Errors {
 		fmt.Printf("error:    %v\n", err)
 	}
-	if !single {
-		if dryRun {
-			fmt.Printf("%d eligible, %d refused — preview only, pass --yes to remove\n", len(res.Removed), len(res.Kept))
-		} else {
-			fmt.Printf("removed %d, refused %d\n", len(res.Removed), len(res.Kept))
-		}
-	}
+	printV2SweepSummary(len(res.Removed), len(res.Kept), dryRun, single)
 	if len(res.Errors) > 0 || single && len(res.Removed) == 0 {
 		return 1
 	}
 	return 0
+}
+
+func printV2SweepSummary(removed, kept int, dryRun, single bool) {
+	if single {
+		return
+	}
+	if dryRun {
+		fmt.Printf("%d eligible, %d refused — preview only, pass --yes to remove\n", removed, kept)
+		return
+	}
+	fmt.Printf("removed %d, refused %d\n", removed, kept)
 }

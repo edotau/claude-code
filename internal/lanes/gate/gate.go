@@ -180,8 +180,7 @@ func (g *Gate) changedPkgArgSet(ctx context.Context, dir string, opt RunOptions,
 	if err != nil {
 		return nil
 	}
-	// Only the package a file lives in counts as changed for the slow limit; packages whose tests merely
-	// name the file or its directory are run by Scope but are not this lane's to speed up (R21).
+	// Only the package a file lives in counts for the R21 slow limit; importing packages run under Scope alone.
 	dirToPkg := make(map[string]string, len(graph.Packages))
 	for _, info := range graph.Packages {
 		dirToPkg[info.Dir] = info.ImportPath

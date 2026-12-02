@@ -148,18 +148,36 @@ func (o *proxyOpts) checkCombos(fs *flag.FlagSet) (code int, ok bool) {
 		return helptext.Fail("gateway proxy: at most one of --start, --stop, --restart, --status, --serve, " +
 			"--client-token, --revoke-client-token"), false
 	}
+	if code, ok := o.checkTokenCombo(); !ok {
+		return code, false
+	}
+	if code, ok := o.checkModeCombo(fs); !ok {
+		return code, false
+	}
+	return 0, true
+}
+
+func (o *proxyOpts) checkTokenCombo() (int, bool) {
 	if o.clientToken != "" && !*o.secret {
 		return helptext.FailUsage("gateway proxy: --client-token needs --secret; the token prints once"), false
 	}
 	if *o.secret && o.clientToken == "" {
 		return helptext.FailUsage("gateway proxy: --secret applies to --client-token only"), false
 	}
+	return 0, true
+}
+
+func (o *proxyOpts) checkModeCombo(fs *flag.FlagSet) (int, bool) {
 	if flagSet(fs, "port") && !o.serve {
 		return helptext.Fail("gateway proxy: --port needs --serve"), false
 	}
-	if (o.ifChanged || o.force || o.dry) && !o.restart {
+	if !o.restart && (o.ifChanged || o.force || o.dry) {
 		return helptext.Fail("gateway proxy: --if-changed, --force and --dry-run need --restart"), false
 	}
+	return o.checkFormatCombo()
+}
+
+func (o *proxyOpts) checkFormatCombo() (int, bool) {
 	if *o.format == helptext.JSON && o.modeCount() > 0 && !o.status && !o.report() {
 		return helptext.Fail("gateway proxy: --format json applies to --status only (or a --restart report)"), false
 	}
@@ -365,21 +383,9 @@ func gatewayRoute(args []string) int {
 		return helptext.Fail(name+": unexpected argument %q", fs.Arg(0))
 	}
 	ctx := context.Background()
-	ov, prov, err := gatewayOverlay(ctx, fs, q, *overlay)
-	if err == nil && prov.Typed("unit") {
-		if k := previewDrops(ov.Route()); k != "" {
-			err = fmt.Errorf("overlay %s does not change the preview; the route unit it takes is provider and profile", k)
-		}
-	}
+	confinement, err := applyGatewayFlags(ctx, fs, q, *overlay)
 	if err != nil {
 		return helptext.FailUsage(name+": %v", err)
-	}
-	if err := refuseModelPrefix(q.Model); err != nil {
-		return helptext.FailUsage(name+": %v", err)
-	}
-	confinement := cmp.Or(ov.Confinement(), ask.TypedWorkspace(q.Profile))
-	if prov.Of("unit") == agentconfig.OriginFlag {
-		confinement = ask.TypedWorkspace(q.Profile) // a typed flag unit starts the pick; it fences nothing
 	}
 	if q.Fallback == "" {
 		q.Fallback = previewFallback(ctx, q.Provider, confinement)
@@ -391,8 +397,26 @@ func gatewayRoute(args []string) int {
 	if code != 0 {
 		return code
 	}
-
 	return resolveGatewayRoute(ctx, *q, *format)
+}
+
+func applyGatewayFlags(ctx context.Context, fs *flag.FlagSet, q *agent.RouteReq, overlay string) (route.Route, error) {
+	ov, prov, err := gatewayOverlay(ctx, fs, q, overlay)
+	if err != nil {
+		return route.Route{}, err
+	}
+	if prov.Typed("unit") {
+		if k := previewDrops(ov.Route()); k != "" {
+			return route.Route{}, fmt.Errorf("overlay %s does not change the preview; the route unit it takes is provider and profile", k)
+		}
+	}
+	if err := refuseModelPrefix(q.Model); err != nil {
+		return route.Route{}, err
+	}
+	if prov.Of("unit") == agentconfig.OriginFlag {
+		return ask.TypedWorkspace(q.Profile), nil // a typed flag unit starts the pick; it fences nothing
+	}
+	return cmp.Or(ov.Confinement(), ask.TypedWorkspace(q.Profile)), nil
 }
 
 // gatewayFlags makes bare gateway's flag set: the route request, --overlay and --format.
@@ -471,19 +495,28 @@ func gatewayFlagOverlay(reg *providers.Registry, fs *flag.FlagSet, q *agent.Rout
 		ov.Tools = new(fs.Lookup("tools").Value.(flag.Getter).Get().(bool))
 		keys = append(keys, "tools")
 	}
-	profile, provider := q.Profile, q.Provider
-	if !helptext.Explicit(fs, "profile") && !helptext.Explicit(fs, "provider") || profile == agent.LeadSession {
+	if !helptext.Explicit(fs, "profile") && !helptext.Explicit(fs, "provider") || q.Profile == agent.LeadSession {
 		return ov, keys, nil
 	}
-	if profile != "" && provider == "" {
-		if row := reg.Row(profile); row != nil {
-			provider = row.Provider
-		} else if profile != route.AutoArm {
-			return ov, keys, fmt.Errorf("unknown profile %q (see vault ls providers)", profile)
-		}
+	provider, err := resolveFlagProvider(reg, q.Profile, q.Provider)
+	if err != nil {
+		return ov, keys, err
 	}
-	ov.Provider, ov.Profile = provider, cmp.Or(profile, route.AutoArm)
+	ov.Provider, ov.Profile = provider, cmp.Or(q.Profile, route.AutoArm)
 	return ov, append(keys, "unit"), nil
+}
+
+func resolveFlagProvider(reg *providers.Registry, profile, provider string) (string, error) {
+	if profile == "" || provider != "" {
+		return provider, nil
+	}
+	if row := reg.Row(profile); row != nil {
+		return row.Provider, nil
+	}
+	if profile != route.AutoArm {
+		return "", fmt.Errorf("unknown profile %q (see vault ls providers)", profile)
+	}
+	return "", nil
 }
 
 // previewDrops names the first route key the pick cannot honor (it only takes provider and profile), else "".

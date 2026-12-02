@@ -644,28 +644,6 @@ func writeStamp(key string, meta StampMeta) (p string, err error) {
 	return p, paths.WriteJSONNoSync(p, meta)
 }
 
-// WritePackageStamps records Go proofs only if the checked package contents still match before.
-func WritePackageStamps(dir string, pkgs []string, before string) error {
-	if len(pkgs) == 0 || before == "" {
-		return errors.New("stamp: missing checked packages or key")
-	}
-	groups, keys, err := packageStampKeys(dir, pkgs)
-	if err != nil {
-		return err
-	}
-	if before != keys[0] { // keys[0] is the whole scope's key after validation
-		return errors.New("stamp: files changed during validation")
-	}
-	p := ""
-	for i, key := range keys {
-		if p, err = writeStamp(key, StampMeta{Passed: true, Gates: GoStampGates, Packages: groups[i]}); err != nil {
-			return err
-		}
-	}
-	pruneStamps(filepath.Dir(p))
-	return nil
-}
-
 // StampKeyer computes keys for any number of scopes of dir from one tree walk.
 func StampKeyer(dir, gates string) (func([]string) (string, error), error) {
 	tree, err := stampTreeAt(dir)
@@ -687,27 +665,6 @@ func StampKeyer(dir, gates string) (func([]string) (string, error), error) {
 		}
 		return k, err
 	}, nil
-}
-
-func packageStampKeys(dir string, pkgs []string) ([][]string, []string, error) {
-	groups := [][]string{pkgs}
-	if len(pkgs) > 1 {
-		for _, p := range pkgs {
-			groups = append(groups, []string{p})
-		}
-	}
-	tree, err := stampTreeAt(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	keys := make([]string, len(groups))
-	for i, scope := range groups {
-		keys[i], err = tree.key(scope, GoStampGates)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	return groups, keys, nil
 }
 
 func HasFreshStamp(key string, maxAge time.Duration) (StampMeta, bool) {
