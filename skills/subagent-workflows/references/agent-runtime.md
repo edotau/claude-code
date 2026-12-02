@@ -1,6 +1,6 @@
 # Agent runtime reference
 
-Dispatch invariants and overlay keys: `rules/agent.md`. Read the relevant section when changing its runtime.
+Dispatch invariants: `rules/agent.md`; overlay keys: `rules/overlay.md`. Read the relevant section when changing its runtime.
 
 ## Model precedence
 
