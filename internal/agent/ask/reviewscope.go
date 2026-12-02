@@ -129,14 +129,6 @@ func pinnedDiff(ctx context.Context, root, base, sha string) (string, bool) {
 	return commitContext(ctx, root, base) + out, true
 }
 
-// scopeDiff is scope's diff: a clean linked lane's base scope pinned to base..head, else the checkout's own diff.
-func scopeDiff(ctx context.Context, root, cwd string, scope diffScope, base, head string) ([]byte, error) {
-	if out, ok := pinnedDiff(ctx, root, base, head); ok && scope.Kind == "base" {
-		return []byte(out), nil
-	}
-	return diff(ctx, cwd, scope)
-}
-
 // staleRound: the lane's patch differs from what the newest round reviewed; a replay with the same patch id passes.
 func (d *reviewLoop) staleRound(ctx context.Context) bool {
 	if d.conceptDir != "" || len(d.st.Rounds) == 0 {

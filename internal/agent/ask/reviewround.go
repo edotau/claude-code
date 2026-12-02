@@ -674,18 +674,6 @@ func patchOfRange(tree, base, tip string) string {
 	return id
 }
 
-// snapshotPinned returns the patch id of base..head when pinned, or the checkout snapshot when head is empty.
-func snapshotPinned(root, base, head string, build func() error) (string, error) {
-	snap, err := snapshotAround(root, base, build)
-	if err != nil || snap == "" || head == "" {
-		return snap, err
-	}
-	if patchOfRange(root, base, head) != snap {
-		return "", nil
-	}
-	return snap, nil
-}
-
 // reviewedPatchWait bounds the patch-id read after a round.
 const reviewedPatchWait = 30 * time.Second
 
@@ -725,17 +713,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if err != nil {
 		return reviewFile{}, nil, "", fmt.Errorf("baseline of the scope: %w", err)
 	}
-	var patch []byte
-	build := func() (err error) {
-		patch, err = scopeDiff(ctx, root, cwd, scope, base, head)
-		return err
-	}
-	snap := ""
-	if o.Commit != "" || o.PR { // those review one commit or a PR, not the whole checkout the fingerprint covers
-		err = build()
-	} else {
-		snap, err = snapshotPinned(root, base, head, build)
-	}
+	patch, snap, err := openScopeDiff(ctx, root, cwd, o, scope, base, head)
 	if err != nil {
 		return reviewFile{}, nil, "", err
 	}
@@ -751,6 +729,30 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	return st, patch, snap, err
 }
 
+// openScopeDiff builds scope's diff and verifies the checkout snapshot against base..head when pinned.
+func openScopeDiff(ctx context.Context, root, cwd string, o ReviewOptions, scope diffScope, base, head string) ([]byte, string, error) {
+	var patch []byte
+	pinned := false
+	build := func() (err error) {
+		if scope.Kind == "base" {
+			if out, ok := pinnedDiff(ctx, root, base, head); ok {
+				patch, pinned = []byte(out), true
+				return nil
+			}
+		}
+		patch, err = diff(ctx, cwd, scope)
+		return err
+	}
+	if o.Commit != "" || o.PR { // those review one commit or a PR, not the whole checkout the fingerprint covers
+		return patch, "", build()
+	}
+	snap, err := snapshotAround(root, base, build)
+	if err == nil && pinned && snap != "" && patchOfRange(root, base, head) != snap {
+		snap = ""
+	}
+	return patch, snap, err
+}
+
 // resumeReview loads ledger id and diffs the checkout from its base; a ledger with no Tree is bound to this checkout.
 func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte, string, error) {
 	st, err := loadReview(id)
@@ -763,20 +765,22 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 	st.Tree = cmp.Or(st.Tree, paths.CanonDeep(root))
 	st.headSHA, _ = headOf(ctx, root)
 	var patch []byte
-	pin := st.headSHA
-	if st.Base == st.Head {
-		pin = "" // uncommitted-scope ledger keeps the working-tree snapshot
-	}
-	snap, err := snapshotPinned(root, cmp.Or(st.Base, st.Head), pin, func() error { // a ledger from before Base holds its start in Head
-		out, ok := pinnedDiff(ctx, root, st.Base, st.headSHA)
-		if ok = ok && st.Base != st.Head; ok { // an uncommitted-scope ledger (Base is Head) keeps the working-tree diff
-			patch = []byte(out)
-			return nil
+	pinned := false
+	base := cmp.Or(st.Base, st.Head)
+	snap, err := snapshotAround(root, base, func() error { // a ledger from before Base holds its start in Head
+		if st.Base != st.Head { // an uncommitted-scope ledger (Base is Head) keeps the working-tree diff
+			if out, ok := pinnedDiff(ctx, root, st.Base, st.headSHA); ok {
+				patch, pinned = []byte(out), true
+				return nil
+			}
 		}
-		out, err := diffSince(ctx, cwd, cmp.Or(st.Base, st.Head))
+		out, err := diffSince(ctx, cwd, base)
 		patch = []byte(out)
 		return err
 	})
+	if err == nil && pinned && snap != "" && patchOfRange(root, base, st.headSHA) != snap {
+		snap = ""
+	}
 	if err == nil {
 		patch = deltaReview(ctx, root, st.ReviewedTree, patch)
 	}
