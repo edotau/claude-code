@@ -32,10 +32,17 @@ func GuidanceRecall(in *core.Input) core.Result {
 	return emitFreshGuidance(in.SessionID, hits)
 }
 
-// GuidancePath injects unseen path-scoped guidance when an agent edits a file whose glob rule wasn't sent yet.
+// GuidancePath injects unseen guidance for an edit (path globs) or a shell command (manifest triggers); advisory only.
 func GuidancePath(in *core.Input) core.Result {
 	if in == nil {
 		return core.Result{}
+	}
+	if cmd := strings.TrimSpace(in.Nested("tool_input", "command")); cmd != "" { // Bash: a manifest trigger, never a path
+		hits, err := instruction.QueryCommand(paths.ConfigDir(), guidanceCWD(in), cmd, readGuidanceSeen(in.SessionID))
+		if err != nil {
+			return core.Result{}
+		}
+		return emitFreshGuidance(in.SessionID, hits)
 	}
 	fp := strings.TrimSpace(in.Nested("tool_input", "file_path"))
 	if fp == "" {

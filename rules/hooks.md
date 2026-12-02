@@ -94,7 +94,8 @@ Safety/rtk/dispatch: `docs/reference/hook-details.md`.
   **review-decide — Stop:** main-only once, loop-protected R28 decision reminder.
 - **msg-inbox / msg-inbox-start — prompt/start:** unread posts are peer information, never block.
   **paths-resolve — prompt:** existing path/Windows/WSL resolution.
-- **guidance-recall / guidance-path — prompt/edit:** session-deduped SQLite guidance recall, never blocks (R40).
+- **guidance-recall / guidance-path — prompt/edit/Bash:** session-deduped SQLite guidance recall; a shell command
+  that starts with a `rules/manifest.json` trigger command gets that trigger's sections; never blocks (R40).
 - **codex-agent-route / codex-routing-result / codex-routing-start / codex-subagent-start:** Codex only.
 - **secrets-out / secrets-end — Bash post/end:** Claude-only, equal-byte vault masking, never block.
 - **web-tavily — web post:** launch settings only, preserve filters; missing key/errors keep original results.

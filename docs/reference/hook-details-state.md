@@ -227,12 +227,15 @@ These expand the synopsis in `rules/hooks.md` → Event → hook matrix without 
 - **msg-inbox / msg-inbox-start — prompt / SessionStart (gemini):** unread `agents msg` posts as context, marked
   peer information; none is silent; never blocks.
 - **paths-resolve — prompt:** report existing paths; translate Windows/WSL.
-- **guidance-recall / guidance-path — prompt / Write|Edit (advisory):** query pre-tokenized SQLite FTS5
+- **guidance-recall / guidance-path — prompt / Bash|Write|Edit (advisory):** query pre-tokenized SQLite FTS5
   `state/harness/instruction/guidance.db` configured by `rules/manifest.json` (`claude-code index --write`);
   deduped per session (`guidance/seen`, cleared on compact); never blocks (R40). A prompt is searched for its rarest
   words (stopwords and words in over half the sections dropped); a section needs two of them when the prompt has three
   or more, a score of at least half the best hit's, and at most two sections come from one file by words alone.
-  Path rules arrive at the edit, not at the prompt. Ranking corpus: `TestRankingCorpus` in `internal/agent/instruction`.
+  Path rules arrive at the edit, not at the prompt. `triggers` in the manifest (`commands`, `sections`) load named
+  sections when a Bash command starts with a listed command, after `rtk`, env assignments and `-C <dir>` are stripped
+  from each `&&`/`;`/`|` part; an untriggered command costs one manifest read (0.05 ms measured).
+  Ranking corpus: `TestRankingCorpus` in `internal/agent/instruction`.
 - **codex-agent-route / codex-routing-result / codex-routing-start / codex-subagent-start:** Codex only.
 - **secrets-out / secrets-end — Bash post / SessionEnd:** Claude-only, never block; mask vault credentials
   at equal byte length in output and ended transcripts/subagents/tool results; ended files wait 30s unmodified.

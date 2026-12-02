@@ -372,6 +372,47 @@ func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool
 	}, m, mHash)
 }
 
+// QueryCommand returns the unseen sections the manifest's triggers name for a shell command; no trigger, no db work.
+func QueryCommand(root, workdir, command string, exclude map[string]bool) ([]Hit, error) {
+	m, mHash, err := LoadManifest(root)
+	if err != nil || !m.IsEnabled() {
+		return nil, err
+	}
+	keys := m.triggered(command)
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return nil, err
+	}
+	db, err := openCurrent(root, true, m, mHash)
+	if err != nil || db == nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
+	defer cancel()
+	opts := QueryOptions{WorkDir: workdir, ExcludeKeys: exclude, BudgetChars: m.Budgets.PathChars, MaxSections: maxPathSections}
+	allowHarness, hits := isHarnessDir(root, workdir), map[string]Hit{}
+	for i, key := range keys {
+		file, heading, _ := strings.Cut(key, "#")
+		rows, err := db.QueryContext(ctx, `SELECT file, heading, title, tier, scope, paths_json, tags, when_text, body, chars, priority
+			FROM sections WHERE file = ? AND heading = ?`, file, heading)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			if sec, err := scanSection(rows); err == nil && !skipSection(sec, opts, allowHarness) {
+				hits[key] = Hit{Section: sec, Reason: "command", Score: 2000 - float64(i)} // manifest order
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return rankAndPack(hits, opts, m.Budgets), nil
+}
+
 // QueryPathUsed returns the seen sections a path matches, with no budget or section cap, for "used" marks.
 func QueryPathUsed(root, workdir string, filePaths []string, seen map[string]bool) ([]Hit, error) {
 	m, mHash, err := LoadManifest(root)

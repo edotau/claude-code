@@ -166,8 +166,8 @@ var Registry = []Group{
 	{Name: "guidance", Events: []EventSpec{
 		// Per-prompt dense rule/skill recall from guidance.db; advisory and deduped per session.
 		{Name: "guidance-recall", Event: EventUserPromptSubmit, Budget: 2 * sec, Agents: []string{"codex", "copilot"}, Hosted: []string{"opencode"}},
-		// Deterministic unseen-glob safety net on edits; advisory only (<2ms, never blocks).
-		{Name: "guidance-path", Event: EventPreToolUse, Matcher: "Write|Edit|MultiEdit", Budget: 2 * sec, Agents: []string{"codex", "copilot"}, Hosted: []string{"opencode"}},
+		// Unseen path rules on edits and manifest-triggered sections on shell commands; advisory only, never blocks.
+		{Name: "guidance-path", Event: EventPreToolUse, Matcher: "Bash|Write|Edit|MultiEdit", Budget: 2 * sec, Agents: []string{"codex", "copilot"}, Hosted: []string{"opencode"}},
 	}},
 	{Name: "msg", Events: []EventSpec{
 		// Unread messages arrive as context; gemini (agy) injects only at SessionStart, so it gets the second spec.

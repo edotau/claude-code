@@ -225,3 +225,42 @@ func TestRankingCorpus(t *testing.T) {
 		t.Errorf("mean sections per topical prompt = %.1f, want at most 4", mean)
 	}
 }
+
+// BenchmarkCommandNoTrigger is what every shell command pays when no manifest trigger names it.
+func BenchmarkCommandNoTrigger(b *testing.B) {
+	root := benchRoot(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		if hits, err := QueryCommand(root, root, "rtk ls -la internal && rtk git status --short", nil); err != nil || len(hits) != 0 {
+			b.Fatalf("QueryCommand = %d hits, %v; want none", len(hits), err)
+		}
+	}
+}
+
+// A trigger fires on its command however the shell line wraps it, and on nothing that merely mentions it.
+func TestCommandTriggers(t *testing.T) {
+	root := benchRoot(t)
+	for cmd, want := range map[string]string{
+		"git commit -m x":                           "rules/workflow-tree.md#LAST-MILE",
+		"cd /tmp && rtk git -C /r commit -q -am y":  "rules/workflow-tree.md#LAST-MILE",
+		"FOO=1 go test ./internal/x 2>&1 | tail -3": "rules/testing-guidelines.md#Live first, then tests",
+		"echo git commit":                           "",
+		"git status --short":                        "",
+		"gofmt -l . ; ls":                           "",
+	} {
+		hits, err := QueryCommand(root, root, cmd, nil)
+		if err != nil {
+			t.Fatalf("QueryCommand(%q): %v", cmd, err)
+		}
+		got := ""
+		if len(hits) > 0 {
+			got = hits[0].Key()
+		}
+		if got != want || len(hits) > 1 {
+			t.Errorf("QueryCommand(%q) = %q (%d hits), want %q", cmd, got, len(hits), want)
+		}
+	}
+	if hits, _ := QueryCommand(root, root, "git commit -m x", map[string]bool{"rules/workflow-tree.md#LAST-MILE": true}); len(hits) != 0 {
+		t.Errorf("a section the session has seen came back: %v", hits[0].Key())
+	}
+}

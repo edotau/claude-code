@@ -31,7 +31,56 @@ type Manifest struct {
 	Sources    []SourceSpec        `json:"sources"`
 	RoleTopics map[string][]string `json:"role_topics,omitempty"`
 	Overrides  map[string]Override `json:"overrides,omitempty"`
+	Triggers   []Trigger           `json:"triggers,omitempty"`
 	Migrations []Migration         `json:"migrations,omitempty"`
+}
+
+// Trigger loads Sections ("file#heading" keys) when a shell command starts with one of Commands.
+type Trigger struct {
+	Commands []string `json:"commands"`
+	Sections []string `json:"sections"`
+}
+
+// triggered is the section keys of every trigger a shell command line fires, in manifest order, each once.
+func (m Manifest) triggered(command string) []string {
+	if len(m.Triggers) == 0 {
+		return nil
+	}
+	var out []string
+	for _, call := range commandCalls(command) {
+		for _, t := range m.Triggers {
+			if !slices.ContainsFunc(t.Commands, func(c string) bool { return call == c || strings.HasPrefix(call, c+" ") }) {
+				continue
+			}
+			for _, key := range t.Sections {
+				if !slices.Contains(out, key) {
+					out = append(out, key)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// commandCalls splits a shell line at && || ; | and newlines, and strips each call's env assignments, rtk and -C <dir>.
+func commandCalls(command string) []string {
+	var out []string
+	for _, seg := range strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' || r == '&' || r == '|' }) {
+		f := strings.Fields(seg)
+		for len(f) > 0 && (f[0] == "rtk" || f[0] == "bypass" || strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "-")) {
+			f = f[1:]
+		}
+		for i := 1; i+1 < len(f); i++ {
+			if f[i] == "-C" { // git -C <dir> commit and make -C <dir> name the same command
+				f = slices.Delete(f, i, i+2)
+				i--
+			}
+		}
+		if len(f) > 0 {
+			out = append(out, strings.Join(f, " "))
+		}
+	}
+	return out
 }
 
 // Budgets caps how many dense guidance characters and sections are injected per surface.
@@ -288,6 +337,14 @@ func validateManifestEntries(m *Manifest) error {
 	for file, ov := range m.Overrides {
 		if err := validateOverrideTiers(file, ov); err != nil {
 			return err
+		}
+	}
+	for i, t := range m.Triggers {
+		if len(t.Commands) == 0 || slices.ContainsFunc(t.Commands, func(c string) bool { return strings.TrimSpace(c) == "" }) {
+			return fmt.Errorf("triggers[%d]: needs non-empty commands", i)
+		}
+		if len(t.Sections) == 0 || slices.ContainsFunc(t.Sections, func(k string) bool { return !strings.Contains(k, ".md#") }) {
+			return fmt.Errorf("triggers[%d]: sections must be file.md#heading keys", i)
 		}
 	}
 	for i, mig := range m.Migrations {
