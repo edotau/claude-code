@@ -106,7 +106,27 @@ func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
 	}
 }
 
-// probeUnchecked skips a profile with a current probe cache and probes one whose cache is another schema.
+// rewriteCache decodes the probe cache file, applies edit to its top-level fields and writes it back.
+func rewriteCache(t *testing.T, edit func(top map[string]json.RawMessage)) {
+	t.Helper()
+	b, err := os.ReadFile(catalog.CheckCachePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		t.Fatal(err)
+	}
+	edit(top)
+	if b, err = json.Marshal(top); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog.CheckCachePath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// probeUnchecked skips a profile with a current probe cache and probes one whose entry is missing or another schema.
 func TestProbeUncheckedOnlyStaleProfiles(t *testing.T) {
 	seedDatabricks(t)
 	var probed []string
@@ -121,11 +141,26 @@ func TestProbeUncheckedOnlyStaleProfiles(t *testing.T) {
 	if len(probed) != 0 {
 		t.Fatalf("probed %v with a current cache, want none", probed)
 	}
-	if err := os.WriteFile(catalog.CheckCachePath(), []byte(`{"schema":2,"profiles":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	rewriteCache(t, func(top map[string]json.RawMessage) { top["schema"] = json.RawMessage("2") })
 	probeUnchecked(context.Background())
 	if len(probed) != 1 || probed[0] != "dev" {
 		t.Fatalf("probed %v after a schema change, want [dev] (prod has no listing, qa is signed out)", probed)
+	}
+	// Rewriting under the current schema (the stale file reads as empty), then dropping dev's entry beside qa's.
+	probed = nil
+	seedPassed(t, "dev", "databricks-gpt-6-1-sol")
+	seedPassed(t, "qa", "databricks-gpt-6-1-sol")
+	rewriteCache(t, func(top map[string]json.RawMessage) {
+		var profiles map[string]json.RawMessage
+		if err := json.Unmarshal(top["profiles"], &profiles); err != nil {
+			t.Fatal(err)
+		}
+		delete(profiles, "dev")
+		b, _ := json.Marshal(profiles)
+		top["profiles"] = b
+	})
+	probeUnchecked(context.Background())
+	if len(probed) != 1 || probed[0] != "dev" {
+		t.Fatalf("probed %v with dev's entry missing, want [dev]", probed)
 	}
 }
