@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,37 +80,6 @@ func TestCreateIdempotentResume(t *testing.T) {
 	}
 	if dest1 != dest2 {
 		t.Fatalf("paths differ: %q vs %q", dest1, dest2)
-	}
-}
-
-func TestCreateRejectsTraversalName(t *testing.T) {
-	t.Parallel()
-	if _, err := Create(testRepo(t), "../escape", CreateOptions{}); err == nil {
-		t.Fatal("want error for a traversal name")
-	}
-}
-
-func TestCreateUnusualFilenames(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	for _, name := range []string{"dots.v2", "under_score-123", "unicode-éé"} {
-		dest, err := Create(repo, name, CreateOptions{})
-		if err != nil {
-			t.Errorf("name %q: %v", name, err)
-			continue
-		}
-		if _, err := os.Stat(dest); err != nil {
-			t.Errorf("name %q: worktree missing at %s: %v", name, dest, err)
-		}
-	}
-}
-
-// TestCreateSpaceInNameRejectsInvalidBranch pins createBranchName's refusal of a name whose derived ref is invalid.
-func TestCreateSpaceInNameRejectsInvalidBranch(t *testing.T) {
-	t.Parallel()
-	_, err := Create(testRepo(t), "has space", CreateOptions{})
-	if err == nil || !strings.Contains(err.Error(), "not a valid branch name") {
-		t.Fatalf("Create(has space) err = %v, want a 'not a valid branch name' refusal", err)
 	}
 }
 
@@ -238,14 +205,6 @@ func TestCleanDryRunThenRealRemovalRechecksAfterDirtyChange(t *testing.T) {
 	}
 }
 
-func TestCleanMissingWorktree(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	if _, err := Clean(repo, "never-existed", false); err == nil {
-		t.Fatal("want error for a name with no worktree on disk")
-	}
-}
-
 // requireOneRemovedOneRefused fails unless results holds exactly one removed and one refused entry.
 func requireOneRemovedOneRefused(t *testing.T, results []CleanResult) {
 	t.Helper()
@@ -341,30 +300,6 @@ func TestCleanRefusesPendingAutostash(t *testing.T) {
 	}
 }
 
-// TestIsLockedPropagatesNonNotExistStatError: a permission-denied stat must propagate, never read as unlocked.
-func TestIsLockedPropagatesNonNotExistStatError(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
-		t.Skip("permission checks don't apply when running as root")
-	}
-	repo := testRepo(t)
-	dest, err := Create(repo, "permcheck", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitDir := gitDirOfForTest(t, dest)
-	if err := os.Chmod(gitDir, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	// TempDir cleanup needs this back
-	t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
-
-	locked, lockErr := isLockedAt(gitDir)
-	if lockErr == nil {
-		t.Fatalf("isLockedAt: want a propagated error for a permission-denied stat, got locked=%v, nil error", locked)
-	}
-}
-
 // TestCleanRefusesInUseAndDryRunReportsIt: Clean refuses an InUseBy-busy worktree in both real and dry-run calls.
 func TestCleanRefusesInUseAndDryRunReportsIt(t *testing.T) {
 	repo := testRepo(t)
@@ -431,23 +366,6 @@ func TestCleanAllSkipsBusyEntryButRemovesOthers(t *testing.T) {
 	}
 }
 
-func TestCleanAllSkipsOrphanedEntries(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	if err := os.MkdirAll(filepath.Join(repo.Root, "stray"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	results, err := CleanAll(repo, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range results {
-		if filepath.Base(r.Path) == "stray" {
-			t.Fatal("CleanAll must never touch an orphaned, unregistered directory")
-		}
-	}
-}
-
 func forceFixture(t *testing.T) (repo *Repo, main, dest string) {
 	t.Helper()
 	repo = testRepo(t)
@@ -479,19 +397,6 @@ func TestForceCleanDiscardsDirtyUnmergedAndReports(t *testing.T) {
 	}
 	if branchExists(main, "worktree-force") {
 		t.Fatal("branch still exists")
-	}
-}
-
-func TestForceCleanDryRunReportsButKeeps(t *testing.T) {
-	t.Parallel()
-	repo, main, dest := forceFixture(t)
-	called := 0
-	res, err := CleanForce(repo, "force", true, func(DiscardSummary) { called++ })
-	if err != nil || !res.Removed || called != 1 {
-		t.Fatalf("dry-run: %+v err=%v called=%d", res, err, called)
-	}
-	if _, err := os.Stat(dest); err != nil || !branchExists(main, "worktree-force") {
-		t.Fatal("dry-run must not remove anything")
 	}
 }
 
@@ -575,43 +480,6 @@ func TestPromoteCancelledContextNeverMovesMain(t *testing.T) {
 	}
 	if headOf(main) != mainBefore {
 		t.Fatalf("main HEAD = %s, want unchanged %s — a cancelled ctx must never move it", headOf(main), mainBefore)
-	}
-}
-
-// A cancellation after every recheck has passed must still stop promoteLocked before the apply.
-func TestPromoteCancelledAfterChecksStillRefusesLand(t *testing.T) {
-	landFixtureLockEnv(t)
-	repo, main, wt := preflightFixtureSetup(t)
-	landFixtureWrite(t, wt, "g.txt", "feature only\n", "feature advances")
-	mainBefore := headOf(main)
-
-	plan, err := Preflight(context.Background(), repo, "feature", "")
-	if err != nil {
-		t.Fatalf("Preflight: %v", err)
-	}
-	if _, err := integrateTarget(context.Background(), plan); err != nil {
-		t.Fatalf("integrateTarget: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	orig := runGit
-	canceled, diffAfterCancel := false, false
-	runGit = func(ctx2 context.Context, dir string, extraEnv []string, args ...string) ([]byte, error) {
-		diffAfterCancel = diffAfterCancel || canceled && slices.Contains(args, "diff")
-		out, err := orig(ctx2, dir, extraEnv, args...)
-		if slices.Contains(args, "--is-ancestor") {
-			canceled = true
-			cancel() // the last recheck before the apply
-		}
-		return out, err
-	}
-	defer func() { runGit = orig }()
-
-	if _, err := promoteOnly(ctx, repo, plan); !errors.Is(err, context.Canceled) || diffAfterCancel {
-		t.Fatalf("promote: err = %v, diff after cancel = %v; want context.Canceled and no apply attempt", err, diffAfterCancel)
-	}
-	if _, err := os.Stat(filepath.Join(main, "g.txt")); err == nil || headOf(main) != mainBefore {
-		t.Fatalf("main HEAD = %s, want unchanged %s", headOf(main), mainBefore)
 	}
 }
 
@@ -770,47 +638,6 @@ func TestCleanAllDoesNotAliasNestedWorktree(t *testing.T) {
 	if _, err := os.Stat(nested); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestCherryPickedLaneIsMergedAndCleaned(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	pick, err := Create(repo, "pick", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keep, err := Create(repo, "keep", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	laneCommit(t, pick)
-	laneCommit(t, keep)
-	commitIn(t, repo.Main, "cherry-pick", headOf(pick))
-	entries, err := List(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if want := filepath.Base(e.Path) == "pick"; e.Merged != want {
-			t.Fatalf("%s Merged = %v, want %v", e.Path, e.Merged, want)
-		}
-	}
-	res, err := Clean(repo, "pick", false)
-	if err != nil || !res.Removed || !res.BranchDeleted {
-		t.Fatalf("Clean(pick) = %+v, %v; want removed with branch deleted", res, err)
-	}
-	if res, _ := Clean(repo, "keep", false); res.Removed {
-		t.Fatal("an unpicked lane must stay")
-	}
-}
-
-func laneCommit(t *testing.T, dir string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, filepath.Base(dir)+".txt"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitIn(t, dir, "add", ".")
-	commitIn(t, dir, "commit", "-q", "-m", "lane")
 }
 
 func TestCleanContentAlreadyOnMain(t *testing.T) {

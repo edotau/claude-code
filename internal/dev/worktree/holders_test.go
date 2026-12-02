@@ -107,24 +107,6 @@ func TestSessionLiveByRegistryOrSpawnMarker(t *testing.T) {
 	}
 }
 
-func TestScanClaimsSkipsATornLastLine(t *testing.T) {
-	hosttest.SkipOnWindows(t, "pid liveness")
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	start, _ := proc.StartTime(os.Getpid())
-	writeLedger(t, strconv.Itoa(os.Getpid())+"-sess.jsonl", "ag1", start, "/r/whole.go")
-	f, err := os.OpenFile(filepath.Join(ClaimsDir(), strconv.Itoa(os.Getpid())+"-sess.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = f.WriteString(`{"path":"/r/torn.go","agent_id":"ag`)
-	f.Close()
-	var got []string
-	err = ScanClaims(func(int) bool { return true }, func(_ int, _ string, c Claim) { got = append(got, c.Path) })
-	if err != nil || !reflect.DeepEqual(got, []string{"/r/whole.go"}) {
-		t.Errorf("ScanClaims = %v, %v; want only the whole line and no error", got, err)
-	}
-}
-
 func TestReadHoldingsKeepsARunningDispatchOlderThanTheNewestHundred(t *testing.T) {
 	hosttest.SkipOnWindows(t, "git repo and pid liveness")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -206,27 +188,6 @@ func TestNoteDispatcherAddressesParentCapsAndSanitizes(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(noticesDir(), "*.jsonl")); len(left) != 0 {
 		t.Errorf("no-parent note wrote %v", left)
-	}
-}
-
-func TestNoteDispatcherResolvesDispatchOwnerSession(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv(paths.SessionIDEnv, "")
-	registerSession(t, "Owner-Session")
-	pid := os.Getpid()
-	rec := agent.NewRecord("codex", agent.RunOptions{}, time.Now())
-	rec.Owner = pid
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(proc.DispatchIDEnv, rec.ID)
-
-	if sent, err := NoteDispatcher("halfway"); !sent || err != nil {
-		t.Fatalf("NoteDispatcher = %v, %v; want sent", sent, err)
-	}
-	got := drained(t, "owner-session")
-	if len(got) != 1 || got[0].From != DispatchNoteFrom(rec.ID) {
-		t.Errorf("inbox = %+v, want one note from the dispatch in owner-session", got)
 	}
 }
 

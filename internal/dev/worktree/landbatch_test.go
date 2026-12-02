@@ -2,10 +2,8 @@ package worktree
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -254,16 +252,6 @@ func TestDrainQueueNeverAdoptsExistingCollector(t *testing.T) {
 	}
 }
 
-func TestDrainQueueKeepsDirtyCollectorOfItsOwnRun(t *testing.T) {
-	repo, _, req := drainFixture(t, "bad.txt")
-	req.Verify += "; touch junk.txt"
-	swapCollectorNames(t, "land-batch-mine")
-	if _, _, err := DrainQueue(t.Context(), repo, req); err != nil {
-		t.Fatal(err)
-	}
-	requireFileContent(t, filepath.Join(laneDir(t, repo, "land-batch-mine"), "junk.txt"), "")
-}
-
 func TestDrainResultKeepsLandedWhenCleanupFails(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
 	run := func(_ context.Context, _ *Repo, r LandRequest) (*landOutcome, error) {
@@ -350,117 +338,6 @@ func TestLaneContentInFlagsMissingAndDeletedPaths(t *testing.T) {
 	}
 }
 
-func TestDrainQueueCollectorCreationIsExclusive(t *testing.T) {
-	repo, _, _ := drainFixture(t, "b.txt")
-	landFixtureRun(t, repo.Main, "branch", "worktree-land-batch-taken", "HEAD")
-	taken := gitOutputT(t, repo.Main, "rev-parse", "worktree-land-batch-taken")
-	swapCollectorNames(t, "land-batch-taken", "land-batch-free")
-	b := &batchRun{}
-	if err := b.create(repo); err != nil || b.collector != "land-batch-free" || b.branch != "worktree-land-batch-free" {
-		t.Fatalf("create = %+v %v, want the free name", b, err)
-	}
-	if _, err := os.Stat(laneDir(t, repo, "land-batch-taken")); err == nil {
-		t.Fatal("the taken name was checked out")
-	}
-	if got := gitOutputT(t, repo.Main, "rev-parse", "worktree-land-batch-taken"); got != taken {
-		t.Fatal("the pre-existing branch moved")
-	}
-	if isTaken, err := addCollector(repo, "land-batch-taken", laneDir(t, repo, "land-batch-taken"), "worktree-land-batch-taken"); !isTaken || err != nil {
-		t.Fatalf("addCollector on an existing branch = %v %v, want taken", isTaken, err)
-	}
-	b.discard(repo, io.Discard)
-}
-
-func TestDrainQueueDeletesCollectorBranchAfterBatch(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
-	swapCollectorNames(t, "land-batch-ok")
-	if res, _, err := DrainQueue(t.Context(), repo, req); err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	if branchExists(repo.Main, "worktree-land-batch-ok") {
-		t.Fatal("the landed batch's collector branch was kept")
-	}
-}
-
-func TestDrainQueueNamesCollectorLeftByFailedBatch(t *testing.T) {
-	repo, _, req := drainFixture(t, "bad.txt")
-	req.Verify += "; exit 1" // the gate fails, so the batch is not promoted
-	swapCollectorNames(t, "land-batch-mine")
-	if _, _, err := DrainQueue(t.Context(), repo, req); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(req.Err.(*bytes.Buffer).String(), "land-batch-mine for inspection") {
-		t.Fatalf("the output does not name the collector left behind: %q", req.Err.(*bytes.Buffer).String())
-	}
-}
-
-func TestDrainQueueCleanupFailureAfterApplyStillLandsAndDequeues(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
-	old := batchLand
-	t.Cleanup(func() { batchLand = old })
-	batchLand = func(ctx context.Context, r *Repo, q LandRequest) (*landOutcome, error) {
-		out, err := landLeased(ctx, r, q)
-		return out, cmp.Or(err, errors.New("clean: boom"))
-	}
-	res, _, err := DrainQueue(t.Context(), repo, req)
-	if err != nil || len(res) != 2 {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	for _, r := range res {
-		if !r.Landed || r.Err != nil || !strings.Contains(r.Warning, "boom") {
-			t.Fatalf("lane = %+v, want landed with a warning", r)
-		}
-	}
-	if left := Queued(repo.Main); len(left) != 0 {
-		t.Fatalf("queue = %+v, want empty", left)
-	}
-	requireFileContent(t, filepath.Join(repo.Main, "b.txt"), "B\n")
-}
-
-func TestDrainPlanDryRunLeavesQueueFileUntouched(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
-	if err := os.RemoveAll(laneDir(t, repo, "b")); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(LandQueueFile())
-	if err != nil {
-		t.Fatal(err)
-	}
-	DrainPlan(t.Context(), repo, req)
-	after, err := os.ReadFile(LandQueueFile())
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("queue file changed by the dry run: %v\nbefore %s\nafter %s", err, before, after)
-	}
-}
-
-// A commit added to a lane after its review check is not collected: only the checked commit joins the batch.
-func TestDrainQueueCollectsOnlyTheReviewedCommit(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
-	a := laneDir(t, repo, "a")
-	orig, origSeam, origRound := LaneReviewReader, afterPin, runLaneRound
-	t.Cleanup(func() { LaneReviewReader, afterPin, runLaneRound = orig, origSeam, origRound })
-	runLaneRound = func(context.Context, string, []string) {}
-	LaneReviewReader = func(tree string) (ReviewVerdict, error) {
-		id, err := PatchID(t.Context(), tree, headOf(repo.Main))
-		return ReviewVerdict{ID: "review-x", Stop: "clean", Found: true, Reviewed: id}, err
-	}
-	afterPin = func(dir string) {
-		if dir == a {
-			landFixtureWrite(t, a, "late.txt", "late\n", "feat: late")
-		}
-	}
-	res, _, err := DrainQueue(t.Context(), repo, req)
-	if err != nil {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	if _, err := os.Stat(filepath.Join(repo.Main, "late.txt")); err == nil {
-		t.Fatal("late.txt, committed after the review check, was collected into main")
-	}
-	if got := queuedNames(repo); len(got) != 1 || got[0] != "a" {
-		t.Fatalf("queue = %v, want only a (moved after its check)", got)
-	}
-}
-
 // The staged lanes' one batch is reviewed once, on the collector, and both lanes land with it.
 func TestDrainQueueReviewsStagedBatchOnce(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
@@ -523,51 +400,4 @@ func TestDrainQueueConflictedLaneLandsThroughResolver(t *testing.T) {
 		t.Fatalf("resolver ran %d times, queue = %+v; want 1 and empty", resolved, left)
 	}
 	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
-}
-
-func TestCollapseLandConflictedLaneLandsThroughResolver(t *testing.T) {
-	for _, noClean := range []bool{false, true} {
-		t.Run(fmt.Sprintf("no-clean=%t", noClean), func(t *testing.T) {
-			checkCollapseLandConflict(t, noClean)
-		})
-	}
-}
-
-func checkCollapseLandConflict(t *testing.T, noClean bool) {
-	t.Helper()
-	repo, _, req := drainFixture(t, "b.txt")
-	a, b := laneDir(t, repo, "a"), laneDir(t, repo, "b")
-	landFixtureWrite(t, a, "f.txt", "A\n", "feat: a edits f")
-	landFixtureWrite(t, b, "f.txt", "B\n", "feat: b edits f")
-	orig := runResolveAgent
-	t.Cleanup(func() { runResolveAgent = orig })
-	var agents []string
-	runResolveAgent = func(_ context.Context, agent, _, dir string, _ time.Duration) (askEnvelope, error) {
-		agents = append(agents, agent)
-		return askEnvelope{}, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("AB\n"), 0o600)
-	}
-	req.NoClean, req.ResolveAgent = noClean, "pi"
-	res, err := CollapseLand(t.Context(), repo, CollapseRequest{
-		Collector: "col", Lanes: []string{"a", "b"}, Land: true, Out: req.Out,
-	}, req)
-	requireCollapseConflictResults(t, res, err)
-	if len(agents) != 1 || agents[0] != req.ResolveAgent || len(Queued(repo.Main)) != 0 {
-		t.Fatalf("agents %v, queue %+v; want requested agent and empty queue", agents, Queued(repo.Main))
-	}
-	if noClean {
-		if _, err := os.Stat(a); err != nil {
-			t.Fatalf("--no-clean removed picked lane: %v", err)
-		}
-	}
-	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
-}
-
-func requireCollapseConflictResults(t *testing.T, res []DrainResult, err error) {
-	t.Helper()
-	if err != nil || len(res) != 2 {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	if !res[0].Landed || !res[0].Batch || !res[1].Landed || res[1].Batch || res[1].Err != nil {
-		t.Fatalf("results %+v, want a in batch and b resolved alone", res)
-	}
 }

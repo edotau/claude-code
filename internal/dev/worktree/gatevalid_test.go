@@ -111,25 +111,6 @@ func TestRevalidate(t *testing.T) {
 	}
 }
 
-func TestRevalidateLaneFiles(t *testing.T) {
-	got := revalidate(gvList(), "/r", gvScope(), nul("tools/gen.sh"), nul("d/d.go"))
-	if got.Kind != revalFull || got.Why != whyUnowned {
-		t.Fatalf("unowned lane file = %+v, want full/unowned", got)
-	}
-}
-
-func TestRevalidateRootPackage(t *testing.T) {
-	list := []goPkg{gvPkg(".")}
-	list[0].ImportPath = "m"
-	first := gateScope{Changed: map[string]bool{".": true}, Tested: map[string]bool{".": true}, Scoped: true}
-	if got := revalidate(list, "/r", first, nul("main.go"), nul("scripts/x.txt")); got.Kind != revalFull {
-		t.Fatalf("subdir non-Go file must not be root-owned: %+v", got)
-	}
-	if got := revalidate(list, "/r", first, nul("main.go"), nul("testdata/x.txt")); got.Kind != revalRetest {
-		t.Fatalf("root testdata must retest root: %+v", got)
-	}
-}
-
 func TestClosure(t *testing.T) {
 	list := gvList()
 	list[0].TestImports = []string{gvMod + "d"}

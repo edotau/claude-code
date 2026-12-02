@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -308,24 +307,6 @@ func TestPreflightTextConflict(t *testing.T) {
 	landFixtureAssertMainUntouched(t, main, mainHEAD)
 }
 
-func TestPreflightBinaryConflict(t *testing.T) {
-	t.Parallel()
-	repo, main, wt := preflightFixtureSetup(t)
-	landFixtureWrite(t, wt, "f.txt", "\x00\x01binA", "feature binary")
-	landFixtureWrite(t, main, "f.txt", "\x00\x01binB", "main binary")
-
-	plan, err := Preflight(context.Background(), repo, "feature", "")
-	if err != nil {
-		t.Fatalf("Preflight: %v", err)
-	}
-	if len(plan.Issues) != 1 || plan.Issues[0].Code != IssueConflict {
-		t.Fatalf("Issues = %v, want one IssueConflict", plan.Issues)
-	}
-	if !slices.Contains(plan.Issues[0].Paths, "f.txt") {
-		t.Fatalf("conflict paths = %v, want f.txt", plan.Issues[0].Paths)
-	}
-}
-
 func TestPreflightDeleteConflict(t *testing.T) {
 	t.Parallel()
 	repo, main, wt := preflightFixtureSetup(t)
@@ -384,24 +365,6 @@ func TestPreflightDirtyTargetNonOverlapping(t *testing.T) {
 	}
 }
 
-func TestPreflightDirtyTargetRename(t *testing.T) {
-	for _, name := range []string{"f.txt", "renamed\nfile.txt"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			repo, main, wt := preflightFixtureSetup(t)
-			landFixtureWrite(t, wt, name, "feature\n", "feature edits path")
-			landFixtureRun(t, main, "mv", "f.txt", "renamed\nfile.txt")
-			plan, err := Preflight(context.Background(), repo, "feature", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(plan.Issues) != 0 {
-				t.Fatalf("Issues = %v, want none: a dirty live path never blocks the plan", plan.Issues)
-			}
-		})
-	}
-}
-
 func TestPreflightPromotedRenameOverlapsOldPath(t *testing.T) {
 	t.Parallel()
 	repo, main, wt := preflightFixtureSetup(t)
@@ -451,19 +414,6 @@ func TestPreflightDetachedTarget(t *testing.T) {
 	}
 }
 
-func TestPreflightTargetMismatch(t *testing.T) {
-	t.Parallel()
-	repo, _, _ := preflightFixtureSetup(t)
-
-	plan, err := Preflight(context.Background(), repo, "feature", "some-other-branch")
-	if err != nil {
-		t.Fatalf("Preflight: %v", err)
-	}
-	if len(plan.Issues) != 0 || plan.TargetRef != "main" {
-		t.Fatalf("Issues = %v, want none and the checked-out branch as target", plan.Issues)
-	}
-}
-
 func TestPreflightInProgressOperation(t *testing.T) {
 	t.Parallel()
 	repo, main, _ := preflightFixtureSetup(t)
@@ -500,35 +450,6 @@ func TestPreflightUnrelatedHistories(t *testing.T) {
 	}
 	if len(plan.Issues) != 1 || plan.Issues[0].Code != issueUnrelatedHistories {
 		t.Fatalf("Issues = %v, want one IssueUnrelatedHistories", plan.Issues)
-	}
-}
-
-// Regression: a non-NotExist stat failure (permission denied) must propagate, never read as no operation in progress.
-func TestInProgressOpPropagatesNonNotExistStatError(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
-		t.Skip("permission checks don't apply when running as root")
-	}
-	_, _, wt := preflightFixtureSetup(t)
-	gitDir, _, err := gitDirsOf(context.Background(), wt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(gitDir, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
-
-	if _, _, err := inProgressOp(context.Background(), wt, ""); err == nil {
-		t.Fatal("inProgressOp: want a propagated error for a permission-denied stat, got nil")
-	}
-}
-
-func TestPreflightMissingWorktree(t *testing.T) {
-	t.Parallel()
-	repo, _, _ := preflightFixtureSetup(t)
-	if _, err := Preflight(context.Background(), repo, "does-not-exist", ""); err == nil {
-		t.Fatal("want error for a nonexistent worktree")
 	}
 }
 

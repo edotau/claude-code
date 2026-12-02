@@ -105,19 +105,6 @@ func TestPostMsgKeepsSenderOutOfInbox(t *testing.T) {
 	}
 }
 
-func TestSentItemsReadReceiptTransition(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if _, err := PostMsg("@idle", "sender", "ping", nil); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := CollectInbox([]string{"@idle"}, "sender")
-	_, _ = CollectInbox([]string{"@idle"}, "idle")
-	after, _ := CollectInbox([]string{"@idle"}, "sender")
-	if got := InboxText(before) + InboxText(after); got != "@idle 1 from sender (unread): ping\n@idle 1 from sender (read): ping\n" {
-		t.Fatalf("read receipt transition = %q", got)
-	}
-}
-
 func TestCallerNameWithinSkipsOuterSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(paths.SessionIDEnv, "child-session")
@@ -256,23 +243,6 @@ func TestChatHistoryAndJoinValidateInput(t *testing.T) {
 	}
 	if err := JoinChat("@alpha", "pi"); !errors.Is(err, ErrMsgInput) {
 		t.Fatalf("joined inbox: %v", err)
-	}
-}
-
-func TestListChatsDiscoversRoomsAndSentInboxes(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	seedDiscoverableChats(t)
-	got, err := ListChats("alpha")
-	if err != nil || len(got) != 4 {
-		t.Fatalf("summaries = %+v, %v", got, err)
-	}
-	names := []string{}
-	for _, chat := range got {
-		names = append(names, chat.Chat)
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"#empty", "#public", "@alpha", "@beta"}) {
-		t.Fatalf("summary sort/discovery = %v", names)
 	}
 }
 

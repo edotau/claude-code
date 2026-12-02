@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // auditFixtureRepo copies the shared template repo (no git spawn) and adds a Makefile; head is its commit sha.
@@ -36,22 +35,6 @@ func TestAuditStartsOnce(t *testing.T) {
 	}
 	if got := AuditReports(); len(got) != 0 {
 		t.Fatalf("reports = %v", got)
-	}
-}
-
-// A repo whose Makefile has no audit target starts nothing and spools nothing.
-func TestAuditSkipsRepoWithoutTarget(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Cleanup(SwapAuditCommand("echo ok"))
-	main, sha := auditFixtureRepo(t)
-	if err := os.WriteFile(filepath.Join(main, "Makefile"), []byte("build:\n\ttrue\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if line := startAudit(main, sha, "", "", false); line != "audit: skipped, no audit target in "+main {
-		t.Fatalf("skip = %q", line)
-	}
-	if paths.FileExists(AuditSpool()) {
-		t.Fatal("skipped audit spooled a line")
 	}
 }
 

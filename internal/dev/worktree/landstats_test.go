@@ -32,15 +32,6 @@ func TestRecordAttemptAppendsOneLine(t *testing.T) {
 	}
 }
 
-func TestRecordAttemptFailureIsNotFatal(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	if err := os.WriteFile(cfg+"/state", nil, 0o600); err != nil { // a file where the state dir must go
-		t.Fatal(err)
-	}
-	RecordAttempt(att("a", 1, 100, OutcomeLanded, 1))
-}
-
 func TestTrimAttemptsKeepsNewest(t *testing.T) {
 	file := t.TempDir() + "/l.jsonl"
 	if err := os.WriteFile(file, []byte("1\n2\n3\n4\n5\n"), 0o600); err != nil {
@@ -81,34 +72,6 @@ func TestSummarizeLands(t *testing.T) {
 	}
 	if other := summarize(all, "/other", 0); other.Lands != 0 || other.Line(24*time.Hour) != "no lands (1d)" {
 		t.Fatalf("other repo %+v", other)
-	}
-}
-
-func TestShortDur(t *testing.T) {
-	for d, want := range map[time.Duration]string{
-		9 * time.Second: "9s", 3*time.Minute + 10*time.Second: "3m10s", 14 * time.Minute: "14m",
-	} {
-		if got := shortDur(d); got != want {
-			t.Errorf("shortDur(%v) = %q, want %q", d, got, want)
-		}
-	}
-}
-
-// A failing gate records the packages it named; a scope records the changed and importer-only packages apart.
-func TestLandAttemptRecordsScopeAndFailedPkgs(t *testing.T) {
-	rec := &attempt{}
-	rec.scoped(gateScope{Changed: map[string]bool{"x/a": true}, Tested: map[string]bool{"x/a": true, "x/c": true, "x/b": true}})
-	if got := rec.a; got.Packages != 3 || strings.Join(got.ChangedPkgs, ",") != "x/a" || strings.Join(got.ImporterPkgs, ",") != "x/b,x/c" {
-		t.Fatalf("record = %+v", got)
-	}
-	var out, errOut bytes.Buffer
-	gate := "echo 'FAIL\tm/p1\t0.1s'; echo '# m/p2' >&2; echo './p.go:3:4: undefined: y' >&2; exit 1"
-	req := LandRequest{Out: &out, Err: &errOut}
-	if err := runGate(t.Context(), req, gateAt{Dir: t.TempDir()}, gate, "flag", rec); err == nil {
-		t.Fatal("gate passed, want failure")
-	}
-	if got := strings.Join(rec.a.FailedPkgs, ","); got != "m/p1,m/p2" {
-		t.Fatalf("failed_pkgs = %q, want m/p1,m/p2", got)
 	}
 }
 

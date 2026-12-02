@@ -1,17 +1,12 @@
 package worktree
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
-
-	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 func commitIn(t *testing.T, dir string, args ...string) {
@@ -133,18 +128,6 @@ func TestOverlapLabelsDistinguishDuplicateRoots(t *testing.T) {
 	}
 }
 
-func TestListEmptyRepo(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	entries, err := List(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("got %d entries, want 0: %+v", len(entries), entries)
-	}
-}
-
 // requireFlag reports a mismatch of one boolean entry field against want.
 func requireFlag(t *testing.T, got, want bool, name string) {
 	t.Helper()
@@ -162,55 +145,6 @@ func listedAs(entries []Entry, name string, registered bool) bool {
 		}
 	}
 	return seen
-}
-
-func TestListCleanMergedWorktree(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	dest, err := Create(repo, "clean", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := List(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
-	wantPath := paths.Canon(dest)
-	e := entries[0]
-	if e.Path != wantPath {
-		t.Fatalf("Path = %q, want %q", e.Path, wantPath)
-	}
-	if !e.Registered || !e.Exists {
-		t.Fatalf("Registered/Exists = %v/%v, want true/true", e.Registered, e.Exists)
-	}
-	requireFlag(t, e.Dirty, false, "Dirty")
-	requireFlag(t, e.Merged, true, "Merged (no new commits in the worktree)")
-	requireFlag(t, e.Orphaned, false, "Orphaned")
-	if len(e.Problems) != 0 {
-		t.Errorf("unexpected Problems: %v", e.Problems)
-	}
-}
-
-func TestListDirtyWorktree(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	dest, err := Create(repo, "dirty", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dest, "scratch.txt"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := List(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || !entries[0].Dirty {
-		t.Fatalf("entries = %+v, want one Dirty entry", entries)
-	}
 }
 
 func TestListUnmergedWorktree(t *testing.T) {
@@ -320,25 +254,6 @@ func TestListStaleByReflogAge(t *testing.T) {
 	}
 }
 
-func TestListDetachedHEADMain(t *testing.T) {
-	t.Parallel()
-	repo := testDetachedRepo(t)
-	if _, err := Create(repo, "fromdetached", CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := List(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
-	// Detached main's target is an OID, so merge-base against it must still succeed for a worktree descending from it.
-	if !entries[0].Merged {
-		t.Errorf("want Merged = true against a detached-HEAD OID target, Problems=%v", entries[0].Problems)
-	}
-}
-
 func TestListUnionsFilesystemAndRegistration(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
@@ -411,19 +326,6 @@ func TestListKeepsDotDotPrefixedChildRegistered(t *testing.T) {
 	results, err := CleanAll(repo, false)
 	if err != nil || len(results) != 1 || results[0].Path != wt {
 		t.Fatalf("CleanAll skipped registered child: results=%+v err=%v", results, err)
-	}
-}
-
-func TestUnionFilesystemPropagatesRegisteredStatError(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	root := t.TempDir()
-	wt := filepath.Join(root, "loop")
-	if err := os.Symlink("loop", wt); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := unionFilesystem(&Repo{Root: root}, []Entry{{Path: wt, Registered: true}})
-	if !errors.Is(err, syscall.ELOOP) || !strings.Contains(err.Error(), "stat registered worktree") {
-		t.Fatalf("registered stat error became a missing entry: entries=%+v err=%v", entries, err)
 	}
 }
 

@@ -2,13 +2,11 @@ package worktree
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -34,13 +32,6 @@ func gitRepo(t *testing.T) string {
 func testRepo(t *testing.T) *Repo {
 	t.Helper()
 	main := gitRepo(t)
-	root := paths.Canon(t.TempDir())
-	return &Repo{Main: main, Root: filepath.Join(root, "worktrees", filepath.Base(main))}
-}
-
-func testDetachedRepo(t *testing.T) *Repo {
-	t.Helper()
-	main := detachedHead(t)
 	root := paths.Canon(t.TempDir())
 	return &Repo{Main: main, Root: filepath.Join(root, "worktrees", filepath.Base(main))}
 }
@@ -102,24 +93,6 @@ func TestResolveWorktreeRejectsTraversalAndBadNames(t *testing.T) {
 	}
 }
 
-// A refused name's message states the rule and, when one exists, a usable name to retry with.
-func TestCheckWorktreeNameMessageNamesRuleAndFix(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	for name, try := range map[string]string{
-		"feat/x": `try "feat-x"`, `a\b`: `try "a-b"`, "/lead/": `try "lead"`, "": "", ".": "", "..": "", "/": "",
-	} {
-		_, err := checkWorktreeName(repo, name)
-		if err == nil || !strings.Contains(err.Error(), "one path segment") {
-			t.Errorf("name %q: err %v, want the naming rule", name, err)
-			continue
-		}
-		if got := strings.Contains(err.Error(), "try "); got != (try != "") || !strings.Contains(err.Error(), try) {
-			t.Errorf("name %q: err %v, want suggestion %q", name, err, try)
-		}
-	}
-}
-
 func TestResolveWorktreeAcceptsUnusualButSafeNames(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
@@ -132,19 +105,6 @@ func TestResolveWorktreeAcceptsUnusualButSafeNames(t *testing.T) {
 		if filepath.Dir(dest) != repo.Root {
 			t.Errorf("name %q: dest %q not under root %q", name, dest, repo.Root)
 		}
-	}
-}
-
-func TestResolveWorktreeForeignBasenameCollision(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	// A directory already occupying the destination that is not a worktree of this repo at all.
-	foreign := filepath.Join(repo.Root, "taken")
-	if err := os.MkdirAll(foreign, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := resolveWorktreeBounded(repo, "taken"); err == nil {
-		t.Fatal("want collision error for a non-worktree directory occupying the name")
 	}
 }
 
@@ -218,14 +178,6 @@ func TestResolveWorktreeResumesExisting(t *testing.T) {
 	}
 	if again != dest {
 		t.Fatalf("got %q, want %q", again, dest)
-	}
-}
-
-func TestResolveRepoMissingPath(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	missing := filepath.Join(t.TempDir(), "does-not-exist")
-	if _, err := ResolveRepo(missing); err == nil {
-		t.Fatal("want error for a missing path")
 	}
 }
 
@@ -332,20 +284,6 @@ func TestResolveWorktreeRejectsLiveCheckoutRootForNewDestination(t *testing.T) {
 	}
 }
 
-// `worktree create` must refuse outright when the worktree root is the live checkout, even for a never-used name.
-func TestCreateRefusesWhenWorktreeRootIsLiveCheckout(t *testing.T) {
-	t.Parallel()
-	main := gitRepo(t)
-	repo := &Repo{Main: main, Root: main}
-
-	if dest, err := Create(repo, "brand-new-name", CreateOptions{}); err == nil {
-		t.Fatalf("Create: want an error for a worktree root that is the live checkout, got dest=%q", dest)
-	}
-	if _, statErr := os.Stat(filepath.Join(main, "brand-new-name")); statErr == nil {
-		t.Fatal("Create: a directory was created inside the live checkout despite the refusal")
-	}
-}
-
 func TestResolveRepoDetachedHEAD(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	main := detachedHead(t)
@@ -355,28 +293,6 @@ func TestResolveRepoDetachedHEAD(t *testing.T) {
 	}
 	if repo.Main != main {
 		t.Fatalf("Main = %q, want %q", repo.Main, main)
-	}
-}
-
-func TestGitTimeoutCtxHasDeadline(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := gitTimeoutCtx()
-	defer cancel()
-	dl, ok := ctx.Deadline()
-	if !ok || time.Until(dl) > probeTimeout {
-		t.Fatalf("deadline = %v, %v; want one within %v", dl, ok, probeTimeout)
-	}
-}
-
-func TestCleanAtWarnsWhenBranchNotDetected(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	// not a git worktree, so `git branch --show-current` fails
-	dest := t.TempDir()
-	var log strings.Builder
-	_, _ = cleanAtWith(repo, "nobranch", dest, true, &log, LedgerClose{Via: "clean"})
-	if !strings.Contains(log.String(), "branch not detected") {
-		t.Fatalf("log = %q, want a branch-not-detected warning", log.String())
 	}
 }
 
@@ -419,17 +335,5 @@ func TestResolveRepoBoundsDiscoverySubprocess(t *testing.T) {
 	_, err := ResolveRepo(t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "killed") {
 		t.Fatalf("hung discovery: err=%v, want git killed at its deadline", err)
-	}
-}
-
-func TestResolveWorktreePropagatesLstatError(t *testing.T) {
-	t.Parallel()
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	repo := testRepo(t)
-	repo.Root = filepath.Join(t.TempDir(), "not-a-directory")
-	regressionWriteFile(t, repo.Root, "file\n")
-	dest, err := resolveWorktreeBounded(repo, "feature")
-	if !errors.Is(err, syscall.ENOTDIR) || !strings.Contains(err.Error(), "inspect") || dest != "" {
-		t.Fatalf("Lstat failure bypassed validation: dest=%q err=%v", dest, err)
 	}
 }

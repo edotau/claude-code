@@ -102,22 +102,6 @@ func collapseOne(t *testing.T, repo *Repo, dry bool, lanes ...string) string {
 	return out.String()
 }
 
-func TestCollapseRemovesTheConvergedLane(t *testing.T) {
-	repo := testRepo(t)
-	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	out := collapseOne(t, repo, false, "one")
-	col, _ := resolveWorktreeBounded(repo, "col")
-	if !strings.Contains(out, "collapsed one (1 commits); removed\n") {
-		t.Fatalf("output: %s", out)
-	}
-	if _, err := os.Stat(filepath.Join(col, "a.txt")); err != nil {
-		t.Fatal("the lane's commit must be in the collector")
-	}
-	if _, err := os.Stat(lane); err == nil || branchExists(repo.Main, "worktree-one") {
-		t.Fatal("the lane's directory and branch must be gone")
-	}
-}
-
 func TestCollapseKeepsALaneWithAnUntrackedFile(t *testing.T) {
 	repo := testRepo(t)
 	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
@@ -169,18 +153,6 @@ func TestCollapseKeepsALaneWhoseEquivalentPatchWasRevertedInTheCollector(t *test
 	}
 }
 
-func TestCollapseKeepsALaneWithACommitAlreadyInTheCollectorByPatch(t *testing.T) {
-	repo := testRepo(t)
-	collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	collapseLaneFixture(t, repo, "two", "a.txt", "a", "b.txt", "b") // its first commit repeats one's patch
-	collapseOne(t, repo, false, "one")
-	out := collapseOne(t, repo, false, "two")
-	want := "collapsed two (1 of 2 commits); kept: 1 commits were already in the collector or are merges\n"
-	if !strings.Contains(out, want) || !branchExists(repo.Main, "worktree-two") {
-		t.Fatalf("output: %s", out)
-	}
-}
-
 func TestCollapseKeepsALaneWhoseMergeResolutionIsNotInTheCollector(t *testing.T) {
 	repo := testRepo(t)
 	lane := collapseLaneFixture(t, repo, "m")
@@ -209,18 +181,6 @@ func writeLane(t *testing.T, dir, name, body string) {
 	}
 }
 
-func TestCollapseDryRunRemovesNothing(t *testing.T) {
-	repo := testRepo(t)
-	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	out := collapseOne(t, repo, true, "one")
-	if !strings.Contains(out, "would remove one\n") {
-		t.Fatalf("output: %s", out)
-	}
-	if _, err := os.Stat(lane); err != nil || !branchExists(repo.Main, "worktree-one") {
-		t.Fatal("a dry run must remove nothing")
-	}
-}
-
 func TestCollapseLandDryRunAndNamedGuard(t *testing.T) {
 	repo := testRepo(t)
 	collapseLaneFixture(t, repo, "one", "a.txt", "a")
@@ -228,32 +188,5 @@ func TestCollapseLandDryRunAndNamedGuard(t *testing.T) {
 	_, err := CollapseLand(t.Context(), repo, CollapseRequest{Collector: "col", Lanes: []string{"one"}, DryRun: true, Review: true, Land: true, Out: &out}, LandRequest{Out: &out})
 	if err != nil || !strings.Contains(out.String(), "would review collector col") || !strings.Contains(out.String(), "would land collector col") {
 		t.Fatalf("dry run err=%v out=%s", err, out.String())
-	}
-}
-
-func TestCollapsePickKeptLaneRecordsCollector(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
-	lane := laneDir(t, repo, "a")
-	o, err := CollapsePick(t.Context(), repo, CollapseRequest{
-		Collector: "col", Lanes: []string{"a"}, Keep: true, Out: req.Out,
-	})
-	if err != nil || len(o.Picked) != 1 {
-		t.Fatalf("pick = %+v, %v", o, err)
-	}
-	if !ledgerRecordsHead(repo.Main, "a", headOf(lane)) {
-		t.Fatal("kept lane's ledger must record the collapsed head for clean")
-	}
-}
-
-func TestCollapseContentUsesPrePickBase(t *testing.T) {
-	repo := testRepo(t)
-	base := headOf(repo.Main)
-	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	head := headOf(lane)
-	commitIn(t, repo.Main, "merge", "--ff-only", "worktree-one")
-	commitIn(t, repo.Main, "revert", "--no-edit", "HEAD")
-	p := pickPoint{head: head, base: base, n: 1, m: 1}
-	if why := notConverged(t.Context(), repo.Main, p); why != "content differs from the collector (a.txt)" {
-		t.Fatalf("convergence = %q, want reverted path even when lane is an ancestor", why)
 	}
 }

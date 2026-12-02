@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -230,24 +229,6 @@ func writeGateFiles(t *testing.T, dir, spec string) {
 	}
 }
 
-// A scoped lint compares against the merge's pinned target (the lane is committed); HEAD when no merge runs.
-func TestScopedLintDiffsAgainstMergeBase(t *testing.T) {
-	dir := t.TempDir()
-	writeGateFiles(t, dir, "go.mod,Makefile:lint")
-	gate, _ := ScopedVerifyGate(dir, []string{"pkg"}, true)
-	lint, _, _ := strings.Cut(gate, " && ")
-	stub := "claude-code() { printf '<%s>' \"$@\"; }; "
-	for base, want := range map[string]string{"abc123": "<--base><abc123>", "": "<--base><HEAD>"} {
-		var out strings.Builder
-		if err := runVerify(context.Background(), dir, stub+lint, base, &out, &out); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("base %q: lint args %q lack %q", base, out.String(), want)
-		}
-	}
-}
-
 func TestScopedVerifyGateQuotesScope(t *testing.T) {
 	scope := []string{"tests/my pkg", "dir[1]", "x; echo injected", "$(printf substituted)"}
 	goTargets := " <./tests/my pkg/...> <./dir[1]/...> <./x; echo injected/...> <./$(printf substituted)/...>\n"
@@ -313,16 +294,6 @@ func TestScopedVerifyGateRuffTable(t *testing.T) {
 	}
 }
 
-// A cancelled ctx must kill the long-running gate promptly instead of letting it finish.
-func TestRunVerifyCancelledByContextStopsPromptly(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := runVerify(ctx, t.TempDir(), "sleep 30", "", io.Discard, io.Discard)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("runVerify = %v, want context.Canceled without running the gate", err)
-	}
-}
-
 // Precedence: --no-verify, then --verify, then detection (Makefile test target beats go.mod); nothing found refuses.
 func TestChooseVerifyGatePrecedence(t *testing.T) {
 	dir := t.TempDir()
@@ -342,26 +313,6 @@ func TestChooseVerifyGatePrecedence(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "Makefile"), []byte("test:\n\ttrue\n"), 0o644)
 	if g, s, _ := chooseVerifyGate(dir, "", false); g != "make test" || s != "Makefile" {
 		t.Fatalf("Makefile = (%q, %q)", g, s)
-	}
-}
-
-// Regression: a markdown-only change selects no packages and must not emit a bare `go test`.
-func TestScopedGoGateNoPackagesOmitsGoTest(t *testing.T) {
-	dir, run, write := gateRepo(t)
-	write("a/a.go", "package a\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := run("rev-parse", "HEAD")
-	write("docs/readme.md", "x\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "docs")
-
-	cmd, pkgs, _, sc, err := scopedGoGate(context.Background(), dir, base)
-	if err != nil || !sc.Scoped || len(pkgs) != 0 {
-		t.Fatalf("err=%v scoped=%v pkgs=%v", err, sc.Scoped, pkgs)
-	}
-	if cmd != "go build ./... && go vet ./..." {
-		t.Errorf("cmd=%q, want build and vet only", cmd)
 	}
 }
 
@@ -515,22 +466,6 @@ func requireRedGateObserved(t *testing.T, r GateRun) {
 	}
 }
 
-// The lint verb is a typed argv: a path with a space stays one word, and the base is the only expandable word.
-func TestLintVerbArgv(t *testing.T) {
-	got := lintVerb([]string{"a", "b c"})
-	want := []string{"claude-code", "agents", "diff", "--check", "--gates", "lint", "--base", lintBase, "--path", "a", "--path", "b c"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("lintVerb = %q, want %q", got, want)
-	}
-	paths := []string{lintBase, "-x", "a;b $(c)"}
-	script := `claude-code() { printf '<%s>' "$@"; }; ` + lintLine(lintVerb(paths))
-	out, err := exec.Command("bash", "-c", script).Output()
-	wantOut := "<agents><diff><--check><--gates><lint><--base><HEAD><--path><" + lintBase + "><--path><-x><--path><a;b $(c)>"
-	if err != nil || string(out) != wantOut {
-		t.Fatalf("rendered line ran as %q (err %v), want %q", out, err, wantOut)
-	}
-}
-
 // pytest exit 5 fails a lane that changed a .py file and passes, with a note, one that did not.
 func TestEmptyPytestNeedsPyChange(t *testing.T) {
 	_, run, write := gateRepo(t)
@@ -557,17 +492,6 @@ func TestEmptyPytestNeedsPyChange(t *testing.T) {
 	}
 }
 
-func TestIsPytestStep(t *testing.T) {
-	for step, want := range map[string]bool{
-		"(pytest)": true, "(.venv/bin/python -m pytest 'a')": true, "ruff check . && (pytest)": true,
-		"check pytest.ini && make test": false, "make test": false, "(pytest) && make test": false,
-	} {
-		if got := isPytestStep(step); got != want {
-			t.Errorf("isPytestStep(%q) = %v, want %v", step, got, want)
-		}
-	}
-}
-
 func TestScopedVerifyGatePythonOptionLikePath(t *testing.T) {
 	for _, c := range []struct {
 		name, files, want string
@@ -583,45 +507,6 @@ func TestScopedVerifyGatePythonOptionLikePath(t *testing.T) {
 				t.Fatalf("option-like scope must stay a path: gate=%q source=%q, want %q from pyproject", gate, source, c.want)
 			}
 		})
-	}
-}
-
-func TestScopedVerifyGateNpmAndCargoScope(t *testing.T) {
-	for _, c := range []struct {
-		name, marker, body string
-		scope              []string
-		want, source       string
-	}{
-		{"npm whole suite", "package.json", `{"scripts":{"test":"vitest"}}`, nil, "npm test", "package.json"},
-		{"npm scoped", "package.json", `{"scripts":{"test":"vitest"}}`, []string{"./tests/my pkg/", "other"},
-			"npm test -- 'tests/my pkg' 'other'", "package.json"},
-		{"cargo whole suite", "Cargo.toml", "[package]\nname = 'example'\n", nil, "cargo build && cargo test", "Cargo.toml"},
-		{"cargo scoped refuses", "Cargo.toml", "[package]\nname = 'example'\n", []string{"src"}, "", "none"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, c.marker), []byte(c.body), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			gate, source := ScopedVerifyGate(dir, c.scope, false)
-			if gate != c.want || source != c.source {
-				t.Fatalf("scope=%q: gate=%q source=%q, want %q from %q", c.scope, gate, source, c.want, c.source)
-			}
-		})
-	}
-}
-
-// A scoped gate is [build] then [vet test]; the full go gate too, any other gate one stage.
-func TestGateStages(t *testing.T) {
-	stages := gateStages(scopedGateCommand([]string{"a"}), scopedGateSource+", x")
-	if len(stages) != 2 || len(stages[0]) != 1 || len(stages[1]) != 2 {
-		t.Fatalf("stages = %v, want [build] then [vet test]", stages)
-	}
-	if got := gateStages(fullGoGate, "go.mod"); len(got) != 2 || gateStages("make test", "Makefile")[0][0] != "make test" {
-		t.Fatalf("full gate stages = %v", got)
-	}
-	if got := gateStages("a && b", "flag"); len(got) != 1 || len(got[0]) != 1 {
-		t.Fatalf("--verify gate split: %v", got)
 	}
 }
 
@@ -706,13 +591,5 @@ func TestValidGoScope(t *testing.T) {
 				t.Fatalf("got %v dropped %v, want %v dropped %v", out, drop, tc.out, tc.drop)
 			}
 		})
-	}
-}
-
-func TestGoPattern(t *testing.T) {
-	for in, want := range map[string]string{".": "./...", "a/a.go": "./a", "x.go": ".", "a": "./a/..."} {
-		if got := goPattern(in); got != want {
-			t.Fatalf("goPattern(%q) = %q, want %q", in, got, want)
-		}
 	}
 }

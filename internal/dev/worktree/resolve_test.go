@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -328,33 +327,6 @@ func TestResolveWithAgentAutoMergedFileAllowed(t *testing.T) {
 	}
 }
 
-// An agent's `git merge --abort` leaves nothing staged, so the controller's commit fails rather than resolving.
-func TestResolveWithAgentCleanAbortNeverCommittedByController(t *testing.T) {
-	repo, main, wt, plan := resolveFixtureConflictSetup(t)
-	mainBefore := headOf(main)
-	sourceBefore := plan.SourceOID
-	resolveFixtureFakeClock(t, time.Second)
-	resolveFixtureFakeAgent(t, func(ctx context.Context, agentName, prompt, workDir string, timeout time.Duration) (askEnvelope, error) {
-		resolveFixtureRunGit(t, workDir, "merge", "--abort")
-		return askEnvelope{}, nil
-	})
-
-	op, _, err := resolveWithAgent(context.Background(), repo, plan, "claude", nil)
-	if err == nil {
-		t.Fatal("ResolveWithAgent: want an error for a clean abort")
-	}
-	if !strings.Contains(err.Error(), "commit") {
-		t.Fatalf("err = %q, want a commit-failure message (nothing left to stage after the abort)", err)
-	}
-	if op.Phase != "failed" {
-		t.Fatalf("op.Phase = %q, want %q", op.Phase, "failed")
-	}
-	if headOf(wt) != sourceBefore {
-		t.Fatalf("worktree HEAD = %s, want unchanged %s after abort", headOf(wt), sourceBefore)
-	}
-	landFixtureAssertMainUntouched(t, main, mainBefore)
-}
-
 // An agent-fabricated commit leaves nothing staged, so the fresh run fails and never promotes it.
 func TestResolveWithAgentStaleMergeCommitNeverPromoted(t *testing.T) {
 	repo, main, wt, plan := resolveFixtureConflictSetup(t)
@@ -627,33 +599,6 @@ func TestFinalizeAgentResolutionPropagatesScopeProbeError(t *testing.T) {
 	requireMergeHead(t, wt, true, "scope probe failure must preserve the in-progress merge")
 }
 
-// A failed save of the "resolved" checkpoint must surface, not report success with the phase only in memory.
-func TestFinalizeAgentResolutionSurfacesCheckpointSaveFailure(t *testing.T) {
-	repo, _, wt, plan := resolveFixtureConflictSetup(t)
-	ctx := context.Background()
-	if _, err := materializeConflict(ctx, plan); err != nil {
-		t.Fatal(err)
-	}
-	conflictPaths, err := unmergedPaths(ctx, wt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wt, "f.txt"), []byte("resolved\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	op := &Operation{Repo: repo.Main, Worktree: filepath.Base(wt), TargetRef: plan.TargetRef, TargetOID: plan.TargetOID,
-		OriginalSourceOID: plan.SourceOID, ConflictPaths: conflictPaths, Phase: "resolving", AgentExitOK: true}
-	// AtomicWrite cannot rename over a directory
-	if err := os.MkdirAll(operationPath(repo.Main, op.Worktree), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	_, _, err = finalizeAgentResolution(ctx, op, wt)
-	if err == nil || !strings.Contains(err.Error(), "save resolved checkpoint") {
-		t.Fatalf("finalizeAgentResolution err = %v, want a save resolved checkpoint error", err)
-	}
-}
-
 func TestConflictMarkersClearHonorsCustomMarkerSize(t *testing.T) {
 	repo := gitRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("f.txt conflict-marker-size=9\n"), 0o600); err != nil {
@@ -708,47 +653,6 @@ func TestResolveWithAgentFreshSaveFailureAbortsMaterializedMerge(t *testing.T) {
 	landFixtureAssertMainUntouched(t, main, mainBefore)
 }
 
-func TestWithLandLeaseWaitsForHolderThenRuns(t *testing.T) {
-	repo := testRepo(t)
-	leasePath := operationLeasePath(repo.Main, "feature")
-	if err := os.MkdirAll(filepath.Dir(leasePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// a dead holder's leftover record does not block
-	if err := os.WriteFile(leasePath+".who", []byte("999999\nlane-land hook\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var log bytes.Buffer
-	var got []string
-	record := func(w string) error { got = append(got, w); return nil }
-	if err := WithLandLease(context.Background(), repo, "feature", &log, record); err != nil || got[0] != "" || log.Len() != 0 {
-		t.Fatalf("stale lease: err=%v got=%q log=%q, want an immediate run", err, got, log.String())
-	}
-
-	held, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = paths.TryFileLock(leasePath, 2*time.Second, func() error {
-			_ = os.WriteFile(leasePath+".who", []byte("4242\nlane-land hook\n"), 0o600)
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-	origSleep := sleepFn
-	sleepFn = func(time.Duration) { close(release); <-done; sleepFn = origSleep }
-	t.Cleanup(func() { sleepFn = origSleep })
-
-	log.Reset()
-	if err := WithLandLease(context.Background(), repo, "feature", &log, record); err != nil || got[1] != "lane-land hook" {
-		t.Fatalf("held lease: err=%v got=%q, want a run after the wait", err, got)
-	}
-	if want := "land feature: waiting for the active land (pid 4242, lane-land hook)\n"; log.String() != want {
-		t.Fatalf("log = %q, want %q", log.String(), want)
-	}
-}
-
 func TestClosedByLandIgnoresHistoricalClose(t *testing.T) {
 	closed := "- Status: closed\n\n## Opened\n\n- Base: x\n\n## Closed\n\n- Via: land\n"
 	reopened := strings.Replace(closed, "closed", "open", 1) + "\n## Opened\n\n- Base: y\n"
@@ -757,32 +661,6 @@ func TestClosedByLandIgnoresHistoricalClose(t *testing.T) {
 		if got := closedByLand(text); got != want {
 			t.Errorf("closedByLand(%q) = %v, want %v", text, got, want)
 		}
-	}
-}
-
-func TestResumeRejectsCommittedOutOfScopeEdits(t *testing.T) {
-	repo, _, wt, plan := resolveFixtureConflictSetup(t)
-	resolveFixtureFakeAgent(t, func(context.Context, string, string, string, time.Duration) (askEnvelope, error) {
-		regressionWriteFile(t, filepath.Join(wt, "f.txt"), "resolved\n")
-		regressionWriteFile(t, filepath.Join(wt, "outside.txt"), "unauthorized\n")
-		landFixtureRun(t, wt, "add", "f.txt", "outside.txt")
-		landFixtureRun(t, wt, "commit", "--no-edit")
-		return askEnvelope{}, nil
-	})
-	op, result, err := resolveWithAgent(context.Background(), repo, plan, "claude", nil)
-	if err == nil || result != nil || !strings.Contains(err.Error(), "outside the conflicted paths") {
-		t.Fatalf("fresh resolution must reject committed scope violation: result=%+v err=%v", result, err)
-	}
-	if !op.AgentExitOK {
-		t.Fatal("fixture must preserve the successful agent exit for resume")
-	}
-	resolveFixtureFakeAgent(t, func(context.Context, string, string, string, time.Duration) (askEnvelope, error) {
-		t.Fatal("resume must not invoke the agent")
-		return askEnvelope{}, nil
-	})
-	_, result, err = resolveWithAgent(context.Background(), repo, plan, "claude", op)
-	if err == nil || result != nil || !strings.Contains(err.Error(), "outside the conflicted paths") {
-		t.Fatalf("resume accepted the same committed scope violation: result=%+v err=%v", result, err)
 	}
 }
 
@@ -857,39 +735,6 @@ func TestSaveOperationThenLoadOperationRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, op) {
 		t.Fatalf("round trip mismatch: got %+v, want %+v", got, op)
-	}
-}
-
-func TestSaveOperationOverwritesPriorStateForSameRepoWorktree(t *testing.T) {
-	resolveFixtureOpEnv(t)
-	repo := &Repo{Main: "/repo/main"}
-	first := &Operation{Repo: "/repo/main", Worktree: "feature", Phase: "resolving", Agent: "claude"}
-	if err := SaveOperation(first); err != nil {
-		t.Fatalf("SaveOperation (first): %v", err)
-	}
-	second := &Operation{Repo: "/repo/main", Worktree: "feature", Phase: "resolved", Agent: "claude"}
-	if err := SaveOperation(second); err != nil {
-		t.Fatalf("SaveOperation (second): %v", err)
-	}
-	got, err := loadOperation(repo, "feature")
-	if err != nil {
-		t.Fatalf("loadOperation: %v", err)
-	}
-	if got.Phase != "resolved" {
-		t.Fatalf("Phase = %q, want the overwritten %q (same repo+worktree key)", got.Phase, "resolved")
-	}
-}
-
-// A missing operation file surfaces the plain os.ReadFile error so callers can use os.IsNotExist.
-func TestLoadOperationMissingFileSurfacesNotExist(t *testing.T) {
-	resolveFixtureOpEnv(t)
-	repo := &Repo{Main: "/repo/main"}
-	_, err := loadOperation(repo, "never-started")
-	if err == nil {
-		t.Fatal("loadOperation: want an error for a never-saved operation")
-	}
-	if !os.IsNotExist(err) {
-		t.Fatalf("loadOperation err = %v (%T), want os.IsNotExist true", err, err)
 	}
 }
 

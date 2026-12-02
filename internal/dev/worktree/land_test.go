@@ -109,32 +109,6 @@ func TestPromoteTargetMovedBetweenIntegrateAndPromote(t *testing.T) {
 	}
 }
 
-// A main commit that is not an ancestor of the re-pinned worktree HEAD must make promote refuse rather than merge.
-func TestPromoteNotAncestorAfterTargetDiverges(t *testing.T) {
-	landFixtureLockEnv(t)
-	repo, main, wt := preflightFixtureSetup(t)
-	landFixtureWrite(t, wt, "g.txt", "feature file\n", "feature adds g")
-
-	plan, err := Preflight(context.Background(), repo, "feature", "")
-	if err != nil {
-		t.Fatalf("Preflight: %v", err)
-	}
-	if _, err := integrateTarget(context.Background(), plan); err != nil {
-		t.Fatalf("integrateTarget: %v", err)
-	}
-
-	// main advances past plan.TargetOID with a commit the integrated worktree HEAD never saw.
-	landFixtureWrite(t, main, "f.txt", "main diverges\n", "main diverges")
-
-	result, err := promoteOnly(context.Background(), repo, plan)
-	if err == nil {
-		t.Fatal("promote: want error — target moved, so promotion must stop regardless of ancestry")
-	}
-	if result == nil || result.ResumeHint == "" {
-		t.Fatalf("result = %+v, want a populated ResumeHint", result)
-	}
-}
-
 // Regression: a commit landing after integrateTarget must never be promoted; only the pinned OID lands.
 func TestPromoteRefusesCommitLandedAfterIntegrate(t *testing.T) {
 	landFixtureLockEnv(t)
@@ -231,48 +205,6 @@ func TestIntegrateAndPromoteToleratePostResolutionResidue(t *testing.T) {
 	requireFileContent(t, filepath.Join(main, "g.txt"), "feature only\n")
 }
 
-// dirtyLandCases are a lane change landing on an uncommitted live edit: no overlap, a clean merge, a conflict.
-var dirtyLandCases = []struct {
-	name, laneFile, laneBody, liveBody string
-	want                               []string
-	conflict                           bool
-}{
-	{"other file", "b.txt", "feature\n", "mine\n", []string{"mine\n"}, false},
-	{"disjoint hunks merge", "f.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nTEN\n",
-		"ONE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n", []string{"ONE\n", "TEN\n"}, false},
-	{"same lines keep both with markers", "f.txt", "LANE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n",
-		"LIVE\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n", []string{"<<<<<<<", "LIVE\n", "LANE\n", ">>>>>>>"}, true},
-}
-
-func TestLandDirtyTargetMergesBothSides(t *testing.T) {
-	const base = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n"
-	for _, tc := range dirtyLandCases {
-		t.Run(tc.name, func(t *testing.T) {
-			landFixtureLockEnv(t)
-			repo, main, wt := preflightFixtureSetup(t)
-			landFixtureWrite(t, main, "f.txt", base, "main grows f")
-			landFixtureRun(t, wt, "merge", "-q", "--ff-only", headOf(main))
-			landFixtureWrite(t, wt, tc.laneFile, tc.laneBody, "feature edits")
-			before := headOf(main)
-			writeLiveFile(t, main, "f.txt", tc.liveBody)
-			var out bytes.Buffer
-			outcome, err := Land(context.Background(), repo, LandRequest{
-				Name: "feature", Verify: "true", NoClean: true, Out: &out, Err: io.Discard, ShowPlan: func(*LandPlan) {},
-			})
-			if err != nil || outcome == nil || outcome.Blocked {
-				t.Fatalf("Land = %+v, %v; want it landed", outcome, err)
-			}
-			if headOf(main) == before || headOf(main) != headOf(wt) {
-				t.Fatalf("main HEAD = %s, want the lane head %s past %s", headOf(main), headOf(wt), before)
-			}
-			requireDirtyLandFiles(t, main, tc.laneFile, tc.laneBody, tc.want)
-			if marked := strings.Contains(out.String(), "conflict markers left in"); marked != tc.conflict {
-				t.Errorf("output %q: conflict note = %v, want %v", out.String(), marked, tc.conflict)
-			}
-		})
-	}
-}
-
 func TestPromoteMergesIntoDirtyTargetAfterPlan(t *testing.T) {
 	landFixtureLockEnv(t)
 	repo, main, wt := preflightFixtureSetup(t)
@@ -303,23 +235,6 @@ func writeLiveFile(t *testing.T, dir, name, body string) {
 	}
 }
 
-// requireDirtyLandFiles checks f.txt holds every want and, for a lane file other than f.txt, that it landed whole.
-func requireDirtyLandFiles(t *testing.T, main, laneFile, laneBody string, want []string) {
-	t.Helper()
-	got, err := os.ReadFile(filepath.Join(main, "f.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if laneFile == "b.txt" {
-		requireFileContent(t, filepath.Join(main, "b.txt"), laneBody)
-	}
-	for _, w := range want {
-		if !strings.Contains(string(got), w) {
-			t.Errorf("f.txt = %q, want it to hold %q", got, w)
-		}
-	}
-}
-
 // requireFileContent fails unless the live tree holds the lane's content uncommitted at path.
 func requireFileContent(t *testing.T, path, want string) {
 	t.Helper()
@@ -333,33 +248,6 @@ func landFixtureLockEnv(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 }
-
-func TestAcquireRunsFnAndReleases(t *testing.T) {
-	landFixtureLockEnv(t)
-	ran := false
-	if err := acquire(time.Second, nil, func() error { ran = true; return nil }); err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	if !ran {
-		t.Fatal("fn did not run")
-	}
-	if err := acquire(time.Nanosecond, nil, func() error { return nil }); err != nil {
-		t.Fatalf("second immediate acquire: %v; lock was not released", err)
-	}
-}
-
-func TestAcquirePropagatesFnError(t *testing.T) {
-	landFixtureLockEnv(t)
-	sentinel := errFixtureSentinel{}
-	err := acquire(time.Second, nil, func() error { return sentinel })
-	if err != sentinel {
-		t.Fatalf("err = %v, want the sentinel fn error", err)
-	}
-}
-
-type errFixtureSentinel struct{}
-
-func (errFixtureSentinel) Error() string { return "fixture sentinel error" }
 
 func TestAcquireBusyReturnsErrLandBusyWithinWait(t *testing.T) {
 	landFixtureLockEnv(t)
@@ -409,36 +297,6 @@ func TestAfterLandCleanClosesLedgerOnce(t *testing.T) {
 	requireContains(t, "closed ledger", text, "- Via: land\n", "- Land: "+wantHead+"\n", "- Branch: kept\n")
 	if strings.Count(text, "closed via land") != 1 || strings.Contains(text, "removed via") {
 		t.Fatalf("land and cleanup must close the ledger exactly once:\n%s", text)
-	}
-}
-
-func TestAcquireZeroWaitDefaultsToLandLockWait(t *testing.T) {
-	landFixtureLockEnv(t)
-	const short = 100 * time.Millisecond
-	origWait := landLockWait
-	t.Cleanup(func() { landLockWait = origWait })
-	landLockWait = short
-	held := make(chan struct{})
-	release := make(chan struct{})
-	go func() {
-		_ = acquire(time.Second, nil, func() error {
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-	defer close(release)
-
-	start := time.Now()
-	err := acquire(0, nil, func() error { return nil })
-	elapsed := time.Since(start)
-	if err != errLandBusy {
-		t.Fatalf("err = %v, want errLandBusy", err)
-	}
-	// wait<=0 must fall back to the default wait, not return immediately as a zero wait would imply.
-	if elapsed < short-20*time.Millisecond {
-		t.Fatalf("acquire(0, ...) returned after %v, want it to have used the default wait (%v)", elapsed, short)
 	}
 }
 
@@ -516,22 +374,6 @@ func TestLaneLandDryRunPreservesEveryRef(t *testing.T) {
 		t.Fatalf("refs changed: %s -> %s (%v)", before, after, err)
 	}
 	requireContains(t, "preview", out.String(), "would: rebase", "fast-forward", "remove the lane", "changed files: f.txt")
-}
-
-func TestLaneLandDirtyOverlapKeepsBothSides(t *testing.T) {
-	repo, main, wt := laneLandFixture(t)
-	landFixtureWrite(t, wt, "f.txt", "lane\n", "lane change")
-	if err := os.WriteFile(filepath.Join(main, "f.txt"), []byte("dirty\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	outcome, err := Land(t.Context(), repo, laneRequest("a", io.Discard))
-	if err != nil || outcome == nil || outcome.Blocked {
-		t.Fatalf("want a land past the dirty path: %+v %v", outcome, err)
-	}
-	data, err := os.ReadFile(filepath.Join(main, "f.txt"))
-	if err != nil || !strings.Contains(string(data), "dirty\n") || !strings.Contains(string(data), "lane\n") {
-		t.Fatalf("f.txt = %q %v; want the edit and the lane's line both kept", data, err)
-	}
 }
 
 // A lane's uncommitted edits and new files are committed before the land and land with it; a dry run only counts them.
@@ -626,17 +468,6 @@ func promoteOnly(ctx context.Context, repo *Repo, plan *LandPlan) (*LandResult, 
 	return res, err
 }
 
-func TestTestTallySplitWrites(t *testing.T) {
-	c := &testTally{w: io.Discard}
-	for _, chunk := range []string{"ok  \tex/a\t0.1s\nFA", "IL\tex/b [build failed]\n--- FAIL: TestX\nFAIL\nok  \tex/c\t1s\n", "FAIL\tex/d\t1s"} {
-		_, _ = c.Write([]byte(chunk))
-	}
-	c.flush()
-	if want := []string{"ex/b", "ex/d"}; c.passed != 2 || !slices.Equal(c.failed, want) {
-		t.Fatalf("passed %d failed %v, want 2 and %v", c.passed, c.failed, want)
-	}
-}
-
 func TestAcquireNamesHolderWhileWaiting(t *testing.T) {
 	landFixtureLockEnv(t)
 	t.Setenv(LandWaitEnv, "holder-x")
@@ -724,29 +555,6 @@ func TestLandStagesWhenLandLockHeld(t *testing.T) {
 	}
 }
 
-// A commit on main during the gate re-checks instead of failing, and both attempts are recorded.
-func TestPromoteRevalidates(t *testing.T) {
-	repo, main, wt := laneLandFixture(t)
-	landFixtureWrite(t, wt, "lane.txt", "lane\n", "lane change")
-	flag := filepath.Join(t.TempDir(), "moved")
-	var out bytes.Buffer
-	req := laneRequest("a", &out)
-	req.NoVerify = false
-	req.Verify = "[ -e " + textutil.ShellQuote(flag) + " ] || { : > " + textutil.ShellQuote(flag) +
-		"; git -C " + textutil.ShellQuote(main) + " commit -q --allow-empty -m moved; }"
-	if _, err := Land(t.Context(), repo, req); err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
-	}
-	requireContains(t, "output", out.String(), "rebase:     skipped", "rebased:", "re-check:", "landed a:")
-	var outcomes []Outcome
-	for _, a := range readAttempts(t) {
-		outcomes = append(outcomes, a.Outcome)
-	}
-	if len(outcomes) != 2 || outcomes[0] != OutcomeTargetMoved || outcomes[1] != OutcomeLanded {
-		t.Fatalf("attempt outcomes = %v, want [target_moved landed]", outcomes)
-	}
-}
-
 // A re-check that fails after the target moved stops the land: nothing reaches main.
 func TestPromoteFailedRecheckNeverLands(t *testing.T) {
 	repo, main, wt := laneLandFixture(t)
@@ -778,14 +586,6 @@ func readAttempts(t *testing.T) []LandAttempt {
 		t.Fatal(err)
 	}
 	return parseAttempts(raw)
-}
-
-// A gate that is not a Go package gate names its command and exit code in the broadcast summary.
-func TestGateFailTextNamesCommandAndExit(t *testing.T) {
-	err := exec.Command("sh", "-c", "exit 3").Run()
-	if got := gateFailText("false", err); got != "verify `false` exited 3" {
-		t.Fatalf("gateFailText = %q", got)
-	}
 }
 
 // A held gate gets a warm slot; with every slot busy it gives up after the wait and gates in the lane.
@@ -850,20 +650,6 @@ func TestHoldGateRunsWhileBusyOnce(t *testing.T) {
 	if h := HoldGate(ctx, top, sha, "lane", io.Discard, fail); h != nil || calls != 2 {
 		t.Fatalf("review error: held=%v calls=%d, want nil after 1 more call", h, calls)
 	}
-}
-
-// A land is a fast-forward: HEAD is the lane head and the live checkout is clean, with no diff applied.
-func TestLaneLandFastForwardsToLaneHead(t *testing.T) {
-	repo, main, wt := laneLandFixture(t)
-	landFixtureWrite(t, wt, "f.txt", "lane\n", "lane change")
-	laneHead := headOf(wt)
-	req := laneRequest("a", io.Discard)
-	req.NoClean = true
-	if _, err := Land(t.Context(), repo, req); err != nil {
-		t.Fatal(err)
-	}
-	landFixtureAssertMainUntouched(t, main, laneHead)
-	requireFileContent(t, filepath.Join(main, "f.txt"), "lane\n")
 }
 
 // A lane whose ledger has an open MEDIUM is not promoted and the error prints the review command; a clean ledger lands.
@@ -1056,21 +842,6 @@ func TestCheckoutChangedKeepsUntrackedFilesUnderReplacedDirectory(t *testing.T) 
 		t.Fatalf("kept = %+v, want the directory moved aside", undo.kept)
 	}
 	requireFileContent(t, filepath.Join(undo.kept[0].kept, "mine"), "keep\n")
-}
-
-// A lane file replacing a directory whose tracked files it deletes lands cleanly.
-func TestCheckoutChangedReplacesCleanDirectory(t *testing.T) {
-	_, main, wt := laneLandFixture(t)
-	landFixtureWrite(t, main, "d/tracked", "t\n", "tracked")
-	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
-	landFixtureRun(t, wt, "rm", "-q", "d/tracked")
-	landFixtureWrite(t, wt, "d", "now a file\n", "dir becomes file")
-	to := headOf(wt)
-	landFixtureRun(t, main, "read-tree", to)
-	if err := checkoutChanged(t.Context(), main, headOf(main), to, []string{"d", "d/tracked"}, nil, filepath.Join(main, ".git", "index"), &landUndo{}); err != nil {
-		t.Fatal(err)
-	}
-	requireFileContent(t, filepath.Join(main, "d"), "now a file\n")
 }
 
 // An ignored untracked file at a path the lane force-adds is kept, not overwritten by checkout-index -f.

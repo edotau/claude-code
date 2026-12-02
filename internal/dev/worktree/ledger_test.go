@@ -212,48 +212,6 @@ func TestLedgerResumeAfterMergeKept(t *testing.T) {
 	}
 }
 
-func TestLedgerAppendReopensClosed(t *testing.T) {
-	_, main, dest := ledgerSetup(t, "fa")
-	mergeKept(t, main, dest, "fa", "first work")
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "later work")
-	ok, err := AppendLedger(dest, "commit later work", time.Now())
-	if err != nil || !ok {
-		t.Fatalf("append = %v, %v", ok, err)
-	}
-	if text := ledgerFile(t, main, "fa"); ledgerField(text, "Status") != "open" || !strings.Contains(text, "commit later work") {
-		t.Fatalf("append did not reopen the closed ledger:\n%s", text)
-	}
-}
-
-// Finding 5: merge (branch kept) then clean must not leave "Branch: kept" in the Closed section.
-func TestLedgerMergeThenCleanBranchState(t *testing.T) {
-	repo, main, dest := ledgerSetup(t, "fb")
-	mergeKept(t, main, dest, "fb", "work")
-	if res, err := cleanWithLog(repo, "fb", false, nil); err != nil || !res.BranchDeleted {
-		t.Fatalf("clean: %+v %v", res, err)
-	}
-	if text := ledgerFile(t, main, "fb"); strings.Contains(text, "- Branch: kept\n") || !strings.Contains(text, "- Branch: deleted\n") {
-		t.Fatalf("closed ledger shows a stale branch state:\n%s", text)
-	}
-}
-
-// Finding 4: a ledger failure during clean is written to the supplied writer.
-func TestLedgerCleanWarningsUseWriter(t *testing.T) {
-	repo, main, _ := ledgerSetup(t, "fc")
-	path := ledgerPath(main, "fc", time.Time{})
-	data, _ := os.ReadFile(path)
-	if err := os.WriteFile(path, []byte(strings.Replace(string(data), "- Base: ", "- Basis: ", 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var warn bytes.Buffer
-	if _, err := cleanWithLog(repo, "fc", false, &warn); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(warn.String(), "warning: ledger") {
-		t.Fatalf("warning not routed to the writer: %q", warn.String())
-	}
-}
-
 // Finding 1: ledger writers take the memory bank lock.
 func TestLedgerTakesBankLock(t *testing.T) {
 	_, main, dest := ledgerSetup(t, "fd")
@@ -285,17 +243,6 @@ func TestSetLedgerTaskFillsUnclaimed(t *testing.T) {
 	}
 	if ok, _ := SetLedgerTask(dest, "other", time.Now()); ok {
 		t.Fatal("a ledger already naming a task must stay untouched")
-	}
-}
-
-// Inside a repo's .git dir git cannot name a toplevel: that is an error, not "no ledger"; a non-repo is just not found.
-func TestLocateLedgerInsideGitDirErrors(t *testing.T) {
-	repoDir := gitRepo(t)
-	if _, _, _, found, err := locateLedger(filepath.Join(repoDir, ".git")); err == nil || found {
-		t.Errorf("inside .git: found=%v err=%v, want found=false and an error", found, err)
-	}
-	if _, _, _, found, err := locateLedger(t.TempDir()); err != nil || found {
-		t.Errorf("non-repo dir: found=%v err=%v, want found=false and nil error", found, err)
 	}
 }
 

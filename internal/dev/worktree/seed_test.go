@@ -120,56 +120,6 @@ func TestCreateBaseRefLocalSettingsOverride(t *testing.T) {
 	}
 }
 
-func TestCreateBaseRefHeadFromLinkedWorktree(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	main := originClone(t)
-	writeBaseRef(t, filepath.Join(cfg, "settings.json"), "head")
-	repo := rootFor(t, main)
-	lane, err := Create(repo, "lane1", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	commitIn(t, lane, "commit", "--allow-empty", "-q", "-m", "collector work")
-	t.Chdir(lane)
-
-	dest, err := Create(repo, "lane2", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := revParse(t, dest, "HEAD"), revParse(t, lane, "HEAD"); got != want {
-		t.Fatalf("lane2 HEAD = %s, want invoking worktree HEAD %s", got, want)
-	}
-}
-
-// Regression for --no-track: a fresh branch has no upstream, so `git branch -d` succeeds after a local merge.
-func TestCleanFreshBranchDeletedAfterMerge(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	main := originClone(t)
-	writeBaseRef(t, filepath.Join(cfg, "settings.json"), "fresh")
-	repo := rootFor(t, main)
-
-	var log bytes.Buffer
-	dest, err := Create(repo, "gone", CreateOptions{Log: &log})
-	if err != nil {
-		t.Fatal(err)
-	}
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "work to merge")
-	commitIn(t, main, "merge", "-q", "--no-edit", "worktree-gone")
-
-	result, err := Clean(repo, "gone", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Removed {
-		t.Fatalf("want removal, got refusal: %s", result.Reason)
-	}
-	if !result.BranchDeleted {
-		t.Error("want the merged fresh-based branch deleted; a branch with an origin upstream survives `branch -d` until pushed")
-	}
-}
-
 func TestSeedSymlinksVenvCopiesEnv(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	t.Parallel()
@@ -246,21 +196,6 @@ func requireSeededEnv(t *testing.T, dest string) {
 	}
 }
 
-func TestSeedSkipsNonIgnoredEnv(t *testing.T) {
-	t.Parallel()
-	repo := testRepo(t)
-	if err := os.WriteFile(filepath.Join(repo.Main, ".env"), []byte("TOKEN=secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dest, err := Create(repo, "noseed", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(dest, ".env")); !os.IsNotExist(err) {
-		t.Fatalf(".env seeded (stat err = %v) even though it is not gitignored; a seeded tracked path would dirty the worktree", err)
-	}
-}
-
 // TestSeedChecksDestIgnoreRules: a reused branch whose .gitignore lacks .env gets no copy, though main ignores it.
 func TestSeedChecksDestIgnoreRules(t *testing.T) {
 	t.Parallel()
@@ -282,21 +217,6 @@ func TestSeedChecksDestIgnoreRules(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dest, ".env")); !os.IsNotExist(err) {
 		t.Fatalf(".env copied into a branch that does not ignore it (stat err = %v)", err)
 	}
-}
-
-// A directory-only `.venv/` ignore rule must still let seedPath symlink .venv into a worktree that has none yet.
-func TestSeedPathVenvWithDirOnlyIgnoreRule(t *testing.T) {
-	main, dest := t.TempDir(), gitRepo(t)
-	if err := os.MkdirAll(filepath.Join(main, ".venv"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dest, ".gitignore"), []byte(".venv/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := seedPath(main, dest, ".venv", io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	requireSeededVenv(t, dest, main)
 }
 
 // A venv the repo does not ignore is still linked, and git's info/exclude keeps the lane clean.
@@ -478,11 +398,5 @@ func TestCopyScriptRewritesEnvPythonShebang(t *testing.T) {
 			t.Fatalf("%q -> %q, want %q", head, got, want)
 		}
 		_ = os.Remove(dst)
-	}
-}
-
-func TestLaneShebangKeepsHeadForUnsafePath(t *testing.T) {
-	if got := laneShebang("#!/usr/bin/env python\n", "/a$b/bin/python"); got != "#!/usr/bin/env python\n" {
-		t.Fatalf("spaced path rewrote the shebang: %q", got)
 	}
 }

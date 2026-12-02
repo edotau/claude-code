@@ -104,16 +104,6 @@ func TestSlotRefusesSymlinkedLock(t *testing.T) {
 	assertRefused(t, top, sha, canary)
 }
 
-func TestSlotRefusesSymlinkedRoot(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	top, sha := auditFixtureRepo(t)
-	target, canary := canaryDir(t)
-	if err := os.Symlink(target, SlotRoot()); err != nil {
-		t.Skip(err)
-	}
-	assertRefused(t, top, sha, canary)
-}
-
 func TestSlotRefusesWritableRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no mode bits")

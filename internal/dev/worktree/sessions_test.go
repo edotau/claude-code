@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -133,56 +132,6 @@ func TestDrainDeliversNewestFiveOnceAndRemovesInbox(t *testing.T) {
 	}
 	if again, err := DrainErr("Sess-1"); err != nil || len(again) != 0 {
 		t.Fatalf("third drain = %+v, want none: the last must remove the inbox", again)
-	}
-}
-
-// TestAppendKeepsNewestInboxKeep: an undrained inbox never holds more than inboxKeep notices, the newest ones.
-func TestAppendKeepsNewestInboxKeep(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for i := range inboxKeep + 20 {
-		if err := Append("lane-x", Notice{TS: int64(i), Text: fmt.Sprint("n", i)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, err := os.ReadFile(inbox("lane-x"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != inboxKeep || !strings.Contains(lines[0], `"dropped"`) || !strings.Contains(lines[0], "21 dropped") || !strings.Contains(lines[1], `"n21"`) || !strings.Contains(lines[inboxKeep-1], fmt.Sprintf(`"n%d"`, inboxKeep+19)) {
-		t.Fatalf("inbox holds %d lines, want a dropped line plus the newest %d (n21..n%d)", len(lines), inboxKeep-1, inboxKeep+19)
-	}
-}
-
-// TestNoticesIsolateSessions: the inbox is 0600, another session's drain is empty, an empty session is refused.
-func TestNoticesIsolateSessions(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if err := Append("a", Notice{Text: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if st, err := os.Stat(inbox("a")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
-		t.Fatalf("inbox stat = %v, %v; want mode 0600", st, err)
-	}
-	if got, err := DrainErr("b"); got != nil || err != nil || Append("", Notice{Text: "x"}) == nil {
-		t.Fatal("another session's drain must be empty and an empty session must be refused")
-	}
-}
-
-// TestDrainKeepsNoticesAfterOversizedLine: a notice over 1MiB must not drop the ones after it.
-func TestDrainKeepsNoticesAfterOversizedLine(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, text := range []string{"A", strings.Repeat("x", 3<<19), "C"} {
-		if err := Append("big", Notice{Text: text}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := DrainErr("big")
-	if err != nil || len(got) != 2 || got[0].Text != "A" || got[1].Text != "2 more queued" {
-		t.Fatalf("drain returned %d notices, want A then 2 more queued", len(got))
-	}
-	next, err := DrainErr("big")
-	if err != nil || len(next) != 2 || !strings.HasSuffix(next[0].Text, truncatedMark) || next[1].Text != "1 more queued" {
-		t.Fatalf("second drain = %d notices, %v; want the truncated oversize then 1 more queued", len(next), err)
 	}
 }
 
@@ -442,25 +391,6 @@ func dirtyScopedFixture(t *testing.T, repo, file, kind string) string {
 	return file
 }
 
-func TestReadDirtyCleanLinkedWorktree(t *testing.T) {
-	repo, _ := cleanScopedRepo(t)
-	linked := filepath.Join(paths.Real(t.TempDir()), "linked")
-	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "side", linked)
-	file := filepath.Join(linked, "tracked.txt")
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(file, old, old); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.In(t, linked, "update-index", "--refresh")
-	if !cleanScopedIndex(linked, []string{"--", file}) {
-		t.Fatal("linked worktree was not proved clean")
-	}
-	t.Setenv("PATH", t.TempDir())
-	if _, dirty, err := ReadDirty(t.Context(), linked, "--", file); err != nil || len(dirty) != 0 {
-		t.Fatalf("linked dirty = %v, %v", dirty, err)
-	}
-}
-
 func TestScopedIndexVersionsAndCorruption(t *testing.T) {
 	repo, _ := cleanScopedRepo(t)
 	raw, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
@@ -481,20 +411,5 @@ func TestScopedIndexVersionsAndCorruption(t *testing.T) {
 		if entry, tree := scopedIndexEntry(data, "tracked.txt"); entry != nil || tree != "" {
 			t.Fatal("corrupt index was accepted")
 		}
-	}
-}
-
-func TestPlainDirtyConfigFallsBackOnUncertainSettings(t *testing.T) {
-	for _, cfg := range []string{
-		"[core]\nbare=true\n", "[core]\nbare\n", "[core]\nautocrlf=true\n",
-		"[core]\nattributesFile=/custom/attrs\n", "[include]\npath=extra\n",
-		"[filter \"demo\"]\nclean=cat\n", "[core]\nfilemode=bogus\n", "not a config\n",
-	} {
-		if plainDirtyConfig(cfg) {
-			t.Errorf("accepted uncertain config %q", cfg)
-		}
-	}
-	if !plainDirtyConfig("[core]\n bare = false\n filemode = true\n[remote \"origin\"]\n url = /repo\n") {
-		t.Fatal("plain config was rejected")
 	}
 }

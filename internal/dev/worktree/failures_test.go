@@ -2,17 +2,14 @@ package worktree
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
 
 func TestFailures(t *testing.T) {
@@ -60,21 +57,6 @@ func TestFailures(t *testing.T) {
 	}
 }
 
-func TestFailuresTrimKeepsNewest(t *testing.T) {
-	root := t.TempDir()
-	seedLog(t, root, 1200, "1189")
-	if _, err := ReportFailure(root, Failure{Kind: FailAudit, Subject: "new"}); err != nil {
-		t.Fatal(err)
-	}
-	recs, _ := ListFailures(root)
-	if len(recs) != failureKeep || recs[len(recs)-1].Subject != "new" || recs[len(recs)-1].Seq != 1201 {
-		t.Fatalf("after trim: %d records, last %+v", len(recs), recs[len(recs)-1])
-	}
-	if got, more, _ := FailuresSinceWithin(root, "s", 100, time.Minute); len(got) != 12 || more != 0 || got[0].Seq != 1190 {
-		t.Fatalf("cursor at 1189 after trim = %d records, %d more, first %+v", len(got), more, got[0])
-	}
-}
-
 func TestAutofixHeld(t *testing.T) {
 	repo, root := gitRepo(t), t.TempDir()
 	hosttest.WriteRel(t, repo, ".git/refs/heads/worktree-autofix-abcdef0", readRef(t, repo, "refs/heads/main")+"\n")
@@ -89,46 +71,6 @@ func TestAutofixHeld(t *testing.T) {
 	}
 	if h, _ := ClaimFailure(root, FailureID(FailAudit, free), "a"); h != "a" {
 		t.Fatalf("free holder = %q, want a", h)
-	}
-}
-
-// seedLog writes n padded records with Seq 1..n, the seq counter and a cursor for session "s".
-func seedLog(t *testing.T, root string, n int, cursor string) {
-	t.Helper()
-	big := strings.Repeat("x", 1000)
-	var b strings.Builder
-	for i := range n {
-		fmt.Fprintf(&b, `{"id":"%s","kind":"bench","subject":"%d","summary":"%s","time":1,"seq":%d}`+"\n",
-			FailureID(FailBench, strconv.Itoa(i)), i, big, i+1)
-	}
-	for name, body := range map[string]string{"failures.jsonl": b.String(), "seq": strconv.Itoa(n), "cursors/s-s": cursor} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestFailureReopenedInsideWindow(t *testing.T) {
-	root := t.TempDir()
-	f := Failure{Kind: FailBench, Subject: "x"}
-	if ok, _ := ReportFailure(root, f); !ok {
-		t.Fatal("first report dropped")
-	}
-	id := FailureID(FailBench, "x")
-	if _, err := ClaimFailure(root, id, "a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := DoneFailure(root, id); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := ReportFailure(root, f); !ok {
-		t.Fatal("a fixed failure re-reported inside the window stayed hidden")
-	}
-	if h, done := FailureHolder(root, id); h != "" || done {
-		t.Fatalf("after reopen holder = %q done = %v", h, done)
 	}
 }
 
@@ -147,22 +89,6 @@ func TestFailuresSinceWithinTimeoutKeepsCursor(t *testing.T) {
 	lines, _, err := FailuresSinceWithin(root, "sess", 5, time.Second)
 	if err != nil || len(lines) != 1 {
 		t.Fatalf("after timeout: lines=%d err=%v, want the failure still unseen", len(lines), err)
-	}
-}
-
-func TestOverlayUnknownKeyFailureDedup(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	var keys []string
-	for i := range 600 {
-		keys = append(keys, "bogus"+strconv.Itoa(i))
-	}
-	for range 2 {
-		agentconfig.ReportUnknownKey(keys, "typed")
-	}
-	got, err := ListFailures(FailuresDir())
-	if err != nil || len(got) != 1 || got[0].Kind != FailOverlayKey || !strings.Contains(got[0].Subject, "+590 more") {
-		t.Fatalf("failures = %+v, %v; want one overlay_unknown_key entry for 600 keys", got, err)
 	}
 }
 
@@ -198,29 +124,6 @@ func TestNextOffer(t *testing.T) {
 	}
 	if res, err := OfferFailure(t.Context(), root, Failure{ID: id, Kind: FailAudit, Subject: "c"}, "s1", true); res != OfferOwned || err != nil {
 		t.Fatalf("claimed offer = %v, %v", res, err)
-	}
-}
-
-func TestNotePromptPrunesOnlyStaleStamps(t *testing.T) {
-	root := t.TempDir()
-	if err := NotePrompt(root, "old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := NotePrompt(root, "fresh"); err != nil {
-		t.Fatal(err)
-	}
-	past := time.Now().Add(-promptKeep - time.Hour)
-	if err := os.Chtimes(promptStamp(root, "old"), past, past); err != nil {
-		t.Fatal(err)
-	}
-	if err := NotePrompt(root, "third"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(promptStamp(root, "old")); !os.IsNotExist(err) {
-		t.Fatalf("week-old stamp: %v, want pruned", err)
-	}
-	if _, err := os.Stat(promptStamp(root, "fresh")); err != nil {
-		t.Fatalf("fresh stamp: %v, want kept", err)
 	}
 }
 

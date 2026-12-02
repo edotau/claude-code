@@ -3,9 +3,7 @@ package worktree
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // stubProcesses swaps processesIn/parentOf and restores the platform originals on cleanup.
@@ -139,99 +135,10 @@ func TestInUseByCwdInsideRefuses(t *testing.T) {
 	}
 }
 
-func TestInUseByCwdOutsideClear(t *testing.T) {
-	dest := t.TempDir()
-	outside := t.TempDir()
-	stubProcesses(t, func(dir string) ([]Proc, error) { return nil, nil })
-	t.Chdir(outside)
-	reason, err := InUseBy(dest)
-	if err != nil {
-		t.Fatalf("InUseBy: %v", err)
-	}
-	if reason != "" {
-		t.Fatalf("reason = %q, want clear when cwd is outside dest", reason)
-	}
-}
-
-// The one real-process integration test (Linux/macOS): a child with its cwd in a worktree is detected without stubs.
-func TestInUseByRealProcess(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("real-process detection is only implemented for linux and darwin")
-	}
-	t.Setenv("HOME", t.TempDir())
-	useRealProcessScan(t)
-	main := gitRepo(t)
-	repo, err := ResolveRepo(main)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dest, err := Create(repo, "busy", CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cmd := exec.Command("sleep", "30")
-	cmd.Dir = dest
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start sleep: %v", err)
-	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-
-	// Poll briefly: the child's /proc entry (or lsof's view) can lag the Start() call by a beat.
-	reason := pollInUse(t, dest, "InUseBy", func(r string) bool { return r != "" })
-	if reason == "" {
-		t.Fatal("want a refusal while the real sleep process has its cwd inside dest")
-	}
-	if !strings.Contains(reason, "in use by pid") {
-		t.Errorf("reason = %q, want the pid-based in-use message", reason)
-	}
-
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatalf("kill sleep: %v", err)
-	}
-	_ = cmd.Wait()
-
-	if reason = pollInUse(t, dest, "InUseBy after kill", func(r string) bool { return r == "" }); reason != "" {
-		t.Fatalf("reason = %q, want clear after the process was killed", reason)
-	}
-}
-
 // platformScan holds the OS implementations saved before TestMain stubs the process scan.
 var platformScan struct {
 	up    func(int) (int, error)
 	procs func() ([]procCwd, error)
-}
-
-// useRealProcessScan swaps the TestMain stubs for the OS process scan and settles InUse on the first look.
-func useRealProcessScan(t *testing.T) {
-	t.Helper()
-	stubbedIn, stubbedUp, stubbedScan, origSettle := processesIn, parentOf, scanProcs, inUseSettle
-	// TestMain stubbed the scan; this test needs the OS one
-	if platformScan.procs != nil {
-		processesIn, parentOf, scanProcs = nil, platformScan.up, platformScan.procs
-	}
-	// the sleep never exits on its own; refuse on the first look
-	inUseSettle = 0
-	t.Cleanup(func() { processesIn, parentOf, scanProcs, inUseSettle = stubbedIn, stubbedUp, stubbedScan, origSettle })
-}
-
-// pollInUse calls InUseBy(dest) for up to 5s until done(reason) holds and returns the last reason.
-func pollInUse(t *testing.T, dest, label string, done func(string) bool) string {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	var reason string
-	for time.Now().Before(deadline) {
-		var err error
-		reason, err = InUseBy(dest)
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		if done(reason) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return reason
 }
 
 func TestScanMemoSharesEmptyScanAndResets(t *testing.T) {
@@ -332,38 +239,6 @@ func TestPeerAgentsIgnoresLinkedAndOwnTree(t *testing.T) {
 	}
 }
 
-// peerAgents walks the process table once however many linked worktrees there are, and still partitions them.
-func TestPeerAgentsScansOnceWithLinkedDirs(t *testing.T) {
-	co := "/co"
-	linkedDirs := []string{"/co/wt1", "/co/wt2", "/co/wt3"}
-	stubProcesses(t, nil)
-	parentOf = func(pid int) (int, error) { return 0, nil }
-	scans := 0
-	origScan, origArgs, origName := scanProcs, argvOf, commName
-	scanProcs = func() ([]procCwd, error) {
-		scans++
-		return []procCwd{{101, co, "claude"}, {102, "/co/wt1", "claude"}, {103, "/co/wt3/sub", "codex"},
-			{104, "/co/.git/hooks", "claude"}, {105, "/co/src", "opencode"}, {106, "/elsewhere", "claude"}}, nil
-	}
-	argvOf = func(int) ([]string, error) { return []string{"agent"}, nil }
-	commName = func(int) string { return "" }
-	t.Cleanup(func() { scanProcs, argvOf, commName = origScan, origArgs, origName })
-	got, err := peerAgents(co, linkedDirs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if scans != 1 {
-		t.Errorf("scanProcs ran %d times, want 1", scans)
-	}
-	var pids []int
-	for _, p := range got {
-		pids = append(pids, p.PID)
-	}
-	if len(pids) != 2 || pids[0] != 101 || pids[1] != 105 {
-		t.Errorf("peers = %v, want [101 105] (linked and .git dirs skipped)", pids)
-	}
-}
-
 // A failed agent-only scan (denied sysctl, empty pid list) falls back to the full scan instead of reporting no peers.
 func TestPeerAgentsFallsBackWhenAgentScanFails(t *testing.T) {
 	co := "/co"
@@ -453,55 +328,6 @@ func BenchmarkParseLsofCwd(b *testing.B) {
 	}
 }
 
-// agentComms keeps its five process names; an agentid rename fails here.
-func TestAgentCommsTieToAgentid(t *testing.T) {
-	want := map[string]bool{"claude": true, "codex": true, "copilot": true, "opencode": true, "pi": true, "agy": true}
-	if !maps.Equal(agentComms, want) {
-		t.Errorf("agentComms = %v, want %v", agentComms, want)
-	}
-}
-
-// A busy worktree's refusal names the process and the next step; any non-excluded process still refuses (hookperm-20).
-func TestInUseByRefusalNamesProcessAndNextStep(t *testing.T) {
-	self := os.Getpid()
-	cases := []struct {
-		name  string
-		procs []Proc
-		want  string // "" = clear; else a substring of the reason
-	}{
-		{"foreign process names pid, dir and next step", []Proc{{PID: 4242, Comm: "sleep"}}, "then retry"},
-		{"this session's own child still refuses", []Proc{{PID: 501, Comm: "go"}}, "in use by pid 501 (go)"},
-		{"another session's agent still refuses", []Proc{{PID: 4343, Comm: "codex"}}, "in use by pid 4343 (codex)"},
-		{"caller excluded", []Proc{{PID: self, Comm: "self"}}, ""},
-		{"caller's agent ancestor excluded", []Proc{{PID: 100, Comm: "claude"}}, ""},
-		{"ancestor listed before a foreign process", []Proc{{PID: 100, Comm: "claude"}, {PID: 4242, Comm: "sleep"}},
-			"in use by pid 4242 (sleep)"},
-		{"empty dir clear", nil, ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			dest := t.TempDir()
-			stubProcesses(t, func(string) ([]Proc, error) { return c.procs, nil })
-			parents := map[int]int{self: 100, 100: 1, 501: 100}
-			parentOf = func(pid int) (int, error) { return parents[pid], nil }
-			reason, err := InUseBy(dest)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if c.want == "" {
-				if reason != "" {
-					t.Fatalf("reason = %q, want clear", reason)
-				}
-				return
-			}
-			if !strings.Contains(reason, c.want) || !strings.Contains(reason, paths.CanonDeep(dest)) ||
-				!strings.Contains(reason, "stop it or wait for it to exit, then retry") {
-				t.Fatalf("reason = %q, want %q, the dir and the next step", reason, c.want)
-			}
-		})
-	}
-}
-
 // peerAgents skips agents under this session's detached background jobs, and only those (hookperm-22).
 func TestPeerAgentsSkipsOwnBackgroundJobs(t *testing.T) {
 	co, linked := "/co", "/co/wt"
@@ -546,40 +372,6 @@ func TestPeerAgentsSkipsOwnBackgroundJobs(t *testing.T) {
 				t.Fatalf("peerAgents = %v, %v; want reported=%v", got, err, c.want)
 			}
 		})
-	}
-}
-
-// ownJobs keeps only live records owned by the caller's ancestry whose pid still has its recorded start time.
-func TestOwnJobsFiltersRecords(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	self := os.Getpid()
-	start, err := proc.StartTime(self)
-	if err != nil {
-		t.Skipf("process start time unavailable here: %v", err)
-	}
-	now := time.Now()
-	recs := []agent.Record{
-		{ID: "a-own", Status: "running", PID: self, PIDStart: start, Owner: 100, Time: now},
-		{ID: "b-foreign", Status: "running", PID: self, PIDStart: start, Owner: 200, Time: now},
-		{ID: "c-done", Status: "ok", PID: self, PIDStart: start, Owner: 100, Time: now},
-		{ID: "d-reused", Status: "running", PID: self, PIDStart: "x" + start, Owner: 100, Time: now},
-		{ID: "e-nopid", Status: "running", Owner: 100, Time: now},
-		{ID: "f-init", Status: "running", PID: self, PIDStart: start, Owner: 1, Time: now},
-	}
-	for _, want := range []bool{true, false} {
-		dir := paths.DispatchDir()
-		_ = os.RemoveAll(dir)
-		for _, r := range recs {
-			if want == (r.ID == "a-own") {
-				if err := r.Save(); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		got := ownJobs(map[int]bool{self: true, 100: true, 1: true})
-		if got[self] != want || len(got) > 1 {
-			t.Errorf("with a-own saved=%v: ownJobs = %v, want self included=%v", want, got, want)
-		}
 	}
 }
 

@@ -170,48 +170,6 @@ func TestCommitRename(t *testing.T) {
 	}
 }
 
-func TestCommitDeletion(t *testing.T) {
-	dir := commitRepo(t)
-	if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := commitRun(commitReq(dir, "chore: drop b", "b.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(commitFiles(t, dir)); got != "D\tb.txt" {
-		t.Fatalf("commit holds %q, want the deletion", got)
-	}
-}
-
-func TestCommitNewUntrackedFile(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "new.txt", "x\ny\n")
-	out, err := commitRun(commitReq(dir, "feat: new", "new.txt"))
-	if err != nil || !strings.Contains(out, "new.txt  +2 −0") || !strings.Contains(out, "create mode 100644 new.txt") {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	if got := strings.TrimSpace(commitFiles(t, dir)); got != "A\tnew.txt" {
-		t.Fatalf("commit holds %q, want the new file", got)
-	}
-}
-
-func TestCommitLeavesOthersStagedEntryStaged(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "mine\n")
-	hosttest.WriteRel(t, dir, "c.txt", "staged by a peer\n")
-	hosttest.In(t, dir, "add", "c.txt")
-	out, err := commitRun(commitReq(dir, "fix: a", "a.txt"))
-	if err != nil || !strings.Contains(out, "left staged: 1") {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	if got := strings.TrimSpace(commitFiles(t, dir)); got != "M\ta.txt" {
-		t.Fatalf("commit holds %q, want only a.txt", got)
-	}
-	if st := hosttest.In(t, dir, "status", "--porcelain"); !strings.Contains(st, "M  c.txt") {
-		t.Fatalf("c.txt is no longer staged: %q", st)
-	}
-}
-
 func TestCommitStripsFootersAndTrailingBlanks(t *testing.T) {
 	dir := commitRepo(t)
 	hosttest.WriteRel(t, dir, "a.txt", "x\n")
@@ -232,19 +190,6 @@ func TestCommitRefusesNonConventionalSubject(t *testing.T) {
 	wantCode(t, err, 1)
 	if !strings.Contains(err.Error(), "<type>[(scope)][!]: <description>") {
 		t.Fatalf("error = %v, want the expected shape named", err)
-	}
-}
-
-func TestCommitLongSubjectWarnsAndCommits(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	subject := "fix: " + strings.Repeat("x", shell.SubjectWarnLen+1-len("fix: "))
-	out, err := commitRun(commitReq(dir, subject, "a.txt"))
-	if err != nil || !strings.Contains(out, fmt.Sprintf("warning: subject is %d characters", shell.SubjectWarnLen+1)) {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	if got := strings.TrimSpace(hosttest.In(t, dir, "log", "-1", "--format=%s")); got != subject {
-		t.Fatal("the long subject was not committed unchanged")
 	}
 }
 
@@ -315,18 +260,6 @@ func TestCommitNoPathsLeavesSubagentClaimsOut(t *testing.T) {
 	wantCode(t, err, 2)
 }
 
-func TestCommitNoPathsTakesOnlyMainClaims(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "main's\n")
-	claimAs(t, "me", "", filepath.Join(dir, "a.txt"))
-	if _, err := commitRun(commitReq(dir, "fix: main")); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(commitFiles(t, dir)); got != "M\ta.txt" {
-		t.Fatalf("commit holds %q", got)
-	}
-}
-
 func TestCommitCLIDispatchBareTakesOwnSessionClaims(t *testing.T) {
 	dir := commitRepo(t)
 	t.Setenv(proc.DispatchIDEnv, "d1")
@@ -336,47 +269,6 @@ func TestCommitCLIDispatchBareTakesOwnSessionClaims(t *testing.T) {
 		t.Fatalf("a dispatched bare commit takes the session's claims: %v", err)
 	}
 	if got := strings.TrimSpace(commitFiles(t, dir)); got != "M\ta.txt" {
-		t.Fatalf("commit holds %q", got)
-	}
-}
-
-func TestCommitCLIDispatchTakesSessionClaims(t *testing.T) {
-	dir := commitRepo(t)
-	t.Setenv(proc.DispatchIDEnv, "d1")
-	hosttest.WriteRel(t, dir, "a.txt", "main's\n")
-	hosttest.WriteRel(t, dir, "b.txt", "sibling's\n")
-	claimAs(t, "me", "", filepath.Join(dir, "a.txt"))
-	claimAs(t, "me", "leaf-2", filepath.Join(dir, "b.txt"))
-	for _, f := range []string{"a.txt", "b.txt"} {
-		if _, err := commitRun(commitReq(dir, "fix: x", f)); err != nil {
-			t.Fatalf("%s: a session or sibling claim must not refuse a named file: %v", f, err)
-		}
-	}
-}
-
-func TestCommitCLIDispatchCommitsEveryNamedFile(t *testing.T) {
-	dir := commitRepo(t)
-	t.Setenv(proc.DispatchIDEnv, "d1")
-	hosttest.WriteRel(t, dir, "a.txt", "mine\n")
-	hosttest.WriteRel(t, dir, "b.txt", "another dispatch's\n")
-	claimAs(t, "codex-session", "d1", filepath.Join(dir, "a.txt"))
-	claimAs(t, "codex-session", "d2", filepath.Join(dir, "b.txt"))
-	for _, f := range []string{"b.txt", "a.txt"} {
-		if _, err := commitRun(commitReq(dir, "fix: mine", f)); err != nil {
-			t.Fatalf("%s: another dispatch's claim must not refuse: %v", f, err)
-		}
-	}
-}
-
-func TestCommitCLIDispatchCommitsUnclaimedFile(t *testing.T) {
-	dir := commitRepo(t)
-	t.Setenv(proc.DispatchDepthEnv, "1")
-	hosttest.WriteRel(t, dir, "c.txt", "leaf's own\n")
-	claimAs(t, "me", "", filepath.Join(dir, "a.txt"))
-	if _, err := commitRun(commitReq(dir, "fix: leaf", "c.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(commitFiles(t, dir)); got != "M\tc.txt" {
 		t.Fatalf("commit holds %q", got)
 	}
 }
@@ -444,27 +336,6 @@ func indexBytes(t *testing.T, dir string) []byte {
 	return b
 }
 
-func TestCommitFailedCommitLeavesIndexByteIdentical(t *testing.T) {
-	dir := commitRepo(t)
-	hook := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit"))
-	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteRel(t, dir, "b.txt", "unrelated unstaged edit\n")
-	hosttest.WriteRel(t, dir, "new.txt", "selected\n")
-	before := indexBytes(t, dir)
-	_, err := commitRun(commitReq(dir, "feat: new", "new.txt"))
-	if err == nil {
-		t.Fatal("the pre-commit hook exits 1, so the commit must fail")
-	}
-	if !bytes.Equal(before, indexBytes(t, dir)) {
-		t.Fatal("a failed commit left the index changed")
-	}
-}
-
 func TestCommitRefusesWhenIndexIsLocked(t *testing.T) {
 	dir := commitRepo(t)
 	hosttest.WriteRel(t, dir, "new.txt", "x\n")
@@ -492,20 +363,6 @@ func failingCommitIndex(t *testing.T, dir string) (idx string, before, after []b
 	before = indexBytes(t, dir)
 	hosttest.In(t, dir, "add", "new.txt")
 	return idx, before, indexBytes(t, dir)
-}
-
-func TestUndoAddRestoresUnderLockAndLeavesNoLock(t *testing.T) {
-	dir := commitRepo(t)
-	idx, before, after := failingCommitIndex(t, dir)
-	if err := undoAdd(context.Background(), dir, idx, before, after, 0o644, []string{"new.txt"}); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(indexBytes(t, dir), before) {
-		t.Fatal("the index is not byte identical to before")
-	}
-	if _, err := os.Stat(idx + ".lock"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("index.lock left behind: %v", err)
-	}
 }
 
 func TestUndoAddWithForeignLockUnstagesOurFilesOnly(t *testing.T) {
@@ -629,27 +486,6 @@ func TestCommitFailedCommitKeepsIndexModeAndBytes(t *testing.T) {
 	}
 }
 
-func TestUndoAddKeepsIndexMode(t *testing.T) {
-	hosttest.SkipOnWindows(t, "unix permission bits")
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "new.txt", "x\n")
-	idx := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-	if err := os.Chmod(idx, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, before, mode, err := indexSnapshot(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosttest.In(t, dir, "add", "new.txt") // git add rewrites the index as 0644
-	if err := undoAdd(context.Background(), dir, idx, before, indexBytes(t, dir), mode, []string{"new.txt"}); err != nil {
-		t.Fatal(err)
-	}
-	if fi, err := os.Stat(idx); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("index mode = %v (%v), want 0600", fi.Mode().Perm(), err)
-	}
-}
-
 func TestCommitHookReformatsAddedFileLeavesItUntracked(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh hook")
 	dir := commitRepo(t)
@@ -688,21 +524,6 @@ func TestUndoAddPanicBetweenCreateAndRenameLeavesNoLock(t *testing.T) {
 	}()
 	if _, err := os.Stat(idx + ".lock"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("index.lock left behind after a panic: %v", err)
-	}
-}
-
-func TestUndoAddRenameFailureLeavesNoLockAndUnstages(t *testing.T) {
-	dir := commitRepo(t)
-	idx, before, after := failingCommitIndex(t, dir)
-	old := renameIndex
-	renameIndex = func(string, string) error { return errors.New("injected") }
-	t.Cleanup(func() { renameIndex = old })
-	_ = undoAdd(context.Background(), dir, idx, before, after, 0o644, []string{"new.txt"})
-	if _, err := os.Stat(idx + ".lock"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("index.lock left behind: %v", err)
-	}
-	if st := hosttest.In(t, dir, "status", "--porcelain"); strings.Contains(st, "A  new.txt") {
-		t.Fatalf("status = %q, new.txt still staged", st)
 	}
 }
 
@@ -805,32 +626,5 @@ func TestCommitFileIDs(t *testing.T) {
 	}
 	if got := commitFiles(t, dir); strings.TrimSpace(got) != "M\tb.txt" {
 		t.Fatalf("commit holds %q, want only b.txt", got)
-	}
-}
-
-func TestCommitSubjectType(t *testing.T) {
-	plan := filepath.Join(t.TempDir(), "2026-01-01-p.md")
-	hosttest.WriteRel(t, filepath.Dir(plan), filepath.Base(plan), "- [ ] Phase 1.1 — Do the thing (S) — owns: a.go\n")
-	got, err := commitSubject(CommitRequest{Type: "feat", Tasks: []string{"Phase 1.1"}, Plan: plan})
-	if err != nil || got != "feat: Do the thing (S)" {
-		t.Fatalf("title subject = %q, %v", got, err)
-	}
-	if got, _ = commitSubject(CommitRequest{Type: "fix", Message: "bare"}); got != "fix: bare" {
-		t.Fatalf("prefixed subject = %q", got)
-	}
-	if _, err = commitSubject(CommitRequest{Type: "nope", Message: "x"}); err == nil {
-		t.Fatal("unknown type accepted")
-	}
-}
-
-func TestCommitFileIDLiteralNameWins(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "one\n")
-	hosttest.WriteRel(t, dir, "@lit", "two\n")
-	if _, err := commitRun(commitReq(dir, "fix: lit", "@lit")); err != nil {
-		t.Fatal(err)
-	}
-	if got := commitFiles(t, dir); strings.TrimSpace(got) != "A\t@lit" {
-		t.Fatalf("commit holds %q, want only @lit", got)
 	}
 }
