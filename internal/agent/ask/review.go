@@ -39,8 +39,9 @@ type ReviewOptions struct {
 	DryRun, NoShard                            bool // DryRun: list drift rounds; NoShard: keep diff whole (--phase final)
 	Base, Commit, Rubric, Model, Focus, Format string
 	Overlay                                    string
-	Round, Context                             string // --round new|<ledger id>; --context comma list
-	Concept, Lens, Spec                        string // --concept/--lens file review; --spec diff-vs-spec review
+	Round, Context                             string                // --round new|<ledger id>; --context comma list
+	Concept, Lens, Spec                        string                // --concept/--lens file review; --spec diff-vs-spec review
+	Fallbacks                                  map[string][]Reviewer // by reviewerKey: a pipeline dispatch's ordered successors
 }
 
 // Review is `<agent> review`: review scope's diff in one run, or in parts; a detached split replays args.
@@ -195,6 +196,9 @@ type Reviewer struct {
 	SameFamily   bool
 }
 
+// reviewerKey names r in ReviewOptions.Fallbacks: two hops of one agent differ by model.
+func reviewerKey(r Reviewer) string { return r.Agent + "\x00" + r.Model }
+
 // ReviewerFor is an other-family hop from the author's ladder, else the roster, else Claude a tier up flagged (R6).
 func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
 	hops, err := ReviewHops(ctx, authorAgent, route.FallbackAgents)
@@ -216,7 +220,7 @@ func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, er
 	}
 	hops := make([]Reviewer, 0, len(ch.Dispatches))
 	for _, d := range ch.Dispatches {
-		hops = append(hops, Reviewer{Agent: d.AskedAgent(), Model: d.Model})
+		hops = append(hops, Reviewer{Agent: d.AskedAgent(), Model: d.AskModel()}) // a bare own-plan id would run on the session's route
 	}
 	return hops, nil
 }

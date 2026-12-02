@@ -33,6 +33,7 @@ type ExecRequest struct {
 	Focus      string
 	Round      int // 1-based check round; a repair carries the round it follows
 	Routes     []agentconfig.Overlay
+	Failed     *StageResult // the failed check a repair follows, so the repair sees what to fix; nil otherwise
 }
 
 // StageOutcome is what a handler reports; Data is handler-defined and passed through untouched.
@@ -43,7 +44,7 @@ type StageOutcome struct {
 	Data         any
 }
 
-// DispatchResult is one fan-out leg's outcome, in the stage's FanOut order.
+// DispatchResult is one fan-out dispatch's outcome, in the stage's FanOut order.
 type DispatchResult struct {
 	DispatchID string
 	Outcome    StageOutcome
@@ -66,20 +67,24 @@ type RunResult struct {
 	Stages     []StageResult
 }
 
-// SkillExecutor runs a Skill stage or leg; it owns route fallback over req.Routes (see RunWithFallback).
+// SkillExecutor runs a Skill stage or dispatch; it owns route fallback over req.Routes (see RunWithFallback).
 type SkillExecutor func(ctx context.Context, req ExecRequest) (StageOutcome, error)
 
-// BuiltinHandler runs a Builtin stage or leg.
+// BuiltinHandler runs a Builtin stage or dispatch.
 type BuiltinHandler func(ctx context.Context, req ExecRequest) (StageOutcome, error)
 
-// FanOutAggregator folds a fan-out stage's leg results into the stage outcome.
-type FanOutAggregator func(stage Stage, legs []DispatchResult) StageOutcome
+// FanOutAggregator folds a fan-out stage's dispatch results into the stage outcome.
+type FanOutAggregator func(stage Stage, dispatches []DispatchResult) StageOutcome
+
+// BatchHandler runs every dispatch of a fan-out stage itself, for ones that share state; results keep their order.
+type BatchHandler func(ctx context.Context, req ExecRequest, dispatches []ResolvedDispatch) ([]DispatchResult, error)
 
 // Runner executes pipelines through injected handlers, so callers plug in real ones without import cycles.
 type Runner struct {
 	Skill     SkillExecutor
 	Builtins  map[string]BuiltinHandler // keyed by Stage.Builtin
-	Aggregate FanOutAggregator          // nil = any stopped leg stops the stage, else any failed leg fails it
+	Batches   map[string]BatchHandler   // keyed by Stage.Skill or Builtin: that fan-out stage's dispatches go to one call
+	Aggregate FanOutAggregator          // nil = any stopped dispatch stops the stage, else any failed dispatch fails it
 }
 
 // Run validates p, then runs its stages in order until one does not pass; the result holds every stage that ran.
@@ -128,8 +133,8 @@ func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult
 			sr.Outcome = cancelled(sr.Outcome, err)
 			return sr, err
 		}
-		out, legs, err := r.check(ctx, p, st, round)
-		sr.Rounds, sr.Outcome, sr.Dispatches = round, out, legs
+		out, dispatches, err := r.check(ctx, p, st, round, nil)
+		sr.Rounds, sr.Outcome, sr.Dispatches = round, out, dispatches
 		if err != nil || out.Status != StatusFailed || st.OnFail == nil {
 			return sr, err
 		}
@@ -142,8 +147,9 @@ func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult
 			return sr, err
 		}
 		repair := st.OnFail.Repair
-		rout, rlegs, err := r.check(ctx, p, repair, round)
-		sr.Repairs = append(sr.Repairs, StageResult{StageID: repair.ID, Rounds: 1, Outcome: rout, Dispatches: rlegs})
+		failedCheck := sr
+		rout, rdispatches, err := r.check(ctx, p, repair, round, &failedCheck)
+		sr.Repairs = append(sr.Repairs, StageResult{StageID: repair.ID, Rounds: 1, Outcome: rout, Dispatches: rdispatches})
 		if err != nil || rout.Status != StatusPassed {
 			reason := cmp.Or(rout.StopReason, "repair "+repair.ID+" "+string(rout.Status))
 			sr.Outcome = StageOutcome{Status: rout.Status, FindingsOpen: out.FindingsOpen, StopReason: reason, Data: out.Data}
@@ -152,39 +158,27 @@ func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult
 	}
 }
 
-// check runs st once: its fan-out legs, or one execution carrying every effective route.
-func (r Runner) check(ctx context.Context, p Pipeline, st Stage, round int) (StageOutcome, []DispatchResult, error) {
+// check runs st once: its fan-out dispatches, or one execution carrying every effective route.
+func (r Runner) check(ctx context.Context, p Pipeline, st Stage, round int, prior *StageResult) (StageOutcome, []DispatchResult, error) {
 	if len(st.FanOut) > 0 {
-		return r.fanOut(ctx, p, st, round)
+		return r.fanOut(ctx, p, st, round, prior)
 	}
 	routes, err := EffectiveRoutes(p.Overlay, st)
 	if err != nil {
 		return failed(err), nil, err
 	}
-	out, err := r.exec(ctx, ExecRequest{Pipeline: p, Stage: st, Round: round, Routes: routes})
+	out, err := r.exec(ctx, ExecRequest{Pipeline: p, Stage: st, Round: round, Routes: routes, Failed: prior})
 	return out, nil, err
 }
 
-// fanOut runs every leg concurrently and waits for all; leg errors are joined, results keep FanOut order.
-func (r Runner) fanOut(ctx context.Context, p Pipeline, st Stage, round int) (StageOutcome, []DispatchResult, error) {
-	legs, err := EffectiveFanOut(p.Overlay, st)
+// fanOut runs every dispatch concurrently and waits for all; dispatch errors are joined, results keep FanOut order.
+func (r Runner) fanOut(ctx context.Context, p Pipeline, st Stage, round int, prior *StageResult) (StageOutcome, []DispatchResult, error) {
+	dispatches, err := EffectiveFanOut(p.Overlay, st)
 	if err != nil {
 		return failed(err), nil, err
 	}
-	results, errs := make([]DispatchResult, len(legs)), make([]error, len(legs))
-	var wg sync.WaitGroup
-	for i, leg := range legs {
-		wg.Go(func() {
-			req := ExecRequest{Pipeline: p, Stage: st, DispatchID: leg.ID, Focus: leg.Focus, Round: round, Routes: leg.Routes}
-			out, err := r.exec(ctx, req)
-			results[i] = DispatchResult{DispatchID: leg.ID, Outcome: out}
-			if err != nil {
-				errs[i] = fmt.Errorf("dispatch %s: %w", leg.ID, err)
-			}
-		})
-	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	results, err := r.runDispatches(ctx, p, st, dispatches, round, prior)
+	if err != nil {
 		return failed(err), results, err
 	}
 	if r.Aggregate == nil {
@@ -194,15 +188,48 @@ func (r Runner) fanOut(ctx context.Context, p Pipeline, st Stage, round int) (St
 	return out, results, err
 }
 
-// AggregateFanOut is the default aggregator: any stopped leg stops the stage (no repair), else any failed leg fails it.
-func AggregateFanOut(_ Stage, legs []DispatchResult) StageOutcome {
+// runDispatches runs the stage's dispatches through its batch handler when it has one, else one exec each.
+func (r Runner) runDispatches(ctx context.Context, p Pipeline, st Stage, dispatches []ResolvedDispatch, round int, prior *StageResult) ([]DispatchResult, error) {
+	if batch := r.Batches[cmp.Or(st.Skill, st.Builtin)]; batch != nil {
+		results, err := batch(ctx, ExecRequest{Pipeline: p, Stage: st, Round: round, Failed: prior}, dispatches)
+		if err != nil {
+			return results, fmt.Errorf("stage %s: %w", st.ID, err)
+		}
+		if len(results) != len(dispatches) {
+			return results, fmt.Errorf("stage %s: batch handler returned %d results for %d dispatches", st.ID, len(results), len(dispatches))
+		}
+		for _, res := range results {
+			if _, err := validStatus(res.Outcome, "dispatch "+res.DispatchID); err != nil {
+				return results, err
+			}
+		}
+		return results, nil
+	}
+	results, errs := make([]DispatchResult, len(dispatches)), make([]error, len(dispatches))
+	var wg sync.WaitGroup
+	for i, dispatch := range dispatches {
+		wg.Go(func() {
+			req := ExecRequest{Pipeline: p, Stage: st, DispatchID: dispatch.ID, Focus: dispatch.Focus, Round: round, Routes: dispatch.Routes, Failed: prior}
+			out, err := r.exec(ctx, req)
+			results[i] = DispatchResult{DispatchID: dispatch.ID, Outcome: out}
+			if err != nil {
+				errs[i] = fmt.Errorf("dispatch %s: %w", dispatch.ID, err)
+			}
+		})
+	}
+	wg.Wait()
+	return results, errors.Join(errs...)
+}
+
+// AggregateFanOut is the default aggregator: a stopped dispatch stops the stage, else a failed one fails it.
+func AggregateFanOut(_ Stage, dispatches []DispatchResult) StageOutcome {
 	out := StageOutcome{Status: StatusPassed}
-	for _, leg := range legs {
-		out.FindingsOpen += leg.Outcome.FindingsOpen
+	for _, dispatch := range dispatches {
+		out.FindingsOpen += dispatch.Outcome.FindingsOpen
 		switch {
-		case leg.Outcome.Status == StatusStopped && out.Status != StatusStopped,
-			leg.Outcome.Status == StatusFailed && out.Status == StatusPassed:
-			out.Status, out.StopReason = leg.Outcome.Status, leg.Outcome.StopReason
+		case dispatch.Outcome.Status == StatusStopped && out.Status != StatusStopped,
+			dispatch.Outcome.Status == StatusFailed && out.Status == StatusPassed:
+			out.Status, out.StopReason = dispatch.Outcome.Status, dispatch.Outcome.StopReason
 		}
 	}
 	return out

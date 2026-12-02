@@ -44,6 +44,16 @@ type Dispatch struct {
 // AskedAgent is the agent d stands for: the asked agent on a pi runner hop, else its engine.
 func (d Dispatch) AskedAgent() string { return d.agentName() }
 
+// AskModel is d's model as `agents ask --model` takes it: a hop on opencode's own plan keeps its "<plan>/" prefix.
+func (d Dispatch) AskModel() string {
+	if h, ok := d.Agent.(HubEngine); ok {
+		if p := h.HubProvider(); p != nil && ownConnectorModel(d.agentName(), p.OpencodeID+"/"+d.Model) {
+			return p.OpencodeID + "/" + d.Model
+		}
+	}
+	return d.Model
+}
+
 // agentName is the agent d stands for: the asked agent on a pi runner hop, else its engine.
 func (d Dispatch) agentName() string { return cmp.Or(d.runFor, d.Agent.Name()) }
 

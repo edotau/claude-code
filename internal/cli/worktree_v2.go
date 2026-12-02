@@ -107,7 +107,7 @@ func v2LandRun(ctx context.Context, repo *worktree.Repo, o v2Land) int {
 	return printV2Outcomes(landed, ejected, queuedOnly)
 }
 
-// v2LandPreview merges the named lane (every lane when none is named) onto the target in memory; nothing changes.
+// v2LandPreview replays the named lane (every lane when none is named) onto the target in memory; nothing changes.
 func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
 	ctx := context.Background()
 	store, err := openV2Store(repo)
@@ -155,7 +155,7 @@ func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
 	if len(names) > 0 && seen == 0 {
 		return helptext.Fail("worktree land: no lane named %q", names[0])
 	}
-	fmt.Println("preview only: each lane tip merged onto the head, not the train's commit replay; no gate or land test ran, nothing changed")
+	fmt.Println("preview only: each lane replayed onto the head as the train does; no gate or land test ran, nothing changed")
 	return code
 }
 
@@ -181,34 +181,34 @@ func previewRunner(store *lane.Store) (*gitx.Runner, func(), error) {
 	return g, cleanup, nil
 }
 
-// previewLane reports how m's tip merges onto head (a tip merge, not the train's replay): commits, or conflicting paths.
-// next is a simulated merge commit on a clean merge (the head for the following lane), "" on conflict.
+// previewLane replays m's base..tip onto head as the train does (recorded base, else merge-base): commits, or conflicts.
+// next is the replayed tip on a clean replay (the head for the following lane), "" on conflict.
 func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) (line, next string, err error) {
 	tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
 	if err != nil {
 		return "", "", err
 	}
-	base, err := g.MergeBase(ctx, head, tip)
+	base := m.Base // the train's base order: the lane's recorded base, else the merge-base with the head
+	if base == "" {
+		if base, err = g.MergeBase(ctx, head, tip); err != nil {
+			return "", "", err
+		}
+	}
+	n, err := g.Read(ctx, "rev-list", "--count", "--no-merges", base+".."+tip)
 	if err != nil {
 		return "", "", err
 	}
-	n, err := g.Read(ctx, "rev-list", "--count", head+".."+tip)
+	next, conflict, err := g.Replay(ctx, head, base, tip)
+	if err != nil { // the train's own fallback when git replay is unavailable
+		next, conflict, err = g.ReplayFallback(ctx, head, base, tip)
+	}
 	if err != nil {
 		return "", "", err
 	}
-	res, err := g.MergeTree(ctx, base, head, tip)
-	if err != nil {
-		return "", "", err
+	if conflict {
+		return fmt.Sprintf("conflict: %s%s: replay from base %s onto the head stops", m.Name, oidSuffix(tip), worktree.ShortOID(base)), "", nil
 	}
-	if !res.Clean {
-		return fmt.Sprintf("conflict: %s%s: %s", m.Name, oidSuffix(tip), strings.Join(res.Conflicts, ", ")), "", nil
-	}
-	out, err := g.Write(ctx, "-c", "user.name=preview", "-c", "user.email=preview@localhost",
-		"commit-tree", res.TreeOID, "-p", head, "-p", tip, "-m", "preview")
-	if err != nil {
-		return "", "", err
-	}
-	return fmt.Sprintf("tip merges clean: %s%s: %s commit(s)", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), strings.TrimSpace(string(out)), nil
+	return fmt.Sprintf("replays clean: %s%s: %s commit(s)", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), next, nil
 }
 
 func hasV2ReviewNotes(ctx context.Context, dir string) bool {

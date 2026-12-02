@@ -11,19 +11,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// finishReviewLoop reports the round, stamps v2 review notes, then lands an eligible lane before closing the job.
+// finishReviewLoop reports the round and the land stage's failure, if any, then closes the job.
 func finishReviewLoop(ctx context.Context, d *reviewLoop, job *agent.Record, stop string) int {
 	rc := d.finish(ctx, stop)
-	if rc == 0 && landable(d, stop) && d.conceptDir == "" {
-		if err := stampV2Review(ctx, d); err != nil {
-			loopLogf("v2 review note skipped: %v", err)
-		}
-	}
-	if rc == 0 && d.o.Land && landable(d, stop) {
-		if err := landReviewLoop(ctx, d); err != nil {
-			closeLoopJob(job, err)
-			return helptext.Fail("review loop: land: %v", err)
-		}
+	if d.landErr != nil { // the land stage ran before this report; its failure is the loop's
+		closeLoopJob(job, d.landErr)
+		return helptext.Fail("review loop: land: %v", d.landErr)
 	}
 	closeLoopJob(job, loopExitErr(rc, "review loop stopped: %s, %d open", stop, len(d.lastOpen())))
 	return rc

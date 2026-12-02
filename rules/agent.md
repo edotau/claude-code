@@ -69,8 +69,8 @@ and streams its output, with no model call of its own on success.
 
 ## Dispatch behavior
 
-Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|
-label|ask`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
+Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|label|
+ask|dispatch`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
 `/code-review` is the in-session fresh-context pass; `<agent> review` is the unledgered primitive the loop calls).
 Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs outermost overlay `{"cloud":true}` and the
 vendor login; status/list/diff/apply need no opt-in.

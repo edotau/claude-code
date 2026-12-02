@@ -73,9 +73,9 @@ func validateStage(base agentconfig.Overlay, st Stage, seen map[string]bool) err
 	return err
 }
 
-func validateFanOut(legs []Dispatch) error {
+func validateFanOut(dispatches []Dispatch) error {
 	seen := map[string]bool{}
-	for i, d := range legs {
+	for i, d := range dispatches {
 		switch {
 		case d.ID == "":
 			return fmt.Errorf("fanOut %d: id is required", i)
@@ -123,7 +123,7 @@ func EffectiveRoutes(base agentconfig.Overlay, stage Stage) ([]agentconfig.Overl
 	return deriveRoutes(eff, stage.Routes, stage.ID)
 }
 
-// EffectiveFanOut is the stage's fan-out legs in input order, each with its derived candidate overlays.
+// EffectiveFanOut is the stage's fan-out dispatches in input order, each with its derived candidate overlays.
 func EffectiveFanOut(base agentconfig.Overlay, stage Stage) ([]ResolvedDispatch, error) {
 	eff, err := stageOverlay(base, stage)
 	if err != nil {

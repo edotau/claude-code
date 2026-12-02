@@ -72,5 +72,8 @@ Copilot-only (≥30); `file` is launch-config only. External agents never use An
 - **Concurrency & isolation:** stages run sequentially inside one lane; `fanOut` requires `readOnly: true` and runs
   dispatches concurrently; `onFail` runs `repair` only on failure and re-checks up to `maxRounds` (never nested);
   pipelines run concurrently across lanes with one writer per lane and no new concurrency cap or gate (R40).
+- **Run a file:** `claude-code agents dispatch <file.json> [--dry-run]` prints the run result as JSON (exit 1 when it
+  did not pass); `--dry-run` prints each stage's resolved routes and runs nothing. A skill answer passes unless it
+  ends with a JSON object with `status` `failed` (runs `onFail`) or `stopped`; an `onFail` stage requires that object.
 - **Placement & routing keys:** stay in `agentconfig.Overlay` (`agent`, `runner`, `provider`, `profile`, `endpoint`,
   `model`, `effort`, `host`, `remote`, `cloud`, `tools`, `timeout`, `outputSchema`) — no third overlay schema (R36).

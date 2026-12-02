@@ -78,16 +78,18 @@ func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, 
 // failoverReviewer tries up to two unclaimed other-family successors this round and returns the last outcome.
 func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []quality.Finding, usage wire.Usage, diff []byte, extra int, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	run.Retried, run.Status = true, "not run"
-	roster := rosterHops(r.Agent, rosterCands(ctx))
-	hops, _ := ReviewHops(ctx, r.Agent, route.FallbackAgents)
+	cands, listed := o.Fallbacks[reviewerKey(r)]
+	if !listed { // a review outside a pipeline carries no route list
+		cands = reviewFallbacks(ctx, r)
+	}
 	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
 	attempts := 0
-	for _, next := range mergeReviewHops(roster, hops) {
+	for _, next := range cands {
 		if attempts == 2 {
 			break
 		}
 		same := router.ReviewFamily(next.Agent, next.Model) == author
-		if same && !r.SameFamily || !claims.reserve(next.Agent) {
+		if !claims.reserve(next.Agent) {
 			continue
 		}
 		attempts++
@@ -104,6 +106,20 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 		}
 	}
 	return reviewReport{Run: run, Findings: fs, Usage: usage}
+}
+
+// reviewFallbacks is r's ordered successors: roster hops, then its ladder's; the author's family only when r is in it.
+func reviewFallbacks(ctx context.Context, r Reviewer) []Reviewer {
+	roster := rosterHops(r.Agent, rosterCands(ctx))
+	hops, _ := ReviewHops(ctx, r.Agent, route.FallbackAgents)
+	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
+	var out []Reviewer
+	for _, next := range mergeReviewHops(roster, hops) {
+		if router.ReviewFamily(next.Agent, next.Model) != author || r.SameFamily {
+			out = append(out, Reviewer{Agent: next.Agent, Model: next.Model})
+		}
+	}
+	return out
 }
 
 // openFindings returns unresolved findings from the newest round, excluding anything already settled.
@@ -743,7 +759,7 @@ func setReviewProgress(job *agent.Record, p string) {
 
 // lastDispatchError is the newest error text of agent's dispatches started at or after since, never an older run's.
 func lastDispatchError(name string, since time.Time) string {
-	for _, r := range agent.RecordsSince(since) { // every record since: other agents' newer jobs must not hide this leg's failure
+	for _, r := range agent.RecordsSince(since) { // every record since: other agents' newer jobs must not hide this dispatch's failure
 		if r.Agent == name && r.Failed() && !r.Time.Before(since) {
 			return textutil.PreviewRedacted(r.Error, 400)
 		}

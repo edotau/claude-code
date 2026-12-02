@@ -25,11 +25,11 @@ type Stage struct {
 	ReadOnly bool                  `json:"readOnly,omitempty"` // pins base..<headSHA>; required with FanOut
 	Overlay  agentconfig.Overlay   `json:"overlay,omitzero"`
 	Routes   []agentconfig.Overlay `json:"routes,omitempty"` // ordered fallback deltas; excludes FanOut
-	FanOut   []Dispatch            `json:"fanOut,omitempty"` // parallel read-only legs; excludes Routes
+	FanOut   []Dispatch            `json:"fanOut,omitempty"` // parallel read-only dispatches; excludes Routes
 	OnFail   *RepairLoop           `json:"onFail,omitempty"`
 }
 
-// Dispatch is one fan-out leg with its own ordered fallback route deltas.
+// Dispatch is one fan-out dispatch with its own ordered fallback route deltas.
 type Dispatch struct {
 	ID     string                `json:"id"`
 	Focus  string                `json:"focus,omitempty"`
@@ -42,7 +42,7 @@ type RepairLoop struct {
 	Repair    Stage `json:"repair"` // never carries its own OnFail: the loop does not nest
 }
 
-// ResolvedDispatch is a fan-out leg whose Routes are full effective overlays, not deltas.
+// ResolvedDispatch is a fan-out dispatch whose Routes are full effective overlays, not deltas.
 type ResolvedDispatch struct {
 	ID     string
 	Focus  string

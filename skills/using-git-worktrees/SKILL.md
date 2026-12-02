@@ -66,10 +66,11 @@ and replaces the land test command; do not pass a static-only `--verify` when th
   coordinated with, an inactive one's edits are inherited (R38).
 - Land test failure: the lane is held and nothing lands; the output names the failing package and the lane's session
   fixes it (a repair leaf for tests, R29).
-- Review verdict: a lane lands only with a verdict recorded for its patch range. `review loop --land` records it; a
-  `review loop` run without `--land` does not, and `worktree land` ejects the lane with "missing review verdict for
-  patch range". A `review loop --land` run ejected for the slow-test limit lands with
-  `worktree land --allow-slow-tests <name>`, which uses the recorded verdict.
+- Review verdict: a lane lands only with a verdict recorded for its patch range. A `review loop` run that exits 0
+  records it (a clean run, or `--phase final --land`); a `--phase final` run without `--land` exits non-zero and
+  records none, so `worktree land` ejects the lane with "missing review verdict for patch range". A
+  `review loop --land` run ejected for the slow-test limit lands with `worktree land --allow-slow-tests <name>`,
+  which uses the recorded verdict.
 - Merge commits fail the land replay; squash the lane. `git reset --soft main` is safe only after main is merged
   into the lane (`git merge-base --is-ancestor main HEAD`); on an older base it commits a revert of everything main
   gained. Order: `git merge main`, ancestor check, `git reset --soft main`, `git commit -a`, then confirm

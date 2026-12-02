@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/pipeline"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
@@ -100,20 +101,26 @@ type reviewLoopOut struct {
 	Next     string          `json:"next,omitempty"`
 }
 type reviewLoop struct {
-	o          ReviewLoopOptions
-	root, cwd  string
-	reviewer   Reviewer   // the first reviewer; the concept loop's only one
-	reviewers  []Reviewer // every reviewer of a round, run at once; empty means just reviewer
-	base       string     // the commit the diff starts from, read once
-	fixer      string
-	st         reviewFile
-	stats      []loopRoundStat
-	job        *agent.Record // a detached loop's job record: progress and summed usage; nil in the foreground
-	lens       lensInput     // a concept loop's checked concept and lenses
-	conceptDir string        // the root conceptRel is under: the repo, or the file's own directory outside it
-	conceptRel string        // the concept file, the fixer's only writable target; "" in a diff loop
-	simp       *simplifyOut
-	simpFailed bool
+	o            ReviewLoopOptions
+	root, cwd    string
+	reviewer     Reviewer   // the first reviewer; the concept loop's only one
+	reviewers    []Reviewer // every reviewer of a round, run at once; empty means just reviewer
+	base         string     // the commit the diff starts from, read once
+	fixer        string
+	st           reviewFile
+	stats        []loopRoundStat
+	job          *agent.Record // a detached loop's job record: progress and summed usage; nil in the foreground
+	lens         lensInput     // a concept loop's checked concept and lenses
+	conceptDir   string        // the root conceptRel is under: the repo, or the file's own directory outside it
+	conceptRel   string        // the concept file, the fixer's only writable target; "" in a diff loop
+	simp         *simplifyOut
+	simpFailed   bool
+	roundStart   time.Time             // when the running round began; the fix pass extends that round's duration
+	roundOutcome pipeline.StageOutcome // the last review round's outcome, which the stage reports for its dispatches
+	loopStop     string                // the reported stop once review passed: clean, final, or what the recheck made of it
+	rechecked    bool                  // the simplify gate was re-run after the rounds
+	landErr      error                 // the land stage's failure, reported after the loop's result prints
+	fallbacks    map[string][]Reviewer // each reviewer's ordered successors, from its dispatch's routes
 }
 
 // ReviewLoop is `review loop`: review, fix and re-review rounds on one ledger, or the bench fix loop.
@@ -238,6 +245,15 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 		closeLoopJob(job, err)
 		return helptext.Fail("review loop: %v", err)
 	}
+	if !d.rechecked { // the pipeline stopped before its recheck stage
+		stop = d.settleSimplify(ctx, stop)
+	}
+	return finishReviewLoop(ctx, d, job, stop)
+}
+
+// settleSimplify re-runs the simplify gate after the rounds and turns a clean stop into a failure when it still fails.
+func (d *reviewLoop) settleSimplify(ctx context.Context, stop string) string {
+	d.rechecked = true
 	stop = recheckSimplify(ctx, d, stop)
 	if d.simpFailed {
 		loopLogf("simplify failed; its edits to the tree, if any, stay")
@@ -245,7 +261,7 @@ func runReviewLoop(o ReviewLoopOptions, job *agent.Record) int {
 			stop = stopSimplifyFailed
 		}
 	}
-	return finishReviewLoop(ctx, d, job, stop)
+	return stop
 }
 
 func recheckSimplify(ctx context.Context, d *reviewLoop, stop string) string {
@@ -440,46 +456,13 @@ func loopLogf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "review loop: "+format+"\n", a...)
 }
 
+// run executes the loop's pipeline (review_pipeline.go) and names how it stopped.
 func (d *reviewLoop) run(ctx context.Context) (string, error) {
-	for n := 1; n <= d.o.Rounds; n++ {
-		step := d.round
-		if d.o.Phase == phaseFinal {
-			step = d.finalRound
-		}
-		stop, done, err := step(ctx, n)
-		if err != nil || done {
-			return stop, err
-		}
+	res, err := d.stageRunner().Run(ctx, d.pipeline(ctx))
+	if err != nil {
+		return "", err
 	}
-	return stopRounds, nil
-}
-
-func (d *reviewLoop) round(ctx context.Context, n int) (string, bool, error) {
-	setReviewProgress(d.job, fmt.Sprintf("round %d/%d", n, d.o.Rounds))
-	start := time.Now()
-	stat := loopRoundStat{N: n}
-	if simplifiesIn(d.o, n) {
-		if err := d.simplifyFirst(ctx); err != nil {
-			return "", false, err
-		}
-	}
-	if err := d.review(ctx, &stat); err != nil {
-		return "", false, err
-	}
-	stop, done := d.st.stop()
-	if !done || stop == "clean" && d.owesFixes() {
-		if capped(d.o, n) {
-			stop, done = stopRounds, true
-			if d.o.Phase == phaseSelf {
-				stop = stopHandover
-			}
-		} else {
-			stop, done = d.fix(ctx, &stat) // re-read every open finding: fix it or contest it with a cite
-		}
-	}
-	stat.Ms = time.Since(start).Milliseconds()
-	d.stats = append(d.stats, stat)
-	return stop, done, nil
+	return cmp.Or(d.loopStop, res.StopReason), nil // loopStop is set once the review stage passed
 }
 
 func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
@@ -512,7 +495,7 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 
 func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error {
 	o := ReviewOptions{Uncommitted: d.o.Uncommitted, Base: d.o.Base, Commit: d.o.Commit, Round: cmp.Or(d.st.ID, "new"),
-		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal}
+		Format: helptext.JSON, NoShard: d.o.Phase == phaseFinal, Fallbacks: d.fallbacks}
 	rs := slices.Clone(reviewerList(d))
 	for i, r := range rs {
 		ro, err := reviewModelOptions(r.Agent, ReviewOptions{Model: r.Model})

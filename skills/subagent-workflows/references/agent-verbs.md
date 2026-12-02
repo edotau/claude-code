@@ -53,7 +53,8 @@ Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecy
   `--docs` prints vendor help. For codex and copilot, `databricks -p <p>` selects the profile; everything after `--`
   passes to the vendor CLI untouched. `claude-code agents sync [--agent a] [--dry-run|--check]` projects agents and
   instructions; `agents list` prints CLI agents and capabilities (not the subagent roster); `agents watch [--once
-  --state]` lists stale jobs and next actions; `agents dashboard` redraws live.
+  --state]` lists stale jobs and next actions; `agents dashboard` redraws live; `agents dispatch <file.json>
+  [--dry-run]` runs a typed pipeline file (`rules/overlay.md` → Pipeline / Stage / Dispatch).
 
 ## Procedure
 
