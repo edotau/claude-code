@@ -2,10 +2,12 @@ package router
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -318,6 +320,37 @@ func TestDatabricksModelFableBucketAstraOnly(t *testing.T) {
 	}
 	if got := DatabricksModel("claude", "fable", p); got != "" {
 		t.Errorf("DatabricksModel(claude, fable) = %q, want none: astra is no claude model", got)
+	}
+}
+
+func TestPickFableUsesOpusCellAndDatabricksFableBucket(t *testing.T) {
+	vaulttest.Use(t)
+	p := dbxProv("dev")
+	p.Provider = providers.PresetDatabricks
+	t.Setenv("DBX_DEV_PAT", "tok")
+	argon := models.DatabricksPrefix + "gemini-4-argon"
+	if err := served.Save(listing("dev", map[string]string{argon: "READY"})); err != nil {
+		t.Fatal(err)
+	}
+	reg := &providers.Registry{Providers: map[string]*providers.Provider{"dev": p}}
+	tb, err := LoadFrom(reg, "work-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg := &pickGate{reg: reg, held: map[string]bool{}}
+	var res PickResult
+	cands := tb.gatePinned(context.Background(), pg, models.Fable, "gemini", "dev", PinSpec{Profile: "dev"}, State{}, PickOpts{}, time.Now(), allConfigured, &res)
+	if len(cands) != 1 || cands[0].Model != argon {
+		t.Fatalf("gatePinned(fable, gemini on dev) = %+v (skipped %+v), want %q", cands, res.Skipped, argon)
+	}
+	claudeCands := tb.gateAgent(context.Background(), models.Fable, "claude", State{}, PickOpts{}, time.Now(), allConfigured, &res)
+	if len(claudeCands) != 1 {
+		t.Fatalf("gateAgent(fable, claude) = %+v (skipped %+v), want 1 candidate", claudeCands, res.Skipped)
+	}
+	for _, s := range res.Skipped {
+		if strings.Contains(s.Reason, "no fable row") {
+			t.Fatalf("unexpected skip %+v", s)
+		}
 	}
 }
 

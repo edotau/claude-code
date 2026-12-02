@@ -54,7 +54,7 @@ func (t *RouteTable) codexHop(ctx context.Context, pg *pickGate, alias string, o
 	if !ok {
 		return "", "", "", false
 	}
-	cell, _ := t.Cell("codex", alias)
+	cell, _ := t.cellForPick("codex", alias)
 	p := reg.Providers[profile]
 	tier := cmp.Or(databricksModel(pg.providerAccount, "codex", alias, p), cell.Model)
 	cell.Model = o.codexModel(providers.Target{Provider: p, Model: tier}).Model
@@ -349,7 +349,7 @@ func copilotPinOK(reg *providers.Registry, spec PinSpec) bool {
 
 // copilotCellOn reports whether the table's own copilot cell for alias already resolves to account.
 func (t *RouteTable) copilotCellOn(pg *pickGate, alias, account string, spec PinSpec, o PickOpts) bool {
-	cell, ok := t.Cell("copilot", alias)
+	cell, ok := t.cellForPick("copilot", alias)
 	if !ok {
 		return false
 	}

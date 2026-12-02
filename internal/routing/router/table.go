@@ -372,6 +372,17 @@ func (t *RouteTable) Cell(agent, alias string) (Cell, bool) {
 	return c, ok
 }
 
+// cellForPick returns agent's cell at alias, falling back to opus when alias is fable (table.json has no fable row).
+func (t *RouteTable) cellForPick(agent, alias string) (Cell, bool) {
+	if c, ok := t.Cell(agent, alias); ok {
+		return c, true
+	}
+	if alias == models.Fable {
+		return t.Cell(agent, models.Opus)
+	}
+	return Cell{}, false
+}
+
 // AliasOf maps aliases, table models, Claude families or registry alias ids; unmatched returns "" for classification.
 func (t *RouteTable) AliasOf(model string) string {
 	model = models.Strip1M(strings.TrimSpace(model))

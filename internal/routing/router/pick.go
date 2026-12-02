@@ -375,7 +375,7 @@ func (t *RouteTable) gateAgent(
 	if agentid.Routing(agent).NoOwnLogin {
 		return nil
 	}
-	c, ok := t.Cell(agent, alias)
+	c, ok := t.cellForPick(agent, alias)
 	if !ok {
 		skipNoRow(res, agent, alias)
 		return nil
@@ -470,6 +470,18 @@ type opencodeSub struct {
 	state   string
 }
 
+// opencodeSubCell returns ladder id's cell at alias, falling back to opus when alias is fable (keeping zen-free out).
+func (t *RouteTable) opencodeSubCell(id, alias string) (Cell, bool) {
+	if c, ok := t.OpencodeSub[id][alias]; ok {
+		return c, true
+	}
+	if alias == models.Fable {
+		c, ok := t.OpencodeSub[id][models.Opus]
+		return c, ok
+	}
+	return Cell{}, false
+}
+
 // gateOpencodeSub gates one ladder id at alias; pass is false when it is unknown, absent, blocked or unavailable.
 func (t *RouteTable) gateOpencodeSub(
 	ctx context.Context, id, alias string, st State, o PickOpts, now time.Time,
@@ -484,7 +496,7 @@ func (t *RouteTable) gateOpencodeSub(
 		res.Skipped = append(res.Skipped, Skip{name, gateRow, "unknown opencode ladder id"})
 		return opencodeSub{}, false
 	}
-	c, has := t.OpencodeSub[id][alias]
+	c, has := t.opencodeSubCell(id, alias)
 	if !has {
 		// e.g. zen-free carries no "opus" row — that is how it stays out of opus, not an alias check
 		return opencodeSub{}, false

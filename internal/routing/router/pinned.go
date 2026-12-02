@@ -43,7 +43,7 @@ func (t *RouteTable) gateProfile(
 	ctx context.Context, pg *pickGate, alias, agent, pin, model, effort string, st State, o PickOpts, now time.Time,
 	configured func(agent string, c Cell) error, res *PickResult,
 ) []Candidate {
-	cell, ok := t.Cell(agent, alias)
+	cell, ok := t.cellForPick(agent, alias)
 	if !ok {
 		skipNoRow(res, agent, alias)
 		return nil
