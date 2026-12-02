@@ -45,7 +45,7 @@ func TestChildCmdCancelLeavesNoProcessGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ready := filepath.Join(t.TempDir(), "ready") // touched once the grandchild is spawned
-	cmd, _ := ChildCmd(ctx, "sh", []string{"-c", "sleep 60 & touch " + ready + "; sleep 60; wait"}, nil, t.TempDir(), "", nil, false)
+	cmd, _ := ChildCmd(ctx, "sh", []string{"-c", `sleep 60 & touch "$1"; sleep 60; wait`, "sh", ready}, nil, t.TempDir(), "", nil, false)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
