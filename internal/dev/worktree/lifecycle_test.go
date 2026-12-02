@@ -645,12 +645,7 @@ func TestCleanContentAlreadyOnMain(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
 	for _, name := range []string{"collapsed", "differs", "dirty"} {
-		dest, err := Create(repo, name, CreateOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeCommit(t, dest, "a.txt", "a")
-		writeCommit(t, dest, "b.txt", name)
+		dest := collapseLaneFixture(t, repo, name, "a.txt", "a", "b.txt", name) // one worktree add, not a full Create
 		if name == "dirty" {
 			if err := os.WriteFile(filepath.Join(dest, "scratch.txt"), []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
@@ -683,34 +678,12 @@ func checkCleanVerdict(t *testing.T, repo *Repo, name, sub string) {
 	}
 }
 
-func writeCommit(t *testing.T, dir, name, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, dir, "add", name)
-	gitRun(t, dir, "commit", "-q", "-m", "add "+name+body)
-}
-
-// laneWithCommit creates lane name and commits file in it, returning the lane directory.
-func laneWithCommit(t *testing.T, repo *Repo, name, file string) string {
-	t.Helper()
-	dest, err := Create(repo, name, CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteRel(t, dest, file, name)
-	gitRun(t, dest, "add", file)
-	gitRun(t, dest, "commit", "-q", "-m", "feat: "+name)
-	return dest
-}
-
 // TestCleanCollapsedLaneAfterLaterMainCommit: a collapsed lane stays cleanable after main moves unless it grew
 func TestCleanCollapsedLaneAfterLaterMainCommit(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := testRepo(t)
-	laneWithCommit(t, repo, "l1", "a.txt")
-	l2 := laneWithCommit(t, repo, "l2", "b.txt")
+	collapseLaneFixture(t, repo, "l1", "a.txt", "l1")
+	l2 := collapseLaneFixture(t, repo, "l2", "b.txt", "l2")
 	err := Collapse(context.Background(), repo, CollapseRequest{Collector: "col", Lanes: []string{"l1", "l2"}, Keep: true, Out: io.Discard})
 	if err != nil {
 		t.Fatal(err)
@@ -737,7 +710,7 @@ func TestCleanCollapsedLaneAfterLaterMainCommit(t *testing.T) {
 func TestCleanFinishedDeletesLandedBranchOnceInHead(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := testRepo(t)
-	dest := laneWithCommit(t, repo, "ld", "a.txt")
+	dest := collapseLaneFixture(t, repo, "ld", "a.txt", "ld")
 	head := headOf(dest)
 	if _, err := removeLanded(repo, "ld", dest, io.Discard, LedgerClose{Via: "land", LandSHA: head, Head: head}); err != nil {
 		t.Fatal(err)

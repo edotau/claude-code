@@ -49,10 +49,7 @@ func RepoAt(t *testing.T, dir string) string {
 	if tmplErr != nil {
 		t.Fatal(tmplErr)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
+	if err := CopyTree(tmpl, dir); err != nil {
 		t.Fatalf("copy template repo %s to %s: %v", tmpl, dir, err)
 	}
 	return dir

@@ -350,6 +350,8 @@ func TestMain(m *testing.M) {
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	auditCommand = ""
 	runLaneRound = func(context.Context, string, []string) {} // a test never runs a real review
+	// a detached drainer or audit worker would re-run this test binary in the background
+	drainSpawn, auditSpawn = func(string) bool { return false }, func() bool { return false }
 	code := m.Run()
 	cleanup()
 	if fixture.dir != "" {

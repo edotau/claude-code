@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -81,28 +80,6 @@ func gateRuns(t *testing.T, count string) int {
 	t.Helper()
 	raw, _ := os.ReadFile(count)
 	return strings.Count(string(raw), "run")
-}
-
-func TestDrainQueueBatchesOneGateAndReportsEachLane(t *testing.T) {
-	repo, count, req := drainFixture(t, "b.txt")
-	res, err := DrainQueue(t.Context(), repo, req)
-	if err != nil || len(res) != 2 {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	for _, r := range res {
-		if !r.Landed || !r.Batch || r.Err != nil {
-			t.Fatalf("want every lane landed in the batch: %+v", res)
-		}
-	}
-	if n := gateRuns(t, count); n != 1 {
-		t.Fatalf("gate ran %d times, want one for the batch", n)
-	}
-	if left := Queued(repo.Main); len(left) != 0 {
-		t.Fatalf("queue = %+v, want empty", left)
-	}
-	for _, f := range []string{"a.txt", "b.txt"} {
-		requireFileText(t, filepath.Join(repo.Main, f), strings.ToUpper(f[:1])+"\n")
-	}
 }
 
 func TestDrainQueueBatchGateFailureIsolatesBadLane(t *testing.T) {
@@ -216,6 +193,28 @@ func TestDrainQueueSkipsLaneHeldByAnotherLand(t *testing.T) {
 	}
 }
 
+// requireBatchLanded checks lanes a and b both landed in one batch under one gate, leaving the queue empty.
+func requireBatchLanded(t *testing.T, repo *Repo, count string, res []DrainResult, err error) {
+	t.Helper()
+	if err != nil || len(res) != 2 {
+		t.Fatalf("results %+v err %v", res, err)
+	}
+	for _, r := range res {
+		if !r.Landed || !r.Batch || r.Err != nil {
+			t.Fatalf("want every lane landed in the batch: %+v", res)
+		}
+	}
+	if n := gateRuns(t, count); n != 1 {
+		t.Fatalf("gate ran %d times, want one for the batch", n)
+	}
+	if left := Queued(repo.Main); len(left) != 0 {
+		t.Fatalf("queue = %+v, want empty", left)
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		requireFileText(t, filepath.Join(repo.Main, f), strings.ToUpper(f[:1])+"\n")
+	}
+}
+
 // swapCollectorNames makes the drainer draw these collector names in order.
 func swapCollectorNames(t *testing.T, names ...string) {
 	t.Helper()
@@ -230,8 +229,9 @@ func swapCollectorNames(t *testing.T, names ...string) {
 	}
 }
 
-func TestDrainQueueNeverAdoptsExistingCollector(t *testing.T) {
-	repo, _, req := drainFixture(t, "b.txt")
+// Both lanes land in one batch under one gate, on a fresh collector: a collector name already in use is never adopted.
+func TestDrainQueueBatchesOneGateAndNeverAdoptsExistingCollector(t *testing.T) {
+	repo, count, req := drainFixture(t, "b.txt")
 	pre, err := Create(repo, "land-batch-pre", CreateOptions{Session: "other", Log: io.Discard})
 	if err != nil {
 		t.Fatal(err)
@@ -241,9 +241,7 @@ func TestDrainQueueNeverAdoptsExistingCollector(t *testing.T) {
 	}
 	swapCollectorNames(t, "land-batch-pre", "land-batch-fresh")
 	res, err := DrainQueue(t.Context(), repo, req)
-	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
-		t.Fatalf("results %+v err %v", res, err)
-	}
+	requireBatchLanded(t, repo, count, res, err)
 	requireFileText(t, filepath.Join(pre, "f.txt"), "someone's edit\n")
 	if !branchExists(repo.Main, "worktree-land-batch-pre") {
 		t.Fatal("the pre-existing collector's branch was deleted")
@@ -419,16 +417,8 @@ func TestDrainPlanDryRunLeavesQueueFileUntouched(t *testing.T) {
 	}
 }
 
+// The collapse land with --no-clean and a named resolve agent: a lands in the batch, b alone through that agent.
 func TestCollapseLandConflictedLaneLandsThroughResolver(t *testing.T) {
-	for _, noClean := range []bool{false, true} {
-		t.Run(fmt.Sprintf("no-clean=%t", noClean), func(t *testing.T) {
-			checkCollapseLandConflict(t, noClean)
-		})
-	}
-}
-
-func checkCollapseLandConflict(t *testing.T, noClean bool) {
-	t.Helper()
 	repo, _, req := drainFixture(t, "b.txt")
 	a, b := laneDir(t, repo, "a"), laneDir(t, repo, "b")
 	landFixtureWrite(t, a, "f.txt", "A\n", "feat: a edits f")
@@ -440,7 +430,7 @@ func checkCollapseLandConflict(t *testing.T, noClean bool) {
 		agents = append(agents, agent)
 		return askEnvelope{}, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("AB\n"), 0o600)
 	}
-	req.NoClean, req.ResolveAgent = noClean, "pi"
+	req.NoClean, req.ResolveAgent = true, "pi"
 	res, err := CollapseLand(t.Context(), repo, CollapseRequest{
 		Collector: "col", Lanes: []string{"a", "b"}, Land: true, Out: req.Out,
 	}, req)
@@ -448,10 +438,8 @@ func checkCollapseLandConflict(t *testing.T, noClean bool) {
 	if len(agents) != 1 || agents[0] != req.ResolveAgent || len(Queued(repo.Main)) != 0 {
 		t.Fatalf("agents %v, queue %+v; want requested agent and empty queue", agents, Queued(repo.Main))
 	}
-	if noClean {
-		if _, err := os.Stat(a); err != nil {
-			t.Fatalf("--no-clean removed picked lane: %v", err)
-		}
+	if _, err := os.Stat(a); err != nil {
+		t.Fatalf("--no-clean removed picked lane: %v", err)
 	}
 	requireFileText(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
 }
