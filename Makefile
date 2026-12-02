@@ -343,7 +343,12 @@ lint-%: $(LINT_PRE) mdsmith  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 
 				grep -qF '"version": "$(MARKDOWNLINT_VERSION)"' "$$mdl/node_modules/markdownlint-cli2/package.json" || \
 				echo -e "$(C_NOTE)markdownlint-cli2 in $$mdl is not $(MARKDOWNLINT_VERSION): run make markdownlint"; \
 			if [ -x "$$mdl/node_modules/.bin/markdownlint-cli2" ] && command -v node >/dev/null 2>&1; then \
-				git ls-files -z --cached --others --exclude-standard '*.md' | xargs -0 "$$mdl/node_modules/.bin/markdownlint-cli2" || rc=1; \
+				n=$$(git ls-files --cached --others --exclude-standard '*.md' | wc -l | tr -d ' '); \
+				out=$$(git ls-files -z --cached --others --exclude-standard '*.md' | xargs -0 "$$mdl/node_modules/.bin/markdownlint-cli2" 2>&1) || rc=1; \
+				linted=$$(printf '%s\n' "$$out" | sed -n 's/^Linting: \([0-9]*\) file.*/\1/p'); \
+				issues=$$(printf '%s\n' "$$out" | sed -n 's/^Summary: \([0-9]*\) .*/\1/p'); \
+				printf '%s\n' "$$out" | grep -v '^Finding: \|^Linting: \|^Summary: \|^markdownlint-cli2 v' || true; \
+				echo "markdownlint: $${linted:-0} files linted, $$(( n - $${linted:-0} )) skipped by ignores, $${issues:-0} issues"; \
 			else echo -e "$(C_NOTE)markdownlint-cli2 skipped: needs node and make markdownlint"; fi; exit $$rc; \
 	else rc=0; $(MDSMITH) fix || rc=1; \
 		if [ "$$(realpath "$(CURDIR)" 2>/dev/null)" = "$$(realpath "$$live" 2>/dev/null)" ]; then \
