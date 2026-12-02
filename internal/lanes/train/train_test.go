@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,12 +163,21 @@ func enqueueFourTestLanes(t *testing.T, ctx context.Context, mainDir, baseOID st
 }
 
 func makeBisectFakeRunner(canceled *atomic.Bool) RungRunner {
+	rung1Ready := make(chan struct{})
+	var readyOnce sync.Once
 	return func(rCtx context.Context, _ *pool.Slot, r Rung, _ bool) gate.Result {
 		for _, l := range r.Lanes {
 			if l.Lane == "lane-2" {
+				if len(r.Lanes) > 1 {
+					select {
+					case <-rung1Ready:
+					case <-time.After(2 * time.Second):
+					}
+				}
 				return gate.Result{Passed: false, Output: "FAIL lane-2", Err: errors.New("test failed")}
 			}
 			if l.Lane == "lane-4" {
+				readyOnce.Do(func() { close(rung1Ready) })
 				return waitForCancelInFakeRung(rCtx, canceled)
 			}
 		}
@@ -182,7 +192,7 @@ func waitForCancelInFakeRung(rCtx context.Context, canceled *atomic.Bool) gate.R
 			canceled.Store(true)
 		}
 		return gate.Result{Passed: false, Err: rCtx.Err()}
-	case <-time.After(150 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		return gate.Result{Passed: true}
 	}
 }
