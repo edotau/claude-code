@@ -25,9 +25,7 @@ func memoryGitRepo(t *testing.T) string {
 		t.Skip("git not installed")
 	}
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Fatal(err)
-	}
+	initEmptyRepo(t, repo)
 	return repo
 }
 
@@ -78,9 +76,7 @@ func TestSessionStartProbeIDDoesNotClobberLastSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(UpdateChildEnv, "")
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Fatal(err)
-	}
+	initEmptyRepo(t, repo)
 	const real = "33333333-3333-4333-8333-333333333333"
 	StartSession(real, repo, time.Now(), nil)
 	chain := filepath.Join(paths.MemoryStateDir(), "last-session")
@@ -112,9 +108,7 @@ func TestSessionStartLinksNativeMemoryAfterCutover(t *testing.T) {
 	cutoverStore(t)
 
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Fatal(err)
-	}
+	initEmptyRepo(t, repo)
 	// Pre-scaffold the store (steady state: the bank exists) so this test isolates the link-repair contract.
 	ensureBank(t)
 
@@ -147,9 +141,7 @@ func TestSessionStartFirstSessionLinksScaffoldedStore(t *testing.T) {
 	t.Setenv(UpdateChildEnv, "")
 	cutoverStore(t)
 	repo := filepath.Join(t.TempDir(), "proj")
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Fatal(err)
-	}
+	initEmptyRepo(t, repo)
 
 	StartSession("first", repo, time.Now(), nil)
 
@@ -176,9 +168,7 @@ func TestSessionStartCatchUpUpdateChildNeverSpawns(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(UpdateChildEnv, "")
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Fatal(err)
-	}
+	initEmptyRepo(t, repo)
 	if _, err := Init(); err != nil {
 		t.Fatal(err)
 	}
@@ -342,9 +332,7 @@ func TestUnifiedSurfaceFallsBackWhenNativeUnlinked(t *testing.T) {
 	isolatedConfig(t)
 	initStore(t)
 	repo := canonTemp(t, t.TempDir())
-	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
-		t.Skip("git unavailable")
-	}
+	initEmptyRepo(t, repo)
 	ensureBank(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), nativeIndexFile), "- [Topic](topic.md) — fallback marker\n")
 	if s := sessionSurface(repo); !strings.Contains(s, "native link missing") || !strings.Contains(s, "fallback marker") {

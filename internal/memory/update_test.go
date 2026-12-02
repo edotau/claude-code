@@ -24,11 +24,8 @@ func writeTranscript(t *testing.T, lines ...string) string {
 }
 
 func TestAgentUpdatePrompt_WithCWDAppendsGitActivity(t *testing.T) {
-	cwd := t.TempDir()
-	hosttest.In(t, cwd, "init", "-q")
-	write(t, filepath.Join(cwd, "f.txt"), "x")
-	hosttest.In(t, cwd, "add", "f.txt")
-	hosttest.In(t, cwd, "commit", "-q", "-m", "seed commit")
+	cwd := gitRepo(t, t.TempDir(), "repo") // template copy: one commit spawn instead of init, add and commit
+	hosttest.In(t, cwd, "commit", "--allow-empty", "-q", "-m", "seed commit")
 
 	ts := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	path := writeTranscript(t, `{"timestamp":"`+ts+`"}`)

@@ -11,77 +11,65 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// TestRememberUnknownTypeErrors: an unmapped --type is refused, naming the valid set.
-func TestRememberUnknownTypeErrors(t *testing.T) {
+// TestRememberTypedEntries: refusals, decisionLog.md newest-first headings, conventions bullets; one bank for all.
+func TestRememberTypedEntries(t *testing.T) {
 	tempConfig(t)
 	if _, err := RememberSupersedes("bogus", "a fact", "", time.Now()); err == nil || !strings.Contains(err.Error(), "want") {
 		t.Fatalf("Remember with an unknown type = %v, want an error naming the valid types", err)
 	}
-}
-
-// TestRememberEmptyFactErrors: whitespace-only input is refused before any write.
-func TestRememberEmptyFactErrors(t *testing.T) {
-	tempConfig(t)
 	if _, err := RememberSupersedes("feedback", "   ", "", time.Now()); err == nil {
 		t.Fatal("Remember with an empty fact = nil error, want one")
 	}
+	assertRememberProjectEntries(t)
+	assertRememberConventionBullets(t)
 }
 
-func TestRememberProjectTypeWritesDatedDecisionLogEntryAtTop(t *testing.T) {
-	tempConfig(t)
+// assertRememberProjectEntries: one settled Remember stamps the dated heading; a later write lands above it.
+func assertRememberProjectEntries(t *testing.T) {
+	t.Helper()
 	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
 	reads := countBankReads(t)
-
 	id, err := RememberSupersedes("project", "adopt bbolt for the memory store", "", now)
-	if err != nil {
-		t.Fatalf("Remember: %v", err)
-	}
-	if id == "" {
-		t.Fatal("Remember returned an empty id")
+	if err != nil || id == "" {
+		t.Fatalf("Remember = %q, %v; want an id", id, err)
 	}
 	path := Path("decisionLog.md")
 	if n := reads[path]; n != 2 {
 		t.Errorf("Remember read decisionLog.md %d times, want 2 (its write, then settle)", n)
 	}
-	body := mustRead(t, path)
-	if !strings.Contains(body, "## 2026-10-23 — adopt bbolt for the memory store <!-- id:"+id+" -->") {
+	if body := mustRead(t, path); !strings.Contains(body, "## 2026-10-23 — adopt bbolt for the memory store <!-- id:"+id+" -->") {
 		t.Errorf("decisionLog.md lacks the dated heading stamped with returned id %q: %q", id, body)
 	}
-	assertLaterProjectEntryFirst(t, id, now)
-}
-
-func assertLaterProjectEntryFirst(t *testing.T, id string, now time.Time) {
-	t.Helper()
-	// Round-trip: a second, later entry must still land ABOVE the first (newest-first).
-	id2, err := RememberSupersedes("project", "a second, later decision", "", now.Add(time.Hour))
+	id2, err := writeRememberFact(RememberTypes["project"], "project", "a second, later decision", "", now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(Path("decisionLog.md"))
-	first := strings.Index(string(data), id2)
-	second := strings.Index(string(data), id)
-	if first == -1 || second == -1 || first > second {
+	data := mustRead(t, path)
+	if first, second := strings.Index(data, id2), strings.Index(data, id); first == -1 || second == -1 || first > second {
 		t.Errorf("newer entry (%s) did not land above the older one (%s): %q", id2, id, data)
 	}
 }
 
-func TestRememberNonProjectTypesWriteConventionsBullet(t *testing.T) {
-	tempConfig(t)
-	for _, kind := range []string{"user", "feedback", "reference"} {
-		t.Run(kind, func(t *testing.T) {
-			id, err := RememberSupersedes(kind, "prefer early returns over deep nesting", "", time.Now())
-			if err != nil {
-				t.Fatalf("Remember(%s): %v", kind, err)
-			}
-			label := strings.ToUpper(kind[:1]) + kind[1:]
-			body := mustRead(t, Path("conventions.md"))
-			if !strings.Contains(body, "- "+label+": prefer early returns over deep nesting") {
-				t.Errorf("conventions.md missing the labeled bullet: %q", body)
-			}
-			if !strings.Contains(body, "<!-- id:"+id+" -->") {
-				t.Errorf("conventions.md missing the returned id %s: %q", id, body)
-			}
-		})
+// assertRememberConventionBullets: user settles through Remember; feedback and reference share its writer, unsettled.
+func assertRememberConventionBullets(t *testing.T) {
+	t.Helper()
+	const fact = "prefer early returns over deep nesting"
+	for i, kind := range []string{"user", "feedback", "reference"} {
+		remember := func() (string, error) { return writeRememberFact(RememberTypes[kind], kind, fact, "", time.Now()) }
+		if i == 0 {
+			remember = func() (string, error) { return RememberSupersedes(kind, fact, "", time.Now()) }
+		}
+		id, err := remember()
+		if err != nil {
+			t.Fatalf("Remember(%s): %v", kind, err)
+		}
+		body := mustRead(t, Path("conventions.md"))
+		if !strings.Contains(body, "- "+strings.ToUpper(kind[:1])+kind[1:]+": "+fact) {
+			t.Errorf("conventions.md missing the labeled bullet: %q", body)
+		}
+		if !strings.Contains(body, "<!-- id:"+id+" -->") {
+			t.Errorf("conventions.md missing the returned id %s: %q", id, body)
+		}
 	}
 }
 
@@ -181,7 +169,9 @@ func lockStoreIndex(t *testing.T) func() {
 func TestRememberSettleFailureRollsBackTheWrite(t *testing.T) {
 	tempConfig(t)
 	ensureBank(t)
-	seedConventionBlock(t)
+	if _, err := writeRememberFact("conventions.md", "feedback", "promote me to home", "", time.Now()); err != nil {
+		t.Fatal(err) // seeded without a settle: the test pins the failed settle's rollback, not the seed's commit
+	}
 	path := Path("conventions.md")
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -342,44 +332,37 @@ func TestRememberFeedbackClassWritesNote(t *testing.T) {
 	}
 }
 
-// TestDropCommitsSinceMovesHeadBack: a failed write leaves no commit past the pre-write HEAD.
-func TestDropCommitsSinceMovesHeadBack(t *testing.T) {
+// TestDropCommitsSince: the one settle commit past the pre-write HEAD is dropped; two past it mean a peer's, kept.
+func TestDropCommitsSince(t *testing.T) {
 	tempConfig(t)
 	if _, err := RememberSupersedes("project", "first", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := StoreRepo().headSHA()
+	repo := StoreRepo()
+	before, _ := repo.headSHA()
 	if _, err := RememberSupersedes("project", "second", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if head, _ := StoreRepo().headSHA(); head == before {
+	if head, _ := repo.headSHA(); head == before {
 		t.Fatal("settle made no commit to drop") // the assertion below would be vacuous
 	}
-	if err := dropCommitsSince(before, "settle: "+stateKey(), errors.New("boom")); err != nil {
+	subject := "settle: " + stateKey()
+	if err := dropCommitsSince(before, subject, errors.New("boom")); err != nil {
 		t.Fatal(err)
 	}
-	if head, _ := StoreRepo().headSHA(); head != before {
+	if head, _ := repo.headSHA(); head != before {
 		t.Errorf("HEAD = %s, want the pre-write %s", head, before)
 	}
-}
-
-// TestDropCommitsSinceKeepsPeerCommits: two commits past the pre-write HEAD means a peer's is among them.
-func TestDropCommitsSinceKeepsPeerCommits(t *testing.T) {
-	tempConfig(t)
-	if _, err := RememberSupersedes("project", "first", "", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := StoreRepo().headSHA()
-	for _, f := range []string{"second", "third"} {
-		if _, err := RememberSupersedes("project", f, "", time.Now()); err != nil {
+	for range 2 { // a peer's commit and ours under the same subject: the count alone must keep both
+		if _, err := repo.run("commit", "--allow-empty", "--quiet", "-m", subject); err != nil {
 			t.Fatal(err)
 		}
 	}
-	head, _ := StoreRepo().headSHA()
-	if err := dropCommitsSince(before, "settle: "+stateKey(), errors.New("boom")); err != nil {
+	head, _ := repo.headSHA()
+	if err := dropCommitsSince(before, subject, errors.New("boom")); err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := StoreRepo().headSHA(); after != head {
+	if after, _ := repo.headSHA(); after != head {
 		t.Errorf("HEAD moved to %s, want %s kept", after, head)
 	}
 }

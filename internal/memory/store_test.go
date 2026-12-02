@@ -23,10 +23,7 @@ func TestMemoryRootHonorsHarnessWorktreePointer(t *testing.T) {
 	worktree := t.TempDir()
 	pointer := "gitdir: " + filepath.Join(cfg, ".git", "worktrees", "x") + "\n"
 	write(t, filepath.Join(worktree, ".git"), pointer)
-	other := t.TempDir()
-	if out, err := exec.Command("git", "-C", other, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
+	other := initEmptyRepo(t, t.TempDir())
 	t.Chdir(other)
 	t.Setenv("CLAUDE_PROJECT_DIR", worktree)
 	if got := root(""); got != worktree {
@@ -42,9 +39,7 @@ func TestMemoryRootIgnoresNonRepoProjectDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Skipf("git init: %v %s", err, out)
-	}
+	initEmptyRepo(t, repo)
 	t.Chdir(filepath.Join(repo, "sub"))
 	want, _ := filepath.EvalSymlinks(repo)
 
@@ -161,10 +156,27 @@ func gitRepo(t *testing.T, parent, name string) string {
 	return dir
 }
 
-var repoTmpl struct {
+var repoTmpl, emptyTmpl struct {
 	once sync.Once
 	dir  string
 	err  error
+}
+
+// initEmptyRepo is `git init -q dir` by copying one empty repository built once per package run.
+func initEmptyRepo(t *testing.T, dir string) string {
+	t.Helper()
+	emptyTmpl.once.Do(func() {
+		if emptyTmpl.dir, emptyTmpl.err = os.MkdirTemp("", "memempty-"); emptyTmpl.err == nil {
+			emptyTmpl.err = exec.Command("git", "init", "-q", emptyTmpl.dir).Run()
+		}
+	})
+	if emptyTmpl.err != nil {
+		t.Fatal(emptyTmpl.err)
+	}
+	if err := os.CopyFS(dir, os.DirFS(emptyTmpl.dir)); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func buildRepoTmpl(t *testing.T) {
@@ -228,7 +240,7 @@ func TestMain(m *testing.M) {
 	}
 	cleanup()
 	hosttest.Cleanup()
-	for _, d := range []string{storeTmpl.dir, repoTmpl.dir, decoyTmpl.dir} {
+	for _, d := range []string{storeTmpl.dir, repoTmpl.dir, emptyTmpl.dir, decoyTmpl.dir} {
 		if d != "" && d != "." {
 			_ = os.RemoveAll(d)
 		}

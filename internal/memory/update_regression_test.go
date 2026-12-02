@@ -206,14 +206,12 @@ func TestUpdateHoldsHomeBankLockDuringAgentRun(t *testing.T) {
 func TestUpdatePlansAudit(t *testing.T) {
 	clearChildEnv(t)
 	isolatedConfig(t)
-	root := repoRoot(t, "audit")
-	hosttest.In(t, root, "branch", "-M", "main")
-	origin := t.TempDir()
-	hosttest.In(t, origin, "init", "--bare", "-q")
-	hosttest.In(t, root, "remote", "add", "origin", origin)
+	root := repoRoot(t, "audit") // the template repo is already on main
+	hosttest.In(t, root, "remote", "add", "origin", t.TempDir())
 	slug := time.Now().Format(time.DateOnly) + "-update"
 	hosttest.In(t, root, "commit", "--allow-empty", "-qm", "feat: fixture\n\nTask: "+slug+" 1.1")
-	hosttest.In(t, root, "push", "-q", "origin", "main")
+	// the audit reads only refs/remotes/origin/main, so a written ref stands in for a bare origin and a push
+	hosttest.In(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	plan := filepath.Join(plans.Home(root), slug+".md")
 	body := "- [ ] 1.1 Fixture\n"
 	write(t, plan, body)

@@ -145,19 +145,10 @@ func TestDreamAppliesTypedBatch(t *testing.T) {
 		{"apply", `{"ops":[{"op":"update","id":"UPDATE","read":"UPDATE","text":"Keep the verified next step"},{"op":"close","id":"CLOSE","read":"CLOSE","reason":"done"},{"op":"supersede","id":"1234abcd","read":"RULE","text":"Prefer the verified workflow"},{"op":"noop"}]}`, []string{"conventions.md", "progress.md"}, false, false},
 		{"identical update", `{"ops":[{"op":"update","id":"UPDATE","text":"Pending work"}]}`, nil, false, false},
 		{"add rejected", `{"ops":[{"op":"add","target":"conventions","text":"Unrequested addition"}]}`, nil, true, false},
-		{"unknown id", `{"ops":[{"op":"close","id":"z00000000","reason":"done"}]}`, nil, true, false},
-		{"unknown by", `{"ops":[{"op":"close","id":"CLOSE","reason":"superseded-by","by":"deadbeef"}]}`, nil, true, false},
-		{"snapshot mismatch", `{"ops":[{"op":"update","id":"1234abcd","read":"z00000000","text":"Wrong read"}]}`, nil, true, false},
 		{"stored id race", `{"ops":[{"op":"update","id":"1234abcd","read":"RULE","text":"Wrong write"}]}`, nil, true, true},
 		{"noop", `{"ops":[{"op":"noop","note":"Nothing justified"}]}`, nil, false, false},
 		{"empty", `{"ops":[]}`, nil, false, false},
-		{"invalid", `{"ops":[{"op":"close","id":"CLOSE","reason":"guess"}]}`, nil, true, false},
 		{"no answer", ``, nil, true, false},
-		{"target rejected", `{"ops":[{"op":"update","target":"progress","id":"UPDATE","text":"Wrong routing"}]}`, nil, true, false},
-		{"missing", `{"ops":`, nil, true, false},
-		{"unknown field", `{"ops":[],"edits":[]}`, nil, true, false},
-		{"trailing object", `{"ops":[]} {}`, nil, true, false},
-		{"atomic failure", `{"ops":[{"op":"close","id":"CLOSE","reason":"done"},{"op":"update","id":"UPDATE","text":"bad\n~~~"}]}`, nil, true, false},
 		{"changed since read", `{"ops":[{"op":"update","id":"UPDATE","text":"Overwrite concurrent work"}]}`, nil, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,6 +160,39 @@ func TestDreamAppliesTypedBatch(t *testing.T) {
 			}
 			dreamTestResult(t, tc.changed, tc.fail, tc.name)
 			dreamTestContents(t, tc.name, tc.race, progress, conventions)
+		})
+	}
+	dreamTestRejected(t, refs, progress, conventions)
+}
+
+// dreamTestRejected feeds refused answers to applyAnswer; the full runs above pin a failed run's record.
+func dreamTestRejected(t *testing.T, refs []string, progress, conventions string) {
+	t.Helper()
+	for _, tc := range []struct{ name, answer string }{
+		{"unknown id", `{"ops":[{"op":"close","id":"z00000000","reason":"done"}]}`},
+		{"unknown by", `{"ops":[{"op":"close","id":"CLOSE","reason":"superseded-by","by":"deadbeef"}]}`},
+		{"snapshot mismatch", `{"ops":[{"op":"update","id":"1234abcd","read":"z00000000","text":"Wrong read"}]}`},
+		{"invalid", `{"ops":[{"op":"close","id":"CLOSE","reason":"guess"}]}`},
+		{"target rejected", `{"ops":[{"op":"update","target":"progress","id":"UPDATE","text":"Wrong routing"}]}`},
+		{"missing", `{"ops":`},
+		{"unknown field", `{"ops":[],"edits":[]}`},
+		{"trailing object", `{"ops":[]} {}`},
+		{"atomic failure", `{"ops":[{"op":"close","id":"CLOSE","reason":"done"},{"op":"update","id":"UPDATE","text":"bad\n~~~"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, base, files, docs, err := dreamListing()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := dreamRan{base: base, files: files, docs: docs}
+			answer := strings.NewReplacer("UPDATE", refs[0], "CLOSE", refs[1], "RULE", refs[2]).Replace(tc.answer)
+			if err := r.applyAnswer(answer, io.Discard); err == nil {
+				t.Fatalf("%s: applyAnswer accepted the batch", tc.name)
+			}
+			if len(r.changed) != 0 {
+				t.Errorf("%s: refused batch recorded changes %v", tc.name, r.changed)
+			}
+			dreamTestContents(t, tc.name, false, progress, conventions)
 		})
 	}
 }
