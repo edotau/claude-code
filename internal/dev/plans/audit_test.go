@@ -105,7 +105,8 @@ func TestAuditStrikesProcessStepsOfAStruckPlan(t *testing.T) {
 // --all audits a home whose checkout sits beside the repo and names each plan of a home with none.
 func TestAuditAllResolvesSiblingCheckouts(t *testing.T) {
 	hermetic(t)
-	repo, sibling := gitRepo(t, "main"), gitRepo(t, "main")
+	base := t.TempDir() // the sibling checkout must sit under the repo's parent directory
+	repo, sibling := hosttest.RepoAt(t, filepath.Join(base, "repo")), hosttest.RepoAt(t, filepath.Join(base, "sibling"))
 	writeFile(t, filepath.Join(Home(sibling), "2026-10-05-s.md"), "- [ ] 1.1 Open (abc1234)\n")
 	writeFile(t, filepath.Join(Home(repo), "..", "gone-repo", "2026-10-05-g.md"), "- [ ] 1.1 One\n")
 	got, err := Audit(context.Background(), repo, AuditOpts{DryRun: true, All: true})
