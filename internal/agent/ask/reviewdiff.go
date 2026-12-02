@@ -325,8 +325,11 @@ func parseScope(uncommitted bool, base, commit string, pr bool) (diffScope, erro
 	}
 }
 
-// rangeDiff is `git diff <ref>...HEAD`.
+// rangeDiff is `git diff <ref>...HEAD`, or `git diff <ref> HEAD` when ref is the empty tree.
 func rangeDiff(ctx context.Context, cwd, ref string) (string, error) {
+	if empty, err := emptyTree(ctx, cwd); err == nil && ref == empty {
+		return gitRead(ctx, cwd, "diff", "--end-of-options", ref, "HEAD")
+	}
 	return gitRead(ctx, cwd, "diff", "--end-of-options", ref+"...HEAD")
 }
 
