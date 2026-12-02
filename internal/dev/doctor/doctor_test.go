@@ -136,10 +136,11 @@ func TestDoctorAuditUsageErrors(t *testing.T) {
 
 func TestDoctorPlainIncludesVaultRows(t *testing.T) {
 	vaulttest.UseFreshKey(t)
-	stubLocalServer(t)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", t.TempDir()) // no real tool --version probes
-	t.Cleanup(browser.SetCommandTimeout(50 * time.Millisecond))
+	// only the vault section: the other sections probe tools, hooks and the network and assert nothing here
+	orig := doctorSections
+	t.Cleanup(func() { doctorSections = orig })
+	doctorSections = []doctorSection{func(context.Context) ([]check, bool) { return vaultDoctorChecks(), true }}
 	if err := vault.Store("PLAIN_DOCTOR_FAKE_KEY", "obviously-fake-doctor-value"); err != nil {
 		t.Fatal(err)
 	}
