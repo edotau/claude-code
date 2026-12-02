@@ -52,8 +52,9 @@ Claims state only what evidence proves; assign every caveat one outcome:
 3. **Test rule:** main verifies changed behavior (and may run narrowed tests in a collector, D26). Dispatched leaves
    run no test of any shape and write none (`safety-scan` rewrites/denies leaf test commands).
 4. **Simplify and review (each lane):** `claude-code review loop` (R28) runs on the lane diff; round 1 runs simplify.
-5. **Lane gate, then head test:** `worktree land` runs changed-package checks and queues one head run over combined
-   changes + importers (`testing-guidelines.md` → Head test); full build + `make audit` before push; aim <20s/pkg.
+5. **Lane gate, then land test:** lane-land readiness is build + vet; `worktree land` runs one uncached test over
+   changed packages + importers before the fast-forward (`testing-guidelines.md` → Land test);
+   full build + `make audit` before push; aim <20s/pkg.
 
 Full static-check, suppression, guard and exit-code rules: `skills/problem-solving/references/verify.md` → Static
 checks and guard rules. Live-first and test contracts: `testing-guidelines.md`.

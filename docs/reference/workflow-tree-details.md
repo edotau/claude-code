@@ -18,7 +18,7 @@ Phase 0 is the classification under Scope tiers; the Phases table covers Phases 
 
 ```text
 0 CLASSIFY → 1 REVIEW → 2 INTEL → (3 RESEARCH + 4 PLAN, together) → [5 REFINE: when needed]
-→ 6 DISPATCH → 7 LANE GATE → 8 LAND → 9 HEAD TEST → 10 CLEAN + PUSH
+→ 6 DISPATCH → 7 LANE GATE → 8 LAND → 9 AUDIT → 10 CLEAN + PUSH
 ```
 
 Terms used below:
@@ -36,7 +36,7 @@ Terms used below:
   The relay types are the five Agent types that
   forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/agent.md`).
 - A lane is the linked git worktree one writer (a subagent, or the main session for its own edits) works in. The
-  head is the tip of the working branch, where lanes land as commits and the head test runs. LAST-MILE is the
+  head is the tip of the working branch, where lanes land as commits. LAST-MILE is the
   rule's section on the steps before a commit.
 
 ### Scope tiers (Phase 0: classify)
@@ -99,17 +99,18 @@ section decides it from `WORKTREE_MODE` (lanes by default).
    (`rules/quality.md` → Completion). Output: review-clean lane; gate: clean ledger.
    Lanes merged into a collector get one review on the collector. Loop and caps:
    `skills/problem-solving/references/verify.md`; rounds and bar: `quality.md` → Completion.
-   Leaves run static checks only. Land runs changed-package tests; head test covers changed and importing
-   packages after landing (`testing-guidelines.md` → Head test). A leaf at its turn limit reports partial work
+   Leaves run static checks only. Land runs the one test run, over changed and importing
+   packages before the fast-forward (`testing-guidelines.md` → Land test). A leaf at its turn limit reports partial work
    without committing; whoever meets an unfinished lane finishes it (R38). **Never edit a migration (a file that
    changes a database or stored-state schema) to make a gate pass;** add a new migration instead.
-8. **Land:** `claude-code worktree land <lane>` puts lane commits on the head after a scoped gate and clean review
-   ledger. Stop any leaf still running in the lane before landing. Worktree choice: the rule's Worktrees section;
+8. **Land:** `claude-code worktree land <lane>` puts lane commits on the head after the land test (a failure holds
+   the lane) and a clean
+   review ledger. Stop any leaf still running in the lane before landing. Worktree choice: the rule's Worktrees section;
    commands: `skills/using-git-worktrees/SKILL.md`.
-9. **Head test:** one queued run over everything landed (`rules/testing-guidelines.md` → Head test).
+9. **Audit:** `make audit` rows queue after land; no separate test run (`rules/testing-guidelines.md` → Land test).
    Gate: green; a failure is fixed in new commits, never reverted.
 10. **Clean + push:** main session: `worktree clean`; push only per `CLAUDE.md` hard rule 5. Output: clean worktrees,
-    origin updated when authorized. Gate: newest head that passed; full build + `make audit` green before push.
+    origin updated when authorized. Gate: landed head that passed its land test; full build + `make audit` green before push.
     The main session owns release checks and push.
 
 Leaves run no tests. Land runs build, vet, lint and changed-package tests on the rebased tree after review is clean.

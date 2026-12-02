@@ -53,16 +53,16 @@ Operational detail moved from `rules/standing-requirements.md` so always-loaded 
 - **R21 Live before tests, and test size:** after coding, live-check main, another repo, `/tmp`, a subagent and each
   external agent. R15's basic test per feature (guarding a real break) is optional, runs under 5 s and is written in a
   follow-up commit after suite, build and audit are green; tests beyond it, and any test over 5 s, wait for the
-  owner's yes (the head test needs none). Head test fails an added test over 5 s the owner did not approve.
+  owner's yes (the land test needs none); a changed package over 5 s denies landing unless `--allow-slow-tests`.
 - **R22 Performance:** make the same work faster without removing checks; profile and measure before/after for every
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
   loaded benchmarks. Hook changes affect cost only (R27).
 - **R23 Land commit-ready, test at the head:** every tracked edit (main included) happens in a worktree
   (`WORKTREE_MODE=lanes` default; launcher creates `quick-<id>` from a main checkout, never `--worktree`;
   `WORKTREE_MODE=off` and lane flags skip it). Lanes pass build, `go vet`, lint and R28 review loop; `worktree land`
-  runs the changed-package gate, lands commits without asking or full build/audit, and queues one head test over
-  changed + importing packages. Landings during a run queue one rerun; red runs name the culprit lane and coordinate
-  over `agents msg` (R38); larger failures go back to a worktree. An owner's in-session "no commits" leaves lanes
+  runs one uncached test over changed + importing packages before the fast-forward, lands commits without asking or
+  full build/audit, and holds a red lane (nothing lands red); failures go to the lane's session over
+  `agents msg` (R38); larger failures go back to a worktree. An owner's in-session "no commits" leaves lanes
   unlanded. Pre-push requires green full build (`macOS`, `GOOS=linux` build, `GOOS=windows` vet) and `make audit`
   (`worktree checks --passed`), then Mac install/live-check (WSL periodic per R19).
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies

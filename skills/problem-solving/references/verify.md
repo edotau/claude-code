@@ -18,7 +18,7 @@ Order and owners: `rules/quality.md` → Verification Order. These report labels
 1. **FORMAT/LINT:** `claude-code agents lint <files>`; fix yours with `claude-code agents format --path <files>`.
 2. **LIVE CHECK:** exercise the changed runnable flow on real input; say when not applicable.
 3. **REVIEW LOOP:** the lane or collector review, including simplify in round 1.
-4. **HEAD / SCOPED TESTS:** main's queued run after landing; leaves run no tests.
+4. **LAND / SCOPED TESTS:** the one run at `worktree land`, before the fast-forward; leaves run no tests.
 5. **FINAL PASS:** main's pre-push build, suite, security/auth checks and diff review.
 
 ## Gate Loop
@@ -39,7 +39,7 @@ Per-gate fixes:
 
 - **Static vs test calls:** `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one
   static call (`--gates lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged
-  `agents diff --check` runs `go build ./...` and package tests (head test run only).
+  `agents diff --check` runs `go build ./...` and package tests (land test run only).
 - **Main-session targets:** `make format`, `audit` and `install` belong to the main session (`safety-scan` denies agents
   `audit`). Audits run automatically after land on the lane's rebased HEAD plus landed diff, and at session end on main.
 - **No suppression:** never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass

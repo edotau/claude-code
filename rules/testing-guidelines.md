@@ -26,7 +26,7 @@ writing any NEW test.** A test written first pins your guess, not the behavior.
 - **Repairing existing tests** the change breaks is not new testing; the implementer or a repair leaf does it.
 - **No real input:** say so, ask for exactly what is needed, and mark anything written as unverified.
 
-## Several worktrees: land, then test once at the head
+## Several worktrees: test once, at land
 
 Tree selection, commits, the lane gate, landing and cleanup: `rules/workflow-tree.md` → Worktrees. A
 subagent, test-repair leaves included, validates its owned work with static checks only: `rtk go build <pkgs>`, `go vet
@@ -40,26 +40,25 @@ another host over ssh, never where sessions work.
 
 ### Lane gate
 
-Static checks, then the review loop (`quality.md` → Completion). `worktree land` runs build, vet, lint and the lane's
-changed-package tests on the rebased tree, then checks the review ledger. Review fixes never re-trigger a test run.
+Static checks, then the review loop (`quality.md` → Completion). Lane-land readiness is build + vet only; tests run
+once, at land (Land test). Review fixes never re-trigger a test run.
 In a collector about to land, the main session may run narrowed tests (named targets or files): `worktree gate --scope
 <list> --run` runs the scoped gate once and prints its result as JSON.
 
-### Head test
+### Land test
 
 The home for land, test and push (R23). `claude-code worktree land <lane>` lands a lane's commits on the working-branch
 head; `--drain` lands every ready or staged lane as one reviewed batch; lanes created from a
 collector are collapsed into it first.
 
-- **One queued run:** after the commits land, one `go test` over the changed and directly importing packages of
-  everything landed is queued (`head test: queued (N packages)`), never per review round, and the lane gate's
-  changed-package tests are separate from it. A landing while a run is going is absorbed: one rerun follows on the
-  newest head covering everything landed meanwhile.
-- **Red run:** the run names the landing that broke it (with 2+ landings, each reruns alone on the failing target) and
-  messages that lane's session. Nothing is reverted; fixes land as new commits on the head (TEST below triages).
-- **New tests:** a test the landed diff adds must finish within 5 s (R21), or the head test fails on it.
-- **Push:** the newest head that passed. `claude-code worktree checks --passed` prints it with its push command and the
-  commits still waiting; later commits wait for the next green run. The full build and `make audit` run before a push.
+- **One run, before the fast-forward:** after the rebase and any conflict fixes, one uncached `go test` runs over the
+  changed and directly importing packages on the rebased tree, never per review round. A drain batch gets one such
+  run over its combined tree.
+- **Red run:** a failure holds the lane and nothing lands red; the output names the failing package and the lane's
+  session fixes it (TEST below triages).
+- **Slow packages (R21):** a changed package whose tests take over 5 s denies landing unless `--allow-slow-tests`.
+- **Push:** the landed head passed its land test. `claude-code worktree checks --passed` prints it with its push
+  command and the commits still waiting. The full build and `make audit` run before a push.
 - `--full-verify` runs the full suite in the lane on demand.
 
 ## What gets a test, and what never does

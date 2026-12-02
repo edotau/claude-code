@@ -81,7 +81,7 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
    hard-coded `main` (`rtk git diff <base>...<head> --stat`). To check a historical commit, use an isolated checkout.
 2. Mechanical static gate: pass the same base and changed paths, and state which tree was checked:
    `claude-code agents diff --base <base> --path <changed-paths> --check --gates lint,complexity` (`quality.md` →
-   Verification Order; tests run once at the head, `testing-guidelines.md` → Head test).
+   Verification Order; tests run once, at land, `testing-guidelines.md` → Land test).
 3. Run detectors on changed files unless the brief already carries their output.
 4. Apply lenses to diff/files, not session history. Checklist: `rules/quality.md` → Code Quality Checklist;
    severity and fix bar: `quality.md` → Completion; record each finding with `claude-code review resolve <ledger>
@@ -101,7 +101,7 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   current diff; a return at `redesign`, `churn`, `high-repeat` or `handover` with open
   findings goes to main for the resolution steps below. With no task left, main runs the loop itself, applies every
   fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing
-  and the head checks.
+  and the land test.
 
 - **Fix bar** (`--fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
   MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated

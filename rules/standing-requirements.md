@@ -34,12 +34,12 @@ dispatch policies.
 - **R20 Databricks arm:** per-dispatch overlay rotating configured Databricks profiles evenly; Pi first, bounded only
   by machine (`dispatch-policy-details.md` → Standing dispatch policies).
 - **R21 Live before tests, and test size:** live-check before writing R15's optional <5s basic test in a follow-up
-  commit; head test fails added tests >5s the owner did not approve (`dispatch-policy-details.md`); a lane whose
-  changed package's tests take >5s is denied landing unless the owner asks (owner, 2026-12-02; ceiling 10–15s).
+  commit; a lane whose changed package's tests take >5s is denied landing unless
+  `--allow-slow-tests` or the owner asks (`dispatch-policy-details.md`) (owner, 2026-12-02; ceiling 10–15s).
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
   (`dispatch-policy-details.md`).
-- **R23 Land commit-ready, test at the head:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
-  `worktree land` (one queued head test); pre-push full build + `make audit` + Mac live-check (`lane-land`,
+- **R23 Land commit-ready, test once at land:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
+  `worktree land` (one land test before the fast-forward); pre-push full build + `make audit` + Mac live-check (`lane-land`,
   `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`).
 - **R24 Fast tier:** builds/gates/mechanical edits use `Tier: fast` + `model:auto`; judgment stays standard/deep
   (`fastTask`).
@@ -50,7 +50,7 @@ dispatch policies.
 - **R28 Review loop:** every lane runs `claude-code review loop` before landing: 1 round minimum, up to 3; one clean
   round is enough. While plan tasks remain it runs in a background subagent and main starts the next task (from the
   reviewed lane's head when the dispatch table makes it depend on that lane), landing only on a clean ledger; with none
-  left, main runs it, applies every fix and reports the plan finished after clean review, landing and head checks
+  left, main runs it, applies every fix and reports the plan finished after clean review, landing and land test
   (owner, 2026-12-02; `skills/evaluate-code/SKILL.md` → Review loop).
 - **R29 Broken tests:** `skills/subagent-workflows/references/lane-orchestrator.md` → Broken tests.
 - **R30 No agent policy:** dispatched agents/memory jobs carry only `safety-scan` (`dispatch-policy-details.md`).

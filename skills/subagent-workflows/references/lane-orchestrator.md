@@ -43,7 +43,7 @@ Main plans waves, dispatches, decides and integrates:
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
 3. Gate, collect, land and test per `rules/workflow-tree.md` → Worktrees and
-   `rules/testing-guidelines.md` → Head test; collectors get one review on their combined diff.
+   `rules/testing-guidelines.md` → Land test; collectors get one review on their combined diff.
 4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/principles.md`.
 5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.
@@ -60,7 +60,7 @@ unblocked row in one message.
 | B: fix flag help | `/r/internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
 | C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
 | D: `claude-code review loop` | lane / collector diff | lanes A–C finished/collected | background claude (main if no task left) |
-| E: authorized land, head test + fixes | landed packages | D review-clean | main session (repair leaf for tests) |
+| E: authorized land (land test) + fixes | landed packages | D review-clean | main session (repair leaf for tests) |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
   same package, behavior unchanged) so they run in parallel; if not worth it, show that file's queue and length.
@@ -93,13 +93,13 @@ Everything converges in the worktree before it merges onto the source branch; th
 
 - Repair a wrong test immediately if small, else dispatch a test-repair leaf (`../SKILL.md`); send real regressions to
   the implementer or code-fix leaf.
-- Main triages head test failures: fix minor causes itself; send real defects with output to the author or a new leaf;
-  fixes land as new commits on the head.
+- Main triages land test failures: fix minor causes itself; send real defects with output to the author or a new leaf;
+  fixes go in the held lane and land again.
 - A repair leaf edits only the test file and runs no test of any shape; main runs it, then reruns every package touched
   by repairs or failing lanes. Never delete or skip tests; queue repairs under heavy concurrent load.
 
 ## Test scenarios
 
-- **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the head test.
+- **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the land test.
 - **Error**: report a failed or budget-ended leaf (id, files, stop point) and dispatch the rest as a narrower task
   (R34).

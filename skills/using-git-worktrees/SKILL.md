@@ -23,15 +23,15 @@ Check `claude-code worktree <verb> -h`.
 | `gate` | Inspect verification; `--dir`, `--scope`, `--lint-check`, `--format json`; `--run` executes. |
 | `commit` | Named files; `-m <msg>` or `--type <t>`; `--task <id>`, `--plan <file>`, `--list`, `--dry-run`. |
 | `collapse <collector> <lane>...` | Collect finished lanes; `--dry-run` previews. |
-| `land <lane>` | Land commits, queue head test; flags below. |
+| `land <lane>` | Test once, land commits; flags below. |
 | `clean <name>` | Remove an eligible worktree or kept branch; `--dry-run` previews; `--force` discards work. |
 | `clean-all` | Preview eligible worktrees; `--yes` applies, `--dry-run` overrides it. |
 | `base <ref>` / `base --clear` | Pin or clear the status-line diff base. |
 | `pr`, `checks`, `comment` | Origin-host PR and CI operations; use each subcommand's help. |
 
 `commit --type <t>` supplies the Conventional type when `-m` is omitted; the named task supplies the subject.
-`land` flags: `--drain`, `--verify <cmd>`, `--full-verify`, `--target <branch>`, `--dry-run`,
-`--resolve-agent <agent>`, `--resume`, `--no-clean`, `--no-verify` (skips gate, ledger and head-test queue).
+`land` flags: `--drain`, `--verify <cmd>`, `--full-verify`, `--allow-slow-tests`, `--target <branch>`, `--dry-run`,
+`--resolve-agent <agent>`, `--resume`, `--no-clean`, `--no-verify` (skips gate, ledger and land test).
 
 `create` and native `EnterWorktree` share environment seeding: Python overlays redirect editable imports to lane
 source, falling back to symlinks. `.env` is copied only to an absent, ignored destination. Existing and resumed
@@ -49,12 +49,12 @@ It removes only a fully collected, unchanged, clean, idle lane; a failed pick is
 
 ### Land: effects and recovery
 
-Sign-off: `rules/testing-guidelines.md` → Head test.
+Sign-off: `rules/testing-guidelines.md` → Land test.
 
-`land` pins the primary branch and both heads, rebases in the collector and verifies the rebased tree. `--target`
+`land` pins the primary branch and both heads, rebases in the collector and runs the land test on the rebased tree
+before the fast-forward. `--target`
 requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`)
-and, like `--full-verify`, skips the separate head-test queue; do not pass a static-only `--verify` when the head test
-is required.
+and replaces the land test command; do not pass a static-only `--verify` when the land test is required.
 
 - Rebase conflict: resolve in the lane and retry; `--resolve-agent <agent>` delegates resolution,
   `--resume` reattaches to it.
@@ -62,8 +62,8 @@ is required.
 - Dirty local overlap: a landed path with someone's uncommitted edits keeps them, 3-way merged on top; the land
   names the path and its holder. Resolve any conflict markers, preserving both sides' intent; a live holder is
   coordinated with, an inactive one's edits are inherited (R38).
-- Head test failure: the lane's commits stay landed; the red run names the culprit lane and messages its session; fix
-  in new commits on the head (a repair leaf for tests, R29).
+- Land test failure: the lane is held and nothing lands; the output names the failing package and the lane's session
+  fixes it (a repair leaf for tests, R29).
 - Successful land removes the lane directory and keeps its branch (normally `worktree-<name>`);
   `worktree clean <name>` deletes the kept branch after verifying its diff is in `HEAD`.
   `--no-clean` keeps the directory.

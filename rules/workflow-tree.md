@@ -11,7 +11,7 @@ paths:
 
 ## Workflow
 
-Classify → review → intel → research + plan → refine if needed → dispatch → lane gate → land → head test → clean/push.
+Classify → review → intel → research + plan → refine if needed → dispatch → lane gate → land (tests once) → clean/push.
 Skip phases outside the request; edit-only authorizes no commit. Dispatch: `skills/subagent-workflows/SKILL.md`,
 `CLAUDE.md` guideline 3; Databricks: R20. Leaves: static checks, no tests. Stop leaves before land.
 Never change migrations to pass gates; add a migration. Fix head failures in new commits, never revert.
@@ -33,7 +33,7 @@ Direct is inline; both modes use Worktrees below. Partition/chunk/wave mechanics
 ### Phases
 
 Phase gates: `docs/reference/workflow-tree-details.md` → Phases. Finish static checks/review before land;
-collectors get one review. Land tests rebased tree; one queued head test follows. Main owns release checks/push.
+collectors get one review. Land runs one test over the rebased tree before the fast-forward. Main owns release checks/push.
 
 ## Worktrees
 
@@ -51,15 +51,16 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
   `opencode`, `coworker`) hand back uncommitted for the main session to commit in-lane. An owner's in-session "no
   commits" overrides both: nothing commits and lanes stay unlanded in their worktrees.
-- **Lane gate, land, then head test (R23):** static checks and the review loop finish first
+- **Lane gate, then land with one test (R23):** static checks and the review loop finish first
   (`rules/quality.md` → Completion); collector lanes get one review on their combined diff.
   `claude-code worktree land <lane>` rebases onto the working-branch head when it moved, runs the scoped gate
-  (build, `go vet`, lint and changed-package tests; `--full-verify` selects the full gate), checks the review ledger
-  and fast-forwards. A land that finds the land lock held is staged, never left
-  waiting: the drainer (`worktree land --drain`, started on its own) picks staged and ready lanes into one batch,
-  reviews it while the lock is held and lands it once the lock frees; a lane whose pick conflicts lands alone after
+  (build + `go vet`), runs one uncached `go test` over changed and directly importing packages (a failure holds the
+  lane; a package over 5 s denies landing unless `--allow-slow-tests`), checks the review ledger and
+  fast-forwards. A land that finds the land lock held is staged, never left waiting: the drainer
+  (`worktree land --drain`, started on its own) picks staged and ready lanes into one batch, reviews it while the
+  lock is held and lands it once the lock frees; a lane whose pick conflicts lands alone after
   the batch through `--resolve-agent pi`. A landed path with uncommitted live-checkout edits
-  keeps them, merged on top; land names the path and holder. Test scope: `testing-guidelines.md` → Head test.
+  keeps them, merged on top; land names the path and holder. Test scope: `testing-guidelines.md` → Land test.
 - **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it), but keeps its branch.
   Once the landed diff is verified on `HEAD`, `worktree clean <name>` deletes the kept branch.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
@@ -70,7 +71,7 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
 Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 5).
 For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
-follow Worktrees above. Leaves run no tests; land and head checks follow `rules/testing-guidelines.md` →
+follow Worktrees above. Leaves run no tests; land checks follow `rules/testing-guidelines.md` →
 Several worktrees, without an extra ad hoc test chain.
 
 Before committing, separate your changes from pre-existing dirt and inspect the selected and staged diffs for

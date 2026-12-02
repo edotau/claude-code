@@ -61,7 +61,7 @@ target with before/after state and a negative control (or marks it unverified).
 **Change:** the exact edit, with the code — functions, signatures, data flow.
 **Verify:** leaf: `claude-code agents lint <owned-files>` (no tests).
 **Head verify (main only):** after landing, live check `<command>` → expected output; a negative control that
-fails on the old behaviour; head test per `rules/testing-guidelines.md` → Head test.
+fails on the old behaviour; land test per `rules/testing-guidelines.md` → Land test.
 **Agent / parallel:** `leaf: <claude|codex|copilot|gemini|opencode|…>`,
 `Agent: <requested agent or in-context>`
 Parallel-safe with Phase N, or depends on Phase M.
@@ -103,9 +103,9 @@ General reminders and process steps (plain bullets, never checkbox tasks), kept 
 starts:
 
 - Review loop — `claude-code review loop --base <branch>` on the merged diff, to the R28 bar.
-- Full suite once, at the head.
+- Tests once, at land.
 - Handoff — `claude-code memory update`
-- Land verified lanes (each land queues the head test); full build, `rtk make audit`, an authorized push of the
+- Land verified lanes (each land runs the land test first); full build, `rtk make audit`, an authorized push of the
   newest passed head, then `rtk make install`, once at the end, never per task.
 
 `NOTE:` lines go here too, one per line; a note longer than 120 characters stays as one line, not wrapped.

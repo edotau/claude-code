@@ -147,8 +147,8 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 ### Phase 3: integrate & Phase 4: finish
 
 - **Fan-in:** inspect each lane's diff, removed-code callers, ownership and seams.
-- **Lane gate, land, head test:** `rules/workflow-tree.md` → Worktrees; the review loop is
-  `rules/quality.md` → Completion, the one queued test run `testing-guidelines.md` → Head test.
+- **Lane gate, land (test once):** `rules/workflow-tree.md` → Worktrees; the review loop is
+  `rules/quality.md` → Completion, the one test run `testing-guidelines.md` → Land test.
 - Send gaps to a still-running owner; never relaunch a user-stopped leaf; budget-ended work: R34. Plan ticks/strikes:
   R1, R2.
 
