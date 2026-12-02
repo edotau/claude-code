@@ -13,9 +13,43 @@ metadata:
 
 ## Execution mode: subagent
 
-Dispatch, roster and labels: `CLAUDE.md` guideline 3; leaves are terminal, so the main session is the one
-orchestration layer. Agent file = who (`rules/harness/agent.md`), brief's `Method:` skill = how, this skill = when
-and in what order, [patterns.md](references/patterns.md) = which shape.
+Dispatch, roster and labels: `CLAUDE.md` guideline 3; leaves are terminal (a Large-class worker's read-only scouts
+excepted, Core directives 3), so the main session is the one orchestration layer. Agent file = who
+(`rules/harness/agent.md`), brief's `Method:` skill = how, this skill = when and in what order, [patterns.md](references/patterns.md) = which shape.
+
+## Core directives
+
+Every request that reaches dispatch runs these four in order; Go fills what it can decide
+(`claude-code plan partition --format json`), the model only the judgment fields.
+
+1. **Gather first.** Map each directory the change touches and each directory importing it as a `subtree_index`
+   entry: `interface` (what other code calls), `invariants` (what it guarantees), `side_effects` (files, processes,
+   network or state it changes), each item `[file:symbol]` or `["None"]`
+   ([package-contracts.md](references/package-contracts.md)). Read the blueprints, `docs/INDEX.md` and the owning
+   rules; for a change to how code works, survey existing approaches and library docs on the web
+   (`skills/web-explorer/SKILL.md`), cited by URL ("nothing found" is a result). Both go into the plan and every brief.
+2. **Classify the ask** (`skills/problem-solving/SKILL.md` → Step 0): a question or discussion gets findings and a
+   recommendation, no edits; a plan request gets the plan only; a reworded or corrected ask is restated and
+   confirmed before any edit; a delete, overwrite, revert, push or install waits for an explicit yes.
+3. **Execution strategy selection.** The higher matching row wins:
+
+   | Class | Signal | Strategy | Leaves · worktrees |
+   | --- | --- | --- | --- |
+   | Trivial | 1–2 lines, one file | Direct in the current lane | 0 · 1 |
+   | Small | ≤ 5 files in one directory or package | Direct root execution | 0 · 1 |
+   | Medium | 2–5 code directories, > 5 files or 2–3 packages | Fan-out, one leaf per disjoint partition | 2–5 · one each |
+   | Large | > 5 code directories or 4+ packages | Swarm: 3–5 partition roots, each a worker running the flow below | 3–5 workers · one each |
+   | Epic | multi-session or architectural | Plan first (R18); classify each wave again | per wave |
+
+   Partition roots: nodes at depth 1; fewer than 3, go one deeper (max 3); more than 5, the 3–4 largest branches
+   alone and the rest as one partition. **Worker flow:** map the partition deepest first, skipping test-only and
+   non-code directories; scout read-only, one scout per ~1,500-line chunk cut at top-level definitions, in parallel;
+   pass each child's summary into its parent's scout; edit the owned files in the worker's own worktree with static
+   checks only; return the typed hand-back with `subtree_index`, recording a failed scout or child with its reason.
+   A worker may dispatch read-only scouts; scouts stay terminal.
+4. **Verify contracts.** On each return and once at the end, re-read every contract or blueprint written and check
+   each citation, link and verify target against the code (`waves.VerifyContracts`); an empty `subtree_index` is
+   noted on the hand-back. A confirmed return is marked DONE with its hash at once (R1).
 
 ## Who holds the plan
 
@@ -64,7 +98,8 @@ silently substitute an agent or manufacture a receipt. Hook gates: `docs/referen
 
 ### Phase 0: intake and execution mode
 
-`claude-code plan partition <path>...` picks direct or swarm mode (`--run "<task>"` dispatches; `--contract` scopes
+Run Core directives 1–2 first (map plus web survey, or "nothing found"). `claude-code plan partition <path>...`
+picks direct or swarm mode (`--run "<task>"` dispatches; `--contract` scopes
 `Owns:` to package `README.md` files: [package-contracts.md](references/package-contracts.md); tiers:
 `rules/harness/workflow-tree.md` → Scope tiers).
 
