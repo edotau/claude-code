@@ -13,31 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/routing/databricks/oauth"
 )
 
-// A user mint then an SP mint on one paired row keep separate expiry records; the status line shows the latest.
-func TestSPMintKeepsUserExpiryRecord(t *testing.T) {
-	p, _, _, _ := spHarness(t, "")
-	userExp, spExp := time.Now().Add(2*time.Hour).Unix(), time.Now().Add(time.Hour).Unix()
-	refreshU2M = func(context.Context, string, string) (oauth.Token, error) {
-		return oauth.Token{Access: claimsEnvelope(fmt.Sprintf(`{"exp":%d}`, userExp))}, nil
-	}
-	stubMintM2M(t, claimsEnvelope(fmt.Sprintf(`{"exp":%d}`, spExp)))
-	for _, as := range []string{IdentityUser, IdentitySP} {
-		if _, err := Credential(WithIdentity(context.Background(), as), p); err != nil {
-			t.Fatalf("%s mint: %v", as, err)
-		}
-	}
-	if got, ok := TokenExpiry(p.Name); !ok || got.Unix() != userExp {
-		t.Errorf("user expiry = %d (%v), want the user token's %d, not the SP's %d", got.Unix(), ok, userExp, spExp)
-	}
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(tokenExpiryPath(p.Name), old, old); err != nil {
-		t.Fatal(err)
-	}
-	if got, method, ok := TokenExpiryMethodFor(p.Name, ""); !ok || got.Unix() != spExp || method != AuthM2M {
-		t.Errorf("status line expiry = %d %q (%v), want the latest mint: SP %d m2m", got.Unix(), method, ok, spExp)
-	}
-}
-
 // mintedBy is a command provider whose auth.command prints v; Refresh forces a fresh run past the cache.
 func mintedBy(name, v string) *Provider {
 	return &Provider{Name: name, Auth: Auth{Type: AuthKey, Command: "printf '%s' '" + v + "'"}}
@@ -177,6 +152,9 @@ func TestTokenExpiryMethodForIdentity(t *testing.T) {
 		if _, err := Credential(WithIdentity(context.Background(), as), p); err != nil {
 			t.Fatalf("%s mint: %v", as, err)
 		}
+	}
+	if got, ok := TokenExpiry(p.Name); !ok || got.Unix() != userExp {
+		t.Errorf("user expiry = %d (%v), want the user token's %d, not the SP's %d", got.Unix(), ok, userExp, spExp)
 	}
 	old := time.Now().Add(-time.Minute)
 	if err := os.Chtimes(tokenExpiryPath(p.Name), old, old); err != nil {

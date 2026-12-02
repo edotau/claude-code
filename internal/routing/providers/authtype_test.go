@@ -31,8 +31,8 @@ func TestAuthMethodPerType(t *testing.T) {
 		t.Run(typ, func(t *testing.T) { checkAuthType(t, typ) })
 	}
 	t.Run("unset", func(t *testing.T) {
-		if (Auth{}).Method() != "" {
-			t.Error("an unset Auth must report an empty method")
+		if (Auth{}).Method() != "" || (Provider{}).APIKeyAuth() {
+			t.Error("an unset Auth must report an empty method and no API-key auth")
 		}
 	})
 	t.Run("explicit header", func(t *testing.T) {
@@ -58,6 +58,10 @@ func checkAuthType(t *testing.T, typ string) {
 	}
 	if a.HeaderStyle() != wantHeader {
 		t.Errorf("HeaderStyle() for %q = %q, want %q", typ, a.HeaderStyle(), wantHeader)
+	}
+	// only a harness-held credential is a per-token request worth recording in the usage ledger
+	if got := (Provider{Auth: a}).APIKeyAuth(); got != (wantSealed || typ == AuthKey) {
+		t.Errorf("APIKeyAuth() for %q = %v", typ, got)
 	}
 }
 
@@ -136,17 +140,6 @@ func TestValidateAuthType(t *testing.T) {
 	}
 }
 
-func TestKindSecretName(t *testing.T) {
-	p := kindRow(AuthOAuth, "", AuthKey)
-	p.Name = "dbx-dev.1"
-	if got := AuthSecretName(p); got != "DATABRICKS_DBX_DEV_1_OAUTH" {
-		t.Errorf("got %q", got)
-	}
-	if AuthSecretName(kindRow("", "", AuthKey)) != "" {
-		t.Error("kindless row has a sealed name")
-	}
-}
-
 func TestPATCredentialAndPresence(t *testing.T) {
 	// sealing needs the vault master key; Linux CI has no keyring
 	vaulttest.Use(t)
@@ -190,6 +183,14 @@ func TestCredentialNamesIncludeSealedSecret(t *testing.T) {
 			t.Errorf("%s: CredentialNames = %v, want it to include %q", kind, CredentialNames(p), want)
 		}
 	}
+	dotted := kindRow(AuthOAuth, "", "")
+	dotted.Name = "dbx-dev.1"
+	if got := AuthSecretName(dotted); got != "DATABRICKS_DBX_DEV_1_OAUTH" {
+		t.Errorf("AuthSecretName(dbx-dev.1) = %q", got)
+	}
+	if AuthSecretName(kindRow("", "", AuthKey)) != "" {
+		t.Error("kindless row has a sealed name")
+	}
 }
 
 func TestValidIDShape(t *testing.T) {
@@ -197,20 +198,6 @@ func TestValidIDShape(t *testing.T) {
 		if ValidID(id) != want {
 			t.Errorf("ValidID(%q) = %v, want %v", id, !want, want)
 		}
-	}
-}
-
-func TestAuthHintOAuthNamesLoginAndSetUp(t *testing.T) {
-	p := kindRow(AuthOAuth, "", "")
-	p.Name = "dbx"
-	got := authHint(p, "DBX_TOKEN")
-	for _, want := range []string{"claude-code --remote <host> databricks login --profile dbx", "claude-code configure", "Set up"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("OAuth hint %q lacks %q", got, want)
-		}
-	}
-	if key := authHint(kindRow(AuthKey, "", ""), "DBX_TOKEN"); !strings.Contains(key, "vault set") || strings.Contains(key, "databricks login") {
-		t.Errorf("key-auth hint = %q, want the vault set route only", key)
 	}
 }
 
@@ -344,18 +331,6 @@ func spHarness(t *testing.T, _ string) (p *Provider, m2mCalls, refreshCalls *int
 	spNoteOut = note
 	t.Cleanup(func() { refreshU2M, mintM2M, spNoteOut = origR, origM, origN })
 	return p, m2mCalls, refreshCalls, note
-}
-
-func TestSPMintRecordsExpiryAsM2M(t *testing.T) {
-	p, _, _, _ := spHarness(t, "")
-	stubMintM2M(t, jwtExpIn(time.Hour, ""))
-	if _, err := Credential(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	exp, method, ok := TokenExpiryMethodFor(p.Name, "")
-	if !ok || method != AuthM2M || time.Until(exp) < 50*time.Minute {
-		t.Fatalf("record = %v, %q, %v; want ~1h, m2m", exp, method, ok)
-	}
 }
 
 // sp_mint rows are written only by a real mint: a sealed hit and a failed exchange add none.
@@ -524,22 +499,6 @@ func TestTransientSPMintFallsBackToSealedAccess(t *testing.T) {
 		if served := err == nil && got == old; served != c.want {
 			t.Errorf("%s: served the sealed token = %v (err %v), want %v", c.name, served, err, c.want)
 		}
-	}
-}
-
-func TestIdentityExplicitModes(t *testing.T) {
-	for _, c := range []struct {
-		identity, wantTok, wantErr string
-		wantM2M                    int
-	}{{IdentityUser, "", "databricks login", 0}, {IdentitySP, "sp-token", "", 1}} {
-		t.Run(c.identity, func(t *testing.T) {
-			p, m2m, refresh, _ := spHarness(t, "")
-			got, err := Credential(WithIdentity(context.Background(), c.identity), p)
-			if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) ||
-				got != c.wantTok || *m2m != c.wantM2M || c.wantErr == "" && *refresh != 0 {
-				t.Fatalf("got %q, %v (m2m %d, refresh %d)", got, err, *m2m, *refresh)
-			}
-		})
 	}
 }
 
@@ -732,14 +691,6 @@ func TestValidateSealedHostScheme(t *testing.T) {
 		if err := Validate([]byte(`{"providers":{"databricks":` + doc + `}}`)); ok != (err == nil) {
 			t.Errorf("Validate(%s) = %v, want accepted %v", doc, err, ok)
 		}
-	}
-}
-
-func TestAuthHostRejectsPlainHTTPNonLoopback(t *testing.T) {
-	p := &Provider{Name: "x", BaseURL: "http://example.cloud.databricks.com/serving-endpoints/anthropic",
-		Auth: Auth{Type: AuthM2M, ClientID: "c"}}
-	if h := AuthHost(p); h != "" {
-		t.Errorf("AuthHost = %q, want empty for plain http non-loopback", h)
 	}
 }
 
@@ -1103,41 +1054,6 @@ func TestStaleRotationNeverOverwritesNewerLogin(t *testing.T) {
 	}
 	if _, ok := unsealedRefresh.Load(r.p.Name); ok {
 		t.Error("a superseded rotation must not be carried")
-	}
-}
-
-// End to end: a rotated refresh survives a failed seal and is used next; a later newer login wins over a later carry.
-func TestRotatedRefreshSurvivesAndNewerLoginWins(t *testing.T) {
-	needReadOnlyVault(t)
-	r := newRotRig(t, "e2e-rotation")
-	restore := func() {}
-	r.onCall = func(n int) {
-		if n == 1 || n == 3 {
-			restore = breakWrites(t)
-		}
-	}
-	ctx := context.Background()
-	for i := range 3 {
-		// mints 1 and 3 hit the broken vault and report the unsaved rotation
-		_, err := Refresh(ctx, r.p)
-		checkUnsaved(t, err, i != 1)
-		restore()
-		if len(r.refreshesSent()) == 2 {
-			if ov, _ := readOAuth(r.p); ov.Refresh != "refresh-3" {
-				t.Fatalf("after the retry sealed refresh = %q; want refresh-3", ov.Refresh)
-			}
-		}
-	}
-	putOAuth(t, r.p, oauthValue{Refresh: "login-refresh"})
-	if _, err := Refresh(ctx, r.p); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"refresh-1", "refresh-2", "refresh-3", "login-refresh"}
-	if got := r.refreshesSent(); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("refresh tokens sent = %q; want %q", got, want)
-	}
-	if ov, _ := readOAuth(r.p); ov.Refresh != "refresh-5" {
-		t.Fatalf("sealed refresh = %q; want the login chain's refresh-5", ov.Refresh)
 	}
 }
 

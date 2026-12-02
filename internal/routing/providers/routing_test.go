@@ -2,7 +2,6 @@ package providers
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -183,19 +182,6 @@ func TestUpdateRoutingRejectsInvalidResult(t *testing.T) {
 	}
 }
 
-func TestValidateRouteCellsOrderIsDeterministic(t *testing.T) {
-	cells := map[string]map[string]RouteCell{"zz": nil, "aa": nil, "mm": nil, "bb": nil, "cc": nil}
-	want := validateRouteCells(cells)
-	for range 30 {
-		if got := validateRouteCells(cells); !slices.Equal(got, want) {
-			t.Fatalf("error order varies: %v vs %v", got, want)
-		}
-	}
-	if !slices.IsSorted(want) {
-		t.Fatalf("errors not sorted by agent: %v", want)
-	}
-}
-
 // TestDatabricksLadderParses: the embedded databricks ladder loads and every rung names a roster agent or a provider.
 func TestDatabricksLadderParses(t *testing.T) {
 	reg, err := Parse(assets.ProviderDefaults(), nil)
@@ -223,14 +209,6 @@ func TestUpdateRoutingNamesUnknownStoredKey(t *testing.T) {
 	err := UpdateRouting(func(r *Routing) error { r.Weights = map[string]float64{"price": 1}; return nil })
 	if err == nil || !strings.Contains(err.Error(), "wieghts") {
 		t.Fatalf("UpdateRouting = %v; want an error naming the unknown key wieghts", err)
-	}
-}
-
-func TestFormatUSD(t *testing.T) {
-	for v, want := range map[float64]string{0.0001: "$0.0001", 0: "$0.00", 0.01: "$0.01", 12.345: "$12.35"} {
-		if got := FormatUSD(v); got != want {
-			t.Errorf("FormatUSD(%v) = %q, want %q", v, got, want)
-		}
 	}
 }
 

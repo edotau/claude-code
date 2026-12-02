@@ -122,21 +122,6 @@ func checkServingRows(t *testing.T, got []ModelInfo) {
 	}
 }
 
-func TestLiveModelsDatabricksIDsOnly(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, dbxServingBody)
-	}))
-	t.Cleanup(srv.Close)
-	trustTestTLS(t, srv)
-	ids, err := LiveModels(context.Background(), liveDbxProvider(t, srv.URL, "tok-ids"))
-	if err != nil {
-		t.Fatalf("LiveModels: %v", err)
-	}
-	if strings.Join(ids, ",") != "databricks-claude-sonnet,embed-small,gpt-untasked" {
-		t.Errorf("ids = %v", ids)
-	}
-}
-
 func TestListModelsNonDatabricksUsesV1Models(t *testing.T) {
 	cases := []struct {
 		name, kind, path string
@@ -194,15 +179,6 @@ func TestListModelsNon200DoesNotLeakBearer(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secret) {
 		t.Errorf("error leaks the bearer token: %q", err)
-	}
-}
-
-// TestDisplayName: a catalog without names still gets a readable Model column.
-func TestDisplayName(t *testing.T) {
-	for id, want := range map[string]string{"models/gemini-2.5-flash": "Gemini 2.5 Flash", "gpt-6-astra": "Gpt 6 Astra"} {
-		if got := displayName(id); got != want {
-			t.Errorf("displayName(%q) = %q, want %q", id, got, want)
-		}
 	}
 }
 

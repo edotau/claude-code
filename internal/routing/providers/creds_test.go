@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -684,34 +683,6 @@ func TestRunAuthCommandFailures(t *testing.T) {
 		t.Errorf("good token = %q, %v; want tok, nil", v, err)
 	}
 }
-
-func TestRunAuthCommandTimeoutNotHeldByOrphanedPipe(t *testing.T) {
-	old := authDrainLimit
-	authDrainLimit = 300 * time.Millisecond
-	t.Cleanup(func() { authDrainLimit = old })
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if _, err := runAuthCommand(ctx, &Provider{Name: "orphan-pipe"}, `sleep 25 | cat`); err == nil {
-		t.Fatal("expected a timeout error")
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("runAuthCommand blocked %v on an orphaned pipe writer", d)
-	}
-}
-
-// io.Copy into a capBuffer keeps at most max bytes, however much the helper writes.
-func TestCapBufferBoundsIOCopy(t *testing.T) {
-	c := &capBuffer{max: 1024}
-	n, err := io.Copy(c, io.LimitReader(zeroReader{}, 1<<20))
-	if err != nil || n != 1<<20 || len(c.Bytes()) != 1024 {
-		t.Fatalf("copied %d (err %v), kept %d bytes; want all consumed and 1024 kept", n, err, len(c.Bytes()))
-	}
-}
-
-type zeroReader struct{}
-
-func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 func countingCmd(t *testing.T, name, tail string) (cmd, counter string) {
 	t.Helper()

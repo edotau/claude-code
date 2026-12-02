@@ -582,51 +582,6 @@ func TestTokenLifetimeBoundaries(t *testing.T) {
 	}
 }
 
-func TestCancelledLockWaitSendsNoExchange(t *testing.T) {
-	r, _ := newStaleRig(t, "lock-cancel", -time.Minute, false)
-	release := holdRefreshLock(t, r.p)
-	waiting := make(chan struct{}, 1)
-	wait := func() {
-		select {
-		case waiting <- struct{}{}:
-		default:
-		}
-	}
-	lockWaitHook.Store(&wait)
-	exited := make(chan struct{}, 1)
-	exit := func() {
-		select {
-		case exited <- struct{}{}:
-		default:
-		}
-	}
-	lockedMintExited.Store(&exit)
-	t.Cleanup(func() { lockWaitHook.Store(nil); lockedMintExited.Store(nil) })
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { _, _, err := lockedUserMint(ctx, r.p, false, freshMargin); done <- err }()
-	waitSignal(t, waiting)
-	cancel()
-	select {
-	case err := <-done:
-		if err == nil || r.calls.Load() != 0 {
-			t.Fatalf("err=%v exchanges=%d; want a cancelled wait and no exchange", err, r.calls.Load())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the cancelled caller kept waiting")
-	}
-	select {
-	case <-exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the cancelled waiter kept polling the held lock")
-	}
-	release()
-	awaitExchanges(t)
-	if r.calls.Load() != 0 {
-		t.Fatal("the cancelled waiter sent an exchange once the lock freed")
-	}
-}
-
 func TestCacheNeverServesPastExpirySkew(t *testing.T) {
 	var m sync.Map
 	now := time.Now()

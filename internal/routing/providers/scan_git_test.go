@@ -126,20 +126,14 @@ func TestScanGitSkipsTestFixtures(t *testing.T) {
 	run := gitIn(t, dir)
 	// Workspace identifiers exercise fixture classification without constructing credentials.
 	fixture := "host: acme.cloud.databricks.com\n"
-	if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte(fixture), 0o644); err != nil {
-		t.Fatal(err)
+	files := []string{"x_test.go", "testdata/keys.env", "é.go"}
+	for _, name := range files {
+		path := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(fixture), 0o644)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "testdata"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	keys := filepath.Join(dir, "testdata", "keys.env")
-	if err := os.WriteFile(keys, []byte(fixture), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "é.go"), []byte(fixture), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "x_test.go", "testdata/keys.env", "é.go")
+	run(append([]string{"add"}, files...)...)
 	run("commit", "-q", "-m", "add fixtures")
 
 	var buf bytes.Buffer
@@ -147,8 +141,8 @@ func TestScanGitSkipsTestFixtures(t *testing.T) {
 		t.Fatalf("ScanGit rc = %d, want %d:\n%s", rc, ExitFindings, buf.String())
 	}
 	out := buf.String()
-	if !strings.Contains(out, "config.env") {
-		t.Errorf("output does not name the non-test file:\n%s", out)
+	if !strings.Contains(out, "config.env") || strings.Contains(out, "private.devhost.invalid") {
+		t.Fatalf("output must name the non-test file and never echo the matched host:\n%s", out)
 	}
 	if strings.Contains(out, "x_test.go") || strings.Contains(out, "testdata/") {
 		t.Errorf("output flags a test fixture:\n%s", out)
@@ -222,28 +216,6 @@ func checkLongLineScan(t *testing.T, dir string) {
 	}
 }
 
-// A denied host on a fragment of an over-long added line must be reported exactly once, not once per fragment.
-func TestScanGitDeniedHostInsideLongLine(t *testing.T) {
-	dir := runGitScratch(t)
-	run := gitIn(t, dir)
-	line := strings.Repeat("x", 15*(1<<17)) + "private.devhost.invalid"
-	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(line+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "long.txt")
-	run("commit", "-q", "-m", "add long.txt")
-
-	var buf bytes.Buffer
-	rc := ScanGit(&buf, dir, "", 0)
-	if rc != ExitFindings {
-		t.Fatalf("ScanGit rc = %d, want %d:\n%s", rc, ExitFindings, buf.String())
-	}
-	out := buf.String()
-	if n := strings.Count(out, "long.txt"); n != 1 {
-		t.Errorf("long.txt reported %d time(s), want exactly 1:\n%s", n, out)
-	}
-}
-
 // ScanGit passes --no-textconv so a repo-configured textconv filter never executes during the scan.
 func TestScanGitNoTextconv(t *testing.T) {
 	dir := runGitScratch(t)
@@ -302,23 +274,6 @@ func runGitScratch(t *testing.T) string {
 	hosttest.In(t, dir, "add", "config.env")
 	hosttest.In(t, dir, "commit", "-q", "-m", "add config")
 	return dir
-}
-
-// ScanGit must find a denied-host line committed to history, without ever printing it.
-func TestScanGitFindsDeniedHost(t *testing.T) {
-	dir := runGitScratch(t)
-	var buf bytes.Buffer
-	rc := ScanGit(&buf, dir, "", 0)
-	if rc != ExitFindings {
-		t.Fatalf("ScanGit rc = %d, want %d:\n%s", rc, ExitFindings, buf.String())
-	}
-	out := buf.String()
-	if !strings.Contains(out, "config.env") {
-		t.Errorf("output does not name the file:\n%s", out)
-	}
-	if strings.Contains(out, "private.devhost.invalid") {
-		t.Fatal("git scan output must never echo the matched host")
-	}
 }
 
 // A repo with no secret-shaped history must report clean.

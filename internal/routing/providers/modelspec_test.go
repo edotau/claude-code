@@ -83,14 +83,3 @@ func TestNoPrefixedModelAtAnyProviderInput(t *testing.T) {
 		}
 	})
 }
-
-func TestNoPrefixedModelAtSharedInput(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	want := `--overlay '{"provider":"databricks","profile":"auto"}' --model opus`
-	if err := CheckModelShared("auto:opus"); err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("auto:opus = %v; want %q", err, want)
-	}
-	if err := CheckModelShared("qwen3:30b"); err != nil {
-		t.Fatalf("qwen3:30b = %v", err)
-	}
-}

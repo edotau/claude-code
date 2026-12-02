@@ -201,6 +201,7 @@ func TestValidatePresetAndEnvRejections(t *testing.T) {
 		{"foreign route", ok + `, "routes": {"openai": "https://evil.example.com/serving-endpoints"}`, "serving-endpoints"},
 		{"gateway route", ok + `, "base_url": "https://h.example.com/ai-gateway/anthropic"`, "serving-endpoints"},
 		{"bad cliProfile", ok + `, "cliProfile": "a b; rm"`, "cliProfile"},
+		{"unknown wire", ok + `, "options": {"wire": "bogus"}`, "options.wire"},
 		{"host without preset", plain + `, "host": "https://h.example.com"`, "need a preset"},
 		{"cliProfile without preset", plain + `, "cliProfile": "w"`, "need a preset"},
 		{"lowercase env key", ok + `, "env": {"lower": "1"}`, "env key"},
@@ -410,13 +411,6 @@ func TestWireServingDefaultUnchanged(t *testing.T) {
 	}
 }
 
-func TestWireUnknownRejected(t *testing.T) {
-	_, err := parseOverlay(t, `{"providers": {"databricks": {"dbx": {"preset": "databricks", "host": "`+wireHost+`", "options": {"wire": "bogus"}}}}}`)
-	if err == nil || !strings.Contains(err.Error(), "options.wire") {
-		t.Fatalf("err = %v, want options.wire rejection", err)
-	}
-}
-
 const dbxProv = `"dbx":{"preset":"databricks","host":"https://adb-1.azuredatabricks.net/","cliProfile":"work"}`
 
 func dbxProvider(t *testing.T) Provider {
@@ -514,28 +508,24 @@ func TestWindowByEndpoint(t *testing.T) {
 		p    *Provider
 		id   string
 		want int
+		env  string
 	}{
-		{"serving 5.5", serving, "claude-opus-5-5", models.ContextWindow1M},
-		{"copilot bare", copilot, "claude-opus-5-5", models.ContextWindowStd},
-		{"copilot typed [1m] on 4.x stays 200K", copilot, "claude-opus-4-8[1m]", models.ContextWindowStd},
-		{"serving typed [1m] on 4.x", serving, "claude-opus-4-8[1m]", models.ContextWindow1M},
-		{"copilot typed [1m] on 5.5 is a no-op", copilot, "claude-opus-5-5[1m]", models.ContextWindowStd},
-		{"serving non-Claude", serving, "gpt-5", models.ContextWindowUnknown},
-		{"serving gemini catalog limit", serving, "databricks-gemini-3-8-flash", 1_048_576},
-		{"copilot gemini keeps its catalog window", copilot, "databricks-gemini-3-8-flash", 1_048_576},
+		{"serving 5.5", serving, "claude-opus-5-5", models.ContextWindow1M, ""},
+		{"DISABLE_1M caps serving", serving, "claude-opus-5-5", models.ContextWindowStd, "1"},
+		{"copilot bare", copilot, "claude-opus-5-5", models.ContextWindowStd, ""},
+		{"copilot typed [1m] on 4.x stays 200K", copilot, "claude-opus-4-8[1m]", models.ContextWindowStd, ""},
+		{"serving typed [1m] on 4.x", serving, "claude-opus-4-8[1m]", models.ContextWindow1M, ""},
+		{"copilot typed [1m] on 5.5 is a no-op", copilot, "claude-opus-5-5[1m]", models.ContextWindowStd, ""},
+		{"serving non-Claude", serving, "gpt-5", models.ContextWindowUnknown, ""},
+		{"serving gemini catalog limit", serving, "databricks-gemini-3-8-flash", 1_048_576, ""},
+		{"copilot gemini keeps its catalog window", copilot, "databricks-gemini-3-8-flash", 1_048_576, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", tc.env)
 			if got := Window(tc.p, tc.id); got != tc.want {
 				t.Errorf("Window(%q) = %d, want %d", tc.id, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestWindowDisable1MCapsServing(t *testing.T) {
-	t.Setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1")
-	if got := Window(&Provider{ModelPrefix: models.DatabricksPrefix}, "claude-opus-5-5"); got != models.ContextWindowStd {
-		t.Errorf("Window under DISABLE_1M = %d, want %d", got, models.ContextWindowStd)
 	}
 }
 

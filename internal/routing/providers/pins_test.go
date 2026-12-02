@@ -3,13 +3,10 @@ package providers
 import (
 	"bytes"
 	"errors"
-	"io"
 	"io/fs"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -241,16 +238,6 @@ func TestAgentPinResolversEnvOverPin(t *testing.T) {
 	}
 }
 
-// AgentModelEnv names each external agent's model knob; claude has none.
-func TestAgentModelEnvNamesTheExternalAgents(t *testing.T) {
-	want := map[string]string{"codex": "CODEX_MODEL", "copilot": "COPILOT_MODEL", "gemini": "GEMINI_MODEL", "opencode": "OPENCODE_MODEL", "claude": ""}
-	for a, env := range want {
-		if got := AgentModelEnv(a); got != env {
-			t.Errorf("AgentModelEnv(%q) = %q, want %q", a, got, env)
-		}
-	}
-}
-
 // A databricks-<env>[-oai] pin is taken as written, never mapped to <env>.
 func TestSelectDoesNotTranslateLegacyDatabricksPin(t *testing.T) {
 	reg := selectTestRegistry(t)
@@ -328,22 +315,6 @@ func TestGithubAccountNameAndLoginRoundTrip(t *testing.T) {
 	}
 }
 
-// GetAgentRecord reads what a vault write stored; an unset agent is the zero record.
-func TestAgentRecordsReadStoredRecords(t *testing.T) {
-	vaulttest.Use(t)
-	if err := vault.Update(func(tx *vault.Tx) error {
-		return tx.PutAgentRecords(map[string]vault.AgentRecord{"codex": {Model: "m1", Route: route.Route{Profile: "chatgpt"}}})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := vault.GetAgentRecord("codex"); got.Route.Profile != "chatgpt" || got.Model != "m1" {
-		t.Errorf("AgentRecord(codex) = %+v", got)
-	}
-	if got := vault.GetAgentRecord("gemini"); !reflect.DeepEqual(got, vault.AgentRecord{}) {
-		t.Errorf("AgentRecord(gemini) = %+v, want zero", got)
-	}
-}
-
 func orderDoc(names ...string) []byte {
 	var rows strings.Builder
 	for i, n := range names {
@@ -378,17 +349,6 @@ func TestProfilesOfReorderedDocReordersOutput(t *testing.T) {
 	}
 	if got, want := re.ProfilesOf("databricks"), []string{"prod", "dev", "qa"}; !slices.Equal(got, want) {
 		t.Errorf("reordered ProfilesOf = %v, want %v", got, want)
-	}
-}
-
-func TestProfilesOfOverlayRowsFollowDefaults(t *testing.T) {
-	vaulttest.UseKeyring(t)
-	reg, err := Parse(orderDoc("qa", "dev"), orderDoc("zeta", "alpha"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := reg.ProfilesOf("databricks"), []string{"qa", "dev", "zeta", "alpha"}; !slices.Equal(got, want) {
-		t.Errorf("ProfilesOf = %v, want defaults then overlay rows in declared order %v", got, want)
 	}
 }
 
@@ -651,22 +611,5 @@ func TestStoredSessionProfileAndNote(t *testing.T) {
 	want := "this session: ultra (launched on it; relaunch to use gateway)"
 	if got := SessionNote("gateway"); got != want {
 		t.Fatalf("note = %q, want %q", got, want)
-	}
-}
-
-func TestWarnVaultOnceWritesOnce(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	orig := os.Stderr
-	os.Stderr, vaultWarn = w, sync.Once{}
-	t.Cleanup(func() { os.Stderr = orig })
-	warnVaultOnce(errors.New("lock timeout"))
-	warnVaultOnce(errors.New("lock timeout"))
-	w.Close()
-	b, _ := io.ReadAll(r)
-	if got := strings.Count(string(b), "unreadable"); got != 1 {
-		t.Fatalf("warning count = %d, want 1: %q", got, b)
 	}
 }

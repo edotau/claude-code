@@ -335,28 +335,6 @@ func TestValidateRejectsOutOfRangeRouteWeight(t *testing.T) {
 	}
 }
 
-// Only a harness-held credential (x-api-key or bearer) is a per-token request worth recording in the usage ledger.
-func TestAPIKeyAuth(t *testing.T) {
-	cases := []struct {
-		authType string
-		want     bool
-	}{
-		{AuthKey, true},
-		{AuthPAT, true},
-		{AuthM2M, true},
-		{AuthOAuth, true},
-		{AuthCLI, false},
-		{AuthNone, false},
-		{"", false},
-	}
-	for _, c := range cases {
-		p := Provider{Auth: Auth{Type: c.authType}}
-		if got := p.APIKeyAuth(); got != c.want {
-			t.Errorf("APIKeyAuth(type=%q) = %v, want %v", c.authType, got, c.want)
-		}
-	}
-}
-
 // TestAuthMappingTable pins every on-disk auth spelling to its Method and header, and back.
 func TestAuthMappingTable(t *testing.T) {
 	cases := []struct {

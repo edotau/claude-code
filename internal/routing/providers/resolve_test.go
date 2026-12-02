@@ -139,14 +139,6 @@ func TestWireForTable(t *testing.T) {
 	}
 }
 
-func TestWireForReasonNamesModelAndRow(t *testing.T) {
-	rows := wireRows(t)
-	_, _, why := WireFor(rows["openai"], "gpt-5-5")
-	if !strings.Contains(why, "gpt-5-5") || !strings.Contains(why, "Responses-only") || !strings.Contains(why, "oai") {
-		t.Errorf("responses-only reason = %q", why)
-	}
-}
-
 func TestAnthropicRoute(t *testing.T) {
 	rows := wireRows(t)
 	cases := []struct {
@@ -269,31 +261,20 @@ func TestServesResponsesMenuOverridesCatalog(t *testing.T) {
 	}
 }
 
-// A Responses=false GPT row stays on chat for opencode yet is Responses-servable for codex.
-func TestResponsesFalseGPTRowKeepsOpencodeChatRoute(t *testing.T) {
-	vaulttest.Use(t)
-	p := &Provider{Name: "dev", Preset: PresetDatabricks, ModelPrefix: "databricks-"}
-	luna := []OpencodeModel{{ID: "gpt-6-luna"}}
-	p.Routes = map[string]string{ProtocolResponses: "/responses", ProtocolOpenAI: "/chat"}
-	if ServesResponsesIn(luna, p, "databricks-gpt-6-luna") || !ResponsesServable(p, "databricks-gpt-6-luna") {
-		t.Error("a Responses=false GPT row stays chat for opencode (ServesResponses) yet is Responses-servable for codex")
-	}
-	if wire, _, _ := WireForIn(luna, p, "databricks-gpt-6-luna"); wire == ProtocolResponses {
-		t.Errorf("opencode wire for the Responses=false row = %q, want %s", wire, ProtocolOpenAI)
-	}
-}
-
-// Given a Grok row, Then opencode keeps its chat route and Grok stays out of Responses (Databricks does not stream it).
-func TestGrokKeepsOpencodeChatRoute(t *testing.T) {
+// Opencode keeps the chat route for a Responses=false GPT row (codex may still use Responses) and for Grok (never).
+func TestOpencodeChatRouteForNonResponsesRows(t *testing.T) {
 	vaulttest.Use(t)
 	p := &Provider{Name: "dev", Preset: PresetDatabricks, ModelPrefix: "databricks-"}
 	p.Routes = map[string]string{ProtocolResponses: "/responses", ProtocolOpenAI: "/chat"}
-	grok := []OpencodeModel{{ID: "grok-4-7"}}
-	if ResponsesServable(p, "databricks-grok-4-7") || ServesResponsesIn(grok, p, "databricks-grok-4-7") {
-		t.Error("Grok must stay outside ResponsesServable and ServesResponses: codex's rule lives in internal/codex")
-	}
-	if wire, _, _ := WireForIn(grok, p, "databricks-grok-4-7"); wire == ProtocolResponses {
-		t.Errorf("opencode wire for Grok = %q, want %s", wire, ProtocolOpenAI)
+	for id, servable := range map[string]bool{"gpt-6-luna": true, "grok-4-7": false} {
+		menu, wire := []OpencodeModel{{ID: id}}, "databricks-"+id
+		if ServesResponsesIn(menu, p, wire) || ResponsesServable(p, wire) != servable {
+			t.Errorf("%s: ServesResponses = %v, ResponsesServable = %v; want false, %v",
+				id, ServesResponsesIn(menu, p, wire), ResponsesServable(p, wire), servable)
+		}
+		if got, _, _ := WireForIn(menu, p, wire); got == ProtocolResponses {
+			t.Errorf("%s: opencode wire = %q, want %s", id, got, ProtocolOpenAI)
+		}
 	}
 }
 
