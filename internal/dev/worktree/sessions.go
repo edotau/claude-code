@@ -348,50 +348,65 @@ func hasGitOverrideEnv() bool {
 
 // scopedIndexEntry accepts checksummed SHA-1 v2/v3 indexes with a valid root cache-tree and no mandatory extensions.
 func scopedIndexEntry(raw []byte, path string) (entry []byte, tree string) {
-	if len(raw) < 32 || string(raw[:4]) != "DIRC" {
+	if !validIndexHeader(raw) {
 		return nil, ""
 	}
-	version, count := binary.BigEndian.Uint32(raw[4:8]), binary.BigEndian.Uint32(raw[8:12])
-	sum := sha1.Sum(raw[:len(raw)-20])
-	if (version != 2 && version != 3) || !bytes.Equal(sum[:], raw[len(raw)-20:]) {
-		return nil, ""
-	}
+	count := binary.BigEndian.Uint32(raw[8:12])
 	rest := raw[12 : len(raw)-20]
 	for range count {
-		if len(rest) < 63 || binary.BigEndian.Uint16(rest[60:62])&0xf000 != 0 {
+		name, next, ok := indexEntryName(rest)
+		if !ok {
 			return nil, ""
 		}
-		n := bytes.IndexByte(rest[62:], 0)
-		if n < 0 || (62+n+8)&^7 > len(rest) {
-			return nil, ""
-		}
-		name := string(rest[62 : 62+n])
-		if filepath.Base(name) == ".gitattributes" {
-			return nil, ""
-		}
-		if name == path {
+		if string(name) == path {
 			entry = rest[:62]
 		}
-		rest = rest[(62+n+8)&^7:]
+		rest = next
 	}
 	return entry, indexRootTree(rest, count)
+}
+
+func validIndexHeader(raw []byte) bool {
+	if len(raw) < 32 || string(raw[:4]) != "DIRC" {
+		return false
+	}
+	if version := binary.BigEndian.Uint32(raw[4:8]); version != 2 && version != 3 {
+		return false
+	}
+	sum := sha1.Sum(raw[:len(raw)-20])
+	return bytes.Equal(sum[:], raw[len(raw)-20:])
+}
+
+// indexEntryName is the path of the entry at rest's head and the bytes after it; a .gitattributes entry is not ok.
+func indexEntryName(rest []byte) (name, next []byte, ok bool) {
+	if len(rest) < 63 || binary.BigEndian.Uint16(rest[60:62])&0xf000 != 0 {
+		return nil, nil, false
+	}
+	n := bytes.IndexByte(rest[62:], 0)
+	end := (62 + n + 8) &^ 7
+	if n < 0 || end > len(rest) {
+		return nil, nil, false
+	}
+	name = rest[62 : 62+n]
+	// the byte scan spares a string per entry: only a name holding .gitattributes can have it as its base
+	if bytes.Contains(name, []byte(".gitattributes")) && filepath.Base(string(name)) == ".gitattributes" {
+		return nil, nil, false
+	}
+	return name, rest[end:], true
 }
 
 func indexRootTree(rest []byte, count uint32) string {
 	tree := ""
 	for len(rest) >= 8 {
-		name, size := string(rest[:4]), uint64(binary.BigEndian.Uint32(rest[4:8]))
+		size := uint64(binary.BigEndian.Uint32(rest[4:8]))
 		if size > uint64(len(rest)-8) || rest[0] < 'A' || rest[0] > 'Z' {
 			return ""
 		}
 		data := rest[8 : 8+int(size)]
-		if name == "TREE" && len(data) > 0 && data[0] == 0 {
-			n := bytes.IndexByte(data, '\n')
-			fields := strings.Fields(string(data[1:max(1, n)]))
-			if n < 0 || n+21 > len(data) || len(fields) != 2 || fields[0] != strconv.FormatUint(uint64(count), 10) {
+		if string(rest[:4]) == "TREE" && len(data) > 0 && data[0] == 0 {
+			if tree = cacheTreeRoot(data, count); tree == "" {
 				return ""
 			}
-			tree = hex.EncodeToString(data[n+1 : n+21])
 		}
 		rest = rest[8+int(size):]
 	}
@@ -399,6 +414,16 @@ func indexRootTree(rest []byte, count uint32) string {
 		return ""
 	}
 	return tree
+}
+
+// cacheTreeRoot is the root tree id of a valid TREE extension covering count entries, else "".
+func cacheTreeRoot(data []byte, count uint32) string {
+	n := bytes.IndexByte(data, '\n')
+	fields := strings.Fields(string(data[1:max(1, n)]))
+	if n < 0 || n+21 > len(data) || len(fields) != 2 || fields[0] != strconv.FormatUint(uint64(count), 10) {
+		return ""
+	}
+	return hex.EncodeToString(data[n+1 : n+21])
 }
 
 // looseHeadTree deliberately leaves packed objects, symbolic chains and non-SHA-1 repositories to git.
@@ -500,19 +525,24 @@ func blobMatchesIndex(raw, entry []byte) bool {
 
 func cleanIndexFile(file string, entry []byte, indexTime time.Time) bool {
 	st, err := os.Lstat(file)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 16<<20 || st.Size() != int64(binary.BigEndian.Uint32(entry[36:40])) {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 16<<20 || !indexStatMatches(st, entry, indexTime) {
 		return false
 	}
-	mode := binary.BigEndian.Uint32(entry[24:28])
-	if !regularIndexMode(entry) || (mode == 0100755) != (st.Mode()&0111 != 0) {
-		return false
-	}
-	mtime := time.Unix(int64(binary.BigEndian.Uint32(entry[8:12])), int64(binary.BigEndian.Uint32(entry[12:16])))
-	if !mtime.Equal(st.ModTime()) || mtime.Unix() >= indexTime.Unix() || !isCanonicalPath(file) {
+	if !isCanonicalPath(file) {
 		return false
 	}
 	raw, err := os.ReadFile(file)
 	return err == nil && int64(len(raw)) == st.Size() && blobMatchesIndex(raw, entry)
+}
+
+// indexStatMatches reports whether st has entry's size, exec bit and mtime, with the mtime before the index's second.
+func indexStatMatches(st os.FileInfo, entry []byte, indexTime time.Time) bool {
+	if st.Size() != int64(binary.BigEndian.Uint32(entry[36:40])) || !regularIndexMode(entry) {
+		return false
+	}
+	exec := binary.BigEndian.Uint32(entry[24:28]) == 0100755
+	mtime := time.Unix(int64(binary.BigEndian.Uint32(entry[8:12])), int64(binary.BigEndian.Uint32(entry[12:16])))
+	return exec == (st.Mode()&0111 != 0) && mtime.Equal(st.ModTime()) && mtime.Unix() < indexTime.Unix()
 }
 
 func dirtyConfigSafe(gitDir, common string) bool {
@@ -558,26 +588,27 @@ func plainDirtyConfig(raw string) bool {
 	section := ""
 	for line := range strings.Lines(raw) {
 		line = strings.ToLower(strings.TrimSpace(line))
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
+		switch {
+		case line == "" || line[0] == '#' || line[0] == ';':
+		case line[0] == '[':
 			section = line
 			if !plainDirtySection(section) {
 				return false
 			}
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if !ok || section == "" || !plainDirtyKey(key) || strings.ContainsAny(value, "\"\\#;") {
-			return false
-		}
-		if section == "[core]" && !plainDirtyCore(key, value) {
+		case !plainDirtySetting(section, line):
 			return false
 		}
 	}
 	return true
+}
+
+func plainDirtySetting(section, line string) bool {
+	key, value, ok := strings.Cut(line, "=")
+	key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+	if !ok || section == "" || !plainDirtyKey(key) || strings.ContainsAny(value, "\"\\#;") {
+		return false
+	}
+	return section != "[core]" || plainDirtyCore(key, value)
 }
 
 func plainDirtySection(section string) bool {

@@ -443,16 +443,7 @@ func (w *worker) auditRepo(parent context.Context, repo string, items []worktree
 	if err != nil {
 		return w.fail(parent, items, err)
 	}
-	var included, alone []worktree.AuditItem
-	applied := false
-	for _, it := range items {
-		ok, staged := applyAudit(ctx, slot.Dir, it)
-		if !ok {
-			alone = append(alone, it)
-			continue
-		}
-		included, applied = append(included, it), applied || staged
-	}
+	included, alone, applied := applyAudits(ctx, slot.Dir, items)
 	var res runResult
 	if err = commitAuditTree(ctx, slot.Dir, applied); err != nil {
 		err = w.fail(parent, included, err)
@@ -467,6 +458,19 @@ func (w *worker) auditRepo(parent context.Context, repo string, items []worktree
 		errs = append(errs, w.auditAlone(parent, repo, it, own))
 	}
 	return errors.Join(errs...)
+}
+
+// applyAudits stages each item onto dir: included applied (applied when any changed the tree), alone did not.
+func applyAudits(ctx context.Context, dir string, items []worktree.AuditItem) (included, alone []worktree.AuditItem, applied bool) {
+	for _, it := range items {
+		ok, staged := applyAudit(ctx, dir, it)
+		if !ok {
+			alone = append(alone, it)
+			continue
+		}
+		included, applied = append(included, it), applied || staged
+	}
+	return included, alone, applied
 }
 
 // auditAlone audits it on its own checkout, for a diff that did not apply onto HEAD.

@@ -617,23 +617,27 @@ func NotePrompt(root, slug string) error {
 	if !os.IsNotExist(statErr) {
 		return nil
 	}
-	err := paths.WithFileLockWithin(dir, offerLockWait, func() error {
-		ents, _ := os.ReadDir(dir)
-		for _, e := range ents {
-			info, err := e.Info()
-			if err != nil || e.Name() == filepath.Base(stamp) || time.Since(info.ModTime()) <= promptKeep {
-				continue
-			}
-			if again, err := os.Stat(filepath.Join(dir, e.Name())); err == nil && time.Since(again.ModTime()) > promptKeep {
-				_ = os.Remove(filepath.Join(dir, e.Name())) // best-effort; the age is read again so a refreshed stamp stays
-			}
-		}
-		return nil
-	})
+	err := paths.WithFileLockWithin(dir, offerLockWait, func() error { return prunePrompts(dir, filepath.Base(stamp)) })
 	if errors.Is(err, paths.ErrLockTimeout) {
 		return nil // the next first stamp prunes
 	}
 	return err
+}
+
+// prunePrompts removes dir's stamps older than promptKeep, except keep; best-effort, so it never fails.
+func prunePrompts(dir, keep string) error {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		info, err := e.Info()
+		if err != nil || e.Name() == keep || time.Since(info.ModTime()) <= promptKeep {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		if again, err := os.Stat(path); err == nil && time.Since(again.ModTime()) > promptKeep {
+			_ = os.Remove(path) // the age is read again so a refreshed stamp stays
+		}
+	}
+	return nil
 }
 
 // LastPrompt is slug's last user prompt; zero when none was recorded, now when a stamp exists but cannot be read.

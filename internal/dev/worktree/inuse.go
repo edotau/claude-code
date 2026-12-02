@@ -188,19 +188,8 @@ func scanIn(dir string) ([]Proc, error) {
 
 // peerAgents lists agent processes in checkout (not .git, linked worktrees, the caller's ancestry or its descendants).
 func peerAgents(checkout string, linked []string) ([]Proc, error) {
-	scan := scanProcs
-	if scanAgentProcs != nil {
-		scan = scanAgentProcs
-	}
-	if scan == nil {
-		return nil, nil
-	}
-	all, err := scan()
-	if err != nil && scanProcs != nil {
-		// the agent-only scan is an optimisation: when it cannot list pids, ask the full scan instead
-		all, err = scanProcs()
-	}
-	if err != nil {
+	all, err := scanPeers()
+	if err != nil || len(all) == 0 {
 		return nil, err
 	}
 	skip := pidsWithin(all, append([]string{filepath.Join(checkout, ".git")}, linked...))
@@ -219,6 +208,22 @@ func peerAgents(checkout string, linked []string) ([]Proc, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// scanPeers is the agent-only scan where the platform has one; when that cannot list pids it asks the full scan.
+func scanPeers() ([]procCwd, error) {
+	scan := scanProcs
+	if scanAgentProcs != nil {
+		scan = scanAgentProcs
+	}
+	if scan == nil {
+		return nil, nil
+	}
+	all, err := scan()
+	if err != nil && scanProcs != nil {
+		return scanProcs()
+	}
+	return all, err
 }
 
 // ownJobs is the pids of live dispatch jobs owned by a pid in mine (never init); a seam so tests skip host records.

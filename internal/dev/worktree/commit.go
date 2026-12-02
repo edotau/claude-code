@@ -434,24 +434,9 @@ func proseLines(body []string) int {
 // printSet lists the set with +/- counts and what stays out or staged; it returns the set's untracked paths.
 func printSet(ctx context.Context, out io.Writer, t commitTree, set []string) []string {
 	counts := numstat(ctx, t.top, set)
-	var untracked []string
-	staged, left := 0, 0
-	var partial []string
-	for _, e := range t.entries {
-		switch {
-		case slices.Contains(set, e.Path):
-			if e.Code != "??" && e.Code[0] != ' ' && e.Code[1] != ' ' {
-				partial = append(partial, e.Path)
-			}
-			if e.Code == "??" {
-				untracked = append(untracked, e.Path)
-				counts[e.Path] = fileLines(t.abs(e.Path))
-			}
-		case e.Code != "??" && e.Code[0] != ' ':
-			staged++
-		default:
-			left++
-		}
+	partial, untracked, staged, left := setTally(t, set)
+	for _, p := range untracked {
+		counts[p] = fileLines(t.abs(p))
 	}
 	for _, p := range set {
 		fmt.Fprintf(out, "  %s  %s\n", p, countText(counts[p]))
@@ -466,6 +451,26 @@ func printSet(ctx context.Context, out io.Writer, t commitTree, set []string) []
 		fmt.Fprintf(out, "left staged: %d\n", staged)
 	}
 	return untracked
+}
+
+// setTally splits the tree's entries into the set's partly staged and untracked paths and counts of those outside it.
+func setTally(t commitTree, set []string) (partial, untracked []string, staged, left int) {
+	for _, e := range t.entries {
+		in := slices.Contains(set, e.Path)
+		switch {
+		case in && e.Code == "??":
+			untracked = append(untracked, e.Path)
+		case in:
+			if e.Code[0] != ' ' && e.Code[1] != ' ' {
+				partial = append(partial, e.Path)
+			}
+		case e.Code != "??" && e.Code[0] != ' ':
+			staged++
+		default:
+			left++
+		}
+	}
+	return partial, untracked, staged, left
 }
 
 // countText renders "+a −d", "binary" for a numstat dash, "+? −?" when git gave no count.
