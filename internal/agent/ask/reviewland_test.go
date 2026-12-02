@@ -43,38 +43,7 @@ func initLaneReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
-	laneTplOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "lanereview-tpl-*")
-		if err != nil {
-			laneTplErr = err
-			return
-		}
-		files := map[string]string{
-			"go.mod": "module example.com/lanereview\n\ngo 1.24\n", "smoke.go": "package lanereview\n",
-			"smoke_test.go": "package lanereview\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
-		}
-		for name, body := range files {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-				_ = os.RemoveAll(dir)
-				laneTplErr = err
-				return
-			}
-		}
-		for _, args := range [][]string{
-			{"init", "-q", "-b", "main"},
-			{"add", "."},
-			{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"},
-		} {
-			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				_ = os.RemoveAll(dir)
-				laneTplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
-				return
-			}
-		}
-		laneTplDir = dir
-	})
+	laneTplOnce.Do(func() { laneTplDir, laneTplErr = buildLaneReviewTemplate() })
 	if laneTplErr != nil {
 		t.Fatal(laneTplErr)
 	}
@@ -87,6 +56,41 @@ func initLaneReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 		t.Fatal(err)
 	}
 	return mainDir, store
+}
+
+func buildLaneReviewTemplate() (string, error) {
+	dir, err := os.MkdirTemp("", "lanereview-tpl-*")
+	if err != nil {
+		return "", err
+	}
+	files := map[string]string{
+		"go.mod": "module example.com/lanereview\n\ngo 1.24\n", "smoke/smoke.go": "package smoke\n",
+		"smoke/smoke_test.go": "package smoke\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"add", "."},
+		{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", fmt.Errorf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return dir, nil
 }
 
 func makeReviewLane(t *testing.T, store *lane.Store, name, file, body string) string {

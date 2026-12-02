@@ -1,4 +1,4 @@
-// Package review stores review verdicts in per-patch-id Git refs with legacy notes fallback.
+// Package review stores review verdicts in per-patch-id Git refs.
 package review
 
 import (
@@ -17,12 +17,6 @@ import (
 
 // VerdictRefPrefix is the Git ref namespace storing per-patch-id review verdicts.
 const VerdictRefPrefix = "refs/lanes-review/"
-
-// NotesRef is the legacy Git notes reference storing review verdicts.
-const NotesRef = "refs/notes/lanes-review"
-
-// keyPrefix namespaces patch-ids hashed into synthetic Git note target blobs.
-const keyPrefix = "lanes-review-key:"
 
 // Verdict records the outcome of a review round for a specific patch-id.
 type Verdict struct {
@@ -103,50 +97,30 @@ func (s *Store) Recorded(ctx context.Context, patchID string) (Verdict, bool, er
 		return Verdict{}, false, nil
 	}
 	refName := VerdictRefPrefix + slug
-	exists, err := s.refExists(ctx, refName)
-	if err != nil {
-		return Verdict{}, false, fmt.Errorf("review resolve verdict ref: %w", err)
-	}
-	if !exists {
-		return s.recordedLegacyNote(ctx, patchID)
-	}
 	out, err := s.runGit(ctx, false, nil, "cat-file", "blob", refName)
-	if err != nil {
-		return Verdict{}, false, fmt.Errorf("review read verdict ref: %w", err)
+	if err == nil {
+		return decodeVerdict(out)
 	}
-	return decodeVerdict(out)
+	if ctx.Err() == nil && isMissingRefErr(err) {
+		if _, symErr := s.runGit(ctx, false, nil, "symbolic-ref", "-q", refName); symErr != nil {
+			var ge *gitError
+			var ee *exec.ExitError
+			if errors.As(symErr, &ge) && errors.As(symErr, &ee) && ee.ExitCode() == 1 && ge.stderr == "" {
+				return Verdict{}, false, nil
+			}
+			return Verdict{}, false, fmt.Errorf("review resolve verdict ref: %w", symErr)
+		}
+	}
+	return Verdict{}, false, fmt.Errorf("review read verdict ref: %w", err)
 }
 
-// refExists reports whether ref exists (including a dangling symref) without requiring Git 2.46+ --exists.
-func (s *Store) refExists(ctx context.Context, ref string) (bool, error) {
-	if _, err := s.runGit(ctx, false, nil, "symbolic-ref", "-q", ref); err == nil {
-		return true, nil
-	}
-	_, err := s.runGit(ctx, false, nil, "show-ref", "--verify", "-q", ref)
-	if err == nil {
-		return true, nil
-	}
+func isMissingRefErr(err error) bool {
 	var ge *gitError
 	var ee *exec.ExitError
-	if errors.As(err, &ge) && errors.As(err, &ee) && ee.ExitCode() == 1 && ge.stderr == "" {
-		return false, nil
+	if !errors.As(err, &ge) || !errors.As(err, &ee) {
+		return false
 	}
-	return false, err
-}
-
-func (s *Store) recordedLegacyNote(ctx context.Context, patchID string) (Verdict, bool, error) {
-	keyOID, err := s.keyBlobOID(ctx, patchID)
-	if err != nil {
-		return Verdict{}, false, err
-	}
-	out, err := s.runGit(ctx, false, nil, "notes", "--ref="+NotesRef, "show", keyOID)
-	if err != nil {
-		if isMissingObject(err) {
-			return Verdict{}, false, nil
-		}
-		return Verdict{}, false, fmt.Errorf("review show note: %w", err)
-	}
-	return decodeVerdict(out)
+	return strings.Contains(strings.ToLower(ge.stderr), "not a valid object name")
 }
 
 func decodeVerdict(raw []byte) (Verdict, bool, error) {
@@ -177,14 +151,6 @@ func (s *Store) RecordedForRange(ctx context.Context, base, tip string) (Verdict
 	return s.Recorded(ctx, patchID)
 }
 
-func (s *Store) keyBlobOID(ctx context.Context, patchID string) (string, error) {
-	out, err := s.runGit(ctx, false, []byte(keyPrefix+patchID), "hash-object", "--stdin")
-	if err != nil {
-		return "", fmt.Errorf("review hash key: %w", err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
 func (s *Store) runGit(ctx context.Context, write bool, stdin []byte, args ...string) ([]byte, error) {
 	var full []string
 	if s.Dir != "" {
@@ -195,7 +161,7 @@ func (s *Store) runGit(ctx context.Context, write bool, stdin []byte, args ...st
 	}
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	env := proc.GitEnv()
+	env := append(proc.GitEnv(), "LC_ALL=C")
 	if !write {
 		env = append(env, "GIT_OPTIONAL_LOCKS=0")
 	}
@@ -223,12 +189,3 @@ func (e *gitError) Error() string {
 }
 
 func (e *gitError) Unwrap() error { return e.err }
-
-func isMissingObject(err error) bool {
-	var ge *gitError
-	var ee *exec.ExitError
-	if !errors.As(err, &ge) || !errors.As(err, &ee) {
-		return false
-	}
-	return strings.Contains(strings.ToLower(ge.stderr), "no note found")
-}

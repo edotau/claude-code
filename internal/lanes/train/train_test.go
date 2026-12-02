@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -641,5 +642,58 @@ func TestTipSatisfiedFollowsReplacedTip(t *testing.T) {
 	ok, err := (&Train{git: gitx.New(mainDir)}).tipSatisfied(context.Background(), "parent", "child", orig, st)
 	if err != nil || !ok {
 		t.Fatalf("child of a conflict-resolved parent stays queued: ok=%v err=%v", ok, err)
+	}
+}
+
+func BenchmarkQueueWithParents50Historical(b *testing.B) {
+	dir := b.TempDir()
+	gitB := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			b.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitB("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("init\n"), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	gitB("add", "a.txt")
+	gitB("commit", "-q", "-m", "init")
+	head := gitB("rev-parse", "HEAD")
+	ctx := context.Background()
+	var ups []refs.Update
+	for i := range 50 {
+		name := fmt.Sprintf("hist-%02d", i)
+		ups = append(ups,
+			refs.Update{Op: refs.OpUpdate, Ref: refs.LandedRef(name), NewOID: head},
+			refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(name, head), NewOID: head},
+		)
+	}
+	if err := refs.UpdateDirect(ctx, dir, ups...); err != nil {
+		b.Fatal(err)
+	}
+	tr := &Train{cfg: Config{MainDir: dir}, git: gitx.New(dir)}
+	items := []QueueItem{{Lane: "active", TipOID: head, QueuedAt: 1}}
+	for b.Loop() {
+		if _, _, err := tr.queueWithParents(ctx, head, items); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkReplacedTipUpdatesNoReceipt(b *testing.B) {
+	dir := b.TempDir()
+	cmd := exec.Command("git", "-C", dir, "init", "-q", "-b", "main")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.Fatalf("git init: %v: %s", err, out)
+	}
+	ctx := context.Background()
+	for b.Loop() {
+		if _, _, err := replacedTipUpdates(ctx, dir, "lane-a", "0123456789abcdef0123456789abcdef01234567"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

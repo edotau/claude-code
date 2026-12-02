@@ -232,11 +232,8 @@ func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) 
 }
 
 func hasLaneReviewNotes(ctx context.Context, dir string) bool {
-	if entries, err := refs.ListPrefix(ctx, dir, review.VerdictRefPrefix); err == nil && len(entries) > 0 {
-		return true
-	}
-	oid, err := gitx.New(dir).RevParse(ctx, review.NotesRef)
-	return err == nil && oid != ""
+	entries, err := refs.ListPrefix(ctx, dir, review.VerdictRefPrefix)
+	return err == nil && len(entries) > 0
 }
 
 func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, resolver string,

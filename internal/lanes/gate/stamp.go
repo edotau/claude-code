@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // Stamp records a content-addressed package test pass and its observed duration.
@@ -97,81 +99,139 @@ func (g *Gate) writeStamp(st Stamp) error {
 }
 
 func (g *Gate) packageStampKey(ctx context.Context, slotDir, commitOID string, graph *PkgGraph, pkgArg string) (string, bool) {
-	if graph == nil {
-		return "", false
+	keys := g.packageStampKeys(ctx, slotDir, commitOID, graph, []string{pkgArg})
+	k, ok := keys[pkgArg]
+	return k, ok
+}
+
+type pkgStampPlan struct {
+	arg, relDir string
+	deps        []string
+}
+
+// packageStampKeys computes stamp keys for all pkgs using one batched git cat-file --batch-check lookup.
+func (g *Gate) packageStampKeys(ctx context.Context, slotDir, commitOID string, graph *PkgGraph, pkgs []string) map[string]string {
+	keys := make(map[string]string, len(pkgs))
+	if graph == nil || len(pkgs) == 0 {
+		return keys
 	}
-	relDir := strings.TrimPrefix(filepath.ToSlash(pkgArg), "./")
-	if relDir == "" {
-		relDir = "."
-	}
-	impPath, ok := findImportByDir(graph, relDir)
-	if !ok {
-		return "", false
-	}
-	runner := gitx.New(slotDir)
 	rev := strings.TrimSpace(commitOID)
 	if rev == "" {
 		rev = "HEAD"
 	}
-	pkgTree, ok := resolveSubtreeOID(ctx, runner, rev, relDir)
-	if !ok {
-		return "", false
+	plans, specSet := planStampBatch(graph, rev, pkgs)
+	if len(plans) == 0 {
+		return keys
 	}
-	depTrees, ok := resolveDepTrees(ctx, runner, rev, graph, impPath)
+	oids, ok := resolveBatchOIDs(ctx, gitx.New(slotDir), specSet)
 	if !ok {
-		return "", false
+		return keys
 	}
-	return StampKey(pkgTree, depTrees, runtime.Version(), defaultGoFlags), true
+	modOID, hasMod := oids[rev+":go.mod"]
+	if !hasMod {
+		return keys
+	}
+	sumOID, hasSum := oids[rev+":go.sum"]
+	goVer := runtime.Version()
+	for _, p := range plans {
+		if k, ok := buildPlanStampKey(rev, p.relDir, p.deps, graph, oids, modOID, sumOID, hasSum, goVer); ok {
+			keys[p.arg] = k
+		}
+	}
+	return keys
 }
 
-func findImportByDir(graph *PkgGraph, relDir string) (string, bool) {
+func planStampBatch(graph *PkgGraph, rev string, pkgs []string) ([]pkgStampPlan, map[string]struct{}) {
+	dirToImp := make(map[string]string, len(graph.Packages))
 	for imp, info := range graph.Packages {
-		if info.Dir == relDir {
-			return imp, true
-		}
+		dirToImp[info.Dir] = imp
 	}
-	return "", false
-}
-
-func resolveSubtreeOID(ctx context.Context, r *gitx.Runner, rev, relDir string) (string, bool) {
-	spec := rev + ":" + relDir
-	if relDir == "." || relDir == "" {
-		spec = rev + "^{tree}"
-	}
-	oid, err := r.RevParse(ctx, spec)
-	if err != nil || oid == "" {
-		return "", false
-	}
-	return oid, true
-}
-
-func resolveBlobOID(ctx context.Context, r *gitx.Runner, rev, file string) (string, bool) {
-	oid, err := r.RevParse(ctx, rev+":"+file)
-	if err != nil || oid == "" {
-		return "", false
-	}
-	return oid, true
-}
-
-func resolveDepTrees(ctx context.Context, r *gitx.Runner, rev string, graph *PkgGraph, impPath string) ([]string, bool) {
-	deps := collectForwardDeps(graph, impPath)
-	out := make([]string, 0, len(deps)+2)
-	for _, dep := range deps {
-		oid, ok := resolveSubtreeOID(ctx, r, rev, graph.Packages[dep].Dir)
+	plans := make([]pkgStampPlan, 0, len(pkgs))
+	specSet := map[string]struct{}{rev + ":go.mod": {}, rev + ":go.sum": {}}
+	for _, arg := range pkgs {
+		relDir := cleanPkgRelDir(arg)
+		impPath, ok := dirToImp[relDir]
 		if !ok {
-			return nil, false
+			continue
 		}
-		out = append(out, dep+"="+oid)
+		deps := collectForwardDeps(graph, impPath)
+		plans = append(plans, pkgStampPlan{arg: arg, relDir: relDir, deps: deps})
+		specSet[treeSpec(rev, relDir)] = struct{}{}
+		for _, dep := range deps {
+			specSet[treeSpec(rev, graph.Packages[dep].Dir)] = struct{}{}
+		}
 	}
-	modOID, ok := resolveBlobOID(ctx, r, rev, "go.mod")
+	return plans, specSet
+}
+
+func cleanPkgRelDir(pkgArg string) string {
+	relDir := strings.TrimPrefix(filepath.ToSlash(pkgArg), "./")
+	if relDir == "" {
+		return "."
+	}
+	return relDir
+}
+
+func treeSpec(rev, relDir string) string {
+	if relDir == "." || relDir == "" {
+		return rev + "^{tree}"
+	}
+	return rev + ":" + relDir
+}
+
+func buildPlanStampKey(rev, relDir string, deps []string, graph *PkgGraph, oids map[string]string,
+	modOID, sumOID string, hasSum bool, goVer string,
+) (string, bool) {
+	pkgTree, ok := oids[treeSpec(rev, relDir)]
 	if !ok {
+		return "", false
+	}
+	depTrees := make([]string, 0, len(deps)+2)
+	for _, dep := range deps {
+		oid, ok := oids[treeSpec(rev, graph.Packages[dep].Dir)]
+		if !ok {
+			return "", false
+		}
+		depTrees = append(depTrees, dep+"="+oid)
+	}
+	depTrees = append(depTrees, "go.mod="+modOID)
+	if hasSum {
+		depTrees = append(depTrees, "go.sum="+sumOID)
+	}
+	return StampKey(pkgTree, depTrees, goVer, defaultGoFlags), true
+}
+
+func resolveBatchOIDs(ctx context.Context, r *gitx.Runner, specSet map[string]struct{}) (map[string]string, bool) {
+	specs := make([]string, 0, len(specSet))
+	for s := range specSet {
+		specs = append(specs, s)
+	}
+	var stdin bytes.Buffer
+	for _, s := range specs {
+		stdin.WriteString(s)
+		stdin.WriteByte('\n')
+	}
+	cmd := r.Command(ctx, true, "cat-file", "--batch-check=%(objecttype) %(objectname)")
+	cmd.Stdin = &stdin
+	out, err := proc.OutputCapped(cmd)
+	if err != nil {
 		return nil, false
 	}
-	out = append(out, "go.mod="+modOID)
-	if sumOID, ok := resolveBlobOID(ctx, r, rev, "go.sum"); ok {
-		out = append(out, "go.sum="+sumOID)
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != len(specs) {
+		return nil, false
 	}
-	return out, true
+	resolved := make(map[string]string, len(specs))
+	for i, line := range lines {
+		if strings.HasSuffix(line, " missing") {
+			continue
+		}
+		_, oid, ok := strings.Cut(line, " ")
+		if ok && oid != "" {
+			resolved[specs[i]] = oid
+		}
+	}
+	return resolved, true
 }
 
 func collectForwardDeps(graph *PkgGraph, impPath string) []string {

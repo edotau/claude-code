@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -146,19 +145,23 @@ func (g *Gate) resolveGoRunScope(ctx context.Context, dir string, opt RunOptions
 	if treeOID, tErr := resolveTreeOID(ctx, gitx.New(dir), opt.CommitOID); tErr == nil {
 		graph, _, _ = g.loadGraph(ctx, dir, treeOID)
 	}
-	changed = g.changedPkgArgSet(ctx, dir, opt, graph)
 	if opt.Full {
-		return []string{"./..."}, true, changed, graph, nil
+		return []string{"./..."}, true, g.changedPkgArgSet(ctx, dir, opt, graph), graph, nil
 	}
 	if len(opt.Scope) > 0 {
-		return normalizePkgScope(opt.Scope), false, changed, graph, nil
+		return normalizePkgScope(opt.Scope), false, g.changedPkgArgSet(ctx, dir, opt, graph), graph, nil
 	}
 	if strings.TrimSpace(opt.BaseOID) == "" {
-		return []string{"./..."}, true, changed, graph, nil
+		return []string{"./..."}, true, g.changedPkgArgSet(ctx, dir, opt, graph), graph, nil
 	}
 	sc, err := g.Scope(ctx, dir, opt.BaseOID, cmp.Or(opt.CommitOID, "HEAD"))
 	if err != nil {
 		return nil, false, nil, graph, err
+	}
+	if opt.Changed != nil {
+		changed = pkgSliceToSet(normalizePkgScope(opt.Changed))
+	} else {
+		changed = pkgSliceToSet(sc.Changed)
 	}
 	return sc.Packages, sc.Full, changed, graph, nil
 }
@@ -181,18 +184,7 @@ func (g *Gate) changedPkgArgSet(ctx context.Context, dir string, opt RunOptions,
 		return nil
 	}
 	// Only the package a file lives in counts for the R21 slow limit; importing packages run under Scope alone.
-	dirToPkg := make(map[string]string, len(graph.Packages))
-	for _, info := range graph.Packages {
-		dirToPkg[info.Dir] = info.ImportPath
-	}
-	changed := make(map[string]bool)
-	for _, f := range names {
-		f = filepath.ToSlash(strings.TrimPrefix(f, "./"))
-		if imp := nearestOwnerPkg(dirToPkg, path.Dir(f), f, strings.HasSuffix(f, ".go")); imp != "" {
-			changed[toPkgArg(graph.Packages[imp].Dir)] = true
-		}
-	}
-	return changed
+	return pkgSliceToSet(directChangedPkgs(graph, names))
 }
 
 func pkgSliceToSet(pkgs []string) map[string]bool {
@@ -277,14 +269,12 @@ func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
 }
 
 func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx, limit time.Duration) (uncached []string, cached []PackageTiming, keys map[string]string) {
-	keys = make(map[string]string, len(rc.pkgs))
 	if rc.full {
-		return []string{"./..."}, nil, keys
+		return []string{"./..."}, nil, make(map[string]string)
 	}
+	keys = g.packageStampKeys(ctx, rc.dir, rc.opt.CommitOID, rc.graph, rc.pkgs)
 	for _, pkg := range rc.pkgs {
-		key, ok := g.packageStampKey(ctx, rc.dir, rc.opt.CommitOID, rc.graph, pkg)
-		if ok {
-			keys[pkg] = key
+		if key, ok := keys[pkg]; ok {
 			if st, hit := g.readStamp(key); hit && stampUsable(st, rc, pkg, limit) {
 				cached = append(cached, PackageTiming{Package: pkg, Elapsed: st.Duration, Cached: true, Passed: true})
 				continue

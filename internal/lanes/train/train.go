@@ -1,4 +1,4 @@
-// Package train implements the Speculative Ladder Merge Train, non-blocking leader, and shadow oracle for lanes.
+// Package train implements the Speculative Ladder Merge Train and non-blocking leader for lanes.
 package train
 
 import (
@@ -252,20 +252,28 @@ func ReadEjection(ctx context.Context, mainDir, laneName string) (Outcome, bool,
 		if entry.Ref != ref {
 			continue
 		}
-		data, err := gitx.New(mainDir).Read(ctx, "cat-file", "blob", entry.OID)
+		out, err := readEjectionBlob(ctx, gitx.New(mainDir), laneName, entry.OID)
 		if err != nil {
 			return Outcome{}, false, err
 		}
-		var receipt refs.EjectionReceipt
-		if err := json.Unmarshal(data, &receipt); err != nil {
-			return Outcome{}, false, fmt.Errorf("train: decode ejection for %s: %w", laneName, err)
-		}
-		return Outcome{
-			Lane: receipt.Lane, TipOID: receipt.TipOID, Reason: receipt.Reason, Conflict: receipt.Conflict,
-			ResolverDir: receipt.ResolverDir, GateFailed: receipt.GateFailed, ReviewBlocked: receipt.ReviewBlocked,
-		}, true, nil
+		return out, true, nil
 	}
 	return Outcome{}, false, nil
+}
+
+func readEjectionBlob(ctx context.Context, g *gitx.Runner, laneName, blobOID string) (Outcome, error) {
+	data, err := g.Read(ctx, "cat-file", "blob", blobOID)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var receipt refs.EjectionReceipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return Outcome{}, fmt.Errorf("train: decode ejection for %s: %w", laneName, err)
+	}
+	return Outcome{
+		Lane: receipt.Lane, TipOID: receipt.TipOID, Reason: receipt.Reason, Conflict: receipt.Conflict,
+		ResolverDir: receipt.ResolverDir, GateFailed: receipt.GateFailed, ReviewBlocked: receipt.ReviewBlocked,
+	}, nil
 }
 
 func normalizeConfig(cfg Config) (Config, error) {

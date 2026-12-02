@@ -149,28 +149,6 @@ func TestAuditSlotLinksVenv(t *testing.T) {
 	}
 }
 
-// A finished file-based record from before the table is imported once, reported, and its files removed.
-func TestAuditImportsLegacyRecord(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	base := filepath.Join(worktree.AuditDir(), "abcdef01")
-	rec := fmt.Sprintf(`{"sha":"abcdef0123456789","repo":"/x","log":"/x/a.log","started":%d}`, time.Now().Unix())
-	if err := os.MkdirAll(worktree.AuditDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for ext, body := range map[string]string{".json": rec, ".exit": "3 9\n"} {
-		if err := os.WriteFile(base+ext, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	Run()
-	if got := worktree.AuditReports(); len(got) != 1 || !strings.Contains(got[0], "audit of abcdef01 FAILED (exit 3) in /x: /x/a.log") {
-		t.Fatalf("reports = %v", got)
-	}
-	if _, err := os.Stat(base + ".json"); err == nil {
-		t.Fatal("legacy record kept after import")
-	}
-}
-
 // A failing audit ends every covered sha FAILED with its exit code.
 func TestAuditReportsFailedRun(t *testing.T) {
 	dir, a, b := startBoth(t, "exit 2")

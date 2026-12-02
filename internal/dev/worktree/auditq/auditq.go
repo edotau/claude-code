@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -283,17 +282,12 @@ func (w *worker) fail(ctx context.Context, items []worktree.AuditItem, cause err
 	return errors.Join(append(errs, err)...)
 }
 
-// prune imports legacy records and drops rows done before AuditKeep, then unreferenced files past it.
+// prune drops rows done before AuditKeep, then unreferenced files past it.
 func (w *worker) prune(ctx context.Context) error {
 	cut := time.Now().Add(-worktree.AuditKeep)
-	var legacy []string
 	kept := map[string]bool{}
-	if err := w.publish(ctx, func(tx *sql.Tx, now int64) error {
-		var err error
-		if legacy, err = importLegacy(ctx, tx, now); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM audits WHERE state = 'done' AND ended < ?`, cut.Unix()); err != nil {
+	if err := w.publish(ctx, func(tx *sql.Tx, _ int64) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM audits WHERE state = 'done' AND ended < ?`, cut.Unix()); err != nil {
 			return err
 		}
 		clear(kept)
@@ -304,11 +298,6 @@ func (w *worker) prune(ctx context.Context) error {
 		return err
 	}, nil); err != nil {
 		return err
-	}
-	for _, base := range legacy {
-		for _, ext := range []string{".json", ".exit", ".reported", ".hung"} {
-			_ = os.Remove(base + ext)
-		}
 	}
 	removeOld(cut, kept)
 	trees, _ := filepath.Glob(filepath.Join(worktree.SlotRoot(), "tree-audit-*"))
@@ -328,71 +317,6 @@ func removeOld(cut time.Time, kept map[string]bool) {
 			}
 		}
 	}
-}
-
-// legacyRecord names a file-based record, <sha8>.json; verdicts.json never matches.
-var legacyRecord = regexp.MustCompile(`^[0-9a-f]{8}\.json$`)
-
-// importLegacy turns file-based records into rows: finished ones done, unfinished ones queued to re-run alone.
-func importLegacy(ctx context.Context, tx *sql.Tx, now int64) (bases []string, err error) {
-	ents, _ := os.ReadDir(worktree.AuditDir())
-	for _, e := range ents {
-		if !legacyRecord.MatchString(e.Name()) {
-			continue
-		}
-		base := filepath.Join(worktree.AuditDir(), strings.TrimSuffix(e.Name(), ".json"))
-		r, ok := legacyRow(base, now)
-		if !ok {
-			continue
-		}
-		bases = append(bases, base)
-		if r.State == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO audits(sha, queued, repo, base, state, started, ended,
-			log, code, secs) VALUES(?, ?, ?, '', ?, ?, ?, ?, ?, ?)`, r.SHA, r.Queued, r.Repo, r.State, r.Started, r.Ended,
-			r.Log, r.Code, r.Secs); err != nil {
-			return nil, err
-		}
-	}
-	return bases, nil
-}
-
-// legacyRow reads one record (no State: reported or too old); unfinished ones queue with an empty base, so run alone.
-func legacyRow(base string, now int64) (r worktree.AuditRow, ok bool) {
-	var rec struct {
-		SHA, Repo, Log string
-		Started        int64
-	}
-	if data, err := os.ReadFile(base + ".json"); err != nil || json.Unmarshal(data, &rec) != nil || rec.SHA == "" || rec.Repo == "" {
-		return r, false
-	}
-	if _, err := os.Stat(base + ".reported"); err == nil || time.Since(time.Unix(rec.Started, 0)) > worktree.AuditKeep {
-		return r, true
-	}
-	// the token comes from the record, so a replayed import is ignored; started=now keeps it from reading hung
-	r = worktree.AuditRow{Repo: rec.Repo, SHA: rec.SHA, Queued: max(rec.Started, 1) * int64(time.Second),
-		State: worktree.AuditQueued, Started: now}
-	if !legacyExit(base, &r) && time.Since(time.Unix(rec.Started, 0)) < worktree.AuditStale {
-		return r, false // its old audit may still be running: a later worker imports its result
-	}
-	if r.State == worktree.AuditDone {
-		r.Started, r.Ended, r.Log = rec.Started, now, rec.Log
-	}
-	return r, true
-}
-
-// legacyExit reads base's exit file "<code> <seconds>" into r and marks it done; false while there is none.
-func legacyExit(base string, r *worktree.AuditRow) bool {
-	var code, secs int
-	exit, err := os.ReadFile(base + ".exit")
-	if err == nil {
-		_, err = fmt.Sscanf(string(exit), "%d %d", &code, &secs) // a torn file leaves r untouched
-	}
-	if err == nil {
-		r.State, r.Code, r.Secs = worktree.AuditDone, code, secs
-	}
-	return err == nil
 }
 
 // runJobs runs the claimed rows grouped by repo and kind, in queue order: one run per group covers every row in it.

@@ -13,29 +13,13 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 func TestHasLaneReviewNotesDetectsVerdictRefs(t *testing.T) {
-	dir := t.TempDir()
-	run := func(args ...string) string {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run("init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "a.txt")
-	run("commit", "-q", "-m", "init")
-	head := run("rev-parse", "HEAD")
+	t.Parallel()
+	dir := hosttest.Repo(t)
+	head := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
 
 	ctx := context.Background()
 	if hasLaneReviewNotes(ctx, dir) {
@@ -53,7 +37,7 @@ func TestHasLaneReviewNotesDetectsVerdictRefs(t *testing.T) {
 func TestLaneEnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WORKTREE_ROOT", filepath.Join(dir, "wt"))
-	mainDir := initTestGitRepo(t, filepath.Join(dir, "repo"))
+	mainDir := hosttest.RepoAt(t, filepath.Join(dir, "repo"))
 	store, err := lane.OpenStore(mainDir)
 	if err != nil {
 		t.Fatal(err)
@@ -80,20 +64,6 @@ func TestLaneEnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
 	if queuedOnly || len(ejected) != 1 || !strings.Contains(ejected[0].Reason, "conflict resolution:") {
 		t.Fatalf("got queuedOnly=%v ejected=%+v, want queuedOnly=false with resolution error", queuedOnly, ejected)
 	}
-}
-
-func initTestGitRepo(t *testing.T, dir string) string {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitOut(t, dir, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitOut(t, dir, "add", "a.txt")
-	gitOut(t, dir, "commit", "-q", "-m", "init")
-	return dir
 }
 
 func gitOut(t *testing.T, dir string, args ...string) string {

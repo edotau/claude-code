@@ -357,3 +357,64 @@ func TestScanGoTestJSONHandlesLargeStream(t *testing.T) {
 		t.Fatalf("diag length %d exceeds maxGateDiagBytes %d", len(diag), maxGateDiagBytes)
 	}
 }
+
+func BenchmarkFilterStamps10Pkgs(b *testing.B) {
+	dir, head, pkgs := initBenchChainRepo(b, 10)
+	g := New(dir, filepath.Join(dir, ".git"))
+	ctx := context.Background()
+	treeOID, err := resolveTreeOID(ctx, gitx.New(dir), head)
+	if err != nil {
+		b.Fatal(err)
+	}
+	graph, _, err := g.loadGraph(ctx, dir, treeOID)
+	if err != nil {
+		b.Fatal(err)
+	}
+	rc := goRunCtx{dir: dir, opt: RunOptions{CommitOID: head}, pkgs: pkgs, graph: graph}
+	for b.Loop() {
+		_, _, keys := g.filterStamps(ctx, rc, DefaultSlowPackageLimit)
+		if len(keys) != len(pkgs) {
+			b.Fatalf("keys = %d, want %d", len(keys), len(pkgs))
+		}
+	}
+}
+
+func initBenchChainRepo(b *testing.B, n int) (dir, head string, pkgs []string) {
+	b.Helper()
+	dir = b.TempDir()
+	gitB := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			b.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	writeB := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	gitB("init", "-q", "-b", "main")
+	writeB("go.mod", "module example.com/b\n\ngo 1.24\n")
+	writeB("go.sum", "")
+	for i := range n {
+		name := string(rune('a' + i))
+		rel := "pkg/" + name
+		pkgs = append(pkgs, "./"+rel)
+		if i == 0 {
+			writeB(rel+"/x.go", "package "+name+"\nfunc V() int { return 1 }\n")
+		} else {
+			prev := string(rune('a' + i - 1))
+			writeB(rel+"/x.go", "package "+name+"\nimport \"example.com/b/pkg/"+prev+"\"\nfunc V() int { return "+prev+".V() }\n")
+		}
+	}
+	gitB("add", "-A")
+	gitB("commit", "-q", "-m", "init")
+	return dir, gitB("rev-parse", "HEAD"), pkgs
+}

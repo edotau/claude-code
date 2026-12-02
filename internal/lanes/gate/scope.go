@@ -36,10 +36,11 @@ type PkgGraph struct {
 	Reverse  map[string][]string
 }
 
-// ScopeResult reports the scoped Go packages to test, or whether the full suite must run.
+// ScopeResult reports the scoped Go packages to test, direct changed packages, or whether the full suite must run.
 type ScopeResult struct {
 	Full     bool
 	Packages []string
+	Changed  []string
 	Reason   string
 }
 
@@ -61,6 +62,9 @@ func (g *Gate) Scope(ctx context.Context, slotDir, baseOID, commitOID string) (S
 	if err != nil {
 		return ScopeResult{}, fmt.Errorf("gate: diff names %s..%s: %w", baseOID, commitOID, err)
 	}
+	if len(names) == 0 {
+		return ScopeResult{Packages: []string{}, Changed: []string{}, Reason: "scoped"}, nil
+	}
 	treeOID, err := resolveTreeOID(ctx, runner, commitOID)
 	if err != nil {
 		return ScopeResult{}, err
@@ -70,11 +74,36 @@ func (g *Gate) Scope(ctx context.Context, slotDir, baseOID, commitOID string) (S
 		return ScopeResult{}, err
 	}
 	changed, full, reason := mapChangedFiles(dir, graph, raw, names)
+	direct := directChangedPkgs(graph, names)
 	if full {
-		return ScopeResult{Full: true, Reason: reason}, nil
+		return ScopeResult{Full: true, Changed: direct, Reason: reason}, nil
 	}
 	pkgs := expandReverseDeps(graph, changed)
-	return ScopeResult{Packages: pkgs, Reason: "scoped"}, nil
+	return ScopeResult{Packages: pkgs, Changed: direct, Reason: "scoped"}, nil
+}
+
+// directChangedPkgs returns the sorted ./<dir> args whose own directory holds a changed file (used for R21).
+func directChangedPkgs(graph *PkgGraph, names []string) []string {
+	if graph == nil {
+		return []string{}
+	}
+	dirToPkg := make(map[string]string, len(graph.Packages))
+	for _, info := range graph.Packages {
+		dirToPkg[info.Dir] = info.ImportPath
+	}
+	seen := make(map[string]bool)
+	for _, f := range names {
+		f = filepath.ToSlash(strings.TrimPrefix(f, "./"))
+		if imp := nearestOwnerPkg(dirToPkg, path.Dir(f), f, strings.HasSuffix(f, ".go")); imp != "" {
+			seen[toPkgArg(graph.Packages[imp].Dir)] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func resolveTreeOID(ctx context.Context, r *gitx.Runner, commitOID string) (string, error) {

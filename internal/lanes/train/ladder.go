@@ -170,10 +170,14 @@ func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung, 
 	if hookRes := t.runPreMergeHooks(ctx, slot.Dir, r); hookRes != nil {
 		return *hookRes
 	}
+	if r.Scope.Reason != "" && !r.Scope.Full && len(r.Scope.Packages) == 0 {
+		return gate.Result{Passed: true, Packages: []string{}}
+	}
 	return t.gate.Run(ctx, slot, gate.RunOptions{
 		BaseOID:   r.BaseOID,
 		CommitOID: r.CommitOID,
 		Scope:     r.Scope.Packages,
+		Changed:   r.Scope.Changed,
 		Full:      r.Scope.Full,
 		AllowSlow: t.cfg.AllowSlowTests,
 		Contended: contended,

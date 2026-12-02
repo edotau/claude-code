@@ -144,7 +144,7 @@ func TestStoreRecordConcurrent(t *testing.T) {
 	}
 }
 
-func TestStoreLegacyNotesFallbackAndPerPatchRef(t *testing.T) {
+func TestStorePerPatchRefAndDanglingSymref(t *testing.T) {
 	dir, base, tip := initTestRepo(t)
 	s := NewStore(dir)
 	ctx := context.Background()
@@ -153,18 +153,6 @@ func TestStoreLegacyNotesFallbackAndPerPatchRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PatchID: %v", err)
 	}
-	// Write a legacy git note directly and verify Recorded falls back to it.
-	keyOID, err := s.keyBlobOID(ctx, pid)
-	if err != nil {
-		t.Fatalf("keyBlobOID: %v", err)
-	}
-	runGitTest(t, dir, "notes", "--ref="+NotesRef, "add", "-f", "-m",
-		fmt.Sprintf(`{"patch_id":%q,"clean":true,"round":1}`, pid), keyOID)
-	got, ok, err := s.Recorded(ctx, pid)
-	if err != nil || !ok || !got.Clean {
-		t.Fatalf("legacy Recorded = (%+v, %v, %v); want clean", got, ok, err)
-	}
-
 	// Recording writes a per-patch-id ref under VerdictRefPrefix.
 	if err := s.Record(ctx, tip, Verdict{PatchID: pid, Clean: true, Round: 2}); err != nil {
 		t.Fatalf("Record: %v", err)
@@ -173,14 +161,50 @@ func TestStoreLegacyNotesFallbackAndPerPatchRef(t *testing.T) {
 	if oid := runGitTest(t, dir, "rev-parse", "--verify", ref); oid == "" {
 		t.Fatalf("expected ref %s to exist", ref)
 	}
-	got, ok, err = s.Recorded(ctx, pid)
+	got, ok, err := s.Recorded(ctx, pid)
 	if err != nil || !ok || got.Round != 2 {
 		t.Fatalf("per-patch ref Recorded = (%+v, %v, %v); want round 2", got, ok, err)
 	}
 
-	// Dangling symbolic verdict ref must return an error instead of falling back to legacy notes.
+	// Dangling symbolic verdict ref must return an error instead of looking absent.
 	runGitTest(t, dir, "symbolic-ref", ref, "refs/lanes-review/does-not-exist")
 	if _, ok, err := s.Recorded(ctx, pid); err == nil || ok {
 		t.Fatalf("dangling symref Recorded = (ok=%v, err=%v); want error", ok, err)
+	}
+}
+
+func BenchmarkStoreRecordedHit(b *testing.B) {
+	dir := b.TempDir()
+	runGitBench(b, dir, "init", "-q", "-b", "main")
+	s := NewStore(dir)
+	ctx := context.Background()
+	if err := s.Record(ctx, "0123456789abcdef0123456789abcdef01234567", Verdict{PatchID: "bench-hit", Clean: true, Round: 1}); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, ok, err := s.Recorded(ctx, "bench-hit"); err != nil || !ok {
+			b.Fatalf("Recorded hit = (%v, %v)", ok, err)
+		}
+	}
+}
+
+func BenchmarkStoreRecordedMiss(b *testing.B) {
+	dir := b.TempDir()
+	runGitBench(b, dir, "init", "-q", "-b", "main")
+	s := NewStore(dir)
+	ctx := context.Background()
+	for b.Loop() {
+		if _, ok, err := s.Recorded(ctx, "bench-miss"); err != nil || ok {
+			b.Fatalf("Recorded miss = (%v, %v)", ok, err)
+		}
+	}
+}
+
+func runGitBench(b *testing.B, dir string, args ...string) {
+	b.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = proc.GitEnv()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }
