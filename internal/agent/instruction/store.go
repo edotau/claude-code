@@ -85,19 +85,26 @@ func RebuildDBContext(ctx context.Context, root string, force bool) (BuildStats,
 	if err := ctx.Err(); err != nil {
 		return BuildStats{}, err
 	}
-	sections, filesCount, fp, err := collectSections(root, m, mHash)
+	all, stamp, err := listSources(root, m, mHash) // stamped before the read, so an edit during it is seen next time
+	if err != nil {
+		return BuildStats{}, err
+	}
+	sections, filesCount, fp, err := collectSections(root, m, mHash, all)
 	if err != nil {
 		return BuildStats{}, err
 	}
 	dbPath := DBPath(root)
 	totalBytes := sectionBytes(sections)
-	if !force && dbMatchesFingerprint(dbPath, fp) {
-		return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Fingerprint: fp}, nil
+	if gotFP, gotStamp := dbMeta(dbPath); !force && gotFP == fp {
+		if gotStamp != stamp { // same content, touched files: record the stamp so the next prompt skips this check
+			err = setStamp(dbPath, stamp)
+		}
+		return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Fingerprint: fp}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return BuildStats{}, err
 	}
-	if err := writeGuidanceDB(dbPath, sections, fp); err != nil {
+	if err := writeGuidanceDB(dbPath, sections, fp, stamp); err != nil {
 		return BuildStats{}, err
 	}
 	return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Rebuilt: true, Fingerprint: fp}, nil
@@ -116,11 +123,16 @@ func DBStale(root string) (bool, error) {
 	if !m.IsEnabled() {
 		return false, nil
 	}
-	_, _, fp, err := collectSections(root, m, mHash)
+	all, _, err := listSources(root, m, mHash)
 	if err != nil {
 		return true, err
 	}
-	return !dbMatchesFingerprint(DBPath(root), fp), nil
+	_, _, fp, err := collectSections(root, m, mHash, all)
+	if err != nil {
+		return true, err
+	}
+	got, _ := dbMeta(DBPath(root))
+	return got != fp, nil
 }
 
 func sectionBytes(secs []Section) int {
@@ -131,27 +143,66 @@ func sectionBytes(secs []Section) int {
 	return n
 }
 
-func dbMatchesFingerprint(dbPath, want string) bool {
+// dbMeta reads the stored content fingerprint and source stamp; both are empty when the db is missing or unreadable.
+func dbMeta(dbPath string) (fp, stamp string) {
 	if !paths.IsFile(dbPath) {
-		return false
+		return "", ""
 	}
 	db, err := sqlite.Open(dbPath, sqlite.Options{ReadOnly: true})
 	if err != nil {
-		return false
+		return "", ""
 	}
 	defer db.Close()
-	var got string
-	if err := db.QueryRowContext(context.Background(), `SELECT value FROM meta WHERE key = 'fingerprint'`).Scan(&got); err != nil {
-		return false
-	}
-	return got == want
+	return metaValue(context.Background(), db, "fingerprint"), metaValue(context.Background(), db, metaStamp)
 }
 
-func collectSections(root string, m Manifest, mHash string) ([]Section, int, string, error) {
-	files, specs, err := resolveManifestFiles(root, m)
-	if err != nil {
-		return nil, 0, "", err
+// metaStamp keys the source stamp: the manifest hash plus every source file's path, size and mtime.
+const metaStamp = "stamp"
+
+// metaValue is meta[key], "" when absent or unreadable.
+func metaValue(ctx context.Context, db *sql.DB, key string) string {
+	var v string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v); err != nil {
+		return ""
 	}
+	return v
+}
+
+// setStamp records stamp on an otherwise unchanged db.
+func setStamp(dbPath, stamp string) error {
+	db, err := sqlite.Open(dbPath, sqlite.Options{})
+	if err != nil {
+		return fmt.Errorf("open guidance db: %w", err)
+	}
+	defer db.Close()
+	_, err = db.ExecContext(context.Background(), `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)`, metaStamp, stamp)
+	return err
+}
+
+// sourceStamp is listSources' stamp alone: the check a prompt pays instead of reading every source.
+func sourceStamp(root string, m Manifest, mHash string) (string, error) {
+	_, stamp, err := listSources(root, m, mHash)
+	return stamp, err
+}
+
+// listSources walks the manifest roots once: every markdown path, plus a stamp of the manifest hash, sizes and mtimes.
+func listSources(root string, m Manifest, mHash string) (all []string, stamp string, err error) {
+	h := sha256.New()
+	fmt.Fprintf(h, "v%d:%s\n", guidanceSchemaVersion, mHash)
+	err = walkMarkdownFiles(root, m.roots(), func(rel string, d fs.DirEntry) error {
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		all = append(all, rel)
+		fmt.Fprintf(h, "%s\x00%d\x00%d\n", rel, info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	return all, hex.EncodeToString(h.Sum(nil)), err
+}
+
+func collectSections(root string, m Manifest, mHash string, all []string) ([]Section, int, string, error) {
+	files, specs := resolveManifestFiles(m, all)
 	h := sha256.New()
 	_, _ = h.Write([]byte("v" + strconv.Itoa(guidanceSchemaVersion) + ":" + mHash + "\n"))
 	var out []Section
@@ -183,11 +234,7 @@ func collectSections(root string, m Manifest, mHash string) ([]Section, int, str
 	return out, filesCount, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func resolveManifestFiles(root string, m Manifest) ([]string, map[string]SourceSpec, error) {
-	all, err := walkMarkdown(root, m.roots())
-	if err != nil {
-		return nil, nil, err
-	}
+func resolveManifestFiles(m Manifest, all []string) ([]string, map[string]SourceSpec) {
 	picked := map[string]SourceSpec{}
 	var order []string
 	for _, rel := range all {
@@ -203,11 +250,11 @@ func resolveManifestFiles(root string, m Manifest) ([]string, map[string]SourceS
 		}
 	}
 	slices.Sort(order)
-	return order, picked, nil
+	return order, picked
 }
 
-func walkMarkdown(root string, tops []string) ([]string, error) {
-	var out []string
+// walkMarkdownFiles calls visit with the root-relative slash path of every regular .md file under tops, in walk order.
+func walkMarkdownFiles(root string, tops []string, visit func(rel string, d fs.DirEntry) error) error {
 	for _, top := range tops {
 		base := filepath.Join(root, filepath.FromSlash(top))
 		if !paths.IsDir(base) {
@@ -223,15 +270,15 @@ func walkMarkdown(root string, tops []string) ([]string, error) {
 				return skipWalkDir(top, rel, d.Name())
 			}
 			if d.Type().IsRegular() && filepath.Ext(p) == ".md" {
-				out = append(out, rel)
+				return visit(rel, d)
 			}
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // skipWalkDir skips synced skills and, under a "." root only, hidden dirs (.git etc.); explicit roots walk them.
@@ -381,7 +428,7 @@ var guidanceDDL = []string{
 	`CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 }
 
-func writeGuidanceDB(dbPath string, sections []Section, fp string) error {
+func writeGuidanceDB(dbPath string, sections []Section, fp, stamp string) error {
 	db, err := sqlite.Open(dbPath, sqlite.Options{})
 	if err != nil {
 		return fmt.Errorf("open guidance db: %w", err)
@@ -413,6 +460,7 @@ func writeGuidanceDB(dbPath string, sections []Section, fp string) error {
 			"version":     strconv.Itoa(guidanceSchemaVersion),
 			"fingerprint": fp,
 			"sections":    strconv.Itoa(len(sections)),
+			metaStamp:     stamp,
 		} {
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)`, k, v); err != nil {
 				return err

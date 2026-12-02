@@ -38,6 +38,37 @@ func TestRebuildDBAndDenseSearch(t *testing.T) {
 	}
 }
 
+// A prompt-time search skips the content check on an unchanged stamp and still picks up an edited or added source.
+func TestSearchPicksUpSourceEdits(t *testing.T) {
+	root := t.TempDir()
+	writeRel(t, root, "internal/assets/agent/relays.json", "[]\n")
+	writeRel(t, root, ManifestRelPath, "{\"version\":1}\n") // without a manifest or db a search never builds one
+	writeRel(t, root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Quokka care.\n---\n# Alpha\n\n## Quokka handling\nFeed the quokka first.\n")
+	find := func(prompt string) string {
+		t.Helper()
+		hits, err := QueryPrompt(root, root, prompt, nil, nil)
+		if err != nil {
+			t.Fatalf("QueryPrompt(%q): %v", prompt, err)
+		}
+		var b strings.Builder
+		for _, h := range hits {
+			b.WriteString(h.Body)
+		}
+		return b.String()
+	}
+	if got := find("quokka handling steps"); !strings.Contains(got, "Feed the quokka first.") {
+		t.Fatalf("first search = %q, want the quokka section", got)
+	}
+	writeRel(t, root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Quokka care.\n---\n# Alpha\n\n## Quokka handling\nFeed the quokka second, after the wombat.\n")
+	writeRel(t, root, "skills/beta/SKILL.md", "---\nname: beta\ndescription: Numbat care.\n---\n# Beta\n\n## Numbat schedule\nNumbats wake at dawn.\n")
+	if got := find("quokka handling steps"); !strings.Contains(got, "after the wombat") {
+		t.Errorf("search after an edit = %q, want the edited body", got)
+	}
+	if got := find("numbat schedule today"); !strings.Contains(got, "Numbats wake at dawn.") {
+		t.Errorf("search after an added file = %q, want the new section", got)
+	}
+}
+
 func assertGuidanceDedup(t *testing.T, root, prompt, block string) {
 	t.Helper()
 	if HasGuidance(prompt) || !HasGuidance(prompt+block) {
@@ -111,7 +142,7 @@ func BenchmarkSearchPath(b *testing.B) {
 	}
 }
 
-// BenchmarkRefreshUnchanged is the index check every prompt pays when no source changed.
+// BenchmarkRefreshUnchanged is the full content check: paid when the source stamp moved, and by `index --write`.
 func BenchmarkRefreshUnchanged(b *testing.B) {
 	root := benchRoot(b)
 	b.ReportAllocs()

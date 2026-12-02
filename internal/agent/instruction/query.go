@@ -59,6 +59,15 @@ func (h Hit) Key() string { return h.File + "#" + h.Heading }
 
 // Search queries guidance.db read-only, combining deterministic path globs with weighted FTS5 BM25.
 func Search(opts QueryOptions) ([]Hit, error) {
+	m, mHash, err := LoadManifest(opts.Root)
+	if err != nil || !m.IsEnabled() {
+		return nil, err
+	}
+	return searchLoaded(opts, m, mHash)
+}
+
+// searchLoaded is Search with the manifest its caller already loaded, so one call parses it once.
+func searchLoaded(opts QueryOptions, m Manifest, mHash string) ([]Hit, error) {
 	root, err := filepath.Abs(opts.Root)
 	if err != nil {
 		return nil, err
@@ -69,23 +78,40 @@ func Search(opts QueryOptions) ([]Hit, error) {
 			return nil, err
 		}
 	}
-	m, _, err := LoadManifest(root)
-	if err != nil || !m.IsEnabled() {
-		return nil, err
-	}
-	dbPath := DBPath(root)
-	refreshGuidance(root, opts.PathOnly)
-	if !paths.IsFile(dbPath) {
-		return nil, nil
-	}
-	db, err := sqlite.Open(dbPath, sqlite.Options{ReadOnly: true, Busy: guidanceReadTimeout})
-	if err != nil {
+	db, err := openCurrent(root, opts.PathOnly, m, mHash)
+	if err != nil || db == nil {
 		return nil, err
 	}
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
 	defer cancel()
 	return searchDB(ctx, db, root, opts, m)
+}
+
+// openCurrent opens guidance.db read-only (nil when absent), first rebuilding it when the sources' stamp has moved.
+func openCurrent(root string, pathOnly bool, m Manifest, mHash string) (*sql.DB, error) {
+	dbPath := DBPath(root)
+	open := func() (*sql.DB, error) {
+		if !paths.IsFile(dbPath) {
+			return nil, nil
+		}
+		return sqlite.Open(dbPath, sqlite.Options{ReadOnly: true, Busy: guidanceReadTimeout})
+	}
+	db, err := open()
+	if pathOnly {
+		return db, err
+	}
+	if err == nil && db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), guidanceReadTimeout)
+		got := metaValue(ctx, db, metaStamp)
+		cancel()
+		if want, serr := sourceStamp(root, m, mHash); serr == nil && got == want {
+			return db, nil
+		}
+		_ = db.Close()
+	}
+	refreshGuidance(root, false)
+	return open()
 }
 
 // refreshGuidance rebuilds a stale guidance.db within the budget; PathOnly, no DB/manifest, failure or timeout skip it.
@@ -328,42 +354,42 @@ func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
 
 // QueryPrompt runs dense main-session prompt recall against guidance.db (skips core); workPaths add path hits.
 func QueryPrompt(root, workdir, prompt string, workPaths []string, exclude map[string]bool) ([]Hit, error) {
-	m, _, err := LoadManifest(root)
+	m, mHash, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() {
 		return nil, err
 	}
 	if len(textutil.Tokenize(prompt)) < 2 {
 		return nil, nil
 	}
-	return Search(QueryOptions{
+	return searchLoaded(QueryOptions{
 		Root: root, WorkDir: workdir, Query: prompt, Paths: workPaths, SkipCore: true,
 		BudgetChars: m.Budgets.MainChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
-	})
+	}, m, mHash)
 }
 
 // QueryPath runs deterministic PreToolUse glob matching for edited paths (<2 ms, no FTS).
 func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool, skipNative bool) ([]Hit, error) {
-	m, _, err := LoadManifest(root)
+	m, mHash, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() || len(filePaths) == 0 {
 		return nil, err
 	}
-	return Search(QueryOptions{
+	return searchLoaded(QueryOptions{
 		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
 		BudgetChars: m.Budgets.PathChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
 		SkipNative: skipNative,
-	})
+	}, m, mHash)
 }
 
 // QueryPathUsed returns the seen sections a path matches, with no budget or section cap, for "used" marks.
 func QueryPathUsed(root, workdir string, filePaths []string, seen map[string]bool) ([]Hit, error) {
-	m, _, err := LoadManifest(root)
+	m, mHash, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() || len(filePaths) == 0 || len(seen) == 0 {
 		return nil, err
 	}
-	all, err := Search(QueryOptions{
+	all, err := searchLoaded(QueryOptions{
 		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
 		BudgetChars: math.MaxInt32, MaxSections: math.MaxInt32,
-	})
+	}, m, mHash)
 	var used []Hit
 	for _, h := range all {
 		if seen[h.Key()] {
@@ -375,7 +401,7 @@ func QueryPathUsed(root, workdir string, filePaths []string, seen map[string]boo
 
 // QueryBrief runs turn-0 Option 1 lookup for a subagent brief using its Owned:, Role:, and Task:.
 func QueryBrief(root, workdir, prompt string) ([]Hit, error) {
-	m, _, err := LoadManifest(root)
+	m, mHash, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() {
 		return nil, err
 	}
@@ -396,10 +422,10 @@ func QueryBrief(root, workdir, prompt string) ([]Hit, error) {
 	if len(owned) == 0 && len(textutil.Tokenize(task)) < 3 {
 		return nil, nil
 	}
-	return Search(QueryOptions{
+	return searchLoaded(QueryOptions{
 		Root: root, WorkDir: workdir, Query: task, Paths: owned, Role: role, SkipCore: true,
 		BudgetChars: m.Budgets.BriefChars, MaxSections: m.Budgets.MaxSections,
-	})
+	}, m, mHash)
 }
 
 func briefHeaderValue(prompt, prefix string) string {
