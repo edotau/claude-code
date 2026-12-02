@@ -51,6 +51,8 @@ Scaffold a component contract with `claude-code agents brief --shape contract --
 Intermediate and root blueprints add `## Child Contracts` linking only verified existing child contracts
 (`./child/<target>` or `./child/SKILL.md`), rolling up child responsibilities once at the level that enforces them.
 
+Check external dependency APIs against current docs (`skills/web-explorer/SKILL.md`), not memory, before citing them.
+
 ## Typed `subtree_index` and deterministic verification
 
 Every entry in `subtree_index` (`internal/assets/brief/handback.schema.json`, `wire.SubtreeIndexSchema`) must cite

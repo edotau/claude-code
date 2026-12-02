@@ -65,6 +65,7 @@ Use Spec Reviewer and Code Quality Reviewer as lenses of the lane's review, afte
 Objective: implement <name>: <complete requirements>.
 Task: <plan task id; omit with no plan>
 Context: <working directory, files, dependencies, prior decisions>
+Prior art: <new utility/dependency: web-explorer findings or "nothing found">
 Owns: <files>. Do NOT edit others — agents are in this package concurrently.
 Acceptance: <testable outcomes>
 Verify: `<scoped command>`
@@ -76,7 +77,8 @@ NEEDS_CONTEXT before editing if unclear; this task only, minimally. Return also:
 
 ```markdown
 Objective: answer <question> (or map subtree <dir>) for <caller requirement>.
-Context: <facts already established, links supplied>; do not re-derive. Sources: <primary sources to prefer>.
+Context: <facts already established, links supplied>; do not re-derive. Sources: <primary sources to prefer>; web: `skills/web-explorer/SKILL.md` (dispatch
+with overlay `set` `TAVILY_API_KEY`).
 Scout protocol: follow skills/subagent-workflows/references/package-contracts.md (rtk tree/deps/smart/read,
 agents find --def, >1,500-line definition-boundary chunking, schemas→entry points→source order, [file:symbol] citations).
 Budget: <requests or minutes>; stop at it and return what you have.

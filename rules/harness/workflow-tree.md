@@ -15,8 +15,9 @@ Classify → review → intel → research + plan → refine if needed → dispa
 Skip phases outside the request; edit-only authorizes no commit. Dispatch: `skills/subagent-workflows/SKILL.md`,
 `CLAUDE.md` guideline 3; Databricks: R20. Leaves: static checks, no tests. Stop leaves before land.
 Never change migrations to pass gates; add a migration. Fix head failures in new commits, never revert.
-R18: plan multi-part work. Research new utilities/dependencies/abstractions beside planning; await findings or
-"nothing found" before approval. Terms, phases and scouting: `docs/reference/workflow-tree-details.md` → Workflow.
+R18: plan multi-part work. Research new utilities/dependencies/abstractions beside planning (web:
+`skills/web-explorer/SKILL.md`); await findings or "nothing found" before approval. Terms, phases and scouting:
+`docs/reference/workflow-tree-details.md` → Workflow.
 
 ### Scope tiers (Phase 0: classify)
 

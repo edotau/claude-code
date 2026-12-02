@@ -71,7 +71,8 @@ unblocked row in one message.
   --files` show what is dirty and who holds it, `agents status` who is live.
 - **Gates lock the tree, not the dispatcher:** during a timed `make audit`, an install or a live check, keep
   dispatching reads and work outside the tree (scratch dirs, a linked worktree); queue only the commits.
-- **Scouts** can run beside edit work; final review follows `../SKILL.md` → Dispatch workflow.
+- **Scouts** can run beside edit work; a research scout uses `skills/web-explorer/SKILL.md` for prior art and
+  docs; final review follows `../SKILL.md` → Dispatch workflow.
 
 ## Unit files (worktrees only)
 
