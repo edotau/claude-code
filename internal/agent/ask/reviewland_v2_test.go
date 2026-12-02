@@ -129,8 +129,8 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 			t.Fatalf("land %s: %v", filepath.Base(dir), err)
 		}
 	}
-	if oid, err := gitx.New(mainDir).RevParse(ctx, review.NotesRef); err != nil || oid == "" {
-		t.Fatalf("expected %s ref after v2 review land, got %q (%v)", review.NotesRef, oid, err)
+	if entries, err := refs.ListPrefix(ctx, mainDir, review.VerdictRefPrefix); err != nil || len(entries) == 0 {
+		t.Fatalf("expected %s ref after v2 review land, got %d (%v)", review.VerdictRefPrefix, len(entries), err)
 	}
 
 	var resolvedDir string
