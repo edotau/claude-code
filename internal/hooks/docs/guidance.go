@@ -2,6 +2,7 @@ package docs
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent/instruction"
@@ -91,14 +92,15 @@ func readGuidanceSeen(sessionID string) map[string]bool {
 }
 
 func emitFreshGuidance(sessionID string, hits []instruction.Hit) core.Result {
-	var fresh []instruction.Hit
-	for _, h := range hits {
-		if sessionID != "" {
-			if first, err := core.SeenAdd(guidanceSeenKind, sessionID, h.Key()); err == nil && !first {
-				continue
-			}
+	fresh := hits
+	if sessionID != "" && len(hits) > 0 {
+		keys := make([]string, len(hits))
+		for i, h := range hits {
+			keys[i] = h.Key()
 		}
-		fresh = append(fresh, h)
+		if added, err := core.SeenAddAll(guidanceSeenKind, sessionID, keys); err == nil { // on an error all are sent
+			fresh = slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool { return !slices.Contains(added, h.Key()) })
+		}
 	}
 	if len(fresh) == 0 {
 		return core.Result{}

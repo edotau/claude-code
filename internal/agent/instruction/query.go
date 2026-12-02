@@ -208,7 +208,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 	if terms.match == "" {
 		return nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT s.id, s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
+	rows, err := db.QueryContext(ctx, `SELECT s.id, s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, '', s.chars, s.priority,
 		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
 		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
 		WHERE sections_fts MATCH ? AND s.tier != ? AND (? = 0 OR s.tier != ?) AND (? = 1 OR s.scope != 'harness')
@@ -217,7 +217,8 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		return nil
 	} // malformed/empty query degrades cleanly
 	defer rows.Close()
-	added, best, perFile := 0, 0.0, map[string]int{}
+	added, best, perFile, off := 0, 0.0, map[string]int{}, map[string]bool{}
+	var ids []int64 // the kept word-only hits: their bodies are read afterwards, not for every matching row
 	for rows.Next() {
 		id, sec, score, err := scanScoredSection(rows)
 		if err != nil {
@@ -226,7 +227,12 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		if skipSection(sec, opts, allowHarness) || !terms.covers(id) {
 			continue
 		}
-		if m.offDomain(sec.File, opts.Query) { // a domain source the prompt never names is not recalled
+		skip, judged := off[sec.File]
+		if !judged { // one verdict per file: its sections share a domain
+			skip = m.offDomain(sec.File, opts.Query)
+			off[sec.File] = skip
+		}
+		if skip { // a domain source the prompt never names is not recalled
 			continue
 		}
 		scaled := lexicalScore(sec, score)
@@ -236,9 +242,40 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		if best = max(best, scaled); addLexicalHit(sec, scaled, out) {
 			added++
 			perFile[sec.File]++
+			ids = append(ids, id)
 		}
 		if added == 24 {
 			break
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	return fillBodies(ctx, db, ids, out)
+}
+
+// fillBodies reads the bodies of the sections ids names into their hits in one query.
+func fillBodies(ctx context.Context, db *sql.DB, ids []int64, out map[string]Hit) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := db.QueryContext(ctx, `SELECT file, heading, body FROM sections WHERE id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file, heading, body string
+		if err := rows.Scan(&file, &heading, &body); err != nil {
+			return err
+		}
+		if h, ok := out[file+"#"+heading]; ok {
+			h.Body = body
+			out[file+"#"+heading] = h
 		}
 	}
 	return rows.Err()

@@ -128,24 +128,54 @@ func SeenFile(kind, session string) string {
 
 // SeenAdd records key in session's kind store under the file's own lock; false when it was already there.
 func SeenAdd(kind, session, key string) (bool, error) {
+	fresh, err := SeenAddAll(kind, session, []string{key})
+	return len(fresh) > 0, err
+}
+
+// SeenAddAll records keys in one locked read and one append; it returns the keys that were new, in order.
+func SeenAddAll(kind, session string, keys []string) ([]string, error) {
 	file := SeenFile(kind, session)
 	dir := filepath.Dir(file)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return true, err
+		return keys, err
 	}
 	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
 		PruneSeen(dir)
 	}
-	first := true
+	fresh := keys
 	ran, err := paths.TryFileLock(file, seenWait, func() error { // the file is its own lock: no .lock sibling
 		var rerr error
-		first, rerr = appendIfNew(file, key)
+		fresh, rerr = appendNew(file, keys)
 		return rerr
 	})
 	if err == nil && !ran {
 		err = errors.New("seen-store lock busy")
 	}
-	return first, err
+	return fresh, err
+}
+
+// appendNew appends the keys no line of file holds yet, in one write; on a read or write error every key counts as new.
+func appendNew(file string, keys []string) ([]string, error) {
+	prev, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return keys, err
+	}
+	have := strings.Split(string(prev), "\n")
+	var fresh []string
+	for _, k := range keys {
+		if !slices.Contains(have, k) && !slices.Contains(fresh, k) {
+			fresh = append(fresh, k)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil, nil
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return keys, err
+	}
+	_, werr := f.WriteString(strings.Join(fresh, "\n") + "\n")
+	return fresh, errors.Join(werr, f.Close())
 }
 
 // SeenHas reports whether key is in session's kind store, without recording anything.
@@ -165,23 +195,6 @@ func PruneSeen(dir string) {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
-}
-
-// appendIfNew appends key to file unless a line already holds it; false when it was already there.
-func appendIfNew(file, key string) (bool, error) {
-	prev, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return true, err
-	}
-	if slices.Contains(strings.Split(string(prev), "\n"), key) {
-		return false, nil
-	}
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return true, err
-	}
-	_, werr := f.WriteString(key + "\n")
-	return true, errors.Join(werr, f.Close())
 }
 
 // DirtyPaths is every uncommitted path under top.
