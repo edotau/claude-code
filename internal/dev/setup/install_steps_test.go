@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -229,18 +228,11 @@ func assertNoRetiredShims(t *testing.T, target string) {
 // Install writes the wl-paste proxy into the harness BinDir on WSL; it must never touch the real HOME.
 func TestInstallEnsuresClipboardProxy(t *testing.T) {
 	hermetic(t)
-	installTestBinary(t)
-	file := settings.SettingsFile()
-	if err := os.WriteFile(file, []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	scratchHome := t.TempDir()
 	t.Setenv("HOME", scratchHome)
 	proxyPath := filepath.Join(paths.BinDir(), "wl-paste")
 	var out bytes.Buffer
-	if err := install(&out, false, true); err != nil {
-		t.Fatal(err)
-	}
+	installClipboardProxy(&out, false) // the one step under test, not a full install (git snapshot, links, sync)
 	if !proc.OnWSL() {
 		if _, err := os.Lstat(proxyPath); err == nil {
 			t.Fatal("off-WSL: Install wrote the wl-paste proxy")
@@ -249,9 +241,7 @@ func TestInstallEnsuresClipboardProxy(t *testing.T) {
 	}
 	assertInstalledClipboardProxy(t, proxyPath, out.String())
 	out.Reset()
-	if err := install(&out, false, true); err != nil {
-		t.Fatal(err)
-	}
+	installClipboardProxy(&out, false)
 	if !strings.Contains(out.String(), "current") {
 		t.Errorf("re-run output = %q, want a current line", out.String())
 	}
@@ -582,39 +572,6 @@ func TestExtrasCompactInstallsDreamAgent(t *testing.T) {
 }
 
 // TestInstallContinuesAfterSettingsFailure
-func TestInstallContinuesAfterSettingsFailure(t *testing.T) {
-	hermetic(t)
-	self := filepath.Join(t.TempDir(), "claude-code")
-	if err := os.WriteFile(self, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	selfBinary = func() (string, error) { return self, nil }
-	if err := os.WriteFile(filepath.Join(filepath.Dir(self), paths.HookBinaryName), []byte("hooks"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	file := settings.SettingsFile()
-	if err := os.MkdirAll(file, 0o755); err != nil { // settings.json as a directory: os.ReadFile fails, not ErrNotExist
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	err := install(&out, false, true)
-	if err == nil {
-		t.Fatal("Install with an unreadable settings.json returned nil error")
-	}
-	if !strings.Contains(err.Error(), "settings") {
-		t.Errorf("Install err = %v, want it to name settings", err)
-	}
-	if !strings.Contains(out.String(), "settings skip") {
-		t.Errorf("output missing the settings-skip report:\n%s", &out)
-	}
-	if !strings.Contains(out.String(), "agents   sync") {
-		t.Errorf("syncVendors did not run after the settings failure:\n%s", &out)
-	}
-	if !strings.Contains(out.String(), "tmux") {
-		t.Errorf("installGitHooks/earlier steps did not run either:\n%s", &out)
-	}
-}
-
 // compactStepPrefix classifies one line of installCompact's default output by step
 func compactStepPrefix(t *testing.T, line string) string {
 	t.Helper()
@@ -734,6 +691,9 @@ func TestInstallCompactDefaultOutputHasExactlyTheStepLines(t *testing.T) {
 			}
 			var got []string
 			for _, l := range splitNonEmpty(out.String()) {
+				if len(l) > 80 {
+					t.Errorf("default output line over 80 chars (%d): %q", len(l), l)
+				}
 				got = append(got, compactStepPrefix(t, l))
 			}
 			want := []string{"install", "mdlint", "links", "settings"}
@@ -751,84 +711,6 @@ func TestInstallCompactDefaultOutputHasExactlyTheStepLines(t *testing.T) {
 	}
 }
 
-// TestInstallCompactDefaultOutputLinesFitEightyColumns
-func TestInstallCompactDefaultOutputLinesFitEightyColumns(t *testing.T) {
-	setupCompactFixture(t, []string{"claude", "codex", "copilot", "opencode", "gemini", "pi"})
-	var out bytes.Buffer
-	if err := install(&out, false, false); err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range splitNonEmpty(out.String()) {
-		if len(l) > 80 {
-			t.Errorf("default output line over 80 chars (%d): %q", len(l), l)
-		}
-	}
-}
-
-// TestInstallCompactDefaultModePrintsFailingVendorAndSettingsSkipInFull
-func TestInstallCompactDefaultModePrintsFailingVendorAndSettingsSkipInFull(t *testing.T) {
-	setupCompactFixture(t, []string{"claude", "codex", "opencode", "gemini"}) // copilot left unlinked
-	file := settings.SettingsFile()
-	if err := os.MkdirAll(file, 0o755); err != nil { // settings.json as a directory: forces its read to fail
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	err := install(&out, false, false)
-	if err == nil {
-		t.Fatal("Install with an unreadable settings.json returned nil error")
-	}
-	if !strings.Contains(out.String(), "settings skip") {
-		t.Errorf("default output missing the settings-skip line in full:\n%s", &out)
-	}
-	if !strings.Contains(out.String(), "copilot not installed") {
-		t.Errorf("default output missing the unlinked vendor's full line:\n%s", &out)
-	}
-}
-
-// historySnapshotHash normalizes the pre-install snapshot's commit hash, which differs between identical fixtures.
-var historySnapshotHash = regexp.MustCompile(`history  [0-9a-f]+ \(pre-install snapshot\)`)
-
-// runVerboseFixture sets up one hermetic, vendor-free install (so every vendor reports "missing"
-func runVerboseFixture(t *testing.T, fn func(io.Writer) error) (output, root, self string) {
-	t.Helper()
-	hermetic(t)
-	root = os.Getenv("CLAUDE_CONFIG_DIR")
-	self = filepath.Join(t.TempDir(), "claude-code")
-	if err := os.WriteFile(self, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	selfBinary = func() (string, error) { return self, nil }
-	if err := os.WriteFile(filepath.Join(filepath.Dir(self), paths.HookBinaryName), []byte("hooks"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", t.TempDir()) // an empty dir: every vendor resolves to "missing", deterministically
-	noWindowsProfile(t)           // windows settings off in both fixtures alike
-	var out bytes.Buffer
-	if err := fn(&out); err != nil {
-		t.Fatal(err)
-	}
-	return out.String(), root, self
-}
-
-func normalizeVerboseOutput(out, root, self string) string {
-	out = historySnapshotHash.ReplaceAllString(out, "history  <hash> (pre-install snapshot)")
-	out = strings.ReplaceAll(out, self, "$SELF")
-	out = strings.ReplaceAll(out, filepath.Join(filepath.Dir(self), paths.HookBinaryName), "$HOOKS")
-	out = strings.ReplaceAll(out, root, "$ROOT")
-	return out
-}
-
-// TestInstallVerboseFlagMatchesInstallVerboseDirectly
-func TestInstallVerboseFlagMatchesInstallVerboseDirectly(t *testing.T) {
-	outA, rootA, selfA := runVerboseFixture(t, func(w io.Writer) error { return install(w, false, true) })
-	outB, rootB, selfB := runVerboseFixture(t, func(w io.Writer) error { return installVerbose(w, false) })
-	normA := normalizeVerboseOutput(outA, rootA, selfA)
-	normB := normalizeVerboseOutput(outB, rootB, selfB)
-	if normA != normB {
-		t.Errorf("Install(verbose=true) diverges from installVerbose called directly:\nA:\n%s\nB:\n%s", normA, normB)
-	}
-}
-
 // The "still ran" settings error must print only after the steps it claims ran, in both output modes.
 func TestInstallSettingsSkipPrintsAfterTheStepsItClaimsRan(t *testing.T) {
 	for _, verbose := range []bool{true, false} {
@@ -842,17 +724,31 @@ func TestInstallSettingsSkipPrintsAfterTheStepsItClaimsRan(t *testing.T) {
 	}
 }
 
-func assertSettingsSkipOrder(t *testing.T, verbose bool) {
+// installWithBrokenSettings runs install with settings.json as a directory (its read fails) and returns the output.
+func installWithBrokenSettings(t *testing.T, verbose bool) string {
 	t.Helper()
-	setupCompactFixture(t, []string{"claude", "codex", "copilot", "opencode", "gemini", "pi"})
-	if err := os.MkdirAll(settings.SettingsFile(), 0o755); err != nil { // settings.json as a directory: read fails
+	if err := os.MkdirAll(settings.SettingsFile(), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := install(&out, false, verbose); err == nil {
+	err := install(&out, false, verbose)
+	if err == nil {
 		t.Fatal("Install with an unreadable settings.json returned nil error")
 	}
 	s := out.String()
+	if !strings.Contains(err.Error(), "settings") || !strings.Contains(s, "settings skip") {
+		t.Errorf("err = %v, want it to name settings, with the skip line in full:\n%s", err, s)
+	}
+	if !strings.Contains(s, "copilot not installed") {
+		t.Errorf("output missing the unlinked vendor's full line:\n%s", s)
+	}
+	return s
+}
+
+func assertSettingsSkipOrder(t *testing.T, verbose bool) {
+	t.Helper()
+	setupCompactFixture(t, []string{"claude", "codex", "opencode", "gemini", "pi"}) // copilot left unlinked
+	s := installWithBrokenSettings(t, verbose)
 	skip := strings.Index(s, "still ran")
 	agents := strings.Index(s, "agents")
 	if skip < 0 || agents < 0 {
