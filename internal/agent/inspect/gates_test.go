@@ -305,7 +305,7 @@ func TestTestGateAddsSchemasOnProductionChange(t *testing.T) {
 	}
 }
 
-// The bank is machine-local: only a bank file the diff names is checked, never the whole bank, --all included.
+// Only a bank file the diff names is checked; in.whole does not widen it.
 func TestDocsGateChecksOnlyChangedBankFiles(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)

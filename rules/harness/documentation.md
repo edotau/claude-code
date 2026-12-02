@@ -23,7 +23,8 @@ How harness Markdown is written and where it lands. Placement is enforced by `do
   ignores, `.mdsmith.yml` its gate twin (`mdlint.Parity` fails `make lint-docs` on drift); width `mdlint.Width` (120).
   `format-stop` runs `mdsmith fix` on session-edited `.md` (plans, memory too); `review-simplicity` reports (advisory).
   Gate: `claude-code agents diff --check --gates docs --path <files>` (`make lint-docs CHECK=1`, part of `make audit`;
-  mdsmith only, and of the memory bank only files the diff names). Fix: `claude-code agents format --path <files>`;
+  mdsmith, mdlint parity when a lint config changes or with --all, and memory fmt --check on bank files the diff
+  names). Fix: `claude-code agents format --path <files>`;
   `rtk make format` is main session only.
 - **Naming and links** — lowercase-with-hyphens files, except the root anchors (the set under What passes),
   `SKILL.md`, `agents/Plan.md` and the memory bank file names (`activeContext.md`); relative intra-repo links. A moved
