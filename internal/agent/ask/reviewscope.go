@@ -15,6 +15,9 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/adapter"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -234,7 +237,7 @@ func editInRanges(h hunk, ranges []hunk) bool {
 	return slices.ContainsFunc(ranges, func(r hunk) bool { return r.start <= h.old+1 && h.old <= r.start+r.added-1 })
 }
 
-// syncBaseIntoLane merges base into the lane so the final round reviews what lands; a conflict aborts and names files.
+// syncBaseIntoLane syncs base into the lane so the final round reviews what lands; v2 replays linearly in memory.
 func syncBaseIntoLane(ctx context.Context, base string) error {
 	cwd, _ := os.Getwd()
 	root := paths.GitTop(ctx, cwd)
@@ -242,6 +245,56 @@ func syncBaseIntoLane(ctx context.Context, base string) error {
 		loopLogf("sync of %s skipped: not a git work tree", base)
 		return nil
 	}
+	if adapter.EngineV2Enabled() {
+		return syncBaseIntoLaneV2(ctx, root, base)
+	}
+	return syncBaseIntoLaneV1(ctx, root, base)
+}
+
+func syncBaseIntoLaneV2(ctx context.Context, root, base string) error {
+	g := gitx.New(root)
+	baseOID, err := g.RevParse(ctx, base)
+	if err != nil {
+		return fmt.Errorf("syncing %s into the lane: %w", base, err)
+	}
+	headOID, err := g.RevParse(ctx, "HEAD")
+	if err != nil {
+		return fmt.Errorf("syncing %s into the lane: %w", base, err)
+	}
+	mbOID, err := g.MergeBase(ctx, baseOID, headOID)
+	if err != nil {
+		return fmt.Errorf("syncing %s into the lane: %w", base, err)
+	}
+	if mbOID == baseOID {
+		return nil
+	}
+	replayed, conflict, err := replayInMemoryAsk(ctx, g, baseOID, mbOID, headOID)
+	if err != nil {
+		return fmt.Errorf("syncing %s into the lane: %w", base, err)
+	}
+	if conflict {
+		return fmt.Errorf("syncing %s into the lane conflicted (in-memory replay); lane unchanged, resolve it in the lane (worktree land --resolve-agent <agent>) and re-run", base)
+	}
+	dirty, err := g.Read(ctx, "status", "--porcelain", "--untracked-files=no")
+	if err != nil || len(bytes.TrimSpace(dirty)) > 0 {
+		loopLogf("sync of %s skipped worktree reset (uncommitted tracked edits); train will replay at land", base)
+		return nil
+	}
+	if _, err := g.Write(ctx, "reset", "--hard", replayed); err != nil {
+		return fmt.Errorf("syncing %s into the lane: reset to %s: %w", base, replayed, err)
+	}
+	_, _ = g.Write(ctx, "update-ref", refs.WorktreeBaseRef, baseOID)
+	return nil
+}
+
+func replayInMemoryAsk(ctx context.Context, g *gitx.Runner, onto, base, tip string) (string, bool, error) {
+	if newTip, conflict, err := g.Replay(ctx, onto, base, tip); err == nil {
+		return newTip, conflict, nil
+	}
+	return g.ReplayFallback(ctx, onto, base, tip)
+}
+
+func syncBaseIntoLaneV1(ctx context.Context, root, base string) error {
 	git := func(args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
 	}

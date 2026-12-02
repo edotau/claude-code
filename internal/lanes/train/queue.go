@@ -53,7 +53,7 @@ func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneNa
 	return QueueItem{Ref: qRef, Lane: laneName, TipOID: tipOID, QueuedAt: ts}, nil
 }
 
-const maxLeaderReclaimRounds = 4
+const maxLeaderReclaimRounds = 16
 
 // EnqueueAndRun enqueues laneName and attempts a non-blocking leader election to drain the queue.
 func EnqueueAndRun(ctx context.Context, cfg Config, laneName, tipOID string) (EnqueueResult, error) {
@@ -64,11 +64,26 @@ func EnqueueAndRun(ctx context.Context, cfg Config, laneName, tipOID string) (En
 	if _, err := Enqueue(ctx, nil, norm.MainDir, norm.TargetBranch, laneName, tipOID); err != nil {
 		return EnqueueResult{}, err
 	}
+	return electAndDrain(ctx, norm, true)
+}
+
+// Drain attempts a non-blocking leader election to drain already-queued lanes without enqueuing a new one.
+func Drain(ctx context.Context, cfg Config) (EnqueueResult, error) {
+	norm, err := normalizeConfig(cfg)
+	if err != nil {
+		return EnqueueResult{}, err
+	}
+	return electAndDrain(ctx, norm, false)
+}
+
+func electAndDrain(ctx context.Context, norm Config, queued bool) (EnqueueResult, error) {
 	lockPath := leaderLockPath(norm.CommonGitDir, norm.TargetBranch)
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return EnqueueResult{}, fmt.Errorf("train: create lock dir: %w", err)
 	}
-	return tryElectAndDrain(ctx, norm, lockPath)
+	res, err := tryElectAndDrain(ctx, norm, lockPath)
+	res.Queued = queued
+	return res, err
 }
 
 func tryElectAndDrain(ctx context.Context, norm Config, lockPath string) (EnqueueResult, error) {

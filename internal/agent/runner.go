@@ -75,12 +75,26 @@ func ranTarget(rec Record, res wire.Result) (model, kind string) {
 	return model, ranRoute(res).Provider
 }
 
-// RowLabel is r's label on every row: its agent type, else the answering agent, with the runner after it.
-func RowLabel(r Record) string {
-	if r.Agent == agentid.Pi && r.Type != string(models.TypeCoworker) {
-		return agentid.Pi // a plain pi ask asked no other type: its row reads pi, the stored type stays
+// SelectableAgentLabel resolves a display agent label to {claude,codex,copilot,gemini,opencode}, never pi.
+func SelectableAgentLabel(typ, ranAs, agentName, routeProvider, model string) string {
+	for _, cand := range []string{typ, ranAs, agentName} {
+		if agentid.IsSelectable(cand) {
+			return cand
+		}
 	}
-	return wire.RunLabel(cmp.Or(r.Type, r.RanAs, r.Agent), RunnerOf(r))
+	if fam := string(models.AgentType(routeProvider, model, false)); agentid.IsSelectable(fam) {
+		return fam
+	}
+	if model != "" && model != AutoModel {
+		return agentid.OpenCode
+	}
+	return agentid.Claude
+}
+
+// RowLabel is r's label on every row: always a selectable agent family, never pi.
+func RowLabel(r Record) string {
+	label := SelectableAgentLabel(r.Type, r.RanAs, r.Agent, r.Route.Provider, cmp.Or(r.Model, r.Invoked, r.Request.Model))
+	return wire.RunLabel(label, RunnerOf(r))
 }
 
 // RunnerOf is the runner recorded for r's run; an older record names none and stays unclassified.

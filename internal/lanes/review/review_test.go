@@ -2,10 +2,12 @@ package review
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,5 +110,35 @@ func assertVerdict(t *testing.T, got Verdict, patchID, commitOID string, recorde
 	}
 	if got.CommitOID != commitOID || !got.RecordedAt.Equal(recordedAt) {
 		t.Fatalf("got verdict meta = %+v; want commitOID=%s recordedAt=%v", got, commitOID, recordedAt)
+	}
+}
+
+func TestStoreRecordConcurrent(t *testing.T) {
+	dir, _, tip := initTestRepo(t)
+	s := NewStore(dir)
+	ctx := context.Background()
+	const n = 8
+	errs := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			pid := fmt.Sprintf("patch-%02d", idx)
+			errs <- s.Record(ctx, tip, Verdict{PatchID: pid, Clean: true, Round: 1})
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Record failed: %v", err)
+		}
+	}
+	for i := range n {
+		pid := fmt.Sprintf("patch-%02d", i)
+		if v, ok, err := s.Recorded(ctx, pid); err != nil || !ok || !v.Clean {
+			t.Fatalf("Recorded(%s) = (%+v, %v, %v), want clean verdict", pid, v, ok, err)
+		}
 	}
 }

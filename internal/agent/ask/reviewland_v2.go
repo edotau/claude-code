@@ -1,0 +1,286 @@
+package ask
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/lanes/refs"
+	"github.com/edotau/claude-code/internal/lanes/review"
+	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/route"
+)
+
+// v2ConflictResolver edits conflicted files in resolverDir; swapped in tests for deterministic runs.
+var v2ConflictResolver = runV2ConflictResolver
+
+// stampV2Review writes a patch-id-keyed clean verdict into refs/notes/lanes-review for a linked worktree.
+func stampV2Review(ctx context.Context, d *reviewLoop) error {
+	top, main := paths.CheckoutOf(d.root)
+	if top == "" || top == main {
+		return nil
+	}
+	tipOID, err := gitx.New(d.root).RevParse(ctx, "HEAD")
+	if err != nil {
+		return err
+	}
+	baseOID := laneBaseOID(ctx, d.root, main, tipOID)
+	return recordV2Verdict(ctx, main, baseOID, tipOID, d)
+}
+
+func recordV2Verdict(ctx context.Context, mainDir, baseOID, tipOID string, d *reviewLoop) error {
+	st := review.NewStore(mainDir)
+	patchID, err := st.PatchID(ctx, baseOID, tipOID)
+	if err != nil || patchID == "" {
+		return err
+	}
+	var reviewers []string
+	if n := len(d.st.Rounds); n > 0 {
+		for _, r := range d.st.Rounds[n-1].Reviewers {
+			reviewers = append(reviewers, cmp.Or(r.Model, r.Agent))
+		}
+	}
+	return st.Record(ctx, tipOID, review.Verdict{
+		PatchID:   patchID,
+		Clean:     true,
+		Round:     max(len(d.st.Rounds), 1),
+		Reviewers: reviewers,
+		CommitOID: tipOID,
+	})
+}
+
+func laneBaseOID(ctx context.Context, laneDir, mainDir, tipOID string) string {
+	g := gitx.New(laneDir)
+	if oid, err := g.RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" {
+		return oid
+	}
+	headOID, err := gitx.New(mainDir).RevParse(ctx, "HEAD")
+	if err == nil && headOID != "" {
+		if mb, err := g.MergeBase(ctx, headOID, tipOID); err == nil && mb != "" {
+			return mb
+		}
+		return headOID
+	}
+	return ""
+}
+
+// landReviewLoopV2 enqueues the reviewed lane onto the index-free Lanes v2 train with isolated conflict recovery.
+func landReviewLoopV2(ctx context.Context, repo *worktree.Repo, d *reviewLoop, out io.Writer) error {
+	store, err := lane.OpenStore(repo.Main)
+	if err != nil {
+		return err
+	}
+	laneName := filepath.Base(d.root)
+	tipOID, err := gitx.New(d.root).RevParse(ctx, "HEAD")
+	if err != nil {
+		return err
+	}
+	if err := stampV2Review(ctx, d); err != nil {
+		return fmt.Errorf("record review verdict: %w", err)
+	}
+	cfg := train.Config{
+		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir, Out: os.Stderr,
+	}
+	res, err := train.EnqueueAndRun(ctx, cfg, laneName, tipOID)
+	if err != nil {
+		return err
+	}
+	return handleV2LandResult(ctx, store, cfg, d, laneName, tipOID, res, out, true)
+}
+
+func handleV2LandResult(ctx context.Context, store *lane.Store, cfg train.Config, d *reviewLoop,
+	laneName, tipOID string, res train.EnqueueResult, out io.Writer, allowResolve bool,
+) error {
+	if !res.BecameLeader {
+		_, _ = fmt.Fprintf(out, "queued: %s (leader pid %d lands it)\n", laneName, res.LeaderPID)
+		return nil
+	}
+	printLoopTrainOutcomes(out, res)
+	ejected, ok := findEjectedOutcome(res.Ejected, laneName)
+	if !ok {
+		return nil
+	}
+	if ejected.Conflict && allowResolve && ejected.ResolverDir != "" {
+		return recoverV2Conflict(ctx, store, cfg, d, laneName, tipOID, ejected, out)
+	}
+	return fmt.Errorf("lane %s ejected: %s", laneName, ejected.Reason)
+}
+
+func printLoopTrainOutcomes(out io.Writer, res train.EnqueueResult) {
+	for _, o := range res.Landed {
+		_, _ = fmt.Fprintf(out, "landed:  %s (%s)\n", o.Lane, shortOID(o.AfterOID))
+	}
+	for _, o := range res.Ejected {
+		_, _ = fmt.Fprintf(out, "ejected: %s: %s\n", o.Lane, o.Reason)
+	}
+}
+
+func shortOID(oid string) string {
+	if len(oid) > 8 {
+		return oid[:8]
+	}
+	return oid
+}
+
+func findEjectedOutcome(outcomes []train.Outcome, laneName string) (train.Outcome, bool) {
+	for _, o := range outcomes {
+		if o.Lane == laneName {
+			return o, true
+		}
+	}
+	return train.Outcome{}, false
+}
+
+// recoverV2Conflict replays laneName inside its isolated ResolverDir, resolves markers once, and re-enqueues.
+func recoverV2Conflict(ctx context.Context, store *lane.Store, cfg train.Config, d *reviewLoop,
+	laneName, tipOID string, ejected train.Outcome, out io.Writer,
+) error {
+	resDir := ejected.ResolverDir
+	defer removeResolverWorktree(ctx, store.MainDir, resDir)
+	baseOID := laneBaseOID(ctx, d.root, store.MainDir, tipOID)
+	targetHead, err := gitx.New(resDir).RevParse(ctx, "HEAD")
+	if err != nil {
+		return fmt.Errorf("conflict recovery head: %w", err)
+	}
+	resolver := cmp.Or(d.o.ResolveAgent, d.fixer, agentid.Claude)
+	resolvedTip, err := cherryPickAndResolve(ctx, resDir, baseOID, tipOID, resolver)
+	if err != nil {
+		return fmt.Errorf("conflict recovery for %s: %w", laneName, err)
+	}
+	if err := syncResolvedLaneRef(ctx, d.root, targetHead, resolvedTip); err != nil {
+		return err
+	}
+	if err := recordV2Verdict(ctx, store.MainDir, targetHead, resolvedTip, d); err != nil {
+		return fmt.Errorf("re-stamp review verdict: %w", err)
+	}
+	removeResolverWorktree(ctx, store.MainDir, resDir)
+	res, err := train.EnqueueAndRun(ctx, cfg, laneName, resolvedTip)
+	if err != nil {
+		return err
+	}
+	return handleV2LandResult(ctx, store, cfg, d, laneName, resolvedTip, res, out, false)
+}
+
+func cherryPickAndResolve(ctx context.Context, resDir, baseOID, tipOID, resolver string) (string, error) {
+	g := gitx.New(resDir)
+	commits, err := revListCommits(ctx, g, baseOID, tipOID)
+	if err != nil || len(commits) == 0 {
+		return "", cmp.Or(err, errors.New("no commits to replay"))
+	}
+	for _, sha := range commits {
+		if err := cherryPickOne(ctx, g, resDir, sha, resolver); err != nil {
+			_, _ = g.Write(ctx, "cherry-pick", "--abort")
+			return "", err
+		}
+	}
+	return g.RevParse(ctx, "HEAD")
+}
+
+func revListCommits(ctx context.Context, g *gitx.Runner, baseOID, tipOID string) ([]string, error) {
+	out, err := g.Read(ctx, "rev-list", "--reverse", baseOID+".."+tipOID)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
+}
+
+func cherryPickOne(ctx context.Context, g *gitx.Runner, resDir, sha, resolver string) error {
+	if _, err := g.Write(ctx, "cherry-pick", sha); err == nil {
+		return nil
+	}
+	files, err := unmergedFilesV2(ctx, g)
+	if err != nil || len(files) == 0 {
+		return cmp.Or(err, fmt.Errorf("cherry-pick %s failed without unmerged files", shortOID(sha)))
+	}
+	if err := v2ConflictResolver(ctx, resDir, resolver, files); err != nil {
+		return fmt.Errorf("resolve %s (%s): %w", shortOID(sha), strings.Join(files, ", "), err)
+	}
+	if err := verifyNoConflictMarkers(resDir, files); err != nil {
+		return err
+	}
+	addArgs := append([]string{"add", "--"}, files...)
+	if _, err := g.Write(ctx, addArgs...); err != nil {
+		return err
+	}
+	if _, err := g.Write(ctx, "-c", "core.editor=true", "cherry-pick", "--continue"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func unmergedFilesV2(ctx context.Context, g *gitx.Runner) ([]string, error) {
+	out, err := g.Read(ctx, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
+}
+
+func verifyNoConflictMarkers(dir string, files []string) error {
+	for _, rel := range files {
+		if hasConflictMarker(filepath.Join(dir, rel)) {
+			return fmt.Errorf("conflict markers remain in %s", rel)
+		}
+	}
+	return nil
+}
+
+func hasConflictMarker(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "<<<<<<<") || strings.HasPrefix(line, "=======") || strings.HasPrefix(line, ">>>>>>>") {
+			return true
+		}
+	}
+	return false
+}
+
+func syncResolvedLaneRef(ctx context.Context, laneDir, newBase, newTip string) error {
+	g := gitx.New(laneDir)
+	if _, err := g.Write(ctx, "reset", "--hard", newTip); err != nil {
+		return fmt.Errorf("update lane worktree: %w", err)
+	}
+	_, _ = g.Write(ctx, "update-ref", refs.WorktreeBaseRef, newBase)
+	return nil
+}
+
+func removeResolverWorktree(ctx context.Context, mainDir, resDir string) {
+	if resDir == "" {
+		return
+	}
+	_, _ = gitx.New(mainDir).Write(ctx, "worktree", "remove", "--force", resDir)
+	_ = os.RemoveAll(resDir)
+}
+
+func runV2ConflictResolver(ctx context.Context, resDir, agentName string, files []string) error {
+	if !agentid.IsSelectable(agentName) {
+		agentName = agentid.Claude
+	}
+	prompt := fmt.Sprintf(
+		"The isolated git worktree at %s has a cherry-pick conflict. Resolve every conflict marker in exactly these files, "+
+			"and only these files: %s. Edit each file to its clean resolved content. Do NOT run git add, git commit, or any git command.",
+		resDir, strings.Join(files, ", "),
+	)
+	_, err := newClient().Run(ctx, agent.RunOptions{
+		Agent: agentName, Prompt: prompt, WorkDir: resDir, Tools: true, Fallback: route.FallbackAgents,
+	}, nil)
+	return err
+}

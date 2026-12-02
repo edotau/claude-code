@@ -108,11 +108,11 @@ func TestJobRowsTypeLabelsAndAlignedRoute(t *testing.T) {
 		{run("codex", "databricks-gpt-6-sol", "databricks", "qa"), "codex"},
 		{run("gemini", "gemini-4-argon", "databricks", "qa"), "gemini"},
 		{run("copilot", "gpt-6-sol", "github", "qa"), "copilot"},
-		{run("pi", "databricks-gpt-6-sol", "databricks", "dev"), "pi"},
-		{run("pi", "gemini-4-argon", "databricks", "dev"), "pi"},
-		{run("pi", "gpt-6-sol", "github", "dev"), "pi"},
-		{run("pi", "databricks-kimi-k3", "databricks", "dev"), "pi"},
-		{run("pi", "databricks-grok-4-7", "databricks", "dev"), "pi"},
+		{run("pi", "databricks-gpt-6-sol", "databricks", "dev"), "codex"},
+		{run("pi", "gemini-4-argon", "databricks", "dev"), "gemini"},
+		{run("pi", "gpt-6-sol", "github", "dev"), "copilot"},
+		{run("pi", "databricks-kimi-k3", "databricks", "dev"), "opencode"},
+		{run("pi", "databricks-grok-4-7", "databricks", "dev"), "opencode"},
 	} {
 		if got := jobCells(c.d, now)[0]; got != c.want {
 			t.Errorf("%s on %s: label %q, want %q", c.d.Agent, c.d.Model, got, c.want)

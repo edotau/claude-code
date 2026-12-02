@@ -502,17 +502,19 @@ func buildSubagent(transcriptPath string, now time.Time, cwd string, scans *scan
 	return sub
 }
 
-// runningAgent is the external agent a claude relay row runs: the one its description names among its own dispatches.
+// runningAgent is the external agent a claude relay row runs: always one of {claude,codex,copilot,gemini,opencode}.
 func runningAgent(sub Subagent) string {
 	named := namedDispatches(sub)
 	if len(named) == 0 {
 		return sub.Type
 	}
-	t := dispatchType(named[0])
-	if slices.ContainsFunc(named, func(d Dispatch) bool { return dispatchType(d) != t }) {
-		return named[0].Agent // runs on different models: the asked agent
+	first := agent.SelectableAgentLabel(dispatchType(named[0]), "", named[0].Agent, named[0].routeKind, named[0].Model)
+	if slices.ContainsFunc(named, func(d Dispatch) bool {
+		return agent.SelectableAgentLabel(dispatchType(d), "", d.Agent, d.routeKind, d.Model) != first
+	}) {
+		return agent.SelectableAgentLabel("", "", named[0].Agent, named[0].routeKind, named[0].Model)
 	}
-	return t
+	return first
 }
 
 // namedDispatches are a claude relay's own dispatches of the one agent its description names; nil for any other row.

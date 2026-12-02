@@ -17,7 +17,6 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/lanes/train"
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // exitV2Conflict is the exit code for a v2 land that hit a conflict or gate failure.
@@ -140,54 +139,15 @@ func v2LaneTip(ctx context.Context, store *lane.Store, name string) (string, err
 
 // v2Drain runs the train under the non-blocking leader lock over queued refs until empty or stalled.
 func v2Drain(ctx context.Context, cfg train.Config) ([]train.Outcome, []train.Outcome, bool, error) {
-	target := v2TargetBranch(ctx, cfg)
-	lockPath := filepath.Join(cfg.CommonGitDir, "lanes", "train-"+refs.TargetSlug(target)+".lock")
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return nil, nil, false, err
-	}
-	var landed, ejected []train.Outcome
-	ran, err := paths.TryFileLock(lockPath, 0, func() error {
-		var derr error
-		landed, ejected, derr = v2DrainLocked(ctx, cfg, target)
-		return derr
-	})
+	res, err := train.Drain(ctx, cfg)
 	if err != nil {
-		return landed, ejected, false, err
+		return res.Landed, res.Ejected, false, err
 	}
-	if !ran {
-		fmt.Println("drain: another train leader is already active")
+	if !res.BecameLeader {
+		fmt.Printf("drain: another train leader is already active (pid %d)\n", res.LeaderPID)
 		return nil, nil, true, nil
 	}
-	return landed, ejected, false, nil
-}
-
-func v2TargetBranch(ctx context.Context, cfg train.Config) string {
-	if cfg.TargetBranch != "" {
-		return cfg.TargetBranch
-	}
-	out, _ := gitx.New(cfg.MainDir).Read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
-	return strings.TrimSpace(string(out))
-}
-
-func v2DrainLocked(ctx context.Context, cfg train.Config, target string) ([]train.Outcome, []train.Outcome, error) {
-	tr, err := train.New(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = tr.Close() }()
-	var landed, ejected []train.Outcome
-	for range 64 {
-		queued, err := refs.ListPrefix(ctx, cfg.MainDir, refs.QueuePrefixFor(target))
-		if err != nil || len(queued) == 0 {
-			return landed, ejected, err
-		}
-		l, e, err := tr.RunOnce(ctx)
-		landed, ejected = append(landed, l...), append(ejected, e...)
-		if err != nil || len(l)+len(e) == 0 {
-			return landed, ejected, err
-		}
-	}
-	return landed, ejected, nil
+	return res.Landed, res.Ejected, false, nil
 }
 
 // printV2Outcomes prints one line per lane; exit 0 when none was ejected, else 3.

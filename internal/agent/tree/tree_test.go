@@ -980,7 +980,7 @@ func runTreeKeyScript(t *testing.T, s dashState, nodes []Node, raw string) (dash
 }
 
 func TestRunningAgentIsTheModelThatRan(t *testing.T) {
-	for model, want := range map[string]string{"databricks-gpt-6-1-sol": "codex", "databricks-kimi-k3": "kimi", "": "pi", "auto": "pi"} {
+	for model, want := range map[string]string{"databricks-gpt-6-1-sol": "codex", "databricks-kimi-k3": "opencode", "": "claude", "auto": "claude"} {
 		sub := Subagent{Type: "claude", Description: "Dispatching to pi", Dispatches: []Dispatch{{ID: "p", Agent: "pi", Model: model, Status: "ok"}}}
 		if got := runningAgent(sub); got != want {
 			t.Errorf("model %q: agent = %q, want %q", model, got, want)
@@ -990,8 +990,8 @@ func TestRunningAgentIsTheModelThatRan(t *testing.T) {
 
 func TestCodeModeDispatchShowsCoworkerAndKeepsItsModelColumn(t *testing.T) {
 	d := Dispatch{ID: "p", Agent: "pi", Model: "databricks-gpt-6-1-sol", Status: "ok", codeMode: true}
-	if got := runningAgent(Subagent{Type: "claude", Description: "to pi", Dispatches: []Dispatch{d}}); got != "coworker" {
-		t.Errorf("codemode type = %q, want coworker", got)
+	if got := runningAgent(Subagent{Type: "claude", Description: "to pi", Dispatches: []Dispatch{d}}); got != "codex" {
+		t.Errorf("codemode type = %q, want codex", got)
 	}
 	d.codeMode = false
 	if _, ok := ownRecord(Subagent{Type: "codex", Dispatches: []Dispatch{d}}); !ok {

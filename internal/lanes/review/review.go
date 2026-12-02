@@ -7,12 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+const notesLockTimeout = 5 * time.Second
 
 // NotesRef is the Git notes reference storing review verdicts.
 const NotesRef = "refs/notes/lanes-review"
@@ -83,9 +88,29 @@ func (s *Store) Record(ctx context.Context, commitOID string, v Verdict) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.runGit(ctx, true, nil, "notes", "--ref="+NotesRef, "add", "-f", "-m", string(raw), keyOID)
+	return s.withNotesLock(ctx, func() error {
+		if _, err := s.runGit(ctx, true, nil, "notes", "--ref="+NotesRef, "add", "-f", "-m", string(raw), keyOID); err != nil {
+			return fmt.Errorf("review record note: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) withNotesLock(ctx context.Context, fn func() error) error {
+	out, err := s.runGit(ctx, false, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return fmt.Errorf("review record note: %w", err)
+		return fn() // fallback if common git dir is unavailable
+	}
+	lockPath := filepath.Join(strings.TrimSpace(string(out)), "lanes", "review-notes.lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return fmt.Errorf("review notes lock dir: %w", err)
+	}
+	ran, err := paths.TryFileLock(lockPath, notesLockTimeout, fn)
+	if err != nil {
+		return err
+	}
+	if !ran {
+		return errors.New("review record note: notes lock busy")
 	}
 	return nil
 }
