@@ -284,10 +284,9 @@ func (t *Train) seedParentStates(ctx context.Context, headOID string, entries []
 				available[lane] = st
 			}
 		} else if lane, ok := strings.CutSuffix(rest, "/ejected"); ok {
-			if st, exists := available[lane]; exists {
-				st.blocked = true
-				available[lane] = st
-			}
+			st := available[lane]
+			st.blocked = true
+			available[lane] = st
 		}
 	}
 	return available, nil
@@ -368,8 +367,14 @@ func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string,
 		if have == wantTip {
 			return true, nil
 		}
-		if _, err := t.git.RevParse(ctx, have+"^{commit}"); err != nil {
-			continue // historical tip pruned from object store; check remaining receipts
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if _, err := t.git.Read(ctx, "cat-file", "-e", have+"^{commit}"); err != nil {
+			if isMissingCommitErr(err) {
+				continue // historical tip pruned from object store; check remaining receipts
+			}
+			return false, fmt.Errorf("train: verify parent %s tip for %s: %w", parent, child, err)
 		}
 		anc, err := t.git.IsAncestor(ctx, wantTip, have)
 		if err != nil {
@@ -380,6 +385,12 @@ func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string,
 		}
 	}
 	return false, nil
+}
+
+func isMissingCommitErr(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not a valid object") || strings.Contains(msg, "bad file") ||
+		strings.Contains(msg, "exit status 1")
 }
 
 func parseQueueRefSuffix(suffix string) (int64, string) {
