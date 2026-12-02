@@ -390,6 +390,7 @@ func neverRecalled(now time.Time) []string {
 		return nil
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, p := range ownedFiles("archive") {
 		if src, ok := ArchiveSource(filepath.Base(p)); !ok || src != "conventions" {
 			continue
@@ -401,15 +402,22 @@ func neverRecalled(now time.Time) []string {
 		}
 		_, blocks := archivedBlocks("conventions.md", string(data))
 		for _, b := range blocks {
-			if id := blockID(textutil.FirstLine(b)); id != "" && stats[id].newest.IsZero() {
+			if id := blockID(textutil.FirstLine(b)); id != "" && stats[id].newest.IsZero() && !seen[id] {
+				seen[id] = true
 				out = append(out, fmt.Sprintf("archive/%s %s: never recalled in the log's %dd+ history — delete candidate",
 					filepath.Base(p), id, coldDays))
 			}
 		}
 	}
 	slices.Sort(out)
+	if more := len(out) - neverRecalledMax; more > 0 { // doctor prints every nomination: keep the list short
+		out = append(out[:neverRecalledMax], fmt.Sprintf("archive: %d more never-recalled conventions", more))
+	}
 	return out
 }
+
+// neverRecalledMax bounds the never-recalled rows one review prints.
+const neverRecalledMax = 10
 
 const recallMinInjections = 5
 
