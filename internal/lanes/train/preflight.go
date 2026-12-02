@@ -43,12 +43,12 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 		}
 		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
 		if t.isAlreadyLanded(ctx, headOID, it) {
-			out, err := t.recordAlreadyLanded(ctx, headOID, it)
+			out, tip, err := t.recordAlreadyLanded(ctx, headOID, it)
 			if err != nil {
 				return res, err
 			}
 			res.alreadyLanded = append(res.alreadyLanded, out)
-			available[refs.TargetSlug(it.Lane)] = it.TipOID
+			available[refs.TargetSlug(it.Lane)] = tip
 			continue
 		}
 		next, ej, err := t.stageOneItem(ctx, cur, it)

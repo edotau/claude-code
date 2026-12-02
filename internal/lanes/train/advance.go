@@ -73,12 +73,20 @@ func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
 	return ups
 }
 
-func (t *Train) recordAlreadyLanded(ctx context.Context, headOID string, it QueueItem) (Outcome, error) {
-	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: it, afterOID: headOID}})
+func (t *Train) recordAlreadyLanded(ctx context.Context, headOID string, it QueueItem) (Outcome, string, error) {
+	tip := it.TipOID
+	if prev, err := t.git.RevParse(ctx, refs.LandedTipRef(it.Lane)); err == nil && prev != "" && prev != tip {
+		if anc, aerr := t.git.IsAncestor(ctx, tip, prev); aerr == nil && anc {
+			tip = prev // preserve newer landed-tip when an older already-landed tip is re-enqueued
+		}
+	}
+	rec := it
+	rec.TipOID = tip
+	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: rec, afterOID: headOID}})
 	out := Outcome{
 		Lane: it.Lane, TipOID: it.TipOID, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
 	}
-	return out, t.rw.Submit(ctx, updates...)
+	return out, tip, t.rw.Submit(ctx, updates...)
 }
 
 func isTargetMovedErr(err error) bool {
@@ -189,12 +197,12 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 			continue
 		}
 		if t.isAlreadyLanded(ctx, newHeadOID, it) {
-			out, err := t.recordAlreadyLanded(ctx, newHeadOID, it)
+			out, tip, err := t.recordAlreadyLanded(ctx, newHeadOID, it)
 			if err != nil {
 				return replayed, landed, ejected, err
 			}
 			landed = append(landed, out)
-			available[refs.TargetSlug(it.Lane)] = it.TipOID
+			available[refs.TargetSlug(it.Lane)] = tip
 			continue
 		}
 		nextOID, out := t.stackOneCandidate(ctx, cur, it)
