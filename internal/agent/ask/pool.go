@@ -74,16 +74,8 @@ func buildTask(ctx context.Context, l parsedLine, o batchOpts, base agent.RunOpt
 		return t, fmt.Errorf("line %d: %w", l.N, err)
 	}
 	req = agent.MarkReviewLoop(req) // the line's own agent, tools and permissions decide
-	if o.Auto != "" && l.Task.Profile == "" && base.Provider == "" && req.Route.IsZero() {
-		o.Swap = !req.FallbackDefaulted && req.Fallback != route.FallbackNone
-		pick, err := linePick(t.Agent, req.Model, o)
-		if err != nil {
-			return t, fmt.Errorf("line %d: %w", l.N, err)
-		}
-		req.AutoArm, req.Lead, req.Provider = true, "", ""
-		t.arm = &armRetry{agentName: t.Agent, model: req.Model,
-			strict: !o.Swap && typedModel(req.Model), tried: []string{pick}}
-		req = t.arm.probe(req)
+	if req, t.arm, err = probeBatchArm(l.N, t.Agent, l.Task.Profile, base.Provider, o, req); err != nil {
+		return t, err
 	}
 	t.Req = req
 	cl := newClient()
@@ -101,6 +93,20 @@ func buildTask(ctx context.Context, l parsedLine, o batchOpts, base agent.RunOpt
 		return p, nil
 	}
 	return t, nil
+}
+
+func probeBatchArm(n int, agentName, lineProfile, baseProvider string, o batchOpts, req agent.RunOptions) (agent.RunOptions, *armRetry, error) {
+	if o.Auto == "" || cmp.Or(lineProfile, baseProvider) != "" || !req.Route.IsZero() {
+		return req, nil, nil
+	}
+	o.Swap = !req.FallbackDefaulted && req.Fallback != route.FallbackNone
+	pick, err := linePick(agentName, req.Model, o)
+	if err != nil {
+		return req, nil, fmt.Errorf("line %d: %w", n, err)
+	}
+	req.AutoArm, req.Lead, req.Provider = true, "", ""
+	arm := &armRetry{agentName: agentName, model: req.Model, strict: !o.Swap && typedModel(req.Model), tried: []string{pick}}
+	return arm.probe(req), arm, nil
 }
 
 // linePick is the workspace for one batch line: the shared pick when the batch has no counter, else its own.

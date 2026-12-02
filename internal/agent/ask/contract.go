@@ -579,8 +579,7 @@ func retryTakeOver(ctx context.Context, id string) (bool, error) {
 		return false, nil
 	}
 	_, nonce, err := agent.ClaimResend(r.ID) // live, cancelled, budget end and a rival claim all refuse under the holder's lock
-	if errors.Is(err, agent.ErrHolderLive) || errors.Is(err, agent.ErrNotResent) || errors.Is(err, agent.ErrAlreadyResumed) ||
-		errors.Is(err, fs.ErrNotExist) {
+	if benignResendSkip(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -594,6 +593,11 @@ func retryTakeOver(ctx context.Context, id string) (bool, error) {
 	}
 	fmt.Fprintf(os.Stderr, "ask: %s takes over contract %s\n", id, cid)
 	return true, nil
+}
+
+func benignResendSkip(err error) bool {
+	return errors.Is(err, agent.ErrHolderLive) || errors.Is(err, agent.ErrNotResent) ||
+		errors.Is(err, agent.ErrAlreadyResumed) || errors.Is(err, fs.ErrNotExist)
 }
 
 // rollbackRetry undoes retryTakeOver for id after its spawn failed: the marker goes, the retried holder comes back.

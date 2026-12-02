@@ -262,9 +262,18 @@ func (d *reviewLoop) simplify(ctx context.Context) error {
 	start := time.Now()
 	out, err := s.run(ctx)
 	commitErr := d.commitSimplify(ctx, dirty, dirtyErr, base)
+	return d.finishSimplify(base, before, start, out, err, commitErr)
+}
+
+func (d *reviewLoop) finishSimplify(base, before string, start time.Time, out *simplifyOut, err, commitErr error) error {
+	files := 0
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
 		addReviewUsage(d.job, out.usage)
+		files = out.Files
+		if out.gateErr != nil && commitErr == nil {
+			loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
+		}
 	}
 	d.simp = out
 	if err != nil {
@@ -274,13 +283,6 @@ func (d *reviewLoop) simplify(ctx context.Context) error {
 	if commitErr != nil {
 		d.simpFailed = true
 		return commitErr
-	}
-	if out != nil && out.gateErr != nil {
-		loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
-	}
-	files := 0
-	if out != nil {
-		files = out.Files
 	}
 	if simplifyWrote(before, patchOf(d.root, base), files) {
 		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
@@ -296,7 +298,7 @@ func commitIsHead(ctx context.Context, root, commit string) bool {
 
 // commitSimplify commits the stage's edits in a linked lane, so round 1's base..<sha> diff holds them.
 func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error, base string) error {
-	if d.o.Uncommitted || (d.o.Base == "" && d.o.Commit == "" && (beforeErr != nil || len(before) > 0)) {
+	if d.o.Uncommitted || (cmp.Or(d.o.Base, d.o.Commit) == "" && (beforeErr != nil || len(before) > 0)) {
 		return nil // working-tree scopes keep simplify edits uncommitted for round 1's HEAD diff
 	}
 	n, err := d.commitDirtied(ctx, before, beforeErr, "simplify edits", "refactor(review): simplify before round 1")

@@ -490,7 +490,7 @@ func briefTarget(argv []string) (briefFlags, error) {
 	_, _ = helptext.ParseArgs(fs, argv) // the real parse reports a bad flag
 	r := (&askRun{}).takeFlags(fs, f)
 	typeOverlayArg(r.keys, f.overlay)
-	if f.batchSrc != "" || f.loop || f.live || f.waves != "" || f.retry != "" || f.job != "" {
+	if f.loop || f.live || cmp.Or(f.batchSrc, f.waves, f.retry, f.job) != "" {
 		return briefFlags{}, errors.New("brief own, report, verify and contract are for one new dispatch: not with --batch, --loop, " +
 			"--live, --waves, --retry or --job")
 	}
@@ -706,7 +706,7 @@ func takesValue(f *flag.Flag) bool {
 // dropBrief removes --brief V and --brief=V so the re-parse does not read the document twice.
 func dropBrief(args []string) []string {
 	drop, _ := walkArgs(args, []string{briefFlagName})
-	var out []string
+	out := make([]string, 0, len(args)-len(drop))
 	for i, a := range args {
 		if !drop[i] {
 			out = append(out, a)
@@ -760,20 +760,24 @@ func canonicalArgvFlag(f *flag.Flag, overlayArg *string, lists map[string][]stri
 		return canonicalBoolFlag(f.Name, f.Value.String())
 	}
 	if l, ok := f.Value.(interface{ IsRepeatable() bool }); ok && l.IsRepeatable() {
-		vals, held := lists[f.Name]
-		if !held {
-			vals = textutil.SplitCSV(f.Value.String())
-		}
-		var out []string
-		for _, v := range vals {
-			out = append(out, "--"+f.Name, v)
-		}
-		return out
+		return canonicalRepeatableFlag(f, lists)
 	}
 	if f.Name == "agent" && f.Value.String() == agentid.Pi {
 		return []string{"--agent", agentid.CoworkerType}
 	}
 	return []string{"--" + f.Name, f.Value.String()}
+}
+
+func canonicalRepeatableFlag(f *flag.Flag, lists map[string][]string) []string {
+	vals, held := lists[f.Name]
+	if !held {
+		vals = textutil.SplitCSV(f.Value.String())
+	}
+	out := make([]string, 0, 2*len(vals))
+	for _, v := range vals {
+		out = append(out, "--"+f.Name, v)
+	}
+	return out
 }
 
 func canonicalOverlayFlag(name, value string) []string {

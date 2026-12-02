@@ -119,9 +119,9 @@ func actionRefusal(f *askFlags, c *runConf) string {
 		return "--dry-run"
 	case actionRunShaped(f, c):
 		return "--host, --batch, --live, --loop, --background, --carry, --waves, --retry and --job"
-	case c.tier != "" || c.effort != "" || f.overlay != "" || f.session != "":
+	case cmp.Or(c.tier, c.effort, f.overlay, f.session) != "":
 		return "--tier, --effort, --overlay and --session"
-	case f.verify != "" || c.outputSchema != "" || f.planTask != "" || f.save != "":
+	case cmp.Or(f.verify, c.outputSchema, f.planTask, f.save) != "":
 		return "--verify, --output-schema, --plan-task and --save"
 	case f.format != helptext.JSON && f.format != helptext.Text:
 		return "--format " + f.format

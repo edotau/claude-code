@@ -384,15 +384,11 @@ func lineRunOptions(req *agent.RunOptions, ov agentconfig.Overlay) error {
 	strs, bools := runKeyFields(&ov)
 	for name, dst := range map[string]*string{"agent": &req.Agent, "host": &req.Host, "codemode": &req.Codemode,
 		"debug-file": &req.DebugFile, "system-prompt": &req.SystemPrompt, "append-system-prompt": &req.AppendSystemPrompt} {
-		if v := *strs[name]; v != "" {
-			*dst = v
-		}
+		*dst = cmp.Or(*strs[name], *dst)
 	}
 	for name, dst := range map[string]*bool{"tools": &req.Tools, "no-tools": &req.NoTools, "no-persist": &req.NoPersist,
 		"native": &req.Native, "autonomous": &req.Autonomous, "fleet": &req.Fleet, "enable-memory": &req.EnableMemory} {
-		if v := *bools[name]; v != nil {
-			*dst = *v
-		}
+		*dst = *cmp.Or(*bools[name], dst)
 	}
 	var err error
 	if ov.Timeout != "" {

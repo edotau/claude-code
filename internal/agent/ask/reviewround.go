@@ -1,7 +1,6 @@
 package ask
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -15,13 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/lanes/review"
-	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -169,49 +166,6 @@ func (st *reviewFile) save() error {
 	return nil
 }
 
-// sameIssue is a settled finding's repeat: same file and severity, nearby, and a claim about the same thing.
-func sameIssue(settled, f roundFinding) bool {
-	d := settled.Line - f.Line
-	return settled.File == f.File && settled.Severity == f.Severity && d >= -settleWindow && d <= settleWindow &&
-		claimOverlap(settled.Claim, f.Claim) >= claimOverlapMin
-}
-
-// claimOverlap is the Jaccard overlap of the two claims' lower-cased words of 4+ letters.
-func claimOverlap(a, b string) float64 {
-	wa, wb := claimWords(a), claimWords(b)
-	inter := 0
-	for w := range wa {
-		if wb[w] {
-			inter++
-		}
-	}
-	if union := len(wa) + len(wb) - inter; union > 0 {
-		return float64(inter) / float64(union)
-	}
-	return 0
-}
-
-func claimWords(s string) map[string]bool {
-	words := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }) {
-		if len([]rune(w)) >= 4 {
-			words[w] = true
-		}
-	}
-	return words
-}
-
-// wasFixedAt reports whether f lands on the lines of an earlier fixed finding (its span, else its own line).
-func wasFixedAt(prev, f roundFinding) bool {
-	if prev.Resolution != "fix" {
-		return false
-	}
-	if s := prev.FixSpan; s != nil {
-		return s.File == f.File && f.Line >= s.Start && f.Line <= s.End
-	}
-	return prev.File == f.File && prev.Line == f.Line
-}
-
 // addRound appends a round: ids "<agent>-<round>-<n>", settled matches dropped, matches of an earlier fix Reopened.
 func (st *reviewFile) addRound(reports []reviewReport) *reviewRound {
 	r := reviewRound{N: len(st.Rounds) + 1, Findings: []roundFinding{}}
@@ -246,21 +200,19 @@ func (st *reviewFile) inheritSettled() {
 	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
 	now := patchOf(st.Tree, cmp.Or(st.Base, st.Head)) // the snapshot this ledger will review
 	for _, f := range files {
-		var prev reviewFile
-		b, err := os.ReadFile(f)
-		if err != nil || decodeTree(b, &prev) == "" || !st.inheritsFrom(prev) {
-			continue
-		}
-		for _, s := range prev.Settled {
-			if s.Resolution == "fix" || (s.Cite != "" && !citeHolds(st.Tree, s)) {
-				continue // a fix is not inherited; a contest only while its cited line is still there unchanged
-			}
-			if prev.Reviewed == "" || prev.Reviewed != now {
-				continue // a contest holds only for the snapshot it was reviewed on; otherwise the reviewer revalidates
-			}
-			if !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) }) {
-				st.Settled = append(st.Settled, s)
-			}
+		st.inheritLedgerFile(f, now)
+	}
+}
+
+func (st *reviewFile) inheritLedgerFile(path, now string) {
+	var prev reviewFile
+	b, err := os.ReadFile(path)
+	if err != nil || decodeTree(b, &prev) == "" || !st.inheritsFrom(prev) || prev.Reviewed == "" || prev.Reviewed != now {
+		return // a contest holds only for the snapshot it was reviewed on; otherwise the reviewer revalidates
+	}
+	for _, s := range prev.Settled {
+		if st.canInheritSettled(s) {
+			st.Settled = append(st.Settled, s)
 		}
 	}
 }
@@ -269,6 +221,13 @@ func (st *reviewFile) inheritSettled() {
 func (st *reviewFile) inheritsFrom(prev reviewFile) bool {
 	return prev.ID != st.ID && prev.Tree == st.Tree && prev.Repo == st.Repo &&
 		cmp.Or(prev.Base, prev.Head) == cmp.Or(st.Base, st.Head)
+}
+
+func (st *reviewFile) canInheritSettled(s roundFinding) bool {
+	if s.Resolution == "fix" || (s.Cite != "" && !citeHolds(st.Tree, s)) {
+		return false // a fix is not inherited; a contest only while its cited line is still there unchanged
+	}
+	return !slices.ContainsFunc(st.Settled, func(o roundFinding) bool { return sameIssue(o, s) })
 }
 
 func (st *reviewFile) reopens(f roundFinding) bool {
@@ -332,107 +291,6 @@ func (st *reviewFile) recordFix(id string, span fixSpan) error {
 	return nil
 }
 
-// citedFile reads rel under root after resolving symlinks (one inside the repo may point anywhere); why is the refusal.
-func citedFile(root, rel string) (b []byte, why string) {
-	real, err := filepath.EvalSymlinks(filepath.Join(root, rel))
-	if err != nil {
-		return nil, "names a file that cannot be read"
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if in, rerr := filepath.Rel(realRoot, real); err != nil || rerr != nil || !filepath.IsLocal(in) {
-		return nil, "resolves outside the repo"
-	}
-	if b, err = os.ReadFile(real); err != nil {
-		return nil, "names a file that cannot be read"
-	}
-	return b, ""
-}
-
-// numLines is the number of lines in b; an unterminated last line counts.
-func numLines(b []byte) int {
-	n := bytes.Count(b, []byte("\n"))
-	if len(b) > 0 && b[len(b)-1] != '\n' {
-		n++
-	}
-	return n
-}
-
-// citedLine is the text of the line cite names under root, "" when it cannot be read.
-func citedLine(root, cite string) string {
-	relPath, line, _ := leadingCite(cite)
-	rel := repoRel(root, relPath)
-	if line < 1 || !filepath.IsLocal(rel) {
-		return ""
-	}
-	b, why := citedFile(root, rel)
-	if why != "" {
-		return ""
-	}
-	lines := strings.Split(string(b), "\n")
-	if line > len(lines) {
-		return ""
-	}
-	return strings.TrimSpace(lines[line-1])
-}
-
-// citeHolds reports whether a settled contest's cite still resolves and matches its recorded line text.
-func citeHolds(root string, s roundFinding) bool {
-	return checkCite(root, s.Cite) == nil && (s.CiteText == "" || citedLine(root, s.Cite) == s.CiteText)
-}
-
-func checkCite(root, cite string) error {
-	bad := func(why string) error {
-		return fmt.Errorf("contest needs a file:line the reviewer could read: %q %s", cite, why)
-	}
-	relPath, line, _ := leadingCite(cite)
-	if line < 1 {
-		return bad("is not path:positive-line")
-	}
-	rel := repoRel(root, relPath)
-	if !filepath.IsLocal(rel) {
-		return bad("names a path outside the repo")
-	}
-	b, why := citedFile(root, rel)
-	if why != "" {
-		return bad(why)
-	}
-	if line > numLines(b) {
-		return bad("is past the end of the file")
-	}
-	return nil
-}
-
-// leadingCite extracts the first path:positive-line token and optional explanatory text.
-func leadingCite(s string) (path string, line int, reason string) {
-	s = strings.TrimSpace(s)
-	for i := 0; i < len(s); i++ {
-		if s[i] != ':' || i == 0 {
-			continue
-		}
-		j, n := citeLine(s, i)
-		if n > 0 {
-			return strings.TrimSpace(s[:i]), n, strings.TrimSpace(strings.TrimLeft(s[j:], " \t\r\n;,-—"))
-		}
-	}
-	return "", 0, ""
-}
-
-// citeLine reads the positive decimal line after a colon, stopping at an explanation delimiter.
-func citeLine(s string, i int) (end, line int) {
-	j := i + 1
-	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
-		j++
-	}
-	if j == i+1 || j < len(s) && !strings.ContainsAny(s[j:j+1], " \t\r\n;,-") && !strings.HasPrefix(s[j:], "—") {
-		return 0, 0
-	}
-	n, err := strconv.Atoi(s[i+1 : j])
-	if err != nil || n < 1 {
-		return 0, 0
-	}
-	return j, n
-}
-
 // churn names a finding of round n that lands inside the fix span of a fix applied in round n-1, and that fix.
 func (st *reviewFile) churn(n int) (findingID, fixID string, ok bool) {
 	if n < 2 || n > len(st.Rounds) {
@@ -456,7 +314,13 @@ func settledRes(f roundFinding) bool {
 }
 
 func (r reviewRound) notRun() int {
-	return len(slices.DeleteFunc(slices.Clone(r.Reviewers), func(v reviewerRun) bool { return v.Status != "not run" }))
+	n := 0
+	for _, v := range r.Reviewers {
+		if v.Status == "not run" {
+			n++
+		}
+	}
+	return n
 }
 
 func (r reviewRound) clean(bar fixBar) bool {
@@ -623,17 +487,7 @@ func recordDiffRound(ctx context.Context, rs []Reviewer, st reviewFile, diff []b
 	reviewed := snap // the patch id of the checkout the diff was built from (openReview), "" when it moved meanwhile
 	previous := priorRound(st, o.NoShard)
 	cursor := reviewedTree(st, reviewed)
-	reports := diffReports(ctx, rs, st, previous, diff, files, o)
-	var usage wire.Usage
-	for i, rep := range reports {
-		usage = sumReviewUsage(usage, rep.Usage)
-		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
-			reports[i].Run.ID = rep.Run.Agent + "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
-		}
-	}
-	if n := mergeLensDuplicates(reports); n > 0 {
-		fmt.Fprintf(os.Stderr, "review: merged %d duplicate findings across reviewers\n", n)
-	}
+	reports, usage := collectDiffReports(ctx, rs, st, previous, diff, files, o)
 	if reviewed != "" && reviewedPatch(st) != reviewed {
 		reviewed = "" // the checkout changed while the reviewer ran: that review covers no known change
 	}
@@ -656,6 +510,21 @@ func recordDiffRound(ctx context.Context, rs []Reviewer, st reviewFile, diff []b
 		return nil
 	})
 	return st, usage, err
+}
+
+func collectDiffReports(ctx context.Context, rs []Reviewer, st, previous reviewFile, diff []byte, files []string, o ReviewOptions) ([]reviewReport, wire.Usage) {
+	reports := diffReports(ctx, rs, st, previous, diff, files, o)
+	var usage wire.Usage
+	for i, rep := range reports {
+		usage = sumReviewUsage(usage, rep.Usage)
+		if slices.ContainsFunc(reports[:i], func(p reviewReport) bool { return p.Run.Agent == rep.Run.Agent }) {
+			reports[i].Run.ID = rep.Run.Agent + "+" + strconv.Itoa(i+1) // two hops of one agent keep distinct finding ids
+		}
+	}
+	if n := mergeLensDuplicates(reports); n > 0 {
+		fmt.Fprintf(os.Stderr, "review: merged %d duplicate findings across reviewers\n", n)
+	}
+	return reports, usage
 }
 
 // reviewedPatch is the patch id of what the checkout holds now against the ledger's base, "" when it cannot be read.
@@ -722,6 +591,14 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if err != nil {
 		return reviewFile{}, nil, "", err
 	}
+	st, err := startNewReview(ctx, root, head, base, usedLaneBase, pinned)
+	if err == nil && o.NoShard {
+		patch = st.applyFinalDelta(ctx, root, patch)
+	}
+	return st, patch, snap, err
+}
+
+func startNewReview(ctx context.Context, root, head, base string, usedLaneBase, pinned bool) (reviewFile, error) {
 	st, err := startReview(ctx, root, head, base)
 	if err == nil && usedLaneBase {
 		st.LaneBase = true
@@ -730,14 +607,15 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if pinned {
 		st.headSHA = head
 	}
-	if err == nil && o.NoShard {
-		prev, ok := st.previousReview()
-		if ok {
-			st.prior = &prev
-		}
-		patch = finalDelta(ctx, root, prev, ok, st.headSHA, patch)
+	return st, err
+}
+
+func (st *reviewFile) applyFinalDelta(ctx context.Context, root string, patch []byte) []byte {
+	prev, ok := st.previousReview()
+	if ok {
+		st.prior = &prev
 	}
-	return st, patch, snap, err
+	return finalDelta(ctx, root, prev, ok, st.headSHA, patch)
 }
 
 // openScopeDiff builds scope's diff and verifies the checkout snapshot against base..head for base scopes.
@@ -779,6 +657,17 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 		return st, nil, "", err
 	}
 	head, _ := headOf(ctx, root)
+	patch, snap, pinned, err := resumeDiff(ctx, root, cwd, st, head)
+	if pinned {
+		st.headSHA = head
+	}
+	if err == nil {
+		patch = deltaReviewAt(ctx, root, st.ReviewedTree, st.headSHA, patch)
+	}
+	return st, patch, snap, err
+}
+
+func resumeDiff(ctx context.Context, root, cwd string, st reviewFile, head string) ([]byte, string, bool, error) {
 	var patch []byte
 	pinned := false
 	base := cmp.Or(st.Base, st.Head)
@@ -796,13 +685,7 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 	if err == nil && pinned && snap != "" && patchOfRange(root, base, head) != snap {
 		snap = ""
 	}
-	if pinned {
-		st.headSHA = head
-	}
-	if err == nil {
-		patch = deltaReviewAt(ctx, root, st.ReviewedTree, st.headSHA, patch)
-	}
-	return st, patch, snap, err
+	return patch, snap, pinned, err
 }
 
 // repoIdentity names the repository a checkout belongs to; linked worktrees of one repo share it.
@@ -1037,22 +920,6 @@ func (st *reviewFile) recordSpan(finding, span string) error {
 	return st.recordFix(finding, s)
 }
 
-// parseSpan reads "path:start-end" with a repo-relative path and 1 <= start <= end.
-func parseSpan(s string) (fixSpan, error) {
-	bad := fmt.Errorf("review: --span %q is not path:start-end", s)
-	i := strings.LastIndex(s, ":")
-	if i < 1 || !filepath.IsLocal(s[:i]) {
-		return fixSpan{}, bad
-	}
-	a, b, ok := strings.Cut(s[i+1:], "-")
-	start, err1 := strconv.Atoi(a)
-	end, err2 := strconv.Atoi(b)
-	if !ok || err1 != nil || err2 != nil || start < 1 || end < start {
-		return fixSpan{}, bad
-	}
-	return fixSpan{File: filepath.ToSlash(s[:i]), Start: start, End: end}, nil
-}
-
 // ReviewRoundStatus is `review round`: the ledger's status text, the whole ledger as JSON, or "md": the report file.
 func ReviewRoundStatus(id, format string, w io.Writer) error {
 	st, err := loadReview(id)
@@ -1099,102 +966,4 @@ func decodeTree(b []byte, st *reviewFile) string {
 		return ""
 	}
 	return st.Tree
-}
-
-// reviewReportPath is where `review round --format md` writes the report: reports/ in the store, one per ledger.
-func reviewReportPath(id string) string {
-	return paths.MemorySub("reports", memory.DatedName("review-"+id, time.Now())+".md")
-}
-
-// findingReviewer is the reviewer part of a finding id "<reviewer>-<round>-<n>".
-func findingReviewer(id string) string {
-	for range 2 {
-		if i := strings.LastIndex(id, "-"); i > 0 {
-			id = id[:i]
-		}
-	}
-	return id
-}
-
-// reportFindings is every finding once (its newest state), escalations first, then by severity, most severe first.
-func (st *reviewFile) reportFindings() []roundFinding {
-	var all []roundFinding
-	for _, r := range st.Rounds {
-		for _, f := range r.Findings {
-			if i := slices.IndexFunc(all, func(p roundFinding) bool { return p.ID == f.ID }); i >= 0 {
-				all[i] = f
-			} else {
-				all = append(all, f)
-			}
-		}
-	}
-	rank := func(f roundFinding) int {
-		if f.Resolution == "escalate" {
-			return -int(severity.Critical) - 1
-		}
-		return -int(severity.Of(f.Severity))
-	}
-	slices.SortStableFunc(all, func(a, b roundFinding) int { return cmp.Compare(rank(a), rank(b)) })
-	return all
-}
-
-func reportFinding(b *strings.Builder, f roundFinding) {
-	fmt.Fprintf(b, "- **%s** `%s` reviewer %s, `%s:%d`: %s\n", f.Severity, f.ID, findingReviewer(f.ID), f.File, f.Line, oneLine(f.Claim))
-	how := cmp.Or(f.Resolution, "open")
-	if f.Cite != "" {
-		how += ", cite `" + f.Cite + "`"
-	}
-	if s := f.FixSpan; s != nil {
-		how += fmt.Sprintf(", edit `%s:%d-%d`", s.File, s.Start, s.End)
-	}
-	fmt.Fprintf(b, "  - resolution: %s\n", how)
-}
-
-// markdown is the ledger's report: target, findings, rounds, settled and suppressed rows, stop reason and counts.
-func (st *reviewFile) markdown() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Review %s\n\nTarget: `%s`\nDiff range: `%s..%s`\n", st.ID, cmp.Or(st.Tree, st.Repo, "unknown"), cmp.Or(st.Base, st.Head), st.Head)
-	counts := map[string]int{}
-	findings := st.reportFindings()
-	for _, f := range findings {
-		counts[cmp.Or(f.Resolution, "open")]++
-	}
-	reason, done := st.stop()
-	state := "open"
-	if counts["open"] == 0 {
-		state = "resolved"
-	}
-	fmt.Fprintf(&b, "\nStatus: %s\nStop: %s\nCounts: fixed %d, contested %d, escalated %d, techdebt %d, open %d\n",
-		state, cmp.Or(map[bool]string{true: reason}[done], "none, continue"), counts["fix"], counts["contest"], counts["escalate"], counts[resTechdebt], counts["open"])
-	b.WriteString("\n## Findings\n\n")
-	for _, f := range findings {
-		reportFinding(&b, f)
-	}
-	b.WriteString("\n## Rounds\n\n")
-	for _, r := range st.Rounds {
-		fmt.Fprintf(&b, "- round %d, phase %s, family %s\n", r.N, cmp.Or(r.Phase, "other"), cmp.Or(r.Family, "unknown"))
-		for _, v := range r.Reviewers {
-			fmt.Fprintf(&b, "  - %s %s: %s\n", v.Agent, v.Model, v.Status)
-		}
-	}
-	b.WriteString("\n## Settled\n\n")
-	for _, f := range st.Settled {
-		fmt.Fprintf(&b, "- `%s` `%s:%d` %s (%s)\n", f.ID, f.File, f.Line, oneLine(f.Claim), cmp.Or(f.Resolution, "settled"))
-	}
-	b.WriteString("\n## Suppressed\n\n")
-	for _, r := range st.Rounds {
-		for _, s := range r.Suppressed {
-			fmt.Fprintf(&b, "- round %d %s `%s:%d` (settled %s) %s\n", r.N, s.Severity, s.File, s.Line, s.SettledID, oneLine(s.Claim))
-		}
-	}
-	return b.String()
-}
-
-// writeReviewReport writes the Markdown report and returns its path.
-func writeReviewReport(st *reviewFile) (string, error) {
-	path := reviewReportPath(st.ID)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	return path, paths.AtomicWrite(path, []byte(memory.FormatMarkdown(st.markdown())), 0o644) // as memory fmt would
 }
