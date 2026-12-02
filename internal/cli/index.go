@@ -239,19 +239,15 @@ func cmdIndexSearch(args []string) int {
 	maxSec := fs.Int("max", 0, "maximum sections to return (default from rules/manifest.json)")
 	includeCore := fs.Bool("all", false, "include always-loaded core sections in results")
 	replay := fs.Bool("replay", false, "replay the injection log: sections injected, later used, used rate")
+	orphans := fs.Bool("orphans", false, "list rules, references and skills no other indexed file links to")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
-	if *replay {
-		st, err := instruction.ReplayEval()
-		if err != nil {
-			return helptext.Fail("index search --replay: %v", err)
-		}
-		if *format == helptext.JSON {
-			return helptext.WriteJSONOrFail("index search", st)
-		}
-		fmt.Printf("injected %d, used %d (%.1f%%), deepest used rank %d\n", st.Injected, st.Used, 100*st.UsedRate, st.MaxUsedRank)
-		return 0
+	switch {
+	case *replay:
+		return printReplay(*format == helptext.JSON)
+	case *orphans:
+		return printOrphans(*format == helptext.JSON)
 	}
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if query == "" && len(filePaths) == 0 {
@@ -273,6 +269,41 @@ func cmdIndexSearch(args []string) int {
 		return 0
 	}
 	fmt.Print(strings.TrimLeft(instruction.FormatGuidance(hits), "\n"))
+	return 0
+}
+
+// printReplay is `index search --replay`: the injection log's injected and later-used section counts.
+func printReplay(asJSON bool) int {
+	st, err := instruction.ReplayEval()
+	if err != nil {
+		return helptext.Fail("index search --replay: %v", err)
+	}
+	if asJSON {
+		return helptext.WriteJSONOrFail("index search", st)
+	}
+	fmt.Printf("injected %d, used %d (%.1f%%), deepest used rank %d\n", st.Injected, st.Used, 100*st.UsedRate, st.MaxUsedRank)
+	return 0
+}
+
+// printOrphans is `index search --orphans`: the indexed docs no other indexed file links to, one path per line.
+func printOrphans(asJSON bool) int {
+	root := indexRoot()
+	rows, err := instruction.Build(root)
+	if err != nil {
+		return helptext.Fail("index search --orphans: %v", err)
+	}
+	var files []string
+	for _, r := range instruction.Orphans(root, rows) {
+		if rel, err := filepath.Rel(root, r.File); err == nil {
+			files = append(files, filepath.ToSlash(rel))
+		}
+	}
+	if asJSON {
+		return helptext.WriteJSONOrFail("index search", files)
+	}
+	for _, f := range files {
+		fmt.Println(f)
+	}
 	return 0
 }
 
@@ -305,7 +336,8 @@ func instructionIndexSpec() *helptext.Node {
 		Sub: map[string]*helptext.Node{
 			"search": {Flags: []helptext.Flag{
 				helptext.BoolFlag("all"), helptext.ValuedFlag("budget", nil), helptext.CompletionFormatFlag(),
-				helptext.ValuedFlag("max", nil), helptext.ValuedFlag("path", nil), helptext.BoolFlag("replay"),
+				helptext.ValuedFlag("max", nil), helptext.BoolFlag("orphans"), helptext.ValuedFlag("path", nil),
+				helptext.BoolFlag("replay"),
 				helptext.ValuedFlag("role", nil),
 			}},
 			"migrate": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("sync")}},
