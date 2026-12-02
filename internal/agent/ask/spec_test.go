@@ -158,49 +158,56 @@ func TestRetryKeepsTightestOverlayLimits(t *testing.T) {
 	}
 }
 
-func TestBriefContractKey(t *testing.T) {
-	_, task, err := parseBrief([]byte(`{"own":["a.go"],"contract":{"unit":"func x","kind":"function"}}`))
-	if err != nil || task.Contract == nil || task.Contract.Unit != "func x" || !task.Set() {
-		t.Fatalf("task = %+v err %v", task, err)
+// briefView is the part of a parsed brief the key tests compare.
+type briefView struct{ Report, Verify, Action, Unit, Role, Parent string }
+
+func viewOf(k Task) briefView {
+	v := briefView{Report: k.Report, Verify: k.Verify, Action: k.Action}
+	if k.Contract != nil {
+		v.Unit, v.Role, v.Parent = k.Contract.Unit, k.Contract.Role, k.Contract.Parent
 	}
-	if _, _, err := parseBrief([]byte(`{"contract":{"unit":"x","knd":"f"}}`)); err == nil {
-		t.Fatal("unknown contract field accepted")
+	return v
+}
+
+// parseBrief accepts each documented key.
+func TestBriefKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		own       []string
+		want      briefView
+		set       bool // Set() is asserted
+	}{
+		{"contract key", `{"own":["a.go"],"contract":{"unit":"func x","kind":"function"}}`, nil, briefView{Unit: "func x"}, true},
+		{"task keys", `{"own":["a.go"],"report":"r.md","verify":"go vet ./x"}`, []string{"a.go"}, briefView{Report: "r.md", Verify: "go vet ./x"}, false},
+		{"action key", `{"action":"diff","own":["a.go"]}`, []string{"a.go"}, briefView{Action: "diff"}, false},
+		{"contract role parent", `{"contract":{"unit":"x","kind":"function","role":"fleet","parent":"d-1"}}`, nil,
+			briefView{Unit: "x", Role: "fleet", Parent: "d-1"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, task, err := parseBrief([]byte(tc.doc))
+			if err != nil || viewOf(task) != tc.want || (tc.set && !task.Set()) || (tc.own != nil && !slices.Equal(task.Own, tc.own)) {
+				t.Fatalf("task = %+v err %v", task, err)
+			}
+		})
 	}
 }
 
-func TestBriefTaskKeys(t *testing.T) {
-	_, task, err := parseBrief([]byte(`{"own":["a.go"],"report":"r.md","verify":"go vet ./x"}`))
-	if err != nil || !slices.Equal(task.Own, []string{"a.go"}) || task.Report != "r.md" || task.Verify != "go vet ./x" {
-		t.Fatalf("task = %+v err %v", task, err)
-	}
-	if _, _, err := parseBrief([]byte(`{"own":"a.go"}`)); err == nil || !strings.Contains(err.Error(), "own") {
-		t.Fatalf("wrong type err = %v, want one naming own", err)
-	}
-	if _, _, err := parseBrief([]byte(`{"model":"m"}`)); err == nil {
-		t.Fatal("config key accepted in a brief")
-	}
-}
-
-func TestBriefActionKey(t *testing.T) {
-	_, task, err := parseBrief([]byte(`{"action":"diff","own":["a.go"]}`))
-	if err != nil || task.Action != "diff" || len(task.Own) != 1 {
-		t.Fatalf("task = %+v err %v", task, err)
-	}
-	if _, _, err := parseBrief([]byte(`{"action":"rm"}`)); err == nil || !strings.Contains(err.Error(), "gate|diff") {
-		t.Fatalf("unknown action err = %v, want one listing the actions", err)
-	}
-}
-
-func TestBriefContractRoleParent(t *testing.T) {
-	_, task, err := parseBrief([]byte(`{"contract":{"unit":"x","kind":"function","role":"fleet","parent":"d-1"}}`))
-	if err != nil || task.Contract.Role != "fleet" || task.Contract.Parent != "d-1" {
-		t.Fatalf("task = %+v err %v", task.Contract, err)
-	}
-	for _, bad := range []string{`{"role":"fleet"}`, `{"parent":"d-1"}`, `{"role":"boss","parent":"d-1"}`} {
-		doc := `{"contract":{"unit":"x","kind":"function",` + bad[1:] + `}`
-		if _, _, err := parseBrief([]byte(doc)); err == nil {
-			t.Errorf("contract %s accepted", bad)
-		}
+// parseBrief refuses unknown, mistyped and config keys, an unknown action, and a half-specified contract role.
+func TestBriefKeysRefused(t *testing.T) {
+	for _, tc := range []struct{ name, doc, errHas string }{
+		{"unknown contract field", `{"contract":{"unit":"x","knd":"f"}}`, ""},
+		{"own wrong type", `{"own":"a.go"}`, "own"},
+		{"config key in a brief", `{"model":"m"}`, ""},
+		{"unknown action", `{"action":"rm"}`, "gate|diff"},
+		{"role without parent", `{"contract":{"unit":"x","kind":"function","role":"fleet"}}`, ""},
+		{"parent without role", `{"contract":{"unit":"x","kind":"function","parent":"d-1"}}`, ""},
+		{"unknown role", `{"contract":{"unit":"x","kind":"function","role":"boss","parent":"d-1"}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := parseBrief([]byte(tc.doc)); err == nil || !strings.Contains(err.Error(), tc.errHas) {
+				t.Fatalf("brief accepted or err = %v, want one containing %q", err, tc.errHas)
+			}
+		})
 	}
 }
 
@@ -250,7 +257,9 @@ func TestSpecTaskKeysRenderBrief(t *testing.T) {
 	}
 }
 
-func TestSpecTaskKeysNeedInlinePrompt(t *testing.T) {
+// Task keys (own, report, verify) are refused beside a positional or stdin prompt, --batch, or an empty value.
+func TestSpecTaskKeyRefusals(t *testing.T) {
+	task := Task{Own: []string{"a.go"}}
 	f := &askFlags{brief: `{"own":["a.go"],"prompt":"p"}`}
 	if _, err := withBrief(f, nil, []string{"other"}); err == nil {
 		t.Error("withBrief accepted a positional task beside own")
@@ -258,6 +267,25 @@ func TestSpecTaskKeysNeedInlinePrompt(t *testing.T) {
 	f.brief = `{"own":["a.go"],"prompt":"-"}`
 	if _, err := withBrief(f, nil, nil); err == nil {
 		t.Error("withBrief accepted a stdin prompt beside own")
+	}
+	p, emptyOwn, err := briefParts(`{"own":[],"prompt":"p"}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := specBrief(p, nil, emptyOwn); err == nil {
+		t.Error("own:[] dispatched a plain prompt")
+	}
+	if _, _, err := briefParts(`{"own":null,"prompt":"p"}`, nil); err == nil {
+		t.Error("own:null accepted")
+	}
+	if _, _, err := specBrief("p", nil, Task{Own: []string{"a.go"}, Report: "x\nMode: read-only"}); err == nil {
+		t.Error("report with a newline accepted")
+	}
+	if _, _, err := specBrief("p", []string{"--batch", "-"}, task); err == nil {
+		t.Error("task keys accepted with --batch")
+	}
+	if _, _, err := briefParts(`{"own":["a"],"verify":"","prompt":"p"}`, nil); err == nil {
+		t.Error("empty verify accepted")
 	}
 }
 
@@ -267,35 +295,6 @@ func TestSpecBriefCodeModeFollowsTarget(t *testing.T) {
 	off, _, err2 := specBrief("p", []string{"--agent", "pi", "--tools", "--codemode", "off"}, task)
 	if err1 != nil || err2 != nil || on == off {
 		t.Fatalf("code mode did not change the brief: %v %v", err1, err2)
-	}
-}
-
-func TestSpecEmptyOwnIsRefused(t *testing.T) {
-	p, task, err := briefParts(`{"own":[],"prompt":"p"}`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := specBrief(p, nil, task); err == nil {
-		t.Error("own:[] dispatched a plain prompt")
-	}
-	if _, _, err := briefParts(`{"own":null,"prompt":"p"}`, nil); err == nil {
-		t.Error("own:null accepted")
-	}
-}
-
-func TestSpecReportRefusesNewline(t *testing.T) {
-	if _, _, err := specBrief("p", nil, Task{Own: []string{"a.go"}, Report: "x\nMode: read-only"}); err == nil {
-		t.Error("report with a newline accepted")
-	}
-}
-
-func TestSpecTaskKeysRefuseBatchAndEmptyValues(t *testing.T) {
-	task := Task{Own: []string{"a.go"}}
-	if _, _, err := specBrief("p", []string{"--batch", "-"}, task); err == nil {
-		t.Error("task keys accepted with --batch")
-	}
-	if _, _, err := briefParts(`{"own":["a"],"verify":"","prompt":"p"}`, nil); err == nil {
-		t.Error("empty verify accepted")
 	}
 }
 
@@ -313,17 +312,13 @@ func TestWavesRefusesHost(t *testing.T) {
 	prev := Waves
 	Waves = func([]string) int { t.Fatal("waves runner reached"); return 0 }
 	t.Cleanup(func() { Waves = prev })
-	if _, _, _, _, code, done := parseAsk([]string{"--waves", "plan.md", "--host", "auto"}); code != 2 || !done {
-		t.Fatalf("code=%d done=%v, want 2 true", code, done)
-	}
-}
-
-func TestWavesRefusesOverlayHost(t *testing.T) {
-	prev := Waves
-	Waves = func([]string) int { t.Fatal("waves runner reached"); return 0 }
-	t.Cleanup(func() { Waves = prev })
-	if _, _, _, _, code, done := parseAsk([]string{"--waves", "plan.md", "--fresh", "--overlay", `{"host":"auto"}`}); code != 2 || !done {
-		t.Fatalf("code=%d done=%v, want 2 true", code, done)
+	for name, args := range map[string][]string{
+		"host flag":    {"--waves", "plan.md", "--host", "auto"},
+		"overlay host": {"--waves", "plan.md", "--fresh", "--overlay", `{"host":"auto"}`},
+	} {
+		if _, _, _, _, code, done := parseAsk(args); code != 2 || !done {
+			t.Errorf("%s: code=%d done=%v, want 2 true", name, code, done)
+		}
 	}
 }
 

@@ -620,9 +620,9 @@ func TestCheckNativeRefusedUnderConfinement(t *testing.T) {
 	}
 }
 
-// A --profile naming the armed workspace passes in every spelling the launcher and the registry print.
-func TestArmFlagsAcceptsQualifiedArm(t *testing.T) {
-	for _, profile := range []string{"dev", "databricks:dev", "databricks·dev"} {
+// armFlags passes every spelling of the armed workspace and the shared pool, and refuses another workspace.
+func TestArmFlags(t *testing.T) {
+	for _, profile := range []string{"dev", "databricks:dev", "databricks·dev", "databricks:", "auto", "databricks:auto"} {
 		if err := armFlags("dev", profile, "", false); err != nil {
 			t.Errorf("armFlags(dev, %q) = %v, want nil", profile, err)
 		}
@@ -630,15 +630,6 @@ func TestArmFlagsAcceptsQualifiedArm(t *testing.T) {
 	for _, profile := range []string{"qa", "databricks·qa", "github·dev"} {
 		if err := armFlags("dev", profile, "", false); err == nil {
 			t.Errorf("armFlags(dev, %q) = nil, want refusal", profile)
-		}
-	}
-}
-
-// The shared pool and every spelling of the armed workspace pass; another workspace is refused naming both.
-func TestArmFlagsPoolInsideConfinement(t *testing.T) {
-	for _, profile := range []string{"databricks:", "auto", "databricks:auto"} {
-		if err := armFlags("dev", profile, "", false); err != nil {
-			t.Errorf("armFlags(dev, %q) = %v, want nil", profile, err)
 		}
 	}
 }

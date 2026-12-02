@@ -1129,17 +1129,23 @@ func TestResumeForwardsProfile(t *testing.T) {
 	}
 }
 
-// Every usage failure in --format json mode prints one parseable error envelope and keeps its exit code.
+// Usage failures in --format json print one parseable error envelope and keep their exit code (unknown --profile: 1).
 func TestJSONModeFailuresPrintEnvelope(t *testing.T) {
-	cases := []struct {
+	type row struct {
 		name string
 		argv []string
 		code int
-	}{
-		{"conflicting tools flags", []string{"ask", "--format", "json", "--tools", "--no-tools", "hi"}, 2},
-		{"invalid fallback", []string{"ask", "--format", "json", "--fallback", "bogus", "hi"}, 2},
-		{"missing prompt", []string{"ask", "--format", "json"}, 2},
-		{"retry of unknown id", []string{"ask", "--format", "json", "--retry", "no-such-id"}, 1},
+		kind string // "" skips the kind check
+	}
+	cases := []row{
+		{"conflicting tools flags", []string{"ask", "--format", "json", "--tools", "--no-tools", "hi"}, 2, "usage"},
+		{"invalid fallback", []string{"ask", "--format", "json", "--fallback", "bogus", "hi"}, 2, "usage"},
+		{"missing prompt", []string{"ask", "--format", "json"}, 2, "usage"},
+		{"retry of unknown id", []string{"ask", "--format", "json", "--retry", "no-such-id"}, 1, ""},
+	}
+	for _, name := range []string{"claude", "codex", "copilot", "gemini", "opencode"} {
+		cases = append(cases, row{"unknown profile " + name,
+			[]string{"ask", "--agent", name, "--profile", "nosuch", "--fallback", "none", "--format", "json", "x"}, 1, "usage"})
 	}
 	cliEnv(t)
 	cliFakes(t)
@@ -1157,8 +1163,11 @@ func TestJSONModeFailuresPrintEnvelope(t *testing.T) {
 			if !ok || e["message"] == "" {
 				t.Fatalf("error = %#v, want {kind,message}", env["error"])
 			}
-			if c.name != "retry of unknown id" && e["kind"] != "usage" {
-				t.Errorf("error.kind = %v, want usage", e["kind"])
+			if m, _ := e["message"].(string); m == "" {
+				t.Errorf("error.message = %v, want non-empty", e["message"])
+			}
+			if c.kind != "" && e["kind"] != c.kind {
+				t.Errorf("error.kind = %v, want %s: %s", e["kind"], c.kind, out)
 			}
 		})
 	}
@@ -1172,31 +1181,6 @@ func TestPrepareExitCodePrefixedPin(t *testing.T) {
 	_, err := agent.ResolveModel(nil, q.Route, q.Model, q, time.Now())
 	if got := prepareExitCode(err); got != 2 {
 		t.Errorf("prepareExitCode(%v) = %d, want 2", err, got)
-	}
-}
-
-// An unknown --profile is a caller error: all five agents report an error envelope of kind usage, not fatal.
-func TestUnknownProfileErrorEnvelopeIsUsageKindForAllAgents(t *testing.T) {
-	cliEnv(t)
-	cliFakes(t)
-	for _, name := range []string{"claude", "codex", "copilot", "gemini", "opencode"} {
-		t.Run(name, func(t *testing.T) {
-			code, out, stderr := runCLI(t, "ask", "--agent", name, "--profile", "nosuch", "--fallback", "none", "--format", "json", "x")
-			if code != 1 {
-				t.Errorf("exit = %d, want 1\nstderr: %s", code, stderr)
-			}
-			env := decodeEnvelope(t, out)
-			if env["status"] != "error" {
-				t.Errorf("status = %v, want error", env["status"])
-			}
-			e, _ := env["error"].(map[string]any)
-			if e["kind"] != "usage" {
-				t.Errorf("error.kind = %v, want usage: %s", e["kind"], out)
-			}
-			if m, _ := e["message"].(string); m == "" {
-				t.Errorf("error.message = %v, want non-empty", e["message"])
-			}
-		})
 	}
 }
 
