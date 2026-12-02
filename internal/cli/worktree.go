@@ -52,10 +52,8 @@ Rebase in the lane; a conflict aborts it, keeps the lane as it was, exits 3.
 Task lanes join their collector without per-lane review. Review the combined
 patch once; land checks the collector's clean ledger against its current tree.
 Independent lanes need their own clean ledger (review loop --base <base>).
-Go lane gate: build, vet, lint and changed-package tests on the rebased tree.
-Then queue go test over changed + importing packages at the head. Join a queued
-run; if one has started, queue one rerun on the newest head.
-A failure never reverts the land; fixes land as new commits.
+Go lane gate: build, vet, lint and one go test over the changed + importing
+packages on the rebased tree, before the fast-forward; a failure lands nothing.
 worktree checks --passed shows the newest passed audit head and push command.
 --verify sets the gate, else one is detected (Makefile test, go.mod, pyproject,
 package.json, Cargo.toml); --full-verify runs the full gate in the lane.
