@@ -491,9 +491,9 @@ var shaTail = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(?:\s*\([0-9a-f]{7,40}\)|\s+(?:—|--|-)\s+[0-9a-f]{7,40})((?:\s*<!--.*?-->)*)\s*$`)
 })
 
-// struckLine matches one line struckLines wrote: its ~~ wrapping and, on the last line, the superseded reason.
+// struckLine matches one line struckLines wrote (or the older `[ ]` … superseded form): ~~ wrapping and the reason.
 var struckLine = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(\s*(?:[-*] \[ \] )?)~~(.*?)~~(?: — superseded: .*)?$`)
+	return regexp.MustCompile(`^(\s*(?:[-*] \[[ xX]\] )?)~~(.*?)~~(?: — (?:superseded|CANCELED): .*)?$`)
 })
 
 // Reopen unticks taskID, drops its sha and marks root's trunk tip so only a later commit re-ticks it; or unstrikes it.
@@ -513,10 +513,14 @@ func reopenAt(planPath, taskID, at string, seen []string) error {
 			return lines
 		}
 		if t.Dropped {
-			span := slices.DeleteFunc(slices.Clone(lines[t.Start:t.End+1]), func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "— superseded:") })
+			span := slices.DeleteFunc(slices.Clone(lines[t.Start:t.End+1]), func(l string) bool {
+				l = strings.TrimSpace(l)
+				return strings.HasPrefix(l, "— superseded:") || strings.HasPrefix(l, "— CANCELED:")
+			})
 			for i, l := range span {
 				span[i] = struckLine().ReplaceAllString(l, "${1}${2}")
 			}
+			span[0] = boxRe().ReplaceAllString(span[0], "${1} ${2}") // an unstruck CANCELED line reopens unticked
 			return slices.Concat(lines[:t.Start], span, lines[t.End+1:])
 		}
 		if !t.Done {
@@ -589,7 +593,7 @@ func CheckOpen(planPath, taskID string) error {
 // strikeWidth is the column cap of a struck task's lines.
 const strikeWidth = 120
 
-// Strike wraps taskID's text in ~~…~~, one wrapped line each, and appends " — superseded: <reason>".
+// Strike marks taskID CANCELED: `[x]`, its text wrapped in ~~…~~ per line, and " — CANCELED: <reason>".
 func Strike(planPath, taskID, reason string) error {
 	_, err := strikeWrote(planPath, taskID, reason)
 	return err
@@ -622,9 +626,9 @@ func strikeWrote(planPath, taskID, reason string) (wrote bool, err error) {
 // struckLines re-flows a task's lines into ~~-wrapped lines of at most strikeWidth columns, ending in the reason.
 func struckLines(task []string, reason string) []string {
 	m := checkLine().FindStringSubmatch(task[0])
-	head := m[1] + "- [ ] "
+	head := m[1] + "- [x] " // CANCELED: ticked and struck (R1)
 	if strings.HasPrefix(strings.TrimSpace(task[0]), "*") {
-		head = m[1] + "* [ ] "
+		head = m[1] + "* [x] "
 	}
 	pad := strings.Repeat(" ", len(m[1])+2)
 	words := strings.Fields(m[3])
@@ -644,7 +648,7 @@ func struckLines(task []string, reason string) []string {
 		cur = append(cur, w)
 	}
 	flush()
-	tail := " — superseded: " + reason
+	tail := " — CANCELED: " + reason
 	if last := out[len(out)-1]; utf8.RuneCountInString(last)+utf8.RuneCountInString(tail) <= strikeWidth {
 		out[len(out)-1] = last + tail
 	} else {

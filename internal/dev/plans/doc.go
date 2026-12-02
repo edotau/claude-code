@@ -154,3 +154,27 @@ func MarkLane(planPath, taskID, lane, sha string) (wrote bool, err error) {
 	})
 	return wrote && err == nil, err
 }
+
+// MarkInProgress appends "— IN_PROGRESS" to open task taskID; a done tick or strike clears it with the other notes.
+func MarkInProgress(planPath, taskID string) (wrote bool, err error) {
+	err = editTask(planPath, taskID, func(t Task, lines []string) []string {
+		if !open(t) || t.InProgress {
+			return lines
+		}
+		wrote = true
+		lines[t.End] = appendSuffix(lines[t.End], " — IN_PROGRESS")
+		return lines
+	})
+	return wrote && err == nil, err
+}
+
+// Awaiting lists p's IN_PROGRESS tasks whose leaf has handed back (no live claim): main must mark DONE or CANCELED.
+func Awaiting(p Plan) []string {
+	var ids []string
+	for _, t := range p.Tasks {
+		if open(t) && t.InProgress && t.Claim == "" {
+			ids = append(ids, cmp.Or(t.ID, t.Title))
+		}
+	}
+	return ids
+}

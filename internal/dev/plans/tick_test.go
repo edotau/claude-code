@@ -162,7 +162,7 @@ func TestPlanTaskOps(t *testing.T) {
 		}
 	}
 	p := parseBytes(plan, []byte(got))
-	if len(p.Tasks) != 3 || !p.Tasks[1].Dropped || p.Tasks[1].ID != "1.2" || p.Tasks[2].Dropped || !strings.HasSuffix(strings.TrimSpace(got[:strings.Index(got, "- [ ] 1.3")]), "superseded: folded into 1.1") {
+	if len(p.Tasks) != 3 || !p.Tasks[1].Dropped || p.Tasks[1].ID != "1.2" || p.Tasks[2].Dropped || !strings.HasSuffix(strings.TrimSpace(got[:strings.Index(got, "- [ ] 1.3")]), "CANCELED: folded into 1.1") {
 		t.Fatalf("strike shape:\n%s", got)
 	}
 	if s := summarize(p); s.Total != 2 || s.Dropped != 1 {
@@ -568,7 +568,7 @@ func TestStrikeWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(plan)
-	if !strings.Contains(string(b), "superseded: obsolete — evidence: note:a.md") {
+	if !strings.Contains(string(b), "CANCELED: obsolete — evidence: note:a.md") {
 		t.Errorf("plan = %q", b)
 	}
 }

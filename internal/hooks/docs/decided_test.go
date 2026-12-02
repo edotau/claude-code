@@ -35,7 +35,7 @@ func TestStrikeDecidedExactTaskOnce(t *testing.T) {
 	note := tick()
 	got := readPlanFile(t, plan)
 	if !strings.Contains(got, "- [ ] 1.1 Keep owns: a.go\n") || !strings.Contains(got, "~~1.2 Drop owns: b.go~~") ||
-		!strings.Contains(got, "— superseded: superseded — evidence: note:"+memory.TagEventsPath(session)) ||
+		!strings.Contains(got, "— CANCELED: superseded — evidence: note:"+memory.TagEventsPath(session)) ||
 		!strings.Contains(got, "[x] 1.3 Done") {
 		t.Fatalf("plan after the decisions:\n%s", got)
 	}

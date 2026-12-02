@@ -97,7 +97,7 @@ func TestAuditStrikesProcessStepsOfAStruckPlan(t *testing.T) {
 	plan := filepath.Join(Home(repo), "2026-10-04-d.md")
 	writeFile(t, plan, "- [ ] ~~1.1 Gone~~\n- [ ] Full suite once\n- [ ] Handoff\n")
 	got, err := Audit(context.Background(), repo, AuditOpts{})
-	if err != nil || len(got.Changed) != 2 || strings.Count(readFile(t, plan), "~~ — superseded: plan closed: every build task struck") != 2 {
+	if err != nil || len(got.Changed) != 2 || strings.Count(readFile(t, plan), "~~ — CANCELED: plan closed: every build task struck") != 2 {
 		t.Fatalf("closing steps strike with the reason: %+v %v\n%s", got.Changed, err, readFile(t, plan))
 	}
 }

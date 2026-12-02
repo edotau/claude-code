@@ -18,8 +18,11 @@ type AutofillResult struct {
 	Sent, Held, Lines []string
 }
 
-// Autofill sends nothing in the default build: each ready task becomes a held notice for main to dispatch.
+// Autofill sends nothing in the default build: with a free slot, each ready task becomes a held notice for main.
 func Autofill(in AutofillInput) AutofillResult {
+	if in.Slots <= 0 { // as the tagged build: no free slot, no notice
+		return AutofillResult{}
+	}
 	rep, err := Ready(in.ReadyInput)
 	if err != nil {
 		return AutofillResult{Lines: []string{"plans: ready tasks unread: " + err.Error()}}

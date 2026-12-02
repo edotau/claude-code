@@ -67,7 +67,7 @@ var (
 // Tick advances named tasks after commits land on main, strikes decided ones, then lists the ready ones; advisory.
 func Tick(in *core.Input) core.Result {
 	res := tickEvent(in)
-	res.Context = core.JoinContext(res.Context, strings.Join(strikeDecided(in), "\n"))
+	res.Context = core.JoinContext(res.Context, strings.Join(strikeDecided(in), "\n"), awaitingNote(in))
 	cmd := in.ToolCommand()
 	if !strings.Contains(res.Context, "plans: ticked") && (in.ToolFailed() || !planDone().MatchString(cmd)) {
 		return res
@@ -89,6 +89,21 @@ func Tick(in *core.Input) core.Result {
 	}
 	res.Context = core.JoinContext(res.Context, strings.Join(lines, "\n"))
 	return res
+}
+
+// awaitingNote reminds main, on every Bash call, of IN_PROGRESS tasks whose leaf handed back unconfirmed; never blocks.
+func awaitingNote(in *core.Input) string {
+	if in.ToolName != "Bash" {
+		return ""
+	}
+	var lines []string
+	for _, c := range planCands(in.CWD, "") {
+		for _, id := range plans.Awaiting(c.parsed) {
+			lines = append(lines, fmt.Sprintf("plans: %s returned, not confirmed: claude-code plan task %q --plan %s --done --sha <hash> (or --strike <why>)",
+				id, id, c.plan))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // commitTargets are the trees cmd's commit, merge, pull and worktree-commit calls run in, then cwd; "" is unknowable.
@@ -387,6 +402,9 @@ func writePlanClaim(in *core.Input, id string, c planCand, task plans.Task) erro
 	if err := plans.ClaimFree(c.plan, taskKey(task), text); err != nil {
 		return fmt.Errorf("plan-claim: %w", err)
 	}
+	if _, err := plans.MarkInProgress(c.plan, taskKey(task)); err != nil {
+		return fmt.Errorf("plan-claim: in progress: %w", err)
+	}
 	if err := recordClaim(id, c.plan); err != nil {
 		return fmt.Errorf("plan-claim: record: %w", err)
 	}
@@ -413,7 +431,7 @@ func ClearPlanClaim(cwd, id string) error {
 	for _, c := range planCands(cwd, string(claimed)) {
 		for _, t := range c.parsed.Tasks {
 			if strings.Contains(t.Claim, " "+id+" ") {
-				errs = append(errs, plans.ClearClaimOwned(c.plan, taskKey(t), " "+id+" "))
+				errs = append(errs, clearKeepingMark(c.plan, t, id))
 			}
 		}
 	}
@@ -424,6 +442,16 @@ func ClearPlanClaim(cwd, id string) error {
 		return fmt.Errorf("plan-claim: release: %w", err)
 	}
 	return nil
+}
+
+// clearKeepingMark clears t's claim by id; the clear drops IN_PROGRESS, which only a done tick or strike may.
+func clearKeepingMark(plan string, t plans.Task, id string) error {
+	err := plans.ClearClaimOwned(plan, taskKey(t), " "+id+" ")
+	if !t.InProgress {
+		return err
+	}
+	_, merr := plans.MarkInProgress(plan, taskKey(t))
+	return errors.Join(err, merr)
 }
 
 // hasClaimInRecentPlans checks whether any dated plan in cwd's or config's plans home holds a claim for id.

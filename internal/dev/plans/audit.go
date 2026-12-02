@@ -565,8 +565,6 @@ func (a *auditRun) suspect(t Task, same []string) (problem, evidence string) {
 	switch {
 	case len(same) > 1 && same[0] == strconv.Itoa(t.Start+1):
 		return "duplicate id", "lines " + strings.Join(same, ", ")
-	case t.Done && t.Dropped:
-		return "ticked and struck", fmt.Sprint("line ", t.Start+1)
 	case open(t) && t.Sha != "":
 		return "open task carries a sha", t.Sha
 	case t.Done && t.Claim != "":
@@ -643,7 +641,7 @@ func (a *auditRun) landings(slug string, build []Task) (shas []string, allStruck
 	struck := 0
 	for _, t := range build {
 		switch {
-		case open(t) || (t.Done && t.Dropped):
+		case open(t):
 			return nil, false, false
 		case t.Dropped:
 			struck++
@@ -1031,7 +1029,11 @@ func strikeReason(span []string) string {
 	for _, l := range span {
 		words = append(words, strings.Fields(l)...)
 	}
-	_, reason, _ := strings.Cut(strings.Join(words, " "), "~~ — superseded: ")
+	joined := strings.Join(words, " ")
+	if _, reason, ok := strings.Cut(joined, "~~ — CANCELED: "); ok {
+		return reason
+	}
+	_, reason, _ := strings.Cut(joined, "~~ — superseded: ") // plans struck before the CANCELED form
 	return reason
 }
 

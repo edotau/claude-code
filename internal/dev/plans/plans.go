@@ -42,6 +42,7 @@ type Task struct {
 	Reopened   string // trunk sha at the last reopen; a commit in its history never ticks the task again
 	Lane       string // the linked worktree a verified commit of the task sits in, until a main commit ticks it
 	LaneSha    string // that commit's short sha
+	InProgress bool   // the visible "— IN_PROGRESS" mark set at dispatch, cleared by a tick or strike
 }
 
 // Plan is one markdown file's parsed checklist.
@@ -72,7 +73,10 @@ var (
 	idLetter   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Z]\d+(?:\.\d+[a-z]?)?\b`) }) // S1, R2.1; D<n> stays a decision
 	idLane     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+(?:\.\d+)*[a-z]?\b`) })
 	datedName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-.*\.md$`) })
-	claimRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*(?:working|finished):.*?-->`) })
+	claimRe    = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)<!--\s*(?:working|finished):.*?-->|\s*—\s*IN_PROGRESS\b`)
+	})
+	progressRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\s*—\s*IN_PROGRESS\b`) })
 	partialRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*partly landed:\s*(.*?)\s*-->`) })
 	reopenRe   = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)<!--\s*reopened\s+([0-9a-f]{7,40})\s*-->|\s*—\s*reopened\s+([0-9a-f]{7,40})`)
@@ -116,7 +120,7 @@ func parseBytes(path string, b []byte) Plan {
 		cont, end := continuation(lines, i, indent)
 		// the leading strike marker is stripped so a struck task keeps its id
 		text := strings.TrimPrefix(first+cont, "~~")
-		t := Task{Start: i, End: end, Done: mark != ' ', Dropped: struck(first)}
+		t := newTask(i, end, mark, first)
 		if t.Dropped { // a strike rewrap leaves ~~ inside attribute values
 			text = strings.ReplaceAll(text, "~~", "")
 		}
@@ -128,6 +132,7 @@ func parseBytes(path string, b []byte) Plan {
 			if m := laneRe().FindStringSubmatch(text); m != nil {
 				t.Lane, t.LaneSha = laneParts(m)
 			}
+			t.InProgress = progressRe().MatchString(text)
 		}
 		p.Tasks = append(p.Tasks, t)
 		i = end
@@ -145,6 +150,12 @@ func checkItem(line string) (indent int, mark byte, rest string, ok bool) {
 		return 0, 0, "", false
 	}
 	return indent, l[3], l[6:], true
+}
+
+// newTask is the item at lines start..end; CANCELED (`- [x] ~~…~~`) is struck, so neither done nor open.
+func newTask(start, end int, mark byte, first string) Task {
+	dropped := struck(first)
+	return Task{Start: start, End: end, Done: mark != ' ' && !dropped, Dropped: dropped}
 }
 
 // struck reports whether a checklist item's first line opens with "~~" and closes it again later on the same line.
@@ -220,7 +231,8 @@ func isFence(line string) bool {
 
 // hasMark is a cheap pre-check for a lane or reopened mark in either form.
 func hasMark(text string) bool {
-	return strings.Contains(text, "<!--") || strings.Contains(text, "— in lane ") || strings.Contains(text, "— reopened ")
+	return strings.Contains(text, "<!--") || strings.Contains(text, "— in lane ") || strings.Contains(text, "— reopened ") ||
+		strings.Contains(text, "— IN_PROGRESS")
 }
 
 // parseTaskText splits a joined item into id, title and the owns/sha/claim/partial metadata.
@@ -230,7 +242,7 @@ func parseTaskText(text string) (id, title string, owns []string, sha, claim str
 		raw, claim, partial = stripTaskComments(text)
 	}
 	if hasMark(raw) { // the visible lane and reopened marks are neither title nor a landing sha
-		raw = reopenRe().ReplaceAllString(laneRe().ReplaceAllString(raw, ""), "")
+		raw = progressRe().ReplaceAllString(reopenRe().ReplaceAllString(laneRe().ReplaceAllString(raw, ""), ""), "")
 	}
 	cleaned := collapseSpaces(raw)
 	cleaned, sha = stripTrailingSha(cleaned)
