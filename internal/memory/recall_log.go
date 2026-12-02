@@ -504,8 +504,11 @@ func scanRecallLearning(dec *json.Decoder) (weights map[string]float64, rawDays 
 	if tok != json.Delim('}') {
 		return nil, nil, fmt.Errorf("recall learning: unterminated object: got %v", tok)
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, nil, fmt.Errorf("recall learning: trailing data after object: %v", err)
+	if tok, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return nil, nil, fmt.Errorf("recall learning: trailing data after object: %w", err)
+		}
+		return nil, nil, fmt.Errorf("recall learning: trailing data after object: got %v", tok)
 	}
 	return weights, rawDays, nil
 }

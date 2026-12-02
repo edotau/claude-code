@@ -87,8 +87,9 @@ func claimInput(in *core.Input) *core.Input {
 	return in
 }
 
-// sessionCap reads billing account and limits on two goroutines; both only read caches; recall's session id is "".
+// sessionCap reads billing account and limits on two goroutines after warming the shared provider registry once.
 func sessionCap(ctx context.Context) (string, inflight.Limits) {
+	warmProviders()
 	var account string
 	done := make(chan struct{})
 	go func() {

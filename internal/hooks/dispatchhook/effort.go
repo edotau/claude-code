@@ -87,6 +87,8 @@ var (
 	loadRegistry  = providers.Load
 )
 
+func warmProviders() { _, _ = providers.LoadShared() }
+
 func newDispatchRun(session func() string) *dispatchRun {
 	return &dispatchRun{session: session, roster: map[string]string{}, efforts: map[string]string{}, registry: sync.OnceValues(loadRegistry)}
 }
