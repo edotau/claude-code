@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -63,6 +64,9 @@ func formatPrettier(path string) (ok bool, missing string) {
 
 // formatMarkdown formats with fixMarkdown, then wraps a memory bank file the way `memory fmt` does.
 func formatMarkdown(path string) (ok bool, missing string) {
+	if body, err := os.ReadFile(path); err == nil && assets.IsRenderedPrompt(body) {
+		return false, "" // a rendered prompt is its template's; reformatting it only makes `index --check` stale
+	}
 	ok, missing = fixMarkdown(path)
 	return wrapBankMarkdown(path) || ok, missing
 }

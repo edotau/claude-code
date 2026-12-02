@@ -20,7 +20,7 @@ func TestGitEnvStripsGitPrefixed(t *testing.T) {
 
 	env := GitEnv()
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "GIT_") && kv != noOptionalLocks {
+		if strings.HasPrefix(kv, "GIT_") && kv != NoOptionalLocks {
 			t.Fatalf("GitEnv() leaked a GIT_* var: %q", kv)
 		}
 	}

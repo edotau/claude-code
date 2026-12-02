@@ -15,10 +15,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-// noOptionalLocks keeps reads (status, diff) from taking index.lock to write back a refreshed index.
-const noOptionalLocks = "GIT_OPTIONAL_LOCKS=0"
+// NoOptionalLocks keeps reads (status, diff) from taking index.lock to write back a refreshed index.
+const NoOptionalLocks = "GIT_OPTIONAL_LOCKS=0"
 
-// GitEnv is the process environment minus every GIT_* variable (they would override a -C flag), plus noOptionalLocks.
+// GitEnv is the process environment minus every GIT_* variable (they would override a -C flag), plus NoOptionalLocks.
 func GitEnv() []string { return gitEnv(false) }
 
 func runGitEnv() []string { return gitEnv(os.Getenv("HOSTTEST_ACTIVE") != "") }
@@ -27,7 +27,7 @@ func gitEnv(keepTest bool) []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { // Environ is a fresh copy: filtered in place
 		return EnvHasPrefix(kv, "GIT_") && (!keepTest || !keepTestGitVar(kv))
 	})
-	return append(env, noOptionalLocks)
+	return append(env, NoOptionalLocks)
 }
 
 func keepTestGitVar(kv string) bool {
@@ -35,8 +35,8 @@ func keepTestGitVar(kv string) bool {
 		func(p string) bool { return EnvHasPrefix(kv, p) })
 }
 
-// inheritEnv is the caller's environment, GIT_* kept, with noOptionalLocks last so it wins over an inherited value.
-func inheritEnv() []string { return append(os.Environ(), noOptionalLocks) }
+// inheritEnv is the caller's environment, GIT_* kept, with NoOptionalLocks last so it wins over an inherited value.
+func inheritEnv() []string { return append(os.Environ(), NoOptionalLocks) }
 
 // RunGit executes git with GitEnv; dir becomes -C when non-empty (pass "" if args carries its own).
 func RunGit(ctx context.Context, dir string, args ...string) (string, error) {

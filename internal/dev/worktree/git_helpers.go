@@ -68,13 +68,13 @@ func setBranchConfig(dir, branch, key, value string) error {
 	return nil
 }
 
-// gitEnv returns os.Environ() with per-repo GIT_* overrides stripped, plus extra.
+// gitEnv returns os.Environ() with per-repo GIT_* overrides stripped, plus extra; reads (status) take no index.lock.
 func gitEnv(extra ...string) []string {
 	env := proc.ValuesFromEnv(os.Environ())
 	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX"} {
 		delete(env, k)
 	}
-	return env.Merge(proc.ValuesFromEnv(extra)).Env()
+	return env.Merge(proc.ValuesFromEnv([]string{proc.NoOptionalLocks})).Merge(proc.ValuesFromEnv(extra)).Env()
 }
 
 var runGit = func(ctx context.Context, dir string, extraEnv []string, args ...string) ([]byte, error) {

@@ -39,8 +39,8 @@ dispatch policies.
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
   (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test once at land:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
-  `worktree land` (one land test before the fast-forward); pre-push full build + `make audit` + Mac live-check (`lane-land`,
-  `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`).
+  `worktree land` (one land test before the fast-forward); pre-push full build + `make audit` + Mac live-check
+  (`lane-land`, `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`).
 - **R24 Fast tier:** builds/gates/mechanical edits use `Tier: fast` + `model:auto`; judgment stays standard/deep
   (`fastTask`).
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now; report only owner judgments

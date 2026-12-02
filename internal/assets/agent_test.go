@@ -64,6 +64,19 @@ func generatedPrompt(body string) bool {
 	return strings.HasPrefix(body, "---\n") && ok && rest != ""
 }
 
+func TestIsRenderedPrompt(t *testing.T) {
+	plain := "---\nname: x\n---\n\nbody\n"
+	if body := withMarker(plain, "x.tmpl"); !IsRenderedPrompt([]byte(body)) {
+		t.Fatalf("a rendered prompt was not recognised: %q", body)
+	}
+	if IsRenderedPrompt([]byte(plain)) {
+		t.Fatal("a hand-written file was taken for a rendered prompt")
+	}
+	if rule := "# doc\n\n---\n" + strings.TrimPrefix(withMarker(plain, "x.tmpl"), plain[:len("---\nname: x\n---\n")]); IsRenderedPrompt([]byte(rule)) {
+		t.Fatalf("a marker after a horizontal rule, with no frontmatter, was taken for a rendered prompt: %q", rule)
+	}
+}
+
 func TestRelayOverlayProvidersIncludesExplicitMatrix(t *testing.T) {
 	got := RelayOverlayProviders()
 	want := map[string]string{
