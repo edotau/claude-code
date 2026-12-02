@@ -1,3 +1,5 @@
+{{define "miss"}}{{/* fields: Cmd Word */}}rtk: `{{.Cmd}}` ran as `{{.Word}} {{.Cmd}}`; write that form next time (rules/rtk.md){{end}}
+
 {{define "note"}}{{/* fields: Word */}}rtk: output summarized; exact bytes: {{.Word}} bypass <cmd>{{end}}
 
 {{define "shadow-found"}}{{/* fields: Found */}}rtk: rtk on PATH is {{.Found}}, not the pinned binary — run make install{{end}}

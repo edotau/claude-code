@@ -1,7 +1,7 @@
 # rtk — Compact Shell Output
 
 **Write every model-read Bash call in its `rtk` form** (`rtk rewrite '<cmd>'`; empty = run as typed; `rtk-rewrite`
-rewrites in place if missed).
+rewrites a miss in place and names it in a note).
 
 - **Prefixed:** `git`, `gh`, `go`, `grep`, `rg`, `find`, `ls`, `tree`, `diff`, `make`, `docker`, `kubectl`, `oc`,
   `curl`, `wc`, `ps`, `du`, `df`, `stat`, `jq`, `ssh`, `golangci-lint`. Single files use Read, never `cat`/`head`;
