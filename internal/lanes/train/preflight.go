@@ -45,16 +45,20 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 			continue
 		}
 		if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
-			_ = t.deleteQueueRefs(ctx, it)
-			res.ejected = append(res.ejected, Outcome{
-				Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true,
-			})
+			out, err := t.ejectQueued(ctx, it, Outcome{Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true})
+			if err != nil {
+				return res, err
+			}
+			res.ejected = append(res.ejected, out)
 			continue
 		}
 		nextOID, out := t.stackOneCandidate(ctx, cur, it)
 		if out != nil {
-			_ = t.deleteQueueRefs(ctx, it)
-			res.ejected = append(res.ejected, *out)
+			ej, err := t.ejectQueued(ctx, it, *out)
+			if err != nil {
+				return res, err
+			}
+			res.ejected = append(res.ejected, ej)
 			continue
 		}
 		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
@@ -177,11 +181,9 @@ func (t *Train) provisionResolverWorktree(ctx context.Context, laneName, curOID 
 	if strings.TrimSpace(t.cfg.LanesRoot) == "" || !paths.SafeName(laneName) {
 		return ""
 	}
-	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", laneName)
+	// One dir per lane and target tip: a retry reuses its in-progress resolution, a moved target gets a fresh dir.
+	resDir := filepath.Join(t.cfg.LanesRoot, ".resolve", laneName+"-"+curOID[:min(12, len(curOID))])
 	if paths.FileExists(filepath.Join(resDir, ".git")) {
-		if _, err := gitx.New(resDir).Write(ctx, "checkout", "--detach", "--force", curOID); err != nil {
-			return ""
-		}
 		return resDir
 	}
 	if err := os.MkdirAll(filepath.Dir(resDir), 0o755); err != nil {

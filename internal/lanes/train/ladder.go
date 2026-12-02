@@ -180,15 +180,17 @@ func (t *Train) handleFailedRung(ctx context.Context, cands []stackedLane, rungs
 	if badLane == nil {
 		return green, nil, nil
 	}
-	_ = t.deleteQueueRefs(ctx, badLane.item)
-	out := &Outcome{
+	out, err := t.ejectQueued(ctx, badLane.item, Outcome{
 		Lane:       badLane.item.Lane,
 		BeforeOID:  badLane.beforeOID,
 		Reason:     formatGateFailureReason(badRes),
 		GateFailed: true,
 		Err:        badRes.Err,
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	return green, out, nil
+	return green, &out, nil
 }
 
 func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stackedLane, lastRes gate.Result, contended bool) ([]stackedLane, *stackedLane, gate.Result) {

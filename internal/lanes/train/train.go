@@ -176,10 +176,6 @@ func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcom
 	if err != nil || len(items) == 0 {
 		return nil, nil, err
 	}
-	defer func() {
-		setEjectionTips(ejected, items)
-		err = errors.Join(err, t.WriteEjections(ctx, ejected))
-	}()
 	pre, err := t.runStageA(ctx, headOID, items)
 	landed = append(landed, pre.alreadyLanded...)
 	ejected = append(ejected, pre.ejected...)
@@ -205,30 +201,22 @@ func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcom
 	return landed, ejected, err
 }
 
-func setEjectionTips(ejected []Outcome, items []QueueItem) {
-	tips := make(map[string]string, len(items))
-	for _, it := range items {
-		tips[it.Lane] = it.TipOID // Queue snapshots are oldest first, including superseded entries.
+// ejectQueued writes the receipt and drops the queue ref in one batch; on failure the item stays queued.
+func (t *Train) ejectQueued(ctx context.Context, it QueueItem, out Outcome) (Outcome, error) {
+	ctx = context.WithoutCancel(ctx) // a decided ejection must not split between receipt and dequeue
+	out.TipOID = it.TipOID
+	update, err := t.ejectionUpdate(ctx, out)
+	if err != nil {
+		return out, err
 	}
-	for i := range ejected {
-		ejected[i].TipOID = tips[ejected[i].Lane]
+	ups := []refs.Update{update}
+	if it.Ref != "" {
+		ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: it.Ref, OldOID: it.TipOID})
 	}
-}
-
-// WriteEjections persists terminal failures from every stage, including ladder verification.
-func (t *Train) WriteEjections(ctx context.Context, ejected []Outcome) error {
-	updates := make([]refs.Update, 0, len(ejected))
-	for _, out := range ejected {
-		update, err := t.ejectionUpdate(ctx, out)
-		if err != nil {
-			return err
-		}
-		updates = append(updates, update)
+	if err := t.rw.Submit(ctx, ups...); err != nil {
+		return out, fmt.Errorf("train: record ejection for %s: %w", it.Lane, err)
 	}
-	if len(updates) == 0 {
-		return nil
-	}
-	return t.rw.Submit(ctx, updates...)
+	return out, nil
 }
 
 func (t *Train) ejectionUpdate(ctx context.Context, out Outcome) (refs.Update, error) {

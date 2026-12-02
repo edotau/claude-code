@@ -220,6 +220,9 @@ func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]Queu
 		}
 	}
 	items = slices.Clone(items)
+	for _, it := range items {
+		delete(available, refs.TargetSlug(it.Lane)) // a re-queued parent's old landed receipt predates its new tip
+	}
 	for i, it := range items {
 		items[i].Parents = nil
 		oid := byRef[refs.ParentRef(it.Lane)]

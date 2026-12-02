@@ -195,8 +195,11 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 			return replayed, landed, ejected, ctx.Err()
 		}
 		if out != nil {
-			_ = t.deleteQueueRefs(ctx, it)
-			ejected = append(ejected, *out)
+			ej, err := t.ejectQueued(ctx, it, *out)
+			if err != nil {
+				return replayed, landed, ejected, err
+			}
+			ejected = append(ejected, ej)
 			continue
 		}
 		replayed = append(replayed, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
@@ -237,14 +240,17 @@ func (t *Train) reverifyDeltaScope(ctx context.Context, oldHeadOID, newHeadOID s
 		return false, nil, nil
 	}
 	only := replayed[0]
-	_ = t.deleteQueueRefs(ctx, only.item)
-	return false, &Outcome{
+	out, err := t.ejectQueued(ctx, only.item, Outcome{
 		Lane:       only.item.Lane,
 		BeforeOID:  only.beforeOID,
 		Reason:     formatGateFailureReason(res),
 		GateFailed: true,
 		Err:        res.Err,
-	}, nil
+	})
+	if err != nil {
+		return false, nil, err
+	}
+	return false, &out, nil
 }
 
 func (t *Train) computeDeltaUnionScope(ctx context.Context, slotDir, oldHeadOID, newHeadOID, finalCommit string) (gate.ScopeResult, error) {
