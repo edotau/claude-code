@@ -286,17 +286,26 @@ func competeFix(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []
 func runCandidate(ctx context.Context, d *reviewLoop, name, brief, head string, open []roundFinding) fixCandidate {
 	c := fixCandidate{name: name}
 	_, main := paths.CheckoutOf(d.root)
-	dir := filepath.Join(paths.LaneRoot(main), ".compete", filepath.Base(d.root)+"-"+name+"-"+head[:min(12, len(head))])
-	if c.err = os.MkdirAll(filepath.Dir(dir), 0o755); c.err != nil {
+	parent := filepath.Join(paths.LaneRoot(main), ".compete")
+	if c.err = os.MkdirAll(parent, 0o755); c.err != nil {
 		return c
 	}
-	removeResolverWorktree(ctx, d.root, dir) // a killed earlier pass may have left this candidate behind
+	// A unique empty dir per pass: concurrent passes on same-named lanes at one HEAD never share or remove it.
+	dir, err := os.MkdirTemp(parent, filepath.Base(d.root)+"-"+name+"-"+head[:min(12, len(head))]+"-")
+	if c.err = err; c.err != nil {
+		return c
+	}
 	if _, c.err = gitx.New(d.root).Write(ctx, "worktree", "add", "--detach", dir, head); c.err != nil {
+		_ = os.Remove(dir)
 		return c
 	}
 	c.dir = dir
+	generated := generatedSnapshot(dir)
 	prompt := fixOncePrompt(dir, "", open, nativeSchema(d.fixer)) + brief + "\n"
 	if c.outs, c.usage, c.err = d.runFixer(dir, prompt, true); c.err != nil {
+		return c
+	}
+	if c.err = refreshGenerated(dir, generated); c.err != nil { // the gate and patch see regenerated files
 		return c
 	}
 	if c.err = (simplifyStage{root: dir, cwd: dir, base: head, fixer: d.fixer}).gate(ctx); c.err != nil {
