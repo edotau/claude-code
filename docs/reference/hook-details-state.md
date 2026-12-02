@@ -199,7 +199,7 @@ These list every event's hooks and expand `rules/hooks.md` → Event → hook ma
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
   Claude rewrites in every permission mode, including auto, without `permissionDecision`.
   Configuration and per-agent mechanics: `docs/reference/hook-details.md` → rtk-rewrite.
-- **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
+- **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/dispatch/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
 - **docs-placement — write/edit/Bash PreToolUse:** `rules/documentation.md` → Placement; it redirects
   or notes and never blocks, Plan-agent writes included; a panic, timeout or bad payload fails open.

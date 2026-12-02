@@ -323,6 +323,7 @@ func TestBashTimeoutMs(t *testing.T) {
 		`claude-code agents ask --overlay '{"timeout":"30s"}' -`: 40000,
 		`claude-code agents ask --overlay='{"timeout":"30s"}' -`: 40000,
 		"claude-code agents ask --overlay f.json -":              600000,
+		"claude-code agents dispatch /tmp/p.json":                600000,
 		"claude-code agents result abc":                          0,
 		"go test ./internal/hooks":                               0,
 	} {

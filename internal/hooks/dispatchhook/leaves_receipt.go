@@ -517,7 +517,7 @@ const (
 	bashDefault    = 2 * time.Minute
 )
 
-// BashTimeoutMs is the Bash timeout (ms) a foreground `agents ask|wait|result -f` needs, --timeout + margin, capped.
+// BashTimeoutMs is the Bash ms a foreground `agents ask|dispatch|wait|result -f` needs: --timeout + margin, capped.
 func BashTimeoutMs(cmd string) (ms int, ok bool) {
 	var total time.Duration
 	for _, seg := range shell.Segments(cmd) {
@@ -559,7 +559,7 @@ func BashTimeout(in *core.Input) core.Result {
 	return core.Result{UpdatedInput: updated}
 }
 
-// foregroundTimeout: words (after `agents`) are a `wait`, `result -f` or ask that stays foreground; t is its --timeout.
+// foregroundTimeout: words (after `agents`) are a `wait`, `result -f`, dispatch or foreground ask; t is its --timeout.
 func foregroundTimeout(words []string) (t time.Duration, fg bool) {
 	switch words[0] {
 	case "ask":
@@ -571,6 +571,8 @@ func foregroundTimeout(words []string) (t time.Duration, fg bool) {
 		}
 		t, _ = time.ParseDuration(a.Value("timeout"))
 		return t, true
+	case "dispatch": // a pipeline file runs several asks in sequence and has no --timeout: it gets the ceiling
+		return 0, true
 	case "wait", "result":
 		if i := slices.Index(words, "--"); i >= 0 {
 			words = words[:i]
