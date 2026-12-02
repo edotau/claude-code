@@ -228,6 +228,11 @@ func (w *Writer) Submit(ctx context.Context, updates ...Update) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	select {
+	case <-w.stop:
+		return ErrWriterClosed
+	default:
+	}
 	req := writeReq{ctx: ctx, updates: slices.Clone(updates), reply: make(chan error, 1)}
 	select {
 	case <-w.stop:
@@ -236,9 +241,20 @@ func (w *Writer) Submit(ctx context.Context, updates ...Update) error {
 		return ctx.Err()
 	case w.reqs <- req:
 	}
+	return w.waitReply(ctx, req.reply)
+}
+
+func (w *Writer) waitReply(ctx context.Context, reply <-chan error) error {
 	select {
-	case err := <-req.reply:
+	case err := <-reply:
 		return err
+	case <-w.done:
+		select {
+		case err := <-reply:
+			return err
+		default:
+			return ErrWriterClosed
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -441,7 +457,6 @@ var baseGitFlags = []string{
 	"-c", "maintenance.auto=false",
 	"-c", "core.filesRefLockTimeout=1000",
 	"-c", "core.packedRefsTimeout=3000",
-	"-c", "GIT_TERMINAL_PROMPT=0",
 }
 
 func execGit(ctx context.Context, dir string, stdin []byte, noOptionalLocks bool, args ...string) (string, error) {
