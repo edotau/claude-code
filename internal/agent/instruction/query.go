@@ -195,11 +195,10 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 		if skipSection(sec, opts, allowHarness) {
 			continue
 		}
-		off := m.offDomain(sec.File, opts.Query) // a domain source the prompt never names ranks below every in-domain hit
-		if off {
-			score -= offDomainOffset
+		if m.offDomain(sec.File, opts.Query) { // a domain source the prompt never names is not recalled
+			continue
 		}
-		if addLexicalHit(sec, score, len(opts.Paths) > 0, out) && !off { // off-domain hits never use up the 24 slots
+		if addLexicalHit(sec, score, len(opts.Paths) > 0, out) {
 			added++
 		}
 		if added == 24 {
@@ -208,9 +207,6 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 	}
 	return rows.Err()
 }
-
-// offDomainOffset (bm25 units, x10 in addLexicalHit) mirrors path hits' +1000: ranking, never a filter.
-const offDomainOffset = 100
 
 func addLexicalHit(sec Section, score float64, hasPaths bool, out map[string]Hit) bool {
 	key := sec.File + "#" + sec.Heading
