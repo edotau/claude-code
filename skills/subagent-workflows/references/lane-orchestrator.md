@@ -59,7 +59,7 @@ unblocked row in one message.
 | A: fix flag parse | `/r/internal/cli/args.go` | none | claude |
 | B: fix flag help | `/r/internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
 | C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
-| D: `claude-code review loop` | lane / collector diff | lanes A–C finished/collected | main session |
+| D: `claude-code review loop` | lane / collector diff | lanes A–C finished/collected | background claude (main if no task left) |
 | E: authorized land, head test + fixes | landed packages | D review-clean | main session (repair leaf for tests) |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the

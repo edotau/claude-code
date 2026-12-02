@@ -93,6 +93,11 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 Each lane runs `claude-code review loop` (`--mode review`) on its diff in its lane gate before landing. Severity levels
 (`internal/platform/severity`): `rules/standards/quality.md` → Completion.
 
+- **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
+  the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next
+  task in another lane and lands the reviewed lane when it returns. With no task left, main runs the loop itself,
+  applies every fix and reports the plan finished.
+
 - **Fix bar** (`--fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
   MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated
   or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--fix all` raises it),
