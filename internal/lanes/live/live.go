@@ -188,12 +188,12 @@ func advanceWithStash(ctx context.Context, g *gitx.Runner, rep Report) (Report, 
 	if len(backups) > 0 {
 		rep.BackedUpUntracked = backups
 	}
-	if err := cleanAndMergeFF(ctx, g, ov.tracked, rep.AfterOID); err != nil {
-		restoreOnMergeFailure(ctx, g, stashOID, backups, backupDir)
+	if err := cleanAndMergeFF(ctx, g, stashOID != "", rep.AfterOID); err != nil {
+		restoreErr := restoreOnMergeFailure(ctx, g, stashOID, backups, backupDir)
 		if isNotFastForwardErr(err) {
-			return Report{}, ErrNotFastForward
+			return Report{}, errors.Join(ErrNotFastForward, restoreErr)
 		}
-		return Report{}, err
+		return Report{}, errors.Join(err, restoreErr)
 	}
 	return finishStashApply(ctx, g, rep, ov.tracked)
 }
@@ -206,29 +206,36 @@ func createUnreferencedStash(ctx context.Context, g *gitx.Runner) (string, error
 	return strings.TrimSpace(string(out)), nil
 }
 
-func cleanAndMergeFF(ctx context.Context, g *gitx.Runner, tracked []string, targetOID string) error {
-	if len(tracked) > 0 {
-		args := append([]string{"checkout", "HEAD", "--"}, tracked...)
-		if _, err := g.Write(ctx, args...); err != nil {
+func cleanAndMergeFF(ctx context.Context, g *gitx.Runner, hasStash bool, targetOID string) error {
+	if hasStash {
+		if _, err := g.Write(ctx, "reset", "--hard", "HEAD"); err != nil {
 			return err
 		}
 	}
 	return mergeFFOnly(ctx, g, targetOID)
 }
 
-func restoreOnMergeFailure(ctx context.Context, g *gitx.Runner, stashOID string, backups map[string]string, backupDir string) {
+func restoreOnMergeFailure(ctx context.Context, g *gitx.Runner, stashOID string, backups map[string]string, backupDir string) error {
+	var errs []error
 	if stashOID != "" {
-		_, _ = g.Write(ctx, "stash", "apply", stashOID)
-	}
-	for rel, src := range backups {
-		dst := filepath.Join(g.Dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-			_ = os.Rename(src, dst)
+		if _, err := g.Write(ctx, "stash", "apply", "--index", stashOID); err != nil {
+			errs = append(errs, fmt.Errorf("live: restore stash %s: %w", stashOID, err))
 		}
 	}
-	if backupDir != "" {
-		_ = os.RemoveAll(backupDir)
+	allRestored := true
+	for rel, src := range backups {
+		dst := filepath.Join(g.Dir, filepath.FromSlash(rel))
+		if err := movePath(src, dst); err != nil {
+			allRestored = false
+			errs = append(errs, fmt.Errorf("live: restore untracked %s: %w", rel, err))
+		}
 	}
+	if backupDir != "" && allRestored {
+		if err := os.RemoveAll(backupDir); err != nil {
+			errs = append(errs, fmt.Errorf("live: remove backup dir %s: %w", backupDir, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func finishStashApply(ctx context.Context, g *gitx.Runner, rep Report, tracked []string) (Report, error) {
@@ -253,8 +260,22 @@ func finishStashApply(ctx context.Context, g *gitx.Runner, rep Report, tracked [
 }
 
 func applyStashOID(ctx context.Context, g *gitx.Runner, stashOID string) error {
-	_, err := g.Write(ctx, "stash", "apply", stashOID)
+	_, err := g.Write(ctx, "stash", "apply", "--index", stashOID)
+	if err == nil {
+		return nil
+	}
+	if isIndexConflictErr(err) {
+		_, err = g.Write(ctx, "stash", "apply", stashOID)
+	}
 	return err
+}
+
+func isIndexConflictErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "conflicts in index") || strings.Contains(msg, "try without --index")
 }
 
 func unmergedPaths(ctx context.Context, g *gitx.Runner) ([]string, error) {
@@ -295,8 +316,8 @@ func backupUntracked(ctx context.Context, g *gitx.Runner, untracked []string) (m
 	}
 	backups, err := moveUntrackedFiles(g.Dir, backupDir, untracked)
 	if err != nil {
-		restoreOnMergeFailure(ctx, g, "", backups, backupDir)
-		return nil, "", err
+		restoreErr := restoreOnMergeFailure(ctx, g, "", backups, backupDir)
+		return nil, "", errors.Join(err, restoreErr)
 	}
 	return backups, backupDir, nil
 }
@@ -307,7 +328,7 @@ func moveUntrackedFiles(worktreeDir, backupDir string, untracked []string) (map[
 		rel := strings.TrimSuffix(rawRel, "/")
 		src := filepath.Join(worktreeDir, filepath.FromSlash(rel))
 		dst := filepath.Join(backupDir, filepath.FromSlash(rel))
-		if err := movePathToBackup(src, dst); err != nil {
+		if err := movePath(src, dst); err != nil {
 			return backups, fmt.Errorf("live: backup untracked %s: %w", rel, err)
 		}
 		backups[rel] = dst
@@ -315,7 +336,7 @@ func moveUntrackedFiles(worktreeDir, backupDir string, untracked []string) (map[
 	return backups, nil
 }
 
-func movePathToBackup(src, dst string) error {
+func movePath(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}

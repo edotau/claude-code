@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -186,5 +187,100 @@ func assertKept(t *testing.T, l lanes, res SweepResult) {
 	}
 	if exists(l.deep) || exists(l.stale) {
 		t.Fatal("swept worktrees should be gone")
+	}
+}
+
+func TestSweepDetachedHeadSafety(t *testing.T) {
+	dir := newRepo(t)
+	root := filepath.Join(filepath.Dir(dir), "lanes")
+	landed := filepath.Join(root, "det-landed")
+	unlanded := filepath.Join(root, "det-unlanded")
+	git(t, dir, "worktree", "add", "-q", "--detach", landed, "main")
+	git(t, dir, "worktree", "add", "-q", "--detach", unlanded, "main")
+	commit(t, unlanded, "unlanded.txt", "wip\n")
+
+	opt := SweepOptions{MainDir: dir, LanesRoot: root, CommonGitDir: filepath.Join(dir, ".git"), TargetRef: "main"}
+	res, err := Sweep(context.Background(), nil, opt)
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("sweep: %v %v", err, res.Errors)
+	}
+	if exists(landed) || !exists(unlanded) {
+		t.Fatalf("landed=%v unlanded=%v", exists(landed), exists(unlanded))
+	}
+	if got := keptReason(res, unlanded); got != "detached unlanded commits" {
+		t.Fatalf("keptReason = %q, want detached unlanded commits", got)
+	}
+	opt.Force = true
+	res, err = Sweep(context.Background(), nil, opt)
+	if err != nil || exists(unlanded) || len(res.Removed) != 1 {
+		t.Fatalf("forced detached sweep: err=%v exists=%v res=%+v", err, exists(unlanded), res)
+	}
+}
+
+func TestSweepSelfLockAndOtherLivePID(t *testing.T) {
+	dir := newRepo(t)
+	root := filepath.Join(filepath.Dir(dir), "lanes")
+	cleanSelf := addLane(t, dir, root, "self-clean", "lane/self-clean")
+	dirtySelf := addLane(t, dir, root, "self-dirty", "lane/self-dirty")
+	otherLive := addLane(t, dir, root, "other-live", "lane/other-live")
+	selfReason := "lanes:pid=" + strconv.Itoa(os.Getpid()) + ":start=1"
+	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=1"
+	git(t, dir, "worktree", "lock", "--reason", selfReason, cleanSelf)
+	git(t, dir, "worktree", "lock", "--reason", selfReason, dirtySelf)
+	git(t, dir, "worktree", "lock", "--reason", otherReason, otherLive)
+	if err := os.WriteFile(filepath.Join(dirtySelf, "d.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opt := SweepOptions{MainDir: dir, LanesRoot: root, CommonGitDir: filepath.Join(dir, ".git"),
+		TargetRef: "main", CallerPID: os.Getpid()}
+	res, err := Sweep(context.Background(), nil, opt)
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("sweep: %v %v", err, res.Errors)
+	}
+	assertSelfLockOutcome(t, dir, cleanSelf, dirtySelf, otherLive, selfReason, otherReason, res)
+}
+
+func assertSelfLockOutcome(t *testing.T, dir, cleanSelf, dirtySelf, otherLive, selfReason, otherReason string, res SweepResult) {
+	t.Helper()
+	if exists(cleanSelf) || !exists(dirtySelf) || !exists(otherLive) {
+		t.Fatalf("unexpected survival: clean=%v dirty=%v other=%v", exists(cleanSelf), exists(dirtySelf), exists(otherLive))
+	}
+	if keptReason(res, dirtySelf) != "dirty" || keptReason(res, otherLive) != "active lock" {
+		t.Fatalf("Kept = %+v", res.Kept)
+	}
+	porcelain := git(t, dir, "worktree", "list", "--porcelain")
+	if !strings.Contains(porcelain, "locked "+selfReason) || !strings.Contains(porcelain, "locked "+otherReason) {
+		t.Fatalf("kept worktrees were unexpectedly unlocked:\n%s", porcelain)
+	}
+}
+
+func TestSweepPartialBranchDeleteAndTrashCleanup(t *testing.T) {
+	dir := newRepo(t)
+	head := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "branch", "b-ok", head)
+	git(t, dir, "branch", "b-moved", head)
+	trash := filepath.Join(t.TempDir(), "t1")
+	if err := os.MkdirAll(trash, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moved := []trashed{
+		{V: verdict{Cand: Candidate{Path: "/p1", Branch: "b-ok", HeadOID: head}, Safe: BranchSafety{Branch: "b-ok", OID: head, Safe: true}}, Trash: trash},
+		{V: verdict{Cand: Candidate{Path: "/p2", Branch: "b-moved", HeadOID: strings.Repeat("0", 40)}, Safe: BranchSafety{Branch: "b-moved", OID: strings.Repeat("0", 40), Safe: true}}, Trash: filepath.Join(t.TempDir(), "t2")},
+	}
+	res := SweepResult{Removed: []RemovedItem{{Path: "/p1", Branch: "b-ok"}, {Path: "/p2", Branch: "b-moved"}}}
+	deleteBranches(context.Background(), nil, SweepOptions{MainDir: dir}, moved, &res)
+	if !res.Removed[0].BranchDeleted || refExists(dir, "refs/heads/b-ok") {
+		t.Fatalf("b-ok should have been deleted despite b-moved CAS miss: %+v", res)
+	}
+	if res.Removed[1].BranchDeleted || !refExists(dir, "refs/heads/b-moved") || len(res.Errors) != 1 {
+		t.Fatalf("b-moved should fail CAS without aborting b-ok: %+v", res)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var finRes SweepResult
+	finish(cctx, nil, SweepOptions{MainDir: dir, CommonGitDir: filepath.Join(dir, ".git")}, []trashed{{Trash: trash}}, &finRes)
+	if exists(trash) {
+		t.Fatal("finish leaked .trash directory on canceled context")
 	}
 }

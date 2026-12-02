@@ -121,8 +121,18 @@ func TargetSlug(branch string) string {
 			b.WriteRune(r)
 		}
 	}
-	out := strings.TrimSuffix(strings.Trim(b.String(), "."), ".lock")
+	out := trimRefLock(b.String())
 	return cmp.Or(out, "HEAD")
+}
+
+func trimRefLock(s string) string {
+	for {
+		next := strings.TrimSuffix(strings.Trim(s, "."), ".lock")
+		if next == s {
+			return s
+		}
+		s = next
+	}
 }
 
 func isUnsafeRefRune(r rune) bool {
@@ -185,7 +195,10 @@ func UpdateDirect(ctx context.Context, dir string, updates ...Update) error {
 }
 
 // coalesceWindow is the batch collection window for the single-writer actor.
-const coalesceWindow = 2 * time.Millisecond
+const (
+	coalesceWindow      = 2 * time.Millisecond
+	defaultBatchTimeout = 30 * time.Second
+)
 
 // ErrWriterClosed indicates Submit was called on a closed Writer.
 var ErrWriterClosed = errors.New("refs: writer closed")
@@ -328,7 +341,10 @@ func (w *Writer) processBatch(batch []writeReq) {
 		return
 	}
 	if !hasDuplicateRef(combined) {
-		if err := runTransaction(context.Background(), w.dir, combined); err == nil {
+		bctx, cancel := batchContext(active)
+		err := runTransaction(bctx, w.dir, combined)
+		cancel()
+		if err == nil {
 			for _, req := range active {
 				req.reply <- nil
 			}
@@ -342,6 +358,29 @@ func (w *Writer) processBatch(batch []writeReq) {
 		}
 		req.reply <- UpdateDirect(req.ctx, w.dir, req.updates...)
 	}
+}
+
+func batchContext(active []writeReq) (context.Context, context.CancelFunc) {
+	var maxDeadline time.Time
+	hasUnbounded := false
+	for _, req := range active {
+		if dl, ok := req.ctx.Deadline(); ok {
+			if dl.After(maxDeadline) {
+				maxDeadline = dl
+			}
+		} else {
+			hasUnbounded = true
+		}
+	}
+	if hasUnbounded {
+		if def := time.Now().Add(defaultBatchTimeout); def.After(maxDeadline) {
+			maxDeadline = def
+		}
+	}
+	if maxDeadline.IsZero() {
+		return context.WithTimeout(context.Background(), defaultBatchTimeout)
+	}
+	return context.WithDeadline(context.Background(), maxDeadline)
 }
 
 func hasDuplicateRef(updates []Update) bool {

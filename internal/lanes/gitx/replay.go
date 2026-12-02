@@ -68,7 +68,7 @@ func (r *Runner) ReplayFallback(ctx context.Context, onto, base, tip string) (ne
 }
 
 func (r *Runner) revListLinear(ctx context.Context, base, tip string) ([]string, error) {
-	out, err := r.Read(ctx, "rev-list", "--reverse", "--topo-order", base+".."+tip)
+	out, err := r.Read(ctx, "rev-list", "--reverse", "--topo-order", "--no-merges", base+".."+tip)
 	if err != nil {
 		return nil, err
 	}
@@ -100,16 +100,23 @@ func (r *Runner) replayOneCommit(ctx context.Context, cur, commitOID string) (st
 }
 
 func (r *Runner) commitParent(ctx context.Context, commitOID string) (string, error) {
-	parent, err := r.RevParse(ctx, commitOID+"^")
-	if err == nil {
-		return parent, nil
-	}
-	// Root commit has no parent; use the empty tree as the merge base.
-	out, err := r.Read(ctx, "hash-object", "-t", "tree", "/dev/null")
+	out, err := r.Read(ctx, "rev-list", "--parents", "-n", "1", commitOID)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("git rev-list --parents %s: empty output", commitOID)
+	}
+	if len(fields) > 1 {
+		return fields[1], nil
+	}
+	// Root commit has no parent; use the empty tree as the merge base.
+	emptyTree, err := r.Read(ctx, "hash-object", "-t", "tree", "/dev/null")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(emptyTree)), nil
 }
 
 type commitMeta struct {

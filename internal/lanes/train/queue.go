@@ -53,6 +53,8 @@ func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneNa
 	return QueueItem{Ref: qRef, Lane: laneName, TipOID: tipOID, QueuedAt: ts}, nil
 }
 
+const maxLeaderReclaimRounds = 4
+
 // EnqueueAndRun enqueues laneName and attempts a non-blocking leader election to drain the queue.
 func EnqueueAndRun(ctx context.Context, cfg Config, laneName, tipOID string) (EnqueueResult, error) {
 	norm, err := normalizeConfig(cfg)
@@ -66,45 +68,80 @@ func EnqueueAndRun(ctx context.Context, cfg Config, laneName, tipOID string) (En
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return EnqueueResult{}, fmt.Errorf("train: create lock dir: %w", err)
 	}
+	return tryElectAndDrain(ctx, norm, lockPath)
+}
+
+func tryElectAndDrain(ctx context.Context, norm Config, lockPath string) (EnqueueResult, error) {
 	res := EnqueueResult{Queued: true}
-	var runErr error
-	ran, lockErr := paths.TryFileLock(lockPath, 0, func() error {
+	prefix := refs.QueuePrefixFor(norm.TargetBranch)
+	for round := range maxLeaderReclaimRounds {
+		ran, drained, runErr, lockErr := runLeaderRound(ctx, norm, lockPath, &res)
+		if lockErr != nil {
+			return res, lockErr
+		}
+		if !ran {
+			setNonLeaderPID(&res, lockPath, round)
+			return res, nil
+		}
+		if runErr != nil || !drained {
+			return res, runErr
+		}
+		more, listErr := hasQueuedRefs(ctx, norm.MainDir, prefix)
+		if listErr != nil || !more {
+			return res, listErr
+		}
+	}
+	return res, nil
+}
+
+func runLeaderRound(ctx context.Context, norm Config, lockPath string, res *EnqueueResult) (ran, drained bool, runErr, lockErr error) {
+	ran, lockErr = paths.TryFileLock(lockPath, 0, func() error {
 		res.BecameLeader = true
 		res.LeaderPID = os.Getpid()
 		_ = writeLeaderPID(lockPath, res.LeaderPID)
-		res.Landed, res.Ejected, runErr = drainQueueAsLeader(ctx, norm)
+		var landed, ejected []Outcome
+		landed, ejected, drained, runErr = drainQueueAsLeader(ctx, norm)
+		res.Landed = append(res.Landed, landed...)
+		res.Ejected = append(res.Ejected, ejected...)
 		return nil
 	})
-	if lockErr != nil {
-		return res, lockErr
-	}
-	if !ran {
-		res.LeaderPID = readLeaderPID(lockPath)
-		return res, nil
-	}
-	return res, runErr
+	return ran, drained, runErr, lockErr
 }
 
-func drainQueueAsLeader(ctx context.Context, cfg Config) ([]Outcome, []Outcome, error) {
+func setNonLeaderPID(res *EnqueueResult, lockPath string, round int) {
+	if round == 0 {
+		res.LeaderPID = readLeaderPID(lockPath)
+	}
+}
+
+func hasQueuedRefs(ctx context.Context, mainDir, prefix string) (bool, error) {
+	entries, err := refs.ListPrefix(ctx, mainDir, prefix)
+	return len(entries) > 0, err
+}
+
+func drainQueueAsLeader(ctx context.Context, cfg Config) ([]Outcome, []Outcome, bool, error) {
 	tr, err := New(cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	defer func() { _ = tr.Close() }()
 	var allLanded, allEjected []Outcome
 	for range 64 {
 		entries, err := refs.ListPrefix(ctx, cfg.MainDir, refs.QueuePrefixFor(cfg.TargetBranch))
-		if err != nil || len(entries) == 0 {
-			return allLanded, allEjected, err
+		if err != nil {
+			return allLanded, allEjected, false, err
+		}
+		if len(entries) == 0 {
+			return allLanded, allEjected, true, nil
 		}
 		landed, ejected, err := tr.RunOnce(ctx)
 		allLanded = append(allLanded, landed...)
 		allEjected = append(allEjected, ejected...)
 		if err != nil || (len(landed) == 0 && len(ejected) == 0) {
-			return allLanded, allEjected, err
+			return allLanded, allEjected, false, err
 		}
 	}
-	return allLanded, allEjected, nil
+	return allLanded, allEjected, false, nil
 }
 
 func leaderLockPath(commonGitDir, targetBranch string) string {

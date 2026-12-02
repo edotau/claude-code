@@ -26,15 +26,15 @@ type Stamp struct {
 
 const defaultGoFlags = "-trimpath -buildvcs=false"
 
-// StampKey computes sha256 over (pkgTreeOID, direct importer treeOIDs, goVersion, goFlags).
-func StampKey(pkgTreeOID string, importerTreeOIDs []string, goVersion, goFlags string) string {
-	sorted := slices.Clone(importerTreeOIDs)
+// StampKey computes sha256 over (pkgTreeOID, forward dependency/module OIDs, goVersion, goFlags).
+func StampKey(pkgTreeOID string, depTreeOIDs []string, goVersion, goFlags string) string {
+	sorted := slices.Clone(depTreeOIDs)
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "pkg:%s\x00", strings.TrimSpace(pkgTreeOID))
 	for _, oid := range sorted {
-		_, _ = fmt.Fprintf(h, "imp:%s\x00", strings.TrimSpace(oid))
+		_, _ = fmt.Fprintf(h, "dep:%s\x00", strings.TrimSpace(oid))
 	}
 	_, _ = fmt.Fprintf(h, "goversion:%s\x00goflags:%s\x00", strings.TrimSpace(goVersion), strings.TrimSpace(goFlags))
 	return hex.EncodeToString(h.Sum(nil))
@@ -117,8 +117,11 @@ func (g *Gate) packageStampKey(ctx context.Context, slotDir, commitOID string, g
 	if !ok {
 		return "", false
 	}
-	impTrees := resolveImporterTrees(ctx, runner, rev, graph, impPath)
-	return StampKey(pkgTree, impTrees, runtime.Version(), defaultGoFlags), true
+	depTrees, ok := resolveDepTrees(ctx, runner, rev, graph, impPath)
+	if !ok {
+		return "", false
+	}
+	return StampKey(pkgTree, depTrees, runtime.Version(), defaultGoFlags), true
 }
 
 func findImportByDir(graph *PkgGraph, relDir string) (string, bool) {
@@ -142,19 +145,57 @@ func resolveSubtreeOID(ctx context.Context, r *gitx.Runner, rev, relDir string) 
 	return oid, true
 }
 
-func resolveImporterTrees(ctx context.Context, r *gitx.Runner, rev string, graph *PkgGraph, impPath string) []string {
-	callers := graph.Reverse[impPath]
-	out := make([]string, 0, len(callers))
-	for _, caller := range callers {
-		info, ok := graph.Packages[caller]
-		if !ok {
-			continue
-		}
-		if oid, ok := resolveSubtreeOID(ctx, runnerOrNil(r), rev, info.Dir); ok {
-			out = append(out, oid)
-		}
+func resolveBlobOID(ctx context.Context, r *gitx.Runner, rev, file string) (string, bool) {
+	oid, err := r.RevParse(ctx, rev+":"+file)
+	if err != nil || oid == "" {
+		return "", false
 	}
-	return out
+	return oid, true
 }
 
-func runnerOrNil(r *gitx.Runner) *gitx.Runner { return r }
+func resolveDepTrees(ctx context.Context, r *gitx.Runner, rev string, graph *PkgGraph, impPath string) ([]string, bool) {
+	deps := collectForwardDeps(graph, impPath)
+	out := make([]string, 0, len(deps)+2)
+	for _, dep := range deps {
+		oid, ok := resolveSubtreeOID(ctx, r, rev, graph.Packages[dep].Dir)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, dep+"="+oid)
+	}
+	modOID, ok := resolveBlobOID(ctx, r, rev, "go.mod")
+	if !ok {
+		return nil, false
+	}
+	out = append(out, "go.mod="+modOID)
+	if sumOID, ok := resolveBlobOID(ctx, r, rev, "go.sum"); ok {
+		out = append(out, "go.sum="+sumOID)
+	}
+	return out, true
+}
+
+func collectForwardDeps(graph *PkgGraph, impPath string) []string {
+	info, ok := graph.Packages[impPath]
+	if !ok {
+		return nil
+	}
+	visited := map[string]bool{impPath: true}
+	queue := slices.Concat(info.Imports, info.TestImports, info.XTestImports)
+	var deps []string
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		depInfo, inMod := graph.Packages[cur]
+		if !inMod {
+			continue
+		}
+		visited[cur] = true
+		deps = append(deps, cur)
+		queue = append(queue, depInfo.Imports...)
+	}
+	slices.Sort(deps)
+	return deps
+}

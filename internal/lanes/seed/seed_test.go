@@ -62,7 +62,7 @@ func TestIncludePathsWorktreeIncludeAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	want := []string{".env", "ignored.txt", filepath.Join("node_modules", "p", "i.js")}
+	want := []string{".env", "ignored.txt", "node_modules"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("IncludePaths = %v, want %v", got, want)
 	}

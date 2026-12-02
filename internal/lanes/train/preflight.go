@@ -26,13 +26,7 @@ type stageAResult struct {
 func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem) (stageAResult, error) {
 	var res stageAResult
 	cur := headOID
-	seenLanes := make(map[string]bool, len(items))
-	for _, it := range items {
-		if seenLanes[it.Lane] {
-			_ = t.deleteQueueRefs(ctx, it)
-			continue
-		}
-		seenLanes[it.Lane] = true
+	for _, it := range t.dedupQueueItems(ctx, items) {
 		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
 		if t.isAlreadyLanded(ctx, headOID, it) {
 			_ = t.deleteQueueRefs(ctx, it)
@@ -58,6 +52,29 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 		cur = nextOID
 	}
 	return res, nil
+}
+
+// dedupQueueItems keeps only the newest queue item per lane and deletes all earlier stale refs.
+func (t *Train) dedupQueueItems(ctx context.Context, items []QueueItem) []QueueItem {
+	latestIdx := make(map[string]int, len(items))
+	for i, it := range items {
+		if prev, ok := latestIdx[it.Lane]; !ok || it.QueuedAt >= items[prev].QueuedAt {
+			latestIdx[it.Lane] = i
+		}
+	}
+	kept := make([]QueueItem, 0, len(latestIdx))
+	var stale []QueueItem
+	for i, it := range items {
+		if latestIdx[it.Lane] == i {
+			kept = append(kept, it)
+		} else {
+			stale = append(stale, it)
+		}
+	}
+	if len(stale) > 0 {
+		_ = t.deleteQueueRefs(ctx, stale...)
+	}
+	return kept
 }
 
 func (t *Train) resolveItemBaseOID(ctx context.Context, headOID string, it QueueItem) string {

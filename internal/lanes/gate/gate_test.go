@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/pool"
 )
 
-func TestSingleflightDeduplicates(t *testing.T) {
+func TestSingleflightDeduplicatesAndIsolatesCancel(t *testing.T) {
 	var sf singleflight[int]
 	calls := 0
 	v, err := sf.do("k1", func() (int, error) {
@@ -22,6 +23,41 @@ func TestSingleflightDeduplicates(t *testing.T) {
 	})
 	if err != nil || v != 42 || calls != 1 {
 		t.Fatalf("unexpected singleflight result: v=%d err=%v calls=%d", v, err, calls)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1Ch := make(chan error, 1)
+	go func() {
+		_, err := sf.doCtx(ctx1, "k2", func() (int, error) {
+			close(started)
+			<-release
+			return 99, nil
+		})
+		err1Ch <- err
+	}()
+	<-started
+	res2Ch := make(chan int, 1)
+	err2Ch := make(chan error, 1)
+	go func() {
+		val, err := sf.doCtx(context.Background(), "k2", func() (int, error) {
+			return -1, nil
+		})
+		res2Ch <- val
+		err2Ch <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	cancel1()
+	if err := <-err1Ch; err != context.Canceled {
+		t.Fatalf("expected caller 1 Canceled, got %v", err)
+	}
+	close(release)
+	if err := <-err2Ch; err != nil {
+		t.Fatalf("expected caller 2 success, got %v", err)
+	}
+	if got := <-res2Ch; got != 99 {
+		t.Fatalf("expected caller 2 value 99, got %d", got)
 	}
 }
 
@@ -116,6 +152,138 @@ func TestSlowPackageContendedRetimeAndFallback(t *testing.T) {
 	res := g.Run(context.Background(), slot, RunOptions{CustomCmd: "echo custom-ok"})
 	if !res.Passed || res.Output != "custom-ok" {
 		t.Fatalf("expected CustomCmd pass, got %+v", res)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := g.retimeSolo(ctx, dir, nil, "./pkg/a"); err != context.Canceled {
+		t.Fatalf("expected retimeSolo to return Canceled, got %v", err)
+	}
+}
+
+func TestParseGoTestJSONExplicitPassAndNoise(t *testing.T) {
+	raw := strings.Join([]string{
+		"# example.com/m/pkg/fail [build failed]",
+		`{"Action":"pass","Package":"example.com/m/pkg/a","Elapsed":0.1}`,
+		`{"Action":"skip","Package":"example.com/m/pkg/skip","Elapsed":0.0}`,
+	}, "\n")
+	graph := &PkgGraph{Packages: map[string]PkgInfo{
+		"example.com/m/pkg/a":    {ImportPath: "example.com/m/pkg/a", Dir: "pkg/a"},
+		"example.com/m/pkg/skip": {ImportPath: "example.com/m/pkg/skip", Dir: "pkg/skip"},
+	}}
+	timings, out := parseGoTestJSON(raw, graph, []string{"./pkg/a", "./pkg/skip", "./pkg/missing"}, true)
+	if !strings.Contains(out, "[build failed]") {
+		t.Fatalf("expected non-JSON noise preserved, got %q", out)
+	}
+	assertPkgTimingState(t, timings, "./pkg/a", true, false)
+	assertPkgTimingState(t, timings, "./pkg/skip", false, false)
+	assertPkgTimingState(t, timings, "./pkg/missing", false, true)
+	assertPassingStampsOnly(t, timings)
+}
+
+func assertPkgTimingState(t *testing.T, timings []PackageTiming, pkg string, wantPassed, wantFailed bool) {
+	t.Helper()
+	for _, tm := range timings {
+		if tm.Package == pkg {
+			if tm.Passed != wantPassed || tm.Failed != wantFailed {
+				t.Fatalf("%s: got Passed=%v Failed=%v, want %v/%v", pkg, tm.Passed, tm.Failed, wantPassed, wantFailed)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing timing for %s", pkg)
+}
+
+func assertPassingStampsOnly(t *testing.T, timings []PackageTiming) {
+	t.Helper()
+	g := New(t.TempDir(), t.TempDir())
+	g.writePassingStamps(timings, map[string]string{"./pkg/a": "ka", "./pkg/skip": "ks", "./pkg/missing": "km"})
+	if _, ok := g.readStamp("ka"); !ok {
+		t.Fatal("expected passing stamp for ./pkg/a")
+	}
+	if _, ok := g.readStamp("ks"); ok {
+		t.Fatal("must not write passing stamp for skipped package")
+	}
+	if _, ok := g.readStamp("km"); ok {
+		t.Fatal("must not write passing stamp for missing/failed package")
+	}
+}
+
+func TestStampKeyForwardDepsAndGoSum(t *testing.T) {
+	repoDir, baseOID, commitOID := initGoRepoWithTwoPkgs(t)
+	ctx := context.Background()
+	g := New(repoDir, filepath.Join(repoDir, ".git"))
+	treeBase, _ := resolveTreeOID(ctx, gitx.New(repoDir), baseOID)
+	treeCommit, _ := resolveTreeOID(ctx, gitx.New(repoDir), commitOID)
+	gBase, _, err := g.loadGraph(ctx, repoDir, treeBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gCommit, _, err := g.loadGraph(ctx, repoDir, treeCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bBefore, ok1 := g.packageStampKey(ctx, repoDir, baseOID, gBase, "./pkg/b")
+	bAfterA, ok2 := g.packageStampKey(ctx, repoDir, commitOID, gCommit, "./pkg/b")
+	if !ok1 || !ok2 || bBefore == bAfterA {
+		t.Fatalf("expected pkg/b stamp key to change when dep pkg/a changes: %q vs %q", bBefore, bAfterA)
+	}
+	writeRepoFile(t, repoDir, "go.sum", "example.com/x v1.0.0 h1:abc=\n")
+	sumCommit := commitAll(t, repoDir, "add go.sum")
+	treeSum, _ := resolveTreeOID(ctx, gitx.New(repoDir), sumCommit)
+	gSum, _, err := g.loadGraph(ctx, repoDir, treeSum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bAfterSum, ok3 := g.packageStampKey(ctx, repoDir, sumCommit, gSum, "./pkg/b")
+	if !ok3 || bAfterA == bAfterSum {
+		t.Fatalf("expected pkg/b stamp key to change when go.sum changes: %q vs %q", bAfterA, bAfterSum)
+	}
+}
+
+func TestSlowLimitSkipsUnchangedReverseImporter(t *testing.T) {
+	repoDir, _, _ := initGoRepoWithTwoPkgs(t)
+	writeRepoFile(t, repoDir, "pkg/b/b_test.go", "package b\nimport (\"testing\"; \"time\")\nfunc TestUse(t *testing.T) { time.Sleep(350 * time.Millisecond); if Use() != 1 { t.Fatal() } }\n")
+	baseOID := commitAll(t, repoDir, "make b slower")
+	writeRepoFile(t, repoDir, "pkg/a/a.go", "package a\nfunc Val() int { return 1 }\nfunc More() int { return 3 }\n")
+	commitOID := commitAll(t, repoDir, "touch only a")
+
+	g := New(repoDir, filepath.Join(repoDir, ".git"))
+	slot := &pool.Slot{ID: 0, Dir: repoDir, Budget: 2}
+	res := g.Run(context.Background(), slot, RunOptions{
+		BaseOID:   baseOID,
+		CommitOID: commitOID,
+		Scope:     []string{"./pkg/a", "./pkg/b"},
+		SlowLimit: 250 * time.Millisecond,
+	})
+	if !res.Passed {
+		t.Fatalf("expected unchanged slow importer ./pkg/b to pass R21, got %+v", res)
+	}
+	resChanged := g.Run(context.Background(), slot, RunOptions{
+		BaseOID:   baseOID,
+		CommitOID: commitOID,
+		Scope:     []string{"./pkg/a", "./pkg/b"},
+		Changed:   []string{"./pkg/b"},
+		SlowLimit: 250 * time.Millisecond,
+	})
+	if resChanged.Passed || len(resChanged.SlowPackages) != 1 || resChanged.SlowPackages[0].Package != "./pkg/b" {
+		t.Fatalf("expected explicitly changed slow ./pkg/b to fail R21, got %+v", resChanged)
+	}
+}
+
+func TestCachedRawPkgUsesCurrentSlotDir(t *testing.T) {
+	slot2 := t.TempDir()
+	writeRepoFile(t, slot2, "pkg/a/a_test.go", "package a\nconst fixture = \"assets/data.txt\"\n")
+	graph := &PkgGraph{Packages: map[string]PkgInfo{
+		"example.com/m/pkg/a": {ImportPath: "example.com/m/pkg/a", Dir: "pkg/a"},
+	}}
+	raw := []rawGoPkg{{
+		ImportPath:  "example.com/m/pkg/a",
+		Dir:         "pkg/a",
+		TestGoFiles: []string{"a_test.go"},
+	}}
+	changed, full, _ := mapChangedFiles(slot2, graph, raw, []string{"assets/data.txt"})
+	if full || !changed["example.com/m/pkg/a"] {
+		t.Fatalf("expected slot2 test file reference to own assets/data.txt, got full=%v changed=%v", full, changed)
 	}
 }
 

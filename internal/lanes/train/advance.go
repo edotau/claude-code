@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/hook"
 	"github.com/edotau/claude-code/internal/lanes/live"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 )
+
+const maxTargetMovedRetries = 3
 
 func (t *Train) runStageC(ctx context.Context, headOID string, green []stackedLane) ([]Outcome, []Outcome, error) {
 	targetCommit := green[len(green)-1].afterOID
@@ -36,7 +41,10 @@ func (t *Train) advanceTarget(ctx context.Context, headOID, targetCommit string,
 			return isTargetMovedErr(err), err
 		}
 		ups := buildReceiptAndQueueUpdates(green)
-		return false, t.rw.Submit(ctx, ups...)
+		if err := t.rw.Submit(ctx, ups...); err != nil {
+			t.warnf("train: target advanced to %s but ref cleanup failed: %v\n", targetCommit, err)
+		}
+		return false, nil
 	}
 	ref := targetBranchRef(t.cfg.TargetBranch)
 	ups := make([]refs.Update, 0, 1+2*len(green))
@@ -78,38 +86,90 @@ func isCASRefFailure(err error, targetRef string) bool {
 	return strings.Contains(msg, "cannot lock ref") || strings.Contains(msg, "but expected")
 }
 
-func (t *Train) retryAfterTargetMoved(ctx context.Context, oldHeadOID string, green []stackedLane) ([]Outcome, []Outcome, error) {
-	newHeadOID, err := t.git.RevParse(ctx, targetBranchRef(t.cfg.TargetBranch)+"^{commit}")
-	if err != nil {
-		return nil, nil, fmt.Errorf("train: resolve moved target head: %w", err)
-	}
-	replayed, ejected := t.restackGreenPrefix(ctx, newHeadOID, green)
-	if len(replayed) == 0 {
-		return nil, ejected, nil
-	}
-	if !t.cfg.NoVerify {
-		badOut, err := t.reverifyDeltaScope(ctx, oldHeadOID, newHeadOID, replayed)
-		if err != nil || badOut != nil {
-			if badOut != nil {
-				ejected = append(ejected, *badOut)
-			}
-			return nil, ejected, err
-		}
-	}
-	finalCommit := replayed[len(replayed)-1].afterOID
-	if _, err := t.advanceTarget(ctx, newHeadOID, finalCommit, replayed); err != nil {
-		return nil, ejected, err
-	}
-	t.postAdvanceCleanup(replayed)
-	return buildLandedOutcomes(replayed), ejected, nil
+type movedRetryStep struct {
+	newHeadOID string
+	replayed   []stackedLane
+	landed     []Outcome
+	ejected    []Outcome
+	retry      bool
 }
 
-func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green []stackedLane) ([]stackedLane, []Outcome) {
+func (t *Train) retryAfterTargetMoved(ctx context.Context, oldHeadOID string, green []stackedLane) ([]Outcome, []Outcome, error) {
+	var landed, ejected []Outcome
+	curOldHead := oldHeadOID
+	curGreen := green
+	for range maxTargetMovedRetries {
+		step, err := t.retryTargetMovedOnce(ctx, curOldHead, curGreen)
+		landed = append(landed, step.landed...)
+		ejected = append(ejected, step.ejected...)
+		if err != nil || !step.retry {
+			return landed, ejected, err
+		}
+		curOldHead = step.newHeadOID
+		curGreen = step.replayed
+	}
+	return landed, ejected, nil
+}
+
+func (t *Train) retryTargetMovedOnce(ctx context.Context, oldHeadOID string, green []stackedLane) (movedRetryStep, error) {
+	var step movedRetryStep
+	newHeadOID, err := t.git.RevParse(ctx, targetBranchRef(t.cfg.TargetBranch)+"^{commit}")
+	if err != nil {
+		return step, fmt.Errorf("train: resolve moved target head: %w", err)
+	}
+	step.newHeadOID = newHeadOID
+	replayed, already, rej, err := t.restackGreenPrefix(ctx, newHeadOID, green)
+	step.landed, step.ejected, step.replayed = already, rej, replayed
+	if err != nil || len(replayed) == 0 {
+		return step, err
+	}
+	if ok, err := t.verifyRestacked(ctx, oldHeadOID, newHeadOID, replayed, &step.ejected); err != nil || !ok {
+		return step, err
+	}
+	finalCommit := replayed[len(replayed)-1].afterOID
+	moved, err := t.advanceTarget(ctx, newHeadOID, finalCommit, replayed)
+	if moved {
+		step.retry = true
+		return step, nil
+	}
+	if err != nil {
+		return step, err
+	}
+	t.postAdvanceCleanup(replayed)
+	step.landed = append(step.landed, buildLandedOutcomes(replayed)...)
+	return step, nil
+}
+
+func (t *Train) verifyRestacked(ctx context.Context, oldHeadOID, newHeadOID string, replayed []stackedLane, ejected *[]Outcome) (bool, error) {
+	if t.cfg.NoVerify {
+		return true, nil
+	}
+	ok, badOut, err := t.reverifyDeltaScope(ctx, oldHeadOID, newHeadOID, replayed)
+	if badOut != nil {
+		*ejected = append(*ejected, *badOut)
+	}
+	return ok, err
+}
+
+func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green []stackedLane) ([]stackedLane, []Outcome, []Outcome, error) {
 	var replayed []stackedLane
-	var ejected []Outcome
+	var landed, ejected []Outcome
 	cur := newHeadOID
 	for _, sl := range green {
+		if ctx.Err() != nil {
+			return replayed, landed, ejected, ctx.Err()
+		}
+		if t.isAlreadyLanded(ctx, newHeadOID, sl.item) {
+			_ = t.deleteQueueRefs(ctx, sl.item)
+			landed = append(landed, Outcome{
+				Lane: sl.item.Lane, BeforeOID: newHeadOID, AfterOID: newHeadOID, Reason: "already landed", Landed: true,
+			})
+			continue
+		}
 		nextOID, out := t.stackOneCandidate(ctx, newHeadOID, cur, sl.item)
+		if ctx.Err() != nil {
+			return replayed, landed, ejected, ctx.Err()
+		}
 		if out != nil {
 			_ = t.deleteQueueRefs(ctx, sl.item)
 			ejected = append(ejected, *out)
@@ -118,22 +178,22 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 		replayed = append(replayed, stackedLane{item: sl.item, beforeOID: cur, afterOID: nextOID})
 		cur = nextOID
 	}
-	return replayed, ejected
+	return replayed, landed, ejected, nil
 }
 
-func (t *Train) reverifyDeltaScope(ctx context.Context, oldHeadOID, newHeadOID string, replayed []stackedLane) (*Outcome, error) {
+func (t *Train) reverifyDeltaScope(ctx context.Context, oldHeadOID, newHeadOID string, replayed []stackedLane) (bool, *Outcome, error) {
 	finalCommit := replayed[len(replayed)-1].afterOID
 	slot, err := t.pool.Acquire(ctx, t.pool.CPUBudget())
 	if err != nil {
-		return nil, err
+		return false, nil, err
 	}
 	defer t.pool.Release(slot)
 	if err := t.pool.Checkout(ctx, slot, finalCommit); err != nil {
-		return nil, err
+		return false, nil, err
 	}
-	sc, err := t.gate.Scope(ctx, slot.Dir, oldHeadOID, newHeadOID)
+	sc, err := t.computeDeltaUnionScope(ctx, slot.Dir, oldHeadOID, newHeadOID, finalCommit)
 	if err != nil {
-		return nil, err
+		return false, nil, err
 	}
 	r := buildSingleRung(newHeadOID, replayed)
 	r.Scope = sc
@@ -142,18 +202,65 @@ func (t *Train) reverifyDeltaScope(ctx context.Context, oldHeadOID, newHeadOID s
 		runner = t.defaultRungRunner
 	}
 	res := runner(ctx, slot, r, false)
-	if res.Passed {
-		return nil, nil
+	if ctx.Err() != nil {
+		return false, nil, ctx.Err()
 	}
-	last := replayed[len(replayed)-1]
-	_ = t.deleteQueueRefs(ctx, last.item)
-	return &Outcome{
-		Lane:       last.item.Lane,
-		BeforeOID:  last.beforeOID,
+	if res.Passed {
+		return true, nil, nil
+	}
+	if len(replayed) > 1 {
+		return false, nil, nil
+	}
+	only := replayed[0]
+	_ = t.deleteQueueRefs(ctx, only.item)
+	return false, &Outcome{
+		Lane:       only.item.Lane,
+		BeforeOID:  only.beforeOID,
 		Reason:     formatGateFailureReason(res),
 		GateFailed: true,
 		Err:        res.Err,
 	}, nil
+}
+
+func (t *Train) computeDeltaUnionScope(ctx context.Context, slotDir, oldHeadOID, newHeadOID, finalCommit string) (gate.ScopeResult, error) {
+	if !t.shouldScopeGo(slotDir) {
+		return gate.ScopeResult{}, nil
+	}
+	scDelta, err := t.gate.Scope(ctx, slotDir, oldHeadOID, newHeadOID)
+	if err != nil || scDelta.Full {
+		return scDelta, err
+	}
+	scReplayed, err := t.gate.Scope(ctx, slotDir, newHeadOID, finalCommit)
+	if err != nil {
+		return gate.ScopeResult{}, err
+	}
+	return unionScope(scDelta, scReplayed), nil
+}
+
+func unionScope(a, b gate.ScopeResult) gate.ScopeResult {
+	if a.Full || b.Full {
+		reason := a.Reason
+		if !a.Full {
+			reason = b.Reason
+		}
+		return gate.ScopeResult{Full: true, Reason: reason}
+	}
+	merged := make([]string, 0, len(a.Packages)+len(b.Packages))
+	for _, p := range slices.Concat(a.Packages, b.Packages) {
+		if !slices.Contains(merged, p) {
+			merged = append(merged, p)
+		}
+	}
+	slices.Sort(merged)
+	return gate.ScopeResult{Packages: merged, Reason: "scoped"}
+}
+
+func (t *Train) warnf(format string, args ...any) {
+	w := t.out
+	if w == nil {
+		w = os.Stderr
+	}
+	_, _ = fmt.Fprintf(w, format, args...)
 }
 
 func (t *Train) postAdvanceCleanup(landed []stackedLane) {

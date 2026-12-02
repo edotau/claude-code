@@ -42,17 +42,22 @@ func includeFromSpec(ctx context.Context, absMain string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ignoredSet := make(map[string]struct{}, len(allIgnored))
-	for _, p := range allIgnored {
-		ignoredSet[p] = struct{}{}
-	}
+	return intersectIgnored(absMain, allIgnored, matched), nil
+}
+
+func intersectIgnored(absMain string, allIgnored, matched ignoredSet) []string {
 	var raw []string
-	for _, p := range matched {
-		if _, ok := ignoredSet[p]; ok && validRelPath(absMain, p) {
+	for _, p := range matched.entries {
+		if allIgnored.covers(p) && validRelPath(absMain, p) {
 			raw = append(raw, p)
 		}
 	}
-	return collapseDirs(raw), nil
+	for _, p := range allIgnored.entries {
+		if _, dup := matched.exact[p]; !dup && matched.covers(p) && validRelPath(absMain, p) {
+			raw = append(raw, p)
+		}
+	}
+	return collapseDirs(raw)
 }
 
 // defaultIncludes returns present and gitignored entries from defaultFallbackNames.
@@ -77,22 +82,46 @@ func defaultIncludes(ctx context.Context, absMain string) ([]string, error) {
 	return out, nil
 }
 
-// gitLsIgnored runs git ls-files -z -o -i with the given exclude flag and GIT_OPTIONAL_LOCKS=0.
-func gitLsIgnored(ctx context.Context, dir, excludeFlag string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "-o", "-i", excludeFlag)
+type ignoredSet struct {
+	entries []string
+	exact   map[string]struct{}
+	dirs    map[string]struct{}
+}
+
+func (s ignoredSet) covers(p string) bool {
+	if _, ok := s.exact[p]; ok {
+		return true
+	}
+	for cur := filepath.Dir(p); cur != "." && cur != p; p, cur = cur, filepath.Dir(cur) {
+		if _, ok := s.dirs[cur]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// gitLsIgnored runs git ls-files -z -o -i --directory with the given exclude flag and GIT_OPTIONAL_LOCKS=0.
+func gitLsIgnored(ctx context.Context, dir, excludeFlag string) (ignoredSet, error) {
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "-o", "-i", "--directory", excludeFlag)
 	cmd.Env = gitNoLockEnv()
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files %s: %w", excludeFlag, err)
+		return ignoredSet{}, fmt.Errorf("git ls-files %s: %w", excludeFlag, err)
 	}
-	var paths []string
+	res := ignoredSet{exact: make(map[string]struct{}), dirs: make(map[string]struct{})}
 	for entry := range strings.SplitSeq(string(out), "\x00") {
-		entry = strings.TrimSuffix(entry, "/")
-		if entry != "" {
-			paths = append(paths, filepath.FromSlash(entry))
+		isDir := strings.HasSuffix(entry, "/")
+		clean := filepath.FromSlash(strings.TrimSuffix(entry, "/"))
+		if clean == "" {
+			continue
+		}
+		res.entries = append(res.entries, clean)
+		res.exact[clean] = struct{}{}
+		if isDir {
+			res.dirs[clean] = struct{}{}
 		}
 	}
-	return paths, nil
+	return res, nil
 }
 
 // isGitIgnored reports whether relPath is ignored by git in dir.
@@ -138,7 +167,17 @@ func isSafeRel(rel string) bool {
 	return !slices.Contains(strings.Split(filepath.ToSlash(rel), "/"), "..")
 }
 
-// safeTreeSymlinks verifies that path and any symlinks inside it stay within absMain.
+// isVenvDir reports whether dir is a Python virtualenv (.venv, venv, or contains pyvenv.cfg).
+func isVenvDir(dir string) bool {
+	base := filepath.Base(dir)
+	if base == ".venv" || base == "venv" {
+		return true
+	}
+	info, err := os.Lstat(filepath.Join(dir, "pyvenv.cfg"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// safeTreeSymlinks verifies that path and non-venv symlinks inside it stay within absMain.
 func safeTreeSymlinks(absMain, target string) bool {
 	if !withinDir(absMain, target) {
 		return false
@@ -150,13 +189,20 @@ func safeTreeSymlinks(absMain, target string) bool {
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return safeSymlink(absMain, target)
 	}
-	if !info.IsDir() {
+	if !info.IsDir() || isVenvDir(target) {
 		return true
 	}
+	return walkSafeSymlinks(absMain, target)
+}
+
+func walkSafeSymlinks(absMain, target string) bool {
 	ok := true
 	_ = filepath.WalkDir(target, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if d.IsDir() && isVenvDir(p) {
+			return filepath.SkipDir
 		}
 		if d.Type()&fs.ModeSymlink != 0 && !safeSymlink(absMain, p) {
 			ok = false

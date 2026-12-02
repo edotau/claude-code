@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +29,7 @@ type PackageTiming struct {
 	Package string
 	Elapsed time.Duration
 	Cached  bool
+	Passed  bool
 	Failed  bool
 }
 
@@ -48,6 +48,7 @@ type Result struct {
 type RunOptions struct {
 	BaseOID, CommitOID string
 	Scope              []string
+	Changed            []string
 	Full               bool
 	AllowSlow          bool
 	SlowLimit          time.Duration
@@ -145,11 +146,7 @@ func (g *Gate) resolveGoRunScope(ctx context.Context, dir string, opt RunOptions
 		return []string{"./..."}, true, changed, graph, nil
 	}
 	if len(opt.Scope) > 0 {
-		norm := normalizePkgScope(opt.Scope)
-		for _, p := range norm {
-			changed[p] = true
-		}
-		return norm, false, changed, graph, nil
+		return normalizePkgScope(opt.Scope), false, changed, graph, nil
 	}
 	if strings.TrimSpace(opt.BaseOID) == "" {
 		return []string{"./..."}, true, changed, graph, nil
@@ -162,22 +159,39 @@ func (g *Gate) resolveGoRunScope(ctx context.Context, dir string, opt RunOptions
 }
 
 func (g *Gate) changedPkgArgSet(ctx context.Context, dir string, opt RunOptions, graph *PkgGraph) map[string]bool {
-	changed := make(map[string]bool)
-	if graph == nil || strings.TrimSpace(opt.BaseOID) == "" {
-		return changed
+	if opt.Changed != nil {
+		return pkgSliceToSet(normalizePkgScope(opt.Changed))
+	}
+	if strings.TrimSpace(opt.BaseOID) == "" {
+		if len(opt.Scope) > 0 {
+			return pkgSliceToSet(normalizePkgScope(opt.Scope))
+		}
+		return nil
+	}
+	if graph == nil {
+		return nil
 	}
 	raw := g.rawForTree(graph.TreeOID)
 	names, err := gitx.New(dir).DiffNames(ctx, opt.BaseOID, cmp.Or(opt.CommitOID, "HEAD"))
 	if err != nil {
-		return changed
+		return nil
 	}
-	chImps, _, _ := mapChangedFiles(graph, raw, names)
+	chImps, _, _ := mapChangedFiles(dir, graph, raw, names)
+	changed := make(map[string]bool, len(chImps))
 	for imp := range chImps {
 		if info, ok := graph.Packages[imp]; ok {
 			changed[toPkgArg(info.Dir)] = true
 		}
 	}
 	return changed
+}
+
+func pkgSliceToSet(pkgs []string) map[string]bool {
+	out := make(map[string]bool, len(pkgs))
+	for _, p := range pkgs {
+		out[p] = true
+	}
+	return out
 }
 
 func (g *Gate) rawForTree(treeOID string) []rawGoPkg {
@@ -268,14 +282,21 @@ func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx, limit time.Duratio
 		key, ok := g.packageStampKey(ctx, rc.dir, rc.opt.CommitOID, rc.graph, pkg)
 		if ok {
 			keys[pkg] = key
-			if st, hit := g.readStamp(key); hit && st.Passed && st.Duration <= limit {
-				cached = append(cached, PackageTiming{Package: pkg, Elapsed: st.Duration, Cached: true})
+			if st, hit := g.readStamp(key); hit && stampUsable(st, rc, pkg, limit) {
+				cached = append(cached, PackageTiming{Package: pkg, Elapsed: st.Duration, Cached: true, Passed: true})
 				continue
 			}
 		}
 		uncached = append(uncached, pkg)
 	}
 	return uncached, cached, keys
+}
+
+func stampUsable(st Stamp, rc goRunCtx, pkg string, limit time.Duration) bool {
+	if !st.Passed {
+		return false
+	}
+	return rc.opt.AllowSlow || st.Duration <= limit || !isChangedTiming(pkg, rc.changed, rc.graph)
 }
 
 type goTestEvent struct {
@@ -290,30 +311,39 @@ func (g *Gate) runAndParseGoTest(ctx context.Context, rc goRunCtx, pkgs []string
 	pFlag := "-p=" + strconv.Itoa(max(1, rc.budget))
 	args := append([]string{"test", "-json", "-count=1", pFlag}, pkgs...)
 	rawOut, runErr := runGoCmd(ctx, rc.dir, rc.budget, args...)
-	timings, textOut := parseGoTestJSON(rawOut, rc.graph, pkgs)
-	now := time.Now().UTC()
-	for _, t := range timings {
-		if !t.Failed {
-			if key := stampKeys[t.Package]; key != "" {
-				_ = g.writeStamp(Stamp{Key: key, Passed: true, Duration: t.Elapsed, At: now})
-			}
-		}
+	timings, textOut := parseGoTestJSON(rawOut, rc.graph, pkgs, runErr != nil)
+	if ctx.Err() == nil {
+		g.writePassingStamps(timings, stampKeys)
 	}
 	return timings, textOut, runErr
 }
 
-func parseGoTestJSON(raw string, graph *PkgGraph, requested []string) ([]PackageTiming, string) {
+func (g *Gate) writePassingStamps(timings []PackageTiming, stampKeys map[string]string) {
+	now := time.Now().UTC()
+	for _, t := range timings {
+		if !t.Passed || t.Failed {
+			continue
+		}
+		if key := stampKeys[t.Package]; key != "" {
+			_ = g.writeStamp(Stamp{Key: key, Passed: true, Duration: t.Elapsed, At: now})
+		}
+	}
+}
+
+func parseGoTestJSON(raw string, graph *PkgGraph, requested []string, runFailed bool) ([]PackageTiming, string) {
 	byPkg := make(map[string]*PackageTiming)
 	var order []string
 	var outText strings.Builder
-	dec := json.NewDecoder(strings.NewReader(raw))
-	for {
+	for line := range strings.SplitSeq(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
 		var ev goTestEvent
-		if err := dec.Decode(&ev); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
-			outText.WriteString(raw)
-			break
+		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Action == "" {
+			outText.WriteString(line)
+			outText.WriteByte('\n')
+			continue
 		}
 		if ev.Output != "" {
 			outText.WriteString(ev.Output)
@@ -323,7 +353,7 @@ func parseGoTestJSON(raw string, graph *PkgGraph, requested []string) ([]Package
 		}
 		recordPkgEvent(byPkg, &order, graph, ev)
 	}
-	return finalizeTimings(byPkg, order, requested), strings.TrimRight(outText.String(), "\n")
+	return finalizeTimings(byPkg, order, requested, runFailed), strings.TrimRight(outText.String(), "\n")
 }
 
 func recordPkgEvent(byPkg map[string]*PackageTiming, order *[]string, graph *PkgGraph, ev goTestEvent) {
@@ -338,12 +368,16 @@ func recordPkgEvent(byPkg map[string]*PackageTiming, order *[]string, graph *Pkg
 		*order = append(*order, pkgKey)
 	}
 	pt.Elapsed = time.Duration(ev.Elapsed * float64(time.Second))
-	if ev.Action == "fail" {
+	switch ev.Action {
+	case "pass":
+		pt.Passed = !pt.Failed
+	case "fail":
 		pt.Failed = true
+		pt.Passed = false
 	}
 }
 
-func finalizeTimings(byPkg map[string]*PackageTiming, order, requested []string) []PackageTiming {
+func finalizeTimings(byPkg map[string]*PackageTiming, order, requested []string, runFailed bool) []PackageTiming {
 	out := make([]PackageTiming, 0, max(len(order), len(requested)))
 	for _, k := range order {
 		out = append(out, *byPkg[k])
@@ -353,7 +387,7 @@ func finalizeTimings(byPkg map[string]*PackageTiming, order, requested []string)
 			continue
 		}
 		if _, ok := byPkg[req]; !ok {
-			out = append(out, PackageTiming{Package: req})
+			out = append(out, PackageTiming{Package: req, Failed: runFailed, Passed: false})
 		}
 	}
 	return out
@@ -397,7 +431,9 @@ func (g *Gate) evalPackageSlow(ctx context.Context, rc goRunCtx, limit time.Dura
 		rc.outBuf.WriteString("\n" + out)
 	}
 	if err != nil {
-		pt.Failed = true
+		if ctx.Err() == nil {
+			pt.Failed = true
+		}
 		return false, fmt.Errorf("gate: solo re-time %s: %w", pt.Package, err)
 	}
 	pt.Elapsed = reTimed.Elapsed
@@ -405,7 +441,7 @@ func (g *Gate) evalPackageSlow(ctx context.Context, rc goRunCtx, limit time.Dura
 }
 
 func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool {
-	if len(changed) == 0 {
+	if changed == nil {
 		return true
 	}
 	if changed[pkg] {
@@ -420,13 +456,22 @@ func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool 
 }
 
 func (g *Gate) retimeSolo(ctx context.Context, dir string, graph *PkgGraph, pkg string) (PackageTiming, string, error) {
+	if err := ctx.Err(); err != nil {
+		return PackageTiming{Package: pkg}, "", err
+	}
 	soloCPU := max(1, runtime.NumCPU())
 	rawOut, err := runGoCmdWithP(ctx, dir, soloCPU, 1, "test", "-json", "-count=1", pkg)
-	timings, textOut := parseGoTestJSON(rawOut, graph, []string{pkg})
-	if len(timings) > 0 {
-		return timings[0], textOut, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return PackageTiming{Package: pkg}, rawOut, ctxErr
 	}
-	return PackageTiming{Package: pkg}, textOut, err
+	timings, textOut := parseGoTestJSON(rawOut, graph, []string{pkg}, err != nil)
+	if err != nil {
+		return PackageTiming{Package: pkg, Failed: true}, textOut, err
+	}
+	if len(timings) == 0 || !timings[0].Passed || timings[0].Failed {
+		return PackageTiming{Package: pkg, Failed: true}, textOut, fmt.Errorf("no pass event for %s", pkg)
+	}
+	return timings[0], textOut, nil
 }
 
 func formatSlowErr(slow []PackageTiming, limit time.Duration) error {

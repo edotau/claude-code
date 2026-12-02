@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
@@ -90,17 +91,33 @@ func mergeCandidatePaths(absMain string, inc, extra []string) ([]string, []error
 	return collapseDirs(valid), errs
 }
 
+// syncWriter serializes concurrent Write calls to an underlying io.Writer.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
 // runParallelSeed executes seedOne across candidates using parallel.Map.
 func runParallelSeed(ctx context.Context, absMain, absDst string, paths []string, opt Options) []itemOutcome {
 	limit := opt.Concurrency
 	if limit <= 0 {
 		limit = defaultConcurrency
 	}
+	var log io.Writer
+	if opt.Log != nil {
+		log = &syncWriter{w: opt.Log}
+	}
 	outcomes, _ := parallel.Map(ctx, paths, limit, func(cctx context.Context, rel string) (itemOutcome, error) {
 		if err := cctx.Err(); err != nil {
 			return itemOutcome{rel: rel, err: err}, nil
 		}
-		return seedOne(absMain, absDst, rel, opt.Log), nil
+		return seedOne(absMain, absDst, rel, log), nil
 	})
 	return outcomes
 }
@@ -125,7 +142,7 @@ func seedOne(absMain, absDst, rel string, log io.Writer) itemOutcome {
 		logSeedErr(log, rel, err)
 		return itemOutcome{rel: rel, err: fmt.Errorf("seed %s: %w", rel, err)}
 	}
-	if isVenvPath(rel, dst) {
+	if isVenvPath(dst) {
 		if err := FixVenv(absMain, absDst, rel); err != nil {
 			logSeedErr(log, rel, err)
 			return itemOutcome{rel: rel, copied: true, err: fmt.Errorf("fix venv %s: %w", rel, err)}
@@ -134,14 +151,10 @@ func seedOne(absMain, absDst, rel string, log io.Writer) itemOutcome {
 	return itemOutcome{rel: rel, copied: true}
 }
 
-// isVenvPath reports whether rel names a .venv or venv directory at dst.
-func isVenvPath(rel, dst string) bool {
-	base := filepath.Base(rel)
-	if base != ".venv" && base != "venv" {
-		return false
-	}
-	info, err := os.Stat(dst)
-	return err == nil && info.IsDir()
+// isVenvPath reports whether dst is a Python virtualenv directory.
+func isVenvPath(dst string) bool {
+	info, err := os.Lstat(dst)
+	return err == nil && info.IsDir() && isVenvDir(dst)
 }
 
 // collectOutcomes aggregates per-item outcomes into Result.

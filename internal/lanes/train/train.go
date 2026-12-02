@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -74,9 +75,22 @@ type Rung struct {
 // RungRunner executes verification for a single rung in an acquired pool slot.
 type RungRunner func(ctx context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result
 
+// syncWriter serializes concurrent writes from parallel rungs to cfg.Out.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
 // Train coordinates lock-free ref queuing, in-memory preflight stacking, and speculative ladder testing.
 type Train struct {
 	cfg     Config
+	out     io.Writer
 	git     *gitx.Runner
 	rw      *refs.Writer
 	pool    *pool.Pool
@@ -109,8 +123,13 @@ func New(cfg Config) (*Train, error) {
 		TargetRef:      targetBranchRef(norm.TargetBranch),
 		DeleteBranches: true,
 	})
+	var out io.Writer
+	if norm.Out != nil {
+		out = &syncWriter{w: norm.Out}
+	}
 	t := &Train{
 		cfg:     norm,
+		out:     out,
 		git:     gitx.New(norm.MainDir),
 		rw:      rw,
 		pool:    p,

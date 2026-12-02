@@ -161,6 +161,69 @@ func TestOpenFallbackWithoutBaseRef(t *testing.T) {
 	}
 }
 
+func TestCreateExistingBranchUsesMergeBase(t *testing.T) {
+	mainDir, forkOID := initTestRepo(t)
+	runGitCmd(t, mainDir, "checkout", "-q", "-b", "feat")
+	if err := os.WriteFile(filepath.Join(mainDir, "feat.txt"), []byte("f\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, mainDir, "add", "feat.txt")
+	runGitCmd(t, mainDir, "commit", "-qm", "feat commit")
+	runGitCmd(t, mainDir, "checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(mainDir, "main2.txt"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, mainDir, "add", "main2.txt")
+	runGitCmd(t, mainDir, "commit", "-qm", "main advance")
+
+	s, err := OpenStore(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.LanesRoot = filepath.Join(t.TempDir(), "lanes")
+	meta, err := s.Create(context.Background(), CreateOptions{Name: "feat", Branch: "feat", SyncSeed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Base != forkOID {
+		t.Fatalf("meta.Base = %s, want merge-base %s", meta.Base, forkOID)
+	}
+	gotRef := strings.TrimSpace(runGitCmd(t, meta.Path, "rev-parse", "refs/worktree/lane/base"))
+	if gotRef != forkOID {
+		t.Fatalf("refs/worktree/lane/base = %s, want %s", gotRef, forkOID)
+	}
+}
+
+func TestCreateAsyncSeedNoLogRaceAndPartialCleanup(t *testing.T) {
+	mainDir, _ := initTestRepo(t)
+	s, err := OpenStore(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.LanesRoot = filepath.Join(t.TempDir(), "lanes")
+	var logBuf bytes.Buffer
+	meta, err := s.Create(context.Background(), CreateOptions{
+		Name: "async-lane", SyncSeed: false, ExtraSeed: []string{"local.cache"}, Log: &logBuf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutating logBuf right after Create returns must not race with async seeding.
+	logBuf.WriteString("caller-after-return\n")
+	dest := filepath.Join(s.LanesRoot, "partial")
+	if err := s.provisionWorktree(context.Background(), dest, "worktree-partial", meta.Base); err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.finalizeMetaAndLock(cctx, dest, &Meta{Name: "partial", Path: dest}); err == nil {
+		t.Fatal("expected finalizeMetaAndLock failure on canceled context")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("partial worktree was not cleaned up: %v", err)
+	}
+}
+
 func setupFailingPreCreateHook(t *testing.T, mainDir string) {
 	t.Helper()
 	hookDir := filepath.Join(mainDir, ".lanes", "hooks")

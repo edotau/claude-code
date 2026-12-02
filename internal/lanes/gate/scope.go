@@ -13,10 +13,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+const goListTimeout = 30 * time.Second
 
 // PkgInfo describes one Go package from go list.
 type PkgInfo struct {
@@ -67,7 +70,7 @@ func (g *Gate) Scope(ctx context.Context, slotDir, baseOID, commitOID string) (S
 	if err != nil {
 		return ScopeResult{}, err
 	}
-	changed, full, reason := mapChangedFiles(graph, raw, names)
+	changed, full, reason := mapChangedFiles(dir, graph, raw, names)
 	if full {
 		return ScopeResult{Full: true, Reason: reason}, nil
 	}
@@ -96,13 +99,15 @@ func (g *Gate) loadGraph(ctx context.Context, dir, treeOID string) (*PkgGraph, [
 	}
 	g.mu.Unlock()
 
-	entry, err := g.sf.do(treeOID, func() (graphEntry, error) {
-		raw, err := runGoList(ctx, dir)
+	entry, err := g.sf.doCtx(ctx, treeOID, func() (graphEntry, error) {
+		listCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), goListTimeout)
+		defer cancel()
+		raw, err := runGoList(listCtx, dir)
 		if err != nil {
 			return graphEntry{}, err
 		}
-		pg := buildPkgGraph(dir, treeOID, raw)
-		return graphEntry{graph: pg, raw: raw}, nil
+		pg, normRaw := buildPkgGraph(dir, treeOID, raw)
+		return graphEntry{graph: pg, raw: normRaw}, nil
 	})
 	if err != nil {
 		return nil, nil, err
@@ -137,11 +142,14 @@ func runGoList(ctx context.Context, dir string) ([]rawGoPkg, error) {
 	}
 }
 
-func buildPkgGraph(dir, treeOID string, raw []rawGoPkg) *PkgGraph {
+func buildPkgGraph(dir, treeOID string, raw []rawGoPkg) (*PkgGraph, []rawGoPkg) {
 	abs := resolveAbsDir(dir)
 	pkgs := make(map[string]PkgInfo, len(raw))
-	for _, p := range raw {
+	normRaw := make([]rawGoPkg, len(raw))
+	for i, p := range raw {
 		relDir := toRelSlash(abs, p.Dir)
+		p.Dir = relDir
+		normRaw[i] = p
 		pkgs[p.ImportPath] = PkgInfo{
 			ImportPath:   p.ImportPath,
 			Dir:          relDir,
@@ -151,7 +159,7 @@ func buildPkgGraph(dir, treeOID string, raw []rawGoPkg) *PkgGraph {
 		}
 	}
 	rev := buildReverseMap(pkgs)
-	return &PkgGraph{TreeOID: treeOID, Packages: pkgs, Reverse: rev}
+	return &PkgGraph{TreeOID: treeOID, Packages: pkgs, Reverse: rev}, normRaw
 }
 
 func buildReverseMap(pkgs map[string]PkgInfo) map[string][]string {
@@ -201,31 +209,32 @@ func toRelSlash(rootAbs, pkgDir string) string {
 	return filepath.ToSlash(pkgDir)
 }
 
-func mapChangedFiles(graph *PkgGraph, raw []rawGoPkg, names []string) (map[string]bool, bool, string) {
+func mapChangedFiles(slotDir string, graph *PkgGraph, raw []rawGoPkg, names []string) (map[string]bool, bool, string) {
 	dirToPkg := make(map[string]string, len(graph.Packages))
 	for _, info := range graph.Packages {
 		dirToPkg[info.Dir] = info.ImportPath
 	}
 	changed := make(map[string]bool)
 	reader := cachedFileReader()
+	full, reason := false, ""
 	for _, f := range names {
 		f = filepath.ToSlash(strings.TrimPrefix(f, "./"))
 		if f == "" {
 			continue
 		}
-		full, reason := classifyChangedFile(dirToPkg, raw, f, reader, changed)
-		if full {
-			return nil, true, reason
+		fFull, fReason := classifyChangedFile(slotDir, dirToPkg, raw, f, reader, changed)
+		if fFull && !full {
+			full, reason = true, fReason
 		}
 	}
-	return changed, false, ""
+	return changed, full, reason
 }
 
-func classifyChangedFile(dirToPkg map[string]string, raw []rawGoPkg, f string, reader func(string) string, changed map[string]bool) (bool, string) {
+func classifyChangedFile(slotDir string, dirToPkg map[string]string, raw []rawGoPkg, f string, reader func(string) string, changed map[string]bool) (bool, string) {
 	if isGoModOrSum(f) {
 		return true, f + " changed"
 	}
-	owners := findFileOwners(dirToPkg, raw, f, reader)
+	owners := findFileOwners(slotDir, dirToPkg, raw, f, reader)
 	if len(owners) == 0 {
 		if !isDocOrDeletedGo(f) {
 			return true, "unowned file: " + f
@@ -243,7 +252,7 @@ func isGoModOrSum(f string) bool {
 	return base == "go.mod" || base == "go.sum"
 }
 
-func findFileOwners(dirToPkg map[string]string, raw []rawGoPkg, file string, read func(string) string) []string {
+func findFileOwners(slotDir string, dirToPkg map[string]string, raw []rawGoPkg, file string, read func(string) string) []string {
 	var owners []string
 	dir := path.Dir(file)
 	isGo := strings.HasSuffix(file, ".go")
@@ -254,21 +263,11 @@ func findFileOwners(dirToPkg map[string]string, raw []rawGoPkg, file string, rea
 		return owners
 	}
 	for _, p := range raw {
-		relDir := findRelDirForImport(dirToPkg, p.ImportPath)
-		if relDir != "" && pkgRefersToFile(p, relDir, file, read) && !slices.Contains(owners, p.ImportPath) {
+		if p.Dir != "" && pkgRefersToFile(slotDir, p, file, read) && !slices.Contains(owners, p.ImportPath) {
 			owners = append(owners, p.ImportPath)
 		}
 	}
 	return owners
-}
-
-func findRelDirForImport(dirToPkg map[string]string, importPath string) string {
-	for d, imp := range dirToPkg {
-		if imp == importPath {
-			return d
-		}
-	}
-	return ""
 }
 
 func nearestOwnerPkg(dirToPkg map[string]string, dir, file string, isGo bool) string {
@@ -288,15 +287,15 @@ func nearestOwnerPkg(dirToPkg map[string]string, dir, file string, isGo bool) st
 	return ""
 }
 
-func pkgRefersToFile(p rawGoPkg, relDir, file string, read func(string) string) bool {
+func pkgRefersToFile(slotDir string, p rawGoPkg, file string, read func(string) string) bool {
 	for _, e := range slices.Concat(p.EmbedFiles, p.TestEmbedFiles, p.XTestEmbedFiles) {
-		if path.Join(relDir, filepath.ToSlash(e)) == file {
+		if path.Join(p.Dir, filepath.ToSlash(e)) == file {
 			return true
 		}
 	}
 	fileDir := path.Dir(file)
 	for _, t := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
-		src := read(filepath.Join(p.Dir, t))
+		src := read(filepath.Join(slotDir, filepath.FromSlash(p.Dir), t))
 		if strings.Contains(src, file) || (fileDir != "." && strings.Contains(src, fileDir)) {
 			return true
 		}

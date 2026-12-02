@@ -11,15 +11,38 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
+const maxBatchStderrBytes = 64 << 10
+
 var errBatchClosed = errors.New("gitx: batch process closed")
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rem := maxBatchStderrBytes - b.buf.Len(); rem > 0 {
+		b.buf.Write(p[:min(len(p), rem)])
+	}
+	return len(p), nil
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 type batchProc struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stdout *bufio.Reader
-	stderr bytes.Buffer
+	stderr syncBuffer
 }
 
 func startBatchProc(ctx context.Context, dir string, readOnly bool, args ...string) (*batchProc, error) {
@@ -93,7 +116,7 @@ func NewMergeTreeBatch(ctx context.Context, dir string) (*MergeTreeBatch, error)
 
 // Check submits one 3-way merge check to the worker process.
 func (b *MergeTreeBatch) Check(ctx context.Context, base, ours, theirs string) (MergeTreeResult, error) {
-	if err := validateBatchArg(base, ours, theirs); err != nil {
+	if err := validateBatchArg(true, base, ours, theirs); err != nil {
 		return MergeTreeResult{}, err
 	}
 	req := mergeTreeReq{base: base, ours: ours, theirs: theirs, reply: make(chan mergeTreeResp, 1)}
@@ -232,9 +255,9 @@ func readNULField(r *bufio.Reader) (string, error) {
 	return string(raw[:len(raw)-1]), nil
 }
 
-func validateBatchArg(vals ...string) error {
+func validateBatchArg(rejectSpace bool, vals ...string) error {
 	for _, v := range vals {
-		if strings.ContainsAny(v, "\n\r\x00") {
+		if strings.ContainsAny(v, "\n\r\x00") || (rejectSpace && strings.IndexFunc(v, unicode.IsSpace) >= 0) {
 			return fmt.Errorf("gitx: invalid batch input %q", v)
 		}
 	}
@@ -279,7 +302,7 @@ func NewCatFileBatch(ctx context.Context, dir string) (*CatFileBatch, error) {
 
 // Check queries the object metadata for rev on the persistent cat-file worker.
 func (b *CatFileBatch) Check(ctx context.Context, rev string) (oid, typ string, size int64, exists bool, err error) {
-	if err := validateBatchArg(rev); err != nil {
+	if err := validateBatchArg(false, rev); err != nil {
 		return "", "", 0, false, err
 	}
 	req := catFileReq{rev: rev, reply: make(chan catFileResp, 1)}

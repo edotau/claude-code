@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,11 @@ func TestBuildLaunchCmd(t *testing.T) {
 	if _, err := BuildLaunchCmd(context.Background(), HarnessSpec{Lane: m}); err == nil {
 		t.Error("empty argv accepted")
 	}
+	sub := filepath.Join(m.Path, "sub")
+	cmd2, err := BuildLaunchCmd(context.Background(), HarnessSpec{Agent: "codex", Lane: m, WorkDir: sub, Argv: []string{"codex"}})
+	if err != nil || cmd2.Dir != sub {
+		t.Errorf("WorkDir override: err=%v dir=%q want %q", err, cmd2.Dir, sub)
+	}
 }
 
 func TestCreateAndRemove(t *testing.T) {
@@ -157,5 +163,52 @@ func TestCreateCollisionTakesUniqueName(t *testing.T) {
 	}
 	if !strings.HasPrefix(filepath.Base(out.Path), "beta-") {
 		t.Errorf("path = %s", out.Path)
+	}
+}
+
+func TestHandleCreateDefaultNameAndDirtyLockPreserved(t *testing.T) {
+	dir := newRepo(t)
+	ctx := context.Background()
+	out, err := HandleCreate(ctx, CreateInput{CWD: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filepath.Base(out.Path), "lane-") {
+		t.Fatalf("empty name/path produced %q, want lane-*", out.Path)
+	}
+	if err := os.WriteFile(filepath.Join(out.Path, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := HandleRemove(ctx, RemoveInput{WorktreePath: out.Path, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 0 || len(res.Kept) != 1 || res.Kept[0].Reason != "dirty" {
+		t.Fatalf("dirty remove result = %+v", res)
+	}
+	if !strings.Contains(git(t, dir, "worktree", "list", "--porcelain"), "locked lanes:pid="+strconv.Itoa(os.Getpid())) {
+		t.Fatal("dirty kept lane lost its self lock")
+	}
+}
+
+func TestHandleRemoveRespectsOtherLivePIDLock(t *testing.T) {
+	dir := newRepo(t)
+	ctx := context.Background()
+	other, err := HandleCreate(ctx, CreateInput{Name: "other", CWD: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "worktree", "unlock", other.Path)
+	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=1"
+	git(t, dir, "worktree", "lock", "--reason", otherReason, other.Path)
+	res, err := HandleRemove(ctx, RemoveInput{WorktreePath: other.Path, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 0 || len(res.Kept) != 1 || res.Kept[0].Reason != "active lock" {
+		t.Fatalf("other-PID remove result = %+v", res)
+	}
+	if !strings.Contains(git(t, dir, "worktree", "list", "--porcelain"), "locked "+otherReason) {
+		t.Fatal("other live PID lock was released")
 	}
 }

@@ -16,13 +16,13 @@ type verdict struct {
 	Err      error
 }
 
-// inspect evaluates one candidate; stale managed locks are released unless DryRun.
+// inspect evaluates one candidate and unlocks releasable managed locks only after all checks pass.
 func inspect(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candidate) verdict {
 	v := verdict{Cand: c}
-	if c.Locked {
-		if v.Keep = lockVerdict(ctx, main, opt, c, &v); v.Keep != "" || v.Err != nil {
-			return v
-		}
+	keep, needUnlock := checkLock(opt, c)
+	if keep != "" {
+		v.Keep = keep
+		return v
 	}
 	if opt.IsInUse != nil {
 		who, err := opt.IsInUse(c.Path)
@@ -35,29 +35,46 @@ func inspect(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candida
 			return v
 		}
 	}
-	return inspectState(ctx, main, opt, v)
+	v = inspectState(ctx, main, opt, v)
+	if v.Keep != "" || v.Err != nil || !needUnlock {
+		return v
+	}
+	return unlockCandidate(ctx, main, opt, v)
 }
 
-// lockVerdict returns a keep reason, or "" when the lock was stale and released.
-func lockVerdict(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candidate, v *verdict) string {
+// checkLock returns a keep reason, or ("", true) when a managed non-pool lock may be released.
+func checkLock(opt SweepOptions, c Candidate) (string, bool) {
+	if !c.Locked {
+		return "", false
+	}
+	if c.LockReason == poolLock {
+		return "pool lock", false
+	}
 	pid, managed := lockPID(c.LockReason)
 	if !managed {
-		return "locked"
+		return "locked", false
 	}
 	if pid > 0 && proc.Alive(pid) {
-		return "active lock"
+		if opt.CallerPID > 0 && pid == opt.CallerPID {
+			return "", true
+		}
+		return "active lock", false
 	}
+	return "", true
+}
+
+func unlockCandidate(ctx context.Context, main *gitx.Runner, opt SweepOptions, v verdict) verdict {
 	if !opt.DryRun {
-		if _, err := main.Write(ctx, "worktree", "unlock", c.Path); err != nil {
-			v.Err = err
-			return "unlock failed"
+		if _, err := main.Write(ctx, "worktree", "unlock", v.Cand.Path); err != nil {
+			v.Keep, v.Err = "unlock failed", err
+			return v
 		}
 	}
 	v.Unlocked = true
-	return ""
+	return v
 }
 
-// inspectState checks tree cleanliness and branch safety.
+// inspectState checks tree cleanliness and branch or detached-HEAD safety.
 func inspectState(ctx context.Context, main *gitx.Runner, opt SweepOptions, v verdict) verdict {
 	c := v.Cand
 	st, err := gitx.New(c.Path).StatusV2(ctx)
@@ -69,7 +86,10 @@ func inspectState(ctx context.Context, main *gitx.Runner, opt SweepOptions, v ve
 		v.Keep = "dirty"
 		return v
 	}
-	if c.Branch == "" || (opt.Force && !opt.DeleteBranches) {
+	if c.Branch == "" {
+		return inspectDetached(ctx, main, opt, v)
+	}
+	if opt.Force && !opt.DeleteBranches {
 		return v
 	}
 	if v.Safe, err = CheckBranchSafe(ctx, main, opt.TargetRef, c.Branch); err != nil {
@@ -79,5 +99,35 @@ func inspectState(ctx context.Context, main *gitx.Runner, opt SweepOptions, v ve
 	if !v.Safe.Safe && !opt.Force {
 		v.Keep = "unlanded commits"
 	}
+	return v
+}
+
+// inspectDetached verifies a detached HEAD is landed before removal unless Force is set.
+func inspectDetached(ctx context.Context, main *gitx.Runner, opt SweepOptions, v verdict) verdict {
+	if opt.Force {
+		return v
+	}
+	oid := v.Cand.HeadOID
+	if oid == "" {
+		v.Keep = "detached unlanded commits"
+		return v
+	}
+	if ok, err := main.IsAncestor(ctx, oid, opt.TargetRef); err != nil {
+		v.Keep, v.Err = "safety check failed", err
+		return v
+	} else if ok {
+		v.Safe = BranchSafety{OID: oid, Safe: true, Method: "ancestor"}
+		return v
+	}
+	same, err := treeUnchanged(ctx, main, opt.TargetRef, oid)
+	if err != nil {
+		v.Keep, v.Err = "safety check failed", err
+		return v
+	}
+	if same {
+		v.Safe = BranchSafety{OID: oid, Safe: true, Method: "merge-tree-noop"}
+		return v
+	}
+	v.Keep = "detached unlanded commits"
 	return v
 }

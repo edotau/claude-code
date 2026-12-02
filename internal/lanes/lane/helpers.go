@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,20 +47,37 @@ func (s *Store) provisionWorktree(ctx context.Context, dest, branch, baseOID str
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return fmt.Errorf("lane: mkdir lanes root: %w", err)
 	}
+	refBase := baseOID
 	if s.branchExists(ctx, branch) {
 		if _, err := s.Git.Write(ctx, "worktree", "add", dest, branch); err != nil {
 			return fmt.Errorf("lane: worktree add existing branch %s: %w", branch, err)
 		}
+		refBase = s.existingBranchBase(ctx, branch, baseOID)
 	} else {
 		if _, err := s.Git.Write(ctx, "worktree", "add", "-b", branch, dest, baseOID); err != nil {
 			return fmt.Errorf("lane: worktree add -b %s: %w", branch, err)
 		}
 	}
 	wtGit := gitx.New(dest)
-	if _, err := wtGit.Write(ctx, "update-ref", refs.WorktreeBaseRef, baseOID); err != nil {
+	if _, err := wtGit.Write(ctx, "update-ref", refs.WorktreeBaseRef, refBase); err != nil {
+		s.cleanupPartialWorktree(dest)
 		return fmt.Errorf("lane: write base ref: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) existingBranchBase(ctx context.Context, branch, fallback string) string {
+	ref := "refs/heads/" + strings.TrimPrefix(branch, "refs/heads/")
+	if mb, err := s.Git.MergeBase(ctx, ref, fallback); err == nil && mb != "" {
+		return mb
+	}
+	return fallback
+}
+
+func (s *Store) cleanupPartialWorktree(dest string) {
+	bgCtx := context.Background()
+	_, _ = s.Git.Write(bgCtx, "worktree", "unlock", dest)
+	_, _ = s.Git.Write(bgCtx, "worktree", "remove", "--force", dest)
 }
 
 func (s *Store) branchExists(ctx context.Context, branch string) bool {
@@ -68,13 +86,21 @@ func (s *Store) branchExists(ctx context.Context, branch string) bool {
 	return err == nil
 }
 
-func (s *Store) finalizeMetaAndLock(ctx context.Context, dest string, meta *Meta) error {
+func (s *Store) finalizeMetaAndLock(ctx context.Context, dest string, meta *Meta) (err error) {
+	defer func() {
+		if err != nil {
+			s.cleanupPartialWorktree(dest)
+		}
+	}()
 	port, err := seed.AllocatePort(s.MainDir, meta.Name)
 	if err != nil {
 		return fmt.Errorf("lane: allocate port: %w", err)
 	}
 	meta.Port = port
 	wtGit := gitx.New(dest)
+	if base, baseErr := wtGit.RevParse(ctx, refs.WorktreeBaseRef); baseErr == nil && base != "" {
+		meta.Base = base
+	}
 	metaPath, err := wtGit.GitPath(ctx, metaFileName)
 	if err != nil {
 		return fmt.Errorf("lane: resolve lane.json path: %w", err)
@@ -92,20 +118,16 @@ func (s *Store) finalizeMetaAndLock(ctx context.Context, dest string, meta *Meta
 }
 
 func (s *Store) seedAndPostHook(ctx context.Context, meta Meta, opt CreateOptions) {
-	seedOpt := seed.Options{ExtraPaths: opt.ExtraSeed, Log: opt.Log}
 	if opt.SyncSeed {
-		seed.Seed(ctx, s.MainDir, meta.Path, seedOpt)
+		seed.Seed(ctx, s.MainDir, meta.Path, seed.Options{ExtraPaths: opt.ExtraSeed, Log: opt.Log})
 		s.writeReadyMarker(ctx, meta.Path)
 	} else {
+		asyncOpt := seed.Options{ExtraPaths: slices.Clone(opt.ExtraSeed), Log: io.Discard}
 		parallel.Go(func() {
 			bgCtx := context.Background()
-			seed.Seed(bgCtx, s.MainDir, meta.Path, seedOpt)
+			seed.Seed(bgCtx, s.MainDir, meta.Path, asyncOpt)
 			s.writeReadyMarker(bgCtx, meta.Path)
-		}, func(err error) {
-			if opt.Log != nil {
-				fmt.Fprintf(opt.Log, "warning: async seed panic: %v\n", err)
-			}
-		})
+		}, func(error) {})
 	}
 	env := toHookEnv(s.MainDir, meta)
 	_, _ = hook.RunAsync(meta.Path, s.MainDir, s.CommonGitDir, hook.PostCreate, env, "")

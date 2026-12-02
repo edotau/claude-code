@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/lanes/gitx"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -155,5 +157,67 @@ func TestAdvanceMovedAndNonFF(t *testing.T) {
 	}
 	if got := git(t, dir, "rev-parse", "HEAD"); got != head {
 		t.Fatalf("HEAD moved to %s", got)
+	}
+}
+
+func TestAdvanceWithNonOverlappingDirtyAndStagedFile(t *testing.T) {
+	dir, base := newRepo(t)
+	next := diverge(t, dir, base, landedTen("ten-landed"))
+	writeFile(t, dir, "a.txt", "one-local\n"+strings.TrimPrefix(tenLines, "1\n"))
+	writeFile(t, dir, "unrelated.txt", "kept-dirty\n")
+	writeFile(t, dir, "staged_new.txt", "brand-new\n")
+	git(t, dir, "add", "staged_new.txt")
+
+	rep, err := Advance(context.Background(), dir, base, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.UsedStash || len(rep.ConflictPaths) != 0 {
+		t.Fatalf("unexpected report %+v", rep)
+	}
+	if readFile(t, dir, "unrelated.txt") != "kept-dirty\n" || readFile(t, dir, "staged_new.txt") != "brand-new\n" {
+		t.Fatal("non-overlapping dirty or staged file lost")
+	}
+	if st := git(t, dir, "status", "--porcelain"); !strings.Contains(st, "A  staged_new.txt") {
+		t.Fatalf("staged_new.txt not preserved in index: %q", st)
+	}
+	assertNoStashRef(t, dir)
+}
+
+func TestAdvanceStagedIndexConflictFallback(t *testing.T) {
+	dir, base := newRepo(t)
+	next := diverge(t, dir, base, landedTen("theirs"))
+	writeFile(t, dir, "a.txt", landedTen("staged-mine"))
+	git(t, dir, "add", "a.txt")
+	writeFile(t, dir, "a.txt", "local-1\n"+strings.TrimPrefix(landedTen("staged-mine"), "1\n"))
+
+	rep, err := Advance(context.Background(), dir, base, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.ConflictPaths) != 1 || rep.ConflictPaths[0] != "a.txt" {
+		t.Fatalf("expected conflict on a.txt, got %+v", rep)
+	}
+	if got := git(t, dir, "rev-parse", "HEAD"); got != next {
+		t.Fatalf("HEAD = %s, want %s", got, next)
+	}
+	assertNoStashRef(t, dir)
+}
+
+func TestRestoreOnMergeFailureKeepsBackupDirOnFailure(t *testing.T) {
+	dir, _ := newRepo(t)
+	backupDir := t.TempDir()
+	backedFile := filepath.Join(backupDir, "keep.txt")
+	writeFile(t, backupDir, "keep.txt", "precious\n")
+	writeFile(t, dir, "blocker", "not-a-dir\n")
+
+	err := restoreOnMergeFailure(context.Background(), gitx.New(dir), "", map[string]string{
+		"blocker/keep.txt": backedFile,
+	}, backupDir)
+	if err == nil {
+		t.Fatal("expected restore error when destination parent is a file")
+	}
+	if readFile(t, backupDir, "keep.txt") != "precious\n" {
+		t.Fatal("backup file was deleted despite restore failure")
 	}
 }

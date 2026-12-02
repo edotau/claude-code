@@ -2,6 +2,7 @@
 package adapter
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -79,12 +80,21 @@ func randSuffix() string {
 	return hex.EncodeToString(b)
 }
 
+func defaultLaneName(in CreateInput) string {
+	if name := strings.TrimSpace(in.Name); name != "" {
+		return name
+	}
+	if wt := strings.TrimSpace(in.WorktreePath); wt != "" {
+		if base := filepath.Base(filepath.Clean(wt)); base != "." && base != string(filepath.Separator) {
+			return base
+		}
+	}
+	return "lane-" + randSuffix()
+}
+
 // HandleCreate provisions a lane and runs CoW seeding synchronously so files exist before CLI exit.
 func HandleCreate(ctx context.Context, in CreateInput, log io.Writer) (CreateOutput, error) {
-	name := in.Name
-	if name == "" {
-		name = filepath.Base(filepath.Clean(in.WorktreePath))
-	}
+	name := defaultLaneName(in)
 	store, err := openStore(in.CWD, paths.ConfigDir())
 	if err != nil {
 		return CreateOutput{}, err
@@ -114,35 +124,20 @@ type RemoveInput struct {
 	IsInUse             func(string) (string, error)
 }
 
-// HandleRemove sweeps only the named lane, with managed-lock release and merge-tree branch safety.
+// HandleRemove sweeps only the named lane, releasing self or stale managed locks only after safety checks pass.
 func HandleRemove(ctx context.Context, in RemoveInput) (sweep.SweepResult, error) {
 	store, err := openStore(in.CWD, in.WorktreePath, paths.ConfigDir())
 	if err != nil {
 		return sweep.SweepResult{}, err
 	}
-	unlockManaged(ctx, store, in.WorktreePath)
 	rw := refs.NewWriter(store.MainDir)
 	defer func() { _ = rw.Close() }()
 	return sweep.Sweep(ctx, rw, sweep.SweepOptions{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		TargetRef: mainRef(ctx, store), Force: in.Force, DeleteBranches: in.DeleteBranch,
+		CallerPID: os.Getpid(),
 		OnlyNames: []string{filepath.Base(filepath.Clean(in.WorktreePath))}, IsInUse: in.IsInUse,
 	})
-}
-
-// unlockManaged releases a lanes:-prefixed lock on an explicit remove target without touching user locks.
-func unlockManaged(ctx context.Context, s *lane.Store, wtPath string) {
-	clean := filepath.Clean(wtPath)
-	entries, err := s.Git.WorktreeList(ctx)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if filepath.Clean(e.Path) == clean && e.Locked && lane.ParseLockReason(e.LockReason).Managed {
-			_, _ = s.Git.Write(ctx, "worktree", "unlock", e.Path)
-			return
-		}
-	}
 }
 
 func mainRef(ctx context.Context, s *lane.Store) string {
@@ -195,7 +190,7 @@ func BuildLaunchCmd(ctx context.Context, spec HarnessSpec) (*exec.Cmd, error) {
 		return nil, fmt.Errorf("adapter: lane %q has no path", spec.Lane.Name)
 	}
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
-	cmd.Dir = spec.Lane.Path
+	cmd.Dir = cmp.Or(spec.WorkDir, spec.Lane.Path)
 	env := slices.Clone(os.Environ())
 	env = append(env,
 		"LANE_NAME="+spec.Lane.Name,

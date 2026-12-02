@@ -17,6 +17,7 @@ import (
 type SweepOptions struct {
 	MainDir, LanesRoot, CommonGitDir, TargetRef string
 	Force, DeleteBranches, DryRun               bool
+	CallerPID                                   int
 	OnlyNames                                   []string
 	IsInUse                                     func(path string) (string, error)
 }
@@ -90,11 +91,9 @@ func classify(res *SweepResult, v verdict, ok *[]verdict) {
 }
 
 func removedItem(v verdict) RemovedItem {
-	reason := "landed"
+	reason := "forced"
 	if v.Safe.Safe {
 		reason = "landed: " + v.Safe.Method
-	} else if v.Cand.Branch != "" {
-		reason = "forced"
 	}
 	return RemovedItem{Path: v.Cand.Path, Branch: v.Cand.Branch, Reason: reason}
 }
@@ -139,12 +138,14 @@ func finish(ctx context.Context, rw *refs.Writer, opt SweepOptions, moved []tras
 	if _, err := gitx.New(opt.MainDir).Write(ctx, "worktree", "prune", "--expire=now"); err != nil {
 		res.Errors = append(res.Errors, err)
 	}
-	_, _ = parallel.Map(ctx, moved, 4, func(_ context.Context, t trashed) (struct{}, error) {
-		if err := os.RemoveAll(t.Trash); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, nil
+	rmErrs, _ := parallel.Map(context.Background(), moved, 4, func(_ context.Context, t trashed) (error, error) {
+		return os.RemoveAll(t.Trash), nil
 	})
+	for _, err := range rmErrs {
+		if err != nil {
+			res.Errors = append(res.Errors, err)
+		}
+	}
 	for _, t := range moved {
 		c := t.V.Cand
 		if _, err := hook.RunAsync(opt.MainDir, opt.MainDir, opt.CommonGitDir, hook.PostRemove, hookEnv(opt, c), ""); err != nil {
@@ -161,34 +162,35 @@ func branchDeletes(moved []trashed) []refs.Update {
 	var ups []refs.Update
 	for _, t := range moved {
 		sf := t.V.Safe
-		if sf.Safe && sf.OID != "" && sf.OID == t.V.Cand.HeadOID {
+		if sf.Safe && sf.Branch != "" && sf.OID != "" && sf.OID == t.V.Cand.HeadOID {
 			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: "refs/heads/" + sf.Branch, OldOID: sf.OID})
 		}
 	}
 	return ups
 }
 
-// deleteBranches submits all safe branch deletions as one CAS batch.
+// deleteBranches submits each safe branch deletion individually so one CAS miss does not abort others.
 func deleteBranches(ctx context.Context, rw *refs.Writer, opt SweepOptions, moved []trashed, res *SweepResult) {
 	ups := branchDeletes(moved)
 	if len(ups) == 0 {
 		return
 	}
-	var err error
-	if rw != nil {
-		err = rw.Submit(ctx, ups...)
-	} else {
-		err = refs.UpdateDirect(ctx, opt.MainDir, ups...)
-	}
-	if err != nil {
-		res.Errors = append(res.Errors, err)
-		return
-	}
 	del := map[string]bool{}
-	for _, u := range ups {
-		del[u.Ref] = true
+	for _, up := range ups {
+		if err := deleteOneBranch(ctx, rw, opt.MainDir, up); err != nil {
+			res.Errors = append(res.Errors, err)
+			continue
+		}
+		del[up.Ref] = true
 	}
 	for i := range res.Removed {
 		res.Removed[i].BranchDeleted = del["refs/heads/"+res.Removed[i].Branch]
 	}
+}
+
+func deleteOneBranch(ctx context.Context, rw *refs.Writer, mainDir string, up refs.Update) error {
+	if rw != nil {
+		return rw.Submit(ctx, up)
+	}
+	return refs.UpdateDirect(ctx, mainDir, up)
 }

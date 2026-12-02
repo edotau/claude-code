@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // LockReason is the git worktree lock reason applied to warm pool slots.
@@ -26,9 +28,10 @@ type Config struct {
 
 // Slot represents a leased warm worktree directory and its allocated CPU budget.
 type Slot struct {
-	ID     int
-	Dir    string
-	Budget int // Budget = allocated -p / GOMAXPROCS for this acquisition
+	ID       int
+	Dir      string
+	Budget   int // Budget = allocated -p / GOMAXPROCS for this acquisition
+	released atomic.Bool
 }
 
 // Pool manages a fixed number of warm detached git worktree slots and CPU budget.
@@ -37,6 +40,7 @@ type Pool struct {
 	slots     chan int
 	cpu       *Weighted
 	mu        sync.Mutex
+	provMu    sync.Mutex
 	ready     map[int]bool
 	closed    bool
 	closeOnce sync.Once
@@ -49,7 +53,7 @@ func New(cfg Config) (*Pool, error) {
 		return nil, errors.New("pool: MainDir is required")
 	}
 	if strings.TrimSpace(cfg.PoolDir) == "" {
-		cfg.PoolDir = filepath.Join(cfg.MainDir, ".git", "lanes-pool")
+		cfg.PoolDir = defaultPoolDir(cfg.MainDir)
 	}
 	if cfg.Slots <= 0 {
 		cfg.Slots = min(8, max(2, runtime.NumCPU()/4))
@@ -105,7 +109,7 @@ func (p *Pool) Acquire(ctx context.Context, weight int) (*Slot, error) {
 
 // Release returns both the allocated CPU weight and the Slot back to the pool.
 func (p *Pool) Release(s *Slot) {
-	if s == nil {
+	if s == nil || !s.released.CompareAndSwap(false, true) {
 		return
 	}
 	if s.Budget > 0 {
@@ -185,18 +189,41 @@ func (p *Pool) slotDir(id int) string {
 	return filepath.Join(p.cfg.PoolDir, fmt.Sprintf("slot-%d", id))
 }
 
-func (p *Pool) ensureSlot(ctx context.Context, id int, dir string) error {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return ErrPoolClosed
+func defaultPoolDir(mainDir string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := runGitOutput(ctx, mainDir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return filepath.Join(mainDir, ".git", "lanes-pool")
 	}
-	if p.ready[id] && hasGitFile(dir) {
-		p.mu.Unlock()
-		return nil
+	common := strings.TrimSpace(out)
+	if common == "" {
+		return filepath.Join(mainDir, ".git", "lanes-pool")
 	}
-	p.mu.Unlock()
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(mainDir, common)
+	}
+	return filepath.Join(filepath.Clean(common), "lanes-pool")
+}
 
+func (p *Pool) isSlotReady(id int, dir string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false, ErrPoolClosed
+	}
+	return p.ready[id] && hasGitFile(dir), nil
+}
+
+func (p *Pool) ensureSlot(ctx context.Context, id int, dir string) error {
+	if ready, err := p.isSlotReady(id, dir); err != nil || ready {
+		return err
+	}
+	p.provMu.Lock()
+	defer p.provMu.Unlock()
+	if ready, err := p.isSlotReady(id, dir); err != nil || ready {
+		return err
+	}
 	if err := os.MkdirAll(p.cfg.PoolDir, 0o755); err != nil {
 		return fmt.Errorf("pool: mkdir pool dir: %w", err)
 	}
@@ -217,7 +244,11 @@ func hasGitFile(dir string) bool {
 }
 
 func provisionWorktree(ctx context.Context, mainDir, slotDir string) error {
-	_ = runGit(ctx, mainDir, "worktree", "prune")
+	if _, err := os.Lstat(slotDir); err == nil && !hasGitFile(slotDir) {
+		if err := os.RemoveAll(slotDir); err != nil {
+			return fmt.Errorf("pool: clean stale slot %s: %w", slotDir, err)
+		}
+	}
 	if err := runGit(ctx, mainDir, "worktree", "add", "--detach", "--no-checkout", slotDir, "HEAD"); err != nil {
 		return fmt.Errorf("pool: worktree add %s: %w", slotDir, err)
 	}
@@ -230,21 +261,26 @@ func provisionWorktree(ctx context.Context, mainDir, slotDir string) error {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {
+	_, err := runGitOutput(ctx, dir, args...)
+	return err
+}
+
+func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	fullArgs := make([]string, 0, 5+len(args))
 	fullArgs = append(fullArgs, "-C", dir, "-c", "gc.auto=0", "-c", "maintenance.auto=false")
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	cmd.Env = append(gitSanitizedEnv(), "GIT_TERMINAL_PROMPT=0")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg != "" {
-			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
+			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg)
 		}
-		return fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return nil
+	return stdout.String(), nil
 }
 
 func gitSanitizedEnv() []string {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,10 +23,8 @@ func (t *Train) runStageB(ctx context.Context, headOID string, cands []stackedLa
 	}
 	rungs := buildRungs(headOID, cands, t.pool.Size())
 	results := t.executeRungsConcurrently(ctx, rungs)
-	greenCount := 0
 	for i := range rungs {
 		if results[i].Passed {
-			greenCount++
 			continue
 		}
 		return t.handleFailedRung(ctx, cands, rungs, i, results[i])
@@ -96,6 +95,14 @@ func (t *Train) executeRungsConcurrently(ctx context.Context, rungs []Rung) []ga
 	return results
 }
 
+func (t *Train) shouldScopeGo(slotDir string) bool {
+	if strings.TrimSpace(t.cfg.CustomGate) != "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(slotDir, "go.mod"))
+	return err == nil && !st.IsDir()
+}
+
 func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int, contended bool) gate.Result {
 	slot, err := t.pool.Acquire(ctx, cpuWeight)
 	if err != nil {
@@ -105,11 +112,13 @@ func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int, contende
 	if err := t.pool.Checkout(ctx, slot, r.CommitOID); err != nil {
 		return gate.Result{Err: err}
 	}
-	sc, err := t.gate.Scope(ctx, slot.Dir, r.BaseOID, r.CommitOID)
-	if err != nil {
-		return gate.Result{Err: err}
+	if t.shouldScopeGo(slot.Dir) {
+		sc, err := t.gate.Scope(ctx, slot.Dir, r.BaseOID, r.CommitOID)
+		if err != nil {
+			return gate.Result{Err: err}
+		}
+		r.Scope = sc
 	}
-	r.Scope = sc
 	runner := t.runner
 	if runner == nil {
 		runner = t.defaultRungRunner
@@ -142,7 +151,7 @@ func (t *Train) runPreMergeHooks(ctx context.Context, slotDir string, r Rung) *g
 			Commit: r.PerLaneOIDs[it.Lane],
 			Root:   t.cfg.MainDir,
 		}
-		res := hook.Run(ctx, slotDir, t.cfg.MainDir, t.cfg.CommonGitDir, hook.PreMerge, env, t.cfg.Out)
+		res := hook.Run(ctx, slotDir, t.cfg.MainDir, t.cfg.CommonGitDir, hook.PreMerge, env, t.out)
 		if res.Ran && res.Err != nil {
 			return &gate.Result{
 				Passed: false,
@@ -163,40 +172,79 @@ func (t *Train) handleFailedRung(ctx context.Context, cands []stackedLane, rungs
 		prefixCount += len(rungs[i].Lanes)
 	}
 	failedGroup := cands[prefixCount : prefixCount+len(rungs[failIdx].Lanes)]
-	extraGreen, badLane, badRes := t.bisectGroup(ctx, rungs[failIdx].BaseOID, failedGroup, failRes)
+	extraGreen, badLane, badRes := t.bisectGroup(ctx, rungs[failIdx].BaseOID, failedGroup, failRes, len(rungs) > 1)
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	green := cands[:prefixCount+len(extraGreen)]
+	if badLane == nil {
+		return green, nil, nil
+	}
 	_ = t.deleteQueueRefs(ctx, badLane.item)
-	reason := formatGateFailureReason(badRes)
 	out := &Outcome{
 		Lane:       badLane.item.Lane,
 		BeforeOID:  badLane.beforeOID,
-		Reason:     reason,
+		Reason:     formatGateFailureReason(badRes),
 		GateFailed: true,
 		Err:        badRes.Err,
 	}
 	return green, out, nil
 }
 
-func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stackedLane, lastRes gate.Result) ([]stackedLane, stackedLane, gate.Result) {
+func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stackedLane, lastRes gate.Result, contended bool) ([]stackedLane, *stackedLane, gate.Result) {
+	if len(group) == 1 {
+		return t.verifyContendedSlowSolo(ctx, baseOID, group[0], lastRes, contended)
+	}
 	var green []stackedLane
-	curBase := baseOID
-	curGroup := group
-	curRes := lastRes
+	curBase, curGroup, curRes := baseOID, group, lastRes
+	needsSolo := false
 	for len(curGroup) > 1 {
+		if ctx.Err() != nil {
+			return nil, nil, gate.Result{Err: ctx.Err()}
+		}
 		mid := len(curGroup) / 2
 		left := curGroup[:mid]
-		leftRung := buildSingleRung(curBase, left)
-		res := t.evalOneRung(ctx, leftRung, t.pool.CPUBudget(), false)
+		res := t.evalOneRung(ctx, buildSingleRung(curBase, left), t.pool.CPUBudget(), false)
 		if res.Passed {
 			green = append(green, left...)
 			curBase = left[len(left)-1].afterOID
 			curGroup = curGroup[mid:]
+			needsSolo = true
 		} else {
 			curGroup = left
 			curRes = res
+			needsSolo = false
 		}
 	}
-	return green, curGroup[0], curRes
+	return t.finishBisectLeaf(ctx, curBase, green, curGroup[0], curRes, needsSolo)
+}
+
+func (t *Train) verifyContendedSlowSolo(ctx context.Context, baseOID string, leaf stackedLane, lastRes gate.Result, contended bool) ([]stackedLane, *stackedLane, gate.Result) {
+	if !contended || len(lastRes.SlowPackages) == 0 {
+		return nil, &leaf, lastRes
+	}
+	res := t.evalOneRung(ctx, buildSingleRung(baseOID, []stackedLane{leaf}), t.pool.CPUBudget(), false)
+	if res.Passed {
+		return []stackedLane{leaf}, nil, res
+	}
+	return nil, &leaf, res
+}
+
+func (t *Train) finishBisectLeaf(ctx context.Context, curBase string, green []stackedLane, leaf stackedLane, curRes gate.Result, needsSolo bool) ([]stackedLane, *stackedLane, gate.Result) {
+	if ctx.Err() != nil {
+		return nil, nil, gate.Result{Err: ctx.Err()}
+	}
+	if !needsSolo {
+		return green, &leaf, curRes
+	}
+	soloRes := t.evalOneRung(ctx, buildSingleRung(curBase, []stackedLane{leaf}), t.pool.CPUBudget(), false)
+	if ctx.Err() != nil {
+		return nil, nil, gate.Result{Err: ctx.Err()}
+	}
+	if soloRes.Passed {
+		return append(green, leaf), nil, soloRes
+	}
+	return green, &leaf, soloRes
 }
 
 func buildSingleRung(baseOID string, group []stackedLane) Rung {
