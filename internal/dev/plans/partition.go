@@ -154,10 +154,10 @@ func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
 	for _, p := range r.Partitions {
 		s.Partitions = append(s.Partitions, p.Root)
 	}
-	switch s.Class { // Core directives 3: direct work has no leaf; fan-out and swarm give each partition one
-	case "small":
+	switch { // Core directives 3: direct work has no leaf; fan-out and swarm give each disjoint partition one
+	case s.Class == "small" || len(s.Partitions) < 2: // one partition has nothing disjoint to fan out
 		s.Mode = "direct"
-	case "medium":
+	case s.Class == "medium":
 		s.Mode, s.Workers, s.Worktrees = "fanout", len(s.Partitions), len(s.Partitions)
 	default:
 		s.Mode, s.Workers, s.Worktrees = "swarm", len(s.Partitions), len(s.Partitions)
@@ -180,7 +180,7 @@ func strategyClass(c PartitionCounts) string {
 var sideEffectPkgs = map[string]bool{"os": true, "os/exec": true, "net/http": true, "net": true, "database/sql": true,
 	"syscall": true, "io/ioutil": true}
 
-// skeletonFileCap bounds how many Go files one partition call parses for the skeleton; past it the index is empty.
+// skeletonFileCap bounds how many Go files one partition call parses; past it a "(partial)" entry says so.
 const skeletonFileCap = 400
 
 // subtreeSkeleton parses each directory's Go files: exported declarations and side-effect calls as file:symbol.
@@ -194,7 +194,7 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 		}
 		parsed++
 		if parsed > skeletonFileCap {
-			return nil
+			break // keep what was parsed; the partial entry below names the cut
 		}
 		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, filepath.FromSlash(file)), nil, parser.SkipObjectResolution)
 		if err != nil {
@@ -213,6 +213,9 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 	out := make([]wire.SubtreeContract, 0, len(byDir))
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		out = append(out, *byDir[dir]) // the model fills summary and invariants
+	}
+	if parsed > skeletonFileCap {
+		out = append(out, partialEntry("skeleton parse stopped at", skeletonFileCap))
 	}
 	return append(out, importerContracts(repoRoot, slices.Sorted(maps.Keys(byDir)), importerFileCap)...)
 }

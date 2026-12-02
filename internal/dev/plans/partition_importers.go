@@ -35,7 +35,7 @@ func importerContracts(repoRoot string, touched []string, budget int) []wire.Sub
 	for _, d := range touched {
 		targets[path.Join(mod, d)] = true
 	}
-	hits, budget := scanImporters(repoRoot, touched, targets, budget)
+	hits, truncated := scanImporters(repoRoot, touched, targets, budget)
 	out := make([]wire.SubtreeContract, 0, len(hits))
 	for _, dir := range slices.Sorted(maps.Keys(hits)) {
 		h := hits[dir]
@@ -48,35 +48,44 @@ func importerContracts(repoRoot string, touched []string, budget int) []wire.Sub
 			SideEffects: []string{"None"},
 		})
 	}
-	if budget <= 0 { // the scan stopped early: say the importer map is incomplete instead of looking complete
-		out = append(out, wire.SubtreeContract{Path: ".", Summary: "(partial) importer scan stopped at " +
-			strconv.Itoa(importerFileCap) + " Go files", Interface: []string{"None"}, SideEffects: []string{"None"}})
+	if truncated { // the scan stopped early: say the importer map is incomplete instead of looking complete
+		out = append(out, partialEntry("importer scan stopped at", budget))
 	}
 	return out
 }
 
-// scanImporters walks repoRoot once, recording target imports per directory; left is the unspent file budget.
-func scanImporters(repoRoot string, touched []string, targets map[string]bool, budget int) (hits map[string]*importerHit, left int) {
+// partialEntry is the subtree_index row that marks a capped scan, so a partial index never looks complete.
+func partialEntry(what string, limit int) wire.SubtreeContract {
+	return wire.SubtreeContract{Path: ".", Summary: "(partial) " + what + " " + strconv.Itoa(limit) + " Go files",
+		Interface: []string{"None"}, SideEffects: []string{"None"}}
+}
+
+// scanImporters walks repoRoot once, recording target imports per directory; truncated: a file past budget was left.
+func scanImporters(repoRoot string, touched []string, targets map[string]bool, budget int) (hits map[string]*importerHit, truncated bool) {
 	hits = map[string]*importerHit{}
 	fset := token.NewFileSet()
 	_ = filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil // an unreadable entry is skipped, the walk goes on
-		case budget <= 0:
-			return filepath.SkipAll
 		case d.IsDir() && p != repoRoot && skipImporterDir(d.Name()):
 			return filepath.SkipDir
 		case d.IsDir():
 			return nil
 		}
-		if rel, ok := importerFile(repoRoot, p, touched); ok {
-			budget--
-			recordImports(fset, p, rel, targets, hits)
+		rel, ok := importerFile(repoRoot, p, touched)
+		if !ok {
+			return nil
 		}
+		if budget <= 0 {
+			truncated = true
+			return filepath.SkipAll
+		}
+		budget--
+		recordImports(fset, p, rel, targets, hits)
 		return nil
 	})
-	return hits, budget
+	return hits, truncated
 }
 
 func skipImporterDir(name string) bool {

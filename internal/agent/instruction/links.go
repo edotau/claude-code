@@ -17,8 +17,11 @@ type LinkEdge struct {
 	Terms []string `json:"terms,omitempty"` // link text, plus the row label when the link sits in a table row
 }
 
-// mdLinkRe matches an inline link; the leading group rejects image links (`![alt](p)`).
-var mdLinkRe = regexp.MustCompile(`(^|[^!])\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+// mdLinkRe matches an inline link without consuming its neighbours; an image (`![alt](p)`) is skipped by offset.
+var mdLinkRe = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+
+// mdRefDefRe matches a reference-style link definition line: `[label]: path`.
+var mdRefDefRe = regexp.MustCompile(`^\s{0,3}\[([^\]]+)\]:\s*(\S+)`)
 
 // LinkEdges lists relative links per indexed file (skips fenced code, URLs, anchors), sorted by From, To, Terms.
 func LinkEdges(root string, rows []Row) []LinkEdge {
@@ -50,21 +53,39 @@ func fileEdges(root, abs, text string) []LinkEdge {
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "|") {
 			label = firstCell(t)
 		}
-		for _, m := range mdLinkRe.FindAllStringSubmatch(line, -1) {
-			to, ok := resolveLink(root, abs, m[3])
-			if !ok {
-				continue
+		for _, m := range lineLinks(line) {
+			if to, ok := resolveLink(root, abs, m[1]); ok {
+				edges = append(edges, LinkEdge{From: from, To: to, Terms: linkTerms(m[0], label)})
 			}
-			var terms []string
-			for _, s := range []string{m[2], label} {
-				if s = strings.TrimSpace(s); s != "" && !slices.Contains(terms, s) {
-					terms = append(terms, s)
-				}
-			}
-			edges = append(edges, LinkEdge{From: from, To: to, Terms: terms})
 		}
 	}
 	return edges
+}
+
+// lineLinks is each {text, destination} on line: inline links (images skipped) and reference definitions.
+func lineLinks(line string) [][2]string {
+	var out [][2]string
+	if m := mdRefDefRe.FindStringSubmatch(line); m != nil { // `[g]: rules/guide.md` links its label to the file
+		return append(out, [2]string{m[1], m[2]})
+	}
+	for _, ix := range mdLinkRe.FindAllStringSubmatchIndex(line, -1) {
+		if ix[0] > 0 && line[ix[0]-1] == '!' {
+			continue
+		}
+		out = append(out, [2]string{line[ix[2]:ix[3]], line[ix[4]:ix[5]]})
+	}
+	return out
+}
+
+// linkTerms is the link text and the table row label, trimmed and deduplicated.
+func linkTerms(text, label string) []string {
+	var terms []string
+	for _, s := range []string{text, label} {
+		if s = strings.TrimSpace(s); s != "" && !slices.Contains(terms, s) {
+			terms = append(terms, s)
+		}
+	}
+	return terms
 }
 
 // proseLines drops fenced code block lines, fences included.
@@ -92,6 +113,7 @@ func proseLines(text string) []string {
 // resolveLink returns the repo-relative target of a relative link, or false for URLs, absolute and outside paths.
 func resolveLink(root, abs, link string) (string, bool) {
 	target, _, _ := strings.Cut(link, "#")
+	target, _, _ = strings.Cut(target, "?") // a query string is not part of the file path
 	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, ":") {
 		return "", false
 	}

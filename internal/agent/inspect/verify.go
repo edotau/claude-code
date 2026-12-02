@@ -115,37 +115,34 @@ func verifyHandbackIndex(rec agent.Record) (findings []string, note string) {
 	return VerifyIndex(rec.Cwd, h.SubtreeIndex), ""
 }
 
-// readHandback returns the hand-back of the last result event in the dispatch's event file, nil when none.
-func readHandback(path string) *wire.Handback {
+// readTail is the last limit bytes of path from a line start (a partial first line dropped); nil on any error.
+func readTail(path string, limit int64) []byte {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	var off int64
-	if st, err := f.Stat(); err == nil && st.Size() > verifyReadCap {
-		off = st.Size() - verifyReadCap
+	st, err := f.Stat()
+	if err != nil {
+		return nil
 	}
-	if off > 0 {
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return nil
-		}
+	off := max(0, st.Size()-limit)
+	buf, _ := io.ReadAll(io.NewSectionReader(f, off, st.Size()-off))
+	if off == 0 {
+		return buf
 	}
-	buf, _ := io.ReadAll(io.LimitReader(f, verifyReadCap))
-	if off > 0 { // the tail starts mid-line: drop the partial first line
-		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
-			buf = buf[i+1:]
-		} else {
-			buf = nil
-		}
-	}
-	lines := bytes.Split(buf, []byte{'\n'})
-	for _, line := range slices.Backward(lines) {
+	_, rest, _ := bytes.Cut(buf, []byte{'\n'})
+	return rest
+}
+
+// readHandback returns the hand-back of the last result event in the dispatch's event file, nil when none.
+func readHandback(path string) *wire.Handback {
+	for _, line := range slices.Backward(bytes.Split(readTail(path, verifyReadCap), []byte{'\n'})) {
 		if !bytes.Contains(line, []byte(`"type":"result"`)) {
 			continue
 		}
 		var ev wire.Event
-		if json.Unmarshal(line, &ev) != nil {
+		if json.Unmarshal(line, &ev) != nil || ev.Type != wire.EventResult { // a payload quoting the marker is no result
 			continue
 		}
 		if ev.Envelope == nil {
