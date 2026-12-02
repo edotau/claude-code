@@ -413,27 +413,29 @@ func runReviewersSharded(ctx context.Context, rs []Reviewer, diff []byte, shards
 	return awaitQuorum(rs, reports, done, quorum)
 }
 
-// awaitQuorum returns once quorum reviewers completed, with only those; short of it, every reviewer's report.
+// awaitQuorum returns once quorum model families completed, with one report each; short of it, every report.
 func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum int) []reviewReport {
-	var completed []int
-	for range rs {
-		if i := <-done; reports[i].Run.Status == "completed" {
-			completed = append(completed, i)
+	if quorum == len(rs) {
+		for range rs {
+			<-done
 		}
-		if len(completed) == quorum {
-			break
-		}
-	}
-	if len(completed) < quorum || quorum == len(rs) {
 		return reports
 	}
-	slices.Sort(completed)
-	out := make([]reviewReport, len(completed))
-	for n, i := range completed {
-		out[n] = reports[i] // a finished report is never written again; the others may still be, so none is read
+	var out []reviewReport // a finished report is never written again; the unfinished ones are never read
+	families := map[string]bool{}
+	for range rs {
+		run := reports[<-done]
+		// a failed reviewer may finish on a peer's agent: a second review by one family is not a second opinion
+		if fam := router.ReviewFamily(run.Run.Agent, run.Run.Model); run.Run.Status == "completed" && !families[fam] {
+			families[fam] = true
+			out = append(out, run)
+		}
+		if len(out) == quorum {
+			fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", quorum, len(rs))
+			return out
+		}
 	}
-	fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", quorum, len(rs))
-	return out
+	return reports
 }
 
 // lensDup is one finding's place in the reports: report (lens) index and finding index.

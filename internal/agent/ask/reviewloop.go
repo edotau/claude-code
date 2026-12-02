@@ -506,14 +506,17 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 	if err := step(ctx, stat); err != nil {
 		return err
 	}
-	r, model := &d.st.Rounds[len(d.st.Rounds)-1], ""
-	for _, v := range r.Reviewers { // the first model any reviewer reports
-		model = cmp.Or(model, v.Model)
+	r := &d.st.Rounds[len(d.st.Rounds)-1]
+	var ran []string // who the ledger says reviewed: a quorum round leaves its cancelled reviewers out
+	for _, v := range r.Reviewers {
+		if v.Status == "completed" {
+			ran = append(ran, v.Agent+" ("+cmp.Or(v.Model, "its default model")+")")
+		}
 	}
 	if r.ran() == 0 { // every dispatch and its fallbacks failed: say so instead of listing reviewers that never ran
 		loopLogf("round %d reviewed by nobody: %d reviewer(s) not run (%s)", stat.N, r.notRun(), reviewerLabels(reviewerList(d)))
 	} else {
-		loopLogf("round %d reviewed by %s, model %s", stat.N, reviewerLabels(reviewerList(d)), cmp.Or(model, "unreported"))
+		loopLogf("round %d reviewed by %s", stat.N, strings.Join(ran, "; "))
 	}
 	if d.o.Format != helptext.JSON {
 		printRound(&d.st, r, helptext.Text)
