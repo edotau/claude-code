@@ -124,8 +124,14 @@ func handleV2LandResult(ctx context.Context, store *lane.Store, cfg train.Config
 		}
 	}
 	printLoopTrainOutcomes(out, res)
-	ejected, ok := findEjectedOutcome(res.Ejected, laneName)
+	ejected, ok := findOutcome(res.Ejected, laneName)
 	if !ok {
+		if res.BecameLeader {
+			if _, landed := findOutcome(res.Landed, laneName); !landed {
+				_, _ = fmt.Fprintf(out, "deferred: %s (remains queued until parent lane lands)\n", laneName)
+				return fmt.Errorf("lane %s deferred: remains queued until parent lane lands", laneName)
+			}
+		}
 		return nil
 	}
 	if allowResolve && recoverableV2Ejection(ejected, tipOID) {
@@ -177,7 +183,7 @@ func shortOID(oid string) string {
 	return oid
 }
 
-func findEjectedOutcome(outcomes []train.Outcome, laneName string) (train.Outcome, bool) {
+func findOutcome(outcomes []train.Outcome, laneName string) (train.Outcome, bool) {
 	for _, o := range outcomes {
 		if o.Lane == laneName {
 			return o, true
