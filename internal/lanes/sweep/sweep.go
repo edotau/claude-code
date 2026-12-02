@@ -105,11 +105,11 @@ func hookEnv(opt SweepOptions, c Candidate) hook.Env {
 
 // recheck re-validates a lane after its pre-remove hook, which can run long enough for a session to resume it.
 func recheck(ctx context.Context, opt SweepOptions, c Candidate) (string, error) {
-	if opt.Force {
-		return "", nil
-	}
 	if keep, err := inUse(opt, c.Path); keep != "" {
 		return keep, err
+	}
+	if opt.Force {
+		return "", nil
 	}
 	g := gitx.New(c.Path)
 	g.Env = append(g.Env, "GIT_OPTIONAL_LOCKS=0")
@@ -170,9 +170,13 @@ func trashAll(ctx context.Context, opt SweepOptions, ok []verdict, res *SweepRes
 			// Unlock by the old path before finish prunes: prune skips locked worktrees.
 			if _, err := main.Write(ctx, "worktree", "unlock", v.Cand.Path); err != nil {
 				res.Errors = append(res.Errors, fmt.Errorf("unlock %s: %w", v.Cand.Path, err))
-			} else {
-				res.Unlocked = append(res.Unlocked, v.Cand.Path)
+				if rerr := os.Rename(dst, v.Cand.Path); rerr != nil {
+					res.Errors = append(res.Errors, fmt.Errorf("rollback %s: %w", v.Cand.Path, rerr))
+				}
+				res.Kept = append(res.Kept, KeptItem{v.Cand.Path, v.Cand.Branch, "unlock failed"})
+				continue
 			}
+			res.Unlocked = append(res.Unlocked, v.Cand.Path)
 		}
 		moved = append(moved, trashed{v, dst})
 		res.Removed = append(res.Removed, removedItem(v))
