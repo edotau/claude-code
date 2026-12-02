@@ -83,16 +83,15 @@ func tickText(root, planPath, text string, c Commit, dryRun bool, lane string, o
 		if !tickable(root, planPath, t, c, only) {
 			continue
 		}
+		if lane == "" && t.InProgress { // R1: a dispatched task is DONE only by main's confirmation, never by a trailer
+			notes = append([]string{fmt.Sprintf("plans: %s landed in %s, awaiting main's confirmation: `claude-code plan task %s --plan %s --done --sha %s`",
+				t.ID, c.Sha, textutil.ShellQuote(t.ID), textutil.ShellQuote(planPath), c.Sha)}, notes...)
+			continue
+		}
 		ticked = append([]string{t.Title}, ticked...)
 		ids = append([]string{t.ID}, ids...)
 		if lane != "" {
 			d.Lines = markLane(d.Lines, t, lane, c.Sha)
-			continue
-		}
-		if t.InProgress { // R1: a dispatched task is DONE only by main's confirmation, never by a trailer
-			ticked, ids = ticked[1:], ids[1:]
-			notes = append([]string{fmt.Sprintf("plans: %s landed in %s, awaiting main's confirmation: `claude-code plan task %s --plan %s --done --sha %s`",
-				t.ID, c.Sha, textutil.ShellQuote(t.ID), textutil.ShellQuote(planPath), c.Sha)}, notes...)
 			continue
 		}
 		d.Lines = markDone(d.Lines, t, c.Sha)

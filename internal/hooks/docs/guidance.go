@@ -28,7 +28,8 @@ func GuidanceRecall(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	seen := readGuidanceSeen(in.SessionID)
-	hits, err := instruction.QueryPrompt(paths.ConfigDir(), guidanceCWD(in), p, workingFiles(guidanceCWD(in)), seen)
+	cwd := guidanceCWD(in)
+	hits, err := instruction.QueryPrompt(paths.ConfigDir(), cwd, p, workingFiles(cwd), seen)
 	if err != nil || len(hits) == 0 {
 		return core.Result{}
 	}
@@ -70,7 +71,7 @@ func GuidancePath(in *core.Input) core.Result {
 	return emitFreshGuidance(in.SessionID, hits)
 }
 
-// workingFiles lists up to 50 dirty files under dir (rev-parse runs only when the tree is dirty); any failure yields none.
+// workingFiles lists up to 50 dirty files under dir (rev-parse only when dirty); any failure yields none.
 func workingFiles(dir string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()

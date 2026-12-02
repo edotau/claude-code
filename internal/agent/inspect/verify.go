@@ -145,9 +145,13 @@ func readHandback(path string) *wire.Handback {
 			continue
 		}
 		var ev wire.Event
-		if json.Unmarshal(line, &ev) == nil && ev.Envelope != nil {
-			return ev.Envelope.Handback
+		if json.Unmarshal(line, &ev) != nil {
+			continue
 		}
+		if ev.Envelope == nil {
+			return nil // the last result carries no envelope: an earlier result's hand-back is not this run's
+		}
+		return ev.Envelope.Handback
 	}
 	return nil
 }

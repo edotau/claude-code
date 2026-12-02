@@ -17,7 +17,8 @@ type LinkEdge struct {
 	Terms []string `json:"terms,omitempty"` // link text, plus the row label when the link sits in a table row
 }
 
-var mdLinkRe = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+// mdLinkRe matches an inline link; the leading group rejects image links (`![alt](p)`).
+var mdLinkRe = regexp.MustCompile(`(^|[^!])\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 
 // LinkEdges lists relative links per indexed file (skips fenced code, URLs, anchors), sorted by From, To, Terms.
 func LinkEdges(root string, rows []Row) []LinkEdge {
@@ -50,12 +51,12 @@ func fileEdges(root, abs, text string) []LinkEdge {
 			label = firstCell(t)
 		}
 		for _, m := range mdLinkRe.FindAllStringSubmatch(line, -1) {
-			to, ok := resolveLink(root, abs, m[2])
+			to, ok := resolveLink(root, abs, m[3])
 			if !ok {
 				continue
 			}
 			var terms []string
-			for _, s := range []string{m[1], label} {
+			for _, s := range []string{m[2], label} {
 				if s = strings.TrimSpace(s); s != "" && !slices.Contains(terms, s) {
 					terms = append(terms, s)
 				}

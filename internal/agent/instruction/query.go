@@ -453,6 +453,19 @@ type logRecord struct {
 	Source  string  `json:"source,omitempty"` // hit reason, or the used signal ("path")
 }
 
+// rotateLockWait keeps a rotation inside the 2 s guidance hook budget.
+const rotateLockWait = 200 * time.Millisecond
+
+// rotateInjectionLog moves an oversize live log to .1 under a lock, re-checking the size so a second writer skips.
+func rotateInjectionLog() {
+	_ = paths.WithFileLockWithin(InjectionLog()+".rotate", rotateLockWait, func() error {
+		if st, err := os.Stat(InjectionLog()); err == nil && st.Size() > injectionLogCap {
+			return os.Rename(InjectionLog(), InjectionLog()+".1") // one previous generation kept for the replay
+		}
+		return nil
+	}) // a held lock means another writer is rotating: append to whichever log is live
+}
+
 // injectionLogCap is the injection log size at which LogHits rotates it to InjectionLog()+".1".
 const injectionLogCap = 8 << 20
 
@@ -469,15 +482,10 @@ func LogHits(event, session, source string, hits []Hit) {
 		return
 	}
 	if st, err := f.Stat(); err == nil && st.Size() > injectionLogCap {
-		// Rotate only if our open file is still the live log; a writer holding an already-rotated file must not
-		// rename the new log over .1. One previous generation kept; ReplayEval replays it before the current log.
-		if cur, err := os.Stat(InjectionLog()); err == nil && os.SameFile(st, cur) {
-			if os.Rename(InjectionLog(), InjectionLog()+".1") == nil {
-				_ = f.Close()
-				if f, err = os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
-					return
-				}
-			}
+		_ = f.Close()
+		rotateInjectionLog()
+		if f, err = os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+			return
 		}
 	}
 	defer f.Close()

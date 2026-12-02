@@ -22,9 +22,10 @@ type importerHit struct {
 	pkgs  map[string]bool
 }
 
+// importerFileCap bounds the import-only scan (cheap: import blocks only); past it a "(partial)" entry says so.
+const importerFileCap = 20000
+
 // importerContracts lists repo dirs outside touched whose non-test Go files import a touched package (one pass).
-// budget is what is left of skeletonFileCap after the skeleton; once spent the scan stops and the result is
-// partial (only importers found so far are listed).
 func importerContracts(repoRoot string, touched []string, budget int) []wire.SubtreeContract {
 	mod := modulePath(repoRoot)
 	if mod == "" || len(touched) == 0 || budget <= 0 {
@@ -34,27 +35,7 @@ func importerContracts(repoRoot string, touched []string, budget int) []wire.Sub
 	for _, d := range touched {
 		targets[path.Join(mod, d)] = true
 	}
-	hits := map[string]*importerHit{}
-	fset := token.NewFileSet()
-	_ = filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if budget <= 0 {
-			return filepath.SkipAll
-		}
-		if d.IsDir() {
-			if p != repoRoot && skipImporterDir(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if rel, ok := importerFile(repoRoot, p, touched); ok {
-			budget--
-			recordImports(fset, p, rel, targets, hits)
-		}
-		return nil
-	})
+	hits, budget := scanImporters(repoRoot, touched, targets, budget)
 	out := make([]wire.SubtreeContract, 0, len(hits))
 	for _, dir := range slices.Sorted(maps.Keys(hits)) {
 		h := hits[dir]
@@ -67,7 +48,35 @@ func importerContracts(repoRoot string, touched []string, budget int) []wire.Sub
 			SideEffects: []string{"None"},
 		})
 	}
+	if budget <= 0 { // the scan stopped early: say the importer map is incomplete instead of looking complete
+		out = append(out, wire.SubtreeContract{Path: ".", Summary: "(partial) importer scan stopped at " +
+			strconv.Itoa(importerFileCap) + " Go files", Interface: []string{"None"}, SideEffects: []string{"None"}})
+	}
 	return out
+}
+
+// scanImporters walks repoRoot once, recording target imports per directory; left is the unspent file budget.
+func scanImporters(repoRoot string, touched []string, targets map[string]bool, budget int) (hits map[string]*importerHit, left int) {
+	hits = map[string]*importerHit{}
+	fset := token.NewFileSet()
+	_ = filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil // an unreadable entry is skipped, the walk goes on
+		case budget <= 0:
+			return filepath.SkipAll
+		case d.IsDir() && p != repoRoot && skipImporterDir(d.Name()):
+			return filepath.SkipDir
+		case d.IsDir():
+			return nil
+		}
+		if rel, ok := importerFile(repoRoot, p, touched); ok {
+			budget--
+			recordImports(fset, p, rel, targets, hits)
+		}
+		return nil
+	})
+	return hits, budget
 }
 
 func skipImporterDir(name string) bool {
@@ -125,5 +134,6 @@ func modulePath(repoRoot string) string {
 			return strings.Trim(fields[1], `"`)
 		}
 	}
+	_ = sc.Err() // a read error before the module line is the same as no module: no importers listed
 	return ""
 }
