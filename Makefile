@@ -391,7 +391,7 @@ audit-%: $(AUDIT_PRE)  # (audit) one check of $(AUDIT_WHAT)
 		elif ! curl -fsS --connect-timeout 1 -m 3 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \
 			echo -e "$(C_NOTE)govulncheck skipped (vuln.go.dev unreachable)"; \
 		else govulncheck $(PKGS); fi ;; \
-	prompts) $(BIN) doctor prompts ;; \
+	prompts) $(BIN) index --write --db-only >/dev/null && $(BIN) index --check && $(BIN) doctor prompts ;; \
 	sync) out="$$(CLAUDE_CONFIG_DIR=$(CURDIR) $(BIN) agents sync --dry-run 2>&1)" || { echo "$$out"; \
 		echo -e "$(C_NOTE)sync drift: running agents sync"; CLAUDE_CONFIG_DIR=$(CURDIR) $(BIN) agents sync || exit 1; } ;; \
 	*) printf "Unknown audit '%s' (use %s)\n" "$*" "$(subst $(C_SP),|,$(AUDIT_WHAT))"; exit 1 ;; \
