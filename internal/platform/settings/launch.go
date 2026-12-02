@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -84,16 +85,45 @@ func userSettings() [][]byte {
 	return out
 }
 
-// missingTemplateKeys returns the template's keys no settings file sets; env fills key by key, never secret-named ones.
+// PluginDirsEnv is the variable Claude Code reads its plugin folders from.
+const PluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
+
+// seededPluginDirs is the literal older templates seeded into settings.json; PluginDirs replaces it at launch.
+const seededPluginDirs = "~/.claude/mods/slash-usage:~/.claude/mods/dispatch-spawn:~/.claude/mods/codemode"
+
+// launchMods are the mods/ plugins every harness launch loads, in load order.
+var launchMods = []string{"slash-usage", "dispatch-spawn", "codemode"}
+
+// PluginDirs is launchMods under the config dir with home written as ~: ~/.claude/mods/... unless the dir is moved.
+func PluginDirs() string {
+	dirs := make([]string, len(launchMods))
+	for i, m := range launchMods {
+		dirs[i] = paths.ShortHome(filepath.Join(paths.ConfigDir(), "mods", m))
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator))
+}
+
+// missingTemplateKeys returns the template's keys, plus PluginDirs, that no settings file sets; env fills key by key.
 func missingTemplateKeys(tmpl []byte, files ...[]byte) map[string]any {
 	var t map[string]any
 	_ = json.Unmarshal(tmpl, &t) // the embedded template always parses; a bad one fills nothing
+	if t == nil {
+		return nil
+	}
 	env, _ := t["env"].(map[string]any)
+	if env == nil {
+		env = map[string]any{}
+		t["env"] = env
+	}
+	env[PluginDirsEnv] = PluginDirs()
 	for _, f := range files {
 		var u map[string]any
 		_ = json.Unmarshal(f, &u)
 		userEnv, _ := u["env"].(map[string]any)
-		for k := range userEnv {
+		for k, v := range userEnv {
+			if k == PluginDirsEnv && v == seededPluginDirs { // a seeded copy of the old default is no user choice
+				continue
+			}
 			delete(env, k)
 		}
 		for k := range u {

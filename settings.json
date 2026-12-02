@@ -11,19 +11,18 @@
   },
   "permissions": {
     "allow": [
-      "Bash",
       "Bash(claude-code *)",
-      "Bash(claude-code agents diff --check --gates *)",
-      "Bash(claude-code worktree collapse *)",
-      "Bash(claude-code worktree land *)",
-      "Bash(git grep:*)",
+      "Bash(git diff *)",
+      "Bash(git grep *)",
       "Bash(go *)",
       "Bash(gofmt -l *)",
       "Bash(make *)",
       "Bash(rtk *)",
+      "Bash(scp *)",
+      "Bash(ssh *)",
       "Edit",
       "Read",
-      "WebFetch(*)",
+      "WebFetch",
       "Write"
     ],
     "deny": [
@@ -39,7 +38,6 @@
     ],
     "defaultMode": "auto"
   },
-  "disableClaudeAiConnectors": true,
   "hooks": {
     "PreToolUse": [
       {
@@ -189,29 +187,24 @@
       }
     ]
   },
-  "worktree": {
-    "baseRef": "head"
-  },
   "enabledPlugins": {
     "gopls-lsp@claude-plugins-official": true
   },
   "spinnerTipsEnabled": false,
-  "advisorModel": "fable",
-  "awaySummaryEnabled": false,
-  "askUserQuestionTimeout": "5m",
-  "tui": "fullscreen",
   "prefersReducedMotion": true,
+  "worktree": {
+    "baseRef": "head"
+  },
   "skipDangerousModePermissionPrompt": false,
+  "tui": "fullscreen",
   "theme": "auto",
-  "idleCompaction": false,
+  "awaySummaryEnabled": false,
   "autoScrollEnabled": true,
-  "remoteControlAtStartup": true,
-  "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
+  "disableClaudeAiConnectors": true,
+  "inputNeededNotifEnabled": true,
+  "remoteControlAtStartup": true,
+  "askUserQuestionTimeout": "5m",
   "autoConnectIde": false,
-  "modelSettings": {
-    "claude-fable-5-2": {
-      "effortLevel": "high"
-    }
-  }
+  "idleCompaction": false
 }

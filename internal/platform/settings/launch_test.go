@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +60,30 @@ func TestLaunchSettingsCarriesTemplateAllows(t *testing.T) {
 				t.Errorf("permissions keys = %v, want only allow", perms)
 			}
 		})
+	}
+}
+
+// The mods path follows the config dir; a dir under home is written with ~, so the value matches across machines.
+func TestPluginDirsFollowConfigDir(t *testing.T) {
+	home := t.TempDir() // a home of its own, so a TMPDIR under the real home cannot abbreviate the other dir
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sep := string(filepath.ListSeparator)
+	for dir, want := range map[string]string{
+		filepath.Join(home, ".claude"):          filepath.Join("~", ".claude", "mods", "slash-usage"),
+		filepath.Join(t.TempDir(), "elsewhere"): "",
+	} {
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		first, _, _ := strings.Cut(PluginDirs(), sep)
+		if want == "" {
+			want = filepath.Join(dir, "mods", "slash-usage")
+		}
+		if first != want {
+			t.Errorf("config dir %s: first plugin dir = %s, want %s", dir, first, want)
+		}
+		seeded := []byte(`{"env":{"` + PluginDirsEnv + `":"` + seededPluginDirs + `"}}`)
+		if got, _ := missingTemplateKeys([]byte(`{}`), seeded)["env"].(map[string]any); got[PluginDirsEnv] != PluginDirs() {
+			t.Errorf("config dir %s: a seeded old default kept %v, want %s", dir, got[PluginDirsEnv], PluginDirs())
+		}
 	}
 }
