@@ -729,14 +729,13 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	return st, patch, snap, err
 }
 
-// openScopeDiff builds scope's diff and verifies the checkout snapshot against base..head when pinned.
+// openScopeDiff builds scope's diff and verifies the checkout snapshot against base..head for base scopes.
 func openScopeDiff(ctx context.Context, root, cwd string, o ReviewOptions, scope diffScope, base, head string) ([]byte, string, error) {
 	var patch []byte
-	pinned := false
 	build := func() (err error) {
 		if scope.Kind == "base" {
 			if out, ok := pinnedDiff(ctx, root, base, head); ok {
-				patch, pinned = []byte(out), true
+				patch = []byte(out)
 				return nil
 			}
 		}
@@ -748,7 +747,7 @@ func openScopeDiff(ctx context.Context, root, cwd string, o ReviewOptions, scope
 		return patch, "", err
 	}
 	snap, err := snapshotAround(root, base, build)
-	if err == nil && pinned && snap != "" && patchOfRange(root, base, head) != snap {
+	if err == nil && scope.Kind == "base" && snap != "" && patchOfRange(root, base, head) != snap {
 		snap = ""
 	}
 	return patch, snap, err
