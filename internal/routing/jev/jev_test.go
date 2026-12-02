@@ -117,9 +117,9 @@ func TestJevNeeds(t *testing.T) {
 
 func TestJevAgent(t *testing.T) {
 	isolate(t)
-	serve(t, reply(`{"answers":{"tier":{"choice":"fast","probabilities":{"fast":0.9,"standard":0.1}},"agent":{"choice":"pi","probabilities":{"pi":0.8,"claude":0.2}}}}`))
+	serve(t, reply(`{"answers":{"tier":{"choice":"fast","probabilities":{"fast":0.9,"standard":0.1}},"agent":{"choice":"codex","probabilities":{"codex":0.8,"claude":0.2}}}}`))
 	r, err := Agent(context.Background(), "rename x")
-	if err != nil || r.Pick != "pi" || r.Confidence != 0.8 {
+	if err != nil || r.Pick != "codex" || r.Confidence != 0.8 {
 		t.Fatalf("got %+v, %v", r, err)
 	}
 }
@@ -199,7 +199,7 @@ func TestJevBackoffIgnoresCallerCancel(t *testing.T) {
 	}
 }
 
-const phase11Answers = `{"answers":{"tier":{"choice":"fast","probabilities":{"fast":0.9,"deep":0.1}},"agent":{"choice":"pi","probabilities":{"pi":0.95,"codex":0.05}}}}`
+const phase11Answers = `{"answers":{"tier":{"choice":"fast","probabilities":{"fast":0.9,"deep":0.1}},"agent":{"choice":"codex","probabilities":{"codex":0.95,"claude":0.05}}}}`
 
 // phase11RequestOK reports whether r is the one combined tier+agent request for "rename x".
 func phase11RequestOK(r *http.Request) bool {
@@ -226,7 +226,7 @@ func TestPhase11ClassifyOneRequest(t *testing.T) {
 	})
 	tier, agent, err := Classify(context.Background(), "rename x")
 	if err != nil || hits.Load() != 1 || tier.Pick != "fast" || tier.Confidence != 0.9 ||
-		agent.Pick != "pi" || agent.Confidence != 0.95 || tier.Ms != agent.Ms {
+		agent.Pick != "codex" || agent.Confidence != 0.95 || tier.Ms != agent.Ms {
 		t.Fatalf("tier=%+v agent=%+v err=%v hits=%d", tier, agent, err, hits.Load())
 	}
 }

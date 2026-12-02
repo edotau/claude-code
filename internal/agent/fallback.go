@@ -112,9 +112,14 @@ func (s *fallbackState) attach(res wire.Result) wire.Result {
 	return res
 }
 
+// midRunRecover reports a mid-run failure that hands off to the next hop (rate/quota/auth cut-off or Pi empty answer).
+func midRunRecover(ctx context.Context, disp Dispatch, res wire.Result, err error) bool {
+	return cutOffMidRunContext(ctx, disp.Agent, err) || runnerEmptyAnswer(disp, res, err)
+}
+
 // chainOutcome folds every failed hop into err and marks res a fallback when another step than the requested answered.
 func chainOutcome(ctx context.Context, c Chain, res wire.Result, err error, reasons []string, prevDispatch Dispatch, ran int, stopped bool) (wire.Result, error) {
-	if err != nil && !stopped && len(reasons) > 0 && (HopFailed(res, err) || cutOffMidRunContext(ctx, prevDispatch.Agent, err)) {
+	if err != nil && !stopped && len(reasons) > 0 && (HopFailed(res, err) || midRunRecover(ctx, prevDispatch, res, err)) {
 		err = everyHopFailed(append(reasons, hopLabel(prevDispatch)+": "+FallbackReason(err)), err)
 	}
 	if ran > 0 || c.leadFallsBack() { // a different agent, route or the pin is a fallback
@@ -609,7 +614,7 @@ func (s *fallbackState) stopsBefore(ctx context.Context, c Chain, midRun bool) b
 
 func (s *fallbackState) step(ctx context.Context, c Chain, i int, disp Dispatch, sink wire.Sink, notify func(string)) (bool, error) {
 	// An answer or final failure ends the chain before any cancel check.
-	midRun := i > 0 && cutOffMidRunContext(ctx, s.prevDispatch.Agent, s.err) // D1 = B: every external hop falls through
+	midRun := i > 0 && midRunRecover(ctx, s.prevDispatch, s.res, s.err) // D1 = B: every external hop falls through
 	if i > 0 && s.stopsBefore(ctx, c, midRun) {
 		s.stopped = true
 		return true, nil
@@ -773,7 +778,7 @@ func tripFailFast(ctx context.Context, c Chain, i int, req RunOptions, res wire.
 		trip()
 		return
 	}
-	if c.hopMoves(ctx, i, req, res, err) || cutOffMidRunContext(ctx, c.Dispatches[i].Agent, err) {
+	if c.hopMoves(ctx, i, req, res, err) || midRunRecover(ctx, c.Dispatches[i], res, err) {
 		return
 	}
 	trip()

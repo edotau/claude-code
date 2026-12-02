@@ -349,7 +349,7 @@ func mergeReviewHops(roster, fallback []Reviewer) []Reviewer {
 }
 
 func pickExplicitReviewers(d *reviewLoop) error {
-	for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Pi), ",") {
+	for name := range strings.SplitSeq(cmp.Or(d.o.Agent, agentid.Claude), ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			d.reviewers = append(d.reviewers, Reviewer{Agent: name})
 		}

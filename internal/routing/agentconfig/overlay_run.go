@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/googletools"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -132,6 +133,9 @@ func (o *Overlay) mergeRun(add Overlay, hop Hop) {
 
 // checkRun validates the run keys; an error names the key, never its value.
 func (o Overlay) checkRun() error {
+	if o.Agent == agentid.Pi {
+		return errors.New("agent: pi is a runner, not an agent; set runner to pi instead")
+	}
 	for _, k := range []struct{ name, v string }{{"agent", o.Agent}, {"debugFile", o.DebugFile}, {"file", o.File}} {
 		if k.v != "" && (strings.TrimSpace(k.v) == "" || strings.ContainsFunc(k.v, unicode.IsControl)) {
 			return errors.New(k.name + ": blank or holds a control character")

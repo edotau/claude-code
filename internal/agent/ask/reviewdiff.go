@@ -66,17 +66,17 @@ func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, 
 			extra += int(fi.Size())
 		}
 	}
-	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
+	parts := reviewPartsWithSpec(name, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
 	a := roundAttempt(name, parts, o, in)
 	run := reviewerRun{Agent: name, Model: a.model, Status: "completed", SameFamily: r.SameFamily}
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
-	return failoverReviewer(ctx, r, run, a.fs, a.usage, parts, o, in, claims)
+	return failoverReviewer(ctx, r, run, a.fs, a.usage, diff, extra, o, in, claims)
 }
 
 // failoverReviewer tries up to two unclaimed other-family successors this round and returns the last outcome.
-func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []quality.Finding, usage wire.Usage, parts []part, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
+func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []quality.Finding, usage wire.Usage, diff []byte, extra int, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	run.Retried, run.Status = true, "not run"
 	roster := rosterHops(r.Agent, rosterCands(ctx))
 	hops, _ := ReviewHops(ctx, r.Agent, route.FallbackAgents)
@@ -93,7 +93,8 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 		attempts++
 		fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, next.Agent)
 		o.Model = next.Model
-		b := roundAttempt(next.Agent, parts, o, in)
+		nextParts := reviewPartsWithSpec(next.Agent, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
+		b := roundAttempt(next.Agent, nextParts, o, in)
 		usage = sumReviewUsage(usage, b.usage)
 		run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
 		fs = b.fs
@@ -693,8 +694,21 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 	return args, cleanup, nil
 }
 
-// reviewPartsWithSpec splits an oversized diff; extra is other input every part carries (round context).
-func reviewPartsWithSpec(diff []byte, adversarial bool, focus, rubric, spec string, extra int) []part {
+// reviewBudgetFor returns the per-part character budget for agentName, clamped to its CLI prompt ceiling.
+func reviewBudgetFor(agentName string) int {
+	budget := reviewBudget
+	if s, ok := agent.LookupSchema(agentName); ok {
+		if cap := cmp.Or(s.CLI.PromptMaxBytes, s.CLI.PromptVia.MaxBytes()); cap > 0 {
+			if usable := cap - 4096; usable > 0 && usable < budget {
+				budget = usable
+			}
+		}
+	}
+	return budget
+}
+
+// reviewPartsWithSpec splits an oversized diff for agentName; extra is other input every part carries (round context).
+func reviewPartsWithSpec(agentName string, diff []byte, adversarial bool, focus, rubric, spec string, extra int) []part {
 	promptLen := len(reviewPromptWithSpec(adversarial, spec, focus)) + extra
 	if fi, err := os.Stat(rubric); rubric != "" && err == nil {
 		promptLen += int(fi.Size())
@@ -702,7 +716,7 @@ func reviewPartsWithSpec(diff []byte, adversarial bool, focus, rubric, spec stri
 	if fi, err := os.Stat(spec); spec != "" && err == nil {
 		promptLen += int(fi.Size())
 	}
-	return splitDiff(diff, promptLen, reviewBudget)
+	return splitDiff(diff, promptLen, reviewBudgetFor(agentName))
 }
 
 // setReviewProgress stores p on the job record, when there is one.

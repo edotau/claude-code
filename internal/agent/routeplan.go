@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/rtkwrap"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -161,7 +162,8 @@ func PlanRoute(ctx context.Context, o RunOptions, parent ParentRoute) (RoutePlan
 	p.Fenced = true
 	p.Pool = leadWith(planPool(ctx, reg, o, p), replayLead(parent.Replay)) // before tier and runners: both read Pool[0]
 	p.Tier = planTier(ctx, reg, o, p.Pool)
-	p.Runners, p.Barred = planRunners(ctx, reg, o, p, parent.Carried || ov.Runner == route.RunnerCLI)
+	o.Runner = cmp.Or(o.Runner, ov.Runner)
+	p.Runners, p.Barred = planRunners(ctx, reg, o, p, parent.Carried || o.Runner == route.RunnerCLI)
 	if rp := parent.Replay; rp != nil && len(rp.Runners) > 0 && rp.Agent == p.Agent && o.SessionID == "" {
 		p.Runners, p.Barred = slices.Clone(rp.Runners), rp.Barred // a retry replays its runners; a session stays on its CLI
 	}
@@ -290,7 +292,7 @@ func planPool(ctx context.Context, reg *providers.Registry, o RunOptions, p Rout
 		return nil
 	}
 	pool := []Workspace{{Profile: head, Account: workspaceAccount(reg, head), Picked: true}}
-	if p.Fallback.Kind != router.PolicyAnyInFence || agentid.Routing(p.Agent).NoWorkspaceFallback || !databricksRow(reg, head) {
+	if p.Fallback.Kind != router.PolicyAnyInFence || !databricksRow(reg, head) {
 		return pool
 	}
 	drop := router.RotatedLeadOf(ctx).Drop
@@ -411,7 +413,7 @@ func mayStepUp(reg *providers.Registry, o RunOptions, asked string, pool []Works
 		len(pool) > 0 && databricksRow(reg, pool[0].Profile)
 }
 
-// planRunners is pi then the agent's own CLI on a Databricks lead, the own CLI alone with Barred when pi cannot run.
+// planRunners chooses pi or own CLI on a Databricks lead per --runner (auto|pi|cli) and agent default.
 func planRunners(ctx context.Context, reg *providers.Registry, o RunOptions, p RoutePlan, own bool) ([]Runner, string) {
 	self := Runner{Kind: RunnerCLI, Agent: p.Agent}
 	onDatabricks := len(p.Pool) > 0 && databricksRow(reg, p.Pool[0].Profile)
@@ -424,7 +426,19 @@ func planRunners(ctx context.Context, reg *providers.Registry, o RunOptions, p R
 	if why := piBar(ctx, o, p.Agent, own); why != "" {
 		return []Runner{self}, why
 	}
+	if o.Runner != route.RunnerPi && !wantsAutoPiRunner(p.Agent, o) {
+		return []Runner{self}, ""
+	}
 	return []Runner{{Kind: RunnerPi, Agent: p.Agent}, self}, "" // --fallback none never drops pi (D2)
+}
+
+// wantsAutoPiRunner reports whether --runner auto (or unset) leads with Pi for agent on Databricks.
+func wantsAutoPiRunner(agentName string, o RunOptions) bool {
+	facts := agentid.Routing(agentName)
+	if facts.DefaultDatabricksRunner == route.RunnerPi {
+		return true
+	}
+	return rtkwrap.CodemodeOn(o.Codemode) && (!facts.CodeMode.Has() || facts.CodeMode.DirectOnly)
 }
 
 // piBar is why the pi runner cannot run o: --runner cli, a resumed session, --native, a carried ask, a Pi gap.

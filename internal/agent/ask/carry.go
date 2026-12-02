@@ -367,7 +367,7 @@ func runTakeover(ctx context.Context, rec, child agent.Record, partial string, o
 	code := carryExec(ctx, argv, strings.NewReader(brief), carryEnv(ctx, rec), out, carryErr(rec, out))
 	stopForward()
 	pi, ok := agent.LatestChild(rec.ID)
-	if !ok || pi.ID == child.ID || pi.Agent != agentid.Pi {
+	if !ok || pi.ID == child.ID || (pi.Agent != agentid.Pi && pi.Runner != route.RunnerPi && pi.RanAs != agentid.Pi) {
 		fmt.Fprintf(os.Stderr, "ask: carry: pi takeover left no record (exit %d)\n", code)
 		return code, agent.Record{}, false
 	}
@@ -402,7 +402,11 @@ func takeoverArgv(ctx context.Context, inner []string) ([]string, error) {
 	if _, err := helptext.ParseArgs(fs, inner[3:]); err != nil {
 		return nil, err
 	}
-	argv := []string{"claude-code", "agents", "ask", "--agent", agentid.Pi, "--format", f.format}
+	agentName := cmp.Or(f.conf.name, agentid.Claude)
+	if agentName == agentid.Pi {
+		agentName = agentid.Claude
+	}
+	argv := []string{"claude-code", "agents", "ask", "--agent", agentName, "--runner", route.RunnerPi, "--format", f.format}
 	line := f.conf // this parse's one read of the config flags
 	defaultTools(fs, &line)
 	if line.tools {

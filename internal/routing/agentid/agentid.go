@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/routing/route"
 )
 
 // The six roster agents.
@@ -29,6 +31,14 @@ func All() []string {
 
 // External is the agents that run an external CLI (All without claude).
 func External() []string { return All()[1:] }
+
+// Selectable is the user-facing agents accepted by --agent (All without the internal pi runner).
+func Selectable() []string {
+	return slices.DeleteFunc(All(), func(a string) bool { return a == Pi })
+}
+
+// IsSelectable reports whether name is a user-selectable roster agent (excludes the internal pi runner).
+func IsSelectable(name string) bool { return Known(name) && name != Pi }
 
 // CoworkerType is the type of a Pi code-mode run: its subagent type, --agent value and record type; Pi has none.
 const CoworkerType = "coworker"
@@ -96,9 +106,11 @@ type RouteFacts struct {
 	// AnthropicRoute accepts unlisted ids and enforces Claude Code profile constraints.
 	AnthropicRoute bool
 	// FreezeTarget resolves billing once before dispatch guards and retries.
-	FreezeTarget                                                                  bool
-	ModelFamily, binary                                                           string
-	ResponsesRoute, SubLadder, Discovery, GoogleOrDatabricks, NoWorkspaceFallback bool
+	FreezeTarget                                             bool
+	ModelFamily, binary                                      string
+	ResponsesRoute, SubLadder, Discovery, GoogleOrDatabricks bool
+	// DefaultDatabricksRunner is the runner selected under --runner auto on a Databricks lead (pi or cli).
+	DefaultDatabricksRunner string
 	// NoOwnLogin runs only on a pinned Databricks workspace: no vendor login row.
 	NoOwnLogin bool
 	// NoProjection has no vendor home to sync agents into.
@@ -142,13 +154,13 @@ var roster = []struct {
 	name string
 	RouteFacts
 }{
-	{Claude, RouteFacts{AnthropicRoute: true, ModelFamily: "claude", nativeEfforts: EffortNames()[1:],
+	{Claude, RouteFacts{AnthropicRoute: true, ModelFamily: "claude", DefaultDatabricksRunner: route.RunnerPi, nativeEfforts: EffortNames()[1:],
 		CodeMode: CodeModeRow{Var: "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", ViaSettings: true, DirectOnly: true}}},
-	{Codex, RouteFacts{ResponsesRoute: true, nativeEfforts: []string{"minimal", "low", "medium", "high", "xhigh"}}},
-	{Copilot, RouteFacts{FreezeTarget: true, Discovery: true}},
-	{Gemini, RouteFacts{EffortSuffix: true, ModelFamily: "gemini", binary: "agy", GoogleOrDatabricks: true, NoWorkspaceFallback: true, nativeEfforts: EffortNames()[1:]}},
-	{OpenCode, RouteFacts{SubLadder: true, Discovery: true, CodeMode: CodeModeRow{Var: "OPENCODE_EXPERIMENTAL_CODE_MODE"}}},
-	{Pi, RouteFacts{Discovery: true, NoOwnLogin: true, NoProjection: true, CodeMode: CodeModeRow{Extension: true, Only: true, TypedByMode: true},
+	{Codex, RouteFacts{ResponsesRoute: true, DefaultDatabricksRunner: route.RunnerPi, nativeEfforts: []string{"minimal", "low", "medium", "high", "xhigh"}}},
+	{Copilot, RouteFacts{FreezeTarget: true, Discovery: true, DefaultDatabricksRunner: route.RunnerCLI}},
+	{Gemini, RouteFacts{EffortSuffix: true, ModelFamily: "gemini", binary: "agy", GoogleOrDatabricks: true, DefaultDatabricksRunner: route.RunnerCLI, nativeEfforts: EffortNames()[1:]}},
+	{OpenCode, RouteFacts{SubLadder: true, Discovery: true, DefaultDatabricksRunner: route.RunnerCLI, CodeMode: CodeModeRow{Var: "OPENCODE_EXPERIMENTAL_CODE_MODE"}}},
+	{Pi, RouteFacts{Discovery: true, NoOwnLogin: true, NoProjection: true, DefaultDatabricksRunner: route.RunnerPi, CodeMode: CodeModeRow{Extension: true, Only: true, TypedByMode: true},
 		nativeEfforts: []string{"minimal", "low", "medium", "high", "xhigh", "max"}}},
 }
 

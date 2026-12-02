@@ -80,7 +80,9 @@ func CompletionFlags() []helptext.Flag {
 func engineNames() []string {
 	var out []string
 	for _, r := range agent.Engines() {
-		out = append(out, r.Name())
+		if agentid.IsSelectable(r.Name()) {
+			out = append(out, r.Name())
+		}
 	}
 	return out
 }
@@ -124,7 +126,7 @@ func registerConfFlags(fs *flag.FlagSet, c *runConf) {
 	fs.BoolVar(&c.fleet, "fleet", false, "copilot only: run the task in Copilot's fleet mode (parallel subagents)")
 	fs.BoolVar(&c.enableMemory, "enable-memory", false, "copilot only: turn on session memory")
 	fs.StringVar(&c.codemode, "codemode", "", strings.Join(agentid.CodeModeAgents(), "|")+": "+strings.Join(route.Codemodes, "|")+"; off overrides CODEMODE; on/only need --tools; only is pi's")
-	fs.StringVar(&c.runner, "runner", "", strings.Join(route.Runners, "|")+": pi runner (default on Databricks) or the agent's own CLI")
+	fs.StringVar(&c.runner, "runner", "", strings.Join(route.Runners, "|")+": auto (per-agent default on Databricks), pi runner, or the agent's own CLI")
 	fs.StringVar(&c.googleTools, "google-tools", "", "gemini: Google built-ins, comma list (search,url,code)")
 	fs.DurationVar(&c.timeout, "timeout", 0, "wall time (default 45m w/ --tools, 90m frontier, 10m w/o); 15m idle stops hangs")
 	fs.StringVar(&c.host, "host", "", "ssh host (alias, tailnet, auto); confinement rides")
@@ -239,9 +241,13 @@ func validateCodemode(mode, ag, runner string, tools, direct bool) (resolved, re
 	return mode, "", nil
 }
 
-// piRunnerLeads reports a typed agent with no code-mode row of its own running on the pi runner, which owns code mode.
+// piRunnerLeads reports a typed agent running on the pi runner, which owns code mode on non-direct routes.
 func piRunnerLeads(ag, runner string, direct bool) bool {
-	if runner == route.RunnerCLI || direct || !agentid.Known(ag) || agentid.Routing(ag).CodeMode.Has() {
+	if runner == route.RunnerCLI || direct || !agentid.Known(ag) {
+		return false
+	}
+	facts := agentid.Routing(ag)
+	if runner != route.RunnerPi && facts.CodeMode.Has() && !facts.CodeMode.DirectOnly {
 		return false
 	}
 	pi, err := agent.Lookup(agentid.Pi)

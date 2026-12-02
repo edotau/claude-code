@@ -232,7 +232,7 @@ func JevAgentCtx(ctx context.Context, brief string) string {
 	if jevBrief(brief) == "" {
 		return ""
 	}
-	if res := jevAgentAnswer(ctx, brief); res.Confidence >= jev.Confident && agentid.Known(res.Pick) {
+	if res := jevAgentAnswer(ctx, brief); res.Confidence >= jev.Confident && agentid.IsSelectable(res.Pick) {
 		return MaskAgent(res.Pick)
 	}
 	return ""

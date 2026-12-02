@@ -41,6 +41,15 @@ func TestSplitDiffGroupsByDirAndFitsBudget(t *testing.T) {
 	}
 }
 
+func TestReviewBudgetForRespectsPromptCap(t *testing.T) {
+	if got := reviewBudgetFor("gemini"); got <= 0 || got >= 100*1024 {
+		t.Fatalf("reviewBudgetFor(gemini) = %d, want < 100 KiB", got)
+	}
+	if got := reviewBudgetFor("claude"); got != reviewBudget {
+		t.Fatalf("reviewBudgetFor(claude) = %d, want %d", got, reviewBudget)
+	}
+}
+
 func TestSplitDiffOversizedFileSplitsOnHunks(t *testing.T) {
 	d := fileDiff("internal/a/big.go", 20, 10)
 	parts := splitDiff([]byte(d), 100, 100+partOverhead+3000)

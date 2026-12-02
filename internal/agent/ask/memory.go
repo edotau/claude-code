@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -153,7 +154,7 @@ func codeModeRun(ctx context.Context, prompt, workdir, schema, model string) (st
 	c := newClient()
 	c.Refresh = nil
 	hop := route.Route{Provider: providers.GroupDatabricks, Profile: "prod"}
-	opts := agent.RunOptions{Agent: "pi", Prompt: prompt, Model: cmp.Or(model, "opus"), Effort: "medium", Tools: true, Codemode: "on",
+	opts := agent.RunOptions{Agent: agentid.Claude, Runner: route.RunnerPi, Prompt: prompt, Model: cmp.Or(model, "opus"), Effort: "medium", Tools: true, Codemode: "on",
 		WorkDir: workdir, OutputSchema: schema, Fallback: route.FallbackNone, Env: memory.ChildEnv(ctx)}
 	opts.Route, opts.Provider, opts.Lead = hop, hop.Profile, hop.Profile
 	res, err := memoryHop(ctx, c, opts)

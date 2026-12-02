@@ -1,7 +1,10 @@
 package retry
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"sync"
@@ -14,6 +17,12 @@ import (
 
 // DefaultPerKey caps concurrent dispatches on one billed account (one credential, one rate limit).
 const DefaultPerKey = 4
+
+// AdmissionNoticeDelay is how long a slot wait runs before printing one diagnostic line; <=0 disables it.
+var AdmissionNoticeDelay = 2 * time.Second
+
+// AdmissionNoticeOut receives admission-wait diagnostics; tests may swap it.
+var AdmissionNoticeOut io.Writer = os.Stderr
 
 // sharedTryClaim is the machine-wide limiter seam; tests count or stub it.
 var sharedTryClaim = inflight.TryClaim
@@ -88,6 +97,18 @@ func Settle(ctx context.Context) {
 	}
 }
 
+// startAdmissionNotice schedules a one-line wait diagnostic and returns its cancel function.
+func startAdmissionNotice(account string) func() {
+	if AdmissionNoticeDelay <= 0 || AdmissionNoticeOut == nil {
+		return func() {}
+	}
+	label, out, delay := cmp.Or(account, "global"), AdmissionNoticeOut, AdmissionNoticeDelay
+	notice := time.AfterFunc(delay, func() {
+		_, _ = fmt.Fprintf(out, "claude-code: waiting for concurrency slot on %s (waited %s)\n", label, delay)
+	})
+	return func() { notice.Stop() }
+}
+
 // acquire waits for a Slot, an account permit and a shared slot; a full shared account frees the local permit first.
 func (l *Limiter) acquire(ctx context.Context, account string) (release func(), err error) {
 	timeout, _ := ctx.Value(admissionTimeoutKey{}).(time.Duration)
@@ -97,6 +118,7 @@ func (l *Limiter) acquire(ctx context.Context, account string) (release func(), 
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	defer startAdmissionNotice(account)()
 	defer func() {
 		if err != nil {
 			err = &AdmissionError{Account: account, Waited: time.Since(started).Round(time.Millisecond), Err: err}

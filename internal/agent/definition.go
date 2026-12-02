@@ -141,12 +141,13 @@ func buildAgents(wire map[string]agentsDef) (map[string]*Schema, error) {
 	if wire == nil { // a top-level null decodes to a nil map without error
 		return nil, errors.New("--agents: top-level value must be a JSON object, not null")
 	}
-	names := RosterNames()
+	allNames := RosterNames()
+	names := SelectableRosterNames()
 	agents := make(map[string]*Schema, len(wire))
 	for _, key := range slices.Sorted(maps.Keys(wire)) {
 		d := wire[key]
 		switch {
-		case slices.Contains(names, key):
+		case slices.Contains(allNames, key):
 			return nil, fmt.Errorf("--agents: key %q is a roster agent name (%s)", key, strings.Join(names, "|"))
 		case !personaNameRE().MatchString(key):
 			return nil, fmt.Errorf("--agents: key %q is not a valid agent name", key)
@@ -164,15 +165,18 @@ func buildAgents(wire map[string]agentsDef) (map[string]*Schema, error) {
 	return agents, nil
 }
 
-// SelectAgent resolves --agent: a roster name, agents key, vendor:name, or agents/<name>.md or a file.
+// SelectAgent resolves --agent: a selectable roster name, agents key, vendor:name, or agents/<name>.md or a file.
 func SelectAgent(ref string, agents map[string]*Schema) (agent string, def *Schema, err error) {
+	names := SelectableRosterNames()
+	if ref == agentid.Pi {
+		return "", nil, fmt.Errorf("agent %q is a runner, not a selectable agent (%s); pass --agent <agent> --runner pi or --agent coworker", ref, strings.Join(names, "|"))
+	}
 	if _, ok := LookupSchema(ref); ok {
 		return ref, nil, nil
 	}
 	if ref == agentid.CoworkerType { // the coworker type is pi, not agents/coworker.md's relay; ask turns code mode on
 		return agentid.Pi, nil, nil
 	}
-	names := RosterNames()
 	if def, ok := agents[ref]; ok {
 		return cmp.Or(def.Agent, "claude"), def, nil
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/vault"
 )
 
 // EngineEnv is the vault toggle selecting the lanes engine, mirroring WORKTREE_MODE.
@@ -32,7 +33,11 @@ const (
 )
 
 func engineIs(mode string) bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv(EngineEnv)), mode)
+	val, set := os.LookupEnv(EngineEnv)
+	if !set {
+		val, _, _ = vault.Get(EngineEnv)
+	}
+	return strings.EqualFold(strings.TrimSpace(val), mode)
 }
 
 // EngineV2Enabled reports whether the v2 engine is selected.

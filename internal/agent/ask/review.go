@@ -66,7 +66,7 @@ func Review(name string, args []string, o ReviewOptions) int {
 	if err != nil {
 		return fail(err)
 	}
-	parts := reviewPartsWithSpec(diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, 0)
+	parts := reviewPartsWithSpec(name, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, 0)
 	if o.Background && o.Format == "json" && parent == nil {
 		return spawnSplitReview(name, args, len(parts), o.Format)
 	}
@@ -233,23 +233,23 @@ func rosterReviewer(ctx context.Context, author, authorModel string, fallback Re
 	return pickRoster(author, authorModel, rosterCands(ctx), fallback)
 }
 
-// rosterCands is each roster agent's own resolved route (ResolveRun on a configured profile, else PreviewRoute).
+// rosterCands is each selectable roster agent's own resolved route (PreviewRoute first so active confinement wins).
 func rosterCands(ctx context.Context) []rosterHop {
 	reg, regErr := providers.Load()
 	peek := agent.PeekContext(ctx)
 	var cands []rosterHop
-	for _, n := range agent.RosterNames() {
+	for _, n := range agent.SelectableRosterNames() {
 		c := rosterHop{Name: n}
+		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
+			c.Hop, c.OK = hops[0], true
+			cands = append(cands, c)
+			continue
+		}
 		if regErr == nil {
 			q := agent.QueryFor(peek, agent.ModelQuery{Agent: n})
 			if r, err := agent.ResolveRun(reg, q, time.Now()); err == nil && r.Profile != "" && r.Model != "" && r.Served != agent.ServedNo {
 				c.Hop, c.OK = Reviewer{Agent: n, Model: r.Model}, true
-				cands = append(cands, c)
-				continue
 			}
-		}
-		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
-			c.Hop, c.OK = hops[0], true
 		}
 		cands = append(cands, c)
 	}

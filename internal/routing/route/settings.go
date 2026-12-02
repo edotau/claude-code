@@ -19,8 +19,9 @@ const (
 	FallbackAgents = "agents"
 	FallbackAll    = "all"
 
-	RunnerPi  = "pi"
-	RunnerCLI = "cli"
+	RunnerAuto = "auto"
+	RunnerPi   = "pi"
+	RunnerCLI  = "cli"
 
 	CodemodeOff  = "off"
 	CodemodeOn   = "on"
@@ -37,7 +38,7 @@ const (
 // FallbackModes, Runners, Codemodes and Verbosities list the allowed values of their fields.
 var (
 	FallbackModes = []string{FallbackNone, FallbackPin, FallbackAgents, FallbackAll}
-	Runners       = []string{RunnerPi, RunnerCLI}
+	Runners       = []string{RunnerAuto, RunnerPi, RunnerCLI}
 	Codemodes     = []string{CodemodeOff, CodemodeOn, CodemodeOnly}
 	Verbosities   = []string{VerbosityLow, VerbosityMedium, VerbosityHigh}
 )

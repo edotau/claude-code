@@ -145,15 +145,14 @@ type answer struct {
 }
 
 // Agents is the fixed list the agent question picks from: the agent ids `agents ask --agent` accepts.
-var Agents = []string{"claude", "codex", "copilot", "gemini", "opencode", "pi"}
+var Agents = []string{"claude", "codex", "copilot", "gemini", "opencode"}
 
 const agentQuestion = `{"type":"choice","instructions":"Pick the agent type best suited to this coding-agent task by vendor strength.","criteria":{` +
 	`"claude":"Careful multi-file engineering, review, planning and judgment.",` +
 	`"codex":"Focused code edits and refactors with clear acceptance checks.",` +
 	`"copilot":"Small routine edits, tests and docs in a known repo.",` +
 	`"gemini":"Wide codebase sweeps, long-context reading and security-sensitive review.",` +
-	`"opencode":"Routine scoped edits that a cheaper model can do.",` +
-	`"pi":"Predetermined mechanical edits, renames, gate runs and lane work."}}`
+	`"opencode":"Routine scoped edits that a cheaper model can do."}}`
 
 const needsQuestion = `{"type":"choice","instructions":"Does task B need the result of task A before it can start?","criteria":{` +
 	`"yes":"B reads, builds on or edits what A produces, or must run after A finishes.",` +

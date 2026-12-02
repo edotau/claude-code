@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -75,6 +76,13 @@ func (c Chain) leads(i int) bool { return i == c.runners() }
 // runnerRefused reports the pi runner hop failing before any work: the asked agent's CLI runs the same model next.
 func runnerRefused(prev Dispatch, res wire.Result, err error) bool {
 	return prev.runFor != "" && HopFailed(res, err)
+}
+
+// runnerEmptyAnswer reports a pi runner hop ending in a transient empty answer even after output tokens.
+func runnerEmptyAnswer(prev Dispatch, res wire.Result, err error) bool {
+	e, ok := errors.AsType[*retry.Error](err)
+	return prev.runFor != "" && ok && e.Kind == retry.KindTransient && emptyAnswer(res) &&
+		!requestFault(err) && !autoStopped(err) && retry.MayRedispatch(err)
 }
 
 // modelGone is typedModelGone, except after a pi runner refusal: the agent's own CLI runs that same model next.

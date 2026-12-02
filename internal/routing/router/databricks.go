@@ -255,7 +255,7 @@ func (t *RouteTable) gateWorkspaces(
 	ctx context.Context, pg *pickGate, alias, agent string, spec PinSpec, own []Candidate, st State, o PickOpts, now time.Time,
 	configured func(agent string, c Cell) error, res *PickResult,
 ) []Candidate {
-	if pg.reg == nil || len(own) == 0 || agent != res.Want || o.Lead != "" || agentid.Routing(agent).NoWorkspaceFallback || o.oneHop() ||
+	if pg.reg == nil || len(own) == 0 || agent != res.Want || o.Lead != "" || o.oneHop() ||
 		!slices.Contains(providers.DatabricksProfiles(pg.reg), spec.Profile) {
 		return nil
 	}
@@ -418,7 +418,7 @@ func (t *RouteTable) gateRecordFallback(
 
 func leadRows(reg *providers.Registry, agent string, o PickOpts) []string {
 	rows := []string{o.Lead}
-	if !agentid.Routing(agent).NoWorkspaceFallback && !o.oneHop() && slices.Contains(providers.DatabricksProfiles(reg), o.Lead) {
+	if !o.oneHop() && slices.Contains(providers.DatabricksProfiles(reg), o.Lead) {
 		rows = append(rows, WorkspaceRows(reg, o.Lead)...)
 	}
 	rows = append(rows, loginProfiles(reg, agent)...)

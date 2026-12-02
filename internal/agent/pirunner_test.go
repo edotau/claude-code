@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/retry"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
@@ -100,19 +103,64 @@ func TestPiRunnerBarredForCarriedChild(t *testing.T) {
 	}
 }
 
-// Every roster agent takes the pi runner on a Databricks lead; an unknown name never does.
+// On Databricks under --runner auto, each agent follows DefaultDatabricksRunner; --runner pi opts any agent in.
 func TestPiRunnerAskedForRosterAgents(t *testing.T) {
 	reg, _, _ := autoFixture(t)
 	plan := RoutePlan{Pool: []Workspace{{Profile: "dev"}}}
-	for _, name := range []string{"claude", "codex", "copilot", "gemini", "opencode"} {
+	for _, name := range []string{"claude", "codex"} {
 		plan.Agent = name
 		if rs, _ := planRunners(context.Background(), reg, RunOptions{}, plan, false); rs[0].Kind != RunnerPi {
-			t.Errorf("%s: runners %+v, want pi first", name, rs)
+			t.Errorf("%s (auto): runners %+v, want pi first", name, rs)
+		}
+	}
+	for _, name := range []string{"copilot", "gemini", "opencode"} {
+		plan.Agent = name
+		if rs, _ := planRunners(context.Background(), reg, RunOptions{}, plan, false); rs[0].Kind != RunnerCLI {
+			t.Errorf("%s (auto): runners %+v, want cli first", name, rs)
+		}
+		if rs, _ := planRunners(context.Background(), reg, RunOptions{Runner: route.RunnerPi}, plan, false); rs[0].Kind != RunnerPi {
+			t.Errorf("%s (--runner pi): runners %+v, want pi first", name, rs)
 		}
 	}
 	plan.Agent = "persona"
 	if rs, _ := planRunners(context.Background(), reg, RunOptions{}, plan, false); rs[0].Kind == RunnerPi {
 		t.Errorf("persona took the pi runner")
+	}
+}
+
+// A Pi runner hop ending in a transient empty answer (even with OutputTokens > 0) hands off to the next hop.
+func TestRunnerEmptyAnswerHandsOff(t *testing.T) {
+	piHop := Dispatch{Agent: &fakeRunner{name: "pi"}, runFor: "gemini"}
+	err := &retry.Error{Kind: retry.KindTransient, Agent: "pi", Progressed: true, Err: errors.New("empty answer")}
+	if !runnerEmptyAnswer(piHop, wire.Result{Usage: wire.Usage{OutputTokens: 42}}, err) {
+		t.Fatal("want Pi runner empty answer to trigger failover")
+	}
+	if runnerEmptyAnswer(piHop, wire.Result{Answer: "done"}, err) {
+		t.Fatal("non-empty answer must not trigger empty-answer failover")
+	}
+	ownHop := Dispatch{Agent: &fakeRunner{name: "gemini"}}
+	if runnerEmptyAnswer(ownHop, wire.Result{}, err) {
+		t.Fatal("non-runner hop must not match runnerEmptyAnswer")
+	}
+}
+
+// Bare --agent pi is rejected; --agent coworker stays valid for Pi code mode.
+func TestSelectAgentRejectsPi(t *testing.T) {
+	if _, _, err := SelectAgent("pi", nil); err == nil || !strings.Contains(err.Error(), "--runner pi") {
+		t.Fatalf("SelectAgent(pi) = %v, want runner hint error", err)
+	}
+	if ag, _, err := SelectAgent("coworker", nil); err != nil || ag != "pi" {
+		t.Fatalf("SelectAgent(coworker) = (%q, %v), want (pi, nil)", ag, err)
+	}
+}
+
+// Gemini on a Databricks lead includes sibling workspaces under PolicyAnyInFence (C.1).
+func TestPlanPoolGeminiIncludesSiblings(t *testing.T) {
+	reg, _, _ := autoFixture(t)
+	plan := RoutePlan{Agent: "gemini", Fence: route.Fence{Open: true}, Fallback: router.Policy{Kind: router.PolicyAnyInFence}}
+	pool := planPool(context.Background(), reg, RunOptions{Agent: "gemini", Lead: "dev"}, plan)
+	if len(pool) < 2 {
+		t.Fatalf("gemini Databricks pool = %+v, want sibling workspaces included", pool)
 	}
 }
 

@@ -216,6 +216,11 @@ func RosterNames() []string {
 	return out
 }
 
+// SelectableRosterNames is RosterNames without the internal pi runner.
+func SelectableRosterNames() []string {
+	return slices.DeleteFunc(RosterNames(), func(name string) bool { return !agentid.IsSelectable(name) })
+}
+
 // Roster returns independent copies of the roster rows, with external wire facts filled in.
 func Roster() []Schema {
 	rs := rows()

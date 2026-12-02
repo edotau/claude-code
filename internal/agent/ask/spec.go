@@ -650,7 +650,7 @@ func typedFlags(fs *flag.FlagSet) []string {
 
 // refuseAgentWord rejects a first task word that is exactly an agent name when --agent was not given; "--" opts out.
 func refuseAgentWord(fs *flag.FlagSet, args, pos []string) error {
-	if w, ok := leadingAgentWord(args, pos, agent.RosterNames(), helptext.Explicit(fs, "agent")); ok {
+	if w, ok := leadingAgentWord(args, pos, agent.SelectableRosterNames(), helptext.Explicit(fs, "agent")); ok {
 		return fmt.Errorf("%q is an agent name; use --agent %s (or -- before a prompt that starts with it)", w, w)
 	}
 	return nil
@@ -769,6 +769,9 @@ func canonicalArgvFlag(f *flag.Flag, overlayArg *string, lists map[string][]stri
 			out = append(out, "--"+f.Name, v)
 		}
 		return out
+	}
+	if f.Name == "agent" && f.Value.String() == agentid.Pi {
+		return []string{"--agent", agentid.CoworkerType}
 	}
 	return []string{"--" + f.Name, f.Value.String()}
 }
