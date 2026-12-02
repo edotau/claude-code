@@ -393,7 +393,7 @@ func failOnNewViolations(files []string, base string, stdout, stderr io.Writer) 
 		fmt.Fprintln(stdout, a)
 	}
 	if len(found) > 0 {
-		fmt.Fprintf(stdout, "%d new violation(s) vs %s (rules/standards/quality.md)\n", len(found), base)
+		fmt.Fprintf(stdout, "%d new violation(s) vs %s (rules/quality.md)\n", len(found), base)
 		return 1
 	}
 	fmt.Fprintf(stdout, "no new comment or size violations vs %s\n", base)

@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: working on credentials, vault secrets, loopback proxy, or Databricks auth
 paths:
   - "internal/routing/databricks/**"

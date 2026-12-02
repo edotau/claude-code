@@ -15,7 +15,7 @@ findings.
 
 ## The concept file
 
-Write the answers to a file in the plan home (`rules/harness/documentation.md` → Placement) with these six headings
+Write the answers to a file in the plan home (`rules/documentation.md` → Placement) with these six headings
 (any level, any case):
 Problem, Consumer, Constraints, Out of scope, Today, Success. For default concept lenses, Go refuses a file missing
 one before any model call (exit 2, naming them).

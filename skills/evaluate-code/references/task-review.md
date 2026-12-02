@@ -1,7 +1,7 @@
 # Task-brief review — vet a request before implementation
 
 Read-only: refine the request, never implement. Run in main, `Plan`, or
-`claude-code agents ask --overlay '{"agent":"codex"}'`; `rules/harness/workflow-tree.md` → Workflow, phases 1 and 4.
+`claude-code agents ask --overlay '{"agent":"codex"}'`; `rules/workflow-tree.md` → Workflow, phases 1 and 4.
 Input: request, CLAUDE.md, `rtk git status --short`, `rtk git diff --stat`.
 Verdicts: `../SKILL.md` → Verdicts.
 
@@ -11,7 +11,7 @@ Verdicts: `../SKILL.md` → Verdicts.
 2. **Acceptance:** measurable completion check?
 3. **Constraints:** CLAUDE.md hard rules/guidelines respected?
 4. **Security:** auth/tokens, input, filesystem or external APIs? Name the surface.
-5. **Testing:** live surface, spanning/regression tests, fixtures? Follow `rules/standards/testing-guidelines.md`.
+5. **Testing:** live surface, spanning/regression tests, fixtures? Follow `rules/testing-guidelines.md`.
 6. **Context:** missing evidence and reusable prior art?
 
 ## Output format

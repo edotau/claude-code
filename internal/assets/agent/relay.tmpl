@@ -150,7 +150,7 @@ Launcher only, a plain ask with no relay subagent (`--carry` refuses pi); the ru
    `--profile session`; do not infer keys or assemble JSON. With `--host`, drop `--background`, relay the foreground
    result directly and skip step 5. Allow the Bash call to wait for completion.
 {{template "relay/command-wait"}}
-Relay the report with its `ran on` line; never do the task yourself. Pi's bash is whole under the guard unless a file deny applies (`rules/harness/agent.md` → Pi). Commands: `~/.claude/skills/subagent-workflows/references/agent-runtime.md` → Slash commands.
+Relay the report with its `ran on` line; never do the task yourself. Pi's bash is whole under the guard unless a file deny applies (`rules/agent.md` → Pi). Commands: `~/.claude/skills/subagent-workflows/references/agent-runtime.md` → Slash commands.
 {{end}}{{define "command-brief"}}{{/* fields: BriefAgent Name */}}2. Run `claude-code agents brief --path {{.BriefAgent}}`, Read the path it prints, then Write the task verbatim to it.
 3. Run `claude-code agents label {{.Name}} [--model <m> from step 1] --task <that path>` (prints `<label>:`; empty output means no prefix).
 {{end}}{{define "command-wait"}}{{/* fields: - */}}5. For a local ask, read the id from its `job <id> started` line, then wait with ONE `claude-code agents result -f <id>`.

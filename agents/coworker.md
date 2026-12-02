@@ -20,7 +20,7 @@ never this file. -->
 Runs one scoped task as the typed Pi code-mode ask below and hands back its verdict; this file defines a terminal leaf,
 the main session owns orchestration. Pick it when the work parses tool output (counts, JSON, file lists, exact bytes) or
 is a script of many calls. Code mode sets `CODEMODE=on`, so the rtk-rewrite hook, the rtkwrap shims and
-`rtkwrap.ForModel` leave every command bare (`rules/standards/rtk.md` → Code mode;
+`rtkwrap.ForModel` leave every command bare (`rules/rtk.md` → Code mode;
 `skills/subagent-workflows/references/dispatch-policy-details.md` → Code mode and rtk details). The type `coworker`
 means Pi in code mode (`CodeModeRow.TypedByMode`, `/Users/edotau/.claude/internal/routing/agentid/agentid.go`): its
 record is typed `coworker` and its receipt reads `coworker`. A dispatch typed `pi`, or a `claude` brief whose `Agent:`
@@ -31,7 +31,7 @@ input, never your task: if the ask fails, hand back BLOCKED with that failure.
 ## Invocation
 
 **In a session** — `Agent` with `subagent_type: coworker`, `/coworker <task>`, or a dispatch brief. **Headless** — the
-same ask from the main session (`rules/harness/agent.md` → Pi); overlay `"agent":"coworker"` is the same run.
+same ask from the main session (`rules/agent.md` → Pi); overlay `"agent":"coworker"` is the same run.
 
 The one ask (PATH is the file `claude-code agents brief --path pi` prints; add `--workdir <dir>` only when the brief has
 a `Workdir:` line):

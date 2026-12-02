@@ -75,7 +75,7 @@ type addition struct {
 	known      func(line string) bool
 }
 
-const suppressHint = "refactor so the rule passes (rules/standards/quality.md)"
+const suppressHint = "refactor so the rule passes (rules/quality.md)"
 
 // suppressVerdict judges the lines an edit call adds: ask in the main session, block in any agent.
 func suppressVerdict(in *core.Input) core.Result {

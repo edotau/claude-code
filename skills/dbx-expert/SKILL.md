@@ -12,7 +12,7 @@ metadata:
 # Databricks (dbx-expert)
 
 How an agent's model call reaches a Databricks workspace here, and what to run when it fails. Commands and gotchas
-live in `rules/harness/credentials-proxy.md` (Databricks routes, service-principal identity); this is the task-first
+live in `rules/credentials-proxy.md` (Databricks routes, service-principal identity); this is the task-first
 how-to.
 
 | Need | Read |
@@ -49,7 +49,7 @@ agent (claude|codex|copilot|gemini|opencode|pi)
 A concrete `--profile <p>` or overlay `profile` selects that profile; `--model auto` rotates models only, not the
 route. To request the Databricks workspace pool for an ask, pass
 `--overlay '{"provider":"databricks","profile":"auto"}'`.
-Full precedence and fallback behavior: `rules/harness/providers.md` → Routing precedence.
+Full precedence and fallback behavior: `rules/providers.md` → Routing precedence.
 
 Print the decision without running anything: `claude-code gateway resolve <agent> --model <m> [--profile <p>]`.
 A model the fresh listing lacks prints `served: no` with the served alternatives.
@@ -57,7 +57,7 @@ A model the fresh listing lacks prints `served: no` with the served alternatives
 ## Who signs in
 
 - Identity: a paired SP first; `--user` forces your own login (`databricks api`, `login`, `ask`, `claude` launches)
-  (`rules/harness/credentials-proxy.md` → Databricks service-principal identity).
+  (`rules/credentials-proxy.md` → Databricks service-principal identity).
 - Doctor's credential rows end with `source=vault`, `source=env <NAME>` or `source=command`. An env var that
   shadows the vault entry is flagged `(shadows the vault entry)`: unset it or accept it.
 - Sign in: `claude-code databricks login --profile <p>`. Smoke test: `claude-code databricks check --all`.
@@ -114,16 +114,16 @@ Pricing keys, clearing values, estimate semantics and billing limitations:
 ## Gotchas
 
 - Model traffic uses serving-endpoints routes only; the rule:
-  `rules/harness/credentials-proxy.md` → Databricks routes (key rule).
+  `rules/credentials-proxy.md` → Databricks routes (key rule).
 - Never call a workspace directly from an agent or with `curl`; probe with `agents ask` and read metadata with
   `claude-code databricks api <path> --profile <p>`, whose serving-endpoints output lists creator addresses — keep
   it on the machine.
 - Never print, paste or store a token, nor put a secret in a file, brief, commit or log; the rule:
-  `rules/harness/credentials-proxy.md` → Credentials.
+  `rules/credentials-proxy.md` → Credentials.
 - Credential verbs print `<redacted: N bytes>` unless `--secret`; only the main session may run it.
 - Never hand-edit generated agent menus (Codex, OpenCode, Copilot catalogs; Pi `models.json`); change their source,
   then run `claude-code configure restore --agent <a>` (or `all`). `settings.json` is owner-maintained, not generated
-  (`rules/harness/settings-management.md`); unscoped `configure restore` resets settings to the template.
+  (`rules/settings-management.md`); unscoped `configure restore` resets settings to the template.
 - Codex and Pi rebuild their menus at launch from the cached listing; refresh a stale one with `claude-code doctor
   --refresh` or `claude-code models preflight --live`.
 - A process killed mid-token-refresh can lose a user login, so renew it with

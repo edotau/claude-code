@@ -31,7 +31,7 @@ scope: find -> merge findings -> rederive blind -> fix -> repair affected tests 
 task -> size -> repair | audit | evaluate | plan
 ```
 
-- Tiers follow `rules/harness/workflow-tree.md` → Workflow.
+- Tiers follow `rules/workflow-tree.md` → Workflow.
 - Models by job: `../SKILL.md` → Leaf types.
 
 ### Producer-reviewer
@@ -41,7 +41,7 @@ fix -> test repair -> cheap checks
 finder claim -> blind re-derivation from file:line + symptom -> reproduced | dropped | unverified
 ```
 
-- A re-deriver never sees the finder's reasoning. Guard test: `rules/standards/testing-guidelines.md`.
+- A re-deriver never sees the finder's reasoning. Guard test: `rules/testing-guidelines.md`.
 - Owner mid-turn messages reaching workflow agents is an open defect.
 
 ### Supervisor
@@ -56,10 +56,10 @@ main -> explore -> plan -> parallel leaves -> collector -> sign-off
 ### Sequential plan and tournament
 
 - Sequential plan: dispatch each dependent task when its input is ready. Review and validation:
-  `rules/standards/testing-guidelines.md` → Several worktrees.
+  `rules/testing-guidelines.md` → Several worktrees.
 - Tournament: baseline the evaluation, send the same brief to each candidate, then re-measure the results.
   A tie is not a win. Preserve losing work for the owner's decision; land the winner's lane.
-  Tree selection and cleanup: `rules/harness/workflow-tree.md` → Worktrees.
+  Tree selection and cleanup: `rules/workflow-tree.md` → Worktrees.
 
 ### Not used
 
@@ -68,7 +68,7 @@ pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind)
 
 ## Split vs merge; skill vs agent vs brief
 
-`rules/harness/agent.md` → Authoring (when to split or merge a role), Agent and command files
+`rules/agent.md` → Authoring (when to split or merge a role), Agent and command files
 (skeleton, frontmatter) and Prose instructs, hooks guarantee (CLI registry, workflow receipt gates).
 
 ## Lessons from the trial
@@ -78,6 +78,6 @@ pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind)
 - Re-derive blind, and treat a failed re-derivation as unverified, never refuted.
 - A fixer that is not `done` is red even when the gate passes.
 - Route findings to the package that owns the file.
-- Final sign-off: `rules/standards/testing-guidelines.md` → Several worktrees.
+- Final sign-off: `rules/testing-guidelines.md` → Several worktrees.
 - Revert a leaf's out-of-scope hunk; a leaf never "fixes" files outside its list.
 - Findings: fix bar and what goes to a report: `quality.md` → Completion.

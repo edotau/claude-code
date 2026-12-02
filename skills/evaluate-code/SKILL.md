@@ -11,7 +11,7 @@ metadata:
 # Evaluate Code
 
 Review existing work: findings and a verdict, read-only unless the lane review permits fixes
-(`rules/standards/quality.md` → Completion). Judge and task-review modes remain read-only.
+(`rules/quality.md` → Completion). Judge and task-review modes remain read-only.
 
 ## Pick your path
 
@@ -39,12 +39,12 @@ Adapted from anthropics/knowledge-work-plugins (engineering), Apache-2.0.
 ## Lenses
 
 Report changed-code findings at >80% confidence. Verify in code, consolidate similar findings and list all at once,
-including style; fixing LOW is optional (`rules/standards/quality.md` → Completion). Check matching language rules
-(`docs/reference/languages.md`) alongside `rules/standards/quality.md`.
+including style; fixing LOW is optional (`rules/quality.md` → Completion). Check matching language rules
+(`docs/reference/languages.md`) alongside `rules/quality.md`.
 
 ### Discipline — the four principles
 
-For >20 changed lines or unfamiliar code, apply `rules/standards/principles.md`:
+For >20 changed lines or unfamiliar code, apply `rules/principles.md`:
 **1 Clarify** (silent interpretation of ambiguity: ask, don't decide), **2 Simplicity** (flag; simplify pass fixes),
 **4 Goal-Driven** (criteria concrete and verified) are should-fix. **3 Surgical** (unrelated formatting, comments,
 refactors) is a nit, should-fix when it hides the change. Detectors: `references/detectors.md`;
@@ -83,7 +83,7 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
    `claude-code agents diff --base <base> --path <changed-paths> --check --gates lint,complexity` (`quality.md` →
    Verification Order; tests run once at the head, `testing-guidelines.md` → Head test).
 3. Run detectors on changed files unless the brief already carries their output.
-4. Apply lenses to diff/files, not session history. Checklist: `rules/standards/quality.md` → Code Quality Checklist;
+4. Apply lenses to diff/files, not session history. Checklist: `rules/quality.md` → Code Quality Checklist;
    severity and fix bar: `quality.md` → Completion; record each finding with `claude-code review resolve <ledger>
    <finding> fix|contest|escalate` (contest needs `--cite path:line`); `claude-code review round <ledger>` shows rounds,
    not-run reviewers and the stop.
@@ -91,7 +91,7 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 ## Review loop (R28)
 
 Each lane runs `claude-code review loop` (`--mode review`) on its diff in its lane gate before landing. Severity levels
-(`internal/platform/severity`): `rules/standards/quality.md` → Completion.
+(`internal/platform/severity`): `rules/quality.md` → Completion.
 
 - **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
   the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next

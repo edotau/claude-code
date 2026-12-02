@@ -6,7 +6,7 @@ paths:
 ---
 # Hook details (2) — worktree, docs, memory, secrets and watchdog hooks
 
-Mechanism detail for `rules/harness/hooks.md` → Event → hook matrix, plus dispatcher and event contracts.
+Mechanism detail for `rules/hooks.md` → Event → hook matrix, plus dispatcher and event contracts.
 Safety-scan, rtk and additional dispatch mechanics are in `docs/reference/hook-details.md`.
 
 ## worktree-claim-check
@@ -25,7 +25,7 @@ names, a delete its path; an edit the vendor reports failed claims nothing. Each
 so a file whose pid was reused is dropped. A non-Claude agent's line inside a dispatch carries the dispatch id as
 `agent_id` (read from the running dispatch record when the hook lacks the env), and `worktree commit` there treats a
 claim stamped with it, or filed by its own CLI process, as that leaf's own. Write|Edit|MultiEdit stays synchronous;
-Bash runs in the async entry (`rules/harness/hooks.md` → Groups and the dispatcher)
+Bash runs in the async entry (`rules/hooks.md` → Groups and the dispatcher)
 
 ## docs-placement
 
@@ -67,7 +67,7 @@ The focus is the bank's Current Focus, Blockers, Next Steps and In Progress; the
 `projects/<slug>/memory` links to the store root. On `clear` it reports the compaction record, the newest
 model-written handoff under 24 h, then the session's generated one; on `compact` it injects this session's own
 steward handoff body first (budgeted within the 9,500-character context cap, with its path and a truncation notice),
-then the record and the pointers (`rules/harness/persistent-memory.md` → Who writes what)
+then the record and the pointers (`rules/persistent-memory.md` → Who writes what)
 
 ## memory-compact
 
@@ -108,7 +108,7 @@ Pi has no prompts and no sandbox: its tools are the guard-registered file/shell 
 authoritative inventory is `internal/driver/pi/pi.go` → `guardToolsFor`. The guard registers and judges them via
 `claude-code hook PreToolUse --pi-guard` (`safety-scan` for bash), and owner-only actions depend on the contract; do
 not maintain a second tool count here. Only an explicit allow runs the tool, on the judged path; `HARNESS_HOOK_*` is
-ignored there. Mapping, path rules and fail-closed behavior: `rules/harness/hooks.md` → Pi · plugin. A pi ask
+ignored there. Mapping, path rules and fail-closed behavior: `rules/hooks.md` → Pi · plugin. A pi ask
 carries no permission policy, like any agent (R30); `make` and the live check stay with the main session.
 
 ## Hook performance and contract
@@ -129,7 +129,7 @@ Automated hook work changes cost only (R27).
 8. Only core.Result writes stdout; logs go to stderr. Follow host block encoding.
 9. Be idempotent on retry/resume/concurrency; key appends by session.
 10. Read credentials via vault verbs, never inherited env; log no command/path/brief/secret.
-11. Failure policy: `rules/harness/hooks.md` → Authoring a gate, item 4.
+11. Failure policy: `rules/hooks.md` → Authoring a gate, item 4.
 
 Debug with doctor, telemetry and a saved-payload single-module replay; read status/output separately.
 
@@ -140,7 +140,7 @@ Debug with doctor, telemetry and a saved-payload single-module replay; read stat
 | Group | Purpose |
 | --- | --- |
 | safety | Bash safety gate |
-| rtk | Command-output rewriting; `rules/standards/rtk.md` |
+| rtk | Command-output rewriting; `rules/rtk.md` |
 | docs | Placement, plan template/copies/ticks |
 | dispatch | Spawn model, slots, recall |
 | paths | Windows/WSL prompt paths |
@@ -178,20 +178,20 @@ Doctor reports seven-day fires, denies, overruns and p95; a dropped tail is not 
 
 ## Event mechanics
 
-These expand the synopsis in `rules/harness/hooks.md` → Event → hook matrix without changing event policy.
+These expand the synopsis in `rules/hooks.md` → Event → hook matrix without changing event policy.
 
-- **rtk-rewrite — Bash PreToolUse:** `rules/standards/rtk.md`; rewrite only when all gates allow both forms.
+- **rtk-rewrite — Bash PreToolUse:** `rules/rtk.md`; rewrite only when all gates allow both forms.
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
   Claude rewrites in every permission mode, including auto, without `permissionDecision`.
   Configuration and per-agent mechanics: `docs/reference/hook-details.md` → rtk-rewrite.
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
-- **docs-placement — write/edit/Bash PreToolUse:** `rules/harness/documentation.md` → Placement; ordinary leaf Bash
+- **docs-placement — write/edit/Bash PreToolUse:** `rules/documentation.md` → Placement; ordinary leaf Bash
   blocks become notes, but Plan-agent placement still blocks. First plans need template headings.
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.
-- **dispatch cap / slots:** machine bounds (4 × CPUs, memory) and nested dispatch caps (`rules/harness/agent.md` →
+- **dispatch cap / slots:** machine bounds (4 × CPUs, memory) and nested dispatch caps (`rules/agent.md` →
   Caps) limit fan-out; per-account 24 (a profile's `concurrency` overrides) spreads leaves evenly across providers
   and profiles (D28). Excess slot spawns are unrecorded, while nested cap breaches refuse terminally. Description is
   resolved `<model>: <task>`; `agents label <type>` computes it; auto labels peek.
@@ -202,10 +202,10 @@ These expand the synopsis in `rules/harness/hooks.md` → Event → hook matrix 
   ran. Named plan tasks get their deferred checks queued for main (`verify <id>: queued for main batch`) plus a commit
   suggestion, not an executed pass receipt.
 - **docs-plan — PostToolUse `Write|Edit|ExitPlanMode|Bash` (Bash async) and Stop:**
-  Write/Edit mirrors to a dated file in the plan home (`rules/harness/documentation.md` → Placement) from first write
+  Write/Edit mirrors to a dated file in the plan home (`rules/documentation.md` → Placement) from first write
   (slug from Suggested slug or H1, shared lock). ExitPlanMode files approved text, adds missing checklist, verifies
   and removes draft. Outside plan mode a plans-root draft moves to dated home and is deleted; Stop names leftover
-  drafts once, never writes a plan. Bash ticks commits per `rules/harness/workflow-tree.md` rule 3.
+  drafts once, never writes a plan. Bash ticks commits per `rules/workflow-tree.md` rule 3.
   Verify in scratch; red stays open; coverage never ticks. Ready tasks get context, never a block.
   Autofill claims ready briefs while slots remain and sends one detached ask batch through overlay at sonnet tier
   (R35); `HARNESS_AUTOFILL=off` stops it. Its Stop slot hosts the watchdog.
@@ -220,7 +220,7 @@ These expand the synopsis in `rules/harness/hooks.md` → Event → hook matrix 
 - **review-decide — Stop:** main-only, once, on an unanswered fix/review question or unquoted fixed ask;
   stop_hook_active prevents loops (R28).
 - **memory-start / memory-recall / memory-compact / memory-end:** lifecycle:
-  `rules/harness/persistent-memory.md` → Who writes what. Recall uses up to two bodies/three pointers in 900 chars,
+  `rules/persistent-memory.md` → Who writes what. Recall uses up to two bodies/three pointers in 900 chars,
   at least four prompt terms and two–three matching terms. Start lists up to five recent open plans;
   compact waits at most 75s for steward within its 90s budget.
 - **msg-inbox / msg-inbox-start — prompt / SessionStart (gemini):** unread `agents msg` posts as context, marked
@@ -255,7 +255,7 @@ These expand the synopsis in `rules/harness/hooks.md` → Event → hook matrix 
   path) or held with reason (cut-off job names `agents ask --retry <id> --recover --runner pi|cli`).
   A lane finishing while land lock is held queues `staged` and starts drainer. Never touches live checkout;
   every prompt lists queued lanes with `worktree land --resolve-agent pi <lane>`; main lands them.
-  See `rules/harness/workflow-tree.md` → Worktrees.
+  See `rules/workflow-tree.md` → Worktrees.
 
 ## dispatch-effort and spawn mod
 

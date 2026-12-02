@@ -40,8 +40,8 @@ func seedIndexFixture(t *testing.T) string {
 	root := t.TempDir()
 	files := map[string]string{
 		"CLAUDE.md":                      "# Root\n",
-		"rules/harness/go.md":            "---\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
-		"rules/harness/bare.md":          "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
+		"rules/go.md":                    "---\nscope: harness\nwhen: writing or editing harness Go code\npaths:\n  - \"internal/**/*.go\"\n  - \"cmd/**\"\n---\n# Go\n",
+		"rules/bare.md":                  "---\npaths:\n  - \"other/*.txt\"\n  - \"scripts/*.sh\"\n---\n# Bare\n",
 		"docs/reference/hook-details.md": "---\nwhen: inspecting safety-scan or dispatch hook mechanics\npaths:\n  - \"internal/hooks/**\"\n---\n# Hook Details\n",
 		"skills/golang/SKILL.md":         "---\nname: golang\ndescription: Go gotchas and design.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n",
 		"skills/general/SKILL.md":        "---\nname: general\ndescription: General research.\n---\n# General\n",
@@ -65,12 +65,12 @@ func TestBlockMatchesRuleWhenAndSkillPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Block: %v", err)
 	}
-	for _, want := range []string{BlockHeader, "rules/harness/go.md", "skill golang", "skills/golang/SKILL.md"} {
+	for _, want := range []string{BlockHeader, "rules/go.md", "skill golang", "skills/golang/SKILL.md"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block missing %q:\n%s", want, block)
 		}
 	}
-	for _, deny := range []string{"skills/general/SKILL.md", "rules/harness/bare.md"} {
+	for _, deny := range []string{"skills/general/SKILL.md", "rules/bare.md"} {
 		if strings.Contains(block, deny) {
 			t.Errorf("block matched unrelated %q:\n%s", deny, block)
 		}
@@ -155,7 +155,7 @@ func TestBlockIgnoresManualIndexHeadings(t *testing.T) {
 	}
 	for _, prompt := range cases {
 		block, err := Block(root, root, prompt)
-		if err != nil || !strings.Contains(block, "rules/harness/go.md") {
+		if err != nil || !strings.Contains(block, "rules/go.md") {
 			t.Errorf("Block(%q) = %q, %v; want generated block", prompt, block, err)
 		}
 	}
@@ -168,7 +168,7 @@ func TestBlockScopesHarnessRulesByCheckoutRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Block(external): %v", err)
 	}
-	if strings.Contains(block, "rules/harness/go.md") || !strings.Contains(block, "skills/golang/SKILL.md") {
+	if strings.Contains(block, "rules/go.md") || !strings.Contains(block, "skills/golang/SKILL.md") {
 		t.Errorf("external repo Block = %q; want golang skill without harness rule", block)
 	}
 	// Separate harness worktree checked from a nested subdir still finds relays.json at checkout root.
@@ -184,7 +184,7 @@ func TestBlockScopesHarnessRulesByCheckoutRoot(t *testing.T) {
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if wtBlock, err := Block(root, nested, "Owns: internal/pkg/a.go\n\nFix bug."); err != nil || !strings.Contains(wtBlock, "rules/harness/go.md") {
+	if wtBlock, err := Block(root, nested, "Owns: internal/pkg/a.go\n\nFix bug."); err != nil || !strings.Contains(wtBlock, "rules/go.md") {
 		t.Errorf("nested worktree Block = %q, %v; want harness rule", wtBlock, err)
 	}
 }

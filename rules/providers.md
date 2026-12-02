@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: changing provider registry, model aliases, routing, or catalogs
 paths:
   - "internal/routing/providers/**"
@@ -10,7 +11,7 @@ paths:
 # Providers, Models, Routing
 
 Core schema, naming and routing rules. Catalogs, aliases, precedence and fallback mechanics:
-`docs/reference/providers-details.md`. Per-call overlay, Pi and carried asks: `agent.md` → Overlay, Pi.
+`docs/reference/providers-details.md`. Per-call overlay: `overlay.md`; Pi and carried asks: `agent.md` → Pi.
 Rotation, tier fallback, refusal recovery and proxy routes: `skills/subagent-workflows/references/agent-runtime.md`.
 Credentials, proxy and Databricks specifics: `credentials-proxy.md`.
 

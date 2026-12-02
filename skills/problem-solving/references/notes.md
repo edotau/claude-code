@@ -20,14 +20,14 @@ TASK: code does <X>; the task/check expects <Y>; the spec (README/docs/docstring
 
 **If Y (check) and Z (spec) disagree, never edit product code to match a wrong check.** If the spec is explicit and
 you own the test (or are a test-repair leaf), repair the test to match Z and report the TASK fact. Never delete or
-skip it; main runs tests (`rules/standards/testing-guidelines.md` → TEST). If intent is ambiguous or outside scope,
+skip it; main runs tests (`rules/testing-guidelines.md` → TEST). If intent is ambiguous or outside scope,
 stop and surface the conflict. X differing from an agreed Y and Z is an ordinary bug: fix the code.
 
 **Authority order:** explicit user statement **>** spec **>** tests **>** current code behavior. A task framing
 ("fix the code", "make the tests pass", "get CI green") is not a statement of intended behavior and does not promote
 the tests above the spec.
 
-> The code changed one line; the task wanted a typo fixed, and `rules/harness/workflow-tree.md` → Scope tiers defines
+> The code changed one line; the task wanted a typo fixed, and `rules/workflow-tree.md` → Scope tiers defines
 > TRIVIAL as a single-line fix — so the two agreed and I made the edit.
 
 ## AUTH — before an irreversible or outward-facing action
@@ -80,5 +80,5 @@ did not take. Nothing untaken → `PENDING: none`, and say nothing in the report
 Before sending, check for behavior changed without a TASK fact, outward action without AUTH, a defect fix without
 an ISSUE sweep, or an untaken prescribed follow-up without PENDING. Add any owed fact; a clean report passes untouched.
 Enforcement is advisory; a mechanical Stop hook in `internal/hooks/` would need
-`internal/platform/settings/hookspec.go` and the full `rules/harness/change-protocol.md` checklist. Not wired,
+`internal/platform/settings/hookspec.go` and the full `rules/change-protocol.md` checklist. Not wired,
 deliberately.

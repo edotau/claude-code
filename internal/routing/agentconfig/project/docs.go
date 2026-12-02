@@ -42,7 +42,7 @@ func instructionSource(root string) (string, error) {
 	return "", &fs.PathError{Op: "stat", Path: filepath.Join(root, instructionSources[0]), Err: fs.ErrNotExist}
 }
 
-// PortableCore lists the portable instruction core: the root instruction file, then unscoped rules/standards/*.md.
+// PortableCore lists the portable instruction core: the root instruction file, then unscoped rules/*.md.
 func PortableCore(root string) ([]string, error) {
 	claude, err := instructionSource(root)
 	if err != nil {
@@ -148,9 +148,9 @@ func headingLevel(l string) int {
 
 type standard struct{ path, body string }
 
-// unscopedStandards reads rules/standards/*.md without `paths:` frontmatter, sorted; a read failure names the file.
+// unscopedStandards reads rules/*.md without `paths:` frontmatter, sorted; a read failure names the file.
 func unscopedStandards(root string) ([]standard, error) {
-	files, err := filepath.Glob(filepath.Join(root, "rules", "standards", "*.md"))
+	files, err := filepath.Glob(filepath.Join(root, "rules", "*.md"))
 	if err != nil {
 		return nil, err
 	}

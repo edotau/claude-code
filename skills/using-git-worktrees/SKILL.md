@@ -10,7 +10,7 @@ metadata:
 
 # Using Git Worktrees
 
-Tree selection and lifecycle: [Git and Worktrees](../../rules/harness/workflow-tree.md#worktrees).
+Tree selection and lifecycle: [Git and Worktrees](../../rules/workflow-tree.md#worktrees).
 
 ## Verbs
 
@@ -41,7 +41,7 @@ Implementation: `internal/dev/worktree/{seed,venvoverlay}.go`.
 
 ## The lane protocol
 
-Follow [Worktrees](../../rules/harness/workflow-tree.md#worktrees) for creation, the lane gate, landing and commit
+Follow [Worktrees](../../rules/workflow-tree.md#worktrees) for creation, the lane gate, landing and commit
 authorization.
 
 `collapse` cherry-picks lane commits and runs build/vet, not tests; the collector gets one review for all its lanes.
@@ -49,7 +49,7 @@ It removes only a fully collected, unchanged, clean, idle lane; a failed pick is
 
 ### Land: effects and recovery
 
-Sign-off: `rules/standards/testing-guidelines.md` → Head test.
+Sign-off: `rules/testing-guidelines.md` → Head test.
 
 `land` pins the primary branch and both heads, rebases in the collector and verifies the rebased tree. `--target`
 requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`)
@@ -76,7 +76,7 @@ and live-check on the Mac (the required check; WSL sync is periodic per R19). Ru
 
 `clean` checks ownership, locks, liveness and whether the diff is in `HEAD`; ancestry alone is not required.
 A lane the ledger shows collapsed or landed at its current head passes without `--force`; a later lane commit refuses.
-Discard authorization: `rules/standards/principles.md` → Communication.
+Discard authorization: `rules/principles.md` → Communication.
 
 ### Hook enforcement vs. policy
 
@@ -90,7 +90,7 @@ Manual creation and dev-server setup: [manual-worktrees.md](references/manual-wo
 
 - Flags precede names; `commit` also accepts interspersed flags, so put flags first elsewhere.
 - Use the directory basename (`agent-<id>`), not the branch (`worktree-agent-<id>`), because verbs take worktree names.
-- A change you did not make is the owner's, because one checkout is shared: `rules/harness/workflow-tree.md` →
+- A change you did not make is the owner's, because one checkout is shared: `rules/workflow-tree.md` →
   Shared checkout.
 - `collapse` and `land` are not commit-free; `land` commits dirty lane files, so retain the diff
   under a no-commits hold.

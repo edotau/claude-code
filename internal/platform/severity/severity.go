@@ -20,7 +20,7 @@ const (
 
 var names = [...]string{Unknown: "UNKNOWN", Low: "LOW", Medium: "MEDIUM", High: "HIGH", Critical: "CRITICAL"}
 
-// Summary is the standard priority-order meaning of CRITICAL..LOW (rules/standards/quality.md → Completion).
+// Summary is the standard priority-order meaning of CRITICAL..LOW (rules/quality.md → Completion).
 const Summary = "CRITICAL data loss, security hole, crash or corruption on a normal path; " +
 	"HIGH wrong behaviour on a normal path, broken error handling, API misuse; " +
 	"MEDIUM wrong only on an edge case, a missing guard test for risky logic, a quality-cap breach; " +

@@ -148,19 +148,19 @@ func gitIgnored(root, rel string) bool {
 }
 
 func rules(root string) []string {
-	files, _ := filepath.Glob(filepath.Join(root, "rules", "*", "*.md"))
-	more, _ := filepath.Glob(filepath.Join(root, "rules", "*", "*", "*.md"))
+	files, _ := filepath.Glob(filepath.Join(root, "rules", "*.md"))
 	var out []string
 	idx := goFiles(root)
-	for _, f := range append(files, more...) {
+	for _, f := range files {
 		rel, _ := filepath.Rel(root, f)
 		ls, err := lines(f)
 		if err != nil {
 			out = append(out, unreadable(rel, err))
 			continue
 		}
-		if _, ok := frontMatter(strings.Join(ls, "\n"))["paths"]; !ok && !strings.HasPrefix(rel, "rules/standards/") {
-			out = append(out, rel+":1: no `paths:` frontmatter (fix at "+rel+")")
+		fm := frontMatter(strings.Join(ls, "\n"))
+		if _, ok := fm["paths"]; !ok && fm["scope"] == "harness" { // a harness rule loads by path, never always-on
+			out = append(out, rel+":1: `scope: harness` rule has no `paths:` frontmatter (fix at "+rel+")")
 		}
 		out = append(out, symbolPairs(root, rel, ls, idx)...)
 	}
@@ -688,7 +688,7 @@ func requiredWording(root string) []string {
 }
 
 // writingRule is the rule whose Writing table quotes the banned words.
-const writingRule = "rules/standards/quality.md"
+const writingRule = "rules/quality.md"
 
 func forbiddenWords(docs []promptDoc) []string {
 	return docFindings(docs, func(d promptDoc, l string) (out []string) {

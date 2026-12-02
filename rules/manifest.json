@@ -9,22 +9,15 @@
   },
   "sources": [
     {
-      "glob": "rules/standards/*.md",
-      "tier": "core",
-      "scope": "global",
-      "priority": 100,
-      "native": true
-    },
-    {
       "glob": "docs/reference/languages.md",
       "tier": "path-only",
       "scope": "global",
       "priority": 90
     },
     {
-      "glob": "rules/harness/*.md",
+      "glob": "rules/*.md",
       "tier": "path",
-      "scope": "harness",
+      "scope": "global",
       "priority": 80,
       "native": true
     },
@@ -51,6 +44,10 @@
     "sub-orchestrator": ["package-contracts", "lane-orchestrator", "dispatch", "subagent-workflows"]
   },
   "overrides": {
+    "rules/principles.md": { "tier": "core", "priority": 100 },
+    "rules/quality.md": { "tier": "core", "priority": 100 },
+    "rules/rtk.md": { "tier": "core", "priority": 100 },
+    "rules/standing-requirements.md": { "tier": "core", "priority": 100 },
     "docs/reference/languages.md": {
       "sections": {
         "Go": { "paths": ["internal/**/*.go", "cmd/claude-code/**"], "scope": "harness" },
@@ -60,29 +57,30 @@
         }
       }
     },
-    "rules/standards/testing-guidelines.md": {
+    "rules/testing-guidelines.md": {
       "tier": "path",
+      "priority": 100,
       "tags": ["testing", "head-test", "live-check", "fixtures", "repair"]
     },
-    "rules/harness/providers.md": {
+    "rules/providers.md": {
       "tags": ["providers", "models", "routing", "fallback", "databricks", "catalog", "aliases"]
     },
-    "rules/harness/credentials-proxy.md": {
+    "rules/credentials-proxy.md": {
       "tags": ["vault", "secrets", "proxy", "auth", "oauth", "tokens", "databricks"]
     },
-    "rules/harness/agent.md": {
+    "rules/agent.md": {
       "tags": ["agents", "overlay", "pi", "codemode", "dispatch", "coworker", "relay", "runner"]
     },
-    "rules/harness/workflow-tree.md": {
+    "rules/workflow-tree.md": {
       "tags": ["worktree", "lane", "land", "collapse", "partition", "swarm", "push", "audit"]
     },
-    "rules/harness/hooks.md": {
+    "rules/hooks.md": {
       "tags": ["hooks", "safety-scan", "rtk-rewrite", "dispatch-effort", "hookspec", "guidance"]
     },
-    "rules/harness/settings-management.md": {
+    "rules/settings-management.md": {
       "tags": ["settings", "install", "configure", "fmt", "restore"]
     },
-    "rules/harness/persistent-memory.md": {
+    "rules/persistent-memory.md": {
       "tags": ["memory", "recall", "bank", "dream", "extract", "shadow", "handoff"]
     },
     "skills/evaluate-code/SKILL.md": {

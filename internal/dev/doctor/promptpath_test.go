@@ -30,8 +30,8 @@ func wantOne(t *testing.T, got []string, frags ...string) {
 
 func TestH1ClaudeMDPathsResolve(t *testing.T) {
 	root := t.TempDir()
-	hosttest.WriteRel(t, root, "rules/standards/quality.md", "# q\n")
-	hosttest.WriteRel(t, root, "CLAUDE.md", "# x\nSee `rules/standards/quality.md`.\n")
+	hosttest.WriteRel(t, root, "rules/quality.md", "# q\n")
+	hosttest.WriteRel(t, root, "CLAUDE.md", "# x\nSee `rules/quality.md`.\n")
 	if got := claudeMD(root); len(got) != 0 {
 		t.Fatalf("pass fixture findings = %q", got)
 	}
@@ -60,12 +60,12 @@ func TestH2RulesPathsAndSymbols(t *testing.T) {
 	root := t.TempDir()
 	hosttest.WriteRel(t, root, "internal/x/bar.go", "package x\n\nfunc foo() {}\n")
 	body := "---\npaths:\n  - x\n---\nUse `foo` (`internal/x/bar.go`).\n"
-	hosttest.WriteRel(t, root, "rules/harness/a.md", body)
+	hosttest.WriteRel(t, root, "rules/a.md", body)
 	if got := rules(root); len(got) != 0 {
 		t.Fatalf("pass fixture findings = %q", got)
 	}
-	hosttest.WriteRel(t, root, "rules/harness/a.md", "---\npaths:\n  - x\n---\nUse `gone` (`internal/x/bar.go`).\n")
-	wantOne(t, rules(root), "rules/harness/a.md:5:", "`gone` not found in `internal/x/bar.go`", "(fix at rules/harness/a.md)")
+	hosttest.WriteRel(t, root, "rules/a.md", "---\npaths:\n  - x\n---\nUse `gone` (`internal/x/bar.go`).\n")
+	wantOne(t, rules(root), "rules/a.md:5:", "`gone` not found in `internal/x/bar.go`", "(fix at rules/a.md)")
 }
 
 func TestH3SkillNameMatchesDir(t *testing.T) {

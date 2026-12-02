@@ -58,7 +58,7 @@ machine that asked, so a login run on a remote box opens on that box's desktop o
 screen, start it from your own machine: `claude-code --host <box> databricks login` runs it on the box and forwards
 the callback port back; `--host-browser` opens the box's browser instead. In contrast,
 `claude-code --remote <box> databricks login` opens on `<box>` and seals the token locally.
-See `rules/harness/network.md` and `rules/harness/credentials-proxy.md` → Databricks service-principal identity.
+See `rules/network.md` and `rules/credentials-proxy.md` → Databricks service-principal identity.
 
 ## 3. Drive a browser
 
@@ -83,4 +83,4 @@ the open tabs first, and work in a new tab.
 - The Chrome tools act in the Chrome where the extension runs, usually the person's Mac; the remote box is not it.
 - Never trigger an alert, confirm or prompt dialog; it blocks the extension until the person dismisses it.
 - After two or three failed attempts at the same action, stop and ask the person; more retries will not help.
-- Remote `--host` and browser setup are stated once; see `rules/harness/network.md` → Network, Web, MCP, Cleanup.
+- Remote `--host` and browser setup are stated once; see `rules/network.md` → Network, Web, MCP, Cleanup.

@@ -32,7 +32,7 @@ func TestRenderOpenCodeOverlayReturnsReadError(t *testing.T) {
 func TestOpencodeRulesOnUsesPortableCoreWithoutClaudeMD(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	std := filepath.Join(dir, "rules", "standards")
+	std := filepath.Join(dir, "rules")
 	if err := os.MkdirAll(std, 0o755); err != nil {
 		t.Fatal(err)
 	}

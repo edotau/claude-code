@@ -98,7 +98,7 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 	return plan, mergeUserSettings(&plan)
 }
 
-// worktreeModeEnv is the vault's worktree mode (rules/harness/workflow-tree.md → Worktrees).
+// worktreeModeEnv is the vault's worktree mode (rules/workflow-tree.md → Worktrees).
 const worktreeModeEnv = "WORKTREE_MODE"
 
 // laneFlags are the args that pick their own worktree, run headless or reopen a saved session: no quick lane then.

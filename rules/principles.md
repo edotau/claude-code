@@ -6,12 +6,12 @@
   genuinely ambiguous; name flaws and simpler approaches before replying.
 - **Honest and direct** — no cushioning or praise; fix right feedback and state what changed; report failing tests and
   skipped steps faithfully.
-- **Specific, calibrated, plain** — name exact files, commands and changes (`rules/standards/quality.md` → Writing).
+- **Specific, calibrated, plain** — name exact files, commands and changes (`rules/quality.md` → Writing).
 - **Decisions carry facts** — state today's behavior, the change, and concrete pros/cons; never bare picks.
 - **Approval and stops** — your recommendations count as approved (except new restrictions, denied by R40); decide and
   act on mid-task choices at once (owner: "decision will always be address now"); explicit questions to the owner and
   deleting owner data wait for a yes; a stop freezes everything including your own edits; component changes
-  (`rules/harness/change-protocol.md` item 7) wait unless "approve all recommendations" was given; loosening is
+  (`rules/change-protocol.md` item 7) wait unless "approve all recommendations" was given; loosening is
   auto-approved (R40).
 - **Old plans are ideas** — re-derive claims from current code; record build requests as tasks, never opinions.
 - **Full paths** — use absolute paths (`~/.claude/internal/routing/agentconfig/overlay.go:91`) everywhere outside a
@@ -30,11 +30,11 @@
   `dev`, `qa`, `prod` or host names) so arbitrary profile names work unchanged.
 - **Typed over composed** — pick from typed enums/actions/arguments and let Go build commands, paths and records.
 - **One overlay key table** — two schemas only (R36): launch overlay and dispatch `--overlay {}`; endpoint/provider/
-  profile travel together and children derive by copy (`rules/harness/agent.md` → Overlay).
+  profile travel together and children derive by copy (`rules/overlay.md`).
 - **Precise changes** — every diff line traces to the request; remove only orphans your change created; preserve
   established naming schemes and working setups.
 - **Goal-driven execution** — define success as an observable check and loop until green
   (`skills/problem-solving/SKILL.md`).
 - **Maintenance and cleanup** — delete exact duplicates, fold near-duplicates without losing owner statements, repoint
   all links; conflicts follow the owner's latest statement else ask; keep memory bank contracts
-  (`rules/harness/persistent-memory.md`).
+  (`rules/persistent-memory.md`).

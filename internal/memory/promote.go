@@ -357,7 +357,7 @@ var PromoteTargets = []string{"rules", "skill", "claude-md"}
 
 // promoteJudgmentTarget names where a judgment promotion lands, for the operator to act on by hand.
 var promoteJudgmentTarget = map[string]string{
-	"rules":     "rules/standards/<topic>.md or docs/reference/languages.md → <language>",
+	"rules":     "rules/<topic>.md or docs/reference/languages.md → <language>",
 	"skill":     "skills/<name>/SKILL.md or its references/",
 	"claude-md": "CLAUDE.md Hard rules (gated: 3+ entries AND a hard prohibition)",
 }

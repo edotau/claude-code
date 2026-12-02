@@ -8,7 +8,7 @@ paths:
 ---
 # Workflow details
 
-Deep workflow reference for `rules/harness/workflow-tree.md`; worktree and commit policy stays in that rule.
+Deep workflow reference for `rules/workflow-tree.md`; worktree and commit policy stays in that rule.
 
 ## Workflow
 
@@ -23,18 +23,18 @@ Phase 0 is the classification under Scope tiers; the Phases table covers Phases 
 
 Terms used below:
 
-- `R<n>` (R18, R20, …) is a numbered owner requirement in `rules/standards/standing-requirements.md`.
+- `R<n>` (R18, R20, …) is a numbered owner requirement in `rules/standing-requirements.md`.
 - The main session is the session the owner talks to; `main` in backticks is the git branch; the working branch is
   the branch the live checkout is on.
 - A leaf is a dispatched subagent that does one task and dispatches no further; a Claude-type leaf is one whose
   Agent type is `claude`.
 - `Phase W.k` in a plan is a task id, wave W and work item k; it is not a pipeline phase, so plan task `Phase 2.1`
-  has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/harness/hooks.md`).
+  has nothing to do with Phase 2 (Intel). `safety-scan` is the Bash safety hook (`rules/hooks.md`).
   `excluded` is the commit report's list of changes you did not make, staged or not, left untouched.
 - Databricks arm: R20. Carried asks, Pi and the pi runner:
-  `rules/harness/agent.md` → Client runner (Pi and carried asks).
+  `rules/agent.md` → Client runner (Pi and carried asks).
   The relay types are the five Agent types that
-  forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/harness/agent.md`).
+  forward a task to another CLI: `codex`, `copilot`, `gemini`, `opencode`, `coworker` (`rules/agent.md`).
 - A lane is the linked git worktree one writer (a subagent, or the main session for its own edits) works in. The
   head is the tip of the working branch, where lanes land as commits and the head test runs. LAST-MILE is the
   rule's section on the steps before a commit.
@@ -61,7 +61,7 @@ again until every chunk covers at most 15; the `large: N packages; queued as C c
 informational, and JSON carries `chunks` and `waves`. `--run "<task>"` dispatches one leaf per chunk, a wave at a time
 sized by the in-flight cap (`wave i/n: k chunks` on stderr; a failed chunk is reported and later waves still run)
 and waits (`--agent`, `--overlay` as on `agents ask`: `skills/subagent-workflows/references/agent-verbs.md`,
-overlay keys `rules/harness/agent.md` → Overlay). When the computed mode is `direct`, `--run` dispatches nothing.
+overlay keys `rules/overlay.md`). When the computed mode is `direct`, `--run` dispatches nothing.
 Whether edits go in git worktrees is a third, separate choice, made the same way for both modes: the rule's Worktrees
 section decides it from `WORKTREE_MODE` (lanes by default).
 
@@ -96,7 +96,7 @@ section decides it from `WORKTREE_MODE` (lanes by default).
    with `claude-code agents ask --waves <plan>` (the verb makes no commit of its own; lane commits follow Worktrees;
    `skills/subagent-workflows/references/agent-verbs.md`).
 7. **Lane gate:** in each lane, build, vet, lint, then the review loop on the lane diff; simplify in round 1
-   (`rules/standards/quality.md` → Completion). Output: review-clean lane; gate: clean ledger.
+   (`rules/quality.md` → Completion). Output: review-clean lane; gate: clean ledger.
    Lanes merged into a collector get one review on the collector. Loop and caps:
    `skills/problem-solving/references/verify.md`; rounds and bar: `quality.md` → Completion.
    Leaves run static checks only. Land runs changed-package tests; head test covers changed and importing
@@ -106,7 +106,7 @@ section decides it from `WORKTREE_MODE` (lanes by default).
 8. **Land:** `claude-code worktree land <lane>` puts lane commits on the head after a scoped gate and clean review
    ledger. Stop any leaf still running in the lane before landing. Worktree choice: the rule's Worktrees section;
    commands: `skills/using-git-worktrees/SKILL.md`.
-9. **Head test:** one queued run over everything landed (`rules/standards/testing-guidelines.md` → Head test).
+9. **Head test:** one queued run over everything landed (`rules/testing-guidelines.md` → Head test).
    Gate: green; a failure is fixed in new commits, never reverted.
 10. **Clean + push:** main session: `worktree clean`; push only per `CLAUDE.md` hard rule 5. Output: clean worktrees,
     origin updated when authorized. Gate: newest head that passed; full build + `make audit` green before push.

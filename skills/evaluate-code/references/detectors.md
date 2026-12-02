@@ -1,6 +1,6 @@
 # Detectors — `claude-code review` reference
 
-Run `rules/standards/quality.md` → Verification Order first. Detectors are advisory;
+Run `rules/quality.md` → Verification Order first. Detectors are advisory;
 `simplify --fail` gates new comment/size violations, while `gate` never blocks.
 Help: `claude-code review <tool> -h`. JSON: `--json` on diff, pr and simplify; `--format json` on bench, scope,
 round, loop and lint; either on report; none on gate or resolve.
@@ -69,7 +69,7 @@ The gate is opt-in, absent from seeded `settings.json`:
 4. **CI:** PR checks parse verdicts and fail the job explicitly; advisory verbs do not fail it for findings.
 
 Git setup: executable `.git/hooks/pre-commit` with `#!/bin/sh` and `exec claude-code review gate`.
-PreToolUse setup: `rules/harness/change-protocol.md`; register in `internal/platform/settings/hookspec.go` and handle in
+PreToolUse setup: `rules/change-protocol.md`; register in `internal/platform/settings/hookspec.go` and handle in
 `internal/hooks/dispatch.go`; owner runs `claude-code configure restore` or edits settings.
 CI: use `simplify --complexity --json` on changed supported source files (skip an empty list) and
 `diff --diff origin/main...HEAD --json`; reject FAIL, optionally WARN per team tolerance.

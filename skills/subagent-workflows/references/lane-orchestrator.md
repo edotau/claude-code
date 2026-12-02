@@ -1,13 +1,13 @@
 # Lane Orchestrator
 
 Many leaf-sized tasks can be grouped into queues of disjoint files. The main session owns the task checklists,
-dispatch, fan-in and commits; a lane is one task's linked git worktree (`rules/harness/workflow-tree.md` → Worktrees),
+dispatch, fan-in and commits; a lane is one task's linked git worktree (`rules/workflow-tree.md` → Worktrees),
 and a collector is the integration worktree where lanes collapse before review.
 Dispatch syntax and relay behavior: `../SKILL.md` → Leaf types. Keep leaves terminal.
 
 ## Lane plan
 
-Keep `lanes/<lane>.md` under the plans home beside the plan (`rules/harness/documentation.md` → Placement); a
+Keep `lanes/<lane>.md` under the plans home beside the plan (`rules/documentation.md` → Placement); a
 convention, no gate reads it. Each checklist line names one verifiable outcome, owned absolute paths, the selected leaf
 type and its dependencies. Split tasks before they need a nested orchestration layer. One writer per file; a later
 wave owns overlapping work.
@@ -20,7 +20,7 @@ wave owns overlapping work.
 - Confirm each plan-task return as it arrives: read the diff (changed files within `owns:`), rerun one claim and the
   task's check, then mark it DONE with `claude-code plan task <id> --plan <plan> --done --sha <lane-hash>` (R1, R5). A return
   that fails stays open with the reason named; never batch the marks for the end of the run.
-- Collection, landing and commit authority: `rules/harness/workflow-tree.md` → Worktrees.
+- Collection, landing and commit authority: `rules/workflow-tree.md` → Worktrees.
   Record checked results without a hash when commits are held; add the resulting hash only after an authorized commit.
 
 Explicitly requested batch scripts use `claude-code agents ask --batch` per its help. They do not bypass ownership,
@@ -38,13 +38,13 @@ A fleet leaf stays terminal; use the validation and commit rules in `../SKILL.md
 
 Main plans waves, dispatches, decides and integrates:
 
-1. **Partition:** `claude-code plan partition <path>...` (`rules/harness/workflow-tree.md` → Scope tiers); its task
+1. **Partition:** `claude-code plan partition <path>...` (`rules/workflow-tree.md` → Scope tiers); its task
    lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
-3. Gate, collect, land and test per `rules/harness/workflow-tree.md` → Worktrees and
-   `rules/standards/testing-guidelines.md` → Head test; collectors get one review on their combined diff.
-4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/standards/principles.md`.
+3. Gate, collect, land and test per `rules/workflow-tree.md` → Worktrees and
+   `rules/testing-guidelines.md` → Head test; collectors get one review on their combined diff.
+4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/principles.md`.
 5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
    when needed to avoid an import cycle. A leaf stops for production files another agent owns.
 
@@ -67,7 +67,7 @@ unblocked row in one message.
 - **File queue:** `SendMessage` / `claude-code agents send <id> <task>` is for work in files that leaf already owns;
   show the queue's length, and past 2 queued items start a second leaf on a different file instead of appending a third.
 - **Know what leaves hold:** every brief has the leaf list the files actually changed in its report; while it runs,
-  `git -C <lane> status --short`, the `worktree-claim` files (`rules/harness/hooks.md`) and `claude-code agents tree
+  `git -C <lane> status --short`, the `worktree-claim` files (`rules/hooks.md`) and `claude-code agents tree
   --files` show what is dirty and who holds it, `agents status` who is live.
 - **Gates lock the tree, not the dispatcher:** during a timed `make audit`, an install or a live check, keep
   dispatching reads and work outside the tree (scratch dirs, a linked worktree); queue only the commits.

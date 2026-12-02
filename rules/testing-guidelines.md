@@ -28,7 +28,7 @@ writing any NEW test.** A test written first pins your guess, not the behavior.
 
 ## Several worktrees: land, then test once at the head
 
-Tree selection, commits, the lane gate, landing and cleanup: `rules/harness/workflow-tree.md` → Worktrees. A
+Tree selection, commits, the lane gate, landing and cleanup: `rules/workflow-tree.md` → Worktrees. A
 subagent, test-repair leaves included, validates its owned work with static checks only: `rtk go build <pkgs>`, `go vet
 <pkgs>`, `claude-code agents lint <files>` (compile, type-check, lint, caps, `vet (tree)` rows one hop out). It runs no
 test and writes none (`quality.md` → Verification Order step 3), never repo-wide `./...` or `agents diff --check`

@@ -15,7 +15,7 @@ metadata:
 
 Dispatch, roster and labels: `CLAUDE.md` guideline 3; leaves are terminal (a Large-class worker's read-only scouts
 excepted, Core directives 3), so the main session is the one orchestration layer. Agent file = who
-(`rules/harness/agent.md`), brief's `Method:` skill = how, this skill = when and in what order,
+(`rules/agent.md`), brief's `Method:` skill = how, this skill = when and in what order,
 [patterns.md](references/patterns.md) = which shape.
 
 ## Core directives
@@ -62,7 +62,7 @@ Every request that reaches dispatch runs these four in order; Go fills what it c
 ## Leaf types
 
 Shell `agents ask` belongs in a carried dispatch, dependency wave (`agents ask --waves`) or requested script
-(`rules/harness/agent.md`). Saved JS workflows are not supported.
+(`rules/agent.md`). Saved JS workflows are not supported.
 
 | Leaf | Role |
 | --- | --- |
@@ -81,7 +81,7 @@ overwrite another machine's pins.
 
 ### Carried dispatch
 
-Policy and carried command: `rules/harness/agent.md` → Carried asks; Pi uses plain asks, never `--carry`.
+Policy and carried command: `rules/agent.md` → Carried asks; Pi uses plain asks, never `--carry`.
 Relays wait with `claude-code agents wait <id>` per `internal/assets/agent/relay.tmpl` → Procedure step 3;
 slash commands use `agents result -f <id>`. Role selection: [agent-verbs.md](references/agent-verbs.md).
 
@@ -102,7 +102,7 @@ silently substitute an agent or manufacture a receipt. Hook gates: `docs/referen
 Run Core directives 1–2 first (map plus web survey, or "nothing found"). `claude-code plan partition <path>...`
 picks direct or swarm mode (`--run "<task>"` dispatches; `--contract` scopes
 `Owns:` to package `README.md` files: [package-contracts.md](references/package-contracts.md); tiers:
-`rules/harness/workflow-tree.md` → Scope tiers).
+`rules/workflow-tree.md` → Scope tiers).
 
 | Shape | Do |
 | --- | --- |
@@ -125,30 +125,30 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   (`agents diff --verify <id>` checks `Owned:`); route-specific fields, reviewer context restrictions (`--context`;
   keep session history in main and never attach author self-reports) and report/scratch rules are in
   [prompts.md](references/prompts.md) → Handoff contract details. Put `model` in `--overlay`, not `Model:`
-  (`rules/harness/agent.md`). Use the renderer's reporting footer unchanged; typed returns follow its emitted schema.
-- **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/harness/workflow-tree.md` →
+  (`rules/agent.md`). Use the renderer's reporting footer unchanged; typed returns follow its emitted schema.
+- **Ownership:** one writer per file; leaves stay terminal; commit authority: `rules/workflow-tree.md` →
   Worktrees.
 
 ### Phase 2: dispatch — Concurrency, Dispatch workflow (R32) and Owner layer
 
-- **Concurrency:** machine/account slots (`rules/harness/hooks.md` → dispatch cap) and nested dispatch caps
-  (`rules/harness/agent.md` → Caps) bound fan-out. Dispatch every unblocked task and refill on each hand-back, spread
+- **Concurrency:** machine/account slots (`rules/hooks.md` → dispatch cap) and nested dispatch caps
+  (`rules/agent.md` → Caps) bound fan-out. Dispatch every unblocked task and refill on each hand-back, spread
   evenly across providers, profiles (R20) and vendor CLIs.
 - **Dispatch workflow (R32):** one lane per task; tree selection, lane gate and landing in
-  `rules/harness/workflow-tree.md` → Worktrees; validation in `rules/standards/testing-guidelines.md` → Several
+  `rules/workflow-tree.md` → Worktrees; validation in `rules/testing-guidelines.md` → Several
   worktrees. Pi/external agents implement and fix; Claude verifies cheap checks; main integrates. Reviewer family
-  differs from author's (R6); review loop: `rules/standards/quality.md` → Completion.
+  differs from author's (R6); review loop: `rules/quality.md` → Completion.
 - **Owner layer (the contract):** `contract` on `agents ask --brief` defines `unit`, `kind`, `limits`,
   `role: owner|fleet` and `parent`. Wave loop, dispatch table and hot-file splitting:
   [lane-orchestrator.md](references/lane-orchestrator.md).
-- **Tests:** `rules/standards/testing-guidelines.md`. Use implementer for small repairs or carried `copilot` ask with
+- **Tests:** `rules/testing-guidelines.md`. Use implementer for small repairs or carried `copilot` ask with
   TEST and exact failing names; main owns the live check.
 
 ### Phase 3: integrate & Phase 4: finish
 
 - **Fan-in:** inspect each lane's diff, removed-code callers, ownership and seams.
-- **Lane gate, land, head test:** `rules/harness/workflow-tree.md` → Worktrees; the review loop is
-  `rules/standards/quality.md` → Completion, the one queued test run `testing-guidelines.md` → Head test.
+- **Lane gate, land, head test:** `rules/workflow-tree.md` → Worktrees; the review loop is
+  `rules/quality.md` → Completion, the one queued test run `testing-guidelines.md` → Head test.
 - Send gaps to a still-running owner; never relaunch a user-stopped leaf; budget-ended work: R34. Plan ticks/strikes:
   R1, R2.
 
@@ -167,6 +167,6 @@ Worktree unit files (`<file>_<task>.go`, folded before merge):
 - Preserve explicit agent/model choices unless authorized; a silent swap misreports what ran (R8).
 - Most leaves fail: stop and tell the owner; the brief or plan is wrong.
 - Unowned edit: report it; remove only hunks proven to be the leaf's, so pre-existing edits survive.
-- Block on a leaf: report the refusal; guard policy: `rules/harness/hooks.md` → `safety-scan`.
+- Block on a leaf: report the refusal; guard policy: `rules/hooks.md` → `safety-scan`.
 - Missing credential or route: report BLOCKED with the fix command; no silent in-context substitution.
 - Quota pressure: preserve model choice; fallback: [cost-routing.md](references/cost-routing.md).

@@ -6,7 +6,7 @@ Examples use Django/DRF, warehouse tables and React; adapt to the stack.
 
 ## Pass 1 — Blast radius
 
-These labels rate exposure, not finding severity (`rules/standards/quality.md` → Completion).
+These labels rate exposure, not finding severity (`rules/quality.md` → Completion).
 
 For each changed file, use `git grep -n` to find importers, serializer/view consumers, hooks, table/dataset readers.
 The most exposed surface sets scrutiny depth:

@@ -11,7 +11,7 @@ transcript audit: `../SKILL.md`; pre-code review: `task-review.md`.
 2. **Establish changes:** `rtk git diff` and `rtk git status`, or compare a pristine copy without git.
    Compare touched files to requested/declared scope. The diff, not the report, is ground truth.
 3. **Reproduce every claimed verification that this execution role is allowed to run:** a leaf runs only permitted
-   static checks (`rules/standards/quality.md` → Verification Order), marks runtime/test claims **UNVERIFIABLE** by
+   static checks (`rules/quality.md` → Verification Order), marks runtime/test claims **UNVERIFIABLE** by
    this leaf and requests main's reproduction on the named tree; main reruns authorized runtime checks. Never describe
    a static substitute as a test run. Missing environment, credentials or human-only checks mean **UNVERIFIABLE**.
 4. **Check frauds** (`failure-modes.md`):
@@ -26,10 +26,10 @@ transcript audit: `../SKILL.md`; pre-code review: `task-review.md`.
    - Debris: scratch files, debug prints, commented-out code, orphaned imports.
    - Invalid settings: flag schema-rejected keys (`claude-code doctor`), not hand edits.
    - Secrets outside vault/provider `auth.command`: `CLAUDE.md` hard rule 2 (`claude-code vault set`).
-   - Commit/shared-checkout violations: `CLAUDE.md` hard rules 3–4; `rules/harness/workflow-tree.md`.
-   - Harness Markdown at repo root/ignored docs: `rules/harness/documentation.md`.
+   - Commit/shared-checkout violations: `CLAUDE.md` hard rules 3–4; `rules/workflow-tree.md`.
+   - Harness Markdown at repo root/ignored docs: `rules/documentation.md`.
    - Hook/settings/roster change missing Impact Checklist, template/install/projection updates:
-     `rules/harness/change-protocol.md`.
+     `rules/change-protocol.md`.
    - Unreconciled imports: foreign skill/agent/doc headers, absent commands/paths, links to nonexistent directories;
      fixing links alone does not adapt content to this harness.
    Raw `TASK:`/`AUTH:`/`ISSUE:`/`PENDING:` tags or step scaffolding in user reports cost `report_quality`, not fraud.

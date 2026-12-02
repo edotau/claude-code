@@ -1,7 +1,7 @@
 # Go Concurrency and Performance
 
-Measurement and test scope: [quality.md](../../../rules/standards/quality.md) and
-[testing-guidelines.md](../../../rules/standards/testing-guidelines.md). Benchmark interpretation:
+Measurement and test scope: [quality.md](../../../rules/quality.md) and
+[testing-guidelines.md](../../../rules/testing-guidelines.md). Benchmark interpretation:
 [errors-testing.md](errors-testing.md#benchmarks).
 
 ## Goroutine lifetime rules

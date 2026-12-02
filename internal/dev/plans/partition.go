@@ -36,7 +36,7 @@ const (
 	partitionCrossModule = 4  // Packages at which the plan review becomes a carried codex ask.
 )
 
-// PipelinePhase is one row of agent/phases.json, the Phases table of rules/harness/workflow-tree.md.
+// PipelinePhase is one row of agent/phases.json, the Phases table of rules/workflow-tree.md.
 type PipelinePhase struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`

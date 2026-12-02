@@ -1,7 +1,7 @@
 # Go Errors and Testing
 
 Harness test layout: [languages.md → Go](../../../docs/reference/languages.md#tests). Test scope, seams, fixtures and execution:
-[testing-guidelines.md](../../../rules/standards/testing-guidelines.md).
+[testing-guidelines.md](../../../rules/testing-guidelines.md).
 
 ## Error boundaries
 

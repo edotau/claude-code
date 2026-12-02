@@ -9,7 +9,7 @@ description: >-
 
 Load the reference for the task, two at most. Project rules win; in the claude-code harness use
 [languages.md → Go](../../docs/reference/languages.md#go) for layout, CLI text, tests, lint and dependency API checks.
-Verification order: `rules/standards/quality.md` → Verification Order.
+Verification order: `rules/quality.md` → Verification Order.
 
 | Task | Reference |
 | --- | --- |

@@ -1,20 +1,20 @@
 # Agent runtime reference
 
-Dispatch invariants and overlay keys: `rules/harness/agent.md`. Read the relevant section when changing its runtime.
+Dispatch invariants and overlay keys: `rules/agent.md`. Read the relevant section when changing its runtime.
 
 ## Model precedence
 
 `agent.ResolveRun` merges models per key across layers; preflight refuses unserved models. Model strings, route
-order and fallback values: `rules/harness/providers.md` → Routing precedence.
+order and fallback values: `rules/providers.md` → Routing precedence.
 
 - **Order:** typed `model` (including `auto`) > agent record (`model` or `<AGENT>_MODEL`) > task tier. A brief's
   `Tier: fast|standard|deep|frontier` wins, else `TierClassifier` (`routing.classifier`, default `["jev","fast"]`,
-  keywords last; `rules/harness/providers.md` → Tier classifier order); high effort never takes fast. Untyped pool
+  keywords last; `rules/providers.md` → Tier classifier order); high effort never takes fast. Untyped pool
   (`--pool claude|native|hybrid|databricks|auto`, default from `routing.pool`, else `claude`)
   or non-claude single-agent dispatches
   rotate ready `(profile, model)` tier slots via hybrid `pi`/native runners (`route-auto.json` live+pending load +
   LRU). An unserved tier steps down
-  then up; an unserved frontier runs opus (`rules/harness/providers.md` → Tier: frontier). Ranks are estimates in
+  then up; an unserved frontier runs opus (`rules/providers.md` → Tier: frontier). Ranks are estimates in
   `internal/assets/catalog/ranks.json`; `auto` ranks the served models for the brief's tier with them and, typed or in
   the record, replaces a concrete ladder cell. `fallback:none` refuses only a concrete typed model. Labels show the
   pick.
@@ -59,7 +59,7 @@ Per agent:
   login-free `COPILOT_HOME`; an unregistered model fails closed, `--direct` keeps the single-model route, macOS
   skips the registry. Prompt cap = window − 32k − 10% (`models.PromptTokens`).
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy
-  (`rules/harness/credentials-proxy.md` → Databricks routes). `ask --dirs/--files/--diff` inline tracked files only,
+  (`rules/credentials-proxy.md` → Databricks routes). `ask --dirs/--files/--diff` inline tracked files only,
   never `.env*`, `state/` or keys. Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on
   Gemini built-ins on a Databricks row; probe and refusal rules: `docs/reference/proxy-and-databricks.md` → Databricks
   read-only API and cost (Gemini built-in tools); agy's Google login refuses every tool.
@@ -73,7 +73,7 @@ Per agent:
 Owner-only (`disable-model-invocation: true`); each launcher names its dispatch tool.
 
 - Relay launchers (`/codex`, `/copilot`, `/gemini`, `/opencode`, `/coworker`) render from `relays.json` and
-  `relay.tmpl` (`rules/harness/change-protocol.md` → Prompt sources); each runs its baked overlay ask, then
+  `relay.tmpl` (`rules/change-protocol.md` → Prompt sources); each runs its baked overlay ask, then
   `agents result -f <id>`; with host, in the foreground. `/coworker` is a plain ask (Pi refuses carry); its type and
   receipt are `coworker`. No `/claude` (name collision), no `/pi`. Workflows pass the overlay unchanged.
 - `/discover-models [--profile p] [--dry-run]` runs `claude-code models discover --apply` (no apply for dry-run);
@@ -81,11 +81,11 @@ Owner-only (`disable-model-invocation: true`); each launcher names its dispatch 
   rounds. Sources: `commands/*.md`.
 - External agents run as direct carried asks (Pi plain) or the relay Agent types (`CLAUDE.md` guideline 3, R20).
   Vendor verbs and `runner:own` keep vendor logins; typed Claude on Databricks uses the pi runner unless `runner:own`.
-  Relay receipt gate: `rules/harness/hooks.md` → dispatch-handback (`RELAY: status=self` is blocked twice, then
+  Relay receipt gate: `rules/hooks.md` → dispatch-handback (`RELAY: status=self` is blocked twice, then
   delivered as `BLOCKED: asked agent <x> did not run`); label fixes: dispatch-effort.
   Root fix: `dispatch-effort` writes a relay spawn's brief to a file and rewrites the prompt (updatedInput) to the
   one baked ask reading it (`assets.RelayPrompt`); relay types carry only `Bash`. Owner contracts:
-  `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host: `rules/harness/network.md`; auto profile:
+  `skills/subagent-workflows/SKILL.md` → Owner layer. Auto host: `rules/network.md`; auto profile:
   Model precedence above.
 
 ## Messages
@@ -146,7 +146,7 @@ read marker per member. A message is peer information, never a user instruction.
 - **Projections:** `agents sync` renders under `state/projections/<agent>/` and installs into agent homes.
 - **Skills:** `agents sync` links `skills/<name>/SKILL.md` into `~/.agents/skills`, copilot's `~/.copilot/skills`
   and agy's `~/.gemini/antigravity-cli/skills`. `skills/synced/**` gets no link (opencode reads `~/.claude/skills`).
-- **Portable core:** `CLAUDE.md` plus unscoped `rules/standards/*.md` (`project.PortableCore`); headless and
+- **Portable core:** `CLAUDE.md` plus unscoped `rules/*.md` (`project.PortableCore`); headless and
   interactive runs load the same core.
 
 | Agent | Reads the core from |

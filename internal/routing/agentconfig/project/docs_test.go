@@ -26,16 +26,16 @@ func writeCore(t *testing.T, files map[string]string) string {
 func TestPortableCoreExcludesScopedIncludesStandardOnce(t *testing.T) {
 	root := writeCore(t, map[string]string{
 		"CLAUDE.md":                  "# root\n",
-		"rules/standards/b.md":       "# b\n",
-		"rules/standards/a.md":       "# a\n",
-		"rules/standards/scoped.md":  "---\npaths:\n  - \"**/*.go\"\n---\n# SENTINEL\n",
+		"rules/b.md":                 "# b\n",
+		"rules/a.md":                 "# a\n",
+		"rules/scoped.md":            "---\npaths:\n  - \"**/*.go\"\n---\n# SENTINEL\n",
 		"rules/software/go/other.md": "# other\n",
 	})
 	got, err := PortableCore(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"CLAUDE.md", "rules/standards/a.md", "rules/standards/b.md"}
+	want := []string{"CLAUDE.md", "rules/a.md", "rules/b.md"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -54,12 +54,12 @@ func TestPortableCoreExcludesScopedIncludesStandardOnce(t *testing.T) {
 }
 
 func TestPortableCoreMissingFileNamesIt(t *testing.T) {
-	root := writeCore(t, map[string]string{"rules/standards/a.md": "# a\n"})
+	root := writeCore(t, map[string]string{"rules/a.md": "# a\n"})
 	if _, err := PortableCore(root); err == nil || !strings.Contains(err.Error(), "CLAUDE.md") {
 		t.Fatalf("want error naming CLAUDE.md, got %v", err)
 	}
-	root = writeCore(t, map[string]string{"CLAUDE.md": "x", "rules/standards/a.md": "# a\n"})
-	if err := os.Chmod(filepath.Join(root, "rules/standards/a.md"), 0); err != nil {
+	root = writeCore(t, map[string]string{"CLAUDE.md": "x", "rules/a.md": "# a\n"})
+	if err := os.Chmod(filepath.Join(root, "rules/a.md"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
@@ -75,7 +75,7 @@ func TestExternalDropsMatchRealFiles(t *testing.T) {
 	for _, d := range externalDrops {
 		p := filepath.Join(root, d.file)
 		if d.file != "CLAUDE.md" {
-			p = filepath.Join(root, "rules", "standards", d.file)
+			p = filepath.Join(root, "rules", d.file)
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil {

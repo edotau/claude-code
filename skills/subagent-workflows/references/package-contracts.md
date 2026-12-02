@@ -10,7 +10,7 @@ sections outside generated contract sections (Correction Policy).
 Run `claude-code plan partition <repo-relative-path>...` on the scope paths. Go runs multi-language discovery (Systems,
 Managed, Scripting, Web/Mobile, Schemas/IDLs, Infra; skipping symlinks, dotfiles, `vendor`, `node_modules`, `dist`,
 `build`, `venv`, `third_party`, `__pycache__` and test-only dirs) and adaptive depth partitioning (depth 1–3, 3–5
-roots, chunks ≤ 15 packages; see [Scope tiers](../../../rules/harness/workflow-tree.md#scope-tiers-phase-0-classify)):
+roots, chunks ≤ 15 packages; see [Scope tiers](../../../rules/workflow-tree.md#scope-tiers-phase-0-classify)):
 
 ```bash
 claude-code plan partition <path>... --read-only --run "<task>" --format json   # typed wire.SubtreeIndex scan

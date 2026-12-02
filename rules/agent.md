@@ -1,5 +1,6 @@
 ---
-when: dispatching agents, working on Pi runner or carried asks, editing overlay keys, or authoring agent/command files
+scope: harness
+when: dispatching agents, working on Pi runner or carried asks, or authoring agent/command files
 paths:
   - "internal/agent/**"
   - "internal/routing/agentconfig/**"
@@ -12,7 +13,7 @@ paths:
 ---
 # Agents: runner, dispatch, overlay and authoring
 
-Client-runner wrap (Pi and carried asks), dispatch contracts, the overlay key catalogue and authoring rules.
+Client-runner wrap (Pi and carried asks), dispatch contracts and authoring rules; overlay keys: `rules/overlay.md`.
 Roster and dispatch rules: `CLAUDE.md`. Workflows and operational playbooks live in skills:
 `skills/subagent-workflows/SKILL.md` (verbs/flags: `references/agent-verbs.md`; fallback/lifecycle:
 `references/cost-routing.md`; model precedence, slash commands, messages, proxy routes, config parity, Pi packages:
@@ -35,7 +36,7 @@ work included; `make` and live checks stay with the main session).
 - **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
   --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
   `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
-  (`rules/harness/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does
+  (`rules/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does
   not inherit hook overrides. The guard also registers typed `gate` and `handback` tools
   (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
   Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
@@ -43,7 +44,7 @@ work included; `make` and live checks stay with the main session).
   call. Wires (`internal/driver/pi/config.go`, `pickWire`): Claude → Anthropic; Responses-capable non-Claude, non-Grok
   → Responses; rest → chat. `effort` maps to `--thinking`; `"endpoint":"direct"` is refused; no interactive launch.
 - **rtk & code mode:** rtk shims (`state/harness/rtkwrap/bin`, logged to `decisions.jsonl`; none on Windows) wrap
-  piped tool commands except in code mode (`rules/standards/rtk.md` → Code mode). Pi loads `builtin:codemode` (`only`
+  piped tool commands except in code mode (`rules/rtk.md` → Code mode). Pi loads `builtin:codemode` (`only`
   routes every tool through scripts); `"agent":"coworker"` is `"agent":"pi","codemode":"on"`.
 - **Local last hop:** after hosted hops fail before answering, one `magnitude`/`local` hop may run
   (`internal/agent/localhop.go`, `ranks.json` `local.stage: last`, fast/standard only). Barred by `fallback: none`,
@@ -88,59 +89,6 @@ vendor login; status/list/diff/apply need no opt-in.
 - **Memory jobs:** `memory update` (`--dream`) and catch-up run claude with tools at `fallback: none` per hop: pin,
   other Databricks workspaces, then `magnitude`/`local` (2 s `/models` check, marked lower trust). Agents propose
   memory in reports; main writes it.
-
-## Overlay
-
-`agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
-regular file ≤64 KiB, inline JSON or `-`). Typed unknown keys stop with a named-key error; stored unknown keys warn
-and drop; invalid values stop except malformed optional caps, which use defaults. Source precedence (never merged):
-`--overlay` > run `COWORKER_OVERLAY` > vault default (top level only); typed flags override inherited/stored keys, and
-a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Route unit: explicit `provider` and
-`profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `ask --profile auto` and `label`
-refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
-(replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
-`PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
-inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's concrete profile (auto and session
-children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
-Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
-
-The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
-key (warning only when explicitly supplied; inherited keys drop silently), `none` = rejected. `Child`: inherited
-(`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced` follows inherited fence, `if set` caps explicit value.
-
-| Key | Type | Schema | Child | Tighten |
-| --- | --- | --- | --- | --- |
-| `schema` | `int` | both | reset | no |
-| `provider`, `profile` | `string` | both | yes | fenced |
-| `identity` | `string` (`user`) | both | yes | no |
-| `account`, `endpoint` | `string` | both | yes | no |
-| `model`, `effort` | `string` | both | no | no |
-| `fallback` | `string` | dispatch | yes | no |
-| `runner` | `string` | both | yes | no |
-| `host`, `remote` | `string` | both | no | no |
-| `providerMode`, `set` | `map[string]string` | both | no | no |
-| `unset`, `keep` | `[]string` | both | no | no |
-| `tokenCommand` | `*[]string` | dispatch | no | no |
-| `maxChildren`, `maxTreeTokens`, `maxDepth` | `*int` | both | yes | yes |
-| `codemode` | `string` | both | yes | no |
-| `fence` | `*route.Fence` | both | yes | yes |
-| `budgetUSD` | `*float64` | dispatch | no | if set |
-| `budgetCredits` | `*int` | dispatch | no | if set |
-| `codexNetwork`, `cloud` | `bool` | dispatch | no | no |
-| `noTools`, `noPersist` | `*bool` | both | true only | yes |
-| `tools` | `*bool` | both | false only | yes |
-| `timeout` | `string` | both | yes | yes |
-| `agent`, `pool`, `tier` | `string` | both | no | no |
-| `agents` | `json.RawMessage` | both | no | no |
-| `systemPrompt`, `appendSystemPrompt` | `string` | both | no | no |
-| `outputSchema`, `debugFile`, `googleTools` | `string` | both | no | no |
-| `native`, `autonomous`, `fleet`, `enableMemory` | `*bool` | both | no | no |
-| `file` | `string` | both | no | no |
-| `files` | `json.RawMessage` | none | no | no |
-
-Caps take the smaller positive value; `timeout` (R12) only shortens; `budgetUSD` is Claude-only (>0), `budgetCredits`
-Copilot-only (≥30); `file` is launch-config only. External agents never use Anthropic accounts or keys:
-`credentials-proxy.md` → Credentials.
 
 ## Authoring: agent, command, skill or brief
 

@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: writing or placing harness Markdown docs, plans, or README files
 paths:
   - "docs/**"

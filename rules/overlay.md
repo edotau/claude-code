@@ -1,0 +1,60 @@
+---
+scope: harness
+when: editing overlay keys, overlay inheritance or the launch and dispatch overlay schema
+paths:
+  - "internal/routing/agentconfig/**"
+---
+# Overlay
+
+The one overlay key catalogue (R36) for launch and dispatch. Runner, dispatch and authoring rules: `rules/agent.md`.
+
+`agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
+regular file ≤64 KiB, inline JSON or `-`). Typed unknown keys stop with a named-key error; stored unknown keys warn
+and drop; invalid values stop except malformed optional caps, which use defaults. Source precedence (never merged):
+`--overlay` > run `COWORKER_OVERLAY` > vault default (top level only); typed flags override inherited/stored keys, and
+a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Route unit: explicit `provider` and
+`profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `ask --profile auto` and `label`
+refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
+(replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
+`PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
+inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's concrete profile (auto and session
+children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
+Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
+
+The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
+key (warning only when explicitly supplied; inherited keys drop silently), `none` = rejected. `Child`: inherited
+(`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced` follows inherited fence, `if set` caps explicit value.
+
+| Key | Type | Schema | Child | Tighten |
+| --- | --- | --- | --- | --- |
+| `schema` | `int` | both | reset | no |
+| `provider`, `profile` | `string` | both | yes | fenced |
+| `identity` | `string` (`user`) | both | yes | no |
+| `account`, `endpoint` | `string` | both | yes | no |
+| `model`, `effort` | `string` | both | no | no |
+| `fallback` | `string` | dispatch | yes | no |
+| `runner` | `string` | both | yes | no |
+| `host`, `remote` | `string` | both | no | no |
+| `providerMode`, `set` | `map[string]string` | both | no | no |
+| `unset`, `keep` | `[]string` | both | no | no |
+| `tokenCommand` | `*[]string` | dispatch | no | no |
+| `maxChildren`, `maxTreeTokens`, `maxDepth` | `*int` | both | yes | yes |
+| `codemode` | `string` | both | yes | no |
+| `fence` | `*route.Fence` | both | yes | yes |
+| `budgetUSD` | `*float64` | dispatch | no | if set |
+| `budgetCredits` | `*int` | dispatch | no | if set |
+| `codexNetwork`, `cloud` | `bool` | dispatch | no | no |
+| `noTools`, `noPersist` | `*bool` | both | true only | yes |
+| `tools` | `*bool` | both | false only | yes |
+| `timeout` | `string` | both | yes | yes |
+| `agent`, `pool`, `tier` | `string` | both | no | no |
+| `agents` | `json.RawMessage` | both | no | no |
+| `systemPrompt`, `appendSystemPrompt` | `string` | both | no | no |
+| `outputSchema`, `debugFile`, `googleTools` | `string` | both | no | no |
+| `native`, `autonomous`, `fleet`, `enableMemory` | `*bool` | both | no | no |
+| `file` | `string` | both | no | no |
+| `files` | `json.RawMessage` | none | no | no |
+
+Caps take the smaller positive value; `timeout` (R12) only shortens; `budgetUSD` is Claude-only (>0), `budgetCredits`
+Copilot-only (≥30); `file` is launch-config only. External agents never use Anthropic accounts or keys:
+`credentials-proxy.md` → Credentials.

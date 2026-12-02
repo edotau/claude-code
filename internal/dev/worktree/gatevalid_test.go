@@ -58,7 +58,7 @@ var gvCases = []gvCase{
 	{name: "disjoint change reuses", moved: nul("d/d.go"), kind: revalReuse},
 	{name: "docs markdown reuses", moved: nul("docs/readme.md"), kind: revalReuse},
 	{name: "plans markdown reuses", moved: nul("plans/x/p.md"), kind: revalReuse},
-	{name: "unowned markdown outside the allow-list", moved: nul("rules/standards/x.md"), kind: revalFull, why: whyUnowned},
+	{name: "unowned markdown outside the allow-list", moved: nul("rules/x.md"), kind: revalFull, why: whyUnowned},
 	{name: "root markdown", moved: nul("README.md"), kind: revalFull, why: whyUnowned},
 	{name: "non-markdown under docs", moved: nul("docs/images/x.svg"), kind: revalFull, why: whyUnowned},
 	{name: "change in tested package", moved: nul("a/a.go"), kind: revalRetest, why: whyTouched, retest: []string{"a"}},

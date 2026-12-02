@@ -1,7 +1,7 @@
 # Go Tools: CLIs, Modules, CI, Observability
 
 Harness CLI, dependency APIs and lint: [languages.md → Go](../../../docs/reference/languages.md). Gates:
-[quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).
+[quality.md](../../../rules/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).
 
 ## CLI shape: a testable `run`
 

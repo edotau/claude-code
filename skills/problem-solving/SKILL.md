@@ -27,7 +27,7 @@ The steps structure your work, never your output: **no step numbers or names in 
 | Acting on review feedback | `references/feedback.md` |
 | An idea with no plan yet (lens review) | `references/brainstorm.md` |
 | Plan artifact, task breakdown | `Plan` agent (`agents/Plan.md`) |
-| Scope tiering (TRIVIAL→EPIC) | `rules/harness/workflow-tree.md` → Scope tiers |
+| Scope tiering (TRIVIAL→EPIC) | `rules/workflow-tree.md` → Scope tiers |
 | Detectors over a plan | `claude-code plan goals\|assumptions` |
 
 ## Usage
@@ -40,7 +40,7 @@ The steps structure your work, never your output: **no step numbers or names in 
 
 ## Gate 1 — Triviality
 
-Use `rules/harness/workflow-tree.md` → Scope tiers for TRIVIAL and LOW, including their required checks.
+Use `rules/workflow-tree.md` → Scope tiers for TRIVIAL and LOW, including their required checks.
 For TRIVIAL, make the known change and report concisely. Any doubt: full loop.
 
 ## Gate 2 — Fit
@@ -65,7 +65,7 @@ whose report also answers the question. An explicit plan request ends with the p
 
 **Initial ambiguity:** two materially different deliverables imaginable? Let Step 2 settle it if it can; else ask
 one pointed question with your recommendation and wait. Never ask what evidence answers.
-**Mid-task decisions:** state the recommendation and act under `rules/standards/principles.md` → Approval and stops;
+**Mid-task decisions:** state the recommendation and act under `rules/principles.md` → Approval and stops;
 its permission, restriction (denied, R40), component-change and data-deletion exceptions still apply.
 Outward actions need Step 3's authorization. Never re-litigate stated constraints or settled decisions.
 
@@ -101,7 +101,7 @@ Declare the scope (files or surfaces touched); needing more mid-work is a surpri
 1. Apply `references/notes.md` → TASK before editing; it owns spec/check conflict handling and test-repair scope.
 2. **Recall gate**, before first use of anything not opened this session (signature, endpoint, config key, price,
    figure, regulation): open its source, or label it *memory, unverified*.
-3. **Smallest correct change** (`rules/standards/principles.md`). Rewrite a whole file only if you authored it this
+3. **Smallest correct change** (`rules/principles.md`). Rewrite a whole file only if you authored it this
    session or have fully read it. Before deleting or overwriting, look at what's there; if it contradicts its
    description, stop and surface that.
 4. **Track multi-part work**: ≥3 heterogeneous steps or >~5 similar items get a written checklist; audit it against
@@ -116,18 +116,18 @@ Iron law and gate chain: `references/verify.md`. Three parts:
   area); a green targeted check with a broken build **fails**.
 - **(c)** after fixing a defect, write the forced `ISSUE:` sweep before reporting it fixed (`references/notes.md`).
 
-Code: live first (on the Mac, R19), then tests with teeth (`rules/standards/testing-guidelines.md`).
+Code: live first (on the Mac, R19), then tests with teeth (`rules/testing-guidelines.md`).
 
 On failure: a mechanical mistake → Step 4; a surprise → Step 2. After 3 failed fix-verify cycles on one issue,
 a leaf hands back attempts, actual output and hypothesis. Main triggers a redesign (`Plan` leaf per
-`rules/standards/quality.md` → Completion) or splits the task (R34), rather than stopping at the retry limit.
+`rules/quality.md` → Completion) or splits the task (R34), rather than stopping at the retry limit.
 Stop only for external credentials, environment or owner permissions; state exactly what cannot be verified.
 
 ## Step 6 — Report outcome-first
 
 No method scaffolding; each forced note becomes its plain sentence (`references/notes.md`).
 
-- Outcome-first, caveats mandatory, failures with their output: `rules/standards/principles.md`.
+- Outcome-first, caveats mandatory, failures with their output: `rules/principles.md`.
 - Delete scratch files and test artifacts you created; note the cleanup.
 - Apply `references/notes.md` → PENDING; other follow-ups only if they emerged from this task.
 - **Hostile-reviewer reread**, then `references/notes.md` → The artifact gate as the last check before sending.

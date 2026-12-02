@@ -43,10 +43,9 @@ covers copilot's models too.
 
 ## Owns
 
-- **Test repair** — briefs name `rules/standards/testing-guidelines.md` → TEST and
+- **Test repair** — briefs name `rules/testing-guidelines.md` → TEST and
   `skills/subagent-workflows/references/lane-orchestrator.md` → Broken tests; a regression is reported, never greened.
-- **Authorized landings** — briefs name `rules/harness/workflow-tree.md` → LAST-MILE and
-  `skills/using-git-worktrees/SKILL.md`.
+- **Authorized landings** — briefs name `rules/workflow-tree.md` → LAST-MILE and `skills/using-git-worktrees/SKILL.md`.
 - **Mechanical edits and diff review** (`skills/evaluate-code/SKILL.md`) in the files and scope the brief names.
 
 ## Procedure

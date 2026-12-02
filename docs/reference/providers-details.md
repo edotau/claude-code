@@ -9,8 +9,8 @@ paths:
 ---
 # Provider details
 
-Catalog, schema, alias and routing mechanics for `rules/harness/providers.md`.
-Credentials and proxy specifics: `rules/harness/credentials-proxy.md`.
+Catalog, schema, alias and routing mechanics for `rules/providers.md`.
+Credentials and proxy specifics: `rules/credentials-proxy.md`.
 
 ## Naming
 

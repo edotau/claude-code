@@ -33,7 +33,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
   `skills/evaluate-code/references/task-review.md`.
   Skill or plugin audit: `claude-code agents ask --overlay '{"agent":"codex"}'` with
   `skills/evaluate-code/references/codex-skill-plugin-review.md`. Gate scope:
-  `rules/standards/testing-guidelines.md` → Several worktrees.
+  `rules/testing-guidelines.md` → Several worktrees.
   Handing a session over: `claude-code codex transfer`.
 - Account and pin: `claude-code configure agents --agent codex`, model ids from `codex debug models`; `codex profile
   <p>` pins the profile (`--off` stops routing, `--clear` returns to its own login); `doctor agent codex` checks.
@@ -48,7 +48,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 
 ## Copilot task guidance
 
-- Test repair briefs name `rules/standards/testing-guidelines.md` → TEST; run carried with overlay `"tools":true`.
+- Test repair briefs name `rules/testing-guidelines.md` → TEST; run carried with overlay `"tools":true`.
 - overlay `"fleet":true` uses Copilot's experimental SDK subagents for requested scans; verify the diff.
 - `ask --session <id>` resumes a session; the native CLI uses `copilot --resume <id>`. Both system-prompt keys and
   overlay `set` are native; no `cost_usd`. `copilot --docs` prints vendor help;
@@ -56,7 +56,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 - Account and pin: `claude-code configure agents --agent copilot` picks the account, `configure github` signs in;
   `copilot profile <p>` pins (`--off` stops routing, `--clear` resumes its own login), `doctor agent copilot` checks.
   An unbillable account temporarily disables the agent without changing its pin. Routes and quota handoffs:
-  `rules/harness/agent.md` → Dispatch behavior; `cost-routing.md` → Fallback.
+  `rules/agent.md` → Dispatch behavior; `cost-routing.md` → Fallback.
 
 ## Execution surfaces
 
@@ -67,4 +67,4 @@ package when a task depends on a boundary.
 ## Per-call routes
 
 `--overlay '{"provider":"databricks","profile":"<p>|auto"}'` selects the Databricks arm for one call without changing
-the pin (`auto`, `--remote`, `--host`: `rules/harness/network.md`). Report the actual run receipt, not a planned model.
+the pin (`auto`, `--remote`, `--host`: `rules/network.md`). Report the actual run receipt, not a planned model.

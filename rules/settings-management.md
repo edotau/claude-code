@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: editing settings.json, install, or agentconfig projections
 paths:
   - "internal/platform/settings/**"

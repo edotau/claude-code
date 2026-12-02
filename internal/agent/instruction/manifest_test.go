@@ -9,11 +9,11 @@ import (
 
 func TestManifestLoadAndMigrateDryRunAndApply(t *testing.T) {
 	root := t.TempDir()
-	writeRel(t, root, "CLAUDE.md", "See `old-rule.md` and `rules/harness/old-rule.md` for details.\n")
+	writeRel(t, root, "CLAUDE.md", "See `old-rule.md` and `rules/old-rule.md` for details.\n")
 	writeRel(t, root, "old-rule.md", "---\nwhen: old rule\npaths:\n  - \"internal/**\"\n---\n# Old\n\n## Details\nBody.\n")
 	writeRel(t, root, ManifestRelPath, `{
   "version": 1,
-  "migrations": [{"from": "old-rule.md", "to": "rules/harness/old-rule.md", "note": "rename"}]
+  "migrations": [{"from": "old-rule.md", "to": "rules/old-rule.md", "note": "rename"}]
 }`)
 	preview, err := Migrate(root, true)
 	if err != nil || len(preview) != 2 || !preview[0].DryRun {
@@ -26,10 +26,10 @@ func TestManifestLoadAndMigrateDryRunAndApply(t *testing.T) {
 	if err != nil || len(applied) != 2 {
 		t.Fatalf("applied = %+v, %v; want 2 actions", applied, err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "rules/harness/old-rule.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "rules/old-rule.md")); err != nil {
 		t.Fatalf("destination file missing after migrate: %v", err)
 	}
-	want := "See `rules/harness/old-rule.md` and `rules/harness/old-rule.md` for details.\n"
+	want := "See `rules/old-rule.md` and `rules/old-rule.md` for details.\n"
 	assertMigrationFile(t, root, "CLAUDE.md", want)
 	if again, err := Migrate(root, false); err != nil || len(again) != 0 {
 		t.Fatalf("repeat migrate = %+v, %v; want no actions", again, err)

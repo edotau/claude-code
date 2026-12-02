@@ -6,7 +6,7 @@ paths:
 ---
 # Hook details — full matrix cells
 
-Mechanism detail for the ¶ rows of `rules/harness/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of
+Mechanism detail for the ¶ rows of `rules/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of
 each, and the guardrails an agent needs before acting).
 
 The worktree, docs-placement, docs-plan, memory, secrets, watchdog and pi-guard cells:
@@ -14,7 +14,7 @@ The worktree, docs-placement, docs-plan, memory, secrets, watchdog and pi-guard 
 
 ## safety-scan
 
-Order and synopsis: `rules/harness/hooks.md`. Rules 1–3, 5 and 6 check Bash; rule 4 checks edits.
+Order and synopsis: `rules/hooks.md`. Rules 1–3, 5 and 6 check Bash; rule 4 checks edits.
 A leaf gets no exception. Its edit-tool write to a protected file is refused on codex, gemini, opencode, pi and copilot.
 
 **Attribution footer.** `Co-Authored-By:` naming Claude, Anthropic, Codex, Copilot, Gemini, OpenCode or agy, or

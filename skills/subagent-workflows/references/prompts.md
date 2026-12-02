@@ -27,7 +27,7 @@ rebuild the plan. `Agent: in-context` = the leaf does it itself.
   `agents diff --verify <id>` reads `Owned:` back.
 - Overlay `profile` leads then falls back unless `"fallback":"none"` pins it; carried asks carry the route as
   `--overlay '<object>'` (provider and profile together; an inherited `COWORKER_OVERLAY` carries a child's derived
-  confinement). Overlay keys: `rules/harness/agent.md` → Overlay; `--remote` vs `--host`: `rules/harness/network.md`.
+  confinement). Overlay keys: `rules/overlay.md`; `--remote` vs `--host`: `rules/network.md`.
 
 **Report (out)** — verdict of at most 8 lines: a review's verdict word, else one Status: `DONE` ·
 `DONE_WITH_CONCERNS` (resolve before review) · `NEEDS_CONTEXT` (return to owner) · `BLOCKED` (change something; never
@@ -49,7 +49,7 @@ filtered to their owned paths. `wire.SubtreeIndexSchema` stays the standalone in
 Implementation leaves run no tests; report `tests: judged` for static checks, never `executed` without a test run.
 **Ownership** — one writer per file, split by file not topic; one package parallelizes when each leaf creates its own
 new file and reports its API surface; the manager makes the integration edit and owns decisions. Leaves remain
-terminal (an external `ask` is allowed). Commit authority: `rules/harness/workflow-tree.md` → Worktrees.
+terminal (an external `ask` is allowed). Commit authority: `rules/workflow-tree.md` → Worktrees.
 
 ## Every brief adds
 

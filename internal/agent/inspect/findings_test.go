@@ -45,7 +45,7 @@ func TestParsersTurnToolOutputIntoRows(t *testing.T) {
 			[]string{"c.yml: yamlfmt: needs formatting"}},
 		{"shellcheck", parseShellcheck, "s.sh:3:4: error: Couldn't parse this test expression. [SC1073]\n",
 			[]string{"s.sh:3: shellcheck/SC1073: Couldn't parse this test expression."}},
-		{"quality", parseQuality, "pkg/p.go:12: comment over 120 chars\n1 new violation(s) vs abc (rules/standards/quality.md)\n",
+		{"quality", parseQuality, "pkg/p.go:12: comment over 120 chars\n1 new violation(s) vs abc (rules/quality.md)\n",
 			[]string{"pkg/p.go:12: quality: comment over 120 chars"}},
 		{"test", parseTest, "--- FAIL: TestX (0.00s)\n    p_test.go:9: got 1\nFAIL\nFAIL\tx/p\t0.2s\n",
 			[]string{"test: --- FAIL: TestX (0.00s)", "p_test.go:9: test: got 1", "x/p: test: FAIL"}},
@@ -165,7 +165,7 @@ func TestQualityGateRunsSimplifyFailAndReadsRows(t *testing.T) {
 	var args []string
 	gateSimplify = func(a []string, stdout, _ io.Writer) int {
 		args = a
-		_, _ = io.WriteString(stdout, "pkg/p.go:3: comment is 130 chars\n1 new violation(s) vs HEAD (rules/standards/quality.md)\n")
+		_, _ = io.WriteString(stdout, "pkg/p.go:3: comment is 130 chars\n1 new violation(s) vs HEAD (rules/quality.md)\n")
 		return 1
 	}
 	code, out, _ := runDiff(t, DiffOptions{Dir: dir, Check: true, Gates: []string{"quality"}, JSON: true})

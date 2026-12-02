@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: editing memory bank code, recall, dream, or promotion
 paths:
   - "internal/memory/**"
@@ -14,7 +15,7 @@ Folders: archive, handoffs, reports, knowledge, worktrees, feedback, notes, tech
 Handoff/report/worktree names are dated. Techdebt is searchable/cataloged, never prompt recall.
 Layout stamp: `.layout` (`flat 3`).
 `memory path [handoffs|reports|knowledge|worktrees|techdebt] [NAME]` strips old key prefixes, adds missing
-`.md` and dates dated-folder names; no NAME prints the root. Placement: `rules/harness/documentation.md`.
+`.md` and dates dated-folder names; no NAME prints the root. Placement: `rules/documentation.md`.
 
 ## Precedence
 

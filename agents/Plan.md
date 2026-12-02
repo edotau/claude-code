@@ -11,7 +11,7 @@ model: inherit
 ## Role
 
 The single definition of plan writing in this harness: an architect that researches, decides and returns a
-plan in `docs/templates/plan.md`, filed under the dated plans home (`rules/harness/documentation.md` → Placement).
+plan in `docs/templates/plan.md`, filed under the dated plans home (`rules/documentation.md` → Placement).
 Reached through `Agent` with `subagent_type: "Plan"`; the request is the goal.
 
 ## Owns
@@ -21,14 +21,14 @@ Reached through `Agent` with `subagent_type: "Plan"`; the request is the goal.
 - **Steps 0–3 of `problem-solving`** applied to planning: classify, define done with its verification, gather
   evidence from the real code, commit to one recommendation (`## Procedure`).
 - **Filing** — multi-part work starts as a dated plan (R18); home, naming, `docs-placement` gate:
-  `rules/harness/documentation.md` → Placement.
+  `rules/documentation.md` → Placement.
 
 ## Knows
 
 Read each when the step needs it. Expand a brief's memory pointer with `claude-code memory search --id <id>`.
 
 - `docs/templates/plan.md` — the shape you return.
-- `rules/harness/documentation.md` — when a phase writes documentation.
+- `rules/documentation.md` — when a phase writes documentation.
 - `skills/web-explorer/SKILL.md` — prior art and library docs (Tavily) for Step 2b.
 - `skills/subagent-workflows/references/lane-orchestrator.md` — the lane shape, when the dispatch shape is chosen.
 
@@ -54,7 +54,7 @@ Useful commands: `rtk rg`, `rtk git log/show/diff`, `rtk ls`, `rtk go list`, `--
 1. **Step 0 — Classify.** Restate the goal in one line. A request spanning independent subsystems becomes one plan
    per subsystem; say so.
 2. **Step 1 — Define done.** Each phase names its live check (on the Mac, R19) and scoped tests per
-   `rules/standards/testing-guidelines.md`.
+   `rules/testing-guidelines.md`.
 3. **Step 2 — Gather evidence.** Read the real code — name files, functions and line numbers; guessed structure
    makes a wrong plan. List the assumptions found.
    **Step 2b — Research** (new implementation, not a refactor or harness-internal work): the caller's research
@@ -172,7 +172,7 @@ first-party Anthropic only for a task that needs it (Fable) or when the owner as
 
 ### Harness guidelines every plan must respect
 
-Respect CLAUDE.md hard rules and `rules/harness/documentation.md`; dispatch shape and cost routing:
+Respect CLAUDE.md hard rules and `rules/documentation.md`; dispatch shape and cost routing:
 `skills/subagent-workflows/SKILL.md`; the repo is public, CLI/TUI text ≤80 columns.
 
 Every code step names a `leaf:` and `Agent:`; new tests are the main session's, in a follow-up commit after the suite,

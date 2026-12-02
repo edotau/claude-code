@@ -35,7 +35,7 @@ the `next:` command that prints the plan skeleton. The read-only review tool gat
 A diff loop runs the simplify stage first (the `review simplify` detector, one cleanup leaf, build and vet of the
 touched packages), then round 1 reviews the simplified tree; there is no simplify after a clean stop. Open MEDIUM+ after
 round 3 stops it as `redesign` (the loop prints one `Plan` leaf command). Rounds, stops and bar:
-`rules/standards/quality.md` → Completion.
+`rules/quality.md` → Completion.
 
 Launcher only. Empty `$ARGUMENTS` runs the defaults; `help` prints the block above and stops. Otherwise run
 `claude-code review loop` with the user's `$ARGUMENTS` as literal CLI arguments; never evaluate shell syntax or

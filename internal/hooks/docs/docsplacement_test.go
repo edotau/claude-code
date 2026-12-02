@@ -175,7 +175,7 @@ func TestDocsPlacementNamesCanonicalPaths(t *testing.T) {
 		"handoffs in ",
 		"reports in ",
 		"`touch <file> && git add -N <file>`",
-		"rules/harness/documentation.md",
+		"rules/documentation.md",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("block message missing %q:\n%s", want, stderr.String())

@@ -1,4 +1,5 @@
 ---
+scope: harness
 when: changing hooks, settings, agent configs, agents, commands, rules, or skills
 paths:
   - "internal/hooks/**"
@@ -17,10 +18,11 @@ Act on every applicable item when changing hooks, settings, agent configs, agent
 
 1. **Settings or hooks:** follow `settings-management.md` and `hooks.md`; hand-edit existing settings, run
    `claude-code doctor`, and install hook/spec changes with `rtk make install` for native projections.
-2. **Agent or command moved/renamed:** follow `rules/harness/agent.md` → Authoring;
+2. **Agent or command moved/renamed:** follow `rules/agent.md` → Authoring;
    search the old name and fix every caller in the same change.
-3. **Rule added/moved:** `harness/` rules need `paths:` (doctor prompts H2); unscoped `standards/*.md` are the
-   always-on core. Edit `rules/manifest.json` (single knob for tiers, budgets, role boosts, overrides and migrations)
+3. **Rule added/moved:** `rules/` is flat, one file per indexed category; a `scope: harness` rule needs `paths:`
+   (doctor prompts H2); a file with no `paths:` is always on (give it `tier: core` in the manifest overrides).
+   Edit `rules/manifest.json` (single knob for tiers, budgets, role boosts, overrides and migrations)
    and run `claude-code index --write [--migrate] [--dry-run] [--sync]` to rebuild
    `state/harness/instruction/guidance.db`, rewrite migrated links, and regenerate `docs/INDEX.md` and prompts.
 4. **Skill, CLAUDE.md or roster changed:** run `claude-code agents sync`, then `claude-code agents sync --check`.

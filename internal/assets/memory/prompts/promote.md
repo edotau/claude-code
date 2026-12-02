@@ -8,14 +8,14 @@ rule or skill so it stands alone**, or **gate `claude-md`**. That's this referen
 
 ## The promotion gradient
 
-Full ladder: `rules/harness/persistent-memory.md` → Promotion ladder. In short: `rules`
-(`rules/standards/` or a `docs/reference/languages.md` section, enforced) or `skill` (`skills/<name>/SKILL.md`,
+Full ladder: `rules/persistent-memory.md` → Promotion ladder. In short: `rules`
+(an always-on `rules/*.md` file or a `docs/reference/languages.md` section, enforced) or `skill` (`skills/<name>/SKILL.md`,
 how-to) → `claude-md` (`CLAUDE.md` → Hard rules, always on).
 
 **`--to claude-md` is dream-gated:** the verb refuses outside `memory update --dream`'s reflection step, which
-requires 3+ memory entries AND a hard prohibition. Elsewhere, route a CLAUDE.md-worthy entry to `rules/standards/`
-instead and note that the dream gate will consider it later. `promote` also never targets `rules/harness/`
-(human-authored process).
+requires 3+ memory entries AND a hard prohibition. Elsewhere, route a CLAUDE.md-worthy entry to
+an always-on `rules/*.md` file instead and note that the dream gate will consider it later. `promote` also never
+targets a `scope: harness` rule (human-authored process).
 
 ## `--to rules`: durable, enforceable doctrine
 
@@ -32,26 +32,26 @@ promote. (Run `claude-code memory review` first if you need candidates.)
 
 Pick the writable target by signal type with the table below. Replace `<lang>` with the project's
 primary language dir (`python`, `go`, …). Honor a target the user names only if it is
-a writable tier (never `CLAUDE.md`, `rules/harness/`).
+a writable tier (never `CLAUDE.md` or a `scope: harness` rule).
 
 | Signal Type | Target File | Section |
 | --- | --- | --- |
-| Code behavior mistake | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language patterns, or general code quality |
-| Missing convention | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language-specific conventions, or general code quality |
-| Security pattern | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language patterns, or general code quality |
+| Code behavior mistake | `docs/reference/languages.md → <language>` or `rules/quality.md` | Language patterns, or general code quality |
+| Missing convention | `docs/reference/languages.md → <language>` or `rules/quality.md` | Language-specific conventions, or general code quality |
+| Security pattern | `docs/reference/languages.md → <language>` or `rules/quality.md` | Language patterns, or general code quality |
 | Architecture insight | `~/.claude/memory/decisionLog.md` | Dated entry, newest first |
-| Hook/tooling issue | `rules/harness/hooks.md` | Hook-specific section |
-| Testing pattern | `docs/reference/languages.md → <language>` tests or `rules/standards/quality.md` | Test conventions |
-| Git/commit/worktree pattern | `rules/harness/workflow-tree.md` | Conventional commits, branch/PR workflow |
-| Docs/communication pattern | `rules/harness/documentation.md` or `rules/standards/principles.md` | Markdown/living-docs, or response style |
-| Model-selection insight | `rules/harness/providers.md` | Model selection |
+| Hook/tooling issue | `rules/hooks.md` | Hook-specific section |
+| Testing pattern | `docs/reference/languages.md → <language>` tests or `rules/quality.md` | Test conventions |
+| Git/commit/worktree pattern | `rules/workflow-tree.md` | Conventional commits, branch/PR workflow |
+| Docs/communication pattern | `rules/documentation.md` or `rules/principles.md` | Markdown/living-docs, or response style |
+| Model-selection insight | `rules/providers.md` | Model selection |
 | Session-learned fact | `~/.claude/memory/<topic>.md` (+ `MEMORY.md` TOC entry; root from `claude-code memory path`) | Appropriate topic |
 | Project state change | `~/.claude/memory/activeContext.md` | "Current Focus" / "Next Steps" |
 | Completed work | `~/.claude/memory/progress.md` | "What Works" / "What's Next" |
 
 **Routing priority**: Rules files > memory bank > `CLAUDE.md` (last resort, promotion-gated). This
-path writes only to the **writable** tiers — `rules/standards/` and the `docs/reference/languages.md` sections. It
-never edits `rules/harness/` (human-authored process), and never writes to `CLAUDE.md` directly —
+path writes only to the **writable** tiers — always-on `rules/*.md` files and the `docs/reference/languages.md`
+sections. It never edits a `scope: harness` rule (human-authored process), and never writes to `CLAUDE.md` directly —
 only `memory update --dream` promotes learnings there after the recurrence + hard-prohibition test passes.
 
 ### Step 3: Distill into a rule
@@ -64,7 +64,7 @@ Transform the memory note (descriptive, multi-line) into a prescriptive one-line
 
 Append the rule (a line to a short paragraph) under the right heading in the target `rules/`
 file. Create the file only if the topic genuinely has no home, following the existing
-`rules/standards/` format (a new language is a `## <Language>` section in `docs/reference/languages.md` plus its
+always-on `rules/*.md` format (a new language is a `## <Language>` section in `docs/reference/languages.md` plus its
 `sections` globs in `rules/manifest.json`) — and with **no `paths:` frontmatter** unless
 the file is meant to be on-demand.
 
@@ -135,7 +135,7 @@ entry under cap):
 3. Confirm the index no longer references a deleted file (no dangling links).
 4. Run `claude-code memory index`.
 
-This frees `MEMORY.md` space (caps: `rules/harness/persistent-memory.md` → Caps) and stops one rule living in two tiers.
+This frees `MEMORY.md` space (caps: `rules/persistent-memory.md` → Caps) and stops one rule living in two tiers.
 
 ## Report
 

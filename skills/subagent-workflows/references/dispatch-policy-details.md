@@ -3,8 +3,8 @@
 ## Overlay
 
 - For the single overlay key catalogue (Go types, launch acceptance, child inheritance and tightening), the two-step
-  implementation boundary and source precedence, see `rules/harness/agent.md` → Overlay. For route and fallback
-  precedence, see `rules/harness/providers.md` → Routing precedence. `--job`/`--background`/`--batch` relaunches
+  implementation boundary and source precedence, see `rules/overlay.md`. For route and fallback
+  precedence, see `rules/providers.md` → Routing precedence. `--job`/`--background`/`--batch` relaunches
   carry the document; `--retry` replays the recorded workspace unless a typed overlay names a provider. `--host`
   refuses a non-empty env layer, as does `--live`. Interactive launches read the env layer; an inherited route is a
   confinement, while an explicit `--overlay` may supply launch routing. Env layer: `set` values may be `@secret:<NAME>`
@@ -21,7 +21,7 @@
 
 - **Code mode (`CODEMODE=off|on|only`):** set by a launcher, `--codemode`, vault `CODEMODE`, or the agent's vendor
   variable. Dispatch precedence: typed `--codemode` > vault `CODEMODE` > off where the route supports it
-  (`rules/harness/agent.md` → Overlay). `claude-code agents codemode on|off|status` controls this session; its explicit
+  (`rules/overlay.md`). `claude-code agents codemode on|off|status` controls this session; its explicit
   `off` overrides process/vendor mode. `on`/`only` disables rewriting by hook, shims and `rtkwrap.ForModel`; children
   keep their own mode.
 - **As typed (veto list):** the `rtk-rewrite` hook leaves commands it cannot decide bare; its own veto table (`go vet`,
@@ -30,7 +30,7 @@
 
 ## Standing dispatch policies
 
-Operational detail moved from `rules/standards/standing-requirements.md` so always-loaded prompts stay compact:
+Operational detail moved from `rules/standing-requirements.md` so always-loaded prompts stay compact:
 
 - **R6 Model mix:** Sonnet authors (fast work: R24); waves of 3+ put a third on other families (count resolved model,
   not CLI), spread evenly (R20). Reviewers are 2 to 3 other families with a ready account
@@ -66,7 +66,7 @@ Operational detail moved from `rules/standards/standing-requirements.md` so alwa
   unlanded. Pre-push requires green full build (`macOS`, `GOOS=linux` build, `GOOS=windows` vet) and `make audit`
   (`worktree checks --passed`), then Mac install/live-check (WSL periodic per R19).
 - **R30 No agent policy:** dispatched agents and memory jobs carry no permission policy; only `safety-scan` applies
-  (`rules/harness/agent.md` → Dispatch behavior). It blocks deny matches and AI attribution (`rules/harness/hooks.md`),
+  (`rules/agent.md` → Dispatch behavior). It blocks deny matches and AI attribution (`rules/hooks.md`),
   keeps `CLAUDE.md` writes main-only (leaves hand back the edit) and denies lint/type suppressions to agents
   (main asks).
 - **R33 Peer coordination:** find holders with `claude-code agents tree` and message them with `claude-code agents msg`

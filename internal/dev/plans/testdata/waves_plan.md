@@ -32,7 +32,7 @@ Totals: 38 packages, 42 package dispatches (F, R, D, H return in wave 4), widths
 flight (test leaves run after their wave's implementers, never beside them), plus one verifier per wave.
 
 Collisions resolved (17): **merged 3** — toolbox W0 + result-save + wait into 1.4 (all need `cli/agents.go`); brief
-wiring + diff verify into 2.17 (`cli/agents.go`, wave 2); permissions P12's `rules/harness/agent.md` into the R5 trim
+wiring + diff verify into 2.17 (`cli/agents.go`, wave 2); permissions P12's `rules/agent.md` into the R5 trim
 4.7. **Moved 4** — P7's memory-helper switch to 3.7 (intra-wave dependency on P10); P12 docs and P13 doctor to wave 4
 (need merged behavior, settings adapters change launches); C4's `effort.go` edit to wave 1 (P11 wave 2, H wave 3).
 **Separated or narrowed 10** — P2–P6 vs C/X/K/J/O (waves 2 vs 3); P7 and P8 vs D; P11 vs H; P1 vs R on `run.go`
@@ -101,7 +101,7 @@ wiring + diff verify into 2.17 (`cli/agents.go`, wave 2); permissions P12's `rul
 - [ ] Phase 4.5 — P13 launch-aware doctor — leaf: codex, Agent: codex — owns: internal/doctor/permissions.go
 - [ ] Phase 4.6 — P12a docs — leaf: claude, Agent: claude — owns: agents/claude.md, codex.md, copilot.md, gemini.md,
   opencode.md, Plan.md
-- [ ] Phase 4.7 — P12b rules — leaf: claude, Agent: claude — owns: rules/harness/agent.md, hooks.md, go.md,
+- [ ] Phase 4.7 — P12b rules — leaf: claude, Agent: claude — owns: rules/agent.md, hooks.md, go.md,
   providers.md
 - [ ] Phase 4.V — Verify wave 4, commit — leaf: claude, Agent: in-context — owns: /tmp/pst/w4
 - [ ] Live check on the real surface (one denial → replay run per agent)

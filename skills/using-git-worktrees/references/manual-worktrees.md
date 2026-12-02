@@ -3,7 +3,7 @@
 Harness verbs, seeding, landing and refusals: [the skill](../SKILL.md#verbs).
 This reference is for repositories where those verbs do not apply. The recommendations below are **prose**, not
 harness hook enforcement; Git's own checks are named where relevant. Authorization and shared-history policy:
-[Git and Worktrees](../../../rules/harness/workflow-tree.md#worktrees).
+[Git and Worktrees](../../../rules/workflow-tree.md#worktrees).
 
 ## Create outside the checkout
 
@@ -29,7 +29,7 @@ Grant a sandbox the worktree root rather than only a source subdirectory so `.gi
 Reuse dependencies only when compatible. A plain `.venv` symlink can still import the **primary** checkout's
 editable source; the harness overlay avoids that when it can. For manual lanes, check imports resolve to lane
 source or create a lane-local environment. Copy `.env` only to an absent, ignored destination; never commit secrets.
-Check scope: `rules/standards/testing-guidelines.md` → Several worktrees.
+Check scope: `rules/testing-guidelines.md` → Several worktrees.
 
 ## Parallel dev servers
 

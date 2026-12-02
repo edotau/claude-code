@@ -13,7 +13,7 @@ allowed-tools: >-
 
 One path to the public web for every agent. Tavily is the default; Claude's built-in `WebSearch` / `WebFetch` are an
 optional extra after Tavily, never instead of it. On a harness Claude launch the built-ins answer through Tavily too
-(`web-tavily` hook, `rules/harness/hooks.md`). Training data goes stale: search rather than guess a version or price.
+(`web-tavily` hook, `rules/hooks.md`). Training data goes stale: search rather than guess a version or price.
 
 ## Which search tool
 

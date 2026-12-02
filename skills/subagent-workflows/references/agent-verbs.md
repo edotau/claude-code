@@ -27,14 +27,14 @@ Check `claude-code agents <verb> -h` or `claude-code <agent> <verb> -h` for exac
 
 An id is an exact dispatch id or unique prefix. Launching with `--background` returns the job id.
 Detailed result formats and flags belong to CLI help, not copied schemas.
-Validation scope: `rules/standards/testing-guidelines.md` → Several worktrees.
+Validation scope: `rules/testing-guidelines.md` → Several worktrees.
 
 ## Headless `ask` flags and overlay keys
 
 Use `claude-code agents ask [--pool claude|native|hybrid|databricks|auto] [--agent <agent>] <task>` (or
 `--overlay '{"pool":"…"}'`); omitting both uses `routing.pool` (default `claude`, rotating Claude models across
 Anthropic and Databricks via `pi`/CLI), and stdin uses `-`.
-Overlay keys, defaults and inheritance: `rules/harness/agent.md` → Overlay.
+Overlay keys, defaults and inheritance: `rules/overlay.md`.
 Flags and lifecycle: [cost-routing.md](cost-routing.md) → Ask flags and lifecycle.
 
 - `--workdir` selects the checkout; `--brief` carries task-only JSON (`prompt`, `own`, `report`, `verify`,
@@ -62,11 +62,11 @@ Fallback: [cost-routing.md](cost-routing.md) → Fallback.
 
 ## Carried dispatch details
 
-Command, waits, refusals and takeover: `rules/harness/agent.md` → Carried asks.
+Command, waits, refusals and takeover: `rules/agent.md` → Carried asks.
 As an Agent leaf instead, pick the type (`agents/<type>.md`); its own CLI on its own login stays reachable here
 (`claude-code <agent> …`, overlay `{"runner":"cli"}`). Codex handles cross-family review, plan vetting and delegated
 edits (`claude-code codex review` for a diff), gemini research and codebase sweeps, opencode code and docs work,
 copilot test repair and mechanical edits.
 `agents wait --progress` shows a Pi leaf's `compacting` or `retrying` phase instead of `quiet`; the idle limit applies.
 Default leaf route: `../SKILL.md` → Carried dispatch. `Agent: claude` in a wave plan runs a headless claude ask.
-Copilot repair briefs name `rules/standards/testing-guidelines.md` → TEST and use overlay `"tools":true`.
+Copilot repair briefs name `rules/testing-guidelines.md` → TEST and use overlay `"tools":true`.

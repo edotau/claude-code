@@ -107,7 +107,7 @@ func TestCandidatesEndToEnd(t *testing.T) {
 	}
 	candidates := filepath.Join(paths.MemoryStoreDir(), filepath.FromSlash(candidatesRel))
 	good := `{"id":"fc-a","evidence":["feedback/feedback-a.md","notes/note-c.md"],"change":"Add a hook.","target":"unknown","kind":"hook","size":"small"}` + "\n" +
-		`{"id":"fc-b","evidence":["feedback/feedback-b.md"],"repeats":3,"change":"Add a verb flag.","target":"rules/standards/x.md","kind":"verb","size":"medium"}`
+		`{"id":"fc-b","evidence":["feedback/feedback-b.md"],"repeats":3,"change":"Add a verb flag.","target":"rules/x.md","kind":"verb","size":"medium"}`
 	file := func(rows string) string { return "# Candidates\n\n```jsonl\n" + rows + "\n```\n" }
 	run := func(ctx context.Context, prompt, _ string) (string, error) {
 		if !strings.Contains(prompt, filepath.Join("feedback", "feedback-a.md")) {

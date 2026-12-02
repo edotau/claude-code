@@ -1,6 +1,6 @@
 # Anti-patterns — the four principles as review findings
 
-Principles: `rules/standards/principles.md` (adapted from Andrej Karpathy); this gallery and detectors are original.
+Principles: `rules/principles.md` (adapted from Andrej Karpathy); this gallery and detectors are original.
 Severity: `../SKILL.md` → Lenses → Discipline. Verbs: `detectors.md`.
 
 ## #1 Clarify Assumptions
@@ -12,7 +12,7 @@ Severity: `../SKILL.md` → Lenses → Discipline. Verbs: `detectors.md`.
 
 ## #2 Simplicity First
 
-Flag speculative generality; fix through `skills/simplify/SKILL.md` (`rules/standards/quality.md` → Verification
+Flag speculative generality; fix through `skills/simplify/SKILL.md` (`rules/quality.md` → Verification
 Order).
 `claude-code review simplify --complexity` signals:
 

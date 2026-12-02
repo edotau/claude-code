@@ -2,7 +2,7 @@
 
 Apply to the task's code, not an untouched-code sweep. Harness layout, comments and lint:
 [languages.md → Go](../../../docs/reference/languages.md#go); scope and naming:
-[principles.md](../../../rules/standards/principles.md).
+[principles.md](../../../rules/principles.md).
 
 ## Naming
 
@@ -21,7 +21,7 @@ A file, pipe or socket keeps one write: splitting adds syscalls and permits inte
 ## Interfaces and embedding
 
 - The consumer owns the interface. One implementation and no production alternative usually needs no interface;
-  test seams belong to [testing-guidelines.md](../../../rules/standards/testing-guidelines.md#a-test-must-guard).
+  test seams belong to [testing-guidelines.md](../../../rules/testing-guidelines.md#a-test-must-guard).
 - Assert optional behavior, not a concrete type. In type switches put concrete cases before interfaces that match them.
 - A generic body switching on types wants an interface; identical logic across types suits generics.
 - Embed only when every promoted method belongs in the outer API. Named fields avoid leaking `Lock`/`Unlock`,
@@ -47,10 +47,10 @@ leaf type or nested `internal/` helper; a mediator is the last resort. Moving a 
 ## Refactoring safely
 
 - Separate structural and behavior changes. For untested behavior follow the live-first and test-scope rules in
-  [testing-guidelines.md](../../../rules/standards/testing-guidelines.md).
+  [testing-guidelines.md](../../../rules/testing-guidelines.md).
 - Use `gopls rename` for symbol renames; then search tags, templates, reflection, JSON names, docs and help that the
   compiler cannot check. Build-configuration limits: [tools.md](tools.md#code-lookup-gopls-go-doc-pkggodev).
-- Internal renames and published API compatibility follow [quality.md](../../../rules/standards/quality.md#rules).
+- Internal renames and published API compatibility follow [quality.md](../../../rules/quality.md#rules).
 
 ## Modernize — old → new
 
@@ -61,4 +61,4 @@ duplicate keys and invalid UTF-8: check real payloads before switching. `omitzer
 ## goanalyze and golangci-lint
 
 Harness lint selection and configuration: [languages.md → Go](../../../docs/reference/languages.md#style-and-lint);
-suppression policy: [quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).
+suppression policy: [quality.md](../../../rules/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).

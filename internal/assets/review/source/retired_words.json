@@ -3,12 +3,12 @@
     "vendor": {
       "use": "agent",
       "why": "The CLI doing the work is an agent, separate from the provider hosting its endpoint.",
-      "source": "rules/harness/providers.md#naming"
+      "source": "rules/providers.md#naming"
     },
     "leg": {
       "use": "dispatch",
       "why": "Dispatch is the chosen name for a unit of agent work, including its fallback chain.",
-      "source": "rules/harness/providers.md#naming"
+      "source": "rules/providers.md#naming"
     }
   }
 }

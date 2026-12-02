@@ -14,7 +14,7 @@ import (
 // validRule is a well-formed entry each bad-field case changes in one place.
 func validRule() GateRule {
 	return GateRule{ID: "x-rule", Match: GateMatch{Git: &GitMatch{Verbs: []string{"add"}, Flags: []string{"-A"}}},
-		Decision: GateAdvise, Reason: "stage named files", Source: "rules/harness/workflow-tree.md"}
+		Decision: GateAdvise, Reason: "stage named files", Source: "rules/workflow-tree.md"}
 }
 
 func TestValidateRulesRefusesEachBadField(t *testing.T) {

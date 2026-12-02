@@ -52,7 +52,7 @@ is to not change behavior, so it earns no license to guess.
 
 ## Docstring brevity
 
-The ≤120-char / ≤2-line cap is canonical in `rules/standards/communication.md`; a bloated
+The ≤120-char / ≤2-line cap is canonical in `rules/communication.md`; a bloated
 docstring is over-engineering in prose, so it's in this lane. Say what the caller can't read
 from the signature. Before/after pairs + the public-API exception: `references/docstring-style.md`.
 

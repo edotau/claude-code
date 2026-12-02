@@ -13,7 +13,7 @@ IDENTIFY → RUN → READ output → VERIFY success → CLAIM
 
 ## Gate Sequence
 
-Order and owners: `rules/standards/quality.md` → Verification Order. These report labels follow that order.
+Order and owners: `rules/quality.md` → Verification Order. These report labels follow that order.
 
 1. **FORMAT/LINT:** `claude-code agents lint <files>`; fix yours with `claude-code agents format --path <files>`.
 2. **LIVE CHECK:** exercise the changed runnable flow on real input; say when not applicable.
@@ -32,7 +32,7 @@ Per-gate fixes:
 - **Format/lint:** fix the flagged lines and re-run.
 - **Live check:** trace the observed failure before changing code.
 - **Review:** resolve findings under the caller's fix bar.
-- **Scoped tests:** trace failures under `rules/standards/testing-guidelines.md` → TEST.
+- **Scoped tests:** trace failures under `rules/testing-guidelines.md` → TEST.
 - **Final pass:** trace the failure to its package, fix minimally, then repeat the relevant gates.
 
 ## Static checks and guard rules

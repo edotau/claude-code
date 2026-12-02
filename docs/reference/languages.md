@@ -6,11 +6,12 @@ scope: global
 
 One section per language. Each section's globs live in `rules/manifest.json` → `overrides` → this file → `sections`:
 the guidance hook injects only the section whose globs match the edited file, never by prompt words. Shared rules:
-`rules/standards/`.
+`rules/`.
 
 ## Go
 
-These conventions for `github.com/edotau/claude-code` override the general golang skill; `standards/` still applies.
+These conventions for `github.com/edotau/claude-code` override the general golang skill; the always-on `rules/` files
+still apply.
 Generic Go detail, read when a step needs it: `skills/golang/references/style.md`, `errors-testing.md`,
 `performance.md`, `services.md`, `tools.md`.
 
@@ -54,13 +55,13 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
   Register importer fixture rows in `TestMain`; missing rows fail.
 - Put `go test -c`, CPU/memory profiles and the test binary under scratch paths, using `-o`; never in the repo.
 - Use portable calls and runtime OS skips so Windows vet compiles. Shrink production timeouts through package vars
-  with proportional bounds. Seams, mocks and speed: `rules/standards/testing-guidelines.md` → A test must guard.
+  with proportional bounds. Seams, mocks and speed: `rules/testing-guidelines.md` → A test must guard.
 
 ### Style and lint
 
 - `claude-code review lint ./internal/<pkg>/...` runs goanalyze on packages; a repo with its own
   `.golangci.yml` gets golangci-lint, new issues since main.
-- Godoc follows `rules/standards/quality.md` → Comments; `Deprecated:` paragraphs are exempt.
+- Godoc follows `rules/quality.md` → Comments; `Deprecated:` paragraphs are exempt.
   Package narrative belongs in README/docs, not `doc.go`.
 - `goanalyze` (`internal/dev/goanalyze`, `bin/.goanalyze`) is this repo's lint and formatter: the analyzers and
   exclusions in `analyzers.go` and `filters.go` (including `modernize`, `gocognit` over 30) plus a gofmt/goimports
@@ -78,7 +79,7 @@ Terminal help and TUI rows stay on one line, ≤80 characters including the labe
 
 ## Python
 
-Extends `rules/standards/quality.md`.
+Extends `rules/quality.md`.
 
 - Use ruff (`ruff check --fix`, `ruff format`, 120 columns); annotate every function signature.
   Prefer `@dataclass(frozen=True)` or `typing.NamedTuple`.
@@ -109,7 +110,7 @@ Pop-and-restore changes process-global state visible to sibling threads and xdis
 
 ### Python tests
 
-Extends `rules/standards/testing-guidelines.md`.
+Extends `rules/testing-guidelines.md`.
 
 - Run scoped: `.venv/bin/python -m pytest <path> -x -v`, `-k '<name>'`, or a tier from `pytest.ini` (`-m unit`).
   Use the repo's test targets; full suites follow `quality.md` → Verification Order.
@@ -129,7 +130,7 @@ Extends `rules/standards/testing-guidelines.md`.
 
 ## TypeScript
 
-Extends `rules/standards/quality.md`.
+Extends `rules/quality.md`.
 
 - Keep `strict`; use `unknown` and narrow, never `any`. Non-null `!` needs a proof comment.
   No `@ts-ignore`; `@ts-expect-error` needs a reason and the main-session exception (`safety-scan` rule 4 refuses
@@ -142,7 +143,7 @@ Extends `rules/standards/quality.md`.
 
 ### TypeScript tests
 
-Extends `rules/standards/testing-guidelines.md`.
+Extends `rules/testing-guidelines.md`.
 
 - Read `package.json` scripts and use the repo's runner; never install a test tool for one run.
 - Scope checks: `npx tsc --noEmit -p <tsconfig>` (not one file), `npx eslint <files>`,

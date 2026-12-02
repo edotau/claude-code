@@ -9,7 +9,7 @@ Agent roles and the relay contract: `../SKILL.md` → Leaf types. Use the root m
 or model only when the task calls for one. Do not pin `dev`, `qa`, `prod` or a personal login based on historical
 measurements. Aliases come from `internal/assets/providers/defaults.json` and the vault overlay, resolved by
 `internal/routing/models`; `internal/assets/router/table.json` holds price/account rows and the Databricks tier buckets
-(the models an alias picks on a workspace; `rules/harness/providers.md` → Model selection).
+(the models an alias picks on a workspace; `rules/providers.md` → Model selection).
 
 A dispatch runs one task. `gemini` needs tools for file reads or search; use it for research. An
 OpenCode run may write outside its intended workdir: verify the actual tree and owned files.
@@ -22,7 +22,7 @@ silent. `ask --format stream-json` emits NDJSON events (`result` holds the envel
 `state/harness/dispatch/<id>.events.jsonl`); `--overlay '{"set":{"NAME":"VALUE"}}'` reaches every agent
 (credential-looking names refused unless using an allowed vault reference). Both `set` and the legacy `--env` flag
 refuse route endpoints, proxies, TLS and agent-config locations. `--overlay '{"host":"<h>"}'` runs the ask over ssh
-(`rules/harness/network.md`); `--overlay '{"agent":"claude"}' --live` holds one session open (also for `gemini`)
+(`rules/network.md`); `--overlay '{"agent":"claude"}' --live` holds one session open (also for `gemini`)
 and `agents send <id> "<task>"` feeds it (one turn in flight, ≤4 sessions). On a finished
 dispatch of any agent, `agents send <id> "<task>"` resumes its session and records the reply as a child dispatch.
 
@@ -53,7 +53,7 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
   error). A gated step is skipped; the order does not change.
 - **Overlay `fallback: none|pin|agents|all`** (default from `AGENT_ERROR_FALLBACK` in the shell or vault env, else
   `agents` for a bare top-level unconfined ask and `none` for a dispatched child or overlay-confined ask;
-  `rules/harness/providers.md` → Fallback): `none` runs the requested target only and exits non-zero with the reason,
+  `rules/providers.md` → Fallback): `none` runs the requested target only and exits non-zero with the reason,
   `pin` stops after the agent's pin, `agents` also walks other agents, `all` is the full order ending on Claude; review
   never falls back to Claude. Set `fallback: none` explicitly when a call must not change routes. A non-empty
   `fallback` goes on the `Ran on:` line.
@@ -62,14 +62,14 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
   A run that ended on another step reads `ask: ran on <agent> · <account> · <model> · fallback from <requested>
   (<first reason>)`; the envelope carries `requested`. Codex asked for a model its workspace cannot serve over
   Responses fails the `wire` check instead of running another model.
-- **Pins**: `claude-code <agent> profile <p>` keeps that agent on one profile; model order: `rules/harness/agent.md` →
+- **Pins**: `claude-code <agent> profile <p>` keeps that agent on one profile; model order: `rules/agent.md` →
   Model precedence; `gateway resolve <a> --model auto --task F [--tools]` prints the pick and why. Overlay `profile`
   pins with `fallback: none` and leads (still falling back) with any other explicit `fallback`; `auto` is valid only
   as overlay `profile`.
   Without a fresh listing an untyped Databricks run takes the row's tier model and says so; with one it takes
   the ranked pick, so the model can change after a listing refresh.
 - A `<agent>: session profile … cannot serve …; using <x>` line is the credential route, not a fallback: report
-  `fallback: none`. Copilot-on-Databricks: `rules/harness/agent.md` → Dispatch behavior.
+  `fallback: none`. Copilot-on-Databricks: `rules/agent.md` → Dispatch behavior.
 
 ## Verify and compare
 

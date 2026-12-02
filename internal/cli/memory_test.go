@@ -568,7 +568,7 @@ func TestMemoryStrayRejectedBeforeFlags(t *testing.T) {
 
 // TestSkillVerbsArePublicCLIVerbs checks every verb persistent-memory.md names is dispatchable via memorySubcommands.
 func TestSkillVerbsArePublicCLIVerbs(t *testing.T) {
-	path := filepath.Join("..", "..", "rules", "harness", "persistent-memory.md")
+	path := filepath.Join("..", "..", "rules", "persistent-memory.md")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

@@ -47,12 +47,12 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   (`worktree.baseRef: head` from a primary checkout, or a collector's HEAD), never from `main`, for each writer, the
   main session's own edits included; each lane lands on its own.
 - **Lane hand-back:** each subagent edits only its owned files and runs only static checks; leaves run no test
-  (`rules/standards/quality.md` → Verification Order). When commits are authorized, Claude-type leaves commit their
+  (`rules/quality.md` → Verification Order). When commits are authorized, Claude-type leaves commit their
   named files in-lane (`worktree commit --task <id> -m <msg> <files>`); relay types (`codex`, `copilot`, `gemini`,
   `opencode`, `coworker`) hand back uncommitted for the main session to commit in-lane. An owner's in-session "no
   commits" overrides both: nothing commits and lanes stay unlanded in their worktrees.
 - **Lane gate, land, then head test (R23):** static checks and the review loop finish first
-  (`rules/standards/quality.md` → Completion); collector lanes get one review on their combined diff.
+  (`rules/quality.md` → Completion); collector lanes get one review on their combined diff.
   `claude-code worktree land <lane>` rebases onto the working-branch head when it moved, runs the scoped gate
   (build, `go vet`, lint and changed-package tests; `--full-verify` selects the full gate), checks the review ledger
   and fast-forwards. A land that finds the land lock held is staged, never left
@@ -70,7 +70,7 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 
 Stop at the requested boundary: an edit or review is not authorization to land or commit (`CLAUDE.md` hard rule 5).
 For an authorized landing, run `git status` first and read any change a peer made since you last looked, then
-follow Worktrees above. Leaves run no tests; land and head checks follow `rules/standards/testing-guidelines.md` →
+follow Worktrees above. Leaves run no tests; land and head checks follow `rules/testing-guidelines.md` →
 Several worktrees, without an extra ad hoc test chain.
 
 Before committing, separate your changes from pre-existing dirt and inspect the selected and staged diffs for
@@ -103,7 +103,7 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 owner or a peer: never revert, overwrite, reformat or "clean up" it, even when it fails a gate. Build on it and report
 blockers. A peer's edits or claims (a claim is a session's record of the files it is editing: `claude-code agents tree
 --files`) get a notice, never a staging or commit refusal. Before committing, read each `notice (…)` or `local <branch>
-diverged` line that the worktree hooks add to your context (`rules/harness/hooks.md` → worktree-claim-check,
+diverged` line that the worktree hooks add to your context (`rules/hooks.md` → worktree-claim-check,
 worktree-busy): leave the named files alone and message their holder (R33;
 `skills/subagent-workflows/references/agent-runtime.md` → Messages); an
 inactive holder's files are inherited and finished (R38).

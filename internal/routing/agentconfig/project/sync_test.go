@@ -536,9 +536,9 @@ func TestCheckWritesNothing(t *testing.T) {
 // Always-on standards (no `paths:`) are appended under `## Standards` with H1s demoted; scoped ones stay out.
 func TestSyncRendersAlwaysOnStandardsOnly(t *testing.T) {
 	home, claude := newDocsHarness(t)
-	projectWriteFile(t, filepath.Join(claude, "rules", "standards", "b.md"), "# Bee\n\nbee rule\n\n```\n# keep\n```\n")
-	projectWriteFile(t, filepath.Join(claude, "rules", "standards", "a.md"), "---\nname: x\n---\n\n# Ay\n\nay rule\n")
-	projectWriteFile(t, filepath.Join(claude, "rules", "standards", "scoped.md"), "---\npaths:\n  - \"**/*.md\"\n---\n\n# Scoped\n\nscoped rule\n")
+	projectWriteFile(t, filepath.Join(claude, "rules", "b.md"), "# Bee\n\nbee rule\n\n```\n# keep\n```\n")
+	projectWriteFile(t, filepath.Join(claude, "rules", "a.md"), "---\nname: x\n---\n\n# Ay\n\nay rule\n")
+	projectWriteFile(t, filepath.Join(claude, "rules", "scoped.md"), "---\npaths:\n  - \"**/*.md\"\n---\n\n# Scoped\n\nscoped rule\n")
 	if code := Sync(Options{Out: io.Discard}); code != 0 {
 		t.Fatalf("Sync exit = %d, want 0", code)
 	}
@@ -553,7 +553,7 @@ func TestSyncRendersAlwaysOnStandardsOnly(t *testing.T) {
 	if strings.Contains(got, "scoped rule") {
 		t.Error("paths-scoped standard was rendered")
 	}
-	projectWriteFile(t, filepath.Join(claude, "rules", "standards", "a.md"), "# Ay\n\nchanged\n")
+	projectWriteFile(t, filepath.Join(claude, "rules", "a.md"), "# Ay\n\nchanged\n")
 	if code := Sync(Options{Check: true, Out: io.Discard}); code == 0 {
 		t.Error("--check after a standards edit = 0, want drift")
 	}

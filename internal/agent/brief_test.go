@@ -381,7 +381,7 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile("rules/harness/hooks.md", "---\nwhen: editing hooks\npaths:\n  - \"internal/hooks/**\"\n---\n# Hooks\n")
+	writeFile("rules/hooks.md", "---\nwhen: editing hooks\npaths:\n  - \"internal/hooks/**\"\n---\n# Hooks\n")
 	writeFile("docs/reference/hook-details.md", "---\nwhen: hook matrix detail\npaths:\n  - \"internal/hooks/**\"\n---\n# Hook details\n")
 	writeFile("skills/golang/SKILL.md", "---\nname: golang\ndescription: Go patterns.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n")
 
@@ -393,7 +393,7 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Instruction index:",
-		"rules/harness/hooks.md",
+		"rules/hooks.md",
 		"docs/reference/hook-details.md",
 		"skills/golang/SKILL.md",
 	} {
@@ -411,7 +411,7 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 	if !strings.Contains(extBrief, "skills/golang/SKILL.md") {
 		t.Errorf("external brief missing global skill:\n%s", extBrief)
 	}
-	for _, drop := range []string{"rules/harness/hooks.md", "docs/reference/hook-details.md"} {
+	for _, drop := range []string{"rules/hooks.md", "docs/reference/hook-details.md"} {
 		if strings.Contains(extBrief, drop) {
 			t.Errorf("external brief leaked harness doc %q:\n%s", drop, extBrief)
 		}

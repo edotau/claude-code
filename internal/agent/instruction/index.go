@@ -185,7 +185,7 @@ func ruleRows(root string) ([]Row, error) {
 		if len(globs) == 0 {
 			return nil
 		}
-		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs, Scope: ruleScope(root, p, fm)})
+		rows = append(rows, Row{Kind: KindRule, Need: cleanText(fm["when"]), File: p, Globs: globs, Scope: ruleScope(fm)})
 		return nil
 	})
 	if os.IsNotExist(err) {
@@ -194,15 +194,8 @@ func ruleRows(root string) ([]Row, error) {
 	return rows, err
 }
 
-func ruleScope(root, p string, fm map[string]any) string {
-	if s := cleanText(fm["scope"]); s != "" {
-		return s
-	}
-	if rel, err := filepath.Rel(root, p); err == nil && strings.HasPrefix(filepath.ToSlash(rel), "rules/harness/") {
-		return "harness"
-	}
-	return ""
-}
+// ruleScope is a rule's frontmatter scope (`harness` limits it to the harness checkout); empty means global.
+func ruleScope(fm map[string]any) string { return cleanText(fm["scope"]) }
 
 // refGlobs is a reference's frontmatter paths, else the union of its manifest section globs.
 func refGlobs(root, p string, fm map[string]any, m Manifest) []string {

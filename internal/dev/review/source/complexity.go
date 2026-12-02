@@ -14,7 +14,7 @@ import (
 	"sync"
 )
 
-// Size caps from rules/standards/quality.md, shared with the diff scope gate.
+// Size caps from rules/quality.md, shared with the diff scope gate.
 const (
 	CapFileLines     = 1200
 	CapTestFileLines = 1500
@@ -142,7 +142,7 @@ func analyzeFileComplexity(path string, th thresholds) (*fileResult, error) {
 	return complexityContent(path, string(data), lang, th)
 }
 
-// testFileLines is the file-length cap of a Go test file (rules/standards/quality.md); 0 for any other path.
+// testFileLines is the file-length cap of a Go test file (rules/quality.md); 0 for any other path.
 func testFileLines(path string) int {
 	if strings.HasSuffix(path, "_test.go") {
 		return CapTestFileLines

@@ -17,7 +17,7 @@ func TestGuidanceHooksAdvisoryAndDedup(t *testing.T) {
 	writeFixture(t, root, "docs/reference/languages.md",
 		"---\nwhen: writing code\n---\n# Languages\n\n## Python\n\nNever prefix variables with leading underscore.\n")
 	// Claude Code loads rules/ path rules natively, so the hook must not repeat this one for a Claude session.
-	writeFixture(t, root, "rules/harness/py.md", "---\nwhen: Python\npaths:\n  - \"**/*.py\"\n---\n# Py\n\n## Native\nNative-loaded rule body.\n")
+	writeFixture(t, root, "rules/py.md", "---\nwhen: Python\npaths:\n  - \"**/*.py\"\n---\n# Py\n\n## Native\nNative-loaded rule body.\n")
 	writeFixture(t, root, "skills/naming/SKILL.md", "---\nname: naming\ndescription: Python naming.\n---\n# Naming\n\n## Underscore rule\nCheck python naming underscore rule.\n")
 	if _, err := instruction.RebuildDB(root, true); err != nil {
 		t.Fatalf("RebuildDB: %v", err)

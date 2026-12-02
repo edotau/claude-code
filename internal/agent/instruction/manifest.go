@@ -111,9 +111,8 @@ func DefaultManifest() Manifest {
 		Enabled: &on,
 		Budgets: Budgets{MainChars: 3000, BriefChars: 4000, PathChars: 2500, MaxSections: 4},
 		Sources: []SourceSpec{
-			{Glob: "rules/standards/*.md", Tier: TierCore, Scope: "global", Priority: 100, Native: true},
 			{Glob: "docs/reference/languages.md", Tier: TierPathOnly, Scope: "global", Priority: 90},
-			{Glob: "rules/harness/*.md", Tier: TierPath, Scope: "harness", Priority: 80, Native: true},
+			{Glob: "rules/*.md", Tier: TierPath, Scope: "global", Priority: 80, Native: true},
 			{Glob: "skills/*/SKILL.md", Tier: TierRecall, Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
 			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60,
 				Exclude: []string{"skills/synced/**", "skills/golang/references/**"}},

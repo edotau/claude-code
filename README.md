@@ -36,7 +36,7 @@ is, uncommitted edits included. `claude-code install --dry-run` previews all of 
 resets `settings.json` to the template (a backup is written first). Deleting the clone leaves behind the agent CLIs
 and host tools it installed, the files `agents sync` wrote into each agent CLI's home, the vault key in the OS
 keyring and, on a Mac, the clipboard launch agent. Fresh machine and install options:
-[`rules/harness/settings-management.md`](rules/harness/settings-management.md).
+[`rules/settings-management.md`](rules/settings-management.md).
 
 ## Five-minute tour
 
@@ -79,10 +79,10 @@ Pass `--pool <set>` (or `--overlay '{"pool":"..."}'`, default from `routing.pool
 `hybrid` (OpenCode, Copilot) · `auto` (every ready slot), or pass `--agent <name>` (`claude`, `codex`, `gemini`,
 `opencode`, `copilot`, `pi`) to pin one agent while still rotating across its ready profiles. Tools
 are on by default; `"tools":false` turns them off (enforcement differs per agent, see Safety). Batches, retries, remote
-hosts and reviews: `claude-code agents ask -h` and [`rules/harness/agent.md`](rules/harness/agent.md). Examples:
+hosts and reviews: `claude-code agents ask -h` and [`rules/agent.md`](rules/agent.md). Examples:
 [`skills/subagent-workflows/references/agent-verbs.md`](skills/subagent-workflows/references/agent-verbs.md).
 In-session fan-out:
-[`rules/harness/workflow-tree.md`](rules/harness/workflow-tree.md) → Workflow.
+[`rules/workflow-tree.md`](rules/workflow-tree.md) → Workflow.
 
 ## Providers and credentials
 
@@ -92,15 +92,15 @@ selects a launch's profile and `claude-code vault ls providers` shows credential
 secrets only in the encrypted vault (`claude-code vault set`)**, never in a plain file or `settings.json`; a provider
 may read a credential you supply through `auth.command`, `auth.file` or the environment.
 The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. Commands, file shape, naming and
-routing: [`rules/harness/providers.md`](rules/harness/providers.md). Credential order and the Databricks menu sync:
-[`rules/harness/credentials-proxy.md`](rules/harness/credentials-proxy.md).
+routing: [`rules/providers.md`](rules/providers.md). Credential order and the Databricks menu sync:
+[`rules/credentials-proxy.md`](rules/credentials-proxy.md).
 
 ## Safety
 
 The guards are Claude Code hooks (`internal/hooks/safety/`, `internal/hooks/wthook/`) and a permission layer for the
 other agent CLIs (`internal/agent/`). "Main" is the interactive session you drive; a "leaf" is a dispatched agent or
-subagent. Per-hook matrix: [`rules/harness/hooks.md`](rules/harness/hooks.md).
-For Git and commit-message rules, see [`rules/harness/workflow-tree.md`](rules/harness/workflow-tree.md).
+subagent. Per-hook matrix: [`rules/hooks.md`](rules/hooks.md).
+For Git and commit-message rules, see [`rules/workflow-tree.md`](rules/workflow-tree.md).
 
 | Situation | What happens | Applies to |
 | --- | --- | --- |
@@ -162,7 +162,7 @@ make audit                 # everything, including the pre-ship tests; run befor
 ```
 
 `git push` runs no gate and CI is off. `settings.json` is yours; see
-[`rules/harness/settings-management.md`](rules/harness/settings-management.md). `make help` lists the main targets.
+[`rules/settings-management.md`](rules/settings-management.md). `make help` lists the main targets.
 
 ## License
 
