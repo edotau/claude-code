@@ -98,7 +98,7 @@ func RebuildDBContext(ctx context.Context, root string, force bool) (BuildStats,
 	totalBytes := sectionBytes(sections)
 	if gotFP, gotStamp, at := dbMeta(dbPath); !force && gotFP == fp {
 		if gotStamp != stamp || !stampFresh(at) { // same content: record the stamp so the next prompts skip this check
-			err = setStamp(dbPath, stamp)
+			err = setStamp(ctx, dbPath, stamp)
 		}
 		return BuildStats{Path: dbPath, Files: filesCount, Sections: len(sections), Bytes: totalBytes, Fingerprint: fp}, err
 	}
@@ -167,7 +167,8 @@ var stampTTL = 10 * time.Minute
 // stampFresh reports whether a content check stored at unix second at is younger than stampTTL.
 func stampFresh(at string) bool {
 	sec, err := strconv.ParseInt(at, 10, 64)
-	return err == nil && time.Since(time.Unix(sec, 0)) < stampTTL
+	age := time.Since(time.Unix(sec, 0))
+	return err == nil && age >= 0 && age < stampTTL // a future time (clock stepped back) is never fresh
 }
 
 // metaValue is meta[key], "" when absent or unreadable.
@@ -180,13 +181,13 @@ func metaValue(ctx context.Context, db *sql.DB, key string) string {
 }
 
 // setStamp records stamp on an otherwise unchanged db.
-func setStamp(dbPath, stamp string) error {
+func setStamp(ctx context.Context, dbPath, stamp string) error {
 	db, err := sqlite.Open(dbPath, sqlite.Options{})
 	if err != nil {
 		return fmt.Errorf("open guidance db: %w", err)
 	}
 	defer db.Close()
-	_, err = db.ExecContext(context.Background(), `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?), (?, ?)`,
+	_, err = db.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?), (?, ?)`,
 		metaStamp, stamp, metaStampAt, strconv.FormatInt(time.Now().Unix(), 10))
 	return err
 }

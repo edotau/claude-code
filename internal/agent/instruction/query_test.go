@@ -64,6 +64,7 @@ func TestSearchPicksUpSourceEdits(t *testing.T) {
 	if _, got, at := dbMeta(DBPath(root)); got != want || !stampFresh(at) {
 		t.Fatalf("stored stamp = %q at %q, want the fresh source stamp %q the next search can trust", got, at, want)
 	}
+	assertStampFastPath(t, root, find)
 	writeRel(t, root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Quokka care.\n---\n# Alpha\n\n## Quokka handling\nFeed the quokka second, after the wombat.\n")
 	writeRel(t, root, "skills/beta/SKILL.md", "---\nname: beta\ndescription: Numbat care.\n---\n# Beta\n\n## Numbat schedule\nNumbats wake at dawn.\n")
 	if got := find("quokka handling steps"); !strings.Contains(got, "after the wombat") {
@@ -71,6 +72,30 @@ func TestSearchPicksUpSourceEdits(t *testing.T) {
 	}
 	if got := find("numbat schedule today"); !strings.Contains(got, "Numbats wake at dawn.") {
 		t.Errorf("search after an added file = %q, want the new section", got)
+	}
+}
+
+// assertStampFastPath makes a same-size, same-mtime edit: served from the index until the stamp expires, then found.
+func assertStampFastPath(t *testing.T, root string, find func(string) string) {
+	t.Helper()
+	alpha := filepath.Join(root, "skills", "alpha", "SKILL.md")
+	info, err := os.Stat(alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRel(t, root, "skills/alpha/SKILL.md", "---\nname: alpha\ndescription: Quokka care.\n---\n# Alpha\n\n## Quokka handling\nFeed the quokka FIRST.\n")
+	if err := os.Chtimes(alpha, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if got := find("quokka handling steps"); !strings.Contains(got, "quokka first.") {
+		t.Fatalf("search on an unchanged stamp = %q, want the indexed text (content check skipped)", got)
+	}
+	ttl := stampTTL
+	stampTTL = 0
+	got := find("quokka handling steps")
+	stampTTL = ttl
+	if !strings.Contains(got, "quokka FIRST.") {
+		t.Fatalf("search after the stamp expired = %q, want the content check to find the edit", got)
 	}
 }
 
