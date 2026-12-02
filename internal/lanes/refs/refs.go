@@ -1,0 +1,470 @@
+// Package refs is the single-writer atomic Git ref coordinator for Lanes v2.
+package refs
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// Ref namespace prefixes and worktree base ref path.
+const (
+	QueuePrefix     = "refs/land-queue/"
+	LanesPrefix     = "refs/lanes/"
+	WorktreeBaseRef = "refs/worktree/lane/base"
+	ZeroOID         = "0000000000000000000000000000000000000000"
+)
+
+// Op identifies the atomic ref mutation kind.
+type Op uint8
+
+// Atomic ref mutation operations.
+const (
+	OpUpdate Op = iota
+	OpDelete
+	OpCreate
+)
+
+// String returns the git update-ref command verb for op.
+func (op Op) String() string {
+	switch op {
+	case OpUpdate:
+		return "update"
+	case OpDelete:
+		return "delete"
+	case OpCreate:
+		return "create"
+	default:
+		return fmt.Sprintf("Op(%d)", op)
+	}
+}
+
+// Update describes a single ref change within an atomic transaction.
+type Update struct {
+	Op     Op
+	Ref    string
+	NewOID string
+	OldOID string
+}
+
+// Failure pairs a rejected Update with its underlying cause.
+type Failure struct {
+	Update Update
+	Err    error
+}
+
+// Error formats the failing ref update and cause.
+func (f Failure) Error() string {
+	return fmt.Sprintf("%s %s: %v", f.Update.Op, f.Update.Ref, f.Err)
+}
+
+// Unwrap returns the underlying failure error.
+func (f Failure) Unwrap() error { return f.Err }
+
+// BatchError reports one or more ref update failures from a transaction.
+type BatchError struct {
+	Failures []Failure
+}
+
+// Error joins all failure descriptions in the batch.
+func (e *BatchError) Error() string {
+	if e == nil || len(e.Failures) == 0 {
+		return "refs: batch update failed"
+	}
+	parts := make([]string, len(e.Failures))
+	for i, f := range e.Failures {
+		parts[i] = f.Error()
+	}
+	return "refs: " + strings.Join(parts, "; ")
+}
+
+// Unwrap returns the underlying errors for errors.Is / errors.As traversal.
+func (e *BatchError) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
+	errs := make([]error, len(e.Failures))
+	for i, f := range e.Failures {
+		errs[i] = f.Err
+	}
+	return errs
+}
+
+// Entry is one ref name and object ID returned by ListPrefix.
+type Entry struct {
+	Ref string
+	OID string
+}
+
+// TargetSlug converts a branch name into a safe single ref path segment.
+func TargetSlug(branch string) string {
+	s := strings.TrimSpace(branch)
+	s = strings.TrimPrefix(s, "refs/heads/")
+	s = strings.Trim(s, "/")
+	if s == "" || s == "." || s == ".." || strings.Contains(s, "..") {
+		return "HEAD"
+	}
+	var b strings.Builder
+	for _, r := range strings.ReplaceAll(s, "/", "--") {
+		if isUnsafeRefRune(r) {
+			b.WriteByte('-')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSuffix(strings.Trim(b.String(), "."), ".lock")
+	return cmp.Or(out, "HEAD")
+}
+
+func isUnsafeRefRune(r rune) bool {
+	return r <= 0x20 || r == 0x7f || strings.ContainsRune("~^:?*[\\@{", r)
+}
+
+// QueuePrefixFor returns the land-queue namespace prefix for target.
+func QueuePrefixFor(target string) string {
+	return QueuePrefix + TargetSlug(target) + "/"
+}
+
+// QueueRef formats the monotonic queue ref for target, lane, and nanosecond timestamp.
+func QueueRef(target, lane string, tsNano int64) string {
+	return fmt.Sprintf("%s%020d-%s", QueuePrefixFor(target), max(tsNano, 0), TargetSlug(lane))
+}
+
+// LandedRef returns the landed receipt ref for lane.
+func LandedRef(lane string) string {
+	return LanesPrefix + TargetSlug(lane) + "/landed"
+}
+
+// ListPrefix lists refs under prefix using GIT_OPTIONAL_LOCKS=0, sorted lexicographically by Ref.
+func ListPrefix(ctx context.Context, dir, prefix string) ([]Entry, error) {
+	if strings.TrimSpace(prefix) == "" {
+		return nil, errors.New("refs: empty prefix")
+	}
+	out, err := execGit(ctx, dir, nil, true, "for-each-ref", "--format=%(refname)%00%(objectname)", prefix)
+	if err != nil {
+		return nil, err
+	}
+	return parseEntries(out), nil
+}
+
+func parseEntries(out string) []Entry {
+	var entries []Entry
+	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		if ref, oid, ok := strings.Cut(line, "\x00"); ok && ref != "" && oid != "" {
+			entries = append(entries, Entry{Ref: ref, OID: strings.TrimSpace(oid)})
+		}
+	}
+	slices.SortFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Ref, b.Ref) })
+	return entries
+}
+
+// UpdateDirect runs a one-shot atomic update-ref transaction without a long-lived Writer.
+func UpdateDirect(ctx context.Context, dir string, updates ...Update) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	if err := validateUpdates(updates); err != nil {
+		return err
+	}
+	if err := runTransaction(ctx, dir, updates); err != nil {
+		return isolateUpdateFailure(ctx, dir, updates, err)
+	}
+	return nil
+}
+
+// coalesceWindow is the batch collection window for the single-writer actor.
+const coalesceWindow = 2 * time.Millisecond
+
+// ErrWriterClosed indicates Submit was called on a closed Writer.
+var ErrWriterClosed = errors.New("refs: writer closed")
+
+type writeReq struct {
+	ctx     context.Context
+	updates []Update
+	reply   chan error
+}
+
+// Writer coordinates atomic ref updates through a single background actor goroutine.
+type Writer struct {
+	dir     string
+	reqs    chan writeReq
+	stop    chan struct{}
+	done    chan struct{}
+	closeMu sync.Once
+}
+
+// NewWriter spawns the single-writer actor goroutine for git repository dir.
+func NewWriter(dir string) *Writer {
+	w := &Writer{
+		dir:  dir,
+		reqs: make(chan writeReq, 64),
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	go w.loop()
+	return w
+}
+
+// Submit sends updates to the single-writer actor and waits for completion or ctx cancellation.
+func (w *Writer) Submit(ctx context.Context, updates ...Update) error {
+	if len(updates) == 0 {
+		return ctx.Err()
+	}
+	if err := validateUpdates(updates); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	req := writeReq{ctx: ctx, updates: slices.Clone(updates), reply: make(chan error, 1)}
+	select {
+	case <-w.stop:
+		return ErrWriterClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	case w.reqs <- req:
+	}
+	select {
+	case err := <-req.reply:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Close stops accepting new requests, flushes queued batches, and waits for the actor to exit.
+func (w *Writer) Close() error {
+	w.closeMu.Do(func() { close(w.stop) })
+	<-w.done
+	return nil
+}
+
+func (w *Writer) loop() {
+	defer close(w.done)
+	for {
+		select {
+		case <-w.stop:
+			w.drainRemaining()
+			return
+		case first := <-w.reqs:
+			w.processBatch(w.collectBatch(first))
+		}
+	}
+}
+
+func (w *Writer) collectBatch(first writeReq) []writeReq {
+	batch := []writeReq{first}
+	timer := time.NewTimer(coalesceWindow)
+	defer timer.Stop()
+	for {
+		select {
+		case req := <-w.reqs:
+			batch = append(batch, req)
+		case <-w.stop:
+			return w.appendQueued(batch)
+		case <-timer.C:
+			return batch
+		}
+	}
+}
+
+func (w *Writer) appendQueued(batch []writeReq) []writeReq {
+	for {
+		select {
+		case req := <-w.reqs:
+			batch = append(batch, req)
+		default:
+			return batch
+		}
+	}
+}
+
+func (w *Writer) drainRemaining() {
+	if batch := w.appendQueued(nil); len(batch) > 0 {
+		w.processBatch(batch)
+	}
+}
+
+func (w *Writer) processBatch(batch []writeReq) {
+	active := make([]writeReq, 0, len(batch))
+	var combined []Update
+	for _, req := range batch {
+		if err := req.ctx.Err(); err != nil {
+			req.reply <- err
+			continue
+		}
+		active = append(active, req)
+		combined = append(combined, req.updates...)
+	}
+	if len(active) == 0 {
+		return
+	}
+	if !hasDuplicateRef(combined) {
+		if err := runTransaction(context.Background(), w.dir, combined); err == nil {
+			for _, req := range active {
+				req.reply <- nil
+			}
+			return
+		}
+	}
+	for _, req := range active {
+		if err := req.ctx.Err(); err != nil {
+			req.reply <- err
+			continue
+		}
+		req.reply <- UpdateDirect(req.ctx, w.dir, req.updates...)
+	}
+}
+
+func hasDuplicateRef(updates []Update) bool {
+	seen := make(map[string]struct{}, len(updates))
+	for _, u := range updates {
+		if _, dup := seen[u.Ref]; dup {
+			return true
+		}
+		seen[u.Ref] = struct{}{}
+	}
+	return false
+}
+
+func validateUpdates(updates []Update) error {
+	seen := make(map[string]struct{}, len(updates))
+	for _, u := range updates {
+		if err := validateOne(u); err != nil {
+			return &BatchError{Failures: []Failure{{Update: u, Err: err}}}
+		}
+		if _, dup := seen[u.Ref]; dup {
+			err := fmt.Errorf("duplicate ref %q in transaction", u.Ref)
+			return &BatchError{Failures: []Failure{{Update: u, Err: err}}}
+		}
+		seen[u.Ref] = struct{}{}
+	}
+	return nil
+}
+
+func isZeroOID(oid string) bool { return oid == "" || oid == ZeroOID }
+
+func validateOne(u Update) error {
+	if !strings.HasPrefix(u.Ref, "refs/") || strings.Contains(u.Ref, "\x00") {
+		return fmt.Errorf("invalid ref %q: must start with refs/", u.Ref)
+	}
+	if strings.Contains(u.NewOID, "\x00") || strings.Contains(u.OldOID, "\x00") {
+		return errors.New("invalid OID containing NUL")
+	}
+	return validateOpOIDs(u)
+}
+
+func validateOpOIDs(u Update) error {
+	switch u.Op {
+	case OpUpdate:
+		if isZeroOID(u.NewOID) {
+			return errors.New("OpUpdate requires non-zero NewOID")
+		}
+	case OpCreate:
+		if isZeroOID(u.NewOID) || !isZeroOID(u.OldOID) {
+			return errors.New("OpCreate requires non-zero NewOID and empty/zero OldOID")
+		}
+	case OpDelete:
+		if !isZeroOID(u.NewOID) {
+			return errors.New("OpDelete prohibits non-zero NewOID")
+		}
+	default:
+		return fmt.Errorf("unknown op %d", u.Op)
+	}
+	return nil
+}
+
+func encodeStdin(updates []Update, commit bool) []byte {
+	var b bytes.Buffer
+	b.WriteString("start\x00")
+	for _, u := range updates {
+		switch u.Op {
+		case OpUpdate:
+			fmt.Fprintf(&b, "update %s\x00%s\x00%s\x00", u.Ref, u.NewOID, u.OldOID)
+		case OpCreate:
+			fmt.Fprintf(&b, "create %s\x00%s\x00", u.Ref, u.NewOID)
+		case OpDelete:
+			fmt.Fprintf(&b, "delete %s\x00%s\x00", u.Ref, u.OldOID)
+		}
+	}
+	b.WriteString("prepare\x00")
+	if commit {
+		b.WriteString("commit\x00")
+	} else {
+		b.WriteString("abort\x00")
+	}
+	return b.Bytes()
+}
+
+func runTransaction(ctx context.Context, dir string, updates []Update) error {
+	_, err := execGit(ctx, dir, encodeStdin(updates, true), false, "update-ref", "--stdin", "-z")
+	return err
+}
+
+func isolateUpdateFailure(ctx context.Context, dir string, updates []Update, txErr error) error {
+	if len(updates) == 1 {
+		return &BatchError{Failures: []Failure{{Update: updates[0], Err: txErr}}}
+	}
+	var failures []Failure
+	for _, u := range updates {
+		if _, err := execGit(ctx, dir, encodeStdin([]Update{u}, false), false, "update-ref", "--stdin", "-z"); err != nil {
+			failures = append(failures, Failure{Update: u, Err: err})
+		}
+	}
+	if len(failures) == 0 {
+		for _, u := range updates {
+			if matched, ok := strings.CutPrefix(txErr.Error(), "git "); ok && strings.Contains(matched, u.Ref) {
+				failures = append(failures, Failure{Update: u, Err: txErr})
+			}
+		}
+	}
+	if len(failures) == 0 {
+		failures = append(failures, Failure{Update: updates[0], Err: txErr})
+	}
+	return &BatchError{Failures: failures}
+}
+
+var baseGitFlags = []string{
+	"-c", "gc.auto=0",
+	"-c", "maintenance.auto=false",
+	"-c", "core.filesRefLockTimeout=1000",
+	"-c", "core.packedRefsTimeout=3000",
+	"-c", "GIT_TERMINAL_PROMPT=0",
+}
+
+func execGit(ctx context.Context, dir string, stdin []byte, noOptionalLocks bool, args ...string) (string, error) {
+	full := make([]string, 0, len(baseGitFlags)+len(args)+2)
+	if dir != "" {
+		full = append(full, "-C", dir)
+	}
+	full = append(full, baseGitFlags...)
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, "git", full...)
+	env := append(proc.GitEnv(), "GIT_TERMINAL_PROMPT=0")
+	if noOptionalLocks {
+		env = append(env, "GIT_OPTIONAL_LOCKS=0")
+	}
+	cmd.Env = env
+	cmd.WaitDelay = proc.ExecWaitDelay
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var out, errb strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
