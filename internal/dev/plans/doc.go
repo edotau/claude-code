@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,6 +156,9 @@ func MarkLane(planPath, taskID, lane, sha string) (wrote bool, err error) {
 	return wrote && err == nil, err
 }
 
+// progressLead is IN_PROGRESS leading a "- leaf:" line; clearing it leaves "leaf:" at the continuation indent.
+var progressLead = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`—\s*IN_PROGRESS\s+-\s+`) })
+
 // Awaiting lists p's IN_PROGRESS tasks whose leaf has handed back (no live claim): main must mark DONE or CANCELED.
 func Awaiting(p Plan) []string {
 	var ids []string
@@ -164,4 +168,24 @@ func Awaiting(p Plan) []string {
 		}
 	}
 	return ids
+}
+
+// markInProgress moves the " - leaf:" owner part to a line under the task id, led by mark; else mark ends the task.
+func markInProgress(lines []string, t Task, mark string) []string {
+	pad := strings.Repeat(" ", strings.Index(lines[t.Start], "[")) // under the checkbox, as the owner asked
+	mark = strings.TrimSpace(mark)
+	for i := t.Start; i <= t.End; i++ {
+		before, after, ok := strings.Cut(lines[i], " - leaf:")
+		if !ok {
+			continue
+		}
+		before = strings.TrimRight(before, " \t")
+		if after = strings.TrimSpace(after); after == "" && i < t.End { // already wrapped: "- leaf:" ends the line
+			lines[i], lines[i+1] = before, pad+mark+" - leaf: "+strings.TrimSpace(lines[i+1])
+			return lines
+		}
+		return slices.Concat(lines[:i], []string{before, pad + mark + " - leaf: " + after}, lines[i+1:])
+	}
+	lines[t.End] = appendSuffix(lines[t.End], " "+mark)
+	return lines
 }

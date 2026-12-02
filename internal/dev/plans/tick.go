@@ -194,7 +194,7 @@ func protectTaskContinuations(lines []string) []string {
 
 // removeNotes drops every claim, partly-landed, reopened, lane and IN_PROGRESS mark across t's line span.
 func removeNotes(lines []string, t Task) []string {
-	for _, re := range []*regexp.Regexp{partialRe(), reopenRe(), laneRe(), progressRe()} { // a claim clear keeps IN_PROGRESS
+	for _, re := range []*regexp.Regexp{partialRe(), reopenRe(), laneRe(), progressLead(), progressRe()} { // a claim clear keeps IN_PROGRESS
 		lines = dropComments(lines, t, re)
 	}
 	return removeClaims(lines, t)
@@ -312,10 +312,13 @@ func claimTask(planPath, taskID, text, mark string) error {
 			lost = t.Claim != text
 			return lines
 		}
+		end := t.End
 		if mark != "" && open(t) && !t.InProgress { // a done or struck task is never marked IN_PROGRESS
-			lines[t.End] = appendSuffix(lines[t.End], mark)
+			n := len(lines)
+			lines = markInProgress(lines, t, mark)
+			end += len(lines) - n
 		}
-		lines[t.End] = appendSuffix(lines[t.End], " <!-- "+text+" -->")
+		lines[end] = appendSuffix(lines[end], " <!-- "+text+" -->")
 		return lines
 	})
 	if err == nil && lost {
