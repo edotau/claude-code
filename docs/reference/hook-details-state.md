@@ -6,7 +6,7 @@ paths:
 ---
 # Hook details (2) — worktree, docs, memory, secrets and watchdog hooks
 
-Mechanism detail for `rules/hooks.md` → Event → hook matrix, plus dispatcher and event contracts.
+Mechanism detail for the hooks listed in Event → hook matrix, plus dispatcher and event contracts.
 Safety-scan, rtk and additional dispatch mechanics are in `docs/reference/hook-details.md`.
 
 ## worktree-claim-check
@@ -176,9 +176,24 @@ step names; memory-start), never command/path/brief/secrets.
 Day files in `state/harness/hooks/` retain 14 days, cap at 16 MiB and mark dropped rows.
 Doctor reports seven-day fires, denies, overruns and p95; a dropped tail is not evidence of inactivity.
 
+## Event → hook matrix
+
+`safety-scan` — PreToolUse — enforces six rules, in this order; full matching and exceptions:
+`docs/reference/hook-details.md` → safety-scan. The other hooks are listed with their mechanics in Event mechanics below.
+
+1. Attribution: blocks AI-attribution footers (`CLAUDE.md` hard rule 3).
+2. Deny rules: blocks denied commands and protected-path writes; uncertain interpreter writes ask.
+3. CLAUDE.md: main session only; leaves return an exact proposed edit (owner, 2026-11-24; R13).
+4. New lint suppression: asks main, denies agents; prefer refactoring (owner, 2026-11-24; `safety/suppress.go`).
+5. Whole-suite tests: blocked in agents; main's linked-worktree run runs as typed with a note
+   (owner, 2026-11-30: zero blocks); leaf policy is stricter (owner, 2026-11-26; R16; `safety/suitegate.go`).
+6. Read-only review: blocks edit-tool/Bash writes; inspect-only forms pass.
+
+Spawn mod: dispatch-effort and spawn mod, below.
+
 ## Event mechanics
 
-These expand the synopsis in `rules/hooks.md` → Event → hook matrix without changing event policy.
+These list every event's hooks and expand `rules/hooks.md` → Event → hook matrix without changing event policy.
 
 - **rtk-rewrite — Bash PreToolUse:** `rules/rtk.md`; rewrite only when all gates allow both forms.
   Fail open on veto/error/timeout; Codex/OpenCode env-altered calls pass. Pi code mode bypasses it.
@@ -187,7 +202,8 @@ These expand the synopsis in `rules/hooks.md` → Event → hook matrix without 
 - **bash-timeout — Claude Bash PreToolUse:** raise foreground ask/wait/result-follow timeout to job timeout +10s,
   capped at 600000ms; never lower a larger setting or block. Long waits need shorter polling.
 - **docs-placement — write/edit/Bash PreToolUse:** `rules/documentation.md` → Placement; it redirects
-  or notes and never blocks, Plan-agent writes included. First plans get the template as a note.
+  or notes and never blocks, Plan-agent writes included; a panic, timeout or bad payload fails open.
+  First plans get the template as a note.
 - **dispatch-effort — Agent/Task/Workflow PreToolUse:** retype pi to coworker; Codemode:off selects Claude,
   on/only may select coworker. Header must occupy a whole line, not a command flag.
   Pin unpinned models/effort by TaskTier, correct labels, claim slots and add recall in one updatedInput.
@@ -252,7 +268,8 @@ These expand the synopsis in `rules/hooks.md` → Event → hook matrix without 
 - **stuck-leaf watchdog — busy/reminder:** main-only, at most once/minute; detect dead, overdue/silent,
   post-relay running or uncollected jobs. `HARNESS_WATCH_AGE` defaults 10m scaled by tier;
   `HARNESS_WATCH_SILENCE` defaults 5m. Resume a dead job with session id once, never restart/cancel it.
-  `HARNESS_WATCH=off|false|0` disables; dry only names resume. Healthy jobs get bounded progress context.
+  `HARNESS_WATCH=off|false|0` disables; dry only names resume. Silent live jobs are only reported.
+  Healthy jobs get bounded progress context.
 - **worktree-claim — edit/post Bash async:** record dirty written/staged paths in hook claims; never block.
   Codex/Copilot/Gemini run synchronously.
 - **worktree-claim-check — edit/Bash pre:** note peer-held dirty edits; never refuse staging/commits.

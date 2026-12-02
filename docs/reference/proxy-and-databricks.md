@@ -31,7 +31,7 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 | `HARNESS_HEADERS` | `Name: value` lines, ≤ 4 KiB, added upstream; invalid lines dropped; auth, attribution and framing headers cannot be overridden |
 | `HARNESS_EGRESS_HOST` | set by `--remote <h>`; workspace requests leave through that ssh host |
 | `HARNESS_REMOTE_BIN` | the remote `claude-code` binary for `--host` runs |
-| `CLAUDE_REMOTE_HOST` | comma list; the first is what `--host auto`/`--remote auto` name (`rules/network.md`) |
+| `CLAUDE_REMOTE_HOST` | comma list; the first is what `--host auto`/`--remote auto` name (`docs/reference/network.md`) |
 | `HARNESS_MODEL_CACHE_TTL` | Go duration a discovery snapshot stays fresh for launches and copilot (`24h`) |
 | `HARNESS_USAGE_CACHE_TTL` · `HARNESS_USAGE_WARN_PCT` | usage fetch freshness, s (60; 0 = refetch) · quota warn %, `(0,100]` (80) |
 | `HARNESS_ALLOW_OPENCODE_2X` | any value lets one install link an opencode newer than 1.x |
@@ -53,7 +53,7 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 
 Schema: `internal/proxy/proxyteam`; shipped rows: `internal/assets/proxy/teams.json`; vault overlay `proxy-teams`
 replaces or adds rows by name. The default `shared` team takes unclaimed kinds; `phase` takes `group`, runs in its
-owning wave/batch and falls back to `shared`. Standing proxies: `rules/network.md`.
+owning wave/batch and falls back to `shared`. Standing proxies: `docs/reference/network.md`.
 
 | Key | Values |
 | --- | --- |

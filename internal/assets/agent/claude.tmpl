@@ -91,9 +91,9 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 {{template "brief/simplest"}}{{template "brief/no-sleep"}}{{template "brief/subagent-handback"}}{{template "brief/heredoc"}}{{template "brief/env-wipe"}}{{template "brief/edit-tools"}}
 ### Work here or dispatch
 
-- Default route: a code task with no `Agent:` line tries Pi first (`rules/hooks.md` → dispatch-effort); review,
-  docs and gate tasks stay in-context. On a Pi refusal or failed start, run in-context and report `Ran on:`. Briefs
-  needing Agent, skills or MCP set `Agent: in-context`.
+- Default route: a code task with no `Agent:` line tries Pi first (`docs/reference/hook-details.md` →
+  dispatch-effort); review, docs and gate tasks stay in-context. On a Pi refusal or failed start, run in-context and
+  report `Ran on:`. Briefs needing Agent, skills or MCP set `Agent: in-context`.
 - A typed `claude` ask on Databricks runs Pi first, its CLI second (`rules/agent.md` → Pi).
 - Otherwise work in-context; dispatch only when the brief names another `Agent:` or a step needs one (never wrap a
   task wholly another agent's: `skills/subagent-workflows/SKILL.md` → Carried dispatch).

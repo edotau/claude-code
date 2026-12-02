@@ -15,6 +15,18 @@
       "priority": 90
     },
     {
+      "glob": "docs/reference/network.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 95
+    },
+    {
+      "glob": "docs/reference/prompt-sources.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 80
+    },
+    {
       "glob": "rules/*.md",
       "tier": "path",
       "scope": "global",
@@ -124,7 +136,16 @@
   },
   "overrides": {
     "rules/documentation.md": { "domain": ["doc", "docs", "readme", "markdown", "plan", "plans", "report", "documentation"] },
-    "rules/network.md": { "domain": ["network", "browser", "ssh", "tailscale", "remote", "host", "wsl", "clipboard", "cert", "pki", "mcp", "web"] },
+    "docs/reference/network.md": {
+      "scope": "harness",
+      "paths": ["internal/remote/network/**", "internal/platform/clipboard/**", "internal/dev/setup/**"],
+      "domain": ["network", "browser", "ssh", "tailscale", "remote", "host", "wsl", "clipboard", "cert", "pki", "mcp", "web"]
+    },
+    "docs/reference/prompt-sources.md": {
+      "scope": "harness",
+      "paths": ["agents/**", "commands/**", "internal/assets/agent/**", "internal/assets/brief/**"],
+      "domain": ["prompt", "template", "render", "relay"]
+    },
     "rules/change-protocol.md": { "domain": ["rule", "rules", "skill", "skills", "agent", "agents", "command", "commands", "hook", "hooks", "prompt", "template", "manifest", "index"] },
     "rules/overlay.md": { "domain": ["overlay", "overlays"] },
     "rules/principles.md": { "tier": "core", "priority": 100 },
@@ -210,6 +231,7 @@
     {"from": "rules/standards/quality.md", "to": "rules/quality.md", "note": "flatten rules/"},
     {"from": "rules/standards/rtk.md", "to": "rules/rtk.md", "note": "flatten rules/"},
     {"from": "rules/standards/standing-requirements.md", "to": "rules/standing-requirements.md", "note": "flatten rules/"},
-    {"from": "rules/standards/testing-guidelines.md", "to": "rules/testing-guidelines.md", "note": "flatten rules/"}
+    {"from": "rules/standards/testing-guidelines.md", "to": "rules/testing-guidelines.md", "note": "flatten rules/"},
+    {"from": "rules/network.md", "to": "docs/reference/network.md", "note": "network guidance moved to docs/reference"}
   ]
 }

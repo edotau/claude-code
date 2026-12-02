@@ -105,7 +105,7 @@ Report status, scoped gate results, `excluded`, blockers, resulting tree state a
 owner or a peer: never revert, overwrite, reformat or "clean up" it, even when it fails a gate. Build on it and report
 blockers. A peer's edits or claims (a claim is a session's record of the files it is editing: `claude-code agents tree
 --files`) get a notice, never a staging or commit refusal. Before committing, read each `notice (…)` or `local <branch>
-diverged` line that the worktree hooks add to your context (`rules/hooks.md` → worktree-claim-check,
+diverged` line that the worktree hooks add to your context (`docs/reference/hook-details-state.md` → worktree-claim-check,
 worktree-busy): leave the named files alone and message their holder (R33;
 `skills/subagent-workflows/references/agent-runtime.md` → Messages); an
 inactive holder's files are inherited and finished (R38).

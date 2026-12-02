@@ -9,6 +9,10 @@ paths:
 # Settings Management
 
 Ownership and reset: `CLAUDE.md` hard rule 1.
+Web search and browsers, MCP, corporate CA (`network pki`), clipboard over SSH: `docs/reference/network.md`.
+Its rules that hold everywhere: never remove or rotate an MCP server without owner confirmation; `claude-code clean`
+never touches credentials, settings or memory; overlays refuse `SSL_CERT_FILE`, `SSL_CERT_DIR` and
+`NODE_EXTRA_CA_CERTS`; a failed or dead tunnel fails the request and never connects directly.
 
 `configure fmt` sorts keys to schemastore order, env keys and permission lists; other lists and values stay intact.
 It keeps a backup in `state/harness/backups/`; `configure fmt --check --out <file>` stays strict.

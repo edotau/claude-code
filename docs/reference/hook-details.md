@@ -6,15 +6,16 @@ paths:
 ---
 # Hook details — full matrix cells
 
-Mechanism detail for the ¶ rows of `rules/hooks.md` → Event → hook matrix (the matrix keeps a synopsis of
-each, and the guardrails an agent needs before acting).
+Mechanism detail for the ¶ rows of the event matrix (`rules/hooks.md` → Event → hook matrix links the list in
+`docs/reference/hook-details-state.md`), and the guardrails an agent needs before acting.
 
 The worktree, docs-placement, docs-plan, memory, secrets, watchdog and pi-guard cells:
 `docs/reference/hook-details-state.md`.
 
 ## safety-scan
 
-Order and synopsis: `rules/hooks.md`. Rules 1–3, 5 and 6 check Bash; rule 4 checks edits.
+Order and synopsis: `docs/reference/hook-details-state.md` → Event → hook matrix.
+Rules 1–3, 5 and 6 check Bash; rule 4 checks edits.
 A leaf gets no exception. Its edit-tool write to a protected file is refused on codex, gemini, opencode, pi and copilot.
 
 **Attribution footer.** `Co-Authored-By:` naming Claude, Anthropic, Codex, Copilot, Gemini, OpenCode or agy, or

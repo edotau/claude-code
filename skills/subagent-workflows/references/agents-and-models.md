@@ -67,4 +67,4 @@ package when a task depends on a boundary.
 ## Per-call routes
 
 `--overlay '{"provider":"databricks","profile":"<p>|auto"}'` selects the Databricks arm for one call without changing
-the pin (`auto`, `--remote`, `--host`: `rules/network.md`). Report the actual run receipt, not a planned model.
+the pin (`auto`, `--remote`, `--host`: `docs/reference/network.md`). Report the actual run receipt, not a planned model.

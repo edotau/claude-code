@@ -78,5 +78,5 @@ auto-loads while you work in that code). Anything unlisted: `claude-code -h`.
 | Messages between agents | `claude-code agents msg --from <agent>` reads new ones · `agents msg @<name> "<text>" --from <agent>` replies | `skills/subagent-workflows/references/agent-runtime.md` → Messages; an agent CLI reads at the start and end of a turn |
 | Memory | `claude-code memory search <terms>` | `rules/persistent-memory.md` |
 | Git and worktrees | `claude-code worktree create\|land <name>` | `rules/workflow-tree.md` |
-| Network, web, MCP, cleanup | `claude-code doctor mcp` · `claude-code network websearch --query "<q>"` | `rules/network.md` |
+| Network, web, MCP, cleanup | `claude-code doctor mcp` · `claude-code network websearch --query "<q>"` | `docs/reference/network.md` |
 | Test, lint, review | `rtk go test ./internal/<pkg>` · `claude-code agents diff --check` · `/code-review` | `rules/quality.md` |

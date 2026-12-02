@@ -22,7 +22,7 @@ silent. `ask --format stream-json` emits NDJSON events (`result` holds the envel
 `state/harness/dispatch/<id>.events.jsonl`); `--overlay '{"set":{"NAME":"VALUE"}}'` reaches every agent
 (credential-looking names refused unless using an allowed vault reference). Both `set` and the legacy `--env` flag
 refuse route endpoints, proxies, TLS and agent-config locations. `--overlay '{"host":"<h>"}'` runs the ask over ssh
-(`rules/network.md`); `--overlay '{"agent":"claude"}' --live` holds one session open (also for `gemini`)
+(`docs/reference/network.md`); `--overlay '{"agent":"claude"}' --live` holds one session open (also for `gemini`)
 and `agents send <id> "<task>"` feeds it (one turn in flight, ≤4 sessions). On a finished
 dispatch of any agent, `agents send <id> "<task>"` resumes its session and records the reply as a child dispatch.
 

@@ -27,7 +27,7 @@ rebuild the plan. `Agent: in-context` = the leaf does it itself.
   `agents diff --verify <id>` reads `Owned:` back.
 - Overlay `profile` leads then falls back unless `"fallback":"none"` pins it; carried asks carry the route as
   `--overlay '<object>'` (provider and profile together; an inherited `COWORKER_OVERLAY` carries a child's derived
-  confinement). Overlay keys: `rules/overlay.md`; `--remote` vs `--host`: `rules/network.md`.
+  confinement). Overlay keys: `rules/overlay.md`; `--remote` vs `--host`: `docs/reference/network.md`.
 
 **Report (out)** — verdict of at most 8 lines: a review's verdict word, else one Status: `DONE` ·
 `DONE_WITH_CONCERNS` (resolve before review) · `NEEDS_CONTEXT` (return to owner) · `BLOCKED` (change something; never

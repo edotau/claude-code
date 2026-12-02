@@ -1,10 +1,5 @@
 ---
-scope: harness
 when: working on web search, browsers, clipboard, SSH, or remote setup
-paths:
-  - "internal/remote/network/**"
-  - "internal/platform/clipboard/**"
-  - "internal/dev/setup/**"
 ---
 # Network, Web, MCP, Cleanup
 
@@ -17,7 +12,7 @@ paths:
 - Tailscale: `claude-code tailscale --token` needs the owner's terminal, browser re-auth and vault OAuth client
   credentials or API key.
 - Proxy: `claude-code gateway proxy -h`; `--status` lists standing scopes, `--stop` stops them and the daemon.
-  Restart rules: `credentials-proxy.md` → Proxy.
+  Restart rules: `rules/credentials-proxy.md` → Proxy.
 - `claude-code --host <h> <verb …>` runs remotely over SSH, with TTY on a terminal.
   Databricks login forwards the callback or uses `--host-browser`.
   `--remote <h>` runs here but sends Databricks HTTPS through that host's SOCKS tunnel.
