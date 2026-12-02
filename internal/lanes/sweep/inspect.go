@@ -9,14 +9,14 @@ import (
 
 // verdict is the read-only inspection outcome for one candidate.
 type verdict struct {
-	Cand     Candidate
-	Keep     string // non-empty: keep with this reason
-	Unlocked bool
-	Safe     BranchSafety
-	Err      error
+	Cand       Candidate
+	Keep       string // non-empty: keep with this reason
+	NeedUnlock bool   // managed lock to release once the rename into trash succeeds
+	Safe       BranchSafety
+	Err        error
 }
 
-// inspect evaluates one candidate and unlocks releasable managed locks only after all checks pass.
+// inspect evaluates one candidate read-only; trashAll releases the lock after the rename.
 func inspect(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candidate) verdict {
 	v := verdict{Cand: c}
 	keep, needUnlock := checkLock(opt, c)
@@ -24,22 +24,27 @@ func inspect(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candida
 		v.Keep = keep
 		return v
 	}
-	if opt.IsInUse != nil {
-		who, err := opt.IsInUse(c.Path)
-		if err != nil {
-			v.Keep, v.Err = "in-use check failed", err
-			return v
-		}
-		if who != "" {
-			v.Keep = "in use: " + who
-			return v
-		}
-	}
-	v = inspectState(ctx, main, opt, v)
-	if v.Keep != "" || v.Err != nil || !needUnlock {
+	if v.Keep, v.Err = inUse(opt, c.Path); v.Keep != "" {
 		return v
 	}
-	return unlockCandidate(ctx, main, opt, v)
+	v = inspectState(ctx, main, opt, v)
+	v.NeedUnlock = needUnlock && v.Keep == ""
+	return v
+}
+
+// inUse returns a keep reason when a session holds path or the check fails.
+func inUse(opt SweepOptions, path string) (string, error) {
+	if opt.IsInUse == nil {
+		return "", nil
+	}
+	who, err := opt.IsInUse(path)
+	if err != nil {
+		return "in-use check failed", err
+	}
+	if who != "" {
+		return "in use: " + who, nil
+	}
+	return "", nil
 }
 
 // checkLock returns a keep reason, or ("", true) when a managed non-pool lock may be released.
@@ -61,17 +66,6 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 		return "active lock", false
 	}
 	return "", true
-}
-
-func unlockCandidate(ctx context.Context, main *gitx.Runner, opt SweepOptions, v verdict) verdict {
-	if !opt.DryRun {
-		if _, err := main.Write(ctx, "worktree", "unlock", v.Cand.Path); err != nil {
-			v.Keep, v.Err = "unlock failed", err
-			return v
-		}
-	}
-	v.Unlocked = true
-	return v
 }
 
 // inspectState checks tree cleanliness and branch or detached-HEAD safety.

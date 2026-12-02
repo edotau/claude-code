@@ -67,6 +67,9 @@ func Sweep(ctx context.Context, rw *refs.Writer, opt SweepOptions) (SweepResult,
 	}
 	if opt.DryRun {
 		for _, v := range ok {
+			if v.NeedUnlock {
+				res.Unlocked = append(res.Unlocked, v.Cand.Path)
+			}
 			res.Removed = append(res.Removed, removedItem(v))
 		}
 		return res, nil
@@ -79,9 +82,6 @@ func Sweep(ctx context.Context, rw *refs.Writer, opt SweepOptions) (SweepResult,
 func classify(res *SweepResult, v verdict, ok *[]verdict) {
 	if v.Err != nil {
 		res.Errors = append(res.Errors, fmt.Errorf("%s: %w", v.Cand.Path, v.Err))
-	}
-	if v.Unlocked {
-		res.Unlocked = append(res.Unlocked, v.Cand.Path)
 	}
 	if v.Keep != "" {
 		res.Kept = append(res.Kept, KeptItem{v.Cand.Path, v.Cand.Branch, v.Keep})
@@ -103,26 +103,76 @@ func hookEnv(opt SweepOptions, c Candidate) hook.Env {
 		Target: opt.TargetRef, Commit: c.HeadOID, Root: opt.MainDir}
 }
 
-// trashAll runs pre-remove hooks and renames each worktree into .trash, deepest first.
+// recheck re-validates a lane after its pre-remove hook, which can run long enough for a session to resume it.
+func recheck(ctx context.Context, opt SweepOptions, c Candidate) (string, error) {
+	if opt.Force {
+		return "", nil
+	}
+	if keep, err := inUse(opt, c.Path); keep != "" {
+		return keep, err
+	}
+	g := gitx.New(c.Path)
+	g.Env = append(g.Env, "GIT_OPTIONAL_LOCKS=0")
+	st, err := g.StatusV2(ctx)
+	if err != nil {
+		return "status failed", err
+	}
+	if len(st) > 0 {
+		return "dirty", nil
+	}
+	head, err := g.RevParse(ctx, "HEAD")
+	if err != nil {
+		return "head check failed", err
+	}
+	if head != c.HeadOID {
+		return "head moved", nil
+	}
+	return "", nil
+}
+
+// trashOne runs the pre-remove hook, re-checks the lane and renames it into trash; a keep reason means untouched.
+func trashOne(ctx context.Context, opt SweepOptions, trash string, c Candidate) (string, string, error) {
+	hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	r := hook.Run(hctx, c.Path, opt.MainDir, opt.CommonGitDir, hook.PreRemove, hookEnv(opt, c), nil)
+	cancel()
+	if r.Err != nil {
+		fmt.Fprintf(os.Stderr, "warning: pre-remove hook failed for %s: %v\n", c.Path, r.Err)
+	}
+	if keep, err := recheck(ctx, opt, c); keep != "" {
+		return "", keep, err
+	}
+	dst := filepath.Join(trash, fmt.Sprintf("%s-%d", filepath.Base(c.Path), time.Now().UnixNano()))
+	err := os.MkdirAll(trash, 0o755)
+	if err == nil {
+		err = os.Rename(c.Path, dst)
+	}
+	if err != nil {
+		return "", "rename failed", err
+	}
+	return dst, "", nil
+}
+
+// trashAll moves each worktree into .trash, deepest first, unlocking only after its rename succeeds.
 func trashAll(ctx context.Context, opt SweepOptions, ok []verdict, res *SweepResult) []trashed {
 	trash := filepath.Join(opt.LanesRoot, trashDir)
+	main := gitx.New(opt.MainDir)
 	var moved []trashed
 	for _, v := range ok {
-		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		r := hook.Run(hctx, v.Cand.Path, opt.MainDir, opt.CommonGitDir, hook.PreRemove, hookEnv(opt, v.Cand), nil)
-		cancel()
-		if r.Err != nil {
-			fmt.Fprintf(os.Stderr, "warning: pre-remove hook failed for %s: %v\n", v.Cand.Path, r.Err)
-		}
-		dst := filepath.Join(trash, fmt.Sprintf("%s-%d", filepath.Base(v.Cand.Path), time.Now().UnixNano()))
-		err := os.MkdirAll(trash, 0o755)
-		if err == nil {
-			err = os.Rename(v.Cand.Path, dst)
-		}
+		dst, keep, err := trashOne(ctx, opt, trash, v.Cand)
 		if err != nil {
-			res.Errors = append(res.Errors, err)
-			res.Kept = append(res.Kept, KeptItem{v.Cand.Path, v.Cand.Branch, "rename failed"})
+			res.Errors = append(res.Errors, fmt.Errorf("%s: %w", v.Cand.Path, err))
+		}
+		if keep != "" {
+			res.Kept = append(res.Kept, KeptItem{v.Cand.Path, v.Cand.Branch, keep})
 			continue
+		}
+		if v.NeedUnlock {
+			// Unlock by the old path before finish prunes: prune skips locked worktrees.
+			if _, err := main.Write(ctx, "worktree", "unlock", v.Cand.Path); err != nil {
+				res.Errors = append(res.Errors, fmt.Errorf("unlock %s: %w", v.Cand.Path, err))
+			} else {
+				res.Unlocked = append(res.Unlocked, v.Cand.Path)
+			}
 		}
 		moved = append(moved, trashed{v, dst})
 		res.Removed = append(res.Removed, removedItem(v))

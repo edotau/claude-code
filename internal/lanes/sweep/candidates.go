@@ -15,6 +15,7 @@ const (
 	lockPrefix = "lanes:"
 	poolLock   = "lanes:pool"
 	trashDir   = ".trash"
+	resolveDir = ".resolve"
 )
 
 // Candidate is a lane worktree considered for removal.
@@ -40,10 +41,15 @@ func laneRel(root string, e gitx.WorktreeEntry) (string, bool) {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+sep) {
 		return "", false
 	}
-	if e.Bare || e.LockReason == poolLock || strings.HasPrefix(rel, trashDir+sep) {
+	if e.Bare || e.LockReason == poolLock || underDir(rel, trashDir) || underDir(rel, resolveDir) {
 		return "", false
 	}
 	return rel, true
+}
+
+// underDir reports whether rel is dir itself or a path below it.
+func underDir(rel, dir string) bool {
+	return rel == dir || strings.HasPrefix(rel, dir+string(filepath.Separator))
 }
 
 // wanted reports whether the entry passes the OnlyNames filter.
