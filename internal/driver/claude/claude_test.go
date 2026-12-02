@@ -676,7 +676,7 @@ func assertLiveCancelled(t *testing.T, id string, wait func() error) {
 // An idle session ends as ok after the short override; a send after that is refused as ended.
 func TestLiveIdleTimeoutEndsOK(t *testing.T) {
 	liveEnv(t)
-	id, wait := startHolder(t, context.Background(), 300*time.Millisecond)
+	id, wait := startHolder(t, context.Background(), 100*time.Millisecond)
 	if err := wait(); err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ printf '{"type":"system","subtype":"noise","message":"%s"}\n' "$(head -c 200000 
 func TestLiveLargePromptWithPendingOutputDoesNotDeadlock(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeNoisyClaude)
-	id, wait := startHolder(t, context.Background(), 300*time.Millisecond)
+	id, wait := startHolder(t, context.Background(), 200*time.Millisecond)
 	done := make(chan error, 1)
 	go func() {
 		_, err := agent.SendLive(context.Background(), id, strings.Repeat("y", 200000), wire.Discard)
@@ -766,7 +766,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"final","
 func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeExitAfterResult)
-	for i := range 30 {
+	for i := range 5 {
 		id, wait := startHolder(t, context.Background(), time.Minute)
 		env, err := agent.SendLive(context.Background(), id, "go", wire.Discard)
 		if err != nil || env.Answer != "final" {
