@@ -12,6 +12,7 @@ import (
 
 type entry struct {
 	ID            string              `json:"id"`
+	Name          string              `json:"name,omitempty"`
 	Version       string              `json:"version,omitempty"` // dash-separated version a dotted spelling turns into dots
 	Thinking      bool                `json:"thinking,omitempty"`
 	ResponsesOnly bool                `json:"responses_only,omitempty"`
@@ -319,4 +320,14 @@ func firstTokens(re *regexp.Regexp, s string) int {
 		return n * 1000
 	}
 	return n * 1_000_000
+}
+
+// DisplayName returns the catalog's pretty name for id (any wire spelling), falling back to Strip1M(id).
+func DisplayName(id string) string {
+	if canonical, _, ok := Resolve(id); ok {
+		if name := load().byID[canonical].Name; name != "" {
+			return name
+		}
+	}
+	return Strip1M(strings.TrimSpace(id))
 }

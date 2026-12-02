@@ -626,7 +626,7 @@ func (r *Router) try(w *statusWriter, in *http.Request, body proxyBody, t provid
 	count, last bool) (bool, error) {
 	// Databricks serving endpoints have no count_tokens path (400 BAD_REQUEST), so the estimate is answered here.
 	route, ok := providers.AnthropicRoute(t.Provider, t.Model)
-	body = r.withAdvisorTool(in, t, body, count, ok)
+	body = r.withAdvisorTool(in, t, body, count)
 	if job, yes := r.anthropicSearchJob(t, body.raw, route, clientModel, last); yes && !count {
 		return r.tryAnthropicSearch(w, in, body.raw, job)
 	}
@@ -731,8 +731,9 @@ func (r *Router) tryOpenAI(w *statusWriter, in *http.Request, body []byte, t pro
 	if err != nil {
 		return false, err
 	}
-	if ws := translate.WebSearchOf(body); ws != nil {
-		return r.tryWebSearch(w, in, out, ws, t, clientModel, stream, last)
+	ws, adv := translate.WebSearchOf(body), advisorBridged(body)
+	if ws != nil || adv != nil {
+		return r.tryChatTools(w, in, out, ws, adv, t, clientModel, stream, last)
 	}
 	hdr := func(h http.Header) {
 		h.Set("Content-Type", "application/json")

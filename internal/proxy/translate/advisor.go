@@ -8,6 +8,23 @@ import (
 
 const AdvisorName = "advisor"
 
+// AdvisorDescription tells an executor how to invoke the client tool that replaces the advisor server tool.
+const AdvisorDescription = "Call with no input to get strategic advice from a stronger reviewer that sees the " +
+	"whole conversation; use it before substantive work and before declaring the task done."
+
+func isAdvisor(t inTool) bool {
+	return t.Name == AdvisorName && strings.HasPrefix(t.Type, "advisor_")
+}
+
+// advisorFunction is the function tool a chat upstream sees in place of the advisor server tool.
+func advisorFunction() chatTool {
+	return chatTool{Type: "function", Function: toolDef{
+		Name:        AdvisorName,
+		Description: AdvisorDescription,
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	}}
+}
+
 // Error codes of an advisor_tool_result_error block.
 const (
 	AdvisorUnavailable = "unavailable"

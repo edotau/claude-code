@@ -171,14 +171,24 @@ func ServesResponsesIn(menu []OpencodeModel, p *Provider, model string) bool {
 	return models.ResponsesOnly(model)
 }
 
-// apiTypeResponses and apiTypeCodexResponses are the Databricks listing api_types for streaming Responses support.
+// apiTypeResponses, apiTypeCodexResponses and apiTypeAnthropic are Databricks listing api_types.
 const (
 	apiTypeResponses      = "openai/v1/responses"
 	apiTypeCodexResponses = "codex/v1/responses"
+	apiTypeAnthropic      = "anthropic/v1/messages"
 )
 
 func listedFacts(p *Provider, wire string) (served.EndpointFacts, bool) {
 	return served.Facts(p.Name, p.WireModel(models.Strip1M(strings.TrimSpace(wire))))
+}
+
+// ListedAnthropic reports whether p's fresh listing says wire serves Anthropic Messages.
+func ListedAnthropic(p *Provider, wire string) bool {
+	if p == nil || p.Preset != PresetDatabricks {
+		return false
+	}
+	f, ok := listedFacts(p, wire)
+	return ok && slices.Contains(f.APITypes, apiTypeAnthropic)
 }
 
 // ListedResponses reports whether p's fresh listing says wire serves streaming Responses; known=false if absent.
@@ -259,6 +269,9 @@ func wireNeedsResponses(menu []OpencodeModel, p *Provider, model string) bool {
 
 // ClaudeCodeError is non-nil when Claude Code cannot run model on p: a Responses-only model has no translate path.
 func ClaudeCodeError(p *Provider, model string) error {
+	if _, ok := AnthropicRoute(p, model); ok {
+		return nil
+	}
 	if wire, ok, _ := WireFor(p, model); ok && wire == ProtocolResponses {
 		return fmt.Errorf("model %s is Responses-only and the router has no Responses translation for Claude Code (provider %s); run it with codex or copilot", model, p.Name)
 	}
@@ -272,7 +285,7 @@ func AnthropicRoute(p *Provider, model string) (string, bool) {
 		return "", false
 	}
 	wire, ok, _ := WireFor(p, model)
-	if wire == ProtocolAnthropic || !ok && p.Preset != PresetDatabricks {
+	if wire == ProtocolAnthropic || ListedAnthropic(p, model) || !ok && p.Preset != PresetDatabricks {
 		return route, true
 	}
 	return "", false

@@ -1,9 +1,11 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -43,6 +45,7 @@ func namesFable(model string) bool {
 type advisorLaunch struct {
 	o       agent.LaunchOptions
 	proxied bool
+	args    []string
 }
 
 // ownerHosts lists the tailnet-verified owner machines for the launch policy; a test seam.
@@ -57,9 +60,41 @@ func (a advisorLaunch) plansDir() string {
 	return plans.Home(workDir)
 }
 
-// applyAdvisor sets advisorModel and the proxy mark only on a proxied --model fable launch with a source available.
+// advisorFlag returns the value of --advisor from Claude Code args, or "" if absent.
+func advisorFlag(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			break
+		}
+		if v, ok := strings.CutPrefix(args[i], "--advisor="); ok {
+			return strings.TrimSpace(v)
+		}
+		if args[i] == "--advisor" && i+1 < len(args) {
+			return strings.TrimSpace(args[i+1])
+		}
+	}
+	return ""
+}
+
+// settingsAdvisor reads advisorModel from user settings.json, returning "" if absent or unreadable.
+func settingsAdvisor() string {
+	data, err := os.ReadFile(settings.SettingsFile())
+	if err != nil {
+		return ""
+	}
+	var s struct {
+		AdvisorModel string `json:"advisorModel"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	return strings.TrimSpace(s.AdvisorModel)
+}
+
+// applyAdvisor sets advisorModel and the proxy mark on a proxied Fable launch or --advisor/advisorModel Fable session.
 func applyAdvisor(plan *agent.Plan, a advisorLaunch) error {
-	if !a.proxied || a.o.Model == "" || !namesFable(a.o.Model) || !advisorAvailable() {
+	requested := cmp.Or(advisorFlag(a.args), settingsAdvisor(), a.o.Model)
+	if !a.proxied || requested == "" || !namesFable(requested) || !advisorAvailable() {
 		return nil
 	}
 	doc, path, err := launchDoc(*plan)

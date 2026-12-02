@@ -45,14 +45,14 @@ func (chatWire) next(body []byte, reply *translate.Reply, results []translate.To
 	return translate.AppendRound(body, reply, results)
 }
 
-// tryWebSearch answers a request carrying the web_search server tool: it runs the model's searches itself and loops.
-func (r *Router) tryWebSearch(w *statusWriter, in *http.Request, chat []byte, ws *translate.WebSearch, t providers.Target,
-	clientModel string, stream, last bool) (bool, error) {
+// tryChatTools answers a chat request carrying bridged server tools (web_search or advisor) and loops.
+func (r *Router) tryChatTools(w *statusWriter, in *http.Request, chat []byte, ws *translate.WebSearch,
+	adv *translate.Advisor, t providers.Target, clientModel string, stream, last bool) (bool, error) {
 	chat, err := translate.NonStreaming(chat)
 	if err != nil {
 		return false, err
 	}
-	return r.searchLoop(w, in, chat, searchJob{wire: chatWire{r, t, last}, ws: ws, t: t, clientModel: clientModel, stream: stream})
+	return r.searchLoop(w, in, chat, searchJob{wire: chatWire{r, t, last}, ws: ws, adv: adv, t: t, clientModel: clientModel, stream: stream})
 }
 
 // searchJob is what a loop answers for: the bridged tools' limits (either may be nil), the target, model and stream.
@@ -398,10 +398,6 @@ func anthropicSearchBody(body []byte, model string) (out []byte, stream bool, er
 	return out, stream, err
 }
 
-// advisorToolDescription tells the executor how to use the client tool that replaces the advisor server tool.
-const advisorToolDescription = "Call with no input to get strategic advice from a stronger reviewer that sees the " +
-	"whole conversation; use it before substantive work and before declaring the task done."
-
 // bridgedClientTool is the client tool that replaces a web_search or advisor server tool, or nil for any other tool.
 func bridgedClientTool(name, typ string, advisor bool) map[string]json.RawMessage {
 	switch {
@@ -410,7 +406,7 @@ func bridgedClientTool(name, typ string, advisor bool) map[string]json.RawMessag
 		return map[string]json.RawMessage{"name": json.RawMessage(`"web_search"`),
 			"description": description, "input_schema": json.RawMessage(assets.ProxySearchSchema())}
 	case advisor && name == translate.AdvisorName && strings.HasPrefix(typ, "advisor_"):
-		description, _ := json.Marshal(advisorToolDescription)
+		description, _ := json.Marshal(translate.AdvisorDescription)
 		return map[string]json.RawMessage{"name": json.RawMessage(`"advisor"`), "description": description,
 			"input_schema": json.RawMessage(`{"type":"object","properties":{}}`)}
 	}

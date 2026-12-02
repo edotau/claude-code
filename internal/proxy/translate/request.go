@@ -289,6 +289,10 @@ func chatTools(tools []inTool, wireModel string) []chatTool {
 			out = append(out, webSearchFunction())
 			continue
 		}
+		if isAdvisor(t) {
+			out = append(out, advisorFunction())
+			continue
+		}
 		if len(t.InputSchema) == 0 && t.Type != "" && t.Type != "custom" {
 			continue // Anthropic server tools (web_search, …) have no function equivalent
 		}

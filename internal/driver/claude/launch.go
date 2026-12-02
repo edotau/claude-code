@@ -83,7 +83,7 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 		return agent.Plan{}, err
 	}
 	warnLostRemoteControl(&plan, proxied, passthrough, args)
-	if err := applyOverlay(ctx, &plan, passthrough, args, helper, overlayPath, sel, advisorLaunch{o, proxied}); err != nil {
+	if err := applyOverlay(ctx, &plan, passthrough, args, helper, overlayPath, sel, advisorLaunch{o, proxied, args}); err != nil {
 		return agent.Plan{}, err
 	}
 	if err := renderIfInteractive(ctx, &plan, providers.Target{Provider: p, Model: o.Model}, args); err != nil {
@@ -626,46 +626,71 @@ func setAutoModeModel(plan *agent.Plan, sel providers.Selection) {
 	plan.Set[key] = m
 }
 
-// modelPicker is the /model lineup: the served aliases plus Databricks's Gemini 4 Argon when served.
+// modelPicker is the /model lineup: served aliases plus Databricks Gemini 4 Argon and GPT-6.1 Sol when served.
 func modelPicker(sel providers.Selection) map[string]any {
 	var rows []map[string]string
 	opusID, _ := models.Alias(models.Opus)
 	dbx := sel.Provider.SpellingRule() == "databricks-serving"
 	for _, a := range servedAliases(sel) {
-		label := strings.ToUpper(a[0][:1]) + a[0][1:]
+		prov, prof := providerTitle(sel.Provider), sel.Provider.Name
 		if a[0] == models.Fable && dbx {
-			label += " (Anthropic)"
+			prov, prof = "Anthropic", "anthropic"
 		}
-		row := map[string]string{"model": a[1], "label": label}
-		if opusID != "" && !strings.Contains(strings.ToLower(a[1]), "claude") {
-			row["behavesAs"] = opusID
-		}
-		rows = append(rows, row)
+		rows = append(rows, pickerRow(a[1], prov, prof, opusID))
 	}
 	if dbx {
-		rows = appendArgonPickerRow(rows, sel.Provider, opusID)
+		rows = appendDatabricksPickerRows(rows, sel.Provider, opusID)
 	}
 	return map[string]any{"options": rows, "replaceBuiltInOptions": true}
 }
 
-// appendArgonPickerRow adds Databricks's Gemini 4 Argon row when the profile serves it and no alias already carries it.
-func appendArgonPickerRow(rows []map[string]string, p *providers.Provider, behavesAs string) []map[string]string {
-	argonID := p.WireModel("gemini-4-argon")
-	if _, ready, fresh := router.ServedListed(p, argonID, time.Now()); !fresh || !ready {
-		return rows
+// providerTitle returns the capitalized provider name for picker labels (e.g. Databricks, Anthropic).
+func providerTitle(p *providers.Provider) string {
+	s := p.Provider
+	if s == "" {
+		s = p.Name
 	}
-	if slices.ContainsFunc(rows, func(r map[string]string) bool { return r["model"] == argonID }) {
-		return rows
+	if s == "" {
+		return ""
 	}
-	row := map[string]string{
-		"model":       argonID,
-		"label":       "Gemini 4 Argon (Neon)",
-		"description": "Databricks Gemini 4 Argon",
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// pickerRow builds one /model row: pretty name + provider in label, exact id + profile in description.
+func pickerRow(modelID, provider, profile, behavesAs string) map[string]string {
+	label := models.DisplayName(modelID)
+	if provider != "" {
+		label += " (" + provider + ")"
 	}
-	if behavesAs != "" {
+	desc := modelID
+	if profile != "" {
+		desc += " (" + profile + ")"
+	}
+	row := map[string]string{"model": modelID, "label": label, "description": desc}
+	if behavesAs != "" && !strings.Contains(strings.ToLower(modelID), "claude") {
 		row["behavesAs"] = behavesAs
 	}
-	return append(rows, row)
+	return row
+}
+
+// databricksExtraPickerModels are non-Claude Databricks models added to /model when the profile serves them.
+var databricksExtraPickerModels = []string{"gemini-4-argon", "gpt-6-1-sol"}
+
+// appendDatabricksPickerRows adds ready non-Claude Databricks models not already present in rows.
+func appendDatabricksPickerRows(rows []map[string]string, p *providers.Provider, behavesAs string) []map[string]string {
+	prov := providerTitle(p)
+	now := time.Now()
+	for _, canonical := range databricksExtraPickerModels {
+		wireID := p.WireModel(canonical)
+		if _, ready, fresh := router.ServedListed(p, wireID, now); !fresh || !ready {
+			continue
+		}
+		if slices.ContainsFunc(rows, func(r map[string]string) bool { return r["model"] == wireID }) {
+			continue
+		}
+		rows = append(rows, pickerRow(wireID, prov, p.Name, behavesAs))
+	}
+	return rows
 }
 
 func set1MOff(plan *agent.Plan, sel providers.Selection, p *providers.Provider) {

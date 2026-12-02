@@ -611,6 +611,26 @@ func TestToChatRequestUserOmittedForGemini(t *testing.T) {
 	}
 }
 
+// advisor_20260301 translates to a chat function tool, and AppendRound stamps Gemini's thoughtSignature.
+func TestToChatRequestAdvisorAndGeminiAppendRound(t *testing.T) {
+	t.Parallel()
+	const req = `{"model":"x","max_tokens":8,"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-fable-5-2"}],"messages":[{"role":"user","content":"hi"}]}`
+	out, _, err := ToChatRequest([]byte(req), "databricks-gemini-4-argon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"name":"advisor"`) || !strings.Contains(string(out), `"type":"function"`) {
+		t.Fatalf("translated tools missing advisor function: %s", out)
+	}
+	next, err := AppendRound(out, &Reply{Calls: []Call{{ID: "c1", Name: "advisor", Args: "{}"}}}, []ToolResult{{ID: "c1", Text: "plan"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(next), `"thoughtSignature":"skip_thought_signature_validator"`) {
+		t.Errorf("gemini AppendRound missing thoughtSignature: %s", next)
+	}
+}
+
 const toolReplay = `{"model":"x","max_tokens":8,"messages":[{"role":"user","content":"w?"},` +
 	`{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"f","input":{"c":1}},{"type":"tool_use","id":"b","name":"g","input":{}}]},` +
 	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"ok"},{"type":"tool_result","tool_use_id":"b","content":"ok"}]}]}`
