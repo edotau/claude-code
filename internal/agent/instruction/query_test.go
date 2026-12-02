@@ -1,6 +1,8 @@
 package instruction
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,6 +52,57 @@ func assertBlockContains(t *testing.T, block string, wants ...string) {
 	for _, w := range wants {
 		if !strings.Contains(block, w) {
 			t.Errorf("GuidanceBlock missing %q:\n%s", w, block)
+		}
+	}
+}
+
+// benchRoot is a temp root holding this checkout's real manifest, rules, skills and language reference, indexed once.
+func benchRoot(b *testing.B) string {
+	b.Helper()
+	src, root := filepath.Join("..", "..", ".."), b.TempDir()
+	for _, dir := range []string{"rules", "skills", filepath.Join("docs", "reference"), filepath.Join("internal", "assets", "agent")} {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(src, dir))); err != nil {
+			b.Fatalf("copy %s: %v", dir, err)
+		}
+	}
+	if stats, err := RebuildDB(root, false); err != nil || stats.Sections == 0 {
+		b.Fatalf("RebuildDB = %+v, %v", stats, err)
+	}
+	return root
+}
+
+const benchPrompt = "the land test failed in the memory package after the rebase; fix the worktree lane and rerun the review loop before landing"
+
+// BenchmarkSearchPrompt is one prompt-time recall on the real corpus, with its unchanged-index check.
+func BenchmarkSearchPrompt(b *testing.B) {
+	root := benchRoot(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		if hits, err := QueryPrompt(root, root, benchPrompt, nil, nil); err != nil || len(hits) == 0 {
+			b.Fatalf("QueryPrompt = %d hits, %v", len(hits), err)
+		}
+	}
+}
+
+// BenchmarkSearchPath is one edit-time recall for a Go file on the real corpus.
+func BenchmarkSearchPath(b *testing.B) {
+	root := benchRoot(b)
+	edited := []string{filepath.Join(root, "internal", "hooks", "dispatch.go")}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := QueryPath(root, root, edited, nil, false); err != nil {
+			b.Fatalf("QueryPath: %v", err)
+		}
+	}
+}
+
+// BenchmarkRefreshUnchanged is the index check every prompt pays when no source changed.
+func BenchmarkRefreshUnchanged(b *testing.B) {
+	root := benchRoot(b)
+	b.ReportAllocs()
+	for b.Loop() {
+		if stats, err := RebuildDB(root, false); err != nil || stats.Rebuilt {
+			b.Fatalf("RebuildDB = %+v, %v; want an unchanged index", stats, err)
 		}
 	}
 }
