@@ -312,7 +312,7 @@ func claimTask(planPath, taskID, text, mark string) error {
 			lost = t.Claim != text
 			return lines
 		}
-		if mark != "" && !t.InProgress {
+		if mark != "" && open(t) && !t.InProgress { // a done or struck task is never marked IN_PROGRESS
 			lines[t.End] = appendSuffix(lines[t.End], mark)
 		}
 		lines[t.End] = appendSuffix(lines[t.End], " <!-- "+text+" -->")

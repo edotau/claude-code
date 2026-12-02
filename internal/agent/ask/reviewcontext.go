@@ -17,9 +17,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// Caps for the automatic reviewer context: each item is cut with a note; the four sum to the 24 KiB total.
+// Caps for the automatic reviewer context: each item is cut with a note; the four plus framing fit the 24 KiB total.
 const (
-	ctxPlanCap    = 8 << 10
+	ctxFraming    = 512 // file title and the four "## name" headings
+	ctxPlanCap    = 8<<10 - ctxFraming
 	ctxSubtreeCap = 8 << 10
 	ctxRulesCap   = 4 << 10
 	ctxPriorCap   = 4 << 10
@@ -35,11 +36,13 @@ func capText(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	cut := strings.LastIndexByte(s[:n], '\n')
+	note := fmt.Sprintf("\n…(truncated from %d bytes)\n", len(s))
+	room := max(0, n-len(note)) // the notice fits inside the cap, so n is never exceeded
+	cut := strings.LastIndexByte(s[:room], '\n')
 	if cut <= 0 {
-		cut = n
+		cut = room
 	}
-	return s[:cut] + fmt.Sprintf("\n…(truncated from %d bytes)\n", len(s))
+	return s[:cut] + note
 }
 
 // autoContext builds the plan task, subtree_index, owning rules and prior findings a reviewer reads before the diff.
