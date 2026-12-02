@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -309,7 +310,11 @@ func rtkRewrite(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	notes := rtkNotes(in.SessionID, f.word, f.found, bin, f.onPath)
-	if words := missWords(in.ToolCommand(), f.cmd, f.word); len(words) > 0 { // every rewrite is a miss: name it
+	if words := missWords(in.ToolCommand(), f.cmd, f.word); len(words) > 0 { // name what the rewrite put behind rtk
+		const maxMiss = 5
+		if len(words) > maxMiss {
+			words = append(words[:maxMiss:maxMiss], "+"+strconv.Itoa(len(words)-maxMiss)+" more")
+		}
 		notes = strings.TrimSpace(assets.RtkMiss(words, f.word) + "\n" + notes)
 	}
 	updated["command"] = f.cmd
@@ -347,11 +352,12 @@ func rtkPinnedForm(bin, cwd, cmd string) rtkForm {
 // missWords are the command words the rewrite put behind the rtk word (in rewritten more often than in orig),
 // first-seen order; only names, so the note never re-spells a quoted or multi-line command.
 func missWords(orig, rewritten, word string) []string {
+	orig, rewritten = strings.ReplaceAll(orig, word, "rtk"), strings.ReplaceAll(rewritten, word, "rtk") // a pinned path, even with spaces, becomes the bare word
 	count := func(cmd string) map[string]int {
 		n := map[string]int{}
 		toks := strings.Fields(cmd)
 		for i := 0; i+1 < len(toks); i++ {
-			if toks[i] == word {
+			if toks[i] == "rtk" {
 				n[toks[i+1]]++
 			}
 		}
@@ -360,7 +366,7 @@ func missWords(orig, rewritten, word string) []string {
 	before, after := count(orig), count(rewritten)
 	var out []string
 	for i, toks := 0, strings.Fields(rewritten); i+1 < len(toks); i++ {
-		if name := toks[i+1]; toks[i] == word && after[name] > before[name] && !slices.Contains(out, name) {
+		if name := toks[i+1]; toks[i] == "rtk" && after[name] > before[name] && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}
