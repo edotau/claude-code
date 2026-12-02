@@ -13,12 +13,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// repoRefRE matches a whole backticked harness path under a tracked top folder, with an optional :line or #anchor.
+// repoRefRE matches a whole backticked harness path, ~/.claude/-rooted or not, with an optional :line or #anchor.
 var repoRefRE = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("`((?:internal|rules|skills|docs|cmd|agents|commands)/[A-Za-z0-9_./-]+)(?::[0-9][0-9,-]*|#[^`\\s]*)?`")
+	return regexp.MustCompile("`(?:~/\\.claude/)?((?:internal|rules|skills|docs|cmd|agents|commands|container|mods)/[A-Za-z0-9_./-]+)(?::[0-9][0-9,-]*|#[^`\\s]*)?`")
 })
 
-// deadRefs is the harness paths body names in backticks, outside code fences, that are missing under root.
+// deadRefs is the backticked harness paths in body, outside code fences, that are missing or unreadable under root.
 func deadRefs(root, body string) []string {
 	var dead []string
 	open := "" // the open fence's marker run, as nextFence tracks it
@@ -28,8 +28,13 @@ func deadRefs(root, body string) []string {
 			continue
 		}
 		for _, m := range repoRefRE().FindAllStringSubmatch(line, -1) {
-			ref := strings.TrimRight(m[1], "./")
-			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); os.IsNotExist(err) && !slices.Contains(dead, ref) {
+			ref := m[1]
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); err == nil {
+				continue
+			} else if !os.IsNotExist(err) {
+				ref += " (not checked: " + err.Error() + ")"
+			}
+			if !slices.Contains(dead, ref) {
 				dead = append(dead, ref)
 			}
 		}
@@ -46,15 +51,19 @@ func writeDeadRefs(w io.Writer) {
 	root, store := paths.ConfigDir(), paths.MemoryStoreDir()
 	var rows []string
 	for _, f := range files {
-		data, err := readFile(f)
+		rel, err := filepath.Rel(store, f)
 		if err != nil {
+			rel = f
+		}
+		data, err := readFile(f)
+		if os.IsNotExist(err) {
 			continue
 		}
-		if dead := deadRefs(root, string(data)); len(dead) > 0 {
-			rel, err := filepath.Rel(store, f)
-			if err != nil {
-				rel = f
-			}
+		dead := deadRefs(root, string(data))
+		if err != nil {
+			dead = []string{"not read: " + err.Error()}
+		}
+		if len(dead) > 0 {
 			rows = append(rows, fmt.Sprintf("  %s: %s", filepath.ToSlash(rel), strings.Join(dead, ", ")))
 		}
 	}
