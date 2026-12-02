@@ -146,6 +146,43 @@ func modelFor(p *providers.Provider, info providers.ModelInfo, wire string) mode
 	return m
 }
 
+// probeTimeout is the per-request probe timeout, the `catalog check` default.
+const probeTimeout = 30 * time.Second
+
+// probeUnchecked probes profiles with no current-schema check cache, else a schema bump empties the picker.
+func probeUnchecked(ctx context.Context) {
+	reg, err := providers.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "claude-code: vscode probe: %v\n", err)
+		return
+	}
+	for _, name := range servingProfiles(reg) {
+		p := reg.Providers[name]
+		if _, ok := catalog.LoadCheckCache(p.Name); ok {
+			continue
+		}
+		snap, ok := serving.RecallCtx(ctx, p)
+		if !ok {
+			continue // buildProfiles already names the discover command for this profile
+		}
+		results, cacheErr, err := catalog.CheckUsable(p, snap.Models, nil, nil, true, probeTimeout)
+		switch {
+		case err != nil:
+			fmt.Fprintf(os.Stderr, "claude-code: vscode probe %s: %v\n", name, err)
+		case cacheErr != nil:
+			fmt.Fprintf(os.Stderr, "claude-code: vscode probe %s: cache not written: %v\n", name, cacheErr)
+		default:
+			passed := 0
+			for _, r := range results {
+				if r.Status == serving.StatusOK {
+					passed++
+				}
+			}
+			fmt.Printf("claude-code: vscode probed %s: %d/%d models passed\n", name, passed, len(results))
+		}
+	}
+}
+
 // printModels writes the Databricks chat models as JSON for the editor's chat provider; it never writes a file.
 func printModels(w io.Writer) error {
 	profiles, err := buildProfiles(context.Background())

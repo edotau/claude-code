@@ -1,6 +1,7 @@
 package vscode
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,8 @@ func Run(args []string) int {
 			"settings.json is the User scope, which Settings Sync syncs; under\n" +
 			"~/.vscode-server it is the Machine scope, which Settings Sync skips.\n" +
 			"Skip keybindings on headless boxes with only ~/.vscode-server.\n" +
-			"Link the Databricks models extension into the extensions directory."})
+			"Link the Databricks models extension into the extensions directory.\n" +
+			"Probe each Databricks profile with no saved probe, so its models list."})
 	check := fs.Bool("check", false, "report drift without writing; exit 1 on drift")
 	dryRun := fs.Bool("dry-run", false, "preview the merge, no write")
 	models := fs.Bool("models", false, "print Databricks chat models as JSON; writes nothing")
@@ -47,7 +49,16 @@ func Run(args []string) int {
 	if fs.NArg() > 0 { // a stray argument must not fall through to a merge
 		return helptext.Fail("configure vscode: unexpected argument %q", fs.Arg(0))
 	}
-	return vscodeSync(syncOptions{}, *check, *dryRun)
+	return syncAndProbe(*check, *dryRun)
+}
+
+// syncAndProbe is the live merge plus, on a clean apply, probes for profiles with no saved probe.
+func syncAndProbe(check, dryRun bool) int {
+	code := vscodeSync(syncOptions{}, check, dryRun)
+	if code == 0 && !check && !dryRun {
+		probeUnchecked(context.Background())
+	}
+	return code
 }
 
 // vscodeSync runs the merge and reports it: drift check (exit 1 on drift), dry-run preview, or apply.
