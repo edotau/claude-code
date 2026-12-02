@@ -954,6 +954,9 @@ func readCapped(file string, max int64) ([]byte, error) {
 
 // SeedSettings writes Render (via transform when non-nil) only when file is absent; an existing file is untouched.
 func SeedSettings(file string, transform func([]byte) ([]byte, error)) (seeded bool, err error) {
+	if file, err = paths.ResolveLink(file, true); err != nil { // a linked settings.json: write its target, keep the link
+		return false, err
+	}
 	err = paths.WithFileLock(file, func() error {
 		if _, serr := os.Stat(file); !errors.Is(serr, fs.ErrNotExist) {
 			return serr
@@ -973,6 +976,9 @@ func SeedSettings(file string, transform func([]byte) ([]byte, error)) (seeded b
 
 // ResetSettings is the owner-run `configure restore`: copy file to file.bak.<timestamp>, then write Render whole.
 func ResetSettings(file string) (backup string, err error) {
+	if file, err = paths.ResolveLink(file, true); err != nil { // as FormatFile: lock and write the link's target
+		return "", err
+	}
 	err = paths.WithFileLock(file, func() error {
 		mode := os.FileMode(0o644)
 		old, rerr := os.ReadFile(file)
@@ -982,7 +988,8 @@ func ResetSettings(file string) (backup string, err error) {
 				mode = fi.Mode().Perm()
 			}
 			backup = file + ".bak." + time.Now().Format("20060102-150405.000000000")
-			if err := writeBackup(backup, old, mode); err != nil {
+			// Exclusive, so a same-instant restore never truncates an earlier backup.
+			if err := paths.WriteExclusive(backup, old, mode); err != nil {
 				return fmt.Errorf("backup %s: %w", file, err)
 			}
 		case !errors.Is(rerr, fs.ErrNotExist):
@@ -995,19 +1002,6 @@ func ResetSettings(file string) (backup string, err error) {
 		return paths.AtomicWrite(file, data, mode)
 	})
 	return backup, err
-}
-
-// writeBackup creates the backup exclusively so a same-instant restore never truncates an earlier one.
-func writeBackup(name string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return errors.Join(err, os.Remove(name))
-	}
-	return paths.SyncDir(filepath.Dir(name))
 }
 
 // Normalize collapses duplicate keys, string-list entries and hook handlers in data, then applies Format's order.

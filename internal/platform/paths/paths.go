@@ -189,11 +189,6 @@ func BackupPath(src string, now time.Time) string {
 	return filepath.Join(StateDir(), "backups", rel+".bak-"+now.Format("20060102-150405.000000000"))
 }
 
-// BackupDir is the per-run directory for internal/setup's backup bundles.
-func BackupDir(label string, now time.Time) string {
-	return filepath.Join(StateDir(), "backups", "setup", label+"-"+now.Format("20060102-150405"))
-}
-
 // StateDir holds runtime state (router pid/port/secret) that must never be committed.
 func StateDir() string { return filepath.Join(ConfigDir(), "state", "harness") }
 
@@ -337,6 +332,14 @@ func createExclusive(dest string, data []byte, mode os.FileMode) error {
 		return errors.Join(err, os.Remove(dest)) // a part-written file is neither the old text nor the new
 	}
 	return nil
+}
+
+// WriteExclusive creates dest with data, synced with its directory; an existing dest is fs.ErrExist and stays as is.
+func WriteExclusive(dest string, data []byte, mode os.FileMode) error {
+	if err := createExclusive(dest, data, mode); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(dest))
 }
 
 // WriteJSON writes v as JSON to path atomically with mode 0600, creating its parent dir 0700.
@@ -565,28 +568,6 @@ func SafeName(name string) bool {
 		!strings.HasPrefix(name, ".")
 }
 
-// DirSize sums a file's size, or every file under a directory. Best-effort: an unreadable entry counts 0.
-func DirSize(p string) int64 {
-	st, err := os.Stat(p)
-	if err != nil {
-		return 0
-	}
-	if !st.IsDir() {
-		return st.Size()
-	}
-	var total int64
-	_ = filepath.WalkDir(p, func(_ string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // an unreadable subtree contributes 0, never aborts the walk
-		}
-		if info, err := d.Info(); err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total
-}
-
 // writeBackup writes data to base, or base-1, base-2... if taken, never overwriting; returns the path used.
 func writeBackup(base string, data []byte) (string, error) {
 	for i := 0; ; i++ {
@@ -594,18 +575,11 @@ func writeBackup(base string, data []byte) (string, error) {
 		if i > 0 {
 			dest = fmt.Sprintf("%s-%d", base, i)
 		}
-		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		err := WriteExclusive(dest, data, 0o600)
 		if os.IsExist(err) {
 			continue
 		}
 		if err != nil {
-			return "", err
-		}
-		_, err = f.Write(data)
-		if err = errors.Join(err, syncFile(f), f.Close()); err != nil {
-			return "", errors.Join(err, os.Remove(dest))
-		}
-		if err := syncDir(filepath.Dir(dest)); err != nil {
 			return "", err
 		}
 		return dest, nil

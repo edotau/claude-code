@@ -66,7 +66,7 @@ func OpenURL(url string, purpose OpenPurpose) error {
 	case "print":
 		return printURL(url)
 	case "browser":
-		return StartDetached(b, url)
+		return orPrint(url, StartDetached(b, url))
 	case "vscode":
 		return orPrint(url, vscodeOpen(code, sock, "--openExternal", url))
 	}

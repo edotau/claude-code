@@ -82,7 +82,11 @@ func TestConfigureRestoreResetsSettingsAfterBackup(t *testing.T) {
 		t.Fatalf("no backup reported:\n%s", stdout)
 	}
 	bk, _, _ := strings.Cut(after, ")")
-	if old, err := os.ReadFile(bk); err != nil || string(old) != `{"stale":true}` || !strings.HasPrefix(bk, live+".bak.") {
+	resolved, err := filepath.EvalSymlinks(live) // restore writes beside the resolved file (macOS /var is a link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old, err := os.ReadFile(bk); err != nil || string(old) != `{"stale":true}` || !strings.HasPrefix(bk, resolved+".bak.") {
 		t.Errorf("backup %q missing or wrong (err %v): %s", bk, err, old)
 	}
 }

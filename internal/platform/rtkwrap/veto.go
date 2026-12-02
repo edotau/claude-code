@@ -105,9 +105,6 @@ func wrapped(c Call) bool {
 	return word == rtkName || word == c.Bin
 }
 
-// Vetoed reports whether cmd stays out of rtk on every surface.
-func Vetoed(cmd, cwd string) bool { return VetoRule(cmd, cwd) != "" }
-
 // VetoRule names the first gate row that holds on every surface for cmd ("" when none).
 func VetoRule(cmd, cwd string) string { return Exception(Shim, Call{Cmd: cmd, CWD: cwd}) }
 

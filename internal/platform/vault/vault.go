@@ -3,6 +3,7 @@ package vault
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -239,7 +240,7 @@ var writeGen atomic.Uint64
 func WriteGen() uint64 { return writeGen.Load() }
 
 // Update runs fn in one write transaction on the vault file, creating it when missing.
-func Update(fn func(*Tx) error) error {
+func Update(fn func(*Tx) error) (err error) {
 	defer writeGen.Add(1)
 	path := Path()
 	if err := create(path); err != nil {
@@ -250,7 +251,8 @@ func Update(fn func(*Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	// Deferred so a panicking fn still releases the file lock; the transaction's own error comes first.
+	defer func() { err = cmp.Or(err, db.Close()) }()
 	return db.Update(func(tx *bbolt.Tx) error {
 		t := &Tx{tx}
 		if err := checkSchema(t); err != nil {

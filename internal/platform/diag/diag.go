@@ -58,11 +58,6 @@ func SetOutput(w io.Writer) func() {
 	return func() { out.Store(prev) }
 }
 
-// Logger returns a stdlib *slog.Logger bound to the shared dynamic level and output writer.
-func Logger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(*out.Load(), &slog.HandlerOptions{Level: &level}))
-}
-
 // Debugf writes a concise diagnostic line when verbose/debug mode is active.
 func Debugf(format string, args ...any) {
 	if !Verbose() {

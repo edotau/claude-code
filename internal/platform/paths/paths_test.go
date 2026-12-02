@@ -118,25 +118,6 @@ func TestBackupPathOutsideHome(t *testing.T) {
 	}
 }
 
-func TestBackupDirFormat(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	got := BackupDir("install", backupTS)
-	want := filepath.Join(dir, "state", "harness", "backups", "setup", "install-20261021-150405")
-	if got != want {
-		t.Errorf("BackupDir() = %s, want %s", got, want)
-	}
-}
-
-func TestBackupDirNoFilesystemAccess(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	_ = BackupDir("install", backupTS)
-	if _, err := os.Stat(StateDir()); !os.IsNotExist(err) {
-		t.Errorf("BackupDir touched the filesystem: StateDir() stat err = %v", err)
-	}
-}
-
 func TestClaudeJSONFollowsNonDefaultConfigDirOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -177,27 +158,6 @@ func TestStatHelpers(t *testing.T) {
 				t.Errorf("%s: file/dir/missing = %v, want %v", tt.name, got, want)
 			}
 		})
-	}
-}
-
-func TestDirSize(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for p, body := range map[string]string{"a": "123", "sub/b": "45678"} {
-		if err := os.WriteFile(filepath.Join(dir, p), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := DirSize(dir); got != 8 {
-		t.Errorf("DirSize(dir) = %d, want 8", got)
-	}
-	if got := DirSize(filepath.Join(dir, "a")); got != 3 {
-		t.Errorf("DirSize(file) = %d, want 3", got)
-	}
-	if got := DirSize(filepath.Join(dir, "nope")); got != 0 {
-		t.Errorf("DirSize(missing) = %d, want 0", got)
 	}
 }
 
