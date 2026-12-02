@@ -105,7 +105,7 @@ func (m *memWriter) Write(b []byte) (int, error) { return m.buf.Write(b) }
 func (r *Router) systemOneFallback(in *http.Request, session string, body []byte) ([]byte, error) {
 	var req struct {
 		State     json.RawMessage       `json:"state"`
-		Assets    json.RawMessage       `json:"assets"`
+		Assets    map[string]any        `json:"assets"`
 		Questions map[string]soQuestion `json:"questions"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil || len(req.Questions) == 0 {
@@ -184,8 +184,8 @@ func soAnswer(q soQuestion, p map[string]float64) (map[string]any, error) {
 	sum := 0.0
 	for _, n := range names {
 		v, ok := p[n]
-		if !ok || v < 0 {
-			return nil, fmt.Errorf("no probability for label %q", n)
+		if !ok || v < 0 || v > 1 {
+			return nil, fmt.Errorf("no probability in [0,1] for label %q", n)
 		}
 		sum += v
 	}
