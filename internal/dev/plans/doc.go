@@ -155,7 +155,6 @@ func MarkLane(planPath, taskID, lane, sha string) (wrote bool, err error) {
 	return wrote && err == nil, err
 }
 
-
 // Awaiting lists p's IN_PROGRESS tasks whose leaf has handed back (no live claim): main must mark DONE or CANCELED.
 func Awaiting(p Plan) []string {
 	var ids []string
