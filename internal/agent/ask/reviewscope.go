@@ -37,8 +37,8 @@ func laneHunks(ctx context.Context, root, cwd, base string) (map[string][]hunk, 
 			continue // deleted by the lane: no line to clean up
 		}
 		old := ""
-		if _, err := proc.RunGitRaw(ctx, root, "cat-file", "-e", base+":"+f); err == nil { // absent from base: new file
-			if old, err = proc.RunGitRaw(ctx, root, "show", base+":"+f); err != nil {
+		if _, err := gitReadRaw(ctx, root, "cat-file", "-e", base+":"+f); err == nil { // absent from base: new file
+			if old, err = gitReadRaw(ctx, root, "show", base+":"+f); err != nil {
 				return nil, err
 			}
 		}
@@ -63,6 +63,96 @@ func scopeLines(scope map[string][]hunk) []string {
 		out = append(out, f+": lines "+strings.Join(rs, ", "))
 	}
 	return out
+}
+
+// gitReadRaw is read-only git via gitx (GIT_OPTIONAL_LOCKS=0, no auto-gc), uncapped; stdout is byte-for-byte.
+func gitReadRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := gitx.New(dir).Command(ctx, true, args...)
+	var out, errb strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+// gitRead is gitReadRaw with trailing newlines trimmed, as proc.RunGit returned them.
+func gitRead(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitReadRaw(ctx, dir, args...)
+	return strings.TrimRight(out, "\n"), err
+}
+
+// headOf is root's HEAD commit.
+func headOf(ctx context.Context, root string) (string, error) {
+	return gitx.New(root).RevParse(ctx, "HEAD")
+}
+
+// linkedLane reports whether root is a linked worktree, not a primary checkout.
+func linkedLane(root string) bool {
+	top, main := paths.CheckoutOf(root)
+	return top != "" && top != main
+}
+
+// cleanLane reports whether root is a linked worktree with no dirty or untracked file.
+func cleanLane(ctx context.Context, root string) bool {
+	if !linkedLane(root) {
+		return false
+	}
+	out, err := gitReadRaw(ctx, root, "status", "--porcelain=v1", "--untracked-files=all")
+	return err == nil && strings.TrimSpace(out) == ""
+}
+
+// laneScope starts a linked lane's review at refs/worktree/lane/base for --base main, or no scope flag on a clean lane.
+func laneScope(ctx context.Context, root string, s diffScope, uncommitted bool) diffScope {
+	if uncommitted || (s.Kind != "uncommitted" && (s.Kind != "base" || s.Ref != "main")) {
+		return s
+	}
+	if !linkedLane(root) || (s.Kind == "uncommitted" && !cleanLane(ctx, root)) {
+		return s
+	}
+	oid, err := gitx.New(root).RevParse(ctx, refs.WorktreeBaseRef)
+	if err != nil || oid == "" {
+		return s
+	}
+	return diffScope{Kind: "base", Ref: oid}
+}
+
+// pinnedDiff is the committed diff base..sha of a clean linked lane; ok false keeps the working-tree diff.
+func pinnedDiff(ctx context.Context, root, base, sha string) (string, bool) {
+	if base == "" || sha == "" || base == sha || !cleanLane(ctx, root) {
+		return "", false
+	}
+	out, err := gitRead(ctx, root, "diff", "--end-of-options", base, sha)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return "", false
+	}
+	return commitContext(ctx, root, base) + out, true
+}
+
+// scopeDiff is scope's diff: a clean linked lane's base scope pinned to base..head, else the checkout's own diff.
+func scopeDiff(ctx context.Context, root, cwd string, scope diffScope, base, head string) ([]byte, error) {
+	if out, ok := pinnedDiff(ctx, root, base, head); ok && scope.Kind == "base" {
+		return []byte(out), nil
+	}
+	return diff(ctx, cwd, scope)
+}
+
+// staleRound: the lane's patch differs from what the newest round reviewed; a replay with the same patch id passes.
+func (d *reviewLoop) staleRound(ctx context.Context) bool {
+	if d.conceptDir != "" || len(d.st.Rounds) == 0 {
+		return false
+	}
+	r, base := d.st.Rounds[len(d.st.Rounds)-1], cmp.Or(d.st.Base, d.st.Head)
+	if r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
+		return false
+	}
+	oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef) // a replay moves the lane base with the commits
+	if err == nil && oid != "" && oid != base && patchOf(d.root, oid) == r.ReviewedPatchID {
+		return false
+	}
+	loopLogf("round %d findings are stale: the lane's patch changed since %.12s was reviewed; no fix pass, the next round "+
+		"reviews the lane as it is", r.N, r.ReviewedSHA)
+	return true
 }
 
 // gitIn runs git in dir with a private index (when idx is set) and stdin, returning stdout; git does every restore.
@@ -307,16 +397,25 @@ func dirtyPaths(ctx context.Context, root string) (map[string]struct{}, error) {
 
 // commitFixes commits files a fix pass newly dirtied in a linked lane; earlier dirt stays, no baseline commits nothing.
 func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]struct{}, beforeErr error) error {
-	top, main := paths.CheckoutOf(d.root)
-	if d.conceptDir != "" || top == "" || top == main { // a concept file or the primary checkout stays uncommitted
-		return nil
+	msg := fmt.Sprintf("fix(review): round %d fixes (%s)", len(d.st.Rounds), d.st.ID)
+	n, err := d.commitDirtied(ctx, before, beforeErr, "fixes", msg)
+	if n > 0 {
+		loopLogf("committed %d fixed file(s)", n)
+	}
+	return err
+}
+
+// commitDirtied commits the files newly dirty since before in a linked lane as msg and returns how many it committed.
+func (d *reviewLoop) commitDirtied(ctx context.Context, before map[string]struct{}, beforeErr error, what, msg string) (int, error) {
+	if d.conceptDir != "" || !linkedLane(d.root) { // a concept file or the primary checkout stays uncommitted
+		return 0, nil
 	}
 	if beforeErr != nil {
-		return fmt.Errorf("fixes left uncommitted, no baseline: %w", beforeErr)
+		return 0, fmt.Errorf("%s left uncommitted, no baseline: %w", what, beforeErr)
 	}
 	after, err := dirtyPaths(ctx, d.root)
 	if err != nil {
-		return fmt.Errorf("fixes left uncommitted: %w", err)
+		return 0, fmt.Errorf("%s left uncommitted: %w", what, err)
 	}
 	var files, kept []string
 	for f := range after {
@@ -331,13 +430,11 @@ func (d *reviewLoop) commitFixes(ctx context.Context, before map[string]struct{}
 		loopLogf("left uncommitted, dirty before the pass: %s", strings.Join(kept, ", "))
 	}
 	if len(files) == 0 {
-		return nil
+		return 0, nil
 	}
 	slices.Sort(files)
-	msg := fmt.Sprintf("fix(review): round %d fixes (%s)", len(d.st.Rounds), d.st.ID)
 	if err := worktree.Commit(ctx, worktree.CommitRequest{Dir: d.root, Message: msg, Paths: files, Out: io.Discard}); err != nil {
-		return fmt.Errorf("commit fixes (%s): %w", strings.Join(files, ", "), err)
+		return 0, fmt.Errorf("commit %s (%s): %w", what, strings.Join(files, ", "), err)
 	}
-	loopLogf("committed %d fixed file(s)", len(files))
-	return nil
+	return len(files), nil
 }

@@ -231,7 +231,7 @@ func deltaReview(ctx context.Context, root, previous string, full []byte) []byte
 	if err != nil || current == previous {
 		return full
 	}
-	out, err := proc.RunGit(ctx, root, "diff", "--end-of-options", previous, current)
+	out, err := gitRead(ctx, root, "diff", "--end-of-options", previous, current)
 	if err != nil || strings.TrimSpace(out) == "" {
 		return full
 	}
@@ -327,7 +327,7 @@ func parseScope(uncommitted bool, base, commit string, pr bool) (diffScope, erro
 
 // rangeDiff is `git diff <ref>...HEAD`.
 func rangeDiff(ctx context.Context, cwd, ref string) (string, error) {
-	return proc.RunGit(ctx, cwd, "diff", "--end-of-options", ref+"...HEAD")
+	return gitRead(ctx, cwd, "diff", "--end-of-options", ref+"...HEAD")
 }
 
 // untrackedCap caps how much of one untracked file's content Diff inlines.
@@ -347,7 +347,7 @@ func diff(ctx context.Context, cwd string, s diffScope) ([]byte, error) {
 	case "base":
 		out, err = rangeDiff(ctx, cwd, s.Ref)
 		if err == nil {
-			if head, e := proc.RunGit(ctx, cwd, "rev-parse", "HEAD"); e == nil {
+			if head, e := gitRead(ctx, cwd, "rev-parse", "HEAD"); e == nil {
 				if base, e := scopeBase(ctx, cwd, s, strings.TrimSpace(head)); e == nil {
 					out = commitContext(ctx, cwd, base) + out
 				}
@@ -355,7 +355,7 @@ func diff(ctx context.Context, cwd string, s diffScope) ([]byte, error) {
 		}
 	case "commit":
 		// first-parent: a merge's default combined diff is empty for a clean merge
-		out, err = proc.RunGit(ctx, cwd, "show", "--no-color", "--format=", "--diff-merges=first-parent", "--end-of-options", s.Ref)
+		out, err = gitRead(ctx, cwd, "show", "--no-color", "--format=", "--diff-merges=first-parent", "--end-of-options", s.Ref)
 	case "pr":
 		out, err = prDiff(ctx, cwd)
 	default:
@@ -381,13 +381,13 @@ func prDiff(ctx context.Context, cwd string) (string, error) {
 
 // prRef is origin/<default>, not the local branch.
 func prRef(ctx context.Context, cwd string) (string, error) {
-	base, err := proc.RunGit(ctx, cwd, "rev-parse", "--abbrev-ref", "origin/HEAD")
+	base, err := gitRead(ctx, cwd, "rev-parse", "--abbrev-ref", "origin/HEAD")
 	return strings.TrimSpace(base), err
 }
 
 // emptyTree is the empty tree's id, the baseline of a repository or commit with no parent.
 func emptyTree(ctx context.Context, cwd string) (string, error) {
-	empty, err := proc.RunGit(ctx, cwd, "hash-object", "-t", "tree", os.DevNull)
+	empty, err := gitRead(ctx, cwd, "hash-object", "-t", "tree", os.DevNull)
 	return strings.TrimSpace(empty), err
 }
 
@@ -396,7 +396,7 @@ func scopeBase(ctx context.Context, cwd string, s diffScope, head string) (strin
 	ref := s.Ref
 	switch s.Kind {
 	case "commit":
-		if p, err := proc.RunGit(ctx, cwd, "rev-parse", "--verify", "--end-of-options", ref+"^1"); err == nil {
+		if p, err := gitRead(ctx, cwd, "rev-parse", "--verify", "--end-of-options", ref+"^1"); err == nil {
 			return strings.TrimSpace(p), nil
 		}
 		return emptyTree(ctx, cwd)
@@ -409,14 +409,14 @@ func scopeBase(ctx context.Context, cwd string, s diffScope, head string) (strin
 	default:
 		return head, nil
 	}
-	base, err := proc.RunGit(ctx, cwd, "merge-base", "--end-of-options", ref, "HEAD")
+	base, err := gitRead(ctx, cwd, "merge-base", "--end-of-options", ref, "HEAD")
 	return strings.TrimSpace(base), err
 }
 
 // uncommittedDiff is `git diff HEAD` plus the untracked files' block.
 func uncommittedDiff(ctx context.Context, cwd string) (string, error) {
 	ref := "HEAD"
-	if _, herr := proc.RunGit(ctx, cwd, "rev-parse", "--verify", "--quiet", "HEAD"); herr != nil {
+	if _, herr := gitRead(ctx, cwd, "rev-parse", "--verify", "--quiet", "HEAD"); herr != nil {
 		// No commits yet: diff the working tree against the empty tree, so edits made after `git add` count too.
 		var eerr error
 		if ref, eerr = emptyTree(ctx, cwd); eerr != nil {
@@ -428,7 +428,7 @@ func uncommittedDiff(ctx context.Context, cwd string) (string, error) {
 
 // diffSince is `git diff <ref>` (ref to the working tree, tracked edits) plus the untracked files' block.
 func diffSince(ctx context.Context, cwd, ref string) (string, error) {
-	out, err := proc.RunGit(ctx, cwd, "diff", "--end-of-options", ref)
+	out, err := gitRead(ctx, cwd, "diff", "--end-of-options", ref)
 	if err != nil {
 		return "", err
 	}
@@ -444,7 +444,7 @@ func diffSince(ctx context.Context, cwd, ref string) (string, error) {
 
 // commitContext adds at most ten compact subjects as intent context, not as patch hunks.
 func commitContext(ctx context.Context, cwd, base string) string {
-	log, err := proc.RunGit(ctx, cwd, "log", "--oneline", "-10", "--end-of-options", base+"..HEAD")
+	log, err := gitRead(ctx, cwd, "log", "--oneline", "-10", "--end-of-options", base+"..HEAD")
 	if err != nil || strings.TrimSpace(log) == "" {
 		return ""
 	}
@@ -544,10 +544,11 @@ func untrackedBlock(ctx context.Context, cwd string) (string, error) {
 	if top := paths.GitTop(ctx, cwd); top != "" { // from a subdirectory, list the whole repo like `git diff HEAD` does
 		cwd = top
 	}
-	listing, err := proc.GitNUL(ctx, cwd, "ls-files", "-z", "--others", "--exclude-standard")
+	raw, err := gitReadRaw(ctx, cwd, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return "", err
 	}
+	listing := textutil.SplitNUL(raw)
 	var b strings.Builder
 	total, skipped := 0, 0
 	for _, rel := range listing {

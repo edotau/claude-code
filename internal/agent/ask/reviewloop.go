@@ -366,12 +366,12 @@ func (d *reviewLoop) baseRef(ctx context.Context) (string, error) {
 		d.base = cmp.Or(d.st.Base, d.st.Head)
 	}
 	if d.base == "" {
-		head, _ := proc.RunGit(ctx, d.root, "rev-parse", "HEAD")
+		head, _ := headOf(ctx, d.root)
 		scope, err := parseScope(d.o.Uncommitted, d.o.Base, d.o.Commit, false)
 		if err != nil {
 			return "", err
 		}
-		if d.base, err = scopeBase(ctx, d.cwd, scope, strings.TrimSpace(head)); err != nil {
+		if d.base, err = scopeBase(ctx, d.cwd, laneScope(ctx, d.root, scope, d.o.Uncommitted), head); err != nil {
 			d.base = ""
 			return "", err
 		}
@@ -492,48 +492,6 @@ func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
 	return nil
 }
 
-func (d *reviewLoop) simplify(ctx context.Context) {
-	if d.o.Commit != "" && !commitIsHead(ctx, d.root, d.o.Commit) { // base X^ would let the leaf edit every file changed since X
-		loopLogf("simplify skipped: --commit %s is not HEAD", d.o.Commit)
-		return
-	}
-	base, err := d.baseRef(ctx)
-	if err != nil {
-		loopLogf("simplify skipped: %v", err)
-		return
-	}
-	setReviewProgress(d.job, "round 1: simplify")
-	s := simplifyStage{root: d.root, cwd: d.cwd, base: base, fixer: d.fixer}
-	before := patchOf(d.root, base)
-	start := time.Now()
-	out, err := s.run(ctx)
-	if out != nil {
-		out.Ms = time.Since(start).Milliseconds()
-		addReviewUsage(d.job, out.usage)
-	}
-	d.simp = out
-	if err != nil {
-		loopLogf("simplify: %v", err)
-		d.simpFailed = true
-	}
-	if out != nil && out.gateErr != nil {
-		loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
-	}
-	files := 0
-	if out != nil {
-		files = out.Files
-	}
-	if simplifyWrote(before, patchOf(d.root, base), files) {
-		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
-	}
-}
-
-func commitIsHead(ctx context.Context, root, commit string) bool {
-	c, err := proc.RunGit(ctx, root, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
-	h, herr := proc.RunGit(ctx, root, "rev-parse", "HEAD")
-	return err == nil && herr == nil && strings.TrimSpace(c) == strings.TrimSpace(h)
-}
-
 func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 	step := d.reviewDiff
 	if d.o.Concept != "" {
@@ -569,7 +527,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return err
 	}
 	st, err = updateReview(st.ID, func(s *reviewFile) error {
-		s.Bar = d.o.Fix
+		s.Bar, s.headSHA = d.o.Fix, st.headSHA // the reload drops the unsaved round pin
 		s.inheritSettled()
 		return nil
 	})
@@ -658,7 +616,7 @@ func (d *reviewLoop) lastOpen() []roundFinding { return d.latest(settledRes) }
 
 func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool) {
 	open := d.openFindings()
-	if len(open) == 0 { // a not-run reviewer left nothing to fix: the next round reviews again
+	if len(open) == 0 || d.staleRound(ctx) { // not-run reviewers or a diverged lane: the next round reviews again
 		return "", false
 	}
 	fixRoot := cmp.Or(d.conceptDir, d.root)

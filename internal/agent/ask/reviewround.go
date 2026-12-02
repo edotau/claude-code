@@ -86,6 +86,9 @@ type reviewRound struct {
 	Reviewers  []reviewerRun       `json:"reviewers"`
 	Findings   []roundFinding      `json:"findings"`
 	Suppressed []suppressedFinding `json:"suppressed,omitempty"`
+	// ReviewedSHA is HEAD when the round's diff was built, ReviewedPatchID the patch id of base..HEAD it reviewed.
+	ReviewedSHA     string `json:"reviewed_sha,omitempty"`
+	ReviewedPatchID string `json:"reviewed_patch_id,omitempty"`
 }
 
 // reviewFile is the resumable review state; Base is the commit the first diff starts from, Head the HEAD at `new`.
@@ -104,6 +107,7 @@ type reviewFile struct {
 	Settled      []roundFinding `json:"settled,omitempty"`
 	Updated      time.Time      `json:"updated"`
 	prior        *reviewFile    // snapshot openReview chose for a final delta; priorRound reuses it (not persisted)
+	headSHA      string         // HEAD when the newest round's diff was built (not persisted)
 }
 
 // reviewReport is one reviewer's run, the findings it judged and the tokens its asks used.
@@ -634,11 +638,14 @@ func recordDiffRound(ctx context.Context, rs []Reviewer, st reviewFile, diff []b
 	}
 	cursor = verifiedTree(st, reviewed, cursor, reports)
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
-	tree := st.Tree
+	tree, sha := st.Tree, st.headSHA
 	st, err := updateReview(st.ID, func(s *reviewFile) error {
 		r := s.addRound(reports)
 		if err := carryPriorFindings(r, s.ID, previous); err != nil {
 			return err
+		}
+		if reviewed != "" {
+			r.ReviewedSHA, r.ReviewedPatchID = sha, reviewed
 		}
 		s.Reviewed, s.ReviewedTree, s.Tree = reviewed, cursor, cmp.Or(s.Tree, tree)
 		return nil
@@ -692,17 +699,18 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if err != nil {
 		return reviewFile{}, nil, "", err
 	}
-	head, err := proc.RunGit(ctx, root, "rev-parse", "HEAD")
+	scope = laneScope(ctx, root, scope, o.Uncommitted)
+	head, err := headOf(ctx, root) // the round is pinned to this commit
 	if err != nil {
 		return reviewFile{}, nil, "", fmt.Errorf("baseline HEAD: %w", err)
 	}
-	base, err := scopeBase(ctx, cwd, scope, strings.TrimSpace(head))
+	base, err := scopeBase(ctx, cwd, scope, head)
 	if err != nil {
 		return reviewFile{}, nil, "", fmt.Errorf("baseline of the scope: %w", err)
 	}
 	var patch []byte
 	build := func() (err error) {
-		patch, err = diff(ctx, cwd, scope)
+		patch, err = scopeDiff(ctx, root, cwd, scope, base, head)
 		return err
 	}
 	snap := ""
@@ -715,6 +723,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 		return reviewFile{}, nil, "", err
 	}
 	st, err := startReview(ctx, root, cwd, scope)
+	st.headSHA = head
 	if err == nil && o.NoShard {
 		prev, ok := st.previousReview()
 		if ok {
@@ -735,8 +744,14 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 		return st, nil, "", err
 	}
 	st.Tree = cmp.Or(st.Tree, paths.CanonDeep(root))
+	st.headSHA, _ = headOf(ctx, root)
 	var patch []byte
 	snap, err := snapshotAround(root, cmp.Or(st.Base, st.Head), func() error { // a ledger from before Base holds its start in Head
+		out, ok := pinnedDiff(ctx, root, st.Base, st.headSHA)
+		if ok = ok && st.Base != st.Head; ok { // an uncommitted-scope ledger (Base is Head) keeps the working-tree diff
+			patch = []byte(out)
+			return nil
+		}
 		out, err := diffSince(ctx, cwd, cmp.Or(st.Base, st.Head))
 		patch = []byte(out)
 		return err
@@ -749,7 +764,7 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 
 // repoIdentity names the repository a checkout belongs to; linked worktrees of one repo share it.
 func repoIdentity(ctx context.Context, root string) (string, error) {
-	out, err := proc.RunGit(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	out, err := gitRead(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	return strings.TrimSpace(out), err
 }
 
@@ -766,16 +781,15 @@ func (st *reviewFile) sameRepo(ctx context.Context, root string) error {
 
 // startReview saves a new ledger recording HEAD, the scope's start commit and the dirty files as the baseline.
 func startReview(ctx context.Context, root, cwd string, scope diffScope) (reviewFile, error) {
-	head, err := proc.RunGit(ctx, root, "rev-parse", "HEAD")
+	head, err := headOf(ctx, root)
 	if err != nil {
 		return reviewFile{}, fmt.Errorf("baseline HEAD: %w", err)
 	}
-	head = strings.TrimSpace(head)
 	base, err := scopeBase(ctx, cwd, scope, head)
 	if err != nil {
 		return reviewFile{}, fmt.Errorf("baseline of the scope: %w", err)
 	}
-	out, err := proc.RunGitRaw(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	out, err := gitReadRaw(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return reviewFile{}, fmt.Errorf("baseline dirty files: %w", err)
 	}

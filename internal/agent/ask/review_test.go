@@ -131,7 +131,7 @@ func TestAgentReviewBoundsDiffPreparation(t *testing.T) {
 	bin := t.TempDir()
 	git := filepath.Join(bin, "git")
 	// exec keeps the hung git at one PID, so cancellation cannot leave a child holding its output pipes open.
-	linkScript(t, git, `case "$3" in diff) exec sleep 1;; esac`)
+	linkScript(t, git, `for a in "$@"; do case "$a" in diff) exec sleep 1;; esac; done`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(t.TempDir())
 	orig := reviewDiffTimeout

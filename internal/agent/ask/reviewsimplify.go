@@ -14,7 +14,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/review/source"
 	"github.com/edotau/claude-code/internal/dev/worktree"
-	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // simplifyGateTimeout bounds the simplify stage's build and vet, as worktree's own gate runs are.
@@ -106,7 +105,7 @@ func (s simplifyStage) delta(ctx context.Context, before map[string]string, out 
 	after, _ := diffFiles(ctx, s.cwd, s.base)
 	for _, f := range after {
 		if _, ok := before[f]; !ok && filepath.IsLocal(f) { // outside the diff until now: its content was the base's
-			before[f], _ = proc.RunGitRaw(ctx, s.root, "show", s.base+":"+f)
+			before[f], _ = gitReadRaw(ctx, s.root, "show", s.base+":"+f)
 		}
 	}
 	for _, hunks := range changedFiles(ctx, s.root, before) {
@@ -244,4 +243,58 @@ func changeLines(answer string) []string {
 		}
 	}
 	return out
+}
+
+func (d *reviewLoop) simplify(ctx context.Context) {
+	if d.o.Commit != "" && !commitIsHead(ctx, d.root, d.o.Commit) { // base X^ would let the leaf edit every file changed since X
+		loopLogf("simplify skipped: --commit %s is not HEAD", d.o.Commit)
+		return
+	}
+	base, err := d.baseRef(ctx)
+	if err != nil {
+		loopLogf("simplify skipped: %v", err)
+		return
+	}
+	setReviewProgress(d.job, "round 1: simplify")
+	s := simplifyStage{root: d.root, cwd: d.cwd, base: base, fixer: d.fixer}
+	before := patchOf(d.root, base)
+	dirty, dirtyErr := dirtyPaths(ctx, d.root)
+	start := time.Now()
+	out, err := s.run(ctx)
+	d.commitSimplify(ctx, dirty, dirtyErr)
+	if out != nil {
+		out.Ms = time.Since(start).Milliseconds()
+		addReviewUsage(d.job, out.usage)
+	}
+	d.simp = out
+	if err != nil {
+		loopLogf("simplify: %v", err)
+		d.simpFailed = true
+	}
+	if out != nil && out.gateErr != nil {
+		loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
+	}
+	files := 0
+	if out != nil {
+		files = out.Files
+	}
+	if simplifyWrote(before, patchOf(d.root, base), files) {
+		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
+	}
+}
+
+func commitIsHead(ctx context.Context, root, commit string) bool {
+	c, err := gitRead(ctx, root, "rev-parse", "--verify", "--end-of-options", commit+"^{commit}")
+	h, herr := headOf(ctx, root)
+	return err == nil && herr == nil && strings.TrimSpace(c) == h
+}
+
+// commitSimplify commits the stage's edits in a linked lane, so round 1's base..<sha> diff holds them.
+func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error) {
+	n, err := d.commitDirtied(ctx, before, beforeErr, "simplify edits", "refactor(review): simplify before round 1")
+	if err != nil {
+		loopLogf("%v", err)
+	} else if n > 0 {
+		loopLogf("committed %d simplified file(s)", n)
+	}
 }
