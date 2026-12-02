@@ -264,8 +264,7 @@ func laneGoGate(base string, pkgs []string) string {
 	return gate + " && claude-code review lint --base " + textutil.QuoteSH(base) + " " + strings.Join(args, " ")
 }
 
-// changedTests is the uncached go test command over the changed packages only (not importers), "" when none exist.
-// -count=1 keeps every ok line timed, so the R21 slow-package check never sees a "(cached)" line.
+// changedTests is the uncached (timed, for R21) go test command over the changed packages only, "" when none exist.
 func changedTests(sc gateScope) string {
 	var pkgs []string
 	for _, p := range slices.Sorted(maps.Keys(sc.Changed)) {
