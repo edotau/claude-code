@@ -172,7 +172,7 @@ func Awaiting(p Plan) []string {
 
 // markInProgress moves the " - leaf:" owner part to a line under the task id, led by mark; else mark ends the task.
 func markInProgress(lines []string, t Task, mark string) []string {
-	pad := strings.Repeat(" ", strings.Index(lines[t.Start], "[")) // under the checkbox, as the owner asked
+	pad := strings.Repeat(" ", strings.Index(lines[t.Start], "]")) // "—" under "]", so IN_PROGRESS starts under the id
 	mark = strings.TrimSpace(mark)
 	for i := t.Start; i <= t.End; i++ {
 		before, after, ok := strings.Cut(lines[i], " - leaf:")
