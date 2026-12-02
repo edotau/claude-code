@@ -91,6 +91,45 @@ func TestCandidatePropose(t *testing.T) {
 	}
 }
 
+// Credential text is flagged, and no diagnostic echoes the offending value wherever it sits in a record.
+func TestCandidateCredentialsAndNoEcho(t *testing.T) {
+	isolatedConfig(t)
+	const secret = "zq9-not-a-credential" // detector is swapped below, so no token shape is held
+	old := candidateSecretSpans
+	candidateSecretSpans = func(s string) [][2]int {
+		if i := strings.Index(s, secret); i >= 0 {
+			return [][2]int{{i, i + len(secret)}}
+		}
+		return nil
+	}
+	t.Cleanup(func() { candidateSecretSpans = old })
+	const base = `{"id":"fc-a","evidence":["feedback/feedback-a.md","notes/note-c.md"],"change":"Add a hook.","target":"unknown","kind":"hook","size":"small"}`
+	rec := func(o, n string) string { return strings.Replace(base, o, n, 1) }
+	for name, tpl := range map[string]string{
+		"credential": rec("Add a hook.", "@"), "unknown field": rec(`"size"`, `"@":1,"size"`),
+		"target": rec(`"unknown"`, `"@"`), "evidence name": rec(`feedback-a.md`, `@.md`),
+		"id": rec(`fc-a`, `fc-@`), "kind": rec(`"hook"`, `"@"`), "size": rec(`"small"`, `"@"`),
+		"repeats type": rec(`"change"`, `"repeats":"@","change"`), "change": rec(`Add a hook.`, `@ one. @ two`),
+		"syntax": rec(`"fc-a"`, `@`), "trailing": base + ` @`, "duplicate key": rec(`"size"`, `"@":1,"@":2,"size"`),
+		"bad utf8": rec(`Add a hook.`, "\xff@"), "scalar": `"@"`, "array": `["@"]`,
+	} {
+		for _, val := range []string{"zq9fakevalue", secret} {
+			row := strings.ReplaceAll(tpl, "@", val)
+			got := validateCandidates("```jsonl\n" + row + "\n" + row + "\n```\n")
+			if len(got) == 0 {
+				t.Errorf("%s/%s: accepted", name, val)
+			}
+			joined := strings.Join(got, "\n")
+			if strings.Contains(joined, val) {
+				t.Errorf("%s: a diagnostic echoes %q: %q", name, val, got)
+			}
+			if name == "credential" && val == secret && !strings.Contains(joined, ":2: credential-shaped") {
+				t.Errorf("credential not flagged: %q", got)
+			}
+		}
+	}
+}
+
 // Target and evidence are resolved before the containment test; a symlink out of the store or an alias is refused.
 func TestCandidatePathsResolveSymlinks(t *testing.T) {
 	cfg, _ := isolatedConfig(t)

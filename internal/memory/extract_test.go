@@ -409,6 +409,27 @@ func TestExtractRewriteRejectsOutsideSource(t *testing.T) {
 	}
 }
 
+// A rewrite must account for every group file exactly once across entries and purge.
+func TestExtractRewriteRejectsInvalidCoverage(t *testing.T) {
+	allowed := map[string]bool{"handoffs/a.md": true, "handoffs/b.md": true}
+	entry := func(src ...string) string {
+		return `{"title":"a","text":"x","sources":["` + strings.Join(src, `","`) + `"]}`
+	}
+	for _, tc := range []struct{ name, answer, want string }{
+		{"unaccounted", `{"entries":[` + entry("handoffs/a.md") + `],"purge":[]}`, "unaccounted"},
+		{"retain and purge overlap", `{"entries":[` + entry("handoffs/a.md", "handoffs/b.md") + `],"purge":["handoffs/b.md"]}`, "repeated"},
+		{"repeated citation", `{"entries":[` + entry("handoffs/a.md", "handoffs/a.md") + `],"purge":["handoffs/b.md"]}`, "repeated"},
+		{"duplicate purge", `{"entries":[` + entry("handoffs/a.md") + `],"purge":["handoffs/b.md","handoffs/b.md"]}`, "repeated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeExtractRewrite(tc.answer, allowed)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || len(got.Entries) != 0 {
+				t.Fatalf("rewrite=%+v err=%v, want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestExtractRewriteRejectsInvalidGroups(t *testing.T) {
 	root, group := extractRewriteFixture(t)
 	old := CodeModeRun
