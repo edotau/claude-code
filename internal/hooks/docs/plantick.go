@@ -91,16 +91,24 @@ func Tick(in *core.Input) core.Result {
 	return res
 }
 
+// awaitingEvery is how often one returned-but-unconfirmed task is reminded per session.
+const awaitingEvery = 10 * time.Minute
+
 // awaitingNote reminds main, on every Bash call, of IN_PROGRESS tasks whose leaf handed back unconfirmed; never blocks.
 func awaitingNote(in *core.Input) string {
 	if in.ToolName != "Bash" {
 		return ""
 	}
 	var lines []string
+	bucket := time.Now().Unix() / int64(awaitingEvery/time.Second) // one reminder per task per window, not per Bash call
 	for _, c := range planCands(in.CWD, "") {
 		for _, id := range plans.Awaiting(c.parsed) {
-			lines = append(lines, fmt.Sprintf("plans: %s returned, not confirmed: claude-code plan task %q --plan %s --done --sha <hash> (or --strike <why>)",
-				id, id, c.plan))
+			line := fmt.Sprintf("plans: %s returned, not confirmed: claude-code plan task %q --plan %s --done --sha <hash> (or --strike <why>)",
+				id, id, c.plan)
+			if first, err := core.SeenAdd("docs/plantick-awaiting", in.SessionID, fmt.Sprint(bucket, line)); err == nil && !first {
+				continue
+			}
+			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, "\n")
