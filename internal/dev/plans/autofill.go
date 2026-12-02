@@ -1,3 +1,6 @@
+//go:build autofill
+
+// Automatic fill is compiled out by default (owner, 2026-12-02); `go build -tags autofill` turns it back on.
 package plans
 
 import (

@@ -434,40 +434,6 @@ func mergeTips(dir string, tips []string) error {
 	return nil
 }
 
-func init() {
-	plans.PlaceLane = func(root, name string) (string, error) {
-		repo, err := worktree.ResolveRepo(root)
-		if err != nil {
-			return "", err
-		}
-		head, err := proc.RunGit(context.Background(), root, "rev-parse", "HEAD")
-		if err != nil {
-			return "", err
-		}
-		l, err := (&laneSet{}).open(repo, name, name, strings.TrimSpace(head), nil, io.Discard) // open blockers hold a task, so none to stack on
-		return l.dir, err
-	}
-	plans.CleanLane = func(root, name string, dryRun bool) bool {
-		repo, err := worktree.ResolveRepo(root)
-		if err != nil {
-			return false
-		}
-		dir := filepath.Join(repo.Root, name)
-		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			return true // no lane on disk holds nothing
-		}
-		if dryRun { // a lane holding a leaf's work (unlanded commits or uncommitted edits) keeps its task claimed
-			ctx := context.Background()
-			main, err := proc.RunGit(ctx, repo.Main, "rev-parse", "HEAD")
-			n, cerr := proc.RunGit(ctx, dir, "rev-list", "--count", "HEAD", "--not", strings.TrimSpace(main))
-			dirty, derr := proc.RunGit(ctx, dir, "status", "--porcelain")
-			return err == nil && cerr == nil && derr == nil && strings.TrimSpace(n) == "0" && strings.TrimSpace(dirty) == ""
-		}
-		r, err := worktree.Clean(repo, name, false) // refuses a dirty lane, so its files are kept
-		return err == nil && r.Removed
-	}
-}
-
 // place gives each spec its own lane <slug>-<id> (on stack[id]'s blocker lanes) and moves its workdir and owns in.
 func (ls *laneSet) place(specs []Spec, live, slug string, stack map[string][]string, log io.Writer) error {
 	repo, err := worktree.ResolveRepo(live)
