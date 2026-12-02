@@ -527,8 +527,13 @@ func laneIndexWrite(root string) error {
 	cmd := exec.CommandContext(ctx, "go", "run", "./cmd/claude-code", "index", "--write")
 	cmd.Dir = root
 	cmd.Env = proc.GoFlagsEnv(append(os.Environ(), "CLAUDE_CONFIG_DIR="+root), "-buildvcs=false", "-trimpath")
+	proc.OwnGroup(cmd) // timeout kills the indexer `go run` launched, not only the go driver
+	cmd.WaitDelay = proc.ExecWaitDelay
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("lane index --write: %w: %s", err, textutil.CapRunes(strings.TrimSpace(string(out)), 2000, "…"))
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("lane index --write: %w: %s", err, textutil.CapRunes(msg, 2000, "…"))
+		}
+		return fmt.Errorf("lane index --write: %w", err)
 	}
 	return nil
 }
