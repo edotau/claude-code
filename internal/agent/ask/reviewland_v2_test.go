@@ -46,16 +46,6 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 			v2TplErr = err
 			return
 		}
-		run := func(args ...string) bool {
-			out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-			if err != nil {
-				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
-			}
-			return err == nil
-		}
-		if !run("init", "-q", "-b", "main") {
-			return
-		}
 		files := map[string]string{
 			"go.mod": "module example.com/v2review\n\ngo 1.24\n", "smoke.go": "package v2review\n",
 			"smoke_test.go": "package v2review\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) {}\n", "shared.txt": "line1\n",
@@ -66,8 +56,15 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 				return
 			}
 		}
-		if !run("add", ".") || !run("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init") {
-			return
+		for _, args := range [][]string{
+			{"init", "-q", "-b", "main"},
+			{"add", "."},
+			{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"},
+		} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
+				return
+			}
 		}
 		v2TplDir = dir
 	})

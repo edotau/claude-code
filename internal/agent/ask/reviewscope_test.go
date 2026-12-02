@@ -242,16 +242,16 @@ func rebaseLaneOntoMainFile(t *testing.T, mainDir, laneDir, file, body string) s
 	return newMain
 }
 
-func TestStaleRoundAndResumeRebase(t *testing.T) {
+func setupRebaseReview(t *testing.T) (mainDir, laneDir, laneBase string, st reviewFile) {
+	t.Helper()
 	ctx := context.Background()
 	mainDir, store := initV2ReviewRepo(t)
-	laneDir := makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
-	laneBase := runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
+	laneDir = makeV2Lane(t, store, "lane-scope", "lane.txt", "v1\n")
+	laneBase = runGitV2(t, laneDir, "rev-parse", refs.WorktreeBaseRef)
 	laneHead := runGitV2(t, laneDir, "rev-parse", "HEAD")
-
-	// Same-patch rebase moves WorktreeBaseRef forward; staleRound adopts it while diverged patches mark stale.
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	st, err := startReview(ctx, laneDir, laneHead, laneBase)
+	var err error
+	st, err = startReview(ctx, laneDir, laneHead, laneBase)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +260,14 @@ func TestStaleRoundAndResumeRebase(t *testing.T) {
 	if err := st.save(); err != nil {
 		t.Fatal(err)
 	}
+	return mainDir, laneDir, laneBase, st
+}
+
+func TestStaleRoundOnRebase(t *testing.T) {
+	ctx := context.Background()
+	mainDir, laneDir, laneBase, st := setupRebaseReview(t)
+
+	// Same-patch rebase moves WorktreeBaseRef forward; staleRound adopts it while diverged patches mark stale.
 	newMain := rebaseLaneOntoMainFile(t, mainDir, laneDir, "upstream.txt", "up\n")
 	d := &reviewLoop{root: laneDir, base: laneBase, st: st}
 	if stale, err := d.staleRound(ctx); err != nil || stale || d.base != newMain {
@@ -271,6 +279,11 @@ func TestStaleRoundAndResumeRebase(t *testing.T) {
 	if stale, err := d.staleRound(ctx); err != nil || !stale {
 		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}
+}
+
+func TestResumeReviewDropsReviewedTreeOnRebase(t *testing.T) {
+	ctx := context.Background()
+	mainDir, laneDir, _, st := setupRebaseReview(t)
 	preRebaseTree, err := treeOf(ctx, laneDir, "")
 	if err != nil {
 		t.Fatal(err)
