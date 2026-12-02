@@ -399,7 +399,7 @@ func names() []string {
 func worktreeSpec() *helptext.Node {
 	sub := map[string]*helptext.Node{
 		"list":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
-		"create": {Flags: []helptext.Flag{helptext.Plain("branch")}},
+		"create": {Flags: []helptext.Flag{helptext.Plain("branch"), helptext.Plain("own")}},
 		"commit": {Flags: []helptext.Flag{helptext.Plain("m"), helptext.Plain("type"), helptext.Plain("task"), helptext.Plain("plan"), helptext.BoolFlag("dry-run"), helptext.BoolFlag("list")}},
 		"land": {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.Plain("target"),
 			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: agentid.Selectable}, helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("allow-slow-tests")}},
