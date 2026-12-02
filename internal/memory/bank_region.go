@@ -509,8 +509,7 @@ func generatedCounter(e string) bool {
 	return counterRE().MatchString(strings.TrimSuffix(e, "\r"))
 }
 
-// dropLayout copies entries without the lines layoutIndex emits itself (head text, headings, blanks) on their tails,
-// and without the entries made only of such lines: both are remnants of an edited block.
+// dropLayout copies entries without layoutIndex's own lines on their tails; an entry of only such lines is dropped.
 func dropLayout(entries []string) []string {
 	head, _ := bankHead()
 	out := make([]string, 0, len(entries))
