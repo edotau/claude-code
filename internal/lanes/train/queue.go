@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -388,9 +389,15 @@ func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string,
 }
 
 func isMissingCommitErr(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not a valid object") || strings.Contains(msg, "bad file") ||
-		strings.Contains(msg, "exit status 1")
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return false
+	}
+	if ee.ExitCode() == 1 {
+		return true
+	}
+	msg := strings.ToLower(string(ee.Stderr))
+	return strings.Contains(msg, "not a valid object") || strings.Contains(msg, "bad file")
 }
 
 func parseQueueRefSuffix(suffix string) (int64, string) {
