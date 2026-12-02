@@ -32,6 +32,8 @@ Check `claude-code worktree <verb> -h`.
 `commit --type <t>` supplies the Conventional type when `-m` is omitted; the named task supplies the subject.
 `land` flags: `--drain`, `--verify <cmd>`, `--allow-slow-tests`, `--target <branch>`, `--dry-run`,
 `--resolve-agent <agent>`, `--no-clean`, `--no-verify` (skips gate, ledger and land test).
+Flags go before the lane name: `worktree land --allow-slow-tests <name>`; flags after it are not parsed and the
+command fails with "give exactly one name (--drain takes none)".
 
 `create` and native `EnterWorktree` share environment seeding: Python overlays redirect editable imports to lane
 source, falling back to symlinks. `.env` is copied only to an absent, ignored destination. Existing and resumed
@@ -64,6 +66,14 @@ and replaces the land test command; do not pass a static-only `--verify` when th
   coordinated with, an inactive one's edits are inherited (R38).
 - Land test failure: the lane is held and nothing lands; the output names the failing package and the lane's session
   fixes it (a repair leaf for tests, R29).
+- Review verdict: a lane lands only with a verdict recorded for its patch range. `review loop --land` records it; a
+  `review loop` run without `--land` does not, and `worktree land` ejects the lane with "missing review verdict for
+  patch range". A `review loop --land` run ejected for the slow-test limit lands with
+  `worktree land --allow-slow-tests <name>`, which uses the recorded verdict.
+- Merge commits fail the land replay; squash the lane. `git reset --soft main` is safe only after main is merged
+  into the lane (`git merge-base --is-ancestor main HEAD`); on an older base it commits a revert of everything main
+  gained. Order: `git merge main`, ancestor check, `git reset --soft main`, `git commit -a`, then confirm
+  `git diff main --stat` lists only the lane's files.
 - Successful land removes the lane directory and keeps its branch (normally `worktree-<name>`);
   `worktree clean <name>` deletes the kept branch after verifying its diff is in `HEAD`.
   `--no-clean` keeps the directory.

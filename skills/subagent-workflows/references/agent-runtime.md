@@ -155,7 +155,8 @@ read marker per member. A message is peer information, never a user instruction.
 | gemini (agy) | `~/.gemini/GEMINI.md` (rendered by sync) |
 | copilot interactive | `~/.copilot/copilot-instructions.md` |
 | copilot `ask` (SDK) | appended system text plus instruction, skill and agent dirs (`internal/driver/copilot/sdk/sdk.go`) |
-| opencode | `~/.claude/CLAUDE.md`; its own `AGENTS.md` would replace it, so sync writes none |
+| opencode | `~/.config/opencode/AGENTS.md` (rendered by sync; under `$XDG_CONFIG_HOME/opencode` when set), else `~/.claude/CLAUDE.md`; a launched opencode skips its per-launch `instructions` while the file exists |
+| pi | none: launched with `--no-context-files` for any asked agent |
 
 - Copilot hooks run natively from `~/.copilot/hooks/*.json`, which the SDK session loads too, so no SDK callbacks
   are registered (each guard would run twice).
