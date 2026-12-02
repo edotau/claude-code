@@ -107,7 +107,7 @@ func ownStart(t *testing.T) string {
 // put writes rec as is, the way a crafted state reaches disk; no lock is needed when no other writer runs.
 func put(t *testing.T, rec Record) {
 	t.Helper()
-	if err := rec.saveLocked(); err != nil {
+	if err := rec.saveLocked(false); err != nil {
 		t.Fatal(err)
 	}
 }

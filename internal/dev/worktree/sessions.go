@@ -738,11 +738,28 @@ func LaneInbox(lane string) string {
 	return lanePrefix + paths.Slug(filepath.Base(lane), "", 40, "lane") + "-" + hex.EncodeToString(sum[:4])
 }
 
+// HasNotice reports whether session or laneTop has an unread notice inbox file.
+func HasNotice(session, laneTop string) bool {
+	if session != "" {
+		if _, err := os.Stat(inbox(session)); err == nil {
+			return true
+		}
+	}
+	if laneTop != "" {
+		if _, err := os.Stat(inbox(LaneInbox(laneTop))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // DrainFor drains session's inbox and the inbox of the lane laneTop names; laneTop runs only when a lane inbox exists.
 func DrainFor(session string, laneTop func() string) ([]Notice, error) {
 	notices, err := DrainErr(session)
 	ents, _ := os.ReadDir(noticesDir())
-	if !slices.ContainsFunc(ents, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), lanePrefix) }) {
+	if !slices.ContainsFunc(ents, func(e os.DirEntry) bool {
+		return strings.HasPrefix(e.Name(), lanePrefix) && strings.HasSuffix(e.Name(), ".jsonl")
+	}) {
 		return notices, err
 	}
 	top := laneTop()

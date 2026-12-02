@@ -78,9 +78,22 @@ type checkoutInfo struct {
 	nested      []string
 }
 
+// checkoutTop is dir's canonical checkout root without spawning git.
+func checkoutTop(dir string) string {
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	top, _ := paths.CheckoutOf(dir)
+	if top == "" {
+		return ""
+	}
+	return paths.Canon(top)
+}
+
 // hookRun memoizes checkout and peer discovery for the payload's directory (cwd, else the process's).
 type hookRun struct {
 	dir      string
+	top      func() string
 	checkout func() checkoutInfo
 	peers    func() ([]worktree.Proc, error)
 }
@@ -90,6 +103,7 @@ func newRun(ctx context.Context, in *core.Input) *hookRun {
 	if r.dir == "" {
 		r.dir, _ = os.Getwd()
 	}
+	r.top = sync.OnceValue(func() string { return checkoutTop(r.dir) })
 	r.checkout = sync.OnceValue(func() checkoutInfo {
 		top, branch, nested := worktree.CheckoutPeersInfo(ctx, r.dir)
 		return checkoutInfo{top, branch, nested}
@@ -156,7 +170,7 @@ func failureNotice(f worktree.Failure) (line string, open bool) {
 
 // inboxLines is this session's drained notices plus the divergence line, and the warning an infra error earns.
 func inboxLines(ctx context.Context, in *core.Input, run *hookRun) (lines []string, warn string) {
-	notices, drainErr := worktree.DrainFor(in.SessionID, func() string { return run.checkout().top })
+	notices, drainErr := worktree.DrainFor(in.SessionID, run.top)
 	for _, n := range notices {
 		who := n.Kind + ", from " + n.From
 		if n.Kind == n.From {
@@ -244,7 +258,7 @@ func divergedLine(_ context.Context, in *core.Input, run *hookRun) (string, erro
 	}
 	line := ""
 	var rec struct{ Top, Key, Text string }
-	if len(raw) > 0 && json.Unmarshal(raw, &rec) == nil && rec.Top == run.checkout().top {
+	if len(raw) > 0 && json.Unmarshal(raw, &rec) == nil && rec.Top == run.top() {
 		// Stale-while-revalidate: a result waits for the next prompt; the worker deletes it once divergence clears.
 		if line = strings.TrimSpace(rec.Text); line != "" && !firstSighting(in.SessionID, rec.Key) {
 			line = "" // an overlapping worker republished a pair already delivered
@@ -267,7 +281,7 @@ func scanDiverged(ctx context.Context, in *core.Input, run *hookRun) (string, st
 	if d == nil || err != nil {
 		return "", "", err
 	}
-	top := run.checkout().top
+	top := run.top()
 	if top == "" {
 		return "", "", nil
 	}
@@ -313,7 +327,7 @@ func runBusyRefresh(session, dir string) {
 		fmt.Println("worktree-busy: " + err.Error())
 		return
 	}
-	payload, err := json.Marshal(struct{ Top, Key, Text string }{run.checkout().top, key, line})
+	payload, err := json.Marshal(struct{ Top, Key, Text string }{run.top(), key, line})
 	if err != nil {
 		fmt.Println("worktree-busy: " + err.Error())
 		return

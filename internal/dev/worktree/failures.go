@@ -341,6 +341,11 @@ func selectNewFailures(cursor string, limit int, recs []Failure) (lines []Failur
 	return lines, more, paths.AtomicWriteNoSync(cursor, strconv.AppendInt(nil, last, 10), 0o600)
 }
 
+// FailuresDue reports whether root has failures newer than slug's cursor.
+func FailuresDue(root, slug string) bool {
+	return failuresDue(root, filepath.Join(root, "cursors", "s-"+SessionSlug(slug)))
+}
+
 func failuresDue(root, cursor string) bool {
 	if _, err := os.Stat(failuresLog(root)); os.IsNotExist(err) {
 		return false

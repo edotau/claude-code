@@ -131,7 +131,9 @@ func liveDispatchChildren(dir, parent string) int {
 	}
 	if changed {
 		if b, err := json.Marshal(next); err == nil {
-			_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write only costs the next scan a reread
+			preserveActiveIndex(dir, func() {
+				_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write only costs the next scan a reread
+			})
 		}
 	}
 	return count
@@ -255,6 +257,13 @@ func RunningRecent(n int) ([]Record, error) {
 	if recs, ok := readActiveRecent(dir, n); ok {
 		return recs, nil
 	}
+	var before os.FileInfo
+	gen := activeGen.Load()
+	if _, lerr := os.Stat(filepath.Join(dir, "active.lock")); lerr == nil {
+		if _, derr := os.Stat(activeDir(dir)); derr == nil {
+			before, _ = os.Stat(dir)
+		}
+	}
 	recs, err := ReadRecentWith(AllRecords, inflight.RunningToken)
 	if err != nil {
 		return nil, err
@@ -265,7 +274,7 @@ func RunningRecent(n int) ([]Record, error) {
 			out = append(out, r)
 		}
 	}
-	seedActiveIndex(dir)
+	seedActive(dir, out, before, gen)
 	if len(out) > n {
 		out = out[:n]
 	}
@@ -275,6 +284,11 @@ func RunningRecent(n int) ([]Record, error) {
 const activeIndexedFile = ".indexed"
 
 func indexedPath(dir string) string { return filepath.Join(activeDir(dir), activeIndexedFile) }
+
+func indexedExists(dir string) bool {
+	_, err := os.Stat(indexedPath(dir))
+	return err == nil
+}
 
 // activeIndexValid reports whether .indexed exists and is at least as new as dir itself.
 func activeIndexValid(dir string) bool {
@@ -303,8 +317,8 @@ func activeIndexCurrent(dir string) bool {
 func dropActiveIndexed(dir string) { _ = os.Remove(indexedPath(dir)) }
 
 // refreshActiveIndexed advances a current sentinel, or creates one only for a lone record.
-func refreshActiveIndexed(dir string) {
-	if activeIndexCurrent(dir) || loneRecord(dir) {
+func refreshActiveIndexed(dir string, wasCurrent bool) {
+	if (wasCurrent && indexedExists(dir)) || activeIndexCurrent(dir) || loneRecord(dir) {
 		touchActiveIndexed(dir)
 		return
 	}
@@ -374,14 +388,26 @@ func readActiveRecent(dir string, n int) ([]Record, bool) {
 	return out, true
 }
 
-// seedActiveIndex reconciles markers from a snapshot taken under the active-index lock.
-func seedActiveIndex(dir string) {
+// seedActiveIndex reconciles markers from a fresh snapshot taken under the active-index lock.
+func seedActiveIndex(dir string) { seedActive(dir, nil, nil, 0) }
+
+// seedActive reconciles markers from a pre-scanned snapshot (when before != nil) or a fresh locked scan.
+func seedActive(dir string, running []Record, before os.FileInfo, gen uint64) {
 	withActiveLock(dir, func() error {
 		if os.MkdirAll(activeDir(dir), 0o700) != nil {
 			dropActiveIndexed(dir)
 			return nil
 		}
-		if !seedActiveLocked(dir, runningNow(dir)) {
+		if before == nil {
+			var err error
+			before, err = os.Stat(dir)
+			if err != nil {
+				dropActiveIndexed(dir)
+				return nil
+			}
+			gen, running = activeGen.Load(), runningNow(dir)
+		}
+		if !seedActiveLocked(dir, running, before, gen) {
 			dropActiveIndexed(dir) // dir changed under the snapshot: keep markers, do not certify
 		}
 		return nil
@@ -392,12 +418,7 @@ func seedActiveIndex(dir string) {
 var activeRebuildHook func(dir string)
 
 // seedActiveLocked writes markers for running and drops the rest; false means dir changed under the snapshot.
-func seedActiveLocked(dir string, running []Record) bool {
-	before, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	gen := activeGen.Load()
+func seedActiveLocked(dir string, running []Record, before os.FileInfo, gen uint64) bool {
 	want, failed := markerWant(dir, running)
 	if activeRebuildHook != nil {
 		activeRebuildHook(dir)
@@ -575,6 +596,8 @@ func readInto(path string, buf []byte) ([]byte, []byte, error) {
 	defer f.Close()
 	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
 		return nil, buf, errors.Join(errNotRegular, serr)
+	} else if cap(buf) == 0 && fi.Size() > 0 && fi.Size() < 16<<20 {
+		buf = make([]byte, 0, fi.Size()+1) // +1 lets the first Read hit io.EOF without regrowing
 	}
 	buf = buf[:0]
 	for {

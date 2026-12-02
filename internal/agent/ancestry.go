@@ -167,7 +167,9 @@ func indexedAncestors(dir string, next map[string]childEntry) {
 		return
 	}
 	if b, err := json.Marshal(cur); err == nil { // admission's own scan prunes deleted records
-		_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write costs a reread
+		preserveActiveIndex(dir, func() {
+			_ = paths.AtomicWriteNoSync(filepath.Join(dir, childIndexFile), b, 0o600) // a cache: a failed write costs a reread
+		})
 	}
 }
 

@@ -414,3 +414,35 @@ func TestScopedIndexVersionsAndCorruption(t *testing.T) {
 		}
 	}
 }
+
+func TestDrainForIgnoresLaneLockAndHasNoticeChecksInboxes(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if err := os.MkdirAll(noticesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lane := filepath.Join(t.TempDir(), "lane-a")
+	if err := os.WriteFile(filepath.Join(noticesDir(), LaneInbox(lane)+".jsonl.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if HasNotice("sess-1", lane) {
+		t.Fatal("HasNotice returned true for a stale .jsonl.lock file")
+	}
+	called := false
+	got, err := DrainFor("sess-1", func() string { called = true; return lane })
+	if err != nil || len(got) != 0 || called {
+		t.Fatalf("DrainFor with lock only = (%v, %v, called=%v), want empty without calling laneTop", got, err, called)
+	}
+	if err := Append(LaneInbox(lane), Notice{Kind: "lane", From: "main", Text: "rebased"}); err != nil {
+		t.Fatal(err)
+	}
+	if !HasNotice("sess-1", lane) {
+		t.Fatal("HasNotice returned false with a real lane inbox")
+	}
+	got, err = DrainFor("sess-1", func() string { called = true; return lane })
+	if err != nil || len(got) != 1 || got[0].Text != "rebased" || !called {
+		t.Fatalf("DrainFor with lane inbox = (%v, %v, called=%v), want 1 notice", got, err, called)
+	}
+	if HasNotice("sess-1", lane) {
+		t.Fatal("HasNotice stayed true after DrainFor consumed the lane inbox")
+	}
+}

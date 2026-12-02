@@ -286,7 +286,7 @@ func checkRest(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	if len(edits) > 0 {
 		res = claimResult(ctx, in, edits)
 	}
-	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in.SessionID)) {
+	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in)) {
 		return res
 	}
 	notes, warn := noticeContext(ctx, in, newRun(ctx, in))
@@ -296,14 +296,17 @@ func checkRest(ctx context.Context, in *core.Input, cmd string, edits []string, 
 }
 
 // noticesPending reports whether a read-only git command has any notice, failure, or divergence check due.
-func noticesPending(session string) bool {
-	if ents, err := os.ReadDir(filepath.Join(paths.StateDir(), "notices")); err == nil && len(ents) > 0 {
+func noticesPending(in *core.Input) bool {
+	if worktree.HasNotice(in.SessionID, checkoutTop(in.CWD)) {
 		return true
 	}
-	if _, err := os.Stat(filepath.Join(worktree.FailuresDir(), "failures.jsonl")); err == nil {
+	if worktree.FailuresDue(worktree.FailuresDir(), in.SessionID) {
 		return true
 	}
-	stamp := filepath.Join(paths.StateDir(), "worktree-diverged", worktree.SessionSlug(session))
+	if _, err := os.Lstat(divergedLineFile(in.SessionID)); err == nil {
+		return true
+	}
+	stamp := filepath.Join(paths.StateDir(), "worktree-diverged", worktree.SessionSlug(in.SessionID))
 	st, err := os.Stat(stamp)
 	return err != nil || time.Since(st.ModTime()) >= busyScanTTL
 }

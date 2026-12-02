@@ -842,3 +842,80 @@ func TestMarkLaneReposPreservesSeenBytes(t *testing.T) {
 		t.Fatalf("seen directory = %v, %v", entries, err)
 	}
 }
+
+func BenchmarkClaimCheckReadOnlyGitLinkedWorktree(b *testing.B) {
+	repo := benchClaimRepo(b)
+	lane := filepath.Join(paths.Real(b.TempDir()), "lane")
+	if out, err := proc.RunGit(b.Context(), repo, "worktree", "add", "-q", "-b", "lane", lane); err != nil {
+		b.Fatalf("worktree add: %v (%s)", err, out)
+	}
+	notices := filepath.Join(paths.StateDir(), "notices")
+	if err := os.MkdirAll(notices, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notices, "lane-stale-00000000.jsonl.lock"), nil, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 20 {
+		if _, err := worktree.ReportFailure(worktree.FailuresDir(), worktree.Failure{
+			Kind: worktree.FailHookP95, Subject: "hook-" + strconv.Itoa(i), Summary: "p95 spike",
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if _, _, err := worktree.FailuresSinceWithin(worktree.FailuresDir(), "bench", 100, time.Second); err != nil {
+		b.Fatal(err)
+	}
+	in := claimInput(b, map[string]any{"session_id": "bench", "cwd": lane, "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "git status"}})
+	ClaimCheck(in) // warm divergence stamp so steady-state read-only git is measured
+	b.ReportAllocs()
+	for b.Loop() {
+		ClaimCheck(in)
+	}
+}
+
+func TestClaimCheckReadOnlyGitSkipsGitAndDeliversNewNotices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell shim")
+	}
+	repo := claimFixture(t)
+	lane := filepath.Join(paths.Real(t.TempDir()), "lane")
+	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", lane)
+	notices := filepath.Join(paths.StateDir(), "notices")
+	if err := os.MkdirAll(notices, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(notices, "lane-old-00000000.jsonl.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worktree.ReportFailure(worktree.FailuresDir(), worktree.Failure{
+		Kind: worktree.FailHookP95, Subject: "hook-seen", Summary: "seen",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := worktree.FailuresSinceWithin(worktree.FailuresDir(), "S1", 10, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	in := claimInput(t, map[string]any{"session_id": "S1", "cwd": lane, "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "git status"}})
+	ClaimCheck(in) // warm divergence stamp
+	bin, trace := t.TempDir(), filepath.Join(t.TempDir(), "git-calls")
+	shim := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + strings.ReplaceAll(trace, "'", "'\\''") + "'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if r := ClaimCheck(in); r.Context != "" || r.Stderr != "" {
+		t.Fatalf("steady-state ClaimCheck = %+v, want empty", r)
+	}
+	if err := worktree.Append(worktree.LaneInbox(lane), worktree.Notice{Kind: "lane", From: "main", Text: "updated"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := ClaimCheck(in); !strings.Contains(r.Context, "updated") || r.Stderr != "" {
+		t.Fatalf("ClaimCheck with lane notice = %+v, want delivered notice without warning", r)
+	}
+	if raw, _ := os.ReadFile(trace); len(raw) > 0 {
+		t.Fatalf("read-only git ClaimCheck spawned git in linked worktree: %q", raw)
+	}
+}

@@ -224,15 +224,25 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	base := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	r1 := saveRunning(t, "codex", "one", base)
 	r2 := saveRunning(t, "claude", "two", base.Add(time.Minute))
-	wantRunning(t, []string{r2.ID, r1.ID})
+	if !activeIndexValid(dir) {
+		t.Fatal("Save of second record invalidated active/.indexed")
+	}
+	r3 := ClaimRecord("gemini", RunOptions{Prompt: "three"}, base.Add(2*time.Minute))
+	if !activeIndexValid(dir) {
+		t.Fatal("ClaimRecord invalidated active/.indexed")
+	}
+	wantRunning(t, []string{r3.ID, r2.ID, r1.ID})
 	r1.Status = wire.StatusOK
 	fixtureRecord(t, r1)
+	if !activeIndexValid(dir) {
+		t.Fatal("Save finishing a record invalidated active/.indexed")
+	}
 	wantNoMarker(t, dir, r1.ID)
 	// Stale marker (record finished on disk without Save) is lazily unlinked by RunningRecent.
 	if err := os.WriteFile(markerPath(dir, r1.ID), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wantRunning(t, []string{r2.ID})
+	wantRunning(t, []string{r3.ID, r2.ID})
 	wantNoMarker(t, dir, r1.ID)
 }
 
@@ -309,7 +319,7 @@ func BenchmarkRunningRecentActiveIndex(b *testing.B) {
 		if err := os.WriteFile(filepath.Join(dir, rec.ID+".json"), body, 0o600); err != nil {
 			b.Fatal(err)
 		}
-		syncActiveMarker(dir, rec.ID, running[i])
+		syncActiveMarker(dir, rec.ID, running[i], true)
 	}
 	if got, err := RunningRecent(AllRecords); err != nil || len(got) != len(running) {
 		b.Fatalf("RunningRecent = %d records, %v; want %d", len(got), err, len(running))
@@ -317,6 +327,64 @@ func BenchmarkRunningRecentActiveIndex(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _ = RunningRecent(AllRecords)
+	}
+}
+
+func benchActiveDir(b *testing.B, count int) (string, Record) {
+	b.Helper()
+	setConfigDir(b)
+	dir := paths.DispatchDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	var live Record
+	for i := range count {
+		rec := benchAskRecord(base.Add(time.Duration(i)*time.Minute), i)
+		if i != count-1 {
+			rec.Status, rec.DurationMs, rec.Usage = "ok", 93_000, &wire.Usage{InputTokens: 41_000, OutputTokens: 2_300}
+		} else {
+			live = rec
+		}
+		body, err := rec.encode()
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, rec.ID+".json"), body, 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	ReconcileActive(dir)
+	return dir, live
+}
+
+func BenchmarkRunningRecentAfterSave(b *testing.B) {
+	_, live := benchActiveDir(b, 500)
+	prompts := [2]string{"update-a", "update-b"}
+	i := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		live.Request.Prompt = prompts[i&1]
+		i++
+		if err := live.Save(); err != nil {
+			b.Fatal(err)
+		}
+		if got, err := RunningRecent(AllRecords); err != nil || len(got) != 1 {
+			b.Fatalf("RunningRecent = %d, %v; want 1", len(got), err)
+		}
+	}
+}
+
+func BenchmarkRunningRecentMiss(b *testing.B) {
+	dir, _ := benchActiveDir(b, 500)
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		dropActiveIndexed(dir)
+		b.StartTimer()
+		if got, err := RunningRecent(AllRecords); err != nil || len(got) != 1 {
+			b.Fatalf("RunningRecent = %d, %v; want 1", len(got), err)
+		}
 	}
 }
 
