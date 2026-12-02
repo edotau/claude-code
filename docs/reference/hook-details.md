@@ -60,7 +60,7 @@ Existing lines, Bash and `.md`/`.mdx` do not count. A denied agent returns the l
 **Whole-suite test run (rule 5) patterns.** Blocked: `go test ./...`, `<dir>/...`, `all` or a `$(…)` list;
 `make test|audit|verify`; `pytest`/`tox` over nothing, directories or globs; `npm|pnpm|yarn|bun test`,
 `run test*|vitest|jest`, `npx vitest|jest` over nothing or directories; `cargo|mvn|gradle test` unfiltered;
-`worktree gate --run` without `--scope`, `worktree land --full-verify`. Narrowed runs pass: `go test -run '^TestName$'
+`worktree gate --run` without `--scope`. Narrowed runs pass: `go test -run '^TestName$'
 ./internal/<pkg>`, one package, `pytest file.py::test`, `-k`, `-t`, a test file, `cargo test name`.
 
 Whole-suite runs block in agents and linked worktrees; main in the main checkout passes. Leaves still follow R16.

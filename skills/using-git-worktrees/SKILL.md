@@ -30,8 +30,8 @@ Check `claude-code worktree <verb> -h`.
 | `pr`, `checks`, `comment` | Origin-host PR and CI operations; use each subcommand's help. |
 
 `commit --type <t>` supplies the Conventional type when `-m` is omitted; the named task supplies the subject.
-`land` flags: `--drain`, `--verify <cmd>`, `--full-verify`, `--allow-slow-tests`, `--target <branch>`, `--dry-run`,
-`--resolve-agent <agent>`, `--resume`, `--no-clean`, `--no-verify` (skips gate, ledger and land test).
+`land` flags: `--drain`, `--verify <cmd>`, `--allow-slow-tests`, `--target <branch>`, `--dry-run`,
+`--resolve-agent <agent>`, `--no-clean`, `--no-verify` (skips gate, ledger and land test).
 
 `create` and native `EnterWorktree` share environment seeding: Python overlays redirect editable imports to lane
 source, falling back to symlinks. `.env` is copied only to an absent, ignored destination. Existing and resumed
@@ -56,8 +56,8 @@ before the fast-forward. `--target`
 requires the primary checkout's current branch. `--verify` overrides gate detection (`internal/dev/worktree/gate.go`)
 and replaces the land test command; do not pass a static-only `--verify` when the land test is required.
 
-- Rebase conflict: resolve in the lane and retry; `--resolve-agent <agent>` delegates resolution,
-  `--resume` reattaches to it.
+- Rebase conflict: resolve in the lane and retry; `--resolve-agent <agent>` resolves in an isolated `.resolve/<lane>`
+  worktree and re-enqueues.
 - Moved target or busy lane: inspect the reported state before retrying; promotion rechecks heads and liveness.
 - Dirty local overlap: a landed path with someone's uncommitted edits keeps them, 3-way merged on top; the land
   names the path and its holder. Resolve any conflict markers, preserving both sides' intent; a live holder is

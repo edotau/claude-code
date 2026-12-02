@@ -59,7 +59,6 @@ collector are collapsed into it first.
 - **Slow packages (R21):** a changed package whose tests take over 5 s denies landing unless `--allow-slow-tests`.
 - **Push:** the landed head passed its land test. `claude-code worktree checks --passed` prints it with its push
   command and the commits still waiting. The full build and `make audit` run before a push.
-- `--full-verify` runs the full suite in the lane on demand.
 
 ## What gets a test, and what never does
 
