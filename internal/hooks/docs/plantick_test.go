@@ -327,7 +327,7 @@ func TestPlanClaimNeedsConfidentMatch(t *testing.T) {
 		t.Fatalf("unconfident dispatch claimed a task:\n%s", data)
 	}
 	claimSpawn(t, repo, "toolu_n3", "no task line", "Delete dead recall helper")
-	if data, _ := os.ReadFile(plan); !strings.Contains(string(data), "1.3 delete dead recall helper owns: b.go <!-- working: Agent toolu_n3") {
+	if data, _ := os.ReadFile(plan); !strings.Contains(string(data), "1.3 delete dead recall helper owns: b.go — IN_PROGRESS <!-- working: Agent toolu_n3") {
 		t.Fatalf("unique description match not claimed:\n%s", data)
 	}
 }
