@@ -164,6 +164,11 @@ func LandedTipObjRef(lane, tipOID string) string {
 	return LanesPrefix + TargetSlug(lane) + "/landed-tip-objs/" + TargetSlug(tipOID)
 }
 
+// ReplacedTipRef maps a conflict-ejected lane tip OID to the resolved tip that replaced it in the queue.
+func ReplacedTipRef(lane, tipOID string) string {
+	return LanesPrefix + TargetSlug(lane) + "/replaced-tips/" + TargetSlug(tipOID)
+}
+
 // ParentRef holds a blob of newline-separated "<lane> [<tipOID>]" parent entries.
 func ParentRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/parent"

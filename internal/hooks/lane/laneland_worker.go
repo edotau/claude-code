@@ -166,11 +166,6 @@ func judgeLane(j laneJob, base string) {
 		return
 	}
 	j.verdict = laneVerdictOf(base, j.lane, j.verdict)
-	head, err := gitx.New(j.lane).RevParse(ctx, "HEAD")
-	if err != nil || head == "" {
-		notifyHold(j, "HEAD unreadable")
-		return
-	}
 	target := landTarget(store.MainDir)
 	empty, dirty, err := laneState(ctx, store.MainDir, j.lane, target)
 	if err != nil {
@@ -191,12 +186,39 @@ func judgeLane(j laneJob, base string) {
 	if j.verdict != "none" && !reviewedThisHead(j.lane, target) {
 		startReview(j, target)
 	}
-	if _, err := train.Enqueue(ctx, nil, store.MainDir, target, filepath.Base(j.lane), head); err != nil {
+	enqueueJudged(j, store.MainDir, target)
+}
+
+// enqueueJudged queues the lane's current head on its own budget: the review above can outlast judgeLane's minute.
+func enqueueJudged(j laneJob, mainDir, target string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if !paths.IsDir(j.lane) {
+		return // an explicit land removed the lane while the review ran
+	}
+	head, err := gitx.New(j.lane).RevParse(ctx, "HEAD")
+	if err != nil || head == "" {
+		notifyHold(j, "HEAD unreadable")
+		return
+	}
+	if queuedOrLanded(ctx, mainDir, target, filepath.Base(j.lane), head) {
+		return
+	}
+	if _, err := train.Enqueue(ctx, nil, mainDir, target, filepath.Base(j.lane), head); err != nil {
 		_, _ = worktree.ReportFailure(worktree.FailuresDir(), worktree.Failure{
 			Kind: worktree.FailLaneGate, Subject: filepath.Base(j.lane), Summary: "enqueue failed: " + err.Error(), Log: laneLandCmd(j.lane),
 		})
 		notifyHold(j, "enqueue failed: "+err.Error())
 	}
+}
+
+// queuedOrLanded is true when an explicit land already queued this head or put it on target; requeueing is redundant.
+func queuedOrLanded(ctx context.Context, mainDir, target, name, head string) bool {
+	if onTarget, err := gitx.New(mainDir).IsAncestor(ctx, head, "refs/heads/"+cmp.Or(target, "main")); err == nil && onTarget {
+		return true
+	}
+	items, err := train.ListQueue(ctx, mainDir, target)
+	return err == nil && slices.ContainsFunc(items, func(it train.QueueItem) bool { return it.Lane == name && it.TipOID == head })
 }
 
 func cleanLaneFiles(base string) {

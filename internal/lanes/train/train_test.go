@@ -616,3 +616,30 @@ func TestEnqueueAndRunConcurrentNoOrphans(t *testing.T) {
 		t.Fatalf("expected no orphaned queue refs after concurrent EnqueueAndRun, rem=%+v err=%v", rem, err)
 	}
 }
+
+func TestReplayBaseSkipsStaleRecordedBase(t *testing.T) {
+	mainDir, baseOID := initTrainTestRepo(t)
+	ctx := context.Background()
+	g := gitx.New(mainDir)
+	head := createCommitOnBranch(t, mainDir, "newer-main", baseOID, "m.txt", "m\n")
+	rebased := createCommitOnBranch(t, mainDir, "rebased", head, "r.txt", "r\n")
+	if got := ReplayBase(ctx, g, baseOID, head, rebased); got != head {
+		t.Fatalf("rebased lane base = %s, want merge-base %s", got, head)
+	}
+	parent := createCommitOnBranch(t, mainDir, "parent", baseOID, "p.txt", "p\n")
+	child := createCommitOnBranch(t, mainDir, "child", parent, "c.txt", "c\n")
+	if got := ReplayBase(ctx, g, parent, head, child); got != parent {
+		t.Fatalf("stacked lane base = %s, want recorded parent tip %s", got, parent)
+	}
+}
+
+func TestTipSatisfiedFollowsReplacedTip(t *testing.T) {
+	mainDir, baseOID := initTrainTestRepo(t)
+	orig := createCommitOnBranch(t, mainDir, "orig", baseOID, "o.txt", "o\n")
+	resolved := createCommitOnBranch(t, mainDir, "resolved", baseOID, "o.txt", "resolved\n")
+	st := parentState{landedTips: []string{resolved}, replaced: map[string]string{orig: resolved}}
+	ok, err := (&Train{git: gitx.New(mainDir)}).tipSatisfied(context.Background(), "parent", "child", orig, st)
+	if err != nil || !ok {
+		t.Fatalf("child of a conflict-resolved parent stays queued: ok=%v err=%v", ok, err)
+	}
+}

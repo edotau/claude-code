@@ -65,10 +65,13 @@ func recordV2Verdict(ctx context.Context, mainDir, baseOID, tipOID string, d *re
 
 func laneBaseOID(ctx context.Context, laneDir, mainDir, tipOID string) string {
 	g := gitx.New(laneDir)
-	if oid, err := g.RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" {
-		return oid
-	}
 	headOID, err := gitx.New(mainDir).RevParse(ctx, "HEAD")
+	if oid, rerr := g.RevParse(ctx, refs.WorktreeBaseRef); rerr == nil && oid != "" {
+		if err != nil || headOID == "" {
+			return oid
+		}
+		return train.ReplayBase(ctx, g, oid, headOID, tipOID) // the verdict must cover the range the train replays
+	}
 	if err == nil && headOID != "" {
 		if mb, err := g.MergeBase(ctx, headOID, tipOID); err == nil && mb != "" {
 			return mb

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -42,20 +43,50 @@ func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneNa
 	target := cmp.Or(strings.TrimPrefix(strings.TrimSpace(targetBranch), "refs/heads/"), "main")
 	ts := nextMonotonicNano()
 	qRef := refs.QueueRef(target, laneName, ts)
-	ups := []refs.Update{
-		{Op: refs.OpCreate, Ref: qRef, NewOID: tipOID},
-		{Op: refs.OpDelete, Ref: refs.EjectedRef(laneName)}, // clear stale ejection receipt atomically on re-enqueue
-	}
 	var err error
-	if rw != nil {
-		err = rw.Submit(ctx, ups...)
-	} else {
-		err = refs.UpdateDirect(ctx, mainDir, ups...)
+	for attempt := 0; attempt < 2; attempt++ { // a receipt another enqueue consumed fails the swap: read again once
+		var replaced []refs.Update
+		var receipt string
+		if replaced, receipt, err = replacedTipUpdates(ctx, mainDir, laneName, tipOID); err != nil {
+			break
+		}
+		ups := append([]refs.Update{{Op: refs.OpCreate, Ref: qRef, NewOID: tipOID}}, replaced...)
+		if receipt != "" { // only a receipt that was read is cleared: one written meanwhile keeps its mapping data
+			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: refs.EjectedRef(laneName), OldOID: receipt})
+		}
+		if rw != nil {
+			err = rw.Submit(ctx, ups...)
+		} else {
+			err = refs.UpdateDirect(ctx, mainDir, ups...)
+		}
+		if err == nil || receipt == "" {
+			break
+		}
 	}
 	if err != nil {
 		return QueueItem{}, fmt.Errorf("train: enqueue %s: %w", laneName, err)
 	}
 	return QueueItem{Ref: qRef, Lane: laneName, TipOID: tipOID, QueuedAt: ts}, nil
+}
+
+// replacedTipUpdates maps a conflict-ejected tip to tipOID: children recorded that tip as their parent.
+func replacedTipUpdates(ctx context.Context, mainDir, laneName, tipOID string) (ups []refs.Update, receipt string, err error) {
+	g, ref := gitx.New(mainDir), refs.EjectedRef(laneName)
+	for range 3 { // a receipt replaced while it is read is read again, so the mapping and the delete share one receipt
+		before, _ := g.RevParse(ctx, ref) // "" = no receipt
+		prev, found, err := ReadEjection(ctx, mainDir, laneName)
+		if err != nil {
+			return nil, "", err
+		}
+		if receipt, _ = g.RevParse(ctx, ref); receipt != before {
+			continue
+		}
+		if !found || !prev.Conflict || prev.TipOID == "" || prev.TipOID == tipOID {
+			return nil, receipt, nil
+		}
+		return []refs.Update{{Op: refs.OpUpdate, Ref: refs.ReplacedTipRef(laneName, prev.TipOID), NewOID: tipOID}}, receipt, nil
+	}
+	return nil, "", errors.New("ejection receipt kept changing while it was read")
 }
 
 const maxLeaderReclaimRounds = 16
@@ -211,9 +242,10 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 }
 
 type parentState struct {
-	landedOID  string   // verified ancestor of target headOID (from /landed)
-	landedTips []string // pre-replay tips whose landed commit is in target headOID or current batch
-	blocked    bool     // currently queued or ejected: blocks unversioned dependencies only
+	landedOID  string            // verified ancestor of target headOID (from /landed)
+	landedTips []string          // pre-replay tips whose landed commit is in target headOID or current batch
+	replaced   map[string]string // conflict-ejected tip -> resolved tip that replaced it (from /replaced-tips/)
+	blocked    bool              // currently queued or ejected: blocks unversioned dependencies only
 }
 
 func markParentStacked(available map[string]parentState, laneName, landedOID, tipOID string) {
@@ -273,24 +305,39 @@ func (t *Train) seedParentStates(ctx context.Context, headOID string, entries []
 		}
 	}
 	for _, e := range entries {
-		rest := strings.TrimPrefix(e.Ref, refs.LanesPrefix)
-		if lane, tip, ok := strings.Cut(rest, "/landed-tips/"); ok && tip != "" {
-			anc, err := t.git.IsAncestor(ctx, e.OID, headOID)
-			if err != nil {
-				return nil, fmt.Errorf("train: check landed-tip ancestry for %s: %w", lane, err)
-			}
-			if anc {
-				st := available[lane]
-				st.landedTips = append(st.landedTips, tip)
-				available[lane] = st
-			}
-		} else if lane, ok := strings.CutSuffix(rest, "/ejected"); ok {
-			st := available[lane]
-			st.blocked = true
-			available[lane] = st
+		if err := t.seedLaneRef(ctx, headOID, e, available); err != nil {
+			return nil, err
 		}
 	}
 	return available, nil
+}
+
+// seedLaneRef folds one landed-tips, ejected or replaced-tips receipt into its lane's parentState.
+func (t *Train) seedLaneRef(ctx context.Context, headOID string, e refs.Entry, available map[string]parentState) error {
+	rest := strings.TrimPrefix(e.Ref, refs.LanesPrefix)
+	if lane, tip, ok := strings.Cut(rest, "/landed-tips/"); ok && tip != "" {
+		anc, err := t.git.IsAncestor(ctx, e.OID, headOID)
+		if err != nil {
+			return fmt.Errorf("train: check landed-tip ancestry for %s: %w", lane, err)
+		}
+		if anc {
+			st := available[lane]
+			st.landedTips = append(st.landedTips, tip)
+			available[lane] = st
+		}
+	} else if lane, ok := strings.CutSuffix(rest, "/ejected"); ok {
+		st := available[lane]
+		st.blocked = true
+		available[lane] = st
+	} else if lane, tip, ok := strings.Cut(rest, "/replaced-tips/"); ok && tip != "" {
+		st := available[lane]
+		if st.replaced == nil {
+			st.replaced = make(map[string]string)
+		}
+		st.replaced[tip] = e.OID
+		available[lane] = st
+	}
+	return nil
 }
 
 func parseParentBlob(raw string, it *QueueItem) {
@@ -364,6 +411,19 @@ func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string,
 	if len(cands) == 0 && st.landedOID != "" {
 		cands = []string{st.landedOID} // legacy /landed receipt without /landed-tips/
 	}
+	// A conflict-resolved parent lands a cherry-picked tip; follow the replacement chain (bounded against cycles).
+	for range len(st.replaced) + 1 {
+		ok, err := t.tipLanded(ctx, parent, child, wantTip, cands)
+		next := st.replaced[wantTip]
+		if err != nil || ok || next == "" {
+			return ok, err
+		}
+		wantTip = next
+	}
+	return false, nil
+}
+
+func (t *Train) tipLanded(ctx context.Context, parent, child, wantTip string, cands []string) (bool, error) {
 	for _, have := range cands {
 		if have == wantTip {
 			return true, nil

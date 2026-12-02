@@ -273,10 +273,10 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	noVerify := fs.Bool("no-verify", false, "skip the gate and review check")
 	drain := fs.Bool("drain", false, "land queued lanes via the merge train; omit <name>")
 	allowSlow := fs.Bool("allow-slow-tests", false, "land although a changed package's tests take over 5s (R21)")
-	if code, done := helptext.Parse(fs, args); done {
-		return code
+	rest, err := helptext.ParseArgs(fs, args) // flags may follow the lane name, as in worktree commit
+	if err != nil {
+		return helptext.ExitCode(err)
 	}
-	rest := fs.Args()
 	if err := landArgsErr(*resolveAgent, rest, *drain); err != "" {
 		return helptext.Fail("worktree land: %s", err)
 	}

@@ -207,19 +207,14 @@ func previewRunner(store *lane.Store) (*gitx.Runner, func(), error) {
 	return g, cleanup, nil
 }
 
-// previewLane replays m's base..tip onto head as the train does (recorded base, else merge-base): commits, or conflicts.
+// previewLane replays m's base..tip onto head as the train does (train.ReplayBase): commits, or conflicts.
 // next is the replayed tip on a clean replay (the head for the following lane), "" on conflict.
 func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) (line, next string, err error) {
 	tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
 	if err != nil {
 		return "", "", err
 	}
-	base := m.Base // the train's base order: the lane's recorded base, else the merge-base with the head
-	if base == "" {
-		if base, err = g.MergeBase(ctx, head, tip); err != nil {
-			return "", "", err
-		}
-	}
+	base := train.ReplayBase(ctx, g, m.Base, head, tip)
 	n, err := g.Read(ctx, "rev-list", "--count", "--no-merges", base+".."+tip)
 	if err != nil {
 		return "", "", err

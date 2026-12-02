@@ -1,6 +1,7 @@
 package train
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -103,17 +104,30 @@ func (t *Train) dedupQueueItems(ctx context.Context, items []QueueItem) []QueueI
 }
 
 func (t *Train) resolveItemBaseOID(ctx context.Context, headOID string, it QueueItem) string {
-	if strings.TrimSpace(it.BaseOID) != "" {
-		return it.BaseOID
+	recorded := strings.TrimSpace(it.BaseOID)
+	if recorded == "" {
+		recorded = t.readWorktreeBaseRef(ctx, it.Lane)
 	}
-	if base := t.readWorktreeBaseRef(ctx, it.Lane); base != "" {
-		return base
+	return ReplayBase(ctx, t.git, recorded, headOID, it.TipOID)
+}
+
+// ReplayBase picks the replay base; a recorded base older than merge-base(head, tip) is a rebased lane's stale fork.
+func ReplayBase(ctx context.Context, g *gitx.Runner, recorded, head, tip string) string {
+	mb, err := g.MergeBase(ctx, head, tip)
+	if err != nil || mb == "" {
+		return cmp.Or(recorded, head)
 	}
-	mb, err := t.git.MergeBase(ctx, headOID, it.TipOID)
-	if err == nil && mb != "" {
+	if recorded == "" || recorded == mb {
 		return mb
 	}
-	return headOID
+	if stale, err := g.IsAncestor(ctx, recorded, mb); err == nil && stale {
+		return mb
+	}
+	// a child rebased off its parent's original tip no longer descends from the recorded base: replay its own commits
+	if on, err := g.IsAncestor(ctx, recorded, tip); err == nil && !on {
+		return mb
+	}
+	return recorded
 }
 
 func (t *Train) readWorktreeBaseRef(ctx context.Context, laneName string) string {
