@@ -33,8 +33,12 @@ var (
 
 // catalogSpec is the completion node for `<agent> catalog`: each shared verb with the flags its real flag set defines.
 func catalogSpec(name string) *helptext.Node {
-	sub := make(map[string]*helptext.Node, len(catalogVerbs))
-	for _, v := range catalogVerbs {
+	verbs := catalogVerbs
+	if name == "opencode" {
+		verbs = slices.Concat(catalogVerbs, menuVerbs)
+	}
+	sub := make(map[string]*helptext.Node, len(verbs))
+	for _, v := range verbs {
 		sub[v] = &helptext.Node{Flags: catalogFlags(name, v)}
 	}
 	return &helptext.Node{Sub: sub, Flags: catalogFlags(name, "")}

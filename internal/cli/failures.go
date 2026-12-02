@@ -9,6 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -125,7 +126,7 @@ func failuresLs(root string, args []string) int {
 
 // failureSession names the claimant: --session, else the harness session id, else this shell's parent pid.
 func failureSession(flagVal string) string {
-	for _, s := range []string{flagVal, os.Getenv("CLAUDE_SESSION_ID")} {
+	for _, s := range []string{flagVal, os.Getenv(paths.SessionIDEnv)} {
 		if s != "" {
 			return s
 		}
@@ -161,7 +162,7 @@ func failureFix(f worktree.Failure) (cmd, path string, err error) {
 func failuresClaim(root string, args []string) int {
 	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>]",
 		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder."})
-	session := fs.String("session", "", "claimant (default: $CLAUDE_SESSION_ID, else this shell)")
+	session := fs.String("session", "", "claimant (default: $"+paths.SessionIDEnv+", else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
 		return code
@@ -228,7 +229,7 @@ func failuresDone(root string, args []string) int {
 	fs := helptext.NewFlagSet("failures done", helptext.Page{Usage: "claude-code failures done <id>",
 		About: "Mark a failure fixed; it leaves the default list. --ask closes an open owner ask (or all) of a session instead."})
 	ask := fs.String("ask", "", "close the open owner ask with this id, or all, instead of a failure")
-	session := fs.String("session", "", "with --ask: the session slug (default: $CLAUDE_SESSION_ID, else this shell)")
+	session := fs.String("session", "", "with --ask: the session slug (default: $"+paths.SessionIDEnv+", else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
 		return code

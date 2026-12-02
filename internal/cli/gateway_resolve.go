@@ -145,8 +145,7 @@ func printRoute(r agent.ModelRoute, choice *agent.AutoChoice, format string) int
 			}
 			doc["auto"] = auto
 		}
-		_ = helptext.WriteJSON(os.Stdout, doc)
-		return 0
+		return helptext.WriteJSONOrFail("gateway resolve", doc)
 	}
 	if choice == nil {
 		fmt.Println(r.Line())
@@ -167,7 +166,9 @@ func printRoute(r agent.ModelRoute, choice *agent.AutoChoice, format string) int
 // printRows prints one PASS/FAIL row per profile (or a JSON array).
 func printRows(rows []resolve.ProfileRow, format string) int {
 	if format == helptext.JSON {
-		_ = helptext.WriteJSON(os.Stdout, rows)
+		if code := helptext.WriteJSONOrFail("gateway resolve", rows); code != 0 {
+			return code
+		}
 	} else {
 		for _, r := range rows {
 			if r.Route != nil {
@@ -199,8 +200,7 @@ func cmdOptionsTable(provider, format string) int {
 		return provider != "" && o.Provider != provider
 	})
 	if format == helptext.JSON {
-		_ = helptext.WriteJSON(os.Stdout, rows)
-		return 0
+		return helptext.WriteJSONOrFail("gateway resolve", rows)
 	}
 	for _, o := range rows {
 		state := "ready"
@@ -234,8 +234,7 @@ func cmdPoolTable(ctx context.Context, usable bool, task string, tools bool, fal
 	}
 	rows := resolve.PoolRows(ctx, reg, resolve.Tiers(task), tools, fallback, time.Now())
 	if format == helptext.JSON {
-		_ = helptext.WriteJSON(os.Stdout, rows)
-		return 0
+		return helptext.WriteJSONOrFail("gateway resolve", rows)
 	}
 	resolve.RenderPoolTable(os.Stdout, rows, helptext.TermWidth(os.Stdout), time.Now())
 	return 0

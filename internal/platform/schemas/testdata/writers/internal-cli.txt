@@ -1,3 +1,4 @@
 internal/cli/failures.go:failureFix	unversioned: text: dispatch brief for a claimed failure
 internal/cli/index.go:writeStaleFiles	unversioned: text: generated docs/INDEX.md, handback schema and prompts
 internal/cli/menu.go:cmdMenuSVG	unversioned: foreign: -o output
+internal/cli/worktree_v2.go:previewRunner	unversioned: git-objects: temporary alternates file for a land preview, removed with its directory

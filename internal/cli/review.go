@@ -300,9 +300,11 @@ func reviewSpec() *helptext.Node {
 	}
 	sub["lint"].Flags = []helptext.Flag{helptext.Plain("base"), helptext.CompletionFormatFlag()}
 	sub["resolve"].Flags = []helptext.Flag{helptext.Plain("cite"), helptext.Plain("span")}
-	sub["round"].Flags = []helptext.Flag{helptext.CompletionFormatFlag()}
+	sub["round"].Flags = []helptext.Flag{helptext.ValuedFlag("format", func() []string { return []string{helptext.Text, helptext.JSON, "md"} })}
 	sub["loop"].Flags = []helptext.Flag{
 		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
+		helptext.ValuedFlag("phase", func() []string { return []string{"other", "self", "final"} }),
+		helptext.Plain("reviewers"), helptext.Plain("fix"),
 		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"),
 		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),

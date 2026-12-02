@@ -143,7 +143,8 @@ func foldFit(now time.Time, dry bool) (next catalog.Fit, err error) {
 		return catalog.SaveFit(next)
 	}
 	if dry {
-		return next, fold()
+		err = fold() // a separate statement: reading next in the same return as fold() has no defined order
+		return next, err
 	}
 	err = paths.WithFileLock(filepath.Join(paths.StateDir(), "router", "fit.json"), fold)
 	return next, err

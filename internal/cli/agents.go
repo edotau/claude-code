@@ -59,6 +59,7 @@ func agentsSpec() *helptext.Node {
 			flag("head"), boolFlag("verdict"), flag("lines"), formatFlag()}},
 		"cancel": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("lost"), boolFlag("dry-run"), formatFlag()}},
 		"wait":   {Flags: []helptext.Flag{flag("timeout"), boolFlag("progress"), formatFlag()}},
+		"watch":  {Flags: []helptext.Flag{boolFlag("once"), boolFlag("state"), formatFlag()}},
 		"brief":  {Flags: []helptext.Flag{flag("task"), flag("own"), flag("mode"), valuedFlag("role", agent.RoleIDs), flag("objective"), flag("context"), flag("method"), flag("acceptance"), flag("report"), flag("agent"), flag("verify"), flag("plan-task"), flag("shape"), flag("name"), flag("description"), flag("trigger"), flag("non-trigger"), flag("task-case"), flag("not-for"), flag("reference"), flag("from"), boolFlag("synthesis-schema"), boolFlag("write"), valuedFlag("tier", agent.TierNames), valuedFlag("codemode", func() []string { return []string{"true", "false"} }), boolFlag("path")}},
 	}}
 }
@@ -437,7 +438,7 @@ func parseWithPaths(fs *flag.FlagSet, args []string, sel *[]string) (int, bool) 
 			return 0, false
 		}
 		if strings.HasPrefix(args[0], "-") && args[0] != "-" {
-			return helptext.FailUsage("agents %s: unexpected argument %q", fs.Name(), args[0]), true
+			return helptext.FailUsage("%s: unexpected argument %q", fs.Name(), args[0]), true
 		}
 		*sel = append(*sel, strings.Split(args[0], ",")...)
 		args = args[1:]
@@ -476,7 +477,7 @@ func cmdAgentsDiff(args []string) int {
 
 // cmdAgentsFormat is `agents format`: the make format fixers, scoped to the --path files.
 func cmdAgentsFormat(args []string) int {
-	fs := agentsFlags("fix")
+	fs := agentsFlags("format")
 	var sel []string
 	fs.Func("path", "files or directories to fix: a,b or repeat; trailing args add more (required)", func(v string) error {
 		sel = append(sel, strings.Split(v, ",")...)

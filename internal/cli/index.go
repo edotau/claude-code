@@ -183,7 +183,7 @@ func cmdIndexMigrate(args []string) int {
 }
 
 func runIndexMigrate(dryRun, rebuild, sync bool) int {
-	root := paths.ConfigDir()
+	root := indexRoot()
 	actions, err := instruction.Migrate(root, dryRun)
 	if err != nil {
 		return helptext.Fail("index migrate: %v", err)

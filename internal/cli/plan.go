@@ -233,19 +233,8 @@ func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir str
 	return 0
 }
 
-// Seams and names the tests use; the orchestration is waves.FinishPartition.
-var (
-	partitionLaunch        = waves.Launch // tests swap it so no leaf is dispatched
-	collectPartitionLeaves = waves.CollectPartitionLeaves
-	printLeafLines         = waves.PrintLeafLines
-	printPartition         = waves.PrintPartition
-)
-
-type partitionLeaf = waves.PartitionLeaf
-
-func partitionWaves(ctx context.Context, specs []waves.Spec, o waves.LaunchOptions, size int) ([]waves.Envelope, error) {
-	return waves.PartitionWaves(ctx, specs, o, size, partitionLaunch)
-}
+// partitionLaunch is the leaf launcher; tests swap it so no leaf is dispatched.
+var partitionLaunch = waves.Launch
 
 func cmdPlanTick(args []string) int {
 	fs := helptext.NewFlagSet("plan tick", helptext.Page{Usage: "claude-code plan tick (--range <a>..<b> | --audit) [flags]",

@@ -611,7 +611,8 @@ func modelsSpec() *helptext.Node {
 	discover := &helptext.Node{Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames), helptext.BoolFlag("apply"),
 		helptext.BoolFlag("dry-run"), {Name: "drop"}, {Name: "undrop"},
 		helptext.BoolFlag("verify"), helptext.CompletionFormatFlag()}}
-	return &helptext.Node{Sub: map[string]*helptext.Node{"discover": discover, "preflight": preflightSpec()}, Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames),
+	return &helptext.Node{Sub: map[string]*helptext.Node{"discover": discover, "preflight": preflightSpec(),
+		"learn": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag()}}}, Flags: []helptext.Flag{helptext.ValuedFlag("profile", providers.ProfileNames),
 		helptext.BoolFlag("unpin"), helptext.BoolFlag("live"), {Name: "pin", Values: modelPinAliases}, helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag()}}
 }
 

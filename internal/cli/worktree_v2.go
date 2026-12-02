@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
@@ -99,6 +100,110 @@ func v2LandRun(ctx context.Context, repo *worktree.Repo, o v2Land) int {
 		return helptext.Fail("worktree land: %v", err)
 	}
 	return printV2Outcomes(landed, ejected, queuedOnly)
+}
+
+// v2LandPreview merges the named lane (every lane when none is named) onto the target in memory; nothing changes.
+func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
+	ctx := context.Background()
+	store, err := openV2Store(repo)
+	if err != nil {
+		return helptext.Fail("worktree land: %v", err)
+	}
+	g, cleanup, err := previewRunner(store)
+	if err != nil {
+		return helptext.Fail("worktree land: %v", err)
+	}
+	defer cleanup()
+	cur, err := g.Read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return helptext.Fail("worktree land: primary checkout has no current branch: %v", err)
+	}
+	branch := strings.TrimSpace(string(cur))
+	if t := strings.TrimPrefix(target, "refs/heads/"); t != "" && t != branch {
+		return helptext.Fail("worktree land: --target %s does not match the current branch %s", target, branch)
+	}
+	head, err := g.RevParse(ctx, "refs/heads/"+branch)
+	if err != nil {
+		return helptext.Fail("worktree land: target %s: %v", branch, err)
+	}
+	metas, err := store.List(ctx)
+	if err != nil {
+		return helptext.Fail("worktree land: %v", err)
+	}
+	code, seen := 0, 0
+	for _, m := range metas {
+		if len(names) > 0 && m.Name != names[0] && filepath.Base(m.Path) != names[0] {
+			continue
+		}
+		seen++
+		line, next, err := previewLane(ctx, g, m, head)
+		if err != nil {
+			return helptext.Fail("worktree land: %s: %v", m.Name, err)
+		}
+		fmt.Println(line)
+		if next == "" {
+			code = exitV2Conflict
+			continue
+		}
+		head = next
+	}
+	if len(names) > 0 && seen == 0 {
+		return helptext.Fail("worktree land: no lane named %q", names[0])
+	}
+	fmt.Println("preview only: no gate or land test ran, nothing changed")
+	return code
+}
+
+// previewRunner is a git runner whose new objects go to a temp dir; cleanup removes it.
+func previewRunner(store *lane.Store) (*gitx.Runner, func(), error) {
+	tmp, err := os.MkdirTemp("", "claude-code-land-preview-")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	// The repository's objects are alternates, listed in a file: the env form splits a path on ':'.
+	alt := filepath.Join(store.CommonGitDir, "objects") + "\n"
+	err = os.MkdirAll(filepath.Join(tmp, "info"), 0o700)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(tmp, "info", "alternates"), []byte(alt), 0o600)
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	g := gitx.New(store.MainDir)
+	g.Env = []string{"GIT_OBJECT_DIRECTORY=" + tmp}
+	return g, cleanup, nil
+}
+
+// previewLane reports how m's tip would merge onto head: commit count, or the conflicting paths.
+// next is a simulated merge commit on a clean merge (the head for the following lane), "" on conflict.
+func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) (line, next string, err error) {
+	tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	base, err := g.MergeBase(ctx, head, tip)
+	if err != nil {
+		return "", "", err
+	}
+	n, err := g.Read(ctx, "rev-list", "--count", head+".."+tip)
+	if err != nil {
+		return "", "", err
+	}
+	res, err := g.MergeTree(ctx, base, head, tip)
+	if err != nil {
+		return "", "", err
+	}
+	if !res.Clean {
+		return fmt.Sprintf("conflict: %s%s: %s", m.Name, oidSuffix(tip), strings.Join(res.Conflicts, ", ")), "", nil
+	}
+	out, err := g.Write(ctx, "-c", "user.name=preview", "-c", "user.email=preview@localhost",
+		"commit-tree", res.TreeOID, "-p", head, "-p", tip, "-m", "preview")
+	if err != nil {
+		return "", "", err
+	}
+	return fmt.Sprintf("would land: %s%s: %s commit(s), merges clean", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), strings.TrimSpace(string(out)), nil
 }
 
 func hasV2ReviewNotes(ctx context.Context, dir string) bool {

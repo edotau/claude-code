@@ -234,7 +234,7 @@ func TestPlanPartitionRun(t *testing.T) {
 	}
 	args := []string{"a", "b", "c", "--run", "task", "--overlay", `{"agent":"claude"}`, "--format", "json"}
 	code, stdout, _ = hosttest.CaptureOutput(t, func() int { return cmdPlanPartition(args) })
-	var leaves []partitionLeaf
+	var leaves []waves.PartitionLeaf
 	if err := json.Unmarshal([]byte(stdout), &leaves); err != nil || code != 0 || len(got) != 3 || len(leaves) != 3 {
 		t.Fatalf("swarm: exit %d, %d specs, stdout %q, err %v; want 3 ok leaves", code, len(got), stdout, err)
 	}
@@ -273,7 +273,7 @@ func TestPlanPartitionContractAndReadOnly(t *testing.T) {
 	code, stdout, _ = hosttest.CaptureOutput(t, func() int {
 		return cmdPlanPartition([]string{"a", "b", "c", "--read-only", "--run", "scan", "--format", "json"})
 	})
-	var leaves []partitionLeaf
+	var leaves []waves.PartitionLeaf
 	if err := json.Unmarshal([]byte(stdout), &leaves); err != nil || code != 0 {
 		t.Fatalf("read-only decode: code=%d err=%v out=%s", code, err, stdout)
 	}
@@ -304,12 +304,12 @@ func TestPartitionWavesBatchesContinuesAndAttributesByID(t *testing.T) {
 		}
 		return out, nil
 	}
-	envs, err := partitionWaves(context.Background(), specs, waves.LaunchOptions{Slug: "s"}, 2)
+	envs, err := waves.PartitionWaves(context.Background(), specs, waves.LaunchOptions{Slug: "s"}, 2, partitionLaunch)
 	if err == nil || !slices.Equal(sizes, []int{2, 2, 1}) {
 		t.Fatalf("batches %v, err %v; want 2,2,1 and the failed wave's error", sizes, err)
 	}
 	res := plans.PartitionResult{Partitions: make([]plans.WorkPartition, 5)}
-	leaves, code := collectPartitionLeaves(res, specs, "s", envs, false)
+	leaves, code := waves.CollectPartitionLeaves(res, specs, "s", envs, false)
 	var got []string
 	for _, l := range leaves {
 		got = append(got, l.ID+"="+l.Status)
@@ -332,11 +332,11 @@ func TestPartitionWavesStopsOnCancelAndKeepsPathSpaces(t *testing.T) {
 		return nil, nil
 	}
 	specs := []waves.Spec{{ID: "1.1"}, {ID: "1.2"}, {ID: "1.3"}}
-	if _, err := partitionWaves(ctx, specs, waves.LaunchOptions{}, 1); !errors.Is(err, context.Canceled) || launches != 1 {
+	if _, err := waves.PartitionWaves(ctx, specs, waves.LaunchOptions{}, 1, partitionLaunch); !errors.Is(err, context.Canceled) || launches != 1 {
 		t.Fatalf("launches %d err %v; want 1 launch and context.Canceled", launches, err)
 	}
 	_, out, _ := hosttest.CaptureOutput(t, func() int {
-		printLeafLines([]partitionLeaf{{ID: "1.1", Root: "a  b", Status: "ok", Report: "r  s"}})
+		waves.PrintLeafLines([]waves.PartitionLeaf{{ID: "1.1", Root: "a  b", Status: "ok", Report: "r  s"}})
 		return 0
 	})
 	if !strings.Contains(out, "1.1 a  b: ok report r  s") {
@@ -346,7 +346,7 @@ func TestPartitionWavesStopsOnCancelAndKeepsPathSpaces(t *testing.T) {
 func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
 	res := plans.PartitionResult{Mode: "swarm", Large: true, Chunks: 2, Waves: 1, Counts: plans.PartitionCounts{Files: 2, Directories: 2, Packages: 16},
 		Partitions: []plans.WorkPartition{{Root: "a", FileCount: 1, Owns: []string{"a/x.go"}}, {Root: "b", FileCount: 1, Owns: []string{"b/y.go"}}}}
-	_, out, _ := hosttest.CaptureOutput(t, func() int { return printPartition(res) })
+	_, out, _ := hosttest.CaptureOutput(t, func() int { return waves.PrintPartition(res) })
 	large, task := strings.Index(out, "large: 16 packages"), strings.Index(out, "- [ ] Phase 1.1")
 	if large < 0 || task < 0 || large > task || !strings.Contains(out, "queued as 2 chunks in 1 waves\n\n- [ ]") {
 		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)

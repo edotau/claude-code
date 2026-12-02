@@ -55,8 +55,8 @@ Go lane gate: build, vet, lint and one go test over the changed + importing
 packages on the rebased tree, before the fast-forward; a failure lands nothing.
 worktree checks --passed shows the newest passed audit head and push command.
 --verify sets the gate, else one is detected (Makefile test, go.mod, pyproject,
-package.json, Cargo.toml); --full-verify runs the full gate in the lane.
---verify, --full-verify and --no-verify skip the separate head-test queue.
+package.json, Cargo.toml).
+--verify and --no-verify skip the separate head-test queue.
 Only --no-verify skips both the gate and the ledger check.`
 
 // cmdWorktree dispatches the worktree verb tree.
@@ -267,7 +267,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --drain [flags]",
 		About: "Replay, gate, and land the lane via the Lanes v2 merge train,\n" +
 			"testing changed and importing packages once before the fast-forward.\n", Hint: worktreeVerifyNote})
-	_, noClean, resolveAgent := worktreeLandFlags(fs)
+	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	target := fs.String("target", "", "require this main branch (default: current branch)")
 	verify := fs.String("verify", "", "set the lane gate; failure blocks landing")
 	noVerify := fs.Bool("no-verify", false, "skip the gate and review check")
@@ -279,6 +279,9 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	rest := fs.Args()
 	if err := landArgsErr(*resolveAgent, rest, *drain); err != "" {
 		return helptext.Fail("worktree land: %s", err)
+	}
+	if *dryRun {
+		return v2LandPreview(repo, rest, *target)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
