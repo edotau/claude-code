@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
@@ -26,9 +28,9 @@ func stubGoToolchain(t *testing.T, failTest bool) {
 	if failTest {
 		verdict, code = "FAIL", 1
 	}
-	stub := "#!/bin/sh\ncase \"$1\" in\nlist|env) exec " + realGo + " \"$@\" ;;\n" +
+	stub := "#!/bin/sh\ncase \"$1\" in\nlist|env) exec " + textutil.QuoteSH(realGo) + " \"$@\" ;;\n" +
 		"test) shift; for a; do case \"$a\" in -*) ;; *) set -- \"$@\" \"$a\" ;; esac; shift; done\n" +
-		"for p in $(" + realGo + " list -e -f '{{.ImportPath}}' \"$@\" 2>/dev/null); do printf '" + verdict + "\\t%s\\t0.00s\\n' \"$p\"; done; exit " +
+		"for p in $(" + textutil.QuoteSH(realGo) + " list -e -f '{{.ImportPath}}' \"$@\" 2>/dev/null); do printf '" + verdict + "\\t%s\\t0.00s\\n' \"$p\"; done; exit " +
 		strconv.Itoa(code) + " ;;\n*) exit 0 ;;\nesac\n"
 	binDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(stub), 0o755); err != nil {
