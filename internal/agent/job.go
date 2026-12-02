@@ -754,7 +754,7 @@ func toRow(r Record) Row {
 	}
 	preview := textutil.PreviewRedacted(r.Request.Prompt, 60)
 	if status == "lost" && r.Error == "" {
-		r.Error = "lost: process gone" + r.LostProcessDetail()
+		r.Error = LostError + r.LostProcessDetail()
 	}
 	live := ""
 	if status == "running" {

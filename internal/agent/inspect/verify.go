@@ -184,18 +184,7 @@ var tokensRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(
 
 // logTokens reads the last "tokens in=N out=M" line from the tail of the dispatch's job log.
 func logTokens(logPath string) *VerifyTokens {
-	f, err := os.Open(logPath)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil
-	}
-	off := max(0, st.Size()-verifyTailBytes)
-	buf, _ := io.ReadAll(io.NewSectionReader(f, off, st.Size()-off))
-	all := tokensRe().FindAllSubmatch(buf, -1)
+	all := tokensRe().FindAllSubmatch(readTail(logPath, verifyTailBytes), -1)
 	if len(all) == 0 {
 		return nil
 	}

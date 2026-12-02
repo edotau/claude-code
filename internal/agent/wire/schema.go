@@ -568,11 +568,14 @@ func structFields(t reflect.Type, path map[reflect.Type]bool, props map[string]a
 
 func fieldSchema(f reflect.StructField, path map[reflect.Type]bool) map[string]any {
 	p := schemaOf(f.Type, path)
+	inDesc := false // an option starts only at enum= or description=, so a description keeps its own commas
 	for opt := range strings.SplitSeq(f.Tag.Get("jsonschema"), ",") {
 		if vals, ok := strings.CutPrefix(opt, "enum="); ok {
-			p["enum"] = strings.Split(vals, "|")
+			p["enum"], inDesc = strings.Split(vals, "|"), false
 		} else if desc, ok := strings.CutPrefix(opt, "description="); ok {
-			p["description"] = desc
+			p["description"], inDesc = desc, true
+		} else if inDesc {
+			p["description"] = p["description"].(string) + "," + opt
 		}
 	}
 	return p
@@ -595,25 +598,6 @@ type SubtreeIndex struct {
 
 // SubtreeIndexSchema returns the JSON Schema for SubtreeIndex, the index a Handback embeds.
 func SubtreeIndexSchema() string { return SchemaFor[SubtreeIndex]() }
-
-// Intake is Core directive 2's typed classification of an ask, filled before any edit or dispatch.
-type Intake struct {
-	Shape       string   `json:"shape" jsonschema:"enum=question|plan|task,description=question or discussion: no edits; plan: plan only"`
-	Restated    []string `json:"restated" jsonschema:"description=the ask restated point by point; empty when it was not reworded"`
-	Destructive bool     `json:"destructive" jsonschema:"description=deletes, overwrites, reverts, pushes or installs: wait for an explicit yes"`
-}
-
-// SurveySource is one web source a survey read, with the finding it supports.
-type SurveySource struct {
-	URL     string `json:"url" jsonschema:"description=the page read"`
-	Finding string `json:"finding" jsonschema:"description=what the page shows that bears on the change"`
-}
-
-// Survey is Core directive 1's typed web survey; no sources with Queries set means nothing was found.
-type Survey struct {
-	Queries []string       `json:"queries" jsonschema:"description=the searches run"`
-	Sources []SurveySource `json:"sources" jsonschema:"description=pages read and their findings; empty when nothing was found"`
-}
 
 // handbackSchemas is the Handback schema without and with the changes key required.
 var handbackSchemas = sync.OnceValue(func() [2]string {

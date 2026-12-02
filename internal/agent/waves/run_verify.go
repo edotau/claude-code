@@ -36,7 +36,7 @@ func (r *runner) fingerprint(path string) (string, error) {
 // FingerprintTree hashes every file under path (a file, directory or glob) inside the checkout dir.
 func FingerprintTree(dir, path string) (string, error) {
 	var paths []string
-	for _, pattern := range checkScope([]string{path}) {
+	for _, pattern := range inspect.OwnedScope([]string{path}) {
 		if _, err := os.Lstat(pattern); err == nil { // a literal path holding [, * or ? is not a pattern
 			paths = append(paths, pattern)
 			continue
@@ -169,6 +169,9 @@ func (r *runner) complete(ctx context.Context, wave plans.Wave, w WaveState, cod
 		if err != nil || result.Exit != 0 {
 			code, w.Reason = 1, "wave gate failed"
 		}
+		if err != nil { // the gate never ran to an exit code: the cause is the only evidence
+			w.Reason += ": " + err.Error()
+		}
 	}
 	code, w.Status, w.Reason = waveFinalStatus(ctx, code, w.Reason)
 	return code, r.finish(w)
@@ -191,7 +194,8 @@ func collapseWave(ctx context.Context, r *runner, w WaveState) (WaveState, strin
 	}
 	repo, err := worktree.ResolveRepo(r.o.Dir)
 	if err != nil {
-		return w, r.o.Dir, 0
+		w.Reason = collapseReason(w.Reason, err)
+		return w, r.o.Dir, 1
 	}
 	names, byLane := collapsibleLanes(r.slug, w.Leaves)
 	colDir := filepath.Join(repo.Root, r.o.Collapse)
@@ -202,9 +206,19 @@ func collapseWave(ctx context.Context, r *runner, w WaveState) (WaveState, strin
 	colHead := gitHeadTrim(ctx, colDir)
 	applyCollapsedPick(r, &w, byLane, colDir, colHead, o)
 	if err != nil {
+		w.Reason = collapseReason(w.Reason, err)
 		return w, colDir, 1
 	}
 	return w, colDir, 0
+}
+
+// collapseReason adds why the collapse failed to the wave's reason, keeping an earlier cause first.
+func collapseReason(reason string, err error) string {
+	why := "collapse failed: " + err.Error()
+	if reason == "" {
+		return why
+	}
+	return reason + "; " + why
 }
 
 func collapsibleLanes(slug string, leaves []LeafState) ([]string, map[string]int) {

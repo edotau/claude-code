@@ -181,7 +181,7 @@ func ruleRows(root string) ([]Row, error) {
 		if err != nil {
 			return err
 		}
-		globs, _ := fm["paths"].([]string)
+		globs := parseGlobList(fm["paths"])
 		if len(globs) == 0 {
 			return nil
 		}

@@ -456,6 +456,9 @@ func rewriteMigrationRefs(root string, mig Migration, dryRun bool) ([]MigrationA
 }
 
 func replaceMigrationRefs(text string, mig Migration) (string, int) {
+	if !strings.Contains(mig.To, mig.From) { // only a To holding From needs masking; masking a To inside From hides every From
+		return strings.ReplaceAll(text, mig.From, mig.To), strings.Count(text, mig.From)
+	}
 	sentinel := "\x00"
 	for r := rune(1); strings.Contains(text, sentinel) || strings.Contains(mig.From, sentinel) || strings.Contains(mig.To, sentinel); r++ {
 		sentinel = string(r)

@@ -153,8 +153,13 @@ func answerJob(ctx context.Context, opts agent.RunOptions, res wire.Result, reje
 func codeModeRun(ctx context.Context, prompt, workdir, schema, model string) (string, string, error) {
 	c := newClient()
 	c.Refresh = nil
-	hop := route.Route{Provider: providers.GroupDatabricks, Profile: "prod"}
-	opts := agent.RunOptions{Agent: agentid.Claude, Runner: route.RunnerPi, Prompt: prompt, Model: cmp.Or(model, "opus"), Effort: "medium", Tools: true, Codemode: "on",
+	model = cmp.Or(model, "opus")
+	ws, err := autoWorkspace(ctx, agentid.Claude, model, route.FallbackNone)
+	if err != nil {
+		return "", "", fmt.Errorf("code-mode fallback: no usable Databricks workspace: %w", err)
+	}
+	hop := route.Route{Provider: providers.GroupDatabricks, Profile: ws}
+	opts := agent.RunOptions{Agent: agentid.Claude, Runner: route.RunnerPi, Prompt: prompt, Model: model, Effort: "medium", Tools: true, Codemode: "on",
 		WorkDir: workdir, OutputSchema: schema, Fallback: route.FallbackNone, Env: memory.ChildEnv(ctx)}
 	opts.Route, opts.Provider, opts.Lead = hop, hop.Profile, hop.Profile
 	res, err := memoryHop(ctx, c, opts)

@@ -35,15 +35,15 @@ func armAutoPick(ctx context.Context, value route.Route) bool {
 
 // armRetry is one foreground ask on an auto-picked workspace; a workspace answering 429 is cooled and the ask moves on.
 type armRetry struct {
-	agentName, model, fallback, format, save string
-	strict                                   bool      // a typed model: a retry only moves to a workspace serving it
-	out                                      io.Writer // where the answer and envelope go
-	job                                      bool      // a --job child: the answer also lands on stdout, the log
-	tried                                    []string  // the workspaces asked so far, in order
-	hops                                     []wire.Hop
-	record                                   *agent.Record
-	spent                                    int  // tokens every attempt used, for the contract's budget
-	timedOut                                 bool // the whole-dispatch deadline ended the run
+	agentName, model, format, save string
+	strict                         bool      // a typed model: a retry only moves to a workspace serving it
+	out                            io.Writer // where the answer and envelope go
+	job                            bool      // a --job child: the answer also lands on stdout, the log
+	tried                          []string  // the workspaces asked so far, in order
+	hops                           []wire.Hop
+	record                         *agent.Record
+	spent                          int  // tokens every attempt used, for the contract's budget
+	timedOut                       bool // the whole-dispatch deadline ended the run
 }
 
 // jobAutoArm reports a --job record whose workspace was an auto pick: its route names the pick, not the intent.
@@ -55,7 +55,7 @@ func (r *askRun) armRun() *armRetry {
 	if r.auto == "" || c.host != "" || f.background || f.live || f.session != "" {
 		return nil
 	}
-	return &armRetry{agentName: r.ag, model: c.model, fallback: c.fallback, format: f.format, save: f.save, out: r.out, job: r.jobRec != nil,
+	return &armRetry{agentName: r.ag, model: c.model, format: f.format, save: f.save, out: r.out, job: r.jobRec != nil,
 		strict: !r.swap && typedModel(c.model), tried: []string{r.auto}}
 }
 

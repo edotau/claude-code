@@ -265,7 +265,7 @@ func RunningRecent(n int) ([]Record, error) {
 			out = append(out, r)
 		}
 	}
-	seedActiveIndex(dir, out)
+	seedActiveIndex(dir)
 	if len(out) > n {
 		out = out[:n]
 	}
@@ -375,7 +375,7 @@ func readActiveRecent(dir string, n int) ([]Record, bool) {
 }
 
 // seedActiveIndex reconciles markers from a snapshot taken under the active-index lock.
-func seedActiveIndex(dir string, _ []Record) {
+func seedActiveIndex(dir string) {
 	withActiveLock(dir, func() error {
 		if os.MkdirAll(activeDir(dir), 0o700) != nil {
 			dropActiveIndexed(dir)
@@ -472,7 +472,7 @@ func ReconcileActive(dir string) {
 	if _, err := os.Stat(dir); err != nil {
 		return
 	}
-	seedActiveIndex(dir, nil)
+	seedActiveIndex(dir)
 }
 
 // jsonToken is s as the record writer encodes it, the bytes any record holding s as a field value must contain.
@@ -667,20 +667,6 @@ func RecordLive(rec Record) bool {
 	}
 	got, err := proc.StartTime(rec.PID)
 	return rec.PIDStart == "" || err != nil || got == rec.PIDStart // another start time is a reused pid
-}
-
-// LiveJobIn is the first running job outside the caller's ancestry (skip) whose tree is inside lane and is alive.
-func LiveJobIn(lane string, skip map[int]bool) (Record, bool, error) {
-	recs, err := RunningRecent(AllRecords)
-	for _, r := range recs {
-		if r.Status == "running" && r.Tree != "" && !skip[r.PID] && paths.InsideDir(r.Tree, lane) && jobLive(r) {
-			return r, true, nil
-		}
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil // no dispatch dir yet: no jobs
-	}
-	return Record{}, false, err
 }
 
 // jobLive is RecordLive, except a pid-less record counts as live for its first minute.

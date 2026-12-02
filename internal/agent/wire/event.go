@@ -188,6 +188,7 @@ type RunSink struct {
 	Agent      string
 	Progressed bool
 	text       []byte // answer text streamed so far, capped at runSinkTextCap
+	textFull   bool   // a chunk passed the cap: later ones are dropped too, so Streamed has no hole
 }
 
 const runSinkTextCap = 1 << 20
@@ -200,8 +201,10 @@ func (r *RunSink) Emit(ev Event) error {
 		ev.Agent = r.Agent
 	}
 	r.Progressed = r.Progressed || ev.Progress() // before the sink: a failed emit still saw the event
-	if ev.Type == EventText && len(r.text)+len(ev.Text) <= runSinkTextCap {
-		r.text = append(r.text, ev.Text...)
+	if ev.Type == EventText && !r.textFull {
+		if r.textFull = len(r.text)+len(ev.Text) > runSinkTextCap; !r.textFull {
+			r.text = append(r.text, ev.Text...)
+		}
 	}
 	return r.Sink.Emit(ev)
 }

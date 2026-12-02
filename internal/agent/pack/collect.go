@@ -45,7 +45,7 @@ func IsTestPath(rel string) bool {
 	switch strings.ToLower(filepath.Ext(base)) {
 	case ".go", ".py":
 		return strings.HasSuffix(name, "_test") || (filepath.Ext(base) == ".py" && strings.HasPrefix(name, "test_"))
-	case ".ts", ".js":
+	case ".ts", ".js", ".tsx", ".jsx", ".mjs", ".cjs":
 		return strings.HasSuffix(name, ".test") || strings.HasSuffix(name, ".spec")
 	}
 	return false

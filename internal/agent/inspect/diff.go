@@ -427,7 +427,7 @@ func diffVerifyScope(id string, in *diffIn, sel []string) ([]string, error) {
 	}
 	in.fromBrief = len(sel) == 0 && len(in.verify.owned) > 0
 	if in.fromBrief {
-		sel = ownedScope(in.verify.owned)
+		sel = OwnedScope(in.verify.owned)
 	}
 	in.noScope = len(sel) == 0
 	return sel, nil
@@ -543,11 +543,11 @@ func laneChanges(ctx context.Context, in diffIn) (string, []DiffFile, error) {
 	return mb, files, err
 }
 
-// ownedScope is a brief's Owned paths plus the _test.go of each owned Go source, which a package owns too.
-func ownedScope(owned []string) []string {
+// OwnedScope is the owned paths plus the _test.go of each owned Go source, which a package owns too.
+func OwnedScope(owned []string) []string {
 	sel := slices.Clone(owned)
 	for _, p := range owned {
-		if src, ok := strings.CutSuffix(p, ".go"); ok && !pack.IsTestPath(p) {
+		if src, ok := strings.CutSuffix(p, ".go"); ok && !strings.HasSuffix(src, "_test") { // by name: waves passes absolute paths
 			sel = append(sel, src+"_test.go")
 		}
 	}

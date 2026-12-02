@@ -81,7 +81,7 @@ func buildTask(ctx context.Context, l parsedLine, o batchOpts, base agent.RunOpt
 			return t, fmt.Errorf("line %d: %w", l.N, err)
 		}
 		req.AutoArm, req.Lead, req.Provider = true, "", ""
-		t.arm = &armRetry{agentName: t.Agent, model: req.Model, fallback: req.Fallback,
+		t.arm = &armRetry{agentName: t.Agent, model: req.Model,
 			strict: !o.Swap && typedModel(req.Model), tried: []string{pick}}
 		req = t.arm.probe(req)
 	}

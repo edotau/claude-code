@@ -269,6 +269,7 @@ func parseOneShotStream(dialect string, r io.Reader, w io.Writer) (wire.Usage, s
 	var usage wire.Usage
 	var served string
 	var done bool
+	var limit error // a chat stream's output-limit end, held until the usage chunk that follows it is read
 	br := bufio.NewReader(r)
 	for {
 		line, readErr := br.ReadBytes('\n')
@@ -278,11 +279,14 @@ func parseOneShotStream(dialect string, r io.Reader, w io.Writer) (wire.Usage, s
 		data, ok := sseDataLine(line)
 		if ok {
 			stop, err := applyOneShotData(dialect, data, w, &usage, &served, &done)
+			if chatOutputLimit(dialect, err) {
+				limit, err = err, nil
+			}
 			if err != nil {
 				return usage, served, err
 			}
 			if stop {
-				return usage, served, nil
+				return usage, served, limit
 			}
 		}
 		if readErr == io.EOF {
@@ -293,9 +297,14 @@ func parseOneShotStream(dialect string, r io.Reader, w io.Writer) (wire.Usage, s
 		}
 	}
 	if done {
-		return usage, served, nil
+		return usage, served, limit
 	}
 	return usage, served, fmt.Errorf("one-shot stream ended before terminal event: %w", io.ErrUnexpectedEOF)
+}
+
+// chatOutputLimit reports err as a chat stream's finish_reason "length"; its usage chunk comes after that chunk.
+func chatOutputLimit(dialect string, err error) bool {
+	return dialect == providers.ProtocolOpenAI && err != nil && retry.BudgetOf(err) == retry.BudgetOutput
 }
 
 func sseDataLine(line []byte) ([]byte, bool) {

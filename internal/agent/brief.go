@@ -290,17 +290,25 @@ func ParseOwned(brief string) []string {
 	return nil
 }
 
-// IsReadOnlyBrief reports whether the brief's header (before its first blank line) has a Mode: read-only line.
-func IsReadOnlyBrief(brief string) bool {
-	for line := range strings.SplitSeq(strings.TrimSpace(brief), "\n") {
-		if strings.TrimSpace(line) == "" {
-			return false
-		}
-		if v, ok := strings.CutPrefix(line, "Mode:"); ok && strings.HasPrefix(strings.TrimSpace(v), "read-only") {
-			return true
+// headerModes is the lower-cased words of each `Mode:` line in the brief's header; the key is trimmed and case-folded.
+func headerModes(brief string) [][]string {
+	var modes [][]string
+	for l := range strings.SplitSeq(briefHeader(brief), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), ":"); ok && strings.EqualFold(strings.TrimSpace(k), "mode") {
+			modes = append(modes, strings.Fields(strings.ToLower(v)))
 		}
 	}
-	return false
+	return modes
+}
+
+// readOnlyMode reports a Mode line whose first word starts with read-only.
+func readOnlyMode(words []string) bool {
+	return len(words) > 0 && strings.HasPrefix(words[0], "read-only")
+}
+
+// IsReadOnlyBrief reports whether the brief's header (before its first blank line) has a Mode: read-only line.
+func IsReadOnlyBrief(brief string) bool {
+	return slices.ContainsFunc(headerModes(brief), readOnlyMode)
 }
 
 // BriefReport is the header's `Report:` path, "" when none.
@@ -315,27 +323,14 @@ func BriefReport(brief string) string {
 
 // IsReviewBrief is a header Mode whose words include review (`Mode: review`, `Mode: read-only review`).
 func IsReviewBrief(brief string) bool {
-	for l := range strings.SplitSeq(briefHeader(brief), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
-		k, v = strings.ToLower(strings.TrimSpace(k)), strings.ToLower(strings.TrimSpace(v))
-		if ok && k == "mode" && slices.Contains(strings.Fields(v), "review") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(headerModes(brief), func(words []string) bool { return slices.Contains(words, "review") })
 }
 
 // IsReadOnlyReviewBrief is one header Mode line both read-only and review (`Mode: read-only review`): no writes.
 func IsReadOnlyReviewBrief(brief string) bool {
-	for l := range strings.SplitSeq(briefHeader(brief), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), ":"); ok && strings.EqualFold(strings.TrimSpace(k), "mode") {
-			if words := strings.Fields(strings.ToLower(v)); len(words) > 0 && strings.HasPrefix(words[0], "read-only") &&
-				slices.Contains(words, "review") {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(headerModes(brief), func(words []string) bool {
+		return readOnlyMode(words) && slices.Contains(words, "review")
+	})
 }
 
 // ReadBrief returns the brief file's text; "" is an empty brief and "-" reads stdin.

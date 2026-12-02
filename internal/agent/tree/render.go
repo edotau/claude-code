@@ -358,18 +358,10 @@ func Show(claudeDir string, opts Options, v View) int {
 	return 0
 }
 
-// frame is a watch redraw built in memory, its buffers reused across ticks.
+// frame is a dashboard redraw built in memory, its buffers reused across ticks.
 type frame struct {
 	text, out bytes.Buffer
-	width     int
 	paint     string
-}
-
-// draw writes one frame in a single write: cursor home, each row cleared to its end, then the rest of the screen.
-func (f *frame) draw(w io.Writer, tree *Tree, now time.Time) error {
-	f.text.Reset()
-	renderTree(&f.text, tree, now, f.width, f.paint)
-	return f.flush(w)
 }
 
 // flush writes f.text as one frame: cursor home, each row cleared to its end, then the rest of the screen.

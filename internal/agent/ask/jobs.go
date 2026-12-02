@@ -437,15 +437,20 @@ func msgDispatch() (agent.Record, bool) {
 
 // SendMsg posts text (stdin when "-") and the files to chat as from.
 func SendMsg(room, text, from string, files []string) int {
-	sender, code := msgSender(from)
-	if code != 0 {
-		return code
+	_, _, _, code := postMsg(room, text, from, files)
+	return code
+}
+
+// postMsg is SendMsg's post: the resolved sender, the body posted and its seq, or a nonzero exit code.
+func postMsg(room, text, from string, files []string) (sender, body string, seq int64, code int) {
+	if sender, code = msgSender(from); code != 0 {
+		return "", "", 0, code
 	}
-	body := text
+	body = text
 	if text != "" || len(files) == 0 { // a file-only post has no text: do not wait on stdin for one
 		var err error
 		if body, err = resolveAskPrompt(text); err != nil {
-			return helptext.Fail("agents msg: %v", err)
+			return sender, "", 0, helptext.Fail("agents msg: %v", err)
 		}
 	}
 	msg, err := worktree.PostMsg(room, sender, body, files)
@@ -453,9 +458,9 @@ func SendMsg(room, text, from string, files []string) int {
 		fmt.Printf("%s %d sent\n", room, msg.Seq)
 	}
 	if err != nil {
-		return msgFail(err)
+		return sender, body, msg.Seq, msgFail(err)
 	}
-	return 0
+	return sender, body, msg.Seq, 0
 }
 
 // ReadMsgs prints the posts the reader has not seen in rooms (every chat it is in when none), then marks them seen.

@@ -287,9 +287,9 @@ type claudeEvent struct {
 	ParentToolUseID string          `json:"parent_tool_use_id"`
 	Message         json.RawMessage `json:"message"`
 	IsError         bool            `json:"is_error"`
-	Attempt         int             `json:"attempt"`
-	MaxRetries      int             `json:"max_retries"`
-	RetryDelayMs    int             `json:"retry_delay_ms"`
+	Attempt         looseInt        `json:"attempt"`
+	MaxRetries      looseInt        `json:"max_retries"`
+	RetryDelayMs    looseInt        `json:"retry_delay_ms"`
 	ErrorStatus     *int            `json:"error_status"`
 	Result          string          `json:"result"`
 	Errors          []string        `json:"errors"`
@@ -305,6 +305,16 @@ type claudeEvent struct {
 		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	} `json:"usage"`
+}
+
+// looseInt is a display-only number: a fraction is truncated and an off-type value reads 0, never a decode error.
+type looseInt int
+
+func (n *looseInt) UnmarshalJSON(b []byte) error {
+	var f float64
+	_ = json.Unmarshal(b, &f)
+	*n = looseInt(f)
+	return nil
 }
 
 // streamEventLean is the few stream_event fields usage needs; a mistyped field is skipped, as the SDK union did.

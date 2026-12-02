@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -35,27 +35,13 @@ var roomSpawnFn = spawnReplyWorker
 
 // SendMsgAsk posts text/files to chat as from, then starts one background reply dispatch per target member.
 func SendMsgAsk(room, text, from string, files []string) int {
-	sender, code := msgSender(from)
+	sender, body, seq, code := postMsg(room, text, from, files)
 	if code != 0 {
 		return code
 	}
-	body := text
-	if text != "" || len(files) == 0 {
-		var err error
-		if body, err = resolveAskPrompt(text); err != nil {
-			return helptext.Fail("agents msg: %v", err)
-		}
-	}
-	msg, err := worktree.PostMsg(room, sender, body, files)
-	if msg.Seq > 0 {
-		fmt.Printf("%s %d sent\n", room, msg.Seq)
-	}
-	if err != nil {
-		return msgFail(err)
-	}
 	targets := roomReplyTargets(room, sender, body, worktree.ChatMembers(room), strings.HasPrefix(room, "#"))
 	for _, member := range targets {
-		if serr := roomSpawnFn(room, member, msg.Seq, 0); serr != nil {
+		if serr := roomSpawnFn(room, member, seq, 0); serr != nil {
 			fmt.Fprintf(os.Stderr, "agents msg: ask %s: %v\n", member, serr)
 		}
 	}
@@ -173,11 +159,14 @@ func roomReplyPrompt(room, member string, history []worktree.Message, seq int64)
 	return b.String()
 }
 
+// trimRoomReply cuts s at a rune boundary so the reply with its ellipsis stays within roomReplyMaxBytes.
 func trimRoomReply(s string) string {
+	const mark = "…"
 	if len(s) <= roomReplyMaxBytes {
 		return s
 	}
-	return strings.TrimSpace(s[:roomReplyMaxBytes-1]) + "…"
+	head := pack.TrimPartialRune([]byte(s[:roomReplyMaxBytes-len(mark)]))
+	return strings.TrimSpace(string(head)) + mark
 }
 
 // roomTag extracts the target room from a room-reply prompt prefix `[room:<chat>]`; "" otherwise.

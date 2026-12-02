@@ -71,7 +71,7 @@ func stateResumeCases(ok func(id, f string) LeafState) []stateResumeCase {
 	}
 	return []stateResumeCase{
 		{"wave passed is skipped", stateWave(WaveStatePassed, both...), DecideSkip, nil},
-		{"ok leaves are kept and verifier re-runs", stateWave(WaveStateFailed, both...), DecideVerify,
+		{"ok leaves are kept and verifier re-runs", stateWave(WaveStateFailed, both...), DecideRun,
 			map[string]DecideAction{"p-2.1": DecideKeep, "p-2.2": DecideKeep}},
 		{"error leaf relaunches alone", bad("error", "", nil), DecideRun, keepRelaunch},
 		{"timeout leaf relaunches", bad("timeout", "", nil), DecideRun, keepRelaunch},

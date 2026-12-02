@@ -39,7 +39,12 @@ func rubricPrompt(file, task string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("rubric: %w", err)
 	}
-	prompt := rubricLead + assets.AgentRubricBody(string(standard), task)
+	return composeRubric(string(standard), task)
+}
+
+// composeRubric frames task against the standard's text and refuses a prompt over the stdin cap.
+func composeRubric(standard, task string) (string, error) {
+	prompt := rubricLead + assets.AgentRubricBody(standard, task)
 	if len(prompt) > MaxStdinPromptBytes {
 		return "", fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxStdinPromptBytes)
 	}

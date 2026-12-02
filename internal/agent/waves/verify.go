@@ -85,7 +85,7 @@ func CheckUnion(env CheckEnv, in CheckUnionInput) (CheckUnionResult, error) {
 	if err != nil {
 		return CheckUnionResult{}, err
 	}
-	rep, err := checkDiff(env, inspect.DiffOptions{Dir: in.Dir, Base: in.Base, Paths: checkScope(owned), Check: true})
+	rep, err := checkDiff(env, inspect.DiffOptions{Dir: in.Dir, Base: in.Base, Paths: inspect.OwnedScope(owned), Check: true})
 	if err != nil {
 		return CheckUnionResult{}, err
 	}
@@ -184,7 +184,7 @@ func (p checkPkg) blind(mt time.Time) bool {
 func checkPackages(env CheckEnv, in CheckUnionInput) ([]checkPkg, error) {
 	out := make([]checkPkg, 0, len(in.Packages))
 	for _, p := range in.Packages {
-		o := inspect.DiffOptions{Dir: in.Dir, Base: in.Base, Paths: checkScope(p.Owns), Verify: p.Dispatch}
+		o := inspect.DiffOptions{Dir: in.Dir, Base: in.Base, Paths: inspect.OwnedScope(p.Owns), Verify: p.Dispatch}
 		rep, err := checkDiff(env, o)
 		if err != nil {
 			return nil, fmt.Errorf("package %s: %w", p.ID, err)
@@ -320,17 +320,6 @@ func checkModTime(env CheckEnv, dir, rel string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return fi.ModTime(), nil
-}
-
-// checkScope adds the _test.go of each owned Go source, which a package owns too.
-func checkScope(owned []string) []string {
-	sel := slices.Clone(owned)
-	for _, p := range owned {
-		if src, ok := strings.CutSuffix(p, ".go"); ok && !strings.HasSuffix(src, "_test") {
-			sel = append(sel, src+"_test.go")
-		}
-	}
-	return sel
 }
 
 // checkChanged is false for a file dirty at launch with that fingerprint, or one only peers committed since the base.

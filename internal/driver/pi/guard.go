@@ -137,15 +137,15 @@ const (
 )
 
 // ResolveCodemode is the typed --codemode (a typed off stays off), else the vault CODEMODE under --tools, else "".
-func ResolveCodemode(typed string, tools bool) (string, error) {
+func ResolveCodemode(typed string, tools bool) string {
 	if typed != "" || !tools {
-		return typed, nil
+		return typed
 	}
 	mode := strings.ToLower(strings.TrimSpace(providers.CustomEnv()[rtkwrap.CodemodeEnv]))
 	if mode == route.CodemodeOff || !slices.Contains(route.Codemodes, mode) {
-		return "", nil
+		return ""
 	}
-	return mode, nil
+	return mode
 }
 
 // Experiment is the trial a run of req carries: code mode, else rtk wrapping wherever its bash tool runs shimmed.
@@ -170,7 +170,7 @@ func codemodeLaunchEnv(env []string, mode string) []string {
 }
 
 // checkCodemode refuses a code mode Pi would not run as asked: an unknown mode or no tools.
-func checkCodemode(req agent.RunOptions, _ []string) error {
+func checkCodemode(req agent.RunOptions) error {
 	if req.Codemode == "" {
 		return nil
 	}

@@ -3,7 +3,6 @@ package tree
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -451,25 +450,6 @@ func reapMarkers(dryRun bool, verb string, out io.Writer) (int, error) {
 // pendingAskMarker flags a Bash arg as a relay that launched `ask` and has not seen its exit line yet.
 const pendingAskMarker = "ask --agent"
 
-// firstTimestamp reads a transcript first record timestamp: the subagent start time, zero on failure.
-func firstTimestamp(path string) time.Time {
-	f, err := os.Open(path)
-	if err != nil {
-		return time.Time{}
-	}
-	defer f.Close()
-	sc := newLineScanner(f)
-	if sc.Scan() {
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-		}
-		if json.Unmarshal(sc.Bytes(), &rec) == nil {
-			return parseRFC3339(rec.Timestamp)
-		}
-	}
-	return time.Time{}
-}
-
 // dispatchFromRecord renders a dispatch record; a still-running record reports its elapsed time so far.
 func dispatchFromRecord(rec agent.Record, matched string, now time.Time) Dispatch {
 	d := dispatchBase(rec, matched, now)
@@ -528,7 +508,7 @@ const askLaunchWindow = 2 * time.Minute
 
 // pendingDispatch is the newest running dispatch in cwd started after the subagent and within askLaunchWindow of asked.
 func pendingDispatch(transcriptPath, cwd string, matched map[string]bool, asked, now time.Time) *Dispatch {
-	start := firstTimestamp(transcriptPath)
+	start := transcriptStart(transcriptPath)
 	for _, rec := range agent.RecentRecords(50) {
 		if matched[rec.ID] || rec.Status != "running" || rec.Request.WorkDir != cwd {
 			continue

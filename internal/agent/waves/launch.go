@@ -344,7 +344,7 @@ func launchLines(specs []Spec, options LaunchOptions) ([]byte, error) {
 		return nil, errors.New("launch requires the memory reports directory")
 	}
 	if options.Timeout < 0 {
-		return nil, errors.New("launch timeout must be positive")
+		return nil, errors.New("launch timeout must not be negative")
 	}
 	var lines bytes.Buffer
 	seen := make(map[string]bool, len(specs))

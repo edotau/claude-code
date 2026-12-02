@@ -66,7 +66,7 @@ func (b *piLive) prepareRPC(req agent.RunOptions, p agent.CLIPrep) error {
 	if _, err := toolsArgv(req, p.Env); err != nil {
 		return retry.Fatal("pi", err)
 	}
-	if err := checkCodemode(req, p.Env); err != nil {
+	if err := checkCodemode(req); err != nil {
 		return retry.Fatal("pi", err)
 	}
 	if err := writeCodemodeSettings(p.Env, req.Codemode); err != nil {

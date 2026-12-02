@@ -1,6 +1,9 @@
 package waves
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,5 +127,27 @@ func TestFinalizeContractsRollupAndMultiLanguageVerify(t *testing.T) {
 	parentDoc, err := os.ReadFile(filepath.Join(root, "svc/README.md"))
 	if err != nil || !strings.Contains(string(parentDoc), "## Child Contracts") || !strings.Contains(string(parentDoc), "./a/README.md") {
 		t.Fatalf("rolled-up svc/README.md missing child links:\n%s (err=%v)", parentDoc, err)
+	}
+}
+
+// An embedded field is a member under its type's own name, pointer and qualified forms included.
+func TestTypeHasMemberSeesEmbeddedFields(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "s.go", "package p\ntype S struct { io.Reader; *Base; n int }\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := f.Decls[0].(*ast.GenDecl).Specs[0]
+	for member, want := range map[string]bool{"Reader": true, "Base": true, "n": true, "io": false} {
+		if got := typeHasMember(spec, "S", member); got != want {
+			t.Errorf("typeHasMember(S, %s) = %v, want %v", member, got, want)
+		}
+	}
+	g, err := parser.ParseFile(token.NewFileSet(), "i.go", "package p\ntype I interface { io.Reader; Close() error }\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iface := g.Decls[0].(*ast.GenDecl).Specs[0]
+	if typeHasMember(iface, "I", "Reader") || !typeHasMember(iface, "I", "Close") {
+		t.Error("an embedded interface is not a member named Reader; Close is")
 	}
 }

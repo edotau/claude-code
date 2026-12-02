@@ -541,13 +541,14 @@ func (s *idleSink) Emit(ev wire.Event) error {
 	case wire.EventToolUse:
 		s.idle.ToolCall()
 		s.idle.Pause()
-	case wire.EventResult:
-		s.idle.Delivered()
 	default:
 		s.idle.Beat(ev.Type)
 	}
 	return s.Sink.Emit(ev)
 }
+
+// delivered marks agy's SUCCESS result as received: a child that lingers past it is killed, not failed.
+func (s *idleSink) delivered() { s.idle.Delivered() }
 
 // agyTimeoutError is agy's own print timer firing; it reads as a harness deadline so the run records a deadline cutoff.
 type agyTimeoutError struct{ after time.Duration }
@@ -792,6 +793,9 @@ func (t *agyTurn) result(ev agyEvent) (bool, error) {
 		return false, err
 	}
 	t.lg.Emit("result", cmp.Or(t.response, t.ans.String()))
+	if d, ok := t.sink.(interface{ delivered() }); ok { // the idle watch's sink; the parser emits no result event
+		d.delivered()
+	}
 	return t.once, nil
 }
 

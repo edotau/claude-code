@@ -284,7 +284,7 @@ func TestAutoProbeFailureAppliesFallbackPolicyOnSameWorkspace(t *testing.T) {
 func TestJobRetryKeepsOneRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
 	cl := newClient()
-	a := &armRetry{agentName: "codex", fallback: route.FallbackNone, format: helptext.Text, out: &bytes.Buffer{}, job: true,
+	a := &armRetry{agentName: "codex", format: helptext.Text, out: &bytes.Buffer{}, job: true,
 		tried: []string{"dev"}}
 	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
 	p, err := a.prepare(t.Context(), cl, req, nil)
@@ -329,7 +329,7 @@ func (w *failFirstWrite) Write(b []byte) (int, error) {
 func TestJobRetryAnswerWriteFailureExitsWithRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
 	cl := newClient()
-	a := &armRetry{agentName: "codex", fallback: route.FallbackNone, format: helptext.Text, out: &failFirstWrite{}, job: true,
+	a := &armRetry{agentName: "codex", format: helptext.Text, out: &failFirstWrite{}, job: true,
 		tried: []string{"dev"}}
 	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
 	p, err := a.prepare(t.Context(), cl, req, nil)
@@ -431,7 +431,7 @@ func TestArmProbePreservesRequestedFallbackAfterProgress(t *testing.T) {
 	if !armsLeft("lead-stub", "", false, []string{"dev"}) {
 		t.Fatal("fixture has no spare workspace")
 	}
-	a := &armRetry{agentName: "lead-stub", fallback: "all", tried: []string{"dev"}}
+	a := &armRetry{agentName: "lead-stub", tried: []string{"dev"}}
 	req := a.probe(agent.RunOptions{Prompt: "task", Fallback: "all", Tools: true})
 	lead := &armFallbackStub{name: "lead-stub", err: &retry.Error{
 		Kind: retry.KindRateLimit, Progressed: true, Err: errors.New("429")}}
@@ -491,7 +491,7 @@ func TestArmProbeYieldsOnlyRetryableWorkspaceFailures(t *testing.T) {
 		{"last workspace", retry.KindRateLimit, false, "", []string{"dev", "qa"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &armRetry{agentName: "codex", fallback: "all", tried: tc.tried}
+			a := &armRetry{agentName: "codex", tried: tc.tried}
 			req := a.probe(agent.RunOptions{Fallback: "all"})
 			err := &retry.Error{Kind: tc.kind, Progressed: tc.progressed, Err: errors.New("stub")}
 			if got := req.YieldFallback(wire.Result{Answer: tc.answer}, err); got != tc.want {

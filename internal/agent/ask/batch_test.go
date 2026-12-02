@@ -224,8 +224,8 @@ func TestBatchFallbackControlsModelPin(t *testing.T) {
 	line := decodeTaskLine([]byte(`{"prompt":"x","model":"claude-sonnet-5-5","overlay":{"fallback":"none"}}`), 1)
 	task, err := buildTask(ctx, line, batchOpts{Agent: "claude", Fallback: "all", Swap: true, Auto: "dev"}, agent.RunOptions{},
 		t.TempDir(), map[string]bool{}, func() *agent.Client { return &agent.Client{} })
-	if err != nil || task.arm == nil || !task.arm.strict || task.arm.fallback != "none" {
-		t.Fatalf("arm %+v, err %v, want the line's strict model and fallback none", task.arm, err)
+	if err != nil || task.arm == nil || !task.arm.strict || task.Req.Fallback != "none" {
+		t.Fatalf("arm %+v, fallback %q, err %v, want the line's strict model and fallback none", task.arm, task.Req.Fallback, err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -138,7 +139,8 @@ func goFileHasSymbol(abs, sym string) bool {
 	if err != nil {
 		return false
 	}
-	wantRecv, wantName, hasDot := strings.Cut(strings.TrimPrefix(sym, "*"), ".")
+	sym = strings.TrimPrefix(sym, "*")
+	wantRecv, wantName, hasDot := strings.Cut(sym, ".")
 	if !hasDot {
 		wantRecv, wantName = "", sym
 	}
@@ -159,12 +161,53 @@ func declMatches(decl ast.Decl, wantRecv, wantName string) bool {
 		return wantRecv == "" || recvTypeName(d.Recv) == wantRecv
 	case *ast.GenDecl:
 		for _, spec := range d.Specs {
-			if specMatches(spec, wantName) {
+			if specMatches(spec, wantName) || typeHasMember(spec, wantRecv, wantName) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// typeHasMember reports a struct field or interface method named member on the type spec named typ.
+func typeHasMember(spec ast.Spec, typ, member string) bool {
+	ts, ok := spec.(*ast.TypeSpec)
+	if !ok || typ == "" || ts.Name.Name != typ {
+		return false
+	}
+	var fields *ast.FieldList
+	switch t := ts.Type.(type) {
+	case *ast.StructType:
+		fields = t.Fields
+	case *ast.InterfaceType:
+		fields = t.Methods
+	}
+	if fields == nil {
+		return false
+	}
+	return slices.ContainsFunc(fields.List, func(f *ast.Field) bool {
+		if _, isStruct := ts.Type.(*ast.StructType); isStruct && len(f.Names) == 0 { // embedded field: named after its type
+			return embeddedName(f.Type) == member
+		}
+		return slices.ContainsFunc(f.Names, func(n *ast.Ident) bool { return n.Name == member })
+	})
+}
+
+// embeddedName is the field name an embedded type expression declares: T, *T, pkg.T and T[P] all name T.
+func embeddedName(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	case *ast.StarExpr:
+		return embeddedName(t.X)
+	case *ast.IndexExpr:
+		return embeddedName(t.X)
+	case *ast.IndexListExpr:
+		return embeddedName(t.X)
+	}
+	return ""
 }
 
 func recvTypeName(fl *ast.FieldList) string {

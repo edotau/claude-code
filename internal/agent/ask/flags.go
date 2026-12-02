@@ -256,9 +256,9 @@ func piRunnerLeads(ag, runner string, direct bool) bool {
 
 // piCodemode is pi's resolved mode (the vault CODEMODE under --tools); on or only without tools runs off.
 func piCodemode(mode string, tools bool) (string, string, error) {
-	mode, err := pi.ResolveCodemode(mode, tools)
-	if err != nil || tools || (mode != "on" && mode != "only") {
-		return mode, "", err
+	mode = pi.ResolveCodemode(mode, tools)
+	if tools || (mode != "on" && mode != "only") {
+		return mode, "", nil
 	}
 	return "off", "needs --tools: scripts call the tools", nil
 }
@@ -550,11 +550,7 @@ func resolveOutputSchema(arg string) (string, error) {
 	return body, nil
 }
 
-// askTimeout is the deadline: a fresh --tools run without an explicit timeout gets 45m (90m for frontier).
-func askTimeout(keys *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool) time.Duration {
-	return askTimeoutFor(keys, ov, timeout, retry, job, tools, "", "")
-}
-
+// askTimeoutFor is the deadline: a fresh --tools run without an explicit timeout gets 45m (90m for frontier).
 func askTimeoutFor(keys *flag.FlagSet, ov agentconfig.Overlay, timeout time.Duration, retry, job string, tools bool, model, prompt string) time.Duration {
 	if retry == "" && job == "" && tools && !timeoutHeld(keys, ov) {
 		tier := ov.Tier
@@ -572,7 +568,7 @@ func timeoutHeld(keys *flag.FlagSet, ov agentconfig.Overlay) bool {
 }
 
 // resolveOverlay resolves vault refs; askCheckFlags already checked env and keep, so FlagOverlay is not rerun.
-func resolveOverlay(ov agentconfig.Overlay, _, _ []string, background bool) (agentconfig.Resolved, error) {
+func resolveOverlay(ov agentconfig.Overlay, background bool) (agentconfig.Resolved, error) {
 	if background {
 		return agentconfig.Resolved{}, nil
 	}

@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -237,7 +237,7 @@ func submatch(re *regexp.Regexp, b []byte) string {
 func (e *scanEntry) shells(project, sessionID string) []Shell {
 	dir := e.TaskDir
 	if dir == "" {
-		dir = filepath.Join(taskRoot(), "claude-"+strconv.Itoa(os.Getuid()), project, sessionID, "tasks")
+		dir = filepath.Join(paths.TaskRoot(), "claude-"+strconv.Itoa(os.Getuid()), project, sessionID, "tasks")
 	}
 	var out []Shell
 	for _, r := range e.Shells {
@@ -254,14 +254,6 @@ func (e *scanEntry) shells(project, sessionID string) []Shell {
 		out = append(out, s)
 	}
 	return out
-}
-
-// taskRoot is where Claude Code keeps task output; macOS resolves /tmp to /private/tmp, not $TMPDIR.
-func taskRoot() string {
-	if runtime.GOOS == "darwin" {
-		return "/private/tmp"
-	}
-	return os.TempDir()
 }
 
 // settleShells marks the shells of a session that is not live and never reported an exit as unknown.

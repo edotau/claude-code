@@ -271,15 +271,8 @@ func (e piEngine) RenderSettings(ctx context.Context, s agent.Settings, env, arg
 
 // guardFromEnv rebuilds the run's guard from the env Wire wrote; it is the only source of a tools run's argv.
 func guardFromEnv(env []string) (Guard, bool) {
-	get := func(name string) string {
-		for _, kv := range env {
-			if v, ok := strings.CutPrefix(kv, name+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	dir, file, nonce := get(agentDirEnv), get(nonceFileEnv), get(nonceValueEnv)
+	// the last value, as the child and writeCodemodeSettings read it
+	dir, file, nonce := proc.LastEnv(env, agentDirEnv), proc.LastEnv(env, nonceFileEnv), proc.LastEnv(env, nonceValueEnv)
 	if dir == "" || file == "" || nonce == "" {
 		return Guard{}, false
 	}
@@ -411,7 +404,7 @@ func (e piEngine) Exec(ctx context.Context, p agent.CLIPrep, req agent.RunOption
 	if _, err := toolsArgv(req, p.Env); err != nil {
 		return p.Result, retry.Fatal(e.Name(), err)
 	}
-	if err := checkCodemode(req, p.Env); err != nil {
+	if err := checkCodemode(req); err != nil {
 		return p.Result, retry.Fatal(e.Name(), err)
 	}
 	if err := writeCodemodeSettings(p.Env, req.Codemode); err != nil {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/schemas"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -492,6 +493,8 @@ func runCmd(ctx context.Context, w io.Writer, dir string, env []string, argv ...
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	proc.OwnGroup(cmd) // a cancel or the timeout kills npm's and git's own children too
+	cmd.WaitDelay = time.Second
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, w, w
 	return cmd.Run()
 }

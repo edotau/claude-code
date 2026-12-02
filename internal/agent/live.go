@@ -202,7 +202,7 @@ func (s *liveSession) finish(cause error) error {
 	if !errors.Is(cause, errLiveIdle) {
 		err = cause
 		if errors.Is(cause, context.Canceled) {
-			err = errors.New("cancelled")
+			err = errLiveCancelled{} // unwraps to context.Canceled, so cutoff and fail_kind read cancelled
 		} else {
 			exitErr = cause // the child died or its stream broke: the holder exits non-zero
 		}
@@ -637,3 +637,9 @@ func RunHolder(rec *Record, launcher Launcher) int {
 	}
 	return 0
 }
+
+// errLiveCancelled is a cancelled live session: the record's text stays "cancelled", the cause stays context.Canceled.
+type errLiveCancelled struct{}
+
+func (errLiveCancelled) Error() string { return "cancelled" }
+func (errLiveCancelled) Unwrap() error { return context.Canceled }

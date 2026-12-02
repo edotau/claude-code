@@ -386,7 +386,7 @@ func TestToolIdleHoldsCompactionAndRetryWaits(t *testing.T) {
 	if idle.Err() == nil {
 		t.Error("silence after compaction_end was not killed")
 	}
-	idle, _ = run(time.Minute, piEvent{Type: "auto_retry_start", DelayMs: int(wait.Milliseconds())})
+	idle, _ = run(time.Minute, piEvent{Type: "auto_retry_start", DelayMs: looseInt(wait.Milliseconds())})
 	time.Sleep(wait - limit)
 	if err := idle.Err(); err != nil {
 		t.Fatalf("killed inside the announced retry wait: %v", err)
@@ -395,7 +395,7 @@ func TestToolIdleHoldsCompactionAndRetryWaits(t *testing.T) {
 	if idle.Err() == nil {
 		t.Error("not killed after the retry wait plus the limit")
 	}
-	idle, _ = run(time.Minute, piEvent{Type: "summarization_retry_scheduled", DelayMs: int(time.Minute.Milliseconds())},
+	idle, _ = run(time.Minute, piEvent{Type: "summarization_retry_scheduled", DelayMs: looseInt(time.Minute.Milliseconds())},
 		piEvent{Type: "summarization_retry_finished"})
 	time.Sleep(wait)
 	if idle.Err() == nil {

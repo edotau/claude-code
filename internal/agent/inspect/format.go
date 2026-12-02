@@ -1,4 +1,4 @@
-// `agents format`: the `make format` fixers, run only on the tracked files named by --path and not held by a peer.
+// `agents format`: the `make format` fixers, run only on the tracked files named by --path.
 
 package inspect
 
@@ -17,7 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// Exit codes of Fix; 1 is a skipped file, a missing tool or a failed fixer.
+// Exit codes of Format; 1 is a skipped file, a missing tool or a failed fixer.
 const (
 	FixExitSkipped = 1
 	FixExitUsage   = 2
@@ -41,7 +41,7 @@ type fixRun struct {
 	out, err io.Writer
 }
 
-// Fix runs each kind's fixer on the --path files; exit 0 fixed or clean, 1 anything skipped, 2 usage.
+// Format runs each kind's fixer on the --path files; exit 0 fixed or clean, 1 anything skipped, 2 usage.
 func Format(o FormatOptions) int {
 	ctx, cancel := context.WithTimeout(context.Background(), diffGateTimeout)
 	defer cancel()

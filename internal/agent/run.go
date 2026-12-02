@@ -18,7 +18,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -254,12 +253,8 @@ func withRubric(o RunOptions, prep *dispatchPrep) (RunOptions, error) {
 	if err != nil {
 		return o, fmt.Errorf("rubric: %w", err)
 	}
-	prompt := rubricLead + assets.AgentRubricBody(standard, o.Prompt)
-	if len(prompt) > MaxStdinPromptBytes {
-		return o, fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxStdinPromptBytes)
-	}
-	o.Prompt = prompt
-	return o, nil
+	o.Prompt, err = composeRubric(standard, o.Prompt)
+	return o, err
 }
 
 // withDefaults fills the agent, fallback and launcher defaults and resolves o.Agent to its agent.
@@ -719,7 +714,6 @@ func isFrontierModel(model string) bool {
 	return false
 }
 
-// RunOptions is one task. Model may be a model alias, a model id, or provider:model.
 type repickBudgetKey struct{}
 
 func repickSpent(ctx context.Context, count int) int {
@@ -745,6 +739,7 @@ func askTriedPicks(ctx context.Context) []string {
 	return tried
 }
 
+// RunOptions is one task. Model may be a model alias or a model id; a <profile>:<model> string is refused.
 type RunOptions struct {
 	Repicks                                             int         `json:"-"`
 	BudgetUSD                                           *float64    `json:"-"`

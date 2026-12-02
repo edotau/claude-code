@@ -52,3 +52,22 @@ func TestChatStatePostSlashMentionAndTheme(t *testing.T) {
 		t.Fatal("Esc on empty draft must quit")
 	}
 }
+
+// An arrow key split after ESC arrives as one key; an ESC whose tail never comes is the Esc key.
+func TestChatPumpKeysJoinsSplitEscape(t *testing.T) {
+	chunks, ch := make(chan []byte), make(chan chatKey, 8)
+	go chatPumpKeys(chunks, ch)
+	chunks <- []byte{0x1b}
+	chunks <- []byte("[A")
+	if k := <-ch; k.kind != ckUp {
+		t.Fatalf("split up arrow = %+v, want ckUp", k)
+	}
+	chunks <- []byte{0x1b}
+	if k := <-ch; k.kind != ckEsc {
+		t.Fatalf("lone ESC = %+v, want ckEsc", k)
+	}
+	close(chunks)
+	if k, ok := <-ch; ok {
+		t.Fatalf("extra key after end of input: %+v", k)
+	}
+}

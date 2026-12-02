@@ -255,8 +255,7 @@ const (
 	DecideKeep     DecideAction = "keep"     // leaf: ok and its owned files are unchanged
 	DecideRelaunch DecideAction = "relaunch" // leaf: failed, lost, mismatched, or its owned files changed
 	DecideSkip     DecideAction = "skip"     // wave: already passed
-	DecideVerify   DecideAction = "verify"   // wave: every leaf kept, re-run the verifier only
-	DecideRun      DecideAction = "run"      // wave: launch the leaves marked launch or relaunch
+	DecideRun      DecideAction = "run"      // wave: launch the leaves marked launch or relaunch (none when all kept), then verify
 )
 
 // DecideLeaf is the action for one leaf and the reason in a few words.
@@ -280,19 +279,16 @@ func Decide(s State, n int, ids []string, fp FingerprintFunc) (DecideResult, err
 		res.Wave = DecideSkip
 		return res, nil
 	}
-	leaves, kept, err := decideLeaves(w, ids, fp)
+	leaves, err := decideLeaves(w, ids, fp)
 	if err != nil {
 		return DecideResult{}, err
 	}
 	res.Leaves = leaves
-	if ok && kept == len(ids) && len(ids) > 0 {
-		res.Wave = DecideVerify
-	}
 	return res, nil
 }
 
-// decideLeaves decides every planned id against wave w and counts the kept ones.
-func decideLeaves(w WaveState, ids []string, fp FingerprintFunc) (out []DecideLeaf, kept int, err error) {
+// decideLeaves decides every planned id against wave w.
+func decideLeaves(w WaveState, ids []string, fp FingerprintFunc) (out []DecideLeaf, err error) {
 	for _, id := range ids {
 		i := slices.IndexFunc(w.Leaves, func(l LeafState) bool { return l.ID == id })
 		if i < 0 {
@@ -301,14 +297,11 @@ func decideLeaves(w WaveState, ids []string, fp FingerprintFunc) (out []DecideLe
 		}
 		d, err := decideLeaf(w.Leaves[i], fp)
 		if err != nil {
-			return nil, 0, err
-		}
-		if d.Action == DecideKeep {
-			kept++
+			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, kept, nil
+	return out, nil
 }
 
 // decideLeaf is the per-leaf rows of the resume table.

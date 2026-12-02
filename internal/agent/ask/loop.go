@@ -192,10 +192,7 @@ func (d *loopDriver) sameAsLast(parts []loopPart) bool {
 
 // planWith asks the planner; a failed non-claude planner is asked once more on claude unless --fallback none.
 func (d *loopDriver) planWith(ctx context.Context, round int) (loopPlan, error) {
-	prompt, err := plannerPrompt(d.st.Goal, round, d.limit, d.digest())
-	if err != nil {
-		return loopPlan{}, err
-	}
+	prompt := plannerPrompt(d.st.Goal, round, d.limit, d.digest())
 	d.logf("round %d: planning on %s", round, d.cfg.Planner)
 	p, u, err := d.cfg.plan(ctx, d.cfg.Planner, prompt)
 	d.st.Tokens += usageTokens(u)
@@ -212,15 +209,19 @@ func (d *loopDriver) planWith(ctx context.Context, round int) (loopPlan, error) 
 
 func usageTokens(u wire.Usage) int { return u.InputTokens + u.OutputTokens + u.CacheCreationTokens }
 
-func plannerPrompt(goal string, round, limit int, digest string) (string, error) {
-	return assets.LoopPlanner(goal, round, limit, loopMaxParts, loopMaxID, loopDigestChars, digest), nil
+func plannerPrompt(goal string, round, limit int, digest string) string {
+	return assets.LoopPlanner(goal, round, limit, loopMaxParts, loopMaxID, loopDigestChars, digest)
 }
 
 func (d *loopDriver) digest() string {
 	var b strings.Builder
 	for _, rd := range d.st.Rounds {
 		for _, r := range rd.Parts {
-			fmt.Fprintf(&b, "- R%d.%s [%s%s]: %s\n", rd.N, r.Part.ID, r.Status, cmp.Or(", "+r.Kind, ""), r.Answer)
+			kind := ""
+			if r.Kind != "" {
+				kind = ", " + r.Kind
+			}
+			fmt.Fprintf(&b, "- R%d.%s [%s%s]: %s\n", rd.N, r.Part.ID, r.Status, kind, r.Answer)
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
@@ -561,10 +562,7 @@ func (r *askRun) loopConfig() loopCfg {
 }
 
 func (r *askRun) loopDry(cfg loopCfg, goal string) int {
-	prompt, err := plannerPrompt(goal, 1, cfg.Rounds, "")
-	if err != nil {
-		return helptext.Fail("ask: loop template: %v", err)
-	}
+	prompt := plannerPrompt(goal, 1, cfg.Rounds, "")
 	fmt.Fprintf(r.out, "loop dry-run: planner %s, parts on %s, <= %d rounds, <= %d parts, %d at once\n",
 		cfg.Planner, cmp.Or(r.ref, "claude"), cfg.Rounds, loopMaxParts, r.f.jobs)
 	fmt.Fprintf(r.out, "--- schema ---\n%s\n--- prompt, round 1 ---\n%s\n", loopPlanSchema, prompt)
@@ -585,7 +583,7 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 			args = append(args, "--fallback", c.fallback)
 		}
 		// Nested ask: without this it waits out the tools default, not this run's deadline.
-		if d := askTimeout(r.keys, r.ov, c.timeout, "", "", true); d > 0 {
+		if d := askTimeoutFor(r.keys, r.ov, c.timeout, "", "", true, "", ""); d > 0 {
 			args = append(args, "--timeout", d.String())
 		}
 		var buf bytes.Buffer

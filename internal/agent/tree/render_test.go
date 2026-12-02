@@ -216,11 +216,13 @@ func TestWatchFramesRedrawInPlace(t *testing.T) {
 	var out strings.Builder
 	writes := 0
 	w := renderTestWriter(func(p []byte) (int, error) { writes++; return out.Write(p) })
-	f := &frame{width: 80}
+	f := &frame{}
 	var frames []string
 	for _, tr := range []*Tree{tree, shrunk} {
 		out.Reset()
-		if err := f.draw(w, tr, now); err != nil {
+		f.text.Reset()
+		renderTree(&f.text, tr, now, 80, "")
+		if err := f.flush(w); err != nil {
 			t.Fatal(err)
 		}
 		frames = append(frames, out.String())
@@ -293,7 +295,7 @@ func BenchmarkWatchTick(b *testing.B) {
 	opts := Options{Days: 99999, Now: func() time.Time { return now }}
 	for _, mode := range []string{"wipe", "inplace"} {
 		b.Run(mode, func(b *testing.B) {
-			o, f, bytesOut, writes := opts, &frame{width: 80}, 0, 0
+			o, f, bytesOut, writes := opts, &frame{}, 0, 0
 			if mode == "inplace" {
 				o.scans = loadScanCache()
 			}
@@ -308,7 +310,9 @@ func BenchmarkWatchTick(b *testing.B) {
 					fmt.Fprint(w, "\x1b[H\x1b[2J")
 					renderTree(&textutil.ErrWriter{W: w}, tr, now, 80, "")
 				} else {
-					err = f.draw(w, tr, now)
+					f.text.Reset()
+					renderTree(&f.text, tr, now, 80, "")
+					err = f.flush(w)
 				}
 				if err != nil {
 					b.Fatal(err)

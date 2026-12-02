@@ -302,13 +302,7 @@ func attachLaunched(sessions []Session, scans *scanCache, opts Options, now time
 	for _, ds := range by {
 		slices.Reverse(ds) // names run oldest first; sessions list newest first
 	}
-	for n := range scans.Disp {
-		if _, ok := scans.recs.Launchers[n]; !ok {
-			delete(scans.Disp, n)
-			scans.touch()
-		}
-	}
-	for i := range sessions {
+	for i := range sessions { // build's deferred saveScanCache prunes the renderings of gone records
 		sessions[i].Dispatches = by[sessions[i].ID]
 	}
 }

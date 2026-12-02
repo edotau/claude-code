@@ -530,8 +530,8 @@ func decodeChatKey(b []byte) (int, chatKey) {
 		return 1, chatKey{kind: kind}
 	}
 	if b[0] == 0x1b {
-		if len(b) >= 3 && (b[1] == '[' || b[1] == 'O') {
-			return 3, chatKey{kind: ckOther}
+		if n, _ := chatEscLen(b); n > 0 {
+			return n, chatKey{kind: ckOther}
 		}
 		return 1, chatKey{kind: ckEsc}
 	}
@@ -540,6 +540,70 @@ func decodeChatKey(b []byte) (int, chatKey) {
 	}
 	r, size := utf8.DecodeRune(b)
 	return size, chatKey{kind: ckText, text: string(r)}
+}
+
+// chatEscLen is the CSI (ESC [ … final 0x40-0x7E) or SS3 (ESC O x) length at b's start, 0 for none; !whole: cut off.
+func chatEscLen(b []byte) (n int, whole bool) {
+	if len(b) < 2 || b[0] != 0x1b || !strings.ContainsRune("[O", rune(b[1])) {
+		return 0, true
+	}
+	if b[1] == 'O' {
+		return min(3, len(b)), len(b) >= 3
+	}
+	end := bytes.IndexFunc(b[2:], func(r rune) bool { return r < 0x20 || r >= 0x40 }) // first byte past the parameters
+	if end < 0 {
+		return len(b), false
+	}
+	if c := b[2+end]; c >= 0x40 && c <= 0x7e {
+		return 2 + end + 1, true
+	}
+	return 2 + end, true // not a final byte: the sequence ends before it
+}
+
+// chatWholeKeys is how many leading bytes of b are complete keys; the rest is a sequence or rune still arriving.
+func chatWholeKeys(b []byte) int {
+	i := 0
+	for i < len(b) {
+		rest := b[i:]
+		loneEsc := len(rest) == 1 && rest[0] == 0x1b // Esc, or the head of a sequence whose tail is in the next read
+		if _, whole := chatEscLen(rest); !whole || loneEsc || (rest[0] >= utf8.RuneSelf && !utf8.FullRune(rest)) {
+			break
+		}
+		n, _ := decodeChatKey(rest)
+		i += n
+	}
+	return i
+}
+
+// chatEscWait is how long a cut rune or escape sequence (a lone ESC included) waits for its tail.
+const chatEscWait = 50 * time.Millisecond
+
+// chatPumpKeys decodes chunks into keys and closes ch; a tail cut by a read boundary waits chatEscWait for the rest.
+func chatPumpKeys(chunks <-chan []byte, ch chan<- chatKey) {
+	defer close(ch)
+	var pending []byte
+	for {
+		var wait <-chan time.Time
+		if len(pending) > 0 {
+			wait = time.After(chatEscWait)
+		}
+		whole, open := len(pending), true // on timeout or end of input, decode what is left as is
+		select {
+		case b, ok := <-chunks:
+			if open = ok; ok {
+				pending = append(pending, b...)
+				whole = chatWholeKeys(pending)
+			}
+		case <-wait:
+		}
+		for _, k := range decodeChatKeys(pending[:whole]) {
+			ch <- k
+		}
+		pending = append(pending[:0], pending[whole:]...)
+		if !open {
+			return
+		}
+	}
 }
 
 func chatStty(args ...string) (string, error) {
@@ -558,20 +622,21 @@ func chatRawKeys() (<-chan chatKey, func(), error) {
 		return nil, nil, err
 	}
 	_, _ = io.WriteString(os.Stdout, "\x1b[?1049h\x1b[?25l")
-	ch := make(chan chatKey, 32)
+	ch, chunks := make(chan chatKey, 32), make(chan []byte)
 	go func() {
-		defer close(ch)
+		defer close(chunks)
 		buf := make([]byte, 256)
 		for {
 			n, err := os.Stdin.Read(buf)
-			for _, k := range decodeChatKeys(buf[:n]) {
-				ch <- k
+			if n > 0 {
+				chunks <- bytes.Clone(buf[:n])
 			}
 			if err != nil {
 				return
 			}
 		}
 	}()
+	go chatPumpKeys(chunks, ch)
 	return ch, func() {
 		_, _ = io.WriteString(os.Stdout, "\x1b[?25h\x1b[?1049l")
 		_, _ = chatStty(saved)

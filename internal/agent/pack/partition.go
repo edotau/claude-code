@@ -133,8 +133,8 @@ func sourceFiles(absRoot string, owns []string) []discFile {
 
 // sourceFile reads rel as source or config; tests, binaries, styles and secret-like paths are not chunked.
 func sourceFile(absRoot, rel string) (discFile, bool) {
-	base := path.Base(rel)
-	ext := strings.ToLower(path.Ext(base))
+	base := strings.ToLower(path.Base(rel)) // the manifest names in isContractOrManifest are lower-case
+	ext := path.Ext(base)
 	isCfg := isConfigFile(base, ext)
 	isCode := !isCfg && isSourceOrContract(base, ext)
 	if !isCode && !isCfg || IsTestPath(rel) || SecretLike(rel) || binaryExtensions[ext] {

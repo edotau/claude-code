@@ -26,7 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// Exit codes of Check; 1 is a finding.
+// Exit codes of Lint; 1 is a finding.
 const (
 	CheckExitFindings = 1
 	CheckExitUsage    = 2
@@ -230,7 +230,7 @@ type checkGroup struct {
 	files []string // slash paths relative to root
 }
 
-// Check runs each file's toolchain steps in its project; exit 0 all ok or skipped, 1 a finding, 2 usage.
+// Lint runs each file's toolchain steps in its project; exit 0 all ok or skipped, 1 a finding, 2 usage.
 func Lint(o LintOptions) int {
 	ctx := context.Background()
 	files, err := checkFiles(ctx, o)

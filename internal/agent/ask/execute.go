@@ -56,7 +56,7 @@ func batchInputs(r *askRun) (o batchOpts, base agent.RunOptions, code int, done 
 	if r.auto != "" {
 		o.Reg, _ = providers.Load() // a failed load keeps the batch's shared pick
 	}
-	ov, err := resolveOverlay(r.ov, c.env, c.keepEnv, false)
+	ov, err := resolveOverlay(r.ov, false)
 	if err != nil {
 		code, done = r.fail(err, 2)
 		return o, base, code, done
@@ -193,7 +193,7 @@ func (r *askRun) prepareAndRun(ctx context.Context, req agent.RunOptions) int {
 // overlayedReq applies the resolved overlay to req and checks the agent can run it.
 func (r *askRun) overlayedReq(ctx context.Context, req agent.RunOptions) (agent.RunOptions, error) {
 	f, c := r.f, &r.conf
-	ov, err := resolveOverlay(r.ov, c.env, c.keepEnv, f.background)
+	ov, err := resolveOverlay(r.ov, f.background)
 	if err != nil {
 		return req, err
 	}

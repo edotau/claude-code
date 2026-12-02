@@ -85,7 +85,7 @@ func (p tuiPalette) active(on bool) tuiPalette {
 	return tuiPalette{}
 }
 
-// paintWrap wraps s in seq + Reset when p is active and both seq and s are non-empty.
+// wrap wraps s in seq + Reset when p is active and both seq and s are non-empty.
 func (p tuiPalette) wrap(seq, s string) string {
 	if !p.on || seq == "" || s == "" {
 		return s

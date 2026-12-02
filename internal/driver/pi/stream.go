@@ -30,10 +30,10 @@ type piEvent struct {
 	Usage      json.RawMessage `json:"usage"` // decoded leniently: a malformed one never aborts the stream
 	DurationMs json.RawMessage `json:"durationMs"`
 	// auto_retry_start
-	Attempt      int    `json:"attempt"`
-	MaxAttempts  int    `json:"maxAttempts"`
-	DelayMs      int    `json:"delayMs"`
-	ErrorMessage string `json:"errorMessage"`
+	Attempt      looseInt `json:"attempt"`
+	MaxAttempts  looseInt `json:"maxAttempts"`
+	DelayMs      looseInt `json:"delayMs"`
+	ErrorMessage string   `json:"errorMessage"`
 	// compaction_start: why; auto_retry_end: whether the retries won and the last error
 	Reason     string `json:"reason"`
 	Success    *bool  `json:"success"`
@@ -62,6 +62,16 @@ type piEvent struct {
 		Delta   json.RawMessage `json:"delta"`
 		Content json.RawMessage `json:"content"` // thinking_end: the whole block
 	} `json:"assistantMessageEvent"`
+}
+
+// looseInt is a retry notice's number: a fraction is truncated and an off-type value reads 0, never a decode error.
+type looseInt int
+
+func (n *looseInt) UnmarshalJSON(b []byte) error {
+	var f float64
+	_ = json.Unmarshal(b, &f)
+	*n = looseInt(f)
+	return nil
 }
 
 // piDiagnostic is a provider/runtime warning carried on an assistant message.

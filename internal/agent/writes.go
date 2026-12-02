@@ -127,14 +127,10 @@ func writeRoots(ctx context.Context, workdir, top string) ([]string, string) {
 		root = paths.GitTop(gctx, workdir)
 		cancel()
 	}
-	var roots []string
 	if root != "" {
-		roots = append(roots, root)
+		return []string{root}, ""
 	}
-	if root != "" {
-		return roots, ""
-	}
-	return roots, plainDir(workdir)
+	return nil, plainDir(workdir)
 }
 
 // plainDir is workdir (the cwd when empty) as an absolute real directory, or "" when it is none.

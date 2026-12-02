@@ -336,9 +336,9 @@ func TestLoopRefusedInsideDispatch(t *testing.T) {
 }
 
 func TestLoopPlannerPromptAndRuneClip(t *testing.T) {
-	p, err := plannerPrompt("ship it", 1, 3, "- R1.a [done]: ok")
-	if err != nil || strings.Contains(p, "<no value>") {
-		t.Fatalf("plannerPrompt err=%v, unresolved key: %v", err, strings.Contains(p, "<no value>"))
+	p := plannerPrompt("ship it", 1, 3, "- R1.a [done]: ok")
+	if strings.Contains(p, "<no value>") {
+		t.Fatalf("plannerPrompt has an unresolved key: %s", p)
 	}
 	r := resultOf(loopPart{ID: "a"}, wire.Envelope{Answer: strings.Repeat("é", loopDigestChars+5)})
 	if !utf8.ValidString(r.Answer) || utf8.RuneCountInString(r.Answer) > loopDigestChars {

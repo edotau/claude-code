@@ -350,15 +350,7 @@ func cachedRuntime(env []string) string {
 
 // runtimeCacheRoots mirrors the CLI loader's search roots; relative ones (an unset name) are dropped.
 func runtimeCacheRoots(env []string) []string {
-	get := func(k string) string {
-		v := ""
-		for _, kv := range env {
-			if name, val, ok := strings.Cut(kv, "="); ok && name == k {
-				v = val
-			}
-		}
-		return v
-	}
+	get := func(k string) string { return proc.LastEnv(env, k) }
 	home, _ := os.UserHomeDir()
 	cache, _ := os.UserCacheDir()
 	roots := []string{get("COPILOT_PKG_CACHE_HOME"), get("COPILOT_CACHE_HOME"), filepath.Join(cache, "copilot"),

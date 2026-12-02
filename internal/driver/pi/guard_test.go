@@ -130,9 +130,8 @@ func TestResolveCodemode(t *testing.T) {
 		if err := providers.SetCustomEnv(rtkwrap.CodemodeEnv, c.setting); err != nil {
 			t.Fatal(err)
 		}
-		got, err := ResolveCodemode(c.typed, c.tools)
-		if got != c.want || err != nil {
-			t.Errorf("%s: got %q, %v; want %q", name, got, err, c.want)
+		if got := ResolveCodemode(c.typed, c.tools); got != c.want {
+			t.Errorf("%s: got %q; want %q", name, got, c.want)
 		}
 	}
 }
@@ -140,8 +139,8 @@ func TestResolveCodemode(t *testing.T) {
 func TestResolveCodemodeIgnoresAmbientEnv(t *testing.T) {
 	vaulttest.Use(t)
 	t.Setenv(rtkwrap.CodemodeEnv, "on")
-	if got, err := ResolveCodemode("", true); got != "" || err != nil {
-		t.Fatalf("ambient CODEMODE=on resolved to %q, %v; want off", got, err)
+	if got := ResolveCodemode("", true); got != "" {
+		t.Fatalf("ambient CODEMODE=on resolved to %q; want off", got)
 	}
 }
 
@@ -150,15 +149,15 @@ func TestCodemodeOffOverridesVault(t *testing.T) {
 	if err := providers.SetCustomEnv(rtkwrap.CodemodeEnv, "on"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ResolveCodemode("", true); got != "on" || err != nil {
-		t.Fatalf("vault control = %q, %v; want on", got, err)
+	if got := ResolveCodemode("", true); got != "on" {
+		t.Fatalf("vault control = %q; want on", got)
 	}
 	for _, tools := range []bool{true, false} {
-		got, err := ResolveCodemode("off", tools)
-		if got != "off" || err != nil {
-			t.Fatalf("off with tools=%v = %q, %v; want off kept", tools, got, err)
+		got := ResolveCodemode("off", tools)
+		if got != "off" {
+			t.Fatalf("off with tools=%v = %q; want off kept", tools, got)
 		}
-		if err := checkCodemode(agent.RunOptions{Tools: tools, Codemode: got}, nil); err != nil {
+		if err := checkCodemode(agent.RunOptions{Tools: tools, Codemode: got}); err != nil {
 			t.Fatal(err)
 		}
 		if argv := codemodeArgv(got); len(argv) != 0 || experiment(got, false) != "none" {
@@ -177,7 +176,7 @@ func TestCheckCodemode(t *testing.T) {
 		"bad mode": {agent.RunOptions{Tools: true, Codemode: "yes"}, false},
 		"no tools": {agent.RunOptions{Codemode: "only"}, false},
 	} {
-		if err := checkCodemode(c.req, nil); (err == nil) != c.ok {
+		if err := checkCodemode(c.req); (err == nil) != c.ok {
 			t.Errorf("%s: err = %v, want ok=%v", name, err, c.ok)
 		}
 	}

@@ -671,7 +671,7 @@ func cliTarget(ctx context.Context, spec Schema, name string, reg *providers.Reg
 	if name == "gemini" {
 		gateway := GeminiGatewayRow(target.Provider)
 		if gateway && models.FamilyKind(target.Model) != models.FamilyGemini { // a non-Gemini session model is replaced silently
-			target.Model = cmp.Or(router.DatabricksModel(name, models.Opus, target.Provider), "")
+			target.Model = router.DatabricksModel(name, models.Opus, target.Provider)
 		}
 		target = PinnedTarget(ctx, name, target)
 		if gateway && agentModelPinContext(ctx, name) != "" {

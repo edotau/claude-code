@@ -744,10 +744,10 @@ func TestFoldedFlagRouteIsFenceTyped(t *testing.T) {
 func TestToolsDefaultKeepsInheritedTimeout(t *testing.T) {
 	fs, _ := askFlagSet()
 	inherited := agentconfig.Overlay{Timeout: "30s"}
-	if got := askTimeout(fs, inherited, 30*time.Second, "", "", true); got != 30*time.Second {
+	if got := askTimeoutFor(fs, inherited, 30*time.Second, "", "", true, "", ""); got != 30*time.Second {
 		t.Errorf("inherited 30s became %v under the tools default", got)
 	}
-	if got := askTimeout(fs, agentconfig.Overlay{}, 0, "", "", true); got != agent.DefaultToolsTimeout {
+	if got := askTimeoutFor(fs, agentconfig.Overlay{}, 0, "", "", true, "", ""); got != agent.DefaultToolsTimeout {
 		t.Errorf("no overlay timeout gave %v, want the tools default", got)
 	}
 }

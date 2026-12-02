@@ -260,7 +260,7 @@ func TestReconcileActiveKeepsLiveClaimedDuringRebuild(t *testing.T) {
 	id := recordID(time.Date(2026, 11, 27, 12, 1, 0, 0, time.UTC), "claude")
 	t.Cleanup(func() { activeRebuildHook = nil })
 	activeRebuildHook = func(d string) { claimLiveDuringRebuild(t, d, id) }
-	seedActiveIndex(dir, nil)
+	seedActiveIndex(dir)
 	if _, err := os.Stat(markerPath(dir, id)); err != nil {
 		t.Fatalf("rebuild deleted the marker claimed after its snapshot: %v", err)
 	}

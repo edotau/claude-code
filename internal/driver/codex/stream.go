@@ -130,7 +130,13 @@ func (s *codexStreamState) parse(br *bufio.Reader) (res wire.Result, _ error) {
 
 // observe re-arms the idle window per event: a retry notice is no progress, a running tool holds the window off.
 func (s *codexStreamState) observe(ev codexEvent) {
-	if s.idle == nil || ev.WillRetry {
+	if s.idle == nil {
+		return
+	}
+	if strings.HasPrefix(ev.Type, "turn.") {
+		clear(s.running) // an item its turn never completed must not hold the window off for the rest of the run
+	}
+	if ev.WillRetry {
 		return
 	}
 	if strings.HasPrefix(ev.Type, "item.") {
