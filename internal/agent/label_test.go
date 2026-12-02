@@ -261,6 +261,7 @@ func autoFixture(t testing.TB) (*providers.Registry, []string, []string) {
 		autoSnap.snap.extra = [][]string{weak, pair}
 	} else {
 		autoSnap.snap.restore(t, dir)
+		saveAutoListings(t, autoSnap.snap.extra[0], autoSnap.snap.extra[1]) // the snapshot's FetchedAt ages past the TTL
 	}
 	reg, err := providers.Load()
 	if err != nil {
@@ -281,11 +282,18 @@ func buildAutoFixture(t testing.TB) (weak, pair []string) {
 		}
 	}
 	claude, other := crossFamily(t)
+	pair = []string{claude, other}
+	saveAutoListings(t, weak, pair)
+	return weak, pair
+}
+
+// saveAutoListings writes the four workspace listings with a fresh FetchedAt.
+func saveAutoListings(t testing.TB, weak, pair []string) {
+	t.Helper()
 	saveListing(t, "dev", devListing)
 	saveListing(t, "qa", weak)
-	saveListing(t, "xf", []string{claude, other})
+	saveListing(t, "xf", pair)
 	saveListing(t, "ax", []string{"databricks-auto", "databricks-zz-unranked"})
-	return weak, []string{claude, other}
 }
 
 // keyedAutoFixture is autoFixture with a dev credential, so the hop's host guard has one to check.
