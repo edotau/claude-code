@@ -261,7 +261,14 @@ func TestLaneScopeAndStaleRound(t *testing.T) {
 	if stale, err := d.staleRound(ctx); err != nil || !stale {
 		t.Fatalf("diverged patch: stale=%v err=%v; want true, nil", stale, err)
 	}
-	// Rebase again and verify resumeReview reconciles moved WorktreeBaseRef and excludes upstream files.
+	// Rebase again with a populated ReviewedTree and verify resumeReview drops the stale delta cursor.
+	preRebaseTree, err := treeOf(ctx, laneDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateReview(st.ID, func(s *reviewFile) error { s.ReviewedTree = preRebaseTree; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	hosttest.WriteRel(t, mainDir, "upstream2.txt", "up2\n")
 	runGitV2(t, mainDir, "add", "upstream2.txt")
 	runGitV2(t, mainDir, "commit", "-m", "upstream2")
@@ -269,7 +276,8 @@ func TestLaneScopeAndStaleRound(t *testing.T) {
 	runGitV2(t, laneDir, "rebase", newMain2)
 	runGitV2(t, laneDir, "update-ref", refs.WorktreeBaseRef, newMain2)
 	resumed, patch, _, err := resumeReview(ctx, laneDir, laneDir, st.ID)
-	if err != nil || resumed.Base != newMain2 || strings.Contains(string(patch), "upstream2.txt") || !strings.Contains(string(patch), "lane.txt") {
-		t.Fatalf("resumeReview after rebase: base=%s want=%s err=%v patch=%q", resumed.Base, newMain2, err, string(patch))
+	if err != nil || resumed.Base != newMain2 || resumed.ReviewedTree != "" ||
+		strings.Contains(string(patch), "upstream2.txt") || !strings.Contains(string(patch), "lane.txt") {
+		t.Fatalf("resumeReview after rebase: base=%s want=%s tree=%q err=%v patch=%q", resumed.Base, newMain2, resumed.ReviewedTree, err, string(patch))
 	}
 }

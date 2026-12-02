@@ -144,7 +144,7 @@ func reconcileLaneBase(ctx context.Context, root string, st reviewFile) (reviewF
 		return st, nil
 	}
 	tree := st.Tree
-	updated, err := updateReview(st.ID, func(s *reviewFile) error { s.Base = oid; return nil })
+	updated, err := updateReview(st.ID, func(s *reviewFile) error { s.Base, s.ReviewedTree = oid, ""; return nil })
 	if err != nil {
 		return st, err
 	}
@@ -163,7 +163,7 @@ func (d *reviewLoop) staleRound(ctx context.Context) (bool, error) {
 	}
 	if d.st.LaneBase {
 		if oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef); err == nil && oid != "" && oid != base {
-			st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil })
+			st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base, s.ReviewedTree = oid, ""; return nil })
 			if uerr != nil {
 				return true, fmt.Errorf("persist replayed base: %w", uerr)
 			}
