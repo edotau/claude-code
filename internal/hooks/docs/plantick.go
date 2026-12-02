@@ -399,11 +399,8 @@ func writePlanClaim(in *core.Input, id string, c planCand, task plans.Task) erro
 	}
 	agent := cmp.Or(in.Nested("tool_input", "subagent_type"), in.ToolName)
 	text := fmt.Sprintf("working: %s %s · worktree %s · since %s", agent, id, cmp.Or(c.worktreeName, "main"), time.Now().Format("15:04"))
-	if err := plans.ClaimFree(c.plan, taskKey(task), text); err != nil {
+	if err := plans.ClaimInProgress(c.plan, taskKey(task), text); err != nil { // claim and IN_PROGRESS in one edit
 		return fmt.Errorf("plan-claim: %w", err)
-	}
-	if _, err := plans.MarkInProgress(c.plan, taskKey(task)); err != nil {
-		return fmt.Errorf("plan-claim: in progress: %w", err)
 	}
 	if err := recordClaim(id, c.plan); err != nil {
 		return fmt.Errorf("plan-claim: record: %w", err)

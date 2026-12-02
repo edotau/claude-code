@@ -279,21 +279,41 @@ var ErrClaimed = errors.New("already claimed")
 
 // ClaimFree writes <!-- text --> at a task's last line unless it already carries a claim, decided under the lock.
 func ClaimFree(planPath, taskID, text string) error {
-	text = strings.TrimSpace(text)
-	if strings.ContainsAny(text, "\r\n") {
+	return claimTask(planPath, taskID, text, "")
+}
+
+// ClaimInProgress is ClaimFree that also marks the task "— IN_PROGRESS" in the same locked edit (R1, at dispatch).
+func ClaimInProgress(planPath, taskID, text string) error {
+	return claimTask(planPath, taskID, text, " — IN_PROGRESS")
+}
+
+// claimText checks a claim's text: one line, no comment close, starting "working:".
+func claimText(text string) error {
+	switch {
+	case strings.ContainsAny(text, "\r\n"):
 		return errors.New("plans: claim text must be a single line")
-	}
-	if strings.Contains(text, "-->") {
+	case strings.Contains(text, "-->"):
 		return fmt.Errorf("plans: claim text must not contain %q", "-->")
-	}
-	if !strings.HasPrefix(strings.ToLower(text), "working:") {
+	case !strings.HasPrefix(strings.ToLower(text), "working:"):
 		return errors.New("plans: claim text must start with \"working:\"")
+	}
+	return nil
+}
+
+// claimTask appends text as the task's claim comment, plus mark when the task does not carry it, in one edit.
+func claimTask(planPath, taskID, text, mark string) error {
+	text = strings.TrimSpace(text)
+	if err := claimText(text); err != nil {
+		return err
 	}
 	lost := false
 	err := editTask(planPath, taskID, func(t Task, lines []string) []string {
 		if t.Claim != "" {
 			lost = t.Claim != text
 			return lines
+		}
+		if mark != "" && !t.InProgress {
+			lines[t.End] = appendSuffix(lines[t.End], mark)
 		}
 		lines[t.End] = appendSuffix(lines[t.End], " <!-- "+text+" -->")
 		return lines
