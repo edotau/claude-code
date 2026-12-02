@@ -591,9 +591,10 @@ func transactionResult(t *testing.T, done <-chan error) error {
 
 func TestInstallTailscaleDryRunPerOS(t *testing.T) {
 	setupToolsTestEnv(t)
-	old, oldRoot := goosOverride, tailscaleNoRoot
+	old, oldRoot, oldApp := goosOverride, tailscaleNoRoot, tailscaleAppBin
 	tailscaleNoRoot = func() string { return "" }
-	t.Cleanup(func() { goosOverride, tailscaleNoRoot = old, oldRoot })
+	tailscaleAppBin = filepath.Join(t.TempDir(), "Tailscale") // absent: the host's own app must not decide the test
+	t.Cleanup(func() { goosOverride, tailscaleNoRoot, tailscaleAppBin = old, oldRoot, oldApp })
 	for goos, want := range map[string]string{
 		"darwin": "brew install --cask tailscale-app",
 		"linux":  tailscaleInstallScript,
@@ -606,6 +607,14 @@ func TestInstallTailscaleDryRunPerOS(t *testing.T) {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("%s output = %q, want %q", goos, buf.String(), want)
 		}
+	}
+	goosOverride = "darwin" // the app already installed some other way: no cask (it asks for an admin password)
+	if err := os.WriteFile(tailscaleAppBin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var present bytes.Buffer
+	if err := installTailscale(context.Background(), &present, t.TempDir(), true); err != nil || strings.Contains(present.String(), "brew") {
+		t.Errorf("app present: err %v, output %q; want no brew step", err, present.String())
 	}
 	goosOverride = "windows"
 	if err := installTailscale(context.Background(), &bytes.Buffer{}, "", true); err == nil || !strings.Contains(err.Error(), "tailscale.com/download") {

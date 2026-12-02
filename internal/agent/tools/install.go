@@ -686,8 +686,10 @@ func installTailscale(ctx context.Context, w io.Writer, _ string, dryRun bool) e
 		}
 		return runInstallScript(ctx, w, dryRun, tailscaleInstallScript, nil, nil)
 	case "darwin":
-		if err := installTailscaleCask(ctx, w, dryRun); err != nil {
-			return err
+		if _, err := os.Stat(tailscaleAppBin); err != nil { // app present (any installer): no cask, it asks for an admin password
+			if err := installTailscaleCask(ctx, w, dryRun); err != nil {
+				return err
+			}
 		}
 		return linkTailscaleCLI(w, dryRun)
 	}
