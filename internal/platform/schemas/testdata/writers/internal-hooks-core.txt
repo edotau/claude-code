@@ -1,1 +1,1 @@
-internal/hooks/core/shared.go:appendIfNew	unversioned: marker: per-session once-only notice keys (worktree, rtk, format-stop, dispatch recall)
+internal/hooks/core/shared.go:appendNew	unversioned: marker: per-session once-only notice keys (worktree, rtk, format-stop, dispatch recall)
