@@ -24,14 +24,14 @@ func TestStreamMsgWatchEmitsOnChange(t *testing.T) {
 	var buf bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		done <- streamMsgWatch(ctx, &buf, "#all", "owner", helptext.JSON, 50, true, 50*time.Millisecond)
+		done <- streamMsgWatch(ctx, &buf, "#all", "owner", helptext.JSON, 50, true, 10*time.Millisecond)
 	}()
 
-	time.Sleep(90 * time.Millisecond)
+	time.Sleep(40 * time.Millisecond)
 	if _, err := worktree.PostMsg("#all", "gemini", "second", nil); err != nil {
 		t.Fatalf("PostMsg 2: %v", err)
 	}
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("streamMsgWatch: %v", err)

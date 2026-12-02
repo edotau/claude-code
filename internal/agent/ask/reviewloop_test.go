@@ -111,6 +111,8 @@ func TestPickReviewersFamilies(t *testing.T) {
 }
 
 func TestReviewerCount(t *testing.T) {
+	dir := hosttest.Repo(t)
+	base := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
 	for _, c := range []struct {
 		name  string
 		files []string
@@ -123,8 +125,7 @@ func TestReviewerCount(t *testing.T) {
 		{"safety hook", []string{"internal/hooks/safety/x.go"}, 3},
 		{"settings", []string{"internal/platform/settings/x.go"}, 3},
 	} {
-		dir := hosttest.Repo(t)
-		base := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
+		hosttest.In(t, dir, "clean", "-fdq") // one shared repo; drop the previous case's files
 		for _, f := range c.files {
 			hosttest.WriteRel(t, dir, f, "package x\n")
 		}
