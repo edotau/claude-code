@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/review/planlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -83,16 +87,18 @@ type WorkPartition struct {
 
 // PartitionResult is deterministic for an unchanged filesystem; Large never blocks partitioning.
 type PartitionResult struct {
-	Mode       string          `json:"mode"`
-	Counts     PartitionCounts `json:"counts"`
-	Large      bool            `json:"large"`
-	Phases     []string        `json:"phases,omitempty"`      // pipeline phase ids that apply (Scope tiers); 3 and 5 stay a session choice
-	PlanReview string          `json:"plan_review,omitempty"` // inline|codex: codex at partitionCrossModule packages
-	PhaseRows  []PipelinePhase `json:"phase_rows,omitempty"`  // the Phases table rows for Phases
-	Chunks     int             `json:"chunks"`                // partitions of a swarm: each covers at most partitionLargeLimit packages
-	Waves      int             `json:"waves"`                 // dispatch rounds of Chunks at the caller's slot size, set by WithWaves
-	Partitions []WorkPartition `json:"partitions"`
-	dirs       []string        // directories named as inputs: only these may render as a whole-directory own
+	Mode       string                 `json:"mode"`
+	Counts     PartitionCounts        `json:"counts"`
+	Large      bool                   `json:"large"`
+	Phases     []string               `json:"phases,omitempty"`      // pipeline phase ids that apply (Scope tiers); 3 and 5 stay a session choice
+	PlanReview string                 `json:"plan_review,omitempty"` // inline|codex: codex at partitionCrossModule packages
+	PhaseRows  []PipelinePhase        `json:"phase_rows,omitempty"`  // the Phases table rows for Phases
+	Chunks     int                    `json:"chunks"`                // partitions of a swarm: each covers at most partitionLargeLimit packages
+	Waves      int                    `json:"waves"`                 // dispatch rounds of Chunks at the caller's slot size, set by WithWaves
+	Partitions []WorkPartition        `json:"partitions"`
+	Strategy   *Strategy              `json:"strategy,omitempty"`      // Go-computed execution strategy; a caller overrides only with a reason
+	SubtreeIdx []wire.SubtreeContract `json:"subtree_index,omitempty"` // per-directory skeleton: Go fills path, interface, side effects, key files
+	dirs       []string               // directories named as inputs: only these may render as a whole-directory own
 }
 
 // Partition treats every regular file as source, including tests and docs, without an extension whitelist.
@@ -126,10 +132,133 @@ func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
 		result.Partitions = partitionChunks(result.Partitions)
 		result.Chunks = len(result.Partitions)
 	}
+	result.setStrategy(repoRoot, files)
 	if err := result.setPhases(); err != nil {
 		return result, err
 	}
 	return result, partitionDisjoint(result.Partitions)
+}
+
+// Strategy is the execution plan Go derives from the counts; the model may override it only with a reason.
+type Strategy struct {
+	Class      string   `json:"class"` // trivial|small|medium|large; epic is a session choice
+	Mode       string   `json:"mode"`
+	Partitions []string `json:"partitions"` // partition roots
+	Workers    int      `json:"workers"`
+	Worktrees  int      `json:"worktrees"`
+}
+
+// setStrategy fills Strategy and SubtreeIdx once Partitions are final; it never fails the partition.
+func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
+	s := Strategy{Class: strategyClass(r.Counts), Mode: r.Mode, Partitions: []string{}, Workers: 1, Worktrees: 1}
+	for _, p := range r.Partitions {
+		s.Partitions = append(s.Partitions, p.Root)
+	}
+	if r.Mode == "swarm" {
+		s.Workers = len(r.Partitions)
+		s.Worktrees = s.Workers
+	}
+	r.Strategy, r.SubtreeIdx = &s, subtreeSkeleton(repoRoot, files)
+}
+
+// strategyClass is Core directives 3's class (skills/subagent-workflows/SKILL.md); the higher matching row wins.
+func strategyClass(c PartitionCounts) string {
+	switch {
+	case c.Directories > partitionDirectLimit || c.Packages >= partitionCrossModule:
+		return "large"
+	case c.Directories > 1 || c.Files > partitionDirectLimit || c.Packages > 1:
+		return "medium"
+	case c.Files <= 2:
+		return "trivial"
+	}
+	return "small"
+}
+
+// sideEffectPkgs are the standard packages whose calls touch the world outside the process.
+var sideEffectPkgs = map[string]bool{"os": true, "exec": true, "http": true, "net": true, "sql": true, "syscall": true, "ioutil": true}
+
+// subtreeSkeleton parses each directory's Go files: exported declarations and side-effect calls as file:symbol.
+func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
+	byDir := map[string]*wire.SubtreeContract{}
+	fset := token.NewFileSet()
+	for _, file := range files {
+		if path.Ext(file) != ".go" || !isCodeFile(file) {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, filepath.FromSlash(file)), nil, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		dir := path.Dir(file)
+		c := byDir[dir]
+		if c == nil {
+			c = &wire.SubtreeContract{Path: dir}
+			byDir[dir] = c
+		}
+		c.KeyFiles = append(c.KeyFiles, file)
+		c.Interface = append(c.Interface, exportedDecls(f, file)...)
+		c.SideEffects = append(c.SideEffects, sideEffectCalls(f, file)...)
+	}
+	out := make([]wire.SubtreeContract, 0, len(byDir))
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		out = append(out, *byDir[dir]) // the model fills summary and invariants
+	}
+	return out
+}
+
+// exportedDecls cites each exported func and type of f as "[file:Name]".
+func exportedDecls(f *ast.File, file string) []string {
+	var out []string
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Name.IsExported() {
+				out = append(out, "["+file+":"+d.Name.Name+"]")
+			}
+		case *ast.GenDecl:
+			for _, s := range d.Specs {
+				if t, ok := s.(*ast.TypeSpec); ok && t.Name.IsExported() {
+					out = append(out, "["+file+":"+t.Name.Name+"]")
+				}
+			}
+		}
+	}
+	return out
+}
+
+// sideEffectCalls cites each func of f that calls a sideEffectPkgs package: "[file:Func] calls os.WriteFile".
+func sideEffectCalls(f *ast.File, file string) []string {
+	var out []string
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if pkg, name := selectorCall(n); sideEffectPkgs[pkg] {
+				out = append(out, "["+file+":"+fn.Name.Name+"] calls "+pkg+"."+name)
+			}
+			return true
+		})
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// selectorCall is the package and name of a call of the form pkg.Name(...), else "", "".
+func selectorCall(n ast.Node) (pkg, name string) {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return "", ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", ""
+	}
+	if id, ok := sel.X.(*ast.Ident); ok {
+		return id.Name, sel.Sel.Name
+	}
+	return "", ""
 }
 
 // WithWaves returns r with Waves set to the rounds its chunks take when size run at once.

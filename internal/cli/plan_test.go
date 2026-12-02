@@ -70,7 +70,7 @@ func TestPlanTaskDoneReopenStrikeAndAmbiguousId(t *testing.T) {
 		{[]string{"plan", "task", "1.1", "--done", "--sha", "abc1234", "--plan", a}, "- [x] 1.1 Manual step (abc1234)\n"},
 		{[]string{"plan", "task", "1.1", "--reopen", "--plan", a}, "- [ ] 1.1 Manual step — reopened "},
 		{[]string{"plan", "task", "1.2", "--strike", "folded in", "--plan", a},
-			"- [ ] ~~1.2 Two lines first part and the second part~~ — superseded: folded in\n"},
+			"- [x] ~~1.2 Two lines first part and the second part~~ — CANCELED: folded in\n"},
 	}
 	for _, s := range steps {
 		if code, _, stderr := runCLI(t, s.args...); code != 0 || !strings.Contains(readPlan(t, repo, "2026-11-01-a.md"), s.want) {

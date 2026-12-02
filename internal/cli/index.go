@@ -305,7 +305,8 @@ func instructionIndexSpec() *helptext.Node {
 		Sub: map[string]*helptext.Node{
 			"search": {Flags: []helptext.Flag{
 				helptext.BoolFlag("all"), helptext.ValuedFlag("budget", nil), helptext.CompletionFormatFlag(),
-				helptext.ValuedFlag("max", nil), helptext.ValuedFlag("path", nil), helptext.ValuedFlag("role", nil),
+				helptext.ValuedFlag("max", nil), helptext.ValuedFlag("path", nil), helptext.BoolFlag("replay"),
+				helptext.ValuedFlag("role", nil),
 			}},
 			"migrate": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("sync")}},
 		},
