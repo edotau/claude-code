@@ -296,7 +296,7 @@ func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struc
 		loopLogf("%v", err)
 	} else if n > 0 {
 		loopLogf("committed %d simplified file(s)", n)
-		if d.o.Commit != "" || d.o.Base != "" { // HEAD moved: pin round 1 to the captured start, not the moved ref
+		if d.o.Commit != "" || (d.o.Base != "" && d.o.Base != "main") { // HEAD moved: pin non-lane scopes to captured base
 			d.o.Base, d.o.Commit = base, ""
 		}
 	}
