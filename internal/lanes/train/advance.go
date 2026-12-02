@@ -67,7 +67,10 @@ func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
 			refs.Update{Op: refs.OpDelete, Ref: refs.EjectedRef(sl.item.Lane)},
 		)
 		if sl.item.TipOID != "" {
-			ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(sl.item.Lane, sl.item.TipOID), NewOID: sl.afterOID})
+			ups = append(ups,
+				refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(sl.item.Lane, sl.item.TipOID), NewOID: sl.afterOID},
+				refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipObjRef(sl.item.Lane, sl.item.TipOID), NewOID: sl.item.TipOID},
+			)
 		}
 	}
 	return ups

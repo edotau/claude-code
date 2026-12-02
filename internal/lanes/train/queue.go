@@ -368,6 +368,9 @@ func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string,
 		if have == wantTip {
 			return true, nil
 		}
+		if _, err := t.git.RevParse(ctx, have+"^{commit}"); err != nil {
+			continue // historical tip pruned from object store; check remaining receipts
+		}
 		anc, err := t.git.IsAncestor(ctx, wantTip, have)
 		if err != nil {
 			return false, fmt.Errorf("train: check parent %s tip for %s: %w", parent, child, err)

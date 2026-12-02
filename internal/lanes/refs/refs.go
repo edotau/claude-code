@@ -159,6 +159,11 @@ func LandedTipRef(lane, tipOID string) string {
 	return LanesPrefix + TargetSlug(lane) + "/landed-tips/" + TargetSlug(tipOID)
 }
 
+// LandedTipObjRef pins a landed pre-replay lane tip commit so Git GC cannot prune it.
+func LandedTipObjRef(lane, tipOID string) string {
+	return LanesPrefix + TargetSlug(lane) + "/landed-tip-objs/" + TargetSlug(tipOID)
+}
+
 // ParentRef holds a blob of newline-separated "<lane> [<tipOID>]" parent entries.
 func ParentRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/parent"
