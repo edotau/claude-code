@@ -93,15 +93,7 @@ func RunValues(ctx context.Context, values proc.Values) (context.Context, proc.V
 	} else {
 		values = values.Merge(nil)
 	}
-	if id, ok := ctx.Value(dispatchIDKey{}).(string); ok {
-		depth, _ := ctx.Value(dispatchDepthKey{}).(int)
-		for k := range values {
-			if proc.EnvNameEqual(k, proc.DispatchIDEnv) || proc.EnvNameEqual(k, proc.DispatchDepthEnv) {
-				delete(values, k) // a case variant must not coexist with the harness's spelling
-			}
-		}
-		values[proc.DispatchIDEnv], values[proc.DispatchDepthEnv] = id, strconv.Itoa(depth)
-	}
+	projectDispatchValues(ctx, values)
 	if fromEnv {
 		values = withAncestorDispatch(values) // an env wipe inside a leaf must not make a top-level dispatch
 	}
@@ -111,6 +103,19 @@ func RunValues(ctx context.Context, values proc.Values) (context.Context, proc.V
 		}
 	}
 	return proc.WithValues(ctx, values), values.Merge(nil)
+}
+
+// projectDispatchValues replaces case variants with the trusted context identity.
+func projectDispatchValues(ctx context.Context, values proc.Values) {
+	if id, ok := ctx.Value(dispatchIDKey{}).(string); ok {
+		depth, _ := ctx.Value(dispatchDepthKey{}).(int)
+		for k := range values {
+			if proc.EnvNameEqual(k, proc.DispatchIDEnv) || proc.EnvNameEqual(k, proc.DispatchDepthEnv) {
+				delete(values, k) // a case variant must not coexist with the harness's spelling
+			}
+		}
+		values[proc.DispatchIDEnv], values[proc.DispatchDepthEnv] = id, strconv.Itoa(depth)
+	}
 }
 
 // runEnviron preserves inherited entry order while applying only the run snapshot's values.
@@ -123,17 +128,7 @@ func runEnviron(ctx context.Context) []string {
 	if host := egress.HostContext(ctx); host != values[egress.EnvHost] {
 		values = values.With(egress.EnvHost, host)
 	}
-	canon := make(map[string]string, len(values)) // folded name -> the one spelling that wins: upper-case, else first sorted
-	for _, k := range slices.Sorted(maps.Keys(values)) {
-		if cur, ok := canon[proc.EnvFold(k)]; !ok || k == proc.EnvFold(k) && cur != k {
-			canon[proc.EnvFold(k)] = k
-		}
-	}
-	for k := range values {
-		if canon[proc.EnvFold(k)] != k {
-			delete(values, k)
-		}
-	}
+	canon := canonicalRunNames(values)
 	out := make([]string, 0, len(values))
 	for _, entry := range base {
 		name, _, _ := strings.Cut(entry, "=")
@@ -145,6 +140,22 @@ func runEnviron(ctx context.Context) []string {
 		}
 	}
 	return append(out, values.Env()...)
+}
+
+// canonicalRunNames keeps one spelling per env name: upper-case, else first sorted.
+func canonicalRunNames(values proc.Values) map[string]string {
+	canon := make(map[string]string, len(values))
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		if cur, ok := canon[proc.EnvFold(k)]; !ok || k == proc.EnvFold(k) && cur != k {
+			canon[proc.EnvFold(k)] = k
+		}
+	}
+	for k := range values {
+		if canon[proc.EnvFold(k)] != k {
+			delete(values, k)
+		}
+	}
+	return canon
 }
 
 // valuesContext restores a supplied snapshot without replacing more specific request context values.

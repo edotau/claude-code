@@ -29,6 +29,21 @@ var IsTerminal = proc.IsTerminal
 
 // ParseArgs strips harness flags from args (the first "--" ends them) and refuses a --keep-env name ask would refuse.
 func ParseArgs(args []string, claude bool) (LaunchOptions, []string, error) {
+	o, rest, err := parseLaunchFlags(args, claude)
+	if err != nil {
+		return o, nil, err
+	}
+	if _, err := agentconfig.FlagOverlay(nil, o.KeepEnv); err != nil { // names only: never a value
+		return LaunchOptions{}, nil, err
+	}
+	if strings.Contains(o.Provider, ":") || route.ColonForm(o.Overlay) {
+		return LaunchOptions{}, nil, &UsageError{Msg: "the provider:profile form is not accepted: use --profile N or --overlay '{\"provider\":\"P\",\"profile\":\"N\"}'"}
+	}
+	err = o.foldOverlay()
+	return o, rest, modelSpecUsage(o.Model, err)
+}
+
+func parseLaunchFlags(args []string, claude bool) (LaunchOptions, []string, error) {
 	var o LaunchOptions
 	var rest []string
 	for i := 0; i < len(args); i++ {
@@ -58,14 +73,7 @@ func ParseArgs(args []string, claude bool) (LaunchOptions, []string, error) {
 			setter(val)
 		}
 	}
-	if _, err := agentconfig.FlagOverlay(nil, o.KeepEnv); err != nil { // names only: never a value
-		return LaunchOptions{}, nil, err
-	}
-	if strings.Contains(o.Provider, ":") || route.ColonForm(o.Overlay) {
-		return LaunchOptions{}, nil, &UsageError{Msg: "the provider:profile form is not accepted: use --profile N or --overlay '{\"provider\":\"P\",\"profile\":\"N\"}'"}
-	}
-	err := o.foldOverlay()
-	return o, rest, modelSpecUsage(o.Model, err)
+	return o, rest, nil
 }
 
 // modelSpecUsage is err, else model's <profile>:<model> refusal (typed or --overlay); a prefix one is usage (exit 2).
@@ -459,24 +467,9 @@ func launchFlagOverlay(reg *providers.Registry, o LaunchOptions) (agentconfig.Ov
 
 func applyLaunchFields(ctx context.Context, reg *providers.Registry, o *LaunchOptions, eff agentconfig.Overlay, claude bool) (context.Context, error) {
 	if u := eff.Route(); !u.IsZero() {
-		o.Route = u
-		if u.Account != "" && (u.Profile == "" || u.Profile == route.AutoArm) {
-			row := accountRow(reg, u.Account)
-			if row == nil || (u.Provider != "" && row.Provider != u.Provider) {
-				return ctx, &UsageError{Msg: fmt.Sprintf("overlay account %s: no matching provider row", u.Account)}
-			}
-			o.Provider, o.Route.Profile = row.Name, row.Name
-		} else if u.Profile != "" {
-			o.Provider = u.Profile
-		}
-		if u.Endpoint != "" {
-			if claude && u.Endpoint == EndpointDirect {
-				return ctx, &UsageError{Msg: "overlay endpoint direct applies to external agents, not claude"}
-			}
-			ctx, o.Direct = WithEndpoint(ctx, u.Endpoint), u.Endpoint == EndpointDirect
-		}
-		if id := providers.UserIdentity(u.Identity); id != "" && providers.IdentityFrom(ctx) == "" {
-			ctx = providers.WithIdentity(ctx, id)
+		var err error
+		if ctx, err = applyLaunchRoute(ctx, reg, o, u, claude); err != nil {
+			return ctx, err
 		}
 	}
 	if eff.Remote != "" {
@@ -492,6 +485,36 @@ func applyLaunchFields(ctx context.Context, reg *providers.Registry, o *LaunchOp
 	}
 	o.foldModel(eff)
 	return ctx, nil
+}
+
+func applyLaunchRoute(ctx context.Context, reg *providers.Registry, o *LaunchOptions, u route.Route, claude bool) (context.Context, error) {
+	if err := o.applyLaunchProfile(reg, u); err != nil {
+		return ctx, err
+	}
+	if u.Endpoint != "" {
+		if claude && u.Endpoint == EndpointDirect {
+			return ctx, &UsageError{Msg: "overlay endpoint direct applies to external agents, not claude"}
+		}
+		ctx, o.Direct = WithEndpoint(ctx, u.Endpoint), u.Endpoint == EndpointDirect
+	}
+	if id := providers.UserIdentity(u.Identity); id != "" && providers.IdentityFrom(ctx) == "" {
+		ctx = providers.WithIdentity(ctx, id)
+	}
+	return ctx, nil
+}
+
+func (o *LaunchOptions) applyLaunchProfile(reg *providers.Registry, u route.Route) error {
+	o.Route = u
+	if u.Account != "" && (u.Profile == "" || u.Profile == route.AutoArm) {
+		row := accountRow(reg, u.Account)
+		if row == nil || (u.Provider != "" && row.Provider != u.Provider) {
+			return &UsageError{Msg: fmt.Sprintf("overlay account %s: no matching provider row", u.Account)}
+		}
+		o.Provider, o.Route.Profile = row.Name, row.Name
+	} else if u.Profile != "" {
+		o.Provider = u.Profile
+	}
+	return nil
 }
 
 func cliPlan(ctx context.Context, name string, o LaunchOptions, args []string) (Plan, error) {
@@ -514,6 +537,10 @@ func cliPlan(ctx context.Context, name string, o LaunchOptions, args []string) (
 	if err != nil {
 		return Plan{}, err
 	}
+	return cliRoutedPlan(ctx, spec, name, o, args)
+}
+
+func cliRoutedPlan(ctx context.Context, spec Schema, name string, o LaunchOptions, args []string) (Plan, error) {
 	o, own, autoProvider, err := routeTyped(ctx, name, o)
 	if err != nil {
 		return Plan{}, err

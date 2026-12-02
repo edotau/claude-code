@@ -354,14 +354,9 @@ func ClaimJob(id string) (Record, error) {
 		if r, lerr = readRecord(path); lerr != nil {
 			return lerr
 		}
-		// spawned: the spawner noted this pid and no runner has claimed it yet (a claim stamps PPID)
-		spawned := r.PID == process.PID && r.PPID == 0
 		underLockHook("claim-job")
-		if r.taken() {
-			return fmt.Errorf("--job %s: already taken over by a re-send, %w", r.ID, ErrJobNotFresh)
-		}
-		if r.Status != "running" || r.cancelled() || (r.PID != 0 && !spawned && holderLive(r)) {
-			return fmt.Errorf("--job %s: record is %s (pid %d), %w", r.ID, r.Status, r.PID, ErrJobNotFresh)
+		if err := checkJobClaim(r, process.PID); err != nil {
+			return err
 		}
 		if r, lerr = r.voidClaim(); lerr != nil {
 			return lerr
@@ -371,6 +366,18 @@ func ClaimJob(id string) (Record, error) {
 		return r.saveLocked()
 	})
 	return r, err
+}
+
+func checkJobClaim(r Record, pid int) error {
+	// The spawner noted this pid, but no runner has claimed it yet (a claim stamps PPID).
+	spawned := r.PID == pid && r.PPID == 0
+	if r.taken() {
+		return fmt.Errorf("--job %s: already taken over by a re-send, %w", r.ID, ErrJobNotFresh)
+	}
+	if r.Status != "running" || r.cancelled() || (r.PID != 0 && !spawned && holderLive(r)) {
+		return fmt.Errorf("--job %s: record is %s (pid %d), %w", r.ID, r.Status, r.PID, ErrJobNotFresh)
+	}
+	return nil
 }
 
 func (r *Record) stampProcessGroup() {
@@ -682,21 +689,25 @@ func (r *Record) Finish(res wire.Result, err error, took time.Duration) {
 		r.RanAs = res.Agent
 	}
 	r.DurationMs = took.Milliseconds()
-	r.FirstEventMs = 0
-	if res.Transport != nil {
-		r.FirstEventMs, r.Proxy = res.Transport.FirstEventMs, res.Transport.Proxy
-	} else if r.ID != "" {
-		// NoteProxy updates the running file, not this copy; keep the latest attempt's label (empty on direct fallback).
-		if current, readErr := readRecord(filepath.Join(paths.DispatchDir(), r.ID+".json")); readErr == nil && current.Status == "running" {
-			r.Proxy = current.Proxy
-		}
-	}
+	finishTransport(r, res.Transport)
 	if err != nil {
 		r.Status, r.Error, r.FailKind = "error", redact.TextSecrets(err.Error()), failKind(err) // stderrTails can hold the env master key
 		r.Cutoff = CutoffOf(err)
 		r.settleBudget(err)
 		if slices.Contains([]string{wire.StatusPartial, wire.StatusStalled, wire.StatusQuota}, res.Status) {
 			r.Status = res.Status // envelope's cutoff status: a timeout reads apart from a bad flag
+		}
+	}
+}
+
+func finishTransport(r *Record, transport *wire.Transport) {
+	r.FirstEventMs = 0
+	if transport != nil {
+		r.FirstEventMs, r.Proxy = transport.FirstEventMs, transport.Proxy
+	} else if r.ID != "" {
+		// NoteProxy updates the running file, not this copy; keep the latest attempt's label (empty on direct fallback).
+		if current, readErr := readRecord(filepath.Join(paths.DispatchDir(), r.ID+".json")); readErr == nil && current.Status == "running" {
+			r.Proxy = current.Proxy
 		}
 	}
 }

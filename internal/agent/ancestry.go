@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -402,46 +401,81 @@ func (s StoredOverlay) check() error {
 		}
 	}
 	row := reg.Row(s.Profile)
-	named := map[string]bool{
-		"provider": s.Provider == "" || slices.Contains(providers.ProviderKeys(), s.Provider),
-		"profile":  s.Profile == "" || s.Profile == route.AutoArm && s.Provider == "databricks" || row != nil && row.Provider == s.Provider,
-		"identity": slices.Contains([]string{"", providers.IdentityUser, providers.IdentitySP, "auto", "headless"}, s.Identity), // old sp/auto/headless read as unset
-		"account":  s.Account == "" || s.Provider == "github" && row != nil && row.Login == s.Account,
-		"endpoint": s.endpointOK(row),
-		"model":    s.modelOK(reg),
-		"fallback": s.Fallback == "" || slices.Contains(route.FallbackModes, s.Fallback),
-		"limits": !slices.ContainsFunc([]*int{s.MaxChildren, s.MaxTreeTokens, s.MaxDepth, s.BudgetCredits}, func(n *int) bool { return n != nil && *n < 0 }) &&
-			(s.BudgetUSD == nil || *s.BudgetUSD >= 0 && !math.IsInf(*s.BudgetUSD, 0)),
+	// Alphabetical order is the persisted refusal priority.
+	checks := [...]struct {
+		name string
+		ok   bool
+	}{
+		{"account", s.accountOK(row)},
+		{"endpoint", s.endpointOK(row)},
+		{"fallback", s.Fallback == "" || slices.Contains(route.FallbackModes, s.Fallback)},
+		{"identity", slices.Contains([]string{"", providers.IdentityUser, providers.IdentitySP, "auto", "headless"}, s.Identity)}, // old sp/auto/headless read as unset
+		{"limits", s.limitsOK()},
+		{"model", s.modelOK(reg)},
+		{"profile", s.profileOK(row)},
+		{"provider", s.Provider == "" || slices.Contains(providers.ProviderKeys(), s.Provider)},
 	}
-	for _, k := range slices.Sorted(maps.Keys(named)) {
-		if !named[k] {
-			return errors.New("overlay " + k + ": not a registry name or typed limit")
+	for _, c := range checks {
+		if !c.ok {
+			return errors.New("overlay " + c.name + ": not a registry name or typed limit")
 		}
 	}
 	return nil
 }
 
-// endpointOK: no endpoint, a short name, or a URL exactly as the profile's row holds it (a path is never cut or added).
+func (s StoredOverlay) profileOK(row *providers.Provider) bool {
+	return s.Profile == "" || s.Profile == route.AutoArm && s.Provider == "databricks" ||
+		row != nil && row.Provider == s.Provider
+}
+
+func (s StoredOverlay) accountOK(row *providers.Provider) bool {
+	return s.Account == "" || s.Provider == "github" && row != nil && row.Login == s.Account
+}
+
+func (s StoredOverlay) limitsOK() bool {
+	for _, n := range [...]*int{s.MaxChildren, s.MaxTreeTokens, s.MaxDepth, s.BudgetCredits} {
+		if n != nil && *n < 0 {
+			return false
+		}
+	}
+	return s.BudgetUSD == nil || *s.BudgetUSD >= 0 && !math.IsInf(*s.BudgetUSD, 0)
+}
+
+// endpointOK admits a short name or the profile's exact URL; paths are never cut or added.
 func (s StoredOverlay) endpointOK(row *providers.Provider) bool {
 	if s.Endpoint == "" {
 		return true
 	}
+	if (route.Route{Provider: s.Provider, Profile: s.Profile, Endpoint: s.Endpoint}).Validate() != nil {
+		return false
+	}
 	if !strings.Contains(s.Endpoint, "://") {
-		if (route.Route{Provider: s.Provider, Profile: s.Profile, Endpoint: s.Endpoint}).Validate() != nil {
-			return false
-		}
-		if s.Endpoint == EndpointProxy || s.Endpoint == EndpointDirect {
+		return namedEndpointOK(s.Endpoint)
+	}
+	if row == nil {
+		return false
+	}
+	if row.BaseURL == s.Endpoint {
+		return true
+	}
+	for _, endpoint := range row.Routes {
+		if endpoint == s.Endpoint {
 			return true
 		}
-		cfg, _ := proxyteam.Load(proxy.TeamOverlay())
-		team, id, scoped := strings.Cut(s.Endpoint, ":")
-		if !slices.ContainsFunc(cfg.Teams, func(t proxyteam.Team) bool { return t.Name == team }) {
-			return false
-		}
-		return !scoped || proxy.ValidScopePart(id)
 	}
-	return (route.Route{Provider: s.Provider, Profile: s.Profile, Endpoint: s.Endpoint}).Validate() == nil &&
-		row != nil && (row.BaseURL == s.Endpoint || slices.Contains(slices.Collect(maps.Values(row.Routes)), s.Endpoint))
+	return false
+}
+
+func namedEndpointOK(endpoint string) bool {
+	if endpoint == EndpointProxy || endpoint == EndpointDirect {
+		return true
+	}
+	cfg, _ := proxyteam.Load(proxy.TeamOverlay())
+	team, id, scoped := strings.Cut(endpoint, ":")
+	if !slices.ContainsFunc(cfg.Teams, func(t proxyteam.Team) bool { return t.Name == team }) {
+		return false
+	}
+	return !scoped || proxy.ValidScopePart(id)
 }
 
 // modelOK admits a catalog, family or registry model name, with at most one client-only [1m] marker after it.
@@ -458,13 +492,27 @@ func (s StoredOverlay) modelOK(reg *providers.Registry) bool {
 	if models.IsKnownSpelling(name) || providers.IsFamily(name) {
 		return true
 	}
-	return reg != nil && slices.ContainsFunc(slices.Collect(maps.Values(reg.Providers)), func(p *providers.Provider) bool {
+	return registryModelOK(reg, name)
+}
+
+func registryModelOK(reg *providers.Registry, name string) bool {
+	if reg == nil {
+		return false
+	}
+	for _, p := range reg.Providers {
 		if p == nil {
-			return false
+			continue
 		}
-		_, alias := p.Models[name]
-		return alias || slices.Contains(slices.Collect(maps.Values(p.Models)), name)
-	})
+		if _, alias := p.Models[name]; alias {
+			return true
+		}
+		for _, model := range p.Models {
+			if model == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ReplayOverlay reads a record's stored overlay (or old fields) and layers typed flags/--overlay with OriginRecord.
@@ -509,6 +557,11 @@ func (r Record) replayUnit(stored route.Route) route.Route {
 			}
 		}
 	}
+	return inheritReplayUnit(u, stored)
+}
+
+// inheritReplayUnit keeps launch details only on the answering row or the row the auto arm picked.
+func inheritReplayUnit(u, stored route.Route) route.Route {
 	if u.Provider == stored.Provider && u.Profile == stored.Profile {
 		u.Endpoint, u.Identity, u.Account = cmp.Or(u.Endpoint, stored.Endpoint), cmp.Or(u.Identity, stored.Identity), cmp.Or(u.Account, stored.Account)
 	} else if stored.Profile == route.AutoArm && u.Provider == stored.Provider && u.Profile != "" {
