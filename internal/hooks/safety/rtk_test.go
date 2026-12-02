@@ -721,3 +721,18 @@ func TestRTKClaudeSkipsCodeMode(t *testing.T) {
 		t.Fatalf("code mode rewrote to %q", got)
 	}
 }
+
+// missWords names only the words the rewrite put behind rtk; a command already in rtk form, pinned or bare, names none.
+func TestRTKMissWords(t *testing.T) {
+	pin := "'/opt/my tools/rtk'"
+	for _, c := range []struct{ orig, rewritten, word, want string }{
+		{"ls internal", "rtk ls internal", "rtk", "ls"},
+		{"find . -name x\nls rules", "rtk find . -name x\nrtk ls rules", "rtk", "find ls"},
+		{"rtk ls rules", "rtk ls rules", "rtk", ""},
+		{"rtk git status", pin + " git status", pin, ""},
+	} {
+		if got := strings.Join(missWords(c.orig, c.rewritten, c.word), " "); got != c.want {
+			t.Errorf("missWords(%q, %q) = %q, want %q", c.orig, c.rewritten, got, c.want)
+		}
+	}
+}
