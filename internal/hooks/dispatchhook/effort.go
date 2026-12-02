@@ -333,10 +333,12 @@ func prefetchGuidance(ctx context.Context, in *core.Input) context.Context {
 
 func guidanceLookup(ctx context.Context, cfg, cwd, task string) string {
 	if p, ok := ctx.Value(guidanceKey{}).(*guidancePrefetch); ok && p.cfg == cfg && p.cwd == cwd && p.task == task {
+		t := time.NewTimer(250 * time.Millisecond)
+		defer t.Stop()
 		select {
 		case b := <-p.ch:
 			return b
-		case <-time.After(250 * time.Millisecond):
+		case <-t.C:
 			return ""
 		}
 	}

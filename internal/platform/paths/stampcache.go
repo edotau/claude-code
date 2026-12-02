@@ -74,6 +74,11 @@ func (c *StampCache[T]) Get(path string, load func() (T, error)) (T, error) {
 	}
 	if !leader {
 		<-call.done
+		if !call.panicked && call.err == nil {
+			c.stats.hit()
+			return call.val, nil
+		}
+		c.stats.miss()
 		if !call.panicked {
 			return call.val, call.err
 		}
@@ -92,8 +97,7 @@ func (c *StampCache[T]) begin(path string, st stamp, coalesce bool) (call *stamp
 	key := stampKey{path, st}
 	if coalesce {
 		if existing, ok := c.inflight[key]; ok {
-			c.stats.hit()
-			return existing, false, false, val
+			return existing, false, false, val // the follower counts after the leader settles
 		}
 	}
 	_, replaced := c.m[path]

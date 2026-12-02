@@ -447,7 +447,7 @@ func recallWeights() map[string]float64 {
 	return weights
 }
 
-// loadRecallWeights reads precomputed weights from path (stopping before days/pending), falling back to days.
+// loadRecallWeights reads precomputed weights from a complete JSON object at path, falling back to days.
 func loadRecallWeights(path string) (map[string]float64, error) {
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -466,6 +466,7 @@ func loadRecallWeights(path string) (map[string]float64, error) {
 		return nil, fmt.Errorf("recall learning: expected object, got %v", tok)
 	}
 	var days map[string]map[string]recallTally
+	var weights map[string]float64
 	for dec.More() {
 		k, err := dec.Token()
 		if err != nil {
@@ -473,12 +474,8 @@ func loadRecallWeights(path string) (map[string]float64, error) {
 		}
 		switch k {
 		case "weights":
-			var w map[string]float64
-			if err := dec.Decode(&w); err != nil {
+			if err := dec.Decode(&weights); err != nil {
 				return nil, err
-			}
-			if w != nil {
-				return w, nil
 			}
 		case "days":
 			if err := dec.Decode(&days); err != nil {
@@ -490,6 +487,16 @@ func loadRecallWeights(path string) (map[string]float64, error) {
 				return nil, err
 			}
 		}
+	}
+	// More() is false at EOF too, so a truncated file must fail on the closing brace and trailing EOF.
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, fmt.Errorf("recall learning: unterminated object: %v", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("recall learning: trailing data after object: %v", err)
+	}
+	if weights != nil {
+		return weights, nil
 	}
 	return recallLearning{Days: days}.weights(), nil
 }
