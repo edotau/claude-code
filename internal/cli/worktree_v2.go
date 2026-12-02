@@ -155,7 +155,7 @@ func v2LandPreview(repo *worktree.Repo, names []string, target string) int {
 	if len(names) > 0 && seen == 0 {
 		return helptext.Fail("worktree land: no lane named %q", names[0])
 	}
-	fmt.Println("preview only: no gate or land test ran, nothing changed")
+	fmt.Println("preview only: each lane tip merged onto the head, not the train's commit replay; no gate or land test ran, nothing changed")
 	return code
 }
 
@@ -181,7 +181,7 @@ func previewRunner(store *lane.Store) (*gitx.Runner, func(), error) {
 	return g, cleanup, nil
 }
 
-// previewLane reports how m's tip would merge onto head: commit count, or the conflicting paths.
+// previewLane reports how m's tip merges onto head (a tip merge, not the train's replay): commits, or conflicting paths.
 // next is a simulated merge commit on a clean merge (the head for the following lane), "" on conflict.
 func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) (line, next string, err error) {
 	tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
@@ -208,7 +208,7 @@ func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) 
 	if err != nil {
 		return "", "", err
 	}
-	return fmt.Sprintf("would land: %s%s: %s commit(s), merges clean", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), strings.TrimSpace(string(out)), nil
+	return fmt.Sprintf("tip merges clean: %s%s: %s commit(s)", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), strings.TrimSpace(string(out)), nil
 }
 
 func hasV2ReviewNotes(ctx context.Context, dir string) bool {
