@@ -54,10 +54,10 @@ func agentsSpec() *helptext.Node {
 			boolFlag("roster"), boolFlag("watch"), flag("history"), flag("tail"), boolFlag("peek"), boolFlag("join"),
 			flag("chat")}},
 		"mcp":    {Flags: []helptext.Flag{flag("from")}},
-		"status": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("all"), formatFlag()}},
-		"result": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("f"), boolFlag("events"), flag("after"), flag("save"),
+		"status": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("all"), formatFlag()}},
+		"result": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("f"), boolFlag("events"), flag("after"), flag("save"),
 			flag("head"), boolFlag("verdict"), flag("lines"), formatFlag()}},
-		"cancel": {Flags: []helptext.Flag{valuedFlag("agent", agent.RosterNames), boolFlag("lost"), boolFlag("dry-run"), formatFlag()}},
+		"cancel": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("lost"), boolFlag("dry-run"), formatFlag()}},
 		"wait":   {Flags: []helptext.Flag{flag("timeout"), boolFlag("progress"), formatFlag()}},
 		"brief":  {Flags: []helptext.Flag{flag("task"), flag("own"), flag("mode"), valuedFlag("role", agent.RoleIDs), flag("objective"), flag("context"), flag("method"), flag("acceptance"), flag("report"), flag("agent"), flag("verify"), flag("plan-task"), flag("shape"), flag("name"), flag("description"), flag("trigger"), flag("non-trigger"), flag("task-case"), flag("not-for"), flag("reference"), flag("from"), boolFlag("synthesis-schema"), boolFlag("write"), valuedFlag("tier", agent.TierNames), valuedFlag("codemode", func() []string { return []string{"true", "false"} }), boolFlag("path")}},
 	}}

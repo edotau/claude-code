@@ -58,6 +58,9 @@
       "type": "string"
     },
     "agent": {
+      "not": {
+        "const": "pi"
+      },
       "type": "string"
     },
     "agents": {

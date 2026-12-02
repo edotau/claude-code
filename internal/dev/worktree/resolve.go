@@ -626,9 +626,9 @@ func newOperationID() string {
 	return "op-" + hex.EncodeToString(b)
 }
 
-// ResolveAgents are the --resolve-agent values: registered roster agents whose tools run natively.
+// ResolveAgents are the --resolve-agent values: selectable roster agents whose tools run natively.
 func ResolveAgents() []string {
-	return slices.DeleteFunc(agentid.All(), func(a string) bool {
+	return slices.DeleteFunc(agentid.Selectable(), func(a string) bool {
 		s, ok := agent.LookupSchema(a)
 		return !ok || s.CLI.Caps.Tools != agent.Native
 	})

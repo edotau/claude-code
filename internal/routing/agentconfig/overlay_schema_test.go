@@ -37,6 +37,7 @@ var settingLimits = map[string]obj{
 	"codemode":      {"enum": []string{"off", "on", "only"}},
 	"budgetUSD":     {"exclusiveMinimum": 0},
 	"budgetCredits": {"minimum": 30},
+	"agent":         {"not": obj{"const": agentid.Pi}},
 	"pool":          {"enum": providers.PoolNames},
 	"tier":          {"enum": []string{"fast", "standard", "deep"}},
 	"timeout":       {"pattern": durationPattern, "description": "Go duration, e.g. 9m30s"},
