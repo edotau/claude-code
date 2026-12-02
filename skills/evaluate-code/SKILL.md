@@ -118,6 +118,10 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   prints "a round goes on once N completed"). A typed `--reviewers`, a sharded round and `--phase final` wait for all.
 - **Stage times:** the ledger's `stages` lists each stage's wall time in run order (`simplify`, `review N`, `fix N`,
   `land-test`, `recheck`, `land`); `claude-code review round <ledger>` prints them as one `stages:` line.
+- **Compete (`--compete N`, default off):** from round N the fix pass runs two fixers at once, each in its own
+  worktree of the lane's HEAD: one patches, one rewrites the shared mechanism. A candidate whose fixer or static gate
+  fails is dropped; with two left, the round's first reviewer picks one and its patch is applied to the lane. `2` suits
+  findings that survived a fix pass; it doubles that pass's fix tokens.
 - **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
   finding returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan`
   leaf command; the owning session decides from its recommendation and logs `DECISION:`.

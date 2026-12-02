@@ -57,6 +57,7 @@ type ReviewLoopOptions struct {
 	Paths, Args               []string
 	DryRun, Background        bool
 	Fix                       fixBar // --fix: the least severe level still fixed; zero is the default bar
+	Compete                   int    // --compete N: from round N the fix pass is two fixers, a judge picks one; 0 = off
 	Simplify                  bool   // the simplify stage, run to completion before round 1's review
 	Job                       string // internal: the job record a detached loop closes
 	Reserved                  string // internal, bench: the commit sha whose loop slot the post-commit worker reserved
@@ -641,19 +642,7 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 	fixRoot := cmp.Or(d.conceptDir, d.root)
 	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	before := contentSnapshot(fixRoot, fixFiles(d.conceptRel, open))
-	var outs []fixOutcome
-	var err error
-	var generated map[string]string
-	if len(open) <= 4 {
-		generated = generatedSnapshot(d.root)
-		outs, err = d.fixOnce(ctx, stat, open)
-	} else {
-		outs, err = d.triage(ctx, stat, open, fixRoot, before)
-		if err == nil {
-			generated = generatedSnapshot(d.root)
-			err = editFixes(ctx, d, stat, open, outs)
-		}
-	}
+	outs, generated, err := editFindings(ctx, d, stat, open, fixRoot, before, dirtyErr == nil && len(dirty) == 0)
 	if generated != nil && d.conceptDir == "" { // after any edit attempt, a failed fixer's surviving edits included
 		err = errors.Join(err, refreshGenerated(d.root, generated))
 	}
@@ -700,7 +689,7 @@ func diffFiles(ctx context.Context, cwd, base string) ([]string, error) {
 func (d *reviewLoop) triage(ctx context.Context, stat *loopRoundStat, open []roundFinding, fixRoot string,
 	before map[string]string) ([]fixOutcome, error) {
 	loopLogf("triage %d finding(s) on %s", len(open), d.fixer)
-	outs, usage, err := d.runFixer(triagePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
+	outs, usage, err := d.runFixer(d.root, triagePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
 	addFixTokens(d.job, stat, usage)
 	if err != nil {
 		return nil, err
@@ -729,7 +718,7 @@ func editFixes(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []r
 	}
 	loopLogf("fixing %d finding(s) on %s", len(fixes), d.fixer)
 	check := d.conceptOnly(ctx)
-	_, usage, err := d.runFixer(editPrompt(d.root, d.lens.concept, fixes, plans), false)
+	_, usage, err := d.runFixer(d.root, editPrompt(d.root, d.lens.concept, fixes, plans), false)
 	addFixTokens(d.job, stat, usage)
 	if err == nil {
 		err = check()
@@ -743,12 +732,12 @@ func addFixTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
 }
 
 // runFixer dispatches one fixer ask; typed asks return their per-finding outcomes, the edit ask none.
-func (d *reviewLoop) runFixer(prompt string, typed bool) ([]fixOutcome, wire.Usage, error) {
+func (d *reviewLoop) runFixer(root, prompt string, typed bool) ([]fixOutcome, wire.Usage, error) {
 	schema := ""
 	if typed && nativeSchema(d.fixer) {
 		schema = fixOutcomesSchema
 	}
-	env, err := askLeaf(d.fixer, d.root, agent.WithFix(prompt, cmp.Or(d.o.Fix, defaultFixBar)), schema)
+	env, err := askLeaf(d.fixer, root, agent.WithFix(prompt, cmp.Or(d.o.Fix, defaultFixBar)), schema)
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}

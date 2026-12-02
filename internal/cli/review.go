@@ -155,6 +155,7 @@ func reviewLoop(args []string) int {
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
 	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
 	fs.BoolVar(&o.Land, "land", false, "land a clean reviewed linked worktree")
+	fs.IntVar(&o.Compete, "compete", 0, "from this round two fixers compete, a judge picks (0 off)")
 	fs.StringVar(&o.ResolveAgent, "resolve-agent", "", "land: conflict resolver (default fixer)")
 	registerReviewScope(fs, reviewScopeOf(&o), loopScopeHelp())
 	fs.BoolVar(&o.Simplify, "simplify", true, "other diff: before round 1 (default true)")
@@ -305,7 +306,7 @@ func reviewSpec() *helptext.Node {
 		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
 		helptext.ValuedFlag("phase", func() []string { return []string{"other", "self", "final"} }),
 		helptext.Plain("reviewers"), helptext.Plain("fix"),
-		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"),
+		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"), helptext.Plain("compete"),
 		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),
 		helptext.Plain("concept"), helptext.Plain("lens"), helptext.BoolFlag("simplify"),

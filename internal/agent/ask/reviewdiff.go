@@ -269,7 +269,7 @@ func deltaReviewAt(ctx context.Context, root, previous, target string, full []by
 func (d *reviewLoop) fixOnce(ctx context.Context, stat *loopRoundStat, open []roundFinding) ([]fixOutcome, error) {
 	loopLogf("fixing %d finding(s) on %s", len(open), d.fixer)
 	check := d.conceptOnly(ctx)
-	outs, usage, err := d.runFixer(fixOncePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
+	outs, usage, err := d.runFixer(d.root, fixOncePrompt(d.root, d.lens.concept, open, nativeSchema(d.fixer)), true)
 	addFixTokens(d.job, stat, usage)
 	if err == nil {
 		err = check()
@@ -289,6 +289,25 @@ func fixOncePrompt(root, concept string, open []roundFinding, native bool) strin
 	}
 	return prompt + "Check with compile and vet only; " + fixerNoTests +
 		" Never git stash, checkout, reset, restore or commit. Report one outcome for every id after editing.\n"
+}
+
+// editFindings is a round's fix pass: compete from round --compete on, one ask for few findings, else triage and edit.
+func editFindings(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []roundFinding, fixRoot string,
+	before map[string]string, clean bool) (outs []fixOutcome, generated map[string]string, err error) {
+	switch {
+	case d.o.Compete > 0 && stat.N >= d.o.Compete && d.conceptDir == "" && clean: // candidates start from HEAD: uncommitted edits are not in it
+		generated = generatedSnapshot(d.root)
+		outs, err = competeFix(ctx, d, stat, open)
+	case len(open) <= 4:
+		generated = generatedSnapshot(d.root)
+		outs, err = d.fixOnce(ctx, stat, open)
+	default:
+		if outs, err = d.triage(ctx, stat, open, fixRoot, before); err == nil {
+			generated = generatedSnapshot(d.root)
+			err = editFixes(ctx, d, stat, open, outs)
+		}
+	}
+	return outs, generated, err
 }
 
 // diffReports runs the selected reviewers or marks an empty diff not run.

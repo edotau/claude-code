@@ -1,13 +1,21 @@
 package ask
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent/pipeline"
+	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
 
@@ -225,4 +233,113 @@ func (d *reviewLoop) landStageRun(ctx context.Context, _ pipeline.ExecRequest) (
 		}
 	}
 	return passed, nil
+}
+
+// fixStrategies are the compete pass's briefs: the usual narrow patch, and the rewrite a returning finding calls for.
+var fixStrategies = []struct{ name, brief string }{
+	{"patch", "Strategy: make the smallest edit that resolves each finding."},
+	{"rewrite", "Strategy: these findings survived an earlier fix pass; rewrite the mechanism they share, do not patch it again."},
+}
+
+// fixCandidate is one strategy's result: its worktree, the patch it made against the lane's HEAD and its outcomes.
+type fixCandidate struct {
+	name, dir, patch string
+	outs             []fixOutcome
+	usage            wire.Usage
+	err              error
+}
+
+// competeFix runs each strategy in its own worktree of the lane's HEAD at once and applies the winner's patch.
+func competeFix(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []roundFinding) ([]fixOutcome, error) {
+	head, err := gitx.New(d.root).RevParse(ctx, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	cands := make([]fixCandidate, len(fixStrategies))
+	var wg sync.WaitGroup
+	for i, s := range fixStrategies {
+		wg.Go(func() { cands[i] = runCandidate(ctx, d, s.name, s.brief, head, open) })
+	}
+	wg.Wait()
+	var passed []fixCandidate
+	for _, c := range cands {
+		defer removeResolverWorktree(context.WithoutCancel(ctx), d.root, c.dir)
+		addFixTokens(d.job, stat, c.usage)
+		if c.err != nil {
+			loopLogf("compete: %s dropped: %v", c.name, c.err)
+			continue
+		}
+		passed = append(passed, c)
+	}
+	if len(passed) == 0 {
+		return nil, errors.New("compete: no candidate fixed the findings and passed the static gate")
+	}
+	win := passed[0]
+	if len(passed) > 1 {
+		win = passed[judgeCandidates(d, stat, open, passed)]
+	}
+	loopLogf("compete: %s wins of %d candidate(s)", win.name, len(passed))
+	return win.outs, applyPatch(ctx, d.root, win.patch)
+}
+
+// runCandidate fixes the findings under one strategy in a fresh worktree; err is set when the fixer or the gate failed.
+func runCandidate(ctx context.Context, d *reviewLoop, name, brief, head string, open []roundFinding) fixCandidate {
+	c := fixCandidate{name: name}
+	_, main := paths.CheckoutOf(d.root)
+	dir := filepath.Join(paths.LaneRoot(main), ".compete", filepath.Base(d.root)+"-"+name+"-"+head[:min(12, len(head))])
+	if c.err = os.MkdirAll(filepath.Dir(dir), 0o755); c.err != nil {
+		return c
+	}
+	removeResolverWorktree(ctx, d.root, dir) // a killed earlier pass may have left this candidate behind
+	if _, c.err = gitx.New(d.root).Write(ctx, "worktree", "add", "--detach", dir, head); c.err != nil {
+		return c
+	}
+	c.dir = dir
+	prompt := fixOncePrompt(dir, "", open, nativeSchema(d.fixer)) + brief + "\n"
+	if c.outs, c.usage, c.err = d.runFixer(dir, prompt, true); c.err != nil {
+		return c
+	}
+	if c.err = (simplifyStage{root: dir, cwd: dir, base: head, fixer: d.fixer}).gate(ctx); c.err != nil {
+		return c
+	}
+	if _, c.err = gitx.New(dir).Write(ctx, "add", "-A"); c.err == nil {
+		c.patch, c.err = gitReadRaw(ctx, dir, "diff", "--cached", "--binary", "HEAD")
+	}
+	return c
+}
+
+// judgeCandidates asks the round's first reviewer, not of the fixer's family, which patch to keep; else the first.
+func judgeCandidates(d *reviewLoop, stat *loopRoundStat, open []roundFinding, cs []fixCandidate) int {
+	var b strings.Builder
+	b.WriteString("Mode: read-only review\n\nCandidate patches fix the findings below. Pick the one that resolves more of " +
+		"them correctly with less risk; edit nothing.\n\nFindings:\n")
+	writeFindings(&b, open, nil)
+	for i, c := range cs {
+		fmt.Fprintf(&b, "\nCandidate %d:\n%s\n", i+1, c.patch)
+	}
+	b.WriteString("\nEnd your answer with the candidate's number alone on the last line.\n")
+	env, err := askLeaf(reviewerList(d)[0].Agent, d.root, b.String(), "")
+	addFixTokens(d.job, stat, derefUsage(env.Usage))
+	last := strings.TrimSpace(env.Answer)
+	last = strings.TrimSpace(last[strings.LastIndexByte(last, '\n')+1:])
+	for i := range cs {
+		if err == nil && env.Error == nil && last == strconv.Itoa(i+1) {
+			return i
+		}
+	}
+	loopLogf("compete: the judge named no candidate; keeping %s", cs[0].name)
+	return 0
+}
+
+// applyPatch applies a candidate's patch to the lane, whose tree is the HEAD the patch was made against.
+func applyPatch(ctx context.Context, root, patch string) error {
+	if strings.TrimSpace(patch) == "" { // a candidate may contest every finding
+		return nil
+	}
+	cmd := gitx.New(root).Command(ctx, false, "apply", "--whitespace=nowarn")
+	cmd.Stdin = strings.NewReader(patch)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("compete: apply the winning patch: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }
