@@ -66,7 +66,7 @@ func fileEdges(root, abs, text string) []LinkEdge {
 func lineLinks(line string) [][2]string {
 	var out [][2]string
 	if m := mdRefDefRe.FindStringSubmatch(line); m != nil { // `[g]: rules/guide.md` links its label to the file
-		return append(out, [2]string{m[1], strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")}) // `<path>` form
+		return append(out, [2]string{m[1], m[2]})
 	}
 	for _, ix := range mdLinkRe.FindAllStringSubmatchIndex(line, -1) {
 		if ix[0] > 0 && line[ix[0]-1] == '!' {
@@ -112,6 +112,7 @@ func proseLines(text string) []string {
 
 // resolveLink returns the repo-relative target of a relative link, or false for URLs, absolute and outside paths.
 func resolveLink(root, abs, link string) (string, bool) {
+	link = strings.TrimSuffix(strings.TrimPrefix(link, "<"), ">") // the `<path>` destination form
 	target, _, _ := strings.Cut(link, "#")
 	target, _, _ = strings.Cut(target, "?") // a query string is not part of the file path
 	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, ":") {

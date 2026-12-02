@@ -192,9 +192,9 @@ func protectTaskContinuations(lines []string) []string {
 	return lines
 }
 
-// removeNotes drops every claim, partly-landed, reopened and lane comment across t's line span.
+// removeNotes drops every claim, partly-landed, reopened, lane and IN_PROGRESS mark across t's line span.
 func removeNotes(lines []string, t Task) []string {
-	for _, re := range []*regexp.Regexp{partialRe(), reopenRe(), laneRe()} {
+	for _, re := range []*regexp.Regexp{partialRe(), reopenRe(), laneRe(), progressRe()} { // a claim clear keeps IN_PROGRESS
 		lines = dropComments(lines, t, re)
 	}
 	return removeClaims(lines, t)

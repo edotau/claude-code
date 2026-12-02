@@ -73,9 +73,7 @@ var (
 	idLetter   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Z]\d+(?:\.\d+[a-z]?)?\b`) }) // S1, R2.1; D<n> stays a decision
 	idLane     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+(?:\.\d+)*[a-z]?\b`) })
 	datedName  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-.*\.md$`) })
-	claimRe    = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)<!--\s*(?:working|finished):.*?-->|\s*—\s*IN_PROGRESS\b`)
-	})
+	claimRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*(?:working|finished):.*?-->`) })
 	progressRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\s*—\s*IN_PROGRESS\b`) })
 	partialRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<!--\s*partly landed:\s*(.*?)\s*-->`) })
 	reopenRe   = sync.OnceValue(func() *regexp.Regexp {

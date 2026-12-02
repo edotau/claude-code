@@ -431,7 +431,7 @@ func ClearPlanClaim(cwd, id string) error {
 	for _, c := range planCands(cwd, string(claimed)) {
 		for _, t := range c.parsed.Tasks {
 			if strings.Contains(t.Claim, " "+id+" ") {
-				errs = append(errs, clearKeepingMark(c.plan, t, id))
+				errs = append(errs, plans.ClearClaimOwned(c.plan, taskKey(t), " "+id+" ")) // keeps IN_PROGRESS (R1)
 			}
 		}
 	}
@@ -442,16 +442,6 @@ func ClearPlanClaim(cwd, id string) error {
 		return fmt.Errorf("plan-claim: release: %w", err)
 	}
 	return nil
-}
-
-// clearKeepingMark clears t's claim by id; the clear drops IN_PROGRESS, which only a done tick or strike may.
-func clearKeepingMark(plan string, t plans.Task, id string) error {
-	err := plans.ClearClaimOwned(plan, taskKey(t), " "+id+" ")
-	if !t.InProgress {
-		return err
-	}
-	_, merr := plans.MarkInProgress(plan, taskKey(t))
-	return errors.Join(err, merr)
 }
 
 // hasClaimInRecentPlans checks whether any dated plan in cwd's or config's plans home holds a claim for id.
