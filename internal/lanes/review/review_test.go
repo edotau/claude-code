@@ -142,3 +142,38 @@ func TestStoreRecordConcurrent(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreLegacyNotesFallbackAndPerPatchRef(t *testing.T) {
+	dir, base, tip := initTestRepo(t)
+	s := NewStore(dir)
+	ctx := context.Background()
+
+	pid, err := s.PatchID(ctx, base, tip)
+	if err != nil {
+		t.Fatalf("PatchID: %v", err)
+	}
+	// Write a legacy git note directly and verify Recorded falls back to it.
+	keyOID, err := s.keyBlobOID(ctx, pid)
+	if err != nil {
+		t.Fatalf("keyBlobOID: %v", err)
+	}
+	runGitTest(t, dir, "notes", "--ref="+NotesRef, "add", "-f", "-m",
+		fmt.Sprintf(`{"patch_id":%q,"clean":true,"round":1}`, pid), keyOID)
+	got, ok, err := s.Recorded(ctx, pid)
+	if err != nil || !ok || !got.Clean {
+		t.Fatalf("legacy Recorded = (%+v, %v, %v); want clean", got, ok, err)
+	}
+
+	// Recording writes a per-patch-id ref under VerdictRefPrefix.
+	if err := s.Record(ctx, tip, Verdict{PatchID: pid, Clean: true, Round: 2}); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	ref := VerdictRefPrefix + patchRefSlug(pid)
+	if oid := runGitTest(t, dir, "rev-parse", "--verify", ref); oid == "" {
+		t.Fatalf("expected ref %s to exist", ref)
+	}
+	got, ok, err = s.Recorded(ctx, pid)
+	if err != nil || !ok || got.Round != 2 {
+		t.Fatalf("per-patch ref Recorded = (%+v, %v, %v); want round 2", got, ok, err)
+	}
+}

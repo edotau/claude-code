@@ -1,4 +1,4 @@
-// Package review stores review verdicts in Git notes keyed by stable patch-id.
+// Package review stores review verdicts in per-patch-id Git refs with legacy notes fallback.
 package review
 
 import (
@@ -7,19 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-const notesLockTimeout = 5 * time.Second
+// VerdictRefPrefix is the Git ref namespace storing per-patch-id review verdicts.
+const VerdictRefPrefix = "refs/lanes-review/"
 
-// NotesRef is the Git notes reference storing review verdicts.
+// NotesRef is the legacy Git notes reference storing review verdicts.
 const NotesRef = "refs/notes/lanes-review"
 
 // keyPrefix namespaces patch-ids hashed into synthetic Git note target blobs.
@@ -36,7 +35,7 @@ type Verdict struct {
 	CommitOID    string    `json:"commit_oid,omitempty"`
 }
 
-// Store reads and writes review verdicts in a Git repository's notes ref.
+// Store reads and writes review verdicts in a Git repository's refs.
 type Store struct {
 	Dir string
 }
@@ -69,9 +68,10 @@ func (s *Store) PatchID(ctx context.Context, base, tip string) (string, error) {
 	return string(fields[0]), nil
 }
 
-// Record stores v as a JSON Git note under NotesRef keyed by v.PatchID.
+// Record stores v as a JSON blob pointed to by VerdictRefPrefix + slug(v.PatchID).
 func (s *Store) Record(ctx context.Context, commitOID string, v Verdict) error {
-	if v.PatchID == "" {
+	slug := patchRefSlug(v.PatchID)
+	if slug == "" {
 		return errors.New("review: verdict patch-id is required")
 	}
 	if v.CommitOID == "" {
@@ -84,58 +84,66 @@ func (s *Store) Record(ctx context.Context, commitOID string, v Verdict) error {
 	if err != nil {
 		return fmt.Errorf("review marshal verdict: %w", err)
 	}
-	keyOID, err := s.keyBlobOID(ctx, v.PatchID, true)
+	out, err := s.runGit(ctx, true, raw, "hash-object", "-w", "--stdin")
 	if err != nil {
-		return err
+		return fmt.Errorf("review write verdict blob: %w", err)
 	}
-	return s.withNotesLock(ctx, func() error {
-		if _, err := s.runGit(ctx, true, nil, "notes", "--ref="+NotesRef, "add", "-f", "-m", string(raw), keyOID); err != nil {
-			return fmt.Errorf("review record note: %w", err)
-		}
-		return nil
-	})
-}
-
-func (s *Store) withNotesLock(ctx context.Context, fn func() error) error {
-	out, err := s.runGit(ctx, false, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return fn() // fallback if common git dir is unavailable
-	}
-	lockPath := filepath.Join(strings.TrimSpace(string(out)), "lanes", "review-notes.lock")
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return fmt.Errorf("review notes lock dir: %w", err)
-	}
-	ran, err := paths.TryFileLock(lockPath, notesLockTimeout, fn)
-	if err != nil {
-		return err
-	}
-	if !ran {
-		return errors.New("review record note: notes lock busy")
+	blobOID := strings.TrimSpace(string(out))
+	refName := VerdictRefPrefix + slug
+	if err := refs.UpdateDirect(ctx, s.Dir, refs.Update{Op: refs.OpUpdate, Ref: refName, NewOID: blobOID}); err != nil {
+		return fmt.Errorf("review update verdict ref: %w", err)
 	}
 	return nil
 }
 
 // Recorded looks up the verdict stored for patchID, returning (zero, false, nil) if none exists.
 func (s *Store) Recorded(ctx context.Context, patchID string) (Verdict, bool, error) {
-	if patchID == "" {
+	slug := patchRefSlug(patchID)
+	if slug == "" {
 		return Verdict{}, false, nil
 	}
-	keyOID, err := s.keyBlobOID(ctx, patchID, false)
+	out, err := s.runGit(ctx, false, nil, "cat-file", "blob", VerdictRefPrefix+slug)
+	if err == nil {
+		return decodeVerdict(out)
+	}
+	if !isMissingObject(err) {
+		return Verdict{}, false, fmt.Errorf("review read verdict ref: %w", err)
+	}
+	return s.recordedLegacyNote(ctx, patchID)
+}
+
+func (s *Store) recordedLegacyNote(ctx context.Context, patchID string) (Verdict, bool, error) {
+	keyOID, err := s.keyBlobOID(ctx, patchID)
 	if err != nil {
 		return Verdict{}, false, err
 	}
 	out, err := s.runGit(ctx, false, nil, "notes", "--ref="+NotesRef, "show", keyOID)
 	if err != nil {
-		if isMissingNote(err) {
+		if isMissingObject(err) {
 			return Verdict{}, false, nil
 		}
 		return Verdict{}, false, fmt.Errorf("review show note: %w", err)
 	}
+	return decodeVerdict(out)
+}
+
+func decodeVerdict(raw []byte) (Verdict, bool, error) {
 	var v Verdict
-	if err := json.Unmarshal(out, &v); err != nil {
-		return Verdict{}, false, fmt.Errorf("review decode note: %w", err)
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return Verdict{}, false, fmt.Errorf("review decode verdict: %w", err)
 	}
 	return v, true, nil
+}
+
+func patchRefSlug(patchID string) string {
+	if strings.TrimSpace(patchID) == "" {
+		return ""
+	}
+	slug := refs.TargetSlug(patchID)
+	if slug == "HEAD" && strings.TrimSpace(patchID) != "HEAD" {
+		return ""
+	}
+	return slug
 }
 
 // RecordedForRange computes PatchID(base, tip) and returns any recorded verdict for it.
@@ -147,12 +155,8 @@ func (s *Store) RecordedForRange(ctx context.Context, base, tip string) (Verdict
 	return s.Recorded(ctx, patchID)
 }
 
-func (s *Store) keyBlobOID(ctx context.Context, patchID string, write bool) (string, error) {
-	args := []string{"hash-object", "--stdin"}
-	if write {
-		args = []string{"hash-object", "-w", "--stdin"}
-	}
-	out, err := s.runGit(ctx, write, []byte(keyPrefix+patchID), args...)
+func (s *Store) keyBlobOID(ctx context.Context, patchID string) (string, error) {
+	out, err := s.runGit(ctx, false, []byte(keyPrefix+patchID), "hash-object", "--stdin")
 	if err != nil {
 		return "", fmt.Errorf("review hash key: %w", err)
 	}
@@ -198,12 +202,15 @@ func (e *gitError) Error() string {
 
 func (e *gitError) Unwrap() error { return e.err }
 
-func isMissingNote(err error) bool {
+func isMissingObject(err error) bool {
 	var ge *gitError
 	var ee *exec.ExitError
 	if !errors.As(err, &ge) || !errors.As(err, &ee) {
 		return false
 	}
 	msg := strings.ToLower(ge.stderr)
-	return strings.Contains(msg, "no note found") || strings.Contains(msg, "unable to read") || strings.Contains(msg, "not a valid object")
+	return strings.Contains(msg, "no note found") ||
+		strings.Contains(msg, "unable to read") ||
+		strings.Contains(msg, "not a valid object") ||
+		strings.Contains(msg, "bad file")
 }
