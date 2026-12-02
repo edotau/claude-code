@@ -219,7 +219,11 @@ func (t *Train) queueWithParents(ctx context.Context, headOID string, items []Qu
 	for _, e := range entries {
 		byRef[e.Ref] = e.OID
 		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
-			if anc, aerr := t.git.IsAncestor(ctx, e.OID, headOID); aerr == nil && anc {
+			anc, aerr := t.git.IsAncestor(ctx, e.OID, headOID)
+			if aerr != nil {
+				return nil, nil, fmt.Errorf("train: check landed ancestry for %s: %w", lane, aerr)
+			}
+			if anc {
 				available[lane] = ""
 			}
 		}
@@ -300,24 +304,28 @@ func orderQueueParents(items []QueueItem) []QueueItem {
 	return ordered
 }
 
-func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available map[string]string) bool {
+func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available map[string]string) (bool, error) {
 	for _, parent := range it.Parents {
 		gotTip, ok := available[parent]
 		if !ok {
-			return false
+			return false, nil
 		}
 		wantTip := it.ParentTips[parent]
 		if wantTip == "" || gotTip == wantTip {
 			continue
 		}
 		if gotTip == "" {
-			return false
+			return false, nil
 		}
-		if anc, err := t.git.IsAncestor(ctx, wantTip, gotTip); err != nil || !anc {
-			return false
+		anc, err := t.git.IsAncestor(ctx, wantTip, gotTip)
+		if err != nil {
+			return false, fmt.Errorf("train: check parent %s tip for %s: %w", parent, it.Lane, err)
+		}
+		if !anc {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 func parseQueueRefSuffix(suffix string) (int64, string) {

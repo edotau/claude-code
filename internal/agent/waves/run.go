@@ -445,7 +445,7 @@ func (ls laneSet) recordParents(ctx context.Context, mainDir, name string, block
 		}
 	}
 	if len(parents) == 0 {
-		return nil
+		return refs.UpdateDirect(ctx, mainDir, refs.Update{Op: refs.OpDelete, Ref: refs.ParentRef(name)})
 	}
 	cmd := gitx.New(mainDir).Command(ctx, false, "hash-object", "-w", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(parents, "\n") + "\n")

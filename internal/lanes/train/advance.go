@@ -181,7 +181,11 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 		if ctx.Err() != nil {
 			return replayed, landed, ejected, ctx.Err()
 		}
-		if !t.parentsAvailable(ctx, it, available) {
+		ok, err := t.parentsAvailable(ctx, it, available)
+		if err != nil {
+			return replayed, landed, ejected, err
+		}
+		if !ok {
 			continue
 		}
 		if t.isAlreadyLanded(ctx, newHeadOID, it) {

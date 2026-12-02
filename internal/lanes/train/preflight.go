@@ -34,7 +34,11 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		if !t.parentsAvailable(ctx, it, available) {
+		ok, err := t.parentsAvailable(ctx, it, available)
+		if err != nil || !ok {
+			if err != nil {
+				return res, err
+			}
 			continue
 		}
 		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
@@ -47,28 +51,32 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 			available[refs.TargetSlug(it.Lane)] = it.TipOID
 			continue
 		}
-		if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
-			out, err := t.ejectQueued(ctx, it, Outcome{Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true})
-			if err != nil {
-				return res, err
-			}
-			res.ejected = append(res.ejected, out)
+		next, ej, err := t.stageOneItem(ctx, cur, it)
+		if err != nil {
+			return res, err
+		}
+		if ej != nil {
+			res.ejected = append(res.ejected, *ej)
 			continue
 		}
-		nextOID, out := t.stackOneCandidate(ctx, cur, it)
-		if out != nil {
-			ej, err := t.ejectQueued(ctx, it, *out)
-			if err != nil {
-				return res, err
-			}
-			res.ejected = append(res.ejected, ej)
-			continue
-		}
-		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
+		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: next})
 		available[refs.TargetSlug(it.Lane)] = it.TipOID
-		cur = nextOID
+		cur = next
 	}
 	return res, nil
+}
+
+func (t *Train) stageOneItem(ctx context.Context, cur string, it QueueItem) (string, *Outcome, error) {
+	if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
+		out, err := t.ejectQueued(ctx, it, Outcome{Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true})
+		return "", &out, err
+	}
+	nextOID, out := t.stackOneCandidate(ctx, cur, it)
+	if out != nil {
+		ej, err := t.ejectQueued(ctx, it, *out)
+		return "", &ej, err
+	}
+	return nextOID, nil, nil
 }
 
 // dedupQueueItems keeps only the newest queue item per lane and deletes all earlier stale refs.
