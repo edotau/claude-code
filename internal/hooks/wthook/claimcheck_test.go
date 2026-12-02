@@ -152,13 +152,15 @@ func TestClaimCheck(t *testing.T) {
 
 // TestClaimCheckOwnPidNewSlug: after /clear or a resume the same pid files under a new slug; that is no peer.
 func TestClaimCheckOwnPidNewSlug(t *testing.T) {
+	repo := claimFixture(t)
 	for _, tc := range []struct {
 		name     string
 		checkPid int
 		wantNote bool
 	}{{"same pid, new session", liveOwner, false}, {"other pid, other session", checkerOwner, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := claimFixture(t)
+			resetClaimCase(t)
+			_ = os.Remove(seenFile("NEW"))
 			claimEdit(t, repo, liveOwner, "OLD", "a.txt")
 			useClaimOwner(t, tc.checkPid)
 			r := ClaimCheck(claimInput(t, map[string]any{"session_id": "NEW", "cwd": repo, "tool_name": "Edit",
@@ -444,6 +446,7 @@ func TestGitGatesMatchUngated(t *testing.T) {
 	files, _ := filepath.Glob("*_test.go")
 	more, _ := filepath.Glob("../docs/*_test.go")
 	n := 0
+	seen := map[string]bool{}
 	for _, f := range append(files, more...) {
 		file, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
 		if err != nil {
@@ -458,6 +461,10 @@ func TestGitGatesMatchUngated(t *testing.T) {
 			if err != nil {
 				return true
 			}
+			if seen[s] {
+				return true
+			}
+			seen[s] = true
 			for _, g := range []*core.Gated{gitStageCmd, core.GitCommitCmd()} {
 				if g.MatchString(s) != g.Regexp().MatchString(s) {
 					t.Errorf("%s: gate changes the verdict on %q", g, s)
@@ -606,18 +613,23 @@ var lanesCases = []struct {
 
 // TestClaimCheckLanesMode: lanes mode refuses tracked edits and stages in the live checkout only; a lane stays open.
 func TestClaimCheckLanesMode(t *testing.T) {
-	for _, tc := range lanesCases {
+	repo := claimFixture(t) // one repo and one lane serve every row; each row resets the files it touches
+	t.Setenv("CLAUDE_CONFIG_DIR", repo)
+	laneRoot := filepath.Join(paths.Real(t.TempDir()), "lane")
+	hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", laneRoot)
+	for i, tc := range lanesCases {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := claimFixture(t)
-			t.Setenv("CLAUDE_CONFIG_DIR", repo)
 			t.Setenv(worktreeModeEnv, tc.mode)
 			root := repo
 			if tc.lane {
-				root = filepath.Join(paths.Real(t.TempDir()), "lane")
-				hosttest.In(t, repo, "worktree", "add", "-q", "-b", "lane", root)
+				root = laneRoot
 			}
+			t.Cleanup(func() {
+				hosttest.In(t, root, "checkout", "-q", "--", "a.txt")
+				_ = os.Remove(filepath.Join(root, "new.txt"))
+			})
 			hosttest.WriteRel(t, root, tc.file, "edited\n")
-			in := map[string]any{"session_id": "S", "cwd": root, "agent_id": tc.agent, "tool_name": "Edit",
+			in := map[string]any{"session_id": "S" + strconv.Itoa(i), "cwd": root, "agent_id": tc.agent, "tool_name": "Edit",
 				"tool_input": map[string]any{"file_path": filepath.Join(root, tc.file)}}
 			if tc.cmd != "" {
 				in["tool_name"], in["tool_input"] = "Bash", map[string]any{"command": tc.cmd}
@@ -639,6 +651,9 @@ func TestClaimCheckLanesMode(t *testing.T) {
 
 // TestClaimCheckLanesGitFailureWarns: lanes mode fails open when git breaks or the budget ends, with a warning.
 func TestClaimCheckLanesGitFailureWarns(t *testing.T) {
+	repo := claimFixture(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", repo)
+	t.Setenv(worktreeModeEnv, "lanes")
 	for _, tc := range []struct {
 		name string
 		arm  func(t *testing.T)
@@ -657,9 +672,6 @@ func TestClaimCheckLanesGitFailureWarns(t *testing.T) {
 	} {
 		for _, cmd := range []string{"", "git add a.txt"} {
 			t.Run(tc.name+" "+cmd, func(t *testing.T) {
-				repo := claimFixture(t)
-				t.Setenv("CLAUDE_CONFIG_DIR", repo)
-				t.Setenv(worktreeModeEnv, "lanes")
 				hosttest.WriteRel(t, repo, "a.txt", "edited\n")
 				in := map[string]any{"session_id": "S", "cwd": repo, "tool_name": "Edit",
 					"tool_input": map[string]any{"file_path": filepath.Join(repo, "a.txt")}}
