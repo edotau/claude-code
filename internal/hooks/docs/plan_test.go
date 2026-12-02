@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -679,9 +678,7 @@ func TestPlanGateCodexPatch(t *testing.T) {
 func TestPlanGateRewritesStrandedPlan(t *testing.T) {
 	cfg, _ := planGroupEnv(t, true)
 	repo := t.TempDir()
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, repo)
 	run := func(mode, path string) core.Result {
 		b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": repo, "permission_mode": mode,
 			"tool_input": map[string]string{"file_path": path, "content": "x"}})
@@ -720,9 +717,7 @@ func TestPlanGateRewritesStrandedPlan(t *testing.T) {
 func TestPlanGateFailsFastAndIgnoresPlanSubstrings(t *testing.T) {
 	cfg, _ := planGroupEnv(t, true)
 	repo := t.TempDir()
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, repo)
 	run := func(name string) core.Result {
 		b, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": repo,
 			"tool_input": map[string]string{"file_path": filepath.Join(repo, name), "content": "x"}})

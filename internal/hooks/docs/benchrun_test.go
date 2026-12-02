@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/core"
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -73,26 +75,31 @@ func noticeFor(t *testing.T, raw, name string) string {
 
 func benchRepo(t *testing.T) (dir, sha string) {
 	t.Helper()
-	dir = t.TempDir()
-	pkg := filepath.Join(dir, "pkg")
-	if err := os.MkdirAll(pkg, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for f, body := range map[string]string{"x.go": "package pkg\n", "x_test.go": "package pkg\nimport \"testing\"\nfunc BenchmarkX(b *testing.B) {}\n"} {
-		if err := os.WriteFile(filepath.Join(pkg, f), []byte(body), 0o644); err != nil {
+	benchTmpl.once.Do(func() {
+		tmpl, err := os.MkdirTemp("", "bench-tmpl-")
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "pkg"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"}} {
-		if out, err := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
-	}
-	out, err := exec.CommandContext(context.Background(), "git", "-C", dir, "rev-parse", "HEAD").Output()
-	if err != nil {
+		benchTmpl.dir = tmpl
+		hosttest.RepoAt(t, tmpl)
+		hosttest.WriteRel(t, tmpl, "pkg/x.go", "package pkg\n")
+		hosttest.WriteRel(t, tmpl, "pkg/x_test.go", "package pkg\nimport \"testing\"\nfunc BenchmarkX(b *testing.B) {}\n")
+		hosttest.In(t, tmpl, "add", "pkg")
+		hosttest.In(t, tmpl, "commit", "-qm", "x")
+		benchTmpl.sha = strings.TrimSpace(hosttest.In(t, tmpl, "rev-parse", "HEAD"))
+	})
+	dir = t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(benchTmpl.dir)); err != nil {
 		t.Fatal(err)
 	}
-	return dir, strings.TrimSpace(string(out))
+	return dir, benchTmpl.sha
+}
+
+// benchTmpl is the one repo benchRepo copies, so no test forks git init/add/commit; TestMain removes it.
+var benchTmpl struct {
+	once sync.Once
+	dir  string
+	sha  string
 }
 
 func TestBenchOnCommitQueuesBusyAndDeduplicates(t *testing.T) {
@@ -848,10 +855,10 @@ func TestBenchLandedQueuesEveryBenchedCommit(t *testing.T) {
 	assertLongLandingQueued(t, dir, merge, state)
 }
 
-// assertLongLandingQueued lands 21 benched commits then a benchmark deletion: only the newest stays queued.
+// assertLongLandingQueued lands several benched commits then a benchmark deletion: only the newest stays queued.
 func assertLongLandingQueued(t *testing.T, dir, from, state string) {
 	t.Helper()
-	for i := range 21 {
+	for i := range 3 { // the queue has no commit-count cap; three show "many" without 60 git forks
 		benchCommit(t, dir, "pkg/v"+strconv.Itoa(i)+".go")
 	}
 	benchGit(t, dir, "rm", "-q", "pkg/x_test.go")

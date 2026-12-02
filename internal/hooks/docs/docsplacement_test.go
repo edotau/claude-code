@@ -52,9 +52,7 @@ func TestDocsPlacementFirstDenial(t *testing.T) {
 	if err := os.MkdirAll(plans, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("git", "-C", plans, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, plans)
 	for _, c := range []struct {
 		name string
 		hook func(*core.Input, io.Writer) int
@@ -80,9 +78,7 @@ func TestDocsPlacementFirstDenial(t *testing.T) {
 func TestDocsPlacementPatchArgumentKeys(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := t.TempDir()
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, repo)
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("docs/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -384,9 +380,7 @@ func TestDocsPlacementPlanHomeUnderMemoryRepo(t *testing.T) {
 	if err := os.MkdirAll(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, repo)
 
 	var stderr bytes.Buffer
 	in := core.ParseInput(strings.NewReader(placementPayload(t, "Write", filepath.Join(repo, "NOTES.md"))))
@@ -407,9 +401,7 @@ func TestDocsPlacementPlanHomeUnderMemoryRepo(t *testing.T) {
 		}
 	}
 	store := filepath.Join(cfg, "memory")
-	if out, err := exec.Command("git", "-C", store, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v (%s)", err, out)
-	}
+	hosttest.RepoAt(t, store)
 	link := filepath.Join(cfg, "projects", "-x", "memory")
 	if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), os.Symlink(store, link)); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
@@ -429,8 +421,10 @@ func TestMain(m *testing.M) {
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
 	code := m.Run()
-	if tickTmpl.dir != "" {
-		_ = os.RemoveAll(tickTmpl.dir)
+	for _, dir := range []string{tickTmpl.dir, benchTmpl.dir} {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
 	}
 	hosttest.Cleanup()
 	cleanup()
