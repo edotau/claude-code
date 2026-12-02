@@ -396,6 +396,7 @@ func neverRecalled(now time.Time) []string {
 		}
 		data, err := readFile(p)
 		if err != nil {
+			out = append(out, fmt.Sprintf("archive/%s: not read, so not checked for never-recalled entries: %v", filepath.Base(p), err))
 			continue
 		}
 		_, blocks := archivedBlocks("conventions.md", string(data))
