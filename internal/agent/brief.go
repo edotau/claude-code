@@ -375,7 +375,7 @@ func WriteBrief(name, content string) (string, error) {
 		return "", fmt.Errorf("brief directory: %w", err)
 	}
 	now := time.Now()
-	if err := pruneBriefs(dir, now); err != nil {
+	if err := pruneBriefsAmortized(dir, now); err != nil {
 		return "", err
 	}
 	prefix := "claude-code-brief-" + now.Format("20060102")
@@ -450,6 +450,33 @@ func ReadOwnBrief(path, session string) (string, bool) {
 
 // briefMaxAge is how old a brief file gets before the sweep removes it.
 const briefMaxAge = 7 * 24 * time.Hour
+
+// briefSweepEvery spaces the sweeps of one dir: a 7-day retention gains nothing from a listing on every write.
+const briefSweepEvery = 10 * time.Minute
+
+var briefSweeps = struct {
+	sync.Mutex
+	last map[string]time.Time
+}{last: map[string]time.Time{}}
+
+// pruneBriefsAmortized sweeps dir at most once per briefSweepEvery per process; a failed sweep is retried at once.
+func pruneBriefsAmortized(dir string, now time.Time) error {
+	briefSweeps.Lock()
+	last, seen := briefSweeps.last[dir]
+	if seen && now.Sub(last) < briefSweepEvery {
+		briefSweeps.Unlock()
+		return nil
+	}
+	briefSweeps.last[dir] = now
+	briefSweeps.Unlock()
+	err := pruneBriefs(dir, now)
+	if err != nil {
+		briefSweeps.Lock()
+		delete(briefSweeps.last, dir)
+		briefSweeps.Unlock()
+	}
+	return err
+}
 
 func pruneBriefs(dir string, now time.Time) error {
 	entries, err := os.ReadDir(dir)
