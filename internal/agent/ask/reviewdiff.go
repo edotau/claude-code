@@ -214,17 +214,12 @@ func verifiedTree(st reviewFile, reviewed, cursor string, reports []reviewReport
 	return cursor
 }
 
-// finalDelta uses the chosen prior ledger's tree when there is one.
-func finalDelta(ctx context.Context, root string, prev reviewFile, ok bool, full []byte) []byte {
+// finalDelta uses the chosen prior ledger's tree when there is one, against target when pinned.
+func finalDelta(ctx context.Context, root string, prev reviewFile, ok bool, target string, full []byte) []byte {
 	if ok {
-		return deltaReview(ctx, root, prev.ReviewedTree, full)
+		return deltaReviewAt(ctx, root, prev.ReviewedTree, target, full)
 	}
 	return full
-}
-
-// deltaReview uses the prior reviewed tree when available; a failed or empty delta keeps the full diff.
-func deltaReview(ctx context.Context, root, previous string, full []byte) []byte {
-	return deltaReviewAt(ctx, root, previous, "", full)
 }
 
 // deltaReviewAt diffs previous against target (or the live checkout tree when target is empty).

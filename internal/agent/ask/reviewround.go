@@ -735,7 +735,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 		if ok {
 			st.prior = &prev
 		}
-		patch = finalDelta(ctx, root, prev, ok, patch)
+		patch = finalDelta(ctx, root, prev, ok, st.headSHA, patch)
 	}
 	return st, patch, snap, err
 }
