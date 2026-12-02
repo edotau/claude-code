@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -29,6 +30,9 @@ func TestChosenProxyIsTakenOnceAndForgotten(t *testing.T) {
 }
 
 func TestRouteWalkSkipsDeadFirstRoute(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the unix true binary")
+	}
 	cmd := exec.Command("true") // a reaped child: re-running the test binary costs a full TestMain
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
