@@ -1,0 +1,144 @@
+package instruction
+
+import (
+	"cmp"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// LinkEdge is one relative Markdown link; From and To are repo-relative slash paths.
+type LinkEdge struct {
+	From  string   `json:"from"`
+	To    string   `json:"to"`
+	Terms []string `json:"terms,omitempty"` // link text, plus the row label when the link sits in a table row
+}
+
+var mdLinkRe = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+
+// LinkEdges lists relative links per indexed file (skips fenced code, URLs, anchors), sorted by From, To, Terms.
+func LinkEdges(root string, rows []Row) []LinkEdge {
+	var edges []LinkEdge
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.Kind == KindVerb || r.File == "" || seen[r.File] {
+			continue
+		}
+		seen[r.File] = true
+		abs := absPath(root, r.File)
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			continue
+		}
+		edges = append(edges, fileEdges(root, abs, string(data))...)
+	}
+	slices.SortFunc(edges, func(a, b LinkEdge) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), slices.Compare(a.Terms, b.Terms))
+	})
+	return edges
+}
+
+func fileEdges(root, abs, text string) []LinkEdge {
+	var edges []LinkEdge
+	from := relSlash(root, abs)
+	for _, line := range proseLines(text) {
+		label := ""
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "|") {
+			label = firstCell(t)
+		}
+		for _, m := range mdLinkRe.FindAllStringSubmatch(line, -1) {
+			to, ok := resolveLink(root, abs, m[2])
+			if !ok {
+				continue
+			}
+			var terms []string
+			for _, s := range []string{m[1], label} {
+				if s = strings.TrimSpace(s); s != "" && !slices.Contains(terms, s) {
+					terms = append(terms, s)
+				}
+			}
+			edges = append(edges, LinkEdge{From: from, To: to, Terms: terms})
+		}
+	}
+	return edges
+}
+
+// proseLines drops fenced code block lines, fences included.
+func proseLines(text string) []string {
+	var out []string
+	fence := ""
+	for line := range strings.SplitSeq(text, "\n") {
+		t := strings.TrimSpace(line)
+		m := fenceMark(t)
+		switch {
+		case m != "" && fence == "":
+			fence = m
+		case m != "" && m[0] == fence[0] && len(m) >= len(fence) && strings.Trim(t, m[:1]) == "":
+			fence = ""
+		case m == "" && fence == "":
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// resolveLink returns the repo-relative target of a relative link, or false for URLs, absolute and outside paths.
+func resolveLink(root, abs, link string) (string, bool) {
+	target, _, _ := strings.Cut(link, "#")
+	if target == "" || strings.HasPrefix(target, "/") || strings.Contains(target, ":") {
+		return "", false
+	}
+	to := relSlash(root, filepath.Join(filepath.Dir(abs), filepath.FromSlash(target)))
+	return to, to != ".." && !strings.HasPrefix(to, "../")
+}
+
+// fenceMark returns the opening run of ``` or ~~~ on a trimmed line, else "".
+func fenceMark(t string) string {
+	for _, c := range []string{"`", "~"} {
+		if n := len(t) - len(strings.TrimLeft(t, c)); n >= 3 {
+			return t[:n]
+		}
+	}
+	return ""
+}
+
+func firstCell(row string) string {
+	cell, _, _ := strings.Cut(strings.TrimPrefix(row, "|"), "|")
+	return strings.Trim(strings.TrimSpace(cell), "*`")
+}
+
+func absPath(root, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(root, p)
+}
+
+func relSlash(root, abs string) string {
+	if r, err := filepath.Rel(root, abs); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return filepath.ToSlash(abs)
+}
+
+// Orphans lists rule, ref and skill rows no other indexed file links to, in row order.
+func Orphans(root string, rows []Row) []Row {
+	inbound := map[string]bool{}
+	for _, e := range LinkEdges(root, rows) {
+		if e.From != e.To {
+			inbound[e.To] = true
+		}
+	}
+	var out []Row
+	for _, r := range rows {
+		if r.Kind != KindRule && r.Kind != KindRef && r.Kind != KindSkill {
+			continue
+		}
+		if !inbound[relSlash(root, absPath(root, r.File))] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
