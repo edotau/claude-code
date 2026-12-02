@@ -179,6 +179,7 @@ func TestFilesCacheKeyedByMediaType(t *testing.T) {
 }
 
 func TestStoreFileBoundsCache(t *testing.T) {
+	t.Parallel()
 	r := &Router{now: time.Now}
 	for i := range fileCacheMax + 10 {
 		r.storeFile(strconv.Itoa(i), "f")

@@ -20,6 +20,7 @@ import (
 )
 
 func TestPeekBodyLeavesWholeBodyReadable(t *testing.T) {
+	t.Parallel()
 	resp := &http.Response{Body: io.NopCloser(strings.NewReader("0123456789"))}
 	if got := peekBody(resp, 4); string(got) != "0123" {
 		t.Fatalf("peek = %q, want 0123", got)
@@ -445,6 +446,7 @@ func TestFailoverPromptTooLong(t *testing.T) {
 
 // TestFailoverPromptTooLongNotOtherStatus pins that only a 400 is classified, and 400s without the text pass through.
 func TestFailoverPromptTooLongNotOtherStatus(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		status int
 		body   string
@@ -749,6 +751,7 @@ func TestLastHopStripsMarker(t *testing.T) {
 }
 
 func TestReadBodyKeepsItsLimitsWhateverContentLengthSays(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		length int64
@@ -843,6 +846,7 @@ func setupAutoFailoverRig(t *testing.T) (*httptest.Server, string, *atomic.Int32
 
 // The proxy's overflow rewrite reads the one shared phrase list: local and vendor wording, loose text on 400/413 only.
 func TestOverflowRewriteSharedPhrases(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		status int
 		body   string
@@ -883,6 +887,7 @@ func TestOverflowRewriteSharedPhrases(t *testing.T) {
 
 // promptTooLong quotes the limit text, its tail only when complete, as the regex it replaced did.
 func TestPromptTooLongExtracts(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		`{"message":"prompt is too long: 1177204 tokens > 1000000 maximum"}`: "prompt is too long: 1177204 tokens > 1000000 maximum",
 		`{"message":"prompt is too long: 12 tokens > x maximum"}`:            "prompt is too long",

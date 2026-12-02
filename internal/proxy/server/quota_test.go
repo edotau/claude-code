@@ -199,6 +199,7 @@ func TestStateWritesContainPanic(t *testing.T) {
 
 // Only a token-budget 429 counts as TPM; a request-rate or unrelated 429 stays on the ordinary cooling path.
 func TestQuotaTPMLimitedNeedsTokenBudget(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		status int
 		body   string

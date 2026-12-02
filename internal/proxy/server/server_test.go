@@ -775,7 +775,7 @@ func TestSuccessNeverClearsAMarkThisProcessDidNotSet(t *testing.T) {
 func TestStalledInvalidTokenBodyIsCutByIdleTimeout(t *testing.T) {
 	useGate(t)
 	prev := idleTimeout
-	idleTimeout = 150 * time.Millisecond
+	idleTimeout = 60 * time.Millisecond
 	t.Cleanup(func() { idleTimeout = prev })
 	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int) {
 		w.WriteHeader(400)

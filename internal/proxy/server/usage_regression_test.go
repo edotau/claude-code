@@ -98,6 +98,7 @@ func TestEquivalentIDRecordsNothingExtra(t *testing.T) {
 }
 
 func TestLedgerModelLabelsModelessPassthrough(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ model, path, want string }{
 		{"gpt-x", "/p/pt/openai/v1/chat/completions", "gpt-x"},
 		{"", "/p/pt/openai/v1/embeddings", "(passthrough:embeddings)"},

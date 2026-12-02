@@ -330,6 +330,7 @@ func TestPassthroughMarkedSiblingRelays429(t *testing.T) {
 
 // refusedHop returns a later refusal and a send error to its caller, answering only a first hop's final 403.
 func TestRefusedHopKeepsOtherPaths(t *testing.T) {
+	t.Parallel()
 	refusal, plain := error(&gatewayRefusal{"gw"}), errors.New("dial failed")
 	for name, c := range map[string]struct {
 		err, prev error
@@ -352,6 +353,7 @@ func TestRefusedHopKeepsOtherPaths(t *testing.T) {
 
 // relayOnRefusal answers only a refusal that follows a saved upstream status.
 func TestRelayOnRefusalNeedsSavedStatus(t *testing.T) {
+	t.Parallel()
 	refusal, plain := error(&gatewayRefusal{"gw"}), errors.New("dial failed")
 	for name, c := range map[string]struct {
 		prev prevStatus

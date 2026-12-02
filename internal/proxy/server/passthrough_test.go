@@ -313,6 +313,7 @@ func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 // Finding 4: the upstream message is one quoted msg= token, last on the line, after any stream=broken.
 func TestErrDiagQuotesMessageAndKeepsItLast(t *testing.T) {
+	t.Parallel()
 	got := errDiag([]byte(`{"error_code":"E","message":"x dispatch=evil \"stream=broken\""}`))
 	if want := ` err=E msg="x dispatch=evil \"stream=broken\""`; got != want {
 		t.Errorf("errDiag = %q, want %q", got, want)
@@ -324,6 +325,7 @@ func TestErrDiagQuotesMessageAndKeepsItLast(t *testing.T) {
 }
 
 func TestClampOutputTokensLowersOnlyOversizedCaps(t *testing.T) {
+	t.Parallel()
 	limit, ok := models.Limits("claude-sonnet-5-5")
 	if !ok || limit.Output <= 0 {
 		t.Skip("catalog has no output limit for the model")
@@ -340,6 +342,7 @@ func TestClampOutputTokensLowersOnlyOversizedCaps(t *testing.T) {
 }
 
 func TestGeminiSignaturesSignsOnlyUnsignedCalls(t *testing.T) {
+	t.Parallel()
 	top := map[string]json.RawMessage{"messages": json.RawMessage(
 		`[{"tool_calls":[null,{"id":"a"},{"id":"b","thoughtSignature":"s"},{"id":"c","extra_content":{}}]},{"role":"user"}]`,
 	)}
@@ -355,6 +358,7 @@ func TestGeminiSignaturesSignsOnlyUnsignedCalls(t *testing.T) {
 
 // TestCopyClientHeadersDropsHopByHop: Proxy-Connection and every header the Connection value names stay hop-local.
 func TestCopyClientHeadersDropsHopByHop(t *testing.T) {
+	t.Parallel()
 	in := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	in.Header.Set("Connection", "keep-alive, X-Hop-Secret")
 	in.Header.Set("Proxy-Connection", "keep-alive")
@@ -585,6 +589,7 @@ func toolsRetryBody(body, name string) string {
 
 // A null tool_calls entry passes through instead of panicking the handler.
 func TestFixGeminiChatNullToolCall(t *testing.T) {
+	t.Parallel()
 	in := `{"model":"databricks-gemini-3-8-flash","messages":[{"role":"assistant","tool_calls":[null,{"id":"a","type":"function"}]}]}`
 	out := string(decodeProxyBody([]byte(in)).fixGeminiChat())
 	if !strings.Contains(out, "null") || !strings.Contains(out, translate.SkipThoughtSignature) {
@@ -594,6 +599,7 @@ func TestFixGeminiChatNullToolCall(t *testing.T) {
 
 // An Anthropic-style tool_choice object becomes the chat string Databricks Gemini accepts; other forms stay.
 func TestFixGeminiChatToolChoice(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		`{"type":"auto"}`: `"auto"`, `{"type":"any"}`: `"required"`, `"auto"`: `"auto"`, `"validated"`: `"auto"`,
 		`{"type":"function","function":{"name":"p"}}`: `{"type":"function","function":{"name":"p"}}`,
@@ -687,6 +693,7 @@ func TestPassthroughNon200NotMetered(t *testing.T) {
 }
 
 func TestHeadTailBufferBoundsMemoryKeepsBothEnds(t *testing.T) {
+	t.Parallel()
 	const start = `{"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":1}}}`
 	const end = `{"type":"message_delta","usage":{"output_tokens":9}}`
 	var b headTailBuffer
@@ -1123,6 +1130,7 @@ func TestPassthroughOverflowRewrittenToCompactForm(t *testing.T) {
 }
 
 func TestPassthroughOverflowLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		status int
 		body   string
@@ -1147,6 +1155,7 @@ func TestPassthroughOverflowLeavesOthersAlone(t *testing.T) {
 }
 
 func TestPassthroughRetryableHonoursShouldRetry(t *testing.T) {
+	t.Parallel()
 	in := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	if !passthroughRetryable(in, http.StatusTooManyRequests, retry.ShouldRetryUnset) ||
 		!passthroughRetryable(in, http.StatusTooManyRequests, retry.ShouldRetryYes) {

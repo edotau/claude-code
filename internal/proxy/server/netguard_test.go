@@ -22,6 +22,7 @@ import (
 
 // rejectLocal must stop every non-public resolved address and pass a public one.
 func TestRejectLocal(t *testing.T) {
+	t.Parallel()
 	for addr, wantErr := range map[string]bool{
 		"127.0.0.1:80": true, "10.1.2.3:443": true, "192.168.1.1:443": true, "172.16.0.9:443": true,
 		"169.254.169.254:80": true, "[::1]:443": true, "0.0.0.0:80": true, "8.8.8.8:443": false, "[2606:4700::1]:443": false,
@@ -35,6 +36,7 @@ func TestRejectLocal(t *testing.T) {
 
 // A literal loopback URL is allowed; a hostname resolving to the same address is refused.
 func TestGuardedClientLiteralVsResolved(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	defer srv.Close()
 	c := guardedClient()
@@ -69,6 +71,7 @@ func TestGuardedClientLiteralVsResolved(t *testing.T) {
 
 // A 3xx goes back to the caller; the redirect target is never dialed.
 func TestGuardedClientNeverFollowsRedirect(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer target.Close()
@@ -138,6 +141,7 @@ func TestGuardedDialProxyHostVsBaseURL(t *testing.T) {
 
 // A header-stalled upstream must fail the attempt (so failover can proceed) instead of hanging.
 func TestGuardedClientHeaderStallTimesOut(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer srv.Close()
@@ -159,6 +163,7 @@ func TestGuardedClientHeaderStallTimesOut(t *testing.T) {
 }
 
 func TestDoBoundedHeaderTimeoutOverride(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer srv.Close()
@@ -179,6 +184,7 @@ func TestDoBoundedHeaderTimeoutOverride(t *testing.T) {
 
 // The dispatch tag is stripped only as a leading segment: a 128-char id passes, an empty or 129-char one is a 400.
 func TestStripViaDispatchSegmentShapes(t *testing.T) {
+	t.Parallel()
 	const maxID = 128 // the documented limit, deliberately not read from gateway
 	id128 := strings.Repeat("a", maxID)
 	for _, tc := range []struct {
@@ -318,6 +324,7 @@ func BenchmarkGuardedClientReconnect(b *testing.B) {
 
 // Pre-warm turns the first request's full TLS handshake into a resumed one; no request is sent.
 func TestPrewarmResumesFirstRequest(t *testing.T) {
+	t.Parallel()
 	var requests, full, resumed atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)

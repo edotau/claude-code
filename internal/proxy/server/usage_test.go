@@ -146,6 +146,7 @@ func TestLedgerDirectProviderNamed(t *testing.T) {
 }
 
 func TestScrapeAnthropicUsageCumulativeDeltaNotSummed(t *testing.T) {
+	t.Parallel()
 	body := `data: {"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1,"cache_read_input_tokens":30}}}` + "\n" +
 		`data: {"type":"message_delta","usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":30}}`
 	u := scrapeAnthropicUsage([]byte(body))
@@ -156,6 +157,7 @@ func TestScrapeAnthropicUsageCumulativeDeltaNotSummed(t *testing.T) {
 
 // An embeddings-style usage object has no completion_tokens; the prompt count must still be recorded.
 func TestScrapeChatUsageMissingOutputKeepsInput(t *testing.T) {
+	t.Parallel()
 	u := scrapeChatUsage([]byte(`{"usage":{"prompt_tokens":8,"total_tokens":8}}`))
 	if u.input != 8 || u.output != 0 {
 		t.Errorf("usage = %+v, want input 8 output 0", u)
@@ -182,6 +184,7 @@ func TestScrapeLastUsageSubtractsCachedForBothDialects(t *testing.T) {
 }
 
 func TestScrapeAnthropicUsageCacheWrites(t *testing.T) {
+	t.Parallel()
 	body := `{"usage":{"input_tokens":3,"output_tokens":9,"cache_read_input_tokens":2,` +
 		`"cache_creation_input_tokens":700,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":600}}}`
 	sse := `data: {"type":"message_start","message":{"usage":{"input_tokens":3,"cache_creation_input_tokens":700,` +
@@ -263,6 +266,7 @@ func wantLedgerRow(t *testing.T, model string, w ledgerUsage) {
 
 // A usage key holding no object or a cut object yields nothing, and a valid event after a cut one still counts.
 func TestUsageObjectsSkipsCutAndNonObjects(t *testing.T) {
+	t.Parallel()
 	const want = `{"input_tokens":3,"input_tokens_details":{"cached_tokens":1}}`
 	cut := `{"usage":"text"} data: {"usage":{"input_tokens":1` + "\n\n" + `data: {"usage" : ` + want + `} {"usage":{"input_tokens":9`
 	got := usageObjects([]byte(cut), "usage")
@@ -273,6 +277,7 @@ func TestUsageObjectsSkipsCutAndNonObjects(t *testing.T) {
 
 // Each Gemini counter keeps its own max, so a chunk that omits a counter does not drop it.
 func TestScrapeGeminiUsageSparseChunks(t *testing.T) {
+	t.Parallel()
 	body := `{"usageMetadata":{"promptTokenCount":90,"thoughtsTokenCount":7,"cachedContentTokenCount":20}}` +
 		`{"usageMetadata":{"candidatesTokenCount":40}}`
 	if u := scrapeGeminiUsage([]byte(body)); u.input != 70 || u.output != 47 || u.cacheRead != 20 {
@@ -312,6 +317,7 @@ func TestLedgerRowCarriesDurationAndCost(t *testing.T) {
 }
 
 func TestCutUsageMergesCompleteCounters(t *testing.T) {
+	t.Parallel()
 	chat := []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2}} {"usage":{"prompt_tokens":20,"completion_tokens":3`)
 	if u := scrapeChatUsage(chat); u.input != 20 || u.output != 2 {
 		t.Errorf("chat: a cut object keeps its finished counter and the earlier value for the rest: %+v", u)
@@ -324,6 +330,7 @@ func TestCutUsageMergesCompleteCounters(t *testing.T) {
 
 // A cut chat usage object keeps its finished nested cache counter, so cached tokens are not billed as uncached.
 func TestCutChatUsageKeepsCachedDetails(t *testing.T) {
+	t.Parallel()
 	body := []byte(`data: {"usage":{"prompt_tokens":120,"prompt_tokens_details":{"cached_tokens":100},"completion_tokens":`)
 	if u := scrapeChatUsage(body); u.input != 20 || u.cacheRead != 100 {
 		t.Fatalf("got %+v, want input 20 and cacheRead 100", u)

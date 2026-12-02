@@ -261,7 +261,7 @@ func checkVaultSealedSecret(t *testing.T) {
 // A stream past the drain is closed and Serve still returns nil: exiting 1 there reported every busy stop as a failure.
 func TestServeClosesStreamsPastTheDrain(t *testing.T) {
 	old := proxy.ShutdownDrain
-	proxy.ShutdownDrain = 100 * time.Millisecond
+	proxy.ShutdownDrain = 50 * time.Millisecond
 	t.Cleanup(func() { proxy.ShutdownDrain = old })
 	release := make(chan struct{})
 	defer close(release)

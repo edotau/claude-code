@@ -129,6 +129,7 @@ func TestRelayBrokenMarkerFollowsTerminalEvent(t *testing.T) {
 
 // streamErrClass maps a read error to one short word and never carries the error text.
 func TestStreamErrClass(t *testing.T) {
+	t.Parallel()
 	for want, err := range map[string]error{
 		"eof":      fmt.Errorf("read: %w", io.ErrUnexpectedEOF),
 		"reset":    fmt.Errorf("read tcp 10.0.0.1:1->10.0.0.2:2: %w", syscall.ECONNRESET),
@@ -147,6 +148,7 @@ func TestStreamErrClass(t *testing.T) {
 
 // A frame over the cap is dropped as not terminal and memory stays bounded; the next frame still counts.
 func TestTerminalWatchOverCapFrameNotTerminal(t *testing.T) {
+	t.Parallel()
 	var w terminalWatch
 	w.see([]byte("data: {\"type\":\"x\",\"pad\":\"" + strings.Repeat("a", 2*frameCap) + "\",\"z\":\"message_stop\"}\n\n"))
 	if w.done || cap(w.data) > 2*frameCap {
@@ -160,6 +162,7 @@ func TestTerminalWatchOverCapFrameNotTerminal(t *testing.T) {
 
 // Frame shapes a stream really sends: empty and comment frames, CRLF, splits at the blank line, the line cap edges.
 func TestTerminalWatchFrameShapes(t *testing.T) {
+	t.Parallel()
 	// frame is one data-only terminal frame whose "data: ..." line is exactly lineLen bytes, then its blank line.
 	frame := func(lineLen int) string {
 		const head, tail = `data: {"type":"message_stop","p":"`, `"}`
@@ -212,6 +215,7 @@ func BenchmarkTerminalWatchSee(b *testing.B) {
 }
 
 func TestIdleBodyCutsWedgedStream(t *testing.T) {
+	t.Parallel()
 	pr, pw := io.Pipe()
 	defer pw.Close()
 	b := newIdleBody(pr, 20*time.Millisecond)
@@ -279,7 +283,7 @@ func stalledUploadUpstream(t *testing.T) *httptest.Server {
 
 func TestStalledLargeUploadFailsOverWithinAttemptBound(t *testing.T) {
 	previous := uploadTimeout
-	uploadTimeout = 700 * time.Millisecond // the healthy leg also parses the 6 MiB body; the stall needs only more than the socket buffers
+	uploadTimeout = 250 * time.Millisecond // the healthy leg also parses the 3 MiB body; the stall needs only more than the socket buffers
 	t.Cleanup(func() { uploadTimeout = previous })
 	stalled := stalledUploadUpstream(t)
 	healthy := newUpstream(t, ok)
@@ -288,7 +292,7 @@ func TestStalledLargeUploadFailsOverWithinAttemptBound(t *testing.T) {
 	var routed *Router
 	setupRouter(t, failoverOverlay(stalled.URL, healthy.URL), func(r *Router) { routed = r })
 
-	payload := `{"model":"m1-opus","messages":[{"role":"user","content":"` + strings.Repeat("x", 6<<20) + `"}]}`
+	payload := `{"model":"m1-opus","messages":[{"role":"user","content":"` + strings.Repeat("x", 3<<20) + `"}]}`
 	req := testRequest(t, http.MethodPost, "http://127.0.0.1/p/up1/v1/messages", strings.NewReader(payload))
 	req.Header.Set("X-Api-Key", secret)
 	var interruptedWrite atomic.Bool

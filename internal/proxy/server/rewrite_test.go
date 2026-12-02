@@ -157,6 +157,7 @@ func TestDropDatabricksBetas(t *testing.T) {
 }
 
 func TestWithModelRejectsNonObject(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{"null", "[]", "3"} {
 		if _, err := withModel([]byte(body), "m"); err == nil {
 			t.Errorf("withModel(%s) = nil error, want one", body)
@@ -492,6 +493,7 @@ func TestPassthroughVaultTokenWithheldFromNonAnthropicOrigins(t *testing.T) {
 }
 
 func TestParseHeadersWarnsOnce(t *testing.T) {
+	t.Parallel()
 	var log strings.Builder
 	got := parseHeaders("A: 1\nbad name: x\nAuthorization: y\nB: v\x00\n", &log)
 	if len(got) != 1 || got["A"] != "1" {
@@ -765,6 +767,7 @@ func googleToolsRefusals(t *testing.T, served string) {
 }
 
 func TestWithGoogleToolsRefusesUnparsableBody(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`[1]`, `not json`, `{"tools":"x"}`, `{"tools":{"a":1}}`} {
 		if _, err := decodeProxyBody([]byte(body)).withGoogleTools("url", nil); !errors.Is(err, errGoogleToolsBody) {
 			t.Errorf("body %s: err = %v, want errGoogleToolsBody", body, err)
@@ -861,6 +864,7 @@ func TestProxyHeaderFilteringAcrossFallbacks(t *testing.T) {
 }
 
 func TestCopyClientHeadersStripsCredentialVariants(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Host", "Accept-Encoding", googletools.Header} {
 		for _, key := range []string{name, strings.ToLower(name)} {
 			in := httptest.NewRequest(http.MethodPost, "/", nil)

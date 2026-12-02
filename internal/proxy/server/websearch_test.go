@@ -19,6 +19,7 @@ import (
 )
 
 func TestAnthropicSearchWire(t *testing.T) {
+	t.Parallel()
 	body := `{"model":"x","stream":true,"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":2}],` +
 		`"messages":[{"role":"assistant","content":[{"type":"server_tool_use","id":"s1","name":"web_search","input":{}},` +
 		`{"type":"web_search_tool_result","tool_use_id":"s1","content":[{"title":"T","url":"https://e.com","encrypted_content":"S"}]}]}]}`
@@ -38,6 +39,7 @@ func TestAnthropicSearchWire(t *testing.T) {
 }
 
 func TestAnthropicAsChat(t *testing.T) {
+	t.Parallel()
 	chat, content, err := anthropicAsChat([]byte(`{"content":[{"type":"tool_use","id":"tu1","name":"web_search","input":{"query":"q"}}],` +
 		`"stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":4}}`))
 	if err != nil || !strings.Contains(string(content), "tu1") {
@@ -50,6 +52,7 @@ func TestAnthropicAsChat(t *testing.T) {
 }
 
 func TestAnthropicAdvisorWire(t *testing.T) {
+	t.Parallel()
 	body := `{"model":"x","tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-fable-5-2","max_uses":2}],` +
 		`"messages":[{"role":"assistant","content":[{"type":"server_tool_use","id":"s1","name":"advisor","input":{}},` +
 		`{"type":"advisor_tool_result","tool_use_id":"s1","content":{"type":"advisor_result","text":"plan A"}},` +
@@ -73,6 +76,7 @@ func TestAnthropicAdvisorWire(t *testing.T) {
 }
 
 func TestSplitSearchesBridgesOnlyOfferedTools(t *testing.T) {
+	t.Parallel()
 	calls := []translate.Call{{Name: "advisor"}, {Name: "web_search"}, {Name: "Bash"}}
 	searches, advice, others := splitSearches(searchJob{adv: &translate.Advisor{}}, calls)
 	if len(searches) != 0 || len(advice) != 1 || len(others) != 2 {
@@ -99,6 +103,7 @@ func TestAnthropicSearchJobJointRouting(t *testing.T) {
 }
 
 func TestSearchStepNativePassthrough(t *testing.T) {
+	t.Parallel()
 	wire := &anthropicWire{stop: "pause_turn",
 		reply: json.RawMessage(`[{"type":"thinking","thinking":"t","signature":"s"},{"type":"tool_use","id":"u","name":"Bash","input":{"n":9007199254740993}}]`)}
 	ans := &translate.Answer{}
@@ -115,6 +120,7 @@ func TestSearchStepNativePassthrough(t *testing.T) {
 }
 
 func TestSearchStepNativeAfterBridgedRound(t *testing.T) {
+	t.Parallel()
 	wire := &anthropicWire{stop: "pause_turn", stopSeq: "END", reply: json.RawMessage(`[{"type":"text","text":"later"}]`)}
 	ans := &translate.Answer{}
 	ans.AddAdvice("plan", "", "")
@@ -159,6 +165,7 @@ func TestSearchLoopSpendCapStopIsAnnounced(t *testing.T) {
 }
 
 func TestFlattenSearchHistoryKeepsMessagesValid(t *testing.T) {
+	t.Parallel()
 	raw := `[{"role":"user","content":[{"type":"tool_result","tool_use_id":"9007199254740993","content":"x"}]},` +
 		`{"role":"assistant","content":[{"type":"server_tool_use","id":"s","name":"web_search","input":{}}]},` +
 		`{"role":"user","content":"q"},` +
@@ -241,6 +248,7 @@ func TestFailSpentGuard(t *testing.T) {
 }
 
 func TestSpentRequestMarksNoRetry(t *testing.T) {
+	t.Parallel()
 	in := httptest.NewRequest(http.MethodPost, "/", nil)
 	for _, tc := range []struct {
 		ans  translate.Answer
@@ -293,6 +301,7 @@ func TestUnbilledAdviceFailureNotCounted(t *testing.T) {
 }
 
 func TestThinkingFirstAfterBridgedRound(t *testing.T) {
+	t.Parallel()
 	wire := &anthropicWire{stop: "end_turn", reply: json.RawMessage(`[{"type":"text","text":"later"},` +
 		`{"type":"thinking","thinking":"t","signature":"s"},{"type":"redacted_thinking","data":"d"}]`)}
 	ans := &translate.Answer{}
@@ -311,6 +320,7 @@ func TestThinkingFirstAfterBridgedRound(t *testing.T) {
 }
 
 func TestAnthropicWireNextCarriesIsError(t *testing.T) {
+	t.Parallel()
 	out, err := (&anthropicWire{reply: json.RawMessage(`[]`)}).next([]byte(`{"messages":[]}`), nil,
 		[]translate.ToolResult{{ID: "u1", Text: "boom", IsError: true}, {ID: "u2", Text: "ok"}})
 	if err != nil || !strings.Contains(string(out), `"is_error":true`) || strings.Count(string(out), "is_error") != 1 {
@@ -319,6 +329,7 @@ func TestAnthropicWireNextCarriesIsError(t *testing.T) {
 }
 
 func TestSearchStepChatFinalReplyEnds(t *testing.T) {
+	t.Parallel()
 	ans := &translate.Answer{}
 	job := searchJob{wire: chatWire{}, ws: &translate.WebSearch{}}
 	if _, err := (&Router{}).searchStep(nil, job, ans, &translate.Reply{Text: "done", Finish: "stop"}, []byte(`{}`)); err != nil {
@@ -354,6 +365,7 @@ func TestFlattenAdvisorHistoryDatabricksOnly(t *testing.T) {
 
 // A forced tool_choice becomes auto on a follow-up round; other choices stay as sent.
 func TestAutoToolChoice(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		`{"type":"any"}`: `{"type":"auto"}`,
 		`{"type":"any","disable_parallel_tool_use":true}`: `{"type":"auto","disable_parallel_tool_use":true}`,
@@ -371,6 +383,7 @@ func TestAutoToolChoice(t *testing.T) {
 
 // A bridge-only round keeps its native text blocks, so citations reach the client.
 func TestSearchStepBridgeRoundKeepsCitations(t *testing.T) {
+	t.Parallel()
 	wire := &anthropicWire{reply: json.RawMessage(`[{"type":"text","text":"cited","citations":[{"type":"char_location","cited_text":"x"}]},` +
 		`{"type":"tool_use","id":"a1","name":"advisor","input":{}}]`)}
 	ans := &translate.Answer{Advices: 1} // at max_uses, so no consultation runs
