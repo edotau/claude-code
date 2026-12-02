@@ -363,3 +363,18 @@ func TestPruneHeldDropsOldAndPastTwenty(t *testing.T) {
 		}
 	}
 }
+
+func TestSettleMovesBankCopyToHeldDir(t *testing.T) {
+	dbTruthBank(t)
+	old := Path("conventions.md.db-conflict-abcdef012345")
+	write(t, old, "kept by an older build\n")
+	if _, err := settleBankWith(time.Now(), nil, "settle: test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("bank copy still in the bank: %v", err)
+	}
+	if got := mustRead(t, filepath.Join(HeldDir(), "conventions.md.db-conflict-abcdef012345")); got != "kept by an older build\n" {
+		t.Fatalf("held copy = %q", got)
+	}
+}

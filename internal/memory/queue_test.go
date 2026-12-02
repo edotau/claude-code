@@ -6,11 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 func TestQueueDuplicateEnqueueCoalesces(t *testing.T) {
@@ -215,4 +219,67 @@ func stubSpawn(tb testing.TB, ok bool) *Spawns {
 	s, restore := StubSpawns(ok)
 	tb.Cleanup(restore)
 	return s
+}
+
+func TestDefaultSpawnersBuildTodaysArgvAndLogs(t *testing.T) {
+	tempConfig(t)
+	got := captureLaunches(t)
+	spawnUpdate("/t.jsonl", "/c", "s1")
+	spawnWatcher([]string{"--session", "s1", "--transcript", "/t.jsonl"}, "/c")
+	spawnCatchup("/c", "s1")
+	spawnEmbedRefresh("/r", "p1")
+	stamp := `\d{8}-\d{6}\.\d{3}`
+	want := []struct {
+		args       []string
+		dir, logRE string
+		env        []string
+	}{
+		{[]string{"memory", "update", "--transcript", "/t.jsonl", "--cwd", "/c", "--session", "s1"}, "/c", "update-" + stamp + `\.log`, []string{detachedEnv + "=1"}},
+		{[]string{"memory", "watch", "--session", "s1", "--transcript", "/t.jsonl"}, paths.MemoryStateDir(), `watch-s1\.log`, nil},
+		{[]string{"memory", "update", "--catchup", "--skip", "s1"}, "/c", "catchup-" + stamp + `\.log`, []string{detachedEnv + "=1"}},
+		{[]string{"memory", "index", "--mint-only"}, "/r", "",
+			[]string{providers.EnvSessionProfile + "=p1", UpdateChildEnv + "=1"}},
+	}
+	if len(*got) != len(want) {
+		t.Fatalf("launch count = %d; want %d", len(*got), len(want))
+	}
+	for i, w := range want {
+		g := (*got)[i]
+		if !slices.Equal(g.args, w.args) || g.dir != w.dir || !stateLog(g.log, w.logRE) || !slices.Equal(g.env, w.env) {
+			t.Errorf("launch %d: args %q dir %q; want args %q dir %q log %q", i, g.args, g.dir, w.args, w.dir, w.logRE)
+		}
+	}
+	if r, ok := readUpdateResult("s1"); !ok || r.status != updatePending || r.log != (*got)[0].log {
+		t.Errorf("update result = %+v, %v; want pending with log %q", r, ok, (*got)[0].log)
+	}
+}
+
+// captureLaunches swaps the process-launch seam for a recorder; log is the opened file's path, "" when none.
+func captureLaunches(t *testing.T) *[]launch {
+	t.Helper()
+	var got []launch
+	orig := spawnDetached
+	spawnDetached = func(bin string, args []string, dir string, out *os.File, env ...string) bool {
+		l := launch{bin: bin, dir: dir, args: args, env: env}
+		if out != nil {
+			l.log = out.Name()
+		}
+		got = append(got, l)
+		return true
+	}
+	t.Cleanup(func() { spawnDetached = orig })
+	return &got
+}
+
+// stateLog reports path is a state-dir file whose name matches re; an empty re wants no log at all.
+func stateLog(path, re string) bool {
+	if re == "" {
+		return path == ""
+	}
+	return filepath.Dir(path) == paths.MemoryStateDir() && regexp.MustCompile(`^`+re+`$`).MatchString(filepath.Base(path))
+}
+
+type launch struct {
+	bin, dir, log string
+	args, env     []string
 }

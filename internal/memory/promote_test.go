@@ -216,3 +216,32 @@ func TestPersistenceArchiveFileHonorsRememberLock(t *testing.T) {
 		t.Error("Remember's entry was lost during archiving")
 	}
 }
+
+func TestSectionSplitKeepsEverySection(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("# Active\n\n")
+	for _, h := range []string{"Focus", "Next", "Blockers", "Focus"} {
+		b.WriteString("## " + h + "\n\n")
+		for i := range 8 {
+			fmt.Fprintf(&b, "- %s bullet %d\n", h, i)
+		}
+		b.WriteString("\n")
+	}
+	header, keep, overflow := overflowSplit("activeContext.md", b.String(), 20)
+	if got := logicalLineCount(rejoin(header, keep)); got > 20 {
+		t.Fatalf("kept %d lines, want <= 20", got)
+	}
+	heads := strings.Join(keep, "\n")
+	for _, h := range []string{"## Focus", "## Next", "## Blockers"} {
+		if strings.Count(heads, h+"\n") != 1 {
+			t.Fatalf("heading %q not kept exactly once:\n%s", h, heads)
+		}
+	}
+	all := rejoin(header, keep) + strings.Join(overflow, "\n")
+	if got := strings.Count(all, "- Focus bullet "); got != 16 {
+		t.Fatalf("merged section lost bullets: got %d of 16: %s", got, all)
+	}
+	if strings.Contains(strings.Join(overflow, "\n"), "## Focus\n") {
+		t.Fatalf("repeat was archived as a separate section: %q", overflow)
+	}
+}

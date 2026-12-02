@@ -691,3 +691,18 @@ func idleDispatched(tr, session string) bool {
 	ok, _ := idleUpdateOnce(tr, filepath.Dir(tr), session, io.Discard)
 	return ok
 }
+
+func TestIdleUpdateWatchRefusesBadFlags(t *testing.T) {
+	tr := filepath.Join(t.TempDir(), "t.jsonl")
+	hosttest.WriteEdits(t, tr, 6)
+	var errb bytes.Buffer
+	if rc := IdleUpdateWatch(WatchOptions{Session: "x", Transcript: tr, CWD: filepath.Join(t.TempDir(), "gone"), Idle: time.Second, Stderr: &errb}); rc != 2 {
+		t.Errorf("watch with a missing cwd = %d, want 2", rc)
+	}
+	if !strings.Contains(errb.String(), "not a directory") {
+		t.Errorf("stderr = %q", errb.String())
+	}
+	if rc := IdleUpdateWatch(WatchOptions{Transcript: tr, CWD: filepath.Dir(tr), Idle: time.Second, Stderr: io.Discard}); rc != 2 {
+		t.Errorf("watch without --session = %d, want 2", rc)
+	}
+}

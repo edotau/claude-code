@@ -782,3 +782,28 @@ func TestUpdateNamedKeepsModelsOnAfterCommit(t *testing.T) {
 		t.Error("a refusal is not wrapped: its retry names the models")
 	}
 }
+
+func TestUpdateFallbackErrorNamesBothModels(t *testing.T) {
+	clearChildEnv(t)
+	tempConfig(t)
+	root := repoRoot(t, "proj")
+	if _, err := Init(); err != nil {
+		t.Fatal(err)
+	}
+	standInStoreCopy(t)
+	old := CodeModeRun
+	CodeModeRun = func(context.Context, string, string, string, string) (string, string, error) {
+		return `{"ops":[{"op":"close","id":"z00000000","reason":"done"}]}`, "pi fallback-model", nil
+	}
+	t.Cleanup(func() { CodeModeRun = old })
+	run := func(ctx context.Context, _, _ string) (string, error) {
+		answer, _, err := JobCodeFallback(ctx).Run(ctx, "prompt", root, BatchSchema())
+		AnswerJob(ctx, answer)
+		ReportJob(ctx, JobResult{Agent: "pi", Model: "fallback-model", Primary: "primary-model"})
+		return "pi", err
+	}
+	err := update(updateOptions{run: run, cwd: root, session: "names"})
+	if err == nil || !strings.Contains(err.Error(), "primary-model then fallback-model") {
+		t.Fatalf("error = %v", err)
+	}
+}

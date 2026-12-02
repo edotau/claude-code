@@ -442,3 +442,15 @@ func TestReportDecisionAppendRefusesFence(t *testing.T) {
 		t.Errorf("refused append changed bytes: %q", got)
 	}
 }
+
+func TestJobReportNamesAreUnique(t *testing.T) {
+	runBank(t, func(t *testing.T) {
+		day := time.Date(2026, time.November, 8, 0, 0, 0, 0, time.UTC)
+		a, err := JobReport(day, "review", "my task/x", []byte("body"))
+		b, err2 := JobReport(day, "review", "my task/x", []byte("body"))
+		if err != nil || err2 != nil || a == b || filepath.Base(a) != "2026-11-08-review-my-task-x.md" ||
+			filepath.Base(b) != "2026-11-08-review-my-task-x-2.md" {
+			t.Fatalf("paths %q %q, errors %v %v", a, b, err, err2)
+		}
+	})
+}

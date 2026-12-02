@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -182,6 +183,13 @@ func buildRepoTmpl(t *testing.T) {
 	for _, s := range samples {
 		_ = os.Remove(s)
 	}
+	trimGitDir(filepath.Join(repoTmpl.dir, ".git"))
+}
+
+// trimGitDir drops the inert boilerplate git init writes, so every template copy writes and removes fewer entries.
+func trimGitDir(gitDir string) {
+	_ = os.Remove(filepath.Join(gitDir, "description"))
+	_ = os.Remove(filepath.Join(gitDir, "branches"))
 }
 
 func TestMain(m *testing.M) {
@@ -207,6 +215,7 @@ func TestMain(m *testing.M) {
 		for _, s := range samples {
 			storeTmpl.err = errors.Join(storeTmpl.err, os.Remove(s))
 		}
+		trimGitDir(filepath.Join(storeTmpl.dir, ".git"))
 		if f, err := os.OpenFile(filepath.Join(storeTmpl.dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			_, _ = f.WriteString("[core]\n\tfsync = none\n[gc]\n\tauto = 0\n")
 			_ = f.Close()
@@ -519,4 +528,32 @@ func TestCommitCapturesDirtyNativeEditsBeforeOverwrite(t *testing.T) {
 	if readStore(t, "r/a.md") != "v2\n" {
 		t.Error("the batch did not land")
 	}
+}
+
+func TestNativeLinksShareTheStoreRoot(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
+	runRoot(t, func(t *testing.T, root string) {
+		if _, err := Init(); err != nil {
+			t.Fatal(err)
+		}
+		res, ok := linkNativeFor(root, nil)
+		wantTarget := paths.MemorySubDir("")
+		if !ok || res.target != wantTarget {
+			t.Fatalf("linkNativeFor = %+v, %v, want target %s", res, ok, wantTarget)
+		}
+		if got := nativeLinkTargets(root)[paths.ProjectSlug(paths.ConfigDir())]; got != paths.MemoryStoreDir() {
+			t.Errorf("harness slug target = %q, want the store root", got)
+		}
+		link := projectsMemory("-stale-slug")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(paths.MemoryStoreDir(), link); err != nil {
+			t.Fatal(err)
+		}
+		flagged := slices.ContainsFunc(brokenNativeLinks(root), func(r linkResult) bool { return r.link == link })
+		if flagged {
+			t.Error("a link to the store root was flagged broken")
+		}
+	})
 }

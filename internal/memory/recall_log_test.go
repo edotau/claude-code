@@ -3,6 +3,8 @@ package memory
 import (
 	"context"
 	"fmt"
+	"hash/crc32"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -519,4 +521,39 @@ func write30MBRecallIndexFixture(b *testing.B, root string) (string, uint64, int
 		b.Fatalf("unexpected fixture stat: err=%v size=%d", err, size)
 	}
 	return path, key, len(index), info.Size()
+}
+
+// One dispatch's block may reach LogBriefRecall from both the hook and ask; it still credits each id once.
+func TestLogBriefRecallTwiceCreditsOnce(t *testing.T) {
+	tempConfig(t)
+	const block = "\n\n<memory-recall>\n- aa000001 one\n- bb000002 two\n</memory-recall>"
+	for range 2 {
+		LogBriefRecall("11111111-1111-1111-1111-111111111111", block)
+	}
+	data, _ := os.ReadFile(accessLogPath())
+	if got := strings.Count(string(data), "session -- "); got != 2 {
+		t.Errorf("session records = %d, want 2:\n%s", got, data)
+	}
+}
+
+// The chunked index checksum and its combine equal the one-pass CRC-32C at every size and split.
+func TestIndexChecksumMatchesOnePass(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	data := make([]byte, indexCRCChunk*9+13)
+	for i := range data {
+		data[i] = byte(r.Uint32())
+	}
+	for _, n := range []int{0, 1, 4095, indexCRCChunk*2 - 1, indexCRCChunk * 2, indexCRCChunk*2 + 7, indexCRCChunk*5 + 3, len(data)} {
+		if got, want := indexChecksum(data[:n]), crc32.Checksum(data[:n], indexCRC); got != want {
+			t.Errorf("indexChecksum(%d bytes) = %08x, want %08x", n, got, want)
+		}
+	}
+	for range 200 {
+		n := r.IntN(1 << 16)
+		cut := r.IntN(n + 1)
+		a, b := crc32.Checksum(data[:cut], indexCRC), crc32.Checksum(data[cut:n], indexCRC)
+		if got, want := crcCombine(a, b, n-cut), crc32.Checksum(data[:n], indexCRC); got != want {
+			t.Fatalf("crcCombine split %d of %d = %08x, want %08x", cut, n, got, want)
+		}
+	}
 }
