@@ -130,6 +130,7 @@ func TestRunGateRepoFlagFromOtherCwd(t *testing.T) {
 
 // From a repo subdirectory git prints root-relative names; --relative keeps repo+"/"+line resolvable.
 func TestChangedSourceFilesFromSubdir(t *testing.T) {
+	t.Parallel()
 	root := newGateRepo(t)
 	sub := filepath.Join(root, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -150,6 +151,7 @@ func TestChangedSourceFilesFromSubdir(t *testing.T) {
 }
 
 func TestRunGateUsesIndexContents(t *testing.T) {
+	t.Parallel()
 	repo := newGateRepo(t)
 	hosttest.WriteRel(t, repo, "app.py", "def run(x):\n"+strings.Repeat("    x += 1\n", 150))
 	hosttest.In(t, repo, "add", "--", "app.py")
@@ -165,6 +167,7 @@ func TestRunGateUsesIndexContents(t *testing.T) {
 }
 
 func TestGateComplexityIncludesGo(t *testing.T) {
+	t.Parallel()
 	repo := newGateRepo(t)
 	hosttest.WriteRel(t, repo, "app.go", "package app\n")
 	hosttest.In(t, repo, "add", "--", "app.go")
@@ -203,6 +206,7 @@ func TestRunGateHonorsAlternateIndexBlob(t *testing.T) {
 }
 
 func TestRunGateReviewsLocallyRemovedStagedFile(t *testing.T) {
+	t.Parallel()
 	repo := newGateRepo(t)
 	hosttest.WriteRel(t, repo, "app.py", "def run(x):\n"+strings.Repeat("    x += 1\n", 150))
 	hosttest.In(t, repo, "add", "--", "app.py")

@@ -212,6 +212,7 @@ type failedStdout struct{}
 func (failedStdout) Write([]byte) (int, error) { return 0, errors.New("stdout unavailable") }
 
 func TestReviewCommandsPropagateStdoutFailure(t *testing.T) {
+	t.Parallel()
 	base := []string{
 		filepath.Join("testdata", "report", "repo"),
 		"--pr-analysis", filepath.Join("testdata", "report", "pr-fixture.json"),
@@ -237,4 +238,14 @@ func TestReviewCommandsPropagateStdoutFailure(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) { os.Exit(hosttest.Main(m)) }
+func TestMain(m *testing.M) {
+	cleanup := hosttest.Setup()
+	// Set after Setup (it scrubs env) so scope tests need no per-test Setenv and can run in parallel.
+	_ = os.Setenv("GOWORK", "off")
+	code := m.Run()
+	if prFixtureDir != "" {
+		_ = os.RemoveAll(prFixtureDir)
+	}
+	cleanup()
+	os.Exit(code)
+}

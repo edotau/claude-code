@@ -102,6 +102,7 @@ func TestParseAndClassifyCodeLooksLikeComments(t *testing.T) {
 
 // A bad range makes git exit non-zero; that must be an error, never an empty clean diff.
 func TestGetDiffGitFailureIsError(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	if _, code := getDiff(t.TempDir(), "nosuch..range", "", &stderr); code != 1 || stderr.Len() == 0 {
 		t.Fatalf("code %d stderr %q, want 1 and a message", code, stderr.String())
@@ -110,6 +111,7 @@ func TestGetDiffGitFailureIsError(t *testing.T) {
 
 // A range starting with '-' is a git option (--output overwrites a file); it must be rejected before git runs.
 func TestRunGitDiffRejectsOptionRange(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	victim := filepath.Join(t.TempDir(), "victim")
 	var stderr bytes.Buffer

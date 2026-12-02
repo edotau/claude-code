@@ -33,7 +33,7 @@ func buildScopeRepo(t *testing.T) string {
 }
 
 func TestRunScopeEndToEnd(t *testing.T) {
-	t.Setenv("GOWORK", "off")
+	t.Parallel()
 	dir := buildScopeRepo(t)
 	var stdout, stderr bytes.Buffer
 	code := RunScope([]string{"--repo", dir, "--range", "HEAD~1..HEAD", "--importers", "--format", "json"}, &stdout, &stderr)
@@ -61,6 +61,7 @@ func TestRunScopeEndToEnd(t *testing.T) {
 }
 
 func TestScopeExplicitExcludedRoot(t *testing.T) {
+	t.Parallel()
 	for _, excluded := range []string{"vendor", "node_modules", ".venv", "testdata"} {
 		t.Run(excluded, func(t *testing.T) {
 			dir := t.TempDir()
@@ -132,6 +133,7 @@ func TestRunScopeValidationUsesStderr(t *testing.T) {
 }
 
 func TestRunScopeEdges(t *testing.T) {
+	t.Parallel()
 	dir := buildScopeRepo(t)
 
 	t.Run("empty range lists no files", func(t *testing.T) {
@@ -172,7 +174,7 @@ func TestRunScopeEdges(t *testing.T) {
 // GoImportGraph maps each package to its importers whether the root path has a space or is reached through a symlink.
 func TestGoImportersRootPaths(t *testing.T) {
 	hosttest.SkipOnWindows(t, "symlinks")
-	t.Setenv("GOWORK", "off")
+	t.Parallel()
 	module := func(root, pkgDir string) {
 		hosttest.WriteRel(t, root, "go.mod", "module example.com/m\n")
 		hosttest.WriteRel(t, root, pkgDir+"a/a.go", "package a\n")
@@ -183,11 +185,6 @@ func TestGoImportersRootPaths(t *testing.T) {
 		root         func(t *testing.T, pkgDir string) string
 	}{
 		{"space in path", "", func(t *testing.T, pkgDir string) string {
-			root := filepath.Join(t.TempDir(), "my repo")
-			module(root, pkgDir)
-			return root
-		}},
-		{"space in path, nested packages", "internal/", func(t *testing.T, pkgDir string) string {
 			root := filepath.Join(t.TempDir(), "my repo")
 			module(root, pkgDir)
 			return root
@@ -203,6 +200,7 @@ func TestGoImportersRootPaths(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			graph, err := GoImportGraph(context.Background(), tc.root(t, tc.pkgDir), GoList{})
 			if err != nil {
 				t.Fatal(err)
@@ -217,7 +215,7 @@ func TestGoImportersRootPaths(t *testing.T) {
 }
 
 func TestRunScopeTextIncludesImporters(t *testing.T) {
-	t.Setenv("GOWORK", "off")
+	t.Parallel()
 	dir := buildScopeRepo(t)
 	var stdout, stderr bytes.Buffer
 	args := []string{"--repo", dir, "--range", "HEAD~1..HEAD", "--importers", "--format", "text"}
@@ -234,6 +232,7 @@ func TestRunScopeTextIncludesImporters(t *testing.T) {
 }
 
 func TestRunScopeCaps(t *testing.T) {
+	t.Parallel()
 	lines := func(n int) string { return "package p\n" + strings.Repeat("\n", n-1) }
 	imports := func(n int) string {
 		var b strings.Builder

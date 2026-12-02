@@ -13,6 +13,7 @@ import (
 )
 
 func TestQualityCheckerUsesHeadContents(t *testing.T) {
+	t.Parallel()
 	repo := newGateRepo(t)
 	hosttest.In(t, repo, "checkout", "-b", "feature")
 	commitFile(t, repo, "app.py", "def run():\n    return 1\n", "feat: add app")
@@ -28,6 +29,7 @@ func TestQualityCheckerUsesHeadContents(t *testing.T) {
 }
 
 func TestChangedSourceFilesUnicode(t *testing.T) {
+	t.Parallel()
 	repo := newGateRepo(t)
 	hosttest.In(t, repo, "config", "core.quotePath", "true")
 	hosttest.In(t, repo, "checkout", "-b", "feature")

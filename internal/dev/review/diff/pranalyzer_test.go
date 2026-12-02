@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
@@ -17,19 +18,37 @@ import (
 // The repo is rebuilt fresh per test (deterministic author/committer dates -> identical commit
 // hashes every time) so the test never reads this checkout's own live git history.
 
+var (
+	prFixtureOnce sync.Once
+	prFixtureDir  string
+	prFixtureErr  error
+)
+
+// buildPRFixtureRepo builds the read-only fixture once per package run; TestMain removes it.
 func buildPRFixtureRepo(t *testing.T) string {
 	hosttest.SkipOnWindows(t, "sh")
 	t.Helper()
-	dest := filepath.Join(t.TempDir(), "repo")
-	script, err := filepath.Abs(filepath.Join("testdata", "pr", "build_repo.sh"))
-	if err != nil {
-		t.Fatal(err)
+	prFixtureOnce.Do(func() {
+		root, err := os.MkdirTemp("", "prfixture")
+		if err != nil {
+			prFixtureErr = err
+			return
+		}
+		prFixtureDir = root
+		script, err := filepath.Abs(filepath.Join("testdata", "pr", "build_repo.sh"))
+		if err != nil {
+			prFixtureErr = err
+			return
+		}
+		dest := filepath.Join(root, "repo")
+		if out, err := exec.Command("bash", script, dest).CombinedOutput(); err != nil {
+			prFixtureErr = fmt.Errorf("build_repo.sh: %v\n%s", err, out)
+		}
+	})
+	if prFixtureErr != nil {
+		t.Fatal(prFixtureErr)
 	}
-	cmd := exec.Command("bash", script, dest)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build_repo.sh: %v\n%s", err, out)
-	}
-	return dest
+	return filepath.Join(prFixtureDir, "repo")
 }
 
 func readPRGolden(t *testing.T, name string) string {
@@ -42,6 +61,7 @@ func readPRGolden(t *testing.T, name string) string {
 }
 
 func TestRunPRMatchesGolden(t *testing.T) {
+	t.Parallel()
 	repo := buildPRFixtureRepo(t)
 	wantText := readPRGolden(t, "text.want")
 	wantJSON := readPRGolden(t, "json.want.json")
@@ -64,6 +84,7 @@ func TestRunPRMatchesGolden(t *testing.T) {
 }
 
 func TestRunPRNotAGitRepo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	code := RunPR([]string{dir}, &stdout, &stderr)
@@ -73,6 +94,7 @@ func TestRunPRNotAGitRepo(t *testing.T) {
 }
 
 func TestResolveGitRepoValidatesRepository(t *testing.T) {
+	t.Parallel()
 	t.Run("empty dotgit is not a repository", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
@@ -109,6 +131,7 @@ func TestResolveGitRepoValidatesRepository(t *testing.T) {
 }
 
 func TestWriteOutputAtomic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	out := filepath.Join(dir, "sub", "report.txt")
 	var so, se bytes.Buffer
@@ -143,6 +166,7 @@ func commitFile(t *testing.T, repo, name, body, msg string) {
 
 // Commits only on base must not count as PR commits or draw commit-message findings.
 func TestAnalyzePRCommitsExcludeBaseOnly(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	hosttest.In(t, repo, "checkout", "-b", "feature")
 	commitFile(t, repo, "a.go", "package a\n", "feat: add a")
@@ -159,6 +183,7 @@ func TestAnalyzePRCommitsExcludeBaseOnly(t *testing.T) {
 
 // A branch with nothing ahead of base is no_changes even when the index holds staged edits.
 func TestAnalyzePRIgnoresStagedIndex(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	hosttest.In(t, repo, "branch", "feature")
 	hosttest.WriteRel(t, repo, "staged.go", "package s\n")
@@ -174,6 +199,7 @@ func TestAnalyzePRIgnoresStagedIndex(t *testing.T) {
 
 // A bad base or head ref is an error, never a clean "no_changes" nor an analysis of the staged index.
 func TestAnalyzePRBadRefIsError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, base, head string
 		staged           bool
@@ -182,6 +208,7 @@ func TestAnalyzePRBadRefIsError(t *testing.T) {
 		{"bad head, staged edit", "main", "nosuchbranch", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			repo := hosttest.Repo(t)
 			hosttest.In(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
 			if tc.staged {
@@ -201,6 +228,7 @@ func TestAnalyzePRBadRefIsError(t *testing.T) {
 
 // With no merge base, the file list and per-file diff must both come from the two-dot fallback.
 func TestFileDiffSharesTwoDotFallback(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	hosttest.In(t, repo, "checkout", "--orphan", "orphan")
 	commitFile(t, repo, "o.go", "package o\n", "feat: orphan")
@@ -215,6 +243,7 @@ func TestFileDiffSharesTwoDotFallback(t *testing.T) {
 
 // A pure rename must pair old and new paths, so it counts no changed lines.
 func TestAnalyzePRPureRenameCountsNoChanges(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	commitFile(t, repo, "old.go", "package old\n\nfunc A() {}\nfunc B() {}\n", "feat: old")
 	hosttest.In(t, repo, "checkout", "-b", "feature")
@@ -231,6 +260,7 @@ func TestAnalyzePRPureRenameCountsNoChanges(t *testing.T) {
 
 // Non-ASCII names must arrive unquoted, so they match as pathspecs.
 func TestChangedFilesNonASCIIPath(t *testing.T) {
+	t.Parallel()
 	repo := hosttest.Repo(t)
 	hosttest.In(t, repo, "checkout", "-b", "feature")
 	commitFile(t, repo, "caf\u00e9.go", "package c\n", "feat: cafe")
