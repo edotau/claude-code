@@ -57,7 +57,7 @@ func (c *reviewerClaims) reserve(holder, agent string, share bool) bool {
 	switch {
 	case !held:
 		c.holders[agent] = holder
-	case h != holder && !(share && c.peers[agent]):
+	case h != holder && (!share || !c.peers[agent]):
 		return false
 	}
 	return true

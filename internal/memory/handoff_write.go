@@ -33,8 +33,7 @@ func handoffLockPath(sessionID string) string {
 	return filepath.Join(paths.MemoryStateDir(), "handoff-store-"+compactID(sessionID))
 }
 
-// foldHandoffReport merges the worker's report into the session's handoff and renders mdPath; no report is a no-op.
-// A bad report is removed so the next run never folds it; a failed write keeps it for the retry.
+// foldHandoffReport merges the worker's report into the handoff; a bad report is removed, a failed write keeps it.
 func foldHandoffReport(sessionID, mdPath string) error {
 	report := handoffReportPath(mdPath)
 	b, err := os.ReadFile(report)
@@ -62,7 +61,7 @@ func foldHandoffReport(sessionID, mdPath string) error {
 	return os.Remove(report)
 }
 
-// WriteSessionHandoff merges next into sessionID's stored handoff and writes today's JSON and markdown; it returns the markdown path.
+// WriteSessionHandoff merges next into sessionID's handoff, writes today's JSON and markdown, returns the md path.
 func WriteSessionHandoff(sessionID string, next Handoff, now time.Time) (Handoff, string, error) {
 	if sessionID == "" {
 		return Handoff{}, "", errors.New("handoff: session id is empty")
@@ -72,8 +71,7 @@ func WriteSessionHandoff(sessionID string, next Handoff, now time.Time) (Handoff
 	return merged, mdPath, err
 }
 
-// storeHandoff validates the merge of next into the stored handoff, then writes the JSON source and its markdown,
-// all under the session's lock; it refuses a destination another session (same eight-character id) owns.
+// storeHandoff merges next under the session lock and writes JSON plus markdown; another session's file is refused.
 func storeHandoff(sessionID, mdPath string, next Handoff, basedAt time.Time) (merged Handoff, err error) {
 	err = paths.WithFileLock(handoffLockPath(sessionID), func() error {
 		if err := checkHandoffOwner(sessionID, mdPath); err != nil {

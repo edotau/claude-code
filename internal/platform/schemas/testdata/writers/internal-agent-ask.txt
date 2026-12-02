@@ -10,6 +10,6 @@ internal/agent/ask/reviewdiff.go:writeGeneratedInProcess	unversioned: text: stal
 internal/agent/ask/reviewdrift.go:writeDriftReport	unversioned: text: a Markdown drift report over a docs directory, in the memory reports folder
 internal/agent/ask/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
 internal/agent/ask/reviewround.go:save	ask-review
-internal/agent/ask/reviewround.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
+internal/agent/ask/reviewround_helpers.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
 internal/agent/ask/reviewscope.go:treeOf	unversioned: text: a temporary git index used to snapshot the lane tree for the review scope
 internal/agent/ask/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	_ "github.com/edotau/claude-code/internal/platform/nonet" // this test binary must refuse real DNS
 )
 
 func TestWeightedLimits(t *testing.T) {

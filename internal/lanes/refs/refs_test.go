@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	_ "github.com/edotau/claude-code/internal/platform/nonet" // this test binary must refuse real DNS
 )
 
 func git(t *testing.T, dir string, args ...string) string {

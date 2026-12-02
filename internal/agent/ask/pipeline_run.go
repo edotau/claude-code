@@ -108,7 +108,7 @@ func laneDir(p pipeline.Pipeline) (string, error) {
 	return dir, nil
 }
 
-// runScope is where and on what a pipeline's dispatches work: the lane's checkout, the pinned diff range and owned paths.
+// runScope is where and on what a pipeline's dispatches work: the lane checkout, pinned diff base and owned paths.
 type runScope struct {
 	dir   string   // "" = the caller's checkout
 	scope string   // the baseRef's commit, pinned once: every dispatch diffs the working tree against it; "" = none
@@ -290,8 +290,7 @@ func planStage(p pipeline.Pipeline, st pipeline.Stage) (stagePlan, error) {
 	return sp, err
 }
 
-// nextRoute marks err for the next route, unless a writing stage's run changed dir from before: another route
-// would redo the task on top of the partial work, so the stage stops there.
+// nextRoute marks err for the next route unless a writing stage changed dir: a rerun would redo it on partial work.
 func nextRoute(ctx context.Context, dir, before string, readOnly bool, err error) error {
 	// "" is a snapshot that could not be taken: with no proof the checkout is untouched, a writer is not re-run
 	if after := checkoutState(ctx, dir); !readOnly && (before == "" || after == "" || after != before) {

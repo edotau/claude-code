@@ -12,6 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/pool"
+	_ "github.com/edotau/claude-code/internal/platform/nonet" // this test binary must refuse real DNS
 )
 
 func TestSingleflightDeduplicatesAndIsolatesCancel(t *testing.T) {

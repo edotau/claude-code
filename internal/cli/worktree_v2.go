@@ -207,8 +207,7 @@ func previewRunner(store *lane.Store) (*gitx.Runner, func(), error) {
 	return g, cleanup, nil
 }
 
-// previewLane replays m's base..tip onto head as the train does (train.ReplayBase): commits, or conflicts.
-// next is the replayed tip on a clean replay (the head for the following lane), "" on conflict.
+// previewLane replays m's base..tip onto head as the train does; next is the replayed tip, "" on conflict.
 func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) (line, next string, err error) {
 	tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
 	if err != nil {

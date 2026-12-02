@@ -44,7 +44,7 @@ func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneNa
 	ts := nextMonotonicNano()
 	qRef := refs.QueueRef(target, laneName, ts)
 	var err error
-	for attempt := 0; attempt < 2; attempt++ { // a receipt another enqueue consumed fails the swap: read again once
+	for range 2 { // a receipt another enqueue consumed fails the swap: read again once
 		var replaced []refs.Update
 		var receipt string
 		if replaced, receipt, err = replacedTipUpdates(ctx, mainDir, laneName, tipOID); err != nil {

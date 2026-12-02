@@ -216,9 +216,7 @@ func completeHandoff(sessionID string, claim handoffClaim) error {
 	if string(b) != claim.request || len(fields) != 3 || fields[0] != sessionID {
 		return errors.New("steward handoff missing or owned by another session")
 	}
-	// A bad report is a note, not a failure: a markdown handoff the model wrote, or the earlier one, still serves.
-	// Resume reads the markdown, so a markdown-only handoff is complete; the typed JSON gains only what reports fold in.
-	// A failed write returns, so the request stays pending and the kept report folds on the retry.
+	// A bad report is only a note (resume reads the markdown); a failed write returns so the kept report folds on retry.
 	if err := foldHandoffReport(sessionID, fields[1]); errors.Is(err, errBadHandoff) {
 		fmt.Fprintln(os.Stderr, "memory update: typed handoff:", err)
 	} else if err != nil {
@@ -286,12 +284,7 @@ type IndexOptions struct {
 // Index settles the bank (unless MintOnly) and refreshes the embedding cache; errors carry their verb prefix.
 func Index(out, errw io.Writer, o IndexOptions) error {
 	if o.DryRun {
-		rep, err := refreshNativeIndex(time.Now(), true, nil)
-		if err != nil {
-			return fmt.Errorf("memory index: %w", err)
-		}
-		fmt.Fprintln(out, "dry run:", rep)
-		return nil
+		return indexDryRun(out)
 	}
 	root := root("")
 	ctx := context.Background()
@@ -333,6 +326,16 @@ func Index(out, errw io.Writer, o IndexOptions) error {
 	refreshNotice(errw, "memory index", root)
 	learnRecallForIndex(errw)
 	embedIndex(ctx, out, errw, root, profile, o.Reembed)
+	return nil
+}
+
+// indexDryRun prints what the native index would hold and fold; it writes nothing.
+func indexDryRun(out io.Writer) error {
+	rep, err := refreshNativeIndex(time.Now(), true, nil)
+	if err != nil {
+		return fmt.Errorf("memory index: %w", err)
+	}
+	fmt.Fprintln(out, "dry run:", rep)
 	return nil
 }
 

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	_ "github.com/edotau/claude-code/internal/platform/nonet" // this test binary must refuse real DNS
 )
 
 // fixture is a temp repo: main and feat diverge from base; clash conflicts with main on b.txt.
