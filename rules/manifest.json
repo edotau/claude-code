@@ -57,6 +57,20 @@
       "domain": ["magnitude", "local model", "local inference", "gguf", "llama"]
     },
     {
+      "glob": "skills/evaluate-code/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "domain": ["review", "reviews", "reviewer", "audit", "judge", "diff", "pr", "verdict", "techdebt", "tech debt", "lint", "complexity", "findings", "ledger", "ship"]
+    },
+    {
+      "glob": "skills/subagent-workflows/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "domain": ["dispatch", "agent", "agents", "subagent", "subagents", "fan out", "fan-out", "lane", "lanes", "brief", "wave", "waves", "leaf", "leaves", "swarm", "delegate", "parallel", "workflow", "handback", "hand back"]
+    },
+    {
       "glob": "skills/*/SKILL.md",
       "tier": "recall",
       "scope": "global",
