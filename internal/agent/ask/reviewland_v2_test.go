@@ -162,12 +162,7 @@ func TestLandReviewLoopV2AndConflictRecovery(t *testing.T) {
 	}
 }
 
-func TestResolveLaneConflictVerdictCarryForward(t *testing.T) {
-	t.Run("carries clean verdict", func(t *testing.T) { runResolveConflictCase(t, true) })
-	t.Run("does not fabricate verdict", func(t *testing.T) { runResolveConflictCase(t, false) })
-}
-
-func runResolveConflictCase(t *testing.T, preReview bool) {
+func TestResolveLaneConflictDoesNotStampEditedDiff(t *testing.T) {
 	mainDir, store := initV2ReviewRepo(t)
 	ctx := context.Background()
 	laneA := makeV2Lane(t, store, "lane-a", "shared.txt", "from-a\n")
@@ -179,9 +174,7 @@ func runResolveConflictCase(t *testing.T, preReview bool) {
 	mustEnqueueV2(t, ctx, cfg, "lane-a", runGitV2(t, laneA, "rev-parse", "HEAD"))
 	tipB := runGitV2(t, laneB, "rev-parse", "HEAD")
 	st := review.NewStore(mainDir)
-	if preReview {
-		mustRecordV2Clean(t, ctx, st, laneBaseOID(ctx, laneB, mainDir, tipB), tipB)
-	}
+	mustRecordV2Clean(t, ctx, st, laneBaseOID(ctx, laneB, mainDir, tipB), tipB)
 	res := mustEnqueueV2(t, ctx, cfg, "lane-b", tipB)
 	if len(res.Ejected) != 1 || !RecoverableV2Ejection(res.Ejected[0], tipB) {
 		t.Fatalf("expected recoverable conflict ejection, got %+v", res)
@@ -196,9 +189,8 @@ func runResolveConflictCase(t *testing.T, preReview bool) {
 		t.Fatalf("ResolveLaneConflict: %v", err)
 	}
 	newPID := mustPatchID(t, ctx, st, runGitV2(t, mainDir, "rev-parse", "main"), resolvedTip)
-	v, found, err := st.Recorded(ctx, newPID)
-	if err != nil || found != preReview || (preReview && !v.Clean) {
-		t.Fatalf("verdict found=%v clean=%v err=%v, want preReview=%v", found, v.Clean, err, preReview)
+	if _, found, err := st.Recorded(ctx, newPID); err != nil || found {
+		t.Fatalf("modified conflict resolution must not be stamped clean: found=%v err=%v", found, err)
 	}
 }
 

@@ -230,7 +230,12 @@ func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, r
 		return res.Landed, res.Ejected, false, err
 	}
 	if !res.BecameLeader && len(res.Ejected) == 0 {
-		fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
+		if resolver != "" {
+			fmt.Printf("queued: %s (leader pid %d lands it; rerun with --resolve-agent %s if ejected)\n",
+				meta.Name, res.LeaderPID, resolver)
+		} else {
+			fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
+		}
 	}
 	return res.Landed, res.Ejected, !res.BecameLeader, nil
 }
@@ -243,24 +248,35 @@ func v2RunLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resol
 	if err != nil {
 		return train.EnqueueResult{}, err
 	}
-	if found && ask.RecoverableV2Ejection(prev, tip) {
-		res := train.EnqueueResult{Ejected: []train.Outcome{prev}}
-		return v2RetryConflict(ctx, cfg, meta, resolver, res, 0)
+	if found && v2CanRecover(ctx, cfg, prev, tip) {
+		return v2RetryConflict(ctx, cfg, meta, resolver, train.EnqueueResult{Ejected: []train.Outcome{prev}}, 0)
 	}
 	res, err := train.EnqueueAndRun(ctx, cfg, meta.Name, tip)
 	if err != nil {
 		return res, err
 	}
-	res, err = v2ObserveEjection(ctx, cfg.MainDir, meta.Name, tip, res)
-	if err != nil {
+	if res, err = v2ObserveEjection(ctx, cfg.MainDir, meta.Name, tip, res); err != nil {
 		return res, err
 	}
 	for i, e := range res.Ejected {
-		if e.Lane == meta.Name && ask.RecoverableV2Ejection(e, tip) {
+		if e.Lane == meta.Name && v2CanRecover(ctx, cfg, e, tip) {
 			return v2RetryConflict(ctx, cfg, meta, resolver, res, i)
 		}
 	}
 	return res, nil
+}
+
+// v2CanRecover checks that out has a resolver worktree matching tip and the requested target branch history.
+func v2CanRecover(ctx context.Context, cfg train.Config, out train.Outcome, tip string) bool {
+	if !ask.RecoverableV2Ejection(out, tip) {
+		return false
+	}
+	resHead, err := gitx.New(out.ResolverDir).RevParse(ctx, "HEAD")
+	if err != nil || resHead == "" {
+		return false
+	}
+	ok, err := gitx.New(cfg.MainDir).IsAncestor(ctx, resHead, "refs/heads/"+v2TargetBranch(ctx, cfg))
+	return err == nil && ok
 }
 
 func v2ObserveEjection(ctx context.Context, mainDir, name, tip string, res train.EnqueueResult,

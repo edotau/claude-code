@@ -220,19 +220,16 @@ func recoverV2Conflict(ctx context.Context, store *lane.Store, cfg train.Config,
 	return handleV2LandResult(ctx, store, cfg, d, laneName, resolvedTip, res, out, false)
 }
 
-// ResolveLaneConflict replays laneDir onto the resolver worktree and updates its tip, preserving existing clean review.
+// ResolveLaneConflict replays laneDir onto the resolver worktree and updates its tip without stamping a verdict.
 func ResolveLaneConflict(ctx context.Context, mainDir, laneDir, tipOID, resolverAgent string,
 	ejected train.Outcome,
 ) (string, error) {
 	resDir := ejected.ResolverDir
 	defer removeResolverWorktree(ctx, mainDir, resDir)
 	baseOID := laneBaseOID(ctx, laneDir, mainDir, tipOID)
-	targetHead, resolvedTip, err := replayV2Conflict(ctx, laneDir, resDir, baseOID, tipOID, resolverAgent)
+	_, resolvedTip, err := replayV2Conflict(ctx, laneDir, resDir, baseOID, tipOID, resolverAgent)
 	if err != nil {
 		return "", err
-	}
-	if err := carryV2Verdict(ctx, mainDir, baseOID, tipOID, targetHead, resolvedTip); err != nil {
-		return "", fmt.Errorf("carry review verdict: %w", err)
 	}
 	removeResolverWorktree(ctx, mainDir, resDir)
 	return resolvedTip, nil
@@ -251,25 +248,6 @@ func replayV2Conflict(ctx context.Context, laneDir, resDir, baseOID, tipOID, res
 		return "", "", err
 	}
 	return targetHead, resolvedTip, nil
-}
-
-func carryV2Verdict(ctx context.Context, mainDir, baseOID, tipOID, targetHead, resolvedTip string) error {
-	st := review.NewStore(mainDir)
-	oldPatchID, err := st.PatchID(ctx, baseOID, tipOID)
-	if err != nil || oldPatchID == "" {
-		return nil
-	}
-	v, found, err := st.Recorded(ctx, oldPatchID)
-	if err != nil || !found || !v.Clean {
-		return nil
-	}
-	newPatchID, err := st.PatchID(ctx, targetHead, resolvedTip)
-	if err != nil || newPatchID == "" {
-		return nil
-	}
-	return st.Record(ctx, resolvedTip, review.Verdict{
-		PatchID: newPatchID, Clean: true, Round: v.Round, Reviewers: v.Reviewers, CommitOID: resolvedTip,
-	})
 }
 
 func cherryPickAndResolve(ctx context.Context, resDir, baseOID, tipOID, resolver string) (string, error) {
