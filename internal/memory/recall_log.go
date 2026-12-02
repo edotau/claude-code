@@ -389,7 +389,7 @@ func neverRecalled(now time.Time) []string {
 	if oldest.IsZero() || oldest.After(now.AddDate(0, 0, -coldDays)) {
 		return nil
 	}
-	var out []string
+	var out, unread []string
 	seen := map[string]bool{}
 	for _, p := range ownedFiles("archive") {
 		if src, ok := ArchiveSource(filepath.Base(p)); !ok || src != "conventions" {
@@ -397,7 +397,7 @@ func neverRecalled(now time.Time) []string {
 		}
 		data, err := readFile(p)
 		if err != nil {
-			out = append(out, fmt.Sprintf("archive/%s: not read, so not checked for never-recalled entries: %v", filepath.Base(p), err))
+			unread = append(unread, fmt.Sprintf("archive/%s: not read, so not checked for never-recalled entries: %v", filepath.Base(p), err))
 			continue
 		}
 		_, blocks := archivedBlocks("conventions.md", string(data))
@@ -413,7 +413,7 @@ func neverRecalled(now time.Time) []string {
 	if more := len(out) - neverRecalledMax; more > 0 { // doctor prints every nomination: keep the list short
 		out = append(out[:neverRecalledMax], fmt.Sprintf("archive: %d more never-recalled conventions", more))
 	}
-	return out
+	return append(out, unread...) // read failures are never cut by the cap
 }
 
 // neverRecalledMax bounds the never-recalled rows one review prints.
