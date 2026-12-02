@@ -381,7 +381,7 @@ func TestRenderBriefAttachesInstructionIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile("rules/hooks.md", "---\nwhen: editing hooks\npaths:\n  - \"internal/hooks/**\"\n---\n# Hooks\n")
+	writeFile("rules/hooks.md", "---\nscope: harness\nwhen: editing hooks\npaths:\n  - \"internal/hooks/**\"\n---\n# Hooks\n")
 	writeFile("docs/reference/hook-details.md", "---\nwhen: hook matrix detail\npaths:\n  - \"internal/hooks/**\"\n---\n# Hook details\n")
 	writeFile("skills/golang/SKILL.md", "---\nname: golang\ndescription: Go patterns.\nmetadata:\n  paths: \"**/*.go\"\n---\n# Go\n")
 

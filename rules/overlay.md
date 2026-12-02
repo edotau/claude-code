@@ -2,6 +2,7 @@
 scope: harness
 when: editing overlay keys, overlay inheritance or the launch and dispatch overlay schema
 paths:
+  - "internal/agent/**"
   - "internal/routing/agentconfig/**"
 ---
 # Overlay
