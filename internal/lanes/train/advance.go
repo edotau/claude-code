@@ -219,7 +219,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 				return replayed, landed, ejected, err
 			}
 			landed = append(landed, out)
-			available[refs.TargetSlug(it.Lane)] = tip
+			available[refs.TargetSlug(it.Lane)] = parentState{landedOID: newHeadOID, tipOID: tip}
 			continue
 		}
 		nextOID, out := t.stackOneCandidate(ctx, cur, it)
@@ -235,7 +235,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 			continue
 		}
 		replayed = append(replayed, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
-		available[refs.TargetSlug(it.Lane)] = it.TipOID
+		available[refs.TargetSlug(it.Lane)] = parentState{landedOID: nextOID, tipOID: it.TipOID}
 		cur = nextOID
 	}
 	return replayed, landed, ejected, nil

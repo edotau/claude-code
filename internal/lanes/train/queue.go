@@ -209,40 +209,28 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 	return items, headOID, nil
 }
 
-func (t *Train) queueWithParents(ctx context.Context, headOID string, items []QueueItem) ([]QueueItem, map[string]string, error) {
+type parentState struct {
+	landedOID string // verified ancestor of target headOID (from /landed)
+	tipOID    string // pre-replay tip OID (from /landed-tip or current stacked batch)
+	blocked   bool   // currently queued or ejected: blocks unversioned dependencies only
+}
+
+func (t *Train) queueWithParents(ctx context.Context, headOID string, items []QueueItem) ([]QueueItem, map[string]parentState, error) {
 	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, refs.LanesPrefix)
 	if err != nil {
 		return nil, nil, err
 	}
 	byRef := make(map[string]string, len(entries))
-	available := make(map[string]string)
-	for _, e := range entries {
-		byRef[e.Ref] = e.OID
-		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
-			anc, aerr := t.git.IsAncestor(ctx, e.OID, headOID)
-			if aerr != nil {
-				return nil, nil, fmt.Errorf("train: check landed ancestry for %s: %w", lane, aerr)
-			}
-			if anc {
-				available[lane] = ""
-			}
-		}
-	}
-	for _, e := range entries {
-		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed-tip"); ok {
-			if _, landed := available[lane]; landed {
-				available[lane] = e.OID
-			}
-		}
-	}
-	for _, e := range entries {
-		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/ejected"); ok {
-			delete(available, lane) // an ejected parent cannot satisfy children via an older landed receipt
-		}
+	available, err := t.seedParentStates(ctx, headOID, entries, byRef)
+	if err != nil {
+		return nil, nil, err
 	}
 	items = slices.Clone(items)
 	for _, it := range items {
-		delete(available, refs.TargetSlug(it.Lane)) // a re-queued parent's old landed receipt predates its new tip
+		slug := refs.TargetSlug(it.Lane)
+		st := available[slug]
+		st.blocked = true
+		available[slug] = st
 	}
 	for i, it := range items {
 		items[i].Parents, items[i].ParentTips = nil, nil
@@ -257,6 +245,36 @@ func (t *Train) queueWithParents(ctx context.Context, headOID string, items []Qu
 		parseParentBlob(string(data), &items[i])
 	}
 	return orderQueueParents(items), available, nil
+}
+
+func (t *Train) seedParentStates(ctx context.Context, headOID string, entries []refs.Entry, byRef map[string]string) (map[string]parentState, error) {
+	available := make(map[string]parentState)
+	for _, e := range entries {
+		byRef[e.Ref] = e.OID
+		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
+			anc, err := t.git.IsAncestor(ctx, e.OID, headOID)
+			if err != nil {
+				return nil, fmt.Errorf("train: check landed ancestry for %s: %w", lane, err)
+			}
+			if anc {
+				available[lane] = parentState{landedOID: e.OID}
+			}
+		}
+	}
+	for _, e := range entries {
+		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed-tip"); ok {
+			if st, landed := available[lane]; landed {
+				st.tipOID = e.OID
+				available[lane] = st
+			}
+		} else if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/ejected"); ok {
+			if st, exists := available[lane]; exists {
+				st.blocked = true
+				available[lane] = st
+			}
+		}
+	}
+	return available, nil
 }
 
 func parseParentBlob(raw string, it *QueueItem) {
@@ -304,20 +322,27 @@ func orderQueueParents(items []QueueItem) []QueueItem {
 	return ordered
 }
 
-func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available map[string]string) (bool, error) {
+func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available map[string]parentState) (bool, error) {
 	for _, parent := range it.Parents {
-		gotTip, ok := available[parent]
+		st, ok := available[parent]
 		if !ok {
 			return false, nil
 		}
 		wantTip := it.ParentTips[parent]
-		if wantTip == "" || gotTip == wantTip {
+		if wantTip == "" {
+			if st.blocked || (st.landedOID == "" && st.tipOID == "") {
+				return false, nil
+			}
 			continue
 		}
-		if gotTip == "" {
+		have := cmp.Or(st.tipOID, st.landedOID)
+		if have == "" {
 			return false, nil
 		}
-		anc, err := t.git.IsAncestor(ctx, wantTip, gotTip)
+		if have == wantTip {
+			continue
+		}
+		anc, err := t.git.IsAncestor(ctx, wantTip, have)
 		if err != nil {
 			return false, fmt.Errorf("train: check parent %s tip for %s: %w", parent, it.Lane, err)
 		}
