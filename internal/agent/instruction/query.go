@@ -152,10 +152,19 @@ func collectPathHits(ctx context.Context, db *sql.DB, opts QueryOptions, allowHa
 		}
 		if g := matchedGlob(sec.Globs, opts.Paths, opts.WorkDir); g != "" {
 			key := sec.File + "#" + sec.Heading
-			out[key] = Hit{Section: sec, Reason: "path", Score: 1000 + float64(sec.Priority)}
+			out[key] = Hit{Section: sec, Reason: "path", Score: 1000 + float64(sec.Priority) + globSpecificity(g)}
 		}
 	}
 	return rows.Err()
+}
+
+// globSpecificity is a tie-break below 1.0: literal chars before the first wildcard, saturating at 100 chars.
+func globSpecificity(glob string) float64 {
+	lit := len(glob)
+	if i := strings.IndexAny(glob, "*?[{"); i >= 0 {
+		lit = i
+	}
+	return float64(min(lit, 99)) / 100
 }
 
 func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts QueryOptions, allowHarness bool, out map[string]Hit) error {
