@@ -406,6 +406,9 @@ func scopeBase(ctx context.Context, cwd string, s diffScope, head string) (strin
 			return "", err
 		}
 	case "base":
+		if empty, err := emptyTree(ctx, cwd); err == nil && ref == empty {
+			return ref, nil // the pinned baseline of an initial commit is a tree, which merge-base rejects
+		}
 	default:
 		return head, nil
 	}
