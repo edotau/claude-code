@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -27,7 +28,8 @@ type Result struct {
 
 // Run executes the hook synchronously (default timeout if ctx has no deadline); out gets prefixed lines.
 func Run(ctx context.Context, workDir, repoRoot, commonGitDir string, event Event, env Env, out io.Writer) Result {
-	path, ok, _ := Find(repoRoot, commonGitDir, event)
+	path, ok, warn := Find(repoRoot, commonGitDir, event)
+	printWarn(out, warn)
 	if !ok {
 		return Result{}
 	}
@@ -60,9 +62,21 @@ func Run(ctx context.Context, workDir, repoRoot, commonGitDir string, event Even
 	return res
 }
 
+// printWarn reports a skipped non-executable hook on out, or stderr when the caller passed no writer.
+func printWarn(out io.Writer, warn string) {
+	if warn == "" {
+		return
+	}
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintln(out, "warning: "+warn)
+}
+
 // RunAsync starts the hook detached, logging to logPath (or the null device) and returns without waiting.
 func RunAsync(workDir, repoRoot, commonGitDir string, event Event, env Env, logPath string) (started bool, err error) {
-	path, ok, _ := Find(repoRoot, commonGitDir, event)
+	path, ok, warn := Find(repoRoot, commonGitDir, event)
+	printWarn(nil, warn)
 	if !ok {
 		return false, nil
 	}

@@ -137,19 +137,6 @@ func (p *Pool) Checkout(ctx context.Context, s *Slot, commitOID string) error {
 	return nil
 }
 
-// EnsureAll eagerly provisions all slot worktrees in the pool.
-func (p *Pool) EnsureAll(ctx context.Context) error {
-	if err := p.checkOpen(); err != nil {
-		return err
-	}
-	for i := range p.cfg.Slots {
-		if err := p.ensureSlot(ctx, i, p.slotDir(i)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Close marks the pool closed without deleting warm worktree directories on disk.
 func (p *Pool) Close() error {
 	p.mu.Lock()
@@ -249,7 +236,8 @@ func provisionWorktree(ctx context.Context, mainDir, slotDir string) error {
 			return fmt.Errorf("pool: clean stale slot %s: %w", slotDir, err)
 		}
 	}
-	if err := runGit(ctx, mainDir, "worktree", "add", "--detach", "--no-checkout", slotDir, "HEAD"); err != nil {
+	// -f -f re-creates a slot whose directory is gone while its admin entry is still locked lanes:pool.
+	if err := runGit(ctx, mainDir, "worktree", "add", "-f", "-f", "--detach", "--no-checkout", slotDir, "HEAD"); err != nil {
 		return fmt.Errorf("pool: worktree add %s: %w", slotDir, err)
 	}
 	if err := runGit(ctx, mainDir, "worktree", "lock", "--reason", LockReason, slotDir); err != nil {

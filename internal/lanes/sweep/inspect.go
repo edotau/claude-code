@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -27,7 +28,7 @@ func inspect(ctx context.Context, main *gitx.Runner, opt SweepOptions, c Candida
 	if v.Keep, v.Err = inUse(opt, c.Path); v.Keep != "" {
 		return v
 	}
-	v = inspectState(ctx, main, opt, v)
+	v = markFresh(ctx, opt, inspectState(ctx, main, opt, v))
 	v.NeedUnlock = needUnlock && v.Keep == ""
 	return v
 }
@@ -66,6 +67,18 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 		return "active lock", false
 	}
 	return "", true
+}
+
+// markFresh keeps a removable lane with no commits of its own (HEAD equals its create-time base) under KeepFresh.
+func markFresh(ctx context.Context, opt SweepOptions, v verdict) verdict {
+	if v.Keep != "" || v.Err != nil || !opt.KeepFresh || opt.Force {
+		return v
+	}
+	base, err := gitx.New(v.Cand.Path).RevParse(ctx, refs.WorktreeBaseRef)
+	if err == nil && base != "" && base == v.Cand.HeadOID {
+		v.Keep = "fresh"
+	}
+	return v
 }
 
 // inspectState checks tree cleanliness and branch or detached-HEAD safety.

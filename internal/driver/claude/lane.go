@@ -49,7 +49,7 @@ func sweepQuickLanes(ctx context.Context, cwd string) {
 	defer func() { _ = rw.Close() }()
 	_, _ = sweep.Sweep(ctx, rw, sweep.SweepOptions{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
-		TargetRef: "HEAD", OnlyNames: names, DeleteBranches: true, IsInUse: worktree.InUseBy,
+		TargetRef: "HEAD", OnlyNames: names, DeleteBranches: true, KeepFresh: true, IsInUse: worktree.InUseBy,
 	})
 }
 
@@ -102,7 +102,7 @@ func absolutizePaths(plan *agent.Plan) {
 		return
 	}
 	abs := func(v string) string {
-		if v == "" || filepath.IsAbs(v) || strings.HasPrefix(v, "{") {
+		if v == "" || filepath.IsAbs(v) || strings.HasPrefix(strings.TrimSpace(v), "{") { // inline JSON as readSettings tells it
 			return v
 		}
 		return filepath.Join(cwd, v)

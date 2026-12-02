@@ -18,10 +18,6 @@ type singleflight[T any] struct {
 	m  map[string]*call[T]
 }
 
-func (g *singleflight[T]) do(key string, fn func() (T, error)) (T, error) {
-	return g.doCtx(context.Background(), key, fn)
-}
-
 func (g *singleflight[T]) doCtx(ctx context.Context, key string, fn func() (T, error)) (T, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T

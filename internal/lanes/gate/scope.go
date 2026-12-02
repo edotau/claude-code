@@ -250,6 +250,9 @@ func classifyChangedFile(slotDir string, dirToPkg map[string]string, raw []rawGo
 	if isGoModOrSum(f) {
 		return true, f + " changed"
 	}
+	if goDirRemoved(slotDir, f) {
+		return true, "package directory removed: " + path.Dir(f)
+	}
 	owners := findFileOwners(slotDir, dirToPkg, raw, f, reader)
 	if len(owners) == 0 {
 		if !isDocOrDeletedGo(f) {
@@ -261,6 +264,18 @@ func classifyChangedFile(slotDir string, dirToPkg map[string]string, raw []rawGo
 		changed[imp] = true
 	}
 	return false, ""
+}
+
+// goDirRemoved reports a changed .go file whose directory holds no Go file in the slot: the package is gone.
+func goDirRemoved(slotDir, f string) bool {
+	if slotDir == "" || !strings.HasSuffix(f, ".go") {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(slotDir, filepath.FromSlash(path.Dir(f)))) // literal path: no glob characters
+	if os.IsNotExist(err) {
+		return true
+	}
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return strings.HasSuffix(e.Name(), ".go") })
 }
 
 func isGoModOrSum(f string) bool {

@@ -93,7 +93,7 @@ func runCleanEnd(cwd string) {
 	defer func() { _ = rw.Close() }()
 	res, err := sweep.Sweep(ctx, rw, sweep.SweepOptions{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
-		TargetRef: "HEAD", DeleteBranches: true, IsInUse: worktree.InUseBy,
+		TargetRef: "HEAD", DeleteBranches: true, KeepFresh: true, IsInUse: worktree.InUseBy,
 	})
 	if err != nil {
 		fmt.Println("worktree-clean-end: " + err.Error())

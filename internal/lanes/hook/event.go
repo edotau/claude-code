@@ -16,15 +16,6 @@ const (
 	PostRemove Event = "post-remove"
 )
 
-// DefaultSync reports whether callers should wait for the hook: true for pre-*, false for post-*.
-func (e Event) DefaultSync() bool {
-	switch e {
-	case PreCreate, PreMerge, PreRemove:
-		return true
-	}
-	return false
-}
-
 // DefaultTimeout is the run limit applied when the caller's context has no deadline.
 func (e Event) DefaultTimeout() time.Duration {
 	switch e {

@@ -63,7 +63,7 @@ func TestCheckBranchSafeAncestorSquashAndUnmerged(t *testing.T) {
 	commit(t, dir, "f.txt", "wip\n")
 	commit(t, dir, "f.txt", "same\n")
 	git(t, dir, "checkout", "-q", "-b", "unmerged", "main")
-	un := commit(t, dir, "g.txt", "only-here\n")
+	commit(t, dir, "g.txt", "only-here\n")
 	git(t, dir, "checkout", "-q", "main")
 	commit(t, dir, "f.txt", "same\n")
 
@@ -79,10 +79,6 @@ func TestCheckBranchSafeAncestorSquashAndUnmerged(t *testing.T) {
 		if got.Safe != c.safe || got.Method != c.method {
 			t.Fatalf("%s: got %+v, want safe=%v method=%q", c.branch, got, c.safe, c.method)
 		}
-	}
-	got, _ := CheckBranchSafe(ctx, g, "main", "unmerged")
-	if !slices.Equal(got.Unlanded, []string{un}) {
-		t.Fatalf("Unlanded = %v, want [%s]", got.Unlanded, un)
 	}
 	if got, err := CheckBranchSafe(ctx, g, "main", "missing"); err != nil || got.Safe {
 		t.Fatalf("missing branch: %+v, %v", got, err)
@@ -319,5 +315,37 @@ func TestSweepExcludesResolveAndRechecksBeforeUnlock(t *testing.T) {
 	}
 	if !strings.Contains(git(t, dir, "worktree", "list", "--porcelain"), "locked "+staleReason) {
 		t.Fatal("re-check kept lane was unlocked prematurely")
+	}
+}
+
+// KeepFresh keeps a lane with no commit of its own and still removes one whose own commit has landed.
+func TestSweepKeepFreshKeepsOnlyLanesAtTheirBase(t *testing.T) {
+	dir := newRepo(t)
+	root := filepath.Join(filepath.Dir(dir), "lanes")
+	fresh := addLane(t, dir, root, "fresh", "lane/fresh")
+	done := addLane(t, dir, root, "done", "lane/done")
+	base := strings.TrimSpace(git(t, dir, "rev-parse", "main"))
+	for _, l := range []string{fresh, done} {
+		git(t, l, "update-ref", "refs/worktree/lane/base", base)
+	}
+	if err := os.WriteFile(filepath.Join(done, "work.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, done, "add", "work.txt")
+	git(t, done, "commit", "-m", "work")
+	git(t, dir, "merge", "--ff-only", "lane/done")
+	opt := SweepOptions{MainDir: dir, LanesRoot: root, CommonGitDir: filepath.Join(dir, ".git"),
+		TargetRef: "main", DeleteBranches: true, KeepFresh: true}
+
+	res, err := Sweep(context.Background(), nil, opt)
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("keep-fresh sweep: %v %v", err, res.Errors)
+	}
+	if !exists(fresh) || exists(done) || len(res.Kept) != 1 || res.Kept[0].Reason != "fresh" {
+		t.Fatalf("fresh kept %v, landed kept %v, Kept = %+v; want only the lane at its base kept as fresh", exists(fresh), exists(done), res.Kept)
+	}
+	opt.KeepFresh = false
+	if _, err := Sweep(context.Background(), nil, opt); err != nil || exists(fresh) {
+		t.Fatalf("plain sweep: err %v, fresh lane still there %v; want it removed", err, exists(fresh))
 	}
 }

@@ -326,6 +326,7 @@ func streamGoTestJSON(ctx context.Context, dir string, gomaxprocs, p int, pkgs [
 	cmd.Dir = dir
 	cmd.Env = goCommandEnv(gomaxprocs)
 	cmd.WaitDelay = proc.ExecWaitDelay
+	proc.OwnGroup(cmd) // a cancelled rung kills the test binaries too, not only the go driver
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, "", err
@@ -416,11 +417,6 @@ func (g *Gate) writePassingStamps(timings []PackageTiming, stampKeys map[string]
 			_ = g.writeStamp(Stamp{Key: key, Passed: true, Duration: t.Elapsed, At: now})
 		}
 	}
-}
-
-func parseGoTestJSON(raw string, graph *PkgGraph, requested []string, runFailed bool) ([]PackageTiming, string) {
-	byPkg, order, outText := scanGoTestJSON(strings.NewReader(raw), graph)
-	return finalizeTimings(byPkg, order, requested, runFailed), outText
 }
 
 func recordPkgEvent(byPkg map[string]*PackageTiming, order *[]string, graph *PkgGraph, ev goTestEvent) {
@@ -588,6 +584,7 @@ func runShellCmd(ctx context.Context, dir string, budget int, cmdStr string) (st
 	cmd.Dir = dir
 	cmd.Env = goCommandEnv(budget)
 	cmd.WaitDelay = proc.ExecWaitDelay
+	proc.OwnGroup(cmd)
 	out, err := proc.CombinedOutputCapped(cmd)
 	return strings.TrimRight(string(out), "\n"), err
 }
@@ -597,6 +594,7 @@ func runGoCmd(ctx context.Context, dir string, gomaxprocs int, args ...string) (
 	cmd.Dir = dir
 	cmd.Env = goCommandEnv(gomaxprocs)
 	cmd.WaitDelay = proc.ExecWaitDelay
+	proc.OwnGroup(cmd)
 	out, err := proc.CombinedOutputCapped(cmd)
 	return strings.TrimRight(string(out), "\n"), err
 }

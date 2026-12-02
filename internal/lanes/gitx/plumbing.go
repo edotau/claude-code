@@ -1,12 +1,10 @@
 package gitx
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -63,43 +61,6 @@ func (r *Runner) DiffNames(ctx context.Context, from, to string) ([]string, erro
 		return nil, err
 	}
 	return textutil.SplitNUL(string(out)), nil
-}
-
-// PatchID computes the stable patch-id of git diff base..tip; an empty diff returns ("", nil).
-func (r *Runner) PatchID(ctx context.Context, base, tip string) (string, error) {
-	diff, err := r.Read(ctx, "diff", "--no-ext-diff", "--no-textconv", "--full-index", "--binary", base+".."+tip)
-	if err != nil {
-		return "", err
-	}
-	if len(bytes.TrimSpace(diff)) == 0 {
-		return "", nil
-	}
-	cmd := r.Command(ctx, true, "patch-id", "--stable")
-	cmd.Stdin = bytes.NewReader(diff)
-	out, err := proc.CombinedOutputCapped(cmd)
-	if err != nil {
-		return "", wrapGitErr([]string{"patch-id", "--stable"}, out, err)
-	}
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return "", nil
-	}
-	return fields[0], nil
-}
-
-// Cherry returns the unmerged (+) commit OIDs in upstream..head via git cherry.
-func (r *Runner) Cherry(ctx context.Context, upstream, head string) ([]string, error) {
-	out, err := r.Read(ctx, "cherry", upstream, head)
-	if err != nil {
-		return nil, err
-	}
-	var oids []string
-	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		if sha, ok := strings.CutPrefix(strings.TrimSpace(line), "+ "); ok && sha != "" {
-			oids = append(oids, strings.TrimSpace(sha))
-		}
-	}
-	return oids, nil
 }
 
 // WorktreeEntry is one record from git worktree list --porcelain -z.

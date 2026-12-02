@@ -13,10 +13,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
-// SweepOptions configures one sweep.
+// SweepOptions configures one sweep; KeepFresh keeps a lane whose HEAD still equals its lane base ref.
 type SweepOptions struct {
 	MainDir, LanesRoot, CommonGitDir, TargetRef string
-	Force, DeleteBranches, DryRun               bool
+	Force, DeleteBranches, DryRun, KeepFresh    bool
 	CallerPID                                   int
 	OnlyNames                                   []string
 	IsInUse                                     func(path string) (string, error)

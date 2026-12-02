@@ -78,29 +78,6 @@ func TestMergeTreeCleanAndConflict(t *testing.T) {
 	bad, err := r.MergeTree(ctx, f.base, "main", "clash")
 	need(t, err == nil && !bad.Clean && bad.TreeOID != "" && slices.Equal(bad.Conflicts, []string{"b.txt"}),
 		"conflicting merge: %+v err=%v", bad, err)
-
-	b, err := NewMergeTreeBatch(ctx, f.dir)
-	need(t, err == nil, "NewMergeTreeBatch: %v", err)
-	defer b.Close()
-	for range 2 { // worker must stay usable across requests
-		assertBatchMatches(t, b, f.base, "main", "feat", clean)
-		assertBatchMatches(t, b, f.base, "main", "clash", bad)
-	}
-	noBase, err := b.Check(ctx, "", "main", "feat")
-	need(t, err == nil && noBase.Clean && noBase.TreeOID == clean.TreeOID, "no base: %+v err=%v", noBase, err)
-	_, err = b.Check(ctx, "", "main\nfeat", "feat")
-	need(t, err != nil, "expected newline injection to be rejected")
-}
-
-func assertBatchMatches(t *testing.T, b *MergeTreeBatch, base, ours, theirs string, want MergeTreeResult) {
-	t.Helper()
-	got, err := b.Check(context.Background(), base, ours, theirs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Clean != want.Clean || got.TreeOID != want.TreeOID || !slices.Equal(got.Conflicts, want.Conflicts) {
-		t.Fatalf("batch %s/%s = %+v, want %+v", ours, theirs, got, want)
-	}
 }
 
 func TestReplayAndFallback(t *testing.T) {
@@ -137,11 +114,10 @@ func assertUntouched(t *testing.T, dir, clashTip string) {
 	need(t, git(t, dir, "for-each-ref", "refs/heads/_lanes_replay") == "", "replay ref leaked")
 }
 
-func TestCatFileBatchAndWorktreeList(t *testing.T) {
+func TestWorktreeListAndStatus(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	r := New(f.dir)
-	checkCatFile(t, f)
 
 	wt := filepath.Join(t.TempDir(), "wt")
 	git(t, f.dir, "worktree", "add", "-q", "-b", "side", wt, f.base)
@@ -157,22 +133,6 @@ func TestCatFileBatchAndWorktreeList(t *testing.T) {
 	st, err := r.StatusV2(ctx)
 	want := []StatusEntry{{XY: ".M", Path: "a.txt"}, {XY: "??", Path: "u.txt"}}
 	need(t, err == nil && slices.Equal(st, want), "StatusV2 = %+v err=%v, want %+v", st, err, want)
-	checkPatchIDAndCherry(t, f)
-}
-
-func checkCatFile(t *testing.T, f fixture) {
-	t.Helper()
-	ctx := context.Background()
-	b, err := NewCatFileBatch(ctx, f.dir)
-	need(t, err == nil, "NewCatFileBatch: %v", err)
-	defer b.Close()
-	oid, typ, size, ok, err := b.Check(ctx, f.base)
-	need(t, err == nil && ok && oid == f.base && typ == "commit" && size > 0,
-		"existing: %q %q %d %v %v", oid, typ, size, ok, err)
-	oid, _, _, ok, err = b.Check(ctx, strings.Repeat("ab", 20))
-	need(t, err == nil && !ok && oid == "", "missing: %q %v %v", oid, ok, err)
-	_, typ, _, ok, err = b.Check(ctx, "main^{tree}")
-	need(t, err == nil && ok && typ == "tree", "tree after miss: %q %v %v", typ, ok, err)
 }
 
 func samePath(t *testing.T, a, b string) bool {
@@ -186,32 +146,4 @@ func samePath(t *testing.T, a, b string) bool {
 		t.Fatal(err)
 	}
 	return ra == rb
-}
-
-func checkPatchIDAndCherry(t *testing.T, f fixture) {
-	t.Helper()
-	ctx := context.Background()
-	r := New(f.dir)
-	id, err := r.PatchID(ctx, f.base, "feat")
-	if err != nil || len(id) < 40 {
-		t.Fatalf("PatchID = %q err=%v", id, err)
-	}
-	if empty, err := r.PatchID(ctx, f.base, f.base); err != nil || empty != "" {
-		t.Fatalf("empty PatchID = %q err=%v", empty, err)
-	}
-	f1 := git(t, f.dir, "rev-parse", "feat~1")
-	f2 := git(t, f.dir, "rev-parse", "feat")
-	got, err := r.Cherry(ctx, "main", "feat")
-	if err != nil || !slices.Equal(got, []string{f1, f2}) {
-		t.Fatalf("Cherry = %v err=%v, want [%s %s]", got, err, f1, f2)
-	}
-	git(t, f.dir, "stash", "-u", "-q")
-	git(t, f.dir, "branch", "pick", "main")
-	git(t, f.dir, "switch", "-q", "pick")
-	git(t, f.dir, "cherry-pick", f1)
-	git(t, f.dir, "switch", "-q", "main")
-	got, err = r.Cherry(ctx, "pick", "feat")
-	if err != nil || !slices.Equal(got, []string{f2}) {
-		t.Fatalf("Cherry after pick = %v err=%v, want [%s]", got, err, f2)
-	}
 }

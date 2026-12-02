@@ -17,7 +17,7 @@ import (
 func TestSingleflightDeduplicatesAndIsolatesCancel(t *testing.T) {
 	var sf singleflight[int]
 	calls := 0
-	v, err := sf.do("k1", func() (int, error) {
+	v, err := sf.doCtx(context.Background(), "k1", func() (int, error) {
 		calls++
 		return 42, nil
 	})
@@ -170,7 +170,8 @@ func TestParseGoTestJSONExplicitPassAndNoise(t *testing.T) {
 		"example.com/m/pkg/a":    {ImportPath: "example.com/m/pkg/a", Dir: "pkg/a"},
 		"example.com/m/pkg/skip": {ImportPath: "example.com/m/pkg/skip", Dir: "pkg/skip"},
 	}}
-	timings, out := parseGoTestJSON(raw, graph, []string{"./pkg/a", "./pkg/skip", "./pkg/missing"}, true)
+	byPkg, order, out := scanGoTestJSON(strings.NewReader(raw), graph)
+	timings := finalizeTimings(byPkg, order, []string{"./pkg/a", "./pkg/skip", "./pkg/missing"}, true)
 	if !strings.Contains(out, "[build failed]") {
 		t.Fatalf("expected non-JSON noise preserved, got %q", out)
 	}

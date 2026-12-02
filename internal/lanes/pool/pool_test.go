@@ -13,30 +13,24 @@ import (
 
 func TestWeightedLimits(t *testing.T) {
 	w := NewWeighted(4)
-	if w.Limit() != 4 || w.Available() != 4 {
-		t.Fatalf("unexpected limit/available: %d / %d", w.Limit(), w.Available())
-	}
 	if err := w.Acquire(context.Background(), -1); err == nil {
 		t.Fatal("expected error for negative acquire")
 	}
 	if err := w.Acquire(context.Background(), 5); err == nil {
 		t.Fatal("expected error for acquire > limit")
 	}
-	if !w.TryAcquire(3) || w.Available() != 1 {
-		t.Fatalf("expected TryAcquire(3) and available 1, got %d", w.Available())
-	}
-	if w.TryAcquire(2) {
-		t.Fatal("expected TryAcquire(2) to fail")
+	if err := w.Acquire(context.Background(), 3); err != nil {
+		t.Fatalf("Acquire(3) failed: %v", err)
 	}
 	w.Release(3)
 }
 
 func TestWeightedFIFO(t *testing.T) {
 	w := NewWeighted(4)
-	if !w.TryAcquire(3) {
-		t.Fatal("expected TryAcquire(3) to succeed")
+	if err := w.Acquire(context.Background(), 3); err != nil {
+		t.Fatalf("Acquire(3) failed: %v", err)
 	}
-	// Queue waiter for 2 units; then TryAcquire(1) must fail to preserve FIFO fairness.
+	// Queue a waiter for 2 units; a later 1-unit request must wait behind it to preserve FIFO fairness.
 	acquired2 := make(chan struct{})
 	go func() {
 		if err := w.Acquire(context.Background(), 2); err != nil {
@@ -45,21 +39,23 @@ func TestWeightedFIFO(t *testing.T) {
 		close(acquired2)
 	}()
 	time.Sleep(20 * time.Millisecond)
-	if w.TryAcquire(1) {
-		t.Fatal("expected TryAcquire(1) to fail while waiter is queued")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := w.Acquire(ctx, 1); err == nil {
+		t.Fatal("expected Acquire(1) to wait while a waiter is queued")
 	}
 	w.Release(3)
 	<-acquired2
-	if w.Available() != 2 {
-		t.Fatalf("expected available 2, got %d", w.Available())
+	if err := w.Acquire(context.Background(), 2); err != nil {
+		t.Fatalf("expected the remaining 2 units to be free: %v", err)
 	}
-	w.Release(2)
+	w.Release(4)
 }
 
 func TestWeightedCancelWaiter(t *testing.T) {
 	w := NewWeighted(2)
-	if !w.TryAcquire(2) {
-		t.Fatal("expected initial acquire to succeed")
+	if err := w.Acquire(context.Background(), 2); err != nil {
+		t.Fatalf("initial acquire failed: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -67,8 +63,8 @@ func TestWeightedCancelWaiter(t *testing.T) {
 		t.Fatal("expected context deadline error")
 	}
 	w.Release(2)
-	if !w.TryAcquire(2) {
-		t.Fatal("expected acquire after canceled waiter to succeed")
+	if err := w.Acquire(context.Background(), 2); err != nil {
+		t.Fatalf("acquire after canceled waiter failed: %v", err)
 	}
 	w.Release(2)
 }

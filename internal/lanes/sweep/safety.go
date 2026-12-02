@@ -13,7 +13,6 @@ type BranchSafety struct {
 	Branch, OID string
 	Safe        bool
 	Method      string
-	Unlanded    []string
 }
 
 // CheckBranchSafe reports ledger-free whether branch is landed (ancestry or no-op merge-tree).
@@ -36,10 +35,8 @@ func CheckBranchSafe(ctx context.Context, g *gitx.Runner, targetRef, branch stri
 	}
 	if same {
 		res.Safe, res.Method = true, "merge-tree-noop"
-		return res, nil
 	}
-	res.Unlanded, err = g.Cherry(ctx, targetRef, oid)
-	return res, err
+	return res, nil
 }
 
 // treeUnchanged reports whether merging oid into targetRef leaves the target tree untouched.

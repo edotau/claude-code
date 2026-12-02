@@ -123,19 +123,6 @@ func (s *Store) Create(ctx context.Context, opt CreateOptions) (Meta, error) {
 	return meta, nil
 }
 
-// Open reads Meta for lane name from lane.json and refs/worktree/lane/base.
-func (s *Store) Open(ctx context.Context, name string) (Meta, error) {
-	name = strings.TrimSpace(name)
-	if !paths.SafeName(name) {
-		return Meta{}, fmt.Errorf("lane: invalid lane name %q", name)
-	}
-	dest := filepath.Join(s.LanesRoot, name)
-	if !paths.FileExists(filepath.Join(dest, ".git")) {
-		return Meta{}, fmt.Errorf("lane: worktree %q not found at %s", name, dest)
-	}
-	return s.loadMeta(ctx, name, dest, "", "")
-}
-
 // List returns Meta for all worktrees under s.LanesRoot, enriched in parallel.
 func (s *Store) List(ctx context.Context) ([]Meta, error) {
 	entries, err := s.Git.WorktreeList(ctx)

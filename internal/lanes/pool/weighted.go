@@ -30,32 +30,6 @@ func NewWeighted(limit int64) *Weighted {
 	return &Weighted{limit: limit}
 }
 
-// Limit returns the maximum capacity of the semaphore.
-func (w *Weighted) Limit() int64 {
-	return w.limit
-}
-
-// Available returns the currently unallocated capacity of the semaphore.
-func (w *Weighted) Available() int64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.limit - w.used
-}
-
-// TryAcquire attempts to acquire n units without blocking.
-func (w *Weighted) TryAcquire(n int64) bool {
-	if n < 0 || n > w.limit {
-		return false
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if len(w.waiters) == 0 && w.limit-w.used >= n {
-		w.used += n
-		return true
-	}
-	return false
-}
-
 // Acquire blocks until n units are available or ctx is done, in FIFO order.
 func (w *Weighted) Acquire(ctx context.Context, n int64) error {
 	if n < 0 || n > w.limit {

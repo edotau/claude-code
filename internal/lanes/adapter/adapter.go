@@ -2,7 +2,6 @@
 package adapter
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,12 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
@@ -23,10 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-const (
-	createRetries = 3
-	readyPoll     = 25 * time.Millisecond
-)
+const createRetries = 3
 
 // CreateInput is the WorktreeCreate payload.
 type CreateInput struct {
@@ -134,62 +126,4 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 		}
 	}
 	return "HEAD"
-}
-
-// HarnessSpec describes one agent launch inside a lane.
-type HarnessSpec struct {
-	Agent, WorkDir string
-	Lane           lane.Meta
-	Argv           []string
-	WaitReady      time.Duration
-	ExtraEnv       map[string]string
-}
-
-// WaitReady polls for readyPath until timeout; absence after timeout or cancel is not an error (R40).
-func WaitReady(ctx context.Context, readyPath string, timeout time.Duration) error {
-	if readyPath == "" || timeout <= 0 {
-		return nil
-	}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	tick := time.NewTicker(readyPoll)
-	defer tick.Stop()
-	for {
-		if _, err := os.Stat(readyPath); err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-deadline.C:
-			return nil
-		case <-tick.C:
-		}
-	}
-}
-
-// BuildLaunchCmd builds the harness command in the lane with LANE_* exported, leaving os.Environ untouched.
-func BuildLaunchCmd(ctx context.Context, spec HarnessSpec) (*exec.Cmd, error) {
-	if len(spec.Argv) == 0 {
-		return nil, fmt.Errorf("adapter: empty argv for agent %q", spec.Agent)
-	}
-	if spec.Lane.Path == "" {
-		return nil, fmt.Errorf("adapter: lane %q has no path", spec.Lane.Name)
-	}
-	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
-	cmd.Dir = cmp.Or(spec.WorkDir, spec.Lane.Path)
-	env := slices.Clone(os.Environ())
-	env = append(env,
-		"LANE_NAME="+spec.Lane.Name,
-		"LANE_PATH="+spec.Lane.Path,
-		"LANE_BRANCH="+spec.Lane.Branch,
-		"LANE_BASE="+spec.Lane.Base,
-		"LANE_PORT="+strconv.Itoa(spec.Lane.Port),
-		"LANE_AGENT="+spec.Agent,
-	)
-	for k, v := range spec.ExtraEnv {
-		env = append(env, k+"="+v)
-	}
-	cmd.Env = env
-	return cmd, nil
 }

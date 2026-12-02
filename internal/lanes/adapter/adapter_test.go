@@ -5,11 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/lane"
 )
@@ -49,61 +47,6 @@ func newRepo(t *testing.T) string {
 	git(t, dir, "add", "a.txt")
 	git(t, dir, "commit", "-q", "-m", "init")
 	return dir
-}
-
-func TestWaitReady(t *testing.T) {
-	ctx := context.Background()
-	ready := filepath.Join(t.TempDir(), "lane.ready")
-	start := time.Now()
-	if err := WaitReady(ctx, ready, 80*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	if time.Since(start) < 70*time.Millisecond {
-		t.Error("returned before timeout")
-	}
-	if err := os.WriteFile(ready, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	start = time.Now()
-	if err := WaitReady(ctx, ready, 5*time.Second); err != nil || time.Since(start) > time.Second {
-		t.Errorf("present file: err=%v took=%v", err, time.Since(start))
-	}
-	cctx, cancel := context.WithCancel(ctx)
-	cancel()
-	if err := WaitReady(cctx, filepath.Join(t.TempDir(), "none"), 5*time.Second); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestBuildLaunchCmd(t *testing.T) {
-	m := lane.Meta{Name: "n", Path: t.TempDir(), Branch: "b", Base: "abc", Port: 4242}
-	before := len(os.Environ())
-	cmd, err := BuildLaunchCmd(context.Background(), HarnessSpec{
-		Agent: "codex", Lane: m, Argv: []string{"codex", "--x"}, ExtraEnv: map[string]string{"K": "V"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cmd.Dir != m.Path {
-		t.Errorf("dir = %q", cmd.Dir)
-	}
-	for _, want := range []string{"LANE_NAME=n", "LANE_PATH=" + m.Path, "LANE_BRANCH=b",
-		"LANE_BASE=abc", "LANE_PORT=4242", "LANE_AGENT=codex", "K=V"} {
-		if !slices.Contains(cmd.Env, want) {
-			t.Errorf("env missing %s", want)
-		}
-	}
-	if os.Getenv("LANE_NAME") != "" || len(os.Environ()) != before {
-		t.Error("os environment mutated")
-	}
-	if _, err := BuildLaunchCmd(context.Background(), HarnessSpec{Lane: m}); err == nil {
-		t.Error("empty argv accepted")
-	}
-	sub := filepath.Join(m.Path, "sub")
-	cmd2, err := BuildLaunchCmd(context.Background(), HarnessSpec{Agent: "codex", Lane: m, WorkDir: sub, Argv: []string{"codex"}})
-	if err != nil || cmd2.Dir != sub {
-		t.Errorf("WorkDir override: err=%v dir=%q want %q", err, cmd2.Dir, sub)
-	}
 }
 
 func TestCreateAndRemove(t *testing.T) {

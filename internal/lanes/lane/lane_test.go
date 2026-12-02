@@ -119,9 +119,9 @@ func verifyIdempotentResume(t *testing.T, ctx context.Context, s *Store, first M
 
 func verifyOpenAndList(t *testing.T, ctx context.Context, s *Store, want Meta) {
 	t.Helper()
-	opened, err := s.Open(ctx, "alpha")
+	opened, err := s.loadMeta(ctx, "alpha", filepath.Join(s.LanesRoot, "alpha"), "", "")
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("loadMeta: %v", err)
 	}
 	if opened.Name != want.Name || opened.Base != want.Base || opened.Port != want.Port {
 		t.Fatalf("Open mismatch: got %+v want %+v", opened, want)
@@ -152,9 +152,9 @@ func TestOpenFallbackWithoutBaseRef(t *testing.T) {
 	if err == nil {
 		_ = os.Remove(metaJSON)
 	}
-	opened, err := s.Open(ctx, "beta")
+	opened, err := s.loadMeta(ctx, "beta", meta.Path, "", "")
 	if err != nil {
-		t.Fatalf("Open after deleting base ref and lane.json: %v", err)
+		t.Fatalf("loadMeta after deleting base ref and lane.json: %v", err)
 	}
 	if opened.Base != headOID || opened.Branch != "worktree-beta" {
 		t.Fatalf("expected fallback base %s and branch worktree-beta, got %+v", headOID, opened)

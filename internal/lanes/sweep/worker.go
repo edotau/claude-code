@@ -80,6 +80,7 @@ func merge(b, o SweepOptions) SweepOptions {
 	b.Force = b.Force || o.Force
 	b.DeleteBranches = b.DeleteBranches || o.DeleteBranches
 	b.DryRun = b.DryRun || o.DryRun
+	b.KeepFresh = b.KeepFresh || o.KeepFresh
 	if o.OnlyNames != nil {
 		b.OnlyNames = o.OnlyNames
 	}
