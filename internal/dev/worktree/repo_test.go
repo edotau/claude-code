@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,17 +16,62 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-var gitRepoOnce sync.Once
-
-// gitRepo makes a fresh git repo with one commit, env wired so every git invocation has an identity.
-func gitRepo(t *testing.T) string {
+// repoCopy builds the named template repo once (build fills it after hosttest.RepoAt) and returns a fresh copy of it.
+func repoCopy(t *testing.T, name string, once *sync.Once, build func(tmpl string)) string {
 	t.Helper()
-	root := ensureFixtureRoot(t)
-	tmpl := filepath.Join(root, "gitrepo")
-	gitRepoOnce.Do(func() { hosttest.RepoAt(t, tmpl) })
+	tmpl := filepath.Join(ensureFixtureRoot(t), name)
+	once.Do(func() {
+		hosttest.RepoAt(t, tmpl)
+		if build != nil {
+			build(tmpl)
+		}
+	})
 	dir := filepath.Join(paths.Canon(t.TempDir()), fmt.Sprintf("repo%d", fixtureSeq.Add(1)))
 	copyFixtureTree(t, tmpl, dir)
 	return dir
+}
+
+var gitRepoOnce sync.Once
+
+// gitRepo makes a fresh git repo with one commit, env wired so every git invocation has an identity.
+func gitRepo(t *testing.T) string { return repoCopy(t, "gitrepo", &gitRepoOnce, nil) }
+
+// gitRun runs git -C dir with a fixed identity, failing the test on error; the one runner for fixture history.
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = gitEnv(
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.com")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+// failGit makes runGit return err for calls whose args match, and run the real git for every other call.
+func failGit(t *testing.T, match func(args []string) bool, err error) {
+	t.Helper()
+	original := runGit
+	t.Cleanup(func() { runGit = original })
+	runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+		if match(args) {
+			return nil, err
+		}
+		return original(ctx, dir, env, args...)
+	}
+}
+
+// scriptGit replaces runGit with a scripted answer, recording each call's args; no repo is touched.
+func scriptGit(t *testing.T, out string, err error) *[][]string {
+	t.Helper()
+	original := runGit
+	t.Cleanup(func() { runGit = original })
+	var calls [][]string
+	runGit = func(_ context.Context, _ string, _ []string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return []byte(out), err
+	}
+	return &calls
 }
 
 // testRepo builds an isolated Repo with its own worktree root without mutating HOME.

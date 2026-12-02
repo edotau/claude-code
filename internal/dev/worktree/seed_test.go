@@ -24,7 +24,7 @@ func originClone(t *testing.T) string {
 	sha := readRef(t, main, "refs/heads/main")
 	hosttest.WriteRel(t, main, ".git/refs/remotes/origin/main", sha+"\n")
 	hosttest.WriteRel(t, main, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n")
-	commitIn(t, main, "commit", "--allow-empty", "-q", "-m", "unpushed")
+	gitRun(t, main, "commit", "--allow-empty", "-q", "-m", "unpushed")
 	return main
 }
 
@@ -129,8 +129,8 @@ func TestSeedSymlinksVenvCopiesEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(main, ".gitignore"), []byte(".venv\n.env\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, main, "add", ".gitignore")
-	commitIn(t, main, "commit", "-q", "-m", "ignore seeded paths")
+	gitRun(t, main, "add", ".gitignore")
+	gitRun(t, main, "commit", "-q", "-m", "ignore seeded paths")
 	if err := os.MkdirAll(filepath.Join(main, ".venv", "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -201,12 +201,12 @@ func TestSeedChecksDestIgnoreRules(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
 	// predates the ignore rule
-	commitIn(t, repo.Main, "branch", "old-branch")
+	gitRun(t, repo.Main, "branch", "old-branch")
 	if err := os.WriteFile(filepath.Join(repo.Main, ".gitignore"), []byte(".env\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, repo.Main, "add", ".gitignore")
-	commitIn(t, repo.Main, "commit", "-q", "-m", "ignore .env")
+	gitRun(t, repo.Main, "add", ".gitignore")
+	gitRun(t, repo.Main, "commit", "-q", "-m", "ignore .env")
 	if err := os.WriteFile(filepath.Join(repo.Main, ".env"), []byte("TOKEN=secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

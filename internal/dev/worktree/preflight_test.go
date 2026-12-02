@@ -32,33 +32,22 @@ func landFixtureWrite(t *testing.T, dir, file, content, msg string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	landFixtureRun(t, dir, "add", file)
-	landFixtureRun(t, dir, "commit", "-q", "-m", msg)
+	gitRun(t, dir, "add", file)
+	gitRun(t, dir, "commit", "-q", "-m", msg)
 }
 
 // landFixtureRename renames oldName to newName and commits.
 func landFixtureRename(t *testing.T, dir, oldName, newName, msg string) {
 	t.Helper()
-	landFixtureRun(t, dir, "mv", oldName, newName)
-	landFixtureRun(t, dir, "commit", "-q", "-m", msg)
+	gitRun(t, dir, "mv", oldName, newName)
+	gitRun(t, dir, "commit", "-q", "-m", msg)
 }
 
 // landFixtureRemove deletes file and commits the deletion.
 func landFixtureRemove(t *testing.T, dir, file, msg string) {
 	t.Helper()
-	landFixtureRun(t, dir, "rm", "-q", file)
-	landFixtureRun(t, dir, "commit", "-q", "-m", msg)
-}
-
-func landFixtureRun(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = gitEnv(
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.com")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
+	gitRun(t, dir, "rm", "-q", file)
+	gitRun(t, dir, "commit", "-q", "-m", msg)
 }
 
 var (
@@ -385,7 +374,7 @@ func TestPreflightPromotedRenameOverlapsOldPath(t *testing.T) {
 func TestPreflightDirtyWorktreeWithShowUntrackedFilesOff(t *testing.T) {
 	t.Parallel()
 	repo, _, wt := preflightFixtureSetup(t)
-	landFixtureRun(t, wt, "config", "status.showUntrackedFiles", "no")
+	gitRun(t, wt, "config", "status.showUntrackedFiles", "no")
 	if err := os.WriteFile(filepath.Join(wt, "untracked.txt"), []byte("new file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +392,7 @@ func TestPreflightDetachedTarget(t *testing.T) {
 	t.Parallel()
 	repo, main, _ := preflightFixtureSetup(t)
 	head := headOf(main)
-	landFixtureRun(t, main, "checkout", "-q", head)
+	gitRun(t, main, "checkout", "-q", head)
 
 	plan, err := Preflight(context.Background(), repo, "feature", "")
 	if err != nil {
@@ -440,8 +429,8 @@ func TestPreflightInProgressOperation(t *testing.T) {
 func TestPreflightUnrelatedHistories(t *testing.T) {
 	t.Parallel()
 	repo, main, wt := preflightFixtureSetup(t)
-	landFixtureRun(t, wt, "checkout", "-q", "--orphan", "orphan-base")
-	landFixtureRun(t, wt, "commit", "-q", "--allow-empty", "-m", "orphan root")
+	gitRun(t, wt, "checkout", "-q", "--orphan", "orphan-base")
+	gitRun(t, wt, "commit", "-q", "--allow-empty", "-m", "orphan root")
 	_ = main
 
 	plan, err := Preflight(context.Background(), repo, "feature", "")

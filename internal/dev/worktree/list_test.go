@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-func commitIn(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv(
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t.com")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
-}
-
 func TestInspectDerivesGitDirWithoutRevParse(t *testing.T) {
 	repo := testRepo(t)
 	wt, err := Create(repo, "activity", CreateOptions{})
@@ -68,13 +56,13 @@ func TestListReportsDivergenceAndOverlaps(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(wt, "shared.txt")
-		commitIn(t, wt, "add", "shared.txt")
-		commitIn(t, wt, "commit", "-m", "feat: "+name)
+		gitRun(t, wt, "add", "shared.txt")
+		gitRun(t, wt, "commit", "-m", "feat: "+name)
 	}
 	write(repo.Main, "other.txt")
-	commitIn(t, repo.Main, "add", "other.txt")
-	commitIn(t, repo.Main, "commit", "-m", "feat: main moves")
-	commitIn(t, repo.Main, "commit", "--allow-empty", "-m", "feat: main moves again")
+	gitRun(t, repo.Main, "add", "other.txt")
+	gitRun(t, repo.Main, "commit", "-m", "feat: main moves")
+	gitRun(t, repo.Main, "commit", "--allow-empty", "-m", "feat: main moves again")
 	entries, err := List(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +85,7 @@ func TestListMarksUnreadableDivergence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, wt, "commit", "--allow-empty", "-m", "feat: good")
+	gitRun(t, wt, "commit", "--allow-empty", "-m", "feat: good")
 	target, err := currentBranch(repo.Main)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +142,7 @@ func TestListUnmergedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "ahead of main")
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "ahead of main")
 	entries, err := List(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +326,7 @@ func TestActivityChoosesNewerIndex(t *testing.T) {
 	recent := old.Add(staleAfter)
 	for file, stamp := range map[string]time.Time{"logs/HEAD": old, "index": recent} {
 		path := filepath.Join(gitDir, filepath.FromSlash(file))
-		regressionWriteFile(t, path, "activity\n")
+		mustWriteFile(t, path, "activity\n")
 		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
@@ -365,7 +353,7 @@ func TestListCleanEligibilityReflectsLiveRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			regressionWriteFile(t, filepath.Join(gitDir, "MERGE_HEAD"), headOf(wt)+"\n")
+			mustWriteFile(t, filepath.Join(gitDir, "MERGE_HEAD"), headOf(wt)+"\n")
 		})
 		if !strings.Contains(entry.Busy, "in progress") || entry.EligibleForClean() {
 			t.Fatalf("mid-merge worktree advertised for clean: %+v", entry)

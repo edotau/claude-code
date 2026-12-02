@@ -93,9 +93,9 @@ func (fx *ledgerLifecycle) appendLines(t *testing.T) {
 }
 
 func (fx *ledgerLifecycle) mergeClose(t *testing.T) {
-	commitIn(t, fx.dest, "commit", "--allow-empty", "-q", "-m", "work on ledger")
+	gitRun(t, fx.dest, "commit", "--allow-empty", "-q", "-m", "work on ledger")
 	fx.wtHead = revParse(t, fx.dest, "HEAD")
-	commitIn(t, fx.main, "merge", "-q", "--no-edit", "worktree-ledgered")
+	gitRun(t, fx.main, "merge", "-q", "--no-edit", "worktree-ledgered")
 	mergeSHA := revParse(t, fx.main, "HEAD")
 	if err := CloseLedger(fx.main, "ledgered", LedgerClose{Via: "merge", LandSHA: mergeSHA, Head: fx.wtHead}); err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestCleanForceClosesLedger(t *testing.T) {
 	if log.Len() != 0 {
 		t.Fatalf("create warnings: %s", log.String())
 	}
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged work")
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged work")
 
 	result, err := CleanForce(repo, "forced", false, nil)
 	if err != nil {
@@ -175,9 +175,9 @@ func ledgerSetup(t *testing.T, name string) (*Repo, string, string) {
 // mergeKept commits work in dest, merges it into main and closes the ledger as `merge --no-clean` does.
 func mergeKept(t *testing.T, main, dest, name, msg string) {
 	t.Helper()
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", msg)
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", msg)
 	head := revParse(t, dest, "HEAD")
-	commitIn(t, main, "merge", "-q", "--no-edit", "worktree-"+name)
+	gitRun(t, main, "merge", "-q", "--no-edit", "worktree-"+name)
 	if err := CloseLedger(main, name, LedgerClose{Via: "merge", LandSHA: revParse(t, main, "HEAD"), Head: head}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func mergeKept(t *testing.T, main, dest, name, msg string) {
 func TestLedgerResumeAfterMergeKept(t *testing.T) {
 	repo, main, dest := ledgerSetup(t, "fx")
 	mergeKept(t, main, dest, "fx", "first work")
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "second work")
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "second work")
 	if err := resumeLedger(repo, "fx", dest, "s2"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestLedgerResumeAfterMergeKept(t *testing.T) {
 		t.Fatalf("resume did not reopen with a new Opened section:\n%s", text)
 	}
 	requireContains(t, "resumed ledger", text, "\n## Opened\n", "- Session: s2\n")
-	commitIn(t, main, "merge", "-q", "--no-edit", "worktree-fx")
+	gitRun(t, main, "merge", "-q", "--no-edit", "worktree-fx")
 	var warn bytes.Buffer
 	res, err := cleanWithLog(repo, "fx", false, &warn)
 	if err != nil || !res.Removed || warn.Len() != 0 {

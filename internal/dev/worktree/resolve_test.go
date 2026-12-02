@@ -114,11 +114,6 @@ func requireIntegrate(t *testing.T, result *LandResult, wantOID string) {
 	}
 }
 
-func resolveFixtureRunGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	landFixtureRun(t, dir, args...)
-}
-
 // A sandboxed agent can't write inside .git: it only edits, finalizeAgentResolution stages and commits.
 func TestResolveWithAgentEditOnlyMarkersRemovedControllerCommits(t *testing.T) {
 	repo, main, wt, plan := resolveFixtureConflictSetup(t)
@@ -333,8 +328,8 @@ func TestResolveWithAgentStaleMergeCommitNeverPromoted(t *testing.T) {
 	mainBefore := headOf(main)
 	resolveFixtureFakeClock(t, time.Second)
 	resolveFixtureFakeAgent(t, func(ctx context.Context, agentName, prompt, workDir string, timeout time.Duration) (askEnvelope, error) {
-		resolveFixtureRunGit(t, workDir, "merge", "--abort")
-		resolveFixtureRunGit(t, workDir, "commit", "--allow-empty", "-m", "stale leftover commit")
+		gitRun(t, workDir, "merge", "--abort")
+		gitRun(t, workDir, "commit", "--allow-empty", "-m", "stale leftover commit")
 		return askEnvelope{}, nil
 	})
 
@@ -363,8 +358,8 @@ func TestResolveWithAgentCommitsItselfFailsFreshButResumeSucceeds(t *testing.T) 
 		if err := os.WriteFile(filepath.Join(workDir, "f.txt"), []byte("resolved\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		resolveFixtureRunGit(t, workDir, "add", "f.txt")
-		resolveFixtureRunGit(t, workDir, "commit", "--no-edit")
+		gitRun(t, workDir, "add", "f.txt")
+		gitRun(t, workDir, "commit", "--no-edit")
 		return askEnvelope{}, nil
 	})
 
@@ -432,8 +427,8 @@ func TestResolveWithAgentResumeRevalidatesAndCompletes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wt, "f.txt"), []byte("resolved by agent before crash\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	resolveFixtureRunGit(t, wt, "add", "f.txt")
-	resolveFixtureRunGit(t, wt, "commit", "--no-edit")
+	gitRun(t, wt, "add", "f.txt")
+	gitRun(t, wt, "commit", "--no-edit")
 	resolvedHead := headOf(wt)
 
 	resolveFixtureFakeClock(t, time.Second)
@@ -575,14 +570,7 @@ func TestFinalizeAgentResolutionPropagatesScopeProbeError(t *testing.T) {
 		t.Fatal(err)
 	}
 	probeErr := errors.New("scope probe unavailable")
-	original := runGit
-	t.Cleanup(func() { runGit = original })
-	runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
-		if args[0] == "merge-tree" {
-			return nil, probeErr
-		}
-		return original(ctx, dir, env, args...)
-	}
+	failGit(t, func(args []string) bool { return args[0] == "merge-tree" }, probeErr)
 	failed, result, err := finalizeAgentResolution(ctx, op, wt)
 	if !errors.Is(err, probeErr) {
 		t.Fatalf("scope probe error must fail resolution: op=%+v result=%+v err=%v", failed, result, err)
@@ -667,8 +655,8 @@ func TestClosedByLandIgnoresHistoricalClose(t *testing.T) {
 func TestCheckResolutionRejectsCommittedConflictMarkers(t *testing.T) {
 	repo, _, wt, plan := resolveFixtureConflictSetup(t)
 	op := crashedOperation(t, repo, wt, plan)
-	landFixtureRun(t, wt, "add", "f.txt")
-	landFixtureRun(t, wt, "commit", "--no-edit")
+	gitRun(t, wt, "add", "f.txt")
+	gitRun(t, wt, "commit", "--no-edit")
 	state, reason, err := checkResolution(context.Background(), op, wt)
 	if err != nil || state != resolutionInvalid || !strings.Contains(reason, "conflict markers") {
 		t.Fatalf("committed markers accepted: state=%v reason=%q err=%v", state, reason, err)
@@ -678,7 +666,7 @@ func TestCheckResolutionRejectsCommittedConflictMarkers(t *testing.T) {
 func TestResolutionAllowsTrailingWhitespace(t *testing.T) {
 	repo, _, wt, plan := resolveFixtureConflictSetup(t)
 	resolveFixtureFakeAgent(t, func(context.Context, string, string, string, time.Duration) (askEnvelope, error) {
-		regressionWriteFile(t, filepath.Join(wt, "f.txt"), "resolved with trailing space \n")
+		mustWriteFile(t, filepath.Join(wt, "f.txt"), "resolved with trailing space \n")
 		if out, err := runGit(context.Background(), wt, nil, "diff", "--check"); err == nil {
 			t.Fatalf("fixture must trigger git's whitespace warning: %q", out)
 		}
@@ -693,23 +681,10 @@ func TestResolutionAllowsTrailingWhitespace(t *testing.T) {
 	requireFileText(t, filepath.Join(wt, "f.txt"), "resolved with trailing space \n")
 }
 
-func regressionWriteFile(t *testing.T, path, contents string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // a directory at the op path makes every save fail
 
-// resolveFixtureOpEnv isolates paths.StateDir() (and so operationsDir) per test, like landFixtureLockEnv.
-func resolveFixtureOpEnv(t *testing.T) {
-	t.Helper()
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-}
-
 func TestSaveOperationThenLoadOperationRoundTrip(t *testing.T) {
-	resolveFixtureOpEnv(t)
+	landFixtureLockEnv(t)
 	started := time.Now().UTC().Truncate(time.Second)
 	op := &Operation{
 		ID:                "op-abc123",
@@ -740,7 +715,7 @@ func TestSaveOperationThenLoadOperationRoundTrip(t *testing.T) {
 
 // Garbage JSON at the operation path must yield an error, never a panic or a zero-value Operation.
 func TestLoadOperationCorruptFileReturnsError(t *testing.T) {
-	resolveFixtureOpEnv(t)
+	landFixtureLockEnv(t)
 	repo := &Repo{Main: "/repo/main"}
 	path := operationPath(repo.Main, "feature")
 	if err := os.MkdirAll(operationsDir(), 0o700); err != nil {

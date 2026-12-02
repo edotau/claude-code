@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 var collapseOneTmpl struct {
@@ -29,22 +31,22 @@ func collapseLaneFixture(t *testing.T, repo *Repo, name string, pairs ...string)
 			copyFixtureTree(t, filepath.Join(root, "gitrepo"), collapseOneTmpl.main)
 			collapseOneTmpl.base = headOf(collapseOneTmpl.main)
 			collapseOneTmpl.wt = filepath.Join(root, "collapse-wt", "one")
-			commitIn(t, collapseOneTmpl.main, "worktree", "add", "-q", "-b", "worktree-one", collapseOneTmpl.wt, "HEAD")
-			writeLane(t, collapseOneTmpl.wt, "a.txt", "a")
-			commitIn(t, collapseOneTmpl.wt, "add", "a.txt")
-			commitIn(t, collapseOneTmpl.wt, "commit", "-q", "-m", "feat: one a.txt")
+			gitRun(t, collapseOneTmpl.main, "worktree", "add", "-q", "-b", "worktree-one", collapseOneTmpl.wt, "HEAD")
+			hosttest.WriteRel(t, collapseOneTmpl.wt, "a.txt", "a")
+			gitRun(t, collapseOneTmpl.wt, "add", "a.txt")
+			gitRun(t, collapseOneTmpl.wt, "commit", "-q", "-m", "feat: one a.txt")
 		})
 		_ = os.RemoveAll(repo.Main)
 		copyWorktreeAs(t, collapseOneTmpl.main, collapseOneTmpl.wt, repo.Main, wt, "one", "one", "", collapseOneTmpl.base)
 		return wt
 	}
 	base := headOf(repo.Main)
-	commitIn(t, repo.Main, "worktree", "add", "-q", "-b", "worktree-"+name, wt, "HEAD")
+	gitRun(t, repo.Main, "worktree", "add", "-q", "-b", "worktree-"+name, wt, "HEAD")
 	rewireWorktree(t, repo.Main, wt, name, "", base)
 	for i := 0; i < len(pairs); i += 2 {
-		writeLane(t, wt, pairs[i], pairs[i+1])
-		commitIn(t, wt, "add", pairs[i])
-		commitIn(t, wt, "commit", "-q", "-m", "feat: "+name+" "+pairs[i])
+		hosttest.WriteRel(t, wt, pairs[i], pairs[i+1])
+		gitRun(t, wt, "add", pairs[i])
+		gitRun(t, wt, "commit", "-q", "-m", "feat: "+name+" "+pairs[i])
 	}
 	return wt
 }
@@ -120,7 +122,7 @@ func TestCollapseKeepsALaneWithAnUntrackedFile(t *testing.T) {
 func TestCollapseKeepsALaneWhoseHeadMovedAfterThePick(t *testing.T) {
 	repo := testRepo(t)
 	lane := collapseLaneFixture(t, repo, "one", "a.txt", "a")
-	afterCollapsePick = func(collapseLane) { commitIn(t, lane, "commit", "--allow-empty", "-m", "chore: late") }
+	afterCollapsePick = func(collapseLane) { gitRun(t, lane, "commit", "--allow-empty", "-m", "chore: late") }
 	t.Cleanup(func() { afterCollapsePick = func(collapseLane) {} })
 	out := collapseOne(t, repo, false, "one")
 	if !strings.Contains(out, "collapsed one (1 commits); kept: head moved after the pick\n") || !branchExists(repo.Main, "worktree-one") {
@@ -146,7 +148,7 @@ func TestCollapseKeepsALaneWhoseEquivalentPatchWasRevertedInTheCollector(t *test
 	collapseLaneFixture(t, repo, "dup", "a.txt", "a") // the same patch as one's
 	collapseOne(t, repo, false, "one")
 	col, _ := resolveWorktreeBounded(repo, "col")
-	commitIn(t, col, "revert", "--no-edit", "HEAD")
+	gitRun(t, col, "revert", "--no-edit", "HEAD")
 	out := collapseOne(t, repo, false, "dup")
 	if !strings.Contains(out, "collapsed dup (0 of 1 commits); kept: content differs from the collector (a.txt)\n") || !branchExists(repo.Main, "worktree-dup") {
 		t.Fatalf("output: %s", out)
@@ -156,28 +158,21 @@ func TestCollapseKeepsALaneWhoseEquivalentPatchWasRevertedInTheCollector(t *test
 func TestCollapseKeepsALaneWhoseMergeResolutionIsNotInTheCollector(t *testing.T) {
 	repo := testRepo(t)
 	lane := collapseLaneFixture(t, repo, "m")
-	commitIn(t, lane, "checkout", "-q", "-b", "side")
-	writeLane(t, lane, "s.txt", "s")
-	commitIn(t, lane, "add", "s.txt")
-	commitIn(t, lane, "commit", "-m", "feat: side")
-	commitIn(t, lane, "checkout", "-q", "worktree-m")
-	writeLane(t, lane, "m.txt", "m")
-	commitIn(t, lane, "add", "m.txt")
-	commitIn(t, lane, "commit", "-m", "feat: m")
-	commitIn(t, lane, "merge", "--no-ff", "--no-commit", "side")
-	writeLane(t, lane, "evil.txt", "only in the merge")
-	commitIn(t, lane, "add", "evil.txt")
-	commitIn(t, lane, "commit", "-m", "merge side")
+	gitRun(t, lane, "checkout", "-q", "-b", "side")
+	hosttest.WriteRel(t, lane, "s.txt", "s")
+	gitRun(t, lane, "add", "s.txt")
+	gitRun(t, lane, "commit", "-m", "feat: side")
+	gitRun(t, lane, "checkout", "-q", "worktree-m")
+	hosttest.WriteRel(t, lane, "m.txt", "m")
+	gitRun(t, lane, "add", "m.txt")
+	gitRun(t, lane, "commit", "-m", "feat: m")
+	gitRun(t, lane, "merge", "--no-ff", "--no-commit", "side")
+	hosttest.WriteRel(t, lane, "evil.txt", "only in the merge")
+	gitRun(t, lane, "add", "evil.txt")
+	gitRun(t, lane, "commit", "-m", "merge side")
 	out := collapseOne(t, repo, false, "m")
 	if !strings.Contains(out, "kept: content differs from the collector (evil.txt)\n") || !branchExists(repo.Main, "worktree-m") {
 		t.Fatalf("output: %s", out)
-	}
-}
-
-func writeLane(t *testing.T, dir, name, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }
 

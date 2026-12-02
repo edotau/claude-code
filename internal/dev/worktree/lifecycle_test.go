@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -28,7 +29,7 @@ func TestCreateBranchNaming(t *testing.T) {
 			t.Parallel()
 			repo := testRepo(t)
 			if tc.preexisting != "" {
-				commitIn(t, repo.Main, "branch", tc.preexisting)
+				gitRun(t, repo.Main, "branch", tc.preexisting)
 			}
 			dest, err := Create(repo, "feature", CreateOptions{Branch: tc.branch})
 			if err != nil {
@@ -48,7 +49,7 @@ func TestCreateBranchNaming(t *testing.T) {
 func TestCreateFailsWhenAddLeavesNoDirectory(t *testing.T) {
 	t.Parallel()
 	repo := testRepo(t)
-	commitIn(t, repo.Main, "branch", "worktree-gone")
+	gitRun(t, repo.Main, "branch", "worktree-gone")
 	hook := filepath.Join(repo.Main, ".git", "hooks", "post-checkout")
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		t.Fatal(err)
@@ -95,7 +96,7 @@ func TestCleanRefusals(t *testing.T) {
 			}
 		}},
 		{"unmerged", "not merged", func(t *testing.T, _ *Repo, dest string) {
-			commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged")
+			gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged")
 		}},
 		{"locked", "locked", func(t *testing.T, repo *Repo, dest string) {
 			if out, err := exec.Command("git", "-C", repo.Main, "worktree", "lock", dest).CombinedOutput(); err != nil {
@@ -231,7 +232,7 @@ func TestCleanAllPreviewThenApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, dest2, "commit", "--allow-empty", "-q", "-m", "stays")
+	gitRun(t, dest2, "commit", "--allow-empty", "-q", "-m", "stays")
 
 	preview, err := CleanAll(repo, false)
 	if err != nil {
@@ -374,7 +375,7 @@ func forceFixture(t *testing.T) (repo *Repo, main, dest string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged")
+	gitRun(t, dest, "commit", "--allow-empty", "-q", "-m", "unmerged")
 	if err := os.WriteFile(filepath.Join(dest, "scratch.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -565,8 +566,8 @@ func resolveResumeAfterCancel(t *testing.T, repo *Repo, plan *LandPlan, reloaded
 	if err := os.WriteFile(filepath.Join(wt, "f.txt"), []byte("resolved after cancel\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	landFixtureRun(t, wt, "add", "f.txt")
-	landFixtureRun(t, wt, "commit", "--no-edit")
+	gitRun(t, wt, "add", "f.txt")
+	gitRun(t, wt, "commit", "--no-edit")
 
 	resumedOp, resumedResult, resumeErr := resolveWithAgent(context.Background(), repo, plan, "claude", reloaded)
 	if resumeErr != nil {
@@ -618,7 +619,7 @@ func TestCleanAllDoesNotAliasNestedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(repo.Root, "group", "feature")
-	commitIn(t, repo.Main, "worktree", "add", "-b", "nested-feature", nested)
+	gitRun(t, repo.Main, "worktree", "add", "-b", "nested-feature", nested)
 	results, err := CleanAll(repo, false)
 	if err != nil {
 		t.Fatal(err)
@@ -661,9 +662,9 @@ func TestCleanContentAlreadyOnMain(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo.Main, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		commitIn(t, repo.Main, "add", name)
+		gitRun(t, repo.Main, "add", name)
 	}
-	commitIn(t, repo.Main, "commit", "-q", "-m", "collapse")
+	gitRun(t, repo.Main, "commit", "-q", "-m", "collapse")
 	checkCleanVerdict(t, repo, "collapsed", "")
 	checkCleanVerdict(t, repo, "differs", "differing: b.txt")
 	checkCleanVerdict(t, repo, "dirty", "uncommitted")
@@ -687,8 +688,8 @@ func writeCommit(t *testing.T, dir, name, body string) {
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, dir, "add", name)
-	commitIn(t, dir, "commit", "-q", "-m", "add "+name+body)
+	gitRun(t, dir, "add", name)
+	gitRun(t, dir, "commit", "-q", "-m", "add "+name+body)
 }
 
 // laneWithCommit creates lane name and commits file in it, returning the lane directory.
@@ -698,9 +699,9 @@ func laneWithCommit(t *testing.T, repo *Repo, name, file string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLane(t, dest, file, name)
-	commitIn(t, dest, "add", file)
-	commitIn(t, dest, "commit", "-q", "-m", "feat: "+name)
+	hosttest.WriteRel(t, dest, file, name)
+	gitRun(t, dest, "add", file)
+	gitRun(t, dest, "commit", "-q", "-m", "feat: "+name)
 	return dest
 }
 
@@ -715,15 +716,15 @@ func TestCleanCollapsedLaneAfterLaterMainCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	col, _ := resolveWorktreeBounded(repo, "col")
-	commitIn(t, repo.Main, "cherry-pick", headOf(col)+"~1", headOf(col))
+	gitRun(t, repo.Main, "cherry-pick", headOf(col)+"~1", headOf(col))
 	for _, f := range []string{"a.txt", "b.txt"} {
-		writeLane(t, repo.Main, f, "later")
-		commitIn(t, repo.Main, "add", f)
+		hosttest.WriteRel(t, repo.Main, f, "later")
+		gitRun(t, repo.Main, "add", f)
 	}
-	commitIn(t, repo.Main, "commit", "-q", "-m", "fix: later")
-	writeLane(t, l2, "c.txt", "after")
-	commitIn(t, l2, "add", "c.txt")
-	commitIn(t, l2, "commit", "-q", "-m", "feat: after collapse")
+	gitRun(t, repo.Main, "commit", "-q", "-m", "fix: later")
+	hosttest.WriteRel(t, l2, "c.txt", "after")
+	gitRun(t, l2, "add", "c.txt")
+	gitRun(t, l2, "commit", "-q", "-m", "feat: after collapse")
 	if r, err := Clean(repo, "l1", false); err != nil || !r.Removed {
 		t.Fatalf("collapsed lane refused: %+v %v", r, err)
 	}
@@ -744,7 +745,7 @@ func TestCleanFinishedDeletesLandedBranchOnceInHead(t *testing.T) {
 	if _, err := CleanFinished(repo); err != nil || !branchExists(repo.Main, "worktree-ld") {
 		t.Fatalf("branch must stay before its diff is in HEAD: %v", err)
 	}
-	commitIn(t, repo.Main, "cherry-pick", head)
+	gitRun(t, repo.Main, "cherry-pick", head)
 	if _, err := CleanFinished(repo); err != nil || branchExists(repo.Main, "worktree-ld") {
 		t.Fatalf("branch must go once its diff is in HEAD: %v", err)
 	}
@@ -921,9 +922,9 @@ func TestCleanIdleRemovesOnlyEligiblePrefixLanes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dirty, "scratch.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	commitIn(t, unmerged, "commit", "--allow-empty", "-q", "-m", "unmerged")
+	gitRun(t, unmerged, "commit", "--allow-empty", "-q", "-m", "unmerged")
 	outside := filepath.Join(paths.Canon(t.TempDir()), "quick-outside")
-	commitIn(t, repo.Main, "worktree", "add", "-q", "-b", "outside", outside)
+	gitRun(t, repo.Main, "worktree", "add", "-q", "-b", "outside", outside)
 	stubProcesses(t, func(dir string) ([]Proc, error) {
 		if filepath.Base(dir) == "quick-active" {
 			return []Proc{{PID: 999999, Comm: "fakeproc"}}, nil

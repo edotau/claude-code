@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
-	"github.com/edotau/claude-code/internal/platform/paths"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -290,9 +289,7 @@ func cleanScopedRepo(t *testing.T) (string, string) {
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	tmpl := filepath.Join(ensureFixtureRoot(t), "scoped-repo")
-	scopedRepoOnce.Do(func() {
-		hosttest.RepoAt(t, tmpl)
+	repo := repoCopy(t, "scoped-repo", &scopedRepoOnce, func(tmpl string) {
 		file := filepath.Join(tmpl, "tracked.txt")
 		hosttest.WriteRel(t, tmpl, "tracked.txt", "clean\n")
 		old := time.Now().Add(-time.Hour)
@@ -304,8 +301,6 @@ func cleanScopedRepo(t *testing.T) (string, string) {
 		commit := strings.TrimSpace(hosttest.In(t, tmpl, "commit-tree", tree, "-m", "fixture"))
 		hosttest.In(t, tmpl, "update-ref", "HEAD", commit)
 	})
-	repo := filepath.Join(paths.Real(t.TempDir()), fmt.Sprintf("repo%d", fixtureSeq.Add(1)))
-	copyFixtureTree(t, tmpl, repo)
 	return repo, filepath.Join(repo, "tracked.txt")
 }
 

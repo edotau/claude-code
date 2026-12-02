@@ -101,7 +101,7 @@ func TestDrainQueueBatchesOneGateAndReportsEachLane(t *testing.T) {
 		t.Fatalf("queue = %+v, want empty", left)
 	}
 	for _, f := range []string{"a.txt", "b.txt"} {
-		requireFileContent(t, filepath.Join(repo.Main, f), strings.ToUpper(f[:1])+"\n")
+		requireFileText(t, filepath.Join(repo.Main, f), strings.ToUpper(f[:1])+"\n")
 	}
 }
 
@@ -244,7 +244,7 @@ func TestDrainQueueNeverAdoptsExistingCollector(t *testing.T) {
 	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
 		t.Fatalf("results %+v err %v", res, err)
 	}
-	requireFileContent(t, filepath.Join(pre, "f.txt"), "someone's edit\n")
+	requireFileText(t, filepath.Join(pre, "f.txt"), "someone's edit\n")
 	if !branchExists(repo.Main, "worktree-land-batch-pre") {
 		t.Fatal("the pre-existing collector's branch was deleted")
 	}
@@ -269,17 +269,17 @@ func TestDrainResultKeepsLandedWhenCleanupFails(t *testing.T) {
 func laneWithEvilMerge(t *testing.T, dir string) {
 	t.Helper()
 	lane := strings.TrimSpace(gitOutputT(t, dir, "rev-parse", "--abbrev-ref", "HEAD"))
-	landFixtureRun(t, dir, "branch", "side")
-	landFixtureRun(t, dir, "checkout", "-q", "side")
+	gitRun(t, dir, "branch", "side")
+	gitRun(t, dir, "checkout", "-q", "side")
 	landFixtureWrite(t, dir, "s.txt", "S\n", "side")
-	landFixtureRun(t, dir, "checkout", "-q", lane)
+	gitRun(t, dir, "checkout", "-q", lane)
 	landFixtureWrite(t, dir, "c.txt", "C\n", "lane again")
-	landFixtureRun(t, dir, "merge", "--no-ff", "--no-commit", "side")
+	gitRun(t, dir, "merge", "--no-ff", "--no-commit", "side")
 	if err := os.WriteFile(filepath.Join(dir, "evil.txt"), []byte("E\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	landFixtureRun(t, dir, "add", "evil.txt")
-	landFixtureRun(t, dir, "commit", "-q", "-m", "merge side")
+	gitRun(t, dir, "add", "evil.txt")
+	gitRun(t, dir, "commit", "-q", "-m", "merge side")
 }
 
 func gitOutputT(t *testing.T, dir string, args ...string) string {
@@ -321,8 +321,8 @@ func TestDrainQueueLeavesLaneWhoseMergeContentIsNotInBatch(t *testing.T) {
 func TestLaneContentInFlagsMissingAndDeletedPaths(t *testing.T) {
 	_, main, wtA := laneLandFixture(t)
 	landFixtureWrite(t, wtA, "a.txt", "A\n", "feat: add a")
-	landFixtureRun(t, wtA, "rm", "-q", "f.txt")
-	landFixtureRun(t, wtA, "commit", "-q", "-m", "feat: drop f")
+	gitRun(t, wtA, "rm", "-q", "f.txt")
+	gitRun(t, wtA, "commit", "-q", "-m", "feat: drop f")
 	laneHead := headOf(wtA)
 	if p, err := laneContentIn(t.Context(), main, laneHead, laneHead, ""); p != "" || err != nil {
 		t.Fatalf("same head = %q %v, want proven", p, err)
@@ -370,7 +370,7 @@ func TestDrainQueueReviewsStagedBatchOnce(t *testing.T) {
 	if left := Queued(repo.Main); len(left) != 0 {
 		t.Fatalf("queue = %+v, want empty", left)
 	}
-	requireFileContent(t, filepath.Join(repo.Main, "review-fix.txt"), "fix\n")
+	requireFileText(t, filepath.Join(repo.Main, "review-fix.txt"), "fix\n")
 }
 
 // Two lanes edit one line: the first lands in the batch, the second alone afterwards through the resolver.
@@ -400,7 +400,7 @@ func TestDrainQueueConflictedLaneLandsThroughResolver(t *testing.T) {
 	if left := Queued(repo.Main); resolved != 1 || len(left) != 0 {
 		t.Fatalf("resolver ran %d times, queue = %+v; want 1 and empty", resolved, left)
 	}
-	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
+	requireFileText(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
 }
 
 func TestDrainPlanDryRunLeavesQueueFileUntouched(t *testing.T) {
@@ -453,7 +453,7 @@ func checkCollapseLandConflict(t *testing.T, noClean bool) {
 			t.Fatalf("--no-clean removed picked lane: %v", err)
 		}
 	}
-	requireFileContent(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
+	requireFileText(t, filepath.Join(repo.Main, "f.txt"), "AB\n")
 }
 
 func requireCollapseConflictResults(t *testing.T, res []DrainResult, err error) {

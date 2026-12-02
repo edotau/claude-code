@@ -105,7 +105,7 @@ func TestLandFailedFirstGateRecordsScope(t *testing.T) {
 	repo, main, wt := laneLandFixture(t)
 	landFixtureWrite(t, main, "go.mod", "module example.com/m\n\ngo 1.22\n", "mod")
 	landFixtureWrite(t, main, "Makefile", "test:\n\ttrue\n", "make")
-	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	gitRun(t, wt, "reset", "--hard", headOf(main))
 	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
 	if err := os.MkdirAll(filepath.Join(wt, "internal/foo"), 0o755); err != nil {
 		t.Fatal(err)

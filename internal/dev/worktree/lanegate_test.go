@@ -45,7 +45,7 @@ func headTestLane(t *testing.T) (repo *Repo, main, wt string) {
 	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
 	landFixtureWrite(t, main, "internal/foo/foo.go", "package foo\n\nconst V = 1\n", "feat: foo base")
 	landFixtureWrite(t, main, "internal/bar/bar.go", "package bar\n\nimport \"example.com/m/internal/foo\"\n\nvar X = foo.V\n", "feat: bar imports foo")
-	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	gitRun(t, wt, "reset", "--hard", headOf(main))
 	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
 	landFixtureWrite(t, wt, "internal/foo/foo.go", "package foo\n\nconst V = 2\n", "feat: foo")
 	return repo, main, wt
@@ -128,7 +128,7 @@ func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
 		t.Fatalf("results %+v err %v", res, err)
 	}
 	requireQueuedTest(t, ht, out.String(), "./internal/app", 1)
-	requireFileContent(t, filepath.Join(repo.Main, "b.md"), "B\n")
+	requireFileText(t, filepath.Join(repo.Main, "b.md"), "B\n")
 }
 
 // A self round with open MEDIUM+ is held for main and starts no final round; with none open it starts one.
@@ -187,7 +187,7 @@ func TestLandHeadTestSkipsWhenAllPackagesStamped(t *testing.T) {
 	stubGoToolchain(t, false)
 	repo, main, wt := laneLandFixture(t)
 	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
-	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	gitRun(t, wt, "reset", "--hard", headOf(main))
 	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
 	landFixtureWrite(t, wt, "internal/solo/solo.go", "package solo\n", "feat: solo")
 	queueFixture(t)
@@ -211,14 +211,14 @@ func TestLandHeadTestSkipsWhenAllPackagesStamped(t *testing.T) {
 func TestPatchIDIgnoresRebaseLineShift(t *testing.T) {
 	_, main, wt := laneLandFixture(t)
 	landFixtureWrite(t, main, "doc.txt", "line1\nline2\nline3\nline4\nline5\nline6\n", "base")
-	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
+	gitRun(t, wt, "reset", "--hard", headOf(main))
 	landFixtureWrite(t, wt, "doc.txt", "line1\nline2\nline3\nline4\nline5\nlane-edit\n", "lane")
 	before, err := PatchID(t.Context(), wt, headOf(main))
 	if err != nil || before == "" {
 		t.Fatalf("before PatchID = %q, %v", before, err)
 	}
 	landFixtureWrite(t, main, "doc.txt", "header1\nheader2\nline1\nline2\nline3\nline4\nline5\nline6\n", "main shift")
-	landFixtureRun(t, wt, "rebase", headOf(main))
+	gitRun(t, wt, "rebase", headOf(main))
 	after, err := PatchID(t.Context(), wt, headOf(main))
 	if err != nil || after != before {
 		t.Fatalf("after PatchID = %q, want %q (err=%v)", after, before, err)

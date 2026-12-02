@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,15 +57,7 @@ func gateRepo(t *testing.T) (dir string, run func(...string) string, write func(
 		}
 		return strings.TrimSpace(string(out))
 	}
-	write = func(rel, body string) {
-		p := filepath.Join(dir, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	write = func(rel, body string) { hosttest.WriteRel(t, dir, rel, body) }
 	write("go.mod", "module example.com/m\n\ngo 1.22\n")
 	return dir, run, write
 }
@@ -466,29 +459,40 @@ func requireRedGateObserved(t *testing.T, r GateRun) {
 	}
 }
 
-// pytest exit 5 fails a lane that changed a .py file and passes, with a note, one that did not.
+// pytest exit 5 fails a lane with a .py or pytest-config change, else passes with a note; runGit is scripted.
 func TestEmptyPytestNeedsPyChange(t *testing.T) {
-	_, run, write := gateRepo(t)
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := run("rev-parse", "HEAD")
-	exit5 := exec.Command("bash", "-c", "exit 5").Run()
-	write("notes.md", "x\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "docs")
-	dir := run("rev-parse", "--show-toplevel")
-	var out bytes.Buffer
-	if err := emptyPytest(context.Background(), dir, base, exit5, &out); err != nil || !strings.Contains(out.String(), "no tests collected") {
-		t.Fatalf("no .py change: err=%v out=%q, want pass with a note", err, out.String())
+	exitCode := func(n int) error { return exec.Command("bash", "-c", fmt.Sprintf("exit %d", n)).Run() }
+	tests := []struct {
+		name, diff, base, verdict string
+		diffErr, pytest           error
+		diffs                     int // git diff calls expected
+	}{
+		{"docs only passes with a note", nul("notes.md"), "b0", "pass", nil, exitCode(5), 1},
+		{"py change fails", nul("notes.md", "tests/test_x.py"), "b0", "no tests", nil, exitCode(5), 1},
+		{"pytest config change fails", nul("sub/pytest.ini"), "b0", "no tests", nil, exitCode(5), 1},
+		{"unreadable diff fails", "", "b0", "no tests", errors.New("diff failed"), exitCode(5), 1},
+		{"no base fails without a diff", "", "", "no tests", nil, exitCode(5), 0},
+		{"other exit stays unchanged", nul("tests/test_x.py"), "b0", "other", nil, exitCode(1), 0},
 	}
-	write("tests/test_x.py", "def test_a(): pass\n")
-	run("add", "-A")
-	run("commit", "-q", "-m", "py")
-	if err := emptyPytest(context.Background(), dir, base, exit5, &out); !errors.Is(err, errNoTests) {
-		t.Fatalf(".py change: err=%v, want %v", err, errNoTests)
-	}
-	if err := emptyPytest(context.Background(), dir, base, exec.Command("bash", "-c", "exit 1").Run(), &out); errors.Is(err, errNoTests) || err == nil {
-		t.Fatalf("other exit: err=%v, want it unchanged", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := scriptGit(t, tc.diff, tc.diffErr)
+			var out bytes.Buffer
+			err := emptyPytest(context.Background(), "/repo", tc.base, tc.pytest, &out)
+			verdict := "other"
+			switch {
+			case errors.Is(err, errNoTests):
+				verdict = "no tests"
+			case err == nil:
+				verdict = "pass"
+			}
+			if verdict != tc.verdict || (verdict == "pass") != strings.Contains(out.String(), "no tests collected") {
+				t.Fatalf("verdict=%s err=%v out=%q, want %s", verdict, err, out.String(), tc.verdict)
+			}
+			if len(*calls) != tc.diffs || tc.diffs == 1 && !slices.Contains((*calls)[0], tc.base+"...HEAD") {
+				t.Fatalf("git calls = %v, want %d diff against %s...HEAD", *calls, tc.diffs, tc.base)
+			}
+		})
 	}
 }
 

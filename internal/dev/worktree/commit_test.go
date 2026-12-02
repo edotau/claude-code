@@ -28,18 +28,13 @@ func commitRepo(t *testing.T) string {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv(proc.DispatchIDEnv, "")
 	t.Setenv(proc.DispatchDepthEnv, "")
-	tmpl := filepath.Join(ensureFixtureRoot(t), "commit-repo")
-	commitRepoOnce.Do(func() {
-		hosttest.RepoAt(t, tmpl)
+	return repoCopy(t, "commit-repo", &commitRepoOnce, func(tmpl string) {
 		for _, f := range []string{"a.txt", "b.txt", "c.txt"} {
 			hosttest.WriteRel(t, tmpl, f, "base\n")
 		}
 		hosttest.In(t, tmpl, "add", ".")
 		hosttest.In(t, tmpl, "commit", "-q", "-m", "chore: base")
 	})
-	dir := filepath.Join(paths.Real(t.TempDir()), fmt.Sprintf("repo%d", fixtureSeq.Add(1)))
-	copyFixtureTree(t, tmpl, dir)
-	return dir
 }
 
 func commitReq(dir, msg string, files ...string) CommitRequest {
@@ -170,26 +165,59 @@ func TestCommitRename(t *testing.T) {
 	}
 }
 
-func TestCommitStripsFootersAndTrailingBlanks(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	msg := "fix: a  \n\nwhy it matters  \nCo-Authored-By: Claude <noreply@anthropic.com>\n\n"
-	out, err := commitRun(commitReq(dir, msg, "a.txt"))
-	if err != nil || !strings.Contains(out, "dropped 1 AI-attribution footer") || !strings.Contains(out, "trimmed trailing") {
-		t.Fatalf("out = %q, err = %v", out, err)
+// commitMsgCase is one message rule: what Commit prints, refuses or records for msg.
+type commitMsgCase struct {
+	name, msg string
+	wantOut   []string // substrings the output must hold
+	noOut     []string // substrings the output must not hold
+	wantErr   string   // non-empty: a code-1 CommitError naming this
+	wantLog   string   // non-empty: the committed message, trimmed
+	noLog     string   // substring the committed message must not hold
+}
+
+func (tc commitMsgCase) check(t *testing.T, dir, out string, err error) {
+	t.Helper()
+	if tc.wantErr != "" {
+		wantCode(t, err, 1)
+		if !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s: error = %v, want the expected shape named", tc.name, err)
+		}
+		return
 	}
-	if got := hosttest.In(t, dir, "log", "-1", "--format=%B"); strings.Contains(got, "Co-Authored") || strings.TrimSpace(got) != "fix: a\n\nwhy it matters" {
-		t.Fatalf("message = %q", got)
+	if err != nil {
+		t.Fatalf("%s: out = %q, err = %v", tc.name, out, err)
+	}
+	requireContains(t, tc.name+" output", out, tc.wantOut...)
+	for _, w := range tc.noOut {
+		if strings.Contains(out, w) {
+			t.Fatalf("%s: out = %q must not hold %q", tc.name, out, w)
+		}
+	}
+	got := hosttest.In(t, dir, "log", "-1", "--format=%B")
+	if tc.noLog != "" && strings.Contains(got, tc.noLog) || tc.wantLog != "" && strings.TrimSpace(got) != tc.wantLog {
+		t.Fatalf("%s: message = %q, want %q", tc.name, got, tc.wantLog)
 	}
 }
 
-func TestCommitRefusesNonConventionalSubject(t *testing.T) {
+// TestCommitMessageHandling runs the footer, blank-trim, subject-shape and length-warning rules in one repo.
+func TestCommitMessageHandling(t *testing.T) {
 	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	_, err := commitRun(commitReq(dir, "updated a", "a.txt"))
-	wantCode(t, err, 1)
-	if !strings.Contains(err.Error(), "<type>[(scope)][!]: <description>") {
-		t.Fatalf("error = %v, want the expected shape named", err)
+	longSubject := "fix: " + strings.Repeat("é", shell.SubjectWarnLen-len("fix: "))
+	tests := []commitMsgCase{
+		{name: "strips footers and trailing blanks", msg: "fix: a  \n\nwhy it matters  \nCo-Authored-By: Claude <noreply@anthropic.com>\n\n",
+			wantOut: []string{"dropped 1 AI-attribution footer", "trimmed trailing"}, wantLog: "fix: a\n\nwhy it matters", noLog: "Co-Authored"},
+		{name: "keeps a body sentence mentioning attribution",
+			msg:     "fix: a\n\nExplain why Co-authored-by: Claude is forbidden.\n\nFixes #4\nCo-Authored-By: Claude <noreply@anthropic.com>",
+			wantOut: []string{"dropped 1 AI-attribution"}, wantLog: "fix: a\n\nExplain why Co-authored-by: Claude is forbidden.\n\nFixes #4"},
+		{name: "warns on a long message", msg: "fix: a\n\none\ntwo\n\nBREAKING CHANGE: x\nFixes #1", wantOut: []string{"warning: message has 3 lines"}},
+		{name: "subject, one body line and trailers do not warn", msg: "fix: a\n\none\n\nBREAKING CHANGE: x\nFixes #1", noOut: []string{"warning"}},
+		{name: "subject length counts characters not bytes", msg: longSubject, noOut: []string{"warning"}},
+		{name: "refuses a non-conventional subject", msg: "updated a", wantErr: "<type>[(scope)][!]: <description>"},
+	}
+	for i, tc := range tests {
+		hosttest.WriteRel(t, dir, "a.txt", fmt.Sprintf("v%d\n", i))
+		out, err := commitRun(commitReq(dir, tc.msg, "a.txt"))
+		tc.check(t, dir, out, err)
 	}
 }
 
@@ -270,44 +298,6 @@ func TestCommitCLIDispatchBareTakesOwnSessionClaims(t *testing.T) {
 	}
 	if got := strings.TrimSpace(commitFiles(t, dir)); got != "M\ta.txt" {
 		t.Fatalf("commit holds %q", got)
-	}
-}
-
-func TestCommitKeepsBodySentenceMentioningAttribution(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	msg := "fix: a\n\nExplain why Co-authored-by: Claude is forbidden.\n\nFixes #4\nCo-Authored-By: Claude <noreply@anthropic.com>"
-	out, err := commitRun(commitReq(dir, msg, "a.txt"))
-	if err != nil || !strings.Contains(out, "dropped 1 AI-attribution") {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	want := "fix: a\n\nExplain why Co-authored-by: Claude is forbidden.\n\nFixes #4"
-	if got := strings.TrimSpace(hosttest.In(t, dir, "log", "-1", "--format=%B")); got != want {
-		t.Fatalf("message = %q, want %q", got, want)
-	}
-}
-
-func TestCommitWarnsOnLongMessageNeverRefuses(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	out, err := commitRun(commitReq(dir, "fix: a\n\none\ntwo\n\nBREAKING CHANGE: x\nFixes #1", "a.txt"))
-	if err != nil || !strings.Contains(out, "warning: message has 3 lines") {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	hosttest.WriteRel(t, dir, "a.txt", "y\n")
-	out, err = commitRun(commitReq(dir, "fix: a\n\none\n\nBREAKING CHANGE: x\nFixes #1", "a.txt"))
-	if err != nil || strings.Contains(out, "warning") {
-		t.Fatalf("a subject, one body line and the trailers must not warn: out = %q, err = %v", out, err)
-	}
-}
-
-func TestCommitSubjectLengthCountsCharactersNotBytes(t *testing.T) {
-	dir := commitRepo(t)
-	hosttest.WriteRel(t, dir, "a.txt", "x\n")
-	subject := "fix: " + strings.Repeat("é", shell.SubjectWarnLen-len("fix: "))
-	out, err := commitRun(commitReq(dir, subject, "a.txt"))
-	if err != nil || strings.Contains(out, "warning") {
-		t.Fatalf("a subject of exactly %d characters must not warn: out = %q, err = %v", shell.SubjectWarnLen, out, err)
 	}
 }
 
