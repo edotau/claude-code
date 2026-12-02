@@ -88,6 +88,9 @@ func benchRepo(t *testing.T) (dir, sha string) {
 		hosttest.In(t, tmpl, "commit", "-qm", "x")
 		benchTmpl.sha = strings.TrimSpace(hosttest.In(t, tmpl, "rev-parse", "HEAD"))
 	})
+	if benchTmpl.dir == "" || benchTmpl.sha == "" {
+		t.Fatal("benchRepo template init failed")
+	}
 	dir = t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(benchTmpl.dir)); err != nil {
 		t.Fatal(err)
@@ -855,14 +858,28 @@ func TestBenchLandedQueuesEveryBenchedCommit(t *testing.T) {
 	assertLongLandingQueued(t, dir, merge, state)
 }
 
-// assertLongLandingQueued lands several benched commits then a benchmark deletion: only the newest stays queued.
+// assertLongLandingQueued lands 21 benched commits (past a 20-commit window) then a benchmark deletion: only the
+// newest stays queued. One git fast-import writes the history instead of 21 add/commit forks.
 func assertLongLandingQueued(t *testing.T, dir, from, state string) {
 	t.Helper()
-	for i := range 3 { // the queue has no commit-count cap; three show "many" without 60 git forks
-		benchCommit(t, dir, "pkg/v"+strconv.Itoa(i)+".go")
+	var stream strings.Builder
+	for i := range 21 {
+		name := "pkg/v" + strconv.Itoa(i) + ".go"
+		body := "package pkg\n// " + name + "\n"
+		stream.WriteString("commit refs/heads/main\ncommitter t <t@t> " + strconv.Itoa(1700000000+i) + " +0000\n")
+		stream.WriteString("data 1\nv\n")
+		if i == 0 {
+			stream.WriteString("from " + benchGit(t, dir, "rev-parse", "HEAD") + "\n")
+		}
+		stream.WriteString("M 100644 inline " + name + "\ndata " + strconv.Itoa(len(body)) + "\n" + body + "\n")
 	}
-	benchGit(t, dir, "rm", "-q", "pkg/x_test.go")
-	benchGit(t, dir, "commit", "-qm", "drop benchmarks")
+	stream.WriteString("commit refs/heads/main\ncommitter t <t@t> 1700000100 +0000\ndata 1\nd\nD pkg/x_test.go\n\n")
+	cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(stream.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import: %v %s", err, out)
+	}
+	benchGit(t, dir, "reset", "-q", "--hard", "main")
 	BenchLanded(context.Background(), dir, from, benchGit(t, dir, "rev-parse", "HEAD"), "s1")
 	if n := len(benchQueued(state)); n != 1 {
 		t.Fatalf("long landing queued %d jobs, want the newest only", n)
