@@ -884,6 +884,12 @@ func plainGoTest(step plans.VerifyStep) []string {
 	if len(step.Env) > 0 || len(f) < 3 || f[0] != "go" || f[1] != "test" {
 		return nil
 	}
+	if f[2] == "-count=1" { // changedTests' uncached form still names only packages
+		f = slices.Delete(slices.Clone(f), 2, 3)
+		if len(f) < 3 {
+			return nil
+		}
+	}
 	for _, p := range f[2:] {
 		if !strings.HasPrefix(p, "./") {
 			return nil

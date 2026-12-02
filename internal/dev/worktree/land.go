@@ -426,6 +426,11 @@ func (c *testTally) flush() {
 	}
 }
 
+// slowTests is the R21 refusal shared by the land gate and lane-land readiness.
+func slowTests(slow []string) error {
+	return fmt.Errorf("tests over 5s: %s; land --allow-slow-tests to override (R21)", strings.Join(slow, ", "))
+}
+
 // noteSlow records an ok line whose elapsed seconds exceed slowTestSecs.
 func (c *testTally) noteSlow(line []byte) {
 	e := tallyElapsed().FindSubmatch(line)
@@ -473,7 +478,7 @@ func runGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource s
 		return fmt.Errorf("verify failed, not promoting: %w", err)
 	}
 	if slow := slices.Concat(tally.slow, errTally.slow); len(slow) > 0 && !req.AllowSlowTests {
-		return fmt.Errorf("tests over 5s: %s; land --allow-slow-tests to override (R21)", strings.Join(slow, ", "))
+		return slowTests(slow)
 	}
 	proof.write(at.Dir, secs, req.Err)
 	fmt.Fprintf(req.Out, "verify: passed (%s)\n", gateSource)

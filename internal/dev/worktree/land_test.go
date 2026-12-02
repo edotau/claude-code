@@ -971,7 +971,7 @@ func TestLandUndoRestoresTouchedPaths(t *testing.T) {
 func TestLaneGateTestsChangedPackagesOnly(t *testing.T) {
 	sc := gateScope{Scoped: true, Changed: map[string]bool{"a": true, "gone": true}, Tested: map[string]bool{"a": true, "importer": true}}
 	gate, source := laneGate("base", sc)
-	if !strings.HasSuffix(gate, " && go test ./a") || strings.Contains(gate, "importer") || strings.Contains(gate, "gone") {
+	if !strings.HasSuffix(gate, " && go test -count=1 ./a") || strings.Contains(gate, "importer") || strings.Contains(gate, "gone") {
 		t.Errorf("gate = %q, want it to end with go test ./a and name no importer or removed package", gate)
 	}
 	requireContains(t, "source", source, "test on 2 changed packages")

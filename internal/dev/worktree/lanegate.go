@@ -264,7 +264,8 @@ func laneGoGate(base string, pkgs []string) string {
 	return gate + " && claude-code review lint --base " + textutil.QuoteSH(base) + " " + strings.Join(args, " ")
 }
 
-// changedTests is the go test command over the changed packages only (not their importers), "" when none exist.
+// changedTests is the uncached go test command over the changed packages only (not importers), "" when none exist.
+// -count=1 keeps every ok line timed, so the R21 slow-package check never sees a "(cached)" line.
 func changedTests(sc gateScope) string {
 	var pkgs []string
 	for _, p := range slices.Sorted(maps.Keys(sc.Changed)) {
@@ -275,8 +276,11 @@ func changedTests(sc gateScope) string {
 	if len(pkgs) == 0 {
 		return ""
 	}
-	return "go test " + strings.Join(pkgs, " ")
+	return uncachedTest + strings.Join(pkgs, " ")
 }
+
+// uncachedTest prefixes the changed-package test command; plainGoTest accepts the flag for stamp reuse.
+const uncachedTest = "go test -count=1 "
 
 // laneGate is the gate scopeGate returns for a Go lane: build + vet + lint + tests of the changed packages.
 func laneGate(base string, sc gateScope) (gate, source string) {
@@ -303,8 +307,14 @@ func goReadiness(ctx context.Context, lane, target string) (detail, hold string)
 		}
 	}
 	var buf strings.Builder
-	if err := runVerify(ctx, lane, check, "", &buf, &buf); err != nil {
+	tally := &testTally{w: &buf}
+	err := runVerify(ctx, lane, check, "", tally, tally)
+	tally.flush()
+	if err != nil {
 		return "build+vet+test failed", "build, vet or changed-package tests fail in the lane: " + oneLine(strings.TrimSpace(buf.String()), readinessCap)
+	}
+	if len(tally.slow) > 0 {
+		return "build+vet+test ok", slowTests(tally.slow).Error()
 	}
 	return "build+vet+test ok", ""
 }
