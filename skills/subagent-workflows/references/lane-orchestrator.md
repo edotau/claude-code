@@ -17,6 +17,9 @@ wave owns overlapping work.
 - The manager sends ready, disjoint leaves together, with a complete brief per `prompts.md`; each owns one checklist
   line. New tests wait for the manager's live check; repairs of existing tests may run beside implementation.
 - Fan-in: `../SKILL.md` → Fan-in.
+- Confirm each plan-task return as it arrives: read the diff (changed files within `owns:`), rerun one claim and the
+  task's check, then mark it DONE with `claude-code plan task <plan> <id> --done --sha <lane-hash>` (R1, R5). A return
+  that fails stays open with the reason named; never batch the marks for the end of the run.
 - Collection, landing and commit authority: `rules/harness/workflow-tree.md` → Worktrees.
   Record checked results without a hash when commits are held; add the resulting hash only after an authorized commit.
 

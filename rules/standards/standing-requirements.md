@@ -4,13 +4,15 @@ Record owner requirements here or in the owning rule before implementing them. E
 operational dispatch detail lives in `skills/subagent-workflows/references/dispatch-policy-details.md` → Standing
 dispatch policies.
 
-- **R1 Plan ticks:** verified main commits tick plan tasks; lane commits mark pending (`docs-plan`, `worktree commit`,
-  `plan tick --verify`).
+- **R1 Plan ticks:** a task line is Open `- [ ]`, IN_PROGRESS (`— IN_PROGRESS`, set at dispatch), DONE
+  `- [x] … (<hash>)` only after main reads the hand-back and confirms it (`plan task <id> --done --sha <hash>`), or
+  CANCELED `- [x] ~~…~~` for changed plans or decided against (`plan task <id> --strike <why>`); a leaf's hand-back
+  only says the work is ready to check (`docs-plan`, `worktree commit`, `plan tick --verify`).
 - **R2 Dead tasks:** strike invalidated/unknown tasks with cited decision, never delete (`plan task`, `docs-plan`).
 - **R3 Techdebt:** one `~/.claude/memory/techdebt/<area>.md` per area.
 - **R4 Plans audit:** audit plans <7d old (`memory update`, `update --dream`, `plan tick --audit`).
 - **R5 Verify returns:** rerun one claim per return before commit; fully read Haiku/Kimi/fallback work with
-  higher-tier other-family review.
+  higher-tier other-family review; a confirmed plan-task return ends with its R1 mark at once, not at land.
 - **R6 Model mix:** Sonnet authors; waves of 3+ put 1/3 on other families; 2–3 other-family reviewers
   (`dispatch-policy-details.md` → Standing dispatch policies).
 - **R7 Databricks:** see R20.
