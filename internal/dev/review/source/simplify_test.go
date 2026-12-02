@@ -227,9 +227,9 @@ func TestRunSimplifyFailNewViolations(t *testing.T) {
 		{"deprecated block", "\n// Deprecated: one\n// two\nfunc A() {}\n", "", false},
 		{"single comment", "\n// one line\nfunc A() {}\n", "", false},
 	}
+	dir := gitFixture(t) // one repo for all cases: each case rewrites fx.go whole
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := gitFixture(t)
 			hosttest.WriteRel(t, dir, "fx.go", cleanGo+c.add)
 			code, out := runSimplifyFail(t)
 			if (code == 1) != c.fail || !strings.Contains(out, c.want) {
