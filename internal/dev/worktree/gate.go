@@ -105,7 +105,8 @@ func scopedGateCommand(pkgs []string) string {
 	return "go build ./... && go vet ./... && go test " + strings.Join(args, " ")
 }
 
-const fullGoGate = "go build ./... && go vet ./... && go test ./..."
+// fullGoGate runs uncached so every package line carries its time for the R21 check (like changedTests).
+const fullGoGate = "go build ./... && go vet ./... && go test -count=1 ./..."
 
 // filePackages maps a changed file to its package dir; a non-Go file also to packages embedding it or tests naming it.
 func filePackages(list []goPkg, abs, f string, src func(string) (string, bool)) []string {

@@ -431,18 +431,6 @@ func slowTests(slow []string) error {
 	return fmt.Errorf("tests over 5s: %s; land --allow-slow-tests to override (R21)", strings.Join(slow, ", "))
 }
 
-// changedSlow keeps the slow entries ("<pkg> <secs>s") whose package is one of the changed packages.
-func changedSlow(slow, changed []string) []string {
-	var out []string
-	for _, e := range slow {
-		pkg, _, _ := strings.Cut(e, " ")
-		if slices.ContainsFunc(changed, func(c string) bool { return pkg == c || strings.HasSuffix(pkg, "/"+c) }) {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
 // noteSlow records an ok line whose elapsed seconds exceed slowTestSecs.
 func (c *testTally) noteSlow(line []byte) {
 	e := tallyElapsed().FindSubmatch(line)
@@ -489,7 +477,7 @@ func runGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource s
 		fmt.Fprintf(req.Err, "worktree left on disk at %s for inspection\n", at.Lane)
 		return fmt.Errorf("verify failed, not promoting: %w", err)
 	}
-	if slow := changedSlow(slices.Concat(tally.slow, errTally.slow), rec.a.ChangedPkgs); len(slow) > 0 && !req.AllowSlowTests {
+	if slow := changedSlow(slices.Concat(tally.slow, errTally.slow), rec.a.ChangedPkgs, goModulePath(at.Dir)); len(slow) > 0 && !req.AllowSlowTests {
 		return slowTests(slow)
 	}
 	proof.write(at.Dir, secs, req.Err)

@@ -95,7 +95,7 @@ func TestScopedGoGate(t *testing.T) {
 	run("add", "-A")
 	run("commit", "-q", "-m", "mod")
 	cmd, _, _, sc, err = scopedGoGate(context.Background(), dir, base)
-	if err != nil || sc.Scoped || !strings.HasSuffix(cmd, "go test ./...") {
+	if err != nil || sc.Scoped || cmd != fullGoGate {
 		t.Fatalf("go.mod change: cmd=%s scoped=%v err=%v", cmd, sc.Scoped, err)
 	}
 }

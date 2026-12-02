@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -252,4 +254,33 @@ func shortDur(d time.Duration) string {
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+// changedSlow keeps the slow entries ("<import path> <secs>s") whose import path is exactly a changed package's.
+func changedSlow(slow, changed []string, module string) []string {
+	want := make(map[string]bool, len(changed))
+	for _, c := range changed {
+		want[path.Join(module, c)] = true // "." is the module root itself
+	}
+	var out []string
+	for _, e := range slow {
+		if pkg, _, _ := strings.Cut(e, " "); want[pkg] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// goModulePath is the module line of dir/go.mod, "" when it has none.
+func goModulePath(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(b)) {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"`)
+		}
+	}
+	return ""
 }

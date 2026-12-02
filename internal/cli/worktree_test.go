@@ -27,7 +27,7 @@ func TestCmdWorktreeGateOutsideRepo(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"gate", "--dir", goDir}) })
-	if code != 0 || strings.TrimSpace(out) != "go build ./... && go vet ./... && go test ./..." {
+	if code != 0 || strings.TrimSpace(out) != "go build ./... && go vet ./... && go test -count=1 ./..." {
 		t.Fatalf("gate on go.mod: code=%d out=%q stderr=%q", code, out, errb)
 	}
 	code, _, errb = hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"gate", "--dir", t.TempDir()}) })
