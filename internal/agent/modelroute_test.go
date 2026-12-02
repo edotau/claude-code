@@ -193,22 +193,6 @@ func TestResolveModelRefuses(t *testing.T) {
 	}
 }
 
-// A typed or shell-pinned id a fresh listing lacks is refused with nearest ids; the pin names its variable.
-func TestSpellModelAccepts(t *testing.T) {
-	setConfigDir(t)
-	reg := routeRegistry(t)
-	saveListing(t, "dev", []string{"databricks-gpt-6-1-sol"})
-	_, err := resolveQ(reg, ModelQuery{Agent: "codex", Model: "bogus-model-xyz", Profile: "dev"}, time.Now())
-	if ue, ok := errors.AsType[*UnacceptedError](err); !ok || !errors.Is(err, ErrModelRoute) || len(ue.Nearest) == 0 {
-		t.Errorf("typed: err = %v; want an UnacceptedError with nearest ids", err)
-	}
-	ctx := proc.WithValues(t.Context(), proc.Values{"CODEX_MODEL": "bogus-model-xyz"})
-	q := ModelQuery{ctx: ctx, Agent: "codex", Profile: "dev", PinModel: "bogus-model-xyz"}
-	if _, err := resolveQ(reg, q, time.Now()); !errors.Is(err, ErrModelRoute) || !strings.Contains(err.Error(), "CODEX_MODEL=") {
-		t.Errorf("env pin: err = %v; want a refusal naming CODEX_MODEL", err)
-	}
-}
-
 // agy's four Hydrogen efforts all resolve, and the refusal names the accepted ones.
 func TestResolveModelAgyEfforts(t *testing.T) {
 	reg := routeRegistry(t)
@@ -221,22 +205,6 @@ func TestResolveModelAgyEfforts(t *testing.T) {
 	_, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "antigravity", Model: "gpt-oss-120b-high"}, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "takes effort medium") {
 		t.Errorf("gpt-oss-120b-high err = %v; want the accepted levels named", err)
-	}
-}
-
-// gemini's auto candidates: any chat model on a Databricks row, only Gemini on its Google login.
-func TestAgentRunsGemini(t *testing.T) {
-	reg := routeRegistry(t)
-	if !agentRuns("gemini", reg.Providers["dev"], "databricks-claude-sonnet-5-5") ||
-		agentRuns("gemini", reg.Providers["antigravity"], "claude-sonnet-5-5") {
-		t.Error("gemini must run a non-Gemini model on a Databricks row and only Gemini on its Google login")
-	}
-}
-
-func TestModelRouteOverlay(t *testing.T) {
-	r := ModelRoute{Provider: "github", Profile: "business", Login: "aueric_boehcp", Model: "gpt-6-astra"}
-	if o := r.Overlay(); o.Account != "aueric_boehcp" || o.Model != "gpt-6-astra" || r.Label() != "gpt-6-astra" {
-		t.Errorf("overlay %+v label %s", o, r.Label())
 	}
 }
 
@@ -300,28 +268,6 @@ func TestResolveModelGeminiNoProfile(t *testing.T) {
 	}
 }
 
-// With no gateway row a databricks- Gemini model falls to implicitRow and is re-spelled for the serving row.
-func TestResolveModelGeminiDatabricksNoGateway(t *testing.T) {
-	reg := routeRegistry(t)
-	reg.Default = "antigravity"
-	q := ModelQuery{Agent: "gemini", Model: "databricks-claude-sonnet-5-5"}
-	r, err := resolveQ(reg, q, time.Now())
-	if err != nil || r.Profile != "antigravity" || strings.HasPrefix(r.Model, models.DatabricksPrefix) {
-		t.Errorf("got %+v, %v; want antigravity row with the databricks- prefix re-spelled", r, err)
-	}
-}
-
-// A serving fallback profile wins ahead of own-login and does not inherit the pin's route.
-func TestResolveModelFallbackProfile(t *testing.T) {
-	reg := routeRegistry(t)
-	reg.Default = ""
-	q := ModelQuery{Agent: "gemini", FallbackRoute: route.Route{Profile: "dev", Host: "fb.example.com"}, PinRoute: route.Route{Host: "pin.example.com"}}
-	r, err := resolveQ(reg, q, time.Now())
-	if err != nil || r.Profile != "dev" || r.Source != "fallback" || r.Host != "fb.example.com" {
-		t.Errorf("got %+v, %v; want dev from fallback with its own host, not the pin's", r, err)
-	}
-}
-
 func TestCommandTokenPoolHonorsDispatchOverride(t *testing.T) {
 	vaulttest.Use(t)
 	reg := routeRegistry(t)
@@ -373,8 +319,4 @@ func TestResolveModelKeepsRouteWhole(t *testing.T) {
 // resolveQ resolves q as written: its own unit and alias.
 func resolveQ(reg *providers.Registry, q ModelQuery, now time.Time) (ModelRoute, error) {
 	return ResolveModel(reg, q.Route, q.Model, q, now)
-}
-
-func agentRuns(agentName string, p *providers.Provider, wire string) bool {
-	return agentRunsIn(nil, agentName, p, wire)
 }

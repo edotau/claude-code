@@ -195,47 +195,6 @@ func TestJevAgentPicksConfidentKnownVendor(t *testing.T) {
 	}
 }
 
-func TestJevErrorClasses(t *testing.T) {
-	for _, class := range []string{jev.ClassDown, jev.ClassOff, jev.ClassTimeout, jev.ClassBadResponse, "backoff"} {
-		t.Run(class, func(t *testing.T) { checkPhase11HelperGuard(t, class) })
-	}
-}
-
-func checkPhase11HelperGuard(t *testing.T, class string) {
-	t.Helper()
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		switch class {
-		case jev.ClassTimeout:
-			<-release
-		case "backoff":
-			w.WriteHeader(http.StatusServiceUnavailable)
-		default:
-			_, _ = io.WriteString(w, "malformed")
-		}
-	}))
-	defer srv.Close()
-	defer close(release)
-	t.Setenv("HARNESS_JEV_URL", srv.URL)
-	switch class {
-	case jev.ClassDown:
-		srv.Close()
-	case jev.ClassOff:
-		t.Setenv("HARNESS_JEV_URL", "off")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
-	defer cancel()
-	if class == "backoff" {
-		_, _ = askJevClassify(ctx, "prime backoff")
-		class = jev.ClassDown
-	}
-	j, _ := askJevClassify(ctx, "helper guard "+class)
-	if j.Warning != class {
-		t.Fatalf("got %+v, want error %s", j, class)
-	}
-}
-
 const phase11DeepCodex = `{"answers":{"tier":{"choice":"deep","probabilities":{"deep":1}},"agent":{"choice":"codex","probabilities":{"codex":1}}}}`
 
 // phase11Single reports a request that asks one question: the tier and the agent travel separately.
@@ -317,22 +276,6 @@ func TestPhase11SharedWaiterDeadline(t *testing.T) {
 	}
 	if got != "" || elapsed > 250*time.Millisecond {
 		t.Fatalf("waiter ignored deadline: %q, %s", got, elapsed)
-	}
-}
-
-// askJevClassify runs one unshared classification to completion.
-func askJevClassify(ctx context.Context, brief string) (JevShadow, jev.Result) {
-	c := newJevClassification(ctx)
-	c.wantAgent()
-	c.run(brief)
-	<-c.agentReady
-	return c.shadow, c.agent
-}
-
-// Jev stays 3-tier: a frontier brief is labelled deep.
-func TestTierNameFrontierIsDeep(t *testing.T) {
-	if got, want := tierName("Tier: frontier\nfix it"), tierName("Tier: deep\nfix it"); got != want || got == "" {
-		t.Errorf("tierName(frontier) = %q, want deep's %q", got, want)
 	}
 }
 

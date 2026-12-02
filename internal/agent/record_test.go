@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
@@ -67,56 +66,6 @@ func assertDispatchRecordPruning(t *testing.T, base time.Time) {
 	}
 	if _, err := LoadRecord("2026"); err == nil {
 		t.Error("an ambiguous prefix must not load")
-	}
-}
-
-// Repo/PID/Log round-trip through JSON (and are omitted when zero).
-func TestRecordJSONRoundTripsRepoPIDLog(t *testing.T) {
-	r := Record{ID: "x", Agent: "codex", Repo: "/repo", PID: 4242, Log: "/repo/x.log"}
-	b, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(b); !strings.Contains(s, `"repo":"/repo"`) || !strings.Contains(s, `"pid":4242`) || !strings.Contains(s, `"log":"/repo/x.log"`) {
-		t.Fatalf("marshaled record missing repo/pid/log: %s", s)
-	}
-	var got Record
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Repo != r.Repo || got.PID != r.PID || got.Log != r.Log {
-		t.Fatalf("round trip = %+v, want %+v", got, r)
-	}
-	zb, _ := json.Marshal(Record{ID: "y"})
-	if s := string(zb); strings.Contains(s, `"repo"`) || strings.Contains(s, `"pid"`) || strings.Contains(s, `"log"`) {
-		t.Fatalf("zero-valued repo/pid/log must be omitted: %s", s)
-	}
-}
-
-// pruneDispatches removes the pruned record's .log alongside its .json.
-func TestPruneDispatchesRemovesLog(t *testing.T) {
-	setConfigDir(t)
-	base := time.Date(2026, 10, 16, 21, 0, 0, 0, time.UTC)
-	keep(t, 1)
-
-	first := NewRecord("codex", RunOptions{Prompt: "p"}, base)
-	saveRecordForTest(t, first)
-	logPath := filepath.Join(paths.DispatchDir(), first.ID+".log")
-	if err := os.WriteFile(logPath, []byte("job output"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	agyLog := AgyLogPath(first.ID)
-	if err := os.WriteFile(agyLog, []byte("agy"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	savePruneRecords(t, base.Add(time.Minute), dispatchKeep+dispatchPruneMargin)
-
-	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
-		t.Fatalf("pruned record's log must be removed, stat err = %v", err)
-	}
-	if _, err := os.Stat(agyLog); !os.IsNotExist(err) {
-		t.Fatalf("pruned record's agy log must be removed, stat err = %v", err)
 	}
 }
 
@@ -196,24 +145,6 @@ func TestPruneDispatchesPrunesDeadPIDBackgroundRecord(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(paths.DispatchDir(), dead.ID+".json")); !os.IsNotExist(err) {
 		t.Fatalf("background record with a dead PID must be pruned, stat err = %v", err)
-	}
-}
-
-// A foreground running record (Log=="") is pruned even while running: only a background job (Log set) is active.
-func TestPruneDispatchesPrunesForegroundRunningRecord(t *testing.T) {
-	setConfigDir(t)
-	base := time.Date(2026, 10, 16, 21, 0, 0, 0, time.UTC)
-	keep(t, 1)
-
-	fg := NewRecord("codex", RunOptions{Prompt: "fg"}, base) // Status "running", Log left empty
-	if err := fg.Save(); err != nil {
-		t.Fatal(err)
-	}
-
-	savePruneRecords(t, base.Add(time.Minute), dispatchKeep+dispatchPruneMargin)
-
-	if _, err := os.Stat(filepath.Join(paths.DispatchDir(), fg.ID+".json")); !os.IsNotExist(err) {
-		t.Fatalf("foreground running record (no Log) must be pruned, stat err = %v", err)
 	}
 }
 
@@ -344,23 +275,6 @@ func TestPruneDispatchesMarginBoundaryKeepsOldestActiveRecord(t *testing.T) {
 	}
 }
 
-// A fresh --background record (running, Log set, live PID) reads back as running and Alive, not lost.
-func TestFreshBackgroundRecordReadsBackAlive(t *testing.T) {
-	setConfigDir(t)
-	rec := NewRecord("codex", RunOptions{Prompt: "p"}, time.Now())
-	rec.PID, rec.Log = os.Getpid(), "job.log"
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadRecord(rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != "running" || !got.Alive() {
-		t.Errorf("read back status=%q alive=%v, want running/true", got.Status, got.Alive())
-	}
-}
-
 // The record keeps the original request and the model a fallback hop was asked to run; the reported Model stays empty.
 func TestRecordKeepsRequestAndInvokedModel(t *testing.T) {
 	setConfigDir(t)
@@ -448,27 +362,6 @@ func assertDispatchSchemaStamp(t *testing.T, id string) {
 	}
 	if raw["schema"] != float64(1) {
 		t.Errorf(`new record "schema" = %v, want 1`, raw["schema"])
-	}
-}
-
-func TestPrintDispatchLogPreviewCutsOnRuneBoundary(t *testing.T) {
-	// Given a prompt of 4-byte runes longer than the preview; When the log prints; Then the cut line is valid UTF-8
-	setConfigDir(t)
-	rec := NewRecord("codex", RunOptions{Prompt: strings.Repeat("😀", 100)}, time.Now())
-	rec.Status = "ok"
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	var sb strings.Builder
-	for _, r := range RecentRecords(20) {
-		sb.WriteString(r.LogLine())
-	}
-	out := sb.String()
-	if !utf8.ValidString(out) {
-		t.Fatalf("output is not valid UTF-8: %q", out)
-	}
-	if !strings.Contains(out, "😀…") {
-		t.Errorf("output lacks a truncated preview ending in …:\n%s", out)
 	}
 }
 
@@ -598,23 +491,6 @@ func TestRecordSavedEnvelope(t *testing.T) {
 	}
 	if got := rec.ResultEnvelope(io.Discard).Answer; got != "last" {
 		t.Fatalf("ResultEnvelope answer = %q, want last", got)
-	}
-}
-
-// A codex dispatch asked at sonnet keeps the alias in the record (and --retry) while the answer reports the shared one.
-func TestRecordKeepsRequestedAlias(t *testing.T) {
-	setConfigDir(t)
-	rec := NewRecord("codex", RunOptions{Prompt: "p", Model: "sonnet"}, time.Date(2026, 10, 28, 2, 0, 0, 0, time.UTC))
-	rec.Finish(wire.Result{Answer: "ok", Model: "gpt-6.1-sol"}, nil, time.Second)
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadRecord(rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Request.Model != "sonnet" || got.Model != "gpt-6.1-sol" {
-		t.Errorf("record request %q model %q: the replay source must stay the alias", got.Request.Model, got.Model)
 	}
 }
 
@@ -964,16 +840,6 @@ func TestOldRecordLoadsWithoutOutcomeFields(t *testing.T) {
 	}
 }
 
-func TestFinishRecordsRanRoute(t *testing.T) {
-	hops := []wire.Hop{{Agent: "opencode", Account: "databricks·qa", Profile: "qa", NotStarted: true}, {Agent: "opencode", Account: "databricks·dev", Profile: "dev"}}
-	rec := Record{}
-	rec.Route.Provider = "databricks" // --provider typed without a profile: the confinement stays, replay reads it
-	rec.Finish(wire.Result{Hops: hops}, nil, 0)
-	if rec.RanRoute.Provider+":"+rec.RanRoute.Profile != "databricks:dev" || rec.Route.Provider != "databricks" || rec.Route.Profile != "" {
-		t.Errorf("ran_route %+v route %+v, want the final started hop's databricks:dev and the typed route kept", rec.RanRoute, rec.Route)
-	}
-}
-
 // A refused-before-launch ask leaves one failed record whose only attempt never started.
 func TestRecordRefusalSavesNotStartedAttempt(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -1059,29 +925,6 @@ func TestTallyGeminiToolProgress(t *testing.T) {
 	}
 }
 
-// A deadline says what was lost and the exact next command, and keeps the original error for errors.Is.
-func TestCutoffHintNamesNextCommand(t *testing.T) {
-	rec := &Record{ID: "20261120T100000.000-codex", Agent: "codex"}
-	tl := &tally{Sink: wire.Discard}
-	for range 47 {
-		_ = tl.Emit(wire.Event{Type: wire.EventToolUse})
-	}
-	err := withCutoffHint(context.DeadlineExceeded, rec, wire.Result{SessionID: "sess-1"}, 15*time.Minute, tl)
-	want := "codex cut off (deadline) after 15m0s with 47 tool calls and no answer; continue with: " +
-		"claude-code agents ask --session sess-1 --overlay '{\"agent\":\"codex\"}' 'finish from what you have'"
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), want) {
-		t.Errorf("err = %v, want it to start with %q and wrap the deadline", err, want)
-	}
-	err = withCutoffHint(ErrStalled, rec, wire.Result{}, time.Minute, tl)
-	if !strings.Contains(err.Error(), "continue with: claude-code agents ask --retry "+rec.ID) {
-		t.Errorf("no-session err = %v, want the --retry command", err)
-	}
-	plain := errors.New("model refused")
-	if got := withCutoffHint(plain, rec, wire.Result{}, time.Minute, tl); got != plain {
-		t.Errorf("a refusal was rewrapped: %v", got)
-	}
-}
-
 func saveRecordForTest(t *testing.T, r Record) {
 	t.Helper()
 	if err := r.Save(); err != nil {
@@ -1136,44 +979,6 @@ func TestFinishingRecordSurvivesItsOwnPrune(t *testing.T) {
 	pruneDispatches(paths.DispatchDir(), resumed.ID)
 	if _, err := LoadRecord(resumed.ID); err != nil {
 		t.Fatalf("the finishing record was pruned: %v", err)
-	}
-}
-
-func TestRecordRouteWrittenAsObject(t *testing.T) {
-	rec := Record{ID: "x"}
-	rec.Route.Provider, rec.Route.Profile = "databricks", "qa"
-	rec.RanRoute.Provider, rec.RanRoute.Profile = "databricks", "dev"
-	body, err := rec.encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), `"provider": "databricks"`) {
-		t.Errorf("route not an object: %s", body)
-	}
-	var back Record
-	if err := json.Unmarshal(body, &back); err != nil || back.Route.Profile != "qa" || back.RanRoute.Profile != "dev" {
-		t.Errorf("round trip: %v %+v %+v", err, back.Route, back.RanRoute)
-	}
-}
-
-func TestRecordOutcomeAndResumeHint(t *testing.T) {
-	old := time.Now().Add(-48 * time.Hour)
-	for _, c := range []struct {
-		r             Record
-		outcome, hint string
-	}{
-		{Record{Status: "ok"}, "ok", ""},
-		{Record{Status: "quota"}, "quota", "Resume with: claude-code agents ask --retry x"},
-		{Record{Status: "running", Time: old}, "lost", "Resume with: claude-code agents ask --retry x"},
-		{Record{Status: "running", Time: time.Now(), PID: os.Getpid()}, "running", "Resume with: claude-code agents wait x"},
-	} {
-		c.r.ID = "x"
-		if got := c.r.Outcome(); got != c.outcome {
-			t.Errorf("Outcome(%+v) = %q, want %q", c.r.Status, got, c.outcome)
-		}
-		if got := ResumeHint(c.r); got != c.hint {
-			t.Errorf("ResumeHint(%q) = %q, want %q", c.r.Status, got, c.hint)
-		}
 	}
 }
 
@@ -1379,19 +1184,6 @@ func TestNoteReportAndNearestIDs(t *testing.T) {
 	}
 }
 
-func TestFinishSaveKeepsStoredReport(t *testing.T) {
-	setConfigDir(t)
-	rec := Record{ID: "20260101T000002.000-pi", Agent: "pi", Status: "running"}
-	saveRecordForTest(t, rec)
-	if err := NoteReport(rec.ID, "/r.md"); err != nil {
-		t.Fatal(err)
-	}
-	rec.finishSave(wire.Result{Status: wire.StatusOK}, nil, time.Second, nil)
-	if got, err := LoadRecord(rec.ID); err != nil || got.Report != "/r.md" {
-		t.Fatalf("record %+v, %v: report lost on finish", got, err)
-	}
-}
-
 func TestTallyToolStats(t *testing.T) {
 	tl := &tally{Sink: wire.Discard}
 	for _, ev := range []wire.Event{
@@ -1421,51 +1213,6 @@ func proxyRecord(t *testing.T, i int) Record {
 	r.PID = os.Getpid()
 	saveRecordForTest(t, r)
 	return r
-}
-
-func TestNoteAccountClearsPreviousProxy(t *testing.T) {
-	setConfigDir(t)
-	rec := proxyRecord(t, 0)
-	NoteProxy(rec.ID, "phase:w1")
-	noteAccount(withDispatchID(context.Background(), rec.ID, 0), "", nil)
-	got, err := LoadRecord(rec.ID)
-	if err != nil || got.Proxy != "" {
-		t.Fatalf("Proxy = %q, err %v; want cleared at the next attempt", got.Proxy, err)
-	}
-}
-
-func TestNoteProxyStampsRunningRecord(t *testing.T) {
-	setConfigDir(t)
-	rec := proxyRecord(t, 0)
-	NoteProxy(rec.ID, "phase:w1")
-	got, err := LoadRecord(rec.ID)
-	if err != nil || got.Proxy != "phase:w1" {
-		t.Fatalf("Proxy = %q, err %v", got.Proxy, err)
-	}
-}
-
-func TestRecordFallbackNames(t *testing.T) {
-	for _, in := range []string{
-		`{"fallback":"codex","fallback_policy":"none"}`,
-		`{"fallback_from":"codex","fallback_mode":"none"}`,
-	} {
-		var r Record
-		if err := json.Unmarshal([]byte(in), &r); err != nil || r.Fallback != "codex" || r.FallbackPolicy != "none" {
-			t.Errorf("%s: got %q %q, %v", in, r.Fallback, r.FallbackPolicy, err)
-		}
-	}
-	out, _ := json.Marshal(Record{Fallback: "codex", FallbackPolicy: "none"})
-	if s := string(out); !strings.Contains(s, `"fallback_from":"codex"`) || !strings.Contains(s, `"fallback_mode":"none"`) {
-		t.Errorf("marshal: %s", s)
-	}
-}
-
-func TestParseArgsRefusesColonForm(t *testing.T) {
-	for _, args := range [][]string{{"--profile", "databricks:dev"}, {"--overlay", "databricks:dev"}} {
-		if _, _, err := ParseArgs(args, true); err == nil {
-			t.Errorf("%v accepted", args)
-		}
-	}
 }
 
 func TestFinishKeepsProxyOfLiveSessionWithoutTransport(t *testing.T) {

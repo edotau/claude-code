@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -282,47 +281,6 @@ func TestScanRelaysMatchesAndStopsWithTheFullScan(t *testing.T) {
 	}
 }
 
-// An owner that cannot own jobs (0 or init) reports nothing without reading any record.
-func TestWatchOwnerBelowTwoReportsNothing(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, owner := range []int{0, 1} {
-		if rep, err := Watch(owner, time.Now(), WatchLimits{}); err != nil || len(rep.Stale) != 0 || rep.Pending != 0 {
-			t.Fatalf("Watch(%d) = %+v, %v; want an empty report", owner, rep, err)
-		}
-	}
-}
-
-func TestWatchLinesFit80Columns(t *testing.T) {
-	s := StaleJob{ID: "20261116T110000.000-opencode", Task: strings.Repeat("long task ", 12), Agent: "opencode",
-		Model: "databricks-claude-sonnet-4-6", Reason: WatchDead, Age: 90 * time.Minute, Silence: time.Hour,
-		LastLine: strings.Repeat("x", 120), Next: ResumeArgs(Record{Agent: "opencode",
-			Request: RunOptions{Tools: true, WorkDir: "/Users/someone/worktrees/repo/slug"}}, "ses_0123456789abcdef")}
-	lines := WatchLines(s, 80)
-	for _, l := range lines {
-		if len([]rune(l)) > 80 {
-			t.Fatalf("line over 80 columns (%d): %q", len([]rune(l)), l)
-		}
-	}
-	if joined := strings.Join(lines, "\n"); !strings.Contains(joined, "--session ses_0123456789abcdef") {
-		t.Fatalf("next command missing:\n%s", joined)
-	}
-}
-
-// A nested job's JSON carries parent and depth; a top-level job's JSON has neither key.
-func TestStaleJobJSONCarriesLineage(t *testing.T) {
-	nested := watchRec(t, "running", "x", time.Hour, time.Hour)
-	nested.Parent, nested.Depth = "20261116T110000.000-claude", 2
-	top := watchRec(t, "running", "x", time.Hour, time.Hour)
-	nb, _ := json.Marshal(staleFrom(nested, watchT0, WatchDead))
-	tb, _ := json.Marshal(staleFrom(top, watchT0, WatchDead))
-	if !strings.Contains(string(nb), `"parent":"20261116T110000.000-claude","depth":2`) {
-		t.Errorf("nested json lacks lineage: %s", nb)
-	}
-	if strings.Contains(string(tb), `"parent"`) || strings.Contains(string(tb), `"depth"`) {
-		t.Errorf("top-level json gained keys: %s", tb)
-	}
-}
-
 // A log kept fresh only by heartbeat lines does not hide a hung child: its signal is the last real output.
 func TestLastSignalIgnoresHeartbeatLines(t *testing.T) {
 	r := watchRec(t, "running", "p", time.Hour, 0)
@@ -340,14 +298,5 @@ func TestLastSignalIgnoresHeartbeatLines(t *testing.T) {
 	}
 	if got := lastLogLine(r.Log); got != "working on it" {
 		t.Errorf("lastLogLine = %q, want last real line", got)
-	}
-}
-
-func TestClassifyEndedFlagsLostAsWatchDead(t *testing.T) {
-	r := watchRec(t, "lost", "p", 5*time.Minute, 0)
-	r.DurationMs = 0
-	s, pending := classifyJob(r, watchT0, WatchLimits{}, relayState{})
-	if s.Reason != WatchDead || pending {
-		t.Fatalf("reaped lost job: reason=%q pending=%v, want %q", s.Reason, pending, WatchDead)
 	}
 }

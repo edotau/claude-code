@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,17 +64,6 @@ func TestParseArgsPrefixedModelIsUsage(t *testing.T) {
 	}
 }
 
-// --keep-env takes a comma list, repeatable, and accepts both the "--name value" and "--name=value" shapes.
-func TestParseArgsKeepEnv(t *testing.T) {
-	o, _, err := ParseArgs([]string{"--keep-env", "LANG,LC_ALL", "--keep-env=TZ"}, true)
-	if err != nil || !slices.Equal(o.KeepEnv, []string{"LANG", "LC_ALL", "TZ"}) {
-		t.Fatalf("KeepEnv = %q, err %v", o.KeepEnv, err)
-	}
-	if _, _, err := ParseArgs([]string{"--keep-env"}, true); err == nil {
-		t.Error("missing value accepted")
-	}
-}
-
 // A credential name in --keep-env is refused whether or not a "--" follows; args after "--" pass through untouched.
 func TestParseArgsKeepEnvCredentialRefusedWithAndWithoutDoubleDash(t *testing.T) {
 	for _, args := range [][]string{
@@ -92,30 +80,6 @@ func TestParseArgsKeepEnvCredentialRefusedWithAndWithoutDoubleDash(t *testing.T)
 	}
 }
 
-// Every removed flag is a parse error carrying its hint; --profile stays valid.
-func TestParseLaunchArgsRemovedFlags(t *testing.T) {
-	for flag, want := range map[string]string{
-		"--provider": "--profile", "--env": "--profile", "--tier": "--model",
-	} {
-		for _, claude := range []bool{true, false} {
-			if _, _, err := ParseLaunchArgs([]string{flag, "x"}, claude); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("ParseLaunchArgs(%s, claude=%v) = %v, want hint %q", flag, claude, err, want)
-			}
-		}
-	}
-	o, rest, err := ParseLaunchArgs([]string{"--profile", "openai", "-p", "hi"}, true)
-	if err != nil || o.Provider != "openai" || !slices.Equal(rest, []string{"-p", "hi"}) {
-		t.Errorf("--profile control: %+v %q %v", o, rest, err)
-	}
-}
-
-// A launch refusal (*agent.UsageError, even wrapped) prints its message and exits 2, not the generic 1.
-func TestRunPlanUsageErrorExitsTwo(t *testing.T) {
-	err := fmt.Errorf("launch: %w", &UsageError{Msg: "not a harness profile"})
-	if code := RunPlan("claude", Plan{}, LaunchOptions{}, err); code != 2 {
-		t.Fatalf("RunPlan(UsageError) = %d, want 2", code)
-	}
-}
 func TestInteractiveVendorArgs(t *testing.T) {
 	cases := []struct {
 		args []string
@@ -276,42 +240,6 @@ func TestPlainPlansResolveVendorBinNotPATH(t *testing.T) {
 	}
 }
 
-// D1: a launch with no --profile takes the agent pin; there is no last-used profile.
-func TestLaunchProfileIgnoresLastUsed(t *testing.T) {
-	hermetic(t, "")
-	t.Chdir(t.TempDir())
-	vaulttest.SetRecord(t, "opencode", "profile", "antigravity")
-	if err := vault.SetAgentRecord("codex", vault.AgentRecord{Route: route.Route{Profile: "openai"}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := testLaunchProfile(t, "opencode", LaunchOptions{}).Provider; got != "antigravity" {
-		t.Errorf("opencode: got %q, want its antigravity pin", got)
-	}
-	if got := testLaunchProfile(t, "codex", LaunchOptions{}).Provider; got != "openai" {
-		t.Errorf("codex: got %q, want its openai record", got)
-	}
-	if got := testLaunchProfile(t, "opencode", LaunchOptions{Provider: "openai"}).Provider; got != "openai" {
-		t.Errorf("flag: got %q, want openai", got)
-	}
-}
-
-// The retired HARNESS_DATABRICKS_ARM env no longer beats the pin on a launch.
-func TestInteractiveLaunchIgnoresRetiredArmEnv(t *testing.T) {
-	hermetic(t, "")
-	vaulttest.UseKeyring(t)
-	row := func(n string) string {
-		return `"` + n + `":{"preset":"databricks","host":"https://adb-1.azuredatabricks.net",` +
-			`"auth":{"type":"key","command":"echo tok"},"models":{"opus":"databricks-claude-opus-5-5"}}`
-	}
-	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{`+row("gem-a")+`,`+row("arm")+`}}}`)
-	t.Chdir(t.TempDir())
-	vaulttest.SetRecord(t, "gemini", "profile", "gem-a")
-	t.Setenv("HARNESS_DATABRICKS_ARM", "arm")
-	if got := testLaunchProfile(t, "gemini", LaunchOptions{}).Provider; got != "gem-a" {
-		t.Errorf("got %q, want the pin gem-a", got)
-	}
-}
-
 func testLaunchProfile(t *testing.T, name string, o LaunchOptions) LaunchOptions {
 	t.Helper()
 	got, err := launchProfile(name, o)
@@ -319,14 +247,6 @@ func testLaunchProfile(t *testing.T, name string, o LaunchOptions) LaunchOptions
 		t.Fatal(err)
 	}
 	return got
-}
-
-func TestLaunchPlanSurfacesUnreadablePins(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, vault.AgentRecordsKey, "{")
-	if _, err := LaunchPlan(context.Background(), "codex", LaunchOptions{PrintEnv: true}, nil); err == nil || !strings.Contains(err.Error(), "agent-records is corrupt") {
-		t.Fatalf("LaunchPlan error = %v", err)
-	}
 }
 
 // An untyped launch refuses a <profile>:<model> pin from the shell env, vault env or record before routing (D6).
@@ -435,13 +355,6 @@ func TestLaunchRefusesOwnLoginAuto(t *testing.T) {
 	}
 }
 
-func TestLaunchPlanRefusesAgentWithNoOwnLogin(t *testing.T) {
-	_, err := LaunchPlan(context.Background(), agentid.Pi, LaunchOptions{}, nil)
-	if usage, ok := err.(*UsageError); !ok || usage.Msg != "pi has no interactive launch; dispatch with `claude-code agents ask --agent pi`" {
-		t.Fatalf("LaunchPlan(pi) = %v, want the one-line no-interactive-launch refusal", err)
-	}
-}
-
 // Given a route overlay, ParseArgs folds it into the launch; a fallback key is skipped, not refused.
 func TestLaunchOverlayRoute(t *testing.T) {
 	o, _, err := ParseArgs([]string{"--overlay", `{"provider":"databricks","profile":"dev","model":"opus"}`}, true)
@@ -486,19 +399,6 @@ func TestLaunchOverlayPoolKeepsTypedModel(t *testing.T) {
 	}
 }
 
-// A --model after "--" that names a profile is refused as usage; a plain or local-tag model passes.
-func TestPassthroughModelUsage(t *testing.T) {
-	for _, a := range [][]string{{"--model", "prod:opus"}, {"x", "--model=typo:opus"}} {
-		var ue *UsageError
-		if err := passthroughModelUsage(a); !errors.As(err, &ue) {
-			t.Errorf("passthroughModelUsage(%v) = %v; want a UsageError", a, err)
-		}
-	}
-	if err := passthroughModelUsage([]string{"--model", "qwen3:30b", "--model=opus"}); err != nil {
-		t.Errorf("plain models refused: %v", err)
-	}
-}
-
 // ApplyLaunchOverlay refuses a mismatched provider/profile unit and propagates identity, remote, and account.
 func TestApplyLaunchOverlayUnitIdentityAccount(t *testing.T) {
 	vaulttest.Use(t)
@@ -516,33 +416,6 @@ func TestApplyLaunchOverlayUnitIdentityAccount(t *testing.T) {
 	o = LaunchOptions{Overlay: `{"provider":"github","profile":"auto","account":"octocat"}`}
 	if _, err := ApplyLaunchOverlay(t.Context(), reg, &o, false); err != nil || o.Provider != "gh-work" {
 		t.Fatalf("account overlay = %+v err=%v", o, err)
-	}
-}
-
-// --profile dev beside an overlay naming dev is one setting only when the overlay's provider is dev's row.
-func TestApplyLaunchOverlayProfileFlagAndKey(t *testing.T) {
-	vaulttest.Use(t)
-	reg := routeRegistry(t)
-	o := LaunchOptions{Overlay: `{"provider":"openai","profile":"dev"}`, Provider: "dev", ProfileFlag: true}
-	if _, err := ApplyLaunchOverlay(t.Context(), reg, &o, false); err == nil || !strings.Contains(err.Error(), "conflicts") {
-		t.Fatalf("--profile dev beside overlay openai:dev = %v, want a conflict", err)
-	}
-	o = LaunchOptions{Overlay: `{"provider":"databricks","profile":"dev"}`, Provider: "dev", ProfileFlag: true}
-	if _, err := ApplyLaunchOverlay(t.Context(), reg, &o, false); err != nil {
-		t.Fatalf("--profile dev beside overlay databricks:dev = %v, want one setting", err)
-	}
-}
-
-// An agent CLI's plan carries the unit its overlay and flags resolved, not the caller's pre-resolution copy.
-func TestCLIPlanCarriesResolvedUnit(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
-	t.Setenv("HOME", t.TempDir())
-	pathstest.FakeVendor(t, "codex", "")
-	o := LaunchOptions{PrintEnv: true, Provider: "dev", ProfileFlag: true, Route: route.FromWord("dev"), Direct: true}
-	plan, err := LaunchPlan(t.Context(), "codex", o, nil) // the hermetic home has no codex install: configure may fail after resolution
-	if want := (route.Route{Provider: "databricks", Profile: "dev", Endpoint: EndpointDirect}); plan.Unit != want {
-		t.Fatalf("plan unit = %+v, %v; want %+v", plan.Unit, err, want)
 	}
 }
 

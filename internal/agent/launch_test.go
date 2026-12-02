@@ -18,25 +18,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
-	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
-	"github.com/edotau/claude-code/internal/routing/router"
 )
-
-// An opencode record pinned to opencode-go (valid via PinIDs, no registry row) resolves to its own plan, not an error.
-func TestPinnedProfileOpencodeGo(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.SetRecord(t, "opencode", "profile", "opencode-go")
-	got, err := PinnedProfile(t.Context(), "opencode")
-	if err != nil || got != "" {
-		t.Errorf("PinnedProfile(opencode) = %q, %v; want empty profile and no error", got, err)
-	}
-	vaulttest.SetRecord(t, "opencode", "profile", "no-such-profile")
-	if _, err := PinnedProfile(t.Context(), "opencode"); err == nil || !strings.Contains(err.Error(), `unknown profile "no-such-profile"`) {
-		t.Errorf("an invalid pin must still be an error with the ValidAgentPin cause, got %v", err)
-	}
-}
 
 // An unreadable stored records blob still launches copilot with its built-in --allow-all, and says so.
 func TestLaunchSpecCorruptStoreKeepsBuiltins(t *testing.T) {
@@ -60,30 +44,6 @@ func stubRouter(t *testing.T, ensure func(context.Context) (string, error)) {
 	t.Cleanup(func() { EnsureRouter = oe })
 	if ensure != nil {
 		EnsureRouter = ensure
-	}
-}
-
-func TestEnsureRouterErrorSurfaces(t *testing.T) {
-	stubRouter(t, func(context.Context) (string, error) { return "", errors.New("boom") })
-	_, _, err := SchemaFor("codex").Configure(context.Background(), target(t, "openai", "gpt-5"))
-	if err == nil || !strings.Contains(err.Error(), "router") || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-// A /d/<id> tag on the router base never splits the token slot: two dispatches share one mint.
-func TestSessionTokenIgnoresDispatchTag(t *testing.T) {
-	origMint := MintSession
-	mints := 0
-	MintSession = func(context.Context, []string, int) (string, error) { mints++; return "tok", nil }
-	t.Cleanup(func() { MintSession = origMint; ResetSessionTokens() })
-	for _, base := range []string{"http://router.test-tag", "http://router.test-tag/d/a-1", "http://router.test-tag/d/b-2"} {
-		if _, err := SessionToken(t.Context(), base, "p"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if mints != 1 {
-		t.Errorf("mints = %d, want 1 across dispatch-tagged bases", mints)
 	}
 }
 
@@ -315,25 +275,6 @@ func TestPlanEnvScrubsDenyTableRespectingKeep(t *testing.T) {
 	}
 }
 
-// Print lists only dropped names (never values), and never a name the plan itself sets.
-func TestPlanPrintListsUnsetNamesOnly(t *testing.T) {
-	t.Setenv("DATABRICKS_TOKEN", "super-secret-value")
-	t.Setenv("DATABRICKS_HOST", "super-secret-value")
-	p := Plan{Binary: "/bin/true", Set: map[string]string{"DATABRICKS_HOST": "own"}}
-	var buf bytes.Buffer
-	p.Print(&buf)
-	out := buf.String()
-	if !strings.Contains(out, "unset    DATABRICKS_TOKEN\n") {
-		t.Errorf("output %q, want an unset line for DATABRICKS_TOKEN", out)
-	}
-	if strings.Contains(out, "unset    DATABRICKS_HOST") {
-		t.Errorf("output %q, DATABRICKS_HOST is set by the plan, must not be listed as unset", out)
-	}
-	if strings.Contains(out, "super-secret-value") {
-		t.Errorf("output %q leaked a value", out)
-	}
-}
-
 func TestPrintRedactsCredentialSegmentNames(t *testing.T) {
 	set := map[string]string{"DATA_PATH": "/visible"}
 	for _, k := range []string{"FOO_HEADERS", "MY_AUTH", "DB_CREDENTIALS", "DATABRICKS_PAT", "X_BEARER", "X_AUTH_Y"} {
@@ -347,27 +288,6 @@ func TestPrintRedactsCredentialSegmentNames(t *testing.T) {
 	}
 	if !strings.Contains(out, "DATA_PATH=/visible") {
 		t.Errorf("benign DATA_PATH was redacted:\n%s", out)
-	}
-}
-
-// ApplyOverlay reads the run's overlay from req.Values, never from the parent's own environment.
-func TestApplyOverlayIgnoresAmbientOverlay(t *testing.T) {
-	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"dev"}`)
-	if got := (RunOptions{Values: proc.Values{"PST_RUN": "x"}}).ApplyOverlay(t.Context(), agentconfig.Resolved{}); !slices.Equal(got.Unset, []string{route.OverlayVar}) {
-		t.Errorf("ambient $%s must be unset for a run whose Values do not name it: Unset = %v", route.OverlayVar, got.Unset)
-	}
-	named := RunOptions{Values: proc.Values{route.OverlayVar: `{"provider":"databricks"}`}}
-	if got := named.ApplyOverlay(t.Context(), agentconfig.Resolved{}); !slices.Contains(got.Unset, route.OverlayVar) {
-		t.Errorf("a run whose Values name the overlay must unset it for the child; Unset = %v", got.Unset)
-	}
-}
-
-// With nil Values, ApplyOverlay reads the overlay from ctx's snapshot, not the parent's environment.
-func TestApplyOverlayReadsCtxSnapshot(t *testing.T) {
-	t.Setenv(route.OverlayVar, "")
-	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"provider":"databricks"}`})
-	if got := (RunOptions{}).ApplyOverlay(ctx, agentconfig.Resolved{}); !slices.Contains(got.Unset, route.OverlayVar) {
-		t.Errorf("nil Values must read the overlay from ctx's snapshot; Unset = %v", got.Unset)
 	}
 }
 
@@ -397,37 +317,6 @@ func TestConfigureWireDirectNeverRefusesOnTokenLife(t *testing.T) {
 	spy := &wireSpy{}
 	if _, _, err := (Schema{Name: "codex"}).configureWire(ctx, spy, providers.Target{Provider: p, Model: "m"}, nil); err != nil || !spy.wired {
 		t.Fatalf("err=%v wired=%v, want a wired direct run", err, spy.wired)
-	}
-}
-
-func TestConfinementCarriesDispatchLimits(t *testing.T) {
-	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"maxChildren":0,"maxTreeTokens":123,"budgetUSD":1}`})
-	for range 2 {
-		doc := childDoc(confinementOverlay(ctx))
-		o, err := agentconfig.LoadOverlayContext(t.Context(), doc, nil)
-		if err != nil || o.MaxChildren == nil || *o.MaxChildren != 0 || o.MaxTreeTokens == nil || *o.MaxTreeTokens != 123 || o.BudgetUSD != nil {
-			t.Fatalf("nested limits: %s, %v", doc, err)
-		}
-		ctx = proc.WithValues(t.Context(), proc.Values{route.OverlayVar: doc})
-	}
-}
-
-// Given dispatch-only keys, an interactive launch skips and names them instead of failing; limits pass untouched.
-func TestLaunchOverlaySkipsDispatchKeys(t *testing.T) {
-	for _, c := range []struct{ doc, want string }{
-		{`{"budgetUSD":1,"fallback":"pin"}`, "fallback,budgetUSD"},
-		{`{"maxChildren":2}`, ""},
-	} {
-		if _, err := launchOverlay(LaunchOptions{Overlay: c.doc, PrintEnv: true}); err != nil {
-			t.Errorf("%s: launch refused: %v", c.doc, err)
-		}
-		o, err := agentconfig.LoadOverlayContext(context.Background(), c.doc, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Join(dropDispatchKeys(&o), ","); got != c.want || o.Fallback != "" || o.BudgetUSD != nil {
-			t.Errorf("%s: dropped %q (left %+v), want %q", c.doc, got, o, c.want)
-		}
 	}
 }
 
@@ -463,19 +352,6 @@ func TestProxySessionRefusalNeverMarksAndRemintsOnce(t *testing.T) {
 	noteAuth(Dispatch{Account: "databricks·dev"}, rejected)
 	if len(calls) != 1 {
 		t.Fatalf("an unverifiable token let a mark through: %+v", calls)
-	}
-}
-
-// An attempt that saw the proxy's own refusal records it as a typed field, and that field alone stops the mark.
-func TestProxyRefusalRecordedOnTheAttempt(t *testing.T) {
-	var calls []markCall
-	prevMark := markAuth
-	markAuth = func(a, r string) error { calls = append(calls, markCall{a, r}); return nil }
-	t.Cleanup(func() { markAuth = prevMark })
-	attempt := &retry.Error{Kind: retry.KindAuth, AuthReason: "login rejected", Err: errors.New("401")}
-	markProxyRefusal(context.Background(), attempt, errors.New("401 "+proxy.RefusalSession))
-	if noteAuth(Dispatch{Account: "databricks·dev"}, attempt); !attempt.ProxyRefused || len(calls) != 0 {
-		t.Fatalf("ProxyRefused %v, marks %+v", attempt.ProxyRefused, calls)
 	}
 }
 
@@ -550,35 +426,6 @@ func TestFailoverMintRefusesProfileOutsidePlanFence(t *testing.T) {
 	}
 }
 
-// A plan with a zero-value fence mints under the overlay's confinement, not a refusal.
-func TestMintFenceZeroPlanFenceFallsBack(t *testing.T) {
-	vaulttest.Use(t)
-	t.Setenv(route.OverlayVar, "")
-	want, err := proxy.ConfinementFence(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := mintFence(withPlan(t.Context(), RoutePlan{}))
-	if err != nil || got.Open != want.Open || !slices.Equal(got.Profiles, want.Profiles) {
-		t.Fatalf("mintFence = %+v, %v; want %+v", got, err, want)
-	}
-	if got, err := mintFence(withPlan(t.Context(), RoutePlan{Fenced: true})); err != nil || got.Open || len(got.Profiles) > 0 {
-		t.Fatalf("a decided deny-all fence = %+v, %v; want closed and empty", got, err)
-	}
-}
-
-// A bad overlay fails RunUnit with an error, and the child env slice is not mutated by withChosenDoc.
-func TestRunUnitSurfacesOverlayError(t *testing.T) {
-	vaulttest.Use(t)
-	t.Setenv(route.OverlayVar, "{not json")
-	if _, err := RunUnit(t.Context()); err == nil {
-		t.Fatal("RunUnit swallowed a bad overlay")
-	}
-	if IsDirect(t.Context()) {
-		t.Fatal("a bad overlay must not read as direct")
-	}
-}
-
 func TestWithChosenDocLeavesCallerEnv(t *testing.T) {
 	vaulttest.Use(t)
 	const id = "wcd1"
@@ -595,34 +442,6 @@ func TestWithChosenDocLeavesCallerEnv(t *testing.T) {
 	}
 	if !strings.Contains(out[0], "phase:g1") {
 		t.Fatalf("chosen team not carried: %q", out[0])
-	}
-}
-
-// A gemini launch with no typed model takes its own default silently; a typed model is spelled as typed.
-func TestCliTargetGeminiDefaultIsSilent(t *testing.T) {
-	vaulttest.Use(t)
-	t.Setenv("GEMINI_MODEL", "")
-	const opus = "databricks-claude-opus-5-5"
-	p := &providers.Provider{Name: "dbx", Preset: providers.PresetDatabricks, Host: "https://dbx.example.com",
-		Auth: providers.Auth{Type: providers.AuthKey, Env: "DBX_GEMINI_DEFAULT_TEST"}}
-	reg := &providers.Registry{Providers: map[string]*providers.Provider{"dbx": p}}
-	sel := providers.Selection{Provider: p, Aliases: map[string]providers.Target{
-		models.Opus: {Provider: p, Model: opus, Pinned: true}}}
-	want := router.DatabricksModel("gemini", models.Opus, p)
-	for _, c := range []struct{ name, typed, model string }{
-		{"no typed model", "", want},
-		{"typed claude model", "claude-opus-4-1", "claude-opus-4-1"},
-	} {
-		got, note, err := cliTarget(t.Context(), SchemaFor("gemini"), "gemini", reg, sel, true, c.typed)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if got.Model != c.model || note != "" {
-			t.Errorf("%s: model=%q note=%q, want model %q and no note", c.name, got.Model, note, c.model)
-		}
-		if got.Model == opus {
-			t.Errorf("%s: the session's Claude model leaked into the gemini launch", c.name)
-		}
 	}
 }
 

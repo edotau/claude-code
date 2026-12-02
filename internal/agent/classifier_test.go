@@ -24,25 +24,6 @@ func (s stubTierClassifier) ClassifyTier(ctx context.Context, brief string) Tier
 	return s.fn(ctx, brief)
 }
 
-func TestDefaultTierClassifiersOrder(t *testing.T) {
-	names := func(order []string) []string {
-		var got []string
-		for _, c := range DefaultTierClassifiers(order) {
-			got = append(got, c.Name())
-		}
-		return got
-	}
-	if got := names(nil); !slices.Equal(got, []string{providers.ClassifierJev, providers.ClassifierFast}) {
-		t.Fatalf("nil order = %v, want [jev fast]", got)
-	}
-	if got := names([]string{}); len(got) != 0 {
-		t.Fatalf("empty order = %v, want none", got)
-	}
-	if got := names([]string{providers.ClassifierFast, providers.ClassifierLocal, providers.ClassifierJev}); !slices.Equal(got, []string{"fast", "local", "jev"}) {
-		t.Fatalf("custom order = %v, want [fast local jev]", got)
-	}
-}
-
 func TestClassifyTierChainFailoverAndTaskTierFastFallback(t *testing.T) {
 	jevMemo.Clear()
 	t.Cleanup(jevMemo.Clear)

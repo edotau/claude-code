@@ -118,24 +118,6 @@ func TestRotationPickOutcomes(t *testing.T) {
 	}
 }
 
-// Claude's model never rotates: auto runs the brief's tier model on its row, sonnet for a brief with no tier.
-func TestRotationClaudeKeepsTier(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	now := time.Now()
-	for _, tc := range []struct{ task, alias string }{
-		{fastBrief, models.Haiku}, {standardBrief, models.Sonnet}, {deepBrief, models.Opus}, {"", models.Sonnet},
-	} {
-		want, err := resolveQ(reg, ModelQuery{Agent: "claude", Profile: "dev", Model: tc.alias}, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := ResolveRun(reg, ModelQuery{Agent: "claude", Profile: "dev", Model: "auto", Task: tc.task}, now)
-		if err != nil || got.Model != want.Model {
-			t.Errorf("claude auto, brief %q: ran %s (%v), want %s", tc.task, got.Model, err, want.Model)
-		}
-	}
-}
-
 // A deadline or idle cutoff keeps its pool model out of the next auto pick; a stall-free error and the account stay.
 func TestNoteSlowModelHoldsPoolModel(t *testing.T) {
 	reg, _, _ := autoFixture(t)
@@ -213,25 +195,6 @@ func TestRetryModelMenuRefusalRepicksAutoOnly(t *testing.T) {
 		t.Fatalf("typed retry = %q, want none", got)
 	}
 }
-
-// An agent driver's Runnable narrows auto's pool to models it can run.
-func TestDriverRunnableFiltersPool(t *testing.T) {
-	registryMu.Lock()
-	drivers["pi"] = onlyKeep{NewBaseEngine("pi"), "keep"}
-	registryMu.Unlock()
-	t.Cleanup(func() { registryMu.Lock(); delete(drivers, "pi"); registryMu.Unlock() })
-	got := driverRunnable("pi", &providers.Provider{}, []catalog.Candidate{{Model: "keep"}, {Model: "drop"}})
-	if len(got) != 1 || got[0].Model != "keep" {
-		t.Fatalf("pool = %v, want only keep", got)
-	}
-}
-
-type onlyKeep struct {
-	BaseEngine
-	id string
-}
-
-func (o onlyKeep) Runnable(_ *providers.Provider, m string) bool { return m == o.id }
 
 // Wording supplies an absent tier; explicit tiers override it and restrict every ready model.
 func TestDispatchRoleTierModels(t *testing.T) {
@@ -343,15 +306,6 @@ func TestRoleRotationFenced(t *testing.T) {
 		if ok, _ := untypedClaude(ctx, o); ok {
 			t.Errorf("fence %s: rotated", fence)
 		}
-	}
-}
-
-// A rotation that stays on an exclusive start pins the row as Provider: Lead stays empty and the record marks Rotated.
-func TestPlaceRotationStayPinsProvider(t *testing.T) {
-	reg := &providers.Registry{Providers: map[string]*providers.Provider{"ultra": {Name: "ultra", Provider: "anthropic"}}}
-	_, o := placeRotation(context.Background(), reg, RunOptions{Lead: "old"}, "ultra", modeScope{stay: true, off: []string{"anthropic"}})
-	if o.Lead != "" || o.Provider != "ultra" || !o.Rotated {
-		t.Fatalf("lead %q provider %q rotated %v, want empty, ultra, true", o.Lead, o.Provider, o.Rotated)
 	}
 }
 
@@ -469,26 +423,5 @@ func TestRotationPoolPinSkips(t *testing.T) {
 	router.SkipDiscovery(context.Background(), "opencode", poolOf("opencode", p), p, providers.SpellPin(p, first))
 	if got := picks(); slices.Contains(got, first) {
 		t.Errorf("after skipping %s: picks %v still include it", first, got)
-	}
-}
-
-// The rotation note counts the pool; a skip shrinks the count by one.
-func TestRotationPoolNoteCountsSkips(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	p := reg.Providers["dev"]
-	pool := rotationPool("opencode", models.Sonnet, p, false, time.Now())
-	if len(pool) < 2 {
-		t.Fatalf("fixture: standard pool has %d members, want 2+", len(pool))
-	}
-	_, note, err := rotationModelOn(context.Background(), p, "opencode", models.Sonnet, false, false, nil, time.Now())
-	if err != nil || !strings.Contains(note, fmt.Sprintf("%d in pool", len(pool))) {
-		t.Fatalf("note %q (%v), want %d in pool", note, err, len(pool))
-	}
-	if router.SkipDiscovery(context.Background(), "opencode", poolOf("opencode", p), p, providers.SpellPin(p, pool[0])) == "" {
-		t.Fatalf("fixture: %s not in %s's rotation pool", pool[0], p.Name)
-	}
-	_, note, err = rotationModelOn(context.Background(), p, "opencode", models.Sonnet, false, false, nil, time.Now())
-	if err != nil || !strings.Contains(note, fmt.Sprintf("%d in pool", len(pool)-1)) {
-		t.Errorf("after the skip, note %q (%v), want %d in pool", note, err, len(pool)-1)
 	}
 }

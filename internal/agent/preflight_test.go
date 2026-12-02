@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,45 +20,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
-	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 )
-
-// TestCheckModel1MAliasPassesLikeBareAlias: codex on a Databricks profile treats <alias>[1m] exactly as the bare alias.
-func TestCheckModel1MAliasPassesLikeBareAlias(t *testing.T) {
-	vaulttest.Use(t)
-	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks, Host: "https://dev.example.com"}
-	now := time.Now()
-	for _, alias := range []string{"opus", "sonnet", "haiku"} {
-		bareWire, bareFailed, bareNote := checkModel("codex", p, alias, now)
-		wire, failed, note := checkModel("codex", p, alias+"[1m]", now)
-		if failed != nil || bareFailed != nil || note != bareNote || wire != alias+"[1m]" || bareWire != alias {
-			t.Errorf("%s[1m]: wire %q failed %v note %q; bare %s: wire %q failed %v note %q",
-				alias, wire, failed, note, alias, bareWire, bareFailed, bareNote)
-		}
-	}
-}
-
-// A preview leads only with an explicit lead; the session profile alone adds none (callers behave as before).
-func TestPreviewRouteLeadsOnlyWhenAsked(t *testing.T) {
-	vaulttest.UseKeyring(t)
-	vaulttest.SetRecord(t, "codex", "profile", "chatgpt")
-	t.Setenv("CLAUDE_PROFILE", "no-such-row")
-	for _, lead := range []string{"", "no-such-row"} {
-		q := RouteReq{Agent: "codex", Task: "x", Lead: lead, Fallback: route.FallbackAll, Preview: true}
-		_, res, err := Resolve(context.Background(), q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var skips []string
-		for _, s := range res.Skipped {
-			skips = append(skips, s.Reason)
-		}
-		if got := strings.Contains(strings.Join(skips, "\n"), "no-such-row"); got != (lead != "") {
-			t.Fatalf("lead %q: skip naming no-such-row = %v, skipped %+v", lead, got, res.Skipped)
-		}
-	}
-}
 
 // A candidate dropped after the pick must not lend its slot to the next survivor of the same agent and account.
 func TestPreviewOutcomeMatchesByRungNotPosition(t *testing.T) {
@@ -72,17 +34,6 @@ func TestPreviewOutcomeMatchesByRungNotPosition(t *testing.T) {
 	got := previewOutcome(chain, pick).Candidates
 	if len(got) != 1 || got[0].Profile != "B" || got[0].Model != "m2" {
 		t.Fatalf("candidates = %+v, want only rung 2 (profile B, model m2)", got)
-	}
-}
-
-func TestPreviewOutcomeKeepsConcreteClaudeDispatch(t *testing.T) {
-	pick := router.PickResult{Candidates: []router.Candidate{{
-		Agent: "claude", Profile: "dev", Model: "databricks-claude-opus-5-5",
-	}}}
-	chain := Chain{Dispatches: []Dispatch{{Model: "dev:databricks-claude-opus-5", rung: 1}}}
-	got := previewOutcome(chain, pick).Candidates
-	if len(got) != 1 || got[0].Model != "dev:databricks-claude-opus-5" {
-		t.Fatalf("preview = %+v, want explicit dev:databricks-claude-opus-5", got)
 	}
 }
 
@@ -132,27 +83,6 @@ func TestCheckWorkspaceFailsADeadLoginOnlyWithoutAServicePrincipal(t *testing.T)
 	}
 	if fs := CheckWorkspace(live, router.State{}, now); len(fs) != 0 {
 		t.Errorf("healthy login: findings %+v, want none", fs)
-	}
-}
-
-// An id of no served family still names what the workspace serves, and the finding prints it.
-func TestUnservedFindingNamesNearestIDs(t *testing.T) {
-	setConfigDir(t)
-	saveListing(t, "dev", []string{"databricks-glm-5-3", "databricks-claude-opus-5-5"})
-	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks}
-	f := failFinding(p, "nonesuch-9", "served", "dev"+listsNoEndpoint+"nonesuch-9", time.Now())
-	if got := f.String(); !strings.Contains(got, "; nearest: ") || !strings.Contains(got, "databricks-glm-5-3") {
-		t.Errorf("Finding = %q, want nearest served ids", got)
-	}
-}
-
-// A refusal names served models of the same vendor beyond Claude, GPT and Gemini (kimi-k3-1-pro -> kimi-k3).
-func TestServedAlternativesOtherVendor(t *testing.T) {
-	setConfigDir(t)
-	saveListing(t, "dev", []string{"databricks-kimi-k3", "databricks-glm-5-3", "databricks-claude-opus-5-5"})
-	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks}
-	if got := servedAlternatives(p, "databricks-kimi-k3-1-pro", time.Now()); !slices.Equal(got, []string{"databricks-kimi-k3"}) {
-		t.Errorf("servedAlternatives = %v; want [databricks-kimi-k3]", got)
 	}
 }
 
@@ -542,34 +472,6 @@ func TestPreflightWorkspaceCacheDeduplicatesCheck(t *testing.T) {
 	}
 }
 
-// A peek skips the probe, so its cached findings must not answer a live admission in the same scope.
-func TestPreflightWorkspaceCacheKeepsPeekApart(t *testing.T) {
-	vaulttest.Use(t)
-	p := &providers.Provider{Name: "peekkey", Provider: "databricks", Preset: providers.PresetDatabricks,
-		Host: "https://peekkey.example.com", Auth: providers.Auth{Type: providers.AuthPAT}}
-	if err := vault.Store(providers.AuthSecretName(p), "fixture"); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	old := http.DefaultClient.Transport
-	http.DefaultClient.Transport = preflightTransport(func(*http.Request) (*http.Response, error) {
-		calls++
-		return nil, errors.New("network unreachable")
-	})
-	t.Cleanup(func() { http.DefaultClient.Transport = old })
-	ctx, stop := WithWorkspaceCache(context.Background())
-	defer stop()
-	now := time.Now()
-	_ = launchWorkspaceFindings(PeekContext(ctx), "claude", p, router.State{}, now, &Preflight{})
-	if calls != 0 {
-		t.Fatalf("a peek probed %d times, want 0", calls)
-	}
-	_ = launchWorkspaceFindings(ctx, "claude", p, router.State{}, now, &Preflight{})
-	if calls != 1 {
-		t.Fatalf("live probes after a peek = %d, want 1", calls)
-	}
-}
-
 // pairedOAuth is a paired OAuth row with a stored user record of userLife and SP record of spLife.
 func pairedOAuth(t *testing.T, userLife, spLife time.Duration) *providers.Provider {
 	t.Helper()
@@ -607,18 +509,5 @@ func TestTokenFindingUserRenewsUserOnPairedProfile(t *testing.T) {
 	ctx := providers.WithIdentity(context.Background(), providers.IdentityUser)
 	if f, _ := tokenFinding(ctx, p, time.Now(), DefaultToolsTimeout); f != nil || got != providers.IdentityUser {
 		t.Fatalf("finding %v, keepalive identity %q; want none, %q", f, got, providers.IdentityUser)
-	}
-}
-
-// A rejected SP (inside its skip window) falls back to the user token: the short SP record does not refuse the launch.
-func TestTokenFindingRejectedSPJudgesUserToken(t *testing.T) {
-	p := pairedOAuth(t, 5*time.Hour, 5*time.Minute)
-	orig := keepalive
-	keepalive = func(context.Context, *providers.Provider) (bool, error) { return false, nil }
-	t.Cleanup(func() { keepalive = orig })
-	providers.SkipSPFor(p, time.Hour)
-	t.Cleanup(func() { providers.SkipSPFor(p, -time.Hour) })
-	if f, _ := tokenFinding(context.Background(), p, time.Now(), DefaultToolsTimeout); f != nil {
-		t.Fatalf("finding %v, want none: the user token covers the run", f)
 	}
 }

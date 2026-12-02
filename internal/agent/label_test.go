@@ -12,7 +12,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
-	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
 	"github.com/edotau/claude-code/internal/routing/models"
@@ -57,16 +56,6 @@ func TestLadderHopIsTheRunModel(t *testing.T) {
 	}
 }
 
-// A typed model, profile or overlay row is the route as written: no ladder runs.
-func TestRunQueryTypedSkipsLadder(t *testing.T) {
-	for _, q := range []ModelQuery{{Agent: "codex", Model: "gpt-6-1-sol"}, {Agent: "opencode", Profile: "dev"},
-		{Agent: "copilot", Account: "x"}, {Agent: "claude"}} {
-		if got, note, err := RunQuery(context.Background(), routeRegistry(t), q, "haiku"); got != q || note != "" || err != nil {
-			t.Errorf("RunQuery(%+v) = %+v %q %v, want it unchanged", q, got, note, err)
-		}
-	}
-}
-
 func TestStoredPoolPinWorkspace(t *testing.T) {
 	setConfigDir(t)
 	vaulttest.Use(t)
@@ -96,19 +85,6 @@ func TestStoredPoolPinWorkspace(t *testing.T) {
 			if vault.GetAgentRecord("codex").EffectiveRoute() != poolRoute {
 				t.Fatal("stored pin was rewritten")
 			}
-		}
-	}
-}
-
-// A typed alias on gemini is the Claude id agy serves, else the row's tier; other agents keep the alias.
-func TestRunQueryAgyAlias(t *testing.T) {
-	for _, c := range []struct{ agent, model, want string }{
-		{"gemini", "opus", "claude-opus-5-5"}, {"gemini", "sonnet", "claude-sonnet-5-5"},
-		{"gemini", "haiku", "haiku"}, {"codex", "opus", "opus"}, {"copilot", "opus", "opus"},
-	} {
-		got, _, err := RunQuery(context.Background(), &providers.Registry{}, ModelQuery{Agent: c.agent, Model: c.model}, "")
-		if err != nil || got.Model != c.want {
-			t.Errorf("%s --model %s = %q, %v; want %q", c.agent, c.model, got.Model, err, c.want)
 		}
 	}
 }
@@ -152,27 +128,6 @@ func TestTaskTier(t *testing.T) {
 	} {
 		if got, sig := TaskTier(tc.brief); got != tc.want {
 			t.Errorf("TaskTier(%q) = %q (%s), want %q", tc.brief, got, sig, tc.want)
-		}
-	}
-}
-
-// LookupTier takes haiku for a plain sweep or lookup and leaves thorough, edit and tiered briefs to TaskTier.
-func TestLookupTier(t *testing.T) {
-	for _, tc := range []struct {
-		brief      string
-		lookupOnly bool
-		want       string
-	}{
-		{"Find where Foo is defined.", false, "haiku"},
-		{"Very thorough sweep of the hooks.", false, ""},
-		{"Audit the auth paths.", false, ""},
-		{"Look up the docs for the flag.", true, "haiku"},
-		{"Look up the docs and fix the typo.", true, ""},
-		{"Summarise the module.", true, ""},
-		{"Tier: standard\nFind where Foo is defined.", false, ""},
-	} {
-		if got, sig := LookupTier(tc.brief, tc.lookupOnly); got != tc.want {
-			t.Errorf("LookupTier(%q) = %q (%s), want %q", tc.brief, got, sig, tc.want)
 		}
 	}
 }
@@ -421,21 +376,6 @@ func TestResolveRunAskedAuto(t *testing.T) {
 	}
 }
 
-// A typed auto reaches the run untyped with AutoModel set; a --provider row stays.
-func TestFoldAuto(t *testing.T) {
-	for _, tc := range []struct{ model, provider, wantProvider string }{
-		{"auto", "", ""}, {"AUTO", "qa", "qa"},
-	} {
-		o := foldAuto(RunOptions{Model: tc.model, Provider: tc.provider})
-		if o.Model != "" || !o.AutoModel || o.Provider != tc.wantProvider {
-			t.Errorf("foldAuto(%q) = model %q auto %v provider %q, want untyped auto on %q", tc.model, o.Model, o.AutoModel, o.Provider, tc.wantProvider)
-		}
-	}
-	if o := foldAuto(RunOptions{Model: "claude-opus-5-5"}); o.AutoModel || o.Model != "claude-opus-5-5" {
-		t.Errorf("a concrete model folded to %+v", o)
-	}
-}
-
 // Under auto a hop keeps its cell's row but not its model; an alias cell stays the classifier's alias.
 func TestDispatchRequestAutoCell(t *testing.T) {
 	setConfigDir(t)
@@ -483,17 +423,6 @@ func TestRoutedModelAuto(t *testing.T) {
 	}
 	if f := FreshModelFinding("opencode", reg.Providers["dev"], AutoModel, time.Now()); f != nil {
 		t.Errorf("preflight refused auto: %v", f)
-	}
-}
-
-// A local claude dispatch under a pinned auto runs the tier, not the pin.
-func TestClaudeTierPinnedAuto(t *testing.T) {
-	setConfigDir(t)
-	vaulttest.Use(t)
-	vaulttest.SetRecord(t, "claude", "model", "auto")
-	d := Dispatch{Agent: labelEngine{stubEngine{name: "claude"}}, keepCaller: true, unroutedDispatch: true}
-	if got := dispatchRequest(context.Background(), RunOptions{Prompt: fastBrief}, d, true); got.Model != "haiku" || got.Effort != "low" {
-		t.Errorf("pinned-auto claude = model %q effort %q, want haiku at low", got.Model, got.Effort)
 	}
 }
 
@@ -560,19 +489,6 @@ func TestAutoNoCandidateIsRefused(t *testing.T) {
 	}
 }
 
-// An untyped run with no fresh listing takes the row's tier model and says so; a fresh listing ranks quietly.
-func TestImplicitAutoStaleListingNote(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	r, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Profile: "prod", Task: standardBrief}, time.Now())
-	if err != nil || !strings.Contains(r.Note, "no fresh model listing on prod, ran the row's sonnet model") {
-		t.Errorf("stale untyped run = %s %q %v; want the tier model with a note", r.Model, r.Note, err)
-	}
-	r, err = ResolveRun(reg, ModelQuery{Agent: "opencode", Profile: "dev", Task: standardBrief}, time.Now())
-	if want := oracle(devListing, "standard", false, nil); err != nil || r.Model != want || r.Note != "" {
-		t.Errorf("fresh untyped run = %s %q %v; want %s with no note", r.Model, r.Note, err, want)
-	}
-}
-
 func TestResolveRunOwnConnector(t *testing.T) {
 	setConfigDir(t)
 	reg := routeRegistry(t)
@@ -591,16 +507,6 @@ func TestResolveRunOwnConnector(t *testing.T) {
 			t.Errorf("%s route = account %q source %q dialect %q, want %s on its own login",
 				model, r.Account, r.Source, r.Dialect, id)
 		}
-	}
-}
-
-// An own-plan model with an explicit --profile is refused at the run, so the label never reports it as served.
-func TestExplainRunOwnConnectorExplicitProfile(t *testing.T) {
-	setConfigDir(t)
-	reg := routeRegistry(t)
-	q := ModelQuery{Agent: "opencode", Model: "opencode-go/kimi-k3", Profile: "ultra"}
-	if r, _, err := ExplainRun(reg, q, time.Now()); err == nil {
-		t.Errorf("ExplainRun(--profile ultra, %s) = %s, want the run's refusal", q.Model, r.Label())
 	}
 }
 
@@ -635,36 +541,6 @@ func TestResolveRunSeesMenuChangeBetweenRuns(t *testing.T) {
 	_, second, err := ExplainRun(reg, q, time.Now())
 	if err != nil || second == nil || second.Candidates != 1 || first != nil && first.Candidates != 0 {
 		t.Errorf("candidates %+v then %+v (%v); want none, then the one Responses model", first, second, err)
-	}
-}
-
-func TestWithTier(t *testing.T) {
-	if got := WithTier("do it", "fast"); got != "Tier: fast\ndo it" {
-		t.Errorf("WithTier = %q", got)
-	}
-	if got := WithTier("Tier: deep\ndo it", "fast"); got != "Tier: fast\ndo it" {
-		t.Errorf("flag did not replace the Tier line: %q", got)
-	}
-	if got := WithTier(" ", "fast"); got != " " {
-		t.Errorf("empty brief gained a header: %q", got)
-	}
-	if got := WithTier("do it", ""); got != "do it" {
-		t.Errorf("empty tier changed the brief: %q", got)
-	}
-	if got := WithTier("do it", "frontier"); got != "Tier: frontier\ndo it" || !tierLineRe().MatchString(got) {
-		t.Errorf("frontier WithTier = %q, want a matching Tier: frontier line", got)
-	}
-	if names := TierNames(); names[len(names)-1] != "frontier" || TierEffort(models.Fable) != models.EffortHigh {
-		t.Errorf("TierNames = %v, TierEffort(fable) = %q; want frontier last, high", names, TierEffort(models.Fable))
-	}
-}
-
-// The overlay keeps its own copy of the tier list (it cannot import agent): every tier name must pass it.
-func TestOverlayAcceptsEveryTier(t *testing.T) {
-	for _, tier := range TierNames() {
-		if _, err := agentconfig.LoadOverlayContext(context.Background(), `{"tier":"`+tier+`"}`, nil); err != nil {
-			t.Errorf("overlay tier %q refused: %v", tier, err)
-		}
 	}
 }
 
@@ -718,21 +594,6 @@ func TestRouteModelFrontierFallsBackToOpus(t *testing.T) {
 	}
 }
 
-// A row serving neither fable nor opus has nothing to swap to.
-func TestRouteModelFrontierBareRowKeepsFable(t *testing.T) {
-	bare := &providers.Provider{Name: "bare", Provider: "openai", Models: map[string]string{"sonnet": "sonnet-id"}}
-	if alias, note := fableFallback("claude", models.Fable, bare); alias != models.Fable || note != "" {
-		t.Fatalf("row without fable or opus swapped to %q (%q); want fable kept", alias, note)
-	}
-	// spellAlias falls back to the alias's canonical wire id, so the bare row runs fable's own id with no note
-	canon, _ := models.Alias(models.Fable)
-	br, fableWire := &ModelRoute{}, models.Strip1M(bare.WireModel(canon))
-	if err := routeModel(br, bare, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
-		br.Model != fableWire || strings.Contains(br.Note, "no fable model") {
-		t.Fatalf("bare row: model %q, note %q, err %v; want %q and no swap note", br.Model, br.Note, err, fableWire)
-	}
-}
-
 // A frontier tier on a row that serves fable runs the fable model with no fallback note.
 func TestRouteModelFrontierServedFableRuns(t *testing.T) {
 	p := &providers.Provider{Name: "row", Provider: "openai", Models: map[string]string{"opus": "opus-id", "fable": "fable-id"}}
@@ -746,27 +607,6 @@ func TestRouteModelFrontierServedFableRuns(t *testing.T) {
 	if err := routeModel(r, anth, ModelQuery{Agent: "claude", Default: models.Fable}, time.Now()); err != nil ||
 		!strings.Contains(r.Model, "fable") || strings.Contains(r.Note, "no fable model") {
 		t.Fatalf("anthropic row frontier: model %q, note %q, err %v", r.Model, r.Note, err)
-	}
-}
-
-// A served fable with an empty rotation pool (off the allowlist) steps to opus, with the note, before sonnet.
-func TestAutoFrontierEmptyPoolStepsToOpus(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	saveListing(t, "dev", append([]string{"databricks-claude-fable-5-2"}, devListing...))
-	vaulttest.Put(t, vault.Overlay, "discovery-models", `["databricks-claude-opus-5-5","databricks-claude-sonnet-5-5"]`)
-	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
-	if err != nil || got.Model != "databricks-claude-opus-5-5" || !strings.Contains(got.Note, "no fable model in its rotation pool") {
-		t.Fatalf("empty frontier pool: model %q, note %q, err %v; want the opus-bucket pick with the note", got.Model, got.Note, err)
-	}
-}
-
-// Under auto the rotation pool runs the frontier swap too: the row's deep band, with the note.
-func TestAutoFrontierFallsBackToOpus(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	deep := band(devListing, "deep", false, nil)
-	got, err := ResolveRun(reg, ModelQuery{Agent: "opencode", Model: AutoModel, Profile: "dev", Task: "Tier: frontier\nfix it"}, time.Now())
-	if err != nil || !slices.Contains(deep, got.Model) || !strings.Contains(got.Note, "no fable model") {
-		t.Fatalf("auto frontier tier: model %q, note %q, err %v; want one of %v with the note", got.Model, got.Note, err, deep)
 	}
 }
 

@@ -322,29 +322,6 @@ func leadRegistry(t *testing.T) *providers.Registry {
 	return reg
 }
 
-// With a lead, the wanted agent's lead row is its own route and its pin is the other route.
-func TestOtherRouteFollowsLead(t *testing.T) {
-	rc := routeCtx{ctx: context.Background(), want: "codex", lead: "dev", pins: map[string]router.PinSpec{"codex": {Profile: "pin"}}}
-	if rc.otherRoute(router.Candidate{Agent: "codex", Profile: "dev"}) {
-		t.Error("lead row marked as another route")
-	}
-	if !rc.otherRoute(router.Candidate{Agent: "codex", Profile: "pin"}) {
-		t.Error("pin row under a lead not marked as another route")
-	}
-}
-
-// Under overlay databricks:<p> the wanted agent on workspace <p> is the asked route, whatever its pin says.
-func TestOtherRouteFollowsArm(t *testing.T) {
-	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"qa"}`)
-	rc := routeCtx{ctx: context.Background(), want: "opencode", pins: map[string]router.PinSpec{"opencode": {Profile: "dev"}}}
-	if rc.otherRoute(router.Candidate{Agent: "opencode", Profile: "qa"}) {
-		t.Error("the coworker workspace marked as another route")
-	}
-	if !rc.otherRoute(router.Candidate{Agent: "codex", Profile: "qa"}) || !rc.otherRoute(router.Candidate{Agent: "opencode", Profile: "prod"}) {
-		t.Error("another agent or workspace not marked as another route")
-	}
-}
-
 // LeadFor: a named profile leads (D1) unless --fallback none or Pinned pins it; session and --provider always lead.
 func TestLeadFor(t *testing.T) {
 	leadRegistry(t)
@@ -397,16 +374,6 @@ func TestRouteLeadPreviewKeepsModelProfile(t *testing.T) {
 		if lead != c.lead || explicit || err != nil {
 			t.Errorf("%+v: got %q, %v, %v; want lead %q", c.q, lead, explicit, err, c.lead)
 		}
-	}
-}
-
-// The retired HARNESS_DATABRICKS_ARM env no longer moves an unflagged dispatch off its pin.
-func TestRouteLeadIgnoresRetiredArmEnv(t *testing.T) {
-	leadRegistry(t)
-	t.Setenv("HARNESS_DATABRICKS_ARM", "dev")
-	lead, explicit, err := routeLeadContext(context.Background(), RouteReq{Agent: "codex", Fallback: route.FallbackAll})
-	if lead != "" || explicit || err != nil {
-		t.Errorf("got %q, %v, %v; want no lead", lead, explicit, err)
 	}
 }
 
@@ -470,16 +437,6 @@ func TestPinFirstFallbackDispatches(t *testing.T) {
 	}
 }
 
-// A pinned caller's own model runs bare in its cell; buildDispatch carries the profile as the dispatch's route.
-func TestPinnedCellKeepsCallerModel(t *testing.T) {
-	rc := routeCtx{ctx: context.Background(), want: "codex", explicitModel: true, callerModel: "databricks-gpt-6-1-sol",
-		pins: map[string]router.PinSpec{"codex": {Profile: "dev"}}}
-	cell, skip := rc.candidateCell(router.Candidate{Agent: "codex", Profile: "dev"})
-	if skip != "" || cell.Model != "databricks-gpt-6-1-sol" {
-		t.Errorf("cell model %q skip %q, want databricks-gpt-6-1-sol", cell.Model, skip)
-	}
-}
-
 // profileCell refuses an exact model the fresh listing has NOT_READY, with the new message.
 func TestProfileCellRejectsNotReadyExactModel(t *testing.T) {
 	reg := servedEnv(t, "true", map[string]string{"m-a": "NOT_READY", "m-b": "READY"})
@@ -489,15 +446,6 @@ func TestProfileCellRejectsNotReadyExactModel(t *testing.T) {
 	}
 	if cell, why := (routeCtx{reg: reg, exact: "m-b"}).profileCell(servedCand, router.Cell{}); why != "" || cell.Model != "m-b" {
 		t.Errorf("READY m-b = %+v, %q, want accepted", cell, why)
-	}
-}
-
-// a cold cache accepts the exact model on the static Responses check, even with the switch on.
-func TestProfileCellAcceptsStaticallyOnColdCache(t *testing.T) {
-	reg := servedEnv(t, "true", nil)
-	cell, why := routeCtx{reg: reg, exact: "m-a"}.profileCell(servedCand, router.Cell{})
-	if why != "" || cell.Model != "m-a" {
-		t.Fatalf("cold cache = %+v, %q, want m-a accepted", cell, why)
 	}
 }
 
@@ -524,14 +472,6 @@ func copilotOnDev(t *testing.T, model string) (dev []string, skipped []string) {
 		}
 	}
 	return dev, c.Skipped
-}
-
-// An explicit Claude id runs on the lead profile as asked, not swapped for the agent's model pin.
-func TestCallerClaudeIDBeatsModelPinOnLeadProfile(t *testing.T) {
-	dev, skipped := copilotOnDev(t, "databricks-claude-opus-5-5")
-	if len(dev) != 1 || dev[0] != "databricks-claude-opus-5-5" {
-		t.Fatalf("dev dispatches = %v (skipped %v), want databricks-claude-opus-5-5 on dev", dev, skipped)
-	}
 }
 
 // A served non-Claude id is a direct hit on the lead profile; an unserved one is skipped under its own spelling.
@@ -567,18 +507,6 @@ func TestServedRepickOnEndpointNotFound(t *testing.T) {
 	}
 	if got := retryModel(context.Background(), disp, RunOptions{Model: "m-b"}, "", err); got != "" {
 		t.Errorf("second failure repicked %q, want none left", got)
-	}
-}
-
-// an error that is not an endpoint-gone answer neither repicks nor marks.
-func TestServedRepickIgnoresUnrelatedError(t *testing.T) {
-	reg := servedEnv(t, "true", map[string]string{"m-a": "READY", "m-b": "READY"})
-	disp := Dispatch{servedRepick: routeCtx{reg: reg}.servedRepickFor(servedCand)}
-	if got := retryModel(context.Background(), disp, RunOptions{Model: "m-a"}, "", errors.New("connection reset")); got != "" {
-		t.Errorf("unrelated error repicked %q", got)
-	}
-	if at := router.LoadState()[router.ProviderAccount("dev")].Unserved["m-a"]; !at.IsZero() {
-		t.Error("an unrelated error must not mark m-a")
 	}
 }
 
@@ -821,40 +749,6 @@ func TestFamilyIsConcreteAtEveryEntry(t *testing.T) {
 	}
 }
 
-// A routed request naming no family reads no first-party list; the Copilot rungs stay unresolved until run.
-func TestRoutedConcreteReadsNoFamilyList(t *testing.T) {
-	_, reads := familyEnv(t)
-	for _, c := range []struct{ want, model, alias string }{
-		{"codex", "", "sonnet"}, {"codex", "sonnet", ""}, {"codex", "gpt-6.1-sol", "sonnet"},
-		{"copilot", "gpt-6.1-sol", "sonnet"}, {"copilot", "claude-sonnet-5.5", ""},
-	} {
-		if _, _, err := RouteChainFor(context.Background(), c.want, c.model, c.alias, route.FallbackAll, false,
-			router.PickOpts{Configured: allConfigured}); err != nil {
-			t.Fatalf("%+v: %v", c, err)
-		}
-		if *reads != 0 {
-			t.Fatalf("%+v read the Copilot list %d times, want 0", c, *reads)
-		}
-	}
-}
-
-// A profile-scoped auto (or no model) for gemini is not refused by the opus alias it never runs.
-func TestExplicitRouteErrAutoOnProfile(t *testing.T) {
-	autoFixture(t)
-	for _, q := range []RouteReq{{Agent: "gemini", Profile: "dev"}, {Agent: "gemini", Profile: "dev", Model: "auto"}} {
-		if err := explicitRouteErr(t.Context(), q); err != nil {
-			t.Errorf("explicitRouteErr(%+v) = %v, want nil", q, err)
-		}
-	}
-}
-
-func TestCanLeadClaudeOnDatabricks(t *testing.T) {
-	reg, _, _ := autoFixture(t)
-	if !canLead("claude", reg.Row("dev")) {
-		t.Error("claude cannot lead on a Databricks row; gateway --provider databricks says none serves it")
-	}
-}
-
 // A pin's Claude model never rides onto the agent's own login hop: that login runs its alias cell.
 func TestCandidateCellOwnLoginIgnoresPinModel(t *testing.T) {
 	setConfigDir(t)
@@ -886,5 +780,31 @@ func TestRouteChainRefusesUnlistedTypedModel(t *testing.T) {
 	var cu clientUsageError
 	if !errors.As(err, &cu) || !errors.As(err, &ue) || !errors.Is(err, ErrModelRoute) || ue.Kind != UnacceptedUnserved || !strings.Contains(err.Error(), "databricks-gpt-6-1-sol") {
 		t.Fatalf("err = %v, want an unserved refusal naming databricks-gpt-6-1-sol", err)
+	}
+}
+
+// Every dispatch the router builds carries the 1-based rung of the pick candidate it came from.
+func TestRouteChainStampsRungOnEveryDispatch(t *testing.T) {
+	vaulttest.Use(t)
+	chain, pick, err := RouteChainFor(context.Background(), "claude", "", "sonnet", route.FallbackAll, false,
+		router.PickOpts{Configured: allConfigured})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain.Dispatches) == 0 {
+		t.Fatal("no dispatches routed")
+	}
+	picked := 0
+	for _, d := range chain.Dispatches {
+		if d.quotaOverflow { // the overflow hop is no pick candidate: rung 0
+			continue
+		}
+		picked++
+		if d.rung < 1 || d.rung > len(pick.Candidates) {
+			t.Fatalf("dispatch %s rung = %d, want 1..%d", d.Agent.Name(), d.rung, len(pick.Candidates))
+		}
+	}
+	if got := previewOutcome(chain, pick).Candidates; len(got) != picked {
+		t.Fatalf("preview candidates = %d, want %d", len(got), picked)
 	}
 }

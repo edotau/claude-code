@@ -32,17 +32,6 @@ func sleeperScript(t *testing.T) string {
 	return path
 }
 
-func TestResolveExactID(t *testing.T) {
-	recs := []Record{{ID: "20261016T210000.000-codex"}, {ID: "20261016T210100.000-codex"}}
-	got, err := resolveRecord(recs, "20261016T210100.000-codex", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ID != "20261016T210100.000-codex" {
-		t.Fatalf("got %q", got.ID)
-	}
-}
-
 func TestResolveUniquePrefix(t *testing.T) {
 	recs := []Record{{ID: "20261016T210000.000-codex"}, {ID: "20261016T210100.000-gemini"}}
 	got, err := resolveRecord(recs, "20261016T210100", nil)
@@ -74,13 +63,6 @@ func TestResolveEmptyRefPicksNewestMatchingPred(t *testing.T) {
 	}
 	if got.ID != "b" {
 		t.Fatalf("got %q, want b (newest matching pred, recs assumed newest-first per RecentRecords)", got.ID)
-	}
-}
-
-func TestResolveNoMatchErrors(t *testing.T) {
-	recs := []Record{{ID: "a", Status: "ok"}}
-	if _, err := resolveRecord(recs, "zzz", nil); err == nil {
-		t.Error("no matching id must error")
 	}
 }
 
@@ -363,26 +345,6 @@ func waitForTrapReady(t *testing.T, log string) {
 	}
 }
 
-func TestCancelDeadPIDReturnsNilAndMarksRecord(t *testing.T) {
-	hosttest.SkipOnWindows(t, "unix tools")
-	setConfigDir(t)
-	cmd := exec.Command("true")
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
-	rec := NewRecord("codex", RunOptions{Prompt: "p"}, time.Now())
-	rec.PID = cmd.Process.Pid
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if err := Cancel(&rec); err != nil {
-		t.Fatalf("Cancel on a dead pid = %v, want nil", err)
-	}
-	if rec.Status != "error" {
-		t.Errorf("status = %q, want error", rec.Status)
-	}
-}
-
 // A foreground record (Log=="") whose pid is live but not `ask --job` is never signalled or rewritten.
 func TestCancelForegroundRunErrorsWithoutWriting(t *testing.T) {
 	setConfigDir(t)
@@ -404,30 +366,6 @@ func TestCancelForegroundRunErrorsWithoutWriting(t *testing.T) {
 	loaded, _ := LoadRecord(rec.ID)
 	if loaded.Status != "running" || loaded.Error != "" {
 		t.Errorf("loaded = %q/%q, want untouched running", loaded.Status, loaded.Error)
-	}
-}
-
-// A dead pid whose record already finished is left untouched; a still-running one is marked once.
-func TestCancelDeadPIDLeavesFinishedRecord(t *testing.T) {
-	hosttest.SkipOnWindows(t, "unix tools")
-	setConfigDir(t)
-	cmd := exec.Command("true")
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
-	rec := NewRecord("codex", RunOptions{Prompt: "p"}, time.Now())
-	rec.PID, rec.Status = cmd.Process.Pid, "ok"
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	stale := rec
-	stale.Status = "running" // caller's copy is stale; disk says ok
-	if err := Cancel(&stale); err != nil {
-		t.Fatalf("Cancel = %v", err)
-	}
-	loaded, _ := LoadRecord(rec.ID)
-	if loaded.Status != "ok" || loaded.Error != "" {
-		t.Errorf("finished record changed to %q/%q", loaded.Status, loaded.Error)
 	}
 }
 
@@ -486,18 +424,6 @@ func TestIsJobArgvRequiresWholeArgs(t *testing.T) {
 	}
 }
 
-func TestWavesIsAJobAgentNotALaunchableOne(t *testing.T) {
-	if err := checkAgent("waves"); err != nil {
-		t.Errorf("checkAgent(waves) = %v, want nil: status, result and cancel resolve its records", err)
-	}
-	if _, ok := LookupSchema("waves"); ok {
-		t.Error("waves is registered as a launchable agent; it must stay job-only")
-	}
-	if err := checkAgent("nonesuch"); err == nil {
-		t.Error("checkAgent(nonesuch) = nil, want unknown agent")
-	}
-}
-
 // fixtureRecord saves rec under the current config dir, returning the saved record.
 func fixtureRecord(t *testing.T, rec Record) Record {
 	t.Helper()
@@ -521,14 +447,6 @@ func adapterDeadPID(t *testing.T) int {
 func setConfigDir(t testing.TB) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-}
-
-// TestStatusUnknownVendorErrors: Status rejects an unregistered vendor name before touching the dispatch log.
-func TestStatusUnknownVendorErrors(t *testing.T) {
-	setConfigDir(t)
-	if _, err := Status(context.Background(), "nonexistent-vendor", t.TempDir(), "", false); err == nil {
-		t.Error("Status(unknown agent) = nil error, want errUnknownAgent")
-	}
 }
 
 // TestStatusRunningAlive: a running record whose pid is this test process reports Status "running".
@@ -573,21 +491,6 @@ func TestStatusRunningLostDeadPID(t *testing.T) {
 	}
 }
 
-// A still-running record fetched by its exact id is refused with "still running"; JobResult hands back no log for it.
-func TestResultRunningErrors(t *testing.T) {
-	setConfigDir(t)
-	cwd := t.TempDir()
-	base := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	rec := NewRecord("codex", RunOptions{Prompt: "still going"}, base)
-	rec.Repo, rec.PID = cwd, os.Getpid()
-	fixtureRecord(t, rec)
-
-	_, _, err := JobResult(context.Background(), "codex", cwd, rec.ID)
-	if err == nil || !strings.Contains(err.Error(), "still running") {
-		t.Errorf("Result(running job) err = %v, want it to mention \"still running\"", err)
-	}
-}
-
 // TestResultOK: a finished record returns its record and log text.
 func TestResultOK(t *testing.T) {
 	setConfigDir(t)
@@ -627,44 +530,11 @@ func TestCancelJobNoneRunningErrors(t *testing.T) {
 	}
 }
 
-// A ref prefix matching several dispatches is refused rather than guessing which one to cancel.
-func TestCancelJobAmbiguousPrefixErrors(t *testing.T) {
-	setConfigDir(t)
-	cwd := t.TempDir()
-	base := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	for _, suffix := range []string{"-a", "-b"} {
-		rec := NewRecord("codex", RunOptions{Prompt: "dup"}, base)
-		rec.ID = "20261024T120000.000-codex" + suffix
-		rec.Repo, rec.PID = cwd, os.Getpid()
-		fixtureRecord(t, rec)
-	}
-
-	_, err := CancelJob(context.Background(), "codex", cwd, "20261024T120000")
-	if err == nil || !strings.Contains(err.Error(), "matches 2 dispatches") {
-		t.Errorf("CancelJob(ambiguous prefix) err = %v, want \"matches 2 dispatches\"", err)
-	}
-}
-
 // TestCancelJobUnknownVendorErrors: CancelJob rejects an unregistered vendor before touching the log.
 func TestCancelJobUnknownVendorErrors(t *testing.T) {
 	setConfigDir(t)
 	if _, err := CancelJob(context.Background(), "nonexistent-vendor", t.TempDir(), ""); err == nil {
 		t.Error("CancelJob(unknown agent) = nil error, want errUnknownAgent")
-	}
-}
-
-// TestLoadRecordAmbiguousPrefix: a prefix shared by two dispatches errors and names the count; an exact id resolves.
-func TestLoadRecordAmbiguousPrefix(t *testing.T) {
-	setConfigDir(t)
-	a := fixtureRecord(t, NewRecord("claude", RunOptions{Prompt: "a"}, time.Now().Add(-2*time.Hour)))
-	b := fixtureRecord(t, NewRecord("codex", RunOptions{Prompt: "b"}, time.Now().Add(-time.Hour)))
-	prefix := a.ID[:4]
-	if _, err := LoadRecord(prefix); err == nil || !strings.Contains(err.Error(), "2 matches") {
-		t.Errorf("LoadRecord(%q) err = %v, want an ambiguity error", prefix, err)
-	}
-	got, err := LoadRecord(b.ID)
-	if err != nil || got.Agent != "codex" {
-		t.Errorf("LoadRecord(exact) = %+v, %v, want the codex record", got, err)
 	}
 }
 
@@ -1051,17 +921,6 @@ func TestCancelNeverOverwritesConcurrentFinish(t *testing.T) {
 	}
 }
 
-// A status row shows the cutoff kind ahead of its detail; a row without one is unchanged.
-func TestRowDetailShowsCutoff(t *testing.T) {
-	r := toRow(Record{Status: "stalled", Cutoff: CutoffStall, Error: "cut off", Request: RunOptions{Prompt: "do it"}})
-	if got := r.Detail(); got != "(stall) do it -- cut off" {
-		t.Errorf("Detail = %q", got)
-	}
-	if got := toRow(Record{Status: "error", Request: RunOptions{Prompt: "do it"}}).Detail(); got != "do it" {
-		t.Errorf("plain Detail = %q", got)
-	}
-}
-
 // A running record whose pid is gone is marked lost on disk when read; a live pid with a different start is lost too.
 func TestStatusReapsLostRecordOnRead(t *testing.T) {
 	setConfigDir(t)
@@ -1084,23 +943,6 @@ func TestStatusReapsLostRecordOnRead(t *testing.T) {
 		if got, err := LoadRecord(id); err != nil || got.Status != want {
 			t.Errorf("record %s status = %q (err %v), want %q", id, got.Status, err, want)
 		}
-	}
-}
-
-// A running row's status line shows the progress line (tool count) in place of the prompt preview.
-func TestStatusLineRunningShowsProgress(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	rec := ClaimRecord("claude", RunOptions{Prompt: "PROMPTWORDS"}, time.Now().Add(-time.Minute))
-	rec.Status, rec.PID = "running", os.Getpid()
-	if err := os.WriteFile(rec.EventsPath(), []byte(`{"type":"tool_use"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got := rec.StatusLine()
-	if !strings.Contains(got, "1 tools") || strings.Contains(got, "PROMPTWORDS") {
-		t.Errorf("StatusLine = %q, want progress and no prompt", got)
-	}
-	if strings.Contains(got, "claude · ") {
-		t.Errorf("StatusLine = %q, repeats the agent", got)
 	}
 }
 

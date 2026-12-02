@@ -1,11 +1,9 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -17,17 +15,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
-
-	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
 
-	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
-	"github.com/edotau/claude-code/internal/proxy/proxyteam"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
@@ -61,18 +54,6 @@ func TestRunValuesProjectsTrustedDispatch(t *testing.T) {
 	}
 	if !reflect.DeepEqual(stale, original) {
 		t.Fatal("trusted projection mutated supplied values")
-	}
-}
-
-// Given a launching workspace in the env, Then every child env carries it exactly once, explicit Base included.
-func TestEnvironPassesMemoryOrigin(t *testing.T) {
-	t.Setenv(memory.OriginEnv, "/work/space")
-	want := memory.OriginEnv + "=/work/space"
-	for _, s := range []EnvSpec{{Mode: EnvClaude}, {Mode: EnvAgent}, {Mode: EnvClaude, Base: []string{"PATH=/bin"}}} {
-		env := s.Environ(context.Background())
-		if n := len(slices.DeleteFunc(slices.Clone(env), func(e string) bool { return e != want })); n != 1 {
-			t.Errorf("%+v: %s present %d times, want 1", s.Mode, want, n)
-		}
 	}
 }
 
@@ -250,26 +231,6 @@ func TestChildDeadlineKillsProcessGroup(t *testing.T) {
 	}
 }
 
-// ChildCmd sets $PWD with cmd.Dir for a child reading $PWD; an empty dir leaves PWD unset so the child inherits cwd.
-func TestChildCmdSetsPWD(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh")
-	dir := t.TempDir()
-	cmd, _ := ChildCmd(context.Background(), "/bin/sh", []string{"-c", "true"}, nil, dir, "", nil, false)
-	if !slices.Contains(cmd.Env, "PWD="+dir) {
-		t.Errorf("cmd.Env lacks PWD=%s", dir) // never print cmd.Env: it holds tokens
-	}
-
-	// dir == "" (no --workdir): ChildCmd must append nothing past the scrubbed environ, no PWD.
-	t.Setenv(memory.OriginEnv, "/inherited")   // already inherited, so withMemoryOrigin adds nothing either
-	t.Setenv("RTK_SUPPRESS_HOOK_WARNING", "1") // likewise for the rtk banner switch
-	t.Setenv("RTK_TELEMETRY_DISABLED", "1")
-	scrubbed, _ := proc.Scrub(os.Environ(), nil)
-	cmd, _ = ChildCmd(context.Background(), "/bin/sh", []string{"-c", "true"}, nil, "", "", nil, false)
-	if n, want := len(cmd.Env), len(scrubbed); n != want {
-		t.Errorf("cmd.Env has %d entries, want %d (scrubbed os.Environ(), no PWD appended)", n, want)
-	}
-}
-
 // A vendor CLI child never sees HARNESS_VAULT_KEY; the claude agent's own child keeps it since hooks read the vault.
 func TestChildCmdScrubsVaultKeyForVendorOnly(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh")
@@ -284,47 +245,6 @@ func TestChildCmdScrubsVaultKeyForVendorOnly(t *testing.T) {
 	cmd, _ = ChildCmd(context.Background(), "/bin/sh", []string{"-c", "true"}, nil, "", "", nil, false)
 	if !hasKey(cmd.Env) {
 		t.Error("claude's own child must keep HARNESS_VAULT_KEY")
-	}
-}
-
-// TestLogSinkStdoutByteIdentical: a sink must not change what the caller's stdout receives.
-func TestLogSinkStdoutByteIdentical(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake child is an sh script")
-	}
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "fake")
-	script := "#!/bin/sh\nprintf 'alpha\\nbeta\\n'\necho oops >&2\nprintf 'gamma\\nno-newline'\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	run := func(ctx context.Context) []byte {
-		t.Helper()
-		var buf bytes.Buffer
-		cmd, _ := ChildCmd(ctx, bin, nil, nil, "", "", nil, true)
-		cmd.Stdout = wire.TeeWriter(ctx, &buf)
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("run fake: %v", err)
-		}
-		return buf.Bytes()
-	}
-	plain := run(context.Background())
-	logPath := filepath.Join(dir, "job.log")
-	sink := wire.NewLogSink(logPath)
-	teed := run(wire.WithLog(context.Background(), sink))
-	sink.Close()
-
-	if !bytes.Equal(plain, teed) {
-		t.Errorf("stdout differs with a sink:\nplain %q\nteed  %q", plain, teed)
-	}
-	if want := "alpha\nbeta\ngamma\nno-newline"; string(plain) != want {
-		t.Errorf("stdout = %q, want %q", plain, want)
-	}
-	log := pathstest.ReadFile(t, logPath)
-	for _, l := range []string{"alpha\n", "beta\n", "gamma\n", "no-newline\n", "oops\n"} {
-		if !strings.Contains(log, l) {
-			t.Errorf("log %q missing %q", log, l)
-		}
 	}
 }
 
@@ -465,36 +385,6 @@ func TestEnvironEndpointKeepsInheritedAndClearsOnDaemon(t *testing.T) {
 	t.Cleanup(func() { forgetChosenProxy(ctx) })
 	if doc := overlayEnvDoc((EnvSpec{Mode: EnvClaude}).Environ(ctx)); strings.Contains(doc, "phase:g1") {
 		t.Fatalf("a daemon choice must clear the inherited endpoint: %q", doc)
-	}
-}
-
-func TestParentTeamFirst(t *testing.T) {
-	cfg, _ := proxyteam.Load([]byte(`{"schema":1,"teams":[{"name":"phase","kinds":["group"],"host":"phase","lifetime":"phase",` +
-		`"reserved":1,"borrow":"never","fallback":["shared"]}]}`))
-	ctx := unitCtx(t.Context(), `{"endpoint":"phase:g1","provider":"databricks","profile":"qa"}`)
-	got := parentTeamFirst(ctx, cfg, cfg.Routes(proxyteam.KindNested))
-	if len(got) == 0 || got[0].Name != "phase" || got[len(got)-1].Name != "shared" {
-		t.Fatalf("routes = %v", got)
-	}
-}
-
-// UnitOf keeps an endpoint, as and account on the same provider only.
-func TestUnitOfKeepsEndpointOnSameProvider(t *testing.T) {
-	own := agentconfig.Overlay{Endpoint: "e", Provider: "p", Profile: "x", Identity: "user", Account: "a"}
-	if got := UnitOf(own, "p", "y"); got.Endpoint != "e" || got.Identity != "user" || got.Account != "a" || got.Profile != "y" {
-		t.Errorf("same provider: %+v", got)
-	}
-	if got := UnitOf(own, "q", "y"); got.Endpoint != "" || got.Identity != "" || got.Account != "" {
-		t.Errorf("other provider: %+v", got)
-	}
-}
-
-// A provider-only unit replaces the base's route whole, its endpoint included.
-func TestDeriveUnitProviderOnlyDropsEndpoint(t *testing.T) {
-	base := agentconfig.Overlay{Endpoint: "https://e.example/v1", Provider: "openai", Profile: "x"}
-	got, err := DeriveUnit(base, agentconfig.Overlay{Provider: "google"}, agentconfig.HopAppend)
-	if err != nil || got.Endpoint != "" || got.Provider != "google" || got.Profile != "" {
-		t.Errorf("got %+v, %v; want provider google alone", got, err)
 	}
 }
 

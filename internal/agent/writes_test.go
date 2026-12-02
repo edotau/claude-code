@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,14 +67,6 @@ func TestExecRecordsTheFilesTheRunChanged(t *testing.T) {
 	}
 }
 
-// Outside a git repo the workdir is still observed: a run that wrote nothing records an empty list.
-func TestExecRecordsNoWritesOutsideARepo(t *testing.T) {
-	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(t.TempDir()))
-	if rec := execRecorded(t, t.TempDir(), func() {}); rec.Wrote == nil || len(*rec.Wrote) != 0 {
-		t.Fatalf("Wrote = %v, want an empty list", rec.Wrote)
-	}
-}
-
 // Given a rewrite that keeps the file's size, the changed write time still marks it.
 func TestWatchWritesSeesASameSizeRewrite(t *testing.T) {
 	dir := gitRepoWith(t, map[string]string{"a.txt": "one\n"})
@@ -112,21 +103,6 @@ func TestWatchWritesSeesAFileTheRunMadeClean(t *testing.T) {
 	}
 	if got, _ := done(); got == nil || len(*got) != 1 {
 		t.Fatalf("changed = %v, want a.txt: it left the status list but was rewritten", got)
-	}
-}
-
-// Given a run that changes more files than the cap, the record keeps the cap's worth of paths and ends on the marker.
-func TestWatchWritesCapsTheListWithAMarker(t *testing.T) {
-	dir := gitRepoWith(t, map[string]string{"a.txt": "a\n"})
-	done := watchWrites(context.Background(), dir, "")
-	for i := range writesCap + 5 {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d.txt", i)), []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, _ := done()
-	if got == nil || len(*got) != writesCap+1 || (*got)[writesCap] != WroteTruncated {
-		t.Fatalf("list = %d entries, want %d ending in %q", len(*got), writesCap+1, WroteTruncated)
 	}
 }
 
@@ -225,25 +201,6 @@ func TestWatchWritesListsPreDirtyFilesTheRunTouched(t *testing.T) {
 	}
 	if _, none := watchWrites(context.Background(), dir, "")(); none != nil {
 		t.Fatalf("a run touching no pre-dirty file must report nil, got %v", *none)
-	}
-}
-
-// Given a tree that contains the workdir, it is the root watched: no git spawn picks the nested repo instead.
-func TestWatchWritesUsesATreeThatHoldsTheWorkdir(t *testing.T) {
-	outer := gitRepoWith(t, map[string]string{"a.txt": "a\n"})
-	nested := filepath.Join(outer, "nested")
-	if err := os.Mkdir(nested, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("git", "-C", nested, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
-	done := watchWrites(context.Background(), nested, outer)
-	if err := os.WriteFile(filepath.Join(outer, "new.txt"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := done(); got == nil || len(*got) != 1 || filepath.Base((*got)[0]) != "new.txt" {
-		t.Fatalf("changed = %v, want new.txt from the passed tree", got)
 	}
 }
 

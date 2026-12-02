@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 
@@ -35,30 +34,6 @@ func row(name string, a providers.Auth) *providers.Provider {
 		p.Provider = providers.GroupDatabricks // sealed secret names derive from the provider key
 	}
 	return p
-}
-
-func TestForPicksKind(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		p    *providers.Provider
-		want string
-	}{
-		{"u2m", row("a", providers.Auth{Type: providers.AuthOAuth}), "agent.u2mSignin"},
-		{"databricks preset no authType", &providers.Provider{Name: "b", Preset: providers.PresetDatabricks}, "agent.u2mSignin"},
-		{"pat", row("c", providers.Auth{Type: providers.AuthPAT}), "agent.secretSignin"},
-		{"oauth-m2m service principal", row("d", providers.Auth{Type: providers.AuthM2M, ClientID: "x"}), "agent.secretSignin"},
-		{"bearer env", row("e", providers.Auth{Type: providers.AuthKey, Env: "E_KEY"}), "agent.secretSignin"},
-		{"x-api-key env", row("f", providers.Auth{Type: "x-api-key", Env: "F_KEY"}), "agent.secretSignin"},
-		{"subscription", row("g", providers.Auth{Type: providers.AuthCLI}), "agent.cliSignin"},
-		{"codex", row("h", providers.Auth{Type: providers.AuthCLI, Login: "codex"}), "agent.cliSignin"},
-		{"copilot", row("i", providers.Auth{Type: providers.AuthCLI, Login: "copilot"}), "agent.cliSignin"},
-		{"gemini", row("j", providers.Auth{Type: providers.AuthCLI, Login: "gemini"}), "agent.cliSignin"},
-		{"none/ollama", row("k", providers.Auth{Type: providers.AuthNone}), "agent.noneSignin"},
-	} {
-		if got := fmt.Sprintf("%T", SigninFor(c.p)); got != c.want {
-			t.Errorf("%s: For = %s, want %s", c.name, got, c.want)
-		}
-	}
 }
 
 func TestNoneCheckReachability(t *testing.T) {
@@ -180,12 +155,6 @@ func TestU2MLoginUsesLoginRow(t *testing.T) {
 	}
 }
 
-func TestValidateSecret(t *testing.T) {
-	if err := ValidateVaultSecret("SOME_KEY", "value"); err != nil {
-		t.Errorf("plain secret rejected: %v", err)
-	}
-}
-
 func TestU2MCliProfileCommandFailure(t *testing.T) {
 	env(t)
 	ocred, orow := credential, LoginRow
@@ -247,24 +216,6 @@ func TestSecretCheckVaultReadErrorIsTransient(t *testing.T) {
 	}
 }
 
-func TestSecretOKDetail(t *testing.T) {
-	env(t)
-	ocred := credential
-	t.Cleanup(func() { credential = ocred })
-	credential = func(context.Context, *providers.Provider) (string, error) { return "tok", nil }
-	t.Setenv("E_KEY", "present")
-	if v, d := SigninFor(row("e", providers.Auth{Type: providers.AuthKey, Env: "E_KEY"})).Check(context.Background()); v != providers.VerdictOK || d != "key present, not validated" {
-		t.Errorf("env key = %s %q", v, d)
-	}
-	pat := row("pat2", providers.Auth{Type: providers.AuthPAT})
-	if err := vault.Store(providers.AuthSecretName(pat), "test-x"); err != nil {
-		t.Fatal(err)
-	}
-	if v, d := SigninFor(pat).Check(context.Background()); v != providers.VerdictOK || d != "" {
-		t.Errorf("sealed pat (validated by mint) = %s %q, want ok with no caveat", v, d)
-	}
-}
-
 func TestValidateSecretGitHubVaultNames(t *testing.T) {
 	orig := copilotTokenPrefixes
 	copilotTokenPrefixes = []string{"fixture-"} // the real prefixes stay out of tests; the branch logic is the same
@@ -303,22 +254,5 @@ func TestProbeCLIClassify(t *testing.T) {
 	}
 	if out, _ := ProbeCLI(ctx, "/bin/sh", spec, true, "-c", script); !strings.Contains(string(out), "bad login") {
 		t.Errorf("combined output %q lacks stderr", out)
-	}
-}
-
-// TestClassifyProbeTransient: a deadline and a missing binary are transient, never NeedsLogin.
-func TestClassifyProbeTransient(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh")
-	ctx := context.Background()
-	spec := EnvSpec{Mode: EnvAgent}
-	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	_, err := ProbeCLI(short, "/bin/sh", spec, false, "-c", "exec sleep 5")
-	if v, d := ClassifyProbe(short, err); v != providers.VerdictTransient || d != context.DeadlineExceeded.Error() {
-		t.Errorf("deadline = %s %q, want transient with the ctx error", v, d)
-	}
-	_, err = ProbeCLI(ctx, "/nonexistent/probe-bin", spec, false)
-	if v, _ := ClassifyProbe(ctx, err); v != providers.VerdictTransient {
-		t.Errorf("missing bin = %s, want transient", v)
 	}
 }

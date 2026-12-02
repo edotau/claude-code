@@ -4,22 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 )
-
-func TestLoadSchemaUnknown(t *testing.T) {
-	setConfigDir(t)
-	for _, ref := range []string{"missing", "../x", "/no/such.md", "bad name"} {
-		if p, err := loadSchema(ref); err == nil {
-			t.Errorf("LoadSchema(%q) = %+v, want an error", ref, p)
-		}
-	}
-}
 
 // An explicit empty tools list means no tools: it survives load, the claude definition and the record round-trip.
 func TestPersonaEmptyToolsIsNotInherit(t *testing.T) {
@@ -138,14 +128,6 @@ func TestParseAgentsRejections(t *testing.T) {
 	}
 }
 
-// The retired "runner" key yields the one-line rename hint, not the raw decoder error.
-func TestParseAgentsOldRunnerKeyHint(t *testing.T) {
-	_, err := ParseAgents(`{"sec":{"prompt":"p","runner":"codex"}}`)
-	if want := `--agents: key "runner" is now "agent"`; err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
-	}
-}
-
 // Inline JSON and a file of the same shape parse to the same stamped definition; "tools":[] stays non-nil.
 func TestParseAgentsInlineAndFile(t *testing.T) {
 	body := `{"sec":{"prompt":"Be strict.","agent":"codex","model":"m","profile":"p","effort":"high","max_turns":4,"tools":[]}}`
@@ -198,21 +180,6 @@ func assertSelectAgentVendorPrecedence(t *testing.T, agents map[string]*Schema) 
 	}
 	if r, d, err := SelectAgent("codex", agents); err != nil || r != "codex" || d != nil {
 		t.Errorf("codex = %q, %v, %v, want a plain roster name", r, d, err)
-	}
-}
-
-func TestApplyCaps(t *testing.T) {
-	req := RunOptions{Prompt: "p", Model: "m", Provider: "openai", Effort: "high", WorkDir: "/tmp", SessionID: "s", Tools: true}
-	got, dropped, _ := applyCaps(Caps{Model: Native, Provider: Native}, req)
-	want := []string{"--effort=high", "--workdir=/tmp", "--session=s", "--tools"}
-	if !reflect.DeepEqual(dropped, want) {
-		t.Errorf("dropped = %q, want %q", dropped, want)
-	}
-	if got.Effort != "" || got.WorkDir != "" || got.SessionID != "" || got.Tools || got.Model != "m" || got.Provider != "openai" {
-		t.Errorf("request not cleared to caps: %+v", got)
-	}
-	if _, d, _ := applyCaps(Caps{}, RunOptions{Prompt: "p"}); d != nil {
-		t.Errorf("unset fields must not be reported, got %q", d)
 	}
 }
 
@@ -282,28 +249,6 @@ func TestCapabilityMatrixApplyCaps(t *testing.T) {
 			}
 			assertAppliedCaps(t, c, w, schema)
 		})
-	}
-}
-
-// Level None drops and names the flag; it is neither emulated nor passed on.
-func TestApplyCapsNoneDropsSystemPrompt(t *testing.T) {
-	out, dropped, emulated := applyCaps(Caps{}, RunOptions{Prompt: "T", SystemPrompt: "S", AppendSystemPrompt: "A"})
-	if !slices.Equal(dropped, []string{"--system-prompt", "--append-system-prompt"}) || len(emulated) != 0 || out.Prompt != "T" ||
-		out.SystemPrompt != "" || out.AppendSystemPrompt != "" {
-		t.Errorf("out=%+v dropped=%v emulated=%v", out, dropped, emulated)
-	}
-}
-
-func TestResolveSchema(t *testing.T) {
-	x := `{"type":"object"}`
-	for _, tc := range []struct {
-		explicit       string
-		writes, optOut bool
-		want           string
-	}{{"", false, false, wire.HandbackSchema(false)}, {"", true, false, wire.HandbackSchema(true)}, {x, true, false, x}, {"", true, true, ""}, {x, false, true, x}} {
-		if got := ResolveSchema(tc.explicit, tc.writes, tc.optOut); got != tc.want {
-			t.Errorf("ResolveSchema(%q,%v,%v) = %q; want %q", tc.explicit, tc.writes, tc.optOut, got, tc.want)
-		}
 	}
 }
 

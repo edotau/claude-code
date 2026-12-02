@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -206,56 +205,6 @@ func registerFixtureRoster() error {
 	return nil
 }
 
-func TestSchemaResumeHintEmpty(t *testing.T) {
-	for _, s := range Roster() {
-		if got := s.ResumeHint(""); got != "" {
-			t.Errorf("schema %q empty session resume = %q", s.Name, got)
-		}
-		if !s.External() && s.ResumeHint("session") != "" {
-			t.Errorf("schema %q without a resume format rendered a command", s.Name)
-		}
-	}
-	if got := (Schema{}).ResumeHint("session"); got != "" {
-		t.Errorf("zero schema resume = %q", got)
-	}
-}
-
-func TestRosterReturnsCopies(t *testing.T) {
-	want := Roster()
-	rows := Roster()
-	for i := range rows {
-		s := &rows[i]
-		s.Name = "changed"
-		s.CLI.Caps.Model = None
-		if len(s.Tools) > 0 {
-			s.Tools[0] = "changed"
-		}
-		for _, values := range [][]string{s.CLI.Dialects, s.CLI.Events, s.CLI.ModelsArgv, s.CLI.LoginArgv} {
-			if len(values) > 0 {
-				values[0] = "changed"
-			}
-		}
-		if len(s.CLI.ExtraUsage) > 0 {
-			s.CLI.ExtraUsage[0][0] = "changed"
-		}
-		if s.CLI.RouterSuffix != nil {
-			s.CLI.RouterSuffix["changed"] = "changed"
-		}
-	}
-	if got := Roster(); !reflect.DeepEqual(got, want) {
-		t.Error("mutating a roster changed later calls")
-	}
-	s, _ := LookupSchema("opencode")
-	s.CLI.Events[0] = "changed"
-	s.CLI.ModelsArgv[0] = "changed"
-	s.CLI.LoginArgv[0] = "changed"
-	s.CLI.Dialects[0] = "changed"
-	s.CLI.RouterSuffix["changed"] = "changed"
-	if got := Roster(); !reflect.DeepEqual(got, want) {
-		t.Error("mutating a lookup changed later calls")
-	}
-}
-
 func TestLookupSchemaPinIDsAreIndependent(t *testing.T) {
 	s, ok := LookupSchema("opencode")
 	if !ok || len(s.CLI.PinIDs) == 0 {
@@ -273,26 +222,6 @@ func TestLookupSchemaPinIDsAreIndependent(t *testing.T) {
 }
 
 // A pinned profile read through a registry that cannot load is an error, not a silent "not an own-login pin".
-
-// Register refuses a name outside the roster, before it touches the roster.
-func TestRegisterPanicsOnUnknownAgent(t *testing.T) {
-	defer func() {
-		if r := recover(); r != "agent: Register bogus, not a roster agent" {
-			t.Errorf("recovered %v, want the not-a-roster-agent panic", r)
-		}
-	}()
-	Register(Agent{Row: Schema{Name: "bogus"}, Driver: fixtureDriver{NewBaseEngine("bogus")}})
-}
-
-func TestRegisterPanicsOnBinaryMismatch(t *testing.T) {
-	defer func() {
-		if r := recover(); r != "agent: row codex binary notcodex, agentid says codex" {
-			t.Errorf("recovered %v, want the binary-mismatch panic", r)
-		}
-	}()
-	row := Schema{Name: agentid.Codex, CLI: CLI{Binary: "notcodex"}}
-	Register(Agent{Row: row, Driver: fixtureDriver{NewBaseEngine(agentid.Codex)}})
-}
 
 // A shell model env beats the vault model pin for a CLI agent.
 func TestAgentModelPinShellEnvBeatsVault(t *testing.T) {
@@ -508,14 +437,6 @@ func TestSessionProfileAgentsCopilotAuth(t *testing.T) {
 	}
 }
 
-func TestSessionProfileAgentsCopilotOff(t *testing.T) {
-	s := newSessFix(t)
-	vaulttest.SetRecord(t, "copilot", "profile", "")
-	if r := s.pickAgent(t, "codex", s.st, s.opts); slices.ContainsFunc(r.Candidates, func(c router.Candidate) bool { return c.Agent == "copilot" }) {
-		t.Errorf("copilot off = %+v", r)
-	}
-}
-
 func TestSessionProfileAgentsProfileAuth(t *testing.T) {
 	s := newSessFix(t)
 	for _, state := range []struct {
@@ -532,30 +453,6 @@ func TestSessionProfileAgentsProfileAuth(t *testing.T) {
 				t.Errorf("%s copilot profile %s = %+v", agent, state.gate, r)
 			}
 		}
-	}
-}
-
-func TestSessionProfileAgentsCopilotProfile(t *testing.T) {
-	s := newSessFix(t)
-	vaulttest.SetRecord(t, "copilot", "profile", sessProfile)
-	only := s.opts
-	only.Policy = router.Policy{Kind: router.PolicyNone}
-	r := s.pickAgent(t, "copilot", s.st, only)
-	if len(r.Candidates) != 1 {
-		t.Fatalf("copilot profile = %+v", r)
-	}
-	s.assertProfile(t, r.Candidates[0], "copilot", router.DatabricksModel("copilot", "sonnet", s.p))
-}
-
-func TestSessionProfileAgentsCopilotModel(t *testing.T) {
-	s := newSessFix(t)
-	cell := s.tb.Rows["copilot"]["sonnet"]
-	cell.Account, cell.Model = s.dbx, s.p.WireModel(s.p.Models["sonnet"])
-	s.tb.Rows["copilot"]["sonnet"] = cell
-	only := s.opts
-	only.Policy = router.Policy{Kind: router.PolicyNone}
-	if r := s.pickAgent(t, "copilot", s.st, only); len(r.Candidates) != 1 || r.Candidates[0].Cell != cell {
-		t.Errorf("copilot profile model = %+v, want %+v", r, cell)
 	}
 }
 

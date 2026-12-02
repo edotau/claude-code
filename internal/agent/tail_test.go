@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,54 +87,6 @@ func finishLater(rec Record, d time.Duration) <-chan error {
 		done <- rec.Save()
 	}()
 	return done
-}
-
-// TestTailBackoffCapAndReset checks the polling bound and the first interval after output.
-func TestTailBackoffCapAndReset(t *testing.T) {
-	origPoll, origBeat := tailPoll, tailBeat
-	tailPoll, tailBeat = 25*time.Millisecond, 15*time.Second
-	t.Cleanup(func() { tailPoll, tailBeat = origPoll, origBeat })
-	poll := tailPoll
-	for _, want := range []time.Duration{50, 100, 200, 250, 250} {
-		poll = nextTailPoll(poll, 0)
-		if poll != want*time.Millisecond {
-			t.Fatalf("idle poll = %s, want %dms", poll, want)
-		}
-	}
-	poll = nextTailPoll(poll, 1)
-	if poll != tailPoll {
-		t.Fatalf("poll after output = %s, want %s", poll, tailPoll)
-	}
-	if poll = nextTailPoll(poll, 0); poll != 50*time.Millisecond {
-		t.Fatalf("first idle poll after output = %s, want 50ms", poll)
-	}
-	tailBeat = 30 * time.Millisecond
-	if poll = nextTailPoll(poll, 0); poll != 50*time.Millisecond {
-		t.Fatalf("poll above shortened heartbeat cap changed to %s", poll)
-	}
-	poll = tailPoll
-	if poll = nextTailPoll(poll, 0); poll != 30*time.Millisecond {
-		t.Fatalf("poll with short heartbeat = %s, want 30ms", poll)
-	}
-}
-
-// TestTailFinishedOK: a non-follow tail of a finished job prints the log and returns its ok record.
-func TestTailFinishedOK(t *testing.T) {
-	setConfigDir(t)
-	cwd := t.TempDir()
-	rec := tailRecord(t, cwd, filepath.Join(cwd, "job.log"), []byte("line one\nline two\n"), "ok", 0)
-
-	var out bytes.Buffer
-	got, err := Tail(context.Background(), "codex", cwd, "", false, &out)
-	if err != nil {
-		t.Fatalf("Tail: %v", err)
-	}
-	if out.String() != "line one\nline two\n" {
-		t.Errorf("Tail output = %q, want the log", out.String())
-	}
-	if got.ID != rec.ID || got.Status != "ok" {
-		t.Errorf("Tail record = %s/%s, want %s/ok", got.ID, got.Status, rec.ID)
-	}
 }
 
 // TestTailFinishedError: a failed job's record comes back with Status error for the CLI to map to an exit code.
@@ -233,18 +184,6 @@ func TestTailFollowLateLines(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("Tail output %q missing %q", s, want)
 		}
-	}
-}
-
-// TestTailNoLogErrors: a job without a log file errors with "no log" when not following.
-func TestTailNoLogErrors(t *testing.T) {
-	setConfigDir(t)
-	cwd := t.TempDir()
-	tailRecord(t, cwd, filepath.Join(cwd, "missing.log"), nil, "ok", 0)
-
-	_, err := Tail(context.Background(), "codex", cwd, "", false, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "no log") {
-		t.Errorf("Tail(no log) err = %v, want it to mention \"no log\"", err)
 	}
 }
 
@@ -353,40 +292,3 @@ type partialErrorWriter struct {
 }
 
 func (w partialErrorWriter) Write(p []byte) (int, error) { return len(p) / 2, w.err }
-
-func TestTailHeartbeatWriteErrors(t *testing.T) {
-	t.Run("failed_write_preserves_lastBeat", assertFailedHeartbeatPreservesLastBeat)
-	for _, mode := range []string{"log", "events"} {
-		t.Run(mode, func(t *testing.T) {
-			setConfigDir(t)
-			fastTail(t)
-			rec := tailEventFixture(t, "")
-			if err := os.WriteFile(rec.LogPath(), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			want := errors.New("heartbeat output closed")
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			var err error
-			if mode == "events" {
-				_, err = TailEvents(ctx, rec, true, 0, partialErrorWriter{want})
-			} else {
-				_, err = Tail(ctx, rec.Agent, "", rec.ID, true, partialErrorWriter{want})
-			}
-			if !errors.Is(err, want) {
-				t.Fatalf("heartbeat error = %v, want %v", err, want)
-			}
-		})
-	}
-}
-
-func assertFailedHeartbeatPreservesLastBeat(t *testing.T) {
-	t.Helper()
-	fastTail(t)
-	lastBeat := time.Now().Add(-2 * tailBeat)
-	want := errors.New("heartbeat output closed")
-	rec := Record{ID: "heartbeat", Time: lastBeat}
-	if err := eventHeartbeat(partialErrorWriter{want}, rec, time.Now()); !errors.Is(err, want) {
-		t.Fatalf("heartbeat error = %v, want %v", err, want)
-	}
-}

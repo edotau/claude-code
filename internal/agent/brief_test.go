@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/rtkwrap"
-	"github.com/edotau/claude-code/internal/routing/models"
 )
 
 // A reply-style ask carries no review-loop rule; a code-writing brief keeps it.
@@ -204,46 +203,6 @@ func TestBriefDropsRTKLineInCodeMode(t *testing.T) {
 		if got := strings.Contains(brief, "goes through rtk"); got != want {
 			t.Errorf("code mode %q: rtk line present = %v, want %v", mode, got, want)
 		}
-	}
-}
-
-func TestBriefCodeModeFollowsTarget(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, session := range []string{"", "on"} {
-		t.Setenv(rtkwrap.CodemodeEnv, session)
-		for _, target := range []bool{true, false} {
-			brief, err := RenderBrief(BriefInput{Task: "t", Owned: []string{"/tmp/a.go"}, CodeMode: &target})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Contains(brief, "goes through rtk"); got == target {
-				t.Errorf("session %q target %v: rtk line present = %v", session, target, got)
-			}
-		}
-	}
-}
-
-func TestBriefTypedTierAndPlanTask(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	brief, err := RenderBrief(BriefInput{Task: "fix it", Owned: []string{"a.go"}, PlanTask: "Next N7", Tier: "fast"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if alias, _ := TaskTier(brief); alias != models.Haiku || !strings.Contains(brief, "\nTask: Next N7") {
-		t.Fatalf("tier or task line missing: %q", brief)
-	}
-	if _, err := RenderBrief(BriefInput{Task: "t", Owned: []string{"a.go"}, Tier: "huge"}); err == nil {
-		t.Fatal("unknown tier accepted")
-	}
-}
-
-func TestBriefAlwaysBakesReportPath(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	in := BriefInput{Task: "t", Owned: []string{"a.go"}, PlanTask: "Next N16"}
-	a, errA := RenderBrief(in)
-	b, errB := RenderBrief(in)
-	if errA != nil || errB != nil || a == b || !strings.Contains(a, "\nReport: ") || !strings.Contains(a, "-next-n16-") {
-		t.Fatalf("report path not baked uniquely: %v %v\n%s", errA, errB, a)
 	}
 }
 

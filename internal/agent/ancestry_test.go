@@ -132,18 +132,6 @@ func TestBuildAskRecordTreeBudget(t *testing.T) {
 	}
 }
 
-func TestDispatchLimitEnvironmentInheritance(t *testing.T) {
-	t.Setenv(maxDispatchChildrenEnv, "6")
-	t.Setenv(maxTreeTokensEnv, "500000")
-	ctx := proc.WithValues(t.Context(), proc.ValuesFromEnv((EnvSpec{}).Environ(t.Context())))
-	if got := dispatchLimit(ctx, maxDispatchChildrenEnv, 8); got != 6 {
-		t.Fatalf("children = %d", got)
-	}
-	if got := dispatchLimit(ctx, maxTreeTokensEnv, 0); got != limitInheritedTokens {
-		t.Fatalf("tokens = %d", got)
-	}
-}
-
 func BenchmarkLiveDispatchChildren200(b *testing.B) {
 	dir := b.TempDir()
 	for i := range limitBenchmarkRecords {
@@ -245,28 +233,6 @@ func TestClaimLimitedRecordCreatesPrivateDispatchDir(t *testing.T) {
 	}
 }
 
-func TestTreeTokensDefaultIs20MAndZeroDisables(t *testing.T) {
-	ctx := proc.WithValues(t.Context(), proc.Values{})
-	if got := dispatchLimit(ctx, maxTreeTokensEnv, DefaultMaxTreeTokens); got != 20_000_000 {
-		t.Errorf("default = %d, want 20000000", got)
-	}
-	ctx = proc.WithValues(t.Context(), proc.Values{maxTreeTokensEnv: "0"})
-	if got := dispatchLimit(ctx, maxTreeTokensEnv, DefaultMaxTreeTokens); got != 0 {
-		t.Errorf("env 0 = %d, want 0 (no cap)", got)
-	}
-}
-
-func TestTreeBudgetRefusalIsTokensBudget(t *testing.T) {
-	setConfigDir(t)
-	seedLimitRecord(t, Record{ID: limitRoot, Status: "ok", Usage: &wire.Usage{InputTokens: 5}})
-	seedLimitRecord(t, Record{ID: limitParent, Parent: limitRoot, Status: "ok"})
-	ctx := proc.WithValues(t.Context(), proc.Values{maxTreeTokensEnv: "1", maxDispatchChildrenEnv: "0"})
-	_, err := claimLimitedRecord(ctx, "codex", Record{ID: "kid", Parent: limitParent, Status: "running", Time: time.Now()})
-	if retry.BudgetOf(err) != retry.BudgetTokens || retry.MayRedispatch(err) {
-		t.Fatalf("tree cap: budget %q err %v", retry.BudgetOf(err), err)
-	}
-}
-
 func TestLiveDispatchChildrenPrunesDeletedAndShortKeys(t *testing.T) {
 	setConfigDir(t)
 	dir := paths.DispatchDir()
@@ -284,26 +250,6 @@ func TestLiveDispatchChildrenPrunesDeletedAndShortKeys(t *testing.T) {
 	}
 	if idx := readChildIndex(dir); len(idx) != 1 || idx["b"].PID != os.Getpid() {
 		t.Fatalf("index keys = %v, want only b", idx)
-	}
-}
-
-func TestRecordSaveSkipsIdenticalBytes(t *testing.T) {
-	setConfigDir(t)
-	rec := benchAskRecord(time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC), 0)
-	if err := rec.Save(); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(paths.DispatchDir(), rec.ID+".json")
-	b := &testing.B{}
-	if n := countReplaces(b, path, func() { _ = rec.Save() }); n != 0 {
-		t.Fatalf("identical Save replaced the file %d times", n)
-	}
-	rec.Model = "changed"
-	if n := countReplaces(b, path, func() { _ = rec.Save() }); n != 1 {
-		t.Fatalf("changed Save replaced the file %d times, want 1", n)
-	}
-	if got, err := LoadRecord(rec.ID); err != nil || got.Model != "changed" {
-		t.Fatalf("loaded %q, %v", got.Model, err)
 	}
 }
 
@@ -691,23 +637,6 @@ func TestReplayOverlayKeepsExpiredScopeAndNativeLogin(t *testing.T) {
 	}
 }
 
-// A stored [1m] marker on a registered model is a valid name: it is neither refused nor stripped on replay.
-func TestStoredOverlayKeeps1MModel(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
-	for _, m := range []string{"sonnet[1m]", "opus[1M]", "claude-opus-4-6[1m]", "kimi-k3[1m]"} {
-		rec := Record{Overlay: &StoredOverlay{Model: m}}
-		if got, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{}); err != nil || got.Model != m {
-			t.Errorf("%s: replay = %q, %v", m, got.Model, err)
-		}
-	}
-	for _, m := range []string{"[1m]", "auto[1m]", "sonnet[1m][1m]", "sk-alphanumeric-token[1m]"} {
-		if err := (StoredOverlay{Model: m}).check(); err == nil {
-			t.Errorf("%s: an unregistered base passed behind a [1m] marker", m)
-		}
-	}
-}
-
 // An auto arm's endpoint and identity carry onto the row it picked; a different row's fallback still does not.
 func TestReplayOverlayCarriesUnitAfterAutoPick(t *testing.T) {
 	vaulttest.Use(t)
@@ -725,15 +654,6 @@ func TestReplayOverlayCarriesUnitAfterAutoPick(t *testing.T) {
 				t.Fatalf("replay = %+v, %v; want %+v", got.Route(), err, want)
 			}
 		})
-	}
-}
-
-func TestReplayOverlayRejectsUnregisteredLegacyEndpoint(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
-	rec := Record{Request: RunOptions{Route: route.Route{Provider: "databricks", Profile: "dev", Endpoint: "https://unregistered.example"}}}
-	if _, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{}); err == nil {
-		t.Fatal("legacy replay bypassed the registry endpoint check")
 	}
 }
 

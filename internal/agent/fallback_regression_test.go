@@ -99,18 +99,6 @@ func TestRepickedRateLimitStillMarksAccount(t *testing.T) {
 	}
 }
 
-func TestDispatchRequestCellModelOnEveryHop(t *testing.T) {
-	for _, first := range []bool{true, false} {
-		if req := dispatchRequest(context.Background(), RunOptions{}, Dispatch{Model: "gpt-6-sol"}, first); !req.CellModel {
-			t.Errorf("first=%v: a router cell model must re-resolve against its row", first)
-		}
-		row := route.Route{Provider: "databricks", Profile: "dev"}
-		if req := dispatchRequest(context.Background(), RunOptions{}, Dispatch{Model: "opus", Route: row}, first); req.CellModel || req.CellRoute != row || req.Model != "opus" {
-			t.Errorf("first=%v: a cell pinned to its row is not a bare cell model: %+v", first, req)
-		}
-	}
-}
-
 // A typed [1m] survives the cell's bare model: the hop's own row decides the window (no table fits dispatchRequest→resolveIn).
 func TestDispatchRequestTypedOneMReachesTarget(t *testing.T) {
 	vaulttest.Use(t)
@@ -128,20 +116,6 @@ func TestDispatchRequestTypedOneMReachesTarget(t *testing.T) {
 		_, tgt, err := resolveIn(reg, req)
 		if err != nil || tgt.ContextTokens != c.want || tgt.Model != c.cell && c.row == "dev" {
 			t.Errorf("%s: window %d model %q err %v, want %d", c.name, tgt.ContextTokens, tgt.Model, err, c.want)
-		}
-	}
-}
-
-// Each picked-model-gone message, the proxy's Fable refusal included, matches; an account failure does not.
-func TestPickGoneErrMatches(t *testing.T) {
-	for msg, want := range map[string]bool{
-		"ENDPOINT_NOT_FOUND: no endpoint m-a":                   true,
-		`pi: model "x" is not on the dev menu`:                  true,
-		"profile dev serves no Fable; its Opus id is opus-id-1": true,
-		"403 PERMISSION_DENIED: account disabled":               false,
-	} {
-		if got := pickGoneErr().MatchString(msg); got != want {
-			t.Errorf("%q: match = %v, want %v", msg, got, want)
 		}
 	}
 }

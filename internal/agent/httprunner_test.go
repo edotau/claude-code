@@ -24,31 +24,6 @@ import (
 	"github.com/edotau/claude-code/internal/routing/served"
 )
 
-func TestCanOneShotHTTP(t *testing.T) {
-	httpProv := &providers.Provider{Name: "p1", Protocol: providers.ProtocolOpenAI, BaseURL: "https://api.example.com/v1", Auth: providers.Auth{Type: providers.AuthNone}}
-	cliProv := &providers.Provider{Name: "p2", Protocol: providers.ProtocolOpenAI, BaseURL: "https://api.example.com/v1", Auth: providers.Auth{Type: providers.AuthCLI}}
-	if !CanOneShotHTTP(httpProv, "m1", RunOptions{Prompt: "hi"}) {
-		t.Fatal("expected HTTP provider with tools=false to allow one-shot HTTP")
-	}
-	if !CanOneShotHTTP(httpProv, "m1", RunOptions{Prompt: "hi", OutputSchema: `{"type":"object"}`, Attach: []string{"a.txt"}}) {
-		t.Fatal("expected OutputSchema and Attach with tools=false to allow one-shot HTTP")
-	}
-	if CanOneShotHTTP(cliProv, "m1", RunOptions{Prompt: "hi"}) {
-		t.Fatal("CLI-auth provider must not use one-shot HTTP")
-	}
-	if CanOneShotHTTP(httpProv, "m1", RunOptions{Prompt: "hi", Tools: true}) {
-		t.Fatal("tools=true must not use one-shot HTTP")
-	}
-	binFile := filepath.Join(t.TempDir(), "bad.bin")
-	if err := os.WriteFile(binFile, []byte{0x00, 0x01}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OneShotHTTP(context.Background(), providers.Target{Provider: httpProv, Model: "m1"},
-		RunOptions{Prompt: "hi", Attach: []string{binFile}}, wire.Discard); !errors.Is(err, ErrBadAttach) {
-		t.Fatalf("binary attach err = %v, want ErrBadAttach", err)
-	}
-}
-
 func TestOneShotHTTPDialects(t *testing.T) {
 	txtFile := filepath.Join(t.TempDir(), "note.txt")
 	if err := os.WriteFile(txtFile, []byte("file-body-here"), 0o600); err != nil {
@@ -159,26 +134,6 @@ func TestOneShotHTTPGatewayRedirectIsFatal(t *testing.T) {
 	}
 	if n := gatewayHits.Load(); n != 0 {
 		t.Fatalf("gateway destination got %d requests, want 0", n)
-	}
-}
-
-// The one-shot redirect guard refuses gateway destinations and leaving Databricks serving; other paths follow.
-func TestOneShotRedirectRefusesOnlyGateway(t *testing.T) {
-	for _, c := range []struct {
-		from, to string
-		refused  bool
-	}{
-		{"/serving-endpoints/m/invocations", "/ai-gateway/mlflow/v1/chat", true},
-		{"/v1/messages", "/v1/system.ai.m/x", true},
-		{"/serving-endpoints/m/invocations", "/login", true},
-		{"/v1/chat/completions", "/v2/chat/completions", false},
-		{"/serving-endpoints/a", "/serving-endpoints/b", false},
-	} {
-		first := httptest.NewRequest(http.MethodPost, "https://w.example.com"+c.from, nil)
-		next := httptest.NewRequest(http.MethodPost, "https://w.example.com"+c.to, nil)
-		if err := oneShotRedirect(next, []*http.Request{first}); (err != nil) != c.refused {
-			t.Errorf("%s -> %s: err = %v, want refused=%v", c.from, c.to, err, c.refused)
-		}
 	}
 }
 

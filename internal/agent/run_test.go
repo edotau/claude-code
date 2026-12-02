@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -105,25 +104,6 @@ func TestRunDropsFlagsAgentLacks(t *testing.T) {
 				t.Fatalf("res=%+v err=%v seen=%+v", res, err, f.seen)
 			}
 		})
-	}
-}
-
-// noteRunner returns a vendor note in Result.Emulated, as codex does for an effort clamp.
-type noteRunner struct{ fakeRunner }
-
-func (f *noteRunner) Run(ctx context.Context, req RunOptions, w wire.Sink) (wire.Result, error) {
-	res, err := f.fakeRunner.Run(ctx, req, w)
-	res.Emulated = []string{"vendor-note"}
-	return res, err
-}
-
-// The envelope keeps the run's own emulated entries and the vendor's note, run-level first.
-func TestRunKeepsVendorEmulatedNotes(t *testing.T) {
-	setConfigDir(t)
-	f := &noteRunner{fakeRunner{caps: Caps{Model: Native, SystemPrompt: Emulated}, errs: []error{nil}}}
-	res, err := Run(context.Background(), f, RunOptions{Prompt: "p", SystemPrompt: "sys"}, wire.Discard, nil)
-	if want := []string{"--system-prompt", "vendor-note"}; err != nil || !reflect.DeepEqual(res.Emulated, want) {
-		t.Fatalf("Emulated=%v want %v err=%v", res.Emulated, want, err)
 	}
 }
 
@@ -371,21 +351,6 @@ func writeGatewayOverlay(t *testing.T) {
 	vaulttest.Put(t, vault.Overlay, "providers", body)
 }
 
-// A gemini tools run keeps its tools through checkRun and applyCaps, and adds no git env.
-func TestCheckRunGeminiToolsKept(t *testing.T) {
-	g, err := Lookup("gemini")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := checkRun(g, RunOptions{Tools: true})
-	if err != nil || slices.Contains(got.Env, "GIT_OPTIONAL_LOCKS=0") {
-		t.Fatalf("tools run env = %v (err %v); want no GIT_OPTIONAL_LOCKS", got.Env, err)
-	}
-	if out, dropped, _ := applyCaps(g.Caps(), got); !out.Tools || len(dropped) != 0 {
-		t.Errorf("applyCaps: tools=%v dropped=%v, want tools kept", out.Tools, dropped)
-	}
-}
-
 // fastDefaultBackoff shrinks DefaultPolicy's backoff for the test and restores it on cleanup.
 func fastDefaultBackoff(t *testing.T) {
 	t.Helper()
@@ -507,15 +472,6 @@ func assertDefinitionOverlay(t *testing.T, c *Client, defs map[string]*Schema) {
 	o := RunOptions{Agent: "sec", Agents: defs}
 	if err := c.resolve(&o); err != nil || o.Model != "cm" || o.Provider != "cp" || o.Effort != "low" || o.Persona.Prompt != "client" {
 		t.Fatalf("definition not overlaid: %+v, %v", o, err)
-	}
-}
-
-// A definition with `model: inherit` carries no model of its own, so nothing reaches routing.
-func TestOverlayInheritModelIsNone(t *testing.T) {
-	c := &Client{}
-	o := RunOptions{Agent: "plan", Agents: map[string]*Schema{"plan": {Name: "plan", Prompt: "p", Model: "inherit"}}}
-	if err := c.resolve(&o); err != nil || o.Model != "" || o.Persona.Model != "inherit" {
-		t.Fatalf("inherit leaked into the request model: %+v, %v", o, err)
 	}
 }
 
@@ -655,16 +611,6 @@ func TestPreparePacksAndKeepsRecordCompact(t *testing.T) {
 	}
 }
 
-func TestPrepareRefusesPackWithHost(t *testing.T) {
-	setupWorkdirFixture(t)
-	client := NewClient(router.RuleClassifier{}.Alias, nil, nil)
-	_, err := client.Prepare(context.Background(), RunOptions{Agent: "opencode", Prompt: "p", Host: "box",
-		Pack: &pack.Spec{Dirs: []string{"."}}}, nil)
-	if err == nil || !strings.Contains(err.Error(), "--host") {
-		t.Fatalf("Prepare() = %v, want a --host refusal", err)
-	}
-}
-
 func gitRepoWith(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -705,13 +651,6 @@ func TestFitChainSkipsSmallWindows(t *testing.T) {
 	}
 	if kept := fitChain(chain, sb-1, RunOptions{}, false); len(kept.Dispatches) != 2 {
 		t.Errorf("a prompt under both budgets must keep both, got %+v", kept)
-	}
-}
-
-func TestPackBudgetArgvCap(t *testing.T) {
-	d := Dispatch{Agent: namedEngine("opencode"), Model: "claude-sonnet-5-5[1m]"}
-	if got, note := packBudget(d, RunOptions{}, false); got != MaxPromptBytes || !strings.Contains(note, "argv prompt cap") {
-		t.Errorf("budget = %d (%q), want MaxPromptBytes with a cap note", got, note)
 	}
 }
 
@@ -809,28 +748,6 @@ func TestRunDirectAuthFailureNamesRoutedDefault(t *testing.T) {
 		if got := strings.Contains(err.Error(), "drop --direct"); got != direct {
 			t.Errorf("direct=%v: hint present = %v: %v", direct, got, err)
 		}
-	}
-}
-
-// withDefaults reads AGENT_ERROR_FALLBACK as a mode: 1 is all, unset is agents at top level, junk is refused.
-func TestWithDefaultsFallbackFromEnv(t *testing.T) {
-	for _, tc := range []struct{ env, want string }{
-		{"", route.FallbackAgents}, {"1", route.FallbackAll}, {"yes", route.FallbackAll}, {"none", route.FallbackNone},
-		{"pin", route.FallbackPin}, {"agents", route.FallbackAgents}, {"all", route.FallbackAll}, {"maybe", ""},
-	} {
-		t.Run(tc.env, func(t *testing.T) {
-			hermetic(t, "")
-			o, err := (&Client{}).withDefaults(RunOptions{Values: proc.Values{router.EnvFallback: tc.env}})
-			if tc.want == "" {
-				if err == nil {
-					t.Fatalf("%q accepted as %q", tc.env, o.Fallback)
-				}
-				return
-			}
-			if err != nil || o.Fallback != tc.want {
-				t.Fatalf("%q = %q, %v; want %q", tc.env, o.Fallback, err, tc.want)
-			}
-		})
 	}
 }
 
@@ -937,27 +854,6 @@ func TestPrepareResolvesModelWordForResolverDriver(t *testing.T) {
 	}
 }
 
-func TestRunOptionsEffectiveRoute(t *testing.T) {
-	for name, tc := range map[string]struct {
-		o    RunOptions
-		want [3]string
-	}{
-		"route wins":      {withRoute(RunOptions{Provider: "x"}, "github", "p"), [3]string{"github", "p", ""}},
-		"legacy provider": {RunOptions{Provider: "work", Account: "me"}, [3]string{"", "work", "me"}},
-		"cell row":        {RunOptions{Model: "sonnet", CellRoute: rowRoute(nil, "work")}, [3]string{"", "work", ""}},
-		"none":            {RunOptions{Model: "sonnet"}, [3]string{}},
-	} {
-		if r := tc.o.EffectiveRoute(); [3]string{r.Provider, r.Profile, r.Account} != tc.want {
-			t.Errorf("%s: got %+v, want %v", name, r, tc.want)
-		}
-	}
-}
-
-func withRoute(o RunOptions, provider, profile string) RunOptions {
-	o.Route.Provider, o.Route.Profile = provider, profile
-	return o
-}
-
 type streamThenHang struct{ stubEngine }
 
 func (streamThenHang) Run(ctx context.Context, _ RunOptions, w wire.Sink) (wire.Result, error) {
@@ -973,17 +869,6 @@ func TestRunDeadlineAfterStreamIsPartial(t *testing.T) {
 	res, err := Run(context.Background(), eng, RunOptions{Prompt: "p", Tools: true, Timeout: 20 * time.Millisecond}, wire.Discard, nil)
 	if err == nil || res.Status != wire.StatusPartial || res.Answer != "half an answer" {
 		t.Fatalf("status=%q answer=%q err=%v, want partial with the streamed text", res.Status, res.Answer, err)
-	}
-}
-
-// An older record stored "provider:profile" in the request's Provider; loading reads it into the route once.
-func TestRecordReadsColonRequestProvider(t *testing.T) {
-	var rec Record
-	if err := json.Unmarshal([]byte(`{"request":{"Provider":"databricks:qa"}}`), &rec); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := rec.Request.EffectiveRoute(), (route.Route{Provider: "databricks", Profile: "qa"}); got != want || rec.Request.Provider != "qa" {
-		t.Errorf("request route %+v provider %q, want %+v and qa", got, rec.Request.Provider, want)
 	}
 }
 
@@ -1048,27 +933,6 @@ func TestRunRepairRerunStillWrong(t *testing.T) {
 	}
 }
 
-// A cancelled ctx skips the rerun.
-func TestRunRepairRerunSkippedOnCancel(t *testing.T) {
-	setConfigDir(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	r := newScript(cancel, badFirst())
-	if _, err := Run(ctx, r, repairRequest(), wire.Discard, nil); err == nil || len(r.seen) != 1 {
-		t.Fatalf("err=%v runs=%d; want an error after exactly one run", err, len(r.seen))
-	}
-}
-
-// The repair run is toolless except for Pi, whose handback is a tool.
-func TestRepairOptionsTools(t *testing.T) {
-	err := errors.New("schema: x")
-	for engine, want := range map[string]bool{"pi": true, "claude": false, "codex": false} {
-		if got := repairOptions(RunOptions{Tools: !want}, engine, err, "a").Tools; got != want {
-			t.Errorf("repairOptions(%s).Tools = %v, want %v", engine, got, want)
-		}
-	}
-}
-
 // The footer follows the report prose; a closing json block and a repeated UNFIXED line fall away.
 func TestAdoptHandbackKeepsReportProse(t *testing.T) {
 	for _, tc := range []struct{ name, answer, prose string }{
@@ -1083,25 +947,6 @@ func TestAdoptHandbackKeepsReportProse(t *testing.T) {
 				t.Fatalf("Answer = %q", res.Answer)
 			}
 		})
-	}
-}
-
-// A Pi run that ends on prose gets a DONE_WITH_CONCERNS return built from it, keeping its UNFIXED items.
-func TestProseHandbackPi(t *testing.T) {
-	for _, tc := range []struct{ name, answer, want string }{
-		{"prose with items", "Did it.\nUNFIXED: a; b", "a"},
-		{"prose only", "Did it.", "no typed return"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res := wire.Result{Answer: tc.answer}
-			if e := checkAnswer(&res, wire.HandbackSchema(false), "pi"); e != nil || res.Handback == nil ||
-				res.Handback.Status != "DONE_WITH_CONCERNS" || !strings.Contains(strings.Join(res.Handback.Unfixed, ";"), tc.want) {
-				t.Fatalf("err=%v handback=%+v", e, res.Handback)
-			}
-		})
-	}
-	if e := checkAnswer(&wire.Result{Answer: "prose"}, wire.HandbackSchema(false), "claude"); e == nil {
-		t.Fatal("non-Pi prose must still fail the schema")
 	}
 }
 

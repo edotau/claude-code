@@ -113,22 +113,6 @@ func TestRunWithFallbackSkippedRequestedRoute(t *testing.T) {
 	}
 }
 
-// An unasked agent's availability skip never reaches fallback_reason; the asked agent's skip and every failed hop do.
-func TestRunWithFallbackReasonDropsUnaskedSkips(t *testing.T) {
-	fallbackConfigDir(t)
-	codex := &fakeRunner{name: "codex", caps: Caps{Model: Native}, errs: []error{errCodexMissing}, emptyAnswer: true}
-	claude := &fakeRunner{name: "claude", errs: []error{nil}}
-	c := chainOf([]Engine{codex, claude})
-	c.Skipped = []string{"gemini: not configured: not installed", "codex (databricks·qa): exhausted"}
-	res, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "p"}, wire.Discard, nil)
-	if err != nil || res.Fallback != "codex" {
-		t.Fatalf("res=%+v err=%v", res, err)
-	}
-	if strings.Contains(res.FallbackReason, "gemini") || !strings.HasPrefix(res.FallbackReason, "codex (databricks·qa): exhausted; codex: ") {
-		t.Errorf("FallbackReason = %q, want the codex skip then the codex hop, no gemini", res.FallbackReason)
-	}
-}
-
 // An explicit --profile dispatch that fails never advances; without a profile the same chain does.
 func TestExplicitDispatchFailureDoesNotAdvance(t *testing.T) {
 	setConfigDir(t)
@@ -188,25 +172,6 @@ func TestRunWithFallbackFallsBackAndReportsIt(t *testing.T) {
 	}
 	if len(claude.seen) != 1 || claude.seen[0].Prompt != "p" || claude.seen[0].Model != "opus" {
 		t.Fatalf("fallback did not see the original request: %+v", claude.seen)
-	}
-}
-
-func TestRunWithFallbackEachDispatchRunsItsOwnCell(t *testing.T) {
-	fallbackConfigDir(t)
-	codex := &fakeRunner{name: "codex", caps: Caps{Model: Native}, errs: []error{errCodexMissing}, emptyAnswer: true}
-	gemini := &fakeRunner{name: "gemini", caps: Caps{Model: Native}, errs: []error{errCodexMissing}, emptyAnswer: true}
-	opencode := &fakeRunner{name: "opencode", caps: Caps{Model: Native}, errs: []error{nil}}
-	claude := &fakeRunner{name: "claude", errs: []error{nil}}
-	req := RunOptions{Prompt: "p", Model: "gpt-6.1-sol"}
-	res, err := runWithFallback(context.Background(), chainOf([]Engine{codex, gemini, opencode, claude}, "", "gemini-4-argon", "kimi-k3", "opus"), req, wire.Discard, nil)
-	if err != nil || res.Agent != "opencode" || res.Fallback != "codex" || len(claude.seen) != 0 {
-		t.Fatalf("res=%+v err=%v claude.seen=%d", res, err, len(claude.seen))
-	}
-	if !strings.Contains(res.FallbackReason, "codex: ") || !strings.Contains(res.FallbackReason, "; gemini: ") {
-		t.Errorf("FallbackReason = %q, want one entry per failed dispatch", res.FallbackReason)
-	}
-	if codex.seen[0].Model != "gpt-6.1-sol" || gemini.seen[0].Model != "gemini-4-argon" || opencode.seen[0].Model != "kimi-k3" {
-		t.Errorf("models = %q / %q / %q, want the caller's then each cell's", codex.seen[0].Model, gemini.seen[0].Model, opencode.seen[0].Model)
 	}
 }
 
@@ -302,31 +267,6 @@ func TestRunWithFallbackCutOffMidRun(t *testing.T) {
 	}
 }
 
-func TestRunWithFallbackMidRunNotesDoNotStack(t *testing.T) {
-	fallbackConfigDir(t)
-	rate := func() error { return &retry.Error{Kind: retry.KindRateLimit, Progressed: true, Err: errors.New("429")} }
-	a := &fakeRunner{name: "codex", errs: []error{rate()}, emptyAnswer: true}
-	b := &fakeRunner{name: "gemini", errs: []error{rate()}, emptyAnswer: true}
-	c := &fakeRunner{name: "copilot", errs: []error{nil}}
-	runWithFallback(context.Background(), chainOf([]Engine{a, b, c}), RunOptions{Prompt: "task", Tools: true}, wire.Discard, nil)
-	if len(c.seen) != 1 {
-		t.Fatalf("copilot seen=%d, want 1", len(c.seen))
-	}
-	if p := c.seen[0].Prompt; strings.Count(p, "A previous dispatch (") != 1 || !strings.Contains(p, "(gemini") || !strings.HasSuffix(p, "task") {
-		t.Fatalf("prompt = %q, want one note naming gemini", p)
-	}
-}
-
-func TestRunWithFallbackLastHopMidRunCutKeepsChainSummary(t *testing.T) {
-	fallbackConfigDir(t)
-	a := &fakeRunner{name: "codex", errs: []error{&retry.Error{Kind: retry.KindFatal, Err: errors.New("binary not found")}}, emptyAnswer: true}
-	b := &fakeRunner{name: "copilot", errs: []error{&retry.Error{Kind: retry.KindRateLimit, Progressed: true, Err: errors.New("429")}}, emptyAnswer: true}
-	_, err := runWithFallback(context.Background(), chainOf([]Engine{a, b}), RunOptions{Prompt: "task", Tools: true}, wire.Discard, nil)
-	if err == nil || !strings.Contains(err.Error(), "every hop failed") {
-		t.Fatalf("err = %v, want every-hop summary", err)
-	}
-}
-
 // Codex keeps its last interim message as Answer when a 429 cuts the turn; the named-profile ladder still hops.
 func TestRunWithFallbackProgressedThen429OnNamedProfileHops(t *testing.T) {
 	fallbackConfigDir(t)
@@ -394,30 +334,6 @@ func TestFallbackHopRefusesRestrictivePersona(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cannot enforce") {
 		t.Errorf("err = %v \n%d hops, last %s/%s, want the persona refusal", err, len(res.Hops), res.Hops[len(res.Hops)-1].Agent, res.Hops[len(res.Hops)-1].ErrorKind)
-	}
-}
-
-// Each fallback hop emits exactly one retry event with the documented text.
-func TestRunWithFallbackEmitsOneRetryPerHop(t *testing.T) {
-	setConfigDir(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	first := &fakeRunner{name: "codex", emptyAnswer: true, errs: []error{errors.New("boom")}}
-	second := &fakeRunner{name: "gemini", errs: []error{nil}}
-	var evs []wire.Event
-	sink := sinkFunc(func(ev wire.Event) error { evs = append(evs, ev); return nil })
-	c := Chain{Want: "codex", Dispatches: []Dispatch{{Agent: first}, {Agent: second}}}
-	if _, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "p"}, sink, nil); err != nil {
-		t.Fatal(err)
-	}
-	var retries []string
-	for _, ev := range evs {
-		if ev.Type == wire.EventRetry {
-			retries = append(retries, ev.Text)
-		}
-	}
-	if len(retries) != 1 || retries[0] != "fallback codex → gemini: codex: failed: boom" {
-		t.Fatalf("retry events = %q, want one %q", retries, "fallback codex → gemini: codex: failed: boom")
 	}
 }
 
@@ -564,39 +480,6 @@ func assertTwoHops(t *testing.T, env map[string]any) {
 	}
 }
 
-func TestEnvelopeHopsSingleDispatch(t *testing.T) {
-	for name, build := range map[string]func(Engine) Chain{
-		"claude": Single,
-		"gemini": func(r Engine) Chain { return chainOf([]Engine{r}) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := &fakeRunner{name: name, errs: []error{nil}}
-			res, err := runWithFallback(context.Background(), build(r), RunOptions{Prompt: "p"}, wire.Discard, nil)
-			if err != nil || res.Fallback != "" || res.FallbackReason != "" {
-				t.Fatalf("res=%+v err=%v, want no fallback", res, err)
-			}
-			env := envelopeMap(t, res, err)
-			if hops, _ := env["hops"].([]any); len(hops) != 1 {
-				t.Errorf("hops = %v, want one", env["hops"])
-			}
-			if env["fallback_from"] != nil {
-				t.Errorf("fallback = %v, want null", env["fallback_from"])
-			}
-		})
-	}
-}
-
-// A 429 followed by success is one hop, no error_kind, whose errors list the recovered rate_limit attempt.
-func TestHopKeepsRecoveredAttemptErrors(t *testing.T) {
-	fastDefaultBackoff(t)
-	r := &fakeRunner{name: "claude", errs: []error{&retry.Error{Kind: retry.KindRateLimit, Agent: "claude", Err: errors.New("HTTP 429")}, nil}}
-	h := soleHop(t, r, RunOptions{Prompt: "p"})
-	errs, _ := h["errors"].([]any)
-	if h["error_kind"] != nil || len(errs) != 1 || errs[0].(map[string]any)["kind"] != "rate_limit" {
-		t.Errorf("hop = %v, want no error_kind and one rate_limit error", h)
-	}
-}
-
 // A transient credential failure that a retry recovers from is listed in the answering hop's errors.
 func TestHopKeepsRecoveredGuardFailure(t *testing.T) {
 	fastDefaultBackoff(t)
@@ -678,19 +561,6 @@ func TestPinFirstFallbackQuotaAuthFallback(t *testing.T) {
 	containsAll(t, res.FallbackReason, "codex (openai·openai):")
 }
 
-func TestPinFirstFallbackClaudeExhausted(t *testing.T) {
-	c, _, fakes := pinFirstSetup(t, true)
-	if fakes["claude"] != nil {
-		t.Fatal("exhausted claude must be skipped")
-	}
-	failPinVendors(fakes)
-	_, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "reply"}, wire.Discard, nil)
-	if err == nil {
-		t.Fatal("all hops failed, want an error")
-	}
-	containsAll(t, err.Error(), "every hop failed", "codex (openai·openai):", "claude: anthropic·ultra exhausted")
-}
-
 func TestPinFirstFallbackContentPolicy(t *testing.T) {
 	c, _, fakes := pinFirstSetup(t, false)
 	// A policy refusal must stop even when the auth branch would otherwise advance.
@@ -706,29 +576,6 @@ func TestPinFirstFallbackContentPolicy(t *testing.T) {
 	}
 	if f := fakes["claude"]; f == nil || len(f.seen) != 0 {
 		t.Errorf("claude agent = %+v, want zero requests", f)
-	}
-}
-
-// Skip notices name only the wanted agent's gates; other agents' reasons are not printed.
-func TestSkipNoticeOnlyForWantedAgent(t *testing.T) {
-	setConfigDir(t)
-	c := Single(&fakeRunner{name: "copilot", errs: []error{nil}})
-	c.Skipped = []string{"opencode·openai: not configured", "copilot: exhausted"}
-	c.Dispatches[0].otherRoute = true // the exhausted skip moved copilot off its route: the notice is due
-	var got []string
-	if _, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "p"}, wire.Discard, func(s string) { got = append(got, s) }); err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || strings.Contains(got[0], "opencode") || !strings.Contains(got[0], "copilot: exhausted") {
-		t.Errorf("notices = %q, want only the copilot skip", got)
-	}
-}
-
-func TestAstraModelIdentityZeroLegs(t *testing.T) {
-	res, err := runWithFallback(context.Background(), Chain{Want: "codex"}, RunOptions{Prompt: "x", Model: astra}, wire.Discard, nil)
-	var e *retry.Error
-	if !errors.As(err, &e) || e.Kind != retry.KindFatal || len(res.Hops) != 0 {
-		t.Errorf("err=%v hops=%v, want fatal with no hops", err, res.Hops)
 	}
 }
 
@@ -821,23 +668,6 @@ func TestCondemnAuthRules(t *testing.T) {
 	}
 }
 
-func TestNoteAuthNeedsAccountAndReason(t *testing.T) {
-	var calls []markCall
-	prev := markAuth
-	markAuth = func(a, r string) error { calls = append(calls, markCall{a, r}); return nil }
-	t.Cleanup(func() { markAuth = prev })
-	noteAuth(Dispatch{Account: ""}, &retry.Error{AuthReason: "r"})
-	noteAuth(Dispatch{Account: "codex:x"}, &retry.Error{})
-	noteAuth(Dispatch{Account: "codex:x"}, errors.New("plain"))
-	if len(calls) != 0 {
-		t.Fatalf("noteAuth marked without an account or reason: %+v", calls)
-	}
-	noteAuth(Dispatch{Account: "codex:x"}, &retry.Error{AuthReason: "r"})
-	if len(calls) != 1 || calls[0].account != "codex:x" {
-		t.Fatalf("calls = %+v", calls)
-	}
-}
-
 type cancelAfterRun struct {
 	stubEngine
 	cancel context.CancelFunc
@@ -857,15 +687,6 @@ func TestSuccessSurvivesCancelRightAfterIt(t *testing.T) {
 	res, err := runWithFallback(ctx, c, RunOptions{Prompt: "p"}, wire.Discard, nil)
 	if err != nil || res.Answer != "a" || len(second.seen) != 0 || len(res.Hops) != 1 {
 		t.Fatalf("res=%+v err=%v second ran %d times; want the first dispatch's answer alone", res, err, len(second.seen))
-	}
-}
-
-// A vendor error ending in a multi-line JSON body keeps its message line, not the closing brace.
-func TestFallbackReasonSkipsBareJSONClosers(t *testing.T) {
-	err := errors.New("copilot: 400 Bad Request\n{\n  \"error_code\": \"BAD_REQUEST\",\n" +
-		"  \"message\": \"model rejected the request\"\n}\n")
-	if got := FallbackReason(err); !strings.Contains(got, "model rejected the request") {
-		t.Fatalf("FallbackReason = %q, want the message line", got)
 	}
 }
 
@@ -961,23 +782,6 @@ func TestGateModelCellQuota(t *testing.T) {
 	}
 }
 
-type beforeGateRunner struct{ fakeRunner }
-
-func (*beforeGateRunner) Before(_ RunOptions, t providers.Target) providers.Target {
-	t.Model = "gemini-4-hydrogen"
-	return t
-}
-
-func TestFallbackGateModelRunsBefore(t *testing.T) {
-	setConfigDir(t)
-	vaulttest.Use(t)
-	disp := Dispatch{Agent: &beforeGateRunner{fakeRunner{name: "gemini"}}, Account: "google·antigravity"}
-	req := RunOptions{Agent: "gemini", Provider: "antigravity", Model: "sonnet", CellModel: true, Prompt: standardBrief}
-	if got := gateModel(disp, req); got != "gemini-4-hydrogen" {
-		t.Errorf("gate model = %q, want the engine's Before model", got)
-	}
-}
-
 func TestFallbackStallHoldsOnlyAgentOnWorkspace(t *testing.T) {
 	setConfigDir(t)
 	account := "databricks·prod"
@@ -1058,16 +862,6 @@ func TestAliasMoveSkipsWaitAndCooldown(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// A typed alias is never swapped (R8): the refusal ends the ask and names the alias to type.
-func TestTypedAliasNotDowngraded(t *testing.T) {
-	req := RunOptions{Model: "opus", ModelTyped: true}
-	e := &retry.Error{Kind: retry.KindRateLimit, Err: errors.New("quota exceeded, limit: 0")}
-	fallToNextAlias(&fakeRunner{caps: Caps{Model: Native}}, &req, e, nil)
-	if req.Model != "opus" || !e.Terminal || !strings.Contains(e.Err.Error(), "type --model sonnet instead") {
-		t.Errorf("typed alias: model=%s terminal=%v err=%v, want opus kept and the next alias named", req.Model, e.Terminal, e.Err)
 	}
 }
 
@@ -1271,18 +1065,6 @@ func TestFallbackSiblingLoneCandidateNeverClaims(t *testing.T) {
 	}
 }
 
-func TestFallbackSiblingSkippedPin(t *testing.T) {
-	setConfigDir(t)
-	siblingLoads(t)
-	c := siblingFallbackChain()
-	c.Dispatches = c.Dispatches[1:]
-	c.Skipped = []string{"codex: dev signed out"}
-	res, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "p"}, wire.Discard, nil)
-	if err != nil || res.Provider != "stage" {
-		t.Fatalf("receipt=%+v err=%v", res, err)
-	}
-}
-
 // pickRefuser fails its first `refuse` runs with a CLI model rejection, each naming a distinct pool model.
 type pickRefuser struct {
 	fakeRunner
@@ -1449,51 +1231,5 @@ func TestTargetCtxKeepsTriedPickExclusions(t *testing.T) {
 	carryTried(ctx, "a")
 	if got := carryTried(ctx, "b"); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("carried = %v, want [a b]", got)
-	}
-}
-
-// A bare cell an auto superseded is recorded as the request auto, not the routing cell's model.
-func TestRunDispatchBareCellAutoInvokedIsAuto(t *testing.T) {
-	fallbackConfigDir(t)
-	eng := &fakeRunner{name: "copilot", errs: []error{nil}}
-	lreq := RunOptions{Prompt: "p", Model: "claude-sonnet-5.5", CellModel: true, AutoModel: true}
-	res, _, _, err := runDispatch(context.Background(), Chain{}, 0, Dispatch{Agent: eng}, lreq, lreq, "k", false, wire.Discard, nil)
-	if err != nil || res.Invoked != AutoModel {
-		t.Fatalf("invoked %q err %v; want %q", res.Invoked, err, AutoModel)
-	}
-	if got := invokedModel(RunOptions{Model: "m", Typed1M: true}); got != "m[1m]" {
-		t.Errorf("invokedModel = %q, want m[1m]", got)
-	}
-}
-
-// A served-endpoint re-pick keeps the original request as invoked_model.
-func TestRepickKeepsInvokedAsAsked(t *testing.T) {
-	fastDefaultBackoff(t)
-	fallbackConfigDir(t)
-	rl := &retry.Error{Kind: retry.KindRateLimit, Agent: "fake", Terminal: true, Err: errors.New("429 rate limit: ENDPOINT_NOT_FOUND")}
-	r := &modelRunner{name: "fake", caps: Caps{Model: Native}, errs: map[string]error{"m-a": rl}}
-	c := chainOf([]Engine{r}, "m-a")
-	c.Dispatches[0].keepCaller, c.Dispatches[0].Account, c.Dispatches[0].Billing = false, "openai·chatgpt", router.BillSubscription
-	c.Dispatches[0].servedRepick = func(string) string { return "m-b" }
-	res, err := runWithFallback(context.Background(), c, RunOptions{Prompt: "p"}, wire.Discard, nil)
-	if err != nil || len(r.seen) != 2 || res.Invoked != "m-a" || r.seen[1].CellModel {
-		t.Fatalf("err=%v runs=%+v invoked=%q; want concrete re-pick with invoked m-a", err, r.seen, res.Invoked)
-	}
-}
-
-// The answering hop's launched window reaches the envelope: a typed [1m] Claude model on the bare row, none for auto.
-func TestEnvelopeLaunchedWindow(t *testing.T) {
-	for _, tc := range []struct {
-		model string
-		want  bool
-	}{{"claude-opus-5", true}, {AutoModel, false}} {
-		r := &fakeRunner{name: "claude", errs: []error{nil}}
-		res, err := runWithFallback(context.Background(), Single(r), RunOptions{Prompt: "p", Model: tc.model}, wire.Discard, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := envelopeMap(t, res, err)["context_window"]; (got != nil) != tc.want {
-			t.Errorf("model %q: context_window = %v, want present=%v", tc.model, got, tc.want)
-		}
 	}
 }

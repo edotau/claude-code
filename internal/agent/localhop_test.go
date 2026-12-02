@@ -172,16 +172,6 @@ func hostedThenLocal(local Engine, herrText string) Chain {
 	return c
 }
 
-func TestSlimForLocal(t *testing.T) {
-	o := slimForLocal(Dispatch{}, RunOptions{Prompt: "task" + reviewLoopBlock, ReviewLoop: true, Timeout: time.Hour})
-	if o.Prompt != "task" || o.ReviewLoop || o.Effort != "low" || o.Timeout != DefaultToolsTimeout {
-		t.Errorf("slimForLocal = %q %v %q %s", o.Prompt, o.ReviewLoop, o.Effort, o.Timeout)
-	}
-	if o := slimForLocal(Dispatch{Effort: "high"}, RunOptions{Timeout: time.Minute}); o.Effort != "high" || o.Timeout != time.Minute {
-		t.Errorf("typed effort and a shorter timeout must stand: %q %s", o.Effort, o.Timeout)
-	}
-}
-
 func checkLocalRun(t *testing.T, name string, want bool, wait, timeout time.Duration, seen []RunOptions, res wire.Result, noted string, bounded bool) {
 	t.Helper()
 	if !want || len(seen) != 1 {

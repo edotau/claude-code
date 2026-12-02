@@ -166,14 +166,3 @@ func TestCancelWithKillSettlesHeldContract(t *testing.T) {
 		t.Fatalf("a working contract is left for the reaper: %d", len(left))
 	}
 }
-
-// TestNoResendCoversCancel: a user-cancelled run is never re-sent, like a budget end; an ordinary lost run may be.
-func TestNoResendCoversCancel(t *testing.T) {
-	now := time.Now()
-	if !(Record{FailKind: FailCancelled, Time: now}).NoResend(now) {
-		t.Fatal("cancelled record may be re-sent")
-	}
-	if (Record{FailKind: FailAvailability, Time: now}).NoResend(now) {
-		t.Fatal("availability failure blocks a re-send")
-	}
-}

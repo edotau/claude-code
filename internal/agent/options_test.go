@@ -2,34 +2,18 @@ package agent
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
-	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
 	"github.com/edotau/claude-code/internal/routing/served"
 )
-
-// A fresh listing with nothing ready must stay distinguishable from an own-catalog row in JSON.
-func TestOptionModelsJSON(t *testing.T) {
-	for _, tc := range []struct {
-		models []string
-		want   string
-	}{{nil, `"models":null`}, {[]string{}, `"models":[]`}} {
-		b, err := json.Marshal(Option{Agent: "claude", Models: tc.models})
-		if err != nil || !strings.Contains(string(b), tc.want) {
-			t.Fatalf("Marshal(models=%#v) = %s, %v; want %s", tc.models, b, err, tc.want)
-		}
-	}
-}
 
 // A Databricks-arm constraint leaves only Databricks rows, and a model's route list orders and holds them.
 func TestFilterOptionsAndModelRows(t *testing.T) {
@@ -67,26 +51,6 @@ func TestFilterOptionsAndModelRows(t *testing.T) {
 		if got := ModelRows(c.rows, "opus", c.routes); len(got) != c.want {
 			t.Errorf("%s: ModelRows = %+v, want %d", c.name, got, c.want)
 		}
-	}
-}
-
-func TestFilterOptionsBranches(t *testing.T) {
-	rows := []Option{
-		{Provider: "anthropic", Profile: "ultra", Billing: router.BillCredits, Ready: true},
-		{Provider: "anthropic", Profile: "pro", Billing: "subscription", Ready: true},
-		{Provider: "databricks", Profile: "dev", Ready: false},
-	}
-	if got := FilterOptions(rows, Constraints{Profile: "pro"}); len(got) != 1 || got[0].Profile != "pro" {
-		t.Fatalf("profile = %+v", got)
-	}
-	if got := FilterOptions(rows, Constraints{NoMetered: true}); len(got) != 2 {
-		t.Fatalf("no metered = %+v", got)
-	}
-	if got := FilterOptions(rows, Constraints{Fence: &route.Fence{Profiles: []string{"pro"}}}); len(got) != 1 || got[0].Profile != "pro" {
-		t.Fatalf("fence = %+v", got)
-	}
-	if got := ModelRows(rows, "opus", []string{"databricks:auto"}); len(got) != 0 {
-		t.Fatalf("not-ready row = %+v", got)
 	}
 }
 

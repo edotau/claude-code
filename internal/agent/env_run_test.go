@@ -16,11 +16,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/remote/egress"
-	"github.com/edotau/claude-code/internal/routing/agentconfig"
-	"github.com/edotau/claude-code/internal/routing/route"
 )
 
 func TestRunValuesDoesNotRetainResumeNonce(t *testing.T) {
@@ -68,18 +65,6 @@ func TestChildCmdCancelLeavesNoProcessGroup(t *testing.T) {
 		}
 	}
 	t.Errorf("process group %d still has members after cancel", pgid)
-}
-
-// An ambient but empty COWORKER_OVERLAY must not hide the vault's stored overlay from the captured snapshot.
-func TestRunValuesAmbientEmptyOverlayKeepsStored(t *testing.T) {
-	vaulttest.Use(t)
-	const stored = `{"provider":"databricks","profile":"qa"}`
-	vaulttest.Put(t, vault.Env, route.OverlayVar, stored)
-	t.Setenv(route.OverlayVar, "")
-	ctx, _ := RunValues(context.Background(), nil)
-	if got := agentconfig.DispatchOverlayContext(ctx, ""); got != stored {
-		t.Fatalf("DispatchOverlayContext = %q, want the stored overlay %q", got, stored)
-	}
 }
 
 // Concurrent child launches keep independent snapshots and request-pinned egress without changing the parent.

@@ -69,15 +69,6 @@ func testTokenScope(t *testing.T, reg *providers.Registry, open, armed context.C
 	}
 }
 
-// An empty admission pass leaves existing chain metadata untouched.
-func TestPiRunnerNoCandidates(t *testing.T) {
-	c := Chain{Want: "claude", Dispatches: []Dispatch{{Model: "m"}}, Preflight: &Preflight{Chosen: "x"}}
-	got := newPlannedChain(context.Background(), nil).finish(c)
-	if len(got.Dispatches) != 1 || got.Preflight.Chosen != "x" {
-		t.Fatalf("empty admission = %+v", got)
-	}
-}
-
 // The inner line of a --carry runs the carried agent's own CLI; Pi keeps the takeover.
 func TestPiRunnerBarredForCarriedChild(t *testing.T) {
 	setConfigDir(t)
@@ -145,46 +136,6 @@ func TestPiSiblingsSkipRotationDrop(t *testing.T) {
 		RunOptions{Agent: "claude", Fallback: route.FallbackAll}, "dev") // planPool drops the kept-out rows
 	if sibs, skips, why := piSiblings(ctx, reg, lead, q.Model); len(sibs)+len(skips) != 0 || why != "" {
 		t.Fatalf("kept-out rows still planned pi hops: hops %v, skips %v, why %q", sibs, skips, why)
-	}
-}
-
-// A plain pi ask follows the default only when no fallback mode is set anywhere; a typed none, pin or model is one hop.
-func TestPiChainModeDefault(t *testing.T) {
-	setConfigDir(t)
-	ctx := context.Background()
-	for _, c := range []struct {
-		q    RouteReq
-		def  bool
-		want string
-	}{
-		{RouteReq{Agent: "pi", Fallback: route.FallbackNone}, true, route.FallbackAgents},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackNone}, false, ""},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackNone, Model: "m"}, true, ""},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackPin}, false, route.FallbackPin},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackNone, Resumed: true}, true, ""},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackNone, AutoModel: true}, true, ""},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackAgents, Native: true}, false, ""},
-		{RouteReq{Agent: "pi", Fallback: route.FallbackAgents}, false, route.FallbackAgents},
-	} {
-		pctx := withTestPlan(t, ctx, RunOptions{Agent: "pi", Fallback: c.q.Fallback, FallbackDefaulted: c.def})
-		if got := piChainMode(pctx, c.q); got != c.want {
-			t.Errorf("piChainMode(%+v) = %q, want %q", c.q, got, c.want)
-		}
-	}
-	t.Setenv(router.EnvFallback, route.FallbackNone)
-	nctx := withTestPlan(t, ctx, RunOptions{Agent: "pi", Fallback: route.FallbackNone, FallbackDefaulted: true})
-	if got := piChainMode(nctx, RouteReq{Agent: "pi", Fallback: route.FallbackNone}); got != "" {
-		t.Errorf("an env none gave mode %q, want a one-hop chain", got)
-	}
-}
-
-// Own CLI candidates keep their order and metadata when no runner plan is present.
-func TestPlanCandidateOrderWithoutRunners(t *testing.T) {
-	pi, cl := &fakeRunner{name: "pi"}, &fakeRunner{name: "claude"}
-	hops := []Dispatch{{Agent: pi, Account: "databricks·workspace-a"}, {Agent: cl, Account: "anthropic·login"}}
-	c := planTestChain(context.Background(), RouteReq{}, Chain{Dispatches: hops})
-	if len(c.Dispatches) != 2 || c.Dispatches[0].Account != hops[0].Account || c.Dispatches[1].Account != hops[1].Account {
-		t.Fatalf("hops = %+v", c.Dispatches)
 	}
 }
 

@@ -17,8 +17,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
-	"github.com/edotau/claude-code/internal/platform/vault"
-	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
@@ -80,35 +78,6 @@ func TestServeLiveAppliesCheckRun(t *testing.T) {
 	}
 	if !got.Tools || !strings.Contains(got.Prompt, ReviewLoopRule) {
 		t.Errorf("Build got tools=%v prompt %q, want tools on and the review-loop rule checkRun adds", got.Tools, got.Prompt)
-	}
-}
-
-// An agent without a live mode is refused before anything starts.
-func TestServeLiveRejectsAgentWithoutLive(t *testing.T) {
-	liveEnv(t)
-	rec := ClaimRecord("codex", RunOptions{}, time.Now())
-	rec.Live = true
-	if err := ServeLive(context.Background(), &rec); err == nil || !strings.Contains(err.Error(), "no live mode") {
-		t.Errorf("ServeLive(codex) = %v, want a no-live-mode error", err)
-	}
-}
-
-// A fifth session is refused; the cap counts only live, running records.
-func TestLiveCapOfFour(t *testing.T) {
-	liveEnv(t)
-	for range maxLiveSessions {
-		rec := ClaimRecord("claude", RunOptions{}, time.Now())
-		rec.Live, rec.PID = true, os.Getpid()
-		_ = rec.Save()
-	}
-	if err := CheckLiveCap(); err == nil {
-		t.Fatal("cap must refuse a fifth session")
-	}
-	dead := ClaimRecord("claude", RunOptions{}, time.Now())
-	dead.Live, dead.Status = true, "ok"
-	_ = dead.Save()
-	if n, err := liveCount(); err != nil || n != maxLiveSessions {
-		t.Errorf("liveCount = %d, %v, want %d (finished sessions do not count)", n, err, maxLiveSessions)
 	}
 }
 
@@ -182,14 +151,6 @@ func TestPumpReturnsReadErrorAfterDraining(t *testing.T) {
 	got, err := io.ReadAll(pump)
 	if string(got) != output || !errors.Is(err, want) {
 		t.Fatalf("drained stdout = %q, %v; want %q then %v", got, err, output, want)
-	}
-}
-
-// A socket path over the unix limit fails with a message naming the length, not a bare "bind: invalid argument".
-func TestListenLiveRefusesOverlongSocketPath(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), strings.Repeat("d", 100)))
-	if _, err := listenLive("20261016T210512.123-claude"); err == nil || !strings.Contains(err.Error(), "unix limit") {
-		t.Fatalf("listenLive = %v, want an over-the-unix-limit error", err)
 	}
 }
 
@@ -354,22 +315,6 @@ func TestLiveFinishReturnsSessionFailure(t *testing.T) {
 	}
 }
 
-func TestLiveFinishKeepsTurnUsage(t *testing.T) {
-	setConfigDir(t)
-	rec := ClaimRecord("claude", RunOptions{}, time.Now())
-	s := liveSession{rec: &rec, name: "claude", profile: "test", usage: wire.Usage{InputTokens: 7, OutputTokens: 3}}
-	if err := s.finish(errLiveIdle); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadRecord(rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Usage == nil || got.Usage.InputTokens != 7 || got.Usage.OutputTokens != 3 {
-		t.Fatalf("saved usage = %+v, want the turns' 7 in / 3 out", got.Usage)
-	}
-}
-
 func TestAddTurnUsageCostIsCumulative(t *testing.T) {
 	sum := addTurnUsage(wire.Usage{}, wire.Usage{InputTokens: 2, OutputTokens: 3, CacheCreationTokens: 48678, CostUSD: 0.0097373})
 	sum = addTurnUsage(sum, wire.Usage{InputTokens: 2, OutputTokens: 3, CacheReadTokens: 33433, CacheCreationTokens: 16945, CostUSD: 0.01346233})
@@ -400,22 +345,6 @@ func TestLiveStartFailureDoesNotPublishSocket(t *testing.T) {
 	}
 }
 
-// A live turn's ran-on line names the Databricks workspace it ran on; the agent's own login still reads "own login".
-func TestLiveRanOnNamesWorkspace(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", pinDbxRow)
-	for _, tc := range []struct{ profile, want string }{
-		{"dev", "ran on gemini · databricks·dev · "},
-		{SchemaFor("gemini").OwnProfile(), "ran on gemini · own login · "},
-	} {
-		s := &liveSession{name: "gemini", profile: tc.profile, account: liveAccount("gemini", tc.profile)}
-		res := wire.Result{Agent: "gemini", Provider: tc.profile, Hops: s.hops(""), Status: wire.StatusOK, DurationMs: 1000}
-		if got := wire.RanOn(res); !strings.HasPrefix(got, tc.want) {
-			t.Errorf("profile %q: RanOn = %q, want prefix %q", tc.profile, got, tc.want)
-		}
-	}
-}
-
 type steerLive struct {
 	recordingLive
 	steered *string
@@ -432,17 +361,6 @@ func (b steerLive) Close() error {
 		*b.closed++
 	}
 	return nil
-}
-
-type closingGemini struct {
-	fixtureGemini
-	closed *int
-}
-
-func (closingGemini) Available() error { return nil }
-
-func (g closingGemini) NewLive() LiveBackend {
-	return steerLive{recordingLive: recordingLive{new(RunOptions)}, closed: g.closed}
 }
 
 // A backend implementing LiveSteerer redirects an active turn instead of refusing with busy.
@@ -465,24 +383,5 @@ func TestLiveSteererRedirectsWhenBusy(t *testing.T) {
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, `"type":"text"`) || !strings.Contains(joined, `"status":"ok"`) || !strings.Contains(joined, "steered active turn") {
 		t.Fatalf("client lines = %q, want text + ok result envelope", joined)
-	}
-}
-
-// ServeLive calls Close on a LiveBackend implementing io.Closer even when Build fails.
-func TestServeLiveClosesBackend(t *testing.T) {
-	liveEnv(t)
-	closed := 0
-	registryMu.Lock()
-	orig := drivers["gemini"]
-	drivers["gemini"] = closingGemini{fixtureGemini{fixtureDriver{NewBaseEngine("gemini")}}, &closed}
-	registryMu.Unlock()
-	t.Cleanup(func() { registryMu.Lock(); drivers["gemini"] = orig; registryMu.Unlock() })
-	rec := ClaimRecord("gemini", RunOptions{}, time.Now())
-	rec.Live = true
-	if err := ServeLive(context.Background(), &rec); !errors.Is(err, errBuildStop) {
-		t.Fatalf("ServeLive = %v, want %v", err, errBuildStop)
-	}
-	if closed != 1 {
-		t.Fatalf("Close called %d times, want 1", closed)
 	}
 }

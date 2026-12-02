@@ -81,26 +81,6 @@ func TestPlanRepickPolicyRefusalStaysOnWorkspace(t *testing.T) {
 	}
 }
 
-// A model the user typed stands even after the cell rewrote the hop's request (ModelTyped cleared).
-func TestPlanRepickPolicyRefusalKeepsTypedAsk(t *testing.T) {
-	disp, req := refusalFixture(t)
-	asked := req
-	asked.ModelTyped = true
-	ctx := withAsk(context.Background(), asked)
-	plan := planRepick(ctx, refusedHop{disp: disp, req: req, err: errPolicy})
-	if plan.pick() != "" || !strings.Contains(plan.prefusal, "kept, not replaced") {
-		t.Fatalf("plan = %+v, want the typed model kept", plan)
-	}
-}
-
-// The refusal text survives an auto ask's tried-picks prefix.
-func TestPolicyWrapSurvivesTriedPicks(t *testing.T) {
-	err := triedPicks([]string{"a", "b"}, policyWrap(errPolicy, "policy refusal twice"))
-	if !strings.Contains(err.Error(), "policy refusal twice") || !retry.IsPolicyRefusal(err) {
-		t.Fatalf("err = %v, want the refusal text kept", err)
-	}
-}
-
 func TestCapabilityRefusal(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

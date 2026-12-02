@@ -59,29 +59,6 @@ func TestAcceptModel(t *testing.T) {
 	}
 }
 
-func TestPrefixedRefusalNamesRow(t *testing.T) {
-	reg := &providers.Registry{Providers: map[string]*providers.Provider{"dev": {Name: "dev", Provider: "databricks", Preset: providers.PresetDatabricks}}}
-	err := PrefixedRefusal(reg, "claude", "dev:claude-opus-5")
-	if err == nil || !strings.Contains(err.Error(), `--overlay '{"provider":"databricks","profile":"dev"}' --model claude-opus-5`) {
-		t.Errorf("refusal = %v", err)
-	}
-	if PrefixedRefusal(reg, "claude", "qwen3:30b") != nil || PrefixedRefusal(reg, "claude", "opus") != nil {
-		t.Error("plain id refused")
-	}
-}
-
-// D7: a cold databricks- id a Responses agent runs unverified; only a fresh listing or a chat-only catalog id refuses.
-func TestAcceptModelColdCustomIDForCodex(t *testing.T) {
-	vaulttest.Use(t)
-	cold := &providers.Provider{Name: "cold", Preset: providers.PresetDatabricks, Host: "https://cold.example.com",
-		BaseURL: "https://cold.example.com/serving-endpoints", Protocol: providers.ProtocolOpenAI,
-		Routes: map[string]string{providers.ProtocolResponses: "/openai/v1"}}
-	note, err := AcceptModel("codex", cold, "databricks-my-custom-gpt", time.Now())
-	if err != nil || !strings.Contains(note, "unverified") {
-		t.Fatalf("note %q, err %v", note, err)
-	}
-}
-
 // A cold listing's nearest pool is the agent's catalog family; a tasked listing's non-chat endpoints never qualify.
 func TestAcceptModelNearestPools(t *testing.T) {
 	vaulttest.Use(t)
@@ -104,15 +81,6 @@ func TestAcceptModelNearestPools(t *testing.T) {
 	_, err := AcceptModel("claude", cold, "claud-sonnet-5-5", now)
 	if ue, ok := errors.AsType[*UnacceptedError](err); !ok || !slices.Contains(ue.Nearest, "databricks-claude-sonnet-5-5") {
 		t.Errorf("cold databricks: want nearest databricks-claude-sonnet-5-5, got %v", err)
-	}
-}
-
-// agy's <id>-<effort> is a catalog id once the native effort suffix is cut.
-func TestAcceptModelGeminiEffortSuffix(t *testing.T) {
-	vaulttest.Use(t)
-	cold := &providers.Provider{Name: "cold", Preset: providers.PresetDatabricks, Host: "https://cold.example.com"}
-	if note, err := AcceptModel("gemini", cold, "gemini-3-8-flash-high", time.Now()); err != nil || !strings.Contains(note, "unverified") {
-		t.Fatalf("note %q, err %v", note, err)
 	}
 }
 

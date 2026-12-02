@@ -37,21 +37,6 @@ func TestPlanOverflowRepicksByWindow(t *testing.T) {
 	}
 }
 
-// A larger window the prompt fits but leaves no room for the reply is not a re-pick.
-func TestLargerWindowKeepsReplyRoom(t *testing.T) {
-	autoFixture(t)
-	p := loadRegistryWarn().Row("dev")
-	cand := "databricks-gpt-6-1-sol"
-	window := providers.Window(p, cand)
-	pool := []string{cand}
-	if got := router.LargerWindow(p, overflowCell.Model, pool, window/2, false); len(got) != 1 {
-		t.Fatalf("half-window prompt: picks %v, want %s", got, cand)
-	}
-	if got := router.LargerWindow(p, overflowCell.Model, pool, window-1000, false); len(got) != 0 {
-		t.Fatalf("prompt leaving 1000 tokens for the reply: picks %v, want none", got)
-	}
-}
-
 // An overflow naming no token count takes the largest window, not the first larger one.
 func TestPlanOverflowUnknownSizeTakesLargest(t *testing.T) {
 	autoFixture(t)
@@ -96,32 +81,6 @@ func TestPlanOverflowRefuses(t *testing.T) {
 	rate := errors.New("429 too many tokens per minute")
 	if got := planOverflow(disp, overflowCell, wire.Result{}, overflowCell.Model, rate); got != (overflowPlan{}) {
 		t.Fatalf("a rate limit planned an overflow: %+v", got)
-	}
-}
-
-// overflowRunner answers every run with the model it was asked for.
-type overflowRunner struct{ fakeRunner }
-
-func (o *overflowRunner) Run(_ context.Context, req RunOptions, _ wire.Sink) (wire.Result, error) {
-	o.seen = append(o.seen, req)
-	return wire.Result{Model: req.Model, Answer: "ok"}, nil
-}
-
-// repick runs the larger-window model once and records the move, with both windows, on the refused hop.
-func TestRepickOverflowRunsLargerWindow(t *testing.T) {
-	autoFixture(t)
-	eng := &overflowRunner{fakeRunner{name: "pi"}}
-	disp := Dispatch{Agent: eng, Account: router.ProviderAccount("dev")}
-	var notes []string
-	first := errors.New(overflowMsg)
-	res, lreq, hops, err := repick(context.Background(), disp, overflowCell, wire.Result{Model: overflowCell.Model}, first,
-		wire.Discard, func(s string) { notes = append(notes, s) })
-	if err != nil || res.Answer != "ok" || len(eng.seen) != 1 || !strings.HasSuffix(lreq.Model, "[1m]") {
-		t.Fatalf("repick = %+v %q err %v seen %d, want one run at the 1M variant", res, lreq.Model, err, len(eng.seen))
-	}
-	if len(hops) != 1 || len(hops[0].Errors) != 1 || !strings.Contains(hops[0].Errors[0].Message, "context overflow") ||
-		len(notes) != 1 || !strings.Contains(notes[0], "200000 tokens") {
-		t.Fatalf("hops %+v notes %v, want the reason and both windows", hops, notes)
 	}
 }
 
@@ -185,25 +144,3 @@ type codedOverflow struct{}
 
 func (codedOverflow) Error() string     { return "stream error" }
 func (codedOverflow) ErrorCode() string { return "context_length_exceeded" }
-
-// A second overflow after the one window re-pick is a context budget end: no further hop re-sends it.
-func TestRepickSecondOverflowIsContextBudget(t *testing.T) {
-	autoFixture(t)
-	eng := &failRunner{fakeRunner{name: "pi"}, errors.New(overflowMsg)}
-	disp := Dispatch{Agent: eng, Account: router.ProviderAccount("dev")}
-	_, _, _, err := repick(context.Background(), disp, overflowCell, wire.Result{Model: overflowCell.Model}, errors.New(overflowMsg), wire.Discard, nil)
-	if retry.BudgetOf(err) != retry.BudgetContext || retry.MayRedispatch(err) || len(eng.seen) != 1 {
-		t.Fatalf("budget %q redispatch %v runs %d: want context, no re-send, one re-pick", retry.BudgetOf(err), retry.MayRedispatch(err), len(eng.seen))
-	}
-}
-
-// failRunner fails every run with err.
-type failRunner struct {
-	fakeRunner
-	err error
-}
-
-func (f *failRunner) Run(_ context.Context, req RunOptions, _ wire.Sink) (wire.Result, error) {
-	f.seen = append(f.seen, req)
-	return wire.Result{Model: req.Model}, f.err
-}

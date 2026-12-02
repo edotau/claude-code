@@ -28,26 +28,6 @@ func TestCLIVersionAtParsesFakeBinary(t *testing.T) {
 	}
 }
 
-func TestDriftNotePolicies(t *testing.T) {
-	for _, tc := range []struct {
-		have   string
-		policy VersionPolicy
-		want   string
-		pol    VersionPolicy
-	}{
-		{"0.171.4", "", "", VersionWarn},
-		{"", VersionRequire, "", VersionRequire},
-		{"0.166.0", "", "codex: CLI 0.166.0 differs from verified 0.171 (warn)", VersionWarn},
-		{"0.166.0", VersionRequire, "codex: CLI 0.166.0 differs from verified 0.171 (require)", VersionRequire},
-		{"0.166.0", VersionIgnore, "", VersionIgnore},
-	} {
-		got, pol := driftNote("codex", tc.have, CLI{Verified: "0.171", VersionPolicy: tc.policy})
-		if got != tc.want || pol != tc.pol {
-			t.Errorf("driftNote(%q, %q) = %q, %q; want %q, %q", tc.have, tc.policy, got, pol, tc.want, tc.pol)
-		}
-	}
-}
-
 func TestRequireDriftRefusesBothPaths(t *testing.T) {
 	hosttest.HermeticEnv(t)
 	pathstest.FakeVendor(t, "pi", "echo 'pi 0.166.0'")

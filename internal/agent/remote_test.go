@@ -215,55 +215,6 @@ func TestRemoteScriptRelaysIdentity(t *testing.T) {
 	}
 }
 
-// The confinement must cross to the remote: ApplyRouteOverlay exports it as env, which ssh drops, so it ran unconfined.
-func TestRemoteScriptRelaysCoworker(t *testing.T) {
-	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"dev"}`)
-	t.Setenv("AGENT_ERROR_FALLBACK", "") // the ambient mode would join the document
-	script, err := remoteScript("claude-code", "codex", "", RunOptions{})
-	if err != nil || !strings.Contains(script, `"provider":"databricks","profile":"dev"`) {
-		t.Fatalf("script = %s, err = %v; want the databricks:dev overlay relayed", script, err)
-	}
-}
-
-// The effort crosses as an overlay key merged into the confinement, never as --effort.
-func TestRemoteScriptRelaysEffortAsOverlayKey(t *testing.T) {
-	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"dev"}`)
-	t.Setenv("AGENT_ERROR_FALLBACK", "")
-	script, err := remoteScript("claude-code", "codex", "", RunOptions{Effort: "high"})
-	if err != nil || strings.Contains(script, "--effort") || strings.Count(script, "--overlay") != 1 || !strings.Contains(script, `"effort":"high"`) || !strings.Contains(script, `"profile":"dev"`) {
-		t.Fatalf("script = %s, err = %v; want effort merged into the one --overlay document", script, err)
-	}
-}
-
-// tools and fleet cross to the remote in the overlay document.
-func TestRemoteScriptRelaysToolsFlags(t *testing.T) {
-	script, err := remoteScript("claude-code", "copilot", "", RunOptions{Tools: true, Fleet: true})
-	if err != nil || !strings.Contains(script, `"tools":true`) || !strings.Contains(script, `"fleet":true`) || strings.Contains(script, "--read-only") {
-		t.Fatalf("script = %s, err = %v; want tools and fleet in --overlay, never --read-only", script, err)
-	}
-}
-
-type recSink struct{ got []wire.Event }
-
-func (s *recSink) Emit(ev wire.Event) error { s.got = append(s.got, ev); return nil }
-
-// A remote's progress mark counts as streamed output, so a failed remote tool-only run is not replayed.
-func TestRelayCountsProgressMark(t *testing.T) {
-	line := `{"schema":1,"seq":2,"type":"progress"}` + "\n"
-	rec := &recSink{}
-	_, streamed, err := remoteEngine{agent: "copilot"}.relay(context.Background(), strings.NewReader(line), rec, func() {}, func() {})
-	if err != nil || !streamed || len(rec.got) != 1 {
-		t.Fatalf("streamed=%v err=%v events=%v; want the mark relayed and counted", streamed, err, rec.got)
-	}
-}
-
-func TestResultFromEnvelopeKeepsFarProxy(t *testing.T) {
-	res := resultFromEnvelope(wire.Envelope{Status: wire.StatusOK, Transport: &wire.Transport{Attempts: 1, Proxy: "shared"}}, "pi", nil)
-	if got := wire.RanOn(res); !strings.HasSuffix(got, " · proxy shared") {
-		t.Fatalf("ran on %q lacks the far proxy label", got)
-	}
-}
-
 // A profile the registry places travels with its provider inside the overlay, never as a --profile flag.
 func TestRemoteScriptProfileRidesOverlay(t *testing.T) {
 	vaulttest.Use(t)

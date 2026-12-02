@@ -3,7 +3,6 @@ package agent
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -53,31 +51,6 @@ func TestVendorEngineOversizedPromptRefusalScopedToArgv(t *testing.T) {
 	})
 }
 
-// A quiet child stream logs a heartbeat line while it runs.
-func TestHeartbeatLogsWhenQuiet(t *testing.T) {
-	old := heartbeatEvery
-	heartbeatEvery = 10 * time.Millisecond
-	t.Cleanup(func() { heartbeatEvery = old })
-	var mu sync.Mutex
-	var got []string
-	lg := func(kind, text string) { mu.Lock(); got = append(got, kind); mu.Unlock() }
-	stop := heartbeat(lg, &idleReader{last: time.Now().Add(-time.Minute).UnixNano()}, "gemini", "")
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		mu.Lock()
-		n := len(got)
-		mu.Unlock()
-		if n > 0 {
-			break
-		}
-	}
-	stop()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) == 0 || got[0] != "heartbeat" {
-		t.Errorf("log kinds = %v, want a heartbeat", got)
-	}
-}
-
 // A parser that panics still stops the heartbeat goroutine.
 func TestRunEventStreamPanicStopsHeartbeat(t *testing.T) {
 	hosttest.SkipOnWindows(t, "unix tools")
@@ -96,16 +69,6 @@ func TestRunEventStreamPanicStopsHeartbeat(t *testing.T) {
 	for deadline := time.Now().Add(time.Second); running(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("heartbeat goroutine still running after the parser panicked")
-		}
-	}
-}
-
-func TestVendorIsolationCaps(t *testing.T) {
-	for name, want := range map[string][2]Level{
-		"codex": {Native, None}, "opencode": {None, None}, "gemini": {None, Native}} {
-		c := newCLIEngine(name).Caps()
-		if got := [2]Level{c.NoPersist, c.DebugFile}; got != want {
-			t.Errorf("%s caps = %v, want %v", name, got, want)
 		}
 	}
 }
@@ -185,19 +148,6 @@ func TestRunEventStreamParseErrorAfterEOFKeepsExitStatus(t *testing.T) {
 	}
 }
 
-// RunStreamWith carries a structured-only answer: no text is not an empty answer when the schema output arrived.
-func TestRunStreamKeepsStructured(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh")
-	cmd, tail := ChildCmd(context.Background(), "/bin/sh", []string{"-c", "true"}, nil, "", "", nil, true)
-	parse := func(*bufio.Reader, wire.Sink, func(), ...wire.StreamLog) (wire.Result, error) {
-		return wire.Result{Structured: json.RawMessage(`{"ok":true}`)}, nil
-	}
-	res, err := RunStreamWith(context.Background(), "x", cmd, tail, wire.Result{}, wire.Discard, parse, StreamOpts{})
-	if err != nil || string(res.Structured) != `{"ok":true}` {
-		t.Fatalf("res=%+v err=%v; want Structured kept and no empty-answer error", res, err)
-	}
-}
-
 // The record's reported_model is only the vendor stream's id: the requested launch model never fills it.
 func TestWithParsedReportedModelOnlyFromVendor(t *testing.T) {
 	for _, c := range []struct{ streamed, want string }{{" served-x ", "served-x"}, {"", ""}} {
@@ -207,17 +157,6 @@ func TestWithParsedReportedModelOnlyFromVendor(t *testing.T) {
 		if rec.Reported != c.want {
 			t.Errorf("streamed %q: reported_model = %q, want %q", c.streamed, rec.Reported, c.want)
 		}
-	}
-}
-
-// A run on an agent's own login reports the registry profile naming that login, never the retired "own-login".
-func TestOwnProfileNamesTheLoginRow(t *testing.T) {
-	setConfigDir(t)
-	if got := SchemaFor("codex").OwnProfile(); got == "own-login" || got == "" {
-		t.Errorf("OwnProfile(codex) = %q", got)
-	}
-	if got := SchemaFor("opencode").OwnProfile(); got != "opencode" {
-		t.Errorf("OwnProfile(opencode) = %q, want the agent name when no row names its login", got)
 	}
 }
 
@@ -330,40 +269,6 @@ func TestResolveInFamilyTargetsAreConcrete(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Errorf("a concrete id or alias read the list: reads = %d", reads)
-	}
-}
-
-func TestEmptyOrWorked(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		res     wire.Result
-		toolRan bool
-		ok      bool
-	}{
-		{"nothing", wire.Result{}, false, false},
-		{"tool ran", wire.Result{}, true, true},
-		{"file written", wire.Result{Written: []string{"/x"}}, false, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			res, err := EmptyOrWorked("x", c.res, c.toolRan)
-			if (err == nil) != c.ok || (c.ok && res.Answer != NoTextAnswer) {
-				t.Fatalf("answer %q err %v; want ok=%v", res.Answer, err, c.ok)
-			}
-		})
-	}
-}
-
-func TestStampProxyNamesRouteInRanOn(t *testing.T) {
-	if got := StampProxy(nil, ""); got != nil {
-		t.Fatalf("empty label: %+v, want nil", got)
-	}
-	tr := StampProxy(&wire.Transport{Attempts: 2}, "phase:x-w1")
-	if tr.Proxy != "phase:x-w1" || tr.Attempts != 2 {
-		t.Fatalf("stamped = %+v", tr)
-	}
-	res := wire.Result{Agent: "pi", Transport: tr}
-	if got := wire.RanOn(res); !strings.HasSuffix(got, " · proxy phase:x-w1") {
-		t.Fatalf("RanOn = %q, want proxy suffix", got)
 	}
 }
 

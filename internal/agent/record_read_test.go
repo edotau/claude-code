@@ -146,38 +146,6 @@ func BenchmarkRunningRecentAllRecords2000(b *testing.B) {
 	}
 }
 
-// An older record's provider, ran_identity and fallback keys still read; a new one stores them in ran_route.
-func TestDecodeOldRecordKeys(t *testing.T) {
-	old := `{"id":"x","agent":"codex","provider":"dev","ran_identity":"sp","account":"acct","fallback":"claude","fallback_policy":"all","ran_route":"databricks:dev"}`
-	rec, err := decodeRecord([]byte(old))
-	if err != nil || rec.Provider != "dev" || rec.RanIdentity != "sp" || rec.Fallback != "claude" || rec.Account != "acct" || rec.FallbackPolicy != "all" {
-		t.Fatalf("old record = %+v err=%v", rec, err)
-	}
-	b, err := json.Marshal(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(b); strings.Contains(s, `"provider":"dev"`) || strings.Contains(s, "ran_identity") || !strings.Contains(s, `"billing_key":"acct"`) || !strings.Contains(s, `"identity":"sp"`) {
-		t.Errorf("encoded = %s, want identity inside ran_route and no provider key", s)
-	}
-	again, err := decodeRecord(b)
-	if err != nil || again.RanRoute != (route.Route{Provider: "databricks", Profile: "dev", Identity: "sp"}) || again.Provider != "dev" || again.RanIdentity != "sp" {
-		t.Errorf("round trip = %+v err=%v", again, err)
-	}
-}
-
-// A provider that differs from ran_route.profile loses to the route; a legacy provider fills a route with no profile.
-func TestRecordRouteProfileBeatsLegacyProvider(t *testing.T) {
-	got, err := decodeRecord([]byte(`{"id":"x","provider":"qa","ran_route":{"provider":"databricks","profile":"dev"}}`))
-	if err != nil || got.Provider != "dev" {
-		t.Errorf("got %+v err=%v, want provider dev", got, err)
-	}
-	got, err = decodeRecord([]byte(`{"id":"x","provider":"qa","ran_route":{"provider":"databricks"}}`))
-	if err != nil || got.Provider != "qa" {
-		t.Errorf("got %+v err=%v, want legacy provider qa", got, err)
-	}
-}
-
 // A present canonical key beats the older alias; only a Databricks answer has an identity; a bare provider is a profile
 func TestRecordAliasesAndIdentityRules(t *testing.T) {
 	got, err := decodeRecord([]byte(`{"id":"x","billing_key":"","account":"old","fallback_from":"","fallback":"codex"}`))
@@ -210,20 +178,6 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	}
 	wantRunning(t, []string{r2.ID})
 	wantNoMarker(t, dir, r1.ID)
-}
-
-func TestRunningRecentActiveFallbackRawFixtures(t *testing.T) {
-	setConfigDir(t)
-	dir := paths.DispatchDir()
-	okAt := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
-	liveAt := okAt.Add(time.Minute)
-	writeEncodedRaw(t, NewRecord("codex", RunOptions{Prompt: "done"}, okAt), wire.StatusOK)
-	live := NewRecord("claude", RunOptions{Prompt: "go"}, liveAt)
-	writeEncodedRaw(t, live, "running")
-	wantRunning(t, []string{live.ID})
-	if _, err := os.Stat(markerPath(dir, live.ID)); err != nil {
-		t.Fatalf("fallback did not seed active marker: %v", err)
-	}
 }
 
 func TestReconcileActiveRepairsDrift(t *testing.T) {

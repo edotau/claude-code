@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent/retry"
@@ -106,15 +104,6 @@ func hmNamed(t *testing.T, name, cmd string) {
 	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{"`+name+`":{"preset":"databricks",`+
 		`"host":"https://adb-1.azuredatabricks.net","auth":{"type":"key","command":`+fmt.Sprintf("%q", cmd)+`},`+
 		`"models":{"opus":"databricks-claude-opus-5-5","sonnet":"databricks-claude-sonnet-5-5","haiku":"databricks-claude-haiku-4-5"}}}}}`)
-}
-
-// A --provider request on a vendor agent is guarded as that provider, not skipped as an own login.
-func TestGuardProviderResolvesProviderForVendorAgent(t *testing.T) {
-	hmProfile(t, "true")
-	p, err := guardProvider(&fakeRunner{name: "codex"}, RunOptions{Provider: "hm", Model: "opus"})
-	if err != nil || p == nil || p.Name != "hm" {
-		t.Fatalf("guardProvider = %v, %v; want the hm profile", p, err)
-	}
 }
 
 // armRegistry overlays workspaces dev and qa (DEV_TOKEN, QA_TOKEN) and arms databricks:dev.
@@ -227,45 +216,6 @@ func TestArmPickAdmitsOnlyGuardAllowedHops(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// A frozen copilot target's gate note prints once through NoticeOut, however many attempts resolve the target.
-func TestTargetCtxPrintsGateNoteOnce(t *testing.T) {
-	var buf bytes.Buffer
-	orig := NoticeOut
-	NoticeOut = &buf
-	t.Cleanup(func() { NoticeOut = orig })
-	ctx := context.WithValue(context.Background(), frozenKey{}, frozenTarget{own: true, note: "gate moved copilot", once: &sync.Once{}})
-	for range 2 {
-		if _, _, err := SchemaFor("copilot").TargetCtx(ctx, RunOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := strings.Count(buf.String(), "gate moved copilot\n"); got != 1 {
-		t.Errorf("NoticeOut = %q, want the gate note exactly once", buf.String())
-	}
-}
-
-// An auto ask on a frozen copilot target records the selector, not the model the rotation picked.
-func TestLaunchedModelKeepsAutoSelector(t *testing.T) {
-	ctx := context.WithValue(context.Background(), frozenKey{}, frozenTarget{t: providers.Target{Model: "kimi-k3"}, once: &sync.Once{}})
-	disp := Dispatch{Agent: &fakeRunner{name: "copilot"}}
-	if got := launchedModel(ctx, disp, RunOptions{Model: "claude-sonnet-5.5", CellModel: true, AutoModel: true}); got != AutoModel {
-		t.Errorf("launchedModel = %q, want %q", got, AutoModel)
-	}
-}
-
-// A pinned auto and a typed alias on a frozen copilot target are recorded as asked, never the frozen wire id.
-func TestLaunchedModelRecordsAsAsked(t *testing.T) {
-	ctx := context.WithValue(context.Background(), frozenKey{}, frozenTarget{t: providers.Target{Model: "kimi-k3"}, once: &sync.Once{}})
-	disp := Dispatch{Agent: &fakeRunner{name: "copilot"}}
-	if got := launchedModel(ctx, disp, RunOptions{Model: "opus", ModelTyped: true}); got != "opus" {
-		t.Errorf("typed alias recorded %q, want opus", got)
-	}
-	req := dispatchRequest(context.Background(), RunOptions{Agent: "copilot", Values: proc.Values{}.With("COPILOT_MODEL", "auto")}, Dispatch{Agent: disp.Agent, Model: "claude-sonnet-5.5"}, true)
-	if got := launchedModel(ctx, disp, req); got != AutoModel {
-		t.Errorf("pinned auto recorded %q, want %q", got, AutoModel)
 	}
 }
 

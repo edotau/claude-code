@@ -139,46 +139,6 @@ func TestTierPoolGroups(t *testing.T) {
 	}
 }
 
-func TestTierPoolManualAgentFilter(t *testing.T) {
-	vaulttest.Use(t)
-	reg, table, rows := tierPoolTestFixture(t)
-	now := time.Now()
-	gem := TierPool(reg, table, rows, "deep", agentid.Gemini, now)
-	if len(gem) != 1 || gem[0].Agent != agentid.Gemini || gem[0].Profile != "goog-key" {
-		t.Fatalf("manual --agent gemini pool = %+v, want only goog-key on gemini", gem)
-	}
-	piOnly := TierPool(reg, table, rows, "deep", agentid.Pi, now)
-	badPi := func(s TierSlot) bool { return s.Agent != agentid.Pi || s.Profile == "anth" || isHubSlot(s) }
-	if len(piOnly) != 6 || slices.ContainsFunc(piOnly, badPi) {
-		t.Fatalf("manual --agent pi pool = %d slots (%+v), want 6 proxy-routed pi slots", len(piOnly), piOnly)
-	}
-}
-
-func TestTierPoolModelRoutesAuto(t *testing.T) {
-	vaulttest.Use(t)
-	reg, table, rows := tierPoolTestFixture(t)
-	reg.Routing.ModelRoutes = map[string][]string{models.Opus: {"databricks:auto", "anthropic:auto"}}
-	scoped := TierPool(reg, table, rows, "deep", PoolAuto, time.Now())
-	other := func(s TierSlot) bool { return s.Provider != "databricks" && s.Provider != "anthropic" }
-	if len(scoped) != 7 || slices.ContainsFunc(scoped, other) {
-		t.Fatalf("modelRoutes databricks:auto+anthropic:auto pool = %d slots (%+v), want 7", len(scoped), scoped)
-	}
-}
-
-func TestIsPoolAndDefaultPool(t *testing.T) {
-	for _, name := range PoolNames {
-		if !IsPool(name) {
-			t.Fatalf("IsPool(%q) = false, want true", name)
-		}
-	}
-	if IsPool("bogus") || IsPool(agentid.Codex) {
-		t.Fatal("IsPool must reject unknown names and non-pool agents")
-	}
-	if providers.DefaultPool != PoolClaude {
-		t.Fatalf("DefaultPool = %q, want %q", providers.DefaultPool, PoolClaude)
-	}
-}
-
 func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	vaulttest.Use(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

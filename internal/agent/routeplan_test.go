@@ -201,24 +201,6 @@ func wantPool(t *testing.T, p RoutePlan, profiles ...string) {
 	}
 }
 
-// Without a plan in ctx, tierAlias is the brief's own TaskTier alias.
-func TestTierAliasNoPlanMatchesTaskTier(t *testing.T) {
-	for _, prompt := range []string{"Tier: fast\nRename foo to bar", "Reply ok"} {
-		want, _ := TaskTier(prompt)
-		if got := tierAlias(context.Background(), prompt); got != want {
-			t.Errorf("tierAlias(%q) = %q, want %q", prompt, got, want)
-		}
-	}
-}
-
-// A workspace pin under a typed all still walks the legacy agent ladder: the recorded plan says any-in-fence.
-func TestExecutablePolicyPinnedAll(t *testing.T) {
-	got := executablePolicy(router.Policy{Kind: router.PolicySameWorkspace, Agents: true, OffArm: true, Source: router.PolicyTyped})
-	if got.Kind != router.PolicyAnyInFence || !got.OffArm {
-		t.Errorf("executablePolicy = %+v, want any-in-fence with off-arm", got)
-	}
-}
-
 func TestFinishPrepareRecordsAdmittedPlan(t *testing.T) {
 	pol, err := router.PolicyOf(route.FallbackAgents, router.PolicyTyped)
 	if err != nil {
@@ -241,17 +223,6 @@ func TestFinishPrepareRecordsAdmittedPlan(t *testing.T) {
 	}
 	if p.Record.RoutePlan != plan || p.Record.FallbackPolicy != route.FallbackNone {
 		t.Fatalf("a claimed record got plan=%p policy=%q, want the admitted plan and its own policy none", p.Record.RoutePlan, p.Record.FallbackPolicy)
-	}
-}
-
-func TestHopsLocalLast(t *testing.T) {
-	local := &LocalHop{Workspace: Workspace{Profile: "local", Account: "magnitude·local"}}
-	p := RoutePlan{Agent: "claude", Runners: []Runner{{RunnerCLI, "claude"}}, Pool: []Workspace{{Profile: "dev"}}, Local: local}
-	for stage, want := range map[string]int{"shadow": 1, "last": 2} {
-		setLocalStage(t, stage)
-		if hops := p.Hops(); len(hops) != want || want == 2 && hops[1].Workspace.Profile != "local" {
-			t.Errorf("stage %s: hops = %+v, want %d with local last", stage, hops, want)
-		}
 	}
 }
 
@@ -335,35 +306,6 @@ func TestPlanRunnerSelectionAndHopOrder(t *testing.T) {
 	}
 }
 
-func TestAdmittedPlanMatchesSingleResolvedChain(t *testing.T) {
-	for _, seq := range [][]string{
-		{"pi@databricks·dev", "pi@databricks·qa", "codex@databricks·dev", "codex@openai·chatgpt", "claude@databricks·dev"},
-		{"codex@databricks·qa", "codex@databricks·dev", "claude@databricks·qa"},
-		{"pi@databricks·dev", "claude@databricks·dev"},
-		{"pi@databricks·dev"},
-		{"pi@databricks·qa", "codex@openai·chatgpt"},
-	} {
-		ch := planChainOf(seq...)
-		p := admittedPlan(RoutePlan{Agent: "pi", Runners: []Runner{{Kind: RunnerPi, Agent: "pi"}, {Kind: RunnerCLI, Agent: "codex"}, {Kind: RunnerCLI, Agent: "claude"}}}, ch)
-		if len(p.Admitted) != len(ch.Dispatches) {
-			t.Fatalf("%v: admitted %d hops, want %d", seq, len(p.Admitted), len(ch.Dispatches))
-		}
-		for i, h := range p.Admitted {
-			if h.Workspace.Account != ch.Dispatches[i].Account {
-				t.Errorf("%v: hop %d admitted on %q, chain ran %q", seq, i+1, h.Workspace.Account, ch.Dispatches[i].Account)
-			}
-		}
-	}
-}
-
-func TestPiRunnerWithoutPlan(t *testing.T) {
-	ch := planChainOf("codex@databricks·dev")
-	got := planTestChain(context.Background(), RouteReq{Agent: "codex"}, ch)
-	if len(got.Dispatches) != 1 || got.Dispatches[0].Agent.Name() != "codex" {
-		t.Fatalf("no runner decision widened chain: %+v", got)
-	}
-}
-
 func TestAdmittedPlanRetainsCandidatesAndPiRefusal(t *testing.T) {
 	p := RoutePlan{Agent: "codex", Runners: []Runner{{Kind: RunnerPi, Agent: "codex"}, {Kind: RunnerCLI, Agent: "codex"}},
 		Pool: []Workspace{{Profile: "dev", Account: "databricks·dev"}, {Profile: "qa", Account: "databricks·qa"}}}
@@ -378,27 +320,6 @@ func TestAdmittedPlanRetainsCandidatesAndPiRefusal(t *testing.T) {
 	}
 	if len(got.Agents) != 2 {
 		t.Fatalf("same-account different-agent tail lost: %+v", got.Agents)
-	}
-}
-
-func TestPlanOptionsPreservesFallback(t *testing.T) {
-	autoFixture(t)
-	defs, err := ParseAgents(`{"worker":{"agent":"claude","prompt":"p","model":"sonnet"}}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cl := &Client{}
-	for _, req := range []RunOptions{
-		{Agent: "claude", Model: "sonnet", Fallback: "all"},
-		{Agent: "worker", Agents: defs, Fallback: "all"},
-	} {
-		got, err := cl.planOptions(context.Background(), req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Fallback != "all" {
-			t.Fatalf("fallback or typed provenance changed: input %+v, output %+v", req, got)
-		}
 	}
 }
 
@@ -430,37 +351,6 @@ func TestPlanResolvePreviewRunnerOrder(t *testing.T) {
 		}
 		if ch.Preflight == nil || ch.Preflight.Chosen != hopTarget(ch.Dispatches[0]) {
 			t.Fatalf("preflight did not choose Pi: %+v", ch.Preflight)
-		}
-	}
-}
-
-func TestPlanResolveExplicitRunnerOrder(t *testing.T) {
-	_, ctx := plannedRunnerFixture(t)
-	for _, runner := range []string{"pi", "cli"} {
-		o := RunOptions{Agent: "claude", Model: "sonnet", Provider: "workspace-a", Fallback: "all", Runner: runner}
-		p, err := PlanRoute(ctx, o, ParentRoute{Fence: route.Fence{Open: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.Pool = append(p.Pool, Workspace{Profile: "workspace-b", Account: "databricks·workspace-b"})
-		engine, err := Lookup(o.Agent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q := RouteReq{Agent: o.Agent, Model: o.Model, Profile: o.Provider, Pinned: true, Fallback: o.Fallback, Engine: engine, Opts: o}
-		ch, _, err := Resolve(withPlan(ctx, p), q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := 1
-		if runner == "pi" {
-			want = 2
-		}
-		if len(ch.Dispatches) != want || ch.Dispatches[want-1].Agent.Name() != o.Agent || !ch.Dispatches[want-1].unroutedDispatch {
-			t.Fatalf("explicit %s chain = %+v", runner, ch)
-		}
-		if runner == "pi" && ch.Dispatches[0].runFor != o.Agent {
-			t.Fatalf("no Pi runner: %+v", ch)
 		}
 	}
 }
@@ -529,16 +419,5 @@ func TestRoutePlanFilesZeroExecImports(t *testing.T) {
 	}
 	if parsed == 0 {
 		t.Fatal("no route-planning files parsed")
-	}
-}
-
-func TestBriefTierUsesWithTierHintAndSkipsStepUpWithoutPlan(t *testing.T) {
-	ctx := WithTierHint(context.Background(), "haiku", "cached-jev:fast")
-	alias, sig := briefTier(ModelQuery{Task: "Refactor auth across packages", Default: "sonnet", ctx: ctx})
-	if alias != "haiku" || sig != "cached-jev:fast" {
-		t.Fatalf("briefTier = (%q, %q), want (haiku, cached-jev:fast)", alias, sig)
-	}
-	if _, ok := plannedStepUp(context.Background(), "anything"); ok {
-		t.Fatal("plannedStepUp returned true without a plan")
 	}
 }

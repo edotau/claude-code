@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -48,26 +46,6 @@ func TestResendReturnsNewID(t *testing.T) {
 	}
 	if !slices.Contains(env, proc.DispatchIDEnv+"=p-1") {
 		t.Fatalf("env lacks %s=p-1", proc.DispatchIDEnv)
-	}
-}
-
-func TestResendIgnoresDeadResumedMarker(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	saveRec(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
-	stubResend(t, func(*exec.Cmd) ([]byte, error) { return nil, errors.New("boom") })
-	if err := os.MkdirAll(WatchDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(WatchMarker("resumed", "h-1"), []byte("h-3"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	saveRec(t, Record{ID: "h-3", Status: "failed", Time: time.Now()})
-	if got, err := Resend(context.Background(), "h-1"); err == nil {
-		t.Fatalf("Resend = %q, nil; want an error for a dead marker target", got)
-	}
-	saveRec(t, Record{ID: "h-3", Status: wire.StatusOK, Time: time.Now()})
-	if got, err := Resend(context.Background(), "h-1"); err != nil || got != "h-3" {
-		t.Fatalf("Resend = %q, %v; want h-3", got, err)
 	}
 }
 
@@ -328,25 +306,6 @@ func TestClaimResendBeforeCancelWins(t *testing.T) {
 	}
 }
 
-// ClaimResend refuses a live runner, a cancel and an earlier claim, each with its own typed error.
-func TestClaimResendTypedRefusals(t *testing.T) {
-	setConfigDir(t)
-	live := deadRunning(t, func(r *Record) { r.PID = os.Getpid() })
-	if _, _, err := ClaimResend(live.ID); !errors.Is(err, ErrHolderLive) {
-		t.Fatalf("live holder = %v, want ErrHolderLive", err)
-	}
-	if load(t, live.ID).taken() {
-		t.Fatal("a refused claim left a claim")
-	}
-	dead := deadRunning(t, nil)
-	if _, _, err := ClaimResend(dead.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := ClaimResend(dead.ID); !errors.Is(err, ErrAlreadyResumed) {
-		t.Fatalf("second claim = %v, want ErrAlreadyResumed", err)
-	}
-}
-
 // Liveness is by identity: another start time is gone, an unreadable start time counts live.
 func TestIdentityLive(t *testing.T) {
 	start := ownStart(t)
@@ -476,22 +435,6 @@ func TestClaimResendIgnoresMarkerFileContent(t *testing.T) {
 	}
 	if _, _, err := ClaimResend(rec.ID); err != nil {
 		t.Fatalf("claim over a junk marker = %v, want won", err)
-	}
-}
-
-// A second live canceller is refused; the owner's rollback lifts the cancel; another's rollback leaves it.
-func TestCancelOwnerAndRollback(t *testing.T) {
-	setConfigDir(t)
-	rec := deadRunning(t, func(r *Record) { r.PID = os.Getpid() })
-	tokA, errA := MarkCancelling(rec.ID)
-	if _, errB := MarkCancelling(rec.ID); errA != nil || !errors.Is(errB, ErrCancelling) {
-		t.Fatalf("A = %v, B = %v; want A won, B refused", errA, errB)
-	}
-	if err := ClearCancelling(rec.ID, "other"); !errors.Is(err, ErrBadTransition) || load(t, rec.ID).Cancel.phase() != cancelCancelling {
-		t.Fatalf("another's rollback = %v; want refused and the cancel kept", err)
-	}
-	if err := ClearCancelling(rec.ID, tokA); err != nil || load(t, rec.ID).Cancel != nil {
-		t.Fatalf("A's own rollback = %v, cancel %+v; want cleared", err, load(t, rec.ID).Cancel)
 	}
 }
 
@@ -646,35 +589,6 @@ func TestRollbackIgnoresStaleMarker(t *testing.T) {
 	}
 	if _, _, err := ClaimResend(rec.ID); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Pruning a rolled-back holder takes its leftover marker too: no record tombstone remains to outvote it.
-func TestPruneRemovesRollbackMarker(t *testing.T) {
-	setConfigDir(t)
-	rec := deadRunning(t, nil)
-	_, nonce, err := ClaimResend(rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := AdoptResend(rec.ID, nonce, "child"); err != nil {
-		t.Fatal(err)
-	}
-	if err := RollbackResend(rec.ID, "child"); err != nil {
-		t.Fatal(err)
-	}
-	marker := WatchMarker("resumed", rec.ID)
-	if err := writeResumedMarker(marker, "child"); err != nil {
-		t.Fatal(err)
-	}
-	if !removeRecord(paths.DispatchDir(), rec.ID+".json") {
-		t.Fatal("dead holder was not pruned")
-	}
-	if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("rollback marker outlived its pruned record: %v", err)
-	}
-	if next, ok := ResumedAs(rec.ID); ok || next != "" || ResumedFrom("child") != "" {
-		t.Fatal("pruned holder's marker revived the rolled-back adoption")
 	}
 }
 

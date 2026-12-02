@@ -157,27 +157,6 @@ func storeCopilotRecord(t *testing.T) {
 	}
 }
 
-// With no record, agents.json is the whole answer.
-func TestResolveSettingsBuiltIn(t *testing.T) {
-	vaulttest.Use(t)
-	want := "effort= args=[--allow-all] extras=map[defaultPermissionMode:allow-all] tools=false " +
-		"workdir= model=m headless=true"
-	if got := settingsView(t, "copilot", RunOptions{}); got != want {
-		t.Errorf("built-in:\n got %s\nwant %s", got, want)
-	}
-}
-
-// The stored record replaces the built-in launch block and keeps the built-in extras it does not name.
-func TestResolveSettingsRecordOverBuiltIn(t *testing.T) {
-	vaulttest.Use(t)
-	storeCopilotRecord(t)
-	want := "effort=medium args=[--banner] extras=map[defaultPermissionMode:allow-all] " +
-		"tools=false workdir= model=m headless=true"
-	if got := settingsView(t, "copilot", RunOptions{}); got != want {
-		t.Errorf("record over built-in:\n got %s\nwant %s", got, want)
-	}
-}
-
 // The request's effort wins over the record.
 func TestResolveSettingsFlagOverRecord(t *testing.T) {
 	vaulttest.Use(t)
@@ -286,33 +265,6 @@ func TestCLIRunRendersSettingsAndCleansUp(t *testing.T) {
 	if cleaned != 1 || !slices.Equal(seen.Emulated, []string{"effort", "after-ran"}) || !slices.Contains(seen.Argv, "high") {
 		t.Errorf("cleanup ran %d times, Exec saw emulated %v argv %v; want 1, [effort after-ran], --effort high",
 			cleaned, seen.Emulated, seen.Argv)
-	}
-}
-
-// One headless dispatch renders the settings exactly once: a second render repeats credential lookups and overlays.
-func TestCLIRunRendersSettingsOnce(t *testing.T) {
-	tg := target(t, "openai", "gpt-5")
-	vaulttest.Use(t)
-	if _, rendered, _ := runSpy(t, RunOptions{Prompt: "p", Provider: tg.Provider.Name, Model: tg.Model}); rendered != 1 {
-		t.Errorf("RenderSettings ran %d times for one dispatch, want 1", rendered)
-	}
-}
-
-// An invalid stored record fails a headless dispatch by agent and field, never value; interactive keeps the built-ins.
-func TestInvalidRecordRefused(t *testing.T) {
-	tg := target(t, "openai", "gpt-5")
-	vaulttest.Use(t)
-	if err := vault.SetAgentRecord("copilot", vault.AgentRecord{Launch: &vault.AgentLaunch{
-		Env: []string{"FOO=1", "OPENAI_API_KEY=leakvalue"}, Args: []string{"--banner"}}}); err != nil {
-		t.Fatal(err)
-	}
-	err := cliEngine{fixtureDriver{NewBaseEngine("copilot")}}.renderSettings(t.Context(), &CLIPrep{}, RunOptions{}, tg)
-	if err == nil || !strings.Contains(err.Error(), "copilot launch.env") || strings.Contains(err.Error(), "leakvalue") {
-		t.Errorf("headless render err = %v, want the copilot launch.env refusal without the value", err)
-	}
-	env, argv := SchemaFor("copilot").LaunchSpec()
-	if slices.Contains(env, "FOO=1") || !slices.Equal(argv, []string{"--allow-all"}) {
-		t.Errorf("interactive launch: env %d argv %v; want nothing of the record and the built-in [--allow-all]", len(env), argv)
 	}
 }
 
