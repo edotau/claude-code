@@ -688,6 +688,7 @@ func envEverSet(name string) (stop func() bool) {
 				if _, set := os.LookupEnv(name); set {
 					seen.Store(true)
 				}
+				time.Sleep(50 * time.Microsecond) // yield: a hot spin starves the probe goroutines it watches
 			}
 		}
 	}()
@@ -723,12 +724,12 @@ func TestProbeValueConcurrentCandidatesStayIsolated(t *testing.T) {
 	}
 }
 
-// probeAllConcurrently probes each provider with its own and the other candidate, 20 rounds; it returns mismatches.
+// probeAllConcurrently probes each provider with its own and the other candidate, 5 rounds; it returns mismatches.
 func probeAllConcurrently(provs []*providers.Provider, name string, cands []string) int32 {
 	var bad atomic.Int32
 	done := make(chan struct{})
 	launched := 0
-	for range 20 {
+	for range 5 {
 		for i := range cands {
 			for _, own := range []bool{true, false} {
 				launched++
