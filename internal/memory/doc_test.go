@@ -288,7 +288,6 @@ func countBankReads(t *testing.T) map[string]int {
 // TestBlockIDsPersistAcrossEditsAndArchive: IDs are stamped once, survive a title edit, and `show` finds archives.
 func TestBlockIDsPersistAcrossEditsAndArchive(t *testing.T) {
 	runBank(t, func(t *testing.T) {
-		initStore(t)
 		log := Path("decisionLog.md")
 		write(t, log, "# Decision Log\n\n## 2026-10-18 — First\nbody one\n\n## 2026-10-17 — Second\nbody two\n")
 		now := time.Now()
@@ -394,7 +393,7 @@ func TestAssignIDsCollapsesStackedMarkersToOldest(t *testing.T) {
 
 // Content refs of native topics and knowledge notes (indexed whole) expand through ShowBlock.
 func TestShowBlockExpandsNativeAndKnowledgeRefs(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	note := paths.MemorySub("knowledge", "wires.md")
 	write(t, note, "---\ndescription: d\n---\n# Wires\nknowledge body zebra\n")
 	hits, err := corpusBlocks()
@@ -451,7 +450,6 @@ func TestSettleLongConventionIsIdempotentAndKeepsItsID(t *testing.T) {
 // TestShowBlockRefForms pins which refs ShowBlock resolves: a persisted id or an exact contentRef, nothing looser.
 func TestShowBlockRefForms(t *testing.T) {
 	runBank(t, func(t *testing.T) {
-		initStore(t)
 		log := Path("decisionLog.md")
 		write(t, log, "# Decision Log\n\n## 2026-10-18 — Marked <!-- id:abcdef12 -->\nbody one\n\n## 2026-10-17 — Bare\nbody two\n")
 		_, blocks := entryBlocks("decisionLog.md", mustRead(t, log))

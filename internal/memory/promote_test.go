@@ -28,7 +28,7 @@ func seedConventionBlock(t *testing.T) string {
 func judgmentFixture(t *testing.T) (id, localPath string, before []byte) {
 	t.Helper()
 	tempConfig(t)
-	repoRoot(t, "proj")
+	ensureBank(t)
 	id = seedConventionBlock(t)
 	localPath = Path("conventions.md")
 	before, _ = os.ReadFile(localPath)

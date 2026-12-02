@@ -21,9 +21,7 @@ func TestCandidateApproveAndClose(t *testing.T) {
 	write(t, filepath.Join(cfg, "rules", "x.md"), "one\ntwo\n")
 	path := filepath.Join(paths.MemoryStoreDir(), filepath.FromSlash(candidatesRel))
 	write(t, path, "# C\n\n```jsonl\n"+candidateRows+"\n```\n")
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 	var out strings.Builder
 	if got := openCandidatesNotice(); got != "2 open feedback candidates" {
 		t.Errorf("notice = %q", got)
@@ -76,9 +74,7 @@ func TestCandidatePropose(t *testing.T) {
 	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "feedback", "feedback-a.md"), "x\n")
 	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "note-c.md"), "x\n")
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 	rec, _, _ := strings.Cut(candidateRows, "\n")
 	var out strings.Builder
 	if err := proposeCandidate(&out, rec); err != nil {
@@ -144,9 +140,7 @@ func TestRewriteCandidateRefusesEditedMeanwhile(t *testing.T) {
 	isolatedConfig(t)
 	path := filepath.Join(paths.MemoryStoreDir(), filepath.FromSlash(candidatesRel))
 	write(t, path, "# C\n\n```jsonl\n"+candidateRows+"\n```\n")
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 	const hand = "# C\n\nhand edit\n"
 	err := rewriteCandidate("fc-b", "approved", func(c *candidate) error {
 		write(t, path, hand) // the owner edits after the read, before the write

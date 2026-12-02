@@ -137,32 +137,54 @@ func TestExportGuard(t *testing.T) {
 	}
 }
 
+// A descriptor opened before the swap and written after it is detected as a late write and kept, not lost.
 func TestExportGuardOldDescriptorWrite(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"notes/c.md": "# C\n\nold body\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	f, err := os.OpenFile(filepath.Join(root, "notes/c.md"), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name, rel, old, dbEdit, late string
+		full                         bool // also pin the swap report, the kept copy's bytes and the hold cleanup
+	}{
+		{"plain path", "notes/c.md", "# C\n\nold body\n", "# C\n\n- db edit\n", "- late write\n", true},
+		{"bracket path", "notes[1]/a.md", "# A\n\nold\n", "# A\n\n- db\n", "- late\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedConfig(t)
+			root := paths.MemoryStoreDir()
+			db := &fakeExportDB{root: root, docs: map[string]string{tc.rel: tc.old}, last: map[string]string{}}
+			exportGuard(t, db)
+			f, err := os.OpenFile(filepath.Join(root, filepath.FromSlash(tc.rel)), os.O_WRONLY|os.O_APPEND, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			db.docs[tc.rel] = tc.dbEdit
+			if rep := exportGuard(t, db); tc.full && !slices.Equal(rep.Written, []string{tc.rel}) {
+				t.Fatalf("swap = %+v, want a write", rep)
+			}
+			if _, err := f.WriteString(tc.late); err != nil {
+				t.Fatal(err)
+			}
+			rep := exportGuard(t, db)
+			if !slices.Contains(rep.Conflicts, tc.rel) {
+				t.Fatalf("late write = %+v %v, want a conflict", rep, db.conflicts)
+			}
+			if tc.full {
+				assertLateWriteKept(t, db, rep, tc.rel, tc.old+tc.late)
+			}
+		})
 	}
-	defer f.Close()
-	db.docs["notes/c.md"] = "# C\n\n- db edit\n"
-	if rep := exportGuard(t, db); !slices.Equal(rep.Written, []string{"notes/c.md"}) {
-		t.Fatalf("swap = %+v, want a write", rep)
-	}
-	if _, err := f.WriteString("- late write\n"); err != nil {
-		t.Fatal(err)
-	}
-	rep := exportGuard(t, db)
-	if !slices.Contains(rep.Conflicts, "notes/c.md") || !slices.Contains(db.conflicts, "changed-during-export notes/c.md") {
+}
+
+// assertLateWriteKept: the late write is recorded as a conflict and kept in one outside copy, with no hold left.
+func assertLateWriteKept(t *testing.T, db *fakeExportDB, rep ExportReport, rel, wantCopy string) {
+	t.Helper()
+	if !slices.Contains(db.conflicts, "changed-during-export "+rel) {
 		t.Fatalf("late write = %+v %v, want a conflict", rep, db.conflicts)
 	}
-	m := heldGlob(t, "notes/c.md", ".outside-*")
-	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != "# C\n\nold body\n- late write\n" {
+	m := heldGlob(t, rel, ".outside-*")
+	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != wantCopy {
 		t.Fatalf("outside copy = %v %q, want the late write kept", m, got)
 	}
-	if h := heldGlob(t, "notes/c.md", holdMark+"*"); len(h) != 0 {
+	if h := heldGlob(t, rel, holdMark+"*"); len(h) != 0 {
 		t.Fatalf("hold left after detection: %v", h)
 	}
 }
@@ -270,27 +292,6 @@ func TestExportGuardStrandedKeepsDBSide(t *testing.T) {
 	}
 	if got := heldRead(t, "conventions.md", ".db-conflict-"+textutil.SHA256Hex([]byte("# C\n\n- db edit\n"))[:12]); got != "# C\n\n- db edit\n" {
 		t.Fatalf("db sidecar = %q", got)
-	}
-}
-
-func TestExportGuardBracketPath(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	rel := "notes[1]/a.md"
-	db := &fakeExportDB{root: root, docs: map[string]string{rel: "# A\n\nold\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	f, err := os.OpenFile(filepath.Join(root, "notes[1]", "a.md"), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	db.docs[rel] = "# A\n\n- db\n"
-	exportGuard(t, db)
-	if _, err := f.WriteString("- late\n"); err != nil {
-		t.Fatal(err)
-	}
-	if rep := exportGuard(t, db); !slices.Contains(rep.Conflicts, rel) {
-		t.Fatalf("late write under a bracket path = %+v, want a conflict", rep)
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 
 func TestInitLeavesNoPartialFileWhenWriteFails(t *testing.T) {
 	tempConfig(t)
-	repoRoot(t, "proj")
+	ensureBank(t)
 	dir, err := Init()
 	if err != nil {
 		t.Fatal(err)

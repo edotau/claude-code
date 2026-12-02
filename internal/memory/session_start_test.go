@@ -116,9 +116,7 @@ func TestSessionStartLinksNativeMemoryAfterCutover(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Pre-scaffold the store (steady state: the bank exists) so this test isolates the link-repair contract.
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 
 	StartSession("s1", repo, time.Now(), nil)
 
@@ -283,7 +281,7 @@ func TestRecordSessionRootReportsLockTimeout(t *testing.T) {
 
 // The catalog and Parked section leave the injected surface (a pointer and a count stay); recall still finds them.
 func TestUnifiedSurfaceFocusOnly(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	initStore(t)
 	repo := gitRepo(t, t.TempDir(), "proj")
 	err := EnsureBank("")
@@ -322,7 +320,6 @@ func TestUnifiedSurfaceFocusOnly(t *testing.T) {
 // TestKnowledgeIsSearchedAndCataloged: memory/<bank>/knowledge notes (not its README) are search hits and catalog rows.
 func TestKnowledgeIsSearchedAndCataloged(t *testing.T) {
 	isolatedConfig(t)
-	initStore(t)
 	write(t, paths.MemorySub("knowledge", "README.md"), "# Knowledge\nzebracorn readme\n")
 	write(t, paths.MemorySub("knowledge", "zebra.md"), "# Zebra\nZebracorn invariant: probes never ship.\n")
 	hits := searchBanks("zebracorn invariant probes", 5)
@@ -348,9 +345,7 @@ func TestUnifiedSurfaceFallsBackWhenNativeUnlinked(t *testing.T) {
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
 		t.Skip("git unavailable")
 	}
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), nativeIndexFile), "- [Topic](topic.md) — fallback marker\n")
 	if s := sessionSurface(repo); !strings.Contains(s, "native link missing") || !strings.Contains(s, "fallback marker") {
 		t.Fatalf("unlinked surface lacks the MEMORY.md fallback:\n%s", s)

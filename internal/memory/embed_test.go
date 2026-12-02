@@ -78,7 +78,7 @@ func wantEmbedded(t *testing.T, label string, n, calls int, err error, wantN, wa
 
 // An unchanged entry is not re-embedded; an edited one is, alone; the cosine follows the vectors.
 func TestEmbedEntriesReusesCacheByContentHash(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	root := t.TempDir() // a non-repo root collapses to the home bank
 	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
 	write(t, bankFile, "# D\n\n## 2026-10-01 — gamma choice <!-- id:aaaa0001 -->\n\nbody one\n\n## 2026-10-02 — delta choice <!-- id:aaaa0002 -->\n\nbody two\n")
@@ -139,7 +139,7 @@ func entryCosines(t *testing.T, sem *semanticQuery) (gamma, delta float64) {
 
 // A run that commits while another's vectors landed meanwhile keeps them (the late writer merges, not overwrites).
 func TestEmbedEntriesConcurrentRunsMerge(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	root := t.TempDir()
 	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
 	write(t, bankFile, "# D\n\n## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nbody\n")
@@ -172,7 +172,7 @@ func TestEmbedEntriesConcurrentRunsMerge(t *testing.T) {
 
 // Rows pruned past the cap belong to the indexing root only; another root's vectors survive.
 func TestEmbedPruneNeverCrossesRoots(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	root := t.TempDir()
 	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), "# D\n\n## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nbody\n")
 	var calls int
@@ -201,7 +201,7 @@ func TestEmbedPruneNeverCrossesRoots(t *testing.T) {
 
 // An older run that merges last must not overwrite the vector of content a newer run already embedded.
 func TestEmbedMergeKeepsVectorMatchingCurrentContent(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	root := t.TempDir()
 	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
 	v1 := "# D\n\n## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nversion one\n"
@@ -234,7 +234,7 @@ func TestEmbedMergeKeepsVectorMatchingCurrentContent(t *testing.T) {
 // embedViaRouter sets up a stub databricks profile whose host is direct, with routerLink pointing at base.
 func embedViaRouter(t *testing.T, direct, base string) *EmbedClient {
 	t.Helper()
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	_, _, err := providers.UpdateOverlayDoc(true, func(top map[string]json.RawMessage, _ *vault.Tx) error {
 		top["providers"] = json.RawMessage(`{"dev": {"provider":"databricks","preset":"databricks","host":"` + direct + `","auth":{"type":"key","command":"echo tok"}}}`)
 		return nil
@@ -297,7 +297,7 @@ func TestEmbedFallsBackToDirectWhenRouterFails(t *testing.T) {
 
 // A timed-out query pauses the semantic dispatch: the next prompt skips the endpoint instead of waiting again.
 func TestNewSemanticBacksOffAfterTimeout(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	prevWait := embedRecallWait
 	embedRecallWait = 50 * time.Millisecond
 	t.Cleanup(func() { embedRecallWait = prevWait })
@@ -331,7 +331,7 @@ func TestNewSemanticBacksOffAfterTimeout(t *testing.T) {
 
 // A cancelled caller ctx ends the query embedding at once, not after embedRecallWait.
 func TestEmbedQueryHonoursCallerCancellation(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	prevWait := embedRecallWait
 	embedRecallWait = 3 * time.Second
 	t.Cleanup(func() { embedRecallWait = prevWait })
@@ -400,7 +400,7 @@ func dimEmbedClient(dim int, hook func()) *EmbedClient {
 
 // An endpoint that moved to a new dimension converges: stale-dimension rows are re-embedded once, then nothing repeats.
 func TestEmbedFollowsEndpointDimension(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	root := t.TempDir()
 	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
 	a := "## 2026-10-01 — one <!-- id:aaaa0001 -->\n\nbody\n"
@@ -436,7 +436,7 @@ func pauseProfile(t *testing.T, profile string) {
 
 // Given a vault lookup that blocks past the deadline, When semanticCache runs, Then it returns the budget error.
 func TestSemanticCacheVaultReadBoundedByDeadline(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	t.Setenv("CLAUDE_PROFILE", "pa")
 	pauseProfile(t, "pa") // the walk reaches the blocked vault read only past a paused session profile
 	release, exited := make(chan struct{}), make(chan struct{})
@@ -461,7 +461,7 @@ func TestSemanticCacheVaultReadBoundedByDeadline(t *testing.T) {
 
 // Given unequal workspace loads, When embedProfiles walks unpinned, Then the idlest leads; a session pin still leads.
 func TestEmbedProfilesRankFallbackByLoad(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	_, _, err := providers.UpdateOverlayDoc(true, func(top map[string]json.RawMessage, _ *vault.Tx) error {
 		top["providers"] = json.RawMessage(`{"aa":{"provider":"databricks","preset":"databricks","host":"https://aa.example"},` +
 			`"bb":{"provider":"databricks","preset":"databricks","host":"https://bb.example"},` +
@@ -544,7 +544,7 @@ func BenchmarkEmbedBatches(b *testing.B) {
 
 // Given an embedding profile, When semanticCache loads the cache, Then the router link is already being read.
 func TestSemanticCacheStartsRouterLinkBeforeCacheRead(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	t.Setenv("CLAUDE_PROFILE", "pa")
 	started := make(chan struct{})
 	if err := saveEmbedCache(vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": {Hash: "h"}}}); err != nil {

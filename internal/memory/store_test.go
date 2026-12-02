@@ -236,12 +236,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// isolatedConfig1 is isolatedConfig for tests that never need the home path.
-func isolatedConfig1(t *testing.T) string {
-	cfg, _ := isolatedConfig(t)
-	return cfg
-}
-
 // shortBankWait shrinks BankLockWait so a contended-lock test fails fast instead of waiting the 5s default.
 func shortBankWait(t *testing.T) {
 	t.Helper()
@@ -271,10 +265,16 @@ func write(t testing.TB, path, body string) {
 func repoRoot(t *testing.T, name string) string {
 	t.Helper()
 	root := gitRepo(t, canonTemp(t, t.TempDir()), name)
+	ensureBank(t)
+	return root
+}
+
+// ensureBank scaffolds the unified store; the store is global, so tests that never use a project repo call this.
+func ensureBank(t *testing.T) {
+	t.Helper()
 	if err := EnsureBank(""); err != nil {
 		t.Fatal(err)
 	}
-	return root
 }
 
 func mustRead(t *testing.T, p string) string {

@@ -172,19 +172,9 @@ func TestFormatBankMarkdownIdempotent(t *testing.T) {
 	}
 }
 
-// bankFmtRepoStore builds a cut-over store with one registered repo, returning the store dir.
-func bankFmtRepoStore(t *testing.T) (globalDir string) {
-	t.Helper()
-	isolatedConfig1(t)
-	initStore(t)
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	return paths.MemoryStoreDir()
-}
-
 func TestBankFmtTargetsCoversSixFilesPlusColdTiersNeverMemoryOrIndex(t *testing.T) {
-	global := bankFmtRepoStore(t)
+	isolatedConfig(t)
+	global := initTypedStore(t)
 	for _, name := range bankFiles {
 		write(t, Path(name), "# "+name+"\nbody\n")
 	}
@@ -227,7 +217,8 @@ func TestBankFmtTargetsCoversSixFilesPlusColdTiersNeverMemoryOrIndex(t *testing.
 }
 
 func TestFormatBankCheckWritesNothingAndListsFiles(t *testing.T) {
-	global := bankFmtRepoStore(t)
+	isolatedConfig(t)
+	global := initTypedStore(t)
 	target := filepath.Join(global, "decisionLog.md")
 	longLine := "- " + strings.Join(repeatWords(15), " ")
 	write(t, target, "# decisionLog\n\n"+longLine+"\n")
@@ -279,7 +270,8 @@ func assertWrappedKeepsWords(t *testing.T, target, longLine string) {
 }
 
 func TestFormatBankWritesAndCommitsOnlyOnChange(t *testing.T) {
-	global := bankFmtRepoStore(t)
+	isolatedConfig(t)
+	global := initTypedStore(t)
 	target := filepath.Join(global, "decisionLog.md")
 	longLine := "- " + strings.Join(repeatWords(15), " ")
 	write(t, target, "# decisionLog\n\n"+longLine+"\n")

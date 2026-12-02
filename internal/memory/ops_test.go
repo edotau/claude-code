@@ -484,7 +484,7 @@ func TestCloseOtherSupersederFails(t *testing.T) {
 func batchStore(t *testing.T) {
 	t.Helper()
 	tempConfig(t)
-	repoRoot(t, "ab")
+	ensureBank(t)
 	write(t, Path("decisionLog.md"), datedIn)
 	write(t, Path("conventions.md"), bulletsIn)
 }

@@ -390,22 +390,21 @@ func dreamTestListingText(t *testing.T, listing string) {
 	}
 }
 
-// initTypedStore makes a temp store with the current layout stamp.
-func initTypedStore(t *testing.T) {
+// initTypedStore makes a temp store with the current layout stamp and returns the store dir.
+func initTypedStore(t *testing.T) string {
 	t.Helper()
 	initStore(t)
 	if _, err := Init(); err != nil {
 		t.Fatal(err)
 	}
+	return paths.MemoryStoreDir()
 }
 
 func TestDreamApplySideProposesCandidates(t *testing.T) {
 	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "feedback", "feedback-a.md"), "x\n")
 	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "note-c.md"), "x\n")
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
+	ensureBank(t)
 	good := candidate{ID: "fc-a", Evidence: []string{"feedback/feedback-a.md", "notes/note-c.md"}, Repeats: 1, Change: "Add a hook.", Target: "unknown", Kind: "hook", Size: "small"}
 	bad := good
 	bad.ID, bad.Kind = "fc-b", "nonsense"

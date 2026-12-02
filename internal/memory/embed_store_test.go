@@ -55,7 +55,7 @@ const lease3Bank = "# D\n\n## 2026-10-01 — gamma <!-- id:aaaa0001 -->\n\nb1\n\
 
 // The 1h lease end to end: mint, no-op inside it, re-mint after it, the 52m override, the race, partial run, recall.
 func TestEmbedLeaseEndToEnd(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"),
 		"# D\n\n## 2026-10-01 — gamma <!-- id:aaaa0001 -->\n\nb1\n\n## 2026-10-02 — delta <!-- id:aaaa0002 -->\n\nb2\n")
 	e := &leaseEnv{t: t, ctx: context.Background(), root: t.TempDir()}
@@ -185,7 +185,7 @@ func (e *leaseEnv) recallReadsExpired() {
 // leaseFixture seeds one decisionLog entry and returns the bank root.
 func leaseFixture(t *testing.T) string {
 	t.Helper()
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), "# D\n\n## 2026-10-01 — gamma <!-- id:aaaa0001 -->\n\nb1\n")
 	return t.TempDir()
 }
@@ -295,7 +295,7 @@ func TestEmbedDimensionMigrationLeavesRepairLeaseOpen(t *testing.T) {
 }
 
 func TestEmbedPutRejectsTakenOverClaim(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	now := time.Now()
 	if _, ok, err := vectorStore().Claim(11, now.Add(-2*time.Minute), now.Add(-time.Minute)); err != nil || !ok {
 		t.Fatalf("seed expired claim: ok=%v err=%v", ok, err)
@@ -336,7 +336,7 @@ func assertTakenOverClaimCommits(t *testing.T, started time.Time) {
 
 // A read error on the shared cache is reported as unreadable, not as an empty cache.
 func TestNewSemanticReadErrorIsReported(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
 	t.Setenv("CLAUDE_PROFILE", "dev")
 	if err := saveEmbedCache(vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": {Hash: "h"}}}); err != nil {
@@ -355,7 +355,7 @@ func TestNewSemanticReadErrorIsReported(t *testing.T) {
 
 // Given a rows load that waits for the query request, When embedQuery runs, Then the request left before the rows came.
 func TestEmbedQueryRequestLeavesBeforeRowsLoad(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
 	t.Setenv("CLAUDE_PROFILE", "fake")
 	rows := map[string]vectorRow{"aaaa0001": {Hash: "h", Vec: encodeVec([]float32{1, 0, 0})}}
@@ -386,7 +386,7 @@ func TestEmbedQueryRequestLeavesBeforeRowsLoad(t *testing.T) {
 
 // A success resets fails on a marker older than its own attempt; one written mid-query by a timeout stays untouched.
 func TestNewSemanticSuccessKeepsFreshBackoffMarker(t *testing.T) {
-	isolatedConfig1(t)
+	isolatedConfig(t)
 	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
 	t.Setenv("CLAUDE_PROFILE", "fake")
 	f := vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": {Hash: "h", Vec: encodeVec([]float32{1, 0, 0})}}}

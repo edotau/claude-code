@@ -435,9 +435,7 @@ func TestStampLayoutUpgradesOlderStamp(t *testing.T) {
 			write(t, Path(layoutFile), fmt.Sprintf("flat %d\n", v))
 			const body = "# Notes\n\n## repeated\nbody\n\n## repeated\nundated and id-less\n"
 			write(t, Path("decisionLog.md"), body)
-			if err := EnsureBank(""); err != nil {
-				t.Fatal(err)
-			}
+			ensureBank(t)
 			if b, err := os.ReadFile(Path(layoutFile)); err != nil || string(b) != layoutFlat+"\n" {
 				t.Fatalf("stamp = %q, err=%v", b, err)
 			}
