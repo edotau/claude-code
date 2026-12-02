@@ -15,6 +15,10 @@ func (p Pipeline) Validate() error {
 	if len(p.Stages) == 0 {
 		return fmt.Errorf("pipeline %s: at least one stage is required", p.ID)
 	}
+	// Checked alone: a stage that overrides a bad pipeline key would otherwise hide it from the merged check.
+	if _, err := p.Overlay.Derive(agentconfig.Overlay{}, agentconfig.HopAppend); err != nil {
+		return fmt.Errorf("pipeline %s: overlay: %w", p.ID, err)
+	}
 	seen := map[string]bool{}
 	for i, st := range p.Stages {
 		if err := validateStage(p.Overlay, st, seen); err != nil {
