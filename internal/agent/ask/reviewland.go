@@ -429,6 +429,9 @@ func hasConflictMarker(path string) bool {
 			return true
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return false
+	}
 	return false
 }
 
