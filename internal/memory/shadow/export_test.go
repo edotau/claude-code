@@ -562,3 +562,35 @@ func TestMatchRowsKeepsEditedEntryWithoutID(t *testing.T) {
 		t.Fatalf("matchRows = %v, want [7 8]", got)
 	}
 }
+
+// A deleted-outside doc whose rendered text sits in an archive/ file is dropped; one with no archived copy is kept.
+func TestResolveDropsArchivedDeletedOutside(t *testing.T) {
+	root, _, db := setupShadowExport(t)
+	if _, err := memory.ExportGuardLocked(db, root); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "notes", "y.md")
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keep := range []bool{true, false} {
+		if !keep {
+			if err := os.MkdirAll(filepath.Join(root, "archive"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "archive", "notes-y-2026-12-02.md"), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.Remove(src)
+		if _, err := memory.ExportGuardLocked(db, root); err != nil {
+			t.Fatal(err)
+		}
+		out, err := resolveAll(db.(*exportDB), time.Now())
+		dropped := slices.ContainsFunc(out, func(s string) bool { return strings.HasPrefix(s, "dropped notes/y.md: archived in archive/") })
+		if err != nil || dropped == keep {
+			t.Fatalf("archived copy present=%v: resolve = %q (%v)", !keep, out, err)
+		}
+	}
+}
