@@ -75,7 +75,7 @@ var errSystemOneRequest = errors.New("bad request")
 // labels are the question's answer labels with their meanings: a score's labels are its level indexes.
 func (q soQuestion) labels() (names []string, meaning map[string]string, err error) {
 	switch q.Type {
-	case "choice", "noul", "bool":
+	case "choice", "noul":
 	case "score":
 		var levels []string
 		if err := json.Unmarshal(q.Criteria, &levels); err != nil || len(levels) == 0 {
@@ -181,7 +181,7 @@ func systemOneReply(reply []byte, qs map[string]soQuestion) ([]byte, error) {
 	if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
 		text = text[i : j+1] // a hosted model may fence its JSON
 	}
-	var probs map[string]map[string]float64
+	var probs map[string]map[string]*float64 // a pointer tells a null or missing probability from 0
 	if err := json.Unmarshal([]byte(text), &probs); err != nil {
 		return nil, errors.New(models.Haiku + " fallback: answer is not the asked JSON")
 	}
@@ -199,25 +199,25 @@ func systemOneReply(reply []byte, qs map[string]soQuestion) ([]byte, error) {
 }
 
 // soAnswer normalizes one question's label probabilities into Open-Jev's answer shape for its type.
-func soAnswer(q soQuestion, p map[string]float64) (map[string]any, error) {
+func soAnswer(q soQuestion, p map[string]*float64) (map[string]any, error) {
 	names, meaning, err := q.labels()
 	if err != nil {
 		return nil, err
 	}
 	sum := 0.0
 	for _, n := range names {
-		v, ok := p[n]
-		if !ok || v < 0 || v > 1 {
+		v := p[n]
+		if v == nil || *v < 0 || *v > 1 {
 			return nil, fmt.Errorf("no probability in [0,1] for label %q", n)
 		}
-		sum += v
+		sum += *v
 	}
 	if sum <= 0 {
 		return nil, errors.New("probabilities sum to 0")
 	}
 	norm, top, expect := make(map[string]float64, len(names)), names[0], 0.0
 	for i, n := range names {
-		norm[n] = p[n] / sum
+		norm[n] = *p[n] / sum
 		expect += float64(i) * norm[n]
 		if norm[n] > norm[top] {
 			top = n
@@ -226,7 +226,7 @@ func soAnswer(q soQuestion, p map[string]float64) (map[string]any, error) {
 	switch q.Type {
 	case "score":
 		return map[string]any{"type": "score", "score": expect, "probabilities": norm, "confidence": norm[top], "legend": meaning}, nil
-	case "noul", "bool":
+	case "noul":
 		return map[string]any{"type": "noul", "noul": norm["true"]}, nil
 	}
 	return map[string]any{"type": "choice", "choice": top, "probabilities": norm, "confidence": norm[top]}, nil
