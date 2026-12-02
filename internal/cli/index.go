@@ -292,10 +292,18 @@ func printOrphans(asJSON bool) int {
 	if err != nil {
 		return helptext.Fail("index search --orphans: %v", err)
 	}
-	var files []string
+	files := []string{}
+	seen := map[string]bool{}
 	for _, r := range instruction.Orphans(root, rows) {
-		if rel, err := filepath.Rel(root, r.File); err == nil {
-			files = append(files, filepath.ToSlash(rel))
+		p := filepath.ToSlash(r.File)
+		if filepath.IsAbs(r.File) {
+			if rel, err := filepath.Rel(root, r.File); err == nil {
+				p = filepath.ToSlash(rel)
+			}
+		}
+		if !seen[p] {
+			seen[p] = true
+			files = append(files, p)
 		}
 	}
 	if asJSON {

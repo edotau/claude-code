@@ -3,6 +3,7 @@ package docs
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -77,10 +78,14 @@ func workingFiles(dir string) []string {
 	if err != nil {
 		return nil
 	}
+	top, ok, err := proc.Git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil || !ok || len(top) == 0 {
+		return nil
+	}
 	var out []string
 	for _, f := range fields {
-		if len(f) > 3 {
-			out = append(out, f[3:])
+		if len(f) > 3 { // porcelain paths are relative to the repository root
+			out = append(out, filepath.Join(top[0], filepath.FromSlash(f[3:])))
 		}
 		if len(out) == 50 {
 			break

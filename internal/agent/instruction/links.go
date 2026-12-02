@@ -72,6 +72,9 @@ func proseLines(text string) []string {
 	for line := range strings.SplitSeq(text, "\n") {
 		t := strings.TrimSpace(line)
 		m := fenceMark(t)
+		if m != "" && fence == "" && m[0] == '`' && strings.Contains(t[len(m):], "`") {
+			m = "" // an inline triple-backtick span, not a fence
+		}
 		switch {
 		case m != "" && fence == "":
 			fence = m

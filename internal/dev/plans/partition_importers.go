@@ -23,7 +23,9 @@ type importerHit struct {
 }
 
 // importerContracts lists repo dirs outside touched whose non-test Go files import a touched package (one pass).
-func importerContracts(repoRoot string, touched []string) []wire.SubtreeContract {
+// budget is what is left of skeletonFileCap after the skeleton; once spent the scan stops and the result is
+// partial (only importers found so far are listed).
+func importerContracts(repoRoot string, touched []string, budget int) []wire.SubtreeContract {
 	mod := modulePath(repoRoot)
 	if mod == "" || len(touched) == 0 {
 		return nil
@@ -38,6 +40,9 @@ func importerContracts(repoRoot string, touched []string) []wire.SubtreeContract
 		if err != nil {
 			return nil
 		}
+		if budget <= 0 {
+			return filepath.SkipAll
+		}
 		if d.IsDir() {
 			if p != repoRoot && skipImporterDir(d.Name()) {
 				return filepath.SkipDir
@@ -45,6 +50,7 @@ func importerContracts(repoRoot string, touched []string) []wire.SubtreeContract
 			return nil
 		}
 		if rel, ok := importerFile(repoRoot, p, touched); ok {
+			budget--
 			recordImports(fset, p, rel, targets, hits)
 		}
 		return nil
@@ -114,8 +120,9 @@ func modulePath(repoRoot string) string {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if m, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
-			return strings.Trim(strings.TrimSpace(m), `"`)
+		line, _, _ := strings.Cut(sc.Text(), "//")
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "module" {
+			return strings.Trim(fields[1], `"`)
 		}
 	}
 	return ""

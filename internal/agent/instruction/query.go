@@ -158,7 +158,7 @@ func collectPathHits(ctx context.Context, db *sql.DB, opts QueryOptions, allowHa
 	return rows.Err()
 }
 
-// globSpecificity is a tie-break below 1.0: literal chars before the first wildcard, saturating at 100 chars.
+// globSpecificity is a tie-break below 1.0: literal chars before the first wildcard, saturating at 99 chars.
 func globSpecificity(glob string) float64 {
 	lit := len(glob)
 	if i := strings.IndexAny(glob, "*?[{"); i >= 0 {
@@ -213,7 +213,7 @@ func addLexicalHit(sec Section, score float64, hasPaths bool, out map[string]Hit
 	}
 	if cur, exists := out[key]; exists {
 		cur.Reason = "path+lexical"
-		cur.Score += min(adj, 5) // a lexical tie-break only: the path match stays the dominant signal
+		cur.Score += max(0, min(adj, 5)) // a lexical tie-break only: the path match stays the dominant signal
 		out[key] = cur
 		return false
 	}
@@ -465,7 +465,7 @@ func LogHits(event, session, source string, hits []Hit) {
 		return
 	}
 	if st, err := os.Stat(InjectionLog()); err == nil && st.Size() > injectionLogCap {
-		_ = os.Rename(InjectionLog(), InjectionLog()+".1") // one previous generation kept for the replay window
+		_ = os.Rename(InjectionLog(), InjectionLog()+".1") // one previous generation kept; ReplayEval replays it before the current log
 	}
 	f, err := os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -493,25 +493,27 @@ type ReplayStats struct {
 
 // ReplayEval replays the injection log: a section counts as used when a "used" record shares its session and key.
 func ReplayEval() (ReplayStats, error) {
-	raw, err := os.ReadFile(InjectionLog())
-	if errors.Is(err, fs.ErrNotExist) {
-		return ReplayStats{}, nil // nothing injected yet
-	}
-	if err != nil {
-		return ReplayStats{}, err
-	}
 	var recs []logRecord
 	used := map[string]bool{}
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		var r logRecord
-		if json.Unmarshal([]byte(line), &r) != nil {
-			continue
+	for _, path := range []string{InjectionLog() + ".1", InjectionLog()} {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // nothing rotated or injected yet
 		}
-		switch r.Event {
-		case "used":
-			used[r.Session+"\x00"+r.Key] = true
-		case "inject":
-			recs = append(recs, r)
+		if err != nil {
+			return ReplayStats{}, err
+		}
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			var r logRecord
+			if json.Unmarshal([]byte(line), &r) != nil {
+				continue
+			}
+			switch r.Event {
+			case "used":
+				used[r.Session+"\x00"+r.Key] = true
+			case "inject":
+				recs = append(recs, r)
+			}
 		}
 	}
 	var st ReplayStats

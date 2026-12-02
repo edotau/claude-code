@@ -190,10 +190,12 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 	}
 	byDir := map[string]*wire.SubtreeContract{}
 	fset := token.NewFileSet()
+	parsed := 0
 	for _, file := range files {
 		if path.Ext(file) != ".go" || !isCodeFile(file) {
 			continue
 		}
+		parsed++
 		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, filepath.FromSlash(file)), nil, parser.SkipObjectResolution)
 		if err != nil {
 			continue
@@ -212,7 +214,7 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		out = append(out, *byDir[dir]) // the model fills summary and invariants
 	}
-	return append(out, importerContracts(repoRoot, slices.Sorted(maps.Keys(byDir)))...)
+	return append(out, importerContracts(repoRoot, slices.Sorted(maps.Keys(byDir)), max(0, skeletonFileCap-parsed))...)
 }
 
 // exportedDecls cites each exported func and type of f as "[file:Name]".

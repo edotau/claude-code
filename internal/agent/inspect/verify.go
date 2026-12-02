@@ -122,7 +122,23 @@ func readHandback(path string) *wire.Handback {
 		return nil
 	}
 	defer f.Close()
+	var off int64
+	if st, err := f.Stat(); err == nil && st.Size() > verifyReadCap {
+		off = st.Size() - verifyReadCap
+	}
+	if off > 0 {
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return nil
+		}
+	}
 	buf, _ := io.ReadAll(io.LimitReader(f, verifyReadCap))
+	if off > 0 { // the tail starts mid-line: drop the partial first line
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			buf = buf[i+1:]
+		} else {
+			buf = nil
+		}
+	}
 	lines := bytes.Split(buf, []byte{'\n'})
 	for _, line := range slices.Backward(lines) {
 		if !bytes.Contains(line, []byte(`"type":"result"`)) {
