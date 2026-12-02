@@ -663,10 +663,24 @@ func reviewedPatch(st reviewFile) string {
 
 // patchOf is the patch id of tree's content against base, "" when it cannot be read.
 func patchOf(tree, base string) string {
+	return patchOfRange(tree, base, "HEAD")
+}
+
+// patchOfRange is the patch id of base..tip in tree, "" when it cannot be read.
+func patchOfRange(tree, base, tip string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), reviewedPatchWait)
 	defer cancel()
-	id, _ := review.NewStore(tree).PatchID(ctx, base, "HEAD")
+	id, _ := review.NewStore(tree).PatchID(ctx, base, tip)
 	return id
+}
+
+// snapshotPinned returns the patch id of base..head only when it matches the checkout before and after build.
+func snapshotPinned(root, base, head string, build func() error) (string, error) {
+	snap, err := snapshotAround(root, base, build)
+	if err != nil || snap == "" || head == "" || patchOfRange(root, base, head) != snap {
+		return "", err
+	}
+	return snap, nil
 }
 
 // reviewedPatchWait bounds the patch-id read after a round.
@@ -717,7 +731,7 @@ func openReview(ctx context.Context, root, cwd string, o ReviewOptions) (reviewF
 	if o.Commit != "" || o.PR { // those review one commit or a PR, not the whole checkout the fingerprint covers
 		err = build()
 	} else {
-		snap, err = snapshotAround(root, base, build)
+		snap, err = snapshotPinned(root, base, head, build)
 	}
 	if err != nil {
 		return reviewFile{}, nil, "", err
@@ -746,7 +760,11 @@ func resumeReview(ctx context.Context, root, cwd, id string) (reviewFile, []byte
 	st.Tree = cmp.Or(st.Tree, paths.CanonDeep(root))
 	st.headSHA, _ = headOf(ctx, root)
 	var patch []byte
-	snap, err := snapshotAround(root, cmp.Or(st.Base, st.Head), func() error { // a ledger from before Base holds its start in Head
+	pin := st.headSHA
+	if st.Base == st.Head {
+		pin = "" // uncommitted-scope ledger keeps the working-tree snapshot
+	}
+	snap, err := snapshotPinned(root, cmp.Or(st.Base, st.Head), pin, func() error { // a ledger from before Base holds its start in Head
 		out, ok := pinnedDiff(ctx, root, st.Base, st.headSHA)
 		if ok = ok && st.Base != st.Head; ok { // an uncommitted-scope ledger (Base is Head) keeps the working-tree diff
 			patch = []byte(out)
