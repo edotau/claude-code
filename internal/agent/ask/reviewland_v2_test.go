@@ -40,6 +40,9 @@ func runGitV2(t *testing.T, dir string, args ...string) string {
 
 func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
 	v2TplOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "v2review-tpl-*")
 		if err != nil {
@@ -59,9 +62,11 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 		for _, args := range [][]string{
 			{"init", "-q", "-b", "main"},
 			{"add", "."},
-			{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"},
+			{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"},
 		} {
-			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+			if out, err := cmd.CombinedOutput(); err != nil {
 				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
 				return
 			}
@@ -71,9 +76,6 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 	if v2TplErr != nil {
 		t.Fatal(v2TplErr)
 	}
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv("WORKTREE_ROOT", filepath.Join(tmp, "wt"))
 	mainDir = filepath.Join(tmp, "repo")
 	if err := hosttest.CopyTree(v2TplDir, mainDir); err != nil {
 		t.Fatal(err)
