@@ -47,16 +47,18 @@ func (m Manifest) triggered(command string) []string {
 	if len(m.Triggers) == 0 {
 		return nil
 	}
+	calls := commandCalls(command)
 	var out []string
-	for _, call := range commandCalls(command) {
-		for _, t := range m.Triggers {
-			if !slices.ContainsFunc(t.Commands, func(c string) bool { return call == c || strings.HasPrefix(call, c+" ") }) {
-				continue
-			}
-			for _, key := range t.Sections {
-				if !slices.Contains(out, key) {
-					out = append(out, key)
-				}
+	for _, t := range m.Triggers {
+		fires := slices.ContainsFunc(t.Commands, func(c string) bool {
+			want := strings.Fields(c)
+			return slices.ContainsFunc(calls, func(call []string) bool { // word by word: a quoted "commit --help" is one word
+				return len(call) >= len(want) && slices.Equal(call[:len(want)], want)
+			})
+		})
+		for _, key := range t.Sections {
+			if fires && !slices.Contains(out, key) {
+				out = append(out, key)
 			}
 		}
 	}
@@ -64,8 +66,8 @@ func (m Manifest) triggered(command string) []string {
 }
 
 // commandCalls is each command of a shell line as its words, quote-aware, without env assignments, rtk or -C <dir>.
-func commandCalls(command string) []string {
-	var out []string
+func commandCalls(command string) [][]string {
+	var out [][]string
 	for _, seg := range shell.Segments(command) {
 		f, _ := shell.Unwrap(shell.Tokens(seg), "")
 		f = slices.Clone(shell.DropRtk(f))
@@ -76,7 +78,7 @@ func commandCalls(command string) []string {
 			}
 		}
 		if len(f) > 0 {
-			out = append(out, strings.Join(f, " "))
+			out = append(out, f)
 		}
 	}
 	return out

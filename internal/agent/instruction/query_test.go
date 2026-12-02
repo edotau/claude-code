@@ -246,6 +246,8 @@ func TestCommandTriggers(t *testing.T) {
 		"FOO=1 go test ./internal/x 2>&1 | tail -3": "rules/testing-guidelines.md#Live first, then tests",
 		"echo git commit":                           "",
 		"echo 'example; go test ./...'":             "",
+		"git 'commit --help'":                       "",
+		"go test ./x && git commit -m y":            "rules/workflow-tree.md#LAST-MILE",
 		`git -C "/tmp/my repo" commit -m x`:         "rules/workflow-tree.md#LAST-MILE",
 		"rtk bypass git push origin main":           "rules/workflow-tree.md#LAST-MILE",
 		"git status --short":                        "",
@@ -259,7 +261,7 @@ func TestCommandTriggers(t *testing.T) {
 		if len(hits) > 0 {
 			got = hits[0].Key()
 		}
-		if got != want || len(hits) > 1 {
+		if got != want || len(hits) > 1 && !strings.Contains(cmd, "&&") {
 			t.Errorf("QueryCommand(%q) = %q (%d hits), want %q", cmd, got, len(hits), want)
 		}
 	}
