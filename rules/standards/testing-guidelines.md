@@ -67,7 +67,8 @@ collector are collapsed into it first.
 - **Gets one:** behaviour whose break would do damage: a parser, a merge that could lose data, a security boundary,
   a routing decision. One basic test per feature is optional, under 5 s (R21; a longer one needs the owner's yes),
   calling the real code (never a copy of its logic) and failing when that behaviour is removed; a test that still
-  passes then is deleted. Corner cases and per-bug regressions are proposed in the hand-back (the case, what it guards, its runtime), not written.
+  passes then is deleted. Corner cases and per-bug regressions are proposed in the hand-back (the case, what it
+  guards, its runtime), not written.
 - **Never gets one** (owner, 2026-11-26); check it live instead:
   - **Configuration and preference:** where a setting lives, a value the owner picked, a layout.
   - **Copies of an asset:** golden files, hash pins, copied template, help or notice text. Editing a config, template
