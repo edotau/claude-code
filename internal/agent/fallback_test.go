@@ -717,7 +717,6 @@ func TestFallbackYieldPreservesBatchForWorkspaceRetry(t *testing.T) {
 
 // An untyped local claude dispatch runs the brief's tier; a typed model, a claude pin or --host keep theirs.
 func TestClaudeTierOnUntypedDispatch(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	d := Dispatch{Agent: labelEngine{stubEngine{name: "claude"}}, keepCaller: true, unroutedDispatch: true}
 	brief := "Fix the typo in internal/agent/label.go."
@@ -743,7 +742,6 @@ func TestClaudeTierOnUntypedDispatch(t *testing.T) {
 }
 
 func TestGateModelCellQuota(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	eng := &fakeRunner{name: "gemini"}
 	disp := Dispatch{Agent: eng, Account: "google·antigravity"}

@@ -66,7 +66,7 @@ func tierPoolTestFixture(tb testing.TB) (*providers.Registry, *router.RouteTable
 
 func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 	vaulttest.Use(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	reg, table, rows := tierPoolTestFixture(t)
 	now := time.Now()
 	pool := TierPool(reg, table, rows, "deep", PoolAuto, now)
@@ -141,7 +141,7 @@ func TestTierPoolGroups(t *testing.T) {
 
 func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	vaulttest.Use(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	reg := &providers.Registry{Providers: map[string]*providers.Provider{
 		"sub-row": {Name: "sub-row", Provider: "anthropic", Protocol: providers.ProtocolAnthropic,
 			BaseURL: "https://sub.example.invalid", Models: map[string]string{models.Opus: "claude-opus-5-5"}},

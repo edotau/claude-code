@@ -23,7 +23,7 @@ func waitRecord(t *testing.T, id, status string) Record {
 
 // Wait returns rows in id order, blocks on a running dispatch until it settles, and reports an error as its own state.
 func TestWaitSettlesEveryDispatchInOrder(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	waitRecord(t, "w-ok", "ok")
 	waitRecord(t, "w-err", "error")
 	late := waitRecord(t, "w-late", "running")
@@ -46,7 +46,7 @@ func TestWaitSettlesEveryDispatchInOrder(t *testing.T) {
 
 // A dispatch still running at the deadline is marked timeout; an unknown id fails before any wait.
 func TestWaitTimeoutAndUnknownID(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	waitRecord(t, "w-run", "running")
 	got, err := Wait(context.Background(), []string{"w-run"}, 50*time.Millisecond, 10*time.Millisecond)
 	if err != nil || got[0].State != WaitTimeout {
@@ -82,7 +82,7 @@ func TestWaitExitSeparatesTimeoutFromFailure(t *testing.T) {
 }
 
 func TestWaitSurfacesCutoffLostAndTimeoutClassification(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	stalled := waitRecord(t, "w-stall", "stalled")
 	stalled.BudgetKind = "idle"
 	_ = stalled.Save()

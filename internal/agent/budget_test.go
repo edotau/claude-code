@@ -74,7 +74,7 @@ func TestBudgetRecordRoundTripAndHandback(t *testing.T) {
 }
 
 func TestBudgetCutoffNotMovedOrFiled(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	rec := Record{ID: "d-2", Agent: "pi", Request: RunOptions{Prompt: "p"}}
 	err := retry.WithBudget(context.DeadlineExceeded, retry.BudgetDeadline)
 	rec.Finish(wire.Result{}, err, 0)

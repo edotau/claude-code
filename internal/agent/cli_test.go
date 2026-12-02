@@ -76,7 +76,6 @@ func TestRunEventStreamPanicStopsHeartbeat(t *testing.T) {
 
 // vendorTargetBase honors the request's model alias; ResolveVendorTarget always returns the session's opus alias.
 func TestVendorTargetBaseDiffersFromResolveTargetOnTier(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	reg, err := providers.Load()
 	if err != nil {
@@ -204,7 +203,6 @@ func TestResolveTargetCanonicalIDTakesTheTierPin(t *testing.T) {
 
 // An untyped opencode run on a Databricks row runs the brief's tier: a typo fix and an audit run different models.
 func TestRoutedModelRunsTaskTier(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
 	reg, err := providers.Load()
@@ -295,7 +293,6 @@ func TestIdleReaderStampsFirstEventOnce(t *testing.T) {
 }
 
 func TestPrepareNotesHopModelOnRunningRecord(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	rec := NewRecord("codex", RunOptions{Prompt: "p"}, time.Now())
 	if err := rec.Save(); err != nil {

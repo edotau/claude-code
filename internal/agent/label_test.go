@@ -57,7 +57,6 @@ func TestLadderHopIsTheRunModel(t *testing.T) {
 }
 
 func TestStoredPoolPinWorkspace(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	reg := &providers.Registry{Providers: map[string]*providers.Provider{
 		"a-unsigned": {Name: "a-unsigned", Provider: "databricks", Preset: "databricks", Auth: providers.Auth{Type: providers.AuthOAuth}},
@@ -249,7 +248,6 @@ func crossFamily(t testing.TB) (claude, other string) {
 // autoFixture loads autoOverlay and listings: dev full, qa below deep, xf a cross-family pair, ax unknowns, prod none.
 func autoFixture(t testing.TB) (*providers.Registry, []string, []string) {
 	t.Helper()
-	setConfigDir(t)
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", autoOverlay)
 	reg, err := providers.Load()
@@ -378,7 +376,6 @@ func TestResolveRunAskedAuto(t *testing.T) {
 
 // Under auto a hop keeps its cell's row but not its model; an alias cell stays the classifier's alias.
 func TestDispatchRequestAutoCell(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	d := Dispatch{Agent: labelEngine{stubEngine{name: "opencode"}}, Model: "databricks-claude-sonnet-5-5", Route: route.Route{Provider: "databricks", Profile: "qa"}}
 	brief := deepBrief

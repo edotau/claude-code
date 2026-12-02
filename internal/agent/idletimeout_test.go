@@ -62,7 +62,7 @@ func TestIdleTimeoutTokenFlowKeepsRunAlive(t *testing.T) {
 
 // The ledger poll pulses a watch only for its own dispatch's entries (read off the window's end, so no timing).
 func TestTokenFeedPollFollowsOwnDispatch(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	ctx, feed := withTokenFeed(context.Background())
 	w := NewIdleTimeout("x", time.Hour, func() {})
 	defer w.Stop()

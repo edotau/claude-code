@@ -192,7 +192,7 @@ func assertBriefPaths(t *testing.T, paths <-chan string, allocations int) {
 }
 
 func TestBriefDropsRTKLineInCodeMode(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	input := BriefInput{Task: "t", Owned: []string{"/tmp/a.go"}, Verify: "go test ./x"}
 	for mode, want := range map[string]bool{"": true, "on": false} {
 		t.Setenv(rtkwrap.CodemodeEnv, mode)
@@ -208,7 +208,7 @@ func TestBriefDropsRTKLineInCodeMode(t *testing.T) {
 
 // A brief is readable only by the exact session that wrote it; no id that is a suffix of another's matches.
 func TestReadOwnBriefSessionSuffixCollisions(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	t.Setenv("TMPDIR", t.TempDir())
 	sessions := []string{"sess-1", "1", "-1", "", "nosession", "a-sess-1", "sess-1-"}
 	for _, owner := range sessions {
@@ -227,7 +227,7 @@ func TestReadOwnBriefSessionSuffixCollisions(t *testing.T) {
 
 // A brief of exactly briefReadMax bytes is written and read back; one byte more is refused.
 func TestWriteBriefSizeLimit(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	t.Setenv("TMPDIR", t.TempDir())
 	path, err := WriteBrief(SessionBriefName("codex", "s"), strings.Repeat("a", briefReadMax))
 	if err != nil {
@@ -243,7 +243,7 @@ func TestWriteBriefSizeLimit(t *testing.T) {
 
 // A symlink at a hook-named brief path is refused even when its target is a regular file.
 func TestReadOwnBriefRefusesSymlink(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	t.Setenv("TMPDIR", t.TempDir())
 	path, err := WriteBrief(SessionBriefName("codex", "s"), "real")
 	if err != nil {
@@ -266,7 +266,7 @@ func TestReadOwnBriefRefusesSymlink(t *testing.T) {
 
 // A FIFO at a session brief path is refused without blocking on an open with no writer.
 func TestReadOwnBriefRefusesFIFO(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	t.Setenv("TMPDIR", t.TempDir())
 	path, err := WriteBrief(SessionBriefName("codex", "s"), "real")
 	if err != nil {
@@ -291,7 +291,7 @@ func TestReadOwnBriefRefusesFIFO(t *testing.T) {
 }
 
 func TestBriefHeaderFieldsAndRoles(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	wantRoles := []string{"implementer", "researcher", "plan-reviewer", "lane-leaf", "sub-orchestrator"}
 	if got := RoleIDs(); !reflect.DeepEqual(got, wantRoles) {
 		t.Fatalf("RoleIDs = %q, want %q", got, wantRoles)

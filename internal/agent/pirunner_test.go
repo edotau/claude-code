@@ -239,7 +239,6 @@ func TestWithPiClaudeHopPin(t *testing.T) {
 
 // Any one of the overlay, the process env and the vault setting a fallback mode ends the default.
 func TestPlanPolicySources(t *testing.T) {
-	setConfigDir(t)
 	vaulttest.Use(t)
 	ctx := context.Background()
 	o := RunOptions{Agent: "pi", Fallback: route.FallbackNone, FallbackDefaulted: true}
@@ -299,7 +298,6 @@ func planTestChain(ctx context.Context, q RouteReq, c Chain) Chain {
 func plannedRunnerFixture(t *testing.T) (*providers.Registry, context.Context) {
 	t.Helper()
 	setLocalStage(t, "off")
-	setConfigDir(t)
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{
  "workspace-a":{"auth":{"type":"key","command":"echo test-token"},"host":"https://workspace-a.example","preset":"databricks"},

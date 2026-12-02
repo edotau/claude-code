@@ -623,7 +623,6 @@ const familyRows = `{"routing":{"servedAware":true},"providers":{"databricks":{"
 // familyEnv seeds dev listing 6.1 and 6.2 Sol and Astra plus Claude, and counts reads of the Copilot list.
 func familyEnv(t *testing.T) (*providers.Registry, *int) {
 	t.Helper()
-	setConfigDir(t)
 	vaulttest.Use(t)
 	t.Setenv("HOME", t.TempDir())
 	vaulttest.Put(t, vault.Overlay, "providers", familyRows)

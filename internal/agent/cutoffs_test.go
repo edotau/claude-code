@@ -9,7 +9,7 @@ import (
 
 // A cut-off run is filed under its task hash, an hour-old entry is pruned on the next write, and a success clears it.
 func TestNoteCutoffWritesPrunesAndClears(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	mk := func(id, prompt string) Record {
 		return Record{ID: id, Agent: "codex", Request: RunOptions{Model: "m", Prompt: prompt}}
@@ -58,7 +58,7 @@ func TestCutoffKeyAutoMatchesFoldedRecord(t *testing.T) {
 
 // A success clears only the entry it saw: a newer cutoff of the same task, written since, stays.
 func TestClearCutoffKeepsNewerEntry(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	r := Record{ID: "newer", Agent: "codex", Request: RunOptions{Model: "m", Prompt: "a"}}
 	r.Finish(wire.Result{}, ErrStalled, 0)

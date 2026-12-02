@@ -22,16 +22,9 @@ func stubResend(t *testing.T, f func(*exec.Cmd) ([]byte, error)) {
 	t.Cleanup(func() { resendOutput = old })
 }
 
-func saveRec(t *testing.T, r Record) {
-	t.Helper()
-	if err := r.Save(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestResendReturnsNewID(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	saveRec(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
+	setConfigDir(t)
+	fixtureRecord(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
 	var args, env []string
 	stubResend(t, func(c *exec.Cmd) ([]byte, error) {
 		args, env = c.Args, c.Env
@@ -57,7 +50,7 @@ func deadRunning(t *testing.T, edit func(*Record)) Record {
 	if edit != nil {
 		edit(&rec)
 	}
-	saveRec(t, rec)
+	fixtureRecord(t, rec)
 	return rec
 }
 
@@ -662,8 +655,8 @@ func TestClearedClaimSnapshotPreservesNewAdoption(t *testing.T) {
 }
 
 func TestResendIgnoresDeadResumedMarker(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	saveRec(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
+	setConfigDir(t)
+	fixtureRecord(t, Record{ID: "h-1", Parent: "p-1", Status: "failed", Time: time.Now()})
 	stubResend(t, func(*exec.Cmd) ([]byte, error) { return nil, errors.New("boom") })
 	if err := os.MkdirAll(WatchDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -671,11 +664,11 @@ func TestResendIgnoresDeadResumedMarker(t *testing.T) {
 	if err := os.WriteFile(WatchMarker("resumed", "h-1"), []byte("h-3"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	saveRec(t, Record{ID: "h-3", Status: "failed", Time: time.Now()})
+	fixtureRecord(t, Record{ID: "h-3", Status: "failed", Time: time.Now()})
 	if got, err := Resend(context.Background(), "h-1"); err == nil {
 		t.Fatalf("Resend = %q, nil; want an error for a dead marker target", got)
 	}
-	saveRec(t, Record{ID: "h-3", Status: wire.StatusOK, Time: time.Now()})
+	fixtureRecord(t, Record{ID: "h-3", Status: wire.StatusOK, Time: time.Now()})
 	if got, err := Resend(context.Background(), "h-1"); err != nil || got != "h-3" {
 		t.Fatalf("Resend = %q, %v; want h-3", got, err)
 	}

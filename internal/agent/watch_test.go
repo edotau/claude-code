@@ -65,7 +65,7 @@ func TestWatchRunningExcludesStaleAndFinished(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			setConfigDir(t)
 			stubAlive(t, c.alive)
 			r := watchRec(t, c.status, "TASK ID: "+c.name, c.age, c.silence)
 			if c.resumed {
@@ -116,7 +116,7 @@ func TestClassifyRunningJobs(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			setConfigDir(t)
 			stubAlive(t, c.alive)
 			got, _ := classifyJob(watchRec(t, "running", c.prompt, c.age, c.silence), watchT0, lim, c.rel)
 			if got.Reason != c.want {
@@ -127,7 +127,7 @@ func TestClassifyRunningJobs(t *testing.T) {
 }
 
 func TestDeadJobNextCommand(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	stubAlive(t, false)
 	r := watchRec(t, "running", "x", time.Minute, 0)
 	got, _ := classifyJob(r, watchT0, WatchLimits{Age: time.Hour, Silence: time.Hour}, relayState{})
@@ -180,7 +180,7 @@ func TestClassifyFinishedJobs(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			setConfigDir(t)
 			r := ended(t, c.ago)
 			if c.edit != nil {
 				r = c.edit(r)
@@ -197,7 +197,7 @@ func TestClassifyFinishedJobs(t *testing.T) {
 }
 
 func TestOwnedJobsFollowResumes(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	orig := Record{ID: "20261116T110000.000-codex", Owner: 77}
 	resumed := Record{ID: "20261116T110500.000-codex", Owner: 9001} // launched by the hook process
 	other := Record{ID: "20261116T111000.000-codex", Owner: 9002}

@@ -9,7 +9,7 @@ import (
 )
 
 func TestForwardEvents(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	const parent = "20261123T010000.000-codex"
 	child := Record{ID: "20261123T010000.001-codex", Parent: parent, Agent: "codex", Status: "ok"}
 	if err := child.Save(); err != nil {

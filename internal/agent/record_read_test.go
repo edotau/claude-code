@@ -170,7 +170,7 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	r2 := saveRunning(t, "claude", "two", base.Add(time.Minute))
 	wantRunning(t, []string{r2.ID, r1.ID})
 	r1.Status = wire.StatusOK
-	saveRecordForTest(t, r1)
+	fixtureRecord(t, r1)
 	wantNoMarker(t, dir, r1.ID)
 	// Stale marker (record finished on disk without Save) is lazily unlinked by RunningRecent.
 	if err := os.WriteFile(markerPath(dir, r1.ID), nil, 0o600); err != nil {
@@ -223,7 +223,7 @@ func TestSaveDoesNotCertifyStaleIndex(t *testing.T) {
 	}
 	blockMarker(t, dir, r.ID)
 	r.Request.Prompt = "changed"
-	saveRecordForTest(t, r)
+	fixtureRecord(t, r)
 	if _, err := os.Stat(indexedPath(dir)); !os.IsNotExist(err) {
 		t.Fatalf("failed marker write left .indexed: %v", err)
 	}
@@ -278,7 +278,7 @@ func writeEncodedRaw(t *testing.T, r Record, status string) {
 func saveRunning(t *testing.T, agentName, prompt string, at time.Time) Record {
 	t.Helper()
 	r := NewRecord(agentName, RunOptions{Prompt: prompt}, at)
-	saveRecordForTest(t, r)
+	fixtureRecord(t, r)
 	return r
 }
 
@@ -349,7 +349,7 @@ func wantRawSaveDropsIndex(t *testing.T, dir string, r Record) {
 		t.Fatal(err)
 	}
 	r.Request.Prompt = "again"
-	saveRecordForTest(t, r)
+	fixtureRecord(t, r)
 	if _, err := os.Stat(indexedPath(dir)); !os.IsNotExist(err) {
 		t.Fatalf("Save certified a stale index over raw fixture: %v", err)
 	}

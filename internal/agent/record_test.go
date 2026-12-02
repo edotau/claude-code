@@ -38,7 +38,7 @@ func TestDispatchRecordLifecycleAndPrune(t *testing.T) {
 	setConfigDir(t)
 	base := time.Date(2026, 10, 16, 21, 0, 0, 0, time.UTC)
 	r := NewRecord("codex", RunOptions{Prompt: "p", Tools: true}, base)
-	saveRecordForTest(t, r)
+	fixtureRecord(t, r)
 	if got, _ := LoadRecord("20261016T210000"); got.Status != "running" || got.Request.Prompt != "p" || !got.Request.Tools {
 		t.Fatalf("running record = %+v", got)
 	}
@@ -86,22 +86,22 @@ func TestPruneDispatchesSkipsActiveBackgroundRecord(t *testing.T) {
 	// active sits 2nd-oldest so the prune walk reaches it before excess runs out; without the guard it would go.
 	finished := NewRecord("codex", RunOptions{Prompt: "old"}, base)
 	finished.Status = "ok"
-	saveRecordForTest(t, finished)
+	fixtureRecord(t, finished)
 
 	active := NewRecord("codex", RunOptions{Prompt: "bg"}, base.Add(time.Minute))
 	active.Log = filepath.Join(paths.DispatchDir(), active.ID+".log")
 	active.PID = cmd.Process.Pid
-	saveRecordForTest(t, active)
+	fixtureRecord(t, active)
 
 	trigger1 := NewRecord("codex", RunOptions{Prompt: "newer"}, base.Add(2*time.Minute))
 	trigger1.Status = "ok"
-	saveRecordForTest(t, trigger1)
+	fixtureRecord(t, trigger1)
 
 	savePruneRecords(t, base.Add(3*time.Minute), dispatchPruneMargin-1)
 	// Cross the margin so trigger1 must be pruned in active's place.
 	trigger2 := NewRecord("codex", RunOptions{Prompt: "newest"}, base.Add(time.Duration(dispatchPruneMargin+2)*time.Minute))
 	trigger2.Status = "ok"
-	saveRecordForTest(t, trigger2)
+	fixtureRecord(t, trigger2)
 
 	assertBackgroundPruneRecords(t, finished, active, trigger1, trigger2)
 }
@@ -761,7 +761,7 @@ func prefilterOracle(keep func(Record) bool) []string {
 }
 
 func TestClaimJobExactlyOneWinner(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	rec := ClaimRecord("codex", RunOptions{Prompt: "p"}, time.Now())
 	if err := rec.Save(); err != nil {
 		t.Fatal(err)
@@ -788,7 +788,7 @@ func TestClaimJobExactlyOneWinner(t *testing.T) {
 }
 
 func TestClaimJobReclaimsDeadRunner(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	rec := ClaimRecord("codex", RunOptions{Prompt: "p"}, time.Now())
 	rec.PID = 1 << 30 // no such process
 	if err := rec.Save(); err != nil {
@@ -842,7 +842,7 @@ func TestOldRecordLoadsWithoutOutcomeFields(t *testing.T) {
 
 // A refused-before-launch ask leaves one failed record whose only attempt never started.
 func TestRecordRefusalSavesNotStartedAttempt(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	setConfigDir(t)
 	RecordRefusal("opencode", RunOptions{Model: "typed-model"}, nil, errors.New("not served"))
 	recs, err := ReadRecent(5)
 	if err != nil || len(recs) != 1 {
@@ -925,13 +925,6 @@ func TestTallyGeminiToolProgress(t *testing.T) {
 	}
 }
 
-func saveRecordForTest(t *testing.T, r Record) {
-	t.Helper()
-	if err := r.Save(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // claimRecord pre-creates the file, so Save never prunes; finishSave must.
 func TestFinishSavePrunesClaimedRecords(t *testing.T) {
 	setConfigDir(t)
@@ -939,13 +932,13 @@ func TestFinishSavePrunesClaimedRecords(t *testing.T) {
 	base := time.Date(2026, 10, 16, 21, 0, 0, 0, time.UTC)
 	active := ClaimRecord("codex", RunOptions{Prompt: "running"}, base)
 	active.PID = os.Getpid()
-	saveRecordForTest(t, active)
+	fixtureRecord(t, active)
 	first := ClaimRecord("codex", RunOptions{Prompt: "done"}, base.Add(time.Minute))
 	first.Status = "ok"
 	for i := 2; i <= dispatchKeep+dispatchPruneMargin; i++ {
 		rec := ClaimRecord("codex", RunOptions{Prompt: "done"}, base.Add(time.Duration(i)*time.Minute))
 		rec.Status = "ok"
-		saveRecordForTest(t, rec)
+		fixtureRecord(t, rec)
 	}
 	if err := os.WriteFile(first.EventsPath(), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -970,12 +963,12 @@ func TestFinishingRecordSurvivesItsOwnPrune(t *testing.T) {
 	keep(t, 1)
 	resumed := NewRecord("codex", RunOptions{Prompt: "p"}, base)
 	resumed.Status = "ok"
-	saveRecordForTest(t, resumed)
+	fixtureRecord(t, resumed)
 	savePruneRecords(t, base.Add(time.Minute), dispatchKeep+dispatchPruneMargin)
 	if _, err := LoadRecord(resumed.ID); err == nil {
 		t.Fatal("setup: the oldest record should have been pruned by newer saves")
 	}
-	saveRecordForTest(t, resumed)
+	fixtureRecord(t, resumed)
 	pruneDispatches(paths.DispatchDir(), resumed.ID)
 	if _, err := LoadRecord(resumed.ID); err != nil {
 		t.Fatalf("the finishing record was pruned: %v", err)
@@ -1102,14 +1095,14 @@ func TestNoteAccountMovesRunningRecord(t *testing.T) {
 	setConfigDir(t)
 	rec := ClaimRecord("codex", RunOptions{}, time.Now())
 	rec.Account = "databricks·dev"
-	saveRecordForTest(t, rec)
+	fixtureRecord(t, rec)
 	ctx := withDispatchID(context.Background(), rec.ID, 0)
 	noteAccount(ctx, "databricks·qa", nil)
 	if got, _ := LoadRecord(rec.ID); got.Account != "databricks·qa" {
 		t.Fatalf("account = %q, want databricks·qa", got.Account)
 	}
 	rec.Status, rec.Account = "ok", "databricks·qa"
-	saveRecordForTest(t, rec)
+	fixtureRecord(t, rec)
 	noteAccount(ctx, "databricks·prod", nil)
 	if got, _ := LoadRecord(rec.ID); got.Account != "databricks·qa" {
 		t.Fatalf("finished record re-charged to %q", got.Account)
@@ -1122,7 +1115,7 @@ func TestRecordActivityStopsBeforeFinish(t *testing.T) {
 	activityEvery = 5 * time.Millisecond
 	t.Cleanup(func() { activityEvery = old })
 	rec := NewRecord("codex", RunOptions{}, time.Now())
-	saveRecordForTest(t, rec)
+	fixtureRecord(t, rec)
 	tl := &tally{Sink: wire.Discard, live: startActivity(rec.ID, nil)}
 	t.Cleanup(tl.live.close)
 	usage := wire.Usage{InputTokens: 12, OutputTokens: 3}
@@ -1132,7 +1125,7 @@ func TestRecordActivityStopsBeforeFinish(t *testing.T) {
 	waitRecordActivity(t, rec.ID, usage)
 	tl.live.close()
 	rec.Finish(wire.Result{}, nil, time.Second)
-	saveRecordForTest(t, rec)
+	fixtureRecord(t, rec)
 	if err := tl.Emit(wire.Event{Type: wire.EventToolUse}); err != nil {
 		t.Fatal(err)
 	}
@@ -1211,7 +1204,7 @@ func proxyRecord(t *testing.T, i int) Record {
 	t.Helper()
 	r := benchAskRecord(time.Date(2026, 11, 24, 10, 0, i, 0, time.UTC), 0)
 	r.PID = os.Getpid()
-	saveRecordForTest(t, r)
+	fixtureRecord(t, r)
 	return r
 }
 
@@ -1237,7 +1230,7 @@ func TestFinishKeepsProxyOfLiveSessionWithoutTransport(t *testing.T) {
 			NoteProxy(r.ID, tc.next)
 		}
 		r.Finish(wire.Result{Transport: tc.transport}, nil, time.Second)
-		saveRecordForTest(t, r)
+		fixtureRecord(t, r)
 		got, err := LoadRecord(r.ID)
 		if err != nil || got.Proxy != tc.want {
 			t.Fatalf("case %d: proxy = %q, err %v; want %q", i, got.Proxy, err, tc.want)
