@@ -37,7 +37,7 @@ Measurement and test scope: [quality.md](../../../rules/standards/quality.md) an
 - Detached work uses `WithoutCancel` to keep values, with its own timeout. `AfterFunc` runs in a separate goroutine;
   stop its callback on successful completion. HTTP shutdown is in [services.md](services.md#graceful-shutdown).
 - Context values are immutable request metadata, not config or dependencies; use a private key type and typed accessors.
-  Harness per-run values are owned by [go.md](../../../rules/harness/go.md#style-and-lint).
+  Harness per-run values are owned by [go.md](../../../docs/reference/languages.md#style-and-lint).
 - Do not log expected cancellation as failure. CPU loops and blocking sends need cancellation checks; callers of
   context-aware APIs need no redundant polling.
 

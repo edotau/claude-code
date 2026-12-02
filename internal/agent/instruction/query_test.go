@@ -8,8 +8,9 @@ import (
 func TestRebuildDBAndDenseSearch(t *testing.T) {
 	root := t.TempDir()
 	writeRel(t, root, "internal/assets/agent/relays.json", "[]\n")
-	writeRel(t, root, "rules/software/python/coding-style.md",
-		"---\nwhen: writing Python code\npaths:\n  - \"**/*.py\"\n---\n# Python Style\n\n## Naming\nNo leading underscores.\n```python\n## not a heading inside fence\nx = 1\n```\n")
+	writeRel(t, root, ManifestRelPath, "{\"version\":1,\"overrides\":{\"docs/reference/languages.md\":{\"sections\":{\"Python\":{\"paths\":[\"**/*.py\"]}}}}}\n")
+	writeRel(t, root, "docs/reference/languages.md",
+		"---\nwhen: writing code\n---\n# Languages\n\n## Python\n\nNo leading underscores.\n```python\n## not a heading inside fence\nx = 1\n```\n")
 	writeRel(t, root, "skills/evaluate-code/SKILL.md",
 		"---\nname: evaluate-code\ndescription: Review diffs and fix bar.\n---\n# Evaluate\n\n## Review loop\nRun 2 other-family reviewers.\n")
 	stats, err := RebuildDB(root, false)

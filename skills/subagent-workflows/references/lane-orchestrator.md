@@ -84,8 +84,8 @@ Everything converges in the worktree before it merges onto the source branch; th
 - **Edits to existing code** still own the real file, one leaf per file.
 - **Fold before merge.** One fold leaf moves each unit into its home file, deletes the unit files, and resolves two
   units changing the same code as a branch conflict, keeping both intents; give it every brief, not only the diffs.
-- **Never commit a unit file.** It breaks the one-test-file-per-source rule (`rules/harness/go.md`); the gate catches
-  one left behind.
+- **Never commit a unit file.** It breaks the one-test-file-per-source rule (`docs/reference/languages.md` → Go); the
+  gate catches one left behind.
 - A repair leaf edits only the test file and never edits source an editor leaf owns (test rule: `quality.md` →
   Verification Order step 3).
 

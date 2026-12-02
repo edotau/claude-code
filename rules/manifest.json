@@ -12,11 +12,12 @@
       "glob": "rules/standards/*.md",
       "tier": "core",
       "scope": "global",
-      "priority": 100
+      "priority": 100,
+      "native": true
     },
     {
-      "glob": "rules/software/**/*.md",
-      "tier": "path",
+      "glob": "docs/reference/languages.md",
+      "tier": "path-only",
       "scope": "global",
       "priority": 90
     },
@@ -24,7 +25,8 @@
       "glob": "rules/harness/*.md",
       "tier": "path",
       "scope": "harness",
-      "priority": 80
+      "priority": 80,
+      "native": true
     },
     {
       "glob": "skills/*/SKILL.md",
@@ -38,7 +40,7 @@
       "tier": "recall",
       "scope": "global",
       "priority": 60,
-      "exclude": ["skills/synced/**"]
+      "exclude": ["skills/synced/**", "skills/golang/references/**"]
     }
   ],
   "role_topics": {
@@ -49,6 +51,15 @@
     "sub-orchestrator": ["package-contracts", "lane-orchestrator", "dispatch", "subagent-workflows"]
   },
   "overrides": {
+    "docs/reference/languages.md": {
+      "sections": {
+        "Go": { "paths": ["internal/**/*.go", "cmd/claude-code/**"], "scope": "harness" },
+        "Python": { "paths": ["**/*.py", "**/*.pyi"] },
+        "TypeScript": {
+          "paths": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/package.json", "**/vitest.config.*"]
+        }
+      }
+    },
     "rules/standards/testing-guidelines.md": {
       "tier": "path",
       "tags": ["testing", "head-test", "live-check", "fixtures", "repair"]

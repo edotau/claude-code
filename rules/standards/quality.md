@@ -1,6 +1,6 @@
 # Quality and Writing Standards
 
-Language specifics: `rules/software/<lang>/` (Go: `rules/harness/go.md`).
+Language specifics: `docs/reference/languages.md` (one section per language, injected by path).
 
 ## Rules
 

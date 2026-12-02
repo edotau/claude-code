@@ -3,14 +3,12 @@ name: golang
 description: >-
   Go gotchas and design decisions for writing, reviewing and debugging Go code: concurrency, errors, performance,
   tooling and services. Use for Go tasks; not for non-Go code.
-metadata:
-  paths: "**/*.go"
 ---
 
 # Go
 
 Load the reference for the task, two at most. Project rules win; in the claude-code harness use
-[rules/harness/go.md](../../rules/harness/go.md) for layout, CLI text, tests, lint and dependency API checks.
+[languages.md → Go](../../docs/reference/languages.md#go) for layout, CLI text, tests, lint and dependency API checks.
 Verification order: `rules/standards/quality.md` → Verification Order.
 
 | Task | Reference |

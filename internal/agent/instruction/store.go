@@ -1,6 +1,7 @@
 package instruction
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -36,7 +37,7 @@ type Section struct {
 	File     string   `json:"file"`
 	Heading  string   `json:"heading"`
 	Title    string   `json:"title"`
-	Tier     string   `json:"tier"`
+	Tier     Tier     `json:"tier"`
 	Scope    string   `json:"scope"`
 	Globs    []string `json:"globs,omitempty"`
 	Tags     string   `json:"tags,omitempty"`
@@ -169,13 +170,21 @@ func collectSections(root string, m Manifest, mHash string) ([]Section, int, str
 		_, _ = h.Write(raw)
 		_, _ = h.Write([]byte("\x00"))
 		fm, body := textutil.ParseFrontmatter(string(raw))
-		out = append(out, ChunkMarkdown(rel, body, fm, specs[rel], ov)...)
+		for _, sec := range ChunkMarkdown(rel, body, fm, specs[rel], ov) {
+			so, ok := ov.Sections[sec.Heading]
+			if ok {
+				sec = applySectionOverride(sec, so)
+			}
+			if !so.Skip {
+				out = append(out, sec)
+			}
+		}
 	}
 	return out, filesCount, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func resolveManifestFiles(root string, m Manifest) ([]string, map[string]SourceSpec, error) {
-	all, err := walkMarkdown(root)
+	all, err := walkMarkdown(root, m.roots())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -197,10 +206,10 @@ func resolveManifestFiles(root string, m Manifest) ([]string, map[string]SourceS
 	return order, picked, nil
 }
 
-func walkMarkdown(root string) ([]string, error) {
+func walkMarkdown(root string, tops []string) ([]string, error) {
 	var out []string
-	for _, top := range []string{"rules", "skills"} {
-		base := filepath.Join(root, top)
+	for _, top := range tops {
+		base := filepath.Join(root, filepath.FromSlash(top))
 		if !paths.IsDir(base) {
 			continue
 		}
@@ -287,6 +296,20 @@ func buildSectionMeta(rel string, fm map[string]any, src SourceSpec, ov Override
 		File: rel, Tier: tier, Scope: scope, Globs: globs,
 		Tags: strings.Join(ov.Tags, " "), WhenText: whenText, Priority: prio,
 	}
+}
+
+// applySectionOverride lets a "<file>#<heading>" override scope one section: its paths, scope, tier, priority, tags.
+func applySectionOverride(sec Section, ov SectionOverride) Section {
+	if len(ov.Paths) > 0 {
+		sec.Globs = ov.Paths
+	}
+	sec.Scope = cmp.Or(ov.Scope, sec.Scope)
+	sec.Tier = cmp.Or(ov.Tier, sec.Tier)
+	sec.Priority = cmp.Or(ov.Priority, sec.Priority)
+	if len(ov.Tags) > 0 {
+		sec.Tags = strings.Join(ov.Tags, " ")
+	}
+	return sec
 }
 
 type mdChunk struct{ heading, body string }

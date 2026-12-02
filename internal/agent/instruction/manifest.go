@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,23 +41,40 @@ type Budgets struct {
 	MaxSections int `json:"max_sections"`
 }
 
+// Tier says how a section reaches context.
+type Tier string
+
+const (
+	TierCore     Tier = "core"      // always loaded
+	TierPath     Tier = "path"      // matched by edited-file globs and by prompt words
+	TierPathOnly Tier = "path-only" // matched by edited-file globs only, never by prompt words
+	TierRecall   Tier = "recall"    // matched by prompt words
+)
+
 // SourceSpec selects one group of markdown files and assigns default tier, scope and priority.
 type SourceSpec struct {
 	Glob     string   `json:"glob"`
-	Tier     string   `json:"tier"`
+	Tier     Tier     `json:"tier"`
 	Scope    string   `json:"scope,omitempty"`
 	Priority int      `json:"priority,omitempty"`
 	Exclude  []string `json:"exclude,omitempty"`
+	Native   bool     `json:"native,omitempty"` // Claude Code loads these files itself; the path hook skips them for Claude
 }
 
-// Override refines indexing metadata for one repo-relative markdown file.
-type Override struct {
-	Tier     string   `json:"tier,omitempty"`
+// SectionOverride refines indexing metadata for one file, or for one of its ## sections.
+type SectionOverride struct {
+	Tier     Tier     `json:"tier,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
 	Priority int      `json:"priority,omitempty"`
 	Tags     []string `json:"tags,omitempty"`
 	Paths    []string `json:"paths,omitempty"`
 	Skip     bool     `json:"skip,omitempty"`
+}
+
+// Override refines one repo-relative markdown file; Sections, keyed by ## heading, scope single sections.
+type Override struct {
+	SectionOverride
+	Sections map[string]SectionOverride `json:"sections,omitempty"`
 }
 
 // Migration declares a file move or path rewrite applied by `claude-code index --migrate`.
@@ -93,11 +111,11 @@ func DefaultManifest() Manifest {
 		Enabled: &on,
 		Budgets: Budgets{MainChars: 3000, BriefChars: 4000, PathChars: 2500, MaxSections: 4},
 		Sources: []SourceSpec{
-			{Glob: "rules/standards/*.md", Tier: "core", Scope: "global", Priority: 100},
-			{Glob: "rules/software/**/*.md", Tier: "path", Scope: "global", Priority: 90},
-			{Glob: "rules/harness/*.md", Tier: "path", Scope: "harness", Priority: 80},
-			{Glob: "skills/*/SKILL.md", Tier: "recall", Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
-			{Glob: "skills/*/references/*.md", Tier: "recall", Scope: "global", Priority: 60, Exclude: []string{"skills/synced/**"}},
+			{Glob: "rules/standards/*.md", Tier: TierCore, Scope: "global", Priority: 100, Native: true},
+			{Glob: "docs/reference/languages.md", Tier: TierPathOnly, Scope: "global", Priority: 90},
+			{Glob: "rules/harness/*.md", Tier: TierPath, Scope: "harness", Priority: 80, Native: true},
+			{Glob: "skills/*/SKILL.md", Tier: TierRecall, Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
+			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60, Exclude: []string{"skills/synced/**"}},
 		},
 	}
 }
@@ -153,12 +171,56 @@ func applyBudgetDefaults(b *Budgets, def Budgets) {
 	}
 }
 
+// Native reports whether rel belongs to a source Claude Code loads natively (rules/ with paths: frontmatter).
+func (m Manifest) Native(rel string) bool {
+	src, ok := m.source(rel)
+	return ok && src.Native
+}
+
+// source is the first source whose glob picks rel, as resolveManifestFiles assigns it.
+func (m Manifest) source(rel string) (SourceSpec, bool) {
+	for _, s := range m.Sources {
+		if paths.GlobMatch(paths.CleanGlob(s.Glob), rel) && !matchesAny(s.Exclude, rel) {
+			return s, true
+		}
+	}
+	return SourceSpec{}, false
+}
+
+// sectionGlobs unions the paths of rel's section overrides, sorted.
+func (m Manifest) sectionGlobs(rel string) []string {
+	var out []string
+	for _, so := range m.Overrides[rel].Sections {
+		out = append(out, so.Paths...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// roots are the literal directories the source globs start in, the only trees the indexer walks.
+func (m Manifest) roots() []string {
+	var out []string
+	for _, s := range m.Sources {
+		dir := s.Glob
+		if i := strings.IndexAny(dir, "*?[{"); i >= 0 {
+			dir = dir[:i]
+		}
+		dir = strings.TrimSuffix(path.Dir(dir+"x"), "/")
+		if dir != "." && !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+var tiers = []Tier{TierCore, TierPath, TierPathOnly, TierRecall}
+
 func validateManifestEntries(m *Manifest) error {
 	for i, s := range m.Sources {
 		if strings.TrimSpace(s.Glob) == "" {
 			return fmt.Errorf("sources[%d]: empty glob", i)
 		}
-		if s.Tier != "core" && s.Tier != "path" && s.Tier != "recall" {
+		if !slices.Contains(tiers, s.Tier) {
 			return fmt.Errorf("sources[%d]: invalid tier %q", i, s.Tier)
 		}
 	}

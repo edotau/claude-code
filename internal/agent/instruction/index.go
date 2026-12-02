@@ -54,7 +54,11 @@ func Build(root string) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	refs, err := refRows(root)
+	m, _, err := LoadManifest(root)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := refRows(root, m)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +204,19 @@ func ruleScope(root, p string, fm map[string]any) string {
 	return ""
 }
 
-func refRows(root string) ([]Row, error) {
+// refGlobs is a reference's frontmatter paths, else the union of its manifest section globs.
+func refGlobs(root, p string, fm map[string]any, m Manifest) []string {
+	if globs := parseGlobList(fm["paths"]); len(globs) > 0 {
+		return globs
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil {
+		return nil
+	}
+	return m.sectionGlobs(filepath.ToSlash(rel))
+}
+
+func refRows(root string, m Manifest) ([]Row, error) {
 	var rows []Row
 	err := filepath.WalkDir(filepath.Join(root, "docs", "reference"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".md" {
@@ -210,7 +226,7 @@ func refRows(root string) ([]Row, error) {
 		if err != nil {
 			return err
 		}
-		globs := parseGlobList(fm["paths"])
+		globs := refGlobs(root, p, fm, m)
 		need := cleanText(fm["when"])
 		if len(globs) == 0 && need == "" {
 			return nil

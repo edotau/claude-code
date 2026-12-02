@@ -253,7 +253,7 @@ func testLayoutRules(path, text string) map[string]string {
 	}
 	out := map[string]string{}
 	if strings.HasSuffix(file.Name.Name, "_test") {
-		out["external-package"] = "test file declares package " + file.Name.Name + "; tests are internal (rules/harness/go.md)"
+		out["external-package"] = "test file declares package " + file.Name.Name + "; tests are internal (docs/reference/languages.md → Go)"
 	}
 	for _, g := range file.Comments {
 		if g.End() > file.Package {
@@ -261,7 +261,7 @@ func testLayoutRules(path, text string) map[string]string {
 		}
 		for _, c := range g.List {
 			if constraint.IsGoBuild(c.Text) || constraint.IsPlusBuild(c.Text) {
-				out["build-constraint"] = "test file has a build constraint; skip at runtime (rules/harness/go.md)"
+				out["build-constraint"] = "test file has a build constraint; skip at runtime (docs/reference/languages.md → Go)"
 			}
 		}
 	}
@@ -326,11 +326,11 @@ func testLayoutViolations(path, text, base string, renamed bool) []string {
 	}
 	stem := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".go"), "_test"), "_regression")
 	if (base == "" || renamed) && !hasSource(filepath.Dir(path), stem) {
-		out = append(out, "1: test file has no matching "+stem+".go in its directory (rules/harness/go.md)")
+		out = append(out, "1: test file has no matching "+stem+".go in its directory (docs/reference/languages.md → Go)")
 	}
 	if strings.HasSuffix(path, "_regression_test.go") && len(testFuncRe.FindAllString(text, 2)) < 2 &&
 		(base == "" || renamed || len(testFuncRe.FindAllString(base, 2)) >= 2) {
-		out = append(out, "1: a _regression_test.go file needs 2 or more tests; fold one into the main test file (rules/harness/go.md)")
+		out = append(out, "1: a _regression_test.go file needs 2 or more tests; fold one into the main test file (docs/reference/languages.md → Go)")
 	}
 	return out
 }

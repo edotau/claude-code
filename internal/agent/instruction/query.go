@@ -175,8 +175,8 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 	rows, err := db.QueryContext(ctx, `SELECT s.file, s.heading, s.title, s.tier, s.scope, s.paths_json, s.tags, s.when_text, s.body, s.chars, s.priority,
 		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
 		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
-		WHERE sections_fts MATCH ? AND (? = 0 OR s.tier != 'core') AND (? = 1 OR s.scope != 'harness')
-		ORDER BY score DESC`, match, boolInt(opts.SkipCore), boolInt(allowHarness))
+		WHERE sections_fts MATCH ? AND s.tier != ? AND (? = 0 OR s.tier != ?) AND (? = 1 OR s.scope != 'harness')
+		ORDER BY score DESC`, match, TierPathOnly, boolInt(opts.SkipCore), TierCore, boolInt(allowHarness))
 	if err != nil {
 		return nil
 	} // malformed/empty query degrades cleanly
@@ -230,7 +230,7 @@ func boolInt(value bool) int {
 }
 
 func skipSection(sec Section, opts QueryOptions, allowHarness bool) bool {
-	if opts.SkipCore && sec.Tier == "core" {
+	if opts.SkipCore && sec.Tier == TierCore {
 		return true
 	}
 	if sec.Scope == "harness" && !allowHarness {

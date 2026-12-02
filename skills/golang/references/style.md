@@ -1,7 +1,7 @@
 # Go Style and Design
 
 Apply to the task's code, not an untouched-code sweep. Harness layout, comments and lint:
-[rules/harness/go.md](../../../rules/harness/go.md); scope and naming:
+[languages.md → Go](../../../docs/reference/languages.md#go); scope and naming:
 [principles.md](../../../rules/standards/principles.md).
 
 ## Naming
@@ -60,5 +60,5 @@ duplicate keys and invalid UTF-8: check real payloads before switching. `omitzer
 
 ## goanalyze and golangci-lint
 
-Harness lint selection and configuration: [go.md](../../../rules/harness/go.md#style-and-lint); suppression policy:
+Harness lint selection and configuration: [go.md](../../../docs/reference/languages.md#style-and-lint); suppression policy:
 [quality.md](../../../rules/standards/quality.md#verification-order--lint-first-tests-once-at-the-branch-head).
