@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,17 +19,60 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
+// repoTemplates holds one committed repo per distinct file set; verifyRepo copies it instead of running git per test.
+var (
+	repoTemplates   = map[string]string{}
+	repoTemplatesMu sync.Mutex
+	repoTemplateDir string
+)
+
 // verifyRepo makes a git repo holding files (path to content), committed once, and returns its root.
 func verifyRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	dir := t.TempDir()
-	verifyGit(t, dir, "init", "-q")
+	return repoFromTemplate(t, files, func(dir string) {
+		verifyGit(t, dir, "init", "-q")
+		for p, body := range files {
+			verifyWrite(t, dir, p, body)
+		}
+		verifyGit(t, dir, "add", ".")
+		verifyGit(t, dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
+	})
+}
+
+// repoFromTemplate builds the repo for files once with build, then returns a fresh copy of it for every call.
+func repoFromTemplate(t *testing.T, files map[string]string, build func(dir string)) string {
+	t.Helper()
+	keys := make([]string, 0, len(files))
 	for p, body := range files {
-		verifyWrite(t, dir, p, body)
+		keys = append(keys, p+"\x00"+body)
 	}
-	verifyGit(t, dir, "add", ".")
-	verifyGit(t, dir, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base")
+	slices.Sort(keys)
+	key := strings.Join(keys, "\x01")
+	repoTemplatesMu.Lock()
+	tmpl, ok := repoTemplates[key]
+	if !ok {
+		if repoTemplateDir == "" {
+			dir, err := os.MkdirTemp("", "waves-repo-")
+			if err != nil {
+				repoTemplatesMu.Unlock()
+				t.Fatal(err)
+			}
+			repoTemplateDir = dir
+		}
+		tmpl = filepath.Join(repoTemplateDir, strconv.Itoa(len(repoTemplates)))
+		if err := os.Mkdir(tmpl, 0o755); err != nil {
+			repoTemplatesMu.Unlock()
+			t.Fatal(err)
+		}
+		build(tmpl)
+		repoTemplates[key] = tmpl
+	}
+	repoTemplatesMu.Unlock()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 

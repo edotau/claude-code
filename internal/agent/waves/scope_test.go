@@ -83,8 +83,6 @@ func TestScopeHelper(t *testing.T) {
 }
 
 func TestLaunchRunsSiblingsAloneUnscoped(t *testing.T) {
-	aloneGap = 0
-	t.Cleanup(func() { aloneGap = checkSlack })
 	exe := scopeExecutable(t)
 	dir := os.Getenv("WAVES_SCOPE_HELPER")
 	wave := scopeWave("opencode", "claude", "codex")
@@ -103,8 +101,6 @@ func TestLaunchRunsSiblingsAloneUnscoped(t *testing.T) {
 }
 
 func TestLaunchKeepsEnvelopesOfBatchesThatSucceeded(t *testing.T) {
-	aloneGap = 0
-	t.Cleanup(func() { aloneGap = checkSlack })
 	exe := scopeExecutable(t)
 	t.Setenv("WAVES_SCOPE_FAIL", "toy-1.1")
 	wave := scopeWave("opencode", "opencode")
@@ -118,8 +114,6 @@ func TestLaunchKeepsEnvelopesOfBatchesThatSucceeded(t *testing.T) {
 }
 
 func TestLaunchNamesAnUnscopedLeafThatWroteAnotherPackagesFile(t *testing.T) {
-	aloneGap = 0
-	t.Cleanup(func() { aloneGap = checkSlack })
 	exe := scopeExecutable(t)
 	dir := t.TempDir()
 	foreign := filepath.Join(dir, "b.go")
@@ -138,9 +132,8 @@ func TestLaunchNamesAnUnscopedLeafThatWroteAnotherPackagesFile(t *testing.T) {
 }
 
 func TestLaunchAllContainsPanic(t *testing.T) {
-	original, gap := scopeBatchRun, aloneGap
-	t.Cleanup(func() { scopeBatchRun, aloneGap = original, gap })
-	aloneGap = 0
+	original := scopeBatchRun
+	t.Cleanup(func() { scopeBatchRun = original })
 	for _, agents := range [][]string{{"opencode", "claude", "opencode"}, {"codex", "codex", "codex"}} {
 		wave := scopeWave(agents...)
 		scopeBatchRun = func(_ context.Context, _ string, part []Spec, _ LaunchOptions) ([]Envelope, error) {

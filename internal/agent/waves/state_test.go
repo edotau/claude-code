@@ -14,7 +14,14 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-func TestMain(m *testing.M) { os.Exit(hosttest.Main(m)) }
+func TestMain(m *testing.M) {
+	aloneGap = 0 // the one-second pause between batches run alone only protects real check windows
+	code := hosttest.Main(m)
+	if repoTemplateDir != "" {
+		_ = os.RemoveAll(repoTemplateDir)
+	}
+	os.Exit(code)
+}
 
 // statefp is a fake fingerprinter over an in-memory file map; a missing key is absent.
 func statefp(files map[string]string) FingerprintFunc {
@@ -213,7 +220,6 @@ func TestStateTornWriteLeavesOldStateReadable(t *testing.T) {
 // stateGitRepo makes a repo with a committed tracked.go, then edits it and adds new.go.
 func stateGitRepo(t *testing.T) (dir string, run func(args ...string) string, write func(name, body string)) {
 	t.Helper()
-	dir = t.TempDir()
 	run = func(args ...string) string {
 		t.Helper()
 		pre := []string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}
@@ -231,10 +237,14 @@ func stateGitRepo(t *testing.T) (dir string, run func(args ...string) string, wr
 			t.Fatal(err)
 		}
 	}
-	run("init", "-q")
-	write("tracked.go", "one\n")
-	run("add", "tracked.go")
-	run("commit", "-q", "-m", "init")
+	copied := repoFromTemplate(t, map[string]string{"tracked.go": "one\n"}, func(d string) {
+		dir = d
+		run("init", "-q")
+		write("tracked.go", "one\n")
+		run("add", "tracked.go")
+		run("commit", "-q", "-m", "init")
+	})
+	dir = copied
 	write("tracked.go", "two\n")
 	write("new.go", "fresh\n")
 	return dir, run, write
