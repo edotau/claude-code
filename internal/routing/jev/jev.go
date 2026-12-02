@@ -62,16 +62,24 @@ func Probe(ctx context.Context) error {
 	if backedOff(target) || addr == "" {
 		return ErrDown
 	}
-	d := net.Dialer{Timeout: probeTimeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
+	if !listening(ctx, addr) {
 		if ctx.Err() == nil {
 			noteOutcome(target, ErrDown, 0)
 		}
 		return ErrDown
 	}
-	_ = conn.Close()
 	return nil
+}
+
+// listening reports whether addr accepts a TCP connection within probeTimeout.
+func listening(ctx context.Context, addr string) bool {
+	d := net.Dialer{Timeout: probeTimeout}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // Server is the Jev server's state (up, down or off), its URL and the model it reports ("" when it reports none).
@@ -222,21 +230,16 @@ func ask(ctx context.Context, state string, qs map[string]json.RawMessage) (Resu
 // forwardTimeout bounds Forward: a caller's own questions run longer than the tier question's 3 s.
 const forwardTimeout = 15 * time.Second
 
-// Forward posts a caller's System One request body to Open-Jev unchanged; only a down server seeds the backoff.
+// Forward posts a System One request body to Open-Jev whenever its port listens; the hooks' slow-server backoff is not its.
 func Forward(ctx context.Context, body []byte) ([]byte, error) {
 	base := strings.TrimRight(proc.Value(ctx, urlEnv), "/")
 	if base == "off" || base == "" && testing.Testing() {
 		return nil, ErrOff
 	}
-	target := cmp.Or(base, defaultURL)
-	if backedOff(target) {
+	if addr := probeAddr(cmp.Or(base, defaultURL)); addr == "" || !listening(ctx, addr) {
 		return nil, ErrDown
 	}
-	out, err := post(ctx, Budget(forwardTimeout), base, defaultURL, "/v1/systemone", json.RawMessage(body))
-	if errors.Is(err, ErrDown) && ctx.Err() == nil {
-		noteOutcome(target, err, 0)
-	}
-	return out, err
+	return post(ctx, Budget(forwardTimeout), base, defaultURL, "/v1/systemone", json.RawMessage(body))
 }
 
 // Backoff marker: a short cross-process TTL so a down or slow Jev costs one timeout, not one per process.

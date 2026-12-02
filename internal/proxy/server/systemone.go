@@ -29,11 +29,11 @@ func parseSystemOne(path string) (provider string, ok bool) {
 
 // systemOne answers a decision request from Open-Jev, or from the profile's Haiku when Jev cannot answer.
 func (r *Router) systemOne(w http.ResponseWriter, in *http.Request, session string) {
-	start, backend := r.now(), "jev"
+	start, backend, why := r.now(), "jev", ""
 	sw := &statusWriter{ResponseWriter: w, rc: http.NewResponseController(w)}
 	defer func() {
 		fmt.Fprintf(r.log, "%s %s %s %d 1 %s call=systemone%s\n", start.Format(time.RFC3339), modelToken(session), backend,
-			sw.status, r.now().Sub(start).Round(time.Millisecond), errDiag(sw.errBuf))
+			sw.status, r.now().Sub(start).Round(time.Millisecond), why+errDiag(sw.errBuf))
 	}()
 	if in.Method != http.MethodPost {
 		writeError(sw, http.StatusNotFound, "proxy: unsupported route "+in.Method+" "+in.URL.Path+" (want POST)")
@@ -49,7 +49,7 @@ func (r *Router) systemOne(w http.ResponseWriter, in *http.Request, session stri
 			writeError(sw, http.StatusBadGateway, "proxy: classifier: "+err.Error())
 			return
 		}
-		backend = models.Haiku
+		backend, why = models.Haiku, " jev="+jev.Class(err)
 		if out, err = r.systemOneFallback(in, session, body); err != nil {
 			if up, ok := errors.AsType[*soUpstream](err); ok { // auth, limit and spend refusals keep their own status
 				if up.retryAfter != "" {
