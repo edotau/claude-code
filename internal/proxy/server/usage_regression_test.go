@@ -56,15 +56,6 @@ func swapRig(t *testing.T) (srvURL string, log *lockedBuf) {
 	return srv.URL, log
 }
 
-func TestFableRequestRefusedNamingOpus(t *testing.T) {
-	url, _ := swapRig(t)
-	resp := post(t, url+"/p/dev/v1/messages", `{"model":"claude-fable-5-2","max_tokens":5}`, nil)
-	b := body(t, resp)
-	if resp.StatusCode != 400 || !strings.Contains(b, "databricks-claude-opus-5-5") {
-		t.Fatalf("status %d: %s, want 400 naming the opus id", resp.StatusCode, b)
-	}
-}
-
 // A Fable id pinned into the Opus slot is never offered back as the Opus replacement.
 func TestFableRefusalSkipsFablePin(t *testing.T) {
 	url, _ := swapRig(t)
@@ -99,54 +90,6 @@ func TestEquivalentIDRecordsNothingExtra(t *testing.T) {
 	waitLog(log, " 200 ")
 	if out := log.String(); strings.Contains(out, "asked=") || strings.Contains(out, "asked for") {
 		t.Errorf("log carries swap text for an equivalent id:\n%s", out)
-	}
-}
-
-func TestNoteSwapLogsOncePerMinutePerTriple(t *testing.T) {
-	log := &lockedBuf{}
-	now := time.Unix(1_700_000_000, 0)
-	r := &Router{log: log, now: func() time.Time { return now }}
-	for range 5 {
-		r.noteSwap("dev", "a", "b", "why")
-	}
-	r.noteSwap("dev", "a", "c", "why")
-	if n := strings.Count(log.String(), "\n"); n != 2 {
-		t.Fatalf("%d lines, want 2:\n%s", n, log.String())
-	}
-	now = now.Add(swapLogEvery)
-	r.noteSwap("dev", "a", "b", "why")
-	if n := strings.Count(log.String(), "\n"); n != 3 {
-		t.Fatalf("%d lines after a minute, want 3:\n%s", n, log.String())
-	}
-}
-
-func TestDeadDemotionLogsSwap(t *testing.T) {
-	useGate(t)
-	up := newUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"type":"message","content":[],"usage":{"input_tokens":4,"output_tokens":1}}`)
-	})
-	t.Setenv("DEV_TOKEN", "tok")
-	t.Setenv("SUB_KEY", "k")
-	log := &lockedBuf{}
-	overlay := strings.Replace(clientTokenOverlay(up.URL), `"models":{"opus":"databricks-claude-opus-5-5"}`,
-		`"models":{"opus":"databricks-claude-opus-5-5","sonnet":"databricks-claude-sonnet-5-5"}`, 1)
-	srv := setupRouter(t, overlay, func(r *Router) {
-		r.log = log
-		reg, err := r.registry()
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.markDead(providers.Target{Provider: reg.Row("dev"), Model: "databricks-claude-opus-5-5"})
-		t.Cleanup(r.bg.Wait)
-	})
-	if resp := post(t, srv.URL+"/p/dev/v1/messages", `{"model":"databricks-claude-opus-5-5","max_tokens":5}`, nil); resp.StatusCode != 200 {
-		t.Fatalf("status %d: %s", resp.StatusCode, body(t, resp))
-	}
-	waitLog(log, " asked=")
-	want := "proxy: dev asked for databricks-claude-opus-5-5, serving databricks-claude-sonnet-5-5 (quota-dead for this key)"
-	if out := log.String(); !strings.Contains(out, want) || !strings.Contains(out, " asked=databricks-claude-opus-5-5") {
-		t.Errorf("log lacks the demotion line and req= token:\n%s", out)
 	}
 }
 

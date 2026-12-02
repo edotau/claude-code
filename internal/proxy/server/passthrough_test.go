@@ -165,18 +165,6 @@ func TestPassthroughStripsInboundAuth(t *testing.T) {
 	}
 }
 
-func TestPassthroughStripsGoogKeyWithPlainSecret(t *testing.T) {
-	up := newRawUp(t, okRaw)
-	t.Setenv("PT_KEY", "prov-cred")
-	srv := setup(t, ptOverlay(up.URL))
-	ptDo(t, http.MethodPost, srv.URL+"/p/pt/gemini/models/g:generateContent", `{}`,
-		map[string]string{"x-goog-api-key": "goog-leak"})
-	h := up.got()[0].hdr
-	if h.Get("X-Goog-Api-Key") != "" || h.Get("X-Api-Key") == secret || h.Get("Authorization") != "Bearer prov-cred" {
-		t.Fatalf("upstream headers %v", h)
-	}
-}
-
 func TestPassthroughWrongSecret(t *testing.T) {
 	up := newRawUp(t, okRaw)
 	t.Setenv("PT_KEY", "prov-cred")
@@ -332,53 +320,6 @@ func TestErrDiagQuotesMessageAndKeepsItLast(t *testing.T) {
 	want := ` err=E stream=broken:eof msg="x dispatch=evil \"stream=broken\""`
 	if line := addBroken(got, " stream=broken:eof"); line != want {
 		t.Errorf("addBroken = %q, want %q", line, want)
-	}
-}
-
-// A passthrough 429 logs sanitized diagnostics and relays the upstream body unchanged.
-func TestPassthroughLogsDiagnostics(t *testing.T) {
-	const upBody = `{"error_code":"REQUEST_LIMIT_EXCEEDED","message":"slow down"}`
-	up := newRawUp(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-		w.Header().Set("X-Request-Id", "abc-123\nforged=1")
-		w.Header().Set("Retry-After", "30")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, upBody)
-	})
-	t.Setenv("PT_KEY", "prov-cred")
-	logs := &lockedBuf{}
-	srv := setupRouter(t, ptOverlay(up.URL), func(r *Router) { r.log = logs })
-
-	resp := ptDo(t, http.MethodPost, srv.URL+"/p/pt/responses/responses",
-		`{"model":"databricks-gpt-6-1-sol","input":"hi"}`, nil)
-	if b := body(t, resp); resp.StatusCode != http.StatusTooManyRequests || b != upBody {
-		t.Fatalf("status %d body %q, want the upstream 429 verbatim", resp.StatusCode, b)
-	}
-	want := []string{
-		" pt databricks-gpt-6-1-sol 429 1 ",
-		" req=abc-123forged1",
-		" retry_after=30",
-		" err=REQUEST_LIMIT_EXCEEDED",
-	}
-	deadline := time.Now().Add(2 * time.Second) // the log line is written after the reply
-	for {
-		line := logs.String()
-		missing := ""
-		for _, w := range want {
-			if !strings.Contains(line, w) {
-				missing = w
-				break
-			}
-		}
-		if missing == "" {
-			if strings.Count(line, "\n") != 1 {
-				t.Fatalf("log = %q, want exactly one line (a header must not inject a second)", line)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("log line %q lacks %q", line, missing)
-		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 

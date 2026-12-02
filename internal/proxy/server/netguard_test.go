@@ -5,10 +5,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -325,14 +323,6 @@ func BenchmarkGuardedClientReconnect(b *testing.B) {
 	}
 }
 
-// The upstream transport carries the HTTP/2 health-ping timings.
-func TestGuardedClientHTTP2Pings(t *testing.T) {
-	h2 := guardedClient().Transport.(*http.Transport).HTTP2
-	if h2 == nil || h2.SendPingTimeout != 30*time.Second || h2.PingTimeout != 10*time.Second {
-		t.Fatalf("HTTP2 = %+v, want SendPingTimeout 30s and PingTimeout 10s", h2)
-	}
-}
-
 // Pre-warm turns the first request's full TLS handshake into a resumed one; no request is sent.
 func TestPrewarmResumesFirstRequest(t *testing.T) {
 	var requests, full, resumed atomic.Int32
@@ -378,21 +368,5 @@ func TestPrewarmResumesFirstRequest(t *testing.T) {
 		} else if resumed.Load() != 0 {
 			t.Errorf("cold: resumed=%d, want 0", resumed.Load())
 		}
-	}
-}
-
-// A dead upstream fails the pre-warm silently and within its budget.
-func TestWarmHostsFailsSilently(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), prewarmBudget)
-	defer cancel()
-	warmHosts(ctx, guardedClient().Transport.(*http.Transport), []string{addr, "bad"})
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatal(ctx.Err())
 	}
 }

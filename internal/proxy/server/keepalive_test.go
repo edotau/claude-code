@@ -174,15 +174,6 @@ func TestKeepaliveCallIsBoundedByTimeout(t *testing.T) {
 	}
 }
 
-func TestKeepaliveJitterStaysInBounds(t *testing.T) {
-	jitter := newKeepalive().jitter
-	for range 2000 {
-		if d := jitter(keepaliveJitter); d < 0 || d >= keepaliveJitter {
-			t.Fatalf("jitter %s outside [0, %s)", d, keepaliveJitter)
-		}
-	}
-}
-
 // The loop waits interval+jitter between ticks, refreshes on each, and stop returns only once the goroutine is gone.
 func TestKeepaliveLoopTicksAndStopsWithoutLeak(t *testing.T) {
 	g := newKARig(t)

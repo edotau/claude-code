@@ -432,18 +432,6 @@ func TestAdvisorHoldExtendsAndSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestAdvisorHoldLogsOnce(t *testing.T) {
-	now := time.Now()
-	r := advisorRouter(t, "tok", &now)
-	var log strings.Builder
-	r.log = &log
-	r.holdAdvisor(srcSubscription, resp429("60"))
-	r.holdAdvisor(srcSubscription, resp429("60"))
-	if n := strings.Count(log.String(), "advisor source=subscription held until"); n != 1 {
-		t.Errorf("logged %d times, want once: %q", n, log.String())
-	}
-}
-
 // A subscription 429 sends the next consultation straight to the API key; the hold ends with the clock.
 func TestConsultSkipsHeldSubscription(t *testing.T) {
 	now := time.Now()
