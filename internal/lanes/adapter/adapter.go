@@ -23,6 +23,7 @@ const createRetries = 3
 // CreateInput is the WorktreeCreate payload.
 type CreateInput struct {
 	Name, Branch, WorktreePath, CWD, SessionID, BaseRef string
+	Owns                                                []string
 }
 
 // CreateOutput is what WorktreeCreate reports back to the harness.
@@ -80,7 +81,7 @@ func HandleCreate(ctx context.Context, in CreateInput, log io.Writer) (CreateOut
 	}
 	opt := lane.CreateOptions{
 		Name: name, Branch: in.Branch, BaseRef: in.BaseRef,
-		Session: in.SessionID, SyncSeed: true, Log: log,
+		Session: in.SessionID, Owns: in.Owns, SyncSeed: true, Log: log,
 	}
 	meta, err := store.Create(ctx, opt)
 	for try := 0; try < createRetries && err != nil && ctx.Err() == nil; try++ {

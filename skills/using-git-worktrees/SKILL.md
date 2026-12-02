@@ -46,6 +46,10 @@ Implementation: `internal/dev/worktree/{seed,venvoverlay}.go`.
 Follow [Worktrees](../../rules/workflow-tree.md#worktrees) for creation, the lane gate, landing and commit
 authorization.
 
+`worktree create <name> --own <path>[,<path>...]` (repeatable) records the files or directories the lane intends to edit
+in `lane.json` (`owns`). Create, `worktree list` and `land --dry-run` print one stderr line per pair of lanes whose
+owned or changed paths intersect (`overlap: a and b both touch x (+2 more)`); it is advice only and never blocks.
+
 `collapse` cherry-picks lane commits and runs build/vet, not tests; the collector gets one review for all its lanes.
 It removes only a fully collected, unchanged, clean, idle lane; a failed pick is rolled back in the collector.
 

@@ -245,6 +245,9 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree create", helptext.Page{Usage: "claude-code worktree create [flags] <name>",
 		About: "Create ~/worktrees/<repo>/<name> on branch worktree-<name> and print its path (an existing one is reused)."})
 	branch := fs.String("branch", "", "branch to use (default worktree-<name>; reused if it already exists)")
+	var owns []string
+	fs.Func("own", "repo-relative file or dir the lane edits (comma list or repeat); overlaps print as advice",
+		func(v string) error { owns = append(owns, textutil.SplitCSV(v)...); return nil })
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -252,7 +255,7 @@ func cmdWorktreeCreate(repo *worktree.Repo, args []string) int {
 	if len(rest) != 1 {
 		return helptext.Fail("worktree create: give exactly one name")
 	}
-	return laneCreate(repo, rest[0], *branch)
+	return laneCreate(repo, rest[0], *branch, owns)
 }
 
 // worktreeLandFlags registers options shared by collapse and land.

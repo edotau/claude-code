@@ -44,9 +44,10 @@ func newLaneLandOpts(rest []string, drain bool, target, verify, resolveAgent str
 func openLaneStore(repo *worktree.Repo) (*lane.Store, error) { return lane.OpenStore(repo.Main) }
 
 // laneCreate provisions a lane through the adapter and prints its path.
-func laneCreate(repo *worktree.Repo, name, branch string) int {
-	out, err := adapter.HandleCreate(context.Background(), adapter.CreateInput{
-		Name: name, Branch: branch, CWD: repo.Main, SessionID: "cli",
+func laneCreate(repo *worktree.Repo, name, branch string, owns []string) int {
+	ctx := context.Background()
+	out, err := adapter.HandleCreate(ctx, adapter.CreateInput{
+		Name: name, Branch: branch, CWD: repo.Main, SessionID: "cli", Owns: owns,
 	}, os.Stderr)
 	if err != nil {
 		return helptext.Fail("worktree create: %v", err)
@@ -54,7 +55,21 @@ func laneCreate(repo *worktree.Repo, name, branch string) int {
 	if _, err := fmt.Println(out.Path); err != nil {
 		return helptext.Fail("worktree create: created %s but could not print its path: %v", out.Path, err)
 	}
+	if store, err := openLaneStore(repo); err == nil {
+		if metas, err := store.List(ctx); err == nil {
+			printOverlaps(ctx, metas, out.Meta.Name)
+		}
+	}
 	return 0
+}
+
+// printOverlaps writes the overlap advisory to stderr, only for pairs with lane `only` when it is set; never fails.
+func printOverlaps(ctx context.Context, metas []lane.Meta, only string) {
+	for _, o := range lane.Overlaps(ctx, metas) {
+		if only == "" || o.A == only || o.B == only {
+			fmt.Fprintln(os.Stderr, o)
+		}
+	}
 }
 
 // laneList prints the lanes the store knows, as text or JSON.
@@ -77,6 +92,7 @@ func laneList(repo *worktree.Repo, format string) int {
 		fmt.Println("no worktrees under", store.LanesRoot)
 		return 0
 	}
+	printOverlaps(context.Background(), metas, "")
 	for _, m := range metas {
 		fmt.Printf("%-24s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n", m.Name, m.Branch, oidSuffix(m.Base), m.Port, textutil.ShellQuote(m.Path))
 	}
@@ -127,6 +143,7 @@ func laneLandPreview(repo *worktree.Repo, names []string, target string) int {
 	if err != nil {
 		return helptext.Fail("worktree land: %v", err)
 	}
+	printOverlaps(ctx, metas, "")
 	code := runLanePreviews(ctx, g, metas, head)
 	if code < 0 {
 		return 1

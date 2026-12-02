@@ -31,6 +31,7 @@ type Meta struct {
 	Session   string    `json:"session"`
 	Target    string    `json:"target"`
 	Port      int       `json:"port"`
+	Owns      []string  `json:"owns,omitempty"` // repo-relative files or dirs the lane intends to edit
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -42,6 +43,7 @@ type CreateOptions struct {
 	Agent     string
 	Session   string
 	Target    string
+	Owns      []string
 	SyncSeed  bool
 	ExtraSeed []string
 	Log       io.Writer
@@ -109,7 +111,7 @@ func (s *Store) Create(ctx context.Context, opt CreateOptions) (Meta, error) {
 	}
 	meta := Meta{
 		Name: name, Path: dest, Branch: branch, Base: baseOID,
-		Agent: opt.Agent, Session: opt.Session, Target: opt.Target,
+		Agent: opt.Agent, Session: opt.Session, Target: opt.Target, Owns: CleanOwns(opt.Owns),
 		CreatedAt: time.Now().UTC(),
 	}
 	s.runPreCreateHook(ctx, meta, opt.Log)
