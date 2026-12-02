@@ -15,21 +15,28 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-// GitEnv is the process environment minus every GIT_* variable, which would otherwise override a -C flag.
+// noOptionalLocks keeps reads (status, diff) from taking index.lock to write back a refreshed index.
+const noOptionalLocks = "GIT_OPTIONAL_LOCKS=0"
+
+// GitEnv is the process environment minus every GIT_* variable (they would override a -C flag), plus noOptionalLocks.
 func GitEnv() []string { return gitEnv(false) }
 
 func runGitEnv() []string { return gitEnv(os.Getenv("HOSTTEST_ACTIVE") != "") }
 
 func gitEnv(keepTest bool) []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool { // Environ is a fresh copy: filtered in place
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { // Environ is a fresh copy: filtered in place
 		return EnvHasPrefix(kv, "GIT_") && (!keepTest || !keepTestGitVar(kv))
 	})
+	return append(env, noOptionalLocks)
 }
 
 func keepTestGitVar(kv string) bool {
-	return slices.ContainsFunc([]string{"GIT_CONFIG_", "GIT_TERMINAL_PROMPT=", "GIT_OPTIONAL_LOCKS=", "GIT_AUTHOR_", "GIT_COMMITTER_"},
+	return slices.ContainsFunc([]string{"GIT_CONFIG_", "GIT_TERMINAL_PROMPT=", "GIT_AUTHOR_", "GIT_COMMITTER_"},
 		func(p string) bool { return EnvHasPrefix(kv, p) })
 }
+
+// inheritEnv is the caller's environment, GIT_* kept, with noOptionalLocks last so it wins over an inherited value.
+func inheritEnv() []string { return append(os.Environ(), noOptionalLocks) }
 
 // RunGit executes git with GitEnv; dir becomes -C when non-empty (pass "" if args carries its own).
 func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
@@ -83,7 +90,7 @@ func GitNUL(ctx context.Context, dir string, args ...string) ([]string, error) {
 
 // RunGitInherit runs git with the caller's GIT_* env for git-hook commands; configure and memory must keep RunGit.
 func RunGitInherit(ctx context.Context, dir string, args ...string) (string, error) {
-	return run(ctx, os.Environ(), dir, args...)
+	return run(ctx, inheritEnv(), dir, args...)
 }
 
 // RunGitRaw is RunGit with stdout returned byte-for-byte, trailing newlines kept (file contents).
@@ -93,7 +100,7 @@ func RunGitRaw(ctx context.Context, dir string, args ...string) (string, error) 
 
 // RunGitInheritRaw is RunGitInherit with stdout returned byte-for-byte, trailing newlines kept (file contents).
 func RunGitInheritRaw(ctx context.Context, dir string, args ...string) (string, error) {
-	return runRaw(ctx, os.Environ(), dir, args...)
+	return runRaw(ctx, inheritEnv(), dir, args...)
 }
 
 func run(ctx context.Context, env []string, dir string, args ...string) (string, error) {
