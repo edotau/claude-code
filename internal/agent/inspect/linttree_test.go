@@ -11,10 +11,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
-// treeFixture is module fx with a -> b -> c, plus t whose test imports b; each case lints b/b.go after one change.
+// treeFixture (callers set GOWORK=off) is module fx with a -> b -> c, plus t whose test imports b.
+// Each case lints b/b.go after one change.
 func treeFixture(t *testing.T, extra map[string]string) CheckReport {
 	t.Helper()
-	t.Setenv("GOWORK", "off")
 	root := t.TempDir()
 	files := map[string]string{
 		"go.mod":      "module fx\n\ngo 1.22\n",
@@ -48,7 +48,7 @@ func treeStatus(rep CheckReport) map[string]CheckStatus {
 }
 
 func TestLintTreeVetsDirectNeighbors(t *testing.T) {
-	const notRun = "not run (a dependency failed: b)"
+	t.Setenv("GOWORK", "off") // set once on the parent so the subtests can run in parallel
 	cases := []struct {
 		name  string
 		extra map[string]string
@@ -77,23 +77,30 @@ func TestLintTreeVetsDirectNeighbors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rep := treeFixture(t, tc.extra)
-			got := treeStatus(rep)
-			if len(got) != len(tc.want) {
-				t.Fatalf("tree rows = %v, want %v", got, tc.want)
-			}
-			for pkg, status := range tc.want {
-				if got[pkg] != status {
-					t.Errorf("tree row %s = %q, want %q (all %v)", pkg, got[pkg], status, got)
-				}
-			}
-			if slices.ContainsFunc(rep.Findings, func(f Finding) bool { return strings.HasPrefix(f.Message, "not checked (dependency build") }) {
-				t.Fatalf("the export load failed, so rows came from the blanket fallback: %v", rep.Findings)
-			}
-			hit := slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Path == "a" && f.Message == notRun })
-			if hit != tc.msg {
-				t.Errorf("a's %q finding present = %v, want %v; findings %v", notRun, hit, tc.msg, rep.Findings)
-			}
+			t.Parallel() // each case runs real go vet on its own temp module (~2s)
+			checkTreeCase(t, tc.extra, tc.want, tc.msg)
 		})
+	}
+}
+
+func checkTreeCase(t *testing.T, extra map[string]string, want map[string]CheckStatus, msg bool) {
+	t.Helper()
+	const notRun = "not run (a dependency failed: b)"
+	rep := treeFixture(t, extra)
+	got := treeStatus(rep)
+	if len(got) != len(want) {
+		t.Fatalf("tree rows = %v, want %v", got, want)
+	}
+	for pkg, status := range want {
+		if got[pkg] != status {
+			t.Errorf("tree row %s = %q, want %q (all %v)", pkg, got[pkg], status, got)
+		}
+	}
+	if slices.ContainsFunc(rep.Findings, func(f Finding) bool { return strings.HasPrefix(f.Message, "not checked (dependency build") }) {
+		t.Fatalf("the export load failed, so rows came from the blanket fallback: %v", rep.Findings)
+	}
+	hit := slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Path == "a" && f.Message == notRun })
+	if hit != msg {
+		t.Errorf("a's %q finding present = %v, want %v; findings %v", notRun, hit, msg, rep.Findings)
 	}
 }
