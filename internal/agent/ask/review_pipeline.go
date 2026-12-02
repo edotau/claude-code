@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,11 +296,10 @@ func runCandidate(ctx context.Context, d *reviewLoop, name, brief, head string, 
 	if c.err = err; c.err != nil {
 		return c
 	}
+	c.dir = dir // set before the add: the caller's cleanup then also removes a half-made worktree
 	if _, c.err = gitx.New(d.root).Write(ctx, "worktree", "add", "--detach", dir, head); c.err != nil {
-		_ = os.Remove(dir)
 		return c
 	}
-	c.dir = dir
 	generated := generatedSnapshot(dir)
 	prompt := fixOncePrompt(dir, "", open, nativeSchema(d.fixer)) + brief + "\n"
 	if c.outs, c.usage, c.err = d.runFixer(dir, prompt, true); c.err != nil {
@@ -326,17 +326,39 @@ func judgeCandidates(d *reviewLoop, stat *loopRoundStat, open []roundFinding, cs
 	for i, c := range cs {
 		fmt.Fprintf(&b, "\nCandidate %d:\n%s\n", i+1, c.patch)
 	}
-	b.WriteString("\nEnd your answer with the candidate's number alone on the last line.\n")
-	env, err := askLeaf(reviewerList(d)[0].Agent, d.root, b.String(), "")
+	b.WriteString("\nName the candidate to keep by its number, alone on a line.\n")
+	judge, schema := reviewerList(d)[0].Agent, ""
+	if nativeSchema(judge) {
+		schema = judgePickSchema
+	}
+	env, err := askLeaf(judge, d.root, b.String(), schema)
 	addFixTokens(d.job, stat, derefUsage(env.Usage))
-	last := strings.TrimSpace(env.Answer)
-	last = strings.TrimSpace(last[strings.LastIndexByte(last, '\n')+1:])
-	for i := range cs {
-		if err == nil && env.Error == nil && last == strconv.Itoa(i+1) {
-			return i
-		}
+	if pick := judgedPick(env); err == nil && pick >= 1 && pick <= len(cs) {
+		return pick - 1
 	}
 	loopLogf("compete: the judge named no candidate; keeping %s", cs[0].name)
+	return 0
+}
+
+// judgePick is the judge's typed answer; its schema is generated from it.
+type judgePick struct {
+	Pick int `json:"pick" jsonschema:"description=the number of the candidate to keep"`
+}
+
+var judgePickSchema = wire.SchemaFor[judgePick]()
+
+// judgedPick is the typed pick, else the last line of the answer that is only a number (a report footer may follow it).
+func judgedPick(env wire.Envelope) int {
+	if len(env.Structured) > 0 {
+		if p, _, err := wire.Decode[judgePick](string(env.Structured)); err == nil {
+			return p.Pick
+		}
+	}
+	for _, line := range slices.Backward(strings.Split(env.Answer, "\n")) {
+		if n, err := strconv.Atoi(strings.TrimSpace(line)); err == nil {
+			return n
+		}
+	}
 	return 0
 }
 
