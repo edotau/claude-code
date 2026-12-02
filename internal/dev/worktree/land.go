@@ -200,6 +200,7 @@ type LandRequest struct {
 	review                                *landReview
 	headGate                              *HeldGate
 	Resume, NoClean, FullVerify, NoVerify bool
+	AllowSlowTests                        bool // land despite a changed package whose tests took over slowTestSecs (R21)
 	NoHeadTest                            bool // a drain runs the head test once over every lane it landed
 	ReviewChecked                         bool // a drain checked each lane's ledger before batching them
 	Stage                                 bool // a held land lock stages the lane for the drainer instead of waiting in line (CLI lands)
@@ -364,6 +365,7 @@ type testTally struct {
 	w      io.Writer
 	passed int
 	failed []string
+	slow   []string // "pkg 6.2s" for each ok line over slowTestSecs; a cached ok line has no time
 	built  []string // packages whose "# pkg" header was followed by an error line
 	header string   // the "# pkg" header whose lines are being read
 	errs   bool     // an error line followed header
@@ -375,6 +377,12 @@ var tallyHeader = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompi
 
 // tallyResult matches bare "ok  \t<import path>" and "FAIL\t<import path>" lines (also "[build failed]").
 var tallyResult = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(ok *\t|FAIL[ \t]+)(\S+)`) })
+
+// tallyElapsed matches the seconds of an "ok  \t<pkg>\t<secs>s" line.
+var tallyElapsed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^ok\s+(\S+)\s+([0-9.]+)s`) })
+
+// slowTestSecs is the per-package test time the lane gate allows (R21).
+const slowTestSecs = 5.0
 
 // tallyError matches a compiler or vet "file:line: message" line that is not a warning or note.
 var tallyError = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(vet: )?[^\s:]+:\d+(:\d+)?: (\S)`) })
@@ -412,8 +420,20 @@ func (c *testTally) flush() {
 	case m == nil:
 	case m[1][0] == 'o':
 		c.passed++
+		c.noteSlow(line)
 	case !slices.Contains(c.failed, string(m[2])):
 		c.failed = append(c.failed, string(m[2]))
+	}
+}
+
+// noteSlow records an ok line whose elapsed seconds exceed slowTestSecs.
+func (c *testTally) noteSlow(line []byte) {
+	e := tallyElapsed().FindSubmatch(line)
+	if e == nil {
+		return
+	}
+	if secs, err := strconv.ParseFloat(string(e[2]), 64); err == nil && secs > slowTestSecs {
+		c.slow = append(c.slow, fmt.Sprintf("%s %.1fs", e[1], secs))
 	}
 }
 
@@ -451,6 +471,9 @@ func runGate(ctx context.Context, req LandRequest, at gateAt, gate, gateSource s
 		rec.gateFail = gateFailText(gate, err)
 		fmt.Fprintf(req.Err, "worktree left on disk at %s for inspection\n", at.Lane)
 		return fmt.Errorf("verify failed, not promoting: %w", err)
+	}
+	if slow := slices.Concat(tally.slow, errTally.slow); len(slow) > 0 && !req.AllowSlowTests {
+		return fmt.Errorf("tests over 5s: %s; land --allow-slow-tests to override (R21)", strings.Join(slow, ", "))
 	}
 	proof.write(at.Dir, secs, req.Err)
 	fmt.Fprintf(req.Out, "verify: passed (%s)\n", gateSource)

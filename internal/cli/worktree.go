@@ -337,6 +337,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fullVerify := fs.Bool("full-verify", false, "run the full Makefile gate instead of the scoped one")
 	resume := fs.Bool("resume", false, "resume <name>'s existing conflict resolver")
 	drain := fs.Bool("drain", false, "land ready queued lanes as a batch; omit <name>")
+	allowSlow := fs.Bool("allow-slow-tests", false, "land although a changed package's tests take over 5s (R21)")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -351,7 +352,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	defer stop()
 	if *drain {
 		return landDrain(ctx, repo, worktree.LandRequest{Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
-			NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify, Out: os.Stdout, Err: os.Stderr,
+			NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify, AllowSlowTests: *allowSlow, Out: os.Stdout, Err: os.Stderr,
 			ShowPlan: printLandPlan, ShowResolved: printResolved}, *dryRun)
 	}
 	name := rest[0]
@@ -362,7 +363,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 
 	req := worktree.LandRequest{
 		Name: name, Target: *target, ResolveAgent: *resolveAgent, Verify: *verify,
-		Resume: *resume, Stage: !*resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify,
+		Resume: *resume, Stage: !*resume, NoClean: *noClean, FullVerify: *fullVerify, NoVerify: *noVerify, AllowSlowTests: *allowSlow,
 		Out: os.Stdout, Err: os.Stderr, ShowPlan: printLandPlan, ShowResolved: printResolved,
 	}
 	return landNamed(ctx, repo, req, *dryRun)
@@ -724,7 +725,7 @@ func worktreeSpec() *helptext.Node {
 		"create": {Flags: []helptext.Flag{helptext.Plain("branch")}},
 		"commit": {Flags: []helptext.Flag{helptext.Plain("m"), helptext.Plain("type"), helptext.Plain("task"), helptext.Plain("plan"), helptext.BoolFlag("dry-run"), helptext.BoolFlag("list")}},
 		"land": {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.Plain("target"),
-			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: worktree.ResolveAgents}, helptext.BoolFlag("resume"), helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("full-verify")}},
+			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: worktree.ResolveAgents}, helptext.BoolFlag("resume"), helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("full-verify"), helptext.BoolFlag("allow-slow-tests")}},
 		"clean":     {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("force")}},
 		"clean-all": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("yes")}},
 		"base":      {Flags: []helptext.Flag{helptext.BoolFlag("clear")}},
