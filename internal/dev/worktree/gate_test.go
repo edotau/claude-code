@@ -485,21 +485,6 @@ func TestGateDiagnosticIDs(t *testing.T) {
 	}
 }
 
-func TestRunScopedGateObservesExitAndChanges(t *testing.T) {
-	dir, _, write := gateRepo(t)
-	write("a.go", "package m\n\nfunc F() int { return x }\n")
-	r, err := RunScopedGate(context.Background(), dir, nil, false)
-	if err != nil || r.Exit == nil || *r.Exit == 0 {
-		t.Fatalf("red gate: exit=%v err=%v, want a nonzero observed exit", r.Exit, err)
-	}
-	if len(r.Failures) == 0 || r.Failures[0].File != "a.go" || r.Failures[0].Line != 3 {
-		t.Fatalf("failures: %+v, want a.go:3", r.Failures)
-	}
-	if !slices.ContainsFunc(r.Changed, func(s string) bool { return strings.HasPrefix(s, "a.go ") }) {
-		t.Fatalf("changed: %v, want a.go with its hash", r.Changed)
-	}
-}
-
 func TestRunScopedGateCarriesIDs(t *testing.T) {
 	binDir := t.TempDir()
 	stub := "#!/bin/sh\nprintf '# example.com/m\\n./a.go:3:16: undefined: x\\n' >&2\nexit 2\n"
@@ -513,8 +498,20 @@ func TestRunScopedGateCarriesIDs(t *testing.T) {
 	if err != nil || len(r.ChangeIDs) != len(r.Changed) || len(r.Changed) == 0 || r.ChangeIDs[0] != shortID(r.Changed[0]) {
 		t.Fatalf("change ids %v do not align with changed %v (err %v)", r.ChangeIDs, r.Changed, err)
 	}
-	if len(r.Failures) == 0 || r.Failures[0].DiagnosticID == "" {
-		t.Fatalf("failure without a diagnostic id: %+v", r.Failures)
+	requireRedGateObserved(t, r)
+}
+
+// requireRedGateObserved wants a.go in the changed set, a nonzero exit and the a.go:3 failure with a diagnostic id.
+func requireRedGateObserved(t *testing.T, r GateRun) {
+	t.Helper()
+	if !slices.ContainsFunc(r.Changed, func(s string) bool { return strings.HasPrefix(s, "a.go ") }) {
+		t.Fatalf("changed: %v, want a.go with its hash", r.Changed)
+	}
+	if r.Exit == nil || *r.Exit == 0 {
+		t.Fatalf("exit = %v, want a nonzero observed exit", r.Exit)
+	}
+	if len(r.Failures) == 0 || r.Failures[0].DiagnosticID == "" || r.Failures[0].File != "a.go" || r.Failures[0].Line != 3 {
+		t.Fatalf("failures %+v, want a.go:3 with a diagnostic id", r.Failures)
 	}
 }
 

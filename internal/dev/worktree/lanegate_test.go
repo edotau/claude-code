@@ -9,15 +9,39 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
 
+// stubGoToolchain puts a go on PATH that lists for real, skips build and vet, and reports tested packages ok (or FAIL).
+func stubGoToolchain(t *testing.T, failTest bool) {
+	t.Helper()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict, code := "ok  ", 0
+	if failTest {
+		verdict, code = "FAIL", 1
+	}
+	stub := "#!/bin/sh\ncase \"$1\" in\nlist) exec " + realGo + " \"$@\" ;;\n" +
+		"test) shift; for a; do case \"$a\" in -*) ;; *) set -- \"$@\" \"$a\" ;; esac; shift; done\n" +
+		"for p in $(" + realGo + " list -e -f '{{.ImportPath}}' \"$@\" 2>/dev/null); do printf '" + verdict + "\\t%s\\t0.00s\\n' \"$p\"; done; exit " +
+		strconv.Itoa(code) + " ;;\n*) exit 0 ;;\nesac\n"
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "go"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // headTestLane puts a go.mod and an importing package on main, and gives lane a a changed package rebased on head.
 func headTestLane(t *testing.T) (repo *Repo, main, wt string) {
 	t.Helper()
+	stubGoToolchain(t, false)
 	repo, main, wt = laneLandFixture(t)
 	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
 	landFixtureWrite(t, main, "internal/foo/foo.go", "package foo\n\nconst V = 1\n", "feat: foo base")
@@ -108,8 +132,8 @@ func TestLandHeadTestScopeFailureIsPrinted(t *testing.T) {
 // A go.mod change cannot be scoped: the lane gate runs the full suite, and a failing package blocks the land.
 func TestLandGoModChangeRunsFullGate(t *testing.T) {
 	repo, main, wt := headTestLane(t)
-	landFixtureWrite(t, wt, "internal/foo/foo_test.go",
-		"package foo\n\nimport \"testing\"\n\nfunc TestFails(t *testing.T) { t.Fatal(\"red\") }\n", "test: red")
+	stubGoToolchain(t, true)
+	landFixtureWrite(t, wt, "internal/foo/foo_test.go", "package foo\n", "test: red")
 	landFixtureWrite(t, wt, "go.mod", headTestGoMod+"\n// bump\n", "mod: touch")
 	before := headOf(main)
 	var out bytes.Buffer
@@ -145,6 +169,7 @@ func requireQueuedTest(t *testing.T, ht *HeadTestResult, out, pkgs string, n int
 
 // A drain lands both lanes, skips already-stamped changed packages, and queues one test row over unstamped importers.
 func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
+	stubGoToolchain(t, false)
 	repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
 	t.Cleanup(SwapAuditCommand("echo ok"))  // not queueFixture: it would move the config dir away from the queued lanes
 	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
@@ -254,6 +279,7 @@ func TestHeadTimingFilterFiveSecondGate(t *testing.T) {
 
 // A standalone changed package with no importers is stamped by the lane gate and skips redundant head tests.
 func TestLandHeadTestSkipsWhenAllPackagesStamped(t *testing.T) {
+	stubGoToolchain(t, false)
 	repo, main, wt := laneLandFixture(t)
 	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
 	landFixtureRun(t, wt, "reset", "--hard", headOf(main))
