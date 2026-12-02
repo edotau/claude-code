@@ -20,8 +20,13 @@ func TestSessionTokenSignParseAndRefusals(t *testing.T) {
 	if _, err := ParseSessionToken("s2", tok); !errors.Is(err, ErrSessionSignature) {
 		t.Errorf("other secret = %v, want ErrSessionSignature", err)
 	}
-	if _, err := ParseSessionToken("s1", tok[:len(tok)-2]+"AA"); err == nil {
-		t.Error("an edited MAC parsed")
+	dot := strings.LastIndexByte(tok, '.') // flip the MAC's first character: a fixed tail can equal the real one
+	flip := byte('A')
+	if tok[dot+1] == flip {
+		flip = 'B'
+	}
+	if _, err := ParseSessionToken("s1", tok[:dot+1]+string(flip)+tok[dot+2:]); !errors.Is(err, ErrSessionSignature) {
+		t.Errorf("an edited MAC = %v, want ErrSessionSignature", err)
 	}
 	if _, err := ParseSessionToken("s1", "cct_"+strings.Repeat("0", 64)); !errors.Is(err, ErrSessionMalformed) {
 		t.Errorf("legacy token = %v, want ErrSessionMalformed", err)
