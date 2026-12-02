@@ -210,9 +210,19 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 }
 
 type parentState struct {
-	landedOID string // verified ancestor of target headOID (from /landed)
-	tipOID    string // pre-replay tip OID (from /landed-tip or current stacked batch)
-	blocked   bool   // currently queued or ejected: blocks unversioned dependencies only
+	landedOID  string   // verified ancestor of target headOID (from /landed)
+	landedTips []string // pre-replay tips whose landed commit is in target headOID or current batch
+	blocked    bool     // currently queued or ejected: blocks unversioned dependencies only
+}
+
+func markParentStacked(available map[string]parentState, laneName, landedOID, tipOID string) {
+	slug := refs.TargetSlug(laneName)
+	st := available[slug]
+	st.landedOID, st.blocked = landedOID, false
+	if tipOID != "" && !slices.Contains(st.landedTips, tipOID) {
+		st.landedTips = append(st.landedTips, tipOID)
+	}
+	available[slug] = st
 }
 
 func (t *Train) queueWithParents(ctx context.Context, headOID string, items []QueueItem) ([]QueueItem, map[string]parentState, error) {
@@ -262,12 +272,18 @@ func (t *Train) seedParentStates(ctx context.Context, headOID string, entries []
 		}
 	}
 	for _, e := range entries {
-		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed-tip"); ok {
-			if st, landed := available[lane]; landed {
-				st.tipOID = e.OID
+		rest := strings.TrimPrefix(e.Ref, refs.LanesPrefix)
+		if lane, tip, ok := strings.Cut(rest, "/landed-tips/"); ok && tip != "" {
+			anc, err := t.git.IsAncestor(ctx, e.OID, headOID)
+			if err != nil {
+				return nil, fmt.Errorf("train: check landed-tip ancestry for %s: %w", lane, err)
+			}
+			if anc {
+				st := available[lane]
+				st.landedTips = append(st.landedTips, tip)
 				available[lane] = st
 			}
-		} else if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/ejected"); ok {
+		} else if lane, ok := strings.CutSuffix(rest, "/ejected"); ok {
 			if st, exists := available[lane]; exists {
 				st.blocked = true
 				available[lane] = st
@@ -330,27 +346,37 @@ func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available ma
 		}
 		wantTip := it.ParentTips[parent]
 		if wantTip == "" {
-			if st.blocked || (st.landedOID == "" && st.tipOID == "") {
+			if st.blocked || (st.landedOID == "" && len(st.landedTips) == 0) {
 				return false, nil
 			}
 			continue
 		}
-		have := cmp.Or(st.tipOID, st.landedOID)
-		if have == "" {
-			return false, nil
-		}
-		if have == wantTip {
-			continue
-		}
-		anc, err := t.git.IsAncestor(ctx, wantTip, have)
-		if err != nil {
-			return false, fmt.Errorf("train: check parent %s tip for %s: %w", parent, it.Lane, err)
-		}
-		if !anc {
-			return false, nil
+		ok, err := t.tipSatisfied(ctx, parent, it.Lane, wantTip, st)
+		if err != nil || !ok {
+			return false, err
 		}
 	}
 	return true, nil
+}
+
+func (t *Train) tipSatisfied(ctx context.Context, parent, child, wantTip string, st parentState) (bool, error) {
+	cands := st.landedTips
+	if len(cands) == 0 && st.landedOID != "" {
+		cands = []string{st.landedOID} // legacy /landed receipt without /landed-tips/
+	}
+	for _, have := range cands {
+		if have == wantTip {
+			return true, nil
+		}
+		anc, err := t.git.IsAncestor(ctx, wantTip, have)
+		if err != nil {
+			return false, fmt.Errorf("train: check parent %s tip for %s: %w", parent, child, err)
+		}
+		if anc {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func parseQueueRefSuffix(suffix string) (int64, string) {

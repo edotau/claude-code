@@ -67,43 +67,18 @@ func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
 			refs.Update{Op: refs.OpDelete, Ref: refs.EjectedRef(sl.item.Lane)},
 		)
 		if sl.item.TipOID != "" {
-			ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(sl.item.Lane), NewOID: sl.item.TipOID})
+			ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(sl.item.Lane, sl.item.TipOID), NewOID: sl.afterOID})
 		}
 	}
 	return ups
 }
 
 func (t *Train) recordAlreadyLanded(ctx context.Context, headOID string, it QueueItem) (Outcome, string, error) {
-	tip := t.preservedLandedTip(ctx, headOID, it)
 	updates := buildReceiptAndQueueUpdates([]stackedLane{{item: it, afterOID: headOID}})
-	for i := range updates {
-		if updates[i].Ref == refs.LandedTipRef(it.Lane) {
-			updates[i].NewOID = tip // keep original queued TipOID on the queue-ref delete CAS
-		}
-	}
 	out := Outcome{
 		Lane: it.Lane, TipOID: it.TipOID, BeforeOID: headOID, AfterOID: headOID, Reason: "already landed", Landed: true,
 	}
-	return out, tip, t.rw.Submit(ctx, updates...)
-}
-
-func (t *Train) preservedLandedTip(ctx context.Context, headOID string, it QueueItem) string {
-	prevTip, err := t.git.RevParse(ctx, refs.LandedTipRef(it.Lane))
-	if err != nil || prevTip == "" || prevTip == it.TipOID {
-		return it.TipOID
-	}
-	prevLanded, err := t.git.RevParse(ctx, refs.LandedRef(it.Lane))
-	if err != nil || prevLanded == "" {
-		return it.TipOID
-	}
-	inHead, err := t.git.IsAncestor(ctx, prevLanded, headOID)
-	if err != nil || !inHead {
-		return it.TipOID
-	}
-	if anc, aerr := t.git.IsAncestor(ctx, it.TipOID, prevTip); aerr == nil && anc {
-		return prevTip
-	}
-	return it.TipOID
+	return out, it.TipOID, t.rw.Submit(ctx, updates...)
 }
 
 func isTargetMovedErr(err error) bool {
@@ -219,7 +194,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 				return replayed, landed, ejected, err
 			}
 			landed = append(landed, out)
-			available[refs.TargetSlug(it.Lane)] = parentState{landedOID: newHeadOID, tipOID: tip}
+			markParentStacked(available, it.Lane, newHeadOID, tip)
 			continue
 		}
 		nextOID, out := t.stackOneCandidate(ctx, cur, it)
@@ -235,7 +210,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 			continue
 		}
 		replayed = append(replayed, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
-		available[refs.TargetSlug(it.Lane)] = parentState{landedOID: nextOID, tipOID: it.TipOID}
+		markParentStacked(available, it.Lane, nextOID, it.TipOID)
 		cur = nextOID
 	}
 	return replayed, landed, ejected, nil

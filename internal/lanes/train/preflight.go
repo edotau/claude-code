@@ -48,7 +48,7 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 				return res, err
 			}
 			res.alreadyLanded = append(res.alreadyLanded, out)
-			available[refs.TargetSlug(it.Lane)] = parentState{landedOID: headOID, tipOID: tip}
+			markParentStacked(available, it.Lane, headOID, tip)
 			continue
 		}
 		next, ej, err := t.stageOneItem(ctx, cur, it)
@@ -60,7 +60,7 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 			continue
 		}
 		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: next})
-		available[refs.TargetSlug(it.Lane)] = parentState{landedOID: next, tipOID: it.TipOID}
+		markParentStacked(available, it.Lane, next, it.TipOID)
 		cur = next
 	}
 	return res, nil

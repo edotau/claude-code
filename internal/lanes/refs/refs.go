@@ -154,9 +154,9 @@ func LandedRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/landed"
 }
 
-// LandedTipRef records the pre-replay lane tip OID of lane's latest landing.
-func LandedTipRef(lane string) string {
-	return LanesPrefix + TargetSlug(lane) + "/landed-tip"
+// LandedTipRef maps a landed pre-replay lane tip OID to its landed target commit OID.
+func LandedTipRef(lane, tipOID string) string {
+	return LanesPrefix + TargetSlug(lane) + "/landed-tips/" + TargetSlug(tipOID)
 }
 
 // ParentRef holds a blob of newline-separated "<lane> [<tipOID>]" parent entries.
