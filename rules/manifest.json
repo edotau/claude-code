@@ -2,7 +2,7 @@
   "version": 1,
   "enabled": true,
   "budgets": {
-    "main_chars": 16000,
+    "main_chars": 12000,
     "brief_chars": 4000,
     "path_chars": 40000,
     "max_sections": 24
@@ -68,7 +68,8 @@
       "tier": "recall",
       "scope": "global",
       "priority": 60,
-      "exclude": ["skills/synced/**", "skills/golang/references/**"]
+      "exclude": ["skills/synced/**", "skills/golang/references/**", "skills/evaluate-code/references/**",
+        "skills/subagent-workflows/references/**"]
     }
   ],
   "role_topics": {
