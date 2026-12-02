@@ -33,7 +33,7 @@ func (r *Router) systemOne(w http.ResponseWriter, in *http.Request, session stri
 	sw := &statusWriter{ResponseWriter: w, rc: http.NewResponseController(w)}
 	defer func() {
 		fmt.Fprintf(r.log, "%s %s %s %d 1 %s call=systemone%s\n", start.Format(time.RFC3339), modelToken(session), backend,
-			sw.status, time.Since(start).Round(time.Millisecond), errDiag(sw.errBuf))
+			sw.status, r.now().Sub(start).Round(time.Millisecond), errDiag(sw.errBuf))
 	}()
 	if in.Method != http.MethodPost {
 		writeError(sw, http.StatusNotFound, "proxy: unsupported route "+in.Method+" "+in.URL.Path+" (want POST)")
@@ -51,6 +51,13 @@ func (r *Router) systemOne(w http.ResponseWriter, in *http.Request, session stri
 		}
 		backend = models.Haiku
 		if out, err = r.systemOneFallback(in, session, body); err != nil {
+			if up, ok := errors.AsType[*soUpstream](err); ok { // auth, limit and spend refusals keep their own status
+				if up.retryAfter != "" {
+					sw.Header().Set("Retry-After", up.retryAfter)
+				}
+				writeJSON(sw, up.status, up.body)
+				return
+			}
 			status := http.StatusBadGateway
 			if errors.Is(err, errSystemOneRequest) {
 				status = http.StatusBadRequest
@@ -68,6 +75,15 @@ type soQuestion struct {
 	Instructions string          `json:"instructions"`
 	Criteria     json.RawMessage `json:"criteria"`
 }
+
+// soUpstream is the inner Messages route's own error reply, relayed to the client as it came.
+type soUpstream struct {
+	status     int
+	retryAfter string
+	body       []byte
+}
+
+func (e *soUpstream) Error() string { return fmt.Sprintf("%s fallback: status %d", models.Haiku, e.status) }
 
 // errSystemOneRequest marks a request the fallback cannot answer as asked: the client's error, not the backend's.
 var errSystemOneRequest = errors.New("bad request")
@@ -104,11 +120,8 @@ const systemOnePrompt = "You are a decision model. For every question about the 
 	"for each listed label. Use exactly the listed labels; one question's probabilities sum to 1. " +
 	`Answer only JSON: {"<question id>": {"<label>": <probability>, ...}, ...}`
 
-// Fallback bounds: the answer's token cap and how much of an inner error the client is shown.
-const (
-	systemOneMaxTokens = 1024
-	systemOneErrClip   = 200
-)
+// systemOneMaxTokens caps the fallback's answer.
+const systemOneMaxTokens = 1024
 
 // memWriter collects an inner reply so the fallback can read it.
 type memWriter struct {
@@ -160,7 +173,7 @@ func (r *Router) systemOneFallback(in *http.Request, session string, body []byte
 	sw := &statusWriter{ResponseWriter: rec, rc: http.NewResponseController(rec)}
 	r.route(sw, inner, session, false)
 	if sw.status != http.StatusOK {
-		return nil, fmt.Errorf("%s fallback: status %d: %s", models.Haiku, sw.status, clip(string(sw.errBuf), systemOneErrClip))
+		return nil, &soUpstream{status: sw.status, retryAfter: rec.h.Get("Retry-After"), body: rec.buf.Bytes()}
 	}
 	return systemOneReply(rec.buf.Bytes(), req.Questions)
 }
