@@ -212,7 +212,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 		-bm25(sections_fts, 3.0, 2.0, 2.5, 2.0, 1.0) AS score
 		FROM sections_fts JOIN sections s ON s.id = sections_fts.rowid
 		WHERE sections_fts MATCH ? AND s.tier != ? AND (? = 0 OR s.tier != ?) AND (? = 1 OR s.scope != 'harness')
-		ORDER BY score DESC`, terms.match, TierPathOnly, boolInt(opts.SkipCore), TierCore, boolInt(allowHarness))
+		ORDER BY score * s.priority DESC`, terms.match, TierPathOnly, boolInt(opts.SkipCore), TierCore, boolInt(allowHarness))
 	if err != nil {
 		return nil
 	} // malformed/empty query degrades cleanly
@@ -244,7 +244,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 	return rows.Err()
 }
 
-// lexicalScore scales BM25 by the section's priority, so a tier step (rules 80, skills 70 or 60) moves the ranking.
+// lexicalScore scales BM25 by priority, so a tier step (rules 80, skills 70 or 60) moves the rank; the query orders by it.
 func lexicalScore(sec Section, bm25 float64) float64 {
 	return bm25 * 10 * float64(sec.Priority) / 80
 }
