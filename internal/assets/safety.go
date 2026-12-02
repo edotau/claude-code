@@ -1,6 +1,9 @@
 package assets
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 var (
 	safetyTemplates = loadTemplates("safety/*.tmpl")
@@ -55,12 +58,16 @@ func SafetyInterpreterHint() string { return string(read("safety/interpreter-hin
 func SafetyPathUnresolved() string { return string(read("safety/path-unresolved.txt")) }
 
 // RtkMiss names the bare commands the rewrite hook fixed, so the session learns the form rules/rtk.md asks for.
-func RtkMiss(cmds []string, word string) string {
+func RtkMiss(cmds []string, more int) string {
 	quoted := make([]string, len(cmds))
 	for i, c := range cmds {
 		quoted[i] = "`" + c + "`"
 	}
-	return renderRtk("notes/miss", tmplFields{"Cmds": strings.Join(quoted, ", "), "Word": word})
+	list := strings.Join(quoted, ", ")
+	if more > 0 {
+		list += ", +" + strconv.Itoa(more) + " more" // outside the backticks: not a command
+	}
+	return renderRtk("notes/miss", tmplFields{"Cmds": list})
 }
 
 func RtkNote(word string) string { return renderRtk("notes/note", tmplFields{"Word": word}) }
