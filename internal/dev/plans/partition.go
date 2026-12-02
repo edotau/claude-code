@@ -212,7 +212,7 @@ func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		out = append(out, *byDir[dir]) // the model fills summary and invariants
 	}
-	return out
+	return append(out, importerContracts(repoRoot, slices.Sorted(maps.Keys(byDir)))...)
 }
 
 // exportedDecls cites each exported func and type of f as "[file:Name]".
