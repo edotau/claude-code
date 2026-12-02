@@ -25,7 +25,7 @@ func resetCodexJSON(t *testing.T) {
 
 func TestCodexHasJSONCachesOnlyDefinitiveAnswers(t *testing.T) {
 	origTimeout := agent.ProbeTimeout
-	agent.ProbeTimeout = 300 * time.Millisecond
+	agent.ProbeTimeout = 150 * time.Millisecond
 	t.Cleanup(func() { agent.ProbeTimeout = origTimeout })
 	resetCodexJSON(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())

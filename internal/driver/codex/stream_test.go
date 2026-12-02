@@ -106,7 +106,7 @@ func runIdleScript(t *testing.T, idle time.Duration, script string) error {
 // and a retry loop behave as the claude watch does.
 func TestCodexIdleWatch(t *testing.T) {
 	pidFile := t.TempDir() + "/pid"
-	err := runIdleScript(t, 150*time.Millisecond, emit(evThread, evMsg)+"echo $$ > "+pidFile+"\nexec sleep 30\n")
+	err := runIdleScript(t, 100*time.Millisecond, emit(evThread, evMsg)+"echo $$ > "+pidFile+"\nexec sleep 30\n")
 	if !errors.Is(err, agent.ErrSilent) {
 		t.Fatalf("silent stream: err = %v, want ErrSilent", err)
 	}
@@ -116,15 +116,15 @@ func TestCodexIdleWatch(t *testing.T) {
 		t.Fatalf("child %d still alive after the idle cutoff", pid)
 	}
 	steady := emit(evThread, evMsg) + strings.Repeat("sleep 0.01\n"+emit(evMsg), 8) + emit(evDone)
-	if err := runIdleScript(t, time.Second, steady); err != nil {
+	if err := runIdleScript(t, 500*time.Millisecond, steady); err != nil {
 		t.Fatalf("steady events: %v", err)
 	}
-	tool := emit(evThread, evToolA) + "sleep 1\n" + emit(evToolZ, evMsg, evDone)
-	if err := runIdleScript(t, 600*time.Millisecond, tool); err != nil {
+	tool := emit(evThread, evToolA) + "sleep 0.5\n" + emit(evToolZ, evMsg, evDone)
+	if err := runIdleScript(t, 250*time.Millisecond, tool); err != nil {
 		t.Fatalf("long tool call: %v", err)
 	}
-	loop := emit(evThread, evMsg) + strings.Repeat("sleep 0.05\n"+emit(evRetry), 8) + emit(evDone)
-	if err := runIdleScript(t, 150*time.Millisecond, loop); !errors.Is(err, agent.ErrSilent) {
+	loop := emit(evThread, evMsg) + strings.Repeat("sleep 0.05\n"+emit(evRetry), 6) + emit(evDone)
+	if err := runIdleScript(t, 100*time.Millisecond, loop); !errors.Is(err, agent.ErrSilent) {
 		t.Fatalf("retry loop: err = %v, want ErrSilent", err)
 	}
 }
