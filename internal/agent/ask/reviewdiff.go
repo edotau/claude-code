@@ -730,7 +730,7 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 		return nil, nil, err
 	}
 	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "180s"} // 90s per retry arm; bounds runaway zero-tool reviews
-	args = append(args, reviewEffort[strings.ToLower(strings.TrimSpace(agentName))]...)
+	args = append(args, reviewEffort[agentName]...)
 	if spec != "" {
 		args = append(args, "--attach", spec)
 	}
