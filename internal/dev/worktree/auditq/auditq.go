@@ -717,7 +717,7 @@ func rerunAlone(parent context.Context, repo string, it worktree.AuditItem, pass
 		return 0, "", err
 	}
 	defer logFile.Close()
-	code, sweep, err := execLogged(parent, slot.Dir, aloneCommand(ctx, slot.Dir, it, target), logFile, func(*exec.Cmd) error {
+	code, sweep, err := execLogged(parent, slot.Dir, aloneCommand(ctx, slot.Dir, target), logFile, func(*exec.Cmd) error {
 		linkVenvs(repo, slot.Dir)
 		return nil
 	})
@@ -744,7 +744,7 @@ func aloneSlot(ctx context.Context, repo string, it worktree.AuditItem, passed s
 }
 
 // aloneCommand reruns target as `make <target>`; the run's full command when target is "".
-func aloneCommand(ctx context.Context, dir string, it worktree.AuditItem, target string) string {
+func aloneCommand(ctx context.Context, dir, target string) string {
 	if target == "" {
 		return worktree.AuditCommandIn(ctx, dir)
 	}
