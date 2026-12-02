@@ -229,8 +229,7 @@ func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, r
 	if err != nil {
 		return res.Landed, res.Ejected, false, err
 	}
-	queuedOnly := !res.BecameLeader && len(res.Ejected) == 0
-	if queuedOnly {
+	if !res.BecameLeader && len(res.Ejected) == 0 {
 		if resolver != "" {
 			fmt.Printf("queued: %s (leader pid %d lands it; rerun with --resolve-agent %s if ejected)\n",
 				meta.Name, res.LeaderPID, resolver)
@@ -238,6 +237,7 @@ func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, r
 			fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
 		}
 	}
+	queuedOnly := !res.BecameLeader && len(res.Landed) == 0 && len(res.Ejected) == 0
 	return res.Landed, res.Ejected, queuedOnly, nil
 }
 
@@ -343,8 +343,9 @@ func v2DrainResolve(ctx context.Context, store *lane.Store, cfg train.Config, re
 		return landed, remaining, queuedOnly, nil
 	}
 	nextLanded, nextEjected, nextQueued, err := v2Drain(ctx, cfg)
+	allLanded := append(landed, nextLanded...)
 	allEjected := append(remaining, nextEjected...)
-	return append(landed, nextLanded...), allEjected, nextQueued && len(allEjected) == 0, err
+	return allLanded, allEjected, nextQueued && len(allLanded) == 0 && len(allEjected) == 0, err
 }
 
 func v2RequeueConflicts(ctx context.Context, store *lane.Store, cfg train.Config, resolver string,
