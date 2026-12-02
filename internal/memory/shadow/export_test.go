@@ -566,10 +566,13 @@ func TestMatchRowsKeepsEditedEntryWithoutID(t *testing.T) {
 // A deleted-outside doc whose rendered text sits in an archive/ file is dropped; one with no archived copy is kept.
 func TestResolveDropsArchivedDeletedOutside(t *testing.T) {
 	root, _, db := setupShadowExport(t)
+	src := filepath.Join(root, "notes", "y.md") // an archive match needs minArchivedLines whole lines
+	if err := os.WriteFile(src, []byte("# Y\n\nfirst line\nsecond line\nthird line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := memory.ExportGuardLocked(db, root); err != nil {
 		t.Fatal(err)
 	}
-	src := filepath.Join(root, "notes", "y.md")
 	raw, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
