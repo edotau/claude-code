@@ -406,7 +406,7 @@ func QueryCommand(root, workdir, command string, exclude map[string]bool) ([]Hit
 				hits[key] = Hit{Section: sec, Reason: "command", Score: 2000 - float64(i)} // manifest order
 			}
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, err
 		}
 	}
