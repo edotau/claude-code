@@ -349,30 +349,44 @@ func rtkPinnedForm(bin, cwd, cmd string) rtkForm {
 	return rtkForm{cmd: pinned, word: word, found: found, onPath: onPath}
 }
 
-// missWords are the command words the rewrite put behind the rtk word (in rewritten more often than in orig),
-// first-seen order; only names, so the note never re-spells a quoted or multi-line command.
+// missWords are the command words the rewrite put behind rtk (more often than in orig); names only, never a command.
 func missWords(orig, rewritten, word string) []string {
 	if word != "" && word != "rtk" {
 		orig, rewritten = strings.ReplaceAll(orig, word, "rtk"), strings.ReplaceAll(rewritten, word, "rtk") // a pinned path, even with spaces, becomes the bare word
 	}
-	count := func(cmd string) map[string]int {
-		n := map[string]int{}
-		toks := strings.Fields(cmd)
-		for i := 0; i+1 < len(toks); i++ {
-			if toks[i] == "rtk" {
-				n[toks[i+1]]++
-			}
-		}
-		return n
-	}
-	before, after := count(orig), count(rewritten)
+	before, after := rtkNames(orig), rtkNames(rewritten)
 	var out []string
-	for i, toks := 0, strings.Fields(rewritten); i+1 < len(toks); i++ {
-		if name := toks[i+1]; toks[i] == "rtk" && after[name] > before[name] && !slices.Contains(out, name) {
+	for _, name := range after {
+		if !slices.Contains(out, name) && countOf(after, name) > countOf(before, name) {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// rtkNames: per simple command (split on ; | & ( ) newline), the word after a command-position rtk.
+func rtkNames(cmd string) []string {
+	var out []string
+	for seg := range strings.FieldsFuncSeq(cmd, func(r rune) bool { return strings.ContainsRune(";|&()\n", r) }) {
+		toks := strings.Fields(seg)
+		for len(toks) > 0 && strings.Contains(toks[0], "=") && !strings.HasPrefix(toks[0], "=") {
+			toks = toks[1:]
+		}
+		if len(toks) > 1 && toks[0] == "rtk" {
+			out = append(out, toks[1])
+		}
+	}
+	return out
+}
+
+func countOf(names []string, name string) int {
+	n := 0
+	for _, s := range names {
+		if s == name {
+			n++
+		}
+	}
+	return n
 }
 
 // rtkMayRewrite is false only when no word of cmd is one rtk rewrites, so skipping the ~10 ms exec loses nothing.

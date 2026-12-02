@@ -731,6 +731,9 @@ func TestRTKMissWords(t *testing.T) {
 		{"rtk ls rules", "rtk ls rules", "rtk", ""},
 		{"rtk git status", pin + " git status", pin, ""},
 		{"git status", pin + " git status", pin, "git"},
+		{"ls; pwd", "rtk ls; pwd", "rtk", "ls"},
+		{"echo a;(ls)", "echo a;(rtk ls)", "rtk", "ls"},
+		{"echo rtk\nls", "echo rtk\nrtk ls", "rtk", "ls"},
 	} {
 		if got := strings.Join(missWords(c.orig, c.rewritten, c.word), " "); got != c.want {
 			t.Errorf("missWords(%q, %q, %q) = %q, want %q", c.orig, c.rewritten, c.word, got, c.want)
