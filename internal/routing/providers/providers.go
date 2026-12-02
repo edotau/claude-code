@@ -365,12 +365,6 @@ func (r *Registry) LoginProfile(provider, login string) (*Provider, bool) {
 	return p, p != nil
 }
 
-// KeyProfile is the first profile under provider that bills on a harness-held key.
-func (r *Registry) KeyProfile(provider string) (*Provider, bool) {
-	p := r.firstProfile(provider, (*Provider).APIKeyAuth)
-	return p, p != nil
-}
-
 // Names lists profile names, sorted.
 func (r *Registry) Names() []string {
 	return slices.Sorted(maps.Keys(r.Providers))

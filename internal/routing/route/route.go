@@ -102,10 +102,19 @@ func (r Route) Validate() error {
 		return errors.New("route: endpoint needs a profile")
 	case r.Host != "" && r.Remote != "":
 		return errors.New("route: host and remote are exclusive")
-	case strings.ContainsFunc(r.Profile, func(c rune) bool { return c == ':' || unicode.IsSpace(c) }):
+	}
+	if err := CheckProfile(r.Profile); err != nil {
+		return err
+	}
+	return errors.Join(r.checkEndpoint(), r.CheckScoped())
+}
+
+// CheckProfile refuses a profile name holding ':' or a space; the overlay and the route share it.
+func CheckProfile(profile string) error {
+	if strings.ContainsFunc(profile, func(c rune) bool { return c == ':' || unicode.IsSpace(c) }) {
 		return errors.New("profile: want a name without ':' or spaces")
 	}
-	return errors.Join(r.checkEndpoint(), r.checkScoped())
+	return nil
 }
 
 // checkEndpoint takes a short name (proxy, direct, a route id) or an https URL (http on loopback) with no userinfo.
@@ -166,8 +175,8 @@ func ReadDoc(raw string) (Route, Fence, error) {
 	return doc.Route, *doc.Fence, nil
 }
 
-// checkScoped refuses identity off Databricks and account off GitHub.
-func (r Route) checkScoped() error {
+// CheckScoped refuses identity off Databricks and account off GitHub.
+func (r Route) CheckScoped() error {
 	switch {
 	case r.Identity != "" && r.Provider != "" && r.Provider != "databricks": // no provider: the run's own route
 		return errors.New("identity: databricks only")

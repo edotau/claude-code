@@ -415,10 +415,10 @@ func clearAuth(account string) func(State) {
 	}
 }
 
-// ClearProviderAuth drops provider's auth and model-dead marks: the router's own and each dispatch's "<provider>·<p>".
-func ClearProviderAuth(provider string) error {
+// ClearProviderAuth drops profile's auth and model-dead marks: the router's own and each dispatch's "<provider>·<p>".
+func ClearProviderAuth(profile string) error {
 	hit := func(account string, e Entry) bool {
-		return (!e.AuthAt.IsZero() || len(e.ModelDead) > 0 || len(e.Verified) > 0) && strings.HasSuffix(account, "·"+provider)
+		return (!e.AuthAt.IsZero() || len(e.ModelDead) > 0 || len(e.Verified) > 0) && strings.HasSuffix(account, "·"+profile)
 	}
 	marked := false
 	for account, e := range sharedState() {

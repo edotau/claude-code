@@ -93,13 +93,10 @@ var IsSelfHost = func(string) bool { return false }
 
 // checkCrossKeys applies the rules spanning several routing keys: a route names provider and profile together.
 func (o Overlay) checkCrossKeys() error {
-	if err := cmp.Or(o.checkRouteUnit(), o.checkRouteScope()); err != nil {
+	if err := cmp.Or(o.checkRouteUnit(), o.Route().CheckScoped(), route.CheckProfile(o.Profile)); err != nil {
 		return err
 	}
-	switch {
-	case strings.ContainsFunc(o.Profile, func(r rune) bool { return r == ':' || unicode.IsSpace(r) }):
-		return errors.New("profile: want a name without ':' or spaces")
-	case o.Remote != "" && o.Host != "" && !IsSelfHost(o.Host):
+	if o.Remote != "" && o.Host != "" && !IsSelfHost(o.Host) {
 		return ErrRemoteWithHost
 	}
 	return nil
@@ -162,17 +159,6 @@ func (o Overlay) checkRouteUnit() error {
 		return errors.New("profile: required with provider (a registry row, or auto)")
 	case o.Endpoint != "":
 		return route.Route{Endpoint: o.Endpoint, Provider: o.Provider, Profile: o.Profile}.Validate()
-	}
-	return nil
-}
-
-// checkRouteScope refuses identity off Databricks and account off GitHub.
-func (o Overlay) checkRouteScope() error {
-	switch {
-	case o.Identity != "" && o.Provider != "" && o.Provider != "databricks": // no provider: the run's own route
-		return errors.New("identity: databricks only")
-	case o.Account != "" && o.Provider != "github":
-		return errors.New("account: github only")
 	}
 	return nil
 }

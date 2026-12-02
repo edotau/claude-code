@@ -426,6 +426,11 @@ func (o Overlay) Routed() bool {
 	return slices.ContainsFunc(routeKeys, func(k routeKey) bool { return k.get(o) != "" })
 }
 
+// IsZero reports an overlay that sets nothing; Schema is ignored: an absent one reads as the current version.
+func (o Overlay) IsZero() bool {
+	return o.Empty() && !o.Routed() && o.Endpoint == "" && len(o.Files) == 0
+}
+
 // Confinement is the provider and profile the overlay confines to; zero when no provider is named.
 func (o Overlay) Confinement() route.Route {
 	if o.Provider == "" {

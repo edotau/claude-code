@@ -12,7 +12,7 @@ type Pipeline struct {
 	BaseRef string              `json:"baseRef,omitempty"`
 	After   []string            `json:"after,omitempty"`
 	Owns    []string            `json:"owns,omitempty"`
-	Overlay agentconfig.Overlay `json:"overlay"`
+	Overlay agentconfig.Overlay `json:"overlay,omitzero"`
 	Stages  []Stage             `json:"stages"`
 }
 
@@ -23,7 +23,7 @@ type Stage struct {
 	Builtin  string                `json:"builtin,omitempty"`
 	Prompt   string                `json:"prompt,omitempty"`
 	ReadOnly bool                  `json:"readOnly,omitempty"` // pins base..<headSHA>; required with FanOut
-	Overlay  agentconfig.Overlay   `json:"overlay"`
+	Overlay  agentconfig.Overlay   `json:"overlay,omitzero"`
 	Routes   []agentconfig.Overlay `json:"routes,omitempty"` // ordered fallback deltas; excludes FanOut
 	FanOut   []Dispatch            `json:"fanOut,omitempty"` // parallel read-only legs; excludes Routes
 	OnFail   *RepairLoop           `json:"onFail,omitempty"`

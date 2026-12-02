@@ -24,7 +24,8 @@ Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → H
 
 The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
 key (warning only when explicitly supplied; inherited keys drop silently), `none` = rejected. `Child`: inherited
-(`reset` regenerates). `Tighten`: `yes` cannot loosen, `fenced` follows inherited fence, `if set` caps explicit value.
+(`reset` regenerates). `Tighten`: `yes` cannot loosen on a child or fallback hop (a typed key on the same command line
+replaces), `fenced` follows inherited fence, `if set` caps explicit value.
 
 | Key | Type | Schema | Child | Tighten |
 | --- | --- | --- | --- | --- |

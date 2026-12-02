@@ -309,9 +309,6 @@ func spSkipped(p *Provider) bool {
 	return ok && time.Now().Before(until.(time.Time))
 }
 
-// SkipSPFor puts p's SP inside its skip window for d, as a rejected SP does; a negative d ends it.
-func SkipSPFor(p *Provider, d time.Duration) { spSkip.Store(p.Name, time.Now().Add(d)) }
-
 // dispatchCredential is the default for every launch: the paired SP first, then the user login with one note.
 func dispatchCredential(ctx context.Context, p *Provider, force bool) (string, error) {
 	if p.Auth.SPClientID == "" || (!force && spSkipped(p)) {
