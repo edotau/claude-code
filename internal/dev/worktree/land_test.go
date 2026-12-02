@@ -1002,7 +1002,3 @@ func requireDirtyLandFiles(t *testing.T, main, laneFile, laneBody string, want [
 		}
 	}
 }
-
-type errFixtureSentinel struct{}
-
-func (errFixtureSentinel) Error() string { return "fixture sentinel error" }
