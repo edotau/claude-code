@@ -619,11 +619,6 @@ func readCapped(path string) ([]byte, error) {
 	return data, nil
 }
 
-// reviewPrompt returns the base review prompt, with a "Focus: " line appended when focus is set.
-func reviewPrompt(adversarial bool, focus string) string {
-	return reviewPromptWithSpec(adversarial, "", focus)
-}
-
 func reviewPromptWithSpec(adversarial bool, spec, focus string) string {
 	p := assets.ReviewNeutral()
 	switch {

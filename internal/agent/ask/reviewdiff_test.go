@@ -240,22 +240,6 @@ func reviewAttachPath(t *testing.T, args []string) string {
 	return args[idx]
 }
 
-// reviewPrompt names each mode's verdict vocabulary and appends the focus last.
-func TestReviewPromptModes(t *testing.T) {
-	for _, c := range []struct {
-		adversarial bool
-		focus, want string
-	}{
-		{true, "", "VERDICT: no actionable findings"},
-		{false, "", "FIX REQUIRED"},
-		{true, "the auth module", "Focus: the auth module"},
-	} {
-		p := reviewPrompt(c.adversarial, c.focus)
-		if !strings.Contains(p, c.want) || (c.focus != "" && !strings.HasSuffix(p, c.want)) {
-			t.Errorf("reviewPrompt(%v, %q) lacks %q:\n%s", c.adversarial, c.focus, c.want, p)
-		}
-	}
-}
 func TestDiffInlinesUntrackedFileCapped(t *testing.T) {
 	// Given an oversized untracked file; When Diff runs; Then it succeeds and inlines at most the cap
 	dir := initRepo(t)
