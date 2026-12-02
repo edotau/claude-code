@@ -674,11 +674,14 @@ func patchOfRange(tree, base, tip string) string {
 	return id
 }
 
-// snapshotPinned returns the patch id of base..head only when it matches the checkout before and after build.
+// snapshotPinned returns the patch id of base..head when pinned, or the checkout snapshot when head is empty.
 func snapshotPinned(root, base, head string, build func() error) (string, error) {
 	snap, err := snapshotAround(root, base, build)
-	if err != nil || snap == "" || head == "" || patchOfRange(root, base, head) != snap {
-		return "", err
+	if err != nil || snap == "" || head == "" {
+		return snap, err
+	}
+	if patchOfRange(root, base, head) != snap {
+		return "", nil
 	}
 	return snap, nil
 }
