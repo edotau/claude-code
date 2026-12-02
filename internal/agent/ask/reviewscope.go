@@ -139,10 +139,10 @@ func (d *reviewLoop) staleRound(ctx context.Context) bool {
 		return false
 	}
 	g := gitx.New(d.root)
-	oid, err := g.RevParse(ctx, refs.WorktreeBaseRef) // a replay moves the lane base off the old commit lineage
+	oid, err := g.RevParse(ctx, refs.WorktreeBaseRef) // a rebase moves WorktreeBaseRef forward or off base; never widen a narrower --base
 	if err == nil && oid != "" && oid != base {
-		oldInHead, aerr := g.IsAncestor(ctx, base, "HEAD")
-		if aerr == nil && !oldInHead {
+		oidInBase, aerr := g.IsAncestor(ctx, oid, base)
+		if aerr == nil && !oidInBase {
 			d.base = oid
 			if st, uerr := updateReview(d.st.ID, func(s *reviewFile) error { s.Base = oid; return nil }); uerr == nil {
 				d.st = st
