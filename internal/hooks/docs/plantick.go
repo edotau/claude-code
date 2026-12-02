@@ -414,6 +414,16 @@ func writePlanClaim(in *core.Input, id string, c planCand, task plans.Task) erro
 	return nil
 }
 
+// AutofillOnHandback fills the slot a stopped leaf freed with the next ready tasks; advisory, errors are notices.
+func AutofillOnHandback(in *core.Input) string {
+	_, main := paths.CheckoutOf(in.CWD)
+	if main == "" {
+		return ""
+	}
+	ready := plans.ReadyInput{Root: main, Slots: freeSlots(), Claims: func() map[string][]string { return readyClaims(in) }}
+	return strings.Join(plans.Autofill(plans.AutofillInput{ReadyInput: ready, Session: in.SessionID}).Lines, "\n")
+}
+
 // ClearPlanClaim removes the claim a stopping agent's spawn wrote, found by its tool_use_id in the claim text.
 func ClearPlanClaim(cwd, id string) error {
 	if id == "" {

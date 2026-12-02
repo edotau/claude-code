@@ -241,8 +241,7 @@ func baseRules(path, base string, th thresholds) map[string]bool {
 
 // testLayoutExempt are test files the layout rules allow to break them, each with its reason.
 var testLayoutExempt = map[string]string{
-	"internal/memory/jobscope_test.go":    "package memory_test: internal/agent imports memory, a real cycle",
-	"internal/dev/plans/autofill_test.go": "tests autofill.go, compiled only with -tags autofill (owner, 2026-12-02)",
+	"internal/memory/jobscope_test.go": "package memory_test: internal/agent imports memory, a real cycle",
 }
 
 // testLayoutRules maps the id of each go.md → Tests layout rule a test file's text breaks to its message.

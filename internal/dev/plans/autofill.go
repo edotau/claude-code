@@ -1,6 +1,4 @@
-//go:build autofill
-
-// Automatic fill is compiled out by default (owner, 2026-12-02); `go build -tags autofill` turns it back on.
+// Automatic fill: with a free slot it sends the next unblocked tasks in plan order, on every tick and hand-back.
 package plans
 
 import (
@@ -335,6 +333,7 @@ func autofillLocked(ctx context.Context, in AutofillInput) AutofillResult {
 	if slots <= 0 {
 		return res
 	}
+	slices.SortStableFunc(rep.Ready, func(a, b ReadyTask) int { return cmp.Compare(planOrder(a.ID), planOrder(b.ID)) })
 	var chosen []string // owns of the tasks sent this run: a snapshot lists overlapping tasks as ready together
 	for _, r := range rep.Ready {
 		if slots <= 0 || ctx.Err() != nil {
@@ -685,4 +684,17 @@ func (j autofillJob) start(ctx context.Context, id, batch string) error {
 	// never an error now: the run is live, so its claim must stay; a missing pid only matters past autofillStale
 	_ = os.WriteFile(filepath.Join(dir, id+".pid"), []byte(strconv.Itoa(pid)), 0o600)
 	return nil
+}
+
+var planIDRe = regexp.MustCompile(`(\d+)(?:\.(\d+))?`)
+
+// planOrder is a task id like "Phase 5.3" or "5.3" as phase*1e6+item, so a sort puts the lowest phase and item first.
+func planOrder(id string) int {
+	m := planIDRe.FindStringSubmatch(id)
+	if m == nil {
+		return int(^uint(0) >> 1) // an unnumbered id sorts last
+	}
+	phase, _ := strconv.Atoi(m[1])
+	item, _ := strconv.Atoi(m[2])
+	return phase*1_000_000 + item
 }

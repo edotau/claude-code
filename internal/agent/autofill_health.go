@@ -1,5 +1,3 @@
-//go:build autofill
-
 package agent
 
 import (

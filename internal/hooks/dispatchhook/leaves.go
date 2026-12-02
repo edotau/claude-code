@@ -160,7 +160,8 @@ func Stop(in *core.Input) core.Result {
 	for _, d := range dirs {
 		inflight.RetireAgent(owner, d, id)
 	}
-	reapLeaf(in, lr) // last: a reap that outruns the host timeout must not strand the claim and the slot
+	reapLeaf(in, lr)                                                           // last: a reap that outruns the host timeout must not strand the claim and the slot
+	note.Context = core.JoinContext(note.Context, docs.AutofillOnHandback(in)) // the claim and slot are free now
 	return core.WithStderr(note, clearErr)
 }
 
