@@ -23,15 +23,16 @@ dispatch policies.
   `dispatch-policy-details.md`.
 - **R13 New walls:** new restrictions denied at safety-scan (R40); show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only (`secrets-out`/`secrets-end`).
-- **R15 Plan tests:** one basic test per feature (<5s, R21), written without asking; never file test gaps (R39).
+- **R15 Plan tests:** one basic test per feature is optional (<5s, R21); one over 5s needs the owner's yes; never
+  file test gaps (R39).
 - **R16 Test time:** leaves run no tests; suite runs once at head (`quality.md` → Verification Order step 3; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfil go to Gemini first; phrase GPT briefs as robustness/data-loss.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
 - **R19 Mac first:** build and live-check harness changes on Mac; WSL sync is periodic, never a push blocker.
 - **R20 Databricks arm:** per-dispatch overlay rotating configured Databricks profiles evenly; Pi first, bounded only
   by machine (`dispatch-policy-details.md` → Standing dispatch policies).
-- **R21 Live before tests, and test size:** live-check before writing R15's one <5s basic test in a follow-up commit;
-  head test fails added tests >5s (`dispatch-policy-details.md`).
+- **R21 Live before tests, and test size:** live-check before writing R15's optional <5s basic test in a follow-up
+  commit; head test fails added tests >5s the owner did not approve (`dispatch-policy-details.md`).
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
   (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test at the head:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
@@ -43,7 +44,8 @@ dispatch policies.
   (`quality.md` → Completion).
 - **R26 Self-validation:** use the harness for real dispatches/reviews and fix finds (R25); no standing token loops.
 - **R27 Hook policy:** automated hook/guard edits change cost only; tightening denied (R40), loosening auto-approved.
-- **R28 Review loop:** every lane runs `claude-code review loop` before landing
+- **R28 Review loop:** every lane runs `claude-code review loop` before landing: 1 round minimum, up to 3;
+  one clean round is enough
   (`skills/evaluate-code/SKILL.md` → Review loop).
 - **R29 Broken tests:** `skills/subagent-workflows/references/lane-orchestrator.md` → Broken tests.
 - **R30 No agent policy:** dispatched agents/memory jobs carry only `safety-scan` (`dispatch-policy-details.md`).
@@ -57,7 +59,7 @@ dispatch policies.
 - **R36 Two schemas:** `principles.md` → One overlay key table.
 - **R38 No refusals between agents:** no locks/waits/refusals between sessions; coordinate live holders, inherit
   inactive/stalled work (`dispatch-policy-details.md` → Standing dispatch policies).
-- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; write R15's one basic test now or drop.
+- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; write R15's optional basic test now or drop.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
   auto-approved (`dispatch-policy-details.md` → Standing dispatch policies).
