@@ -245,6 +245,9 @@ func TestCommandTriggers(t *testing.T) {
 		"cd /tmp && rtk git -C /r commit -q -am y":  "rules/workflow-tree.md#LAST-MILE",
 		"FOO=1 go test ./internal/x 2>&1 | tail -3": "rules/testing-guidelines.md#Live first, then tests",
 		"echo git commit":                           "",
+		"echo 'example; go test ./...'":             "",
+		`git -C "/tmp/my repo" commit -m x`:         "rules/workflow-tree.md#LAST-MILE",
+		"rtk bypass git push origin main":           "rules/workflow-tree.md#LAST-MILE",
 		"git status --short":                        "",
 		"gofmt -l . ; ls":                           "",
 	} {

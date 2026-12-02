@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
 const (
@@ -62,14 +63,12 @@ func (m Manifest) triggered(command string) []string {
 	return out
 }
 
-// commandCalls splits a shell line at && || ; | and newlines, and strips each call's env assignments, rtk and -C <dir>.
+// commandCalls is each command of a shell line as its words, quote-aware, without env assignments, rtk or -C <dir>.
 func commandCalls(command string) []string {
 	var out []string
-	for _, seg := range strings.FieldsFunc(command, func(r rune) bool { return r == '\n' || r == ';' || r == '&' || r == '|' }) {
-		f := strings.Fields(seg)
-		for len(f) > 0 && (f[0] == "rtk" || f[0] == "bypass" || strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "-")) {
-			f = f[1:]
-		}
+	for _, seg := range shell.Segments(command) {
+		f, _ := shell.Unwrap(shell.Tokens(seg), "")
+		f = slices.Clone(shell.DropRtk(f))
 		for i := 1; i+1 < len(f); i++ {
 			if f[i] == "-C" { // git -C <dir> commit and make -C <dir> name the same command
 				f = slices.Delete(f, i, i+2)
