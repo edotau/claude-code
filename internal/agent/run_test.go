@@ -252,6 +252,9 @@ func TestMain(m *testing.M) {
 	agentconfig.SetCatalogWarn(io.Discard)
 	StubProxyForTest("http://127.0.0.1:9999", "cct_stub-session")
 	StubRefreshListingForTest() // a stale listing would otherwise claim a discover marker
+	// Package-wide: any retried rate limit or cooldown wait would otherwise sleep 2-60 s on production defaults.
+	retry.DefaultBaseDelay, retry.DefaultMaxDelay, retry.RateLimitFloor = time.Millisecond, 2*time.Millisecond, time.Millisecond
+	retry.CooldownPoll, retry.SharedPoll = 2*time.Millisecond, 2*time.Millisecond
 	if err := registerFixtureRoster(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

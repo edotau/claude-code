@@ -29,7 +29,7 @@ func TestChosenProxyIsTakenOnceAndForgotten(t *testing.T) {
 }
 
 func TestRouteWalkSkipsDeadFirstRoute(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd := exec.Command("true") // a reaped child: re-running the test binary costs a full TestMain
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
