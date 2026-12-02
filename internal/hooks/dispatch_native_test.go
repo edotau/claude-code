@@ -59,7 +59,8 @@ func TestPathResolverRunMatchesDispatcher(t *testing.T) {
 			if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			payload := `{"prompt":"read ` + f + `"}`
+			// cwd outside any repo: the co-dispatched lane-queue hook otherwise reads this checkout's real land queue
+			payload := `{"cwd":"` + filepath.Dir(f) + `","prompt":"read ` + f + `"}`
 
 			var directOut, directErr bytes.Buffer
 			if code := RunArgs("UserPromptSubmit", []string{"--paths-resolve"}, strings.NewReader(payload), &directOut, &directErr); code != core.ExitProceed {
