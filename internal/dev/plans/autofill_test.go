@@ -235,7 +235,7 @@ func slowAutofill(t *testing.T) {
 	t.Cleanup(func() {
 		_ = paths.WithFileLockWithin(filepath.Join(autofillDir(), "run"), 5*time.Second, func() error { return nil })
 	})
-	autofillSpawn = func(string, []string, string, *os.File) int { time.Sleep(300 * time.Millisecond); return 0 }
+	autofillSpawn = func(string, []string, string, *os.File) int { time.Sleep(40 * time.Millisecond); return 0 }
 }
 
 // a run past its deadline returns one notice instead of waiting.
@@ -243,7 +243,7 @@ func TestAutofillDeadline(t *testing.T) {
 	in, _ := autofillFixture(t, "claude", "x\n")
 	old := autofillDeadline
 	t.Cleanup(func() { autofillDeadline = old })
-	autofillDeadline = 20 * time.Millisecond
+	autofillDeadline = 5 * time.Millisecond
 	slowAutofill(t)
 	res := Autofill(in)
 	if len(res.Sent) != 0 || len(res.Lines) != 1 || !strings.Contains(res.Lines[0], "deadline") {

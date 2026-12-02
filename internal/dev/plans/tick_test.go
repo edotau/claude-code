@@ -361,6 +361,9 @@ func TestTickRangeNamedTaskIgnoresPlanAge(t *testing.T) {
 // gitRepo is a repo on branch br with one seed commit.
 func gitRepo(t *testing.T, br string) string {
 	t.Helper()
+	if br == "main" {
+		return hosttest.Repo(t) // a copy of one shared template: no git init or commit per test
+	}
 	repo := t.TempDir()
 	hosttest.In(t, repo, "init", "-q", "-b", br)
 	hosttest.In(t, repo, "commit", "-q", "--allow-empty", "-m", "seed")
@@ -520,6 +523,7 @@ func TestTaskTrailerGitDifferential(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.body, func(t *testing.T) {
+			t.Parallel() // each case spawns one git; the helpers share no state
 			message := "subject\n\n" + tc.body
 			values := gitTaskValues(t, git, message)
 			if got := taskTrailerValues(message); !tc.strict && !slices.Equal(got, values) {
