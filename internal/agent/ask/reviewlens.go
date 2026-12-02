@@ -423,7 +423,7 @@ func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum 
 	}
 	var out []reviewReport // a finished report is never written again; the unfinished ones are never read
 	families := map[string]bool{}
-	for range rs {
+	for received := 1; received <= len(rs); received++ {
 		i := <-done
 		run := reports[i]
 		if run.Run.Status != "completed" {
@@ -435,7 +435,7 @@ func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum 
 			families[router.ReviewFamily(run.Run.Agent, run.Run.Model)] = true
 		}
 		if len(families) == quorum {
-			if len(out) < len(rs) {
+			if received < len(rs) { // all returned: nothing was left running, even if some reports were dropped
 				fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", len(out), len(rs))
 			}
 			return out
