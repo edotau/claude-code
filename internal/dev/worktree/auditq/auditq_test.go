@@ -22,24 +22,52 @@ func TestMain(m *testing.M) {
 	cleanup := hosttest.Setup()
 	scan := worktree.ProcessScan
 	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
+	*scan.Settle = 0 // a busy-slot recheck would otherwise sleep a second per run
 	code := m.Run()
+	if template.dir != "" {
+		os.RemoveAll(template.dir)
+	}
 	cleanup()
 	hosttest.Cleanup()
 	os.Exit(code)
 }
 
-// auditRepo is a repo with an audit target and two lane commits a and b off its HEAD, which stays at root.
+// template is built once by the first test and copied by each: root commit with an audit target, lane commits a and b.
+var template struct {
+	once   sync.Once
+	dir    string
+	a, b   string
+	failed bool
+}
+
+// auditRepo copies the template repo: HEAD stays at root, a and b are lane commits off it.
 func auditRepo(t *testing.T) (dir, a, b string) {
 	t.Helper()
+	template.once.Do(func() {
+		d, err := os.MkdirTemp("", "auditq-template-")
+		if err != nil {
+			t.Error(err)
+			template.failed = true
+			return
+		}
+		template.dir = d
+		git(t, d, "init", "-q")
+		if err := os.WriteFile(filepath.Join(d, "Makefile"), []byte("audit:\n\ttrue\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, d, "add", "Makefile")
+		git(t, d, "commit", "-q", "-m", "root")
+		root := git(t, d, "rev-parse", "HEAD")
+		template.a, template.b = laneCommit(t, d, root, "a.txt"), laneCommit(t, d, root, "b.txt")
+	})
+	if template.failed || template.a == "" {
+		t.Fatal("template repo was not built")
+	}
 	dir = t.TempDir()
-	git(t, dir, "init", "-q")
-	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("audit:\n\ttrue\n"), 0o600); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(template.dir)); err != nil {
 		t.Fatal(err)
 	}
-	git(t, dir, "add", "Makefile")
-	git(t, dir, "commit", "-q", "-m", "root")
-	root := git(t, dir, "rev-parse", "HEAD")
-	return dir, laneCommit(t, dir, root, "a.txt"), laneCommit(t, dir, root, "b.txt")
+	return dir, template.a, template.b
 }
 
 func laneCommit(t *testing.T, dir, root, name string) string {
