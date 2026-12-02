@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -186,9 +187,7 @@ func TestHandbackVerdictReadsTypedStatus(t *testing.T) {
 func TestLaneQueueOncePerSession(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	main, a, b := t.TempDir(), t.TempDir(), t.TempDir()
-	if out, err := exec.Command("git", "-C", main, "init", "-q").CombinedOutput(); err != nil {
-		t.Skipf("git init: %v %s", err, out)
-	}
+	initEmptyRepo(t, main)
 	main = paths.Canon(main)
 	tip := int64(0)
 	laneTipTime = func(string) int64 { return tip }
@@ -220,9 +219,7 @@ func TestLaneQueueOncePerSession(t *testing.T) {
 func TestJudgeCleanLaneIsQueuedNotLanded(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	lane := paths.Canon(t.TempDir())
-	if out, err := exec.Command("git", "-C", lane, "init", "-q").CombinedOutput(); err != nil {
-		t.Skipf("git init: %v %s", err, out)
-	}
+	initEmptyRepo(t, lane)
 	inspect := inspectLane
 	t.Cleanup(func() { inspectLane = inspect })
 	inspectLane = func(j laneJob, repo *worktree.Repo, _ string) (worktree.QueuedLane, bool, bool) {
@@ -257,6 +254,31 @@ func TestQueueLaneBusyLockIsReported(t *testing.T) {
 	}
 }
 
+var (
+	emptyOnce sync.Once
+	emptyTmpl string
+	emptyErr  error
+)
+
+// initEmptyRepo makes dir a `git init -q` repo by copying a template built once per package run.
+func initEmptyRepo(t *testing.T, dir string) {
+	t.Helper()
+	emptyOnce.Do(func() {
+		if emptyTmpl, emptyErr = os.MkdirTemp("", "hook-git-tmpl-*"); emptyErr != nil {
+			return
+		}
+		if out, err := exec.Command("git", "-C", emptyTmpl, "init", "-q").CombinedOutput(); err != nil {
+			emptyErr = fmt.Errorf("%v %s", err, out)
+		}
+	})
+	if emptyErr != nil {
+		t.Skipf("git init: %v", emptyErr)
+	}
+	if err := hosttest.CopyTree(emptyTmpl, dir); err != nil {
+		t.Fatalf("copy template repo: %v", err)
+	}
+}
+
 func TestMain(m *testing.M) {
 	cleanup := hosttest.Setup()
 	scan := worktree.ProcessScan
@@ -269,6 +291,9 @@ func TestMain(m *testing.M) {
 		f()
 	}
 	hosttest.Cleanup()
+	if emptyTmpl != "" {
+		_ = os.RemoveAll(emptyTmpl)
+	}
 	cleanup()
 	os.Exit(code)
 }
