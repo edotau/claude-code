@@ -11,8 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
-// treeFixture (callers set GOWORK=off) is module fx with a -> b -> c, plus t whose test imports b.
-// Each case lints b/b.go after one change.
+// treeFixture is module fx (a -> b -> c, t tests b); callers set GOWORK=off; lints b/b.go after one change.
 func treeFixture(t *testing.T, extra map[string]string) CheckReport {
 	t.Helper()
 	root := t.TempDir()
