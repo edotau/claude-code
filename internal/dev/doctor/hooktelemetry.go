@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/docs"
@@ -221,7 +222,29 @@ func hookOptimizationChecks(mods []hooktelemetry.Module, ca hookCtxAudit) []chec
 	if len(out) == 0 {
 		out = append(out, check{Name: "optimize hooks", OK: true, Detail: "no high-token or low-signal hook anomalies detected in window"})
 	}
-	return out
+	return append(out, guidanceRecallChecks(ca)...)
+}
+
+// guidanceRecallChecks is report-only; "used" is a weak signal: a later edit matched the section glob.
+func guidanceRecallChecks(ca hookCtxAudit) []check {
+	st := ca.cats["guidance"]
+	if st == nil {
+		return nil
+	}
+	detail := fmt.Sprintf("%.1f%% of hook tokens (~%d tok) across %d injections", pct(st.bytes, ca.totalBytes), st.bytes/4, st.count)
+	rs, err := instruction.ReplayEval()
+	switch {
+	case err != nil:
+		detail += "; replay log unreadable: " + err.Error()
+	case rs.Injected == 0:
+		detail += "; replay log: no injections"
+	default:
+		detail += fmt.Sprintf("; replay: %d injected, %d later matched by an edit (%.1f%%)", rs.Injected, rs.Used, rs.UsedRate*100)
+		if rs.UsedRate < 0.05 {
+			detail += " -> optimize: run `claude-code index search --replay`"
+		}
+	}
+	return []check{{Name: "guidance-recall", OK: true, Detail: detail}}
 }
 
 var blockingHooks = map[string]bool{
@@ -357,6 +380,7 @@ func recordRecallIDUse(line []byte, recallIDs, usedIDs map[string]bool) {
 var hookCtxRules = []struct{ cat, needle string }{
 	{"memory-recall", "<memory-recall>"},
 	{"memory-recall", "memory-recall for this dispatch"},
+	{"guidance", instruction.GuidanceOpenTag}, // after memory-recall: a chunk with both counts as memory-recall
 	{"lane-land-queue", "lane(s) awaiting land"},
 	{"lane-land-queue", "worktree land"},
 	{"memory-start", "<memory-start>"},
