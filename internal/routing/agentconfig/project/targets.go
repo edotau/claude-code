@@ -25,13 +25,17 @@ type projectionTarget struct {
 	docs   string                    // global instruction file relative to $HOME; "" = the CLI reads none
 }
 
+// OpenCodeDocs is opencode's global rules file, home-relative; while it exists opencode skips ~/.claude/CLAUDE.md.
+var OpenCodeDocs = filepath.Join(".config", "opencode", "AGENTS.md")
+
 // targets is every agent the sync projects agents into; skills need no per-agent table (see skills.go).
 var targets = map[string]projectionTarget{
 	agentid.Gemini: {ext: ".md", home: sub(".gemini", "agents"), render: renderGeminiAgent, skills: geminiSkillsDir, docs: filepath.Join(".gemini", "GEMINI.md")},
 	agentid.Codex:  {ext: ".toml", home: sub(".codex", "agents"), render: renderCodexAgent, docs: filepath.Join(".codex", "AGENTS.md")},
 	agentid.Copilot: {ext: ".md", home: sub(".copilot", "agents"), render: renderCopilotAgent, skills: copilotSkillsDir,
 		docs: filepath.Join(".copilot", "copilot-instructions.md")},
-	agentid.OpenCode: {ext: ".md", home: sub(".config", "opencode", "agents"), render: renderOpenCodeAgent},
+	agentid.OpenCode: {ext: ".md", home: sub(".config", "opencode", "agents"), render: renderOpenCodeAgent,
+		docs: OpenCodeDocs},
 }
 
 // Names lists the sync targets, sorted.

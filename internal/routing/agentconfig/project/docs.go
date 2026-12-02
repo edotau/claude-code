@@ -196,6 +196,12 @@ func demoteH1(body string) string {
 	return strings.Join(lines, "\n")
 }
 
+// IsRenderedDocs reports whether path holds a docs file the sync rendered: CLAUDE.md and the always-on rules.
+func IsRenderedDocs(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && strings.HasPrefix(string(b), docsBanner)
+}
+
 // renderDocs renders the banner, CLAUDE.md and always-on standards minus externalDrops.
 func renderDocs(root string) (content string, ok bool, err error) {
 	src, err := instructionSource(root)

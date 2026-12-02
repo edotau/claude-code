@@ -47,10 +47,18 @@ func CopilotHome() (string, error) {
 	return filepath.Join(home, ".copilot"), nil
 }
 
-// VendorPath is rel under home, moved to $CODEX_HOME or $COPILOT_HOME when home is the user's own, where the CLI reads.
+// xdgConfigHome is an absolute $XDG_CONFIG_HOME, else an error (XDG ignores relative values): rel keeps ~/.config.
+func xdgConfigHome() (string, error) {
+	if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+		return d, nil
+	}
+	return "", os.ErrNotExist
+}
+
+// VendorPath is rel under home, moved to $CODEX_HOME, $COPILOT_HOME or $XDG_CONFIG_HOME when home is the user's own.
 func VendorPath(home, rel string) string {
 	first, rest, _ := strings.Cut(filepath.ToSlash(rel), "/")
-	dir := map[string]func() (string, error){".codex": CodexHome, ".copilot": CopilotHome}[first]
+	dir := map[string]func() (string, error){".codex": CodexHome, ".copilot": CopilotHome, ".config": xdgConfigHome}[first]
 	if u, err := os.UserHomeDir(); dir != nil && err == nil && filepath.Clean(home) == filepath.Clean(u) {
 		if d, err := dir(); err == nil {
 			return filepath.Join(d, filepath.FromSlash(rest))
