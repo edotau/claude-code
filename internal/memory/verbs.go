@@ -195,7 +195,7 @@ func takeHandoffBlock(sessionID string) handoffClaim {
 		_ = os.Remove(handoffRunMarker(sessionID))
 		return handoffClaim{}
 	}
-	return handoffClaim{request: string(b), block: assets.MemoryHandoffRequest(fields[1], handoffIdentity(sessionID))}
+	return handoffClaim{request: string(b), block: assets.MemoryHandoffRequest(fields[1], handoffReportPath(fields[1]), handoffIdentity(sessionID), HandoffSchema())}
 }
 
 func cleanHandoff(sessionID string, claim handoffClaim) {
@@ -213,7 +213,18 @@ func completeHandoff(sessionID string, claim handoffClaim) error {
 	if err != nil {
 		return err
 	}
-	if string(b) != claim.request || len(fields) != 3 || fields[0] != sessionID || !handoffOwned(fields[1], sessionID) {
+	if string(b) != claim.request || len(fields) != 3 || fields[0] != sessionID {
+		return errors.New("steward handoff missing or owned by another session")
+	}
+	// A bad report is a note, not a failure: a markdown handoff the model wrote, or the earlier one, still serves.
+	// Resume reads the markdown, so a markdown-only handoff is complete; the typed JSON gains only what reports fold in.
+	// A failed write returns, so the request stays pending and the kept report folds on the retry.
+	if err := foldHandoffReport(sessionID, fields[1]); errors.Is(err, errBadHandoff) {
+		fmt.Fprintln(os.Stderr, "memory update: typed handoff:", err)
+	} else if err != nil {
+		return err
+	}
+	if !handoffOwned(fields[1], sessionID) {
 		return errors.New("steward handoff missing or owned by another session")
 	}
 	return paths.AtomicWrite(handoffDoneMarker(sessionID), b, 0o600)
@@ -293,6 +304,11 @@ func Index(out, errw io.Writer, o IndexOptions) error {
 	}
 	if o.MintOnly {
 		embedIndex(ctx, out, errw, root, profile, o.Reembed)
+		return nil
+	}
+	// Checked before the lock: taking it stamps the layout, which would create the store this branch reports missing.
+	if _, serr := os.Stat(paths.MemoryStoreDir()); errors.Is(serr, os.ErrNotExist) {
+		fmt.Fprintf(out, "no store at %s; run `claude-code memory init` in the repo to create one\n", paths.MemorySubDir(""))
 		return nil
 	}
 	hasStore := bankExists()

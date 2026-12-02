@@ -30,6 +30,7 @@ internal/memory/extract_run.go:extractClaimIndex	unversioned: git-index: exclusi
 internal/memory/extract_run.go:extractIndexFile	unversioned: git-index: temporary purge index
 internal/memory/extract_run.go:extractInstallPurge	unversioned: git-index: restore the original index if purge fails before committing
 internal/memory/extract_run.go:writeExtractOutput	unversioned: report: extract.json typed classification rows, explicit caller output outside the store
+internal/memory/handoff_write.go:storeHandoff	unversioned: text: typed session handoff JSON and its rendered markdown in memory/handoffs
 internal/memory/queue.go:queueAdd	unversioned: marker: memory worker job queue file, one JSON job per kind and key
 internal/memory/queue.go:spawnSelf	unversioned: log: detached worker log, humans only
 internal/memory/recall.go:markSeen	unversioned: log: seen-ids list, text lines

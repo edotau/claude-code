@@ -3,9 +3,10 @@
 Filed by Go (decisionLog.md entries for this session's DECISION events; not in the tag list):
 {{.}}{{end}}
 
-{{define "handoff-request"}}{{/* fields: Identity Path */}}
+{{define "handoff-request"}}{{/* fields: Identity Path Report Schema */}}
 
-Also write a handoff to exactly {{.Path}} (this name, not another): first line exactly {{.Identity}}; then ## State, ## In flight, ## Next, from this transcript, so a compacted session resumes from it.{{end}}
+Also write this session's handoff as one JSON object to exactly {{.Report}} (this name, not another), matching this schema: {{.Schema}}
+Fill it from this transcript so a compacted session resumes from it: work_done lists only finished steps, status.checks only checks that were run, next the remaining steps in order. Go merges it into the session's earlier handoff and renders {{.Path}}; do not write that file. Only if you cannot write the JSON, write {{.Path}} yourself: first line exactly {{.Identity}}; then ## State, ## In flight, ## Next.{{end}}
 
 {{define "home-overflow"}}{{/* fields: . */}}- … {{.}} more (memory search)
 {{end}}

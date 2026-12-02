@@ -45,7 +45,7 @@ var memoryPage = helptext.Page{
 		"injects it, the Stop/SessionEnd update writes it. Recall and save facts, then\n" +
 		"promote the ones that hold up.",
 	Commands: memoryCommandRows(),
-	Hint: "plumbing: path, report, fmt, watch,\n" +
+	Hint: "plumbing: path, report, fmt, watch, handoff,\n" +
 		"          sandbox, extract, shadow, store (off menu)\n" +
 		"claude-code memory <command> -h lists that command's flags.",
 }
@@ -67,6 +67,7 @@ var memoryPlumbing = map[string][2]string{
 	"sandbox": {"", "create a disposable memory config"},
 	"extract": {"", "classify files (--dry-run) or purge proven-dead files (--purge); no model"},
 	"shadow":  {"--rebuild", "rebuild state/memory.db from the Markdown store and check every render is byte-equal"},
+	"handoff": {"<write|show>", "merge JSON into the session's typed handoff (write) or print it (show); --format json|md|brief"},
 	"store":   {"[--truth db]", "show the source of truth: the db; files was retired"},
 }
 
@@ -290,6 +291,7 @@ func memorySubcommands() map[string]func([]string) int {
 		"extract": cmdMemoryExtract,
 		"shadow":  cmdMemoryShadow,
 		"store":   cmdMemoryStore,
+		"handoff": cmdMemoryHandoff,
 	}
 }
 
@@ -334,6 +336,7 @@ func memorySpec() *helptext.Node {
 		"extract": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("purge"), helptext.BoolFlag("by-class"), helptext.Plain("format"), helptext.Plain("out")}},
 		"shadow":  {Flags: []helptext.Flag{helptext.BoolFlag("rebuild"), helptext.BoolFlag("conflicts"), helptext.BoolFlag("resolve"), helptext.ValuedFlag("clear", nil)}},
 		"store":   {Flags: []helptext.Flag{helptext.ValuedFlag("truth", func() []string { return []string{"db"} })}},
+		"handoff": {Sub: map[string]*helptext.Node{"write": {Flags: handoffFlags()}, "show": {Flags: handoffFlags()}}},
 	}}
 }
 

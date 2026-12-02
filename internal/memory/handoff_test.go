@@ -1,8 +1,11 @@
 package memory
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Merge keeps work history, replaces status and next, and both renderings come out of the embedded template.
@@ -62,5 +65,36 @@ func assertHandoffRender(t *testing.T, got Handoff) {
 	}
 	if schema := HandoffSchema(); !strings.Contains(schema, `"work_done"`) || !strings.Contains(schema, `"next_owner"`) {
 		t.Errorf("schema lacks the handoff fields: %s", schema)
+	}
+}
+
+// A report folded into an earlier day's handoff updates that day's and the newest day's JSON and markdown alike.
+func TestStoreHandoffKeepsEveryDayPairInStep(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "mem[1]")) // brackets: the bank path is never a pattern
+	const id = "aaaa1111-2222"
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	_, oldMD, err := WriteSessionHandoff(id, Handoff{Task: "speed up recall"}, day(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := WriteSessionHandoff(id, Handoff{WorkDone: []HandoffWork{{What: "benchmarks"}}, Next: []HandoffStep{{Step: "ship it"}}}, day(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storeHandoff(id, oldMD, Handoff{WorkDone: []HandoffWork{{What: "late report"}}, Next: []HandoffStep{{Step: "stale step"}}}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	newMD := stewardHandoffPath(id, day(2))
+	// same day: a report whose worker began before the newest snapshot was written must not replace its next steps
+	begun := time.Now().Add(-time.Hour)
+	if _, err := storeHandoff(id, newMD, Handoff{WorkDone: []HandoffWork{{What: "same-day late"}}, Files: []HandoffFile{{Path: "stale-file.go"}}, Next: []HandoffStep{{Step: "stale step"}}}, begun); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(handoffJSONPath(newMD)); !strings.Contains(string(b), "same-day late") {
+		t.Errorf("same-day late report lost its work history:\n%s", b)
+	}
+	for _, p := range []string{oldMD, newMD, handoffJSONPath(oldMD), handoffJSONPath(newMD)} {
+		if b, err := os.ReadFile(p); err != nil || !strings.Contains(string(b), "late report") || !strings.Contains(string(b), "ship it") || strings.Contains(string(b), "stale step") || strings.Contains(string(b), "stale-file.go") {
+			t.Errorf("%s: want the late work and the newest next, not the stale next (err %v):\n%s", filepath.Base(p), err, b)
+		}
 	}
 }

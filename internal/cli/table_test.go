@@ -402,7 +402,7 @@ func TestSpecTreeSubwordsMatchDispatch(t *testing.T) {
 		"vault":   {"ls", "set", "get", "rm", "import", "export", "rotate-secret"},
 		"network": {"browser", "pki", "websearch", "remote"},
 		"memory": {"search", "remember", "init", "review", "feedback", "update",
-			"index", "path", "watch", "fmt", "report", "sandbox", "extract", "shadow", "store"},
+			"index", "path", "watch", "fmt", "report", "sandbox", "extract", "shadow", "store", "handoff"},
 		"gateway":  {"proxy", "resolve", "jev"},
 		"agents":   {"sync", "tree", "dashboard", "list", "ask", "label", "codemode", "diff", "format", "find", "send", "msg", "mcp", "status", "result", "cancel", "wait", "brief", "lint", "watch"},
 		"worktree": {"list", "create", "land", "clean", "clean-all", "base", "gate", "commit", "pr", "checks", "comment"},

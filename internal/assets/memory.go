@@ -129,8 +129,9 @@ func MemoryKnowledgeHeading() string { return string(read("memory/prompts/knowle
 
 func MemoryFiledByGo(entries string) string { return renderMemory("misc/filed-by-go", entries) }
 
-func MemoryHandoffRequest(path, identity string) string {
-	return renderMemory("misc/handoff-request", tmplFields{"Path": path, "Identity": identity})
+// MemoryHandoffRequest asks the update worker for a typed handoff report; path is the markdown Go renders from it.
+func MemoryHandoffRequest(path, report, identity, schema string) string {
+	return renderMemory("misc/handoff-request", tmplFields{"Path": path, "Report": report, "Identity": identity, "Schema": schema})
 }
 
 // MemoryHandoff renders a typed session handoff; every row is pre-formatted by the caller.

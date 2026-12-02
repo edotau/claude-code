@@ -515,7 +515,7 @@ func memoryRenderCases() []renderCase {
 		{"MemoryNativeContext", "", func() string { return MemoryNativeContext(two) }},
 		{"TranscriptHandoff", "", func() string { return TranscriptHandoff("/cwd", "/t", "note") }},
 		{"MemoryFiledByGo", "", func() string { return MemoryFiledByGo(two) }},
-		{"MemoryHandoffRequest", "", func() string { return MemoryHandoffRequest("/h.md", "<!-- session: s -->") }},
+		{"MemoryHandoffRequest", "", func() string { return MemoryHandoffRequest("/h.md", "/h.report.json", "<!-- session: s -->", "{}") }},
 		{"MemoryRetryNote", "", func() string { return MemoryRetryNote("boom") }},
 	}
 }
