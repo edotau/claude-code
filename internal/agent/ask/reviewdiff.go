@@ -703,6 +703,9 @@ func resolveSpecFile(cwd, path string) (string, error) {
 	return abs, nil
 }
 
+// reviewEffort fits a reviewer into the 180 s review: gemini carbon took 166 s at medium effort, 16 s at low.
+var reviewEffort = map[string][]string{agentid.Gemini: {"--effort", "low"}}
+
 // reviewArgs builds the `ask` argv for a review, attaching the diff as a temp file; cleanup removes it in foreground.
 func reviewArgs(agentName string, diff []byte, adversarial, background bool, focus, rubric, model string) ([]string, func(), error) {
 	return reviewArgsWithSpec(agentName, diff, adversarial, background, focus, rubric, model, "")
@@ -727,6 +730,7 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 		return nil, nil, err
 	}
 	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "180s"} // 90s per retry arm; bounds runaway zero-tool reviews
+	args = append(args, reviewEffort[agentName]...)
 	if spec != "" {
 		args = append(args, "--attach", spec)
 	}
