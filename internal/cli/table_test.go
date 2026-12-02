@@ -176,24 +176,12 @@ func TestCompletionSkipsTypedFlags(t *testing.T) {
 	}
 }
 
-var helpPageCache = map[string]helpPageResult{} // serial tests only: none of the sweeps run in parallel
-
-type helpPageResult struct {
-	code int
-	text string
-}
-
-// helpPageText renders `claude-code <path> -h` once per process: four sweeps share every page.
+// helpPageText renders `claude-code <path> -h`.
 func helpPageText(t *testing.T, path []string) (int, string) {
 	t.Helper()
-	key := strings.Join(path, " ")
-	if r, ok := helpPageCache[key]; ok {
-		return r.code, r.text
-	}
 	code, stdout, stderr := hosttest.CaptureOutput(t, func() int {
 		return Run(append(append([]string{"claude-code"}, path...), "-h"))
 	})
-	helpPageCache[key] = helpPageResult{code, stdout + stderr}
 	return code, stdout + stderr
 }
 
