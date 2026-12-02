@@ -209,7 +209,7 @@ const maxErrorText = 4096
 // FromChatError maps an upstream error status/body into an Anthropic error body.
 func FromChatError(status int, body []byte) []byte {
 	fallback := fmt.Sprintf("upstream error (status %d)", status)
-	return ErrorBody(status, cmp.Or(upstreamMessage(body), http.StatusText(status), fallback))
+	return ErrorBody(status, cmp.Or(UpstreamMessage(body), http.StatusText(status), fallback))
 }
 
 // ErrorBody is the Anthropic error envelope Claude Code parses.
@@ -244,8 +244,8 @@ func errorType(status int) string {
 	}
 }
 
-// upstreamMessage reads OpenAI {error:{message}}, Gemini [{error}], Ollama {error:"…"}, FastAPI {detail}; else body.
-func upstreamMessage(body []byte) string {
+// UpstreamMessage reads OpenAI {error:{message}}, Gemini [{error}], Ollama {error:"…"}, FastAPI {detail}; else body.
+func UpstreamMessage(body []byte) string {
 	text := strings.TrimSpace(string(body))
 	if text == "" {
 		return ""

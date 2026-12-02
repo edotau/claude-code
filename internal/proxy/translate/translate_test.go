@@ -458,6 +458,14 @@ func TestStreamChatErrors(t *testing.T) {
 		jsonEqual(t, []byte(strings.TrimPrefix(last, "error ")),
 			`{"type":"error","error":{"type":"rate_limit_error","message":"quota exceeded"}}`)
 	})
+	t.Run("in-band error before output writes nothing", func(t *testing.T) {
+		var buf strings.Builder
+		in := `data: {"error":{"message":"quota exceeded","code":429}}` + "\n\n"
+		err := StreamChat(&buf, nil, strings.NewReader(in), "claude-client")
+		if err == nil || !strings.Contains(err.Error(), "upstream stream error") || buf.Len() != 0 {
+			t.Fatalf("err = %v, wrote %q; want an upstream stream error and no output, so the next row can serve", err, buf.String())
+		}
+	})
 	t.Run("read error before output writes nothing", func(t *testing.T) {
 		var buf strings.Builder
 		err := StreamChat(&buf, nil, iotest.ErrReader(io.ErrUnexpectedEOF), "m")

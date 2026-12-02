@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -517,3 +518,57 @@ func (c cancelOnClose) Close() error {
 	defer c.cancel()
 	return c.ReadCloser.Close()
 }
+
+// flatStream rewrites an SSE body line by line through translate.FlattenChatStreamLine.
+type flatStream struct {
+	src    *bufio.Reader
+	closer io.Closer
+	buf    []byte
+	err    error
+	long   bool // inside a line over flatLineMax: its fragments go out unchanged
+}
+
+// flatLineMax is the longest SSE line held to flatten, the same bound translate puts on one upstream line.
+const flatLineMax = 32 << 20
+
+func (f *flatStream) Read(p []byte) (int, error) {
+	for len(f.buf) == 0 && f.err == nil {
+		f.buf, f.err = f.next()
+	}
+	n := copy(p, f.buf)
+	f.buf = f.buf[n:]
+	if len(f.buf) == 0 && f.err != nil {
+		return n, f.err
+	}
+	return n, nil
+}
+
+// next is the next line, flattened; a line over flatLineMax is forwarded in unchanged fragments, never held whole.
+func (f *flatStream) next() ([]byte, error) {
+	line, err := f.src.ReadSlice('\n') // valid until the next read, which waits for buf to drain
+	full := err == bufio.ErrBufferFull
+	if f.long {
+		if f.long = full; full {
+			err = nil
+		}
+		return line, err
+	}
+	if !full {
+		return translate.FlattenChatStreamLine(line), err
+	}
+	line = append([]byte(nil), line...)
+	for err == bufio.ErrBufferFull && len(line) <= flatLineMax {
+		var more []byte
+		more, err = f.src.ReadSlice('\n')
+		line = append(line, more...)
+	}
+	if len(line) > flatLineMax || err == bufio.ErrBufferFull { // over the cap: unchanged, whether or not its newline came
+		if f.long = err == bufio.ErrBufferFull; f.long {
+			err = nil
+		}
+		return line, err
+	}
+	return translate.FlattenChatStreamLine(line), err
+}
+
+func (f *flatStream) Close() error { return f.closer.Close() }

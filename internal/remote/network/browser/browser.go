@@ -201,13 +201,6 @@ func appSupportRoot(home, goos string) string {
 // commandTimeout bounds one detection command. 30s covers a slow setup probe; tests set it lower.
 var commandTimeout = 30 * time.Second
 
-// SetCommandTimeout overrides commandTimeout for a test and returns the restore; production keeps 30s.
-func SetCommandTimeout(d time.Duration) (restore func()) {
-	saved := commandTimeout
-	commandTimeout = d
-	return func() { commandTimeout = saved }
-}
-
 // runReal bounds detection/setup commands and returns trimmed stdout.
 func runReal(name string, args ...string) (string, error) {
 	return runCommand(commandTimeout, name, args...)

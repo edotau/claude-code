@@ -279,7 +279,7 @@ func checkRefusal(t *testing.T, g *sessionRig, log *lockedBuf, path, tok, want s
 		h.Get(proxy.RefusalHeader) != proxy.RefusalSession {
 		t.Fatalf("response = %d %q, want a typed 401 naming %q", code, body, want)
 	}
-	if !strings.Contains(log.String(), "refused 401 POST "+path+": proxy: missing or wrong client secret: ") ||
+	if !strings.Contains(log.String(), "refused 401 POST "+strconv.Quote(path)+": proxy: missing or wrong client secret: ") ||
 		!strings.Contains(log.String(), want) {
 		t.Fatalf("log %q does not name %q", log.String(), want)
 	}

@@ -61,7 +61,7 @@ func (r *Router) passthrough(w http.ResponseWriter, in *http.Request, provider, 
 	attempts := 0
 	in = in.WithContext(context.WithValue(context.WithValue(in.Context(), attemptsKey{}, &attempts), metaKey{}, sw.meta))
 	defer func() {
-		fmt.Fprintf(r.log, "%s %s %s %d %d %s%s%s%s%s\n", start.Format(time.RFC3339), provider, cmp.Or(model, "-"), sw.status,
+		fmt.Fprintf(r.log, "%s %s %s %d %d %s%s%s%s%s\n", start.Format(time.RFC3339), modelToken(provider), modelToken(cmp.Or(model, "-")), sw.status,
 			attempts, time.Since(start).Round(time.Millisecond), sw.meta.diag(provider)+otherPathDiag(sw.meta, rest), viaDiag(in), dispatchDiag(in), extra)
 	}()
 	model, extra, provider = r.forwardPassthrough(sw, in, provider, dialect, rest)
@@ -336,6 +336,9 @@ func (h passthroughHop) target() string {
 
 // nextHop picks the next untried sibling and prepares its request; false leaves the caller relaying what it has.
 func (r *Router) nextHop(tc *passthroughTPM, cur passthroughHop, status int, cause error) (passthroughHop, bool) {
+	if tc.in.Context().Err() != nil { // the client hung up: no sibling is tried and no failover is recorded
+		return cur, false
+	}
 	next, nextRoute := r.passthroughFallback(tc.in, tc.origin, cur.p, cur.model, tc.dialect, tc.tried, status, cause)
 	if next == nil {
 		return cur, false
@@ -570,30 +573,6 @@ func flattenPassthroughResponse(resp *http.Response, chat bool) error {
 	}
 	return flattenGeminiResponse(resp)
 }
-
-// flatStream rewrites an SSE body line by line through translate.FlattenChatStreamLine.
-type flatStream struct {
-	src    *bufio.Reader
-	closer io.Closer
-	buf    []byte
-	err    error
-}
-
-func (f *flatStream) Read(p []byte) (int, error) {
-	for len(f.buf) == 0 && f.err == nil {
-		var line []byte
-		line, f.err = f.src.ReadBytes('\n')
-		f.buf = translate.FlattenChatStreamLine(line)
-	}
-	n := copy(p, f.buf)
-	f.buf = f.buf[n:]
-	if len(f.buf) == 0 && f.err != nil {
-		return n, f.err
-	}
-	return n, nil
-}
-
-func (f *flatStream) Close() error { return f.closer.Close() }
 
 const (
 	effortNoneTTL = time.Hour

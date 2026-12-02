@@ -384,6 +384,9 @@ func anthropicSearchBody(body []byte, model string) (out []byte, stream bool, er
 		_ = json.Unmarshal(t["name"], &name)
 		_ = json.Unmarshal(t["type"], &typ)
 		if c := bridgedClientTool(name, typ, bridgeAdvisor); c != nil {
+			if cc, ok := t["cache_control"]; ok { // the client's breakpoint stays on the tool that replaces it
+				c["cache_control"] = cc
+			}
 			tools[i] = c
 		}
 	}
@@ -478,9 +481,10 @@ func flattenContent(content json.RawMessage) (out json.RawMessage, empty bool) {
 // flattenBlock is a block as plain text where it is a bridged tool's result, nil where it is dropped, else unchanged.
 func flattenBlock(raw json.RawMessage) json.RawMessage {
 	var b struct {
-		Type    string `json:"type"`
-		Name    string `json:"name"`
-		Content any    `json:"content"`
+		Type    string          `json:"type"`
+		Name    string          `json:"name"`
+		Content any             `json:"content"`
+		Cache   json.RawMessage `json:"cache_control"`
 	}
 	if json.Unmarshal(raw, &b) != nil {
 		return raw
@@ -500,6 +504,9 @@ func flattenBlock(raw json.RawMessage) json.RawMessage {
 		}
 	default:
 		return raw
+	}
+	if len(b.Cache) > 0 { // the client's breakpoint stays on the text that replaces the block
+		text["cache_control"] = b.Cache
 	}
 	out, _ := json.Marshal(text)
 	return out

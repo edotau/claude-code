@@ -243,7 +243,7 @@ func (s *streamer) handle(event string, payload []byte) (bool, error) {
 	return false, nil
 }
 
-// parseChunk decodes one payload; an in-band error, a bare `event: error` frame or bad JSON writes an error event.
+// parseChunk decodes one payload; an in-band error, a bare `event: error` frame or bad JSON is returned as an error.
 func (s *streamer) parseChunk(event string, payload []byte) (streamChunk, error) {
 	var c streamChunk
 	err := json.Unmarshal(payload, &c)
@@ -258,11 +258,13 @@ func (s *streamer) parseChunk(event string, payload []byte) (streamChunk, error)
 	return c, nil
 }
 
-// upstreamError writes an in-band upstream error as an error event and returns it as an error.
+// upstreamError returns an in-band upstream error, written as an error event unless nothing went out yet.
 func (s *streamer) upstreamError(raw json.RawMessage, payload []byte) error {
-	body := FromChatError(streamErrorStatus(raw), payload)
-	if err := s.event("error", json.RawMessage(body)); err != nil {
-		return err
+	if s.started { // before any output nothing is written, like a read error: the caller can still fail over
+		body := FromChatError(streamErrorStatus(raw), payload)
+		if err := s.event("error", json.RawMessage(body)); err != nil {
+			return err
+		}
 	}
 	return fmt.Errorf("translate: upstream stream error: %s", raw)
 }

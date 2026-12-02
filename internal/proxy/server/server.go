@@ -132,8 +132,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	session, count, ok := parsePath(req.URL.Path)
 	if !ok || req.Method != http.MethodPost {
-		r.refuse(w, req, http.StatusNotFound,
-			"proxy: unsupported route "+req.Method+" "+req.URL.Path+" (want POST /p/<provider>/v1/messages)")
+		r.refuse(w, req, http.StatusNotFound, // the message is logged too, so the path is quoted here as well
+			fmt.Sprintf("proxy: unsupported route %s %q (want POST /p/<provider>/v1/messages)", req.Method, req.URL.Path))
 		return
 	}
 	start := r.now()
@@ -143,7 +143,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		sw.meta.call = callCountTokens
 	}
 	provider, model, attempts := r.route(sw, req, session, count)
-	fmt.Fprintf(r.log, "%s %s %s %d %d %s%s%s%s%s\n", start.Format(time.RFC3339), provider, model, sw.status, attempts,
+	fmt.Fprintf(r.log, "%s %s %s %d %d %s%s%s%s%s\n", start.Format(time.RFC3339), modelToken(provider), modelToken(model), sw.status, attempts,
 		time.Since(start).Round(time.Millisecond), reqDiag(sw.meta.plain, model)+sw.meta.diag(provider), viaDiag(req),
 		dispatchDiag(req), addBroken(errDiag(sw.errBuf), brokenDiag(sw)))
 	sw.abortIfBroken()
@@ -159,7 +159,8 @@ func withLaunchIdentity(req *http.Request) *http.Request {
 
 // refuse writes and logs an error for a request turned away before routing, which otherwise leaves no log line.
 func (r *Router) refuse(w http.ResponseWriter, req *http.Request, status int, msg string) {
-	fmt.Fprintf(r.log, "%s refused %d %s %s: %s\n", r.now().Format(time.RFC3339), status, req.Method, req.URL.Path, msg)
+	// %q: the decoded path is client text, and a raw newline in it would forge a log line
+	fmt.Fprintf(r.log, "%s refused %d %s %q: %s\n", r.now().Format(time.RFC3339), status, req.Method, req.URL.Path, msg)
 	writeError(w, status, msg)
 }
 

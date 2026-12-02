@@ -488,7 +488,7 @@ func TestRefusedRequestIsLogged(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status %d, want 401", resp.StatusCode)
 	}
-	if got := log.String(); !strings.Contains(got, "refused 401 POST /p/qa/v1/messages") || strings.Contains(got, "wrong-secret-value") {
+	if got := log.String(); !strings.Contains(got, `refused 401 POST "/p/qa/v1/messages"`) || strings.Contains(got, "wrong-secret-value") {
 		t.Errorf("log %q, want a refused 401 line without the secret", got)
 	}
 }

@@ -466,8 +466,27 @@ func advisorAsText(blocks []block) []block {
 	return out
 }
 
+// unansweredAsText re-expresses a server tool call whose result block has no chat form as assistant text.
+func unansweredAsText(blocks []block) []block {
+	answered := map[string]bool{}
+	for _, b := range blocks {
+		if b.Type == "web_search_tool_result" {
+			answered[b.ToolUseID] = true
+		}
+	}
+	out := make([]block, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type == "server_tool_use" && !answered[b.ID] { // a chat call with no tool message is refused upstream
+			b = block{Type: "text", Text: "Server tool " + b.Name + " was called with input " + string(b.Input) +
+				"; its result is not readable here."}
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 func appendAssistant(msgs []chatMessage, blocks []block, wireModel string) []chatMessage {
-	blocks = advisorAsText(blocks)
+	blocks = unansweredAsText(advisorAsText(blocks))
 	var calls []chatToolCall
 	var results []chatMessage
 	var buf bytes.Buffer

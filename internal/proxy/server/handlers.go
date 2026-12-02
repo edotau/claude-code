@@ -234,6 +234,9 @@ func tooLong(resp *http.Response) bool {
 	return true
 }
 
+// overflowTextMax caps the upstream error text overflowRewrite quotes (textutil.Truncate's unit).
+const overflowTextMax = 1024
+
 // overflowRewrite turns a 4xx context-overflow reply into the OpenAI-form error Copilot compacts on, keeping the text.
 func overflowRewrite(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusRequestEntityTooLarge {
@@ -243,7 +246,7 @@ func overflowRewrite(resp *http.Response) bool {
 	if !retry.IsContextOverflow(resp.StatusCode, string(peek)) || promptTooLong(peek) != nil {
 		return false
 	}
-	msg := upstreamMessage(peek)
+	msg := textutil.Truncate(translate.UpstreamMessage(peek), overflowTextMax)
 	drain(resp)
 	body, err := json.Marshal(map[string]any{"error": map[string]any{
 		"message": "prompt is too long: " + msg, "type": "invalid_request_error",
@@ -256,28 +259,6 @@ func overflowRewrite(resp *http.Response) bool {
 	resp.ContentLength = int64(len(body))
 	resp.Header = http.Header{"Content-Type": {"application/json"}}
 	return true
-}
-
-// upstreamMessage is the error text of a JSON reply, else the raw body, capped at 1 KiB.
-func upstreamMessage(b []byte) string {
-	var e struct {
-		Error   json.RawMessage `json:"error"`
-		Message string          `json:"message"`
-	}
-	msg := strings.TrimSpace(string(b))
-	if json.Unmarshal(b, &e) == nil {
-		var inner struct{ Message string }
-		var str string
-		switch {
-		case json.Unmarshal(e.Error, &inner) == nil && inner.Message != "":
-			msg = inner.Message
-		case json.Unmarshal(e.Error, &str) == nil && str != "":
-			msg = str
-		case e.Message != "":
-			msg = e.Message
-		}
-	}
-	return textutil.Truncate(msg, 1024)
 }
 
 func retryAfter(h http.Header, now time.Time) time.Duration {
