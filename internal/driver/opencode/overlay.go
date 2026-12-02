@@ -44,12 +44,6 @@ func renderOpenCodeOverlay(o agentconfig.RenderOptions, out io.Writer) (bool, er
 
 // opencodeRulesOn adds the portable core to cfg as `instructions`, minus CLAUDE.md (read natively) if it's the root
 func opencodeRulesOn(cfg map[string]any) {
-	// The synced global AGENTS.md already carries the core (else loaded twice, ~18 KB); an OPENCODE_CONFIG_DIR
-	// AGENTS.md outranks it in opencode, so with that override set the core is always listed.
-	home, err := os.UserHomeDir()
-	if err == nil && os.Getenv("OPENCODE_CONFIG_DIR") == "" && project.IsRenderedDocs(paths.VendorPath(home, project.OpenCodeDocs)) {
-		return
-	}
 	core, err := project.PortableCore(paths.ConfigDir())
 	if err != nil {
 		fmt.Fprintln(agentconfig.CatalogWarn, "opencode:", err)
