@@ -6,7 +6,7 @@ internal/agent/ask/report.go:saveAnswer	unversioned: text: ask --save answer fil
 internal/agent/ask/resultsave.go:SaveResult	unversioned: export: a dispatch's answer text at the caller's --save path
 internal/agent/ask/reviewcontext.go:contextFile	unversioned: text: review round auto context (plan task, subtree_index, rules, prior findings), temp file removed after the round
 internal/agent/ask/reviewdiff.go:reviewArgsWithSpec	unversioned: foreign: temp diff handed to a vendor CLI
-internal/agent/ask/reviewdiff.go:writeGenerated	unversioned: text: stale generated docs rewritten in the reviewed tree after its sources change
+internal/agent/ask/reviewdiff.go:writeGeneratedInProcess	unversioned: text: stale generated docs rewritten in the reviewed tree after its sources change
 internal/agent/ask/reviewdrift.go:writeDriftReport	unversioned: text: a Markdown drift report over a docs directory, in the memory reports folder
 internal/agent/ask/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
 internal/agent/ask/reviewround.go:save	ask-review
