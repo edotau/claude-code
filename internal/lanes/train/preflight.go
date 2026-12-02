@@ -25,12 +25,15 @@ type stageAResult struct {
 
 func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem) (stageAResult, error) {
 	var res stageAResult
-	items, available, err := t.queueWithParents(ctx, t.dedupQueueItems(ctx, items))
+	items, available, err := t.queueWithParents(ctx, headOID, t.dedupQueueItems(ctx, items))
 	if err != nil {
 		return res, err
 	}
 	cur := headOID
 	for _, it := range items {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		if !t.parentsAvailable(ctx, it, available) {
 			continue
 		}

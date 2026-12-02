@@ -170,7 +170,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 	for i, sl := range green {
 		items[i] = sl.item
 	}
-	items, available, err := t.queueWithParents(ctx, items)
+	items, available, err := t.queueWithParents(ctx, newHeadOID, items)
 	if err != nil {
 		return nil, nil, nil, err
 	}

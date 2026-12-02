@@ -209,7 +209,7 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 	return items, headOID, nil
 }
 
-func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]QueueItem, map[string]string, error) {
+func (t *Train) queueWithParents(ctx context.Context, headOID string, items []QueueItem) ([]QueueItem, map[string]string, error) {
 	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, refs.LanesPrefix)
 	if err != nil {
 		return nil, nil, err
@@ -219,7 +219,9 @@ func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]Queu
 	for _, e := range entries {
 		byRef[e.Ref] = e.OID
 		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
-			available[lane] = ""
+			if anc, aerr := t.git.IsAncestor(ctx, e.OID, headOID); aerr == nil && anc {
+				available[lane] = ""
+			}
 		}
 	}
 	for _, e := range entries {

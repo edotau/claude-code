@@ -202,9 +202,12 @@ func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcom
 	return landed, ejected, err
 }
 
-// ejectQueued writes the receipt and drops the queue ref in one batch; on failure the item stays queued.
+// ejectQueued writes the receipt and drops the queue ref in one batch; on cancellation or error the item stays queued.
 func (t *Train) ejectQueued(ctx context.Context, it QueueItem, out Outcome) (Outcome, error) {
-	ctx = context.WithoutCancel(ctx) // a decided ejection must not split between receipt and dequeue
+	if err := ctx.Err(); err != nil {
+		return Outcome{}, err
+	}
+	ctx = context.WithoutCancel(ctx) // once decided, receipt and dequeue must not split mid-transaction
 	out.TipOID = it.TipOID
 	update, err := t.ejectionUpdate(ctx, out)
 	if err != nil {
