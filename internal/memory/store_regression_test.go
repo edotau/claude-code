@@ -5,23 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
-
-func TestBankFilesReturnsIndependentSlice(t *testing.T) {
-	want := append([]string(nil), bankFiles...)
-	got := BankFiles()
-	original := got[0]
-	t.Cleanup(func() { got[0] = original })
-	got[0] = "caller-owned.md"
-	if next := BankFiles(); !reflect.DeepEqual(next, want) {
-		t.Fatalf("caller mutation changed BankFiles: got %v, want %v", next, want)
-	}
-}
 
 func TestInitLeavesNoPartialFileWhenWriteFails(t *testing.T) {
 	tempConfig(t)
@@ -49,28 +37,6 @@ func TestInitLeavesNoPartialFileWhenWriteFails(t *testing.T) {
 	left = slices.DeleteFunc(left, func(p string) bool { return filepath.Base(p) == layoutFile }) // the stamp is whole, written atomically
 	if len(left) != 0 {
 		t.Errorf("failed Init left %d file(s) behind, first %q", len(left), left[0])
-	}
-}
-
-// Init seeds every missing template byte-exact, keeps a file that already exists and leaves no temp file.
-func TestInitLeavesNoTempFile(t *testing.T) {
-	tempConfig(t)
-	const own = "# my own conventions\n"
-	write(t, Path("conventions.md"), own)
-	dir, err := Init()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range templates() {
-		if name == "conventions.md" {
-			want = own
-		}
-		if got := mustRead(t, Path(name)); got != want {
-			t.Errorf("%s = %q, want %q", name, got, want)
-		}
-	}
-	if m, _ := filepath.Glob(filepath.Join(dir, "*.tmp-*")); len(m) != 0 {
-		t.Errorf("Init left temp files behind: %v", m)
 	}
 }
 

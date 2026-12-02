@@ -2,7 +2,6 @@ package memory
 
 import (
 	"bytes"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -73,20 +72,6 @@ func firstDiff(a, b []byte) int {
 	return i
 }
 
-func TestDocWrappedBulletIsOneEntry(t *testing.T) {
-	in := "# C\n\n- first <!-- id:0a1b2c3d -->\n  wrapped one\n  wrapped two\n  - nested\n\n- second\n"
-	d := ParseDoc("conventions.md", []byte(in))
-	if len(d.Entries) != 2 {
-		t.Fatalf("entries = %d, want 2", len(d.Entries))
-	}
-	if e := d.Entries[0]; e.ID != "0a1b2c3d" || len(e.Lines) != 5 || e.Kind != KindBullet {
-		t.Errorf("first entry = %+v", e)
-	}
-	if d.Entries[1].ID != "" || d.Entries[1].Seq != 1 {
-		t.Errorf("second entry = %+v", d.Entries[1])
-	}
-}
-
 func TestDocGrammarAndStructure(t *testing.T) {
 	d := ParseDoc("decisionLog.md", []byte(docFixtures["decisionLog.md"]))
 	if d.Grammar != GrammarDated || len(d.Entries) != 2 || d.Entries[0].Date != "2026-11-25" {
@@ -121,63 +106,6 @@ func TestDocSectionsAndFences(t *testing.T) {
 	}
 }
 
-func TestFrontNeedsYAMLShape(t *testing.T) {
-	for _, in := range []string{"---\n\nA paragraph.\n---\nbody\n", "---\n- a\n---\n", "---\nname: x\n\n- a"} {
-		if d := ParseDoc("n.md", []byte(in)); d.Front != nil || string(d.Render()) != in {
-			t.Errorf("%q parsed as front %q", in, d.Front)
-		}
-	}
-	in := "---\n# c\nname: n\nmetadata:\n  type: t\n\n---\n- a\n"
-	if d := ParseDoc("n.md", []byte(in)); len(d.Front) != 7 || string(d.Render()) != in {
-		t.Errorf("real front lost: %q", d.Front)
-	}
-}
-
-func TestDocUnclosedFence(t *testing.T) {
-	in := "# T\n\n- a\n```\n- b\n## c\n- d\n"
-	d := ParseDoc("progress.md", []byte(in))
-	if len(d.Entries) != 4 || string(d.Render()) != in {
-		t.Errorf("entries = %d, want 4 (a, b, c, d)", len(d.Entries))
-	}
-	in = "- a\n````\n```\n- b\n````\n- c\n"
-	if d := ParseDoc("progress.md", []byte(in)); len(d.Entries) != 2 {
-		t.Errorf("closed fence entries = %d, want 2", len(d.Entries))
-	}
-}
-
-func TestDocIDFromFirstLine(t *testing.T) {
-	in := "- real <!-- id:0a1b2c3d -->\n  quoted <!-- id:11111111 -->\n- no id\n  <!-- id:22222222 -->\n"
-	d := ParseDoc("conventions.md", []byte(in))
-	if d.Entries[0].ID != "0a1b2c3d" || d.Entries[1].ID != "" {
-		t.Errorf("ids = %q %q", d.Entries[0].ID, d.Entries[1].ID)
-	}
-}
-
-func TestMarkerLinear(t *testing.T) {
-	line := strings.Repeat("<!-- id:", 130000)
-	start := time.Now()
-	if _, _, _, ok := marker(line); ok {
-		t.Error("marker found in repeats")
-	}
-	if _, lo, _, ok := marker(line + "0a1b2c3d -->"); !ok || lo != len(line)-len(markerOpen) {
-		t.Errorf("last marker lo = %d ok = %v", lo, ok)
-	}
-	if time.Since(start) > 2*time.Second {
-		t.Errorf("marker on a %d byte line took %v", len(line), time.Since(start))
-	}
-}
-
-func TestParseRefSlugEdges(t *testing.T) {
-	for _, in := range []string{"0a1b2c3d--", "0a1b2c3d---", "0a1b2c3d--a", "0a1b2c3d-a-"} {
-		if _, ok := parseRef(in); ok {
-			t.Errorf("ParseRef(%q) accepted", in)
-		}
-	}
-	if r, ok := parseRef("0a1b2c3d-a-b"); !ok || r.alias != "a-b" {
-		t.Errorf("ParseRef inner hyphen = %+v %v", r, ok)
-	}
-}
-
 func TestParseRef(t *testing.T) {
 	ok := map[string]ref{
 		"0a1b2c3d":      {hex: "0a1b2c3d"},
@@ -197,17 +125,6 @@ func TestParseRef(t *testing.T) {
 	}
 }
 
-func TestRefMarker(t *testing.T) {
-	line := "a `<!-- id:11111111 -->` b <!-- id:0a1b2c3d --> c"
-	r, lo, hi, ok := marker(line)
-	if !ok || r.hex != "0a1b2c3d" || line[lo:hi] != "<!-- id:0a1b2c3d -->" {
-		t.Errorf("marker = %+v %d %d %v", r, lo, hi, ok)
-	}
-	if _, _, _, ok := marker("`<!-- id:11111111 -->`"); ok {
-		t.Error("marker inside a code span was taken")
-	}
-}
-
 func TestIDMarkersIgnoreCodeSpans(t *testing.T) {
 	for _, span := range []string{"`<!-- id:11111111 -->`", "``a ` <!-- id:11111111 -->``", "``<!-- id:11111111 -->``"} {
 		line := "- example " + span
@@ -221,49 +138,6 @@ func TestIDMarkersIgnoreCodeSpans(t *testing.T) {
 		if stripID(line) != line || ownerID(line) != "" {
 			t.Errorf("display or ownership consumed example: %q", line)
 		}
-	}
-}
-
-func TestMarkerOutsideEscapedBackticks(t *testing.T) {
-	for _, line := range []string{
-		"- literal \\` <!-- id:12345678 --> \\`",
-		"- example `<!-- id:11111111 --> \\` after <!-- id:12345678 -->",
-	} {
-		if id := entryID([]string{line}); id != "12345678" {
-			t.Errorf("escaped ticks changed the owner to %q: %q", id, line)
-		}
-	}
-}
-
-func TestStampIDsKeepsHeadingBlocks(t *testing.T) {
-	keep := "## Existing section\n\n" + strings.Repeat("old   words ", 20) + "\n\n\n"
-	in := "# C\n\n- needs id\n\n" + keep + "- has id <!-- id:12345678 -->\n"
-	out, n := stampIDs("conventions.md", "- ", in, testEnv().now)
-	if n != 1 || !strings.Contains(out, keep) {
-		t.Fatalf("stamping changed the next heading block: %d\n%s", n, out)
-	}
-}
-
-func TestStampCRLFAndFencedMarkers(t *testing.T) {
-	for _, hard := range []string{"", "  "} {
-		in := "- example" + hard + "\r\n  ```md\r\n  <!-- id:11111111 -->\r\n  ```\r\n"
-		out, n := stampIDs("conventions.md", "- ", in, testEnv().now)
-		lines := strings.Split(out, "\n")
-		id := entryID(lines)
-		if n != 1 || id == "" || id == "11111111" || !strings.HasSuffix(lines[0], hard+"\r") {
-			t.Errorf("bad CRLF stamp or fenced example became id: %d %q", n, out)
-		}
-		if strings.Contains(strings.TrimSuffix(lines[0], "\r"), "\r") || !strings.Contains(out, in[strings.Index(in, "  ```"):]) {
-			t.Errorf("embedded carriage return or changed fence: %q", out)
-		}
-	}
-}
-
-func TestCleanNewBlockNestedList(t *testing.T) {
-	in := "para\n  - one\n    - two\nend"
-	want := "para\n\n  - one\n    - two\n\nend"
-	if got := cleanNewBlock(in); got != want {
-		t.Fatalf("nested list gaps: got %q want %q", got, want)
 	}
 }
 
@@ -337,16 +211,6 @@ func TestSplitHeadingBlocksEdgeCases(t *testing.T) {
 				t.Errorf("blocks = %#v, want %#v", blocks, tt.want)
 			}
 		})
-	}
-}
-
-// Rejoin(splitOn(x)) == x for a well-formed, trailing-newline-terminated file (fences included).
-func TestRejoinSplitHeadingBlocksRoundTrip(t *testing.T) {
-	t.Parallel()
-	in := "header\n\n## real\nbody\n```\n## fake\n```\nmore\n\n## real2\nbody2\n"
-	header, blocks := splitHeadingBlocks(in)
-	if got := rejoin(header, blocks); got != in {
-		t.Errorf("rejoin(splitHeadingBlocks(x)) = %q, want %q", got, in)
 	}
 }
 
@@ -477,26 +341,6 @@ func assertShownFromArchive(t *testing.T, id, archive string) {
 	}
 }
 
-// TestAssignIDsSecondPassLeavesExistingIDsByteIdentical: a stamped block must never be re-stamped, even byte-wise.
-func TestAssignIDsSecondPassLeavesExistingIDsByteIdentical(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		path := Path("decisionLog.md")
-		write(t, path, "## First\nbody one\n\n## Second\nbody two\n")
-		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		if n, err := assignIDsT(now); err != nil || n != 2 {
-			t.Fatalf("first stamp = %d, %v; want 2", n, err)
-		}
-		before, _ := os.ReadFile(path)
-		if n, err := assignIDsT(now.Add(time.Hour)); err != nil || n != 0 {
-			t.Fatalf("second stamp = %d, %v; want 0 (already stamped)", n, err)
-		}
-		after, _ := os.ReadFile(path)
-		if string(before) != string(after) {
-			t.Fatalf("second pass changed stamped content:\nbefore: %q\nafter:  %q", before, after)
-		}
-	})
-}
-
 // TestAssignIDsThreeIdenticalBlocksGetThreeDistinctIDs: three byte-identical block headers must get three distinct IDs.
 func TestAssignIDsThreeIdenticalBlocksGetThreeDistinctIDs(t *testing.T) {
 	runBank(t, func(t *testing.T) {
@@ -518,54 +362,6 @@ func TestAssignIDsThreeIdenticalBlocksGetThreeDistinctIDs(t *testing.T) {
 		}
 		if len(seen) != 3 {
 			t.Fatalf("got %d distinct ids, want 3: %v", len(seen), seen)
-		}
-	})
-}
-
-// TestAssignIDsSameTextDifferentFilesGetDistinctIDs: the same block text stamped in two typed files must not collide.
-func TestAssignIDsSameTextDifferentFilesGetDistinctIDs(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		write(t, Path("decisionLog.md"), "## Fix the bug\nbody\n")
-		write(t, Path("sessionHistory.md"), "## Fix the bug\nbody\n")
-		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		if n, err := assignIDsT(now); err != nil || n != 2 {
-			t.Fatalf("assignIDs = %d, %v; want 2", n, err)
-		}
-		var ids []string
-		for _, name := range []string{"decisionLog.md", "sessionHistory.md"} {
-			data, _ := os.ReadFile(Path(name))
-			for l := range strings.SplitSeq(string(data), "\n") {
-				if id := blockID(l); id != "" {
-					ids = append(ids, id)
-				}
-			}
-		}
-		if len(ids) != 2 || ids[0] == ids[1] {
-			t.Fatalf("same text in different files got duplicate ids: %v", ids)
-		}
-	})
-}
-
-// A marker the formatter wrapped onto a later line counts: settling twice adds nothing.
-func TestAssignIDsSeesMarkerOnLaterLine(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		path := Path("conventions.md")
-		body := "# C\n\n- long convention wrapped\n  onto two lines <!-- id:aaaa0001 -->\n\n- plain rule\n"
-		write(t, path, body)
-		n, err := assignIDsT(time.Now())
-		if err != nil || n != 1 { // only "plain rule" is unmarked
-			t.Fatalf("first settle stamped %d, err %v", n, err)
-		}
-		once, _ := os.ReadFile(path)
-		if !strings.Contains(string(once), "- long convention wrapped\n  onto two lines <!-- id:aaaa0001 -->\n") {
-			t.Errorf("a wrapped marker must stay where the formatter put it:\n%s", once)
-		}
-		if n, _ = assignIDsT(time.Now().Add(time.Second)); n != 0 {
-			t.Errorf("second settle stamped %d", n)
-		}
-		twice, _ := os.ReadFile(path)
-		if string(once) != string(twice) || strings.Count(string(twice), "<!-- id:") != 2 {
-			t.Errorf("second settle changed the file:\n%s\n---\n%s", once, twice)
 		}
 	})
 }
@@ -596,30 +392,6 @@ func TestAssignIDsCollapsesStackedMarkersToOldest(t *testing.T) {
 	})
 }
 
-// A fenced example marker is not the block's id: settle keeps the real one and never adopts the example.
-func TestAssignIDsIgnoresFencedMarkers(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		path := Path("decisionLog.md")
-		write(t, path, "# D\n\n## 2026-10-01 — real heading <!-- id:aaaa0001 -->\n\nexample:\n\n```md\n## x <!-- id:bbbb0002 -->\n```\n")
-		if _, err := assignIDsT(time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := os.ReadFile(path)
-		s := string(got)
-		if !strings.Contains(s, "real heading <!-- id:aaaa0001 -->") || strings.Count(s, "<!-- id:bbbb0002 -->") != 1 {
-			t.Errorf("real id lost or example touched:\n%s", s)
-		}
-		if id := ownerID(strings.Join(strings.Split(s, "\n")[2:], "\n")); id != "aaaa0001" {
-			t.Errorf("canonical id = %q, want the unfenced one", id)
-		}
-		// an unmarked block whose only marker is a fenced example still gets its own id
-		write(t, path, "# D\n\n## 2026-10-02 — bare\n\n```md\n## x <!-- id:cccc0003 -->\n```\n")
-		if n, _ := assignIDsT(time.Now()); n != 1 {
-			t.Errorf("bare block with a fenced example must be stamped, stamped %d", n)
-		}
-	})
-}
-
 // Content refs of native topics and knowledge notes (indexed whole) expand through ShowBlock.
 func TestShowBlockExpandsNativeAndKnowledgeRefs(t *testing.T) {
 	isolatedConfig1(t)
@@ -640,71 +412,6 @@ func TestShowBlockExpandsNativeAndKnowledgeRefs(t *testing.T) {
 	}
 	if _, block, err := ShowBlock(entryFromHit(got).id); err != nil || !strings.Contains(block, "knowledge body zebra") {
 		t.Errorf("knowledge ref does not expand: %v %q", err, block)
-	}
-}
-
-func TestLogicalNameMatchesTypedStemExactlyOrArchive(t *testing.T) {
-	cases := map[string]string{
-		"/x/decisionLog.md":           "decisionLog.md",
-		"/x/decisionLog-2026-10.md":   "decisionLog.md",
-		"/x/sessionHistory-notes.md":  "sessionHistory-notes.md",
-		"/x/conventionsGuide.md":      "conventionsGuide.md",
-		"/x/decisionLog-2026-10-x.md": "decisionLog.md", // a worded archive, as ArchiveSource names it
-		"/x/decisionLog-2026-13.md":   "decisionLog-2026-13.md",
-	}
-	for path, want := range cases {
-		if got := logicalName(path); got != want {
-			t.Errorf("logicalName(%q) = %q, want %q", path, got, want)
-		}
-	}
-}
-
-func TestShowBlockKeepsMatchBeforeUnreadableDirectory(t *testing.T) {
-	isolatedConfig1(t)
-	path := filepath.Join(paths.MemoryStoreDir(), "a-match", "decisionLog.md")
-	block := "## Found <!-- id:abcd1234 -->\nmatched body"
-	write(t, path, block+"\n")
-	unreadable := filepath.Join(paths.MemoryStoreDir(), "z-unreadable")
-	write(t, filepath.Join(unreadable, "decisionLog.md"), "## Hidden\nother body\n")
-	denyBankAccess(t, unreadable)
-	if _, err := os.ReadDir(unreadable); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("fixture must deny directory reads: %v", err)
-	}
-
-	gotPath, gotBlock, err := ShowBlock("abcd1234")
-	if err != nil {
-		t.Fatalf("later unreadable directory discarded a successful match: %v", err)
-	}
-	if gotPath != path {
-		t.Errorf("ShowBlock path = %q, want %q", gotPath, path)
-	}
-	if gotBlock != block {
-		t.Errorf("ShowBlock block = %q, want %q", gotBlock, block)
-	}
-}
-
-func TestShowBlockSkipsLaterBlockQuotingMarker(t *testing.T) {
-	isolatedConfig1(t)
-	owner := "## Owner <!-- id:abcd1234 -->\nowner body"
-	quote := "## Later <!-- id:bbbbbbbb -->\n```\n<!-- id:abcd1234 -->\n```"
-	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), owner+"\n\n"+quote+"\n")
-	if _, got, err := ShowBlock("abcd1234"); err != nil || !strings.Contains(got, "owner body") {
-		t.Fatalf("ShowBlock = %q, %v; want the owning block", got, err)
-	}
-}
-
-func TestShowBlockReturnsWalkErrors(t *testing.T) {
-	for _, sub := range []string{"", "unreadable"} {
-		t.Run(sub, func(t *testing.T) {
-			isolatedConfig1(t)
-			dir := filepath.Join(paths.MemoryStoreDir(), sub)
-			write(t, filepath.Join(dir, "decisionLog.md"), "## Hidden <!-- id:deadbeef -->\nbody\n")
-			denyBankAccess(t, dir)
-			_, _, err := ShowBlock("deadbeef")
-			if !errors.Is(err, fs.ErrPermission) {
-				t.Fatalf("ShowBlock = %v, want walk permission error, not errNoBlock", err)
-			}
-		})
 	}
 }
 

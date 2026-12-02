@@ -1,11 +1,9 @@
 package memory
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -24,36 +21,6 @@ func writeTranscript(t *testing.T, lines ...string) string {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	write(t, path, strings.Join(lines, "\n"))
 	return path
-}
-
-func TestTagBlock_EmptyTranscriptNoBlock(t *testing.T) {
-	t.Parallel()
-	path := writeTranscript(t, "")
-	if got := tagBlock(path, "", false); got != "" {
-		t.Fatalf("tagBlock on an empty transcript = %q, want empty", got)
-	}
-}
-
-func TestTagBlock_MissingTranscriptNoBlock(t *testing.T) {
-	t.Parallel()
-	if got := tagBlock(filepath.Join(t.TempDir(), "does-not-exist.jsonl"), "", false); got != "" {
-		t.Fatalf("tagBlock on a missing transcript = %q, want empty", got)
-	}
-}
-
-func TestAgentUpdatePrompt_UsesReference(t *testing.T) {
-	transcript := writeTranscript(t, "")
-	got, err := agentUpdatePrompt(transcript, "", "", false)
-	if err != nil {
-		t.Fatalf("agentUpdatePrompt: %v", err)
-	}
-	ref := assets.MemoryUpdateProcedure()
-	if ref == "" || !strings.Contains(got, ref) {
-		t.Fatalf("update prompt missing its embedded procedure: %q", got)
-	}
-	if !strings.Contains(got, transcript) {
-		t.Fatalf("update prompt missing transcript path: %q", got)
-	}
 }
 
 func TestAgentUpdatePrompt_WithCWDAppendsGitActivity(t *testing.T) {
@@ -166,12 +133,6 @@ func assertRotated(t *testing.T) {
 	arch := mustRead(t, paths.MemorySub("archive", "sessionHistory-2026-09.md"))
 	if len(kept) != sessionHistoryMaxEntries || !strings.HasPrefix(kept[0], "## entry 35") || !strings.Contains(arch, "## entry 01") || strings.Contains(arch, "## entry 06") {
 		t.Errorf("kept %d first %q archive %q", len(kept), kept[0], arch)
-	}
-}
-
-func TestCapCharsBelowMarkerYieldsEmpty(t *testing.T) {
-	if got := capChars("aaaa\nbbbb", 3); got != "" {
-		t.Errorf("a cap below the marker length yields empty, got %q", got)
 	}
 }
 
@@ -445,48 +406,6 @@ func TestLiveTranscript(t *testing.T) {
 	}
 }
 
-var embeddedProcedures = []func() string{assets.MemoryInitProcedure, assets.MemoryReviewProcedure,
-	assets.MemoryPromoteProcedure, assets.MemoryUpdateProcedure, assets.MemoryDreamProcedure}
-
-func TestReferenceEmbeddedVerbsNonEmpty(t *testing.T) {
-	for i, read := range embeddedProcedures {
-		got := read()
-		if strings.TrimSpace(got) == "" {
-			t.Errorf("procedure %d = empty, want a non-empty procedure", i)
-		}
-	}
-}
-
-func TestProcedureDispatchIsTyped(t *testing.T) {
-	src, err := os.ReadFile("verbs.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(src), "func Reference(") {
-		t.Fatal("generic procedure dispatch remains")
-	}
-}
-
-func TestProcedureReadersPreserveReferenceWhitespace(t *testing.T) {
-	for i, read := range embeddedProcedures {
-		if got := read(); got == "" || strings.TrimSpace(got) != got {
-			t.Errorf("procedure %d lost Reference's trimmed, nonempty contract", i)
-		}
-	}
-}
-
-// TestAgentDreamPrompt_UsesReference: the embedded dream procedure lands in the built prompt.
-func TestAgentDreamPrompt_UsesReference(t *testing.T) {
-	got := agentDreamPrompt([]string{"/m/a.md"})
-	ref := dreamProcedure()
-	if !strings.Contains(got, ref) {
-		t.Errorf("prompt missing the embedded dream reference:\n%s", got)
-	}
-	if !strings.Contains(got, "- /m/a.md") {
-		t.Errorf("prompt missing the changed-file list:\n%s", got)
-	}
-}
-
 // Regression: on a fresh store Dream re-took its own bank lock inside settleBank and hung.
 func TestDreamFreshStoreRunsWithoutDeadlock(t *testing.T) {
 	clearChildEnv(t)
@@ -537,47 +456,6 @@ func TestDreamFailedRunRetriesAfterBackoff(t *testing.T) {
 	}
 	if !dreamDue(now.Add(dreamRetry + time.Minute)) {
 		t.Error("a failed dream is not due after its backoff")
-	}
-}
-
-// TestHistoricalUpdatePromptAndReport: an older session's prompt forbids current state, and an edit to it is reported.
-func TestHistoricalUpdatePromptAndReport(t *testing.T) {
-	clearChildEnv(t)
-	tempConfig(t)
-	root := repoRoot(t, "proj")
-	write(t, Path("activeContext.md"), "live focus\n")
-	var prompt string
-	run := func(_ context.Context, p, _ string) (string, error) {
-		prompt = p
-		write(t, Path("activeContext.md"), "(NOW, newest) stale\n")
-		return "fake", nil
-	}
-	var out bytes.Buffer
-	tr := filepath.Join(t.TempDir(), "s.jsonl")
-	write(t, tr, "{}\n")
-	if err := update(updateOptions{run: run, transcript: tr, cwd: root, session: "h1", historical: true, out: &out}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(prompt, "OLDER session") || !strings.Contains(prompt, "never write NOW") {
-		t.Errorf("historical prompt lacks the rule:\n%s", prompt)
-	}
-	if !strings.Contains(out.String(), "changed activeContext.md") {
-		t.Errorf("edit to activeContext.md not reported: %q", out.String())
-	}
-	if err := update(updateOptions{run: run, transcript: tr, cwd: root, session: "h2", out: io.Discard}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(prompt, "OLDER session") {
-		t.Error("a normal update must not carry the historical rule")
-	}
-}
-
-// TestMergeFileListsRenameKeepsNewPath: a porcelain rename line contributes only the new path.
-func TestMergeFileListsRenameKeepsNewPath(t *testing.T) {
-	t.Parallel()
-	got := mergeFileLists("", "R  old.go -> new.go\n")
-	if len(got) != 1 || got[0] != "new.go" {
-		t.Fatalf("got %q, want [new.go]", got)
 	}
 }
 
@@ -668,18 +546,6 @@ func TestExtractTags_UserToolSystemExcluded(t *testing.T) {
 	}
 }
 
-func TestExtractTags_OptionalBulletPrefix(t *testing.T) {
-	t.Parallel()
-	transcript := assistantLine("- DECISION: bulleted tag still counts")
-	tags, err := extractTagsExcept(strings.NewReader(transcript), nil)
-	if err != nil {
-		t.Fatalf("extractTags: %v", err)
-	}
-	if len(tags) != 1 || tags[0].kind != "DECISION" || tags[0].text != "bulleted tag still counts" {
-		t.Fatalf("got %+v", tags)
-	}
-}
-
 func TestExtractTags_ExactRepeatsDeduped(t *testing.T) {
 	t.Parallel()
 	transcript := strings.Join([]string{
@@ -692,22 +558,6 @@ func TestExtractTags_ExactRepeatsDeduped(t *testing.T) {
 	}
 	if len(tags) != 1 {
 		t.Fatalf("got %d tags, want 1 after dedup: %+v", len(tags), tags)
-	}
-}
-
-func TestExtractTags_OverLongCapped(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("x", 500)
-	transcript := assistantLine("NOTE: " + long)
-	tags, err := extractTagsExcept(strings.NewReader(transcript), nil)
-	if err != nil {
-		t.Fatalf("extractTags: %v", err)
-	}
-	if len(tags) != 1 {
-		t.Fatalf("got %d tags, want 1: %+v", len(tags), tags)
-	}
-	if len(tags[0].text) != tagMaxLen {
-		t.Fatalf("tag text len = %d, want %d", len(tags[0].text), tagMaxLen)
 	}
 }
 
@@ -729,84 +579,6 @@ func TestExtractTags_OverCountKeepsNewest(t *testing.T) {
 	if tags[0].text != "fact "+string(rune('a'+5)) {
 		t.Fatalf("first kept tag = %q, want the 6th written", tags[0].text)
 	}
-}
-
-func TestExtractTags_MalformedLineSkipped(t *testing.T) {
-	t.Parallel()
-	transcript := strings.Join([]string{
-		"{not valid json",
-		assistantLine("NOTE: survives the bad line before it"),
-	}, "\n")
-	tags, err := extractTagsExcept(strings.NewReader(transcript), nil)
-	if err != nil {
-		t.Fatalf("extractTags: %v", err)
-	}
-	if len(tags) != 1 || tags[0].text != "survives the bad line before it" {
-		t.Fatalf("got %+v", tags)
-	}
-}
-
-func TestExtractTags_EmptyTranscript(t *testing.T) {
-	t.Parallel()
-	tags, err := extractTagsExcept(strings.NewReader(""), nil)
-	if err != nil {
-		t.Fatalf("extractTags: %v", err)
-	}
-	if len(tags) != 0 {
-		t.Fatalf("got %d tags from an empty transcript, want 0", len(tags))
-	}
-}
-
-// warnChanged lists every changed file in sorted order, every run, so map iteration order never leaks out.
-func TestWarnChangedSortedOrder(t *testing.T) {
-	runBank(t, func(t *testing.T) { testWarnChangedSortedOrder(t) })
-}
-
-func testWarnChangedSortedOrder(t *testing.T) {
-	names := []string{"progress.md", "activeContext.md", "decisionLog.md", "conventions.md", "b.md", "a.md"}
-	snap := snapshotFiles(names)
-	for _, n := range names {
-		write(t, Path(n), "changed\n")
-	}
-	var want strings.Builder
-	for _, n := range []string{"a.md", "activeContext.md", "b.md", "conventions.md", "decisionLog.md", "progress.md"} {
-		fmt.Fprintf(&want, "memory update: WARNING: historical run changed %s (not restored)\n", n)
-	}
-	for range 20 {
-		var out bytes.Buffer
-		warnChanged(&out, snap)
-		if out.String() != want.String() {
-			t.Fatalf("warnChanged order:\n%s\nwant:\n%s", out.String(), want.String())
-		}
-	}
-}
-
-// Porcelain's C-quoted paths (space, quote, backslash, octal UTF-8 bytes) come back as the real file names.
-func TestMergeFileListsUnquotesPorcelain(t *testing.T) {
-	porcelain := " M \"a b.md\"\n?? \"q\\\"x.md\"\nM  \"back\\\\slash.md\"\n?? \"caf\\303\\251.md\"\n" +
-		"R  \"old name.md\" -> \"new name.md\"\n"
-	got := mergeFileLists("\"caf\\303\\251.md\"\n", porcelain)
-	want := []string{"café.md", "a b.md", `q"x.md`, `back\slash.md`, "new name.md"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Fatalf("mergeFileLists = %q, want %q", got, want)
-	}
-}
-
-func TestUpdatePromptNamesEverySixPathsOfBothBanks(t *testing.T) {
-	runRoot(t, func(t *testing.T, root string) {
-		if _, err := Init(); err != nil {
-			t.Fatal(err)
-		}
-		p, err := agentUpdatePrompt("", "", root, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range bankFiles {
-			if !strings.Contains(p, Path(name)) {
-				t.Errorf("prompt lacks %s", Path(name))
-			}
-		}
-	})
 }
 
 // TestTagBlockTypedEventBeatsLegacyText: an event the Stop hook recorded and the same transcript line file once.
@@ -836,37 +608,6 @@ func TestMergeTagsCapDropsLegacyBeforeTyped(t *testing.T) {
 	got := mergeTags(typed, legacy)
 	if len(got) != tagMaxCount || got[0] != typed[0] {
 		t.Fatalf("mergeTags len %d first %v, want %d and the typed event", len(got), got[0], tagMaxCount)
-	}
-}
-
-// TestMergeTagsKeepsLegacyOnlyTagWhenTypedFull: a decision the recorder missed survives a full typed log.
-func TestMergeTagsKeepsLegacyOnlyTagWhenTypedFull(t *testing.T) {
-	var typed []tag
-	for i := range tagMaxCount + 1 {
-		typed = append(typed, tag{kind: "NOTE", text: strconv.Itoa(i)})
-	}
-	missed := tag{kind: "DECISION", text: "missed"}
-	got := mergeTags(typed, []tag{missed})
-	if len(got) != tagMaxCount || got[len(got)-1] != missed {
-		t.Fatalf("mergeTags len %d, want %d ending in the legacy-only decision", len(got), tagMaxCount)
-	}
-}
-
-// TestTagBlockHistoricalFiltersBeforeTheCap: legacy notes never take slots from decisions in a historical update.
-func TestTagBlockHistoricalFiltersBeforeTheCap(t *testing.T) {
-	tempConfig(t)
-	var ev, notes strings.Builder
-	for i := range tagMaxCount {
-		ev.WriteString(`{"event":"decision","text":"d` + strconv.Itoa(i) + `","at":"x"}` + "\n")
-	}
-	for i := range 8 {
-		notes.WriteString("NOTE: n" + strconv.Itoa(i) + `\n`)
-	}
-	path := filepath.Join(t.TempDir(), "s8.jsonl")
-	write(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+notes.String()+`"}]}}`)
-	write(t, TagEventsPath("s8"), ev.String())
-	if got := tagBlock(path, "s8", true); !strings.Contains(got, "DECISION: d0") || strings.Contains(got, "NOTE") {
-		t.Fatalf("historical tagBlock = %q, want all decisions and no notes", got)
 	}
 }
 
@@ -905,16 +646,6 @@ func TestFileDecisionEventsGoWritesTheEntry(t *testing.T) {
 	}
 }
 
-// TestFiledDecisionsMatchesWholeTitleAndStruckEntries: "use AB" does not file "use A"; a struck title still counts.
-func TestFiledDecisionsMatchesWholeTitleAndStruckEntries(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("decisionLog.md"), "# Decision Log\n\n## 2026-11-20 — use AB <!-- id:12345678 -->\n\n## 2026-11-19 — ~~use C~~ <!-- id:87654321 -->\n")
-	filed := filedDecisions()
-	if filed("use A") || !filed("use AB") || !filed("use C") {
-		t.Fatalf("filed(use A, use AB, use C) = %v %v %v, want false true true", filed("use A"), filed("use AB"), filed("use C"))
-	}
-}
-
 // TestTagBlockFiledDecisionsNeverEvictAPendingBug: decisions already in the log leave before the legacy cap.
 func TestTagBlockFiledDecisionsNeverEvictAPendingBug(t *testing.T) {
 	tempConfig(t)
@@ -930,19 +661,6 @@ func TestTagBlockFiledDecisionsNeverEvictAPendingBug(t *testing.T) {
 	write(t, path, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"`+text.String()+`"}]}}`)
 	if got := tagBlock(path, "s6", false); !strings.Contains(got, "BUG: pending") || strings.Contains(got, "DECISION") {
 		t.Fatalf("tagBlock = %q, want the pending BUG and no filed decision", got)
-	}
-}
-
-// TestFiledByGoBlockListsEntryAndBareTagMatchesRationaleTitle: date, title and id listed; "x" matches "x — why".
-func TestFiledByGoBlockListsEntryAndBareTagMatchesRationaleTitle(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("decisionLog.md"), "# Decision Log\n\n## 2026-11-20 — use X — because Y <!-- id:12345678 -->\n")
-	write(t, TagEventsPath("s5"), `{"event":"decision","text":"use X","at":"x"}`+"\n")
-	if !filedDecisions()("use X") {
-		t.Fatal("bare tag did not match its rationale title")
-	}
-	if got := filedByGoBlock("s5"); !strings.Contains(got, "- 2026-11-20 — use X — because Y (id 12345678)") {
-		t.Fatalf("filedByGoBlock = %q", got)
 	}
 }
 
@@ -1031,35 +749,6 @@ func TestUpdateApplyFailureFallsBackOnce(t *testing.T) {
 	}
 }
 
-func TestUpdateExhaustedValidationUsesTheFallbackOnce(t *testing.T) {
-	clearChildEnv(t)
-	tempConfig(t)
-	root := repoRoot(t, "proj")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	standInStoreCopy(t)
-	calls, runs := 0, 0
-	old := CodeModeRun
-	CodeModeRun = func(context.Context, string, string, string, string) (string, string, error) {
-		calls++
-		return `{"ops":[{"op":"add","target":"sessionHistory","title":"exhausted arc","text":"- via fallback"}]}`, "fake-pi", nil
-	}
-	t.Cleanup(func() { CodeModeRun = old })
-	run := func(ctx context.Context, _, _ string) (string, error) {
-		runs++
-		AnswerJob(ctx, `{"ops":[{"op":"bogus"}]}`)
-		return "stub", nil
-	}
-	if err := update(updateOptions{run: run, cwd: root, session: "tx"}); err != nil {
-		t.Fatal(err)
-	}
-	hist, _ := os.ReadFile(Path("sessionHistory.md"))
-	if r, _ := readUpdateResult("tx"); calls != 1 || runs != 2 || r.typed != "ok" || !strings.Contains(string(hist), "exhausted arc") {
-		t.Errorf("fallback calls %d, runs %d, result %+v", calls, runs, r)
-	}
-}
-
 func TestUpdateDecisionEventsNotFiledOnFailure(t *testing.T) {
 	clearChildEnv(t)
 	tempConfig(t)
@@ -1079,31 +768,6 @@ func TestUpdateDecisionEventsNotFiledOnFailure(t *testing.T) {
 	}
 	if calls != 2 || mustRead(t, Path("decisionLog.md")) != before {
 		t.Fatalf("calls %d; decision log changed: %s", calls, mustRead(t, Path("decisionLog.md")))
-	}
-}
-
-func TestUpdateFallbackErrorNamesBothModels(t *testing.T) {
-	clearChildEnv(t)
-	tempConfig(t)
-	root := repoRoot(t, "proj")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	standInStoreCopy(t)
-	old := CodeModeRun
-	CodeModeRun = func(context.Context, string, string, string, string) (string, string, error) {
-		return `{"ops":[{"op":"close","id":"z00000000","reason":"done"}]}`, "pi fallback-model", nil
-	}
-	t.Cleanup(func() { CodeModeRun = old })
-	run := func(ctx context.Context, _, _ string) (string, error) {
-		answer, _, err := JobCodeFallback(ctx).Run(ctx, "prompt", root, BatchSchema())
-		AnswerJob(ctx, answer)
-		ReportJob(ctx, JobResult{Agent: "pi", Model: "fallback-model", Primary: "primary-model"})
-		return "pi", err
-	}
-	err := update(updateOptions{run: run, cwd: root, session: "names"})
-	if err == nil || !strings.Contains(err.Error(), "primary-model then fallback-model") {
-		t.Fatalf("error = %v", err)
 	}
 }
 

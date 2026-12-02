@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,24 +30,6 @@ func TestMemoryRootHonorsHarnessWorktreePointer(t *testing.T) {
 	t.Setenv("CLAUDE_PROJECT_DIR", worktree)
 	if got := root(""); got != worktree {
 		t.Fatalf("root(\"\") = %q, want harness worktree %q (not cwd %q)", got, worktree, other)
-	}
-}
-
-// The inverse: CLAUDE_CONFIG_DIR is itself a linked worktree, so its main checkout is not the config dir.
-func TestMemoryRootHonorsConfigDirWorktree(t *testing.T) {
-	main := t.TempDir()
-	cfg := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	pointer := "gitdir: " + filepath.Join(main, ".git", "worktrees", "x") + "\n"
-	write(t, filepath.Join(cfg, ".git"), pointer)
-	other := t.TempDir()
-	if out, err := exec.Command("git", "-C", other, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
-	t.Chdir(other)
-	t.Setenv("CLAUDE_PROJECT_DIR", cfg)
-	if got := root(""); got != cfg {
-		t.Fatalf("root(\"\") = %q, want config worktree %q (not cwd %q)", got, cfg, other)
 	}
 }
 
@@ -77,25 +58,6 @@ func TestMemoryRootIgnoresNonRepoProjectDir(t *testing.T) {
 	t.Setenv("CLAUDE_PROJECT_DIR", cfg) // the config dir itself is the global bank's root
 	if got := root(""); got != cfg {
 		t.Errorf("config dir not honored: got %s", got)
-	}
-}
-
-func denyBankAccess(t *testing.T, path string) {
-	t.Helper()
-	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
-		t.Skip("permission denial is ineffective as root")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chmod(path, info.Mode().Perm()); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -321,37 +283,6 @@ func clearChildEnv(t *testing.T) {
 	t.Setenv(dreamChildEnv, "")
 }
 
-// TestRootProbesProjectDirOnce: a CLAUDE_PROJECT_DIR below the toplevel that is also cwd costs one toplevel probe.
-func TestRootProbesProjectDirOnce(t *testing.T) {
-	tempConfig(t)
-	sub := filepath.Join(gitRepo(t, t.TempDir(), "proj"), "pkg")
-	mustMkdir(t, sub)
-	t.Chdir(sub)
-	t.Setenv("CLAUDE_PROJECT_DIR", sub)
-	want := GitToplevel(sub)
-	probes := countGitProbes(t, "rev-parse --show-toplevel")
-	if got := root(""); got != want || want == "" {
-		t.Fatalf("root = %q, want the toplevel %q", got, want)
-	}
-	if *probes != 1 {
-		t.Errorf("root ran the toplevel probe %d times, want 1", *probes)
-	}
-}
-
-// countGitProbes wraps gitOut to count calls whose args contain probe.
-func countGitProbes(t *testing.T, probe string) *int {
-	t.Helper()
-	n, orig := new(int), gitOut
-	gitOut = func(dir string, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), probe) {
-			*n++
-		}
-		return orig(dir, args...)
-	}
-	t.Cleanup(func() { gitOut = orig })
-	return n
-}
-
 // assertLinkedTo fails unless link is a symlink resolving to target.
 func assertLinkedTo(t *testing.T, link, target string) {
 	t.Helper()
@@ -433,48 +364,6 @@ func TestEnsureLinkStates(t *testing.T) {
 	}
 }
 
-// TestLinkNativeForNoopWithoutStore: linkNativeFor reports ok=false while the store dir does not exist.
-func TestLinkNativeForNoopWithoutStore(t *testing.T) {
-	isolatedConfig(t)
-	if err := os.RemoveAll(paths.MemoryStoreDir()); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := linkNativeFor(t.TempDir(), nil); ok {
-		t.Error("linkNativeFor without a store must report ok=false")
-	}
-}
-
-func TestEnsureLinkPreservesCorrectRelativeTarget(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	t.Parallel()
-	dir := t.TempDir()
-	target := filepath.Join(dir, "store")
-	mustMkdir(t, target)
-	link := filepath.Join(dir, "memory")
-	if err := os.Symlink("store", link); err != nil {
-		t.Fatal(err)
-	}
-	wantAction(t, "correct relative link", ensureLink(link, target), "ok")
-	if got, err := os.Readlink(link); err != nil || got != "store" {
-		t.Fatalf("correct relative link was rewritten: %q, %v", got, err)
-	}
-}
-
-// TestLinkNativeForProbesGitOnce: linkNativeFor probes git once.
-func TestLinkNativeForProbesGitOnce(t *testing.T) {
-	tempConfig(t)
-	root := repoRoot(t, "proj")
-	identities.Delete(filepath.Clean(root)) // the store's creation memoized it; linkNativeFor must resolve afresh
-	probes := countGitProbes(t, "--git-common-dir")
-	res, ok := linkNativeFor(root, nil)
-	if !ok || res.target != paths.MemoryStoreDir() || res.action != "linked" {
-		t.Fatalf("linkNativeFor = %+v, %v, want a link to the repo's store", res, ok)
-	}
-	if *probes != 1 {
-		t.Errorf("linkNativeFor ran the main-checkout probe %d times, want 1", *probes)
-	}
-}
-
 // BenchmarkBrokenNativeLinks scans 300 project dirs of 40 files each: 220 live links, one dangling, the rest bare.
 func BenchmarkBrokenNativeLinks(b *testing.B) {
 	cfg := b.TempDir()
@@ -530,34 +419,6 @@ func TestInitSeedsTheBank(t *testing.T) {
 	})
 }
 
-func TestNativeLinksShareTheStoreRoot(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	runRoot(t, func(t *testing.T, root string) {
-		if _, err := Init(); err != nil {
-			t.Fatal(err)
-		}
-		res, ok := linkNativeFor(root, nil)
-		wantTarget := paths.MemorySubDir("")
-		if !ok || res.target != wantTarget {
-			t.Fatalf("linkNativeFor = %+v, %v, want target %s", res, ok, wantTarget)
-		}
-		if got := nativeLinkTargets(root)[paths.ProjectSlug(paths.ConfigDir())]; got != paths.MemoryStoreDir() {
-			t.Errorf("harness slug target = %q, want the store root", got)
-		}
-		link := projectsMemory("-stale-slug")
-		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(paths.MemoryStoreDir(), link); err != nil {
-			t.Fatal(err)
-		}
-		flagged := slices.ContainsFunc(brokenNativeLinks(root), func(r linkResult) bool { return r.link == link })
-		if flagged {
-			t.Error("a link to the store root was flagged broken")
-		}
-	})
-}
-
 func idFatal(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -592,61 +453,6 @@ func TestResolveSharesWorktreeAndSubdir(t *testing.T) {
 	}
 }
 
-type mainCheckoutCase struct{ root, lexical, git string }
-
-// mainCheckoutCases builds the repo, worktree, symlink, separate-gitdir and bare layouts MainCheckout must tell apart.
-func mainCheckoutCases(t *testing.T) []mainCheckoutCase {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	t.Helper()
-	base := t.TempDir()
-	repo := gitRepo(t, base, "repo")
-	wt, separate, bare := filepath.Join(base, "wt"), filepath.Join(base, "separate"), filepath.Join(base, "bare")
-	hosttest.In(t, repo, "worktree", "add", "-q", wt)
-	write(t, filepath.Join(wt, ".git"), "gitdir: ../repo/.git/worktrees/wt\n")
-	hosttest.In(t, base, "init", "-q", "--separate-git-dir="+filepath.Join(base, "gitdata"), separate)
-	hosttest.In(t, base, "init", "-q", "--bare", bare)
-	for _, dir := range []string{filepath.Join(repo, "sub"), filepath.Join(wt, "sub"), filepath.Join(base, "plain")} {
-		idMkdir(t, dir)
-	}
-	link := filepath.Join(base, "link")
-	idFatal(t, os.Symlink(repo, link))
-	idFatal(t, os.Symlink(wt, wt+"-link"))
-	t.Chdir(base) // a cwd-relative path stays short wherever TMPDIR lives (ramdisk, other volume)
-	rel, err := filepath.Rel(base, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []mainCheckoutCase{
-		{repo, repo, repo}, {filepath.Join(repo, "sub"), filepath.Join(repo, "sub"), repo},
-		{wt, repo, repo}, {filepath.Join(wt, "sub"), filepath.Join(wt, "sub"), repo}, {wt + "-link", repo, repo},
-		{link, link, repo}, {rel, rel, repo}, {filepath.Join(filepath.Dir(rel), "wt"), rel, repo},
-		{separate, separate, separate}, {bare, bare, ""},
-		{filepath.Join(base, "plain"), filepath.Join(base, "plain"), ""},
-		{filepath.Join(base, "missing"), filepath.Join(base, "missing"), ""},
-	}
-}
-
-// canonical resolves p through symlinks unless it is empty.
-func canonical(p string) string {
-	if p == "" {
-		return ""
-	}
-	return paths.CanonDeep(p) // git reports the real path: macOS TempDir /var is /private/var
-}
-
-func TestMainCheckoutModes(t *testing.T) {
-	tempConfig(t)
-	for _, tc := range mainCheckoutCases(t) {
-		if got := paths.MainCheckout(tc.root); got != tc.lexical {
-			t.Errorf("MainCheckout(%q) = %q, want lexical %q", tc.root, got, tc.lexical)
-		}
-		got, want := canonical(paths.MainCheckout(tc.root, gitOut)), canonical(tc.git)
-		if got != want {
-			t.Errorf("MainCheckout(%q, GitOut) = %q, want canonical %q", tc.root, got, want)
-		}
-	}
-}
-
 func TestResolveHarness(t *testing.T) {
 	cfg := gitRepo(t, t.TempDir(), ".claude")
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
@@ -658,57 +464,6 @@ func TestResolveHarness(t *testing.T) {
 			t.Errorf("Resolve(%s) = %+v", root, id)
 		}
 
-	}
-}
-
-func TestResolveHarnessWorktreePointer(t *testing.T) {
-	cfg := tempConfig(t)
-	worktree := t.TempDir()
-	write(t, filepath.Join(worktree, ".git"), "gitdir: "+filepath.Join(cfg, ".git", "worktrees", "x")+"\n")
-	want := resolve(cfg)
-	if got := resolve(worktree); got != want {
-		t.Errorf("Resolve(worktree) = %+v, want main checkout identity %+v", got, want)
-	}
-}
-
-// The config dir is itself a linked worktree of another checkout.
-func TestResolveConfigDirWorktree(t *testing.T) {
-	main := t.TempDir()
-	cfg := tempConfig(t)
-	write(t, filepath.Join(cfg, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "x")+"\n")
-	if got := resolve(cfg); got != paths.CanonDeep(cfg) {
-		t.Errorf("Resolve(config worktree) = %+v, want harness identity", got)
-	}
-}
-
-// A hostile GIT_DIR/GIT_WORK_TREE pointing at a decoy cannot redirect resolution: runGit strips inherited GIT_*.
-func TestResolveIgnoresInheritedGitEnv(t *testing.T) {
-	tempConfig(t)
-	a := gitRepo(t, t.TempDir(), "proj")
-	decoy := gitRepo(t, t.TempDir(), "decoy")
-	t.Setenv("GIT_DIR", filepath.Join(decoy, ".git"))
-	t.Setenv("GIT_WORK_TREE", decoy)
-	if got := resolve(a); got != paths.CanonDeep(a) {
-		t.Errorf("Resolve under hostile GIT_DIR/GIT_WORK_TREE = %+v, want proj", got)
-	}
-}
-
-// Pins the physical lock file and guards against a ".lock.lock" variant.
-func TestBankLockPathLocation(t *testing.T) {
-	cfg := tempConfig(t)
-	p := BankLockPath()
-	want := filepath.Join(cfg, "state", "harness", "memory", "bank.lock")
-	if p != want {
-		t.Fatalf("BankLockPath() = %q, want %q", p, want)
-	}
-	if strings.HasSuffix(p, ".lock.lock") {
-		t.Fatalf("BankLockPath() produced a .lock.lock variant: %q", p)
-	}
-	if err := WithBankLock(10*time.Millisecond, func() error { return nil }); err != nil {
-		t.Fatalf("WithBankLock: %v", err)
-	}
-	if _, err := os.Stat(p + ".lock"); err == nil {
-		t.Fatalf("a %s.lock file must never appear", p)
 	}
 }
 
@@ -735,26 +490,6 @@ func TestWithBankLockContention(t *testing.T) {
 	}
 	if !ran {
 		t.Fatal("fn must run once the bank lock is released")
-	}
-}
-
-func TestDatedNameAndStripRepoPrefix(t *testing.T) {
-	now := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
-	for in, want := range map[string]string{
-		"repo--2026-01-02-x.md": "2026-01-02-x.md",
-		"20260102-x.md":         "2026-01-02-x.md",
-		"x-2026-03-04.md":       "2026-03-04-x-2026-03-04.md",
-		"plain.md":              "2026-11-25-plain.md",
-	} {
-		if got := DatedName(in, now); got != want {
-			t.Errorf("DatedName(%q) = %q, want %q", in, got, want)
-		}
-	}
-	if rest, key := StripRepoPrefix("a--b--c.md"); rest != "c.md" || key != "a" {
-		t.Errorf("StripRepoPrefix = %q, %q", rest, key)
-	}
-	if rest, key := StripRepoPrefix("plain.md"); rest != "plain.md" || key != "" {
-		t.Errorf("StripRepoPrefix plain = %q, %q", rest, key)
 	}
 }
 

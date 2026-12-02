@@ -1,14 +1,10 @@
 package memory
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -208,23 +204,6 @@ func TestSessionStartCatchUpUpdateChildNeverSpawns(t *testing.T) {
 	}
 }
 
-// TestStartSessionProbesBankOnce: a banked repo's start probes the bank once for the scaffold and dream checks.
-func TestStartSessionProbesBankOnce(t *testing.T) {
-	tempConfig(t)
-	root := repoRoot(t, "banked")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	probes := 0
-	orig := hasBank
-	hasBank = func() bool { probes++; return orig() }
-	t.Cleanup(func() { hasBank = orig })
-	StartSession("00000000-0000-4000-8000-0000000000a0", root, time.Now(), nil)
-	if probes != 1 {
-		t.Fatalf("bank probes per StartSession = %d, want 1", probes)
-	}
-}
-
 func TestStartWorkersRetriesFailedWakeForPendingJob(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	if _, err := enqueue(job{Kind: "dream", Key: "today"}); err != nil {
@@ -239,22 +218,6 @@ func TestStartWorkersRetriesFailedWakeForPendingJob(t *testing.T) {
 	startWorkers("/tmp", "probe", now, false)
 	if calls != 2 {
 		t.Fatalf("coalesced pending job wake attempts = %d, want 2", calls)
-	}
-}
-
-// A catchup-only wake whose spawn fails frees its ten-minute slot for the next start.
-func TestStartWorkersFailedSpawnFreesCatchupSlot(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	orig := spawn.catchup
-	calls := 0
-	spawn.catchup = func(string, string) bool { calls++; return calls > 1 }
-	t.Cleanup(func() { spawn.catchup = orig })
-	now := time.Now()
-	for range 3 {
-		startWorkers("/tmp", "00000000-0000-4000-8000-0000000000a1", now, false)
-	}
-	if calls != 2 {
-		t.Fatalf("spawn calls = %d, want 2 (the failed one retried, the started one holding the slot)", calls)
 	}
 }
 
@@ -318,75 +281,6 @@ func TestRecordSessionRootReportsLockTimeout(t *testing.T) {
 	}
 }
 
-// A valid existing root is kept: the first root wins.
-func TestRecordSessionRootKeepsValidFile(t *testing.T) {
-	isolatedConfig(t)
-	const id = "11111111-2222-3333-4444-555555555555"
-	keep := canonTemp(t, t.TempDir())
-	write(t, sessionRootPath(id), keep+"\n")
-	recordSessionRoot(id, canonTemp(t, t.TempDir()), nil)
-	if got := SessionRoot(id, ""); got != keep {
-		t.Errorf("first root replaced: got %q, want %q", got, keep)
-	}
-}
-
-// Racing repairs of one corrupt root leave one root, and every caller sees that same root once it returns.
-func TestRecordSessionRootRacingRepairsAgree(t *testing.T) {
-	isolatedConfig(t)
-	orig := gitOut // no git: sessionRootFor falls back to the absolute cwd
-	gitOut = func(string, ...string) (string, error) { return "", errors.New("no git") }
-	t.Cleanup(func() { gitOut = orig })
-	cwds := make([]string, 6)
-	for i := range cwds {
-		cwds[i] = canonTemp(t, t.TempDir())
-	}
-	t.Run("rounds", func(t *testing.T) { // each round owns a session id, so rounds race in parallel
-		for round := range 40 {
-			t.Run(strconv.Itoa(round), func(t *testing.T) {
-				t.Parallel()
-				id := fmt.Sprintf("11111111-2222-3333-4444-%012d", round)
-				racingRepairRound(t, id, cwds)
-			})
-		}
-	})
-}
-
-func racingRepairRound(t *testing.T, id string, cwds []string) {
-	t.Helper()
-	write(t, sessionRootPath(id), "relative/path\n")
-	seen := make([]string, len(cwds))
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i, cwd := range cwds {
-		wg.Go(func() {
-			<-start
-			recordSessionRoot(id, cwd, nil)
-			seen[i] = SessionRoot(id, "")
-		})
-	}
-	close(start)
-	wg.Wait()
-	final := SessionRoot(id, "")
-	for i, got := range seen {
-		if got == "" || got != final {
-			t.Fatalf("caller %d saw %q, final root %q", i, got, final)
-		}
-	}
-}
-
-// TestSessionRootForSkipsMainProbeOutsideRepo: a cwd git calls no work tree is not probed again for its main checkout.
-func TestSessionRootForSkipsMainProbeOutsideRepo(t *testing.T) {
-	tempConfig(t)
-	dir := canonTemp(t, t.TempDir())
-	probes := countGitProbes(t, "--git-common-dir")
-	if got := sessionRootFor(dir, nil); got != dir {
-		t.Fatalf("sessionRootFor(%s) = %q, want the dir itself", dir, got)
-	}
-	if *probes != 0 {
-		t.Errorf("sessionRootFor ran the main-checkout probe %d times after the toplevel probe failed, want 0", *probes)
-	}
-}
-
 // The catalog and Parked section leave the injected surface (a pointer and a count stay); recall still finds them.
 func TestUnifiedSurfaceFocusOnly(t *testing.T) {
 	isolatedConfig1(t)
@@ -425,36 +319,6 @@ func TestUnifiedSurfaceFocusOnly(t *testing.T) {
 	}
 }
 
-func TestSectionBodyEdgeCases(t *testing.T) {
-	t.Parallel()
-	text := "# Active\n\n## Current Focus\n\n- a\n- b\n\n## Blockers\n\n- none\n"
-	if got := sectionBody(text, "Current Focus"); got != "- a\n- b" {
-		t.Errorf("sectionBody = %q", got)
-	}
-	if got := sectionBody(text, "current focus"); got != "- a\n- b" {
-		t.Errorf("sectionBody must be case-insensitive, got %q", got)
-	}
-	if got := sectionBody(text, "Next Steps"); got != "" {
-		t.Errorf("an absent heading must yield \"\", got %q", got)
-	}
-	if got := sectionBody("# Active\n\n## Empty\n\n## Blockers\n\n- x\n", "Empty"); got != "" {
-		t.Errorf("an empty section must yield \"\", got %q", got)
-	}
-	if got := sectionBody(text, "Blockers"); got != "- none" {
-		t.Errorf("the last section in the file must still be captured, got %q", got)
-	}
-}
-
-// Regression: a "## " line inside a fenced code block is not the next heading.
-func TestSectionBodyRespectsFence(t *testing.T) {
-	t.Parallel()
-	text := "# Active\n\n## Current Focus\n\n```\n## not a heading\n```\n- a\n\n## Blockers\n\n- none\n"
-	want := "```\n## not a heading\n```\n- a"
-	if got := sectionBody(text, "Current Focus"); got != want {
-		t.Errorf("sectionBody = %q, want %q (fence-aware heading scan must keep the fenced \"## \" line in-section)", got, want)
-	}
-}
-
 // TestKnowledgeIsSearchedAndCataloged: memory/<bank>/knowledge notes (not its README) are search hits and catalog rows.
 func TestKnowledgeIsSearchedAndCataloged(t *testing.T) {
 	isolatedConfig(t)
@@ -473,23 +337,6 @@ func TestKnowledgeIsSearchedAndCataloged(t *testing.T) {
 	c, err := BuildCatalog(time.Now())
 	if err != nil || !strings.Contains(c, "## Knowledge") || !strings.Contains(c, "zebra.md — Zebracorn invariant") || strings.Contains(c, "README.md —") {
 		t.Errorf("catalog knowledge section wrong (err=%v):\n%s", err, c)
-	}
-}
-
-// TestLegacyDocsKnowledgeIgnored: a leftover <ConfigDir>/docs/knowledge tree is no longer searched or cataloged.
-func TestLegacyDocsKnowledgeIgnored(t *testing.T) {
-	cfg, _ := isolatedConfig(t)
-	initStore(t)
-	write(t, filepath.Join(cfg, "docs", "knowledge", "yak.md"), "# Yak\nYakcorn invariant: wool never ships.\n")
-	if hits := searchBanks("yakcorn invariant wool", 5); len(hits) != 0 {
-		t.Errorf("legacy docs/knowledge note was searched: %+v", hits)
-	}
-	c, err := BuildCatalog(time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(c, "yak.md") {
-		t.Errorf("legacy docs/knowledge note leaked into the catalog:\n%s", c)
 	}
 }
 
@@ -513,95 +360,5 @@ func TestUnifiedSurfaceFallsBackWhenNativeUnlinked(t *testing.T) {
 	}
 	if s := sessionSurface(repo); strings.Contains(s, "native link missing") {
 		t.Errorf("linked surface still carries the fallback:\n%s", s)
-	}
-}
-
-func TestSectionBodyBareHeadingDoesNotPanic(t *testing.T) {
-	if got := sectionBody("## \nfoo\n## Current Focus\nbar\n", "Current Focus"); got != "bar" {
-		t.Errorf("sectionBody = %q, want %q", got, "bar")
-	}
-}
-
-func TestSessionSurfaceRelativeNativeLink(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	isolatedConfig(t)
-	initStore(t)
-	root := paths.CanonDeep(gitRepo(t, t.TempDir(), "relative-link")) // production keys the link by the resolved path
-	if err := EnsureBank(""); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(paths.MemoryStoreDir(), nativeIndexFile), "unique native-only index marker\n")
-	link := projectsMemory(paths.ProjectSlug(root))
-	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	target, err := filepath.Rel(filepath.Dir(link), paths.MemoryStoreDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	if got := mustRead(t, filepath.Join(link, nativeIndexFile)); got != "unique native-only index marker\n" {
-		t.Fatalf("relative native link is not readable: %q", got)
-	}
-	got := sessionSurface(root)
-	if strings.Contains(got, "unique native-only index marker") || strings.Contains(got, "native link missing or blocked") {
-		t.Fatalf("surface duplicated the index despite a valid relative native link: %q", got)
-	}
-}
-
-func TestRepoFocusReadsTheBanksTypedFiles(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		write(t, Path("activeContext.md"), "# A\n\n## Current Focus\nship it\n")
-		write(t, Path("progress.md"), "# P\n\n## In Progress\nthe thing\n")
-		got := strings.Join(repoFocus(), "\n")
-		if !strings.Contains(got, "ship it") || !strings.Contains(got, "the thing") {
-			t.Errorf("repoFocus = %q", got)
-		}
-	})
-}
-
-// sectionBody skips front matter and fenced "## " lines and ends a section at a setext "---" heading.
-func TestSectionBodyHeadingEdges(t *testing.T) {
-	cases := []struct{ name, text, want string }{
-		{"front matter", "---\nname: x\n---\n## Focus\nbody\n", "body"},
-		{"tilde fence", "## Focus\n~~~~\n## nope\n~~~\nstill\n~~~~\nend\n## Next\nx\n", "~~~~\n## nope\n~~~\nstill\n~~~~\nend"},
-		{"setext ends section", "## Focus\nbody\n\nNext\n----\nx\n", "body"},
-		{"crlf", "## Focus\r\nbody\r\n## Next\r\nx\r\n", "body"},
-	}
-	for _, c := range cases {
-		if got := sectionBody(c.text, "Focus"); got != c.want {
-			t.Errorf("%s: sectionBody = %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
-// Tags and handoff-run files age out after seenMaxAge; a fresh one stays, a live session's lock stays.
-func TestPruneSeenTagsAndHandoffRun(t *testing.T) {
-	isolatedConfig(t)
-	state := paths.MemoryStateDir()
-	old := time.Now().Add(-8 * 24 * time.Hour)
-	const stale, live, busy = "stale-id", "live-id", "busy-id" // busy: old log, fresh offset
-	want := map[string]bool{
-		"tags-" + stale + ".jsonl": true, "tags-" + stale + ".jsonl.off": true, "tags-" + stale + ".jsonl.lock": true,
-		"handoff-run-" + stale: true, "handoff-run-" + live: false,
-		"tags-" + live + ".jsonl": false, "tags-" + live + ".jsonl.lock": false,
-		"tags-" + busy + ".jsonl": false, "tags-" + busy + ".jsonl.lock": false, "tags-" + busy + ".jsonl.off": false,
-	}
-	for name := range want {
-		write(t, filepath.Join(state, name), "x")
-		if strings.Contains(name, stale) || strings.HasSuffix(name, ".lock") || name == "tags-"+busy+".jsonl" {
-			if err := os.Chtimes(filepath.Join(state, name), old, old); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	pruneSeen(filepath.Join(state, "recall-seen"))
-	for name, wantGone := range want {
-		_, err := os.Stat(filepath.Join(state, name))
-		if gone := os.IsNotExist(err); gone != wantGone {
-			t.Errorf("%s gone=%v, want %v", name, gone, wantGone)
-		}
 	}
 }

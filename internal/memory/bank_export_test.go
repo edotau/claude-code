@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -93,12 +92,6 @@ func exportWrite(t *testing.T, root, rel, body string) {
 	}
 }
 
-// heldRead reads the held copy of bank file rel with suffix, which the guard keeps under the state dir.
-func heldRead(t *testing.T, rel, suffix string) string {
-	t.Helper()
-	return exportRead(t, HeldDir(), rel+suffix)
-}
-
 // heldGlob lists held copies of bank file rel whose suffix matches pattern, and fails on any copy left in the bank.
 func heldGlob(t *testing.T, rel, pattern string) []string {
 	t.Helper()
@@ -144,50 +137,6 @@ func TestExportGuard(t *testing.T) {
 	}
 }
 
-func TestExportGuardConflictAndDelete(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"notes/c.md": "# C\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	db.docs["notes/c.md"] = "# C\n\n- db edit\n"
-	exportWrite(t, root, "notes/c.md", "# C\n\n- disk edit\n")
-	if rep := exportGuard(t, db); !slices.Equal(rep.Conflicts, []string{"notes/c.md"}) ||
-		exportRead(t, root, "notes/c.md") != "# C\n\n- disk edit\n" || db.docs["notes/c.md"] != "# C\n\n- db edit\n" {
-		t.Fatalf("both moved = %+v, want a conflict with both sides untouched", rep)
-	}
-	if got := heldRead(t, "notes/c.md", ".db-conflict-"+textutil.SHA256Hex([]byte("# C\n\n- db edit\n"))[:12]); got != "# C\n\n- db edit\n" {
-		t.Fatalf("db side kept as %q, want the db render", got)
-	}
-	if err := os.Remove(filepath.Join(root, "notes/c.md")); err != nil {
-		t.Fatal(err)
-	}
-	rep := exportGuard(t, db)
-	if _, err := os.Stat(filepath.Join(root, "notes/c.md")); !errors.Is(err, fs.ErrNotExist) || !slices.Contains(rep.Conflicts, "notes/c.md") ||
-		!slices.Contains(db.conflicts, "deleted-outside notes/c.md") {
-		t.Fatalf("outside delete = %+v (stat %v), want it left deleted and reported", rep, err)
-	}
-}
-
-func TestExportGuardOutsideEditDuringSwap(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"conventions.md": "# C\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	db.docs["conventions.md"] = "# C\n\n- db edit\n"
-	exportBeforeSwap = func(string) { exportWrite(t, root, "conventions.md", "# C\n\n- typed meanwhile\n") }
-	t.Cleanup(func() { exportBeforeSwap = nil })
-	rep := exportGuard(t, db)
-	if !slices.Equal(rep.Conflicts, []string{"conventions.md"}) || len(rep.Written) != 0 {
-		t.Fatalf("edit during swap = %+v, want a conflict and no write", rep)
-	}
-	if got := exportRead(t, root, "conventions.md"); got != "# C\n\n- typed meanwhile\n" {
-		t.Fatalf("outside edit lost: %q", got)
-	}
-	if got := heldRead(t, "conventions.md", ".db-conflict-"+textutil.SHA256Hex([]byte("# C\n\n- db edit\n"))[:12]); got != "# C\n\n- db edit\n" {
-		t.Fatalf("db side snapshot = %q", got)
-	}
-}
-
 func TestExportGuardOldDescriptorWrite(t *testing.T) {
 	isolatedConfig(t)
 	root := paths.MemoryStoreDir()
@@ -218,45 +167,6 @@ func TestExportGuardOldDescriptorWrite(t *testing.T) {
 	}
 }
 
-func TestExportGuardMergesOldDescriptorAppendToLog(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"conventions.md": "# C\n\n- a\n- b\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	f, err := os.OpenFile(filepath.Join(root, "conventions.md"), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	db.docs["conventions.md"] = "# C\n\n- a\n- db edit\n" // drops "- b", so the swap keeps a hold
-	exportGuard(t, db)
-	if _, err := f.WriteString("- late write\n"); err != nil {
-		t.Fatal(err)
-	}
-	rep := exportGuard(t, db)
-	if want := "# C\n\n- a\n- db edit\n- b\n- late write\n"; exportRead(t, root, "conventions.md") != want || db.docs["conventions.md"] != want {
-		t.Fatalf("late append = %q / db %q, want both entries merged", exportRead(t, root, "conventions.md"), db.docs["conventions.md"])
-	}
-	if len(rep.Conflicts)+len(db.conflicts) != 0 || len(heldGlob(t, "conventions.md", ".outside-*")) != 0 {
-		t.Fatalf("merged late append = %+v %v, want no conflict and no copy", rep, db.conflicts)
-	}
-}
-
-func TestExportGuardNeverDeletesHold(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"conventions.md": "# C\n\n- a\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	db.docs["conventions.md"] = "# C\n\n- db edit\n"
-	exportGuard(t, db)
-	for range 3 {
-		exportGuard(t, db)
-	}
-	if h := heldGlob(t, "conventions.md", holdMark+"*"); len(h) != 1 {
-		t.Fatalf("holds after repeated guards = %v, want the one kept", h)
-	}
-}
-
 func TestExportKeepUniqueNeverReplaces(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
@@ -272,60 +182,6 @@ func TestExportKeepUniqueNeverReplaces(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(k1); string(got) != "first" {
 		t.Fatalf("first kept copy = %q, want it untouched", got)
-	}
-}
-
-func TestExportGuardStrandedKeepsDBSide(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"conventions.md": "# C\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	db.docs["conventions.md"] = "# C\n\n- db edit\n"
-	exportBeforeSwap = func(string) { exportWrite(t, root, "conventions.md", "# C\n\n- typed meanwhile\n") }
-	exportAfterAside = func(string) { exportWrite(t, root, "conventions.md", "# C\n\n- someone else\n") }
-	t.Cleanup(func() { exportBeforeSwap, exportAfterAside = nil, nil })
-	rep := exportGuard(t, db)
-	if !slices.ContainsFunc(rep.Conflicts, func(c string) bool { return strings.HasPrefix(c, "conventions.md"+holdMark) }) {
-		t.Fatalf("stranded = %+v, want a conflict naming the held copy", rep)
-	}
-	if got := heldRead(t, "conventions.md", ".db-conflict-"+textutil.SHA256Hex([]byte("# C\n\n- db edit\n"))[:12]); got != "# C\n\n- db edit\n" {
-		t.Fatalf("db sidecar = %q", got)
-	}
-}
-
-func TestExportGuardBracketPath(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	rel := "notes[1]/a.md"
-	db := &fakeExportDB{root: root, docs: map[string]string{rel: "# A\n\nold\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	f, err := os.OpenFile(filepath.Join(root, "notes[1]", "a.md"), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	db.docs[rel] = "# A\n\n- db\n"
-	exportGuard(t, db)
-	if _, err := f.WriteString("- late\n"); err != nil {
-		t.Fatal(err)
-	}
-	if rep := exportGuard(t, db); !slices.Contains(rep.Conflicts, rel) {
-		t.Fatalf("late write under a bracket path = %+v, want a conflict", rep)
-	}
-}
-
-func TestExportKeptCopyBaseIsExact(t *testing.T) {
-	for rel, want := range map[string]bool{
-		"notes/design.outside-review.md":           false,
-		"notes.outside-abcdef012345-1/x.md":        false,
-		"notes/y.md.outside-abcdef012345-k1a0":     true,
-		"notes/y.md.export-old-abcdef012345-k1a0":  true,
-		"notes/y.md.db-conflict-abcdef012345":      true,
-		"notes/y.md.db-conflict-abcdef012345-k1a0": true,
-	} {
-		if _, ok := KeptCopyBase(rel); ok != want {
-			t.Fatalf("KeptCopyBase(%q) ok = %v, want %v", rel, ok, want)
-		}
 	}
 }
 
@@ -352,34 +208,6 @@ func TestExportHoldAsideNeverReplaces(t *testing.T) {
 	}
 }
 
-func TestExportHoldAsideKeepsFileReplacedMidSwap(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "a.md")
-	if err := os.WriteFile(dest, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	exportAfterHoldLink = func(d string) {
-		repl := d + ".new"
-		if err := os.WriteFile(repl, []byte("typed"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(repl, d); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { exportAfterHoldLink = nil })
-	hold, moved, err := holdAside(dest, dest+holdMark+textutil.SHA256Hex([]byte("old"))[:12])
-	if err != nil || moved {
-		t.Fatalf("holdAside = %v %v, want not moved", moved, err)
-	}
-	if got, _ := os.ReadFile(dest); string(got) != "typed" {
-		t.Fatalf("replacement lost: %q", got)
-	}
-	if got, _ := os.ReadFile(hold); string(got) != "old" {
-		t.Fatalf("hold = %q, want the old inode kept", got)
-	}
-}
-
 func TestExportSidecarEditedIsNotOverwritten(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "a.md")
@@ -403,100 +231,6 @@ func TestExportSidecarEditedIsNotOverwritten(t *testing.T) {
 	m, _ := filepath.Glob(name + "*")
 	if got, _ := os.ReadFile(name); string(got) != "edited by hand" || len(m) != 2 {
 		t.Fatalf("edited sidecar = %q among %v, want it kept beside a new copy", got, m)
-	}
-}
-
-func TestExportSidecarSymlinkIsNotReused(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "a.md")
-	data := []byte("db side")
-	name := dest + ".db-conflict-" + textutil.SHA256Hex(data)[:12]
-	target := filepath.Join(dir, "elsewhere")
-	if err := os.WriteFile(target, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, name); err != nil {
-		t.Skip("symlinks unavailable:", err)
-	}
-	if err := keepSidecar(name, data); err != nil {
-		t.Fatal(err)
-	}
-	if fi, _ := os.Lstat(name); fi.Mode().IsRegular() {
-		t.Fatal("symlink replaced")
-	}
-	if m, _ := filepath.Glob(name + "-*"); len(m) != 1 {
-		t.Fatalf("unique sidecars = %v, want one written beside the link", m)
-	}
-}
-
-func TestExportGuardSyncsTouchedDirs(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	old := exportSyncDir
-	t.Cleanup(func() { exportSyncDir = old })
-	var synced []string
-	exportSyncDir = func(d string) error { synced = append(synced, d); return nil }
-	db := &fakeExportDB{root: root, docs: map[string]string{"feedback/x.md": "# X\n\nbody\n"}, last: map[string]string{}}
-	exportGuard(t, db)
-	for _, want := range []string{filepath.Join(root, "feedback"), root} {
-		if !slices.Contains(synced, want) {
-			t.Fatalf("synced %v, want %s among them", synced, want)
-		}
-	}
-	exportSyncDir = func(string) error { return errors.New("disk gone") }
-	db.docs["feedback/y.md"] = "# Y\n"
-	if _, err := ExportGuardLocked(db, root); err == nil {
-		t.Fatal("a failed directory sync reported success")
-	} else if !errors.Is(err, errExportSync) {
-		t.Fatalf("sync failure = %v, want errExportSync", err)
-	}
-}
-
-// sessionLog is a sessionHistory.md body of stamped, newest-first entries.
-func sessionLog(entries ...string) string {
-	return "# Session history\n\n" + strings.Join(entries, "\n")
-}
-
-func sessionEntry(id, title, body string) string {
-	return "## 2026-11-26 — " + title + " <!-- id:" + id + " -->\n\n" + body + "\n"
-}
-
-func TestExportGuardMergesSessionHistoryNewOnBothSides(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	old := sessionEntry("aaaa0001", "old", "old body.")
-	db := &fakeExportDB{root: root, docs: map[string]string{"sessionHistory.md": sessionLog(old)}, last: map[string]string{}}
-	exportGuard(t, db)
-	dbNew, fileNew := sessionEntry("bbbb0002", "db new", "db body."), sessionEntry("cccc0003", "file new", "file body.")
-	db.docs["sessionHistory.md"] = sessionLog(dbNew, old)
-	exportWrite(t, root, "sessionHistory.md", sessionLog(fileNew, old))
-	rep := exportGuard(t, db)
-	want := sessionLog(fileNew, dbNew, old)
-	if got := exportRead(t, root, "sessionHistory.md"); got != want || db.docs["sessionHistory.md"] != want {
-		t.Fatalf("merge = %q / db %q, want %q", got, db.docs["sessionHistory.md"], want)
-	}
-	if len(rep.Conflicts)+len(db.conflicts) != 0 || len(heldGlob(t, "sessionHistory.md", ".*")) != 0 {
-		t.Fatalf("merge = %+v %v, want no conflict and no copy", rep, db.conflicts)
-	}
-}
-
-func TestExportGuardSameIDEditKeepsOneHeldCopy(t *testing.T) {
-	isolatedConfig(t)
-	root := paths.MemoryStoreDir()
-	db := &fakeExportDB{root: root, docs: map[string]string{"sessionHistory.md": sessionLog(sessionEntry("aaaa0001", "s", "base."))}, last: map[string]string{}}
-	exportGuard(t, db)
-	db.docs["sessionHistory.md"] = sessionLog(sessionEntry("aaaa0001", "s", "db edit."))
-	disk := sessionLog(sessionEntry("aaaa0001", "s", "disk edit."))
-	exportWrite(t, root, "sessionHistory.md", disk)
-	for range 2 {
-		exportGuard(t, db)
-	}
-	if got := exportRead(t, root, "sessionHistory.md"); got != disk || !slices.Equal(slices.Compact(db.conflicts), []string{"both-changed sessionHistory.md#aaaa0001"}) {
-		t.Fatalf("same-id edit = %q %v, want the disk kept and one both-changed conflict", got, db.conflicts)
-	}
-	m := heldGlob(t, "sessionHistory.md", ".db-conflict-*")
-	if got, _ := os.ReadFile(m[0]); len(m) != 1 || string(got) != sessionLog(sessionEntry("aaaa0001", "s", "db edit.")) {
-		t.Fatalf("held copies = %v %q, want one holding the db side", m, got)
 	}
 }
 

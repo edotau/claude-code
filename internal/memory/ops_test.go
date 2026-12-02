@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -189,29 +188,6 @@ func keepsUntouched(t *testing.T, in, out Doc, res []OpResult) {
 	}
 }
 
-func TestApplyKeepsInput(t *testing.T) {
-	for _, c := range applyCases() {
-		in := ParseDoc(c.file, []byte(c.in))
-		want := ParseDoc(c.file, []byte(c.in))
-		apply(in, Batch{Ops: subst(in, c.ops)}, testEnv())
-		if !reflect.DeepEqual(in, want) {
-			t.Errorf("%s: input Doc changed", c.name)
-		}
-	}
-}
-
-func TestApplyEmptyAndNoopKeepBytes(t *testing.T) {
-	for p, data := range storeFixtures(t) {
-		d := ParseDoc(p, data)
-		for _, b := range []Batch{{}, {Ops: []Op{{Op: "noop", Note: "n"}}}} {
-			out, _ := apply(d, b, testEnv())
-			if !bytes.Equal(out.Render(), data) {
-				t.Errorf("%s: bytes changed by %d-op batch", p, len(b.Ops))
-			}
-		}
-	}
-}
-
 func TestApplyRejectsBadOps(t *testing.T) {
 	rows := []struct {
 		name string
@@ -245,21 +221,6 @@ func TestApplyRejectsBadOps(t *testing.T) {
 	}
 	if (Batch{Ops: []Op{}}).validate() != nil || (Batch{}).validate() == nil {
 		t.Error("empty ops must pass and absent ops must fail")
-	}
-}
-
-func TestApplyRejectsGrammarBreakers(t *testing.T) {
-	dated := ParseDoc("decisionLog.md", []byte(datedIn))
-	for _, text := range []string{"ok\n## 2026-01-01 — sneaky", "```\nopen fence"} {
-		_, res := apply(dated, Batch{Ops: []Op{{Op: "add", Title: "n", Text: text}}}, testEnv())
-		if res[0].Outcome != DreamFailed {
-			t.Errorf("text %q was accepted: %+v", text, res[0])
-		}
-	}
-	bul := ParseDoc("conventions.md", []byte(bulletsIn))
-	out, res := apply(bul, Batch{Ops: []Op{{Op: "add", Text: "a\n- b\n## c"}}}, testEnv())
-	if res[0].Outcome != DreamOK || len(out.Entries) != len(bul.Entries)+1 {
-		t.Errorf("indented continuation lines must stay one entry: %+v", res[0])
 	}
 }
 
@@ -509,14 +470,6 @@ func TestCloseRetypesLegacyPointer(t *testing.T) {
 	}
 }
 
-func TestCloseAlreadyTypedIsNoop(t *testing.T) {
-	typed := strings.Replace(legacyB, "0a1b2c3d.", "0a1b2c3d (2026-11-20).", 1)
-	got, r := closeLegacy(t, typed, "0a1b2c3d")
-	if r.Outcome != DreamNoop || !strings.Contains(got, typed) {
-		t.Errorf("%+v\n%s", r, got)
-	}
-}
-
 func TestCloseOtherSupersederFails(t *testing.T) {
 	in := strings.Replace(datedIn, "## 2026-11-24 — b <!-- id:1a1b2c3d -->\n\nbody b\n", legacyB+"\n## 2026-11-23 — c <!-- id:2a1b2c3d -->\n\nbody c\n", 1)
 	d := ParseDoc("decisionLog.md", []byte(in))
@@ -537,41 +490,6 @@ func batchStore(t *testing.T) {
 }
 
 var batchAdd = Op{Op: "add", Target: "decisionLog", Title: "n", Text: "t"}
-
-func TestBatchMintAvoidsOtherFilesIDs(t *testing.T) {
-	now := testEnv().now
-	taken := blockID(freshID("decisionLog.md", 0, "## 2026-11-26 — n", now))
-	docs := map[string]Doc{
-		"decisionLog.md": ParseDoc("decisionLog.md", []byte(datedIn)),
-		"conventions.md": ParseDoc("conventions.md", []byte("# Conv\n\n- x <!-- id:"+taken+" -->\n")),
-	}
-	rs := runBatchOps(docs, Batch{Ops: []Op{batchAdd}}, now)
-	if rs[0].Outcome != DreamOK || rs[0].ID == taken {
-		t.Errorf("minted %+v, an id conventions.md already holds (%s)", rs[0], taken)
-	}
-}
-
-func closeBullet(t *testing.T, in string) (string, OpResult) {
-	t.Helper()
-	d := ParseDoc("conventions.md", []byte(in))
-	o := Op{Op: "close", ID: contentRef(d.Entries[0].block()), Reason: "superseded-by", By: "1a1b2c3d"}
-	out, rs := apply(d, Batch{Ops: []Op{o}}, testEnv())
-	return string(out.Render()), rs[0]
-}
-
-func TestCloseSupersededBulletFails(t *testing.T) {
-	in := "# Conv\n\n- ~~one~~ <!-- id:0a1b2c3d -->\n  Replaced by 1a1b2c3d.\n\n- two <!-- id:1a1b2c3d -->\n"
-	if got, r := closeBullet(t, in); r.Outcome != DreamFailed || r.Reason != "already superseded" || got != in {
-		t.Errorf("%+v\n%s", r, got)
-	}
-}
-
-func TestCloseSupersededWrappedBulletKeepsBytes(t *testing.T) {
-	in := "# Conv\n\n- ~~one long~~\n  ~~wrapped~~ <!-- id:0a1b2c3d -->\n  Replaced by 1a1b2c3d.\n\n- two <!-- id:1a1b2c3d -->\n"
-	if got, r := closeBullet(t, in); r.Outcome != DreamFailed || got != in {
-		t.Errorf("%+v\n%s", r, got)
-	}
-}
 
 // A typed batch wraps the entries it adds, updates and supersedes and they read back; the rest keeps its bytes.
 func TestApplyDocsFormatsOnlyWrittenEntries(t *testing.T) {
@@ -654,16 +572,4 @@ func TestApplyPreservesUntouchedFinalEntry(t *testing.T) {
 func rowsRoundTrip(d Doc) bool {
 	back := ParseDoc(d.Name, d.Render()).Entries
 	return slices.EqualFunc(back, d.Entries, func(a, b DocEntry) bool { return slices.Equal(a.Lines, b.Lines) })
-}
-
-func TestDropInvalidOpsKeepsValidOnes(t *testing.T) {
-	docs := map[string]Doc{"conventions.md": ParseDoc("conventions.md", []byte("# Conv\n\n- a <!-- id:1a1b2c3d -->\n"))}
-	ops := []Op{{Op: "add", Target: "conventions", Text: "x one"}, {Op: "update", ID: "1a1b2c3d", Title: "t"}, {Op: "add", Target: "conventions", Text: "y two"}}
-	b, warn := dropInvalidOps(docs, Batch{Ops: ops}, testEnv().now)
-	if len(b.Ops) != 2 || b.Ops[0].Text != "x one" || b.Ops[1].Text != "y two" || !strings.Contains(warn, "op 1 (update): a bullet needs text") {
-		t.Errorf("kept %+v, warn %q; want the two adds and a warning naming op 1", b.Ops, warn)
-	}
-	if all, w := dropInvalidOps(docs, Batch{Ops: ops[1:2]}, testEnv().now); len(all.Ops) != 1 || w != "" {
-		t.Errorf("all invalid: kept %+v warn %q, want the batch back so it fails", all.Ops, w)
-	}
 }

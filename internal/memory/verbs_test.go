@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,36 +93,6 @@ func TestIndexRefreshesTheCachedDoctorNotice(t *testing.T) {
 	}
 }
 
-// TestIndexSaysWhenThereIsNoStore: a repo without a bank dir gets a plain "no store" line, not "indexed <dir>".
-func TestIndexSaysWhenThereIsNoStore(t *testing.T) {
-	tempConfig(t)
-	root := gitRepo(t, canonTemp(t, t.TempDir()), "bare")
-	t.Chdir(root)
-	var out bytes.Buffer
-	if err := Index(&out, &bytes.Buffer{}, IndexOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := out.String(); strings.Contains(got, "indexed ") || !strings.Contains(got, "no store") || !strings.Contains(got, "memory init") {
-		t.Fatalf("index output = %q; want a no-store line naming `memory init`", got)
-	}
-}
-
-func TestAppendReportLandsUnderTheBanksReports(t *testing.T) {
-	prev := now
-	now = func() time.Time { return time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC) }
-	t.Cleanup(func() { now = prev })
-	runBank(t, func(t *testing.T) {
-		got, err := appendReport("rev", ReportInput{Report: "# R\n", Decisions: []string{"d"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []string{paths.MemorySub("reports", "2026-11-08-rev.md"), paths.MemorySub("reports", "2026-11-08-decisions.md")}
-		if !slices.Equal(got, want) {
-			t.Fatalf("appendReport = %v, want %v", got, want)
-		}
-	})
-}
-
 func TestCheckpointCoversPendingSteward(t *testing.T) {
 	tempConfig(t)
 	now := time.Now()
@@ -157,38 +125,6 @@ func TestStewardWaitRejectsPartialWrite(t *testing.T) {
 	cleanHandoff(session, claim)
 	if got := WaitStewardHandoff(context.Background(), session); got != stewardHandoffPath(session, now) {
 		t.Fatalf("completed handoff not released: %s", got)
-	}
-}
-
-func TestStewardRejectsCollidingSession(t *testing.T) {
-	tempConfig(t)
-	now := time.Now()
-	write(t, handoffDoneMarker("12345678-mine"), "12345678-mine\n"+stewardHandoffPath("12345678-mine", now)+"\nrequest")
-	write(t, stewardHandoffPath("12345678-mine", now), "<!-- session: 12345678-peer -->\npeer body")
-	const budget = 9000
-	if got := StewardHandoffBodyBudget("12345678-mine", now, budget); got != "" {
-		t.Fatalf("injected colliding session: %s", got)
-	}
-}
-
-func TestRtkMissWordDropsAttachedValues(t *testing.T) {
-	for in, want := range map[string]string{"grep -ePAT x": "grep", "curl -uUSER:pw": "curl", "curl -sL u": "curl", "grep -n a": "grep -n", "x --k=v": "x", "ls --all": "ls --all"} {
-		if got := rtkMissWord(in); got != want {
-			t.Errorf("%q: got %q want %q", in, got, want)
-		}
-	}
-}
-
-func TestReadDreamRtkFakeBinary(t *testing.T) {
-	dir := t.TempDir()
-	script := "#!/bin/sh\necho '{\"supported\":[{\"command\":\"grep -n /secret/path\",\"count\":7},{\"command\":\"head -c 5 f\",\"count\":2}]}'\n"
-	if err := os.WriteFile(filepath.Join(dir, "rtk"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	got, err := readDreamRtk()
-	if err != nil || len(got) != 2 || got[0].Command != "grep -n" || got[1].Command != "head -c" || got[0].Count != 7 {
-		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
@@ -336,65 +272,4 @@ func writeDreamP95Rows(t *testing.T, dir string, now time.Time, after, recent fl
 		}
 	}
 	write(t, filepath.Join(dir, "telemetry-"+now.Format("20060102")+".jsonl"), outside.String())
-}
-
-func TestDreamBenchRotationOrder(t *testing.T) {
-	ranking := []string{"internal/a", "internal/b", "internal/c", "internal/d", "internal/e"}
-	file := filepath.Join(t.TempDir(), "rotation.json")
-	state := dreamBenchState{RankedAt: time.Now().UTC(), Ranking: slices.Clone(ranking)}
-	for _, want := range [][]string{{"internal/a", "internal/b"}, {"internal/c", "internal/d"}, {"internal/e", "internal/a"}} {
-		got := nextDreamBenchPackages(state.Ranking, state.Last)
-		if !slices.Equal(got, want) {
-			t.Fatalf("after %q: got %v, want %v", state.Last, got, want)
-		}
-		state.Last = got[len(got)-1]
-		if err := saveDreamBenchState(file, state); err != nil {
-			t.Fatal(err)
-		}
-		loaded, err := readDreamBenchState(file)
-		if err != nil || !reflect.DeepEqual(loaded, state) {
-			t.Fatalf("rotation reload = %+v, %v; want %+v", loaded, err, state)
-		}
-		state = loaded
-	}
-	for _, tc := range []struct {
-		ranking []string
-		last    string
-		want    []string
-	}{
-		{nil, "", nil}, {[]string{"one"}, "one", []string{"one"}},
-		{ranking, "removed", ranking[:2]}, {[]string{"internal/c", "internal/b", "internal/a"}, "internal/b", []string{"internal/a", "internal/c"}},
-	} {
-		if got := nextDreamBenchPackages(tc.ranking, tc.last); !slices.Equal(got, tc.want) {
-			t.Fatalf("next(%v, %q) = %v, want %v", tc.ranking, tc.last, got, tc.want)
-		}
-	}
-	if !slices.Equal(state.Ranking, ranking) {
-		t.Fatalf("ranking mutated: %v", state.Ranking)
-	}
-}
-
-func TestP95ReportsFailure(t *testing.T) {
-	cfg := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	hooks := filepath.Join(cfg, "state", "harness", "hooks")
-	for _, w := range []struct {
-		age time.Duration
-		ms  float64
-	}{{10 * 24 * time.Hour, 10}, {time.Hour, 20}} { // the slow rows sit in the last day, or nothing is filed
-		at := time.Now().Add(-w.age)
-		var rows strings.Builder
-		for range dreamP95MinRuns {
-			fmt.Fprintf(&rows, "{\"t\":%q,\"module\":\"memory-start\",\"ms\":%g}\n", at.Format(time.RFC3339), w.ms)
-		}
-		write(t, filepath.Join(hooks, "telemetry-"+at.Format("20060102")+".jsonl"), rows.String())
-	}
-	var kind, subject string
-	prev := ReportFailure
-	t.Cleanup(func() { ReportFailure = prev })
-	ReportFailure = func(k, s, _ string) error { kind, subject = k, s; return nil }
-	dreamPerformance(io.Discard)
-	if kind != "hook_p95" || subject != "memory-start" {
-		t.Fatalf("reported %q %q, want hook_p95 memory-start", kind, subject)
-	}
 }

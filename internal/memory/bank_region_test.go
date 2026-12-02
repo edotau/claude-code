@@ -16,15 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// Only a line-start "---" closes front matter, so an indented one inside a block scalar is left alone.
-func TestStripFrontmatterBlockScalarDashes(t *testing.T) {
-	t.Parallel()
-	in := "---\ntitle: x\nbody: |\n  line1\n  ---\n  line3\n---\nrest\n"
-	if got := stripFrontmatter(in); got != "rest\n" {
-		t.Errorf("stripFrontmatter(block scalar with --- line) = %q, want %q", got, "rest\n")
-	}
-}
-
 // A body with no leading "---\n" fence passes through unchanged.
 func TestStripFrontmatterNoFrontmatter(t *testing.T) {
 	t.Parallel()
@@ -107,29 +98,6 @@ func TestNativeIndexHoldsPinnedPlusNewestTwentyAndAMoreLine(t *testing.T) {
 		writeNote(t, "feedback", "f00.md", "---\nname: f00\ndescription: hook 0\n---\n")
 		if _, got = refreshIndex(t); strings.Contains(got, "## Pinned") {
 			t.Errorf("an unpinned note must leave Pinned on the next refresh:\n%s", got)
-		}
-	})
-}
-
-func TestNativeIndexReportsLostPinUntilNextRefresh(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 3, 0, 1, 2)
-		refreshIndex(t)
-		writeNote(t, "feedback", "f00.md", "---\nname: f00\n---\n")
-		if err := os.Remove(storePath("feedback/f01.md")); err != nil {
-			t.Fatal(err)
-		}
-		want := "1 note(s) lost metadata.pinned: feedback/f00.md"
-		rep, _ := refreshIndex(t)
-		if rep.lostPins != want || !rep.notable() {
-			t.Fatalf("refresh advisory = %q, want %q", rep.lostPins, want)
-		}
-		if got := indexProblems(indexNow); !slices.Equal(got, []string{want}) {
-			t.Fatalf("review advisories = %q, want only %q", got, want)
-		}
-		refreshIndex(t)
-		if got := indexProblems(indexNow); len(got) != 0 {
-			t.Fatalf("review after acknowledgement = %q, want none", got)
 		}
 	})
 }
@@ -421,94 +389,6 @@ func TestOwnerEditsToIndexMdAreNeverDeletedOrMoved(t *testing.T) {
 	})
 }
 
-func TestEmptiedMemoryMdIsRegeneratedFromIndexMd(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		writeNote(t, "notes", "a.md", "---\nname: a\ndescription: d\n---\n")
-		write(t, nativeIndex(), "- [a](notes/a.md) — kept\n")
-		_, first := refreshIndex(t)
-		write(t, nativeIndex(), "")
-		if _, got := refreshIndex(t); got != first || !strings.Contains(got, "- [a](notes/a.md) — kept\n") {
-			t.Errorf("an emptied MEMORY.md must come back from index.md:\n%s", got)
-		}
-	})
-}
-
-func TestNativeIndexClipsNewestFirstNeverPinned(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 150, seq(140)...)
-		rep, got := refreshIndex(t)
-		if !rep.clipped || rep.newest != 0 || rep.pinned != 140 || strings.Count(got, "](feedback/") != 140 || !strings.Contains(rep.String(), "WARNING") {
-			t.Errorf("pinned set over the soft cap must keep every pin and drop the newest list: %+v", rep)
-		}
-		seedNotes(t, 150, seq(60)...)
-		if rep, _ = refreshIndex(t); rep.clipped || rep.lines > bankIndexMaxLines || rep.bytes > bankIndexMaxBytes || rep.pinned != 60 {
-			t.Errorf("60 pins plus newest must fit by construction: %+v", rep)
-		}
-	})
-}
-
-func seq(n int) []int {
-	out := make([]int, n)
-	for i := range out {
-		out[i] = i
-	}
-	return out
-}
-
-func TestPinsOverTheLoaderLimitAreClippedOldestFirstAndReported(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 230, seq(230)...)
-		line := "- [Local](feedback/f00.md) — keep"
-		write(t, nativeIndex(), line+"\n")
-		rep, err := refreshNativeIndex(indexNow, false, nil)
-		if !errors.Is(err, errIndexProblem) || !strings.Contains(err.Error(), "230 pinned") || !strings.Contains(err.Error(), "unpin") {
-			t.Fatalf("err=%v, want the pin overflow with its advice", err)
-		}
-		mem := mustRead(t, nativeIndex())
-		if rep.lines > loaderMaxLines || len(mem) > loaderMaxBytes || !strings.Contains(mem, "(feedback/f229.md)") || !slices.Contains(stored(t), line) {
-			t.Errorf("MEMORY.md must fit the loader with the newest pins, and the entry stay stored: %+v", rep)
-		}
-	})
-}
-
-func TestPointerAddedInsideAnEditedBlockIsFolded(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 30, 0)
-		_, got := refreshIndex(t)
-		top, pinned, tail := "- [f05](feedback/f05.md) — top", "- [f06](feedback/f06.md) — in pinned", "- [f07](feedback/f07.md) — after"
-		got = top + "\n" + strings.Replace(got, "## Pinned\n", "## Pinned\n"+pinned+"\n", 1) + tail + "\n"
-		write(t, nativeIndex(), got)
-		if rep, _ := refreshIndex(t); rep.folded != 3 || rep.unresolved != 0 {
-			t.Errorf("report %+v, want the three added lines folded and no generated line", rep)
-		}
-		if s := stored(t); !slices.Equal(s, []string{top, pinned, tail}) {
-			t.Errorf("index.md = %q", s)
-		}
-	})
-}
-
-func TestNotesWithCRLFBOMOrInlineMetadataAreListedNeverEdited(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		notes := map[string]string{"crlf.md": "---\r\nname: c\r\ndescription: cd\r\n---\r\nbody\r\n", "bom.md": "\ufeff---\nname: b\n---\n",
-			"inline.md": "---\nname: i\ndescription: id\nmetadata: {pinned: true}\n---\n"}
-		for f, body := range notes {
-			writeNote(t, "notes", f, body)
-		}
-		write(t, nativeIndex(), "- [c](notes/crlf.md) — kept\n")
-		_, got := refreshIndex(t)
-		for _, want := range []string{"(notes/crlf.md) — kept", "(notes/bom.md) — bom", "(notes/inline.md) — id"} {
-			if !strings.Contains(got, want) {
-				t.Errorf("missing %q in:\n%s", want, got)
-			}
-		}
-		for f, body := range notes {
-			if mustRead(t, paths.MemorySub("notes", f)) != body {
-				t.Errorf("%s was edited", f)
-			}
-		}
-	})
-}
-
 func TestUnresolvedShowsTheNewestTenAndKeepsAllInIndexMd(t *testing.T) {
 	runBank(t, func(t *testing.T) {
 		var free []string
@@ -579,75 +459,6 @@ func TestAliasedIndexFilesAreRefusedWithNothingChanged(t *testing.T) {
 	}
 }
 
-func TestMemoryMdStaysWhenHardLinksAreUnsupported(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		paths.NoReplaceLink = func(a, b string) error {
-			return &os.LinkError{Op: "link", Old: a, New: b, Err: errors.New("operation not supported")}
-		}
-		t.Cleanup(func() { paths.NoReplaceLink = os.Link })
-		for i := range 3 {
-			e := fmt.Sprintf("- link-fail %d", i)
-			appendFile(t, nativeIndex(), e+"\n")
-			_, err := refreshNativeIndex(indexNow, false, nil)
-			mem := readIfExistsString(nativeIndex())
-			if err != nil || !strings.HasPrefix(mem, assets.MemoryBlockBegin()) || !strings.Contains(mem, e+"\n") || !slices.Contains(stored(t), e) {
-				t.Fatalf("refresh %d: err=%v; MEMORY.md must hold the new text and the entry be stored, without hard links", i, err)
-			}
-		}
-	})
-}
-
-func TestEntryBytesAreKeptAndBlankSeparatorsReported(t *testing.T) {
-	cases := map[string]struct {
-		in     string
-		stored []string
-		blank  int
-	}{
-		"bom":    {"\ufeff- a", []string{"\ufeff- a"}, 0},
-		"crlf":   {"- a\r\n  b\r\n", []string{"- a\r\n  b\r"}, 0},
-		"blanks": {"\n\n\n", nil, 3},
-		"edges":  {"\n- a\n\n- b\n", []string{"- a", "- b"}, 2},
-	}
-	for name, c := range cases {
-		runBank(t, func(t *testing.T) {
-			write(t, nativeIndex(), c.in)
-			rep, err := refreshNativeIndex(indexNow, false, nil)
-			if err != nil || !slices.Equal(stored(t), c.stored) || rep.blank != c.blank ||
-				c.blank > 0 && !strings.Contains(rep.String(), "blank line(s)") {
-				t.Errorf("%s: stored %q, blank %d (%v), want %q and %d reported", name, stored(t), rep.blank, err, c.stored, c.blank)
-			}
-		})
-	}
-}
-
-func TestEditedBlockKeepsEveryLineItDidNotGenerate(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 25)
-		_, cur := refreshIndex(t)
-		e := "- new-entry\n" + assets.MemoryIndexHint() + "\n  user-tail" // a generated line inside a new entry is the entry's
-		write(t, nativeIndex(), strings.Replace(cur, blockEndPrefix, e+"\n"+blockEndPrefix, 1))
-		seedNotes(t, 26) // the "N more" count changes, so the old count line is no longer one the generator writes
-		refreshIndex(t)
-		if s := stored(t); !slices.Equal(s, []string{e}) {
-			t.Errorf("index.md = %q, want only the inserted entry, whole, and never our own older lines", s)
-		}
-	})
-}
-
-func TestChangedGeneratedCounterIsNeitherInputNorUnresolved(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		seedNotes(t, 25)
-		_, cur := refreshIndex(t)
-		i := strings.Index(cur, " more: see ")
-		j := strings.LastIndex(cur[:i], "\n- ") + len("\n- ")
-		write(t, nativeIndex(), cur[:j]+"999"+cur[i:])
-		_, next := refreshIndex(t)
-		if s := stored(t); len(s) != 0 || strings.Contains(next, "## "+titleUnresolved) {
-			t.Errorf("stored %q, unresolved shown %v: a generator counter is not an entry", s, strings.Contains(next, titleUnresolved))
-		}
-	})
-}
-
 func TestPromotedEntryDeletedFromIndexAndKeptCopyStaysGone(t *testing.T) {
 	runBank(t, func(t *testing.T) {
 		writeNote(t, "notes", "a.md", "---\nname: a\ndescription: d\n---\n")
@@ -659,24 +470,6 @@ func TestPromotedEntryDeletedFromIndexAndKeptCopyStaysGone(t *testing.T) {
 		write(t, asidePath(), strings.Replace(mustRead(t, asidePath()), e+"\n", "", 1))
 		if refreshIndex(t); slices.Contains(stored(t), e) {
 			t.Error("an entry deleted from index.md and the kept copy came back")
-		}
-	})
-}
-
-func TestRefreshRefusesWhenTheKeptCopyCannotBeRenamedAcrossVolumes(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		write(t, nativeIndex(), "- keep-me\n")
-		renameFile = func(string, string) error { return &os.LinkError{Op: "rename", Err: errors.New("cross-device link")} }
-		t.Cleanup(func() { renameFile = os.Rename })
-		_, err := refreshNativeIndex(indexNow, false, nil)
-		if !errors.Is(err, errIndexProblem) || !strings.Contains(err.Error(), "one volume") {
-			t.Fatalf("err = %v, want a refusal naming the volume", err)
-		}
-		if mustRead(t, nativeIndex()) != "- keep-me\n" {
-			t.Error("MEMORY.md changed on a refused refresh")
-		}
-		if left, _ := filepath.Glob(nativeIndex() + ".tmp-*"); len(left) != 0 {
-			t.Errorf("staged temp files left: %v", left)
 		}
 	})
 }

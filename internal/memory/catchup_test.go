@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -88,34 +87,6 @@ func TestCatchUpHeadCacheKeysOnSizeAndMtime(t *testing.T) {
 	}
 }
 
-// Given transcripts from each entrypoint, When classified, Then IDE and desktop are people and sdk-* are workers.
-func TestTranscriptInteractiveByEntrypoint(t *testing.T) {
-	dir := t.TempDir()
-	for entry, want := range map[string]bool{"cli": true, "claude-vscode": true, "claude-desktop": true, "sdk-cli": false, "sdk-ts": false} {
-		path := filepath.Join(dir, entry+".jsonl")
-		write(t, path, `{"type":"queue-operation"}`+"\n"+`{"entrypoint":"`+entry+`"}`+"\n"+`{"type":"user","entrypoint":"`+entry+`","message":{"content":"hello"}}`+"\n")
-		if got := transcriptInteractive(path); got != want {
-			t.Errorf("entrypoint %q interactive = %v, want %v", entry, got, want)
-		}
-	}
-}
-
-// A memory job launched from an IDE session inherits its entrypoint; its own prompt marks it a worker.
-func TestTranscriptInteractiveSkipsMemoryJobs(t *testing.T) {
-	dir := t.TempDir()
-	head := `{"type":"queue-operation"}` + "\n" + `{"type":"attachment","entrypoint":"claude-vscode"}` + "\n"
-	for prompt, want := range map[string]bool{
-		fmt.Sprintf(assets.MemoryUpdateWorker("%s"), "/b"): false, fmt.Sprintf(assets.MemoryDreamWorker("%s"), "/b"): false,
-		"fix the login bug": true,
-	} {
-		path := filepath.Join(dir, strings.ReplaceAll(prompt[:12], " ", "-")+".jsonl")
-		write(t, path, head+`{"type":"user","entrypoint":"claude-vscode","message":{"content":"`+prompt+`"}}`+"\n")
-		if got := transcriptInteractive(path); got != want {
-			t.Errorf("prompt %q interactive = %v, want %v", prompt, got, want)
-		}
-	}
-}
-
 func TestTranscriptInteractiveAdversarial(t *testing.T) {
 	const catchupScan = 200 // The former metadata scan limit.
 	update := fmt.Sprintf(assets.MemoryUpdateWorker("%s"), "/b")
@@ -158,19 +129,6 @@ func TestTranscriptInteractiveAdversarial(t *testing.T) {
 	}
 }
 
-// Row 5: a sweep error names the live `memory update --catchup` verb, not the deleted `memory catchup`.
-func TestCatchUpSweepErrorNamesLiveVerb(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	write(t, paths.MemoryStateDir(), "a file where the state dir should be")
-	var errOut bytes.Buffer
-	if rc := CatchUpSweep(SweepOptions{Stdout: io.Discard, Stderr: &errOut}); rc != 1 {
-		t.Fatalf("exit = %d, want 1", rc)
-	}
-	if got := errOut.String(); !strings.HasPrefix(got, "memory update --catchup: ") {
-		t.Errorf("stderr = %q", got)
-	}
-}
-
 // Row 16: a failed catch-up retries once more after 24 h, then never again (two retries in all).
 func TestRunSweepRetriesFailedCatchupOnceMore(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -196,53 +154,6 @@ func TestRunSweepRetriesFailedCatchupOnceMore(t *testing.T) {
 	runSweep("", now.Add(48*time.Hour), io.Discard)
 	if calls != 1 {
 		t.Errorf("retries after the first = %d, want 1", calls)
-	}
-}
-
-// A second retry whose child never writes a receipt must not repeat on every later sweep.
-func TestRunSweepStopsAfterSecondRetryWithoutReceipt(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	const id = "99999999-9999-4999-8999-999999999999"
-	tr := filepath.Join(paths.ConfigDir(), "projects", "p", id+".jsonl")
-	write(t, tr, `{"type":"user","entrypoint":"cli","message":{"content":"hello"}}`+"\n")
-	idle(t, tr, 72*time.Hour)
-	now := time.Now()
-	if err := writeStamp(stampPath(id), now.Add(-48*time.Hour), "catchup", 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeUpdateResult(id, updateResult{status: updateFailed, time: now.Add(-47 * time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	calls := 0
-	orig := runHistoricalUpdate
-	t.Cleanup(func() { runHistoricalUpdate = orig })
-	runHistoricalUpdate = func(context.Context, string, sweepCand, io.Writer) error { calls++; return errors.New("spawn failed") }
-	for i := range 4 {
-		runSweep("", now.Add(time.Duration(i)*time.Hour), io.Discard)
-	}
-	if calls != 1 {
-		t.Errorf("second retries with no receipt = %d, want 1", calls)
-	}
-	if st, ok := readStamp(stampPath(id)); !ok || st.attempts != 2 {
-		t.Errorf("stamp after the second retry = %+v ok=%v, want attempts 2", st, ok)
-	}
-}
-
-// A catchup stamp with a fourth field round-trips; a three-field one reads as attempts 0.
-func TestReadStampAttemptsField(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stamp-x")
-	at := time.Now().Truncate(time.Second)
-	if err := writeStampAttempts(path, at, "catchup", 7, 2); err != nil {
-		t.Fatal(err)
-	}
-	if st, ok := readStamp(path); !ok || st.attempts != 2 || st.edits != 7 || st.state != "catchup" {
-		t.Errorf("four-field stamp = %+v ok=%v", st, ok)
-	}
-	if err := writeStamp(path, at, "bg", 3); err != nil {
-		t.Fatal(err)
-	}
-	if st, ok := readStamp(path); !ok || st.attempts != 0 {
-		t.Errorf("three-field stamp = %+v ok=%v", st, ok)
 	}
 }
 

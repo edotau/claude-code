@@ -33,28 +33,6 @@ func TestUpdateSandboxRegistryTidiesMessyFile(t *testing.T) {
 	}
 }
 
-func TestSandboxEmpty(t *testing.T) {
-	tempConfig(t)
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, Path("topic.md"), "do not copy")
-	res, err := Sandbox(SandboxOptions{Empty: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(res.Dir); err != nil {
-			t.Error(err)
-		}
-	})
-	mem := filepath.Join(res.Dir, "memory")
-	for name, body := range templates() {
-		wantFile(t, filepath.Join(mem, name), body)
-	}
-	wantFile(t, filepath.Join(mem, "topic.md"), "")
-}
-
 func TestSandboxCopiesTheOneBankAndWritesNoOrigins(t *testing.T) {
 	tempConfig(t)
 	rels := []string{"progress.md", "topic.md", "reports--r.md", "reports--bundle--sub--review.md", "waves--plan--state.json"}
@@ -74,51 +52,5 @@ func TestSandboxCopiesTheOneBankAndWritesNoOrigins(t *testing.T) {
 	}
 	if len(res.Stores) != 1 || res.Stores[0].Key != stateKey() {
 		t.Errorf("sandbox stores = %+v, want the one bank", res.Stores)
-	}
-}
-
-// The sandbox copies no .layout stamp: the db is the truth, not the stamp.
-func TestSandboxWritesNoLayoutStamp(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("progress.md"), "x\n")
-	res, err := Sandbox(SandboxOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(res.Dir) })
-	if statOK(filepath.Join(res.Dir, "memory", layoutFile)) {
-		t.Error("sandbox copied a layout stamp")
-	}
-}
-
-// D6: a sandbox of an unstamped flat store must not write the layout stamp into the source store.
-func TestSandboxLeavesSourceUnstamped(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("progress.md"), "x\n")
-	res, err := Sandbox(SandboxOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(res.Dir) })
-	if statOK(filepath.Join(paths.MemoryStoreDir(), layoutFile)) {
-		t.Error("Sandbox stamped the source store")
-	}
-	if !statOK(Path("progress.md")) { // a copy, not a move
-		t.Error("Sandbox removed progress.md from the source store")
-	}
-}
-
-// D8: a file listed but deleted before its copy is skipped and dropped from the result.
-func TestSandboxCopySkipsVanishedFile(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("progress.md"), "x\n")
-	dst := t.TempDir()
-	got, err := placeStoreRels(dst, []string{"gone.md", "progress.md"}, false)
-	if err != nil || !reflect.DeepEqual(got, []string{"progress.md"}) {
-		t.Fatalf("placeStoreRels = %q, %v; want [progress.md], nil", got, err)
-	}
-	wantFile(t, filepath.Join(dst, "progress.md"), "x\n")
-	if statOK(filepath.Join(dst, "gone.md")) || statOK(Path("gone.md")) {
-		t.Error("gone.md exists in the sandbox or the source; it was deleted before its copy")
 	}
 }

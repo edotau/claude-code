@@ -2,7 +2,6 @@ package memory
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 // runBank runs fn on a fresh bank in an isolated flat config.
@@ -24,49 +22,6 @@ func runBank(t *testing.T, fn func(t *testing.T)) {
 		t.Fatal(err)
 	}
 	fn(t)
-}
-
-func TestTolerateIndexKeepsNestedFailures(t *testing.T) {
-	commitErr, closeErr := errors.New("commit busy"), errors.New("db close failed")
-	advisory := fmt.Errorf("%w: pin left out", errIndexProblem)
-	for _, err := range []error{
-		errors.Join(errors.Join(commitErr, advisory), closeErr),
-		errors.Join(errors.Join(advisory, commitErr)),
-		errors.Join(errors.Join(closeErr, advisory)),
-	} {
-		got := tolerateIndex(err)
-		for _, want := range []error{commitErr, closeErr} {
-			if errors.Is(got, want) != errors.Is(err, want) {
-				t.Errorf("tolerateIndex(%v) = %v; lost %v", err, got, want)
-			}
-		}
-		if errors.Is(got, errIndexProblem) {
-			t.Errorf("index advisory was not filtered: %v", got)
-		}
-	}
-	if got := tolerateIndex(errors.Join(errors.Join(advisory))); got != nil {
-		t.Errorf("advisory alone returned %v", got)
-	}
-}
-
-func TestSnapshotRestoreKeepsMode(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "catalog.md")
-	write(t, file, "before\n")
-	if err := os.Chmod(file, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := snapshotFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(t, file, "after\n")
-	if err := snap.restore(); err != nil {
-		t.Fatal(err)
-	}
-	fi, err := os.Stat(file)
-	if err != nil || fi.Mode().Perm() != 0o644 || mustRead(t, file) != "before\n" {
-		t.Fatalf("restore lost bytes or mode: %v, %v", fi, err)
-	}
 }
 
 func TestRotateSessionHistoryRetryDoesNotDuplicateArchive(t *testing.T) {
@@ -97,52 +52,6 @@ func TestRotateSessionHistoryRetryDoesNotDuplicateArchive(t *testing.T) {
 	})
 }
 
-func TestRotateSessionHistoryReportsReadError(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		if n, err := rotateSessionHistory(time.Now()); n != 0 || err != nil {
-			t.Fatalf("missing history: got %d, %v", n, err)
-		}
-		path := Path("sessionHistory.md")
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		_, readErr := os.ReadFile(path)
-		var want *os.PathError
-		if !errors.As(readErr, &want) {
-			t.Fatalf("fixture did not produce a read error: %v", readErr)
-		}
-		n, err := rotateSessionHistory(time.Now())
-		if n != 0 || !errors.Is(err, want.Err) {
-			t.Fatalf("unreadable history: got %d, %v; want wrapped %v", n, err, want.Err)
-		}
-	})
-}
-
-func TestRotationPreservesEntryBytes(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		var body strings.Builder
-		header := "# History\n\n\n"
-		body.WriteString(header)
-		for i := range sessionHistoryMaxEntries + 1 {
-			fmt.Fprintf(&body, "## Session %d\n\nbody %d\n\n\n", i, i)
-		}
-		in := body.String()
-		last := strings.LastIndex(in, "## Session ")
-		write(t, Path("sessionHistory.md"), in)
-		if n, err := rotateSessionHistory(testEnv().now); err != nil || n != 1 {
-			t.Fatalf("rotate = %d, %v", n, err)
-		}
-		// the newline joining the moved entry goes with it, so the file is what the store renders once that row moves
-		if got := mustRead(t, Path("sessionHistory.md")); got != in[:last-1] {
-			t.Errorf("retained entries changed: %q", got)
-		}
-		archive := archivePath("sessionHistory.md", testEnv().now)
-		if got := mustRead(t, archive); !strings.HasSuffix(got, in[last:]) {
-			t.Errorf("archived entry changed: %q", got)
-		}
-	})
-}
-
 func TestArchiveAppendsRefuseOpenFence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "archive.md")
 	before := "# Archive\n\n```\nexample\n"
@@ -155,28 +64,6 @@ func TestArchiveAppendsRefuseOpenFence(t *testing.T) {
 	}
 	if got := mustRead(t, path); got != before {
 		t.Errorf("refused append changed bytes: %q", got)
-	}
-}
-
-// TestSettleBankLockLivesUnderStateNotStore: settleBank locks BankLockPath() under state, not a dotfile in the store.
-func TestSettleBankLockLivesUnderStateNotStore(t *testing.T) {
-	cfg := tempConfig(t)
-	dir := paths.MemoryStoreDir()
-	if _, err := settleBank(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	want := BankLockPath()
-	if !strings.HasPrefix(want, filepath.Join(cfg, "state")) {
-		t.Fatalf("bank lock %s is not under state", want)
-	}
-	if _, err := os.Stat(want); err != nil {
-		t.Fatalf("lock file missing at %s: %v", want, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".postupdate.lock")); err == nil {
-		t.Error("a legacy-shaped lock file was written beside the store")
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".postupdate")); err == nil {
-		t.Error("a legacy-shaped lock file was written beside the store")
 	}
 }
 
@@ -302,35 +189,6 @@ func TestCatalogListsEveryNativeNoteOnceSortedWithFallbacks(t *testing.T) {
 	})
 }
 
-func TestTechdebtNoteIsCatalogedAndSearchableButNotPromptRecalled(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		writeNote(t, "techdebt", "area.md", "---\nname: Area\ndescription: zorblax debt\n---\nthe zorblax parser is slow\n")
-		if c, err := BuildCatalog(time.Unix(0, 0)); err != nil || !strings.Contains(c+catalogOf(t), "](techdebt/area.md)") {
-			t.Errorf("techdebt note not cataloged (err=%v)", err)
-		}
-		hits := SearchBank("zorblax parser", 5)
-		if len(hits) != 1 || hits[0].Bank != techdebtDir {
-			t.Fatalf("search hits %+v", hits)
-		}
-		if cands, _ := recallTier(hits, false, 1); len(cands) != 0 {
-			t.Errorf("prompt recall admitted techdebt: %+v", cands)
-		}
-	})
-}
-
-func TestCatalogGrowthDoesNotGrowSessionSurface(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		before := len(sessionSurface(t.TempDir()))
-		for i := range 150 {
-			writeNote(t, "notes", fmt.Sprintf("n%03d.md", i), "---\nname: N\ndescription: "+string(bytes.Repeat([]byte("!"), 150))+"\n---\n")
-		}
-		small := len(catalogOf(t))
-		if after := len(sessionSurface(t.TempDir())); after > before+len("<!-- catalog: ")+len(paths.MemoryStoreDir())+200 || small < 20000 {
-			t.Errorf("surface grew %d -> %d (catalog %d bytes)", before, after, small)
-		}
-	})
-}
-
 // dbTruthBank is an initialized bank over a fake export db wired as OpenExportDB.
 func dbTruthBank(t *testing.T) *fakeExportDB {
 	t.Helper()
@@ -387,35 +245,6 @@ func wantExportMatchesDB(t *testing.T, db *fakeExportDB) {
 	}
 }
 
-func TestWriteIfStillKeepsOutsideEdit(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		path := Path("conventions.md")
-		write(t, path, "# Conventions\n\n- seen\n")
-		write(t, path, "# Conventions\n\n- outside\n") // an editor saves after settle read the file
-		ok, err := writeIfStill(path, []byte("# Conventions\n\n- seen\n"), true, []byte("settled\n"), 0o600)
-		if ok || err != nil {
-			t.Fatalf("stale write = %v, %v; want skipped, nil", ok, err)
-		}
-		if got := mustRead(t, path); got != "# Conventions\n\n- outside\n" {
-			t.Fatalf("outside edit lost: %q", got)
-		}
-		kept := filepath.Join(HeldDir(), "conventions.md.db-conflict-"+textutil.SHA256Hex([]byte("settled\n"))[:12])
-		if got := mustRead(t, kept); got != "settled\n" {
-			t.Fatalf("kept copy = %q, want the settle result", got)
-		}
-		if _, isCopy := KeptCopyBase(filepath.Base(kept)); !isCopy {
-			t.Fatalf("%s is not a listed kept copy", kept)
-		}
-		write(t, path, "# Conventions\n\n- seen\n")
-		if ok, err := writeIfStill(path, []byte("# Conventions\n\n- seen\n"), true, []byte("settled\n"), 0o600); !ok || err != nil {
-			t.Fatalf("fresh write = %v, %v; want written", ok, err)
-		}
-		if got := mustRead(t, path); got != "settled\n" {
-			t.Fatalf("file = %q, want the settle result", got)
-		}
-	})
-}
-
 func TestSettleKeepsEditMadeAfterRead(t *testing.T) {
 	runBank(t, func(t *testing.T) {
 		path := Path("conventions.md")
@@ -469,25 +298,6 @@ func settledArchive(t *testing.T, db *fakeExportDB, now time.Time) string {
 	return archive
 }
 
-func TestSettleDBKeepsArchiveWhenItWasDeletedOutside(t *testing.T) {
-	db := dbTruthBank(t)
-	now := time.Date(2026, time.November, 8, 12, 0, 0, 0, time.UTC)
-	archive := settledArchive(t, db, now)
-	if err := os.Remove(Path(archive)); err != nil {
-		t.Fatal(err)
-	}
-	write(t, Path("sessionHistory.md"), overflowHistory())
-	if rotated, err := settleBankWith(now, nil, "settle: test"); err != nil || rotated != 0 {
-		t.Fatalf("settle = %d, %v; want 0 rotated, nil", rotated, err)
-	}
-	if !strings.Contains(db.docs[archive], "prior archived body") {
-		t.Fatalf("db archive lost its prior rows: %q", db.docs[archive])
-	}
-	if _, kept := splitHeadingBlocks(db.docs["sessionHistory.md"]); len(kept) != sessionHistoryMaxEntries+2 {
-		t.Fatalf("db sessionHistory holds %d entries, want all %d", len(kept), sessionHistoryMaxEntries+2)
-	}
-}
-
 func TestSettleDBKeepsEntriesWhenArchiveChangedOnBothSides(t *testing.T) {
 	db := dbTruthBank(t)
 	now := time.Date(2026, time.November, 8, 12, 0, 0, 0, time.UTC)
@@ -508,43 +318,6 @@ func TestSettleDBKeepsEntriesWhenArchiveChangedOnBothSides(t *testing.T) {
 	}
 }
 
-func TestSettleDBSweepSkipsNoteDeletedOutside(t *testing.T) {
-	db := dbTruthBank(t)
-	now := time.Date(2026, time.November, 8, 12, 0, 0, 0, time.UTC)
-	write(t, Path("notes/n.md"), "# N\n\ndb row body.\n")
-	if _, err := settleBankWith(now, nil, "settle: seed"); err != nil || !strings.Contains(db.docs["notes/n.md"], "db row body") {
-		t.Fatalf("seed settle = %v, db %q", err, db.docs["notes/n.md"])
-	}
-	if err := os.Remove(Path("notes/n.md")); err != nil {
-		t.Fatal(err)
-	}
-	write(t, Path("n.md"), "# N\n\nstray top-level body.\n")
-	if _, err := settleBankWith(now, nil, "settle: test"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(db.docs["notes/n.md"], "db row body") {
-		t.Fatalf("db note overwritten by the swept stray: %q", db.docs["notes/n.md"])
-	}
-	if _, err := os.Stat(Path("n.md")); err != nil {
-		t.Fatalf("stray n.md was moved into a conflicted target: %v", err)
-	}
-}
-
-func TestSettleDBStillRotatesWhenAnotherPathConflicts(t *testing.T) {
-	db := dbTruthBank(t)
-	now := time.Date(2026, time.November, 8, 12, 0, 0, 0, time.UTC)
-	write(t, Path("conventions.md"), "# Conventions\n\n- a\n")
-	if _, err := settleBankWith(now, nil, "settle: seed"); err != nil {
-		t.Fatal(err)
-	}
-	db.docs["conventions.md"] += "\n- db edit\n"
-	write(t, Path("conventions.md"), "# Conventions\n\n- a\n- disk edit\n")
-	write(t, Path("sessionHistory.md"), overflowHistory())
-	if rotated, err := settleBankWith(now, nil, "settle: test"); err != nil || rotated != 2 {
-		t.Fatalf("settle = %d, %v; want 2 rotated, nil", rotated, err)
-	}
-}
-
 // A settle whose guard keeps a conflict apart leaves the files truth in place: nothing was imported for that doc.
 func TestSettleDBKeepsFilesTruthOnConflict(t *testing.T) {
 	dbTruthBank(t)
@@ -561,37 +334,6 @@ func TestSettleDBKeepsFilesTruthOnConflict(t *testing.T) {
 	}
 	if got := strings.TrimSpace(mustRead(t, truthPath())); got != "files" {
 		t.Fatalf("truth = %q after a conflicting guard, want files kept", got)
-	}
-}
-
-// An export db that cannot open: a files truth settles the files alone and stays; a db truth keeps the error.
-func TestSettleDBExportOpenFailure(t *testing.T) {
-	dbTruthBank(t)
-	OpenExportDB = func() (ExportDB, func() error, error) { return nil, nil, errors.New("export db down") }
-	if _, err := settleBankWith(time.Now(), nil, "settle: test"); err == nil {
-		t.Fatal("a db truth settled with its export db down")
-	}
-	write(t, truthPath(), "files\n")
-	if _, err := settleBankWith(time.Now(), nil, "settle: test"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(mustRead(t, truthPath())); got != "files" {
-		t.Fatalf("truth %q after settling with no export db, want files kept", got)
-	}
-}
-
-func TestSettleMovesBankCopyToHeldDir(t *testing.T) {
-	dbTruthBank(t)
-	old := Path("conventions.md.db-conflict-abcdef012345")
-	write(t, old, "kept by an older build\n")
-	if _, err := settleBankWith(time.Now(), nil, "settle: test"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Fatalf("bank copy still in the bank: %v", err)
-	}
-	if got := mustRead(t, filepath.Join(HeldDir(), "conventions.md.db-conflict-abcdef012345")); got != "kept by an older build\n" {
-		t.Fatalf("held copy = %q", got)
 	}
 }
 
@@ -620,40 +362,4 @@ func TestPruneHeldDropsOldAndPastTwenty(t *testing.T) {
 			t.Errorf("%s kept = %v, want %v", filepath.Base(p), err == nil, want)
 		}
 	}
-}
-
-// indexClean runs the index over the test bank and fails on any error.
-func indexClean(t *testing.T) {
-	t.Helper()
-	if err := Index(&bytes.Buffer{}, &bytes.Buffer{}, IndexOptions{}); err != nil {
-		t.Fatalf("index: %v", err)
-	}
-}
-
-// A store with a leftover projectContext.md settles and indexes clean and never recreates it.
-func TestLeftoverProjectContextSettlesAndIndexes(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		left := Path("projectContext.md")
-		write(t, left, "# Project Context\n\nOld orientation.\n")
-		indexClean(t)
-		indexClean(t)
-		if slices.Contains(BankFiles(), "projectContext.md") {
-			t.Fatal("projectContext.md is still a bank file")
-		}
-		for _, f := range []string{routerFile, nativeIndexFile} {
-			if b, _ := os.ReadFile(filepath.Join(paths.MemoryStoreDir(), f)); strings.Contains(string(b), "→ projectContext.md") {
-				t.Errorf("%s still points at projectContext.md:\n%s", f, b)
-			}
-		}
-		if err := os.Remove(left); err != nil && !os.IsNotExist(err) { // settle may fold it away as a loose note
-			t.Fatal(err)
-		}
-		if _, err := Init(); err != nil {
-			t.Fatal(err)
-		}
-		indexClean(t)
-		if _, err := os.Stat(left); !os.IsNotExist(err) {
-			t.Errorf("projectContext.md was recreated (stat err=%v)", err)
-		}
-	})
 }

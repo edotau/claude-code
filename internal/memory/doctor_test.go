@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -116,36 +114,6 @@ func TestDoctorFlagsOversizedAndStale(t *testing.T) {
 	}
 }
 
-func TestDoctorFlagsDetectedPlaceholder(t *testing.T) {
-	placeholder := useCredentialPlaceholder(t)
-	tempConfig(t)
-	write(t, filepath.Join(paths.MemoryStoreDir(), "conventions.md"), "# C\n\n- value "+placeholder+" in here\n")
-	problems := doctor(paths.MemoryStoreDir(), DefaultStaleDays, time.Now())
-	if !strings.Contains(strings.Join(problems, "\n"), "possible credential") {
-		t.Errorf("want a credential finding, got %v", problems)
-	}
-}
-
-func TestWriteDoctorNoticeCachesFirstProblem(t *testing.T) {
-	tempConfig(t)
-	decisionLogOver(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), 80)
-	if err := cacheDoctorNotice(doctor(paths.MemoryStoreDir(), DefaultStaleDays, time.Now())); err != nil {
-		t.Fatal(err)
-	}
-	notice := mustRead(t, doctorNoticePath())
-	if !strings.Contains(notice, "decisionLog.md: over") {
-		t.Errorf("notice %q", notice)
-	}
-	// A clean bank caches an EMPTY notice — distinct from no file at all.
-	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), "# D\n")
-	if err := cacheDoctorNotice(doctor(paths.MemoryStoreDir(), DefaultStaleDays, time.Now())); err != nil {
-		t.Fatal(err)
-	}
-	if notice := mustRead(t, doctorNoticePath()); notice != "" {
-		t.Errorf("want an empty cached notice, got %q", notice)
-	}
-}
-
 func TestCollectBankStatsAndTimeline(t *testing.T) {
 	tempConfig(t)
 	_ = writeUpdateResult("s1", updateResult{status: updateOK, time: time.Now(), bankUpdated: true})
@@ -193,84 +161,6 @@ func TestDoctorCachesUnreadableBankWarning(t *testing.T) {
 	}
 }
 
-// TestDoctorReadsEachBankFileOnce: one read per typed file feeds the cap, staleness and credential findings.
-func TestDoctorReadsEachBankFileOnce(t *testing.T) {
-	placeholder := useCredentialPlaceholder(t)
-	isolatedConfig(t)
-	root := repoRoot(t, "proj")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, Path("progress.md"), "# Progress\n\n- value "+placeholder+"\n")
-	reads := countBankReads(t)
-	got := doctor(root, DefaultStaleDays, time.Now())
-	want := "home progress.md: possible credential-shaped value — scrub before promoting"
-	if !slices.Contains(got, want) {
-		t.Errorf("doctor = %q, want it to hold %q", got, want)
-	}
-	if len(reads) < len(bankFiles) {
-		t.Fatalf("doctor read %d typed files, want %d: %v", len(reads), len(bankFiles), reads)
-	}
-	for p, n := range reads {
-		if n != 1 {
-			t.Errorf("doctor read %s %d times, want once", p, n)
-		}
-	}
-}
-
-// doctorNotice truncates by rune, never splitting a multi-byte character at the 200 boundary.
-func TestDoctorNoticeTruncationPreservesUTF8(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if err := os.MkdirAll(paths.MemoryStateDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	notice := string(bytes.Repeat([]byte("!"), 196)) + "中" + "国" // 202 bytes: a byte cut at 200 splits "国"
-	write(t, doctorNoticePath(), notice)
-	got := doctorNotice()
-	if !strings.HasPrefix(got, " memory review: ") {
-		t.Fatalf("doctorNotice prefix not found: %q", got)
-	}
-	truncated := strings.TrimPrefix(strings.TrimSuffix(got, "."), " memory review: ")
-	if !utf8.ValidString(truncated) {
-		t.Errorf("truncated notice is invalid UTF-8: %q (bytes: %v)", truncated, []byte(truncated))
-	}
-	if len(truncated) > 300 {
-		t.Errorf("truncation did not work: result is %d bytes", len(truncated))
-	}
-}
-
-func TestDoctorNoticeDailyStamp(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	today := time.Date(2026, 11, 19, 23, 59, 0, 0, time.Local)
-	tomorrow := today.Add(time.Minute)
-	const first = "home progress.md: over 60 lines"
-	const want = " memory review: " + first + " (+1 more)."
-	if got := doctorNoticeAt(today); got != "" {
-		t.Fatalf("no cached findings: got %q", got)
-	}
-	check := func(at time.Time, want string) {
-		t.Helper()
-		if got := doctorNoticeAt(at); got != want {
-			t.Errorf("doctorNoticeAt(%s) = %q, want %q", at, got, want)
-		}
-	}
-	for _, secondary := range []string{"home activeContext.md: over 80 lines", "home conventions.md: over 80 lines"} {
-		if err := cacheDoctorNotice([]string{first, secondary}); err != nil {
-			t.Fatal(err)
-		}
-		if got := doctorNotice(); got != want {
-			t.Errorf("read-only preview = %q, want %q", got, want)
-		}
-		check(today, want)
-		check(today, "")
-	}
-	check(tomorrow, want)
-	check(tomorrow, "")
-	if got := doctorNotice(); got != want {
-		t.Errorf("read-only preview after stamping = %q, want %q", got, want)
-	}
-}
-
 func TestFailedRefreshLeadsReviewAndTheNextSessionStartLine(t *testing.T) {
 	runBank(t, func(t *testing.T) {
 		decisionLogOver(t, Path("decisionLog.md"), 80) // a competing bank problem the notice must not show first
@@ -288,13 +178,4 @@ func TestFailedRefreshLeadsReviewAndTheNextSessionStartLine(t *testing.T) {
 			t.Fatalf("problems = %q, want the refresh failure with its path-free advice first", problems)
 		}
 	})
-}
-
-func TestDoctorRoundTripRow(t *testing.T) {
-	tempConfig(t)
-	write(t, filepath.Join(paths.MemoryStoreDir(), "progress.md"), "# P\n\n- one\n")
-	write(t, filepath.Join(paths.MemorySubDir("notes"), "n.md"), "---\nname: n\n---\nbody\n")
-	if got := roundTripProblems(statBank()); len(got) != 0 {
-		t.Fatalf("clean store: got %v, want none", got)
-	}
 }

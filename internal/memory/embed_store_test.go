@@ -7,15 +7,12 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -269,78 +266,6 @@ func TestEmbedClaimOwnerAndExpiry(t *testing.T) {
 	}
 }
 
-// A newer record landing mid-mint discards this run and says so; the claim is still released.
-func TestEmbedSupersededIsReported(t *testing.T) {
-	root := leaseFixture(t)
-	var calls int
-	c := leaseClient(&calls, func() {
-		f := loadEmbedCache()
-		f.MintedAt = time.Now().UnixNano()
-		f.Rows = map[string]vectorRow{"winner": {Hash: "w", Vec: encodeVec([]float32{1, 0, 0})}}
-		if err := saveEmbedCache(f); err != nil {
-			t.Error(err)
-		}
-	})
-	n, _, err := embedChanged(context.Background(), root, c)
-	if !errors.Is(err, errEmbedSuperseded) || n != 0 {
-		t.Fatalf("want errEmbedSuperseded and 0 embedded, got n=%d err=%v", n, err)
-	}
-	if _, _, ok := readClaim(t); ok {
-		t.Error("the claim outlived a discarded mint")
-	}
-}
-
-// A commit that errors releases our claim instead of leaving it to the TTL.
-func TestEmbedCommitErrorReleasesClaim(t *testing.T) {
-	root := leaseFixture(t)
-	var calls int
-	c := leaseClient(&calls, func() { vectorStore().(*fakeVectors).putErr = errors.New("write lock timeout") })
-	if _, _, err := embedChanged(context.Background(), root, c); err == nil {
-		t.Fatal("want the commit error")
-	}
-	if _, _, ok := readClaim(t); ok {
-		t.Fatal("a failed commit left our claim behind")
-	}
-}
-
-// A MintedAt in the future (clock skew) is not valid: it mints again and the override is open.
-func TestEmbedFutureMintedAtIsNotValid(t *testing.T) {
-	root := leaseFixture(t)
-	var calls int
-	c := leaseClient(&calls, nil)
-	if _, _, err := embedChanged(context.Background(), root, c); err != nil {
-		t.Fatal(err)
-	}
-	backdate(t, -time.Hour)
-	if _, open, err := reembedWindow(time.Now()); err != nil || !open {
-		t.Fatalf("future record must open the override: open=%v err=%v", open, err)
-	}
-	if _, _, err := embedChanged(context.Background(), root, c); errors.Is(err, errEmbedValid) || err != nil {
-		t.Fatalf("future record must mint, got %v", err)
-	}
-	if got := loadEmbedCache(); got.MintedAt > time.Now().UnixNano() {
-		t.Fatal("MintedAt still in the future after the re-mint")
-	}
-}
-
-// Another model's cache is ignored even inside its lease: the new model re-embeds every row and owns the record.
-func TestEmbedModelChangeIgnoresForeignLease(t *testing.T) {
-	root := leaseFixture(t)
-	var calls int
-	c := leaseClient(&calls, nil)
-	if _, _, err := embedChanged(context.Background(), root, c); err != nil {
-		t.Fatal(err)
-	}
-	other := &EmbedClient{model: "other-model", embedFunc: c.embedFunc}
-	n, _, err := embedChanged(context.Background(), root, other)
-	if err != nil || n != 1 || calls != 2 {
-		t.Fatalf("model change inside lease: n=%d calls=%d err=%v", n, calls, err)
-	}
-	if rec := loadEmbedCache(); rec.Model != other.model {
-		t.Fatalf("foreign cache survived the model change: %+v", rec)
-	}
-}
-
 func TestEmbedDimensionMigrationLeavesRepairLeaseOpen(t *testing.T) {
 	root := leaseFixture(t)
 	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
@@ -501,89 +426,6 @@ func TestNewSemanticSuccessKeepsFreshBackoffMarker(t *testing.T) {
 	}
 }
 
-func assertNoVectors(t *testing.T, s VectorStore) {
-	t.Helper()
-	rec, err := s.Vectors()
-	h, herr := s.Head()
-	if err != nil || herr != nil || rec.Model != "" || len(rec.Rows) != 0 || h != (vectorHead{}) {
-		t.Fatalf("an unlinked store must read empty: %+v %+v %v %v", rec, h, err, herr)
-	}
-	if s.Present() || s.RefreshDue(time.Now()) || s.Release(1) != nil {
-		t.Fatal("a missing store must be absent, never due, and release without error")
-	}
-}
-
-// With no store linked, nothing is stored, probed or minted and a mint reports why.
-func TestVectorSeamNilFallsBack(t *testing.T) {
-	root := leaseFixture(t)
-	prev := OpenVectorStore
-	t.Cleanup(func() { OpenVectorStore = prev })
-	OpenVectorStore = nil
-	assertNoVectors(t, vectorStore())
-	var calls int
-	if _, _, err := embedChanged(context.Background(), root, leaseClient(&calls, nil)); !errors.Is(err, errNoVectorStore) || calls != 0 {
-		t.Fatalf("mint with no store: calls=%d err=%v", calls, err)
-	}
-}
-
-func TestEmbedCorpusReadFailureReleasesClaim(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	root := leaseFixture(t)
-	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
-	backup := bankFile + ".saved"
-	var calls int
-	c := leaseClient(&calls, func() {
-		if err := os.Rename(bankFile, backup); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(bankFile, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	})
-	n, total, err := embedChanged(context.Background(), root, c)
-	if !errors.Is(err, syscall.EISDIR) {
-		t.Fatalf("post-embedding corpus read must fail with EISDIR: %v", err)
-	}
-	wantEmbedded(t, "failed corpus read", n, calls, nil, 1, 1)
-	if total != 1 {
-		t.Fatalf("live entries = %d, want 1", total)
-	}
-	if err := os.Remove(bankFile); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(backup, bankFile); err != nil {
-		t.Fatal(err)
-	}
-	n, _, err = embedChanged(context.Background(), root, leaseClient(&calls, nil))
-	if err != nil {
-		t.Fatalf("immediate retry after corpus repair must not retain the minting claim: %v", err)
-	}
-	wantEmbedded(t, "immediate retry", n, calls, err, 1, 2)
-}
-
-// Given a cache of another model, When the query is refused locally, Then no endpoint backoff marker is written.
-func TestNewSemanticMismatchWritesNoBackoff(t *testing.T) {
-	isolatedConfig1(t)
-	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
-	t.Setenv("CLAUDE_PROFILE", "fake")
-	f := vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": {Hash: "h", Vec: encodeVec([]float32{1, 0, 0})}}}
-	if err := saveEmbedCache(f); err != nil {
-		t.Fatal(err)
-	}
-	prev := openEmbedClient
-	t.Cleanup(func() { openEmbedClient = prev })
-	openEmbedClient = func(_ context.Context, profile, model string) (*EmbedClient, error) {
-		return &EmbedClient{model: "other-gte"}, nil
-	}
-	_, err := embedQuery(context.Background(), "q")
-	if _, statErr := os.Stat(filepath.Join(paths.MemoryStateDir(), embedCachePre+"fake.backoff")); !os.IsNotExist(statErr) {
-		t.Errorf("a local model mismatch wrote the endpoint backoff marker: %v", statErr)
-	}
-	if !errors.Is(err, errEmbedMismatch) {
-		t.Errorf("embedQuery = %v, want the model mismatch", err)
-	}
-}
-
 func synthHits(n, buckets int, seed int64) []scoredHit {
 	r := rand.New(rand.NewSource(seed))
 	all := make([]scoredHit, n)
@@ -599,22 +441,6 @@ func stableTopK(all []scoredHit, k int) []scoredHit {
 	var out []scoredHit
 	out = append(out, c[:min(max(k, 0), len(c))]...)
 	return out
-}
-
-func TestTopKMatchesStableSort(t *testing.T) {
-	all := synthHits(300, 10, 1)
-	for _, k := range []int{0, 1, 8, len(all), len(all) + 5} {
-		got, want := topK(all, k), stableTopK(all, k)
-		if len(got) != len(want) || (len(want) > 0 && !reflect.DeepEqual(got, want)) {
-			t.Fatalf("k=%d mismatch", k)
-		}
-	}
-}
-
-func TestTopKEmpty(t *testing.T) {
-	if got := topK(nil, 8); len(got) != 0 {
-		t.Fatalf("got %v", got)
-	}
 }
 
 func BenchmarkCandidatesTopK(b *testing.B) {

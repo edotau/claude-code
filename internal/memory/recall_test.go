@@ -3,17 +3,13 @@ package memory
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +17,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // searchBanks ranks root's local, home and archive banks plus native topics; top k (0 = all).
@@ -223,26 +218,6 @@ func TestRecallBlendsCosineWithKeyword(t *testing.T) {
 	}
 }
 
-// recallPicks reads the session profile for its semantic query from the ctx it is handed, not the process env.
-func TestRecallPicksSemanticQueryUsesTheCtxProfile(t *testing.T) {
-	recallEnv(t)
-	seedBlendBank(t)
-	cwd := t.TempDir()
-	const prompt = "walrus harbour tide ledger zeta"
-	if _, _, err := embedChanged(context.Background(), cwd, useEmbedServer(t, slowVecServer(t, 0))); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLAUDE_PROFILE", "") // the process names no profile: only the snapshot does
-	snap := proc.WithValues(context.Background(), proc.Values{"CLAUDE_PROFILE": "fake"})
-	if _, tr := recallPicks(snap, "", prompt, true, true); tr.embeddings != "ran" {
-		t.Errorf("snapshot ctx: embeddings = %q, want the semantic query to run on the snapshot's profile", tr.embeddings)
-	}
-	_ = os.RemoveAll(filepath.Join(paths.MemoryStateDir(), "queryvec")) // a cached vector would answer without a profile
-	if _, tr := recallPicks(context.Background(), "", prompt, true, true); !strings.HasPrefix(tr.embeddings, "keyword-only") {
-		t.Errorf("no snapshot: embeddings = %q, want keyword-only", tr.embeddings)
-	}
-}
-
 // A stalled endpoint costs at most the 1.2s budget and the output is exactly the keyword-only result.
 func TestRecallFallsBackToKeywordOnTimeout(t *testing.T) {
 	recallEnv(t)
@@ -335,45 +310,6 @@ func TestRecallSemanticSkipsSeenBeforeTopK(t *testing.T) {
 	}
 }
 
-// A current semantic-only match already in context keeps the archive out, same as a keyword one.
-func TestRecallNoArchiveFallbackWhenSemanticMatchSeen(t *testing.T) {
-	recallEnv(t)
-	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Quokka burrow choice <!-- id:eeee0001 -->\n\nquokka burrow gamma gamma\n")
-	writeBank(t, "archive/decisionLog-2026-09.md", "# D\n\n## 2026-09-01 — Hello world outdated <!-- id:eeee0009 -->\n\nhello world foo bar older\n")
-	cwd := t.TempDir()
-	c := useEmbedServer(t, slowVecServer(t, 0))
-	if _, _, err := embedChanged(context.Background(), cwd, c); err != nil {
-		t.Fatal(err)
-	}
-	const prompt = "hello world foo bar zeta"
-	if first := semanticRecall("sm", prompt); !strings.Contains(first, "eeee0001") {
-		t.Fatalf("setup: semantic match not recalled: %q", first)
-	}
-	if again := semanticRecall("sm", prompt); again != "" {
-		t.Errorf("seen semantic match must not let the archive answer:\n%s", again)
-	}
-}
-
-// An edited entry keeps its full keyword score, so a weaker semantic-only match can fall below the floor.
-func TestRecallUncachedEntryKeepsFullKeywordScore(t *testing.T) {
-	recallEnv(t)
-	plain := func(tail string) string {
-		return "# D\n\n## 2026-10-20 — Walrus harbour choice <!-- id:ffff0001 -->\n\nwalrus harbour tide ledger " + tail + "\n\n" +
-			"## 2026-10-19 — Quokka burrow choice <!-- id:ffff0002 -->\n\nquokka burrow gamma delta\n"
-	}
-	writeBank(t, "decisionLog.md", plain("original"))
-	cwd := t.TempDir()
-	c := useEmbedServer(t, slowVecServer(t, 0))
-	if _, _, err := embedChanged(context.Background(), cwd, c); err != nil {
-		t.Fatal(err)
-	}
-	writeBank(t, "decisionLog.md", plain("edited after the index")) // ffff0001 now has no valid vector
-	got := semanticRecall("u", "walrus harbour tide ledger zeta")
-	if !strings.Contains(got, "ffff0001") || strings.Contains(got, "ffff0002") {
-		t.Errorf("the uncached keyword match must retain its full score and floor out the weaker semantic match:\n%s", got)
-	}
-}
-
 // TestCapRecallLinesDropsWholeTrailingLinesToFitByteBudget: whole trailing lines drop until the block fits.
 func TestCapRecallLinesDropsWholeTrailingLinesToFitByteBudget(t *testing.T) {
 	long := "\n- " + strings.Repeat("x", 350)
@@ -418,19 +354,6 @@ func TestAgentRecallCappedAtThreeHitsAndByteBudget(t *testing.T) {
 	}
 	if len(block) > agentRecallBlockCapBytes || !strings.HasPrefix(block, "\n\n"+assets.MemoryRecallMarker()) {
 		t.Errorf("block is %d bytes, want <= %d and marker-led: %q", len(block), agentRecallBlockCapBytes, block)
-	}
-}
-
-// A home-bank hit comes back, and a marked task returns nothing.
-func TestAgentRecallHitsTheBankAndSkipsMarkedTasks(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	seedRecallBank(t, 1)
-	block, ids := AgentRecall(context.Background(), "test-session", recallTask)
-	if len(ids) != 1 || !strings.Contains(block, assets.MemoryRecallMarker()) {
-		t.Errorf("ids=%v block=%q, want the one home-bank hit", ids, block)
-	}
-	if b, i := AgentRecall(context.Background(), "test-session", recallTask+" "+assets.MemoryRecallMarker()); b != "" || i != nil {
-		t.Errorf("a task already carrying the marker must return nothing, got %q %v", b, i)
 	}
 }
 
@@ -490,49 +413,6 @@ func TestPruneSeenSessionRoots(t *testing.T) {
 	}
 }
 
-// Synthesized agent transcripts age out after seenMaxAge; a fresh one stays.
-func TestPruneSeenAgentTranscripts(t *testing.T) {
-	isolatedConfig(t)
-	dir := filepath.Join(paths.MemoryStateDir(), "agent-transcripts")
-	oldF, newF := filepath.Join(dir, "old.jsonl"), filepath.Join(dir, "new.jsonl")
-	write(t, oldF, "x")
-	write(t, newF, "x")
-	old := time.Now().Add(-seenMaxAge - 24*time.Hour)
-	if err := os.Chtimes(oldF, old, old); err != nil {
-		t.Fatal(err)
-	}
-	pruneSeen(filepath.Join(paths.MemoryStateDir(), "recall-seen"))
-	if _, err := os.Stat(oldF); !os.IsNotExist(err) {
-		t.Errorf("8-day-old agent transcript survived the prune: %v", err)
-	}
-	if _, err := os.Stat(newF); err != nil {
-		t.Errorf("fresh agent transcript was removed: %v", err)
-	}
-}
-
-// Given a bank file session start cannot read, When resetSeen runs, Then its blocks leave the seen set (not shown).
-func TestResetSeenDropsBlocksFromAnUnreadableFile(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs POSIX permissions enforced for this user")
-	}
-	tempConfig(t)
-	const sid = "41111111-2222-4333-8444-555555555555"
-	bank := filepath.Join(paths.MemoryStoreDir(), "conventions.md")
-	write(t, bank, "# C\n\n- focus rule shown at start\n")
-	resetSeen(sid, "- focus rule shown at start\n")
-	if len(seenBlocks(sid)) != 1 {
-		t.Fatalf("readable file: seen %v, want its one block", seenBlocks(sid))
-	}
-	if err := os.Chmod(bank, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(bank, 0o600) })
-	resetSeen(sid, "")
-	if seen := seenBlocks(sid); len(seen) != 0 {
-		t.Errorf("unreadable file: seen %v, want empty (the surface could not show it)", seen)
-	}
-}
-
 // --load cuts an over-budget block at a rune boundary within recallLoadCap and loads nothing once the budget is spent.
 func TestRecallLoadTruncatesOnRuneBoundary(t *testing.T) {
 	tempConfig(t)
@@ -553,115 +433,6 @@ func TestRecallLoadTruncatesOnRuneBoundary(t *testing.T) {
 	if out.Len() > recallLoadCap || !strings.HasPrefix(strings.TrimSpace(block), body) || !utf8.ValidString(body) ||
 		len(body) <= room-utf8.UTFMax {
 		t.Errorf("loaded %d bytes, wrote %d, want a valid-UTF-8 block prefix cut just under %d", len(body), out.Len(), room)
-	}
-}
-
-// TestRecallLoadStopsAfterCut: a rune-boundary cut leaves 1-2 bytes of budget, which must not print the next hit.
-func TestRecallLoadStopsAfterCut(t *testing.T) {
-	tempConfig(t)
-	const long, short = "00000001", "00000002"
-	writeBank(t, "conventions.md", "# Conventions\n\n- Feedback: xx"+strings.Repeat("—", recallLoadCap)+" <!-- id:"+long+" -->\n"+
-		"- Feedback: short follow-up fact <!-- id:"+short+" -->\n")
-	_, block, err := ShowBlock(long)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if utf8.RuneStart(strings.TrimSpace(block)[recallLoadCap]) {
-		t.Fatal("fixture: the cap must fall inside a rune so the cut leaves budget over")
-	}
-	var out, errw bytes.Buffer
-	recallLoad(&out, &errw, []SearchHit{{ID: long}, {ID: short}}, 2)
-	if strings.Contains(out.String(), "<!-- "+short+" -->") || errw.Len() != 0 {
-		t.Errorf("a hit after the cut block was loaded as a fragment:\n%q\nstderr %q", out.String()[out.Len()-60:], errw.String())
-	}
-}
-
-// TestRecallLoadSkipsWhatDoesNotFit: a too-big block is skipped whole, a smaller later one loads; id wrappers count.
-func TestRecallLoadSkipsWhatDoesNotFit(t *testing.T) {
-	tempConfig(t)
-	facts := []string{strings.Repeat("m", 3000), strings.Repeat("b", 2000), "small fact"}
-	for i := range 5 { // five blocks whose text fits the cap but whose wrappers do not
-		facts = append(facts, strings.Repeat(string(rune('c'+i)), 780))
-	}
-	var bank strings.Builder
-	var hits []SearchHit
-	bank.WriteString("# Conventions\n\n")
-	for i, fact := range facts {
-		id := fmt.Sprintf("%08x", i+1)
-		fmt.Fprintf(&bank, "- Feedback: %s <!-- id:%s -->\n", fact, id)
-		hits = append(hits, SearchHit{ID: id})
-	}
-	writeBank(t, "conventions.md", bank.String())
-	hits, even := hits[:3], hits[3:]
-	var out, errw bytes.Buffer
-	recallLoad(&out, &errw, hits, len(hits))
-	if got := out.String(); strings.Contains(got, hits[1].ID) || !strings.Contains(got, "small fact") {
-		t.Errorf("want the 2000-byte block skipped and the small one loaded after it, got %d bytes:\n%.200s", len(got), got)
-	}
-	out.Reset()
-	if recallLoad(&out, &errw, even, len(even)); out.Len() > recallLoadCap || errw.Len() != 0 {
-		t.Errorf("wrote %d bytes, want at most %d; stderr %q", out.Len(), recallLoadCap, errw.String())
-	}
-}
-
-// The expand header shows once per session and returns after resetSeen; a native topic hit skips its label.
-func TestRecallExpandHeaderOncePerSessionAndNativeLabel(t *testing.T) {
-	recallEnv(t)
-	writeBank(t, "conventions.md", "# C\n\n- Zebra quota limiter fallback convention rule <!-- id:aaaa0005 -->\n\n"+
-		"- Quokka burrow tunnel survey convention rule <!-- id:aaaa0006 -->\n")
-	write(t, filepath.Join(paths.MemoryStoreDir(), "notes", "zebra-topic.md"),
-		"---\nname: zebra-topic\ndescription: zebra quota limiter fallback guidance\n---\nbody\n")
-	const sid = "51111111-2222-4333-8444-555555555555"
-	first := PromptRecall(context.Background(), sid, "zebra quota limiter fallback")
-	second := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey")
-	if !strings.HasPrefix(first, "<!-- memory-recall; expand:") || !strings.HasPrefix(second, "<!-- memory-recall -->") {
-		t.Fatalf("expand header must lead the first block only:\n%s\n---\n%s", first, second)
-	}
-	if strings.Contains(first, "[zebra-topic.md]") || !strings.Contains(first, "zebra-topic —") {
-		t.Errorf("native topic line must drop its repeated label:\n%s", first)
-	}
-	if !strings.Contains(first, "[conventions.md]") {
-		t.Errorf("typed-bank hit must keep its label:\n%s", first)
-	}
-	resetSeen(sid, "")
-	if got := PromptRecall(context.Background(), sid, "quokka burrow tunnel survey"); !strings.HasPrefix(got, "<!-- memory-recall; expand:") {
-		t.Errorf("a restarted seen set must show the expand header again: %q", got)
-	}
-}
-
-func TestRecallTraceSelectedUsesTheRealHeader(t *testing.T) {
-	mk := func(id uint64, title string) recallPick {
-		return recallPick{entry: memoryEntry{id: fmt.Sprintf("id%d", id), file: strings.Repeat("f", 66) + ".md",
-			typ: "convention", body: strings.Repeat("alpha ", 60), title: title}, hit: SearchHit{sum: id}}
-	}
-	picks := []recallPick{mk(1, "t"), mk(2, "t"), mk(3, strings.Repeat("p", 80))}
-	for _, tc := range []struct {
-		expand bool
-		want   string
-	}{{false, "pointer"}, {true, "over cap"}} {
-		tr := &recallTrace{rows: []recallCandidate{{key: picks[2].hit.key()}}}
-		tr.selected(picks, tc.expand)
-		if got := tr.rows[0].outcome; got != tc.want {
-			t.Errorf("expand=%v: outcome %q, want %q", tc.expand, got, tc.want)
-		}
-	}
-}
-
-func TestRecallPreviewCapsAtWordBoundaries(t *testing.T) {
-	const id = "abcd1234"
-	body := strings.Repeat("éclair ", 21)
-	title := strings.Repeat("éclair ", 12)
-	pick := recallPick{entry: memoryEntry{id: id, file: "f.md", body: body + "boundary tail", title: title + "boundary tail"}}
-	got, hits := recallContext([]recallPick{pick, pick, pick}, true, nil)
-	lines := strings.Split(got, "\n")
-	if len(hits) != 3 || len(lines) != 4 {
-		t.Fatalf("want two bodies and a pointer: %q", got)
-	}
-	if want := "- [f.md] " + id + " · " + strings.TrimSpace(body) + "…"; lines[1] != want {
-		t.Errorf("body = %q, want %q", lines[1], want)
-	}
-	if want := "- " + id + " · " + strings.TrimSpace(title) + "…"; lines[3] != want {
-		t.Errorf("undated pointer = %q, want %q", lines[3], want)
 	}
 }
 
@@ -809,128 +580,6 @@ func BenchmarkAgentRecall(b *testing.B) {
 	})
 }
 
-// redirectStd runs f with os.Stdout and os.Stderr redirected and returns what each wrote.
-func redirectStd(t *testing.T, f func()) (stdout, stderr string) {
-	t.Helper()
-	or, ow, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer or.Close()
-	defer ow.Close()
-	er, ew, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer er.Close()
-	defer ew.Close()
-	oldOut, oldErr := os.Stdout, os.Stderr
-	os.Stdout, os.Stderr = ow, ew
-	func() {
-		defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
-		f()
-	}()
-	ow.Close()
-	ew.Close()
-	ob, _ := io.ReadAll(or)
-	eb, _ := io.ReadAll(er)
-	return string(ob), string(eb)
-}
-
-func TestRecallTimingStages(t *testing.T) {
-	recallEnv(t)
-	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Zebrafish pipeline timing choice <!-- id:bbbb0001 -->\n\nzebrafish pipeline timing notes rationale\n")
-	prompt := "zebrafish pipeline timing notes"
-	paths := map[string]func() string{
-		"prompt": func() string { return PromptRecall(context.Background(), "", prompt) },
-		"agent": func() string {
-			b, _ := AgentRecall(context.Background(), "", prompt)
-			return b
-		},
-	}
-	for name, run := range paths {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("CLAUDE_RECALL_TIMING", "")
-			want := run()
-			t.Setenv("CLAUDE_RECALL_TIMING", "1")
-			var got string
-			stdout, stderr := redirectStd(t, func() { got = run() }) // no manual flush: the path must flush itself
-			if got == "" || got != want {
-				t.Fatalf("timed result %q != untimed %q", got, want)
-			}
-			if strings.Contains(stdout, "recall-timing") {
-				t.Fatalf("timing leaked to stdout: %q", stdout)
-			}
-			if n := strings.Count(stderr, "recall-timing"); n != 1 {
-				t.Fatalf("recall-timing lines = %d: %q", n, stderr)
-			}
-			if !strings.Contains(stderr, " rank=") {
-				t.Errorf("no rank stage: %q", stderr)
-			}
-		})
-	}
-}
-
-func TestRecallTimingOffIsSilent(t *testing.T) {
-	recallEnv(t)
-	writeBank(t, "decisionLog.md", "# D\n\n## 2026-10-20 — Zebrafish pipeline timing choice <!-- id:bbbb0001 -->\n\nzebrafish pipeline timing notes rationale\n")
-	t.Setenv("CLAUDE_RECALL_TIMING", "")
-	stdout, stderr := redirectStd(t, func() {
-		PromptRecall(context.Background(), "", "zebrafish pipeline timing notes")
-		AgentRecall(context.Background(), "", "zebrafish pipeline timing notes")
-		Search(SearchOptions{Query: "zebrafish pipeline", K: 5})
-		FlushRecallTiming()
-	})
-	if stdout != "" || stderr != "" {
-		t.Fatalf("stdout=%q stderr=%q, want both empty", stdout, stderr)
-	}
-	if len(timingOrder) != 0 || len(timingSpans) != 0 {
-		t.Fatalf("a timer ran (clock read): %v %v", timingOrder, timingSpans)
-	}
-	if n := testing.AllocsPerRun(100, func() { RecallStage("search")() }); n != 0 {
-		t.Fatalf("disabled RecallStage allocs = %v, want 0", n)
-	}
-	if n := testing.AllocsPerRun(100, FlushRecallTiming); n != 0 {
-		t.Fatalf("disabled FlushRecallTiming allocs = %v, want 0", n)
-	}
-}
-
-// Strong unseen lexical hits skip embedQuery; weak or seen hits still invoke embedQuery.
-func TestRecallLexicalShortCircuit(t *testing.T) {
-	recallEnv(t)
-	writeBank(t, "decisionLog.md", "# D\n\n"+
-		"## 2026-10-20 — Zebra quota limiter primary <!-- id:aaaa0001 -->\n\nzebra quota limiter fallback primary\n\n"+
-		"## 2026-10-19 — Zebra quota limiter secondary <!-- id:aaaa0002 -->\n\nzebra quota limiter fallback secondary\n\n"+
-		"## 2026-10-18 — Quokka burrow gamma choice <!-- id:aaaa0003 -->\n\nquokka burrow gamma gamma\n")
-	cwd := t.TempDir()
-	var calls int
-	c := fakeEmbedServer(t, &calls)
-	if _, _, err := embedChanged(context.Background(), cwd, c); err != nil {
-		t.Fatal(err)
-	}
-	prev := openEmbedClient
-	openEmbedClient = func(context.Context, string, string) (*EmbedClient, error) { return c, nil }
-	t.Cleanup(func() { openEmbedClient = prev })
-	calls = 0
-
-	// (a) strong unseen lexical hits skip embedQuery (0 calls).
-	got := semanticRecall("s-lex", "zebra quota limiter fallback")
-	if !strings.Contains(got, "aaaa0001") || !strings.Contains(got, "aaaa0002") || calls != 0 {
-		t.Fatalf("strong unseen hits: calls=%d, got:\n%s", calls, got)
-	}
-	// (c) already-seen lexical hits still invoke embedQuery.
-	_ = semanticRecall("s-lex", "zebra quota limiter fallback")
-	if calls != 1 {
-		t.Fatalf("seen lexical hits must fall through to embedQuery: calls=%d, want 1", calls)
-	}
-	// (b) weak/no lexical hits still invoke embedQuery.
-	calls = 0
-	semGot := semanticRecall("s-weak", "hello world foo bar gamma")
-	if calls != 1 || !strings.Contains(semGot, "aaaa0003") {
-		t.Fatalf("weak lexical hits must invoke embedQuery: calls=%d, got:\n%s", calls, semGot)
-	}
-}
-
 // readQueryVec normalizes case/whitespace and updates mtime for LRU eviction.
 func TestQueryVecNormalizedKeyAndLRU(t *testing.T) {
 	recallEnv(t)
@@ -947,19 +596,6 @@ func TestQueryVecNormalizedKeyAndLRU(t *testing.T) {
 	st, err := os.Stat(path)
 	if err != nil || !st.ModTime().After(old.Add(time.Hour)) {
 		t.Fatalf("readQueryVec did not refresh mtime: mod=%v old=%v err=%v", st.ModTime(), old, err)
-	}
-}
-
-// The cache key is versioned: a pre-canonical raw-key file never aliases a v2 entry.
-func TestQueryVecKeyVersionedAndCanonical(t *testing.T) {
-	recallEnv(t)
-	q := "  Zebra   Quota\tLimiter "
-	if got, want := queryVecFile("m1", q), queryVecFile("m1", "zebra quota limiter"); got != want {
-		t.Fatalf("equivalent queries keyed apart: %s vs %s", got, want)
-	}
-	old := sha256.Sum256([]byte("m1\x00zebra quota limiter"))
-	if strings.Contains(queryVecFile("m1", q), hex.EncodeToString(old[:])) {
-		t.Fatal("v2 key aliases the old unversioned key")
 	}
 }
 

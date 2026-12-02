@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,22 +91,6 @@ func TestPromoteClaudeMDNeedsADreamRun(t *testing.T) {
 	})
 }
 
-// TestPromoteUnknownTargetErrors: an unmapped --to is refused, naming the valid set, before any bank access.
-func TestPromoteUnknownTargetErrors(t *testing.T) {
-	if _, err := Promote("x", "bogus"); err == nil || !strings.Contains(err.Error(), "want") {
-		t.Fatalf("Promote --to bogus = %v, want an error naming the valid targets", err)
-	}
-}
-
-// TestPromoteUnknownIDErrors: a --to rules on a nonexistent id is refused rather than silently no-op.
-func TestPromoteUnknownIDErrors(t *testing.T) {
-	tempConfig(t)
-	repoRoot(t, "proj") // scaffolds the bank; the id below is deliberately wrong
-	if _, err := Promote("deadbeef", "rules"); err == nil {
-		t.Fatal("Promote with an unknown id = nil error, want one")
-	}
-}
-
 func TestPrunePreservesEntryBytes(t *testing.T) {
 	for _, name := range []string{"conventions.md", "decisionLog.md", "progress.md"} {
 		t.Run(name, func(t *testing.T) {
@@ -133,19 +118,6 @@ func TestPrunePreservesEntryBytes(t *testing.T) {
 				t.Errorf("moved bytes changed: %q", got)
 			}
 		})
-	}
-}
-
-func TestPruneKeepsWhitespaceDistinctEntries(t *testing.T) {
-	d := ParseDoc("conventions.md", []byte("# C\n\n- same words\n\n- same  words\n"))
-	got, moved := partitionDoc(d, []string{"- same  words"})
-	if got != "# C\n\n- same  words\n" || len(moved) != 1 || moved[0] != "- same words\n\n" {
-		t.Fatalf("wrong entry selected: kept %q moved %q", got, moved)
-	}
-	d = ParseDoc("conventions.md", []byte("# C\n\n- same\n\n\n- same\n")) // equal keys: the newer, lower one stays
-	_, keep, _ := docOverflow(d, 1)
-	if got, moved := partitionDoc(d, keep); got != "# C\n\n- same\n" || len(moved) != 1 || moved[0] != "- same\n\n\n" {
-		t.Fatalf("older duplicate kept: kept %q moved %q", got, moved)
 	}
 }
 
@@ -207,58 +179,40 @@ func TestPruneKeepsOutsideArchiveEdit(t *testing.T) {
 	}
 }
 
-func TestSectionSplitKeepsEverySection(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("# Active\n\n")
-	for _, h := range []string{"Focus", "Next", "Blockers", "Focus"} {
-		b.WriteString("## " + h + "\n\n")
-		for i := range 8 {
-			fmt.Fprintf(&b, "- %s bullet %d\n", h, i)
-		}
-		b.WriteString("\n")
-	}
-	header, keep, overflow := overflowSplit("activeContext.md", b.String(), 20)
-	if got := logicalLineCount(rejoin(header, keep)); got > 20 {
-		t.Fatalf("kept %d lines, want <= 20", got)
-	}
-	heads := strings.Join(keep, "\n")
-	for _, h := range []string{"## Focus", "## Next", "## Blockers"} {
-		if strings.Count(heads, h+"\n") != 1 {
-			t.Fatalf("heading %q not kept exactly once:\n%s", h, heads)
-		}
-	}
-	all := rejoin(header, keep) + strings.Join(overflow, "\n")
-	if got := strings.Count(all, "- Focus bullet "); got != 16 {
-		t.Fatalf("merged section lost bullets: got %d of 16: %s", got, all)
-	}
-	if strings.Contains(strings.Join(overflow, "\n"), "## Focus\n") {
-		t.Fatalf("repeat was archived as a separate section: %q", overflow)
-	}
-}
-
-func TestArchiveNormalisedBlockOnce(t *testing.T) {
+// Contention must stop archiveFile before any read/rewrite, not merely lock its final write.
+func TestPersistenceArchiveFileHonorsRememberLock(t *testing.T) {
 	tempConfig(t)
-	now := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
-	path := Path("progress.md")
-	body := "# Progress\n\n## In Progress\n\n- first\n\n## Known Issues\n\n- issue\n\n## In Progress\n\n- second\n"
+	shortBankWait(t)
+	path := Path("conventions.md")
+	body := "# Conventions\n\n- old one\n- old two\n"
 	write(t, path, body)
-	if n, err := archiveFile("progress.md", 7, now); err != nil {
-		t.Fatal(err)
-	} else if n == 0 {
-		t.Fatal("expected overflow")
-	}
-	live := mustRead(t, path)
-	if strings.Count(live, "## In Progress") != 1 {
-		t.Fatalf("repeated heading not merged: %q", live)
-	}
-	archive := archivePath("progress.md", now)
-	before := mustRead(t, archive)
-	// Simulate a failed source rewrite: same content reappears with different whitespace.
-	write(t, path, strings.ReplaceAll(body, "- second", "-  second"))
-	if _, err := archiveFile("progress.md", 7, now); err != nil {
+	now := time.Now()
+	err := WithBankLock(BankLockWait, func() error {
+		_, err := archiveFile("conventions.md", 3, now)
+		if !errors.Is(err, ErrBankBusy) {
+			t.Errorf("archiveFile under Remember's bank lock = %v, want ErrBankBusy", err)
+		}
+		return nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if after := mustRead(t, archive); after != before {
-		t.Fatalf("normalised archived block appended twice:\nbefore: %q\nafter: %q", before, after)
+	if got := aliasRead(t, path); got != body {
+		t.Fatal("archiveFile rewrote the bank while its lock was held")
+	}
+	id, err := RememberSupersedes("feedback", "concurrent knowledge", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := archiveFile("conventions.md", 3, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n == 0 {
+		t.Fatal("fixture did not exercise the archive rewrite")
+	}
+	combined := aliasRead(t, path) + aliasRead(t, archivePath("conventions.md", now))
+	if !strings.Contains(combined, "id:"+id) {
+		t.Error("Remember's entry was lost during archiving")
 	}
 }

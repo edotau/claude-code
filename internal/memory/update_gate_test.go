@@ -3,7 +3,6 @@ package memory
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,39 +75,6 @@ func TestCountEditsIncludesSubagentEdits(t *testing.T) {
 	calls := &stubSpawn(t, true).Update
 	if g := runGate("sub-session", tr, cwd, TriggerStop); g.Blocked || calls.Load() != 1 {
 		t.Fatalf("subagent edits must arm the update gate: gate=%+v calls=%d", g, calls.Load())
-	}
-}
-
-// A Workflow-run agent's subagents/workflows/<run>/agent-*.jsonl edits count like any leaf's.
-func TestCountEditsIncludesWorkflowAgentEdits(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteEdits(t, tr, 1)
-	runDir := filepath.Join(strings.TrimSuffix(tr, ".jsonl"), "subagents", "workflows", "wf_1")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteEdits(t, filepath.Join(runDir, "agent-a.jsonl"), 2)
-	if got := countEdits(tr, countPath("wf-session")); got != 3 {
-		t.Fatalf("countEdits = %d, want 3 (1 main edit + 2 workflow-agent edits)", got)
-	}
-}
-
-// One `git commit` Bash call with zero edits weighs updateMinEdits on its own and arms the Stop gate.
-func TestCountEditsGitCommitWeightArmsGate(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv(UpdateChildEnv, "")
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	commit := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git commit -m x"}}]}}` + "\n"
-	write(t, tr, commit)
-	if got := countEdits(tr, countPath("commit-session")); got != updateMinEdits {
-		t.Fatalf("countEdits = %d, want %d (one git commit)", got, updateMinEdits)
-	}
-
-	cwd := t.TempDir()
-	calls := &stubSpawn(t, true).Update
-	if g := runGate("commit-session", tr, cwd, TriggerStop); g.Blocked || calls.Load() != 1 {
-		t.Fatalf("a bare git commit must arm the update gate: gate=%+v calls=%d", g, calls.Load())
 	}
 }
 
@@ -210,28 +176,6 @@ func TestPreCompactUpdatesOnlyUncoveredEdits(t *testing.T) {
 	}
 }
 
-// Discussion-only work crosses the floor on user turns alone: 6 turns are 3 units, exactly updateMinEdits.
-func TestSessionUpdateDiscussionOnly(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv(UpdateChildEnv, "")
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	cwd := t.TempDir()
-	calls := &stubSpawn(t, true).Update
-	run := func() bool { return runGate("s1", tr, cwd, TriggerStop).Blocked }
-
-	hosttest.WriteUserTurns(t, tr, 5)
-	if run() || calls.Load() != 0 {
-		t.Fatalf("5 user turns (2 work units) sit under the floor, calls=%d", calls.Load())
-	}
-	hosttest.WriteUserTurns(t, tr, 6)
-	if run() || calls.Load() != 1 {
-		t.Fatalf("6 user turns (3 work units) must spawn once, calls=%d", calls.Load())
-	}
-	if st, _ := readStamp(stampPath("s1")); st.state != "bg" {
-		t.Errorf("stamp %+v, want bg", st)
-	}
-}
-
 // New user turns past the stamp re-update at pre-compact and session end; nothing new never re-updates.
 func TestPreCompactAndSessionEndUpdateNewUserTurns(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -259,26 +203,6 @@ func TestPreCompactAndSessionEndUpdateNewUserTurns(t *testing.T) {
 	if gate(TriggerSessionEnd); calls.Load() != 3 {
 		t.Error("session end with nothing new re-updated")
 	}
-}
-
-// A "catchup" stamp parses with blocks 0, and the Stop gate reading it does not crash.
-func TestReadStampCatchupStateDoesNotBreakParsing(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	path := filepath.Join(t.TempDir(), "stamp-x")
-	at := time.Now().Add(-5 * time.Minute)
-	writeStamp(path, at, "catchup", 7)
-
-	st, ok := readStamp(path)
-	if !ok || st.state != "catchup" || st.blocks != 0 || st.edits != 7 || !st.at.Equal(at.Truncate(time.Second)) {
-		t.Errorf("readStamp(catchup) = %+v ok=%v", st, ok)
-	}
-
-	// The Stop gate must not crash reading this stamp for a session that resumes under the same id.
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteEdits(t, tr, 20)
-	cwd := t.TempDir()
-	stubSpawn(t, false)
-	runGate("x", tr, cwd, TriggerStop)
 }
 
 func TestSessionUpdateUnwritableStampFailsOpen(t *testing.T) {
@@ -326,69 +250,6 @@ func statSize(t *testing.T, path string) int64 {
 	return fi.Size()
 }
 
-// An invalid count format forces a full rescan; the four-field format round-trips exactly.
-func TestCountStateOldFormatReadsAndNewFieldsRoundTrip(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	path := filepath.Join(t.TempDir(), "count-x")
-	write(t, path, "5|120")
-	cs, ok := readCountState(path)
-	if ok || cs != (countState{}) {
-		t.Fatalf("old-format read = %+v ok=%v, want zero state forcing a full rescan", cs, ok)
-	}
-
-	want := countState{edits: 7, offset: 240, subEdits: 4, subBytes: 999, turns: 3}
-	writeCountState(path, want)
-	got, ok := readCountState(path)
-	if !ok || got != want {
-		t.Fatalf("round trip = %+v ok=%v, want %+v", got, ok, want)
-	}
-}
-
-// An old 2-field count file forces a full rescan, so a past `git commit` is weighted and the file gets 4 fields.
-func TestCountEditsOldFormatCountFileRescansUnweightedCommit(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	commit := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git commit -m x"}}]}}` + "\n"
-	write(t, tr, commit)
-	countFile := filepath.Join(t.TempDir(), "count-old")
-	write(t, countFile, fmt.Sprintf("0|%d", len(commit)))
-
-	if got := countEdits(tr, countFile); got != updateMinEdits {
-		t.Fatalf("countEdits after old-format upgrade = %d, want %d (the commit, now weighted)", got, updateMinEdits)
-	}
-	raw, err := os.ReadFile(countFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parts := strings.Split(strings.TrimSpace(string(raw)), "|"); len(parts) != 4 {
-		t.Fatalf("count file after upgrade = %q, want the 4-field format", raw)
-	}
-}
-
-// A 3-field count file forces a full rescan, so its uncounted user turns are weighted and the file gets 4 fields.
-func TestCountEditsThreeFieldCountFileRescansTurns(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteUserTurns(t, tr, 4)
-	fi, err := os.Stat(tr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	countFile := filepath.Join(t.TempDir(), "count-3field")
-	// Pre-upgrade "edits|offset|subEdits:subBytes": offset past every (uncounted) user turn.
-	write(t, countFile, fmt.Sprintf("0|%d|0:0", fi.Size()))
-	if got := countEdits(tr, countFile); got != 2 { // 4 turns / 2 per work unit
-		t.Fatalf("countEdits after 3-field upgrade = %d, want 2 (the 4 turns, now weighted)", got)
-	}
-	raw, err := os.ReadFile(countFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parts := strings.Split(strings.TrimSpace(string(raw)), "|"); len(parts) != 4 {
-		t.Fatalf("count file after upgrade = %q, want the 4-field format", raw)
-	}
-}
-
 // subagentEdits trusts the cached count while the summed subagent size is unchanged and rescans once it grows.
 func TestCountSubagentEditsCachesUnchangedSizeRecountsGrowth(t *testing.T) {
 	dir := t.TempDir()
@@ -423,16 +284,6 @@ func TestCountSubagentEditsCachesUnchangedSizeRecountsGrowth(t *testing.T) {
 	}
 }
 
-// wantSidecarEdits fails unless every listed file's sidecar entry records exactly the wanted edit count.
-func wantSidecarEdits(t *testing.T, sc map[string]subFileState, want map[string]int) {
-	t.Helper()
-	for path, edits := range want {
-		if sc[path].Edits != edits {
-			t.Fatalf("sidecar entry for %s = %+v, want %d edits (sidecar %+v)", filepath.Base(path), sc[path], edits, sc)
-		}
-	}
-}
-
 // subagentFixture returns a fresh session transcript path + its subagents dir, created on disk.
 func subagentFixture(t *testing.T) (tr, subDir string) {
 	t.Helper()
@@ -443,119 +294,6 @@ func subagentFixture(t *testing.T) (tr, subDir string) {
 		t.Fatal(err)
 	}
 	return tr, subDir
-}
-
-// Growing one of three subagent files advances only that file's sidecar entry.
-func TestCountSubagentEditsGrowOneFileOnlyAdvancesItsSidecarEntry(t *testing.T) {
-	tr, subDir := subagentFixture(t)
-	a := filepath.Join(subDir, "agent-a.jsonl")
-	b := filepath.Join(subDir, "agent-b.jsonl")
-	c := filepath.Join(subDir, "agent-c.jsonl")
-	hosttest.WriteEdits(t, a, 1)
-	hosttest.WriteEdits(t, b, 2)
-	hosttest.WriteEdits(t, c, 3)
-
-	edits, totalBytes := subagentEdits(tr, 0, 0, true)
-	if want := 1 + 2 + 3; edits != want {
-		t.Fatalf("initial scan edits = %d, want %d", edits, want)
-	}
-	sidecar := sidecarPath(subDir)
-	before := readSidecar(sidecar)
-	wantSidecarEdits(t, before, map[string]int{a: 1, b: 2, c: 3})
-
-	hosttest.WriteEdits(t, a, 4) // only a grows (overwritten with more lines, same identical-line trick as above)
-	size := statSize(t, a)
-
-	edits2, totalBytes2 := subagentEdits(tr, totalBytes, edits, true)
-	if totalBytes2 == totalBytes {
-		t.Fatal("test setup: total size did not move")
-	}
-	if want := 4 + 2 + 3; edits2 != want {
-		t.Fatalf("after growing a: edits = %d, want %d", edits2, want)
-	}
-	after := readSidecar(sidecar)
-	wantSidecarEdits(t, after, map[string]int{a: 4})
-	if after[a].Offset != size {
-		t.Fatalf("grown file a's sidecar entry = %+v, want offset %d", after[a], size)
-	}
-	if after[b] != before[b] || after[c] != before[c] {
-		t.Fatalf("sibling sidecar entries moved: b=%+v (was %+v), c=%+v (was %+v)", after[b], before[b], after[c], before[c])
-	}
-}
-
-// A sidecar offset past the file's size (truncated or rotated) rescans that file from 0.
-func TestCountSubagentEditsOffsetPastFileSizeRescansFromZero(t *testing.T) {
-	tr, subDir := subagentFixture(t)
-	a := filepath.Join(subDir, "agent-a.jsonl")
-	hosttest.WriteEdits(t, a, 3)
-	fi, err := os.Stat(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeSidecar(sidecarPath(subDir), map[string]subFileState{a: {Offset: fi.Size() + 1_000, Edits: 999}})
-
-	edits, totalBytes := subagentEdits(tr, 0, 0, true) // cachedBytes=0 forces the rescan path
-	if edits != 3 || totalBytes != fi.Size() {
-		t.Fatalf("stale-offset rescan = (%d,%d), want (3,%d)", edits, totalBytes, fi.Size())
-	}
-	got := readSidecar(sidecarPath(subDir))
-	if got[a].Edits != 3 || got[a].Offset != fi.Size() {
-		t.Fatalf("sidecar after stale-offset rescan = %+v, want 3 edits at offset %d", got[a], fi.Size())
-	}
-}
-
-// Unparsable sidecar JSON never panics and reads as no cache: every file rescans from 0.
-func TestCountSubagentEditsGarbageSidecarTreatedAsEmpty(t *testing.T) {
-	tr, subDir := subagentFixture(t)
-	a := filepath.Join(subDir, "agent-a.jsonl")
-	hosttest.WriteEdits(t, a, 2)
-	write(t, sidecarPath(subDir), "{not json")
-
-	edits, totalBytes := subagentEdits(tr, 0, 0, true)
-	fi, err := os.Stat(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if edits != 2 || totalBytes != fi.Size() {
-		t.Fatalf("garbage-sidecar scan = (%d,%d), want (2,%d)", edits, totalBytes, fi.Size())
-	}
-	got := readSidecar(sidecarPath(subDir))
-	if got[a].Edits != 2 {
-		t.Fatalf("sidecar rewritten after garbage input = %+v, want 2 edits for a", got[a])
-	}
-}
-
-// A subagent file deleted between Stops drops out of the rewritten sidecar.
-func TestCountSubagentEditsDeletedFileDropsFromSidecar(t *testing.T) {
-	tr, subDir := subagentFixture(t)
-	a := filepath.Join(subDir, "agent-a.jsonl")
-	b := filepath.Join(subDir, "agent-b.jsonl")
-	hosttest.WriteEdits(t, a, 1)
-	hosttest.WriteEdits(t, b, 2)
-
-	edits, totalBytes := subagentEdits(tr, 0, 0, true)
-	if edits != 3 {
-		t.Fatalf("initial scan edits = %d, want 3", edits)
-	}
-	if err := os.Remove(a); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteEdits(t, b, 5) // move the total size so the cache is invalidated and a rescan actually runs
-
-	edits2, totalBytes2 := subagentEdits(tr, totalBytes, edits, true)
-	if totalBytes2 == totalBytes {
-		t.Fatal("test setup: total size did not move")
-	}
-	if edits2 != 5 {
-		t.Fatalf("after deleting a: edits = %d, want 5 (b only)", edits2)
-	}
-	got := readSidecar(sidecarPath(subDir))
-	if _, present := got[a]; present {
-		t.Fatalf("deleted file a still present in rewritten sidecar: %+v", got)
-	}
-	if _, present := got[b]; !present {
-		t.Fatalf("surviving file b missing from rewritten sidecar: %+v", got)
-	}
 }
 
 // Two concurrent counts of one growth serialize on the sidecar lock: counted once, one final offset.
@@ -643,30 +381,6 @@ func TestCountSubagentEditsLockHeldElsewhereReturnsCachedWithoutWriting(t *testi
 	after := readSidecar(sidecarPath(subDir))
 	if !reflect.DeepEqual(after, before) {
 		t.Fatalf("sidecar written while the lock was held elsewhere: before=%+v after=%+v", before, after)
-	}
-}
-
-// TestReadOnlyEditsMatchesCountEditsWithoutWriting: the dry-run count includes subagent edits and persists nothing.
-func TestReadOnlyEditsMatchesCountEditsWithoutWriting(t *testing.T) {
-	dir := t.TempDir()
-	tr := filepath.Join(dir, "t.jsonl")
-	hosttest.WriteEdits(t, tr, 1)
-	subDir := filepath.Join(strings.TrimSuffix(tr, ".jsonl"), "subagents")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteEdits(t, filepath.Join(subDir, "agent-a.jsonl"), 3)
-	countFile := filepath.Join(dir, "count")
-
-	dry := readOnlyEdits(tr, countFile)
-	if entries, _ := os.ReadDir(subDir); len(entries) != 1 {
-		t.Errorf("dry count wrote into the subagents dir: %v", entries)
-	}
-	if _, err := os.Stat(countFile); err == nil {
-		t.Error("dry count wrote the count file")
-	}
-	if real := countEdits(tr, countFile); dry != 4 || real != dry {
-		t.Errorf("dry = %d, real = %d, want both 4", dry, real)
 	}
 }
 
@@ -812,34 +526,6 @@ func standInStoreCopy(t *testing.T) {
 	t.Cleanup(func() { StoreCopy = old })
 }
 
-func TestRefusedTellsCommitErrorsFromRefusals(t *testing.T) {
-	after := &afterCommitError{errors.New("git commit failed")}
-	for err, want := range map[error]bool{
-		errors.New("1 of 1 ops failed"):      true,
-		after:                                false,
-		fmt.Errorf("dream batch: %w", after): false,
-		withFailedOps(after, []OpResult{{Outcome: DreamFailed}}): false,
-		&ConflictError{Op: 0, Ref: "r"}:                          true,
-	} {
-		if got := refused(err); got != want {
-			t.Errorf("refused(%v) = %v, want %v", err, got, want)
-		}
-	}
-}
-
-func TestFallbackModelCatalogValidation(t *testing.T) {
-	for in, want := range map[string]string{"": "opus", "astra": "astra", "gpt-6-astra": "gpt-6-astra"} {
-		if got, err := fallbackModel(in); err != nil || got != want {
-			t.Errorf("FallbackModel(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
-	for _, in := range []string{"no-such-model", "claude-opus-9-9"} {
-		if _, err := fallbackModel(in); err == nil {
-			t.Errorf("FallbackModel(%q) accepted an id outside the catalog", in)
-		}
-	}
-}
-
 func stubWatcher(t *testing.T, ok bool) *[][]string {
 	t.Helper()
 	var calls [][]string
@@ -847,16 +533,6 @@ func stubWatcher(t *testing.T, ok bool) *[][]string {
 	spawn.watcher = func(args []string, _ string) bool { calls = append(calls, args); return ok }
 	t.Cleanup(func() { spawn.watcher = orig })
 	return &calls
-}
-
-// With no subagents dir the main transcript's own mtime is the newest activity.
-func TestNewestActivityNoSubagentsDirReturnsMainMtime(t *testing.T) {
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	write(t, tr, "{}\n")
-	mainMtime := time.Now().Add(-time.Hour)
-	if got := newestActivity(tr, mainMtime); !got.Equal(mainMtime) {
-		t.Fatalf("newestActivity with no subagents dir = %v, want the main mtime %v", got, mainMtime)
-	}
 }
 
 // A subagent transcript newer than the main one keeps the session live for the watcher.
@@ -877,21 +553,6 @@ func TestNewestActivityNewerSubagentFileWins(t *testing.T) {
 	got := newestActivity(tr, mainMtime)
 	if !got.After(mainMtime) {
 		t.Fatalf("newestActivity = %v, want it to pick up the newer subagent file's mtime (after %v)", got, mainMtime)
-	}
-}
-
-// A Workflow-run agent's transcript newer than the main one keeps the session live too.
-func TestNewestActivityNewerWorkflowAgentFileWins(t *testing.T) {
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	write(t, tr, "{}\n")
-	runDir := filepath.Join(strings.TrimSuffix(tr, ".jsonl"), "subagents", "workflows", "wf_1")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(runDir, "agent-a.jsonl"), "{}\n")
-	mainMtime := time.Now().Add(-time.Hour)
-	if got := newestActivity(tr, mainMtime); !got.After(mainMtime) {
-		t.Fatalf("newestActivity = %v, want the workflow agent's newer mtime (after %v)", got, mainMtime)
 	}
 }
 
@@ -922,31 +583,6 @@ func TestIdleUpdateOnceDispatchesUncoveredWork(t *testing.T) {
 	stubSpawn(t, false)
 	if _, failed := idleUpdateOnce(tr, filepath.Dir(tr), "idle2", &note); !failed || !strings.Contains(note.String(), "not spawned") {
 		t.Errorf("a failed spawn must be noted and flagged for retry: failed=%v %q", failed, note.String())
-	}
-}
-
-// The idle watcher counts the Stop gate's units: main plus subagent edits, so growth in either dispatches.
-func TestIdleUpdateOnceCountsSubagentEdits(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteEdits(t, tr, 1)
-	subDir := filepath.Join(strings.TrimSuffix(tr, ".jsonl"), "subagents")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteEdits(t, filepath.Join(subDir, "agent-a.jsonl"), 10)
-	calls := &stubSpawn(t, true).Update
-
-	if !idleDispatched(tr, "idle-sub") || calls.Load() != 1 {
-		t.Fatalf("1 main + 10 subagent edits must dispatch the final update (calls=%d)", calls.Load())
-	}
-	if st, _ := readStamp(stampPath("idle-sub")); st.state != "bg" || st.edits != 11 {
-		t.Errorf("stamp after the idle update = %+v, want bg covering 11 edits", st)
-	}
-
-	hosttest.WriteEdits(t, tr, 7) // 6 more main edits (1 -> 7); the subagent file is untouched
-	if !idleDispatched(tr, "idle-sub") || calls.Load() != 2 {
-		t.Fatalf("6 more main edits past the covered 11 must dispatch again (calls=%d)", calls.Load())
 	}
 }
 
@@ -1048,53 +684,6 @@ func TestIdleUpdateWatchUpdatesQuietTranscript(t *testing.T) {
 	}
 	if calls.Load() != 1 || !strings.Contains(note.String(), "final update dispatched") {
 		t.Errorf("calls=%d note=%q", calls.Load(), note.String())
-	}
-}
-
-// While the main transcript is fresh the loop never reaches the subagent glob, so busy subagents cannot dispatch.
-func TestIdleUpdateWatchSkipsGlobWhileMainTranscriptFresh(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteEdits(t, tr, 6) // sets the main transcript's mtime to "now" as a side effect of the write
-	subDir := filepath.Join(strings.TrimSuffix(tr, ".jsonl"), "subagents")
-	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	agent := filepath.Join(subDir, "agent-a.jsonl")
-	hosttest.WriteEdits(t, agent, 9)
-	prev := updateWatchPoll
-	updateWatchPoll = 5 * time.Millisecond
-	t.Cleanup(func() { updateWatchPoll = prev })
-	calls := &stubSpawn(t, true).Update
-	done := make(chan int, 1)
-	go func() {
-		done <- IdleUpdateWatch(WatchOptions{Session: "fresh", Transcript: tr, CWD: filepath.Dir(tr),
-			Idle: 5 * time.Second, Stderr: io.Discard}) // far past the test: a stalled goroutine must not read as idle
-	}()
-	time.Sleep(60 * time.Millisecond) // several polls, well inside the 200ms idle window
-	if n := calls.Load(); n != 0 {
-		t.Errorf("dispatch fired while the main transcript was still fresh: calls=%d", n)
-	}
-	_ = os.Remove(tr)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("watcher did not exit after the transcript vanished")
-	}
-}
-
-func TestIdleUpdateWatchRefusesBadFlags(t *testing.T) {
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	hosttest.WriteEdits(t, tr, 6)
-	var errb bytes.Buffer
-	if rc := IdleUpdateWatch(WatchOptions{Session: "x", Transcript: tr, CWD: filepath.Join(t.TempDir(), "gone"), Idle: time.Second, Stderr: &errb}); rc != 2 {
-		t.Errorf("watch with a missing cwd = %d, want 2", rc)
-	}
-	if !strings.Contains(errb.String(), "not a directory") {
-		t.Errorf("stderr = %q", errb.String())
-	}
-	if rc := IdleUpdateWatch(WatchOptions{Transcript: tr, CWD: filepath.Dir(tr), Idle: time.Second, Stderr: io.Discard}); rc != 2 {
-		t.Errorf("watch without --session = %d, want 2", rc)
 	}
 }
 

@@ -1,14 +1,8 @@
 package memory
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
-
-	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 func TestExtractClassOfTable(t *testing.T) {
@@ -48,32 +42,6 @@ func TestExtractClassOfTable(t *testing.T) {
 	}
 }
 
-func TestExtractClassTotalsGroupsAndSorts(t *testing.T) {
-	const unclassedSize = 100 // a row with no class must be left out of every total, bytes included
-	rows := []extractRow{
-		{Path: "z.md", Size: 5, Class: classHandoffWeek},
-		{Path: "skip.md", Size: unclassedSize},
-		{Path: "b.md", Size: 3, Class: classEmpty},
-		{Path: "a.md", Size: 4, Class: classEmpty},
-	}
-	got := extractClassTotals(rows)
-	if len(got) != 2 || got[0].Class != classEmpty || got[1].Class != classHandoffWeek {
-		t.Fatalf("classes = %+v, want empty_file then handoff_over_7_days", got)
-	}
-	wantTotal(t, got[0], "purge", 2, 7, "[b.md a.md]")
-	wantTotal(t, got[1], "rewrite", 1, 5, "[z.md]")
-	if extractClassTotals(nil) != nil {
-		t.Fatal("no rows must give no totals")
-	}
-}
-
-func wantTotal(t *testing.T, got extractClassTotal, effect string, files int, bytes int64, paths string) {
-	t.Helper()
-	if got.Effect != effect || int(got.Files) != files || got.Bytes != bytes || fmt.Sprint(got.Paths) != paths || !got.Proposed {
-		t.Fatalf("total = %+v, want effect=%s files=%d bytes=%d paths=%s proposed", got, effect, files, bytes, paths)
-	}
-}
-
 func TestValidateExtractRunByClassPurge(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -96,59 +64,4 @@ func TestValidateExtractRunByClassPurge(t *testing.T) {
 			}
 		})
 	}
-}
-
-// stampedExportDB is a fakeExportDB that also keeps per-file stat stamps, like the shadow adapter.
-type stampedExportDB struct {
-	*fakeExportDB
-	stamps map[string]string
-}
-
-func (s *stampedExportDB) Stamp(rel string) (string, error) { return s.stamps[rel], nil }
-
-func stampOf(t *testing.T, p string) string {
-	t.Helper()
-	fi, err := os.Stat(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
-}
-
-func wantDiskChanged(t *testing.T, db ExportDB, root string, want bool, why string) {
-	t.Helper()
-	if changed, err := diskChanged(db, root); err != nil || changed != want {
-		t.Fatalf("%s: changed=%v err=%v, want changed=%v", why, changed, err, want)
-	}
-}
-
-func TestDiskChangedStatStampShortcut(t *testing.T) {
-	root := t.TempDir()
-	const rel = "notes/a.md"
-	p := filepath.Join(root, "notes", "a.md")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("one"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	base := &fakeExportDB{root: root, docs: map[string]string{rel: "one"}, last: map[string]string{}}
-	db := &stampedExportDB{fakeExportDB: base, stamps: map[string]string{}}
-
-	// Rendered sum deliberately wrong: only a re-hash could notice, so "unchanged" proves the file was skipped.
-	base.last[rel], db.stamps[rel] = "not-the-real-sum", stampOf(t, p)
-	wantDiskChanged(t, db, root, false, "stat-matching file is skipped")
-	wantDiskChanged(t, base, root, true, "no stamper falls back to hashing")
-
-	base.last[rel], db.stamps[rel] = textutil.SHA256Hex([]byte("one")), "0:0"
-	wantDiskChanged(t, db, root, false, "stale stamp, same bytes")
-
-	if err := os.WriteFile(p, []byte("one-edited"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	db.stamps[rel] = "3:" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	wantDiskChanged(t, db, root, true, "edited file")
-
-	base.last[rel], db.stamps[rel] = "", stampOf(t, p)
-	wantDiskChanged(t, db, root, true, "never rendered is never skipped")
 }

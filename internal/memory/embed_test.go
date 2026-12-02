@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,9 +16,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
-	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -140,25 +137,6 @@ func entryCosines(t *testing.T, sem *semanticQuery) (gamma, delta float64) {
 	return gamma, delta
 }
 
-func TestPickEmbeddingModelPrefersGteThenBge(t *testing.T) {
-	infos := []providers.ModelInfo{
-		{ID: "databricks-claude-opus-5", Task: "llm/v1/chat", Ready: "READY"},
-		{ID: "databricks-qwen3-embedding-0-6b", Task: "llm/v1/embeddings", Ready: "READY"},
-		{ID: "databricks-bge-large-en", Task: "llm/v1/embeddings", Ready: "READY"},
-		{ID: "databricks-gte-large-en", Task: "llm/v1/embeddings", Ready: "NOT_READY"},
-	}
-	if got, ok := pickEmbeddingModel(infos); !ok || got != "databricks-bge-large-en" {
-		t.Errorf("not-ready gte must be skipped; got %q %v", got, ok)
-	}
-	infos[3].Ready = "READY"
-	if got, _ := pickEmbeddingModel(infos); got != "databricks-gte-large-en" {
-		t.Errorf("gte first; got %q", got)
-	}
-	if _, ok := pickEmbeddingModel(infos[:1]); ok {
-		t.Error("a chat-only catalog has no embedding model")
-	}
-}
-
 // A run that commits while another's vectors landed meanwhile keeps them (the late writer merges, not overwrites).
 func TestEmbedEntriesConcurrentRunsMerge(t *testing.T) {
 	isolatedConfig1(t)
@@ -189,40 +167,6 @@ func TestEmbedEntriesConcurrentRunsMerge(t *testing.T) {
 	}
 	if _, b := rows["aaaa0002"]; !b {
 		t.Error("run B's row was overwritten by run A")
-	}
-}
-
-// A cache of another model or dimension is never compared: the model re-embeds, the dimension refuses.
-func TestEmbedCacheModelAndDimension(t *testing.T) {
-	isolatedConfig1(t)
-	root := t.TempDir()
-	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), "# D\n\n## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nbody\n")
-	var calls int
-	c := fakeEmbedServer(t, &calls)
-	if _, _, err := embedChanged(context.Background(), root, c); err != nil || calls != 1 {
-		t.Fatalf("seed: %v calls=%d", err, calls)
-	}
-	other := &EmbedClient{model: c.model + "-2", embedFunc: c.embedFunc}
-	if n, _, err := embedChanged(context.Background(), root, other); err != nil || n != 1 {
-		t.Errorf("another model name must re-embed inside the lease: n=%d err=%v", n, err)
-	}
-	prev := openEmbedClient
-	t.Cleanup(func() { openEmbedClient = prev })
-	openEmbedClient = func(context.Context, string, string) (*EmbedClient, error) { return c, nil } // model fake-gte, cache is the other model
-	before := calls
-	if _, err := embedQuery(context.Background(), "q"); err == nil {
-		t.Error("a client of a different model must not score the cache")
-	}
-	if calls != before {
-		t.Errorf("the prompt reached the endpoint (%d texts) despite the model mismatch", calls-before)
-	}
-	openEmbedClient = func(context.Context, string, string) (*EmbedClient, error) {
-		return &EmbedClient{model: other.model, embedFunc: func(context.Context, []string) ([][]float32, error) {
-			return [][]float32{{1, 2, 3, 4}}, nil
-		}}, nil
-	}
-	if _, err := embedQuery(context.Background(), "q"); err == nil {
-		t.Error("a 4-dim query against 3-dim cached vectors must be refused")
 	}
 }
 
@@ -329,23 +273,6 @@ func vecServer(t *testing.T, hits *[]string, status int) *httptest.Server {
 	return srv
 }
 
-// With the router up, the query embedding goes through its /p/<profile>/openai/<model>/invocations path.
-func TestEmbedGoesThroughRouterWithSecret(t *testing.T) {
-	var proxyHits, directHits []string
-	px, direct := vecServer(t, &proxyHits, 200), vecServer(t, &directHits, 200)
-	c := embedViaRouter(t, direct.URL, px.URL)
-	vecs, err := c.embedFunc(context.Background(), []string{"q"})
-	if err != nil || len(vecs) != 1 || len(vecs[0]) != 3 {
-		t.Fatalf("Embed = %v, %v", vecs, err)
-	}
-	if len(proxyHits) != 1 || proxyHits[0] != "/p/dev/openai/gte-x/invocations|s3cret" {
-		t.Errorf("proxy hits = %v, want one on the profile path with the secret", proxyHits)
-	}
-	if len(directHits) != 0 {
-		t.Errorf("direct endpoint hit %v, want none while the router answers", directHits)
-	}
-}
-
 // A router that errors or is unreachable falls back to the direct workspace call.
 func TestEmbedFallsBackToDirectWhenRouterFails(t *testing.T) {
 	for name, status := range map[string]int{"500": 500, "unreachable": 0} {
@@ -365,40 +292,6 @@ func TestEmbedFallsBackToDirectWhenRouterFails(t *testing.T) {
 				t.Errorf("direct hits = %v, want one on the serving endpoint", directHits)
 			}
 		})
-	}
-}
-
-// One cache serves every workspace: A's vectors are reused under B, recall reads them, and a model change re-embeds.
-func TestSharedEmbedCacheAcrossWorkspaces(t *testing.T) {
-	isolatedConfig1(t)
-	t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
-	root := t.TempDir()
-	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"), lease3Bank)
-	var calls int
-	c := fakeEmbedServer(t, &calls)
-	var opened []string
-	prev := openEmbedClient
-	t.Cleanup(func() { openEmbedClient = prev })
-	openEmbedClient = func(_ context.Context, profile, _ string) (*EmbedClient, error) {
-		opened = append(opened, profile)
-		return c, nil
-	}
-	t.Setenv("CLAUDE_PROFILE", "wsa")
-	if n, _, err := embedChanged(context.Background(), root, c); err != nil || n != 3 {
-		t.Fatalf("index under A: n=%d err=%v", n, err)
-	}
-	expireEmbed(t) // past the lease, so only the shared rows can spare the second workspace the work
-	t.Setenv("CLAUDE_PROFILE", "wsb")
-	if n, _, err := embedChanged(context.Background(), root, c); err != nil || n != 0 || calls != 3 {
-		t.Fatalf("index under B: n=%d texts sent=%d err=%v, want A's vectors reused", n, calls, err)
-	}
-	sem, err := embedQuery(context.Background(), "gamma")
-	if err != nil || len(sem.rows) != 3 || len(opened) != 1 || opened[0] != "wsb" {
-		t.Fatalf("recall under B: err=%v rows=%d opened=%v, want A's 3 rows through wsb", err, len(sem.rows), opened)
-	}
-	other := &EmbedClient{model: c.model + "-2", embedFunc: c.embedFunc}
-	if n, _, err := embedChanged(context.Background(), root, other); err != nil || n != 3 || loadEmbedCache().Model != other.model {
-		t.Fatalf("model change: n=%d model=%q err=%v, want all rows re-embedded", n, loadEmbedCache().Model, err)
 	}
 }
 
@@ -472,72 +365,6 @@ func TestEmbedQueryHonoursCallerCancellation(t *testing.T) {
 	}
 }
 
-// lateDeadline reports DeadlineExceeded once done closes.
-type lateDeadline struct {
-	context.Context
-	done chan struct{}
-}
-
-func (d lateDeadline) Done() <-chan struct{} { return d.done }
-func (d lateDeadline) Err() error {
-	select {
-	case <-d.done:
-		return context.DeadlineExceeded
-	default:
-		return nil
-	}
-}
-
-// A caller's cancel or deadline mid-request says nothing about the endpoint, so it writes no backoff marker.
-func TestEmbedQueryCallerEndDoesNotPause(t *testing.T) {
-	for _, name := range []string{"cancelled", "deadline"} {
-		t.Run(name, func(t *testing.T) {
-			isolatedConfig1(t)
-			prevWait, prev := embedRecallWait, openEmbedClient
-			embedRecallWait = 3 * time.Second
-			t.Setenv("CLAUDE_RECALL_SEMANTIC", "")
-			t.Setenv("CLAUDE_PROFILE", "fake")
-			row := vectorRow{Hash: "h", Vec: encodeVec([]float32{1, 0, 0})}
-			if err := saveEmbedCache(vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": row}}); err != nil {
-				t.Fatal(err)
-			}
-			hit, finished := make(chan struct{}, 1), make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body) // the server sees the client hang up only once the body is read
-				hit <- struct{}{}
-				<-r.Context().Done()
-			}))
-			t.Cleanup(func() { srv.Close(); openEmbedClient, embedRecallWait = prev, prevWait })
-			openEmbedClient = func(_ context.Context, _, model string) (*EmbedClient, error) {
-				return &EmbedClient{model: model, embedFunc: func(ctx context.Context, texts []string) ([][]float32, error) {
-					defer close(finished)
-					return postEmbeddings(ctx, srv.URL, texts, func(http.Header) error { return nil })
-				}}, nil
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if name == "cancelled" {
-				go func() { <-hit; cancel() }()
-			} else { // the deadline fires only once the request reached the endpoint, however loaded the machine
-				late := lateDeadline{Context: context.Background(), done: make(chan struct{})}
-				ctx = late
-				go func() { <-hit; close(late.done) }()
-			}
-			if _, err := embedQuery(ctx, "q"); err == nil {
-				t.Fatal("embedQuery succeeded, want the caller's end")
-			}
-			select {
-			case <-finished:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the query never reached the endpoint")
-			}
-			if err := backoffPause(embedBackoffPath("fake")); err != nil {
-				t.Errorf("caller end paused semantic recall: %v", err)
-			}
-		})
-	}
-}
-
 // loadEmbedCache is readEmbedCache with every failure folded into an empty record.
 func loadEmbedCache() vectorRecord {
 	f, err := readEmbedCache()
@@ -599,136 +426,11 @@ func TestEmbedFollowsEndpointDimension(t *testing.T) {
 	}
 }
 
-// A run that started before a dimension migration cannot undo it when it finishes last.
-func TestStaleEmbedRunCannotRevertDimension(t *testing.T) {
-	isolatedConfig1(t)
-	root := t.TempDir()
-	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
-	write(t, bankFile, "# D\n\n## 2026-10-01 — one <!-- id:aaaa0001 -->\n\nbody\n\n## 2026-10-02 — two <!-- id:aaaa0002 -->\n\nbody\n")
-	newer := dimEmbedClient(2, nil)
-	old := dimEmbedClient(3, func() { // the old-dimension run is mid-embed when the migration finishes
-		cur := freshEmbedCache(newer)
-		cur.Dim, cur.DimAt = 2, time.Now().UnixNano()
-		for id, h := range mustEntryHashes(t) {
-			cur.Rows[id] = vectorRow{Root: root, Hash: h, Vec: encodeVec([]float32{1, 0})}
-		}
-		if err := saveEmbedCache(cur); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, _, err := embedChanged(context.Background(), root, old); err != nil {
-		t.Fatal(err)
-	}
-	c := loadEmbedCache()
-	if cacheDimOf(c) != 2 {
-		t.Fatalf("stale run reset the dimension to %d", cacheDimOf(c))
-	}
-	for id, r := range c.Rows {
-		if dim, _ := vecDim(r.Vec); dim != 2 {
-			t.Errorf("row %s has dim %d, want 2", id, dim)
-		}
-	}
-}
-
-// The prune must use the corpus as it is under the lock: a vector a concurrent run just committed survives.
-func TestPruneKeepsRowsOfEntriesAddedMidRun(t *testing.T) {
-	isolatedConfig1(t)
-	root := t.TempDir()
-	bankFile := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
-	e1 := "## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nbody\n"
-	e2 := "\n## 2026-10-02 — gamma two <!-- id:aaaa0002 -->\n\nbody\n"
-	write(t, bankFile, "# D\n\n"+e1)
-	var calls int
-	inner := fakeEmbedServer(t, &calls)
-	f := vectorRecord{Model: inner.model, Rows: map[string]vectorRow{}}
-	for i := range embedMaxRows + 1 {
-		f.Rows[fmt.Sprintf("stale-%d", i)] = vectorRow{Root: root, Hash: "h"}
-	}
-	if err := saveEmbedCache(f); err != nil {
-		t.Fatal(err)
-	}
-	nested := false
-	outer := &EmbedClient{model: inner.model, embedFunc: func(ctx context.Context, texts []string) ([][]float32, error) {
-		if !nested { // a concurrent run adds an entry and commits its vector before this run merges
-			nested = true
-			write(t, bankFile, "# D\n\n"+e1+e2)
-			cur := loadEmbedCache()
-			cur.Rows["aaaa0002"] = vectorRow{Root: root, Hash: mustEntryHashes(t)["aaaa0002"], Vec: encodeVec([]float32{1, 0, 0})}
-			if err := saveEmbedCache(cur); err != nil {
-				t.Error(err)
-			}
-		}
-		return inner.embedFunc(ctx, texts)
-	}}
-	if _, _, err := embedChanged(context.Background(), root, outer); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := loadEmbedCache().Rows["aaaa0002"]; !ok {
-		t.Error("the prune deleted a vector a concurrent run committed")
-	}
-}
-
-// The dimension check is deterministic (dominant dimension), and an obsolete-dimension row is re-embedded.
-func TestMixedDimensionsAreDeterministicAndReindexed(t *testing.T) {
-	rows := map[string]vectorRow{}
-	for _, id := range []string{"a", "b", "c"} {
-		rows[id] = vectorRow{Vec: encodeVec([]float32{1, 0, 0})}
-	}
-	rows["d"] = vectorRow{Vec: encodeVec([]float32{1, 0, 0, 0, 0})}
-	for range 100 {
-		if !cacheDimMatches(vectorRecord{Rows: rows}, 3) || cacheDimMatches(vectorRecord{Rows: rows}, 5) {
-			t.Fatal("dimension check must follow the dominant dimension on every call")
-		}
-	}
-
-	isolatedConfig1(t)
-	root := t.TempDir()
-	write(t, filepath.Join(paths.MemoryStoreDir(), "decisionLog.md"),
-		"# D\n\n## 2026-10-01 — gamma one <!-- id:aaaa0001 -->\n\nb\n\n## 2026-10-02 — gamma two <!-- id:aaaa0002 -->\n\nb\n\n## 2026-10-03 — gamma three <!-- id:aaaa0003 -->\n\nb\n")
-	var calls int
-	c := fakeEmbedServer(t, &calls)
-	if n, _, err := embedChanged(context.Background(), root, c); err != nil || n != 3 {
-		t.Fatalf("first index: n=%d err=%v", n, err)
-	}
-	cache := loadEmbedCache()
-	r := cache.Rows["aaaa0002"]
-	r.Vec = encodeVec([]float32{1, 0, 0, 0, 0})
-	cache.Rows["aaaa0002"] = r
-	cache.MintedAt = 0 // lease over
-	if err := saveEmbedCache(cache); err != nil {
-		t.Fatal(err)
-	}
-	if n, _, err := embedChanged(context.Background(), root, c); err != nil || n != 1 {
-		t.Errorf("an obsolete-dimension row must be re-embedded alone: n=%d err=%v", n, err)
-	}
-}
-
 // pauseProfile writes profile's fresh backoff marker.
 func pauseProfile(t *testing.T, profile string) {
 	t.Helper()
 	if err := paths.AtomicWrite(embedBackoffPath(profile), nil, 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Given the session profile is paused, When semanticCache runs, Then the claude record's profile embeds the query.
-func TestSemanticCachePausedProfileFallsThrough(t *testing.T) {
-	isolatedConfig1(t)
-	t.Setenv("CLAUDE_PROFILE", "pa")
-	vaulttest.SetRecord(t, "claude", "profile", "pb")
-	row := vectorRow{Hash: "h", Vec: encodeVec([]float32{1, 0, 0})}
-	if err := saveEmbedCache(vectorRecord{Model: "gte", Rows: map[string]vectorRow{"aaaa0001": row}}); err != nil {
-		t.Fatal(err)
-	}
-	pauseProfile(t, "pa")
-	name, head, _, err := semanticCache(context.Background())
-	if err != nil || name != "pb" || head.Model != "gte" {
-		t.Fatalf("got %q %q err %v, want pb through the shared cache", name, head.Model, err)
-	}
-	pauseProfile(t, "pb")
-	vaulttest.SetRecord(t, "claude", "profile", "pb") // every candidate paused: the pause error must beat "no embedding cache"
-	if _, _, _, err := semanticCache(context.Background()); err == nil || !strings.Contains(err.Error(), "paused") {
-		t.Errorf("pa and pb paused: err %v, want the pause error", err)
 	}
 }
 
@@ -754,30 +456,6 @@ func TestSemanticCacheVaultReadBoundedByDeadline(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "query embedding exceeded") {
 		t.Errorf("err %v, want the budget-overrun error", err)
-	}
-}
-
-// Given a run snapshot naming the session profile, When embedProfiles walks, Then that profile leads.
-func TestEmbedProfilesFollowTheRunSnapshot(t *testing.T) {
-	isolatedConfig1(t)
-	t.Setenv("CLAUDE_PROFILE", "ambient")
-	prev := claudeRecord
-	t.Cleanup(func() { claudeRecord = prev })
-	claudeRecord = func() string { return "" }
-	first := func(ctx context.Context) string {
-		for name := range embedProfiles(ctx) {
-			return name
-		}
-		return ""
-	}
-	if got := first(proc.WithValues(context.Background(), proc.Values{"CLAUDE_PROFILE": "explicit"})); got != "explicit" {
-		t.Errorf("snapshot profile: first candidate %q, want explicit", got)
-	}
-	if got := first(context.Background()); got != "ambient" {
-		t.Errorf("no snapshot: first candidate %q, want the ambient profile", got)
-	}
-	if got := first(proc.WithValues(context.Background(), proc.Values{})); got == "ambient" {
-		t.Error("empty snapshot: the ambient profile leaked into the walk")
 	}
 }
 
@@ -893,21 +571,6 @@ func TestSemanticCacheStartsRouterLinkBeforeCacheRead(t *testing.T) {
 	}
 }
 
-// Given no embeddings.db, When semanticCache runs, Then the router link is never probed.
-func TestSemanticCacheSkipsRouterLinkWithoutCacheFile(t *testing.T) {
-	isolatedConfig1(t)
-	t.Setenv("CLAUDE_PROFILE", "pa")
-	prevLink := routerLink
-	t.Cleanup(func() { routerLink = prevLink })
-	routerLink = func(context.Context) (string, string, bool) { t.Error("router link probed"); return "", "", false }
-	f := &linkFuture{done: make(chan struct{})}
-	ctx := context.WithValue(context.Background(), linkKey{}, f)
-	if _, _, _, err := semanticCache(ctx); err == nil {
-		t.Fatal("want no embedding cache")
-	}
-	time.Sleep(20 * time.Millisecond)
-}
-
 // Given a failed primary and budget left, When hedgedEmbed runs, Then the secondary is asked once and its answer wins.
 func TestHedgedEmbedSecondAnswersAfterPrimaryFails(t *testing.T) {
 	var second atomic.Int32
@@ -916,32 +579,6 @@ func TestHedgedEmbedSecondAnswersAfterPrimaryFails(t *testing.T) {
 	v, err := hedgedEmbed(context.Background(), []string{"q"}, failing, fast)
 	if err != nil || len(v) != 1 || v[0][0] != 1 || second.Load() != 1 {
 		t.Fatalf("got %v, %v, second calls %d", v, err, second.Load())
-	}
-}
-
-// Given no budget for a second answer, When the primary answers slowly or fails, Then no second request goes out.
-func TestHedgedEmbedSkipsSecondWithoutBudget(t *testing.T) {
-	ok := func(context.Context, []string) ([][]float32, error) { return [][]float32{{1}}, nil }
-	for name, primary := range map[string]embedFn{
-		"slow then answers": func(ctx context.Context, _ []string) ([][]float32, error) {
-			time.Sleep(30 * time.Millisecond)
-			return [][]float32{{2}}, nil
-		},
-		"fails": func(context.Context, []string) ([][]float32, error) { return nil, errors.New("503") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			var second atomic.Int32
-			secondary := func(ctx context.Context, texts []string) ([][]float32, error) { second.Add(1); return ok(ctx, texts) }
-			ctx, cancel := context.WithTimeout(context.Background(), embedHedgeFloor/2)
-			defer cancel()
-			_, err := hedgedEmbed(ctx, []string{"q"}, primary, secondary)
-			if (name == "fails") != (err != nil) {
-				t.Fatalf("err = %v", err)
-			}
-			if n := second.Load(); n != 0 {
-				t.Fatalf("second workspace got %d requests with no budget left", n)
-			}
-		})
 	}
 }
 

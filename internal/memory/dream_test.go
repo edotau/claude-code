@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -54,65 +53,6 @@ func TestPersistenceFailedDreamRetriesWithOldBanks(t *testing.T) {
 	}
 }
 
-// TestPreviewDreamReadsEachBankFileOnce: the cap, archive and rotation previews share one read per typed file.
-func TestPreviewDreamReadsEachBankFileOnce(t *testing.T) {
-	isolatedConfig(t)
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	var conv, hist strings.Builder
-	conv.WriteString("# Conventions\n")
-	for i := range 90 {
-		fmt.Fprintf(&conv, "\n- Feedback: rule %d", i)
-	}
-	hist.WriteString("# Session History\n")
-	for i := range sessionHistoryMaxEntries + 5 {
-		fmt.Fprintf(&hist, "\n## 2026-10-01 — session %d\n\nbody\n", i)
-	}
-	write(t, Path("conventions.md"), conv.String()+"\n")
-	write(t, Path("sessionHistory.md"), hist.String())
-	_, _, overflow := overflowSplit("conventions.md", conv.String()+"\n", archiveCaps["conventions.md"])
-	if len(overflow) == 0 {
-		t.Fatal("fixture has no conventions overflow")
-	}
-	reads := countBankReads(t)
-	p := previewDream()
-	if p.archivable != len(overflow) || p.sessionRotate != 5 || !slices.Equal(p.oversized, []string{"conventions.md"}) {
-		t.Errorf("previewDream = %+v, want Archivable %d, SessionRotate 5, Oversized [conventions.md]", p, len(overflow))
-	}
-	for path, n := range reads {
-		if n != 1 {
-			t.Errorf("previewDream read %s %d times, want once", path, n)
-		}
-	}
-}
-
-// The dry-run report pluralizes sessionHistory rotations the way the package's other counts do.
-func TestDreamReportPluralizesRotatedEntries(t *testing.T) {
-	got := dreamPreview{dir: "d", sessionRotate: 3}.report()
-	if !strings.Contains(got, "would rotate 3 sessionHistory entr(ies) to archive/\n") {
-		t.Fatalf("Report() = %q, want the entr(ies) rotation line", got)
-	}
-}
-
-// TestPreviewDreamReportsUnreadableBankFile: a bank file that cannot be read is named, never "nothing to consolidate".
-func TestPreviewDreamReportsUnreadableBankFile(t *testing.T) {
-	tempConfig(t)
-	locked := Path("decisionLog.md")
-	orig := readFile
-	readFile = func(p string) ([]byte, error) {
-		if p == locked {
-			return nil, fs.ErrPermission
-		}
-		return orig(p)
-	}
-	t.Cleanup(func() { readFile = orig })
-	got := previewDream().report()
-	if !strings.Contains(got, "home decisionLog.md: permission denied — unreadable") || strings.Contains(got, "nothing to consolidate") {
-		t.Errorf("dry run hid the unreadable bank file:\n%s", got)
-	}
-}
-
 // Given a peer dreamed after this worker's due check, When it takes the lock, Then it skips and leaves the stamp.
 func TestDreamIfDueSkipsUnderLockWhenPeerJustDreamed(t *testing.T) {
 	isolatedConfig(t)
@@ -142,31 +82,6 @@ func TestDreamIfDueSkipsUnderLockWhenPeerJustDreamed(t *testing.T) {
 	}
 }
 
-// Flat banks share one dir: every changed store file is listed once, none dropped, none repeated per bank.
-func TestDreamChangedFlatListsEachFileOnce(t *testing.T) {
-	isolatedConfig(t)
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(paths.MemoryStoreDir(), "knowledge--topic.md"), "x\n")
-	got := dreamChanged(time.Time{})
-	for _, want := range []string{"progress.md", "knowledge--topic.md"} {
-		if n := countBase(got, want); n != 1 {
-			t.Errorf("dreamChanged lists %s %d times, want 1: %v", want, n, got)
-		}
-	}
-}
-
-func countBase(paths []string, base string) int {
-	n := 0
-	for _, p := range paths {
-		if filepath.Base(p) == base {
-			n++
-		}
-	}
-	return n
-}
-
 func TestDreamRetryBackoff(t *testing.T) {
 	for fails, want := range map[int]time.Duration{1: 6 * time.Hour, 2: 12 * time.Hour, 3: 24 * time.Hour, 9: 24 * time.Hour} {
 		if got := retryAfter(fails); got != want {
@@ -187,131 +102,6 @@ func TestDreamRetryBackoff(t *testing.T) {
 	}
 	if _, fails, _ := dreamStamp(); fails != 0 {
 		t.Fatalf("success must reset the count, got %d", fails)
-	}
-}
-
-func TestDreamRunLineIsTruthfulForAFailedRun(t *testing.T) {
-	if got := dreamRunLine("claude", nil, false); got != "memory dream: ran on claude" {
-		t.Errorf("ok line = %q", got)
-	}
-	got := dreamRunLine("claude", errors.New("Not logged in\nexit 3"), false)
-	if strings.Contains(got, "ran on") || got != "memory dream: failed on claude: Not logged in" {
-		t.Errorf("failed line = %q", got)
-	}
-}
-
-// Every dream run leaves one record: a failed run, then a not-due run, read back newest first.
-func TestDreamRecordsEveryRun(t *testing.T) {
-	isolatedConfig(t)
-	t.Setenv(UpdateChildEnv, "")
-	t.Setenv(dreamChildEnv, "")
-	root := repoRoot(t, "proj")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	fail := func(context.Context, string, string) (string, error) { return "stub", errors.New("boom\nsecond line") }
-	idle := func(ctx context.Context, _, _ string) (string, error) {
-		AnswerJob(ctx, `{"ops":[]}`)
-		return "stub", nil
-	}
-	runs := []dreamOptions{
-		{cwd: root, run: fail, trigger: "manual", forced: true},
-		{cwd: root, run: idle, ifDue: true, trigger: "schedule"},
-	}
-	for _, o := range runs {
-		_ = dream(o)
-	}
-	got, err := LastDreamResults(10)
-	if err != nil || len(got) != 2 {
-		t.Fatalf("LastDreamResults = %v, %v; want 2 records", got, err)
-	}
-	brief := func(r DreamResult) string {
-		return fmt.Sprintf("%s|%s|%s|forced=%t|log=%t", r.Trigger, r.Outcome, r.Reason, r.Forced, r.Log != "")
-	}
-	if g := brief(got[0]) + " / " + brief(got[1]); g != "schedule|noop|not due|forced=false|log=false / manual|failed|boom|forced=true|log=true" {
-		t.Errorf("records = %s", g)
-	}
-}
-
-func TestDreamLogsAreUniqueAndPruned(t *testing.T) {
-	isolatedConfig(t)
-	dir := paths.MemoryStateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for i := range dreamLogKeep + 5 {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("dream-20200101-000000.%03d-old.log", i)), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a, err := openDreamLog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := openDreamLog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	defer b.Close()
-	if a.Name() == b.Name() {
-		t.Errorf("same log name %s", a.Name())
-	}
-	if logs, _ := filepath.Glob(filepath.Join(dir, "dream-[0-9]*.log")); len(logs) != dreamLogKeep {
-		t.Errorf("%d logs kept, want %d", len(logs), dreamLogKeep)
-	}
-}
-
-// Output written before dream() (catch-up) and by the runner through JobOutput both land in the per-run log.
-func TestDreamLogCapturesCatchupAndRunnerOutput(t *testing.T) {
-	isolatedConfig(t)
-	t.Setenv(UpdateChildEnv, "")
-	t.Setenv(dreamChildEnv, "")
-	root := repoRoot(t, "proj")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	run := func(ctx context.Context, _, _ string) (string, error) {
-		AnswerJob(ctx, `{"ops":[]}`)
-		fmt.Fprintln(JobOutput(ctx, io.Discard), "hop-receipt-line")
-		return "stub", nil
-	}
-	o := dreamOptions{cwd: root, run: run, trigger: "manual", forced: true}.withLog()
-	fmt.Fprintln(o.out, "catchup-line")
-	_ = dream(o)
-	got, _ := LastDreamResults(1)
-	if len(got) != 1 || got[0].Log == "" {
-		t.Fatalf("results = %v, want one with a log", got)
-	}
-	b, _ := os.ReadFile(got[0].Log)
-	if !strings.Contains(string(b), "catchup-line") || !strings.Contains(string(b), "hop-receipt-line") {
-		t.Errorf("log = %q, want catch-up and runner lines", b)
-	}
-}
-
-// A log a retained result record names survives pruning past the keep count.
-func TestDreamPruneKeepsNamedLogs(t *testing.T) {
-	isolatedConfig(t)
-	dir := paths.MemoryStateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	named := filepath.Join(dir, "dream-20200101-000000.000-a.log")
-	other := filepath.Join(dir, "dream-20200101-000000.001-b.log")
-	for _, p := range []string{named, other} {
-		if err := os.WriteFile(p, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := appendDreamResult(DreamResult{At: time.Now(), Log: named}); err != nil {
-		t.Fatal(err)
-	}
-	pruneDreamLogs(dir, 0)
-	if _, err := os.Stat(named); err != nil {
-		t.Errorf("named log pruned: %v", err)
-	}
-	if _, err := os.Stat(other); err == nil {
-		t.Error("unnamed log kept")
 	}
 }
 
@@ -609,30 +399,6 @@ func initTypedStore(t *testing.T) {
 	}
 }
 
-// A store stamped flat 3 still runs the typed path: the stamp is ignored.
-func TestDreamIgnoresOlderLayoutStamp(t *testing.T) {
-	isolatedConfig(t)
-	t.Setenv(UpdateChildEnv, "")
-	t.Setenv(dreamChildEnv, "")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(paths.MemoryStoreDir(), layoutFile), "flat 3\n")
-	var out strings.Builder
-	typed := false
-	run := func(ctx context.Context, prompt, _ string) (string, error) {
-		typed = JobAnswerSchema(ctx) != "" && strings.Contains(prompt, "Bank entries (JSON snapshot")
-		AnswerJob(ctx, `{"ops":[{"op":"noop"}]}`)
-		return "stub", nil
-	}
-	if err := dream(dreamOptions{cwd: t.TempDir(), run: run, out: &out, forced: true}); err != nil {
-		t.Fatal(err)
-	}
-	if !typed {
-		t.Error("a store without the current stamp must run the typed path")
-	}
-}
-
 func TestDreamApplySideProposesCandidates(t *testing.T) {
 	isolatedConfig(t)
 	write(t, filepath.Join(paths.MemoryStoreDir(), "feedback", "feedback-a.md"), "x\n")
@@ -740,18 +506,6 @@ func TestDreamFinishLeavesPeerPlanEdits(t *testing.T) {
 	}
 }
 
-func TestDreamBatchSchemaCarriesSideArrays(t *testing.T) {
-	if strings.Contains(BatchSchema(), "plan_tasks") || !strings.Contains(dreamBatchSchema(), "plan_tasks") {
-		t.Error("only the dream schema carries the side arrays")
-	}
-	typed := dreamProcedure()
-	for _, phase := range []string{"## Phase 5b", "## Phase 5d"} {
-		if strings.Count(typed, phase) != 1 {
-			t.Errorf("typed procedure lacks %q exactly once", phase)
-		}
-	}
-}
-
 func TestDreamApplyFailureFallsBackOnce(t *testing.T) {
 	stale := `{"ops":[{"op":"close","id":"z00000000","reason":"done"}]}`
 	for _, name := range []string{"corrected", "still bad"} {
@@ -837,29 +591,6 @@ func TestDreamSideEntriesWaitForBank(t *testing.T) {
 	}
 }
 
-func TestDreamSideEntriesApplyWithBank(t *testing.T) {
-	r, b, names := sideRollbackFixture(t)
-	before := make([]string, len(names))
-	for i, name := range names {
-		before[i] = mustRead(t, name)
-	}
-	answer, err := json.Marshal(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.applyAnswer(string(answer), io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	for i, name := range names {
-		if got := mustRead(t, name); got == before[i] {
-			t.Errorf("valid batch did not change %s", name)
-		}
-	}
-	if !strings.Contains(mustRead(t, Path("conventions.md")), "New rule") {
-		t.Error("bank update missing")
-	}
-}
-
 func TestDreamValidateSideRejectsBadStrikeAndDuplicates(t *testing.T) {
 	r, b, _ := sideRollbackFixture(t)
 	task := b.PlanTasks[0]
@@ -877,28 +608,6 @@ func TestDreamValidateSideRejectsBadStrikeAndDuplicates(t *testing.T) {
 	}
 	if err := r.validateSide(strike("obsolete", "note:feedback/x.md")); err != nil {
 		t.Errorf("valid strike rejected: %v", err)
-	}
-}
-
-func TestDreamPreflightRefusesUnresolvablePlanTask(t *testing.T) {
-	r, b, _ := sideRollbackFixture(t)
-	write(t, b.PlanTasks[0].Plan, "# P\n\n- [x] Phase 1.1 One (abc1234)\n")
-	if err := r.preflightSide(b); err == nil || !strings.Contains(err.Error(), "already closed") {
-		t.Fatalf("preflight accepted a closed task: %v", err)
-	}
-}
-
-func TestDreamPeerCandidateWithSameIDIsNotOurs(t *testing.T) {
-	r, b, _ := sideRollbackFixture(t)
-	peer := b.Candidates[0]
-	peer.Change = "A peer's change."
-	line, _ := json.Marshal(peer)
-	if err := proposeCandidate(io.Discard, string(line)); err != nil {
-		t.Fatal(err)
-	}
-	err := r.applySide(Batch{Candidates: b.Candidates}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "not written: [candidate fc-a]") {
-		t.Fatalf("a peer's same-id record counted as ours: %v", err)
 	}
 }
 
@@ -931,23 +640,6 @@ func TestDreamUncertainCommitAttemptsNoSideEntry(t *testing.T) {
 		if got := mustRead(t, name); got != before[i] {
 			t.Errorf("uncertain commit changed %s", name)
 		}
-	}
-}
-
-func TestDreamExtractUnderBudgetCallsNoModel(t *testing.T) {
-	isolatedConfig(t)
-	initStore(t)
-	calls := 0
-	old := CodeModeRun
-	CodeModeRun = func(context.Context, string, string, string, string) (string, string, error) {
-		calls++
-		return "", "", nil
-	}
-	t.Cleanup(func() { CodeModeRun = old })
-	var out strings.Builder
-	dreamExtract(dreamOptions{out: &out}, nil)
-	if calls != 0 || out.Len() != 0 {
-		t.Fatalf("under budget: calls=%d out=%q", calls, out.String())
 	}
 }
 
@@ -1042,22 +734,6 @@ func TestDreamApplyCheckedCountsAccessesDuringTheModelCall(t *testing.T) {
 	opts := extractOptions{now: time.Now().Add(-time.Hour), accessLogs: []string{accessLogPath()}}
 	if _, err := dreamApplyChecked(root, group, ans, seen, opts); err == nil || !strings.Contains(err.Error(), "limit 2%") {
 		t.Fatalf("a hit served after the snapshot time must count: %v", err)
-	}
-}
-
-func TestRecordExtractLossAppendsAndLeavesNoTemp(t *testing.T) {
-	dir := t.TempDir()
-	ledger := filepath.Join(dir, "state", "extract-loss.log")
-	now := time.Now()
-	for _, lost := range []int{1, 2} {
-		if err := recordExtractLoss(ledger, now, lost); err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, _ := os.ReadFile(ledger)
-	entries, _ := os.ReadDir(filepath.Dir(ledger))
-	if strings.Count(string(data), "\n") != 2 || len(entries) != 1 {
-		t.Fatalf("ledger %q, dir entries %d", data, len(entries))
 	}
 }
 

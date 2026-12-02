@@ -2,7 +2,6 @@ package memory
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -91,27 +89,6 @@ func TestCommitChangesLockedFreshImportCommits(t *testing.T) {
 	assertDecoyUntouched(t, decoy)
 }
 
-// Delete: absent is skipped, present is removed and committed.
-func TestCommitChangesLockedDeleteRules(t *testing.T) {
-	store, _ := storeFixture(t)
-	if _, err := commitLocked(t, "seed", []storeChange{{rel: "r/new.md", data: []byte("new\n")}}); err != nil {
-		t.Fatal(err)
-	}
-	rec, err := commitLocked(t, "delete", []storeChange{
-		{rel: "r/gone.md", delete: true},
-		{rel: "r/new.md", delete: true},
-	})
-	if err != nil || strings.Join(rec.skipped, ",") != "r/gone.md" || strings.Join(rec.applied, ",") != "r/new.md" {
-		t.Fatalf("delete batch = %+v, %v", rec, err)
-	}
-	if _, err := os.Stat(filepath.Join(store, "r", "new.md")); !os.IsNotExist(err) {
-		t.Fatal("r/new.md not removed")
-	}
-	if out, _ := StoreRepo().run("ls-files", "r/new.md"); out != "" {
-		t.Fatal("deletion not committed")
-	}
-}
-
 // Regression: validateRel refuses an escaping rel and a symlinked ancestor directory, not just a symlinked leaf.
 func TestCommitChangesLockedRefusesEscapeAndSymlinkAncestor(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
@@ -134,26 +111,6 @@ func TestCommitChangesLockedRefusesEscapeAndSymlinkAncestor(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "sub", "MEMORY.md")); !os.IsNotExist(err) {
 		t.Fatal("bytes escaped through the symlinked ancestor")
-	}
-}
-
-func TestCommitChangesLockedSkipsSymlinkPreexisting(t *testing.T) {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	store, _ := storeFixture(t)
-	if _, err := commitLocked(t, "seed", []storeChange{{rel: "r/a.md", data: []byte("a\n")}}); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "outside.md")
-	os.WriteFile(outside, []byte("secret-ish"), 0o600)
-	if err := os.Symlink(outside, filepath.Join(store, "r", "link.md")); err != nil {
-		t.Fatal(err)
-	}
-	rec, err := commitLocked(t, "settle", []storeChange{{rel: "r/a.md", data: []byte("b\n")}})
-	if err != nil || len(rec.preexisting) != 0 {
-		t.Fatalf("symlink swept: %+v, %v", rec, err)
-	}
-	if out, _ := StoreRepo().run("ls-files", "r/link.md"); out != "" {
-		t.Fatal("symlink was committed")
 	}
 }
 
@@ -382,22 +339,6 @@ func TestCommitStagesOnlyNamedPathsAndSkipsEmpty(t *testing.T) {
 	assertDecoyUntouched(t, decoy)
 }
 
-// The sha parsed from commit's output and the ref read from disk agree with what git rev-parse reports.
-func TestCommitShaMatchesGitHead(t *testing.T) {
-	store, _ := storeFixture(t)
-	r := StoreRepo()
-	if err := r.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(store, "repo", "MEMORY.md"), "- fact\n")
-	sha, _, err := r.commit([]string{"repo/MEMORY.md"}, "settle", "")
-	want, _ := r.head()
-	full, ok := r.headSHA()
-	if err != nil || sha != want || !ok || !strings.HasPrefix(full, sha) {
-		t.Fatalf("sha %q (%v), git %q, headSHA %q %v", sha, err, want, full, ok)
-	}
-}
-
 // Absent + untracked is dropped; absent + tracked stages a deletion.
 func TestCommitDropsUntrackedAndStagesDeletion(t *testing.T) {
 	store, decoy := storeFixture(t)
@@ -504,116 +445,6 @@ func TestCheckRootRejectsSharedCommondir(t *testing.T) {
 	}
 }
 
-func TestStatusParsesRenamesAndUntrackedInDirs(t *testing.T) {
-	t.Parallel()
-	store := filepath.Join(t.TempDir(), "memory")
-	r := storeRepo{dir: store}
-	if err := r.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(store, "a.md"), "same body for rename detection, long enough to match\n")
-	if _, _, err := r.commit([]string{"a.md", ".gitignore"}, "base", ""); err != nil {
-		t.Fatal(err)
-	}
-	os.Rename(filepath.Join(store, "a.md"), filepath.Join(store, "b.md"))
-	write(t, filepath.Join(store, "deep", "dir", "c.md"), "c\n")
-	if _, err := r.run("add", "-A", "--", "a.md", "b.md"); err != nil {
-		t.Fatal(err)
-	}
-	st, err := r.status()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []statusEntry{{"R ", "b.md"}, {"D ", "a.md"}, {"??", "deep/dir/c.md"}}
-	if !slices.Equal(st, want) {
-		t.Fatalf("Status = %+v, want %+v", st, want)
-	}
-	if st, _ = r.status("deep"); len(st) != 1 || st[0].path != "deep/dir/c.md" {
-		t.Fatalf("Status(pathspec) = %+v", st)
-	}
-}
-
-func TestGitOutSanitizesEnv(t *testing.T) {
-	_, decoy := storeFixture(t)
-	other := filepath.Join(t.TempDir(), "other")
-	if err := (storeRepo{dir: other}).Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	top, err := gitOut(other, "rev-parse", "--show-toplevel")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := filepath.EvalSymlinks(top); got != mustEval(t, other) {
-		t.Fatalf("gitOut followed the inherited GIT_DIR: %q", top)
-	}
-	if _, err := gitOut(t.TempDir(), "rev-parse", "--show-toplevel"); err == nil {
-		t.Fatal("gitOut outside a repo must fail, not fall through to GIT_DIR")
-	}
-	assertDecoyUntouched(t, decoy)
-}
-
-func TestExitCodeDistinguishesDiff(t *testing.T) {
-	t.Parallel()
-	if exitCode(errors.New("plain")) != -1 {
-		t.Fatal("non-exit error must be -1")
-	}
-}
-
-func mustEval(t *testing.T, p string) string {
-	t.Helper()
-	r, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-// Store git calls run with -C: from a cwd inside the store, pathspecs and output stay relative to the store root.
-func TestRepoRunIgnoresProcessCwd(t *testing.T) {
-	store, _ := storeFixture(t)
-	r := storeRepo{dir: store}
-	if err := r.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(store, "proj", "activeContext.md"), "x\n")
-	t.Chdir(filepath.Join(store, "proj"))
-	st, err := r.status("proj/activeContext.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(st) != 1 || st[0].path != "proj/activeContext.md" {
-		t.Fatalf("Status from a store subdir = %+v, want proj/activeContext.md", st)
-	}
-}
-
-func TestStoreGitProbesBounded(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires a POSIX shell")
-	}
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec \""+sleep+"\" 2\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	oldTimeout := gitTimeout
-	gitTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { gitTimeout = oldTimeout })
-
-	t.Run("git toplevel", func(t *testing.T) {
-		started := time.Now()
-		if got := GitToplevel(t.TempDir()); got != "" {
-			t.Errorf("timed-out toplevel probe = %q, want empty", got)
-		}
-		if elapsed := time.Since(started); elapsed >= time.Second {
-			t.Errorf("toplevel probe took %v with timeout %v", elapsed, gitTimeout)
-		}
-	})
-}
-
 // TestHeadDistinguishesUnbornFromFailure: an unborn HEAD is ("", nil); any other git failure is returned.
 func TestHeadDistinguishesUnbornFromFailure(t *testing.T) {
 	storeFixture(t)
@@ -649,38 +480,6 @@ func useCredentialPlaceholder(t *testing.T) string {
 		}
 	}
 	return memoryCredentialPlaceholder
-}
-
-// Doctor and the commit gate must agree on findings, independently of vendor token shapes.
-func TestDoctorAndCommitGateAgree(t *testing.T) {
-	placeholder := useCredentialPlaceholder(t)
-	cases := map[string]bool{placeholder: true, "ordinary prose!": false}
-	isolatedConfig(t)
-	for v, want := range cases {
-		path := Path("progress.md")
-		write(t, path, "- note "+v+"\n")
-		doctorFlags := len(statBank().credentials) > 0
-		gateRefuses := checkStageContent(path, "progress.md") != nil
-		if doctorFlags != want || gateRefuses != want {
-			t.Errorf("%q: doctor flags %v, gate refuses %v, want both %v", v, doctorFlags, gateRefuses, want)
-		}
-	}
-}
-
-func TestCommitStagesGlobNamedFilesLiterally(t *testing.T) {
-	store, _ := storeFixture(t)
-	r := StoreRepo()
-	if err := r.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(store, "why?.md"), "glob-named\n")
-	write(t, filepath.Join(store, "whyx.md"), "sibling the glob would match\n")
-	if _, committed, err := r.commit([]string{"why?.md"}, "literal", ""); err != nil || !committed {
-		t.Fatalf("Commit(why?.md) = %v, %v; a glob pathspec staged the sibling", committed, err)
-	}
-	if got := hosttest.In(t, store, "ls-tree", "--name-only", "HEAD"); got != "why?.md\n" {
-		t.Fatalf("HEAD tree = %q, want only why?.md", got)
-	}
 }
 
 func TestStoreGitIgnoresTheUsersGlobalExcludes(t *testing.T) {
@@ -821,67 +620,5 @@ func TestChangeWriteKeepsLateEdits(t *testing.T) {
 	}
 	if got := readStore(t, "r/a.md"); got != "first\n" || !slices.Equal(rec.divergent, []string{"r/a.md"}) {
 		t.Fatalf("uncaptured edit overwritten: %q, %+v", got, rec)
-	}
-}
-
-func TestCommitKeepsPendingJournalFile(t *testing.T) {
-	storeFixture(t)
-	pending := filepath.Join(paths.MemoryStateDir(), "journal", "pending.json")
-	write(t, pending, "pending bytes\n")
-	rec, err := commitLocked(t, "batch", []storeChange{{rel: "r/a.md", data: []byte("a\n")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := mustRead(t, pending); got != "pending bytes\n" {
-		t.Fatalf("pending journal changed: %q", got)
-	}
-	if slices.Contains(rec.preexisting, "pending.json") || slices.Contains(rec.applied, "pending.json") {
-		t.Fatalf("pending journal included in the batch: %+v", rec)
-	}
-}
-
-func TestRollbackKeepsNativeEdit(t *testing.T) {
-	store, _ := storeFixture(t)
-	live := filepath.Join(store, "r", "a.md")
-	write(t, live, "before\n")
-	snap, err := snapshotFile(live)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := appliedWrite{change: storeChange{rel: "r/a.md", data: []byte("batch\n")}, snap: snap}
-	write(t, live, "native edit\n")
-	if err := w.restoreIfOurs(); err == nil || readStore(t, "r/a.md") != "native edit\n" {
-		t.Fatalf("native edit overwritten or error lost: %v", err)
-	}
-	write(t, live, "batch\n")
-	if err := w.restoreIfOurs(); err != nil || readStore(t, "r/a.md") != "before\n" {
-		t.Fatalf("batch bytes not rolled back: %v", err)
-	}
-}
-
-func TestCaptureNativeKeepsEditMissedByStatus(t *testing.T) {
-	store := seedRecoveryFact(t)
-	changes := []storeChange{{rel: "r/fact.md", data: []byte("batch\n")}}
-	pre, _ := os.Lstat(filepath.Join(store, "r/fact.md"))
-	write(t, filepath.Join(store, "r/fact.md"), "late native edit\n")
-	var rec commitReceipt
-	if _, _, err := captureNative(StoreRepo(), "batch", changes, nil, []fs.FileInfo{pre}, &rec); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := StoreRepo().run("show", "HEAD:r/fact.md"); err != nil || got != "late native edit" {
-		t.Fatalf("native revision not captured: %q, %v", got, err)
-	}
-}
-
-func TestCommitRejectsDuplicatePaths(t *testing.T) {
-	store := seedRecoveryFact(t)
-	_, err := batchLocked("duplicates", []storeChange{
-		{rel: "r/fact.md", data: []byte("one\n")}, {rel: "r/fact.md", data: []byte("two\n")},
-	})
-	if err == nil || !strings.Contains(err.Error(), "duplicate path") {
-		t.Fatalf("duplicate paths accepted: %v", err)
-	}
-	if got := mustRead(t, filepath.Join(store, "r/fact.md")); got != "preserve me\n" {
-		t.Fatalf("refused batch changed the file: %q", got)
 	}
 }

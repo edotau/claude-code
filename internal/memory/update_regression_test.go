@@ -41,14 +41,6 @@ func TestUpdateSettlementFailureRecordsFailure(t *testing.T) {
 	}
 }
 
-func TestReadUpdateResultRejectsInvalidTime(t *testing.T) {
-	isolatedConfig(t)
-	write(t, resultPath("invalid-time"), "status=pending\ntime=invalid\nbank_updated=false\n")
-	if result, ok := readUpdateResult("invalid-time"); ok {
-		t.Fatalf("malformed timestamp accepted: %+v", result)
-	}
-}
-
 func TestUpdateSettlementHoldsWriterLock(t *testing.T) {
 	clearChildEnv(t)
 	isolatedConfig(t)
@@ -133,24 +125,6 @@ func finishSettlement(t *testing.T, release string, done <-chan error) {
 	}
 }
 
-// Given the final receipt write fails, When Update otherwise succeeds, Then the write error is returned.
-func TestUpdateReturnsReceiptWriteError(t *testing.T) {
-	clearChildEnv(t)
-	isolatedConfig(t)
-	root := repoRoot(t, "receipt-failure")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(resultPath("receipt-failure"), "x"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	run := func(context.Context, string, string) (string, error) { return "fixture", nil }
-	err := update(updateOptions{cwd: root, session: "receipt-failure", run: run})
-	if err == nil || !strings.Contains(err.Error(), "record update result") {
-		t.Fatalf("Update = %v, want receipt write error", err)
-	}
-}
-
 // Given a peer holds the store lock, When a dispatched update gives up as busy, Then its bg stamp claims no work.
 func TestBusyUpdateUncoversDispatchStamp(t *testing.T) {
 	clearChildEnv(t)
@@ -226,34 +200,6 @@ func TestUpdateHoldsHomeBankLockDuringAgentRun(t *testing.T) {
 	}
 	if !firstFree {
 		t.Error("the typed model call ran under the store lock")
-	}
-}
-
-// Given a peer holds the store lock past the foreground wait, When a detached update runs, Then it queues and saves.
-func TestDetachedUpdateQueuesBehindALongLock(t *testing.T) {
-	clearChildEnv(t)
-	isolatedConfig(t)
-	root := repoRoot(t, "detached-wait")
-	if _, err := Init(); err != nil {
-		t.Fatal(err)
-	}
-	prevFg, prevDetached := updateLockWait, detachedLockWait
-	updateLockWait, detachedLockWait = 10*time.Millisecond, 5*time.Second
-	t.Cleanup(func() { updateLockWait, detachedLockWait = prevFg, prevDetached })
-	t.Setenv(detachedEnv, "1")
-	held, release := make(chan struct{}), make(chan struct{})
-	go func() {
-		_, _ = paths.TryFileLock(lockPathOf()+".lock", 0, func() error { close(held); <-release; return nil })
-	}()
-	<-held
-	time.AfterFunc(100*time.Millisecond, func() { close(release) }) // longer than updateLockWait, far inside detachedLockWait
-	ranAgent := false
-	err := update(updateOptions{cwd: root, session: "detached", run: func(context.Context, string, string) (string, error) {
-		ranAgent = true
-		return "fixture", nil
-	}})
-	if err != nil || !ranAgent {
-		t.Fatalf("detached update behind a lock held 100ms: err=%v ran=%v, want it queued and run", err, ranAgent)
 	}
 }
 

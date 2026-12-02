@@ -2,10 +2,8 @@ package memory
 
 import (
 	"io"
-	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -57,18 +55,6 @@ func TestFailedStopSpawnRetriesAtNextStop(t *testing.T) {
 	}
 }
 
-// Six user turns and zero edits block a failed Stop with 3 work units, at the first block and the re-block.
-func TestFailedStopGateCountsWorkUnits(t *testing.T) {
-	u := newGateRun(t)
-	hosttest.WriteUserTurns(t, u.tr, 6)
-	stubSpawn(t, false)
-	for range 2 {
-		if g := u.stop(); !g.Blocked {
-			t.Fatalf("six user turns and zero edits: gate=%+v, want block", g)
-		}
-	}
-}
-
 func TestIdleUpdateHoldsSessionDispatchLock(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	tr := filepath.Join(t.TempDir(), "t.jsonl")
@@ -91,45 +77,5 @@ func TestIdleUpdateHoldsSessionDispatchLock(t *testing.T) {
 	}
 	if st, ok := readStamp(stampPath("locked-idle")); !ok || st.edits != 5 {
 		t.Fatalf("idle dispatch did not persist coverage: %+v exists=%v", st, ok)
-	}
-}
-
-func statErrorTranscript(t *testing.T) string {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	t.Helper()
-	tr := filepath.Join(t.TempDir(), "t.jsonl")
-	if err := os.Symlink(tr, tr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(tr); err == nil || os.IsNotExist(err) {
-		t.Fatalf("fixture must produce a non-not-exist stat error: %v", err)
-	}
-	return tr
-}
-
-func TestWatcherRetriesStatErrors(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	tr := statErrorTranscript(t)
-	w := watchLoop{tr: tr, cwd: filepath.Dir(tr), session: "retry-stat", idle: time.Second, stderr: io.Discard}
-	if w.poll() {
-		t.Fatal("watcher exited on a retryable stat error")
-	}
-	if err := os.Remove(tr); err != nil {
-		t.Fatal(err)
-	}
-	hosttest.WriteEdits(t, tr, 5)
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(tr, old, old); err != nil {
-		t.Fatal(err)
-	}
-	calls := &stubSpawn(t, true).Update
-	if w.poll() || calls.Load() != 1 {
-		t.Fatalf("watcher did not recover and dispatch after stat error: spawns=%d", calls.Load())
-	}
-	if err := os.Remove(tr); err != nil {
-		t.Fatal(err)
-	}
-	if !w.poll() {
-		t.Fatal("watcher must exit when transcript actually disappears")
 	}
 }

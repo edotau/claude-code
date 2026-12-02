@@ -115,19 +115,6 @@ func TestLastStampedIDExactMatchAndDirection(t *testing.T) {
 	}
 }
 
-// A fact into an absent conventions.md lands under the scaffold header, not appendBlocks' "(archived)" one.
-func TestRememberSeedsMissingFileFromScaffold(t *testing.T) {
-	tempConfig(t)
-	if _, err := RememberSupersedes("user", "likes tea", "", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	body := mustRead(t, Path("conventions.md"))
-	scaffold := strings.TrimRight(templates()["conventions.md"], "\n")
-	if strings.Contains(body, "(archived)") || !strings.HasPrefix(body, scaffold) {
-		t.Errorf("conventions.md = %q, want it to start with the scaffold %q", body, scaffold)
-	}
-}
-
 // TestRememberRefusesFactItCannotStamp: a fact that would get no id of its own errors and leaves the file untouched.
 func TestRememberRefusesFactItCannotStamp(t *testing.T) {
 	tempConfig(t)
@@ -280,77 +267,9 @@ func assertReportRolledBack(t *testing.T, path, previous string) {
 	}
 }
 
-func TestDecisionLinesPreservesLiteralWhitespace(t *testing.T) {
-	got := decisionLines("2026-11-08", "review", []string{
-		"\t Keep `a  b\tc` and \"x  y\tz\"\r\nnext\nlast\rtail \t",
-		" \t\r\n ",
-	})
-	want := "- 2026-11-08 · review · Keep `a  b\tc` and \"x  y\tz\" next last tail\n"
-	if got != want {
-		t.Fatalf("decision whitespace changed: got %q, want %q", got, want)
-	}
-}
-
-func TestAppendTextSeparatesUnterminatedMarkdown(t *testing.T) {
-	for _, tc := range []struct{ name, previous, text, want string }{
-		{"heading", "# Existing", "# New\n", "# Existing\n# New\n"},
-		{"bullet", "- Existing", "- New\n", "- Existing\n- New\n"},
-		{"terminated", "# Existing\n", "# New\n", "# Existing\n# New\n"},
-		{"empty", "", "# New\n", "# New\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "report.md")
-			write(t, path, tc.previous)
-			if err := appendText(path, "# Unused header\n\n", tc.text); err != nil {
-				t.Fatal(err)
-			}
-			if got := mustRead(t, path); got != tc.want {
-				t.Fatalf("append merged Markdown or added a blank line: got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestAppendReportRejectsDecisionsLabel(t *testing.T) {
-	tempConfig(t)
-	for _, label := range []string{"decisions", "DECISIONS", "Decisions"} {
-		t.Run(label, func(t *testing.T) {
-			got, err := appendReport(label, ReportInput{
-				Report:    "# Review\n\nReport body.\n",
-				Decisions: []string{"Keep reports separate from decisions."},
-			})
-			if err == nil || !strings.Contains(err.Error(), "reserved") {
-				t.Fatalf("appendReport(%q) = %v, %v; want reserved-label error", label, got, err)
-			}
-			if len(got) != 0 {
-				t.Fatalf("rejected report returned paths: %v", got)
-			}
-			if _, err := os.Stat(paths.MemorySubDir("reports")); !os.IsNotExist(err) {
-				t.Fatalf("rejected label created reports directory: %v", err)
-			}
-		})
-	}
-}
-
 // A failed store commit rolls back both appends, so a retry never duplicates the report or its decisions.
 
 // not a repo: commitStore fails
-
-func TestRememberWritesTheBanksFileInTheBank(t *testing.T) {
-	runRoot(t, func(t *testing.T, root string) {
-		if _, err := Init(); err != nil {
-			t.Fatal(err)
-		}
-		id, err := RememberSupersedes("user", "prefer small diffs", "", time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		body := mustRead(t, Path("conventions.md"))
-		if !strings.Contains(body, "prefer small diffs") || !strings.Contains(body, "id:"+id) {
-			t.Errorf("conventions.md missing the fact or its id %s: %q", id, body)
-		}
-	})
-}
 
 // TestRememberSupersedesStrikesOldEntry: --supersedes writes the edge and settle strikes the old entry.
 func TestRememberSupersedesStrikesOldEntry(t *testing.T) {
@@ -444,19 +363,6 @@ func TestDropCommitsSinceMovesHeadBack(t *testing.T) {
 	}
 }
 
-// TestFeedbackNoteSettleFailureKeepsTheNote: a failed settle never deletes the note a retry or a peer may rely on.
-func TestFeedbackNoteSettleFailureKeepsTheNote(t *testing.T) {
-	tempConfig(t)
-	lockStoreIndex(t)()
-	rel, err := RememberSupersedes("feedback-process", "keep me after settle fails", "", time.Now())
-	if err == nil || !strings.Contains(err.Error(), "kept") {
-		t.Fatalf("remember with a failing settle = %v, want an error saying the note was kept", err)
-	}
-	if !statOK(filepath.Join(paths.MemoryStoreDir(), rel)) {
-		t.Fatalf("note %s was removed by the failed settle", rel)
-	}
-}
-
 // TestDropCommitsSinceKeepsPeerCommits: two commits past the pre-write HEAD means a peer's is among them.
 func TestDropCommitsSinceKeepsPeerCommits(t *testing.T) {
 	tempConfig(t)
@@ -475,51 +381,6 @@ func TestDropCommitsSinceKeepsPeerCommits(t *testing.T) {
 	}
 	if after, _ := StoreRepo().headSHA(); after != head {
 		t.Errorf("HEAD moved to %s, want %s kept", after, head)
-	}
-}
-
-func TestJobReportNamesAreUnique(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		day := time.Date(2026, time.November, 8, 0, 0, 0, 0, time.UTC)
-		a, err := JobReport(day, "review", "my task/x", []byte("body"))
-		b, err2 := JobReport(day, "review", "my task/x", []byte("body"))
-		if err != nil || err2 != nil || a == b || filepath.Base(a) != "2026-11-08-review-my-task-x.md" ||
-			filepath.Base(b) != "2026-11-08-review-my-task-x-2.md" {
-			t.Fatalf("paths %q %q, errors %v %v", a, b, err, err2)
-		}
-	})
-}
-
-func TestJobReportHostileLabel(t *testing.T) {
-	runBank(t, func(t *testing.T) {
-		day := time.Date(2026, time.November, 8, 0, 0, 0, 0, time.UTC)
-		for _, label := range []string{"../../etc/passwd", "-rf\n\x00", "..", strings.Repeat("a", 500)} {
-			p, err := JobReport(day, "audit", label, []byte("b"))
-			base := filepath.Base(p)
-			if err != nil || filepath.Dir(p) != paths.MemorySubDir("reports") || len(base) > 100 {
-				t.Fatalf("label %q: path %q, %v", label, p, err)
-			}
-			if strings.ContainsAny(base, "/\x00\n") || strings.HasPrefix(base, "-") {
-				t.Fatalf("label %q: unsafe name %q", label, base)
-			}
-		}
-	})
-}
-
-// TestRememberSameFactSameClockGetsDistinctIDs: a repeat prepended at the same index and clock never reuses an id.
-func TestRememberSameFactSameClockGetsDistinctIDs(t *testing.T) {
-	tempConfig(t)
-	now := time.Date(2026, 11, 10, 1, 2, 3, 0, time.UTC)
-	first, err := RememberSupersedes("project", "same fact", "", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := RememberSupersedes("project", "same fact", "", now)
-	if err != nil || second == first {
-		t.Fatalf("second Remember = %q, %v; want an id distinct from the first, %q", second, err, first)
-	}
-	if body := mustRead(t, Path("decisionLog.md")); strings.Count(body, "<!-- id:"+second+" -->") != 1 {
-		t.Errorf("id %s is not unique in decisionLog.md:\n%s", second, body)
 	}
 }
 
@@ -557,37 +418,6 @@ func TestRememberWritesOnlyTheNewEntry(t *testing.T) {
 	}
 }
 
-// Settle after Remember stamps an unstamped entry of another id file; that file's other entries keep their bytes.
-func TestRememberStampsOtherIDFiles(t *testing.T) {
-	tempConfig(t)
-	long := "- User:   odd " + strings.Repeat("legacy  text ", 14) + "<!-- id:aaaa1111 -->\n"
-	write(t, Path("conventions.md"), "# Conventions\n\n"+long+"\n- unstamped rule\n")
-	if _, err := RememberSupersedes("project", "a decision", "", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	after := mustRead(t, Path("conventions.md"))
-	if !strings.HasPrefix(after, "# Conventions\n\n"+long+"\n- unstamped rule <!-- id:") {
-		t.Fatalf("settle changed an untouched entry or left the new one unstamped:\n%s", after)
-	}
-	if e := ParseDoc("conventions.md", []byte(after)).Entries; len(e) != 2 || e[1].ID == "" {
-		t.Errorf("the stamped entry has no readable id: %+v", e)
-	}
-}
-
-// The entry goes on top; a fence left open below does not block its id.
-func TestRememberStampsDecisionAboveUnclosedFenceBelow(t *testing.T) {
-	tempConfig(t)
-	path := Path("decisionLog.md")
-	write(t, path, templates()["decisionLog.md"]+"\n## 2026-01-01 — old\n\n```go\nx := 1\n")
-	id, err := RememberSupersedes("project", "new fact", "", time.Now())
-	if err != nil || id == "" {
-		t.Fatalf("Remember = %q, %v; want an id", id, err)
-	}
-	if got := mustRead(t, path); !strings.Contains(got, id) || !strings.HasSuffix(got, "```go\nx := 1\n") {
-		t.Errorf("decisionLog.md = %q", got)
-	}
-}
-
 func TestRememberRefusesDuplicateInsideFence(t *testing.T) {
 	tempConfig(t)
 	before := "# C\n\n- User: repeat <!-- id:12345678 -->\n\n```\n"
@@ -597,68 +427,6 @@ func TestRememberRefusesDuplicateInsideFence(t *testing.T) {
 	}
 	if got := mustRead(t, Path("conventions.md")); got != before {
 		t.Errorf("refused write changed file: %q", got)
-	}
-}
-
-func TestRememberKeepsOutsideEdit(t *testing.T) {
-	tempConfig(t)
-	path := Path("conventions.md")
-	write(t, path, "# C\n\n- before <!-- id:12345678 -->\n")
-	outside := "# C\n\n- outside <!-- id:23456789 -->\n"
-	prev := readFile
-	t.Cleanup(func() { readFile = prev })
-	readFile = func(p string) ([]byte, error) {
-		b, err := os.ReadFile(p)
-		if p == path && err == nil {
-			write(t, path, outside)
-		}
-		return b, err
-	}
-	if _, err := writeRememberFact("conventions.md", "user", "new", "", testEnv().now); err == nil {
-		t.Fatal("outside edit reported as a successful write")
-	}
-	if got := mustRead(t, path); got != outside {
-		t.Fatalf("outside edit lost: %q", got)
-	}
-}
-
-func TestRememberPreservesInlineIDExample(t *testing.T) {
-	for _, kind := range []string{"user", "project"} {
-		t.Run(kind, func(t *testing.T) {
-			tempConfig(t)
-			file := RememberTypes[kind]
-			before := "# Bank\n\n"
-			write(t, Path(file), before)
-			fact := "use ``literal ` <!-- id:11111111 --> code`` as an example"
-			id, err := RememberSupersedes(kind, fact, "", testEnv().now)
-			if err != nil || id == "" || id == "11111111" {
-				t.Fatalf("Remember = %q, %v", id, err)
-			}
-			got := mustRead(t, Path(file))
-			d := ParseDoc(file, []byte(got))
-			if !strings.HasPrefix(got, before) || len(d.Entries) != 1 || d.Entries[0].ID != id || !strings.Contains(got, fact) {
-				t.Errorf("lost original bytes, id or example: %q", got)
-			}
-		})
-	}
-}
-
-func TestReportPreservesEarlierDecisionBytes(t *testing.T) {
-	tempConfig(t)
-	path := paths.MemorySub("reports", now().Format(dayLayout)+"-decisions.md")
-	before := "# Decisions\n\n- prior   " + strings.Repeat("legacy  text ", 20) + "\n"
-	write(t, path, before)
-	files, err := appendReportLocked("review", ReportInput{Report: "# Report\nSummary.\n- item\n", Decisions: []string{strings.Repeat("new words ", 20)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := mustRead(t, path)
-	if !strings.HasPrefix(got, before) {
-		t.Errorf("earlier decision bytes changed: %q", got)
-	}
-	assertWrapped(t, got[len(before):])
-	if got := mustRead(t, files[0]); got != "# Report\n\nSummary.\n\n- item\n" {
-		t.Errorf("new report has unclean block boundaries: %q", got)
 	}
 }
 

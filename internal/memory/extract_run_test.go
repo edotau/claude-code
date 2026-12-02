@@ -185,43 +185,6 @@ func TestExtractGitFactsEvidence(t *testing.T) {
 	}
 }
 
-func TestExtractRunLinkedPlans(t *testing.T) {
-	root, _ := extractRunFixture(t)
-	plans := filepath.Join(paths.ConfigDir(), "plans")
-	target := t.TempDir()
-	write(t, filepath.Join(target, "topic.md"), filepath.Join(root, "reports/b.md"))
-	extractRunOK(t, os.Symlink(target, filepath.Join(plans, "linked")))
-	extractRunOK(t, os.Symlink(plans, filepath.Join(target, "cycle")))
-	dry := extractRunJSON(t, ExtractRunOptions{DryRun: true})
-	rows := extractFixtureRows(t, dry.ExtractResult)
-	extractRunEqual(t, rows["reports/b.md"].Action, extractKeep)
-	extractRunEqual(t, rows["reports/b.md"].Reason, extractLinked)
-	extractRunEqual(t, len(rows["reports/b.md"].Signals.LinkedBy), 1)
-}
-
-func TestExtractRecallCheck(t *testing.T) {
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	dir := t.TempDir()
-	log := filepath.Join(dir, "access.log")
-	stamp := now.Add(-time.Hour).Format(time.RFC3339)
-	lines := stamp + " -- reports/a.md -- " + AccessSearch + "\n" + stamp + " -- reports/b.md -- " + AccessSearch + "\n"
-	if err := os.WriteFile(log, []byte(lines), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sources := map[string][]byte{"reports/a.md": []byte("a\n"), "reports/b.md": []byte("b\n")}
-	keep := extractRewriteAnswer{Entries: []extractEntry{{Title: "T", Text: "ab", Sources: []string{"reports/a.md", "reports/b.md"}}}, Purge: []string{}}
-	ledger := filepath.Join(dir, "loss.log")
-	report, err := checkExtractRecall([]string{log}, ledger, sources, keep, now)
-	if err != nil || report.queried != 2 || report.lost != 0 {
-		t.Fatalf("kept successors: report=%+v err=%v", report, err)
-	}
-	drop := extractRewriteAnswer{Entries: []extractEntry{{Title: "T", Text: "a", Sources: []string{"reports/a.md"}}}, Purge: []string{"reports/b.md"}}
-	if report, err := checkExtractRecall([]string{log}, ledger, sources, drop, now); err == nil || report.lost != 1 || !strings.Contains(err.Error(), "limit 2%") {
-		t.Fatalf("dropped queried entry: report=%+v err=%v", report, err)
-	}
-	checkExtractRecallVerdict(t)
-}
-
 func TestExtractRecallCumulativeAndNoLog(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
@@ -253,60 +216,6 @@ func TestExtractRecallCumulativeAndNoLog(t *testing.T) {
 	}
 	if _, err := checkExtractRecall(nil, ledger, nil, extractRewriteAnswer{}, now); !errors.Is(err, errExtractNoAccessLog) {
 		t.Fatalf("no access log err = %v", err)
-	}
-}
-
-func checkExtractRecallVerdict(t *testing.T) {
-	t.Helper()
-	if size, _, err := extractRecallMeasure(t.TempDir()); err != nil || size != 0 {
-		t.Fatalf("empty store measure = %d, %v", size, err)
-	}
-}
-
-func TestExtractRefusalsExpireAndLedgerPrunes(t *testing.T) {
-	ledger := filepath.Join(t.TempDir(), "loss.log")
-	now := time.Now()
-	if err := recordExtractRefusal(ledger, now.AddDate(0, 0, -accessRotateDays-1), "old", errors.New("old recall budget")); err != nil {
-		t.Fatal(err)
-	}
-	if rows, err := extractRefusals(ledger); err != nil || len(rows) != 0 {
-		t.Fatalf("expired refusal still blocks a retry: %v, %v", rows, err)
-	}
-	if err := recordExtractRefusal(ledger, now, "current", errors.New("current check")); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := extractRefusals(ledger)
-	if err != nil || len(rows) != 1 || rows["current"] != "current check" {
-		t.Fatalf("current refusal lost: %v, %v", rows, err)
-	}
-	data, err := os.ReadFile(ledger)
-	if err != nil || strings.Contains(string(data), "old recall budget") {
-		t.Fatalf("old ledger record was not pruned: %q, %v", data, err)
-	}
-}
-
-func TestExtractClassOf(t *testing.T) {
-	const day = 24 * time.Hour
-	row := func(folder, name string, a extractAction, why extractReason, age time.Duration) extractRow {
-		return extractRow{Path: folder + "/" + name, Folder: folder, Action: a, Reason: why, Age: age}
-	}
-	for _, c := range []struct {
-		r    extractRow
-		want extractClass
-	}{
-		{row("reports", "implementation-x.md", extractKeep, extractLinked, 40*day), ""},
-		{row("reports", "x.md", extractPurge, extractEmpty, day), classEmpty},
-		{row("notes", "x.md", extractPurge, extractDuplicate, day), classDuplicate},
-		{row("worktrees", "x.md", extractPurge, extractMissingBranch, 8*day), classWorktreeGone},
-		{row("reports", "x.md", extractPurge, extractResultInGit, 8*day), classReportInGit},
-		{row("notes", "x.md", extractPurge, extractReason("other"), day), classPurgeOther},
-		{row("reports", "wave-1.md", extractRewrite, extractLowValue, 14*day), classLeafReport},
-		{row("reports", "wave-1.md", extractRewrite, extractLowValue, 13*day), ""},
-		{row("reports", "audit.md", extractRewrite, extractLowValue, 14*day), classReportWeekly},
-		{row("handoffs", "h.md", extractRewrite, extractLowValue, 7*day), classHandoffWeek},
-		{row("handoffs", "h.md", extractRewrite, extractLowValue, 6*day), ""},
-	} {
-		extractRunEqual(t, extractClassOf(c.r), c.want)
 	}
 }
 

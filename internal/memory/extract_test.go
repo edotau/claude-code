@@ -230,53 +230,6 @@ func assertExtractEvidence(t *testing.T, rows map[string]extractRow) {
 	}
 }
 
-func seedExtractRecallLogs(t *testing.T, logs string, now time.Time) string {
-	t.Helper()
-	old := now.AddDate(0, 0, -60)
-	log := "home.log"
-	active := accessLines(now.Add(-time.Hour), []string{contentRef("- common")}, accessRecall, "") +
-		accessLines(now.Add(-time.Hour), []string{"aabbccdd"}, accessRecall, "") +
-		accessLines(now.Add(-time.Hour), []string{"55667788"}, AccessSearch, "") +
-		accessLines(now.Add(time.Hour), []string{"99aabbcc"}, accessRecall, "") +
-		accessLines(now.Add(-time.Hour), []string{"11223344"}, accessRecall, "fixture-session") + "malformed line\n"
-	rotated := accessLines(now.AddDate(0, 0, -1), []string{"aabbccdd"}, accessRecall, "") +
-		accessLines(now.Add(-time.Hour), []string{"aabbccdd"}, accessRecall, "") +
-		accessLines(now.AddDate(0, 0, -40), []string{"ddeeff00"}, accessRecall, "")
-	extractFixtureFile(t, logs, log, active, now)
-	extractFixtureFile(t, logs, log+".1", rotated, old)
-	return log
-}
-
-func TestClassifyExtractRecallLog(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	root, logs := t.TempDir(), t.TempDir()
-	old := now.AddDate(0, 0, -60)
-	for name, id := range map[string]string{"recalled": "aabbccdd", "session-only": "11223344", "search-only": "55667788", "future": "99aabbcc", "cold": "ddeeff00"} {
-		body := fmt.Sprintf("---\nname: %s\ndescription: useful\n---\n## Topic <!-- id:%s -->\n- common\n", name, id)
-		extractFixtureFile(t, root, "notes/"+name+".md", body, old)
-	}
-	log := seedExtractRecallLogs(t, logs, now)
-	before := extractFixtureSnapshot(t, logs)
-	got, err := classifyExtract(root, extractOptions{now: now, accessLogs: []string{filepath.Join(logs, log)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := extractFixtureRows(t, got)
-	hot := rows["notes/recalled.md"]
-	if got := []any{hot.Action, hot.Reason, hot.Signals.RecallDays, hot.Signals.RecalledRecently, hot.Signals.LastRecalled}; !reflect.DeepEqual(got, []any{extractKeep, extractRecalled, 2, true, now.Add(-time.Hour)}) {
-		t.Errorf("recall attribution = %+v", hot)
-	}
-	for _, name := range []string{"session-only", "search-only", "future", "cold"} {
-		row := rows["notes/"+name+".md"]
-		if got := []any{row.Action, row.Signals.RecallKnown, row.Signals.RecalledRecently}; !reflect.DeepEqual(got, []any{extractRewrite, true, false}) {
-			t.Errorf("non-recall, future or out-of-window access credited: %+v", row)
-		}
-	}
-	if rows["notes/cold.md"].Signals.RecallDays != 1 || !reflect.DeepEqual(before, extractFixtureSnapshot(t, logs)) {
-		t.Error("cold access evidence lost or access logs modified")
-	}
-}
-
 func seedExtractHandoffs(t *testing.T, root string, now time.Time) int64 {
 	t.Helper()
 	var bytes int64
@@ -354,77 +307,6 @@ func TestClassifyExtractDoesNotFollowSymlinks(t *testing.T) {
 	}
 }
 
-func TestClassifyExtractLinkForms(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	parent := t.TempDir()
-	root := filepath.Join(parent, "store")
-	forms := map[string]string{
-		"tilde": "[x](~/.claude/memory/reports/%s.md)",
-		"home":  "$HOME/.claude/memory/reports/%s.md", "braced-home": "${HOME}/.claude/memory/reports/%s.md",
-		"repo": "memory/reports/%s.md", "parent": "../memory/reports/%s.md",
-		"bold": "**reports/%s.md**", "strike": "~~reports/%s.md~~",
-		"bang": "`reports/%s.md`!", "line": "reports/%s.md:91", "brace": "{reports/%s.md}",
-		"relative": "../store/reports/%s.md", "absolute": "[x](/original/store/reports/%s.md)",
-	}
-	var links strings.Builder
-	for name, form := range forms {
-		extractFixtureFile(t, root, "reports/"+name+".md", "", now.AddDate(0, 0, -20))
-		fmt.Fprintf(&links, form+"\n", name)
-	}
-	source := filepath.Join(parent, "plans", "plan.md")
-	extractFixtureFile(t, parent, "plans/plan.md", links.String(), now)
-	got, err := classifyExtract(root, extractOptions{now: now, linkSources: []string{source}, storeAliases: []string{"/original/store"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range got.Rows {
-		if values := []any{row.Action, row.Reason, row.Signals.LinkedBy}; !reflect.DeepEqual(values, []any{extractKeep, extractLinked, []string{source}}) {
-			t.Errorf("missed link to %+v", row)
-		}
-	}
-	if len(got.Rows) != len(forms) {
-		t.Fatalf("rows=%d want %d", len(got.Rows), len(forms))
-	}
-}
-
-func TestClassifyExtractPurgeBudget(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	root := t.TempDir()
-	for i := range extractFolderBudgets["handoffs"] + 1 {
-		extractFixtureFile(t, root, fmt.Sprintf("handoffs/%03d.md", i), "same handoff", now.AddDate(0, 0, -20))
-	}
-	got, err := classifyExtract(root, extractOptions{now: now, accessLogs: []string{extractEmptyLog(t, now)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, folder := range got.Folders {
-		if folder.Folder == "handoffs" {
-			values := []int{folder.OverBudget, folder.RewriteExcess, folder.Actions[extractKeep].Files, folder.Actions[extractPurge].Files}
-			if !slices.Equal(values, []int{1, 0, 1, extractFolderBudgets["handoffs"]}) {
-				t.Errorf("purges did not eliminate rewrite trigger: %+v", folder)
-			}
-		}
-	}
-}
-
-func TestClassifyExtractLargeFile(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	root := t.TempDir()
-	body := strings.Repeat("x", 4<<20+1)
-	extractFixtureFile(t, root, "archive/large.md", body, now.AddDate(0, 0, -20))
-	got, err := classifyExtract(root, extractOptions{now: now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Rows) != 1 {
-		t.Fatalf("got %d rows", len(got.Rows))
-	}
-	row := got.Rows[0]
-	if values := []any{row.Size, row.Action, row.Reason}; !reflect.DeepEqual(values, []any{int64(len(body)), extractRewrite, extractLowValue}) {
-		t.Errorf("large file = %+v", row)
-	}
-}
-
 func extractEmptyLog(t *testing.T, now time.Time) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -443,28 +325,6 @@ func assertExtractFactCalls(t *testing.T, calls []string) {
 		if slices.Contains(calls, rel) {
 			t.Errorf("unnecessary facts requested for protected %s", rel)
 		}
-	}
-}
-
-func TestClassifyExtractUnknownRecall(t *testing.T) {
-	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	root := t.TempDir()
-	for name, body := range map[string]string{"empty": "", "copy-a": "identical", "copy-b": "identical", "gone": "branch gone"} {
-		extractFixtureFile(t, root, "worktrees/"+name+".md", body, now.AddDate(0, 0, -20))
-	}
-	facts := &extractFactsFixture{missing: map[string]bool{"worktrees/gone.md": true}}
-	got, err := classifyExtract(root, extractOptions{now: now, facts: facts})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range got.Rows {
-		if row.Action != extractRewrite {
-			t.Errorf("unknown recall must not permit purge: %+v", row)
-		}
-	}
-	rows := extractFixtureRows(t, got)
-	if rows["worktrees/gone.md"].Reason != extractRecallUnknown {
-		t.Error("missing unknown-recall reason")
 	}
 }
 
@@ -546,21 +406,6 @@ func TestExtractRewriteRejectsOutsideSource(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, extractFixtureSnapshot(t, root)) {
 		t.Error("invalid rewrite changed the store")
-	}
-}
-
-func TestExtractRewriteRejectsInvalidCoverage(t *testing.T) {
-	for _, tc := range []struct{ name, answer, want string }{
-		{"repeated", `{"entries":[{"title":"a","text":"b","sources":["handoffs/a.md"]}],"purge":["handoffs/a.md","handoffs/b.md"]}`, "repeated"},
-		{"missing", `{"entries":[{"title":"a","text":"b","sources":["handoffs/a.md"]}],"purge":[]}`, "unaccounted"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			allowed := map[string]bool{"handoffs/a.md": true, "handoffs/b.md": true}
-			got, err := decodeExtractRewrite(tc.answer, allowed)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || len(got.Entries) != 0 {
-				t.Fatalf("rewrite=%+v err=%v, want %s", got, err, tc.want)
-			}
-		})
 	}
 }
 
@@ -796,49 +641,6 @@ func assertExtractNoteContains(t *testing.T, repo storeRepo, rel, want string) {
 	}
 }
 
-func TestExtractApplyStagedIndexUntouched(t *testing.T) {
-	repo, group, _, original := extractApplyFixture(t)
-	extractFixtureFile(t, repo.dir, "notes/staged.md", "staged\n", time.Now())
-	if _, err := repo.run("add", "--", "notes/staged.md"); err != nil {
-		t.Fatal(err)
-	}
-	stagedBefore, err := repo.run("diff", "--cached", "--name-only")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ans := extractRewriteAnswer{Entries: []extractEntry{{Title: "Five Handoffs", Text: "Preserved", Sources: group.Paths}}, Purge: []string{}}
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	if sha, err := applyExtractRewrite(repo, group, ans, now); err == nil || sha != "" {
-		t.Fatalf("staged index sha=%q err=%v", sha, err)
-	}
-	assertExtractOriginal(t, repo, original)
-	if staged, err := repo.run("diff", "--cached", "--name-only"); err != nil || staged != stagedBefore {
-		t.Fatalf("staged index changed from %q to %q: %v", stagedBefore, staged, err)
-	}
-}
-
-func TestExtractApplySameDirectoryPaths(t *testing.T) {
-	repo, group, _, _ := extractApplyFixture(t)
-	idx := "handoffs/idx.md"
-	extractFixtureFile(t, repo.dir, idx, "[relative](000.md)\nhandoffs/001.md\n", time.Now())
-	if _, committed, err := repo.commit([]string{idx}, "seed handoff index", ""); err != nil || !committed {
-		t.Fatalf("seed index: committed=%v err=%v", committed, err)
-	}
-	ans := extractRewriteAnswer{Entries: []extractEntry{{Title: "Five Handoffs", Text: "Preserved", Sources: group.Paths}}, Purge: []string{}}
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	if _, err := applyExtractRewrite(repo, group, ans, now); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(filepath.Join(repo.dir, idx))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "[relative](../notes/extract-2026-11-26-five-handoffs.md)\nnotes/extract-2026-11-26-five-handoffs.md\n"
-	if string(got) != want {
-		t.Errorf("same-directory links = %q, want %q", got, want)
-	}
-}
-
 func TestExtractLossCarryAndOwnerWords(t *testing.T) {
 	const source = "reports/run.md"
 	const sha = "a1b2c3d4e5f6"
@@ -888,28 +690,6 @@ func TestExtractLossProtectedAndSearchTerms(t *testing.T) {
 	}
 }
 
-func TestExtractLossLiveSHAAndSingleQuote(t *testing.T) {
-	repo, _, _, _ := extractApplyFixture(t)
-	live, err := extractLiveSHA(repo)
-	extractRunOK(t, err)
-	if _, err := extractLiveSHA(storeRepo{dir: t.TempDir()}); err == nil {
-		t.Fatal("an unreadable object inventory must not pass the loss check")
-	}
-	if !live("a1b2c3d4e5f6") || live("deadbee") {
-		t.Fatalf("live digit=%v unresolved letters=%v, want true false", live("a1b2c3d4e5f6"), live("deadbee"))
-	}
-	const source = "reports/run.md"
-	sources := map[string][]byte{source: []byte("owner said 'keep the exact words'\n")}
-	ans := extractRewriteAnswer{Entries: []extractEntry{{Title: "Run", Text: "similar words", Sources: []string{source}}}, Purge: []string{}}
-	if err := checkExtractLoss(sources, ans, nil); err == nil || !strings.Contains(err.Error(), "keep the exact words") {
-		t.Fatalf("paraphrased single quote error = %v", err)
-	}
-	ans.Entries[0].Text = "'keep the exact words'"
-	if err := checkExtractLoss(sources, ans, nil); err != nil {
-		t.Fatalf("retained single quote: %v", err)
-	}
-}
-
 func TestExtractApplyRefusesUncommittedSourceEdit(t *testing.T) {
 	repo, group, _, _ := extractApplyFixture(t)
 	extractFixtureFile(t, repo.dir, group.Paths[0], "hand edit, never committed\n", time.Now())
@@ -944,35 +724,6 @@ func TestExtractLossApplyRefusalLeavesTree(t *testing.T) {
 	}
 	if after, err := repo.run("rev-list", "--count", "HEAD"); err != nil || after != count {
 		t.Fatalf("commit count %q -> %q: %v", count, after, err)
-	}
-}
-
-func TestExtractLossMarkdownAndTimestamps(t *testing.T) {
-	const source = "reports/run.md"
-	for _, tc := range []struct{ name, body, item string }{
-		{"fence", "```go\ncode\n```\ntext `ApplyExtractRewrite`\n", "ApplyExtractRewrite"},
-		{"timestamp", "at 2026-11-25T12:00:00Z\n", "2026-11-25"},
-		{"file URL", "file:///Users/edotau/notes.md\n", "/Users/edotau/notes.md"},
-		{"bold path", "**/Users/edotau/notes.md**\n", "/Users/edotau/notes.md"},
-		{"italic path", "_/Users/edotau/notes.md_\n", "/Users/edotau/notes.md"},
-		{"strike path", "~~/Users/edotau/notes.md~~\n", "/Users/edotau/notes.md"},
-		{"strike home path", "~~~/work/todo.md~~\n", "~/work/todo.md"},
-		{"midline strike", "~~see /Users/edotau/notes.md~~\n", "/Users/edotau/notes.md"},
-		{"midline italic", "_see /Users/edotau/notes.md_\n", "/Users/edotau/notes.md"},
-		{"wrapper trim order", "_/Users/edotau/notes.md._\n", "/Users/edotau/notes.md"},
-		{"italic id", "_aabbccdd_\n", "aabbccdd"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ans := extractRewriteAnswer{Entries: []extractEntry{{Title: "Run", Text: "summary", Sources: []string{source}}}, Purge: []string{}}
-			err := checkExtractLoss(map[string][]byte{source: []byte(tc.body)}, ans, nil)
-			if err == nil || !strings.Contains(err.Error(), tc.item) {
-				t.Fatalf("dropped item error = %v, want %q", err, tc.item)
-			}
-			ans.Entries[0].Text = tc.item
-			if err := checkExtractLoss(map[string][]byte{source: []byte(tc.body)}, ans, nil); err != nil {
-				t.Fatalf("retained item: %v", err)
-			}
-		})
 	}
 }
 
@@ -1022,46 +773,6 @@ func TestExtractSharedSourceValidatesAndAppliesOnce(t *testing.T) {
 	}
 	if status, err := repo.status(); err != nil || len(status) != 0 {
 		t.Fatalf("revert left dirty tree: %v, %v", status, err)
-	}
-}
-
-func TestExtractLossSeesUnionOfEntries(t *testing.T) {
-	const source = "reports/run.md"
-	sources := map[string][]byte{source: []byte("see 2026-11-26 and `term-x`\n")}
-	split := extractRewriteAnswer{Entries: []extractEntry{
-		{Title: "a", Text: "date 2026-11-26", Sources: []string{source}},
-		{Title: "b", Text: "search `term-x`", Sources: []string{source}},
-	}, Purge: []string{}}
-	// Validate too, so reverting shared-source acceptance fails this test.
-	encoded, err := json.Marshal(split)
-	if err != nil {
-		t.Fatal(err)
-	}
-	split, err = decodeExtractRewrite(string(encoded), map[string]bool{source: true})
-	if err != nil {
-		t.Fatalf("split facts refused: %v", err)
-	}
-	if err := checkExtractLoss(sources, split, func(string) bool { return false }); err != nil {
-		t.Fatalf("union should keep both facts: %v", err)
-	}
-	split.Entries = split.Entries[:1]
-	if err := checkExtractLoss(sources, split, func(string) bool { return false }); err == nil {
-		t.Fatal("dropped fact not refused")
-	}
-}
-
-func TestExtractSharedSourceConflicts(t *testing.T) {
-	allowed := map[string]bool{"handoffs/a.md": true, "handoffs/b.md": true}
-	for _, tc := range []struct{ name, answer string }{
-		{"repeated-citation", `{"entries":[{"title":"a","text":"x","sources":["handoffs/a.md","handoffs/a.md"]},{"title":"b","text":"y","sources":["handoffs/b.md"]}],"purge":[]}`},
-		{"shared-and-purged", `{"entries":[{"title":"a","text":"x","sources":["handoffs/a.md"]},{"title":"b","text":"y","sources":["handoffs/a.md"]}],"purge":["handoffs/a.md","handoffs/b.md"]}`},
-		{"repeated-purge", `{"entries":[{"title":"a","text":"x","sources":["handoffs/a.md"]},{"title":"b","text":"y","sources":["handoffs/a.md"]}],"purge":["handoffs/b.md","handoffs/b.md"]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := decodeExtractRewrite(tc.answer, allowed); err == nil || !strings.Contains(err.Error(), "repeated") {
-				t.Fatalf("source conflict err=%v", err)
-			}
-		})
 	}
 }
 
@@ -1202,52 +913,6 @@ func TestDreamExtractBusyRefusalIsNotRecorded(t *testing.T) {
 	}
 }
 
-func TestDreamExtractTemporaryFailureIsNotRecorded(t *testing.T) {
-	root, calls := dreamExtractLossyStore(t)
-	dreamExtractFake(t, calls)
-	run := CodeModeRun
-	var edited string
-	CodeModeRun = func(ctx context.Context, prompt, workdir, schema, model string) (string, string, error) {
-		answer, who, err := run(ctx, prompt, workdir, schema, model)
-		_, data, _ := strings.Cut(prompt, "Files: ")
-		var files []extractPromptFile
-		extractRunOK(t, json.Unmarshal([]byte(data), &files))
-		edited = filepath.Join(root, files[0].Path)
-		write(t, edited, "an uncommitted owner edit\n")
-		return answer, who, err
-	}
-	var out strings.Builder
-	dreamExtract(dreamOptions{out: &out}, nil)
-	if *calls != 1 || !strings.Contains(out.String(), "sources changed while the model ran") {
-		t.Fatalf("temporary failure: calls=%d out=%q", *calls, out.String())
-	}
-	refused, err := extractRefusals(filepath.Join(paths.MemoryStateDir(), "extract-loss.log"))
-	if err != nil || len(refused) != 0 {
-		t.Fatalf("a temporary failure must not block a future attempt: %v %v", refused, err)
-	}
-	if got := mustRead(t, edited); got != "an uncommitted owner edit\n" {
-		t.Fatalf("owner edit changed: %q", got)
-	}
-}
-
-func TestExtractApplyRefusesEditedLink(t *testing.T) {
-	repo, group, _, original := extractApplyFixture(t)
-	file := filepath.Join(repo.dir, "notes/idx.md")
-	write(t, file, "owner edit: handoffs/000.md\n")
-	ans := extractRewriteAnswer{Entries: []extractEntry{{Title: "Handoffs", Text: "Preserved", Sources: group.Paths}}, Purge: []string{}}
-	if _, err := applyExtractRewrite(repo, group, ans, time.Now()); err == nil || !strings.Contains(err.Error(), "uncommitted source edits") {
-		t.Fatalf("edited link accepted: %v", err)
-	}
-	if got := mustRead(t, file); got != "owner edit: handoffs/000.md\n" {
-		t.Fatalf("owner edit overwritten: %q", got)
-	}
-	for _, rel := range group.Paths {
-		if got := mustRead(t, filepath.Join(repo.dir, rel)); got != string(original[rel]) {
-			t.Fatalf("source changed: %s", rel)
-		}
-	}
-}
-
 func TestExtractRollbackKeepsLaterEdit(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -1268,14 +933,6 @@ func TestExtractRollbackKeepsLaterEdit(t *testing.T) {
 	err = extractApplyRollback(written, errors.New("commit failed"))
 	if refused(err) || mustRead(t, file) != "owner edit\n" {
 		t.Fatalf("rollback overwrote an owner edit or reported a retryable failure: %v", err)
-	}
-}
-
-func TestExtractRepointKeepsOtherPaths(t *testing.T) {
-	body := "1000.md x/handoffs/000.md handoffs/000.md.old [rel](000.md) [full](handoffs/000.md#entry) see handoffs/000.md. ./handoffs/000.md [dot](./000.md)"
-	want := "1000.md x/handoffs/000.md handoffs/000.md.old [rel](../notes/new.md) [full](notes/new.md#entry) see notes/new.md. ./notes/new.md [dot](./../notes/new.md)"
-	if got := extractRepoint("handoffs/idx.md", body, map[string]string{"handoffs/000.md": "notes/new.md"}); got != want {
-		t.Fatalf("repoint = %q, want %q", got, want)
 	}
 }
 

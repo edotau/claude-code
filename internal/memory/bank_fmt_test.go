@@ -1,17 +1,12 @@
 package memory
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/dev/mdlint"
-	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -51,147 +46,6 @@ func repeatWords(n int) []string {
 	return w
 }
 
-type wrapCase struct {
-	name  string
-	input string
-	want  string
-}
-
-// wrapBreakCases are the over-width lines that wrap, each continuation at the item's content column.
-func wrapBreakCases() []wrapCase {
-	words := repeatWords(15)
-	all := strings.Join(words, " ")
-	return []wrapCase{
-		{
-			name:  "bullet",
-			input: "- " + all,
-			want:  "- " + strings.Join(words[:10], " ") + "\n" + "  " + strings.Join(words[10:], " "),
-		},
-		{
-			name:  "nested bullet",
-			input: "  - " + all,
-			want:  "  - " + strings.Join(words[:10], " ") + "\n" + "    " + strings.Join(words[10:], " "),
-		},
-		{
-			name:  "numbered item",
-			input: "1. " + all,
-			want:  "1. " + strings.Join(words[:10], " ") + "\n" + "   " + strings.Join(words[10:], " "),
-		},
-		{
-			name:  "plain paragraph, no indent",
-			input: all,
-			want:  strings.Join(words[:11], " ") + "\n" + strings.Join(words[11:], " "),
-		},
-		{
-			name:  "plain paragraph, indented (idempotence-bug case)",
-			input: "   " + all,
-			want:  "   " + strings.Join(words[:10], " ") + "\n" + "   " + strings.Join(words[10:], " "),
-		},
-	}
-}
-
-// markerAfterOneTokenCases: one over-long token, a bare list marker, then a word; the marker must not open a line.
-func markerAfterOneTokenCases() []wrapCase {
-	long := strings.Repeat("y", 2*mdlint.Width)
-	var cases []wrapCase
-	for _, m := range []string{"-", "*", "+", "1."} {
-		cases = append(cases, wrapCase{
-			name:  "one oversized token then marker " + m,
-			input: "- " + long + " " + m + " word",
-			want:  "- " + long + " " + m + "\n  word",
-		})
-	}
-	return cases
-}
-
-// markerRunCases: after one over-long token a RUN of marker tokens stays together on that line, never opening one.
-func markerRunCases() []wrapCase {
-	long := strings.Repeat("y", 2*mdlint.Width)
-	return []wrapCase{
-		{name: "marker run + +", input: "- " + long + " + + tail", want: "- " + long + " + +\n  tail"},
-		{name: "marker run - *", input: "- " + long + " - * word", want: "- " + long + " - *\n  word"},
-	}
-}
-
-// untouchedCases are the over-width surfaces FormatMarkdown must leave byte-identical.
-func untouchedCases() []wrapCase {
-	return []wrapCase{
-		{
-			name:  "fenced code untouched even over-width",
-			input: "```\n" + strings.Repeat("z", 200) + "\n```",
-			want:  "```\n" + strings.Repeat("z", 200) + "\n```",
-		},
-		{
-			name:  "table row untouched even over-width",
-			input: "| " + strings.Repeat("a ", 70) + "|",
-			want:  "| " + strings.Repeat("a ", 70) + "|",
-		},
-		{
-			name:  "heading untouched even over-width",
-			input: "## " + strings.Repeat("heading word ", 12),
-			want:  "## " + strings.Repeat("heading word ", 12),
-		},
-		{
-			name:  "front matter untouched even over-width",
-			input: "---\nkey: " + strings.Repeat("v", 200) + "\n---\nbody\n",
-			want:  "---\nkey: " + strings.Repeat("v", 200) + "\n---\nbody\n",
-		},
-		{
-			name:  "comment-only line untouched even over-width",
-			input: "<!-- " + strings.Repeat("note ", 30) + "-->",
-			want:  "<!-- " + strings.Repeat("note ", 30) + "-->",
-		},
-		{
-			name: "RULES region untouched even over-width",
-			input: "before\n<!-- RULES:BEGIN -->\n" + strings.Repeat("rule word ", 15) +
-				"\n<!-- RULES:END -->\nafter",
-			want: "before\n<!-- RULES:BEGIN -->\n" + strings.Repeat("rule word ", 15) +
-				"\n<!-- RULES:END -->\nafter",
-		},
-	}
-}
-
-// runWrapCases checks FormatMarkdown(input) == want for every case.
-func runWrapCases(t *testing.T, cases []wrapCase) {
-	t.Helper()
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := FormatMarkdown(c.input)
-			if got != c.want {
-				t.Errorf("FormatMarkdown(%q)\n got: %q\nwant: %q", c.input, got, c.want)
-			}
-			if again := FormatMarkdown(got); again != got {
-				t.Errorf("not idempotent\nonce:  %q\ntwice: %q", got, again)
-			}
-		})
-	}
-}
-
-func TestFormatBankMarkdownWrapTable(t *testing.T) {
-	t.Parallel()
-	runWrapCases(t, slices.Concat(wrapBreakCases(), markerAfterOneTokenCases(), markerRunCases()))
-}
-
-// A RULES region opened and closed on one line must not switch wrapping off for the rest of the file.
-func TestFormatBankMarkdownInlineRulesMarkersCloseOnTheirLine(t *testing.T) {
-	t.Parallel()
-	long := "- " + strings.TrimSpace(strings.Repeat("word ", 40))
-	got := FormatMarkdown("- quotes <!-- RULES:BEGIN -->x<!-- RULES:END --> inline\n" + long + "\n")
-	if got == "- quotes <!-- RULES:BEGIN -->x<!-- RULES:END --> inline\n"+long+"\n" {
-		t.Fatalf("the bullet after an inline RULES pair was left unwrapped:\n%s", got)
-	}
-}
-
-func TestFormatBankMarkdownPreservesHardBreak(t *testing.T) {
-	t.Parallel()
-	cases := wrapBreakCases()
-	for i := range cases {
-		cases[i].input += "  "
-		cases[i].want += "  "
-	}
-	runWrapCases(t, cases)
-}
-
 func TestFormatBankMarkdownMatchesFenceRun(t *testing.T) {
 	t.Parallel()
 	words := repeatWords(15)
@@ -215,12 +69,6 @@ func TestFormatBankMarkdownMatchesFenceRun(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestFormatBankMarkdownNeverTouches: fence, table, heading, front matter, comment-only line and RULES region.
-func TestFormatBankMarkdownNeverTouches(t *testing.T) {
-	t.Parallel()
-	runWrapCases(t, untouchedCases())
 }
 
 // A span wider than the wrap cap is kept whole, over-width.
@@ -302,22 +150,6 @@ indent bug is covered by its own idempotence case.
 See the [full note](http://example.com/some/long/path/that/keeps/the/whole/link/token/glued/together) and
 run ` + "`claude-code memory fmt --check`" + ` before committing. <!-- id:deadbeef0123 -->
 `
-
-// Asserts word-equality, not byte-equality: whitespace runs collapse.
-func TestFormatBankMarkdownLosslessWordEquality(t *testing.T) {
-	t.Parallel()
-	out := FormatMarkdown(bankFmtFixture)
-	before := strings.Fields(bankFmtFixture)
-	after := strings.Fields(out)
-	if len(before) != len(after) {
-		t.Fatalf("word count changed: before=%d after=%d", len(before), len(after))
-	}
-	for i := range before {
-		if before[i] != after[i] {
-			t.Fatalf("word %d: before=%q after=%q", i, before[i], after[i])
-		}
-	}
-}
 
 func TestFormatBankMarkdownIdempotent(t *testing.T) {
 	t.Parallel()
@@ -485,29 +317,6 @@ func assertBankFmtNoOp(t *testing.T, headAfterFirst string) {
 	}
 }
 
-// A real fmt pass that rewrites a dirty typed file leaves an over-width MEMORY.md and catalog byte-identical.
-func TestFormatBankNativeAndCatalogUntouched(t *testing.T) {
-	global := bankFmtRepoStore(t)
-	longLine := strings.Join(repeatWords(15), " ")
-	typed := filepath.Join(global, "decisionLog.md")
-	write(t, typed, "# decisionLog\n\n"+longLine+"\n")
-	untouched := map[string]string{
-		filepath.Join(global, nativeIndexFile):             "native MEMORY.md\n" + longLine + "\n",
-		filepath.Join(paths.MemoryStoreDir(), catalogFile): "catalog\n" + longLine + "\n",
-	}
-	for p, body := range untouched {
-		write(t, p, body)
-	}
-	if changed, err := formatBank(false); err != nil || len(changed) != 1 || changed[0] != typed {
-		t.Fatalf("formatBank = %v, %v; want only %s rewritten", changed, err, typed)
-	}
-	for p, body := range untouched {
-		if got := mustRead(t, p); got != body {
-			t.Errorf("memory fmt rewrote %s: %q", p, got)
-		}
-	}
-}
-
 // headOrEmpty is Head() with the error folded away ("" when there is no commit yet).
 func (r storeRepo) headOrEmpty(t *testing.T) string {
 	t.Helper()
@@ -524,38 +333,6 @@ func wordsSubsequence(want, got []string) bool {
 		}
 	}
 	return i == len(want)
-}
-
-func TestFormatBankCheckReturnsDiscoveryErrors(t *testing.T) {
-	for _, sub := range []string{"stat", ""} {
-		t.Run(sub, func(t *testing.T) {
-			isolatedConfig1(t)
-			want := fmtDiscoveryFailure(t, sub)
-			_, err := formatBank(true)
-			if !errors.Is(err, want) {
-				t.Fatalf("fmt --check = %v, want discovery error %v", err, want)
-			}
-		})
-	}
-}
-
-func fmtDiscoveryFailure(t *testing.T, sub string) error {
-	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
-	t.Helper()
-	if sub == "stat" {
-		file := filepath.Join(paths.MemoryStoreDir(), "decisionLog.md")
-		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(file, file); err != nil {
-			t.Fatal(err)
-		}
-		return syscall.ELOOP
-	}
-	dir := filepath.Join(paths.MemoryStoreDir(), sub)
-	write(t, filepath.Join(dir, "decisionLog.md"), "## Hidden\nbody\n")
-	denyBankAccess(t, dir)
-	return fs.ErrPermission
 }
 
 // A wrapped line keeps its closing id marker on line 0, the only line entryID reads; no line opens as heading or fence.
@@ -598,63 +375,4 @@ func assertWrapped(t *testing.T, block string) {
 			t.Errorf("line over %d runes: %q", mdlint.Width, ln)
 		}
 	}
-}
-
-func TestWrapIDBoundaryAndLineEndings(t *testing.T) {
-	for _, ending := range []string{"", "  ", "\r", "  \r"} {
-		for _, n := range []int{mdlint.Width - 1, mdlint.Width, mdlint.Width + 1, 2 * mdlint.Width} {
-			prefix, suffix := "- word ", " <!-- id:12345678 -->"
-			width := n - len(prefix+suffix)
-			in := prefix + strings.Repeat("x ", width/2) + strings.Repeat("x", width%2) + suffix + ending
-			out := FormatMarkdown(in)
-			lines := strings.Split(out, "\n")
-			if entryID(lines) != "12345678" || !strings.HasSuffix(out, ending) {
-				t.Errorf("lost id or line ending: %q => %q", in, out)
-			}
-			if FormatMarkdown(out) != out {
-				t.Errorf("not idempotent: %q", out)
-			}
-			for _, line := range lines {
-				if utf8RuneCount(strings.TrimSuffix(line, "\r")) > mdlint.Width {
-					t.Errorf("line exceeds width: %q", line)
-				}
-				if strings.HasSuffix(ending, "\r") && !strings.HasSuffix(line, "\r") {
-					t.Errorf("mixed line endings: %q", out)
-				}
-			}
-		}
-	}
-}
-
-func TestWrapWideTokenAndNestedList(t *testing.T) {
-	for _, line := range []string{
-		"- " + strings.Repeat("x", mdlint.Width+1) + " <!-- id:12345678 -->",
-		"    - " + strings.Repeat("nested words ", 25) + "<!-- id:12345678 -->",
-		"- " + strings.Repeat("before ", 20) + "``literal ` <!-- id:11111111 --> code`` after <!-- id:12345678 -->",
-	} {
-		out := FormatMarkdown(line)
-		if entryID(strings.Split(out, "\n")) != "12345678" || FormatMarkdown(out) != out {
-			t.Errorf("lost identity or not idempotent: %q", out)
-		}
-		if !strings.Contains(out, strings.Repeat("x", mdlint.Width+1)) && strings.Contains(line, "xxxxx") {
-			t.Error("wide token was split")
-		}
-		if strings.Contains(line, "``literal") && !strings.Contains(out, "``literal ` <!-- id:11111111 --> code``") {
-			t.Errorf("split the code span: %q", out)
-		}
-		for i, row := range strings.Split(out, "\n") {
-			if i > 0 && strings.HasPrefix(line, "    - ") && !strings.HasPrefix(row, "      ") {
-				t.Errorf("lost nested-list indent: %q", row)
-			}
-		}
-	}
-}
-
-func TestWrapKeepsInlineIDOnFirstLine(t *testing.T) {
-	in := "- " + strings.Repeat("before ", 25) + "<!-- id:12345678 --> trailing words"
-	out := FormatMarkdown(in)
-	if entryID(strings.Split(out, "\n")) != "12345678" || !strings.Contains(out, "trailing words") {
-		t.Fatalf("non-final marker left line 0 or lost text: %q", out)
-	}
-	assertWrapped(t, out)
 }

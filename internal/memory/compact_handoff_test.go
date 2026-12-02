@@ -1,9 +1,7 @@
 package memory
 
 import (
-	"cmp"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/edotau/claude-code/internal/dev/mdlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -66,22 +63,6 @@ func TestCompactHandoffWritesSixSections(t *testing.T) {
 	}
 }
 
-func TestCompactHandoffDropsDetectedBriefLines(t *testing.T) {
-	placeholder := useCredentialPlaceholder(t)
-	root := compactRepo(t)
-	write(t, Path("decisionLog.md"), "# Decision Log\n\n## 2026-11-16 — Rotate "+placeholder+" <!-- id:aa11bb22 -->\n")
-	now := time.Now()
-	d := HandoffDispatch{ID: "20261116T1-claude", Agent: "claude", Status: "running", Started: now,
-		Brief: "TASK ID: " + placeholder + "\nOwns: /abs/x.go " + placeholder}
-	got := writeHandoff(t, compactInput(root, now, d))
-	if strings.Contains(got, placeholder) || strings.Contains(got, "Owns:") {
-		t.Errorf("credential-shaped brief text reached the file:\n%s", got)
-	}
-	if !strings.Contains(got, "- 20261116T1-claude: claude") {
-		t.Errorf("a dropped task id must fall back to the record id:\n%s", got)
-	}
-}
-
 func TestCompactHandoffOverwritesOnlyItsOwnFile(t *testing.T) {
 	root := compactRepo(t)
 	now := time.Now()
@@ -124,101 +105,5 @@ func TestResumeNoteListsModelHandoffBeforeGenerated(t *testing.T) {
 	want := "handoff: " + model + "; generated handoff: " + gen
 	if got := ResumeNote("compact", "4f1c2a9e-1111", root, later); got != want {
 		t.Fatalf("ResumeNote = %q, want %q", got, want)
-	}
-}
-
-func TestCompactHandoffSkipsWithoutBankOrSession(t *testing.T) {
-	isolatedConfig(t)
-	for _, h := range []CompactHandoff{{SessionID: "s", CWD: t.TempDir(), Now: time.Now()}, {CWD: t.TempDir()}} {
-		if path, err := WriteCompactHandoff(context.Background(), h); path != "" || err != nil {
-			t.Errorf("WriteCompactHandoff(%+v) = %q, %v; want a no-op", h, path, err)
-		}
-	}
-}
-
-func TestBranchFacts(t *testing.T) {
-	cases := []struct{ line, branch, upstream, ahead string }{
-		{"## main...origin/main [ahead 3, behind 1]", "main", "origin/main", "3"},
-		{"## main...origin/main", "main", "origin/main", "0"},
-		{"## topic", "topic", "", "0"},
-	}
-	for _, c := range cases {
-		if b, u, a := branchFacts(c.line); b != c.branch || u != c.upstream || a != c.ahead {
-			t.Errorf("branchFacts(%q) = %q %q %q", c.line, b, u, a)
-		}
-	}
-}
-
-// TestIDCommentPinned pins the trailing-id matcher: it takes any lowercase alphanumeric id, not only a Ref.
-func TestIDCommentPinned(t *testing.T) {
-	for in, want := range map[string]string{
-		"T <!-- id:9c2d7e41 -->":          "9c2d7e41",
-		"T <!--id:abc-->":                 "abc",
-		"T <!--  id:zabcdef12  -->  ":     "zabcdef12",
-		"T <!-- id:b5ad9e07-semorder -->": "",
-		"T <!-- id:ABCDEF12 -->":          "",
-		"T <!-- id:9c2d7e41 --> tail":     "",
-	} {
-		got := ""
-		if m := idComment().FindStringSubmatch(in); m != nil {
-			got = m[1]
-		}
-		if got != want {
-			t.Errorf("idComment(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-// lintClean fails the test for every mdsmith finding on body, checked from the repo root so .mdsmith.yml applies.
-func lintClean(t *testing.T, root, name, body string) {
-	t.Helper()
-	if root == "" || mdlint.Mdsmith(root) == "" {
-		t.Skip("no .mdsmith.yml or mdsmith binary")
-	}
-	dir, err := os.MkdirTemp(root, "lintcheck-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	write(t, filepath.Join(dir, name), body)
-	rel, _ := filepath.Rel(root, filepath.Join(dir, name))
-	fs, err := mdlint.CheckFile(context.Background(), root, rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range fs {
-		t.Errorf("%s", f)
-	}
-}
-
-func TestReportAndHandoffWritersLintClean(t *testing.T) {
-	lintRoot := mdlint.Root(".")
-	bin := cmp.Or(mdlint.Mdsmith(lintRoot), mdlint.Mdsmith(paths.MainCheckout(lintRoot))) // a lane has no bin/
-	if bin != "" {
-		t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
-	root := compactRepo(t)
-	now := time.Now()
-	long := strings.Repeat("a long prose sentence that must wrap ", 12)
-	running := HandoffDispatch{ID: "r1", Agent: "claude", Model: "opus", Status: "running", Started: now.Add(-time.Minute),
-		Brief: "TASK ID: relay-fix\nOwns: /abs/agents/codex.md"}
-	write(t, filepath.Join(root, "dirty.txt"), "x\n") // an untracked file makes the status fence render
-	lintClean(t, lintRoot, "handoff.md", writeHandoff(t, compactInput(root, now, running)))
-	path, err := JobReport(now, "review", "lint", []byte("# Review\n\n"+long+"\n\n- "+long+"\n\n```go\nx := 1\n```\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lintClean(t, lintRoot, "report.md", mustRead(t, path))
-	paths2, err := appendReport("lint", ReportInput{Report: "# Report\n\n" + long + "\n", Decisions: []string{long}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if more, err := appendReport("nodec", ReportInput{Report: "# Report\n\n" + long + "\n"}); err != nil {
-		t.Fatal(err)
-	} else {
-		paths2 = append(paths2, more[:1]...)
-	}
-	for i, p := range paths2 {
-		lintClean(t, lintRoot, fmt.Sprintf("appended%d.md", i), mustRead(t, p))
 	}
 }

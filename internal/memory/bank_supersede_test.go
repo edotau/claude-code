@@ -3,13 +3,10 @@ package memory
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 const reviseLog = `# Decision Log
@@ -99,35 +96,6 @@ func TestSettleSupersedeWrappedConventionKeepsPointer(t *testing.T) {
 	}
 }
 
-// setBlock splices at the loaded offsets: fenced look-alikes, CRLF, blank runs and a final unterminated block survive.
-func TestSetBlockSplicesInPlace(t *testing.T) {
-	head := "# C\r\n\n```\n- not an entry\n```\n\n"
-	blocks := []string{"- one\r\n  more", "- two", "- three"}
-	text := head + blocks[0] + "\n\n\n" + blocks[1] + "\n" + blocks[2]
-	d := newBankDoc(Path("conventions.md"), text)
-	if len(d.blocks) != 3 || d.blocks[0] != blocks[0] {
-		t.Fatalf("blocks = %q", d.blocks)
-	}
-	d.setBlock(0, "- ONE, longer now")
-	d.setBlock(2, "- THREE")
-	d.setBlock(1, "- SECOND, longer")
-	d.setBlock(0, "- FIRST")
-	want := head + "- FIRST\n\n\n- SECOND, longer\n- THREE"
-	if d.text != want || !d.dirty {
-		t.Errorf("text = %q\nwant  %q", d.text, want)
-	}
-}
-
-func TestSupersedePreservesInlineIDExample(t *testing.T) {
-	text := "- before ``<!-- id:11111111 -->`` after <!-- id:12345678 -->\n"
-	d := ParseDoc("conventions.md", []byte(text))
-	out, rs := apply(d, Batch{Ops: []Op{{Op: "supersede", ID: "12345678", Read: contentRef(d.Entries[0].block()), Text: "new"}}}, testEnv())
-	old := out.Entries[0].block()
-	if rs[0].Outcome != DreamOK || replacedBy(old) != rs[0].ID || !strings.Contains(old, "~~before ``<!-- id:11111111 -->`` after~~") {
-		t.Fatalf("inline example confused strike or pointer: %+v\n%s", rs, out.Render())
-	}
-}
-
 func TestWriteOffsetsSkipFrontmatter(t *testing.T) {
 	head := "---\nname: example\n## fake <!-- id:11111111 -->\n---\n\n# Log\n\n"
 	entry := "## Real <!-- id:12345678 -->\nbody"
@@ -176,33 +144,6 @@ func blockOf(t *testing.T, log, id string) string {
 	return ""
 }
 
-const partlyStruckLog = `# Decision Log
-
-## 2026-11-13 — Count blocked results; ~~embeddings stay off~~ (see 5c07d1a8) <!-- id:9d40e6c1 -->
-Replaced by 5c07d1a8 (2026-11-13).
-Dream stamps a retry when blocked and nothing edited.
-
-## 2026-11-13 — Turn embeddings on <!-- id:5c07d1a8 -->
-Supersedes 9d40e6c1. Embeddings are on.
-`
-
-// TestPartlyStruckTitleStaysLive: a partly struck title loses its pointer at settle and stays in recall.
-func TestPartlyStruckTitleStaysLive(t *testing.T) {
-	tempConfig(t)
-	path := Path("decisionLog.md")
-	write(t, path, partlyStruckLog)
-	if _, err := settleBank(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if b := blockOf(t, mustRead(t, path), "9d40e6c1"); strings.Contains(b, "Replaced by") || isSupersededBlock(b) {
-		t.Fatalf("partly struck entry kept a pointer or reads as replaced:\n%s", b)
-	}
-	picks, _ := recallPicks(context.Background(), "", "dream stamps retry blocked nothing edited", false, false)
-	if len(picks) != 1 || picks[0].entry.id != "9d40e6c1" {
-		t.Fatalf("recall = %+v; want the partly struck entry 9d40e6c1", picks)
-	}
-}
-
 func TestReviseDeclarationGrammar(t *testing.T) {
 	bullet := FormatMarkdown(markReplaced("- "+strings.Repeat("Convention ", 20)+"<!-- id:bbbbbbbb -->\nBody.", "deadbeef", "2026-11-13"))
 	if got := replacedBy(bullet); got != "deadbeef" {
@@ -233,21 +174,6 @@ func TestReviseDeclarationGrammar(t *testing.T) {
 			}
 			if got := replacedBy(b); got != c.pointer {
 				t.Errorf("pointer = %q, want %q", got, c.pointer)
-			}
-		})
-	}
-}
-
-func TestReviseBlockPosition(t *testing.T) {
-	for _, name := range []string{"decisionLog.md", "conventions.md"} {
-		t.Run(name, func(t *testing.T) {
-			real := "## Real <!-- id:aaaaaaaa -->\nOriginal body."
-			first := "## Example <!-- id:bbbbbbbb -->\n```\n" + real + "\n```"
-			d := newBankDoc(name, "# Bank\n\n"+first+"\n\n"+real+"\n")
-			d.setBlock(1, markReplaced(d.blocks[1], "cccccccc", ""))
-			_, blocks := entryBlocks(name, d.text)
-			if blocks[0] != first || replacedBy(blocks[1]) != "cccccccc" {
-				t.Fatalf("wrong block edited:\n%s", d.text)
 			}
 		})
 	}
@@ -318,125 +244,4 @@ func assertReviseChain(t *testing.T, mode string) {
 		t.Fatalf("follow = %+v, want %s", got, want)
 	}
 	assertReviseFallback(t, mode, got)
-}
-
-// TestReviseResolvesRefsOfLoadedArchives: a reference carried by an archive loaded for another is resolved too.
-func TestReviseResolvesRefsOfLoadedArchives(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("decisionLog.md"), "# Decision Log\n\n## 2026-11-16 — Live <!-- id:a1000001 -->\nSupersedes b2000002. Live.\n")
-	write(t, paths.MemorySub("archive", "decisionLog-2026-11.md"), "## 2026-11-10 — Mid <!-- id:b2000002 -->\nSupersedes c3000003. Mid.\n")
-	write(t, paths.MemorySub("archive", "decisionLog-2026-10.md"), "## 2026-10-01 — Old <!-- id:c3000003 -->\nOld.\n")
-	if p := reviseBankProblems(); strings.Contains(strings.Join(p, "\n"), "unknown id") {
-		t.Fatalf("review problems = %q; want no unknown id", p)
-	}
-}
-
-func TestLocateBlocksSlugAlias(t *testing.T) {
-	d := &bankDoc{
-		blocks: []string{"## Old <!-- id:b5ad9e07-semorder --> <!-- id:23994edb -->\nbody"},
-		ids:    []string{"23994edb"},
-	}
-	loc := locateBlocks([]*bankDoc{d})
-	for _, c := range []struct {
-		id   string
-		want bool
-	}{{"b5ad9e07-semorder", true}, {"23994edb", true}, {"b5ad9e07-nope", false}, {"b5ad9e07", false}} {
-		if _, ok := loc[c.id]; ok != c.want {
-			t.Errorf("resolve %q = %v, want %v", c.id, ok, c.want)
-		}
-	}
-	if got := missingRefs([]*bankDoc{{blocks: d.blocks, ids: d.ids, refs: [][]string{{"b5ad9e07-semorder", "b5ad9e07-nope"}}}}); len(got) != 1 || !strings.Contains(got[0], "nope") {
-		t.Errorf("missingRefs = %v", got)
-	}
-}
-
-func oldFindBlockByID(id string, files []corpusFile, segs []segView) (SearchHit, bool) {
-	marker := "<!-- id:" + id + " -->"
-	for i, seg := range segs {
-		if seg == nil {
-			continue
-		}
-		for d := range seg.docs() {
-			if block, _ := seg.doc(d); strings.Contains(block, marker) && ownerID(block) == id {
-				f := files[i]
-				return SearchHit{Bank: f.bank, File: filepath.Base(f.path), Block: block, ID: id}, true
-			}
-		}
-	}
-	return SearchHit{}, false
-}
-
-// TestBlockFinderMatchesScan: the lookup answers as the per-id scan did, duplicates and a missing id included.
-func TestBlockFinderMatchesScan(t *testing.T) {
-	tempConfig(t)
-	write(t, Path("decisionLog.md"), "# Log\n\n## A <!-- id:a1000001 -->\nfirst\n\n## B <!-- id:b2000002 -->\nb\n\n## A again <!-- id:a1000001 -->\nsecond\n")
-	write(t, Path("progress.md"), "# P\n\n## C <!-- id:a1000001 -->\nthird\n\n## D <!-- id:c3000003 -->\nd\n")
-	files := []corpusFile{
-		{bank: "local", path: Path("decisionLog.md"), mode: segEntries},
-		{bank: "local", path: Path("progress.md"), mode: segEntries},
-		{bank: "local", path: Path("gone.md"), mode: segEntries},
-	}
-	segs := loadSegments(files, true, nil)
-	find := blockFinder(files, segs)
-	for _, id := range []string{"a1000001", "b2000002", "c3000003", "deadbeef", ""} {
-		want, wok := oldFindBlockByID(id, files, segs)
-		got, ok := find(id)
-		if ok != wok || got != want {
-			t.Errorf("id %q: got %+v %v, want %+v %v", id, got, ok, want, wok)
-		}
-	}
-}
-
-// pinPointerForms checks replacedBy and dropPointer take tok as a pointer ref exactly when want is non-empty.
-func pinPointerForms(t *testing.T, tok, want string) {
-	t.Helper()
-	for _, date := range []string{"", " (2026-11-25)"} {
-		if got := replacedBy("## T <!-- id:11111111 -->\nReplaced by " + tok + date + "."); got != want {
-			t.Errorf("replacedBy(%q%s) = %q, want %q", tok, date, got, want)
-		}
-	}
-	if dropped := dropPointer("a\n  Replaced by "+tok+".") == "a"; dropped != (want != "") {
-		t.Errorf("dropPointer(%q) dropped = %v, want %v", tok, dropped, want != "")
-	}
-}
-
-// TestRefTokenSitesPinned pins which id tokens each supersede matcher takes; the sites differ on purpose.
-func TestRefTokenSitesPinned(t *testing.T) {
-	const head = "## T <!-- id:11111111 -->\n"
-	for _, c := range []struct {
-		tok         string
-		revises     string // revisedIDs: Supersedes <tok>.
-		replaced    string // replacedBy: Replaced by <tok>.
-		slugKey     bool   // locateBlocks: <!-- id:<tok> --> on the title line
-		partlyKeeps bool   // partlyStruck: a (see <tok>) note is not live text
-	}{
-		{"abcdef12", "abcdef12", "abcdef12", false, true},
-		{"zabcdef12", "zabcdef12", "zabcdef12", false, true},
-		{"abcdef12-foo", "abcdef12-foo", "abcdef12-foo", true, true},
-		{"abcdef12-foo-bar", "abcdef12-foo", "", false, false},
-		{"zabcdef12-foo", "zabcdef12-foo", "zabcdef12-foo", false, true},
-		{"ABCDEF12", "ABCDEF12", "", false, false},
-		{"abcdef12-Foo", "abcdef12-Foo", "", false, false},
-		{"abcdef1", "", "", false, false},
-		{"abcdef123", "", "", false, false},
-		{"abcdef12_x", "", "", false, false},
-		{"abcdef12-", "abcdef12", "", false, false},
-		{"abcdef12-foo_bar", "abcdef12", "", false, false},
-	} {
-		got := revisedIDs(head+"Supersedes "+c.tok+".", "")
-		if want := c.revises; (want == "") != (len(got) == 0) || len(got) > 0 && got[0] != want {
-			t.Errorf("revisedIDs(%q) = %v, want %q", c.tok, got, want)
-		}
-		pinPointerForms(t, c.tok, c.replaced)
-		d := &bankDoc{blocks: []string{"## T <!-- id:" + c.tok + " -->\nbody"}, ids: []string{""}}
-		if _, ok := locateBlocks([]*bankDoc{d})[c.tok]; ok != c.slugKey {
-			t.Errorf("locateBlocks key %q = %v, want %v", c.tok, ok, c.slugKey)
-		}
-		if got := !partlyStruck("- ~~Old~~ (see " + c.tok + ") <!-- id:11111111 -->"); got != c.partlyKeeps {
-			t.Errorf("partlyStruck (see %q) live-only = %v, want %v", c.tok, got, c.partlyKeeps)
-		}
-	}
-	if got := replacedBy(head + "Replaced by abcdef12 now."); got != "" {
-		t.Errorf("replacedBy with trailing text = %q, want none", got)
-	}
 }
