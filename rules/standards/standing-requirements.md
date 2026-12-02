@@ -59,7 +59,8 @@ dispatch policies.
 - **R36 Two schemas:** `principles.md` → One overlay key table.
 - **R38 No refusals between agents:** no locks/waits/refusals between sessions; coordinate live holders, inherit
   inactive/stalled work (`dispatch-policy-details.md` → Standing dispatch policies).
-- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; write R15's optional basic test now or drop.
+- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; write R15's optional basic test now or
+  drop.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
   auto-approved (`dispatch-policy-details.md` → Standing dispatch policies).
