@@ -14,7 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// archiveCaps are the per-file caps that trigger archiving; sectionFiles split per section instead of per entry.
+// archiveCaps are the per-file caps that trigger pruning; sectionFiles split per section and drop, the rest archive.
 var archiveCaps = map[string]int{
 	"conventions.md":   fileCaps["conventions.md"],
 	"decisionLog.md":   fileCaps["decisionLog.md"],
@@ -324,8 +324,10 @@ func archiveFileLocked(name string, capLines int, now time.Time) (int, error) {
 		return 1, nil // report a normalization-only bank change to dream's changed probe
 	}
 	text, overflow := partitionDoc(doc, keep)
-	if err := appendArchiveOverflow(name, now, overflow); err != nil {
-		return 0, err
+	if !sectionFiles[name] { // session state past its cap is dropped, as runArchiveOp does
+		if err := appendArchiveOverflow(name, now, overflow); err != nil {
+			return 0, err
+		}
 	}
 	if ok, err := writeIfStill(path, data, true, []byte(text), 0o600); err != nil || !ok {
 		return 0, err

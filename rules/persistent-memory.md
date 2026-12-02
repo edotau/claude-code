@@ -95,7 +95,8 @@ unavailable. Search still lists originals; search-by-id prints their pointers.
 Go enforces (`fileCaps`, `sessionHistoryMaxEntries`, `bankIndexMax*`, `loaderMax*`): progress 60 lines,
 activeContext and conventions 80, decisionLog 200, sessionHistory 30 entries then rotation; generated MEMORY 120
 lines / 12 KB (newest pointers drop before pins); loader 200 lines / 25 KB (oldest pins drop, refresh fails with
-advice). Dream archives overflow; activeContext/progress split by section into monthly archive files.
+advice). Dream archives conventions/decisionLog overflow; activeContext/progress overflow is split by section and dropped
+(the store's git history keeps it; recall never sees it).
 
 ## Who writes what
 

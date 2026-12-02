@@ -129,7 +129,7 @@ func (b Batch) validateOps(goOps bool) error {
 // opArchive moves bytes into archive/ for Go maintenance; it is not in opNames, so a model batch refuses it.
 const opArchive = "archive"
 
-// archiveOp moves live entry id, still at contentRef read, to its file's archive doc for the month, bytes unchanged.
+// archiveOp moves live entry id, still at contentRef read, to its file's archive doc for the month; a section file's is dropped.
 func archiveOp(id, read string) Op { return Op{Op: opArchive, ID: id, Read: read} }
 
 // archiveText appends text that has no live entry (a held copy, a sync payload) to file's archive doc for now's month.
@@ -183,26 +183,14 @@ func runArchiveOp(docs map[string]Doc, o Op, now time.Time) OpResult {
 		return failed("%s", msg)
 	}
 	e := d.Entries[i]
-	if r := appendArchive(docs, archiveRel(name, now), archiveBlock(d, i)); r.Outcome == DreamFailed {
-		return r
+	if !sectionFiles[name] { // session state past its cap is dropped: the store's git history keeps it, recall must not
+		if r := appendArchive(docs, archiveRel(name, now), e.block()); r.Outcome == DreamFailed {
+			return r
+		}
 	}
 	d.Entries = removeEntry(slices.Clone(d.Entries), i)
 	docs[name] = d
 	return OpResult{ID: e.Ref(), Outcome: DreamOK}
-}
-
-// archiveBlock is entry i's bytes; a section file's bullet goes under its heading's overflow line, as archiveFile does.
-func archiveBlock(d Doc, i int) string {
-	heading := ""
-	for _, e := range d.Entries[:i] {
-		if e.Kind == KindHeading {
-			heading = e.Lines[0]
-		}
-	}
-	if !sectionFiles[d.Name] || heading == "" {
-		return d.Entries[i].block()
-	}
-	return overflowBlock(d.Name, heading, d.Entries[i].block())
 }
 
 // appendArchive appends block to the loaded archive doc key unless it already holds it; an unloaded doc refuses.

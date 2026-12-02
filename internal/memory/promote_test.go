@@ -114,6 +114,12 @@ func TestPrunePreservesEntryBytes(t *testing.T) {
 			if got := mustRead(t, Path(name)); got != want {
 				t.Errorf("kept bytes changed: got %q want %q", got, want)
 			}
+			if sectionFiles[name] { // session state past its cap is dropped, never archived
+				if _, err := os.Stat(archivePath(name, testEnv().now)); !os.IsNotExist(err) {
+					t.Errorf("section file overflow was archived: stat err %v", err)
+				}
+				return
+			}
 			if got := mustRead(t, archivePath(name, testEnv().now)); !strings.Contains(got, old) {
 				t.Errorf("moved bytes changed: %q", got)
 			}
