@@ -71,6 +71,34 @@
       "domain": ["dispatch", "agent", "agents", "subagent", "subagents", "fan out", "fan-out", "lane", "lanes", "brief", "wave", "waves", "leaf", "leaves", "swarm", "delegate", "parallel", "workflow", "handback", "hand back"]
     },
     {
+      "glob": "skills/problem-solving/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "domain": ["fix", "bug", "bugs", "debug", "plan", "loop", "brainstorm", "verify", "task", "issue", "broken", "failing", "investigate", "root cause", "spec"]
+    },
+    {
+      "glob": "skills/simplify/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "domain": ["simplify", "simplification", "clean up", "cleanup", "tighten", "refactor", "dead code", "duplicate", "duplication"]
+    },
+    {
+      "glob": "skills/golang/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 70,
+      "domain": ["go", "golang", "goroutine", "goroutines", "gofmt", "vet", "channel", "context", "module", "benchmark"]
+    },
+    {
+      "glob": "skills/using-git-worktrees/**/*.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 60,
+      "domain": ["worktree", "worktrees", "lane", "lanes", "branch", "branches", "land", "landing", "collapse", "git", "checkout"]
+    },
+    {
       "glob": "skills/*/SKILL.md",
       "tier": "recall",
       "scope": "global",
