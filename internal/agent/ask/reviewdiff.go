@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -486,7 +487,18 @@ func refreshGenerated(root string, before map[string]string) error {
 	return nil
 }
 
+// laneIndexTimeout bounds the lane's own `index --write` (a cold `go run` build of cmd/claude-code included).
+var laneIndexTimeout = 5 * time.Minute
+
 func writeGenerated(root string) error {
+	if top, ok := instruction.HarnessRoot(root); ok { // a harness checkout regenerates with its own code
+		return laneIndexWrite(top)
+	}
+	return writeGeneratedInProcess(root)
+}
+
+// writeGeneratedInProcess refreshes INDEX.md, agent renders and the guidance DB with this binary's indexer.
+func writeGeneratedInProcess(root string) error {
 	stale, err := instruction.Stale(root)
 	if err != nil && !strings.Contains(err.Error(), "embeds a different") {
 		return fmt.Errorf("refresh generated docs: %w", err)
@@ -504,6 +516,19 @@ func writeGenerated(root string) error {
 	}
 	if _, err := instruction.RebuildDB(root, false); err != nil {
 		return fmt.Errorf("rebuild guidance DB: %w", err)
+	}
+	return nil
+}
+
+// laneIndexWrite runs the lane's own `index --write` (as make generate does): this binary's indexer may predate it.
+func laneIndexWrite(root string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), laneIndexTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "run", "./cmd/claude-code", "index", "--write")
+	cmd.Dir = root
+	cmd.Env = proc.GoFlagsEnv(append(os.Environ(), "CLAUDE_CONFIG_DIR="+root), "-buildvcs=false", "-trimpath")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("lane index --write: %w: %s", err, textutil.CapRunes(strings.TrimSpace(string(out)), 2000, "…"))
 	}
 	return nil
 }
