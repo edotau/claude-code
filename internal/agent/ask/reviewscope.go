@@ -135,7 +135,7 @@ func (d *reviewLoop) staleRound(ctx context.Context) bool {
 		return false
 	}
 	r, base := d.st.Rounds[len(d.st.Rounds)-1], cmp.Or(d.st.Base, d.st.Head)
-	if r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
+	if r.ReviewedSHA == "" || r.ReviewedPatchID == "" || patchOf(d.root, base) == r.ReviewedPatchID {
 		return false
 	}
 	oid, err := gitx.New(d.root).RevParse(ctx, refs.WorktreeBaseRef) // a replay moves the lane base with the commits
