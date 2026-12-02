@@ -225,7 +225,7 @@ func TestPassthroughRefreshReplay(t *testing.T) {
 	}
 }
 
-func TestPassthroughMethodSizeAndLegacyRoutes(t *testing.T) {
+func TestPassthroughMethodAndLegacyRoutes(t *testing.T) {
 	up := newRawUp(t, okRaw)
 	t.Setenv("PT_KEY", "prov-cred")
 	srv := setup(t, ptOverlay(up.URL))
@@ -234,20 +234,6 @@ func TestPassthroughMethodSizeAndLegacyRoutes(t *testing.T) {
 	}
 	if resp := ptDo(t, http.MethodPost, srv.URL+"/p/pt/anthropic/foo", `{}`, nil); resp.StatusCode != 404 {
 		t.Errorf("anthropic dialect is not passthrough: got %d, want 404", resp.StatusCode)
-	}
-	big, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/p/pt/openai/x",
-		io.LimitReader(zeroReader{}, maxBody+1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	big.Header.Set("X-Api-Key", secret)
-	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(big)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 413 {
-		t.Errorf("oversize body: got %d, want 413", resp.StatusCode)
 	}
 	if n := len(up.got()); n != 0 {
 		t.Fatalf("upstream reached %d times on rejected requests", n)

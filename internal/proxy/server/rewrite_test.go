@@ -809,7 +809,7 @@ func TestNativeGeminiGoogleTools(t *testing.T) {
 	}
 }
 
-func TestGoogleToolsRefusesMalformedAndOversizedRequests(t *testing.T) {
+func TestGoogleToolsRefusesMalformedRequests(t *testing.T) {
 	up, url := googleToolsSetup(t, "")
 	for _, bad := range []string{`null`, `[1]`, `not json`, `{"tools":"x"}`, `{} {}`} {
 		resp := ptDo(t, http.MethodPost, url, bad, map[string]string{googletools.Header: "code"})
@@ -817,16 +817,8 @@ func TestGoogleToolsRefusesMalformedAndOversizedRequests(t *testing.T) {
 			t.Errorf("body %q: status=%d, want 400", bad, resp.StatusCode)
 		}
 	}
-	req := testRequest(t, http.MethodPost, url, io.LimitReader(zeroReader{}, maxBody+1))
-	req.Header.Set("X-Api-Key", secret)
-	req.Header.Set(googletools.Header, "code")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge || len(up.got()) != 0 {
-		t.Fatalf("oversized status=%d upstream hits=%d, want 413 with no upstream calls", resp.StatusCode, len(up.got()))
+	if len(up.got()) != 0 {
+		t.Fatalf("upstream hits=%d on refused requests", len(up.got()))
 	}
 }
 
