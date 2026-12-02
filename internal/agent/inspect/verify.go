@@ -3,6 +3,7 @@ package inspect
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -67,8 +69,10 @@ type VerifyReport struct {
 	Proxy      ProxyMatch    `json:"proxy"`
 	Mismatch   bool          `json:"mismatch"`
 	Mismatches []string      `json:"mismatches,omitempty"`
-	Wrote      *[]string     `json:"wrote,omitempty"`            // Record.Wrote; nil: not observed
-	PreDirty   *[]string     `json:"predirty_touched,omitempty"` // Record.PreDirtyTouched
+	Wrote      *[]string     `json:"wrote,omitempty"`             // Record.Wrote; nil: not observed
+	PreDirty   *[]string     `json:"predirty_touched,omitempty"`  // Record.PreDirtyTouched
+	Contract   []string      `json:"contract_findings,omitempty"` // citation/contract findings over the hand-back subtree_index
+	IndexNote  string        `json:"index_note,omitempty"`        // why the hand-back index was not checked
 
 	owned []string // the Owned: paths of the dispatch's brief; unset for a brief without that line
 }
@@ -90,7 +94,46 @@ func verifyDispatch(id, logPath string) (*VerifyReport, error) {
 		Mismatches: routingMismatches(rec), Wrote: rec.Wrote, PreDirty: rec.PreDirtyTouched, owned: agent.ParseOwned(rec.Request.Prompt)}
 	rep.Mismatch = len(rep.Mismatches) > 0
 	rep.Proxy = matchProxy(logPath, rec, start, end.Add(windowSlack))
+	rep.Contract, rep.IndexNote = verifyHandbackIndex(rec)
 	return rep, nil
+}
+
+// VerifyIndex checks a hand-back subtree_index against root; waves sets it (inspect cannot import waves).
+var VerifyIndex func(root string, idx wire.SubtreeIndex) []string
+
+// verifyHandbackIndex runs VerifyIndex over the dispatch's typed hand-back; the note is informational only (R40).
+func verifyHandbackIndex(rec agent.Record) (findings []string, note string) {
+	h := readHandback(rec.EventsPath())
+	switch {
+	case h == nil:
+		return nil, "no typed hand-back recorded, so no subtree_index to check"
+	case len(h.SubtreeIndex.SubtreeIndex) == 0:
+		return nil, "worker returned an empty subtree_index"
+	case VerifyIndex == nil || rec.Cwd == "":
+		return nil, "subtree_index not checked: no checker or working directory"
+	}
+	return VerifyIndex(rec.Cwd, h.SubtreeIndex), ""
+}
+
+// readHandback returns the hand-back of the last result event in the dispatch's event file, nil when none.
+func readHandback(path string) *wire.Handback {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	buf, _ := io.ReadAll(io.LimitReader(f, verifyReadCap))
+	lines := bytes.Split(buf, []byte{'\n'})
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte(`"type":"result"`)) {
+			continue
+		}
+		var ev wire.Event
+		if json.Unmarshal(lines[i], &ev) == nil && ev.Envelope != nil {
+			return ev.Envelope.Handback
+		}
+	}
+	return nil
 }
 
 func fallbackText(rec agent.Record) string {

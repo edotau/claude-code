@@ -156,6 +156,12 @@ func renderVerify(w io.Writer, v *VerifyReport) {
 	for _, m := range v.Mismatches {
 		fmt.Fprintf(w, "  MISMATCH %s\n", m)
 	}
+	for _, c := range v.Contract {
+		fmt.Fprintf(w, "  contract: %s\n", c)
+	}
+	if v.IndexNote != "" {
+		fmt.Fprintf(w, "  index: %s\n", v.IndexNote)
+	}
 }
 
 func nonOKText(m map[string]int) string {
