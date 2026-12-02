@@ -245,15 +245,15 @@ func changeLines(answer string) []string {
 	return out
 }
 
-func (d *reviewLoop) simplify(ctx context.Context) {
+func (d *reviewLoop) simplify(ctx context.Context) error {
 	if d.o.Commit != "" && !commitIsHead(ctx, d.root, d.o.Commit) { // base X^ would let the leaf edit every file changed since X
 		loopLogf("simplify skipped: --commit %s is not HEAD", d.o.Commit)
-		return
+		return nil
 	}
 	base, err := d.baseRef(ctx)
 	if err != nil {
 		loopLogf("simplify skipped: %v", err)
-		return
+		return nil
 	}
 	setReviewProgress(d.job, "round 1: simplify")
 	s := simplifyStage{root: d.root, cwd: d.cwd, base: base, fixer: d.fixer}
@@ -261,7 +261,7 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	dirty, dirtyErr := dirtyPaths(ctx, d.root)
 	start := time.Now()
 	out, err := s.run(ctx)
-	d.commitSimplify(ctx, dirty, dirtyErr, base)
+	commitErr := d.commitSimplify(ctx, dirty, dirtyErr, base)
 	if out != nil {
 		out.Ms = time.Since(start).Milliseconds()
 		addReviewUsage(d.job, out.usage)
@@ -270,6 +270,10 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	if err != nil {
 		loopLogf("simplify: %v", err)
 		d.simpFailed = true
+	}
+	if commitErr != nil {
+		d.simpFailed = true
+		return commitErr
 	}
 	if out != nil && out.gateErr != nil {
 		loopLogf("simplify: %v; rechecked on the final tree", out.gateErr)
@@ -281,6 +285,7 @@ func (d *reviewLoop) simplify(ctx context.Context) {
 	if simplifyWrote(before, patchOf(d.root, base), files) {
 		loopLogf("simplify changed the tree; round 1 reviews the simplified tree")
 	}
+	return nil
 }
 
 func commitIsHead(ctx context.Context, root, commit string) bool {
@@ -290,17 +295,19 @@ func commitIsHead(ctx context.Context, root, commit string) bool {
 }
 
 // commitSimplify commits the stage's edits in a linked lane, so round 1's base..<sha> diff holds them.
-func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error, base string) {
+func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error, base string) error {
 	if d.o.Uncommitted || (d.o.Base == "" && d.o.Commit == "" && (beforeErr != nil || len(before) > 0)) {
-		return // working-tree scopes keep simplify edits uncommitted for round 1's HEAD diff
+		return nil // working-tree scopes keep simplify edits uncommitted for round 1's HEAD diff
 	}
 	n, err := d.commitDirtied(ctx, before, beforeErr, "simplify edits", "refactor(review): simplify before round 1")
 	if err != nil {
-		loopLogf("%v", err)
-	} else if n > 0 {
+		return err
+	}
+	if n > 0 {
 		loopLogf("committed %d simplified file(s)", n)
 		if d.o.Commit != "" || (d.o.Base != "" && d.o.Base != "main") { // HEAD moved: pin non-lane scopes to captured base
 			d.o.Base, d.o.Commit = base, ""
 		}
 	}
+	return nil
 }

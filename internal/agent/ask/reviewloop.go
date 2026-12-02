@@ -488,8 +488,7 @@ func (d *reviewLoop) simplifyFirst(ctx context.Context) error {
 			return err
 		}
 	}
-	d.simplify(ctx)
-	return nil
+	return d.simplify(ctx)
 }
 
 func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
