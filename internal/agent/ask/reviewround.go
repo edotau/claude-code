@@ -640,13 +640,17 @@ func recordDiffRound(ctx context.Context, rs []Reviewer, st reviewFile, diff []b
 	cursor = verifiedTree(st, reviewed, cursor, reports)
 	// the reviewer ran without the lock: reload so a `review resolve` or another round meanwhile is kept
 	tree, sha := st.Tree, st.headSHA
+	roundPatch := reviewed
+	if sha != "" && roundPatch == "" {
+		roundPatch = patchOfRange(tree, cmp.Or(st.Base, st.Head), sha)
+	}
 	st, err := updateReview(st.ID, func(s *reviewFile) error {
 		r := s.addRound(reports)
 		if err := carryPriorFindings(r, s.ID, previous); err != nil {
 			return err
 		}
-		if reviewed != "" {
-			r.ReviewedSHA, r.ReviewedPatchID = sha, reviewed
+		if sha != "" && roundPatch != "" {
+			r.ReviewedSHA, r.ReviewedPatchID = sha, roundPatch
 		}
 		s.Reviewed, s.ReviewedTree, s.Tree = reviewed, cursor, cmp.Or(s.Tree, tree)
 		return nil
