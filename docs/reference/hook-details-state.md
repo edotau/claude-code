@@ -208,7 +208,8 @@ These expand the synopsis in `rules/hooks.md` → Event → hook matrix without 
   drafts once, never writes a plan. Bash ticks commits per `rules/workflow-tree.md` rule 3.
   Verify in scratch; red stays open; coverage never ticks. Ready tasks get context, never a block.
   Autofill claims ready briefs while slots remain and sends one detached ask batch through overlay at sonnet tier
-  (R35); `HARNESS_AUTOFILL=off` stops it. Its Stop slot hosts the watchdog.
+  (R35); it exists only in a `-tags autofill` build, where `HARNESS_AUTOFILL=off` stops it. Its Stop slot hosts the
+  watchdog.
 - **memory-update — Stop:** never blocks; detached update plus handoff at `HARNESS_CONTEXT_STEWARD_PCT` (default 75,
   zero mutes), once per threshold crossing, at most three spawns; failed spawn names manual memory update.
 - **format-stop — Stop:** session's dirty cwd edits, newest 50; repo format/fmt per file, pyproject chain,

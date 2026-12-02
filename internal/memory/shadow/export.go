@@ -731,6 +731,22 @@ func ResolveExportConflicts() (out []string, err error) {
 	return out, err
 }
 
+// ResolveArchivedDeleted runs only the deleted-outside drop (after one guard export) under the bank lock.
+func ResolveArchivedDeleted() (out []string, err error) {
+	err = memory.WithBankLock(memory.BankLockWait, func() error {
+		edb, closeDB, oerr := openExportDB()
+		if oerr != nil {
+			return oerr
+		}
+		e := edb.(*exportDB)
+		if _, oerr = memory.ExportGuardLocked(e, e.root); oerr == nil {
+			out, oerr = dropDeletedOutside(e)
+		}
+		return errors.Join(oerr, closeDB())
+	})
+	return out, err
+}
+
 // resolveAll runs guard, fold, guard (exporting the new archive text), then the row steps.
 func resolveAll(e *exportDB, now time.Time) ([]string, error) {
 	if _, err := memory.ExportGuardLocked(e, e.root); err != nil {
@@ -743,7 +759,7 @@ func resolveAll(e *exportDB, now time.Time) ([]string, error) {
 	if _, err := memory.ExportGuardLocked(e, e.root); err != nil {
 		return out, err
 	}
-	dropped, err := dropEmptyDeleted(e)
+	dropped, err := dropDeletedOutside(e)
 	out = append(out, dropped...)
 	if err != nil {
 		return out, err
@@ -836,8 +852,8 @@ func liveBlocks(db *sql.DB, base string) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// dropEmptyDeleted drops a deleted-outside doc whose file is gone and that has no rows or is archived, backed up.
-func dropEmptyDeleted(e *exportDB) ([]string, error) {
+// dropDeletedOutside drops a deleted-outside doc whose file is gone and that has no rows or is archived, backed up.
+func dropDeletedOutside(e *exportDB) ([]string, error) {
 	ctx := context.Background()
 	docs, err := openDocs(ctx, e.db, "deleted-outside")
 	if err != nil {
@@ -862,8 +878,11 @@ func dropEmptyDeleted(e *exportDB) ([]string, error) {
 
 // deletedVerdict drops a gone doc with no rows, or one a fold outside the store (dream) archived; else it is kept.
 func (e *exportDB) deletedVerdict(rel string, n int) (string, bool) {
+	kept := func(why string) (string, bool) {
+		return fmt.Sprintf("kept deleted-outside %s: %d entry rows, %s", rel, n, why), false
+	}
 	if _, serr := os.Stat(filepath.Join(e.root, filepath.FromSlash(rel))); !errors.Is(serr, fs.ErrNotExist) {
-		return fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n), false
+		return kept("the file is back or unreadable")
 	}
 	if n == 0 {
 		return "dropped empty " + rel, true
@@ -871,14 +890,14 @@ func (e *exportDB) deletedVerdict(rel string, n int) (string, bool) {
 	if a := e.archivedCopy(rel); a != "" {
 		return "dropped " + rel + ": archived in " + a, true
 	}
-	return fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n), false
+	return kept("no archive file holds its text")
 }
 
-// archivedCopy is the archive/ file holding every non-blank line of rel's rendered text ("" when none does).
+// archivedCopy is the archive/ file holding rel's rendered non-blank lines whole, in order ("" when none does).
 func (e *exportDB) archivedCopy(rel string) string {
 	body, err := e.Render(rel)
 	lines := contentLines(body)
-	if err != nil || len(lines) == 0 {
+	if err != nil || len(lines) < minArchivedLines { // a heading or one field matches unrelated archives
 		return ""
 	}
 	found := ""
@@ -887,13 +906,27 @@ func (e *exportDB) archivedCopy(rel string) string {
 			return nil
 		}
 		raw, rerr := os.ReadFile(p)
-		if rerr == nil && !slices.ContainsFunc(lines, func(s string) bool { return !strings.Contains(string(raw), s) }) {
+		if rerr == nil && hasSubsequence(contentLines(raw), lines) {
 			found, _ = filepath.Rel(e.root, p)
 			return fs.SkipAll
 		}
 		return nil
 	})
 	return filepath.ToSlash(found)
+}
+
+// minArchivedLines is the fewest content lines a deleted doc needs before an archive match may drop it.
+const minArchivedLines = 3
+
+// hasSubsequence reports whether every want line appears in have as a whole line, in order, multiplicity kept.
+func hasSubsequence(have, want []string) bool {
+	i := 0
+	for _, h := range have {
+		if i < len(want) && h == want[i] {
+			i++
+		}
+	}
+	return i == len(want)
 }
 
 // contentLines are body's trimmed non-blank lines, frontmatter fences dropped.
@@ -919,12 +952,14 @@ func dropDoc(ctx context.Context, e *exportDB, rel string) error {
 		return err
 	}
 	return sqlite.Tx(ctx, e.db, func(tx *sql.Tx) error {
-		stmts := append([]string{ // an archived doc still has entries: resolve their conflicts, then drop them first
+		// an archived doc still has entries: resolve their conflicts, then drop them first
+		stmts := slices.Concat([]string{
 			`UPDATE conflicts SET resolved = 1 WHERE resolved = 0 AND entry_rowid IN (SELECT rowid FROM entries WHERE doc = ?1)`,
-		}, dropDocStmts...)
-		for _, q := range append(stmts,
+		}, dropDocStmts, []string{
 			`DELETE FROM meta WHERE key IN ('hash:' || ?1, 'renderbody:' || ?1)`,
-			`UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?1`) {
+			`UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?1`,
+		})
+		for _, q := range stmts {
 			if _, err := tx.ExecContext(ctx, q, rel); err != nil {
 				return err
 			}

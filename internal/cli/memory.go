@@ -155,11 +155,11 @@ func memoryRunDream(cwd string, force, dryRun bool, trigger string) int {
 	return 0
 }
 
-// dreamResolve runs `memory shadow --conflicts --resolve` after a dream, printing what it dropped; never fails it.
+// dreamResolve drops archived or empty deleted docs after a dream, printing every non-kept result; never fails it.
 func dreamResolve(out, errOut io.Writer) {
-	list, err := shadow.ResolveExportConflicts()
+	list, err := shadow.ResolveArchivedDeleted()
 	for _, line := range list {
-		if strings.HasPrefix(line, "dropped ") {
+		if !strings.HasPrefix(line, "kept ") {
 			fmt.Fprintln(out, "memory resolve: "+line)
 		}
 	}
