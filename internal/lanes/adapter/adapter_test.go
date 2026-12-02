@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/platform/vault"
+	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -61,6 +63,11 @@ func TestEngineToggles(t *testing.T) {
 		if EngineV2Enabled() != c.v2 || ShadowEnabled() != c.shadow {
 			t.Errorf("%q: got v2=%v shadow=%v", c.val, EngineV2Enabled(), ShadowEnabled())
 		}
+	}
+	vaulttest.Put(t, vault.Env, EngineEnv, "v2")
+	_ = os.Unsetenv(EngineEnv)
+	if !EngineV2Enabled() || ShadowEnabled() {
+		t.Errorf("vault env v2: got v2=%v shadow=%v, want true/false", EngineV2Enabled(), ShadowEnabled())
 	}
 }
 

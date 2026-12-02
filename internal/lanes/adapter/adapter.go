@@ -35,7 +35,12 @@ const (
 func engineIs(mode string) bool {
 	val, set := os.LookupEnv(EngineEnv)
 	if !set {
-		val, _, _ = vault.Get(EngineEnv)
+		_ = vault.View(func(tx *vault.Tx) error {
+			if v, ok := tx.Get(vault.Env, EngineEnv); ok {
+				val = v
+			}
+			return nil
+		})
 	}
 	return strings.EqualFold(strings.TrimSpace(val), mode)
 }
