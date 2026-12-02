@@ -194,6 +194,9 @@ func addLexicalHit(sec Section, score float64, out map[string]Hit) bool {
 	if sec.Heading == "Overview" {
 		adj -= 2.0
 	}
+	if strings.HasPrefix(sec.File, "skills/") && len(sec.Globs) == 0 { // off-domain skill hits rank below rules
+		adj -= 1.0
+	}
 	if cur, exists := out[key]; exists {
 		cur.Reason = "path+lexical"
 		cur.Score += adj
@@ -421,4 +424,78 @@ func StripGuidance(prompt string) string {
 		return before
 	}
 	return prompt
+}
+
+// InjectionLog is the append-only JSONL of injected sections and used marks (no prompt text), beside guidance.db.
+func InjectionLog() string { return filepath.Join(paths.StateDir(), "instruction", "injections.jsonl") }
+
+type logRecord struct {
+	TS      string  `json:"ts"`
+	Event   string  `json:"event"` // "inject" or "used"
+	Session string  `json:"session"`
+	Key     string  `json:"key"`
+	Rank    int     `json:"rank,omitempty"`
+	Score   float64 `json:"score,omitempty"`
+	Source  string  `json:"source,omitempty"` // hit reason, or the used signal ("path")
+}
+
+// LogHits appends one record per hit; event is "inject" (rank and score kept) or "used". Best-effort.
+func LogHits(event, session, source string, hits []Hit) {
+	if len(hits) == 0 {
+		return
+	}
+	f, err := os.OpenFile(InjectionLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	for i, h := range hits {
+		rec := logRecord{TS: ts, Event: event, Session: session, Key: h.Key(), Source: cmp.Or(source, h.Reason)}
+		if event == "inject" {
+			rec.Rank, rec.Score = i+1, h.Score
+		}
+		_ = enc.Encode(rec)
+	}
+}
+
+// ReplayStats is the offline replay of the injection log: how many injected sections were later used.
+type ReplayStats struct {
+	Injected, Used int
+	UsedRate       float64
+	MaxUsedRank    int // lowest rank (largest number) at which a used section was injected
+}
+
+// ReplayEval replays the injection log: a section counts as used when a "used" record shares its session and key.
+func ReplayEval() (ReplayStats, error) {
+	raw, err := os.ReadFile(InjectionLog())
+	if err != nil {
+		return ReplayStats{}, err
+	}
+	var recs []logRecord
+	used := map[string]bool{}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		var r logRecord
+		if json.Unmarshal([]byte(line), &r) != nil {
+			continue
+		}
+		if r.Event == "used" {
+			used[r.Session+"\x00"+r.Key] = true
+		} else {
+			recs = append(recs, r)
+		}
+	}
+	var st ReplayStats
+	for _, r := range recs {
+		st.Injected++
+		if used[r.Session+"\x00"+r.Key] {
+			st.Used++
+			st.MaxUsedRank = max(st.MaxUsedRank, r.Rank)
+		}
+	}
+	if st.Injected > 0 {
+		st.UsedRate = float64(st.Used) / float64(st.Injected)
+	}
+	return st, nil
 }

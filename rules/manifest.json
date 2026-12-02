@@ -2,10 +2,10 @@
   "version": 1,
   "enabled": true,
   "budgets": {
-    "main_chars": 3000,
+    "main_chars": 60000,
     "brief_chars": 4000,
-    "path_chars": 2500,
-    "max_sections": 4
+    "path_chars": 40000,
+    "max_sections": 24
   },
   "sources": [
     {

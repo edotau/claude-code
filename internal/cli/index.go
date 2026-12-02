@@ -238,8 +238,20 @@ func cmdIndexSearch(args []string) int {
 	budget := fs.Int("budget", 0, "character budget override (default from rules/manifest.json)")
 	maxSec := fs.Int("max", 0, "maximum sections to return (default from rules/manifest.json)")
 	includeCore := fs.Bool("all", false, "include always-loaded core sections in results")
+	replay := fs.Bool("replay", false, "replay the injection log: sections injected, later used, used rate")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
+	}
+	if *replay {
+		st, err := instruction.ReplayEval()
+		if err != nil {
+			return helptext.Fail("index search --replay: %v", err)
+		}
+		if *format == helptext.JSON {
+			return helptext.WriteJSONOrFail("index search", st)
+		}
+		fmt.Printf("injected %d, used %d (%.1f%%), deepest used rank %d\n", st.Injected, st.Used, 100*st.UsedRate, st.MaxUsedRank)
+		return 0
 	}
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	if query == "" && len(filePaths) == 0 {
