@@ -1,12 +1,15 @@
 package docs
 
 import (
+	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const guidanceSeenKind = "guidance/seen"
@@ -24,7 +27,7 @@ func GuidanceRecall(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	seen := readGuidanceSeen(in.SessionID)
-	hits, err := instruction.QueryPrompt(paths.ConfigDir(), guidanceCWD(in), p, seen)
+	hits, err := instruction.QueryPrompt(paths.ConfigDir(), guidanceCWD(in), p, workingFiles(guidanceCWD(in)), seen)
 	if err != nil || len(hits) == 0 {
 		return core.Result{}
 	}
@@ -64,6 +67,26 @@ func GuidancePath(in *core.Input) core.Result {
 		instruction.LogHits("used", in.SessionID, "path", used)
 	}
 	return emitFreshGuidance(in.SessionID, hits)
+}
+
+// workingFiles lists up to 50 dirty files under dir (one bounded git call); any failure yields none.
+func workingFiles(dir string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	fields, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z", "--no-renames", "-uall")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range fields {
+		if len(f) > 3 {
+			out = append(out, f[3:])
+		}
+		if len(out) == 50 {
+			break
+		}
+	}
+	return out
 }
 
 func guidanceCWD(in *core.Input) string {

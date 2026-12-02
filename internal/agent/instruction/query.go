@@ -180,7 +180,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 		if skipSection(sec, opts, allowHarness) {
 			continue
 		}
-		if addLexicalHit(sec, score, out) {
+		if addLexicalHit(sec, score, len(opts.Paths) > 0, out) {
 			added++
 		}
 		if added == 24 {
@@ -190,7 +190,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, match string, opts Quer
 	return rows.Err()
 }
 
-func addLexicalHit(sec Section, score float64, out map[string]Hit) bool {
+func addLexicalHit(sec Section, score float64, hasPaths bool, out map[string]Hit) bool {
 	key := sec.File + "#" + sec.Heading
 	adj := score * 10
 	if sec.Heading == "Overview" {
@@ -198,10 +198,13 @@ func addLexicalHit(sec Section, score float64, out map[string]Hit) bool {
 	}
 	if strings.HasPrefix(sec.File, "skills/") && len(sec.Globs) == 0 { // off-domain skill hits rank below rules
 		adj -= 1.0
+		if hasPaths { // the session has working files: a lexical-only skill hit outside their area ranks lower still
+			adj -= 1.0
+		}
 	}
 	if cur, exists := out[key]; exists {
 		cur.Reason = "path+lexical"
-		cur.Score += adj
+		cur.Score += min(adj, 5) // a lexical tie-break only: the path match stays the dominant signal
 		out[key] = cur
 		return false
 	}
@@ -305,8 +308,8 @@ func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
 	return packed
 }
 
-// QueryPrompt runs dense main-session prompt recall against guidance.db (skips always-loaded core).
-func QueryPrompt(root, workdir, prompt string, exclude map[string]bool) ([]Hit, error) {
+// QueryPrompt runs dense main-session prompt recall against guidance.db (skips core); workPaths add path hits.
+func QueryPrompt(root, workdir, prompt string, workPaths []string, exclude map[string]bool) ([]Hit, error) {
 	m, _, err := LoadManifest(root)
 	if err != nil || !m.IsEnabled() {
 		return nil, err
@@ -315,7 +318,7 @@ func QueryPrompt(root, workdir, prompt string, exclude map[string]bool) ([]Hit, 
 		return nil, nil
 	}
 	return Search(QueryOptions{
-		Root: root, WorkDir: workdir, Query: prompt, SkipCore: true,
+		Root: root, WorkDir: workdir, Query: prompt, Paths: workPaths, SkipCore: true,
 		BudgetChars: m.Budgets.MainChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
 	})
 }
