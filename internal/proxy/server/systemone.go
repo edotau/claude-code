@@ -45,9 +45,17 @@ func (r *Router) systemOne(w http.ResponseWriter, in *http.Request, session stri
 	}
 	out, err := jev.Forward(in.Context(), body)
 	if err != nil {
+		if in.Context().Err() != nil { // the client left while Jev worked: no fallback call
+			writeError(sw, http.StatusBadGateway, "proxy: classifier: "+err.Error())
+			return
+		}
 		backend = models.Haiku
 		if out, err = r.systemOneFallback(in, session, body); err != nil {
-			writeError(sw, http.StatusBadGateway, "proxy: classifier: "+err.Error())
+			status := http.StatusBadGateway
+			if errors.Is(err, errSystemOneRequest) {
+				status = http.StatusBadRequest
+			}
+			writeError(sw, status, "proxy: classifier: "+err.Error())
 			return
 		}
 	}
@@ -61,12 +69,17 @@ type soQuestion struct {
 	Criteria     json.RawMessage `json:"criteria"`
 }
 
+// errSystemOneRequest marks a request the fallback cannot answer as asked: the client's error, not the backend's.
+var errSystemOneRequest = errors.New("bad request")
+
 // labels are the question's answer labels with their meanings: a score's labels are its level indexes.
 func (q soQuestion) labels() (names []string, meaning map[string]string, err error) {
-	if q.Type == "score" {
+	switch q.Type {
+	case "choice", "noul", "bool":
+	case "score":
 		var levels []string
 		if err := json.Unmarshal(q.Criteria, &levels); err != nil || len(levels) == 0 {
-			return nil, nil, errors.New("score criteria must be a list")
+			return nil, nil, fmt.Errorf("%w: score criteria must be a list", errSystemOneRequest)
 		}
 		meaning = make(map[string]string, len(levels))
 		for i, l := range levels {
@@ -74,9 +87,15 @@ func (q soQuestion) labels() (names []string, meaning map[string]string, err err
 			meaning[strconv.Itoa(i)] = l
 		}
 		return names, meaning, nil
+	default:
+		return nil, nil, fmt.Errorf("%w: question type must be choice, score or noul", errSystemOneRequest)
 	}
 	if err := json.Unmarshal(q.Criteria, &meaning); err != nil || len(meaning) == 0 {
-		return nil, nil, errors.New(q.Type + " criteria must be a label map")
+		return nil, nil, fmt.Errorf("%w: %s criteria must be a label map", errSystemOneRequest, q.Type)
+	}
+	_, yes := meaning["true"]
+	if _, no := meaning["false"]; q.Type != "choice" && (!yes || !no || len(meaning) != 2) {
+		return nil, nil, fmt.Errorf("%w: %s criteria must be exactly true and false", errSystemOneRequest, q.Type)
 	}
 	return slices.Sorted(maps.Keys(meaning)), meaning, nil
 }
@@ -109,10 +128,10 @@ func (r *Router) systemOneFallback(in *http.Request, session string, body []byte
 		Questions map[string]soQuestion `json:"questions"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil || len(req.Questions) == 0 {
-		return nil, errors.New("request body must be JSON with questions")
+		return nil, fmt.Errorf("%w: request body must be JSON with questions", errSystemOneRequest)
 	}
 	if len(req.Assets) > 0 {
-		return nil, errors.New("jev is unavailable and the " + models.Haiku + " fallback takes no images")
+		return nil, fmt.Errorf("%w: jev is unavailable and the %s fallback takes no images", errSystemOneRequest, models.Haiku)
 	}
 	ids := slices.Sorted(maps.Keys(req.Questions))
 	var user strings.Builder
@@ -131,7 +150,11 @@ func (r *Router) systemOneFallback(in *http.Request, session string, body []byte
 	msg, _ := json.Marshal(map[string]any{"model": models.Haiku, "max_tokens": systemOneMaxTokens, "system": systemOnePrompt,
 		"messages": []map[string]string{{"role": "user", "content": user.String()}}})
 	inner := in.Clone(in.Context())
-	inner.URL.Path = "/p/" + session + "/v1/messages"
+	inner.URL.Path, inner.URL.RawPath, inner.URL.RawQuery = "/p/"+session+"/v1/messages", "", ""
+	inner.Header.Del("Accept-Encoding") // the reply is read here, so it must come back plain
+	inner.Header.Del("Content-Encoding")
+	inner.Header.Set("Content-Type", "application/json")
+	inner.TransferEncoding = nil
 	inner.Body, inner.ContentLength = io.NopCloser(bytes.NewReader(msg)), int64(len(msg))
 	rec := &memWriter{h: http.Header{}}
 	sw := &statusWriter{ResponseWriter: rec, rc: http.NewResponseController(rec)}
