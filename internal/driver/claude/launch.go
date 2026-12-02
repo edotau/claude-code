@@ -626,17 +626,46 @@ func setAutoModeModel(plan *agent.Plan, sel providers.Selection) {
 	plan.Set[key] = m
 }
 
-// modelPicker is the /model lineup: exactly the served aliases, replacing Claude Code's built-in rows.
+// modelPicker is the /model lineup: the served aliases plus Databricks's Gemini 4 Argon when served.
 func modelPicker(sel providers.Selection) map[string]any {
 	var rows []map[string]string
+	opusID, _ := models.Alias(models.Opus)
+	dbx := sel.Provider.SpellingRule() == "databricks-serving"
 	for _, a := range servedAliases(sel) {
 		label := strings.ToUpper(a[0][:1]) + a[0][1:]
-		if a[0] == models.Fable && sel.Provider.SpellingRule() == "databricks-serving" {
+		if a[0] == models.Fable && dbx {
 			label += " (Anthropic)"
 		}
-		rows = append(rows, map[string]string{"model": a[1], "label": label})
+		row := map[string]string{"model": a[1], "label": label}
+		if opusID != "" && !strings.Contains(strings.ToLower(a[1]), "claude") {
+			row["behavesAs"] = opusID
+		}
+		rows = append(rows, row)
+	}
+	if dbx {
+		rows = appendArgonPickerRow(rows, sel.Provider, opusID)
 	}
 	return map[string]any{"options": rows, "replaceBuiltInOptions": true}
+}
+
+// appendArgonPickerRow adds Databricks's Gemini 4 Argon row when the profile serves it and no alias already carries it.
+func appendArgonPickerRow(rows []map[string]string, p *providers.Provider, behavesAs string) []map[string]string {
+	argonID := p.WireModel("gemini-4-argon")
+	if _, ready, fresh := router.ServedListed(p, argonID, time.Now()); !fresh || !ready {
+		return rows
+	}
+	if slices.ContainsFunc(rows, func(r map[string]string) bool { return r["model"] == argonID }) {
+		return rows
+	}
+	row := map[string]string{
+		"model":       argonID,
+		"label":       "Gemini 4 Argon (Neon)",
+		"description": "Databricks Gemini 4 Argon",
+	}
+	if behavesAs != "" {
+		row["behavesAs"] = behavesAs
+	}
+	return append(rows, row)
 }
 
 func set1MOff(plan *agent.Plan, sel providers.Selection, p *providers.Provider) {

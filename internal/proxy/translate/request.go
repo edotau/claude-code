@@ -242,7 +242,7 @@ func chatRequestParams(in messagesRequest, wireModel string) chatRequest {
 	} else {
 		req.MaxTokens = maxTokens
 	}
-	if in.Metadata != nil {
+	if in.Metadata != nil && !IsGeminiModel(wireModel) { // Gemini rejects user in generation_config (HTTP 400)
 		req.User = in.Metadata.UserID
 	}
 	if in.Stream {
