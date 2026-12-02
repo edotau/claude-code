@@ -591,64 +591,6 @@ func TestToChatRequestStreamOptionsGemini(t *testing.T) {
 	}
 }
 
-// Gemini rejects OpenAI's user field in generation_config; other models keep metadata.user_id.
-func TestToChatRequestUserOmittedForGemini(t *testing.T) {
-	t.Parallel()
-	const req = `{"model":"x","max_tokens":8,"metadata":{"user_id":"u1"},"messages":[{"role":"user","content":"hi"}]}`
-	out, _, err := ToChatRequest([]byte(req), "databricks-gemini-4-argon")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(out), `"user":`) {
-		t.Errorf("gemini body = %s, want user omitted", out)
-	}
-	out, _, err = ToChatRequest([]byte(req), "databricks-claude-opus-5-5")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(out), `"user":"u1"`) {
-		t.Errorf("non-gemini body = %s, want user kept", out)
-	}
-}
-
-// advisor_20260301 translates to a chat function tool, and AppendRound stamps Gemini's thoughtSignature.
-func TestToChatRequestAdvisorAndGeminiAppendRound(t *testing.T) {
-	t.Parallel()
-	const req = `{"model":"x","max_tokens":8,"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-fable-5-2"}],"messages":[{"role":"user","content":"hi"}]}`
-	out, _, err := ToChatRequest([]byte(req), "databricks-gemini-4-argon")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(out), `"name":"advisor"`) || !strings.Contains(string(out), `"type":"function"`) {
-		t.Fatalf("translated tools missing advisor function: %s", out)
-	}
-	next, err := AppendRound(out, &Reply{Calls: []Call{{ID: "c1", Name: "advisor", Args: "{}"}}}, []ToolResult{{ID: "c1", Text: "plan"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(next), `"thoughtSignature":"skip_thought_signature_validator"`) {
-		t.Errorf("gemini AppendRound missing thoughtSignature: %s", next)
-	}
-}
-
-// Gemini rejects arrays without an items schema (bare arrays, prefixItems, or Draft-7 tuple items).
-func TestGeminiSchemaSynthesizesArrayItems(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name, in, wantSub string
-	}{
-		{"bare nested array", `{"type":"object","properties":{"where":{"type":"array","items":{"type":"array"}}}}`, `"items":{"type":"string"}`},
-		{"prefixItems tuple", `{"type":"array","items":{"type":"array","prefixItems":[{"type":"string"},{"type":"number"},{}]}}`, `"anyOf":[{"type":"string"},{"type":"number"}]`},
-		{"draft7 tuple items", `{"type":"array","items":[{"type":"string"},{"type":"boolean"}]}`, `"anyOf":[{"type":"string"},{"type":"boolean"}]`},
-	}
-	for _, c := range cases {
-		out, changed := GeminiSchema(json.RawMessage(c.in))
-		if !changed || !strings.Contains(string(out), c.wantSub) || strings.Contains(string(out), "prefixItems") {
-			t.Errorf("%s: changed=%v out=%s, want %s", c.name, changed, out, c.wantSub)
-		}
-	}
-}
-
 const toolReplay = `{"model":"x","max_tokens":8,"messages":[{"role":"user","content":"w?"},` +
 	`{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"f","input":{"c":1}},{"type":"tool_use","id":"b","name":"g","input":{}}]},` +
 	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"ok"},{"type":"tool_result","tool_use_id":"b","content":"ok"}]}]}`

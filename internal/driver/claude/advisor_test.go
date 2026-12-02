@@ -21,26 +21,21 @@ func stubAdvisor(t *testing.T, configured, avail bool) *int {
 }
 
 func TestApplyAdvisor(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, c := range []struct {
 		name, model       string
-		args              []string
 		avail, proxied    bool
 		want, wantLookups bool
 	}{
-		{"fable and a source", "fable", nil, true, true, true, true},
-		{"full id", "claude-fable-5-2", nil, true, true, true, true},
-		{"--advisor fable with opus", "opus", []string{"--advisor", "fable"}, true, true, true, true},
-		{"--advisor=fable with argon", "databricks-gemini-4-argon", []string{"--advisor=fable"}, true, true, true, true},
-		{"--advisor after -- ignored", "opus", []string{"--", "--advisor", "fable"}, true, true, false, false},
-		{"fable, none available", "fable", nil, false, true, false, true},
-		{"other model", "opus", nil, true, true, false, false},
-		{"no --model", "", nil, true, true, false, false},
-		{"not proxied", "fable", nil, true, false, false, false},
+		{"fable and a source", "fable", true, true, true, true},
+		{"full id", "claude-fable-5-2", true, true, true, true},
+		{"fable, none available", "fable", false, true, false, true},
+		{"other model", "opus", true, true, false, false},
+		{"no --model", "", true, true, false, false},
+		{"not proxied", "fable", true, false, false, false},
 	} {
 		calls := stubAdvisor(t, c.avail, c.avail)
 		plan := agent.Plan{Argv: []string{"--settings", `{"a":1}`}, Set: map[string]string{proc.EnvAnthropicCustomHeaders: "X-A: b"}}
-		if err := applyAdvisor(&plan, advisorLaunch{agent.LaunchOptions{Model: c.model}, c.proxied, c.args}); err != nil {
+		if err := applyAdvisor(&plan, advisorLaunch{agent.LaunchOptions{Model: c.model}, c.proxied}); err != nil {
 			t.Fatal(err)
 		}
 		layer, hdr := plan.Argv[1], plan.Set[proc.EnvAnthropicCustomHeaders]
@@ -111,7 +106,7 @@ func TestApplyAdvisorFileBackedLayer(t *testing.T) {
 	stubAdvisor(t, true, true)
 	path := filepath.Join(t.TempDir(), "overlay.json")
 	plan := agent.Plan{Argv: []string{"--settings", path}, Files: []agent.LaunchFile{{Path: path, Data: []byte(`{"a":1}`)}}}
-	if err := applyAdvisor(&plan, advisorLaunch{agent.LaunchOptions{Model: "fable"}, true, nil}); err != nil {
+	if err := applyAdvisor(&plan, advisorLaunch{agent.LaunchOptions{Model: "fable"}, true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.Files) != 1 || !strings.Contains(string(plan.Files[0].Data), `"advisorModel"`) || plan.Argv[1] != plan.Files[0].Path {

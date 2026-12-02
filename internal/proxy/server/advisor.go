@@ -42,8 +42,8 @@ const (
 )
 
 // withAdvisorTool adds the advisor tool to a Databricks session marked proxy.AdvisorHeader while a source is available.
-func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body proxyBody, count bool) proxyBody {
-	if count || t.Provider.Preset != providers.PresetDatabricks {
+func (r *Router) withAdvisorTool(in *http.Request, t providers.Target, body proxyBody, count, anthropic bool) proxyBody {
+	if count || !anthropic || t.Provider.Preset != providers.PresetDatabricks {
 		return body
 	}
 	id, _, _ := models.Resolve(in.Header.Get(proxy.AdvisorHeader))

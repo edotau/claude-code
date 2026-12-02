@@ -137,9 +137,6 @@ func AppendRound(chat []byte, r *Reply, results []ToolResult) ([]byte, error) {
 	if err := json.Unmarshal(top["messages"], &msgs); err != nil {
 		return nil, err
 	}
-	var wireModel string
-	_ = json.Unmarshal(top["model"], &wireModel)
-	gemini := IsGeminiModel(wireModel)
 	turn := chatMessage{Role: "assistant"}
 	if r.Text != "" {
 		turn.Content = r.Text
@@ -149,11 +146,8 @@ func AppendRound(chat []byte, r *Reply, results []ToolResult) ([]byte, error) {
 		if args == "" {
 			args = "{}"
 		}
-		tc := chatToolCall{ID: c.ID, Type: "function", Function: chatFunction{Name: c.Name, Arguments: args}}
-		if gemini {
-			tc.ThoughtSignature = SkipThoughtSignature
-		}
-		turn.ToolCalls = append(turn.ToolCalls, tc)
+		turn.ToolCalls = append(turn.ToolCalls, chatToolCall{ID: c.ID, Type: "function",
+			Function: chatFunction{Name: c.Name, Arguments: args}})
 	}
 	add := []chatMessage{turn}
 	for _, res := range results {

@@ -242,7 +242,7 @@ func chatRequestParams(in messagesRequest, wireModel string) chatRequest {
 	} else {
 		req.MaxTokens = maxTokens
 	}
-	if in.Metadata != nil && !IsGeminiModel(wireModel) { // Gemini rejects user in generation_config (HTTP 400)
+	if in.Metadata != nil {
 		req.User = in.Metadata.UserID
 	}
 	if in.Stream {
@@ -287,10 +287,6 @@ func chatTools(tools []inTool, wireModel string) []chatTool {
 	for _, t := range tools {
 		if isWebSearch(t) {
 			out = append(out, webSearchFunction())
-			continue
-		}
-		if isAdvisor(t) {
-			out = append(out, advisorFunction())
 			continue
 		}
 		if len(t.InputSchema) == 0 && t.Type != "" && t.Type != "custom" {
@@ -605,16 +601,10 @@ func cleanSchema(v any) bool {
 		}
 		changed = cleanChildren(k, sub) || changed
 	}
-	if typ, _ := m["type"].(string); strings.EqualFold(typ, "array") {
-		if sub, ok := m["items"].(map[string]any); !ok || len(sub) == 0 {
-			m["items"] = map[string]any{"type": "string"}
-			changed = true
-		}
-	}
 	return changed
 }
 
-// rewriteKeywords turns const into enum, oneOf into anyOf, and tuple prefixItems/items into a Gemini items schema.
+// rewriteKeywords turns const into enum and oneOf into anyOf, reporting whether m had either.
 func rewriteKeywords(m map[string]any) bool {
 	changed := false
 	if c, ok := m["const"]; ok {
@@ -627,36 +617,7 @@ func rewriteKeywords(m map[string]any) bool {
 		}
 		changed = true
 	}
-	if tuple, ok := m["items"].([]any); ok {
-		m["items"] = tupleItemsSchema(tuple)
-		changed = true
-	} else if tuple, ok := m["prefixItems"].([]any); ok {
-		elems := append([]any(nil), tuple...)
-		if tail, ok := m["items"].(map[string]any); ok && len(tail) > 0 {
-			elems = append(elems, tail)
-		}
-		m["items"] = tupleItemsSchema(elems)
-		changed = true
-	}
 	return changed
-}
-
-// tupleItemsSchema folds a JSON-Schema tuple array into one schema object Gemini accepts under items.
-func tupleItemsSchema(tuple []any) map[string]any {
-	var valid []any
-	for _, elem := range tuple {
-		if sub, ok := elem.(map[string]any); ok && len(sub) > 0 {
-			valid = append(valid, sub)
-		}
-	}
-	switch len(valid) {
-	case 0:
-		return map[string]any{"type": "string"}
-	case 1:
-		return valid[0].(map[string]any)
-	default:
-		return map[string]any{"anyOf": valid}
-	}
 }
 
 // cleanChildren cleans the sub-schemas held under keyword k, reporting whether any changed.

@@ -342,7 +342,7 @@ func TestWithAdvisorTool(t *testing.T) {
 	now := time.Now()
 	for _, c := range cases {
 		r := advisorRouter(t, "tok", &now)
-		got := r.withAdvisorTool(marked(c.mark), c.tgt, decodeProxyBody([]byte(c.body)), c.count)
+		got := r.withAdvisorTool(marked(c.mark), c.tgt, decodeProxyBody([]byte(c.body)), c.count, true)
 		adv, sent := translate.AdvisorOf(got.raw), translate.AdvisorOf([]byte(c.body)) != nil // a client-sent advisor stays
 		if (adv != nil) != (c.want || sent) || c.want && (adv.Model != set || !strings.Contains(string(got.raw), `"Bash"`)) {
 			t.Errorf("%s: advisor = %+v, body %s", c.name, adv, got.raw)
@@ -359,7 +359,7 @@ func TestWithAdvisorToolSkipsFencedAway(t *testing.T) {
 	in := marked("fable")
 	in = in.WithContext(context.WithValue(context.WithValue(in.Context(), scopeKey{}, []string{"dev"}), fenceKey{}, sessionFence{}))
 	body := `{"tools":[{"name":"Bash"}]}`
-	if got := advisorRouter(t, "tok", &now).withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false); string(got.raw) != body {
+	if got := advisorRouter(t, "tok", &now).withAdvisorTool(in, dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
 		t.Errorf("the consultation cannot run, so no tool is added: %s", got.raw)
 	}
 }
@@ -455,11 +455,11 @@ func TestAdvisorBothHeldAddsNothing(t *testing.T) {
 	dbx := providers.Target{Provider: &providers.Provider{Name: "d", Preset: providers.PresetDatabricks}, Model: "m"}
 	body := `{"tools":[{"name":"Bash"}]}`
 	r.holdAdvisor(srcSubscription, resp429("60"))
-	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false); string(got.raw) == body {
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
 		t.Fatal("the API key is still available: the tool must be added")
 	}
 	r.holdAdvisor(srcAPIKey, resp429("60"))
-	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false); string(got.raw) != body {
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) != body {
 		t.Errorf("both held: no tool, got %s", got.raw)
 	}
 	r.client = &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) {
@@ -470,7 +470,7 @@ func TestAdvisorBothHeldAddsNothing(t *testing.T) {
 		t.Error("both held: the consultation must fail")
 	}
 	now = now.Add(2 * time.Minute)
-	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false); string(got.raw) == body {
+	if got := r.withAdvisorTool(marked("fable"), dbx, decodeProxyBody([]byte(body)), false, true); string(got.raw) == body {
 		t.Error("after expiry the tool is added again")
 	}
 }
@@ -532,50 +532,5 @@ func TestAddAdvisorToolKeepsHTMLLiteral(t *testing.T) {
 	if !strings.Contains(got, "x<y>&z") || !strings.Contains(got, "a<b>&c") || strings.Contains(got, `\u003c`) ||
 		strings.Contains(got, `\u003e`) || strings.Contains(got, `\u0026`) || !strings.Contains(got, "advisor_20260301") {
 		t.Fatalf("body %s, want the advisor tool added and <, >, & literal", got)
-	}
-}
-
-// try on a Databricks chat row (Gemini 4 Argon) injects the advisor function tool and bridges calls to Anthropic.
-func TestTryInjectsAdvisorAndBridgeHandlesChatWire(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("ANTHROPIC_API_KEY", "plainfakekey")
-	t.Setenv("DBX_KEY", "k")
-	var mu sync.Mutex
-	var upstream []string
-	consulted := 0
-	r := newRouter("s")
-	r.client = &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		reply := `{"stop_reason":"end_turn","content":[{"type":"text","text":"consulted advice"}]}`
-		if req.URL.Host == "dbx.test" {
-			b, _ := io.ReadAll(req.Body)
-			upstream = append(upstream, string(b))
-			reply = `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`
-			if len(upstream) == 1 {
-				reply = `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"a1","type":"function","function":{"name":"advisor","arguments":"{}"}}]}}]}`
-			}
-		} else {
-			consulted++
-		}
-		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": {"application/json"}},
-			Body: io.NopCloser(strings.NewReader(reply))}, nil
-	})}
-	p := &providers.Provider{Name: "d", Preset: providers.PresetDatabricks, Protocol: providers.ProtocolAnthropic,
-		BaseURL: "http://dbx.test/anthropic", Routes: map[string]string{providers.ProtocolOpenAI: "http://dbx.test/chat"},
-		Auth: providers.Auth{Type: providers.AuthKey, Header: "x-api-key", Env: "DBX_KEY"}}
-	body := decodeProxyBody([]byte(`{"model":"databricks-gemini-4-argon","max_tokens":9,"tools":[{"name":"Bash","input_schema":{}}],` +
-		`"messages":[{"role":"user","content":"hi"}]}`))
-	rec := httptest.NewRecorder()
-	done, err := r.try(&statusWriter{ResponseWriter: rec}, marked("fable"), body,
-		providers.Target{Provider: p, Model: "databricks-gemini-4-argon"}, "databricks-gemini-4-argon", false, true)
-	if !done || err != nil || len(upstream) != 2 {
-		t.Fatalf("try: done=%v err=%v upstream=%d", done, err, len(upstream))
-	}
-	if !strings.Contains(upstream[0], `"name":"advisor"`) || !strings.Contains(upstream[1], `"thoughtSignature":"skip_thought_signature_validator"`) {
-		t.Errorf("upstream rounds = %v", upstream)
-	}
-	if consulted != 1 || !strings.Contains(rec.Body.String(), "advisor_tool_result") {
-		t.Errorf("bridge did not handle chat advisor call: consulted=%d reply=%s", consulted, rec.Body.String())
 	}
 }
