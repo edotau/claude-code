@@ -76,7 +76,7 @@ func writeDeadRefs(w io.Writer) {
 	if len(rows) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "notes naming harness paths that no longer exist (%d; update or delete the claim):\n", len(rows))
+	fmt.Fprintf(w, "notes naming harness paths that are missing or could not be checked (%d):\n", len(rows))
 	for _, r := range rows {
 		fmt.Fprintln(w, r)
 	}
