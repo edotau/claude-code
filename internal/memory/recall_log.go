@@ -380,7 +380,34 @@ func accessNominations(now time.Time) []string {
 		}
 	}
 	slices.Sort(noms) // map iteration order is random; doctor output must be stable
-	return noms
+	return append(noms, neverRecalled(now)...)
+}
+
+// neverRecalled lists archived conventions the active access log has never seen, once that log covers coldDays.
+func neverRecalled(now time.Time) []string {
+	stats, oldest := accessStatsAt(accessLogPath(), now, 0)
+	if oldest.IsZero() || !oldest.Before(now.AddDate(0, 0, -coldDays)) {
+		return nil
+	}
+	var out []string
+	for _, p := range ownedFiles("archive") {
+		if src, ok := ArchiveSource(filepath.Base(p)); !ok || src != "conventions" {
+			continue
+		}
+		data, err := readFile(p)
+		if err != nil {
+			continue
+		}
+		_, blocks := archivedBlocks("conventions.md", string(data))
+		for _, b := range blocks {
+			if id := blockID(textutil.FirstLine(b)); id != "" && stats[id].newest.IsZero() {
+				out = append(out, fmt.Sprintf("archive/%s %s: never recalled in the log's %dd+ history — delete candidate",
+					filepath.Base(p), id, coldDays))
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 const recallMinInjections = 5

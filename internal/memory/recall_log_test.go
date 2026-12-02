@@ -63,6 +63,22 @@ func assertHotNomination(t *testing.T, now time.Time) {
 	}
 }
 
+// An archived convention the log has never seen is listed only once the log covers coldDays; a recalled one never is.
+func TestNeverRecalledListsUnseenArchivedConventions(t *testing.T) {
+	tempConfig(t)
+	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	write(t, archivePath("conventions.md", now), "- seen <!-- id:aa000001 -->\n- unseen <!-- id:bb000002 -->\n")
+	logAccess(now.AddDate(0, 0, -1), "aa000001", accessRecall)
+	if got := neverRecalled(now); len(got) != 0 {
+		t.Fatalf("a one-day log listed %v, want none before it covers %dd", got, coldDays)
+	}
+	later := now.AddDate(0, 0, coldDays+1)
+	got := neverRecalled(later)
+	if len(got) != 1 || !strings.Contains(got[0], "bb000002") {
+		t.Errorf("neverRecalled = %v, want only bb000002", got)
+	}
+}
+
 // Regression: concurrent writers that all see a stale first line rotate once, and no line is lost.
 func TestAccessLogConcurrentRotationRotatesOnce(t *testing.T) {
 	tempConfig(t)
