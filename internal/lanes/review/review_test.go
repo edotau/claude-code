@@ -176,4 +176,10 @@ func TestStoreLegacyNotesFallbackAndPerPatchRef(t *testing.T) {
 	if err != nil || !ok || got.Round != 2 {
 		t.Fatalf("per-patch ref Recorded = (%+v, %v, %v); want round 2", got, ok, err)
 	}
+
+	// Dangling symbolic verdict ref must return an error instead of falling back to legacy notes.
+	runGitTest(t, dir, "symbolic-ref", ref, "refs/lanes-review/does-not-exist")
+	if _, ok, err := s.Recorded(ctx, pid); err == nil || ok {
+		t.Fatalf("dangling symref Recorded = (ok=%v, err=%v); want error", ok, err)
+	}
 }

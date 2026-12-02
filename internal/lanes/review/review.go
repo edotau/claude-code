@@ -117,14 +117,18 @@ func (s *Store) Recorded(ctx context.Context, patchID string) (Verdict, bool, er
 	return decodeVerdict(out)
 }
 
-// refExists reports whether the raw ref exists, even if dangling; show-ref --exists exits 2 only when absent.
+// refExists reports whether ref exists (including a dangling symref) without requiring Git 2.46+ --exists.
 func (s *Store) refExists(ctx context.Context, ref string) (bool, error) {
-	_, err := s.runGit(ctx, false, nil, "show-ref", "--exists", ref)
+	if _, err := s.runGit(ctx, false, nil, "symbolic-ref", "-q", ref); err == nil {
+		return true, nil
+	}
+	_, err := s.runGit(ctx, false, nil, "show-ref", "--verify", "-q", ref)
 	if err == nil {
 		return true, nil
 	}
+	var ge *gitError
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 2 {
+	if errors.As(err, &ge) && errors.As(err, &ee) && ee.ExitCode() == 1 && ge.stderr == "" {
 		return false, nil
 	}
 	return false, err
