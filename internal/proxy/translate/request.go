@@ -631,10 +631,12 @@ func rewriteKeywords(m map[string]any) bool {
 		m["items"] = tupleItemsSchema(tuple)
 		changed = true
 	} else if tuple, ok := m["prefixItems"].([]any); ok {
-		if _, isObj := m["items"].(map[string]any); !isObj {
-			m["items"] = tupleItemsSchema(tuple)
-			changed = true
+		elems := append([]any(nil), tuple...)
+		if tail, ok := m["items"].(map[string]any); ok && len(tail) > 0 {
+			elems = append(elems, tail)
 		}
+		m["items"] = tupleItemsSchema(elems)
+		changed = true
 	}
 	return changed
 }
