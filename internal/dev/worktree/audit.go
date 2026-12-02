@@ -101,15 +101,12 @@ type AuditItem struct {
 	Base   string `json:"base"`
 	SHA    string `json:"sha"`
 	Queued int64  `json:"queued"`
-	Kind   string `json:"kind,omitempty"` // "": make audit; AuditKindTest: the head go test
+	Kind   string `json:"kind,omitempty"` // "": make audit; "test" rows were head tests (none are queued now)
 	Pkgs   string `json:"pkgs,omitempty"` // a test row's space-separated go test patterns
 
 	Lane    string `json:"lane,omitempty"`    // the landed lane, so a red run can name whose landing broke it
 	Session string `json:"session,omitempty"` // the session that owned the lane: the one a culprit message goes to
 }
-
-// AuditKindTest marks a head-test row; both kinds share one queue, so a run joins every queued row of its kind.
-const AuditKindTest = "test"
 
 // AuditRow is one enqueue's table row as the worker publishes it; times are unix seconds.
 type AuditRow struct {
@@ -428,9 +425,6 @@ func reportLines(rows []AuditRow) []string {
 		}
 		var line string
 		what := "audit"
-		if r.Kind == AuditKindTest {
-			what = "head test"
-		}
 		switch {
 		case v.Hung:
 			line = fmt.Sprintf("%s of %s hung in %s (no log output for %s): %s", what, ShortOID(r.SHA), r.Repo, auditHungAfter, r.Log)
@@ -451,11 +445,8 @@ func reportLines(rows []AuditRow) []string {
 
 // ReportAuditFailure files a failed audit once per sha; a culprit's row names its landing and messages its session.
 func ReportAuditFailure(it AuditItem, code int, log, target string, culprit bool) {
-	what, prefix := "audit", ""
-	if it.Kind == AuditKindTest {
-		what, prefix = "head test", "head test "
-	}
-	subject := prefix + filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))]
+	what := "audit"
+	subject := filepath.Base(it.Repo) + "@" + it.SHA[:min(7, len(it.SHA))]
 	summary := fmt.Sprintf("%s failed (exit %d)", what, code)
 	if it.Lane != "" {
 		summary += fmt.Sprintf(": lane %s, session %s, commit %s, target %s", it.Lane, it.Session, ShortOID(it.SHA), target)
@@ -468,11 +459,11 @@ func ReportAuditFailure(it AuditItem, code int, log, target string, culprit bool
 	}
 }
 
-// CloseAuditFailures marks done every open audit (or head test) failure of repo: a newer head just passed.
-func CloseAuditFailures(repo, kind string) {
+// CloseAuditFailures marks done every open audit failure of repo: a newer head just passed.
+func CloseAuditFailures(repo string) {
 	recs, _ := ListFailures(FailuresDir())
 	for _, r := range recs {
-		if r.Kind != FailAudit || r.Repo != repo || strings.HasPrefix(r.Subject, "head test ") != (kind == AuditKindTest) {
+		if r.Kind != FailAudit || r.Repo != repo {
 			continue
 		}
 		if _, done := FailureHolder(FailuresDir(), r.ID); !done {

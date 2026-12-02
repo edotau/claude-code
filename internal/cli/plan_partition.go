@@ -278,7 +278,7 @@ func printPlanPartition(r planPartitionPreview) {
 	fmt.Print(r.Dispatch)
 }
 
-// printPartitionTable prints one row per open task, then the collector's review, land and head test rows.
+// printPartitionTable prints one row per open task, then the collector's review and land rows.
 func printPartitionTable(r planPartitionPreview) {
 	routes := map[string]planRoutePreview{}
 	for _, row := range r.Routes {
@@ -299,7 +299,7 @@ func printPartitionTable(r planPartitionPreview) {
 	}
 	for _, c := range r.Collectors {
 		prev := "lanes " + strings.Join(c.Lanes, ", ") // each collector step waits on the one before it
-		for _, step := range []string{"review", "land", "head test"} {
+		for _, step := range []string{"review", "land"} {
 			fmt.Printf("  %s %s | - | %s | main session | -\n", c.Phase, step, prev)
 			prev = c.Phase + " " + step
 		}

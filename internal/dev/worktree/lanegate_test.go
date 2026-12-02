@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,24 +54,6 @@ func headTestLane(t *testing.T) (repo *Repo, main, wt string) {
 	return repo, main, wt
 }
 
-// A land stamps changed packages in the lane gate and queues one kind=test row over unstamped importers.
-func TestLandHeadTest(t *testing.T) {
-	repo, main, wt := headTestLane(t)
-	queueFixture(t)
-	laneHead := headOf(wt)
-	var out bytes.Buffer
-	req := laneRequest("a", &out)
-	req.NoVerify = false
-	outcome, err := Land(t.Context(), repo, req)
-	if err != nil {
-		t.Fatalf("land: %v\n%s", err, out.String())
-	}
-	if got := headOf(main); got != laneHead {
-		t.Fatalf("main HEAD %s, want the lane head %s", got, laneHead)
-	}
-	requireQueuedTest(t, outcome.HeadTest, out.String(), "./internal/bar", 1)
-}
-
 // A go.mod change cannot be scoped: the lane gate runs the full suite, and a failing package blocks the land.
 func TestLandGoModChangeRunsFullGate(t *testing.T) {
 	repo, main, wt := headTestLane(t)
@@ -91,51 +72,6 @@ func TestLandGoModChangeRunsFullGate(t *testing.T) {
 	if got, _ := os.ReadFile(testLog); !strings.Contains(string(got), "./...") {
 		t.Fatalf("go test calls = %q, want the full-suite ./...", got)
 	}
-}
-
-// queueFixture isolates the audit store and keeps the worker from starting, so a queued row stays in the spool.
-func queueFixture(t *testing.T) {
-	t.Helper()
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Cleanup(SwapAuditCommand("echo ok"))
-	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
-}
-
-// requireQueuedTest wants n queued packages, the printed line and exactly one kind=test spool row over pkgs.
-func requireQueuedTest(t *testing.T, ht *HeadTestResult, out, pkgs string, n int) {
-	t.Helper()
-	if ht == nil || ht.Err != nil || ht.Queued != n {
-		t.Fatalf("head test = %+v, want %d queued packages\n%s", ht, n, out)
-	}
-	requireContains(t, "output", out, fmt.Sprintf("head test: queued (%d packages)", n))
-	items, err := ReadAuditSpool(AuditSpool())
-	if err != nil || len(items) != 1 || items[0].Kind != AuditKindTest || items[0].Pkgs != pkgs {
-		t.Fatalf("spool = %+v, %v; want one test row over %q", items, err, pkgs)
-	}
-}
-
-// A drain lands both lanes, skips already-stamped changed packages, and queues one test row over unstamped importers.
-func TestDrainQueuesOneHeadTestOverBothLanes(t *testing.T) {
-	stubGoToolchain(t, false)
-	repo, _, req := drainFixture(t, "b.md") // a non-Go, non-doc file would force the full suite
-	t.Cleanup(SwapAuditCommand("echo ok"))  // not queueFixture: it would move the config dir away from the queued lanes
-	t.Cleanup(SwapAuditSpawn(func() bool { return true }))
-	landFixtureWrite(t, repo.Main, "go.mod", headTestGoMod, "mod")
-	landFixtureWrite(t, repo.Main, "internal/pa/pa_base.go", "package pa\n\nconst A = 1\n", "feat: pa base")
-	landFixtureWrite(t, repo.Main, "internal/pb/pb_base.go", "package pb\n\nconst B = 1\n", "feat: pb base")
-	landFixtureWrite(t, repo.Main, "internal/app/app.go",
-		"package app\n\nimport (\n\t\"example.com/m/internal/pa\"\n\t\"example.com/m/internal/pb\"\n)\n\nvar S = pa.A + pb.B\n", "feat: app")
-	landFixtureWrite(t, laneDir(t, repo, "a"), "internal/pa/pa_extra.go", "package pa\n\nconst A2 = 2\n", "feat: pa")
-	landFixtureWrite(t, laneDir(t, repo, "b"), "internal/pb/pb_extra.go", "package pb\n\nconst B2 = 2\n", "feat: pb")
-	var out bytes.Buffer
-	req.Out = &out
-	req.NoVerify, req.Verify = false, ""
-	res, ht, err := DrainQueue(t.Context(), repo, req)
-	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
-		t.Fatalf("results %+v err %v", res, err)
-	}
-	requireQueuedTest(t, ht, out.String(), "./internal/app", 1)
-	requireFileText(t, filepath.Join(repo.Main, "b.md"), "B\n")
 }
 
 // A self round with open MEDIUM+ is held for main and starts no final round; with none open it starts one.
@@ -168,49 +104,6 @@ func TestReviewOfSelfRoundRouting(t *testing.T) {
 		if err != nil || !strings.Contains(why, tc.why) || strings.Contains(got, "--phase final") != tc.final {
 			t.Errorf("%s: reviewOf = %q, %v; final round args %q; want %q, final %v", tc.name, why, err, got, tc.why, tc.final)
 		}
-	}
-}
-
-// The head-test timing filter fails an added test over 5 s and passes one under it.
-func TestHeadTimingFilterFiveSecondGate(t *testing.T) {
-	filter := headTimingFilter(map[headTestName]string{{"m/p", "TestNew"}: "p/p_test.go"})
-	for _, tc := range []struct {
-		elapsed string
-		fails   bool
-	}{{"6", true}, {"1", false}} {
-		stream := `{"Action":"pass","Package":"m/p","Test":"TestNew","Elapsed":` + tc.elapsed + `}` + "\n" +
-			`{"Action":"pass","Package":"m/p","Elapsed":9}` + "\n"
-		cmd := exec.CommandContext(t.Context(), "awk", filter)
-		cmd.Stdin = strings.NewReader(stream)
-		out, err := cmd.CombinedOutput()
-		if (err != nil) != tc.fails || strings.Contains(string(out), "FAILED") != tc.fails {
-			t.Errorf("elapsed %s s: err %v, output %q; want fails=%v", tc.elapsed, err, out, tc.fails)
-		}
-	}
-}
-
-// A standalone changed package with no importers is stamped by the lane gate and skips redundant head tests.
-func TestLandHeadTestSkipsWhenAllPackagesStamped(t *testing.T) {
-	stubGoToolchain(t, false)
-	repo, main, wt := laneLandFixture(t)
-	landFixtureWrite(t, main, "go.mod", headTestGoMod, "mod")
-	gitRun(t, wt, "reset", "--hard", headOf(main))
-	rewireWorktree(t, main, wt, "a", "session-a", headOf(main))
-	landFixtureWrite(t, wt, "internal/solo/solo.go", "package solo\n", "feat: solo")
-	queueFixture(t)
-	var out bytes.Buffer
-	req := laneRequest("a", &out)
-	req.NoVerify = false
-	outcome, err := Land(t.Context(), repo, req)
-	if err != nil {
-		t.Fatalf("land: %v\n%s", err, out.String())
-	}
-	if outcome.HeadTest == nil || outcome.HeadTest.Queued != 0 || outcome.HeadTest.Err != nil {
-		t.Fatalf("head test = %+v, want Queued=0\n%s", outcome.HeadTest, out.String())
-	}
-	requireContains(t, "output", out.String(), "head test: skipped (all packages stamped by lane gate)")
-	if items, err := ReadAuditSpool(AuditSpool()); err != nil || len(items) != 0 {
-		t.Fatalf("spool = %+v, %v; want nothing queued", items, err)
 	}
 }
 

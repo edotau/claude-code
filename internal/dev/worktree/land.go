@@ -201,7 +201,6 @@ type LandRequest struct {
 	headGate                              *HeldGate
 	Resume, NoClean, FullVerify, NoVerify bool
 	AllowSlowTests                        bool // land despite a changed package whose tests took over slowTestSecs (R21)
-	NoHeadTest                            bool // a drain runs the head test once over every lane it landed
 	ReviewChecked                         bool // a drain checked each lane's ledger before batching them
 	Stage                                 bool // a held land lock stages the lane for the drainer instead of waiting in line (CLI lands)
 	Out, Err                              io.Writer
@@ -212,10 +211,9 @@ type LandRequest struct {
 
 // landOutcome is a finished land: Blocked means the plan was refused (already shown); Clean is nil when NoClean.
 type landOutcome struct {
-	Blocked  bool
-	Clean    *CleanResult
-	HeadTest *HeadTestResult // the go test queued for the head after the land; nil when none was
-	Staged   string          // the staged line: the lock was held, nothing was rebased or landed
+	Blocked bool
+	Clean   *CleanResult
+	Staged  string // the staged line: the lock was held, nothing was rebased or landed
 }
 
 // ShortOID is the 8-char form of an object id used in progress lines.
@@ -742,15 +740,7 @@ func afterLand(ctx context.Context, repo *Repo, plan *LandPlan, req LandRequest,
 		}
 	}
 	printLanded(ctx, repo, req, landed, "branch "+branch+" kept")
-	if req.wantsHeadTest() {
-		out.HeadTest = queueHeadTest(ctx, repo, req, AuditItem{Base: landed.BeforeOID, SHA: landed.AfterOID, Session: session})
-	}
 	return out, nil
-}
-
-// wantsHeadTest: a land runs the head test unless a drain does it once, or the gate already ran the tests.
-func (r LandRequest) wantsHeadTest() bool {
-	return !r.NoHeadTest && !r.NoVerify && !r.FullVerify && r.Verify == ""
 }
 
 // printLanded prints the one-line result, the landed diff stat and where plan ticks went.

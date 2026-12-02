@@ -54,57 +54,45 @@ func (r DrainResult) Line() string {
 }
 
 // DrainQueue is the one drainer of a checkout: ready lanes batch under one gate, a failed gate falls back lane by lane.
-func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainResult, ht *HeadTestResult, err error) {
+func DrainQueue(ctx context.Context, repo *Repo, req LandRequest) (res []DrainResult, err error) {
 	lease := operationLeasePath(repo.Main, drainRunName)
 	if err := os.MkdirAll(filepath.Dir(lease), 0o755); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var read int64
 	ran, err := paths.TryFileLock(lease, 0, func() error {
 		_ = paths.AtomicWrite(lease+".who", []byte(strconv.Itoa(os.Getpid())+"\n"+cmp.Or(os.Getenv(LandWaitEnv), "manual drain")+"\n"), 0o600)
-		res, ht, read = drainPasses(ctx, repo, req)
+		res, read = drainPasses(ctx, repo, req)
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !ran {
 		pid, by := leaseHolder(lease + ".who")
-		return nil, nil, fmt.Errorf("%w (pid %s, %s)", ErrDrainerBusy, pid, by)
+		return nil, fmt.Errorf("%w (pid %s, %s)", ErrDrainerBusy, pid, by)
 	}
 	staged := func(q QueuedLane) bool { return q.Reason == QueueStaged && q.QueuedAt >= read }
 	if slices.ContainsFunc(QueuedReadOnly(repo.Main), staged) {
 		EnsureDrainer(repo) // staged after the last pass read the queue; the lease is free now
 	}
-	return res, ht, nil
+	return res, nil
 }
 
 // drainPasses drains until a pass lands nothing; a later pass takes only lanes this drain has not handled yet.
-func drainPasses(ctx context.Context, repo *Repo, req LandRequest) (all []DrainResult, ht *HeadTestResult, read int64) {
+func drainPasses(ctx context.Context, repo *Repo, req LandRequest) (all []DrainResult, read int64) {
 	handled := map[string]bool{}
 	for {
 		read = time.Now().Unix()
-		res, h := drainAndTest(ctx, repo, req, handled)
+		res := drain(ctx, repo, req, handled)
 		for _, r := range res {
 			handled[r.Lane] = true
 		}
-		all, ht = append(all, res...), cmp.Or(h, ht)
+		all = append(all, res...)
 		if ctx.Err() != nil || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
-			return all, ht, read
+			return all, read
 		}
 	}
-}
-
-// drainAndTest lands every ready lane as commits (no per-lane test), then runs the one head test over their union.
-func drainAndTest(ctx context.Context, repo *Repo, req LandRequest, handled map[string]bool) ([]DrainResult, *HeadTestResult) {
-	before := headOf(repo.Main)
-	inner := req
-	inner.NoHeadTest = true
-	res := drain(ctx, repo, inner, handled)
-	if req.NoVerify || req.FullVerify || req.Verify != "" || !slices.ContainsFunc(res, func(r DrainResult) bool { return r.Landed }) {
-		return res, nil
-	}
-	return res, queueHeadTest(ctx, repo, req, AuditItem{Base: before, SHA: headOf(repo.Main)})
 }
 
 func readyLanes(repo *Repo, readOnly bool) (names []string) {
@@ -147,7 +135,7 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 		return lines
 	}
 	if len(own) == 1 { // the real drain lands a single lane without the collapse check
-		return append(lines, fmt.Sprintf("drain: would land %s alone", own[0]), gateLine, headTestLine)
+		return append(lines, fmt.Sprintf("drain: would land %s alone", own[0]), gateLine)
 	}
 	var usable []string
 	for _, n := range own {
@@ -160,10 +148,8 @@ func DrainPlan(ctx context.Context, repo *Repo, req LandRequest) []string {
 	if len(usable) > 0 {
 		lines = append(lines, fmt.Sprintf("drain: would batch %s under one gate", strings.Join(usable, ", ")))
 	}
-	return append(lines, "drain: would review the batch once, then land it", gateLine, headTestLine)
+	return append(lines, "drain: would review the batch once, then land it", gateLine)
 }
-
-const headTestLine = "head test: one queued go test over the changed + importing packages of every landed lane, after the commits"
 
 func drain(ctx context.Context, repo *Repo, req LandRequest, handled map[string]bool) []DrainResult {
 	names := slices.DeleteFunc(readyLanes(repo, false), func(n string) bool { return handled[n] })

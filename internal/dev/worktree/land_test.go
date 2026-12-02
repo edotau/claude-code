@@ -732,19 +732,19 @@ func TestLandUndoRestoresTouchedPaths(t *testing.T) {
 	}
 }
 
-// The lane gate tests the changed packages only; their importers wait for the head test.
-func TestLaneGateTestsChangedPackagesOnly(t *testing.T) {
-	sc := gateScope{Scoped: true, Changed: map[string]bool{"a": true, "gone": true}, Tested: map[string]bool{"a": true, "importer": true}}
+// The lane gate tests the changed and directly importing packages, never a removed package.
+func TestLaneGateTestsChangedAndImportingPackages(t *testing.T) {
+	sc := gateScope{Scoped: true, Changed: map[string]bool{"a": true, "gone": true}, Tested: map[string]bool{"a": true, "importer": true, "imp2": true}}
 	gate, source := laneGate("base", sc)
-	if !strings.HasSuffix(gate, " && go test -count=1 ./a") || strings.Contains(gate, "importer") || strings.Contains(gate, "gone") {
-		t.Errorf("gate = %q, want it to end with go test ./a and name no importer or removed package", gate)
+	if !strings.HasSuffix(gate, " && go test -count=1 ./a ./imp2 ./importer") || strings.Contains(gate, "gone") {
+		t.Errorf("gate = %q, want it to end with go test over a and its importers and name no removed package", gate)
 	}
-	requireContains(t, "source", source, "test on 2 changed packages")
+	requireContains(t, "source", source, "test on 2 changed and 2 importing packages")
 	if strings.Contains(gate, "gone") {
 		t.Errorf("gate = %q, want no lint target for a removed package", gate)
 	}
 	if g, _ := laneGate("base", gateScope{Scoped: true, Changed: map[string]bool{"gone": true}}); strings.Contains(g, "go test") {
-		t.Errorf("gate = %q, want no test step without a changed package", g)
+		t.Errorf("gate = %q, want no test step without a tested package", g)
 	}
 }
 

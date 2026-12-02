@@ -28,7 +28,7 @@ type CollapseRequest struct {
 	DryRun    bool
 	Keep      bool // leave picked lanes in place: the land drainer removes them itself once the batch has landed
 	Review    bool // run one review loop on the collector after picking
-	Land      bool // review and land the collector once (one head test)
+	Land      bool // review and land the collector once (one land test)
 	Out       io.Writer
 }
 

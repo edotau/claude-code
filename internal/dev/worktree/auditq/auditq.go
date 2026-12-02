@@ -2,19 +2,16 @@
 package auditq
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -576,21 +573,9 @@ func execLogged(parent context.Context, dir, command string, logFile *os.File, s
 	return code, sweep, nil
 }
 
-// runCommand is the audit command for audit rows, or one go test over the union of the test rows' patterns.
-func runCommand(ctx context.Context, dir string, items []worktree.AuditItem) string {
-	if items[0].Kind != worktree.AuditKindTest {
-		return worktree.AuditCommandIn(ctx, dir)
-	}
-	set := map[string]bool{}
-	for _, it := range items {
-		if it.Pkgs == "" { // no scope recorded: everything
-			return worktree.HeadTestCommand(ctx, dir, items, []string{"./..."})
-		}
-		for p := range strings.FieldsSeq(it.Pkgs) {
-			set[p] = true
-		}
-	}
-	return worktree.HeadTestCommand(ctx, dir, items, slices.Sorted(maps.Keys(set)))
+// runCommand is the audit command for the queued audit rows.
+func runCommand(ctx context.Context, dir string, _ []worktree.AuditItem) string {
+	return worktree.AuditCommandIn(ctx, dir)
 }
 
 // linkVenvs symlinks the repo's untracked .venv/venv into dir so Python audits find their interpreter.
@@ -605,35 +590,18 @@ func linkVenvs(repo, dir string) {
 	}
 }
 
-var (
-	makeFail = regexp.MustCompile(`(?m)^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*: )?([^\]\s:]+)\]`)
-	goFail   = regexp.MustCompile(`(?m)^FAIL[ \t]+(\S+)`)
-)
+var makeFail = regexp.MustCompile(`(?m)^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*: )?([^\]\s:]+)\]`)
 
-// failingTarget is the log's first `make[n]: *** [target]` target, or a test run's failing packages; "" when none.
-func failingTarget(log, kind string) string {
+// failingTarget is the log's first `make[n]: *** [target]` target; "" when none.
+func failingTarget(log string) string {
 	data, err := os.ReadFile(log)
 	if err != nil {
 		return ""
 	}
-	if kind != worktree.AuditKindTest {
-		if m := makeFail.FindSubmatch(data); m != nil {
-			return string(m[1])
-		}
-		return ""
+	if m := makeFail.FindSubmatch(data); m != nil {
+		return string(m[1])
 	}
-	var pkgs []string
-	for _, m := range goFail.FindAllSubmatch(data, -1) {
-		pkgs = append(pkgs, string(m[1]))
-	}
-	for line := range bytes.SplitSeq(data, []byte("\n")) { // `go test -json` rows: a package-level fail has no Test
-		var ev struct{ Action, Package, Test string }
-		if json.Unmarshal(line, &ev) == nil && ev.Action == "fail" && ev.Test == "" && ev.Package != "" {
-			pkgs = append(pkgs, ev.Package)
-		}
-	}
-	slices.Sort(pkgs)
-	return strings.Join(slices.Compact(pkgs), " ")
+	return ""
 }
 
 // redItem is a landing that still fails alone: its own exit code and log.
@@ -649,11 +617,11 @@ func (w *worker) blame(ctx context.Context, repo string, res runResult) error {
 		return nil
 	}
 	if res.code == 0 {
-		worktree.CloseAuditFailures(repo, res.items[0].Kind)
+		worktree.CloseAuditFailures(repo)
 		return nil
 	}
-	target := failingTarget(res.log, res.items[0].Kind)
-	label := cmp.Or(target, map[bool]string{true: "go test", false: "audit"}[res.items[0].Kind == worktree.AuditKindTest])
+	target := failingTarget(res.log)
+	label := cmp.Or(target, "audit")
 	if len(res.items) == 1 {
 		return w.culprit(ctx, res.items[0], res.code, res.log, label)
 	}
@@ -768,17 +736,10 @@ func aloneSlot(ctx context.Context, repo string, it worktree.AuditItem, passed s
 	return worktree.AcquireSlot(ctx, repo, it.SHA, slotOwner())
 }
 
-// aloneCommand reruns target: `make <target>` or the failing packages; the run's full command when target is "".
+// aloneCommand reruns target as `make <target>`; the run's full command when target is "".
 func aloneCommand(ctx context.Context, dir string, it worktree.AuditItem, target string) string {
-	switch {
-	case target == "":
+	if target == "" {
 		return runCommand(ctx, dir, []worktree.AuditItem{it})
-	case it.Kind == worktree.AuditKindTest:
-		var pkgs []string
-		for p := range strings.FieldsSeq(target) {
-			pkgs = append(pkgs, textutil.QuoteSH(p))
-		}
-		return "go test " + strings.Join(pkgs, " ")
 	}
 	return "make " + textutil.QuoteSH(target)
 }

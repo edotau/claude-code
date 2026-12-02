@@ -43,7 +43,7 @@ func buildDrainTemplate(t *testing.T, bFile string) *drainTemplate {
 		if err != nil {
 			t.Fatal(err)
 		}
-		landFixtureWrite(t, dt.wtA, "a"+filepath.Ext(bFile), "A\n", "feat: a") // .md lanes keep the head test scoped
+		landFixtureWrite(t, dt.wtA, "a"+filepath.Ext(bFile), "A\n", "feat: a") // .md lanes keep the land test scoped
 		landFixtureWrite(t, dt.wtB, bFile, "B\n", "feat: b")
 	})
 	return dt
@@ -85,7 +85,7 @@ func gateRuns(t *testing.T, count string) int {
 
 func TestDrainQueueBatchesOneGateAndReportsEachLane(t *testing.T) {
 	repo, count, req := drainFixture(t, "b.txt")
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -107,7 +107,7 @@ func TestDrainQueueBatchesOneGateAndReportsEachLane(t *testing.T) {
 
 func TestDrainQueueBatchGateFailureIsolatesBadLane(t *testing.T) {
 	repo, count, req := drainFixture(t, "bad.txt")
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -133,7 +133,7 @@ func TestDrainQueueSecondDrainerLeavesQueueIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran, err := paths.TryFileLock(lease, 0, func() error {
-		res, _, derr := DrainQueue(t.Context(), repo, req)
+		res, derr := DrainQueue(t.Context(), repo, req)
 		if !errors.Is(derr, ErrDrainerBusy) || res != nil {
 			t.Fatalf("second drainer = %+v, %v; want ErrDrainerBusy", res, derr)
 		}
@@ -167,7 +167,7 @@ func TestDrainQueueLaneMovedAfterBatchStaysQueued(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
 	a := laneDir(t, repo, "a")
 	req.Verify = "git -C " + a + " commit -q --allow-empty -m late"
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -195,7 +195,7 @@ func TestDrainQueueSkipsLaneHeldByAnotherLand(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
 	var res []DrainResult
 	err := withWorktreeLease(repo, "a", func() (derr error) {
-		res, _, derr = DrainQueue(t.Context(), repo, req)
+		res, derr = DrainQueue(t.Context(), repo, req)
 		return derr
 	})
 	if err != nil {
@@ -240,7 +240,7 @@ func TestDrainQueueNeverAdoptsExistingCollector(t *testing.T) {
 		t.Fatal(err)
 	}
 	swapCollectorNames(t, "land-batch-pre", "land-batch-fresh")
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -294,7 +294,7 @@ func gitOutputT(t *testing.T, dir string, args ...string) string {
 func TestDrainQueueLeavesLaneWhoseMergeContentIsNotInBatch(t *testing.T) {
 	repo, _, req := drainFixture(t, "b.txt")
 	laneWithEvilMerge(t, laneDir(t, repo, "b"))
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -360,7 +360,7 @@ func TestDrainQueueReviewsStagedBatchOnce(t *testing.T) {
 		id, err := PatchID(t.Context(), tree, headOf(repo.Main))
 		return ReviewVerdict{ID: "review-x", Stop: "clean", Found: true, Reviewed: id}, err
 	}
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 || !res[0].Landed || !res[1].Landed {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -386,7 +386,7 @@ func TestDrainQueueConflictedLaneLandsThroughResolver(t *testing.T) {
 		resolved++
 		return askEnvelope{}, os.WriteFile(filepath.Join(dir, "f.txt"), []byte("AB\n"), 0o600)
 	}
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil || len(res) != 2 {
 		t.Fatalf("results %+v err %v", res, err)
 	}
@@ -482,7 +482,7 @@ func TestDrainQueueCollectsOnlyTheReviewedCommit(t *testing.T) {
 			landFixtureWrite(t, a, "late.txt", "late\n", "feat: late")
 		}
 	}
-	res, _, err := DrainQueue(t.Context(), repo, req)
+	res, err := DrainQueue(t.Context(), repo, req)
 	if err != nil {
 		t.Fatalf("results %+v err %v", res, err)
 	}

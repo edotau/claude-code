@@ -703,29 +703,3 @@ func saveVerifiedLaneContract(t *testing.T, plan string) {
 		t.Fatal(err)
 	}
 }
-
-// `worktree land` exits 0 and prints the queued head test; the row waits in the spool for the worker.
-func TestCmdWorktreeLandQueuesHeadTest(t *testing.T) {
-	reader := worktree.LaneReviewReader
-	worktree.LaneReviewReader = nil // the review ledger is not under test
-	t.Cleanup(func() { worktree.LaneReviewReader = reader })
-	repo := landFixtureCLISetup(t) // it isolates the audit store and swaps the command off, so queue after it
-	t.Cleanup(worktree.SwapAuditCommand("echo ok"))
-	t.Cleanup(worktree.SwapAuditSpawn(func() bool { return true }))
-	wt := landFixtureCLIWorktreePath(t, repo)
-	landFixtureCLIWrite(t, repo, "go.mod", "module example.com/m\n\ngo 1.22\n", "mod")
-	landFixtureCLIWrite(t, repo, "internal/foo/foo.go", "package foo\n\nconst V = 1\n", "feat: foo base")
-	landFixtureCLIWrite(t, repo, "internal/bar/bar.go", "package bar\n\nimport \"example.com/m/internal/foo\"\n\nvar X = foo.V\n", "feat: bar")
-	// the gate is detected in the lane before the rebase, so the lane needs go.mod and no rebase to do
-	landFixtureCLIRun(t, wt, "merge", "--ff-only", cliHeadOf(t, repo))
-	landFixtureCLIWrite(t, wt, "internal/foo/foo.go", "package foo\n\nconst V = 2\n", "feat: foo")
-	laneHead := cliHeadOf(t, wt)
-	code, out, errb := hosttest.CaptureOutput(t, func() int { return cmdWorktree([]string{"land", "feature"}) })
-	if code != 0 || !strings.Contains(out, "head test: queued (1 packages)") {
-		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errb)
-	}
-	items, err := worktree.ReadAuditSpool(worktree.AuditSpool())
-	if got := cliHeadOf(t, repo); got != laneHead || err != nil || len(items) != 1 || items[0].Kind != worktree.AuditKindTest || items[0].Pkgs != "./internal/bar" {
-		t.Fatalf("main HEAD %s (want %s), spool %+v, %v; want one test row over ./internal/bar", got, laneHead, items, err)
-	}
-}

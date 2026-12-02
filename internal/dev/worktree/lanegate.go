@@ -1,4 +1,4 @@
-// The lane gate (build + vet + lint + changed-package tests, then a clean ledger) and the head test after a land.
+// The lane gate: build + vet + lint, one test of changed and importing packages before the fast-forward, a clean ledger.
 
 package worktree
 
@@ -7,22 +7,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
-	verifyinspect "github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/severity"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -264,64 +257,57 @@ func laneGoGate(base string, pkgs []string) string {
 	return gate + " && claude-code review lint --base " + textutil.QuoteSH(base) + " " + strings.Join(args, " ")
 }
 
-// changedTests is the uncached (timed, for R21) go test command over the changed packages only, "" when none exist.
-func changedTests(sc gateScope) string {
-	var pkgs []string
-	for _, p := range slices.Sorted(maps.Keys(sc.Changed)) {
-		if sc.Tested[p] {
-			pkgs = append(pkgs, textutil.QuoteSH("./"+p))
-		}
-	}
+// scopeTests is the uncached (timed, for R21) go test command over the changed and directly importing packages.
+func scopeTests(sc gateScope) string {
+	pkgs := mapStrings(slices.Sorted(maps.Keys(sc.Tested)), func(p string) string { return textutil.QuoteSH("./" + p) })
 	if len(pkgs) == 0 {
 		return ""
 	}
 	return uncachedTest + strings.Join(pkgs, " ")
 }
 
-// uncachedTest prefixes the changed-package test command; plainGoTest accepts the flag for stamp reuse.
+// uncachedTest prefixes the land test command; plainGoTest accepts the flag for stamp reuse.
 const uncachedTest = "go test -count=1 "
 
-// laneGate is the gate scopeGate returns for a Go lane: build + vet + lint + tests of the changed packages.
+// laneGate is the one land test, before the fast-forward: build + vet + lint + tests of changed and importing packages.
 func laneGate(base string, sc gateScope) (gate, source string) {
 	changed := slices.Sorted(maps.Keys(sc.Changed))
 	gate = laneGoGate(base, slices.DeleteFunc(slices.Clone(changed), func(p string) bool { return !sc.Tested[p] })) // a removed package has no directory to lint
-	if t := changedTests(sc); t != "" {
+	if t := scopeTests(sc); t != "" {
 		gate += " && " + t
 	}
-	return gate, fmt.Sprintf("%s: build + vet + lint + test on %d changed packages; importers are tested at the head", laneGateSource, len(changed))
+	return gate, fmt.Sprintf("%s: build + vet + lint, test on %d changed and %d importing packages", laneGateSource, len(changed), importers(sc))
 }
 
-// goReadiness runs build + vet + the changed-package tests in the lane: a detail on success, a hold reason on failure.
-func goReadiness(ctx context.Context, lane, target string) (detail, hold string) {
+// importers counts the tested packages the lane did not change (a removed package is changed but never tested).
+func importers(sc gateScope) (n int) {
+	for p := range sc.Tested {
+		if !sc.Changed[p] {
+			n++
+		}
+	}
+	return n
+}
+
+// goReadiness runs build + vet in the lane (tests run once, at land): a detail on success, a hold reason on failure.
+func goReadiness(ctx context.Context, lane string) (detail, hold string) {
 	if !paths.FileExists(filepath.Join(lane, "go.mod")) {
 		return "", ""
 	}
 	if out, err := runGit(ctx, lane, nil, "rev-parse", "--verify", "HEAD"); err != nil || len(out) == 0 {
 		return "", ""
 	}
-	check := "go build ./... && go vet ./..."
-	if _, _, _, sc, err := scopedGoGate(ctx, lane, target); err == nil && sc.Scoped {
-		if t := changedTests(sc); t != "" {
-			check += " && " + t
-		}
-	}
 	var buf strings.Builder
-	tally := &testTally{w: &buf}
-	err := runVerify(ctx, lane, check, "", tally, tally)
-	tally.flush()
-	if err != nil {
-		return "build+vet+test failed", "build, vet or changed-package tests fail in the lane: " + oneLine(strings.TrimSpace(buf.String()), readinessCap)
+	if err := runVerify(ctx, lane, "go build ./... && go vet ./...", "", &buf, &buf); err != nil {
+		return "build+vet failed", "build or vet fails in the lane: " + oneLine(strings.TrimSpace(buf.String()), readinessCap)
 	}
-	if len(tally.slow) > 0 {
-		return "build+vet+test ok", slowTests(tally.slow).Error()
-	}
-	return "build+vet+test ok", ""
+	return "build+vet ok", ""
 }
 
 // LaneReadiness is lane-land's check, build + vet + changed-package tests and the ledger: detail is the gate result.
 func LaneReadiness(ctx context.Context, lane, target string) (detail, hold string) {
 	var parts []string
-	d, hold := goReadiness(ctx, lane, target)
+	d, hold := goReadiness(ctx, lane)
 	if hold != "" {
 		return d, hold
 	}
@@ -339,230 +325,4 @@ func LaneReadiness(ctx context.Context, lane, target string) (detail, hold strin
 		return strings.Join(append(parts, why), ", "), why
 	}
 	return strings.Join(append(parts, "review clean ("+v.ID+")"), ", "), ""
-}
-
-// HeadTestResult is the head test a land (or a drain) queued; the worker runs it and the audit lines report it.
-type HeadTestResult struct {
-	Queued int // packages of the queued test row; 0 when none was queued
-	Err    error
-}
-
-// queueHeadTest queues one go test row over span.Base..span.SHA (Session: the lander); a failure never reverts.
-func queueHeadTest(ctx context.Context, repo *Repo, req LandRequest, span AuditItem) *HeadTestResult {
-	from, to, session := span.Base, span.SHA, span.Session
-	if _, err := runGit(ctx, repo.Main, nil, "cat-file", "-e", to+":go.mod"); from == to || err != nil || auditCommand == "" {
-		return nil // not the dirty live tree, or the audit command is swapped off
-	}
-	// a pinned checkout of the landed head: the live tree holds uncommitted edits and merge markers the head must not see
-	held := req.headGate
-	if held == nil {
-		held = HoldGate(ctx, repo.Main, to, req.Name, req.Out, nil)
-		defer held.Release()
-	}
-	if held == nil {
-		err := errors.New("no isolated checkout of the landed head for the test run")
-		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test` on a clean checkout of %s\n", err, ShortOID(to))
-		return &HeadTestResult{Err: err}
-	}
-	_, pkgs, _, sc, err := scopedGoGate(ctx, held.Where(repo.Main), from)
-	if err != nil {
-		fmt.Fprintf(req.Err, "head test: not run: %v; run `go test ./...` on a clean checkout of %s\n", err, ShortOID(to))
-		return &HeadTestResult{Err: err}
-	}
-	patterns, n := "./...", 0
-	if sc.Scoped {
-		pkgs = unstampedHeadPackages(held.Where(repo.Main), pkgs, sc)
-		if len(pkgs) == 0 {
-			fmt.Fprintln(req.Out, "head test: skipped (all packages stamped by lane gate)")
-			return &HeadTestResult{Queued: 0}
-		}
-		patterns, n = strings.Join(mapStrings(pkgs, func(p string) string { return "./" + p }), " "), len(pkgs)
-	}
-	return spoolHeadTest(req, AuditItem{Repo: repo.Main, Base: from, SHA: to, Queued: time.Now().UnixNano(), Kind: AuditKindTest, Pkgs: patterns, Lane: req.Name, Session: session}, n)
-}
-
-// unstampedHeadPackages keeps importers and changed packages without a passing proof for this exact tree.
-func unstampedHeadPackages(dir string, pkgs []string, sc gateScope) []string {
-	key, err := verifyinspect.StampKeyer(dir, verifyinspect.GoStampGates)
-	if err != nil {
-		return pkgs
-	}
-	return slices.DeleteFunc(slices.Clone(pkgs), func(p string) bool {
-		return sc.Changed[p] && verifyinspect.FreshPackageStamps([]string{"./" + p}, key)
-	})
-}
-
-// spoolHeadTest queues the test row (n packages, 0 = all) and prints the one line the land shows.
-func spoolHeadTest(req LandRequest, item AuditItem, n int) *HeadTestResult {
-	running, err := queueAudit(item, false)
-	switch {
-	case err != nil:
-		fmt.Fprintf(req.Err, "head test: not queued: %v; run `go test %s` on a clean checkout of %s\n", err, item.Pkgs, ShortOID(item.SHA))
-		return &HeadTestResult{Err: err}
-	case running:
-		ensureWorker()
-		fmt.Fprintf(req.Out, "head test: already queued on %s\n", ShortOID(item.SHA))
-		return &HeadTestResult{}
-	}
-	_ = auditSpawn() // an unspawned worker leaves the row spooled for the next land's worker
-	if n == 0 {
-		fmt.Fprintln(req.Out, "head test: queued (all packages)")
-	} else {
-		fmt.Fprintf(req.Out, "head test: queued (%d packages)\n", n)
-	}
-	return &HeadTestResult{Queued: n}
-}
-
-// newTestLimit is R21's runtime budget: only tests added by the landed diff must finish within five seconds.
-const newTestLimit = 5 * time.Second
-
-// headTestName identifies a top-level test within a repo-relative package directory (then an import path).
-type headTestName struct{ pkg, name string }
-
-// HeadTestCommand runs Go tests once, preserving their JSON report and failing added tests whose elapsed exceeds R21.
-func HeadTestCommand(ctx context.Context, dir string, items []AuditItem, patterns []string) string {
-	args := mapStrings(patterns, textutil.QuoteSH)
-	command := "go test -json " + strings.Join(args, " ")
-	added, err := addedHeadTests(ctx, dir, items)
-	if err != nil {
-		note := "head test: not timed (cannot identify added tests: " + err.Error() + ")"
-		return "printf '%s\\n' " + textutil.QuoteSH(note) + "; " + command
-	}
-	// pipefail keeps build/test failures even when timing passes.
-	return "set -o pipefail; " + command + " | awk " + textutil.QuoteSH(headTimingFilter(added))
-}
-
-// addedHeadTests unions each landing's new declarations, not base..HEAD (which could charge unrelated landings).
-func addedHeadTests(ctx context.Context, dir string, items []AuditItem) (map[headTestName]string, error) {
-	added := map[headTestName]string{}
-	for _, it := range items {
-		before, after, err := changedHeadTests(ctx, it)
-		if err != nil {
-			return nil, err
-		}
-		for id, file := range after {
-			if _, existed := before[id]; !existed {
-				added[id] = file
-			}
-		}
-	}
-	if len(added) == 0 {
-		return added, nil
-	}
-	return resolveHeadTests(ctx, dir, added)
-}
-
-// resolveHeadTests uses runner import paths, not suffix matching: packages can have identically named tests.
-func resolveHeadTests(ctx context.Context, dir string, added map[headTestName]string) (map[headTestName]string, error) {
-	pkgs, err := listPackages(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	root, err := filepath.Abs(dir)
-	if err == nil {
-		root, err = filepath.EvalSymlinks(root)
-	}
-	if err != nil {
-		return nil, err
-	}
-	imports := map[string]string{}
-	for _, p := range pkgs {
-		rel, err := filepath.Rel(root, p.Dir)
-		if err != nil {
-			return nil, err
-		}
-		imports[filepath.ToSlash(rel)] = p.ImportPath
-	}
-	resolved := map[headTestName]string{}
-	for id, file := range added {
-		pkg := imports[id.pkg]
-		if pkg == "" {
-			pkg = "(unresolved package " + id.pkg + ")" // keep it for the not-timed note
-		}
-		resolved[headTestName{pkg, id.name}] = file
-	}
-	return resolved, nil
-}
-
-// changedHeadTests compares declarations: signature edits and moves within a package do not add tests.
-func changedHeadTests(ctx context.Context, it AuditItem) (before, after map[headTestName]string, err error) {
-	before, after = map[headTestName]string{}, map[headTestName]string{}
-	raw, err := runGit(ctx, it.Repo, nil, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff",
-		"--no-textconv", it.Base, it.SHA, "--", "*_test.go")
-	if err != nil {
-		return nil, nil, err
-	}
-	fields := textutil.SplitNUL(string(raw))
-	for i := 0; i+1 < len(fields); i += 2 {
-		status, file := fields[i], fields[i+1]
-		if status != "A" {
-			if err = readHeadTests(ctx, it, it.Base, file, before); err != nil {
-				return nil, nil, err
-			}
-		}
-		if status != "D" {
-			if err = readHeadTests(ctx, it, it.SHA, file, after); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	return before, after, nil
-}
-
-// readHeadTests reads committed source only; dirty files at the live head never define which tests are new.
-func readHeadTests(ctx context.Context, it AuditItem, rev, file string, into map[headTestName]string) error {
-	src, err := runGit(ctx, it.Repo, nil, "show", rev+":"+file)
-	if err != nil {
-		return err
-	}
-	// Parsing avoids mistaking +func in a comment or raw-string fixture for a new test.
-	f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.SkipObjectResolution)
-	if err != nil {
-		return err
-	}
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && fn.Name.Name != "TestMain" {
-			into[headTestName{filepath.ToSlash(filepath.Dir(file)), fn.Name.Name}] = file
-		}
-	}
-	return nil
-}
-
-// headTimingFilter selects native go test -json fields; package totals and subtests never match a top-level key.
-func headTimingFilter(added map[headTestName]string) string {
-	var setup []string
-	// Exact JSON tokens are keys (JSON then awk quoting); escaped Output cannot impersonate field delimiters.
-	jsonField := func(field, value string) string {
-		b, _ := json.Marshal(value) // strings always encode
-		return strconv.Quote(`"` + field + `":` + string(b))
-	}
-	for id, file := range added {
-		setup = append(setup, "labels["+jsonField("Package", id.pkg)+" SUBSEP "+jsonField("Test", id.name)+"] = "+strconv.Quote(id.name+" ("+file+")"))
-	}
-	slices.Sort(setup)
-	return "BEGIN { limit = " + strconv.FormatFloat(newTestLimit.Seconds(), 'f', -1, 64) + "; " + strings.Join(setup, "; ") + " }\n" + `
-{
-    print
-    if (!match($0, /"Action":"(pass|fail|skip)"/)) next
-    if (!match($0, /"Package":"([^"\\]|\\.)*"/)) next
-    pkg = substr($0, RSTART, RLENGTH)
-    if (!match($0, /"Test":"([^"\\]|\\.)*"/)) next
-    test = substr($0, RSTART, RLENGTH)
-    key = pkg SUBSEP test
-    if (!(key in labels)) next
-    if (!match($0, /"Elapsed":[0-9.eE+-]+/)) next
-    seconds = substr($0, RSTART + 10, RLENGTH - 10) + 0
-    timed[key] = 1
-    if (seconds > limit) {
-        printf "head test: FAILED %s: %.3f s exceeds %.0f s (R21)\n", labels[key], seconds, limit
-        failed = 1
-    }
-}
-END {
-    for (key in labels)
-        if (!(key in timed)) printf "head test: %s: not timed (no per-test elapsed)\n", labels[key]
-    print "head test: non-Go toolchains not timed (no per-test timing reader)"
-    exit failed
-}`
 }

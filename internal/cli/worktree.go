@@ -30,7 +30,7 @@ var worktreePage = helptext.Page{
 	Commands: [][2]string{
 		{"list", "every worktree with status, reopen and cleanup commands"},
 		{"create", "new worktree on branch worktree-<name> (--branch)"},
-		{"land", "join a collector, or gate and land it; queue the head test"},
+		{"land", "join a collector, or gate (changed + importer tests) and land it"},
 		{"collapse", "pick lanes into one collector; remove each (--dry-run)"},
 		{"clean", "remove a landed worktree or its kept branch (--force, --dry-run)"},
 		{"clean-all", "remove every eligible worktree (--dry-run|--yes)"},
@@ -328,7 +328,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree land", helptext.Page{Usage: "claude-code worktree land [flags] <name>\nclaude-code worktree land --resume [flags] <name>",
 		About: "Pick a task lane into its collector without per-lane review.\n" +
 			"Otherwise rebase, gate and land the lane or collector as commits,\n" +
-			"then queue the head test. Review each collector's combined patch once.\n" +
+			"testing changed and importing packages once before the fast-forward.\nReview each collector's combined patch once.\n" +
 			"A land that meets a held land lock is staged; the drainer lands it.\n", Hint: worktreeVerifyNote})
 	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	target := fs.String("target", "", "require this main branch (default: current branch)")
@@ -433,7 +433,7 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 		}
 		return 0
 	}
-	results, headTest, err := worktree.DrainQueue(ctx, repo, req)
+	results, err := worktree.DrainQueue(ctx, repo, req)
 	if errors.Is(err, worktree.ErrDrainerBusy) {
 		fmt.Println(err)
 		return 0
@@ -451,9 +451,6 @@ func landDrain(ctx context.Context, repo *worktree.Repo, req worktree.LandReques
 			code = 1
 		}
 	}
-	if headTest != nil && headTest.Err != nil {
-		code = 1 // the lanes stay landed; the head test could not be queued, and printed why
-	}
 	return code
 }
 
@@ -462,7 +459,7 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 		About: "Cherry-pick each lane's own commits into <collector> (created from the working branch); builds and vets the batch once, per lane only when that fails. With --review or --land, reviews and optionally lands the collector once."})
 	dryRun, noClean, resolveAgent := worktreeLandFlags(fs)
 	review := fs.Bool("review", false, "run one review loop on the collector after picking")
-	land := fs.Bool("land", false, "review and land the collector once (one head test)")
+	land := fs.Bool("land", false, "review and land the collector once (one land test)")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
@@ -569,9 +566,6 @@ func landLocked(ctx context.Context, repo *worktree.Repo, req worktree.LandReque
 		fmt.Printf("worktree left on disk; clean up with: claude-code worktree clean %s\n", textutil.ShellQuote(req.Name))
 	default:
 		printCleanResult(*out.Clean, false)
-	}
-	if out.HeadTest != nil && out.HeadTest.Err != nil {
-		return 1 // landed and committed; the head test could not be queued, and printed why
 	}
 	return 0
 }
