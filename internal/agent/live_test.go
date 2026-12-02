@@ -81,6 +81,42 @@ func TestServeLiveAppliesCheckRun(t *testing.T) {
 	}
 }
 
+// closingLive is a recordingLive that counts Close calls.
+type closingLive struct {
+	recordingLive
+	closed *int
+}
+
+func (c closingLive) Close() error { *c.closed++; return nil }
+
+type closingGemini struct {
+	liveGemini
+	closed *int
+}
+
+func (g closingGemini) NewLive() LiveBackend {
+	return closingLive{g.liveGemini.NewLive().(recordingLive), g.closed}
+}
+
+// ServeLive calls Close on a LiveBackend implementing io.Closer even when Build fails.
+func TestServeLiveClosesBackend(t *testing.T) {
+	liveEnv(t)
+	closed := 0
+	registryMu.Lock()
+	orig := drivers["gemini"]
+	drivers["gemini"] = closingGemini{liveGemini{fixtureGemini{fixtureDriver{NewBaseEngine("gemini")}}, new(RunOptions)}, &closed}
+	registryMu.Unlock()
+	t.Cleanup(func() { registryMu.Lock(); drivers["gemini"] = orig; registryMu.Unlock() })
+	rec := ClaimRecord("gemini", RunOptions{}, time.Now())
+	rec.Live = true
+	if err := ServeLive(context.Background(), &rec); !errors.Is(err, errBuildStop) {
+		t.Fatalf("ServeLive = %v, want %v", err, errBuildStop)
+	}
+	if closed != 1 {
+		t.Fatalf("Close called %d times, want 1", closed)
+	}
+}
+
 // With three slots held, two contenders racing for the last one: exactly one wins, the loser is refused.
 func TestLiveSlotLastSlotGoesToExactlyOne(t *testing.T) {
 	liveEnv(t)

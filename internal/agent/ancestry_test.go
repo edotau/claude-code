@@ -709,3 +709,12 @@ func TestPruneThrottledByStampCooldown(t *testing.T) {
 		t.Fatalf("expired stamp: got %d records, want %d", len(names), dispatchKeep)
 	}
 }
+
+func TestReplayOverlayRejectsUnregisteredLegacyEndpoint(t *testing.T) {
+	vaulttest.Use(t)
+	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
+	rec := Record{Request: RunOptions{Route: route.Route{Provider: "databricks", Profile: "dev", Endpoint: "https://unregistered.example"}}}
+	if _, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{}); err == nil {
+		t.Fatal("legacy replay bypassed the registry endpoint check")
+	}
+}

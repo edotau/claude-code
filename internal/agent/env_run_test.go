@@ -44,19 +44,20 @@ func TestChildCmdCancelLeavesNoProcessGroup(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd, _ := ChildCmd(ctx, "sh", []string{"-c", "sleep 60 & sleep 60; wait"}, nil, t.TempDir(), "", nil, false)
+	ready := filepath.Join(t.TempDir(), "ready") // touched once the grandchild is spawned
+	cmd, _ := ChildCmd(ctx, "sh", []string{"-c", "sleep 60 & touch " + ready + "; sleep 60; wait"}, nil, t.TempDir(), "", nil, false)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	pgid := cmd.Process.Pid
-	var aliveErr error
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if aliveErr = exec.Command("kill", "-0", "--", "-"+strconv.Itoa(pgid)).Run(); aliveErr == nil {
+	var statErr error
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if _, statErr = os.Stat(ready); statErr == nil {
 			break
 		}
 	}
-	if aliveErr != nil {
-		t.Fatalf("group %d not alive before cancel: %v", pgid, aliveErr)
+	if statErr != nil {
+		t.Fatalf("group %d: grandchild not spawned before cancel: %v", pgid, statErr)
 	}
 	cancel()
 	var ee *exec.ExitError
