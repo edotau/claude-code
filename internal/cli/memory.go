@@ -155,7 +155,7 @@ func memoryRunDream(cwd string, force, dryRun bool, trigger string) int {
 	return 0
 }
 
-// dreamResolve runs `memory shadow --conflicts --resolve` after a dream, printing only what it dropped; never fails the run.
+// dreamResolve runs `memory shadow --conflicts --resolve` after a dream, printing what it dropped; never fails it.
 func dreamResolve(out, errOut io.Writer) {
 	list, err := shadow.ResolveExportConflicts()
 	for _, line := range list {
