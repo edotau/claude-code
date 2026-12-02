@@ -57,7 +57,7 @@ func (t *Train) advanceTarget(ctx context.Context, headOID, targetCommit string,
 }
 
 func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
-	ups := make([]refs.Update, 0, 3*len(green))
+	ups := make([]refs.Update, 0, 4*len(green))
 	for _, sl := range green {
 		if sl.item.Ref != "" {
 			ups = append(ups, refs.Update{Op: refs.OpDelete, Ref: sl.item.Ref, OldOID: sl.item.TipOID})
@@ -66,6 +66,9 @@ func buildReceiptAndQueueUpdates(green []stackedLane) []refs.Update {
 			refs.Update{Op: refs.OpUpdate, Ref: refs.LandedRef(sl.item.Lane), NewOID: sl.afterOID},
 			refs.Update{Op: refs.OpDelete, Ref: refs.EjectedRef(sl.item.Lane)},
 		)
+		if sl.item.TipOID != "" {
+			ups = append(ups, refs.Update{Op: refs.OpUpdate, Ref: refs.LandedTipRef(sl.item.Lane), NewOID: sl.item.TipOID})
+		}
 	}
 	return ups
 }
@@ -178,7 +181,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 		if ctx.Err() != nil {
 			return replayed, landed, ejected, ctx.Err()
 		}
-		if !parentsAvailable(it, available) {
+		if !t.parentsAvailable(ctx, it, available) {
 			continue
 		}
 		if t.isAlreadyLanded(ctx, newHeadOID, it) {
@@ -187,7 +190,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 				return replayed, landed, ejected, err
 			}
 			landed = append(landed, out)
-			available[refs.TargetSlug(it.Lane)] = true
+			available[refs.TargetSlug(it.Lane)] = it.TipOID
 			continue
 		}
 		nextOID, out := t.stackOneCandidate(ctx, cur, it)
@@ -203,7 +206,7 @@ func (t *Train) restackGreenPrefix(ctx context.Context, newHeadOID string, green
 			continue
 		}
 		replayed = append(replayed, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
-		available[refs.TargetSlug(it.Lane)] = true
+		available[refs.TargetSlug(it.Lane)] = it.TipOID
 		cur = nextOID
 	}
 	return replayed, landed, ejected, nil

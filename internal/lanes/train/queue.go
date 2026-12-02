@@ -41,12 +41,15 @@ func Enqueue(ctx context.Context, rw *refs.Writer, mainDir, targetBranch, laneNa
 	target := cmp.Or(strings.TrimPrefix(strings.TrimSpace(targetBranch), "refs/heads/"), "main")
 	ts := nextMonotonicNano()
 	qRef := refs.QueueRef(target, laneName, ts)
-	upd := refs.Update{Op: refs.OpCreate, Ref: qRef, NewOID: tipOID}
+	ups := []refs.Update{
+		{Op: refs.OpCreate, Ref: qRef, NewOID: tipOID},
+		{Op: refs.OpDelete, Ref: refs.EjectedRef(laneName)}, // clear stale ejection receipt atomically on re-enqueue
+	}
 	var err error
 	if rw != nil {
-		err = rw.Submit(ctx, upd)
+		err = rw.Submit(ctx, ups...)
 	} else {
-		err = refs.UpdateDirect(ctx, mainDir, upd)
+		err = refs.UpdateDirect(ctx, mainDir, ups...)
 	}
 	if err != nil {
 		return QueueItem{}, fmt.Errorf("train: enqueue %s: %w", laneName, err)
@@ -206,17 +209,24 @@ func (t *Train) snapshotQueue(ctx context.Context) ([]QueueItem, string, error) 
 	return items, headOID, nil
 }
 
-func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]QueueItem, map[string]bool, error) {
+func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]QueueItem, map[string]string, error) {
 	entries, err := refs.ListPrefix(ctx, t.cfg.MainDir, refs.LanesPrefix)
 	if err != nil {
 		return nil, nil, err
 	}
 	byRef := make(map[string]string, len(entries))
-	available := make(map[string]bool)
+	available := make(map[string]string)
 	for _, e := range entries {
 		byRef[e.Ref] = e.OID
 		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed"); ok {
-			available[lane] = true
+			available[lane] = ""
+		}
+	}
+	for _, e := range entries {
+		if lane, ok := strings.CutSuffix(strings.TrimPrefix(e.Ref, refs.LanesPrefix), "/landed-tip"); ok {
+			if _, landed := available[lane]; landed {
+				available[lane] = e.OID
+			}
 		}
 	}
 	for _, e := range entries {
@@ -229,7 +239,7 @@ func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]Queu
 		delete(available, refs.TargetSlug(it.Lane)) // a re-queued parent's old landed receipt predates its new tip
 	}
 	for i, it := range items {
-		items[i].Parents = nil
+		items[i].Parents, items[i].ParentTips = nil, nil
 		oid := byRef[refs.ParentRef(it.Lane)]
 		if oid == "" {
 			continue
@@ -238,13 +248,26 @@ func (t *Train) queueWithParents(ctx context.Context, items []QueueItem) ([]Queu
 		if err != nil {
 			return nil, nil, fmt.Errorf("train: read parents for %s: %w", it.Lane, err)
 		}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			if name := strings.TrimSpace(line); name != "" {
-				items[i].Parents = append(items[i].Parents, refs.TargetSlug(name))
-			}
-		}
+		parseParentBlob(string(data), &items[i])
 	}
 	return orderQueueParents(items), available, nil
+}
+
+func parseParentBlob(raw string, it *QueueItem) {
+	for line := range strings.SplitSeq(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		slug := refs.TargetSlug(fields[0])
+		it.Parents = append(it.Parents, slug)
+		if len(fields) > 1 {
+			if it.ParentTips == nil {
+				it.ParentTips = make(map[string]string)
+			}
+			it.ParentTips[slug] = fields[1]
+		}
+	}
 }
 
 // Cycles stay queued: visiting breaks recursion, while parentsAvailable prevents premature stacking.
@@ -275,9 +298,20 @@ func orderQueueParents(items []QueueItem) []QueueItem {
 	return ordered
 }
 
-func parentsAvailable(it QueueItem, available map[string]bool) bool {
+func (t *Train) parentsAvailable(ctx context.Context, it QueueItem, available map[string]string) bool {
 	for _, parent := range it.Parents {
-		if !available[parent] {
+		gotTip, ok := available[parent]
+		if !ok {
+			return false
+		}
+		wantTip := it.ParentTips[parent]
+		if wantTip == "" || gotTip == wantTip {
+			continue
+		}
+		if gotTip == "" {
+			return false
+		}
+		if anc, err := t.git.IsAncestor(ctx, wantTip, gotTip); err != nil || !anc {
 			return false
 		}
 	}

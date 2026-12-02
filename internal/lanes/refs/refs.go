@@ -154,7 +154,12 @@ func LandedRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/landed"
 }
 
-// ParentRef holds a blob of newline-separated parent lane names.
+// LandedTipRef records the pre-replay lane tip OID of lane's latest landing.
+func LandedTipRef(lane string) string {
+	return LanesPrefix + TargetSlug(lane) + "/landed-tip"
+}
+
+// ParentRef holds a blob of newline-separated "<lane> [<tipOID>]" parent entries.
 func ParentRef(lane string) string {
 	return LanesPrefix + TargetSlug(lane) + "/parent"
 }

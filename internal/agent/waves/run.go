@@ -392,7 +392,7 @@ func (ls *laneSet) open(repo *worktree.Repo, name, id, head string, blockers []s
 	if err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
-	if err := ls.recordParents(ctx, repo.Main, out.Meta.Name, blockers); err != nil {
+	if err := ls.recordParents(ctx, repo.Main, out.Meta.Name, blockers, tips); err != nil {
 		return lane{}, fmt.Errorf("lane for task %s: %w", id, err)
 	}
 	ls.byID[id] = lane{dir: out.Path, base: base}
@@ -431,11 +431,17 @@ func (ls *laneSet) stackBase(ctx context.Context, dir, id, head, fork string, ti
 	return base, nil
 }
 
-func (ls laneSet) recordParents(ctx context.Context, mainDir, name string, blockers []string) error {
+func (ls laneSet) recordParents(ctx context.Context, mainDir, name string, blockers, tips []string) error {
 	var parents []string
+	tipIdx := 0
 	for _, blocker := range blockers {
 		if l, ok := ls.byID[blocker]; ok {
-			parents = append(parents, filepath.Base(l.dir))
+			entry := filepath.Base(l.dir)
+			if tipIdx < len(tips) && tips[tipIdx] != "" {
+				entry += " " + tips[tipIdx]
+			}
+			tipIdx++
+			parents = append(parents, entry)
 		}
 	}
 	if len(parents) == 0 {

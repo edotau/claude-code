@@ -31,7 +31,7 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 	}
 	cur := headOID
 	for _, it := range items {
-		if !parentsAvailable(it, available) {
+		if !t.parentsAvailable(ctx, it, available) {
 			continue
 		}
 		it.BaseOID = t.resolveItemBaseOID(ctx, headOID, it)
@@ -41,7 +41,7 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 				return res, err
 			}
 			res.alreadyLanded = append(res.alreadyLanded, out)
-			available[refs.TargetSlug(it.Lane)] = true
+			available[refs.TargetSlug(it.Lane)] = it.TipOID
 			continue
 		}
 		if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
@@ -62,7 +62,7 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 			continue
 		}
 		res.candidates = append(res.candidates, stackedLane{item: it, beforeOID: cur, afterOID: nextOID})
-		available[refs.TargetSlug(it.Lane)] = true
+		available[refs.TargetSlug(it.Lane)] = it.TipOID
 		cur = nextOID
 	}
 	return res, nil

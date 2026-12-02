@@ -25,12 +25,13 @@ import (
 
 // QueueItem represents one lane entry in the target branch's land queue.
 type QueueItem struct {
-	Ref      string
-	Lane     string
-	TipOID   string
-	BaseOID  string
-	Parents  []string
-	QueuedAt int64
+	Ref        string
+	Lane       string
+	TipOID     string
+	BaseOID    string
+	Parents    []string
+	ParentTips map[string]string
+	QueuedAt   int64
 }
 
 // Outcome records the terminal disposition of a queued lane after a train pass.
