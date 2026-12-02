@@ -799,10 +799,15 @@ func benchGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// benchBody is the content every bench fixture commit writes for file.
+func benchBody(file string) string {
+	return "package " + filepath.Base(filepath.Dir(file)) + "\n// " + file + "\n"
+}
+
 // benchCommit writes file in dir's repo and commits it, returning the new sha.
 func benchCommit(t *testing.T, dir, file string) string {
 	t.Helper()
-	writeBenchFixture(t, filepath.Join(dir, file), "package "+filepath.Base(filepath.Dir(file))+"\n// "+file+"\n")
+	writeBenchFixture(t, filepath.Join(dir, file), benchBody(file))
 	benchGit(t, dir, "add", file)
 	benchGit(t, dir, "commit", "-qm", file)
 	return benchGit(t, dir, "rev-parse", "HEAD")
@@ -862,27 +867,39 @@ func TestBenchLandedQueuesEveryBenchedCommit(t *testing.T) {
 // newest stays queued. One git fast-import writes the history instead of 21 add/commit forks.
 func assertLongLandingQueued(t *testing.T, dir, from, state string) {
 	t.Helper()
+	ref := benchGit(t, dir, "symbolic-ref", "HEAD")
+	importStream := func(stream string) {
+		cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "fast-import", "--quiet")
+		cmd.Stdin = strings.NewReader(stream)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git fast-import: %v %s", err, out)
+		}
+		benchGit(t, dir, "reset", "-q", "--hard", ref)
+	}
+	start := benchGit(t, dir, "rev-parse", "HEAD")
 	var stream strings.Builder
 	for i := range 21 {
 		name := "pkg/v" + strconv.Itoa(i) + ".go"
-		body := "package pkg\n// " + name + "\n"
-		stream.WriteString("commit refs/heads/main\ncommitter t <t@t> " + strconv.Itoa(1700000000+i) + " +0000\n")
+		body := benchBody(name)
+		stream.WriteString("commit " + ref + "\ncommitter t <t@t> " + strconv.Itoa(1700000000+i) + " +0000\n")
 		stream.WriteString("data 1\nv\n")
 		if i == 0 {
-			stream.WriteString("from " + benchGit(t, dir, "rev-parse", "HEAD") + "\n")
+			stream.WriteString("from " + start + "\n")
 		}
 		stream.WriteString("M 100644 inline " + name + "\ndata " + strconv.Itoa(len(body)) + "\n" + body + "\n")
 	}
-	stream.WriteString("commit refs/heads/main\ncommitter t <t@t> 1700000100 +0000\ndata 1\nd\nD pkg/x_test.go\n\n")
-	cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "fast-import", "--quiet")
-	cmd.Stdin = strings.NewReader(stream.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git fast-import: %v %s", err, out)
+	importStream(stream.String())
+	newest := benchGit(t, dir, "rev-parse", "HEAD")
+	BenchLanded(context.Background(), dir, from, newest, "s1")
+	got := benchQueued(state)
+	if len(got) != 1 || filepath.Base(got[0]) != newest {
+		t.Fatalf("long landing queued %v, want only the newest %s", got, newest)
 	}
-	benchGit(t, dir, "reset", "-q", "--hard", "main")
-	BenchLanded(context.Background(), dir, from, benchGit(t, dir, "rev-parse", "HEAD"), "s1")
-	if n := len(benchQueued(state)); n != 1 {
-		t.Fatalf("long landing queued %d jobs, want the newest only", n)
+	importStream("commit " + ref + "\ncommitter t <t@t> 1700000100 +0000\ndata 1\nd\nfrom " + newest + "\nD pkg/x_test.go\n\n")
+	BenchLanded(context.Background(), dir, newest, benchGit(t, dir, "rev-parse", "HEAD"), "s1")
+	got = benchQueued(state)
+	if len(got) != 1 || filepath.Base(got[0]) != newest {
+		t.Fatalf("after the deletion queued %v, want only %s", got, newest)
 	}
 }
 
