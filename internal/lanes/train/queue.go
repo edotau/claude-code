@@ -92,19 +92,17 @@ func replacedTipUpdates(ctx context.Context, mainDir, laneName, tipOID string) (
 	return []refs.Update{{Op: refs.OpUpdate, Ref: refs.ReplacedTipRef(laneName, prev.TipOID), NewOID: tipOID}}, receipt, nil
 }
 
-// missingEjectionOr returns nil when the receipt ref is absent, else revErr (or the lookup error).
+// missingEjectionOr returns nil only when git confirms the receipt ref is absent (show-ref --exists exit 2).
 func missingEjectionOr(ctx context.Context, mainDir, laneName string, revErr error) error {
-	ref := refs.EjectedRef(laneName)
-	entries, err := refs.ListPrefix(ctx, mainDir, ref)
-	if err != nil {
-		return err
+	_, err := gitx.New(mainDir).Read(ctx, "show-ref", "--exists", refs.EjectedRef(laneName))
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 2 && ctx.Err() == nil {
+		return nil
 	}
-	for _, e := range entries {
-		if e.Ref == ref {
-			return fmt.Errorf("train: read ejection ref for %s: %w", laneName, revErr)
-		}
+	if err == nil {
+		err = revErr
 	}
-	return nil
+	return fmt.Errorf("train: read ejection ref for %s: %w", laneName, err)
 }
 
 const maxLeaderReclaimRounds = 16
