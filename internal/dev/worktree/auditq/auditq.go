@@ -400,14 +400,23 @@ func (w *worker) runJobs(ctx context.Context, jobs []worktree.AuditItem) error {
 	type group struct{ repo, kind string }
 	var repos []group
 	groups := map[group][]worktree.AuditItem{}
+	var legacy []worktree.AuditItem
 	for _, it := range jobs {
+		if it.Kind == legacyTestKind {
+			legacy = append(legacy, it)
+			continue
+		}
 		g := group{it.Repo, it.Kind}
 		if _, ok := groups[g]; !ok {
 			repos = append(repos, g)
 		}
 		groups[g] = append(groups[g], it)
 	}
+	// never run as an audit, never recorded as passed: the land test now covers what they queued
 	var errs []error
+	if len(legacy) > 0 {
+		errs = append(errs, w.update(ctx, legacy, `DELETE FROM audits`, func(worktree.AuditItem) []any { return nil }))
+	}
 	for _, g := range repos {
 		errs = append(errs, w.auditRepo(ctx, g.repo, groups[g]))
 	}
@@ -532,7 +541,7 @@ func (w *worker) runIn(parent context.Context, dir, repo, head string, items []w
 	}
 	defer logFile.Close()
 	var sweep error
-	res.code, sweep, err = execLogged(parent, dir, runCommand(parent, dir, items), logFile, func(cmd *exec.Cmd) error {
+	res.code, sweep, err = execLogged(parent, dir, worktree.AuditCommandIn(parent, dir), logFile, func(cmd *exec.Cmd) error {
 		if err := w.markRun(parent, items, dir, proc.TreeTag(cmd), res.log, head, start); err != nil {
 			return err
 		}
@@ -573,10 +582,8 @@ func execLogged(parent context.Context, dir, command string, logFile *os.File, s
 	return code, sweep, nil
 }
 
-// runCommand is the audit command for the queued audit rows.
-func runCommand(ctx context.Context, dir string, _ []worktree.AuditItem) string {
-	return worktree.AuditCommandIn(ctx, dir)
-}
+// legacyTestKind marks head-test rows queued before the land test replaced them; the worker drops them unrun.
+const legacyTestKind = "test"
 
 // linkVenvs symlinks the repo's untracked .venv/venv into dir so Python audits find their interpreter.
 func linkVenvs(repo, dir string) {
@@ -739,7 +746,7 @@ func aloneSlot(ctx context.Context, repo string, it worktree.AuditItem, passed s
 // aloneCommand reruns target as `make <target>`; the run's full command when target is "".
 func aloneCommand(ctx context.Context, dir string, it worktree.AuditItem, target string) string {
 	if target == "" {
-		return runCommand(ctx, dir, []worktree.AuditItem{it})
+		return worktree.AuditCommandIn(ctx, dir)
 	}
 	return "make " + textutil.QuoteSH(target)
 }

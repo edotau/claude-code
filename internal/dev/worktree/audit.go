@@ -463,7 +463,8 @@ func ReportAuditFailure(it AuditItem, code int, log, target string, culprit bool
 func CloseAuditFailures(repo string) {
 	recs, _ := ListFailures(FailuresDir())
 	for _, r := range recs {
-		if r.Kind != FailAudit || r.Repo != repo {
+		// an old head-test failure stays open for the owner: no audit covers its tests
+		if r.Kind != FailAudit || r.Repo != repo || strings.HasPrefix(r.Subject, "head test ") {
 			continue
 		}
 		if _, done := FailureHolder(FailuresDir(), r.ID); !done {
