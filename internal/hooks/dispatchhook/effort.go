@@ -208,7 +208,7 @@ func (e *effortPlan) relayPrompt(promptField, session string) string {
 	return ""
 }
 
-// keepPiAgent restores a retyped relay wrapper's brief, then adds `Agent: pi` to a Pi type's brief retyped to claude.
+// keepPiAgent restores a retyped relay wrapper's brief, then adds `Runner: pi` to a Pi type's brief retyped to claude.
 func (e *effortPlan) keepPiAgent(in *core.Input, fixType, promptField, task string) string {
 	st := in.Nested("tool_input", "subagent_type")
 	if raw := in.Nested("tool_input", "prompt"); fixType != "" && promptField == "prompt" && strings.HasPrefix(raw, assets.RelayPromptMarker) && task != raw {
@@ -218,9 +218,9 @@ func (e *effortPlan) keepPiAgent(in *core.Input, fixType, promptField, task stri
 	if fixType != agentid.Claude || !piType || promptField != "prompt" || agentLineRe().MatchString(briefHeader(task)) {
 		return task
 	}
-	task = "Agent: " + agentid.Pi + "\n" + task
+	task = "Runner: " + agentid.Pi + "\n" + task
 	e.updated[promptField] = task
-	e.systemMessage = strings.TrimSpace(e.systemMessage + " Added `Agent: pi` to the brief so the claude leaf runs a plain Pi ask.")
+	e.systemMessage = strings.TrimSpace(e.systemMessage + " Added `Runner: pi` to the brief so the claude leaf runs on the Pi runner.")
 	return task
 }
 

@@ -2,7 +2,7 @@
 name: coworker
 description: |
   Script-style work that needs raw tool output, as pi in code mode: a scoped terminal leaf whose work runs as one typed
-  `claude-code agents ask` with overlay `{"agent":"pi","codemode":"on"}` on the Databricks route, with rtk off inside the run.
+  `claude-code agents ask` with overlay `{"agent":"coworker","codemode":"on"}` on the Databricks route, with rtk off inside the run.
 color: orange
 tools: [Bash]
 model: haiku
@@ -37,7 +37,7 @@ The one ask (PATH is the file `claude-code agents brief --path pi` prints; add `
 a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"pi","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents ask --background --overlay '{"agent":"coworker","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 Overlay `"codemode":"only"` routes every tool through scripts; use it only when the brief says so. Keep the baked

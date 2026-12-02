@@ -255,8 +255,8 @@ func withRubric(o RunOptions, prep *dispatchPrep) (RunOptions, error) {
 		return o, fmt.Errorf("rubric: %w", err)
 	}
 	prompt := rubricLead + assets.AgentRubricBody(standard, o.Prompt)
-	if len(prompt) > MaxPromptBytes {
-		return o, fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxPromptBytes)
+	if len(prompt) > MaxStdinPromptBytes {
+		return o, fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxStdinPromptBytes)
 	}
 	o.Prompt = prompt
 	return o, nil

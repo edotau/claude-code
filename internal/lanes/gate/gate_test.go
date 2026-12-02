@@ -333,3 +333,24 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+func TestScanGoTestJSONHandlesLargeStream(t *testing.T) {
+	var b strings.Builder
+	chunk := strings.Repeat("x", 1024)
+	for range 2200 { // > 2 MiB, well over proc.MaxCaptureBytes (1 MiB)
+		b.WriteString(`{"Action":"output","Package":"example.com/a","Test":"TestBig","Output":"`)
+		b.WriteString(chunk)
+		b.WriteString(`\n"}` + "\n")
+	}
+	b.WriteString(`{"Action":"pass","Package":"example.com/a","Elapsed":0.25}` + "\n")
+	b.WriteString(`{"Action":"pass","Package":"example.com/b","Elapsed":0.10}` + "\n")
+
+	byPkg, order, diag := scanGoTestJSON(strings.NewReader(b.String()), nil)
+	timings := finalizeTimings(byPkg, order, []string{"example.com/a", "example.com/b"}, false)
+	if len(timings) != 2 || !timings[0].Passed || !timings[1].Passed || timings[0].Failed || timings[1].Failed {
+		t.Fatalf("unexpected timings for >2 MiB stream: %+v", timings)
+	}
+	if len(diag) > maxGateDiagBytes {
+		t.Fatalf("diag length %d exceeds maxGateDiagBytes %d", len(diag), maxGateDiagBytes)
+	}
+}

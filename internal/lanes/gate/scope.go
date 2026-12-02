@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,12 +124,29 @@ func runGoList(ctx context.Context, dir string) ([]rawGoPkg, error) {
 	cmd.Dir = dir
 	cmd.Env = goCommandEnv(0)
 	cmd.WaitDelay = proc.ExecWaitDelay
-	out, err := proc.OutputCapped(cmd)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("gate: go list ./...: %w", err)
 	}
+	stderr := newTailCap(maxGateDiagBytes)
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("gate: go list ./...: %w", err)
+	}
+	pkgs, decErr := decodeGoList(stdout)
+	waitErr := cmd.Wait()
+	if waitErr != nil {
+		return nil, fmt.Errorf("gate: go list ./...: %w (%s)", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	if decErr != nil {
+		return nil, decErr
+	}
+	return pkgs, nil
+}
+
+func decodeGoList(r io.Reader) ([]rawGoPkg, error) {
 	var pkgs []rawGoPkg
-	dec := json.NewDecoder(bytes.NewReader(out))
+	dec := json.NewDecoder(r)
 	for {
 		var p rawGoPkg
 		if err := dec.Decode(&p); errors.Is(err, io.EOF) {

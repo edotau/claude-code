@@ -100,8 +100,8 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Write the brief to `claude-code agents brief --path <a>` (Read first); `codex`, `copilot`, `gemini`, `opencode` run
   carried (`claude-code agents ask --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF`), then
   `claude-code agents result -f <id>`.
-- Pi is a plain ask (`--carry` refuses pi): `claude-code agents ask [--background] --overlay '{"agent":"pi"}'
-  [flags] - < BRIEF`; tools on by default, overlay `"tools":false` to turn off. Brief stands alone; no policy (R30).
+- Pi is a runner (`--agent pi` is refused; `--carry` refuses pi): `claude-code agents ask [--background] --overlay '{"agent":"claude","runner":"pi"}'
+  [flags] - < BRIEF` (or `--agent coworker` for Pi code mode); tools on by default, overlay `"tools":false` to turn off. Brief stands alone; no policy (R30).
 - Verify the claim in its workdir: no `fallback`, diff touches only owned files (record `git status --short` first),
   verify passes; report failures with command/output/exit code plus `ask: ran on`, `agent`, `model`, first-try pass
   and fixes (`rules/agent.md`).

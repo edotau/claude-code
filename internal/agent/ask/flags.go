@@ -514,12 +514,12 @@ func resolveAskPrompt(prompt string) (string, error) {
 	if prompt != "" && prompt != "-" {
 		return prompt, nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, agent.MaxPromptBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, agent.MaxStdinPromptBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read stdin: %w", err)
 	}
-	if len(raw) > agent.MaxPromptBytes {
-		return "", agent.PromptTooLarge(len(raw), agent.MaxPromptBytes)
+	if len(raw) > agent.MaxStdinPromptBytes {
+		return "", agent.PromptTooLarge(len(raw), agent.MaxStdinPromptBytes)
 	}
 	return string(raw), nil
 }

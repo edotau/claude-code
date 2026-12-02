@@ -151,8 +151,8 @@ func TestDispatchCodeModeOffKeepsPiAgentLine(t *testing.T) {
 	writeAgentFile(t, os.Getenv("CLAUDE_CONFIG_DIR"), "coworker")
 	r := pre(`{"tool_name":"Agent","tool_input":{"subagent_type":"coworker","prompt":"Codemode: off\n\nbody","description":"x"}}`)
 	p, _ := r.UpdatedInput["prompt"].(string)
-	if got, _ := r.UpdatedInput["subagent_type"].(string); got != "claude" || !strings.HasPrefix(p, "Agent: pi\n") {
-		t.Errorf("type %q prompt %q, want claude with an Agent: pi header line", got, p)
+	if got, _ := r.UpdatedInput["subagent_type"].(string); got != "claude" || !strings.HasPrefix(p, "Runner: pi\n") {
+		t.Errorf("type %q prompt %q, want claude with a Runner: pi header line", got, p)
 	}
 }
 

@@ -78,7 +78,7 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 		return nil, nil, errors.New("pi runs only through the proxy; drop --direct")
 	}
 	if h == nil {
-		return nil, nil, errors.New("pi has no interactive launch; dispatch with `claude-code agents ask --agent pi`")
+		return nil, nil, errors.New("pi has no interactive launch; dispatch with `claude-code agents ask --agent <agent> --runner pi`")
 	}
 	thinking, thinkingLevel, err := thinkingArgv(h.Effort)
 	if err != nil {

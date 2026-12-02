@@ -86,8 +86,8 @@ Relays wait with `claude-code agents wait <id>` per `internal/assets/agent/relay
 slash commands use `agents result -f <id>`. Role selection: [agent-verbs.md](references/agent-verbs.md).
 
 **Default leaf route:** a `claude` code leaf with no `Agent:` line tries Pi first and falls back in-context on Pi
-refusal (reporting both on `Ran on:`); review, docs and gate leaves stay in-context. `Agent: pi` (or type `pi`)
-retypes to `coworker` (`Codemode: off` keeps plain Pi). Briefs needing Agent/skills/MCP set `Agent: in-context`.
+refusal (reporting both on `Ran on:`); review, docs and gate leaves stay in-context. `coworker` runs Pi in code
+mode (`Codemode: off` routes back to `claude` with `Runner: pi`). Briefs needing Agent/skills/MCP set `Agent: in-context`.
 
 ### External relay contract
 

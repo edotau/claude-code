@@ -27,6 +27,9 @@ var WebViaCLI = assets.AgentWebViaCLI()
 // MaxPromptBytes keeps a prompt passed as one argv element under the kernel's 128 KiB MAX_ARG_STRLEN.
 const MaxPromptBytes = 96 << 10
 
+// MaxStdinPromptBytes bounds prompts read from stdin or composed with --rubric; per-runner caps apply at dispatch.
+const MaxStdinPromptBytes = 1 << 20
+
 // rubricLead opens every rubric prompt; a replayed rubric review is recognised by it.
 var rubricLead = assets.AgentRubricLead()
 
@@ -37,8 +40,8 @@ func rubricPrompt(file, task string) (string, error) {
 		return "", fmt.Errorf("rubric: %w", err)
 	}
 	prompt := rubricLead + assets.AgentRubricBody(string(standard), task)
-	if len(prompt) > MaxPromptBytes {
-		return "", fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxPromptBytes)
+	if len(prompt) > MaxStdinPromptBytes {
+		return "", fmt.Errorf("rubric: composed prompt is %d bytes, over the %d limit", len(prompt), MaxStdinPromptBytes)
 	}
 	return prompt, nil
 }

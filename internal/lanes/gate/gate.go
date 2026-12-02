@@ -1,11 +1,13 @@
 package gate
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,8 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/pool"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+const maxGateDiagBytes = 64 << 10
 
 // DefaultSlowPackageLimit is the per-package test duration threshold (R21 owner exception).
 const DefaultSlowPackageLimit = 5 * time.Second // R21 owner exception
@@ -308,15 +312,99 @@ type goTestEvent struct {
 }
 
 func (g *Gate) runAndParseGoTest(ctx context.Context, rc goRunCtx, pkgs []string, stampKeys map[string]string) ([]PackageTiming, string, error) {
-	pFlag := "-p=" + strconv.Itoa(max(1, rc.budget))
-	args := append([]string{"test", "-json", "-count=1", pFlag}, pkgs...)
-	rawOut, runErr := runGoCmd(ctx, rc.dir, rc.budget, args...)
-	timings, textOut := parseGoTestJSON(rawOut, rc.graph, pkgs, runErr != nil)
+	timings, textOut, runErr := streamGoTestJSON(ctx, rc.dir, rc.budget, rc.budget, pkgs, rc.graph)
 	if ctx.Err() == nil {
 		g.writePassingStamps(timings, stampKeys)
 	}
 	return timings, textOut, runErr
 }
+
+// streamGoTestJSON parses `go test -json` directly from stdout with no byte cap, keeping a bounded diagnostic tail.
+func streamGoTestJSON(ctx context.Context, dir string, gomaxprocs, p int, pkgs []string, graph *PkgGraph) ([]PackageTiming, string, error) {
+	args := append([]string{"test", "-json", "-count=1", "-p=" + strconv.Itoa(max(1, p))}, pkgs...)
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = dir
+	cmd.Env = goCommandEnv(gomaxprocs)
+	cmd.WaitDelay = proc.ExecWaitDelay
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, "", err
+	}
+	stderr := newTailCap(maxGateDiagBytes)
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, "", err
+	}
+	byPkg, order, diag := scanGoTestJSON(stdout, graph)
+	runErr := cmd.Wait()
+	if s := strings.TrimSpace(stderr.String()); s != "" {
+		diag = joinNonEmpty(diag, s)
+	}
+	return finalizeTimings(byPkg, order, pkgs, runErr != nil), diag, runErr
+}
+
+func scanGoTestJSON(r io.Reader, graph *PkgGraph) (map[string]*PackageTiming, []string, string) {
+	byPkg := make(map[string]*PackageTiming)
+	var order []string
+	diag := newTailCap(maxGateDiagBytes)
+	br := bufio.NewReaderSize(r, 64<<10)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			consumeGoTestLine(string(line), byPkg, &order, graph, diag)
+		}
+		if err != nil {
+			break
+		}
+	}
+	return byPkg, order, strings.TrimRight(diag.String(), "\n")
+}
+
+func consumeGoTestLine(line string, byPkg map[string]*PackageTiming, order *[]string, graph *PkgGraph, diag *tailCap) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return
+	}
+	var ev goTestEvent
+	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Action == "" {
+		_, _ = diag.Write([]byte(line))
+		return
+	}
+	if ev.Output != "" {
+		_, _ = diag.Write([]byte(ev.Output))
+	}
+	if ev.Test != "" || ev.Package == "" {
+		return
+	}
+	recordPkgEvent(byPkg, order, graph, ev)
+}
+
+// tailCap retains the last max bytes written to it so failure traces survive arbitrarily large test streams.
+type tailCap struct {
+	max int
+	buf []byte
+}
+
+func newTailCap(maxBytes int) *tailCap { return &tailCap{max: maxBytes} }
+
+func (t *tailCap) Write(p []byte) (int, error) {
+	n := len(p)
+	if t.max <= 0 {
+		return n, nil
+	}
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return n, nil
+	}
+	if over := len(t.buf) + len(p) - t.max; over > 0 {
+		copy(t.buf, t.buf[over:])
+		t.buf = t.buf[:len(t.buf)-over]
+	}
+	t.buf = append(t.buf, p...)
+	return n, nil
+}
+
+func (t *tailCap) String() string { return string(t.buf) }
 
 func (g *Gate) writePassingStamps(timings []PackageTiming, stampKeys map[string]string) {
 	now := time.Now().UTC()
@@ -331,29 +419,8 @@ func (g *Gate) writePassingStamps(timings []PackageTiming, stampKeys map[string]
 }
 
 func parseGoTestJSON(raw string, graph *PkgGraph, requested []string, runFailed bool) ([]PackageTiming, string) {
-	byPkg := make(map[string]*PackageTiming)
-	var order []string
-	var outText strings.Builder
-	for line := range strings.SplitSeq(raw, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		var ev goTestEvent
-		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil || ev.Action == "" {
-			outText.WriteString(line)
-			outText.WriteByte('\n')
-			continue
-		}
-		if ev.Output != "" {
-			outText.WriteString(ev.Output)
-		}
-		if ev.Test != "" || ev.Package == "" {
-			continue
-		}
-		recordPkgEvent(byPkg, &order, graph, ev)
-	}
-	return finalizeTimings(byPkg, order, requested, runFailed), strings.TrimRight(outText.String(), "\n")
+	byPkg, order, outText := scanGoTestJSON(strings.NewReader(raw), graph)
+	return finalizeTimings(byPkg, order, requested, runFailed), outText
 }
 
 func recordPkgEvent(byPkg map[string]*PackageTiming, order *[]string, graph *PkgGraph, ev goTestEvent) {
@@ -460,11 +527,10 @@ func (g *Gate) retimeSolo(ctx context.Context, dir string, graph *PkgGraph, pkg 
 		return PackageTiming{Package: pkg}, "", err
 	}
 	soloCPU := max(1, runtime.NumCPU())
-	rawOut, err := runGoCmdWithP(ctx, dir, soloCPU, 1, "test", "-json", "-count=1", pkg)
+	timings, textOut, err := streamGoTestJSON(ctx, dir, soloCPU, 1, []string{pkg}, graph)
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return PackageTiming{Package: pkg}, rawOut, ctxErr
+		return PackageTiming{Package: pkg}, textOut, ctxErr
 	}
-	timings, textOut := parseGoTestJSON(rawOut, graph, []string{pkg}, err != nil)
 	if err != nil {
 		return PackageTiming{Package: pkg, Failed: true}, textOut, err
 	}
@@ -531,11 +597,6 @@ func runGoCmd(ctx context.Context, dir string, gomaxprocs int, args ...string) (
 	cmd.WaitDelay = proc.ExecWaitDelay
 	out, err := proc.CombinedOutputCapped(cmd)
 	return strings.TrimRight(string(out), "\n"), err
-}
-
-func runGoCmdWithP(ctx context.Context, dir string, gomaxprocs, p int, subcmd string, rest ...string) (string, error) {
-	args := append([]string{subcmd, "-p=" + strconv.Itoa(max(1, p))}, rest...)
-	return runGoCmd(ctx, dir, gomaxprocs, args...)
 }
 
 func goCommandEnv(gomaxprocs int) []string {

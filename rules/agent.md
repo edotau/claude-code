@@ -25,14 +25,15 @@ Routes, credentials and the proxy: `providers.md` and `credentials-proxy.md`.
 ### Pi
 
 Pi (`@earendil-works/pi-coding-agent`, pinned 1.6.0, Node 22.19+) is the client runner that wraps Databricks asks
-through the proxy with no login of its own (`agents ask --overlay '{"agent":"pi"}'`; default leaf per R20, write
-work included; `make` and live checks stay with the main session).
+through the proxy with no login of its own (`--runner auto|pi|cli`; `--agent pi` is refused — pass
+`--agent <claude|codex|copilot|gemini|opencode> --runner pi` or `--agent coworker` for Pi code mode; write work
+included; `make` and live checks stay with the main session).
 
-- **Runner hops:** a roster agent's first hop on its own Databricks route is Pi with that agent's resolved model,
-  then its own CLI (`internal/agent/pirunner.go`, `piRunnerHops`). `runner: cli`, model `auto`, resumed sessions,
+- **Runner hops:** under `--runner auto` (default), `claude` and `codex` lead with Pi on Databricks then fall back to
+  their own CLI (`internal/agent/pirunner.go`, `piRunnerHops`); `gemini`, `copilot`, and `opencode` default to `cli`
+  and opt into Pi with `--runner pi` or `--codemode on|only`. `runner: cli`, model `auto`, resumed sessions,
   `native: true`, `--carry`, `host`, `--user`, a vendor session or budget, and `endpoint: direct` keep the own CLI.
-  Plain `agent: pi` tries Pi on the workspace, sibling workspaces with the same model, then Claude; leaving Databricks
-  needs typed `fallback: all`. Own-login routes (Anthropic, Copilot, Google) stay unchanged.
+  Own-login routes (Anthropic, Copilot, Google) stay unchanged.
 - **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
   --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
   `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
@@ -45,7 +46,7 @@ work included; `make` and live checks stay with the main session).
   → Responses; rest → chat. `effort` maps to `--thinking`; `"endpoint":"direct"` is refused; no interactive launch.
 - **rtk & code mode:** rtk shims (`state/harness/rtkwrap/bin`, logged to `decisions.jsonl`; none on Windows) wrap
   piped tool commands except in code mode (`rules/rtk.md` → Code mode). Pi loads `builtin:codemode` (`only`
-  routes every tool through scripts); `"agent":"coworker"` is `"agent":"pi","codemode":"on"`.
+  routes every tool through scripts); `"agent":"coworker"` runs Pi with `"codemode":"on"`.
 - **Local last hop:** after hosted hops fail before answering, one `magnitude`/`local` hop may run
   (`internal/agent/localhop.go`, `ranks.json` `local.stage: last`, fast/standard only). Barred by `fallback: none`,
   typed model, `native`/`host`/`--user`, fence, security briefs or prompt over `local.max_prompt`. Fable on

@@ -182,12 +182,12 @@ func TestResolveAskPromptBoundsStdin(t *testing.T) {
 	t.Cleanup(func() { _ = r.Close(); <-readerDone })
 	select {
 	case got := <-results:
-		want := agent.PromptTooLarge(agent.MaxPromptBytes+1, agent.MaxPromptBytes)
+		want := agent.PromptTooLarge(agent.MaxStdinPromptBytes+1, agent.MaxStdinPromptBytes)
 		if got.prompt != "" || !errors.Is(got.err, agent.ErrPromptTooLarge) || got.err.Error() != want.Error() {
 			t.Fatalf("resolveAskPrompt = (%q, %v), want empty prompt and %q", got.prompt, got.err, want)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("resolveAskPrompt waited for EOF instead of stopping at MaxPromptBytes+1")
+		t.Fatal("resolveAskPrompt waited for EOF instead of stopping at MaxStdinPromptBytes+1")
 	}
 }
 
