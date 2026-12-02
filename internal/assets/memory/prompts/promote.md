@@ -36,12 +36,12 @@ a writable tier (never `CLAUDE.md`, `rules/harness/`).
 
 | Signal Type | Target File | Section |
 | --- | --- | --- |
-| Code behavior mistake | `docs/reference/languages.md` → <language> or `rules/standards/quality.md` | Language patterns, or general code quality |
-| Missing convention | `docs/reference/languages.md` → <language> or `rules/standards/quality.md` | Language-specific conventions, or general code quality |
-| Security pattern | `docs/reference/languages.md` → <language> or `rules/standards/quality.md` | Language patterns, or general code quality |
+| Code behavior mistake | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language patterns, or general code quality |
+| Missing convention | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language-specific conventions, or general code quality |
+| Security pattern | `docs/reference/languages.md → <language>` or `rules/standards/quality.md` | Language patterns, or general code quality |
 | Architecture insight | `~/.claude/memory/decisionLog.md` | Dated entry, newest first |
 | Hook/tooling issue | `rules/harness/hooks.md` | Hook-specific section |
-| Testing pattern | `docs/reference/languages.md` → <language> tests or `rules/standards/quality.md` | Test conventions |
+| Testing pattern | `docs/reference/languages.md → <language>` tests or `rules/standards/quality.md` | Test conventions |
 | Git/commit/worktree pattern | `rules/harness/workflow-tree.md` | Conventional commits, branch/PR workflow |
 | Docs/communication pattern | `rules/harness/documentation.md` or `rules/standards/principles.md` | Markdown/living-docs, or response style |
 | Model-selection insight | `rules/harness/providers.md` | Model selection |

@@ -115,15 +115,8 @@ func DefaultManifest() Manifest {
 			{Glob: "docs/reference/languages.md", Tier: TierPathOnly, Scope: "global", Priority: 90},
 			{Glob: "rules/harness/*.md", Tier: TierPath, Scope: "harness", Priority: 80, Native: true},
 			{Glob: "skills/*/SKILL.md", Tier: TierRecall, Scope: "global", Priority: 70, Exclude: []string{"skills/synced/**"}},
-			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60, Exclude: []string{"skills/synced/**"}},
-		},
-		Overrides: map[string]Override{
-			"docs/reference/languages.md": {Sections: map[string]SectionOverride{
-				"Go":     {Paths: []string{"internal/**/*.go", "cmd/claude-code/**"}, Scope: "harness"},
-				"Python": {Paths: []string{"**/*.py", "**/*.pyi"}},
-				"TypeScript": {Paths: []string{"**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts",
-					"**/package.json", "**/vitest.config.*"}},
-			}},
+			{Glob: "skills/*/references/*.md", Tier: TierRecall, Scope: "global", Priority: 60,
+				Exclude: []string{"skills/synced/**", "skills/golang/references/**"}},
 		},
 	}
 }
@@ -239,6 +232,19 @@ func (m Manifest) roots() []string {
 
 var tiers = []Tier{TierCore, TierPath, TierPathOnly, TierRecall}
 
+// validateOverrideTiers rejects a set but unknown tier on a file override or any of its sections.
+func validateOverrideTiers(file string, ov Override) error {
+	if ov.Tier != "" && !slices.Contains(tiers, ov.Tier) {
+		return fmt.Errorf("overrides[%q]: invalid tier %q", file, ov.Tier)
+	}
+	for heading, so := range ov.Sections {
+		if so.Tier != "" && !slices.Contains(tiers, so.Tier) {
+			return fmt.Errorf("overrides[%q].sections[%q]: invalid tier %q", file, heading, so.Tier)
+		}
+	}
+	return nil
+}
+
 func validateManifestEntries(m *Manifest) error {
 	for i, s := range m.Sources {
 		if strings.TrimSpace(s.Glob) == "" {
@@ -246,6 +252,11 @@ func validateManifestEntries(m *Manifest) error {
 		}
 		if !slices.Contains(tiers, s.Tier) {
 			return fmt.Errorf("sources[%d]: invalid tier %q", i, s.Tier)
+		}
+	}
+	for file, ov := range m.Overrides {
+		if err := validateOverrideTiers(file, ov); err != nil {
+			return err
 		}
 	}
 	for i, mig := range m.Migrations {

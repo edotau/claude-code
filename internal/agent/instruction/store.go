@@ -220,7 +220,7 @@ func walkMarkdown(root string, tops []string) ([]string, error) {
 			rel, _ := filepath.Rel(root, p)
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				return skipWalkDir(rel, d.Name())
+				return skipWalkDir(top, rel, d.Name())
 			}
 			if d.Type().IsRegular() && filepath.Ext(p) == ".md" {
 				out = append(out, rel)
@@ -234,9 +234,9 @@ func walkMarkdown(root string, tops []string) ([]string, error) {
 	return out, nil
 }
 
-// skipWalkDir skips synced skills and hidden dirs (.git etc., reached from a "." root).
-func skipWalkDir(rel, name string) error {
-	if rel == "skills/synced" || (rel != "." && strings.HasPrefix(name, ".")) {
+// skipWalkDir skips synced skills and, under a "." root only, hidden dirs (.git etc.); explicit roots walk them.
+func skipWalkDir(top, rel, name string) error {
+	if rel == "skills/synced" || (top == "." && rel != "." && strings.HasPrefix(name, ".")) {
 		return filepath.SkipDir
 	}
 	return nil
@@ -303,7 +303,7 @@ func buildSectionMeta(rel string, fm map[string]any, src SourceSpec, ov Override
 	}
 }
 
-// applySectionOverride lets a "<file>#<heading>" override scope one section: its paths, scope, tier, priority, tags.
+// applySectionOverride applies Override.Sections[heading] to one section: paths, scope, tier, priority, tags.
 func applySectionOverride(sec Section, ov SectionOverride) Section {
 	if len(ov.Paths) > 0 {
 		sec.Globs = ov.Paths
