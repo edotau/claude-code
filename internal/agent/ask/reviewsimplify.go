@@ -291,6 +291,9 @@ func commitIsHead(ctx context.Context, root, commit string) bool {
 
 // commitSimplify commits the stage's edits in a linked lane, so round 1's base..<sha> diff holds them.
 func (d *reviewLoop) commitSimplify(ctx context.Context, before map[string]struct{}, beforeErr error, base string) {
+	if d.o.Uncommitted || (d.o.Base == "" && d.o.Commit == "" && (beforeErr != nil || len(before) > 0)) {
+		return // working-tree scopes keep simplify edits uncommitted for round 1's HEAD diff
+	}
 	n, err := d.commitDirtied(ctx, before, beforeErr, "simplify edits", "refactor(review): simplify before round 1")
 	if err != nil {
 		loopLogf("%v", err)
