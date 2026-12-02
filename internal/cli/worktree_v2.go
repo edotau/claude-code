@@ -492,7 +492,11 @@ func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply, quick bool)
 	if name != "" {
 		opt.OnlyNames = []string{filepath.Base(name)}
 	} else if quick {
-		opt.OnlyNames = quickLaneNames(ctx, store)
+		names, err := quickLaneNames(ctx, store)
+		if err != nil {
+			return helptext.Fail("worktree clean: list lanes: %v", err)
+		}
+		opt.OnlyNames = names
 		if len(opt.OnlyNames) == 0 {
 			return 0
 		}
@@ -507,10 +511,10 @@ func v2Clean(repo *worktree.Repo, name string, dryRun, force, apply, quick bool)
 }
 
 // quickLaneNames returns all launcher-made quick-* lane names in store.
-func quickLaneNames(ctx context.Context, store *lane.Store) []string {
+func quickLaneNames(ctx context.Context, store *lane.Store) ([]string, error) {
 	metas, err := store.List(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, m := range metas {
@@ -518,7 +522,7 @@ func quickLaneNames(ctx context.Context, store *lane.Store) []string {
 			out = append(out, m.Name)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func printV2Sweep(res sweep.SweepResult, dryRun, single bool) int {
