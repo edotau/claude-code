@@ -836,7 +836,7 @@ func liveBlocks(db *sql.DB, base string) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// dropEmptyDeleted drops a deleted-outside doc whose file is gone and that has no entry rows, its text backed up.
+// dropEmptyDeleted drops a deleted-outside doc whose file is gone and that has no rows or is archived, backed up.
 func dropEmptyDeleted(e *exportDB) ([]string, error) {
 	ctx := context.Background()
 	docs, err := openDocs(ctx, e.db, "deleted-outside")
@@ -849,16 +849,62 @@ func dropEmptyDeleted(e *exportDB) ([]string, error) {
 		if err := e.db.QueryRowContext(ctx, `SELECT count(*) FROM entries WHERE doc = ?`, rel).Scan(&n); err != nil {
 			return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
 		}
-		if _, serr := os.Stat(filepath.Join(e.root, filepath.FromSlash(rel))); n > 0 || !errors.Is(serr, fs.ErrNotExist) {
-			out = append(out, fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n))
-			continue
+		note, drop := e.deletedVerdict(rel, n)
+		if drop {
+			if err := dropDoc(ctx, e, rel); err != nil {
+				return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
+			}
 		}
-		if err := dropDoc(ctx, e, rel); err != nil {
-			return out, fmt.Errorf("memory: resolve %s: %w", rel, err)
-		}
-		out = append(out, "dropped empty "+rel)
+		out = append(out, note)
 	}
 	return out, nil
+}
+
+// deletedVerdict drops a gone doc with no rows, or one a fold outside the store (dream) archived; else it is kept.
+func (e *exportDB) deletedVerdict(rel string, n int) (string, bool) {
+	if _, serr := os.Stat(filepath.Join(e.root, filepath.FromSlash(rel))); !errors.Is(serr, fs.ErrNotExist) {
+		return fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n), false
+	}
+	if n == 0 {
+		return "dropped empty " + rel, true
+	}
+	if a := e.archivedCopy(rel); a != "" {
+		return "dropped " + rel + ": archived in " + a, true
+	}
+	return fmt.Sprintf("kept deleted-outside %s: %d entry rows, or the file is back or unreadable", rel, n), false
+}
+
+// archivedCopy is the archive/ file holding every non-blank line of rel's rendered text ("" when none does).
+func (e *exportDB) archivedCopy(rel string) string {
+	body, err := e.Render(rel)
+	lines := contentLines(body)
+	if err != nil || len(lines) == 0 {
+		return ""
+	}
+	found := ""
+	_ = filepath.WalkDir(filepath.Join(e.root, "archive"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(p) != ".md" {
+			return nil
+		}
+		raw, rerr := os.ReadFile(p)
+		if rerr == nil && !slices.ContainsFunc(lines, func(s string) bool { return !strings.Contains(string(raw), s) }) {
+			found, _ = filepath.Rel(e.root, p)
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return filepath.ToSlash(found)
+}
+
+// contentLines are body's trimmed non-blank lines, frontmatter fences dropped.
+func contentLines(body []byte) []string {
+	var lines []string
+	for l := range strings.Lines(string(body)) {
+		if s := strings.TrimSpace(l); s != "" && s != "---" {
+			lines = append(lines, s)
+		}
+	}
+	return lines
 }
 
 // dropDoc backs up rel's rendered text, then deletes its docs row and baselines and resolves its rows.
@@ -873,9 +919,12 @@ func dropDoc(ctx context.Context, e *exportDB, rel string) error {
 		return err
 	}
 	return sqlite.Tx(ctx, e.db, func(tx *sql.Tx) error {
-		for _, q := range []string{`DELETE FROM docs WHERE path = ?1`,
-			`DELETE FROM meta WHERE key IN ('render:' || ?1, 'stat:' || ?1, 'hash:' || ?1, 'renderbody:' || ?1)`,
-			`UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?1`} {
+		stmts := append([]string{ // an archived doc still has entries: resolve their conflicts, then drop them first
+			`UPDATE conflicts SET resolved = 1 WHERE resolved = 0 AND entry_rowid IN (SELECT rowid FROM entries WHERE doc = ?1)`,
+		}, dropDocStmts...)
+		for _, q := range append(stmts,
+			`DELETE FROM meta WHERE key IN ('hash:' || ?1, 'renderbody:' || ?1)`,
+			`UPDATE conflicts SET resolved = 1 WHERE entry_rowid = 0 AND resolved = 0 AND doc = ?1`) {
 			if _, err := tx.ExecContext(ctx, q, rel); err != nil {
 				return err
 			}
