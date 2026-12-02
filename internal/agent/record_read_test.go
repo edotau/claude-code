@@ -201,21 +201,19 @@ func TestDecodeOldRecordKeysRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, bad := range []string{`"provider":"dev"`, "ran_identity"} {
-		if strings.Contains(s, bad) {
-			t.Errorf("encoded = %s, want no %s", s, bad)
-		}
-	}
-	for _, want := range []string{`"billing_key":"acct"`, `"identity":"sp"`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("encoded = %s, want %s", s, want)
+	for key, present := range map[string]bool{`"provider":"dev"`: false, "ran_identity": false, `"billing_key":"acct"`: true, `"identity":"sp"`: true} {
+		if strings.Contains(s, key) != present {
+			t.Errorf("encoded = %s, want %s present = %v", s, key, present)
 		}
 	}
 	again, err := decodeRecord(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.RanRoute != (route.Route{Provider: "databricks", Profile: "dev", Identity: "sp"}) || again.Provider != "dev" {
+	if again.RanRoute != (route.Route{Provider: "databricks", Profile: "dev", Identity: "sp"}) {
+		t.Errorf("round trip route = %+v", again.RanRoute)
+	}
+	if again.Provider != "dev" || again.RanIdentity != "sp" {
 		t.Errorf("round trip = %+v", again)
 	}
 }

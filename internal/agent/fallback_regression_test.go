@@ -99,6 +99,18 @@ func TestRepickedRateLimitStillMarksAccount(t *testing.T) {
 	}
 }
 
+func TestDispatchRequestCellModelOnEveryHop(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		if req := dispatchRequest(context.Background(), RunOptions{}, Dispatch{Model: "gpt-6-sol"}, first); !req.CellModel {
+			t.Errorf("first=%v: a router cell model must re-resolve against its row", first)
+		}
+		row := route.Route{Provider: "databricks", Profile: "dev"}
+		if req := dispatchRequest(context.Background(), RunOptions{}, Dispatch{Model: "opus", Route: row}, first); req.CellModel || req.CellRoute != row || req.Model != "opus" {
+			t.Errorf("first=%v: a cell pinned to its row is not a bare cell model: %+v", first, req)
+		}
+	}
+}
+
 // A typed [1m] survives the cell's bare model: the hop's own row decides the window (no table fits dispatchRequest→resolveIn).
 func TestDispatchRequestTypedOneMReachesTarget(t *testing.T) {
 	vaulttest.Use(t)
