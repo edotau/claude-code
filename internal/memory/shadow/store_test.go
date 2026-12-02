@@ -559,20 +559,26 @@ func entryIDs(files map[string]string) []string {
 func (e *parityEnv) shot() parityShot {
 	e.t.Helper()
 	e.export()
-	root := paths.MemoryStoreDir()
-	norm := func(s string) string { return strings.ReplaceAll(s, root, "<store>") }
 	s := parityShot{files: bankMarkdown(e.t)}
 	s.ids = entryIDs(s.files)
+	s.recall, s.search = e.reads()
+	e.checkDBDocs(s.files)
+	return s
+}
+
+// reads runs every query through the hook's recall and through memory search.
+func (e *parityEnv) reads() (recall, search []string) {
+	root := paths.MemoryStoreDir()
+	norm := func(s string) string { return strings.ReplaceAll(s, root, "<store>") }
 	for _, q := range parityQueries {
-		s.recall = append(s.recall, q+"\n"+norm(memory.PromptRecall(context.Background(), "", q)))
+		recall = append(recall, q+"\n"+norm(memory.PromptRecall(context.Background(), "", q)))
 		var hits []string
 		for _, h := range memory.SearchBank(q, 5) {
 			hits = append(hits, fmt.Sprintf("%s|%s|%s|%d|%.6f|%s", h.Bank, norm(h.File), h.ID, h.Matched, h.Score, h.Block))
 		}
-		s.search = append(s.search, q+"\n"+strings.Join(hits, "\n"))
+		search = append(search, q+"\n"+strings.Join(hits, "\n"))
 	}
-	e.checkDBDocs(s.files)
-	return s
+	return recall, search
 }
 
 // checkDBDocs requires the db's own docs to render to exactly the exported bytes of each bank file.
@@ -594,6 +600,26 @@ func (e *parityEnv) checkDBDocs(files map[string]string) {
 	}
 }
 
+// sleepPastRacyWindow waits only until the newest file in the store is older than the racy window.
+func sleepPastRacyWindow(t *testing.T) {
+	t.Helper()
+	var newest time.Time
+	err := filepath.WalkDir(paths.MemoryStoreDir(), func(_ string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(paths.RacyWindow + 20*time.Millisecond - time.Since(newest))
+}
+
 // runParity runs the script and returns the shot of the initial bank and one per step.
 func runParity(t *testing.T) []parityShot {
 	t.Helper()
@@ -612,11 +638,11 @@ func runParity(t *testing.T) []parityShot {
 		!slices.ContainsFunc(last.search, func(r string) bool { return strings.Contains(r, "|") }) {
 		t.Error("the final recall or search found nothing, so the script proves nothing")
 	}
-	time.Sleep(paths.RacyWindow + 100*time.Millisecond) // row recall declines files written inside the racy window
+	sleepPastRacyWindow(t) // row recall declines files written inside the racy window
 	if _, ok := recallRows(strings.Fields(parityQueries[0])); !ok {
 		t.Error("row recall declined a settled bank, so recall was never served from the db")
 	}
-	if got := e.shot(); !slices.Equal(got.recall, last.recall) || !slices.Equal(got.search, last.search) {
+	if recall, search := e.reads(); !slices.Equal(recall, last.recall) || !slices.Equal(search, last.search) {
 		t.Error("recall or search served from db rows differs from the fresh-file answer")
 	}
 	return shots
