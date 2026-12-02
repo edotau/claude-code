@@ -229,7 +229,7 @@ func inputEntries(data, prevGen string) (out []string, blanks int) {
 	norm, run := markerForm(lines), []string(nil)
 	flush := func() {
 		es, n := splitEntries(run)
-		es = slices.DeleteFunc(es, generatedCounter)
+		es = slices.DeleteFunc(trimGeneratedTails(es), generatedCounter)
 		out, blanks, run = append(out, es...), blanks+n, nil
 	}
 	for i := 0; i < len(lines); i++ {
@@ -447,7 +447,7 @@ func renderIndex(rows []pointerRow, entries []string, prevGen string) (string, i
 	for _, r := range rows {
 		byRel[r.rel] = r.pinned
 	}
-	entries = slices.DeleteFunc(slices.Clone(entries), generatedCounter) // ledger rows stay; counters are never shown
+	entries = slices.DeleteFunc(trimGeneratedTails(entries), generatedCounter) // ledger rows stay; counters are never shown
 	for _, e := range entries {
 		rel, ok := resolvePointer(textutil.FirstLine(e), byRel)
 		if !ok {
@@ -502,6 +502,28 @@ func layoutIndex(pinned, newest []string, more int, shown []string, unshown int)
 // generatedCounter is a navigation counter line layoutIndex emits, never a user entry.
 func generatedCounter(e string) bool {
 	return counterRE().MatchString(strings.TrimSuffix(e, "\r"))
+}
+
+// trimGeneratedTails copies entries without the renderer's own section headings (and blanks) an edited block left on a tail.
+func trimGeneratedTails(entries []string) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		lines := strings.Split(e, "\n")
+		for len(lines) > 1 {
+			if l := strings.TrimSuffix(lines[len(lines)-1], "\r"); l != "" && !generatedTitle(l) {
+				break
+			}
+			lines = lines[:len(lines)-1]
+		}
+		out[i] = strings.Join(lines, "\n")
+	}
+	return out
+}
+
+// generatedTitle reports a section heading layoutIndex emits.
+func generatedTitle(l string) bool {
+	t, ok := strings.CutPrefix(l, "## ")
+	return ok && (t == titleBank || t == titlePinned || t == titleUnresolved || strings.HasPrefix(t, titleNewest+" "))
 }
 
 func entryLines(entries []string) []string {
