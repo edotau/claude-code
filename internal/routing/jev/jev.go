@@ -230,7 +230,7 @@ func ask(ctx context.Context, state string, qs map[string]json.RawMessage) (Resu
 // forwardTimeout bounds Forward: a caller's own questions run longer than the tier question's 3 s.
 const forwardTimeout = 15 * time.Second
 
-// Forward posts a System One request body to Open-Jev whenever its port listens; the hooks' slow-server backoff is not its.
+// Forward posts a System One body to Open-Jev when its port listens; it ignores the hooks' slow-server backoff.
 func Forward(ctx context.Context, body []byte) ([]byte, error) {
 	base := strings.TrimRight(proc.Value(ctx, urlEnv), "/")
 	if base == "off" || base == "" && testing.Testing() {
