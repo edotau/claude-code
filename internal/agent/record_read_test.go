@@ -190,6 +190,36 @@ func TestDecodeOldRecordShapes(t *testing.T) {
 	}
 }
 
+// Old keys re-encode to the canonical ones and decode back to the same identity.
+func TestDecodeOldRecordKeysRoundTrip(t *testing.T) {
+	rec, err := decodeRecord([]byte(`{"id":"x","agent":"codex","provider":"dev","ran_identity":"sp","account":"acct","ran_route":"databricks:dev"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, bad := range []string{`"provider":"dev"`, "ran_identity"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("encoded = %s, want no %s", s, bad)
+		}
+	}
+	for _, want := range []string{`"billing_key":"acct"`, `"identity":"sp"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("encoded = %s, want %s", s, want)
+		}
+	}
+	again, err := decodeRecord(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.RanRoute != (route.Route{Provider: "databricks", Profile: "dev", Identity: "sp"}) || again.Provider != "dev" {
+		t.Errorf("round trip = %+v", again)
+	}
+}
+
 func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	setConfigDir(t)
 	dir := paths.DispatchDir()

@@ -231,3 +231,27 @@ func TestRemoteScriptProfileRidesOverlay(t *testing.T) {
 		t.Fatalf("script %q, err %v, want the flag kept for an unplaced profile", line, err)
 	}
 }
+
+// The confinement must cross to the remote: ApplyRouteOverlay exports it as env, which ssh drops, so it ran unconfined.
+func TestRemoteScriptRelaysCoworker(t *testing.T) {
+	t.Setenv(route.OverlayVar, `{"provider":"databricks","profile":"dev"}`)
+	t.Setenv("AGENT_ERROR_FALLBACK", "") // the ambient mode would join the document
+	script, err := remoteScript("claude-code", "codex", "", RunOptions{})
+	if err != nil || !strings.Contains(script, `"provider":"databricks","profile":"dev"`) {
+		t.Fatalf("script = %s, err = %v; want the databricks:dev overlay relayed", script, err)
+	}
+}
+
+type recSink struct{ got []wire.Event }
+
+func (s *recSink) Emit(ev wire.Event) error { s.got = append(s.got, ev); return nil }
+
+// A remote's progress mark counts as streamed output, so a failed remote tool-only run is not replayed.
+func TestRelayCountsProgressMark(t *testing.T) {
+	line := `{"schema":1,"seq":2,"type":"progress"}` + "\n"
+	rec := &recSink{}
+	_, streamed, err := remoteEngine{agent: "copilot"}.relay(context.Background(), strings.NewReader(line), rec, func() {}, func() {})
+	if err != nil || !streamed || len(rec.got) != 1 {
+		t.Fatalf("streamed=%v err=%v events=%v; want the mark relayed and counted", streamed, err, rec.got)
+	}
+}

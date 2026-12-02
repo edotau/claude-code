@@ -258,7 +258,7 @@ func TestClaudeExecIdleWindow(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "pid")
-			r := runFakeClaudeStall(t, fixed(strings.Replace(c.script, "%s", pidFile, 1)))
+			r := runFakeClaudeStall(t, fixed(strings.Replace(c.script, "%s", "'"+pidFile+"'", 1)))
 			c.check(t, r)
 			raw, _ := os.ReadFile(pidFile)
 			pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
