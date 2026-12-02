@@ -151,26 +151,27 @@ func TestRotationPool(t *testing.T) {
 	}
 }
 
-// Per the equivalence map, fable and astra run only the frontier pool, opus and sol only deep, and argon both.
+// Four separated tiers: fast (haiku/luna), standard (sonnet/terra), deep (opus/sol/argon), frontier (fable/astra/neon).
 func TestRotationPoolDeepFrontierSplit(t *testing.T) {
-	in := cands("claude-opus-5-5", "gpt-6-2-sol", "claude-fable-5-2", "gpt-6-2-astra", "gemini-4-argon")
-	if got, want := RotationPool(in, "deep", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
-		t.Errorf("deep pool = %v, want %v", got, want)
+	in := cands("claude-haiku-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-1-terra",
+		"claude-opus-5-5", "gpt-6-2-sol", "gpt-6-sol", "claude-fable-5-2", "gpt-6-2-astra", "gpt-6-astra", "gemini-4-neon", "gemini-4-argon")
+	if got, want := RotationPool(in, "fast", false), []string{"claude-haiku-5-5", "gpt-6-luna"}; !slices.Equal(got, want) {
+		t.Errorf("fast pool = %v, want %v", got, want)
 	}
-	if got, want := RotationPool(in, "standard", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
+	if got, want := RotationPool(in, "standard", false), []string{"claude-sonnet-5-5", "gpt-6-1-terra"}; !slices.Equal(got, want) {
 		t.Errorf("standard pool = %v, want %v", got, want)
 	}
-	if got := RotationPool(in, "fast", false); len(got) != 0 {
-		t.Errorf("fast pool = %v, want none", got)
+	if got, want := RotationPool(in, "deep", false), []string{"claude-opus-5-5", "gpt-6-2-sol", "gpt-6-sol", "gemini-4-argon"}; !slices.Equal(got, want) {
+		t.Errorf("deep pool = %v, want %v", got, want)
 	}
-	if got, want := RotationPool(in, "frontier", false), []string{"claude-fable-5-2", "gpt-6-2-astra", "gemini-4-argon"}; !slices.Equal(got, want) {
+	if got, want := RotationPool(in, "frontier", false), []string{"claude-fable-5-2", "gpt-6-2-astra", "gpt-6-astra", "gemini-4-neon", "gemini-4-argon"}; !slices.Equal(got, want) {
 		t.Errorf("frontier pool = %v, want %v", got, want)
 	}
 	if got := RotationPool(cands("no-such-model"), "frontier", false); len(got) != 0 {
 		t.Errorf("unknown id in the frontier pool = %v, want none", got)
 	}
-	if got := RotationPool(cands("gpt-6.2-astra"), "frontier", false); !slices.Equal(got, []string{"gpt-6.2-astra"}) {
-		t.Errorf("dotted astra (openai/copilot spelling) frontier pool = %v, want it admitted", got)
+	if got := RotationPool(cands("gpt-6.2-astra", "databricks-gpt-6-astra"), "frontier", false); !slices.Equal(got, []string{"gpt-6.2-astra", "databricks-gpt-6-astra"}) {
+		t.Errorf("astra spellings frontier pool = %v, want both admitted", got)
 	}
 }
 

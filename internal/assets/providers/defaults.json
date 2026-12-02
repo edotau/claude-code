@@ -88,7 +88,7 @@
         },
         "models": {
           "opus": "gpt-6.1-sol",
-          "sonnet": "gpt-6.1-sol",
+          "sonnet": "gpt-6.1-terra",
           "haiku": "gpt-6-luna",
           "fable": "gpt-6.2-astra"
         },

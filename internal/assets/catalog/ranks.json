@@ -1,7 +1,12 @@
 {
-  "_source": "Ordinal model facts for --model auto, 1 (least) to 5 (most); first matching pattern wins, list order breaks ties. capability: the hardest task the model is trusted with (5 = deep: safety rules, audits, design); seeded 2026-11-16 from internal/router/table.json's databricks buckets (opus bucket head = 5, rest 4; sonnet bucket 3-4; haiku bucket 1-2) and vendor tier names (pro/sol/astra frontier, flash/mini/luna light, lite/nano trivial). speed: 5 fastest. cost: 5 dearest, ordered by the published per-token list prices (the copilot prices in table.json: opus 4/20, sonnet 2/10, haiku 0.10/0.50) and vendor tiers. An id no pattern matches is unknown: never deep, fast only when listed chat-ready and, for a tools run, probed tool-capable. rotate: false keeps a row out of every --model auto rotation pool (newest generations only, 2026-11-19); typed, it still runs. tiers.frontier (fable, astra, argon) is a fourth tier above deep: rotation.standard.skip and rotation.deep.skip keep those ids out of the standard and deep pools and rotation.frontier.only admits only them.",
+  "_source": "Ordinal model facts for --model auto, 1 (least) to 5 (most); first matching pattern wins, list order breaks ties. Four separated tiers map every family to its approximate band: fast (haiku, luna, hydrogen), standard (sonnet, terra, carbon, cap 4), deep (opus, sol, argon, cap 5), frontier (fable, astra, neon, cap 5; argon also serves frontier on Databricks). capability: hardest task trusted with (5 = deep/frontier). speed: 5 fastest. cost: 5 dearest. An unknown id is never deep/standard and runs fast only when chat-ready (and tool-probed for tools). rotate: false keeps older rows out of auto rotation while remaining runnable when typed.",
   "tiers": {"fast": 1, "standard": 4, "deep": 5, "frontier": 5},
-  "rotation": {"fast": {"min": 2, "max_cost": 2}, "standard": {"min": 4, "max_cost": 5, "defer_cost": 5, "defer_turns": 3, "skip": ["claude-fable-5-2*", "gpt-6-2-astra*"]}, "deep": {"min": 5, "max_cost": 5, "skip": ["claude-fable-5-2*", "gpt-6-2-astra*"]}, "frontier": {"min": 5, "max_cost": 5, "only": ["claude-fable-5-2*", "gpt-6-2-astra*", "gemini-4-argon*", "gemini-4-neon*"]}},
+  "rotation": {
+    "fast": {"min": 2, "max": 3, "max_cost": 2},
+    "standard": {"min": 4, "max": 4, "max_cost": 5},
+    "deep": {"min": 5, "max_cost": 5, "skip": ["claude-fable-5-2*", "gpt-6-2-astra*", "gpt-6-astra*", "gemini-4-neon*"]},
+    "frontier": {"min": 5, "max_cost": 5, "only": ["claude-fable-5-2*", "gpt-6-2-astra*", "gpt-6-astra*", "gemini-4-neon*", "gemini-4-argon*"]}
+  },
   "local": {"stage": "last", "tiers": ["fast", "standard"], "lead_every": 0, "max_prompt": 48000},
   "families": [
     {"match": "claude-fable-5-2*", "capability": 5, "speed": 1, "cost": 5},
@@ -18,11 +23,12 @@
     {"match": "gpt-6-2-sol*", "capability": 5, "speed": 2, "cost": 4},
     {"match": "gpt-6-2-astra*", "capability": 5, "speed": 2, "cost": 4},
     {"match": "gpt-6-1-sol*", "capability": 5, "speed": 2, "cost": 4},
-    {"match": "gpt-6-astra*", "capability": 5, "speed": 2, "cost": 4, "rotate": false},
+    {"match": "gpt-6-sol*", "capability": 5, "speed": 2, "cost": 4},
+    {"match": "gpt-6-astra*", "capability": 5, "speed": 2, "cost": 4},
     {"match": "gpt-5-5-pro*", "capability": 5, "speed": 1, "cost": 5, "rotate": false},
     {"match": "gpt-6-2-terra*", "capability": 4, "speed": 3, "cost": 3},
     {"match": "gpt-6-1-terra*", "capability": 4, "speed": 3, "cost": 3},
-    {"match": "gpt-6-sol*", "capability": 4, "speed": 2, "cost": 4},
+    {"match": "gpt-6-terra*", "capability": 4, "speed": 3, "cost": 3},
     {"match": "gpt-5-6-sol*", "capability": 4, "speed": 2, "cost": 4, "rotate": false},
     {"match": "gpt-6-2-luna*", "capability": 2, "speed": 4, "cost": 2},
     {"match": "gpt-6-luna*", "capability": 2, "speed": 4, "cost": 2},

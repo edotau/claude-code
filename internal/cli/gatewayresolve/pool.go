@@ -51,7 +51,7 @@ func PoolLine(m agent.PoolMember) string {
 var poolAgents = append([]string{agentid.Claude}, agent.DefaultAgents...)
 
 // poolTiers are the auto tiers in print order, keyed by the alias TaskTier returns.
-var poolTiers = []struct{ name, alias string }{{"fast", models.Haiku}, {"standard", models.Sonnet}, {"deep", models.Opus}}
+var poolTiers = []struct{ name, alias string }{{"fast", models.Haiku}, {"standard", models.Sonnet}, {"deep", models.Opus}, {"frontier", models.Fable}}
 
 // PoolRow is one table row; json reuses the auto block's pool member fields.
 type PoolRow struct {
@@ -127,12 +127,27 @@ func poolCell(ctx context.Context, reg *providers.Registry, name string, p *prov
 	case choice != nil:
 		row.Next, row.Pool = r.Model, PoolMembers(r, choice)
 		if choice.Criterion == "rotation" && len(row.Pool) == 0 { // tierRotation stepped: the row serves nothing here
-			row.Note, row.Pool = "→ standard", agent.RotationMembers(name, p.Name, "standard", now)
+			row.Note, row.Pool = steppedPool(name, p.Name, tier, now)
 		}
 	default:
 		row.Next = r.Model
 	}
 	return tallyPool(row, agent.VaultAgentIsClaude(name)), true
+}
+
+func steppedPool(name, profile, tier string, now time.Time) (string, []agent.PoolMember) {
+	fallbacks := map[string][]string{
+		"fast":     {"standard", "deep"},
+		"standard": {"deep"},
+		"deep":     {"standard"},
+		"frontier": {"deep", "standard"},
+	}
+	for _, fb := range fallbacks[tier] {
+		if members := agent.RotationMembers(name, profile, fb, now); len(members) > 0 {
+			return "→ " + fb, members
+		}
+	}
+	return "", nil
 }
 
 // tallyPool fills the held count, newest pick and size from the pool, and why an empty pool is empty.

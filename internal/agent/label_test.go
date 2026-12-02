@@ -203,7 +203,8 @@ const autoOverlay = `{"providers":{"databricks":{
 
 // devListing is dev's served chat models; databricks-auto is an endpoint auto must never pick.
 var devListing = []string{"databricks-claude-opus-5-5", "databricks-claude-sonnet-5-5", "databricks-claude-haiku-5-5",
-	"databricks-kimi-k3", "databricks-gpt-6-1-sol", "databricks-gemini-3-8-flash", "databricks-gpt-5-4-nano", "databricks-auto"}
+	"databricks-gpt-6-1-terra", "databricks-grok-4-7", "databricks-kimi-k3", "databricks-gpt-6-1-sol",
+	"databricks-gemini-3-8-flash", "databricks-gpt-5-4-nano", "databricks-auto"}
 
 const (
 	fastBrief     = "Fix the typo in internal/agent/label.go."

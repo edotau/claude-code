@@ -184,8 +184,8 @@ func TestResolveModelRefuses(t *testing.T) {
 			t.Errorf("%s --profile %s %s = %+v, %v; want %s", c[0], c[1], c[2], r, err, c[3])
 		}
 	}
-	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "dev", Model: "opus", Session: "prod"}, time.Now()); err != nil || r.Model != "databricks-gemini-4-neon" {
-		t.Errorf("gemini --profile dev opus = %+v, %v; want databricks-gemini-4-neon", r, err)
+	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "dev", Model: "opus", Session: "prod"}, time.Now()); err != nil || r.Model != "databricks-gemini-4-argon" {
+		t.Errorf("gemini --profile dev opus = %+v, %v; want databricks-gemini-4-argon", r, err)
 	}
 	// a stale Databricks argon pin falls back to antigravity's opus default (gemini-4-neon)
 	if r, err := resolveQ(reg, ModelQuery{Agent: "gemini", Profile: "antigravity", PinModel: "databricks-gemini-4-argon"}, time.Now()); err != nil || r.Model != "gemini-4-neon" {

@@ -133,7 +133,7 @@ func rotationPool(agentName, alias string, p *providers.Provider, tools bool, no
 		return nil
 	}
 	cands := withoutDeprecated(p, memoCandidates(reg, agentName, p, tools, now))
-	tiers := []string{"fast", "standard", "deep"}
+	tiers := []string{"fast", "standard", "deep", "frontier"}
 	if t := rotationTiers[alias]; t != "" {
 		tiers = []string{t}
 	}
@@ -820,16 +820,30 @@ func tierRotation(q ModelQuery, alias string, p *providers.Provider, now time.Ti
 	return m, note, ran, err
 }
 
+// tierFallbacks lists the fallback tiers tried when a row serves no models in the asked tier.
+var tierFallbacks = map[string][]string{
+	models.Haiku:  {models.Sonnet, models.Opus},
+	models.Sonnet: {models.Opus},
+	models.Opus:   {models.Sonnet},
+	models.Fable:  {models.Opus, models.Sonnet},
+}
+
 // tierRotationAsked is tierRotation that also returns the asked alias after the fable swaps.
 func tierRotationAsked(q ModelQuery, alias string, p *providers.Provider, now time.Time) (string, string, string, string, error) {
 	ctx := cmp.Or(q.ctx, context.Background())
 	stamp := !Peeking(ctx)
 	alias, fableNote := frontierAlias(q.Agent, alias, p, q.Tools, now)
 	asked := alias
-	m, note, err := rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
-	if err == nil && m == "" && alias != models.Sonnet && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
-		alias = models.Sonnet // the row serves nothing in this tier: step to standard, as the tier ladder does
-		m, note, err = rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, askTriedPicks(q.ctx), now)
+	tried := askTriedPicks(q.ctx)
+	m, note, err := rotationModelOn(ctx, p, q.Agent, alias, stamp, q.Tools, tried, now)
+	if err == nil && m == "" && len(heldIn(q.Agent, alias, p, q.Tools, now)) == 0 {
+		for _, fb := range tierFallbacks[asked] {
+			m, note, err = rotationModelOn(ctx, p, q.Agent, fb, stamp, q.Tools, tried, now)
+			if err != nil || m != "" || len(heldIn(q.Agent, fb, p, q.Tools, now)) > 0 {
+				alias = fb
+				break
+			}
+		}
 	}
 	return m, joinNotes(fableNote, note), alias, asked, err
 }

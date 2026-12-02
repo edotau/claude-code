@@ -121,8 +121,8 @@ func checkGeminiDev(t *testing.T, p RoutePlan) {
 }
 
 func checkFastStepUp(t *testing.T, p RoutePlan) {
-	if p.Tier.Asked != models.Haiku || p.Tier.Alias != models.Sonnet || p.Tier.Note == "" {
-		t.Errorf("tier = %+v, want haiku stepped to sonnet with one note", p.Tier)
+	if p.Tier.Asked != models.Haiku || p.Tier.Alias != models.Opus || p.Tier.Note == "" {
+		t.Errorf("tier = %+v, want haiku stepped to opus with one note", p.Tier)
 	}
 }
 
