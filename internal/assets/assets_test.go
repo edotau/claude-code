@@ -434,7 +434,7 @@ func briefRenderCases() []renderCase {
 		{"SafetyMessage", "nopattern", func() string { return SafetyMessage("ASK", "what", "", "cmd", "hint") }},
 		{"SafetyNoAsk", "", func() string { return SafetyNoAsk("codex") }},
 		{"SafetyArgMissing", "", func() string { return SafetyArgMissing("Bash", "command") }},
-		{"RtkMiss", "", func() string { return RtkMiss("ls", "rtk") }},
+		{"RtkMiss", "", func() string { return RtkMiss([]string{"ls"}, "rtk") }},
 		{"RtkNote", "", func() string { return RtkNote("git") }},
 		{"RtkShadowNone", "", func() string { return RtkShadowNone("rtk") }},
 		{"RtkShadowFound", "", func() string { return RtkShadowFound("/usr/bin/rtk") }},

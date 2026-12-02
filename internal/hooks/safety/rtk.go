@@ -309,8 +309,8 @@ func rtkRewrite(in *core.Input) core.Result {
 		return core.Result{}
 	}
 	notes := rtkNotes(in.SessionID, f.word, f.found, bin, f.onPath)
-	if from, to, ok := missSegment(in.ToolCommand(), f.cmd); ok { // every rewrite is a miss: name it at the call
-		notes = strings.TrimSpace(assets.RtkMiss(from, to) + "\n" + notes)
+	if words := missWords(in.ToolCommand(), f.cmd, f.word); len(words) > 0 { // every rewrite is a miss: name it
+		notes = strings.TrimSpace(assets.RtkMiss(words, f.word) + "\n" + notes)
 	}
 	updated["command"] = f.cmd
 	return core.Result{Context: notes, UpdatedInput: updated}
@@ -344,34 +344,27 @@ func rtkPinnedForm(bin, cwd, cmd string) rtkForm {
 	return rtkForm{cmd: pinned, word: word, found: found, onPath: onPath}
 }
 
-// missSegment is the first shell segment (split on standalone && || ; | tokens) where rewritten differs from orig,
-// as the original and rewritten spellings; ok is false when no clean segment is found.
-func missSegment(orig, rewritten string) (from, to string, ok bool) {
-	o, r := strings.Fields(orig), strings.Fields(rewritten)
-	p := 0
-	for p < len(o) && p < len(r) && o[p] == r[p] {
-		p++
-	}
-	if p == len(o) && p == len(r) {
-		return "", "", false
-	}
-	sep := func(w string) bool { return w == "&&" || w == "||" || w == ";" || w == "|" }
-	start := p
-	for start > 0 && !sep(o[start-1]) {
-		start--
-	}
-	seg := func(ws []string) string {
-		e := min(max(p, start), len(ws))
-		for e < len(ws) && !sep(ws[e]) {
-			e++
+// missWords are the command words the rewrite put behind the rtk word (in rewritten more often than in orig),
+// first-seen order; only names, so the note never re-spells a quoted or multi-line command.
+func missWords(orig, rewritten, word string) []string {
+	count := func(cmd string) map[string]int {
+		n := map[string]int{}
+		toks := strings.Fields(cmd)
+		for i := 0; i+1 < len(toks); i++ {
+			if toks[i] == word {
+				n[toks[i+1]]++
+			}
 		}
-		return strings.Join(ws[min(start, len(ws)):e], " ")
+		return n
 	}
-	from, to = seg(o), seg(r)
-	if from == "" || to == "" || from == to || len(from)+len(to) > 240 {
-		return "", "", false
+	before, after := count(orig), count(rewritten)
+	var out []string
+	for i, toks := 0, strings.Fields(rewritten); i+1 < len(toks); i++ {
+		if name := toks[i+1]; toks[i] == word && after[name] > before[name] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
 	}
-	return from, to, true
+	return out
 }
 
 // rtkMayRewrite is false only when no word of cmd is one rtk rewrites, so skipping the ~10 ms exec loses nothing.
