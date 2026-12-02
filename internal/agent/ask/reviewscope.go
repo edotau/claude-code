@@ -129,9 +129,9 @@ func pinnedDiff(ctx context.Context, root, base, sha string) (string, bool) {
 	return commitContext(ctx, root, base) + out, true
 }
 
-// staleRound: the lane's patch differs from what the newest round reviewed; a replay with the same patch id passes.
+// staleRound: a committed base-scope lane's patch changed since the newest round; a same-patch replay updates Base.
 func (d *reviewLoop) staleRound(ctx context.Context) bool {
-	if d.conceptDir != "" || len(d.st.Rounds) == 0 {
+	if d.conceptDir != "" || d.o.Uncommitted || len(d.st.Rounds) == 0 || d.st.Base == d.st.Head {
 		return false
 	}
 	r, base := d.st.Rounds[len(d.st.Rounds)-1], cmp.Or(d.st.Base, d.st.Head)
