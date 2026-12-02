@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent/instruction"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/hooks/core"
@@ -56,7 +55,6 @@ func promptPath(root string) []check {
 	docs := instructionDocs(root)
 	return []check{
 		hop("H1 CLAUDE.md", claudeMD(root)),
-		hop("H1 generated files", generatedStale(root)),
 		softHop("H1 instruction-index shapes", shapeFindings(root, "instruction-index")),
 		hop("H2 rules", rules(root)),
 		softHop("H2 rule shapes", shapeFindings(root, "rule")),
@@ -88,19 +86,6 @@ func softHop(name string, findings []string) check {
 		return check{Name: name, OK: true, Detail: "ok"}
 	}
 	return check{Name: name, Detail: fmt.Sprintf("warn %d advisory finding(s)\n%s", len(findings), strings.Join(findings, "\n"))}
-}
-
-// generatedStale reports each absent or out-of-date generated file (docs/INDEX.md, prompts) as one finding.
-func generatedStale(root string) []string {
-	stale, err := instruction.Stale(root)
-	if err != nil {
-		return []string{fmt.Sprintf("docs/INDEX.md:1: cannot render: %v (fix at the instruction sources)", err)}
-	}
-	var out []string
-	for _, f := range stale {
-		out = append(out, f.Path+":1: stale (fix with `claude-code index --write`; a hand edit belongs in its sources)")
-	}
-	return out
 }
 
 func lines(path string) ([]string, error) {

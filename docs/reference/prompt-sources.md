@@ -20,14 +20,14 @@ written once in an embedded template and rendered into each file; rules, skills 
   one prompt uses stays in that prompt; a define needs two callers.
 - **Template syntax:** the embedded subset (`internal/assets/assets.go` → `execTemplate`): text, `{{.Field}}`,
   if/else, range over `[]string`, `{{template "<stem>/<block>"}}`; each file and define opens with a fields comment.
-- **Gates:** `claude-code index --check` and `claude-code doctor prompts` (H1 generated files) report a stale render;
+- **Gates:** `claude-code index --check` reports a stale render;
   `make audit` runs doctor prompts; `TestTemplatesRender` needs a render case for every new block.
 
 | Adding or changing | Edit | Then run | Caught by |
 | --- | --- | --- | --- |
-| Rendered agent or command | its source above | `rtk make generate`, `claude-code agents sync` | doctor prompts H1, H5, H6 |
+| Rendered agent or command | its source above | `rtk make generate`, `claude-code agents sync` | `index --check`, doctor prompts H5, H6 |
 | Hand-written agent or command | `agents/<name>.md`, `commands/<name>.md` (`rules/agent.md` → Authoring) | `claude-code agents sync` | doctor prompts H5, H6, H8 |
 | Skill | `skills/<name>/SKILL.md` from `claude-code agents brief --shape skill`; link to the owning rule | `claude-code agents sync` | doctor prompts H3 (`assets.Shapes` skill row) |
-| Rule | the owning `rules/**/*.md`; others link to it | `claude-code index --write` | doctor prompts H1, H2 |
+| Rule | the owning `rules/**/*.md`; others link to it | `claude-code index --write` | `index --check`, doctor prompts H2 |
 | Embedded template or brief | `internal/assets/<area>/*.tmpl` and its row in `internal/assets/inventory.go` | `rtk make install` | `TestTemplatesRender`, inventory test, doctor prompts H8 |
 | Plan, skill or contract template | `docs/templates/plan.md`; `assets.Shapes` rows for skill and contract | — | doctor prompts H3, H4 |
