@@ -413,7 +413,7 @@ func runReviewersSharded(ctx context.Context, rs []Reviewer, diff []byte, shards
 	return awaitQuorum(rs, reports, done, quorum)
 }
 
-// awaitQuorum returns once quorum model families completed, with one report each; short of it, every report.
+// awaitQuorum returns every completed report once quorum distinct families completed; short of it, every report.
 func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum int) []reviewReport {
 	if quorum == len(rs) {
 		for range rs {
@@ -424,14 +424,18 @@ func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum 
 	var out []reviewReport // a finished report is never written again; the unfinished ones are never read
 	families := map[string]bool{}
 	for range rs {
-		run := reports[<-done]
-		// a failed reviewer may finish on a peer's agent: a second review by one family is not a second opinion
-		if fam := router.ReviewFamily(run.Run.Agent, run.Run.Model); run.Run.Status == "completed" && !families[fam] {
-			families[fam] = true
-			out = append(out, run)
+		i := <-done
+		run := reports[i]
+		if run.Run.Status != "completed" {
+			continue
 		}
-		if len(out) == quorum {
-			fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", quorum, len(rs))
+		out = append(out, run) // every completed report keeps its findings, whether or not it counts toward quorum
+		// a failover to a peer's family is not a second opinion, nor is one onto the author's family unless planned
+		if !run.Run.SameFamily || rs[i].SameFamily {
+			families[router.ReviewFamily(run.Run.Agent, run.Run.Model)] = true
+		}
+		if len(families) == quorum {
+			fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", len(out), len(rs))
 			return out
 		}
 	}
