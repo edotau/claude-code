@@ -26,7 +26,7 @@ import (
 // v2ConflictResolver edits conflicted files in resolverDir; swapped in tests for deterministic runs.
 var v2ConflictResolver = runV2ConflictResolver
 
-// stampV2Review writes a patch-id-keyed clean verdict into refs/notes/lanes-review for a linked worktree.
+// stampV2Review writes a patch-id-keyed clean verdict into refs/lanes-review/ for a linked worktree.
 func stampV2Review(ctx context.Context, d *reviewLoop) error {
 	top, main := paths.CheckoutOf(d.root)
 	if top == "" || top == main {
@@ -109,6 +109,11 @@ func landReviewLoopV2(ctx context.Context, repo *worktree.Repo, d *reviewLoop, o
 }
 
 func recoverableV2Ejection(out train.Outcome, tipOID string) bool {
+	return RecoverableV2Ejection(out, tipOID)
+}
+
+// RecoverableV2Ejection reports whether this tip has a conflict resolver worktree available for replay.
+func RecoverableV2Ejection(out train.Outcome, tipOID string) bool {
 	return out.TipOID == tipOID && out.Conflict && out.ResolverDir != "" &&
 		paths.FileExists(filepath.Join(out.ResolverDir, ".git"))
 }
@@ -199,17 +204,10 @@ func recoverV2Conflict(ctx context.Context, store *lane.Store, cfg train.Config,
 	resDir := ejected.ResolverDir
 	defer removeResolverWorktree(ctx, store.MainDir, resDir)
 	baseOID := laneBaseOID(ctx, d.root, store.MainDir, tipOID)
-	targetHead, err := gitx.New(resDir).RevParse(ctx, "HEAD")
-	if err != nil {
-		return fmt.Errorf("conflict recovery head: %w", err)
-	}
 	resolver := cmp.Or(d.o.ResolveAgent, d.fixer, agentid.Claude)
-	resolvedTip, err := cherryPickAndResolve(ctx, resDir, baseOID, tipOID, resolver)
+	targetHead, resolvedTip, err := replayV2Conflict(ctx, d.root, resDir, baseOID, tipOID, resolver)
 	if err != nil {
 		return fmt.Errorf("conflict recovery for %s: %w", laneName, err)
-	}
-	if err := syncResolvedLaneRef(ctx, d.root, targetHead, resolvedTip); err != nil {
-		return err
 	}
 	if err := recordV2Verdict(ctx, store.MainDir, targetHead, resolvedTip, d); err != nil {
 		return fmt.Errorf("re-stamp review verdict: %w", err)
@@ -220,6 +218,58 @@ func recoverV2Conflict(ctx context.Context, store *lane.Store, cfg train.Config,
 		return err
 	}
 	return handleV2LandResult(ctx, store, cfg, d, laneName, resolvedTip, res, out, false)
+}
+
+// ResolveLaneConflict replays laneDir onto the resolver worktree and updates its tip, preserving existing clean review.
+func ResolveLaneConflict(ctx context.Context, mainDir, laneDir, tipOID, resolverAgent string,
+	ejected train.Outcome,
+) (string, error) {
+	resDir := ejected.ResolverDir
+	defer removeResolverWorktree(ctx, mainDir, resDir)
+	baseOID := laneBaseOID(ctx, laneDir, mainDir, tipOID)
+	targetHead, resolvedTip, err := replayV2Conflict(ctx, laneDir, resDir, baseOID, tipOID, resolverAgent)
+	if err != nil {
+		return "", err
+	}
+	if err := carryV2Verdict(ctx, mainDir, baseOID, tipOID, targetHead, resolvedTip); err != nil {
+		return "", fmt.Errorf("carry review verdict: %w", err)
+	}
+	removeResolverWorktree(ctx, mainDir, resDir)
+	return resolvedTip, nil
+}
+
+func replayV2Conflict(ctx context.Context, laneDir, resDir, baseOID, tipOID, resolver string) (string, string, error) {
+	targetHead, err := gitx.New(resDir).RevParse(ctx, "HEAD")
+	if err != nil {
+		return "", "", fmt.Errorf("conflict recovery head: %w", err)
+	}
+	resolvedTip, err := cherryPickAndResolve(ctx, resDir, baseOID, tipOID, resolver)
+	if err != nil {
+		return "", "", fmt.Errorf("conflict recovery: %w", err)
+	}
+	if err := syncResolvedLaneRef(ctx, laneDir, targetHead, resolvedTip); err != nil {
+		return "", "", err
+	}
+	return targetHead, resolvedTip, nil
+}
+
+func carryV2Verdict(ctx context.Context, mainDir, baseOID, tipOID, targetHead, resolvedTip string) error {
+	st := review.NewStore(mainDir)
+	oldPatchID, err := st.PatchID(ctx, baseOID, tipOID)
+	if err != nil || oldPatchID == "" {
+		return nil
+	}
+	v, found, err := st.Recorded(ctx, oldPatchID)
+	if err != nil || !found || !v.Clean {
+		return nil
+	}
+	newPatchID, err := st.PatchID(ctx, targetHead, resolvedTip)
+	if err != nil || newPatchID == "" {
+		return nil
+	}
+	return st.Record(ctx, resolvedTip, review.Verdict{
+		PatchID: newPatchID, Clean: true, Round: v.Round, Reviewers: v.Reviewers, CommitOID: resolvedTip,
+	})
 }
 
 func cherryPickAndResolve(ctx context.Context, resDir, baseOID, tipOID, resolver string) (string, error) {

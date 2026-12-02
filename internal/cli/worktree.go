@@ -285,7 +285,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return v2LandRun(ctx, repo, newV2Land(rest, *drain, *target, *verify, *noClean, *noVerify, *allowSlow))
+	return v2LandRun(ctx, repo, newV2Land(rest, *drain, *target, *verify, *resolveAgent, *noClean, *noVerify, *allowSlow))
 }
 
 // landArgsErr describes a bad --resolve-agent or name count; "" when the arguments are valid.
@@ -331,7 +331,7 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 		}
 	}
 	if *land && !*dryRun {
-		return v2LandRun(ctx, repo, newV2Land([]string{rest[0]}, false, "", "", *noClean, false, false))
+		return v2LandRun(ctx, repo, newV2Land([]string{rest[0]}, false, "", "", *resolveAgent, *noClean, false, false))
 	}
 	return 0
 }

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/adapter"
@@ -24,12 +26,15 @@ const exitV2Conflict = 3
 
 // v2Land carries the parsed `worktree land` flags into the v2 train.
 type v2Land struct {
-	Name, Target, Verify           string
-	Drain, NoClean, NoVerify, Slow bool
+	Name, Target, Verify, ResolveAgent string
+	Drain, NoClean, NoVerify, Slow     bool
 }
 
-func newV2Land(rest []string, drain bool, target, verify string, noClean, noVerify, slow bool) v2Land {
-	o := v2Land{Target: target, Verify: verify, Drain: drain, NoClean: noClean, NoVerify: noVerify, Slow: slow}
+func newV2Land(rest []string, drain bool, target, verify, resolveAgent string, noClean, noVerify, slow bool) v2Land {
+	o := v2Land{
+		Target: target, Verify: verify, ResolveAgent: resolveAgent,
+		Drain: drain, NoClean: noClean, NoVerify: noVerify, Slow: slow,
+	}
 	if !drain {
 		o.Name = rest[0]
 	}
@@ -92,9 +97,9 @@ func v2LandRun(ctx context.Context, repo *worktree.Repo, o v2Land) int {
 	var landed, ejected []train.Outcome
 	var queuedOnly bool
 	if o.Drain {
-		landed, ejected, queuedOnly, err = v2Drain(ctx, cfg)
+		landed, ejected, queuedOnly, err = v2DrainResolve(ctx, store, cfg, o.ResolveAgent)
 	} else {
-		landed, ejected, queuedOnly, err = v2Enqueue(ctx, store, cfg, o.Name)
+		landed, ejected, queuedOnly, err = v2Enqueue(ctx, store, cfg, o.Name, o.ResolveAgent)
 	}
 	if err != nil {
 		return helptext.Fail("worktree land: %v", err)
@@ -207,38 +212,190 @@ func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) 
 }
 
 func hasV2ReviewNotes(ctx context.Context, dir string) bool {
+	if entries, err := refs.ListPrefix(ctx, dir, review.VerdictRefPrefix); err == nil && len(entries) > 0 {
+		return true
+	}
 	oid, err := gitx.New(dir).RevParse(ctx, review.NotesRef)
 	return err == nil && oid != ""
 }
 
-func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name string) ([]train.Outcome, []train.Outcome, bool, error) {
-	tip, err := v2LaneTip(ctx, store, name)
+func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, resolver string,
+) ([]train.Outcome, []train.Outcome, bool, error) {
+	meta, tip, err := v2LaneHead(ctx, store, name)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	res, err := train.EnqueueAndRun(ctx, cfg, name, tip)
+	res, err := v2RunLane(ctx, cfg, meta, tip, resolver)
 	if err != nil {
 		return res.Landed, res.Ejected, false, err
 	}
-	if !res.BecameLeader {
-		fmt.Printf("queued: %s (leader pid %d lands it)\n", name, res.LeaderPID)
-		return nil, nil, true, nil
+	if !res.BecameLeader && len(res.Ejected) == 0 {
+		fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
 	}
-	return res.Landed, res.Ejected, false, nil
+	return res.Landed, res.Ejected, !res.BecameLeader, nil
 }
 
-// v2LaneTip resolves the HEAD commit of lane name from its worktree.
-func v2LaneTip(ctx context.Context, store *lane.Store, name string) (string, error) {
+func v2RunLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resolver string) (train.EnqueueResult, error) {
+	if resolver == "" {
+		return train.EnqueueAndRun(ctx, cfg, meta.Name, tip)
+	}
+	prev, found, err := train.ReadEjection(ctx, cfg.MainDir, meta.Name)
+	if err != nil {
+		return train.EnqueueResult{}, err
+	}
+	if found && ask.RecoverableV2Ejection(prev, tip) {
+		res := train.EnqueueResult{Ejected: []train.Outcome{prev}}
+		return v2RetryConflict(ctx, cfg, meta, resolver, res, 0)
+	}
+	res, err := train.EnqueueAndRun(ctx, cfg, meta.Name, tip)
+	if err != nil {
+		return res, err
+	}
+	res, err = v2ObserveEjection(ctx, cfg.MainDir, meta.Name, tip, res)
+	if err != nil {
+		return res, err
+	}
+	for i, e := range res.Ejected {
+		if e.Lane == meta.Name && ask.RecoverableV2Ejection(e, tip) {
+			return v2RetryConflict(ctx, cfg, meta, resolver, res, i)
+		}
+	}
+	return res, nil
+}
+
+func v2ObserveEjection(ctx context.Context, mainDir, name, tip string, res train.EnqueueResult,
+) (train.EnqueueResult, error) {
+	if res.BecameLeader {
+		return res, nil
+	}
+	prev, found, err := train.ReadEjection(ctx, mainDir, name)
+	if err == nil && found && prev.TipOID == tip {
+		res.Ejected = append(res.Ejected, prev)
+	}
+	return res, err
+}
+
+func v2RetryConflict(ctx context.Context, cfg train.Config, meta lane.Meta, resolver string,
+	res train.EnqueueResult, index int,
+) (train.EnqueueResult, error) {
+	e := res.Ejected[index]
+	tip, err := ask.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
+	if err != nil {
+		res.Ejected[index].Reason = fmt.Sprintf("conflict resolution: %v", err)
+		return res, nil
+	}
+	next, err := train.EnqueueAndRun(ctx, cfg, meta.Name, tip)
+	if err != nil {
+		return res, err
+	}
+	next.Landed = append(res.Landed, next.Landed...)
+	remaining := slices.DeleteFunc(res.Ejected, func(other train.Outcome) bool {
+		return other.Lane == e.Lane && other.TipOID == e.TipOID && other.Conflict
+	})
+	next.Ejected = append(remaining, next.Ejected...)
+	return next, nil
+}
+
+// v2LaneHead resolves lane metadata and its current HEAD commit.
+func v2LaneHead(ctx context.Context, store *lane.Store, name string) (lane.Meta, string, error) {
 	metas, err := store.List(ctx)
 	if err != nil {
-		return "", err
+		return lane.Meta{}, "", err
 	}
 	for _, m := range metas {
 		if m.Name == name || filepath.Base(m.Path) == name {
-			return gitx.New(m.Path).RevParse(ctx, "HEAD")
+			tip, err := gitx.New(m.Path).RevParse(ctx, "HEAD")
+			return m, tip, err
 		}
 	}
-	return "", fmt.Errorf("no lane named %q", name)
+	return lane.Meta{}, "", fmt.Errorf("no lane named %q", name)
+}
+
+func v2DrainResolve(ctx context.Context, store *lane.Store, cfg train.Config, resolver string,
+) ([]train.Outcome, []train.Outcome, bool, error) {
+	if resolver == "" {
+		return v2Drain(ctx, cfg)
+	}
+	cfg.TargetBranch = v2TargetBranch(ctx, cfg)
+	landed, ejected, queuedOnly, err := v2Drain(ctx, cfg)
+	if err != nil {
+		return landed, ejected, queuedOnly, err
+	}
+	remaining, requeued := v2RequeueConflicts(ctx, store, cfg, resolver, ejected)
+	if !requeued {
+		return landed, remaining, queuedOnly, nil
+	}
+	nextLanded, nextEjected, queuedOnly, err := v2Drain(ctx, cfg)
+	return append(landed, nextLanded...), append(remaining, nextEjected...), queuedOnly, err
+}
+
+func v2RequeueConflicts(ctx context.Context, store *lane.Store, cfg train.Config, resolver string,
+	ejected []train.Outcome,
+) ([]train.Outcome, bool) {
+	var remaining []train.Outcome
+	var requeued bool
+	attempted := make(map[string]v2Resolution)
+	for _, e := range ejected {
+		tried, err := v2AttemptResolution(ctx, store, cfg, resolver, e, attempted)
+		if !tried {
+			remaining = append(remaining, e)
+			continue
+		}
+		if err != nil {
+			e.Reason = fmt.Sprintf("conflict resolution: %v", err)
+			remaining = append(remaining, e)
+			continue
+		}
+		requeued = true
+	}
+	return remaining, requeued
+}
+
+type v2Resolution struct {
+	tip string
+	err error
+}
+
+func v2AttemptResolution(ctx context.Context, store *lane.Store, cfg train.Config, resolver string,
+	e train.Outcome, attempted map[string]v2Resolution,
+) (bool, error) {
+	if !e.Conflict {
+		return false, nil
+	}
+	if prev, tried := attempted[e.Lane]; tried {
+		return prev.tip == e.TipOID, prev.err
+	}
+	if !ask.RecoverableV2Ejection(e, e.TipOID) {
+		return false, nil
+	}
+	err := v2RequeueConflict(ctx, store, cfg, resolver, e)
+	attempted[e.Lane] = v2Resolution{tip: e.TipOID, err: err}
+	return true, err
+}
+
+func v2RequeueConflict(ctx context.Context, store *lane.Store, cfg train.Config, resolver string, e train.Outcome) error {
+	meta, _, err := v2LaneHead(ctx, store, e.Lane)
+	if err != nil {
+		return err
+	}
+	tip, err := ask.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
+	if err != nil {
+		return err
+	}
+	_, err = train.Enqueue(ctx, nil, cfg.MainDir, cfg.TargetBranch, e.Lane, tip)
+	return err
+}
+
+// v2TargetBranch mirrors the train's default to the current branch, or main for a detached HEAD.
+func v2TargetBranch(ctx context.Context, cfg train.Config) string {
+	if target := strings.TrimSpace(cfg.TargetBranch); target != "" {
+		return strings.TrimPrefix(target, "refs/heads/")
+	}
+	out, err := gitx.New(cfg.MainDir).Read(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if target := strings.TrimSpace(string(out)); err == nil && target != "" {
+		return target
+	}
+	return "main"
 }
 
 // v2Drain runs the train under the non-blocking leader lock over queued refs until empty or stalled.
