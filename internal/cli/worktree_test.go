@@ -591,6 +591,7 @@ func TestCmdWorktreeCommitVerb(t *testing.T) {
 	repo := gitRepoCLI(t)
 	t.Chdir(repo)
 	t.Run("list", func(t *testing.T) { commitVerbList(t, repo) })
+	hosttest.WriteRel(t, repo, "a.txt", "one\ntwo\n")
 	hosttest.In(t, repo, "add", "a.txt")
 	hosttest.In(t, repo, "commit", "-qm", "chore: base")
 	hosttest.WriteRel(t, repo, "a.txt", "one\ntwo\nthree\n")

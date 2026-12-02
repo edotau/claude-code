@@ -49,26 +49,7 @@ func repoFromTemplate(t *testing.T, files map[string]string, build func(dir stri
 	}
 	slices.Sort(keys)
 	key := strings.Join(keys, "\x01")
-	repoTemplatesMu.Lock()
-	tmpl, ok := repoTemplates[key]
-	if !ok {
-		if repoTemplateDir == "" {
-			dir, err := os.MkdirTemp("", "waves-repo-")
-			if err != nil {
-				repoTemplatesMu.Unlock()
-				t.Fatal(err)
-			}
-			repoTemplateDir = dir
-		}
-		tmpl = filepath.Join(repoTemplateDir, strconv.Itoa(len(repoTemplates)))
-		if err := os.Mkdir(tmpl, 0o755); err != nil {
-			repoTemplatesMu.Unlock()
-			t.Fatal(err)
-		}
-		build(tmpl)
-		repoTemplates[key] = tmpl
-	}
-	repoTemplatesMu.Unlock()
+	tmpl := lockedTemplate(t, key, build)
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
 		t.Fatal(err)
@@ -559,4 +540,29 @@ func TestGateBashRunsPinnedRTKUnderChildPath(t *testing.T) {
 	if err != nil || exit != 0 || !strings.Contains(out.String(), "pinned-ran") {
 		t.Fatalf("exit = %d, err = %v, output = %q", exit, err, out.String())
 	}
+}
+
+// lockedTemplate returns the template dir for key, building it once; the deferred unlock survives a t.Fatal in build.
+func lockedTemplate(t *testing.T, key string, build func(dir string)) string {
+	t.Helper()
+	repoTemplatesMu.Lock()
+	defer repoTemplatesMu.Unlock()
+	tmpl, ok := repoTemplates[key]
+	if ok {
+		return tmpl
+	}
+	if repoTemplateDir == "" {
+		dir, err := os.MkdirTemp("", "waves-repo-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoTemplateDir = dir
+	}
+	tmpl = filepath.Join(repoTemplateDir, strconv.Itoa(len(repoTemplates)))
+	if err := os.Mkdir(tmpl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build(tmpl)
+	repoTemplates[key] = tmpl
+	return tmpl
 }
