@@ -279,7 +279,7 @@ func stalledUploadUpstream(t *testing.T) *httptest.Server {
 
 func TestStalledLargeUploadFailsOverWithinAttemptBound(t *testing.T) {
 	previous := uploadTimeout
-	uploadTimeout = time.Second // the healthy leg also parses the 8 MiB body; the stall needs only more than the socket buffers
+	uploadTimeout = 700 * time.Millisecond // the healthy leg also parses the 6 MiB body; the stall needs only more than the socket buffers
 	t.Cleanup(func() { uploadTimeout = previous })
 	stalled := stalledUploadUpstream(t)
 	healthy := newUpstream(t, ok)
@@ -288,7 +288,7 @@ func TestStalledLargeUploadFailsOverWithinAttemptBound(t *testing.T) {
 	var routed *Router
 	setupRouter(t, failoverOverlay(stalled.URL, healthy.URL), func(r *Router) { routed = r })
 
-	payload := `{"model":"m1-opus","messages":[{"role":"user","content":"` + strings.Repeat("x", 8<<20) + `"}]}`
+	payload := `{"model":"m1-opus","messages":[{"role":"user","content":"` + strings.Repeat("x", 6<<20) + `"}]}`
 	req := testRequest(t, http.MethodPost, "http://127.0.0.1/p/up1/v1/messages", strings.NewReader(payload))
 	req.Header.Set("X-Api-Key", secret)
 	var interruptedWrite atomic.Bool
