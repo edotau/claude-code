@@ -55,6 +55,7 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 		}
 		for name, body := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				_ = os.RemoveAll(dir)
 				v2TplErr = err
 				return
 			}
@@ -67,6 +68,7 @@ func initV2ReviewRepo(t *testing.T) (mainDir string, store *lane.Store) {
 			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 			if out, err := cmd.CombinedOutput(); err != nil {
+				_ = os.RemoveAll(dir)
 				v2TplErr = fmt.Errorf("git %v: %v\n%s", args, err, out)
 				return
 			}

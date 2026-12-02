@@ -838,6 +838,7 @@ func TestMain(m *testing.M) {
 	_ = os.RemoveAll(armSharedBin.dir)
 	_ = os.RemoveAll(linkedFakes.dir)
 	_ = os.RemoveAll(cliSharedBin.dir)
+	_ = os.RemoveAll(v2TplDir)
 	if scopeRepo.dir != "" {
 		_ = os.RemoveAll(filepath.Dir(scopeRepo.dir))
 	}
