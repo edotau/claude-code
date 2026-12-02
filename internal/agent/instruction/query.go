@@ -244,7 +244,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 	return rows.Err()
 }
 
-// lexicalScore scales BM25 by priority, so a tier step (rules 80, skills 70 or 60) moves the rank; the query orders by it.
+// lexicalScore scales BM25 by priority so a tier step (rules 80, skills 70, 60) moves the rank; SQL orders by it.
 func lexicalScore(sec Section, bm25 float64) float64 {
 	return bm25 * 10 * float64(sec.Priority) / 80
 }
@@ -305,7 +305,7 @@ func scanScoredSection(rows *sql.Rows) (int64, Section, float64, error) {
 // minCutChars is the least room worth cutting a section into; below it the section is left out.
 const minCutChars = 600
 
-// maxLexicalPerFile bounds the sections of one file a prompt's words alone can pull in; path matches are not counted.
+// maxLexicalPerFile bounds the sections of one file a prompt's words alone pull in; path matches are not counted.
 const maxLexicalPerFile = 2
 
 func rankAndPack(hits map[string]Hit, opts QueryOptions, def Budgets) []Hit {
@@ -356,6 +356,9 @@ func QueryPrompt(root, workdir, prompt string, workPaths []string, exclude map[s
 	}, m, mHash)
 }
 
+// maxPathSections bounds an edit's path rules by count; path_chars binds first, max_sections is the prompt's.
+const maxPathSections = 24
+
 // QueryPath runs deterministic PreToolUse glob matching for edited paths (<2 ms, no FTS).
 func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool, skipNative bool) ([]Hit, error) {
 	m, mHash, err := LoadManifest(root)
@@ -364,7 +367,7 @@ func QueryPath(root, workdir string, filePaths []string, exclude map[string]bool
 	}
 	return searchLoaded(QueryOptions{
 		Root: root, WorkDir: workdir, Paths: filePaths, SkipCore: true, PathOnly: true,
-		BudgetChars: m.Budgets.PathChars, MaxSections: m.Budgets.MaxSections, ExcludeKeys: exclude,
+		BudgetChars: m.Budgets.PathChars, MaxSections: maxPathSections, ExcludeKeys: exclude,
 		SkipNative: skipNative,
 	}, m, mHash)
 }
