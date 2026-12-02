@@ -2,6 +2,7 @@ package instruction
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,13 +57,27 @@ func assertBlockContains(t *testing.T, block string, wants ...string) {
 	}
 }
 
-// benchRoot is a temp root holding this checkout's real manifest, rules, skills and language reference, indexed once.
+// benchRoot is a temp root holding this checkout's tracked manifest, rules, skills and language reference, indexed once.
 func benchRoot(b *testing.B) string {
 	b.Helper()
 	src, root := filepath.Join("..", "..", ".."), b.TempDir()
-	for _, dir := range []string{"rules", "skills", filepath.Join("docs", "reference"), filepath.Join("internal", "assets", "agent")} {
-		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(src, dir))); err != nil {
-			b.Fatalf("copy %s: %v", dir, err)
+	cmd := exec.Command("git", "ls-files", "-z", "--", "rules", "skills", "docs/reference", "internal/assets/agent")
+	cmd.Dir = src
+	out, err := cmd.Output()
+	if err != nil {
+		b.Skipf("git ls-files: %v", err) // an untracked local skill must never change the fixture
+	}
+	for rel := range strings.SplitSeq(strings.TrimRight(string(out), "\x00"), "\x00") {
+		data, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(rel)))
+		if err != nil {
+			b.Fatalf("read %s: %v", rel, err)
+		}
+		dst := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			b.Fatal(err)
 		}
 	}
 	if stats, err := RebuildDB(root, false); err != nil || stats.Sections == 0 {
@@ -87,11 +102,11 @@ func BenchmarkSearchPrompt(b *testing.B) {
 // BenchmarkSearchPath is one edit-time recall for a Go file on the real corpus.
 func BenchmarkSearchPath(b *testing.B) {
 	root := benchRoot(b)
-	edited := []string{filepath.Join(root, "internal", "hooks", "dispatch.go")}
+	edited := []string{filepath.Join(root, "tools", "report.py")}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := QueryPath(root, root, edited, nil, false); err != nil {
-			b.Fatalf("QueryPath: %v", err)
+		if hits, err := QueryPath(root, root, edited, nil, false); err != nil || len(hits) == 0 {
+			b.Fatalf("QueryPath = %d hits, %v; want the Python section", len(hits), err)
 		}
 	}
 }
