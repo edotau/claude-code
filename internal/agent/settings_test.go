@@ -320,3 +320,21 @@ func TestResolveSettingsInvalidLegacyLaunchKeepsFallback(t *testing.T) {
 		})
 	}
 }
+
+// An invalid stored record fails a headless dispatch by agent and field, never value; interactive keeps the built-ins.
+func TestInvalidRecordRefused(t *testing.T) {
+	tg := target(t, "openai", "gpt-5")
+	vaulttest.Use(t)
+	if err := vault.SetAgentRecord("copilot", vault.AgentRecord{Launch: &vault.AgentLaunch{
+		Env: []string{"FOO=1", "OPENAI_API_KEY=leakvalue"}, Args: []string{"--banner"}}}); err != nil {
+		t.Fatal(err)
+	}
+	err := cliEngine{fixtureDriver{NewBaseEngine("copilot")}}.renderSettings(t.Context(), &CLIPrep{}, RunOptions{}, tg)
+	if err == nil || !strings.Contains(err.Error(), "copilot launch.env") || strings.Contains(err.Error(), "leakvalue") {
+		t.Errorf("headless render err = %v, want the copilot launch.env refusal without the value", err)
+	}
+	env, argv := SchemaFor("copilot").LaunchSpec()
+	if slices.Contains(env, "FOO=1") || !slices.Equal(argv, []string{"--allow-all"}) {
+		t.Errorf("interactive launch: env %d argv %v; want nothing of the record and the built-in [--allow-all]", len(env), argv)
+	}
+}

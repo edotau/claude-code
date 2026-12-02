@@ -200,6 +200,23 @@ func TestRunWithFallbackQuotaMarksAccountAndMovesOn(t *testing.T) {
 	}
 }
 
+// Each hop gets its own cell's model, not the caller's.
+func TestRunWithFallbackEachDispatchRunsItsOwnCell(t *testing.T) {
+	fallbackConfigDir(t)
+	codex := &fakeRunner{name: "codex", caps: Caps{Model: Native}, errs: []error{errCodexMissing}, emptyAnswer: true}
+	gemini := &fakeRunner{name: "gemini", caps: Caps{Model: Native}, errs: []error{errCodexMissing}, emptyAnswer: true}
+	opencode := &fakeRunner{name: "opencode", caps: Caps{Model: Native}, errs: []error{nil}}
+	claude := &fakeRunner{name: "claude", errs: []error{nil}}
+	req := RunOptions{Prompt: "p", Model: "gpt-6.1-sol"}
+	res, err := runWithFallback(context.Background(), chainOf([]Engine{codex, gemini, opencode, claude}, "", "gemini-4-argon", "kimi-k3", "opus"), req, wire.Discard, nil)
+	if err != nil || res.Agent != "opencode" || res.Fallback != "codex" || len(claude.seen) != 0 {
+		t.Fatalf("res=%+v err=%v claude.seen=%d", res, err, len(claude.seen))
+	}
+	if codex.seen[0].Model != "gpt-6.1-sol" || gemini.seen[0].Model != "gemini-4-argon" || opencode.seen[0].Model != "kimi-k3" {
+		t.Errorf("models = %q / %q / %q, want the caller's then each cell's", codex.seen[0].Model, gemini.seen[0].Model, opencode.seen[0].Model)
+	}
+}
+
 func TestRunWithFallbackNoFallbackReported(t *testing.T) {
 	cases := []struct {
 		name, provider, model string
